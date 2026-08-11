@@ -1,0 +1,56 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build output
+dist/
+build/
+out/
+*.tsbuildinfo
+
+# Testing
+coverage/
+.nyc_output/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Environment / secrets
+.env
+.env.local
+.env.*.local
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Tooling local state (wogo-specific)
+.codegraph/
+.omo/
+
+# Added by opencode auto-gitignore
+desktop.ini
+ehthumbs.db
+$RECYCLE.BIN/
+*.lnk
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+*~
+.envrc
+.opencode/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-journal

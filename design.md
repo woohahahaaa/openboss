@@ -1,0 +1,424 @@
+# WOGO - 设计文档
+
+> WOGO 是一个终端常驻程序（TUI 界面 + 后台 HTTP 服务），用于监控 Agent 软件（第一版只对接 OpenCode）中的会话活动状态，在会话超过指定时间无输出时通过 Bridge 插件发送提醒。
+
+## 架构
+
+```
+                ┌──────────────────────────────────┐
+                │      WOGO 中枢（TUI 后台进程）    │
+                │                                  │
+                │  - Session Activity Sheet        │
+                │  - 用户自定义阈值表               │
+                │  - 全局配置表                     │
+                │  - HTTP 服务（localhost）         │
+                │  - pollIntervalSec 轮询循环       │
+                │  - 深度优先提醒队列               │
+                │  - 实时 TUI 刷新                  │
+                └──────────────────────────────────┘
+                            ▲         │
+                            │         │
+              上报事件     │         │ 指令（提醒 / abort）
+                            │         ▼
+                ┌──────────────────────────────────┐
+                │      Bridge 插件（OpenCode）      │
+                │                                  │
+                │  - 监听 OpenCode 事件             │
+                │  - 注册 /wogo 斜杠命令            │
+                │  - 转发到中枢 / 执行中枢指令       │
+                └──────────────────────────────────┘
+                            ▲
+                            │ OpenCode 事件
+                            │
+                ┌──────────────────────────────────┐
+                │     OpenCode 会话（主 + 子）       │
+                └──────────────────────────────────┘
+```
+
+第一版中枢只接受一个语义名称为 `opencode` 的 Bridge 连接，不限制用户运行多少个 OpenCode 进程。如果中枢检测到第二个 Bridge 注册，直接在 TUI 报错并暂停运行，由用户手动关掉多余的。
+
+## 核心概念
+
+- **Session Activity Sheet**：中枢维护的嵌套 JSON 结构，存储所有被监控会话。顶层是顶级会话，每行带 `children` 子会话数组（递归嵌套）。
+- **阈值表（用户自定义）**：单独文件，存储用户通过 `/wogo N` 自定义的会话阈值，避免 pause 踢出后丢失。
+- **全局配置表**：内存常量 + 配置文件，覆盖 `quietDefaultSec`、`reminderLimit`、`pollIntervalSec`。
+- **会话树**：Sheet 本身就是树状结构，无需额外字段表达层级。
+
+## Session Activity Sheet 结构
+
+Sheet 是一个 JSON 对象数组，每个元素代表一个 session（含其子树）：
+
+```json
+[
+  {
+    "sessionID": "S1",
+    "sessionName": "搭建网站",
+    "quietSeconds": 300,
+    "lastActivityAgo": 45,
+    "reminderedCount": 0,
+    "queryFailureCount": 0,
+    "lastQueryStatus": "ok",
+    "children": [
+      {
+        "sessionID": "S1-1",
+        "sessionName": "实现前端",
+        "quietSeconds": 300,
+        "lastActivityAgo": 12,
+        "reminderedCount": 0,
+        "queryFailureCount": 0,
+        "lastQueryStatus": "ok",
+        "children": [
+          {
+            "sessionID": "S1-1-1",
+            "sessionName": "实现按钮组件",
+            "quietSeconds": 300,
+            "lastActivityAgo": 120,
+            "reminderedCount": 3,
+            "queryFailureCount": 1,
+            "lastQueryStatus": "not_found",
+            "children": []
+          }
+        ]
+      },
+      {
+        "sessionID": "S1-2",
+        "sessionName": "实现后端",
+        "quietSeconds": 300,
+        "lastActivityAgo": 5,
+        "reminderedCount": 0,
+        "queryFailureCount": 0,
+        "lastQueryStatus": "ok",
+        "children": []
+      }
+    ]
+  }
+]
+```
+
+字段含义：
+
+| 字段 | 含义 | 来源 |
+|------|------|------|
+| `sessionID` | OpenCode 会话 ID | 钩子 / Bridge 上报 |
+| `sessionName` | 动态会话名称，仅用于 TUI 展示 | 成功查询 session 时更新 |
+| `quietSeconds` | 当前会话的静默阈值（秒） | 新建时查阈值表，未命中用全局默认 |
+| `lastActivityAgo` | 距上次活动的秒数 | 钩子清零，轮询累加 |
+| `reminderedCount` | 已发送提醒次数 | 每次发提醒 +1，达 `reminderLimit` 触发 abort |
+| `queryFailureCount` | 连续查询异常次数 | 查询异常 +1，成功时清零 |
+| `lastQueryStatus` | 最近一次轮询结果或错误 | 每次查询后覆盖 |
+| `children` | 直接子会话数组（同结构，递归嵌套） | 钩子建卡时挂载 |
+
+注：父 / 子字段逻辑完全一致，不区分主子。
+
+## 用户自定义阈值表
+
+单独文件存储用户用 `/wogo N` 设置的自定义阈值。
+
+**文件位置**：`~/.wogo/quiet-overrides.json`
+
+**结构**：
+```json
+{
+  "overrides": [
+    { "sessionID": "S1-1-1", "quietSeconds": 180, "updatedAt": 1731302400 },
+    { "sessionID": "S1", "quietSeconds": 600, "updatedAt": 1731302500 }
+  ]
+}
+```
+
+**清理规则**：
+- 200 条是触发清理的容量阈值；2 天不是硬性过期时间
+- 每次写入时按 `updatedAt` 倒序排序
+- 仅当记录数超过 200 条时触发清理
+- 从最旧且已超过 2 天的记录开始删除，直到记录数少于 200 条，或已经没有超过 2 天的记录
+
+**与 Sheet 的关系**（三步流程）：
+1. 新 session 进 Sheet → 查阈值表
+   - 命中 → 用命中值覆盖 `quietSeconds`
+   - 未命中 → 用全局 `quietDefaultSec`
+2. 用户输入 `/wogo N` → 同时写入：
+   - 阈值表（持久化）
+   - Sheet 中该 session 的 `quietSeconds`（立即生效）
+3. Sheet 中 session 被 pause 踢出 → 阈值表中的旧值仍然保留，下次该 session 重建时自动恢复
+
+## 全局配置表
+
+**文件位置**：`~/.wogo/config.json`
+
+**结构**：
+```json
+{
+  "quietDefaultSec": 300,
+  "reminderLimit": 10,
+  "pollIntervalSec": 30,
+  "queryFailureLimit": 3,
+  "port": 18799
+}
+```
+
+启动时加载到内存常量，运行时直接读内存。修改配置文件后需重启生效（或后续支持热加载）。
+
+字段含义：
+- `quietDefaultSec`：默认静默阈值（秒），默认 300（5 分钟）
+- `reminderLimit`：每个 session 最多提醒次数，默认 10
+- `pollIntervalSec`：轮询间隔（秒），默认 30
+- `queryFailureLimit`：连续查询异常多少次后移除 session，默认 3
+- `port`：中枢监听端口，默认 18799；中枢与 Bridge 读取同一配置
+
+## 会话层级关系
+
+Sheet 顶层数组的每个元素都是顶级 session（OpenCode 中 `parentID` 为空的会话）。子会话通过 `children` 嵌套。JSON 结构本身就表达了层级，无需额外 `parentID` 或 `depth` 字段。
+
+**建卡规则**（由钩子事件触发）：
+
+当 Bridge 上报 `active` 事件携带 `(sessionID, parentID)`：
+1. 在 Sheet 中查找该 `sessionID`
+   - 不存在 → 递归向上查找 `parentID` 链，沿途所有不存在的 session 都建卡并挂父子关系，直到 `parentID` 为空（顶级）
+   - 已存在 → 刷新时间、清提醒次数
+2. 建卡时初始化字段：
+   - `quietSeconds` = 查阈值表，未命中用 `quietDefaultSec`
+   - `lastActivityAgo` = 0（刚建即视为刚活动）
+   - `reminderedCount` = 0
+   - `queryFailureCount` = 0
+   - `lastQueryStatus` = "ok"
+   - `children` = []
+
+**示例**：
+
+用户给顶级 S1 发消息 → Bridge 上报 `(S1, null)` → Sheet 建卡 S1
+
+S1 派生 S1-1 → Bridge 上报 `(S1-1, S1)` → Sheet 找到 S1 已存在，在 S1.children 下挂 S1-1
+
+S1-1 派生 S1-1-1 → Bridge 上报 `(S1-1-1, S1-1)` → Sheet 找到 S1-1 已存在，在 S1-1.children 下挂 S1-1-1
+
+S1 派生 S1-2 → Bridge 上报 `(S1-2, S1)` → Sheet 找到 S1，在 S1.children 下挂 S1-2
+
+最终 Sheet 树：
+```
+S1
+├── S1-1
+│   └── S1-1-1
+└── S1-2
+```
+
+## 通信需求（技术方案待确认）
+
+中枢与 Bridge 需要完成以下双向通信：
+
+- Bridge 向中枢注册，并上报会话活动、pause 和 `/wogo` 命令
+- 中枢要求 Bridge 向指定 session 注入提醒或执行 abort
+- 中枢判断 Bridge 是否仍连接，以及 OpenCode 是否仍可用
+
+监听端口从 `~/.wogo/config.json` 读取，默认 18799。具体协议、端点、心跳方式、重试和幂等策略留到技术设计阶段确认。
+
+## 事件处理
+
+### `active` 事件
+
+任何非暂停消息（用户消息 / agent 消息 / 工具调用）触发：
+
+1. 按"建卡规则"处理 Sheet（建卡 / 刷新 / 激活）
+2. 刷新时间戳：
+   - 该 session：`lastActivityAgo = 0`
+   - 沿父链向上所有祖先：`lastActivityAgo = 0`（冒泡）
+   - 同时把该 session 和所有祖先的 `reminderedCount` 清零
+3. 更新 Sheet 时同步 TUI
+
+### `pause` 事件
+
+agent 调用 `wogo_pause` 工具或回复 `WOGO_PAUSE` 文字触发：
+
+1. 在 Sheet 中找到该 session（递归查找）
+2. 从其父的 `children` 数组中移除（顶级则从 Sheet 顶层移除）
+3. 该 session 及其所有子 session 不再被监控
+4. 阈值表中的自定义值保留，下次该 session 重建时自动恢复
+5. pause 调用失败不兜底（下一轮本就会再发提醒）
+
+Bridge 同时支持工具调用和文字标记（工具优先）。`wogo_pause` 由 Bridge 注册到 OpenCode 工具列表。
+
+### `command` 事件
+
+用户输入 `/wogo N`（N 为 1~1440 的分钟数）触发：
+
+1. 把 N 转成秒：`quietSeconds = N * 60`
+2. 查 Sheet 找到当前 session
+3. 同时更新：
+   - Sheet 中该 session 的 `quietSeconds`
+   - 阈值表中该 sessionID 的记录（若不存在则新建，刷新 `updatedAt`）
+4. 若阈值表超过 200 条，触发清理逻辑
+
+未来可扩展更多斜杠命令（具体待定）。
+
+## 轮询循环（每 `pollIntervalSec` 秒）
+
+遍历 Sheet 中所有 session，按深度优先（深层优先）顺序处理。每个 session 都进行存在性查询，但只有当前没有受监控子 session 的叶子节点才有资格进入提醒队列：
+
+```
+对每个 session（深度优先遍历）：
+  1. 存在性检查：
+     - 通过 Bridge 查 OpenCode 该 session 是否还存在
+     - 查询成功且状态正常 → 更新动态 `sessionName` 和 `lastQueryStatus`，并把 `queryFailureCount` 清零
+     - 查询不到 / deleted / archived / 非法状态 / 其他异常 → `queryFailureCount++`，更新 `lastQueryStatus`
+     - `queryFailureCount >= queryFailureLimit` → 从 Sheet 移除（连同子树）
+     - 未达到上限 → 保留该 session，等待下次轮询复查
+  
+  2. 累加 lastActivityAgo：
+     - lastActivityAgo += pollIntervalSec
+  
+  3. 判断是否需要提醒：
+     - 条件：lastActivityAgo >= quietSeconds
+            AND reminderedCount < reminderLimit
+            AND children 为空
+     - 命中 → 加入提醒队列
+  
+  4. 队列派发（FIFO，并发 1~2）：
+     - 从队列取出一个 session
+     - 中枢通知 Bridge 向目标 session 注入提醒（具体通信方式待确认）
+     - Bridge 用 promptAsync 把提醒文本注入该 session
+     - 注入成功后 → reminderedCount++
+  
+  5. 提醒上限处理：
+     - reminderedCount >= reminderLimit：
+       - 中枢通知 Bridge 中止该 session（具体通信方式待确认）
+       - 从 Sheet 移除该 session（连同子树）
+       - 在 TUI 标注已 abort
+```
+
+**深度优先遍历算法**：
+
+```
+function walkDFS(node):
+  for child in node.children:
+    walkDFS(child)
+  process(node)   # 深层先处理，父最后
+```
+
+同一棵会话树中，只要父节点仍有受监控子节点，父节点就不参与提醒。如果最深的 session 被 abort / pause 踢出，下一轮它的父节点变成叶子后才有资格被提醒。不同会话树之间仍进入 FIFO 队列，并发数为 1~2。
+
+## 提醒文本模板
+
+```
+[WOGO]
+当前任务已安静 N 分钟。
+
+请先判断状态并执行对应动作：
+- 已完成：调用 wogo_pause；
+- 等待用户抉择 / 确认：调用 wogo_pause；
+- 还在做：继续推进。
+
+规则提醒：从今往后，在后续所有任务中，只要你判断满足条件
+（任务完成或等待用户抉择），就主动调用 wogo_pause，
+不必等 WOGO 提醒。
+
+这是第 {reminderedCount}/{reminderLimit} 次提醒。
+```
+
+静默时间和提醒次数使用不同变量；`reminderLimit` 默认 10，运行值读取全局配置。
+
+## abort 语义
+
+达 `reminderLimit` 后，中枢通知 Bridge，Bridge 调用 OpenCode 的 session abort 能力终止该 session（非调系统 API）。具体通信方式待确认。
+
+**目的**：如果是子 session，主 session 才能感知到并重新派活；如果不 abort，主 session 会一直等子 session。
+
+abort 后从 Sheet 移除该 session。正常情况下它应是叶子节点；如果异常情况下仍有残留子节点，则连同残留子树一起移除。
+
+## 杀 / 移除规则汇总
+
+| 触发 | 行为 |
+|------|------|
+| session 连续查询异常达到 `queryFailureLimit` | 从 Sheet 移除（含子树） |
+| `pause` 事件 | 从 Sheet 移除该 session（含子树） |
+| 提醒达 `reminderLimit` | abort 该 session + 从 Sheet 移除（含子树） |
+
+## Sheet 生命周期与断线防抖
+
+Session Activity Sheet 只存在内存中，不做持久化。
+
+- 仅 Bridge 短暂断开：不清空 Sheet
+- Bridge 与 OpenCode 会话同时不可用：进入 1 小时宽限期，避免短暂掉线造成误清空
+- 宽限期内恢复连接：取消清空
+- 1 小时后仍未恢复：清空 Sheet；后续用户或 agent 产生新的非 pause 活动时重新建树并从 0 计时
+- 单个 session 查询不到、deleted、archived 或出现其他非法状态：统一累计 `queryFailureCount`，连续达到 `queryFailureLimit` 后从 Sheet 移除
+
+如何准确判断 Bridge 掉线与 OpenCode 不可用，留到技术设计阶段确认。
+
+## TUI 界面
+
+实时刷新的字符界面，类似 Claude Code / OpenCode CLI 的 TUI 风格（非逐行输入式）。
+
+**默认页面与导航**：
+
+- 启动后默认进入 Bridge 列表
+- 第一版仍保留 Bridge 列表层，当前只显示一个 `opencode` Bridge
+- 进入 Bridge 后展示它的 Session Activity Sheet
+- 第一版只读，支持进入、返回、展开 / 折叠和滚动等基础导航
+
+**Session Activity Sheet 展示**：
+
+- 显示中枢是否正在工作
+- 显示当前连接的 Bridge 数量；未来支持多个 Bridge 时可以切换
+- 每个节点以动态 `sessionName` 作为标题；内部仍以 `sessionID` 作为唯一校验键
+- 名称为空或暂时查不到时，标题直接显示完整 `sessionID`
+- 节点展示距上次活动时间、提醒阈值、已提醒次数和最近轮询结果
+- session 级错误跟随对应节点展示；下一次查询成功时立即清除
+- 系统级错误显示在界面底部，不设置通用事件日志面板
+- 检测到第二个 Bridge 时显示全屏阻断错误并暂停中枢，用户处理后再恢复
+
+具体布局、按键、刷新频率和视觉风格留到 TUI 技术设计阶段确认。
+
+## Bridge 安装
+
+中枢提供 `wogo install-bridge` 子命令：
+
+1. 检测 OpenCode 安装位置
+2. 把 Bridge 文件复制到 OpenCode 插件目录（具体路径待定）
+3. 重启 OpenCode
+4. 中枢启动时检测 OpenCode 是否已安装 Bridge，未装则提示用户跑该命令
+
+未来安装细节在技术实施阶段定。
+
+## 组件分工
+
+### WOGO 中枢（终端后台进程）
+
+- 维护 Session Activity Sheet / 阈值表 / 全局配置
+- 本地通信服务（具体方式待确认）
+- 每 `pollIntervalSec` 秒轮询
+- 深度优先提醒队列（FIFO，并发 1~2）
+- abort 处理
+- TUI 实时刷新
+- 提供 `install-bridge` 子命令
+
+### Bridge 插件（OpenCode 插件）
+
+- 启动时向中枢注册
+- 监听 OpenCode 事件
+- 注册 `/wogo` 斜杠命令（输 `/` 出现候选）
+- 注册 `wogo_pause` 工具
+- 上报事件到中枢
+- 接收中枢指令执行（remind / abort）
+- 参与连接探活（具体方式待确认）
+
+## 已确认规则
+
+1. 用户消息和 agent 普通消息处理一致：建卡 / 激活 + 刷新时间 + 清提醒次数
+2. Sheet 是嵌套 JSON 结构，父子关系由 `children` 数组表达，无需 `parentID` / `depth` 字段
+3. active 事件冒泡：刷新所有祖先的 `lastActivityAgo = 0`，并清零 `reminderedCount`
+4. pause = 从 Sheet 踢出（非标记休眠）；下次有事件自动重建，阈值表中的自定义值自动恢复
+5. 只保留 pause，不引入 done
+6. 提醒超 `reminderLimit`（默认 10）→ abort 该 session + 移除子树
+7. 子 session 的 `parentID` 由 Bridge 在上报时附带
+8. Session Activity Sheet 不持久化；中枢重启后靠新的非 pause 活动重建。阈值表持久化
+9. 提醒队列 FIFO，一次最多并发 1~2 个
+10. 第一版只对接 OpenCode（一对一，多 Bridge 报错）
+11. 阈值表与全局配置表分两个文件
+12. Sheet 中 session 不存 `state` 字段，"是否在表里"就是状态
+13. Bridge 不重启 OpenCode 进程，只 abort session（通过 Bridge 调 OpenCode 能力）
+14. Bridge 短暂断开不清空 Sheet；Bridge 与 OpenCode 同时不可用超过 1 小时才清空
+15. 端口从配置文件读，默认 18799
+16. pause 调用失败不兜底
+17. 所有 session 查询异常统一防抖；连续达到 `queryFailureLimit` 才移除，成功后计数清零
+18. TUI 默认显示 Bridge 列表，进入后查看实时 Sheet；第一版只读导航
+19. TUI 用动态 session 名称展示节点，名称不可用时显示完整 ID
+20. session 错误跟随节点，系统级错误显示在底部；第二 Bridge 触发全屏阻断错误
