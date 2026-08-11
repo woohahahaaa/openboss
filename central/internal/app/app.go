@@ -139,7 +139,7 @@ func Run(args []string) error {
 				pushErr(errCh, fmt.Sprintf("/wogo: %v", parseErr))
 				return
 			}
-			if err := ov.Set(p.SessionID, mins*60, int(protocol.Now())); err != nil {
+			if err := ov.Set(p.SessionID, mins*60, protocol.Now()); err != nil {
 				pushErr(errCh, fmt.Sprintf("override write: %v", err))
 				return
 			}
@@ -152,7 +152,7 @@ func Run(args []string) error {
 				return
 			}
 			secs := p.Minutes * 60
-			if err := ov.Set(p.SessionID, secs, int(protocol.Now())); err != nil {
+			if err := ov.Set(p.SessionID, secs, protocol.Now()); err != nil {
 				pushErr(errCh, fmt.Sprintf("override write: %v", err))
 				return
 			}

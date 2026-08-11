@@ -1,0 +1,338 @@
+// Package sheet implements the Session Activity Sheet: the in-memory forest of
+// session nodes that the Poller refreshes, the reminder queue reads, and the
+// TUI renders. All exported operations are safe for concurrent use.
+//
+// Activity is stored as an absolute timestamp (lastActivityAt) rather than a
+// counter, so a snapshot taken at any moment reports a correct idle age
+// without the caller having to tick it forward.
+package sheet
+
+import (
+	"sync"
+	"time"
+)
+
+// StatusOK is the LastQueryStatus value for a node whose last poll succeeded.
+const StatusOK = "ok"
+
+// QuietLookup is the narrow view the Sheet needs on the user override table.
+// *overrides.Store satisfies it.
+type QuietLookup interface {
+	// Lookup returns the user-defined quiet threshold for a session, if any.
+	Lookup(sessionID string) (quietSeconds int, found bool)
+}
+
+// Node is one session in the activity sheet.
+type Node struct {
+	// SessionID is the OpenCode session identifier; unique across the sheet.
+	SessionID string `json:"sessionID"`
+	// SessionName is the human-readable session title, when known.
+	SessionName string `json:"sessionName,omitempty"`
+	// QuietSeconds is the idle threshold after which a reminder is due.
+	QuietSeconds int `json:"quietSeconds"`
+	// LastActivityAgo is the seconds elapsed since the last observed activity.
+	LastActivityAgo int `json:"lastActivityAgo"`
+	// ReminderedCount is how many reminders have been sent for this session.
+	ReminderedCount int `json:"reminderedCount"`
+	// QueryFailureCount is the number of consecutive failed polls.
+	QueryFailureCount int `json:"queryFailureCount"`
+	// LastQueryStatus is the outcome of the most recent poll ("ok", "error", ...).
+	LastQueryStatus string `json:"lastQueryStatus,omitempty"`
+	// Parent is the owning node; nil for roots. Transient, never serialised.
+	Parent *Node `json:"-"`
+	// Children are the sub-sessions spawned by this session.
+	Children []*Node `json:"children,omitempty"`
+
+	// lastActivityAt is the unix-seconds timestamp of the last activity.
+	lastActivityAt int64
+}
+
+// Sheet is the thread-safe forest of session nodes.
+type Sheet struct {
+	mu    sync.RWMutex
+	roots []*Node
+	index map[string]*Node
+
+	lookupQuiet  func(string) (int, bool)
+	defaultQuiet func() int
+	nowFn        func() int64
+}
+
+// New constructs an empty Sheet. quietDefaultSec is the fallback threshold for
+// sessions with no user override; ov may be nil.
+func New(quietDefaultSec int, ov QuietLookup) *Sheet {
+	if quietDefaultSec <= 0 {
+		quietDefaultSec = 300
+	}
+	s := &Sheet{
+		index:        make(map[string]*Node),
+		defaultQuiet: func() int { return quietDefaultSec },
+		nowFn:        func() int64 { return time.Now().Unix() },
+	}
+	if ov != nil {
+		s.lookupQuiet = ov.Lookup
+	}
+	return s
+}
+
+// SetLookupQuiet replaces the per-session override lookup. Pass nil to clear.
+func (s *Sheet) SetLookupQuiet(fn func(string) (int, bool)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lookupQuiet = fn
+}
+
+// SetDefaultQuiet replaces the fallback quiet-threshold provider. nil is ignored.
+func (s *Sheet) SetDefaultQuiet(fn func() int) {
+	if fn == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.defaultQuiet = fn
+}
+
+// LookupQuiet returns the user override for a session, if one is configured.
+func (s *Sheet) LookupQuiet(id string) (int, bool) {
+	s.mu.RLock()
+	fn := s.lookupQuiet
+	s.mu.RUnlock()
+	if fn == nil {
+		return 0, false
+	}
+	return fn(id)
+}
+
+// quietFor resolves the initial threshold for a new node. Caller holds s.mu.
+func (s *Sheet) quietFor(id string) int {
+	if s.lookupQuiet != nil {
+		if q, ok := s.lookupQuiet(id); ok && q > 0 {
+			return q
+		}
+	}
+	if s.defaultQuiet != nil {
+		if q := s.defaultQuiet(); q > 0 {
+			return q
+		}
+	}
+	return 300
+}
+
+// Snapshot returns a deep clone of the forest, safe for the TUI to render
+// concurrently with sheet mutation. LastActivityAgo is recomputed from the
+// wall clock at snapshot time.
+func (s *Sheet) Snapshot() []*Node {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	now := s.nowFn()
+	out := make([]*Node, 0, len(s.roots))
+	for _, r := range s.roots {
+		out = append(out, cloneNode(r, nil, now))
+	}
+	return out
+}
+
+// cloneNode deep-copies n (and its subtree) with a refreshed idle age.
+func cloneNode(n *Node, parent *Node, now int64) *Node {
+	if n == nil {
+		return nil
+	}
+	c := *n
+	c.Parent = parent
+	c.LastActivityAgo = ageOf(n, now)
+	c.Children = nil
+	for _, ch := range n.Children {
+		c.Children = append(c.Children, cloneNode(ch, &c, now))
+	}
+	return &c
+}
+
+// ageOf returns the idle seconds of n relative to now.
+func ageOf(n *Node, now int64) int {
+	if n.lastActivityAt <= 0 {
+		return n.LastActivityAgo
+	}
+	d := now - n.lastActivityAt
+	if d < 0 {
+		return 0
+	}
+	return int(d)
+}
+
+// All returns every live node in depth-first order, for bulk iteration.
+// The returned pointers alias sheet state; treat reads as advisory.
+func (s *Sheet) All() []*Node {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.nowFn()
+	var out []*Node
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		if n == nil {
+			return
+		}
+		n.LastActivityAgo = ageOf(n, now)
+		out = append(out, n)
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	for _, r := range s.roots {
+		walk(r)
+	}
+	return out
+}
+
+// Find returns the live node for a session ID.
+func (s *Sheet) Find(id string) (*Node, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return nil, false
+	}
+	n.LastActivityAgo = ageOf(n, s.nowFn())
+	return n, true
+}
+
+// UpsertActive ensures the session (and its parent chain) exists and marks the
+// node and every ancestor as active at the unix-seconds timestamp now.
+func (s *Sheet) UpsertActive(id, parentID string, now int64) *Node {
+	if id == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now <= 0 {
+		now = s.nowFn()
+	}
+
+	var parent *Node
+	if parentID != "" && parentID != id {
+		parent = s.ensureLocked(parentID, nil, now)
+	}
+	n := s.ensureLocked(id, parent, now)
+
+	for cur := n; cur != nil; cur = cur.Parent {
+		cur.lastActivityAt = now
+		cur.LastActivityAgo = 0
+		cur.ReminderedCount = 0
+		cur.QueryFailureCount = 0
+		cur.LastQueryStatus = StatusOK
+	}
+	return n
+}
+
+// ensureLocked returns the node for id, creating it (and attaching it to
+// parent) if needed. Caller holds s.mu.
+func (s *Sheet) ensureLocked(id string, parent *Node, now int64) *Node {
+	if n, ok := s.index[id]; ok {
+		if parent != nil && n.Parent == nil && parent != n {
+			s.detachLocked(n)
+			n.Parent = parent
+			parent.Children = append(parent.Children, n)
+		}
+		return n
+	}
+	n := &Node{
+		SessionID:       id,
+		QuietSeconds:    s.quietFor(id),
+		LastQueryStatus: StatusOK,
+		lastActivityAt:  now,
+	}
+	if parent != nil {
+		n.Parent = parent
+		parent.Children = append(parent.Children, n)
+	} else {
+		s.roots = append(s.roots, n)
+	}
+	s.index[id] = n
+	return n
+}
+
+// detachLocked unlinks n from its parent or from the root list. Caller holds s.mu.
+func (s *Sheet) detachLocked(n *Node) {
+	if n.Parent != nil {
+		n.Parent.Children = removeChild(n.Parent.Children, n)
+		n.Parent = nil
+		return
+	}
+	s.roots = removeChild(s.roots, n)
+}
+
+// removeChild returns list without target, preserving order.
+func removeChild(list []*Node, target *Node) []*Node {
+	out := list[:0]
+	for _, c := range list {
+		if c != target {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// MarkPollResult records the outcome of the most recent poll for a session.
+// ok=true clears the consecutive-failure counter; ok=false increments it.
+func (s *Sheet) MarkPollResult(id, status string, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, found := s.index[id]
+	if !found {
+		return
+	}
+	n.LastQueryStatus = status
+	if ok {
+		n.QueryFailureCount = 0
+		return
+	}
+	n.QueryFailureCount++
+}
+
+// UpdateSessionName overwrites the display name of a session.
+func (s *Sheet) UpdateSessionName(id, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.SessionName = name
+	}
+}
+
+// IncReminderedCount increments the reminder counter and returns the new value.
+// It returns 0 when the session is no longer on the sheet.
+func (s *Sheet) IncReminderedCount(id string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return 0
+	}
+	n.ReminderedCount++
+	return n.ReminderedCount
+}
+
+// Remove deletes a session and its entire subtree from the sheet.
+func (s *Sheet) Remove(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return
+	}
+	s.detachLocked(n)
+	var drop func(x *Node)
+	drop = func(x *Node) {
+		delete(s.index, x.SessionID)
+		for _, c := range x.Children {
+			drop(c)
+		}
+		x.Children = nil
+	}
+	drop(n)
+}
+
+// Len returns the total number of nodes on the sheet.
+func (s *Sheet) Len() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.index)
+}

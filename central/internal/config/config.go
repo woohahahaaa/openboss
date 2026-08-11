@@ -1,0 +1,182 @@
+// Package config loads, validates, and persists the WOGO Central settings
+// stored at ~/.wogo/config.json. Missing or zero-valued fields are filled with
+// the documented defaults and written back to disk so the file always shows the
+// effective configuration.
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/woohahahaaa/wogo/central/internal/port"
+)
+
+// Default values applied to any field that is missing or zero.
+const (
+	// DefaultQuietSec is the fallback idle threshold in seconds.
+	DefaultQuietSec = 300
+	// DefaultReminderLimit is the per-session reminder cap.
+	DefaultReminderLimit = 10
+	// DefaultPollIntervalSec is the seconds between two poll cycles.
+	DefaultPollIntervalSec = 30
+	// DefaultQueryFailureLimit is the consecutive failure count that prunes a node.
+	DefaultQueryFailureLimit = 3
+	// DefaultPort is the preferred WebSocket listen port.
+	DefaultPort = 18799
+)
+
+// Config is the on-disk WOGO Central configuration.
+type Config struct {
+	// QuietDefaultSec is the default idle threshold for sessions without an override.
+	QuietDefaultSec int `json:"quietDefaultSec"`
+	// ReminderLimit is the maximum reminders per session before abort.
+	ReminderLimit int `json:"reminderLimit"`
+	// PollIntervalSec is the wall-clock seconds between poll cycles.
+	PollIntervalSec int `json:"pollIntervalSec"`
+	// QueryFailureLimit is the consecutive poll failures tolerated before pruning.
+	QueryFailureLimit int `json:"queryFailureLimit"`
+	// Port is the preferred WebSocket listen port; 0 means allocate dynamically.
+	Port int `json:"port"`
+}
+
+// Defaults returns a Config populated with every documented default.
+func Defaults() Config {
+	return Config{
+		QuietDefaultSec:   DefaultQuietSec,
+		ReminderLimit:     DefaultReminderLimit,
+		PollIntervalSec:   DefaultPollIntervalSec,
+		QueryFailureLimit: DefaultQueryFailureLimit,
+		Port:              DefaultPort,
+	}
+}
+
+// Path returns the absolute path of the config file (~/.wogo/config.json).
+func Path() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("config: locate home dir: %w", err)
+	}
+	return filepath.Join(home, ".wogo", "config.json"), nil
+}
+
+// Load reads ~/.wogo/config.json. A missing file is created with the defaults;
+// any zero-valued field is filled with its default and the result is persisted.
+func Load() (Config, error) {
+	path, err := Path()
+	if err != nil {
+		return Config{}, err
+	}
+	return LoadFrom(path)
+}
+
+// LoadFrom is Load against an explicit path. Exposed for tests and tooling.
+func LoadFrom(path string) (Config, error) {
+	cfg := Defaults()
+
+	raw, err := os.ReadFile(path) // #nosec G304 -- path is derived from the user home dir
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return Config{}, fmt.Errorf("config: read %q: %w", path, err)
+		}
+		if writeErr := SaveTo(path, cfg); writeErr != nil {
+			return Config{}, writeErr
+		}
+		return cfg, nil
+	}
+
+	var onDisk Config
+	if err := json.Unmarshal(raw, &onDisk); err != nil {
+		return Config{}, fmt.Errorf("config: parse %q: %w", path, err)
+	}
+
+	filled := applyDefaults(onDisk)
+	if filled != onDisk {
+		if err := SaveTo(path, filled); err != nil {
+			return Config{}, err
+		}
+	}
+	return filled, nil
+}
+
+// applyDefaults replaces every zero field of c with its default.
+func applyDefaults(c Config) Config {
+	d := Defaults()
+	if c.QuietDefaultSec == 0 {
+		c.QuietDefaultSec = d.QuietDefaultSec
+	}
+	if c.ReminderLimit == 0 {
+		c.ReminderLimit = d.ReminderLimit
+	}
+	if c.PollIntervalSec == 0 {
+		c.PollIntervalSec = d.PollIntervalSec
+	}
+	if c.QueryFailureLimit == 0 {
+		c.QueryFailureLimit = d.QueryFailureLimit
+	}
+	if c.Port == 0 {
+		c.Port = d.Port
+	}
+	return c
+}
+
+// Save writes c to ~/.wogo/config.json atomically.
+func Save(c Config) error {
+	path, err := Path()
+	if err != nil {
+		return err
+	}
+	return SaveTo(path, c)
+}
+
+// SaveTo writes c to an explicit path using a temp file plus rename.
+func SaveTo(path string, c Config) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("config: create dir for %q: %w", path, err)
+	}
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return fmt.Errorf("config: encode: %w", err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.tmp")
+	if err != nil {
+		return fmt.Errorf("config: create temp: %w", err)
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(append(data, '\n')); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("config: write temp: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("config: close temp: %w", err)
+	}
+	if err := os.Chmod(tmpName, 0o600); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("config: chmod temp: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("config: rename temp into %q: %w", path, err)
+	}
+	return nil
+}
+
+// ResolvePort returns the port Central should listen on. The configured port is
+// preferred; if it is zero or already taken, a free port is allocated and the
+// new value is persisted back into the config file.
+func ResolvePort(cfg Config) (int, error) {
+	chosen, err := port.Allocate(cfg.Port)
+	if err != nil {
+		return 0, err
+	}
+	if chosen != cfg.Port {
+		cfg.Port = chosen
+		if err := Save(cfg); err != nil {
+			return 0, err
+		}
+	}
+	return chosen, nil
+}
