@@ -387,7 +387,25 @@ Session Activity Sheet 只存在内存中，不做持久化。
 
 具体布局、按键、刷新频率和视觉风格留到 TUI 技术设计阶段确认。
 
-## Bridge 安装
+## 实现栈与代码组织
+
+**Central（TUI 后台进程）**：Go + tview + tcell
+
+选型理由：tview 原生提供 `TreeView`、`Table`、可并发写入的 `TextView` 和布局/焦点管理；递归 Sheet 直接挂 `TreeView`，实时刷新通过 `QueueUpdateDraw` 推入主循环；产出单文件可执行，不需要 Node/Bun 运行时，与后续可能的 macOS 分发路径一致。
+
+**Bridge（OpenCode 插件）**：TypeScript + OpenCode 插件 SDK
+
+OpenCode 插件机制（`event` hook、`tool`、`config` hook、`dispose`）天然适合 TypeScript；通过 `@opencode-ai/sdk/v2` 调用原生 HTTP。
+
+**仓库布局**：
+
+- `/central`：Central + TUI 代码（Go）
+- `/bridge`：OpenCode 插件代码（TypeScript）
+- `/shared`：WebSocket 帧协议、载荷类型常量与生成脚本（Central 与 Bridge 共用）
+
+## 端口发现
+
+Central 启动时动态挑选本机空闲端口，写入 `~/.wogo/port`。Bridge 启动时读取同一文件获取端口；若文件不存在则等待 Central 启动。`~/.wogo/config.json` 中的 `port` 字段仍可手动覆盖优先级最高。
 
 Central 提供 `wogo install-bridge` 子命令：
 
@@ -445,3 +463,6 @@ Central 提供 `wogo install-bridge` 子命令：
 21. Central 不直接调 OpenCode HTTP；所有原生操作由 Bridge 转发
 22. Bridge 注册时携带最小全集身份信息（bridgeInstanceID、project、directory、worktree、serverUrl、OpenCode 版本、能力、nonce）
 23. `wogo` 只注册为 custom tool，不同步注册为 slash command
+24. Central 用 Go + tview 实现；Bridge 用 TypeScript + OpenCode 插件 SDK
+25. 仓库分 central / bridge / shared 三个目录
+26. Central 启动时动态挑选本机空闲端口，写入 ~/.wogo/port，Bridge 读取；config.json 中 port 可手动覆盖
