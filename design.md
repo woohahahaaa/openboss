@@ -6,7 +6,7 @@
 
 ```
                 ┌──────────────────────────────────┐
-                │      WOGO 中枢（TUI 后台进程）    │
+                │      WOGO Central（TUI 后台进程）  │
                 │                                  │
                 │  - Session Activity Sheet        │
                 │  - 用户自定义阈值表               │
@@ -25,7 +25,7 @@
                 │                                  │
                 │  - 监听 OpenCode 事件             │
                 │  - 注册 /wogo 斜杠命令            │
-                │  - 转发到中枢 / 执行中枢指令       │
+                │  - 转发到 Central / 执行 Central 指令│
                 └──────────────────────────────────┘
                             ▲
                             │ OpenCode 事件
@@ -35,11 +35,11 @@
                 └──────────────────────────────────┘
 ```
 
-第一版中枢只接受一个语义名称为 `opencode` 的 Bridge 连接，不限制用户运行多少个 OpenCode 进程。如果中枢检测到第二个 Bridge 注册，直接在 TUI 报错并暂停运行，由用户手动关掉多余的。
+第一版 Central 只接受一个语义名称为 `opencode` 的 Bridge 连接，不限制用户运行多少个 OpenCode 进程。如果 Central 检测到第二个 Bridge 注册，直接在 TUI 报错并暂停运行，由用户手动关掉多余的。
 
 ## 核心概念
 
-- **Session Activity Sheet**：中枢维护的嵌套 JSON 结构，存储所有被监控会话。顶层是顶级会话，每行带 `children` 子会话数组（递归嵌套）。
+- **Session Activity Sheet**：Central 维护的嵌套 JSON 结构，存储所有被监控会话。顶层是顶级会话，每行带 `children` 子会话数组（递归嵌套）。
 - **阈值表（用户自定义）**：单独文件，存储用户通过 `/wogo N` 自定义的会话阈值，避免 pause 踢出后丢失。
 - **全局配置表**：内存常量 + 配置文件，覆盖 `quietDefaultSec`、`reminderLimit`、`pollIntervalSec`。
 - **会话树**：Sheet 本身就是树状结构，无需额外字段表达层级。
@@ -163,7 +163,7 @@ Sheet 是一个 JSON 对象数组，每个元素代表一个 session（含其子
 - `reminderLimit`：每个 session 最多提醒次数，默认 10
 - `pollIntervalSec`：轮询间隔（秒），默认 30
 - `queryFailureLimit`：连续查询异常多少次后移除 session，默认 3
-- `port`：中枢监听端口，默认 18799；中枢与 Bridge 读取同一配置
+- `port`：Central 监听端口（WebSocket），默认 18799；Central 与 Bridge 读取同一配置
 
 ## 会话层级关系
 
@@ -201,15 +201,35 @@ S1
 └── S1-2
 ```
 
-## 通信需求（技术方案待确认）
+## 通信与控制通道
 
-中枢与 Bridge 需要完成以下双向通信：
+Central 只做监控决策，不直接与 OpenCode HTTP/SDK 通信。所有 OpenCode 原生操作（查会话 / 状态 / abort / 注入提醒 / 执行命令 / 归档读写）一律由 Bridge 转发。
 
-- Bridge 向中枢注册，并上报会话活动、pause 和 `/wogo` 命令
-- 中枢要求 Bridge 向指定 session 注入提醒或执行 abort
-- 中枢判断 Bridge 是否仍连接，以及 OpenCode 是否仍可用
+Bridge 与 Central 之间维持一条长连接：
 
-监听端口从 `~/.wogo/config.json` 读取，默认 18799。具体协议、端点、心跳方式、重试和幂等策略留到技术设计阶段确认。
+- 连接方式：Bridge 启动后向 `ws://localhost:<port>/bridge` 主动发起 WebSocket
+- 端口：从 `~/.wogo/config.json` 的 `port` 字段读取，默认 18799
+- 心跳：Bridge 每 10~15 秒发一次心跳帧；Central 用短 lease 超时判定 Bridge 离线
+- 注册载荷（最小全集）：`bridgeInstanceID`（重启会变）、Bridge 版本、`project.id`、`directory`、`worktree`、`serverUrl`、OpenCode 版本、能力列表、启动 nonce
+- 注销：OpenCode 调插件 `dispose` 时 Bridge 尽力发注销帧；Central 不把它作为唯一依据，仍以 lease 超时为最终判定
+
+Central ↔ Bridge 双向消息（WebSocket JSON 帧）：
+
+| 方向 | 用途 |
+|------|------|
+| Bridge → Central | 注册、心跳、`active` / `pause` / `command` 事件、`wogo_pause` 工具调用结果、`/wogo` 自定义工具调用结果、OpenCode 操作响应（用于轮询查询 / abort / promptAsync）、注销 |
+| Central → Bridge | 提醒下发、abort 指令、`/wogo` 执行回执、其他需要 Bridge 转发给 OpenCode 的指令 |
+
+Central 通过 Bridge 转发的 OpenCode 原生操作：
+
+- `GET /session/status`：取非 idle 会话状态映射（idle 不存在视为静默）
+- `GET /session/:id`、`GET /session/:id/messages`：单个会话及其消息
+- `POST /session/:id/abort`：达到 `reminderLimit` 时中止该 session
+- `POST /session/:id/prompt_async`（`noReply: false`）：注入提醒；提醒文本作为 user message parts 提交
+- `POST /session/:id/command`：执行已注册 slash command（如有需要）
+- `PATCH /session/:id`：包含 `time.archived` 的更新（用于归档字段读写，官方 v1 生成类型落后，Bridge 锁定 `@opencode-ai/sdk/v2` 或局部补类型）
+
+存活判定只看 Bridge：OpenCode 活着但 Bridge 未加载 / 初始化失败会被合并视为 Bridge 不可用，触发 1 小时 Sheet 宽限期。该限制已知，不再额外加 health 探测。
 
 ## 事件处理
 
@@ -273,13 +293,13 @@ Bridge 同时支持工具调用和文字标记（工具优先）。`wogo_pause` 
   
   4. 队列派发（FIFO，并发 1~2）：
      - 从队列取出一个 session
-     - 中枢通知 Bridge 向目标 session 注入提醒（具体通信方式待确认）
-     - Bridge 用 promptAsync 把提醒文本注入该 session
+     - Central 通过 WebSocket 下发提醒指令
+     - Bridge 调 OpenCode `prompt_async`（`noReply: false`）把提醒文本注入该 session
      - 注入成功后 → reminderedCount++
   
   5. 提醒上限处理：
      - reminderedCount >= reminderLimit：
-       - 中枢通知 Bridge 中止该 session（具体通信方式待确认）
+       - Central 通过 WebSocket 下发 abort 指令
        - 从 Sheet 移除该 session（连同子树）
        - 在 TUI 标注已 abort
 ```
@@ -317,7 +337,7 @@ function walkDFS(node):
 
 ## abort 语义
 
-达 `reminderLimit` 后，中枢通知 Bridge，Bridge 调用 OpenCode 的 session abort 能力终止该 session（非调系统 API）。具体通信方式待确认。
+达 `reminderLimit` 后，Central 通过 WebSocket 下发 abort 指令，Bridge 调用 OpenCode 的 session abort 能力终止该 session（非调系统 API）。
 
 **目的**：如果是子 session，主 session 才能感知到并重新派活；如果不 abort，主 session 会一直等子 session。
 
@@ -356,49 +376,49 @@ Session Activity Sheet 只存在内存中，不做持久化。
 
 **Session Activity Sheet 展示**：
 
-- 显示中枢是否正在工作
+- 显示 Central 是否正在工作
 - 显示当前连接的 Bridge 数量；未来支持多个 Bridge 时可以切换
 - 每个节点以动态 `sessionName` 作为标题；内部仍以 `sessionID` 作为唯一校验键
 - 名称为空或暂时查不到时，标题直接显示完整 `sessionID`
 - 节点展示距上次活动时间、提醒阈值、已提醒次数和最近轮询结果
 - session 级错误跟随对应节点展示；下一次查询成功时立即清除
 - 系统级错误显示在界面底部，不设置通用事件日志面板
-- 检测到第二个 Bridge 时显示全屏阻断错误并暂停中枢，用户处理后再恢复
+- 检测到第二个 Bridge 时显示全屏阻断错误并暂停 Central，用户处理后再恢复
 
 具体布局、按键、刷新频率和视觉风格留到 TUI 技术设计阶段确认。
 
 ## Bridge 安装
 
-中枢提供 `wogo install-bridge` 子命令：
+Central 提供 `wogo install-bridge` 子命令：
 
 1. 检测 OpenCode 安装位置
 2. 把 Bridge 文件复制到 OpenCode 插件目录（具体路径待定）
 3. 重启 OpenCode
-4. 中枢启动时检测 OpenCode 是否已安装 Bridge，未装则提示用户跑该命令
+4. Central 启动时检测 OpenCode 是否已安装 Bridge，未装则提示用户跑该命令
 
 未来安装细节在技术实施阶段定。
 
 ## 组件分工
 
-### WOGO 中枢（终端后台进程）
+### WOGO Central（终端后台进程）
 
 - 维护 Session Activity Sheet / 阈值表 / 全局配置
-- 本地通信服务（具体方式待确认）
-- 每 `pollIntervalSec` 秒轮询
+- WebSocket 服务监听 Bridge 连接
+- 每 `pollIntervalSec` 秒轮询（通过 Bridge 转发查 OpenCode）
 - 深度优先提醒队列（FIFO，并发 1~2）
-- abort 处理
+- 通过 Bridge 下发 abort 指令
 - TUI 实时刷新
 - 提供 `install-bridge` 子命令
 
 ### Bridge 插件（OpenCode 插件）
 
-- 启动时向中枢注册
-- 监听 OpenCode 事件
-- 注册 `/wogo` 斜杠命令（输 `/` 出现候选）
-- 注册 `wogo_pause` 工具
-- 上报事件到中枢
-- 接收中枢指令执行（remind / abort）
-- 参与连接探活（具体方式待确认）
+- 启动时向 Central 注册并维持 WebSocket
+- 监听 OpenCode 事件（`event` hook）并转发到 Central
+- 注册 `wogo_pause` custom tool（agent 调用时上报 pause）
+- 注册 `wogo` custom tool（参数 N 分钟；Central 在 WebSocket 上收到后改阈值表 + Sheet）；不在 slash command 里同步注册
+- 调用 OpenCode 原生 HTTP API 完成 Central 下发的提醒注入、abort、状态查询和归档读写；统一使用 `@opencode-ai/sdk/v2` 或局部补类型
+- 心跳保活（每 10~15 秒）
+- 尽力在 `dispose` 时发注销帧
 
 ## 已确认规则
 
@@ -409,16 +429,19 @@ Session Activity Sheet 只存在内存中，不做持久化。
 5. 只保留 pause，不引入 done
 6. 提醒超 `reminderLimit`（默认 10）→ abort 该 session + 移除子树
 7. 子 session 的 `parentID` 由 Bridge 在上报时附带
-8. Session Activity Sheet 不持久化；中枢重启后靠新的非 pause 活动重建。阈值表持久化
+8. Session Activity Sheet 不持久化；Central 重启后靠新的非 pause 活动重建。阈值表持久化
 9. 提醒队列 FIFO，一次最多并发 1~2 个
 10. 第一版只对接 OpenCode（一对一，多 Bridge 报错）
 11. 阈值表与全局配置表分两个文件
 12. Sheet 中 session 不存 `state` 字段，"是否在表里"就是状态
 13. Bridge 不重启 OpenCode 进程，只 abort session（通过 Bridge 调 OpenCode 能力）
-14. Bridge 短暂断开不清空 Sheet；Bridge 与 OpenCode 同时不可用超过 1 小时才清空
-15. 端口从配置文件读，默认 18799
+14. Bridge 短暂断开不清空 Sheet；Bridge lease 超时后进入 1 小时 Sheet 宽限期
+15. Central 与 Bridge 通过 WebSocket 连接，端口从配置文件读，默认 18799
 16. pause 调用失败不兜底
 17. 所有 session 查询异常统一防抖；连续达到 `queryFailureLimit` 才移除，成功后计数清零
 18. TUI 默认显示 Bridge 列表，进入后查看实时 Sheet；第一版只读导航
 19. TUI 用动态 session 名称展示节点，名称不可用时显示完整 ID
 20. session 错误跟随节点，系统级错误显示在底部；第二 Bridge 触发全屏阻断错误
+21. Central 不直接调 OpenCode HTTP；所有原生操作由 Bridge 转发
+22. Bridge 注册时携带最小全集身份信息（bridgeInstanceID、project、directory、worktree、serverUrl、OpenCode 版本、能力、nonce）
+23. `wogo` 只注册为 custom tool，不同步注册为 slash command
