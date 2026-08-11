@@ -1,0 +1,74 @@
+// Custom tool: `wogo`. The agent (or user) invokes it with a minute count to
+// set the per-session quiet threshold override. We forward the call as a
+// FRAME.ToolWogo to Central so it can update both the in-memory sheet and
+// the persistent overrides file.
+//
+// Validation is hand-written because the bridge does not depend on zod; the
+// runtime does no schema enforcement either (see wsclient comment — args is
+// `{}`, schema path is empty), so we own the contract here.
+
+import { FRAME, type Envelope, type WogoToolPayload } from "../protocol/protocol.js";
+
+/** Narrow context the plugin runtime hands us. We only need sessionID. */
+export interface WogoToolContext {
+  sessionID: string;
+}
+
+/** Loose type for the tool body, matching what OpenCode passes through. */
+export type WogoArgs = Record<string, unknown>;
+
+export type SendFrame = <P>(env: Envelope<P>) => boolean;
+
+export interface WogoToolDefinition {
+  description: string;
+  args: Record<string, unknown>;
+  execute(args: WogoArgs, ctx: WogoToolContext): Promise<{ ok: true }>;
+}
+
+const MIN_MINUTES = 1;
+const MAX_MINUTES = 1440;
+
+export function makeWogoTool(send: SendFrame): WogoToolDefinition {
+  return {
+    description:
+      "Set the WOGO quiet threshold (in minutes) for the current session. " +
+      `Accepts an integer in [${MIN_MINUTES}, ${MAX_MINUTES}]. The override ` +
+      "is persisted by Central and applied to the next quiet-window poll.",
+    args: {},
+    async execute(rawArgs, ctx) {
+      const minutes = parseMinutes(rawArgs.minutes);
+      const payload: WogoToolPayload = {
+        sessionID: ctx.sessionID,
+        minutes,
+      };
+      const sent = send<WogoToolPayload>({
+        type: FRAME.ToolWogo,
+        ts: Math.floor(Date.now() / 1000),
+        payload,
+      });
+      if (!sent) {
+        // Central is offline; still return ok so the agent's loop isn't
+        // blocked on us — Central's overrides file will be out of sync
+        // until reconnect, but the next poll cycle will catch up via the
+        // regular active-event heartbeat.
+      }
+      return { ok: true };
+    },
+  };
+}
+
+function parseMinutes(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) {
+    throw new Error(`wogo: minutes must be a number, got ${String(value)}`);
+  }
+  if (!Number.isInteger(n)) {
+    throw new Error(`wogo: minutes must be an integer, got ${n}`);
+  }
+  if (n < MIN_MINUTES || n > MAX_MINUTES) {
+    throw new Error(
+      `wogo: minutes must be in [${MIN_MINUTES}, ${MAX_MINUTES}], got ${n}`,
+    );
+  }
+  return n;
+}

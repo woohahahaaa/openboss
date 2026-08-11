@@ -1,0 +1,326 @@
+// Package installer provides the WOGO install-bridge command's pure logic:
+// locating the OpenCode home directory, resolving the bridge source bundle,
+// copying it into <opencode-home>/plugins, and best-effort restarting the
+// OpenCode process. All filesystem and process operations are injectable
+// through value-typed seams so the package can be tested without touching
+// the host environment.
+//
+// The package is split across two files:
+//
+//   - installer.go owns the public API (Detect, Apply, RestartOpenCode),
+//     the typed data shapes, and the filesystem-only logic.
+//   - runner.go owns the process-control Runner abstraction and the
+//     default implementation backed by pgrep / proc signals / exec.
+package installer
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// PlanAction values describe what Detect decided about the OpenCode home.
+const (
+	// ActionInstall means the OpenCode home already existed and the bridge
+	// will be installed (or overwritten) in place.
+	ActionInstall = "install"
+	// ActionCreate means no OpenCode home existed; Detect created one and
+	// the bridge will be installed into the new location.
+	ActionCreate = "create"
+)
+
+// defaultBridgeFile is the entry-point filename expected inside the bridge
+// source directory.
+const defaultBridgeFile = "index.js"
+
+// defaultBridgeMap is the optional source map sibling of defaultBridgeFile.
+const defaultBridgeMap = "index.js.map"
+
+// Sentinel errors exposed for callers that need to branch on cause.
+var (
+	// ErrBridgeSourceNotFound is returned (wrapped) when Detect cannot
+	// locate the bridge bundle in any of the search paths.
+	ErrBridgeSourceNotFound = errors.New("installer: bridge source not found")
+	// ErrNoHomeAnchor is returned when neither XDG_CONFIG_HOME nor HOME
+	// is available, so no candidate opencode home can be resolved.
+	ErrNoHomeAnchor = errors.New("installer: neither XDG_CONFIG_HOME nor HOME is set")
+)
+
+// SourceFile describes one file to be copied from disk into the plugins
+// directory during Apply.
+type SourceFile struct {
+	// Path is the absolute path to read from.
+	Path string
+	// Base is the destination filename (basename) inside PluginsDir.
+	Base string
+}
+
+// InstallPlan is the value produced by Detect and consumed by Apply.
+// All paths are absolute.
+type InstallPlan struct {
+	// Action is ActionInstall or ActionCreate.
+	Action string
+	// OpenCodeDir is the resolved (and possibly newly created) opencode home.
+	OpenCodeDir string
+	// PluginsDir is <OpenCodeDir>/plugins. Detect ensures it exists.
+	PluginsDir string
+	// Files is the ordered list of files to copy.
+	Files []SourceFile
+}
+
+// DetectInput is the set of environment values Detect needs. Callers
+// (typically cmd/install-bridge) gather these from os.Getenv, os.UserHomeDir,
+// os.Getwd, and os.Executable so the pure detection logic stays testable.
+type DetectInput struct {
+	// XDGConfigHome is the value of $XDG_CONFIG_HOME (may be empty).
+	XDGConfigHome string
+	// HomeDir is the value of $HOME (may be empty).
+	HomeDir string
+	// WorkingDir is the current working directory.
+	WorkingDir string
+	// ExeDir is the directory containing the running binary.
+	ExeDir string
+	// Env is the raw process environment, scanned for WOGO_BRIDGE_DIR.
+	Env []string
+}
+
+// SourceError carries the list of paths Detect tried when it could not
+// locate a bridge bundle. It satisfies errors.Is(ErrBridgeSourceNotFound).
+type SourceError struct {
+	Tried []string
+}
+
+// Error implements error.
+func (e *SourceError) Error() string {
+	return fmt.Sprintf("installer: bridge source not found in any of: %s",
+		strings.Join(e.Tried, ", "))
+}
+
+// Is reports whether the target is ErrBridgeSourceNotFound.
+func (e *SourceError) Is(target error) bool {
+	return target == ErrBridgeSourceNotFound
+}
+
+// Detect builds an InstallPlan by resolving the OpenCode home directory and
+// locating the bridge source bundle. The context is reserved for future
+// cancellation hooks; the current implementation does not block on I/O.
+//
+// When the opencode home does not exist, Detect creates it and the plugins
+// subdirectory, and reports Action "create". When it does exist, Detect
+// ensures only the plugins subdirectory exists and reports Action "install".
+func Detect(ctx context.Context, in DetectInput) (InstallPlan, error) {
+	_ = ctx // reserved
+
+	home, preExisted, err := resolveOpenCodeHome(in)
+	if err != nil {
+		return InstallPlan{}, err
+	}
+
+	pluginsDir := filepath.Join(home, "plugins")
+	if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
+		return InstallPlan{}, fmt.Errorf("installer: create plugins dir %q: %w", pluginsDir, err)
+	}
+
+	files, err := resolveBridgeFiles(in)
+	if err != nil {
+		return InstallPlan{}, err
+	}
+
+	action := ActionInstall
+	if !preExisted {
+		action = ActionCreate
+	}
+	return InstallPlan{
+		Action:      action,
+		OpenCodeDir: home,
+		PluginsDir:  pluginsDir,
+		Files:       files,
+	}, nil
+}
+
+// resolveOpenCodeHome returns the first existing opencode home candidate
+// (and whether it pre-existed) or, if none exist, the preferred path to
+// create. It returns ErrNoHomeAnchor when no anchor (XDG or HOME) is set.
+func resolveOpenCodeHome(in DetectInput) (string, bool, error) {
+	candidates := openCodeHomeCandidates(in)
+	for _, c := range candidates {
+		if info, err := os.Stat(c); err == nil && info.IsDir() {
+			return c, true, nil
+		}
+	}
+	if len(candidates) == 0 {
+		return "", false, ErrNoHomeAnchor
+	}
+	return candidates[0], false, nil
+}
+
+// openCodeHomeCandidates builds the ordered list of opencode home paths
+// in priority order: $XDG_CONFIG_HOME/opencode, $HOME/.config/opencode,
+// $HOME/.opencode. Empty anchors are skipped.
+func openCodeHomeCandidates(in DetectInput) []string {
+	var all []string
+	if in.XDGConfigHome != "" {
+		all = append(all, filepath.Join(in.XDGConfigHome, "opencode"))
+	}
+	if in.HomeDir != "" {
+		all = append(all, filepath.Join(in.HomeDir, ".config", "opencode"))
+		all = append(all, filepath.Join(in.HomeDir, ".opencode"))
+	}
+	return all
+}
+
+// resolveBridgeFiles locates the bridge source bundle. The order is:
+//  1. WOGO_BRIDGE_DIR (when set, must be valid; we do not silently fall back).
+//  2. <ExeDir>/bridge/dist.
+//  3. <WorkingDir>/bridge/dist.
+func resolveBridgeFiles(in DetectInput) ([]SourceFile, error) {
+	tried := make([]string, 0, 3)
+	if override := envLookup(in.Env, "WOGO_BRIDGE_DIR"); override != "" {
+		tried = append(tried, override)
+		files, err := collectBridgeFiles(override)
+		if err != nil {
+			return nil, &SourceError{Tried: tried}
+		}
+		return files, nil
+	}
+
+	exeDir := filepath.Join(in.ExeDir, "bridge", "dist")
+	tried = append(tried, exeDir)
+	if files, err := collectBridgeFiles(exeDir); err == nil {
+		return files, nil
+	}
+
+	cwdDir := filepath.Join(in.WorkingDir, "bridge", "dist")
+	tried = append(tried, cwdDir)
+	if files, err := collectBridgeFiles(cwdDir); err == nil {
+		return files, nil
+	}
+
+	return nil, &SourceError{Tried: tried}
+}
+
+// collectBridgeFiles returns the [index.js, index.js.map?] pair for the
+// given directory, or an error if the entry-point file is missing.
+func collectBridgeFiles(dir string) ([]SourceFile, error) {
+	entry := filepath.Join(dir, defaultBridgeFile)
+	if info, err := os.Stat(entry); err != nil || info.IsDir() {
+		return nil, fmt.Errorf("no %s in %q", defaultBridgeFile, dir)
+	}
+	files := []SourceFile{{Path: entry, Base: defaultBridgeFile}}
+	if info, err := os.Stat(filepath.Join(dir, defaultBridgeMap)); err == nil && !info.IsDir() {
+		files = append(files, SourceFile{Path: filepath.Join(dir, defaultBridgeMap), Base: defaultBridgeMap})
+	}
+	return files, nil
+}
+
+// Apply copies each file in plan.Files into plan.PluginsDir. Existing
+// files are overwritten and the destination mode is set to 0o644. The
+// plugins directory is created if it is missing.
+func Apply(plan InstallPlan) error {
+	if err := os.MkdirAll(plan.PluginsDir, 0o755); err != nil {
+		return fmt.Errorf("installer: create plugins dir %q: %w", plan.PluginsDir, err)
+	}
+	for _, f := range plan.Files {
+		dest := filepath.Join(plan.PluginsDir, f.Base)
+		if err := copyFile(f.Path, dest, 0o644); err != nil {
+			return fmt.Errorf("installer: copy %s -> %s: %w", f.Path, dest, err)
+		}
+	}
+	return nil
+}
+
+// copyFile writes the contents of src to dst with the given mode,
+// truncating dst if it exists. Source and destination are assumed to
+// be regular files. The mode is enforced via os.Chmod because
+// O_CREATE only applies the mode on file creation — pre-existing
+// destinations would otherwise keep their old mode.
+func copyFile(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src) // #nosec G304 -- paths are validated by the caller
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode) // #nosec G304
+	if err != nil {
+		return err
+	}
+
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	return os.Chmod(dst, mode)
+}
+
+// RestartOpenCode is the best-effort, idempotent restart procedure for
+// the opencode process. It is a no-op when opencode is not running. When
+// opencode is running, every live PID receives SIGTERM, the routine
+// waits up to 3 seconds, SIGKILLs anything still alive, and finally
+// spawns a fresh opencode — provided the binary is on PATH. If it is
+// not on PATH, the logger receives a manual-restart instruction and
+// the function returns nil.
+//
+// The supplied Runner encapsulates all process operations so the logic
+// can be exercised end-to-end in tests. The logger must not be nil; pass
+// log.New(io.Discard, "", 0) in tests that do not care about output.
+func RestartOpenCode(r Runner, logger *log.Logger) error {
+	if logger == nil {
+		return errors.New("installer: RestartOpenCode requires a non-nil logger")
+	}
+
+	pids, err := r.FindPIDs("opencode")
+	if err != nil {
+		return fmt.Errorf("installer: detect opencode: %w", err)
+	}
+	if len(pids) == 0 {
+		return nil
+	}
+
+	for _, pid := range pids {
+		if err := r.Terminate(pid); err != nil {
+			logger.Printf("installer: send SIGTERM to pid %d: %v", pid, err)
+		}
+	}
+
+	for _, pid := range pids {
+		alive, err := r.WaitTerminated(pid, defaultGrace)
+		if err != nil {
+			return fmt.Errorf("installer: wait for pid %d: %w", pid, err)
+		}
+		if alive {
+			if err := r.Kill(pid); err != nil {
+				logger.Printf("installer: send SIGKILL to pid %d: %v", pid, err)
+			}
+		}
+	}
+
+	if !r.OnPath("opencode") {
+		logger.Printf("installer: opencode is not on PATH; please restart it manually")
+		return nil
+	}
+	if err := r.Spawn("opencode"); err != nil {
+		return fmt.Errorf("installer: spawn opencode: %w", err)
+	}
+	return nil
+}
+
+// envLookup returns the value of key in a process-style "KEY=VALUE" env
+// slice, or "" if the key is not present.
+func envLookup(env []string, key string) string {
+	prefix := key + "="
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			return entry[len(prefix):]
+		}
+	}
+	return ""
+}

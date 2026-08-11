@@ -1,0 +1,166 @@
+// WebSocket client to Central. Owns the socket lifecycle and exposes
+// send/on/disconnect. We rely on the runtime's global WebSocket (Node ≥22
+// ships one in undici, Bun ships one natively) so we don't need the `ws`
+// package as a runtime dep — `ws` lives in devDependencies for tooling
+// only.
+//
+// Reconnect is driven by an exponential backoff with a 30-second cap, and
+// the loop is paused the moment `disconnect()` is called so dispose()
+// doesn't leave zombie reconnects behind.
+
+import type { Envelope, FrameType } from "./protocol/protocol.js";
+import type { BridgeState } from "./state.js";
+
+export type FrameHandler = (env: Envelope) => void;
+
+export interface WsClientOptions {
+  url: string;
+  state: BridgeState;
+  /** Called once the socket has opened. Used by index.ts to send register. */
+  onOpen: () => void;
+  /** Called for every parsed incoming envelope. */
+  onMessage: (env: Envelope) => void;
+  /** Called when the socket closes (after the first connect attempt). */
+  onClose: (code: number, reason: string) => void;
+}
+
+const BACKOFF_INITIAL_MS = 500;
+const BACKOFF_MAX_MS = 30_000;
+
+export class WsClient {
+  private ws: WebSocket | null = null;
+  private handlers = new Map<FrameType, Set<FrameHandler>>();
+  private retryDelay = BACKOFF_INITIAL_MS;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private closedByUs = false;
+  private readonly opts: WsClientOptions;
+
+  constructor(opts: WsClientOptions) {
+    this.opts = opts;
+  }
+
+  /** Kick off the first connection and start the reconnect loop. */
+  start(): void {
+    this.closedByUs = false;
+    this.connect();
+  }
+
+  /** Register a handler for a single frame type. Multiple handlers allowed. */
+  on(type: FrameType, handler: FrameHandler): void {
+    let set = this.handlers.get(type);
+    if (set === undefined) {
+      set = new Set();
+      this.handlers.set(type, set);
+    }
+    set.add(handler);
+  }
+
+  /** Best-effort JSON send. Returns false if the socket isn't open. */
+  send<P>(env: Envelope<P>): boolean {
+    const ws = this.ws;
+    if (ws === null || ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    try {
+      ws.send(JSON.stringify(env));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Tear down the socket and stop reconnecting. Idempotent. */
+  disconnect(): void {
+    this.closedByUs = true;
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    if (this.ws !== null) {
+      try {
+        this.ws.close(1000, "bridge-dispose");
+      } catch {
+        // Already closing — fine.
+      }
+      this.ws = null;
+    }
+    this.handlers.clear();
+  }
+
+  private connect(): void {
+    if (this.closedByUs) return;
+    this.opts.state.setConnecting();
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(this.opts.url);
+    } catch (err) {
+      // Construction itself failed (bad URL, etc.) — schedule a retry.
+      this.opts.onClose(-1, String((err as Error).message ?? err));
+      this.scheduleRetry();
+      return;
+    }
+    this.ws = ws;
+
+    ws.addEventListener("open", () => {
+      // Reset backoff — a successful open means the last failure is behind us.
+      this.retryDelay = BACKOFF_INITIAL_MS;
+      try {
+        this.opts.onOpen();
+      } catch {
+        // Caller-side bug, not transport — don't crash the socket.
+      }
+    });
+
+    ws.addEventListener("message", (ev: MessageEvent) => {
+      const data = ev.data;
+      if (typeof data !== "string") return; // binary frames aren't part of our protocol.
+      let env: Envelope;
+      try {
+        env = JSON.parse(data) as Envelope;
+      } catch {
+        return; // Malformed frame — drop silently.
+      }
+      if (typeof env?.type !== "string") return;
+      this.opts.onMessage(env);
+      const set = this.handlers.get(env.type as FrameType);
+      if (set === undefined) return;
+      for (const h of set) {
+        try {
+          h(env);
+        } catch {
+          // A handler bug must not take down the rest.
+        }
+      }
+    });
+
+    // The runtime's WebSocket handles ping/pong automatically (Node 22's
+    // undici client and Bun both reply to server pings without a public
+    // pong() API), so we don't subscribe here — there's no portable hook.
+
+    ws.addEventListener("close", (ev) => {
+      this.ws = null;
+      if (this.closedByUs) return;
+      const closeEvent = ev as { code?: number; reason?: string };
+      const code = typeof closeEvent.code === "number" ? closeEvent.code : -1;
+      const reason =
+        typeof closeEvent.reason === "string" ? closeEvent.reason : "";
+      this.opts.onClose(code, reason);
+      this.scheduleRetry();
+    });
+
+    ws.addEventListener("error", () => {
+      // The browser/Node WebSocket will follow with a close event; let the
+      // close handler drive the reconnect so we don't double-schedule.
+    });
+  }
+
+  private scheduleRetry(): void {
+    if (this.closedByUs) return;
+    const delay = this.retryDelay;
+    this.retryDelay = Math.min(this.retryDelay * 2, BACKOFF_MAX_MS);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.connect();
+    }, delay);
+  }
+}

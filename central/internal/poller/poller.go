@@ -1,0 +1,290 @@
+// Package poller runs the periodic existence-check loop for the Session
+// Activity Sheet. On every tick it queries the Bridge for each known session,
+// records the result on the sheet, prunes sessions that have failed too many
+// times in a row, advances lastActivityAgo, and hands leaf nodes that have
+// gone quiet to the reminder queue.
+package poller
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/woohahahaaa/wogo/central/internal/protocol"
+	"github.com/woohahahaaa/wogo/central/internal/sheet"
+)
+
+// PollerCfg holds the runtime knobs the polling loop reads.
+type PollerCfg struct {
+	// PollIntervalSec is the wall-clock seconds between two cycles.
+	PollIntervalSec int
+	// QueryFailureLimit is the consecutive failure count that triggers a prune.
+	QueryFailureLimit int
+	// ReminderLimit is the maximum number of reminders per session before abort.
+	ReminderLimit int
+	// Concurrency caps in-flight bridge requests per cycle (default 4).
+	Concurrency int
+	// RequestTimeoutSec bounds each bridge request.
+	RequestTimeoutSec int
+}
+
+// SheetAPI is the narrow view the Poller needs on the activity sheet.
+// Defined here so the sheet package does not have to import poller.
+type SheetAPI interface {
+	// Snapshot returns the top-level nodes of the sheet tree.
+	Snapshot() []*sheet.Node
+	// All returns every node in the sheet (any depth) for bulk operations.
+	All() []*sheet.Node
+	// Find looks up a node by its session ID.
+	Find(id string) (*sheet.Node, bool)
+	// UpsertActive ensures a node exists and marks it active just now.
+	UpsertActive(id, parent string, now int64) *sheet.Node
+	// MarkPollResult records the outcome of the most recent poll for a node.
+	// ok=true clears the failure counter; ok=false increments it and stores status.
+	MarkPollResult(id, status string, ok bool)
+	// UpdateSessionName overwrites the dynamic name on a node.
+	UpdateSessionName(id, name string)
+	// Remove deletes a node and its residual subtree.
+	Remove(id string)
+}
+
+// BridgeAPI is the narrow view the Poller needs on the connected bridge.
+type BridgeAPI interface {
+	// IsConnected reports whether at least one bridge is currently registered.
+	// When false the Poller skips the cycle to avoid mass-pruning the sheet
+	// during the design-mandated 1h bridge outage grace period.
+	IsConnected() bool
+	// RequestSessionList asks the bridge for every session it knows about.
+	RequestSessionList(ctx context.Context) ([]protocol.OCSession, error)
+	// RequestSessionGet asks the bridge for a single session by ID.
+	RequestSessionGet(ctx context.Context, id string) (*protocol.OCSession, error)
+	// RequestStatus asks the bridge for the busy/idle map of all sessions.
+	RequestStatus(ctx context.Context) (*protocol.OCStatus, error)
+}
+
+// OverridesAPI is the narrow view the Poller needs on the user threshold table.
+// Currently reserved: the event path applies overrides on upsert, so the Poller
+// only re-checks them for self-heal on each cycle.
+type OverridesAPI interface {
+	// Lookup returns the user-defined quietSeconds for a sessionID, if any.
+	Lookup(sessionID string) (quietSeconds int, found bool)
+}
+
+// Enqueuer is the narrow view the Poller needs on the reminder queue.
+type Enqueuer interface {
+	// Enqueue hands a node off to the reminder dispatcher.
+	Enqueue(node *sheet.Node)
+	// Notify wakes the dispatcher (used after batched updates).
+	Notify()
+}
+
+// Logger is the structured-logging callback the Poller uses for all output.
+// Pass nil to silence the poller.
+type Logger func(format string, args ...interface{})
+
+// Poller drives the periodic existence-check loop. Construct with New, then
+// call Run in a dedicated goroutine; it returns when ctx is cancelled.
+type Poller struct {
+	sheet     SheetAPI
+	bridge    BridgeAPI
+	overrides OverridesAPI
+	enqueuer  Enqueuer
+	cfg       PollerCfg
+	logf      Logger
+}
+
+// New builds a Poller with the given dependencies. logf may be nil.
+func New(s SheetAPI, b BridgeAPI, cfg PollerCfg, ov OverridesAPI, eq Enqueuer, logf Logger) *Poller {
+	if logf == nil {
+		logf = func(string, ...interface{}) {}
+	}
+	if cfg.Concurrency <= 0 {
+		cfg.Concurrency = 4
+	}
+	if cfg.QueryFailureLimit <= 0 {
+		cfg.QueryFailureLimit = 3
+	}
+	if cfg.PollIntervalSec <= 0 {
+		cfg.PollIntervalSec = 30
+	}
+	if cfg.RequestTimeoutSec <= 0 {
+		cfg.RequestTimeoutSec = 10
+	}
+	return &Poller{
+		sheet:     s,
+		bridge:    b,
+		overrides: ov,
+		enqueuer:  eq,
+		cfg:       cfg,
+		logf:      logf,
+	}
+}
+
+// Run blocks until ctx is cancelled, driving a poll cycle every PollIntervalSec.
+// The first cycle runs immediately; subsequent cycles are wall-clock spaced.
+func (p *Poller) Run(ctx context.Context) {
+	interval := time.Duration(p.cfg.PollIntervalSec) * time.Second
+
+	// Run one cycle up front so freshly started Central catches up immediately.
+	p.pollOnce(ctx)
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			p.pollOnce(ctx)
+		}
+	}
+}
+
+// pollOnce runs a single poll cycle. It is safe to call from a single goroutine
+// only; Run is the canonical caller.
+func (p *Poller) pollOnce(ctx context.Context) {
+	// Skip when no bridge is connected so we do not mass-prune the sheet
+	// during the design-mandated 1h bridge outage grace period.
+	if !p.bridge.IsConnected() {
+		return
+	}
+
+	snapshot := p.sheet.Snapshot()
+	if len(snapshot) == 0 {
+		return
+	}
+
+	// 1) Collect every session ID via DFS so we can issue parallel polls.
+	allIDs := collectIDs(snapshot)
+	if len(allIDs) == 0 {
+		return
+	}
+
+	// 2) Dispatch concurrent polls, capped by cfg.Concurrency.
+	type result struct {
+		id      string
+		session *protocol.OCSession
+		err     error
+	}
+	results := make(chan result, len(allIDs))
+	sem := make(chan struct{}, p.cfg.Concurrency)
+	var wg sync.WaitGroup
+
+	for _, id := range allIDs {
+		wg.Add(1)
+		id := id
+		go func() {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+			reqCtx, cancel := context.WithTimeout(ctx, time.Duration(p.cfg.RequestTimeoutSec)*time.Second)
+			defer cancel()
+			sess, err := p.bridge.RequestSessionGet(reqCtx, id)
+			results <- result{id: id, session: sess, err: err}
+		}()
+	}
+
+	wg.Wait()
+	close(results)
+
+	// 3) Record poll outcomes on the sheet.
+	for r := range results {
+		if r.err != nil {
+			p.sheet.MarkPollResult(r.id, "error", false)
+			p.logf("poller: %s: %v", r.id, r.err)
+			continue
+		}
+		if r.session == nil {
+			p.sheet.MarkPollResult(r.id, "not_found", false)
+			continue
+		}
+		if r.session.Archived != nil && *r.session.Archived > 0 {
+			p.sheet.MarkPollResult(r.id, "archived", false)
+			continue
+		}
+		p.sheet.MarkPollResult(r.id, "ok", true)
+		if r.session.Title != "" {
+			p.sheet.UpdateSessionName(r.id, r.session.Title)
+		}
+	}
+
+	// 4) Prune anything that has crossed the consecutive-failure threshold.
+	// We re-snapshot because the sheet may have been mutated above.
+	for _, root := range p.sheet.Snapshot() {
+		p.pruneFailed(root)
+	}
+
+	// 5) Advance lastActivityAgo, self-heal overrides, and enqueue reminders.
+	for _, root := range p.sheet.Snapshot() {
+		p.walkAndEnqueue(root)
+	}
+	p.enqueuer.Notify()
+}
+
+// pruneFailed recursively removes nodes whose failure count has crossed the
+// configured limit. The sheet's Remove handles the residual subtree.
+func (p *Poller) pruneFailed(n *sheet.Node) {
+	if n == nil {
+		return
+	}
+	for _, child := range n.Children {
+		p.pruneFailed(child)
+	}
+	if n.QueryFailureCount >= p.cfg.QueryFailureLimit {
+		p.sheet.Remove(n.SessionID)
+	}
+}
+
+// walkAndEnqueue performs a depth-first walk: children first, then the node.
+// At each node it advances lastActivityAgo, self-heals the override, and if
+// the node qualifies as a quiet leaf, hands it to the reminder queue.
+func (p *Poller) walkAndEnqueue(n *sheet.Node) {
+	if n == nil {
+		return
+	}
+	for _, child := range n.Children {
+		p.walkAndEnqueue(child)
+	}
+
+	// Self-heal: if the user has updated an override since this node was last
+	// refreshed, adopt the new threshold. Cheap because the override table is
+	// in memory and small.
+	if p.overrides != nil {
+		if q, ok := p.overrides.Lookup(n.SessionID); ok && q != n.QuietSeconds {
+			n.QuietSeconds = q
+		}
+	}
+
+	n.LastActivityAgo += p.cfg.PollIntervalSec
+
+	// Reminder gate from the design: quiet AND not yet capped AND leaf.
+	if n.LastActivityAgo >= n.QuietSeconds &&
+		n.ReminderedCount < p.cfg.ReminderLimit &&
+		len(n.Children) == 0 {
+		p.enqueuer.Enqueue(n)
+	}
+}
+
+// collectIDs walks the tree depth-first and returns every node's session ID.
+func collectIDs(roots []*sheet.Node) []string {
+	var out []string
+	var walk func(n *sheet.Node)
+	walk = func(n *sheet.Node) {
+		if n == nil {
+			return
+		}
+		out = append(out, n.SessionID)
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	for _, r := range roots {
+		walk(r)
+	}
+	return out
+}

@@ -1,0 +1,300 @@
+// OpenCode plugin entry. Connects to the WOGO Central watchdog and forwards
+// OpenCode events + tool calls; routes Central's incoming oc.* requests back
+// into the OpenCode SDK. @opencode-ai/plugin isn't a runtime dep, so we
+// declare narrow local interfaces for the plugin surface we touch.
+
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { homedir } from "node:os";
+import { createOpencodeClient, type OpencodeClient, type Project } from "@opencode-ai/sdk";
+
+import { DisposeBag } from "./disposable.js";
+import { makeEventHook } from "./events.js";
+import { SdkOpenCodeAdapter, type OpenCodeAdapter } from "./opencode.js";
+import {
+  FRAME,
+  type FrameType,
+  type AbortPayload,
+  type Envelope,
+  type ErrorPayload,
+  type HeartbeatPayload,
+  type OCPromptedPayload,
+  type OCRequestAbort,
+  type OCRequestGetSession,
+  type OCRequestPromptAsync,
+  type OCRequestSessionList,
+  type OCRequestStatusGet,
+  type OCSession,
+  type OCSessionPayload,
+  type OCStatus,
+  type OCStatusPayload,
+  type OCAbortedPayload,
+  type RegisterPayload,
+  type RemindPayload,
+  type UnregisterPayload,
+  type WelcomePayload,
+} from "./protocol/protocol.js";
+import { BridgeState } from "./state.js";
+import { makeWogoPauseTool } from "./tools/wogo-pause.js";
+import { makeWogoTool } from "./tools/wogo.js";
+import { WsClient } from "./wsclient.js";
+
+const DEFAULT_CENTRAL_PORT = 18799;
+const HEARTBEAT_INTERVAL_MS = 12_000;
+const PORT_FILE = join(homedir(), ".wogo", "port");
+const ENV_PORT = "WOGO_PORT";
+const BRIDGE_VERSION = "0.1.0";
+const ABILITIES = [
+  "events.active",
+  "tools.wogo",
+  "tools.wogo_pause",
+  "oc.session.get",
+  "oc.session.list",
+  "oc.status.get",
+  "oc.abort",
+  "oc.prompt_async",
+] as const;
+
+/** Narrow local view of OpenCode's PluginInput — only fields we touch. */
+export interface WogoPluginInput {
+  client: OpencodeClient;
+  project: Project;
+  directory: string;
+  worktree: string;
+  serverUrl: URL;
+}
+
+/** Narrow local view of OpenCode's Hooks — only the keys we return. */
+interface WogoHooks {
+  event: (input: { event: unknown }) => Promise<void>;
+  dispose: () => Promise<void>;
+  tool: Record<
+    string,
+    {
+      description: string;
+      args: Record<string, unknown>;
+      execute(args: unknown, ctx: { sessionID: string }): Promise<{ ok: true }>;
+    }
+  >;
+}
+
+/** Type for any envelope the bridge can send. Generic over payload shape. */
+type SendFrame = <P>(env: Envelope<P>) => boolean;
+
+/** Default OpenCode plugin entry. OpenCode calls this once per workspace. */
+export default async function WogoBridgePlugin(
+  input: WogoPluginInput,
+): Promise<WogoHooks> {
+  const bag = new DisposeBag();
+  const port = await discoverPort();
+  const wsURL = `ws://127.0.0.1:${port}/bridge`;
+  const state = new BridgeState(
+    {
+      directory: input.directory,
+      worktree: input.worktree,
+      serverUrl: input.serverUrl.toString(),
+      projectID: input.project.id,
+      bridgeVersion: BRIDGE_VERSION,
+      port,
+    },
+    {
+      bridgeInstanceID: randomUUID(),
+      nonce: randomUUID(),
+    },
+  );
+  const oc: OpenCodeAdapter = new SdkOpenCodeAdapter(
+    input.client,
+    input.directory,
+  );
+  const ws = new WsClient({
+    url: wsURL,
+    state,
+    onOpen: () => onSocketOpen(state, ws),
+    onMessage: () => undefined,
+    onClose: () => state.setOffline(),
+  });
+  bag.add(() => ws.disconnect());
+  ws.start();
+
+  // Heartbeat: live only while the plugin is alive; cleared in dispose.
+  const heartbeat = setInterval(() => {
+    ws.send<HeartbeatPayload>({
+      type: FRAME.Heartbeat,
+      ts: nowSec(),
+      payload: {},
+    });
+  }, HEARTBEAT_INTERVAL_MS);
+  bag.add(() => clearInterval(heartbeat));
+
+  // Tools and event hook close over a typed send.
+  const send: SendFrame = <P>(env: Envelope<P>) => ws.send<P>(env);
+  const wogoTool = makeWogoTool(send);
+  const wogoPauseTool = makeWogoPauseTool(send);
+  const eventHook = makeEventHook({ send });
+
+  // Incoming frames: dispatch each known Central → Bridge type.
+  wireIncoming(ws, oc, state);
+
+  return {
+    event: async ({ event }) => eventHook({ event }),
+    dispose: async () => {
+      // Best-effort unregister; ignore send failures (socket already gone).
+      ws.send<UnregisterPayload>({
+        type: FRAME.Unregister,
+        ts: nowSec(),
+        payload: { reason: "plugin-dispose" },
+      });
+      bag.dispose();
+    },
+    tool: {
+      wogo: wogoTool,
+      wogo_pause: wogoPauseTool,
+    },
+  };
+}
+
+/** Open → emit Register and mark us online. */
+function onSocketOpen(state: BridgeState, ws: WsClient): void {
+  const payload: RegisterPayload = {
+    bridgeInstanceID: state.identity.bridgeInstanceID,
+    version: state.config.bridgeVersion,
+    project: state.config.projectID,
+    directory: state.config.directory,
+    worktree: state.config.worktree,
+    serverUrl: state.config.serverUrl,
+    opencodeVersion: undefined,
+    abilities: [...ABILITIES],
+    nonce: state.identity.nonce,
+  };
+  const ok = ws.send<RegisterPayload>({
+    type: FRAME.Register,
+    ts: nowSec(),
+    payload,
+  });
+  if (!ok) state.setOffline();
+}
+
+/** Central → Bridge frame dispatch. */
+function wireIncoming(
+  ws: WsClient,
+  oc: OpenCodeAdapter,
+  state: BridgeState,
+): void {
+  ws.on(FRAME.Welcome, (env) => {
+    state.setOnline((env.payload as WelcomePayload).token);
+  });
+
+  ws.on(FRAME.Remind, async (env) => {
+    const p = env.payload as RemindPayload;
+    tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, () =>
+      oc.promptAsync(p.sessionID, [{ type: "text", text: p.text }], { noReply: false }),
+    );
+  });
+
+  ws.on(FRAME.Abort, async (env) => {
+    const p = env.payload as AbortPayload;
+    tryOrReport(ws, state, "oc.abort_failed", p.sessionID, () =>
+      oc.abortSession(p.sessionID),
+    );
+  });
+
+  ws.on(FRAME.OCSessionGet, async (env) => {
+    const p = env.payload as OCRequestGetSession;
+    tryOrReport(ws, state, "oc.session_get_failed", p.sessionID, async () => {
+      const session = await oc.getSession(p.sessionID);
+      ws.send<OCSessionPayload>(reply(env, FRAME.OCSession, { requestID: p.requestID, session }));
+    });
+  });
+
+  ws.on(FRAME.OCStatusGet, async (env) => {
+    const p = env.payload as OCRequestStatusGet;
+    tryOrReport(ws, state, "oc.status_get_failed", undefined, async () => {
+      const status = await oc.getStatus();
+      ws.send<OCStatusPayload>(reply(env, FRAME.OCStatus, { requestID: p.requestID, status }));
+    });
+  });
+
+  ws.on(FRAME.OCSessionList, async (env) => {
+    const p = env.payload as OCRequestSessionList;
+    tryOrReport(ws, state, "oc.session_list_failed", undefined, async () => {
+      const sessions = await oc.listSessions();
+      ws.send<OCSessionPayload>(reply(env, FRAME.OCSession, { requestID: p.requestID, sessions }));
+    });
+  });
+
+  ws.on(FRAME.OCAbort, async (env) => {
+    const p = env.payload as OCRequestAbort;
+    tryOrReport(ws, state, "oc.abort_failed", p.sessionID, async () => {
+      await oc.abortSession(p.sessionID);
+      ws.send<OCAbortedPayload>(reply(env, FRAME.OCAborted, { sessionID: p.sessionID, requestID: p.requestID }));
+    });
+  });
+
+  ws.on(FRAME.OCPrompt, async (env) => {
+    const p = env.payload as OCRequestPromptAsync;
+    tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
+      await oc.promptAsync(p.sessionID, p.parts, { noReply: p.noReply ?? false });
+      ws.send<OCPromptedPayload>(reply(env, FRAME.OCPrompted, { sessionID: p.sessionID, requestID: p.requestID }));
+    });
+  });
+}
+
+function reply<P>(env: Envelope, type: FrameType, payload: P): Envelope<P> {
+  return { type, id: env.id, ts: nowSec(), payload };
+}
+async function tryOrReport(
+  ws: WsClient,
+  state: BridgeState,
+  code: string,
+  ctx: string | undefined,
+  work: () => Promise<unknown>,
+): Promise<void> {
+  try {
+    await work();
+  } catch (err) {
+    reportError(ws, state, code, err, ctx);
+  }
+}
+
+function nowSec(): number {
+  return Math.floor(Date.now() / 1000);
+}
+
+function reportError(
+  ws: WsClient,
+  state: BridgeState,
+  code: string,
+  err: unknown,
+  context?: string,
+): void {
+  const message = err instanceof Error ? err.message : String(err);
+  if (!state.claimErrorReport(code, message)) return;
+  ws.send<ErrorPayload>({
+    type: FRAME.Error,
+    ts: nowSec(),
+    payload: { code, message, context: context ?? "" },
+  });
+}
+
+async function discoverPort(): Promise<number> {
+  const fromEnv = process.env[ENV_PORT];
+  if (fromEnv !== undefined && fromEnv.length > 0) {
+    const parsed = parsePort(fromEnv);
+    if (parsed !== undefined) return parsed;
+  }
+  try {
+    const raw = await readFile(PORT_FILE, "utf8");
+    const parsed = parsePort(raw.trim());
+    if (parsed !== undefined) return parsed;
+  } catch {
+    // File missing or unreadable — fall through.
+  }
+  return DEFAULT_CENTRAL_PORT;
+}
+
+function parsePort(s: string): number | undefined {
+  const n = Number.parseInt(s, 10);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) return undefined;
+  return n;
+}
