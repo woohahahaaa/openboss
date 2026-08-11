@@ -104,6 +104,15 @@ func Run(args []string) error {
 	}
 	logf("port: %d", listenPort)
 
+	portPath, pathErr := port.DefaultPath()
+	if pathErr != nil {
+		logf("port path: %v", pathErr)
+	} else if err := port.Write(portPath, listenPort); err != nil {
+		logf("port write %s: %v", portPath, err)
+	} else {
+		logf("port file: %s", portPath)
+	}
+
 	// 3. Init overrides.
 	home, err := os.UserHomeDir()
 	if err != nil {
