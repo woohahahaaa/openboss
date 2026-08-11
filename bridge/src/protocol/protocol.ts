@@ -1,0 +1,160 @@
+// TypeScript mirror of shared/protocol.md. Keep in sync with central/internal/protocol/protocol.go.
+
+export const FRAME = {
+  Register: 'register',
+  Heartbeat: 'heartbeat',
+  Unregister: 'unregister',
+  EventActive: 'event.active',
+  EventPause: 'event.pause',
+  EventCommand: 'event.command',
+  ToolWogo: 'tool.wogo',
+  ToolWogoPause: 'tool.wogo_pause',
+  OCSession: 'oc.session',
+  OCStatus: 'oc.status',
+  OCAborted: 'oc.aborted',
+  OCPrompted: 'oc.prompted',
+  Error: 'error',
+  Welcome: 'welcome',
+  Remind: 'remind',
+  Abort: 'abort',
+  OCSessionGet: 'oc.session.get',
+  OCStatusGet: 'oc.status.get',
+  OCSessionList: 'oc.session.list',
+  OCAbort: 'oc.abort',
+  OCPrompt: 'oc.prompt_async',
+} as const;
+
+export type FrameType = typeof FRAME[keyof typeof FRAME];
+
+export interface Envelope<P = unknown> {
+  type: FrameType;
+  id?: string;
+  ts: number;
+  payload: P;
+}
+
+export interface RegisterPayload {
+  bridgeInstanceID: string;
+  version: string;
+  project?: string;
+  directory?: string;
+  worktree?: string;
+  serverUrl?: string;
+  opencodeVersion?: string;
+  abilities?: string[];
+  nonce?: string;
+}
+
+export interface WelcomePayload {
+  token: string;
+}
+
+export interface HeartbeatPayload {}
+
+export interface UnregisterPayload {
+  reason?: string;
+}
+
+export interface ActivePayload {
+  sessionID: string;
+  parentID?: string;
+  sessionName?: string;
+}
+
+export interface PausePayload {
+  sessionID: string;
+}
+
+export interface CommandPayload {
+  sessionID: string;
+  command: string;
+  args?: string;
+}
+
+export interface WogoToolPayload {
+  sessionID: string;
+  minutes: number;
+}
+
+export interface WogoPauseToolPayload {
+  sessionID: string;
+}
+
+export interface OCSession {
+  id: string;
+  title?: string;
+  parentID?: string;
+  archived?: number;
+  time?: Record<string, unknown>;
+  rawStatus?: string;
+}
+
+export interface OCSessionPayload {
+  requestID: string;
+  session?: OCSession;
+  sessions?: OCSession[];
+}
+
+export interface OCStatus {
+  busy?: Record<string, unknown>;
+}
+
+export interface OCStatusPayload {
+  requestID: string;
+  status?: OCStatus;
+}
+
+export interface OCAbortedPayload {
+  sessionID: string;
+  requestID: string;
+}
+
+export interface OCPromptedPayload {
+  sessionID: string;
+  requestID: string;
+}
+
+export interface OCRequestGetSession {
+  requestID: string;
+  sessionID: string;
+}
+
+export interface OCRequestStatusGet {
+  requestID: string;
+}
+
+export interface OCRequestSessionList {
+  requestID: string;
+}
+
+export interface OCRequestAbort {
+  sessionID: string;
+  requestID: string;
+}
+
+export interface Part {
+  type: string;
+  text?: string;
+}
+
+export interface OCRequestPromptAsync {
+  sessionID: string;
+  parts: Part[];
+  noReply?: boolean;
+  requestID: string;
+}
+
+export interface RemindPayload {
+  sessionID: string;
+  text: string;
+}
+
+export interface AbortPayload {
+  sessionID: string;
+}
+
+export interface ErrorPayload {
+  code: string;
+  message: string;
+  context?: string;
+}
