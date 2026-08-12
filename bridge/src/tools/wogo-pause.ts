@@ -15,7 +15,7 @@ export type WogoPauseArgs = Record<string, unknown>;
 export interface WogoPauseToolDefinition {
   description: string;
   args: Record<string, unknown>;
-  execute(args: WogoPauseArgs, ctx: WogoToolContext): Promise<{ ok: true }>;
+  execute(args: WogoPauseArgs, ctx: WogoToolContext): Promise<{ output: string }>;
 }
 
 export function makeWogoPauseTool(send: SendFrame): WogoPauseToolDefinition {
@@ -40,7 +40,9 @@ export function makeWogoPauseTool(send: SendFrame): WogoPauseToolDefinition {
         // pause is also reachable via the `WOGO_PAUSE` text marker and the
         // eventual reconnect will resync via the active-event stream.
       }
-      return { ok: true };
+      // OpenCode requires execute() to resolve to a string or an object with
+      // a string `output`; { ok: true } crashes the tool runner (truncate).
+      return { output: "wogo: paused" };
     },
   };
 }

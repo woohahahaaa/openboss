@@ -122,7 +122,7 @@ describe("wogo tool", () => {
       return true;
     });
     const result = await tool.execute({ minutes: 5 }, { sessionID: "S1" });
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ output: "wogo: quiet threshold set to 5min" });
     expect(sent).toHaveLength(1);
     expect(sent[0].type).toBe(FRAME.ToolWogo);
     const payload = sent[0].payload as { sessionID: string; minutes: number };
@@ -133,7 +133,7 @@ describe("wogo tool", () => {
   test("returns ok:true even when the socket is offline", async () => {
     const tool = makeWogoTool(() => false);
     const result = await tool.execute({ minutes: 5 }, { sessionID: "S1" });
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ output: "wogo: quiet threshold set to 5min" });
   });
 });
 
@@ -145,7 +145,7 @@ describe("wogo_pause tool", () => {
       return true;
     });
     const result = await tool.execute({}, { sessionID: "S2" });
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ output: "wogo: paused" });
     expect(sent).toHaveLength(1);
     expect(sent[0].type).toBe(FRAME.ToolWogoPause);
     const payload = sent[0].payload as { sessionID: string };

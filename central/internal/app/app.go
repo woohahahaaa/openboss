@@ -61,6 +61,7 @@ import (
 	"time"
 
 	"github.com/woohahahaaa/wogo/central/internal/config"
+	"github.com/woohahahaaa/wogo/central/internal/lock"
 	"github.com/woohahahaaa/wogo/central/internal/overrides"
 	"github.com/woohahahaaa/wogo/central/internal/poller"
 	"github.com/woohahahaaa/wogo/central/internal/port"
@@ -105,6 +106,30 @@ func Run(args []string) error {
 	}
 	logf("port: %d", listenPort)
 
+	// 2b. Acquire central.lock.
+	lk, err := lock.TryAcquire(listenPort)
+	if err != nil {
+		// Another central is running. With TUI, ask the user what to do.
+		if !*noTUI {
+			fmt.Fprintf(os.Stderr, "Another central instance is running: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Press 'r' to replace (kill old) or 'q' to quit: ")
+			var choice string
+			fmt.Scanf("%s", &choice)
+			if choice == "r" || choice == "R" {
+				lk, err = lock.Replace(listenPort)
+				if err != nil {
+					return fmt.Errorf("lock: replace failed: %w", err)
+				}
+				fmt.Fprintf(os.Stderr, "Replaced old central. Continuing...\n")
+			} else {
+				return fmt.Errorf("lock: user declined to replace")
+			}
+		} else {
+			return fmt.Errorf("lock: %w\nUse --force to replace the running instance", err)
+		}
+	}
+	logf("lock acquired: nonce=%s pid=%d port=%d", lk.Nonce, lk.PID, lk.Port)
+
 	portPath, pathErr := port.DefaultPath()
 	if pathErr != nil {
 		logf("port path: %v", pathErr)
@@ -134,6 +159,7 @@ func Run(args []string) error {
 	if !*noTUI {
 		ui = tui.New(errCh)
 	}
+	// TUI bridge-select callback is wired after ws is created (see step 5).
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -148,16 +174,13 @@ func Run(args []string) error {
 		OnDuplicate: func(prev, incoming protocol.RegisterPayload) {
 			msg := duplicateMessage(prev, incoming)
 			logf("wsserver: %s", msg)
-			if !*noTUI {
-				ui.ShowError(msg)
-			}
-			cancel()
+			pushErr(errCh, msg)
 		},
 		OnActive: func(p protocol.ActivePayload) {
 			sh.UpsertActive(p.SessionID, p.ParentID, protocol.Now())
 		},
 		OnPause: func(p protocol.PausePayload) {
-			sh.Remove(p.SessionID)
+			sh.Pause(p.SessionID, protocol.Now())
 		},
 		OnCommand: func(p protocol.CommandPayload) {
 			if p.Command != "wogo" || p.SessionID == "" {
@@ -190,12 +213,19 @@ func Run(args []string) error {
 			}
 		},
 		OnWogoPause: func(p protocol.WogoPauseToolPayload) {
-			sh.Remove(p.SessionID)
+			sh.Pause(p.SessionID, protocol.Now())
 		},
 		OnError: func(p protocol.ErrorPayload) {
 			pushErr(errCh, fmt.Sprintf("[bridge] %s: %s", p.Code, p.Message))
 		},
 	})
+
+	// Wire TUI bridge-select callback now that ws exists.
+	if ui != nil {
+		ui.SetOnBridgeSelect(func(parentPID int) {
+			ws.SelectProcess("opencode", parentPID)
+		})
+	}
 
 	// 6. Reminder queue, fed by the poller, sending through the bridge.
 	sender := &wsSender{ws: ws, logf: logf}
@@ -206,11 +236,15 @@ func Run(args []string) error {
 		PollIntervalSec:   cfg.PollIntervalSec,
 		QueryFailureLimit: cfg.QueryFailureLimit,
 		ReminderLimit:     cfg.ReminderLimit,
+		PauseGraceSec:     cfg.PauseGraceSec,
 	}, ov, rmdq, logf)
 
 	// Signal handling: cancel context and stop TUI on SIGINT/SIGTERM.
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+
+	// 7b. Lock heartbeat: watch for lock theft.
+	go lock.WatchHeartbeat(ctx, cancel, lk)
 
 	// 8-9. Start all subsystems.
 	var wg sync.WaitGroup
@@ -218,6 +252,7 @@ func Run(args []string) error {
 	go func() {
 		defer wg.Done()
 		defer cancel()
+		defer lock.Release(lk)
 		if err := ws.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			logf("wsserver exited: %v", err)
 		}
@@ -296,7 +331,7 @@ func errPump(ctx context.Context, ch <-chan string) {
 	}
 }
 
-// pushUpdates periodically pushes the sheet snapshot and bridge names into
+// pushUpdates periodically pushes the sheet snapshot and bridge summaries into
 // the TUI via QueueUpdateDraw. Frequency is decoupled from the poll cycle so
 // the UI stays responsive even when polling is slow.
 func pushUpdates(ctx context.Context, sh *sheet.Sheet, ws *wsserver.Server, ui *tui.TUI) {
@@ -307,7 +342,8 @@ func pushUpdates(ctx context.Context, sh *sheet.Sheet, ws *wsserver.Server, ui *
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			ui.Update(sh.Snapshot(), ws.Bridges(), ws.BridgeVersions())
+			selPID, _ := ws.SelectedProcess("opencode")
+			ui.Update(sh.Snapshot(), ws.ActiveProcesses("opencode"), selPID, ws.BridgeVersions())
 		}
 	}
 }
@@ -388,9 +424,10 @@ type wsSender struct {
 	logf func(string, ...interface{})
 }
 
-// SendRemind dispatches a FrameRemind to the (single) bridge.
+// SendRemind dispatches a FrameRemind to all bridges (broadcast) so that
+// whichever bridge owns the session can deliver the reminder.
 func (s *wsSender) SendRemind(ctx context.Context, sessionID, text string) error {
-	err := s.ws.Send(protocol.FrameRemind, protocol.RemindPayload{
+	err := s.ws.SendAll(protocol.FrameRemind, protocol.RemindPayload{
 		SessionID: sessionID,
 		Text:      text,
 	})
@@ -400,9 +437,9 @@ func (s *wsSender) SendRemind(ctx context.Context, sessionID, text string) error
 	return err
 }
 
-// SendAbort dispatches a FrameAbort to the (single) bridge.
+// SendAbort dispatches a FrameAbort to all bridges (broadcast).
 func (s *wsSender) SendAbort(ctx context.Context, sessionID string) error {
-	err := s.ws.Send(protocol.FrameAbort, protocol.AbortPayload{
+	err := s.ws.SendAll(protocol.FrameAbort, protocol.AbortPayload{
 		SessionID: sessionID,
 	})
 	if err != nil {

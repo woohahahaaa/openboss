@@ -22,7 +22,7 @@ export type SendFrame = <P>(env: Envelope<P>) => boolean;
 export interface WogoToolDefinition {
   description: string;
   args: Record<string, unknown>;
-  execute(args: WogoArgs, ctx: WogoToolContext): Promise<{ ok: true }>;
+  execute(args: WogoArgs, ctx: WogoToolContext): Promise<{ output: string }>;
 }
 
 const MIN_MINUTES = 1;
@@ -52,7 +52,9 @@ export function makeWogoTool(send: SendFrame): WogoToolDefinition {
         // until reconnect, but the next poll cycle will catch up via the
         // regular active-event heartbeat.
       }
-      return { ok: true };
+      // OpenCode requires execute() to resolve to a string or an object with
+      // a string `output`; { ok: true } crashes the tool runner (truncate).
+      return { output: `wogo: quiet threshold set to ${minutes}min` };
     },
   };
 }

@@ -235,3 +235,90 @@ func TestConcurrentAccessIsRaceFree(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestPauseMarksNode(t *testing.T) {
+	s := New(300, nil)
+	s.UpsertActive("a", "", 1000)
+	s.Pause("a", 2000)
+	n, ok := s.Find("a")
+	if !ok {
+		t.Fatal("node missing after Pause")
+	}
+	if n.PausedAt != 2000 {
+		t.Fatalf("PausedAt = %d, want 2000", n.PausedAt)
+	}
+	s.Pause("ghost", 2000) // no-op, must not panic or create
+	if s.Len() != 1 {
+		t.Fatalf("Len = %d, want 1", s.Len())
+	}
+}
+
+func TestUpsertActiveRevivesPaused(t *testing.T) {
+	s := New(300, nil)
+	s.UpsertActive("a", "", 1000)
+	s.Pause("a", 2000)
+	s.UpsertActive("a", "", 3000)
+	n, ok := s.Find("a")
+	if !ok {
+		t.Fatal("node missing after revive")
+	}
+	if n.PausedAt != 0 {
+		t.Fatalf("PausedAt = %d, want 0 (revived)", n.PausedAt)
+	}
+}
+
+func TestSnapshotExposesPausedAt(t *testing.T) {
+	s := New(300, nil)
+	s.UpsertActive("a", "", 1000)
+	s.Pause("a", 2000)
+	roots := s.Snapshot()
+	if len(roots) != 1 || roots[0].PausedAt != 2000 {
+		t.Fatalf("snapshot does not carry paused state: %+v", roots)
+	}
+}
+
+func TestMarkPollResultSetsAndClearsMissingAt(t *testing.T) {
+	s := New(300, nil)
+	s.UpsertActive("a", "", 1000)
+
+	s.MarkPollResult("a", "not_found", false)
+	n, _ := s.Find("a")
+	if n.MissingAt == 0 {
+		t.Fatal("MissingAt not stamped on first not_found")
+	}
+	first := n.MissingAt
+
+	// Repeated failures keep the original timestamp (no reset).
+	s.MarkPollResult("a", "not_found", false)
+	n, _ = s.Find("a")
+	if n.MissingAt != first {
+		t.Fatalf("MissingAt = %d, want %d (kept on repeated failures)", n.MissingAt, first)
+	}
+
+	// A successful poll revives the session.
+	s.MarkPollResult("a", "ok", true)
+	n, _ = s.Find("a")
+	if n.MissingAt != 0 {
+		t.Fatalf("MissingAt = %d, want 0 after revival", n.MissingAt)
+	}
+}
+
+func TestMarkPollResultArchivedAlsoStampsMissingAt(t *testing.T) {
+	s := New(300, nil)
+	s.UpsertActive("a", "", 1000)
+	s.MarkPollResult("a", "archived", false)
+	n, _ := s.Find("a")
+	if n.MissingAt == 0 {
+		t.Fatal("archived should stamp MissingAt")
+	}
+}
+
+func TestMarkPollResultErrorDoesNotStampMissingAt(t *testing.T) {
+	s := New(300, nil)
+	s.UpsertActive("a", "", 1000)
+	s.MarkPollResult("a", "error", false)
+	n, _ := s.Find("a")
+	if n.MissingAt != 0 {
+		t.Fatalf("error should not stamp MissingAt, got %d", n.MissingAt)
+	}
+}

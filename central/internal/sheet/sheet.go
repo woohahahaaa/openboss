@@ -38,6 +38,16 @@ type Node struct {
 	QueryFailureCount int `json:"queryFailureCount"`
 	// LastQueryStatus is the outcome of the most recent poll ("ok", "error", ...).
 	LastQueryStatus string `json:"lastQueryStatus,omitempty"`
+	// PausedAt is the unix-seconds timestamp when the session was paused via
+	// wogo_pause; 0 means not paused. While paused the node is exempt from
+	// reminders and is removed after the pause grace period unless new
+	// activity revives it.
+	PausedAt int64 `json:"pausedAt,omitempty"`
+	// MissingAt is the unix-seconds timestamp when the session first stopped
+	// being found by the poller ("not_found"/"archived"); 0 means currently
+	// reachable. Missing sessions stay on the sheet for the same grace period
+	// as paused ones before eviction, and are revived by a successful poll.
+	MissingAt int64 `json:"missingAt,omitempty"`
 	// Parent is the owning node; nil for roots. Transient, never serialised.
 	Parent *Node `json:"-"`
 	// Children are the sub-sessions spawned by this session.
@@ -219,6 +229,7 @@ func (s *Sheet) UpsertActive(id, parentID string, now int64) *Node {
 		cur.ReminderedCount = 0
 		cur.QueryFailureCount = 0
 		cur.LastQueryStatus = StatusOK
+		cur.PausedAt = 0
 	}
 	return n
 }
@@ -272,7 +283,9 @@ func removeChild(list []*Node, target *Node) []*Node {
 }
 
 // MarkPollResult records the outcome of the most recent poll for a session.
-// ok=true clears the consecutive-failure counter; ok=false increments it.
+// ok=true clears the missing timestamp and the failure counter; ok=false with
+// a "not_found"/"archived" status stamps MissingAt the first time, starting the
+// eviction grace period.
 func (s *Sheet) MarkPollResult(id, status string, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -283,9 +296,13 @@ func (s *Sheet) MarkPollResult(id, status string, ok bool) {
 	n.LastQueryStatus = status
 	if ok {
 		n.QueryFailureCount = 0
+		n.MissingAt = 0
 		return
 	}
 	n.QueryFailureCount++
+	if (status == "not_found" || status == "archived") && n.MissingAt == 0 {
+		n.MissingAt = s.nowFn()
+	}
 }
 
 // UpdateSessionName overwrites the display name of a session.
@@ -308,6 +325,20 @@ func (s *Sheet) IncReminderedCount(id string) int {
 	}
 	n.ReminderedCount++
 	return n.ReminderedCount
+}
+
+// Pause marks the session as paused at unix-seconds now. Paused nodes are
+// exempt from reminders and are removed after the pause grace period unless
+// new activity revives them. No-op when the session is not on the sheet.
+func (s *Sheet) Pause(id string, now int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now <= 0 {
+		now = s.nowFn()
+	}
+	if n, ok := s.index[id]; ok {
+		n.PausedAt = now
+	}
 }
 
 // Remove deletes a session and its entire subtree from the sheet.

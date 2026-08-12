@@ -77,7 +77,7 @@ interface WogoHooks {
     {
       description: string;
       args: Record<string, unknown>;
-      execute(args: unknown, ctx: { sessionID: string }): Promise<{ ok: true }>;
+      execute(args: unknown, ctx: { sessionID: string }): Promise<{ output: string }>;
     }
   >;
 }

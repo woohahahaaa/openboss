@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/woohahahaaa/wogo/central/internal/sheet"
+	"github.com/woohahahaaa/wogo/central/internal/wsserver"
 )
 
 // TestFormatDuration pins the on-screen duration format.
@@ -146,43 +147,44 @@ func TestNewNoPanic(t *testing.T) {
 	if tui.errLog == nil {
 		t.Fatal("errLog TextView not constructed")
 	}
-	if tui.lastSeen == nil {
-		t.Fatal("lastSeen map not initialised")
+	if tui.sheetHdr == nil {
+		t.Fatal("sheetHdr Button not constructed")
 	}
 }
 
-// TestLastSeenBump is a small but representative test of the bridges state
-// transition: an empty list, then one bridge, then the same bridge still
-// "connected", then no bridge again, etc. We avoid QueueUpdateDraw (which
-// deadlocks without a running app) and exercise the underlying state directly.
-func TestLastSeenBump(t *testing.T) {
+// TestProcessPickerState exercises the process-list rendering: empty list,
+// then one process, then selection state reflected in the header button.
+// We avoid QueueUpdateDraw (which deadlocks without a running app) and
+// exercise the underlying state directly.
+func TestProcessPickerState(t *testing.T) {
 	tui := New(nil)
-	now := time.Unix(1_000_000, 0)
-	tui.nowFn = func() time.Time { return now }
+	tui.nowFn = func() time.Time { return time.Unix(1_000_000, 0) }
 
-	// refreshBridges does not take t.mu itself; the caller must hold it.
 	tui.refreshBridges()
 	if got := tui.bridgesLst.GetItemCount(); got != 1 {
-		t.Errorf("empty bridges should render 1 placeholder, got %d", got)
+		t.Errorf("empty processes should render 1 placeholder, got %d", got)
 	}
 	if main, _ := tui.bridgesLst.GetItemText(0); main != noBridgeText {
 		t.Errorf("placeholder text = %q, want %q", main, noBridgeText)
 	}
 
-	now = now.Add(3 * time.Second)
-	tui.bridges = []string{"opencode"}
-	tui.lastSeen["opencode"] = now
-	tui.refreshBridges()
-	if got := tui.bridgesLst.GetItemCount(); got != 1 {
-		t.Errorf("one bridge should render 1 item, got %d", got)
+	tui.processes = []wsserver.ProcessSummary{
+		{Agent: "opencode", ParentPID: 99999},
+		{Agent: "opencode", ParentPID: 12345},
 	}
-	if main, _ := tui.bridgesLst.GetItemText(0); !strings.Contains(main, "connected") {
-		t.Errorf("fresh bridge should say connected, got %q", main)
+	tui.selectedProcessPID = 12345
+	tui.refreshBridges()
+	if got := tui.bridgesLst.GetItemCount(); got != 2 {
+		t.Errorf("two processes should render 2 items, got %d", got)
+	}
+	main, _ := tui.bridgesLst.GetItemText(0)
+	if !strings.Contains(main, "99999") {
+		t.Errorf("first row should be the newest (highest) PID, got %q", main)
 	}
 
-	now = now.Add(10 * time.Second)
-	tui.refreshBridges()
-	if main, _ := tui.bridgesLst.GetItemText(0); !strings.Contains(main, "opencode") {
-		t.Errorf("stale bridge row should still show the name, got %q", main)
+	tui.refreshSheet()
+	if got := tui.sheetHdr.GetLabel(); got != "opencode (PID: 12345) (+1)" {
+		t.Errorf("header label = %q, want %q", got, "opencode (PID: 12345) (+1)")
 	}
 }
+

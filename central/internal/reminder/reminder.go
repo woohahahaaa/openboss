@@ -36,16 +36,20 @@ type SheetAPI interface {
 // Logger is the structured-logging callback the Queue uses.
 type Logger func(format string, args ...interface{})
 
-// Queue is a thread-safe FIFO of session IDs awaiting reminder dispatch.
+// Queue is a thread-safe FIFO of session IDs awaiting reminder dispatch. Each
+// session ID is enqueued at most once: a pending set deduplicates Enqueue calls
+// so a quiet session that qualifies on every poll cycle cannot stack up
+// duplicate reminders in the queue.
 type Queue struct {
 	sender Sender
 	sheet  SheetAPI
 	limit  int
 	logf   Logger
 
-	mu     sync.Mutex
-	items  []string
-	wakeCh chan struct{}
+	mu      sync.Mutex
+	items   []string
+	pending map[string]bool
+	wakeCh  chan struct{}
 }
 
 // New constructs a Queue. limit is the per-session cap; pass <=0 to use 10.
@@ -57,21 +61,28 @@ func New(sender Sender, sh SheetAPI, limit int, logf Logger) *Queue {
 		limit = 10
 	}
 	return &Queue{
-		sender: sender,
-		sheet:  sh,
-		limit:  limit,
-		logf:   logf,
-		wakeCh: make(chan struct{}, 1),
+		sender:  sender,
+		sheet:   sh,
+		limit:   limit,
+		logf:    logf,
+		pending: make(map[string]bool),
+		wakeCh:  make(chan struct{}, 1),
 	}
 }
 
 // Enqueue adds a node to the queue. The node is read at dispatch time, not
-// now, so a stale snapshot is fine; nil nodes are ignored.
+// now, so a stale snapshot is fine; nil nodes and already-pending sessions
+// are ignored.
 func (q *Queue) Enqueue(n *sheet.Node) {
 	if n == nil {
 		return
 	}
 	q.mu.Lock()
+	if q.pending[n.SessionID] {
+		q.mu.Unlock()
+		return
+	}
+	q.pending[n.SessionID] = true
 	q.items = append(q.items, n.SessionID)
 	q.mu.Unlock()
 	q.signal()
@@ -131,17 +142,33 @@ func (q *Queue) dequeue(ctx context.Context) (string, bool) {
 	}
 }
 
-// process handles one reminder: send → increment → maybe abort & remove.
+// process handles one reminder: increment → send → maybe abort & remove.
+// The pending entry is released when the item finishes so the session can
+// be enqueued again on a later poll cycle.
 func (q *Queue) process(ctx context.Context, sessionID string) {
+	defer func() {
+		q.mu.Lock()
+		delete(q.pending, sessionID)
+		q.mu.Unlock()
+	}()
 	node, ok := q.sheet.Find(sessionID)
 	if !ok {
 		// Node was removed between enqueue and dispatch (paused, aborted, pruned).
 		return
 	}
+	if node.PausedAt > 0 {
+		// Paused sessions are exempt from reminders; the poller evicts them.
+		return
+	}
 
-	// The "this is the Nth reminder" text references the count we are about
-	// to record, so the Nth reminder says "N/limit" not "(N-1)/limit".
-	text := ReminderText(node.QuietSeconds, node.ReminderedCount+1, q.limit)
+	// Increment first so concurrent dispatches get unique counts; a count
+	// past the cap means another dispatch already covered this session.
+	newCount := q.sheet.IncReminderedCount(sessionID)
+	if newCount > q.limit {
+		return
+	}
+
+	text := ReminderText(node.QuietSeconds, newCount, q.limit)
 
 	sendCtx, sendCancel := context.WithTimeout(ctx, 10*time.Second)
 	if err := q.sender.SendRemind(sendCtx, sessionID, text); err != nil {
@@ -151,7 +178,6 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	}
 	sendCancel()
 
-	newCount := q.sheet.IncReminderedCount(sessionID)
 	if newCount < q.limit {
 		return
 	}

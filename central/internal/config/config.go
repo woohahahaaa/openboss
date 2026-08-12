@@ -23,6 +23,9 @@ const (
 	DefaultPollIntervalSec = 30
 	// DefaultQueryFailureLimit is the consecutive failure count that prunes a node.
 	DefaultQueryFailureLimit = 3
+	// DefaultPauseGraceSec is how long a paused session stays on the sheet
+	// before eviction, unless new activity revives it.
+	DefaultPauseGraceSec = 300
 	// DefaultPort is the preferred WebSocket listen port.
 	DefaultPort = 18799
 )
@@ -37,6 +40,9 @@ type Config struct {
 	PollIntervalSec int `json:"pollIntervalSec"`
 	// QueryFailureLimit is the consecutive poll failures tolerated before pruning.
 	QueryFailureLimit int `json:"queryFailureLimit"`
+	// PauseGraceSec is how long a paused session stays on the sheet before
+	// eviction, unless new activity revives it.
+	PauseGraceSec int `json:"pauseGraceSec"`
 	// Port is the preferred WebSocket listen port; 0 means allocate dynamically.
 	Port int `json:"port"`
 }
@@ -48,6 +54,7 @@ func Defaults() Config {
 		ReminderLimit:     DefaultReminderLimit,
 		PollIntervalSec:   DefaultPollIntervalSec,
 		QueryFailureLimit: DefaultQueryFailureLimit,
+		PauseGraceSec:     DefaultPauseGraceSec,
 		Port:              DefaultPort,
 	}
 }
@@ -114,6 +121,9 @@ func applyDefaults(c Config) Config {
 	}
 	if c.QueryFailureLimit == 0 {
 		c.QueryFailureLimit = d.QueryFailureLimit
+	}
+	if c.PauseGraceSec == 0 {
+		c.PauseGraceSec = d.PauseGraceSec
 	}
 	if c.Port == 0 {
 		c.Port = d.Port

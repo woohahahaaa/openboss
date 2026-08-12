@@ -22,6 +22,10 @@ type PollerCfg struct {
 	QueryFailureLimit int
 	// ReminderLimit is the maximum number of reminders per session before abort.
 	ReminderLimit int
+	// PauseGraceSec is how long a paused or missing (not_found/archived)
+	// session stays on the sheet before eviction, unless new activity or a
+	// successful poll revives it.
+	PauseGraceSec int
 	// Concurrency caps in-flight bridge requests per cycle (default 4).
 	Concurrency int
 	// RequestTimeoutSec bounds each bridge request.
@@ -109,6 +113,9 @@ func New(s SheetAPI, b BridgeAPI, cfg PollerCfg, ov OverridesAPI, eq Enqueuer, l
 	}
 	if cfg.RequestTimeoutSec <= 0 {
 		cfg.RequestTimeoutSec = 10
+	}
+	if cfg.PauseGraceSec <= 0 {
+		cfg.PauseGraceSec = 300
 	}
 	return &Poller{
 		sheet:     s,
@@ -213,42 +220,38 @@ func (p *Poller) pollOnce(ctx context.Context) {
 		}
 	}
 
-	// 4) Prune anything that has crossed the consecutive-failure threshold.
-	// We re-snapshot because the sheet may have been mutated above.
-	for _, root := range p.sheet.Snapshot() {
-		p.pruneFailed(root)
-	}
-
-	// 5) Advance lastActivityAgo, self-heal overrides, and enqueue reminders.
+	// 4) Advance lastActivityAgo, self-heal overrides, and enqueue reminders.
+	//    Eviction is not a separate step: paused/missing sessions are handled
+	//    in walkAndEnqueue, which removes them once the grace period elapses.
 	for _, root := range p.sheet.Snapshot() {
 		p.walkAndEnqueue(root)
 	}
 	p.enqueuer.Notify()
 }
 
-// pruneFailed recursively removes nodes whose failure count has crossed the
-// configured limit. The sheet's Remove handles the residual subtree.
-func (p *Poller) pruneFailed(n *sheet.Node) {
-	if n == nil {
-		return
-	}
-	for _, child := range n.Children {
-		p.pruneFailed(child)
-	}
-	if n.QueryFailureCount >= p.cfg.QueryFailureLimit {
-		p.sheet.Remove(n.SessionID)
-	}
-}
-
 // walkAndEnqueue performs a depth-first walk: children first, then the node.
 // At each node it advances lastActivityAgo, self-heals the override, and if
-// the node qualifies as a quiet leaf, hands it to the reminder queue.
+// the node qualifies as a quiet leaf, hands it to the reminder queue. Paused
+// and missing (not_found/archived) nodes are never reminded; they are evicted
+// once the grace period has elapsed, unless activity or a successful poll
+// revived them (which clears PausedAt/MissingAt).
 func (p *Poller) walkAndEnqueue(n *sheet.Node) {
 	if n == nil {
 		return
 	}
 	for _, child := range n.Children {
 		p.walkAndEnqueue(child)
+	}
+
+	deadline := n.PausedAt
+	if n.MissingAt > deadline {
+		deadline = n.MissingAt
+	}
+	if deadline > 0 {
+		if time.Now().Unix()-deadline >= int64(p.cfg.PauseGraceSec) {
+			p.sheet.Remove(n.SessionID)
+		}
+		return
 	}
 
 	// Self-heal: if the user has updated an override since this node was last

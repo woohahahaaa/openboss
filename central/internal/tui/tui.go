@@ -14,12 +14,14 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/woohahahaaa/wogo/central/internal/sheet"
+	"github.com/woohahahaaa/wogo/central/internal/wsserver"
 )
 
 const (
 	pageBridges  = "bridges"
 	pageSheet    = "sheet"
 	pageError    = "error"
+	pagePicker   = "picker"
 	noBridgeText = "<no bridge connected>"
 	errLogHeight = 5
 	headerHeight = 1
@@ -35,6 +37,41 @@ const (
 	wogoVersion = "0.1.2"
 )
 
+// bridgeColors is a fixed palette assigned by bridge index in the active list.
+var bridgeColors = []tcell.Color{
+	tcell.ColorRed,
+	tcell.ColorGreen,
+	tcell.ColorBlue,
+	tcell.ColorYellow,
+	tcell.ColorDarkCyan,
+	tcell.ColorDarkMagenta,
+}
+
+// colorNames maps tcell.Color values back to their string names for tview tags.
+var colorNames = func() map[tcell.Color]string {
+	m := make(map[tcell.Color]string, len(tcell.ColorNames))
+	for name, c := range tcell.ColorNames {
+		m[c] = name
+	}
+	return m
+}()
+
+// colorForBridge returns the palette color for the bridge at the given index.
+func colorForBridge(idx int) tcell.Color {
+	if idx < 0 || idx >= len(bridgeColors) {
+		return tcell.ColorWhite
+	}
+	return bridgeColors[idx]
+}
+
+// colorName returns the string name of a tcell.Color for use in tview dynamic color tags.
+func colorName(c tcell.Color) string {
+	if n, ok := colorNames[c]; ok {
+		return n
+	}
+	return "white"
+}
+
 // TUI is the top-level TUI handle. Construct with New, drive with Update,
 // run with Run, stop with Stop.
 type TUI struct {
@@ -42,18 +79,27 @@ type TUI struct {
 
 	pages      *tview.Pages
 	bridgesLst *tview.List
-	sheetHdr   *tview.TextView
+	sheetHdr   *tview.Button
 	sheetTree  *tview.TreeView
 	errorView  *tview.TextView
 	errLog     *tview.TextView
 	statusBar  *tview.TextView
 
+	// Bridge picker modal.
+	pickerFlex  *tview.Flex
+	pickerList  *tview.List
+	pickerPages *tview.Pages
+
 	mu       sync.Mutex
 	snapshot []*sheet.Node
-	bridges  []string
-	versions map[string]string
-	lastSeen map[string]time.Time
-	nowFn    func() time.Time // overridable for tests
+	// processes holds the distinct OpenCode processes (parent PIDs) for the
+	// picker and the top header.
+	processes         []wsserver.ProcessSummary
+	selectedProcessPID int
+	versions          map[string]string
+	nowFn             func() time.Time // overridable for tests
+
+	onBridgeSelect func(pid int)
 
 	logCh   <-chan string
 	logDone chan struct{}
@@ -64,13 +110,19 @@ type TUI struct {
 func New(logCh <-chan string) *TUI {
 	t := &TUI{
 		app:      tview.NewApplication(),
-		lastSeen: make(map[string]time.Time),
 		nowFn:    time.Now,
 		logCh:    logCh,
 		logDone:  make(chan struct{}),
 	}
 	t.build()
 	return t
+}
+
+// SetOnBridgeSelect registers a callback invoked when the user selects an
+// OpenCode process from the picker modal. The callback receives the selected
+// parent process PID.
+func (t *TUI) SetOnBridgeSelect(fn func(int)) {
+	t.onBridgeSelect = fn
 }
 
 // build assembles the page primitives and the root layout. Called once from New.
@@ -81,10 +133,12 @@ func (t *TUI) build() {
 	t.bridgesLst.SetSecondaryTextColor(tcell.ColorGray)
 	t.bridgesLst.AddItem(noBridgeText, "", 0, nil) // initial placeholder
 
-	// sheetPage: a header line plus a TreeView of the session tree.
-	t.sheetHdr = tview.NewTextView().
-		SetDynamicColors(true).
-		SetTextAlign(tview.AlignLeft)
+	// sheetPage: a focusable header button (current OpenCode process; press
+	// Enter to open the picker) plus a TreeView of the session tree.
+	t.sheetHdr = tview.NewButton("").SetSelectedFunc(func() {
+		t.showProcessPicker()
+	})
+	t.sheetHdr.SetBorder(true)
 	t.sheetTree = tview.NewTreeView()
 	t.sheetTree.SetBorder(true).SetTitle(" Sessions ")
 	t.sheetTree.SetGraphics(true)
@@ -106,6 +160,28 @@ func (t *TUI) build() {
 	t.pages.AddPage(pageSheet, sheetFlex, true, false)
 	t.pages.AddPage(pageError, t.errorView, true, false)
 
+	// Bridge picker modal — a centered Flex containing a List.
+	t.pickerList = tview.NewList()
+	t.pickerList.SetBorder(true).SetTitle(" Select Bridge ")
+	t.pickerList.SetSecondaryTextColor(tcell.ColorGray)
+	t.pickerList.SetDoneFunc(func() {
+		t.pickerPages.RemovePage(pagePicker)
+		t.pages.SwitchToPage(pageBridges)
+		t.app.SetFocus(t.bridgesLst)
+	})
+
+	t.pickerFlex = tview.NewFlex().
+		AddItem(nil, 0, 1, false).
+		AddItem(tview.NewFlex().SetDirection(tview.FlexRow).
+			AddItem(nil, 0, 1, false).
+			AddItem(t.pickerList, 0, 1, true).
+			AddItem(nil, 0, 1, false),
+			60, 0, true).
+		AddItem(nil, 0, 1, false)
+
+	t.pickerPages = tview.NewPages()
+	t.pickerPages.AddPage(pagePicker, t.pickerFlex, true, true)
+
 	// Bottom system-log strip.
 	t.errLog = tview.NewTextView().
 		SetDynamicColors(true).
@@ -123,7 +199,12 @@ func (t *TUI) build() {
 		AddItem(t.errLog, errLogHeight, 0, false).
 		AddItem(t.statusBar, statusHeight, 0, false)
 
-	t.app.SetRoot(root, true).SetInputCapture(t.handleKey)
+	// Wrap root in a Pages so we can overlay the bridge picker.
+	modalPages := tview.NewPages()
+	modalPages.AddPage("root", root, true, true)
+	modalPages.AddPage(pagePicker, t.pickerFlex, true, false)
+
+	t.app.SetRoot(modalPages, true).SetInputCapture(t.handleKey)
 }
 
 // Run starts the tview event loop; blocks until Stop is called or the user quits.
@@ -150,17 +231,14 @@ func (t *TUI) ShowError(message string) {
 
 // Update replaces the cached state and refreshes both pages.
 // Safe to call from any goroutine.
-func (t *TUI) Update(snapshot []*sheet.Node, bridges []string, versions map[string]string) {
+func (t *TUI) Update(snapshot []*sheet.Node, processes []wsserver.ProcessSummary, selectedPID int, versions map[string]string) {
 	t.app.QueueUpdateDraw(func() {
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		t.snapshot = snapshot
-		t.bridges = bridges
+		t.processes = processes
+		t.selectedProcessPID = selectedPID
 		t.versions = versions
-		now := t.nowFn()
-		for _, b := range bridges {
-			t.lastSeen[b] = now
-		}
 		t.refreshBridges()
 		t.refreshSheet()
 	})
@@ -168,34 +246,52 @@ func (t *TUI) Update(snapshot []*sheet.Node, bridges []string, versions map[stri
 
 func (t *TUI) refreshBridges() {
 	t.bridgesLst.Clear()
-	if len(t.bridges) == 0 {
+	if len(t.processes) == 0 {
 		t.bridgesLst.AddItem(noBridgeText, "", 0, nil)
 		t.statusBar.SetText(statusBarText(nil))
 		return
 	}
-	now := t.nowFn()
-	for _, name := range t.bridges {
-		last, ok := t.lastSeen[name]
-		var text string
-		switch {
-		case !ok:
-			text = fmt.Sprintf("%s (connected)", name)
-		case now.Sub(last) <= connectedWindow:
-			text = fmt.Sprintf("%s (connected)", name)
-		default:
-			ago := int(now.Sub(last).Seconds())
-			text = fmt.Sprintf("%s (last seen %ds ago)", name, ago)
+	// The list already comes sorted by parent PID descending; the process at
+	// index 0 is the newest.
+	for idx, p := range t.processes {
+		c := colorForBridge(idx)
+		prefix := "  "
+		if p.ParentPID == t.selectedProcessPID {
+			prefix = "> "
 		}
-		t.bridgesLst.AddItem(text, "", 0, func() {
-			t.pages.SwitchToPage(pageSheet)
-			t.app.SetFocus(t.sheetTree)
-		})
+		mainText := fmt.Sprintf("%s (PID: %d)", p.Agent, p.ParentPID)
+		t.bridgesLst.AddItem(fmt.Sprintf("[%s::]%s%s[]", colorName(c), prefix, mainText),
+			"", 0, func() {
+				t.pages.SwitchToPage(pageSheet)
+				t.app.SetFocus(t.sheetTree)
+			})
 	}
 	t.statusBar.SetText(statusBarText(t.versions))
 }
 
 func (t *TUI) refreshSheet() {
 	root := tview.NewTreeNode("").SetColor(tcell.ColorDefault)
+
+	// Header button shows the selected OpenCode process; pressing Enter opens
+	// the process picker. "(+N)" appears when more processes exist.
+	if t.selectedProcessPID > 0 {
+		color := tcell.ColorWhite
+		label := fmt.Sprintf("opencode (PID: %d)", t.selectedProcessPID)
+		for idx, p := range t.processes {
+			if p.ParentPID == t.selectedProcessPID {
+				color = colorForBridge(idx)
+			}
+		}
+		if extra := len(t.processes) - 1; extra > 0 {
+			label = fmt.Sprintf("opencode (PID: %d) (+%d)", t.selectedProcessPID, extra)
+		}
+		t.sheetHdr.SetLabel(label)
+		t.sheetHdr.SetLabelColor(color)
+	} else {
+		t.sheetHdr.SetLabel("opencode (no process)")
+		t.sheetHdr.SetLabelColor(tcell.ColorWhite)
+	}
+
 	if len(t.snapshot) == 0 {
 		root.AddChild(tview.NewTreeNode("(no sessions yet)"))
 	} else {
@@ -204,8 +300,6 @@ func (t *TUI) refreshSheet() {
 		}
 	}
 	t.sheetTree.SetRoot(root).SetCurrentNode(root)
-	t.sheetHdr.SetText(fmt.Sprintf(" Bridges: %d | Sessions: %d ",
-		len(t.bridges), countNodes(t.snapshot)))
 }
 
 // buildTreeNode converts a sheet node (and its subtree) to a tview tree node.
@@ -213,6 +307,13 @@ func (t *TUI) buildTreeNode(n *sheet.Node) *tview.TreeNode {
 	tn := tview.NewTreeNode(formatNodeText(n)).
 		SetColor(nodeColor(n)).
 		SetExpanded(true)
+
+	// Apply dim attribute for missing (not_found/archived) status.
+	if n.MissingAt > 0 {
+		tn.SetColor(tcell.ColorGray)
+		tn.SetTextStyle(tcell.StyleDefault.Dim(true))
+	}
+
 	for _, c := range n.Children {
 		tn.AddChild(t.buildTreeNode(c))
 	}
@@ -226,6 +327,13 @@ func (t *TUI) handleKey(event *tcell.EventKey) *tcell.EventKey {
 		return nil
 	}
 	if event.Key() == tcell.KeyEscape {
+		// If picker is showing, close it.
+		if name, _ := t.pickerPages.GetFrontPage(); name == pagePicker {
+			t.pickerPages.RemovePage(pagePicker)
+			t.pages.SwitchToPage(pageBridges)
+			t.app.SetFocus(t.bridgesLst)
+			return nil
+		}
 		if name, _ := t.pages.GetFrontPage(); name != pageBridges {
 			t.pages.SwitchToPage(pageBridges)
 			t.app.SetFocus(t.bridgesLst)
@@ -246,6 +354,49 @@ func (t *TUI) handleKey(event *tcell.EventKey) *tcell.EventKey {
 	return event
 }
 
+// showProcessPicker opens the process selector overlay modal. The list shows
+// every OpenCode process (parent PID) sorted by PID descending; pressing Enter
+// switches the selection.
+func (t *TUI) showProcessPicker() {
+	t.mu.Lock()
+	processes := t.processes
+	selectedPID := t.selectedProcessPID
+	t.mu.Unlock()
+
+	t.pickerList.Clear()
+	t.pickerList.SetTitle(" Select OpenCode Process ")
+
+	for idx, p := range processes {
+		c := colorForBridge(idx)
+		mainText := fmt.Sprintf("opencode (PID: %d)", p.ParentPID)
+		prefix := "  "
+		if p.ParentPID == selectedPID {
+			prefix = "> "
+		}
+		pid := p.ParentPID
+		t.pickerList.AddItem(fmt.Sprintf("[%s::]%s%s[]", colorName(c), prefix, mainText),
+			"", 0, func() {
+				t.pickerPages.RemovePage(pagePicker)
+				if t.onBridgeSelect != nil {
+					t.onBridgeSelect(pid)
+				}
+				t.pages.SwitchToPage(pageBridges)
+				t.app.SetFocus(t.bridgesLst)
+			})
+	}
+
+	if t.pickerList.GetItemCount() == 0 {
+		t.pickerList.AddItem("<no process>", "", 0, func() {
+			t.pickerPages.RemovePage(pagePicker)
+			t.pages.SwitchToPage(pageBridges)
+			t.app.SetFocus(t.bridgesLst)
+		})
+	}
+
+	t.pickerPages.ShowPage(pagePicker)
+	t.app.SetFocus(t.pickerList)
+}
+
 // watchLog drains the error channel and appends each line to the bottom strip.
 // Exits when logCh is closed.
 func (t *TUI) watchLog() {
@@ -264,16 +415,27 @@ func formatNodeText(n *sheet.Node) string {
 	if name == "" {
 		name = n.SessionID
 	}
+	status := n.LastQueryStatus
+	if n.PausedAt > 0 {
+		status = "paused"
+	}
 	return fmt.Sprintf("%s | quiet=%s | idle=%s | reminded=%d/%d | status=%s",
 		name,
 		formatDuration(n.QuietSeconds),
 		formatDuration(n.LastActivityAgo),
 		n.ReminderedCount, defaultReminderLimit,
-		n.LastQueryStatus)
+		status)
 }
 
-// nodeColor returns red when a leaf is over its quiet threshold, white otherwise.
+// nodeColor returns yellow for paused nodes, gray for missing (not_found/
+// archived) nodes, red when a leaf is over its quiet threshold, white otherwise.
 func nodeColor(n *sheet.Node) tcell.Color {
+	if n.MissingAt > 0 {
+		return tcell.ColorGray
+	}
+	if n.PausedAt > 0 {
+		return tcell.ColorYellow
+	}
 	if needsAttention(n) {
 		return tcell.ColorRed
 	}
