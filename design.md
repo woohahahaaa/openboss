@@ -2,6 +2,28 @@
 
 > WOGO 是一个终端常驻程序（TUI 界面 + 后台 HTTP 服务），用于监控 Agent 软件（第一版只对接 OpenCode）中的会话活动状态，在会话超过指定时间无输出时通过 Bridge 插件发送提醒。
 
+## 核心架构原则（先读这一段）
+
+WOGO 严格分成两层，**绝不跨层通信**：
+
+```
+                ┌──────────────────────┐         ┌──────────────────────┐         ┌──────────────────────┐
+                │     Central          │  WS     │     Bridge           │  插件   │   Agent 软件          │
+                │   （产品逻辑）       │ ◄────► │  （协议翻译器）      │ ◄────► │  （OpenCode 等）     │
+                └──────────────────────┘         └──────────────────────┘         └──────────────────────┘
+                       ▲                                  │                                  ▲
+                       │ 不直接调                         │ 不直接调                        │
+                       │                                  │                                  │
+                       └────────── 通过 Bridge 中转 ─────────────────────────────────────────┘
+```
+
+- **Central 只与 Bridge 通信**。它不知道也不关心下游 Agent 软件是什么、用什么语言、有没有官方插件 SDK。技术栈（Go / Python / Rust / 任何）完全可替换，中央跨平台能力 = 实现栈的跨平台能力。
+- **Bridge 是对应 Agent 软件的官方插件**。它把 Agent 事件翻译成 WOGO 协议帧、把 Central 指令翻译成 Agent API 调用。**Bridge 的跨平台能力等于 Agent 插件 SDK 的跨平台能力**——只要 OpenCode 插件能在 macOS / Linux / Windows 跑，Bridge 就跟着跑，没有独立的"桥平台要求"。
+- **通信链：`Central ⇄ Bridge ⇄ Agent 软件`**。Central 永远不调 Agent HTTP / SDK；Bridge 永远不读 ~/.wogo/、不维护 Session Activity Sheet、不渲染 TUI。
+- **唯一例外：`install-bridge` 子命令**是 Central 自带的安装工具，用 `pgrep` / `kill` 重启 OpenCode，**仅 Unix 支持**。它是一次性 setup，不在常驻进程里，删掉它也不影响 Central runtime 跨平台。
+
+新增 Agent 软件的对接工作 = 写一个新 Bridge 插件。Central 代码一行不动。
+
 ## 架构
 
 ```
