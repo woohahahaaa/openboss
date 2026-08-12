@@ -133,6 +133,9 @@ func Run(args []string) error {
 	// 5. Wsserver with event callbacks that mutate sheet and overrides.
 	ws := wsserver.New(wsserver.Config{
 		Port: listenPort,
+		OnRegister: func(p protocol.RegisterPayload) {
+			logf("wsserver: bridge registered id=%s project=%s dir=%s", p.BridgeInstanceID, p.Project, p.Directory)
+		},
 		OnActive: func(p protocol.ActivePayload) {
 			sh.UpsertActive(p.SessionID, p.ParentID, protocol.Now())
 		},
