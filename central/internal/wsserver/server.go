@@ -129,7 +129,7 @@ type Server struct {
 	upgrader websocket.Upgrader
 
 	mu       sync.RWMutex
-	active   map[string]*conn // keyed by agent name; one bridge per agent
+	active   map[string][]*conn // agent name -> its bridge connections (one per workspace)
 	dupCount int
 	pending  map[string]chan protocol.Envelope
 	boundPrt int
@@ -142,8 +142,8 @@ func New(cfg Config) *Server {
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(*http.Request) bool { return true },
 		},
-		active:  make(map[string]*conn),
-		pending: make(map[string]chan protocol.Envelope),
+		active:   make(map[string][]*conn),
+		pending:  make(map[string]chan protocol.Envelope),
 		boundPrt: cfg.Port,
 	}
 }
@@ -234,10 +234,13 @@ func (s *Server) BridgeVersions() map[string]string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make(map[string]string, len(s.active))
-	for agent, c := range s.active {
+	for agent, conns := range s.active {
 		version := ""
-		if c.register != nil {
-			version = c.register.Version
+		for _, c := range conns {
+			if c.register != nil && c.register.Version != "" {
+				version = c.register.Version
+				break
+			}
 		}
 		out[agent] = version
 	}
@@ -261,9 +264,9 @@ func (s *Server) Send(frameType string, payload any) error {
 // sendEnvelope writes a pre-built envelope to every connected bridge.
 func (s *Server) sendEnvelope(env protocol.Envelope) error {
 	s.mu.RLock()
-	conns := make([]*conn, 0, len(s.active))
-	for _, c := range s.active {
-		conns = append(conns, c)
+	var conns []*conn
+	for _, list := range s.active {
+		conns = append(conns, list...)
 	}
 	s.mu.RUnlock()
 	if len(conns) == 0 {
@@ -295,9 +298,7 @@ func (s *Server) readLoop(c *conn) {
 		_ = c.close()
 		s.mu.Lock()
 		if c.agent != "" {
-			if cur, ok := s.active[c.agent]; ok && cur == c {
-				delete(s.active, c.agent)
-			}
+			s.removeConnLocked(c)
 		}
 		s.mu.Unlock()
 		if s.cfg.OnDisconnect != nil {
@@ -388,18 +389,29 @@ func (s *Server) handleRegister(c *conn, env protocol.Envelope) {
 	}
 
 	s.mu.Lock()
-	prev, exists := s.active[p.Agent]
-	if exists {
+	// A single agent process may host multiple workspaces (same pid, different
+	// dirs); those coexist. A second *process* of the same agent (different
+	// pid) is rejected: it shares the agent's config and session database, so
+	// operating on both would double-handle every session.
+	var conflicting *conn
+	for _, existing := range s.active[p.Agent] {
+		if existing.register != nil && existing.register.BridgeProcessId > 0 &&
+			p.BridgeProcessId > 0 && existing.register.BridgeProcessId != p.BridgeProcessId {
+			conflicting = existing
+			break
+		}
+	}
+	if conflicting != nil {
 		s.dupCount++
 		s.mu.Unlock()
-		var prevCopy protocol.RegisterPayload
-		if prev.register != nil {
-			prevCopy = *prev.register
-		}
 		_ = c.send(errorEnvelope("duplicate_bridge",
-			fmt.Sprintf("a second %s bridge is already connected; close the other %s instance and retry",
-				p.Agent, p.Agent)))
+			fmt.Sprintf("another %s process (pid=%d) is already connected; a machine may run only one %s process",
+				p.Agent, p.BridgeProcessId, p.Agent)))
 		if s.cfg.OnDuplicate != nil {
+			var prevCopy protocol.RegisterPayload
+			if conflicting.register != nil {
+				prevCopy = *conflicting.register
+			}
 			s.cfg.OnDuplicate(prevCopy, p)
 		}
 		_ = c.close()
@@ -409,7 +421,7 @@ func (s *Server) handleRegister(c *conn, env protocol.Envelope) {
 	c.name = bridgeName(p)
 	c.agent = p.Agent
 	c.register = &p
-	s.active[p.Agent] = c
+	s.active[p.Agent] = append(s.active[p.Agent], c)
 	s.mu.Unlock()
 
 	if err := c.send(protocol.Envelope{
@@ -553,9 +565,11 @@ func (s *Server) reapExpired(ctx context.Context) {
 		case now := <-t.C:
 			s.mu.RLock()
 			var expired []*conn
-			for _, c := range s.active {
-				if c.expired(now) {
-					expired = append(expired, c)
+			for _, list := range s.active {
+				for _, c := range list {
+					if c.expired(now) {
+						expired = append(expired, c)
+					}
 				}
 			}
 			s.mu.RUnlock()
@@ -566,13 +580,26 @@ func (s *Server) reapExpired(ctx context.Context) {
 	}
 }
 
+// removeConnLocked removes a connection from its agent's slice. Caller must
+// hold s.mu (write).
+func (s *Server) removeConnLocked(c *conn) {
+	list := s.active[c.agent]
+	for i, cur := range list {
+		if cur == c {
+			s.active[c.agent] = append(list[:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(s.active[c.agent]) == 0 {
+		delete(s.active, c.agent)
+	}
+}
+
 // dropConn closes a single registered connection and removes it from the map.
 func (s *Server) dropConn(c *conn, reason string) {
 	s.mu.Lock()
 	if c.agent != "" {
-		if cur, ok := s.active[c.agent]; ok && cur == c {
-			delete(s.active, c.agent)
-		}
+		s.removeConnLocked(c)
 	}
 	s.mu.Unlock()
 	_ = c.send(errorEnvelope("disconnect", reason))
@@ -585,11 +612,11 @@ func (s *Server) dropConn(c *conn, reason string) {
 // dropAll closes and clears every registered bridge, notifying the app.
 func (s *Server) dropAll(reason string) {
 	s.mu.Lock()
-	conns := make([]*conn, 0, len(s.active))
-	for _, c := range s.active {
-		conns = append(conns, c)
+	var conns []*conn
+	for _, list := range s.active {
+		conns = append(conns, list...)
 	}
-	s.active = make(map[string]*conn)
+	s.active = make(map[string][]*conn)
 	s.mu.Unlock()
 	for _, c := range conns {
 		_ = c.send(errorEnvelope("disconnect", reason))

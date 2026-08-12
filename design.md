@@ -471,7 +471,7 @@ Central 提供 `wogo install-bridge` 子命令：
 7. 子 session 的 `parentID` 由 Bridge 在上报时附带
 8. Session Activity Sheet 不持久化；Central 重启后靠新的非 pause 活动重建。阈值表持久化
 9. 提醒队列 FIFO，一次最多并发 1~2 个
-10. 同一 agent 软件只接受一个 Bridge 连接（如只接受一个 OpenCode Bridge）；不同 agent 软件的 Bridge 可以共存。同一 agent 的第二个 Bridge 连接时，TUI 全屏报错并暂停 Central，错误信息包含具体 agent 名称、已连接 Bridge 的进程信息（PID / 父进程 PID / 启动时间 / 目录），便于用户定位并关闭重复实例
+10. 同一 agent 软件（如 OpenCode）**只允许一个进程**连接；不同 agent 软件的 Bridge 可以共存。判定依据是进程 PID（`bridgeProcessId`）：**同一个 agent 进程可以开多个工作区（不同目录、相同 PID），全部允许**；出现第二个 agent 进程（不同 PID，例如 node 版 / bun 版 / desktop 版并存，或同版本启动两遍）时，TUI 全屏报错并暂停 Central——因为它们共享该 agent 的配置和会话数据库，同时操作会重复处理。错误信息包含双方进程信息（PID / 父进程 PID / 启动时间 / 目录），便于定位重复进程
 11. 阈值表与全局配置表分两个文件
 12. Sheet 中 session 不存 `state` 字段，"是否在表里"就是状态
 13. Bridge 不重启 OpenCode 进程，只 abort session（通过 Bridge 调 OpenCode 能力）

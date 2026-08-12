@@ -321,9 +321,10 @@ func agentLabel(name string) string {
 }
 
 // duplicateMessage builds the blocking-error text shown to the user when a
-// second bridge of the same agent software connects. It includes process info
-// for both the active bridge and the rejected newcomer when available, so
-// the operator can identify which instance to close.
+// second *process* of the same agent software connects. Multiple workspaces
+// of one process are fine; a second process would share the agent's config
+// and session database, so both lines show process info to identify the
+// duplicate.
 func duplicateMessage(prev, incoming protocol.RegisterPayload) string {
 	agent := agentLabel(prev.Agent)
 	if agent == "agent" {
@@ -331,16 +332,13 @@ func duplicateMessage(prev, incoming protocol.RegisterPayload) string {
 	}
 	prevLine := formatBridgeLine("existing", prev)
 	incomingLine := formatBridgeLine("new     ", incoming)
-	msg := fmt.Sprintf(
-		"A second %s Bridge tried to connect.\n"+
-			"WOGO accepts only one %s Bridge at a time.\n\n"+
+	return fmt.Sprintf(
+		"Another %s process tried to connect.\n"+
+			"A machine may run only one %s process (a second one would share\n"+
+			"the same config and session database, causing double handling).\n\n"+
 			"%s\n%s\n\n"+
-			"Close the duplicate %s instance, then relaunch WOGO.",
+			"Close the duplicate %s process, then relaunch WOGO.",
 		agent, agent, prevLine, incomingLine, agent)
-	if prev.BridgeProcessId > 0 && prev.BridgeProcessId == incoming.BridgeProcessId {
-		msg += "\n\n(两个实例的 bridge_pid 相同：它们由同一个 " + agent + " 进程承载，\n用上面的 dir 目录区分哪个是要关闭的实例。)"
-	}
-	return msg
 }
 
 // formatBridgeLine renders one bridge's registration info as a single line.

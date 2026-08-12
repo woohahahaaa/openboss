@@ -32,7 +32,7 @@ const (
 	// gap larger than this is real staleness.
 	connectedWindow = 2 * time.Second
 
-	wogoVersion = "0.1.1"
+	wogoVersion = "0.1.2"
 )
 
 // TUI is the top-level TUI handle. Construct with New, drive with Update,
