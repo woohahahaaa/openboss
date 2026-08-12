@@ -145,8 +145,8 @@ func Run(args []string) error {
 			logf("wsserver: bridge registered agent=%s id=%s pid=%d parent=%d dir=%s",
 				agentLabel(p.Agent), p.BridgeInstanceID, p.BridgeProcessId, p.ParentProcessId, p.Directory)
 		},
-		OnDuplicate: func(prev protocol.RegisterPayload) {
-			msg := duplicateMessage(prev)
+		OnDuplicate: func(prev, incoming protocol.RegisterPayload) {
+			msg := duplicateMessage(prev, incoming)
 			logf("wsserver: %s", msg)
 			if !*noTUI {
 				ui.ShowError(msg)
@@ -324,16 +324,19 @@ func agentLabel(name string) string {
 // second bridge of the same agent software connects. It includes process info
 // for both the active bridge and the rejected newcomer when available, so
 // the operator can identify which instance to close.
-func duplicateMessage(prev protocol.RegisterPayload) string {
+func duplicateMessage(prev, incoming protocol.RegisterPayload) string {
 	agent := agentLabel(prev.Agent)
-	prevLine := formatBridgeLine("active  ", prev)
+	if agent == "agent" {
+		agent = agentLabel(incoming.Agent)
+	}
+	prevLine := formatBridgeLine("existing", prev)
+	incomingLine := formatBridgeLine("new     ", incoming)
 	return fmt.Sprintf(
 		"A second %s Bridge tried to connect.\n"+
 			"WOGO accepts only one %s Bridge at a time.\n\n"+
-			"%s\n\n"+
-			"Close the duplicate, then relaunch WOGO.\n"+
-			"(If both processes are needed, run a second Central on a different port.)",
-		agent, agent, prevLine)
+			"%s\n%s\n\n"+
+			"Close the duplicate %s instance, then relaunch WOGO.",
+		agent, agent, prevLine, incomingLine, agent)
 }
 
 // formatBridgeLine renders one bridge's registration info as a single line.

@@ -63,15 +63,16 @@ type Config struct {
 	// OnError fires for error frames reported by the bridge.
 	OnError func(protocol.ErrorPayload)
 	// OnDuplicate fires when a second bridge of the same agent registers.
-	OnDuplicate func(previous protocol.RegisterPayload)
+	OnDuplicate func(previous, incoming protocol.RegisterPayload)
 	// OnDisconnect fires when a bridge connection is torn down.
 	OnDisconnect func()
 }
 
 // conn is a single live bridge connection.
 type conn struct {
-	ws   *websocket.Conn
-	name string
+	ws    *websocket.Conn
+	name  string
+	agent string // agent software name from the register payload
 
 	register *protocol.RegisterPayload
 
@@ -128,7 +129,7 @@ type Server struct {
 	upgrader websocket.Upgrader
 
 	mu       sync.RWMutex
-	active   *conn
+	active   map[string]*conn // keyed by agent name; one bridge per agent
 	dupCount int
 	pending  map[string]chan protocol.Envelope
 	boundPrt int
@@ -141,7 +142,8 @@ func New(cfg Config) *Server {
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(*http.Request) bool { return true },
 		},
-		pending:  make(map[string]chan protocol.Envelope),
+		active:  make(map[string]*conn),
+		pending: make(map[string]chan protocol.Envelope),
 		boundPrt: cfg.Port,
 	}
 }
@@ -183,7 +185,7 @@ func (s *Server) Run(ctx context.Context) error {
 		if err := srv.Shutdown(shutCtx); err != nil {
 			return fmt.Errorf("wsserver: shutdown: %w", err)
 		}
-		s.dropActive("server stopping")
+		s.dropAll("server stopping")
 		return ctx.Err()
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {
@@ -208,30 +210,26 @@ func (s *Server) Addr() int {
 	return s.boundPrt
 }
 
-// IsConnected reports whether a bridge is currently registered.
+// IsConnected reports whether at least one bridge is currently registered.
 func (s *Server) IsConnected() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.active != nil
+	return len(s.active) > 0
 }
 
-// Bridges returns the names of the currently connected bridges. The slice has
-// more than one element only in the duplicate-bridge error case.
+// Bridges returns the agent names of the currently connected bridges.
 func (s *Server) Bridges() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var out []string
-	if s.active != nil {
-		out = append(out, s.active.name)
-	}
-	for i := 0; i < s.dupCount; i++ {
-		out = append(out, fmt.Sprintf("<duplicate-%d>", i+1))
+	out := make([]string, 0, len(s.active))
+	for agent := range s.active {
+		out = append(out, agent)
 	}
 	return out
 }
 
 // Send marshals payload into an envelope of the given frame type and writes it
-// to the connected bridge.
+// to every connected bridge.
 func (s *Server) Send(frameType string, payload any) error {
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -244,15 +242,24 @@ func (s *Server) Send(frameType string, payload any) error {
 	})
 }
 
-// sendEnvelope writes a pre-built envelope to the active bridge.
+// sendEnvelope writes a pre-built envelope to every connected bridge.
 func (s *Server) sendEnvelope(env protocol.Envelope) error {
 	s.mu.RLock()
-	c := s.active
+	conns := make([]*conn, 0, len(s.active))
+	for _, c := range s.active {
+		conns = append(conns, c)
+	}
 	s.mu.RUnlock()
-	if c == nil {
+	if len(conns) == 0 {
 		return ErrNoBridge
 	}
-	return c.send(env)
+	var firstErr error
+	for _, c := range conns {
+		if err := c.send(env); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 // handleBridge upgrades an accepted /bridge request and serves its read loop.
@@ -263,33 +270,6 @@ func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
 	}
 	c := &conn{ws: ws, name: r.RemoteAddr, lastHeartbeat: time.Now()}
 
-	s.mu.Lock()
-	previous := s.active
-	if previous != nil {
-		s.dupCount++
-		s.mu.Unlock()
-		agentName := "an agent"
-		var prevCopy protocol.RegisterPayload
-		if previous.register != nil {
-			agentName = previous.register.Agent
-			if agentName == "" {
-				agentName = "an agent"
-			}
-			prevCopy = *previous.register
-		}
-		_ = c.send(errorEnvelope("duplicate_bridge",
-			fmt.Sprintf("a second %s bridge is already connected; close the other %s instance and retry",
-				agentName, agentName)))
-		if s.cfg.OnDuplicate != nil {
-			s.cfg.OnDuplicate(prevCopy)
-		}
-		_ = c.close()
-		s.dropActive("duplicate bridge")
-		return
-	}
-	s.active = c
-	s.mu.Unlock()
-
 	s.readLoop(c)
 }
 
@@ -298,8 +278,10 @@ func (s *Server) readLoop(c *conn) {
 	defer func() {
 		_ = c.close()
 		s.mu.Lock()
-		if s.active == c {
-			s.active = nil
+		if c.agent != "" {
+			if cur, ok := s.active[c.agent]; ok && cur == c {
+				delete(s.active, c.agent)
+			}
 		}
 		s.mu.Unlock()
 		if s.cfg.OnDisconnect != nil {
@@ -384,15 +366,41 @@ func (s *Server) handleRegister(c *conn, env protocol.Envelope) {
 		_ = c.send(errorEnvelope("bad_register", "bridgeInstanceID is required"))
 		return
 	}
+	if p.Agent == "" {
+		_ = c.send(errorEnvelope("bad_register", "agent is required"))
+		return
+	}
 
 	s.mu.Lock()
-	if s.active == c {
-		c.name = bridgeName(p)
-		c.register = &p
+	prev, exists := s.active[p.Agent]
+	if exists {
+		s.dupCount++
+		s.mu.Unlock()
+		var prevCopy protocol.RegisterPayload
+		if prev.register != nil {
+			prevCopy = *prev.register
+		}
+		_ = c.send(errorEnvelope("duplicate_bridge",
+			fmt.Sprintf("a second %s bridge is already connected; close the other %s instance and retry",
+				p.Agent, p.Agent)))
+		if s.cfg.OnDuplicate != nil {
+			s.cfg.OnDuplicate(prevCopy, p)
+		}
+		_ = c.close()
+		return
 	}
+
+	c.name = bridgeName(p)
+	c.agent = p.Agent
+	c.register = &p
+	s.active[p.Agent] = c
 	s.mu.Unlock()
 
-	if err := s.Send(protocol.FrameWelcome, protocol.WelcomePayload{Token: uuid.NewString()}); err != nil {
+	if err := c.send(protocol.Envelope{
+		Type:    protocol.FrameWelcome,
+		TS:      protocol.Now(),
+		Payload: mustMarshal(protocol.WelcomePayload{Token: uuid.NewString()}),
+	}); err != nil {
 		return
 	}
 	if s.cfg.OnRegister != nil {
@@ -518,7 +526,7 @@ func (s *Server) resolve(env protocol.Envelope) {
 	}
 }
 
-// reapExpired terminates a connection that has missed its heartbeat lease.
+// reapExpired terminates connections that have missed their heartbeat lease.
 func (s *Server) reapExpired(ctx context.Context) {
 	t := time.NewTicker(leaseTick)
 	defer t.Stop()
@@ -528,27 +536,50 @@ func (s *Server) reapExpired(ctx context.Context) {
 			return
 		case now := <-t.C:
 			s.mu.RLock()
-			c := s.active
+			var expired []*conn
+			for _, c := range s.active {
+				if c.expired(now) {
+					expired = append(expired, c)
+				}
+			}
 			s.mu.RUnlock()
-			if c != nil && c.expired(now) {
-				s.dropActive("heartbeat lease expired")
+			for _, c := range expired {
+				s.dropConn(c, "heartbeat lease expired")
 			}
 		}
 	}
 }
 
-// dropActive closes and clears the active connection, notifying the app.
-func (s *Server) dropActive(reason string) {
+// dropConn closes a single registered connection and removes it from the map.
+func (s *Server) dropConn(c *conn, reason string) {
 	s.mu.Lock()
-	c := s.active
-	s.active = nil
-	s.mu.Unlock()
-	if c == nil {
-		return
+	if c.agent != "" {
+		if cur, ok := s.active[c.agent]; ok && cur == c {
+			delete(s.active, c.agent)
+		}
 	}
+	s.mu.Unlock()
 	_ = c.send(errorEnvelope("disconnect", reason))
 	_ = c.close()
 	if s.cfg.OnDisconnect != nil {
+		s.cfg.OnDisconnect()
+	}
+}
+
+// dropAll closes and clears every registered bridge, notifying the app.
+func (s *Server) dropAll(reason string) {
+	s.mu.Lock()
+	conns := make([]*conn, 0, len(s.active))
+	for _, c := range s.active {
+		conns = append(conns, c)
+	}
+	s.active = make(map[string]*conn)
+	s.mu.Unlock()
+	for _, c := range conns {
+		_ = c.send(errorEnvelope("disconnect", reason))
+		_ = c.close()
+	}
+	if len(conns) > 0 && s.cfg.OnDisconnect != nil {
 		s.cfg.OnDisconnect()
 	}
 }
@@ -571,4 +602,14 @@ func errorEnvelope(code, message string) protocol.Envelope {
 		raw = []byte(`{"code":"internal","message":"encode failed"}`)
 	}
 	return protocol.Envelope{Type: protocol.FrameError, TS: protocol.Now(), Payload: raw}
+}
+
+// mustMarshal encodes a payload into raw JSON. The payload types are all
+// simple structs so a marshal error is treated as a programming bug.
+func mustMarshal(v any) json.RawMessage {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return raw
 }
