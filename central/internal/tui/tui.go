@@ -1,7 +1,8 @@
 // Package tui implements the WOGO Central terminal UI. The TUI is a tview
-// application composed of three pages (bridges, sheet, error) plus a
-// fixed-height system log strip across the bottom. The app periodically
-// pushes fresh state through TUI.Update; the TUI re-renders on the main loop.
+// application with a left navigation sidebar (connected agents, settings) and
+// a right content column (pages on top, system log and status bar below).
+// The app periodically pushes fresh state through TUI.Update; the TUI
+// re-renders on the main loop.
 package tui
 
 import (
@@ -18,12 +19,13 @@ import (
 )
 
 const (
-	pageBridges  = "bridges"
 	pageSheet    = "sheet"
 	pageError    = "error"
+	pageSettings = "settings"
 	pagePicker   = "picker"
 	pageInfo     = "info"
 	noBridgeText = "<no bridge connected>"
+	sidebarWidth = 24
 	errLogHeight = 5
 	headerHeight = 1
 	statusHeight = 1
@@ -79,16 +81,19 @@ type TUI struct {
 	app *tview.Application
 
 	pages      *tview.Pages
-	bridgesLst *tview.List
+	sidebarLst *tview.List
 	sheetHdr   *tview.Button
 	sheetTree  *tview.TreeView
 	errorView  *tview.TextView
 	errLog     *tview.TextView
 
+	// Pinned bottom of the sidebar: version line and the settings entry.
+	sidebarVerText     *tview.TextView
+	sidebarSettingsBtn *tview.Button
+
 	// Focusable bottom status bar: one Button per status item.
-	statusBar      *tview.Flex
-	statusProcBtn  *tview.Button
-	statusVerBtn   *tview.Button
+	statusBar       *tview.Flex
+	statusProcBtn   *tview.Button
 	statusBridgeBtn *tview.Button
 
 	// Overlays hosted on the root pages: process picker and version info.
@@ -103,10 +108,10 @@ type TUI struct {
 	snapshot []*sheet.Node
 	// processes holds the distinct OpenCode processes (parent PIDs) for the
 	// picker and the top header.
-	processes         []wsserver.ProcessSummary
+	processes          []wsserver.ProcessSummary
 	selectedProcessPID int
-	versions          map[string]string
-	nowFn             func() time.Time // overridable for tests
+	versions           map[string]string
+	nowFn              func() time.Time // overridable for tests
 
 	onBridgeSelect func(pid int)
 
@@ -118,10 +123,10 @@ type TUI struct {
 // (the TUI displays them in the bottom strip). Pass nil to skip the watcher.
 func New(logCh <-chan string) *TUI {
 	t := &TUI{
-		app:      tview.NewApplication(),
-		nowFn:    time.Now,
-		logCh:    logCh,
-		logDone:  make(chan struct{}),
+		app:     tview.NewApplication(),
+		nowFn:   time.Now,
+		logCh:   logCh,
+		logDone: make(chan struct{}),
 	}
 	t.build()
 	return t
@@ -136,11 +141,30 @@ func (t *TUI) SetOnBridgeSelect(fn func(int)) {
 
 // build assembles the page primitives and the root layout. Called once from New.
 func (t *TUI) build() {
-	// bridgesPage: a List of bridge names.
-	t.bridgesLst = tview.NewList()
-	t.bridgesLst.SetBorder(true).SetTitle(" Bridges ")
-	t.bridgesLst.SetSecondaryTextColor(tcell.ColorGray)
-	t.bridgesLst.AddItem(noBridgeText, "", 0, nil) // initial placeholder
+	// sidebar: connected agents list; version and settings are pinned below.
+	t.sidebarLst = tview.NewList()
+	t.sidebarLst.SetBorder(true).SetTitle(" 已连接 Agent ")
+	t.sidebarLst.SetSecondaryTextColor(tcell.ColorGray)
+
+	t.sidebarVerText = tview.NewTextView().
+		SetDynamicColors(true).
+		SetTextAlign(tview.AlignCenter).
+		SetText(" WOGO Central v" + wogoVersion)
+	t.sidebarSettingsBtn = tview.NewButton("⚙ 系统设置")
+	t.sidebarSettingsBtn.SetSelectedFunc(func() {
+		t.pages.SwitchToPage(pageSettings)
+	})
+	t.sidebarSettingsBtn.SetExitFunc(func(key tcell.Key) {
+		switch key {
+		case tcell.KeyTab:
+			t.focusNextTab()
+		case tcell.KeyBacktab:
+			t.focusPrevTab()
+		}
+	})
+	sidebarBottom := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(t.sidebarVerText, 1, 0, false).
+		AddItem(t.sidebarSettingsBtn, 1, 0, false)
 
 	// sheetPage: a focusable header button (current OpenCode process; press
 	// Enter to open the picker) plus a TreeView of the session tree.
@@ -165,9 +189,9 @@ func (t *TUI) build() {
 
 	// Pages container.
 	t.pages = tview.NewPages()
-	t.pages.AddPage(pageBridges, t.bridgesLst, true, true)
-	t.pages.AddPage(pageSheet, sheetFlex, true, false)
+	t.pages.AddPage(pageSheet, sheetFlex, true, true)
 	t.pages.AddPage(pageError, t.errorView, true, false)
+	t.pages.AddPage(pageSettings, buildSettingsPage(t), true, false)
 
 	// Focusable bottom status bar: one Button per status item. Tab/arrows move
 	// focus between them; Enter triggers each item's action.
@@ -178,27 +202,13 @@ func (t *TUI) build() {
 		case tcell.KeyTab:
 			t.focusStatusBtn(1)
 		case tcell.KeyBacktab:
-			t.focusStatusBtn(2)
-		}
-	})
-
-	t.statusVerBtn = tview.NewButton("wogo central v" + wogoVersion)
-	t.statusVerBtn.SetSelectedFunc(func() {
-		t.infoReturnBtn = 1
-		t.showInfoModal(fmt.Sprintf("WOGO Central v%s\n版本信息占位，后续扩展", wogoVersion))
-	})
-	t.statusVerBtn.SetExitFunc(func(key tcell.Key) {
-		switch key {
-		case tcell.KeyTab:
-			t.focusStatusBtn(2)
-		case tcell.KeyBacktab:
-			t.focusStatusBtn(0)
+			t.focusStatusBtn(1)
 		}
 	})
 
 	t.statusBridgeBtn = tview.NewButton("bridge v?")
 	t.statusBridgeBtn.SetSelectedFunc(func() {
-		t.infoReturnBtn = 2
+		t.infoReturnBtn = 1
 		t.showInfoModal(fmt.Sprintf("OpenCode bridge v%s\n版本信息占位，后续扩展", t.bridgeVersion()))
 	})
 	t.statusBridgeBtn.SetExitFunc(func(key tcell.Key) {
@@ -206,13 +216,12 @@ func (t *TUI) build() {
 		case tcell.KeyTab:
 			t.focusStatusBtn(0)
 		case tcell.KeyBacktab:
-			t.focusStatusBtn(1)
+			t.focusStatusBtn(0)
 		}
 	})
 
 	t.statusBar = tview.NewFlex().
 		AddItem(t.statusProcBtn, 0, 1, false).
-		AddItem(t.statusVerBtn, 0, 1, false).
 		AddItem(t.statusBridgeBtn, 0, 1, false)
 	t.updateStatusBar()
 
@@ -247,10 +256,18 @@ func (t *TUI) build() {
 		SetChangedFunc(func() { t.app.Draw() })
 	t.errLog.SetBorder(true).SetTitle(" System ")
 
-	root := tview.NewFlex().SetDirection(tview.FlexRow).
+	// Left sidebar column (fixed width): agent list on top, pinned version and
+	// settings rows below; pages, error log and status bar stacked on the right.
+	sidebarFlex := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(t.sidebarLst, 0, 1, true).
+		AddItem(sidebarBottom, 2, 0, false)
+	rightCol := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(t.pages, 0, 1, true).
 		AddItem(t.errLog, errLogHeight, 0, false).
 		AddItem(t.statusBar, statusHeight, 0, false)
+	root := tview.NewFlex().SetDirection(tview.FlexColumn).
+		AddItem(sidebarFlex, sidebarWidth, 0, true).
+		AddItem(rightCol, 0, 1, false)
 
 	// Wrap root in a Pages so we can overlay the picker and the info modal.
 	t.modalPages = tview.NewPages()
@@ -259,6 +276,7 @@ func (t *TUI) build() {
 	t.modalPages.AddPage(pageInfo, t.infoModal, true, false)
 
 	t.app.SetRoot(t.modalPages, true).SetInputCapture(t.handleKey)
+	t.refreshSidebar()
 }
 
 // Run starts the tview event loop; blocks until Stop is called or the user quits.
@@ -293,49 +311,73 @@ func (t *TUI) Update(snapshot []*sheet.Node, processes []wsserver.ProcessSummary
 		t.processes = processes
 		t.selectedProcessPID = selectedPID
 		t.versions = versions
-		t.refreshBridges()
+		t.refreshSidebar()
 		t.refreshSheet()
 	})
 }
 
-func (t *TUI) refreshBridges() {
-	// Preserve the user's list position across refreshes. The process order is
-	// stable (PID descending), so the old index still maps to the same row
-	// unless the list shrank, in which case we clamp.
-	prev := t.bridgesLst.GetCurrentItem()
+func (t *TUI) refreshSidebar() {
+	// Preserve the user's list position across refreshes. The agent order is
+	// stable (first-seen from the PID-descending process list), so the old
+	// index still maps to the same row unless the list shrank, in which case
+	// we clamp.
+	prev := t.sidebarLst.GetCurrentItem()
 
-	t.bridgesLst.Clear()
-	if len(t.processes) == 0 {
-		t.bridgesLst.AddItem(noBridgeText, "", 0, nil)
-		t.updateStatusBar()
-		return
-	}
-	// The list already comes sorted by parent PID descending; the process at
-	// index 0 is the newest.
+	t.sidebarLst.Clear()
+
+	// Connected agents, deduplicated by name (one row per agent). The version
+	// line and the settings entry live in the pinned bottom of the sidebar.
+	agents := make([]string, 0, len(t.processes))
+	seen := make(map[string]bool, len(t.processes))
 	for _, p := range t.processes {
-		prefix := "  "
-		if p.ParentPID == t.selectedProcessPID {
-			prefix = "> "
+		if !seen[p.Agent] {
+			seen[p.Agent] = true
+			agents = append(agents, p.Agent)
 		}
-		mainText := fmt.Sprintf("%s (PID: %d)", p.Agent, p.ParentPID)
-		// tview.List does not support dynamic color tags; rely on the "> "
-		// marker and per-process color conveyed via the status button.
-		t.bridgesLst.AddItem(prefix+mainText,
-			"", 0, func() {
-				t.pages.SwitchToPage(pageSheet)
-				t.app.SetFocus(t.sheetTree)
-			})
 	}
-	if n := t.bridgesLst.GetItemCount(); n > 0 {
+	selectedAgent := ""
+	for _, p := range t.processes {
+		if p.ParentPID == t.selectedProcessPID {
+			selectedAgent = p.Agent
+			break
+		}
+	}
+
+	if len(agents) == 0 {
+		t.sidebarLst.AddItem(noBridgeText, "", 0, nil)
+	} else {
+		for _, agent := range agents {
+			prefix := "  "
+			if agent == selectedAgent {
+				prefix = "> "
+			}
+			// tview.List does not support dynamic color tags; rely on the "> "
+			// marker and per-process color conveyed via the status button.
+			t.sidebarLst.AddItem(prefix+agent,
+				"", 0, func() {
+					t.pages.SwitchToPage(pageSheet)
+					t.app.SetFocus(t.sheetTree)
+				})
+		}
+	}
+
+	if n := t.sidebarLst.GetItemCount(); n > 0 {
 		if prev >= n {
 			prev = n - 1
 		}
-		t.bridgesLst.SetCurrentItem(prev)
+		t.sidebarLst.SetCurrentItem(prev)
 	}
 	t.updateStatusBar()
 }
 
 func (t *TUI) refreshSheet() {
+	// Preserve the selected session across the rebuild below: remember its
+	// reference before the tree is replaced, then reselect the matching node.
+	var wantRef string
+	if cur := t.sheetTree.GetCurrentNode(); cur != nil {
+		wantRef, _ = cur.GetReference().(string)
+	}
+
 	root := tview.NewTreeNode("").SetColor(tcell.ColorDefault)
 
 	// Header button shows the selected OpenCode process; pressing Enter opens
@@ -366,6 +408,26 @@ func (t *TUI) refreshSheet() {
 		}
 	}
 	t.sheetTree.SetRoot(root).SetCurrentNode(root)
+	if wantRef != "" {
+		if node := findNodeByRef(root, wantRef); node != nil {
+			t.sheetTree.SetCurrentNode(node)
+		}
+	}
+}
+
+// findNodeByRef returns the first node in the subtree whose reference matches
+// ref, or nil. The session node is visited before its children, so a
+// matched reference always resolves to the main node, not its info child.
+func findNodeByRef(n *tview.TreeNode, ref string) *tview.TreeNode {
+	if r, _ := n.GetReference().(string); r == ref {
+		return n
+	}
+	for _, c := range n.GetChildren() {
+		if found := findNodeByRef(c, ref); found != nil {
+			return found
+		}
+	}
+	return nil
 }
 
 // buildTreeNode converts a sheet node (and its subtree) to a two-line tree
@@ -374,11 +436,12 @@ func (t *TUI) refreshSheet() {
 func (t *TUI) buildTreeNode(n *sheet.Node) *tview.TreeNode {
 	tn := tview.NewTreeNode(nodeLabel(n)).
 		SetColor(statusColor(n)).
-		SetExpanded(true)
+		SetExpanded(true).
+		SetReference(n.SessionID)
 
 	info := tview.NewTreeNode(metaLine(n)).
-		SetColor(tcell.ColorGray).
-		SetTextStyle(tcell.StyleDefault.Dim(true))
+		SetTextStyle(tcell.StyleDefault.Background(tcell.ColorLightGray).Foreground(tcell.ColorBlack)).
+		SetReference(n.SessionID)
 	tn.AddChild(info)
 
 	for _, c := range n.Children {
@@ -405,18 +468,26 @@ func (t *TUI) handleKey(event *tcell.EventKey) *tcell.EventKey {
 			t.closePicker()
 			return nil
 		}
-		if name, _ := t.pages.GetFrontPage(); name != pageBridges {
-			t.pages.SwitchToPage(pageBridges)
-			t.app.SetFocus(t.bridgesLst)
+		// Settings (or error) → back to the sheet page.
+		if name, _ := t.pages.GetFrontPage(); name != pageSheet {
+			t.pages.SwitchToPage(pageSheet)
+			t.app.SetFocus(t.sheetTree)
 			return nil
 		}
 	}
-	// Tab / Backtab cycle focus: list → tree → the three status buttons.
+	// Tab / Backtab cycle focus: list → tree → the two status buttons. The
+	// settings page manages its own focus, so pass Tab/Backtab through there.
 	if event.Key() == tcell.KeyTab {
+		if name, _ := t.pages.GetFrontPage(); name == pageSettings {
+			return event
+		}
 		t.focusNextTab()
 		return nil
 	}
 	if event.Key() == tcell.KeyBacktab {
+		if name, _ := t.pages.GetFrontPage(); name == pageSettings {
+			return event
+		}
 		t.focusPrevTab()
 		return nil
 	}
@@ -424,12 +495,17 @@ func (t *TUI) handleKey(event *tcell.EventKey) *tcell.EventKey {
 	if idx := t.statusBtnIndex(); idx >= 0 {
 		switch event.Key() {
 		case tcell.KeyRight, tcell.KeyDown:
-			t.focusStatusBtn((idx + 1) % 3)
+			t.focusStatusBtn((idx + 1) % 2)
 			return nil
 		case tcell.KeyLeft, tcell.KeyUp:
-			t.focusStatusBtn((idx + 2) % 3)
+			t.focusStatusBtn((idx + 1) % 2)
 			return nil
 		}
+	}
+	// While the settings page is front, its form/list manages its own keys;
+	// global one-key shortcuts (q/b/o) would collide with typing in fields.
+	if name, _ := t.pages.GetFrontPage(); name == pageSettings {
+		return event
 	}
 	switch event.Rune() {
 	case 'q', 'Q':
@@ -439,9 +515,9 @@ func (t *TUI) handleKey(event *tcell.EventKey) *tcell.EventKey {
 		t.showProcessPicker()
 		return nil
 	case 'b', 'B':
-		if name, _ := t.pages.GetFrontPage(); name != pageBridges {
-			t.pages.SwitchToPage(pageBridges)
-			t.app.SetFocus(t.bridgesLst)
+		if name, _ := t.pages.GetFrontPage(); name != pageSheet {
+			t.pages.SwitchToPage(pageSheet)
+			t.app.SetFocus(t.sidebarLst)
 			return nil
 		}
 	}
@@ -487,11 +563,11 @@ func (t *TUI) showProcessPicker() {
 	t.app.SetFocus(t.pickerList)
 }
 
-// closePicker hides the process picker and returns to the Bridges page.
+// closePicker hides the process picker and returns to the sheet page.
 func (t *TUI) closePicker() {
 	t.modalPages.HidePage(pagePicker)
-	t.pages.SwitchToPage(pageBridges)
-	t.app.SetFocus(t.bridgesLst)
+	t.pages.SwitchToPage(pageSheet)
+	t.app.SetFocus(t.sidebarLst)
 }
 
 // showInfoModal opens the version-info placeholder overlay.
@@ -519,13 +595,11 @@ func (t *TUI) bridgeVersion() string {
 }
 
 // focusStatusBtn moves focus to the status-bar button at the given index
-// (wrapping mod 3).
+// (wrapping mod 2).
 func (t *TUI) focusStatusBtn(idx int) {
-	switch idx % 3 {
+	switch idx % 2 {
 	case 0:
 		t.app.SetFocus(t.statusProcBtn)
-	case 1:
-		t.app.SetFocus(t.statusVerBtn)
 	default:
 		t.app.SetFocus(t.statusBridgeBtn)
 	}
@@ -537,30 +611,27 @@ func (t *TUI) statusBtnIndex() int {
 	switch {
 	case t.statusProcBtn.HasFocus():
 		return 0
-	case t.statusVerBtn.HasFocus():
-		return 1
 	case t.statusBridgeBtn.HasFocus():
-		return 2
+		return 1
 	}
 	return -1
 }
 
-// focusNextTab walks focus forward: bridges list → session tree → the three
-// status buttons → back to the bridges list. Page switches follow the target.
+// focusNextTab walks focus forward: sidebar → session tree → the two status
+// buttons → back to the sidebar. Page switches follow the target.
 func (t *TUI) focusNextTab() {
 	switch {
-	case t.bridgesLst.HasFocus():
+	case t.sidebarLst.HasFocus():
 		t.pages.SwitchToPage(pageSheet)
 		t.app.SetFocus(t.sheetTree)
 	case t.sheetTree.HasFocus():
 		t.app.SetFocus(t.statusProcBtn)
 	case t.statusProcBtn.HasFocus():
-		t.app.SetFocus(t.statusVerBtn)
-	case t.statusVerBtn.HasFocus():
 		t.app.SetFocus(t.statusBridgeBtn)
 	case t.statusBridgeBtn.HasFocus():
-		t.pages.SwitchToPage(pageBridges)
-		t.app.SetFocus(t.bridgesLst)
+		t.app.SetFocus(t.sidebarSettingsBtn)
+	case t.sidebarSettingsBtn.HasFocus():
+		t.app.SetFocus(t.sidebarLst)
 	default:
 		t.app.SetFocus(t.statusProcBtn)
 	}
@@ -569,24 +640,24 @@ func (t *TUI) focusNextTab() {
 // focusPrevTab walks focus backward, the reverse of focusNextTab.
 func (t *TUI) focusPrevTab() {
 	switch {
+	case t.sidebarSettingsBtn.HasFocus():
+		t.app.SetFocus(t.statusBridgeBtn)
 	case t.statusBridgeBtn.HasFocus():
-		t.app.SetFocus(t.statusVerBtn)
-	case t.statusVerBtn.HasFocus():
 		t.app.SetFocus(t.statusProcBtn)
 	case t.statusProcBtn.HasFocus():
 		t.pages.SwitchToPage(pageSheet)
 		t.app.SetFocus(t.sheetTree)
 	case t.sheetTree.HasFocus():
-		t.pages.SwitchToPage(pageBridges)
-		t.app.SetFocus(t.bridgesLst)
-	case t.bridgesLst.HasFocus():
+		t.pages.SwitchToPage(pageSheet)
+		t.app.SetFocus(t.sidebarLst)
+	case t.sidebarLst.HasFocus():
 		t.app.SetFocus(t.statusBridgeBtn)
 	default:
 		t.app.SetFocus(t.statusBridgeBtn)
 	}
 }
 
-// updateStatusBar refreshes the three status-bar button labels. Callers are
+// updateStatusBar refreshes the status-bar button labels. Callers are
 // expected to hold no locks; it runs on the tview main goroutine.
 func (t *TUI) updateStatusBar() {
 	if t.selectedProcessPID > 0 {
@@ -606,8 +677,6 @@ func (t *TUI) updateStatusBar() {
 		t.statusProcBtn.SetLabel("opencode (no process)")
 		t.statusProcBtn.SetLabelColor(tcell.ColorWhite)
 	}
-
-	t.statusVerBtn.SetLabel(fmt.Sprintf("wogo central v%s", wogoVersion))
 
 	t.statusBridgeBtn.SetLabel(fmt.Sprintf("bridge v%s", t.bridgeVersion()))
 }

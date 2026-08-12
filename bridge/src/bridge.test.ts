@@ -197,6 +197,27 @@ describe("events classification", () => {
     expect(h.sent).toHaveLength(0);
   });
 
+  test("skips tool parts (tool execution is not speech)", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "message.part.updated",
+      properties: { part: { sessionID: "S1", tool: "bash" } },
+    });
+    expect(h.sent).toHaveLength(0);
+  });
+
+  test("forwards text parts without a tool as event.active", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "message.part.updated",
+      properties: { part: { sessionID: "S1", type: "text", text: "hello" } },
+    });
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].type).toBe(FRAME.EventActive);
+    const payload = h.sent[0].payload as { sessionID: string };
+    expect(payload.sessionID).toBe("S1");
+  });
+
   test("forwards session.status idle as event.pause", async () => {
     const h = hook();
     await h.invoke({
@@ -209,26 +230,22 @@ describe("events classification", () => {
     expect(payload.sessionID).toBe("S1");
   });
 
-  test("forwards session.status busy as event.active", async () => {
+  test("does not forward session.status busy (tool running is not speech)", async () => {
     const h = hook();
     await h.invoke({
       type: "session.status",
       properties: { sessionID: "S1", status: { type: "busy" } },
     });
-    expect(h.sent).toHaveLength(1);
-    expect(h.sent[0].type).toBe(FRAME.EventActive);
-    const payload = h.sent[0].payload as { sessionID: string };
-    expect(payload.sessionID).toBe("S1");
+    expect(h.sent).toHaveLength(0);
   });
 
-  test("forwards session.status retry as event.active", async () => {
+  test("does not forward session.status retry", async () => {
     const h = hook();
     await h.invoke({
       type: "session.status",
       properties: { sessionID: "S1", status: { type: "retry" } },
     });
-    expect(h.sent).toHaveLength(1);
-    expect(h.sent[0].type).toBe(FRAME.EventActive);
+    expect(h.sent).toHaveLength(0);
   });
 
   test("forwards session.idle as event.pause", async () => {

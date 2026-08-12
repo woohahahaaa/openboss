@@ -174,6 +174,77 @@ func SaveTo(path string, c Config) error {
 	return nil
 }
 
+// Field describes one editable global-config entry for the settings UI.
+type Field struct {
+	Key   string // JSON key, e.g. "quietDefaultSec"
+	Label string // human-readable label shown in the UI, e.g. "默认静默阈值（秒）"
+	Help  string // one-line explanation shown under the label
+	Min   int    // inclusive minimum; 0 means no minimum
+	Max   int    // inclusive maximum; 0 means no maximum
+	Get   func(c Config) int
+	Set   func(c *Config, v int)
+}
+
+// Fields returns the editable global-config entries in display order.
+func Fields() []Field {
+	return []Field{
+		{
+			Key:   "quietDefaultSec",
+			Label: "默认静默阈值（秒）",
+			Help:  "会话无活动超过该秒数后即视为静默，可被计入提醒与失败统计",
+			Min:   1,
+			Max:   86400,
+			Get:   func(c Config) int { return c.QuietDefaultSec },
+			Set:   func(c *Config, v int) { c.QuietDefaultSec = v },
+		},
+		{
+			Key:   "reminderLimit",
+			Label: "每会话最大提醒次数",
+			Help:  "单个会话静默后连续提醒达到该次数即中止该会话",
+			Min:   1,
+			Max:   100,
+			Get:   func(c Config) int { return c.ReminderLimit },
+			Set:   func(c *Config, v int) { c.ReminderLimit = v },
+		},
+		{
+			Key:   "pollIntervalSec",
+			Label: "轮询间隔（秒）",
+			Help:  "每两轮会话活动检查之间的等待秒数",
+			Min:   1,
+			Max:   3600,
+			Get:   func(c Config) int { return c.PollIntervalSec },
+			Set:   func(c *Config, v int) { c.PollIntervalSec = v },
+		},
+		{
+			Key:   "queryFailureLimit",
+			Label: "连续查询失败上限",
+			Help:  "节点连续查询失败达到该次数后将被移出活动表",
+			Min:   1,
+			Max:   100,
+			Get:   func(c Config) int { return c.QueryFailureLimit },
+			Set:   func(c *Config, v int) { c.QueryFailureLimit = v },
+		},
+		{
+			Key:   "pauseGraceSec",
+			Label: "暂停会话保留时长（秒）",
+			Help:  "已暂停的会话在活动表上的保留秒数，超时后被移除",
+			Min:   0,
+			Max:   86400,
+			Get:   func(c Config) int { return c.PauseGraceSec },
+			Set:   func(c *Config, v int) { c.PauseGraceSec = v },
+		},
+		{
+			Key:   "port",
+			Label: "中央服务端口",
+			Help:  "WebSocket 监听端口；为 0 时自动分配空闲端口",
+			Min:   1024,
+			Max:   65535,
+			Get:   func(c Config) int { return c.Port },
+			Set:   func(c *Config, v int) { c.Port = v },
+		},
+	}
+}
+
 // ResolvePort returns the port Central should listen on. The configured port is
 // preferred; if it is zero or already taken, a free port is allocated and the
 // new value is persisted back into the config file.

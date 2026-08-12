@@ -119,6 +119,9 @@ function eventActionFor(event: RawEvent): EventAction | undefined {
       // by the tool's own execute(), and we don't want to flip the
       // activity timestamp for what is semantically a pause event.
       if (stringOrUndefined(part.tool) === WOGO_PAUSE_TOOL) return undefined;
+      // Other tool parts (tool execution/output, e.g. bash) are not "speech":
+      // skip them so idle accrues while a tool is still running.
+      if (stringOrUndefined(part.tool) !== undefined) return undefined;
       // A user-typed /wogo quiet-threshold command arrives as a plain text
       // part when OpenCode does not know the slash command. Forward it as a
       // command directive (only when it carries an argument, so the partial
@@ -148,17 +151,15 @@ function eventActionFor(event: RawEvent): EventAction | undefined {
     }
     case "session.status": {
       // status.type "idle" means the user stopped / the reply finished:
-      // pause the session on Central. "busy"/"retry" (or anything else) is
-      // active activity.
+      // pause the session on Central. "busy"/"retry" mean tools are running
+      // or waiting — not speech — so don't count as activity.
       const props = asRecord(event.properties);
       if (props === undefined) return undefined;
       const sessionID = stringOrUndefined(props.sessionID);
       if (sessionID === undefined) return undefined;
       const status = asRecord(props.status);
       const statusType = status === undefined ? undefined : stringOrUndefined(status.type);
-      return statusType === "idle"
-        ? { kind: "pause", payload: { sessionID } }
-        : { kind: "active", payload: { sessionID } };
+      return statusType === "idle" ? { kind: "pause", payload: { sessionID } } : undefined;
     }
     case "session.idle": {
       const props = asRecord(event.properties);

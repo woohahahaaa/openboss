@@ -138,8 +138,8 @@ func TestNewNoPanic(t *testing.T) {
 	if tui.pages == nil {
 		t.Fatal("tview.Pages not constructed")
 	}
-	if tui.bridgesLst == nil {
-		t.Fatal("bridges List not constructed")
+	if tui.sidebarLst == nil {
+		t.Fatal("sidebar List not constructed")
 	}
 	if tui.sheetTree == nil {
 		t.Fatal("sheet TreeView not constructed")
@@ -152,20 +152,28 @@ func TestNewNoPanic(t *testing.T) {
 	}
 }
 
-// TestProcessPickerState exercises the process-list rendering: empty list,
-// then one process, then selection state reflected in the header button.
+// TestProcessPickerState exercises the sidebar rendering: empty list, then
+// one process, then selection state reflected in the header button.
 // We avoid QueueUpdateDraw (which deadlocks without a running app) and
 // exercise the underlying state directly.
 func TestProcessPickerState(t *testing.T) {
 	tui := New(nil)
 	tui.nowFn = func() time.Time { return time.Unix(1_000_000, 0) }
 
-	tui.refreshBridges()
-	if got := tui.bridgesLst.GetItemCount(); got != 1 {
-		t.Errorf("empty processes should render 1 placeholder, got %d", got)
+	tui.refreshSidebar()
+	// The sidebar list holds only agents; the version line and the settings
+	// entry are pinned in the fixed bottom of the sidebar column.
+	if got := tui.sidebarLst.GetItemCount(); got != 1 {
+		t.Errorf("empty processes should render 1 item (placeholder), got %d", got)
 	}
-	if main, _ := tui.bridgesLst.GetItemText(0); main != noBridgeText {
+	if main, _ := tui.sidebarLst.GetItemText(0); main != noBridgeText {
 		t.Errorf("placeholder text = %q, want %q", main, noBridgeText)
+	}
+	if got := tui.sidebarSettingsBtn.GetLabel(); got != "⚙ 系统设置" {
+		t.Errorf("settings button label = %q, want %q", got, "⚙ 系统设置")
+	}
+	if got := tui.sidebarVerText.GetText(true); !strings.Contains(got, "WOGO Central v") {
+		t.Errorf("sidebar version text = %q, want it to contain %q", got, "WOGO Central v")
 	}
 
 	tui.processes = []wsserver.ProcessSummary{
@@ -173,13 +181,14 @@ func TestProcessPickerState(t *testing.T) {
 		{Agent: "opencode", ParentPID: 12345},
 	}
 	tui.selectedProcessPID = 12345
-	tui.refreshBridges()
-	if got := tui.bridgesLst.GetItemCount(); got != 2 {
-		t.Errorf("two processes should render 2 items, got %d", got)
+	tui.refreshSidebar()
+	// Both processes belong to the same agent, so they dedupe to one row.
+	if got := tui.sidebarLst.GetItemCount(); got != 1 {
+		t.Errorf("two same-agent processes should render 1 item, got %d", got)
 	}
-	main, _ := tui.bridgesLst.GetItemText(0)
-	if !strings.Contains(main, "99999") {
-		t.Errorf("first row should be the newest (highest) PID, got %q", main)
+	main, _ := tui.sidebarLst.GetItemText(0)
+	if !strings.HasPrefix(main, "> ") {
+		t.Errorf("selected agent row should carry the '> ' marker, got %q", main)
 	}
 
 	tui.refreshSheet()
@@ -198,43 +207,46 @@ func TestRefreshBridgesPreservesSelection(t *testing.T) {
 		{Agent: "opencode", ParentPID: 12345},
 		{Agent: "opencode", ParentPID: 1111},
 	}
-	tui.refreshBridges()
+	tui.refreshSidebar()
 
-	// Move the selection to the middle row (index 1, PID 12345).
-	tui.bridgesLst.SetCurrentItem(1)
-	if got := tui.bridgesLst.GetCurrentItem(); got != 1 {
-		t.Fatalf("precondition: current item = %d, want 1", got)
+	// All three processes share one agent, so the list has a single row.
+	tui.sidebarLst.SetCurrentItem(0)
+	if got := tui.sidebarLst.GetCurrentItem(); got != 0 {
+		t.Fatalf("precondition: current item = %d, want 0", got)
 	}
 
-	tui.refreshBridges()
-	if got := tui.bridgesLst.GetCurrentItem(); got != 1 {
-		t.Errorf("selection after refresh = %d, want 1 (not reset to 0)", got)
+	tui.refreshSidebar()
+	if got := tui.sidebarLst.GetCurrentItem(); got != 0 {
+		t.Errorf("selection after refresh = %d, want 0 (not reset)", got)
 	}
 
 	// Shrink the list so the saved index is out of range: it must clamp to the
 	// last row instead of panicking or resetting.
 	tui.processes = []wsserver.ProcessSummary{
 		{Agent: "opencode", ParentPID: 99999},
+		{Agent: "claude", ParentPID: 22222},
+		{Agent: "gemini", ParentPID: 33333},
 	}
-	tui.bridgesLst.SetCurrentItem(1)
-	tui.refreshBridges()
-	if got := tui.bridgesLst.GetCurrentItem(); got != 0 {
-		t.Errorf("selection after shrink = %d, want 0 (clamped)", got)
+	tui.refreshSidebar()
+	tui.sidebarLst.SetCurrentItem(2) // gemini row
+	tui.processes = []wsserver.ProcessSummary{
+		{Agent: "opencode", ParentPID: 99999},
+	}
+	tui.refreshSidebar()
+	if got := tui.sidebarLst.GetCurrentItem(); got != 0 {
+		t.Errorf("selection after shrink = %d, want 0 (clamped to last row)", got)
 	}
 }
 
 // TestStatusBarButtons pins the focusable status-bar rendering: labels and
-// label colors reflect the selected process, version, and bridge version.
+// label colors reflect the selected process and the bridge version.
 func TestStatusBarButtons(t *testing.T) {
 	tui := New(nil)
 
 	// No process, no versions.
-	tui.refreshBridges()
+	tui.refreshSidebar()
 	if got := tui.statusProcBtn.GetLabel(); got != "opencode (no process)" {
 		t.Errorf("proc label = %q, want %q", got, "opencode (no process)")
-	}
-	if got := tui.statusVerBtn.GetLabel(); got != "wogo central v0.1.2" {
-		t.Errorf("version label = %q, want %q", got, "wogo central v0.1.2")
 	}
 	if got := tui.statusBridgeBtn.GetLabel(); got != "bridge v?" {
 		t.Errorf("bridge label = %q, want %q", got, "bridge v?")
@@ -247,7 +259,7 @@ func TestStatusBarButtons(t *testing.T) {
 	}
 	tui.selectedProcessPID = 12345
 	tui.versions = map[string]string{"opencode": "1.2.3"}
-	tui.refreshBridges()
+	tui.refreshSidebar()
 	if got := tui.statusProcBtn.GetLabel(); got != "opencode (PID: 12345) (+1)" {
 		t.Errorf("proc label = %q, want %q", got, "opencode (PID: 12345) (+1)")
 	}
@@ -270,12 +282,49 @@ func TestStatusBtnFocusIndex(t *testing.T) {
 	if got := tui.statusBtnIndex(); got != 1 {
 		t.Errorf("statusBtnIndex() after focusStatusBtn(1) = %d, want 1", got)
 	}
-	tui.focusStatusBtn(4) // wraps to index 1
-	if got := tui.statusBtnIndex(); got != 1 {
-		t.Errorf("statusBtnIndex() after focusStatusBtn(4) = %d, want 1", got)
+	tui.focusStatusBtn(4) // wraps to index 0
+	if got := tui.statusBtnIndex(); got != 0 {
+		t.Errorf("statusBtnIndex() after focusStatusBtn(4) = %d, want 0", got)
 	}
 }
 
+// TestRefreshSheetPreservesSelection pins the fix for the session tree
+// jumping back to the first row on every poll: the selected session must be
+// reselected after the tree is rebuilt.
+func TestRefreshSheetPreservesSelection(t *testing.T) {
+	tui := New(nil)
+	tui.snapshot = []*sheet.Node{
+		{
+			SessionID:   "S1",
+			SessionName: "first",
+			Children: []*sheet.Node{
+				{SessionID: "S1-1", SessionName: "child"},
+			},
+		},
+		{SessionID: "S2", SessionName: "second"},
+	}
+	tui.refreshSheet()
+
+	// Select a deep child, then rebuild the tree from identical data.
+	child := findNodeByRef(tui.sheetTree.GetRoot(), "S1-1")
+	if child == nil {
+		t.Fatalf("setup: child S1-1 not found in tree")
+	}
+	tui.sheetTree.SetCurrentNode(child)
+	tui.refreshSheet()
+
+	got := tui.sheetTree.GetCurrentNode().GetReference()
+	if got != "S1-1" {
+		t.Errorf("selection after refresh = %v, want %q (not reset to root)", got, "S1-1")
+	}
+
+	// A vanished session falls back to the root instead of panicking.
+	tui.snapshot = []*sheet.Node{{SessionID: "S2", SessionName: "second"}}
+	tui.refreshSheet()
+	if cur := tui.sheetTree.GetCurrentNode(); cur != tui.sheetTree.GetRoot() {
+		t.Errorf("selection after session vanishes = %v, want root", cur)
+	}
+}
 
 func TestStatusLabelMapping(t *testing.T) {
 	cases := []struct {
