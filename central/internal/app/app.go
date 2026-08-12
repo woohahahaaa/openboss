@@ -55,6 +55,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -127,14 +128,30 @@ func Run(args []string) error {
 	// 4. Init sheet.
 	sh := sheet.New(cfg.QuietDefaultSec, ov)
 
-	// errCh carries system-level errors that the TUI prints in its bottom strip.
 	errCh := make(chan string, 32)
+
+	var ui *tui.TUI
+	if !*noTUI {
+		ui = tui.New(errCh)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	// 5. Wsserver with event callbacks that mutate sheet and overrides.
 	ws := wsserver.New(wsserver.Config{
 		Port: listenPort,
 		OnRegister: func(p protocol.RegisterPayload) {
-			logf("wsserver: bridge registered id=%s project=%s dir=%s", p.BridgeInstanceID, p.Project, p.Directory)
+			logf("wsserver: bridge registered agent=%s id=%s pid=%d parent=%d dir=%s",
+				agentLabel(p.Agent), p.BridgeInstanceID, p.BridgeProcessId, p.ParentProcessId, p.Directory)
+		},
+		OnDuplicate: func(prev protocol.RegisterPayload) {
+			msg := duplicateMessage(prev)
+			logf("wsserver: %s", msg)
+			if !*noTUI {
+				ui.ShowError(msg)
+			}
+			cancel()
 		},
 		OnActive: func(p protocol.ActivePayload) {
 			sh.UpsertActive(p.SessionID, p.ParentID, protocol.Now())
@@ -191,9 +208,6 @@ func Run(args []string) error {
 		ReminderLimit:     cfg.ReminderLimit,
 	}, ov, rmdq, logf)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
 	// Signal handling: cancel context and stop TUI on SIGINT/SIGTERM.
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -223,9 +237,6 @@ func Run(args []string) error {
 
 	// 10. TUI or headless.
 	if !*noTUI {
-		ui := tui.New(errCh)
-		// Watch second-bridge event: poll bridges and trip the error page.
-		go watchSecondBridge(ctx, ws, ui, cancel, logf)
 		// Periodic push of fresh state into the UI.
 		go pushUpdates(ctx, sh, ws, ui)
 		// Forward OS signal to the TUI's Stop so it tears down cleanly.
@@ -301,27 +312,47 @@ func pushUpdates(ctx context.Context, sh *sheet.Sheet, ws *wsserver.Server, ui *
 	}
 }
 
-// watchSecondBridge fires the error page and cancels the app when a second
-// bridge registers, per the design constraint that v1 accepts only one bridge.
-func watchSecondBridge(ctx context.Context, ws *wsserver.Server, ui *tui.TUI, cancel context.CancelFunc, logf func(string, ...interface{})) {
-	t := time.NewTicker(500 * time.Millisecond)
-	defer t.Stop()
-	prev := len(ws.Bridges())
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			cur := len(ws.Bridges())
-			if prev <= 1 && cur > 1 {
-				ui.ShowError("A second Bridge just connected; only one is supported in v1.\nClose the duplicate and restart WOGO.")
-				logf("second bridge detected, halting")
-				cancel()
-				return
-			}
-			prev = cur
-		}
+// agentLabel returns a human-friendly agent name for log/error messages.
+func agentLabel(name string) string {
+	if name == "" {
+		return "agent"
 	}
+	return name
+}
+
+// duplicateMessage builds the blocking-error text shown to the user when a
+// second bridge of the same agent software connects. It includes process info
+// for both the active bridge and the rejected newcomer when available, so
+// the operator can identify which instance to close.
+func duplicateMessage(prev protocol.RegisterPayload) string {
+	agent := agentLabel(prev.Agent)
+	prevLine := formatBridgeLine("active  ", prev)
+	return fmt.Sprintf(
+		"A second %s Bridge tried to connect.\n"+
+			"WOGO accepts only one %s Bridge at a time.\n\n"+
+			"%s\n\n"+
+			"Close the duplicate, then relaunch WOGO.\n"+
+			"(If both processes are needed, run a second Central on a different port.)",
+		agent, agent, prevLine)
+}
+
+// formatBridgeLine renders one bridge's registration info as a single line.
+func formatBridgeLine(label string, p protocol.RegisterPayload) string {
+	parts := []string{label, agentLabel(p.Agent)}
+	parts = append(parts, "id="+p.BridgeInstanceID)
+	if p.Directory != "" {
+		parts = append(parts, "dir="+p.Directory)
+	}
+	if p.BridgeProcessId > 0 {
+		parts = append(parts, fmt.Sprintf("bridge_pid=%d", p.BridgeProcessId))
+	}
+	if p.ParentProcessId > 0 {
+		parts = append(parts, fmt.Sprintf("parent_pid=%d", p.ParentProcessId))
+	}
+	if p.StartedAtUnixMs > 0 {
+		parts = append(parts, time.UnixMilli(p.StartedAtUnixMs).Format("started=15:04:05"))
+	}
+	return strings.Join(parts, " ")
 }
 
 // parseMinutes converts the user-typed argument of /wogo to minutes.

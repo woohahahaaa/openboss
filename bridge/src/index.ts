@@ -5,6 +5,8 @@
 
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { createOpencodeClient, type OpencodeClient, type Project } from "@opencode-ai/sdk";
@@ -45,6 +47,7 @@ const HEARTBEAT_INTERVAL_MS = 12_000;
 const PORT_FILE = join(homedir(), ".wogo", "port");
 const ENV_PORT = "WOGO_PORT";
 const BRIDGE_VERSION = "0.1.0";
+const AGENT_NAME = "opencode";
 const ABILITIES = [
   "events.active",
   "tools.wogo",
@@ -158,6 +161,7 @@ export default async function WogoBridgePlugin(
 function onSocketOpen(state: BridgeState, ws: WsClient): void {
   const payload: RegisterPayload = {
     bridgeInstanceID: state.identity.bridgeInstanceID,
+    agent: AGENT_NAME,
     version: state.config.bridgeVersion,
     project: state.config.projectID,
     directory: state.config.directory,
@@ -166,6 +170,9 @@ function onSocketOpen(state: BridgeState, ws: WsClient): void {
     opencodeVersion: undefined,
     abilities: [...ABILITIES],
     nonce: state.identity.nonce,
+    bridgeProcessId: process.pid,
+    parentProcessId: discoverParentPid(),
+    startedAtUnixMs: Date.now() - Math.floor(process.uptime() * 1000),
   };
   const ok = ws.send<RegisterPayload>({
     type: FRAME.Register,
@@ -297,4 +304,28 @@ function parsePort(s: string): number | undefined {
   const n = Number.parseInt(s, 10);
   if (!Number.isInteger(n) || n < 1 || n > 65535) return undefined;
   return n;
+}
+function discoverParentPid(): number {
+  if (process.platform === "linux") {
+    try {
+      const stat: string = readFileSync(`/proc/${process.pid}/stat`, { encoding: "utf8" });
+      const close = stat.lastIndexOf(")");
+      if (close < 0) return 0;
+      const fields = stat.slice(close + 1).trim().split(/\s+/);
+      const ppid = Number.parseInt(fields[1] ?? "", 10);
+      return Number.isFinite(ppid) && ppid > 0 ? ppid : 0;
+    } catch {
+      return 0;
+    }
+  }
+  try {
+    const out: string = execFileSync("ps", ["-o", "ppid=", "-p", String(process.pid)], {
+      encoding: "utf8",
+      timeout: 1000,
+    });
+    const ppid = Number.parseInt(out.trim().split(/\s+/)[0] ?? "", 10);
+    return Number.isFinite(ppid) && ppid > 0 ? ppid : 0;
+  } catch {
+    return 0;
+  }
 }

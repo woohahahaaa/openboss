@@ -35,6 +35,7 @@ export interface Envelope<P = unknown> {
 
 export interface RegisterPayload {
   bridgeInstanceID: string;
+  agent?: string;
   version: string;
   project?: string;
   directory?: string;
@@ -43,6 +44,9 @@ export interface RegisterPayload {
   opencodeVersion?: string;
   abilities?: string[];
   nonce?: string;
+  bridgeProcessId?: number;
+  parentProcessId?: number;
+  startedAtUnixMs?: number;
 }
 
 export interface WelcomePayload {

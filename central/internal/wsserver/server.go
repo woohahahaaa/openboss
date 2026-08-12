@@ -62,8 +62,8 @@ type Config struct {
 	OnWogoPause func(protocol.WogoPauseToolPayload)
 	// OnError fires for error frames reported by the bridge.
 	OnError func(protocol.ErrorPayload)
-	// OnDuplicate fires when a second bridge registers while one is active.
-	OnDuplicate func()
+	// OnDuplicate fires when a second bridge of the same agent registers.
+	OnDuplicate func(previous protocol.RegisterPayload)
 	// OnDisconnect fires when a bridge connection is torn down.
 	OnDisconnect func()
 }
@@ -72,6 +72,8 @@ type Config struct {
 type conn struct {
 	ws   *websocket.Conn
 	name string
+
+	register *protocol.RegisterPayload
 
 	mu            sync.Mutex
 	lastHeartbeat time.Time
@@ -266,12 +268,21 @@ func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
 	if previous != nil {
 		s.dupCount++
 		s.mu.Unlock()
-		if s.cfg.OnDuplicate != nil {
-			s.cfg.OnDuplicate()
+		agentName := "an agent"
+		var prevCopy protocol.RegisterPayload
+		if previous.register != nil {
+			agentName = previous.register.Agent
+			if agentName == "" {
+				agentName = "an agent"
+			}
+			prevCopy = *previous.register
 		}
-		// v1 supports a single bridge: refuse the newcomer and drop the
-		// incumbent so the operator resolves the ambiguity explicitly.
-		_ = c.send(errorEnvelope("duplicate_bridge", "another bridge is already connected"))
+		_ = c.send(errorEnvelope("duplicate_bridge",
+			fmt.Sprintf("a second %s bridge is already connected; close the other %s instance and retry",
+				agentName, agentName)))
+		if s.cfg.OnDuplicate != nil {
+			s.cfg.OnDuplicate(prevCopy)
+		}
 		_ = c.close()
 		s.dropActive("duplicate bridge")
 		return
@@ -377,6 +388,7 @@ func (s *Server) handleRegister(c *conn, env protocol.Envelope) {
 	s.mu.Lock()
 	if s.active == c {
 		c.name = bridgeName(p)
+		c.register = &p
 	}
 	s.mu.Unlock()
 

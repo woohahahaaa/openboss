@@ -46,6 +46,7 @@ type Envelope struct {
 // RegisterPayload is sent by Bridge on connect.
 type RegisterPayload struct {
 	BridgeInstanceID string   `json:"bridgeInstanceID"`
+	Agent            string   `json:"agent,omitempty"`
 	Version          string   `json:"version"`
 	Project          string   `json:"project,omitempty"`
 	Directory        string   `json:"directory,omitempty"`
@@ -54,6 +55,9 @@ type RegisterPayload struct {
 	OpenCodeVersion  string   `json:"opencodeVersion,omitempty"`
 	Abilities        []string `json:"abilities,omitempty"`
 	Nonce            string   `json:"nonce,omitempty"`
+	BridgeProcessId  int      `json:"bridgeProcessId,omitempty"`
+	ParentProcessId  int      `json:"parentProcessId,omitempty"`
+	StartedAtUnixMs  int64    `json:"startedAtUnixMs,omitempty"`
 }
 
 // WelcomePayload is sent by Central in response to register.

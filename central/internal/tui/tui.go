@@ -6,6 +6,7 @@ package tui
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,6 +22,7 @@ const (
 	noBridgeText = "<no bridge connected>"
 	errLogHeight = 5
 	headerHeight = 1
+	statusHeight = 1
 	// defaultReminderLimit is the cap used for the on-screen ratio; the real
 	// cap lives in the reminder queue. Kept here to avoid a config import.
 	defaultReminderLimit = 10
@@ -28,6 +30,8 @@ const (
 	// rather than "last seen Xs ago". Updates arrive every poll cycle, so any
 	// gap larger than this is real staleness.
 	connectedWindow = 2 * time.Second
+
+	wogoVersion = "0.1.0"
 )
 
 // TUI is the top-level TUI handle. Construct with New, drive with Update,
@@ -41,6 +45,7 @@ type TUI struct {
 	sheetTree  *tview.TreeView
 	errorView  *tview.TextView
 	errLog     *tview.TextView
+	statusBar  *tview.TextView
 
 	mu       sync.Mutex
 	snapshot []*sheet.Node
@@ -106,10 +111,15 @@ func (t *TUI) build() {
 		SetChangedFunc(func() { t.app.Draw() })
 	t.errLog.SetBorder(true).SetTitle(" System ")
 
-	// Root: pages on top, log strip at the bottom.
+	t.statusBar = tview.NewTextView().
+		SetDynamicColors(true).
+		SetTextAlign(tview.AlignLeft)
+	t.statusBar.SetText(statusBarText(""))
+
 	root := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(t.pages, 0, 1, true).
-		AddItem(t.errLog, errLogHeight, 0, false)
+		AddItem(t.errLog, errLogHeight, 0, false).
+		AddItem(t.statusBar, statusHeight, 0, false)
 
 	t.app.SetRoot(root, true).SetInputCapture(t.handleKey)
 }
@@ -157,6 +167,7 @@ func (t *TUI) refreshBridges() {
 	t.bridgesLst.Clear()
 	if len(t.bridges) == 0 {
 		t.bridgesLst.AddItem(noBridgeText, "", 0, nil)
+		t.statusBar.SetText(statusBarText(""))
 		return
 	}
 	now := t.nowFn()
@@ -177,6 +188,7 @@ func (t *TUI) refreshBridges() {
 			t.app.SetFocus(t.sheetTree)
 		})
 	}
+	t.statusBar.SetText(statusBarText(joinBridgeNames(t.bridges)))
 }
 
 func (t *TUI) refreshSheet() {
@@ -302,4 +314,15 @@ func countNodes(roots []*sheet.Node) int {
 		walk(r)
 	}
 	return n
+}
+
+func joinBridgeNames(names []string) string {
+	return strings.Join(names, ", ")
+}
+
+func statusBarText(bridgeInfo string) string {
+	if bridgeInfo == "" {
+		return fmt.Sprintf(" WOGO Central v%s | Bridge: <none> ", wogoVersion)
+	}
+	return fmt.Sprintf(" WOGO Central v%s | Bridge: %s ", wogoVersion, bridgeInfo)
 }
