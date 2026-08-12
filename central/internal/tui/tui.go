@@ -6,6 +6,7 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -31,7 +32,7 @@ const (
 	// gap larger than this is real staleness.
 	connectedWindow = 2 * time.Second
 
-	wogoVersion = "0.1.0"
+	wogoVersion = "0.1.1"
 )
 
 // TUI is the top-level TUI handle. Construct with New, drive with Update,
@@ -50,6 +51,7 @@ type TUI struct {
 	mu       sync.Mutex
 	snapshot []*sheet.Node
 	bridges  []string
+	versions map[string]string
 	lastSeen map[string]time.Time
 	nowFn    func() time.Time // overridable for tests
 
@@ -114,7 +116,7 @@ func (t *TUI) build() {
 	t.statusBar = tview.NewTextView().
 		SetDynamicColors(true).
 		SetTextAlign(tview.AlignLeft)
-	t.statusBar.SetText(statusBarText(""))
+	t.statusBar.SetText(statusBarText(nil))
 
 	root := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(t.pages, 0, 1, true).
@@ -148,12 +150,13 @@ func (t *TUI) ShowError(message string) {
 
 // Update replaces the cached state and refreshes both pages.
 // Safe to call from any goroutine.
-func (t *TUI) Update(snapshot []*sheet.Node, bridges []string) {
+func (t *TUI) Update(snapshot []*sheet.Node, bridges []string, versions map[string]string) {
 	t.app.QueueUpdateDraw(func() {
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		t.snapshot = snapshot
 		t.bridges = bridges
+		t.versions = versions
 		now := t.nowFn()
 		for _, b := range bridges {
 			t.lastSeen[b] = now
@@ -167,7 +170,7 @@ func (t *TUI) refreshBridges() {
 	t.bridgesLst.Clear()
 	if len(t.bridges) == 0 {
 		t.bridgesLst.AddItem(noBridgeText, "", 0, nil)
-		t.statusBar.SetText(statusBarText(""))
+		t.statusBar.SetText(statusBarText(nil))
 		return
 	}
 	now := t.nowFn()
@@ -188,7 +191,7 @@ func (t *TUI) refreshBridges() {
 			t.app.SetFocus(t.sheetTree)
 		})
 	}
-	t.statusBar.SetText(statusBarText(joinBridgeNames(t.bridges)))
+	t.statusBar.SetText(statusBarText(t.versions))
 }
 
 func (t *TUI) refreshSheet() {
@@ -320,9 +323,17 @@ func joinBridgeNames(names []string) string {
 	return strings.Join(names, ", ")
 }
 
-func statusBarText(bridgeInfo string) string {
-	if bridgeInfo == "" {
+func statusBarText(versions map[string]string) string {
+	if len(versions) == 0 {
 		return fmt.Sprintf(" WOGO Central v%s | Bridge: <none> ", wogoVersion)
 	}
-	return fmt.Sprintf(" WOGO Central v%s | Bridge: %s ", wogoVersion, bridgeInfo)
+	parts := make([]string, 0, len(versions))
+	for agent, ver := range versions {
+		if ver == "" {
+			ver = "?"
+		}
+		parts = append(parts, fmt.Sprintf("%s bridge v%s", agent, ver))
+	}
+	sort.Strings(parts)
+	return fmt.Sprintf(" WOGO Central v%s | %s ", wogoVersion, strings.Join(parts, ", "))
 }

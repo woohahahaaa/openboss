@@ -307,7 +307,7 @@ func pushUpdates(ctx context.Context, sh *sheet.Sheet, ws *wsserver.Server, ui *
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			ui.Update(sh.Snapshot(), ws.Bridges())
+			ui.Update(sh.Snapshot(), ws.Bridges(), ws.BridgeVersions())
 		}
 	}
 }
@@ -331,12 +331,16 @@ func duplicateMessage(prev, incoming protocol.RegisterPayload) string {
 	}
 	prevLine := formatBridgeLine("existing", prev)
 	incomingLine := formatBridgeLine("new     ", incoming)
-	return fmt.Sprintf(
+	msg := fmt.Sprintf(
 		"A second %s Bridge tried to connect.\n"+
 			"WOGO accepts only one %s Bridge at a time.\n\n"+
 			"%s\n%s\n\n"+
 			"Close the duplicate %s instance, then relaunch WOGO.",
 		agent, agent, prevLine, incomingLine, agent)
+	if prev.BridgeProcessId > 0 && prev.BridgeProcessId == incoming.BridgeProcessId {
+		msg += "\n\n(两个实例的 bridge_pid 相同：它们由同一个 " + agent + " 进程承载，\n用上面的 dir 目录区分哪个是要关闭的实例。)"
+	}
+	return msg
 }
 
 // formatBridgeLine renders one bridge's registration info as a single line.

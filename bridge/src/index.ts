@@ -46,7 +46,7 @@ const DEFAULT_CENTRAL_PORT = 18799;
 const HEARTBEAT_INTERVAL_MS = 12_000;
 const PORT_FILE = join(homedir(), ".wogo", "port");
 const ENV_PORT = "WOGO_PORT";
-const BRIDGE_VERSION = "0.1.0";
+const BRIDGE_VERSION = "0.1.1";
 const AGENT_NAME = "opencode";
 const ABILITIES = [
   "events.active",

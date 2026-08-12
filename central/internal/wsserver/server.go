@@ -228,6 +228,22 @@ func (s *Server) Bridges() []string {
 	return out
 }
 
+// BridgeVersions returns the agent name and reported version of each
+// connected bridge, for display in the TUI status bar.
+func (s *Server) BridgeVersions() map[string]string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]string, len(s.active))
+	for agent, c := range s.active {
+		version := ""
+		if c.register != nil {
+			version = c.register.Version
+		}
+		out[agent] = version
+	}
+	return out
+}
+
 // Send marshals payload into an envelope of the given frame type and writes it
 // to every connected bridge.
 func (s *Server) Send(frameType string, payload any) error {
