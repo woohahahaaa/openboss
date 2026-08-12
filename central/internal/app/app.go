@@ -49,10 +49,13 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -79,9 +82,18 @@ const uiUpdateInterval = time.Second
 // single-threaded for readability; only the per-subsystem Run calls are
 // fanned out to goroutines, each of which must exit on ctx cancellation.
 func Run(args []string) error {
+	// Positional subcommand: `wogo serve` runs the background service. It
+	// cannot ride the flag parser (that would treat "serve" as a stray
+	// positional), so peel it off first.
+	serveMode := false
+	if len(args) > 0 && args[0] == "serve" {
+		serveMode = true
+		args = args[1:]
+	}
 	fs := flag.NewFlagSet("wogo", flag.ContinueOnError)
 	dev := fs.Bool("dev", false, "enable development logging")
 	noTUI := fs.Bool("no-tui", false, "headless mode (no TUI; for CI and integration tests)")
+	serve := fs.Bool("serve", false, "run the central service in the background (no TUI); attach with `wogo`")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -90,8 +102,23 @@ func Run(args []string) error {
 	}
 
 	logf := makeLogger(*dev)
-	logf("wogo starting (dev=%t, noTUI=%t)", *dev, *noTUI)
 
+	// Service mode: `wogo serve`, --serve, or --no-tui. Runs the central
+	// service without a TUI; extra `wogo` invocations attach as TUI clients.
+	if serveMode || *serve || *noTUI {
+		return runServer(*dev, logf)
+	}
+
+	// Default `wogo` mode: attach a TUI client to a running central, or start
+	// one in the background first.
+	return runAuto(*dev, logf)
+}
+
+// runServer runs the central service (config, port, lock, overrides, sheet,
+// wsserver with the TUI-client API, reminder queue, poller) and blocks until a
+// signal or context cancellation. It never starts a TUI: external `wogo`
+// processes attach as TUI clients via the /api endpoints.
+func runServer(dev bool, logf func(string, ...interface{})) error {
 	// 1. Load config.
 	cfg, err := config.Load()
 	if err != nil {
@@ -106,27 +133,11 @@ func Run(args []string) error {
 	}
 	logf("port: %d", listenPort)
 
-	// 2b. Acquire central.lock.
+	// 2b. Acquire central.lock. A second central is refused outright: the
+	// core is a singleton; extra `wogo` invocations attach as TUI clients.
 	lk, err := lock.TryAcquire(listenPort)
 	if err != nil {
-		// Another central is running. With TUI, ask the user what to do.
-		if !*noTUI {
-			fmt.Fprintf(os.Stderr, "Another central instance is running: %v\n", err)
-			fmt.Fprintf(os.Stderr, "Press 'r' to replace (kill old) or 'q' to quit: ")
-			var choice string
-			fmt.Scanf("%s", &choice)
-			if choice == "r" || choice == "R" {
-				lk, err = lock.Replace(listenPort)
-				if err != nil {
-					return fmt.Errorf("lock: replace failed: %w", err)
-				}
-				fmt.Fprintf(os.Stderr, "Replaced old central. Continuing...\n")
-			} else {
-				return fmt.Errorf("lock: user declined to replace")
-			}
-		} else {
-			return fmt.Errorf("lock: %w\nUse --force to replace the running instance", err)
-		}
+		return fmt.Errorf("lock: %w (a central service is already running; run `wogo` to attach a TUI)", err)
 	}
 	logf("lock acquired: nonce=%s pid=%d port=%d", lk.Nonce, lk.PID, lk.Port)
 
@@ -154,12 +165,6 @@ func Run(args []string) error {
 	sh := sheet.New(cfg.QuietDefaultSec, ov)
 
 	errCh := make(chan string, 32)
-
-	var ui *tui.TUI
-	if !*noTUI {
-		ui = tui.New(errCh)
-	}
-	// TUI bridge-select callback is wired after ws is created (see step 5).
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -220,12 +225,32 @@ func Run(args []string) error {
 		},
 	})
 
-	// Wire TUI bridge-select callback now that ws exists.
-	if ui != nil {
-		ui.SetOnBridgeSelect(func(parentPID int) {
-			ws.SelectProcess("opencode", parentPID)
+	// 5b. TUI-client API: external `wogo` processes poll /api/state to render
+	// the sheet and post selections to /api/select.
+	ws.RegisterHandler("/api/state", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		selPID, _ := ws.SelectedProcess("opencode")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"snapshot":    sh.Snapshot(),
+			"processes":   ws.ActiveProcesses("opencode"),
+			"selectedPID": selPID,
+			"versions":    ws.BridgeVersions(),
 		})
-	}
+	})
+	ws.RegisterHandler("/api/select", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ParentPID int `json:"parentPID"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		if !ws.SelectProcess("opencode", req.ParentPID) {
+			http.Error(w, "process not found", http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
 
 	// 6. Reminder queue, fed by the poller, sending through the bridge.
 	sender := &wsSender{ws: ws, logf: logf}
@@ -239,7 +264,7 @@ func Run(args []string) error {
 		PauseGraceSec:     cfg.PauseGraceSec,
 	}, ov, rmdq, logf)
 
-	// Signal handling: cancel context and stop TUI on SIGINT/SIGTERM.
+	// Signal handling: cancel context on SIGINT/SIGTERM.
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 
@@ -270,29 +295,13 @@ func Run(args []string) error {
 		errPump(ctx, errCh)
 	}()
 
-	// 10. TUI or headless.
-	if !*noTUI {
-		// Periodic push of fresh state into the UI.
-		go pushUpdates(ctx, sh, ws, ui)
-		// Forward OS signal to the TUI's Stop so it tears down cleanly.
-		go func() {
-			<-sigCh
-			logf("signal received, stopping TUI")
-			ui.Stop()
-		}()
-		if err := ui.Run(); err != nil {
-			logf("tui exited: %v", err)
-		}
-		cancel()
-	} else {
-		// Headless: block until signal or context cancellation.
-		select {
-		case sig := <-sigCh:
-			logf("signal received: %v", sig)
-		case <-ctx.Done():
-		}
-		cancel()
+	// 10. Block until a signal or context cancellation (lock theft).
+	select {
+	case sig := <-sigCh:
+		logf("signal received: %v", sig)
+	case <-ctx.Done():
 	}
+	cancel()
 
 	wg.Wait()
 	logf("wogo stopped")
@@ -308,6 +317,123 @@ func makeLogger(dev bool) func(string, ...interface{}) {
 	return func(format string, args ...interface{}) {
 		fmt.Fprintf(os.Stderr, "[wogo] "+format+"\n", args...)
 	}
+}
+
+// runAuto implements the default `wogo` command: attach a TUI client to the
+// running central service, or start one in the background first. The central
+// core stays a singleton (lock-protected); every invocation is just another
+// TUI monitoring it.
+func runAuto(dev bool, logf func(string, ...interface{})) error {
+	running, err := lock.IsRunning()
+	if err != nil {
+		return fmt.Errorf("check central: %w", err)
+	}
+	if !running {
+		if err := spawnServe(dev); err != nil {
+			return err
+		}
+		// Wait until the service actually answers /api/state, not just for the
+		// port file — the first TUI otherwise starts before the server is
+		// listening and never picks up state.
+		portPath, pathErr := port.DefaultPath()
+		if pathErr != nil {
+			return pathErr
+		}
+		for i := 0; i < 50; i++ {
+			p, readErr := port.Read(portPath)
+			if readErr == nil {
+				if resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/state", p)); err == nil {
+					_ = resp.Body.Close()
+					break
+				}
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	return runTUIClient(logf)
+}
+
+// spawnServe launches the central service as a detached background process.
+func spawnServe(dev bool) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate wogo binary: %w", err)
+	}
+	args := []string{"serve"}
+	if dev {
+		args = append(args, "--dev")
+	}
+	logf := makeLogger(dev)
+	cmd := exec.Command(exe, args...)
+	cmd.Stdout = nil
+	cmd.Stderr = nil
+	cmd.Stdin = nil
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start central service: %w", err)
+	}
+	// The child keeps running after we exit; release our handle.
+	if err := cmd.Process.Release(); err != nil {
+		logf("release serve process: %v", err)
+	}
+	logf("central service started (pid=%d)", cmd.Process.Pid)
+	return nil
+}
+
+// runTUIClient connects to the running central service over HTTP and renders
+// the TUI by polling /api/state, posting selections to /api/select.
+func runTUIClient(logf func(string, ...interface{})) error {
+	portPath, err := port.DefaultPath()
+	if err != nil {
+		return err
+	}
+	serverPort, err := port.Read(portPath)
+	if err != nil {
+		return fmt.Errorf("no central service running (port file missing): %w", err)
+	}
+	base := fmt.Sprintf("http://127.0.0.1:%d", serverPort)
+
+	errCh := make(chan string, 32)
+	ui := tui.New(errCh)
+	ui.SetOnBridgeSelect(func(parentPID int) {
+		body := strings.NewReader(fmt.Sprintf(`{"parentPID":%d}`, parentPID))
+		resp, err := http.Post(base+"/api/select", "application/json", body)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+	})
+	go func() {
+		t := time.NewTicker(uiUpdateInterval)
+		defer t.Stop()
+		for range t.C {
+			resp, err := http.Get(base + "/api/state")
+			if err != nil {
+				continue
+			}
+			var st struct {
+				Snapshot    []*sheet.Node         `json:"snapshot"`
+				Processes   []wsserver.ProcessSummary `json:"processes"`
+				SelectedPID int                   `json:"selectedPID"`
+				Versions    map[string]string     `json:"versions"`
+			}
+			decErr := json.NewDecoder(resp.Body).Decode(&st)
+			_ = resp.Body.Close()
+			if decErr != nil {
+				continue
+			}
+			ui.Update(st.Snapshot, st.Processes, st.SelectedPID, st.Versions)
+		}
+	}()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		ui.Stop()
+	}()
+	if err := ui.Run(); err != nil {
+		logf("tui exited: %v", err)
+	}
+	return nil
 }
 
 // pushErr forwards msg into the error channel without blocking. If the channel
@@ -424,10 +550,10 @@ type wsSender struct {
 	logf func(string, ...interface{})
 }
 
-// SendRemind dispatches a FrameRemind to all bridges (broadcast) so that
-// whichever bridge owns the session can deliver the reminder.
+// SendRemind dispatches a FrameRemind to the bridge that owns the session so
+// a multi-workspace process injects it exactly once.
 func (s *wsSender) SendRemind(ctx context.Context, sessionID, text string) error {
-	err := s.ws.SendAll(protocol.FrameRemind, protocol.RemindPayload{
+	err := s.ws.SendToOwner(sessionID, protocol.FrameRemind, protocol.RemindPayload{
 		SessionID: sessionID,
 		Text:      text,
 	})
@@ -437,9 +563,9 @@ func (s *wsSender) SendRemind(ctx context.Context, sessionID, text string) error
 	return err
 }
 
-// SendAbort dispatches a FrameAbort to all bridges (broadcast).
+// SendAbort dispatches a FrameAbort to the bridge that owns the session.
 func (s *wsSender) SendAbort(ctx context.Context, sessionID string) error {
-	err := s.ws.SendAll(protocol.FrameAbort, protocol.AbortPayload{
+	err := s.ws.SendToOwner(sessionID, protocol.FrameAbort, protocol.AbortPayload{
 		SessionID: sessionID,
 	})
 	if err != nil {

@@ -63,16 +63,19 @@ export interface ActivePayload {
   sessionID: string;
   parentID?: string;
   sessionName?: string;
+  directory?: string;
 }
 
 export interface PausePayload {
   sessionID: string;
+  directory?: string;
 }
 
 export interface CommandPayload {
   sessionID: string;
   command: string;
   args?: string;
+  directory?: string;
 }
 
 export interface WogoToolPayload {

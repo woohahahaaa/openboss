@@ -137,6 +137,28 @@ type Server struct {
 	selectedProcess map[string]int
 	pending         map[string]chan protocol.Envelope
 	boundPrt        int
+
+	// ownerMu guards sessionOwner: sessionID -> the bridge connection that
+	// last reported activity for that session. Reminders/aborts are routed to
+	// that single bridge so a multi-workspace process does not inject one
+	// reminder N times (every workspace bridge shares the same session store).
+	ownerMu      sync.Mutex
+	sessionOwner map[string]*conn
+	// sessionDir records the workspace directory each session belongs to (from
+	// the latest event frame), so a reminder can be routed to the exact bridge
+	// that owns the session even when no owner connection is currently known.
+	sessionDir map[string]string
+
+	// httpRoutes are extra HTTP handlers (e.g. the TUI-client /api routes)
+	// registered via RegisterHandler before Run. Served on the same listener
+	// as the bridge WebSocket endpoint.
+	httpRoutes []httpRoute
+}
+
+// httpRoute is one extra HTTP handler registered on the server's mux.
+type httpRoute struct {
+	pattern string
+	handler http.HandlerFunc
 }
 
 // New constructs a Server from cfg. Call Run to bind and serve.
@@ -149,8 +171,16 @@ func New(cfg Config) *Server {
 		active:          make(map[string][]*conn),
 		selectedProcess: make(map[string]int),
 		pending:         make(map[string]chan protocol.Envelope),
+		sessionOwner:    make(map[string]*conn),
+		sessionDir:      make(map[string]string),
 		boundPrt:        cfg.Port,
 	}
+}
+
+// RegisterHandler adds an HTTP handler (e.g. a TUI-client API route) to the
+// server's mux. Must be called before Run.
+func (s *Server) RegisterHandler(pattern string, h http.HandlerFunc) {
+	s.httpRoutes = append(s.httpRoutes, httpRoute{pattern: pattern, handler: h})
 }
 
 // Run binds the listener and serves until ctx is cancelled.
@@ -172,6 +202,9 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 		s.handleBridge(w, r)
 	})
+	for _, route := range s.httpRoutes {
+		mux.HandleFunc(route.pattern, route.handler)
+	}
 
 	srv := &http.Server{
 		Handler:           mux,
@@ -248,10 +281,10 @@ type BridgeSummary struct {
 // ProcessSummary holds the TUI-renderable info for one OpenCode process: the
 // parent process PID shared by one or more workspace bridges.
 type ProcessSummary struct {
-	Agent       string
-	ParentPID   int
-	BridgeCount int
-	StartedAtMs int64
+	Agent       string `json:"agent"`
+	ParentPID   int    `json:"parentPID"`
+	BridgeCount int    `json:"bridgeCount"`
+	StartedAtMs int64  `json:"startedAtMs"`
 }
 
 // ActiveProcesses returns the distinct OpenCode processes (parent PIDs) for
@@ -548,6 +581,99 @@ func (s *Server) sendAllEnvelopes(env protocol.Envelope) error {
 	return firstErr
 }
 
+// SendToOwner marshals payload and writes it only to the bridge that last
+// reported activity for the session. When no owner is known (or it is gone)
+// it falls back to the selected process's bridges. This keeps a reminder or
+// abort from being injected once per workspace bridge in a multi-workspace
+// process.
+func (s *Server) SendToOwner(sessionID, frameType string, payload any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
+	}
+	env := protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: raw}
+	s.ownerMu.Lock()
+	owner := s.sessionOwner[sessionID]
+	s.ownerMu.Unlock()
+	if owner != nil {
+		if err := owner.send(env); err == nil {
+			return nil
+		}
+	}
+	// No known owner (e.g. after a restart with no new activity): deliver to
+	// the exact bridge whose workspace directory matches the session's, or
+	// failing that one bridge of the selected process — never to all of them,
+	// since every workspace bridge shares the session store and broadcasting
+	// would inject the reminder once per workspace.
+	s.ownerMu.Lock()
+	sessionDir := s.sessionDir[sessionID]
+	s.ownerMu.Unlock()
+	s.mu.RLock()
+	agent, selPID := s.pickAgentAndProcess()
+	var target *conn
+	if agent != "" && selPID > 0 {
+		for _, c := range s.active[agent] {
+			if c.register == nil {
+				continue
+			}
+			pp := int(c.register.ParentProcessId)
+			if pp <= 0 {
+				pp = int(c.register.BridgeProcessId)
+			}
+			if pp != selPID {
+				continue
+			}
+			if sessionDir != "" && c.register.Directory == sessionDir {
+				target = c
+				break
+			}
+			if target == nil {
+				target = c
+			}
+		}
+	}
+	s.mu.RUnlock()
+	if target != nil {
+		return target.send(env)
+	}
+	return ErrNoBridge
+}
+
+// setOwner records the bridge connection that last reported activity for a
+// session. Caller may be any goroutine.
+func (s *Server) setOwner(sessionID string, c *conn) {
+	if sessionID == "" || c == nil {
+		return
+	}
+	s.ownerMu.Lock()
+	s.sessionOwner[sessionID] = c
+	s.ownerMu.Unlock()
+}
+
+// setDir records the workspace directory a session belongs to (from the latest
+// event frame). Kept separately from the owner connection so reminders can be
+// routed precisely even after the owner disconnects.
+func (s *Server) setDir(sessionID, directory string) {
+	if sessionID == "" || directory == "" {
+		return
+	}
+	s.ownerMu.Lock()
+	s.sessionDir[sessionID] = directory
+	s.ownerMu.Unlock()
+}
+
+// clearOwner drops every session-owner entry pointing at c (called when the
+// connection is torn down, so reminders fall back to the process bridges).
+func (s *Server) clearOwner(c *conn) {
+	s.ownerMu.Lock()
+	for id, owner := range s.sessionOwner {
+		if owner == c {
+			delete(s.sessionOwner, id)
+		}
+	}
+	s.ownerMu.Unlock()
+}
+
 // handleBridge upgrades an accepted /bridge request and serves its read loop.
 func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
 	ws, err := s.upgrader.Upgrade(w, r, nil)
@@ -563,6 +689,7 @@ func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
 func (s *Server) readLoop(c *conn) {
 	defer func() {
 		_ = c.close()
+		s.clearOwner(c)
 		s.mu.Lock()
 		if c.agent != "" {
 			s.removeConnLocked(c)
@@ -603,28 +730,46 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 		_ = c.close()
 	case protocol.FrameEventActive:
 		var p protocol.ActivePayload
-		if decode(env, &p) == nil && s.cfg.OnActive != nil {
-			s.cfg.OnActive(p)
+		if decode(env, &p) == nil {
+			s.setOwner(p.SessionID, c)
+			s.setDir(p.SessionID, p.Directory)
+			if s.cfg.OnActive != nil {
+				s.cfg.OnActive(p)
+			}
 		}
 	case protocol.FrameEventPause:
 		var p protocol.PausePayload
-		if decode(env, &p) == nil && s.cfg.OnPause != nil {
-			s.cfg.OnPause(p)
+		if decode(env, &p) == nil {
+			s.setOwner(p.SessionID, c)
+			s.setDir(p.SessionID, p.Directory)
+			if s.cfg.OnPause != nil {
+				s.cfg.OnPause(p)
+			}
 		}
 	case protocol.FrameEventCommand:
 		var p protocol.CommandPayload
-		if decode(env, &p) == nil && s.cfg.OnCommand != nil {
-			s.cfg.OnCommand(p)
+		if decode(env, &p) == nil {
+			s.setOwner(p.SessionID, c)
+			s.setDir(p.SessionID, p.Directory)
+			if s.cfg.OnCommand != nil {
+				s.cfg.OnCommand(p)
+			}
 		}
 	case protocol.FrameToolWogo:
 		var p protocol.WogoToolPayload
-		if decode(env, &p) == nil && s.cfg.OnWogo != nil {
-			s.cfg.OnWogo(p)
+		if decode(env, &p) == nil {
+			s.setOwner(p.SessionID, c)
+			if s.cfg.OnWogo != nil {
+				s.cfg.OnWogo(p)
+			}
 		}
 	case protocol.FrameToolWogoP:
 		var p protocol.WogoPauseToolPayload
-		if decode(env, &p) == nil && s.cfg.OnWogoPause != nil {
-			s.cfg.OnWogoPause(p)
+		if decode(env, &p) == nil {
+			s.setOwner(p.SessionID, c)
+			if s.cfg.OnWogoPause != nil {
+				s.cfg.OnWogoPause(p)
+			}
 		}
 	case protocol.FrameError:
 		var p protocol.ErrorPayload

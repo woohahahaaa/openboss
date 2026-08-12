@@ -22,6 +22,7 @@ const (
 	pageSheet    = "sheet"
 	pageError    = "error"
 	pagePicker   = "picker"
+	pageInfo     = "info"
 	noBridgeText = "<no bridge connected>"
 	errLogHeight = 5
 	headerHeight = 1
@@ -83,12 +84,20 @@ type TUI struct {
 	sheetTree  *tview.TreeView
 	errorView  *tview.TextView
 	errLog     *tview.TextView
-	statusBar  *tview.TextView
 
-	// Bridge picker modal.
-	pickerFlex  *tview.Flex
-	pickerList  *tview.List
-	pickerPages *tview.Pages
+	// Focusable bottom status bar: one Button per status item.
+	statusBar      *tview.Flex
+	statusProcBtn  *tview.Button
+	statusVerBtn   *tview.Button
+	statusBridgeBtn *tview.Button
+
+	// Overlays hosted on the root pages: process picker and version info.
+	modalPages *tview.Pages
+	pickerFlex *tview.Flex
+	pickerList *tview.List
+	infoModal  *tview.Modal
+	// status-bar button index to refocus when the info modal closes.
+	infoReturnBtn int
 
 	mu       sync.Mutex
 	snapshot []*sheet.Node
@@ -160,14 +169,59 @@ func (t *TUI) build() {
 	t.pages.AddPage(pageSheet, sheetFlex, true, false)
 	t.pages.AddPage(pageError, t.errorView, true, false)
 
+	// Focusable bottom status bar: one Button per status item. Tab/arrows move
+	// focus between them; Enter triggers each item's action.
+	t.statusProcBtn = tview.NewButton("opencode (no process)")
+	t.statusProcBtn.SetSelectedFunc(func() { t.showProcessPicker() })
+	t.statusProcBtn.SetExitFunc(func(key tcell.Key) {
+		switch key {
+		case tcell.KeyTab:
+			t.focusStatusBtn(1)
+		case tcell.KeyBacktab:
+			t.focusStatusBtn(2)
+		}
+	})
+
+	t.statusVerBtn = tview.NewButton("wogo central v" + wogoVersion)
+	t.statusVerBtn.SetSelectedFunc(func() {
+		t.infoReturnBtn = 1
+		t.showInfoModal(fmt.Sprintf("WOGO Central v%s\n版本信息占位，后续扩展", wogoVersion))
+	})
+	t.statusVerBtn.SetExitFunc(func(key tcell.Key) {
+		switch key {
+		case tcell.KeyTab:
+			t.focusStatusBtn(2)
+		case tcell.KeyBacktab:
+			t.focusStatusBtn(0)
+		}
+	})
+
+	t.statusBridgeBtn = tview.NewButton("bridge v?")
+	t.statusBridgeBtn.SetSelectedFunc(func() {
+		t.infoReturnBtn = 2
+		t.showInfoModal(fmt.Sprintf("OpenCode bridge v%s\n版本信息占位，后续扩展", t.bridgeVersion()))
+	})
+	t.statusBridgeBtn.SetExitFunc(func(key tcell.Key) {
+		switch key {
+		case tcell.KeyTab:
+			t.focusStatusBtn(0)
+		case tcell.KeyBacktab:
+			t.focusStatusBtn(1)
+		}
+	})
+
+	t.statusBar = tview.NewFlex().
+		AddItem(t.statusProcBtn, 0, 1, false).
+		AddItem(t.statusVerBtn, 0, 1, false).
+		AddItem(t.statusBridgeBtn, 0, 1, false)
+	t.updateStatusBar()
+
 	// Bridge picker modal — a centered Flex containing a List.
 	t.pickerList = tview.NewList()
 	t.pickerList.SetBorder(true).SetTitle(" Select Bridge ")
 	t.pickerList.SetSecondaryTextColor(tcell.ColorGray)
 	t.pickerList.SetDoneFunc(func() {
-		t.pickerPages.RemovePage(pagePicker)
-		t.pages.SwitchToPage(pageBridges)
-		t.app.SetFocus(t.bridgesLst)
+		t.closePicker()
 	})
 
 	t.pickerFlex = tview.NewFlex().
@@ -179,8 +233,12 @@ func (t *TUI) build() {
 			60, 0, true).
 		AddItem(nil, 0, 1, false)
 
-	t.pickerPages = tview.NewPages()
-	t.pickerPages.AddPage(pagePicker, t.pickerFlex, true, true)
+	// Version-info placeholder modal.
+	t.infoModal = tview.NewModal().
+		AddButtons([]string{"OK"}).
+		SetDoneFunc(func(_ int, _ string) {
+			t.closeInfoModal()
+		})
 
 	// Bottom system-log strip.
 	t.errLog = tview.NewTextView().
@@ -189,22 +247,18 @@ func (t *TUI) build() {
 		SetChangedFunc(func() { t.app.Draw() })
 	t.errLog.SetBorder(true).SetTitle(" System ")
 
-	t.statusBar = tview.NewTextView().
-		SetDynamicColors(true).
-		SetTextAlign(tview.AlignLeft)
-	t.statusBar.SetText(statusBarText(nil))
-
 	root := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(t.pages, 0, 1, true).
 		AddItem(t.errLog, errLogHeight, 0, false).
 		AddItem(t.statusBar, statusHeight, 0, false)
 
-	// Wrap root in a Pages so we can overlay the bridge picker.
-	modalPages := tview.NewPages()
-	modalPages.AddPage("root", root, true, true)
-	modalPages.AddPage(pagePicker, t.pickerFlex, true, false)
+	// Wrap root in a Pages so we can overlay the picker and the info modal.
+	t.modalPages = tview.NewPages()
+	t.modalPages.AddPage("root", root, true, true)
+	t.modalPages.AddPage(pagePicker, t.pickerFlex, true, false)
+	t.modalPages.AddPage(pageInfo, t.infoModal, true, false)
 
-	t.app.SetRoot(modalPages, true).SetInputCapture(t.handleKey)
+	t.app.SetRoot(t.modalPages, true).SetInputCapture(t.handleKey)
 }
 
 // Run starts the tview event loop; blocks until Stop is called or the user quits.
@@ -245,28 +299,40 @@ func (t *TUI) Update(snapshot []*sheet.Node, processes []wsserver.ProcessSummary
 }
 
 func (t *TUI) refreshBridges() {
+	// Preserve the user's list position across refreshes. The process order is
+	// stable (PID descending), so the old index still maps to the same row
+	// unless the list shrank, in which case we clamp.
+	prev := t.bridgesLst.GetCurrentItem()
+
 	t.bridgesLst.Clear()
 	if len(t.processes) == 0 {
 		t.bridgesLst.AddItem(noBridgeText, "", 0, nil)
-		t.statusBar.SetText(statusBarText(nil))
+		t.updateStatusBar()
 		return
 	}
 	// The list already comes sorted by parent PID descending; the process at
 	// index 0 is the newest.
-	for idx, p := range t.processes {
-		c := colorForBridge(idx)
+	for _, p := range t.processes {
 		prefix := "  "
 		if p.ParentPID == t.selectedProcessPID {
 			prefix = "> "
 		}
 		mainText := fmt.Sprintf("%s (PID: %d)", p.Agent, p.ParentPID)
-		t.bridgesLst.AddItem(fmt.Sprintf("[%s::]%s%s[]", colorName(c), prefix, mainText),
+		// tview.List does not support dynamic color tags; rely on the "> "
+		// marker and per-process color conveyed via the status button.
+		t.bridgesLst.AddItem(prefix+mainText,
 			"", 0, func() {
 				t.pages.SwitchToPage(pageSheet)
 				t.app.SetFocus(t.sheetTree)
 			})
 	}
-	t.statusBar.SetText(statusBarText(t.versions))
+	if n := t.bridgesLst.GetItemCount(); n > 0 {
+		if prev >= n {
+			prev = n - 1
+		}
+		t.bridgesLst.SetCurrentItem(prev)
+	}
+	t.updateStatusBar()
 }
 
 func (t *TUI) refreshSheet() {
@@ -302,17 +368,18 @@ func (t *TUI) refreshSheet() {
 	t.sheetTree.SetRoot(root).SetCurrentNode(root)
 }
 
-// buildTreeNode converts a sheet node (and its subtree) to a tview tree node.
+// buildTreeNode converts a sheet node (and its subtree) to a two-line tree
+// node: the first line is the colored status block plus the session name, the
+// second (dimmed) line carries the session metrics with status first.
 func (t *TUI) buildTreeNode(n *sheet.Node) *tview.TreeNode {
-	tn := tview.NewTreeNode(formatNodeText(n)).
-		SetColor(nodeColor(n)).
+	tn := tview.NewTreeNode(nodeLabel(n)).
+		SetColor(statusColor(n)).
 		SetExpanded(true)
 
-	// Apply dim attribute for missing (not_found/archived) status.
-	if n.MissingAt > 0 {
-		tn.SetColor(tcell.ColorGray)
-		tn.SetTextStyle(tcell.StyleDefault.Dim(true))
-	}
+	info := tview.NewTreeNode(metaLine(n)).
+		SetColor(tcell.ColorGray).
+		SetTextStyle(tcell.StyleDefault.Dim(true))
+	tn.AddChild(info)
 
 	for _, c := range n.Children {
 		tn.AddChild(t.buildTreeNode(c))
@@ -320,18 +387,22 @@ func (t *TUI) buildTreeNode(n *sheet.Node) *tview.TreeNode {
 	return tn
 }
 
-// handleKey is the global input capture. Quit on q / Ctrl-C; back on b / Esc.
+// handleKey is the global input capture. Quit on q / Ctrl-C; back on b / Esc;
+// open the process picker from anywhere with o.
 func (t *TUI) handleKey(event *tcell.EventKey) *tcell.EventKey {
 	if event.Key() == tcell.KeyCtrlC {
 		t.app.Stop()
 		return nil
 	}
 	if event.Key() == tcell.KeyEscape {
+		// If the info modal is showing, close it and refocus the status bar.
+		if name, _ := t.modalPages.GetFrontPage(); name == pageInfo {
+			t.closeInfoModal()
+			return nil
+		}
 		// If picker is showing, close it.
-		if name, _ := t.pickerPages.GetFrontPage(); name == pagePicker {
-			t.pickerPages.RemovePage(pagePicker)
-			t.pages.SwitchToPage(pageBridges)
-			t.app.SetFocus(t.bridgesLst)
+		if name, _ := t.modalPages.GetFrontPage(); name == pagePicker {
+			t.closePicker()
 			return nil
 		}
 		if name, _ := t.pages.GetFrontPage(); name != pageBridges {
@@ -340,9 +411,32 @@ func (t *TUI) handleKey(event *tcell.EventKey) *tcell.EventKey {
 			return nil
 		}
 	}
+	// Tab / Backtab cycle focus: list → tree → the three status buttons.
+	if event.Key() == tcell.KeyTab {
+		t.focusNextTab()
+		return nil
+	}
+	if event.Key() == tcell.KeyBacktab {
+		t.focusPrevTab()
+		return nil
+	}
+	// Arrow keys move focus between the status-bar buttons when one is focused.
+	if idx := t.statusBtnIndex(); idx >= 0 {
+		switch event.Key() {
+		case tcell.KeyRight, tcell.KeyDown:
+			t.focusStatusBtn((idx + 1) % 3)
+			return nil
+		case tcell.KeyLeft, tcell.KeyUp:
+			t.focusStatusBtn((idx + 2) % 3)
+			return nil
+		}
+	}
 	switch event.Rune() {
 	case 'q', 'Q':
 		t.app.Stop()
+		return nil
+	case 'o', 'O':
+		t.showProcessPicker()
 		return nil
 	case 'b', 'B':
 		if name, _ := t.pages.GetFrontPage(); name != pageBridges {
@@ -366,35 +460,156 @@ func (t *TUI) showProcessPicker() {
 	t.pickerList.Clear()
 	t.pickerList.SetTitle(" Select OpenCode Process ")
 
-	for idx, p := range processes {
-		c := colorForBridge(idx)
+	for _, p := range processes {
 		mainText := fmt.Sprintf("opencode (PID: %d)", p.ParentPID)
 		prefix := "  "
 		if p.ParentPID == selectedPID {
 			prefix = "> "
 		}
 		pid := p.ParentPID
-		t.pickerList.AddItem(fmt.Sprintf("[%s::]%s%s[]", colorName(c), prefix, mainText),
+		// tview.List does not support dynamic color tags; use the "> " marker.
+		t.pickerList.AddItem(prefix+mainText,
 			"", 0, func() {
-				t.pickerPages.RemovePage(pagePicker)
+				t.closePicker()
 				if t.onBridgeSelect != nil {
 					t.onBridgeSelect(pid)
 				}
-				t.pages.SwitchToPage(pageBridges)
-				t.app.SetFocus(t.bridgesLst)
 			})
 	}
 
 	if t.pickerList.GetItemCount() == 0 {
 		t.pickerList.AddItem("<no process>", "", 0, func() {
-			t.pickerPages.RemovePage(pagePicker)
-			t.pages.SwitchToPage(pageBridges)
-			t.app.SetFocus(t.bridgesLst)
+			t.closePicker()
 		})
 	}
 
-	t.pickerPages.ShowPage(pagePicker)
+	t.modalPages.ShowPage(pagePicker)
 	t.app.SetFocus(t.pickerList)
+}
+
+// closePicker hides the process picker and returns to the Bridges page.
+func (t *TUI) closePicker() {
+	t.modalPages.HidePage(pagePicker)
+	t.pages.SwitchToPage(pageBridges)
+	t.app.SetFocus(t.bridgesLst)
+}
+
+// showInfoModal opens the version-info placeholder overlay.
+func (t *TUI) showInfoModal(text string) {
+	t.infoModal.SetText(text)
+	t.modalPages.ShowPage(pageInfo)
+	t.app.SetFocus(t.infoModal)
+}
+
+// closeInfoModal hides the info modal and refocuses the status button bar.
+func (t *TUI) closeInfoModal() {
+	t.modalPages.HidePage(pageInfo)
+	t.focusStatusBtn(t.infoReturnBtn)
+}
+
+// bridgeVersion returns the OpenCode agent's version from the versions map, or
+// "?" when unknown.
+func (t *TUI) bridgeVersion() string {
+	if t.versions != nil {
+		if v, ok := t.versions["opencode"]; ok && v != "" {
+			return v
+		}
+	}
+	return "?"
+}
+
+// focusStatusBtn moves focus to the status-bar button at the given index
+// (wrapping mod 3).
+func (t *TUI) focusStatusBtn(idx int) {
+	switch idx % 3 {
+	case 0:
+		t.app.SetFocus(t.statusProcBtn)
+	case 1:
+		t.app.SetFocus(t.statusVerBtn)
+	default:
+		t.app.SetFocus(t.statusBridgeBtn)
+	}
+}
+
+// statusBtnIndex returns the index of the status-bar button currently holding
+// focus, or -1 when none does.
+func (t *TUI) statusBtnIndex() int {
+	switch {
+	case t.statusProcBtn.HasFocus():
+		return 0
+	case t.statusVerBtn.HasFocus():
+		return 1
+	case t.statusBridgeBtn.HasFocus():
+		return 2
+	}
+	return -1
+}
+
+// focusNextTab walks focus forward: bridges list → session tree → the three
+// status buttons → back to the bridges list. Page switches follow the target.
+func (t *TUI) focusNextTab() {
+	switch {
+	case t.bridgesLst.HasFocus():
+		t.pages.SwitchToPage(pageSheet)
+		t.app.SetFocus(t.sheetTree)
+	case t.sheetTree.HasFocus():
+		t.app.SetFocus(t.statusProcBtn)
+	case t.statusProcBtn.HasFocus():
+		t.app.SetFocus(t.statusVerBtn)
+	case t.statusVerBtn.HasFocus():
+		t.app.SetFocus(t.statusBridgeBtn)
+	case t.statusBridgeBtn.HasFocus():
+		t.pages.SwitchToPage(pageBridges)
+		t.app.SetFocus(t.bridgesLst)
+	default:
+		t.app.SetFocus(t.statusProcBtn)
+	}
+}
+
+// focusPrevTab walks focus backward, the reverse of focusNextTab.
+func (t *TUI) focusPrevTab() {
+	switch {
+	case t.statusBridgeBtn.HasFocus():
+		t.app.SetFocus(t.statusVerBtn)
+	case t.statusVerBtn.HasFocus():
+		t.app.SetFocus(t.statusProcBtn)
+	case t.statusProcBtn.HasFocus():
+		t.pages.SwitchToPage(pageSheet)
+		t.app.SetFocus(t.sheetTree)
+	case t.sheetTree.HasFocus():
+		t.pages.SwitchToPage(pageBridges)
+		t.app.SetFocus(t.bridgesLst)
+	case t.bridgesLst.HasFocus():
+		t.app.SetFocus(t.statusBridgeBtn)
+	default:
+		t.app.SetFocus(t.statusBridgeBtn)
+	}
+}
+
+// updateStatusBar refreshes the three status-bar button labels. Callers are
+// expected to hold no locks; it runs on the tview main goroutine.
+func (t *TUI) updateStatusBar() {
+	if t.selectedProcessPID > 0 {
+		color := tcell.ColorWhite
+		label := fmt.Sprintf("opencode (PID: %d)", t.selectedProcessPID)
+		for idx, p := range t.processes {
+			if p.ParentPID == t.selectedProcessPID {
+				color = colorForBridge(idx)
+			}
+		}
+		if extra := len(t.processes) - 1; extra > 0 {
+			label = fmt.Sprintf("opencode (PID: %d) (+%d)", t.selectedProcessPID, extra)
+		}
+		t.statusProcBtn.SetLabel(label)
+		t.statusProcBtn.SetLabelColor(color)
+	} else {
+		t.statusProcBtn.SetLabel("opencode (no process)")
+		t.statusProcBtn.SetLabelColor(tcell.ColorWhite)
+	}
+
+	t.statusVerBtn.SetLabel(fmt.Sprintf("wogo central v%s", wogoVersion))
+
+	t.statusBridgeBtn.SetLabel(fmt.Sprintf("bridge v%s", t.bridgeVersion()))
 }
 
 // watchLog drains the error channel and appends each line to the bottom strip.
@@ -409,27 +624,51 @@ func (t *TUI) watchLog() {
 	}
 }
 
-// formatNodeText renders one node's display line.
-func formatNodeText(n *sheet.Node) string {
+// nodeLabel renders the first tree line: a status-colored block followed by
+// the session name (falling back to the session ID).
+func nodeLabel(n *sheet.Node) string {
 	name := n.SessionName
 	if name == "" {
 		name = n.SessionID
 	}
-	status := n.LastQueryStatus
-	if n.PausedAt > 0 {
-		status = "paused"
-	}
-	return fmt.Sprintf("%s | quiet=%s | idle=%s | reminded=%d/%d | status=%s",
-		name,
-		formatDuration(n.QuietSeconds),
-		formatDuration(n.LastActivityAgo),
-		n.ReminderedCount, defaultReminderLimit,
-		status)
+	return "■ " + name
 }
 
-// nodeColor returns yellow for paused nodes, gray for missing (not_found/
-// archived) nodes, red when a leaf is over its quiet threshold, white otherwise.
-func nodeColor(n *sheet.Node) tcell.Color {
+// metaLine renders the second, dimmed tree line with status first.
+func metaLine(n *sheet.Node) string {
+	return fmt.Sprintf("status=%s | quiet=%s | idle=%s | reminded=%d/%d",
+		statusLabel(n),
+		formatDuration(n.QuietSeconds),
+		formatDuration(n.LastActivityAgo),
+		n.ReminderedCount, defaultReminderLimit)
+}
+
+// formatNodeText renders a node as a two-line string (name, then metrics).
+// Kept for tests and tooling that want a single string representation.
+func formatNodeText(n *sheet.Node) string {
+	return nodeLabel(n) + "\n" + metaLine(n)
+}
+
+// statusLabel maps the internal LastQueryStatus to a human-readable status:
+// paused wins over everything, missing maps to deleted, else running/archived.
+func statusLabel(n *sheet.Node) string {
+	if n.PausedAt > 0 {
+		return "paused"
+	}
+	switch n.LastQueryStatus {
+	case "not_found":
+		return "deleted"
+	case "ok", "":
+		return "running"
+	default:
+		return n.LastQueryStatus // archived, error, ...
+	}
+}
+
+// statusColor picks the tree-line color for a session: gray for missing
+// (deleted/archived), yellow for paused, red for over-quiet or error,
+// green for a healthy running session.
+func statusColor(n *sheet.Node) tcell.Color {
 	if n.MissingAt > 0 {
 		return tcell.ColorGray
 	}
@@ -439,7 +678,10 @@ func nodeColor(n *sheet.Node) tcell.Color {
 	if needsAttention(n) {
 		return tcell.ColorRed
 	}
-	return tcell.ColorWhite
+	if n.LastQueryStatus == "error" {
+		return tcell.ColorRed
+	}
+	return tcell.ColorGreen
 }
 
 // needsAttention is the red-flag predicate from the design spec.

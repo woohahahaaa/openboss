@@ -10,9 +10,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -186,12 +188,31 @@ func write(path string, lk *Lock) error {
 	return nil
 }
 
-// isAlive checks whether a process with the given PID is running.
+// isAlive checks whether a process with the given PID is running, using
+// signal 0 (a pure liveness probe on Unix). os.Signal(nil) must not be used —
+// the nil interface converts to an unusable signal and the probe always
+// fails, making every lock look stale.
 func isAlive(pid int) bool {
-	proc, err := os.FindProcess(pid)
-	if err != nil {
+	if pid <= 0 {
 		return false
 	}
-	// On Unix, FindProcess always succeeds on non-Windows; signal 0 probes liveness.
-	return proc.Signal(os.Signal(nil)) == nil
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+// IsRunning reports whether a Central instance currently holds the lock (the
+// lock file exists and its owning PID is alive). Used by the `wogo` command to
+// decide whether to start a fresh server or attach a TUI client.
+func IsRunning() (bool, error) {
+	path, err := path()
+	if err != nil {
+		return false, err
+	}
+	lk, readErr := read(path)
+	if readErr != nil {
+		if os.IsNotExist(readErr) {
+			return false, nil
+		}
+		return false, nil
+	}
+	return lk.PID > 0 && isAlive(lk.PID), nil
 }

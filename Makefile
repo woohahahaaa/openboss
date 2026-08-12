@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-.PHONY: help build central bridge shared test check install-bridge dev clean
+.PHONY: help build central bridge shared test check install-bridge install-wogo dev clean
 
 help:
 	@echo "WOGO targets:"
@@ -30,6 +30,10 @@ dev:
 
 install-bridge:
 	cd central && go run ./cmd/install-bridge
+
+install-wogo: build
+	cp bin/wogo /usr/local/bin/wogo
+	@echo "wogo installed to /usr/local/bin/wogo — run \`wogo\` from any terminal"
 
 test:
 	cd central && go test ./...

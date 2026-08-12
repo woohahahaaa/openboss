@@ -78,11 +78,13 @@ type ActivePayload struct {
 	SessionID    string `json:"sessionID"`
 	ParentID     string `json:"parentID,omitempty"`
 	SessionName  string `json:"sessionName,omitempty"`
+	Directory    string `json:"directory,omitempty"`
 }
 
 // PausePayload is reported when the agent calls wogo_pause.
 type PausePayload struct {
 	SessionID string `json:"sessionID"`
+	Directory string `json:"directory,omitempty"`
 }
 
 // CommandPayload carries user-typed slash-command invocations.
@@ -90,6 +92,7 @@ type CommandPayload struct {
 	SessionID string `json:"sessionID"`
 	Command   string `json:"command"`
 	Args      string `json:"args,omitempty"`
+	Directory string `json:"directory,omitempty"`
 }
 
 // WogoToolPayload is sent when wogo custom tool is invoked.

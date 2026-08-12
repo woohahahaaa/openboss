@@ -1,6 +1,6 @@
 // Smoke tests for the Bridge bundle. They verify the public surface the
 // OpenCode plugin loader sees is well-formed without requiring OpenCode.
-import { describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import {
   FRAME,
   type Envelope,
@@ -14,6 +14,8 @@ import {
 import { makeWogoTool } from "./tools/wogo.ts";
 import { makeWogoPauseTool } from "./tools/wogo-pause.ts";
 import { makeEventHook } from "./events.ts";
+import { makePauseSuppressor } from "./pause-suppressor.ts";
+import { SdkOpenCodeAdapter } from "./opencode.ts";
 import { DisposeBag } from "./disposable.ts";
 
 const baseConfig: RuntimeConfig = {
@@ -140,10 +142,13 @@ describe("wogo tool", () => {
 describe("wogo_pause tool", () => {
   test("sends a FrameToolWogoPause", async () => {
     const sent: Envelope[] = [];
-    const tool = makeWogoPauseTool((env) => {
-      sent.push(env);
-      return true;
-    });
+    const tool = makeWogoPauseTool(
+      (env) => {
+        sent.push(env);
+        return true;
+      },
+      makePauseSuppressor(),
+    );
     const result = await tool.execute({}, { sessionID: "S2" });
     expect(result).toEqual({ output: "wogo: paused" });
     expect(sent).toHaveLength(1);
@@ -161,6 +166,8 @@ describe("events classification", () => {
         sent.push(env);
         return true;
       },
+      suppressor: makePauseSuppressor(),
+      directory: "/test-dir",
     });
     return {
       sent,
@@ -176,8 +183,9 @@ describe("events classification", () => {
     });
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0].type).toBe(FRAME.EventActive);
-    const payload = h.sent[0].payload as { sessionID: string };
+    const payload = h.sent[0].payload as { sessionID: string; directory: string };
     expect(payload.sessionID).toBe("S1");
+    expect(payload.directory).toBe("/test-dir");
   });
 
   test("skips wogo_pause tool parts", async () => {
@@ -189,13 +197,50 @@ describe("events classification", () => {
     expect(h.sent).toHaveLength(0);
   });
 
-  test("skips session.idle", async () => {
+  test("forwards session.status idle as event.pause", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "session.status",
+      properties: { sessionID: "S1", status: { type: "idle" } },
+    });
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].type).toBe(FRAME.EventPause);
+    const payload = h.sent[0].payload as { sessionID: string };
+    expect(payload.sessionID).toBe("S1");
+  });
+
+  test("forwards session.status busy as event.active", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "session.status",
+      properties: { sessionID: "S1", status: { type: "busy" } },
+    });
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].type).toBe(FRAME.EventActive);
+    const payload = h.sent[0].payload as { sessionID: string };
+    expect(payload.sessionID).toBe("S1");
+  });
+
+  test("forwards session.status retry as event.active", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "session.status",
+      properties: { sessionID: "S1", status: { type: "retry" } },
+    });
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].type).toBe(FRAME.EventActive);
+  });
+
+  test("forwards session.idle as event.pause", async () => {
     const h = hook();
     await h.invoke({
       type: "session.idle",
       properties: { sessionID: "S1" },
     });
-    expect(h.sent).toHaveLength(0);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].type).toBe(FRAME.EventPause);
+    const payload = h.sent[0].payload as { sessionID: string };
+    expect(payload.sessionID).toBe("S1");
   });
 
   test("forwards session.created with parentID", async () => {
@@ -217,6 +262,102 @@ describe("events classification", () => {
   });
 });
 
+describe("pause suppression window", () => {
+  let nowMs: number;
+  const now = () => nowMs;
+
+  function hook() {
+    const sent: Envelope[] = [];
+    const suppressor = makePauseSuppressor(now);
+    const wrapped = makeEventHook({
+      send: (env) => {
+        sent.push(env);
+        return true;
+      },
+      suppressor,
+    });
+    return {
+      sent,
+      suppressor,
+      invoke: (event: unknown) => wrapped({ event }),
+    };
+  }
+
+  function assistantUpdate(sessionID: string): unknown {
+    return { type: "message.updated", properties: { info: { sessionID, role: "assistant" } } };
+  }
+
+  function userUpdate(sessionID: string): unknown {
+    return { type: "message.updated", properties: { info: { sessionID, role: "user" } } };
+  }
+
+  beforeEach(() => {
+    nowMs = 1_000_000;
+  });
+
+  test("a) suppressed: assistant message.updated after wogo_pause yields no event.active", async () => {
+    const h = hook();
+    h.suppressor.suppress("S1", 10_000);
+    await h.invoke(assistantUpdate("S1"));
+    expect(h.sent).toHaveLength(0);
+  });
+
+  test("b) user message.updated within the window yields event.active", async () => {
+    const h = hook();
+    h.suppressor.suppress("S1", 10_000);
+    await h.invoke(userUpdate("S1"));
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].type).toBe(FRAME.EventActive);
+    const payload = h.sent[0].payload as { sessionID: string };
+    expect(payload.sessionID).toBe("S1");
+  });
+
+  test("c) after the window expires assistant updates are active again", async () => {
+    const h = hook();
+    h.suppressor.suppress("S1", 10_000);
+    nowMs += 10_001;
+    await h.invoke(assistantUpdate("S1"));
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].type).toBe(FRAME.EventActive);
+  });
+
+  test("d) a different session is unaffected by the window", async () => {
+    const h = hook();
+    h.suppressor.suppress("S1", 10_000);
+    await h.invoke(assistantUpdate("S2"));
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].type).toBe(FRAME.EventActive);
+    const payload = h.sent[0].payload as { sessionID: string };
+    expect(payload.sessionID).toBe("S2");
+  });
+
+  test("wogo_pause suppresses the session only when the frame is sent", async () => {
+    const sent: Envelope[] = [];
+    const suppressor = makePauseSuppressor(now);
+    const tool = makeWogoPauseTool(
+      (env) => {
+        sent.push(env);
+        return true;
+      },
+      suppressor,
+    );
+    await tool.execute({}, { sessionID: "S1" });
+    expect(suppressor.isSuppressed("S1")).toBe(true);
+
+    const toolOffline = makeWogoPauseTool(() => false, suppressor);
+    await toolOffline.execute({}, { sessionID: "S2" });
+    expect(suppressor.isSuppressed("S2")).toBe(false);
+  });
+
+  test("expired suppression is lazily pruned from the map", async () => {
+    const h = hook();
+    h.suppressor.suppress("S1", 10_000);
+    nowMs += 10_001;
+    expect(h.suppressor.isSuppressed("S1")).toBe(false);
+    expect(h.suppressor.isSuppressed("S1")).toBe(false);
+  });
+});
+
 describe("dispose bag", () => {
   test("runs every disposer and is idempotent", () => {
     const bag = new DisposeBag();
@@ -235,5 +376,104 @@ describe("dispose bag", () => {
     let late = 0;
     bag.add(() => late++);
     expect(late).toBe(1);
+  });
+});
+
+describe("wogo command forwarding", () => {
+  function hook(): { sent: Envelope[]; invoke: (event: unknown) => Promise<void> } {
+    const sent: Envelope[] = [];
+    const wrapped = makeEventHook({
+      send: (env) => {
+        sent.push(env);
+        return true;
+      },
+      suppressor: makePauseSuppressor(),
+      directory: "/test-dir",
+    });
+    return {
+      sent,
+      invoke: (event) => wrapped({ event }),
+    };
+  }
+
+  test("command.executed forwards name/arguments as event.command plus active", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "command.executed",
+      properties: { sessionID: "S1", name: "wogo", arguments: "1" },
+    });
+    const types = h.sent.map((e) => e.type);
+    expect(types).toContain(FRAME.EventCommand);
+    expect(types).toContain(FRAME.EventActive);
+    const cmd = h.sent.find((e) => e.type === FRAME.EventCommand);
+    const payload = cmd?.payload as { sessionID: string; command: string; args: string };
+    expect(payload.command).toBe("wogo");
+    expect(payload.args).toBe("1");
+  });
+
+  test("user text /wogo 1 becomes a command directive", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "message.part.updated",
+      properties: { part: { sessionID: "S1", type: "text", text: "/wogo 1" } },
+    });
+    const cmd = h.sent.find((e) => e.type === FRAME.EventCommand);
+    expect(cmd).toBeDefined();
+    const payload = cmd?.payload as { sessionID: string; command: string; args: string };
+    expect(payload.command).toBe("wogo");
+    expect(payload.args).toBe("1");
+  });
+
+  test("bare /wogo with no argument stays plain activity", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "message.part.updated",
+      properties: { part: { sessionID: "S1", type: "text", text: "/wogo" } },
+    });
+    expect(h.sent.some((e) => e.type === FRAME.EventCommand)).toBe(false);
+    expect(h.sent[0].type).toBe(FRAME.EventActive);
+  });
+});
+
+describe("resolveSessionTarget", () => {
+  function adapterWithMessages(messages: unknown[]) {
+    const calls: unknown[] = [];
+    const client = {
+      session: {
+        messages: async (opts: unknown) => {
+          calls.push(opts);
+          return { data: messages };
+        },
+        promptAsync: async () => ({ data: undefined }),
+      },
+    } as never;
+    return { adapter: new SdkOpenCodeAdapter(client, "/dir"), calls };
+  }
+
+  test("picks the most recent user message's model", async () => {
+    const { adapter } = adapterWithMessages([
+      { info: { role: "user", model: { providerID: "old", modelID: "x" } } },
+      { info: { role: "assistant", model: { providerID: "p", modelID: "a" } } },
+      { info: { role: "user", model: { providerID: "wooh", modelID: "M3" }, agent: "build" } },
+    ]);
+    const target = await adapter.resolveSessionTarget("S1");
+    expect(target).toEqual({ model: { providerID: "wooh", modelID: "M3" }, agent: "build" });
+  });
+
+  test("skips user messages without a model", async () => {
+    const { adapter } = adapterWithMessages([
+      { info: { role: "user" } },
+      { info: { role: "user", model: { providerID: "p", modelID: "m" } } },
+    ]);
+    const target = await adapter.resolveSessionTarget("S1");
+    expect(target?.model.modelID).toBe("m");
+  });
+
+  test("returns undefined when no user message has a model", async () => {
+    const { adapter } = adapterWithMessages([
+      { info: { role: "assistant", model: { providerID: "p", modelID: "a" } } },
+    ]);
+    const target = await adapter.resolveSessionTarget("S1");
+    expect(target).toBeUndefined();
   });
 });

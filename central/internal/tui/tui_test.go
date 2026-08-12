@@ -82,7 +82,7 @@ func TestFormatNodeText(t *testing.T) {
 		LastQueryStatus: "ok",
 	}
 	line := formatNodeText(n)
-	for _, want := range []string{"Build website", "5min", "12s", "2/10", "ok"} {
+	for _, want := range []string{"Build website", "5min", "12s", "2/10", "running"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("formatNodeText() = %q, missing %q", line, want)
 		}
@@ -188,3 +188,135 @@ func TestProcessPickerState(t *testing.T) {
 	}
 }
 
+// TestRefreshBridgesPreservesSelection pins the fix for the selection being
+// reset to the first row on every refresh: the current item index must survive
+// a Clear+AddItem round trip (and be clamped when the list shrinks).
+func TestRefreshBridgesPreservesSelection(t *testing.T) {
+	tui := New(nil)
+	tui.processes = []wsserver.ProcessSummary{
+		{Agent: "opencode", ParentPID: 99999},
+		{Agent: "opencode", ParentPID: 12345},
+		{Agent: "opencode", ParentPID: 1111},
+	}
+	tui.refreshBridges()
+
+	// Move the selection to the middle row (index 1, PID 12345).
+	tui.bridgesLst.SetCurrentItem(1)
+	if got := tui.bridgesLst.GetCurrentItem(); got != 1 {
+		t.Fatalf("precondition: current item = %d, want 1", got)
+	}
+
+	tui.refreshBridges()
+	if got := tui.bridgesLst.GetCurrentItem(); got != 1 {
+		t.Errorf("selection after refresh = %d, want 1 (not reset to 0)", got)
+	}
+
+	// Shrink the list so the saved index is out of range: it must clamp to the
+	// last row instead of panicking or resetting.
+	tui.processes = []wsserver.ProcessSummary{
+		{Agent: "opencode", ParentPID: 99999},
+	}
+	tui.bridgesLst.SetCurrentItem(1)
+	tui.refreshBridges()
+	if got := tui.bridgesLst.GetCurrentItem(); got != 0 {
+		t.Errorf("selection after shrink = %d, want 0 (clamped)", got)
+	}
+}
+
+// TestStatusBarButtons pins the focusable status-bar rendering: labels and
+// label colors reflect the selected process, version, and bridge version.
+func TestStatusBarButtons(t *testing.T) {
+	tui := New(nil)
+
+	// No process, no versions.
+	tui.refreshBridges()
+	if got := tui.statusProcBtn.GetLabel(); got != "opencode (no process)" {
+		t.Errorf("proc label = %q, want %q", got, "opencode (no process)")
+	}
+	if got := tui.statusVerBtn.GetLabel(); got != "wogo central v0.1.2" {
+		t.Errorf("version label = %q, want %q", got, "wogo central v0.1.2")
+	}
+	if got := tui.statusBridgeBtn.GetLabel(); got != "bridge v?" {
+		t.Errorf("bridge label = %q, want %q", got, "bridge v?")
+	}
+
+	// Selected process with an extra one, and a known opencode version.
+	tui.processes = []wsserver.ProcessSummary{
+		{Agent: "opencode", ParentPID: 99999},
+		{Agent: "opencode", ParentPID: 12345},
+	}
+	tui.selectedProcessPID = 12345
+	tui.versions = map[string]string{"opencode": "1.2.3"}
+	tui.refreshBridges()
+	if got := tui.statusProcBtn.GetLabel(); got != "opencode (PID: 12345) (+1)" {
+		t.Errorf("proc label = %q, want %q", got, "opencode (PID: 12345) (+1)")
+	}
+	if got := tui.statusBridgeBtn.GetLabel(); got != "bridge v1.2.3" {
+		t.Errorf("bridge label = %q, want %q", got, "bridge v1.2.3")
+	}
+	if got := tui.bridgeVersion(); got != "1.2.3" {
+		t.Errorf("bridgeVersion() = %q, want %q", got, "1.2.3")
+	}
+}
+
+// TestStatusBtnFocusIndex checks that focus tracking reports the button that
+// currently holds focus, or -1 when no status button is focused.
+func TestStatusBtnFocusIndex(t *testing.T) {
+	tui := New(nil)
+	if got := tui.statusBtnIndex(); got != -1 {
+		t.Errorf("statusBtnIndex() with no focus = %d, want -1", got)
+	}
+	tui.focusStatusBtn(1)
+	if got := tui.statusBtnIndex(); got != 1 {
+		t.Errorf("statusBtnIndex() after focusStatusBtn(1) = %d, want 1", got)
+	}
+	tui.focusStatusBtn(4) // wraps to index 1
+	if got := tui.statusBtnIndex(); got != 1 {
+		t.Errorf("statusBtnIndex() after focusStatusBtn(4) = %d, want 1", got)
+	}
+}
+
+
+func TestStatusLabelMapping(t *testing.T) {
+	cases := []struct {
+		node sheet.Node
+		want string
+	}{
+		{sheet.Node{LastQueryStatus: "ok"}, "running"},
+		{sheet.Node{LastQueryStatus: ""}, "running"},
+		{sheet.Node{LastQueryStatus: "not_found"}, "deleted"},
+		{sheet.Node{LastQueryStatus: "archived"}, "archived"},
+		{sheet.Node{LastQueryStatus: "error"}, "error"},
+		{sheet.Node{LastQueryStatus: "ok", PausedAt: 1000}, "paused"},
+		{sheet.Node{LastQueryStatus: "not_found", PausedAt: 1000}, "paused"},
+	}
+	for _, c := range cases {
+		if got := statusLabel(&c.node); got != c.want {
+			t.Errorf("statusLabel(%+v) = %q, want %q", c.node, got, c.want)
+		}
+	}
+}
+
+func TestMetaLineStatusFirst(t *testing.T) {
+	n := &sheet.Node{
+		SessionID:       "S-1",
+		QuietSeconds:    300,
+		LastActivityAgo: 12,
+		ReminderedCount: 2,
+		LastQueryStatus: "not_found",
+	}
+	line := metaLine(n)
+	if !strings.HasPrefix(line, "status=deleted ") {
+		t.Errorf("metaLine should start with status, got %q", line)
+	}
+	if !strings.Contains(line, "quiet=5min") || !strings.Contains(line, "idle=12s") {
+		t.Errorf("metaLine missing metrics: %q", line)
+	}
+}
+
+func TestNodeLabelHasStatusBlock(t *testing.T) {
+	n := &sheet.Node{SessionID: "S-1", SessionName: "Build website"}
+	if got := nodeLabel(n); got != "■ Build website" {
+		t.Errorf("nodeLabel = %q, want %q", got, "■ Build website")
+	}
+}

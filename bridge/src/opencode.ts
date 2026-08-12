@@ -17,10 +17,15 @@ export interface OpenCodeAdapter {
   getSession(id: string): Promise<OCSession | undefined>;
   getStatus(): Promise<OCStatus>;
   abortSession(id: string): Promise<boolean>;
+  resolveSessionTarget(id: string): Promise<{ model: { providerID: string; modelID: string }; agent?: string } | undefined>;
   promptAsync(
     id: string,
     parts: Part[],
-    opts?: { noReply?: boolean },
+    opts?: {
+      noReply?: boolean;
+      model?: { providerID: string; modelID: string };
+      agent?: string;
+    },
   ): Promise<boolean>;
 }
 
@@ -93,10 +98,37 @@ export class SdkOpenCodeAdapter implements OpenCodeAdapter {
     }
   }
 
+  /** Find the model (and agent) the session's most recent user message used,
+   *  so a reminder is answered by the same model the user was chatting with
+   *  instead of the server default. Mirrors the reference wogo plugin. */
+  async resolveSessionTarget(
+    id: string,
+  ): Promise<{ model: { providerID: string; modelID: string }; agent?: string } | undefined> {
+    const result = await this.client.session.messages({
+      throwOnError: true,
+      path: { id },
+      query: { ...this.queryDir(), limit: 100 },
+    });
+    const messages = unwrap(result);
+    if (!Array.isArray(messages)) return undefined;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const info = asRecord((messages[i] as Record<string, unknown> | undefined)?.info);
+      if (info === undefined || info.role !== "user") continue;
+      const model = asRecord(info.model);
+      if (model === undefined) continue;
+      const providerID = typeof model.providerID === "string" ? model.providerID : undefined;
+      const modelID = typeof model.modelID === "string" ? model.modelID : undefined;
+      if (providerID === undefined || modelID === undefined) continue;
+      const agent = typeof info.agent === "string" ? info.agent : undefined;
+      return { model: { providerID, modelID }, ...(agent !== undefined ? { agent } : {}) };
+    }
+    return undefined;
+  }
+
   async promptAsync(
     id: string,
     parts: Part[],
-    opts?: { noReply?: boolean },
+    opts?: { noReply?: boolean; model?: { providerID: string; modelID: string }; agent?: string },
   ): Promise<boolean> {
     // The SDK expects richer part shapes for promptAsync; we only support
     // text parts here. Anything else would need explicit conversion.
@@ -110,6 +142,8 @@ export class SdkOpenCodeAdapter implements OpenCodeAdapter {
     const body = {
       parts: textParts,
       noReply: opts?.noReply ?? false,
+      ...(opts?.model !== undefined ? { model: opts.model } : {}),
+      ...(opts?.agent !== undefined ? { agent: opts.agent } : {}),
     };
     const result = await this.client.session.promptAsync({
       throwOnError: true,
@@ -121,6 +155,12 @@ export class SdkOpenCodeAdapter implements OpenCodeAdapter {
     void unwrap(result);
     return true;
   }
+}
+
+/** Narrow helper for reading nested records from untyped SDK responses. */
+function asRecord(v: unknown): Record<string, unknown> | undefined {
+  if (v === null || typeof v !== "object") return undefined;
+  return v as Record<string, unknown>;
 }
 
 /** Pull the underlying payload out of the SDK's `{ data, request, response }`

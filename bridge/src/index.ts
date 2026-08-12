@@ -13,6 +13,7 @@ import { createOpencodeClient, type OpencodeClient, type Project } from "@openco
 
 import { DisposeBag } from "./disposable.js";
 import { makeEventHook } from "./events.js";
+import { makePauseSuppressor } from "./pause-suppressor.js";
 import { SdkOpenCodeAdapter, type OpenCodeAdapter } from "./opencode.js";
 import {
   FRAME,
@@ -132,9 +133,10 @@ export default async function WogoBridgePlugin(
 
   // Tools and event hook close over a typed send.
   const send: SendFrame = <P>(env: Envelope<P>) => ws.send<P>(env);
+  const suppressor = makePauseSuppressor();
   const wogoTool = makeWogoTool(send);
-  const wogoPauseTool = makeWogoPauseTool(send);
-  const eventHook = makeEventHook({ send });
+  const wogoPauseTool = makeWogoPauseTool(send, suppressor);
+  const eventHook = makeEventHook({ send, suppressor, directory: input.directory });
 
   // Incoming frames: dispatch each known Central → Bridge type.
   wireIncoming(ws, oc, state);
@@ -194,9 +196,17 @@ function wireIncoming(
 
   ws.on(FRAME.Remind, async (env) => {
     const p = env.payload as RemindPayload;
-    tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, () =>
-      oc.promptAsync(p.sessionID, [{ type: "text", text: p.text }], { noReply: false }),
-    );
+    tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
+      // Answer with the model the user was last chatting with, not the
+      // server default. resolveSessionTarget is best-effort: if it finds
+      // nothing we fall back to the default model so the reminder still goes
+      // out.
+      const target = await oc.resolveSessionTarget(p.sessionID);
+      await oc.promptAsync(p.sessionID, [{ type: "text", text: p.text }], {
+        noReply: false,
+        ...(target !== undefined ? { model: target.model, agent: target.agent } : {}),
+      });
+    });
   });
 
   ws.on(FRAME.Abort, async (env) => {
