@@ -376,6 +376,17 @@ func (s *Sheet) Pause(id string, now int64) {
 	}
 }
 
+// Revive clears the paused marker for a session. Unlike regular activity,
+// this is only called for a genuine new user message, so a paused session
+// stays paused despite agent wrap-up events forwarded by sibling bridges.
+func (s *Sheet) Revive(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.PausedAt = 0
+	}
+}
+
 // Remove deletes a session and its entire subtree from the sheet.
 func (s *Sheet) Remove(id string) {
 	s.mu.Lock()

@@ -46,6 +46,10 @@ var ErrNoBridge = errors.New("wsserver: no bridge connected")
 type Config struct {
 	// Port is the TCP port to listen on; 0 allocates a free loopback port.
 	Port int
+	// ListenAddr, when non-empty, overrides Port: the server binds this full
+	// "host:port" address (e.g. "0.0.0.0:28003") instead of a loopback port.
+	// This lets the app expose the web front-end and /api beyond localhost.
+	ListenAddr string
 	// OnRegister fires after a bridge completes registration.
 	OnRegister func(protocol.RegisterPayload)
 	// OnUnregister fires when a bridge explicitly unregisters.
@@ -191,23 +195,19 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 
 	s.mu.Lock()
-	s.boundPrt = ln.Addr().(*net.TCPAddr).Port
+	if addr, ok := ln.Addr().(*net.TCPAddr); ok {
+		s.boundPrt = addr.Port
+	}
 	s.mu.Unlock()
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != bridgePath {
-			http.NotFound(w, r)
-			return
-		}
-		s.handleBridge(w, r)
-	})
+	mux.HandleFunc(bridgePath, s.handleBridge)
 	for _, route := range s.httpRoutes {
 		mux.HandleFunc(route.pattern, route.handler)
 	}
 
 	srv := &http.Server{
-		Handler:           mux,
+		Handler:           withCORS(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -233,8 +233,12 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 }
 
-// listen binds cfg.Port, or a dynamic loopback port when it is zero.
+// listen binds cfg.Port, or cfg.ListenAddr when set, or a dynamic loopback
+// port when Port is zero.
 func (s *Server) listen() (net.Listener, error) {
+	if s.cfg.ListenAddr != "" {
+		return net.Listen("tcp", s.cfg.ListenAddr)
+	}
 	if s.cfg.Port > 0 {
 		return port.Listen(s.cfg.Port)
 	}
@@ -1098,4 +1102,20 @@ func mustMarshal(v any) json.RawMessage {
 		return json.RawMessage(`{}`)
 	}
 	return raw
+}
+
+// withCORS wraps h and stamps permissive CORS headers onto every
+// response so browsers on any origin (e.g. a different-port Vite dev
+// server) can reach the /api and static endpoints. Harmless same-origin.
+func withCORS(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }

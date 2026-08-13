@@ -79,6 +79,9 @@ type ActivePayload struct {
 	ParentID     string `json:"parentID,omitempty"`
 	SessionName  string `json:"sessionName,omitempty"`
 	Directory    string `json:"directory,omitempty"`
+	// User is true when the activity is a genuine new user message, which is
+	// allowed to revive a paused session; agent wrap-up activity is not.
+	User bool `json:"user,omitempty"`
 }
 
 // PausePayload is reported when the agent calls wogo_pause.

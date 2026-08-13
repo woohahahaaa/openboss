@@ -1,6 +1,8 @@
 // Package app wires together the WOGO Central binary: config loading,
-// dynamic port discovery, the WebSocket server, the session activity sheet,
-// the polling engine, the reminder queue, and the TUI front-end.
+// the fixed WebSocket port, the WebSocket server, the session activity sheet,
+// the polling engine, the reminder queue, and the web front-end static hosting.
+// The interactive entry point is a small stdin menu; the background `serve`
+// process runs the real central service.
 //
 // The wiring assumes the following contracts on packages owned by sibling
 // agents; if those contracts drift, only this file needs to change:
@@ -48,6 +50,7 @@
 package app
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -71,53 +74,56 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 	"github.com/woohahahaaa/wogo/central/internal/reminder"
 	"github.com/woohahahaaa/wogo/central/internal/sheet"
-	"github.com/woohahahaaa/wogo/central/internal/tui"
 	"github.com/woohahahaaa/wogo/central/internal/wsserver"
 )
 
-// uiUpdateInterval bounds how often the app pushes a fresh snapshot into the TUI.
-const uiUpdateInterval = time.Second
+// Version is the WOGO Central version, reported by `wogo version` and the menu.
+const Version = "0.2.0"
 
-// Run is the top-level entry point. The wiring is intentionally linear and
-// single-threaded for readability; only the per-subsystem Run calls are
-// fanned out to goroutines, each of which must exit on ctx cancellation.
+// Run is the top-level entry point. It dispatches on the leading positional
+// subcommand: `serve` runs the background service, `start`/`restart`/`stop`
+// manage a running service, `version` prints the version, and the default form
+// opens the interactive stdin menu.
 func Run(args []string) error {
-	// Positional subcommand: `wogo serve` runs the background service. It
-	// cannot ride the flag parser (that would treat "serve" as a stray
-	// positional), so peel it off first.
-	serveMode := false
-	if len(args) > 0 && args[0] == "serve" {
-		serveMode = true
+	subcommand := ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		subcommand = args[0]
 		args = args[1:]
 	}
 	fs := flag.NewFlagSet("wogo", flag.ContinueOnError)
 	dev := fs.Bool("dev", false, "enable development logging")
-	noTUI := fs.Bool("no-tui", false, "headless mode (no TUI; for CI and integration tests)")
-	serve := fs.Bool("serve", false, "run the central service in the background (no TUI); attach with `wogo`")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return err
 	}
-
 	logf := makeLogger(*dev)
 
-	// Service mode: `wogo serve`, --serve, or --no-tui. Runs the central
-	// service without a TUI; extra `wogo` invocations attach as TUI clients.
-	if serveMode || *serve || *noTUI {
+	switch subcommand {
+	case "serve":
 		return runServer(*dev, logf)
+	case "start":
+		return cmdStart(*dev)
+	case "restart":
+		return cmdRestart(*dev)
+	case "stop":
+		return cmdStop()
+	case "version":
+		fmt.Println(Version)
+		return nil
+	case "":
+		return runMenu(*dev)
+	default:
+		return fmt.Errorf("wogo: unknown command %q", subcommand)
 	}
-
-	// Default `wogo` mode: attach a TUI client to a running central, or start
-	// one in the background first.
-	return runAuto(*dev, logf)
 }
 
-// runServer runs the central service (config, port, lock, overrides, sheet,
-// wsserver with the TUI-client API, reminder queue, poller) and blocks until a
-// signal or context cancellation. It never starts a TUI: external `wogo`
-// processes attach as TUI clients via the /api endpoints.
+// runServer runs the central service (config, dynamic loopback port, lock,
+// overrides, sheet, wsserver with the /api endpoints, reminder queue, poller)
+// and blocks until a signal or context cancellation. The web front-end is
+// served separately by Vite (dev or preview) on the fixed web port; central
+// only exposes the JSON/WebSocket API for the bridge and the web UI.
 func runServer(dev bool, logf func(string, ...interface{})) error {
 	// 1. Load config.
 	cfg, err := config.Load()
@@ -126,7 +132,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	}
 	logf("config: %+v", cfg)
 
-	// 2. Resolve port.
+	// 2. Pick a free loopback port, written to the handshake file so the
+	// bridge and the Vite proxy can find the server.
 	listenPort, err := port.Allocate(cfg.Port)
 	if err != nil {
 		return fmt.Errorf("allocate port: %w", err)
@@ -134,10 +141,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	logf("port: %d", listenPort)
 
 	// 2b. Acquire central.lock. A second central is refused outright: the
-	// core is a singleton; extra `wogo` invocations attach as TUI clients.
+	// core is a singleton; extra `wogo` invocations manage it.
 	lk, err := lock.TryAcquire(listenPort)
 	if err != nil {
-		return fmt.Errorf("lock: %w (a central service is already running; run `wogo` to attach a TUI)", err)
+		return fmt.Errorf("lock: %w (a central service is already running; run `wogo` to manage it)", err)
 	}
 	logf("lock acquired: nonce=%s pid=%d port=%d", lk.Nonce, lk.PID, lk.Port)
 
@@ -161,8 +168,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		return fmt.Errorf("init overrides: %w", err)
 	}
 
-	// 4. Init sheet.
+	// 4. Init sheet. A paused session stays paused for the grace window even
+	// if another workspace bridge reports activity for it — per-bridge pause
+	// suppression cannot see events forwarded by sibling bridges of the same
+	// OpenCode process, so Central itself must hold the pause.
 	sh := sheet.New(cfg.QuietDefaultSec, ov)
+	sh.SetPauseHoldSec(cfg.PauseGraceSec)
 
 	errCh := make(chan string, 32)
 
@@ -182,6 +193,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			pushErr(errCh, msg)
 		},
 		OnActive: func(p protocol.ActivePayload) {
+			if p.User {
+				// A genuine new user message revives a paused session even
+				// inside the grace window; agent wrap-up activity must not.
+				sh.Revive(p.SessionID)
+			}
 			sh.UpsertActive(p.SessionID, p.ParentID, protocol.Now())
 		},
 		OnPause: func(p protocol.PausePayload) {
@@ -211,31 +227,125 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		},
 	})
 
-	// 5b. TUI-client API: external `wogo` processes poll /api/state to render
-	// the sheet and post selections to /api/select.
+	// 5b. Web/API endpoints consumed by the React front-end: a per-agent state
+	// snapshot and a process-selection action.
 	ws.RegisterHandler("/api/state", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		selPID, _ := ws.SelectedProcess("opencode")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"snapshot":    sh.Snapshot(),
-			"processes":   ws.ActiveProcesses("opencode"),
+		// versions and snapshot are global (all agents share the central sheet
+		// and one bridge per agent); processes and selectedPID are per agent.
+		versions := ws.BridgeVersions()
+		snapshot := sh.Snapshot()
+		agents := make(map[string]any, len(versions))
+		for _, agent := range ws.Bridges() {
+			selPID, _ := ws.SelectedProcess(agent)
+		agents[agent] = map[string]any{
+			"agent":       agent,
+			"processes":   ws.ActiveProcesses(agent), // [] when no processes
 			"selectedPID": selPID,
-			"versions":    ws.BridgeVersions(),
-		})
+			"versions":    versions,
+			"snapshot":    snapshot,
+		}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents})
 	})
 	ws.RegisterHandler("/api/select", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			ParentPID int `json:"parentPID"`
+			Agent     string `json:"agent"`
+			ParentPID int    `json:"parentPID"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "bad body", http.StatusBadRequest)
 			return
 		}
-		if !ws.SelectProcess("opencode", req.ParentPID) {
+		if req.Agent == "" {
+			req.Agent = "opencode" // legacy clients omit the agent
+		}
+		if !ws.SelectProcess(req.Agent, req.ParentPID) {
 			http.Error(w, "process not found", http.StatusNotFound)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
+	})
+	// 5c. Global-config editor: GET returns the editable fields (label/help/
+	// range), the current values and the config file path; POST persists a
+	// new set of values via config.Save.
+	ws.RegisterHandler("/api/config", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodGet:
+			cfg, err := config.Load()
+			if err != nil {
+				cfg = config.Defaults()
+			}
+			type fieldJSON struct {
+				Key   string `json:"key"`
+				Label string `json:"label"`
+				Help  string `json:"help"`
+				Min   int    `json:"min"`
+				Max   int    `json:"max"`
+				Value int    `json:"value"`
+			}
+			fields := make([]fieldJSON, 0, len(config.Fields()))
+			for _, f := range config.Fields() {
+				fields = append(fields, fieldJSON{Key: f.Key, Label: f.Label, Help: f.Help, Min: f.Min, Max: f.Max, Value: f.Get(cfg)})
+			}
+			path, _ := config.Path()
+			_ = json.NewEncoder(w).Encode(map[string]any{"fields": fields, "path": path, "version": Version})
+		case http.MethodPost:
+			var req struct {
+				Values map[string]int `json:"values"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, "bad body", http.StatusBadRequest)
+				return
+			}
+			cfg, err := config.Load()
+			if err != nil {
+				cfg = config.Defaults()
+			}
+			valid := true
+			for _, f := range config.Fields() {
+				v, ok := req.Values[f.Key]
+				if !ok {
+					continue
+				}
+				if f.Min > 0 && v < f.Min {
+					http.Error(w, fmt.Sprintf("%s 不能小于 %d", f.Label, f.Min), http.StatusBadRequest)
+					valid = false
+					break
+				}
+				if f.Max > 0 && v > f.Max {
+					http.Error(w, fmt.Sprintf("%s 不能大于 %d", f.Label, f.Max), http.StatusBadRequest)
+					valid = false
+					break
+				}
+				f.Set(&cfg, v)
+			}
+			if !valid {
+				return
+			}
+			if err := config.Save(cfg); err != nil {
+				http.Error(w, "save: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+	// 5d. Plugin catalog for the settings plugin panel.
+	ws.RegisterHandler("/api/plugins", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		type pluginJSON struct {
+			Name   string `json:"name"`
+			Status string `json:"status"`
+			Detail string `json:"detail"`
+		}
+		plugins := []pluginJSON{
+			{Name: "opencode", Status: "已安装", Detail: "插件: opencode\n安装状态: 已安装\n\n[重新安装]\n自动安装（可用）\n手动安装（暂未开发）"},
+			{Name: "opencl", Status: "未开发", Detail: "插件: opencl\n安装状态: 未开发\n暂未开发"},
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"plugins": plugins})
 	})
 
 	// 6. Reminder queue, fed by the poller, sending through the bridge.
@@ -305,38 +415,94 @@ func makeLogger(dev bool) func(string, ...interface{}) {
 	}
 }
 
-// runAuto implements the default `wogo` command: attach a TUI client to the
-// running central service, or start one in the background first. The central
-// core stays a singleton (lock-protected); every invocation is just another
-// TUI monitoring it.
-func runAuto(dev bool, logf func(string, ...interface{})) error {
+// cmdStart starts the central service unless it is already running.
+func cmdStart(dev bool) error {
+	running, err := lock.IsRunning()
+	if err != nil {
+		return fmt.Errorf("check central: %w", err)
+	}
+	if running {
+		fmt.Println("WOGO central is already running.")
+		return nil
+	}
+	fmt.Println("Starting WOGO central...")
+	return startCentral(dev)
+}
+
+// cmdRestart stops a running central (if any) and starts a fresh one.
+func cmdRestart(dev bool) error {
+	running, err := lock.IsRunning()
+	if err != nil {
+		return fmt.Errorf("check central: %w", err)
+	}
+	if running {
+		if err := stopCentral(); err != nil {
+			return err
+		}
+	}
+	fmt.Println("Restarting WOGO central...")
+	return startCentral(dev)
+}
+
+// cmdStop stops the central service, reporting when it is not running.
+func cmdStop() error {
 	running, err := lock.IsRunning()
 	if err != nil {
 		return fmt.Errorf("check central: %w", err)
 	}
 	if !running {
-		if err := spawnServe(dev); err != nil {
-			return err
-		}
-		// Wait until the service actually answers /api/state, not just for the
-		// port file — the first TUI otherwise starts before the server is
-		// listening and never picks up state.
-		portPath, pathErr := port.DefaultPath()
-		if pathErr != nil {
-			return pathErr
-		}
-		for i := 0; i < 50; i++ {
-			p, readErr := port.Read(portPath)
-			if readErr == nil {
-				if resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/state", p)); err == nil {
-					_ = resp.Body.Close()
-					break
-				}
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
+		fmt.Println("WOGO central is not running.")
+		return nil
 	}
-	return runTUIClient(logf)
+	return stopCentral()
+}
+
+// startCentral spawns the detached serve process and waits until its /api/state
+// endpoint answers, so a subsequent invocation can hit it immediately.
+func startCentral(dev bool) error {
+	if err := spawnServe(dev); err != nil {
+		return err
+	}
+	portPath, pathErr := port.DefaultPath()
+	if pathErr != nil {
+		return pathErr
+	}
+	for i := 0; i < 50; i++ {
+		p, readErr := port.Read(portPath)
+		if readErr == nil {
+			if resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/state", p)); err == nil {
+				_ = resp.Body.Close()
+				return nil
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return fmt.Errorf("central service started but did not become ready")
+}
+
+// stopCentral SIGTERMs the process holding the central lock and waits for it to
+// release the lock and exit.
+func stopCentral() error {
+	pid, err := lock.CurrentPID()
+	if err != nil {
+		return fmt.Errorf("read lock: %w", err)
+	}
+	if pid <= 0 {
+		return fmt.Errorf("no central service running")
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		return fmt.Errorf("stop central (pid=%d): %w", pid, err)
+	}
+	for i := 0; i < 50; i++ {
+		running, err := lock.IsRunning()
+		if err == nil && !running {
+			fmt.Println("WOGO central stopped.")
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	fmt.Printf("Sent SIGTERM to WOGO central (pid=%d); giving it time to exit.\n", pid)
+	return nil
 }
 
 // spawnServe launches the central service as a detached background process.
@@ -358,7 +524,6 @@ func spawnServe(dev bool) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start central service: %w", err)
 	}
-	// The child keeps running after we exit; release our handle.
 	if err := cmd.Process.Release(); err != nil {
 		logf("release serve process: %v", err)
 	}
@@ -366,61 +531,56 @@ func spawnServe(dev bool) error {
 	return nil
 }
 
-// runTUIClient connects to the running central service over HTTP and renders
-// the TUI by polling /api/state, posting selections to /api/select.
-func runTUIClient(logf func(string, ...interface{})) error {
-	portPath, err := port.DefaultPath()
+// runMenu presents an interactive stdin menu to start/restart/stop central or
+// to quit. Invalid input loops back to the prompt.
+func runMenu(dev bool) error {
+	running, err := lock.IsRunning()
 	if err != nil {
-		return err
+		return fmt.Errorf("check central: %w", err)
 	}
-	serverPort, err := port.Read(portPath)
-	if err != nil {
-		return fmt.Errorf("no central service running (port file missing): %w", err)
-	}
-	base := fmt.Sprintf("http://127.0.0.1:%d", serverPort)
-
-	errCh := make(chan string, 32)
-	ui := tui.New(errCh)
-	ui.SetOnBridgeSelect(func(parentPID int) {
-		body := strings.NewReader(fmt.Sprintf(`{"parentPID":%d}`, parentPID))
-		resp, err := http.Post(base+"/api/select", "application/json", body)
-		if err == nil {
-			_ = resp.Body.Close()
+	reader := bufio.NewReader(os.Stdin)
+	for {
+		running, _ = lock.IsRunning()
+		status := "stopped"
+		if running {
+			status = "running"
 		}
-	})
-	go func() {
-		t := time.NewTicker(uiUpdateInterval)
-		defer t.Stop()
-		for range t.C {
-			resp, err := http.Get(base + "/api/state")
-			if err != nil {
-				continue
-			}
-			var st struct {
-				Snapshot    []*sheet.Node         `json:"snapshot"`
-				Processes   []wsserver.ProcessSummary `json:"processes"`
-				SelectedPID int                   `json:"selectedPID"`
-				Versions    map[string]string     `json:"versions"`
-			}
-			decErr := json.NewDecoder(resp.Body).Decode(&st)
-			_ = resp.Body.Close()
-			if decErr != nil {
-				continue
-			}
-			ui.Update(st.Snapshot, st.Processes, st.SelectedPID, st.Versions)
+		fmt.Println("==============================")
+		fmt.Printf("WOGO Central  v%s\n", Version)
+		fmt.Printf("status: %s\n", status)
+		fmt.Println("==============================")
+		if running {
+			fmt.Println("  1) Restart")
+		} else {
+			fmt.Println("  1) Start")
 		}
-	}()
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sigCh
-		ui.Stop()
-	}()
-	if err := ui.Run(); err != nil {
-		logf("tui exited: %v", err)
+		fmt.Println("  2) Stop")
+		fmt.Println("  q) Quit")
+		fmt.Print("> ")
+		line, _ := reader.ReadString('\n')
+		choice := strings.TrimSpace(line)
+		switch choice {
+		case "1":
+			if running {
+				if err := stopCentral(); err != nil {
+					return err
+				}
+			}
+			if err := startCentral(dev); err != nil {
+				return err
+			}
+			fmt.Println("WOGO central started.")
+		case "2":
+			if err := cmdStop(); err != nil {
+				return err
+			}
+		case "q", "Q", "":
+			fmt.Println("bye")
+			return nil
+		default:
+			fmt.Println("invalid choice; enter 1, 2, or q")
+		}
 	}
-	return nil
 }
 
 // pushErr forwards msg into the error channel without blocking. If the channel
@@ -432,31 +592,14 @@ func pushErr(ch chan<- string, msg string) {
 	}
 }
 
-// errPump drains the errCh into a no-op loop when there is no TUI; it keeps
-// the writer side from blocking on a full channel in headless mode.
+// errPump drains the errCh into a no-op loop; it keeps the writer side from
+// blocking on a full channel in headless mode.
 func errPump(ctx context.Context, ch <-chan string) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ch:
-		}
-	}
-}
-
-// pushUpdates periodically pushes the sheet snapshot and bridge summaries into
-// the TUI via QueueUpdateDraw. Frequency is decoupled from the poll cycle so
-// the UI stays responsive even when polling is slow.
-func pushUpdates(ctx context.Context, sh *sheet.Sheet, ws *wsserver.Server, ui *tui.TUI) {
-	t := time.NewTicker(uiUpdateInterval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			selPID, _ := ws.SelectedProcess("opencode")
-			ui.Update(sh.Snapshot(), ws.ActiveProcesses("opencode"), selPID, ws.BridgeVersions())
 		}
 	}
 }

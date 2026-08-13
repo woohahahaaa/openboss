@@ -216,3 +216,22 @@ func IsRunning() (bool, error) {
 	}
 	return lk.PID > 0 && isAlive(lk.PID), nil
 }
+
+// CurrentPID returns the PID of the central instance currently holding the
+// lock, or 0 when no lock file exists. Unlike IsRunning it does not check that
+// the process is alive; callers that need liveness should combine it with
+// IsRunning. Used by `wogo stop` / `wogo restart` to find the process to kill.
+func CurrentPID() (int, error) {
+	path, err := path()
+	if err != nil {
+		return 0, err
+	}
+	lk, readErr := read(path)
+	if readErr != nil {
+		if os.IsNotExist(readErr) {
+			return 0, nil
+		}
+		return 0, nil
+	}
+	return lk.PID, nil
+}
