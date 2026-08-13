@@ -125,9 +125,10 @@ function eventActionFor(event: RawEvent): EventAction | undefined {
       if (info === undefined) return undefined;
       const sessionID = stringOrUndefined(info.sessionID);
       if (sessionID === undefined) return undefined;
-      // AssistantMessage.parentID is the parent MESSAGE, not parent SESSION;
-      // we don't forward it as ActivePayload.parentID for that reason.
-      return { kind: "active", payload: { sessionID } };
+      const isUser = stringOrUndefined(info.role) === "user";
+      return isUser
+        ? { kind: "active", payload: { sessionID, user: true } }
+        : { kind: "active", payload: { sessionID } };
     }
     case "message.part.updated": {
       const part = asRecord(event.properties?.part);
