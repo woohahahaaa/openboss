@@ -38,6 +38,9 @@ Thumbs.db
 .codegraph/
 .omo/
 
+# Build artifacts
+bin/
+
 # Added by opencode auto-gitignore
 desktop.ini
 ehthumbs.db
