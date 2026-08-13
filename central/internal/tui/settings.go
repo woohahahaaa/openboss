@@ -272,7 +272,7 @@ func buildConfigPanel(back func()) *tview.Form {
 		b.SetInputCapture(backToMenu)
 	}
 
-	form.SetButtonActivatedStyle(focusStyle)
+	form.SetButtonActivatedStyle(buttonFocusStyle)
 	form.SetBorder(true).SetTitle(" 全局变量配置 ")
 	form.SetFocusFunc(func() { setFocusBorder(form, true) })
 	form.SetBlurFunc(func() { setFocusBorder(form, false) })
@@ -335,7 +335,7 @@ func buildPromptPanel(t *TUI) (tview.Primitive, *tview.Button) {
 	preview.SetBorder(true).SetTitle(" 当前提示语 ")
 
 	editBtn := tview.NewButton("✎ 编辑提示语")
-	editBtn.SetActivatedStyle(focusStyle)
+	editBtn.SetActivatedStyle(buttonFocusStyle)
 	editBtn.SetSelectedFunc(func() { t.openPromptEditor(preview) })
 	editBtn.SetFocusFunc(func() { setFocusBorder(editBtn, true) })
 	editBtn.SetBlurFunc(func() { setFocusBorder(editBtn, false) })

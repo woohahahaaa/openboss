@@ -66,6 +66,15 @@ const focusBorderColor = tcell.ColorAqua
 // that still want to apply focusStyle can do so without changing visual state.
 var focusStyle = tcell.StyleDefault
 
+// buttonFocusStyle is the focus highlight applied to buttons. Lists, form
+// fields and the sheet tree do not use it; they rely on the outer border or
+// their own selection style so focus never bleeds into background/foreground.
+var buttonFocusStyle = tcell.StyleDefault.
+	Background(tcell.ColorLightGray).
+	Foreground(tcell.ColorBlack).
+	Bold(true).
+	Underline(true)
+
 // borderStyler is the interface of tview primitives that expose border styling.
 type borderStyler interface {
 	SetBorder(bool) tview.Primitive
@@ -202,7 +211,7 @@ func (t *TUI) build() {
 		SetTextAlign(tview.AlignCenter).
 		SetText(" WOGO Central v" + wogoVersion)
 	t.sidebarSettingsBtn = tview.NewButton("⚙ 系统设置")
-	t.sidebarSettingsBtn.SetActivatedStyle(focusStyle)
+	t.sidebarSettingsBtn.SetActivatedStyle(buttonFocusStyle)
 	t.sidebarSettingsBtn.SetFocusFunc(func() { setFocusBorder(t.sidebarSettingsBtn, true) })
 	t.sidebarSettingsBtn.SetBlurFunc(func() { setFocusBorder(t.sidebarSettingsBtn, false) })
 	t.sidebarSettingsBtn.SetSelectedFunc(func() {
@@ -250,7 +259,7 @@ func (t *TUI) build() {
 	// Focusable bottom status bar: one Button per status item. Tab/arrows move
 	// focus between them; Enter triggers each item's action.
 	t.statusProcBtn = tview.NewButton("Openclaw (no process)")
-	t.statusProcBtn.SetActivatedStyle(focusStyle)
+	t.statusProcBtn.SetActivatedStyle(buttonFocusStyle)
 	t.statusProcBtn.SetFocusFunc(func() { setFocusBorder(t.statusProcBtn, true) })
 	t.statusProcBtn.SetBlurFunc(func() { setFocusBorder(t.statusProcBtn, false) })
 	t.statusProcBtn.SetSelectedFunc(func() { t.showProcessPicker() })
@@ -264,7 +273,7 @@ func (t *TUI) build() {
 	})
 
 	t.statusBridgeBtn = tview.NewButton("bridge v?")
-	t.statusBridgeBtn.SetActivatedStyle(focusStyle)
+	t.statusBridgeBtn.SetActivatedStyle(buttonFocusStyle)
 	t.statusBridgeBtn.SetFocusFunc(func() { setFocusBorder(t.statusBridgeBtn, true) })
 	t.statusBridgeBtn.SetBlurFunc(func() { setFocusBorder(t.statusBridgeBtn, false) })
 	t.statusBridgeBtn.SetSelectedFunc(func() {
@@ -838,7 +847,7 @@ func (t *TUI) closeInfoModal() {
 // closes the overlay from handleKey).
 func (t *TUI) buildOverlay(content tview.Primitive, back func()) tview.Primitive {
 	backBtn := tview.NewButton("← 返回")
-	backBtn.SetActivatedStyle(focusStyle)
+	backBtn.SetActivatedStyle(buttonFocusStyle)
 	backBtn.SetSelectedFunc(back)
 	backBtn.SetFocusFunc(func() { setFocusBorder(backBtn, true) })
 	backBtn.SetBlurFunc(func() { setFocusBorder(backBtn, false) })
@@ -875,7 +884,7 @@ func (t *TUI) buildPromptEditor() tview.Primitive {
 	t.promptEditor.SetBackgroundColor(overlayMask)
 
 	saveBtn := tview.NewButton(" 保存 ")
-	saveBtn.SetActivatedStyle(focusStyle)
+	saveBtn.SetActivatedStyle(buttonFocusStyle)
 	saveBtn.SetSelectedFunc(func() { t.savePromptEditor() })
 	saveBtn.SetFocusFunc(func() { setFocusBorder(saveBtn, true) })
 	saveBtn.SetBlurFunc(func() { setFocusBorder(saveBtn, false) })

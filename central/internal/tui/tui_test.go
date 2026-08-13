@@ -650,6 +650,26 @@ func TestFocusStyleIsDefault(t *testing.T) {
 	}
 }
 
+// TestButtonFocusStyle pins the focus highlight used on every button: light
+// gray background, black text, bold and underlined. Everything else (lists,
+// form fields, the sheet tree) uses a different mechanism and stays
+// unaffected.
+func TestButtonFocusStyle(t *testing.T) {
+	fg, bg, attrs := buttonFocusStyle.Decompose()
+	if bg != tcell.ColorLightGray {
+		t.Errorf("buttonFocusStyle background = %v, want LightGray", bg)
+	}
+	if fg != tcell.ColorBlack {
+		t.Errorf("buttonFocusStyle foreground = %v, want Black", fg)
+	}
+	if attrs&tcell.AttrBold == 0 {
+		t.Errorf("buttonFocusStyle missing bold")
+	}
+	if attrs&tcell.AttrUnderline == 0 {
+		t.Errorf("buttonFocusStyle missing underline")
+	}
+}
+
 // TestSettingsSidebarMode covers the sidebar mode switch: entering settings
 // mode turns the sidebar into the settings menu (返回 + four panels), the
 // selected menu entry switches the right-hand content page, and leaving
