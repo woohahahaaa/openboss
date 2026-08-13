@@ -85,6 +85,8 @@ export interface WogoToolPayload {
 
 export interface WogoPauseToolPayload {
   sessionID: string;
+  directory?: string;
+  worktree?: string;
 }
 
 export interface OCSession {
@@ -94,6 +96,7 @@ export interface OCSession {
   archived?: number;
   time?: Record<string, unknown>;
   rawStatus?: string;
+  model?: string;
 }
 
 export interface OCSessionPayload {

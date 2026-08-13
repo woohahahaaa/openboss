@@ -188,21 +188,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			sh.Pause(p.SessionID, protocol.Now())
 		},
 		OnCommand: func(p protocol.CommandPayload) {
-			if p.Command != "wogo" || p.SessionID == "" {
-				return
-			}
-			mins, parseErr := parseMinutes(p.Args)
-			if parseErr != nil {
-				pushErr(errCh, fmt.Sprintf("/wogo: %v", parseErr))
-				return
-			}
-			if err := ov.Set(p.SessionID, mins*60, protocol.Now()); err != nil {
-				pushErr(errCh, fmt.Sprintf("override write: %v", err))
-				return
-			}
-			if node, ok := sh.Find(p.SessionID); ok {
-				node.QuietSeconds = mins * 60
-			}
+			handleCommand(p, sh, ov, errCh)
 		},
 		OnWogo: func(p protocol.WogoToolPayload) {
 			if p.SessionID == "" {
@@ -543,6 +529,31 @@ func parseMinutes(arg string) (int, error) {
 		return 0, fmt.Errorf("minutes must be >= 1")
 	}
 	return n, nil
+}
+
+// handleCommand applies a /wogo slash command. `pause` (or `p`) is a textual
+// alias for wogo_pause and pauses the session directly; a numeric argument
+// sets the per-session quiet threshold override. Errors are pushed to errCh.
+func handleCommand(p protocol.CommandPayload, sh *sheet.Sheet, ov *overrides.Store, errCh chan<- string) {
+	if p.Command != "wogo" || p.SessionID == "" {
+		return
+	}
+	if p.Args == "pause" || p.Args == "p" {
+		sh.Pause(p.SessionID, protocol.Now())
+		return
+	}
+	mins, parseErr := parseMinutes(p.Args)
+	if parseErr != nil {
+		pushErr(errCh, fmt.Sprintf("/wogo: %v", parseErr))
+		return
+	}
+	if err := ov.Set(p.SessionID, mins*60, protocol.Now()); err != nil {
+		pushErr(errCh, fmt.Sprintf("override write: %v", err))
+		return
+	}
+	if node, ok := sh.Find(p.SessionID); ok {
+		node.QuietSeconds = mins * 60
+	}
 }
 
 // wsSender adapts a wsserver.Server to the reminder.Sender interface.

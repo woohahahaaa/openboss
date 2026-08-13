@@ -9,9 +9,14 @@
 
 import { FRAME, type Envelope, type WogoToolPayload } from "../protocol/protocol.js";
 
-/** Narrow context the plugin runtime hands us. We only need sessionID. */
+/** Narrow context the plugin runtime hands us. We only need sessionID, but
+ *  keep the other runtime fields open so subagent tool calls can fall back to
+ *  a usable key when sessionID is empty. */
 export interface WogoToolContext {
   sessionID: string;
+  worktree?: string;
+  directory?: string;
+  serverUrl?: string;
 }
 
 /** Loose type for the tool body, matching what OpenCode passes through. */

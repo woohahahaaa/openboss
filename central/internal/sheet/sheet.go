@@ -15,6 +15,13 @@ import (
 // StatusOK is the LastQueryStatus value for a node whose last poll succeeded.
 const StatusOK = "ok"
 
+// defaultPauseHoldSec is how long a paused session stays paused despite
+// incoming active events, so trailing activity right after a pause cannot
+// instantly revive it. 0 disables the window: any active event revives.
+// The bridge already suppresses agent trailing activity while paused and only
+// forwards user messages, so the default window is disabled.
+const defaultPauseHoldSec = 0
+
 // QuietLookup is the narrow view the Sheet needs on the user override table.
 // *overrides.Store satisfies it.
 type QuietLookup interface {
@@ -28,6 +35,8 @@ type Node struct {
 	SessionID string `json:"sessionID"`
 	// SessionName is the human-readable session title, when known.
 	SessionName string `json:"sessionName,omitempty"`
+	// Model is the model ID (providerID/modelID) used by the session, when known.
+	Model string `json:"model,omitempty"`
 	// QuietSeconds is the idle threshold after which a reminder is due.
 	QuietSeconds int `json:"quietSeconds"`
 	// LastActivityAgo is the seconds elapsed since the last observed activity.
@@ -66,6 +75,7 @@ type Sheet struct {
 	lookupQuiet  func(string) (int, bool)
 	defaultQuiet func() int
 	nowFn        func() int64
+	pauseHoldSec int
 }
 
 // New constructs an empty Sheet. quietDefaultSec is the fallback threshold for
@@ -78,6 +88,7 @@ func New(quietDefaultSec int, ov QuietLookup) *Sheet {
 		index:        make(map[string]*Node),
 		defaultQuiet: func() int { return quietDefaultSec },
 		nowFn:        func() int64 { return time.Now().Unix() },
+		pauseHoldSec: defaultPauseHoldSec,
 	}
 	if ov != nil {
 		s.lookupQuiet = ov.Lookup
@@ -100,6 +111,17 @@ func (s *Sheet) SetDefaultQuiet(fn func() int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.defaultQuiet = fn
+}
+
+// SetPauseHoldSec overrides the pause-protection window in seconds; 0 revives
+// paused sessions on any activity. Primarily for tests.
+func (s *Sheet) SetPauseHoldSec(sec int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sec < 0 {
+		sec = 0
+	}
+	s.pauseHoldSec = sec
 }
 
 // LookupQuiet returns the user override for a session, if one is configured.
@@ -229,7 +251,11 @@ func (s *Sheet) UpsertActive(id, parentID string, now int64) *Node {
 		cur.ReminderedCount = 0
 		cur.QueryFailureCount = 0
 		cur.LastQueryStatus = StatusOK
-		cur.PausedAt = 0
+		// Trailing activity within the hold window does not revive a pause;
+		// after it expires the session is considered active again.
+		if cur.PausedAt == 0 || now-cur.PausedAt >= int64(s.pauseHoldSec) {
+			cur.PausedAt = 0
+		}
 	}
 	return n
 }
@@ -311,6 +337,15 @@ func (s *Sheet) UpdateSessionName(id, name string) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.SessionName = name
+	}
+}
+
+// UpdateSessionModel overwrites the model of a session.
+func (s *Sheet) UpdateSessionModel(id, model string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.Model = model
 	}
 }
 

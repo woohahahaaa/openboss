@@ -113,6 +113,18 @@ func TestUpdateSessionNameAndIncRemindered(t *testing.T) {
 	}
 }
 
+func TestUpdateSessionModel(t *testing.T) {
+	s := New(300, nil)
+	s.UpsertActive("a", "", 1000)
+	s.UpdateSessionModel("a", "wooh-openai-c/deepseek-v4-flash")
+	n, ok := s.Find("a")
+	if !ok || n.Model != "wooh-openai-c/deepseek-v4-flash" {
+		t.Fatalf("model not set: %+v", n)
+	}
+	// Unknown IDs must be a no-op, not a panic.
+	s.UpdateSessionModel("missing", "x")
+}
+
 func TestRemoveDropsSubtree(t *testing.T) {
 	s := New(300, nil)
 	s.UpsertActive("root", "", 1000)
@@ -253,6 +265,23 @@ func TestPauseMarksNode(t *testing.T) {
 	}
 }
 
+func TestUpsertActiveRevivesPausedImmediatelyByDefault(t *testing.T) {
+	// With the default pauseHoldSec=0 (window disabled), any active event —
+	// which the bridge only forwards for user messages — revives a paused
+	// session immediately, even 1 second after the pause.
+	s := New(300, nil)
+	s.UpsertActive("a", "", 1000)
+	s.Pause("a", 2000)
+	s.UpsertActive("a", "", 2001)
+	n, ok := s.Find("a")
+	if !ok {
+		t.Fatal("node missing after revive")
+	}
+	if n.PausedAt != 0 {
+		t.Fatalf("PausedAt = %d, want 0 (immediate revive)", n.PausedAt)
+	}
+}
+
 func TestUpsertActiveRevivesPaused(t *testing.T) {
 	s := New(300, nil)
 	s.UpsertActive("a", "", 1000)
@@ -264,6 +293,46 @@ func TestUpsertActiveRevivesPaused(t *testing.T) {
 	}
 	if n.PausedAt != 0 {
 		t.Fatalf("PausedAt = %d, want 0 (revived)", n.PausedAt)
+	}
+}
+
+func TestUpsertActiveHoldsPauseWithinWindow(t *testing.T) {
+	s := New(300, nil)
+	s.SetPauseHoldSec(10)
+	s.UpsertActive("a", "", 1000)
+	s.Pause("a", 2000)
+	n := s.UpsertActive("a", "", 2005) // 5s after pause, inside hold
+	if n.PausedAt != 2000 {
+		t.Fatalf("PausedAt = %d, want 2000 (held inside window)", n.PausedAt)
+	}
+	// Activity time still refreshes so idle timing stays correct.
+	if n.lastActivityAt != 2005 {
+		t.Fatalf("lastActivityAt = %d, want 2005", n.lastActivityAt)
+	}
+	// Reminder bookkeeping still resets despite the pause being held.
+	n.ReminderedCount = 3
+	s.UpsertActive("a", "", 2007)
+	got, _ := s.Find("a")
+	if got.ReminderedCount != 0 {
+		t.Fatalf("ReminderedCount = %d, want 0", got.ReminderedCount)
+	}
+	if got.PausedAt != 2000 {
+		t.Fatalf("PausedAt = %d, want 2000 (still held)", got.PausedAt)
+	}
+}
+
+func TestUpsertActiveRevivesAfterPauseWindow(t *testing.T) {
+	s := New(300, nil)
+	s.SetPauseHoldSec(10)
+	s.UpsertActive("a", "", 1000)
+	s.Pause("a", 2000)
+	s.UpsertActive("a", "", 2010) // exactly at window expiry
+	n, ok := s.Find("a")
+	if !ok {
+		t.Fatal("node missing after revive")
+	}
+	if n.PausedAt != 0 {
+		t.Fatalf("PausedAt = %d, want 0 (revived after window)", n.PausedAt)
 	}
 }
 

@@ -27,7 +27,6 @@ const (
 	noBridgeText = "<no bridge connected>"
 	sidebarWidth = 24
 	errLogHeight = 5
-	headerHeight = 1
 	statusHeight = 1
 	// defaultReminderLimit is the cap used for the on-screen ratio; the real
 	// cap lives in the reminder queue. Kept here to avoid a config import.
@@ -38,41 +37,52 @@ const (
 	connectedWindow = 2 * time.Second
 
 	wogoVersion = "0.1.2"
+
+	// Sidebar modes: the left column either lists the connected agents or, while
+	// the settings page is open, becomes the settings sub-menu.
+	modeAgents   = "agents"
+	modeSettings = "settings"
 )
 
-// bridgeColors is a fixed palette assigned by bridge index in the active list.
-var bridgeColors = []tcell.Color{
-	tcell.ColorRed,
-	tcell.ColorGreen,
-	tcell.ColorBlue,
-	tcell.ColorYellow,
-	tcell.ColorDarkCyan,
-	tcell.ColorDarkMagenta,
+// overlayMask is the dim layer behind the full-screen modals. tcell carries no
+// alpha channel, so a solid black layer stands in for the 60% mask.
+const overlayMask = tcell.ColorBlack
+
+// focusBgColor dims the focused element's background. tcell colors carry no
+// alpha channel (terminals ignore it), so dark gray stands in for translucency.
+const focusBgColor = tcell.ColorDarkSlateGray
+
+// focusBorderColor highlights the outer border of the focused element.
+const focusBorderColor = tcell.ColorAqua
+
+// focusStyle is the shared "has focus" style: bold text on a dimmed background.
+var focusStyle = tcell.StyleDefault.
+	Bold(true).
+	Foreground(tcell.ColorWhite).
+	Background(focusBgColor)
+
+// borderStyler is the interface of tview primitives that expose border styling.
+type borderStyler interface {
+	SetBorder(bool) tview.Primitive
+	SetBorderAttributes(tcell.AttrMask) tview.Primitive
+	SetBorderColor(tcell.Color) tview.Primitive
 }
 
-// colorNames maps tcell.Color values back to their string names for tview tags.
-var colorNames = func() map[tcell.Color]string {
-	m := make(map[tcell.Color]string, len(tcell.ColorNames))
-	for name, c := range tcell.ColorNames {
-		m[c] = name
+// setFocusBorder applies or clears the bold outline on a focused element. The
+// "outer stroke" is a bold, colored border that only shows while the element
+// holds focus, so the user can see exactly which region is selected.
+func setFocusBorder(p tview.Primitive, focused bool) {
+	bs, ok := p.(borderStyler)
+	if !ok {
+		return
 	}
-	return m
-}()
-
-// colorForBridge returns the palette color for the bridge at the given index.
-func colorForBridge(idx int) tcell.Color {
-	if idx < 0 || idx >= len(bridgeColors) {
-		return tcell.ColorWhite
+	if focused {
+		bs.SetBorder(true)
+		bs.SetBorderAttributes(tcell.AttrBold)
+		bs.SetBorderColor(focusBorderColor)
+	} else {
+		bs.SetBorderAttributes(tcell.AttrNone)
 	}
-	return bridgeColors[idx]
-}
-
-// colorName returns the string name of a tcell.Color for use in tview dynamic color tags.
-func colorName(c tcell.Color) string {
-	if n, ok := colorNames[c]; ok {
-		return n
-	}
-	return "white"
 }
 
 // TUI is the top-level TUI handle. Construct with New, drive with Update,
@@ -82,7 +92,6 @@ type TUI struct {
 
 	pages      *tview.Pages
 	sidebarLst *tview.List
-	sheetHdr   *tview.Button
 	sheetTree  *tview.TreeView
 	errorView  *tview.TextView
 	errLog     *tview.TextView
@@ -91,6 +100,14 @@ type TUI struct {
 	sidebarVerText     *tview.TextView
 	sidebarSettingsBtn *tview.Button
 
+	// sidebarMode decides what the sidebar list renders: the connected agents
+	// (modeAgents) or the settings sub-menu (modeSettings).
+	sidebarMode string
+	// settingsContent and settingsPanels expose the settings page's content
+	// Pages and sub-panels so the sidebar menu can switch and focus them.
+	settingsContent *tview.Pages
+	settingsPanels  []settingsPanel
+
 	// Focusable bottom status bar: one Button per status item.
 	statusBar       *tview.Flex
 	statusProcBtn   *tview.Button
@@ -98,7 +115,6 @@ type TUI struct {
 
 	// Overlays hosted on the root pages: process picker and version info.
 	modalPages *tview.Pages
-	pickerFlex *tview.Flex
 	pickerList *tview.List
 	infoModal  *tview.Modal
 	// status-bar button index to refocus when the info modal closes.
@@ -106,7 +122,11 @@ type TUI struct {
 
 	mu       sync.Mutex
 	snapshot []*sheet.Node
-	// processes holds the distinct OpenCode processes (parent PIDs) for the
+	// lastTreeKey is the structural fingerprint of the last rendered snapshot.
+	// A matching key on the next poll means only numeric metrics changed, so
+	// the tree is updated in place instead of rebuilt (preserving selection).
+	lastTreeKey string
+	// processes holds the distinct Openclaw processes (parent PIDs) for the
 	// picker and the top header.
 	processes          []wsserver.ProcessSummary
 	selectedProcessPID int
@@ -117,23 +137,28 @@ type TUI struct {
 
 	logCh   <-chan string
 	logDone chan struct{}
+
+	// navTargets holds the focusable regions for directional navigation.
+	navTargets []navTarget
 }
 
 // New constructs a TUI. logCh is the channel the app writes system errors to
 // (the TUI displays them in the bottom strip). Pass nil to skip the watcher.
 func New(logCh <-chan string) *TUI {
 	t := &TUI{
-		app:     tview.NewApplication(),
-		nowFn:   time.Now,
-		logCh:   logCh,
-		logDone: make(chan struct{}),
+		app:         tview.NewApplication(),
+		nowFn:       time.Now,
+		logCh:       logCh,
+		logDone:     make(chan struct{}),
+		lastTreeKey: "\x00", // sentinel so the first refresh always builds
+		sidebarMode: modeAgents,
 	}
 	t.build()
 	return t
 }
 
 // SetOnBridgeSelect registers a callback invoked when the user selects an
-// OpenCode process from the picker modal. The callback receives the selected
+// Openclaw process from the picker modal. The callback receives the selected
 // parent process PID.
 func (t *TUI) SetOnBridgeSelect(fn func(int)) {
 	t.onBridgeSelect = fn
@@ -145,14 +170,35 @@ func (t *TUI) build() {
 	t.sidebarLst = tview.NewList()
 	t.sidebarLst.SetBorder(true).SetTitle(" 已连接 Agent ")
 	t.sidebarLst.SetSecondaryTextColor(tcell.ColorGray)
+	t.sidebarLst.SetSelectedStyle(focusStyle).SetSelectedFocusOnly(true)
+	t.sidebarLst.SetFocusFunc(func() { setFocusBorder(t.sidebarLst, true) })
+	t.sidebarLst.SetBlurFunc(func() { setFocusBorder(t.sidebarLst, false) })
+	t.sidebarLst.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		// In settings mode the sidebar IS the settings menu: Right/Tab move
+		// focus into the right-hand panel, arrows and Enter stay with the list.
+		if t.sidebarMode != modeSettings {
+			return event
+		}
+		switch event.Key() {
+		case tcell.KeyRight, tcell.KeyTab, tcell.KeyBacktab:
+			if name, _ := t.settingsContent.GetFrontPage(); name != "" {
+				t.selectSettingsPanel(name)
+			}
+			return nil
+		}
+		return event
+	})
 
 	t.sidebarVerText = tview.NewTextView().
 		SetDynamicColors(true).
 		SetTextAlign(tview.AlignCenter).
 		SetText(" WOGO Central v" + wogoVersion)
 	t.sidebarSettingsBtn = tview.NewButton("⚙ 系统设置")
+	t.sidebarSettingsBtn.SetActivatedStyle(focusStyle)
+	t.sidebarSettingsBtn.SetFocusFunc(func() { setFocusBorder(t.sidebarSettingsBtn, true) })
+	t.sidebarSettingsBtn.SetBlurFunc(func() { setFocusBorder(t.sidebarSettingsBtn, false) })
 	t.sidebarSettingsBtn.SetSelectedFunc(func() {
-		t.pages.SwitchToPage(pageSettings)
+		t.enterSettingsMode()
 	})
 	t.sidebarSettingsBtn.SetExitFunc(func(key tcell.Key) {
 		switch key {
@@ -166,20 +212,20 @@ func (t *TUI) build() {
 		AddItem(t.sidebarVerText, 1, 0, false).
 		AddItem(t.sidebarSettingsBtn, 1, 0, false)
 
-	// sheetPage: a focusable header button (current OpenCode process; press
-	// Enter to open the picker) plus a TreeView of the session tree.
-	t.sheetHdr = tview.NewButton("").SetSelectedFunc(func() {
-		t.showProcessPicker()
-	})
-	t.sheetHdr.SetBorder(true)
+	// sheetPage: session tree; its title shows the selected agent and PID, and
+	// the picker opens via 'o' or the status button.
 	t.sheetTree = tview.NewTreeView()
-	t.sheetTree.SetBorder(true).SetTitle(" Sessions ")
+	t.sheetTree.SetBorder(true).SetTitle("Sessions")
 	t.sheetTree.SetGraphics(true)
 	t.sheetTree.SetRoot(tview.NewTreeNode("(empty)"))
-
-	sheetFlex := tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(t.sheetHdr, headerHeight, 0, false).
-		AddItem(t.sheetTree, 0, 1, true)
+	t.sheetTree.SetFocusFunc(func() {
+		setFocusBorder(t.sheetTree, true)
+		t.applyTreeFocusStyle(true)
+	})
+	t.sheetTree.SetBlurFunc(func() {
+		setFocusBorder(t.sheetTree, false)
+		t.applyTreeFocusStyle(false)
+	})
 
 	// errorPage: full-screen error message.
 	t.errorView = tview.NewTextView().
@@ -189,13 +235,16 @@ func (t *TUI) build() {
 
 	// Pages container.
 	t.pages = tview.NewPages()
-	t.pages.AddPage(pageSheet, sheetFlex, true, true)
+	t.pages.AddPage(pageSheet, t.sheetTree, true, true)
 	t.pages.AddPage(pageError, t.errorView, true, false)
 	t.pages.AddPage(pageSettings, buildSettingsPage(t), true, false)
 
 	// Focusable bottom status bar: one Button per status item. Tab/arrows move
 	// focus between them; Enter triggers each item's action.
-	t.statusProcBtn = tview.NewButton("opencode (no process)")
+	t.statusProcBtn = tview.NewButton("Openclaw (no process)")
+	t.statusProcBtn.SetActivatedStyle(focusStyle)
+	t.statusProcBtn.SetFocusFunc(func() { setFocusBorder(t.statusProcBtn, true) })
+	t.statusProcBtn.SetBlurFunc(func() { setFocusBorder(t.statusProcBtn, false) })
 	t.statusProcBtn.SetSelectedFunc(func() { t.showProcessPicker() })
 	t.statusProcBtn.SetExitFunc(func(key tcell.Key) {
 		switch key {
@@ -207,9 +256,12 @@ func (t *TUI) build() {
 	})
 
 	t.statusBridgeBtn = tview.NewButton("bridge v?")
+	t.statusBridgeBtn.SetActivatedStyle(focusStyle)
+	t.statusBridgeBtn.SetFocusFunc(func() { setFocusBorder(t.statusBridgeBtn, true) })
+	t.statusBridgeBtn.SetBlurFunc(func() { setFocusBorder(t.statusBridgeBtn, false) })
 	t.statusBridgeBtn.SetSelectedFunc(func() {
 		t.infoReturnBtn = 1
-		t.showInfoModal(fmt.Sprintf("OpenCode bridge v%s\n版本信息占位，后续扩展", t.bridgeVersion()))
+		t.showInfoModal(t.bridgeInfoText())
 	})
 	t.statusBridgeBtn.SetExitFunc(func(key tcell.Key) {
 		switch key {
@@ -229,20 +281,14 @@ func (t *TUI) build() {
 	t.pickerList = tview.NewList()
 	t.pickerList.SetBorder(true).SetTitle(" Select Bridge ")
 	t.pickerList.SetSecondaryTextColor(tcell.ColorGray)
+	t.pickerList.SetSelectedStyle(focusStyle).SetSelectedFocusOnly(true)
+	t.pickerList.SetFocusFunc(func() { setFocusBorder(t.pickerList, true) })
+	t.pickerList.SetBlurFunc(func() { setFocusBorder(t.pickerList, false) })
 	t.pickerList.SetDoneFunc(func() {
 		t.closePicker()
 	})
 
-	t.pickerFlex = tview.NewFlex().
-		AddItem(nil, 0, 1, false).
-		AddItem(tview.NewFlex().SetDirection(tview.FlexRow).
-			AddItem(nil, 0, 1, false).
-			AddItem(t.pickerList, 0, 1, true).
-			AddItem(nil, 0, 1, false),
-			60, 0, true).
-		AddItem(nil, 0, 1, false)
-
-	// Version-info placeholder modal.
+	// Version-info modal, shown when the status bridge button is pressed.
 	t.infoModal = tview.NewModal().
 		AddButtons([]string{"OK"}).
 		SetDoneFunc(func(_ int, _ string) {
@@ -269,14 +315,22 @@ func (t *TUI) build() {
 		AddItem(sidebarFlex, sidebarWidth, 0, true).
 		AddItem(rightCol, 0, 1, false)
 
-	// Wrap root in a Pages so we can overlay the picker and the info modal.
+	// Wrap root in a Pages so we can overlay the picker and the info modal. The
+	// overlays are full-screen pages (mask + centered content + top-left back).
 	t.modalPages = tview.NewPages()
 	t.modalPages.AddPage("root", root, true, true)
-	t.modalPages.AddPage(pagePicker, t.pickerFlex, true, false)
-	t.modalPages.AddPage(pageInfo, t.infoModal, true, false)
+	t.modalPages.AddPage(pagePicker, t.buildOverlay(t.pickerList, t.closePicker), true, false)
+	t.modalPages.AddPage(pageInfo, t.buildOverlay(t.infoModal, t.closeInfoModal), true, false)
 
 	t.app.SetRoot(t.modalPages, true).SetInputCapture(t.handleKey)
 	t.refreshSidebar()
+
+	// Register focusable regions for directional navigation.
+	t.registerNav("sidebar", t.sidebarLst)
+	t.registerNav("sidebar-settings", t.sidebarSettingsBtn)
+	t.registerNav("sheet", t.sheetTree)
+	t.registerNav("status-proc", t.statusProcBtn)
+	t.registerNav("status-bridge", t.statusBridgeBtn)
 }
 
 // Run starts the tview event loop; blocks until Stop is called or the user quits.
@@ -325,39 +379,51 @@ func (t *TUI) refreshSidebar() {
 
 	t.sidebarLst.Clear()
 
-	// Connected agents, deduplicated by name (one row per agent). The version
-	// line and the settings entry live in the pinned bottom of the sidebar.
-	agents := make([]string, 0, len(t.processes))
-	seen := make(map[string]bool, len(t.processes))
-	for _, p := range t.processes {
-		if !seen[p.Agent] {
-			seen[p.Agent] = true
-			agents = append(agents, p.Agent)
-		}
-	}
-	selectedAgent := ""
-	for _, p := range t.processes {
-		if p.ParentPID == t.selectedProcessPID {
-			selectedAgent = p.Agent
-			break
-		}
-	}
-
-	if len(agents) == 0 {
-		t.sidebarLst.AddItem(noBridgeText, "", 0, nil)
+	// Settings mode: the sidebar becomes the settings sub-menu with a "← 返回"
+	// escape hatch on top; the right content pages switch via the items.
+	if t.sidebarMode == modeSettings {
+		t.sidebarLst.SetTitle(" 设置 ")
+		t.sidebarLst.AddItem("← 返回", "", 0, func() { t.leaveSettingsMode() })
+		t.sidebarLst.AddItem("运行状态", "", 0, func() { t.selectSettingsPanel(settingsPanelStatus) })
+		t.sidebarLst.AddItem("插件管理", "", 0, func() { t.selectSettingsPanel(settingsPanelPlugin) })
+		t.sidebarLst.AddItem("全局变量配置", "", 0, func() { t.selectSettingsPanel(settingsPanelConfig) })
 	} else {
-		for _, agent := range agents {
-			prefix := "  "
-			if agent == selectedAgent {
-				prefix = "> "
+		t.sidebarLst.SetTitle(" 已连接 Agent ")
+
+		// Connected agents, deduplicated by name (one row per agent). The version
+		// line and the settings entry live in the pinned bottom of the sidebar.
+		agents := make([]string, 0, len(t.processes))
+		seen := make(map[string]bool, len(t.processes))
+		for _, p := range t.processes {
+			if !seen[p.Agent] {
+				seen[p.Agent] = true
+				agents = append(agents, p.Agent)
 			}
-			// tview.List does not support dynamic color tags; rely on the "> "
-			// marker and per-process color conveyed via the status button.
-			t.sidebarLst.AddItem(prefix+agent,
-				"", 0, func() {
-					t.pages.SwitchToPage(pageSheet)
-					t.app.SetFocus(t.sheetTree)
-				})
+		}
+		selectedAgent := ""
+		for _, p := range t.processes {
+			if p.ParentPID == t.selectedProcessPID {
+				selectedAgent = p.Agent
+				break
+			}
+		}
+
+		if len(agents) == 0 {
+			t.sidebarLst.AddItem(noBridgeText, "", 0, nil)
+		} else {
+			for _, agent := range agents {
+				prefix := "  "
+				if agent == selectedAgent {
+					prefix = "> "
+				}
+				// tview.List does not support dynamic color tags; rely on the "> "
+				// marker to show the selected agent.
+				t.sidebarLst.AddItem(prefix+agent,
+					"", 0, func() {
+						t.pages.SwitchToPage(pageSheet)
+						t.app.SetFocus(t.sheetTree)
+					})
+			}
 		}
 	}
 
@@ -370,7 +436,53 @@ func (t *TUI) refreshSidebar() {
 	t.updateStatusBar()
 }
 
+// enterSettingsMode switches the sidebar to the settings menu and shows the
+// settings page with the menu focused.
+func (t *TUI) enterSettingsMode() {
+	t.sidebarMode = modeSettings
+	t.refreshSidebar()
+	t.pages.SwitchToPage(pageSettings)
+	t.app.SetFocus(t.sidebarLst)
+}
+
+// leaveSettingsMode restores the sidebar to the connected-agents list and
+// returns to the sheet page. It is the "← 返回" entry of the settings menu.
+func (t *TUI) leaveSettingsMode() {
+	t.sidebarMode = modeAgents
+	t.refreshSidebar()
+	t.pages.SwitchToPage(pageSheet)
+	t.app.SetFocus(t.sidebarLst)
+}
+
+// selectSettingsPanel switches the settings content to the named panel and
+// focuses its first focusable widget, falling back to the sidebar menu.
+func (t *TUI) selectSettingsPanel(name string) {
+	if t.settingsContent != nil {
+		t.settingsContent.SwitchToPage(name)
+	}
+	for _, p := range t.settingsPanels {
+		if p.name == name && p.focus != nil {
+			t.app.SetFocus(p.focus)
+			return
+		}
+	}
+	t.app.SetFocus(t.sidebarLst)
+}
+
 func (t *TUI) refreshSheet() {
+	// The title always reflects the selected process.
+	t.sheetTree.SetTitle(sheetTitle(t.processes, t.selectedProcessPID))
+
+	// Incremental refresh: when the session hierarchy is unchanged, update the
+	// existing nodes' text in place so selection and expansion survive the poll.
+	// Only rebuild when the structure actually changed.
+	key := treeKey(t.snapshot)
+	if key == t.lastTreeKey {
+		t.updateSheetTreeInPlace()
+		return
+	}
+	t.lastTreeKey = key
+
 	// Preserve the selected session across the rebuild below: remember its
 	// reference before the tree is replaced, then reselect the matching node.
 	var wantRef string
@@ -379,27 +491,6 @@ func (t *TUI) refreshSheet() {
 	}
 
 	root := tview.NewTreeNode("").SetColor(tcell.ColorDefault)
-
-	// Header button shows the selected OpenCode process; pressing Enter opens
-	// the process picker. "(+N)" appears when more processes exist.
-	if t.selectedProcessPID > 0 {
-		color := tcell.ColorWhite
-		label := fmt.Sprintf("opencode (PID: %d)", t.selectedProcessPID)
-		for idx, p := range t.processes {
-			if p.ParentPID == t.selectedProcessPID {
-				color = colorForBridge(idx)
-			}
-		}
-		if extra := len(t.processes) - 1; extra > 0 {
-			label = fmt.Sprintf("opencode (PID: %d) (+%d)", t.selectedProcessPID, extra)
-		}
-		t.sheetHdr.SetLabel(label)
-		t.sheetHdr.SetLabelColor(color)
-	} else {
-		t.sheetHdr.SetLabel("opencode (no process)")
-		t.sheetHdr.SetLabelColor(tcell.ColorWhite)
-	}
-
 	if len(t.snapshot) == 0 {
 		root.AddChild(tview.NewTreeNode("(no sessions yet)"))
 	} else {
@@ -413,6 +504,89 @@ func (t *TUI) refreshSheet() {
 			t.sheetTree.SetCurrentNode(node)
 		}
 	}
+	t.applyTreeFocusStyle(t.sheetTree.HasFocus())
+}
+
+// sheetTitle renders the sheet page title: the selected agent's display name
+// and PID, or just "Sessions" when no process is selected.
+func sheetTitle(processes []wsserver.ProcessSummary, selectedPID int) string {
+	for _, p := range processes {
+		if p.ParentPID == selectedPID {
+			return fmt.Sprintf("%s (PID: %d) Sessions", displayAgentName(p.Agent), selectedPID)
+		}
+	}
+	return "Sessions"
+}
+
+// displayAgentName capitalizes the first letter of an agent name for display.
+// "opencode" is special-cased to its brand capitalization (Openclaw).
+func displayAgentName(name string) string {
+	if name == "opencode" {
+		return "Openclaw"
+	}
+	if name == "" {
+		return name
+	}
+	return strings.ToUpper(name[:1]) + name[1:]
+}
+
+// treeKey returns a structural fingerprint of a snapshot forest: each node's
+// session id, parent id and child count. Numeric metrics (idle/quiet/reminded)
+// are excluded so metric-only changes yield the same key and avoid a rebuild.
+func treeKey(roots []*sheet.Node) string {
+	var b strings.Builder
+	var walk func(n *sheet.Node, parentID string)
+	walk = func(n *sheet.Node, parentID string) {
+		if n == nil {
+			return
+		}
+		b.WriteString(n.SessionID)
+		b.WriteByte('|')
+		b.WriteString(parentID)
+		b.WriteByte('|')
+		fmt.Fprintf(&b, "%d", len(n.Children))
+		b.WriteByte(';')
+		for _, c := range n.Children {
+			walk(c, n.SessionID)
+		}
+	}
+	for _, r := range roots {
+		walk(r, "")
+	}
+	return b.String()
+}
+
+// updateSheetTreeInPlace refreshes text and colors of the existing tree without
+// rebuilding, preserving selection and expansion. Called only when the
+// fingerprint matches, so tree structure maps 1:1 to the snapshot: a node's
+// children[0] is its info line, children[1..] are its session children.
+func (t *TUI) updateSheetTreeInPlace() {
+	root := t.sheetTree.GetRoot()
+	if root == nil {
+		return
+	}
+	rootChildren := root.GetChildren()
+	var walk func(tn *tview.TreeNode, n *sheet.Node)
+	walk = func(tn *tview.TreeNode, n *sheet.Node) {
+		tn.SetText(nodeLabel(n))
+		tn.SetColor(statusColor(n))
+		kids := tn.GetChildren()
+		if len(kids) > 0 {
+			kids[0].SetText(metaLine(n))
+		}
+		for i, c := range n.Children {
+			if i+1 < len(kids) {
+				walk(kids[i+1], c)
+			}
+		}
+	}
+	for i, r := range t.snapshot {
+		if i < len(rootChildren) {
+			walk(rootChildren[i], r)
+		}
+	}
+	// SetColor resets selectedTextStyle; re-apply so the highlight matches focus.
+	t.applyTreeFocusStyle(t.sheetTree.HasFocus())
 }
 
 // findNodeByRef returns the first node in the subtree whose reference matches
@@ -430,6 +604,31 @@ func findNodeByRef(n *tview.TreeNode, ref string) *tview.TreeNode {
 	return nil
 }
 
+// applyTreeFocusStyle shows the selection highlight on the tree's current node
+// only while the tree has focus; on blur the node falls back to its normal
+// style so other widgets do not stay highlighted.
+func (t *TUI) applyTreeFocusStyle(focused bool) {
+	if n := t.sheetTree.GetCurrentNode(); n != nil {
+		if focused {
+			n.SetSelectedTextStyle(treeSelectedStyle(n))
+		} else {
+			n.SetSelectedTextStyle(n.GetTextStyle())
+		}
+	}
+}
+
+// treeSelectedStyle highlights a tree node without overwriting its status
+// color: the node's own foreground is kept, the background dims, and the text
+// is underlined. Info lines (dimmed metrics) use the generic focus style;
+// they are the only tree lines that do not start with the "■ " session marker.
+func treeSelectedStyle(n *tview.TreeNode) tcell.Style {
+	if !strings.HasPrefix(n.GetText(), "■ ") {
+		return focusStyle
+	}
+	fg, _, _ := n.GetTextStyle().Decompose()
+	return tcell.StyleDefault.Bold(true).Foreground(fg).Background(focusBgColor)
+}
+
 // buildTreeNode converts a sheet node (and its subtree) to a two-line tree
 // node: the first line is the colored status block plus the session name, the
 // second (dimmed) line carries the session metrics with status first.
@@ -438,10 +637,12 @@ func (t *TUI) buildTreeNode(n *sheet.Node) *tview.TreeNode {
 		SetColor(statusColor(n)).
 		SetExpanded(true).
 		SetReference(n.SessionID)
+	tn.SetSelectedTextStyle(treeSelectedStyle(tn))
 
 	info := tview.NewTreeNode(metaLine(n)).
 		SetTextStyle(tcell.StyleDefault.Background(tcell.ColorLightGray).Foreground(tcell.ColorBlack)).
 		SetReference(n.SessionID)
+	info.SetSelectedTextStyle(focusStyle)
 	tn.AddChild(info)
 
 	for _, c := range n.Children {
@@ -472,12 +673,20 @@ func (t *TUI) handleKey(event *tcell.EventKey) *tcell.EventKey {
 		if name, _ := t.pages.GetFrontPage(); name != pageSheet {
 			t.pages.SwitchToPage(pageSheet)
 			t.app.SetFocus(t.sheetTree)
+			if t.sidebarMode == modeSettings {
+				t.sidebarMode = modeAgents
+				t.refreshSidebar()
+			}
 			return nil
 		}
 	}
 	// Tab / Backtab cycle focus: list → tree → the two status buttons. The
-	// settings page manages its own focus, so pass Tab/Backtab through there.
+	// settings page manages its own focus, and a modal overlay owns its keys,
+	// so pass Tab/Backtab through in both cases.
 	if event.Key() == tcell.KeyTab {
+		if name, _ := t.modalPages.GetFrontPage(); name != "root" {
+			return event
+		}
 		if name, _ := t.pages.GetFrontPage(); name == pageSettings {
 			return event
 		}
@@ -485,10 +694,31 @@ func (t *TUI) handleKey(event *tcell.EventKey) *tcell.EventKey {
 		return nil
 	}
 	if event.Key() == tcell.KeyBacktab {
+		if name, _ := t.modalPages.GetFrontPage(); name != "root" {
+			return event
+		}
 		if name, _ := t.pages.GetFrontPage(); name == pageSettings {
 			return event
 		}
 		t.focusPrevTab()
+		return nil
+	}
+	// Directional navigation: let the focused widget handle arrows first when it
+	// can move internally, else jump to the nearest region in that direction.
+	switch event.Key() {
+	case tcell.KeyUp, tcell.KeyDown, tcell.KeyLeft, tcell.KeyRight:
+		// The settings page manages its own internal navigation.
+		if name, _ := t.pages.GetFrontPage(); name == pageSettings {
+			return event
+		}
+		// A modal overlay (picker/info) owns its keys while open.
+		if name, _ := t.modalPages.GetFrontPage(); name != "root" {
+			return event
+		}
+		if f := t.app.GetFocus(); f != nil && canHandle(f, event.Key()) {
+			return event
+		}
+		t.navigateDir(dirFromKey(event.Key()))
 		return nil
 	}
 	// Arrow keys move focus between the status-bar buttons when one is focused.
@@ -518,6 +748,10 @@ func (t *TUI) handleKey(event *tcell.EventKey) *tcell.EventKey {
 		if name, _ := t.pages.GetFrontPage(); name != pageSheet {
 			t.pages.SwitchToPage(pageSheet)
 			t.app.SetFocus(t.sidebarLst)
+			if t.sidebarMode == modeSettings {
+				t.sidebarMode = modeAgents
+				t.refreshSidebar()
+			}
 			return nil
 		}
 	}
@@ -525,7 +759,7 @@ func (t *TUI) handleKey(event *tcell.EventKey) *tcell.EventKey {
 }
 
 // showProcessPicker opens the process selector overlay modal. The list shows
-// every OpenCode process (parent PID) sorted by PID descending; pressing Enter
+// every Openclaw process (parent PID) sorted by PID descending; pressing Enter
 // switches the selection.
 func (t *TUI) showProcessPicker() {
 	t.mu.Lock()
@@ -534,10 +768,10 @@ func (t *TUI) showProcessPicker() {
 	t.mu.Unlock()
 
 	t.pickerList.Clear()
-	t.pickerList.SetTitle(" Select OpenCode Process ")
+	t.pickerList.SetTitle(" Select Openclaw Process ")
 
 	for _, p := range processes {
-		mainText := fmt.Sprintf("opencode (PID: %d)", p.ParentPID)
+		mainText := fmt.Sprintf("Openclaw (PID: %d)", p.ParentPID)
 		prefix := "  "
 		if p.ParentPID == selectedPID {
 			prefix = "> "
@@ -570,7 +804,7 @@ func (t *TUI) closePicker() {
 	t.app.SetFocus(t.sidebarLst)
 }
 
-// showInfoModal opens the version-info placeholder overlay.
+// showInfoModal opens the version-info overlay.
 func (t *TUI) showInfoModal(text string) {
 	t.infoModal.SetText(text)
 	t.modalPages.ShowPage(pageInfo)
@@ -583,7 +817,37 @@ func (t *TUI) closeInfoModal() {
 	t.focusStatusBtn(t.infoReturnBtn)
 }
 
-// bridgeVersion returns the OpenCode agent's version from the versions map, or
+// buildOverlay wraps content in a full-screen dark layer: a black box masks
+// the widgets underneath, the content sits centered, and a "← 返回" button is
+// pinned at the top-left. back runs when the button is activated (Esc also
+// closes the overlay from handleKey).
+func (t *TUI) buildOverlay(content tview.Primitive, back func()) tview.Primitive {
+	backBtn := tview.NewButton("← 返回")
+	backBtn.SetActivatedStyle(focusStyle)
+	backBtn.SetSelectedFunc(back)
+	backBtn.SetFocusFunc(func() { setFocusBorder(backBtn, true) })
+	backBtn.SetBlurFunc(func() { setFocusBorder(backBtn, false) })
+
+	black := tview.NewBox().SetBackgroundColor(overlayMask)
+	header := tview.NewFlex().
+		AddItem(backBtn, 8, 0, true).
+		AddItem(black, 0, 1, false)
+	centerCol := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(black, 0, 1, false).
+		AddItem(content, 0, 3, true).
+		AddItem(black, 0, 1, false)
+	center := tview.NewFlex().
+		AddItem(black, 0, 1, false).
+		AddItem(centerCol, 0, 3, true).
+		AddItem(black, 0, 1, false)
+	// Full-screen column: the header row carries the back button, the center
+	// row holds the content; the black boxes cover every remaining cell.
+	return tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(header, 1, 0, false).
+		AddItem(center, 0, 1, true)
+}
+
+// bridgeVersion returns the Openclaw agent's version from the versions map, or
 // "?" when unknown.
 func (t *TUI) bridgeVersion() string {
 	if t.versions != nil {
@@ -592,6 +856,34 @@ func (t *TUI) bridgeVersion() string {
 		}
 	}
 	return "?"
+}
+
+// bridgeInfoText assembles the version-info modal text from live TUI state:
+// the bridge version, central version, connected process count, the currently
+// selected process, and the connected agent names.
+func (t *TUI) bridgeInfoText() string {
+	var b strings.Builder
+	b.WriteString("OpenCode bridge v" + t.bridgeVersion() + "\n")
+	fmt.Fprintf(&b, "中央服务: v%s\n", wogoVersion)
+	fmt.Fprintf(&b, "连接进程: %d 个\n", len(t.processes))
+	selectedAgent := ""
+	for _, p := range t.processes {
+		if p.ParentPID == t.selectedProcessPID {
+			selectedAgent = p.Agent
+			break
+		}
+	}
+	if selectedAgent != "" && t.selectedProcessPID > 0 {
+		fmt.Fprintf(&b, "当前进程: %s (PID: %d)\n", displayAgentName(selectedAgent), t.selectedProcessPID)
+	} else {
+		b.WriteString("当前进程: 无\n")
+	}
+	if agents := distinctAgents(t.processes); len(agents) > 0 {
+		fmt.Fprintf(&b, "已连接 Agent: %s\n", strings.Join(agents, ", "))
+	} else {
+		b.WriteString("已连接 Agent: 无\n")
+	}
+	return b.String()
 }
 
 // focusStatusBtn moves focus to the status-bar button at the given index
@@ -661,21 +953,13 @@ func (t *TUI) focusPrevTab() {
 // expected to hold no locks; it runs on the tview main goroutine.
 func (t *TUI) updateStatusBar() {
 	if t.selectedProcessPID > 0 {
-		color := tcell.ColorWhite
-		label := fmt.Sprintf("opencode (PID: %d)", t.selectedProcessPID)
-		for idx, p := range t.processes {
-			if p.ParentPID == t.selectedProcessPID {
-				color = colorForBridge(idx)
-			}
-		}
+		label := fmt.Sprintf("Openclaw (PID: %d)", t.selectedProcessPID)
 		if extra := len(t.processes) - 1; extra > 0 {
-			label = fmt.Sprintf("opencode (PID: %d) (+%d)", t.selectedProcessPID, extra)
+			label = fmt.Sprintf("Openclaw (PID: %d) (+%d)", t.selectedProcessPID, extra)
 		}
 		t.statusProcBtn.SetLabel(label)
-		t.statusProcBtn.SetLabelColor(color)
 	} else {
-		t.statusProcBtn.SetLabel("opencode (no process)")
-		t.statusProcBtn.SetLabelColor(tcell.ColorWhite)
+		t.statusProcBtn.SetLabel("Openclaw (no process)")
 	}
 
 	t.statusBridgeBtn.SetLabel(fmt.Sprintf("bridge v%s", t.bridgeVersion()))
@@ -703,13 +987,29 @@ func nodeLabel(n *sheet.Node) string {
 	return "■ " + name
 }
 
-// metaLine renders the second, dimmed tree line with status first.
+// metaLine renders the second, dimmed tree line: status first, then the
+// quiet/idle durations, then the model name (when set). A session already
+// being reminded shows "reminding x/y" (count against the cap); paused wins.
 func metaLine(n *sheet.Node) string {
-	return fmt.Sprintf("status=%s | quiet=%s | idle=%s | reminded=%d/%d",
-		statusLabel(n),
-		formatDuration(n.QuietSeconds),
-		formatDuration(n.LastActivityAgo),
-		n.ReminderedCount, defaultReminderLimit)
+	status := statusLabel(n)
+	reminding := n.PausedAt <= 0 && n.ReminderedCount > 0
+	if reminding {
+		status = fmt.Sprintf("reminding %d/%d", n.ReminderedCount, defaultReminderLimit)
+	}
+	idle := formatDuration(n.LastActivityAgo)
+	if status != "running" && !reminding {
+		// Idle time only accrues for live sessions (running) or ones being
+		// reminded; paused/deleted/archived/error sessions freeze it at 0s.
+		idle = "0s"
+	}
+	line := fmt.Sprintf("%s | %s/%s",
+		status,
+		idle,
+		formatDuration(n.QuietSeconds))
+	if n.Model != "" {
+		line += " | " + n.Model
+	}
+	return line
 }
 
 // formatNodeText renders a node as a two-line string (name, then metrics).

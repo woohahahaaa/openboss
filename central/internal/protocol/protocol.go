@@ -114,6 +114,7 @@ type OCSession struct {
 	Archived  *int64                 `json:"archived,omitempty"`
 	Time      map[string]interface{} `json:"time,omitempty"`
 	RawStatus string                 `json:"rawStatus,omitempty"`
+	Model     string                 `json:"model,omitempty"`
 }
 
 // OCSessionPayload is the response to oc.session.get / oc.session.list.

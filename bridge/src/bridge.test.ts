@@ -156,11 +156,62 @@ describe("wogo_pause tool", () => {
     const payload = sent[0].payload as { sessionID: string };
     expect(payload.sessionID).toBe("S2");
   });
+
+  test("aborts the session best-effort on execute", async () => {
+    const sent: Envelope[] = [];
+    const aborted: string[] = [];
+    const tool = makeWogoPauseTool(
+      (env) => {
+        sent.push(env);
+        return true;
+      },
+      makePauseSuppressor(),
+      async (id) => {
+        aborted.push(id);
+        return true;
+      },
+    );
+    await tool.execute({}, { sessionID: "S3" });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].type).toBe(FRAME.ToolWogoPause);
+    expect(aborted).toEqual(["S3"]);
+  });
+
+  test("falls back to worktree when sessionID is empty", async () => {
+    const sent: Envelope[] = [];
+    const tool = makeWogoPauseTool(
+      (env) => {
+        sent.push(env);
+        return true;
+      },
+      makePauseSuppressor(),
+    );
+    await tool.execute({}, { sessionID: "", worktree: "/sub/ws" });
+    const payload = sent[0]?.payload as { sessionID: string };
+    expect(payload.sessionID).toBe("/sub/ws");
+  });
+
+  test("attaches directory/worktree to the frame when present", async () => {
+    const sent: Envelope[] = [];
+    const tool = makeWogoPauseTool(
+      (env) => {
+        sent.push(env);
+        return true;
+      },
+      makePauseSuppressor(),
+    );
+    await tool.execute({}, { sessionID: "S4", worktree: "/w", directory: "/d" });
+    const payload = sent[0]?.payload as { sessionID: string; worktree?: string; directory?: string };
+    expect(payload.sessionID).toBe("S4");
+    expect(payload.worktree).toBe("/w");
+    expect(payload.directory).toBe("/d");
+  });
 });
 
 describe("events classification", () => {
-  function hook(): { sent: Envelope[]; invoke: (event: unknown) => Promise<void> } {
+  function hook(): { sent: Envelope[]; aborted: string[]; invoke: (event: unknown) => Promise<void> } {
     const sent: Envelope[] = [];
+    const aborted: string[] = [];
     const wrapped = makeEventHook({
       send: (env) => {
         sent.push(env);
@@ -168,9 +219,14 @@ describe("events classification", () => {
       },
       suppressor: makePauseSuppressor(),
       directory: "/test-dir",
+      abort: async (id) => {
+        aborted.push(id);
+        return true;
+      },
     });
     return {
       sent,
+      aborted,
       invoke: (event) => wrapped({ event }),
     };
   }
@@ -279,12 +335,13 @@ describe("events classification", () => {
   });
 });
 
-describe("pause suppression window", () => {
+describe("pause suppression", () => {
   let nowMs: number;
   const now = () => nowMs;
 
   function hook() {
     const sent: Envelope[] = [];
+    const aborted: string[] = [];
     const suppressor = makePauseSuppressor(now);
     const wrapped = makeEventHook({
       send: (env) => {
@@ -292,9 +349,14 @@ describe("pause suppression window", () => {
         return true;
       },
       suppressor,
+      abort: async (id) => {
+        aborted.push(id);
+        return true;
+      },
     });
     return {
       sent,
+      aborted,
       suppressor,
       invoke: (event: unknown) => wrapped({ event }),
     };
@@ -314,14 +376,14 @@ describe("pause suppression window", () => {
 
   test("a) suppressed: assistant message.updated after wogo_pause yields no event.active", async () => {
     const h = hook();
-    h.suppressor.suppress("S1", 10_000);
+    h.suppressor.suppress("S1");
     await h.invoke(assistantUpdate("S1"));
     expect(h.sent).toHaveLength(0);
   });
 
-  test("b) user message.updated within the window yields event.active", async () => {
+  test("b) user message.updated while suppressed yields event.active", async () => {
     const h = hook();
-    h.suppressor.suppress("S1", 10_000);
+    h.suppressor.suppress("S1");
     await h.invoke(userUpdate("S1"));
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0].type).toBe(FRAME.EventActive);
@@ -329,18 +391,29 @@ describe("pause suppression window", () => {
     expect(payload.sessionID).toBe("S1");
   });
 
-  test("c) after the window expires assistant updates are active again", async () => {
+  test("c) suppression is indefinite: only a user message clears it", async () => {
     const h = hook();
-    h.suppressor.suppress("S1", 10_000);
-    nowMs += 10_001;
+    h.suppressor.suppress("S1");
+    nowMs += 100_000; // time passage must not release the suppression
     await h.invoke(assistantUpdate("S1"));
+    expect(h.sent).toHaveLength(0);
+
+    // A user message is the only thing that revives the session.
+    await h.invoke(userUpdate("S1"));
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0].type).toBe(FRAME.EventActive);
+    const payload = h.sent[0].payload as { sessionID: string };
+    expect(payload.sessionID).toBe("S1");
+
+    // After the user message, agent activity is forwarded again.
+    await h.invoke(assistantUpdate("S1"));
+    expect(h.sent).toHaveLength(2);
+    expect(h.sent[1].type).toBe(FRAME.EventActive);
   });
 
-  test("d) a different session is unaffected by the window", async () => {
+  test("d) a different session is unaffected by the suppression", async () => {
     const h = hook();
-    h.suppressor.suppress("S1", 10_000);
+    h.suppressor.suppress("S1");
     await h.invoke(assistantUpdate("S2"));
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0].type).toBe(FRAME.EventActive);
@@ -366,12 +439,63 @@ describe("pause suppression window", () => {
     expect(suppressor.isSuppressed("S2")).toBe(false);
   });
 
-  test("expired suppression is lazily pruned from the map", async () => {
+  test("clear() releases the suppression", async () => {
     const h = hook();
-    h.suppressor.suppress("S1", 10_000);
-    nowMs += 10_001;
+    h.suppressor.suppress("S1");
+    expect(h.suppressor.isSuppressed("S1")).toBe(true);
+    h.suppressor.clear("S1");
     expect(h.suppressor.isSuppressed("S1")).toBe(false);
     expect(h.suppressor.isSuppressed("S1")).toBe(false);
+  });
+
+  test("session.status idle suppresses wrap-up until a user message clears it", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "session.status",
+      properties: { sessionID: "S1", status: { type: "idle" } },
+    });
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].type).toBe(FRAME.EventPause);
+
+    // Wrap-up noise right after idle must be suppressed.
+    await h.invoke({
+      type: "message.part.updated",
+      properties: { part: { sessionID: "S1", type: "text", text: "done" } },
+    });
+    expect(h.sent).toHaveLength(1);
+
+    // Time passage must not release the suppression.
+    nowMs += 100_000;
+    await h.invoke({
+      type: "message.part.updated",
+      properties: { part: { sessionID: "S1", type: "text", text: "again" } },
+    });
+    expect(h.sent).toHaveLength(1);
+
+    // A user message revives the session and clears the suppression.
+    await h.invoke(userUpdate("S1"));
+    expect(h.sent).toHaveLength(2);
+    expect(h.sent[1].type).toBe(FRAME.EventActive);
+
+    await h.invoke({
+      type: "message.part.updated",
+      properties: { part: { sessionID: "S1", type: "text", text: "resumed" } },
+    });
+    expect(h.sent).toHaveLength(3);
+    expect(h.sent[2].type).toBe(FRAME.EventActive);
+  });
+
+  test("session.idle suppresses wrap-up the same way", async () => {
+    const h = hook();
+    await h.invoke({ type: "session.idle", properties: { sessionID: "S1" } });
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].type).toBe(FRAME.EventPause);
+
+    await h.invoke({
+      type: "message.part.updated",
+      properties: { part: { sessionID: "S1", type: "text", text: "done" } },
+    });
+    expect(h.sent).toHaveLength(1);
   });
 });
 
@@ -397,8 +521,9 @@ describe("dispose bag", () => {
 });
 
 describe("wogo command forwarding", () => {
-  function hook(): { sent: Envelope[]; invoke: (event: unknown) => Promise<void> } {
+  function hook(): { sent: Envelope[]; aborted: string[]; invoke: (event: unknown) => Promise<void> } {
     const sent: Envelope[] = [];
+    const aborted: string[] = [];
     const wrapped = makeEventHook({
       send: (env) => {
         sent.push(env);
@@ -406,9 +531,14 @@ describe("wogo command forwarding", () => {
       },
       suppressor: makePauseSuppressor(),
       directory: "/test-dir",
+      abort: async (id) => {
+        aborted.push(id);
+        return true;
+      },
     });
     return {
       sent,
+      aborted,
       invoke: (event) => wrapped({ event }),
     };
   }
@@ -452,6 +582,80 @@ describe("wogo command forwarding", () => {
   });
 });
 
+describe("explicit pause markers", () => {
+  function hook(): { sent: Envelope[]; aborted: string[]; invoke: (event: unknown) => Promise<void> } {
+    const sent: Envelope[] = [];
+    const aborted: string[] = [];
+    const wrapped = makeEventHook({
+      send: (env) => {
+        sent.push(env);
+        return true;
+      },
+      suppressor: makePauseSuppressor(),
+      directory: "/test-dir",
+      abort: async (id) => {
+        aborted.push(id);
+        return true;
+      },
+    });
+    return {
+      sent,
+      aborted,
+      invoke: (event) => wrapped({ event }),
+    };
+  }
+
+  test("text /wogo pause forwards EventPause and aborts, no EventCommand", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "message.part.updated",
+      properties: { part: { sessionID: "S1", type: "text", text: "/wogo pause" } },
+    });
+    const types = h.sent.map((e) => e.type);
+    expect(types).toContain(FRAME.EventPause);
+    expect(types).not.toContain(FRAME.EventCommand);
+    const pause = h.sent.find((e) => e.type === FRAME.EventPause);
+    expect((pause?.payload as { sessionID: string }).sessionID).toBe("S1");
+    expect(h.aborted).toEqual(["S1"]);
+  });
+
+  test("text __wogo_pause__ alone on its line forwards EventPause and aborts", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "message.part.updated",
+      properties: { part: { sessionID: "S2", type: "text", text: "__wogo_pause__" } },
+    });
+    expect(h.sent.map((e) => e.type)).toContain(FRAME.EventPause);
+    expect(h.aborted).toEqual(["S2"]);
+  });
+
+  test("plain text mentioning __wogo_pause__ but not alone stays active", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "message.part.updated",
+      properties: { part: { sessionID: "S1", type: "text", text: "see __wogo_pause__ in my note" } },
+    });
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].type).toBe(FRAME.EventActive);
+    expect(h.aborted).toHaveLength(0);
+  });
+
+  test("numeric /wogo 2 stays a command (no pause, no abort)", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "message.part.updated",
+      properties: { part: { sessionID: "S1", type: "text", text: "/wogo 2" } },
+    });
+    const cmd = h.sent.find((e) => e.type === FRAME.EventCommand);
+    expect(cmd).toBeDefined();
+    const payload = cmd?.payload as { sessionID: string; command: string; args: string };
+    expect(payload.command).toBe("wogo");
+    expect(payload.args).toBe("2");
+    expect(h.sent.some((e) => e.type === FRAME.EventPause)).toBe(false);
+    expect(h.aborted).toHaveLength(0);
+  });
+});
+
 describe("resolveSessionTarget", () => {
   function adapterWithMessages(messages: unknown[]) {
     const calls: unknown[] = [];
@@ -492,5 +696,37 @@ describe("resolveSessionTarget", () => {
     ]);
     const target = await adapter.resolveSessionTarget("S1");
     expect(target).toBeUndefined();
+  });
+});
+
+describe("getSession model enrichment", () => {
+  function adapterWithSession(session: unknown, messages: unknown[]) {
+    const client = {
+      session: {
+        get: async (opts: unknown) => ({ data: session }),
+        messages: async (opts: unknown) => ({ data: messages }),
+        promptAsync: async () => ({ data: undefined }),
+      },
+    } as never;
+    return new SdkOpenCodeAdapter(client, "/dir");
+  }
+
+  test("fills model from the most recent user message", async () => {
+    const adapter = adapterWithSession(
+      { id: "S1", title: "T" },
+      [{ info: { role: "user", model: { providerID: "wooh", modelID: "deepseek-v4-flash" } } }],
+    );
+    const oc = await adapter.getSession("S1");
+    expect(oc?.id).toBe("S1");
+    expect(oc?.model).toBe("wooh/deepseek-v4-flash");
+  });
+
+  test("leaves model empty when no user message has a model", async () => {
+    const adapter = adapterWithSession(
+      { id: "S1", title: "T" },
+      [{ info: { role: "assistant", model: { providerID: "p", modelID: "a" } } }],
+    );
+    const oc = await adapter.getSession("S1");
+    expect(oc?.model).toBeUndefined();
   });
 });

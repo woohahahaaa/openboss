@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/woohahahaaa/wogo/central/internal/config"
+	"github.com/rivo/tview"
 	"github.com/woohahahaaa/wogo/central/internal/wsserver"
 )
 
@@ -63,18 +63,25 @@ func TestParseIntField(t *testing.T) {
 	}
 }
 
-// TestFieldLabel pins the label assembly: help text is appended as a gray line
-// when present and the label is passed through unchanged when absent.
-func TestFieldLabel(t *testing.T) {
-	withHelp := config.Field{Label: "默认静默阈值（秒）", Help: "会话无活动超过该秒数后即视为静默"}
-	got := fieldLabel(withHelp)
-	for _, want := range []string{"默认静默阈值（秒）", "会话无活动超过该秒数后即视为静默", "\n[gray]", "[-]"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("fieldLabel(with help) = %q, missing %q", got, want)
-		}
+// TestBuildConfigPanelFields checks the config-editor form structure: the first
+// form item is an editable input pre-filled with the current numeric value and
+// wide enough to show it, and the form ends with the 保存 button.
+func TestBuildConfigPanelFields(t *testing.T) {
+	form := buildConfigPanel(nil)
+
+	first, ok := form.GetFormItem(0).(*tview.InputField)
+	if !ok {
+		t.Fatalf("first form item is %T, want *tview.InputField", form.GetFormItem(0))
 	}
-	if got := fieldLabel(config.Field{Label: "端口"}); got != "端口" {
-		t.Errorf("fieldLabel(no help) = %q, want %q", got, "端口")
+	if first.GetFieldWidth() < 12 {
+		t.Errorf("first input field width = %d, want >= 12", first.GetFieldWidth())
+	}
+	if !digitsOnly(first.GetText(), 'x') || first.GetText() == "" {
+		t.Errorf("first input field text %q, want non-empty digits", first.GetText())
+	}
+
+	if n := form.GetButtonCount(); n == 0 || form.GetButton(n-1).GetLabel() != "保存" {
+		t.Errorf("expected 保存 as the last button, got %d buttons", n)
 	}
 }
 

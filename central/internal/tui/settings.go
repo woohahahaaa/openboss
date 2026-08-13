@@ -31,15 +31,14 @@ type settingsPanel struct {
 }
 
 // buildSettingsPage constructs the system settings page. It is called by
-// tui.build() and registered in t.pages under pageSettings.
+// tui.build() and registered in t.pages under pageSettings. The settings
+// sub-menu lives in the sidebar list (sidebarMode == modeSettings); this page
+// hosts only the three content panels and hands them to the TUI so the sidebar
+// menu can switch between them.
 func buildSettingsPage(t *TUI) tview.Primitive {
-	menu := tview.NewList()
-	menu.SetBorder(true).SetTitle(" 设置 ")
-	menu.SetSecondaryTextColor(tcell.ColorGray)
-
 	statusView := buildStatusPanel(t)
 	pluginPage, pluginList := buildPluginPanel()
-	configForm := buildConfigPanel()
+	configForm := buildConfigPanel(func() { t.app.SetFocus(t.sidebarLst) })
 
 	panels := []settingsPanel{
 		{name: settingsPanelStatus, page: statusView},
@@ -52,50 +51,12 @@ func buildSettingsPage(t *TUI) tview.Primitive {
 		content.AddPage(p.name, p.page, true, false)
 	}
 	content.SwitchToPage(settingsPanelStatus)
+	t.settingsContent = content
+	t.settingsPanels = panels
 
-	currentFocus := func() tview.Primitive {
-		if name, _ := content.GetFrontPage(); name != "" {
-			for _, p := range panels {
-				if p.name == name {
-					return p.focus
-				}
-			}
-		}
-		return nil
-	}
-
-	selectPanel := func(name string) func() {
-		return func() {
-			content.SwitchToPage(name)
-			if f := currentFocus(); f != nil {
-				t.app.SetFocus(f)
-			} else {
-				t.app.SetFocus(menu)
-			}
-		}
-	}
-	menu.AddItem("运行状态", "", 0, selectPanel(settingsPanelStatus))
-	menu.AddItem("插件管理", "", 0, selectPanel(settingsPanelPlugin))
-	menu.AddItem("全局变量配置", "", 0, selectPanel(settingsPanelConfig))
-
-	root := tview.NewFlex().
-		AddItem(menu, settingsMenuWidth, 0, true).
-		AddItem(content, 0, 1, true)
-	root.SetBorder(true).SetTitle(" 系统设置 ")
-
-	// Tab/Backtab toggle focus between the sub-menu and the front panel's
-	// widgets. tview delivers key events to the focused primitive only, so the
-	// capture must live on the menu and on each focusable panel, not on root.
-	menu.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		switch event.Key() {
-		case tcell.KeyTab, tcell.KeyBacktab:
-			if f := currentFocus(); f != nil {
-				t.app.SetFocus(f)
-			}
-			return nil
-		}
-		return event
-	})
+	// Tab/Backtab/Left on a panel's focusable returns focus to the sidebar
+	// menu. tview delivers key events to the focused primitive only, so the
+	// capture must live on each focusable panel, not on the page root.
 	for _, p := range panels {
 		if p.focus == nil {
 			continue
@@ -105,8 +66,8 @@ func buildSettingsPage(t *TUI) tview.Primitive {
 		}); ok {
 			f.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 				switch event.Key() {
-				case tcell.KeyTab, tcell.KeyBacktab:
-					t.app.SetFocus(menu)
+				case tcell.KeyTab, tcell.KeyBacktab, tcell.KeyLeft:
+					t.app.SetFocus(t.sidebarLst)
 					return nil
 				}
 				return event
@@ -120,10 +81,10 @@ func buildSettingsPage(t *TUI) tview.Primitive {
 	t.pages.SetChangedFunc(func() {
 		if name, _ := t.pages.GetFrontPage(); name == pageSettings {
 			statusView.SetText(settingsStatusText(t))
-			t.app.SetFocus(menu)
+			t.app.SetFocus(t.sidebarLst)
 		}
 	})
-	return root
+	return content
 }
 
 // buildStatusPanel renders the run-status overview as a read-only TextView.
@@ -207,6 +168,9 @@ func buildPluginPanel() (tview.Primitive, *tview.List) {
 	list := tview.NewList()
 	list.SetBorder(true).SetTitle(" 插件 ")
 	list.SetSecondaryTextColor(tcell.ColorGray)
+	list.SetSelectedStyle(focusStyle).SetSelectedFocusOnly(true)
+	list.SetFocusFunc(func() { setFocusBorder(list, true) })
+	list.SetBlurFunc(func() { setFocusBorder(list, false) })
 
 	detail := tview.NewTextView().
 		SetDynamicColors(true).
@@ -240,9 +204,10 @@ func pluginDetail(name string) string {
 }
 
 // buildConfigPanel renders the global-variable editor as a Form. Each config
-// field becomes one input row; the 保存 button validates every value against
-// the field's Min/Max range and persists via config.Save.
-func buildConfigPanel() *tview.Form {
+// field becomes one row: the title on the left, an editable number on the
+// right, and the help text as a gray line below. The 保存 button validates
+// every value against the field's Min/Max range and persists via config.Save.
+func buildConfigPanel(back func()) *tview.Form {
 	fields := config.Fields()
 
 	cfg := config.Defaults()
@@ -250,9 +215,30 @@ func buildConfigPanel() *tview.Form {
 		cfg = loaded
 	}
 
+	backToMenu := func(event *tcell.EventKey) *tcell.EventKey {
+		if event.Key() == tcell.KeyLeft && back != nil {
+			back()
+			return nil
+		}
+		return event
+	}
+
 	form := tview.NewForm()
+	inputs := make([]*tview.InputField, 0, len(fields))
 	for _, f := range fields {
-		form.AddInputField(fieldLabel(f), strconv.Itoa(f.Get(cfg)), 0, digitsOnly, nil)
+		// The form places the label on the left and the input field right
+		// after it; a wide enough field keeps the current value visible.
+		input := tview.NewInputField().
+			SetLabel(f.Label).
+			SetText(strconv.Itoa(f.Get(cfg))).
+			SetFieldWidth(12).
+			SetAcceptanceFunc(digitsOnly)
+		form.AddFormItem(input)
+		input.SetInputCapture(backToMenu)
+		inputs = append(inputs, input)
+		if f.Help != "" {
+			form.AddTextView("", "[gray]"+f.Help+"[-]", 0, 1, true, false)
+		}
 	}
 
 	path := "unknown"
@@ -260,17 +246,12 @@ func buildConfigPanel() *tview.Form {
 		path = p
 	}
 	form.AddTextView("", "[gray]配置文件: "+path+"，也可直接编辑该文件[-]", 0, 1, true, false)
-	form.AddTextView("", "", 0, 2, true, false)
-	msg := form.GetFormItem(len(fields) + 1).(*tview.TextView)
+	msg := form.GetFormItem(form.GetFormItemCount() - 1).(*tview.TextView)
 
 	form.AddButton("保存", func() {
 		next := cfg
 		for i, f := range fields {
-			input, ok := form.GetFormItem(i).(*tview.InputField)
-			if !ok {
-				continue
-			}
-			v, err := parseIntField(input.GetText(), f.Min, f.Max)
+			v, err := parseIntField(inputs[i].GetText(), f.Min, f.Max)
 			if err != nil {
 				msg.SetText("[red]保存失败：" + f.Label + " " + err.Error() + "[-]")
 				return
@@ -284,18 +265,15 @@ func buildConfigPanel() *tview.Form {
 		cfg = next
 		msg.SetText("[green]已保存（重启 central 后生效）[-]")
 	})
-
-	form.SetBorder(true).SetTitle(" 全局变量配置 ")
-	return form
-}
-
-// fieldLabel renders a field's form label: the human label plus the help text
-// in gray when one is provided.
-func fieldLabel(f config.Field) string {
-	if f.Help == "" {
-		return f.Label
+	if b := form.GetButton(form.GetButtonCount() - 1); b != nil {
+		b.SetInputCapture(backToMenu)
 	}
-	return f.Label + "\n[gray]" + f.Help + "[-]"
+
+	form.SetButtonActivatedStyle(focusStyle)
+	form.SetBorder(true).SetTitle(" 全局变量配置 ")
+	form.SetFocusFunc(func() { setFocusBorder(form, true) })
+	form.SetBlurFunc(func() { setFocusBorder(form, false) })
+	return form
 }
 
 // digitsOnly is the input-field accept function: only empty or all-digit text

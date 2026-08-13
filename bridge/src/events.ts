@@ -19,6 +19,8 @@ import type { SendFrame } from "./tools/wogo.js";
 const WOGO_PAUSE_TOOL = "wogo_pause";
 /** Text prefix of a user-typed /wogo quiet-threshold command. */
 const WOGO_COMMAND_PREFIX = "/wogo";
+/** Single-line text marker that also signals a pause (tool-free fallback). */
+const WOGO_PAUSE_MARKER = "__wogo_pause__";
 
 /** Minimal shape of an Event we need — narrowed locally because
  *  @opencode-ai/plugin isn't a runtime dep, so we can't import the SDK's
@@ -35,6 +37,9 @@ export interface EventHookDeps {
   /** This bridge's workspace directory, attached to event payloads so Central
    *  can route reminders to the bridge that owns each session. */
   directory: string;
+  /** Best-effort abort of a session (opencode abortSession); failure must not
+   *  block the pause frame, so callers fire it and ignore the result. */
+  abort: (sessionID: string) => Promise<boolean>;
 }
 
 /** True when the event is a genuine user message (revives a paused session). */
@@ -48,11 +53,11 @@ function isUserMessage(event: RawEvent): boolean {
 /** Distinguishes whether an event means the session is active or paused. */
 export type EventAction =
   | { kind: "active"; payload: ActivePayload }
-  | { kind: "pause"; payload: PausePayload }
+  | { kind: "pause"; payload: PausePayload; abort?: boolean }
   | { kind: "command"; payload: CommandPayload };
 
 export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) => Promise<void> {
-  const { send, suppressor, directory } = deps;
+  const { send, suppressor, directory, abort } = deps;
   const withDir = <P extends { sessionID: string }>(payload: P): P => ({
     ...payload,
     directory,
@@ -63,10 +68,11 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       if (action === undefined) return;
       const payload = withDir(action.payload);
       if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
-        // Within a pause suppression window: only a genuine new user message
-        // may revive the session. Everything else (assistant message updates,
-        // text parts, session.status busy, session.compacted,
-        // command.executed…) is the agent's own wrap-up and is dropped.
+        // Session is suppressed (paused): only a genuine new user message may
+        // revive it. Everything else (assistant message updates, text parts,
+        // session.status busy, session.compacted, command.executed…) is the
+        // agent's own wrap-up and is dropped — indefinitely, until the user
+        // speaks again.
         if (isUserMessage(event as RawEvent)) {
           suppressor.clear(payload.sessionID);
         } else {
@@ -80,6 +86,19 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
         void send({ type: FRAME.EventActive, ts, payload: { sessionID: payload.sessionID, directory } });
         void send({ type: FRAME.EventCommand, ts, payload });
         return;
+      }
+      if (action.kind === "pause") {
+        // Session just went idle: suppress the session so the agent's own
+        // wrap-up events (assistant updates, text parts) can't resurrect the
+        // pause via event.active. Overlaps harmlessly with the wogo_pause
+        // tool's own suppression. Only a new user message clears it.
+        suppressor.suppress(payload.sessionID);
+        if (action.abort) {
+          // Explicit pause marker (/wogo pause, __wogo_pause__): stop the
+          // model from replying. Best-effort — a failing abort must not
+          // block the EventPause frame.
+          abort(payload.sessionID).catch(() => undefined);
+        }
       }
       const sent = send({
         type: action.kind === "pause" ? FRAME.EventPause : FRAME.EventActive,
@@ -128,9 +147,23 @@ function eventActionFor(event: RawEvent): EventAction | undefined {
       // "/wogo " keystroke states stay plain activity).
       if (stringOrUndefined(part.type) === "text") {
         const text = stringOrUndefined(part.text);
+        if (text !== undefined && text.trim() === WOGO_PAUSE_MARKER) {
+          // A single line that is exactly the pause marker: explicit pause,
+          // same semantics as /wogo pause (EventPause + abort).
+          return { kind: "pause", payload: { sessionID }, abort: true };
+        }
+        // A user-typed /wogo quiet-threshold command arrives as a plain text
+        // part when OpenCode does not know the slash command. Forward it as a
+        // command directive (only when it carries an argument, so the partial
+        // "/wogo " keystroke states stay plain activity).
         if (text !== undefined && text.startsWith(WOGO_COMMAND_PREFIX) && text.length > WOGO_COMMAND_PREFIX.length) {
           const args = text.slice(WOGO_COMMAND_PREFIX.length).trim();
           if (args.length > 0) {
+            // /wogo pause is an explicit pause, not a threshold command:
+            // forward EventPause + abort instead of EventCommand.
+            if (args === "pause") {
+              return { kind: "pause", payload: { sessionID }, abort: true };
+            }
             return { kind: "command", payload: { sessionID, command: "wogo", args } };
           }
         }

@@ -135,8 +135,13 @@ export default async function WogoBridgePlugin(
   const send: SendFrame = <P>(env: Envelope<P>) => ws.send<P>(env);
   const suppressor = makePauseSuppressor();
   const wogoTool = makeWogoTool(send);
-  const wogoPauseTool = makeWogoPauseTool(send, suppressor);
-  const eventHook = makeEventHook({ send, suppressor, directory: input.directory });
+  const wogoPauseTool = makeWogoPauseTool(send, suppressor, (id) => oc.abortSession(id));
+  const eventHook = makeEventHook({
+    send,
+    suppressor,
+    directory: input.directory,
+    abort: (id) => oc.abortSession(id),
+  });
 
   // Incoming frames: dispatch each known Central → Bridge type.
   wireIncoming(ws, oc, state);

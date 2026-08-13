@@ -65,7 +65,14 @@ export class SdkOpenCodeAdapter implements OpenCodeAdapter {
       });
       const session = unwrap(result);
       if (session === undefined || session === null) return undefined;
-      return toOCSession(session);
+      const oc = toOCSession(session);
+      // Best-effort: derive the model from the session's most recent user
+      // message. Adds one messages call per session per poll.
+      const target = await this.resolveSessionTarget(id);
+      if (target !== undefined) {
+        oc.model = `${target.model.providerID}/${target.model.modelID}`;
+      }
+      return oc;
     } catch (err) {
       // 404 → undefined; any other error bubbles so callers can decide.
       if (isNotFound(err)) return undefined;
@@ -186,6 +193,7 @@ function toOCSession(s: unknown): OCSession {
       typeof obj.time === "object" && obj.time !== null
         ? (obj.time as Record<string, unknown>)
         : undefined,
+    model: typeof obj.model === "string" ? obj.model : undefined,
   };
 }
 

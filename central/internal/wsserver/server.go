@@ -592,9 +592,7 @@ func (s *Server) SendToOwner(sessionID, frameType string, payload any) error {
 		return fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
 	}
 	env := protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: raw}
-	s.ownerMu.Lock()
-	owner := s.sessionOwner[sessionID]
-	s.ownerMu.Unlock()
+	owner := s.getOwner(sessionID)
 	if owner != nil {
 		if err := owner.send(env); err == nil {
 			return nil
@@ -637,6 +635,18 @@ func (s *Server) SendToOwner(sessionID, frameType string, payload any) error {
 		return target.send(env)
 	}
 	return ErrNoBridge
+}
+
+// getOwner returns the bridge connection that owns a session, or nil when no
+// owner has been recorded yet. Caller may be any goroutine.
+func (s *Server) getOwner(sessionID string) *conn {
+	if sessionID == "" {
+		return nil
+	}
+	s.ownerMu.Lock()
+	owner := s.sessionOwner[sessionID]
+	s.ownerMu.Unlock()
+	return owner
 }
 
 // setOwner records the bridge connection that last reported activity for a
@@ -731,7 +741,10 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 	case protocol.FrameEventActive:
 		var p protocol.ActivePayload
 		if decode(env, &p) == nil {
-			s.setOwner(p.SessionID, c)
+			// First reporter becomes the owner; later bridges cannot steal it.
+			if s.getOwner(p.SessionID) == nil {
+				s.setOwner(p.SessionID, c)
+			}
 			s.setDir(p.SessionID, p.Directory)
 			if s.cfg.OnActive != nil {
 				s.cfg.OnActive(p)
@@ -740,6 +753,11 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 	case protocol.FrameEventPause:
 		var p protocol.PausePayload
 		if decode(env, &p) == nil {
+			// A pause is a global fact about the session: any workspace bridge
+			// of the shared OpenCode process may report it, regardless of which
+			// bridge first reported activity (the owner). The owner mechanism
+			// only guards the reminder-send direction, so a non-owner pause is
+			// accepted here rather than dropped.
 			s.setOwner(p.SessionID, c)
 			s.setDir(p.SessionID, p.Directory)
 			if s.cfg.OnPause != nil {
