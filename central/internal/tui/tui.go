@@ -50,18 +50,21 @@ const (
 // alpha channel, so a solid black layer stands in for the 60% mask.
 const overlayMask = tcell.ColorBlack
 
-// focusBgColor dims the focused element's background. tcell colors carry no
-// alpha channel (terminals ignore it), so dark gray stands in for translucency.
+// focusBgColor dims the focused sheet-tree node's background. tcell colors
+// carry no alpha channel (terminals ignore it), so dark gray stands in for
+// translucency. Only the sheet tree uses it; buttons, lists and form fields
+// rely on the outer border (focusBorderColor) so focus never changes their
+// label or background color.
 const focusBgColor = tcell.ColorDarkSlateGray
 
 // focusBorderColor highlights the outer border of the focused element.
 const focusBorderColor = tcell.ColorAqua
 
-// focusStyle is the shared "has focus" style: bold text on a dimmed background.
-var focusStyle = tcell.StyleDefault.
-	Bold(true).
-	Foreground(tcell.ColorWhite).
-	Background(focusBgColor)
+// focusStyle is the shared "has focus" style. It is intentionally identical to
+// the default style: focus is conveyed solely by setFocusBorder (outer border
+// color) and other indicators (e.g. the ">" marker on List items). Callers
+// that still want to apply focusStyle can do so without changing visual state.
+var focusStyle = tcell.StyleDefault
 
 // borderStyler is the interface of tview primitives that expose border styling.
 type borderStyler interface {

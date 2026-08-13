@@ -583,8 +583,9 @@ func TestIncrementalRefreshPinsSelection(t *testing.T) {
 }
 
 // TestTreeSelectedStyle pins the tree focus highlight: a session node keeps
-// its status color in the foreground with the dimmed background plus
-// underline, while info lines fall back to the generic focus style.
+// its status color in the foreground with the dimmed background plus bold,
+// while info lines fall back to the generic focus style (which is now the
+// default style because focus is signaled by the outer border only).
 func TestTreeSelectedStyle(t *testing.T) {
 	n := tview.NewTreeNode("■ foo").SetColor(tcell.ColorRed)
 	n.SetSelectedTextStyle(treeSelectedStyle(n))
@@ -602,8 +603,8 @@ func TestTreeSelectedStyle(t *testing.T) {
 	info := tview.NewTreeNode("running | 5min/12s")
 	info.SetSelectedTextStyle(treeSelectedStyle(info))
 	fg2, _, attrs2 := info.GetSelectedTextStyle().Decompose()
-	if fg2 != tcell.ColorWhite || attrs2&tcell.AttrBold == 0 {
-		t.Errorf("info selected style = fg %v, attrs %v; want white bold", fg2, attrs2)
+	if fg2 != tcell.ColorDefault || attrs2&tcell.AttrBold != 0 {
+		t.Errorf("info selected style = fg %v, attrs %v; want default with no bold", fg2, attrs2)
 	}
 }
 
@@ -613,20 +614,39 @@ func TestApplyTreeFocusStyle(t *testing.T) {
 	tui := New(nil)
 	tui.snapshot = []*sheet.Node{{SessionID: "S1", SessionName: "first"}}
 	tui.refreshSheet()
-	cur := tui.sheetTree.GetCurrentNode()
-	if cur == nil {
-		t.Fatal("no current node")
+	// Walk to the first session node (text starts with "■ "), not its info
+	// child which has no marker and falls back to the focus style.
+	var sessionNode *tview.TreeNode
+	tui.sheetTree.GetRoot().Walk(func(node, parent *tview.TreeNode) bool {
+		if sessionNode == nil && strings.HasPrefix(node.GetText(), "■ ") {
+			sessionNode = node
+			return false
+		}
+		return true
+	})
+	if sessionNode == nil {
+		t.Fatal("no session node found")
 	}
+	tui.sheetTree.SetCurrentNode(sessionNode)
 
 	tui.applyTreeFocusStyle(true)
-	_, bg, attrs := cur.GetSelectedTextStyle().Decompose()
+	_, bg, attrs := sessionNode.GetSelectedTextStyle().Decompose()
 	if bg != focusBgColor || attrs&tcell.AttrBold == 0 {
 		t.Errorf("focused style = bg %v, attrs %v; want dimmed bold", bg, attrs)
 	}
 
 	tui.applyTreeFocusStyle(false)
-	if got := cur.GetSelectedTextStyle(); got != cur.GetTextStyle() {
-		t.Errorf("blur did not restore normal style: got %v, want %v", got, cur.GetTextStyle())
+	if got := sessionNode.GetSelectedTextStyle(); got != sessionNode.GetTextStyle() {
+		t.Errorf("blur did not restore normal style: got %v, want %v", got, sessionNode.GetTextStyle())
+	}
+}
+
+// TestFocusStyleIsDefault confirms the shared focusStyle no longer paints
+// background or foreground. Focus is signalled solely by the outer border.
+func TestFocusStyleIsDefault(t *testing.T) {
+	fg, bg, attrs := focusStyle.Decompose()
+	if fg != tcell.ColorDefault || bg != tcell.ColorDefault || attrs != 0 {
+		t.Errorf("focusStyle = fg %v bg %v attrs %v; want fully default", fg, bg, attrs)
 	}
 }
 
