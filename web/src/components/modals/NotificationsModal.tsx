@@ -1,0 +1,24 @@
+import { ModalOverlay } from '@/components/ModalOverlay';
+
+interface NotificationsModalProps {
+    onClose: () => void;
+    items: { id: string; text: string; time: string }[];
+}
+
+/** Notifications list modal. */
+export function NotificationsModal({ onClose, items }: NotificationsModalProps) {
+    return (
+        <ModalOverlay title="通知" onClose={onClose} status={`共 ${items.length} 条`}>
+            {items.length === 0 ? (
+                <div className="wg-empty">暂无通知</div>
+            ) : (
+                items.map((n) => (
+                    <div key={n.id} className="wg-row" style={{ cursor: 'default' }}>
+                        <span className="wg-row-label">{n.text}</span>
+                        <span className="wg-row-meta">{n.time}</span>
+                    </div>
+                ))
+            )}
+        </ModalOverlay>
+    );
+}
