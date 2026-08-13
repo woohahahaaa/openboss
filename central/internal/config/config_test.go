@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"reflect"
 	"testing"
 )
@@ -65,4 +66,52 @@ func TestFieldsGetSetRoundTrip(t *testing.T) {
 			t.Errorf("Key %q: Set(%d) then Get() = %d, want %d", f.Key, v, got, v)
 		}
 	}
+}
+
+// TestDefaultsReminderText verifies the default reminder template is non-empty
+// and carries the three %d placeholders used by the reminder renderer.
+func TestDefaultsReminderText(t *testing.T) {
+	d := Defaults()
+	if d.ReminderText == "" {
+		t.Fatal("Defaults().ReminderText is empty")
+	}
+	if got := countVerb(d.ReminderText, "%d"); got != 3 {
+		t.Errorf("default template has %d %%d placeholders, want 3", got)
+	}
+}
+
+// TestLoadFromFillsReminderText verifies an on-disk config without the new
+// reminderText key is filled with the default on load.
+func TestLoadFromFillsReminderText(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/config.json"
+	if err := writeTestConfig(path, `{"quietDefaultSec": 60}`); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.ReminderText != DefaultReminderText {
+		t.Errorf("ReminderText = %q, want default", cfg.ReminderText)
+	}
+	if cfg.QuietDefaultSec != 60 {
+		t.Errorf("QuietDefaultSec = %d, want 60 preserved", cfg.QuietDefaultSec)
+	}
+}
+
+// countVerb returns the number of occurrences of sub in s.
+func countVerb(s, sub string) int {
+	n := 0
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			n++
+		}
+	}
+	return n
+}
+
+// writeTestConfig writes raw JSON to path for test fixtures.
+func writeTestConfig(path, raw string) error {
+	return os.WriteFile(path, []byte(raw), 0o600)
 }

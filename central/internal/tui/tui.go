@@ -14,6 +14,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	"github.com/woohahahaaa/wogo/central/internal/config"
 	"github.com/woohahahaaa/wogo/central/internal/sheet"
 	"github.com/woohahahaaa/wogo/central/internal/wsserver"
 )
@@ -24,6 +25,7 @@ const (
 	pageSettings = "settings"
 	pagePicker   = "picker"
 	pageInfo     = "info"
+	pageEditor   = "editor"
 	noBridgeText = "<no bridge connected>"
 	sidebarWidth = 24
 	errLogHeight = 5
@@ -119,6 +121,9 @@ type TUI struct {
 	infoModal  *tview.Modal
 	// status-bar button index to refocus when the info modal closes.
 	infoReturnBtn int
+	// Full-screen reminder-text editor overlay.
+	promptEditor  *tview.TextArea
+	promptPreview *tview.TextView
 
 	mu       sync.Mutex
 	snapshot []*sheet.Node
@@ -321,6 +326,7 @@ func (t *TUI) build() {
 	t.modalPages.AddPage("root", root, true, true)
 	t.modalPages.AddPage(pagePicker, t.buildOverlay(t.pickerList, t.closePicker), true, false)
 	t.modalPages.AddPage(pageInfo, t.buildOverlay(t.infoModal, t.closeInfoModal), true, false)
+	t.modalPages.AddPage(pageEditor, t.buildPromptEditor(), true, false)
 
 	t.app.SetRoot(t.modalPages, true).SetInputCapture(t.handleKey)
 	t.refreshSidebar()
@@ -387,6 +393,7 @@ func (t *TUI) refreshSidebar() {
 		t.sidebarLst.AddItem("运行状态", "", 0, func() { t.selectSettingsPanel(settingsPanelStatus) })
 		t.sidebarLst.AddItem("插件管理", "", 0, func() { t.selectSettingsPanel(settingsPanelPlugin) })
 		t.sidebarLst.AddItem("全局变量配置", "", 0, func() { t.selectSettingsPanel(settingsPanelConfig) })
+		t.sidebarLst.AddItem("提示语设置", "", 0, func() { t.selectSettingsPanel(settingsPanelPrompt) })
 	} else {
 		t.sidebarLst.SetTitle(" 已连接 Agent ")
 
@@ -669,6 +676,11 @@ func (t *TUI) handleKey(event *tcell.EventKey) *tcell.EventKey {
 			t.closePicker()
 			return nil
 		}
+		// If the prompt editor is showing, close it.
+		if name, _ := t.modalPages.GetFrontPage(); name == pageEditor {
+			t.closePromptEditor()
+			return nil
+		}
 		// Settings (or error) → back to the sheet page.
 		if name, _ := t.pages.GetFrontPage(); name != pageSheet {
 			t.pages.SwitchToPage(pageSheet)
@@ -845,6 +857,65 @@ func (t *TUI) buildOverlay(content tview.Primitive, back func()) tview.Primitive
 	return tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(header, 1, 0, false).
 		AddItem(center, 0, 1, true)
+}
+
+// buildPromptEditor constructs the full-screen reminder-text editor overlay.
+// The layout reuses buildOverlay's mask + top-left back; the centered content
+// is a titled TextArea (multi-line typing) above a 保存 button. 保存 writes the
+// edited text into the shared config table and refreshes the settings preview.
+func (t *TUI) buildPromptEditor() tview.Primitive {
+	t.promptEditor = tview.NewTextArea()
+	t.promptEditor.SetWrap(true).
+		SetBorder(true).
+		SetTitle(" 编辑提示语（%d = 分钟数 / 提醒序号 / 提醒上限） ")
+	t.promptEditor.SetBorderColor(focusBorderColor)
+	t.promptEditor.SetBackgroundColor(overlayMask)
+
+	saveBtn := tview.NewButton(" 保存 ")
+	saveBtn.SetActivatedStyle(focusStyle)
+	saveBtn.SetSelectedFunc(func() { t.savePromptEditor() })
+	saveBtn.SetFocusFunc(func() { setFocusBorder(saveBtn, true) })
+	saveBtn.SetBlurFunc(func() { setFocusBorder(saveBtn, false) })
+
+	col := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(t.promptEditor, 0, 1, true).
+		AddItem(saveBtn, 3, 0, false)
+	return t.buildOverlay(col, t.closePromptEditor)
+}
+
+// openPromptEditor loads the current reminder template into the editor and
+// shows the full-screen overlay, focusing the text area for typing.
+func (t *TUI) openPromptEditor(preview *tview.TextView) {
+	t.promptPreview = preview
+	t.promptEditor.SetText(loadReminderTemplate(), true)
+	t.modalPages.ShowPage(pageEditor)
+	t.app.SetFocus(t.promptEditor)
+}
+
+// closePromptEditor hides the editor overlay and returns focus to the settings
+// sidebar menu.
+func (t *TUI) closePromptEditor() {
+	t.modalPages.HidePage(pageEditor)
+	t.app.SetFocus(t.sidebarLst)
+}
+
+// savePromptEditor persists the edited reminder template into the shared config
+// table, refreshes the settings preview, and closes the overlay.
+func (t *TUI) savePromptEditor() {
+	next := config.Defaults()
+	if cfg, err := config.Load(); err == nil {
+		next = cfg
+	}
+	next.ReminderText = t.promptEditor.GetText()
+	if err := config.Save(next); err != nil {
+		t.errorView.SetText("保存提示语失败: " + err.Error())
+		t.pages.SwitchToPage(pageError)
+		return
+	}
+	if t.promptPreview != nil {
+		t.refreshPromptPreview(t.promptPreview)
+	}
+	t.closePromptEditor()
 }
 
 // bridgeVersion returns the Openclaw agent's version from the versions map, or

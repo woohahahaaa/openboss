@@ -619,21 +619,33 @@ describe("explicit pause markers", () => {
     expect(h.aborted).toEqual(["S1"]);
   });
 
-  test("text __wogo_pause__ alone on its line forwards EventPause and aborts", async () => {
+  test("text wogo_pause alone on its line forwards EventPause and aborts", async () => {
     const h = hook();
     await h.invoke({
       type: "message.part.updated",
-      properties: { part: { sessionID: "S2", type: "text", text: "__wogo_pause__" } },
+      properties: { part: { sessionID: "S2", type: "text", text: "wogo_pause" } },
     });
     expect(h.sent.map((e) => e.type)).toContain(FRAME.EventPause);
     expect(h.aborted).toEqual(["S2"]);
   });
 
-  test("plain text mentioning __wogo_pause__ but not alone stays active", async () => {
+  test("text WOGO_PAUSE in any case forwards EventPause and aborts", async () => {
+    for (const text of ["WOGO_PAUSE", "Wogo_Pause", "wOgO_pAuSe", "  wogo_pause  "]) {
+      const h = hook();
+      await h.invoke({
+        type: "message.part.updated",
+        properties: { part: { sessionID: "S2", type: "text", text } },
+      });
+      expect(h.sent.map((e) => e.type)).toContain(FRAME.EventPause);
+      expect(h.aborted).toEqual(["S2"]);
+    }
+  });
+
+  test("plain text mentioning wogo_pause but not alone stays active", async () => {
     const h = hook();
     await h.invoke({
       type: "message.part.updated",
-      properties: { part: { sessionID: "S1", type: "text", text: "see __wogo_pause__ in my note" } },
+      properties: { part: { sessionID: "S1", type: "text", text: "see wogo_pause in my note" } },
     });
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0].type).toBe(FRAME.EventActive);

@@ -30,7 +30,7 @@ export function makeWogoPauseTool(
       "spawned) are finished or blocked on user input. Central removes the " +
       "session from the activity sheet; the per-session threshold override " +
       "is preserved so the next rebuild uses the same value.\n" +
-      "如无法调用本工具，请在会话中单独发送一行 `__wogo_pause__`（单独一行，前后无其他文字），桥接也会识别为暂停。",
+      "如无法调用本工具，请在会话中单独发送一行 `wogo_pause`（单独一行，前后无其他文字，桥接也识别为暂停；大小写不敏感）。",
     args: {},
     async execute(_rawArgs, ctx) {
       const sessionID = resolveSessionID(ctx);
@@ -51,7 +51,7 @@ export function makeWogoPauseTool(
         suppressor.suppress(sessionID);
       } else {
         // Central is down. The tool call is fire-and-forget per design:
-        // pause is also reachable via the `__wogo_pause__` text marker and the
+        // pause is also reachable via the `wogo_pause` text marker and the
         // eventual reconnect will resync via the active-event stream.
         // No suppression — the pause never took effect.
       }

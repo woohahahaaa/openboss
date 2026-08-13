@@ -6,9 +6,11 @@ package reminder
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/woohahahaaa/wogo/central/internal/config"
 	"github.com/woohahahaaa/wogo/central/internal/sheet"
 )
 
@@ -44,6 +46,7 @@ type Queue struct {
 	sender Sender
 	sheet  SheetAPI
 	limit  int
+	tpl    string
 	logf   Logger
 
 	mu      sync.Mutex
@@ -54,6 +57,12 @@ type Queue struct {
 
 // New constructs a Queue. limit is the per-session cap; pass <=0 to use 10.
 func New(sender Sender, sh SheetAPI, limit int, logf Logger) *Queue {
+	return NewWithTemplate(sender, sh, limit, "", logf)
+}
+
+// NewWithTemplate constructs a Queue whose reminder body is rendered from tpl.
+// An empty tpl falls back to the canonical WOGO reminder wording.
+func NewWithTemplate(sender Sender, sh SheetAPI, limit int, tpl string, logf Logger) *Queue {
 	if logf == nil {
 		logf = func(string, ...interface{}) {}
 	}
@@ -64,6 +73,7 @@ func New(sender Sender, sh SheetAPI, limit int, logf Logger) *Queue {
 		sender:  sender,
 		sheet:   sh,
 		limit:   limit,
+		tpl:     tpl,
 		logf:    logf,
 		pending: make(map[string]bool),
 		wakeCh:  make(chan struct{}, 1),
@@ -168,7 +178,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 		return
 	}
 
-	text := ReminderText(node.QuietSeconds, newCount, q.limit)
+	text := ReminderText(q.tpl, node.QuietSeconds, newCount, q.limit, "none")
 
 	sendCtx, sendCancel := context.WithTimeout(ctx, 10*time.Second)
 	if err := q.sender.SendRemind(sendCtx, sessionID, text); err != nil {
@@ -191,24 +201,33 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	q.sheet.Remove(sessionID)
 }
 
-// ReminderText renders the canonical WOGO reminder body. Exposed for tests
-// and so other surfaces (e.g. /wogo tool) can reuse the same wording.
-func ReminderText(quietSec, remindedCount, limit int) string {
+// ReminderText renders the reminder body from tpl. A tpl with no format
+// placeholders is passed through verbatim. Otherwise placeholders are
+// substituted in order: %d for minutes / reminded count / limit and %s for the
+// human-readable aborted-sessions list. An empty tpl uses the canonical
+// wording. Exposed for tests and so other surfaces can reuse the rendering.
+func ReminderText(tpl string, quietSec, remindedCount, limit int, aborted string) string {
 	minutes := quietSec / 60
 	if minutes < 1 {
 		minutes = 1
 	}
-	return fmt.Sprintf(`[WOGO]
-当前任务已安静 %d 分钟。
-
-请先判断状态并执行对应动作：
-- 已完成：调用 wogo_pause；
-- 等待用户抉择 / 确认：调用 wogo_pause；
-- 还在做：继续推进。
-
-规则提醒：从今往后，在后续所有任务中，只要你判断满足条件
-（任务完成或等待用户抉择），就主动调用 wogo_pause，
-不必等 WOGO 提醒。
-
-这是第 %d/%d 次提醒。`, minutes, remindedCount, limit)
+	if tpl == "" {
+		tpl = config.DefaultReminderText
+	}
+	if aborted == "" {
+		aborted = "none"
+	}
+	if !strings.Contains(tpl, "%") {
+		return tpl
+	}
+	// %s only: pass the aborted list straight through.
+	if !strings.Contains(tpl, "%d") && strings.Contains(tpl, "%s") {
+		return fmt.Sprintf(tpl, aborted)
+	}
+	// %d-only (no %s): substitute three ints.
+	if !strings.Contains(tpl, "%s") {
+		return fmt.Sprintf(tpl, minutes, remindedCount, limit)
+	}
+	// Both %d and %s: substitute three ints then the aborted list.
+	return fmt.Sprintf(tpl, minutes, remindedCount, limit, aborted)
 }

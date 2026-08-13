@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/rivo/tview"
+	"github.com/woohahahaaa/wogo/central/internal/config"
 	"github.com/woohahahaaa/wogo/central/internal/wsserver"
 )
 
@@ -185,5 +186,77 @@ func TestPluginCatalog(t *testing.T) {
 	}
 	if status["opencl"] != "未开发" {
 		t.Errorf("opencl status = %q, want 未开发", status["opencl"])
+	}
+}
+
+// TestBuildPromptPanel pins the prompt panel layout: the panel is non-nil, the
+// focusable control is the edit button, and the preview text is the default
+// template when no on-disk override exists.
+func TestBuildPromptPanel(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	tui := New(nil)
+	panel, focus := buildPromptPanel(tui)
+	if panel == nil {
+		t.Fatal("buildPromptPanel returned nil panel")
+	}
+	if focus == nil {
+		t.Fatal("buildPromptPanel returned nil focus")
+	}
+	if got := focus.GetLabel(); !strings.Contains(got, "编辑") {
+		t.Errorf("focus label = %q, want it to contain 编辑", got)
+	}
+}
+
+// TestLoadReminderTemplateUsesOnDiskOverride writes a custom template to the
+// config file and verifies it is returned (not the built-in default).
+func TestLoadReminderTemplateUsesOnDiskOverride(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	custom := "自定义\n模板 %d\n第 %d/%d 次"
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	cfg.ReminderText = custom
+	if err := config.Save(cfg); err != nil {
+		t.Fatalf("config.Save: %v", err)
+	}
+	if got := loadReminderTemplate(); got != custom {
+		t.Errorf("loadReminderTemplate = %q, want %q", got, custom)
+	}
+}
+
+// TestSavePromptEditorPersistsAndCloses exercises the editor overlay's save
+// path: it writes the TextArea contents into the config table and closes the
+// modal page so the settings page becomes interactive again.
+func TestSavePromptEditorPersistsAndCloses(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	tui := New(nil)
+	preview := tview.NewTextView()
+	tui.buildPromptEditor()
+	tui.openPromptEditor(preview)
+
+	page, _ := tui.modalPages.GetFrontPage()
+	if page != pageEditor {
+		t.Fatalf("front page = %q, want %q", page, pageEditor)
+	}
+
+	tui.promptEditor.SetText("持久化测试\n静态文本", true)
+	if back := tui.promptEditor.GetText(); !strings.Contains(back, "静态文本") {
+		t.Fatalf("TextArea text = %q, want it to contain 静态文本", back)
+	}
+
+	tui.savePromptEditor()
+	if front, _ := tui.modalPages.GetFrontPage(); front == pageEditor {
+		t.Errorf("editor still showing after save, want hidden")
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if !strings.Contains(cfg.ReminderText, "持久化测试") || !strings.Contains(cfg.ReminderText, "静态文本") {
+		t.Errorf("persisted ReminderText = %q, want it to contain both lines", cfg.ReminderText)
+	}
+	if !strings.Contains(preview.GetText(true), "持久化测试") {
+		t.Errorf("preview text = %q, want it to contain 持久化测试", preview.GetText(true))
 	}
 }

@@ -17,6 +17,7 @@ const (
 	settingsPanelStatus = "status"
 	settingsPanelPlugin = "plugin"
 	settingsPanelConfig = "config"
+	settingsPanelPrompt = "prompt"
 )
 
 // settingsMenuWidth is the fixed width of the settings sub-menu.
@@ -39,11 +40,13 @@ func buildSettingsPage(t *TUI) tview.Primitive {
 	statusView := buildStatusPanel(t)
 	pluginPage, pluginList := buildPluginPanel()
 	configForm := buildConfigPanel(func() { t.app.SetFocus(t.sidebarLst) })
+	promptPanel, promptFocus := buildPromptPanel(t)
 
 	panels := []settingsPanel{
 		{name: settingsPanelStatus, page: statusView},
 		{name: settingsPanelPlugin, page: pluginPage, focus: pluginList},
 		{name: settingsPanelConfig, page: configForm, focus: configForm},
+		{name: settingsPanelPrompt, page: promptPanel, focus: promptFocus},
 	}
 
 	content := tview.NewPages()
@@ -307,4 +310,51 @@ func parseIntField(str string, min, max int) (int, error) {
 		return 0, fmt.Errorf("不能大于 %d", max)
 	}
 	return v, nil
+}
+
+// loadReminderTemplate reads the reminder template from the on-disk config,
+// falling back to the built-in default when unreadable.
+func loadReminderTemplate() string {
+	cfg, err := config.Load()
+	if err != nil || cfg.ReminderText == "" {
+		return config.DefaultReminderText
+	}
+	return cfg.ReminderText
+}
+
+// promptHint explains the %d placeholders usable inside the reminder template.
+const promptHint = "[gray]占位符：%d 依次代表 [::b]静默分钟数[-][gray]、[::b]本次提醒序号[-][gray]、[::b]提醒上限[-][gray]。换行直接输入回车即可。[-]"
+
+// buildPromptPanel renders the reminder-text editor panel: a read-only preview
+// on top and an 编辑 button that opens the full-screen editing overlay. It
+// returns the panel plus the focusable button.
+func buildPromptPanel(t *TUI) (tview.Primitive, *tview.Button) {
+	preview := tview.NewTextView().
+		SetDynamicColors(true).
+		SetWordWrap(true)
+	preview.SetBorder(true).SetTitle(" 当前提示语 ")
+
+	editBtn := tview.NewButton("✎ 编辑提示语")
+	editBtn.SetActivatedStyle(focusStyle)
+	editBtn.SetSelectedFunc(func() { t.openPromptEditor(preview) })
+	editBtn.SetFocusFunc(func() { setFocusBorder(editBtn, true) })
+	editBtn.SetBlurFunc(func() { setFocusBorder(editBtn, false) })
+
+	hint := tview.NewTextView().
+		SetDynamicColors(true).
+		SetWordWrap(true)
+	hint.SetText(promptHint)
+
+	panel := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(preview, 0, 1, false).
+		AddItem(hint, 2, 0, false).
+		AddItem(editBtn, 3, 0, false)
+
+	t.refreshPromptPreview(preview)
+	return panel, editBtn
+}
+
+// refreshPromptPreview reloads the reminder template from disk into preview.
+func (t *TUI) refreshPromptPreview(preview *tview.TextView) {
+	preview.SetText(loadReminderTemplate())
 }

@@ -20,7 +20,7 @@ const WOGO_PAUSE_TOOL = "wogo_pause";
 /** Text prefix of a user-typed /wogo quiet-threshold command. */
 const WOGO_COMMAND_PREFIX = "/wogo";
 /** Single-line text marker that also signals a pause (tool-free fallback). */
-const WOGO_PAUSE_MARKER = "__wogo_pause__";
+const WOGO_PAUSE_MARKER = "wogo_pause";
 
 /** Minimal shape of an Event we need — narrowed locally because
  *  @opencode-ai/plugin isn't a runtime dep, so we can't import the SDK's
@@ -94,7 +94,7 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
         // tool's own suppression. Only a new user message clears it.
         suppressor.suppress(payload.sessionID);
         if (action.abort) {
-          // Explicit pause marker (/wogo pause, __wogo_pause__): stop the
+          // Explicit pause marker (/wogo pause, wogo_pause): stop the
           // model from replying. Best-effort — a failing abort must not
           // block the EventPause frame.
           abort(payload.sessionID).catch(() => undefined);
@@ -147,7 +147,7 @@ function eventActionFor(event: RawEvent): EventAction | undefined {
       // "/wogo " keystroke states stay plain activity).
       if (stringOrUndefined(part.type) === "text") {
         const text = stringOrUndefined(part.text);
-        if (text !== undefined && text.trim() === WOGO_PAUSE_MARKER) {
+        if (text !== undefined && text.trim().toLowerCase() === WOGO_PAUSE_MARKER) {
           // A single line that is exactly the pause marker: explicit pause,
           // same semantics as /wogo pause (EventPause + abort).
           return { kind: "pause", payload: { sessionID }, abort: true };

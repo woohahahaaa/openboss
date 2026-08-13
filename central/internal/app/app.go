@@ -240,7 +240,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 
 	// 6. Reminder queue, fed by the poller, sending through the bridge.
 	sender := &wsSender{ws: ws, logf: logf}
-	rmdq := reminder.New(sender, sh, cfg.ReminderLimit, logf)
+	rmdq := reminder.NewWithTemplate(sender, sh, cfg.ReminderLimit, cfg.ReminderText, logf)
 
 	// 7. Poller.
 	pol := poller.New(sh, ws, poller.PollerCfg{

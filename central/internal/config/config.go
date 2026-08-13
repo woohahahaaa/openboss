@@ -28,6 +28,20 @@ const (
 	DefaultPauseGraceSec = 300
 	// DefaultPort is the preferred WebSocket listen port.
 	DefaultPort = 18799
+	// DefaultReminderText is the fallback reminder template.
+	DefaultReminderText = `[WOGO]
+当前任务已安静 %d 分钟。
+
+请先判断状态并执行对应动作：
+- 已完成：调用 wogo_pause；
+- 等待用户抉择 / 确认：调用 wogo_pause；
+- 还在做：继续推进。
+
+规则提醒：从今往后，在后续所有任务中，只要你判断满足条件
+（任务完成或等待用户抉择），就主动调用 wogo_pause，
+不必等 WOGO 提醒。
+
+这是第 %d/%d 次提醒。`
 )
 
 // Config is the on-disk WOGO Central configuration.
@@ -45,6 +59,9 @@ type Config struct {
 	PauseGraceSec int `json:"pauseGraceSec"`
 	// Port is the preferred WebSocket listen port; 0 means allocate dynamically.
 	Port int `json:"port"`
+	// ReminderText is the reminder body template sent to quiet sessions.
+	// %d placeholders are minutes, current count and limit respectively.
+	ReminderText string `json:"reminderText"`
 }
 
 // Defaults returns a Config populated with every documented default.
@@ -56,6 +73,7 @@ func Defaults() Config {
 		QueryFailureLimit: DefaultQueryFailureLimit,
 		PauseGraceSec:     DefaultPauseGraceSec,
 		Port:              DefaultPort,
+		ReminderText:      DefaultReminderText,
 	}
 }
 
@@ -127,6 +145,9 @@ func applyDefaults(c Config) Config {
 	}
 	if c.Port == 0 {
 		c.Port = d.Port
+	}
+	if c.ReminderText == "" {
+		c.ReminderText = d.ReminderText
 	}
 	return c
 }

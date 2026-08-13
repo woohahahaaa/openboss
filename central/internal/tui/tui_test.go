@@ -631,7 +631,7 @@ func TestApplyTreeFocusStyle(t *testing.T) {
 }
 
 // TestSettingsSidebarMode covers the sidebar mode switch: entering settings
-// mode turns the sidebar into the settings menu (返回 + three panels), the
+// mode turns the sidebar into the settings menu (返回 + four panels), the
 // selected menu entry switches the right-hand content page, and leaving
 // restores the connected-agents list.
 func TestSettingsSidebarMode(t *testing.T) {
@@ -647,8 +647,8 @@ func TestSettingsSidebarMode(t *testing.T) {
 	if got := tui.sidebarLst.GetTitle(); got != " 设置 " {
 		t.Errorf("settings-mode title = %q, want %q", got, " 设置 ")
 	}
-	if got := tui.sidebarLst.GetItemCount(); got != 4 {
-		t.Errorf("settings menu item count = %d, want 4", got)
+	if got := tui.sidebarLst.GetItemCount(); got != 5 {
+		t.Errorf("settings menu item count = %d, want 5", got)
 	}
 	if main, _ := tui.sidebarLst.GetItemText(0); !strings.Contains(main, "返回") {
 		t.Errorf("first menu entry = %q, want it to contain 返回", main)

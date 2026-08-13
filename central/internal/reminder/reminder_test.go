@@ -144,3 +144,28 @@ func TestReminderLimitTriggersAbortAndRemoval(t *testing.T) {
 		t.Fatal("session still on sheet after abort")
 	}
 }
+
+func TestReminderTextSubstitutesPlaceholders(t *testing.T) {
+	got := ReminderText("已安静 %d 分钟\n第 %d/%d 次提醒", 300, 2, 10, "none")
+	want := "已安静 5 分钟\n第 2/10 次提醒"
+	if got != want {
+		t.Errorf("ReminderText = %q, want %q", got, want)
+	}
+}
+
+func TestReminderTextPassesThroughWithoutPlaceholders(t *testing.T) {
+	text := "多行\n提示语\n无占位符"
+	if got := ReminderText(text, 300, 2, 10, "none"); got != text {
+		t.Errorf("ReminderText = %q, want passthrough %q", got, text)
+	}
+}
+
+func TestReminderTextEmptyFallsBackToDefault(t *testing.T) {
+	got := ReminderText("", 120, 1, 10, "none")
+	if !strings.Contains(got, "当前任务已安静 2 分钟") {
+		t.Errorf("default reminder text = %q, want it to contain the quiet notice", got)
+	}
+	if !strings.Contains(got, "第 1/10 次提醒") {
+		t.Errorf("default reminder text = %q, want it to contain the count line", got)
+	}
+}

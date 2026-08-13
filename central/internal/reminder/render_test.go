@@ -1,0 +1,81 @@
+package reminder
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/woohahahaaa/wogo/central/internal/config"
+)
+
+// TestRenderCustomReminderFromConfigTemplate verifies the end-to-end flow: the
+// template is loaded from the shared config table, a custom user-edited
+// template is rendered with embedded newlines preserved, and an empty template
+// falls back to the canonical wording. This is what the TUI editor writes to
+// disk; reminder.ReminderText consumes it on the next quiet cycle.
+func TestRenderCustomReminderFromConfigTemplate(t *testing.T) {
+	cases := []struct {
+		name     string
+		tpl      string
+		wantSubs []string // substrings the rendered text must contain
+	}{
+		{
+			name: "default-from-disk",
+			tpl:  config.DefaultReminderText,
+			wantSubs: []string{
+				"当前任务已安静 4 分钟",
+				"第 2/5 次提醒",
+			},
+		},
+		{
+			name: "user-edited-shorter",
+			tpl:  "[WOGO]\n会话 %d 分钟没动静了，快看第 %d/%d 次提醒。\n—— 任务完了就调 wogo_pause。",
+			wantSubs: []string{
+				"[WOGO]",
+				"会话 4 分钟没动静了", // 240s / 60 = 4 minutes
+				"第 2/5 次提醒",
+				"任务完了就调 wogo_pause",
+			},
+		},
+		{
+			name: "multi-line-without-placeholders",
+			tpl:  "第一行\n第二行\n第三行",
+			wantSubs: []string{
+				"第一行",
+				"第二行",
+				"第三行",
+			},
+		},
+		{
+			name: "english-with-aborted-list",
+			tpl: "[WOGO]\n\nThe current task has made no real progress for %d minutes.\nThis is reminder %d/%d. Sessions aborted in this round: %s.",
+			wantSubs: []string{
+				"[WOGO]",
+				"no real progress for 4 minutes",
+				"reminder 2/5",
+				"Sessions aborted in this round: ses_a, ses_b",
+			},
+		},
+		{
+			name: "english-empty-aborted-falls-back-to-none",
+			tpl:  "[WOGO]\nAborted: %s.",
+			wantSubs: []string{
+				"[WOGO]",
+				"Aborted: none.",
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			aborted := "ses_a, ses_b"
+			if tc.name == "english-empty-aborted-falls-back-to-none" {
+				aborted = ""
+			}
+			got := ReminderText(tc.tpl, 240, 2, 5, aborted)
+			for _, w := range tc.wantSubs {
+				if !strings.Contains(got, w) {
+					t.Errorf("rendered text missing %q\n--- got ---\n%s\n-----------", w, got)
+				}
+			}
+		})
+	}
+}
