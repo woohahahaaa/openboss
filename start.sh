@@ -1,0 +1,152 @@
+#!/usr/bin/env sh
+# start.sh — Launch WOGO in PRODUCTION mode.
+#
+# Builds the web front-end (web/dist), builds/installs the central Go binary,
+# starts the central service on a dynamic loopback port, then serves the built
+# UI on the fixed web port (default 28003) via Vite preview. Vite proxies /api/*
+# to central's dynamic port, so the browser talks to a single origin.
+#
+# Usage:
+#   ./start.sh          # build frontend + start backend + serve UI, wait for health
+#   ./start.sh --status # show pid / port / logs
+#   ./start.sh --stop   # stop the UI server (backend managed separately)
+#
+# Ports:
+#   WEB_PORT   fixed UI port        (default 28003)
+#   backend    dynamic loopback port (written to ~/.wogo/port; bridge+proxy read it)
+
+set -eu
+
+ROOT_DIR=$(cd "$(dirname "$0")" && pwd)
+cd "$ROOT_DIR"
+
+WEB_PORT="${WEB_PORT:-28003}"
+WEB_LOG="/tmp/wogo-web.log"
+WEB_PID_FILE="/tmp/wogo-web.pid"
+API_PORT_FILE="$HOME/.wogo/port"
+
+need() {
+  command -v "$1" >/dev/null 2>&1 || {
+    echo "[start] missing tool: $1" >&2
+    exit 1
+  }
+}
+
+wait_port() {
+  i=0
+  while [ "$i" -lt "$2" ]; do
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1 && return 0
+    i=$((i + 1))
+    sleep 1
+  done
+  return 1
+}
+
+read_api_port() {
+  if [ -f "$API_PORT_FILE" ]; then
+    tr -d '[:space:]' < "$API_PORT_FILE"
+  else
+    echo ""
+  fi
+}
+
+start_ui() {
+  echo "[start] serving web UI on port $WEB_PORT (vite preview)..."
+  (cd web && WOGO_PORT="$(read_api_port)" nohup ./node_modules/.bin/vite preview \
+    --outDir dist >"$WEB_LOG" 2>&1 &)
+  sleep 1
+  pgrep -f "vite preview" | tail -1 > "$WEB_PID_FILE"
+}
+
+do_start() {
+  need go
+  need node
+  need lsof
+  need curl
+
+  if lsof -nP -iTCP:"$WEB_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "[start] port $WEB_PORT is occupied; killing leftover UI server..."
+    lsof -nP -iTCP:"$WEB_PORT" -sTCP:LISTEN -t 2>/dev/null | while read -r p; do
+      kill "$p" 2>/dev/null || true
+    done
+    sleep 1
+  fi
+
+  echo "[start] building frontend (production bundle)..."
+  (cd web && npm run build)
+
+  echo "[start] building central binary..."
+  (cd central && go build -o ../bin/wogo .)
+
+  echo "[start] starting central service (dynamic port)..."
+  ./bin/wogo start || true
+
+  echo "[start] waiting for central API..."
+  i=0
+  while [ "$i" -lt 30 ]; do
+    api_port="$(read_api_port)"
+    if [ -n "$api_port" ] && curl -sf "http://127.0.0.1:$api_port/api/state" >/dev/null 2>&1; then
+      break
+    fi
+    i=$((i + 1))
+    sleep 1
+  done
+  api_port="$(read_api_port)"
+  if [ -z "$api_port" ]; then
+    echo "[start] central API not ready; see /tmp/wogo.log" >&2
+    exit 1
+  fi
+  echo "[start] central API on port $api_port"
+
+  start_ui
+
+  wait_port "$WEB_PORT" 30 || {
+    echo "[start] web UI not listening on $WEB_PORT; see $WEB_LOG" >&2
+    exit 1
+  }
+
+  health=$(curl -sS "http://127.0.0.1:$WEB_PORT/api/state" 2>/dev/null || echo unreachable)
+  echo "[start] backend health: ${health:0:60}"
+
+  LAN_IF=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
+  LAN=$(ipconfig getifaddr "$LAN_IF" 2>/dev/null || true)
+  echo "[start] WOGO ready (production): http://127.0.0.1:$WEB_PORT"
+  [ -n "$LAN" ] && echo "[start] LAN access:  http://$LAN:$WEB_PORT"
+}
+
+do_status() {
+  echo "-- web UI (port $WEB_PORT) --"
+  if [ -f "$WEB_PID_FILE" ] && kill -0 "$(cat "$WEB_PID_FILE")" 2>/dev/null; then
+    echo "  pid: $(cat "$WEB_PID_FILE")"
+  else
+    echo "  not running"
+  fi
+  echo "-- central --"
+  api_port="$(read_api_port)"
+  echo "  api port: ${api_port:-unknown}"
+  if [ -n "$api_port" ]; then
+    curl -sf "http://127.0.0.1:$api_port/api/state" >/dev/null 2>&1 && echo "  status: running" || echo "  status: stopped"
+  else
+    echo "  status: stopped"
+  fi
+}
+
+do_stop() {
+  if [ -f "$WEB_PID_FILE" ] && kill -0 "$(cat "$WEB_PID_FILE")" 2>/dev/null; then
+    kill "$(cat "$WEB_PID_FILE")" 2>/dev/null || true
+    rm -f "$WEB_PID_FILE"
+    echo "[start] stopped web UI server"
+  else
+    echo "[start] web UI server not running"
+  fi
+}
+
+case "${1:-start}" in
+  --status|status) do_status ;;
+  --stop|stop)     do_stop ;;
+  start|"")        do_start ;;
+  *)
+    echo "Usage: $0 [start|--status|--stop]" >&2
+    exit 2
+    ;;
+esac

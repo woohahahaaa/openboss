@@ -1,0 +1,143 @@
+#!/usr/bin/env sh
+# start-dev.sh — Launch WOGO in DEVELOPMENT mode (hot reload).
+#
+# Starts the central Go service on a dynamic loopback port and the Vite dev
+# server (HMR) on the fixed web port (default 28003). Vite proxies /api/* to
+# central's dynamic port, so the browser talks to a single origin.
+#
+# Usage:
+#   ./start-dev.sh          # start backend + vite dev server, wait for ports
+#   ./start-dev.sh --status # show pid / port / logs
+#   ./start-dev.sh --stop   # stop both servers
+#
+# Ports:
+#   WEB_PORT   fixed UI port        (default 28003)
+#   backend    dynamic loopback port (written to ~/.wogo/port; bridge+proxy read it)
+
+set -eu
+
+ROOT_DIR=$(cd "$(dirname "$0")" && pwd)
+cd "$ROOT_DIR"
+
+WEB_PORT="${WEB_PORT:-28003}"
+WEB_LOG="/tmp/wogo-web-dev.log"
+WEB_PID_FILE="/tmp/wogo-web-dev.pid"
+API_PORT_FILE="$HOME/.wogo/port"
+
+need() {
+  command -v "$1" >/dev/null 2>&1 || {
+    echo "[start-dev] missing tool: $1" >&2
+    exit 1
+  }
+}
+
+wait_port() {
+  i=0
+  while [ "$i" -lt "$2" ]; do
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1 && return 0
+    i=$((i + 1))
+    sleep 1
+  done
+  return 1
+}
+
+read_api_port() {
+  if [ -f "$API_PORT_FILE" ]; then
+    tr -d '[:space:]' < "$API_PORT_FILE"
+  else
+    echo ""
+  fi
+}
+
+do_start() {
+  need go
+  need node
+  need lsof
+  need curl
+
+  if lsof -nP -iTCP:"$WEB_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "[start-dev] port $WEB_PORT is occupied; killing leftover dev server..."
+    lsof -nP -iTCP:"$WEB_PORT" -sTCP:LISTEN -t 2>/dev/null | while read -r p; do
+      kill "$p" 2>/dev/null || true
+    done
+    sleep 1
+  fi
+
+  echo "[start-dev] building central binary..."
+  (cd central && go build -o ../bin/wogo .)
+
+  echo "[start-dev] starting central service (dynamic port)..."
+  ./bin/wogo start || true
+
+  echo "[start-dev] waiting for central API..."
+  i=0
+  while [ "$i" -lt 30 ]; do
+    api_port="$(read_api_port)"
+    if [ -n "$api_port" ] && curl -sf "http://127.0.0.1:$api_port/api/state" >/dev/null 2>&1; then
+      break
+    fi
+    i=$((i + 1))
+    sleep 1
+  done
+  api_port="$(read_api_port)"
+  if [ -z "$api_port" ]; then
+    echo "[start-dev] central API not ready; see /tmp/wogo.log" >&2
+    exit 1
+  fi
+  echo "[start-dev] central API on port $api_port"
+
+  echo "[start-dev] launching Vite dev server (hot reload) on port $WEB_PORT..."
+  (cd web && WOGO_PORT="$api_port" nohup ./node_modules/.bin/vite >"$WEB_LOG" 2>&1 &)
+  sleep 1
+  pgrep -f "vite.*$ROOT_DIR/web" | tail -1 > "$WEB_PID_FILE"
+
+  wait_port "$WEB_PORT" 30 || {
+    echo "[start-dev] dev server not listening on $WEB_PORT; see $WEB_LOG" >&2
+    exit 1
+  }
+
+  health=$(curl -sS "http://127.0.0.1:$WEB_PORT/api/state" 2>/dev/null || echo unreachable)
+  echo "[start-dev] backend health: ${health:0:60}"
+
+  LAN_IF=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
+  LAN=$(ipconfig getifaddr "$LAN_IF" 2>/dev/null || true)
+  echo "[start-dev] WOGO dev ready: http://127.0.0.1:$WEB_PORT  (hot reload)"
+  [ -n "$LAN" ] && echo "[start-dev] LAN access:  http://$LAN:$WEB_PORT"
+}
+
+do_status() {
+  echo "-- vite dev (port $WEB_PORT) --"
+  if [ -f "$WEB_PID_FILE" ] && kill -0 "$(cat "$WEB_PID_FILE")" 2>/dev/null; then
+    echo "  pid: $(cat "$WEB_PID_FILE")"
+  else
+    echo "  not running"
+  fi
+  echo "-- central --"
+  api_port="$(read_api_port)"
+  echo "  api port: ${api_port:-unknown}"
+  if [ -n "$api_port" ]; then
+    curl -sf "http://127.0.0.1:$api_port/api/state" >/dev/null 2>&1 && echo "  status: running" || echo "  status: stopped"
+  else
+    echo "  status: stopped"
+  fi
+}
+
+do_stop() {
+  if [ -f "$WEB_PID_FILE" ] && kill -0 "$(cat "$WEB_PID_FILE")" 2>/dev/null; then
+    kill "$(cat "$WEB_PID_FILE")" 2>/dev/null || true
+    rm -f "$WEB_PID_FILE"
+    echo "[start-dev] stopped vite dev server"
+  else
+    echo "[start-dev] vite dev server not running"
+  fi
+}
+
+case "${1:-start}" in
+  --status|status) do_status ;;
+  --stop|stop)     do_stop ;;
+  start|"")        do_start ;;
+  *)
+    echo "Usage: $0 [start|--status|--stop]" >&2
+    exit 2
+    ;;
+esac
