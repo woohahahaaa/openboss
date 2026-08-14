@@ -290,10 +290,16 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				fields = append(fields, fieldJSON{Key: f.Key, Label: f.Label, Help: f.Help, Min: f.Min, Max: f.Max, Value: f.Get(cfg)})
 			}
 			path, _ := config.Path()
-			_ = json.NewEncoder(w).Encode(map[string]any{"fields": fields, "path": path, "version": Version})
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"fields":       fields,
+				"path":         path,
+				"version":      Version,
+				"reminderText": cfg.ReminderText,
+			})
 		case http.MethodPost:
 			var req struct {
-				Values map[string]int `json:"values"`
+				Values       map[string]int `json:"values"`
+				ReminderText string         `json:"reminderText"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				http.Error(w, "bad body", http.StatusBadRequest)
@@ -324,6 +330,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			if !valid {
 				return
 			}
+			if req.ReminderText != "" {
+				cfg.ReminderText = req.ReminderText
+			}
 			if err := config.Save(cfg); err != nil {
 				http.Error(w, "save: "+err.Error(), http.StatusInternalServerError)
 				return
@@ -343,9 +352,57 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		}
 		plugins := []pluginJSON{
 			{Name: "opencode", Status: "已安装", Detail: "插件: opencode\n安装状态: 已安装\n\n[重新安装]\n自动安装（可用）\n手动安装（暂未开发）"},
-			{Name: "opencl", Status: "未开发", Detail: "插件: opencl\n安装状态: 未开发\n暂未开发"},
+			{Name: "open ENCLAW", Status: "未开发", Detail: "插件: open ENCLAW\n安装状态: 未开发\n暂未开发"},
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"plugins": plugins})
+	})
+
+	// 5e. Per-session edit: persist a quiet-time override and/or pause state
+	// from the session-edit modal in the React UI.
+	ws.RegisterHandler("/api/session/update", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			SessionID    string `json:"sessionID"`
+			QuietSeconds *int   `json:"quietSeconds"`
+			Paused       *bool  `json:"paused"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		if req.SessionID == "" {
+			http.Error(w, "sessionID required", http.StatusBadRequest)
+			return
+		}
+		if _, ok := sh.Find(req.SessionID); !ok {
+			http.Error(w, "session not found", http.StatusNotFound)
+			return
+		}
+		if req.QuietSeconds != nil {
+			secs := *req.QuietSeconds
+			if secs < 0 {
+				http.Error(w, "quietSeconds must be >= 0", http.StatusBadRequest)
+				return
+			}
+			if err := ov.Set(req.SessionID, secs, protocol.Now()); err != nil {
+				http.Error(w, "override write: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+			if node, ok := sh.Find(req.SessionID); ok {
+				node.QuietSeconds = secs
+			}
+		}
+		if req.Paused != nil {
+			if *req.Paused {
+				sh.Pause(req.SessionID, protocol.Now())
+			} else {
+				sh.Revive(req.SessionID)
+			}
+		}
+		w.WriteHeader(http.StatusOK)
 	})
 
 	// 6. Reminder queue, fed by the poller, sending through the bridge.

@@ -4,12 +4,20 @@ import type { CentralState } from '@/lib/types';
 import { countNodes } from '@/lib/tree';
 import { fetchConfig, saveConfig, fetchPlugins, type ConfigField, type PluginInfo } from '@/lib/api';
 
-type Tab = 'status' | 'plugin' | 'config';
+type Tab = 'status' | 'config';
 
 const TABS: { id: Tab; label: string }[] = [
     { id: 'status', label: '运行状态' },
-    { id: 'plugin', label: '插件管理' },
     { id: 'config', label: '全局变量配置' },
+];
+
+type View = 'main' | 'plugin';
+
+type PluginTab = 'catalog' | 'installing';
+
+const PLUGIN_NAV: { id: PluginTab; label: string }[] = [
+    { id: 'catalog', label: '插件列表' },
+    { id: 'installing', label: '安装插件' },
 ];
 
 interface SettingsModalProps {
@@ -19,24 +27,58 @@ interface SettingsModalProps {
 
 export function SettingsModal({ state, onClose }: SettingsModalProps) {
     const [tab, setTab] = useState<Tab>('status');
+    const [view, setView] = useState<View>('main');
+    const [pluginTab, setPluginTab] = useState<PluginTab>('catalog');
+
+    const title = view === 'plugin' ? '插件管理' : '系统设置';
 
     return (
-        <ModalOverlay title="系统设置" onClose={onClose} size="large">
-            <div className="wg-modal-nav">
-                {TABS.map((t) => (
-                    <div
-                        key={t.id}
-                        className={`wg-row ${tab === t.id ? 'active' : ''}`}
-                        onClick={() => setTab(t.id)}
-                    >
-                        <span className="wg-row-label">{t.label}</span>
+        <ModalOverlay title={title} onClose={onClose} size="large" onBack={view === 'plugin' ? () => setView('main') : undefined}>
+            <div className="wg-settings-body">
+                {view === 'main' ? (
+                    <div className="wg-modal-nav">
+                        {TABS.map((t) => (
+                            <div
+                                key={t.id}
+                                className={`wg-row ${tab === t.id ? 'active' : ''}`}
+                                onClick={() => setTab(t.id)}
+                            >
+                                <span className="wg-row-label">{t.label}</span>
+                            </div>
+                        ))}
+                        <div
+                            className="wg-row"
+                            onClick={() => setView('plugin')}
+                        >
+                            <span className="wg-row-label">插件管理</span>
+                        </div>
                     </div>
-                ))}
-            </div>
-            <div className="wg-modal-nav-pane">
-                {tab === 'status' && <StatusPanel state={state} />}
-                {tab === 'plugin' && <PluginPanel />}
-                {tab === 'config' && <ConfigPanel />}
+                ) : (
+                    <div className="wg-modal-nav">
+                        {PLUGIN_NAV.map((t) => (
+                            <div
+                                key={t.id}
+                                className={`wg-row ${pluginTab === t.id ? 'active' : ''}`}
+                                onClick={() => setPluginTab(t.id)}
+                            >
+                                <span className="wg-row-label">{t.label}</span>
+                            </div>
+                        ))}
+                    </div>
+                )}
+                <div className="wg-modal-nav-pane">
+                    {view === 'main' ? (
+                        <>
+                            {tab === 'status' && <StatusPanel state={state} />}
+                            {tab === 'config' && <ConfigPanel />}
+                        </>
+                    ) : (
+                        <>
+                            {pluginTab === 'catalog' && <PluginPanel />}
+                            {pluginTab === 'installing' && <PluginInstallPanel />}
+                        </>
+                    )}
+                </div>
             </div>
         </ModalOverlay>
     );
@@ -78,7 +120,6 @@ function PluginPanel() {
 
     return (
         <div>
-            <div className="wg-section-title">插件管理</div>
             <div className="wg-plugin-split">
                 <div className="wg-plugin-list">
                     {plugins.length === 0 ? (
@@ -108,11 +149,23 @@ function PluginPanel() {
     );
 }
 
+function PluginInstallPanel() {
+    return (
+        <div>
+            <div className="wg-section-title">安装插件</div>
+            <p className="wg-note">
+                自动安装功能开发中。目前已检测到以下已安装的 Agent 软件：
+            </p>
+        </div>
+    );
+}
+
 function ConfigPanel() {
     const [fields, setFields] = useState<ConfigField[] | null>(null);
     const [path, setPath] = useState('');
     const [msg, setMsg] = useState('');
     const [values, setValues] = useState<Record<string, string>>({});
+    const [reminderText, setReminderText] = useState('');
 
     useEffect(() => {
         void fetchConfig().then((snap) => {
@@ -123,6 +176,7 @@ function ConfigPanel() {
             setFields(snap.fields);
             setPath(snap.path);
             setValues(Object.fromEntries(snap.fields.map((f) => [f.key, String(f.value)])));
+            setReminderText(snap.reminderText ?? '');
         });
     }, []);
 
@@ -146,7 +200,7 @@ function ConfigPanel() {
             }
             out[f.key] = v;
         }
-        const err = await saveConfig(out);
+        const err = await saveConfig(out, reminderText);
         setMsg(err ? `保存失败: ${err}` : '已保存（重启 central 后生效）');
     };
 
@@ -170,6 +224,19 @@ function ConfigPanel() {
                             {f.help && <div className="wg-help">{f.help}</div>}
                         </div>
                     ))}
+                    <div className="wg-field">
+                        <label htmlFor="reminder-text">提示语（提醒模板）</label>
+                        <textarea
+                            id="reminder-text"
+                            className="wg-input wg-textarea"
+                            rows={8}
+                            value={reminderText}
+                            onChange={(e) => setReminderText(e.target.value)}
+                        />
+                        <div className="wg-help">
+                            %d 为占位符：依次为已静默分钟数、当前提醒次数、每会话最大提醒次数。
+                        </div>
+                    </div>
                     <div className="wg-note">配置文件: {path}，也可直接编辑该文件</div>
                     {msg && <div className="wg-msg">{msg}</div>}
                     <div className="wg-modal-actions-row">

@@ -799,3 +799,439 @@
     outline: none;
     border-color: var(--ring);
 }
+
+/* ===== Settings modal: horizontal left-nav + right-pane layout ===== */
+/* The modal body itself is a horizontal flex so the fixed-width nav
+   column sits on the left and the scrollable pane fills the right. */
+.wg-settings-body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+/* Left nav column: vertical list of rows (not the top horizontal bar). */
+.wg-modal-nav {
+    width: 168px;
+    flex-shrink: 0;
+    border-right: 1px solid var(--border);
+    padding: 4px 0;
+    overflow-y: auto;
+}
+.wg-modal-nav .wg-row {
+    padding: 9px 14px;
+    cursor: pointer;
+    font-size: 14px;
+    border-left: 2px solid transparent;
+}
+.wg-modal-nav .wg-row:hover {
+    background: color-mix(in oklab, var(--muted) 40%, transparent);
+}
+.wg-modal-nav .wg-row.active {
+    background: var(--muted);
+    border-left-color: var(--primary);
+    font-weight: 600;
+}
+.wg-modal-nav-pane {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    padding: 4px 18px 18px;
+}
+/* Back button shown at the left of the title in sub-pages. */
+.wg-modal-back {
+    background: transparent;
+    border: 0;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2px;
+    margin-right: 8px;
+}
+.wg-modal-back:hover {
+    color: var(--foreground);
+    background: var(--muted);
+}
+.wg-modal-head .wg-modal-title {
+    display: inline-flex;
+    align-items: center;
+}
+/* Multi-line reminder textarea in the config panel. */
+.wg-textarea {
+    width: 100%;
+    min-height: 120px;
+    resize: vertical;
+    background: var(--background);
+    border: 1px solid var(--border);
+    color: var(--foreground);
+    padding: 8px 10px;
+    font-size: 14px;
+    font-family: inherit;
+    line-height: 1.6;
+}
+.wg-textarea:focus {
+    outline: none;
+    border-color: var(--ring);
+}
+
+/* ------------------------------------------------------------------ *
+ *  SheetTree — tree hierarchy, status lights, dimmed meta, edit modal
+ *  Appended by the SheetTree rework. Overrides/extensions only; the base
+ *  .wg-session* rules above are preserved for other consumers.
+ * ------------------------------------------------------------------ */
+
+/* Tree row becomes a flex row: left guide rail + content. */
+.wg-tree-body .wg-session {
+    display: flex;
+    align-items: stretch;
+    padding: 6px 12px 6px 0;
+    border-left-width: 0;
+}
+.wg-tree-body .wg-session.active {
+    border-left-color: transparent;
+}
+
+/* Guide rail: one fixed-width cell per depth (ancestors) + the current node's elbow. */
+.wg-tree-guides {
+    display: flex;
+    flex-shrink: 0;
+}
+.wg-guide-cell {
+    width: 14px;
+    flex-shrink: 0;
+    border-left: 1px solid transparent;
+}
+.wg-guide-vert {
+    border-left: 1px solid color-mix(in oklab, var(--foreground) 16%, transparent);
+}
+.wg-guide-elbow {
+    border-left: 1px solid color-mix(in oklab, var(--foreground) 16%, transparent);
+    border-bottom: 1px solid color-mix(in oklab, var(--foreground) 16%, transparent);
+}
+
+.wg-session-content {
+    flex: 1;
+    min-width: 0;
+}
+
+/* Collapse / expand caret. */
+.wg-caret {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    background: none;
+    border: none;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    flex-shrink: 0;
+    border-radius: 3px;
+}
+.wg-caret:hover {
+    color: var(--foreground);
+    background: color-mix(in oklab, var(--muted) 60%, transparent);
+}
+.wg-caret-spacer {
+    width: 16px;
+    flex-shrink: 0;
+}
+
+/* Small status light (replaces the old big `■` in the title). */
+.wg-status-light {
+    width: 7px;
+    height: 7px;
+    border-radius: 1px;
+    flex-shrink: 0;
+    display: inline-block;
+}
+.wg-status-light-running   { background: oklch(0.8 0 0); }
+.wg-status-light-paused    { background: var(--muted-foreground); }
+.wg-status-light-reminding { background: oklch(0.75 0.08 60); }
+.wg-status-light-archived  { background: oklch(0.4 0 0); }
+.wg-status-light-stuck     { background: var(--destructive); }
+.wg-status-light-idle      { background: oklch(0.55 0 0); }
+
+/* Subordinate (dimmed) meta line. */
+.wg-tree-body .wg-session-meta {
+    color: var(--muted-foreground);
+    opacity: 0.82;
+}
+
+/* Session edit modal field styling. */
+.wg-session-edit {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    padding: 2px 0 6px;
+}
+.wg-session-edit-id {
+    font-weight: 600;
+    font-size: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 6px 10px;
+    background: var(--muted);
+    border-radius: 4px;
+    color: var(--foreground);
+}
+.wg-session-edit-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.wg-session-edit-label {
+    font-size: 12px;
+    color: var(--muted-foreground);
+    font-weight: 500;
+    letter-spacing: 0.02em;
+}
+.wg-session-edit-hint {
+    font-size: 12px;
+    color: var(--muted-foreground);
+    opacity: 0.8;
+}
+.wg-session-edit-toggle {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 0;
+    border-top: 1px solid var(--border);
+}
+.wg-session-edit-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    font-size: 13px;
+}
+.wg-session-edit-switch input {
+    width: 15px;
+    height: 15px;
+    accent-color: var(--primary);
+    cursor: pointer;
+}
+.wg-session-edit-switch-text {
+    color: var(--foreground);
+}
+
+/* =====================================================================
+   AgentSidebar rework (sidebar-specific overrides — do not affect other
+   features). Appended as a separate block; base .wg-agent-* / .wg-proc-*
+   rules above are left intact.
+   ===================================================================== */
+
+/* Version footer: left-align with the settings/notification links.
+   Overrides the prior `text-align: center` on .wg-sidebar-version. */
+.wg-sidebar-version {
+    text-align: left;
+    padding: 8px 16px;
+}
+
+/* Right cluster on the collapsed agent head: monitored [PID x] + count. */
+.wg-agent-collapsed {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    white-space: nowrap;
+}
+
+/* Gear (settings) button that replaces the process count on hover. */
+.wg-agent-settings {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    margin-left: 4px;
+    flex-shrink: 0;
+    border-radius: 6px;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+}
+.wg-agent-head:hover .wg-agent-settings,
+.wg-agent-settings:focus-visible {
+    opacity: 1;
+}
+.wg-agent-settings:hover {
+    background: var(--sidebar-accent);
+    color: var(--foreground);
+}
+.wg-agent-settings:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+}
+
+/* Process square marker — small (6-8px) filled square, gray by default,
+   green when the process is the currently selected/monitored one. Replaces
+   the old `›` caret. */
+.wg-proc-marker {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    background: var(--muted-foreground);
+    flex-shrink: 0;
+}
+.wg-proc-marker.active {
+    background: var(--success, #22c55e);
+}
+
+/* [PID x] collapsed display (left side of the collapsed agent head). */
+.wg-proc-id {
+    color: var(--muted-foreground);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    font-family: var(--font-mono), ui-monospace, monospace;
+    white-space: nowrap;
+}
+
+/* PID label inside an expanded process row (kept distinct from the
+   collapsed bracket — right-aligned on the row). */
+.wg-proc-pid {
+    color: var(--muted-foreground);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    font-family: var(--font-mono), ui-monospace, monospace;
+    margin-left: auto;
+    white-space: nowrap;
+}
+
+/* AgentSettingsModal body — mirrors the 插件管理 → <agent> module. */
+.wg-agent-settings-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.wg-agent-settings-nav {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    align-self: flex-start;
+    padding: 4px 8px;
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground);
+    font-size: 13px;
+    font-family: inherit;
+    cursor: pointer;
+    border-radius: 6px;
+}
+.wg-agent-settings-nav:hover {
+    background: var(--muted);
+    color: var(--foreground);
+}
+
+/* ---- System notification bar ---- */
+/* Repurposed .wg-helpbar as a full-width system notification bar. Keeps the
+   neutral bar look when empty; colors the bar for error / success notices. */
+
+.wg-helpbar {
+    align-items: center;
+    gap: 10px;
+    flex-wrap: nowrap;
+    overflow: hidden;
+    cursor: pointer;
+}
+
+.wg-helpbar-bell {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    padding: 3px;
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    user-select: none;
+}
+.wg-helpbar-bell:hover {
+    color: var(--foreground);
+    background: var(--muted);
+}
+
+.wg-helpbar-msg {
+    color: black;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.wg-helpbar-empty {
+    color: var(--muted-foreground);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Error notification: vivid red background, black text. */
+.wg-helpbar[data-kind='error'] {
+    background: oklch(0.65 0.22 25);
+    color: black;
+}
+/* Success / security notification: green background, black text. */
+.wg-helpbar[data-kind='success'] {
+    background: oklch(0.8 0.17 150);
+    color: black;
+}
+
+/* Left-aligned bridge version (replaces the former right-aligned block). */
+.wg-statusbar-version {
+    margin-left: 0;
+}
+
+/* ---- iPad viewport-height fix ---- */
+/* 100vh overflows when mobile browser chrome hides; fall back to 100vh first
+   (older browsers), then override with dynamic viewport height where supported. */
+.wg-root {
+    height: 100vh;
+    height: 100dvh;
+}
+.wg-shell {
+    height: 100vh;
+    height: 100dvh;
+}
+/* ---- AgentSidebar rework overrides (appended) ---- */
+
+/* Settings gear: always visible, not only on row hover. */
+.wg-agent-settings {
+    opacity: 1;
+}
+
+/* Sub-process rows: show agent name + PID (name first, PID follows). */
+.wg-proc {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+}
+.wg-proc-name {
+    font-weight: 600;
+}
+.wg-proc-id {
+    color: var(--muted-foreground);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    margin-left: auto;
+}
+
+/*'
+
+* Internal padding for the sidebar and the session (right) pane
+* so the tree rows don't butt against the edges.
+*/
+.wg-sidebar,
+.wg-tree-body {
+    padding: 8px;
+}
+
+/*'

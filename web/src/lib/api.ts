@@ -14,6 +14,7 @@ export interface ConfigSnapshot {
     fields: ConfigField[];
     path: string;
     version: string;
+    reminderText: string;
 }
 
 export interface PluginInfo {
@@ -32,12 +33,19 @@ export async function fetchConfig(): Promise<ConfigSnapshot | null> {
     }
 }
 
-export async function saveConfig(values: Record<string, number>): Promise<string | null> {
+export async function saveConfig(
+    values: Record<string, number>,
+    reminderText?: string,
+): Promise<string | null> {
     try {
         const res = await fetch('/api/config', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ values }),
+            body: JSON.stringify(
+                reminderText !== undefined
+                    ? { values, reminderText }
+                    : { values },
+            ),
         });
         if (!res.ok) return (await res.text()) || '保存失败';
         return null;

@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react';
 import { AppShell } from '@/components/AppShell';
 import { AgentSidebar } from '@/components/AgentSidebar';
 import { StatusBar } from '@/components/StatusBar';
-import { HelpBar } from '@/components/HelpBar';
+import { HelpBar, type SystemNotification } from '@/components/HelpBar';
 import { SheetTree, flattenTree } from '@/components/SheetTree';
+import type { SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import { BridgeInfoModal } from '@/components/modals/BridgeInfoModal';
 import { SettingsModal } from '@/components/modals/SettingsModal';
 import { NotificationsModal } from '@/components/modals/NotificationsModal';
@@ -67,6 +68,27 @@ export function App() {
         // Placeholder — wire to a backend endpoint when one exists.
     ];
 
+    // System notification surfaced in the bottom bar (error → red, success → green).
+    const [systemNotification, setSystemNotification] = useState<SystemNotification | null>(null);
+
+    const handleSaveSession = async (updates: SessionEditUpdates) => {
+        const body = JSON.stringify({
+            sessionID: updates.sessionID,
+            quietSeconds: updates.quietSeconds,
+            paused: updates.paused,
+        });
+        const ok = await fetch('/api/session/update', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body,
+        }).then((r) => r.ok).catch(() => false);
+        setSystemNotification(
+            ok
+                ? { id: Date.now().toString(), text: 'Session 已更新', kind: 'success' }
+                : { id: Date.now().toString(), text: 'Session 更新失败', kind: 'error' },
+        );
+    };
+
     return (
         <AppShell
             sidebar={
@@ -75,7 +97,6 @@ export function App() {
                     selectedPID={selectedPID}
                     onSelectProcess={handleSelectProcess}
                     onOpenSettings={() => setModal('settings')}
-                    onOpenNotifications={() => setModal('notifications')}
                     version={version}
                     expandedAgent={expandedAgent}
                     onToggleAgent={handleToggleAgent}
@@ -83,21 +104,14 @@ export function App() {
             }
             statusbar={
                 <StatusBar
-                    process={activeProcess}
                     bridgeVersion={bridgeVersion}
                     onOpenBridge={() => setModal('bridge')}
-                    connected={connected}
                 />
             }
             helpbar={
                 <HelpBar
-                    items={[
-                        { label: '切换 Agent', keys: ['点击'] },
-                        { label: '展开进程', keys: ['▸'] },
-                        { label: '设置', keys: ['S'] },
-                        { label: 'Bridge', keys: ['B'] },
-                        { label: '通知', keys: ['N'] },
-                    ]}
+                    notification={systemNotification}
+                    onOpenNotifications={() => setModal('notifications')}
                 />
             }
         >
@@ -107,14 +121,11 @@ export function App() {
                     <span className="wg-content-title">
                         {activeProcess ? activeProcess.agent : 'Sessions'}
                     </span>
-                    {activeProcess && (
-                        <span className="wg-content-sub">PID {activeProcess.parentPID}</span>
-                    )}
-                    <span className="wg-content-sub" style={{ marginLeft: 'auto' }}>
+                    <span className="wg-content-sub">
                         {flat.length} session
                     </span>
                 </div>
-                <SheetTree flat={flat} />
+                <SheetTree flat={flat} onSaveSession={handleSaveSession} />
             </div>
 
             {modal === 'settings' && (

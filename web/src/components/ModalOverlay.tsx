@@ -20,6 +20,8 @@ interface ModalOverlayProps {
     actions?: ModalAction[];
     children: ReactNode;
     closeLabel?: string;
+    /** Optional back button shown at the left of the title (sub-navigation). */
+    onBack?: () => void;
 }
 
 /**
@@ -38,6 +40,7 @@ export function ModalOverlay({
     actions = [],
     children,
     closeLabel = '关闭',
+    onBack,
 }: ModalOverlayProps) {
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
@@ -62,6 +65,17 @@ export function ModalOverlay({
         >
             <div className={`wg-modal ${size === 'large' ? 'large' : size === 'small' ? 'small' : ''}`}>
                 <div className="wg-modal-head">
+                    {onBack && (
+                        <button
+                            type="button"
+                            className="wg-modal-back"
+                            onClick={onBack}
+                            aria-label="返回"
+                            title="返回"
+                        >
+                            <ModalBackIcon />
+                        </button>
+                    )}
                     <h2 className="wg-modal-title">{title}</h2>
                     <button
                         type="button"
