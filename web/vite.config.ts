@@ -26,7 +26,7 @@ function readWogoPort(): number {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const targetPort = Number(env.WOGO_PORT) || readWogoPort();
-  const WEB_PORT = Number(env.WEB_PORT) || 28003;
+  const WEB_PORT = Number(env.WEB_PORT) || 18006;
 
   const proxy = {
     '/api': {

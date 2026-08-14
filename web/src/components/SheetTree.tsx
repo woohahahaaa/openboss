@@ -95,11 +95,12 @@ export function SheetTree({
 
     return (
         <div className="wg-tree-body">
-            {roots.map((t) => (
+            {roots.map((t, index) => (
                 <TreeNodeRow
                     key={t.node.sessionID}
                     t={t}
-                    guides={[]}
+                    ancestorContinuations={[]}
+                    isLastSibling={index === roots.length - 1}
                     activeID={activeID}
                     collapsed={collapsed}
                     onToggle={toggle}
@@ -125,7 +126,7 @@ export function SheetTree({
 
 function TreeNodeRow({
     t,
-    guides,
+    isLastSibling,
     activeID,
     collapsed,
     onToggle,
@@ -133,7 +134,7 @@ function TreeNodeRow({
     reminderLimit,
 }: {
     t: TreeNode;
-    guides: boolean[];
+    isLastSibling: boolean;
     activeID?: string;
     collapsed: ReadonlySet<string>;
     onToggle: (id: string) => void;
@@ -144,9 +145,12 @@ function TreeNodeRow({
     const label = node.sessionName || abbreviate(node.sessionID);
     const meta = metaLine(node, reminderLimit);
     const isCollapsed = collapsed.has(node.sessionID);
-    const hasChildren = !!node.children?.length;
+    const hasChildren = !!t.children.length;
     const isOpen = hasChildren && !isCollapsed;
     const status = nodeStatus(node);
+    const connector =
+        t.depth === 0 ? 'root' : isLastSibling ? 'last' : 'tee';
+    const showOwnTrunk = hasChildren;
 
     return (
         <Fragment>
@@ -156,10 +160,13 @@ function TreeNodeRow({
                 title={node.sessionID}
             >
                 <div className="wg-tree-guides" aria-hidden="true">
-                    {guides.map((draw, i) => (
-                        <span key={i} className={`wg-guide-cell ${draw ? 'wg-guide-vert' : ''}`} />
+                    {Array.from({ length: Math.max(0, t.depth - 1) }).map((_, i) => (
+                        <span key={i} className="wg-guide-cell" />
                     ))}
-                    <span className="wg-guide-cell wg-guide-elbow" />
+                    {connector !== 'root' && (
+                        <span className={`wg-guide-cell wg-guide-conn ${connector}`} />
+                    )}
+                    {showOwnTrunk && <span className="wg-guide-cell wg-guide-trunk" />}
                 </div>
 
                 <div className="wg-session-content">
@@ -195,11 +202,11 @@ function TreeNodeRow({
             </div>
 
             {isOpen &&
-                t.children.map((c) => (
+                t.children.map((c, index) => (
                     <TreeNodeRow
                         key={c.node.sessionID}
                         t={c}
-                        guides={[...guides, true]}
+                        isLastSibling={index === t.children.length - 1}
                         activeID={activeID}
                         collapsed={collapsed}
                         onToggle={onToggle}

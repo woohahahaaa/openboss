@@ -55,8 +55,8 @@ export function AgentSettingsModal({
     const [downloadBusy, setDownloadBusy] = useState(false);
     const [downloadResult, setDownloadResult] = useState<{ ok: boolean; text: string } | null>(null);
 
-    const versionFor = (p: ProcessSummary): string =>
-        processVersions?.[p.parentPID] ?? defaultVersion ?? '—';
+    const versionFor = (p: ProcessSummary): string | null =>
+        processVersions?.[p.parentPID] ?? defaultVersion ?? null;
 
     useEffect(() => {
         if (view !== 'detail') return;
@@ -262,7 +262,9 @@ export function AgentSettingsModal({
                                 <span className="wg-agp-pid">PID {p.parentPID}</span>
                             </div>
                             <div className="wg-agp-row-right">
-                                <span className="wg-agp-version">{versionFor(p)}</span>
+                                {versionFor(p) && (
+                                    <span className="wg-agp-version">{versionFor(p)}</span>
+                                )}
                                 <span className="wg-agp-actions">
                                     <button
                                         type="button"

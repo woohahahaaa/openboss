@@ -3,7 +3,7 @@
 #
 # Builds the web front-end (web/dist), builds/installs the central Go binary,
 # starts the central service on a dynamic loopback port, then serves the built
-# UI on the fixed web port (default 28003) via Vite preview. Vite proxies /api/*
+# UI on the fixed web port (default 18006) via Vite preview. Vite proxies /api/*
 # to central's dynamic port, so the browser talks to a single origin.
 #
 # Usage:
@@ -12,7 +12,7 @@
 #   ./start.sh --stop   # stop the UI server (backend managed separately)
 #
 # Ports:
-#   WEB_PORT   fixed UI port        (default 28003)
+#   WEB_PORT   fixed UI port        (default 18006)
 #   backend    dynamic loopback port (written to ~/.wogo/port; bridge+proxy read it)
 
 set -eu
@@ -20,7 +20,7 @@ set -eu
 ROOT_DIR=$(cd "$(dirname "$0")" && pwd)
 cd "$ROOT_DIR"
 
-WEB_PORT="${WEB_PORT:-28003}"
+WEB_PORT="${WEB_PORT:-18006}"
 WEB_LOG="/tmp/wogo-web.log"
 WEB_PID_FILE="/tmp/wogo-web.pid"
 API_PORT_FILE="$HOME/.wogo/port"
@@ -52,10 +52,13 @@ read_api_port() {
 
 start_ui() {
   echo "[start] serving web UI on port $WEB_PORT (vite preview)..."
-  (cd web && WOGO_PORT="$(read_api_port)" nohup ./node_modules/.bin/vite preview \
-    --outDir dist >"$WEB_LOG" 2>&1 &)
+  (
+    cd web
+    WOGO_PORT="$(read_api_port)" nohup ./node_modules/.bin/vite preview \
+      --outDir dist >"$WEB_LOG" 2>&1 &
+    echo $! > "$WEB_PID_FILE"
+  )
   sleep 1
-  pgrep -f "vite preview" | tail -1 > "$WEB_PID_FILE"
 }
 
 do_start() {
@@ -116,8 +119,10 @@ do_start() {
 
 do_status() {
   echo "-- web UI (port $WEB_PORT) --"
-  if [ -f "$WEB_PID_FILE" ] && kill -0 "$(cat "$WEB_PID_FILE")" 2>/dev/null; then
-    echo "  pid: $(cat "$WEB_PID_FILE")"
+  web_pid="$(lsof -nP -iTCP:"$WEB_PORT" -sTCP:LISTEN -t 2>/dev/null | head -1)"
+  if [ -n "$web_pid" ]; then
+    echo "  pid: $web_pid"
+    echo "$web_pid" > "$WEB_PID_FILE"
   else
     echo "  not running"
   fi
@@ -132,8 +137,9 @@ do_status() {
 }
 
 do_stop() {
-  if [ -f "$WEB_PID_FILE" ] && kill -0 "$(cat "$WEB_PID_FILE")" 2>/dev/null; then
-    kill "$(cat "$WEB_PID_FILE")" 2>/dev/null || true
+  web_pid="$(lsof -nP -iTCP:"$WEB_PORT" -sTCP:LISTEN -t 2>/dev/null | head -1)"
+  if [ -n "$web_pid" ]; then
+    kill "$web_pid" 2>/dev/null || true
     rm -f "$WEB_PID_FILE"
     echo "[start] stopped web UI server"
   else

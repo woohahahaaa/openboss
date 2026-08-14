@@ -2,7 +2,7 @@
 # start-dev.sh — Launch WOGO in DEVELOPMENT mode (hot reload).
 #
 # Starts the central Go service on a dynamic loopback port and the Vite dev
-# server (HMR) on the fixed web port (default 28003). Vite proxies /api/* to
+# server (HMR) on the fixed web port (default 18006). Vite proxies /api/* to
 # central's dynamic port, so the browser talks to a single origin.
 #
 # Usage:
@@ -11,7 +11,7 @@
 #   ./start-dev.sh --stop   # stop both servers
 #
 # Ports:
-#   WEB_PORT   fixed UI port        (default 28003)
+#   WEB_PORT   fixed UI port        (default 18006)
 #   backend    dynamic loopback port (written to ~/.wogo/port; bridge+proxy read it)
 
 set -eu
@@ -19,7 +19,7 @@ set -eu
 ROOT_DIR=$(cd "$(dirname "$0")" && pwd)
 cd "$ROOT_DIR"
 
-WEB_PORT="${WEB_PORT:-28003}"
+WEB_PORT="${WEB_PORT:-18006}"
 WEB_LOG="/tmp/wogo-web-dev.log"
 WEB_PID_FILE="/tmp/wogo-web-dev.pid"
 API_PORT_FILE="$HOME/.wogo/port"
@@ -87,9 +87,12 @@ do_start() {
   echo "[start-dev] central API on port $api_port"
 
   echo "[start-dev] launching Vite dev server (hot reload) on port $WEB_PORT..."
-  (cd web && WOGO_PORT="$api_port" nohup ./node_modules/.bin/vite >"$WEB_LOG" 2>&1 &)
+  (
+    cd web
+    WOGO_PORT="$api_port" nohup ./node_modules/.bin/vite >"$WEB_LOG" 2>&1 &
+    echo $! > "$WEB_PID_FILE"
+  )
   sleep 1
-  pgrep -f "vite.*$ROOT_DIR/web" | tail -1 > "$WEB_PID_FILE"
 
   wait_port "$WEB_PORT" 30 || {
     echo "[start-dev] dev server not listening on $WEB_PORT; see $WEB_LOG" >&2
@@ -107,8 +110,10 @@ do_start() {
 
 do_status() {
   echo "-- vite dev (port $WEB_PORT) --"
-  if [ -f "$WEB_PID_FILE" ] && kill -0 "$(cat "$WEB_PID_FILE")" 2>/dev/null; then
-    echo "  pid: $(cat "$WEB_PID_FILE")"
+  web_pid="$(lsof -nP -iTCP:"$WEB_PORT" -sTCP:LISTEN -t 2>/dev/null | head -1)"
+  if [ -n "$web_pid" ]; then
+    echo "  pid: $web_pid"
+    echo "$web_pid" > "$WEB_PID_FILE"
   else
     echo "  not running"
   fi
@@ -123,8 +128,9 @@ do_status() {
 }
 
 do_stop() {
-  if [ -f "$WEB_PID_FILE" ] && kill -0 "$(cat "$WEB_PID_FILE")" 2>/dev/null; then
-    kill "$(cat "$WEB_PID_FILE")" 2>/dev/null || true
+  web_pid="$(lsof -nP -iTCP:"$WEB_PORT" -sTCP:LISTEN -t 2>/dev/null | head -1)"
+  if [ -n "$web_pid" ]; then
+    kill "$web_pid" 2>/dev/null || true
     rm -f "$WEB_PID_FILE"
     echo "[start-dev] stopped vite dev server"
   else

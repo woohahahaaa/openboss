@@ -1,0 +1,43 @@
+- generic [ref=e4]:
+  - generic [ref=e6]:
+    - generic [ref=e7]: Agents
+    - generic [ref=e10] [cursor=pointer]:
+      - generic [ref=e14]: opencode
+      - generic [ref=e15]:
+        - generic [ref=e16]: "[PID 50847]"
+        - generic [ref=e17]: "1"
+      - button "设置 opencode 插件" [ref=e18]
+    - generic [ref=e22]:
+      - generic [ref=e23] [cursor=pointer]: 系统设置
+      - generic [ref=e27]: WOGO Central v0.2.0
+  - generic [ref=e29]:
+    - generic [ref=e30]:
+      - generic [ref=e31]: opencode
+      - generic [ref=e32]: 5 session
+    - generic [ref=e33]:
+      - generic "ses_000b192f4ffeXQObZ8N1JLlwgQ" [ref=e34] [cursor=pointer]:
+        - generic [ref=e35]:
+          - generic [ref=e36]:
+            - button "收起" [ref=e37]
+            - generic [ref=e41]: 树状图连线颜色淡且断开问题
+          - generic [ref=e42]: running | 15s/3min | wooh-anthropic/MiniMax-M3
+      - generic "ses_0006b721effe7d67lTgYvwjMZB" [ref=e43] [cursor=pointer]:
+        - generic [ref=e46]:
+          - generic [ref=e47]: Redesign session tree (@Sisyphus-Junior subagent)
+          - generic [ref=e50]: running | 15s/3min | wooh-anthropic/MiniMax-M3
+      - generic "ses_006d9a705ffeJw4z4lSHTqevPk" [ref=e51] [cursor=pointer]:
+        - generic [ref=e52]:
+          - generic [ref=e53]: 改写规则编辑器重构
+          - generic [ref=e56]: running | 21s/3min | wooh-anthropic/MiniMax-M3
+      - generic "ses_00065958effe4bAolSOaOkkFcu" [ref=e57] [cursor=pointer]:
+        - generic [ref=e58]:
+          - generic [ref=e59]: 文件路径显示截断问题
+          - generic [ref=e62]: running | 51s/3min | wooh-anthropic/MiniMax-M3
+      - generic "ses_00061722fffeQFl37WQTD8jTLS" [ref=e63] [cursor=pointer]:
+        - generic [ref=e64]:
+          - generic [ref=e65]: Opening h2b_working.hip in Houdini
+          - generic [ref=e68]: running | 56s/3min | wooh-anthropic/MiniMax-M3
+  - button "bridge v0.1.1" [ref=e71] [cursor=pointer]
+  - generic [ref=e73] [cursor=pointer]:
+    - button "打开通知" [ref=e74]
+    - generic [ref=e78]: 系统通知

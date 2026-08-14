@@ -1,91 +1,23 @@
 {
-    "name": "WOGO — Agent Session Watchdog",
-    "short_name": "WOGO",
-    "description": "Terminal-style watchdog that monitors AI agent sessions (OpenCode, etc.) and reminds you when they go quiet. Stays watchful, never sleeps.",
-    "lang": "en",
-    "start_url": "/",
-    "scope": "/",
-    "id": "/wogo",
-    "display": "standalone",
-    "orientation": "portrait-primary",
-    "background_color": "#0a0202",
-    "theme_color": "#ff7a18",
-    "categories": ["productivity", "developer", "utilities"],
-    "icons": [
-        {
-            "src": "/icons/favicon-16.png",
-            "sizes": "16x16",
-            "type": "image/png",
-            "purpose": "any"
-        },
-        {
-            "src": "/icons/favicon-32.png",
-            "sizes": "32x32",
-            "type": "image/png",
-            "purpose": "any"
-        },
-        {
-            "src": "/icons/icon-192.png",
-            "sizes": "192x192",
-            "type": "image/png",
-            "purpose": "any"
-        },
-        {
-            "src": "/icons/icon-512.png",
-            "sizes": "512x512",
-            "type": "image/png",
-            "purpose": "any"
-        },
-        {
-            "src": "/icons/icon-maskable-192.png",
-            "sizes": "192x192",
-            "type": "image/png",
-            "purpose": "maskable"
-        },
-        {
-            "src": "/icons/icon-maskable-512.png",
-            "sizes": "512x512",
-            "type": "image/png",
-            "purpose": "maskable"
-        },
-        {
-            "src": "/icons/apple-touch-icon.png",
-            "sizes": "180x180",
-            "type": "image/png",
-            "purpose": "any"
-        }
-    ],
-    "shortcuts": [
-        {
-            "name": "Sessions",
-            "short_name": "Sessions",
-            "description": "Jump straight to the live session activity sheet",
-            "url": "/?view=sessions",
-            "icons": [
-                {
-                    "src": "/icons/icon-192.png",
-                    "sizes": "192x192",
-                    "type": "image/png"
-                }
-            ]
-        },
-        {
-            "name": "Settings",
-            "short_name": "Settings",
-            "description": "Open quiet thresholds, reminders, and bridge config",
-            "url": "/?view=settings",
-            "icons": [
-                {
-                    "src": "/icons/icon-192.png",
-                    "sizes": "192x192",
-                    "type": "image/png"
-                }
-            ]
-        }
-    ],
-    "prefer_related_applications": false,
-    "edge_side_panel": false,
-    "launch_handler": {
-        "client_mode": "auto"
+  "name": "WOGO — Agent Session Watchdog",
+  "short_name": "WOGO",
+  "description": "Terminal-style watchdog that monitors AI agent sessions (OpenCode, etc.) and reminds you when they go quiet. Stays watchful, never sleeps.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a0202",
+  "theme_color": "#0a0202",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
     }
+  ]
 }

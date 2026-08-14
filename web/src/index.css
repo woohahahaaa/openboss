@@ -892,32 +892,72 @@
     border-left-color: transparent;
 }
 
-/* Guide rail: one fixed-width cell per depth (ancestors) + the current node's elbow. */
+/* Tree guide rail: one cell per ancestor depth (invisible padding) plus the
+   current row's connector cell drawn at the parent's column.
+   - depth 0 (root): no connector cell at all.
+   - intermediate sibling: tee — vertical from row top to row bottom + horizontal stub to the title.
+   - last sibling: corner — vertical from row top down to the stub midpoint, then
+     a horizontal stub; no line continues below the row.
+   The negative vertical margins let the rail paint into the row's top/bottom
+   padding so adjacent rows stack flush instead of leaving 12px gaps. */
 .wg-tree-guides {
+    --wg-tree-step: 20px;
+    --wg-tree-branch-y: 22px;
+    --wg-tree-line: var(--muted-foreground);
     display: flex;
     flex-shrink: 0;
+    margin: -6px 0;
 }
 .wg-guide-cell {
-    width: 14px;
+    width: var(--wg-tree-step);
     flex-shrink: 0;
-    border-left: 1px solid transparent;
 }
-.wg-guide-vert {
-    border-left: 1px solid color-mix(in oklab, var(--foreground) 16%, transparent);
-}
-.wg-guide-elbow {
-    border-left: 1px solid color-mix(in oklab, var(--foreground) 16%, transparent);
+.wg-guide-conn {
     position: relative;
+    width: var(--wg-tree-step);
+    flex-shrink: 0;
 }
-/* Horizontal stub into the session NAME line (not the meta line below it). */
-.wg-guide-elbow::after {
+.wg-guide-conn.tee::before,
+.wg-guide-conn.last::before {
     content: '';
     position: absolute;
-    top: 10px;
     left: 0;
-    width: 14px;
+    width: 1px;
+    background: var(--wg-tree-line);
+    box-shadow: 0.5px 0 0 0 var(--wg-tree-line);
+}
+.wg-guide-conn.tee::after,
+.wg-guide-conn.last::after {
+    content: '';
+    position: absolute;
+    top: var(--wg-tree-branch-y);
+    left: 0;
+    width: var(--wg-tree-step);
     height: 1px;
-    background: color-mix(in oklab, var(--foreground) 16%, transparent);
+    background: var(--wg-tree-line);
+    box-shadow: 0 0.5px 0 0 var(--wg-tree-line);
+}
+.wg-guide-conn.tee::before {
+    top: 0;
+    height: 100%;
+}
+.wg-guide-conn.last::before {
+    top: 0;
+    height: calc(var(--wg-tree-branch-y) + 1px);
+}
+.wg-guide-trunk {
+    position: relative;
+    flex-shrink: 0;
+}
+.wg-guide-trunk::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1px;
+    height: 100%;
+    background: var(--wg-tree-line);
+    box-shadow: 0.5px 0 0 0 var(--wg-tree-line);
 }
 
 .wg-session-content {
@@ -1439,9 +1479,8 @@
 .wg-agp-code-title {
     font-size: 12px;
     color: var(--muted-foreground);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    word-break: break-all;
+    line-height: 1.5;
 }
 .wg-agp-code-pre {
     margin: 0;

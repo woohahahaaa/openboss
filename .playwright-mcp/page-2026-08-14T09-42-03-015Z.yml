@@ -1,0 +1,43 @@
+- generic [ref=f4e4]:
+  - generic [ref=f4e6]:
+    - generic [ref=f4e7]: Agents
+    - generic [ref=f4e10] [cursor=pointer]:
+      - generic [ref=f4e14]: opencode
+      - generic [ref=f4e15]:
+        - generic [ref=f4e16]: "[PID 50847]"
+        - generic [ref=f4e17]: "1"
+      - button "设置 opencode 插件" [ref=f4e18]
+    - generic [ref=f4e22]:
+      - generic [ref=f4e23] [cursor=pointer]: 系统设置
+      - generic [ref=f4e27]: WOGO Central v0.2.0
+  - generic [ref=f4e29]:
+    - generic [ref=f4e30]:
+      - generic [ref=f4e31]: opencode
+      - generic [ref=f4e32]: 5 session
+    - generic [ref=f4e33]:
+      - generic "ses_000b192f4ffeXQObZ8N1JLlwgQ" [ref=f4e34] [cursor=pointer]:
+        - generic [ref=f4e35]:
+          - generic [ref=f4e36]:
+            - button "收起" [ref=f4e37]
+            - generic [ref=f4e41]: 树状图连线颜色淡且断开问题
+          - generic [ref=f4e42]: running | 1s/3min | wooh-anthropic/MiniMax-M3
+      - generic "ses_0006b721effe7d67lTgYvwjMZB" [ref=f4e43] [cursor=pointer]:
+        - generic [ref=f4e46]:
+          - generic [ref=f4e47]: Redesign session tree (@Sisyphus-Junior subagent)
+          - generic [ref=f4e50]: running | 1s/3min | wooh-anthropic/MiniMax-M3
+      - generic "ses_006d9a705ffeJw4z4lSHTqevPk" [ref=f4e51] [cursor=pointer]:
+        - generic [ref=f4e52]:
+          - generic [ref=f4e53]: 改写规则编辑器重构
+          - generic [ref=f4e56]: running | 2s/3min | wooh-anthropic/MiniMax-M3
+      - generic "ses_00065958effe4bAolSOaOkkFcu" [ref=f4e57] [cursor=pointer]:
+        - generic [ref=f4e58]:
+          - generic [ref=f4e59]: 文件路径显示截断问题
+          - generic [ref=f4e62]: paused | 0s/3min | wooh-anthropic/MiniMax-M3
+      - generic "ses_00061722fffeQFl37WQTD8jTLS" [ref=f4e63] [cursor=pointer]:
+        - generic [ref=f4e64]:
+          - generic [ref=f4e65]: Opening h2b_working.hip in Houdini
+          - generic [ref=f4e68]: paused | 0s/3min | wooh-anthropic/MiniMax-M3
+  - button "bridge v0.1.1" [ref=f4e71] [cursor=pointer]
+  - generic [ref=f4e73] [cursor=pointer]:
+    - button "打开通知" [ref=f4e74]
+    - generic [ref=f4e78]: 系统通知
