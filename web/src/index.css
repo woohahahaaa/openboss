@@ -712,43 +712,7 @@
     padding: 4px 18px 18px;
 }
 
-/* Plugin panel: list + detail split. */
-.wg-plugin-split {
-    display: flex;
-    gap: 16px;
-    min-height: 220px;
-}
-.wg-plugin-list {
-    width: 200px;
-    flex-shrink: 0;
-    border-right: 1px solid var(--border);
-    padding-right: 12px;
-}
-.wg-plugin-list .wg-row {
-    padding: 8px 10px;
-    cursor: pointer;
-    font-size: 14px;
-    justify-content: space-between;
-}
-.wg-plugin-list .wg-row:hover {
-    background: color-mix(in oklab, var(--muted) 40%, transparent);
-}
-.wg-plugin-list .wg-row.active {
-    background: var(--muted);
-    font-weight: 600;
-}
-.wg-plugin-detail {
-    flex: 1;
-    min-width: 0;
-}
-.wg-plugin-pre {
-    font-family: inherit;
-    font-size: 13px;
-    line-height: 1.7;
-    white-space: pre-wrap;
-    color: var(--foreground);
-    margin: 0;
-}
+
 
 /* Form bits used by the config panel. */
 .wg-help {

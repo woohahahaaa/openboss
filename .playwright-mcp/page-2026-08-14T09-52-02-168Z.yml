@@ -1,0 +1,33 @@
+- generic [ref=e3]:
+  - generic "efe334f0-6db6-459c-9d02-026f56e2d4a2" [ref=e4] [cursor=pointer]:
+    - generic [ref=e7]:
+      - generic [ref=e8]:
+        - button "收起" [ref=e9]
+        - generic [ref=e13]: alpha-root-1
+      - generic [ref=e14]: running | 12s/30min
+  - generic "fda11b98-113d-45a7-bb98-67ed43a39e18" [ref=e15] [cursor=pointer]:
+    - generic [ref=e19]:
+      - generic [ref=e20]:
+        - button "收起" [ref=e21]
+        - generic [ref=e25]: alpha-child-1-a
+      - generic [ref=e26]: running | 12s/30min
+  - generic "14b33f5f-bb82-4639-991d-521fcefcaefd" [ref=e27] [cursor=pointer]:
+    - generic [ref=e31]:
+      - generic [ref=e32]: alpha-grandchild-1-a-1
+      - generic [ref=e35]: running | 12s/30min
+  - generic "29e2cb8c-b45f-4b76-8b62-fc87410479e8" [ref=e36] [cursor=pointer]:
+    - generic [ref=e40]:
+      - generic [ref=e41]: alpha-grandchild-1-a-2
+      - generic [ref=e44]: running | 12s/30min
+  - generic "a0fefb9f-d8df-4613-af5d-4ddf5158f4f0" [ref=e45] [cursor=pointer]:
+    - generic [ref=e48]:
+      - generic [ref=e49]: alpha-child-1-b
+      - generic [ref=e52]: running | 12s/30min
+  - generic "cec6932d-a10c-4758-88d1-b4f21447d91f" [ref=e53] [cursor=pointer]:
+    - generic [ref=e54]:
+      - generic [ref=e55]: beta-root-2
+      - generic [ref=e58]: running | 12s/30min
+  - generic "f29de93e-c515-4abb-a202-182f3c084135" [ref=e59] [cursor=pointer]:
+    - generic [ref=e60]:
+      - generic [ref=e61]: gamma-root-3
+      - generic [ref=e64]: running | 12s/30min

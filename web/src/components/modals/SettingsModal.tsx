@@ -2,22 +2,13 @@ import { useEffect, useState } from 'react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import type { CentralState } from '@/lib/types';
 import { countNodes } from '@/lib/tree';
-import { fetchConfig, saveConfig, fetchPlugins, type ConfigField, type PluginInfo } from '@/lib/api';
+import { fetchConfig, saveConfig, type ConfigField } from '@/lib/api';
 
 type Tab = 'status' | 'config';
 
 const TABS: { id: Tab; label: string }[] = [
     { id: 'status', label: '运行状态' },
     { id: 'config', label: '全局变量配置' },
-];
-
-type View = 'main' | 'plugin';
-
-type PluginTab = 'catalog' | 'installing';
-
-const PLUGIN_NAV: { id: PluginTab; label: string }[] = [
-    { id: 'catalog', label: '插件列表' },
-    { id: 'installing', label: '安装插件' },
 ];
 
 interface SettingsModalProps {
@@ -27,57 +18,24 @@ interface SettingsModalProps {
 
 export function SettingsModal({ state, onClose }: SettingsModalProps) {
     const [tab, setTab] = useState<Tab>('status');
-    const [view, setView] = useState<View>('main');
-    const [pluginTab, setPluginTab] = useState<PluginTab>('catalog');
-
-    const title = view === 'plugin' ? '插件管理' : '系统设置';
 
     return (
-        <ModalOverlay title={title} onClose={onClose} size="large" onBack={view === 'plugin' ? () => setView('main') : undefined}>
+        <ModalOverlay title="系统设置" onClose={onClose} size="large">
             <div className="wg-settings-body">
-                {view === 'main' ? (
-                    <div className="wg-modal-nav">
-                        {TABS.map((t) => (
-                            <div
-                                key={t.id}
-                                className={`wg-row ${tab === t.id ? 'active' : ''}`}
-                                onClick={() => setTab(t.id)}
-                            >
-                                <span className="wg-row-label">{t.label}</span>
-                            </div>
-                        ))}
+                <div className="wg-modal-nav">
+                    {TABS.map((t) => (
                         <div
-                            className="wg-row"
-                            onClick={() => setView('plugin')}
+                            key={t.id}
+                            className={`wg-row ${tab === t.id ? 'active' : ''}`}
+                            onClick={() => setTab(t.id)}
                         >
-                            <span className="wg-row-label">插件管理</span>
+                            <span className="wg-row-label">{t.label}</span>
                         </div>
-                    </div>
-                ) : (
-                    <div className="wg-modal-nav">
-                        {PLUGIN_NAV.map((t) => (
-                            <div
-                                key={t.id}
-                                className={`wg-row ${pluginTab === t.id ? 'active' : ''}`}
-                                onClick={() => setPluginTab(t.id)}
-                            >
-                                <span className="wg-row-label">{t.label}</span>
-                            </div>
-                        ))}
-                    </div>
-                )}
+                    ))}
+                </div>
                 <div className="wg-modal-nav-pane">
-                    {view === 'main' ? (
-                        <>
-                            {tab === 'status' && <StatusPanel state={state} />}
-                            {tab === 'config' && <ConfigPanel />}
-                        </>
-                    ) : (
-                        <>
-                            {pluginTab === 'catalog' && <PluginPanel />}
-                            {pluginTab === 'installing' && <PluginInstallPanel />}
-                        </>
-                    )}
+                    {tab === 'status' && <StatusPanel state={state} />}
+                    {tab === 'config' && <ConfigPanel />}
                 </div>
             </div>
         </ModalOverlay>
@@ -104,58 +62,6 @@ function StatusPanel({ state }: { state: CentralState | null }) {
                 bridgeLines.map((l, i) => <KV key={i} k={i === 0 ? 'bridge 版本' : ''} v={l} />)
             )}
             <div className="wg-note">只读视图 — 实时刷新中。</div>
-        </div>
-    );
-}
-
-function PluginPanel() {
-    const [plugins, setPlugins] = useState<PluginInfo[]>([]);
-    const [selected, setSelected] = useState<string | null>(null);
-
-    useEffect(() => {
-        void fetchPlugins().then(setPlugins);
-    }, []);
-
-    const active = plugins.find((p) => p.name === selected) ?? plugins[0];
-
-    return (
-        <div>
-            <div className="wg-plugin-split">
-                <div className="wg-plugin-list">
-                    {plugins.length === 0 ? (
-                        <div className="wg-empty">暂无插件</div>
-                    ) : (
-                        plugins.map((p) => (
-                            <div
-                                key={p.name}
-                                className={`wg-row ${active?.name === p.name ? 'active' : ''}`}
-                                onClick={() => setSelected(p.name)}
-                            >
-                                <span className="wg-row-label">{p.name}</span>
-                                <span className="wg-row-info">{p.status}</span>
-                            </div>
-                        ))
-                    )}
-                </div>
-                <div className="wg-plugin-detail">
-                    {active ? (
-                        <pre className="wg-plugin-pre">{active.detail}</pre>
-                    ) : (
-                        <div className="wg-empty">选择一个插件查看详情</div>
-                    )}
-                </div>
-            </div>
-        </div>
-    );
-}
-
-function PluginInstallPanel() {
-    return (
-        <div>
-            <div className="wg-section-title">安装插件</div>
-            <p className="wg-note">
-                自动安装功能开发中。目前已检测到以下已安装的 Agent 软件：
-            </p>
         </div>
     );
 }

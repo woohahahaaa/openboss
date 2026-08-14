@@ -1,0 +1,71 @@
+- generic [ref=e4]:
+  - generic [ref=e6]:
+    - generic [ref=e7]: Agents
+    - generic [ref=e10] [cursor=pointer]:
+      - generic [ref=e14]: opencode
+      - generic [ref=e15]:
+        - generic [ref=e16]: "[PID 50847]"
+        - generic [ref=e17]: "1"
+      - button "设置 opencode 插件" [ref=e18]
+    - generic [ref=e22]:
+      - generic [ref=e23] [cursor=pointer]: 系统设置
+      - generic [ref=e27]: WOGO Central v0.2.0
+  - generic [ref=e29]:
+    - generic [ref=e30]:
+      - generic [ref=e31]: opencode
+      - generic [ref=e32]: 12 session
+    - generic [ref=e33]:
+      - generic "ses_006d9a705ffeJw4z4lSHTqevPk" [ref=e34] [cursor=pointer]:
+        - generic [ref=e37]:
+          - generic [ref=e38]:
+            - button "收起" [ref=e39]
+            - generic [ref=e43]: ses_00…vPk
+          - generic [ref=e44]: archived | 0s/3min
+      - generic "ses_0049c948cffeLe08nhfelDmGar" [ref=e45] [cursor=pointer]:
+        - generic [ref=e48]:
+          - generic [ref=e49]: ses_00…Gar
+          - generic [ref=e52]: archived | 0s/3min
+      - generic "ses_004a6d61effeITqmvrR3S6XDib" [ref=e53] [cursor=pointer]:
+        - generic [ref=e56]:
+          - generic [ref=e57]: ses_00…Dib
+          - generic [ref=e60]: archived | 0s/3min
+      - generic "ses_00595fedbffejNguAozmbvE6dc" [ref=e61] [cursor=pointer]:
+        - generic [ref=e64]:
+          - generic [ref=e65]: ses_00…6dc
+          - generic [ref=e68]: archived | 0s/3min
+      - generic "ses_005b67da5ffeT1BuNS7WhifCWf" [ref=e69] [cursor=pointer]:
+        - generic [ref=e72]:
+          - generic [ref=e73]: ses_00…CWf
+          - generic [ref=e76]: archived | 0s/3min
+      - generic "ses_005d67cd0ffe9T9At7mBDcyxpt" [ref=e77] [cursor=pointer]:
+        - generic [ref=e80]:
+          - generic [ref=e81]: ses_00…xpt
+          - generic [ref=e84]: archived | 0s/3min
+      - generic "ses_005e91758ffepm935v4demPxO0" [ref=e85] [cursor=pointer]:
+        - generic [ref=e88]:
+          - generic [ref=e89]: ses_00…xO0
+          - generic [ref=e92]: archived | 0s/3min
+      - generic "ses_0063ddc28ffeuliFR2QNWHVZ7F" [ref=e93] [cursor=pointer]:
+        - generic [ref=e96]:
+          - generic [ref=e97]: ses_00…Z7F
+          - generic [ref=e100]: archived | 0s/3min
+      - generic "ses_0063a6d4bffeiX3LRtkL8wnF38" [ref=e101] [cursor=pointer]:
+        - generic [ref=e104]:
+          - generic [ref=e105]: ses_00…F38
+          - generic [ref=e108]: archived | 0s/3min
+      - generic "ses_006b03f61ffeCNhjjRs9kLFM4T" [ref=e109] [cursor=pointer]:
+        - generic [ref=e112]:
+          - generic [ref=e113]: ses_00…M4T
+          - generic [ref=e116]: archived | 0s/3min
+      - generic "ses_0002b4e76ffe323zXETwKFnJ46" [ref=e117] [cursor=pointer]:
+        - generic [ref=e118]:
+          - generic [ref=e119]: 前端端口18009反向代理问题
+          - generic [ref=e122]: running | 49s/3min | wooh-anthropic/MiniMax-M3
+      - generic "ses_000b192f4ffeXQObZ8N1JLlwgQ" [ref=e123] [cursor=pointer]:
+        - generic [ref=e124]:
+          - generic [ref=e125]: 树状图连线颜色淡且断开问题
+          - generic [ref=e128]: running | 15s/3min | wooh-anthropic/MiniMax-M3
+  - button "bridge v0.1.1" [ref=e131] [cursor=pointer]
+  - generic [ref=e133] [cursor=pointer]:
+    - button "打开通知" [ref=e134]
+    - generic [ref=e138]: 系统通知
