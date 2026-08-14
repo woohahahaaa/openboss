@@ -28,20 +28,25 @@ const (
 	DefaultPauseGraceSec = 300
 	// DefaultPort is the preferred WebSocket listen port.
 	DefaultPort = 18799
-	// DefaultReminderText is the fallback reminder template.
+	// DefaultReminderText seeds the reminder template into a freshly created
+	// config file. It is not a runtime fallback: the prompt is always read from
+	// the on-disk config, which carries this value once the file exists.
 	DefaultReminderText = `[WOGO]
-当前任务已安静 %d 分钟。
 
-请先判断状态并执行对应动作：
-- 已完成：调用 wogo_pause；
-- 等待用户抉择 / 确认：调用 wogo_pause；
-- 还在做：继续推进。
+The current task has made no real progress for %d minutes.
 
-规则提醒：从今往后，在后续所有任务中，只要你判断满足条件
-（任务完成或等待用户抉择），就主动调用 wogo_pause，
-不必等 WOGO 提醒。
+First, immediately assess the current state and take the matching action:
+- Task is complete: verify the result, then call the wogo_pause tool to pause monitoring; it will automatically resume after the user's next instruction.
+- Just waiting for user choice, confirmation, or additional info: call the wogo_pause tool to pause monitoring; it will automatically resume after the user's next reply.
+- Task is stuck or still needs work: do NOT pause — review the live state and keep making progress.
 
-这是第 %d/%d 次提醒。`
+If you cannot call the wogo_pause tool, reply with exactly one standalone line: WOGO_PAUSE (case-insensitive). Do not include the marker inside a normal explanation.
+
+Inspect the current execution site first. The stall may be caused by the current task, a delegated sub-task, a tool call, or an interrupted upstream request. Diagnose the actual cause and keep moving.
+
+Review existing messages, tool results, todos, error output, and workspace changes. Reuse valid prior work; only redo work after confirming it cannot be recovered.
+
+This is reminder %d/%d. Sessions aborted in this round: %s.`
 )
 
 // Config is the on-disk WOGO Central configuration.

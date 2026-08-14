@@ -75,7 +75,6 @@ export function App() {
         const body = JSON.stringify({
             sessionID: updates.sessionID,
             quietSeconds: updates.quietSeconds,
-            paused: updates.paused,
         });
         const ok = await fetch('/api/session/update', {
             method: 'POST',
@@ -86,6 +85,20 @@ export function App() {
             ok
                 ? { id: Date.now().toString(), text: 'Session 已更新', kind: 'success' }
                 : { id: Date.now().toString(), text: 'Session 更新失败', kind: 'error' },
+        );
+    };
+
+    const handlePauseSession = async (sessionID: string) => {
+        const body = JSON.stringify({ sessionID, paused: true });
+        const ok = await fetch('/api/session/update', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body,
+        }).then((r) => r.ok).catch(() => false);
+        setSystemNotification(
+            ok
+                ? { id: Date.now().toString(), text: 'Session 已冻结', kind: 'success' }
+                : { id: Date.now().toString(), text: '冻结失败', kind: 'error' },
         );
     };
 
@@ -125,7 +138,7 @@ export function App() {
                         {flat.length} session
                     </span>
                 </div>
-                <SheetTree flat={flat} onSaveSession={handleSaveSession} />
+                <SheetTree flat={flat} onSaveSession={handleSaveSession} onPauseSession={handlePauseSession} />
             </div>
 
             {modal === 'settings' && (

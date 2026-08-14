@@ -283,12 +283,15 @@ type BridgeSummary struct {
 }
 
 // ProcessSummary holds the TUI-renderable info for one OpenCode process: the
-// parent process PID shared by one or more workspace bridges.
+// parent process PID shared by one or more workspace bridges. Version is the
+// bridge version reported by the process's bridges (first non-empty); different
+// processes of the same agent may run different bridge versions.
 type ProcessSummary struct {
 	Agent       string `json:"agent"`
 	ParentPID   int    `json:"parentPID"`
 	BridgeCount int    `json:"bridgeCount"`
 	StartedAtMs int64  `json:"startedAtMs"`
+	Version     string `json:"version"`
 }
 
 // ActiveProcesses returns the distinct OpenCode processes (parent PIDs) for
@@ -320,6 +323,9 @@ func processListLocked(list []*conn, agent string) []ProcessSummary {
 		ps.BridgeCount++
 		if c.register.StartedAtUnixMs > ps.StartedAtMs {
 			ps.StartedAtMs = c.register.StartedAtUnixMs
+		}
+		if ps.Version == "" {
+			ps.Version = c.register.Version
 		}
 		byParent[pp] = ps
 	}
@@ -631,6 +637,48 @@ func (s *Server) SendToOwner(sessionID, frameType string, payload any) error {
 			}
 			if target == nil {
 				target = c
+			}
+		}
+	}
+	s.mu.RUnlock()
+	if target != nil {
+		return target.send(env)
+	}
+	return ErrNoBridge
+}
+
+// SendToSession marshals payload and writes it only to the bridge that owns
+// the session, or failing that the bridge whose workspace directory matches
+// the session's. Unlike SendToOwner it does NOT fall back to the selected
+// process: a session that no connected bridge knows about is reported as
+// ErrNoBridge. This is the right contract for the session-test endpoints,
+// where a bogus sessionID must surface as "not found" rather than being
+// delivered to an unrelated process.
+func (s *Server) SendToSession(sessionID, frameType string, payload any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
+	}
+	env := protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: raw}
+	if owner := s.getOwner(sessionID); owner != nil {
+		if err := owner.send(env); err == nil {
+			return nil
+		}
+	}
+	s.ownerMu.Lock()
+	sessionDir := s.sessionDir[sessionID]
+	s.ownerMu.Unlock()
+	s.mu.RLock()
+	agent, _ := s.pickAgentAndProcess()
+	var target *conn
+	if agent != "" {
+		for _, c := range s.active[agent] {
+			if c.register == nil {
+				continue
+			}
+			if sessionDir != "" && c.register.Directory == sessionDir {
+				target = c
+				break
 			}
 		}
 	}

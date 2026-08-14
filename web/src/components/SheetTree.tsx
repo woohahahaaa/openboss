@@ -62,12 +62,14 @@ export function SheetTree({
     activeID,
     onSelect,
     onSaveSession,
+    onPauseSession,
     reminderLimit = 10,
 }: {
     flat: FlatNode[];
     activeID?: string;
     onSelect?: (node: SheetNode) => void;
     onSaveSession?: (updates: SessionEditUpdates) => void;
+    onPauseSession?: (sessionID: string) => void;
     reminderLimit?: number;
 }) {
     const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -114,6 +116,7 @@ export function SheetTree({
                         onSaveSession?.(u);
                         setEditing(null);
                     }}
+                    onPause={(sid) => onPauseSession?.(sid)}
                 />
             )}
         </div>

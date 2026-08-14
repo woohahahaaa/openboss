@@ -32,6 +32,18 @@ export function AgentSidebar({
         onToggleAgent(name);
     };
 
+    // The agent entry whose plugin settings modal is open (null = closed).
+    const settingsEntry = settingsAgent
+        ? agents.find((a) => a.name === settingsAgent) ?? null
+        : null;
+    // Shared bridge version map: parentPID → version for every active process.
+    const settingsVersions = (() => {
+        if (!settingsEntry?.version) return undefined;
+        const map: Record<number, string> = {};
+        for (const p of settingsEntry.processes) map[p.parentPID] = settingsEntry.version;
+        return map;
+    })();
+
     return (
         <div className="wg-sidebar">
             <div className="wg-sidebar-head">Agents</div>
@@ -141,10 +153,13 @@ export function AgentSidebar({
                 <div className="wg-sidebar-version">WOGO Central v{version}</div>
             </div>
 
-            {settingsAgent && (
+            {settingsEntry && (
                 <AgentSettingsModal
-                    agent={settingsAgent}
+                    agent={settingsEntry.name}
                     onClose={() => setSettingsAgent(null)}
+                    processes={settingsEntry.processes}
+                    processVersions={settingsVersions}
+                    defaultVersion={settingsEntry.version}
                 />
             )}
         </div>

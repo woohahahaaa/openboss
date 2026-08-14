@@ -35,11 +35,11 @@ const (
 )
 
 // defaultBridgeFile is the entry-point filename expected inside the bridge
-// source directory.
-const defaultBridgeFile = "index.js"
+// source directory. Unified across the opencode agent as "opencode-bridge.js".
+const defaultBridgeFile = "opencode-bridge.js"
 
 // defaultBridgeMap is the optional source map sibling of defaultBridgeFile.
-const defaultBridgeMap = "index.js.map"
+const defaultBridgeMap = "opencode-bridge.js.map"
 
 // Sentinel errors exposed for callers that need to branch on cause.
 var (

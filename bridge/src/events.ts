@@ -54,6 +54,7 @@ function isUserMessage(event: RawEvent): boolean {
 export type EventAction =
   | { kind: "active"; payload: ActivePayload }
   | { kind: "pause"; payload: PausePayload; abort?: boolean }
+  | { kind: "idle"; payload: PausePayload }
   | { kind: "command"; payload: CommandPayload };
 
 export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) => Promise<void> {
@@ -85,6 +86,15 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
         // and a directive: forward both frames.
         void send({ type: FRAME.EventActive, ts, payload: { sessionID: payload.sessionID, directory } });
         void send({ type: FRAME.EventCommand, ts, payload });
+        return;
+      }
+      if (action.kind === "idle") {
+        // The model finished replying / the user stopped. This is NOT a pause:
+        // pause is an explicit user action (wogo_pause tool, /wogo pause, or
+        // the pause marker). It only means the reply is over — suppress the
+        // agent's wrap-up so it can't count as new activity, but do not send
+        // EventPause, so Central never marks the session paused on its own.
+        suppressor.suppress(payload.sessionID);
         return;
       }
       if (action.kind === "pause") {
@@ -148,9 +158,7 @@ function eventActionFor(event: RawEvent): EventAction | undefined {
       // "/wogo " keystroke states stay plain activity).
       if (stringOrUndefined(part.type) === "text") {
         const text = stringOrUndefined(part.text);
-        if (text !== undefined && text.trim().toLowerCase() === WOGO_PAUSE_MARKER) {
-          // A single line that is exactly the pause marker: explicit pause,
-          // same semantics as /wogo pause (EventPause + abort).
+        if (text !== undefined && containsStandalonePauseMarker(text)) {
           return { kind: "pause", payload: { sessionID }, abort: true };
         }
         // A user-typed /wogo quiet-threshold command arrives as a plain text
@@ -184,23 +192,24 @@ function eventActionFor(event: RawEvent): EventAction | undefined {
         : { kind: "active", payload: { sessionID, parentID } };
     }
     case "session.status": {
-      // status.type "idle" means the user stopped / the reply finished:
-      // pause the session on Central. "busy"/"retry" mean tools are running
-      // or waiting — not speech — so don't count as activity.
+      // status.type "idle" means the user stopped / the reply finished: the
+      // session is quiet (idle) but NOT paused — pause is an explicit user
+      // action. "busy"/"retry" mean tools are running or waiting — not
+      // speech — so don't count as activity either.
       const props = asRecord(event.properties);
       if (props === undefined) return undefined;
       const sessionID = stringOrUndefined(props.sessionID);
       if (sessionID === undefined) return undefined;
       const status = asRecord(props.status);
       const statusType = status === undefined ? undefined : stringOrUndefined(status.type);
-      return statusType === "idle" ? { kind: "pause", payload: { sessionID } } : undefined;
+      return statusType === "idle" ? { kind: "idle", payload: { sessionID } } : undefined;
     }
     case "session.idle": {
       const props = asRecord(event.properties);
       if (props === undefined) return undefined;
       const sessionID = stringOrUndefined(props.sessionID);
       if (sessionID === undefined) return undefined;
-      return { kind: "pause", payload: { sessionID } };
+      return { kind: "idle", payload: { sessionID } };
     }
     case "session.compacted": {
       const props = asRecord(event.properties);
@@ -263,6 +272,13 @@ function asRecord(v: unknown): Record<string, unknown> | undefined {
 
 function stringOrUndefined(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+
+function containsStandalonePauseMarker(text: string): boolean {
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trim().toLowerCase() === WOGO_PAUSE_MARKER) return true;
+  }
+  return false;
 }
 
 /** Re-export for callers that want to mint their own envelopes. */

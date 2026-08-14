@@ -22,8 +22,8 @@ func TestRenderCustomReminderFromConfigTemplate(t *testing.T) {
 			name: "default-from-disk",
 			tpl:  config.DefaultReminderText,
 			wantSubs: []string{
-				"当前任务已安静 4 分钟",
-				"第 2/5 次提醒",
+				"made no real progress for 4 minutes",
+				"This is reminder 2/5",
 			},
 		},
 		{

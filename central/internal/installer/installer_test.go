@@ -102,7 +102,7 @@ func TestDetect_picksXDGHomeWhenItExists(t *testing.T) {
 	xdgHome := filepath.Join(root, "xdg")
 	mustMkdir(t, filepath.Join(xdgHome, "opencode"))
 	exeDir := t.TempDir()
-	mustWrite(t, filepath.Join(exeDir, "bridge", "dist", "index.js"), "src")
+	mustWrite(t, filepath.Join(exeDir, "bridge", "dist", "opencode-bridge.js"), "src")
 
 	in := DetectInput{
 		XDGConfigHome: xdgHome,
@@ -135,7 +135,7 @@ func TestDetect_fallsThroughToHomeConfigWhenXDGMissing(t *testing.T) {
 	homeConfig := filepath.Join(homeDir, ".config", "opencode")
 	mustMkdir(t, homeConfig)
 	exeDir := t.TempDir()
-	mustWrite(t, filepath.Join(exeDir, "bridge", "dist", "index.js"), "src")
+	mustWrite(t, filepath.Join(exeDir, "bridge", "dist", "opencode-bridge.js"), "src")
 
 	in := DetectInput{
 		XDGConfigHome: filepath.Join(root, "xdg-missing"),
@@ -161,7 +161,7 @@ func TestDetect_fallsThroughToLegacyHome(t *testing.T) {
 	legacy := filepath.Join(homeDir, ".opencode")
 	mustMkdir(t, legacy)
 	exeDir := t.TempDir()
-	mustWrite(t, filepath.Join(exeDir, "bridge", "dist", "index.js"), "src")
+	mustWrite(t, filepath.Join(exeDir, "bridge", "dist", "opencode-bridge.js"), "src")
 
 	in := DetectInput{
 		XDGConfigHome: "",
@@ -186,7 +186,7 @@ func TestDetect_returnsCreateWhenNoneExist(t *testing.T) {
 	homeDir := filepath.Join(root, "home")
 	xdgHome := filepath.Join(root, "xdg")
 	exeDir := t.TempDir()
-	mustWrite(t, filepath.Join(exeDir, "bridge", "dist", "index.js"), "src")
+	mustWrite(t, filepath.Join(exeDir, "bridge", "dist", "opencode-bridge.js"), "src")
 
 	in := DetectInput{
 		XDGConfigHome: xdgHome,
@@ -244,11 +244,11 @@ func TestDetect_errorsWhenNoAnchorsAvailable(t *testing.T) {
 // that bundle regardless of the exe/cwd candidates.
 func TestDetect_usesWogoBridgeDirOverride(t *testing.T) {
 	bridgeDir := t.TempDir()
-	mustWrite(t, filepath.Join(bridgeDir, "index.js"), "console.log('hi')")
-	mustWrite(t, filepath.Join(bridgeDir, "index.js.map"), "{}")
+	mustWrite(t, filepath.Join(bridgeDir, "opencode-bridge.js"), "console.log('hi')")
+	mustWrite(t, filepath.Join(bridgeDir, "opencode-bridge.js.map"), "{}")
 
 	exeDir := t.TempDir()
-	mustWrite(t, filepath.Join(exeDir, "bridge", "dist", "index.js"), "WRONG")
+	mustWrite(t, filepath.Join(exeDir, "bridge", "dist", "opencode-bridge.js"), "WRONG")
 
 	in := DetectInput{
 		XDGConfigHome: "",
@@ -263,9 +263,9 @@ func TestDetect_usesWogoBridgeDirOverride(t *testing.T) {
 		t.Fatalf("Detect: %v", err)
 	}
 	if !slices.ContainsFunc(plan.Files, func(s SourceFile) bool {
-		return s.Path == filepath.Join(bridgeDir, "index.js")
+		return s.Path == filepath.Join(bridgeDir, "opencode-bridge.js")
 	}) {
-		t.Fatalf("plan.Files missing %s: %+v", filepath.Join(bridgeDir, "index.js"), plan.Files)
+		t.Fatalf("plan.Files missing %s: %+v", filepath.Join(bridgeDir, "opencode-bridge.js"), plan.Files)
 	}
 }
 
@@ -273,11 +273,11 @@ func TestDetect_usesWogoBridgeDirOverride(t *testing.T) {
 func TestDetect_usesExeRelativeBridgeDir(t *testing.T) {
 	exeDir := t.TempDir()
 	bridgeDir := filepath.Join(exeDir, "bridge", "dist")
-	mustWrite(t, filepath.Join(bridgeDir, "index.js"), "exe-relative")
+	mustWrite(t, filepath.Join(bridgeDir, "opencode-bridge.js"), "exe-relative")
 
 	// Put a decoy in cwd to confirm the exe-relative path wins.
 	wd := t.TempDir()
-	mustWrite(t, filepath.Join(wd, "bridge", "dist", "index.js"), "cwd-relative")
+	mustWrite(t, filepath.Join(wd, "bridge", "dist", "opencode-bridge.js"), "cwd-relative")
 
 	in := DetectInput{
 		XDGConfigHome: "",
@@ -291,7 +291,7 @@ func TestDetect_usesExeRelativeBridgeDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Detect: %v", err)
 	}
-	want := filepath.Join(bridgeDir, "index.js")
+	want := filepath.Join(bridgeDir, "opencode-bridge.js")
 	if plan.Files[0].Path != want {
 		t.Fatalf("Files[0].Path = %q, want %q", plan.Files[0].Path, want)
 	}
@@ -303,7 +303,7 @@ func TestDetect_fallsBackToCwdRelativeBridgeDir(t *testing.T) {
 	exeDir := t.TempDir()
 	wd := t.TempDir()
 	bridgeDir := filepath.Join(wd, "bridge", "dist")
-	mustWrite(t, filepath.Join(bridgeDir, "index.js"), "cwd")
+	mustWrite(t, filepath.Join(bridgeDir, "opencode-bridge.js"), "cwd")
 
 	in := DetectInput{
 		XDGConfigHome: "",
@@ -317,18 +317,18 @@ func TestDetect_fallsBackToCwdRelativeBridgeDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Detect: %v", err)
 	}
-	want := filepath.Join(bridgeDir, "index.js")
+	want := filepath.Join(bridgeDir, "opencode-bridge.js")
 	if plan.Files[0].Path != want {
 		t.Fatalf("Files[0].Path = %q, want %q", plan.Files[0].Path, want)
 	}
 }
 
-// When the bridge directory contains both index.js and index.js.map,
+// When the bridge directory contains both opencode-bridge.js and opencode-bridge.js.map,
 // Detect must include both source files in the plan.
 func TestDetect_includesSourceMapWhenPresent(t *testing.T) {
 	bridgeDir := t.TempDir()
-	mustWrite(t, filepath.Join(bridgeDir, "index.js"), "src")
-	mustWrite(t, filepath.Join(bridgeDir, "index.js.map"), "{}")
+	mustWrite(t, filepath.Join(bridgeDir, "opencode-bridge.js"), "src")
+	mustWrite(t, filepath.Join(bridgeDir, "opencode-bridge.js.map"), "{}")
 
 	in := DetectInput{
 		XDGConfigHome: "",
@@ -348,14 +348,14 @@ func TestDetect_includesSourceMapWhenPresent(t *testing.T) {
 	hasJS, hasMap := false, false
 	for _, f := range plan.Files {
 		switch f.Base {
-		case "index.js":
+		case "opencode-bridge.js":
 			hasJS = true
-		case "index.js.map":
+		case "opencode-bridge.js.map":
 			hasMap = true
 		}
 	}
 	if !hasJS || !hasMap {
-		t.Fatalf("expected both index.js and index.js.map, got: %+v", plan.Files)
+		t.Fatalf("expected both opencode-bridge.js and opencode-bridge.js.map, got: %+v", plan.Files)
 	}
 }
 
@@ -380,11 +380,11 @@ func TestDetect_errorsWhenBridgeSourceMissing(t *testing.T) {
 	}
 }
 
-// When WOGO_BRIDGE_DIR is set but does not contain index.js, Detect
+// When WOGO_BRIDGE_DIR is set but does not contain opencode-bridge.js, Detect
 // must NOT silently fall through to the exe/cwd candidates — that
 // would mask a real configuration error.
 func TestDetect_errorsWhenWogoBridgeDirSetButInvalid(t *testing.T) {
-	override := t.TempDir() // exists but no index.js inside
+	override := t.TempDir() // exists but no opencode-bridge.js inside
 
 	in := DetectInput{
 		XDGConfigHome: "",
@@ -414,8 +414,8 @@ func TestApply_copiesFilesWithMode0644(t *testing.T) {
 	src := filepath.Join(root, "src")
 	mustMkdir(t, src)
 
-	srcJS := filepath.Join(src, "index.js")
-	srcMap := filepath.Join(src, "index.js.map")
+	srcJS := filepath.Join(src, "opencode-bridge.js")
+	srcMap := filepath.Join(src, "opencode-bridge.js.map")
 	mustWrite(t, srcJS, "JS CONTENT")
 	mustWrite(t, srcMap, "MAP CONTENT")
 
@@ -424,8 +424,8 @@ func TestApply_copiesFilesWithMode0644(t *testing.T) {
 		OpenCodeDir: filepath.Join(root, "opencode"),
 		PluginsDir:  pluginsDir,
 		Files: []SourceFile{
-			{Path: srcJS, Base: "index.js"},
-			{Path: srcMap, Base: "index.js.map"},
+			{Path: srcJS, Base: "opencode-bridge.js"},
+			{Path: srcMap, Base: "opencode-bridge.js.map"},
 		},
 	}
 
@@ -433,8 +433,8 @@ func TestApply_copiesFilesWithMode0644(t *testing.T) {
 		t.Fatalf("Apply: %v", err)
 	}
 
-	destJS := filepath.Join(pluginsDir, "index.js")
-	destMap := filepath.Join(pluginsDir, "index.js.map")
+	destJS := filepath.Join(pluginsDir, "opencode-bridge.js")
+	destMap := filepath.Join(pluginsDir, "opencode-bridge.js.map")
 	assertFileEquals(t, destJS, "JS CONTENT")
 	assertFileEquals(t, destMap, "MAP CONTENT")
 	assertFileMode(t, destJS, 0o644)
@@ -447,10 +447,10 @@ func TestApply_overwritesExistingFiles(t *testing.T) {
 	root := t.TempDir()
 	pluginsDir := filepath.Join(root, "plugins")
 	mustMkdir(t, pluginsDir)
-	mustWrite(t, filepath.Join(pluginsDir, "index.js"), "OLD CONTENT")
-	assertFileMode(t, filepath.Join(pluginsDir, "index.js"), 0o644)
+	mustWrite(t, filepath.Join(pluginsDir, "opencode-bridge.js"), "OLD CONTENT")
+	assertFileMode(t, filepath.Join(pluginsDir, "opencode-bridge.js"), 0o644)
 	// Make existing file non-0644 to confirm Apply resets the mode.
-	_ = os.Chmod(filepath.Join(pluginsDir, "index.js"), 0o600)
+	_ = os.Chmod(filepath.Join(pluginsDir, "opencode-bridge.js"), 0o600)
 
 	src := filepath.Join(root, "src.js")
 	mustWrite(t, src, "NEW CONTENT")
@@ -459,14 +459,14 @@ func TestApply_overwritesExistingFiles(t *testing.T) {
 		Action:      "install",
 		PluginsDir:  pluginsDir,
 		OpenCodeDir: filepath.Dir(pluginsDir),
-		Files:       []SourceFile{{Path: src, Base: "index.js"}},
+		Files:       []SourceFile{{Path: src, Base: "opencode-bridge.js"}},
 	}
 
 	if err := Apply(plan); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	assertFileEquals(t, filepath.Join(pluginsDir, "index.js"), "NEW CONTENT")
-	assertFileMode(t, filepath.Join(pluginsDir, "index.js"), 0o644)
+	assertFileEquals(t, filepath.Join(pluginsDir, "opencode-bridge.js"), "NEW CONTENT")
+	assertFileMode(t, filepath.Join(pluginsDir, "opencode-bridge.js"), 0o644)
 }
 
 // When plan.PluginsDir does not yet exist, Apply must create it
@@ -481,12 +481,12 @@ func TestApply_createsMissingPluginsDir(t *testing.T) {
 		Action:      "install",
 		PluginsDir:  pluginsDir,
 		OpenCodeDir: filepath.Dir(pluginsDir),
-		Files:       []SourceFile{{Path: src, Base: "index.js"}},
+		Files:       []SourceFile{{Path: src, Base: "opencode-bridge.js"}},
 	}
 	if err := Apply(plan); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(pluginsDir, "index.js")); err != nil {
+	if _, err := os.Stat(filepath.Join(pluginsDir, "opencode-bridge.js")); err != nil {
 		t.Fatalf("expected copied file: %v", err)
 	}
 }
@@ -497,7 +497,7 @@ func TestApply_errorsWhenSourceMissing(t *testing.T) {
 		Action:      "install",
 		PluginsDir:  t.TempDir(),
 		OpenCodeDir: t.TempDir(),
-		Files:       []SourceFile{{Path: "/this/path/does/not/exist.js", Base: "index.js"}},
+		Files:       []SourceFile{{Path: "/this/path/does/not/exist.js", Base: "opencode-bridge.js"}},
 	}
 	if err := Apply(plan); err == nil {
 		t.Fatal("expected Apply to fail when source is missing")

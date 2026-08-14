@@ -70,7 +70,7 @@ func TestSequentialDispatchesGetUniqueCounts(t *testing.T) {
 	defer cancel()
 	go q.Run(ctx)
 
-	for i, want := range []string{"第 1/3 次", "第 2/3 次"} {
+	for i, want := range []string{"This is reminder 1/3", "This is reminder 2/3"} {
 		n, ok := sh.Find("a")
 		if !ok {
 			t.Fatal("node missing")
@@ -162,10 +162,10 @@ func TestReminderTextPassesThroughWithoutPlaceholders(t *testing.T) {
 
 func TestReminderTextEmptyFallsBackToDefault(t *testing.T) {
 	got := ReminderText("", 120, 1, 10, "none")
-	if !strings.Contains(got, "当前任务已安静 2 分钟") {
+	if !strings.Contains(got, "made no real progress for 2 minutes") {
 		t.Errorf("default reminder text = %q, want it to contain the quiet notice", got)
 	}
-	if !strings.Contains(got, "第 1/10 次提醒") {
+	if !strings.Contains(got, "This is reminder 1/10") {
 		t.Errorf("default reminder text = %q, want it to contain the count line", got)
 	}
 }

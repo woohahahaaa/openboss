@@ -1,56 +1,302 @@
+import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import { DownloadIcon } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
+import { fetchPluginDetail, installPlugin } from '@/lib/api';
+import type { PluginDetail } from '@/lib/api';
+import type { ProcessSummary } from '@/lib/types';
 
-interface AgentSettingsModalProps {
-    /** Name of the agent software this plugin module is for (e.g. "OpenCode"). */
+export interface AgentSettingsModalProps {
+    /** Name of the agent software this plugin module is for (e.g. "opencode"). */
     agent: string;
+    /** Active processes for this agent — one row per process. */
+    processes: ProcessSummary[];
+    /** Per-process bridge version, keyed by parentPID. */
+    processVersions?: Record<number, string>;
+    /** Fallback version when a process has no per-process entry. */
+    defaultVersion?: string;
     /** Close the modal (top-right X, Escape, or overlay click). */
     onClose: () => void;
 }
 
+type View = 'list' | 'detail' | 'reinstall';
+type DetailState = 'idle' | 'loading' | 'ready' | 'error';
+type ReinstallMode = 'choose' | 'auto' | 'manual';
+
 /**
- * Central modal for a single agent's plugin module — mirrors the
- * "插件管理 → <agent>" module from system settings. Opened from the gear
+ * The "open code bridge" plugin manager for one agent, opened from the gear
  * button on sidebar agent rows.
  *
- * Body shows "安装详情" (install details) and "重新安装" (reinstall) actions.
- * Both are placeholder buttons for now — no backend wiring.
+ * - list: one row per active process, version on the right, hover reveals
+ *   详情 / 重新安装.
+ * - detail: fetched on demand from GET /api/plugin/detail; shows the current
+ *   version, a clickable js-file link opening the code viewer, and the
+ *   install path.
+ * - reinstall: auto (POST /api/plugin/install, mode auto) or manual (download
+ *   the bridge js and copy it into the plugins dir by hand).
  */
-export function AgentSettingsModal({ agent, onClose }: AgentSettingsModalProps) {
-    return (
-        <ModalOverlay title={`${agent} 插件`} onClose={onClose} size="small">
-            <div className="wg-agent-settings-body">
-                <div className="wg-section-title">安装详情</div>
-                <div className="wg-kv">
-                    <span className="wg-kv-key">插件名称</span>
-                    <span className="wg-kv-value">{agent}</span>
-                </div>
-                <div className="wg-kv">
-                    <span className="wg-kv-key">安装状态</span>
-                    <span className="wg-kv-value">已安装</span>
-                </div>
+export function AgentSettingsModal({
+    agent,
+    processes,
+    processVersions,
+    defaultVersion,
+    onClose,
+}: AgentSettingsModalProps) {
+    const [view, setView] = useState<View>('list');
+    const [active, setActive] = useState<ProcessSummary | null>(null);
+    const [showCode, setShowCode] = useState(false);
 
-                <div className="wg-modal-actions-row">
-                    <button
-                        type="button"
-                        className="wg-btn"
-                        onClick={() => {
-                            // Placeholder — no backend wiring required.
-                        }}
-                    >
-                        安装详情
-                    </button>
-                    <button
-                        type="button"
-                        className="wg-btn primary"
-                        onClick={() => {
-                            // Placeholder — no backend wiring required.
-                        }}
-                    >
-                        重新安装
-                    </button>
-                </div>
-                <div className="wg-note">插件管理模块（占位）— 后端接入后在此展示真实安装信息。</div>
+    const [detail, setDetail] = useState<PluginDetail | null>(null);
+    const [detailState, setDetailState] = useState<DetailState>('idle');
+
+    const [reinstallMode, setReinstallMode] = useState<ReinstallMode>('choose');
+    const [autoBusy, setAutoBusy] = useState(false);
+    const [autoResult, setAutoResult] = useState<{ ok: boolean; text: string } | null>(null);
+    const [downloadBusy, setDownloadBusy] = useState(false);
+    const [downloadResult, setDownloadResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+    const versionFor = (p: ProcessSummary): string =>
+        processVersions?.[p.parentPID] ?? defaultVersion ?? '—';
+
+    useEffect(() => {
+        if (view !== 'detail') return;
+        let cancelled = false;
+        setDetailState('loading');
+        setDetail(null);
+        void fetchPluginDetail(agent).then((d) => {
+            if (cancelled) return;
+            setDetail(d);
+            setDetailState(d ? 'ready' : 'error');
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [view, agent]);
+
+    const openDetail = (p: ProcessSummary) => {
+        setActive(p);
+        setShowCode(false);
+        setView('detail');
+    };
+
+    const openReinstall = (p: ProcessSummary) => {
+        setActive(p);
+        setReinstallMode('choose');
+        setAutoResult(null);
+        setDownloadResult(null);
+        setView('reinstall');
+    };
+
+    const goBack = () => {
+        if (showCode) {
+            setShowCode(false);
+            return;
+        }
+        if (view !== 'list') {
+            setView('list');
+            setActive(null);
+            setDetail(null);
+            setDetailState('idle');
+        }
+    };
+
+    const modalTitle = showCode
+        ? '源码'
+        : view === 'detail'
+          ? '详情'
+          : view === 'reinstall'
+            ? reinstallMode === 'manual'
+              ? '手动安装'
+              : reinstallMode === 'auto'
+                ? '自动安装'
+                : '重新安装'
+            : '插件管理';
+
+    const startAuto = async () => {
+        setReinstallMode('auto');
+        setAutoBusy(true);
+        setAutoResult(null);
+        const res = await installPlugin(agent, 'auto');
+        setAutoBusy(false);
+        setAutoResult({ ok: res.ok, text: res.message });
+    };
+
+    const triggerDownload = (blob: Blob, filename: string) => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+    };
+
+    const downloadJs = async () => {
+        setDownloadBusy(true);
+        setDownloadResult(null);
+        try {
+            const res = await fetch(`/api/plugin/download?agent=${encodeURIComponent(agent)}`, {
+                cache: 'no-store',
+            });
+            if (res.ok) {
+                triggerDownload(await res.blob(), `${agent}-bridge.js`);
+                setDownloadResult({ ok: true, text: '已开始下载' });
+                return;
+            }
+            const serverMsg = (await res.text()) || '下载失败';
+            // Download endpoint may not exist yet — fall back to the jsSource
+            // returned by /api/plugin/detail.
+            const d = await fetchPluginDetail(agent);
+            if (d?.jsSource) {
+                triggerDownload(new Blob([d.jsSource], { type: 'text/javascript' }), `${agent}-bridge.js`);
+                setDownloadResult({ ok: true, text: '已开始下载' });
+                return;
+            }
+            setDownloadResult({ ok: false, text: serverMsg });
+        } catch {
+            setDownloadResult({ ok: false, text: '网络错误' });
+        } finally {
+            setDownloadBusy(false);
+        }
+    };
+
+    let body: ReactNode;
+    if (showCode) {
+        body = (
+            <div className="wg-agp-code">
+                <span className="wg-agp-code-title">{detail?.jsPath ?? `${agent}-bridge.js`}</span>
+                <pre className="wg-agp-code-pre">{detail?.jsSource ?? '// 暂无源码内容'}</pre>
             </div>
+        );
+    } else if (view === 'detail') {
+        body = (
+            <div className="wg-agp-detail">
+                <div className="wg-agp-subhead">
+                    {active ? `${active.agent} PID ${active.parentPID}` : agent} · 安装详情
+                </div>
+                {detailState === 'loading' && <div className="wg-agp-loading">加载中…</div>}
+                {detailState === 'error' && (
+                    <div className="wg-agp-error">无法获取插件详情，请确认后端服务已启动。</div>
+                )}
+                {detailState === 'ready' && detail && (
+                    <>
+                        <div className="wg-kv">
+                            <span className="wg-kv-key">当前版本</span>
+                            <span className="wg-kv-value">{detail.version}</span>
+                        </div>
+                        <div className="wg-kv">
+                            <span className="wg-kv-key">当前的 JS 文件</span>
+                            <button type="button" className="wg-agp-link" onClick={() => setShowCode(true)}>
+                                {detail.jsPath}
+                            </button>
+                        </div>
+                        <div className="wg-kv">
+                            <span className="wg-kv-key">当前的安装路径</span>
+                            <span className="wg-kv-value">{detail.installPath}</span>
+                        </div>
+                    </>
+                )}
+            </div>
+        );
+    } else if (view === 'reinstall') {
+        body = (
+            <div className="wg-agp-reinstall">
+                <div className="wg-agp-subhead">
+                    {active ? `${active.agent} PID ${active.parentPID}` : agent} · 重新安装
+                </div>
+                {reinstallMode === 'choose' && (
+                    <div className="wg-agp-chooser">
+                        <button type="button" className="wg-btn primary" onClick={startAuto}>
+                            自动安装
+                        </button>
+                        <button type="button" className="wg-btn" onClick={() => setReinstallMode('manual')}>
+                            手动安装
+                        </button>
+                    </div>
+                )}
+                {reinstallMode === 'auto' && (
+                    <div className="wg-agp-result">
+                        {autoBusy && <div className="wg-agp-loading">安装中…</div>}
+                        {autoResult && (
+                            <div className={`wg-agp-msg ${autoResult.ok ? 'ok' : 'err'}`}>
+                                {autoResult.text}
+                            </div>
+                        )}
+                    </div>
+                )}
+                {reinstallMode === 'manual' && (
+                    <div className="wg-agp-manual">
+                        <button
+                            type="button"
+                            className="wg-btn primary"
+                            disabled={downloadBusy}
+                            onClick={downloadJs}
+                        >
+                            <DownloadIcon className="size-4" /> 下载 bridge js
+                        </button>
+                        {downloadBusy && <div className="wg-agp-loading">下载中…</div>}
+                        {downloadResult && (
+                            <div className={`wg-agp-msg ${downloadResult.ok ? 'ok' : 'err'}`}>
+                                {downloadResult.text}
+                            </div>
+                        )}
+                        <div className="wg-note">
+                            请将下载的 bridge js 文件复制到 {agent} 的插件目录中，然后重启 {agent}
+                            进程使插件生效。
+                        </div>
+                    </div>
+                )}
+            </div>
+        );
+    } else {
+        body = (
+            <div className="wg-agp-list">
+                {processes.length === 0 ? (
+                    <div className="wg-agp-empty">没有正在运行的进程</div>
+                ) : (
+                    processes.map((p) => (
+                        <div key={p.parentPID} className="wg-agp-row">
+                            <div className="wg-agp-identity">
+                                <span className="wg-agp-name">{p.agent}</span>
+                                <span className="wg-agp-pid">PID {p.parentPID}</span>
+                            </div>
+                            <div className="wg-agp-row-right">
+                                <span className="wg-agp-version">{versionFor(p)}</span>
+                                <span className="wg-agp-actions">
+                                    <button
+                                        type="button"
+                                        className="wg-agp-action"
+                                        onClick={() => openDetail(p)}
+                                        aria-label={`查看 ${p.agent} PID ${p.parentPID} 详情`}
+                                    >
+                                        详情
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="wg-agp-action"
+                                        onClick={() => openReinstall(p)}
+                                        aria-label={`重新安装 ${p.agent} PID ${p.parentPID} 插件`}
+                                    >
+                                        重新安装
+                                    </button>
+                                </span>
+                            </div>
+                        </div>
+                    ))
+                )}
+            </div>
+        );
+    }
+
+    return (
+        <ModalOverlay
+            title={modalTitle}
+            onClose={onClose}
+            size="small"
+            onBack={view !== 'list' || showCode ? goBack : undefined}
+        >
+            {body}
         </ModalOverlay>
     );
 }

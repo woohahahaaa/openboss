@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig, loadEnv } from 'vite';
 
 // Read ~/.wogo/port (if it exists) to know which loopback port the running
@@ -38,6 +39,60 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
+      VitePWA({
+        registerType: 'autoUpdate',
+        injectRegister: 'auto',
+        strategies: 'generateSW',
+        manifest: false, // we ship /public/manifest.webmanifest as a static asset
+        // Runtime caching: never cache /api/* (live data), cache static chunks.
+        workbox: {
+          globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
+          navigateFallback: '/index.html',
+          navigateFallbackDenylist: [/^\/api\//],
+          runtimeCaching: [
+            {
+              // Google Fonts stylesheets (Geist, JetBrains Mono) — cache first.
+              urlPattern: ({ url }) =>
+                url.origin === 'https://fonts.googleapis.com',
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'wogo-google-fonts-css',
+                expiration: { maxEntries: 16, maxAgeSeconds: 60 * 60 * 24 * 30 },
+                cacheableResponse: { statuses: [0, 200] },
+              },
+            },
+            {
+              urlPattern: ({ url }) =>
+                url.origin === 'https://fonts.gstatic.com',
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'wogo-google-fonts-files',
+                expiration: { maxEntries: 32, maxAgeSeconds: 60 * 60 * 24 * 365 },
+                cacheableResponse: { statuses: [0, 200] },
+              },
+            },
+            {
+              // Static assets under /icons/, /assets/ — cache first with revalidation.
+              urlPattern: ({ request }) =>
+                ['image', 'font', 'style'].includes(request.destination),
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'wogo-static-assets',
+                expiration: { maxEntries: 64, maxAgeSeconds: 60 * 60 * 24 * 30 },
+              },
+            },
+          ],
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
+        },
+        devOptions: {
+          // Enable SW in dev so you can iterate on manifest / caching locally.
+          enabled: true,
+          type: 'module',
+          navigateFallback: 'index.html',
+        },
+      }),
     ],
     resolve: {
       alias: {

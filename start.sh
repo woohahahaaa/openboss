@@ -79,7 +79,7 @@ do_start() {
   (cd central && go build -o ../bin/wogo .)
 
   echo "[start] starting central service (dynamic port)..."
-  ./bin/wogo start || true
+  nohup ./bin/wogo serve >> /tmp/wogo.log 2>&1 &
 
   echo "[start] waiting for central API..."
   i=0

@@ -50,15 +50,15 @@
 package app
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -67,6 +67,7 @@ import (
 	"time"
 
 	"github.com/woohahahaaa/wogo/central/internal/config"
+	"github.com/woohahahaaa/wogo/central/internal/installer"
 	"github.com/woohahahaaa/wogo/central/internal/lock"
 	"github.com/woohahahaaa/wogo/central/internal/overrides"
 	"github.com/woohahahaaa/wogo/central/internal/poller"
@@ -103,19 +104,11 @@ func Run(args []string) error {
 	switch subcommand {
 	case "serve":
 		return runServer(*dev, logf)
-	case "start":
-		return cmdStart(*dev)
-	case "restart":
-		return cmdRestart(*dev)
-	case "stop":
-		return cmdStop()
 	case "version":
 		fmt.Println(Version)
 		return nil
-	case "":
-		return runMenu(*dev)
 	default:
-		return fmt.Errorf("wogo: unknown command %q", subcommand)
+		return fmt.Errorf("wogo: unknown command %q (expected: serve | version)", subcommand)
 	}
 }
 
@@ -177,6 +170,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 
 	errCh := make(chan string, 32)
 
+	// 4b. Session-test event log. Keyed by sessionID and independent of the
+	// activity sheet: events keep accumulating even after a session was removed
+	// from the sheet, as long as the bridge still reports them.
+	sessLog := NewEventLog()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -197,14 +195,23 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				// A genuine new user message revives a paused session even
 				// inside the grace window; agent wrap-up activity must not.
 				sh.Revive(p.SessionID)
+				sessLog.Add(p.SessionID, "user_input", "用户输入（新消息）")
+			} else {
+				sessLog.Add(p.SessionID, "model_text", "大模型/Agent 活动文本")
 			}
 			sh.UpsertActive(p.SessionID, p.ParentID, protocol.Now())
 		},
 		OnPause: func(p protocol.PausePayload) {
 			sh.Pause(p.SessionID, protocol.Now())
+			sessLog.Add(p.SessionID, "pause", "收到暂停信号 event.pause")
 		},
 		OnCommand: func(p protocol.CommandPayload) {
 			handleCommand(p, sh, ov, errCh)
+			cmdText := fmt.Sprintf("用户输入命令 /%s", p.Command)
+			if p.Args != "" {
+				cmdText += " " + p.Args
+			}
+			sessLog.Add(p.SessionID, "command", cmdText)
 		},
 		OnWogo: func(p protocol.WogoToolPayload) {
 			if p.SessionID == "" {
@@ -221,9 +228,18 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		},
 		OnWogoPause: func(p protocol.WogoPauseToolPayload) {
 			sh.Pause(p.SessionID, protocol.Now())
+			sessLog.Add(p.SessionID, "tool_pause", "大模型调用工具 wogo_pause")
 		},
 		OnError: func(p protocol.ErrorPayload) {
 			pushErr(errCh, fmt.Sprintf("[bridge] %s: %s", p.Code, p.Message))
+			// Errors carry no sessionID field; the bridge passes the affected
+			// sessionID as Context (e.g. on prompt/abort failures), so bucket by
+			// that when present and fall back to a global key otherwise.
+			key := p.Context
+			if key == "" {
+				key = eventLogGlobalKey
+			}
+			sessLog.Add(key, "error", fmt.Sprintf("%s: %s", p.Code, p.Message))
 		},
 	})
 
@@ -352,7 +368,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		}
 		plugins := []pluginJSON{
 			{Name: "opencode", Status: "已安装", Detail: "插件: opencode\n安装状态: 已安装\n\n[重新安装]\n自动安装（可用）\n手动安装（暂未开发）"},
-			{Name: "open ENCLAW", Status: "未开发", Detail: "插件: open ENCLAW\n安装状态: 未开发\n暂未开发"},
+			{Name: "openclaw", Status: "未开发", Detail: "插件: openclaw\n安装状态: 未开发\n暂未开发"},
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"plugins": plugins})
 	})
@@ -403,6 +419,188 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 		}
 		w.WriteHeader(http.StatusOK)
+	})
+
+	// 5f. Bridge-plugin install details for the settings plugin panel: the
+	// bridge version, the resolved source bundle path, the install directory,
+	// and the raw js source so the UI can offer a manual download.
+	ws.RegisterHandler("/api/plugin/detail", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		agent := r.URL.Query().Get("agent")
+		if agent == "" {
+			agent = "opencode"
+		}
+		version := ws.BridgeVersions()[agent]
+		if version == "" {
+			version = "unknown"
+		}
+		plan, err := detectPlan()
+		if err != nil {
+			http.Error(w, pluginErrorText(err), http.StatusInternalServerError)
+			return
+		}
+		if len(plan.Files) == 0 {
+			http.Error(w, "no bridge bundle files found", http.StatusInternalServerError)
+			return
+		}
+		jsPath := plan.Files[0].Path
+		src, err := readFileCapped(jsPath, maxPluginBytes)
+		if err != nil {
+			http.Error(w, "read "+jsPath+": "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version":     version,
+			"jsPath":      jsPath,
+			"installPath": plan.PluginsDir,
+			"jsSource":    string(src),
+		})
+	})
+
+	// 5g. Bridge-plugin (re)install: mode "auto" runs Detect → Apply →
+	// best-effort RestartOpenCode; mode "manual" performs no install and lets
+	// the UI offer the bundle for download via /api/plugin/download.
+	ws.RegisterHandler("/api/plugin/install", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		var req struct {
+			Agent string `json:"agent"`
+			Mode  string `json:"mode"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		if req.Agent == "" {
+			req.Agent = "opencode"
+		}
+		if req.Mode == "manual" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "manual"})
+			return
+		}
+		if req.Mode != "auto" {
+			http.Error(w, `mode must be "auto" or "manual"`, http.StatusBadRequest)
+			return
+		}
+		plan, err := detectPlan()
+		if err != nil {
+			writeInstallError(w, pluginErrorText(err))
+			return
+		}
+		if err := installer.Apply(plan); err != nil {
+			writeInstallError(w, pluginErrorText(err))
+			return
+		}
+		// Best-effort restart: the bundle is already in place, so a failed
+		// restart must not turn a successful install into a reported error.
+		_ = installer.RestartOpenCode(installer.DefaultRunner(), log.New(io.Discard, "", 0))
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":      true,
+			"message": fmt.Sprintf("插件已安装到 %s", plan.PluginsDir),
+		})
+	})
+
+	// 5h. Bridge-plugin download: streams the source bundle with a
+	// Content-Disposition attachment header for the UI's "download to desktop"
+	// button.
+	ws.RegisterHandler("/api/plugin/download", func(w http.ResponseWriter, r *http.Request) {
+		agent := r.URL.Query().Get("agent")
+		if agent == "" {
+			agent = "opencode"
+		}
+		plan, err := detectPlan()
+		if err != nil {
+			http.Error(w, pluginErrorText(err), http.StatusInternalServerError)
+			return
+		}
+		if len(plan.Files) == 0 {
+			http.Error(w, "no bridge bundle files found", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, plan.Files[0].Base))
+		w.Header().Set("Content-Type", "application/javascript")
+		http.ServeFile(w, r, plan.Files[0].Path)
+	})
+
+	// 5i. Session-test event log: the web UI reads the classified events the
+	// bridge reported for a session so it can monitor which /WOGOPAUSE signal
+	// kind arrives (user input, pause, command, tool call, error).
+	ws.RegisterHandler("/api/session/test/log", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		sid := r.URL.Query().Get("sessionID")
+		_ = json.NewEncoder(w).Encode(map[string]any{"entries": sessLog.Entries(sid)})
+	})
+
+	// 5j. Session-test send: inject a WOGO reminder into the session through
+	// the bridge that owns it, so the UI can verify messages reach the session.
+	ws.RegisterHandler("/api/session/test/send", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		var req struct {
+			SessionID string `json:"sessionID"`
+			Text      string `json:"text"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "bad body")
+			return
+		}
+		if req.SessionID == "" {
+			writeJSONError(w, http.StatusBadRequest, "sessionID required")
+			return
+		}
+		err := ws.SendToSession(req.SessionID, protocol.FrameRemind, protocol.RemindPayload{
+			SessionID: req.SessionID,
+			Text:      req.Text,
+		})
+		if errors.Is(err, wsserver.ErrNoBridge) {
+			writeJSONError(w, http.StatusNotFound, "session 未找到或无 bridge 连接")
+			return
+		}
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "已发送"})
+	})
+
+	// 5k. Session-test abort: terminate the session via the owning bridge so
+	// the UI can verify termination reaches the session.
+	ws.RegisterHandler("/api/session/test/abort", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		var req struct {
+			SessionID string `json:"sessionID"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "bad body")
+			return
+		}
+		if req.SessionID == "" {
+			writeJSONError(w, http.StatusBadRequest, "sessionID required")
+			return
+		}
+		err := ws.SendToSession(req.SessionID, protocol.FrameOCAbort, protocol.OCRequestAbort{
+			SessionID: req.SessionID,
+			RequestID: fmt.Sprintf("abort-%d", time.Now().UnixNano()),
+		})
+		if errors.Is(err, wsserver.ErrNoBridge) {
+			writeJSONError(w, http.StatusNotFound, "session 未找到或无 bridge 连接")
+			return
+		}
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "已发送"})
 	})
 
 	// 6. Reminder queue, fed by the poller, sending through the bridge.
@@ -472,173 +670,6 @@ func makeLogger(dev bool) func(string, ...interface{}) {
 	}
 }
 
-// cmdStart starts the central service unless it is already running.
-func cmdStart(dev bool) error {
-	running, err := lock.IsRunning()
-	if err != nil {
-		return fmt.Errorf("check central: %w", err)
-	}
-	if running {
-		fmt.Println("WOGO central is already running.")
-		return nil
-	}
-	fmt.Println("Starting WOGO central...")
-	return startCentral(dev)
-}
-
-// cmdRestart stops a running central (if any) and starts a fresh one.
-func cmdRestart(dev bool) error {
-	running, err := lock.IsRunning()
-	if err != nil {
-		return fmt.Errorf("check central: %w", err)
-	}
-	if running {
-		if err := stopCentral(); err != nil {
-			return err
-		}
-	}
-	fmt.Println("Restarting WOGO central...")
-	return startCentral(dev)
-}
-
-// cmdStop stops the central service, reporting when it is not running.
-func cmdStop() error {
-	running, err := lock.IsRunning()
-	if err != nil {
-		return fmt.Errorf("check central: %w", err)
-	}
-	if !running {
-		fmt.Println("WOGO central is not running.")
-		return nil
-	}
-	return stopCentral()
-}
-
-// startCentral spawns the detached serve process and waits until its /api/state
-// endpoint answers, so a subsequent invocation can hit it immediately.
-func startCentral(dev bool) error {
-	if err := spawnServe(dev); err != nil {
-		return err
-	}
-	portPath, pathErr := port.DefaultPath()
-	if pathErr != nil {
-		return pathErr
-	}
-	for i := 0; i < 50; i++ {
-		p, readErr := port.Read(portPath)
-		if readErr == nil {
-			if resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/state", p)); err == nil {
-				_ = resp.Body.Close()
-				return nil
-			}
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	return fmt.Errorf("central service started but did not become ready")
-}
-
-// stopCentral SIGTERMs the process holding the central lock and waits for it to
-// release the lock and exit.
-func stopCentral() error {
-	pid, err := lock.CurrentPID()
-	if err != nil {
-		return fmt.Errorf("read lock: %w", err)
-	}
-	if pid <= 0 {
-		return fmt.Errorf("no central service running")
-	}
-	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
-		return fmt.Errorf("stop central (pid=%d): %w", pid, err)
-	}
-	for i := 0; i < 50; i++ {
-		running, err := lock.IsRunning()
-		if err == nil && !running {
-			fmt.Println("WOGO central stopped.")
-			return nil
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	fmt.Printf("Sent SIGTERM to WOGO central (pid=%d); giving it time to exit.\n", pid)
-	return nil
-}
-
-// spawnServe launches the central service as a detached background process.
-func spawnServe(dev bool) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("locate wogo binary: %w", err)
-	}
-	args := []string{"serve"}
-	if dev {
-		args = append(args, "--dev")
-	}
-	logf := makeLogger(dev)
-	cmd := exec.Command(exe, args...)
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	cmd.Stdin = nil
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start central service: %w", err)
-	}
-	if err := cmd.Process.Release(); err != nil {
-		logf("release serve process: %v", err)
-	}
-	logf("central service started (pid=%d)", cmd.Process.Pid)
-	return nil
-}
-
-// runMenu presents an interactive stdin menu to start/restart/stop central or
-// to quit. Invalid input loops back to the prompt.
-func runMenu(dev bool) error {
-	running, err := lock.IsRunning()
-	if err != nil {
-		return fmt.Errorf("check central: %w", err)
-	}
-	reader := bufio.NewReader(os.Stdin)
-	for {
-		running, _ = lock.IsRunning()
-		status := "stopped"
-		if running {
-			status = "running"
-		}
-		fmt.Println("==============================")
-		fmt.Printf("WOGO Central  v%s\n", Version)
-		fmt.Printf("status: %s\n", status)
-		fmt.Println("==============================")
-		if running {
-			fmt.Println("  1) Restart")
-		} else {
-			fmt.Println("  1) Start")
-		}
-		fmt.Println("  2) Stop")
-		fmt.Println("  q) Quit")
-		fmt.Print("> ")
-		line, _ := reader.ReadString('\n')
-		choice := strings.TrimSpace(line)
-		switch choice {
-		case "1":
-			if running {
-				if err := stopCentral(); err != nil {
-					return err
-				}
-			}
-			if err := startCentral(dev); err != nil {
-				return err
-			}
-			fmt.Println("WOGO central started.")
-		case "2":
-			if err := cmdStop(); err != nil {
-				return err
-			}
-		case "q", "Q", "":
-			fmt.Println("bye")
-			return nil
-		default:
-			fmt.Println("invalid choice; enter 1, 2, or q")
-		}
-	}
-}
 
 // pushErr forwards msg into the error channel without blocking. If the channel
 // is full the message is dropped and counted in the drop counter.
@@ -647,6 +678,13 @@ func pushErr(ch chan<- string, msg string) {
 	case ch <- msg:
 	default:
 	}
+}
+
+// writeJSONError writes a JSON error body with the canonical {ok,message}
+// shape used by the session-test endpoints.
+func writeJSONError(w http.ResponseWriter, status int, message string) {
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "message": message})
 }
 
 // errPump drains the errCh into a no-op loop; it keeps the writer side from
@@ -659,6 +697,80 @@ func errPump(ctx context.Context, ch <-chan string) {
 		case <-ch:
 		}
 	}
+}
+
+// maxPluginBytes caps the js bundle read for /api/plugin/detail so an
+// unexpectedly large bundle cannot exhaust central's memory.
+const maxPluginBytes = 5 << 20 // 5 MB
+
+// gatherInstallInputs assembles installer.DetectInput from the current process
+// state, mirroring cmd/install-bridge's gatherInputs so the bridge bundle is
+// located the same way (WOGO_BRIDGE_DIR override, exe dir, working dir).
+func gatherInstallInputs() (installer.DetectInput, error) {
+	exePath, err := os.Executable()
+	if err != nil {
+		return installer.DetectInput{}, fmt.Errorf("locate self: %w", err)
+	}
+	exeDir, err := filepath.Abs(filepath.Dir(exePath))
+	if err != nil {
+		return installer.DetectInput{}, fmt.Errorf("resolve exe dir: %w", err)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return installer.DetectInput{}, fmt.Errorf("get working dir: %w", err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return installer.DetectInput{}, fmt.Errorf("get home dir: %w", err)
+	}
+	return installer.DetectInput{
+		XDGConfigHome: os.Getenv("XDG_CONFIG_HOME"),
+		HomeDir:       home,
+		WorkingDir:    wd,
+		ExeDir:        exeDir,
+		Env:           os.Environ(),
+	}, nil
+}
+
+// detectPlan resolves the bridge plugin install plan for the running binary.
+func detectPlan() (installer.InstallPlan, error) {
+	in, err := gatherInstallInputs()
+	if err != nil {
+		return installer.InstallPlan{}, err
+	}
+	return installer.Detect(context.Background(), in)
+}
+
+// readFileCapped returns the file contents, refusing files larger than max so
+// the js bundle is not read unbounded into memory.
+func readFileCapped(path string, max int64) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() > max {
+		return nil, fmt.Errorf("file too large (%d bytes > %d cap)", info.Size(), max)
+	}
+	return os.ReadFile(path)
+}
+
+// pluginErrorText maps known installer failures to user-facing messages so the
+// UI can show a friendly explanation, falling back to the raw error text.
+func pluginErrorText(err error) string {
+	switch {
+	case errors.Is(err, installer.ErrBridgeSourceNotFound):
+		return "检测不到安装路径（bridge 源码未找到）"
+	case errors.Is(err, installer.ErrNoHomeAnchor):
+		return "无法解析安装路径（未设置 HOME 或 XDG_CONFIG_HOME）"
+	default:
+		return err.Error()
+	}
+}
+
+// writeInstallError writes a JSON error body so the UI can parse ok/message.
+func writeInstallError(w http.ResponseWriter, msg string) {
+	w.WriteHeader(http.StatusInternalServerError)
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "message": msg})
 }
 
 // agentLabel returns a human-friendly agent name for log/error messages.

@@ -907,7 +907,17 @@
 }
 .wg-guide-elbow {
     border-left: 1px solid color-mix(in oklab, var(--foreground) 16%, transparent);
-    border-bottom: 1px solid color-mix(in oklab, var(--foreground) 16%, transparent);
+    position: relative;
+}
+/* Horizontal stub into the session NAME line (not the meta line below it). */
+.wg-guide-elbow::after {
+    content: '';
+    position: absolute;
+    top: 10px;
+    left: 0;
+    width: 14px;
+    height: 1px;
+    background: color-mix(in oklab, var(--foreground) 16%, transparent);
 }
 
 .wg-session-content {
@@ -947,11 +957,11 @@
     flex-shrink: 0;
     display: inline-block;
 }
-.wg-status-light-running   { background: oklch(0.8 0 0); }
+.wg-status-light-running   { background: oklch(0.72 0.18 145); }  /* green */
 .wg-status-light-paused    { background: var(--muted-foreground); }
-.wg-status-light-reminding { background: oklch(0.75 0.08 60); }
-.wg-status-light-archived  { background: oklch(0.4 0 0); }
-.wg-status-light-stuck     { background: var(--destructive); }
+.wg-status-light-reminding { background: oklch(0.85 0.15 80); }   /* yellow */
+.wg-status-light-archived  { background: oklch(0.4 0 0); }        /* gray */
+.wg-status-light-stuck     { background: oklch(0.65 0.2 25); }    /* red (not found) */
 .wg-status-light-idle      { background: oklch(0.55 0 0); }
 
 /* Subordinate (dimmed) meta line. */
@@ -1235,3 +1245,417 @@
 }
 
 /*'
+
+/* =====================================================================
+   Modal overlay + AgentSettingsModal rework (appended)
+   ---------------------------------------------------------------------
+   1. Backdrop: lighter-than-black gray so the modal separates from the
+      pure-black page instead of blending into it.
+   2. Height cap: every modal is at most the window minus 20px top and
+      20px bottom (40px total). Overlay padding is 20px to match.
+   3. Internal scrolling: the modal is a flex column; the body flexes and
+      scrolls inside the cap (re-asserted here so it survives any future
+      CSS reorder). This matters for the tall 全局变量配置 panel and the
+      open code bridge process list.
+   ===================================================================== */
+
+/* 1. Backdrop — gray (~30% lighter than pure black), 20px margin. */
+.wg-modal-overlay {
+    background: oklch(0.3 0 0 / 0.75);
+    padding: 20px;
+}
+
+/* 2. Height cap — never taller than the viewport minus 40px total.
+      Uses 100dvh (fallback 100vh) so iPad/mobile browser chrome is
+      excluded, matching the .wg-shell height fix. */
+.wg-modal {
+    max-height: calc(100vh - 40px);
+    max-height: calc(100dvh - 40px);
+}
+
+/* 3. Internal scrolling — flex column + scrollable body inside the cap. */
+.wg-modal {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+.wg-modal-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+/* ---- open code bridge: per-process rows ---- */
+
+.wg-agp-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.wg-agp-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 10px;
+}
+.wg-agp-row:hover {
+    background: var(--muted);
+}
+/* Identity on the left: agent name + PID. */
+.wg-agp-identity {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    overflow: hidden;
+}
+.wg-agp-name {
+    font-weight: 600;
+    font-size: 14px;
+}
+.wg-agp-pid {
+    color: var(--muted-foreground);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+/* Right cluster: version normally, action buttons revealed on hover.
+   Both occupy the same slot so the row never shifts. */
+.wg-agp-row-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+.wg-agp-version {
+    color: var(--muted-foreground);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    transition: opacity 120ms ease;
+}
+.wg-agp-actions {
+    display: flex;
+    gap: 8px; /* spacing between 详情 / 重新安装 */
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+.wg-agp-row:hover .wg-agp-actions,
+.wg-agp-row:focus-within .wg-agp-actions {
+    opacity: 1;
+}
+.wg-agp-row:hover .wg-agp-version {
+    opacity: 0;
+}
+.wg-agp-action {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--foreground);
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1;
+    padding: 4px 8px;
+    cursor: pointer;
+}
+.wg-agp-action:hover {
+    background: var(--secondary);
+}
+.wg-agp-empty {
+    color: var(--muted-foreground);
+    font-size: 13px;
+    padding: 20px 10px;
+    text-align: center;
+}
+
+/* ---- open code bridge: sub-views (detail / reinstall / code viewer) ---- */
+
+.wg-agp-subhead {
+    font-size: 12px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+    margin: 4px 0 10px;
+}
+.wg-agp-back {
+    background: transparent;
+    border: 0;
+    color: var(--muted-foreground);
+    font-family: inherit;
+    font-size: 13px;
+    padding: 4px 6px;
+    margin: 0 0 8px -6px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    align-self: flex-start;
+}
+.wg-agp-back:hover {
+    color: var(--foreground);
+    background: var(--muted);
+}
+.wg-agp-loading {
+    color: var(--muted-foreground);
+    font-size: 13px;
+    padding: 16px 4px;
+}
+.wg-agp-error {
+    color: var(--destructive);
+    font-size: 13px;
+    padding: 16px 4px;
+}
+/* Clickable js-file link in the detail view. */
+.wg-agp-link {
+    background: none;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    color: var(--primary);
+    font-family: inherit;
+    font-size: 14px;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    overflow-wrap: anywhere;
+    text-align: left;
+}
+.wg-agp-link:hover {
+    color: var(--foreground);
+}
+
+/* Code viewer pane — mono, internally scrollable, height-capped. */
+.wg-agp-code {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+.wg-agp-code-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+.wg-agp-code-title {
+    font-size: 12px;
+    color: var(--muted-foreground);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wg-agp-code-pre {
+    margin: 0;
+    padding: 12px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-size: 12px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    overflow-y: auto;
+    max-height: 46vh;
+    color: var(--foreground);
+}
+
+/* Reinstall chooser: two options with proper spacing. */
+.wg-agp-chooser {
+    display: flex;
+    gap: 10px;
+    margin-top: 4px;
+}
+.wg-agp-result,
+.wg-agp-manual {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+}
+.wg-agp-msg {
+    font-size: 13px;
+    padding: 10px 0;
+}
+.wg-agp-msg.ok {
+    color: oklch(0.75 0.12 150);
+}
+.wg-agp-msg.err {
+    color: var(--destructive);
+}
+
+/* =====================================================================
+   Session test modal (TestSessionModal) — appended
+   ---------------------------------------------------------------------
+   Locked-session header, send/terminate action rows, live classified
+   event log (mono, internally scrollable, color-coded per kind) and the
+   "session 未找到" error banner. Uses existing tokens (.wg-btn/.wg-input,
+   --muted/--border/--primary/--foreground/--muted-foreground/--destructive)
+   and the same oklch accents as the tree status lights.
+   ===================================================================== */
+
+/* Error banner when the backend reports the session is gone (keep modal open). */
+.wg-test-error-banner {
+    background: color-mix(in oklab, var(--destructive) 18%, var(--background));
+    color: var(--destructive);
+    border: 1px solid var(--destructive);
+    padding: 8px 12px;
+    font-size: 13px;
+    margin-bottom: 12px;
+}
+
+/* Locked session header — info captured once from the node, never refetched. */
+.wg-test-header {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    margin-bottom: 16px;
+}
+.wg-test-header-name {
+    font-weight: 600;
+    font-size: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wg-test-header-line {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    font-size: 12px;
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+/* Action rows: send message input + buttons, terminate row. */
+.wg-test-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 16px;
+}
+.wg-test-action-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.wg-test-action-row .wg-input {
+    flex: 1;
+}
+.wg-test-terminate {
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+}
+.wg-test-action-label {
+    font-size: 13px;
+    color: var(--muted-foreground);
+    margin-right: auto;
+}
+
+/* Result notes under each action — ok green / err red. */
+.wg-test-note {
+    font-size: 12px;
+    margin-top: 2px;
+}
+.wg-test-note.ok {
+    color: oklch(0.72 0.18 145);
+}
+.wg-test-note.err {
+    color: var(--destructive);
+}
+
+/* Live log panel header: title + inline fetch-failure note + clear button. */
+.wg-test-log-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 6px;
+}
+.wg-test-log-title {
+    font-size: 12px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+}
+.wg-test-log-fail {
+    font-size: 12px;
+    color: var(--destructive);
+}
+.wg-test-clear {
+    margin-left: auto;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--muted-foreground);
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1;
+    padding: 4px 10px;
+    cursor: pointer;
+}
+.wg-test-clear:hover {
+    background: var(--muted);
+    color: var(--foreground);
+}
+
+/* Live log panel — mono, height-capped, internally scrollable. */
+.wg-test-log {
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-size: 12px;
+    line-height: 1.6;
+    background: var(--card);
+    border: 1px solid var(--border);
+    padding: 8px 10px;
+    max-height: 40vh;
+    min-height: 200px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+}
+.wg-test-log-empty {
+    color: var(--muted-foreground);
+    padding: 8px 0;
+}
+.wg-test-line {
+    display: flex;
+    gap: 10px;
+    padding: 1px 0;
+    color: var(--foreground);
+}
+.wg-test-line-time {
+    flex-shrink: 0;
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+}
+.wg-test-line-kind {
+    flex-shrink: 0;
+    width: 56px;
+    color: var(--muted-foreground);
+}
+.wg-test-line-text {
+    flex: 1;
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+/* Log line colors per event kind (accents match the tree status lights). */
+.wg-test-line.kind-user_input .wg-test-line-text {
+    color: oklch(0.72 0.18 145); /* green */
+}
+.wg-test-line.kind-tool_pause .wg-test-line-text {
+    color: oklch(0.85 0.15 80); /* yellow */
+}
+.wg-test-line.kind-command .wg-test-line-text {
+    color: oklch(0.72 0.12 225); /* blue/cyan */
+}
+.wg-test-line.kind-pause .wg-test-line-text {
+    color: oklch(0.8 0.13 55); /* orange */
+}
+.wg-test-line.kind-model_text .wg-test-line-text {
+    color: var(--muted-foreground); /* muted */
+}
+.wg-test-line.kind-error .wg-test-line-text {
+    color: var(--destructive); /* red */
+}
