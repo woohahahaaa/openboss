@@ -26,7 +26,7 @@ func TestHandleCommandPauseAlias(t *testing.T) {
 		sh, ov, errCh := newTestSheet(t)
 		sh.UpsertActive("S1", "", protocol.Now())
 
-		handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: args}, sh, ov, errCh)
+		handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: args}, sh, ov, 300, errCh)
 
 		n, ok := sh.Find("S1")
 		if !ok {
@@ -49,7 +49,7 @@ func TestHandleCommandNumericMinutes(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
 	sh.UpsertActive("S1", "", protocol.Now())
 
-	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "30"}, sh, ov, errCh)
+	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "30"}, sh, ov, 300, errCh)
 
 	if secs, ok := ov.Lookup("S1"); !ok || secs != 1800 {
 		t.Fatalf("override = %d, %v; want 1800, true", secs, ok)
@@ -68,13 +68,36 @@ func TestHandleCommandNumericMinutes(t *testing.T) {
 	}
 }
 
-// TestHandleCommandInvalidMinutes asserts a non-numeric /wogo argument other
-// than the pause alias pushes an error and leaves the session unpaused.
+// TestHandleCommandDefaultClearsOverride asserts that setting a session's quiet
+// threshold equal to the system default removes its override entry instead of
+// writing a redundant one, so the session inherits the default.
+func TestHandleCommandDefaultClearsOverride(t *testing.T) {
+	sh, ov, errCh := newTestSheet(t)
+	sh.UpsertActive("S1", "", protocol.Now())
+
+	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "30"}, sh, ov, 300, errCh)
+	if _, ok := ov.Lookup("S1"); !ok {
+		t.Fatal("expected seeded override to exist")
+	}
+
+	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "5"}, sh, ov, 300, errCh)
+	if _, ok := ov.Lookup("S1"); ok {
+		t.Fatal("override equal to default must be removed")
+	}
+	if n, ok := sh.Find("S1"); !ok || n.QuietSeconds != 300 {
+		t.Fatalf("QuietSeconds = %d, ok=%v; want 300, true", n.QuietSeconds, ok)
+	}
+	select {
+	case msg := <-errCh:
+		t.Fatalf("unexpected error %q", msg)
+	default:
+	}
+}
 func TestHandleCommandInvalidMinutes(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
 	sh.UpsertActive("S1", "", protocol.Now())
 
-	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "abc"}, sh, ov, errCh)
+	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "abc"}, sh, ov, 300, errCh)
 
 	n, ok := sh.Find("S1")
 	if !ok || n.PausedAt != 0 {
@@ -93,7 +116,7 @@ func TestHandleCommandIgnoresNonWogo(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
 	sh.UpsertActive("S1", "", protocol.Now())
 
-	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "other", Args: "pause"}, sh, ov, errCh)
+	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "other", Args: "pause"}, sh, ov, 300, errCh)
 
 	n, ok := sh.Find("S1")
 	if !ok || n.PausedAt != 0 {

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { ModalOverlay } from '@/components/ModalOverlay';
-import type { SheetNode } from '@/lib/types';
+import { formatDuration, type SheetNode } from '@/lib/types';
 import {
     abortSessionTest,
     sendSessionTestMessage,
     type SessionTestEntry,
     type SessionTestResult,
 } from '@/lib/api';
+import { useNotifications } from '@/lib/notifications';
 
 const DEFAULT_TEST_TEXT = '这是一条 WOGO 测试提示';
 const POLL_MS = 1000;
@@ -43,6 +44,7 @@ export function TestSessionModal({
     onClose: () => void;
 }) {
     const label = node.sessionName || node.sessionID;
+    const { push } = useNotifications();
 
     const [text, setText] = useState(DEFAULT_TEST_TEXT);
     const [sendBusy, setSendBusy] = useState(false);
@@ -110,6 +112,10 @@ export function TestSessionModal({
         setSendResult({ ...res, message: res.ok ? '已发送' : res.message });
         if (!res.ok && isNotFound(res)) setNotFound(true);
         setSendBusy(false);
+        push({
+            text: res.ok ? `测试消息已发送（${label}）` : `测试消息发送失败：${res.message}`,
+            kind: res.ok ? 'success' : 'error',
+        });
     };
 
     const handleTerminate = async () => {
@@ -120,6 +126,10 @@ export function TestSessionModal({
         setAbortResult({ ...res, message: res.ok ? '已发送终止指令' : res.message });
         if (!res.ok && isNotFound(res)) setNotFound(true);
         setTerminateBusy(false);
+        push({
+            text: res.ok ? `已发送终止指令（${label}）` : `终止失败：${res.message}`,
+            kind: res.ok ? 'success' : 'error',
+        });
     };
 
     const handleClear = () => {
@@ -143,7 +153,7 @@ export function TestSessionModal({
                 <div className="wg-test-header-line">
                     <span>{node.sessionID}</span>
                     {node.model && <span>model: {node.model}</span>}
-                    <span>quietSeconds: {node.quietSeconds ?? 0}</span>
+                    <span>安静时长: {formatDuration(node.quietSeconds ?? 0)}</span>
                 </div>
             </div>
 

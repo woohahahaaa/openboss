@@ -1,0 +1,42 @@
+- generic [ref=e4]:
+  - generic [ref=e6]:
+    - generic [ref=e7]:
+      - generic [ref=e8]: Agents
+      - generic [ref=e11] [cursor=pointer]:
+        - generic [ref=e15]: opencode
+        - generic [ref=e16]:
+          - generic [ref=e17]: "[PID 62050]"
+          - generic [ref=e18]: "1"
+        - button "设置 opencode 插件" [ref=e19]
+    - generic [ref=e23]: 系统设置
+  - generic [ref=e29]:
+    - generic [ref=e30]:
+      - generic [ref=e31]: opencode
+      - generic [ref=e32]: 1 session
+    - generic [ref=e33]:
+      - generic "ses_ffaab7541ffeMNfUBfiIm8gdo6" [ref=e35] [cursor=pointer]:
+        - generic [ref=e37]:
+          - generic [ref=e38]: 对齐系统设置与 bridge 分割线
+          - generic [ref=e41]: running | 3s/3min | wooh-anthropic/MiniMax-M3
+      - dialog "编辑 Session 变量" [ref=e52]:
+        - generic [ref=e53]:
+          - generic [ref=e54]:
+            - heading "编辑 Session 变量" [level=2] [ref=e55]
+            - button "关闭" [ref=e56] [cursor=pointer]
+          - generic [ref=e61]:
+            - generic "ses_ffaab7541ffeMNfUBfiIm8gdo6" [ref=e62]: 对齐系统设置与 bridge 分割线
+            - generic [ref=e63]:
+              - generic [ref=e64]: 安静/静默时间 (quietSeconds)
+              - spinbutton "安静/静默时间 (quietSeconds) 单位：分钟。超过该时长无活动视为空闲。" [ref=e65]: "3"
+              - generic [ref=e66]: 单位：分钟。超过该时长无活动视为空闲。
+            - generic [ref=e67]:
+              - button "冻结" [ref=e68] [cursor=pointer]
+              - generic [ref=e69]: 冻结后会话暂停运行，由新的用户消息触发恢复。
+          - generic [ref=e71]:
+            - button "取消" [ref=e72] [cursor=pointer]
+            - button "测试" [ref=e73] [cursor=pointer]
+            - button "保存" [ref=e74] [cursor=pointer]
+  - button "opencode-bridge.js bridge v0.1.1" [ref=e75] [cursor=pointer]
+  - generic [ref=e46] [cursor=pointer]:
+    - button "打开通知" [ref=e47]
+    - generic [ref=e51]: 系统通知

@@ -73,7 +73,7 @@ export function SessionEditModal({
                     </div>
 
                     <label className="wg-session-edit-field">
-                        <span className="wg-session-edit-label">安静/静默时间 (quietSeconds)</span>
+                        <span className="wg-session-edit-label">安静/静默时间 (分钟)</span>
                         <input
                             className="wg-input"
                             type="number"

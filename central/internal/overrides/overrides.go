@@ -97,6 +97,41 @@ func (s *Store) Set(sessionID string, quietSeconds int, ts int64) error {
 	return s.persistLocked()
 }
 
+// Delete removes the override for sessionID, if any. Missing entries are a
+// no-op. It persists only when something was actually removed.
+func (s *Store) Delete(sessionID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.data[sessionID]; !ok {
+		return nil
+	}
+	delete(s.data, sessionID)
+	return s.persistLocked()
+}
+
+// PruneByValue removes every override whose threshold equals defaultSec.
+// A per-session value that matches the system default carries no meaning, so
+// it should not shadow the default. Used at startup to clear stale entries and
+// by tests.
+func (s *Store) PruneByValue(defaultSec int) error {
+	if defaultSec <= 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := false
+	for id, o := range s.data {
+		if o.QuietSeconds == defaultSec {
+			delete(s.data, id)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return s.persistLocked()
+}
+
 // Snapshot returns a deterministic copy of every override.
 func (s *Store) Snapshot() []Override {
 	s.mu.RLock()

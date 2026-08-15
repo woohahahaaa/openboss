@@ -161,6 +161,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	if err != nil {
 		return fmt.Errorf("init overrides: %w", err)
 	}
+	// A per-session threshold identical to the system default is redundant:
+	// it shadows nothing and only obscures the real state, so drop it.
+	if err := ov.PruneByValue(cfg.QuietDefaultSec); err != nil {
+		logf("prune default overrides: %v", err)
+	}
 
 	// 4. Init sheet. A paused session stays paused for the grace window even
 	// if another workspace bridge reports activity for it — per-bridge pause
@@ -197,7 +202,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			sessLog.Add(p.SessionID, "pause", "收到暂停信号 event.pause")
 		},
 		OnCommand: func(p protocol.CommandPayload) {
-			handleCommand(p, sh, ov, errCh)
+			handleCommand(p, sh, ov, cfg.QuietDefaultSec, errCh)
 			cmdText := fmt.Sprintf("用户输入命令 /%s", p.Command)
 			if p.Args != "" {
 				cmdText += " " + p.Args
@@ -209,7 +214,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				return
 			}
 			secs := p.Minutes * 60
-			if err := ov.Set(p.SessionID, secs, protocol.Now()); err != nil {
+			if secs == cfg.QuietDefaultSec {
+				if err := ov.Delete(p.SessionID); err != nil {
+					pushErr(errCh, fmt.Sprintf("override delete: %v", err))
+					return
+				}
+			} else if err := ov.Set(p.SessionID, secs, protocol.Now()); err != nil {
 				pushErr(errCh, fmt.Sprintf("override write: %v", err))
 				return
 			}
@@ -394,7 +404,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				http.Error(w, "quietSeconds must be >= 0", http.StatusBadRequest)
 				return
 			}
-			if err := ov.Set(req.SessionID, secs, protocol.Now()); err != nil {
+			// Setting a session to the system default is the same as not
+			// overriding it; drop any stored override so it inherits the default.
+			if secs == cfg.QuietDefaultSec {
+				if err := ov.Delete(req.SessionID); err != nil {
+					http.Error(w, "override delete: "+err.Error(), http.StatusInternalServerError)
+					return
+				}
+			} else if err := ov.Set(req.SessionID, secs, protocol.Now()); err != nil {
 				http.Error(w, "override write: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -864,7 +881,7 @@ func parseMinutes(arg string) (int, error) {
 // handleCommand applies a /wogo slash command. `pause` (or `p`) is a textual
 // alias for wogo_pause and pauses the session directly; a numeric argument
 // sets the per-session quiet threshold override. Errors are pushed to errCh.
-func handleCommand(p protocol.CommandPayload, sh *sheet.Sheet, ov *overrides.Store, errCh chan<- string) {
+func handleCommand(p protocol.CommandPayload, sh *sheet.Sheet, ov *overrides.Store, defaultQuietSec int, errCh chan<- string) {
 	if p.Command != "wogo" || p.SessionID == "" {
 		return
 	}
@@ -877,12 +894,19 @@ func handleCommand(p protocol.CommandPayload, sh *sheet.Sheet, ov *overrides.Sto
 		pushErr(errCh, fmt.Sprintf("/wogo: %v", parseErr))
 		return
 	}
-	if err := ov.Set(p.SessionID, mins*60, protocol.Now()); err != nil {
+	secs := mins * 60
+	// Setting a session to the system default is the same as not overriding it.
+	if secs == defaultQuietSec {
+		if err := ov.Delete(p.SessionID); err != nil {
+			pushErr(errCh, fmt.Sprintf("override delete: %v", err))
+			return
+		}
+	} else if err := ov.Set(p.SessionID, secs, protocol.Now()); err != nil {
 		pushErr(errCh, fmt.Sprintf("override write: %v", err))
 		return
 	}
 	if node, ok := sh.Find(p.SessionID); ok {
-		node.QuietSeconds = mins * 60
+		node.QuietSeconds = secs
 	}
 }
 

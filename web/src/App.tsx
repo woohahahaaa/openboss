@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AppShell } from '@/components/AppShell';
 import { AgentSidebar } from '@/components/AgentSidebar';
 import { StatusBar } from '@/components/StatusBar';
-import { HelpBar, type SystemNotification } from '@/components/HelpBar';
+import { HelpBar } from '@/components/HelpBar';
 import { SessionTree, flattenTree } from '@/components/session-tree';
 import type { SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import { BridgeInfoModal } from '@/components/modals/BridgeInfoModal';
@@ -17,6 +17,7 @@ import {
     bridgeVersionFor,
 } from '@/lib/central';
 import { fetchPluginDetail, type PluginDetail } from '@/lib/api';
+import { NotificationsProvider, useNotifications } from '@/lib/notifications';
 
 function basename(p: string): string {
     const i = p.lastIndexOf('/');
@@ -28,8 +29,17 @@ type ModalKind = 'settings' | 'bridge' | 'notifications' | null;
 const EXPAND_KEY = 'wogo.expandedAgent';
 
 export function App() {
+    return (
+        <NotificationsProvider>
+            <AppInner />
+        </NotificationsProvider>
+    );
+}
+
+function AppInner() {
     const { state, error } = useCentralState();
     const { selectedPID, select } = useSelection(state);
+    const { push, active: systemNotification, history } = useNotifications();
     const [modal, setModal] = useState<ModalKind>(null);
     const [expandedAgent, setExpandedAgent] = useState<string | null>(() =>
         localStorage.getItem(EXPAND_KEY),
@@ -86,13 +96,6 @@ export function App() {
         });
     };
 
-    const notifications: { id: string; text: string; time: string }[] = [
-        // Placeholder — wire to a backend endpoint when one exists.
-    ];
-
-    // System notification surfaced in the bottom bar (error → red, success → green).
-    const [systemNotification, setSystemNotification] = useState<SystemNotification | null>(null);
-
     const handleSaveSession = async (updates: SessionEditUpdates) => {
         const body = JSON.stringify({
             sessionID: updates.sessionID,
@@ -103,11 +106,10 @@ export function App() {
             headers: { 'content-type': 'application/json' },
             body,
         }).then((r) => r.ok).catch(() => false);
-        setSystemNotification(
-            ok
-                ? { id: Date.now().toString(), text: 'Session 已更新', kind: 'success' }
-                : { id: Date.now().toString(), text: 'Session 更新失败', kind: 'error' },
-        );
+        push({
+            text: ok ? 'Session 已更新' : 'Session 更新失败',
+            kind: ok ? 'success' : 'error',
+        });
     };
 
     const handlePauseSession = async (sessionID: string) => {
@@ -117,11 +119,10 @@ export function App() {
             headers: { 'content-type': 'application/json' },
             body,
         }).then((r) => r.ok).catch(() => false);
-        setSystemNotification(
-            ok
-                ? { id: Date.now().toString(), text: 'Session 已冻结', kind: 'success' }
-                : { id: Date.now().toString(), text: '冻结失败', kind: 'error' },
-        );
+        push({
+            text: ok ? 'Session 已冻结' : '冻结失败',
+            kind: ok ? 'success' : 'error',
+        });
     };
 
     return (
@@ -175,7 +176,7 @@ export function App() {
                 />
             )}
             {modal === 'notifications' && (
-                <NotificationsModal items={notifications} onClose={() => setModal(null)} />
+                <NotificationsModal items={history} onClose={() => setModal(null)} />
             )}
         </AppShell>
     );

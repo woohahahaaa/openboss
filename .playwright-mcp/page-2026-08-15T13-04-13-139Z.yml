@@ -1,0 +1,15 @@
+- generic [ref=f4e4]:
+  - generic [ref=f4e6]:
+    - generic [ref=f4e7]:
+      - generic [ref=f4e8]: Agents
+      - generic [ref=f4e9]: 未发现 Agent
+    - generic [ref=f4e11]: 系统设置
+  - generic [ref=f4e17]:
+    - generic [ref=f4e18]:
+      - generic [ref=f4e19]: Sessions
+      - generic [ref=f4e20]: 0 session
+    - generic [ref=f4e21]: 暂无 session
+  - button "bridge v—" [ref=f4e24] [cursor=pointer]
+  - generic [ref=f4e26] [cursor=pointer]:
+    - button "打开通知" [ref=f4e27]
+    - generic [ref=f4e31]: 系统通知

@@ -1,0 +1,45 @@
+- generic [ref=e4]:
+  - generic [ref=e6]:
+    - generic [ref=e7]:
+      - generic [ref=e8]: Agents
+      - generic [ref=e11] [cursor=pointer]:
+        - generic [ref=e15]: opencode
+        - generic [ref=e16]:
+          - generic [ref=e17]: "[PID 62050]"
+          - generic [ref=e18]: "1"
+        - button "设置 opencode 插件" [ref=e19]
+    - generic [ref=e23]: 系统设置
+  - generic [ref=e28]:
+    - generic [ref=e29]:
+      - generic [ref=e30]:
+        - generic [ref=e31]: opencode
+        - generic [ref=e32]: 2 session
+      - generic [ref=e34]:
+        - generic "ses_ffa52e9dcffezfdLZmBR7BUrv7" [ref=e35] [cursor=pointer]:
+          - generic [ref=e37]:
+            - generic [ref=e38]: 安静时长默认值不同步问题排查
+            - generic [ref=e41]: running | 6s/3min | wooh-openai-c/deepseek-v4-flash
+        - generic "ses_ffaab7541ffeMNfUBfiIm8gdo6" [ref=e49] [cursor=pointer]:
+          - generic [ref=e51]:
+            - generic [ref=e52]: 对齐系统设置与 bridge 分割线
+            - generic [ref=e55]: running | 2s/3min | wooh-anthropic/MiniMax-M3
+    - dialog "通知" [ref=e1025]:
+      - generic [ref=e1026]:
+        - generic [ref=e1027]:
+          - heading "通知" [level=2] [ref=e1028]
+          - button "关闭" [ref=e1029] [cursor=pointer]
+        - generic [ref=e1033]:
+          - generic [ref=e1034]:
+            - generic [ref=e1035]: Session 已更新
+            - generic [ref=e1036]: 22:01:05
+          - generic [ref=e1037]:
+            - generic [ref=e1038]: 测试消息已发送（安静时长默认值不同步问题排查）
+            - generic [ref=e1039]: 22:03:31
+          - generic [ref=e1040]:
+            - generic [ref=e1041]: 已发送终止指令（安静时长默认值不同步问题排查）
+            - generic [ref=e1042]: 22:04:56
+        - generic [ref=e1043]: 共 3 条
+  - button "opencode-bridge.js bridge v0.1.1" [ref=e58] [cursor=pointer]
+  - generic [ref=e60] [cursor=pointer]:
+    - button "打开通知" [ref=e61]
+    - generic [ref=e89]: 已发送终止指令（安静时长默认值不同步问题排查）

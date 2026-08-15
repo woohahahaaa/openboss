@@ -1,8 +1,9 @@
 import { ModalOverlay } from '@/components/ModalOverlay';
+import type { NotificationHistoryItem } from '@/lib/notifications';
 
 interface NotificationsModalProps {
     onClose: () => void;
-    items: { id: string; text: string; time: string }[];
+    items: NotificationHistoryItem[];
 }
 
 /** Notifications list modal. */
@@ -14,7 +15,7 @@ export function NotificationsModal({ onClose, items }: NotificationsModalProps) 
             ) : (
                 items.map((n) => (
                     <div key={n.id} className="wg-row" style={{ cursor: 'default' }}>
-                        <span className="wg-row-label">{n.text}</span>
+                        <span className="wg-row-label" data-kind={n.kind}>{n.text}</span>
                         <span className="wg-row-meta">{n.time}</span>
                     </div>
                 ))

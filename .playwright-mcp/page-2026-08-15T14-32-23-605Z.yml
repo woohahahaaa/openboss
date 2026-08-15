@@ -1,0 +1,47 @@
+- generic [ref=f1e4]:
+  - generic [ref=f1e6]:
+    - generic [ref=f1e7]:
+      - generic [ref=f1e8]: Agents
+      - generic [ref=f1e33] [cursor=pointer]:
+        - generic [ref=f1e37]: opencode
+        - generic [ref=f1e38]:
+          - generic [ref=f1e39]: "[PID 62050]"
+          - generic [ref=f1e40]: "1"
+        - button "设置 opencode 插件" [ref=f1e41]
+    - generic [ref=f1e11]: 系统设置
+  - generic [ref=f1e17]:
+    - generic [ref=f1e18]:
+      - generic [ref=f1e19]: opencode
+      - generic [ref=f1e20]: 2 session
+    - generic [ref=f1e21]:
+      - generic [ref=f1e45]:
+        - generic "ses_ffa52e9dcffezfdLZmBR7BUrv7" [ref=f1e46] [cursor=pointer]:
+          - generic [ref=f1e48]:
+            - generic [ref=f1e49]: 安静时长默认值不同步问题排查
+            - generic [ref=f1e52]: running | 1s/3min | wooh-openai-c/deepseek-v4-flash
+        - generic "ses_ffaab7541ffeMNfUBfiIm8gdo6" [ref=f1e53] [cursor=pointer]:
+          - generic [ref=f1e55]:
+            - generic [ref=f1e56]: 对齐系统设置与 bridge 分割线
+            - generic [ref=f1e59]: running | 2s/3min | wooh-anthropic/MiniMax-M3
+      - dialog "编辑 Session 变量" [ref=f1e85]:
+        - generic [ref=f1e86]:
+          - generic [ref=f1e87]:
+            - heading "编辑 Session 变量" [level=2] [ref=f1e88]
+            - button "关闭" [ref=f1e89] [cursor=pointer]
+          - generic [ref=f1e94]:
+            - generic "ses_ffa52e9dcffezfdLZmBR7BUrv7" [ref=f1e95]: 安静时长默认值不同步问题排查
+            - generic [ref=f1e96]:
+              - generic [ref=f1e97]: 安静/静默时间 (分钟)
+              - spinbutton "安静/静默时间 (分钟) 单位：分钟。超过该时长无活动视为空闲。" [ref=f1e98]: "3"
+              - generic [ref=f1e99]: 单位：分钟。超过该时长无活动视为空闲。
+            - generic [ref=f1e100]:
+              - button "冻结" [ref=f1e101] [cursor=pointer]
+              - generic [ref=f1e102]: 冻结后会话暂停运行，由新的用户消息触发恢复。
+          - generic [ref=f1e104]:
+            - button "取消" [ref=f1e105] [cursor=pointer]
+            - button "测试" [ref=f1e106] [cursor=pointer]
+            - button "保存" [ref=f1e107] [cursor=pointer]
+  - button "opencode-bridge.js bridge v0.1.1" [ref=f1e83] [cursor=pointer]
+  - generic [ref=f1e26] [cursor=pointer]:
+    - button "打开通知" [ref=f1e27]
+    - generic [ref=f1e84]: Session 已更新

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import type { CentralState } from '@/lib/types';
 import { fetchConfig, saveConfig, restartCentral, type ConfigField } from '@/lib/api';
+import { useNotifications } from '@/lib/notifications';
 
 /** Fields the UI shows in MINUTES; Central still persists in seconds. */
 const MINUTE_FIELDS: Record<string, { label: string; help: string }> = {
@@ -42,11 +43,16 @@ interface SettingsModalProps {
 export function SettingsModal({ state, onClose }: SettingsModalProps) {
     const [tab, setTab] = useState<Tab>('version');
     const [restarting, setRestarting] = useState(false);
+    const { push } = useNotifications();
 
     const handleRestart = async () => {
         if (restarting) return;
         if (!window.confirm('确认重启 central 进程？当前 session 会临时中断 ~1 秒。')) return;
         setRestarting(true);
+        push({
+            text: 'Central 重启中…',
+            kind: 'success',
+        });
         await restartCentral();
         // Central will exit before responding in most cases; either way we
         // close so the modal doesn't sit on a dead connection.
@@ -116,6 +122,7 @@ function VersionPanel({
 }
 
 function ConfigPanel() {
+    const { push } = useNotifications();
     const [fields, setFields] = useState<ConfigField[] | null>(null);
     const [path, setPath] = useState('');
     const [msg, setMsg] = useState('');
@@ -163,6 +170,10 @@ function ConfigPanel() {
         }
         const err = await saveConfig(out, reminderText);
         setMsg(err ? `保存失败: ${err}` : '已保存（重启 central 后生效）');
+        push({
+            text: err ? `配置保存失败：${err}` : '配置已保存（重启 central 后生效）',
+            kind: err ? 'error' : 'success',
+        });
     };
 
     return (

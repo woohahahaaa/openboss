@@ -139,36 +139,45 @@
     font-size: 15px;
 }
 
-/* App shell: sidebar | main; main is content + statusbar + helpbar. */
+/* App shell: sidebar | main; main is content + statusbar + helpbar.
+   Sidebar splits into upper (rows 1-2) and foot (row 3). The foot
+   sits in the same row as the helpbar so its top border aligns with
+   the divider above "系统通知", and "系统设置" shares the same
+   vertical position as the helpbar's row. */
 .wg-shell {
     display: grid;
     grid-template-columns: 280px 1fr;
     grid-template-rows: 1fr auto auto;
     grid-template-areas:
-        "sidebar content"
-        "sidebar statusbar"
-        "sidebar helpbar";
+        "sidebar-upper content"
+        "sidebar-upper statusbar"
+        "sidebar-foot helpbar";
     height: 100vh;
     width: 100vw;
     overflow: hidden;
     background: var(--background);
     color: var(--foreground);
 }
-.wg-shell-sidebar  { grid-area: sidebar; }
+.wg-shell-sidebar  { display: contents; }
 .wg-shell-content  { grid-area: content; display: flex; flex-direction: column; overflow: hidden; }
 .wg-shell-statusbar{ grid-area: statusbar; }
 .wg-shell-helpbar  { grid-area: helpbar; }
 
 /* ---------- Sidebar ---------- */
 
-.wg-sidebar {
+/* Pass-through: the JSX still wraps upper+foot in .wg-sidebar for
+   grouping, but it doesn't take part in layout. Its children are
+   direct grid items of .wg-shell. */
+.wg-sidebar { display: contents; }
+
+.wg-sidebar-upper {
+    grid-area: sidebar-upper;
     background: var(--sidebar);
     color: var(--sidebar-foreground);
     display: flex;
     flex-direction: column;
-    height: 100%;
-    overflow: hidden;
     min-height: 0;
+    overflow: hidden;
 }
 .wg-sidebar-head {
     padding: 14px 16px 10px;
@@ -176,6 +185,7 @@
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--muted-foreground);
+    flex-shrink: 0;
 }
 .wg-sidebar-body {
     flex: 1;
@@ -184,10 +194,12 @@
     padding-bottom: 8px;
 }
 .wg-sidebar-foot {
-    padding: 10px 16px;
+    grid-area: sidebar-foot;
+    background: var(--sidebar);
+    color: var(--sidebar-foreground);
     display: flex;
-    flex-direction: column;
-    gap: 8px;
+    align-items: center;
+    padding: 0 16px;
     border-top: 1px solid var(--border);
 }
 
@@ -270,15 +282,16 @@
     white-space: nowrap;
 }
 
-/* Sidebar footer action rows (settings / notifications). */
+/* Sidebar footer action rows (settings / notifications). Sized to
+   mirror .wg-helpbar so the two buttons read as one bottom row. */
 .wg-sidebar-link {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 16px;
+    padding: 9px 16px;
     cursor: pointer;
     user-select: none;
-    font-size: 14px;
+    font-size: 12px;
     color: var(--sidebar-foreground);
     text-decoration: none;
 }
@@ -308,7 +321,7 @@
     flex-shrink: 0;
 }
 .wg-content-title {
-    font-size: 15px;
+    font-size: 13px;
     font-weight: 600;
     color: var(--foreground);
 }

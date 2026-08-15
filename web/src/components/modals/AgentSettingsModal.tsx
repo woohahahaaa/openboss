@@ -5,6 +5,7 @@ import { ModalOverlay } from '@/components/ModalOverlay';
 import { fetchPluginDetail, installPlugin } from '@/lib/api';
 import type { PluginDetail } from '@/lib/api';
 import type { ProcessSummary } from '@/lib/types';
+import { useNotifications } from '@/lib/notifications';
 
 export interface AgentSettingsModalProps {
     /** Name of the agent software this plugin module is for (e.g. "opencode"). */
@@ -42,6 +43,7 @@ export function AgentSettingsModal({
     defaultVersion,
     onClose,
 }: AgentSettingsModalProps) {
+    const { push } = useNotifications();
     const [view, setView] = useState<View>('list');
     const [active, setActive] = useState<ProcessSummary | null>(null);
     const [showCode, setShowCode] = useState(false);
@@ -119,6 +121,10 @@ export function AgentSettingsModal({
         const res = await installPlugin(agent, 'auto');
         setAutoBusy(false);
         setAutoResult({ ok: res.ok, text: res.message });
+        push({
+            text: res.ok ? `${agent} 插件自动安装成功` : `${agent} 插件自动安装失败：${res.message}`,
+            kind: res.ok ? 'success' : 'error',
+        });
     };
 
     const triggerDownload = (blob: Blob, filename: string) => {
@@ -142,6 +148,10 @@ export function AgentSettingsModal({
             if (res.ok) {
                 triggerDownload(await res.blob(), `${agent}-bridge.js`);
                 setDownloadResult({ ok: true, text: '已开始下载' });
+                push({
+                    text: `${agent} bridge js 已开始下载`,
+                    kind: 'success',
+                });
                 return;
             }
             const serverMsg = (await res.text()) || '下载失败';
@@ -151,11 +161,23 @@ export function AgentSettingsModal({
             if (d?.jsSource) {
                 triggerDownload(new Blob([d.jsSource], { type: 'text/javascript' }), `${agent}-bridge.js`);
                 setDownloadResult({ ok: true, text: '已开始下载' });
+                push({
+                    text: `${agent} bridge js 已开始下载`,
+                    kind: 'success',
+                });
                 return;
             }
             setDownloadResult({ ok: false, text: serverMsg });
+            push({
+                text: `${agent} bridge js 下载失败：${serverMsg}`,
+                kind: 'error',
+            });
         } catch {
             setDownloadResult({ ok: false, text: '网络错误' });
+            push({
+                text: `${agent} bridge js 下载失败：网络错误`,
+                kind: 'error',
+            });
         } finally {
             setDownloadBusy(false);
         }
