@@ -1,0 +1,33 @@
+- generic [ref=e2]:
+  - generic [ref=e3]:
+    - generic [ref=e4]: opencode
+    - generic [ref=e5]: 6 session
+  - generic [ref=e8]:
+    - generic "ses_1" [ref=e9] [cursor=pointer]:
+      - generic [ref=e11]:
+        - generic [ref=e12]: 系统设置弹窗版本信息与 Agent 列表
+        - generic [ref=e15]: running | 41s/3min | wooh-openai-r/gpt-5.6-sol
+    - generic "ses_2" [ref=e16] [cursor=pointer]:
+      - generic [ref=e18]:
+        - generic [ref=e19]: Plan reminder reliability fix (@plan subagent)
+        - generic [ref=e22]: running | 41s/3min | wooh-openai-r/gpt-5.6-sol
+    - generic "ses_3" [ref=e23] [cursor=pointer]:
+      - generic [ref=e25]:
+        - generic [ref=e26]: Research protocol delivery patterns (@librarian subagent)
+        - generic [ref=e29]: running | 1min41s/3min | wooh-openai-r/gpt-5.6-sol
+    - generic "ses_4" [ref=e30] [cursor=pointer]:
+      - generic [ref=e32]:
+        - generic [ref=e33]: Explore focused app flow (@explore subagent)
+        - generic [ref=e36]: running | 41s/3min | wooh-openai-r/gpt-5.6-sol
+    - generic "ses_5" [ref=e37] [cursor=pointer]:
+      - generic [ref=e39]:
+        - generic [ref=e40]: Finish acknowledged reminder queue (@Sisyphus-Junior subagent)
+        - generic [ref=e43]: paused | 0s/3min | wooh-openai-r/gpt-5.6-sol
+    - generic "ses_6" [ref=e44] [cursor=pointer]:
+      - generic [ref=e46]:
+        - generic [ref=e47]: 树形连接线对齐调整
+        - generic [ref=e50]: running | 2s/3min | wooh-anthropic/MiniMax-M3
+    - generic "ses_7" [ref=e51] [cursor=pointer]:
+      - generic [ref=e53]:
+        - generic [ref=e54]: Deep nested reminder task
+        - generic [ref=e57]: reminding 2/10 | 0s/3min | wooh-openai-r/gpt-5.6-sol

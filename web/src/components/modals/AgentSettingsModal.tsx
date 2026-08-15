@@ -186,7 +186,7 @@ export function AgentSettingsModal({
                             <span className="wg-kv-value">{detail.version}</span>
                         </div>
                         <div className="wg-kv">
-                            <span className="wg-kv-key">当前的 JS 文件</span>
+                            <span className="wg-kv-key">Bridge插件版本</span>
                             <button type="button" className="wg-agp-link" onClick={() => setShowCode(true)}>
                                 {detail.jsPath}
                             </button>

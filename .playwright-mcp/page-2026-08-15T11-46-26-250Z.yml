@@ -1,0 +1,51 @@
+- generic [ref=e4]:
+  - generic [ref=e6]:
+    - generic [ref=e7]: Agents
+    - generic [ref=e10] [cursor=pointer]:
+      - generic [ref=e14]: opencode
+      - generic [ref=e15]:
+        - generic [ref=e16]: "[PID 62050]"
+        - generic [ref=e17]: "1"
+      - button "设置 opencode 插件" [ref=e18]
+    - generic [ref=e22]: 系统设置
+  - generic [ref=e28]:
+    - generic [ref=e29]:
+      - generic [ref=e30]: opencode
+      - generic [ref=e31]: 8 session
+    - generic [ref=e33]:
+      - generic "ses_ffad9fbd5ffebHuKRpn8goaWan" [ref=e34] [cursor=pointer]:
+        - generic [ref=e36]:
+          - generic [ref=e37]: 分析树形页面样式差异原因
+          - generic [ref=e40]: running | 6s/3min | wooh-openai-c/deepseek-v4-flash
+      - generic "ses_ffacf538effecZzTQXy0P3Jhzp" [ref=e41] [cursor=pointer]:
+        - generic [ref=e43]:
+          - generic [ref=e44]: Plan tree geometry fix (@plan subagent)
+          - generic [ref=e47]: running | 3min53s/3min | wooh-openai-r/gpt-5.6-sol
+      - generic "ses_ffaceddebffeEwhqh6zQugmY96" [ref=e48] [cursor=pointer]:
+        - generic [ref=e50]:
+          - generic [ref=e51]: Research documentation (@librarian subagent)
+          - generic [ref=e54]: paused | 0s/3min | wooh-openai-c/deepseek-v4-flash
+      - generic "ses_ffac750d8ffebSy4OewgldDbDK" [ref=e55] [cursor=pointer]:
+        - generic [ref=e57]:
+          - generic [ref=e58]: Isolate session tree row (@Sisyphus-Junior subagent)
+          - generic [ref=e61]: paused | 0s/3min | wooh-openai-c/deepseek-v4-flash
+      - generic "ses_ffac72b56ffeY8UNTxZ9Wujels" [ref=e62] [cursor=pointer]:
+        - generic [ref=e64]:
+          - generic [ref=e65]: Isolate session tree row (@Sisyphus-Junior subagent)
+          - generic [ref=e68]: paused | 0s/3min | wooh-openai-c/deepseek-v4-flash
+      - generic "ses_ffac705b1ffeCnmFPIi9M0t7N4" [ref=e69] [cursor=pointer]:
+        - generic [ref=e71]:
+          - generic [ref=e72]: Isolate session tree row (@Sisyphus-Junior subagent)
+          - generic [ref=e75]: paused | 0s/3min | wooh-openai-c/deepseek-v4-flash
+      - generic "ses_ffac6dfb3ffe9O0aQGKiDeWpZX" [ref=e76] [cursor=pointer]:
+        - generic [ref=e78]:
+          - generic [ref=e79]: Isolate session tree row (@Sisyphus-Junior subagent)
+          - generic [ref=e82]: paused | 0s/3min | wooh-openai-c/deepseek-v4-flash
+      - generic "ses_ffac6b9cfffeEVvOAZJLEmt664" [ref=e83] [cursor=pointer]:
+        - generic [ref=e85]:
+          - generic [ref=e86]: Isolate session tree row (@Sisyphus-Junior subagent)
+          - generic [ref=e89]: paused | 0s/3min | wooh-openai-c/deepseek-v4-flash
+  - button "opencode-bridge.js bridge v0.1.1" [ref=e92] [cursor=pointer]
+  - generic [ref=e94] [cursor=pointer]:
+    - button "打开通知" [ref=e95]
+    - generic [ref=e99]: 系统通知

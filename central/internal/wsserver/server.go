@@ -41,6 +41,8 @@ const (
 // ErrNoBridge is returned when an operation needs a bridge but none is connected.
 var ErrNoBridge = errors.New("wsserver: no bridge connected")
 
+var errRequestSend = errors.New("wsserver: request send failed")
+
 // Config carries the listen port and the event callbacks the app installs.
 // Every callback is optional; nil callbacks are skipped.
 type Config struct {
@@ -139,7 +141,7 @@ type Server struct {
 	// hosts one or more workspace bridges) that the poller and other
 	// subsystems should target, keyed by agent. 0 means no selection.
 	selectedProcess map[string]int
-	pending         map[string]chan protocol.Envelope
+	pending         map[string]pendingRequest
 	boundPrt        int
 
 	// ownerMu guards sessionOwner: sessionID -> the bridge connection that
@@ -159,6 +161,11 @@ type Server struct {
 	httpRoutes []httpRoute
 }
 
+type pendingRequest struct {
+	ch   chan protocol.Envelope
+	conn *conn
+}
+
 // httpRoute is one extra HTTP handler registered on the server's mux.
 type httpRoute struct {
 	pattern string
@@ -174,7 +181,7 @@ func New(cfg Config) *Server {
 		},
 		active:          make(map[string][]*conn),
 		selectedProcess: make(map[string]int),
-		pending:         make(map[string]chan protocol.Envelope),
+		pending:         make(map[string]pendingRequest),
 		sessionOwner:    make(map[string]*conn),
 		sessionDir:      make(map[string]string),
 		boundPrt:        cfg.Port,
@@ -647,6 +654,95 @@ func (s *Server) SendToOwner(sessionID, frameType string, payload any) error {
 	return ErrNoBridge
 }
 
+// SendToOwnerRequest delivers one correlated request to the session owner and
+// waits for its response. A failed stale owner is replaced once using the
+// remembered workspace or selected process.
+func (s *Server) SendToOwnerRequest(ctx context.Context, sessionID, reqID, frameType string, payload any) (protocol.Envelope, error) {
+	target := s.getOwner(sessionID)
+	if target == nil {
+		target = s.fallbackTarget(sessionID)
+	}
+	if target == nil {
+		return protocol.Envelope{}, ErrNoBridge
+	}
+	env, err := s.requestOnConn(ctx, target, reqID, frameType, payload)
+	if err == nil {
+		return env, nil
+	}
+	if errors.Is(err, errRequestSend) && target == s.getOwner(sessionID) {
+		s.clearOwner(target)
+		fallback := s.fallbackTarget(sessionID)
+		if fallback != nil && fallback != target {
+			return s.requestOnConn(ctx, fallback, reqID, frameType, payload)
+		}
+	}
+	return protocol.Envelope{}, err
+}
+
+func (s *Server) fallbackTarget(sessionID string) *conn {
+	s.ownerMu.Lock()
+	sessionDir := s.sessionDir[sessionID]
+	s.ownerMu.Unlock()
+	s.mu.RLock()
+	agent, selPID := s.pickAgentAndProcess()
+	var target *conn
+	if agent != "" && selPID > 0 {
+		for _, c := range s.active[agent] {
+			if c.register == nil || connectionParentPID(c) != selPID {
+				continue
+			}
+			if sessionDir != "" && c.register.Directory == sessionDir {
+				target = c
+				break
+			}
+			if target == nil {
+				target = c
+			}
+		}
+	}
+	s.mu.RUnlock()
+	return target
+}
+
+func connectionParentPID(c *conn) int {
+	pp := int(c.register.ParentProcessId)
+	if pp <= 0 {
+		pp = int(c.register.BridgeProcessId)
+	}
+	return pp
+}
+
+func (s *Server) requestOnConn(ctx context.Context, c *conn, reqID, frameType string, payload any) (protocol.Envelope, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return protocol.Envelope{}, fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
+	}
+	ch := make(chan protocol.Envelope, 1)
+	s.mu.Lock()
+	s.pending[reqID] = pendingRequest{ch: ch, conn: c}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.pending, reqID)
+		s.mu.Unlock()
+	}()
+	if err := c.send(protocol.Envelope{Type: frameType, ID: reqID, TS: protocol.Now(), Payload: raw}); err != nil {
+		return protocol.Envelope{}, fmt.Errorf("%w: %v", errRequestSend, err)
+	}
+	select {
+	case env := <-ch:
+		if env.Type == protocol.FrameError {
+			var p protocol.ErrorPayload
+			if decode(env, &p) == nil {
+				return protocol.Envelope{}, fmt.Errorf("%s: %s", p.Code, p.Message)
+			}
+		}
+		return env, nil
+	case <-ctx.Done():
+		return protocol.Envelope{}, ctx.Err()
+	}
+}
+
 // SendToSession marshals payload and writes it only to the bridge that owns
 // the session, or failing that the bridge whose workspace directory matches
 // the session's. Unlike SendToOwner it does NOT fall back to the selected
@@ -734,6 +830,7 @@ func (s *Server) clearOwner(c *conn) {
 		}
 	}
 	s.ownerMu.Unlock()
+	s.failPending(c, errorEnvelope("disconnect", "bridge disconnected"))
 }
 
 // handleBridge upgrades an accepted /bridge request and serves its read loop.
@@ -840,14 +937,22 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 			if s.cfg.OnWogoPause != nil {
 				s.cfg.OnWogoPause(p)
 			}
+			_ = c.send(protocol.Envelope{
+				Type:    protocol.FrameWogoPauseAck,
+				ID:      env.ID,
+				TS:      protocol.Now(),
+				Payload: mustMarshal(protocol.WogoPauseAckPayload{SessionID: p.SessionID, RequestID: env.ID}),
+			})
 		}
 	case protocol.FrameError:
 		var p protocol.ErrorPayload
 		if decode(env, &p) == nil && s.cfg.OnError != nil {
 			s.cfg.OnError(p)
 		}
+		s.resolve(env)
 	case protocol.FrameOCSession, protocol.FrameOCStatus,
-		protocol.FrameOCAborted, protocol.FrameOCPrompted:
+		protocol.FrameOCAborted, protocol.FrameOCPrompted,
+		protocol.FrameRemindAck, protocol.FrameWogoPauseAck:
 		s.resolve(env)
 	default:
 		_ = c.send(errorEnvelope("unknown_frame", env.Type))
@@ -985,7 +1090,7 @@ func (s *Server) request(ctx context.Context, reqID, frameType string, payload a
 
 	ch := make(chan protocol.Envelope, 1)
 	s.mu.Lock()
-	s.pending[reqID] = ch
+	s.pending[reqID] = pendingRequest{ch: ch}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
@@ -1026,14 +1131,31 @@ func (s *Server) resolve(env protocol.Envelope) {
 		return
 	}
 	s.mu.RLock()
-	ch, ok := s.pending[reqID]
+	pending, ok := s.pending[reqID]
 	s.mu.RUnlock()
 	if !ok {
 		return
 	}
 	select {
-	case ch <- env:
+	case pending.ch <- env:
 	default:
+	}
+}
+
+func (s *Server) failPending(c *conn, env protocol.Envelope) {
+	s.mu.RLock()
+	requests := make([]pendingRequest, 0)
+	for _, pending := range s.pending {
+		if c == nil || pending.conn == c {
+			requests = append(requests, pending)
+		}
+	}
+	s.mu.RUnlock()
+	for _, pending := range requests {
+		select {
+		case pending.ch <- env:
+		default:
+		}
 	}
 }
 
@@ -1097,6 +1219,7 @@ func (s *Server) dropConn(c *conn, reason string) {
 		s.removeConnLocked(c)
 	}
 	s.mu.Unlock()
+	s.clearOwner(c)
 	_ = c.send(errorEnvelope("disconnect", reason))
 	_ = c.close()
 	if s.cfg.OnDisconnect != nil {

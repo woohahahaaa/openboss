@@ -161,3 +161,23 @@ async function postSessionTestAction(
         return { ok: false, message: '网络错误' };
     }
 }
+
+// --- Admin -------------------------------------------------------------------
+
+/**
+ * POST /api/admin/restart — asks central to exit so the launcher can respawn
+ * it. The endpoint flushes a JSON ack before calling os.Exit(0), so a 200
+ * response means the request was accepted and the process is on its way down.
+ * A network error here usually means central died before responding, which is
+ * the same outcome the caller wants — surface it as ok.
+ */
+export async function restartCentral(): Promise<{ ok: boolean; message: string }> {
+    try {
+        const res = await fetch('/api/admin/restart', { method: 'POST' });
+        if (res.ok) return { ok: true, message: '重启中…' };
+        return { ok: false, message: (await res.text()) || '重启失败' };
+    } catch {
+        // Central may have died before answering — the restart itself still happened.
+        return { ok: true, message: '重启中…' };
+    }
+}

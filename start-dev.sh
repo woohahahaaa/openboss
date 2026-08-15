@@ -22,6 +22,8 @@ cd "$ROOT_DIR"
 WEB_PORT="${WEB_PORT:-18006}"
 WEB_LOG="/tmp/wogo-web-dev.log"
 WEB_PID_FILE="/tmp/wogo-web-dev.pid"
+CENTRAL_LOG="/tmp/wogo.log"
+CENTRAL_PID_FILE="/tmp/wogo-central.pid"
 API_PORT_FILE="$HOME/.wogo/port"
 
 need() {
@@ -67,7 +69,17 @@ do_start() {
   (cd central && go build -o ../bin/wogo .)
 
   echo "[start-dev] starting central service (dynamic port)..."
-  nohup ./bin/wogo serve --dev >> /tmp/wogo.log 2>&1 &
+  # Supervisor loop respawns central on exit so the /api/admin/restart handler
+  # can bounce the process without manual intervention. The supervisor itself
+  # runs under nohup so it survives this script exiting.
+  nohup sh -c '
+    while :; do
+        "$@" >> '"$CENTRAL_LOG"' 2>&1 || true
+        echo "[start-dev] central exited; restarting in 1s" >> '"$CENTRAL_LOG"'
+        sleep 1
+      done
+  ' sh ./bin/wogo serve --dev >/dev/null 2>&1 &
+  echo $! > "$CENTRAL_PID_FILE"
 
   echo "[start-dev] waiting for central API..."
   i=0
@@ -117,6 +129,12 @@ do_status() {
   else
     echo "  not running"
   fi
+  echo "-- central supervisor --"
+  if [ -f "$CENTRAL_PID_FILE" ] && kill -0 "$(cat "$CENTRAL_PID_FILE")" 2>/dev/null; then
+    echo "  pid: $(cat "$CENTRAL_PID_FILE")"
+  else
+    echo "  not running"
+  fi
   echo "-- central --"
   api_port="$(read_api_port)"
   echo "  api port: ${api_port:-unknown}"
@@ -128,6 +146,19 @@ do_status() {
 }
 
 do_stop() {
+  if [ -f "$CENTRAL_PID_FILE" ]; then
+    sup_pid="$(cat "$CENTRAL_PID_FILE")"
+    kill "$sup_pid" 2>/dev/null || true
+    rm -f "$CENTRAL_PID_FILE"
+  fi
+  api_port="$(read_api_port)"
+  if [ -n "$api_port" ]; then
+    pids="$(lsof -nP -iTCP:"$api_port" -sTCP:LISTEN -t 2>/dev/null)"
+    if [ -n "$pids" ]; then
+      kill $pids 2>/dev/null || true
+      echo "[start-dev] stopped central"
+    fi
+  fi
   web_pid="$(lsof -nP -iTCP:"$WEB_PORT" -sTCP:LISTEN -t 2>/dev/null | head -1)"
   if [ -n "$web_pid" ]; then
     kill "$web_pid" 2>/dev/null || true

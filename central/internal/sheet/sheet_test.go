@@ -44,7 +44,7 @@ func TestUpsertActiveUsesOverride(t *testing.T) {
 	}
 }
 
-func TestUpsertActiveBuildsParentAndResetsAncestors(t *testing.T) {
+func TestUpsertActiveBuildsParentAndPreservesReminderCount(t *testing.T) {
 	s := New(300, nil)
 	root := s.UpsertActive("root", "", 1000)
 	s.MarkPollResult("root", "error", false)
@@ -57,8 +57,8 @@ func TestUpsertActiveBuildsParentAndResetsAncestors(t *testing.T) {
 	if len(root.Children) != 1 {
 		t.Fatalf("root children = %d, want 1", len(root.Children))
 	}
-	if root.ReminderedCount != 0 || root.QueryFailureCount != 0 || root.LastQueryStatus != StatusOK {
-		t.Fatalf("ancestor not reset: %+v", root)
+	if root.ReminderedCount != 5 || root.QueryFailureCount != 0 || root.LastQueryStatus != StatusOK {
+		t.Fatalf("ancestor activity state changed incorrectly: %+v", root)
 	}
 }
 
@@ -265,34 +265,31 @@ func TestPauseMarksNode(t *testing.T) {
 	}
 }
 
-func TestUpsertActiveRevivesPausedImmediatelyByDefault(t *testing.T) {
-	// With the default pauseHoldSec=0 (window disabled), any active event —
-	// which the bridge only forwards for user messages — revives a paused
-	// session immediately, even 1 second after the pause.
+func TestUpsertActivePreservesPauseByDefault(t *testing.T) {
 	s := New(300, nil)
 	s.UpsertActive("a", "", 1000)
 	s.Pause("a", 2000)
 	s.UpsertActive("a", "", 2001)
 	n, ok := s.Find("a")
 	if !ok {
-		t.Fatal("node missing after revive")
+		t.Fatal("node missing after activity")
 	}
-	if n.PausedAt != 0 {
-		t.Fatalf("PausedAt = %d, want 0 (immediate revive)", n.PausedAt)
+	if n.PausedAt != 2000 {
+		t.Fatalf("PausedAt = %d, want 2000", n.PausedAt)
 	}
 }
 
-func TestUpsertActiveRevivesPaused(t *testing.T) {
+func TestUpsertActivePreservesPauseAfterHoldWindow(t *testing.T) {
 	s := New(300, nil)
 	s.UpsertActive("a", "", 1000)
 	s.Pause("a", 2000)
 	s.UpsertActive("a", "", 3000)
 	n, ok := s.Find("a")
 	if !ok {
-		t.Fatal("node missing after revive")
+		t.Fatal("node missing after activity")
 	}
-	if n.PausedAt != 0 {
-		t.Fatalf("PausedAt = %d, want 0 (revived)", n.PausedAt)
+	if n.PausedAt != 2000 {
+		t.Fatalf("PausedAt = %d, want 2000", n.PausedAt)
 	}
 }
 
@@ -309,12 +306,11 @@ func TestUpsertActiveHoldsPauseWithinWindow(t *testing.T) {
 	if n.lastActivityAt != 2005 {
 		t.Fatalf("lastActivityAt = %d, want 2005", n.lastActivityAt)
 	}
-	// Reminder bookkeeping still resets despite the pause being held.
 	n.ReminderedCount = 3
 	s.UpsertActive("a", "", 2007)
 	got, _ := s.Find("a")
-	if got.ReminderedCount != 0 {
-		t.Fatalf("ReminderedCount = %d, want 0", got.ReminderedCount)
+	if got.ReminderedCount != 3 {
+		t.Fatalf("ReminderedCount = %d, want 3", got.ReminderedCount)
 	}
 	if got.PausedAt != 2000 {
 		t.Fatalf("PausedAt = %d, want 2000 (still held)", got.PausedAt)
@@ -331,8 +327,8 @@ func TestUpsertActiveRevivesAfterPauseWindow(t *testing.T) {
 	if !ok {
 		t.Fatal("node missing after revive")
 	}
-	if n.PausedAt != 0 {
-		t.Fatalf("PausedAt = %d, want 0 (revived after window)", n.PausedAt)
+	if n.PausedAt != 2000 {
+		t.Fatalf("PausedAt = %d, want 2000 (assistant activity must not revive)", n.PausedAt)
 	}
 }
 

@@ -248,14 +248,8 @@ func (s *Sheet) UpsertActive(id, parentID string, now int64) *Node {
 	for cur := n; cur != nil; cur = cur.Parent {
 		cur.lastActivityAt = now
 		cur.LastActivityAgo = 0
-		cur.ReminderedCount = 0
 		cur.QueryFailureCount = 0
 		cur.LastQueryStatus = StatusOK
-		// Trailing activity within the hold window does not revive a pause;
-		// after it expires the session is considered active again.
-		if cur.PausedAt == 0 || now-cur.PausedAt >= int64(s.pauseHoldSec) {
-			cur.PausedAt = 0
-		}
 	}
 	return n
 }

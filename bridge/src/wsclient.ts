@@ -13,6 +13,17 @@ import type { BridgeState } from "./state.js";
 
 export type FrameHandler = (env: Envelope) => void;
 
+type PendingRequest = {
+  readonly responseType: FrameType;
+  readonly resolve: (env: Envelope) => void;
+  readonly reject: (error: Error) => void;
+  readonly timer: ReturnType<typeof setTimeout>;
+};
+
+export class WsRequestError extends Error {
+  readonly name = "WsRequestError";
+}
+
 export interface WsClientOptions {
   url: string;
   state: BridgeState;
@@ -34,6 +45,7 @@ export class WsClient {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private closedByUs = false;
   private readonly opts: WsClientOptions;
+  private pending = new Map<string, PendingRequest>();
 
   constructor(opts: WsClientOptions) {
     this.opts = opts;
@@ -69,6 +81,26 @@ export class WsClient {
     }
   }
 
+  request<P>(env: Envelope<P> & { id: string }, responseType: FrameType, timeoutMs = 30_000): Promise<Envelope> {
+    return new Promise<Envelope>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(env.id);
+        reject(new WsRequestError(`request ${env.id} timed out`));
+      }, timeoutMs);
+      this.pending.set(env.id, {
+        responseType,
+        resolve,
+        reject,
+        timer,
+      });
+      if (!this.send(env)) {
+        clearTimeout(timer);
+        this.pending.delete(env.id);
+        reject(new WsRequestError("socket is not open"));
+      }
+    });
+  }
+
   /** Tear down the socket and stop reconnecting. Idempotent. */
   disconnect(): void {
     this.closedByUs = true;
@@ -84,6 +116,7 @@ export class WsClient {
       }
       this.ws = null;
     }
+    this.rejectPending(new WsRequestError("socket disconnected"));
     this.handlers.clear();
   }
 
@@ -121,7 +154,22 @@ export class WsClient {
         return; // Malformed frame — drop silently.
       }
       if (typeof env?.type !== "string") return;
-      this.opts.onMessage(env);
+       const id = env.id;
+       const pending = typeof id === "string" ? this.pending.get(id) : undefined;
+       if (typeof id === "string" && pending !== undefined && env.type === pending.responseType) {
+         clearTimeout(pending.timer);
+         this.pending.delete(id);
+         pending.resolve(env);
+       } else if (typeof id === "string" && pending !== undefined && env.type === "error") {
+         clearTimeout(pending.timer);
+         this.pending.delete(id);
+         const payload = env.payload;
+         const message = typeof payload === "object" && payload !== null && "message" in payload
+           ? String(payload.message)
+           : "request failed";
+         pending.reject(new WsRequestError(message));
+       }
+       this.opts.onMessage(env);
       const set = this.handlers.get(env.type as FrameType);
       if (set === undefined) return;
       for (const h of set) {
@@ -139,6 +187,7 @@ export class WsClient {
 
     ws.addEventListener("close", (ev) => {
       this.ws = null;
+      this.rejectPending(new WsRequestError("socket closed"));
       if (this.closedByUs) return;
       const closeEvent = ev as { code?: number; reason?: string };
       const code = typeof closeEvent.code === "number" ? closeEvent.code : -1;
@@ -152,6 +201,15 @@ export class WsClient {
       // The browser/Node WebSocket will follow with a close event; let the
       // close handler drive the reconnect so we don't double-schedule.
     });
+  }
+
+  private rejectPending(error: WsRequestError): void {
+    const pending = [...this.pending.values()];
+    this.pending.clear();
+    for (const request of pending) {
+      clearTimeout(request.timer);
+      request.reject(error);
+    }
   }
 
   private scheduleRetry(): void {

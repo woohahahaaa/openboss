@@ -105,3 +105,37 @@ func TestHandleCommandIgnoresNonWogo(t *testing.T) {
 	default:
 	}
 }
+
+func TestHandleActiveKeepsPausedSessionPausedForRepeatedAssistantEvents(t *testing.T) {
+	sh, _, _ := newTestSheet(t)
+	sh.UpsertActive("S1", "", 1000)
+	sh.Pause("S1", 2000)
+	log := NewEventLog()
+
+	handleActive(protocol.ActivePayload{SessionID: "S1"}, sh, log)
+	handleActive(protocol.ActivePayload{SessionID: "S1"}, sh, log)
+
+	n, ok := sh.Find("S1")
+	if !ok {
+		t.Fatal("session missing after assistant activity")
+	}
+	if n.PausedAt != 2000 {
+		t.Fatalf("PausedAt = %d, want 2000 after repeated assistant activity", n.PausedAt)
+	}
+}
+
+func TestHandleActiveRevivesPausedSessionForUserActivity(t *testing.T) {
+	sh, _, _ := newTestSheet(t)
+	sh.UpsertActive("S1", "", 1000)
+	sh.Pause("S1", 2000)
+
+	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, sh, NewEventLog())
+
+	n, ok := sh.Find("S1")
+	if !ok {
+		t.Fatal("session missing after user activity")
+	}
+	if n.PausedAt != 0 {
+		t.Fatalf("PausedAt = %d, want 0 after user activity", n.PausedAt)
+	}
+}

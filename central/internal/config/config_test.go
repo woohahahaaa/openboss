@@ -100,6 +100,22 @@ func TestLoadFromFillsReminderText(t *testing.T) {
 	}
 }
 
+func TestLoadFromPreservesCustomReminderText(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/config.json"
+	custom := "custom reminder without placeholders"
+	if err := writeTestConfig(path, `{"quietDefaultSec":60,"reminderLimit":7,"pollIntervalSec":30,"queryFailureLimit":3,"pauseGraceSec":300,"port":18799,"reminderText":"`+custom+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.ReminderText != custom {
+		t.Errorf("ReminderText = %q, want custom template preserved", cfg.ReminderText)
+	}
+}
+
 // countVerb returns the number of occurrences of sub in s.
 func countVerb(s, sub string) int {
 	n := 0

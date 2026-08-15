@@ -17,6 +17,15 @@ import (
 // maxConcurrent caps the in-flight reminder sends.
 const maxConcurrent = 2
 
+const (
+	reminderRetryBaseDelay = time.Second
+	reminderRetryMaxDelay  = 30 * time.Second
+)
+
+// ReminderMetadataPrefix starts the machine-readable metadata line appended to
+// every rendered reminder. The JSON object contains currentCount and limit.
+const ReminderMetadataPrefix = "<!-- wogo-reminder-metadata "
+
 // Sender is the narrow view the Queue needs on the bridge connection.
 type Sender interface {
 	// SendRemind dispatches a remind frame to the bridge for the session.
@@ -52,7 +61,14 @@ type Queue struct {
 	mu      sync.Mutex
 	items   []string
 	pending map[string]bool
+	retries map[string]retryState
 	wakeCh  chan struct{}
+	now     func() time.Time
+}
+
+type retryState struct {
+	failures int
+	retryAt  time.Time
 }
 
 // New constructs a Queue. limit is the per-session cap; pass <=0 to use 10.
@@ -76,7 +92,9 @@ func NewWithTemplate(sender Sender, sh SheetAPI, limit int, tpl string, logf Log
 		tpl:     tpl,
 		logf:    logf,
 		pending: make(map[string]bool),
+		retries: make(map[string]retryState),
 		wakeCh:  make(chan struct{}, 1),
+		now:     time.Now,
 	}
 }
 
@@ -89,6 +107,10 @@ func (q *Queue) Enqueue(n *sheet.Node) {
 	}
 	q.mu.Lock()
 	if q.pending[n.SessionID] {
+		q.mu.Unlock()
+		return
+	}
+	if retry, ok := q.retries[n.SessionID]; ok && q.now().Before(retry.retryAt) {
 		q.mu.Unlock()
 		return
 	}
@@ -152,9 +174,6 @@ func (q *Queue) dequeue(ctx context.Context) (string, bool) {
 	}
 }
 
-// process handles one reminder: increment → send → maybe abort & remove.
-// The pending entry is released when the item finishes so the session can
-// be enqueued again on a later poll cycle.
 func (q *Queue) process(ctx context.Context, sessionID string) {
 	defer func() {
 		q.mu.Lock()
@@ -171,23 +190,24 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 		return
 	}
 
-	// Increment first so concurrent dispatches get unique counts; a count
-	// past the cap means another dispatch already covered this session.
-	newCount := q.sheet.IncReminderedCount(sessionID)
-	if newCount > q.limit {
+	nextCount := node.ReminderedCount + 1
+	if nextCount > q.limit {
 		return
 	}
 
-	text := ReminderText(q.tpl, node.QuietSeconds, newCount, q.limit, "none")
+	text := ReminderText(q.tpl, node.QuietSeconds, nextCount, q.limit, "none")
 
 	sendCtx, sendCancel := context.WithTimeout(ctx, 10*time.Second)
 	if err := q.sender.SendRemind(sendCtx, sessionID, text); err != nil {
 		sendCancel()
+		q.recordFailure(sessionID)
 		q.logf("reminder: %s: send failed: %v", sessionID, err)
 		return
 	}
 	sendCancel()
 
+	newCount := q.sheet.IncReminderedCount(sessionID)
+	q.clearFailure(sessionID)
 	if newCount < q.limit {
 		return
 	}
@@ -201,11 +221,34 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	q.sheet.Remove(sessionID)
 }
 
+func (q *Queue) recordFailure(sessionID string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	retry := q.retries[sessionID]
+	retry.failures++
+	delay := reminderRetryBaseDelay
+	for i := 1; i < retry.failures && delay < reminderRetryMaxDelay; i++ {
+		delay *= 2
+		if delay > reminderRetryMaxDelay {
+			delay = reminderRetryMaxDelay
+		}
+	}
+	retry.retryAt = q.now().Add(delay)
+	q.retries[sessionID] = retry
+}
+
+func (q *Queue) clearFailure(sessionID string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	delete(q.retries, sessionID)
+}
+
 // ReminderText renders the reminder body from tpl. A tpl with no format
-// placeholders is passed through verbatim. Otherwise placeholders are
-// substituted in order: %d for minutes / reminded count / limit and %s for the
-// human-readable aborted-sessions list. An empty tpl uses the canonical
-// wording. Exposed for tests and so other surfaces can reuse the rendering.
+// placeholders is preserved and receives the same metadata as formatted text.
+// Placeholders are substituted in order: %d for minutes / reminded count /
+// limit and %s for the human-readable aborted-sessions list. An empty tpl uses
+// the canonical wording. Exposed for tests and so other surfaces can reuse the
+// rendering.
 func ReminderText(tpl string, quietSec, remindedCount, limit int, aborted string) string {
 	minutes := quietSec / 60
 	if minutes < 1 {
@@ -217,17 +260,35 @@ func ReminderText(tpl string, quietSec, remindedCount, limit int, aborted string
 	if aborted == "" {
 		aborted = "none"
 	}
-	if !strings.Contains(tpl, "%") {
-		return tpl
+	rendered := tpl
+	if strings.Contains(tpl, "%") {
+		// %s only: pass the aborted list straight through.
+		if !strings.Contains(tpl, "%d") && strings.Contains(tpl, "%s") {
+			rendered = fmt.Sprintf(tpl, aborted)
+		} else if !strings.Contains(tpl, "%s") {
+			// %d-only (no %s): substitute three ints.
+			rendered = fmt.Sprintf(tpl, minutes, remindedCount, limit)
+		} else {
+			// Both %d and %s: substitute three ints then the aborted list.
+			rendered = fmt.Sprintf(tpl, minutes, remindedCount, limit, aborted)
+		}
 	}
-	// %s only: pass the aborted list straight through.
-	if !strings.Contains(tpl, "%d") && strings.Contains(tpl, "%s") {
-		return fmt.Sprintf(tpl, aborted)
+	return appendReminderMetadata(rendered, remindedCount, limit)
+}
+
+func appendReminderMetadata(text string, remindedCount, limit int) string {
+	lines := strings.Split(text, "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), ReminderMetadataPrefix) {
+			continue
+		}
+		kept = append(kept, line)
 	}
-	// %d-only (no %s): substitute three ints.
-	if !strings.Contains(tpl, "%s") {
-		return fmt.Sprintf(tpl, minutes, remindedCount, limit)
+	clean := strings.TrimRight(strings.Join(kept, "\n"), "\n")
+	metadata := fmt.Sprintf("%s{\"currentCount\":%d,\"limit\":%d} -->", ReminderMetadataPrefix, remindedCount, limit)
+	if clean == "" {
+		return metadata
 	}
-	// Both %d and %s: substitute three ints then the aborted list.
-	return fmt.Sprintf(tpl, minutes, remindedCount, limit, aborted)
+	return clean + "\n\n" + metadata
 }

@@ -8,7 +8,6 @@ interface AgentSidebarProps {
     selectedPID: number | null;
     onSelectProcess: (pid: number) => void;
     onOpenSettings: () => void;
-    version: string;
     expandedAgent: string | null;
     onToggleAgent: (name: string) => void;
 }
@@ -18,7 +17,6 @@ export function AgentSidebar({
     selectedPID,
     onSelectProcess,
     onOpenSettings,
-    version,
     expandedAgent,
     onToggleAgent,
 }: AgentSidebarProps) {
@@ -150,7 +148,6 @@ export function AgentSidebar({
                     <SettingsIcon className="size-4" />
                     系统设置
                 </div>
-                <div className="wg-sidebar-version">WOGO Central v{version}</div>
             </div>
 
             {settingsEntry && (

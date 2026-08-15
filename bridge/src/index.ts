@@ -23,6 +23,7 @@ import {
   type ErrorPayload,
   type HeartbeatPayload,
   type OCPromptedPayload,
+  type RemindAckPayload,
   type OCRequestAbort,
   type OCRequestGetSession,
   type OCRequestPromptAsync,
@@ -135,7 +136,9 @@ export default async function WogoBridgePlugin(
   const send: SendFrame = <P>(env: Envelope<P>) => ws.send<P>(env);
   const suppressor = makePauseSuppressor();
   const wogoTool = makeWogoTool(send);
-  const wogoPauseTool = makeWogoPauseTool(send, suppressor, (id) => oc.abortSession(id));
+  const request = <P>(env: Envelope<P> & { id: string }, responseType: FrameType) =>
+    ws.request(env, responseType);
+  const wogoPauseTool = makeWogoPauseTool(request, suppressor, (id) => oc.abortSession(id));
   const eventHook = makeEventHook({
     send,
     suppressor,
@@ -211,7 +214,13 @@ function wireIncoming(
         noReply: false,
         ...(target !== undefined ? { model: target.model, agent: target.agent } : {}),
       });
-    });
+      ws.send<RemindAckPayload>({
+        type: FRAME.RemindAck,
+        id: env.id,
+        ts: nowSec(),
+        payload: { sessionID: p.sessionID, requestID: env.id ?? p.requestID },
+      });
+    }, env.id);
   });
 
   ws.on(FRAME.Abort, async (env) => {
@@ -271,11 +280,12 @@ async function tryOrReport(
   code: string,
   ctx: string | undefined,
   work: () => Promise<unknown>,
+  requestID?: string,
 ): Promise<void> {
   try {
     await work();
   } catch (err) {
-    reportError(ws, state, code, err, ctx);
+    reportError(ws, state, code, err, ctx, requestID);
   }
 }
 
@@ -289,11 +299,13 @@ function reportError(
   code: string,
   err: unknown,
   context?: string,
+  requestID?: string,
 ): void {
   const message = err instanceof Error ? err.message : String(err);
-  if (!state.claimErrorReport(code, message)) return;
+  if (requestID === undefined && !state.claimErrorReport(code, message)) return;
   ws.send<ErrorPayload>({
     type: FRAME.Error,
+    ...(requestID !== undefined ? { id: requestID } : {}),
     ts: nowSec(),
     payload: { code, message, context: context ?? "" },
   });

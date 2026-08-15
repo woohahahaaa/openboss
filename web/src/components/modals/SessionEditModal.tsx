@@ -7,7 +7,7 @@ import type { SheetNode } from '@/lib/types';
 export interface SessionEditUpdates {
     /** The session being edited. */
     sessionID: string;
-    /** 安静/静默时间, in seconds. Editable. */
+    /** 安静/静默时间, in seconds. */
     quietSeconds: number;
 }
 
@@ -16,7 +16,8 @@ export interface SessionEditUpdates {
  *
  * Editable today:
  *  - `quietSeconds` (安静/静默时间): how long a session may go quiet before it
- *    is considered idle (seconds).
+ *    is considered idle. The input is in MINUTES; on save we multiply by 60
+ *    so the wire value stays in seconds (Central persists in seconds).
  *
  * Pause is an ACTION, not a state: the 冻结 button fires `onPause(sessionID)`
  * immediately (pause-only; there is no resume/active action here).
@@ -39,13 +40,15 @@ export function SessionEditModal({
     onSave: (updates: SessionEditUpdates) => void;
     onPause?: (sessionID: string) => void;
 }) {
-    const [quietSeconds, setQuietSeconds] = useState(String(node.quietSeconds ?? 0));
+    const [quietMinutes, setQuietMinutes] = useState(
+        String(Math.round((node.quietSeconds ?? 0) / 60)),
+    );
     const [showTest, setShowTest] = useState(false);
     const label = node.sessionName || node.sessionID;
 
     const handleSave = () => {
-        const parsed = Math.max(0, Math.floor(Number(quietSeconds) || 0));
-        onSave({ sessionID: node.sessionID, quietSeconds: parsed });
+        const minutes = Math.max(0, Math.floor(Number(quietMinutes) || 0));
+        onSave({ sessionID: node.sessionID, quietSeconds: minutes * 60 });
     };
 
     const handlePause = () => {
@@ -76,10 +79,10 @@ export function SessionEditModal({
                             type="number"
                             min={0}
                             step={1}
-                            value={quietSeconds}
-                            onChange={(e) => setQuietSeconds(e.target.value)}
+                            value={quietMinutes}
+                            onChange={(e) => setQuietMinutes(e.target.value)}
                         />
-                        <span className="wg-session-edit-hint">单位：秒。超过该时长无活动视为空闲。</span>
+                        <span className="wg-session-edit-hint">单位：分钟。超过该时长无活动视为空闲。</span>
                     </label>
 
                     <div className="wg-session-edit-row">

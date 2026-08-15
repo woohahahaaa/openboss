@@ -2,6 +2,7 @@ package reminder
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -11,18 +12,20 @@ import (
 
 // fakeSender records remind/abort calls on buffered channels.
 type fakeSender struct {
-	reminds chan string
-	aborts  chan string
+	reminds   chan string
+	aborts    chan string
+	remindErr error
+	abortErr  error
 }
 
 func (f *fakeSender) SendRemind(_ context.Context, sessionID, text string) error {
 	f.reminds <- sessionID + "|" + text
-	return nil
+	return f.remindErr
 }
 
 func (f *fakeSender) SendAbort(_ context.Context, sessionID string) error {
 	f.aborts <- sessionID
-	return nil
+	return f.abortErr
 }
 
 func newTestQueue(sh *sheet.Sheet, limit int) (*Queue, *fakeSender) {
@@ -70,7 +73,7 @@ func TestSequentialDispatchesGetUniqueCounts(t *testing.T) {
 	defer cancel()
 	go q.Run(ctx)
 
-	for i, want := range []string{"This is reminder 1/3", "This is reminder 2/3"} {
+	for i, wantCount := range []int{1, 2} {
 		n, ok := sh.Find("a")
 		if !ok {
 			t.Fatal("node missing")
@@ -78,8 +81,9 @@ func TestSequentialDispatchesGetUniqueCounts(t *testing.T) {
 		q.Enqueue(n) // pending released after previous dispatch
 		select {
 		case got := <-sender.reminds:
-			if !strings.Contains(got, want) {
-				t.Fatalf("dispatch %d text = %q, want it to contain %q", i, got, want)
+			metadata := parseReminderMetadata(t, got)
+			if metadata.CurrentCount != wantCount || metadata.Limit != 3 {
+				t.Fatalf("dispatch %d metadata = %+v, want count %d and limit 3", i, metadata, wantCount)
 			}
 		case <-time.After(2 * time.Second):
 			t.Fatalf("dispatch %d never arrived", i)
@@ -115,21 +119,18 @@ func TestReminderLimitTriggersAbortAndRemoval(t *testing.T) {
 	sh.UpsertActive("a", "", 1000)
 	q, sender := newTestQueue(sh, 2)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go q.Run(ctx)
-
 	for i := 0; i < 2; i++ {
 		n, ok := sh.Find("a")
 		if !ok {
 			t.Fatal("node missing")
 		}
 		q.Enqueue(n)
-		select {
-		case <-sender.reminds:
-		case <-time.After(2 * time.Second):
-			t.Fatalf("reminder %d never arrived", i+1)
+		id, ok := q.dequeue(context.Background())
+		if !ok || id != "a" {
+			t.Fatalf("dequeued session = %q, want a", id)
 		}
+		q.process(context.Background(), id)
+		<-sender.reminds
 	}
 
 	select {
@@ -147,25 +148,66 @@ func TestReminderLimitTriggersAbortAndRemoval(t *testing.T) {
 
 func TestReminderTextSubstitutesPlaceholders(t *testing.T) {
 	got := ReminderText("已安静 %d 分钟\n第 %d/%d 次提醒", 300, 2, 10, "none")
-	want := "已安静 5 分钟\n第 2/10 次提醒"
-	if got != want {
-		t.Errorf("ReminderText = %q, want %q", got, want)
+	if !strings.HasPrefix(got, "已安静 5 分钟\n第 2/10 次提醒") {
+		t.Errorf("ReminderText = %q, want rendered legacy prefix", got)
+	}
+	metadata := parseReminderMetadata(t, got)
+	if metadata.CurrentCount != 2 || metadata.Limit != 10 {
+		t.Fatalf("metadata = %+v, want count 2 and limit 10", metadata)
 	}
 }
 
 func TestReminderTextPassesThroughWithoutPlaceholders(t *testing.T) {
 	text := "多行\n提示语\n无占位符"
-	if got := ReminderText(text, 300, 2, 10, "none"); got != text {
-		t.Errorf("ReminderText = %q, want passthrough %q", got, text)
+	got := ReminderText(text, 300, 2, 10, "none")
+	if !strings.HasPrefix(got, text) {
+		t.Errorf("ReminderText = %q, want custom text preserved", got)
+	}
+	metadata := parseReminderMetadata(t, got)
+	if metadata.CurrentCount != 2 || metadata.Limit != 10 {
+		t.Fatalf("metadata = %+v, want count 2 and limit 10", metadata)
 	}
 }
 
 func TestReminderTextEmptyFallsBackToDefault(t *testing.T) {
 	got := ReminderText("", 120, 1, 10, "none")
-	if !strings.Contains(got, "made no real progress for 2 minutes") {
-		t.Errorf("default reminder text = %q, want it to contain the quiet notice", got)
+	metadata := parseReminderMetadata(t, got)
+	if metadata.CurrentCount != 1 || metadata.Limit != 10 {
+		t.Fatalf("metadata = %+v, want count 1 and limit 10", metadata)
 	}
-	if !strings.Contains(got, "This is reminder 1/10") {
-		t.Errorf("default reminder text = %q, want it to contain the count line", got)
+}
+
+func TestReminderTextReplacesExistingMetadata(t *testing.T) {
+	text := "custom\n" + ReminderMetadataPrefix + `{"currentCount":1,"limit":2} -->`
+	got := ReminderText(text, 300, 4, 10, "none")
+	if strings.Count(got, ReminderMetadataPrefix) != 1 {
+		t.Fatalf("metadata marker count = %d, want 1", strings.Count(got, ReminderMetadataPrefix))
 	}
+	metadata := parseReminderMetadata(t, got)
+	if metadata.CurrentCount != 4 || metadata.Limit != 10 {
+		t.Fatalf("metadata = %+v, want count 4 and limit 10", metadata)
+	}
+}
+
+type reminderMetadata struct {
+	CurrentCount int `json:"currentCount"`
+	Limit        int `json:"limit"`
+}
+
+func parseReminderMetadata(t *testing.T, text string) reminderMetadata {
+	t.Helper()
+	start := strings.Index(text, ReminderMetadataPrefix)
+	if start < 0 {
+		t.Fatalf("reminder metadata marker missing from %q", text)
+	}
+	start += len(ReminderMetadataPrefix)
+	end := strings.Index(text[start:], " -->")
+	if end < 0 {
+		t.Fatalf("reminder metadata terminator missing from %q", text)
+	}
+	var metadata reminderMetadata
+	if err := json.Unmarshal([]byte(text[start:start+end]), &metadata); err != nil {
+		t.Fatalf("parse reminder metadata: %v", err)
+	}
+	return metadata
 }

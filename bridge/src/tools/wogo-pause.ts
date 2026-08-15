@@ -7,9 +7,12 @@
 // named `wogo_pause` to avoid reporting "active" for an event that is
 // semantically a pause.
 
-import { FRAME, type Envelope, type WogoPauseToolPayload } from "../protocol/protocol.js";
+import { randomUUID } from "node:crypto";
+import { FRAME, type Envelope, type FrameType, type WogoPauseToolPayload } from "../protocol/protocol.js";
 import type { PauseSuppressor } from "../pause-suppressor.js";
-import type { SendFrame, WogoToolContext } from "./wogo.js";
+import type { WogoToolContext } from "./wogo.js";
+
+type RequestFrame = <P>(env: Envelope<P> & { id: string }, responseType: FrameType) => Promise<Envelope | boolean> | Envelope | boolean;
 
 export type WogoPauseArgs = Record<string, unknown>;
 
@@ -20,7 +23,7 @@ export interface WogoPauseToolDefinition {
 }
 
 export function makeWogoPauseTool(
-  send: SendFrame,
+  request: RequestFrame,
   suppressor: PauseSuppressor,
   abort?: (sessionID: string) => Promise<boolean>,
 ): WogoPauseToolDefinition {
@@ -39,22 +42,17 @@ export function makeWogoPauseTool(
         ...(nonEmpty(ctx.worktree) ? { worktree: ctx.worktree } : {}),
         ...(nonEmpty(ctx.directory) ? { directory: ctx.directory } : {}),
       };
-      const sent = send<WogoPauseToolPayload>({
+      const requestID = randomUUID();
+      const ack = await request<WogoPauseToolPayload>({
         type: FRAME.ToolWogoPause,
+        id: requestID,
         ts: Math.floor(Date.now() / 1000),
         payload,
-      });
-      if (sent) {
-        // The frame landed on Central, so the pause will stick. Suppress the
-        // session indefinitely so OpenCode's post-tool wrap-up events can't
-        // resurrect it via event.active. Only a new user message clears it.
-        suppressor.suppress(sessionID);
-      } else {
-        // Central is down. The tool call is fire-and-forget per design:
-        // pause is also reachable via the `wogo_pause` text marker and the
-        // eventual reconnect will resync via the active-event stream.
-        // No suppression — the pause never took effect.
+      }, FRAME.WogoPauseAck);
+      if (ack !== true && (typeof ack === "boolean" || ack.type !== FRAME.WogoPauseAck)) {
+        throw new Error("wogo: Central did not acknowledge pause");
       }
+      suppressor.suppress(sessionID);
       // Best-effort abort so the model stops replying; failure must not
       // block the tool result or the ToolWogoPause frame.
       abort?.(sessionID)?.catch(() => undefined);

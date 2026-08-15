@@ -1,0 +1,33 @@
+- generic [ref=e4]:
+  - generic [ref=e6]:
+    - generic [ref=e7]: Agents
+    - generic [ref=e10] [cursor=pointer]:
+      - generic [ref=e14]: opencode
+      - generic [ref=e15]:
+        - generic [ref=e16]: "[PID 62299]"
+        - generic [ref=e17]: "1"
+      - button "设置 opencode 插件" [ref=e18]
+    - generic [ref=e22]: 系统设置
+  - generic [ref=e28]:
+    - generic [ref=e29]:
+      - generic [ref=e30]: opencode
+      - generic [ref=e31]: 3 session
+    - generic [ref=e33]:
+      - generic "ses_fff1ba32effeIYAwNI7q3yUc1M" [ref=e34] [cursor=pointer]:
+        - generic [ref=e36]:
+          - generic [ref=e37]: 系统设置弹窗版本信息与 Agent 列表
+          - generic [ref=e41]: running | 1s/3min | wooh-openai-r/gpt-5.6-sol
+      - generic "ses_fffb5d956ffe7eJkJYAfjKb75F" [ref=e42] [cursor=pointer]:
+        - generic [ref=e45]:
+          - generic [ref=e46]:
+            - button "收起" [ref=e47]
+            - generic [ref=e51]: 树形连接线对齐调整
+          - generic [ref=e52]: running | 2s/3min | wooh-anthropic/MiniMax-M3
+      - generic "ses_ffd4ae54affeK2j0OJTIxwJ7Qr" [ref=e53] [cursor=pointer]:
+        - generic [ref=e56]:
+          - generic [ref=e57]: "look_at: Describe what's in this screenshot: how many rows"
+          - generic [ref=e61]: paused | 0s/3min | wooh-anthropic/MiniMax-M3
+  - button "opencode-bridge.js bridge v0.1.1" [ref=e64] [cursor=pointer]
+  - generic [ref=e66] [cursor=pointer]:
+    - button "打开通知" [ref=e67]
+    - generic [ref=e71]: 系统通知

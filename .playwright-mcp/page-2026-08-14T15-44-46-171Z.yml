@@ -1,0 +1,54 @@
+- generic [ref=e4]:
+  - generic [ref=e6]:
+    - generic [ref=e7]: Agents
+    - generic [ref=e10] [cursor=pointer]:
+      - generic [ref=e14]: opencode
+      - generic [ref=e15]:
+        - generic [ref=e16]: "[PID 62299]"
+        - generic [ref=e17]: "1"
+      - button "设置 opencode 插件" [ref=e18]
+    - generic [ref=e22]: 系统设置
+  - generic [ref=e28]:
+    - generic [ref=e29]:
+      - generic [ref=e30]: opencode
+      - generic [ref=e31]: 6 session
+    - table [ref=e33]:
+      - rowgroup [ref=e34]:
+        - row "树形连接线对齐调整 running | 2s/3min | wooh-openai-c/deepseek-v4-flash" [ref=e35] [cursor=pointer]:
+          - cell "树形连接线对齐调整 running | 2s/3min | wooh-openai-c/deepseek-v4-flash":
+            - generic:
+              - generic: 树形连接线对齐调整
+              - generic: running | 2s/3min | wooh-openai-c/deepseek-v4-flash
+        - row "收起 系统设置弹窗版本信息与 Agent 列表 running | 17s/3min | wooh-anthropic/MiniMax-M3" [ref=e40] [cursor=pointer]:
+          - cell "收起 系统设置弹窗版本信息与 Agent 列表 running | 17s/3min | wooh-anthropic/MiniMax-M3":
+            - generic:
+              - generic:
+                - button "收起" [ref=e43]
+                - generic: 系统设置弹窗版本信息与 Agent 列表
+              - generic: running | 17s/3min | wooh-anthropic/MiniMax-M3
+        - row "I'm investigating whether the (@explore subagent) running | 1min7s/3min | wooh-anthropic/MiniMax-M3" [ref=e47] [cursor=pointer]:
+          - cell "I'm investigating whether the (@explore subagent) running | 1min7s/3min | wooh-anthropic/MiniMax-M3":
+            - generic:
+              - generic: I'm investigating whether the (@explore subagent)
+              - generic: running | 1min7s/3min | wooh-anthropic/MiniMax-M3
+        - row "收起 Feature planning workflow running | 1s/3min | wooh-anthropic/MiniMax-M3" [ref=e53] [cursor=pointer]:
+          - cell "收起 Feature planning workflow running | 1s/3min | wooh-anthropic/MiniMax-M3":
+            - generic:
+              - generic:
+                - button "收起" [ref=e56]
+                - generic: Feature planning workflow
+              - generic: running | 1s/3min | wooh-anthropic/MiniMax-M3
+        - row "Read response rewrite current UI and backend (@explore subagent) running | 25s/3min | wooh-anthropic/MiniMax-M3" [ref=e60] [cursor=pointer]:
+          - cell "Read response rewrite current UI and backend (@explore subagent) running | 25s/3min | wooh-anthropic/MiniMax-M3":
+            - generic:
+              - generic: Read response rewrite current UI and backend (@explore subagent)
+              - generic: running | 25s/3min | wooh-anthropic/MiniMax-M3
+        - row "New API think tag streaming injection (@librarian subagent) running | 1s/3min | wooh-anthropic/MiniMax-M3" [ref=e66] [cursor=pointer]:
+          - cell "New API think tag streaming injection (@librarian subagent) running | 1s/3min | wooh-anthropic/MiniMax-M3":
+            - generic:
+              - generic: New API think tag streaming injection (@librarian subagent)
+              - generic: running | 1s/3min | wooh-anthropic/MiniMax-M3
+  - button "opencode-bridge.js bridge v0.1.1" [ref=e74] [cursor=pointer]
+  - generic [ref=e76] [cursor=pointer]:
+    - button "打开通知" [ref=e77]
+    - generic [ref=e81]: 系统通知

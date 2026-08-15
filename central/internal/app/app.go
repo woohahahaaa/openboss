@@ -66,6 +66,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/woohahahaaa/wogo/central/internal/config"
 	"github.com/woohahahaaa/wogo/central/internal/installer"
 	"github.com/woohahahaaa/wogo/central/internal/lock"
@@ -190,17 +191,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			logf("wsserver: %s", msg)
 			pushErr(errCh, msg)
 		},
-		OnActive: func(p protocol.ActivePayload) {
-			if p.User {
-				// A genuine new user message revives a paused session even
-				// inside the grace window; agent wrap-up activity must not.
-				sh.Revive(p.SessionID)
-				sessLog.Add(p.SessionID, "user_input", "用户输入（新消息）")
-			} else {
-				sessLog.Add(p.SessionID, "model_text", "大模型/Agent 活动文本")
-			}
-			sh.UpsertActive(p.SessionID, p.ParentID, protocol.Now())
-		},
+		OnActive: func(p protocol.ActivePayload) { handleActive(p, sh, sessLog) },
 		OnPause: func(p protocol.PausePayload) {
 			sh.Pause(p.SessionID, protocol.Now())
 			sessLog.Add(p.SessionID, "pause", "收到暂停信号 event.pause")
@@ -254,13 +245,13 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		agents := make(map[string]any, len(versions))
 		for _, agent := range ws.Bridges() {
 			selPID, _ := ws.SelectedProcess(agent)
-		agents[agent] = map[string]any{
-			"agent":       agent,
-			"processes":   ws.ActiveProcesses(agent), // [] when no processes
-			"selectedPID": selPID,
-			"versions":    versions,
-			"snapshot":    snapshot,
-		}
+			agents[agent] = map[string]any{
+				"agent":       agent,
+				"processes":   ws.ActiveProcesses(agent), // [] when no processes
+				"selectedPID": selPID,
+				"versions":    versions,
+				"snapshot":    snapshot,
+			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents})
 	})
@@ -603,6 +594,24 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "已发送"})
 	})
 
+	// 5l. Admin: restart the central process. Used by the "重启 central" button
+	// in the settings dialog; relies on the launcher scripts (start.sh /
+	// start-dev.sh) running a respawn loop so a fresh instance comes back up.
+	ws.RegisterHandler("/api/admin/restart", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"message":"重启中..."}`))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		// Give the response time to reach the client before the process dies.
+		time.Sleep(200 * time.Millisecond)
+		os.Exit(0)
+	})
+
 	// 6. Reminder queue, fed by the poller, sending through the bridge.
 	sender := &wsSender{ws: ws, logf: logf}
 	rmdq := reminder.NewWithTemplate(sender, sh, cfg.ReminderLimit, cfg.ReminderText, logf)
@@ -659,6 +668,16 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	return nil
 }
 
+func handleActive(p protocol.ActivePayload, sh *sheet.Sheet, sessLog *EventLog) {
+	if p.User {
+		sh.Revive(p.SessionID)
+		sessLog.Add(p.SessionID, "user_input", "用户输入（新消息）")
+	} else {
+		sessLog.Add(p.SessionID, "model_text", "大模型/Agent 活动文本")
+	}
+	sh.UpsertActive(p.SessionID, p.ParentID, protocol.Now())
+}
+
 // makeLogger returns a structured-logging callback that prints to stderr when
 // dev mode is on, and is silent otherwise.
 func makeLogger(dev bool) func(string, ...interface{}) {
@@ -669,7 +688,6 @@ func makeLogger(dev bool) func(string, ...interface{}) {
 		fmt.Fprintf(os.Stderr, "[wogo] "+format+"\n", args...)
 	}
 }
-
 
 // pushErr forwards msg into the error channel without blocking. If the channel
 // is full the message is dropped and counted in the drop counter.
@@ -877,9 +895,11 @@ type wsSender struct {
 // SendRemind dispatches a FrameRemind to the bridge that owns the session so
 // a multi-workspace process injects it exactly once.
 func (s *wsSender) SendRemind(ctx context.Context, sessionID, text string) error {
-	err := s.ws.SendToOwner(sessionID, protocol.FrameRemind, protocol.RemindPayload{
+	reqID := uuid.NewString()
+	_, err := s.ws.SendToOwnerRequest(ctx, sessionID, reqID, protocol.FrameRemind, protocol.RemindPayload{
 		SessionID: sessionID,
 		Text:      text,
+		RequestID: reqID,
 	})
 	if err != nil {
 		s.logf("send remind %s: %v", sessionID, err)

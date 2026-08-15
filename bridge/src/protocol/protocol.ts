@@ -13,6 +13,8 @@ export const FRAME = {
   OCStatus: 'oc.status',
   OCAborted: 'oc.aborted',
   OCPrompted: 'oc.prompted',
+  RemindAck: 'remind.ack',
+  WogoPauseAck: 'tool.wogo_pause.ack',
   Error: 'error',
   Welcome: 'welcome',
   Remind: 'remind',
@@ -159,6 +161,17 @@ export interface OCRequestPromptAsync {
 export interface RemindPayload {
   sessionID: string;
   text: string;
+  requestID: string;
+}
+
+export interface RemindAckPayload {
+  sessionID: string;
+  requestID: string;
+}
+
+export interface WogoPauseAckPayload {
+  sessionID: string;
+  requestID: string;
 }
 
 export interface AbortPayload {

@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AppShell } from '@/components/AppShell';
 import { AgentSidebar } from '@/components/AgentSidebar';
 import { StatusBar } from '@/components/StatusBar';
 import { HelpBar, type SystemNotification } from '@/components/HelpBar';
-import { SheetTree, flattenTree } from '@/components/SheetTree';
+import { SessionTree, flattenTree } from '@/components/session-tree';
 import type { SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import { BridgeInfoModal } from '@/components/modals/BridgeInfoModal';
 import { SettingsModal } from '@/components/modals/SettingsModal';
@@ -16,6 +16,12 @@ import {
     snapshotForState,
     bridgeVersionFor,
 } from '@/lib/central';
+import { fetchPluginDetail, type PluginDetail } from '@/lib/api';
+
+function basename(p: string): string {
+    const i = p.lastIndexOf('/');
+    return i >= 0 ? p.slice(i + 1) : p;
+}
 
 type ModalKind = 'settings' | 'bridge' | 'notifications' | null;
 
@@ -49,7 +55,23 @@ export function App() {
         [state, activeProcess],
     );
 
-    const version = state?.versions?.['opencode'] ?? '0.2.0';
+    const [pluginDetail, setPluginDetail] = useState<PluginDetail | null>(null);
+    useEffect(() => {
+        const agent = activeProcess?.agent;
+        if (!agent) {
+            setPluginDetail(null);
+            return;
+        }
+        let cancelled = false;
+        void fetchPluginDetail(agent).then((d) => {
+            if (!cancelled) setPluginDetail(d);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [activeProcess?.agent]);
+
+    const jsFilename = pluginDetail?.jsPath ? basename(pluginDetail.jsPath) : undefined;
 
     const handleSelectProcess = (pid: number) => {
         void select(pid);
@@ -110,7 +132,6 @@ export function App() {
                     selectedPID={selectedPID}
                     onSelectProcess={handleSelectProcess}
                     onOpenSettings={() => setModal('settings')}
-                    version={version}
                     expandedAgent={expandedAgent}
                     onToggleAgent={handleToggleAgent}
                 />
@@ -118,6 +139,7 @@ export function App() {
             statusbar={
                 <StatusBar
                     bridgeVersion={bridgeVersion}
+                    jsFilename={jsFilename}
                     onOpenBridge={() => setModal('bridge')}
                 />
             }
@@ -138,7 +160,7 @@ export function App() {
                         {flat.length} session
                     </span>
                 </div>
-                <SheetTree flat={flat} onSaveSession={handleSaveSession} onPauseSession={handlePauseSession} />
+                <SessionTree flat={flat} onSaveSession={handleSaveSession} onPauseSession={handlePauseSession} />
             </div>
 
             {modal === 'settings' && (
@@ -146,6 +168,7 @@ export function App() {
             )}
             {modal === 'bridge' && (
                 <BridgeInfoModal
+                    agent={activeProcess?.agent}
                     bridge={state?.bridge}
                     bridgeVersion={bridgeVersion}
                     onClose={() => setModal(null)}

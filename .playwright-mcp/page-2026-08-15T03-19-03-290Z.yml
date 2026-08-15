@@ -1,0 +1,22 @@
+- generic [ref=f3e4]:
+  - generic [ref=f3e6]:
+    - generic [ref=f3e7]: Agents
+    - generic [ref=f3e10] [cursor=pointer]:
+      - generic [ref=f3e14]: opencode
+      - generic [ref=f3e15]:
+        - generic [ref=f3e16]: "[PID 62299]"
+        - generic [ref=f3e17]: "1"
+      - button "设置 opencode 插件" [ref=f3e18]
+    - generic [ref=f3e22]: 系统设置
+  - generic [ref=f3e28]:
+    - generic [ref=f3e29]:
+      - generic [ref=f3e30]: opencode
+      - generic [ref=f3e31]: 1 session
+    - generic "ses_fffb5d956ffe7eJkJYAfjKb75F" [ref=f3e34] [cursor=pointer]:
+      - generic [ref=f3e36]:
+        - generic [ref=f3e37]: 树形连接线对齐调整
+        - generic [ref=f3e40]: running | 3s/3min | wooh-anthropic/MiniMax-M3
+  - button "opencode-bridge.js bridge v0.1.1" [ref=f3e43] [cursor=pointer]
+  - generic [ref=f3e45] [cursor=pointer]:
+    - button "打开通知" [ref=f3e46]
+    - generic [ref=f3e50]: 系统通知

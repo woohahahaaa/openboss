@@ -426,8 +426,39 @@ describe("pause suppression", () => {
     expect(suppressor.isSuppressed("S1")).toBe(true);
 
     const toolOffline = makeWogoPauseTool(() => false, suppressor);
-    await toolOffline.execute({}, { sessionID: "S2" });
+    await expect(toolOffline.execute({}, { sessionID: "S2" })).rejects.toThrow();
     expect(suppressor.isSuppressed("S2")).toBe(false);
+  });
+
+  test("wogo_pause suppresses only after the correlated acknowledgement", async () => {
+    const sent: Envelope[] = [];
+    const suppressor = makePauseSuppressor(now);
+    const tool = makeWogoPauseTool(
+      async (env, responseType) => {
+        sent.push(env);
+        expect(responseType).toBe(FRAME.WogoPauseAck);
+        return {
+          type: FRAME.WogoPauseAck,
+          id: env.id,
+          ts: 1,
+          payload: { sessionID: "S1", requestID: env.id },
+        };
+      },
+      suppressor,
+    );
+    await tool.execute({}, { sessionID: "S1" });
+    expect(typeof sent[0]?.id).toBe("string");
+    expect(suppressor.isSuppressed("S1")).toBe(true);
+
+    const failedSuppressor = makePauseSuppressor(now);
+    const failedTool = makeWogoPauseTool(
+      async () => {
+        throw new Error("central unavailable");
+      },
+      failedSuppressor,
+    );
+    await expect(failedTool.execute({}, { sessionID: "S2" })).rejects.toThrow("central unavailable");
+    expect(failedSuppressor.isSuppressed("S2")).toBe(false);
   });
 
   test("clear() releases the suppression", async () => {

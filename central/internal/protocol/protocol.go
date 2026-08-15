@@ -22,6 +22,8 @@ const (
 	FrameOCStatus     = "oc.status"
 	FrameOCAborted    = "oc.aborted"
 	FrameOCPrompted   = "oc.prompted"
+	FrameRemindAck    = "remind.ack"
+	FrameWogoPauseAck = "tool.wogo_pause.ack"
 	FrameError        = "error"
 
 	// Central → Bridge
@@ -75,10 +77,10 @@ type UnregisterPayload struct {
 
 // ActivePayload reports a non-pause message observed by Bridge.
 type ActivePayload struct {
-	SessionID    string `json:"sessionID"`
-	ParentID     string `json:"parentID,omitempty"`
-	SessionName  string `json:"sessionName,omitempty"`
-	Directory    string `json:"directory,omitempty"`
+	SessionID   string `json:"sessionID"`
+	ParentID    string `json:"parentID,omitempty"`
+	SessionName string `json:"sessionName,omitempty"`
+	Directory   string `json:"directory,omitempty"`
 	// User is true when the activity is a genuine new user message, which is
 	// allowed to revive a paused session; agent wrap-up activity is not.
 	User bool `json:"user,omitempty"`
@@ -107,6 +109,8 @@ type WogoToolPayload struct {
 // WogoPauseToolPayload is sent when wogo_pause custom tool is invoked.
 type WogoPauseToolPayload struct {
 	SessionID string `json:"sessionID"`
+	Directory string `json:"directory,omitempty"`
+	Worktree  string `json:"worktree,omitempty"`
 }
 
 // OCSession mirrors the relevant subset of an OpenCode session.
@@ -122,8 +126,8 @@ type OCSession struct {
 
 // OCSessionPayload is the response to oc.session.get / oc.session.list.
 type OCSessionPayload struct {
-	RequestID string     `json:"requestID"`
-	Session   *OCSession `json:"session,omitempty"`
+	RequestID string      `json:"requestID"`
+	Session   *OCSession  `json:"session,omitempty"`
 	Sessions  []OCSession `json:"sessions,omitempty"`
 }
 
@@ -134,7 +138,7 @@ type OCStatus struct {
 
 // OCStatusPayload is the response to oc.status.get.
 type OCStatusPayload struct {
-	RequestID string   `json:"requestID"`
+	RequestID string    `json:"requestID"`
 	Status    *OCStatus `json:"status,omitempty"`
 }
 
@@ -190,6 +194,19 @@ type OCRequestPromptAsync struct {
 type RemindPayload struct {
 	SessionID string `json:"sessionID"`
 	Text      string `json:"text"`
+	RequestID string `json:"requestID"`
+}
+
+// RemindAckPayload confirms that OpenCode accepted the reminder prompt.
+type RemindAckPayload struct {
+	SessionID string `json:"sessionID"`
+	RequestID string `json:"requestID"`
+}
+
+// WogoPauseAckPayload confirms that Central applied the pause.
+type WogoPauseAckPayload struct {
+	SessionID string `json:"sessionID"`
+	RequestID string `json:"requestID"`
 }
 
 // AbortPayload is Central → Bridge.

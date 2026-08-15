@@ -1,0 +1,30 @@
+- generic [ref=e4]:
+  - generic [ref=e6]:
+    - generic [ref=e7]: Agents
+    - generic [ref=e10] [cursor=pointer]:
+      - generic [ref=e14]: opencode
+      - generic [ref=e15]:
+        - generic [ref=e16]: "[PID 62299]"
+        - generic [ref=e17]: "1"
+      - button "设置 opencode 插件" [ref=e18]
+    - generic [ref=e22]: 系统设置
+  - generic [ref=e28]:
+    - generic [ref=e29]:
+      - generic [ref=e30]: opencode
+      - generic [ref=e31]: 2 session
+    - table [ref=e33]:
+      - rowgroup [ref=e34]:
+        - row "系统设置弹窗版本信息与 Agent 列表 running | 1min31s/3min | wooh-anthropic/MiniMax-M3" [ref=e35] [cursor=pointer]:
+          - cell "系统设置弹窗版本信息与 Agent 列表 running | 1min31s/3min | wooh-anthropic/MiniMax-M3":
+            - generic:
+              - generic: 系统设置弹窗版本信息与 Agent 列表
+              - generic: running | 1min31s/3min | wooh-anthropic/MiniMax-M3
+        - row "树形连接线对齐调整 running | 14s/3min | wooh-anthropic/MiniMax-M3" [ref=e39] [cursor=pointer]:
+          - cell "树形连接线对齐调整 running | 14s/3min | wooh-anthropic/MiniMax-M3":
+            - generic:
+              - generic: 树形连接线对齐调整
+              - generic: running | 14s/3min | wooh-anthropic/MiniMax-M3
+  - button "opencode-bridge.js bridge v0.1.1" [ref=e45] [cursor=pointer]
+  - generic [ref=e47] [cursor=pointer]:
+    - button "打开通知" [ref=e48]
+    - generic [ref=e52]: 系统通知

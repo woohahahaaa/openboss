@@ -317,13 +317,6 @@
     font-size: 13px;
 }
 
-/* Session tree body — scrollable. */
-.wg-tree-body {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    padding-bottom: 8px;
-}
 .wg-row {
     display: flex;
     align-items: center;
@@ -340,12 +333,6 @@
 .wg-row.active {
     background: var(--secondary);
 }
-.wg-row-marker {
-    width: 12px;
-    flex-shrink: 0;
-    color: var(--muted-foreground);
-    font-size: 11px;
-}
 .wg-row-label {
     flex: 1;
     overflow: hidden;
@@ -358,20 +345,6 @@
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
 }
-.wg-status {
-    font-size: 12px;
-    font-weight: 600;
-    text-transform: lowercase;
-    width: 8ch;
-    flex-shrink: 0;
-    text-align: right;
-}
-.wg-status-running   { color: oklch(0.8 0 0); }
-.wg-status-paused    { color: var(--muted-foreground); }
-.wg-status-reminding { color: oklch(0.75 0.08 60); }
-.wg-status-archived  { color: oklch(0.4 0 0); }
-.wg-status-stuck     { color: var(--destructive); }
-.wg-status-idle      { color: oklch(0.55 0 0); }
 
 .wg-empty {
     color: var(--muted-foreground);
@@ -647,43 +620,6 @@
     gap: 8px;
 }
 
-/* Session tree: two-line rows (■ name / dimmed meta line). */
-.wg-session {
-    padding: 6px 12px 6px 0;
-    cursor: pointer;
-    border-left: 2px solid transparent;
-}
-.wg-session:hover {
-    background: color-mix(in oklab, var(--muted) 40%, transparent);
-}
-.wg-session.active {
-    background: var(--muted);
-    border-left-color: var(--primary);
-}
-.wg-session-name {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-    font-size: 14px;
-}
-.wg-session-marker {
-    width: 12px;
-    color: var(--muted-foreground);
-    font-size: 11px;
-}
-.wg-session-title {
-    font-weight: 600;
-}
-.wg-session-meta {
-    margin: 2px 0 0 18px;
-    background: var(--muted);
-    color: var(--foreground);
-    padding: 1px 8px;
-    font-size: 12px;
-    display: inline-block;
-    line-height: 1.5;
-}
-
 /* Settings modal: left nav + pane. */
 .wg-modal-nav {
     width: 168px;
@@ -769,9 +705,24 @@
    column sits on the left and the scrollable pane fills the right. */
 .wg-settings-body {
     display: flex;
+    flex-direction: column;
     flex: 1;
     min-height: 0;
     overflow: hidden;
+}
+.wg-settings-main {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+}
+.wg-settings-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 10px 18px;
+    border-top: 1px solid var(--border);
+    background: var(--muted);
 }
 /* Left nav column: vertical list of rows (not the top horizontal bar). */
 .wg-modal-nav {
@@ -839,141 +790,6 @@
     border-color: var(--ring);
 }
 
-/* ------------------------------------------------------------------ *
- *  SheetTree — tree hierarchy, status lights, dimmed meta, edit modal
- *  Appended by the SheetTree rework. Overrides/extensions only; the base
- *  .wg-session* rules above are preserved for other consumers.
- * ------------------------------------------------------------------ */
-
-/* Tree row becomes a flex row: left guide rail + content. */
-.wg-tree-body .wg-session {
-    display: flex;
-    align-items: stretch;
-    padding: 6px 12px 6px 0;
-    border-left-width: 0;
-}
-.wg-tree-body .wg-session.active {
-    border-left-color: transparent;
-}
-
-/* Tree guide rail: one cell per ancestor depth (invisible padding) plus the
-   current row's connector cell drawn at the parent's column.
-   - depth 0 (root): no connector cell at all.
-   - intermediate sibling: tee — vertical from row top to row bottom + horizontal stub to the title.
-   - last sibling: corner — vertical from row top down to the stub midpoint, then
-     a horizontal stub; no line continues below the row.
-   The negative vertical margins let the rail paint into the row's top/bottom
-   padding so adjacent rows stack flush instead of leaving 12px gaps. */
-.wg-tree-guides {
-    --wg-tree-step: 20px;
-    --wg-tree-branch-y: 22px;
-    --wg-tree-line: var(--muted-foreground);
-    display: flex;
-    flex-shrink: 0;
-    margin: -6px 0;
-}
-.wg-guide-cell {
-    width: var(--wg-tree-step);
-    flex-shrink: 0;
-}
-.wg-guide-conn {
-    position: relative;
-    width: var(--wg-tree-step);
-    flex-shrink: 0;
-}
-.wg-guide-conn.tee::before,
-.wg-guide-conn.last::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    width: 1px;
-    background: var(--wg-tree-line);
-    box-shadow: 0.5px 0 0 0 var(--wg-tree-line);
-}
-.wg-guide-conn.tee::after,
-.wg-guide-conn.last::after {
-    content: '';
-    position: absolute;
-    top: var(--wg-tree-branch-y);
-    left: 0;
-    width: var(--wg-tree-step);
-    height: 1px;
-    background: var(--wg-tree-line);
-    box-shadow: 0 0.5px 0 0 var(--wg-tree-line);
-}
-.wg-guide-conn.tee::before {
-    top: 0;
-    height: 100%;
-}
-.wg-guide-conn.last::before {
-    top: 0;
-    height: calc(var(--wg-tree-branch-y) + 1px);
-}
-.wg-guide-trunk {
-    position: relative;
-    flex-shrink: 0;
-}
-.wg-guide-trunk::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 1px;
-    height: 100%;
-    background: var(--wg-tree-line);
-    box-shadow: 0.5px 0 0 0 var(--wg-tree-line);
-}
-
-.wg-session-content {
-    flex: 1;
-    min-width: 0;
-}
-
-/* Collapse / expand caret. */
-.wg-caret {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 16px;
-    height: 16px;
-    padding: 0;
-    background: none;
-    border: none;
-    color: var(--muted-foreground);
-    cursor: pointer;
-    flex-shrink: 0;
-    border-radius: 3px;
-}
-.wg-caret:hover {
-    color: var(--foreground);
-    background: color-mix(in oklab, var(--muted) 60%, transparent);
-}
-.wg-caret-spacer {
-    width: 16px;
-    flex-shrink: 0;
-}
-
-/* Small status light (replaces the old big `■` in the title). */
-.wg-status-light {
-    width: 7px;
-    height: 7px;
-    border-radius: 1px;
-    flex-shrink: 0;
-    display: inline-block;
-}
-.wg-status-light-running   { background: oklch(0.72 0.18 145); }  /* green */
-.wg-status-light-paused    { background: var(--muted-foreground); }
-.wg-status-light-reminding { background: oklch(0.85 0.15 80); }   /* yellow */
-.wg-status-light-archived  { background: oklch(0.4 0 0); }        /* gray */
-.wg-status-light-stuck     { background: oklch(0.65 0.2 25); }    /* red (not found) */
-.wg-status-light-idle      { background: oklch(0.55 0 0); }
-
-/* Subordinate (dimmed) meta line. */
-.wg-tree-body .wg-session-meta {
-    color: var(--muted-foreground);
-    opacity: 0.82;
-}
-
 /* Session edit modal field styling. */
 .wg-session-edit {
     display: flex;
@@ -1007,6 +823,11 @@
     font-size: 12px;
     color: var(--muted-foreground);
     opacity: 0.8;
+}
+.wg-session-edit-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
 }
 .wg-session-edit-toggle {
     flex-direction: row;
@@ -1243,8 +1064,7 @@
 * Internal padding for the sidebar and the session (right) pane
 * so the tree rows don't butt against the edges.
 */
-.wg-sidebar,
-.wg-tree-body {
+.wg-sidebar {
     padding: 8px;
 }
 
