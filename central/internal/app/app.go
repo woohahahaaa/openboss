@@ -70,6 +70,7 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/config"
 	"github.com/woohahahaaa/wogo/central/internal/installer"
 	"github.com/woohahahaaa/wogo/central/internal/lock"
+	"github.com/woohahahaaa/wogo/central/internal/notifications"
 	"github.com/woohahahaaa/wogo/central/internal/overrides"
 	"github.com/woohahahaaa/wogo/central/internal/poller"
 	"github.com/woohahahaaa/wogo/central/internal/port"
@@ -180,6 +181,15 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// activity sheet: events keep accumulating even after a session was removed
 	// from the sheet, as long as the bridge still reports them.
 	sessLog := NewEventLog()
+
+	// 4c. System notification history. Backed by ~/.wogo/notifications.json so
+	// the rolling history survives central restarts and is shared across every
+	// browser that opens the UI.
+	notifStore, err := notifications.Load()
+	if err != nil {
+		logf("notifications: load: %v (continuing with empty history)", err)
+		notifStore, _ = notifications.LoadFrom(filepath.Join(home, ".wogo", "notifications.json"))
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -627,6 +637,37 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		// Give the response time to reach the client before the process dies.
 		time.Sleep(200 * time.Millisecond)
 		os.Exit(0)
+	})
+
+	// 5m. Notification history: GET returns the rolling list, POST appends one.
+	// Stored server-side in ~/.wogo/notifications.json so every browser that
+	// opens the UI sees the same history.
+	ws.RegisterHandler("/api/notifications", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": notifStore.List()})
+		case http.MethodPost:
+			var req struct {
+				Text string `json:"text"`
+				Kind string `json:"kind"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, "bad body", http.StatusBadRequest)
+				return
+			}
+			if req.Text == "" {
+				http.Error(w, "text required", http.StatusBadRequest)
+				return
+			}
+			if req.Kind == "" {
+				req.Kind = "success"
+			}
+			item := notifStore.Add(req.Text, req.Kind)
+			_ = json.NewEncoder(w).Encode(item)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
 	})
 
 	// 6. Reminder queue, fed by the poller, sending through the bridge.

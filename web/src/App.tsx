@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppShell } from '@/components/AppShell';
 import { AgentSidebar } from '@/components/AgentSidebar';
 import { StatusBar } from '@/components/StatusBar';
@@ -39,7 +39,7 @@ export function App() {
 function AppInner() {
     const { state, error } = useCentralState();
     const { selectedPID, select } = useSelection(state);
-    const { push, active: systemNotification, history } = useNotifications();
+    const { push, clear: clearNotification, active: systemNotification, history } = useNotifications();
     const [modal, setModal] = useState<ModalKind>(null);
     const [expandedAgent, setExpandedAgent] = useState<string | null>(() =>
         localStorage.getItem(EXPAND_KEY),
@@ -82,6 +82,16 @@ function AppInner() {
     }, [activeProcess?.agent]);
 
     const jsFilename = pluginDetail?.jsPath ? basename(pluginDetail.jsPath) : undefined;
+
+    const wasConnectedRef = useRef(!error);
+    useEffect(() => {
+        const isConnected = !error && state !== null;
+        const wasConnected = wasConnectedRef.current;
+        wasConnectedRef.current = isConnected;
+        if (!wasConnected && isConnected && systemNotification?.text.includes('重启')) {
+            clearNotification();
+        }
+    }, [error, state, systemNotification, clearNotification]);
 
     const handleSelectProcess = (pid: number) => {
         void select(pid);
