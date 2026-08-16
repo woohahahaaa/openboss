@@ -23,10 +23,29 @@ function readWogoPort(): number {
   }
 }
 
+// Derive a build version from the hashed JS bundle in the previous build's
+// dist. Every production build emits a new content-hash, so the version changes
+// on each deploy. We namespace the SW runtime cache names with it: a device that
+// has an older SW can never serve a stale wogo-pages/wogo-static-assets entry
+// from a previous version, because the cache name it would look up no longer
+// exists. Combined with skipWaiting + clientsClaim + cleanupOutdatedCaches, this
+// forces installed-PWA devices to the new build instead of reading an old cache.
+function readCacheVersion(): string {
+  try {
+    const assetsDir = path.join(__dirname, 'dist', 'assets');
+    const name = fs.readdirSync(assetsDir).find((f) => /^index-[a-zA-Z0-9_-]+\.js$/.test(f));
+    if (!name) return 'unknown';
+    return name.replace(/^index-/, '').replace(/\.js$/, '');
+  } catch {
+    return 'unknown';
+  }
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const targetPort = Number(env.WOGO_PORT) || readWogoPort();
   const WEB_PORT = Number(env.WEB_PORT) || 18006;
+  const CACHE_VERSION = readCacheVersion();
 
   const proxy = {
     '/api': {
@@ -56,7 +75,7 @@ export default defineConfig(({ mode }) => {
               urlPattern: ({ request }) => request.mode === 'navigate',
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'wogo-pages',
+                cacheName: `wogo-pages-${CACHE_VERSION}`,
                 networkTimeoutSeconds: 3,
               },
             },
@@ -87,7 +106,7 @@ export default defineConfig(({ mode }) => {
                 ['image', 'font', 'style'].includes(request.destination),
               handler: 'StaleWhileRevalidate',
               options: {
-                cacheName: 'wogo-static-assets',
+                cacheName: `wogo-static-assets-${CACHE_VERSION}`,
                 expiration: { maxEntries: 64, maxAgeSeconds: 60 * 60 * 24 * 30 },
               },
             },
