@@ -38,7 +38,7 @@ func newTestQueue(sh *sheet.Sheet, limit int) (*Queue, *fakeSender) {
 
 func TestEnqueueDeduplicatesPendingSession(t *testing.T) {
 	sh := sheet.New(1, nil)
-	sh.UpsertActive("a", "", 1000)
+	sh.UpsertActive("a", nil, 1000)
 	n, ok := sh.Find("a")
 	if !ok {
 		t.Fatal("node missing")
@@ -66,7 +66,7 @@ func TestEnqueueDeduplicatesPendingSession(t *testing.T) {
 
 func TestSequentialDispatchesGetUniqueCounts(t *testing.T) {
 	sh := sheet.New(1, nil)
-	sh.UpsertActive("a", "", 1000)
+	sh.UpsertActive("a", nil, 1000)
 	q, sender := newTestQueue(sh, 3)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -93,7 +93,7 @@ func TestSequentialDispatchesGetUniqueCounts(t *testing.T) {
 
 func TestProcessSkipsPausedSession(t *testing.T) {
 	sh := sheet.New(1, nil)
-	sh.UpsertActive("a", "", 1000)
+	sh.UpsertActive("a", nil, 1000)
 	sh.Pause("a", 2000)
 	n, ok := sh.Find("a")
 	if !ok {
@@ -116,7 +116,7 @@ func TestProcessSkipsPausedSession(t *testing.T) {
 
 func TestReminderLimitTriggersAbortAndRemoval(t *testing.T) {
 	sh := sheet.New(1, nil)
-	sh.UpsertActive("a", "", 1000)
+	sh.UpsertActive("a", nil, 1000)
 	q, sender := newTestQueue(sh, 2)
 
 	for i := 0; i < 2; i++ {
@@ -147,7 +147,7 @@ func TestReminderLimitTriggersAbortAndRemoval(t *testing.T) {
 }
 
 func TestReminderTextSubstitutesPlaceholders(t *testing.T) {
-	got := ReminderText("已安静 %d 分钟\n第 %d/%d 次提醒", 300, 2, 10, "none")
+	got := ReminderText("已安静 %min 分钟\n第 %cnt/%max 次提醒", 300, 2, 10, "none")
 	if !strings.HasPrefix(got, "已安静 5 分钟\n第 2/10 次提醒") {
 		t.Errorf("ReminderText = %q, want rendered legacy prefix", got)
 	}

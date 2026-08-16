@@ -1,39 +1,85 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import type { CentralState } from '@/lib/types';
 import { fetchConfig, saveConfig, restartCentral, type ConfigField } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 
-/** Fields the UI shows in MINUTES; Central still persists in seconds. */
-const MINUTE_FIELDS: Record<string, { label: string; help: string }> = {
-    quietDefaultSec: {
-        label: '默认静默阈值（分钟）',
-        help: '会话无活动超过该分钟数后即视为静默，可被计入提醒与失败统计',
-    },
-};
-
-const SECONDS_PER_MINUTE = 60;
-
-function displayField(f: ConfigField): ConfigField {
-    const override = MINUTE_FIELDS[f.key];
-    if (!override) return f;
-    return { ...f, label: override.label, help: override.help };
-}
-
-function displayValue(f: ConfigField, seconds: number): number {
-    return MINUTE_FIELDS[f.key] ? Math.round(seconds / SECONDS_PER_MINUTE) : seconds;
-}
-
-function wireValue(f: ConfigField, displayed: number): number {
-    return MINUTE_FIELDS[f.key] ? displayed * SECONDS_PER_MINUTE : displayed;
-}
-
-type Tab = 'version' | 'config';
+type Tab = 'version' | 'config' | 'prompt';
 
 const TABS: { id: Tab; label: string }[] = [
     { id: 'version', label: '版本信息' },
     { id: 'config', label: '全局变量配置' },
+    { id: 'prompt', label: '全局提示语' },
 ];
+
+// Each placeholder is content-named; the server substitutes every occurrence
+// independently, so order in the template does not affect meaning.
+type Placeholder = {
+    code: string;
+    label: string;
+    description: string;
+    colorClass: string;
+};
+
+const PLACEHOLDERS: Placeholder[] = [
+    {
+        code: '%min',
+        label: '静默分钟数',
+        description: '会话已静默的分钟数，最小为 1',
+        colorClass: 'wg-ph-1',
+    },
+    {
+        code: '%cnt',
+        label: '当前提醒次数',
+        description: '本会话已经触发过的提醒次数（从 1 开始）',
+        colorClass: 'wg-ph-2',
+    },
+    {
+        code: '%max',
+        label: '最大提醒次数',
+        description: '每会话最多触发多少次提醒，达到后该会话中止',
+        colorClass: 'wg-ph-3',
+    },
+    {
+        code: '%abort',
+        label: '已中止会话',
+        description: '本轮因达到上限被中止的会话 ID 列表',
+        colorClass: 'wg-ph-4',
+    },
+];
+
+function renderHighlighted(text: string): React.ReactNode[] {
+    const nodes: React.ReactNode[] = [];
+    const push = (content: React.ReactNode, className?: string) => {
+        nodes.push(
+            className ? (
+                <span className={className} key={nodes.length}>
+                    {content}
+                </span>
+            ) : (
+                <span key={nodes.length}>{content}</span>
+            ),
+        );
+    };
+    let i = 0;
+    const isSpecialStart = (pos: number) =>
+        PLACEHOLDERS.some((ph) => text.startsWith(ph.code, pos));
+    while (i < text.length) {
+        if (isSpecialStart(i)) {
+            const ph = PLACEHOLDERS.find((p) => text.startsWith(p.code, i))!;
+            push(ph.code, ph.colorClass);
+            i += ph.code.length;
+            continue;
+        }
+        let j = i + 1;
+        while (j < text.length && !isSpecialStart(j)) j++;
+        push(text.slice(i, j));
+        i = j;
+    }
+    // Trailing \n mirrors the empty caret line the textarea paints below content.
+    push('\n');
+    return nodes;
+}
 
 interface SettingsModalProps {
     state: CentralState | null;
@@ -83,6 +129,7 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
                             />
                         )}
                         {tab === 'config' && <ConfigPanel />}
+                        {tab === 'prompt' && <PromptPanel />}
                     </div>
                 </div>
             </div>
@@ -127,7 +174,6 @@ function ConfigPanel() {
     const [path, setPath] = useState('');
     const [msg, setMsg] = useState('');
     const [values, setValues] = useState<Record<string, string>>({});
-    const [reminderText, setReminderText] = useState('');
 
     useEffect(() => {
         void fetchConfig().then((snap) => {
@@ -139,36 +185,33 @@ function ConfigPanel() {
             setPath(snap.path);
             setValues(
                 Object.fromEntries(
-                    snap.fields.map((f) => [f.key, String(displayValue(f, f.value))]),
+                    snap.fields.map((f) => [f.key, String(f.value)]),
                 ),
             );
-            setReminderText(snap.reminderText ?? '');
         });
     }, []);
 
     const handleSave = async () => {
         if (!fields) return;
         const out: Record<string, number> = {};
-        for (const raw of fields) {
-            const f = displayField(raw);
+        for (const f of fields) {
             const raw_str = (values[f.key] ?? '').trim();
             const v = Number(raw_str);
             if (!raw_str || !Number.isFinite(v)) {
                 setMsg(`保存失败：${f.label} 必须为数字`);
                 return;
             }
-            const wire = wireValue(f, v);
-            if (f.min > 0 && wire < f.min) {
+            if (f.min > 0 && v < f.min) {
                 setMsg(`保存失败：${f.label} 不能小于 ${f.min}`);
                 return;
             }
-            if (f.max > 0 && wire > f.max) {
+            if (f.max > 0 && v > f.max) {
                 setMsg(`保存失败：${f.label} 不能大于 ${f.max}`);
                 return;
             }
-            out[f.key] = wire;
+            out[f.key] = v;
         }
-        const err = await saveConfig(out, reminderText);
+        const err = await saveConfig(out);
         setMsg(err ? `保存失败: ${err}` : '已保存（重启 central 后生效）');
         push({
             text: err ? `配置保存失败：${err}` : '配置已保存（重启 central 后生效）',
@@ -183,8 +226,7 @@ function ConfigPanel() {
                 <div className="wg-empty">加载中…</div>
             ) : (
                 <>
-                    {fields.map((raw) => {
-                        const f = displayField(raw);
+                    {fields.map((f) => {
                         return (
                             <div key={f.key} className="wg-field">
                                 <label>{f.label}</label>
@@ -199,19 +241,6 @@ function ConfigPanel() {
                             </div>
                         );
                     })}
-                    <div className="wg-field">
-                        <label htmlFor="reminder-text">提示语（提醒模板）</label>
-                        <textarea
-                            id="reminder-text"
-                            className="wg-input wg-textarea"
-                            rows={8}
-                            value={reminderText}
-                            onChange={(e) => setReminderText(e.target.value)}
-                        />
-                        <div className="wg-help">
-                            %d 为占位符：依次为已静默分钟数、当前提醒次数、每会话最大提醒次数。
-                        </div>
-                    </div>
                     <div className="wg-note">配置文件: {path}，也可直接编辑该文件</div>
                     {msg && <div className="wg-msg">{msg}</div>}
                     <div className="wg-modal-actions-row">
@@ -221,6 +250,122 @@ function ConfigPanel() {
                     </div>
                 </>
             )}
+        </div>
+    );
+}
+
+function HighlightedTextarea({
+    id,
+    value,
+    onChange,
+    rows,
+    placeholder,
+    disabled,
+}: {
+    id?: string;
+    value: string;
+    onChange: (v: string) => void;
+    rows?: number;
+    placeholder?: string;
+    disabled?: boolean;
+}) {
+    const overlayRef = useRef<HTMLDivElement | null>(null);
+    const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+    const syncScroll = () => {
+        const overlay = overlayRef.current;
+        const ta = textareaRef.current;
+        if (!overlay || !ta) return;
+        overlay.scrollTop = ta.scrollTop;
+        overlay.scrollLeft = ta.scrollLeft;
+    };
+
+    return (
+        <div className="wg-hl-wrap">
+            <div ref={overlayRef} className="wg-hl-overlay" aria-hidden="true">
+                {renderHighlighted(value)}
+            </div>
+            <textarea
+                ref={textareaRef}
+                id={id}
+                className="wg-input wg-textarea wg-hl-input"
+                rows={rows}
+                placeholder={placeholder}
+                value={value}
+                disabled={disabled}
+                onChange={(e) => onChange(e.target.value)}
+                onScroll={syncScroll}
+                spellCheck={false}
+            />
+        </div>
+    );
+}
+
+function PromptPanel() {
+    const { push } = useNotifications();
+    const [text, setText] = useState<string | null>(null);
+    const [msg, setMsg] = useState('');
+
+    useEffect(() => {
+        void fetchConfig().then((snap) => {
+            if (!snap) {
+                setMsg('无法读取配置');
+                setText('');
+                return;
+            }
+            setText(snap.reminderText ?? '');
+        });
+    }, []);
+
+    const handleSave = async () => {
+        if (text === null) return;
+        const err = await saveConfig(undefined, text);
+        setMsg(err ? `保存失败: ${err}` : '已保存（重启 central 后生效）');
+        push({
+            text: err ? `提示语保存失败：${err}` : '提示语已保存（重启 central 后生效）',
+            kind: err ? 'error' : 'success',
+        });
+    };
+
+    const ready = text !== null;
+
+    return (
+        <div>
+            <div className="wg-section-title">全局提示语</div>
+            <div className="wg-field">
+                <label htmlFor="reminder-text">提示语（提醒模板）</label>
+                <HighlightedTextarea
+                    id="reminder-text"
+                    value={text ?? ''}
+                    onChange={setText}
+                    rows={20}
+                    placeholder={ready ? '' : '加载中…'}
+                    disabled={!ready}
+                />
+                <div className="wg-help">
+                    每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义。
+                </div>
+                <div className="wg-ph-legend">
+                    {PLACEHOLDERS.map((p) => (
+                        <div key={p.code} className="wg-ph-legend-row">
+                            <span className={`wg-ph-chip ${p.colorClass}`}>{p.code}</span>
+                            <span className="wg-ph-label">{p.label}</span>
+                            <span className="wg-ph-desc">{p.description}</span>
+                        </div>
+                    ))}
+                </div>
+            </div>
+            {msg && <div className="wg-msg">{msg}</div>}
+            <div className="wg-modal-actions-row">
+                <button
+                    type="button"
+                    className="wg-btn primary"
+                    onClick={() => void handleSave()}
+                    disabled={!ready}
+                >
+                    保存
+                </button>
+            </div>
         </div>
     );
 }

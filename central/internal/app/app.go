@@ -8,10 +8,10 @@
 // agents; if those contracts drift, only this file needs to change:
 //
 //	config.Load()                          -> (*config.Config, error)
-//	config.Config.QuietDefaultSec          int
+//	config.Config.QuietDefaultMin         int (minutes)
 //	config.Config.ReminderLimit            int
 //	config.Config.PollIntervalSec          int
-//	config.Config.QueryFailureLimit        int
+//	config.Config.PauseGraceMin            int (minutes)
 //	config.Config.Port                     int
 //
 //	port.Allocate(preferred int)           -> (int, error)
@@ -20,7 +20,7 @@
 //	overrides.Store.Lookup(id)             -> (int, bool)
 //	overrides.Store.Set(id, sec, ts)       -> error
 //
-//	sheet.New(quietDefaultSec int, ov *overrides.Store) -> *Sheet
+//	sheet.New(quietDefaultMin int, ov *overrides.Store) -> *Sheet
 //	sheet.Sheet.Snapshot()                 -> []*sheet.Node
 //	sheet.Sheet.All()                      -> []*sheet.Node
 //	sheet.Sheet.Find(id)                   -> (*sheet.Node, bool)
@@ -164,7 +164,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	}
 	// A per-session threshold identical to the system default is redundant:
 	// it shadows nothing and only obscures the real state, so drop it.
-	if err := ov.PruneByValue(cfg.QuietDefaultSec); err != nil {
+	if err := ov.PruneByValue(cfg.QuietDefaultMin * 60); err != nil {
 		logf("prune default overrides: %v", err)
 	}
 
@@ -172,8 +172,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// if another workspace bridge reports activity for it — per-bridge pause
 	// suppression cannot see events forwarded by sibling bridges of the same
 	// OpenCode process, so Central itself must hold the pause.
-	sh := sheet.New(cfg.QuietDefaultSec, ov)
-	sh.SetPauseHoldSec(cfg.PauseGraceSec)
+	sh := sheet.New(cfg.QuietDefaultMin, ov)
+	sh.SetPauseHoldSec(cfg.PauseGraceMin * 60)
 
 	errCh := make(chan string, 32)
 
@@ -212,7 +212,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			sessLog.Add(p.SessionID, "pause", "收到暂停信号 event.pause")
 		},
 		OnCommand: func(p protocol.CommandPayload) {
-			handleCommand(p, sh, ov, cfg.QuietDefaultSec, errCh)
+			handleCommand(p, sh, ov, cfg.QuietDefaultMin*60, errCh)
 			cmdText := fmt.Sprintf("用户输入命令 /%s", p.Command)
 			if p.Args != "" {
 				cmdText += " " + p.Args
@@ -224,7 +224,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				return
 			}
 			secs := p.Minutes * 60
-			if secs == cfg.QuietDefaultSec {
+			if secs == cfg.QuietDefaultMin*60 {
 				if err := ov.Delete(p.SessionID); err != nil {
 					pushErr(errCh, fmt.Sprintf("override delete: %v", err))
 					return
@@ -326,7 +326,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		case http.MethodPost:
 			var req struct {
 				Values       map[string]int `json:"values"`
-				ReminderText string         `json:"reminderText"`
+				ReminderText *string        `json:"reminderText"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				http.Error(w, "bad body", http.StatusBadRequest)
@@ -357,8 +357,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			if !valid {
 				return
 			}
-			if req.ReminderText != "" {
-				cfg.ReminderText = req.ReminderText
+			if req.ReminderText != nil {
+				cfg.ReminderText = *req.ReminderText
 			}
 			if err := config.Save(cfg); err != nil {
 				http.Error(w, "save: "+err.Error(), http.StatusInternalServerError)
@@ -416,7 +416,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			// Setting a session to the system default is the same as not
 			// overriding it; drop any stored override so it inherits the default.
-			if secs == cfg.QuietDefaultSec {
+			if secs == cfg.QuietDefaultMin*60 {
 				if err := ov.Delete(req.SessionID); err != nil {
 					http.Error(w, "override delete: "+err.Error(), http.StatusInternalServerError)
 					return
@@ -676,10 +676,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 
 	// 7. Poller.
 	pol := poller.New(sh, ws, poller.PollerCfg{
-		PollIntervalSec:   cfg.PollIntervalSec,
-		QueryFailureLimit: cfg.QueryFailureLimit,
-		ReminderLimit:     cfg.ReminderLimit,
-		PauseGraceSec:     cfg.PauseGraceSec,
+		PollIntervalSec:  cfg.PollIntervalSec,
+		ReminderLimit:    cfg.ReminderLimit,
+		PauseGraceMin:    cfg.PauseGraceMin,
 	}, ov, rmdq, logf)
 
 	// Signal handling: cancel context on SIGINT/SIGTERM.
@@ -733,7 +732,14 @@ func handleActive(p protocol.ActivePayload, sh *sheet.Sheet, sessLog *EventLog) 
 	} else {
 		sessLog.Add(p.SessionID, "model_text", "大模型/Agent 活动文本")
 	}
-	sh.UpsertActive(p.SessionID, p.ParentID, protocol.Now())
+	ancestors := p.Ancestors
+	if len(ancestors) == 0 && p.ParentID != "" {
+		// Legacy bridges that only carry the immediate parent: fall back
+		// to a single-element chain so the immediate parent at least
+		// gets stamped.
+		ancestors = []string{p.ParentID}
+	}
+	sh.UpsertActive(p.SessionID, ancestors, protocol.Now())
 }
 
 // makeLogger returns a structured-logging callback that prints to stderr when

@@ -1,0 +1,58 @@
+- generic [ref=f1e4]:
+  - generic [ref=f1e6]:
+    - generic [ref=f1e7]:
+      - generic [ref=f1e8]: Agents
+      - generic [ref=f1e11] [cursor=pointer]:
+        - generic [ref=f1e15]: opencode
+        - generic [ref=f1e16]:
+          - generic [ref=f1e17]: "[PID 2105]"
+          - generic [ref=f1e18]: "1"
+        - button "设置 opencode 插件" [ref=f1e19]
+    - generic [ref=f1e23]: 系统设置
+  - generic [ref=f1e28]:
+    - generic [ref=f1e29]:
+      - generic [ref=f1e30]:
+        - generic [ref=f1e31]: opencode
+        - generic [ref=f1e32]: 1 session
+      - generic "ses_ffaab7541ffeMNfUBfiIm8gdo6" [ref=f1e35] [cursor=pointer]:
+        - generic [ref=f1e37]:
+          - generic [ref=f1e38]: 对齐系统设置与 bridge 分割线
+          - generic [ref=f1e41]: running | 1s/5min
+    - dialog "系统设置" [ref=f1e42]:
+      - generic [ref=f1e43]:
+        - generic [ref=f1e44]:
+          - heading "系统设置" [level=2] [ref=f1e45]
+          - button "关闭" [ref=f1e46] [cursor=pointer]
+        - generic [ref=f1e52]:
+          - generic [ref=f1e53]:
+            - generic [ref=f1e54] [cursor=pointer]: 版本信息
+            - generic [ref=f1e56] [cursor=pointer]: 全局变量配置
+            - generic [ref=f1e58] [cursor=pointer]: 全局提示语
+          - generic [ref=f1e84]:
+            - generic [ref=f1e85]: 全局变量配置
+            - generic [ref=f1e86]:
+              - generic [ref=f1e87]: 触发提醒的静默时长（分钟）
+              - textbox [ref=f1e88]: "5"
+              - generic [ref=f1e89]: 会话超过该分钟数无活动后，即视为静默并触发提醒
+            - generic [ref=f1e90]:
+              - generic [ref=f1e91]: 每会话最大提醒次数
+              - textbox [ref=f1e92]: "10"
+              - generic [ref=f1e93]: 单个会话静默后连续提醒达到该次数即中止该会话
+            - generic [ref=f1e94]:
+              - generic [ref=f1e95]: 轮询间隔（秒）
+              - textbox [ref=f1e96]: "30"
+              - generic [ref=f1e97]: 每两轮会话活动检查之间的等待秒数
+            - generic [ref=f1e98]:
+              - generic [ref=f1e99]: 非运行会话保留时长（分钟）
+              - textbox [ref=f1e100]: "5"
+              - generic [ref=f1e101]: 任何非运行状态（暂停、丢失、归档）的会话在活动表上的保留分钟数，超时后被移除
+            - generic [ref=f1e102]:
+              - generic [ref=f1e103]: 中央服务端口
+              - textbox [ref=f1e104]: "18799"
+              - generic [ref=f1e105]: WebSocket 监听端口；为 0 时自动分配空闲端口
+            - generic [ref=f1e106]: "配置文件: /Users/Agent/.wogo/config.json，也可直接编辑该文件"
+            - button "保存" [ref=f1e108] [cursor=pointer]
+  - button "opencode-bridge.js bridge v0.1.1" [ref=f1e76] [cursor=pointer]
+  - generic [ref=f1e78] [cursor=pointer]:
+    - button "打开通知" [ref=f1e79]
+    - generic [ref=f1e83]: 系统通知

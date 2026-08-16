@@ -209,9 +209,12 @@ describe("wogo_pause tool", () => {
 });
 
 describe("events classification", () => {
-  function hook(): { sent: Envelope[]; aborted: string[]; invoke: (event: unknown) => Promise<void> } {
+  function hook(opts?: {
+    sessions?: Record<string, { id: string; parentID?: string }>;
+  }): { sent: Envelope[]; aborted: string[]; invoke: (event: unknown) => Promise<void> } {
     const sent: Envelope[] = [];
     const aborted: string[] = [];
+    const sessions = opts?.sessions ?? {};
     const wrapped = makeEventHook({
       send: (env) => {
         sent.push(env);
@@ -223,6 +226,7 @@ describe("events classification", () => {
         aborted.push(id);
         return true;
       },
+      getSession: async (id) => sessions[id],
     });
     return {
       sent,
@@ -308,15 +312,65 @@ describe("events classification", () => {
   });
 
   test("forwards session.created with parentID", async () => {
-    const h = hook();
+    const h = hook({ sessions: { S1: { id: "S1" }, "S1-1": { id: "S1-1", parentID: "S1" } } });
     await h.invoke({
       type: "session.created",
       properties: { info: { id: "S1-1", parentID: "S1" } },
     });
     expect(h.sent).toHaveLength(1);
-    const payload = h.sent[0].payload as { sessionID: string; parentID?: string };
+    const payload = h.sent[0].payload as { sessionID: string; parentID?: string; ancestors?: string[] };
     expect(payload.sessionID).toBe("S1-1");
     expect(payload.parentID).toBe("S1");
+    expect(payload.ancestors).toEqual(["S1"]);
+  });
+
+  test("forwards session.created with multi-level ancestors chain (root first)", async () => {
+    const h = hook({
+      sessions: {
+        S1: { id: "S1" },
+        "S1-1": { id: "S1-1", parentID: "S1" },
+        "S1-1-1": { id: "S1-1-1", parentID: "S1-1" },
+      },
+    });
+    await h.invoke({
+      type: "session.created",
+      properties: { info: { id: "S1-1-1", parentID: "S1-1" } },
+    });
+    expect(h.sent).toHaveLength(1);
+    const payload = h.sent[0].payload as { sessionID: string; parentID?: string; ancestors?: string[] };
+    expect(payload.sessionID).toBe("S1-1-1");
+    expect(payload.parentID).toBe("S1-1");
+    expect(payload.ancestors).toEqual(["S1", "S1-1"]);
+  });
+
+  test("forwards message.updated on a grandchild with the full ancestor chain", async () => {
+    const h = hook({
+      sessions: {
+        S1: { id: "S1" },
+        "S1-1": { id: "S1-1", parentID: "S1" },
+        "S1-1-1": { id: "S1-1-1", parentID: "S1-1" },
+      },
+    });
+    await h.invoke({
+      type: "message.updated",
+      properties: { info: { sessionID: "S1-1-1", role: "user" } },
+    });
+    expect(h.sent).toHaveLength(1);
+    const payload = h.sent[0].payload as { sessionID: string; ancestors?: string[]; user?: boolean };
+    expect(payload.sessionID).toBe("S1-1-1");
+    expect(payload.ancestors).toEqual(["S1", "S1-1"]);
+    expect(payload.user).toBe(true);
+  });
+
+  test("omits ancestors when session has no parent and no getSession lookup finds one", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "message.updated",
+      properties: { info: { sessionID: "S1", role: "assistant" } },
+    });
+    expect(h.sent).toHaveLength(1);
+    const payload = h.sent[0].payload as { sessionID: string; ancestors?: string[] };
+    expect(payload.ancestors).toBeUndefined();
   });
 
   test("swallows unknown events without crashing", async () => {
@@ -702,6 +756,73 @@ describe("explicit pause markers", () => {
     expect(payload.args).toBe("2");
     expect(h.sent.some((e) => e.type === FRAME.EventPause)).toBe(false);
     expect(h.aborted).toHaveLength(0);
+  });
+});
+
+describe("pause marker message does not revive itself", () => {
+  function hook(): { sent: Envelope[]; aborted: string[]; invoke: (event: unknown) => Promise<void> } {
+    const sent: Envelope[] = [];
+    const aborted: string[] = [];
+    const wrapped = makeEventHook({
+      send: (env) => {
+        sent.push(env);
+        return true;
+      },
+      suppressor: makePauseSuppressor(),
+      directory: "/test-dir",
+      abort: async (id) => {
+        aborted.push(id);
+        return true;
+      },
+    });
+    return {
+      sent,
+      aborted,
+      invoke: (event) => wrapped({ event }),
+    };
+  }
+
+  test("message.updated of the pause-marker message stays suppressed", async () => {
+    const h = hook();
+    // The user message carrying the pause marker: its text part pauses first.
+    await h.invoke({
+      type: "message.part.updated",
+      properties: { part: { sessionID: "S1", messageID: "m1", type: "text", text: "wogo_pause" } },
+    });
+    expect(h.sent.map((e) => e.type)).toContain(FRAME.EventPause);
+
+    // The same message's message.updated (role=user) arrives after the pause.
+    // Because it is the pause message itself, it must not revive the session.
+    await h.invoke({
+      type: "message.updated",
+      properties: { info: { sessionID: "S1", id: "m1", role: "user" } },
+    });
+    expect(h.sent).toHaveLength(1); // still only the original pause frame
+    expect(h.sent[0].type).toBe(FRAME.EventPause);
+  });
+
+  test("a genuinely new user message after a pause marker revives the session", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "message.part.updated",
+      properties: { part: { sessionID: "S1", messageID: "m1", type: "text", text: "wogo_pause" } },
+    });
+    expect(h.sent.map((e) => e.type)).toContain(FRAME.EventPause);
+
+    // A different message ID is a real new user input: it revives the session.
+    await h.invoke({
+      type: "message.updated",
+      properties: { info: { sessionID: "S1", id: "m2", role: "user" } },
+    });
+    const types = h.sent.map((e) => e.type);
+    expect(types).toContain(FRAME.EventActive);
+
+    // And once revived, a fresh pause marker pauses again as before.
+    await h.invoke({
+      type: "message.part.updated",
+      properties: { part: { sessionID: "S1", messageID: "m3", type: "text", text: "wogo_pause" } },
+    });
+    expect(h.sent.map((e) => e.type)).toContain(FRAME.EventPause);
   });
 });
 

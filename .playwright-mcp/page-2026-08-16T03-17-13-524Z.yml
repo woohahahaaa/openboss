@@ -1,0 +1,28 @@
+- generic [ref=f1e4]:
+  - generic [ref=f1e6]:
+    - generic [ref=f1e7]:
+      - generic [ref=f1e8]: Agents
+      - generic [ref=f1e11] [cursor=pointer]:
+        - generic [ref=f1e15]: opencode
+        - generic [ref=f1e16]:
+          - generic [ref=f1e17]: "[PID 2105]"
+          - generic [ref=f1e18]: "1"
+        - button "设置 opencode 插件" [ref=f1e19]
+    - generic [ref=f1e23]: 系统设置
+  - generic [ref=f1e29]:
+    - generic [ref=f1e30]:
+      - generic [ref=f1e31]: opencode
+      - generic [ref=f1e32]: 2 session
+    - generic [ref=f1e34]:
+      - generic "ses_ffaab7541ffeMNfUBfiIm8gdo6" [ref=f1e35] [cursor=pointer]:
+        - generic [ref=f1e37]:
+          - generic [ref=f1e38]: 对齐系统设置与 bridge 分割线
+          - generic [ref=f1e41]: running | 2s/5min | wooh-anthropic/MiniMax-M3
+      - generic "ses_ff770c436fferOwVGX1SXNZRX3" [ref=f1e42] [cursor=pointer]:
+        - generic [ref=f1e44]:
+          - generic [ref=f1e45]: 全局提示语独立成新页面
+          - generic [ref=f1e48]: running | 1min3s/5min | wooh-anthropic/MiniMax-M3
+  - button "opencode-bridge.js bridge v0.1.1" [ref=f1e51] [cursor=pointer]
+  - generic [ref=f1e53] [cursor=pointer]:
+    - button "打开通知" [ref=f1e54]
+    - generic [ref=f1e58]: 系统通知

@@ -14,8 +14,8 @@ func (f fakeOverrides) Lookup(id string) (int, bool) {
 }
 
 func TestUpsertActiveCreatesRootWithDefaultQuiet(t *testing.T) {
-	s := New(300, nil)
-	n := s.UpsertActive("a", "", 1000)
+	s := New(5, nil)
+	n := s.UpsertActive("a", nil, 1000)
 	if n == nil {
 		t.Fatal("UpsertActive returned nil")
 	}
@@ -31,8 +31,8 @@ func TestUpsertActiveCreatesRootWithDefaultQuiet(t *testing.T) {
 }
 
 func TestUpsertActiveUsesOverride(t *testing.T) {
-	s := New(300, fakeOverrides{"a": 60})
-	n := s.UpsertActive("a", "", 1000)
+	s := New(5, fakeOverrides{"a": 60})
+	n := s.UpsertActive("a", nil, 1000)
 	if n.QuietSeconds != 60 {
 		t.Fatalf("QuietSeconds = %d, want 60", n.QuietSeconds)
 	}
@@ -45,26 +45,26 @@ func TestUpsertActiveUsesOverride(t *testing.T) {
 }
 
 func TestUpsertActiveBuildsParentAndPreservesReminderCount(t *testing.T) {
-	s := New(300, nil)
-	root := s.UpsertActive("root", "", 1000)
+	s := New(5, nil)
+	root := s.UpsertActive("root", nil, 1000)
 	s.MarkPollResult("root", "error", false)
 	root.ReminderedCount = 5
 
-	child := s.UpsertActive("child", "root", 2000)
+	child := s.UpsertActive("child", []string{"root"}, 2000)
 	if child.Parent == nil || child.Parent.SessionID != "root" {
 		t.Fatalf("child parent not wired: %+v", child.Parent)
 	}
 	if len(root.Children) != 1 {
 		t.Fatalf("root children = %d, want 1", len(root.Children))
 	}
-	if root.ReminderedCount != 5 || root.QueryFailureCount != 0 || root.LastQueryStatus != StatusOK {
+	if root.ReminderedCount != 5 || root.LastQueryStatus != StatusOK {
 		t.Fatalf("ancestor activity state changed incorrectly: %+v", root)
 	}
 }
 
 func TestUpsertActiveCreatesMissingParentAsRoot(t *testing.T) {
-	s := New(300, nil)
-	s.UpsertActive("child", "ghost", 1000)
+	s := New(5, nil)
+	s.UpsertActive("child", []string{"ghost"}, 1000)
 	roots := s.Snapshot()
 	if len(roots) != 1 || roots[0].SessionID != "ghost" {
 		t.Fatalf("unexpected roots: %+v", roots)
@@ -74,19 +74,71 @@ func TestUpsertActiveCreatesMissingParentAsRoot(t *testing.T) {
 	}
 }
 
+func TestUpsertActiveBuildsMultiLevelAncestorChain(t *testing.T) {
+	s := New(5, nil)
+	// No prior knowledge of root or mid: only the grandchild fires first.
+	gc := s.UpsertActive("gc", []string{"root", "mid"}, 1000)
+	if gc == nil || gc.SessionID != "gc" {
+		t.Fatalf("UpsertActive returned %+v", gc)
+	}
+	if gc.Parent == nil || gc.Parent.SessionID != "mid" {
+		t.Fatalf("grandchild parent not wired to mid: %+v", gc.Parent)
+	}
+	mid := gc.Parent
+	if mid.Parent == nil || mid.Parent.SessionID != "root" {
+		t.Fatalf("mid parent not wired to root: %+v", mid.Parent)
+	}
+	root := mid.Parent
+	if root.Parent != nil {
+		t.Fatalf("root must be a top-level node, got parent %+v", root.Parent)
+	}
+	if len(root.Children) != 1 || root.Children[0] != mid {
+		t.Fatalf("root children not wired: %+v", root.Children)
+	}
+	if len(mid.Children) != 1 || mid.Children[0] != gc {
+		t.Fatalf("mid children not wired: %+v", mid.Children)
+	}
+	if s.Len() != 3 {
+		t.Fatalf("Len = %d, want 3", s.Len())
+	}
+	// Every node in the chain must be stamped with the same activity time.
+	for _, id := range []string{"root", "mid", "gc"} {
+		n, ok := s.Find(id)
+		if !ok {
+			t.Fatalf("missing node %s", id)
+		}
+		if n.lastActivityAt != 1000 {
+			t.Fatalf("%s activity not stamped: %+v", id, n)
+		}
+	}
+}
+
+func TestUpsertActiveTruncatesAtSelfReference(t *testing.T) {
+	s := New(5, nil)
+	// A self-reference is a malformed payload: the chain is truncated there,
+	// so "a" becomes a root and nothing after the self-reference is built.
+	n := s.UpsertActive("a", []string{"a", "ghost"}, 1000)
+	if n.Parent != nil {
+		t.Fatalf("self-reference leaked into parent chain: %+v", n.Parent)
+	}
+	if _, ok := s.Find("ghost"); ok {
+		t.Fatal("ghost should not be created after a self-reference")
+	}
+}
+
 func TestMarkPollResult(t *testing.T) {
-	s := New(300, nil)
-	s.UpsertActive("a", "", 1000)
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
 
 	s.MarkPollResult("a", "error", false)
 	s.MarkPollResult("a", "error", false)
 	n, _ := s.Find("a")
-	if n.QueryFailureCount != 2 || n.LastQueryStatus != "error" {
+	if n.LastQueryStatus != "error" {
 		t.Fatalf("after failures: %+v", n)
 	}
 
 	s.MarkPollResult("a", "ok", true)
-	if n.QueryFailureCount != 0 || n.LastQueryStatus != "ok" {
+	if n.LastQueryStatus != "ok" {
 		t.Fatalf("after success: %+v", n)
 	}
 
@@ -95,8 +147,8 @@ func TestMarkPollResult(t *testing.T) {
 }
 
 func TestUpdateSessionNameAndIncRemindered(t *testing.T) {
-	s := New(300, nil)
-	s.UpsertActive("a", "", 1000)
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
 	s.UpdateSessionName("a", "Build the thing")
 	n, ok := s.Find("a")
 	if !ok || n.SessionName != "Build the thing" {
@@ -114,8 +166,8 @@ func TestUpdateSessionNameAndIncRemindered(t *testing.T) {
 }
 
 func TestUpdateSessionModel(t *testing.T) {
-	s := New(300, nil)
-	s.UpsertActive("a", "", 1000)
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
 	s.UpdateSessionModel("a", "wooh-openai-c/deepseek-v4-flash")
 	n, ok := s.Find("a")
 	if !ok || n.Model != "wooh-openai-c/deepseek-v4-flash" {
@@ -126,10 +178,10 @@ func TestUpdateSessionModel(t *testing.T) {
 }
 
 func TestRemoveDropsSubtree(t *testing.T) {
-	s := New(300, nil)
-	s.UpsertActive("root", "", 1000)
-	s.UpsertActive("mid", "root", 1000)
-	s.UpsertActive("leaf", "mid", 1000)
+	s := New(5, nil)
+	s.UpsertActive("root", nil, 1000)
+	s.UpsertActive("mid", []string{"root"}, 1000)
+	s.UpsertActive("leaf", []string{"mid"}, 1000)
 	if s.Len() != 3 {
 		t.Fatalf("Len = %d, want 3", s.Len())
 	}
@@ -154,11 +206,11 @@ func TestRemoveDropsSubtree(t *testing.T) {
 }
 
 func TestAllReturnsDFSOrder(t *testing.T) {
-	s := New(300, nil)
-	s.UpsertActive("r1", "", 1000)
-	s.UpsertActive("c1", "r1", 1000)
-	s.UpsertActive("c2", "r1", 1000)
-	s.UpsertActive("r2", "", 1000)
+	s := New(5, nil)
+	s.UpsertActive("r1", nil, 1000)
+	s.UpsertActive("c1", []string{"r1"}, 1000)
+	s.UpsertActive("c2", []string{"r1"}, 1000)
+	s.UpsertActive("r2", nil, 1000)
 
 	var got []string
 	for _, n := range s.All() {
@@ -176,9 +228,9 @@ func TestAllReturnsDFSOrder(t *testing.T) {
 }
 
 func TestSnapshotIsDeepClone(t *testing.T) {
-	s := New(300, nil)
-	s.UpsertActive("root", "", 1000)
-	s.UpsertActive("child", "root", 1000)
+	s := New(5, nil)
+	s.UpsertActive("root", nil, 1000)
+	s.UpsertActive("child", []string{"root"}, 1000)
 
 	snap := s.Snapshot()
 	snap[0].SessionName = "mutated"
@@ -198,9 +250,9 @@ func TestSnapshotIsDeepClone(t *testing.T) {
 }
 
 func TestSnapshotComputesIdleAge(t *testing.T) {
-	s := New(300, nil)
+	s := New(5, nil)
 	s.nowFn = func() int64 { return 1000 }
-	s.UpsertActive("a", "", 1000)
+	s.UpsertActive("a", nil, 1000)
 	s.nowFn = func() int64 { return 1120 }
 
 	snap := s.Snapshot()
@@ -210,13 +262,13 @@ func TestSnapshotComputesIdleAge(t *testing.T) {
 }
 
 func TestSetDefaultQuietAndSetLookupQuiet(t *testing.T) {
-	s := New(300, nil)
+	s := New(5, nil)
 	s.SetDefaultQuiet(func() int { return 42 })
-	if n := s.UpsertActive("a", "", 1000); n.QuietSeconds != 42 {
+	if n := s.UpsertActive("a", nil, 1000); n.QuietSeconds != 42 {
 		t.Fatalf("QuietSeconds = %d, want 42", n.QuietSeconds)
 	}
 	s.SetLookupQuiet(func(id string) (int, bool) { return 7, id == "b" })
-	if n := s.UpsertActive("b", "", 1000); n.QuietSeconds != 7 {
+	if n := s.UpsertActive("b", nil, 1000); n.QuietSeconds != 7 {
 		t.Fatalf("QuietSeconds = %d, want 7", n.QuietSeconds)
 	}
 	s.SetDefaultQuiet(nil) // ignored
@@ -227,15 +279,15 @@ func TestSetDefaultQuietAndSetLookupQuiet(t *testing.T) {
 }
 
 func TestConcurrentAccessIsRaceFree(t *testing.T) {
-	s := New(300, nil)
+	s := New(5, nil)
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
 			for j := 0; j < 100; j++ {
-				s.UpsertActive("a", "", 1000)
-				s.UpsertActive("b", "a", 1000)
+				s.UpsertActive("a", nil, 1000)
+				s.UpsertActive("b", []string{"a"}, 1000)
 				s.MarkPollResult("b", "ok", true)
 				s.IncReminderedCount("b")
 				_ = s.Snapshot()
@@ -249,8 +301,8 @@ func TestConcurrentAccessIsRaceFree(t *testing.T) {
 }
 
 func TestPauseMarksNode(t *testing.T) {
-	s := New(300, nil)
-	s.UpsertActive("a", "", 1000)
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
 	s.Pause("a", 2000)
 	n, ok := s.Find("a")
 	if !ok {
@@ -266,10 +318,10 @@ func TestPauseMarksNode(t *testing.T) {
 }
 
 func TestUpsertActivePreservesPauseByDefault(t *testing.T) {
-	s := New(300, nil)
-	s.UpsertActive("a", "", 1000)
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
 	s.Pause("a", 2000)
-	s.UpsertActive("a", "", 2001)
+	s.UpsertActive("a", nil, 2001)
 	n, ok := s.Find("a")
 	if !ok {
 		t.Fatal("node missing after activity")
@@ -280,10 +332,10 @@ func TestUpsertActivePreservesPauseByDefault(t *testing.T) {
 }
 
 func TestUpsertActivePreservesPauseAfterHoldWindow(t *testing.T) {
-	s := New(300, nil)
-	s.UpsertActive("a", "", 1000)
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
 	s.Pause("a", 2000)
-	s.UpsertActive("a", "", 3000)
+	s.UpsertActive("a", nil, 3000)
 	n, ok := s.Find("a")
 	if !ok {
 		t.Fatal("node missing after activity")
@@ -294,11 +346,11 @@ func TestUpsertActivePreservesPauseAfterHoldWindow(t *testing.T) {
 }
 
 func TestUpsertActiveHoldsPauseWithinWindow(t *testing.T) {
-	s := New(300, nil)
+	s := New(5, nil)
 	s.SetPauseHoldSec(10)
-	s.UpsertActive("a", "", 1000)
+	s.UpsertActive("a", nil, 1000)
 	s.Pause("a", 2000)
-	n := s.UpsertActive("a", "", 2005) // 5s after pause, inside hold
+	n := s.UpsertActive("a", nil, 2005) // 5s after pause, inside hold
 	if n.PausedAt != 2000 {
 		t.Fatalf("PausedAt = %d, want 2000 (held inside window)", n.PausedAt)
 	}
@@ -307,7 +359,7 @@ func TestUpsertActiveHoldsPauseWithinWindow(t *testing.T) {
 		t.Fatalf("lastActivityAt = %d, want 2005", n.lastActivityAt)
 	}
 	n.ReminderedCount = 3
-	s.UpsertActive("a", "", 2007)
+	s.UpsertActive("a", nil, 2007)
 	got, _ := s.Find("a")
 	if got.ReminderedCount != 3 {
 		t.Fatalf("ReminderedCount = %d, want 3", got.ReminderedCount)
@@ -318,11 +370,11 @@ func TestUpsertActiveHoldsPauseWithinWindow(t *testing.T) {
 }
 
 func TestUpsertActiveRevivesAfterPauseWindow(t *testing.T) {
-	s := New(300, nil)
+	s := New(5, nil)
 	s.SetPauseHoldSec(10)
-	s.UpsertActive("a", "", 1000)
+	s.UpsertActive("a", nil, 1000)
 	s.Pause("a", 2000)
-	s.UpsertActive("a", "", 2010) // exactly at window expiry
+	s.UpsertActive("a", nil, 2010) // exactly at window expiry
 	n, ok := s.Find("a")
 	if !ok {
 		t.Fatal("node missing after revive")
@@ -333,8 +385,8 @@ func TestUpsertActiveRevivesAfterPauseWindow(t *testing.T) {
 }
 
 func TestSnapshotExposesPausedAt(t *testing.T) {
-	s := New(300, nil)
-	s.UpsertActive("a", "", 1000)
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
 	s.Pause("a", 2000)
 	roots := s.Snapshot()
 	if len(roots) != 1 || roots[0].PausedAt != 2000 {
@@ -343,8 +395,8 @@ func TestSnapshotExposesPausedAt(t *testing.T) {
 }
 
 func TestMarkPollResultSetsAndClearsMissingAt(t *testing.T) {
-	s := New(300, nil)
-	s.UpsertActive("a", "", 1000)
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
 
 	s.MarkPollResult("a", "not_found", false)
 	n, _ := s.Find("a")
@@ -369,8 +421,8 @@ func TestMarkPollResultSetsAndClearsMissingAt(t *testing.T) {
 }
 
 func TestMarkPollResultArchivedAlsoStampsMissingAt(t *testing.T) {
-	s := New(300, nil)
-	s.UpsertActive("a", "", 1000)
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
 	s.MarkPollResult("a", "archived", false)
 	n, _ := s.Find("a")
 	if n.MissingAt == 0 {
@@ -379,8 +431,8 @@ func TestMarkPollResultArchivedAlsoStampsMissingAt(t *testing.T) {
 }
 
 func TestMarkPollResultErrorDoesNotStampMissingAt(t *testing.T) {
-	s := New(300, nil)
-	s.UpsertActive("a", "", 1000)
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
 	s.MarkPollResult("a", "error", false)
 	n, _ := s.Find("a")
 	if n.MissingAt != 0 {

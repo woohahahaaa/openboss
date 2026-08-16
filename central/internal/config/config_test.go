@@ -6,11 +6,13 @@ import (
 	"testing"
 )
 
-// TestFieldsCount verifies Fields exposes exactly the six editable entries.
+// TestFieldsCount verifies Fields exposes exactly the five editable entries
+// (queryFailureLimit was removed when the eviction rule moved to
+// pauseGraceMin alone).
 func TestFieldsCount(t *testing.T) {
 	fs := Fields()
-	if len(fs) != 6 {
-		t.Fatalf("Fields() returned %d entries, want 6", len(fs))
+	if len(fs) != 5 {
+		t.Fatalf("Fields() returned %d entries, want 5", len(fs))
 	}
 }
 
@@ -35,16 +37,14 @@ func TestFieldsKeysMatchJSONTags(t *testing.T) {
 // exportedName maps a JSON key back to the exported Config field name.
 func exportedName(key string) string {
 	switch key {
-	case "quietDefaultSec":
-		return "QuietDefaultSec"
+	case "quietDefaultMin":
+		return "QuietDefaultMin"
 	case "reminderLimit":
 		return "ReminderLimit"
 	case "pollIntervalSec":
 		return "PollIntervalSec"
-	case "queryFailureLimit":
-		return "QueryFailureLimit"
-	case "pauseGraceSec":
-		return "PauseGraceSec"
+	case "pauseGraceMin":
+		return "PauseGraceMin"
 	case "port":
 		return "Port"
 	}
@@ -69,14 +69,23 @@ func TestFieldsGetSetRoundTrip(t *testing.T) {
 }
 
 // TestDefaultsReminderText verifies the default reminder template is non-empty
-// and carries the three %d placeholders used by the reminder renderer.
+// and carries the placeholders the reminder renderer recognises.
 func TestDefaultsReminderText(t *testing.T) {
 	d := Defaults()
 	if d.ReminderText == "" {
 		t.Fatal("Defaults().ReminderText is empty")
 	}
-	if got := countVerb(d.ReminderText, "%d"); got != 3 {
-		t.Errorf("default template has %d %%d placeholders, want 3", got)
+	if got := countVerb(d.ReminderText, "%min"); got != 1 {
+		t.Errorf("default template has %d %%min placeholders, want 1", got)
+	}
+	if got := countVerb(d.ReminderText, "%cnt"); got != 1 {
+		t.Errorf("default template has %d %%cnt placeholders, want 1", got)
+	}
+	if got := countVerb(d.ReminderText, "%max"); got != 1 {
+		t.Errorf("default template has %d %%max placeholders, want 1", got)
+	}
+	if got := countVerb(d.ReminderText, "%abort"); got != 1 {
+		t.Errorf("default template has %d %%abort placeholders, want 1", got)
 	}
 }
 
@@ -85,7 +94,7 @@ func TestDefaultsReminderText(t *testing.T) {
 func TestLoadFromFillsReminderText(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/config.json"
-	if err := writeTestConfig(path, `{"quietDefaultSec": 60}`); err != nil {
+	if err := writeTestConfig(path, `{"quietDefaultMin": 1}`); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadFrom(path)
@@ -95,8 +104,8 @@ func TestLoadFromFillsReminderText(t *testing.T) {
 	if cfg.ReminderText != DefaultReminderText {
 		t.Errorf("ReminderText = %q, want default", cfg.ReminderText)
 	}
-	if cfg.QuietDefaultSec != 60 {
-		t.Errorf("QuietDefaultSec = %d, want 60 preserved", cfg.QuietDefaultSec)
+	if cfg.QuietDefaultMin != 1 {
+		t.Errorf("QuietDefaultMin = %d, want 1 preserved", cfg.QuietDefaultMin)
 	}
 }
 
@@ -104,7 +113,7 @@ func TestLoadFromPreservesCustomReminderText(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/config.json"
 	custom := "custom reminder without placeholders"
-	if err := writeTestConfig(path, `{"quietDefaultSec":60,"reminderLimit":7,"pollIntervalSec":30,"queryFailureLimit":3,"pauseGraceSec":300,"port":18799,"reminderText":"`+custom+`"}`); err != nil {
+	if err := writeTestConfig(path, `{"quietDefaultMin":1,"reminderLimit":7,"pollIntervalSec":30,"pauseGraceMin":300,"port":18799,"reminderText":"`+custom+`"}`); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadFrom(path)

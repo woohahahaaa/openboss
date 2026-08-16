@@ -20,7 +20,7 @@ All frames are JSON objects. Bidirectional, single WebSocket connection per Brid
 | `register`        | `{ bridgeInstanceID, version, project, directory, worktree, serverUrl, opencodeVersion, abilities, nonce }` |
 | `heartbeat`       | `{}`                                                              |
 | `unregister`      | `{ reason }`                                                      |
-| `event.active`    | `{ sessionID, parentID?, sessionName? }`                          |
+| `event.active`    | `{ sessionID, parentID?, ancestors?, sessionName? }`             |
 | `event.pause`     | `{ sessionID }`                                                   |
 | `event.command`   | `{ sessionID, command, args }`                                    |
 | `tool.wogo`       | `{ sessionID, minutes }`                                          |
@@ -51,3 +51,4 @@ All frames are JSON objects. Bidirectional, single WebSocket connection per Brid
 - All `oc.*` frames use `requestID` for correlation. Bridge responds with the matching `oc.*` result.
 - Heartbeat interval: 10–15s. Central lease timeout: 30s without heartbeat.
 - `bridgeInstanceID` must change across restarts; nonce adds entropy.
+- `event.active.ancestors`, when present, lists the full ancestor chain root-first; the last element is the session's immediate parent. Central uses this to walk the chain in one shot, falling back to `parentID` when absent.

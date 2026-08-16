@@ -199,7 +199,7 @@
     color: var(--sidebar-foreground);
     display: flex;
     align-items: center;
-    padding: 0 16px;
+    padding: 0;
     border-top: 1px solid var(--border);
 }
 
@@ -288,11 +288,11 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 9px 0;
+    padding: 9px 16px;
     cursor: pointer;
     user-select: none;
     font-size: 12px;
-    color: var(--sidebar-foreground);
+    color: var(--muted-foreground);
     text-decoration: none;
 }
 .wg-sidebar-link:hover {
@@ -801,6 +801,107 @@
 .wg-textarea:focus {
     outline: none;
     border-color: var(--ring);
+}
+
+/* Highlighted placeholder overlay (global-prompt editor). */
+.wg-hl-wrap {
+    position: relative;
+}
+.wg-hl-overlay {
+    position: absolute;
+    inset: 0;
+    padding: 8px 10px;
+    font-size: 14px;
+    font-family: inherit;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    overflow: hidden;
+    pointer-events: none;
+    color: var(--foreground);
+    border: 1px solid transparent;
+}
+.wg-hl-input {
+    position: relative;
+    background: transparent !important;
+    color: transparent;
+    caret-color: var(--foreground);
+}
+.wg-hl-input::placeholder {
+    color: var(--muted-foreground);
+}
+.wg-hl-input::selection {
+    background: oklch(0.55 0 0 / 0.45);
+    color: transparent;
+}
+
+/* Per-placeholder colors. */
+.wg-ph-1 {
+    color: oklch(0.92 0.22 230);
+    background-color: oklch(0.4 0.2 230 / 0.45);
+    box-shadow: 0 0 0 1px oklch(0.7 0.22 230);
+    border-radius: 3px;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+    font-weight: 700;
+}
+.wg-ph-2 {
+    color: oklch(0.94 0.23 150);
+    background-color: oklch(0.4 0.2 150 / 0.45);
+    box-shadow: 0 0 0 1px oklch(0.72 0.22 150);
+    border-radius: 3px;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+    font-weight: 700;
+}
+.wg-ph-3 {
+    color: oklch(0.92 0.22 295);
+    background-color: oklch(0.4 0.2 295 / 0.45);
+    box-shadow: 0 0 0 1px oklch(0.7 0.22 295);
+    border-radius: 3px;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+    font-weight: 700;
+}
+.wg-ph-4 {
+    color: oklch(0.95 0.2 65);
+    background-color: oklch(0.4 0.18 65 / 0.45);
+    box-shadow: 0 0 0 1px oklch(0.72 0.2 65);
+    border-radius: 3px;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+    font-weight: 700;
+}
+
+/* Placeholder legend (under the textarea). */
+.wg-ph-legend {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 6px;
+    font-size: 13px;
+}
+.wg-ph-legend-row {
+    display: grid;
+    grid-template-columns: 64px 110px 1fr;
+    gap: 10px;
+    align-items: baseline;
+    color: var(--muted-foreground);
+}
+.wg-ph-chip {
+    display: inline-block;
+    text-align: center;
+    padding: 1px 6px;
+    border: 1px solid currentColor;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.5;
+}
+.wg-ph-label {
+    color: var(--foreground);
+}
+.wg-ph-desc {
+    color: var(--muted-foreground);
 }
 
 /* Session edit modal field styling. */

@@ -43,8 +43,6 @@ type Node struct {
 	LastActivityAgo int `json:"lastActivityAgo"`
 	// ReminderedCount is how many reminders have been sent for this session.
 	ReminderedCount int `json:"reminderedCount"`
-	// QueryFailureCount is the number of consecutive failed polls.
-	QueryFailureCount int `json:"queryFailureCount"`
 	// LastQueryStatus is the outcome of the most recent poll ("ok", "error", ...).
 	LastQueryStatus string `json:"lastQueryStatus,omitempty"`
 	// PausedAt is the unix-seconds timestamp when the session was paused via
@@ -78,15 +76,17 @@ type Sheet struct {
 	pauseHoldSec int
 }
 
-// New constructs an empty Sheet. quietDefaultSec is the fallback threshold for
-// sessions with no user override; ov may be nil.
-func New(quietDefaultSec int, ov QuietLookup) *Sheet {
-	if quietDefaultSec <= 0 {
-		quietDefaultSec = 300
+// New constructs an empty Sheet. quietDefaultMin is the fallback threshold
+// in minutes for sessions with no user override; ov may be nil. The node's
+// per-session QuietSeconds stays in seconds for the per-second counter, so
+// the minute value is multiplied here.
+func New(quietDefaultMin int, ov QuietLookup) *Sheet {
+	if quietDefaultMin <= 0 {
+		quietDefaultMin = 5
 	}
 	s := &Sheet{
 		index:        make(map[string]*Node),
-		defaultQuiet: func() int { return quietDefaultSec },
+		defaultQuiet: func() int { return quietDefaultMin * 60 },
 		nowFn:        func() int64 { return time.Now().Unix() },
 		pauseHoldSec: defaultPauseHoldSec,
 	}
@@ -227,9 +227,12 @@ func (s *Sheet) Find(id string) (*Node, bool) {
 	return n, true
 }
 
-// UpsertActive ensures the session (and its parent chain) exists and marks the
-// node and every ancestor as active at the unix-seconds timestamp now.
-func (s *Sheet) UpsertActive(id, parentID string, now int64) *Node {
+// UpsertActive ensures the session and every ancestor in ancestors exist,
+// wires them into a single chain, and marks each node active at unix-seconds now.
+// ancestors is root-first; the last element is the immediate parent of id.
+// Self-references are ignored to keep a malformed bridge payload from
+// corrupting the sheet.
+func (s *Sheet) UpsertActive(id string, ancestors []string, now int64) *Node {
 	if id == "" {
 		return nil
 	}
@@ -239,16 +242,21 @@ func (s *Sheet) UpsertActive(id, parentID string, now int64) *Node {
 		now = s.nowFn()
 	}
 
-	var parent *Node
-	if parentID != "" && parentID != id {
-		parent = s.ensureLocked(parentID, nil, now)
+	var prev *Node
+	for _, a := range ancestors {
+		// Stop at the first self-reference or empty slot: ancestors are
+		// root-first, so anything after a self-reference can't be a real
+		// ancestor and is silently dropped.
+		if a == "" || a == id {
+			break
+		}
+		prev = s.ensureLocked(a, prev, now)
 	}
-	n := s.ensureLocked(id, parent, now)
+	n := s.ensureLocked(id, prev, now)
 
 	for cur := n; cur != nil; cur = cur.Parent {
 		cur.lastActivityAt = now
 		cur.LastActivityAgo = 0
-		cur.QueryFailureCount = 0
 		cur.LastQueryStatus = StatusOK
 	}
 	return n
@@ -315,11 +323,9 @@ func (s *Sheet) MarkPollResult(id, status string, ok bool) {
 	}
 	n.LastQueryStatus = status
 	if ok {
-		n.QueryFailureCount = 0
 		n.MissingAt = 0
 		return
 	}
-	n.QueryFailureCount++
 	if (status == "not_found" || status == "archived") && n.MissingAt == 0 {
 		n.MissingAt = s.nowFn()
 	}

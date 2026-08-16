@@ -64,6 +64,8 @@ export interface UnregisterPayload {
 export interface ActivePayload {
   sessionID: string;
   parentID?: string;
+  /** Ancestor chain root-first; last element is the immediate parent. */
+  ancestors?: string[];
   sessionName?: string;
   directory?: string;
   /** True when the activity is a genuine new user message; only these may revive a paused session. */
@@ -79,6 +81,7 @@ export interface CommandPayload {
   sessionID: string;
   command: string;
   args?: string;
+  ancestors?: string[];
   directory?: string;
 }
 

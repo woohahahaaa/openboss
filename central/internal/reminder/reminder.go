@@ -6,6 +6,7 @@ package reminder
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -243,12 +244,11 @@ func (q *Queue) clearFailure(sessionID string) {
 	delete(q.retries, sessionID)
 }
 
-// ReminderText renders the reminder body from tpl. A tpl with no format
-// placeholders is preserved and receives the same metadata as formatted text.
-// Placeholders are substituted in order: %d for minutes / reminded count /
-// limit and %s for the human-readable aborted-sessions list. An empty tpl uses
-// the canonical wording. Exposed for tests and so other surfaces can reuse the
-// rendering.
+// ReminderText renders the reminder body from tpl. Each placeholder is
+// substituted independently: %min (quiet minutes), %cnt (current reminder
+// count), %max (per-session limit), %abort (aborted-sessions list). A tpl
+// with none of these is preserved verbatim. An empty tpl uses the canonical
+// wording. Exposed for tests and so other surfaces can reuse the rendering.
 func ReminderText(tpl string, quietSec, remindedCount, limit int, aborted string) string {
 	minutes := quietSec / 60
 	if minutes < 1 {
@@ -261,18 +261,10 @@ func ReminderText(tpl string, quietSec, remindedCount, limit int, aborted string
 		aborted = "none"
 	}
 	rendered := tpl
-	if strings.Contains(tpl, "%") {
-		// %s only: pass the aborted list straight through.
-		if !strings.Contains(tpl, "%d") && strings.Contains(tpl, "%s") {
-			rendered = fmt.Sprintf(tpl, aborted)
-		} else if !strings.Contains(tpl, "%s") {
-			// %d-only (no %s): substitute three ints.
-			rendered = fmt.Sprintf(tpl, minutes, remindedCount, limit)
-		} else {
-			// Both %d and %s: substitute three ints then the aborted list.
-			rendered = fmt.Sprintf(tpl, minutes, remindedCount, limit, aborted)
-		}
-	}
+	rendered = strings.ReplaceAll(rendered, "%min", strconv.Itoa(minutes))
+	rendered = strings.ReplaceAll(rendered, "%cnt", strconv.Itoa(remindedCount))
+	rendered = strings.ReplaceAll(rendered, "%max", strconv.Itoa(limit))
+	rendered = strings.ReplaceAll(rendered, "%abort", aborted)
 	return appendReminderMetadata(rendered, remindedCount, limit)
 }
 

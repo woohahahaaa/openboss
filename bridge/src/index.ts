@@ -144,6 +144,7 @@ export default async function WogoBridgePlugin(
     suppressor,
     directory: input.directory,
     abort: (id) => oc.abortSession(id),
+    getSession: (id) => oc.getSession(id),
   });
 
   // Incoming frames: dispatch each known Central → Bridge type.

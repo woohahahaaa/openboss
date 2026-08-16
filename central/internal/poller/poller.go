@@ -18,14 +18,13 @@ import (
 type PollerCfg struct {
 	// PollIntervalSec is the wall-clock seconds between two cycles.
 	PollIntervalSec int
-	// QueryFailureLimit is the consecutive failure count that triggers a prune.
-	QueryFailureLimit int
 	// ReminderLimit is the maximum number of reminders per session before abort.
 	ReminderLimit int
-	// PauseGraceSec is how long a paused or missing (not_found/archived)
+	// PauseGraceMin is how long a paused or missing (not_found/archived)
 	// session stays on the sheet before eviction, unless new activity or a
-	// successful poll revives it.
-	PauseGraceSec int
+	// successful poll revives it. Stored as minutes; compared against
+	// deadlines tracked in seconds.
+	PauseGraceMin int
 	// Concurrency caps in-flight bridge requests per cycle (default 4).
 	Concurrency int
 	// RequestTimeoutSec bounds each bridge request.
@@ -42,7 +41,7 @@ type SheetAPI interface {
 	// Find looks up a node by its session ID.
 	Find(id string) (*sheet.Node, bool)
 	// UpsertActive ensures a node exists and marks it active just now.
-	UpsertActive(id, parent string, now int64) *sheet.Node
+	UpsertActive(id string, ancestors []string, now int64) *sheet.Node
 	// MarkPollResult records the outcome of the most recent poll for a node.
 	// ok=true clears the failure counter; ok=false increments it and stores status.
 	MarkPollResult(id, status string, ok bool)
@@ -107,17 +106,14 @@ func New(s SheetAPI, b BridgeAPI, cfg PollerCfg, ov OverridesAPI, eq Enqueuer, l
 	if cfg.Concurrency <= 0 {
 		cfg.Concurrency = 4
 	}
-	if cfg.QueryFailureLimit <= 0 {
-		cfg.QueryFailureLimit = 3
-	}
 	if cfg.PollIntervalSec <= 0 {
 		cfg.PollIntervalSec = 30
 	}
 	if cfg.RequestTimeoutSec <= 0 {
 		cfg.RequestTimeoutSec = 10
 	}
-	if cfg.PauseGraceSec <= 0 {
-		cfg.PauseGraceSec = 300
+	if cfg.PauseGraceMin <= 0 {
+		cfg.PauseGraceMin = 5
 	}
 	return &Poller{
 		sheet:     s,
@@ -253,7 +249,7 @@ func (p *Poller) walkAndEnqueue(n *sheet.Node) {
 		deadline = n.MissingAt
 	}
 	if deadline > 0 {
-		if time.Now().Unix()-deadline >= int64(p.cfg.PauseGraceSec) {
+		if time.Now().Unix()-deadline >= int64(p.cfg.PauseGraceMin)*60 {
 			p.sheet.Remove(n.SessionID)
 		}
 		return

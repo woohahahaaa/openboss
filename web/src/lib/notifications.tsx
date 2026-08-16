@@ -14,6 +14,7 @@ export interface NotificationHistoryItem extends SystemNotification {
 
 interface NotificationsAPI {
     push: (n: Omit<SystemNotification, 'id'>) => void;
+    clear: () => void;
     active: SystemNotification | null;
     history: NotificationHistoryItem[];
 }
@@ -85,7 +86,12 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         });
     }, []);
 
-    return <Ctx.Provider value={{ push, active, history }}>{children}</Ctx.Provider>;
+    const clear = useCallback((): void => {
+        setActive(null);
+        setHistory([]);
+    }, []);
+
+    return <Ctx.Provider value={{ push, clear, active, history }}>{children}</Ctx.Provider>;
 }
 
 export function useNotifications(): NotificationsAPI {

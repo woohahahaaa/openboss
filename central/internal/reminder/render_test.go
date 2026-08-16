@@ -28,7 +28,7 @@ func TestRenderCustomReminderFromConfigTemplate(t *testing.T) {
 		},
 		{
 			name: "user-edited-shorter",
-			tpl:  "[WOGO]\n会话 %d 分钟没动静了，快看第 %d/%d 次提醒。\n—— 任务完了就调 wogo_pause。",
+			tpl:  "[WOGO]\n会话 %min 分钟没动静了，快看第 %cnt/%max 次提醒。\n—— 任务完了就调 wogo_pause。",
 			wantSubs: []string{
 				"[WOGO]",
 				"会话 4 分钟没动静了", // 240s / 60 = 4 minutes
@@ -47,7 +47,7 @@ func TestRenderCustomReminderFromConfigTemplate(t *testing.T) {
 		},
 		{
 			name: "english-with-aborted-list",
-			tpl: "[WOGO]\n\nThe current task has made no real progress for %d minutes.\nThis is reminder %d/%d. Sessions aborted in this round: %s.",
+			tpl: "[WOGO]\n\nThe current task has made no real progress for %min minutes.\nThis is reminder %cnt/%max. Sessions aborted in this round: %abort.",
 			wantSubs: []string{
 				"[WOGO]",
 				"no real progress for 4 minutes",
@@ -57,7 +57,7 @@ func TestRenderCustomReminderFromConfigTemplate(t *testing.T) {
 		},
 		{
 			name: "english-empty-aborted-falls-back-to-none",
-			tpl:  "[WOGO]\nAborted: %s.",
+			tpl:  "[WOGO]\nAborted: %abort.",
 			wantSubs: []string{
 				"[WOGO]",
 				"Aborted: none.",

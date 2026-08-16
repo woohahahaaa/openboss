@@ -11,7 +11,6 @@ import { metaLine, nodeStatus } from '@/lib/types';
 import { SessionEditModal, type SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import {
     ROW,
-    LINE_COL,
     levelClass,
     levelWidth,
     computeTrunks,
@@ -57,7 +56,6 @@ export function SessionTree({
                 className="wg-sheet"
                 style={{
                     ['--wg-row-h' as string]: `${ROW.height}px`,
-                    ['--sa-line-w' as string]: `${LINE_COL}px`,
                 }}
             >
                 <svg className="wg-trunks" width="100%" height={visible.length * ROW.height}>

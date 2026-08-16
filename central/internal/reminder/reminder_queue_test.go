@@ -12,7 +12,7 @@ import (
 func TestProcessFailedSendPreservesCountAndRetriesAfterCooldown(t *testing.T) {
 	// Given
 	sh := sheet.New(1, nil)
-	sh.UpsertActive("a", "", 1000)
+	sh.UpsertActive("a", nil, 1000)
 	sender := &fakeSender{
 		reminds:   make(chan string, 4),
 		aborts:    make(chan string, 1),
@@ -70,7 +70,7 @@ func TestProcessFailedSendPreservesCountAndRetriesAfterCooldown(t *testing.T) {
 func TestProcessSuccessfulSendIncrementsOnceBeforeLimitAbort(t *testing.T) {
 	// Given
 	sh := sheet.New(1, nil)
-	sh.UpsertActive("a", "", 1000)
+	sh.UpsertActive("a", nil, 1000)
 	q, sender := newTestQueue(sh, 1)
 	n, ok := sh.Find("a")
 	if !ok {

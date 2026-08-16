@@ -47,9 +47,19 @@ export default defineConfig(({ mode }) => {
         // Runtime caching: never cache /api/* (live data), cache static chunks.
         workbox: {
           globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallback: null,
           runtimeCaching: [
+            {
+              // Navigation (HTML) requests: always fetch from network first so
+              // the SW never serves a stale index.html that references old or
+              // dev-only asset URLs (e.g. /@vite/client, /src/main.tsx).
+              urlPattern: ({ request }) => request.mode === 'navigate',
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'wogo-pages',
+                networkTimeoutSeconds: 3,
+              },
+            },
             {
               // Google Fonts stylesheets (Geist, JetBrains Mono) — cache first.
               urlPattern: ({ url }) =>
@@ -87,10 +97,7 @@ export default defineConfig(({ mode }) => {
           skipWaiting: true,
         },
         devOptions: {
-          // Enable SW in dev so you can iterate on manifest / caching locally.
-          enabled: true,
-          type: 'module',
-          navigateFallback: 'index.html',
+          enabled: false,
         },
       }),
     ],

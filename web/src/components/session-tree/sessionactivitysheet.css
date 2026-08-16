@@ -56,7 +56,8 @@
 }
 
 /* part-pre1 —— 树形装饰（Section 1）。固定宽度由 JS 算，里面一条横线，
-   横线 y = status light 中心（17px），右对齐，宽 45px。 */
+   横线 y = status light 中心（17px），右对齐，宽 32px（左端与 trunk 竖线对齐，
+   右端距 status light 4px，避免与方块视觉重叠形成十字交叉）。 */
 .part-pre1 {
     flex-shrink: 0;
     position: relative;
@@ -67,7 +68,7 @@
     position: absolute;
     right: 4px;
     top: 17px;
-    width: var(--sa-line-w, 36px);
+    width: 32px;
     height: 1px;
     background: var(--sa-line, oklch(0.4 0 0));
 }

@@ -15,17 +15,20 @@ import (
 
 // Default values applied to any field that is missing or zero.
 const (
-	// DefaultQuietSec is the fallback idle threshold in seconds.
-	DefaultQuietSec = 300
+	// DefaultQuietMin is the fallback idle threshold in minutes. The poller
+	// advances its per-second counter and reminds once it reaches this many
+	// minutes of inactivity.
+	DefaultQuietMin = 5
 	// DefaultReminderLimit is the per-session reminder cap.
 	DefaultReminderLimit = 10
-	// DefaultPollIntervalSec is the seconds between two poll cycles.
+	// DefaultPollIntervalSec is the seconds between two poll cycles. Kept in
+	// seconds because the value is small and ticks too fast to be useful in
+	// minutes.
 	DefaultPollIntervalSec = 30
-	// DefaultQueryFailureLimit is the consecutive failure count that prunes a node.
-	DefaultQueryFailureLimit = 3
-	// DefaultPauseGraceSec is how long a paused session stays on the sheet
-	// before eviction, unless new activity revives it.
-	DefaultPauseGraceSec = 300
+	// DefaultPauseGraceMin is how long any non-running session (paused,
+	// missing, archived) stays on the sheet before eviction, unless new
+	// activity revives it.
+	DefaultPauseGraceMin = 5
 	// DefaultPort is the preferred WebSocket listen port.
 	DefaultPort = 18799
 	// DefaultReminderText seeds the reminder template into a freshly created
@@ -33,35 +36,36 @@ const (
 	// the on-disk config, which carries this value once the file exists.
 	DefaultReminderText = `[WOGO]
 
-The current task has made no real progress for %d minutes.
+The current task has made no real progress for %min minutes.
 
 First, immediately assess the current state and take the matching action:
 - Task is complete: verify the result, then call the wogo_pause tool to pause monitoring; it will automatically resume after the user's next instruction.
 - Just waiting for user choice, confirmation, or additional info: call the wogo_pause tool to pause monitoring; it will automatically resume after the user's next reply.
 - Task is stuck or still needs work: do NOT pause — review the live state and keep making progress.
 
-If you cannot call the wogo_pause tool, reply with exactly one standalone line: WOGO_PAUSE (case-insensitive). Do not include the marker inside a normal explanation.
+If you cannot call the wogo_pause tool, reply with exactly one standalone line: WOGO_PAUSE (case-insensitive). Do not include any other text.
 
 Inspect the current execution site first. The stall may be caused by the current task, a delegated sub-task, a tool call, or an interrupted upstream request. Diagnose the actual cause and keep moving.
 
 Review existing messages, tool results, todos, error output, and workspace changes. Reuse valid prior work; only redo work after confirming it cannot be recovered.
 
-This is reminder %d/%d. Sessions aborted in this round: %s.`
+This is reminder %cnt/%max. Sessions aborted in this round: %abort.`
 )
 
 // Config is the on-disk WOGO Central configuration.
 type Config struct {
-	// QuietDefaultSec is the default idle threshold for sessions without an override.
-	QuietDefaultSec int `json:"quietDefaultSec"`
+	// QuietDefaultMin is the default idle threshold in minutes for sessions
+	// without an override. Stored as minutes so the user input and the value
+	// on disk match; the poller compares against a per-second counter.
+	QuietDefaultMin int `json:"quietDefaultMin"`
 	// ReminderLimit is the maximum reminders per session before abort.
 	ReminderLimit int `json:"reminderLimit"`
 	// PollIntervalSec is the wall-clock seconds between poll cycles.
 	PollIntervalSec int `json:"pollIntervalSec"`
-	// QueryFailureLimit is the consecutive poll failures tolerated before pruning.
-	QueryFailureLimit int `json:"queryFailureLimit"`
-	// PauseGraceSec is how long a paused session stays on the sheet before
-	// eviction, unless new activity revives it.
-	PauseGraceSec int `json:"pauseGraceSec"`
+	// PauseGraceMin is how long any non-running session (paused, missing,
+	// archived) stays on the sheet before eviction, unless new activity
+	// revives it. Stored as minutes to match the user-facing unit.
+	PauseGraceMin int `json:"pauseGraceMin"`
 	// Port is the preferred WebSocket listen port; 0 means allocate dynamically.
 	Port int `json:"port"`
 	// ReminderText is the reminder body template sent to quiet sessions.
@@ -72,13 +76,12 @@ type Config struct {
 // Defaults returns a Config populated with every documented default.
 func Defaults() Config {
 	return Config{
-		QuietDefaultSec:   DefaultQuietSec,
-		ReminderLimit:     DefaultReminderLimit,
-		PollIntervalSec:   DefaultPollIntervalSec,
-		QueryFailureLimit: DefaultQueryFailureLimit,
-		PauseGraceSec:     DefaultPauseGraceSec,
-		Port:              DefaultPort,
-		ReminderText:      DefaultReminderText,
+		QuietDefaultMin:  DefaultQuietMin,
+		ReminderLimit:    DefaultReminderLimit,
+		PollIntervalSec:  DefaultPollIntervalSec,
+		PauseGraceMin:    DefaultPauseGraceMin,
+		Port:             DefaultPort,
+		ReminderText:     DefaultReminderText,
 	}
 }
 
@@ -133,8 +136,8 @@ func LoadFrom(path string) (Config, error) {
 // applyDefaults replaces every zero field of c with its default.
 func applyDefaults(c Config) Config {
 	d := Defaults()
-	if c.QuietDefaultSec == 0 {
-		c.QuietDefaultSec = d.QuietDefaultSec
+	if c.QuietDefaultMin == 0 {
+		c.QuietDefaultMin = d.QuietDefaultMin
 	}
 	if c.ReminderLimit == 0 {
 		c.ReminderLimit = d.ReminderLimit
@@ -142,11 +145,8 @@ func applyDefaults(c Config) Config {
 	if c.PollIntervalSec == 0 {
 		c.PollIntervalSec = d.PollIntervalSec
 	}
-	if c.QueryFailureLimit == 0 {
-		c.QueryFailureLimit = d.QueryFailureLimit
-	}
-	if c.PauseGraceSec == 0 {
-		c.PauseGraceSec = d.PauseGraceSec
+	if c.PauseGraceMin == 0 {
+		c.PauseGraceMin = d.PauseGraceMin
 	}
 	if c.Port == 0 {
 		c.Port = d.Port
@@ -215,13 +215,13 @@ type Field struct {
 func Fields() []Field {
 	return []Field{
 		{
-			Key:   "quietDefaultSec",
-			Label: "默认静默阈值（秒）",
-			Help:  "会话无活动超过该秒数后即视为静默，可被计入提醒与失败统计",
+			Key:   "quietDefaultMin",
+			Label: "触发提醒的静默时长（分钟）",
+			Help:  "会话超过该分钟数无活动后，即视为静默并触发提醒",
 			Min:   1,
-			Max:   86400,
-			Get:   func(c Config) int { return c.QuietDefaultSec },
-			Set:   func(c *Config, v int) { c.QuietDefaultSec = v },
+			Max:   1440,
+			Get:   func(c Config) int { return c.QuietDefaultMin },
+			Set:   func(c *Config, v int) { c.QuietDefaultMin = v },
 		},
 		{
 			Key:   "reminderLimit",
@@ -242,22 +242,13 @@ func Fields() []Field {
 			Set:   func(c *Config, v int) { c.PollIntervalSec = v },
 		},
 		{
-			Key:   "queryFailureLimit",
-			Label: "连续查询失败上限",
-			Help:  "节点连续查询失败达到该次数后将被移出活动表",
-			Min:   1,
-			Max:   100,
-			Get:   func(c Config) int { return c.QueryFailureLimit },
-			Set:   func(c *Config, v int) { c.QueryFailureLimit = v },
-		},
-		{
-			Key:   "pauseGraceSec",
-			Label: "暂停会话保留时长（秒）",
-			Help:  "已暂停的会话在活动表上的保留秒数，超时后被移除",
+			Key:   "pauseGraceMin",
+			Label: "非运行会话保留时长（分钟）",
+			Help:  "任何非运行状态（暂停、丢失、归档）的会话在活动表上的保留分钟数，超时后被移除",
 			Min:   0,
-			Max:   86400,
-			Get:   func(c Config) int { return c.PauseGraceSec },
-			Set:   func(c *Config, v int) { c.PauseGraceSec = v },
+			Max:   1440,
+			Get:   func(c Config) int { return c.PauseGraceMin },
+			Set:   func(c *Config, v int) { c.PauseGraceMin = v },
 		},
 		{
 			Key:   "port",

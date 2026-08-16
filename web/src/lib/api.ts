@@ -25,18 +25,17 @@ export async function fetchConfig(): Promise<ConfigSnapshot | null> {
 }
 
 export async function saveConfig(
-    values: Record<string, number>,
+    values?: Record<string, number>,
     reminderText?: string,
 ): Promise<string | null> {
     try {
+        const body: Record<string, unknown> = {};
+        if (values !== undefined) body.values = values;
+        if (reminderText !== undefined) body.reminderText = reminderText;
         const res = await fetch('/api/config', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(
-                reminderText !== undefined
-                    ? { values, reminderText }
-                    : { values },
-            ),
+            body: JSON.stringify(body),
         });
         if (!res.ok) return (await res.text()) || '保存失败';
         return null;

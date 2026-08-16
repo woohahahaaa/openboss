@@ -6,12 +6,12 @@
 // we don't want to double-count it as activity.
 //
 // Events are derived from the SDK's Event discriminated union (see
-// bridge/node_modules/@opencode-ai/sdk/dist/gen/types.gen.d.ts). Each case
-// pulls a sessionID; session.created/updated additionally carry the
-// Session.parentID so Central can build the activity tree without an
-// extra round-trip.
+// bridge/node_modules/@opencode-ai/sdk/dist/gen/types.gen.d.ts). For
+// active/command events we additionally walk the parent chain via
+// `getSession` and forward it as `ancestors` so Central can build the
+// activity tree in one shot.
 
-import { FRAME, type ActivePayload, type CommandPayload, type Envelope, type PausePayload } from "./protocol/protocol.js";
+import { FRAME, type ActivePayload, type CommandPayload, type Envelope, type OCSession, type PausePayload } from "./protocol/protocol.js";
 import type { PauseSuppressor } from "./pause-suppressor.js";
 import type { SendFrame } from "./tools/wogo.js";
 
@@ -40,7 +40,22 @@ export interface EventHookDeps {
   /** Best-effort abort of a session (opencode abortSession); failure must not
    *  block the pause frame, so callers fire it and ignore the result. */
   abort: (sessionID: string) => Promise<boolean>;
+  /** SDK session lookup, used to walk the parent chain for active events.
+   *  Optional: when absent, no ancestors are attached (Central falls back
+   *  to parentID). */
+  getSession?: (id: string) => Promise<OCSession | undefined>;
 }
+
+/** Distinguishes whether an event means the session is active or paused. */
+export type EventAction =
+  | { kind: "active"; payload: ActivePayload }
+  // sourceMessageID, when present, is the message whose text part carried the
+  // pause marker. It lets the event hook avoid treating that same message's
+  // message.updated (role=user) as a genuine new user message that revives the
+  // pause — it is semantically the pause itself, not a resume.
+  | { kind: "pause"; payload: PausePayload; abort?: boolean; sourceMessageID?: string }
+  | { kind: "idle"; payload: PausePayload }
+  | { kind: "command"; payload: CommandPayload };
 
 /** True when the event is a genuine user message (revives a paused session). */
 function isUserMessage(event: RawEvent): boolean {
@@ -50,22 +65,36 @@ function isUserMessage(event: RawEvent): boolean {
   return stringOrUndefined(info.role) === "user";
 }
 
-/** Distinguishes whether an event means the session is active or paused. */
-export type EventAction =
-  | { kind: "active"; payload: ActivePayload }
-  | { kind: "pause"; payload: PausePayload; abort?: boolean }
-  | { kind: "idle"; payload: PausePayload }
-  | { kind: "command"; payload: CommandPayload };
+/** The message ID of a user message.updated event, if it is one. */
+function userMessageID(event: RawEvent): string | undefined {
+  if (event.type !== "message.updated") return undefined;
+  const info = asRecord(event.properties?.info);
+  if (info === undefined) return undefined;
+  if (stringOrUndefined(info.role) !== "user") return undefined;
+  return stringOrUndefined(info.id);
+}
 
 export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) => Promise<void> {
-  const { send, suppressor, directory, abort } = deps;
+  const { send, suppressor, directory, abort, getSession } = deps;
   const withDir = <P extends { sessionID: string }>(payload: P): P => ({
     ...payload,
     directory,
   });
+  // Per-session cache of the resolved parent chain (root → … → immediate parent).
+  // Keys are sessionIDs; values are arrays of ancestor IDs in root-first order.
+  // The cache is invalidated implicitly: a session whose parent is re-parented
+  // will produce a fresh chain on the next walk, and the stale entry is harmless
+  // (Central will just see an extra root that gets stamped with the same timestamp).
+  // Per-session cache of resolved parent chains (root → … → immediate parent).
+  const chainCache = new Map<string, string[]>();
+  // Per-session ID of the message whose text part carried the pause marker.
+  // When a later message.updated for that exact message arrives (role=user),
+  // it is the pause message itself — it must not revive the paused session.
+  const pauseSourceBySession = new Map<string, string>();
+
   return async ({ event }) => {
     try {
-      const action = eventActionFor(event as RawEvent);
+      const action = await eventActionFor(event as RawEvent, getSession, chainCache);
       if (action === undefined) return;
       const payload = withDir(action.payload);
       if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
@@ -75,7 +104,16 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
         // agent's own wrap-up and is dropped — indefinitely, until the user
         // speaks again.
         if (isUserMessage(event as RawEvent)) {
+          // A user message whose own text part carried the pause marker is the
+          // pause, not a resume — keep it suppressed. Any other user message
+          // (a new message ID) is a genuine new input and revives the session.
+          const src = pauseSourceBySession.get(payload.sessionID);
+          const mid = userMessageID(event as RawEvent);
+          if (src !== undefined && mid !== undefined && src === mid) {
+            return;
+          }
           suppressor.clear(payload.sessionID);
+          pauseSourceBySession.delete(payload.sessionID);
         } else {
           return;
         }
@@ -84,7 +122,14 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       if (action.kind === "command") {
         // A slash command is both activity (the user is using the session)
         // and a directive: forward both frames.
-        void send({ type: FRAME.EventActive, ts, payload: { sessionID: payload.sessionID, directory } });
+        const ancestors = (payload as CommandPayload).ancestors;
+        void send({
+          type: FRAME.EventActive,
+          ts,
+          payload: ancestors === undefined
+            ? { sessionID: payload.sessionID, directory }
+            : { sessionID: payload.sessionID, ancestors, directory },
+        });
         void send({ type: FRAME.EventCommand, ts, payload });
         return;
       }
@@ -103,6 +148,9 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
         // pause via event.active. Overlaps harmlessly with the wogo_pause
         // tool's own suppression. Only a new user message clears it.
         suppressor.suppress(payload.sessionID);
+        if (action.sourceMessageID !== undefined) {
+          pauseSourceBySession.set(payload.sessionID, action.sourceMessageID);
+        }
         if (action.abort) {
           // Explicit pause marker (/wogo pause, wogo_pause): stop the
           // model from replying. Best-effort — a failing abort must not
@@ -127,8 +175,43 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
   };
 }
 
-/** Classify an event as activity, a pause, or neither. */
-function eventActionFor(event: RawEvent): EventAction | undefined {
+/** Walk the parent chain from `startID` up to a session with no parent.
+ *  Returns IDs in root-first order; `startID` itself is excluded. */
+async function resolveAncestors(
+  startID: string,
+  getSession: ((id: string) => Promise<OCSession | undefined>) | undefined,
+  cache: Map<string, string[]>,
+): Promise<string[]> {
+  if (getSession === undefined) return [];
+  const cached = cache.get(startID);
+  if (cached !== undefined) return cached;
+
+  const chain: string[] = [];
+  const visited = new Set<string>([startID]);
+  let cursor: string | undefined = startID;
+  while (cursor !== undefined) {
+    const sess = await getSession(cursor);
+    if (sess === undefined) break;
+    const parentID = sess.parentID;
+    if (parentID === undefined || parentID === "" || parentID === cursor) break;
+    if (visited.has(parentID)) break;
+    visited.add(parentID);
+    chain.push(parentID);
+    cursor = parentID;
+  }
+  // chain was built immediate-parent-first; flip to root-first.
+  const rootFirst = chain.reverse();
+  cache.set(startID, rootFirst);
+  return rootFirst;
+}
+
+/** Classify an event as activity, a pause, or neither. Async because
+ *  resolving the parent chain requires an SDK call. */
+async function eventActionFor(
+  event: RawEvent,
+  getSession: ((id: string) => Promise<OCSession | undefined>) | undefined,
+  chainCache: Map<string, string[]>,
+): Promise<EventAction | undefined> {
   switch (event.type) {
     case "message.updated": {
       const info = asRecord(event.properties?.info);
@@ -136,9 +219,13 @@ function eventActionFor(event: RawEvent): EventAction | undefined {
       const sessionID = stringOrUndefined(info.sessionID);
       if (sessionID === undefined) return undefined;
       const isUser = stringOrUndefined(info.role) === "user";
-      return isUser
-        ? { kind: "active", payload: { sessionID, user: true } }
-        : { kind: "active", payload: { sessionID } };
+      const base = isUser
+        ? { sessionID, user: true }
+        : { sessionID };
+      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      return ancestors.length === 0
+        ? { kind: "active", payload: base }
+        : { kind: "active", payload: { ...base, ancestors } };
     }
     case "message.part.updated": {
       const part = asRecord(event.properties?.part);
@@ -159,7 +246,7 @@ function eventActionFor(event: RawEvent): EventAction | undefined {
       if (stringOrUndefined(part.type) === "text") {
         const text = stringOrUndefined(part.text);
         if (text !== undefined && containsStandalonePauseMarker(text)) {
-          return { kind: "pause", payload: { sessionID }, abort: true };
+          return { kind: "pause", payload: { sessionID }, abort: true, sourceMessageID: stringOrUndefined(part.messageID) };
         }
         // A user-typed /wogo quiet-threshold command arrives as a plain text
         // part when OpenCode does not know the slash command. Forward it as a
@@ -171,13 +258,19 @@ function eventActionFor(event: RawEvent): EventAction | undefined {
             // /wogo pause is an explicit pause, not a threshold command:
             // forward EventPause + abort instead of EventCommand.
             if (args === "pause") {
-              return { kind: "pause", payload: { sessionID }, abort: true };
+              return { kind: "pause", payload: { sessionID }, abort: true, sourceMessageID: stringOrUndefined(part.messageID) };
             }
-            return { kind: "command", payload: { sessionID, command: "wogo", args } };
+            const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+            return ancestors.length === 0
+              ? { kind: "command", payload: { sessionID, command: "wogo", args } }
+              : { kind: "command", payload: { sessionID, command: "wogo", args, ancestors } };
           }
         }
       }
-      return { kind: "active", payload: { sessionID } };
+      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      return ancestors.length === 0
+        ? { kind: "active", payload: { sessionID } }
+        : { kind: "active", payload: { sessionID, ancestors } };
     }
     case "session.created":
     case "session.updated": {
@@ -185,11 +278,12 @@ function eventActionFor(event: RawEvent): EventAction | undefined {
       if (info === undefined) return undefined;
       const sessionID = stringOrUndefined(info.id);
       if (sessionID === undefined) return undefined;
-      // Session.parentID IS the parent session — safe to forward.
-      const parentID = stringOrUndefined(info.parentID);
-      return parentID === undefined
-        ? { kind: "active", payload: { sessionID } }
-        : { kind: "active", payload: { sessionID, parentID } };
+      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      if (ancestors.length === 0) {
+        return { kind: "active", payload: { sessionID } };
+      }
+      const parentID = ancestors[ancestors.length - 1];
+      return { kind: "active", payload: { sessionID, parentID, ancestors } };
     }
     case "session.status": {
       // status.type "idle" means the user stopped / the reply finished: the
@@ -216,7 +310,10 @@ function eventActionFor(event: RawEvent): EventAction | undefined {
       if (props === undefined) return undefined;
       const sessionID = stringOrUndefined(props.sessionID);
       if (sessionID === undefined) return undefined;
-      return { kind: "active", payload: { sessionID } };
+      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      return ancestors.length === 0
+        ? { kind: "active", payload: { sessionID } }
+        : { kind: "active", payload: { sessionID, ancestors } };
     }
     case "command.executed": {
       // OpenCode ran a slash command: forward it to Central with its
@@ -228,9 +325,15 @@ function eventActionFor(event: RawEvent): EventAction | undefined {
       const name = stringOrUndefined(props.name);
       if (name !== undefined) {
         const args = stringOrUndefined(props.arguments) ?? "";
-        return { kind: "command", payload: { sessionID, command: name, args } };
+        const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+        return ancestors.length === 0
+          ? { kind: "command", payload: { sessionID, command: name, args } }
+          : { kind: "command", payload: { sessionID, command: name, args, ancestors } };
       }
-      return { kind: "active", payload: { sessionID } };
+      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      return ancestors.length === 0
+        ? { kind: "active", payload: { sessionID } }
+        : { kind: "active", payload: { sessionID, ancestors } };
     }
     case "message.removed":
     case "message.part.removed":

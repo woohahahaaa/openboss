@@ -15,7 +15,7 @@ func newTestSheet(t *testing.T) (*sheet.Sheet, *overrides.Store, chan string) {
 	if err != nil {
 		t.Fatalf("overrides.New: %v", err)
 	}
-	sh := sheet.New(300, ov)
+	sh := sheet.New(5, ov)
 	return sh, ov, make(chan string, 8)
 }
 
@@ -24,7 +24,7 @@ func newTestSheet(t *testing.T) (*sheet.Sheet, *overrides.Store, chan string) {
 func TestHandleCommandPauseAlias(t *testing.T) {
 	for _, args := range []string{"pause", "p"} {
 		sh, ov, errCh := newTestSheet(t)
-		sh.UpsertActive("S1", "", protocol.Now())
+		sh.UpsertActive("S1", nil, protocol.Now())
 
 		handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: args}, sh, ov, 300, errCh)
 
@@ -47,7 +47,7 @@ func TestHandleCommandPauseAlias(t *testing.T) {
 // the quiet override and does not pause.
 func TestHandleCommandNumericMinutes(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
-	sh.UpsertActive("S1", "", protocol.Now())
+	sh.UpsertActive("S1", nil, protocol.Now())
 
 	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "30"}, sh, ov, 300, errCh)
 
@@ -73,7 +73,7 @@ func TestHandleCommandNumericMinutes(t *testing.T) {
 // writing a redundant one, so the session inherits the default.
 func TestHandleCommandDefaultClearsOverride(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
-	sh.UpsertActive("S1", "", protocol.Now())
+	sh.UpsertActive("S1", nil, protocol.Now())
 
 	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "30"}, sh, ov, 300, errCh)
 	if _, ok := ov.Lookup("S1"); !ok {
@@ -95,7 +95,7 @@ func TestHandleCommandDefaultClearsOverride(t *testing.T) {
 }
 func TestHandleCommandInvalidMinutes(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
-	sh.UpsertActive("S1", "", protocol.Now())
+	sh.UpsertActive("S1", nil, protocol.Now())
 
 	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "abc"}, sh, ov, 300, errCh)
 
@@ -114,7 +114,7 @@ func TestHandleCommandInvalidMinutes(t *testing.T) {
 // ignored entirely.
 func TestHandleCommandIgnoresNonWogo(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
-	sh.UpsertActive("S1", "", protocol.Now())
+	sh.UpsertActive("S1", nil, protocol.Now())
 
 	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "other", Args: "pause"}, sh, ov, 300, errCh)
 
@@ -131,7 +131,7 @@ func TestHandleCommandIgnoresNonWogo(t *testing.T) {
 
 func TestHandleActiveKeepsPausedSessionPausedForRepeatedAssistantEvents(t *testing.T) {
 	sh, _, _ := newTestSheet(t)
-	sh.UpsertActive("S1", "", 1000)
+	sh.UpsertActive("S1", nil, 1000)
 	sh.Pause("S1", 2000)
 	log := NewEventLog()
 
@@ -149,7 +149,7 @@ func TestHandleActiveKeepsPausedSessionPausedForRepeatedAssistantEvents(t *testi
 
 func TestHandleActiveRevivesPausedSessionForUserActivity(t *testing.T) {
 	sh, _, _ := newTestSheet(t)
-	sh.UpsertActive("S1", "", 1000)
+	sh.UpsertActive("S1", nil, 1000)
 	sh.Pause("S1", 2000)
 
 	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, sh, NewEventLog())

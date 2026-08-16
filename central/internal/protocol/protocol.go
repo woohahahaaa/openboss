@@ -77,10 +77,11 @@ type UnregisterPayload struct {
 
 // ActivePayload reports a non-pause message observed by Bridge.
 type ActivePayload struct {
-	SessionID   string `json:"sessionID"`
-	ParentID    string `json:"parentID,omitempty"`
-	SessionName string `json:"sessionName,omitempty"`
-	Directory   string `json:"directory,omitempty"`
+	SessionID   string   `json:"sessionID"`
+	ParentID    string   `json:"parentID,omitempty"`
+	Ancestors   []string `json:"ancestors,omitempty"`
+	SessionName string   `json:"sessionName,omitempty"`
+	Directory   string   `json:"directory,omitempty"`
 	// User is true when the activity is a genuine new user message, which is
 	// allowed to revive a paused session; agent wrap-up activity is not.
 	User bool `json:"user,omitempty"`
