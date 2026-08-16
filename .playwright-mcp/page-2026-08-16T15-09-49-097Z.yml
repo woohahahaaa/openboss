@@ -1,0 +1,28 @@
+- generic [ref=e4]:
+  - generic [ref=e6]:
+    - generic [ref=e7]:
+      - generic [ref=e8]: Agents
+      - generic [ref=e11] [cursor=pointer]:
+        - generic [ref=e15]: opencode
+        - generic [ref=e16]:
+          - generic [ref=e17]: "[PID 2105]"
+          - generic [ref=e18]: "1"
+        - button "设置 opencode 插件" [ref=e19]
+    - generic [ref=e23]: 系统设置
+  - generic [ref=e29]:
+    - generic [ref=e30]:
+      - generic [ref=e31]: opencode
+      - generic [ref=e32]: 2 session
+    - generic [ref=e34]:
+      - generic "ses_ff5272175ffeOchjAlDSIzGT6o" [ref=e35] [cursor=pointer]:
+        - generic [ref=e37]:
+          - generic [ref=e38]: OpenClaw bridge方案设计
+          - generic [ref=e41]: running | 11s/5min | wooh-openai-c/deepseek-v4-flash
+      - generic "ses_ff770c436fferOwVGX1SXNZRX3" [ref=e42] [cursor=pointer]:
+        - generic [ref=e44]:
+          - generic [ref=e45]: 全局提示语独立成新页面
+          - generic [ref=e48]: running | 2s/5min | wooh-openai-r/gpt-5.6-luna
+  - button "opencode-bridge.js bridge v0.1.1" [ref=e51] [cursor=pointer]
+  - generic [ref=e53] [cursor=pointer]:
+    - button "打开通知" [ref=e54]
+    - generic [ref=e58]: 系统通知

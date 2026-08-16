@@ -1,0 +1,169 @@
+// OpenClaw plugin hooks → Central forwarding. We decide which hook events
+// represent "active" session activity and forward them as FRAME.EventActive,
+// and which represent the session going idle and forward them as
+// FRAME.EventPause (explicit pause only — idle is suppressed, not paused).
+//
+// OpenClaw sessions are keyed by `sessionKey` (e.g. `agent:main:direct:
+// peer-xxx`); that key becomes the WOGO sessionID. Subagents carry a parent
+// session key, which maps to WOGO's parentID.
+//
+// Event payloads are read defensively as records: hook event shapes evolve
+// across OpenClaw versions and we only need the session correlation fields.
+
+import { FRAME, type ActivePayload, type CommandPayload, type Envelope, type PausePayload } from "./protocol/protocol.js";
+import type { PauseSuppressor } from "./pause-suppressor.js";
+import type { SendFrame } from "./tools/wogo.js";
+
+/** Single-line text marker that also signals a pause (tool-free fallback). */
+const WOGO_PAUSE_MARKER = "wogo_pause";
+/** Text prefix of a user-typed /wogo quiet-threshold command. */
+const WOGO_COMMAND_PREFIX = "/wogo";
+
+/** Minimal shape of a hook event we need — read defensively. */
+interface RawHookEvent {
+  sessionKey?: unknown;
+  sessionId?: unknown;
+  parentSessionKey?: unknown;
+  spawnedBy?: unknown;
+  content?: unknown;
+  text?: unknown;
+  messageId?: unknown;
+  senderId?: unknown;
+  runId?: unknown;
+  [key: string]: unknown;
+}
+
+export interface EventHookDeps {
+  send: SendFrame;
+  suppressor: PauseSuppressor;
+  /** Attached to event payloads so Central can route reminders to the
+   *  bridge that owns each session. */
+  directory: string;
+}
+
+/** Distinguishes whether a hook event means the session is active or paused. */
+export type EventAction =
+  | { kind: "active"; payload: ActivePayload }
+  | { kind: "pause"; payload: PausePayload; sourceMessageID?: string }
+  | { kind: "idle"; payload: PausePayload }
+  | { kind: "command"; payload: CommandPayload };
+
+/** True when the event is a genuine inbound user message. */
+function isUserMessage(event: RawHookEvent): boolean {
+  return typeof event.senderId === "string" || typeof event.messageId === "string";
+}
+
+export function makeEventHook(deps: EventHookDeps): (event: unknown) => Promise<void> {
+  const { send, suppressor, directory } = deps;
+  const withDir = <P extends { sessionID: string }>(payload: P): P => ({
+    ...payload,
+    directory,
+  });
+
+  return async (event) => {
+    try {
+      const action = await eventActionFor(event as RawHookEvent);
+      if (action === undefined) return;
+      const payload = withDir(action.payload);
+      const ts = Math.floor(Date.now() / 1000);
+
+      if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
+        // Session is suppressed (paused): only a genuine new user message
+        // may revive it.
+        if (isUserMessage(event as RawHookEvent)) {
+          suppressor.clear(payload.sessionID);
+        } else {
+          return;
+        }
+      }
+
+      if (action.kind === "command") {
+        // A slash command is both activity and a directive: forward both.
+        void send({
+          type: FRAME.EventActive,
+          ts,
+          payload: { sessionID: payload.sessionID, directory },
+        });
+        void send({ type: FRAME.EventCommand, ts, payload });
+        return;
+      }
+
+      if (action.kind === "idle") {
+        // The model finished replying. Not a pause — just suppress the
+        // agent's wrap-up so it can't count as new activity.
+        suppressor.suppress(payload.sessionID);
+        return;
+      }
+
+      if (action.kind === "pause") {
+        suppressor.suppress(payload.sessionID);
+      }
+
+      void send({
+        type: action.kind === "pause" ? FRAME.EventPause : FRAME.EventActive,
+        ts,
+        payload,
+      });
+    } catch (err) {
+      // A bad event must not bring the bridge down.
+      void err;
+    }
+  };
+}
+
+/** Classify a hook event as activity, a pause, or neither. */
+async function eventActionFor(event: RawHookEvent): Promise<EventAction | undefined> {
+  const sessionKey = str(event.sessionKey) ?? str(event.sessionId);
+  if (sessionKey === undefined) return undefined;
+
+  // Inbound user message: genuine activity that can revive a paused session.
+  if (isUserMessage(event)) {
+    const text = str(event.text) ?? str(event.content);
+    if (text !== undefined && containsStandalonePauseMarker(text)) {
+      return {
+        kind: "pause",
+        payload: { sessionID: sessionKey },
+        sourceMessageID: str(event.messageId),
+      };
+    }
+    if (text !== undefined && text.startsWith(WOGO_COMMAND_PREFIX) && text.length > WOGO_COMMAND_PREFIX.length) {
+      const args = text.slice(WOGO_COMMAND_PREFIX.length).trim();
+      if (args.length > 0) {
+        if (args === "pause") {
+          return { kind: "pause", payload: { sessionID: sessionKey } };
+        }
+        return {
+          kind: "command",
+          payload: { sessionID: sessionKey, command: "wogo", args },
+        };
+      }
+    }
+    return { kind: "active", payload: { sessionID: sessionKey, user: true } };
+  }
+
+  // Subagent spawn: activity on the child, parented to the spawning session.
+  const parentKey = str(event.parentSessionKey) ?? str(event.spawnedBy);
+  if (parentKey !== undefined) {
+    return {
+      kind: "active",
+      payload: { sessionID: sessionKey, parentID: parentKey },
+    };
+  }
+
+  // Everything else on the session (outbound reply, tool turns) is activity.
+  return { kind: "active", payload: { sessionID: sessionKey } };
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+
+function containsStandalonePauseMarker(text: string): boolean {
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trim().toLowerCase() === WOGO_PAUSE_MARKER) return true;
+  }
+  return false;
+}
+
+/** Re-export for callers that want to mint their own envelopes. */
+export type { Envelope };

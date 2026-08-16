@@ -1,0 +1,166 @@
+// Thin adapter around the OpenClaw plugin runtime for the calls Central asks
+// us to make. We talk to OpenClaw through the plugin `api.runtime` surface:
+// session entries via `api.runtime.agent.session.*`, reminder injection by
+// running an embedded agent turn on the target session, and abort via the
+// harness run abort.
+//
+// OpenClaw sessions are addressed by `sessionKey` (e.g. `agent:main:direct:
+// peer-xxx`). We treat that key as the WOGO `sessionID` — Central only ever
+// handles it as an opaque string.
+
+import type { OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry";
+import { abortEmbeddedAgentRun } from "openclaw/plugin-sdk/agent-harness-runtime";
+import type {
+  OCStatus,
+  OCSession,
+  Part,
+} from "./protocol/protocol.js";
+
+export interface OpenClawAdapter {
+  listSessions(): Promise<OCSession[]>;
+  getSession(id: string): Promise<OCSession | undefined>;
+  getStatus(): Promise<OCStatus>;
+  abortSession(id: string): Promise<boolean>;
+  /** OpenClaw resolves the reply model itself; always undefined. */
+  resolveSessionTarget(
+    _id: string,
+  ): Promise<{ model: { providerID: string; modelID: string }; agent?: string } | undefined>;
+  promptAsync(
+    id: string,
+    parts: Part[],
+    opts?: { noReply?: boolean },
+  ): Promise<boolean>;
+}
+
+/** Default agent id used when a session key does not carry one. */
+const DEFAULT_AGENT_ID = "main";
+
+export class OpenClawRuntimeAdapter implements OpenClawAdapter {
+  private readonly api: OpenClawPluginApi;
+  private readonly workspaceDir: string;
+
+  constructor(api: OpenClawPluginApi, workspaceDir: string) {
+    this.api = api;
+    this.workspaceDir = workspaceDir;
+  }
+
+  /** Parse the agentId out of a session key (`agent:<id>:...`), falling back
+   *  to the runtime default. */
+  private agentIdFor(sessionKey: string): string {
+    if (sessionKey.startsWith("agent:")) {
+      const rest = sessionKey.slice("agent:".length);
+      const idx = rest.indexOf(":");
+      if (idx > 0) return rest.slice(0, idx);
+    }
+    return this.defaultAgentId();
+  }
+
+  private defaultAgentId(): string {
+    const identity = this.api.runtime.agent.resolveAgentIdentity(
+      this.api.config,
+    );
+    if (identity !== null && typeof identity === "object") {
+      const agentId = (identity as { agentId?: unknown }).agentId;
+      if (typeof agentId === "string" && agentId.length > 0) return agentId;
+    }
+    return DEFAULT_AGENT_ID;
+  }
+
+  async listSessions(): Promise<OCSession[]> {
+    const agentId = this.defaultAgentId();
+    const entries =
+      this.api.runtime.agent.session.listSessionEntries({ agentId });
+    const out: OCSession[] = [];
+    for (const { sessionKey, entry } of entries) {
+      const id = sessionKey ?? (entry as { sessionKey?: unknown } | null)?.sessionKey;
+      if (typeof id !== "string" || id.length === 0) continue;
+      out.push({
+        id,
+        title: titleFrom(entry),
+        parentID: parentFrom(entry),
+      });
+    }
+    return out;
+  }
+
+  async getSession(id: string): Promise<OCSession | undefined> {
+    const agentId = this.agentIdFor(id);
+    const entry = this.api.runtime.agent.session.getSessionEntry({
+      agentId,
+      sessionKey: id,
+    });
+    if (entry === undefined || entry === null) return undefined;
+    return {
+      id,
+      title: titleFrom(entry),
+      parentID: parentFrom(entry),
+    };
+  }
+
+  /** OpenClaw has no busy-session status endpoint equivalent; an empty
+   *  status means "nothing known-busy", which is the safe default. */
+  async getStatus(): Promise<OCStatus> {
+    return {};
+  }
+
+  /** Abort the embedded agent run currently admitted on this session, if
+   *  any. Returns false when there is no run to abort (idle session). */
+  async abortSession(id: string): Promise<boolean> {
+    return abortEmbeddedAgentRun(id);
+  }
+
+  async resolveSessionTarget(
+    _id: string,
+  ): Promise<{ model: { providerID: string; modelID: string }; agent?: string } | undefined> {
+    return undefined;
+  }
+
+  /** Inject a reminder by running one embedded agent turn on the target
+   *  session with the reminder text as its prompt. Mirrors the OpenCode
+   *  bridge's promptAsync(noReply: false): the model sees the reminder and
+   *  replies in-session. */
+  async promptAsync(
+    id: string,
+    parts: Part[],
+    opts?: { noReply?: boolean },
+  ): Promise<boolean> {
+    const text = parts
+      .filter((p): p is Part & { text: string } => p.type === "text" && typeof p.text === "string")
+      .map((p) => p.text)
+      .join("\n");
+    if (text.length === 0) {
+      throw new Error("wogo: promptAsync only supports text parts");
+    }
+    const agentId = this.agentIdFor(id);
+    const result = await this.api.runtime.agent.runEmbeddedAgent({
+      sessionId: id,
+      sessionKey: id,
+      agentId,
+      workspaceDir: this.workspaceDir,
+      prompt: text,
+      trigger: opts?.noReply === true ? "manual" : "manual",
+    });
+    return result !== undefined && result !== null;
+  }
+}
+
+/** Narrow readers for the runtime session entry shape. Kept defensive: the
+ *  entry type varies across OpenClaw versions, and we only need two fields. */
+function asRecord(v: unknown): Record<string, unknown> | undefined {
+  if (v === null || typeof v !== "object") return undefined;
+  return v as Record<string, unknown>;
+}
+
+function titleFrom(entry: unknown): string | undefined {
+  const rec = asRecord(entry);
+  if (rec === undefined) return undefined;
+  const title = rec.title ?? rec.sessionName ?? rec.name;
+  return typeof title === "string" && title.length > 0 ? title : undefined;
+}
+
+function parentFrom(entry: unknown): string | undefined {
+  const rec = asRecord(entry);
+  if (rec === undefined) return undefined;
+  const parent = rec.parentSessionKey ?? rec.parentId ?? rec.parentID;
+  return typeof parent === "string" && parent.length > 0 ? parent : undefined;
+}
