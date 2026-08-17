@@ -62,8 +62,10 @@ type BridgeAPI interface {
 	IsConnected() bool
 	// RequestSessionList asks the bridge for every session it knows about.
 	RequestSessionList(ctx context.Context) ([]protocol.OCSession, error)
-	// RequestSessionGet asks the bridge for a single session by ID.
-	RequestSessionGet(ctx context.Context, id string) (*protocol.OCSession, error)
+	// RequestSessionGet asks the bridge for a single session by ID. The agent
+	// names which software owns the session (e.g. "opencode" vs "openclaw") so
+	// the request is routed to that agent's bridge, not a fixed default.
+	RequestSessionGet(ctx context.Context, agent, id string) (*protocol.OCSession, error)
 	// RequestStatus asks the bridge for the busy/idle map of all sessions.
 	RequestStatus(ctx context.Context) (*protocol.OCStatus, error)
 }
@@ -213,7 +215,7 @@ func (p *Poller) pollOnce(ctx context.Context) {
 			}
 			reqCtx, cancel := context.WithTimeout(ctx, time.Duration(p.cfg.RequestTimeoutSec)*time.Second)
 			defer cancel()
-			sess, err := p.bridge.RequestSessionGet(reqCtx, id)
+			sess, err := p.bridge.RequestSessionGet(reqCtx, agentByID[id], id)
 			results <- result{id: id, session: sess, err: err}
 		}()
 	}

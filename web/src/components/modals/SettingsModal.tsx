@@ -443,7 +443,12 @@ function RuntimeLogPanel() {
         void fetchRuntimeLog().then((list) => setEntries(list));
     };
 
-    const text = entries ? entries.map(formatRuntimeEntry).join('\n') : '';
+    const text = entries
+        ? entries
+              .slice(0, 2000)
+              .map(formatRuntimeEntry)
+              .join('\n')
+        : '';
 
     return (
         <div>

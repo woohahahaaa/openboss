@@ -63,7 +63,12 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown) => Promise<
   return async (event) => {
     try {
       const action = await eventActionFor(event as RawHookEvent);
-      if (action === undefined) return;
+      if (action === undefined) {
+        const rec = (event ?? null) as Record<string, unknown> | null;
+        const keys = rec === null ? [] : Object.keys(rec);
+        console.log(`[wogo-bridge] event: no action keys=[${keys.join(",")}] event=${JSON.stringify(event ?? null).slice(0, 2000)}`);
+        return;
+      }
       const payload = withDir(action.payload);
       const ts = Math.floor(Date.now() / 1000);
 
@@ -71,14 +76,15 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown) => Promise<
         // Session is suppressed (paused): only a genuine new user message
         // may revive it.
         if (isUserMessage(event as RawHookEvent)) {
+          console.log(`[wogo-bridge] event: reviving suppressed session ${payload.sessionID} (user message)`);
           suppressor.clear(payload.sessionID);
         } else {
+          console.log(`[wogo-bridge] event: DROPPING activity for suppressed session ${payload.sessionID} (kind=${action.kind}, isUser=${isUserMessage(event as RawHookEvent)})`);
           return;
         }
       }
 
       if (action.kind === "command") {
-        // A slash command is both activity and a directive: forward both.
         void send({
           type: FRAME.EventActive,
           ts,
@@ -89,9 +95,8 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown) => Promise<
       }
 
       if (action.kind === "idle") {
-        // The model finished replying. Not a pause — just suppress the
-        // agent's wrap-up so it can't count as new activity.
         suppressor.suppress(payload.sessionID);
+        console.log(`[wogo-bridge] event: suppressed session ${payload.sessionID} (idle)`);
         return;
       }
 
@@ -99,14 +104,14 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown) => Promise<
         suppressor.suppress(payload.sessionID);
       }
 
+      console.log(`[wogo-bridge] event: forward ${action.kind} session=${payload.sessionID} isUser=${isUserMessage(event as RawHookEvent)}`);
       void send({
         type: action.kind === "pause" ? FRAME.EventPause : FRAME.EventActive,
         ts,
         payload,
       });
     } catch (err) {
-      // A bad event must not bring the bridge down.
-      void err;
+      console.log(`[wogo-bridge] event hook error: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 }

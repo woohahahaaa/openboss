@@ -16,7 +16,9 @@ import (
 )
 
 // HistoryLimit caps how many entries are kept. The oldest are dropped first.
-const HistoryLimit = 500
+// The web UI shows at most this many rows, so keeping exactly this many on
+// disk means the newest entries the user can see are never pruned early.
+const HistoryLimit = 2000
 
 // Entry is one recorded system decision.
 type Entry struct {
@@ -85,13 +87,16 @@ func (s *Store) Add(agent, sessionID, kind, text string) {
 	_ = s.persistLocked()
 }
 
-// List returns a snapshot of the history, oldest first. The returned slice is
-// never nil so the JSON shape stays `entries: []` when empty.
+// List returns a snapshot of the history, newest first (the most recent
+// decision is index 0, matching how the UI presents a log). The returned
+// slice is never nil so the JSON shape stays `entries: []` when empty.
 func (s *Store) List() []Entry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]Entry, len(s.entries))
-	copy(out, s.entries)
+	for i, e := range s.entries {
+		out[len(s.entries)-1-i] = e
+	}
 	return out
 }
 

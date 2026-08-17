@@ -546,6 +546,7 @@ func (s *Server) SendAll(frameType string, payload any) error {
 // sendEnvelope writes a pre-built envelope to every bridge of the selected
 // OpenCode process (all workspace bridges sharing that parent PID). A query
 // is answered by whichever bridge knows the session.
+// sendEnvelope writes env to the bridges of the currently selected process.
 func (s *Server) sendEnvelope(env protocol.Envelope) error {
 	s.mu.RLock()
 	agent, selPID := s.pickAgentAndProcess()
@@ -564,6 +565,49 @@ func (s *Server) sendEnvelope(env protocol.Envelope) error {
 		}
 		if pp == selPID {
 			conns = append(conns, c)
+		}
+	}
+	s.mu.RUnlock()
+	if len(conns) == 0 {
+		return ErrNoBridge
+	}
+	var firstErr error
+	for _, c := range conns {
+		if err := c.send(env); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// sendEnvelopeTo writes env to the bridges of one named agent's selected
+// process. An empty agent falls back to sendEnvelope's legacy selection.
+func (s *Server) sendEnvelopeTo(agent string, env protocol.Envelope) error {
+	if agent == "" {
+		return s.sendEnvelope(env)
+	}
+	s.mu.RLock()
+	list, ok := s.active[agent]
+	selPID := s.selectedProcess[agent]
+	if ok && (selPID <= 0 || !hasParentLocked(list, selPID)) {
+		procs := processListLocked(list, agent)
+		if len(procs) > 0 {
+			selPID = procs[0].ParentPID
+		}
+	}
+	var conns []*conn
+	if ok {
+		for _, c := range list {
+			if c.register == nil {
+				continue
+			}
+			pp := int(c.register.ParentProcessId)
+			if pp <= 0 {
+				pp = int(c.register.BridgeProcessId)
+			}
+			if pp == selPID {
+				conns = append(conns, c)
+			}
 		}
 	}
 	s.mu.RUnlock()
@@ -750,7 +794,9 @@ func (s *Server) requestOnConn(ctx context.Context, c *conn, reqID, frameType st
 // process: a session that no connected bridge knows about is reported as
 // ErrNoBridge. This is the right contract for the session-test endpoints,
 // where a bogus sessionID must surface as "not found" rather than being
-// delivered to an unrelated process.
+// delivered to an unrelated process. The directory fallback scans every
+// agent's bridges: a session's directory identifies its owning agent, so
+// matching on it must not be limited to one agent's process set.
 func (s *Server) SendToSession(sessionID, frameType string, payload any) error {
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -766,15 +812,16 @@ func (s *Server) SendToSession(sessionID, frameType string, payload any) error {
 	sessionDir := s.sessionDir[sessionID]
 	s.ownerMu.Unlock()
 	s.mu.RLock()
-	agent, _ := s.pickAgentAndProcess()
 	var target *conn
-	if agent != "" {
-		for _, c := range s.active[agent] {
-			if c.register == nil {
-				continue
+	if sessionDir != "" {
+		for _, list := range s.active {
+			for _, c := range list {
+				if c.register != nil && c.register.Directory == sessionDir {
+					target = c
+					break
+				}
 			}
-			if sessionDir != "" && c.register.Directory == sessionDir {
-				target = c
+			if target != nil {
 				break
 			}
 		}
@@ -1033,10 +1080,12 @@ func bridgeName(p protocol.RegisterPayload) string {
 	return p.BridgeInstanceID
 }
 
-// RequestSessionGet asks the bridge for a single session by ID.
-func (s *Server) RequestSessionGet(ctx context.Context, id string) (*protocol.OCSession, error) {
+// RequestSessionGet asks a specific agent's bridge for a single session by ID.
+// The agent routes the request to the right bridge; when empty it falls back
+// to the legacy single-bridge selection.
+func (s *Server) RequestSessionGet(ctx context.Context, agent, id string) (*protocol.OCSession, error) {
 	reqID := uuid.NewString()
-	env, err := s.request(ctx, reqID, protocol.FrameOCSessionGet, protocol.OCRequestGetSession{
+	env, err := s.requestTo(ctx, agent, reqID, protocol.FrameOCSessionGet, protocol.OCRequestGetSession{
 		RequestID: reqID,
 		SessionID: id,
 	})
@@ -1084,6 +1133,12 @@ func (s *Server) RequestStatus(ctx context.Context) (*protocol.OCStatus, error) 
 
 // request sends a correlated frame and waits for the matching response.
 func (s *Server) request(ctx context.Context, reqID, frameType string, payload any) (protocol.Envelope, error) {
+	return s.requestTo(ctx, "", reqID, frameType, payload)
+}
+
+// requestTo sends a correlated frame to one agent's bridge (empty agent uses
+// the legacy single-bridge selection) and waits for the matching response.
+func (s *Server) requestTo(ctx context.Context, agent, reqID, frameType string, payload any) (protocol.Envelope, error) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return protocol.Envelope{}, fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
@@ -1099,7 +1154,7 @@ func (s *Server) request(ctx context.Context, reqID, frameType string, payload a
 		s.mu.Unlock()
 	}()
 
-	if err := s.sendEnvelope(protocol.Envelope{
+	if err := s.sendEnvelopeTo(agent, protocol.Envelope{
 		Type:    frameType,
 		ID:      reqID,
 		TS:      protocol.Now(),

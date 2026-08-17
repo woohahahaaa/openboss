@@ -44,7 +44,7 @@ func TestUpsertActiveUsesOverride(t *testing.T) {
 	}
 }
 
-func TestUpsertActiveBuildsParentAndPreservesReminderCount(t *testing.T) {
+func TestUpsertActiveBuildsParentAndResetsReminderCount(t *testing.T) {
 	s := New(5, nil)
 	root := s.UpsertActive("root", nil, 1000)
 	s.MarkPollResult("root", "error", false)
@@ -57,7 +57,9 @@ func TestUpsertActiveBuildsParentAndPreservesReminderCount(t *testing.T) {
 	if len(root.Children) != 1 {
 		t.Fatalf("root children = %d, want 1", len(root.Children))
 	}
-	if root.ReminderedCount != 5 || root.LastQueryStatus != StatusOK {
+	// Activity ends the reminder episode: the count resets even for ancestors
+	// stamped along the chain.
+	if root.ReminderedCount != 0 || root.LastQueryStatus != StatusOK {
 		t.Fatalf("ancestor activity state changed incorrectly: %+v", root)
 	}
 }
@@ -361,8 +363,8 @@ func TestUpsertActiveHoldsPauseWithinWindow(t *testing.T) {
 	n.ReminderedCount = 3
 	s.UpsertActive("a", nil, 2007)
 	got, _ := s.Find("a")
-	if got.ReminderedCount != 3 {
-		t.Fatalf("ReminderedCount = %d, want 3", got.ReminderedCount)
+	if got.ReminderedCount != 0 {
+		t.Fatalf("ReminderedCount = %d, want 0 (activity resets the count)", got.ReminderedCount)
 	}
 	if got.PausedAt != 2000 {
 		t.Fatalf("PausedAt = %d, want 2000 (still held)", got.PausedAt)

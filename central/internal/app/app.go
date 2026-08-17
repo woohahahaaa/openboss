@@ -262,7 +262,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			if key == "" {
 				key = eventLogGlobalKey
 			}
-			sessLog.Add(key, "error", fmt.Sprintf("%s: %s", p.Code, p.Message))
+			msg := fmt.Sprintf("%s: %s", p.Code, p.Message)
+			sessLog.Add(key, "error", msg)
+			rtStore.Add("", key, "error", msg)
 		},
 	})
 

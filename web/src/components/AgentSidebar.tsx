@@ -6,7 +6,8 @@ import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 interface AgentSidebarProps {
     agents: AgentInfo[];
     selectedPID: number | null;
-    onSelectProcess: (pid: number) => void;
+    selectedAgent: string | null;
+    onSelectProcess: (agent: string, pid: number) => void;
     onOpenSettings: () => void;
     expandedAgent: string | null;
     onToggleAgent: (name: string) => void;
@@ -15,6 +16,7 @@ interface AgentSidebarProps {
 export function AgentSidebar({
     agents,
     selectedPID,
+    selectedAgent,
     onSelectProcess,
     onOpenSettings,
     expandedAgent,
@@ -53,9 +55,9 @@ export function AgentSidebar({
                         agents.map((agent) => {
                             const isOpen = effective === agent.name;
                             // The currently monitored process for this agent — if its
-                            // parentPID matches the global selection.
+                            // parentPID matches the global selection for this agent.
                             const activeProc = agent.processes.find(
-                                (p) => p.parentPID === selectedPID
+                                (p) => p.parentPID === selectedPID && agent.name === selectedAgent
                             );
                             return (
                                 <div key={agent.name} className="wg-agent">
@@ -120,12 +122,12 @@ export function AgentSidebar({
                                                 </div>
                                             ) : (
                                                 agent.processes.map((p) => {
-                                                    const active = p.parentPID === selectedPID;
+                                                    const active = p.parentPID === selectedPID && agent.name === selectedAgent;
                                                     return (
                                                         <div
                                                             key={p.parentPID}
                                                             className={`wg-proc ${active ? 'active' : ''}`}
-                                                            onClick={() => onSelectProcess(p.parentPID)}
+                                                            onClick={() => onSelectProcess(agent.name, p.parentPID)}
                                                             title={`${agent.name} PID ${p.parentPID}`}
                                                         >
                                                             <span

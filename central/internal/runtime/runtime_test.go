@@ -11,15 +11,16 @@ func TestAddList_round_trip(t *testing.T) {
 	s.Add("opencode", "S1", "poll", "ok")
 	s.Add("openclaw", "", "enqueue", "quiet 300s")
 
+	// List returns newest first (index 0 = the most recent decision).
 	entries := s.List()
 	if len(entries) != 2 {
 		t.Fatalf("entries = %d; want 2", len(entries))
 	}
-	if entries[0].ID != 1 || entries[0].Kind != "poll" || entries[0].Text != "ok" || entries[0].Agent != "opencode" || entries[0].SID != "S1" {
-		t.Fatalf("first entry = %#v", entries[0])
+	if entries[0].ID != 2 || entries[0].Kind != "enqueue" || entries[0].SID != "" {
+		t.Fatalf("newest entry = %#v", entries[0])
 	}
-	if entries[1].ID != 2 || entries[1].Kind != "enqueue" || entries[1].SID != "" {
-		t.Fatalf("second entry = %#v", entries[1])
+	if entries[1].ID != 1 || entries[1].Kind != "poll" || entries[1].Text != "ok" || entries[1].Agent != "opencode" || entries[1].SID != "S1" {
+		t.Fatalf("oldest entry = %#v", entries[1])
 	}
 }
 
@@ -33,9 +34,9 @@ func TestNew_reloads_file_and_preserves_next_id(t *testing.T) {
 		t.Fatalf("reloaded entries = %d; want 1", len(reloaded.List()))
 	}
 	reloaded.Add("opencode", "S2", "poll", "not_found")
-	last := reloaded.List()[1]
-	if last.ID != 2 {
-		t.Fatalf("reloaded nextID continuation: last.ID = %d; want 2", last.ID)
+	newest := reloaded.List()[0]
+	if newest.ID != 2 {
+		t.Fatalf("reloaded nextID continuation: newest.ID = %d; want 2", newest.ID)
 	}
 }
 
@@ -71,7 +72,11 @@ func TestHistoryLimit_caps_entries(t *testing.T) {
 	if len(entries) != HistoryLimit {
 		t.Fatalf("entries = %d; want %d", len(entries), HistoryLimit)
 	}
-	if entries[0].ID != 26 {
-		t.Fatalf("first kept ID = %d; want 26 (oldest 25 dropped)", entries[0].ID)
+	// Newest first: index 0 is the largest ID (oldest 25 were dropped on write).
+	if entries[0].ID != HistoryLimit+25 {
+		t.Fatalf("newest kept ID = %d; want %d (oldest 25 dropped)", entries[0].ID, HistoryLimit+25)
+	}
+	if last := entries[len(entries)-1]; last.ID != 26 {
+		t.Fatalf("oldest kept ID = %d; want 26", last.ID)
 	}
 }

@@ -317,6 +317,9 @@ func (s *Sheet) upsertActiveLocked(agent, id string, ancestors []string, now int
 		cur.lastActivityAt = now
 		cur.LastActivityAgo = 0
 		cur.LastQueryStatus = StatusOK
+		// Activity ends the reminder episode: the count restarts so only
+		// sessions that keep ignoring reminders accrue up to the abort limit.
+		cur.ReminderedCount = 0
 	}
 	return n
 }

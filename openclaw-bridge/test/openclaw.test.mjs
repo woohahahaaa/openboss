@@ -51,3 +51,39 @@ test("promptAsync keeps the session model resolvable when it is explicitly selec
   assert.equal(runParams.model, "deepseek-v4-flash");
   assert.equal(runParams.config, config);
 });
+
+test("getSession swallows a throwing getSessionEntry and returns undefined", async () => {
+  const api = {
+    config: { agents: { list: [{ id: "main", default: true }] } },
+    runtime: {
+      agent: {
+        session: {
+          getSessionEntry() {
+            throw new Error("Unexpected server error. Check server logs for details.");
+          },
+        },
+      },
+    },
+  };
+  const adapter = new OpenClawRuntimeAdapter(api, "/tmp/workspace");
+
+  const result = await adapter.getSession("agent:main:dashboard:whatever");
+  assert.equal(result, undefined);
+});
+
+test("getSession returns undefined for a missing entry (no throw)", async () => {
+  const api = {
+    config: { agents: { list: [{ id: "main", default: true }] } },
+    runtime: {
+      agent: {
+        session: {
+          getSessionEntry() {
+            return undefined;
+          },
+        },
+      },
+    },
+  };
+  const adapter = new OpenClawRuntimeAdapter(api, "/tmp/workspace");
+  assert.equal(await adapter.getSession("agent:main:dashboard:ghost"), undefined);
+});

@@ -291,10 +291,17 @@ function wireIncoming(
 
   ws.on(FRAME.OCSessionGet, async (env) => {
     const p = env.payload as OCRequestGetSession;
-    tryOrReport(ws, state, "oc.session_get_failed", p.sessionID, async () => {
-      const session = await oc.getSession(p.sessionID);
-      ws.send<OCSessionPayload>(reply(env, FRAME.OCSession, { requestID: p.requestID, session }));
-    });
+    tryOrReport(
+      ws,
+      state,
+      "oc.session_get_failed",
+      p.sessionID,
+      async () => {
+        const session = await oc.getSession(p.sessionID);
+        ws.send<OCSessionPayload>(reply(env, FRAME.OCSession, { requestID: p.requestID, session }));
+      },
+      env.id,
+    );
   });
 
   ws.on(FRAME.OCStatusGet, async (env) => {
@@ -302,7 +309,7 @@ function wireIncoming(
     tryOrReport(ws, state, "oc.status_get_failed", undefined, async () => {
       const status = await oc.getStatus();
       ws.send<OCStatusPayload>(reply(env, FRAME.OCStatus, { requestID: p.requestID, status }));
-    });
+    }, env.id);
   });
 
   ws.on(FRAME.OCSessionList, async (env) => {
@@ -310,7 +317,7 @@ function wireIncoming(
     tryOrReport(ws, state, "oc.session_list_failed", undefined, async () => {
       const sessions = await oc.listSessions();
       ws.send<OCSessionPayload>(reply(env, FRAME.OCSession, { requestID: p.requestID, sessions }));
-    });
+    }, env.id);
   });
 
   ws.on(FRAME.OCAbort, async (env) => {
@@ -318,7 +325,7 @@ function wireIncoming(
     tryOrReport(ws, state, "oc.abort_failed", p.sessionID, async () => {
       await oc.abortSession(p.sessionID);
       ws.send<OCAbortedPayload>(reply(env, FRAME.OCAborted, { sessionID: p.sessionID, requestID: p.requestID }));
-    });
+    }, env.id);
   });
 
   ws.on(FRAME.OCPrompt, async (env) => {
@@ -326,7 +333,7 @@ function wireIncoming(
     tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
       await oc.promptAsync(p.sessionID, p.parts, { noReply: p.noReply ?? false });
       ws.send<OCPromptedPayload>(reply(env, FRAME.OCPrompted, { sessionID: p.sessionID, requestID: p.requestID }));
-    });
+    }, env.id);
   });
 }
 
@@ -361,6 +368,15 @@ function reportError(
   requestID?: string,
 ): void {
   const message = err instanceof Error ? err.message : String(err);
+  // Surface the real stack in the gateway log: the bridge runs inside the
+  // gateway process, so a console.error lands in ~/Library/Logs/openclaw/
+  // gateway.log and shows the true root cause behind generic messages like
+  // "Unexpected server error".
+  if (err instanceof Error && err.stack !== undefined) {
+    console.log(`[wogo-bridge] ${code} (ctx=${context ?? ""}):\n${err.stack}`);
+  } else {
+    console.log(`[wogo-bridge] ${code} (ctx=${context ?? ""}): ${message}`);
+  }
   if (requestID === undefined && !state.claimErrorReport(code, message)) return;
   ws.send<ErrorPayload>({
     type: FRAME.Error,

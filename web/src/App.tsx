@@ -38,7 +38,7 @@ export function App() {
 
 function AppInner() {
     const { state, error } = useCentralState();
-    const { selectedPID, select } = useSelection(state);
+    const { selection, select } = useSelection(state);
     const { push, clear: clearNotification, active: systemNotification, history } = useNotifications();
     const [modal, setModal] = useState<ModalKind>(null);
     const [expandedAgent, setExpandedAgent] = useState<string | null>(() =>
@@ -50,13 +50,13 @@ function AppInner() {
 
     // Resolve the currently selected process (server value, then persisted).
     const activeProcess = useMemo(
-        () => findProcess(state, selectedPID ?? -1),
-        [state, selectedPID],
+        () => (selection ? findProcess(state, selection.agent, selection.pid) : null),
+        [state, selection],
     );
 
     const snapshot = useMemo(
-        () => snapshotForState(state, selectedPID),
-        [state, selectedPID],
+        () => snapshotForState(state, selection?.agent ?? null, selection?.pid ?? null),
+        [state, selection],
     );
     const flat = useMemo(() => flattenTree(snapshot), [snapshot]);
 
@@ -93,8 +93,8 @@ function AppInner() {
         }
     }, [error, state, systemNotification, clearNotification]);
 
-    const handleSelectProcess = (pid: number) => {
-        void select(pid);
+    const handleSelectProcess = (agent: string, pid: number) => {
+        void select(agent, pid);
     };
 
     const handleToggleAgent = (name: string) => {
@@ -140,7 +140,8 @@ function AppInner() {
             sidebar={
                 <AgentSidebar
                     agents={agents}
-                    selectedPID={selectedPID}
+                    selectedPID={selection?.pid ?? null}
+                    selectedAgent={selection?.agent ?? null}
                     onSelectProcess={handleSelectProcess}
                     onOpenSettings={() => setModal('settings')}
                     expandedAgent={expandedAgent}

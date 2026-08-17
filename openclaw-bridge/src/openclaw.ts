@@ -196,7 +196,7 @@ function asRecord(v: unknown): Record<string, unknown> | undefined {
 function titleFrom(entry: unknown): string | undefined {
   const rec = asRecord(entry);
   if (rec === undefined) return undefined;
-  const title = rec.title ?? rec.sessionName ?? rec.name;
+  const title = rec.label ?? rec.title ?? rec.sessionName ?? rec.name;
   return typeof title === "string" && title.length > 0 ? title : undefined;
 }
 

@@ -57,15 +57,17 @@ export function useCentralState(intervalMs = 1000): UseCentralStateResult {
 }
 
 /**
- * POSTs a process selection to /api/select. Used when the user picks a
- * different parent process from the agent picker.
+ * POSTs a process selection to /api/select. The agent is mandatory: the same
+ * parent PID can belong to several agents (e.g. PID 1 hosts both an openclaw
+ * gateway and a daemonized opencode bridge), so picking without an agent
+ * would resolve to the wrong process.
  */
-export async function selectProcess(parentPID: number): Promise<boolean> {
+export async function selectProcess(agent: string, parentPID: number): Promise<boolean> {
     try {
         const res = await fetch('/api/select', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ parentPID }),
+            body: JSON.stringify({ agent, parentPID }),
         });
         return res.ok;
     } catch {
@@ -113,39 +115,36 @@ export function allProcesses(state: CentralState | null): ProcessSummary[] {
     return state.processes ?? [];
 }
 
-/** Resolve a process by parentPID, or null. */
-export function findProcess(state: CentralState | null, pid: number): ProcessSummary | null {
-    return allProcesses(state).find((p) => p.parentPID === pid) ?? null;
-}
-
 /**
- * The server-reported selected PID. With the `agents` map contract the
- * selection lives per agent entry; fall back to the first non-zero one.
- * Legacy flat shape exposes it at the top level.
+ * Resolve a process by parentPID, optionally scoped to one agent. Without an
+ * agent the lookup is ambiguous when the same PID appears in several agents
+ * (e.g. PID 1 hosts both an openclaw gateway and a daemonized opencode
+ * bridge); prefer passing the agent and PID together.
  */
-export function serverSelectedPID(state: CentralState | null): number | null {
-    if (!state) return null;
-    if (state.agents && Object.keys(state.agents).length > 0) {
-        for (const a of Object.values(state.agents)) {
-            if (a.selectedPID && a.selectedPID > 0) return a.selectedPID;
-        }
-        return null;
-    }
-    return state.selectedPID || null;
+export function findProcess(
+    state: CentralState | null,
+    agent: string | null,
+    pid: number,
+): ProcessSummary | null {
+    const procs = allProcesses(state);
+    if (agent) return procs.find((p) => p.agent === agent && p.parentPID === pid) ?? null;
+    return procs.find((p) => p.parentPID === pid) ?? null;
 }
 
 /**
  * The session tree to display for the selected process. Prefers a per-agent
  * snapshot when the agents map provides one; otherwise falls back to the
- * shared snapshot.
+ * shared snapshot. The agent disambiguates processes that share a parent PID
+ * across different agent software.
  */
 export function snapshotForState(
     state: CentralState | null,
+    agent: string | null,
     selectedPID: number | null,
 ): SheetNode[] {
     if (!state) return [];
     if (state.agents && Object.keys(state.agents).length > 0) {
-        const proc = findProcess(state, selectedPID ?? serverSelectedPID(state) ?? -1);
+        const proc = findProcess(state, agent, selectedPID ?? -1);
         if (proc && state.agents[proc.agent]?.snapshot) {
             return state.agents[proc.agent]!.snapshot!;
         }
@@ -169,47 +168,72 @@ export function bridgeVersionFor(
 
 // --- Persistent process selection -------------------------------------------
 
-const SELECTION_KEY = 'wogo.selectedPID';
+const SELECTION_KEY = 'wogo.selectedProcess';
 
-/** Reads the persisted process selection, if any. */
-export function readPersistedPID(): number | null {
-    const raw = localStorage.getItem(SELECTION_KEY);
-    if (!raw) return null;
-    const n = Number(raw);
-    return Number.isFinite(n) && n > 0 ? n : null;
+/** A process selection is an (agent, parentPID) pair — the same PID can
+ *  belong to several agents, so the agent is part of the identity. */
+export interface Selection {
+    agent: string;
+    pid: number;
 }
 
-function persistPID(pid: number) {
-    localStorage.setItem(SELECTION_KEY, String(pid));
+/** Reads the persisted process selection, if any. */
+export function readPersistedSelection(): Selection | null {
+    const raw = localStorage.getItem(SELECTION_KEY);
+    if (!raw) return null;
+    const i = raw.indexOf(':');
+    if (i <= 0) return null;
+    const agent = raw.slice(0, i);
+    const n = Number(raw.slice(i + 1));
+    if (!agent || !Number.isFinite(n) || n <= 0) return null;
+    return { agent, pid: n };
+}
+
+function persistSelection(sel: Selection) {
+    localStorage.setItem(SELECTION_KEY, `${sel.agent}:${sel.pid}`);
 }
 
 /**
- * Returns the effective selected PID: persisted value when it still exists in
- * state, otherwise the server-provided selectedPID. Whenever a process is
- * switched, the choice is written to localStorage so it survives a reload.
+ * Returns the effective selected process: persisted value when it still
+ * exists in state, otherwise the server-provided selectedPID. Switching a
+ * process writes the choice to localStorage so it survives a reload.
  */
 export function useSelection(state: CentralState | null) {
-    const [localPID, setLocalPID] = useState<number | null>(readPersistedPID);
+    const [local, setLocal] = useState<Selection | null>(readPersistedSelection);
 
-    const serverPID = serverSelectedPID(state);
-    const known = new Set(allProcesses(state).map((p) => p.parentPID));
-    const persistedKnown = localPID !== null && known.has(localPID);
+    const server = serverSelection(state);
 
-    const effective: number | null = persistedKnown ? localPID : serverPID;
+    const effective: Selection | null = (() => {
+        if (!state) return local;
+        if (local && findProcess(state, local.agent, local.pid)) return local;
+        return server;
+    })();
 
-    const select = async (pid: number) => {
-        setLocalPID(pid);
-        persistPID(pid);
-        await selectProcess(pid);
+    const select = async (agent: string, pid: number) => {
+        const sel = { agent, pid };
+        setLocal(sel);
+        persistSelection(sel);
+        await selectProcess(agent, pid);
     };
 
-    // If the server no longer reports our selection, fall back to its value.
-    useEffect(() => {
-        if (localPID !== null && known.size > 0 && !known.has(localPID)) {
-            setLocalPID(null);
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [state]);
+    return { selection: effective, select };
+}
 
-    return { selectedPID: effective, select };
+/**
+ * The server-reported selected process: the first agent entry that has a
+ * nonzero selectedPID, matched back to that agent's process list. Returns
+ * null when nothing is selected on the server.
+ */
+function serverSelection(state: CentralState | null): Selection | null {
+    if (!state) return null;
+    if (state.agents && Object.keys(state.agents).length > 0) {
+        for (const a of Object.values(state.agents)) {
+            if (a.selectedPID && a.selectedPID > 0) {
+                return { agent: a.agent, pid: a.selectedPID };
+            }
+        }
+        return null;
+    }
+    if (state.selectedPID && state.selectedPID > 0) return { agent: '', pid: state.selectedPID };
+    return null;
 }
