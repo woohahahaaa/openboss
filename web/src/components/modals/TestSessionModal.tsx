@@ -3,6 +3,7 @@ import { ModalOverlay } from '@/components/ModalOverlay';
 import { formatDuration, type SheetNode } from '@/lib/types';
 import {
     abortSessionTest,
+    clearSessionTestLog,
     sendSessionTestMessage,
     type SessionTestEntry,
     type SessionTestResult,
@@ -22,7 +23,7 @@ const KIND_LABELS: Record<SessionTestEntry['kind'], string> = {
 };
 
 function formatClock(ts: number): string {
-    const d = new Date(ts);
+    const d = new Date(ts * 1000);
     const pad = (n: number) => String(n).padStart(2, '0');
     return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
@@ -49,6 +50,7 @@ export function TestSessionModal({
     const [text, setText] = useState(DEFAULT_TEST_TEXT);
     const [sendBusy, setSendBusy] = useState(false);
     const [terminateBusy, setTerminateBusy] = useState(false);
+    const [clearBusy, setClearBusy] = useState(false);
     const [sendResult, setSendResult] = useState<SessionTestResult | null>(null);
     const [abortResult, setAbortResult] = useState<SessionTestResult | null>(null);
     const [notFound, setNotFound] = useState(false);
@@ -57,11 +59,13 @@ export function TestSessionModal({
     const [logFailed, setLogFailed] = useState(false);
     const seenIds = useRef<Set<number>>(new Set());
     const logRef = useRef<HTMLDivElement>(null);
+    const pollGeneration = useRef(0);
 
     useEffect(() => {
         let cancelled = false;
 
         const poll = async () => {
+            const generation = pollGeneration.current;
             try {
                 const res = await fetch(
                     `/api/session/test/log?sessionID=${encodeURIComponent(node.sessionID)}`,
@@ -69,7 +73,7 @@ export function TestSessionModal({
                 );
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const data = (await res.json()) as { entries?: SessionTestEntry[] };
-                if (cancelled) return;
+                if (cancelled || generation !== pollGeneration.current) return;
                 setLogFailed(false);
                 const fresh = data.entries ?? [];
                 if (fresh.length > 0) {
@@ -85,7 +89,7 @@ export function TestSessionModal({
                     });
                 }
             } catch {
-                if (cancelled) return;
+                if (cancelled || generation !== pollGeneration.current) return;
                 setLogFailed(true);
             }
         };
@@ -132,10 +136,21 @@ export function TestSessionModal({
         });
     };
 
-    const handleClear = () => {
+    const handleClear = async () => {
+        if (clearBusy) return;
+        setClearBusy(true);
+        pollGeneration.current += 1;
+        const res = await clearSessionTestLog(node.sessionID);
+        if (!res.ok) {
+            setClearBusy(false);
+            push({ text: `日志清空失败：${res.message}`, kind: 'error' });
+            return;
+        }
+        pollGeneration.current += 1;
         seenIds.current.clear();
         setEntries([]);
         setLogFailed(false);
+        setClearBusy(false);
     };
 
     return (
@@ -205,7 +220,12 @@ export function TestSessionModal({
             <div className="wg-test-log-head">
                 <span className="wg-test-log-title">实时事件日志</span>
                 {logFailed && <span className="wg-test-log-fail">日志拉取失败</span>}
-                <button type="button" className="wg-test-clear" onClick={handleClear}>
+                <button
+                    type="button"
+                    className="wg-test-clear"
+                    disabled={clearBusy}
+                    onClick={() => void handleClear()}
+                >
                     清空
                 </button>
             </div>

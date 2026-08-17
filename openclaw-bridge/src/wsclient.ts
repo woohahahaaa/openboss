@@ -71,12 +71,17 @@ export class WsClient {
   send<P>(env: Envelope<P>): boolean {
     const ws = this.ws;
     if (ws === null || ws.readyState !== WebSocket.OPEN) {
+      // The socket is gone or half-open (e.g. the server process died
+      // without a clean close handshake). Kick the reconnect loop now
+      // instead of waiting for a close event that may never arrive.
+      this.retrySoon();
       return false;
     }
     try {
       ws.send(JSON.stringify(env));
       return true;
     } catch {
+      this.retrySoon();
       return false;
     }
   }
@@ -210,6 +215,26 @@ export class WsClient {
       clearTimeout(request.timer);
       request.reject(error);
     }
+  }
+
+  /** Schedule an immediate reconnect unless one is already pending. Used
+   *  when the socket is half-open and no close event is coming. */
+  private retrySoon(): void {
+    if (this.closedByUs) return;
+    if (this.ws !== null && this.ws.readyState !== WebSocket.CLOSED) {
+      // Half-open: drop the stale socket so connect() starts fresh.
+      try {
+        this.ws.close();
+      } catch {
+        // Already closing — fine.
+      }
+      this.ws = null;
+    }
+    if (this.retryTimer !== null) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.connect();
+    }, 0);
   }
 
   private scheduleRetry(): void {

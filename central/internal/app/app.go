@@ -76,6 +76,7 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/port"
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 	"github.com/woohahahaaa/wogo/central/internal/reminder"
+	"github.com/woohahahaaa/wogo/central/internal/runtime"
 	"github.com/woohahahaaa/wogo/central/internal/sheet"
 	"github.com/woohahahaaa/wogo/central/internal/wsserver"
 )
@@ -182,6 +183,17 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// from the sheet, as long as the bridge still reports them.
 	sessLog := NewEventLog()
 
+	// 4b. Runtime decision log. File-backed at ~/.wogo/runtime.log.json so
+	// the rolling history survives a central restart and every browser that
+	// opens the UI sees the same log. "Clearing" deletes the backing file,
+	// which is a real backend clear rather than a frontend-only no-op.
+	rtPath, err := runtime.Path()
+	if err != nil {
+		logf("runtime: path: %v (falling back)", err)
+		rtPath = filepath.Join(home, ".wogo", "runtime.log.json")
+	}
+	rtStore := runtime.New(rtPath)
+
 	// 4c. System notification history. Backed by ~/.wogo/notifications.json so
 	// the rolling history survives central restarts and is shared across every
 	// browser that opens the UI.
@@ -206,7 +218,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			logf("wsserver: %s", msg)
 			pushErr(errCh, msg)
 		},
-		OnActive: func(p protocol.ActivePayload) { handleActive(p, sh, sessLog) },
+		OnActive: func(p protocol.ActivePayload, agent string) { handleActive(p, agent, sh, sessLog) },
 		OnPause: func(p protocol.PausePayload) {
 			sh.Pause(p.SessionID, protocol.Now())
 			sessLog.Add(p.SessionID, "pause", "收到暂停信号 event.pause")
@@ -261,7 +273,6 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		// versions and snapshot are global (all agents share the central sheet
 		// and one bridge per agent); processes and selectedPID are per agent.
 		versions := ws.BridgeVersions()
-		snapshot := sh.Snapshot()
 		agents := make(map[string]any, len(versions))
 		for _, agent := range ws.Bridges() {
 			selPID, _ := ws.SelectedProcess(agent)
@@ -270,7 +281,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				"processes":   ws.ActiveProcesses(agent), // [] when no processes
 				"selectedPID": selPID,
 				"versions":    versions,
-				"snapshot":    snapshot,
+				"snapshot":    sh.SnapshotForAgent(agent),
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents})
@@ -452,6 +463,39 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if version == "" {
 			version = "unknown"
 		}
+		// OpenClaw plugins live under ~/.openclaw/extensions/<id>/, not the
+		// opencode-specific install layout Detect() resolves. Report the real
+		// path for the openclaw bridge instead of the opencode install plan.
+		if agent == "openclaw" {
+			ocHome, err := os.UserHomeDir()
+			if err != nil {
+				http.Error(w, "resolve home: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+			pluginDir := filepath.Join(ocHome, ".openclaw", "extensions", "wogo-bridge")
+			jsPath := filepath.Join(pluginDir, "dist", "index.js")
+			if _, statErr := os.Stat(jsPath); statErr != nil {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"version":     version,
+					"jsPath":      jsPath,
+					"installPath": pluginDir,
+					"jsSource":    "",
+				})
+				return
+			}
+			src, readErr := readFileCapped(jsPath, maxPluginBytes)
+			if readErr != nil {
+				http.Error(w, "read "+jsPath+": "+readErr.Error(), http.StatusInternalServerError)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"version":     version,
+				"jsPath":      jsPath,
+				"installPath": pluginDir,
+				"jsSource":    string(src),
+			})
+			return
+		}
 		plan, err := detectPlan()
 		if err != nil {
 			http.Error(w, pluginErrorText(err), http.StatusInternalServerError)
@@ -546,11 +590,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// 5i. Session-test event log: the web UI reads the classified events the
 	// bridge reported for a session so it can monitor which /WOGOPAUSE signal
 	// kind arrives (user input, pause, command, tool call, error).
-	ws.RegisterHandler("/api/session/test/log", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		sid := r.URL.Query().Get("sessionID")
-		_ = json.NewEncoder(w).Encode(map[string]any{"entries": sessLog.Entries(sid)})
-	})
+	ws.RegisterHandler("/api/session/test/log", sessionTestLogHandler(sessLog))
 
 	// 5j. Session-test send: inject a WOGO reminder into the session through
 	// the bridge that owns it, so the UI can verify messages reach the session.
@@ -670,16 +710,24 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		}
 	})
 
+	// 5n. Runtime decision log: GET returns every recorded system decision
+	// (poll outcomes, evictions, reminder sends/aborts), DELETE clears the log
+	// by removing the backing file, which is a real backend clear rather than
+	// a frontend-only no-op.
+	ws.RegisterHandler("/api/runtime/log", runtimeLogHandler(rtStore))
+
 	// 6. Reminder queue, fed by the poller, sending through the bridge.
 	sender := &wsSender{ws: ws, logf: logf}
 	rmdq := reminder.NewWithTemplate(sender, sh, cfg.ReminderLimit, cfg.ReminderText, logf)
+	rmdq.SetDecisionRecorder(rtStore)
 
 	// 7. Poller.
 	pol := poller.New(sh, ws, poller.PollerCfg{
-		PollIntervalSec:  cfg.PollIntervalSec,
-		ReminderLimit:    cfg.ReminderLimit,
-		PauseGraceMin:    cfg.PauseGraceMin,
+		PollIntervalSec: cfg.PollIntervalSec,
+		ReminderLimit:   cfg.ReminderLimit,
+		PauseGraceMin:   cfg.PauseGraceMin,
 	}, ov, rmdq, logf)
+	pol.SetDecisionRecorder(rtStore)
 
 	// Signal handling: cancel context on SIGINT/SIGTERM.
 	sigCh := make(chan os.Signal, 1)
@@ -725,7 +773,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	return nil
 }
 
-func handleActive(p protocol.ActivePayload, sh *sheet.Sheet, sessLog *EventLog) {
+func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessLog *EventLog) {
 	if p.User {
 		sh.Revive(p.SessionID)
 		sessLog.Add(p.SessionID, "user_input", "用户输入（新消息）")
@@ -739,7 +787,7 @@ func handleActive(p protocol.ActivePayload, sh *sheet.Sheet, sessLog *EventLog) 
 		// gets stamped.
 		ancestors = []string{p.ParentID}
 	}
-	sh.UpsertActive(p.SessionID, ancestors, protocol.Now())
+	sh.UpsertActiveFor(agent, p.SessionID, ancestors, protocol.Now())
 }
 
 // makeLogger returns a structured-logging callback that prints to stderr when
@@ -767,6 +815,44 @@ func pushErr(ch chan<- string, msg string) {
 func writeJSONError(w http.ResponseWriter, status int, message string) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "message": message})
+}
+
+func sessionTestLogHandler(log *EventLog) http.HandlerFunc {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		sessionID := r.URL.Query().Get("sessionID")
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"entries": log.Entries(sessionID)})
+		case http.MethodDelete:
+			if sessionID == "" {
+				writeJSONError(w, http.StatusBadRequest, "sessionID required")
+				return
+			}
+			log.Clear(sessionID)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		default:
+			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		}
+	})
+}
+
+// runtimeLogHandler serves the file-backed system decision log: GET returns
+// every recorded entry (oldest first), DELETE clears the log by removing the
+// backing file — a real backend clear rather than a frontend-only no-op.
+func runtimeLogHandler(store *runtime.Store) http.HandlerFunc {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"entries": store.List()})
+		case http.MethodDelete:
+			store.Clear()
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		default:
+			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		}
+	})
 }
 
 // errPump drains the errCh into a no-op loop; it keeps the writer side from

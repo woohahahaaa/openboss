@@ -1,17 +1,20 @@
 {
   "id": "wogo-bridge",
   "name": "WOGO Bridge",
-  "description": "Connects the WOGO Central watchdog to OpenClaw: reports session activity and injects reminders / aborts stale runs.",
+  "description": "Connects WOGO Central to OpenClaw: reports session activity, injects quiet-session reminders, and aborts stale agent runs.",
   "version": "0.1.0",
   "activation": {
     "onStartup": true
-  },
-  "contracts": {
-    "tools": ["wogo", "wogo_pause"]
   },
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
     "properties": {}
+  },
+  "contracts": {
+    "tools": [
+      "wogo",
+      "wogo_pause"
+    ]
   }
 }

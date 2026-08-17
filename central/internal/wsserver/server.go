@@ -56,8 +56,9 @@ type Config struct {
 	OnRegister func(protocol.RegisterPayload)
 	// OnUnregister fires when a bridge explicitly unregisters.
 	OnUnregister func(protocol.UnregisterPayload)
-	// OnActive fires for every observed session activity event.
-	OnActive func(protocol.ActivePayload)
+	// OnActive fires for every observed session activity event. The second
+	// argument is the agent software name of the reporting bridge.
+	OnActive func(protocol.ActivePayload, string)
 	// OnPause fires when a session reports itself paused.
 	OnPause func(protocol.PausePayload)
 	// OnCommand fires for user-typed slash-command invocations.
@@ -896,7 +897,7 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 			}
 			s.setDir(p.SessionID, p.Directory)
 			if s.cfg.OnActive != nil {
-				s.cfg.OnActive(p)
+				s.cfg.OnActive(p, c.agent)
 			}
 		}
 	case protocol.FrameEventPause:

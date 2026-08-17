@@ -125,6 +125,24 @@ export async function fetchSessionTestLog(sessionID: string): Promise<SessionTes
     }
 }
 
+export async function clearSessionTestLog(sessionID: string): Promise<SessionTestResult> {
+    try {
+        const res = await fetch(
+            `/api/session/test/log?sessionID=${encodeURIComponent(sessionID)}`,
+            { method: 'DELETE' },
+        );
+        const data = (await res.json().catch(() => null)) as
+            | { message?: string }
+            | null;
+        if (res.ok) {
+            return { ok: true, message: data?.message || 'ok', status: res.status };
+        }
+        return { ok: false, message: data?.message || '操作失败', status: res.status };
+    } catch {
+        return { ok: false, message: '网络错误' };
+    }
+}
+
 /** POST /api/session/test/send — { ok, message } carries the server result. */
 export async function sendSessionTestMessage(
     sessionID: string,
@@ -156,6 +174,51 @@ async function postSessionTestAction(
             return { ok: true, message: data?.message || 'ok', status: res.status };
         }
         return { ok: false, message: data?.message || '操作失败', status: res.status };
+    } catch {
+        return { ok: false, message: '网络错误' };
+    }
+}
+
+// --- Runtime log --------------------------------------------------------------
+// Backed by central's /api/runtime/log endpoints.
+
+/** One runtime event logged by the central backend (oldest first, capped at 500). */
+export interface RuntimeLogEntry {
+    id: number;
+    ts: number;
+    agent: string;
+    sessionID: string;
+    kind: string;
+    text: string;
+}
+
+/**
+ * GET /api/runtime/log — the backend runtime event log (oldest first, capped
+ * at 500). Returns [] on any failure so a stale or unreachable backend
+ * degrades to an empty log rather than an exception.
+ */
+export async function fetchRuntimeLog(): Promise<RuntimeLogEntry[]> {
+    try {
+        const res = await fetch('/api/runtime/log', { cache: 'no-store' });
+        if (!res.ok) return [];
+        const data = (await res.json()) as { entries?: RuntimeLogEntry[] };
+        return data.entries ?? [];
+    } catch {
+        return [];
+    }
+}
+
+/** DELETE /api/runtime/log — deletes the backend runtime log file. */
+export async function clearRuntimeLog(): Promise<{ ok: boolean; message: string }> {
+    try {
+        const res = await fetch('/api/runtime/log', { method: 'DELETE' });
+        const data = (await res.json().catch(() => null)) as
+            | { message?: string }
+            | null;
+        if (res.ok) {
+            return { ok: true, message: data?.message || 'ok' };
+        }
+        return { ok: false, message: data?.message || '清空失败' };
     } catch {
         return { ok: false, message: '网络错误' };
     }

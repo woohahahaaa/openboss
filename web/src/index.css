@@ -823,6 +823,9 @@
 }
 .wg-hl-input {
     position: relative;
+    height: auto;
+    resize: none;
+    overflow: hidden;
     background: transparent !important;
     color: transparent;
     caret-color: var(--foreground);

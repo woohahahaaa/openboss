@@ -1,15 +1,24 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import type { CentralState } from '@/lib/types';
-import { fetchConfig, saveConfig, restartCentral, type ConfigField } from '@/lib/api';
+import {
+    fetchConfig,
+    saveConfig,
+    restartCentral,
+    fetchRuntimeLog,
+    clearRuntimeLog,
+    type ConfigField,
+    type RuntimeLogEntry,
+} from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 
-type Tab = 'version' | 'config' | 'prompt';
+type Tab = 'version' | 'config' | 'prompt' | 'runtime';
 
 const TABS: { id: Tab; label: string }[] = [
     { id: 'version', label: '版本信息' },
     { id: 'config', label: '全局变量配置' },
     { id: 'prompt', label: '全局提示语' },
+    { id: 'runtime', label: '运行日志' },
 ];
 
 // Each placeholder is content-named; the server substitutes every occurrence
@@ -130,6 +139,7 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
                         )}
                         {tab === 'config' && <ConfigPanel />}
                         {tab === 'prompt' && <PromptPanel />}
+                        {tab === 'runtime' && <RuntimeLogPanel />}
                     </div>
                 </div>
             </div>
@@ -272,6 +282,19 @@ function HighlightedTextarea({
     const overlayRef = useRef<HTMLDivElement | null>(null);
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
+    // Grow the textarea to fit its content so the highlight overlay (inset:0
+    // on the wrapper) always spans exactly the visible text area. Without this
+    // the textarea keeps rows=20 and scrolls internally, while the overlay is
+    // stuck at the wrapper height — long text gets clipped at the bottom.
+    useLayoutEffect(() => {
+        const ta = textareaRef.current;
+        if (!ta) return;
+        ta.style.height = '0px';
+        const cs = getComputedStyle(ta);
+        const borderY = parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+        ta.style.height = `${ta.scrollHeight + borderY}px`;
+    }, [value]);
+
     const syncScroll = () => {
         const overlay = overlayRef.current;
         const ta = textareaRef.current;
@@ -375,6 +398,79 @@ function KV({ k, v }: { k: string; v: string }) {
         <div className="wg-kv">
             <span className="wg-kv-key">{k}</span>
             <span className="wg-kv-value">{v}</span>
+        </div>
+    );
+}
+
+function truncateSessionID(id: string): string {
+    return id.length > 24 ? `${id.slice(0, 24)}…` : id;
+}
+
+function formatRuntimeEntry(e: RuntimeLogEntry): string {
+    const time = new Date(e.ts * 1000).toLocaleTimeString();
+    const sid = e.sessionID ? truncateSessionID(e.sessionID) : '-';
+    const agent = e.agent || '-';
+    return `${time}  [${e.kind}]  ${agent}  ${sid}  ${e.text}`;
+}
+
+function RuntimeLogPanel() {
+    const [entries, setEntries] = useState<RuntimeLogEntry[] | null>(null);
+    const [msg, setMsg] = useState('');
+    const [clearing, setClearing] = useState(false);
+
+    useEffect(() => {
+        let cancelled = false;
+        const load = () => {
+            void fetchRuntimeLog().then((list) => {
+                if (!cancelled) setEntries(list);
+            });
+        };
+        load();
+        const timer = window.setInterval(load, 3000);
+        return () => {
+            cancelled = true;
+            window.clearInterval(timer);
+        };
+    }, []);
+
+    const handleClear = async () => {
+        if (clearing) return;
+        if (!window.confirm('确认清空全部运行日志？此操作会删除后端日志文件。')) return;
+        setClearing(true);
+        const res = await clearRuntimeLog();
+        setClearing(false);
+        setMsg(res.ok ? '日志已清空' : `清空失败：${res.message}`);
+        void fetchRuntimeLog().then((list) => setEntries(list));
+    };
+
+    const text = entries ? entries.map(formatRuntimeEntry).join('\n') : '';
+
+    return (
+        <div>
+            <div className="wg-section-title">运行日志</div>
+            {!entries ? (
+                <div className="wg-empty">加载中…</div>
+            ) : (
+                <textarea
+                    className="wg-input wg-textarea"
+                    readOnly
+                    spellCheck={false}
+                    placeholder={text ? '' : '暂无日志'}
+                    value={text}
+                    style={{ height: 480, resize: 'none' }}
+                />
+            )}
+            {msg && <div className="wg-msg">{msg}</div>}
+            <div className="wg-modal-actions-row">
+                <button
+                    type="button"
+                    className="wg-btn"
+                    onClick={() => void handleClear()}
+                    disabled={clearing}
+                >
+                    {clearing ? '清空中…' : '清空日志'}
+                </button>
+            </div>
         </div>
     );
 }

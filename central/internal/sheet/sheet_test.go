@@ -430,12 +430,45 @@ func TestMarkPollResultArchivedAlsoStampsMissingAt(t *testing.T) {
 	}
 }
 
-func TestMarkPollResultErrorDoesNotStampMissingAt(t *testing.T) {
+func TestMarkPollResultErrorStampsMissingAt(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("a", nil, 1000)
 	s.MarkPollResult("a", "error", false)
 	n, _ := s.Find("a")
-	if n.MissingAt != 0 {
-		t.Fatalf("error should not stamp MissingAt, got %d", n.MissingAt)
+	if n.MissingAt == 0 {
+		t.Fatal("error should stamp MissingAt so the session enters the eviction grace window")
+	}
+}
+
+func TestUpsertActiveForRecordsAgent(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActiveFor("openclaw", "s1", nil, 1000)
+	n, _ := s.Find("s1")
+	if n == nil || n.Agent != "openclaw" {
+		t.Fatalf("agent not recorded: %+v", n)
+	}
+}
+
+func TestSnapshotForAgentFiltersTrees(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActiveFor("opencode", "oc-root", nil, 1000)
+	s.UpsertActiveFor("opencode", "oc-child", []string{"oc-root"}, 1001)
+	s.UpsertActiveFor("openclaw", "cl-root", nil, 1002)
+	s.UpsertActiveFor("openclaw", "cl-child", []string{"cl-root"}, 1003)
+
+	oc := s.SnapshotForAgent("opencode")
+	if len(oc) != 1 || oc[0].SessionID != "oc-root" {
+		t.Fatalf("opencode snapshot wrong: %+v", oc)
+	}
+	if len(oc[0].Children) != 1 || oc[0].Children[0].SessionID != "oc-child" {
+		t.Fatalf("opencode subtree wrong: %+v", oc[0].Children)
+	}
+
+	cl := s.SnapshotForAgent("openclaw")
+	if len(cl) != 1 || cl[0].SessionID != "cl-root" {
+		t.Fatalf("openclaw snapshot wrong: %+v", cl)
+	}
+	if len(cl[0].Children) != 1 || cl[0].Children[0].SessionID != "cl-child" {
+		t.Fatalf("openclaw subtree wrong: %+v", cl[0].Children)
 	}
 }

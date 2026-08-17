@@ -135,8 +135,8 @@ func TestHandleActiveKeepsPausedSessionPausedForRepeatedAssistantEvents(t *testi
 	sh.Pause("S1", 2000)
 	log := NewEventLog()
 
-	handleActive(protocol.ActivePayload{SessionID: "S1"}, sh, log)
-	handleActive(protocol.ActivePayload{SessionID: "S1"}, sh, log)
+	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, log)
+	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, log)
 
 	n, ok := sh.Find("S1")
 	if !ok {
@@ -152,7 +152,7 @@ func TestHandleActiveRevivesPausedSessionForUserActivity(t *testing.T) {
 	sh.UpsertActive("S1", nil, 1000)
 	sh.Pause("S1", 2000)
 
-	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, sh, NewEventLog())
+	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog())
 
 	n, ok := sh.Find("S1")
 	if !ok {

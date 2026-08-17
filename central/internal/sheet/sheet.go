@@ -33,6 +33,9 @@ type QuietLookup interface {
 type Node struct {
 	// SessionID is the OpenCode session identifier; unique across the sheet.
 	SessionID string `json:"sessionID"`
+	// Agent is the agent software name (e.g. "opencode", "openclaw") whose
+	// bridge reported this session's activity.
+	Agent string `json:"agent,omitempty"`
 	// SessionName is the human-readable session title, when known.
 	SessionName string `json:"sessionName,omitempty"`
 	// Model is the model ID (providerID/modelID) used by the session, when known.
@@ -164,6 +167,45 @@ func (s *Sheet) Snapshot() []*Node {
 	return out
 }
 
+// SnapshotForAgent returns a snapshot restricted to the session trees
+// reported by one agent. Nodes belonging to other agents are excluded
+// entirely, so each agent's UI view shows only its own sessions.
+func (s *Sheet) SnapshotForAgent(agent string) []*Node {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	now := s.nowFn()
+	out := make([]*Node, 0, len(s.roots))
+	for _, r := range s.roots {
+		c := cloneNodeForAgent(r, nil, now, agent)
+		if c != nil {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// cloneNodeForAgent deep-copies n's subtree keeping only nodes owned by the
+// given agent; a subtree with no matching nodes yields nil. Caller holds s.mu.
+func cloneNodeForAgent(n *Node, parent *Node, now int64, agent string) *Node {
+	if n == nil {
+		return nil
+	}
+	c := *n
+	c.Parent = parent
+	c.LastActivityAgo = ageOf(n, now)
+	c.Children = nil
+	for _, ch := range n.Children {
+		cc := cloneNodeForAgent(ch, &c, now, agent)
+		if cc != nil {
+			c.Children = append(c.Children, cc)
+		}
+	}
+	if n.Agent != agent && len(c.Children) == 0 {
+		return nil
+	}
+	return &c
+}
+
 // cloneNode deep-copies n (and its subtree) with a refreshed idle age.
 func cloneNode(n *Node, parent *Node, now int64) *Node {
 	if n == nil {
@@ -233,6 +275,17 @@ func (s *Sheet) Find(id string) (*Node, bool) {
 // Self-references are ignored to keep a malformed bridge payload from
 // corrupting the sheet.
 func (s *Sheet) UpsertActive(id string, ancestors []string, now int64) *Node {
+	return s.upsertActiveLocked("", id, ancestors, now)
+}
+
+// UpsertActiveFor is UpsertActive with the reporting agent recorded on the
+// node (and on any ancestors created along the way). Central uses it to
+// bucket sessions per agent so each agent's sheet view stays separate.
+func (s *Sheet) UpsertActiveFor(agent, id string, ancestors []string, now int64) *Node {
+	return s.upsertActiveLocked(agent, id, ancestors, now)
+}
+
+func (s *Sheet) upsertActiveLocked(agent, id string, ancestors []string, now int64) *Node {
 	if id == "" {
 		return nil
 	}
@@ -251,8 +304,14 @@ func (s *Sheet) UpsertActive(id string, ancestors []string, now int64) *Node {
 			break
 		}
 		prev = s.ensureLocked(a, prev, now)
+		if agent != "" && prev.Agent == "" {
+			prev.Agent = agent
+		}
 	}
 	n := s.ensureLocked(id, prev, now)
+	if agent != "" && n.Agent == "" {
+		n.Agent = agent
+	}
 
 	for cur := n; cur != nil; cur = cur.Parent {
 		cur.lastActivityAt = now
@@ -326,7 +385,11 @@ func (s *Sheet) MarkPollResult(id, status string, ok bool) {
 		n.MissingAt = 0
 		return
 	}
-	if (status == "not_found" || status == "archived") && n.MissingAt == 0 {
+	// "not_found"/"archived"/"error" all mean the session is currently
+	// unreachable. Stamp MissingAt the first time so it enters the same
+	// grace window as paused sessions and is evicted once the window elapses,
+	// instead of staying on the sheet in an error state forever.
+	if (status == "not_found" || status == "archived" || status == "error") && n.MissingAt == 0 {
 		n.MissingAt = s.nowFn()
 	}
 }

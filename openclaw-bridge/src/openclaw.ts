@@ -9,7 +9,8 @@
 // handles it as an opaque string.
 
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry";
-import { abortEmbeddedAgentRun } from "openclaw/plugin-sdk/agent-harness-runtime";
+import { randomUUID } from "node:crypto";
+import { abortAgentHarnessRun } from "openclaw/plugin-sdk/agent-harness-runtime";
 import type {
   OCStatus,
   OCSession,
@@ -56,12 +57,12 @@ export class OpenClawRuntimeAdapter implements OpenClawAdapter {
   }
 
   private defaultAgentId(): string {
-    const identity = this.api.runtime.agent.resolveAgentIdentity(
-      this.api.config,
-    );
-    if (identity !== null && typeof identity === "object") {
-      const agentId = (identity as { agentId?: unknown }).agentId;
-      if (typeof agentId === "string" && agentId.length > 0) return agentId;
+    const list = this.api.config.agents?.list;
+    if (Array.isArray(list)) {
+      const def = list.find((a) => a.default === true) ?? list[0];
+      if (def !== undefined && typeof def.id === "string" && def.id.length > 0) {
+        return def.id;
+      }
     }
     return DEFAULT_AGENT_ID;
   }
@@ -85,10 +86,15 @@ export class OpenClawRuntimeAdapter implements OpenClawAdapter {
 
   async getSession(id: string): Promise<OCSession | undefined> {
     const agentId = this.agentIdFor(id);
-    const entry = this.api.runtime.agent.session.getSessionEntry({
-      agentId,
-      sessionKey: id,
-    });
+    let entry: unknown;
+    try {
+      entry = this.api.runtime.agent.session.getSessionEntry({
+        agentId,
+        sessionKey: id,
+      });
+    } catch {
+      return undefined;
+    }
     if (entry === undefined || entry === null) return undefined;
     return {
       id,
@@ -106,7 +112,7 @@ export class OpenClawRuntimeAdapter implements OpenClawAdapter {
   /** Abort the embedded agent run currently admitted on this session, if
    *  any. Returns false when there is no run to abort (idle session). */
   async abortSession(id: string): Promise<boolean> {
-    return abortEmbeddedAgentRun(id);
+    return abortAgentHarnessRun(id);
   }
 
   async resolveSessionTarget(
@@ -132,15 +138,51 @@ export class OpenClawRuntimeAdapter implements OpenClawAdapter {
       throw new Error("wogo: promptAsync only supports text parts");
     }
     const agentId = this.agentIdFor(id);
+    // runEmbeddedAgent wants the internal session UUID as sessionId, not the
+    // sessionKey (agent:main:...). Pass the full target so transcript routing
+    // stays pinned to the right session.
+    const target = this.lookupSession(agentId, id);
+    if (target === undefined) {
+      return false;
+    }
     const result = await this.api.runtime.agent.runEmbeddedAgent({
-      sessionId: id,
+      sessionId: target.sessionId,
       sessionKey: id,
       agentId,
+      config: this.api.config,
       workspaceDir: this.workspaceDir,
       prompt: text,
-      trigger: opts?.noReply === true ? "manual" : "manual",
+      trigger: "manual",
+      ...(target.provider !== undefined && target.model !== undefined
+        ? { provider: target.provider, model: target.model }
+        : {}),
+      timeoutMs: this.api.runtime.agent.resolveAgentTimeoutMs({
+        cfg: this.api.config,
+      }),
+      runId: randomUUID(),
     });
     return result !== undefined && result !== null;
+  }
+
+  private lookupSession(
+    agentId: string,
+    sessionKey: string,
+  ): { sessionId: string; provider?: string; model?: string } | undefined {
+    try {
+      const entry = this.api.runtime.agent.session.getSessionEntry({
+        agentId,
+        sessionKey,
+      });
+      const rec = asRecord(entry);
+      if (rec === undefined) return undefined;
+      const sid = rec.sessionId;
+      if (typeof sid !== "string" || sid.length === 0) return undefined;
+      const provider = typeof rec.modelProvider === "string" ? rec.modelProvider : undefined;
+      const model = typeof rec.model === "string" ? rec.model : undefined;
+      return { sessionId: sid, provider, model };
+    } catch {
+      return undefined;
+    }
   }
 }
 

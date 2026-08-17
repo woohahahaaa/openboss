@@ -86,6 +86,14 @@ func (l *EventLog) Entries(sessionID string) []EventEntry {
 	return out
 }
 
+// Clear removes the entries for one session without resetting the global event
+// ID sequence.
+func (l *EventLog) Clear(sessionID string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.sessions, sessionID)
+}
+
 // maybePruneLocked drops sessions whose last event is older than the idle
 // window, but only once the map has grown large enough to make a sweep worth
 // it. Caller must hold l.mu.

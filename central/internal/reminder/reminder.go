@@ -48,6 +48,13 @@ type SheetAPI interface {
 // Logger is the structured-logging callback the Queue uses.
 type Logger func(format string, args ...interface{})
 
+// DecisionRecorder is the optional hook that records each system decision into
+// the file-backed runtime log. agent is the caller label (e.g. "opencode"),
+// sessionID may be empty for global decisions. Implemented by the runtime.Store.
+type DecisionRecorder interface {
+	Add(agent, sessionID, kind, text string)
+}
+
 // Queue is a thread-safe FIFO of session IDs awaiting reminder dispatch. Each
 // session ID is enqueued at most once: a pending set deduplicates Enqueue calls
 // so a quiet session that qualifies on every poll cycle cannot stack up
@@ -55,9 +62,10 @@ type Logger func(format string, args ...interface{})
 type Queue struct {
 	sender Sender
 	sheet  SheetAPI
-	limit  int
-	tpl    string
-	logf   Logger
+	limit   int
+	tpl     string
+	logf    Logger
+	decisions DecisionRecorder
 
 	mu      sync.Mutex
 	items   []string
@@ -97,6 +105,12 @@ func NewWithTemplate(sender Sender, sh SheetAPI, limit int, tpl string, logf Log
 		wakeCh:  make(chan struct{}, 1),
 		now:     time.Now,
 	}
+}
+
+// SetDecisionRecorder installs the optional runtime-log hook. Nil-safe: the
+// queue runs identically without one.
+func (q *Queue) SetDecisionRecorder(d DecisionRecorder) {
+	q.decisions = d
 }
 
 // Enqueue adds a node to the queue. The node is read at dispatch time, not
@@ -193,6 +207,9 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 
 	nextCount := node.ReminderedCount + 1
 	if nextCount > q.limit {
+		if q.decisions != nil {
+			q.decisions.Add("", sessionID, "remind_skip", fmt.Sprintf("count=%d limit=%d", nextCount, q.limit))
+		}
 		return
 	}
 
@@ -202,13 +219,18 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	if err := q.sender.SendRemind(sendCtx, sessionID, text); err != nil {
 		sendCancel()
 		q.recordFailure(sessionID)
+		if q.decisions != nil {
+			q.decisions.Add("", sessionID, "remind_send_failed", err.Error())
+		}
 		q.logf("reminder: %s: send failed: %v", sessionID, err)
 		return
 	}
 	sendCancel()
-
 	newCount := q.sheet.IncReminderedCount(sessionID)
 	q.clearFailure(sessionID)
+	if q.decisions != nil {
+		q.decisions.Add("", sessionID, "remind_sent", fmt.Sprintf("count=%d limit=%d", newCount, q.limit))
+	}
 	if newCount < q.limit {
 		return
 	}
@@ -220,6 +242,9 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	}
 	abCancel()
 	q.sheet.Remove(sessionID)
+	if q.decisions != nil {
+		q.decisions.Add("", sessionID, "remind_aborted", "limit reached")
+	}
 }
 
 func (q *Queue) recordFailure(sessionID string) {

@@ -7,6 +7,7 @@ package poller
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -87,6 +88,13 @@ type Enqueuer interface {
 // Pass nil to silence the poller.
 type Logger func(format string, args ...interface{})
 
+// DecisionRecorder is the optional hook that records each system decision into
+// the file-backed runtime log. agent is the caller label (e.g. "opencode"),
+// sessionID may be empty for global decisions. Implemented by the runtime.Store.
+type DecisionRecorder interface {
+	Add(agent, sessionID, kind, text string)
+}
+
 // Poller drives the periodic existence-check loop. Construct with New, then
 // call Run in a dedicated goroutine; it returns when ctx is cancelled.
 type Poller struct {
@@ -96,6 +104,7 @@ type Poller struct {
 	enqueuer  Enqueuer
 	cfg       PollerCfg
 	logf      Logger
+	decisions DecisionRecorder
 }
 
 // New builds a Poller with the given dependencies. logf may be nil.
@@ -123,6 +132,12 @@ func New(s SheetAPI, b BridgeAPI, cfg PollerCfg, ov OverridesAPI, eq Enqueuer, l
 		cfg:       cfg,
 		logf:      logf,
 	}
+}
+
+// SetDecisionRecorder installs the optional runtime-log hook. Nil-safe: the
+// poller runs identically without one.
+func (p *Poller) SetDecisionRecorder(d DecisionRecorder) {
+	p.decisions = d
 }
 
 // Run blocks until ctx is cancelled, driving a poll cycle every PollIntervalSec.
@@ -166,6 +181,15 @@ func (p *Poller) pollOnce(ctx context.Context) {
 		return
 	}
 
+	// Build an id -> agent map so decisions can be attributed to the right
+	// agent in the runtime log.
+	agentByID := make(map[string]string, len(allIDs))
+	for _, id := range allIDs {
+		if n, ok := p.sheet.Find(id); ok {
+			agentByID[id] = n.Agent
+		}
+	}
+
 	// 2) Dispatch concurrent polls, capped by cfg.Concurrency.
 	type result struct {
 		id      string
@@ -199,20 +223,32 @@ func (p *Poller) pollOnce(ctx context.Context) {
 
 	// 3) Record poll outcomes on the sheet.
 	for r := range results {
-		if r.err != nil {
-			p.sheet.MarkPollResult(r.id, "error", false)
-			p.logf("poller: %s: %v", r.id, r.err)
-			continue
+	if r.err != nil {
+		p.sheet.MarkPollResult(r.id, "error", false)
+		if p.decisions != nil {
+			p.decisions.Add(agentByID[r.id], r.id, "poll_error", r.err.Error())
 		}
-		if r.session == nil {
-			p.sheet.MarkPollResult(r.id, "not_found", false)
-			continue
+		p.logf("poller: %s: %v", r.id, r.err)
+		continue
+	}
+	if r.session == nil {
+		p.sheet.MarkPollResult(r.id, "not_found", false)
+		if p.decisions != nil {
+			p.decisions.Add(agentByID[r.id], r.id, "poll", "not_found")
 		}
-		if r.session.Archived != nil && *r.session.Archived > 0 {
-			p.sheet.MarkPollResult(r.id, "archived", false)
-			continue
+		continue
+	}
+	if r.session.Archived != nil && *r.session.Archived > 0 {
+		p.sheet.MarkPollResult(r.id, "archived", false)
+		if p.decisions != nil {
+			p.decisions.Add(agentByID[r.id], r.id, "poll", "archived")
 		}
-		p.sheet.MarkPollResult(r.id, "ok", true)
+		continue
+	}
+	p.sheet.MarkPollResult(r.id, "ok", true)
+		if p.decisions != nil {
+			p.decisions.Add(agentByID[r.id], r.id, "poll", "ok")
+		}
 		if r.session.Title != "" {
 			p.sheet.UpdateSessionName(r.id, r.session.Title)
 		}
@@ -251,6 +287,9 @@ func (p *Poller) walkAndEnqueue(n *sheet.Node) {
 	if deadline > 0 {
 		if time.Now().Unix()-deadline >= int64(p.cfg.PauseGraceMin)*60 {
 			p.sheet.Remove(n.SessionID)
+			if p.decisions != nil {
+				p.decisions.Add(n.Agent, n.SessionID, "evict", "grace elapsed")
+			}
 		}
 		return
 	}
@@ -271,6 +310,10 @@ func (p *Poller) walkAndEnqueue(n *sheet.Node) {
 		n.ReminderedCount < p.cfg.ReminderLimit &&
 		len(n.Children) == 0 {
 		p.enqueuer.Enqueue(n)
+		if p.decisions != nil {
+			p.decisions.Add(n.Agent, n.SessionID, "enqueue",
+				fmt.Sprintf("quiet %ds>=%ds count=%d limit=%d", n.LastActivityAgo, n.QuietSeconds, n.ReminderedCount, p.cfg.ReminderLimit))
+		}
 	}
 }
 

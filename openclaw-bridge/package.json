@@ -7,6 +7,7 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc -p tsconfig.json && openclaw plugins build --entry ./dist/index.js",
+    "test": "tsc -p tsconfig.json && node --test test/*.test.mjs",
     "validate": "openclaw plugins validate --entry ./dist/index.js",
     "typecheck": "tsc --noEmit"
   },
@@ -21,7 +22,9 @@
     "@types/node": "^22.0.0"
   },
   "openclaw": {
-    "extensions": ["./dist/index.js"],
+    "extensions": [
+      "./dist/index.js"
+    ],
     "compat": {
       "pluginApi": ">=2026.3.24-beta.2",
       "minGatewayVersion": "2026.3.24-beta.2"
