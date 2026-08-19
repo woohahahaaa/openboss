@@ -309,8 +309,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	})
 	ws.RegisterHandler("/api/select", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Agent     string `json:"agent"`
-			ParentPID int    `json:"parentPID"`
+			Agent string `json:"agent"`
+			PID   int    `json:"pid"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "bad body", http.StatusBadRequest)
@@ -319,7 +319,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if req.Agent == "" {
 			req.Agent = "opencode" // legacy clients omit the agent
 		}
-		if !ws.SelectProcess(req.Agent, req.ParentPID) {
+		if !ws.SelectProcess(req.Agent, req.PID) {
 			http.Error(w, "process not found", http.StatusNotFound)
 			return
 		}

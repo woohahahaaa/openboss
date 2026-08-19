@@ -36,11 +36,11 @@ export function AgentSidebar({
     const settingsEntry = settingsAgent
         ? agents.find((a) => a.name === settingsAgent) ?? null
         : null;
-    // Shared bridge version map: parentPID → version for every active process.
+    // Shared bridge version map: pid → version for every active process.
     const settingsVersions = (() => {
         if (!settingsEntry?.version) return undefined;
         const map: Record<number, string> = {};
-        for (const p of settingsEntry.processes) map[p.parentPID] = settingsEntry.version;
+        for (const p of settingsEntry.processes) map[p.pid] = settingsEntry.version;
         return map;
     })();
 
@@ -55,9 +55,9 @@ export function AgentSidebar({
                         agents.map((agent) => {
                             const isOpen = effective === agent.name;
                             // The currently monitored process for this agent — if its
-                            // parentPID matches the global selection for this agent.
+                            // pid matches the global selection for this agent.
                             const activeProc = agent.processes.find(
-                                (p) => p.parentPID === selectedPID && agent.name === selectedAgent
+                                (p) => p.pid === selectedPID && agent.name === selectedAgent
                             );
                             return (
                                 <div key={agent.name} className="wg-agent">
@@ -67,7 +67,7 @@ export function AgentSidebar({
                                             toggle(agent.name);
                                             const target = activeProc ?? agent.processes[0];
                                             if (target) {
-                                                onSelectProcess(agent.name, target.parentPID);
+                                                onSelectProcess(agent.name, target.pid);
                                             }
                                         }}
                                     >
@@ -87,7 +87,7 @@ export function AgentSidebar({
                                             <span className="wg-agent-collapsed">
                                                 {activeProc && (
                                                     <span className="wg-proc-id">
-                                                        [PID {activeProc.parentPID}]
+                                                        [PID {activeProc.pid}]
                                                     </span>
                                                 )}
                                                 <span className="wg-agent-count">
@@ -128,19 +128,19 @@ export function AgentSidebar({
                                                 </div>
                                             ) : (
                                                 agent.processes.map((p) => {
-                                                    const active = p.parentPID === selectedPID && agent.name === selectedAgent;
+                                                    const active = p.pid === selectedPID && agent.name === selectedAgent;
                                                     return (
                                                         <div
-                                                            key={p.parentPID}
+                                                            key={p.pid}
                                                             className={`wg-proc ${active ? 'active' : ''}`}
-                                                            onClick={() => onSelectProcess(agent.name, p.parentPID)}
-                                                            title={`${agent.name} PID ${p.parentPID}`}
+                                                            onClick={() => onSelectProcess(agent.name, p.pid)}
+                                                            title={`${agent.name} PID ${p.pid}`}
                                                         >
                                                             <span
                                                                 className={`wg-proc-marker ${active ? 'active' : ''}`}
                                                             />
                                                             <span className="wg-proc-name">{agent.name}</span>
-                                                            <span className="wg-proc-id">PID {p.parentPID}</span>
+                                                            <span className="wg-proc-id">PID {p.pid}</span>
                                                         </div>
                                                     );
                                                 })

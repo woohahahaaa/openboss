@@ -15,7 +15,7 @@ import (
 func TestAnyBridgePauseTriggersOnPause(t *testing.T) {
 	s := New(Config{})
 	regA := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/a", BridgeInstanceID: "b1"}
-	regB := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 200, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"}
+	regB := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"}
 	wsA := mustRegisterBridge(t, s, regA)
 	wsB := mustRegisterBridge(t, s, regB)
 
@@ -72,7 +72,7 @@ func TestAnyBridgePauseTriggersOnPause(t *testing.T) {
 func TestActiveDoesNotStealOwner(t *testing.T) {
 	s := New(Config{})
 	regA := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/a", BridgeInstanceID: "b1"}
-	regB := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 200, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"}
+	regB := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"}
 	wsA := mustRegisterBridge(t, s, regA)
 	wsB := mustRegisterBridge(t, s, regB)
 

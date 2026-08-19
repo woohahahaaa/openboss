@@ -13,7 +13,7 @@ export interface AgentSettingsModalProps {
     agent: string;
     /** Active processes for this agent — one row per process. Empty when opened standalone. */
     processes?: ProcessSummary[];
-    /** Per-process bridge version, keyed by parentPID. */
+    /** Per-process bridge version, keyed by process pid. */
     processVersions?: Record<number, string>;
     /** Fallback version when a process has no per-process entry. */
     defaultVersion?: string;
@@ -67,7 +67,7 @@ export function AgentSettingsModal({
     const [downloadResult, setDownloadResult] = useState<{ ok: boolean; text: string } | null>(null);
 
     const versionFor = (p: ProcessSummary): string | null =>
-        processVersions?.[p.parentPID] ?? defaultVersion ?? null;
+        processVersions?.[p.pid] ?? defaultVersion ?? null;
 
     useEffect(() => {
         if (view !== 'detail') return;
@@ -196,7 +196,7 @@ export function AgentSettingsModal({
         body = (
             <div className="wg-agp-detail">
                 <div className="wg-agp-subhead">
-                    {active ? `${active.agent} PID ${active.parentPID}` : agent} · 安装详情
+                        {active ? `${active.agent} PID ${active.pid}` : agent} · 安装详情
                 </div>
                 {detailState === 'loading' && <div className="wg-agp-loading">加载中…</div>}
                 {detailState === 'error' && (
@@ -236,7 +236,7 @@ export function AgentSettingsModal({
         body = (
             <div className="wg-agp-reinstall">
                 <div className="wg-agp-subhead">
-                    {active ? `${active.agent} PID ${active.parentPID}` : agent} · 重新安装
+                        {active ? `${active.agent} PID ${active.pid}` : agent} · 重新安装
                 </div>
                 {reinstallMode === 'choose' && (
                     <div className="wg-agp-chooser">
@@ -310,10 +310,10 @@ export function AgentSettingsModal({
                     )
                 ) : (
                     processes.map((p) => (
-                        <div key={p.parentPID} className="wg-agp-row">
+                        <div key={p.pid} className="wg-agp-row">
                             <div className="wg-agp-identity">
                                 <span className="wg-agp-name">{p.agent}</span>
-                                <span className="wg-agp-pid">PID {p.parentPID}</span>
+                                <span className="wg-agp-pid">PID {p.pid}</span>
                             </div>
                             <div className="wg-agp-row-right">
                                 {versionFor(p) && (
@@ -324,7 +324,7 @@ export function AgentSettingsModal({
                                         type="button"
                                         className="wg-agp-action"
                                         onClick={() => openDetail(p)}
-                                        aria-label={`查看 ${p.agent} PID ${p.parentPID} 详情`}
+                                        aria-label={`查看 ${p.agent} PID ${p.pid} 详情`}
                                     >
                                         详情
                                     </button>

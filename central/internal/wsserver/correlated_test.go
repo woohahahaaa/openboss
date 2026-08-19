@@ -11,7 +11,7 @@ import (
 func TestSendToOwnerRequestWaitsForReminderAck(t *testing.T) {
 	s := New(Config{})
 	owner := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "owner"})
-	other := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 11, ParentProcessId: 20, Directory: "/b", BridgeInstanceID: "other"})
+	other := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/b", BridgeInstanceID: "other"})
 	s.setOwner("S1", s.active["opencode"][0])
 
 	result := make(chan error, 1)

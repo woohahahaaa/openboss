@@ -17,7 +17,7 @@ export interface SheetNode {
 
 export interface ProcessSummary {
     agent: string;
-    parentPID: number;
+    pid: number;
     bridgeCount: number;
     startedAtMs: number;
 }

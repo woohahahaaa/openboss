@@ -58,16 +58,16 @@ export function useCentralState(intervalMs = 1000): UseCentralStateResult {
 
 /**
  * POSTs a process selection to /api/select. The agent is mandatory: the same
- * parent PID can belong to several agents (e.g. PID 1 hosts both an openclaw
- * gateway and a daemonized opencode bridge), so picking without an agent
- * would resolve to the wrong process.
+ * PID can belong to several agents (e.g. PID 1 hosts both an openclaw gateway
+ * and a daemonized opencode bridge), so picking without an agent would
+ * resolve to the wrong process.
  */
-export async function selectProcess(agent: string, parentPID: number): Promise<boolean> {
+export async function selectProcess(agent: string, pid: number): Promise<boolean> {
     try {
         const res = await fetch('/api/select', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ agent, parentPID }),
+            body: JSON.stringify({ agent, pid }),
         });
         return res.ok;
     } catch {
@@ -116,10 +116,10 @@ export function allProcesses(state: CentralState | null): ProcessSummary[] {
 }
 
 /**
- * Resolve a process by parentPID, optionally scoped to one agent. Without an
- * agent the lookup is ambiguous when the same PID appears in several agents
- * (e.g. PID 1 hosts both an openclaw gateway and a daemonized opencode
- * bridge); prefer passing the agent and PID together.
+ * Resolve a process by PID, optionally scoped to one agent. Without an agent
+ * the lookup is ambiguous when the same PID appears in several agents (e.g.
+ * PID 1 hosts both an openclaw gateway and a daemonized opencode bridge);
+ * prefer passing the agent and PID together.
  */
 export function findProcess(
     state: CentralState | null,
@@ -127,8 +127,8 @@ export function findProcess(
     pid: number,
 ): ProcessSummary | null {
     const procs = allProcesses(state);
-    if (agent) return procs.find((p) => p.agent === agent && p.parentPID === pid) ?? null;
-    return procs.find((p) => p.parentPID === pid) ?? null;
+    if (agent) return procs.find((p) => p.agent === agent && p.pid === pid) ?? null;
+    return procs.find((p) => p.pid === pid) ?? null;
 }
 
 /**
@@ -156,8 +156,8 @@ export function snapshotForState(
 
 const SELECTION_KEY = 'wogo.selectedProcess';
 
-/** A process selection is an (agent, parentPID) pair — the same PID can
- *  belong to several agents, so the agent is part of the identity. */
+/** A process selection is an (agent, pid) pair — the same PID can belong to
+ *  several agents, so the agent is part of the identity. */
 export interface Selection {
     agent: string;
     pid: number;

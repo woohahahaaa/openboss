@@ -6,29 +6,31 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 )
 
-func TestProcessListLockedGroupsByParentPID(t *testing.T) {
+// Bridges run in-process inside the agent, so the agent process PID is the
+// bridge PID; multiple workspaces of one agent share it.
+func TestProcessListLockedGroupsByProcessPID(t *testing.T) {
 	conns := []*conn{
 		{register: &protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/a", BridgeInstanceID: "b1"}},
-		{register: &protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 200, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"}},
+		{register: &protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"}},
 		{register: &protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 300, ParentProcessId: 9001, Directory: "/c", BridgeInstanceID: "b3"}},
-		{register: &protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 400, ParentProcessId: 0, Directory: "/d", BridgeInstanceID: "b4"}},
+		{register: &protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 0, ParentProcessId: 400, Directory: "/d", BridgeInstanceID: "b4"}},
 	}
 	procs := processListLocked(conns, "opencode")
 	if len(procs) != 3 {
-		t.Fatalf("process count = %d, want 3 (two share 9000)", len(procs))
+		t.Fatalf("process count = %d, want 3 (two share 100)", len(procs))
 	}
 	byPID := map[int]int{}
 	for _, p := range procs {
-		byPID[p.ParentPID] = p.BridgeCount
+		byPID[p.PID] = p.BridgeCount
 	}
-	if byPID[9000] != 2 {
-		t.Errorf("parent 9000 bridge count = %d, want 2", byPID[9000])
+	if byPID[100] != 2 {
+		t.Errorf("process 100 bridge count = %d, want 2", byPID[100])
 	}
-	if byPID[9001] != 1 {
-		t.Errorf("parent 9001 bridge count = %d, want 1", byPID[9001])
+	if byPID[300] != 1 {
+		t.Errorf("process 300 bridge count = %d, want 1", byPID[300])
 	}
 	if byPID[400] != 1 {
-		t.Errorf("fallback parent (bridge pid) count = %d, want 1", byPID[400])
+		t.Errorf("fallback process (parent pid) count = %d, want 1", byPID[400])
 	}
 }
 
@@ -41,8 +43,8 @@ func TestProcessListLockedSortedNewestFirst(t *testing.T) {
 	if len(procs) != 2 {
 		t.Fatalf("process count = %d, want 2", len(procs))
 	}
-	if procs[0].ParentPID != 2000 {
-		t.Errorf("first process = %d, want 2000 (highest PID first)", procs[0].ParentPID)
+	if procs[0].PID != 200 {
+		t.Errorf("first process = %d, want 200 (highest PID first)", procs[0].PID)
 	}
 }
 
@@ -56,18 +58,18 @@ func TestSelectedProcessFallsBackToNewest(t *testing.T) {
 	s.mu.Unlock()
 
 	pid, bridges := s.SelectedProcess("opencode")
-	if pid != 2000 {
-		t.Errorf("selected = %d, want 2000 (newest fallback)", pid)
+	if pid != 200 {
+		t.Errorf("selected = %d, want 200 (newest fallback)", pid)
 	}
 	if len(bridges) != 1 {
 		t.Errorf("bridge count = %d, want 1", len(bridges))
 	}
 
-	if !s.SelectProcess("opencode", 1000) {
-		t.Fatal("SelectProcess(1000) failed")
+	if !s.SelectProcess("opencode", 100) {
+		t.Fatal("SelectProcess(100) failed")
 	}
 	pid, _ = s.SelectedProcess("opencode")
-	if pid != 1000 {
-		t.Errorf("selected after switch = %d, want 1000", pid)
+	if pid != 100 {
+		t.Errorf("selected after switch = %d, want 100", pid)
 	}
 }

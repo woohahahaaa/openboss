@@ -283,6 +283,7 @@
 /* Sidebar footer action rows (settings / notifications). Sized to
    mirror .wg-helpbar so the two buttons read as one bottom row. */
 .wg-sidebar-link {
+    flex: 1;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -558,12 +559,15 @@
     border-bottom: 0;
 }
 .wg-kv-key {
-    color: var(--muted-foreground);
-    width: 140px;
+    color: var(--foreground);
+    /* Same label column as .wg-vp-plugin-name so version values in the
+       VersionPanel line up vertically across KV and plugin rows. */
+    width: 190px;
     flex-shrink: 0;
 }
 .wg-kv-value {
     flex: 1;
+    color: var(--muted-foreground);
     overflow-wrap: anywhere;
 }
 .wg-section-title {
@@ -1073,11 +1077,6 @@
     cursor: pointer;
     user-select: none;
 }
-.wg-helpbar-bell:hover {
-    color: var(--foreground);
-    background: var(--muted);
-}
-
 .wg-helpbar-msg {
     color: black;
     font-weight: 600;
@@ -1102,6 +1101,12 @@
 .wg-helpbar[data-kind='success'] {
     background: oklch(0.8 0.17 150);
     color: black;
+}
+
+/* Whole-bar hover highlight, matching .wg-sidebar-link. Neutral state only —
+   active error/success notices keep their status tint. */
+.wg-helpbar[data-kind='none']:hover {
+    background: var(--sidebar-accent);
 }
 
 /* ---- iPad viewport-height fix ---- */
@@ -1406,16 +1411,15 @@
     border-bottom: 0;
 }
 .wg-vp-plugin-name {
-    font-weight: 600;
     /* Fixed label column so every row's version number starts on the same
        vertical line regardless of plugin name length. */
     min-width: 190px;
     white-space: nowrap;
+    color: var(--foreground);
 }
 .wg-vp-plugin-status {
     flex: 1;
     color: var(--muted-foreground);
-    font-size: 13px;
     overflow-wrap: anywhere;
 }
 

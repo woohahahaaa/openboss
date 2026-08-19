@@ -138,8 +138,8 @@ type Server struct {
 	mu       sync.RWMutex
 	active   map[string][]*conn // agent name -> its bridge connections (one per workspace)
 	dupCount int
-	// selectedProcess holds the parent process PID (the OpenCode process that
-	// hosts one or more workspace bridges) that the poller and other
+	// selectedProcess holds the agent process PID (the bridge PID, since
+	// bridges run in-process inside the agent) that the poller and other
 	// subsystems should target, keyed by agent. 0 means no selection.
 	selectedProcess map[string]int
 	pending         map[string]pendingRequest
@@ -290,44 +290,46 @@ type BridgeSummary struct {
 	StartedAtMs int64
 }
 
-// ProcessSummary holds the TUI-renderable info for one OpenCode process: the
-// parent process PID shared by one or more workspace bridges. Version is the
-// bridge version reported by the process's bridges (first non-empty); different
+// ProcessSummary holds the TUI-renderable info for one agent process: the
+// agent process PID (process.pid of the bridge, which runs in-process inside
+// the agent) shared by one or more workspace bridges. Version is the bridge
+// version reported by the process's bridges (first non-empty); different
 // processes of the same agent may run different bridge versions.
 type ProcessSummary struct {
 	Agent       string `json:"agent"`
-	ParentPID   int    `json:"parentPID"`
+	PID         int    `json:"pid"`
 	BridgeCount int    `json:"bridgeCount"`
 	StartedAtMs int64  `json:"startedAtMs"`
 	Version     string `json:"version"`
 }
 
-// ActiveProcesses returns the distinct OpenCode processes (parent PIDs) for
-// the agent, sorted by parent PID descending (newest first). Each entry
-// carries how many workspace bridges it hosts.
+// ActiveProcesses returns the distinct agent processes (bridge PIDs) for the
+// agent, sorted by PID descending (newest first). Each entry carries how many
+// workspace bridges it hosts.
 func (s *Server) ActiveProcesses(agent string) []ProcessSummary {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return processListLocked(s.active[agent], agent)
 }
 
-// processListLocked groups the connections of one agent by parent PID.
-// Caller holds s.mu (read).
+// processListLocked groups the connections of one agent by bridge PID (the
+// agent process itself, since bridges run in-process). Caller holds s.mu
+// (read).
 func processListLocked(list []*conn, agent string) []ProcessSummary {
-	byParent := make(map[int]ProcessSummary)
+	byPID := make(map[int]ProcessSummary)
 	for _, c := range list {
 		if c.register == nil {
 			continue
 		}
-		pp := int(c.register.ParentProcessId)
+		pp := int(c.register.BridgeProcessId)
 		if pp <= 0 {
-			// No parent PID reported; fall back to the bridge PID so the
+			// No bridge PID reported; fall back to the parent PID so the
 			// process still shows up in the picker.
-			pp = int(c.register.BridgeProcessId)
+			pp = int(c.register.ParentProcessId)
 		}
-		ps := byParent[pp]
+		ps := byPID[pp]
 		ps.Agent = agent
-		ps.ParentPID = pp
+		ps.PID = pp
 		ps.BridgeCount++
 		if c.register.StartedAtUnixMs > ps.StartedAtMs {
 			ps.StartedAtMs = c.register.StartedAtUnixMs
@@ -335,15 +337,15 @@ func processListLocked(list []*conn, agent string) []ProcessSummary {
 		if ps.Version == "" {
 			ps.Version = c.register.Version
 		}
-		byParent[pp] = ps
+		byPID[pp] = ps
 	}
-	out := make([]ProcessSummary, 0, len(byParent))
-	for _, ps := range byParent {
+	out := make([]ProcessSummary, 0, len(byPID))
+	for _, ps := range byPID {
 		out = append(out, ps)
 	}
 	for i := 0; i < len(out); i++ {
 		for j := i + 1; j < len(out); j++ {
-			if out[j].ParentPID > out[i].ParentPID {
+			if out[j].PID > out[i].PID {
 				out[i], out[j] = out[j], out[i]
 			}
 		}
@@ -385,10 +387,11 @@ func (s *Server) ActiveBridges() []BridgeSummary {
 	return out
 }
 
-// SelectProcess sets the selected OpenCode process for an agent. The caller
-// provides the parent process PID to select. Returns false when no bridge of
-// that process is connected.
-func (s *Server) SelectProcess(agent string, parentPID int) bool {
+// SelectProcess sets the selected agent process for an agent. The caller
+// provides the agent process PID (the bridge PID, since bridges run
+// in-process) to select. Returns false when no bridge of that process is
+// connected.
+func (s *Server) SelectProcess(agent string, pid int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	list, ok := s.active[agent]
@@ -396,16 +399,16 @@ func (s *Server) SelectProcess(agent string, parentPID int) bool {
 		return false
 	}
 	for _, c := range list {
-		if c.register != nil && int(c.register.ParentProcessId) == parentPID {
-			s.selectedProcess[agent] = parentPID
+		if c.register != nil && int(c.register.BridgeProcessId) == pid {
+			s.selectedProcess[agent] = pid
 			return true
 		}
 	}
 	return false
 }
 
-// SelectedProcess returns the currently selected OpenCode process for the
-// agent: its parent PID and the list of bridge connections that belong to it.
+// SelectedProcess returns the currently selected agent process for the agent:
+// its process PID and the list of bridge connections that belong to it.
 // Falls back to the newest process when nothing is selected or the selected
 // one vanished.
 func (s *Server) SelectedProcess(agent string) (int, []BridgeSummary) {
@@ -416,12 +419,12 @@ func (s *Server) SelectedProcess(agent string) (int, []BridgeSummary) {
 		return 0, nil
 	}
 	selPID := s.selectedProcess[agent]
-	if selPID <= 0 || !hasParentLocked(list, selPID) {
+	if selPID <= 0 || !hasProcessLocked(list, selPID) {
 		procs := processListLocked(list, agent)
 		if len(procs) == 0 {
 			return 0, nil
 		}
-		selPID = procs[0].ParentPID // newest (highest PID)
+		selPID = procs[0].PID // newest (highest PID)
 		s.selectedProcess[agent] = selPID
 	}
 	var bridges []BridgeSummary
@@ -429,9 +432,9 @@ func (s *Server) SelectedProcess(agent string) (int, []BridgeSummary) {
 		if c.register == nil {
 			continue
 		}
-		pp := int(c.register.ParentProcessId)
+		pp := int(c.register.BridgeProcessId)
 		if pp <= 0 {
-			pp = int(c.register.BridgeProcessId)
+			pp = int(c.register.ParentProcessId)
 		}
 		if pp != selPID {
 			continue
@@ -450,18 +453,18 @@ func (s *Server) SelectedProcess(agent string) (int, []BridgeSummary) {
 	return selPID, bridges
 }
 
-// hasParentLocked reports whether any connection of the list belongs to the
-// given parent process PID. Caller holds s.mu (read).
-func hasParentLocked(list []*conn, parentPID int) bool {
+// hasProcessLocked reports whether any connection of the list belongs to the
+// given agent process PID. Caller holds s.mu (read).
+func hasProcessLocked(list []*conn, pid int) bool {
 	for _, c := range list {
 		if c.register == nil {
 			continue
 		}
-		pp := int(c.register.ParentProcessId)
+		pp := int(c.register.BridgeProcessId)
 		if pp <= 0 {
-			pp = int(c.register.BridgeProcessId)
+			pp = int(c.register.ParentProcessId)
 		}
-		if pp == parentPID {
+		if pp == pid {
 			return true
 		}
 	}
@@ -473,10 +476,10 @@ func hasParentLocked(list []*conn, parentPID int) bool {
 func (s *Server) pickAgentAndProcess() (string, int) {
 	if list, ok := s.active["opencode"]; ok && len(list) > 0 {
 		selPID := s.selectedProcess["opencode"]
-		if selPID <= 0 || !hasParentLocked(list, selPID) {
+		if selPID <= 0 || !hasProcessLocked(list, selPID) {
 			procs := processListLocked(list, "opencode")
 			if len(procs) > 0 {
-				selPID = procs[0].ParentPID
+				selPID = procs[0].PID
 			}
 		}
 		return "opencode", selPID
@@ -484,10 +487,10 @@ func (s *Server) pickAgentAndProcess() (string, int) {
 	for agent, list := range s.active {
 		if len(list) > 0 {
 			selPID := s.selectedProcess[agent]
-			if selPID <= 0 || !hasParentLocked(list, selPID) {
+			if selPID <= 0 || !hasProcessLocked(list, selPID) {
 				procs := processListLocked(list, agent)
 				if len(procs) > 0 {
-					selPID = procs[0].ParentPID
+					selPID = procs[0].PID
 				}
 			}
 			return agent, selPID
@@ -559,9 +562,9 @@ func (s *Server) sendEnvelope(env protocol.Envelope) error {
 		if c.register == nil {
 			continue
 		}
-		pp := int(c.register.ParentProcessId)
+		pp := int(c.register.BridgeProcessId)
 		if pp <= 0 {
-			pp = int(c.register.BridgeProcessId)
+			pp = int(c.register.ParentProcessId)
 		}
 		if pp == selPID {
 			conns = append(conns, c)
@@ -589,10 +592,10 @@ func (s *Server) sendEnvelopeTo(agent string, env protocol.Envelope) error {
 	s.mu.RLock()
 	list, ok := s.active[agent]
 	selPID := s.selectedProcess[agent]
-	if ok && (selPID <= 0 || !hasParentLocked(list, selPID)) {
+	if ok && (selPID <= 0 || !hasProcessLocked(list, selPID)) {
 		procs := processListLocked(list, agent)
 		if len(procs) > 0 {
-			selPID = procs[0].ParentPID
+			selPID = procs[0].PID
 		}
 	}
 	var conns []*conn
@@ -601,9 +604,9 @@ func (s *Server) sendEnvelopeTo(agent string, env protocol.Envelope) error {
 			if c.register == nil {
 				continue
 			}
-			pp := int(c.register.ParentProcessId)
+			pp := int(c.register.BridgeProcessId)
 			if pp <= 0 {
-				pp = int(c.register.BridgeProcessId)
+				pp = int(c.register.ParentProcessId)
 			}
 			if pp == selPID {
 				conns = append(conns, c)
@@ -676,9 +679,9 @@ func (s *Server) SendToOwner(sessionID, frameType string, payload any) error {
 			if c.register == nil {
 				continue
 			}
-			pp := int(c.register.ParentProcessId)
+			pp := int(c.register.BridgeProcessId)
 			if pp <= 0 {
-				pp = int(c.register.BridgeProcessId)
+				pp = int(c.register.ParentProcessId)
 			}
 			if pp != selPID {
 				continue
@@ -733,7 +736,7 @@ func (s *Server) fallbackTarget(sessionID string) *conn {
 	var target *conn
 	if agent != "" && selPID > 0 {
 		for _, c := range s.active[agent] {
-			if c.register == nil || connectionParentPID(c) != selPID {
+			if c.register == nil || connectionProcessPID(c) != selPID {
 				continue
 			}
 			if sessionDir != "" && c.register.Directory == sessionDir {
@@ -749,10 +752,10 @@ func (s *Server) fallbackTarget(sessionID string) *conn {
 	return target
 }
 
-func connectionParentPID(c *conn) int {
-	pp := int(c.register.ParentProcessId)
+func connectionProcessPID(c *conn) int {
+	pp := int(c.register.BridgeProcessId)
 	if pp <= 0 {
-		pp = int(c.register.BridgeProcessId)
+		pp = int(c.register.ParentProcessId)
 	}
 	return pp
 }
@@ -1048,14 +1051,14 @@ func (s *Server) handleRegister(c *conn, env protocol.Envelope) {
 	c.agent = p.Agent
 	c.register = &p
 	s.active[p.Agent] = append(s.active[p.Agent], c)
-	// A new OpenCode process (parent PID never seen before) takes over the
+	// A new agent process (bridge PID never seen before) takes over the
 	// selection; additional workspaces of an already-selected process do not
 	// disturb the user's choice.
-	pp := int(p.ParentProcessId)
+	pp := int(p.BridgeProcessId)
 	if pp <= 0 {
-		pp = int(p.BridgeProcessId)
+		pp = int(p.ParentProcessId)
 	}
-	if s.selectedProcess[p.Agent] <= 0 || !hasParentLocked(s.active[p.Agent][:len(s.active[p.Agent])-1], pp) {
+	if s.selectedProcess[p.Agent] <= 0 || !hasProcessLocked(s.active[p.Agent][:len(s.active[p.Agent])-1], pp) {
 		s.selectedProcess[p.Agent] = pp
 	}
 	s.mu.Unlock()
@@ -1258,10 +1261,10 @@ func (s *Server) removeConnLocked(c *conn) {
 		return
 	}
 	selPID := s.selectedProcess[c.agent]
-	if selPID > 0 && !hasParentLocked(s.active[c.agent], selPID) {
+	if selPID > 0 && !hasProcessLocked(s.active[c.agent], selPID) {
 		procs := processListLocked(s.active[c.agent], c.agent)
 		if len(procs) > 0 {
-			s.selectedProcess[c.agent] = procs[0].ParentPID
+			s.selectedProcess[c.agent] = procs[0].PID
 		} else {
 			delete(s.selectedProcess, c.agent)
 		}

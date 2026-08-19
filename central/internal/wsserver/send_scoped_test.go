@@ -66,13 +66,13 @@ func expectSilence(t *testing.T, ws *websocket.Conn, who string) {
 func TestSendDeliversOnlyToSelectedProcess(t *testing.T) {
 	s := New(Config{})
 	b1 := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/a", BridgeInstanceID: "b1"})
-	b2 := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 200, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"})
-	// Newest parent process becomes the selection on register.
+	b2 := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"})
+	// Newest process (highest bridge PID) becomes the selection on register.
 	b3 := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 300, ParentProcessId: 9001, Directory: "/c", BridgeInstanceID: "b3"})
 
 	pid, _ := s.SelectedProcess("opencode")
-	if pid != 9001 {
-		t.Fatalf("selected process = %d, want 9001", pid)
+	if pid != 300 {
+		t.Fatalf("selected process = %d, want 300", pid)
 	}
 
 	if err := s.Send(protocol.FrameRemind, protocol.RemindPayload{SessionID: "ses", Text: "hi"}); err != nil {
