@@ -16,7 +16,10 @@ export interface ConfigSnapshot {
 
 /** One detected agent bridge plugin, as reported by /api/plugins. */
 export interface PluginInfo {
+    /** Agent software name (e.g. "opencode"). */
     name: string;
+    /** Plugin file display name (manifest expectedName, e.g. "opencode-bridge.js"). */
+    pluginName?: string;
     status: string;
     version: string;
     detail: string;
@@ -70,11 +73,26 @@ export async function saveConfig(
 // Backed by central's /api/plugin/detail and /api/plugin/install endpoints
 // (being built in parallel; the frontend only calls the documented URLs).
 
+/** One step of an agent's manifest install procedure. */
+export interface PluginOperation {
+    op: 'copy' | 'copyDir' | 'remove' | 'modify' | string;
+    src?: string;
+    srcIsDir?: boolean;
+    dst?: string;
+    path?: string;
+    from?: string;
+    to?: string;
+    /** Index of the copy/copyDir step for /api/plugin/op downloads. */
+    downloadOp?: number;
+}
+
 export interface PluginDetail {
     version: string;
     jsPath: string;
     installPath: string;
     jsSource: string;
+    /** Manifest install steps, in order (may be empty on older backends). */
+    operations: PluginOperation[];
 }
 
 /** GET /api/plugin/detail?agent=... — null on any failure. */
@@ -85,6 +103,31 @@ export async function fetchPluginDetail(agent: string): Promise<PluginDetail | n
         });
         if (!res.ok) return null;
         return (await res.json()) as PluginDetail;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * GET /api/plugin/op?agent=...&op=... — streams one install step's source.
+ * Returns a Blob plus the suggested filename; directories come back as a
+ * prebuilt zip. Returns null on any failure.
+ */
+export async function downloadPluginOperation(
+    agent: string,
+    opIndex: number,
+): Promise<{ blob: Blob; filename: string } | null> {
+    try {
+        const res = await fetch(
+            `/api/plugin/op?agent=${encodeURIComponent(agent)}&op=${opIndex}`,
+            { cache: 'no-store' },
+        );
+        if (!res.ok) return null;
+        const blob = await res.blob();
+        const header = res.headers.get('content-disposition') ?? '';
+        const match = /filename="?([^";]+)"?/.exec(header);
+        const filename = match?.[1] ?? `op-${opIndex}.bin`;
+        return { blob, filename };
     } catch {
         return null;
     }

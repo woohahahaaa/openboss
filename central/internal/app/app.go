@@ -50,6 +50,7 @@
 package app
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -409,6 +410,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		w.Header().Set("Content-Type", "application/json")
 		type pluginJSON struct {
 			Name        string `json:"name"`
+			PluginName  string `json:"pluginName,omitempty"`
 			Status      string `json:"status"`
 			Version     string `json:"version"`
 			Detail      string `json:"detail"`
@@ -426,36 +428,41 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			inst, err := installer.CheckInstalled(in, agent)
 			if err != nil {
 				plugins = append(plugins, pluginJSON{
-					Name:    agent,
-					Status:  "invalid",
-					Detail:  "检测失败: " + err.Error(),
+					Name:       agent,
+					PluginName: pluginDisplayName(agent, ""),
+					Status:     "invalid",
+					Detail:     "检测失败: " + err.Error(),
 				})
 				continue
 			}
 			switch {
 			case !inst.Found:
 				plugins = append(plugins, pluginJSON{
-					Name:    agent,
-					Status:  "not_installed",
-					Detail:  "插件: " + agent + "\n安装状态: 未安装",
+					Name:       agent,
+					PluginName: pluginDisplayName(agent, inst.ExpectedName),
+					Status:     "not_installed",
+					Detail:     "插件: " + agent + "\n安装状态: 未安装",
 				})
 			case !inst.NameOK:
 				plugins = append(plugins, pluginJSON{
-					Name:    agent,
-					Status:  "name_mismatch",
-					Version: inst.Version,
-					Detail:  "插件: " + agent + "\n安装状态: 命名不符合规范\n当前路径: " + inst.InstallPath,
+					Name:       agent,
+					PluginName: pluginDisplayName(agent, inst.ExpectedName),
+					Status:     "name_mismatch",
+					Version:    inst.Version,
+					Detail:     "插件: " + agent + "\n安装状态: 命名不符合规范\n当前路径: " + inst.InstallPath,
 				})
 			case inst.Version == "":
 				plugins = append(plugins, pluginJSON{
-					Name:       agent,
-					Status:     "invalid",
+					Name:        agent,
+					PluginName:  pluginDisplayName(agent, inst.ExpectedName),
+					Status:      "invalid",
 					InstallPath: inst.InstallPath,
-					Detail:     "插件: " + agent + "\n安装状态: 无法读取版本（bundle 可能损坏）",
+					Detail:      "插件: " + agent + "\n安装状态: 无法读取版本（bundle 可能损坏）",
 				})
 			default:
 				plugins = append(plugins, pluginJSON{
 					Name:        agent,
+					PluginName:  pluginDisplayName(agent, inst.ExpectedName),
 					Status:      "ok",
 					Version:     inst.Version,
 					InstallPath: inst.InstallPath,
@@ -523,8 +530,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 
 	// 5f. Bridge-plugin install details for the settings plugin panel: the
 	// bridge version, the resolved source bundle path, the install directory,
-	// and the raw js source so the UI can offer a manual download. Source and
-	// target paths come from the agent's manifest, not hardcoded layouts.
+	// the raw js source, and the manifest operations list (each step with its
+	// source type so the UI can offer per-step copy/download/zip actions).
+	// Source and target paths come from the agent's manifest, not hardcoded
+	// layouts.
 	ws.RegisterHandler("/api/plugin/detail", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		agent := r.URL.Query().Get("agent")
@@ -552,6 +561,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			"jsPath":      jsPath,
 			"installPath": firstCopyDestination(plan),
 			"jsSource":    src,
+			"operations":  operationsJSON(plan),
 		})
 	})
 
@@ -625,6 +635,58 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(jsPath)))
 		w.Header().Set("Content-Type", "application/javascript")
 		http.ServeFile(w, r, jsPath)
+	})
+
+	// 5h2. Per-operation download for the manual install wizard: streams the
+	// source of one manifest operation. Single files download as-is; directory
+	// sources are packed into a zip archive on the fly.
+	ws.RegisterHandler("/api/plugin/op", func(w http.ResponseWriter, r *http.Request) {
+		agent := r.URL.Query().Get("agent")
+		if agent == "" {
+			agent = "opencode"
+		}
+		idx := -1
+		if s := r.URL.Query().Get("op"); s != "" {
+			if _, err := fmt.Sscanf(s, "%d", &idx); err != nil {
+				http.Error(w, "invalid op index", http.StatusBadRequest)
+				return
+			}
+		}
+		plan, err := installer.BuildPlan(installInputs(), agent)
+		if err != nil {
+			http.Error(w, pluginErrorText(err), http.StatusInternalServerError)
+			return
+		}
+		if idx < 0 || idx >= len(plan.Ops) {
+			http.Error(w, "op index out of range", http.StatusBadRequest)
+			return
+		}
+		op := plan.Ops[idx]
+		if op.Op != "copy" && op.Op != "copyDir" {
+			http.Error(w, "operation is not downloadable", http.StatusBadRequest)
+			return
+		}
+		info, err := os.Stat(op.SrcAbs)
+		if err != nil {
+			http.Error(w, "source not found: "+err.Error(), http.StatusNotFound)
+			return
+		}
+		if !info.IsDir() {
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(op.SrcAbs)))
+			w.Header().Set("Content-Type", "application/octet-stream")
+			http.ServeFile(w, r, op.SrcAbs)
+			return
+		}
+		// Directory source: stream a zip of the whole tree.
+		base := filepath.Base(op.SrcAbs)
+		if base == "." || base == string(filepath.Separator) {
+			base = agent + "-plugin"
+		}
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.zip"`, base))
+		w.Header().Set("Content-Type", "application/zip")
+		if err := writeZipTree(w, op.SrcAbs); err != nil {
+			http.Error(w, "zip: "+err.Error(), http.StatusInternalServerError)
+		}
 	})
 
 	// 5i. Session-test event log: the web UI reads the classified events the
@@ -961,6 +1023,53 @@ func readFileCapped(path string, max int64) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
+// operationJSON is one step of an agent's manifest install procedure,
+// reported to the reinstall wizard: the action kind, the source (with its
+// type — file or directory — so the UI picks download vs zip), the
+// destination, and the modify pair when applicable.
+type operationJSON struct {
+	Op         string `json:"op"`
+	Src        string `json:"src,omitempty"`
+	SrcIsDir   bool   `json:"srcIsDir,omitempty"`
+	Dst        string `json:"dst,omitempty"`
+	Path       string `json:"path,omitempty"`
+	From       string `json:"from,omitempty"`
+	To         string `json:"to,omitempty"`
+	DownloadOp int    `json:"downloadOp,omitempty"`
+}
+
+// operationsJSON converts a plan's expanded operations into the JSON shape
+// consumed by the install wizard. Only copy/copyDir steps are downloadable
+// (single file or zip); remove/modify steps carry their target path.
+func operationsJSON(plan *installer.Plan) []operationJSON {
+	out := make([]operationJSON, 0, len(plan.Ops))
+	for i, op := range plan.Ops {
+		o := operationJSON{Op: op.Op, From: op.From, To: op.To}
+		switch op.Op {
+		case "copy", "copyDir":
+			o.Src = op.SrcAbs
+			o.Dst = op.DstAbs
+			if info, err := os.Stat(op.SrcAbs); err == nil {
+				o.SrcIsDir = info.IsDir()
+			}
+			o.DownloadOp = i
+		case "remove", "modify":
+			o.Path = op.PathAbs
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+// pluginDisplayName returns the plugin's display name: the manifest's
+// expected plugin name when declared, falling back to "<agent>-bridge.js".
+func pluginDisplayName(agent, expected string) string {
+	if expected != "" {
+		return expected
+	}
+	return agent + "-bridge.js"
+}
+
 // firstCopySource returns the absolute source path of the first copy/copyDir
 // operation in the plan (used for plugin detail/download), or "" when the
 // manifest declares no copy operation.
@@ -982,6 +1091,43 @@ func firstCopyDestination(plan *installer.Plan) string {
 		}
 	}
 	return ""
+}
+
+// writeZipTree streams root as a zip archive to w, preserving the relative
+// directory structure. Symlinks are skipped; files are stored uncompressed
+// (plugin bundles are small and plain storage keeps the stream fast).
+func writeZipTree(w io.Writer, root string) error {
+	zw := zip.NewWriter(w)
+	defer zw.Close()
+	return filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		header, err := zip.FileInfoHeader(info)
+		if err != nil {
+			return err
+		}
+		header.Name = filepath.ToSlash(rel)
+		header.Method = zip.Store
+		entry, err := zw.CreateHeader(header)
+		if err != nil {
+			return err
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		_, err = io.Copy(entry, f)
+		return err
+	})
 }
 
 // pluginErrorText maps known installer failures to user-facing messages so the

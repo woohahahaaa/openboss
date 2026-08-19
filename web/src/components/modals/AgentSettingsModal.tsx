@@ -6,18 +6,21 @@ import { fetchPluginDetail, installPlugin } from '@/lib/api';
 import type { PluginDetail } from '@/lib/api';
 import type { ProcessSummary } from '@/lib/types';
 import { useNotifications } from '@/lib/notifications';
+import { InstallGuideModal } from './InstallGuideModal';
 
 export interface AgentSettingsModalProps {
     /** Name of the agent software this plugin module is for (e.g. "opencode"). */
     agent: string;
-    /** Active processes for this agent — one row per process. */
-    processes: ProcessSummary[];
+    /** Active processes for this agent — one row per process. Empty when opened standalone. */
+    processes?: ProcessSummary[];
     /** Per-process bridge version, keyed by parentPID. */
     processVersions?: Record<number, string>;
     /** Fallback version when a process has no per-process entry. */
     defaultVersion?: string;
     /** Close the modal (top-right X, Escape, or overlay click). */
     onClose: () => void;
+    /** Opened without live processes: show a single 插件管理 entry instead of the empty state. */
+    standalone?: boolean;
 }
 
 type View = 'list' | 'detail' | 'reinstall';
@@ -28,25 +31,27 @@ type ReinstallMode = 'choose' | 'auto' | 'manual';
  * The "open code bridge" plugin manager for one agent, opened from the gear
  * button on sidebar agent rows.
  *
- * - list: one row per active process, version on the right, hover reveals
- *   详情 / 重新安装.
+ * - list: one row per active process, version on the right, always-visible
+ *   详情 button (or a single 插件管理 entry when opened standalone).
  * - detail: fetched on demand from GET /api/plugin/detail; shows the current
- *   version, a clickable js-file link opening the code viewer, and the
- *   install path.
- * - reinstall: auto (POST /api/plugin/install, mode auto) or manual (download
- *   the bridge js and copy it into the plugins dir by hand).
+ *   version, a clickable js-file link opening the code viewer, the install
+ *   path, and a 重新安装 button at the bottom that opens the install wizard.
+ * - reinstall: legacy auto/manual install flow kept intact for the state
+ *   machine (no longer reachable from the list rows).
  */
 export function AgentSettingsModal({
     agent,
-    processes,
+    processes = [],
     processVersions,
     defaultVersion,
     onClose,
+    standalone = false,
 }: AgentSettingsModalProps) {
     const { push } = useNotifications();
     const [view, setView] = useState<View>('list');
     const [active, setActive] = useState<ProcessSummary | null>(null);
     const [showCode, setShowCode] = useState(false);
+    const [showWizard, setShowWizard] = useState(false);
 
     const [detail, setDetail] = useState<PluginDetail | null>(null);
     const [detailState, setDetailState] = useState<DetailState>('idle');
@@ -75,18 +80,10 @@ export function AgentSettingsModal({
         };
     }, [view, agent]);
 
-    const openDetail = (p: ProcessSummary) => {
-        setActive(p);
+    const openDetail = (p?: ProcessSummary) => {
+        setActive(p ?? null);
         setShowCode(false);
         setView('detail');
-    };
-
-    const openReinstall = (p: ProcessSummary) => {
-        setActive(p);
-        setReinstallMode('choose');
-        setAutoResult(null);
-        setDownloadResult(null);
-        setView('reinstall');
     };
 
     const goBack = () => {
@@ -217,6 +214,16 @@ export function AgentSettingsModal({
                             <span className="wg-kv-key">当前的安装路径</span>
                             <span className="wg-kv-value">{detail.installPath}</span>
                         </div>
+                        <div className="wg-agp-detail-footer">
+                            <button
+                                type="button"
+                                className="wg-btn primary"
+                                onClick={() => setShowWizard(true)}
+                                aria-label={`重新安装 ${agent} 插件`}
+                            >
+                                重新安装
+                            </button>
+                        </div>
                     </>
                 )}
             </div>
@@ -275,7 +282,28 @@ export function AgentSettingsModal({
         body = (
             <div className="wg-agp-list">
                 {processes.length === 0 ? (
-                    <div className="wg-agp-empty">没有正在运行的进程</div>
+                    standalone ? (
+                        <div className="wg-agp-row">
+                            <div className="wg-agp-identity">
+                                <span className="wg-agp-name">{agent}</span>
+                                <span className="wg-agp-pid">插件管理</span>
+                            </div>
+                            <div className="wg-agp-row-right">
+                                <span className="wg-agp-actions">
+                                    <button
+                                        type="button"
+                                        className="wg-agp-action"
+                                        onClick={() => openDetail()}
+                                        aria-label={`查看 ${agent} 插件详情`}
+                                    >
+                                        详情
+                                    </button>
+                                </span>
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="wg-agp-empty">没有正在运行的进程</div>
+                    )
                 ) : (
                     processes.map((p) => (
                         <div key={p.parentPID} className="wg-agp-row">
@@ -296,14 +324,6 @@ export function AgentSettingsModal({
                                     >
                                         详情
                                     </button>
-                                    <button
-                                        type="button"
-                                        className="wg-agp-action"
-                                        onClick={() => openReinstall(p)}
-                                        aria-label={`重新安装 ${p.agent} PID ${p.parentPID} 插件`}
-                                    >
-                                        重新安装
-                                    </button>
                                 </span>
                             </div>
                         </div>
@@ -314,13 +334,16 @@ export function AgentSettingsModal({
     }
 
     return (
-        <ModalOverlay
-            title={modalTitle}
-            onClose={onClose}
-            size="small"
-            onBack={view !== 'list' || showCode ? goBack : undefined}
-        >
-            {body}
-        </ModalOverlay>
+        <>
+            <ModalOverlay
+                title={modalTitle}
+                onClose={onClose}
+                size="small"
+                onBack={view !== 'list' || showCode ? goBack : undefined}
+            >
+                {body}
+            </ModalOverlay>
+            {showWizard && <InstallGuideModal agent={agent} onClose={() => setShowWizard(false)} />}
+        </>
     );
 }

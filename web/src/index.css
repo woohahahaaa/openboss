@@ -521,6 +521,10 @@
     max-width: 820px;
     width: 100%;
 }
+.wg-modal.medium {
+    max-width: 640px;
+    width: 100%;
+}
 .wg-modal.small {
     max-width: 420px;
 }
@@ -1278,16 +1282,7 @@
 }
 .wg-agp-actions {
     display: flex;
-    gap: 8px; /* spacing between 详情 / 重新安装 */
-    opacity: 0;
-    transition: opacity 120ms ease;
-}
-.wg-agp-row:hover .wg-agp-actions,
-.wg-agp-row:focus-within .wg-agp-actions {
-    opacity: 1;
-}
-.wg-agp-row:hover .wg-agp-version {
-    opacity: 0;
+    gap: 8px; /* spacing between action buttons */
 }
 .wg-agp-action {
     background: transparent;
@@ -1420,6 +1415,154 @@
 }
 .wg-agp-msg.err {
     color: var(--destructive);
+}
+
+/* 重新安装 button pinned to the bottom of the detail view. */
+.wg-agp-detail-footer {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+}
+
+/* VersionPanel (SettingsModal) plugin rows — name, status, always-visible
+   详情 button. Mirrors .wg-kv row rhythm. */
+.wg-vp-plugin {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 7px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 14px;
+}
+.wg-vp-plugin:last-child {
+    border-bottom: 0;
+}
+.wg-vp-plugin-name {
+    font-weight: 600;
+}
+.wg-vp-plugin-status {
+    flex: 1;
+    color: var(--muted-foreground);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+/* ---- InstallGuideModal (install wizard) ---- */
+
+.wg-ig {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+/* Auto / manual mode toggle. */
+.wg-ig-modes {
+    display: flex;
+    gap: 8px;
+}
+.wg-ig-mode {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 1;
+    padding: 7px 12px;
+    background: transparent;
+    color: var(--muted-foreground);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    user-select: none;
+}
+.wg-ig-mode:hover {
+    color: var(--foreground);
+    background: var(--muted);
+}
+.wg-ig-mode.active {
+    background: var(--secondary);
+    color: var(--foreground);
+}
+/* Operation table — bordered, zebra rows, mono paths. */
+.wg-ig-table {
+    width: 100%;
+    border-collapse: collapse;
+    border: 1px solid var(--border);
+    font-size: 13px;
+}
+.wg-ig-table th {
+    text-align: left;
+    font-weight: 600;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: var(--muted-foreground);
+    background: var(--muted);
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+}
+.wg-ig-table td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+}
+.wg-ig-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+.wg-ig-table tbody tr:nth-child(even) {
+    background: color-mix(in oklab, var(--muted) 45%, transparent);
+}
+.wg-ig-step {
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.wg-ig-path {
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+.wg-ig-empty {
+    color: var(--muted-foreground);
+    text-align: center;
+    padding: 14px 10px;
+}
+.wg-ig-actions-row {
+    display: flex;
+    justify-content: flex-end;
+}
+.wg-ig-none {
+    color: var(--muted-foreground);
+    font-size: 12px;
+}
+/* Per-row manual action: small outline button matching .wg-agp-action. */
+.wg-ig-action-cell {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+}
+.wg-ig-action {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--foreground);
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1;
+    padding: 4px 8px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+}
+.wg-ig-action:hover {
+    background: var(--secondary);
+}
+.wg-ig-action:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+.wg-ig-rowmsg {
+    font-size: 12px;
+    color: var(--muted-foreground);
 }
 
 /* =====================================================================

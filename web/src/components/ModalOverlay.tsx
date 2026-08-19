@@ -12,8 +12,8 @@ export interface ModalAction {
 interface ModalOverlayProps {
     title: string;
     onClose: () => void;
-    /** Modal width: 'small' (bridge info) | 'default' | 'large' (settings). */
-    size?: 'small' | 'default' | 'large';
+    /** Modal width: 'small' (bridge info) | 'medium' (install wizard) | 'default' | 'large' (settings). */
+    size?: 'small' | 'medium' | 'default' | 'large';
     /** Left-aligned status line shown in the footer. */
     status?: ReactNode;
     /** Persistent buttons shown in the footer (right-aligned). */
@@ -63,7 +63,9 @@ export function ModalOverlay({
                 if (e.target === e.currentTarget) onClose();
             }}
         >
-            <div className={`wg-modal ${size === 'large' ? 'large' : size === 'small' ? 'small' : ''}`}>
+            <div
+                className={`wg-modal ${size === 'large' ? 'large' : size === 'medium' ? 'medium' : size === 'small' ? 'small' : ''}`}
+            >
                 <div className="wg-modal-head">
                     {onBack && (
                         <button

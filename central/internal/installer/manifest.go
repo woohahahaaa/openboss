@@ -123,6 +123,9 @@ type Installed struct {
 	Version string
 	// InstallPath is the first detected installed file path, or "".
 	InstallPath string
+	// ExpectedName is the manifest's naming rule (detect.expectedName),
+	// e.g. "opencode-bridge.js" or "openclaw-bridge".
+	ExpectedName string
 }
 
 // Sentinel errors.
@@ -322,7 +325,7 @@ func CheckInstalled(in DetectInput, agent string) (Installed, error) {
 	if err != nil {
 		return Installed{}, err
 	}
-	inst := Installed{NameOK: true}
+	inst := Installed{NameOK: true, ExpectedName: m.Detect.ExpectedName}
 	for _, f := range m.Detect.InstalledFiles {
 		p, err := expandPath(in, f, "")
 		if err != nil {

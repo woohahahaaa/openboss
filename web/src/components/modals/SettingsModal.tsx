@@ -13,6 +13,7 @@ import {
     type PluginInfo,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
+import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 
 type Tab = 'version' | 'config' | 'prompt' | 'runtime';
 
@@ -97,7 +98,7 @@ interface SettingsModalProps {
     onClose: () => void;
 }
 
-export function SettingsModal({ state, onClose }: SettingsModalProps) {
+export function SettingsModal({ state: _state, onClose }: SettingsModalProps) {
     const [tab, setTab] = useState<Tab>('version');
     const [restarting, setRestarting] = useState(false);
     const { push } = useNotifications();
@@ -157,6 +158,7 @@ function VersionPanel({
 }) {
     const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
     const [centralVersion, setCentralVersion] = useState<string | null>(null);
+    const [manageAgent, setManageAgent] = useState<string | null>(null);
 
     useEffect(() => {
         let cancelled = false;
@@ -183,11 +185,18 @@ function VersionPanel({
                 <KV k="插件" v="未发现已安装的插件" />
             ) : (
                 plugins.map((p) => (
-                    <KV
-                        key={p.name}
-                        k={p.name}
-                        v={formatPluginStatus(p)}
-                    />
+                    <div key={p.name} className="wg-vp-plugin">
+                        <span className="wg-vp-plugin-name">{p.pluginName || p.name}</span>
+                        <span className="wg-vp-plugin-status">{formatPluginStatus(p)}</span>
+                        <button
+                            type="button"
+                            className="wg-agp-action"
+                            onClick={() => setManageAgent(p.name)}
+                            aria-label={`查看 ${p.name} 插件详情`}
+                        >
+                            详情
+                        </button>
+                    </div>
                 ))
             )}
             <div className="wg-modal-actions-row">
@@ -200,6 +209,14 @@ function VersionPanel({
                     {restarting ? '重启中…' : '重启 central'}
                 </button>
             </div>
+            {manageAgent && (
+                <AgentSettingsModal
+                    agent={manageAgent}
+                    processes={[]}
+                    standalone
+                    onClose={() => setManageAgent(null)}
+                />
+            )}
         </div>
     );
 }
