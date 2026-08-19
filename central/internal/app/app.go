@@ -278,7 +278,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		w.Header().Set("Content-Type", "application/json")
 		versions := ws.BridgeVersions()
 		agents := make(map[string]any)
-		supported, _ := installer.SupportedAgents(gatherInstallInputs())
+		in, _ := gatherInstallInputs()
+		supported, _ := installer.SupportedAgents(in)
 		for _, agent := range supported {
 			// Live connection data; empty when the agent is not connected.
 			selPID, _ := ws.SelectedProcess(agent)
@@ -416,7 +417,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			InstallPath string `json:"installPath,omitempty"`
 			BundlePath  string `json:"bundlePath,omitempty"`
 		}
-		in := gatherInstallInputs()
+		in, err := gatherInstallInputs()
 		agents, err := installer.SupportedAgents(in)
 		if err != nil {
 			writeInstallError(w, pluginErrorText(err))
@@ -536,7 +537,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if version == "" {
 			version = "unknown"
 		}
-		plan, err := installer.BuildPlan(gatherInstallInputs(), agent)
+		in, inErr := gatherInstallInputs()
+		if inErr != nil {
+			http.Error(w, pluginErrorText(inErr), http.StatusInternalServerError)
+			return
+		}
+		plan, err := installer.BuildPlan(in, agent)
 		if err != nil {
 			http.Error(w, pluginErrorText(err), http.StatusInternalServerError)
 			return
@@ -585,7 +591,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			http.Error(w, `mode must be "auto" or "manual"`, http.StatusBadRequest)
 			return
 		}
-		plan, err := installer.BuildPlan(gatherInstallInputs(), req.Agent)
+		in, inErr := gatherInstallInputs()
+		if inErr != nil {
+			writeInstallError(w, pluginErrorText(inErr))
+			return
+		}
+		plan, err := installer.BuildPlan(in, req.Agent)
 		if err != nil {
 			writeInstallError(w, pluginErrorText(err))
 			return
@@ -947,6 +958,29 @@ func detectPlan() (installer.InstallPlan, error) {
 		return installer.InstallPlan{}, err
 	}
 	return installer.Detect(context.Background(), in)
+}
+
+// firstCopySource returns the absolute source path of the first copy/copyDir
+// operation in the plan (used for plugin detail/download), or "" when the
+// manifest declares no copy operation.
+func firstCopySource(plan *installer.Plan) string {
+	for _, op := range plan.Ops {
+		if op.Op == "copy" || op.Op == "copyDir" {
+			return op.SrcAbs
+		}
+	}
+	return ""
+}
+
+// firstCopyDestination returns the absolute destination of the first
+// copy/copyDir operation, or "" when the manifest declares none.
+func firstCopyDestination(plan *installer.Plan) string {
+	for _, op := range plan.Ops {
+		if op.Op == "copy" || op.Op == "copyDir" {
+			return op.DstAbs
+		}
+	}
+	return ""
 }
 
 // readFileCapped returns the file contents, refusing files larger than max so
