@@ -14,9 +14,8 @@ import { FRAME } from "./protocol/protocol.js";
 const WOGO_PAUSE_MARKER = "wogo_pause";
 /** Text prefix of a user-typed /wogo quiet-threshold command. */
 const WOGO_COMMAND_PREFIX = "/wogo";
-/** True when the event is a genuine inbound user message. */
-function isUserMessage(event) {
-    return typeof event.senderId === "string" || typeof event.messageId === "string";
+function isUserMessage(origin) {
+    return origin === "message_received";
 }
 export function makeEventHook(deps) {
     const { send, suppressor, directory } = deps;
@@ -24,9 +23,9 @@ export function makeEventHook(deps) {
         ...payload,
         directory,
     });
-    return async (event) => {
+    return async (event, origin) => {
         try {
-            const action = await eventActionFor(event);
+            const action = await eventActionFor(event, origin);
             if (action === undefined) {
                 const rec = (event ?? null);
                 const keys = rec === null ? [] : Object.keys(rec);
@@ -38,12 +37,12 @@ export function makeEventHook(deps) {
             if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
                 // Session is suppressed (paused): only a genuine new user message
                 // may revive it.
-                if (isUserMessage(event)) {
+                if (isUserMessage(origin)) {
                     console.log(`[openclaw-bridge] event: reviving suppressed session ${payload.sessionID} (user message)`);
                     suppressor.clear(payload.sessionID);
                 }
                 else {
-                    console.log(`[openclaw-bridge] event: DROPPING activity for suppressed session ${payload.sessionID} (kind=${action.kind}, isUser=${isUserMessage(event)})`);
+                    console.log(`[openclaw-bridge] event: DROPPING activity for suppressed session ${payload.sessionID} (kind=${action.kind}, isUser=${isUserMessage(origin)})`);
                     return;
                 }
             }
@@ -64,7 +63,7 @@ export function makeEventHook(deps) {
             if (action.kind === "pause") {
                 suppressor.suppress(payload.sessionID);
             }
-            console.log(`[openclaw-bridge] event: forward ${action.kind} session=${payload.sessionID} isUser=${isUserMessage(event)}`);
+            console.log(`[openclaw-bridge] event: forward ${action.kind} session=${payload.sessionID} isUser=${isUserMessage(origin)}`);
             void send({
                 type: action.kind === "pause" ? FRAME.EventPause : FRAME.EventActive,
                 ts,
@@ -77,12 +76,12 @@ export function makeEventHook(deps) {
     };
 }
 /** Classify a hook event as activity, a pause, or neither. */
-async function eventActionFor(event) {
+async function eventActionFor(event, origin) {
     const sessionKey = str(event.sessionKey) ?? str(event.sessionId);
     if (sessionKey === undefined)
         return undefined;
     // Inbound user message: genuine activity that can revive a paused session.
-    if (isUserMessage(event)) {
+    if (isUserMessage(origin)) {
         const text = str(event.text) ?? str(event.content);
         if (text !== undefined && containsStandalonePauseMarker(text)) {
             return {

@@ -11,6 +11,8 @@ export interface InstallGuideModalProps {
     agent: string;
     /** Close the wizard (top-right X, Escape, or overlay click). */
     onClose: () => void;
+    /** Wizard title; defaults to `重新安装 — ${agent}`. */
+    title?: string;
 }
 
 type DetailState = 'idle' | 'loading' | 'ready' | 'error';
@@ -56,7 +58,7 @@ function downloadBlob(blob: Blob, filename: string) {
  *   step's source (single file or zip) for copy/copyDir, or copy the target
  *   path / replacement snippet to the clipboard for remove/modify.
  */
-export function InstallGuideModal({ agent, onClose }: InstallGuideModalProps) {
+export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalProps) {
     const { push } = useNotifications();
     const [detail, setDetail] = useState<PluginDetail | null>(null);
     const [detailState, setDetailState] = useState<DetailState>('idle');
@@ -229,7 +231,7 @@ export function InstallGuideModal({ agent, onClose }: InstallGuideModalProps) {
     };
 
     return (
-        <ModalOverlay title={`重新安装 — ${agent}`} onClose={onClose} size="medium">
+        <ModalOverlay title={title ?? `重新安装 — ${agent}`} onClose={onClose} size="medium">
             <div className="wg-ig">
                 <div className="wg-ig-modes">
                     <button

@@ -36,6 +36,31 @@ const ABILITIES = [
     "oc.abort",
     "oc.prompt_async",
 ];
+export function createBridgeSessionHooks(deps) {
+    const suppressor = makePauseSuppressor();
+    const handleEvent = makeEventHook({ send: deps.send, suppressor, directory: deps.directory });
+    return {
+        eventHook(event, origin = hookOriginFrom(event)) {
+            return handleEvent(event, origin);
+        },
+        wogoPauseTool(context) {
+            return makeWogoPauseTool(deps.request, suppressor, context);
+        },
+    };
+}
+function hookOriginFrom(event) {
+    if (event !== null && typeof event === "object" && "type" in event) {
+        const type = event.type;
+        if (type === "message_received" ||
+            type === "message_sent" ||
+            type === "subagent_spawned" ||
+            type === "session_start" ||
+            type === "agent_end") {
+            return type;
+        }
+    }
+    return "message_sent";
+}
 // OpenClaw hot-reloads plugins on config change without always disposing the
 // old instance first. Central allows one connection per agent process, so we
 // share a single WsClient across every plugin instance in this process via
@@ -75,16 +100,16 @@ const entry = definePluginEntry({
             throw new Error("openclaw-bridge: failed to establish shared WebSocket");
         }
         // Session activity hooks → Central.
-        const eventHook = makeEventHook({
+        const hooks = createBridgeSessionHooks({
             send: (env) => ws.send(env),
-            suppressor: makePauseSuppressor(),
             directory: api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api)),
+            request: (env, responseType) => ws.request(env, responseType),
         });
-        api.on("message_received", (event) => eventHook(event));
-        api.on("message_sent", (event) => eventHook(event));
-        api.on("subagent_spawned", (event) => eventHook(event));
-        api.on("session_start", (event) => eventHook(event));
-        api.on("agent_end", (event) => eventHook(event));
+        api.on("message_received", (event) => hooks.eventHook(event, "message_received"));
+        api.on("message_sent", (event) => hooks.eventHook(event, "message_sent"));
+        api.on("subagent_spawned", (event) => hooks.eventHook(event, "subagent_spawned"));
+        api.on("session_start", (event) => hooks.eventHook(event, "session_start"));
+        api.on("agent_end", (event) => hooks.eventHook(event, "agent_end"));
         api.on("gateway_stop", () => {
             ws.send({
                 type: FRAME.Unregister,
@@ -104,7 +129,7 @@ const entry = definePluginEntry({
             };
             return [
                 makeWogoTool((env) => ws.send(env), ctx),
-                makeWogoPauseTool((env, responseType) => ws.request(env, responseType), makePauseSuppressor(), ctx),
+                hooks.wogoPauseTool(ctx),
             ];
         });
         return {
@@ -206,20 +231,20 @@ function onSocketOpen(state, ws) {
         state.setOffline();
 }
 /** Central → Bridge frame dispatch. */
-function wireIncoming(ws, oc, state) {
+export function wireIncoming(ws, oc, state) {
     ws.on(FRAME.Welcome, (env) => {
         state.setOnline(env.payload.token);
     });
-    ws.on(FRAME.Remind, async (env) => {
+    ws.on(FRAME.Remind, (env) => {
         const p = env.payload;
-        tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
-            await oc.promptAsync(p.sessionID, [{ type: "text", text: p.text }]);
+        return tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
             ws.send({
                 type: FRAME.RemindAck,
                 id: env.id,
                 ts: nowSec(),
                 payload: { sessionID: p.sessionID, requestID: env.id ?? p.requestID },
             });
+            await oc.promptAsync(p.sessionID, [{ type: "text", text: p.text }]);
         }, env.id);
     });
     ws.on(FRAME.Abort, async (env) => {

@@ -16,7 +16,7 @@ import { definePluginEntry, type OpenClawPluginApi } from "openclaw/plugin-sdk/p
 import { toolPluginMetadataSymbol, type ToolPluginMetadata } from "openclaw/plugin-sdk/tool-plugin";
 
 import { DisposeBag } from "./disposable.js";
-import { makeEventHook } from "./events.js";
+import { makeEventHook, type HookOrigin } from "./events.js";
 import { makePauseSuppressor } from "./pause-suppressor.js";
 import { OpenClawRuntimeAdapter, type OpenClawAdapter } from "./openclaw.js";
 import {
@@ -65,6 +65,47 @@ const ABILITIES = [
 
 /** Type for any envelope the bridge can send. Generic over payload shape. */
 type SendFrame = <P>(env: Envelope<P>) => boolean;
+type RequestFrame = <P>(env: Envelope<P> & { id: string }, responseType: FrameType) => Promise<Envelope | boolean> | Envelope | boolean;
+
+export interface BridgeSessionHooks {
+  readonly eventHook: (event: unknown, origin?: HookOrigin) => Promise<void>;
+  readonly wogoPauseTool: (context: Parameters<typeof makeWogoPauseTool>[2]) => ReturnType<typeof makeWogoPauseTool>;
+}
+
+export interface BridgeSessionHooksDeps {
+  readonly directory: string;
+  readonly send: SendFrame;
+  readonly request: RequestFrame;
+}
+
+export function createBridgeSessionHooks(deps: BridgeSessionHooksDeps): BridgeSessionHooks {
+  const suppressor = makePauseSuppressor();
+  const handleEvent = makeEventHook({ send: deps.send, suppressor, directory: deps.directory });
+  return {
+    eventHook(event, origin = hookOriginFrom(event)) {
+      return handleEvent(event, origin);
+    },
+    wogoPauseTool(context) {
+      return makeWogoPauseTool(deps.request, suppressor, context);
+    },
+  };
+}
+
+function hookOriginFrom(event: unknown): HookOrigin {
+  if (event !== null && typeof event === "object" && "type" in event) {
+    const type = event.type;
+    if (
+      type === "message_received" ||
+      type === "message_sent" ||
+      type === "subagent_spawned" ||
+      type === "session_start" ||
+      type === "agent_end"
+    ) {
+      return type;
+    }
+  }
+  return "message_sent";
+}
 
 // OpenClaw hot-reloads plugins on config change without always disposing the
 // old instance first. Central allows one connection per agent process, so we
@@ -113,16 +154,16 @@ const entry = definePluginEntry({
     }
 
     // Session activity hooks → Central.
-    const eventHook = makeEventHook({
+    const hooks = createBridgeSessionHooks({
       send: (env) => ws.send(env),
-      suppressor: makePauseSuppressor(),
       directory: api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api)),
+      request: (env, responseType) => ws.request(env, responseType),
     });
-    api.on("message_received", (event) => eventHook(event));
-    api.on("message_sent", (event) => eventHook(event));
-    api.on("subagent_spawned", (event) => eventHook(event));
-    api.on("session_start", (event) => eventHook(event));
-    api.on("agent_end", (event) => eventHook(event));
+    api.on("message_received", (event) => hooks.eventHook(event, "message_received"));
+    api.on("message_sent", (event) => hooks.eventHook(event, "message_sent"));
+    api.on("subagent_spawned", (event) => hooks.eventHook(event, "subagent_spawned"));
+    api.on("session_start", (event) => hooks.eventHook(event, "session_start"));
+    api.on("agent_end", (event) => hooks.eventHook(event, "agent_end"));
     api.on("gateway_stop", () => {
       ws.send<UnregisterPayload>({
         type: FRAME.Unregister,
@@ -143,11 +184,7 @@ const entry = definePluginEntry({
       };
       return [
         makeWogoTool((env) => ws.send(env), ctx),
-        makeWogoPauseTool(
-          (env, responseType) => ws.request(env, responseType),
-          makePauseSuppressor(),
-          ctx,
-        ),
+        hooks.wogoPauseTool(ctx),
       ];
     });
 
@@ -260,7 +297,7 @@ function onSocketOpen(state: BridgeState, ws: WsClient): void {
 }
 
 /** Central → Bridge frame dispatch. */
-function wireIncoming(
+export function wireIncoming(
   ws: WsClient,
   oc: OpenClawAdapter,
   state: BridgeState,
@@ -269,16 +306,16 @@ function wireIncoming(
     state.setOnline((env.payload as WelcomePayload).token);
   });
 
-  ws.on(FRAME.Remind, async (env) => {
+  ws.on(FRAME.Remind, (env) => {
     const p = env.payload as RemindPayload;
-    tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
-      await oc.promptAsync(p.sessionID, [{ type: "text", text: p.text }]);
+    return tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
       ws.send<RemindAckPayload>({
         type: FRAME.RemindAck,
         id: env.id,
         ts: nowSec(),
         payload: { sessionID: p.sessionID, requestID: env.id ?? p.requestID },
       });
+      await oc.promptAsync(p.sessionID, [{ type: "text", text: p.text }]);
     }, env.id);
   });
 

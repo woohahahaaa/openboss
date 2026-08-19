@@ -333,6 +333,16 @@ export function AgentSettingsModal({
                         </div>
                     ))
                 )}
+                <div className="wg-agp-list-footer">
+                    <button
+                        type="button"
+                        className="wg-btn primary"
+                        onClick={() => setShowWizard(true)}
+                        aria-label={`安装 ${agent} 插件`}
+                    >
+                        安装插件
+                    </button>
+                </div>
             </div>
         );
     }
@@ -347,7 +357,13 @@ export function AgentSettingsModal({
             >
                 {body}
             </ModalOverlay>
-            {showWizard && <InstallGuideModal agent={agent} onClose={() => setShowWizard(false)} />}
+            {showWizard && (
+                <InstallGuideModal
+                    agent={agent}
+                    title={`安装插件 — ${agent}`}
+                    onClose={() => setShowWizard(false)}
+                />
+            )}
         </>
     );
 }

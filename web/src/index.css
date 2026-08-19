@@ -1383,6 +1383,14 @@
     padding-top: 12px;
     border-top: 1px solid var(--border);
 }
+/* 安装插件 button pinned to the bottom of the process list. */
+.wg-agp-list-footer {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+}
 
 /* VersionPanel (SettingsModal) plugin rows — name, status, always-visible
    详情 button. Mirrors .wg-kv row rhythm. */

@@ -41,6 +41,13 @@ export interface EventHookDeps {
   directory: string;
 }
 
+export type HookOrigin =
+  | "message_received"
+  | "message_sent"
+  | "subagent_spawned"
+  | "session_start"
+  | "agent_end";
+
 /** Distinguishes whether a hook event means the session is active or paused. */
 export type EventAction =
   | { kind: "active"; payload: ActivePayload }
@@ -48,21 +55,20 @@ export type EventAction =
   | { kind: "idle"; payload: PausePayload }
   | { kind: "command"; payload: CommandPayload };
 
-/** True when the event is a genuine inbound user message. */
-function isUserMessage(event: RawHookEvent): boolean {
-  return typeof event.senderId === "string" || typeof event.messageId === "string";
+function isUserMessage(origin: HookOrigin): boolean {
+  return origin === "message_received";
 }
 
-export function makeEventHook(deps: EventHookDeps): (event: unknown) => Promise<void> {
+export function makeEventHook(deps: EventHookDeps): (event: unknown, origin: HookOrigin) => Promise<void> {
   const { send, suppressor, directory } = deps;
   const withDir = <P extends { sessionID: string }>(payload: P): P => ({
     ...payload,
     directory,
   });
 
-  return async (event) => {
+  return async (event, origin) => {
     try {
-      const action = await eventActionFor(event as RawHookEvent);
+      const action = await eventActionFor(event as RawHookEvent, origin);
       if (action === undefined) {
         const rec = (event ?? null) as Record<string, unknown> | null;
         const keys = rec === null ? [] : Object.keys(rec);
@@ -75,11 +81,11 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown) => Promise<
       if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
         // Session is suppressed (paused): only a genuine new user message
         // may revive it.
-        if (isUserMessage(event as RawHookEvent)) {
+        if (isUserMessage(origin)) {
           console.log(`[openclaw-bridge] event: reviving suppressed session ${payload.sessionID} (user message)`);
           suppressor.clear(payload.sessionID);
         } else {
-          console.log(`[openclaw-bridge] event: DROPPING activity for suppressed session ${payload.sessionID} (kind=${action.kind}, isUser=${isUserMessage(event as RawHookEvent)})`);
+          console.log(`[openclaw-bridge] event: DROPPING activity for suppressed session ${payload.sessionID} (kind=${action.kind}, isUser=${isUserMessage(origin)})`);
           return;
         }
       }
@@ -104,7 +110,7 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown) => Promise<
         suppressor.suppress(payload.sessionID);
       }
 
-      console.log(`[openclaw-bridge] event: forward ${action.kind} session=${payload.sessionID} isUser=${isUserMessage(event as RawHookEvent)}`);
+      console.log(`[openclaw-bridge] event: forward ${action.kind} session=${payload.sessionID} isUser=${isUserMessage(origin)}`);
       void send({
         type: action.kind === "pause" ? FRAME.EventPause : FRAME.EventActive,
         ts,
@@ -117,12 +123,12 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown) => Promise<
 }
 
 /** Classify a hook event as activity, a pause, or neither. */
-async function eventActionFor(event: RawHookEvent): Promise<EventAction | undefined> {
+async function eventActionFor(event: RawHookEvent, origin: HookOrigin): Promise<EventAction | undefined> {
   const sessionKey = str(event.sessionKey) ?? str(event.sessionId);
   if (sessionKey === undefined) return undefined;
 
   // Inbound user message: genuine activity that can revive a paused session.
-  if (isUserMessage(event)) {
+  if (isUserMessage(origin)) {
     const text = str(event.text) ?? str(event.content);
     if (text !== undefined && containsStandalonePauseMarker(text)) {
       return {
