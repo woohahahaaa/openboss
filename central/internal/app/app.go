@@ -269,18 +269,36 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	})
 
 	// 5b. Web/API endpoints consumed by the React front-end: a per-agent state
-	// snapshot and a process-selection action.
+	// snapshot and a process-selection action. The agent list comes from
+	// scanning bridge/<agent>/ for manifests: every supported agent appears
+	// (even when its bridge is not connected), merged with live process data
+	// for the agents that are currently online.
 	ws.RegisterHandler("/api/state", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		// versions and snapshot are global (all agents share the central sheet
-		// and one bridge per agent); processes and selectedPID are per agent.
 		versions := ws.BridgeVersions()
-		agents := make(map[string]any, len(versions))
-		for _, agent := range ws.Bridges() {
+		agents := make(map[string]any)
+		supported, _ := installer.SupportedAgents(installInputs())
+		for _, agent := range supported {
+			// Live connection data; empty when the agent is not connected.
 			selPID, _ := ws.SelectedProcess(agent)
 			agents[agent] = map[string]any{
 				"agent":       agent,
-				"processes":   ws.ActiveProcesses(agent), // [] when no processes
+				"processes":   ws.ActiveProcesses(agent), // [] when not connected
+				"selectedPID": selPID,
+				"versions":    versions,
+				"snapshot":    sh.SnapshotForAgent(agent),
+			}
+		}
+		// Also include any connected agent that predates the manifest scan
+		// (e.g. an agent whose manifest was removed while a bridge stays up).
+		for _, agent := range ws.Bridges() {
+			if _, ok := agents[agent]; ok {
+				continue
+			}
+			selPID, _ := ws.SelectedProcess(agent)
+			agents[agent] = map[string]any{
+				"agent":       agent,
+				"processes":   ws.ActiveProcesses(agent),
 				"selectedPID": selPID,
 				"versions":    versions,
 				"snapshot":    sh.SnapshotForAgent(agent),
@@ -382,17 +400,68 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
 	})
-	// 5d. Plugin catalog for the settings plugin panel.
+	// 5d. Plugin catalog for the settings plugin panel. Built by scanning
+	// bridge/<agent>/ for manifests (the supported-agent list), then evaluating
+	// each manifest's detect rules against the machine: every supported agent
+	// is reported with an explicit status — ok / not_installed /
+	// name_mismatch / invalid — instead of silently omitting missing plugins.
 	ws.RegisterHandler("/api/plugins", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		type pluginJSON struct {
-			Name   string `json:"name"`
-			Status string `json:"status"`
-			Detail string `json:"detail"`
+			Name        string `json:"name"`
+			Status      string `json:"status"`
+			Version     string `json:"version"`
+			Detail      string `json:"detail"`
+			InstallPath string `json:"installPath,omitempty"`
+			BundlePath  string `json:"bundlePath,omitempty"`
 		}
-		plugins := []pluginJSON{
-			{Name: "opencode", Status: "已安装", Detail: "插件: opencode\n安装状态: 已安装\n\n[重新安装]\n自动安装（可用）\n手动安装（暂未开发）"},
-			{Name: "openclaw", Status: "未开发", Detail: "插件: openclaw\n安装状态: 未开发\n暂未开发"},
+		in := installInputs()
+		agents, err := installer.SupportedAgents(in)
+		if err != nil {
+			writeInstallError(w, pluginErrorText(err))
+			return
+		}
+		plugins := []pluginJSON{}
+		for _, agent := range agents {
+			inst, err := installer.CheckInstalled(in, agent)
+			if err != nil {
+				plugins = append(plugins, pluginJSON{
+					Name:    agent,
+					Status:  "invalid",
+					Detail:  "检测失败: " + err.Error(),
+				})
+				continue
+			}
+			switch {
+			case !inst.Found:
+				plugins = append(plugins, pluginJSON{
+					Name:    agent,
+					Status:  "not_installed",
+					Detail:  "插件: " + agent + "\n安装状态: 未安装",
+				})
+			case !inst.NameOK:
+				plugins = append(plugins, pluginJSON{
+					Name:    agent,
+					Status:  "name_mismatch",
+					Version: inst.Version,
+					Detail:  "插件: " + agent + "\n安装状态: 命名不符合规范\n当前路径: " + inst.InstallPath,
+				})
+			case inst.Version == "":
+				plugins = append(plugins, pluginJSON{
+					Name:       agent,
+					Status:     "invalid",
+					InstallPath: inst.InstallPath,
+					Detail:     "插件: " + agent + "\n安装状态: 无法读取版本（bundle 可能损坏）",
+				})
+			default:
+				plugins = append(plugins, pluginJSON{
+					Name:        agent,
+					Status:      "ok",
+					Version:     inst.Version,
+					InstallPath: inst.InstallPath,
+					Detail:      "插件: " + agent + "\n安装状态: 已安装\n版本: " + inst.Version,
+				})
+			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"plugins": plugins})
 	})
@@ -454,7 +523,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 
 	// 5f. Bridge-plugin install details for the settings plugin panel: the
 	// bridge version, the resolved source bundle path, the install directory,
-	// and the raw js source so the UI can offer a manual download.
+	// and the raw js source so the UI can offer a manual download. Source and
+	// target paths come from the agent's manifest, not hardcoded layouts.
 	ws.RegisterHandler("/api/plugin/detail", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		agent := r.URL.Query().Get("agent")
@@ -465,65 +535,30 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if version == "" {
 			version = "unknown"
 		}
-		// OpenClaw plugins live under ~/.openclaw/extensions/<id>/, not the
-		// opencode-specific install layout Detect() resolves. Report the real
-		// path for the openclaw bridge instead of the opencode install plan.
-		if agent == "openclaw" {
-			ocHome, err := os.UserHomeDir()
-			if err != nil {
-				http.Error(w, "resolve home: "+err.Error(), http.StatusInternalServerError)
-				return
-			}
-			pluginDir := filepath.Join(ocHome, ".openclaw", "extensions", "wogo-bridge")
-			jsPath := filepath.Join(pluginDir, "dist", "index.js")
-			if _, statErr := os.Stat(jsPath); statErr != nil {
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"version":     version,
-					"jsPath":      jsPath,
-					"installPath": pluginDir,
-					"jsSource":    "",
-				})
-				return
-			}
-			src, readErr := readFileCapped(jsPath, maxPluginBytes)
-			if readErr != nil {
-				http.Error(w, "read "+jsPath+": "+readErr.Error(), http.StatusInternalServerError)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"version":     version,
-				"jsPath":      jsPath,
-				"installPath": pluginDir,
-				"jsSource":    string(src),
-			})
-			return
-		}
-		plan, err := detectPlan()
+		plan, err := installer.BuildPlan(installInputs(), agent)
 		if err != nil {
 			http.Error(w, pluginErrorText(err), http.StatusInternalServerError)
 			return
 		}
-		if len(plan.Files) == 0 {
-			http.Error(w, "no bridge bundle files found", http.StatusInternalServerError)
-			return
-		}
-		jsPath := plan.Files[0].Path
-		src, err := readFileCapped(jsPath, maxPluginBytes)
-		if err != nil {
-			http.Error(w, "read "+jsPath+": "+err.Error(), http.StatusInternalServerError)
-			return
+		jsPath := firstCopySource(plan)
+		src := ""
+		if jsPath != "" {
+			if data, readErr := readFileCapped(jsPath, maxPluginBytes); readErr == nil {
+				src = string(data)
+			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"version":     version,
 			"jsPath":      jsPath,
-			"installPath": plan.PluginsDir,
-			"jsSource":    string(src),
+			"installPath": firstCopyDestination(plan),
+			"jsSource":    src,
 		})
 	})
 
-	// 5g. Bridge-plugin (re)install: mode "auto" runs Detect → Apply →
-	// best-effort RestartOpenCode; mode "manual" performs no install and lets
-	// the UI offer the bundle for download via /api/plugin/download.
+	// 5g. Bridge-plugin (re)install: mode "auto" executes the agent's manifest
+	// operations and best-effort restarts the manifest-declared process; mode
+	// "manual" performs no install and lets the UI offer the bundle for
+	// download via /api/plugin/download.
 	ws.RegisterHandler("/api/plugin/install", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -549,44 +584,47 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			http.Error(w, `mode must be "auto" or "manual"`, http.StatusBadRequest)
 			return
 		}
-		plan, err := detectPlan()
+		plan, err := installer.BuildPlan(installInputs(), req.Agent)
 		if err != nil {
 			writeInstallError(w, pluginErrorText(err))
 			return
 		}
-		if err := installer.Apply(plan); err != nil {
+		if err := installer.ApplyManifest(plan); err != nil {
 			writeInstallError(w, pluginErrorText(err))
 			return
 		}
-		// Best-effort restart: the bundle is already in place, so a failed
+		// Best-effort restart: the payload is already in place, so a failed
 		// restart must not turn a successful install into a reported error.
-		_ = installer.RestartOpenCode(installer.DefaultRunner(), log.New(io.Discard, "", 0))
+		if plan.Manifest.Restart != nil && plan.Manifest.Restart.Process != "" {
+			_ = installer.RestartOpenCode(installer.DefaultRunner(), log.New(io.Discard, "", 0))
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":      true,
-			"message": fmt.Sprintf("插件已安装到 %s", plan.PluginsDir),
+			"message": fmt.Sprintf("插件已安装到 %s", firstCopyDestination(plan)),
 		})
 	})
 
 	// 5h. Bridge-plugin download: streams the source bundle with a
 	// Content-Disposition attachment header for the UI's "download to desktop"
-	// button.
+	// button. The source path comes from the agent's manifest.
 	ws.RegisterHandler("/api/plugin/download", func(w http.ResponseWriter, r *http.Request) {
 		agent := r.URL.Query().Get("agent")
 		if agent == "" {
 			agent = "opencode"
 		}
-		plan, err := detectPlan()
+		plan, err := installer.BuildPlan(installInputs(), agent)
 		if err != nil {
 			http.Error(w, pluginErrorText(err), http.StatusInternalServerError)
 			return
 		}
-		if len(plan.Files) == 0 {
+		jsPath := firstCopySource(plan)
+		if jsPath == "" {
 			http.Error(w, "no bridge bundle files found", http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, plan.Files[0].Base))
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(jsPath)))
 		w.Header().Set("Content-Type", "application/javascript")
-		http.ServeFile(w, r, plan.Files[0].Path)
+		http.ServeFile(w, r, jsPath)
 	})
 
 	// 5i. Session-test event log: the web UI reads the classified events the
@@ -873,6 +911,14 @@ func errPump(ctx context.Context, ch <-chan string) {
 // unexpectedly large bundle cannot exhaust central's memory.
 const maxPluginBytes = 5 << 20 // 5 MB
 
+// installInputs returns the runtime install inputs, best-effort: when the
+// environment is incomplete the zero DetectInput still lets scanners report
+// "not found" instead of crashing the API.
+func installInputs() installer.DetectInput {
+	in, _ := gatherInstallInputs()
+	return in
+}
+
 // gatherInstallInputs assembles installer.DetectInput from the current process
 // state, mirroring cmd/install-bridge's gatherInputs so the bridge bundle is
 // located the same way (WOGO_BRIDGE_DIR override, exe dir, working dir).
@@ -902,15 +948,6 @@ func gatherInstallInputs() (installer.DetectInput, error) {
 	}, nil
 }
 
-// detectPlan resolves the bridge plugin install plan for the running binary.
-func detectPlan() (installer.InstallPlan, error) {
-	in, err := gatherInstallInputs()
-	if err != nil {
-		return installer.InstallPlan{}, err
-	}
-	return installer.Detect(context.Background(), in)
-}
-
 // readFileCapped returns the file contents, refusing files larger than max so
 // the js bundle is not read unbounded into memory.
 func readFileCapped(path string, max int64) ([]byte, error) {
@@ -924,11 +961,38 @@ func readFileCapped(path string, max int64) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
+// firstCopySource returns the absolute source path of the first copy/copyDir
+// operation in the plan (used for plugin detail/download), or "" when the
+// manifest declares no copy operation.
+func firstCopySource(plan *installer.Plan) string {
+	for _, op := range plan.Ops {
+		if op.Op == "copy" || op.Op == "copyDir" {
+			return op.SrcAbs
+		}
+	}
+	return ""
+}
+
+// firstCopyDestination returns the absolute destination of the first
+// copy/copyDir operation, or "" when the manifest declares none.
+func firstCopyDestination(plan *installer.Plan) string {
+	for _, op := range plan.Ops {
+		if op.Op == "copy" || op.Op == "copyDir" {
+			return op.DstAbs
+		}
+	}
+	return ""
+}
+
 // pluginErrorText maps known installer failures to user-facing messages so the
 // UI can show a friendly explanation, falling back to the raw error text.
 func pluginErrorText(err error) string {
 	switch {
-	case errors.Is(err, installer.ErrBridgeSourceNotFound):
+	case errors.Is(err, installer.ErrManifestNotFound):
+		return "检测不到插件说明文件（bridge 源码未找到）"
+	case errors.Is(err, installer.ErrAgentNotSupported):
+		return "不支持的 Agent（bridge 目录缺少 manifest.json）"
+	case errors.Is(err, installer.ErrBridgeRootNotFound):
 		return "检测不到安装路径（bridge 源码未找到）"
 	case errors.Is(err, installer.ErrNoHomeAnchor):
 		return "无法解析安装路径（未设置 HOME 或 XDG_CONFIG_HOME）"

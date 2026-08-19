@@ -66,7 +66,7 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown) => Promise<
       if (action === undefined) {
         const rec = (event ?? null) as Record<string, unknown> | null;
         const keys = rec === null ? [] : Object.keys(rec);
-        console.log(`[wogo-bridge] event: no action keys=[${keys.join(",")}] event=${JSON.stringify(event ?? null).slice(0, 2000)}`);
+        console.log(`[openclaw-bridge] event: no action keys=[${keys.join(",")}] event=${JSON.stringify(event ?? null).slice(0, 2000)}`);
         return;
       }
       const payload = withDir(action.payload);
@@ -76,10 +76,10 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown) => Promise<
         // Session is suppressed (paused): only a genuine new user message
         // may revive it.
         if (isUserMessage(event as RawHookEvent)) {
-          console.log(`[wogo-bridge] event: reviving suppressed session ${payload.sessionID} (user message)`);
+          console.log(`[openclaw-bridge] event: reviving suppressed session ${payload.sessionID} (user message)`);
           suppressor.clear(payload.sessionID);
         } else {
-          console.log(`[wogo-bridge] event: DROPPING activity for suppressed session ${payload.sessionID} (kind=${action.kind}, isUser=${isUserMessage(event as RawHookEvent)})`);
+          console.log(`[openclaw-bridge] event: DROPPING activity for suppressed session ${payload.sessionID} (kind=${action.kind}, isUser=${isUserMessage(event as RawHookEvent)})`);
           return;
         }
       }
@@ -96,7 +96,7 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown) => Promise<
 
       if (action.kind === "idle") {
         suppressor.suppress(payload.sessionID);
-        console.log(`[wogo-bridge] event: suppressed session ${payload.sessionID} (idle)`);
+        console.log(`[openclaw-bridge] event: suppressed session ${payload.sessionID} (idle)`);
         return;
       }
 
@@ -104,14 +104,14 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown) => Promise<
         suppressor.suppress(payload.sessionID);
       }
 
-      console.log(`[wogo-bridge] event: forward ${action.kind} session=${payload.sessionID} isUser=${isUserMessage(event as RawHookEvent)}`);
+      console.log(`[openclaw-bridge] event: forward ${action.kind} session=${payload.sessionID} isUser=${isUserMessage(event as RawHookEvent)}`);
       void send({
         type: action.kind === "pause" ? FRAME.EventPause : FRAME.EventActive,
         ts,
         payload,
       });
     } catch (err) {
-      console.log(`[wogo-bridge] event hook error: ${err instanceof Error ? err.message : String(err)}`);
+      console.log(`[openclaw-bridge] event hook error: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 }

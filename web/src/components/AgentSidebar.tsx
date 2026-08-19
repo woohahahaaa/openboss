@@ -63,7 +63,13 @@ export function AgentSidebar({
                                 <div key={agent.name} className="wg-agent">
                                     <div
                                         className="wg-agent-head"
-                                        onClick={() => toggle(agent.name)}
+                                        onClick={() => {
+                                            toggle(agent.name);
+                                            const target = activeProc ?? agent.processes[0];
+                                            if (target) {
+                                                onSelectProcess(agent.name, target.parentPID);
+                                            }
+                                        }}
                                     >
                                         <span className={`wg-agent-caret ${isOpen ? 'open' : ''}`}>
                                             <ChevronRightIcon className="size-3.5" />

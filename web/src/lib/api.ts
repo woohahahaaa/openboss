@@ -14,6 +14,28 @@ export interface ConfigSnapshot {
     reminderText: string;
 }
 
+/** One detected agent bridge plugin, as reported by /api/plugins. */
+export interface PluginInfo {
+    name: string;
+    status: string;
+    version: string;
+    detail: string;
+    installPath?: string;
+    bundlePath?: string;
+}
+
+/** GET /api/plugins — the list of bridge plugins found installed on disk. */
+export async function fetchPlugins(): Promise<PluginInfo[]> {
+    try {
+        const res = await fetch('/api/plugins', { cache: 'no-store' });
+        if (!res.ok) return [];
+        const data = (await res.json()) as { plugins?: PluginInfo[] };
+        return data.plugins ?? [];
+    } catch {
+        return [];
+    }
+}
+
 export async function fetchConfig(): Promise<ConfigSnapshot | null> {
     try {
         const res = await fetch('/api/config', { cache: 'no-store' });

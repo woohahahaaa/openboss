@@ -6,7 +6,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "build": "tsc -p tsconfig.json && openclaw plugins build --entry ./dist/index.js",
+    "build": "tsc -p tsconfig.json && openclaw plugins build --entry ./dist/index.js && node scripts/publish.mjs",
     "test": "tsc -p tsconfig.json && node --test test/*.test.mjs",
     "validate": "openclaw plugins validate --entry ./dist/index.js",
     "typecheck": "tsc --noEmit"

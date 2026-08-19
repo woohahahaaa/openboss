@@ -1,5 +1,5 @@
 {
-  "id": "wogo-bridge",
+  "id": "openclaw-bridge",
   "name": "WOGO Bridge",
   "description": "Connects WOGO Central to OpenClaw: reports session activity, injects quiet-session reminders, and aborts stale agent runs.",
   "version": "0.1.0",

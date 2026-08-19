@@ -1,0 +1,408 @@
+// Manifest-driven bridge plugin installation.
+//
+// Each supported agent owns a directory under the bridge source root
+// (bridge/<agent>/). That directory contains:
+//
+//   - plugin/      — the files to install (the "payload")
+//   - manifest.json — declarative install instructions (see Manifest)
+//
+// Everything central knows about an agent's bridge plugin — which agents are
+// supported, where the payload lives, how to install it, how to detect an
+// existing install and its version, and the expected plugin name — comes from
+// scanning bridge/<agent>/manifest.json. No agent-specific layout knowledge is
+// hardcoded in the installer or the HTTP handlers.
+package installer
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Manifest describes how to install one agent's bridge plugin. It lives at
+// bridge/<agent>/manifest.json and is the single source of truth for that
+// agent's plugin: install operations, detection rules, expected naming, and
+// optional restart behaviour.
+type Manifest struct {
+	// Agent is the agent name and must equal the parent directory name.
+	Agent string `json:"agent"`
+	// Version is the plugin version carried by the manifest.
+	Version string `json:"version"`
+	// PluginDir is the install payload root, relative to the manifest file.
+	PluginDir string `json:"pluginDir"`
+	// HomeCandidates is the ordered list of candidate install roots; the
+	// first existing one is substituted for the "<home>" placeholder in
+	// operation paths. When none exist, the first candidate is used.
+	HomeCandidates []string `json:"homeCandidates,omitempty"`
+	// Operations is the ordered install action list.
+	Operations []Operation `json:"operations"`
+	// Detect describes how central reports the plugin's install state.
+	Detect DetectSpec `json:"detect"`
+	// Restart optionally names a process to restart after install.
+	Restart *RestartSpec `json:"restart,omitempty"`
+}
+
+// Operation is one install action. Paths support the expansions handled by
+// expandPath: $HOME, $XDG_CONFIG_HOME, ~ and <home> (first existing home
+// candidate; see Manifest.homeCandidates via DetectInput).
+type Operation struct {
+	// Op is one of: copy | copyDir | remove | modify.
+	Op string `json:"op"`
+	// Src is a file or directory relative to PluginDir (copy/copyDir).
+	Src string `json:"src,omitempty"`
+	// Dst is the absolute destination path (copy/copyDir).
+	Dst string `json:"dst,omitempty"`
+	// Path is the absolute target of an existing file (remove/modify).
+	Path string `json:"path,omitempty"`
+	// From is the exact substring to replace (modify).
+	From string `json:"from,omitempty"`
+	// To is the replacement substring (modify).
+	To string `json:"to,omitempty"`
+}
+
+// DetectSpec describes how central checks whether the plugin is installed.
+type DetectSpec struct {
+	// InstalledFiles: the plugin counts as installed when any of these exist.
+	InstalledFiles []string `json:"installedFiles"`
+	// VersionFiles: the version is read from the first of these that exists.
+	VersionFiles []string `json:"versionFiles"`
+	// VersionRegex extracts the version from a version file's content.
+	VersionRegex string `json:"versionRegex"`
+	// ExpectedName is the naming-rule filename/directory the plugin must use,
+	// e.g. "opencode-bridge.js" or "openclaw-bridge". central reports a naming
+	// violation when an install is found somewhere that does not match it.
+	ExpectedName string `json:"expectedName"`
+}
+
+// RestartSpec names the process to restart after installation.
+type RestartSpec struct {
+	Process string `json:"process"`
+}
+
+// Plan is the resolved, ready-to-apply form of a Manifest: every path has been
+// expanded against the runtime environment.
+type Plan struct {
+	// Agent is the agent this plan installs.
+	Agent string
+	// Manifest is the loaded manifest (kept for reporting).
+	Manifest *Manifest
+	// ManifestDir is the absolute directory containing manifest.json.
+	ManifestDir string
+	// PluginDir is the absolute payload root.
+	PluginDir string
+	// Ops are the expanded operations in install order.
+	Ops []OpExec
+}
+
+// OpExec is a single expanded operation.
+type OpExec struct {
+	// Op is one of: copy | copyDir | remove | modify.
+	Op string
+	// SrcAbs is the absolute source path (copy/copyDir), or "".
+	SrcAbs string
+	// DstAbs is the absolute destination path (copy/copyDir), or "".
+	DstAbs string
+	// PathAbs is the absolute path of an existing file (remove/modify), or "".
+	PathAbs string
+	// From and To are the modify replacement pair ("" for other ops).
+	From, To string
+}
+
+// Installed is the detection result for one agent.
+type Installed struct {
+	// Found reports whether any installed file exists.
+	Found bool
+	// NameOK reports whether the found install matches the expected name rule.
+	NameOK bool
+	// Version is the version read from a version file, or "" when unreadable.
+	Version string
+	// InstallPath is the first detected installed file path, or "".
+	InstallPath string
+}
+
+// Sentinel errors.
+var (
+	// ErrManifestNotFound is returned when bridge/<agent>/manifest.json is
+	// missing or unreadable.
+	ErrManifestNotFound = errors.New("installer: manifest not found")
+	// ErrBridgeRootNotFound is returned when no bridge root can be resolved.
+	ErrBridgeRootNotFound = errors.New("installer: bridge root not found")
+	// ErrAgentNotSupported is returned when the agent has no manifest.
+	ErrAgentNotSupported = errors.New("installer: agent not supported")
+)
+
+// ManifestFile is the manifest filename inside each agent directory.
+const ManifestFile = "manifest.json"
+
+// FindBridgeRoot resolves the bridge source root. Resolution order:
+//  1. $WOGO_BRIDGE_DIR, when set and valid (no silent fallback).
+//  2. <ExeDir>/bridge.
+//  3. <WorkingDir>/bridge.
+func FindBridgeRoot(in DetectInput) (string, error) {
+	if override := envLookup(in.Env, "WOGO_BRIDGE_DIR"); override != "" {
+		if info, err := os.Stat(override); err == nil && info.IsDir() {
+			return override, nil
+		}
+		return "", fmt.Errorf("%w: WOGO_BRIDGE_DIR %q is not a directory", ErrBridgeRootNotFound, override)
+	}
+	for _, base := range []string{in.ExeDir, in.WorkingDir} {
+		if base == "" {
+			continue
+		}
+		root := filepath.Join(base, "bridge")
+		if info, err := os.Stat(root); err == nil && info.IsDir() {
+			return root, nil
+		}
+	}
+	return "", ErrBridgeRootNotFound
+}
+
+// SupportedAgents scans the bridge root and returns the sorted list of agent
+// names that ship a manifest.json (each subdirectory with a manifest is one
+// supported agent).
+func SupportedAgents(in DetectInput) ([]string, error) {
+	root, err := FindBridgeRoot(in)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, fmt.Errorf("installer: read bridge root %q: %w", root, err)
+	}
+	var agents []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(root, e.Name(), ManifestFile)); err == nil && !info.IsDir() {
+			agents = append(agents, e.Name())
+		}
+	}
+	sort.Strings(agents)
+	return agents, nil
+}
+
+// AgentDir returns the absolute agent directory for a supported agent, or
+// ErrAgentNotSupported when the agent's manifest is missing.
+func AgentDir(in DetectInput, agent string) (string, error) {
+	root, err := FindBridgeRoot(in)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(root, agent)
+	info, err := os.Stat(filepath.Join(dir, ManifestFile))
+	if err != nil || info.IsDir() {
+		return "", fmt.Errorf("%w: %s", ErrAgentNotSupported, agent)
+	}
+	return dir, nil
+}
+
+// LoadManifest reads and validates bridge/<agent>/manifest.json.
+func LoadManifest(dir string) (*Manifest, error) {
+	path := filepath.Join(dir, ManifestFile)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrManifestNotFound, path, err)
+	}
+	var m Manifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, fmt.Errorf("installer: parse %s: %w", path, err)
+	}
+	if m.Agent == "" {
+		return nil, fmt.Errorf("installer: %s: missing agent field", path)
+	}
+	if filepath.Base(dir) != m.Agent {
+		return nil, fmt.Errorf("installer: %s: agent %q does not match directory %q", path, m.Agent, filepath.Base(dir))
+	}
+	if m.PluginDir == "" {
+		m.PluginDir = "plugin"
+	}
+	return &m, nil
+}
+
+// BuildPlan loads the agent's manifest and expands every operation path
+// against the runtime environment, producing an executable Plan. The
+// "<home>" placeholder resolves to the first existing HomeCandidate (or the
+// first candidate when none exist yet).
+func BuildPlan(in DetectInput, agent string) (*Plan, error) {
+	dir, err := AgentDir(in, agent)
+	if err != nil {
+		return nil, err
+	}
+	m, err := LoadManifest(dir)
+	if err != nil {
+		return nil, err
+	}
+	pluginDir := filepath.Join(dir, m.PluginDir)
+	if info, err := os.Stat(pluginDir); err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("installer: plugin dir %q missing: %w", pluginDir, err)
+	}
+	home := resolveHome(in, m.HomeCandidates)
+	plan := &Plan{
+		Agent:       m.Agent,
+		Manifest:    m,
+		ManifestDir: dir,
+		PluginDir:   pluginDir,
+	}
+	for _, op := range m.Operations {
+		exec := OpExec{Op: op.Op, From: op.From, To: op.To}
+		switch op.Op {
+		case "copy", "copyDir":
+			src := op.Src
+			if src == "" {
+				src = "."
+			}
+			exec.SrcAbs = filepath.Join(pluginDir, filepath.FromSlash(src))
+			dst, err := expandPath(in, op.Dst, home)
+			if err != nil {
+				return nil, fmt.Errorf("installer: %s dst %q: %w", op.Op, op.Dst, err)
+			}
+			if strings.Contains(dst, "$XDG_CONFIG_HOME") {
+				continue // candidate not applicable (XDG unset); skip
+			}
+			exec.DstAbs = dst
+		case "remove", "modify":
+			p, err := expandPath(in, op.Path, home)
+			if err != nil {
+				return nil, fmt.Errorf("installer: %s path %q: %w", op.Op, op.Path, err)
+			}
+			exec.PathAbs = p
+		default:
+			return nil, fmt.Errorf("installer: unknown op %q in manifest for %s", op.Op, agent)
+		}
+		plan.Ops = append(plan.Ops, exec)
+	}
+	return plan, nil
+}
+
+// resolveHome returns the first existing home candidate, or the preferred
+// (first) candidate when none exist. Empty candidates fall back to the
+// default opencode home layout for backward compatibility.
+func resolveHome(in DetectInput, candidates []string) string {
+	for _, c := range candidates {
+		p, err := expandPath(in, c, "")
+		if err != nil || strings.Contains(p, "$XDG_CONFIG_HOME") {
+			continue
+		}
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			return p
+		}
+	}
+	if len(candidates) > 0 {
+		if p, err := expandPath(in, candidates[0], ""); err == nil && !strings.Contains(p, "$XDG_CONFIG_HOME") {
+			return p
+		}
+	}
+	for _, c := range openCodeHomeCandidates(in) {
+		if info, err := os.Stat(c); err == nil && info.IsDir() {
+			return c
+		}
+	}
+	ocCandidates := openCodeHomeCandidates(in)
+	if len(ocCandidates) > 0 {
+		return ocCandidates[0]
+	}
+	return filepath.Join(in.HomeDir, ".config", "opencode")
+}
+
+// CheckInstalled evaluates the manifest's detect rules for the agent and
+// reports whether an install exists, whether its name matches the rule, and
+// the version read from the bundle.
+func CheckInstalled(in DetectInput, agent string) (Installed, error) {
+	dir, err := AgentDir(in, agent)
+	if err != nil {
+		return Installed{}, err
+	}
+	m, err := LoadManifest(dir)
+	if err != nil {
+		return Installed{}, err
+	}
+	inst := Installed{NameOK: true}
+	for _, f := range m.Detect.InstalledFiles {
+		p, err := expandPath(in, f, "")
+		if err != nil {
+			continue
+		}
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			inst.Found = true
+			if inst.InstallPath == "" {
+				inst.InstallPath = p
+			}
+			if m.Detect.ExpectedName != "" {
+				base := filepath.Base(p)
+				// Accept the expected name as the file itself (opencode:
+				// .../plugins/opencode-bridge.js) or as any ancestor directory
+				// (openclaw: .../extensions/openclaw-bridge/dist/index.js).
+				nameOK := base == m.Detect.ExpectedName
+				for parent := filepath.Dir(p); parent != "" && parent != string(filepath.Separator); parent = filepath.Dir(parent) {
+					if filepath.Base(parent) == m.Detect.ExpectedName {
+						nameOK = true
+						break
+					}
+				}
+				if !nameOK {
+					inst.NameOK = false
+				}
+			}
+			break
+		}
+	}
+	if !inst.Found {
+		return inst, nil
+	}
+	for _, f := range m.Detect.VersionFiles {
+		p, err := expandPath(in, f, "")
+		if err != nil {
+			continue
+		}
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			src, err := readManifestFileCapped(p)
+			if err != nil {
+				continue
+			}
+			if m.Detect.VersionRegex != "" {
+				re, err := regexp.Compile(m.Detect.VersionRegex)
+				if err != nil {
+					return inst, fmt.Errorf("installer: bad versionRegex for %s: %w", agent, err)
+				}
+				if match := re.FindSubmatch(src); len(match) >= 2 {
+					inst.Version = string(match[1])
+				}
+			}
+			break
+		}
+	}
+	return inst, nil
+}
+
+// expandPath expands $HOME, $XDG_CONFIG_HOME, ~ and the "<home>" placeholder
+// in a manifest path. home substitutes "<home>" (pass "" to leave it intact).
+// A path referencing $XDG_CONFIG_HOME while that variable is unset expands to
+// the sentinel value "$XDG_CONFIG_HOME" (callers treat it as "candidate not
+// applicable" and skip the operation).
+func expandPath(in DetectInput, p, home string) (string, error) {
+	if in.HomeDir == "" {
+		return "", fmt.Errorf("HOME is not set")
+	}
+	xdg := in.XDGConfigHome
+	if xdg == "" {
+		// Keep the literal variable so BuildPlan can detect "not applicable"
+		// and skip the candidate instead of silently falling back.
+		xdg = "$XDG_CONFIG_HOME"
+	}
+	replacer := strings.NewReplacer(
+		"~", in.HomeDir,
+		"$HOME", in.HomeDir,
+		"$XDG_CONFIG_HOME", xdg,
+	)
+	out := replacer.Replace(p)
+	if home != "" {
+		out = strings.ReplaceAll(out, "<home>", home)
+	}
+	return filepath.Clean(out), nil
+}

@@ -3,10 +3,9 @@
   "version": "0.1.0",
   "description": "OpenCode bridge plugin for WOGO central watchdog",
   "type": "module",
-  "main": "dist/opencode-bridge.js",
-  "types": "dist/opencode-bridge.d.ts",
+  "main": "plugin/opencode-bridge.js",
   "scripts": {
-    "build": "bun build src/index.ts --outfile dist/opencode-bridge.js --target node --format esm --external @opencode-ai/sdk --external bun:test",
+    "build": "bun build src/index.ts --outfile plugin/opencode-bridge.js --target node --format esm --external @opencode-ai/sdk --external bun:test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

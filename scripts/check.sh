@@ -15,12 +15,21 @@ hdr "Toolchain"
 
 hdr "Build"
 (cd central && go build ./...)        && ok "central compiles"   || fail "central build failed"
-(cd bridge  && bun run typecheck)     && ok "bridge typechecks"  || fail "bridge typecheck failed"
+(cd bridge/opencode && bun run typecheck) && ok "opencode bridge typechecks" || fail "opencode bridge typecheck failed"
+(cd bridge/openclaw && npm run typecheck) && ok "openclaw bridge typechecks"  || fail "openclaw bridge typecheck failed"
 
 hdr "Repository layout"
 for d in central bridge shared; do
   [[ -d "$d" ]] && ok "$d/" || fail "$d missing"
 done
+for d in bridge/opencode bridge/openclaw; do
+  [[ -d "$d" ]] && ok "$d/" || fail "$d missing"
+done
+for d in bridge/opencode/plugin bridge/openclaw/plugin; do
+  [[ -d "$d" ]] && ok "$d/" || fail "$d missing"
+done
+[[ -f bridge/opencode/manifest.json ]] && ok "bridge/opencode/manifest.json" || fail "opencode manifest missing"
+[[ -f bridge/openclaw/manifest.json ]] && ok "bridge/openclaw/manifest.json" || fail "openclaw manifest missing"
 
 hdr "Design doc presence"
 [[ -f design.md ]] && ok "design.md present" || fail "design.md missing"

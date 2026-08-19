@@ -8,6 +8,11 @@ dist/
 build/
 out/
 *.tsbuildinfo
+# bridge/<agent>/plugin/ is the install payload distributed to users; it
+# must stay tracked even though its compiled dist/ would otherwise match
+# the dist/ rule above.
+!bridge/*/plugin/
+!bridge/*/plugin/**
 
 # Testing
 coverage/

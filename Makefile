@@ -20,10 +20,11 @@ central:
 	cd central && go build -o ../bin/wogo .
 
 bridge:
-	cd bridge && bun run build
+	cd bridge/opencode && bun run build
+	cd bridge/openclaw && npm run build
 
 shared:
-	@echo "shared types live in central/internal/protocol and bridge/src/protocol"
+	@echo "shared types live in central/internal/protocol and bridge/*/src/protocol"
 
 dev:
 	cd central && go run . --dev
@@ -37,7 +38,8 @@ install-wogo: build
 
 test:
 	cd central && go test ./...
-	cd bridge && bun test
+	cd bridge/opencode && bun test
+	cd bridge/openclaw && npm test
 
 check:
 	@echo "Running verification checklist..."
@@ -45,4 +47,4 @@ check:
 
 clean:
 	rm -rf bin
-	rm -rf central/dist bridge/dist bridge/node_modules
+	rm -rf central/dist bridge/opencode/plugin bridge/openclaw/plugin bridge/opencode/node_modules bridge/openclaw/node_modules

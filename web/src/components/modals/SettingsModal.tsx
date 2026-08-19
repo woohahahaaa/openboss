@@ -7,8 +7,10 @@ import {
     restartCentral,
     fetchRuntimeLog,
     clearRuntimeLog,
+    fetchPlugins,
     type ConfigField,
     type RuntimeLogEntry,
+    type PluginInfo,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 
@@ -132,7 +134,6 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
                     <div className="wg-modal-nav-pane">
                         {tab === 'version' && (
                             <VersionPanel
-                                state={state}
                                 onRestart={() => void handleRestart()}
                                 restarting={restarting}
                             />
@@ -148,22 +149,47 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
 }
 
 function VersionPanel({
-    state,
     onRestart,
     restarting,
 }: {
-    state: CentralState | null;
     onRestart: () => void;
     restarting: boolean;
 }) {
-    const version = state?.versions?.['opencode'] ?? '0.2.0';
+    const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
+    const [centralVersion, setCentralVersion] = useState<string | null>(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        void fetchPlugins().then((list) => {
+            if (!cancelled) setPlugins(list);
+        });
+        void fetchConfig().then((snap) => {
+            if (!cancelled && snap) setCentralVersion(snap.version);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    const ownVersion = `v${centralVersion ?? '0.2.0'}`;
 
     return (
         <div>
             <div className="wg-section-title">版本信息</div>
-            <KV k="WOGO Central" v={`v${version}`} />
-            <KV k="Opencode" v={`v${version}`} />
-            <KV k="Openclaw" v="未开发" />
+            <KV k="WOGO Central" v={ownVersion} />
+            {plugins === null ? (
+                <KV k="插件" v="扫描中…" />
+            ) : plugins.length === 0 ? (
+                <KV k="插件" v="未发现已安装的插件" />
+            ) : (
+                plugins.map((p) => (
+                    <KV
+                        key={p.name}
+                        k={p.name}
+                        v={formatPluginStatus(p)}
+                    />
+                ))
+            )}
             <div className="wg-modal-actions-row">
                 <button
                     type="button"
@@ -391,6 +417,21 @@ function PromptPanel() {
             </div>
         </div>
     );
+}
+
+function formatPluginStatus(p: PluginInfo): string {
+    switch (p.status) {
+        case 'ok':
+            return p.version ? `v${p.version}` : '已安装';
+        case 'not_installed':
+            return '未安装';
+        case 'name_mismatch':
+            return '⚠ 命名不符合规范';
+        case 'invalid':
+            return '⚠ 插件损坏';
+        default:
+            return p.version ? `v${p.version}` : '未知';
+    }
 }
 
 function KV({ k, v }: { k: string; v: string }) {

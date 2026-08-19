@@ -1,0 +1,343 @@
+// OpenClaw plugin entry for WOGO. Connects to the WOGO Central watchdog over
+// WebSocket and forwards OpenClaw session activity; routes Central's incoming
+// oc.* requests back into the OpenClaw plugin runtime.
+//
+// The WebSocket protocol (protocol.ts), WS client (wsclient.ts), state
+// (state.ts), DisposeBag and PauseSuppressor are shared verbatim with the
+// OpenCode bridge — only the agent-facing adapter (openclaw.ts) and the
+// plugin entry differ.
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { homedir } from "node:os";
+import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
+import { toolPluginMetadataSymbol } from "openclaw/plugin-sdk/tool-plugin";
+import { DisposeBag } from "./disposable.js";
+import { makeEventHook } from "./events.js";
+import { makePauseSuppressor } from "./pause-suppressor.js";
+import { OpenClawRuntimeAdapter } from "./openclaw.js";
+import { FRAME, } from "./protocol/protocol.js";
+import { BridgeState } from "./state.js";
+import { makeWogoPauseTool } from "./tools/wogo-pause.js";
+import { makeWogoTool } from "./tools/wogo.js";
+import { WsClient } from "./wsclient.js";
+const DEFAULT_CENTRAL_PORT = 18799;
+const HEARTBEAT_INTERVAL_MS = 12_000;
+const PORT_FILE = join(homedir(), ".wogo", "port");
+const ENV_PORT = "WOGO_PORT";
+const BRIDGE_VERSION = "0.1.0";
+const AGENT_NAME = "openclaw";
+const ABILITIES = [
+    "events.active",
+    "tools.wogo",
+    "tools.wogo_pause",
+    "oc.session.get",
+    "oc.session.list",
+    "oc.status.get",
+    "oc.abort",
+    "oc.prompt_async",
+];
+// OpenClaw hot-reloads plugins on config change without always disposing the
+// old instance first. Central allows one connection per agent process, so we
+// share a single WsClient across every plugin instance in this process via
+// globalThis. Later instances reuse the live connection (or its reconnect
+// loop) instead of opening a duplicate.
+const SHARED_WS_KEY = "__wogo_shared_ws__";
+function sharedWs() {
+    const g = globalThis;
+    let ref = g[SHARED_WS_KEY];
+    if (ref === undefined) {
+        ref = { ws: null };
+        g[SHARED_WS_KEY] = ref;
+    }
+    return ref;
+}
+const entry = definePluginEntry({
+    id: "openclaw-bridge",
+    name: "WOGO Bridge",
+    description: "Connects WOGO Central to OpenClaw: reports session activity, " +
+        "injects quiet-session reminders, and aborts stale agent runs.",
+    register(api) {
+        const bag = new DisposeBag();
+        const shared = sharedWs();
+        if (shared.ws === null) {
+            shared.ws = wireBridge(api, bag);
+            const heartbeat = setInterval(() => {
+                shared.ws?.send({
+                    type: FRAME.Heartbeat,
+                    ts: nowSec(),
+                    payload: {},
+                });
+            }, HEARTBEAT_INTERVAL_MS);
+            bag.add(() => clearInterval(heartbeat));
+        }
+        const ws = shared.ws;
+        if (ws === null) {
+            throw new Error("openclaw-bridge: failed to establish shared WebSocket");
+        }
+        // Session activity hooks → Central.
+        const eventHook = makeEventHook({
+            send: (env) => ws.send(env),
+            suppressor: makePauseSuppressor(),
+            directory: api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api)),
+        });
+        api.on("message_received", (event) => eventHook(event));
+        api.on("message_sent", (event) => eventHook(event));
+        api.on("subagent_spawned", (event) => eventHook(event));
+        api.on("session_start", (event) => eventHook(event));
+        api.on("agent_end", (event) => eventHook(event));
+        api.on("gateway_stop", () => {
+            ws.send({
+                type: FRAME.Unregister,
+                ts: nowSec(),
+                payload: { reason: "gateway-stop" },
+            });
+            bag.dispose();
+        });
+        // Tools. Factories receive the per-run tool context, which carries the
+        // session key we need for Central routing.
+        api.registerTool((toolContext) => {
+            const ctx = {
+                sessionKey: toolContext.sessionKey,
+                sessionId: toolContext.sessionId,
+                workspaceDir: toolContext.workspaceDir,
+                agentDir: toolContext.agentDir,
+            };
+            return [
+                makeWogoTool((env) => ws.send(env), ctx),
+                makeWogoPauseTool((env, responseType) => ws.request(env, responseType), makePauseSuppressor(), ctx),
+            ];
+        });
+        return {
+            onDispose() {
+                ws.send({
+                    type: FRAME.Unregister,
+                    ts: nowSec(),
+                    payload: { reason: "plugin-dispose" },
+                });
+                bag.dispose();
+            },
+        };
+    },
+});
+const toolMetadata = {
+    id: "openclaw-bridge",
+    name: "WOGO Bridge",
+    description: "Connects WOGO Central to OpenClaw: reports session activity, " +
+        "injects quiet-session reminders, and aborts stale agent runs.",
+    activation: { onStartup: true },
+    configSchema: { type: "object", additionalProperties: false, properties: {} },
+    tools: [
+        {
+            name: "wogo",
+            label: "WOGO quiet threshold",
+            description: "Set the WOGO quiet threshold (in minutes) for the current session.",
+            parameters: {
+                type: "object",
+                properties: {
+                    minutes: { type: "integer", minimum: 1, maximum: 1440, description: "Quiet threshold in minutes." },
+                },
+                required: ["minutes"],
+                additionalProperties: false,
+            },
+        },
+        {
+            name: "wogo_pause",
+            label: "WOGO pause",
+            description: "Tell WOGO Central that this session (and any child sessions it spawned) " +
+                "are finished or blocked on user input.",
+            parameters: { type: "object", properties: {}, additionalProperties: false },
+        },
+    ],
+};
+// Attach the tool-plugin metadata symbol so `openclaw plugins build` and
+// manifest discovery can read the tool contract without loading the runtime.
+Object.defineProperty(entry, toolPluginMetadataSymbol, {
+    value: toolMetadata,
+    enumerable: false,
+    configurable: true,
+});
+export default entry;
+/** Build the WS connection and wire Central → OpenClaw frame dispatch. */
+function wireBridge(api, bag) {
+    const workspaceDir = api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api));
+    const port = discoverPortSync();
+    const wsURL = `ws://127.0.0.1:${port}/bridge`;
+    const state = new BridgeState({
+        directory: workspaceDir,
+        worktree: "",
+        serverUrl: "",
+        bridgeVersion: BRIDGE_VERSION,
+        port,
+    }, {
+        bridgeInstanceID: randomUUID(),
+        nonce: randomUUID(),
+    });
+    const oc = new OpenClawRuntimeAdapter(api, workspaceDir);
+    const ws = new WsClient({
+        url: wsURL,
+        state,
+        onOpen: () => onSocketOpen(state, ws),
+        onMessage: () => undefined,
+        onClose: () => state.setOffline(),
+    });
+    wireIncoming(ws, oc, state);
+    ws.start();
+    return ws;
+}
+/** Open → emit Register and mark us online. */
+function onSocketOpen(state, ws) {
+    const payload = {
+        bridgeInstanceID: state.identity.bridgeInstanceID,
+        agent: AGENT_NAME,
+        version: state.config.bridgeVersion,
+        directory: state.config.directory,
+        abilities: [...ABILITIES],
+        nonce: state.identity.nonce,
+        bridgeProcessId: process.pid,
+        parentProcessId: process.ppid,
+        startedAtUnixMs: Date.now() - Math.floor(process.uptime() * 1000),
+    };
+    const ok = ws.send({
+        type: FRAME.Register,
+        ts: nowSec(),
+        payload,
+    });
+    if (!ok)
+        state.setOffline();
+}
+/** Central → Bridge frame dispatch. */
+function wireIncoming(ws, oc, state) {
+    ws.on(FRAME.Welcome, (env) => {
+        state.setOnline(env.payload.token);
+    });
+    ws.on(FRAME.Remind, async (env) => {
+        const p = env.payload;
+        tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
+            await oc.promptAsync(p.sessionID, [{ type: "text", text: p.text }]);
+            ws.send({
+                type: FRAME.RemindAck,
+                id: env.id,
+                ts: nowSec(),
+                payload: { sessionID: p.sessionID, requestID: env.id ?? p.requestID },
+            });
+        }, env.id);
+    });
+    ws.on(FRAME.Abort, async (env) => {
+        const p = env.payload;
+        tryOrReport(ws, state, "oc.abort_failed", p.sessionID, () => oc.abortSession(p.sessionID));
+    });
+    ws.on(FRAME.OCSessionGet, async (env) => {
+        const p = env.payload;
+        tryOrReport(ws, state, "oc.session_get_failed", p.sessionID, async () => {
+            const session = await oc.getSession(p.sessionID);
+            ws.send(reply(env, FRAME.OCSession, { requestID: p.requestID, session }));
+        }, env.id);
+    });
+    ws.on(FRAME.OCStatusGet, async (env) => {
+        const p = env.payload;
+        tryOrReport(ws, state, "oc.status_get_failed", undefined, async () => {
+            const status = await oc.getStatus();
+            ws.send(reply(env, FRAME.OCStatus, { requestID: p.requestID, status }));
+        }, env.id);
+    });
+    ws.on(FRAME.OCSessionList, async (env) => {
+        const p = env.payload;
+        tryOrReport(ws, state, "oc.session_list_failed", undefined, async () => {
+            const sessions = await oc.listSessions();
+            ws.send(reply(env, FRAME.OCSession, { requestID: p.requestID, sessions }));
+        }, env.id);
+    });
+    ws.on(FRAME.OCAbort, async (env) => {
+        const p = env.payload;
+        tryOrReport(ws, state, "oc.abort_failed", p.sessionID, async () => {
+            await oc.abortSession(p.sessionID);
+            ws.send(reply(env, FRAME.OCAborted, { sessionID: p.sessionID, requestID: p.requestID }));
+        }, env.id);
+    });
+    ws.on(FRAME.OCPrompt, async (env) => {
+        const p = env.payload;
+        tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
+            await oc.promptAsync(p.sessionID, p.parts, { noReply: p.noReply ?? false });
+            ws.send(reply(env, FRAME.OCPrompted, { sessionID: p.sessionID, requestID: p.requestID }));
+        }, env.id);
+    });
+}
+function reply(env, type, payload) {
+    return { type, id: env.id, ts: nowSec(), payload };
+}
+async function tryOrReport(ws, state, code, ctx, work, requestID) {
+    try {
+        await work();
+    }
+    catch (err) {
+        reportError(ws, state, code, err, ctx, requestID);
+    }
+}
+function nowSec() {
+    return Math.floor(Date.now() / 1000);
+}
+function reportError(ws, state, code, err, context, requestID) {
+    const message = err instanceof Error ? err.message : String(err);
+    // Surface the real stack in the gateway log: the bridge runs inside the
+    // gateway process, so a console.error lands in ~/Library/Logs/openclaw/
+    // gateway.log and shows the true root cause behind generic messages like
+    // "Unexpected server error".
+    if (err instanceof Error && err.stack !== undefined) {
+        console.log(`[openclaw-bridge] ${code} (ctx=${context ?? ""}):\n${err.stack}`);
+    }
+    else {
+        console.log(`[openclaw-bridge] ${code} (ctx=${context ?? ""}): ${message}`);
+    }
+    if (requestID === undefined && !state.claimErrorReport(code, message))
+        return;
+    ws.send({
+        type: FRAME.Error,
+        ...(requestID !== undefined ? { id: requestID } : {}),
+        ts: nowSec(),
+        payload: { code, message, context: context ?? "" },
+    });
+}
+function defaultAgentId(api) {
+    const list = api.config.agents?.list;
+    if (Array.isArray(list)) {
+        const def = list.find((a) => a.default === true) ?? list[0];
+        if (def !== undefined && typeof def.id === "string" && def.id.length > 0) {
+            return def.id;
+        }
+    }
+    return "main";
+}
+/** Port discovery. OpenClaw plugins run inside the gateway process, so a
+ *  sync read at registration time is fine — the gateway is long-lived. */
+function discoverPortSync() {
+    const fromEnv = process.env[ENV_PORT];
+    if (fromEnv !== undefined && fromEnv.length > 0) {
+        const parsed = parsePort(fromEnv);
+        if (parsed !== undefined)
+            return parsed;
+    }
+    try {
+        const raw = readFileSyncPort();
+        const parsed = parsePort(raw.trim());
+        if (parsed !== undefined)
+            return parsed;
+    }
+    catch {
+        // File missing or unreadable — fall through.
+    }
+    return DEFAULT_CENTRAL_PORT;
+}
+function readFileSyncPort() {
+    // fs/promises readFile is async; the plugin entry is sync, so use the
+    // sync fs read here (the opencode bridge used readFile at entry because
+    // its entry is async — ours is not).
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { readFileSync } = require("node:fs");
+    return readFileSync(PORT_FILE, "utf8");
+}
+function parsePort(s) {
+    const n = Number.parseInt(s, 10);
+    if (!Number.isInteger(n) || n < 1 || n > 65535)
+        return undefined;
+    return n;
+}

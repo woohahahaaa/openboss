@@ -1,0 +1,25 @@
+{
+  "agent": "openclaw",
+  "version": "0.1.0",
+  "pluginDir": "plugin",
+  "homeCandidates": [
+    "$HOME/.openclaw/extensions"
+  ],
+  "operations": [
+    {
+      "op": "copyDir",
+      "src": ".",
+      "dst": "<home>/openclaw-bridge/"
+    }
+  ],
+  "detect": {
+    "installedFiles": [
+      "$HOME/.openclaw/extensions/openclaw-bridge/dist/index.js"
+    ],
+    "versionFiles": [
+      "$HOME/.openclaw/extensions/openclaw-bridge/dist/index.js"
+    ],
+    "versionRegex": "BRIDGE_VERSION\\s*=\\s*\"([^\"]+)\"",
+    "expectedName": "openclaw-bridge"
+  }
+}

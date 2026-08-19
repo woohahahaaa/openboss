@@ -1,8 +1,8 @@
-// Command install-bridge copies the compiled WOGO bridge bundle into
-// <opencode-home>/plugins and best-effort restarts any running opencode
-// process. It is invoked as `go run ./cmd/install-bridge` (see the
-// install-bridge Makefile target) and is also runnable as a standalone
-// `wogo-install-bridge` binary if Central is built as a multi-call.
+// Command install-bridge installs every supported agent's bridge plugin by
+// scanning bridge/<agent>/manifest.json and executing the declared operations.
+// It is invoked as `go run ./cmd/install-bridge` (see the install-bridge
+// Makefile target) and is also runnable as a standalone `wogo-install-bridge`
+// binary if Central is built as a multi-call.
 package main
 
 import (
@@ -18,9 +18,8 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/installer"
 )
 
-
 // envBridgeDir is the env var name the installer reads to locate the
-// bridge bundle. --bridge-dir overrides it for one-off invocations.
+// bridge source root. --bridge-dir overrides it for one-off invocations.
 const envBridgeDir = "WOGO_BRIDGE_DIR"
 
 // exitCode is the process exit code returned on failure. main owns the
@@ -33,6 +32,7 @@ type args struct {
 	dryRun    bool
 	bridgeDir string
 	noRestart bool
+	agent     string
 }
 
 // stderrLogger returns a *log.Logger that writes exclusively to stderr
@@ -41,10 +41,9 @@ func stderrLogger() *log.Logger {
 	return log.New(os.Stderr, "[wogo install-bridge] ", log.LstdFlags)
 }
 
-// run is the testable inner entry point. It performs Detect → Apply →
-// RestartOpenCode and returns the exit code. main is a thin wrapper
-// that translates the returned error into a process exit code, so
-// run's logic stays free of os.Exit calls.
+// run is the testable inner entry point. It scans the supported agents,
+// builds each install plan, applies it, and best-effort restarts the
+// manifest-declared process. --agent restricts the run to one agent.
 func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 	parsed, err := parseFlags(argv)
 	if err != nil {
@@ -63,42 +62,75 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 		return exitCode
 	}
 
-	plan, err := installer.Detect(ctx, in)
+	agents, err := installer.SupportedAgents(in)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitCode
 	}
+	if parsed.agent != "" {
+		matched := false
+		for _, a := range agents {
+			if a == parsed.agent {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			fmt.Fprintf(stderr, "agent %q is not supported (no bridge/%s/manifest.json)\n", parsed.agent, parsed.agent)
+			return exitCode
+		}
+		agents = []string{parsed.agent}
+	}
+	if len(agents) == 0 {
+		fmt.Fprintln(stdout, "No supported agents found (no bridge/*/manifest.json).")
+		return 0
+	}
 
-	printPlan(stdout, plan)
+	allOK := true
+	for _, agent := range agents {
+		plan, err := installer.BuildPlan(in, agent)
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: %v\n", agent, err)
+			allOK = false
+			continue
+		}
+		printPlan(stdout, plan)
+		if parsed.dryRun {
+			continue
+		}
+		if err := installer.ApplyManifest(plan); err != nil {
+			fmt.Fprintf(stderr, "%s: install failed: %v\n", agent, err)
+			allOK = false
+			continue
+		}
+		fmt.Fprintf(stdout, "%s: installed (%d operation(s))\n", agent, len(plan.Ops))
+		if parsed.noRestart {
+			fmt.Fprintln(stdout, agent+": restart skipped (--no-restart).")
+			continue
+		}
+		if plan.Manifest.Restart != nil && plan.Manifest.Restart.Process != "" {
+			runner := installer.DefaultRunner()
+			if err := installer.RestartOpenCode(runner, logger); err != nil {
+				fmt.Fprintf(stderr, "%s: restart signal: %v\n", agent, err)
+				allOK = false
+			} else {
+				fmt.Fprintf(stdout, "%s: %s restart signal handled.\n", agent, plan.Manifest.Restart.Process)
+			}
+		}
+	}
 
 	if parsed.dryRun {
-		fmt.Fprintln(stdout, "Dry run: no files were copied and opencode was not restarted.")
-		return 0
+		fmt.Fprintln(stdout, "Dry run: no files were copied and no process was restarted.")
 	}
-
-	if err := installer.Apply(plan); err != nil {
-		fmt.Fprintln(stderr, err)
+	if !allOK {
 		return exitCode
 	}
-	fmt.Fprintf(stdout, "Installed %d file(s) to %s\n", len(plan.Files), plan.PluginsDir)
-
-	if parsed.noRestart {
-		fmt.Fprintln(stdout, "Restart skipped (--no-restart).")
-		return 0
-	}
-
-	runner := installer.DefaultRunner()
-	if err := installer.RestartOpenCode(runner, logger); err != nil {
-		fmt.Fprintln(stderr, err)
-		return exitCode
-	}
-	fmt.Fprintln(stdout, "OpenCode restart signal handled.")
 	return 0
 }
 
 // parseFlags parses argv with flag.ContinueOnError so a --help request
-// is observable via flag.ErrHelp. --dry-run, --no-restart, and
-// --bridge-dir are all optional.
+// is observable via flag.ErrHelp. --dry-run, --no-restart, --bridge-dir,
+// and --agent are all optional.
 func parseFlags(argv []string) (args, error) {
 	fs := flag.NewFlagSet("wogo install-bridge", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -109,7 +141,9 @@ func parseFlags(argv []string) (args, error) {
 	fs.StringVar(&parsed.bridgeDir, "bridge-dir", "",
 		"override WOGO_BRIDGE_DIR for this invocation (testing/development)")
 	fs.BoolVar(&parsed.noRestart, "no-restart", false,
-		"skip the opencode restart step after installation")
+		"skip the process restart step after installation")
+	fs.StringVar(&parsed.agent, "agent", "",
+		"install only this agent (default: all supported agents)")
 
 	if err := fs.Parse(argv); err != nil {
 		return args{}, err
@@ -179,17 +213,21 @@ func hasPrefix(s, prefix string) bool {
 // printPlan writes a human-readable view of plan to w. The format is
 // stable enough to be machine-greppable while still being readable
 // in a terminal.
-func printPlan(w io.Writer, plan installer.InstallPlan) {
-	fmt.Fprintf(w, "Action:    %s\n", plan.Action)
-	fmt.Fprintf(w, "OpenCode:  %s\n", plan.OpenCodeDir)
-	fmt.Fprintf(w, "Plugins:   %s\n", plan.PluginsDir)
-	fmt.Fprintln(w, "Files:")
-	if len(plan.Files) == 0 {
-		fmt.Fprintln(w, "  (none)")
-		return
-	}
-	for _, f := range plan.Files {
-		fmt.Fprintf(w, "  - %s  ->  %s\n", f.Path, filepath.Join(plan.PluginsDir, f.Base))
+func printPlan(w io.Writer, plan *installer.Plan) {
+	fmt.Fprintf(w, "Agent:     %s\n", plan.Agent)
+	fmt.Fprintf(w, "Manifest:  %s\n", filepath.Join(plan.ManifestDir, installer.ManifestFile))
+	fmt.Fprintln(w, "Operations:")
+	for _, op := range plan.Ops {
+		switch op.Op {
+		case "copy":
+			fmt.Fprintf(w, "  - copy    %s  ->  %s\n", op.SrcAbs, op.DstAbs)
+		case "copyDir":
+			fmt.Fprintf(w, "  - copyDir %s  ->  %s\n", op.SrcAbs, op.DstAbs)
+		case "remove":
+			fmt.Fprintf(w, "  - remove  %s\n", op.PathAbs)
+		case "modify":
+			fmt.Fprintf(w, "  - modify  %s  (%q -> %q)\n", op.PathAbs, op.From, op.To)
+		}
 	}
 }
 

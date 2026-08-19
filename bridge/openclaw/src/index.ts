@@ -88,7 +88,7 @@ function sharedWs(): SharedWsRef {
 }
 
 const entry = definePluginEntry({
-  id: "wogo-bridge",
+  id: "openclaw-bridge",
   name: "WOGO Bridge",
   description:
     "Connects WOGO Central to OpenClaw: reports session activity, " +
@@ -109,7 +109,7 @@ const entry = definePluginEntry({
     }
     const ws = shared.ws;
     if (ws === null) {
-      throw new Error("wogo-bridge: failed to establish shared WebSocket");
+      throw new Error("openclaw-bridge: failed to establish shared WebSocket");
     }
 
     // Session activity hooks → Central.
@@ -165,7 +165,7 @@ const entry = definePluginEntry({
 });
 
 const toolMetadata: ToolPluginMetadata = {
-  id: "wogo-bridge",
+  id: "openclaw-bridge",
   name: "WOGO Bridge",
   description:
     "Connects WOGO Central to OpenClaw: reports session activity, " +
@@ -373,9 +373,9 @@ function reportError(
   // gateway.log and shows the true root cause behind generic messages like
   // "Unexpected server error".
   if (err instanceof Error && err.stack !== undefined) {
-    console.log(`[wogo-bridge] ${code} (ctx=${context ?? ""}):\n${err.stack}`);
+    console.log(`[openclaw-bridge] ${code} (ctx=${context ?? ""}):\n${err.stack}`);
   } else {
-    console.log(`[wogo-bridge] ${code} (ctx=${context ?? ""}): ${message}`);
+    console.log(`[openclaw-bridge] ${code} (ctx=${context ?? ""}): ${message}`);
   }
   if (requestID === undefined && !state.claimErrorReport(code, message)) return;
   ws.send<ErrorPayload>({
