@@ -214,6 +214,7 @@ function VersionPanel({
                     agent={manageAgent}
                     processes={[]}
                     standalone
+                    initialView="detail"
                     onClose={() => setManageAgent(null)}
                 />
             )}

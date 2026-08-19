@@ -3,6 +3,7 @@ import {
     useCallback,
     useContext,
     useEffect,
+    useRef,
     useState,
     type ReactNode,
 } from 'react';
@@ -23,6 +24,8 @@ const Ctx = createContext<NotificationsAPI | null>(null);
 
 const API_PATH = '/api/notifications';
 const HISTORY_LIMIT = 20;
+/** How long a bottom-bar notification stays visible before auto-dismissing. */
+const AUTO_DISMISS_MS = 2 * 60 * 1000; // 2 minutes
 
 async function fetchHistory(): Promise<NotificationHistoryItem[]> {
     try {
@@ -55,9 +58,24 @@ async function postNotification(
 export function NotificationsProvider({ children }: { children: ReactNode }) {
     const [active, setActive] = useState<SystemNotification | null>(null);
     const [history, setHistory] = useState<NotificationHistoryItem[]>([]);
+    // Auto-dismiss timer for the bottom-bar banner: the timer is reset on
+    // every push and only fires when the pushed notification is still the
+    // one being shown (a newer notification restarts the countdown).
+    const dismissTimer = useRef<number | null>(null);
 
     useEffect(() => {
         void fetchHistory().then(setHistory);
+        return () => {
+            if (dismissTimer.current !== null) window.clearTimeout(dismissTimer.current);
+        };
+    }, []);
+
+    const scheduleDismiss = useCallback(() => {
+        if (dismissTimer.current !== null) window.clearTimeout(dismissTimer.current);
+        dismissTimer.current = window.setTimeout(() => {
+            setActive(null);
+            dismissTimer.current = null;
+        }, AUTO_DISMISS_MS);
     }, []);
 
     const push = useCallback((n: Omit<SystemNotification, 'id'>): void => {
@@ -72,10 +90,12 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         };
         setActive({ id: localId, text: n.text, kind: n.kind });
         setHistory((prev) => [...prev, localItem].slice(-HISTORY_LIMIT));
+        scheduleDismiss();
 
         void postNotification(n.text, n.kind).then((serverItem) => {
             if (!serverItem) return;
             setActive({ id: serverItem.id, text: serverItem.text, kind: serverItem.kind });
+            scheduleDismiss();
             setHistory((prev) => {
                 const idx = prev.findIndex((p) => p.id === localId);
                 if (idx < 0) return prev;
@@ -84,9 +104,11 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
                 return next;
             });
         });
-    }, []);
+    }, [scheduleDismiss]);
 
     const clear = useCallback((): void => {
+        if (dismissTimer.current !== null) window.clearTimeout(dismissTimer.current);
+        dismissTimer.current = null;
         setActive(null);
         setHistory([]);
     }, []);

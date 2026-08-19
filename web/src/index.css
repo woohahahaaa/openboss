@@ -139,18 +139,17 @@
     font-size: 15px;
 }
 
-/* App shell: sidebar | main; main is content + statusbar + helpbar.
-   Sidebar splits into upper (rows 1-2) and foot (row 3). The foot
-   sits in the same row as the helpbar so its top border aligns with
-   the divider above "系统通知", and "系统设置" shares the same
-   vertical position as the helpbar's row. */
+/* App shell: sidebar | main; main is content + helpbar.
+   Sidebar splits into upper (rows 1) and foot (row 2). The foot sits in
+   the same row as the helpbar so its top border aligns with the divider
+   above "系统通知", and "系统设置" shares the same vertical position as
+   the helpbar's row. */
 .wg-shell {
     display: grid;
     grid-template-columns: 280px 1fr;
-    grid-template-rows: 1fr auto auto;
+    grid-template-rows: 1fr auto;
     grid-template-areas:
         "sidebar-upper content"
-        "sidebar-upper statusbar"
         "sidebar-foot helpbar";
     height: 100vh;
     width: 100vw;
@@ -160,7 +159,6 @@
 }
 .wg-shell-sidebar  { display: contents; }
 .wg-shell-content  { grid-area: content; display: flex; flex-direction: column; overflow: hidden; }
-.wg-shell-statusbar{ grid-area: statusbar; }
 .wg-shell-helpbar  { grid-area: helpbar; }
 
 /* ---------- Sidebar ---------- */
@@ -364,41 +362,6 @@
     padding: 40px 18px;
     text-align: center;
     font-size: 13px;
-}
-
-/* ---------- Status bar ---------- */
-
-.wg-statusbar {
-    background: var(--background);
-    border-top: 1px solid var(--border);
-    padding: 8px 18px;
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    font-size: 13px;
-}
-.wg-statusbar .wg-sep {
-    color: var(--border);
-}
-.wg-statusbar-agent {
-    font-weight: 600;
-}
-.wg-statusbar-pid {
-    color: var(--muted-foreground);
-}
-.wg-statusbar-right {
-    margin-left: auto;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-}
-.wg-statusbar-version {
-    color: var(--muted-foreground);
-    cursor: pointer;
-    user-select: none;
-}
-.wg-statusbar-version:hover {
-    color: var(--foreground);
 }
 
 /* ---------- Help bar ---------- */
@@ -1141,11 +1104,6 @@
     color: black;
 }
 
-/* Left-aligned bridge version (replaces the former right-aligned block). */
-.wg-statusbar-version {
-    margin-left: 0;
-}
-
 /* ---- iPad viewport-height fix ---- */
 /* 100vh overflows when mobile browser chrome hides; fall back to 100vh first
    (older browsers), then override with dynamic viewport height where supported. */
@@ -1441,6 +1399,10 @@
 }
 .wg-vp-plugin-name {
     font-weight: 600;
+    /* Fixed label column so every row's version number starts on the same
+       vertical line regardless of plugin name length. */
+    min-width: 190px;
+    white-space: nowrap;
 }
 .wg-vp-plugin-status {
     flex: 1;
@@ -1460,6 +1422,14 @@
 .wg-ig-modes {
     display: flex;
     gap: 8px;
+}
+/* Auto and manual bodies share the same vertical rhythm: each child (table,
+   action row, result banner, hint) is spaced 12px apart. */
+.wg-ig-auto,
+.wg-ig-manual {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
 }
 .wg-ig-mode {
     font-family: var(--font-mono);

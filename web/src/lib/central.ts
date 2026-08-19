@@ -152,20 +152,6 @@ export function snapshotForState(
     return state.snapshot ?? [];
 }
 
-/** Version string for the given process's bridge. */
-export function bridgeVersionFor(
-    state: CentralState | null,
-    proc: ProcessSummary | null,
-): string | undefined {
-    if (!proc) return undefined;
-    if (state?.agents && Object.keys(state.agents).length > 0) {
-        return state.agents[proc.agent]?.versions?.[proc.agent];
-    }
-    if (state?.versions?.[proc.agent]) return state.versions[proc.agent];
-    if (state?.bridge?.Agent === proc.agent) return state.bridge.Version;
-    return undefined;
-}
-
 // --- Persistent process selection -------------------------------------------
 
 const SELECTION_KEY = 'wogo.selectedProcess';

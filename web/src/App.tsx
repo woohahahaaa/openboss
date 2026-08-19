@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppShell } from '@/components/AppShell';
 import { AgentSidebar } from '@/components/AgentSidebar';
-import { StatusBar } from '@/components/StatusBar';
 import { HelpBar } from '@/components/HelpBar';
 import { SessionTree, flattenTree } from '@/components/session-tree';
 import type { SessionEditUpdates } from '@/components/modals/SessionEditModal';
-import { BridgeInfoModal } from '@/components/modals/BridgeInfoModal';
 import { SettingsModal } from '@/components/modals/SettingsModal';
 import { NotificationsModal } from '@/components/modals/NotificationsModal';
 import {
@@ -14,17 +12,10 @@ import {
     listAgents,
     findProcess,
     snapshotForState,
-    bridgeVersionFor,
 } from '@/lib/central';
-import { fetchPluginDetail, type PluginDetail } from '@/lib/api';
 import { NotificationsProvider, useNotifications } from '@/lib/notifications';
 
-function basename(p: string): string {
-    const i = p.lastIndexOf('/');
-    return i >= 0 ? p.slice(i + 1) : p;
-}
-
-type ModalKind = 'settings' | 'bridge' | 'notifications' | null;
+type ModalKind = 'settings' | 'notifications' | null;
 
 const EXPAND_KEY = 'wogo.expandedAgent';
 
@@ -59,29 +50,6 @@ function AppInner() {
         [state, selection],
     );
     const flat = useMemo(() => flattenTree(snapshot), [snapshot]);
-
-    const bridgeVersion = useMemo(
-        () => bridgeVersionFor(state, activeProcess),
-        [state, activeProcess],
-    );
-
-    const [pluginDetail, setPluginDetail] = useState<PluginDetail | null>(null);
-    useEffect(() => {
-        const agent = activeProcess?.agent;
-        if (!agent) {
-            setPluginDetail(null);
-            return;
-        }
-        let cancelled = false;
-        void fetchPluginDetail(agent).then((d) => {
-            if (!cancelled) setPluginDetail(d);
-        });
-        return () => {
-            cancelled = true;
-        };
-    }, [activeProcess?.agent]);
-
-    const jsFilename = pluginDetail?.jsPath ? basename(pluginDetail.jsPath) : undefined;
 
     const wasConnectedRef = useRef(!error);
     useEffect(() => {
@@ -148,13 +116,6 @@ function AppInner() {
                     onToggleAgent={handleToggleAgent}
                 />
             }
-            statusbar={
-                <StatusBar
-                    bridgeVersion={bridgeVersion}
-                    jsFilename={jsFilename}
-                    onOpenBridge={() => setModal('bridge')}
-                />
-            }
             helpbar={
                 <HelpBar
                     notification={systemNotification}
@@ -177,14 +138,6 @@ function AppInner() {
 
             {modal === 'settings' && (
                 <SettingsModal state={state} onClose={() => setModal(null)} />
-            )}
-            {modal === 'bridge' && (
-                <BridgeInfoModal
-                    agent={activeProcess?.agent}
-                    bridge={state?.bridge}
-                    bridgeVersion={bridgeVersion}
-                    onClose={() => setModal(null)}
-                />
             )}
             {modal === 'notifications' && (
                 <NotificationsModal items={history} onClose={() => setModal(null)} />

@@ -21,6 +21,9 @@ export interface AgentSettingsModalProps {
     onClose: () => void;
     /** Opened without live processes: show a single 插件管理 entry instead of the empty state. */
     standalone?: boolean;
+    /** Initial view; 'detail' skips the process list and jumps straight into the
+        plugin detail (used from the version panel's 详情 button). Default 'list'. */
+    initialView?: View;
 }
 
 type View = 'list' | 'detail' | 'reinstall';
@@ -46,9 +49,10 @@ export function AgentSettingsModal({
     defaultVersion,
     onClose,
     standalone = false,
+    initialView = 'list',
 }: AgentSettingsModalProps) {
     const { push } = useNotifications();
-    const [view, setView] = useState<View>('list');
+    const [view, setView] = useState<View>(initialView);
     const [active, setActive] = useState<ProcessSummary | null>(null);
     const [showCode, setShowCode] = useState(false);
     const [showWizard, setShowWizard] = useState(false);
