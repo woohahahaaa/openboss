@@ -40,8 +40,8 @@ export function createBridgeSessionHooks(deps) {
     const suppressor = makePauseSuppressor();
     const handleEvent = makeEventHook({ send: deps.send, suppressor, directory: deps.directory });
     return {
-        eventHook(event, origin = hookOriginFrom(event)) {
-            return handleEvent(event, origin);
+        eventHook(event, ctx, origin = hookOriginFrom(event)) {
+            return handleEvent(event, ctx, origin);
         },
         wogoPauseTool(context) {
             return makeWogoPauseTool(deps.request, suppressor, context);
@@ -99,17 +99,19 @@ const entry = definePluginEntry({
         if (ws === null) {
             throw new Error("openclaw-bridge: failed to establish shared WebSocket");
         }
-        // Session activity hooks → Central.
+        // Session activity hooks → Central. OpenClaw hook callbacks are
+        // (event, ctx); agent_runtime hooks (agent_end, subagent_spawned) carry
+        // the session correlation on ctx, so it is forwarded too.
         const hooks = createBridgeSessionHooks({
             send: (env) => ws.send(env),
             directory: api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api)),
             request: (env, responseType) => ws.request(env, responseType),
         });
-        api.on("message_received", (event) => hooks.eventHook(event, "message_received"));
-        api.on("message_sent", (event) => hooks.eventHook(event, "message_sent"));
-        api.on("subagent_spawned", (event) => hooks.eventHook(event, "subagent_spawned"));
-        api.on("session_start", (event) => hooks.eventHook(event, "session_start"));
-        api.on("agent_end", (event) => hooks.eventHook(event, "agent_end"));
+        api.on("message_received", (event, ctx) => hooks.eventHook(event, ctx, "message_received"));
+        api.on("message_sent", (event, ctx) => hooks.eventHook(event, ctx, "message_sent"));
+        api.on("subagent_spawned", (event, ctx) => hooks.eventHook(event, ctx, "subagent_spawned"));
+        api.on("session_start", (event, ctx) => hooks.eventHook(event, ctx, "session_start"));
+        api.on("agent_end", (event, ctx) => hooks.eventHook(event, ctx, "agent_end"));
         api.on("gateway_stop", () => {
             ws.send({
                 type: FRAME.Unregister,

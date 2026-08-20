@@ -23,9 +23,9 @@ export function makeEventHook(deps) {
         ...payload,
         directory,
     });
-    return async (event, origin) => {
+    return async (event, ctx, origin) => {
         try {
-            const action = await eventActionFor(event, origin);
+            const action = await eventActionFor(event, ctx, origin);
             if (action === undefined) {
                 const rec = (event ?? null);
                 const keys = rec === null ? [] : Object.keys(rec);
@@ -76,8 +76,13 @@ export function makeEventHook(deps) {
     };
 }
 /** Classify a hook event as activity, a pause, or neither. */
-async function eventActionFor(event, origin) {
-    const sessionKey = str(event.sessionKey) ?? str(event.sessionId);
+async function eventActionFor(event, ctx, origin) {
+    const sessionKey = str(event.sessionKey) ??
+        str(ctx?.sessionKey) ??
+        str(event.sessionId) ??
+        str(ctx?.sessionId) ??
+        str(event.childSessionKey) ??
+        str(ctx?.childSessionKey);
     if (sessionKey === undefined)
         return undefined;
     // Inbound user message: genuine activity that can revive a paused session.
@@ -105,12 +110,17 @@ async function eventActionFor(event, origin) {
         return { kind: "active", payload: { sessionID: sessionKey, user: true } };
     }
     // Subagent spawn: activity on the child, parented to the spawning session.
-    const parentKey = str(event.parentSessionKey) ?? str(event.spawnedBy);
-    if (parentKey !== undefined) {
-        return {
-            kind: "active",
-            payload: { sessionID: sessionKey, parentID: parentKey },
-        };
+    // The child key lives on the event, the requester key on the ctx.
+    if (origin === "subagent_spawned") {
+        const childKey = str(event.childSessionKey) ?? str(ctx?.childSessionKey) ?? sessionKey;
+        const parentKey = str(ctx?.requesterSessionKey) ?? str(event.parentSessionKey) ?? str(event.spawnedBy);
+        if (parentKey !== undefined) {
+            return {
+                kind: "active",
+                payload: { sessionID: childKey, parentID: parentKey },
+            };
+        }
+        return { kind: "active", payload: { sessionID: childKey } };
     }
     // Everything else on the session (outbound reply, tool turns) is activity.
     return { kind: "active", payload: { sessionID: sessionKey } };

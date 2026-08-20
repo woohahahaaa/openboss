@@ -2,6 +2,7 @@
 package installer
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,7 +29,8 @@ func readManifestFileCapped(path string) ([]byte, error) {
 // ApplyManifest executes every operation of a resolved Plan in order.
 // copy/copyDir overwrite existing destinations; remove deletes a file
 // (missing file is not an error); modify performs an exact-substring
-// replacement inside an existing file.
+// replacement inside an existing file; jsonSet deep-merges a JSON value
+// into a file at a dotted key path.
 func ApplyManifest(plan *Plan) error {
 	for _, op := range plan.Ops {
 		switch op.Op {
@@ -47,6 +49,10 @@ func ApplyManifest(plan *Plan) error {
 		case "modify":
 			if err := modifyFile(op.PathAbs, op.From, op.To); err != nil {
 				return fmt.Errorf("installer: modify %s: %w", op.PathAbs, err)
+			}
+		case "jsonSet":
+			if err := jsonSetFile(op.PathAbs, op.Key, op.Value); err != nil {
+				return fmt.Errorf("installer: jsonSet %s: %w", op.PathAbs, err)
 			}
 		default:
 			return fmt.Errorf("installer: unhandled op %q", op.Op)
@@ -113,4 +119,60 @@ func modifyFile(path, from, to string) error {
 	}
 	updated := strings.ReplaceAll(string(data), from, to)
 	return os.WriteFile(path, []byte(updated), 0o644)
+}
+
+// jsonSetFile deep-merges value into the JSON file at path under the dotted
+// key. A missing file is created holding just the merged result; an existing
+// file that is not valid JSON is left untouched and reported as an error so a
+// broken target config fails loudly instead of being silently rewritten.
+// Everything outside the targeted key path is preserved byte-for-byte in
+// structure (the file is re-marshalled, so formatting may normalize).
+func jsonSetFile(path, key string, value json.RawMessage) error {
+	if key == "" {
+		return fmt.Errorf("jsonSet requires a non-empty key")
+	}
+	var doc map[string]any
+	data, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if len(data) > maxManifestFileBytes {
+			return fmt.Errorf("jsonSet target %s too large (%d bytes > %d cap)", path, len(data), maxManifestFileBytes)
+		}
+		if err := json.Unmarshal(data, &doc); err != nil {
+			return fmt.Errorf("jsonSet target %s is not valid JSON: %v (refusing to rewrite it; fix the config file and retry)", path, err)
+		}
+		if doc == nil {
+			doc = map[string]any{}
+		}
+	case os.IsNotExist(err):
+		doc = map[string]any{}
+	default:
+		return err
+	}
+
+	segments := strings.Split(key, ".")
+	cur := doc
+	for _, seg := range segments[:len(segments)-1] {
+		if seg == "" {
+			return fmt.Errorf("jsonSet key %q contains an empty segment", key)
+		}
+		next, ok := cur[seg].(map[string]any)
+		if !ok {
+			next = map[string]any{}
+			cur[seg] = next
+		}
+		cur = next
+	}
+	var val any
+	if err := json.Unmarshal(value, &val); err != nil {
+		return fmt.Errorf("jsonSet value for %q is not valid JSON: %v", key, err)
+	}
+	cur[segments[len(segments)-1]] = val
+
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	out = append(out, '\n')
+	return os.WriteFile(path, out, 0o644)
 }

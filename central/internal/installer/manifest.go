@@ -51,18 +51,24 @@ type Manifest struct {
 // expandPath: $HOME, $XDG_CONFIG_HOME, ~ and <home> (first existing home
 // candidate; see Manifest.homeCandidates via DetectInput).
 type Operation struct {
-	// Op is one of: copy | copyDir | remove | modify.
+	// Op is one of: copy | copyDir | remove | modify | jsonSet.
 	Op string `json:"op"`
 	// Src is a file or directory relative to PluginDir (copy/copyDir).
 	Src string `json:"src,omitempty"`
 	// Dst is the absolute destination path (copy/copyDir).
 	Dst string `json:"dst,omitempty"`
-	// Path is the absolute target of an existing file (remove/modify).
+	// Path is the absolute target of an existing file (remove/modify/jsonSet).
 	Path string `json:"path,omitempty"`
 	// From is the exact substring to replace (modify).
 	From string `json:"from,omitempty"`
 	// To is the replacement substring (modify).
 	To string `json:"to,omitempty"`
+	// Key is the dotted JSON path to set on the target file (jsonSet), e.g.
+	// "plugins.entries.openclaw-bridge".
+	Key string `json:"key,omitempty"`
+	// Value is the JSON value to set at Key (jsonSet). The value replaces the
+	// current node at that path; everything else in the file is preserved.
+	Value json.RawMessage `json:"value,omitempty"`
 }
 
 // DetectSpec describes how central checks whether the plugin is installed.
@@ -101,16 +107,19 @@ type Plan struct {
 
 // OpExec is a single expanded operation.
 type OpExec struct {
-	// Op is one of: copy | copyDir | remove | modify.
+	// Op is one of: copy | copyDir | remove | modify | jsonSet.
 	Op string
 	// SrcAbs is the absolute source path (copy/copyDir), or "".
 	SrcAbs string
 	// DstAbs is the absolute destination path (copy/copyDir), or "".
 	DstAbs string
-	// PathAbs is the absolute path of an existing file (remove/modify), or "".
+	// PathAbs is the absolute path of an existing file (remove/modify/jsonSet), or "".
 	PathAbs string
 	// From and To are the modify replacement pair ("" for other ops).
 	From, To string
+	// Key and Value are the jsonSet target pair ("" for other ops).
+	Key   string
+	Value json.RawMessage
 }
 
 // Installed is the detection result for one agent.
@@ -275,6 +284,20 @@ func BuildPlan(in DetectInput, agent string) (*Plan, error) {
 				return nil, fmt.Errorf("installer: %s path %q: %w", op.Op, op.Path, err)
 			}
 			exec.PathAbs = p
+		case "jsonSet":
+			p, err := expandPath(in, op.Path, home)
+			if err != nil {
+				return nil, fmt.Errorf("installer: jsonSet path %q: %w", op.Path, err)
+			}
+			if op.Key == "" {
+				return nil, fmt.Errorf("installer: jsonSet %s: missing key", p)
+			}
+			if len(op.Value) == 0 {
+				return nil, fmt.Errorf("installer: jsonSet %s: missing value", p)
+			}
+			exec.PathAbs = p
+			exec.Key = op.Key
+			exec.Value = op.Value
 		default:
 			return nil, fmt.Errorf("installer: unknown op %q in manifest for %s", op.Op, agent)
 		}

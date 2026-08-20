@@ -34,7 +34,12 @@ install-bridge:
 
 install-wogo: build
 	cp bin/wogo /usr/local/bin/wogo
+	rm -rf /usr/local/bin/bridge
+	mkdir -p /usr/local/bin/bridge
+	cp -R bridge/opencode bridge/openclaw /usr/local/bin/bridge/
+	rm -rf /usr/local/bin/bridge/opencode/node_modules /usr/local/bin/bridge/openclaw/node_modules
 	@echo "wogo installed to /usr/local/bin/wogo — run \`wogo\` from any terminal"
+	@echo "bridge plugin sources installed to /usr/local/bin/bridge (used by the UI install button)"
 
 test:
 	cd central && go test ./...

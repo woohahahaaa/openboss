@@ -208,7 +208,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	defer cancel()
 
 	// 5. Wsserver with event callbacks that mutate sheet and overrides.
-	ws := wsserver.New(wsserver.Config{
+	var ws *wsserver.Server
+	ws = wsserver.New(wsserver.Config{
 		Port: listenPort,
 		OnRegister: func(p protocol.RegisterPayload) {
 			logf("wsserver: bridge registered agent=%s id=%s pid=%d parent=%d dir=%s",
@@ -608,7 +609,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		// Best-effort restart: the payload is already in place, so a failed
 		// restart must not turn a successful install into a reported error.
 		if plan.Manifest.Restart != nil && plan.Manifest.Restart.Process != "" {
-			_ = installer.RestartOpenCode(installer.DefaultRunner(), log.New(io.Discard, "", 0))
+			_ = installer.RestartDeclared(installer.DefaultRunner(), log.New(io.Discard, "", 0), plan.Manifest.Restart.Process)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":      true,

@@ -8,6 +8,7 @@ package installer
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -26,6 +27,9 @@ type fakeRunner struct {
 	findName string
 	findPIDs []int
 	findErr  error
+
+	findPatternCalls []string
+	findPatternPIDs  []int
 
 	termCalls   []int
 	termResults map[int]error
@@ -52,6 +56,10 @@ func (f *fakeRunner) build() Runner {
 		FindPIDs: func(name string) ([]int, error) {
 			f.findName = name
 			return f.findPIDs, f.findErr
+		},
+		FindPIDsByPattern: func(pattern string) ([]int, error) {
+			f.findPatternCalls = append(f.findPatternCalls, pattern)
+			return f.findPatternPIDs, f.findErr
 		},
 		Terminate: func(pid int) error {
 			f.termCalls = append(f.termCalls, pid)
@@ -665,5 +673,165 @@ func assertFileMode(t *testing.T, path string, want os.FileMode) {
 	}
 	if got := info.Mode().Perm(); got != want {
 		t.Fatalf("%s mode = %o, want %o", path, got, want)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// jsonSet: JSON merge into config files
+// ---------------------------------------------------------------------------
+
+func TestJsonSet_mergesIntoExistingPreservingOtherKeys(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "openclaw.json")
+	orig := `{"gateway":{"mode":"local"},"models":{"mode":"replace"}}`
+	if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	entry := json.RawMessage(`{"enabled":true,"hooks":{"allowConversationAccess":true}}`)
+	if err := jsonSetFile(path, "plugins.entries.openclaw-bridge", entry); err != nil {
+		t.Fatalf("jsonSetFile: %v", err)
+	}
+	var doc map[string]any
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("result not valid JSON: %v\n%s", err, data)
+	}
+	if doc["gateway"].(map[string]any)["mode"] != "local" {
+		t.Fatalf("unrelated key clobbered: %s", data)
+	}
+	if doc["models"].(map[string]any)["mode"] != "replace" {
+		t.Fatalf("unrelated key clobbered: %s", data)
+	}
+	entryDoc, ok := doc["plugins"].(map[string]any)["entries"].(map[string]any)["openclaw-bridge"].(map[string]any)
+	if !ok {
+		t.Fatalf("entry missing: %s", data)
+	}
+	if entryDoc["enabled"] != true {
+		t.Fatalf("enabled not set: %s", data)
+	}
+	if entryDoc["hooks"].(map[string]any)["allowConversationAccess"] != true {
+		t.Fatalf("allowConversationAccess not set: %s", data)
+	}
+}
+
+func TestJsonSet_createsMissingFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "openclaw.json")
+	entry := json.RawMessage(`{"enabled":true}`)
+	if err := jsonSetFile(path, "plugins.entries.openclaw-bridge", entry); err != nil {
+		t.Fatalf("jsonSetFile: %v", err)
+	}
+	var doc map[string]any
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("result not valid JSON: %v\n%s", err, data)
+	}
+	if _, ok := doc["plugins"].(map[string]any)["entries"].(map[string]any)["openclaw-bridge"]; !ok {
+		t.Fatalf("entry missing: %s", data)
+	}
+}
+
+func TestJsonSet_rejectsInvalidJSON(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "openclaw.json")
+	if err := os.WriteFile(path, []byte(`{"broken": true,}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	entry := json.RawMessage(`{"enabled":true}`)
+	if err := jsonSetFile(path, "plugins.entries.openclaw-bridge", entry); err == nil {
+		t.Fatal("expected error for invalid JSON target")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != `{"broken": true,}` {
+		t.Fatalf("invalid target was rewritten: %s", data)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// RestartOpenClaw: gateway restart through a supervisor
+// ---------------------------------------------------------------------------
+
+func TestRestartOpenClaw_noopWhenNotRunning(t *testing.T) {
+	f := &fakeRunner{}
+	r := f.build()
+	if err := RestartOpenClaw(r, discardLogger()); err != nil {
+		t.Fatalf("RestartOpenClaw: %v", err)
+	}
+	if len(f.termCalls) != 0 {
+		t.Fatalf("terminated %v for a missing gateway", f.termCalls)
+	}
+	if len(f.findPatternCalls) == 0 || f.findPatternCalls[0] != openclawGatewayPattern {
+		t.Fatalf("pattern calls = %v, want [%s]", f.findPatternCalls, openclawGatewayPattern)
+	}
+}
+
+func TestRestartOpenClaw_terminatesAndWaitsForRespawn(t *testing.T) {
+	f := &fakeRunner{findPIDs: []int{42}}
+	old := respawnWait
+	respawnWait = 2 * time.Second
+	defer func() { respawnWait = old }()
+	findCalls := 0
+	r := Runner{
+		FindPIDs: f.build().FindPIDs,
+		FindPIDsByPattern: func(string) ([]int, error) {
+			findCalls++
+			if findCalls == 1 {
+				return []int{42}, nil
+			}
+			return []int{43}, nil
+		},
+		Terminate:      func(pid int) error { f.termCalls = append(f.termCalls, pid); return nil },
+		WaitTerminated: func(pid int, timeout time.Duration) (bool, error) { return false, nil },
+		Kill:           func(pid int) error { return nil },
+		Spawn:          func(string, ...string) error { return nil },
+		OnPath:         func(string) bool { return true },
+	}
+	if err := RestartOpenClaw(r, discardLogger()); err != nil {
+		t.Fatalf("RestartOpenClaw: %v", err)
+	}
+	if len(f.termCalls) != 1 || f.termCalls[0] != 42 {
+		t.Fatalf("termCalls = %v, want [42]", f.termCalls)
+	}
+	if findCalls < 2 {
+		t.Fatalf("respawn was not polled (findCalls=%d)", findCalls)
+	}
+}
+
+func TestRestartOpenClaw_manualInstructionWhenNoRespawn(t *testing.T) {
+	f := &fakeRunner{findPIDs: []int{42}}
+	old := respawnWait
+	respawnWait = 50 * time.Millisecond
+	defer func() { respawnWait = old }()
+	findCalls := 0
+	r := Runner{
+		FindPIDs: f.build().FindPIDs,
+		FindPIDsByPattern: func(string) ([]int, error) {
+			findCalls++
+			if findCalls == 1 {
+				return []int{42}, nil
+			}
+			return nil, nil
+		},
+		Terminate:         func(pid int) error { return nil },
+		WaitTerminated:    func(pid int, timeout time.Duration) (bool, error) { return false, nil },
+		Kill:              func(pid int) error { return nil },
+		Spawn:             func(string, ...string) error { return nil },
+		OnPath:            func(string) bool { return true },
+	}
+	var buf strings.Builder
+	if err := RestartOpenClaw(r, log.New(&buf, "", 0)); err != nil {
+		t.Fatalf("RestartOpenClaw: %v", err)
+	}
+	if !strings.Contains(buf.String(), "manually") {
+		t.Fatalf("manual instruction missing: %q", buf.String())
 	}
 }

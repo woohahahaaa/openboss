@@ -223,3 +223,62 @@ test("only message_received revives a suppressed session when both events carry 
     payload: { sessionID: "session-8", directory: "/tmp/workspace", user: true },
   });
 });
+
+test("subagent_spawned forwards child activity parented to the requester session", async () => {
+  const sent = [];
+  const hooks = bridge.createBridgeSessionHooks({
+    directory: "/tmp/workspace",
+    send(envelope) {
+      sent.push(envelope);
+      return true;
+    },
+    request(envelope) {
+      sent.push(envelope);
+      return true;
+    },
+  });
+
+  // When: a subagent_spawned hook fires with the child key on the event and
+  // the requester key on the ctx (the current OpenClaw SDK shape).
+  await hooks.eventHook(
+    { childSessionKey: "agent:main:dashboard:child-1", agentId: "main", label: "child", mode: "run", threadRequested: false, runId: "run-1" },
+    { requesterSessionKey: "agent:main:dashboard:parent-1" },
+    "subagent_spawned",
+  );
+
+  // Then: one EventActive for the child, parented to the requester session.
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, FRAME.EventActive);
+  assert.deepEqual(sent[0].payload, {
+    sessionID: "agent:main:dashboard:child-1",
+    parentID: "agent:main:dashboard:parent-1",
+    directory: "/tmp/workspace",
+  });
+});
+
+test("subagent_spawned without a requester key still forwards the child session", async () => {
+  const sent = [];
+  const hooks = bridge.createBridgeSessionHooks({
+    directory: "/tmp/workspace",
+    send(envelope) {
+      sent.push(envelope);
+      return true;
+    },
+    request(envelope) {
+      sent.push(envelope);
+      return true;
+    },
+  });
+
+  await hooks.eventHook(
+    { childSessionKey: "agent:main:direct:child-2" },
+    undefined,
+    "subagent_spawned",
+  );
+
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].payload, {
+    sessionID: "agent:main:direct:child-2",
+    directory: "/tmp/workspace",
+  });
+});

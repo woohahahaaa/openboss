@@ -10,6 +10,17 @@
       "op": "copyDir",
       "src": ".",
       "dst": "<home>/openclaw-bridge/"
+    },
+    {
+      "op": "jsonSet",
+      "path": "$HOME/.openclaw/openclaw.json",
+      "key": "plugins.entries.openclaw-bridge",
+      "value": {
+        "enabled": true,
+        "hooks": {
+          "allowConversationAccess": true
+        }
+      }
     }
   ],
   "detect": {
@@ -21,5 +32,8 @@
     ],
     "versionRegex": "BRIDGE_VERSION\\s*=\\s*\"([^\"]+)\"",
     "expectedName": "openclaw-bridge"
+  },
+  "restart": {
+    "process": "openclaw"
   }
 }

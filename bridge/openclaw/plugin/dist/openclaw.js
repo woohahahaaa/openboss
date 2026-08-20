@@ -41,7 +41,11 @@ export class OpenClawRuntimeAdapter {
     }
     async listSessions() {
         const agentId = this.defaultAgentId();
-        const entries = this.api.runtime.agent.session.listSessionEntries({ agentId });
+        const storePath = this.sessionStorePath(agentId);
+        const entries = this.api.runtime.agent.session.listSessionEntries({
+            agentId,
+            ...(storePath !== undefined ? { storePath } : {}),
+        });
         const out = [];
         for (const { sessionKey, entry } of entries) {
             const id = sessionKey ?? entry?.sessionKey;
@@ -57,11 +61,13 @@ export class OpenClawRuntimeAdapter {
     }
     async getSession(id) {
         const agentId = this.agentIdFor(id);
+        const storePath = this.sessionStorePath(agentId);
         let entry;
         try {
             entry = this.api.runtime.agent.session.getSessionEntry({
                 agentId,
                 sessionKey: id,
+                ...(storePath !== undefined ? { storePath } : {}),
             });
         }
         catch {
@@ -128,9 +134,11 @@ export class OpenClawRuntimeAdapter {
     }
     lookupSession(agentId, sessionKey) {
         try {
+            const storePath = this.sessionStorePath(agentId);
             const entry = this.api.runtime.agent.session.getSessionEntry({
                 agentId,
                 sessionKey,
+                ...(storePath !== undefined ? { storePath } : {}),
             });
             const rec = asRecord(entry);
             if (rec === undefined)
@@ -141,6 +149,24 @@ export class OpenClawRuntimeAdapter {
             const provider = typeof rec.modelProvider === "string" ? rec.modelProvider : undefined;
             const model = typeof rec.model === "string" ? rec.model : undefined;
             return { sessionId: sid, provider, model };
+        }
+        catch {
+            return undefined;
+        }
+    }
+    /** Resolve the session store path the same way the OpenClaw gateway does
+     *  internally. Gateway plugin runtimes do not default it reliably, and
+     *  without it session reads come back empty. */
+    sessionStorePath(agentId) {
+        try {
+            const cfg = asRecord(this.api.config);
+            const session = asRecord(cfg?.session);
+            const store = typeof session?.store === "string" ? session.store : undefined;
+            const resolved = this.api.runtime.agent.session.resolveStorePath(store, {
+                agentId,
+                env: process.env,
+            });
+            return typeof resolved === "string" && resolved.length > 0 ? resolved : undefined;
         }
         catch {
             return undefined;

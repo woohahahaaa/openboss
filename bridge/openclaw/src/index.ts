@@ -16,7 +16,7 @@ import { definePluginEntry, type OpenClawPluginApi } from "openclaw/plugin-sdk/p
 import { toolPluginMetadataSymbol, type ToolPluginMetadata } from "openclaw/plugin-sdk/tool-plugin";
 
 import { DisposeBag } from "./disposable.js";
-import { makeEventHook, type HookOrigin } from "./events.js";
+import { makeEventHook, type HookCtx, type HookOrigin } from "./events.js";
 import { makePauseSuppressor } from "./pause-suppressor.js";
 import { OpenClawRuntimeAdapter, type OpenClawAdapter } from "./openclaw.js";
 import {
@@ -68,7 +68,7 @@ type SendFrame = <P>(env: Envelope<P>) => boolean;
 type RequestFrame = <P>(env: Envelope<P> & { id: string }, responseType: FrameType) => Promise<Envelope | boolean> | Envelope | boolean;
 
 export interface BridgeSessionHooks {
-  readonly eventHook: (event: unknown, origin?: HookOrigin) => Promise<void>;
+  readonly eventHook: (event: unknown, ctx: HookCtx | undefined, origin?: HookOrigin) => Promise<void>;
   readonly wogoPauseTool: (context: Parameters<typeof makeWogoPauseTool>[2]) => ReturnType<typeof makeWogoPauseTool>;
 }
 
@@ -82,8 +82,8 @@ export function createBridgeSessionHooks(deps: BridgeSessionHooksDeps): BridgeSe
   const suppressor = makePauseSuppressor();
   const handleEvent = makeEventHook({ send: deps.send, suppressor, directory: deps.directory });
   return {
-    eventHook(event, origin = hookOriginFrom(event)) {
-      return handleEvent(event, origin);
+    eventHook(event, ctx, origin = hookOriginFrom(event)) {
+      return handleEvent(event, ctx, origin);
     },
     wogoPauseTool(context) {
       return makeWogoPauseTool(deps.request, suppressor, context);
@@ -153,17 +153,19 @@ const entry = definePluginEntry({
       throw new Error("openclaw-bridge: failed to establish shared WebSocket");
     }
 
-    // Session activity hooks → Central.
+    // Session activity hooks → Central. OpenClaw hook callbacks are
+    // (event, ctx); agent_runtime hooks (agent_end, subagent_spawned) carry
+    // the session correlation on ctx, so it is forwarded too.
     const hooks = createBridgeSessionHooks({
       send: (env) => ws.send(env),
       directory: api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api)),
       request: (env, responseType) => ws.request(env, responseType),
     });
-    api.on("message_received", (event) => hooks.eventHook(event, "message_received"));
-    api.on("message_sent", (event) => hooks.eventHook(event, "message_sent"));
-    api.on("subagent_spawned", (event) => hooks.eventHook(event, "subagent_spawned"));
-    api.on("session_start", (event) => hooks.eventHook(event, "session_start"));
-    api.on("agent_end", (event) => hooks.eventHook(event, "agent_end"));
+    api.on("message_received", (event, ctx) => hooks.eventHook(event, ctx, "message_received"));
+    api.on("message_sent", (event, ctx) => hooks.eventHook(event, ctx, "message_sent"));
+    api.on("subagent_spawned", (event, ctx) => hooks.eventHook(event, ctx, "subagent_spawned"));
+    api.on("session_start", (event, ctx) => hooks.eventHook(event, ctx, "session_start"));
+    api.on("agent_end", (event, ctx) => hooks.eventHook(event, ctx, "agent_end"));
     api.on("gateway_stop", () => {
       ws.send<UnregisterPayload>({
         type: FRAME.Unregister,

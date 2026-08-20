@@ -110,7 +110,7 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 		}
 		if plan.Manifest.Restart != nil && plan.Manifest.Restart.Process != "" {
 			runner := installer.DefaultRunner()
-			if err := installer.RestartOpenCode(runner, logger); err != nil {
+			if err := installer.RestartDeclared(runner, logger, plan.Manifest.Restart.Process); err != nil {
 				fmt.Fprintf(stderr, "%s: restart signal: %v\n", agent, err)
 				allOK = false
 			} else {

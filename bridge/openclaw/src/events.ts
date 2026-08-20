@@ -25,6 +25,7 @@ interface RawHookEvent {
   sessionId?: unknown;
   parentSessionKey?: unknown;
   spawnedBy?: unknown;
+  childSessionKey?: unknown;
   content?: unknown;
   text?: unknown;
   messageId?: unknown;
@@ -32,6 +33,19 @@ interface RawHookEvent {
   runId?: unknown;
   [key: string]: unknown;
 }
+
+/**
+ * Minimal shape of the hook context argument. OpenClaw hook callbacks are
+ * `(event, ctx)`: for agent_runtime hooks (agent_end, subagent_spawned) the
+ * session correlation lives on ctx, not on the event.
+ */
+interface HookCtx {
+  sessionKey?: unknown;
+  sessionId?: unknown;
+  childSessionKey?: unknown;
+  requesterSessionKey?: unknown;
+}
+export type { HookCtx };
 
 export interface EventHookDeps {
   send: SendFrame;
@@ -59,16 +73,16 @@ function isUserMessage(origin: HookOrigin): boolean {
   return origin === "message_received";
 }
 
-export function makeEventHook(deps: EventHookDeps): (event: unknown, origin: HookOrigin) => Promise<void> {
+export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCtx | undefined, origin: HookOrigin) => Promise<void> {
   const { send, suppressor, directory } = deps;
   const withDir = <P extends { sessionID: string }>(payload: P): P => ({
     ...payload,
     directory,
   });
 
-  return async (event, origin) => {
+  return async (event, ctx, origin) => {
     try {
-      const action = await eventActionFor(event as RawHookEvent, origin);
+      const action = await eventActionFor(event as RawHookEvent, ctx, origin);
       if (action === undefined) {
         const rec = (event ?? null) as Record<string, unknown> | null;
         const keys = rec === null ? [] : Object.keys(rec);
@@ -123,8 +137,14 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, origin: Hoo
 }
 
 /** Classify a hook event as activity, a pause, or neither. */
-async function eventActionFor(event: RawHookEvent, origin: HookOrigin): Promise<EventAction | undefined> {
-  const sessionKey = str(event.sessionKey) ?? str(event.sessionId);
+async function eventActionFor(event: RawHookEvent, ctx: HookCtx | undefined, origin: HookOrigin): Promise<EventAction | undefined> {
+  const sessionKey =
+    str(event.sessionKey) ??
+    str(ctx?.sessionKey) ??
+    str(event.sessionId) ??
+    str(ctx?.sessionId) ??
+    str(event.childSessionKey) ??
+    str(ctx?.childSessionKey);
   if (sessionKey === undefined) return undefined;
 
   // Inbound user message: genuine activity that can revive a paused session.
@@ -153,12 +173,17 @@ async function eventActionFor(event: RawHookEvent, origin: HookOrigin): Promise<
   }
 
   // Subagent spawn: activity on the child, parented to the spawning session.
-  const parentKey = str(event.parentSessionKey) ?? str(event.spawnedBy);
-  if (parentKey !== undefined) {
-    return {
-      kind: "active",
-      payload: { sessionID: sessionKey, parentID: parentKey },
-    };
+  // The child key lives on the event, the requester key on the ctx.
+  if (origin === "subagent_spawned") {
+    const childKey = str(event.childSessionKey) ?? str(ctx?.childSessionKey) ?? sessionKey;
+    const parentKey = str(ctx?.requesterSessionKey) ?? str(event.parentSessionKey) ?? str(event.spawnedBy);
+    if (parentKey !== undefined) {
+      return {
+        kind: "active",
+        payload: { sessionID: childKey, parentID: parentKey },
+      };
+    }
+    return { kind: "active", payload: { sessionID: childKey } };
   }
 
   // Everything else on the session (outbound reply, tool turns) is activity.
