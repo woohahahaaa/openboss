@@ -555,11 +555,40 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				src = string(data)
 			}
 		}
+		type opJSON struct {
+			Op       string          `json:"op"`
+			Src      string          `json:"src,omitempty"`
+			SrcIsDir bool            `json:"srcIsDir,omitempty"`
+			Dst      string          `json:"dst,omitempty"`
+			Path     string          `json:"path,omitempty"`
+			From     string          `json:"from,omitempty"`
+			To       string          `json:"to,omitempty"`
+			Key      string          `json:"key,omitempty"`
+			Value    json.RawMessage `json:"value,omitempty"`
+		}
+		ops := make([]opJSON, 0, len(plan.Ops))
+		for _, op := range plan.Ops {
+			o := opJSON{
+				Op:    op.Op,
+				Src:   op.SrcAbs,
+				Dst:   op.DstAbs,
+				Path:  op.PathAbs,
+				From:  op.From,
+				To:    op.To,
+				Key:   op.Key,
+				Value: op.Value,
+			}
+			if op.Op == "copyDir" {
+				o.SrcIsDir = true
+			}
+			ops = append(ops, o)
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"version":     version,
 			"jsPath":      jsPath,
 			"installPath": firstCopyDestination(plan),
 			"jsSource":    src,
+			"operations":  ops,
 		})
 	})
 

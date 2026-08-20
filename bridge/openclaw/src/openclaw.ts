@@ -102,10 +102,14 @@ export class OpenClawRuntimeAdapter implements OpenClawAdapter {
       return undefined;
     }
     if (entry === undefined || entry === null) return undefined;
+    const rec = asRecord(entry);
+    const provider = typeof rec?.modelProvider === "string" ? rec.modelProvider : undefined;
+    const model = typeof rec?.model === "string" ? rec.model : undefined;
     return {
       id,
       title: titleFrom(entry),
       parentID: parentFrom(entry),
+      model: provider !== undefined && model !== undefined ? `${provider}/${model}` : undefined,
     };
   }
 

@@ -23,17 +23,25 @@ const OP_LABELS: Record<string, string> = {
     copyDir: '复制目录',
     remove: '删除',
     modify: '替换内容',
+    jsonSet: '写入配置',
+};
+
+const jsonSetValue = (op: PluginOperation): string => {
+    if (op.value === undefined) return '-';
+    return typeof op.value === 'string' ? op.value : JSON.stringify(op.value);
 };
 
 function opSource(op: PluginOperation): string {
     if (op.op === 'remove') return op.path ?? '-';
     if (op.op === 'modify') return op.from ?? '-';
+    if (op.op === 'jsonSet') return op.key ?? '-';
     return op.src ?? '-';
 }
 
 function opTarget(op: PluginOperation): string {
     if (op.op === 'remove') return op.path ?? '-';
     if (op.op === 'modify') return op.to ?? '-';
+    if (op.op === 'jsonSet') return jsonSetValue(op);
     return op.dst ?? '-';
 }
 
@@ -268,14 +276,14 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {detail.operations.length === 0 ? (
+                                    {(detail.operations ?? []).length === 0 ? (
                                         <tr>
                                             <td colSpan={4} className="wg-ig-empty">
                                                 没有可执行的安装步骤
                                             </td>
                                         </tr>
                                     ) : (
-                                        detail.operations.map((op, i) => (
+                                        (detail.operations ?? []).map((op, i) => (
                                             <tr key={i}>
                                                 <td className="wg-ig-step">{i + 1}</td>
                                                 <td>{OP_LABELS[op.op] ?? op.op}</td>
@@ -290,7 +298,7 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
                                 <button
                                     type="button"
                                     className="wg-btn primary"
-                                    disabled={autoBusy || detail.operations.length === 0}
+                                    disabled={autoBusy || (detail.operations ?? []).length === 0}
                                     onClick={() => void startAuto()}
                                 >
                                     {autoBusy ? '安装中…' : '开始自动安装'}
@@ -323,14 +331,14 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {detail.operations.length === 0 ? (
+                                    {(detail.operations ?? []).length === 0 ? (
                                         <tr>
                                             <td colSpan={5} className="wg-ig-empty">
                                                 没有可执行的安装步骤
                                             </td>
                                         </tr>
                                     ) : (
-                                        detail.operations.map((op, i) => (
+                                        (detail.operations ?? []).map((op, i) => (
                                             <tr key={i}>
                                                 <td className="wg-ig-step">{i + 1}</td>
                                                 <td>{OP_LABELS[op.op] ?? op.op}</td>

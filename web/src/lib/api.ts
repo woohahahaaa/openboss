@@ -75,13 +75,15 @@ export async function saveConfig(
 
 /** One step of an agent's manifest install procedure. */
 export interface PluginOperation {
-    op: 'copy' | 'copyDir' | 'remove' | 'modify' | string;
+    op: 'copy' | 'copyDir' | 'remove' | 'modify' | 'jsonSet' | string;
     src?: string;
     srcIsDir?: boolean;
     dst?: string;
     path?: string;
     from?: string;
     to?: string;
+    key?: string;
+    value?: unknown;
     /** Index of the copy/copyDir step for /api/plugin/op downloads. */
     downloadOp?: number;
 }

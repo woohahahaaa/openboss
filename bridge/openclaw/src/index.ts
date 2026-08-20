@@ -58,7 +58,6 @@ const ABILITIES = [
   "tools.wogo_pause",
   "oc.session.get",
   "oc.session.list",
-  "oc.status.get",
   "oc.abort",
   "oc.prompt_async",
 ] as const;
