@@ -386,6 +386,63 @@ func TestUpsertActiveRevivesAfterPauseWindow(t *testing.T) {
 	}
 }
 
+func TestPauseDoesNotOverwriteSickReason(t *testing.T) {
+	s := New(5, nil)
+	s.SetNowFn(func() int64 { return 3000 })
+	s.UpsertActive("S1", nil, 1000)
+	s.MarkSick("S1", 2000)
+
+	s.Pause("S1", 2100)
+	n, ok := s.Find("S1")
+	if !ok {
+		t.Fatal("sick node missing after pause")
+	}
+	if n.SickAt != 2000 || n.PausedAt != 0 {
+		t.Fatalf("pause after sick = sick:%d paused:%d, want sick:2000 paused:0",
+			n.SickAt, n.PausedAt)
+	}
+}
+
+func TestPauseBeforeSickThenMarkSickUpgradesReason(t *testing.T) {
+	s := New(5, nil)
+	s.SetNowFn(func() int64 { return 3000 })
+	s.UpsertActive("S1", nil, 1000)
+	s.Pause("S1", 1500)
+
+	s.MarkSick("S1", 2000)
+	n, ok := s.Find("S1")
+	if !ok {
+		t.Fatal("node missing after MarkSick")
+	}
+	if n.SickAt != 2000 || n.PausedAt != 0 {
+		t.Fatalf("MarkSick after pause = sick:%d paused:%d, want sick:2000 paused:0",
+			n.SickAt, n.PausedAt)
+	}
+}
+
+func TestMarkSickRetainsNodeAndReviveClearsState(t *testing.T) {
+	s := New(5, nil)
+	s.SetNowFn(func() int64 { return 3000 })
+	s.UpsertActive("S1", nil, 1000)
+	s.IncReminderedCount("S1")
+
+	s.MarkSick("S1", 2000)
+	n, ok := s.Find("S1")
+	if !ok || n.SickAt != 2000 {
+		t.Fatalf("sick node missing or SickAt=%d, want 2000", n.SickAt)
+	}
+	if n.ReminderedCount != 1 {
+		t.Fatalf("sick node reminderedCount=%d, want preserved 1", n.ReminderedCount)
+	}
+
+	s.Revive("S1")
+	n, _ = s.Find("S1")
+	if n.SickAt != 0 || n.PausedAt != 0 || n.ReminderedCount != 0 {
+		t.Fatalf("revived node state = sick:%d paused:%d reminders:%d, want all zero",
+			n.SickAt, n.PausedAt, n.ReminderedCount)
+	}
+}
+
 func TestSnapshotExposesPausedAt(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("a", nil, 1000)
@@ -472,5 +529,95 @@ func TestSnapshotForAgentFiltersTrees(t *testing.T) {
 	}
 	if len(cl[0].Children) != 1 || cl[0].Children[0].SessionID != "cl-child" {
 		t.Fatalf("openclaw subtree wrong: %+v", cl[0].Children)
+	}
+}
+
+// TestRecomputeFrozenMarksRunningParent asserts that a parent with a direct
+// Normal child is marked Frozen, and a root with no children is left
+// unfrozen so its idle clock keeps ticking.
+func TestRecomputeFrozenMarksRunningParent(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("parent", nil, 1000)
+	s.UpsertActive("child", []string{"parent"}, 1100)
+
+	s.RecomputeFrozen()
+
+	parent, _ := s.Find("parent")
+	child, _ := s.Find("child")
+	if !parent.Frozen {
+		t.Fatalf("parent with running child must be frozen, got Frozen=%v", parent.Frozen)
+	}
+	if child.Frozen {
+		t.Fatalf("child has no children and must not be frozen, got Frozen=%v", child.Frozen)
+	}
+}
+
+// TestRecomputeFrozenUnfreezesWhenChildrenLeave asserts the parent becomes
+// unfrozen once every direct child has been removed from the activity
+// stream, so the poller resumes ticking its idle clock.
+func TestRecomputeFrozenUnfreezesWhenChildrenLeave(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("parent", nil, 1000)
+	s.UpsertActive("child", []string{"parent"}, 1100)
+
+	s.RecomputeFrozen()
+	parent, _ := s.Find("parent")
+	if !parent.Frozen {
+		t.Fatal("parent should be frozen while child is alive")
+	}
+
+	s.Remove("child")
+	s.RecomputeFrozen()
+	parent, _ = s.Find("parent")
+	if parent.Frozen {
+		t.Fatalf("parent should unfreeze after child removed, got Frozen=%v", parent.Frozen)
+	}
+}
+
+// TestRecomputeFrozenIgnoresDeadChildren asserts a paused child does not
+// keep its parent frozen: the parent has to wait on a child that is still
+// active, not one that has already been paused.
+func TestRecomputeFrozenIgnoresDeadChildren(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("parent", nil, 1000)
+	s.UpsertActive("child", []string{"parent"}, 1100)
+
+	child, _ := s.Find("child")
+	child.PausedAt = 1200
+
+	s.RecomputeFrozen()
+	parent, _ := s.Find("parent")
+	if parent.Frozen {
+		t.Fatalf("paused child must not freeze parent, got Frozen=%v", parent.Frozen)
+	}
+}
+
+// TestUpsertActiveLeavesFrozenParentUntouched asserts a child event stops
+// at the first frozen ancestor instead of walking all the way up to the
+// root, so a parent that is already waiting on its children does not get
+// its idle clock reset by their activity.
+func TestUpsertActiveLeavesFrozenParentUntouched(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("parent", nil, 1000)
+	s.UpsertActive("child", []string{"parent"}, 1100)
+
+	s.RecomputeFrozen()
+	parent, _ := s.Find("parent")
+	if !parent.Frozen {
+		t.Fatal("precondition: parent must be frozen")
+	}
+	// Rewind the parent so we can detect that the active event would
+	// otherwise have reset its lastActivityAt.
+	parent.lastActivityAt = 500
+	parent.LastActivityAgo = 999
+
+	s.UpsertActive("grandchild", []string{"child"}, 2000)
+
+	if parent.LastActivityAgo != 999 {
+		t.Fatalf("frozen parent lastActivityAgo = %d, want 999 (untouched)",
+			parent.LastActivityAgo)
+	}
+	if parent.ReminderedCount != 0 {
+		t.Fatalf("frozen parent reminderedCount = %d, want 0", parent.ReminderedCount)
 	}
 }

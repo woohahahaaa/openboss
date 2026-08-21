@@ -58,6 +58,11 @@ type SheetAPI interface {
 	UpdateSessionModel(id, model string)
 	// Remove deletes a node and its residual subtree.
 	Remove(id string)
+	// RecomputeFrozen walks the tree and marks parents waiting on live children.
+	// RecomputeFrozen walks the tree and marks every parent that still has a
+	// running child as Frozen. The poller runs this once per cycle before
+	// advancing lastActivityAgo so frozen parents are skipped.
+	RecomputeFrozen()
 }
 
 // BridgeAPI is the narrow view the Poller needs on the connected bridge.
@@ -251,29 +256,29 @@ batchLoop:
 
 	// 3) Record poll outcomes on the sheet.
 	for r := range results {
-	if r.err != nil {
-		p.sheet.MarkPollResult(r.id, "error", false)
-		if p.decisions != nil {
-			p.decisions.Add(agentByID[r.id], r.id, "poll_error", r.err.Error())
+		if r.err != nil {
+			p.sheet.MarkPollResult(r.id, "error", false)
+			if p.decisions != nil {
+				p.decisions.Add(agentByID[r.id], r.id, "poll_error", r.err.Error())
+			}
+			p.logf("poller: %s: %v", r.id, r.err)
+			continue
 		}
-		p.logf("poller: %s: %v", r.id, r.err)
-		continue
-	}
-	if r.session == nil {
-		p.sheet.MarkPollResult(r.id, "not_found", false)
-		if p.decisions != nil {
-			p.decisions.Add(agentByID[r.id], r.id, "poll", "not_found")
+		if r.session == nil {
+			p.sheet.MarkPollResult(r.id, "not_found", false)
+			if p.decisions != nil {
+				p.decisions.Add(agentByID[r.id], r.id, "poll", "not_found")
+			}
+			continue
 		}
-		continue
-	}
-	if r.session.Archived != nil && *r.session.Archived > 0 {
-		p.sheet.MarkPollResult(r.id, "archived", false)
-		if p.decisions != nil {
-			p.decisions.Add(agentByID[r.id], r.id, "poll", "archived")
+		if r.session.Archived != nil && *r.session.Archived > 0 {
+			p.sheet.MarkPollResult(r.id, "archived", false)
+			if p.decisions != nil {
+				p.decisions.Add(agentByID[r.id], r.id, "poll", "archived")
+			}
+			continue
 		}
-		continue
-	}
-	p.sheet.MarkPollResult(r.id, "ok", true)
+		p.sheet.MarkPollResult(r.id, "ok", true)
 		if p.decisions != nil {
 			p.decisions.Add(agentByID[r.id], r.id, "poll", "ok")
 		}
@@ -288,27 +293,42 @@ batchLoop:
 	// 4) Advance lastActivityAgo, self-heal overrides, and enqueue reminders.
 	//    Eviction is not a separate step: paused/missing sessions are handled
 	//    in walkAndEnqueue, which removes them once the grace period elapses.
-	for _, root := range p.sheet.Snapshot() {
-		p.walkAndEnqueue(root)
+	//    Parents with a still-running child are frozen: their clock is
+	//    suspended so they do not accumulate quiet time or receive reminders
+	//    until their children settle.
+	p.sheet.RecomputeFrozen()
+	snap := p.sheet.Snapshot()
+	for _, root := range snap {
+		p.WalkAndEnqueue(root)
 	}
 	p.enqueuer.Notify()
 }
 
-// walkAndEnqueue performs a depth-first walk: children first, then the node.
+// WalkAndEnqueue performs a depth-first walk: children first, then the node.
 // At each node it advances lastActivityAgo, self-heals the override, and if
 // the node qualifies as a quiet leaf, hands it to the reminder queue. Paused
 // and missing (not_found/archived) nodes are never reminded; they are evicted
 // once the grace period has elapsed, unless activity or a successful poll
-// revived them (which clears PausedAt/MissingAt).
-func (p *Poller) walkAndEnqueue(n *sheet.Node) {
+// revived them (which clears PausedAt/MissingAt). Nodes marked Frozen by
+// RecomputeFrozen — parents that are still waiting on a running child — are
+// left untouched: their children are processed normally below this call, so
+// the only effect is that the parent's idle clock is paused.
+//
+// Exported so callers (e.g. tests) can walk a snapshot clone they already
+// hold and observe the walker's in-place mutations directly. The poller
+// itself uses this after Snapshot() for the same reason.
+func (p *Poller) WalkAndEnqueue(n *sheet.Node) {
 	if n == nil {
 		return
 	}
 	for _, child := range n.Children {
-		p.walkAndEnqueue(child)
+		p.WalkAndEnqueue(child)
 	}
 
 	deadline := n.PausedAt
+	if n.SickAt > deadline {
+		deadline = n.SickAt
+	}
 	if n.MissingAt > deadline {
 		deadline = n.MissingAt
 	}
@@ -319,6 +339,10 @@ func (p *Poller) walkAndEnqueue(n *sheet.Node) {
 				p.decisions.Add(n.Agent, n.SessionID, "evict", "grace elapsed")
 			}
 		}
+		return
+	}
+
+	if n.Frozen {
 		return
 	}
 

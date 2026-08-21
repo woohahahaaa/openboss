@@ -103,7 +103,7 @@ func TestProcessSuccessfulSendIncrementsOnceBeforeLimitAbort(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("abort never sent at limit")
 	}
-	if _, ok := sh.Find("a"); ok {
-		t.Fatal("session still on sheet after acknowledged limit delivery")
+	if n, ok := sh.Find("a"); !ok || n.SickAt == 0 {
+		t.Fatal("session should remain on sheet as sick after acknowledged limit delivery")
 	}
 }

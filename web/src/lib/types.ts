@@ -11,6 +11,7 @@ export interface SheetNode {
     queryFailureCount: number;
     lastQueryStatus?: string;
     pausedAt?: number;
+    sickAt?: number;
     missingAt?: number;
     children?: SheetNode[];
 }
@@ -76,10 +77,11 @@ export interface AgentInfo {
 
 // Status helpers — derived state used across the UI.
 
-export type NodeStatus = 'running' | 'paused' | 'reminding' | 'archived' | 'stuck' | 'idle';
+export type NodeStatus = 'running' | 'paused' | 'sick' | 'reminding' | 'archived' | 'stuck' | 'idle';
 
 export function nodeStatus(n: SheetNode): NodeStatus {
     if (n.pausedAt && n.pausedAt > 0) return 'paused';
+    if (n.sickAt && n.sickAt > 0) return 'sick';
     if (n.missingAt && n.missingAt > 0) return 'archived';
     if (n.reminderedCount > 0) return 'reminding';
     if (n.lastQueryStatus && n.lastQueryStatus !== 'ok') return 'stuck';
@@ -99,6 +101,7 @@ export function formatDuration(seconds: number): string {
 /** Human-readable status label, mirroring the original tview meta line. */
 export function statusLabel(n: SheetNode): string {
     if (n.pausedAt && n.pausedAt > 0) return 'paused';
+    if (n.sickAt && n.sickAt > 0) return 'sick';
     switch (n.lastQueryStatus) {
         case 'not_found':
             return 'deleted';
@@ -120,7 +123,7 @@ export function statusLabel(n: SheetNode): string {
  */
 export function metaLine(n: SheetNode, reminderLimit: number): string {
     let status = statusLabel(n);
-    const reminding = !n.pausedAt && n.reminderedCount > 0;
+    const reminding = !n.pausedAt && !n.sickAt && n.reminderedCount > 0;
     if (reminding) {
         status = `reminding ${n.reminderedCount}/${reminderLimit}`;
     }

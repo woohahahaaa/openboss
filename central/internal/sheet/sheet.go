@@ -53,6 +53,10 @@ type Node struct {
 	// reminders and is removed after the pause grace period unless new
 	// activity revives it.
 	PausedAt int64 `json:"pausedAt,omitempty"`
+	// SickAt is the unix-seconds timestamp when the reminder cap was reached.
+	// Sick nodes share paused lifecycle semantics but remain visible as an
+	// abnormal-stop reason.
+	SickAt int64 `json:"sickAt,omitempty"`
 	// MissingAt is the unix-seconds timestamp when the session first stopped
 	// being found by the poller ("not_found"/"archived"); 0 means currently
 	// reachable. Missing sessions stay on the sheet for the same grace period
@@ -65,6 +69,13 @@ type Node struct {
 
 	// lastActivityAt is the unix-seconds timestamp of the last activity.
 	lastActivityAt int64
+
+	// Frozen marks a parent whose own clock is suspended: it has at least one
+	// child still in Normal state (running or recently active). Frozen
+	// parents are exempt from lastActivityAgo accumulation and reminder
+	// evaluation; their children are processed normally. Recomputed by the
+	// poller each cycle. Transient, never serialised.
+	Frozen bool `json:"-"`
 }
 
 // Sheet is the thread-safe forest of session nodes.
@@ -114,6 +125,32 @@ func (s *Sheet) SetDefaultQuiet(fn func() int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.defaultQuiet = fn
+}
+
+// SetNowFn replaces the wall-clock source used for idle-age and grace-period
+// math. Pass nil to restore time.Now. Primarily for tests that want
+// deterministic clocks.
+func (s *Sheet) SetNowFn(fn func() int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if fn == nil {
+		fn = func() int64 { return time.Now().Unix() }
+	}
+	s.nowFn = fn
+}
+
+// SetLastActivityAt overwrites the node's last-activity timestamp. Exposed
+// so tests in other packages can seed a deterministic idle age without
+// reaching into the unexported field.
+func (s *Sheet) SetLastActivityAt(id string, ts int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return false
+	}
+	n.lastActivityAt = ts
+	return true
 }
 
 // SetPauseHoldSec overrides the pause-protection window in seconds; 0 revives
@@ -238,14 +275,13 @@ func ageOf(n *Node, now int64) int {
 func (s *Sheet) All() []*Node {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.nowFn()
 	var out []*Node
 	var walk func(n *Node)
 	walk = func(n *Node) {
 		if n == nil {
 			return
 		}
-		n.LastActivityAgo = ageOf(n, now)
+		n.LastActivityAgo = ageOf(n, s.nowFn())
 		out = append(out, n)
 		for _, c := range n.Children {
 			walk(c)
@@ -255,6 +291,47 @@ func (s *Sheet) All() []*Node {
 		walk(r)
 	}
 	return out
+}
+
+// RecomputeFrozen walks the tree and marks every parent that has at least one
+// direct child still in Normal state (not paused, not missing) as Frozen. A
+// parent whose children all paused, went missing, or have been evicted is
+// unfrozen so the poller resumes counting its idle time. Called by the
+// poller at the start of each cycle so a freshly-arrived activity can stop
+// ticking the parent's clock without an explicit unsubscribe step.
+func (s *Sheet) RecomputeFrozen() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var walk func(n *Node) bool
+	walk = func(n *Node) bool {
+		if n == nil {
+			return false
+		}
+		frozen := false
+		for _, c := range n.Children {
+			if walk(c) {
+				frozen = true
+			}
+			if !c.isDead() {
+				frozen = true
+			}
+		}
+		n.Frozen = frozen
+		return frozen
+	}
+	for _, r := range s.roots {
+		walk(r)
+	}
+}
+
+// isDead reports whether the node is paused or marked missing (i.e. has
+// left the activity stream) and therefore no longer counts as a running
+// child when deciding whether a parent should freeze its own clock.
+func (n *Node) isDead() bool {
+	if n == nil {
+		return true
+	}
+	return n.PausedAt > 0 || n.SickAt > 0 || n.MissingAt > 0
 }
 
 // Find returns the live node for a session ID.
@@ -314,6 +391,12 @@ func (s *Sheet) upsertActiveLocked(agent, id string, ancestors []string, now int
 	}
 
 	for cur := n; cur != nil; cur = cur.Parent {
+		if cur.Frozen {
+			// A parent whose clock is suspended must not be reset by its
+			// child's activity; the poller will keep the child's clock ticking
+			// while this node stays frozen.
+			continue
+		}
 		cur.lastActivityAt = now
 		cur.LastActivityAgo = 0
 		cur.LastQueryStatus = StatusOK
@@ -430,7 +513,10 @@ func (s *Sheet) IncReminderedCount(id string) int {
 
 // Pause marks the session as paused at unix-seconds now. Paused nodes are
 // exempt from reminders and are removed after the pause grace period unless
-// new activity revives them. No-op when the session is not on the sheet.
+// new activity revives them. A node already marked sick keeps the sick
+// reason: the abort acknowledgment that follows a reminder cap must not
+// downgrade the abnormal stop into a normal pause. No-op when the session
+// is not on the sheet.
 func (s *Sheet) Pause(id string, now int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -438,7 +524,25 @@ func (s *Sheet) Pause(id string, now int64) {
 		now = s.nowFn()
 	}
 	if n, ok := s.index[id]; ok {
+		if n.SickAt > 0 {
+			n.PausedAt = 0
+			return
+		}
 		n.PausedAt = now
+	}
+}
+
+// MarkSick retains the session but stops its clock and reminder lifecycle.
+// Sick is the abnormal counterpart of Pause and is cleared by new activity.
+func (s *Sheet) MarkSick(id string, now int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now <= 0 {
+		now = s.nowFn()
+	}
+	if n, ok := s.index[id]; ok {
+		n.PausedAt = 0
+		n.SickAt = now
 	}
 }
 
@@ -450,6 +554,8 @@ func (s *Sheet) Revive(id string) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.PausedAt = 0
+		n.SickAt = 0
+		n.ReminderedCount = 0
 	}
 }
 

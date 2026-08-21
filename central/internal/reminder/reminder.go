@@ -37,8 +37,8 @@ type SheetAPI interface {
 	Find(id string) (*sheet.Node, bool)
 	// IncReminderedCount atomically increments the reminded count and returns the new value.
 	IncReminderedCount(id string) int
-	// Remove deletes a node and its residual subtree (used after abort).
-	Remove(id string)
+	// MarkSick retains a node after the reminder cap and stops its lifecycle.
+	MarkSick(id string, now int64)
 }
 
 // Logger is the structured-logging callback the Queue uses.
@@ -56,11 +56,11 @@ type DecisionRecorder interface {
 // so a quiet session that qualifies on every poll cycle cannot stack up
 // duplicate reminders in the queue.
 type Queue struct {
-	sender Sender
-	sheet  SheetAPI
-	limit   int
-	tpl     string
-	logf    Logger
+	sender    Sender
+	sheet     SheetAPI
+	limit     int
+	tpl       string
+	logf      Logger
 	decisions DecisionRecorder
 
 	mu      sync.Mutex
@@ -196,8 +196,8 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 		// Node was removed between enqueue and dispatch (paused, aborted, pruned).
 		return
 	}
-	if node.PausedAt > 0 {
-		// Paused sessions are exempt from reminders; the poller evicts them.
+	if node.PausedAt > 0 || node.SickAt > 0 {
+		// Paused and sick sessions are exempt from reminders; the poller evicts them.
 		return
 	}
 
@@ -231,13 +231,13 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 		return
 	}
 
-	// Cap reached: send abort and drop the (sub)tree.
+	// Cap reached: send abort and retain the session as sick.
 	abCtx, abCancel := context.WithTimeout(ctx, 10*time.Second)
 	if err := q.sender.SendAbort(abCtx, sessionID); err != nil {
 		q.logf("reminder: %s: abort failed: %v", sessionID, err)
 	}
 	abCancel()
-	q.sheet.Remove(sessionID)
+	q.sheet.MarkSick(sessionID, q.now().Unix())
 	if q.decisions != nil {
 		q.decisions.Add("", sessionID, "remind_aborted", "limit reached")
 	}
