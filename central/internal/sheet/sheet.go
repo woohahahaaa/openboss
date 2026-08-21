@@ -400,9 +400,9 @@ func (s *Sheet) upsertActiveLocked(agent, id string, ancestors []string, now int
 		cur.lastActivityAt = now
 		cur.LastActivityAgo = 0
 		cur.LastQueryStatus = StatusOK
-		// Activity ends the reminder episode: the count restarts so only
-		// sessions that keep ignoring reminders accrue up to the abort limit.
-		cur.ReminderedCount = 0
+		// Reminder count is NOT cleared here: resetting the reminder episode
+		// is a separate action (ResetReminder) with its own trigger
+		// conditions, applied by the caller.
 	}
 	return n
 }
@@ -546,15 +546,28 @@ func (s *Sheet) MarkSick(id string, now int64) {
 	}
 }
 
-// Revive clears the paused marker for a session. Unlike regular activity,
-// this is only called for a genuine new user message, so a paused session
-// stays paused despite agent wrap-up events forwarded by sibling bridges.
+// Revive clears the paused/sick suspension for a session, returning it to
+// active monitoring. Unlike regular activity, this is only called for a
+// genuine new user message, so a paused session stays paused despite agent
+// wrap-up events forwarded by sibling bridges. It does NOT clear the
+// reminder count; that is ResetReminder's job.
 func (s *Sheet) Revive(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.PausedAt = 0
 		n.SickAt = 0
+	}
+}
+
+// ResetReminder clears the reminder counter for a session. This is the
+// standalone "reset reminding count" action, separated from Revive: the
+// caller decides which events qualify (user message, tool call) instead of
+// every activity resetting the episode.
+func (s *Sheet) ResetReminder(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
 		n.ReminderedCount = 0
 	}
 }

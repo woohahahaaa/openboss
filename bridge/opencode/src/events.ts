@@ -236,9 +236,17 @@ async function eventActionFor(
       // by the tool's own execute(), and we don't want to flip the
       // activity timestamp for what is semantically a pause event.
       if (stringOrUndefined(part.tool) === WOGO_PAUSE_TOOL) return undefined;
-      // Other tool parts (tool execution/output, e.g. bash) are not "speech":
-      // skip them so idle accrues while a tool is still running.
-      if (stringOrUndefined(part.tool) !== undefined) return undefined;
+      // A completed tool call is real progress: report it as activity with
+      // tool:true so Central resets the reminder count (but does NOT revive
+      // a paused session — only genuine user messages do). Intermediate
+      // pending/running/error states and tool output deltas stay skipped so
+      // idle continues accruing while a tool is still working.
+      if (stringOrUndefined(part.tool) !== undefined && part.state === "completed") {
+        const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+        return ancestors.length === 0
+          ? { kind: "active", payload: { sessionID, tool: true } }
+          : { kind: "active", payload: { sessionID, ancestors, tool: true } };
+      }
       // A user-typed /wogo quiet-threshold command arrives as a plain text
       // part when OpenCode does not know the slash command. Forward it as a
       // command directive (only when it carries an argument, so the partial

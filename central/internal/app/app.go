@@ -890,11 +890,17 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 }
 
 func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessLog *EventLog) {
+	// Two standalone actions, judged independently:
+	//  1. Resume monitoring (Revive)  — only a genuine user message revives.
+	//  2. Reset reminding count       — user message OR AI tool call.
+	// Plain AI text and everything else touch neither.
 	if p.User {
 		sh.Revive(p.SessionID)
+		sh.ResetReminder(p.SessionID)
 		sessLog.Add(p.SessionID, "user_input", "用户输入（新消息）")
-	} else {
-		sessLog.Add(p.SessionID, "model_text", "大模型/Agent 活动文本")
+	} else if p.Tool {
+		sh.ResetReminder(p.SessionID)
+		sessLog.Add(p.SessionID, "tool_call", "大模型调用了工具")
 	}
 	ancestors := p.Ancestors
 	if len(ancestors) == 0 && p.ParentID != "" {

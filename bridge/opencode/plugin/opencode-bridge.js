@@ -196,8 +196,10 @@ async function eventActionFor(event, getSession, chainCache) {
         return;
       if (stringOrUndefined(part.tool) === WOGO_PAUSE_TOOL)
         return;
-      if (stringOrUndefined(part.tool) !== undefined)
-        return;
+      if (stringOrUndefined(part.tool) !== undefined && part.state === "completed") {
+        const ancestors2 = await resolveAncestors(sessionID, getSession, chainCache);
+        return ancestors2.length === 0 ? { kind: "active", payload: { sessionID, tool: true } } : { kind: "active", payload: { sessionID, ancestors: ancestors2, tool: true } };
+      }
       if (stringOrUndefined(part.type) === "text") {
         const text = stringOrUndefined(part.text);
         if (text !== undefined && containsStandalonePauseMarker(text)) {

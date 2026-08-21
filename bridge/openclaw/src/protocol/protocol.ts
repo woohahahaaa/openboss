@@ -70,6 +70,8 @@ export interface ActivePayload {
   directory?: string;
   /** True when the activity is a genuine new user message; only these may revive a paused session. */
   user?: boolean;
+  /** True when the AI message contained a tool call. Resets the reminder count without reviving. */
+  tool?: boolean;
 }
 
 export interface PausePayload {

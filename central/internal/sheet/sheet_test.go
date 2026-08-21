@@ -44,7 +44,7 @@ func TestUpsertActiveUsesOverride(t *testing.T) {
 	}
 }
 
-func TestUpsertActiveBuildsParentAndResetsReminderCount(t *testing.T) {
+func TestUpsertActiveBuildsParentAndPreservesReminderCount(t *testing.T) {
 	s := New(5, nil)
 	root := s.UpsertActive("root", nil, 1000)
 	s.MarkPollResult("root", "error", false)
@@ -57,10 +57,13 @@ func TestUpsertActiveBuildsParentAndResetsReminderCount(t *testing.T) {
 	if len(root.Children) != 1 {
 		t.Fatalf("root children = %d, want 1", len(root.Children))
 	}
-	// Activity ends the reminder episode: the count resets even for ancestors
-	// stamped along the chain.
-	if root.ReminderedCount != 0 || root.LastQueryStatus != StatusOK {
-		t.Fatalf("ancestor activity state changed incorrectly: %+v", root)
+	// Activity stamps the chain but does NOT reset the reminder episode;
+	// ResetReminder is a separate action with its own trigger conditions.
+	if root.ReminderedCount != 5 {
+		t.Fatalf("ancestor ReminderedCount = %d, want preserved 5", root.ReminderedCount)
+	}
+	if root.LastQueryStatus != StatusOK {
+		t.Fatalf("ancestor LastQueryStatus = %q, want ok", root.LastQueryStatus)
 	}
 }
 
@@ -363,8 +366,8 @@ func TestUpsertActiveHoldsPauseWithinWindow(t *testing.T) {
 	n.ReminderedCount = 3
 	s.UpsertActive("a", nil, 2007)
 	got, _ := s.Find("a")
-	if got.ReminderedCount != 0 {
-		t.Fatalf("ReminderedCount = %d, want 0 (activity resets the count)", got.ReminderedCount)
+	if got.ReminderedCount != 3 {
+		t.Fatalf("ReminderedCount = %d, want preserved 3 (activity no longer resets it)", got.ReminderedCount)
 	}
 	if got.PausedAt != 2000 {
 		t.Fatalf("PausedAt = %d, want 2000 (still held)", got.PausedAt)
@@ -437,9 +440,18 @@ func TestMarkSickRetainsNodeAndReviveClearsState(t *testing.T) {
 
 	s.Revive("S1")
 	n, _ = s.Find("S1")
-	if n.SickAt != 0 || n.PausedAt != 0 || n.ReminderedCount != 0 {
-		t.Fatalf("revived node state = sick:%d paused:%d reminders:%d, want all zero",
-			n.SickAt, n.PausedAt, n.ReminderedCount)
+	if n.SickAt != 0 || n.PausedAt != 0 {
+		t.Fatalf("revive must clear sick:%d paused:%d", n.SickAt, n.PausedAt)
+	}
+	// Revive does NOT reset the reminder count — ResetReminder does.
+	if n.ReminderedCount != 1 {
+		t.Fatalf("revived node reminderedCount=%d, want preserved 1", n.ReminderedCount)
+	}
+
+	s.ResetReminder("S1")
+	n, _ = s.Find("S1")
+	if n.ReminderedCount != 0 {
+		t.Fatalf("after ResetReminder reminderedCount=%d, want 0", n.ReminderedCount)
 	}
 }
 
@@ -610,6 +622,7 @@ func TestUpsertActiveLeavesFrozenParentUntouched(t *testing.T) {
 	// otherwise have reset its lastActivityAt.
 	parent.lastActivityAt = 500
 	parent.LastActivityAgo = 999
+	parent.ReminderedCount = 7
 
 	s.UpsertActive("grandchild", []string{"child"}, 2000)
 
@@ -617,7 +630,7 @@ func TestUpsertActiveLeavesFrozenParentUntouched(t *testing.T) {
 		t.Fatalf("frozen parent lastActivityAgo = %d, want 999 (untouched)",
 			parent.LastActivityAgo)
 	}
-	if parent.ReminderedCount != 0 {
-		t.Fatalf("frozen parent reminderedCount = %d, want 0", parent.ReminderedCount)
+	if parent.ReminderedCount != 7 {
+		t.Fatalf("frozen parent reminderedCount = %d, want preserved 7", parent.ReminderedCount)
 	}
 }

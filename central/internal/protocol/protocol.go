@@ -85,6 +85,10 @@ type ActivePayload struct {
 	// User is true when the activity is a genuine new user message, which is
 	// allowed to revive a paused session; agent wrap-up activity is not.
 	User bool `json:"user,omitempty"`
+	// Tool is true when the AI message contained a tool call. It is the
+	// standalone trigger for resetting the reminder count (but not for
+	// reviving a paused session, which only user messages do).
+	Tool bool `json:"tool,omitempty"`
 }
 
 // PausePayload is reported when the agent calls wogo_pause.

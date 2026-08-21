@@ -167,6 +167,56 @@ func TestHandleActiveRevivesPausedSessionForUserActivity(t *testing.T) {
 	}
 }
 
+func TestHandleActiveUserMessageResetsReminderCount(t *testing.T) {
+	sh, _, _ := newTestSheet(t)
+	sh.UpsertActive("S1", nil, 1000)
+	sh.IncReminderedCount("S1")
+
+	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog())
+
+	n, _ := sh.Find("S1")
+	if n.ReminderedCount != 0 {
+		t.Fatalf("ReminderedCount = %d, want 0 after user message", n.ReminderedCount)
+	}
+}
+
+func TestHandleActiveToolCallResetsReminderButDoesNotRevive(t *testing.T) {
+	sh, _, _ := newTestSheet(t)
+	sh.UpsertActive("S1", nil, 1000)
+	sh.Pause("S1", 2000)
+	sh.IncReminderedCount("S1")
+
+	handleActive(protocol.ActivePayload{SessionID: "S1", Tool: true}, "opencode", sh, NewEventLog())
+
+	n, ok := sh.Find("S1")
+	if !ok {
+		t.Fatal("session missing after tool call")
+	}
+	// Tool call resets the reminder episode...
+	if n.ReminderedCount != 0 {
+		t.Fatalf("ReminderedCount = %d, want 0 after tool call", n.ReminderedCount)
+	}
+	// ...but must NOT revive a paused session: only user messages do.
+	if n.PausedAt != 2000 {
+		t.Fatalf("PausedAt = %d, want 2000 (tool call must not revive)", n.PausedAt)
+	}
+}
+
+func TestHandleActivePlainTextTouchesNeither(t *testing.T) {
+	sh, _, _ := newTestSheet(t)
+	sh.UpsertActive("S1", nil, 1000)
+	sh.Pause("S1", 2000)
+	sh.IncReminderedCount("S1")
+
+	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, NewEventLog())
+
+	n, _ := sh.Find("S1")
+	if n.PausedAt != 2000 || n.ReminderedCount != 1 {
+		t.Fatalf("plain text state = paused:%d reminders:%d, want paused:2000 reminders:1",
+			n.PausedAt, n.ReminderedCount)
+	}
+}
+
 // fakeProcessRunner records terminate/wait/kill/spawn calls and returns
 // canned results, so the controlProcess kill/restart flows can be asserted
 // without touching real processes.
