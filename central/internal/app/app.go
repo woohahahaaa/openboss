@@ -59,9 +59,11 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -429,18 +431,18 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			inst, err := installer.CheckInstalled(in, agent)
 			if err != nil {
 				plugins = append(plugins, pluginJSON{
-					Name:    agent,
-					Status:  "invalid",
-					Detail:  "检测失败: " + err.Error(),
+					Name:   agent,
+					Status: "invalid",
+					Detail: "检测失败: " + err.Error(),
 				})
 				continue
 			}
 			switch {
 			case !inst.Found:
 				plugins = append(plugins, pluginJSON{
-					Name:    agent,
-					Status:  "not_installed",
-					Detail:  "插件: " + agent + "\n安装状态: 未安装",
+					Name:   agent,
+					Status: "not_installed",
+					Detail: "插件: " + agent + "\n安装状态: 未安装",
 				})
 			case !inst.NameOK:
 				plugins = append(plugins, pluginJSON{
@@ -451,10 +453,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				})
 			case inst.Version == "":
 				plugins = append(plugins, pluginJSON{
-					Name:       agent,
-					Status:     "invalid",
+					Name:        agent,
+					Status:      "invalid",
 					InstallPath: inst.InstallPath,
-					Detail:     "插件: " + agent + "\n安装状态: 无法读取版本（bundle 可能损坏）",
+					Detail:      "插件: " + agent + "\n安装状态: 无法读取版本（bundle 可能损坏）",
 				})
 			default:
 				plugins = append(plugins, pluginJSON{
@@ -669,12 +671,43 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	})
 
 	// 5i. Session-test event log: the web UI reads the classified events the
-	// bridge reported for a session so it can monitor which /WOGOPAUSE signal
+	// bridge reported for a session so it can monitor which /WOGOPAUSE frame
 	// kind arrives (user input, pause, command, tool call, error).
 	ws.RegisterHandler("/api/session/test/log", sessionTestLogHandler(sessLog))
 
-	// 5j. Session-test send: inject a WOGO reminder into the session through
-	// the bridge that owns it, so the UI can verify messages reach the session.
+	// 5i2. Process control: terminate or restart a live agent process (e.g. an
+	// opencode/openclaw bridge). The PID must belong to the agent's active processes —
+	// this keeps the kill from targeting an arbitrary process on the host. Restart
+	// terminates, then best-effort respawns the same command line.
+	ws.RegisterHandler("/api/process/control", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		var req struct {
+			Agent  string `json:"agent"`
+			PID    int    `json:"pid"`
+			Action string `json:"action"` // "kill" | "restart"
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "bad body")
+			return
+		}
+		if req.Agent == "" || req.PID <= 0 || (req.Action != "kill" && req.Action != "restart") {
+			writeJSONError(w, http.StatusBadRequest, "agent/pid/action required")
+			return
+		}
+		out := controlProcess(ws.ActiveProcesses(req.Agent), req.PID, req.Action, installer.DefaultRunner(), processCommandLine)
+		if out.Status != http.StatusOK {
+			writeJSONError(w, out.Status, out.Message)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": out.OK, "message": out.Message})
+	})
+
+	// 5j. Session-test send: inject a reminder into the session through the
+	// bridge that owns it, so the UI can verify messages reach the session.
 	ws.RegisterHandler("/api/session/test/send", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -804,11 +837,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 
 	// 7. Poller.
 	pol := poller.New(sh, ws, poller.PollerCfg{
-		PollIntervalSec:  cfg.PollIntervalSec,
-		ReminderLimit:    cfg.ReminderLimit,
-		PauseGraceMin:    cfg.PauseGraceMin,
-		Concurrency:      cfg.PollConcurrency,
-		BatchIntervalMs:  cfg.PollBatchIntervalMs,
+		PollIntervalSec: cfg.PollIntervalSec,
+		ReminderLimit:   cfg.ReminderLimit,
+		PauseGraceMin:   cfg.PauseGraceMin,
+		Concurrency:     cfg.PollConcurrency,
+		BatchIntervalMs: cfg.PollBatchIntervalMs,
 	}, ov, rmdq, logf)
 	pol.SetDecisionRecorder(rtStore)
 
@@ -1069,7 +1102,7 @@ func detectInstalledPlugin(agent string) (installedPlugin, bool) {
 		if len(m) < 2 {
 			continue
 		}
-return installedPlugin{
+		return installedPlugin{
 			version:     string(m[1]),
 			bundlePath:  path,
 			installPath: filepath.Dir(path),
@@ -1232,6 +1265,76 @@ func (s *wsSender) SendRemind(ctx context.Context, sessionID, text string) error
 		s.logf("send remind %s: %v", sessionID, err)
 	}
 	return err
+}
+
+// detectPlan resolves the bridge plugin install plan for the running binary.
+func processCommandLine(pid int) (string, error) {
+	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "command=").Output()
+	if err != nil {
+		return "", fmt.Errorf("read process command line: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// processControlOutcome carries the HTTP status and JSON body fields a
+// /api/process/control request should respond with.
+type processControlOutcome struct {
+	Status  int
+	OK      bool
+	Message string
+}
+
+// controlProcess terminates ("kill") or restarts a live agent process. procs
+// is the agent's active process list taken from its bridge connections; the
+// request is rejected unless pid appears in it, so a stray request cannot kill
+// an arbitrary process on the host. Terminate is graceful (SIGTERM with a 3s
+// grace window before SIGKILL); restart additionally best-effort respawns the
+// original command line via cmdline.
+func controlProcess(procs []wsserver.ProcessSummary, pid int, action string, runner installer.Runner, cmdline func(int) (string, error)) processControlOutcome {
+	found := false
+	for _, p := range procs {
+		if p.PID == pid {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return processControlOutcome{Status: http.StatusNotFound, Message: "pid not found for agent"}
+	}
+	if err := terminateWithGrace(runner, pid); err != nil {
+		return processControlOutcome{Status: http.StatusInternalServerError, Message: err.Error()}
+	}
+	if action == "kill" {
+		return processControlOutcome{Status: http.StatusOK, OK: true, Message: "进程已终止"}
+	}
+	cmd, err := cmdline(pid)
+	if err != nil || cmd == "" {
+		return processControlOutcome{Status: http.StatusOK, Message: "进程已终止，但无法读取原启动命令，请手动重启"}
+	}
+	args := strings.Fields(cmd)
+	if len(args) == 0 {
+		return processControlOutcome{Status: http.StatusOK, Message: "进程已终止，但原命令为空，请手动重启"}
+	}
+	if err := runner.Spawn(args[0], args[1:]...); err != nil {
+		return processControlOutcome{Status: http.StatusOK, Message: fmt.Sprintf("进程已终止，但自动重启失败：%v——请手动启动", err)}
+	}
+	return processControlOutcome{Status: http.StatusOK, OK: true, Message: "进程已重启"}
+}
+
+// terminateWithGrace sends SIGTERM, waits the grace window, then escalates to
+// SIGKILL if the process is still alive.
+func terminateWithGrace(runner installer.Runner, pid int) error {
+	if err := runner.Terminate(pid); err != nil {
+		return err
+	}
+	alive, err := runner.WaitTerminated(pid, 3*time.Second)
+	if err != nil {
+		return err
+	}
+	if alive {
+		return runner.Kill(pid)
+	}
+	return nil
 }
 
 // SendAbort dispatches a FrameAbort to the bridge that owns the session.

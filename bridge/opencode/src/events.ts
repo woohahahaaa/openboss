@@ -335,11 +335,26 @@ async function eventActionFor(
         ? { kind: "active", payload: { sessionID } }
         : { kind: "active", payload: { sessionID, ancestors } };
     }
+    case "session.error": {
+      // An aborted session reports MessageAbortedError. Forward it as a pause
+      // so Central stops monitoring: pause semantics exempt the session from
+      // reminders and prune it after the grace period (a new user message
+      // revives it). The pause suppressor also absorbs the abort's follow-up
+      // events, so the agent's wrap-up cannot resurrect the session.
+      const props = asRecord(event.properties);
+      if (props === undefined) return undefined;
+      const sessionID = stringOrUndefined(props.sessionID);
+      if (sessionID === undefined) return undefined;
+      const error = asRecord(props.error);
+      if (error !== undefined && stringOrUndefined(error.name) === "MessageAbortedError") {
+        return { kind: "pause", payload: { sessionID } };
+      }
+      return undefined;
+    }
     case "message.removed":
     case "message.part.removed":
     case "session.deleted":
     case "session.diff":
-    case "session.error":
     case "permission.updated":
     case "permission.replied":
     case "file.edited":

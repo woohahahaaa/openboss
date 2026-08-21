@@ -310,3 +310,33 @@ export async function restartCentral(): Promise<{ ok: boolean; message: string }
         return { ok: true, message: '重启中…' };
     }
 }
+
+// --- Process control ---------------------------------------------------------
+
+/**
+ * POST /api/process/control — terminate or restart a live agent process from
+ * the agent settings list. The backend verifies the PID belongs to the agent's
+ * active processes, so this can only affect WOGO-managed bridges.
+ */
+export async function processControl(
+    agent: string,
+    pid: number,
+    action: 'kill' | 'restart',
+): Promise<{ ok: boolean; message: string }> {
+    try {
+        const res = await fetch('/api/process/control', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agent, pid, action }),
+        });
+        const data = (await res.json().catch(() => null)) as
+            | { ok?: boolean; message?: string }
+            | null;
+        if (res.ok) {
+            return { ok: data?.ok !== false, message: data?.message || 'ok' };
+        }
+        return { ok: false, message: data?.message || `操作失败（HTTP ${res.status}）` };
+    } catch {
+        return { ok: false, message: '网络错误' };
+    }
+}

@@ -1,12 +1,16 @@
 package app
 
 import (
+	"net/http"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/woohahahaaa/wogo/central/internal/installer"
 	"github.com/woohahahaaa/wogo/central/internal/overrides"
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 	"github.com/woohahahaaa/wogo/central/internal/sheet"
+	"github.com/woohahahaaa/wogo/central/internal/wsserver"
 )
 
 func newTestSheet(t *testing.T) (*sheet.Sheet, *overrides.Store, chan string) {
@@ -160,5 +164,118 @@ func TestHandleActiveRevivesPausedSessionForUserActivity(t *testing.T) {
 	}
 	if n.PausedAt != 0 {
 		t.Fatalf("PausedAt = %d, want 0 after user activity", n.PausedAt)
+	}
+}
+
+// fakeProcessRunner records terminate/wait/kill/spawn calls and returns
+// canned results, so the controlProcess kill/restart flows can be asserted
+// without touching real processes.
+type fakeProcessRunner struct {
+	terminated     []int
+	killed         []int
+	spawned        [][]string
+	aliveAfterWait bool
+	termErr        error
+	killErr        error
+	spawnErr       error
+}
+
+func (f *fakeProcessRunner) build() installer.Runner {
+	return installer.Runner{
+		Terminate: func(pid int) error {
+			f.terminated = append(f.terminated, pid)
+			return f.termErr
+		},
+		WaitTerminated: func(pid int, _ time.Duration) (bool, error) {
+			return f.aliveAfterWait, nil
+		},
+		Kill: func(pid int) error {
+			f.killed = append(f.killed, pid)
+			return f.killErr
+		},
+		Spawn: func(name string, args ...string) error {
+			f.spawned = append(f.spawned, append([]string{name}, args...))
+			return f.spawnErr
+		},
+	}
+}
+
+// TestControlProcessRejectsForeignPID asserts a PID not owned by the agent is
+// rejected without touching the runner.
+func TestControlProcessRejectsForeignPID(t *testing.T) {
+	f := &fakeProcessRunner{}
+	out := controlProcess(
+		[]wsserver.ProcessSummary{{PID: 1001}},
+		9999, "kill", f.build(),
+		func(int) (string, error) { return "", nil },
+	)
+	if out.Status != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", out.Status)
+	}
+	if len(f.terminated) != 0 {
+		t.Fatalf("Terminate called for foreign pid: %v", f.terminated)
+	}
+}
+
+// TestControlProcessKill asserts kill terminates and does not escalate to
+// SIGKILL when the process dies within the grace window.
+func TestControlProcessKill(t *testing.T) {
+	f := &fakeProcessRunner{aliveAfterWait: false}
+	out := controlProcess(
+		[]wsserver.ProcessSummary{{PID: 1001}},
+		1001, "kill", f.build(),
+		func(int) (string, error) { return "", nil },
+	)
+	if out.Status != http.StatusOK || !out.OK {
+		t.Fatalf("kill outcome = %+v, want ok", out)
+	}
+	if len(f.terminated) != 1 || f.terminated[0] != 1001 {
+		t.Fatalf("terminated = %v, want [1001]", f.terminated)
+	}
+	if len(f.killed) != 0 {
+		t.Fatalf("killed = %v, want none (exited within grace)", f.killed)
+	}
+}
+
+// TestControlProcessKillEscalates asserts kill escalates to SIGKILL when the
+// process is still alive after the grace window.
+func TestControlProcessKillEscalates(t *testing.T) {
+	f := &fakeProcessRunner{aliveAfterWait: true}
+	out := controlProcess(
+		[]wsserver.ProcessSummary{{PID: 1001}},
+		1001, "kill", f.build(),
+		func(int) (string, error) { return "", nil },
+	)
+	if out.Status != http.StatusOK || !out.OK {
+		t.Fatalf("kill outcome = %+v, want ok", out)
+	}
+	if len(f.killed) != 1 || f.killed[0] != 1001 {
+		t.Fatalf("killed = %v, want [1001] after grace escalation", f.killed)
+	}
+}
+
+// TestControlProcessRestart asserts restart terminates and respawns the
+// original command line.
+func TestControlProcessRestart(t *testing.T) {
+	f := &fakeProcessRunner{aliveAfterWait: false}
+	out := controlProcess(
+		[]wsserver.ProcessSummary{{PID: 1001}},
+		1001, "restart", f.build(),
+		func(int) (string, error) { return "/usr/local/bin/opencode serve --port 61451", nil },
+	)
+	if out.Status != http.StatusOK || !out.OK {
+		t.Fatalf("restart outcome = %+v, want ok", out)
+	}
+	if len(f.spawned) != 1 {
+		t.Fatalf("spawned = %v, want one respawn", f.spawned)
+	}
+	want := []string{"/usr/local/bin/opencode", "serve", "--port", "61451"}
+	if len(f.spawned[0]) != len(want) {
+		t.Fatalf("spawn args = %v, want %v", f.spawned[0], want)
+	}
+	for i := range want {
+		if f.spawned[0][i] != want[i] {
+			t.Fatalf("spawn args = %v, want %v", f.spawned[0], want)
+		}
 	}
 }

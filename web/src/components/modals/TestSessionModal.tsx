@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ModalOverlay } from '@/components/ModalOverlay';
-import { formatDuration, type SheetNode } from '@/lib/types';
+import { type SheetNode } from '@/lib/types';
 import {
     abortSessionTest,
     clearSessionTestLog,
@@ -33,16 +32,18 @@ function isNotFound(res: SessionTestResult): boolean {
 }
 
 /**
- * "Session 测试" modal — drive a pinned session through the bridge and watch
- * the classified event log live. The session info is captured once from
- * `node` and locked for the whole test; it never re-fetches the activity list.
+ * "Session 测试" panel — drive a pinned session through the bridge and watch
+ * the classified event log live. Rendered inline inside the session detail
+ * modal (no longer a standalone overlay). The session info is captured once
+ * from `node` and locked for the whole test; it never re-fetches the activity
+ * list.
  */
-export function TestSessionModal({
+export function TestSessionPanel({
     node,
-    onClose,
+    onPause,
 }: {
     node: SheetNode;
-    onClose: () => void;
+    onPause?: (sessionID: string) => void;
 }) {
     const label = node.sessionName || node.sessionID;
     const { push } = useNotifications();
@@ -154,25 +155,35 @@ export function TestSessionModal({
     };
 
     return (
-        <ModalOverlay title="Session 测试" size="large" onClose={onClose}>
+        <>
             {notFound && (
                 <div className="wg-test-error-banner" role="alert">
                     session 未找到或已删除
                 </div>
             )}
 
-            <div className="wg-test-header">
-                <div className="wg-test-header-name" title={node.sessionID}>
-                    {label}
-                </div>
-                <div className="wg-test-header-line">
-                    <span>{node.sessionID}</span>
-                    {node.model && <span>model: {node.model}</span>}
-                    <span>安静时长: {formatDuration(node.quietSeconds ?? 0)}</span>
-                </div>
-            </div>
-
             <div className="wg-test-actions">
+                <div className="wg-test-action-row wg-test-terminate">
+                    <button
+                        type="button"
+                        className="wg-btn"
+                        onClick={() => onPause?.(node.sessionID)}
+                    >
+                        暂停会话
+                    </button>
+                    <button
+                        type="button"
+                        className="wg-btn danger"
+                        disabled={terminateBusy}
+                        onClick={() => void handleTerminate()}
+                    >
+                        {terminateBusy ? '终止中…' : '终止'}
+                    </button>
+                    <span className="wg-test-terminate-hint">
+                        暂停或终止会话后，由新的用户消息触发恢复。暂停：停止活跃性监控；终止：在 Agent 侧直接中止该会话。
+                    </span>
+                </div>
+
                 <div className="wg-test-action-row">
                     <input
                         className="wg-input"
@@ -198,18 +209,6 @@ export function TestSessionModal({
                         {sendResult.ok ? '已发送' : sendResult.message}
                     </div>
                 )}
-
-                <div className="wg-test-action-row wg-test-terminate">
-                    <span className="wg-test-action-label">终止 session</span>
-                    <button
-                        type="button"
-                        className="wg-btn danger"
-                        disabled={terminateBusy}
-                        onClick={() => void handleTerminate()}
-                    >
-                        {terminateBusy ? '终止中…' : '终止'}
-                    </button>
-                </div>
                 {abortResult && (
                     <div className={`wg-test-note ${abortResult.ok ? 'ok' : 'err'}`}>
                         {abortResult.ok ? '已发送终止指令' : abortResult.message}
@@ -241,6 +240,6 @@ export function TestSessionModal({
                     </div>
                 ))}
             </div>
-        </ModalOverlay>
+        </>
     );
 }

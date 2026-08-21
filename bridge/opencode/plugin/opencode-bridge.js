@@ -278,11 +278,23 @@ async function eventActionFor(event, getSession, chainCache) {
       const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
       return ancestors.length === 0 ? { kind: "active", payload: { sessionID } } : { kind: "active", payload: { sessionID, ancestors } };
     }
+    case "session.error": {
+      const props = asRecord(event.properties);
+      if (props === undefined)
+        return;
+      const sessionID = stringOrUndefined(props.sessionID);
+      if (sessionID === undefined)
+        return;
+      const error = asRecord(props.error);
+      if (error !== undefined && stringOrUndefined(error.name) === "MessageAbortedError") {
+        return { kind: "pause", payload: { sessionID } };
+      }
+      return;
+    }
     case "message.removed":
     case "message.part.removed":
     case "session.deleted":
     case "session.diff":
-    case "session.error":
     case "permission.updated":
     case "permission.replied":
     case "file.edited":
@@ -768,7 +780,7 @@ var DEFAULT_CENTRAL_PORT = 18799;
 var HEARTBEAT_INTERVAL_MS = 12000;
 var PORT_FILE = join(homedir(), ".wogo", "port");
 var ENV_PORT = "WOGO_PORT";
-var BRIDGE_VERSION = "0.1.1";
+var BRIDGE_VERSION = "0.1.2";
 var AGENT_NAME = "opencode";
 var ABILITIES = [
   "events.active",

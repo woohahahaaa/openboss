@@ -186,6 +186,18 @@ async function eventActionFor(event: RawHookEvent, ctx: HookCtx | undefined, ori
     return { kind: "active", payload: { sessionID: childKey } };
   }
 
+  // Agent run ended. A run stopped by abort (or by an error) ends with
+  // success=false: report it as a pause so Central stops monitoring (pause
+  // semantics — exempt from reminders, pruned after the grace period, revived
+  // by a new user message). A successful run end is not new activity and is
+  // ignored.
+  if (origin === "agent_end") {
+    if (event.success === false) {
+      return { kind: "pause", payload: { sessionID: sessionKey } };
+    }
+    return undefined;
+  }
+
   // Everything else on the session (outbound reply, tool turns) is activity.
   return { kind: "active", payload: { sessionID: sessionKey } };
 }

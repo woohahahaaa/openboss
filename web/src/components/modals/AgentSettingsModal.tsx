@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { DownloadIcon } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
-import { fetchPluginDetail, installPlugin } from '@/lib/api';
+import { fetchPluginDetail, installPlugin, processControl } from '@/lib/api';
 import type { PluginDetail } from '@/lib/api';
 import type { ProcessSummary } from '@/lib/types';
 import { useNotifications } from '@/lib/notifications';
@@ -65,6 +65,25 @@ export function AgentSettingsModal({
     const [autoResult, setAutoResult] = useState<{ ok: boolean; text: string } | null>(null);
     const [downloadBusy, setDownloadBusy] = useState(false);
     const [downloadResult, setDownloadResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+    const [controlBusy, setControlBusy] = useState<number | null>(null);
+
+    const handleProcessControl = async (p: ProcessSummary, action: 'kill' | 'restart') => {
+        if (controlBusy !== null) return;
+        const act = action === 'kill' ? '终止' : '重启';
+        if (action === 'kill') {
+            if (!window.confirm(`确定终止进程 ${p.agent}（PID ${p.pid}）吗？该进程的会话将被中断。`)) return;
+        } else if (!window.confirm(`确定重启进程 ${p.agent}（PID ${p.pid}）吗？`)) {
+            return;
+        }
+        setControlBusy(p.pid);
+        const res = await processControl(p.agent, p.pid, action);
+        setControlBusy(null);
+        push({
+            text: res.ok ? `${act}指令已执行：${res.message}` : `${act}失败：${res.message}`,
+            kind: res.ok ? 'success' : 'error',
+        });
+    };
 
     const versionFor = (p: ProcessSummary): string | null =>
         processVersions?.[p.pid] ?? defaultVersion ?? null;
@@ -319,7 +338,25 @@ export function AgentSettingsModal({
                                 {versionFor(p) && (
                                     <span className="wg-agp-version">{versionFor(p)}</span>
                                 )}
-                                <span className="wg-agp-actions">
+<span className="wg-agp-actions">
+                                    <button
+                                        type="button"
+                                        className="wg-agp-action wg-agp-danger"
+                                        disabled={controlBusy === p.pid}
+                                        onClick={() => void handleProcessControl(p, 'kill')}
+                                        aria-label={`终止 ${p.agent} PID ${p.pid} 进程`}
+                                    >
+                                        {controlBusy === p.pid ? '…' : '终止'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="wg-agp-action"
+                                        disabled={controlBusy === p.pid}
+                                        onClick={() => void handleProcessControl(p, 'restart')}
+                                        aria-label={`重启 ${p.agent} PID ${p.pid} 进程`}
+                                    >
+                                        重启
+                                    </button>
                                     <button
                                         type="button"
                                         className="wg-agp-action"

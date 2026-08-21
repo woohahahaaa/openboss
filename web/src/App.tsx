@@ -98,7 +98,7 @@ function AppInner() {
             body,
         }).then((r) => r.ok).catch(() => false);
         push({
-            text: ok ? 'Session 已冻结' : '冻结失败',
+            text: ok ? 'Session 已暂停' : '暂停失败',
             kind: ok ? 'success' : 'error',
         });
     };
