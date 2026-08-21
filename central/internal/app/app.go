@@ -804,9 +804,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 
 	// 7. Poller.
 	pol := poller.New(sh, ws, poller.PollerCfg{
-		PollIntervalSec: cfg.PollIntervalSec,
-		ReminderLimit:   cfg.ReminderLimit,
-		PauseGraceMin:   cfg.PauseGraceMin,
+		PollIntervalSec:  cfg.PollIntervalSec,
+		ReminderLimit:    cfg.ReminderLimit,
+		PauseGraceMin:    cfg.PauseGraceMin,
+		Concurrency:      cfg.PollConcurrency,
+		BatchIntervalMs:  cfg.PollBatchIntervalMs,
 	}, ov, rmdq, logf)
 	pol.SetDecisionRecorder(rtStore)
 

@@ -6,13 +6,13 @@ import (
 	"testing"
 )
 
-// TestFieldsCount verifies Fields exposes exactly the five editable entries
+// TestFieldsCount verifies Fields exposes exactly the seven editable entries
 // (queryFailureLimit was removed when the eviction rule moved to
 // pauseGraceMin alone).
 func TestFieldsCount(t *testing.T) {
 	fs := Fields()
-	if len(fs) != 5 {
-		t.Fatalf("Fields() returned %d entries, want 5", len(fs))
+	if len(fs) != 7 {
+		t.Fatalf("Fields() returned %d entries, want 7", len(fs))
 	}
 }
 
@@ -43,6 +43,10 @@ func exportedName(key string) string {
 		return "ReminderLimit"
 	case "pollIntervalSec":
 		return "PollIntervalSec"
+	case "pollConcurrency":
+		return "PollConcurrency"
+	case "pollBatchIntervalMs":
+		return "PollBatchIntervalMs"
 	case "pauseGraceMin":
 		return "PauseGraceMin"
 	case "port":
@@ -122,6 +126,27 @@ func TestLoadFromPreservesCustomReminderText(t *testing.T) {
 	}
 	if cfg.ReminderText != custom {
 		t.Errorf("ReminderText = %q, want custom template preserved", cfg.ReminderText)
+	}
+}
+
+// TestLoadFromFillsPollDefaults verifies a config file without the poll
+// concurrency/batch-interval keys is filled with the documented defaults on
+// load, so the on-disk file always shows the effective values.
+func TestLoadFromFillsPollDefaults(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/config.json"
+	if err := writeTestConfig(path, `{"quietDefaultMin":1}`); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.PollConcurrency != DefaultPollConcurrency {
+		t.Errorf("PollConcurrency = %d, want default %d", cfg.PollConcurrency, DefaultPollConcurrency)
+	}
+	if cfg.PollBatchIntervalMs != DefaultPollBatchIntervalMs {
+		t.Errorf("PollBatchIntervalMs = %d, want default %d", cfg.PollBatchIntervalMs, DefaultPollBatchIntervalMs)
 	}
 }
 

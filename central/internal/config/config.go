@@ -25,6 +25,15 @@ const (
 	// seconds because the value is small and ticks too fast to be useful in
 	// minutes.
 	DefaultPollIntervalSec = 30
+	// DefaultPollConcurrency is how many session queries one poll batch fires
+	// at once. With the batch-pacing model it is a batch size, not a hard cap
+	// on in-flight requests.
+	DefaultPollConcurrency = 40
+	// DefaultPollBatchIntervalMs is the wall-clock pause between two poll
+	// batches once the previous batch reached the concurrency limit. Pacing by
+	// clock instead of by completion keeps throughput deterministic even when
+	// the agent answers slowly.
+	DefaultPollBatchIntervalMs = 500
 	// DefaultPauseGraceMin is how long any non-running session (paused,
 	// missing, archived) stays on the sheet before eviction, unless new
 	// activity revives it.
@@ -71,17 +80,26 @@ type Config struct {
 	// ReminderText is the reminder body template sent to quiet sessions.
 	// %d placeholders are minutes, current count and limit respectively.
 	ReminderText string `json:"reminderText"`
+	// PollConcurrency is how many session queries one poll batch fires at
+	// once. With the batch-pacing model it is a batch size, not a hard cap on
+	// in-flight requests.
+	PollConcurrency int `json:"pollConcurrency"`
+	// PollBatchIntervalMs is the wall-clock pause between two poll batches
+	// once the previous batch reached the concurrency limit.
+	PollBatchIntervalMs int `json:"pollBatchIntervalMs"`
 }
 
 // Defaults returns a Config populated with every documented default.
 func Defaults() Config {
 	return Config{
-		QuietDefaultMin:  DefaultQuietMin,
-		ReminderLimit:    DefaultReminderLimit,
-		PollIntervalSec:  DefaultPollIntervalSec,
-		PauseGraceMin:    DefaultPauseGraceMin,
-		Port:             DefaultPort,
-		ReminderText:     DefaultReminderText,
+		QuietDefaultMin:     DefaultQuietMin,
+		ReminderLimit:       DefaultReminderLimit,
+		PollIntervalSec:     DefaultPollIntervalSec,
+		PauseGraceMin:       DefaultPauseGraceMin,
+		Port:                DefaultPort,
+		ReminderText:        DefaultReminderText,
+		PollConcurrency:     DefaultPollConcurrency,
+		PollBatchIntervalMs: DefaultPollBatchIntervalMs,
 	}
 }
 
@@ -153,6 +171,12 @@ func applyDefaults(c Config) Config {
 	}
 	if c.ReminderText == "" {
 		c.ReminderText = d.ReminderText
+	}
+	if c.PollConcurrency == 0 {
+		c.PollConcurrency = d.PollConcurrency
+	}
+	if c.PollBatchIntervalMs == 0 {
+		c.PollBatchIntervalMs = d.PollBatchIntervalMs
 	}
 	return c
 }
@@ -240,6 +264,24 @@ func Fields() []Field {
 			Max:   3600,
 			Get:   func(c Config) int { return c.PollIntervalSec },
 			Set:   func(c *Config, v int) { c.PollIntervalSec = v },
+		},
+		{
+			Key:   "pollConcurrency",
+			Label: "轮询并发数（每批）",
+			Help:  "每个轮询批次同时发出的会话查询数量；达到后等待间隔再发下一批",
+			Min:   1,
+			Max:   0,
+			Get:   func(c Config) int { return c.PollConcurrency },
+			Set:   func(c *Config, v int) { c.PollConcurrency = v },
+		},
+		{
+			Key:   "pollBatchIntervalMs",
+			Label: "轮询批次间隔（毫秒）",
+			Help:  "达到并发上限后，等待该毫秒数再发送下一批查询",
+			Min:   1,
+			Max:   0,
+			Get:   func(c Config) int { return c.PollBatchIntervalMs },
+			Set:   func(c *Config, v int) { c.PollBatchIntervalMs = v },
 		},
 		{
 			Key:   "pauseGraceMin",
