@@ -2,7 +2,6 @@ package reminder
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -73,7 +72,7 @@ func TestSequentialDispatchesGetUniqueCounts(t *testing.T) {
 	defer cancel()
 	go q.Run(ctx)
 
-	for i, wantCount := range []int{1, 2} {
+	for i := range 2 {
 		n, ok := sh.Find("a")
 		if !ok {
 			t.Fatal("node missing")
@@ -81,9 +80,8 @@ func TestSequentialDispatchesGetUniqueCounts(t *testing.T) {
 		q.Enqueue(n) // pending released after previous dispatch
 		select {
 		case got := <-sender.reminds:
-			metadata := parseReminderMetadata(t, got)
-			if metadata.CurrentCount != wantCount || metadata.Limit != 3 {
-				t.Fatalf("dispatch %d metadata = %+v, want count %d and limit 3", i, metadata, wantCount)
+			if !strings.Contains(got, "[WOGO]") {
+				t.Fatalf("dispatch %d payload = %q, want reminder text", i, got)
 			}
 		case <-time.After(2 * time.Second):
 			t.Fatalf("dispatch %d never arrived", i)
@@ -151,9 +149,8 @@ func TestReminderTextSubstitutesPlaceholders(t *testing.T) {
 	if !strings.HasPrefix(got, "已安静 5 分钟\n第 2/10 次提醒") {
 		t.Errorf("ReminderText = %q, want rendered legacy prefix", got)
 	}
-	metadata := parseReminderMetadata(t, got)
-	if metadata.CurrentCount != 2 || metadata.Limit != 10 {
-		t.Fatalf("metadata = %+v, want count 2 and limit 10", metadata)
+	if strings.Contains(got, "wogo-reminder-metadata") {
+		t.Errorf("ReminderText = %q, want no metadata line", got)
 	}
 }
 
@@ -163,51 +160,21 @@ func TestReminderTextPassesThroughWithoutPlaceholders(t *testing.T) {
 	if !strings.HasPrefix(got, text) {
 		t.Errorf("ReminderText = %q, want custom text preserved", got)
 	}
-	metadata := parseReminderMetadata(t, got)
-	if metadata.CurrentCount != 2 || metadata.Limit != 10 {
-		t.Fatalf("metadata = %+v, want count 2 and limit 10", metadata)
-	}
 }
 
 func TestReminderTextEmptyFallsBackToDefault(t *testing.T) {
 	got := ReminderText("", 120, 1, 10, "none")
-	metadata := parseReminderMetadata(t, got)
-	if metadata.CurrentCount != 1 || metadata.Limit != 10 {
-		t.Fatalf("metadata = %+v, want count 1 and limit 10", metadata)
+	if !strings.HasPrefix(got, "[WOGO]") {
+		t.Errorf("ReminderText = %q, want default template", got)
 	}
 }
 
-func TestReminderTextReplacesExistingMetadata(t *testing.T) {
-	text := "custom\n" + ReminderMetadataPrefix + `{"currentCount":1,"limit":2} -->`
+func TestReminderTextKeepsExistingMetadataAsPlainText(t *testing.T) {
+	text := "custom\n" + `<!-- wogo-reminder-metadata {"currentCount":1,"limit":2} -->`
 	got := ReminderText(text, 300, 4, 10, "none")
-	if strings.Count(got, ReminderMetadataPrefix) != 1 {
-		t.Fatalf("metadata marker count = %d, want 1", strings.Count(got, ReminderMetadataPrefix))
+	// The marker in the user template is plain content now; it is not
+	// rewritten to the live count/limit.
+	if got != text {
+		t.Fatalf("ReminderText = %q, want template preserved as-is", got)
 	}
-	metadata := parseReminderMetadata(t, got)
-	if metadata.CurrentCount != 4 || metadata.Limit != 10 {
-		t.Fatalf("metadata = %+v, want count 4 and limit 10", metadata)
-	}
-}
-
-type reminderMetadata struct {
-	CurrentCount int `json:"currentCount"`
-	Limit        int `json:"limit"`
-}
-
-func parseReminderMetadata(t *testing.T, text string) reminderMetadata {
-	t.Helper()
-	start := strings.Index(text, ReminderMetadataPrefix)
-	if start < 0 {
-		t.Fatalf("reminder metadata marker missing from %q", text)
-	}
-	start += len(ReminderMetadataPrefix)
-	end := strings.Index(text[start:], " -->")
-	if end < 0 {
-		t.Fatalf("reminder metadata terminator missing from %q", text)
-	}
-	var metadata reminderMetadata
-	if err := json.Unmarshal([]byte(text[start:start+end]), &metadata); err != nil {
-		t.Fatalf("parse reminder metadata: %v", err)
-	}
-	return metadata
 }

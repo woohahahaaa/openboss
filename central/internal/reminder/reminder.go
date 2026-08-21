@@ -23,10 +23,6 @@ const (
 	reminderRetryMaxDelay  = 30 * time.Second
 )
 
-// ReminderMetadataPrefix starts the machine-readable metadata line appended to
-// every rendered reminder. The JSON object contains currentCount and limit.
-const ReminderMetadataPrefix = "<!-- wogo-reminder-metadata "
-
 // Sender is the narrow view the Queue needs on the bridge connection.
 type Sender interface {
 	// SendRemind dispatches a remind frame to the bridge for the session.
@@ -290,22 +286,5 @@ func ReminderText(tpl string, quietSec, remindedCount, limit int, aborted string
 	rendered = strings.ReplaceAll(rendered, "%cnt", strconv.Itoa(remindedCount))
 	rendered = strings.ReplaceAll(rendered, "%max", strconv.Itoa(limit))
 	rendered = strings.ReplaceAll(rendered, "%abort", aborted)
-	return appendReminderMetadata(rendered, remindedCount, limit)
-}
-
-func appendReminderMetadata(text string, remindedCount, limit int) string {
-	lines := strings.Split(text, "\n")
-	kept := lines[:0]
-	for _, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), ReminderMetadataPrefix) {
-			continue
-		}
-		kept = append(kept, line)
-	}
-	clean := strings.TrimRight(strings.Join(kept, "\n"), "\n")
-	metadata := fmt.Sprintf("%s{\"currentCount\":%d,\"limit\":%d} -->", ReminderMetadataPrefix, remindedCount, limit)
-	if clean == "" {
-		return metadata
-	}
-	return clean + "\n\n" + metadata
+	return rendered
 }

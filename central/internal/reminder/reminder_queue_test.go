@@ -3,6 +3,7 @@ package reminder
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -88,9 +89,8 @@ func TestProcessSuccessfulSendIncrementsOnceBeforeLimitAbort(t *testing.T) {
 	// Then
 	select {
 	case got := <-sender.reminds:
-		metadata := parseReminderMetadata(t, got)
-		if metadata.CurrentCount != 1 {
-			t.Fatalf("reminder count in payload = %d, want 1", metadata.CurrentCount)
+		if !strings.Contains(got, "[WOGO]") {
+			t.Fatalf("reminder payload = %q, want template text", got)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("reminder never sent")
