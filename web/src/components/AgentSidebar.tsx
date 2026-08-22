@@ -125,12 +125,13 @@ export function AgentSidebar({
                                                             />
                                                             <div className="wg-proc-body">
                                                                 <span className="wg-proc-name">
-                                                                    {agent.name} ({p.local ? '本机 ' : ''}PID {p.pid})
+                                                                    {agent.name} {p.local ? '(本机)' : ''}
                                                                 </span>
                                                                 <span className="wg-proc-id">
+                                                                    PID {p.pid}
                                                                     {p.startedAtMs > 0 && (
                                                                         <span className="wg-proc-start">
-                                                                            启动 {formatStartTime(p.startedAtMs)}
+                                                                            {' · '}启动 {formatStartTime(p.startedAtMs)}
                                                                         </span>
                                                                     )}
                                                                 </span>
