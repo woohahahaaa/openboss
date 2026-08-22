@@ -178,8 +178,10 @@ function VersionPanel({
 
     return (
         <div>
-            <div className="wg-vp-head">
-                <span className="wg-section-title">版本信息</span>
+            <div className="wg-section-title">版本信息</div>
+            <div className="wg-kv wg-kv-central">
+                <span className="wg-kv-key">WOGO Central</span>
+                <span className="wg-kv-value">{ownVersion}</span>
                 <button
                     type="button"
                     className="wg-dbg-entry"
@@ -192,7 +194,6 @@ function VersionPanel({
                     <Bug size={14} aria-hidden="true" />
                 </button>
             </div>
-            <KV k="WOGO Central" v={ownVersion} />
             {plugins === null ? (
                 <KV k="插件" v="扫描中…" />
             ) : plugins.length === 0 ? (

@@ -52,6 +52,7 @@ type ReminderRegistration = {
   readonly text: string;
   readonly expiresAt: number;
   userConsumed: boolean;
+  eventSeen: boolean;
   messageID?: string;
   pendingUserID?: string;
   pendingUserDeadline?: number;
@@ -70,8 +71,17 @@ const REMINDER_TTL_MS = 30_000;
 const MAX_REMINDERS = 32;
 const PENDING_RESOLVE_MS = 500;
 
-export function makeReminderTracker(now: () => number = Date.now): ReminderTracker {
-  const registrations: ReminderRegistration[] = [];
+type ReminderGlobal = typeof globalThis & {
+  __wogoReminderStore?: ReminderRegistration[];
+};
+
+const reminderGlobal = globalThis as ReminderGlobal;
+const sharedReminderStore = reminderGlobal.__wogoReminderStore ?? (reminderGlobal.__wogoReminderStore = []);
+
+export function makeReminderTracker(
+  now: () => number = Date.now,
+  registrations: ReminderRegistration[] = sharedReminderStore,
+): ReminderTracker {
   const prune = (): void => {
     const cutoff = now();
     for (let i = registrations.length - 1; i >= 0; i--) {
@@ -81,7 +91,7 @@ export function makeReminderTracker(now: () => number = Date.now): ReminderTrack
   return {
     register(sessionID, text) {
       prune();
-      registrations.push({ sessionID, text, expiresAt: now() + REMINDER_TTL_MS, userConsumed: false });
+      registrations.push({ sessionID, text, expiresAt: now() + REMINDER_TTL_MS, userConsumed: false, eventSeen: false });
       if (registrations.length > MAX_REMINDERS) registrations.splice(0, registrations.length - MAX_REMINDERS);
     },
     clear(sessionID) {
@@ -90,7 +100,15 @@ export function makeReminderTracker(now: () => number = Date.now): ReminderTrack
       }
     },
     clearTerminal(sessionID) {
-      this.clear(sessionID);
+      prune();
+      for (let i = registrations.length - 1; i >= 0; i--) {
+        const registration = registrations[i];
+        if (registration?.sessionID === sessionID
+          && registration.eventSeen
+          && registration.pendingUserID === undefined) {
+          registrations.splice(i, 1);
+        }
+      }
     },
     resolvePending(sessionID, messageID, text) {
       const registration = registrations.find(
@@ -119,6 +137,7 @@ export function makeReminderTracker(now: () => number = Date.now): ReminderTrack
 
       for (const registration of registrations) {
         if (registration.sessionID !== sessionID) continue;
+        registration.eventSeen = true;
 
         if (isTextPart) {
           const matchesSynthetic = stringOrUndefined(part?.text) === registration.text;

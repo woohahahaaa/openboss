@@ -71,8 +71,9 @@ var WOGO_PAUSE_MARKER = "wogo_pause";
 var REMINDER_TTL_MS = 30000;
 var MAX_REMINDERS = 32;
 var PENDING_RESOLVE_MS = 500;
-function makeReminderTracker(now = Date.now) {
-  const registrations = [];
+var reminderGlobal = globalThis;
+var sharedReminderStore = reminderGlobal.__wogoReminderStore ?? (reminderGlobal.__wogoReminderStore = []);
+function makeReminderTracker(now = Date.now, registrations = sharedReminderStore) {
   const prune = () => {
     const cutoff = now();
     for (let i = registrations.length - 1;i >= 0; i--) {
@@ -83,7 +84,7 @@ function makeReminderTracker(now = Date.now) {
   return {
     register(sessionID, text) {
       prune();
-      registrations.push({ sessionID, text, expiresAt: now() + REMINDER_TTL_MS, userConsumed: false });
+      registrations.push({ sessionID, text, expiresAt: now() + REMINDER_TTL_MS, userConsumed: false, eventSeen: false });
       if (registrations.length > MAX_REMINDERS)
         registrations.splice(0, registrations.length - MAX_REMINDERS);
     },
@@ -94,7 +95,13 @@ function makeReminderTracker(now = Date.now) {
       }
     },
     clearTerminal(sessionID) {
-      this.clear(sessionID);
+      prune();
+      for (let i = registrations.length - 1;i >= 0; i--) {
+        const registration = registrations[i];
+        if (registration?.sessionID === sessionID && registration.eventSeen && registration.pendingUserID === undefined) {
+          registrations.splice(i, 1);
+        }
+      }
     },
     resolvePending(sessionID, messageID, text) {
       const registration = registrations.find((r) => r.sessionID === sessionID && r.pendingUserID === messageID);
@@ -123,6 +130,7 @@ function makeReminderTracker(now = Date.now) {
       for (const registration of registrations) {
         if (registration.sessionID !== sessionID)
           continue;
+        registration.eventSeen = true;
         if (isTextPart) {
           const matchesSynthetic = stringOrUndefined(part?.text) === registration.text;
           if (!matchesSynthetic)

@@ -592,15 +592,16 @@
     color: var(--muted-foreground);
     padding: 7px 0;
 }
-/* VersionPanel (SettingsModal) header row: title on the left, the debug
-   entry icon pushed to the right edge so it lines up with the 详情
-   buttons in the plugin rows below (both sit at the container's right edge). */
-.wg-vp-head {
+/* The WOGO Central row keeps its value on the label column and pushes the
+   debug entry icon to the row's right edge. */
+.wg-kv-central {
     display: flex;
     align-items: center;
-    gap: 12px;
 }
-.wg-vp-head .wg-dbg-entry {
+.wg-kv-central .wg-kv-value {
+    flex: 1;
+}
+.wg-kv-central .wg-dbg-entry {
     margin-left: auto;
 }
 .wg-field {

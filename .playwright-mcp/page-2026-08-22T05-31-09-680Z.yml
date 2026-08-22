@@ -1,0 +1,56 @@
+- generic [ref=e4]:
+  - generic [ref=e6]:
+    - generic [ref=e7]:
+      - generic [ref=e8]: Agents
+      - generic [ref=e9]:
+        - generic [ref=e11] [cursor=pointer]:
+          - generic [ref=e15]: openclaw
+          - generic [ref=e16]:
+            - generic [ref=e17]: "[PID 97440]"
+            - generic [ref=e18]: "1"
+          - button "设置 openclaw 插件" [ref=e19]
+        - generic [ref=e23]:
+          - generic [ref=e24] [cursor=pointer]:
+            - generic [ref=e28]: opencode
+            - generic [ref=e29]: "1"
+            - button "设置 opencode 插件" [ref=e30]
+          - generic "opencode PID 60285" [ref=e35] [cursor=pointer]:
+            - generic [ref=e37]: opencode
+            - generic [ref=e38]: PID 60285
+    - generic [ref=e39]: 系统设置
+  - generic [ref=e44]:
+    - generic [ref=e45]:
+      - generic [ref=e46]:
+        - generic [ref=e47]: openclaw
+        - generic [ref=e48]: 0 session
+      - generic [ref=e49]: 暂无 session
+    - dialog "系统设置" [ref=e57]:
+      - generic [ref=e58]:
+        - generic [ref=e59]:
+          - heading "系统设置" [level=2] [ref=e60]
+          - button "关闭" [ref=e61] [cursor=pointer]
+        - generic [ref=e67]:
+          - generic [ref=e68]:
+            - generic [ref=e69] [cursor=pointer]: 版本信息
+            - generic [ref=e71] [cursor=pointer]: 全局变量配置
+            - generic [ref=e73] [cursor=pointer]: 全局提示语
+            - generic [ref=e75] [cursor=pointer]: 运行日志
+          - generic [ref=e78]:
+            - generic [ref=e79]:
+              - generic [ref=e80]: 版本信息
+              - button "打开 Debug 状态表" [ref=e81] [cursor=pointer]
+            - generic [ref=e91]:
+              - generic [ref=e92]: WOGO Central
+              - generic [ref=e93]: v0.2.0
+            - generic [ref=e94]:
+              - generic [ref=e95]: openclaw
+              - generic [ref=e96]: v0.1.1
+              - button "查看 openclaw 插件详情" [ref=e97] [cursor=pointer]: 详情
+            - generic [ref=e98]:
+              - generic [ref=e99]: opencode
+              - generic [ref=e100]: v0.1.2
+              - button "查看 opencode 插件详情" [ref=e101] [cursor=pointer]: 详情
+            - button "重启 central" [ref=e103] [cursor=pointer]
+  - generic [ref=e51] [cursor=pointer]:
+    - button "打开通知" [ref=e52]
+    - generic [ref=e56]: 系统通知

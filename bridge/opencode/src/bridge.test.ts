@@ -14,6 +14,8 @@ import {
 import { makeWogoTool } from "./tools/wogo.ts";
 import { makeWogoPauseTool } from "./tools/wogo-pause.ts";
 import { makeEventHook, makeReminderTracker } from "./events.ts";
+
+const isolatedTracker = () => makeReminderTracker(undefined, []);
 import { makePauseSuppressor } from "./pause-suppressor.ts";
 import { SdkOpenCodeAdapter } from "./opencode.ts";
 import { DisposeBag } from "./disposable.ts";
@@ -258,7 +260,7 @@ describe("events classification", () => {
 
   test("suppresses a registered reminder user message (user before text part)", async () => {
     const sent: Envelope[] = [];
-    const tracker = makeReminderTracker();
+    const tracker = isolatedTracker();
     tracker.register("S1", "[WOGO] reminder");
     const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
     const user = { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", id: "m1" } } };
@@ -269,9 +271,60 @@ describe("events classification", () => {
     expect(sent).toHaveLength(0);
   });
 
+  test("keeps a pending reminder correlation across session idle", async () => {
+    const sent: Envelope[] = [];
+    const tracker = isolatedTracker();
+    tracker.register("S1", "[WOGO] reminder");
+    const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
+
+    const userPending = wrapped({ event: { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", id: "m1" } } } });
+    await wrapped({ event: { type: "session.idle", properties: { sessionID: "S1" } } });
+    await wrapped({ event: { type: "message.part.updated", properties: { part: { sessionID: "S1", type: "text", text: "[WOGO] reminder", messageID: "m1" } } } });
+    await userPending;
+
+    expect(sent).toHaveLength(0);
+  });
+
+  test("keeps an unresolved reminder correlation across idle before user update", async () => {
+    const sent: Envelope[] = [];
+    const tracker = isolatedTracker();
+    tracker.register("S1", "[WOGO] reminder");
+    const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
+
+    await wrapped({ event: { type: "session.idle", properties: { sessionID: "S1" } } });
+    const user = wrapped({ event: { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", id: "m1" } } } });
+    const part = wrapped({ event: { type: "message.part.updated", properties: { part: { sessionID: "S1", type: "text", text: "[WOGO] reminder", messageID: "m1" } } } });
+    await Promise.all([user, part]);
+
+    expect(sent).toHaveLength(0);
+  });
+
+  test("suppresses the synthetic reminder on sibling bridges sharing one process", async () => {
+    const owner = makeReminderTracker();
+    const sibling = makeReminderTracker();
+    owner.register("SHARED1", "[WOGO] reminder");
+    const hook = (tracker: ReturnType<typeof makeReminderTracker>, sent: Envelope[]) =>
+      makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
+    const ownerSent: Envelope[] = [];
+    const siblingSent: Envelope[] = [];
+
+    const user = { type: "message.updated", properties: { info: { sessionID: "SHARED1", role: "user", id: "m1" } } };
+    const part = { type: "message.part.updated", properties: { part: { sessionID: "SHARED1", type: "text", text: "[WOGO] reminder", messageID: "m1" } } };
+    const run = async (tracker: ReturnType<typeof makeReminderTracker>, sent: Envelope[]) => {
+      const w = hook(tracker, sent);
+      await Promise.all([w({ event: user }), w({ event: part })]);
+    };
+    await Promise.all([run(owner, ownerSent), run(sibling, siblingSent)]);
+
+    expect(ownerSent).toHaveLength(0);
+    expect(siblingSent).toHaveLength(0);
+    owner.clear("SHARED1");
+    sibling.clear("SHARED1");
+  });
+
   test("forwards a genuine user message arriving during a pending reminder", async () => {
     const sent: Envelope[] = [];
-    const tracker = makeReminderTracker();
+    const tracker = isolatedTracker();
     tracker.register("S1", "[WOGO] reminder");
     const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
     const user = { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", id: "m2" } } };
@@ -283,7 +336,7 @@ describe("events classification", () => {
 
   test("forwards a genuine user message with the same text but no pending part", async () => {
     const sent: Envelope[] = [];
-    const tracker = makeReminderTracker();
+    const tracker = isolatedTracker();
     tracker.register("S1", "[WOGO] reminder");
     const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
     const event = { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", id: "m2" } } };
@@ -295,7 +348,7 @@ describe("events classification", () => {
   });
 
   test("does not correlate a different session", async () => {
-    const tracker = makeReminderTracker();
+    const tracker = isolatedTracker();
     tracker.register("S1", "[WOGO] reminder");
     const h = hook();
     const wrapped = makeEventHook({ send: (env) => { h.sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
@@ -305,7 +358,7 @@ describe("events classification", () => {
 
   test("suppresses a correlated completed tool and preserves an uncorrelated tool", async () => {
     const sent: Envelope[] = [];
-    const tracker = makeReminderTracker();
+    const tracker = isolatedTracker();
     tracker.register("S1", "[WOGO] reminder");
     const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
     const userPending = wrapped({ event: { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", id: "m1" } } } });
@@ -319,7 +372,7 @@ describe("events classification", () => {
 
   test("clears an outstanding registration on terminal idle", async () => {
     const sent: Envelope[] = [];
-    const tracker = makeReminderTracker();
+    const tracker = isolatedTracker();
     tracker.register("S1", "[WOGO] reminder");
     const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
     await wrapped({ event: { type: "session.idle", properties: { sessionID: "S1" } } });
@@ -329,7 +382,7 @@ describe("events classification", () => {
   });
 
   test("clears the registration when promptAsync fails", async () => {
-    const tracker = makeReminderTracker();
+    const tracker = isolatedTracker();
     const handlers = new Map<string, (env: Envelope) => void | Promise<void>>();
     const ws = {
       on: (type: string, handler: (env: Envelope) => void | Promise<void>) => handlers.set(type, handler),
