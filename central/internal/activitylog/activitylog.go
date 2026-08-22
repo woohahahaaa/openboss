@@ -1,0 +1,112 @@
+package activitylog
+
+import (
+	"sync"
+	"time"
+
+	"github.com/woohahahaaa/wogo/central/internal/sheet"
+)
+
+const (
+	OriginSession = "session"
+	OriginCentral = "central"
+
+	ActionSystemInformation  = "system_information"
+	ActionUserInputText      = "user_input_text"
+	ActionUserInputCommand   = "user_input_command"
+	ActionAgentOutputText    = "agent_output_text"
+	ActionAgentToolCall      = "agent_tool_call"
+	ActionQueryStatus        = "query_status"
+	ActionTimeoutNoActivity  = "timeout_no_activity"
+	ActionSubsessionRunning  = "subsession_running"
+	ActionSubsessionFinished = "subsession_finished"
+	ActionSendReminding      = "send_reminding"
+	ActionSendRemindingMax   = "send_reminding_maximum"
+	ActionSendAbort          = "send_abort"
+
+	ResultNone     = "--"
+	ResultSuccess  = "success"
+	ResultFailure  = "failure"
+	ResultTimeout  = "timeout"
+	ResultNotFound = "not_found"
+)
+
+type Snapshot struct {
+	State         string `json:"state"`
+	ReminderCount int    `json:"reminderCount,omitempty"`
+	ReminderLimit int    `json:"reminderLimit,omitempty"`
+}
+
+type Entry struct {
+	ID        int64    `json:"id"`
+	Timestamp int64    `json:"timestamp"`
+	Origin    string   `json:"origin"`
+	Action    string   `json:"action"`
+	Result    string   `json:"result"`
+	Detail    string   `json:"detail"`
+	Snapshot  Snapshot `json:"snapshot"`
+}
+
+type Record struct {
+	SessionID string
+	Origin    string
+	Action    string
+	Result    string
+	Detail    string
+	Snapshot  Snapshot
+}
+
+type Recorder interface {
+	Record(Record)
+}
+
+func SnapshotFromNode(node *sheet.Node, reminderLimit int) Snapshot {
+	if node == nil {
+		return Snapshot{State: sheet.StateDeleted}
+	}
+	if node.ReminderedCount > 0 && node.State == sheet.StateRunning {
+		return Snapshot{State: "reminding", ReminderCount: node.ReminderedCount, ReminderLimit: reminderLimit}
+	}
+	return Snapshot{State: node.State}
+}
+
+type Log struct {
+	mu       sync.Mutex
+	nextID   int64
+	sessions map[string][]Entry
+}
+
+func New() *Log {
+	return &Log{sessions: make(map[string][]Entry)}
+}
+
+func (l *Log) Record(record Record) {
+	if record.SessionID == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.nextID++
+	entry := Entry{ID: l.nextID, Timestamp: time.Now().Unix(), Origin: record.Origin, Action: record.Action, Result: record.Result, Detail: record.Detail, Snapshot: record.Snapshot}
+	entries := append(l.sessions[record.SessionID], entry)
+	if len(entries) > 200 {
+		entries = append([]Entry(nil), entries[len(entries)-200:]...)
+	}
+	l.sessions[record.SessionID] = entries
+}
+
+func (l *Log) Entries(sessionID string) []Entry {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	entries := l.sessions[sessionID]
+	if len(entries) == 0 {
+		return []Entry{}
+	}
+	return append([]Entry(nil), entries...)
+}
+
+func (l *Log) Clear(sessionID string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.sessions, sessionID)
+}

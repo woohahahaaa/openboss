@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/woohahahaaa/wogo/central/internal/activitylog"
 	"github.com/woohahahaaa/wogo/central/internal/config"
 	"github.com/woohahahaaa/wogo/central/internal/sheet"
 )
@@ -62,6 +63,7 @@ type Queue struct {
 	tpl       string
 	logf      Logger
 	decisions DecisionRecorder
+	activity  activitylog.Recorder
 
 	mu      sync.Mutex
 	items   []string
@@ -107,6 +109,10 @@ func NewWithTemplate(sender Sender, sh SheetAPI, limit int, tpl string, logf Log
 // queue runs identically without one.
 func (q *Queue) SetDecisionRecorder(d DecisionRecorder) {
 	q.decisions = d
+}
+
+func (q *Queue) SetActivityRecorder(recorder activitylog.Recorder) {
+	q.activity = recorder
 }
 
 // Enqueue adds a node to the queue. The node is read at dispatch time, not
@@ -215,6 +221,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	if err := q.sender.SendRemind(sendCtx, sessionID, text); err != nil {
 		sendCancel()
 		q.recordFailure(sessionID)
+		q.recordActivity(sessionID, q.remindAction(nextCount), activitylog.ResultFailure, err.Error())
 		if q.decisions != nil {
 			q.decisions.Add("", sessionID, "remind_send_failed", err.Error())
 		}
@@ -224,6 +231,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	sendCancel()
 	newCount := q.sheet.IncReminderedCount(sessionID)
 	q.clearFailure(sessionID)
+	q.recordActivity(sessionID, q.remindAction(newCount), activitylog.ResultSuccess, fmt.Sprintf("count=%d limit=%d", newCount, q.limit))
 	if q.decisions != nil {
 		q.decisions.Add("", sessionID, "remind_sent", fmt.Sprintf("count=%d limit=%d", newCount, q.limit))
 	}
@@ -233,14 +241,34 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 
 	// Cap reached: send abort and retain the session as sick.
 	abCtx, abCancel := context.WithTimeout(ctx, 10*time.Second)
+	abortResult := activitylog.ResultSuccess
+	abortDetail := ""
 	if err := q.sender.SendAbort(abCtx, sessionID); err != nil {
 		q.logf("reminder: %s: abort failed: %v", sessionID, err)
+		abortResult = activitylog.ResultFailure
+		abortDetail = err.Error()
 	}
 	abCancel()
 	q.sheet.MarkSick(sessionID, q.now().Unix())
+	q.recordActivity(sessionID, activitylog.ActionSendAbort, abortResult, abortDetail)
 	if q.decisions != nil {
 		q.decisions.Add("", sessionID, "remind_aborted", "limit reached")
 	}
+}
+
+func (q *Queue) remindAction(count int) string {
+	if count >= q.limit {
+		return activitylog.ActionSendRemindingMax
+	}
+	return activitylog.ActionSendReminding
+}
+
+func (q *Queue) recordActivity(sessionID, action, result, detail string) {
+	if q.activity == nil {
+		return
+	}
+	node, _ := q.sheet.Find(sessionID)
+	q.activity.Record(activitylog.Record{SessionID: sessionID, Origin: activitylog.OriginCentral, Action: action, Result: result, Detail: detail, Snapshot: activitylog.SnapshotFromNode(node, q.limit)})
 }
 
 func (q *Queue) recordFailure(sessionID string) {

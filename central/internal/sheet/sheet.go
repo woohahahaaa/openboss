@@ -17,11 +17,12 @@ const StatusOK = "ok"
 
 // Lifecycle states describe Central's authoritative view of a session.
 const (
-	StateRunning = "running"
-	StatePaused  = "paused"
-	StateSick    = "sick"
-	StateError   = "error"
-	StateDeleted = "deleted"
+	StateRunning           = "running"
+	StatePaused            = "paused"
+	StateSick              = "sick"
+	StateError             = "error"
+	StateDeleted           = "deleted"
+	StateSubsessionRunning = "subsession_running"
 )
 
 // defaultPauseHoldSec is how long a paused session stays paused despite
@@ -160,6 +161,9 @@ func (s *Sheet) SetLastActivityAt(id string, ts int64) bool {
 		return false
 	}
 	n.LastValidAt = ts
+	if n.State == StateSubsessionRunning {
+		n.LastActivityAgo = ageOf(&Node{State: StateRunning, LastValidAt: ts}, s.nowFn())
+	}
 	return true
 }
 
@@ -270,6 +274,9 @@ func cloneNode(n *Node, parent *Node, now int64) *Node {
 
 // ageOf returns the idle seconds of n relative to now.
 func ageOf(n *Node, now int64) int {
+	if n.State == StateSubsessionRunning {
+		return n.LastActivityAgo
+	}
 	if n.State != "" && n.State != StateRunning {
 		return 0
 	}
@@ -330,6 +337,13 @@ func (s *Sheet) RecomputeFrozen() {
 			}
 		}
 		n.Frozen = frozen
+		if frozen && n.State == StateRunning {
+			n.LastActivityAgo = ageOf(n, s.nowFn())
+			n.State = StateSubsessionRunning
+		}
+		if !frozen && n.State == StateSubsessionRunning {
+			n.State = StateRunning
+		}
 		return frozen
 	}
 	for _, r := range s.roots {

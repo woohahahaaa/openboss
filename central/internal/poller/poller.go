@@ -7,10 +7,12 @@ package poller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 
+	"github.com/woohahahaaa/wogo/central/internal/activitylog"
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 	"github.com/woohahahaaa/wogo/central/internal/sheet"
 )
@@ -120,6 +122,7 @@ type Poller struct {
 	cfg       PollerCfg
 	logf      Logger
 	decisions DecisionRecorder
+	activity  activitylog.Recorder
 }
 
 // New builds a Poller with the given dependencies. logf may be nil.
@@ -161,6 +164,10 @@ func (p *Poller) SetDecisionRecorder(d DecisionRecorder) {
 	p.decisions = d
 }
 
+func (p *Poller) SetActivityRecorder(recorder activitylog.Recorder) {
+	p.activity = recorder
+}
+
 // Run blocks until ctx is cancelled, driving a poll cycle every PollIntervalSec.
 // The first cycle runs immediately; subsequent cycles are wall-clock spaced.
 func (p *Poller) Run(ctx context.Context) {
@@ -191,7 +198,10 @@ func (p *Poller) pollOnce(ctx context.Context) {
 		return
 	}
 
+	beforeStates := statesByID(p.sheet.Snapshot())
+	p.sheet.RecomputeFrozen()
 	snapshot := p.sheet.Snapshot()
+	p.recordSubsessionTransitions(beforeStates, snapshot)
 	if len(snapshot) == 0 {
 		return
 	}
@@ -262,6 +272,11 @@ batchLoop:
 	// 3) Record poll outcomes on the sheet.
 	for r := range results {
 		if r.err != nil {
+			result := activitylog.ResultFailure
+			if errors.Is(r.err, context.DeadlineExceeded) {
+				result = activitylog.ResultTimeout
+			}
+			p.recordActivity(r.id, activitylog.ActionQueryStatus, result, r.err.Error())
 			if p.decisions != nil {
 				p.decisions.Add(agentByID[r.id], r.id, "poll_error", r.err.Error())
 			}
@@ -270,12 +285,14 @@ batchLoop:
 		}
 		if r.session == nil {
 			p.sheet.MarkPollResult(r.id, "not_found", false)
+			p.recordActivity(r.id, activitylog.ActionQueryStatus, activitylog.ResultNotFound, "not found")
 			if p.decisions != nil {
 				p.decisions.Add(agentByID[r.id], r.id, "poll", "not_found")
 			}
 			continue
 		}
 		p.sheet.MarkPollResult(r.id, "ok", true)
+		p.recordActivity(r.id, activitylog.ActionQueryStatus, activitylog.ResultSuccess, "")
 		if p.decisions != nil {
 			p.decisions.Add(agentByID[r.id], r.id, "poll", "ok")
 		}
@@ -293,7 +310,6 @@ batchLoop:
 	//    Parents with a still-running child are frozen: their clock is
 	//    suspended so they do not accumulate quiet time or receive reminders
 	//    until their children settle.
-	p.sheet.RecomputeFrozen()
 	snap := p.sheet.Snapshot()
 	for _, root := range snap {
 		p.WalkAndEnqueue(root)
@@ -321,7 +337,7 @@ func (p *Poller) WalkAndEnqueue(n *sheet.Node) {
 	for _, child := range n.Children {
 		p.WalkAndEnqueue(child)
 	}
-	if n.State == sheet.StateError || n.State == sheet.StateDeleted {
+	if n.State == sheet.StateError || n.State == sheet.StateDeleted || n.State == sheet.StateSubsessionRunning {
 		return
 	}
 
@@ -334,6 +350,7 @@ func (p *Poller) WalkAndEnqueue(n *sheet.Node) {
 	}
 	if deadline > 0 {
 		if time.Now().Unix()-deadline >= int64(p.cfg.PauseGraceMin)*60 {
+			p.recordActivityWithSnapshot(n.SessionID, activitylog.ActionTimeoutNoActivity, activitylog.ResultNone, "grace elapsed", activitylog.Snapshot{State: sheet.StateDeleted})
 			p.sheet.Remove(n.SessionID)
 			if p.decisions != nil {
 				p.decisions.Add(n.Agent, n.SessionID, "evict", "grace elapsed")
@@ -357,6 +374,7 @@ func (p *Poller) WalkAndEnqueue(n *sheet.Node) {
 
 	if n.State == sheet.StateRunning && p.cfg.InactivityErrorSec > 0 && n.LastActivityAgo >= p.cfg.InactivityErrorSec {
 		p.sheet.MarkInactivityError(n.SessionID)
+		p.recordActivity(n.SessionID, activitylog.ActionTimeoutNoActivity, activitylog.ResultNone, "")
 		return
 	}
 
@@ -370,6 +388,50 @@ func (p *Poller) WalkAndEnqueue(n *sheet.Node) {
 				fmt.Sprintf("quiet %ds>=%ds count=%d limit=%d", n.LastActivityAgo, n.QuietSeconds, n.ReminderedCount, p.cfg.ReminderLimit))
 		}
 	}
+}
+
+func statesByID(roots []*sheet.Node) map[string]string {
+	states := make(map[string]string)
+	var walk func(*sheet.Node)
+	walk = func(node *sheet.Node) {
+		if node == nil {
+			return
+		}
+		states[node.SessionID] = node.State
+		for _, child := range node.Children {
+			walk(child)
+		}
+	}
+	for _, root := range roots {
+		walk(root)
+	}
+	return states
+}
+
+func (p *Poller) recordSubsessionTransitions(before map[string]string, after []*sheet.Node) {
+	for sessionID, state := range statesByID(after) {
+		switch {
+		case state == sheet.StateSubsessionRunning && before[sessionID] != sheet.StateSubsessionRunning:
+			p.recordActivity(sessionID, activitylog.ActionSubsessionRunning, activitylog.ResultNone, "")
+		case state == sheet.StateRunning && before[sessionID] == sheet.StateSubsessionRunning:
+			p.recordActivity(sessionID, activitylog.ActionSubsessionFinished, activitylog.ResultNone, "")
+		}
+	}
+}
+
+func (p *Poller) recordActivity(sessionID, action, result, detail string) {
+	if p.activity == nil {
+		return
+	}
+	node, _ := p.sheet.Find(sessionID)
+	p.recordActivityWithSnapshot(sessionID, action, result, detail, activitylog.SnapshotFromNode(node, p.cfg.ReminderLimit))
+}
+
+func (p *Poller) recordActivityWithSnapshot(sessionID, action, result, detail string, snapshot activitylog.Snapshot) {
+	if p.activity == nil {
+		return
+	}
+	p.activity.Record(activitylog.Record{SessionID: sessionID, Origin: activitylog.OriginCentral, Action: action, Result: result, Detail: detail, Snapshot: snapshot})
 }
 
 func hasLiveChildren(children []*sheet.Node) bool {

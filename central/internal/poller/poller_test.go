@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/woohahahaaa/wogo/central/internal/activitylog"
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 	"github.com/woohahahaaa/wogo/central/internal/sheet"
 )
@@ -58,6 +59,9 @@ func TestPollOnceFrozenParentClockPaused(t *testing.T) {
 	if !parent.Frozen {
 		t.Fatal("precondition: parent should be frozen")
 	}
+	if parent.State != sheet.StateSubsessionRunning {
+		t.Fatalf("parent state = %q, want %q", parent.State, sheet.StateSubsessionRunning)
+	}
 	// lastActivityAt drives ageOf(n, now) inside the poller, so anchor it
 	// to fixedNow-300 to start the parent at the quiet threshold.
 	s.SetLastActivityAt("parent", fixedNow-300)
@@ -78,6 +82,35 @@ func TestPollOnceFrozenParentClockPaused(t *testing.T) {
 	}
 	if got := len(enq.ids); got != 0 {
 		t.Fatalf("frozen parent must not be enqueued; got %v", enq.ids)
+	}
+}
+
+func TestPollerRecordsSubsessionLifecycle_when_running_children_finish(t *testing.T) {
+	// Given
+	s := sheet.New(5, nil)
+	s.SetNowFn(func() int64 { return 1_000_000 })
+	s.UpsertActive("parent", nil, 1_000_000)
+	s.UpsertActive("child", []string{"parent"}, 1_000_000)
+	activity := activitylog.New()
+	p := New(s, &fakeBridge{connected: true, get: func(id string) (*protocol.OCSession, error) {
+		return &protocol.OCSession{ID: id}, nil
+	}}, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5}, nil, &fakeEnqueuer{}, nil)
+	p.SetActivityRecorder(activity)
+
+	// When
+	p.pollOnce(context.Background())
+	s.Pause("child", 1_000_001)
+	p.pollOnce(context.Background())
+
+	// Then
+	var lifecycle []activitylog.Entry
+	for _, entry := range activity.Entries("parent") {
+		if entry.Action == activitylog.ActionSubsessionRunning || entry.Action == activitylog.ActionSubsessionFinished {
+			lifecycle = append(lifecycle, entry)
+		}
+	}
+	if len(lifecycle) != 2 || lifecycle[0].Action != activitylog.ActionSubsessionRunning || lifecycle[0].Snapshot.State != sheet.StateSubsessionRunning || lifecycle[1].Action != activitylog.ActionSubsessionFinished || lifecycle[1].Snapshot.State != sheet.StateRunning {
+		t.Fatalf("parent lifecycle = %#v; want running then finished lifecycle", lifecycle)
 	}
 }
 

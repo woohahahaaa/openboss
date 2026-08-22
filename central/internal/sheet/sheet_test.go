@@ -42,6 +42,31 @@ func TestNonRunningAgeFreezes(t *testing.T) {
 	}
 }
 
+func TestRecomputeFrozen_transitions_parent_through_subsession_lifecycle(t *testing.T) {
+	// Given
+	s := New(5, nil)
+	s.UpsertActive("parent", nil, 1000)
+	s.UpsertActive("child", []string{"parent"}, 1001)
+
+	// When
+	s.RecomputeFrozen()
+
+	// Then
+	parent, _ := s.Find("parent")
+	if parent.State != StateSubsessionRunning {
+		t.Fatalf("parent state = %q, want %q", parent.State, StateSubsessionRunning)
+	}
+
+	// When
+	s.Pause("child", 1002)
+	s.RecomputeFrozen()
+
+	// Then
+	if parent.State != StateRunning {
+		t.Fatalf("parent state = %q, want %q after child finishes", parent.State, StateRunning)
+	}
+}
+
 // fakeOverrides is a QuietLookup backed by a map.
 type fakeOverrides map[string]int
 

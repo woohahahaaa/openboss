@@ -70,6 +70,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/woohahahaaa/wogo/central/internal/activitylog"
 	"github.com/woohahahaaa/wogo/central/internal/config"
 	"github.com/woohahahaaa/wogo/central/internal/installer"
 	"github.com/woohahahaaa/wogo/central/internal/lock"
@@ -222,10 +223,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			logf("wsserver: %s", msg)
 			pushErr(errCh, msg)
 		},
-		OnActive: func(p protocol.ActivePayload, agent string) { handleActive(p, agent, sh, sessLog) },
+		OnActive: func(p protocol.ActivePayload, agent string) { handleActive(p, agent, sh, sessLog, cfg.ReminderLimit) },
 		OnPause: func(p protocol.PausePayload) {
 			sh.Pause(p.SessionID, protocol.Now())
-			sessLog.Add(p.SessionID, "pause", "收到暂停信号 event.pause")
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSystemInformation, "收到暂停信号 event.pause")
 		},
 		OnCommand: func(p protocol.CommandPayload) {
 			handleCommand(p, sh, ov, cfg.QuietDefaultMin*60, errCh)
@@ -233,7 +234,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			if p.Args != "" {
 				cmdText += " " + p.Args
 			}
-			sessLog.Add(p.SessionID, "command", cmdText)
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionUserInputCommand, cmdText)
 		},
 		OnWogo: func(p protocol.WogoToolPayload) {
 			if p.SessionID == "" {
@@ -255,20 +256,15 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		},
 		OnWogoPause: func(p protocol.WogoPauseToolPayload) {
 			sh.Pause(p.SessionID, protocol.Now())
-			sessLog.Add(p.SessionID, "tool_pause", "大模型调用工具 wogo_pause")
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionAgentToolCall, "大模型调用工具 wogo_pause")
 		},
 		OnError: func(p protocol.ErrorPayload) {
 			pushErr(errCh, fmt.Sprintf("[bridge] %s: %s", p.Code, p.Message))
-			// Errors carry no sessionID field; the bridge passes the affected
-			// sessionID as Context (e.g. on prompt/abort failures), so bucket by
-			// that when present and fall back to a global key otherwise.
-			key := p.Context
-			if key == "" {
-				key = eventLogGlobalKey
-			}
 			msg := fmt.Sprintf("%s: %s", p.Code, p.Message)
-			sessLog.Add(key, "error", msg)
-			rtStore.Add("", key, "error", msg)
+			if p.Context != "" {
+				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.Context, activitylog.ActionSystemInformation, msg)
+				rtStore.Add("", p.Context, "error", msg)
+			}
 		},
 	})
 
@@ -834,6 +830,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	sender := &wsSender{ws: ws, logf: logf}
 	rmdq := reminder.NewWithTemplate(sender, sh, cfg.ReminderLimit, cfg.ReminderText, logf)
 	rmdq.SetDecisionRecorder(rtStore)
+	rmdq.SetActivityRecorder(sessLog)
 
 	// 7. Poller.
 	pol := poller.New(sh, ws, poller.PollerCfg{
@@ -845,6 +842,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		BatchIntervalMs:    cfg.PollBatchIntervalMs,
 	}, ov, rmdq, logf)
 	pol.SetDecisionRecorder(rtStore)
+	pol.SetActivityRecorder(sessLog)
 
 	// Signal handling: cancel context on SIGINT/SIGTERM.
 	sigCh := make(chan os.Signal, 1)
@@ -890,18 +888,26 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	return nil
 }
 
-func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessLog *EventLog) {
+func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessLog *EventLog, reminderLimits ...int) {
+	reminderLimit := 0
+	if len(reminderLimits) > 0 {
+		reminderLimit = reminderLimits[0]
+	}
 	// Two standalone actions, judged independently:
 	//  1. Resume monitoring (Revive)  — only a genuine user message revives.
 	//  2. Reset reminding count       — user message OR AI tool call.
 	// Plain AI text and everything else touch neither.
+	action := activitylog.ActionAgentOutputText
+	detail := "Agent 输出文字"
 	if p.User {
 		sh.Revive(p.SessionID)
 		sh.ResetReminder(p.SessionID)
-		sessLog.Add(p.SessionID, "user_input", "用户输入（新消息）")
+		action = activitylog.ActionUserInputText
+		detail = "用户输入（新消息）"
 	} else if p.Tool {
 		sh.ResetReminder(p.SessionID)
-		sessLog.Add(p.SessionID, "tool_call", "大模型调用了工具")
+		action = activitylog.ActionAgentToolCall
+		detail = "大模型调用了工具"
 	}
 	ancestors := p.Ancestors
 	if len(ancestors) == 0 && p.ParentID != "" {
@@ -911,6 +917,12 @@ func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessL
 		ancestors = []string{p.ParentID}
 	}
 	sh.UpsertActiveFor(agent, p.SessionID, ancestors, protocol.Now())
+	recordSessionActivity(sessLog, sh, reminderLimit, p.SessionID, action, detail)
+}
+
+func recordSessionActivity(log *EventLog, sh *sheet.Sheet, reminderLimit int, sessionID, action, detail string) {
+	node, _ := sh.Find(sessionID)
+	log.Record(ActivityRecord{SessionID: sessionID, Origin: activitylog.OriginSession, Action: action, Result: activitylog.ResultNone, Detail: detail, Snapshot: activitylog.SnapshotFromNode(node, reminderLimit)})
 }
 
 // makeLogger returns a structured-logging callback that prints to stderr when
