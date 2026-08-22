@@ -8,6 +8,7 @@ import { SessionTree, flattenTree } from '@/components/session-tree';
 import type { SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import { SettingsModal } from '@/components/modals/SettingsModal';
 import { NotificationsModal } from '@/components/modals/NotificationsModal';
+import { Broom } from 'lucide-react';
 import {
     useCentralState,
     useSelection,
@@ -34,7 +35,7 @@ export function App() {
 }
 
 function AppInner() {
-    const { state, error } = useCentralState();
+    const { state, error, refresh } = useCentralState();
     const { selection, select } = useSelection(state);
     const { push, clear: clearNotification, active: systemNotification, history } = useNotifications();
     const [modal, setModal] = useState<ModalKind>(null);
@@ -109,6 +110,21 @@ function AppInner() {
         });
     };
 
+    const handlePurgeSessions = async () => {
+        const response = await fetch('/api/session/purge', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agent: selection?.agent ?? '' }),
+        });
+        if (!response.ok) {
+            push({ text: '清除失败', kind: 'error' });
+            return;
+        }
+        const result = (await response.json()) as { removed: number };
+        push({ text: `已清除 ${result.removed} 个 session`, kind: 'success' });
+        refresh();
+    };
+
     return (
         <AppShell
             sidebar={
@@ -138,6 +154,15 @@ function AppInner() {
                     <span className="wg-content-sub">
                         {flat.length} session
                     </span>
+                    <button
+                        type="button"
+                        className="wg-purge-btn"
+                        aria-label="清除 error 和 deleted session"
+                        title="清除 error 和 deleted session"
+                        onClick={() => void handlePurgeSessions()}
+                    >
+                        <Broom size={15} strokeWidth={2} />
+                    </button>
                 </div>
                 <SessionTree flat={flat} onSaveSession={handleSaveSession} onPauseSession={handlePauseSession} />
             </div>

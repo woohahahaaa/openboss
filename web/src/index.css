@@ -329,6 +329,28 @@
     font-size: 13px;
 }
 
+.wg-purge-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px;
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 120ms ease, color 120ms ease;
+}
+.wg-purge-btn:hover {
+    background: var(--sidebar-accent);
+    color: var(--foreground);
+}
+.wg-purge-btn:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+}
+
 .wg-row {
     display: flex;
     align-items: center;
@@ -1726,52 +1748,38 @@
     max-height: 40vh;
     min-height: 200px;
     overflow-y: auto;
-    display: flex;
-    flex-direction: column;
+    overflow-x: auto;
 }
 .wg-test-log-empty {
     color: var(--muted-foreground);
     padding: 8px 0;
 }
-.wg-test-line {
-    display: flex;
-    gap: 10px;
-    padding: 1px 0;
+.wg-test-log-table {
+    width: 100%;
+    min-width: 720px;
+    border-collapse: collapse;
     color: var(--foreground);
+    text-align: left;
 }
-.wg-test-line-time {
-    flex-shrink: 0;
-    color: var(--muted-foreground);
-    font-variant-numeric: tabular-nums;
-}
-.wg-test-line-kind {
-    flex-shrink: 0;
-    width: 56px;
-    color: var(--muted-foreground);
-}
-.wg-test-line-text {
-    flex: 1;
-    min-width: 0;
+.wg-test-log-table th,
+.wg-test-log-table td {
+    border-bottom: 1px solid var(--border);
+    padding: 8px 10px;
+    vertical-align: top;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
-
-/* Log line colors per event kind (accents match the tree status lights). */
-.wg-test-line.kind-user_input .wg-test-line-text {
-    color: oklch(0.72 0.18 145); /* green */
+.wg-test-log-table th {
+    position: sticky;
+    top: -8px;
+    z-index: 1;
+    background: var(--card);
+    color: var(--muted-foreground);
+    font-weight: 500;
+    white-space: nowrap;
 }
-.wg-test-line.kind-tool_pause .wg-test-line-text {
-    color: oklch(0.85 0.15 80); /* yellow */
-}
-.wg-test-line.kind-command .wg-test-line-text {
-    color: oklch(0.72 0.12 225); /* blue/cyan */
-}
-.wg-test-line.kind-pause .wg-test-line-text {
-    color: oklch(0.8 0.13 55); /* orange */
-}
-.wg-test-line.kind-model_text .wg-test-line-text {
-    color: var(--muted-foreground); /* muted */
-}
-.wg-test-line.kind-error .wg-test-line-text {
-    color: var(--destructive); /* red */
+.wg-test-log-table td:first-child {
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }

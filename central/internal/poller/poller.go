@@ -207,7 +207,7 @@ func (p *Poller) pollOnce(ctx context.Context) {
 	}
 
 	// 1) Collect every session ID via DFS so we can issue parallel polls.
-	allIDs := collectRunningIDs(snapshot)
+	allIDs := collectIDs(snapshot)
 	if len(allIDs) == 0 {
 		return
 	}

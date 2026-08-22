@@ -72,6 +72,29 @@ func TestHandleCommandNumericMinutes(t *testing.T) {
 	}
 }
 
+func TestHandleCommandRecoversSuspendedSessionAndResetsReminderEpisode(t *testing.T) {
+	for _, state := range []string{sheet.StatePaused, sheet.StateError, sheet.StateSick} {
+		sh, ov, errCh := newTestSheet(t)
+		sh.UpsertActive("S1", nil, 1000)
+		switch state {
+		case sheet.StatePaused:
+			sh.Pause("S1", 1100)
+		case sheet.StateError:
+			sh.MarkInactivityError("S1")
+		case sheet.StateSick:
+			sh.MarkSick("S1", 1100)
+		}
+		sh.IncReminderedCount("S1")
+
+		handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "30"}, sh, ov, 300, errCh)
+
+		n, _ := sh.Find("S1")
+		if n.State != sheet.StateRunning || n.ReminderedCount != 0 {
+			t.Fatalf("%s command state=%q reminders=%d, want running/0", state, n.State, n.ReminderedCount)
+		}
+	}
+}
+
 // TestHandleCommandDefaultClearsOverride asserts that setting a session's quiet
 // threshold equal to the system default removes its override entry instead of
 // writing a redundant one, so the session inherits the default.
@@ -200,6 +223,9 @@ func TestHandleActiveToolCallResetsReminderButDoesNotRevive(t *testing.T) {
 	if n.PausedAt != 2000 {
 		t.Fatalf("PausedAt = %d, want 2000 (tool call must not revive)", n.PausedAt)
 	}
+	if n.LastValidAt != 1000 {
+		t.Fatalf("LastValidAt = %d, want 1000 (tool call must not reset inactivity)", n.LastValidAt)
+	}
 }
 
 func TestHandleActivePlainTextTouchesNeither(t *testing.T) {
@@ -214,6 +240,9 @@ func TestHandleActivePlainTextTouchesNeither(t *testing.T) {
 	if n.PausedAt != 2000 || n.ReminderedCount != 1 {
 		t.Fatalf("plain text state = paused:%d reminders:%d, want paused:2000 reminders:1",
 			n.PausedAt, n.ReminderedCount)
+	}
+	if n.LastValidAt != 1000 {
+		t.Fatalf("LastValidAt = %d, want 1000 (plain text must not reset inactivity)", n.LastValidAt)
 	}
 }
 

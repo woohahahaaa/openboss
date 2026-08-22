@@ -3,6 +3,7 @@ import { type SheetNode } from '@/lib/types';
 import {
     abortSessionTest,
     clearSessionTestLog,
+    fetchSessionTestLog,
     sendSessionTestMessage,
     type SessionTestEntry,
     type SessionTestResult,
@@ -12,19 +13,45 @@ import { useNotifications } from '@/lib/notifications';
 const DEFAULT_TEST_TEXT = '这是一条 WOGO 测试提示';
 const POLL_MS = 1000;
 
-const KIND_LABELS: Record<SessionTestEntry['kind'], string> = {
-    user_input: '输入',
-    model_text: '回复',
-    pause: '暂停',
-    command: '命令',
-    tool_pause: '工具暂停',
-    error: '错误',
+const ORIGIN_LABELS: Record<string, string> = {
+    session: 'Session',
+    central: 'Central',
 };
 
-function formatClock(ts: number): string {
-    const d = new Date(ts * 1000);
+const ACTION_LABELS: Record<string, string> = {
+    system_information: 'Session 系统信息',
+    user_input_text: '用户输入文字',
+    user_input_command: '用户输入命令',
+    agent_output_text: 'Agent 输出文字',
+    agent_tool_call: 'Agent 调用工具',
+    query_status: 'Central 查询 Session 状态',
+    timeout_no_activity: '发现 Session 超时无动作',
+    subsession_running: '发现 sub session running',
+    subsession_finished: '发现 sub session finished',
+    send_reminding: 'Central 向 Session 发送 reminding',
+    send_reminding_maximum: 'Central 向 Session 发送 reminding（达到最大次数）',
+    send_abort: 'Central 向 Session 发送终止信号',
+};
+
+const RESULT_LABELS: Record<string, string> = {
+    '--': '--',
+    success: '成功',
+    failure: '失败',
+    timeout: '超时',
+    not_found: '找不到',
+};
+
+function formatTimestamp(timestamp: number): string {
+    const d = new Date(timestamp * 1000);
     const pad = (n: number) => String(n).padStart(2, '0');
-    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function formatState(entry: SessionTestEntry): string {
+    const { state, reminderCount, reminderLimit } = entry.snapshot;
+    return state === 'reminding' && reminderCount !== undefined && reminderLimit !== undefined
+        ? `reminding ${reminderCount}/${reminderLimit}`
+        : state;
 }
 
 function isNotFound(res: SessionTestResult): boolean {
@@ -68,15 +95,9 @@ export function TestSessionPanel({
         const poll = async () => {
             const generation = pollGeneration.current;
             try {
-                const res = await fetch(
-                    `/api/session/test/log?sessionID=${encodeURIComponent(node.sessionID)}`,
-                    { cache: 'no-store' },
-                );
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                const data = (await res.json()) as { entries?: SessionTestEntry[] };
+                const fresh = await fetchSessionTestLog(node.sessionID);
                 if (cancelled || generation !== pollGeneration.current) return;
                 setLogFailed(false);
-                const fresh = data.entries ?? [];
                 if (fresh.length > 0) {
                     setEntries((prev) => {
                         const next = [...prev];
@@ -232,13 +253,30 @@ export function TestSessionPanel({
                 {entries.length === 0 && !logFailed && (
                     <div className="wg-test-log-empty">暂无日志</div>
                 )}
-                {entries.map((e) => (
-                    <div key={e.id} className={`wg-test-line kind-${e.kind}`}>
-                        <span className="wg-test-line-time">{formatClock(e.ts)}</span>
-                        <span className="wg-test-line-kind">{KIND_LABELS[e.kind] ?? e.kind}</span>
-                        <span className="wg-test-line-text">{e.text}</span>
-                    </div>
-                ))}
+                {entries.length > 0 && (
+                    <table className="wg-test-log-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">时间</th>
+                                <th scope="col">动作发起者</th>
+                                <th scope="col">具体动作</th>
+                                <th scope="col">动作结果</th>
+                                <th scope="col">Session 状态变化</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {entries.map((e) => (
+                                <tr key={e.id}>
+                                    <td>{formatTimestamp(e.timestamp)}</td>
+                                    <td>{ORIGIN_LABELS[e.origin] ?? '未知发起者'}</td>
+                                    <td>{ACTION_LABELS[e.action] ?? '未知动作'}</td>
+                                    <td>{RESULT_LABELS[e.result] ?? '未知结果'}</td>
+                                    <td>{formatState(e)}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                )}
             </div>
         </>
     );

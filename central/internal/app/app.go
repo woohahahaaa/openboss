@@ -522,6 +522,23 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		w.WriteHeader(http.StatusOK)
 	})
 
+	ws.RegisterHandler("/api/session/purge", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Agent string `json:"agent"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		removed := sh.RemoveFinished(req.Agent)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]int{"removed": removed})
+	})
+
 	// 5f. Bridge-plugin install details for the settings plugin panel: the
 	// bridge version, the resolved source bundle path, the install directory,
 	// and the raw js source so the UI can offer a manual download. Source and
@@ -916,7 +933,11 @@ func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessL
 		// gets stamped.
 		ancestors = []string{p.ParentID}
 	}
-	sh.UpsertActiveFor(agent, p.SessionID, ancestors, protocol.Now())
+	if p.User {
+		sh.UpsertActiveFor(agent, p.SessionID, ancestors, protocol.Now())
+	} else {
+		sh.EnsureFor(agent, p.SessionID, ancestors, protocol.Now())
+	}
 	recordSessionActivity(sessLog, sh, reminderLimit, p.SessionID, action, detail)
 }
 
@@ -1260,6 +1281,8 @@ func handleCommand(p protocol.CommandPayload, sh *sheet.Sheet, ov *overrides.Sto
 		pushErr(errCh, fmt.Sprintf("override write: %v", err))
 		return
 	}
+	sh.Revive(p.SessionID)
+	sh.ResetReminder(p.SessionID)
 	if node, ok := sh.Find(p.SessionID); ok {
 		node.QuietSeconds = secs
 	}

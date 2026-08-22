@@ -379,17 +379,23 @@ func (s *Sheet) Find(id string) (*Node, bool) {
 // Self-references are ignored to keep a malformed bridge payload from
 // corrupting the sheet.
 func (s *Sheet) UpsertActive(id string, ancestors []string, now int64) *Node {
-	return s.upsertActiveLocked("", id, ancestors, now)
+	return s.upsertActiveLocked("", id, ancestors, now, true)
 }
 
 // UpsertActiveFor is UpsertActive with the reporting agent recorded on the
 // node (and on any ancestors created along the way). Central uses it to
 // bucket sessions per agent so each agent's sheet view stays separate.
 func (s *Sheet) UpsertActiveFor(agent, id string, ancestors []string, now int64) *Node {
-	return s.upsertActiveLocked(agent, id, ancestors, now)
+	return s.upsertActiveLocked(agent, id, ancestors, now, true)
 }
 
-func (s *Sheet) upsertActiveLocked(agent, id string, ancestors []string, now int64) *Node {
+// EnsureFor records bridge ownership and tree topology without treating the
+// event as activity for an existing node.
+func (s *Sheet) EnsureFor(agent, id string, ancestors []string, now int64) *Node {
+	return s.upsertActiveLocked(agent, id, ancestors, now, false)
+}
+
+func (s *Sheet) upsertActiveLocked(agent, id string, ancestors []string, now int64, touch bool) *Node {
 	if id == "" {
 		return nil
 	}
@@ -417,6 +423,9 @@ func (s *Sheet) upsertActiveLocked(agent, id string, ancestors []string, now int
 		n.Agent = agent
 	}
 
+	if !touch {
+		return n
+	}
 	for cur := n; cur != nil; cur = cur.Parent {
 		if cur.Frozen {
 			// A parent whose clock is suspended must not be reset by its
@@ -424,12 +433,12 @@ func (s *Sheet) upsertActiveLocked(agent, id string, ancestors []string, now int
 			// while this node stays frozen.
 			continue
 		}
+		if cur.State == StateError || cur.State == StateDeleted {
+			continue
+		}
 		cur.LastValidAt = now
 		cur.LastActivityAgo = 0
 		cur.LastQueryStatus = StatusOK
-		if cur.State == StateError || cur.State == StateDeleted || cur.State == "" {
-			cur.State = StateRunning
-		}
 		// Reminder count is NOT cleared here: resetting the reminder episode
 		// is a separate action (ResetReminder) with its own trigger
 		// conditions, applied by the caller.
@@ -496,6 +505,11 @@ func (s *Sheet) MarkPollResult(id, status string, ok bool) {
 	}
 	if ok {
 		n.LastQueryStatus = status
+		if n.State == StateError || n.State == StateSick || n.State == StateDeleted {
+			n.State = StateRunning
+			n.PausedAt = 0
+			n.SickAt = 0
+		}
 		return
 	}
 	if status == "not_found" {
@@ -604,7 +618,7 @@ func (s *Sheet) MarkSick(id string, now int64) {
 func (s *Sheet) Revive(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if n, ok := s.index[id]; ok {
+	if n, ok := s.index[id]; ok && (n.State == StatePaused || n.State == StateError || n.State == StateSick) {
 		n.PausedAt = 0
 		n.SickAt = 0
 		n.State = StateRunning
@@ -627,10 +641,14 @@ func (s *Sheet) ResetReminder(id string) {
 func (s *Sheet) Remove(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n, ok := s.index[id]
-	if !ok {
-		return
+	if n, ok := s.index[id]; ok {
+		s.removeLocked(n)
 	}
+}
+
+// removeLocked unlinks n from its parent and drops its entire subtree from the
+// index. Caller holds s.mu.
+func (s *Sheet) removeLocked(n *Node) {
 	s.detachLocked(n)
 	var drop func(x *Node)
 	drop = func(x *Node) {
@@ -641,6 +659,41 @@ func (s *Sheet) Remove(id string) {
 		x.Children = nil
 	}
 	drop(n)
+}
+
+// RemoveFinished evicts every node belonging to the given agent whose state is
+// error or deleted, together with its subtree. Pass an empty agent to purge
+// across all agents. Returns how many nodes were removed.
+func (s *Sheet) RemoveFinished(agent string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var doomed []string
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		if n == nil {
+			return
+		}
+		if (n.State == StateError || n.State == StateDeleted) &&
+			(agent == "" || n.Agent == agent) {
+			doomed = append(doomed, n.SessionID)
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	for _, r := range s.roots {
+		walk(r)
+	}
+	removed := 0
+	for _, id := range doomed {
+		n, ok := s.index[id]
+		if !ok {
+			continue
+		}
+		s.removeLocked(n)
+		removed++
+	}
+	return removed
 }
 
 // Len returns the total number of nodes on the sheet.

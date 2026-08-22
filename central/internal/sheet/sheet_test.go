@@ -17,6 +17,7 @@ func TestLifecycleStateAndValidActivity(t *testing.T) {
 	if n.State != StateError || n.LastValidAt != 1000 {
 		t.Fatalf("error lifecycle = (%q,%d)", n.State, n.LastValidAt)
 	}
+	s.Revive("a")
 	s.UpsertActive("a", nil, 1800)
 	if n.State != StateRunning || n.LastValidAt != 1800 {
 		t.Fatalf("revived lifecycle = (%q,%d)", n.State, n.LastValidAt)
@@ -95,7 +96,7 @@ func TestUpsertActiveCreatesRootWithDefaultQuiet(t *testing.T) {
 	}
 }
 
-func TestUpsertActiveRevivesOnlyErrorAndDeletedStates(t *testing.T) {
+func TestUpsertActiveDoesNotReviveSuspendedOrTerminalStates(t *testing.T) {
 	// Given
 	s := New(5, nil)
 	s.UpsertActive("error", nil, 1000)
@@ -113,16 +114,55 @@ func TestUpsertActiveRevivesOnlyErrorAndDeletedStates(t *testing.T) {
 	}
 
 	// Then
-	for _, id := range []string{"error", "deleted"} {
-		n, _ := s.Find(id)
-		if n.State != StateRunning || n.LastValidAt != 1200 {
-			t.Fatalf("%s lifecycle = state:%q lastValidAt:%d, want running:1200", id, n.State, n.LastValidAt)
-		}
-	}
-	for _, id := range []string{"paused", "sick"} {
+	for _, id := range []string{"error", "paused", "sick"} {
 		n, _ := s.Find(id)
 		if n.State == StateRunning {
 			t.Fatalf("%s was revived by ordinary activity", id)
+		}
+	}
+	deleted, _ := s.Find("deleted")
+	if deleted.State != StateDeleted {
+		t.Fatalf("deleted was revived by ordinary activity: %+v", deleted)
+	}
+	for _, id := range []string{"error", "deleted"} {
+		n, _ := s.Find(id)
+		if n.LastValidAt != 1000 {
+			t.Fatalf("%s lastValidAt=%d, want unchanged 1000", id, n.LastValidAt)
+		}
+	}
+}
+
+func TestReviveRecoversPausedErrorAndSickButNotDeletedOrSubsession(t *testing.T) {
+	s := New(5, nil)
+	for _, id := range []string{"paused", "error", "sick", "deleted", "subsession"} {
+		s.UpsertActive(id, nil, 1000)
+	}
+	s.Pause("paused", 1100)
+	s.MarkInactivityError("error")
+	s.MarkSick("sick", 1100)
+	s.MarkDeleted("deleted")
+	s.MarkPollResult("subsession", "ok", true)
+	s.UpsertActive("child", []string{"subsession"}, 1000)
+	s.RecomputeFrozen()
+
+	for _, id := range []string{"paused", "error", "sick", "deleted", "subsession"} {
+		s.Revive(id)
+	}
+
+	for _, id := range []string{"paused", "error", "sick"} {
+		n, _ := s.Find(id)
+		if n.State != StateRunning {
+			t.Fatalf("%s state=%q, want running", id, n.State)
+		}
+	}
+	for _, id := range []string{"deleted", "subsession"} {
+		n, _ := s.Find(id)
+		want := StateDeleted
+		if id == "subsession" {
+			want = StateSubsessionRunning
+		}
+		if n.State != want {
+			t.Fatalf("%s state=%q, want %q", id, n.State, want)
 		}
 	}
 }
@@ -608,14 +648,48 @@ func TestMarkPollResultDeletesOnlyConfirmedNotFound(t *testing.T) {
 
 	s.MarkPollResult("a", "ok", true)
 	n, _ = s.Find("a")
-	if n.State != StateDeleted || n.LastValidAt != 1000 {
-		t.Fatalf("successful poll revived terminal session: %+v", n)
+	if n.State != StateRunning || n.LastValidAt != 1000 {
+		t.Fatalf("successful poll did not recover deleted session: %+v", n)
 	}
 
+	s.MarkDeleted("a")
 	s.UpsertActive("a", nil, 3000)
 	n, _ = s.Find("a")
-	if n.State != StateRunning || n.LastValidAt != 3000 {
-		t.Fatalf("activity did not revive terminal session: %+v", n)
+	if n.State != StateDeleted || n.LastValidAt != 1000 {
+		t.Fatalf("activity revived terminal session: %+v", n)
+	}
+}
+
+func TestMarkPollResultRecoversErrorAndSickButPreservesPausedAndSubsession(t *testing.T) {
+	s := New(5, nil)
+	for _, id := range []string{"error", "sick", "paused", "subsession"} {
+		s.UpsertActive(id, nil, 1000)
+	}
+	s.MarkInactivityError("error")
+	s.MarkSick("sick", 1100)
+	s.Pause("paused", 1100)
+	s.UpsertActive("child", []string{"subsession"}, 1000)
+	s.RecomputeFrozen()
+
+	for _, id := range []string{"error", "sick", "paused", "subsession"} {
+		s.MarkPollResult(id, "ok", true)
+	}
+
+	for _, id := range []string{"error", "sick"} {
+		n, _ := s.Find(id)
+		if n.State != StateRunning {
+			t.Fatalf("%s state=%q, want running", id, n.State)
+		}
+	}
+	for _, id := range []string{"paused", "subsession"} {
+		n, _ := s.Find(id)
+		want := StatePaused
+		if id == "subsession" {
+			want = StateSubsessionRunning
+		}
+		if n.State != want {
+			t.Fatalf("%s state=%q, want %q", id, n.State, want)
+		}
 	}
 }
 

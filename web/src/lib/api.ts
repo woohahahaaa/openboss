@@ -157,12 +157,25 @@ export async function installPlugin(
 // Backed by central's /api/session/test/* endpoints (being built in parallel;
 // the frontend only calls the documented URLs).
 
-/** One classified bridge event emitted by the session under test. */
+/** One semantic Activity Sheet event emitted by the session under test. */
 export interface SessionTestEntry {
-    id: number;
-    ts: number;
-    kind: 'user_input' | 'model_text' | 'pause' | 'command' | 'tool_pause' | 'error';
-    text: string;
+    readonly id: number;
+    readonly timestamp: number;
+    readonly origin: string;
+    readonly action: string;
+    readonly result: string;
+    readonly snapshot: {
+        readonly state:
+            | 'running'
+            | 'paused'
+            | 'subsession_running'
+            | 'reminding'
+            | 'error'
+            | 'sick'
+            | 'deleted';
+        readonly reminderCount?: number;
+        readonly reminderLimit?: number;
+    };
 }
 
 /** Result of a session-test action (send / abort). */
@@ -175,8 +188,7 @@ export interface SessionTestResult {
 
 /**
  * GET /api/session/test/log?sessionID=... — the classified event log for a
- * session (newest last, capped at 200). Returns [] on any failure so a stale
- * or unreachable backend degrades to an empty log rather than an exception.
+ * session (newest last, capped at 200).
  */
 export async function fetchSessionTestLog(sessionID: string): Promise<SessionTestEntry[]> {
     try {
@@ -184,11 +196,11 @@ export async function fetchSessionTestLog(sessionID: string): Promise<SessionTes
             `/api/session/test/log?sessionID=${encodeURIComponent(sessionID)}`,
             { cache: 'no-store' },
         );
-        if (!res.ok) return [];
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as { entries?: SessionTestEntry[] };
         return data.entries ?? [];
-    } catch {
-        return [];
+    } catch (error) {
+        throw error instanceof Error ? error : new Error('网络错误');
     }
 }
 

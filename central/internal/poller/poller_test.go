@@ -88,6 +88,8 @@ func TestPollOnceFrozenParentClockPaused(t *testing.T) {
 func TestPollerRecordsSubsessionLifecycle_when_running_children_finish(t *testing.T) {
 	// Given
 	s := sheet.New(5, nil)
+	s.SetNowFn(func() int64 { return 1000 })
+	s.SetNowFn(func() int64 { return 1000 })
 	s.SetNowFn(func() int64 { return 1_000_000 })
 	s.UpsertActive("parent", nil, 1_000_000)
 	s.UpsertActive("child", []string{"parent"}, 1_000_000)
@@ -236,7 +238,7 @@ func TestWalkAndEnqueueSkipsSickNode(t *testing.T) {
 	}
 }
 
-func TestPollOncePreservesDataOnTransientErrorAndSkipsNonRunning(t *testing.T) {
+func TestPollOncePreservesDataOnTransientErrorAndPollsRetainedStates(t *testing.T) {
 	// Given
 	s := sheet.New(5, nil)
 	s.UpsertActive("running", nil, 1000)
@@ -247,18 +249,48 @@ func TestPollOncePreservesDataOnTransientErrorAndSkipsNonRunning(t *testing.T) {
 	bridge := &fakeBridge{connected: true, get: func(string) (*protocol.OCSession, error) {
 		return nil, context.DeadlineExceeded
 	}}
-	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5, InactivityErrorSec: 300}, nil, &fakeEnqueuer{}, nil)
+	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 1000000000, InactivityErrorSec: 300}, nil, &fakeEnqueuer{}, nil)
 
 	// When
 	p.pollOnce(context.Background())
 
 	// Then
-	if len(bridge.calls) != 1 || bridge.calls[0] != "running" {
-		t.Fatalf("polled %v, want only running", bridge.calls)
+	if len(bridge.calls) != 2 {
+		t.Fatalf("polled %v, want running and paused", bridge.calls)
 	}
 	n, _ := s.Find("running")
 	if n.LastQueryStatus != sheet.StatusOK || n.SessionName != "existing" || n.Model != "model" {
 		t.Fatalf("transient error mutated node: %+v", n)
+	}
+}
+
+func TestPollOnceRecoversErrorSickAndDeletedOnlyAfterSuccessfulPoll(t *testing.T) {
+	s := sheet.New(5, nil)
+	s.SetNowFn(func() int64 { return 1000 })
+	for _, id := range []string{"error", "sick", "deleted", "paused"} {
+		s.UpsertActive(id, nil, 1000)
+	}
+	s.MarkInactivityError("error")
+	s.MarkSick("sick", 1100)
+	s.MarkDeleted("deleted")
+	s.Pause("paused", 1100)
+	bridge := &fakeBridge{connected: true, get: func(id string) (*protocol.OCSession, error) {
+		if id == "deleted" {
+			return nil, nil
+		}
+		return &protocol.OCSession{ID: id}, nil
+	}}
+	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5, InactivityErrorSec: 300}, nil, &fakeEnqueuer{}, nil)
+
+	p.pollOnce(context.Background())
+	for _, id := range []string{"error", "sick"} {
+		n, _ := s.Find(id)
+		if n.State != sheet.StateRunning {
+			t.Fatalf("%s state=%q, want running", id, n.State)
+		}
+	}
+	if n, ok := s.Find("deleted"); !ok || n.State != sheet.StateDeleted {
+		t.Fatalf("deleted found=%v, want deleted after not_found", ok)
 	}
 }
 
