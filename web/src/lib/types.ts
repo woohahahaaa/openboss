@@ -25,6 +25,8 @@ export interface ProcessSummary {
     pid: number;
     bridgeCount: number;
     startedAtMs: number;
+    /** Whether the PID is a live process on this machine (false for remote bridges). */
+    local?: boolean;
 }
 
 export interface BridgeSummary {

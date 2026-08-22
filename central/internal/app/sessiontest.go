@@ -1,11 +1,24 @@
 package app
 
-import "github.com/woohahahaaa/wogo/central/internal/activitylog"
+import (
+	"strconv"
+
+	"github.com/woohahahaaa/wogo/central/internal/activitylog"
+)
 
 type EventLog = activitylog.Log
 type EventEntry = activitylog.Entry
 type ActivityRecord = activitylog.Record
 type ActivitySnapshot = activitylog.Snapshot
+
+type sessionTestLogEntry struct {
+	ID     int64  `json:"id"`
+	TS     int64  `json:"ts"`
+	Origin string `json:"origin"`
+	Action string `json:"action"`
+	Result string `json:"result"`
+	State  string `json:"state"`
+}
 
 const (
 	ActivityOriginSession          = activitylog.OriginSession
@@ -19,3 +32,84 @@ const (
 )
 
 func NewEventLog() *EventLog { return activitylog.New() }
+
+func projectSessionTestLog(entries []activitylog.Entry) []sessionTestLogEntry {
+	projected := make([]sessionTestLogEntry, 0, len(entries))
+	for _, entry := range entries {
+		projected = append(projected, sessionTestLogEntry{
+			ID:     entry.ID,
+			TS:     entry.Timestamp,
+			Origin: sessionTestOrigin(entry.Origin),
+			Action: sessionTestAction(entry.Action),
+			Result: sessionTestResult(entry.Result),
+			State:  sessionTestState(entry.Snapshot),
+		})
+	}
+	return projected
+}
+
+func sessionTestOrigin(origin string) string {
+	switch origin {
+	case activitylog.OriginSession:
+		return "Session"
+	case activitylog.OriginCentral:
+		return "Central"
+	default:
+		return origin
+	}
+}
+
+func sessionTestAction(action string) string {
+	switch action {
+	case activitylog.ActionSystemInformation:
+		return "Session 系统信息"
+	case activitylog.ActionUserInputText:
+		return "用户输入文字"
+	case activitylog.ActionUserInputCommand:
+		return "用户输入命令"
+	case activitylog.ActionAgentOutputText:
+		return "Agent 输出文字"
+	case activitylog.ActionAgentToolCall:
+		return "Agent 调用工具"
+	case activitylog.ActionQueryStatus:
+		return "Central 查询 Session 状态"
+	case activitylog.ActionTimeoutNoActivity:
+		return "发现 Session 超时无动作"
+	case activitylog.ActionSubsessionRunning:
+		return "发现 sub session running"
+	case activitylog.ActionSubsessionFinished:
+		return "发现 sub session finished"
+	case activitylog.ActionSendReminding:
+		return "Central 向 Session 发送 reminding"
+	case activitylog.ActionSendRemindingMax:
+		return "Central 向 Session 发送 reminding（达到最大次数）"
+	case activitylog.ActionSendAbort:
+		return "Central 向 Session 发送终止信号"
+	default:
+		return action
+	}
+}
+
+func sessionTestResult(result string) string {
+	switch result {
+	case activitylog.ResultNone:
+		return "--"
+	case activitylog.ResultSuccess:
+		return "成功"
+	case activitylog.ResultFailure:
+		return "失败"
+	case activitylog.ResultTimeout:
+		return "超时"
+	case activitylog.ResultNotFound:
+		return "找不到"
+	default:
+		return result
+	}
+}
+
+func sessionTestState(snapshot activitylog.Snapshot) string {
+	if snapshot.State == "reminding" && snapshot.ReminderLimit > 0 {
+		return "reminding " + strconv.Itoa(snapshot.ReminderCount) + "/" + strconv.Itoa(snapshot.ReminderLimit)
+	}
+	return snapshot.State
+}

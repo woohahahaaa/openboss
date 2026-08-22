@@ -253,6 +253,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			if node, ok := sh.Find(p.SessionID); ok {
 				node.QuietSeconds = secs
 			}
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionUserInputCommand, fmt.Sprintf("用户输入命令 /wogo %d", p.Minutes))
 		},
 		OnWogoPause: func(p protocol.WogoPauseToolPayload) {
 			sh.Pause(p.SessionID, protocol.Now())
@@ -979,7 +980,7 @@ func sessionTestLogHandler(log *EventLog) http.HandlerFunc {
 		sessionID := r.URL.Query().Get("sessionID")
 		switch r.Method {
 		case http.MethodGet:
-			_ = json.NewEncoder(w).Encode(map[string]any{"entries": log.Entries(sessionID)})
+			_ = json.NewEncoder(w).Encode(map[string]any{"entries": projectSessionTestLog(log.Entries(sessionID))})
 		case http.MethodDelete:
 			if sessionID == "" {
 				writeJSONError(w, http.StatusBadRequest, "sessionID required")

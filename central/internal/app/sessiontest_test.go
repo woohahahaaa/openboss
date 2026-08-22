@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/woohahahaaa/wogo/central/internal/activitylog"
 	"github.com/woohahahaaa/wogo/central/internal/runtime"
 )
 
@@ -62,6 +63,7 @@ func TestSessionTestLogHandler_get_returns_entries(t *testing.T) {
 	// Given
 	log := NewEventLog()
 	log.Record(ActivityRecord{SessionID: "S1", Origin: ActivityOriginSession, Action: ActivityActionUserInputText, Result: ActivityResultNone, Detail: "hello", Snapshot: ActivitySnapshot{State: "running"}})
+	log.Record(ActivityRecord{SessionID: "S2", Origin: ActivityOriginCentral, Action: ActivityActionSendReminding, Result: ActivityResultSuccess, Detail: "private", Snapshot: ActivitySnapshot{State: "reminding", ReminderCount: 1, ReminderLimit: 5}})
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/api/session/test/log?sessionID=S1", nil)
 
@@ -73,13 +75,101 @@ func TestSessionTestLogHandler_get_returns_entries(t *testing.T) {
 		t.Fatalf("status = %d; want %d", recorder.Code, http.StatusOK)
 	}
 	var response struct {
-		Entries []EventEntry `json:"entries"`
+		Entries []map[string]any `json:"entries"`
 	}
 	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if len(response.Entries) != 1 || response.Entries[0].Detail != "hello" {
-		t.Fatalf("entries = %#v; want hello event", response.Entries)
+	if len(response.Entries) != 1 {
+		t.Fatalf("entries = %#v; want one S1 entry", response.Entries)
+	}
+	entry := response.Entries[0]
+	if len(entry) != 6 || entry["id"] != float64(1) || entry["origin"] != "Session" || entry["action"] != "用户输入文字" || entry["result"] != "--" || entry["state"] != "running" {
+		t.Fatalf("entry = %#v; want public projection", entry)
+	}
+	if _, ok := entry["ts"].(float64); !ok {
+		t.Fatalf("entry ts = %#v; want JSON number", entry["ts"])
+	}
+	for _, forbidden := range []string{"timestamp", "detail", "snapshot", "kind", "text"} {
+		if _, ok := entry[forbidden]; ok {
+			t.Fatalf("entry contains forbidden key %q: %#v", forbidden, entry)
+		}
+	}
+}
+
+func TestSessionTestLogHandler_get_maps_every_public_constant(t *testing.T) {
+	// Given
+	log := NewEventLog()
+	actions := []struct {
+		raw  string
+		want string
+	}{
+		{activitylog.ActionSystemInformation, "Session 系统信息"},
+		{activitylog.ActionUserInputText, "用户输入文字"},
+		{activitylog.ActionUserInputCommand, "用户输入命令"},
+		{activitylog.ActionAgentOutputText, "Agent 输出文字"},
+		{activitylog.ActionAgentToolCall, "Agent 调用工具"},
+		{activitylog.ActionQueryStatus, "Central 查询 Session 状态"},
+		{activitylog.ActionTimeoutNoActivity, "发现 Session 超时无动作"},
+		{activitylog.ActionSubsessionRunning, "发现 sub session running"},
+		{activitylog.ActionSubsessionFinished, "发现 sub session finished"},
+		{activitylog.ActionSendReminding, "Central 向 Session 发送 reminding"},
+		{activitylog.ActionSendRemindingMax, "Central 向 Session 发送 reminding（达到最大次数）"},
+		{activitylog.ActionSendAbort, "Central 向 Session 发送终止信号"},
+	}
+	results := []struct {
+		raw  string
+		want string
+	}{
+		{activitylog.ResultNone, "--"},
+		{activitylog.ResultSuccess, "成功"},
+		{activitylog.ResultFailure, "失败"},
+		{activitylog.ResultTimeout, "超时"},
+		{activitylog.ResultNotFound, "找不到"},
+	}
+	for i, action := range actions {
+		log.Record(ActivityRecord{SessionID: "constants", Origin: activitylog.OriginSession, Action: action.raw, Result: results[i%len(results)].raw, Snapshot: ActivitySnapshot{State: "running"}})
+	}
+	recorder := httptest.NewRecorder()
+
+	// When
+	sessionTestLogHandler(log).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/session/test/log?sessionID=constants", nil))
+
+	// Then
+	var response struct {
+		Entries []map[string]any `json:"entries"`
+	}
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(response.Entries) != len(actions) {
+		t.Fatalf("entries = %d; want %d", len(response.Entries), len(actions))
+	}
+	for i, entry := range response.Entries {
+		if entry["action"] != actions[i].want || entry["result"] != results[i%len(results)].want || entry["origin"] != "Session" {
+			t.Fatalf("entry %d = %#v; want mapped constants", i, entry)
+		}
+	}
+}
+
+func TestSessionTestLogHandler_get_formats_reminding_state(t *testing.T) {
+	// Given
+	log := NewEventLog()
+	log.Record(ActivityRecord{SessionID: "reminding", Origin: activitylog.OriginCentral, Action: activitylog.ActionSendReminding, Result: activitylog.ResultSuccess, Snapshot: ActivitySnapshot{State: "reminding", ReminderCount: 2, ReminderLimit: 5}})
+	recorder := httptest.NewRecorder()
+
+	// When
+	sessionTestLogHandler(log).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/session/test/log?sessionID=reminding", nil))
+
+	// Then
+	var response struct {
+		Entries []map[string]any `json:"entries"`
+	}
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(response.Entries) != 1 || response.Entries[0]["state"] != "reminding 2/5" || response.Entries[0]["origin"] != "Central" {
+		t.Fatalf("entries = %#v; want public reminding state", response.Entries)
 	}
 }
 

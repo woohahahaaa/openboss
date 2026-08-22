@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ModalOverlay } from '@/components/ModalOverlay';
-import { TestSessionPanel } from '@/components/modals/TestSessionModal';
+import { TestSendRow, TestSessionPanel } from '@/components/modals/TestSessionModal';
 import { formatDuration, type SheetNode } from '@/lib/types';
 
 /** The subset of per-session variables editable through the modal. */
@@ -69,10 +69,12 @@ export function SessionEditModal({
 
             <div className="wg-session-edit">
                 <div className="wg-session-edit-field">
-                    <span className="wg-session-edit-label">安静/静默时间 (分钟)</span>
+                    <span className="wg-session-edit-label">
+                        安静/静默时间 (分钟) · 单位：分钟。超过该时长无活动视为空闲。
+                    </span>
                     <div className="wg-session-edit-input-row">
                         <input
-                            className="wg-input"
+                            className="wg-input wg-session-edit-quiet-input"
                             type="number"
                             min={0}
                             step={1}
@@ -82,8 +84,8 @@ export function SessionEditModal({
                         <button type="button" className="wg-btn primary" onClick={handleSave}>
                             保存
                         </button>
+                        <TestSendRow node={node} />
                     </div>
-                    <span className="wg-session-edit-hint">单位：分钟。超过该时长无活动视为空闲。</span>
                 </div>
             </div>
 

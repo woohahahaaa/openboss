@@ -13,45 +13,10 @@ import { useNotifications } from '@/lib/notifications';
 const DEFAULT_TEST_TEXT = '这是一条 WOGO 测试提示';
 const POLL_MS = 1000;
 
-const ORIGIN_LABELS: Record<string, string> = {
-    session: 'Session',
-    central: 'Central',
-};
-
-const ACTION_LABELS: Record<string, string> = {
-    system_information: 'Session 系统信息',
-    user_input_text: '用户输入文字',
-    user_input_command: '用户输入命令',
-    agent_output_text: 'Agent 输出文字',
-    agent_tool_call: 'Agent 调用工具',
-    query_status: 'Central 查询 Session 状态',
-    timeout_no_activity: '发现 Session 超时无动作',
-    subsession_running: '发现 sub session running',
-    subsession_finished: '发现 sub session finished',
-    send_reminding: 'Central 向 Session 发送 reminding',
-    send_reminding_maximum: 'Central 向 Session 发送 reminding（达到最大次数）',
-    send_abort: 'Central 向 Session 发送终止信号',
-};
-
-const RESULT_LABELS: Record<string, string> = {
-    '--': '--',
-    success: '成功',
-    failure: '失败',
-    timeout: '超时',
-    not_found: '找不到',
-};
-
-function formatTimestamp(timestamp: number): string {
-    const d = new Date(timestamp * 1000);
+function formatTimestamp(ts: number): string {
+    const d = new Date(ts * 1000);
     const pad = (n: number) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
-function formatState(entry: SessionTestEntry): string {
-    const { state, reminderCount, reminderLimit } = entry.snapshot;
-    return state === 'reminding' && reminderCount !== undefined && reminderLimit !== undefined
-        ? `reminding ${reminderCount}/${reminderLimit}`
-        : state;
 }
 
 function isNotFound(res: SessionTestResult): boolean {
@@ -75,11 +40,8 @@ export function TestSessionPanel({
     const label = node.sessionName || node.sessionID;
     const { push } = useNotifications();
 
-    const [text, setText] = useState(DEFAULT_TEST_TEXT);
-    const [sendBusy, setSendBusy] = useState(false);
     const [terminateBusy, setTerminateBusy] = useState(false);
     const [clearBusy, setClearBusy] = useState(false);
-    const [sendResult, setSendResult] = useState<SessionTestResult | null>(null);
     const [abortResult, setAbortResult] = useState<SessionTestResult | null>(null);
     const [notFound, setNotFound] = useState(false);
 
@@ -128,21 +90,6 @@ export function TestSessionPanel({
         const el = logRef.current;
         if (el) el.scrollTop = el.scrollHeight;
     }, [entries]);
-
-    const handleSend = async () => {
-        const trimmed = text.trim();
-        if (!trimmed || sendBusy) return;
-        setSendBusy(true);
-        setSendResult(null);
-        const res = await sendSessionTestMessage(node.sessionID, trimmed);
-        setSendResult({ ...res, message: res.ok ? '已发送' : res.message });
-        if (!res.ok && isNotFound(res)) setNotFound(true);
-        setSendBusy(false);
-        push({
-            text: res.ok ? `测试消息已发送（${label}）` : `测试消息发送失败：${res.message}`,
-            kind: res.ok ? 'success' : 'error',
-        });
-    };
 
     const handleTerminate = async () => {
         if (terminateBusy) return;
@@ -205,31 +152,6 @@ export function TestSessionPanel({
                     </span>
                 </div>
 
-                <div className="wg-test-action-row">
-                    <input
-                        className="wg-input"
-                        type="text"
-                        value={text}
-                        placeholder="输入要发送的消息"
-                        onChange={(e) => setText(e.target.value)}
-                        onKeyDown={(e) => {
-                            if (e.key === 'Enter') void handleSend();
-                        }}
-                    />
-                    <button
-                        type="button"
-                        className="wg-btn primary"
-                        disabled={sendBusy || !text.trim()}
-                        onClick={() => void handleSend()}
-                    >
-                        {sendBusy ? '发送中…' : '发送'}
-                    </button>
-                </div>
-                {sendResult && (
-                    <div className={`wg-test-note ${sendResult.ok ? 'ok' : 'err'}`}>
-                        {sendResult.ok ? '已发送' : sendResult.message}
-                    </div>
-                )}
                 {abortResult && (
                     <div className={`wg-test-note ${abortResult.ok ? 'ok' : 'err'}`}>
                         {abortResult.ok ? '已发送终止指令' : abortResult.message}
@@ -267,11 +189,11 @@ export function TestSessionPanel({
                         <tbody>
                             {entries.map((e) => (
                                 <tr key={e.id}>
-                                    <td>{formatTimestamp(e.timestamp)}</td>
-                                    <td>{ORIGIN_LABELS[e.origin] ?? '未知发起者'}</td>
-                                    <td>{ACTION_LABELS[e.action] ?? '未知动作'}</td>
-                                    <td>{RESULT_LABELS[e.result] ?? '未知结果'}</td>
-                                    <td>{formatState(e)}</td>
+                                    <td>{formatTimestamp(e.ts)}</td>
+                                    <td>{e.origin}</td>
+                                    <td>{e.action}</td>
+                                    <td>{e.result}</td>
+                                    <td>{e.state}</td>
                                 </tr>
                             ))}
                         </tbody>
@@ -279,5 +201,70 @@ export function TestSessionPanel({
                 )}
             </div>
         </>
+    );
+}
+
+/**
+ * "发送测试信息" row — send a test message through the bridge. Extracted from
+ * TestSessionPanel so the session-detail modal can lay the quiet-threshold
+ * input and the test-send input out on one line. A send that reports the
+ * session as missing surfaces as an err note in the same visual language as
+ * the panel's not-found banner.
+ */
+export function TestSendRow({ node }: { node: SheetNode }) {
+    const label = node.sessionName || node.sessionID;
+    const { push } = useNotifications();
+
+    const [text, setText] = useState(DEFAULT_TEST_TEXT);
+    const [sendBusy, setSendBusy] = useState(false);
+    const [sendResult, setSendResult] = useState<SessionTestResult | null>(null);
+
+    const handleSend = async () => {
+        const trimmed = text.trim();
+        if (!trimmed || sendBusy) return;
+        setSendBusy(true);
+        setSendResult(null);
+        const res = await sendSessionTestMessage(node.sessionID, trimmed);
+        setSendResult({
+            ...res,
+            message: res.ok
+                ? '已发送'
+                : isNotFound(res)
+                  ? 'session 未找到或已删除'
+                  : res.message,
+        });
+        setSendBusy(false);
+        push({
+            text: res.ok ? `测试消息已发送（${label}）` : `测试消息发送失败：${res.message}`,
+            kind: res.ok ? 'success' : 'error',
+        });
+    };
+
+    return (
+        <div className="wg-test-action-row wg-test-send-row">
+            <input
+                className="wg-input wg-test-send-input"
+                type="text"
+                value={text}
+                placeholder="输入要发送的消息"
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleSend();
+                }}
+            />
+            <button
+                type="button"
+                className="wg-btn primary"
+                disabled={sendBusy || !text.trim()}
+                onClick={() => void handleSend()}
+            >
+                {sendBusy ? '发送中…' : '发送'}
+            </button>
+            {sendResult && (
+                <span className={`wg-test-note ${sendResult.ok ? 'ok' : 'err'}`}>
+                    {sendResult.ok ? '已发送' : sendResult.message}
+                </span>
+            )}
+        </div>
     );
 }

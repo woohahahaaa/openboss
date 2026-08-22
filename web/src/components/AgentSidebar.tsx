@@ -87,7 +87,7 @@ export function AgentSidebar({
                                             <span className="wg-agent-collapsed">
                                                 {activeProc && (
                                                     <span className="wg-proc-id">
-                                                        [PID {activeProc.pid}]
+                                                        [{activeProc.local ? '本机 ' : ''}PID {activeProc.pid}]
                                                     </span>
                                                 )}
                                                 <span className="wg-agent-count">
@@ -139,8 +139,12 @@ export function AgentSidebar({
                                                             <span
                                                                 className={`wg-proc-marker ${active ? 'active' : ''}`}
                                                             />
-                                                            <span className="wg-proc-name">{agent.name}</span>
-                                                            <span className="wg-proc-id">PID {p.pid}</span>
+                                                            <div className="wg-proc-body">
+                                                                <span className="wg-proc-name">{agent.name}</span>
+                                                                <span className="wg-proc-id">
+                                                                    {p.local ? '本机 ' : ''}PID {p.pid}
+                                                                </span>
+                                                            </div>
                                                         </div>
                                                     );
                                                 })

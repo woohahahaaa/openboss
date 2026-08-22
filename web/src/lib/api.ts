@@ -160,22 +160,11 @@ export async function installPlugin(
 /** One semantic Activity Sheet event emitted by the session under test. */
 export interface SessionTestEntry {
     readonly id: number;
-    readonly timestamp: number;
+    readonly ts: number;
     readonly origin: string;
     readonly action: string;
     readonly result: string;
-    readonly snapshot: {
-        readonly state:
-            | 'running'
-            | 'paused'
-            | 'subsession_running'
-            | 'reminding'
-            | 'error'
-            | 'sick'
-            | 'deleted';
-        readonly reminderCount?: number;
-        readonly reminderLimit?: number;
-    };
+    readonly state: string;
 }
 
 /** Result of a session-test action (send / abort). */

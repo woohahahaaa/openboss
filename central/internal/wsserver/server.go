@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -301,6 +302,21 @@ type ProcessSummary struct {
 	BridgeCount int    `json:"bridgeCount"`
 	StartedAtMs int64  `json:"startedAtMs"`
 	Version     string `json:"version"`
+	// Local reports whether the PID is a live process on this host. Bridges
+	// connecting from another machine (ListenAddr beyond loopback) report a
+	// PID that does not exist locally.
+	Local bool `json:"local"`
+}
+
+// isLocalProcess probes whether pid belongs to a live process on this host.
+// Signal 0 never delivers a signal: nil means the process exists, EPERM means
+// it exists but belongs to another user, ESRCH means no such process.
+func isLocalProcess(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // ActiveProcesses returns the distinct agent processes (bridge PIDs) for the
@@ -331,6 +347,7 @@ func processListLocked(list []*conn, agent string) []ProcessSummary {
 		ps.Agent = agent
 		ps.PID = pp
 		ps.BridgeCount++
+		ps.Local = isLocalProcess(pp)
 		if c.register.StartedAtUnixMs > ps.StartedAtMs {
 			ps.StartedAtMs = c.register.StartedAtUnixMs
 		}
