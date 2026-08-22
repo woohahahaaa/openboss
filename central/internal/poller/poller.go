@@ -37,8 +37,7 @@ type PollerCfg struct {
 	// earlier requests have completed.
 	BatchIntervalMs int
 	// RequestTimeoutSec bounds each bridge request.
-	RequestTimeoutSec  int
-	InactivityErrorSec int
+	RequestTimeoutSec int
 }
 
 // SheetAPI is the narrow view the Poller needs on the activity sheet.
@@ -146,9 +145,6 @@ func New(s SheetAPI, b BridgeAPI, cfg PollerCfg, ov OverridesAPI, eq Enqueuer, l
 	}
 	if cfg.PauseGraceMin <= 0 {
 		cfg.PauseGraceMin = 5
-	}
-	if cfg.InactivityErrorSec <= 0 {
-		cfg.InactivityErrorSec = cfg.PollIntervalSec
 	}
 	return &Poller{
 		sheet:     s,
@@ -383,13 +379,10 @@ func (p *Poller) WalkAndEnqueue(n *sheet.Node) {
 		}
 	}
 
-	if n.State == sheet.StateRunning && p.cfg.InactivityErrorSec > 0 && n.LastActivityAgo >= p.cfg.InactivityErrorSec {
-		p.sheet.MarkInactivityError(n.SessionID)
-		p.recordActivity(n.SessionID, activitylog.ActionTimeoutNoActivity, activitylog.ResultNone, "")
-		return
-	}
-
-	// Reminder gate from the design: quiet AND not yet capped AND leaf.
+	// Reminder gate from the design: quiet AND not yet capped AND leaf. Hitting
+	// the quiet threshold starts the reminding episode — never an error state.
+	// The "发现 Session 超时无动作" activity record is written by the reminder
+	// queue when it dispatches the first reminder of an episode.
 	if n.LastActivityAgo >= n.QuietSeconds &&
 		n.ReminderedCount < p.cfg.ReminderLimit &&
 		!hasLiveChildren(n.Children) {

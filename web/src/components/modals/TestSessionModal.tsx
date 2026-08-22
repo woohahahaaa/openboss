@@ -32,6 +32,10 @@ export function TestSessionPanel({ node }: { node: SheetNode }) {
     const seenIds = useRef<Set<number>>(new Set());
     const logRef = useRef<HTMLDivElement>(null);
     const pollGeneration = useRef(0);
+    // Whether the user is still pinned to the newest row (top). While pinned
+    // new entries snap the view to the top; once the user scrolls away the
+    // position is left untouched.
+    const pinnedRef = useRef(true);
 
     useEffect(() => {
         let cancelled = false;
@@ -70,8 +74,13 @@ export function TestSessionPanel({ node }: { node: SheetNode }) {
 
     useEffect(() => {
         const el = logRef.current;
-        if (el) el.scrollTop = el.scrollHeight;
+        if (el && pinnedRef.current) el.scrollTop = 0;
     }, [entries]);
+
+    const handleLogScroll = () => {
+        const el = logRef.current;
+        if (el) pinnedRef.current = el.scrollTop <= 8;
+    };
 
     const handleClear = async () => {
         if (clearBusy) return;
@@ -104,7 +113,7 @@ export function TestSessionPanel({ node }: { node: SheetNode }) {
                     清空
                 </button>
             </div>
-            <div className="wg-test-log" ref={logRef}>
+            <div className="wg-test-log" ref={logRef} onScroll={handleLogScroll}>
                 {entries.length === 0 && !logFailed && (
                     <div className="wg-test-log-empty">暂无日志</div>
                 )}
@@ -120,18 +129,32 @@ export function TestSessionPanel({ node }: { node: SheetNode }) {
                             </tr>
                         </thead>
                         <tbody>
-                            {entries.map((e, i) => {
-                                const changed = i > 0 && entries[i - 1].state !== e.state;
-                                return (
-                                    <tr key={e.id}>
-                                        <td><span className="wg-test-log-timestamp">{formatTimestamp(e.ts)}</span></td>
-                                        <td>{e.origin}</td>
-                                        <td>{e.action}</td>
-                                        <td>{e.result}</td>
-                                        <td>{changed ? `变为：${e.state}` : e.state}</td>
-                                    </tr>
-                                );
-                            })}
+                            {entries
+                                .map((e, i) => ({
+                                    entry: e,
+                                    changed: i > 0 && entries[i - 1].state !== e.state,
+                                }))
+                                .reverse()
+                                .map(({ entry: e, changed }) => {
+                                    const statusKey = e.state.startsWith('reminding ')
+                                        ? 'reminding'
+                                        : e.state;
+                                    return (
+                                        <tr key={e.id}>
+                                            <td><span className="wg-test-log-timestamp">{formatTimestamp(e.ts)}</span></td>
+                                            <td>{e.origin}</td>
+                                            <td>{e.action}</td>
+                                            <td>{e.result}</td>
+                                            <td>
+                                                <span
+                                                    className={`wg-status-light wg-status-light-${statusKey}`}
+                                                    aria-hidden="true"
+                                                />
+                                                {changed ? `变为：${e.state}` : e.state}
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
                         </tbody>
                     </table>
                 )}

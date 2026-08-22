@@ -215,6 +215,14 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 		return
 	}
 
+	// The first dispatch of a reminding episode records the transition from
+	// quiet-running into reminding. Written here (not by the poller) so the
+	// log gets exactly one record per actual send attempt and the entry
+	// always precedes the send_reminding success/failure record.
+	if node.ReminderedCount == 0 {
+		q.recordActivity(sessionID, activitylog.ActionTimeoutNoActivity, activitylog.ResultNone, "")
+	}
+
 	text := ReminderText(q.tpl, node.QuietSeconds, nextCount, q.limit, "none")
 
 	sendCtx, sendCancel := context.WithTimeout(ctx, 10*time.Second)

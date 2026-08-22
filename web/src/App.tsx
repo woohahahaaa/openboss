@@ -9,6 +9,7 @@ import type { SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import { SettingsModal } from '@/components/modals/SettingsModal';
 import { NotificationsModal } from '@/components/modals/NotificationsModal';
 import { Broom } from 'lucide-react';
+import { fetchConfig } from '@/lib/api';
 import {
     useCentralState,
     useSelection,
@@ -42,6 +43,17 @@ function AppInner() {
     const [expandedAgent, setExpandedAgent] = useState<string | null>(() =>
         localStorage.getItem(EXPAND_KEY),
     );
+    // Real reminder cap from ~/.wogo/config.json; the Activity Sheet's
+    // "reminding N/M" denominator must match the backend limit, not a
+    // hardcoded fallback.
+    const [reminderLimit, setReminderLimit] = useState(10);
+
+    useEffect(() => {
+        void fetchConfig().then((snap) => {
+            const field = snap?.fields.find((f) => f.key === 'reminderLimit');
+            if (field) setReminderLimit(field.value);
+        });
+    }, []);
 
     const agents = useMemo(() => listAgents(state), [state]);
     const connected = !error;
@@ -165,14 +177,19 @@ function AppInner() {
                     <button
                         type="button"
                         className="wg-purge-btn"
-                        aria-label="清除 error 和 deleted session"
-                        title="清除 error 和 deleted session"
+                        aria-label="清除 error / deleted / archived session"
+                        title="清除 error / deleted / archived session"
                         onClick={() => void handlePurgeSessions()}
                     >
                         <Broom size={15} strokeWidth={2} />
                     </button>
                 </div>
-                <SessionTree flat={flat} onSaveSession={handleSaveSession} onPauseSession={handlePauseSession} />
+                <SessionTree
+                    flat={flat}
+                    reminderLimit={reminderLimit}
+                    onSaveSession={handleSaveSession}
+                    onPauseSession={handlePauseSession}
+                />
             </div>
 
             {modal === 'settings' && (

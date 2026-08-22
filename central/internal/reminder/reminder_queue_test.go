@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/woohahahaaa/wogo/central/internal/activitylog"
 	"github.com/woohahahaaa/wogo/central/internal/sheet"
 )
 
@@ -65,6 +66,57 @@ func TestProcessFailedSendPreservesCountAndRetriesAfterCooldown(t *testing.T) {
 	}
 	if n.ReminderedCount != 1 {
 		t.Fatalf("ReminderedCount = %d after successful retry, want 1", n.ReminderedCount)
+	}
+}
+
+func TestProcessRecordsTimeoutActivityOnFirstDispatchOnly(t *testing.T) {
+	// Given
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("a", nil, 1000)
+	sh.SetLastActivityAt("a", 400)
+	q, sender := newTestQueue(sh, 3)
+	activity := activitylog.New()
+	q.SetActivityRecorder(activity)
+	n, ok := sh.Find("a")
+	if !ok {
+		t.Fatal("node missing")
+	}
+
+	// When — first dispatch of the episode.
+	q.Enqueue(n)
+	id, _ := q.dequeue(context.Background())
+	q.process(context.Background(), id)
+
+	// Then — timeout record precedes the reminding record, exactly once.
+	entries := activity.Entries("a")
+	if len(entries) != 2 {
+		t.Fatalf("activity entries = %#v, want timeout + reminding", entries)
+	}
+	if entries[0].Action != activitylog.ActionTimeoutNoActivity {
+		t.Fatalf("first entry action = %q, want timeout_no_activity", entries[0].Action)
+	}
+	if entries[1].Action != activitylog.ActionSendReminding {
+		t.Fatalf("second entry action = %q, want send_reminding", entries[1].Action)
+	}
+	select {
+	case <-sender.reminds:
+	default:
+		t.Fatal("reminder never sent")
+	}
+
+	// When — second dispatch of the same episode (count already 1).
+	n, _ = sh.Find("a")
+	q.Enqueue(n)
+	id, _ = q.dequeue(context.Background())
+	q.process(context.Background(), id)
+
+	// Then — no second timeout record.
+	entries = activity.Entries("a")
+	if len(entries) != 3 {
+		t.Fatalf("activity entries after second dispatch = %#v, want 3 (no duplicate timeout)", entries)
+	}
+	if entries[2].Action != activitylog.ActionSendReminding {
+		t.Fatalf("third entry action = %q, want send_reminding", entries[2].Action)
 	}
 }
 

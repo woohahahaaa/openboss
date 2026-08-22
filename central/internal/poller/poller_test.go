@@ -250,7 +250,7 @@ func TestPollOncePreservesDataOnTransientErrorAndPollsRetainedStates(t *testing.
 	bridge := &fakeBridge{connected: true, get: func(string) (*protocol.OCSession, error) {
 		return nil, context.DeadlineExceeded
 	}}
-	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 1000000000, InactivityErrorSec: 300}, nil, &fakeEnqueuer{}, nil)
+	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 1000000000}, nil, &fakeEnqueuer{}, nil)
 
 	// When
 	p.pollOnce(context.Background())
@@ -281,7 +281,7 @@ func TestPollOnceRecoversErrorSickAndDeletedOnlyAfterSuccessfulPoll(t *testing.T
 		}
 		return &protocol.OCSession{ID: id}, nil
 	}}
-	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5, InactivityErrorSec: 300}, nil, &fakeEnqueuer{}, nil)
+	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5}, nil, &fakeEnqueuer{}, nil)
 
 	p.pollOnce(context.Background())
 	for _, id := range []string{"error", "sick"} {
@@ -311,7 +311,7 @@ func TestPollOnceArchivedMarksArchivedAndRecovers(t *testing.T) {
 		}
 		return &protocol.OCSession{ID: id}, nil
 	}}
-	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5, InactivityErrorSec: 300}, nil, &fakeEnqueuer{}, nil)
+	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5}, nil, &fakeEnqueuer{}, nil)
 
 	// When — first poll: the archived session reports Archived.
 	p.pollOnce(context.Background())
@@ -342,22 +342,34 @@ func TestPollOnceArchivedMarksArchivedAndRecovers(t *testing.T) {
 	}
 }
 
-func TestWalkAndEnqueueMarksGlobalDefaultExpirationAsError(t *testing.T) {
-	// Given
-	s := sheet.New(60, nil)
+func TestWalkAndEnqueueTimeoutEntersRemindingNotError(t *testing.T) {
+	// Given — quiet threshold 300s, idle age 400s: the session is overdue.
+	s := sheet.New(5, nil)
 	s.SetNowFn(func() int64 { return 2000 })
 	s.UpsertActive("a", nil, 1000)
 	s.SetLastActivityAt("a", 1600)
+	activity := activitylog.New()
+	enq := &fakeEnqueuer{}
+	p := New(s, &fakeBridge{connected: true}, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5}, nil, enq, nil)
+	p.SetActivityRecorder(activity)
 	n, _ := s.Find("a")
-	p := New(s, &fakeBridge{connected: true}, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5, InactivityErrorSec: 300}, nil, &fakeEnqueuer{}, nil)
 
 	// When
 	p.WalkAndEnqueue(n)
 
-	// Then
+	// Then — the node is handed to the reminder queue and the state stays
+	// running: timeout starts reminding, it must never produce error.
 	live, _ := s.Find("a")
-	if live.State != sheet.StateError {
-		t.Fatalf("state = %q, want error", live.State)
+	if live.State != sheet.StateRunning {
+		t.Fatalf("state = %q, want running (timeout must not error)", live.State)
+	}
+	if len(enq.ids) != 1 || enq.ids[0] != "a" {
+		t.Fatalf("enqueued %v, want [a]", enq.ids)
+	}
+	// The timeout activity record is written by the reminder queue on first
+	// dispatch, not by the poller.
+	if got := activity.Entries("a"); len(got) != 0 {
+		t.Fatalf("poller activity = %#v, want none", got)
 	}
 }
 

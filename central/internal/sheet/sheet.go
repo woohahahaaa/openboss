@@ -675,8 +675,8 @@ func (s *Sheet) removeLocked(n *Node) {
 }
 
 // RemoveFinished evicts every node belonging to the given agent whose state is
-// error or deleted, together with its subtree. Pass an empty agent to purge
-// across all agents. Returns how many nodes were removed.
+// error, deleted, or archived, together with its subtree. Pass an empty agent
+// to purge across all agents. Returns how many nodes were removed.
 func (s *Sheet) RemoveFinished(agent string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -686,7 +686,7 @@ func (s *Sheet) RemoveFinished(agent string) int {
 		if n == nil {
 			return
 		}
-		if (n.State == StateError || n.State == StateDeleted) &&
+		if (n.State == StateError || n.State == StateDeleted || n.State == StateArchived) &&
 			(agent == "" || n.Agent == agent) {
 			doomed = append(doomed, n.SessionID)
 		}
