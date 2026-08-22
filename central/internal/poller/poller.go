@@ -35,7 +35,8 @@ type PollerCfg struct {
 	// earlier requests have completed.
 	BatchIntervalMs int
 	// RequestTimeoutSec bounds each bridge request.
-	RequestTimeoutSec int
+	RequestTimeoutSec  int
+	InactivityErrorSec int
 }
 
 // SheetAPI is the narrow view the Poller needs on the activity sheet.
@@ -52,6 +53,7 @@ type SheetAPI interface {
 	// MarkPollResult records the outcome of the most recent poll for a node.
 	// ok=true clears the failure counter; ok=false increments it and stores status.
 	MarkPollResult(id, status string, ok bool)
+	MarkInactivityError(id string)
 	// UpdateSessionName overwrites the dynamic name on a node.
 	UpdateSessionName(id, name string)
 	// UpdateSessionModel overwrites the model on a node.
@@ -140,6 +142,9 @@ func New(s SheetAPI, b BridgeAPI, cfg PollerCfg, ov OverridesAPI, eq Enqueuer, l
 	if cfg.PauseGraceMin <= 0 {
 		cfg.PauseGraceMin = 5
 	}
+	if cfg.InactivityErrorSec <= 0 {
+		cfg.InactivityErrorSec = cfg.PollIntervalSec
+	}
 	return &Poller{
 		sheet:     s,
 		bridge:    b,
@@ -192,7 +197,7 @@ func (p *Poller) pollOnce(ctx context.Context) {
 	}
 
 	// 1) Collect every session ID via DFS so we can issue parallel polls.
-	allIDs := collectIDs(snapshot)
+	allIDs := collectRunningIDs(snapshot)
 	if len(allIDs) == 0 {
 		return
 	}
@@ -257,7 +262,6 @@ batchLoop:
 	// 3) Record poll outcomes on the sheet.
 	for r := range results {
 		if r.err != nil {
-			p.sheet.MarkPollResult(r.id, "error", false)
 			if p.decisions != nil {
 				p.decisions.Add(agentByID[r.id], r.id, "poll_error", r.err.Error())
 			}
@@ -268,13 +272,6 @@ batchLoop:
 			p.sheet.MarkPollResult(r.id, "not_found", false)
 			if p.decisions != nil {
 				p.decisions.Add(agentByID[r.id], r.id, "poll", "not_found")
-			}
-			continue
-		}
-		if r.session.Archived != nil && *r.session.Archived > 0 {
-			p.sheet.MarkPollResult(r.id, "archived", false)
-			if p.decisions != nil {
-				p.decisions.Add(agentByID[r.id], r.id, "poll", "archived")
 			}
 			continue
 		}
@@ -324,6 +321,9 @@ func (p *Poller) WalkAndEnqueue(n *sheet.Node) {
 	for _, child := range n.Children {
 		p.WalkAndEnqueue(child)
 	}
+	if n.State == sheet.StateError || n.State == sheet.StateDeleted {
+		return
+	}
 
 	deadline := n.PausedAt
 	if n.SickAt > deadline {
@@ -355,18 +355,50 @@ func (p *Poller) WalkAndEnqueue(n *sheet.Node) {
 		}
 	}
 
-	n.LastActivityAgo += p.cfg.PollIntervalSec
+	if n.State == sheet.StateRunning && p.cfg.InactivityErrorSec > 0 && n.LastActivityAgo >= p.cfg.InactivityErrorSec {
+		p.sheet.MarkInactivityError(n.SessionID)
+		return
+	}
 
 	// Reminder gate from the design: quiet AND not yet capped AND leaf.
 	if n.LastActivityAgo >= n.QuietSeconds &&
 		n.ReminderedCount < p.cfg.ReminderLimit &&
-		len(n.Children) == 0 {
+		!hasLiveChildren(n.Children) {
 		p.enqueuer.Enqueue(n)
 		if p.decisions != nil {
 			p.decisions.Add(n.Agent, n.SessionID, "enqueue",
 				fmt.Sprintf("quiet %ds>=%ds count=%d limit=%d", n.LastActivityAgo, n.QuietSeconds, n.ReminderedCount, p.cfg.ReminderLimit))
 		}
 	}
+}
+
+func hasLiveChildren(children []*sheet.Node) bool {
+	for _, child := range children {
+		if child != nil && (child.State == sheet.StateRunning || (child.State == "" && child.PausedAt == 0 && child.SickAt == 0 && child.MissingAt == 0)) {
+			return true
+		}
+	}
+	return false
+}
+
+func collectRunningIDs(roots []*sheet.Node) []string {
+	var out []string
+	var walk func(*sheet.Node)
+	walk = func(n *sheet.Node) {
+		if n == nil {
+			return
+		}
+		if n.State == sheet.StateRunning {
+			out = append(out, n.SessionID)
+		}
+		for _, child := range n.Children {
+			walk(child)
+		}
+	}
+	for _, root := range roots {
+		walk(root)
+	}
+	return out
 }
 
 // collectIDs walks the tree depth-first and returns every node's session ID.

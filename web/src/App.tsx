@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { DebugTablePage } from '@/components/debug/DebugTable';
 import { AppShell } from '@/components/AppShell';
 import { AgentSidebar } from '@/components/AgentSidebar';
 import { HelpBar } from '@/components/HelpBar';
@@ -20,6 +22,10 @@ type ModalKind = 'settings' | 'notifications' | null;
 const EXPAND_KEY = 'wogo.expandedAgent';
 
 export function App() {
+    const { pathname } = useLocation();
+    if (pathname === '/debug') {
+        return <DebugTablePage />;
+    }
     return (
         <NotificationsProvider>
             <AppInner />

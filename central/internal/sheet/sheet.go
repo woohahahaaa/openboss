@@ -15,6 +15,15 @@ import (
 // StatusOK is the LastQueryStatus value for a node whose last poll succeeded.
 const StatusOK = "ok"
 
+// Lifecycle states describe Central's authoritative view of a session.
+const (
+	StateRunning = "running"
+	StatePaused  = "paused"
+	StateSick    = "sick"
+	StateError   = "error"
+	StateDeleted = "deleted"
+)
+
 // defaultPauseHoldSec is how long a paused session stays paused despite
 // incoming active events, so trailing activity right after a pause cannot
 // instantly revive it. 0 disables the window: any active event revives.
@@ -48,6 +57,10 @@ type Node struct {
 	ReminderedCount int `json:"reminderedCount"`
 	// LastQueryStatus is the outcome of the most recent poll ("ok", "error", ...).
 	LastQueryStatus string `json:"lastQueryStatus,omitempty"`
+	// State is Central's authoritative lifecycle state.
+	State string `json:"state"`
+	// LastValidAt is the unix-seconds timestamp of the last confirmed activity.
+	LastValidAt int64 `json:"lastValidAt"`
 	// PausedAt is the unix-seconds timestamp when the session was paused via
 	// wogo_pause; 0 means not paused. While paused the node is exempt from
 	// reminders and is removed after the pause grace period unless new
@@ -66,9 +79,6 @@ type Node struct {
 	Parent *Node `json:"-"`
 	// Children are the sub-sessions spawned by this session.
 	Children []*Node `json:"children,omitempty"`
-
-	// lastActivityAt is the unix-seconds timestamp of the last activity.
-	lastActivityAt int64
 
 	// Frozen marks a parent whose own clock is suspended: it has at least one
 	// child still in Normal state (running or recently active). Frozen
@@ -149,7 +159,7 @@ func (s *Sheet) SetLastActivityAt(id string, ts int64) bool {
 	if !ok {
 		return false
 	}
-	n.lastActivityAt = ts
+	n.LastValidAt = ts
 	return true
 }
 
@@ -260,10 +270,13 @@ func cloneNode(n *Node, parent *Node, now int64) *Node {
 
 // ageOf returns the idle seconds of n relative to now.
 func ageOf(n *Node, now int64) int {
-	if n.lastActivityAt <= 0 {
+	if n.State != "" && n.State != StateRunning {
+		return 0
+	}
+	if n.LastValidAt <= 0 {
 		return n.LastActivityAgo
 	}
-	d := now - n.lastActivityAt
+	d := now - n.LastValidAt
 	if d < 0 {
 		return 0
 	}
@@ -312,7 +325,7 @@ func (s *Sheet) RecomputeFrozen() {
 			if walk(c) {
 				frozen = true
 			}
-			if !c.isDead() {
+			if c.State == StateRunning && c.PausedAt == 0 && c.SickAt == 0 && c.MissingAt == 0 {
 				frozen = true
 			}
 		}
@@ -331,7 +344,7 @@ func (n *Node) isDead() bool {
 	if n == nil {
 		return true
 	}
-	return n.PausedAt > 0 || n.SickAt > 0 || n.MissingAt > 0
+	return n.State != StateRunning || n.PausedAt > 0 || n.SickAt > 0 || n.MissingAt > 0
 }
 
 // Find returns the live node for a session ID.
@@ -397,9 +410,12 @@ func (s *Sheet) upsertActiveLocked(agent, id string, ancestors []string, now int
 			// while this node stays frozen.
 			continue
 		}
-		cur.lastActivityAt = now
+		cur.LastValidAt = now
 		cur.LastActivityAgo = 0
 		cur.LastQueryStatus = StatusOK
+		if cur.State == StateError || cur.State == StateDeleted || cur.State == "" {
+			cur.State = StateRunning
+		}
 		// Reminder count is NOT cleared here: resetting the reminder episode
 		// is a separate action (ResetReminder) with its own trigger
 		// conditions, applied by the caller.
@@ -422,7 +438,8 @@ func (s *Sheet) ensureLocked(id string, parent *Node, now int64) *Node {
 		SessionID:       id,
 		QuietSeconds:    s.quietFor(id),
 		LastQueryStatus: StatusOK,
-		lastActivityAt:  now,
+		State:           StateRunning,
+		LastValidAt:     now,
 	}
 	if parent != nil {
 		n.Parent = parent
@@ -455,10 +472,7 @@ func removeChild(list []*Node, target *Node) []*Node {
 	return out
 }
 
-// MarkPollResult records the outcome of the most recent poll for a session.
-// ok=true clears the missing timestamp and the failure counter; ok=false with
-// a "not_found"/"archived" status stamps MissingAt the first time, starting the
-// eviction grace period.
+// MarkPollResult records authoritative poll results without treating a query as activity.
 func (s *Sheet) MarkPollResult(id, status string, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -466,17 +480,37 @@ func (s *Sheet) MarkPollResult(id, status string, ok bool) {
 	if !found {
 		return
 	}
-	n.LastQueryStatus = status
 	if ok {
-		n.MissingAt = 0
+		n.LastQueryStatus = status
 		return
 	}
-	// "not_found"/"archived"/"error" all mean the session is currently
-	// unreachable. Stamp MissingAt the first time so it enters the same
-	// grace window as paused sessions and is evicted once the window elapses,
-	// instead of staying on the sheet in an error state forever.
-	if (status == "not_found" || status == "archived" || status == "error") && n.MissingAt == 0 {
-		n.MissingAt = s.nowFn()
+	if status == "not_found" {
+		n.State = StateDeleted
+		n.LastQueryStatus = status
+	}
+}
+
+// MarkPollError transitions a running session to error after its global idle
+// threshold elapses. It leaves poll diagnostics and valid activity untouched.
+func (s *Sheet) MarkPollError(id string, now int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok && n.State == StateRunning {
+		n.State = StateError
+	}
+}
+
+// MarkInactivityError transitions a running session to the terminal error state.
+func (s *Sheet) MarkInactivityError(id string) {
+	s.MarkPollError(id, 0)
+}
+
+// MarkDeleted retains a session whose poll returned not-found.
+func (s *Sheet) MarkDeleted(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.State = StateDeleted
 	}
 }
 
@@ -529,6 +563,7 @@ func (s *Sheet) Pause(id string, now int64) {
 			return
 		}
 		n.PausedAt = now
+		n.State = StatePaused
 	}
 }
 
@@ -543,6 +578,7 @@ func (s *Sheet) MarkSick(id string, now int64) {
 	if n, ok := s.index[id]; ok {
 		n.PausedAt = 0
 		n.SickAt = now
+		n.State = StateSick
 	}
 }
 
@@ -557,6 +593,7 @@ func (s *Sheet) Revive(id string) {
 	if n, ok := s.index[id]; ok {
 		n.PausedAt = 0
 		n.SickAt = 0
+		n.State = StateRunning
 	}
 }
 

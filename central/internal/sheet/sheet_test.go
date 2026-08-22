@@ -1,9 +1,46 @@
 package sheet
 
 import (
+	"encoding/json"
 	"sync"
 	"testing"
 )
+
+func TestLifecycleStateAndValidActivity(t *testing.T) {
+	s := New(5, nil)
+	s.SetNowFn(func() int64 { return 2000 })
+	n := s.UpsertActive("a", nil, 1000)
+	if n.State != StateRunning || n.LastValidAt != 1000 {
+		t.Fatalf("initial lifecycle = (%q,%d)", n.State, n.LastValidAt)
+	}
+	s.MarkInactivityError("a")
+	if n.State != StateError || n.LastValidAt != 1000 {
+		t.Fatalf("error lifecycle = (%q,%d)", n.State, n.LastValidAt)
+	}
+	s.UpsertActive("a", nil, 1800)
+	if n.State != StateRunning || n.LastValidAt != 1800 {
+		t.Fatalf("revived lifecycle = (%q,%d)", n.State, n.LastValidAt)
+	}
+	s.Pause("a", 1900)
+	s.UpsertActive("a", nil, 2000)
+	if n.State != StatePaused {
+		t.Fatalf("activity cleared paused state: %q", n.State)
+	}
+	data, err := json.Marshal(n)
+	if err != nil || string(data) == "" {
+		t.Fatalf("marshal node: %v", err)
+	}
+}
+
+func TestNonRunningAgeFreezes(t *testing.T) {
+	s := New(5, nil)
+	s.SetNowFn(func() int64 { return 2000 })
+	s.UpsertActive("a", nil, 1000)
+	s.Pause("a", 1500)
+	if got := s.Snapshot()[0].LastActivityAgo; got != 0 {
+		t.Fatalf("paused age = %d, want 0", got)
+	}
+}
 
 // fakeOverrides is a QuietLookup backed by a map.
 type fakeOverrides map[string]int
@@ -25,8 +62,65 @@ func TestUpsertActiveCreatesRootWithDefaultQuiet(t *testing.T) {
 	if n.LastQueryStatus != StatusOK {
 		t.Fatalf("status = %q, want %q", n.LastQueryStatus, StatusOK)
 	}
+	if n.State != StateRunning || n.LastValidAt != 1000 {
+		t.Fatalf("lifecycle = state:%q lastValidAt:%d, want running:1000", n.State, n.LastValidAt)
+	}
 	if got := s.Len(); got != 1 {
 		t.Fatalf("Len = %d, want 1", got)
+	}
+}
+
+func TestUpsertActiveRevivesOnlyErrorAndDeletedStates(t *testing.T) {
+	// Given
+	s := New(5, nil)
+	s.UpsertActive("error", nil, 1000)
+	s.UpsertActive("deleted", nil, 1000)
+	s.UpsertActive("paused", nil, 1000)
+	s.UpsertActive("sick", nil, 1000)
+	s.MarkInactivityError("error")
+	s.MarkDeleted("deleted")
+	s.Pause("paused", 1100)
+	s.MarkSick("sick", 1100)
+
+	// When
+	for _, id := range []string{"error", "deleted", "paused", "sick"} {
+		s.UpsertActive(id, nil, 1200)
+	}
+
+	// Then
+	for _, id := range []string{"error", "deleted"} {
+		n, _ := s.Find(id)
+		if n.State != StateRunning || n.LastValidAt != 1200 {
+			t.Fatalf("%s lifecycle = state:%q lastValidAt:%d, want running:1200", id, n.State, n.LastValidAt)
+		}
+	}
+	for _, id := range []string{"paused", "sick"} {
+		n, _ := s.Find(id)
+		if n.State == StateRunning {
+			t.Fatalf("%s was revived by ordinary activity", id)
+		}
+	}
+}
+
+func TestNonRunningNodeAgeIsZeroAndDoesNotFreezeParent(t *testing.T) {
+	// Given
+	s := New(5, nil)
+	s.SetNowFn(func() int64 { return 2000 })
+	s.UpsertActive("parent", nil, 1000)
+	s.UpsertActive("child", []string{"parent"}, 1000)
+	s.MarkDeleted("child")
+
+	// When
+	s.RecomputeFrozen()
+	parent, _ := s.Find("parent")
+	child, _ := s.Find("child")
+
+	// Then
+	if parent.Frozen {
+		t.Fatal("deleted child must not freeze parent")
+	}
+	if child.LastActivityAgo != 0 {
+		t.Fatalf("deleted child age = %d, want 0", child.LastActivityAgo)
 	}
 }
 
@@ -112,7 +206,7 @@ func TestUpsertActiveBuildsMultiLevelAncestorChain(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing node %s", id)
 		}
-		if n.lastActivityAt != 1000 {
+		if n.LastValidAt != 1000 {
 			t.Fatalf("%s activity not stamped: %+v", id, n)
 		}
 	}
@@ -132,14 +226,18 @@ func TestUpsertActiveTruncatesAtSelfReference(t *testing.T) {
 }
 
 func TestMarkPollResult(t *testing.T) {
+	// Given
 	s := New(5, nil)
 	s.UpsertActive("a", nil, 1000)
 
+	// When
 	s.MarkPollResult("a", "error", false)
 	s.MarkPollResult("a", "error", false)
 	n, _ := s.Find("a")
-	if n.LastQueryStatus != "error" {
-		t.Fatalf("after failures: %+v", n)
+
+	// Then
+	if n.LastQueryStatus != StatusOK || n.State != StateRunning || n.LastValidAt != 1000 {
+		t.Fatalf("query failures mutated node: %+v", n)
 	}
 
 	s.MarkPollResult("a", "ok", true)
@@ -360,8 +458,8 @@ func TestUpsertActiveHoldsPauseWithinWindow(t *testing.T) {
 		t.Fatalf("PausedAt = %d, want 2000 (held inside window)", n.PausedAt)
 	}
 	// Activity time still refreshes so idle timing stays correct.
-	if n.lastActivityAt != 2005 {
-		t.Fatalf("lastActivityAt = %d, want 2005", n.lastActivityAt)
+	if n.LastValidAt != 2005 {
+		t.Fatalf("lastValidAt = %d, want 2005", n.LastValidAt)
 	}
 	n.ReminderedCount = 3
 	s.UpsertActive("a", nil, 2007)
@@ -465,49 +563,50 @@ func TestSnapshotExposesPausedAt(t *testing.T) {
 	}
 }
 
-func TestMarkPollResultSetsAndClearsMissingAt(t *testing.T) {
+func TestMarkPollResultDeletesOnlyConfirmedNotFound(t *testing.T) {
+	// Given
 	s := New(5, nil)
+	s.SetNowFn(func() int64 { return 2000 })
 	s.UpsertActive("a", nil, 1000)
 
+	// When
 	s.MarkPollResult("a", "not_found", false)
 	n, _ := s.Find("a")
-	if n.MissingAt == 0 {
-		t.Fatal("MissingAt not stamped on first not_found")
-	}
-	first := n.MissingAt
 
-	// Repeated failures keep the original timestamp (no reset).
-	s.MarkPollResult("a", "not_found", false)
-	n, _ = s.Find("a")
-	if n.MissingAt != first {
-		t.Fatalf("MissingAt = %d, want %d (kept on repeated failures)", n.MissingAt, first)
+	// Then
+	if n.State != StateDeleted {
+		t.Fatalf("state = %q, want %q", n.State, StateDeleted)
+	}
+	if n.LastValidAt != 1000 {
+		t.Fatalf("lastValidAt = %d, want unchanged 1000", n.LastValidAt)
 	}
 
-	// A successful poll revives the session.
 	s.MarkPollResult("a", "ok", true)
 	n, _ = s.Find("a")
-	if n.MissingAt != 0 {
-		t.Fatalf("MissingAt = %d, want 0 after revival", n.MissingAt)
+	if n.State != StateDeleted || n.LastValidAt != 1000 {
+		t.Fatalf("successful poll revived terminal session: %+v", n)
+	}
+
+	s.UpsertActive("a", nil, 3000)
+	n, _ = s.Find("a")
+	if n.State != StateRunning || n.LastValidAt != 3000 {
+		t.Fatalf("activity did not revive terminal session: %+v", n)
 	}
 }
 
-func TestMarkPollResultArchivedAlsoStampsMissingAt(t *testing.T) {
+func TestMarkPollResultPreservesStateForArchivedAndQueryErrors(t *testing.T) {
+	// Given
 	s := New(5, nil)
 	s.UpsertActive("a", nil, 1000)
+
+	// When
 	s.MarkPollResult("a", "archived", false)
-	n, _ := s.Find("a")
-	if n.MissingAt == 0 {
-		t.Fatal("archived should stamp MissingAt")
-	}
-}
-
-func TestMarkPollResultErrorStampsMissingAt(t *testing.T) {
-	s := New(5, nil)
-	s.UpsertActive("a", nil, 1000)
 	s.MarkPollResult("a", "error", false)
 	n, _ := s.Find("a")
-	if n.MissingAt == 0 {
-		t.Fatal("error should stamp MissingAt so the session enters the eviction grace window")
+
+	// Then
+	if n.State != StateRunning || n.LastValidAt != 1000 || n.LastQueryStatus != StatusOK {
+		t.Fatalf("non-authoritative poll result mutated lifecycle: %+v", n)
 	}
 }
 
@@ -620,7 +719,7 @@ func TestUpsertActiveLeavesFrozenParentUntouched(t *testing.T) {
 	}
 	// Rewind the parent so we can detect that the active event would
 	// otherwise have reset its lastActivityAt.
-	parent.lastActivityAt = 500
+	parent.LastValidAt = 500
 	parent.LastActivityAgo = 999
 	parent.ReminderedCount = 7
 

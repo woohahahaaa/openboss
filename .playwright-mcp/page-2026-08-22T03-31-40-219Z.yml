@@ -1,0 +1,58 @@
+- generic [ref=f3e3]:
+  - generic [ref=f3e4]:
+    - generic [ref=f3e5]: WOGO session 状态表 · debug
+    - generic [ref=f3e6]: 4 session · 1s 刷新
+    - generic [ref=f3e7]: 排序：lastValidAt ↓
+  - table [ref=f3e9]:
+    - rowgroup [ref=f3e10]:
+      - row [ref=f3e11]:
+        - columnheader "agent" [ref=f3e12] [cursor=pointer]
+        - columnheader "session name" [ref=f3e13] [cursor=pointer]
+        - columnheader "sessionID" [ref=f3e14] [cursor=pointer]
+        - columnheader "state" [ref=f3e15] [cursor=pointer]
+        - columnheader "lastValidAt↓" [ref=f3e16] [cursor=pointer]
+        - columnheader "age" [ref=f3e17] [cursor=pointer]
+        - columnheader "quiet" [ref=f3e18] [cursor=pointer]
+        - columnheader "remind" [ref=f3e19] [cursor=pointer]
+        - columnheader "query" [ref=f3e20] [cursor=pointer]
+    - rowgroup [ref=f3e21]:
+      - row [ref=f3e22]:
+        - cell "opencode" [ref=f3e23]
+        - cell "Central Session 状态与生命周期管理" [ref=f3e24]
+        - cell "ses_fdab5e1d7ffeoQhtLpi5gVYoJP" [ref=f3e25]
+        - cell "running" [ref=f3e26]
+        - cell "11:31:39" [ref=f3e28]
+        - cell "1s" [ref=f3e29]
+        - cell "5min" [ref=f3e30]
+        - cell "0" [ref=f3e31]
+        - cell "ok" [ref=f3e32]
+      - row [ref=f3e33]:
+        - cell "opencode" [ref=f3e34]
+        - cell "无亲和性时请求入口固定不切换" [ref=f3e35]
+        - cell "ses_fdb6a2ed3ffej1qEDJT97kafCw" [ref=f3e36]
+        - cell "running" [ref=f3e37]
+        - cell "11:31:37" [ref=f3e39]
+        - cell "3s" [ref=f3e40]
+        - cell "5min" [ref=f3e41]
+        - cell "0" [ref=f3e42]
+        - cell "ok" [ref=f3e43]
+      - row [ref=f3e44]:
+        - cell "opencode" [ref=f3e45]
+        - cell "耗时列宽度异常调查" [ref=f3e46]
+        - cell "ses_fd8c8e7b3ffe7sgxxubhtyWb3j" [ref=f3e47]
+        - cell "paused" [ref=f3e48]
+        - cell "11:27:47" [ref=f3e50]
+        - cell "0s" [ref=f3e51]
+        - cell "5min" [ref=f3e52]
+        - cell "0" [ref=f3e53]
+        - cell "ok" [ref=f3e54]
+      - row [ref=f3e55]:
+        - cell "opencode" [ref=f3e56]
+        - cell "修 WOGO 提醒计数器和状态显示 bug" [ref=f3e57]
+        - cell "ses_fdb020876ffewVsKnLpKPeiKKG" [ref=f3e58]
+        - cell "error" [ref=f3e59]
+        - cell "10:52:12" [ref=f3e61]
+        - cell "0s" [ref=f3e62]
+        - cell "5min" [ref=f3e63]
+        - cell "0" [ref=f3e64]
+        - cell "ok" [ref=f3e65]

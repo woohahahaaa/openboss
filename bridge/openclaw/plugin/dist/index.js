@@ -15,11 +15,13 @@ import { DisposeBag } from "./disposable.js";
 import { makeEventHook } from "./events.js";
 import { makePauseSuppressor } from "./pause-suppressor.js";
 import { OpenClawRuntimeAdapter } from "./openclaw.js";
+import { makeReminderCorrelationTracker } from "./reminder-correlation.js";
 import { FRAME, } from "./protocol/protocol.js";
 import { BridgeState } from "./state.js";
 import { makeWogoPauseTool } from "./tools/wogo-pause.js";
 import { makeWogoTool } from "./tools/wogo.js";
 import { WsClient } from "./wsclient.js";
+export { makeReminderCorrelationTracker } from "./reminder-correlation.js";
 const DEFAULT_CENTRAL_PORT = 18799;
 const HEARTBEAT_INTERVAL_MS = 12_000;
 const PORT_FILE = join(homedir(), ".wogo", "port");
@@ -37,7 +39,8 @@ const ABILITIES = [
 ];
 export function createBridgeSessionHooks(deps) {
     const suppressor = makePauseSuppressor();
-    const handleEvent = makeEventHook({ send: deps.send, suppressor, directory: deps.directory });
+    const reminderCorrelation = deps.reminderCorrelation ?? makeReminderCorrelationTracker();
+    const handleEvent = makeEventHook({ send: deps.send, suppressor, directory: deps.directory, reminderCorrelation });
     return {
         eventHook(event, ctx, origin = hookOriginFrom(event)) {
             return handleEvent(event, ctx, origin);
@@ -70,7 +73,7 @@ function sharedWs() {
     const g = globalThis;
     let ref = g[SHARED_WS_KEY];
     if (ref === undefined) {
-        ref = { ws: null };
+        ref = { ws: null, reminderCorrelation: makeReminderCorrelationTracker() };
         g[SHARED_WS_KEY] = ref;
     }
     return ref;
@@ -84,7 +87,7 @@ const entry = definePluginEntry({
         const bag = new DisposeBag();
         const shared = sharedWs();
         if (shared.ws === null) {
-            shared.ws = wireBridge(api, bag);
+            shared.ws = wireBridge(api, bag, shared.reminderCorrelation);
             const heartbeat = setInterval(() => {
                 shared.ws?.send({
                     type: FRAME.Heartbeat,
@@ -105,6 +108,7 @@ const entry = definePluginEntry({
             send: (env) => ws.send(env),
             directory: api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api)),
             request: (env, responseType) => ws.request(env, responseType),
+            reminderCorrelation: shared.reminderCorrelation,
         });
         api.on("message_received", (event, ctx) => hooks.eventHook(event, ctx, "message_received"));
         api.on("message_sent", (event, ctx) => hooks.eventHook(event, ctx, "message_sent"));
@@ -184,7 +188,7 @@ Object.defineProperty(entry, toolPluginMetadataSymbol, {
 });
 export default entry;
 /** Build the WS connection and wire Central → OpenClaw frame dispatch. */
-function wireBridge(api, bag) {
+function wireBridge(api, bag, reminderCorrelation) {
     const workspaceDir = api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api));
     const port = discoverPortSync();
     const wsURL = `ws://127.0.0.1:${port}/bridge`;
@@ -206,7 +210,7 @@ function wireBridge(api, bag) {
         onMessage: () => undefined,
         onClose: () => state.setOffline(),
     });
-    wireIncoming(ws, oc, state);
+    wireIncoming(ws, oc, state, reminderCorrelation);
     ws.start();
     return ws;
 }
@@ -232,12 +236,14 @@ function onSocketOpen(state, ws) {
         state.setOffline();
 }
 /** Central → Bridge frame dispatch. */
-export function wireIncoming(ws, oc, state) {
+export function wireIncoming(ws, oc, state, reminderCorrelation = makeReminderCorrelationTracker()) {
     ws.on(FRAME.Welcome, (env) => {
         state.setOnline(env.payload.token);
     });
     ws.on(FRAME.Remind, (env) => {
         const p = env.payload;
+        const runId = randomUUID();
+        reminderCorrelation.register(p.sessionID, p.text, runId);
         return tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
             ws.send({
                 type: FRAME.RemindAck,
@@ -245,7 +251,15 @@ export function wireIncoming(ws, oc, state) {
                 ts: nowSec(),
                 payload: { sessionID: p.sessionID, requestID: env.id ?? p.requestID },
             });
-            await oc.promptAsync(p.sessionID, [{ type: "text", text: p.text }]);
+            try {
+                const accepted = await oc.promptAsync(p.sessionID, [{ type: "text", text: p.text }], { runId });
+                if (!accepted)
+                    reminderCorrelation.clear(p.sessionID, runId);
+            }
+            catch (error) {
+                reminderCorrelation.clear(p.sessionID, runId);
+                throw error;
+            }
         }, env.id);
     });
     ws.on(FRAME.Abort, async (env) => {

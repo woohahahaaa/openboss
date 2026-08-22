@@ -19,6 +19,7 @@ import { DisposeBag } from "./disposable.js";
 import { makeEventHook, type HookCtx, type HookOrigin } from "./events.js";
 import { makePauseSuppressor } from "./pause-suppressor.js";
 import { OpenClawRuntimeAdapter, type OpenClawAdapter } from "./openclaw.js";
+import { makeReminderCorrelationTracker, type ReminderCorrelationTracker } from "./reminder-correlation.js";
 import {
   FRAME,
   type FrameType,
@@ -45,6 +46,8 @@ import { BridgeState } from "./state.js";
 import { makeWogoPauseTool } from "./tools/wogo-pause.js";
 import { makeWogoTool } from "./tools/wogo.js";
 import { WsClient } from "./wsclient.js";
+
+export { makeReminderCorrelationTracker } from "./reminder-correlation.js";
 
 const DEFAULT_CENTRAL_PORT = 18799;
 const HEARTBEAT_INTERVAL_MS = 12_000;
@@ -75,11 +78,13 @@ export interface BridgeSessionHooksDeps {
   readonly directory: string;
   readonly send: SendFrame;
   readonly request: RequestFrame;
+  readonly reminderCorrelation?: ReminderCorrelationTracker;
 }
 
 export function createBridgeSessionHooks(deps: BridgeSessionHooksDeps): BridgeSessionHooks {
   const suppressor = makePauseSuppressor();
-  const handleEvent = makeEventHook({ send: deps.send, suppressor, directory: deps.directory });
+  const reminderCorrelation = deps.reminderCorrelation ?? makeReminderCorrelationTracker();
+  const handleEvent = makeEventHook({ send: deps.send, suppressor, directory: deps.directory, reminderCorrelation });
   return {
     eventHook(event, ctx, origin = hookOriginFrom(event)) {
       return handleEvent(event, ctx, origin);
@@ -115,13 +120,14 @@ const SHARED_WS_KEY = "__wogo_shared_ws__";
 
 type SharedWsRef = {
   ws: WsClient | null;
+  reminderCorrelation: ReminderCorrelationTracker;
 };
 
 function sharedWs(): SharedWsRef {
   const g = globalThis as Record<string, unknown>;
   let ref = g[SHARED_WS_KEY] as SharedWsRef | undefined;
   if (ref === undefined) {
-    ref = { ws: null };
+    ref = { ws: null, reminderCorrelation: makeReminderCorrelationTracker() };
     g[SHARED_WS_KEY] = ref;
   }
   return ref;
@@ -137,7 +143,7 @@ const entry = definePluginEntry({
     const bag = new DisposeBag();
     const shared = sharedWs();
     if (shared.ws === null) {
-      shared.ws = wireBridge(api, bag);
+      shared.ws = wireBridge(api, bag, shared.reminderCorrelation);
       const heartbeat = setInterval(() => {
         shared.ws?.send<HeartbeatPayload>({
           type: FRAME.Heartbeat,
@@ -159,6 +165,7 @@ const entry = definePluginEntry({
       send: (env) => ws.send(env),
       directory: api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api)),
       request: (env, responseType) => ws.request(env, responseType),
+      reminderCorrelation: shared.reminderCorrelation,
     });
     api.on("message_received", (event, ctx) => hooks.eventHook(event, ctx, "message_received"));
     api.on("message_sent", (event, ctx) => hooks.eventHook(event, ctx, "message_sent"));
@@ -246,7 +253,7 @@ Object.defineProperty(entry, toolPluginMetadataSymbol, {
 export default entry;
 
 /** Build the WS connection and wire Central → OpenClaw frame dispatch. */
-function wireBridge(api: OpenClawPluginApi, bag: DisposeBag): WsClient {
+function wireBridge(api: OpenClawPluginApi, bag: DisposeBag, reminderCorrelation: ReminderCorrelationTracker): WsClient {
   const workspaceDir = api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api));
   const port = discoverPortSync();
   const wsURL = `ws://127.0.0.1:${port}/bridge`;
@@ -271,7 +278,7 @@ function wireBridge(api: OpenClawPluginApi, bag: DisposeBag): WsClient {
     onMessage: () => undefined,
     onClose: () => state.setOffline(),
   });
-  wireIncoming(ws, oc, state);
+  wireIncoming(ws, oc, state, reminderCorrelation);
   ws.start();
   return ws;
 }
@@ -302,6 +309,7 @@ export function wireIncoming(
   ws: WsClient,
   oc: OpenClawAdapter,
   state: BridgeState,
+  reminderCorrelation: ReminderCorrelationTracker = makeReminderCorrelationTracker(),
 ): void {
   ws.on(FRAME.Welcome, (env) => {
     state.setOnline((env.payload as WelcomePayload).token);
@@ -309,6 +317,8 @@ export function wireIncoming(
 
   ws.on(FRAME.Remind, (env) => {
     const p = env.payload as RemindPayload;
+    const runId = randomUUID();
+    reminderCorrelation.register(p.sessionID, p.text, runId);
     return tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
       ws.send<RemindAckPayload>({
         type: FRAME.RemindAck,
@@ -316,7 +326,13 @@ export function wireIncoming(
         ts: nowSec(),
         payload: { sessionID: p.sessionID, requestID: env.id ?? p.requestID },
       });
-      await oc.promptAsync(p.sessionID, [{ type: "text", text: p.text }]);
+      try {
+        const accepted = await oc.promptAsync(p.sessionID, [{ type: "text", text: p.text }], { runId });
+        if (!accepted) reminderCorrelation.clear(p.sessionID, runId);
+      } catch (error) {
+        reminderCorrelation.clear(p.sessionID, runId);
+        throw error;
+      }
     }, env.id);
   });
 

@@ -13,10 +13,11 @@ import {
 } from "./state.ts";
 import { makeWogoTool } from "./tools/wogo.ts";
 import { makeWogoPauseTool } from "./tools/wogo-pause.ts";
-import { makeEventHook } from "./events.ts";
+import { makeEventHook, makeReminderTracker } from "./events.ts";
 import { makePauseSuppressor } from "./pause-suppressor.ts";
 import { SdkOpenCodeAdapter } from "./opencode.ts";
 import { DisposeBag } from "./disposable.ts";
+import { wireIncoming } from "./index.ts";
 
 const baseConfig: RuntimeConfig = {
   directory: "/d",
@@ -235,17 +236,119 @@ describe("events classification", () => {
     };
   }
 
-  test("forwards message.updated as event.active", async () => {
+  test("forwards assistant and user message.updated roles as event.active", async () => {
     const h = hook();
     await h.invoke({
       type: "message.updated",
-      properties: { info: { sessionID: "S1" } },
+      properties: { info: { sessionID: "S1", role: "assistant" } },
     });
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0].type).toBe(FRAME.EventActive);
     const payload = h.sent[0].payload as { sessionID: string; directory: string };
     expect(payload.sessionID).toBe("S1");
     expect(payload.directory).toBe("/test-dir");
+
+    await h.invoke({
+      type: "message.updated",
+      properties: { info: { sessionID: "S1", role: "user" } },
+    });
+    expect(h.sent).toHaveLength(2);
+    expect((h.sent[1]?.payload as { user?: boolean }).user).toBe(true);
+  });
+
+  test("suppresses a registered reminder user message (user before text part)", async () => {
+    const sent: Envelope[] = [];
+    const tracker = makeReminderTracker();
+    tracker.register("S1", "[WOGO] reminder");
+    const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
+    const user = { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", id: "m1" } } };
+    const pending = wrapped({ event: user });
+    const part = { type: "message.part.updated", properties: { part: { sessionID: "S1", type: "text", text: "[WOGO] reminder", messageID: "m1" } } };
+    const partReady = wrapped({ event: part });
+    await Promise.all([pending, partReady]);
+    expect(sent).toHaveLength(0);
+  });
+
+  test("forwards a genuine user message arriving during a pending reminder", async () => {
+    const sent: Envelope[] = [];
+    const tracker = makeReminderTracker();
+    tracker.register("S1", "[WOGO] reminder");
+    const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
+    const user = { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", id: "m2" } } };
+    const pending = wrapped({ event: user });
+    await wrapped({ event: { type: "message.part.updated", properties: { part: { sessionID: "S1", type: "text", text: "真正的用户输入", messageID: "m2" } } } });
+    await pending;
+    expect(sent.some((e) => (e.payload as { user?: boolean }).user === true)).toBe(true);
+  });
+
+  test("forwards a genuine user message with the same text but no pending part", async () => {
+    const sent: Envelope[] = [];
+    const tracker = makeReminderTracker();
+    tracker.register("S1", "[WOGO] reminder");
+    const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
+    const event = { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", id: "m2" } } };
+    await wrapped({ event: { ...event, properties: { info: { ...event.properties.info, id: "m1" } } } });
+    await wrapped({ event: { ...event, properties: { info: { ...event.properties.info, id: "m2" } } } });
+    expect(sent).toHaveLength(2);
+    expect((sent[0]?.payload as { user?: boolean }).user).toBe(true);
+    expect((sent[1]?.payload as { user?: boolean }).user).toBe(true);
+  });
+
+  test("does not correlate a different session", async () => {
+    const tracker = makeReminderTracker();
+    tracker.register("S1", "[WOGO] reminder");
+    const h = hook();
+    const wrapped = makeEventHook({ send: (env) => { h.sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
+    await wrapped({ event: { type: "message.updated", properties: { info: { sessionID: "S2", role: "user", id: "m1", text: "[WOGO] reminder" } } } });
+    expect(h.sent).toHaveLength(1);
+  });
+
+  test("suppresses a correlated completed tool and preserves an uncorrelated tool", async () => {
+    const sent: Envelope[] = [];
+    const tracker = makeReminderTracker();
+    tracker.register("S1", "[WOGO] reminder");
+    const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
+    const userPending = wrapped({ event: { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", id: "m1" } } } });
+    await wrapped({ event: { type: "message.part.updated", properties: { part: { sessionID: "S1", type: "text", text: "[WOGO] reminder", messageID: "m1" } } } });
+    await userPending;
+    await wrapped({ event: { type: "message.part.updated", properties: { part: { sessionID: "S1", tool: "bash", state: { status: "completed" }, messageID: "m1" } } } });
+    await wrapped({ event: { type: "message.part.updated", properties: { part: { sessionID: "S1", tool: "bash", state: { status: "completed" }, messageID: "m2" } } } });
+    expect(sent).toHaveLength(1);
+    expect((sent[0]?.payload as { tool?: boolean }).tool).toBe(true);
+  });
+
+  test("clears an outstanding registration on terminal idle", async () => {
+    const sent: Envelope[] = [];
+    const tracker = makeReminderTracker();
+    tracker.register("S1", "[WOGO] reminder");
+    const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
+    await wrapped({ event: { type: "session.idle", properties: { sessionID: "S1" } } });
+    await wrapped({ event: { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", text: "[WOGO] reminder" } } } });
+    expect(sent).toHaveLength(1);
+    expect((sent[0]?.payload as { user?: boolean }).user).toBe(true);
+  });
+
+  test("clears the registration when promptAsync fails", async () => {
+    const tracker = makeReminderTracker();
+    const handlers = new Map<string, (env: Envelope) => void | Promise<void>>();
+    const ws = {
+      on: (type: string, handler: (env: Envelope) => void | Promise<void>) => handlers.set(type, handler),
+      send: () => true,
+    };
+    const oc = {
+      resolveSessionTarget: async () => undefined,
+      promptAsync: async () => { throw new Error("prompt failed"); },
+    };
+    wireIncoming(ws as never, oc as never, new BridgeState(baseConfig, baseIdentity), tracker);
+    const remind = handlers.get(FRAME.Remind);
+    expect(remind).toBeDefined();
+    await remind?.({ type: FRAME.Remind, id: "r1", ts: 1, payload: { sessionID: "S1", text: "[WOGO] reminder", requestID: "r1" } });
+
+    const sent: Envelope[] = [];
+    const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
+    await wrapped({ event: { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", text: "[WOGO] reminder" } } } });
+    expect(sent).toHaveLength(1);
+    expect((sent[0]?.payload as { user?: boolean }).user).toBe(true);
   });
 
   test("skips wogo_pause tool parts", async () => {
@@ -276,6 +379,62 @@ describe("events classification", () => {
     expect(h.sent[0].type).toBe(FRAME.EventActive);
     const payload = h.sent[0].payload as { sessionID: string };
     expect(payload.sessionID).toBe("S1");
+  });
+
+  test("only user and assistant message updates are active", async () => {
+    const h = hook();
+    await h.invoke({ type: "message.updated", properties: { info: { sessionID: "S1", role: "system" } } });
+    await h.invoke({ type: "message.updated", properties: { info: { sessionID: "S1", role: "user" } } });
+    await h.invoke({ type: "message.updated", properties: { info: { sessionID: "S1", role: "assistant" } } });
+    expect(h.sent).toHaveLength(2);
+    expect((h.sent[0]?.payload as { user?: boolean }).user).toBe(true);
+    expect((h.sent[1]?.payload as { user?: boolean }).user).toBeUndefined();
+  });
+
+  test("does not forward missing or non-conversation message roles", async () => {
+    const h = hook();
+    for (const role of [undefined, "system", "tool", "developer"]) {
+      await h.invoke({ type: "message.updated", properties: { info: { sessionID: "S1", ...(role === undefined ? {} : { role }) } } });
+    }
+    expect(h.sent).toHaveLength(0);
+  });
+
+  test("skips reasoning, synthetic, and incomplete or errored tools", async () => {
+    const h = hook();
+    for (const part of [
+      { sessionID: "S1", type: "reasoning", text: "thinking" },
+      { sessionID: "S1", type: "text", synthetic: true, text: "internal" },
+      { sessionID: "S1", tool: "bash", state: { status: "pending" } },
+      { sessionID: "S1", tool: "bash", state: { status: "error" } },
+      { sessionID: "S1", tool: "bash", state: "completed" },
+    ]) {
+      await h.invoke({ type: "message.part.updated", properties: { part } });
+    }
+    expect(h.sent).toHaveLength(0);
+  });
+
+  test("reports an SDK-shaped completed tool as tool activity", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "message.part.updated",
+      properties: { part: { sessionID: "S1", tool: "bash", state: { status: "completed", output: "ok" } } },
+    });
+    expect(h.sent).toHaveLength(1);
+    expect((h.sent[0]?.payload as { tool?: boolean }).tool).toBe(true);
+  });
+
+  test("lifecycle, command echo, and errors do not emit frames", async () => {
+    const h = hook();
+    for (const event of [
+      { type: "session.created", properties: { info: { id: "S1" } } },
+      { type: "session.updated", properties: { info: { id: "S1" } } },
+      { type: "session.compacted", properties: { sessionID: "S1" } },
+      { type: "command.executed", properties: { sessionID: "S1" } },
+      { type: "session.error", properties: { sessionID: "S1", error: { name: "MessageAbortedError" } } },
+    ]) {
+      await h.invoke(event);
+    }
+    expect(h.sent).toHaveLength(0);
   });
 
   test("session.status idle suppresses wrap-up but does NOT send event.pause", async () => {
@@ -311,20 +470,16 @@ describe("events classification", () => {
     expect(h.sent).toHaveLength(0);
   });
 
-  test("forwards session.created with parentID", async () => {
+  test("does not forward session.created with parentID", async () => {
     const h = hook({ sessions: { S1: { id: "S1" }, "S1-1": { id: "S1-1", parentID: "S1" } } });
     await h.invoke({
       type: "session.created",
       properties: { info: { id: "S1-1", parentID: "S1" } },
     });
-    expect(h.sent).toHaveLength(1);
-    const payload = h.sent[0].payload as { sessionID: string; parentID?: string; ancestors?: string[] };
-    expect(payload.sessionID).toBe("S1-1");
-    expect(payload.parentID).toBe("S1");
-    expect(payload.ancestors).toEqual(["S1"]);
+    expect(h.sent).toHaveLength(0);
   });
 
-  test("forwards session.created with multi-level ancestors chain (root first)", async () => {
+  test("does not forward session.created with multi-level ancestors chain", async () => {
     const h = hook({
       sessions: {
         S1: { id: "S1" },
@@ -336,11 +491,7 @@ describe("events classification", () => {
       type: "session.created",
       properties: { info: { id: "S1-1-1", parentID: "S1-1" } },
     });
-    expect(h.sent).toHaveLength(1);
-    const payload = h.sent[0].payload as { sessionID: string; parentID?: string; ancestors?: string[] };
-    expect(payload.sessionID).toBe("S1-1-1");
-    expect(payload.parentID).toBe("S1-1");
-    expect(payload.ancestors).toEqual(["S1", "S1-1"]);
+    expect(h.sent).toHaveLength(0);
   });
 
   test("forwards message.updated on a grandchild with the full ancestor chain", async () => {
@@ -360,6 +511,33 @@ describe("events classification", () => {
     expect(payload.sessionID).toBe("S1-1-1");
     expect(payload.ancestors).toEqual(["S1", "S1-1"]);
     expect(payload.user).toBe(true);
+  });
+
+  test("retries an ancestor lookup after a transient metadata miss", async () => {
+    const sent: Envelope[] = [];
+    let available = false;
+    const wrapped = makeEventHook({
+      send: (env) => {
+        sent.push(env);
+        return true;
+      },
+      suppressor: makePauseSuppressor(),
+      directory: "/test-dir",
+      abort: async () => true,
+      getSession: async (id) => {
+        if (!available) return undefined;
+        if (id === "child") return { id, parentID: "parent" };
+        if (id === "parent") return { id };
+        return undefined;
+      },
+    });
+
+    await wrapped({ event: { type: "message.updated", properties: { info: { sessionID: "child", role: "assistant" } } } });
+    available = true;
+    await wrapped({ event: { type: "message.updated", properties: { info: { sessionID: "child", role: "assistant" } } } });
+
+    expect((sent[0]?.payload as { ancestors?: string[] }).ancestors).toBeUndefined();
+    expect((sent[1]?.payload as { ancestors?: string[] }).ancestors).toEqual(["parent"]);
   });
 
   test("omits ancestors when session has no parent and no getSession lookup finds one", async () => {
@@ -617,19 +795,13 @@ describe("wogo command forwarding", () => {
     };
   }
 
-  test("command.executed forwards name/arguments as event.command plus active", async () => {
+  test("command.executed is a system echo and does not forward frames", async () => {
     const h = hook();
     await h.invoke({
       type: "command.executed",
       properties: { sessionID: "S1", name: "wogo", arguments: "1" },
     });
-    const types = h.sent.map((e) => e.type);
-    expect(types).toContain(FRAME.EventCommand);
-    expect(types).toContain(FRAME.EventActive);
-    const cmd = h.sent.find((e) => e.type === FRAME.EventCommand);
-    const payload = cmd?.payload as { sessionID: string; command: string; args: string };
-    expect(payload.command).toBe("wogo");
-    expect(payload.args).toBe("1");
+    expect(h.sent).toHaveLength(0);
   });
 
   test("user text /wogo 1 becomes a command directive", async () => {

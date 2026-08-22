@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Bug } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import type { CentralState } from '@/lib/types';
 import {
@@ -177,7 +178,20 @@ function VersionPanel({
 
     return (
         <div>
-            <div className="wg-section-title">版本信息</div>
+            <div className="wg-vp-head">
+                <span className="wg-section-title">版本信息</span>
+                <button
+                    type="button"
+                    className="wg-dbg-entry"
+                    title="Debug 状态表（新窗口）"
+                    aria-label="打开 Debug 状态表"
+                    onClick={() => {
+                        window.open('/debug', '_blank', 'width=1400,height=900');
+                    }}
+                >
+                    <Bug size={14} aria-hidden="true" />
+                </button>
+            </div>
             <KV k="WOGO Central" v={ownVersion} />
             {plugins === null ? (
                 <KV k="插件" v="扫描中…" />

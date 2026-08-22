@@ -1,0 +1,53 @@
+- generic [ref=e3]:
+  - generic [ref=e4]:
+    - generic [ref=e5]: WOGO session 状态表 · debug
+    - generic [ref=e6]: 4 session · 1s 刷新
+    - generic [ref=e7]: 排序：lastValidAt ↓
+  - table [ref=e9]:
+    - rowgroup [ref=e10]:
+      - row [ref=e11]:
+        - columnheader "agent" [ref=e12] [cursor=pointer]
+        - columnheader "sessionID" [ref=e13] [cursor=pointer]
+        - columnheader "state" [ref=e14] [cursor=pointer]
+        - columnheader "lastValidAt↓" [ref=e15] [cursor=pointer]
+        - columnheader "age" [ref=e16] [cursor=pointer]
+        - columnheader "quiet" [ref=e17] [cursor=pointer]
+        - columnheader "remind" [ref=e18] [cursor=pointer]
+        - columnheader "query" [ref=e19] [cursor=pointer]
+    - rowgroup [ref=e20]:
+      - row [ref=e21]:
+        - cell "opencode" [ref=e22]
+        - cell "ses_fdb6a2ed3ffej1qEDJT97kafCw" [ref=e23]
+        - cell "running" [ref=e24]
+        - cell "11:21:55" [ref=e26]
+        - cell "5s" [ref=e27]
+        - cell "5min" [ref=e28]
+        - cell "0" [ref=e29]
+        - cell "ok" [ref=e30]
+      - row [ref=e31]:
+        - cell "opencode" [ref=e32]
+        - cell "ses_fdab5e1d7ffeoQhtLpi5gVYoJP" [ref=e33]
+        - cell "running" [ref=e34]
+        - cell "11:21:35" [ref=e36]
+        - cell "25s" [ref=e37]
+        - cell "5min" [ref=e38]
+        - cell "0" [ref=e39]
+        - cell "ok" [ref=e40]
+      - row [ref=e41]:
+        - cell "opencode" [ref=e42]
+        - cell "ses_fd8c8e7b3ffe7sgxxubhtyWb3j" [ref=e43]
+        - cell "running" [ref=e44]
+        - cell "11:20:00" [ref=e46]
+        - cell "2min" [ref=e47]
+        - cell "5min" [ref=e48]
+        - cell "0" [ref=e49]
+        - cell "ok" [ref=e50]
+      - row [ref=e51]:
+        - cell "opencode" [ref=e52]
+        - cell "ses_fdb020876ffewVsKnLpKPeiKKG" [ref=e53]
+        - cell "error" [ref=e54]
+        - cell "10:52:12" [ref=e56]
+        - cell "0s" [ref=e57]
+        - cell "5min" [ref=e58]
+        - cell "0" [ref=e59]
+        - cell "ok" [ref=e60]

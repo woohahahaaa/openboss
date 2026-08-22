@@ -61,6 +61,7 @@ test("promptAsync keeps the session model resolvable when it is explicitly selec
   assert.equal(runParams.provider, "wooh-openai-c");
   assert.equal(runParams.model, "deepseek-v4-flash");
   assert.equal(runParams.config, config);
+  assert.equal(typeof runParams.runId, "string");
 });
 
 test("getSession swallows a throwing getSessionEntry and returns undefined", async () => {
@@ -104,6 +105,8 @@ test("remind acknowledges before a deferred prompt and reports its later correla
   const handlers = new Map();
   const sent = [];
   const prompt = deferred();
+  const reminderCorrelation = bridge.makeReminderCorrelationTracker();
+  let runId;
   const ws = {
     on(type, handler) {
       handlers.set(type, handler);
@@ -114,7 +117,8 @@ test("remind acknowledges before a deferred prompt and reports its later correla
     },
   };
   const adapter = {
-    promptAsync() {
+    promptAsync(_sessionID, _parts, options) {
+      runId = options.runId;
       return prompt.promise;
     },
   };
@@ -127,7 +131,7 @@ test("remind acknowledges before a deferred prompt and reports its later correla
 
   // When: the reminder arrives, then the deferred prompt rejects.
   assert.equal(typeof bridge.wireIncoming, "function", "wireIncoming must be exported for protocol regression tests");
-  bridge.wireIncoming(ws, adapter, state);
+  bridge.wireIncoming(ws, adapter, state, reminderCorrelation);
   const handleRemind = handlers.get(FRAME.Remind);
   assert.equal(typeof handleRemind, "function");
   const handling = handleRemind({
@@ -158,6 +162,75 @@ test("remind acknowledges before a deferred prompt and reports its later correla
       context: "session-42",
     },
   });
+
+  const hooks = bridge.createBridgeSessionHooks({
+    directory: "/tmp/workspace",
+    send(envelope) {
+      sent.push(envelope);
+      return true;
+    },
+    request() {
+      return true;
+    },
+    reminderCorrelation,
+  });
+  await hooks.eventHook({ sessionKey: "session-42", text: "Please continue.", runId }, undefined, "message_received");
+  assert.equal(sent.at(-1)?.type, FRAME.EventActive);
+  assert.equal(sent.at(-1)?.payload.user, true);
+});
+
+test("reminder correlation suppresses only its synthetic message and preserves genuine WOGO text", async () => {
+  // Given: a reminder registration whose runtime exposes the generated run id.
+  const handlers = new Map();
+  const sent = [];
+  let runId;
+  const reminderCorrelation = bridge.makeReminderCorrelationTracker();
+  const ws = {
+    on(type, handler) {
+      handlers.set(type, handler);
+    },
+    send(envelope) {
+      sent.push(envelope);
+      return true;
+    },
+  };
+  const adapter = {
+    async promptAsync(_sessionID, _parts, options) {
+      runId = options.runId;
+      return true;
+    },
+  };
+  const state = { claimErrorReport() { return true; }, setOnline() {} };
+  bridge.wireIncoming(ws, adapter, state, reminderCorrelation);
+  const hooks = bridge.createBridgeSessionHooks({
+    directory: "/tmp/workspace",
+    send(envelope) {
+      sent.push(envelope);
+      return true;
+    },
+    request() {
+      return true;
+    },
+    reminderCorrelation,
+  });
+
+  // When: Central injects a reminder, then OpenClaw emits its correlated hook.
+  await handlers.get(FRAME.Remind)({
+    type: FRAME.Remind,
+    id: "remind-correlated",
+    ts: 1,
+    payload: { sessionID: "session-correlated", requestID: "central-correlated", text: "[WOGO] continue" },
+  });
+  const sentBeforeSynthetic = sent.length;
+  await hooks.eventHook({ sessionKey: "session-correlated", text: "[WOGO] continue", runId }, undefined, "message_received");
+  await hooks.eventHook({ sessionKey: "session-correlated", runId }, undefined, "message_sent");
+  assert.equal(sent.length, sentBeforeSynthetic);
+  await hooks.eventHook({ type: "terminal", sessionKey: "session-correlated", runId }, undefined, "message_sent");
+  assert.equal(sent.length, sentBeforeSynthetic);
+  await hooks.eventHook({ sessionKey: "session-correlated", text: "[WOGO] continue" }, undefined, "message_received");
+  assert.equal(sent.at(-1)?.type, FRAME.EventActive);
+  assert.equal(sent.at(-1)?.payload.user, true);
+  assert.equal(typeof runId, "string");
 });
 
 test("wogo_pause and event forwarding share suppression for follow-up non-user activity", async () => {

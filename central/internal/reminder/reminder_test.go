@@ -112,6 +112,36 @@ func TestProcessSkipsPausedSession(t *testing.T) {
 	}
 }
 
+func TestProcessSkipsErrorAndDeletedSessions(t *testing.T) {
+	for _, state := range []string{sheet.StateError, sheet.StateDeleted} {
+		// Given
+		sh := sheet.New(1, nil)
+		sh.UpsertActive("a", nil, 1000)
+		if state == sheet.StateError {
+			sh.MarkInactivityError("a")
+		} else {
+			sh.MarkDeleted("a")
+		}
+		n, _ := sh.Find("a")
+		q, sender := newTestQueue(sh, 3)
+
+		// When
+		q.Enqueue(n)
+		id, ok := q.dequeue(context.Background())
+		if !ok {
+			t.Fatal("queued reminder missing")
+		}
+		q.process(context.Background(), id)
+
+		// Then
+		select {
+		case got := <-sender.reminds:
+			t.Fatalf("%s session got reminder: %q", state, got)
+		default:
+		}
+	}
+}
+
 func TestReminderLimitTriggersAbortAndRemoval(t *testing.T) {
 	sh := sheet.New(1, nil)
 	sh.UpsertActive("a", nil, 1000)

@@ -68,6 +68,112 @@ var FRAME = {
 var WOGO_PAUSE_TOOL = "wogo_pause";
 var WOGO_COMMAND_PREFIX = "/wogo";
 var WOGO_PAUSE_MARKER = "wogo_pause";
+var REMINDER_TTL_MS = 30000;
+var MAX_REMINDERS = 32;
+var PENDING_RESOLVE_MS = 500;
+function makeReminderTracker(now = Date.now) {
+  const registrations = [];
+  const prune = () => {
+    const cutoff = now();
+    for (let i = registrations.length - 1;i >= 0; i--) {
+      if (registrations[i]?.expiresAt <= cutoff)
+        registrations.splice(i, 1);
+    }
+  };
+  return {
+    register(sessionID, text) {
+      prune();
+      registrations.push({ sessionID, text, expiresAt: now() + REMINDER_TTL_MS, userConsumed: false });
+      if (registrations.length > MAX_REMINDERS)
+        registrations.splice(0, registrations.length - MAX_REMINDERS);
+    },
+    clear(sessionID) {
+      for (let i = registrations.length - 1;i >= 0; i--) {
+        if (registrations[i]?.sessionID === sessionID)
+          registrations.splice(i, 1);
+      }
+    },
+    clearTerminal(sessionID) {
+      this.clear(sessionID);
+    },
+    resolvePending(sessionID, messageID, text) {
+      const registration = registrations.find((r) => r.sessionID === sessionID && r.pendingUserID === messageID);
+      if (registration === undefined)
+        return;
+      if (text === undefined || text === registration.text) {
+        registration.userConsumed = true;
+        registration.messageID = messageID;
+        delete registration.pendingUserID;
+      }
+    },
+    matches(event) {
+      prune();
+      const info = asRecord(event.properties?.info);
+      const part = asRecord(event.properties?.part);
+      const sessionID = stringOrUndefined(info?.sessionID) ?? stringOrUndefined(part?.sessionID);
+      if (sessionID === undefined)
+        return false;
+      const messageID = stringOrUndefined(info?.id) ?? stringOrUndefined(part?.messageID);
+      const isTextPart = event.type === "message.part.updated" && stringOrUndefined(part?.type) === "text";
+      const isUser = event.type === "message.updated" && stringOrUndefined(info?.role) === "user";
+      const toolState = asRecord(part?.state);
+      const isTool = event.type === "message.part.updated" && stringOrUndefined(part?.tool) !== undefined && stringOrUndefined(toolState?.status) === "completed";
+      if (!isTextPart && !isUser && !isTool)
+        return false;
+      for (const registration of registrations) {
+        if (registration.sessionID !== sessionID)
+          continue;
+        if (isTextPart) {
+          const matchesSynthetic = stringOrUndefined(part?.text) === registration.text;
+          if (!matchesSynthetic)
+            continue;
+          if (registration.pendingUserID === messageID || registration.userConsumed && registration.messageID === messageID) {
+            registration.userConsumed = true;
+            registration.messageID = messageID;
+            delete registration.pendingUserID;
+            return true;
+          }
+          if (registration.messageID === undefined) {
+            registration.messageID = messageID;
+            registration.userConsumed = true;
+            return true;
+          }
+          continue;
+        }
+        if (isUser) {
+          if (registration.userConsumed && registration.messageID === messageID)
+            return true;
+          if (registration.userConsumed)
+            continue;
+          if (messageID === undefined)
+            continue;
+          registration.pendingUserID = messageID;
+          registration.pendingUserDeadline = now() + PENDING_RESOLVE_MS;
+          return true;
+        }
+        if (isTool && registration.userConsumed && registration.messageID === messageID) {
+          return true;
+        }
+      }
+      return false;
+    },
+    async awaitPending(sessionID, messageID) {
+      const deadline = now() + PENDING_RESOLVE_MS;
+      while (now() < deadline) {
+        const registration = registrations.find((r) => r.sessionID === sessionID && r.pendingUserID === messageID);
+        if (registration === undefined)
+          return true;
+        if (registration.userConsumed && registration.messageID === messageID)
+          return true;
+        await new Promise((resolve) => setTimeout(resolve, 16));
+      }
+      const stale = registrations.find((r) => r.sessionID === sessionID && r.pendingUserID === messageID);
+      if (stale !== undefined)
+        delete stale.pendingUserID;
+      return false;
+    }
+  };
+}
 function isUserMessage(event) {
   if (event.type !== "message.updated")
     return false;
@@ -87,7 +193,7 @@ function userMessageID(event) {
   return stringOrUndefined(info.id);
 }
 function makeEventHook(deps) {
-  const { send, suppressor, directory, abort, getSession } = deps;
+  const { send, suppressor, directory, abort, getSession, reminderTracker } = deps;
   const withDir = (payload) => ({
     ...payload,
     directory
@@ -96,10 +202,25 @@ function makeEventHook(deps) {
   const pauseSourceBySession = new Map;
   return async ({ event }) => {
     try {
+      const rawEvent = event;
+      const reminderEvent = reminderTracker?.matches(rawEvent) ?? false;
       const action = await eventActionFor(event, getSession, chainCache);
       if (action === undefined)
         return;
       const payload = withDir(action.payload);
+      if (reminderEvent) {
+        if (reminderTracker !== undefined && isUserMessage(rawEvent)) {
+          const mid = userMessageID(rawEvent);
+          if (mid !== undefined && !await reminderTracker.awaitPending(payload.sessionID, mid)) {} else {
+            return;
+          }
+        } else {
+          return;
+        }
+      }
+      if ((action.kind === "idle" || action.kind === "pause") && reminderTracker !== undefined) {
+        reminderTracker.clearTerminal(payload.sessionID);
+      }
       if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
         if (isUserMessage(event)) {
           const src = pauseSourceBySession.get(payload.sessionID);
@@ -170,7 +291,8 @@ async function resolveAncestors(startID, getSession, cache) {
     cursor = parentID;
   }
   const rootFirst = chain.reverse();
-  cache.set(startID, rootFirst);
+  if (rootFirst.length > 0)
+    cache.set(startID, rootFirst);
   return rootFirst;
 }
 async function eventActionFor(event, getSession, chainCache) {
@@ -182,7 +304,10 @@ async function eventActionFor(event, getSession, chainCache) {
       const sessionID = stringOrUndefined(info.sessionID);
       if (sessionID === undefined)
         return;
-      const isUser = stringOrUndefined(info.role) === "user";
+      const role = stringOrUndefined(info.role);
+      if (role !== "user" && role !== "assistant")
+        return;
+      const isUser = role === "user";
       const base = isUser ? { sessionID, user: true } : { sessionID };
       const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
       return ancestors.length === 0 ? { kind: "active", payload: base } : { kind: "active", payload: { ...base, ancestors } };
@@ -196,11 +321,14 @@ async function eventActionFor(event, getSession, chainCache) {
         return;
       if (stringOrUndefined(part.tool) === WOGO_PAUSE_TOOL)
         return;
-      if (stringOrUndefined(part.tool) !== undefined && part.state === "completed") {
-        const ancestors2 = await resolveAncestors(sessionID, getSession, chainCache);
-        return ancestors2.length === 0 ? { kind: "active", payload: { sessionID, tool: true } } : { kind: "active", payload: { sessionID, ancestors: ancestors2, tool: true } };
+      const toolState = asRecord(part.state);
+      if (stringOrUndefined(part.tool) !== undefined && stringOrUndefined(toolState?.status) === "completed") {
+        const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+        return ancestors.length === 0 ? { kind: "active", payload: { sessionID, tool: true } } : { kind: "active", payload: { sessionID, ancestors, tool: true } };
       }
-      if (stringOrUndefined(part.type) === "text") {
+      if (stringOrUndefined(part.tool) !== undefined)
+        return;
+      if (stringOrUndefined(part.type) === "text" && part.synthetic !== true) {
         const text = stringOrUndefined(part.text);
         if (text !== undefined && containsStandalonePauseMarker(text)) {
           return { kind: "pause", payload: { sessionID }, abort: true, sourceMessageID: stringOrUndefined(part.messageID) };
@@ -215,25 +343,17 @@ async function eventActionFor(event, getSession, chainCache) {
             return ancestors2.length === 0 ? { kind: "command", payload: { sessionID, command: "wogo", args } } : { kind: "command", payload: { sessionID, command: "wogo", args, ancestors: ancestors2 } };
           }
         }
+        const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+        return ancestors.length === 0 ? { kind: "active", payload: { sessionID } } : { kind: "active", payload: { sessionID, ancestors } };
       }
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-      return ancestors.length === 0 ? { kind: "active", payload: { sessionID } } : { kind: "active", payload: { sessionID, ancestors } };
+      return;
     }
     case "session.created":
-    case "session.updated": {
-      const info = asRecord(event.properties?.info);
-      if (info === undefined)
-        return;
-      const sessionID = stringOrUndefined(info.id);
-      if (sessionID === undefined)
-        return;
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-      if (ancestors.length === 0) {
-        return { kind: "active", payload: { sessionID } };
-      }
-      const parentID = ancestors[ancestors.length - 1];
-      return { kind: "active", payload: { sessionID, parentID, ancestors } };
-    }
+    case "session.updated":
+    case "session.compacted":
+    case "command.executed":
+    case "session.error":
+      return;
     case "session.status": {
       const props = asRecord(event.properties);
       if (props === undefined)
@@ -253,45 +373,6 @@ async function eventActionFor(event, getSession, chainCache) {
       if (sessionID === undefined)
         return;
       return { kind: "idle", payload: { sessionID } };
-    }
-    case "session.compacted": {
-      const props = asRecord(event.properties);
-      if (props === undefined)
-        return;
-      const sessionID = stringOrUndefined(props.sessionID);
-      if (sessionID === undefined)
-        return;
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-      return ancestors.length === 0 ? { kind: "active", payload: { sessionID } } : { kind: "active", payload: { sessionID, ancestors } };
-    }
-    case "command.executed": {
-      const props = asRecord(event.properties);
-      if (props === undefined)
-        return;
-      const sessionID = stringOrUndefined(props.sessionID);
-      if (sessionID === undefined)
-        return;
-      const name = stringOrUndefined(props.name);
-      if (name !== undefined) {
-        const args = stringOrUndefined(props.arguments) ?? "";
-        const ancestors2 = await resolveAncestors(sessionID, getSession, chainCache);
-        return ancestors2.length === 0 ? { kind: "command", payload: { sessionID, command: name, args } } : { kind: "command", payload: { sessionID, command: name, args, ancestors: ancestors2 } };
-      }
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-      return ancestors.length === 0 ? { kind: "active", payload: { sessionID } } : { kind: "active", payload: { sessionID, ancestors } };
-    }
-    case "session.error": {
-      const props = asRecord(event.properties);
-      if (props === undefined)
-        return;
-      const sessionID = stringOrUndefined(props.sessionID);
-      if (sessionID === undefined)
-        return;
-      const error = asRecord(props.error);
-      if (error !== undefined && stringOrUndefined(error.name) === "MessageAbortedError") {
-        return { kind: "pause", payload: { sessionID } };
-      }
-      return;
     }
     case "message.removed":
     case "message.part.removed":
@@ -831,6 +912,7 @@ async function WogoBridgePlugin(input) {
   bag.add(() => clearInterval(heartbeat));
   const send = (env) => ws.send(env);
   const suppressor = makePauseSuppressor();
+  const reminderTracker = makeReminderTracker();
   const wogoTool = makeWogoTool(send);
   const request = (env, responseType) => ws.request(env, responseType);
   const wogoPauseTool = makeWogoPauseTool(request, suppressor, (id) => oc.abortSession(id));
@@ -839,9 +921,10 @@ async function WogoBridgePlugin(input) {
     suppressor,
     directory: input.directory,
     abort: (id) => oc.abortSession(id),
-    getSession: (id) => oc.getSession(id)
+    getSession: (id) => oc.getSession(id),
+    reminderTracker
   });
-  wireIncoming(ws, oc, state);
+  wireIncoming(ws, oc, state, reminderTracker);
   return {
     event: async ({ event }) => eventHook({ event }),
     dispose: async () => {
@@ -882,18 +965,26 @@ function onSocketOpen(state, ws) {
   if (!ok)
     state.setOffline();
 }
-function wireIncoming(ws, oc, state) {
+function wireIncoming(ws, oc, state, reminderTracker) {
   ws.on(FRAME.Welcome, (env) => {
     state.setOnline(env.payload.token);
   });
   ws.on(FRAME.Remind, async (env) => {
     const p = env.payload;
-    tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
+    return tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
       const target = await oc.resolveSessionTarget(p.sessionID);
-      await oc.promptAsync(p.sessionID, [{ type: "text", text: p.text }], {
-        noReply: false,
-        ...target !== undefined ? { model: target.model, agent: target.agent } : {}
-      });
+      reminderTracker.register(p.sessionID, p.text);
+      try {
+        const accepted = await oc.promptAsync(p.sessionID, [{ type: "text", text: p.text }], {
+          noReply: false,
+          ...target !== undefined ? { model: target.model, agent: target.agent } : {}
+        });
+        if (!accepted)
+          reminderTracker.clear(p.sessionID);
+      } catch (err) {
+        reminderTracker.clear(p.sessionID);
+        throw err;
+      }
       ws.send({
         type: FRAME.RemindAck,
         id: env.id,
@@ -1013,5 +1104,6 @@ function discoverParentPid() {
   }
 }
 export {
+  wireIncoming,
   WogoBridgePlugin as default
 };

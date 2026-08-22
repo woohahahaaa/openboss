@@ -29,7 +29,7 @@ export interface OpenClawAdapter {
   promptAsync(
     id: string,
     parts: Part[],
-    opts?: { noReply?: boolean },
+    opts?: { noReply?: boolean; runId?: string },
   ): Promise<boolean>;
 }
 
@@ -138,7 +138,7 @@ export class OpenClawRuntimeAdapter implements OpenClawAdapter {
   async promptAsync(
     id: string,
     parts: Part[],
-    opts?: { noReply?: boolean },
+    opts?: { noReply?: boolean; runId?: string },
   ): Promise<boolean> {
     const text = parts
       .filter((p): p is Part & { text: string } => p.type === "text" && typeof p.text === "string")
@@ -169,7 +169,7 @@ export class OpenClawRuntimeAdapter implements OpenClawAdapter {
       timeoutMs: this.api.runtime.agent.resolveAgentTimeoutMs({
         cfg: this.api.config,
       }),
-      runId: randomUUID(),
+      runId: opts?.runId ?? randomUUID(),
     });
     return result !== undefined && result !== null;
   }

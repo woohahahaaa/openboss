@@ -44,6 +44,130 @@ export interface EventHookDeps {
    *  Optional: when absent, no ancestors are attached (Central falls back
    *  to parentID). */
   getSession?: (id: string) => Promise<OCSession | undefined>;
+  reminderTracker?: ReminderTracker;
+}
+
+type ReminderRegistration = {
+  readonly sessionID: string;
+  readonly text: string;
+  readonly expiresAt: number;
+  userConsumed: boolean;
+  messageID?: string;
+  pendingUserID?: string;
+  pendingUserDeadline?: number;
+};
+
+export interface ReminderTracker {
+  register(sessionID: string, text: string): void;
+  clear(sessionID: string): void;
+  clearTerminal(sessionID: string): void;
+  matches(event: RawEvent): boolean;
+  resolvePending(sessionID: string, messageID: string, text: string | undefined): void;
+  awaitPending(sessionID: string, messageID: string): Promise<boolean>;
+}
+
+const REMINDER_TTL_MS = 30_000;
+const MAX_REMINDERS = 32;
+const PENDING_RESOLVE_MS = 500;
+
+export function makeReminderTracker(now: () => number = Date.now): ReminderTracker {
+  const registrations: ReminderRegistration[] = [];
+  const prune = (): void => {
+    const cutoff = now();
+    for (let i = registrations.length - 1; i >= 0; i--) {
+      if (registrations[i]?.expiresAt <= cutoff) registrations.splice(i, 1);
+    }
+  };
+  return {
+    register(sessionID, text) {
+      prune();
+      registrations.push({ sessionID, text, expiresAt: now() + REMINDER_TTL_MS, userConsumed: false });
+      if (registrations.length > MAX_REMINDERS) registrations.splice(0, registrations.length - MAX_REMINDERS);
+    },
+    clear(sessionID) {
+      for (let i = registrations.length - 1; i >= 0; i--) {
+        if (registrations[i]?.sessionID === sessionID) registrations.splice(i, 1);
+      }
+    },
+    clearTerminal(sessionID) {
+      this.clear(sessionID);
+    },
+    resolvePending(sessionID, messageID, text) {
+      const registration = registrations.find(
+        (r) => r.sessionID === sessionID && r.pendingUserID === messageID,
+      );
+      if (registration === undefined) return;
+      if (text === undefined || text === registration.text) {
+        registration.userConsumed = true;
+        registration.messageID = messageID;
+        delete registration.pendingUserID;
+      }
+    },
+    matches(event) {
+      prune();
+      const info = asRecord(event.properties?.info);
+      const part = asRecord(event.properties?.part);
+      const sessionID = stringOrUndefined(info?.sessionID) ?? stringOrUndefined(part?.sessionID);
+      if (sessionID === undefined) return false;
+      const messageID = stringOrUndefined(info?.id) ?? stringOrUndefined(part?.messageID);
+      const isTextPart = event.type === "message.part.updated"
+        && stringOrUndefined(part?.type) === "text";
+      const isUser = event.type === "message.updated" && stringOrUndefined(info?.role) === "user";
+      const toolState = asRecord(part?.state);
+      const isTool = event.type === "message.part.updated" && stringOrUndefined(part?.tool) !== undefined && stringOrUndefined(toolState?.status) === "completed";
+      if (!isTextPart && !isUser && !isTool) return false;
+
+      for (const registration of registrations) {
+        if (registration.sessionID !== sessionID) continue;
+
+        if (isTextPart) {
+          const matchesSynthetic = stringOrUndefined(part?.text) === registration.text;
+          if (!matchesSynthetic) continue;
+          if (registration.pendingUserID === messageID
+            || (registration.userConsumed && registration.messageID === messageID)) {
+            registration.userConsumed = true;
+            registration.messageID = messageID;
+            delete registration.pendingUserID;
+            return true;
+          }
+          if (registration.messageID === undefined) {
+            registration.messageID = messageID;
+            registration.userConsumed = true;
+            return true;
+          }
+          continue;
+        }
+        if (isUser) {
+          if (registration.userConsumed && registration.messageID === messageID) return true;
+          if (registration.userConsumed) continue;
+          if (messageID === undefined) continue;
+          registration.pendingUserID = messageID;
+          registration.pendingUserDeadline = now() + PENDING_RESOLVE_MS;
+          return true;
+        }
+        if (isTool && registration.userConsumed && registration.messageID === messageID) {
+          return true;
+        }
+      }
+      return false;
+    },
+    async awaitPending(sessionID, messageID) {
+      const deadline = now() + PENDING_RESOLVE_MS;
+      while (now() < deadline) {
+        const registration = registrations.find(
+          (r) => r.sessionID === sessionID && r.pendingUserID === messageID,
+        );
+        if (registration === undefined) return true;
+        if (registration.userConsumed && registration.messageID === messageID) return true;
+        await new Promise((resolve) => setTimeout(resolve, 16));
+      }
+      const stale = registrations.find(
+        (r) => r.sessionID === sessionID && r.pendingUserID === messageID,
+      );
+      if (stale !== undefined) delete stale.pendingUserID;
+      return false;
+    },
+  };
 }
 
 /** Distinguishes whether an event means the session is active or paused. */
@@ -75,7 +199,7 @@ function userMessageID(event: RawEvent): string | undefined {
 }
 
 export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) => Promise<void> {
-  const { send, suppressor, directory, abort, getSession } = deps;
+  const { send, suppressor, directory, abort, getSession, reminderTracker } = deps;
   const withDir = <P extends { sessionID: string }>(payload: P): P => ({
     ...payload,
     directory,
@@ -94,9 +218,25 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
 
   return async ({ event }) => {
     try {
+      const rawEvent = event as RawEvent;
+      const reminderEvent = reminderTracker?.matches(rawEvent) ?? false;
       const action = await eventActionFor(event as RawEvent, getSession, chainCache);
       if (action === undefined) return;
       const payload = withDir(action.payload);
+      if (reminderEvent) {
+        if (reminderTracker !== undefined && isUserMessage(rawEvent)) {
+          const mid = userMessageID(rawEvent);
+          if (mid !== undefined && !(await reminderTracker.awaitPending(payload.sessionID, mid))) {
+          } else {
+            return;
+          }
+        } else {
+          return;
+        }
+      }
+      if ((action.kind === "idle" || action.kind === "pause") && reminderTracker !== undefined) {
+        reminderTracker.clearTerminal(payload.sessionID);
+      }
       if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
         // Session is suppressed (paused): only a genuine new user message may
         // revive it. Everything else (assistant message updates, text parts,
@@ -201,7 +341,7 @@ async function resolveAncestors(
   }
   // chain was built immediate-parent-first; flip to root-first.
   const rootFirst = chain.reverse();
-  cache.set(startID, rootFirst);
+  if (rootFirst.length > 0) cache.set(startID, rootFirst);
   return rootFirst;
 }
 
@@ -218,7 +358,9 @@ async function eventActionFor(
       if (info === undefined) return undefined;
       const sessionID = stringOrUndefined(info.sessionID);
       if (sessionID === undefined) return undefined;
-      const isUser = stringOrUndefined(info.role) === "user";
+      const role = stringOrUndefined(info.role);
+      if (role !== "user" && role !== "assistant") return undefined;
+      const isUser = role === "user";
       const base = isUser
         ? { sessionID, user: true }
         : { sessionID };
@@ -241,17 +383,19 @@ async function eventActionFor(
       // a paused session — only genuine user messages do). Intermediate
       // pending/running/error states and tool output deltas stay skipped so
       // idle continues accruing while a tool is still working.
-      if (stringOrUndefined(part.tool) !== undefined && part.state === "completed") {
+      const toolState = asRecord(part.state);
+      if (stringOrUndefined(part.tool) !== undefined && stringOrUndefined(toolState?.status) === "completed") {
         const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
         return ancestors.length === 0
           ? { kind: "active", payload: { sessionID, tool: true } }
           : { kind: "active", payload: { sessionID, ancestors, tool: true } };
       }
+      if (stringOrUndefined(part.tool) !== undefined) return undefined;
       // A user-typed /wogo quiet-threshold command arrives as a plain text
       // part when OpenCode does not know the slash command. Forward it as a
       // command directive (only when it carries an argument, so the partial
       // "/wogo " keystroke states stay plain activity).
-      if (stringOrUndefined(part.type) === "text") {
+      if (stringOrUndefined(part.type) === "text" && part.synthetic !== true) {
         const text = stringOrUndefined(part.text);
         if (text !== undefined && containsStandalonePauseMarker(text)) {
           return { kind: "pause", payload: { sessionID }, abort: true, sourceMessageID: stringOrUndefined(part.messageID) };
@@ -274,25 +418,19 @@ async function eventActionFor(
               : { kind: "command", payload: { sessionID, command: "wogo", args, ancestors } };
           }
         }
+        const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+        return ancestors.length === 0
+          ? { kind: "active", payload: { sessionID } }
+          : { kind: "active", payload: { sessionID, ancestors } };
       }
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-      return ancestors.length === 0
-        ? { kind: "active", payload: { sessionID } }
-        : { kind: "active", payload: { sessionID, ancestors } };
+      return undefined;
     }
     case "session.created":
-    case "session.updated": {
-      const info = asRecord(event.properties?.info);
-      if (info === undefined) return undefined;
-      const sessionID = stringOrUndefined(info.id);
-      if (sessionID === undefined) return undefined;
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-      if (ancestors.length === 0) {
-        return { kind: "active", payload: { sessionID } };
-      }
-      const parentID = ancestors[ancestors.length - 1];
-      return { kind: "active", payload: { sessionID, parentID, ancestors } };
-    }
+    case "session.updated":
+    case "session.compacted":
+    case "command.executed":
+    case "session.error":
+      return undefined;
     case "session.status": {
       // status.type "idle" means the user stopped / the reply finished: the
       // session is quiet (idle) but NOT paused — pause is an explicit user
@@ -312,52 +450,6 @@ async function eventActionFor(
       const sessionID = stringOrUndefined(props.sessionID);
       if (sessionID === undefined) return undefined;
       return { kind: "idle", payload: { sessionID } };
-    }
-    case "session.compacted": {
-      const props = asRecord(event.properties);
-      if (props === undefined) return undefined;
-      const sessionID = stringOrUndefined(props.sessionID);
-      if (sessionID === undefined) return undefined;
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-      return ancestors.length === 0
-        ? { kind: "active", payload: { sessionID } }
-        : { kind: "active", payload: { sessionID, ancestors } };
-    }
-    case "command.executed": {
-      // OpenCode ran a slash command: forward it to Central with its
-      // name and arguments so /wogo (quiet threshold) can be applied.
-      const props = asRecord(event.properties);
-      if (props === undefined) return undefined;
-      const sessionID = stringOrUndefined(props.sessionID);
-      if (sessionID === undefined) return undefined;
-      const name = stringOrUndefined(props.name);
-      if (name !== undefined) {
-        const args = stringOrUndefined(props.arguments) ?? "";
-        const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-        return ancestors.length === 0
-          ? { kind: "command", payload: { sessionID, command: name, args } }
-          : { kind: "command", payload: { sessionID, command: name, args, ancestors } };
-      }
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-      return ancestors.length === 0
-        ? { kind: "active", payload: { sessionID } }
-        : { kind: "active", payload: { sessionID, ancestors } };
-    }
-    case "session.error": {
-      // An aborted session reports MessageAbortedError. Forward it as a pause
-      // so Central stops monitoring: pause semantics exempt the session from
-      // reminders and prune it after the grace period (a new user message
-      // revives it). The pause suppressor also absorbs the abort's follow-up
-      // events, so the agent's wrap-up cannot resurrect the session.
-      const props = asRecord(event.properties);
-      if (props === undefined) return undefined;
-      const sessionID = stringOrUndefined(props.sessionID);
-      if (sessionID === undefined) return undefined;
-      const error = asRecord(props.error);
-      if (error !== undefined && stringOrUndefined(error.name) === "MessageAbortedError") {
-        return { kind: "pause", payload: { sessionID } };
-      }
-      return undefined;
     }
     case "message.removed":
     case "message.part.removed":

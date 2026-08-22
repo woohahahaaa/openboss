@@ -111,6 +111,8 @@
 .wg-status-light-paused    { background: oklch(0.7 0.18 55); }
 .wg-status-light-sick      { background: oklch(0.66 0.2 25); }
 .wg-status-light-reminding { background: oklch(0.62 0.2 25); }
+.wg-status-light-error     { background: var(--muted-foreground); }
+.wg-status-light-deleted   { background: var(--muted-foreground); }
 .wg-status-light-archived  { background: var(--muted-foreground); }
 .wg-status-light-stuck     { background: var(--muted-foreground); }
 .wg-status-light-idle      { background: var(--muted-foreground); }

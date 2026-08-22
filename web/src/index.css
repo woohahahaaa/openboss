@@ -570,12 +570,38 @@
     color: var(--muted-foreground);
     overflow-wrap: anywhere;
 }
+.wg-dbg-entry {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 8px;
+    padding: 2px 4px;
+    color: var(--muted-foreground);
+    background: transparent;
+    border: 1px solid transparent;
+    cursor: pointer;
+    vertical-align: middle;
+}
+.wg-dbg-entry:hover {
+    color: var(--foreground);
+    border-color: var(--border);
+}
 .wg-section-title {
     font-size: 12px;
-    letter-spacing: 0.12em;
+    letter-spacing: 0.04em;
     text-transform: uppercase;
     color: var(--muted-foreground);
-    margin: 4px 0 10px;
+    padding: 7px 0;
+}
+/* VersionPanel (SettingsModal) header row: title on the left, the debug
+   entry icon pushed to the right edge so it lines up with the 详情
+   buttons in the plugin rows below (both sit at the container's right edge). */
+.wg-vp-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.wg-vp-head .wg-dbg-entry {
+    margin-left: auto;
 }
 .wg-field {
     margin-bottom: 14px;

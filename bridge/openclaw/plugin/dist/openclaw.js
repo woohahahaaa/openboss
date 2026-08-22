@@ -132,7 +132,7 @@ export class OpenClawRuntimeAdapter {
             timeoutMs: this.api.runtime.agent.resolveAgentTimeoutMs({
                 cfg: this.api.config,
             }),
-            runId: randomUUID(),
+            runId: opts?.runId ?? randomUUID(),
         });
         return result !== undefined && result !== null;
     }

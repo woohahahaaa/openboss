@@ -196,7 +196,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 		// Node was removed between enqueue and dispatch (paused, aborted, pruned).
 		return
 	}
-	if node.PausedAt > 0 || node.SickAt > 0 {
+	if node.State != sheet.StateRunning {
 		// Paused and sick sessions are exempt from reminders; the poller evicts them.
 		return
 	}

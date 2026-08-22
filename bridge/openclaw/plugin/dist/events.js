@@ -18,13 +18,15 @@ function isUserMessage(origin) {
     return origin === "message_received";
 }
 export function makeEventHook(deps) {
-    const { send, suppressor, directory } = deps;
+    const { send, suppressor, directory, reminderCorrelation } = deps;
     const withDir = (payload) => ({
         ...payload,
         directory,
     });
     return async (event, ctx, origin) => {
         try {
+            if (reminderCorrelation.shouldSuppress(event, ctx, origin))
+                return;
             const action = await eventActionFor(event, ctx, origin);
             if (action === undefined) {
                 const rec = (event ?? null);

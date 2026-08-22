@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { createOpencodeClient, type OpencodeClient, type Project } from "@opencode-ai/sdk";
 
 import { DisposeBag } from "./disposable.js";
-import { makeEventHook } from "./events.js";
+import { makeEventHook, makeReminderTracker } from "./events.js";
 import { makePauseSuppressor } from "./pause-suppressor.js";
 import { SdkOpenCodeAdapter, type OpenCodeAdapter } from "./opencode.js";
 import {
@@ -135,6 +135,7 @@ export default async function WogoBridgePlugin(
   // Tools and event hook close over a typed send.
   const send: SendFrame = <P>(env: Envelope<P>) => ws.send<P>(env);
   const suppressor = makePauseSuppressor();
+  const reminderTracker = makeReminderTracker();
   const wogoTool = makeWogoTool(send);
   const request = <P>(env: Envelope<P> & { id: string }, responseType: FrameType) =>
     ws.request(env, responseType);
@@ -145,10 +146,11 @@ export default async function WogoBridgePlugin(
     directory: input.directory,
     abort: (id) => oc.abortSession(id),
     getSession: (id) => oc.getSession(id),
+    reminderTracker,
   });
 
   // Incoming frames: dispatch each known Central → Bridge type.
-  wireIncoming(ws, oc, state);
+  wireIncoming(ws, oc, state, reminderTracker);
 
   return {
     event: async ({ event }) => eventHook({ event }),
@@ -194,10 +196,11 @@ function onSocketOpen(state: BridgeState, ws: WsClient): void {
 }
 
 /** Central → Bridge frame dispatch. */
-function wireIncoming(
+export function wireIncoming(
   ws: WsClient,
   oc: OpenCodeAdapter,
   state: BridgeState,
+  reminderTracker: ReturnType<typeof makeReminderTracker>,
 ): void {
   ws.on(FRAME.Welcome, (env) => {
     state.setOnline((env.payload as WelcomePayload).token);
@@ -205,16 +208,23 @@ function wireIncoming(
 
   ws.on(FRAME.Remind, async (env) => {
     const p = env.payload as RemindPayload;
-    tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
+    return tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
       // Answer with the model the user was last chatting with, not the
       // server default. resolveSessionTarget is best-effort: if it finds
       // nothing we fall back to the default model so the reminder still goes
       // out.
       const target = await oc.resolveSessionTarget(p.sessionID);
-      await oc.promptAsync(p.sessionID, [{ type: "text", text: p.text }], {
-        noReply: false,
-        ...(target !== undefined ? { model: target.model, agent: target.agent } : {}),
-      });
+      reminderTracker.register(p.sessionID, p.text);
+      try {
+        const accepted = await oc.promptAsync(p.sessionID, [{ type: "text", text: p.text }], {
+          noReply: false,
+          ...(target !== undefined ? { model: target.model, agent: target.agent } : {}),
+        });
+        if (!accepted) reminderTracker.clear(p.sessionID);
+      } catch (err) {
+        reminderTracker.clear(p.sessionID);
+        throw err;
+      }
       ws.send<RemindAckPayload>({
         type: FRAME.RemindAck,
         id: env.id,

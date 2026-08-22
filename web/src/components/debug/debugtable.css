@@ -1,0 +1,137 @@
+/* Excel-style debug snapshot table for the /debug standalone window.
+   Flat terminal look: thin grid lines, zebra rows, mono numbers. */
+
+.wg-dbg {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    background: var(--background);
+    color: var(--foreground);
+    font: 12px/1.5 'JetBrains Mono Variable', ui-monospace, monospace;
+}
+
+.wg-dbg-head {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--card);
+}
+
+.wg-dbg-title {
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.wg-dbg-sub {
+    color: var(--muted-foreground);
+}
+
+.wg-dbg-sort {
+    margin-left: auto;
+    color: var(--muted-foreground);
+}
+
+.wg-dbg-banner {
+    padding: 6px 12px;
+    color: var(--destructive);
+    border-bottom: 1px solid var(--border);
+}
+
+.wg-dbg-scroll {
+    flex: 1;
+    overflow: auto;
+}
+
+.wg-dbg-table {
+    width: max-content;
+    min-width: 100%;
+    border-collapse: collapse;
+    table-layout: auto;
+}
+
+.wg-dbg-th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 6px 10px;
+    text-align: left;
+    font-weight: 600;
+    background: var(--muted);
+    border-bottom: 2px solid var(--border);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+}
+
+.wg-dbg-th:hover {
+    background: var(--accent);
+}
+
+.wg-dbg-th-label {
+    margin-right: 4px;
+}
+
+.wg-dbg-th-sort {
+    color: var(--muted-foreground);
+}
+
+.wg-dbg-cell {
+    padding: 3px 10px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+    vertical-align: top;
+}
+
+.wg-dbg-table tbody tr.zed .wg-dbg-cell {
+    background: var(--card);
+}
+
+.wg-dbg-agent {
+    color: var(--muted-foreground);
+}
+
+.wg-dbg-sid {
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.wg-dbg-num {
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+}
+
+.wg-dbg-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-right: 6px;
+    border-radius: 1px;
+    vertical-align: middle;
+}
+
+.wg-dbg-dot-running {
+    background: oklch(0.72 0.18 145);
+}
+
+.wg-dbg-dot-paused {
+    background: oklch(0.7 0.18 55);
+}
+
+.wg-dbg-dot-sick {
+    background: oklch(0.66 0.2 25);
+}
+
+.wg-dbg-dot-error {
+    background: var(--muted-foreground);
+}
+
+.wg-dbg-dot-deleted {
+    background: var(--muted-foreground);
+}
+
+.wg-dbg-dot-reminding {
+    background: oklch(0.62 0.2 25);
+}

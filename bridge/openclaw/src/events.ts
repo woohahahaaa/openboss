@@ -13,6 +13,7 @@
 import { FRAME, type ActivePayload, type CommandPayload, type Envelope, type PausePayload } from "./protocol/protocol.js";
 import type { PauseSuppressor } from "./pause-suppressor.js";
 import type { SendFrame } from "./tools/wogo.js";
+import type { ReminderCorrelationTracker } from "./reminder-correlation.js";
 
 /** Single-line text marker that also signals a pause (tool-free fallback). */
 const WOGO_PAUSE_MARKER = "wogo_pause";
@@ -44,6 +45,7 @@ interface HookCtx {
   sessionId?: unknown;
   childSessionKey?: unknown;
   requesterSessionKey?: unknown;
+  runId?: unknown;
 }
 export type { HookCtx };
 
@@ -53,6 +55,7 @@ export interface EventHookDeps {
   /** Attached to event payloads so Central can route reminders to the
    *  bridge that owns each session. */
   directory: string;
+  reminderCorrelation: ReminderCorrelationTracker;
 }
 
 export type HookOrigin =
@@ -74,7 +77,7 @@ function isUserMessage(origin: HookOrigin): boolean {
 }
 
 export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCtx | undefined, origin: HookOrigin) => Promise<void> {
-  const { send, suppressor, directory } = deps;
+  const { send, suppressor, directory, reminderCorrelation } = deps;
   const withDir = <P extends { sessionID: string }>(payload: P): P => ({
     ...payload,
     directory,
@@ -82,6 +85,7 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
 
   return async (event, ctx, origin) => {
     try {
+      if (reminderCorrelation.shouldSuppress(event, ctx, origin)) return;
       const action = await eventActionFor(event as RawHookEvent, ctx, origin);
       if (action === undefined) {
         const rec = (event ?? null) as Record<string, unknown> | null;
