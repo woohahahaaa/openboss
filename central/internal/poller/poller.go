@@ -55,6 +55,8 @@ type SheetAPI interface {
 	// MarkPollResult records the outcome of the most recent poll for a node.
 	// ok=true clears the failure counter; ok=false increments it and stores status.
 	MarkPollResult(id, status string, ok bool)
+	// MarkArchived marks a node whose bridge reports it as archived.
+	MarkArchived(id string)
 	MarkInactivityError(id string)
 	// UpdateSessionName overwrites the dynamic name on a node.
 	UpdateSessionName(id, name string)
@@ -296,6 +298,12 @@ batchLoop:
 		if p.decisions != nil {
 			p.decisions.Add(agentByID[r.id], r.id, "poll", "ok")
 		}
+		if r.session.Archived != nil && *r.session.Archived > 0 {
+			p.sheet.MarkArchived(r.id)
+			if p.decisions != nil {
+				p.decisions.Add(agentByID[r.id], r.id, "poll", "archived")
+			}
+		}
 		if r.session.Title != "" {
 			p.sheet.UpdateSessionName(r.id, r.session.Title)
 		}
@@ -337,7 +345,7 @@ func (p *Poller) WalkAndEnqueue(n *sheet.Node) {
 	for _, child := range n.Children {
 		p.WalkAndEnqueue(child)
 	}
-	if n.State == sheet.StateError || n.State == sheet.StateDeleted || n.State == sheet.StateSubsessionRunning {
+	if n.State == sheet.StateError || n.State == sheet.StateDeleted || n.State == sheet.StateSubsessionRunning || n.State == sheet.StateArchived {
 		return
 	}
 
@@ -352,6 +360,9 @@ func (p *Poller) WalkAndEnqueue(n *sheet.Node) {
 		if time.Now().Unix()-deadline >= int64(p.cfg.PauseGraceMin)*60 {
 			p.recordActivityWithSnapshot(n.SessionID, activitylog.ActionTimeoutNoActivity, activitylog.ResultNone, "grace elapsed", activitylog.Snapshot{State: sheet.StateDeleted})
 			p.sheet.Remove(n.SessionID)
+			if clearer, ok := p.activity.(interface{ Clear(string) }); ok {
+				clearer.Clear(n.SessionID)
+			}
 			if p.decisions != nil {
 				p.decisions.Add(n.Agent, n.SessionID, "evict", "grace elapsed")
 			}

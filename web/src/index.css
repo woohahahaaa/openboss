@@ -1722,9 +1722,6 @@
 }
 .wg-test-log-table th:first-child,
 .wg-test-log-table td:first-child {
-    width: 118px;
-    min-width: 118px;
-    max-width: 118px;
 }
 .wg-test-log-table td:first-child {
     color: var(--muted-foreground);
@@ -1732,6 +1729,7 @@
     white-space: nowrap;
 }
 .wg-test-log-timestamp {
-    display: block;
+    display: inline;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }

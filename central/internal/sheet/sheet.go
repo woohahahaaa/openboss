@@ -23,6 +23,7 @@ const (
 	StateError             = "error"
 	StateDeleted           = "deleted"
 	StateSubsessionRunning = "subsession_running"
+	StateArchived          = "archived"
 )
 
 // defaultPauseHoldSec is how long a paused session stays paused despite
@@ -433,7 +434,7 @@ func (s *Sheet) upsertActiveLocked(agent, id string, ancestors []string, now int
 			// while this node stays frozen.
 			continue
 		}
-		if cur.State == StateError || cur.State == StateDeleted {
+		if cur.State == StateError || cur.State == StateDeleted || cur.State == StateArchived {
 			continue
 		}
 		cur.LastValidAt = now
@@ -505,7 +506,7 @@ func (s *Sheet) MarkPollResult(id, status string, ok bool) {
 	}
 	if ok {
 		n.LastQueryStatus = status
-		if n.State == StateError || n.State == StateSick || n.State == StateDeleted {
+		if n.State == StateError || n.State == StateSick || n.State == StateDeleted || n.State == StateArchived {
 			n.State = StateRunning
 			n.PausedAt = 0
 			n.SickAt = 0
@@ -539,6 +540,18 @@ func (s *Sheet) MarkDeleted(id string) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.State = StateDeleted
+	}
+}
+
+// MarkArchived marks a session whose bridge reports it as archived. Like
+// deleted/error the node is retained so the poller keeps polling it; as long
+// as it stays archived it is ignored, and a later non-archived poll result
+// clears the state via MarkPollResult.
+func (s *Sheet) MarkArchived(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.State = StateArchived
 	}
 }
 

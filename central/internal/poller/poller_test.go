@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/woohahahaaa/wogo/central/internal/activitylog"
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
@@ -294,32 +295,50 @@ func TestPollOnceRecoversErrorSickAndDeletedOnlyAfterSuccessfulPoll(t *testing.T
 	}
 }
 
-func TestPollOnceArchivedIsOrdinarySuccessAndNotFoundDeletes(t *testing.T) {
+func TestPollOnceArchivedMarksArchivedAndRecovers(t *testing.T) {
 	// Given
 	s := sheet.New(5, nil)
 	s.SetNowFn(func() int64 { return 1000 })
 	s.UpsertActive("archived", nil, 1000)
 	s.UpsertActive("gone", nil, 1000)
+	archivedFlag := int64(1)
 	bridge := &fakeBridge{connected: true, get: func(id string) (*protocol.OCSession, error) {
 		if id == "gone" {
 			return nil, nil
 		}
-		archived := int64(1)
-		return &protocol.OCSession{ID: id, Archived: &archived, Title: "updated", Model: "new-model"}, nil
+		if id == "archived" {
+			return &protocol.OCSession{ID: id, Archived: &archivedFlag, Title: "updated", Model: "new-model"}, nil
+		}
+		return &protocol.OCSession{ID: id}, nil
 	}}
 	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5, InactivityErrorSec: 300}, nil, &fakeEnqueuer{}, nil)
 
-	// When
+	// When — first poll: the archived session reports Archived.
 	p.pollOnce(context.Background())
 
-	// Then
+	// Then — it is marked archived, keeping name/model updates.
 	archived, _ := s.Find("archived")
-	if archived.State != sheet.StateRunning || archived.SessionName != "updated" || archived.Model != "new-model" {
-		t.Fatalf("archived response = %+v, want ordinary successful update", archived)
+	if archived.State != sheet.StateArchived || archived.SessionName != "updated" || archived.Model != "new-model" {
+		t.Fatalf("archived response = %+v, want state archived with updated name/model", archived)
 	}
 	deleted, _ := s.Find("gone")
 	if deleted.State != sheet.StateDeleted {
 		t.Fatalf("not-found state = %q, want deleted", deleted.State)
+	}
+
+	// When — second poll: the archive is lifted (no Archived flag).
+	bridge.get = func(id string) (*protocol.OCSession, error) {
+		if id == "gone" {
+			return nil, nil
+		}
+		return &protocol.OCSession{ID: id}, nil
+	}
+	p.pollOnce(context.Background())
+
+	// Then — the session recovers to running.
+	archived, _ = s.Find("archived")
+	if archived.State != sheet.StateRunning {
+		t.Fatalf("unarchived state = %q, want running", archived.State)
 	}
 }
 
@@ -340,4 +359,46 @@ func TestWalkAndEnqueueMarksGlobalDefaultExpirationAsError(t *testing.T) {
 	if live.State != sheet.StateError {
 		t.Fatalf("state = %q, want error", live.State)
 	}
+}
+
+func TestWalkAndEnqueueClearsActivityOnlyWhenEvicting(t *testing.T) {
+	t.Run("eviction clears activity", func(t *testing.T) {
+		// Given
+		s := sheet.New(5, nil)
+		s.UpsertActive("evicted", nil, time.Now().Unix())
+		s.Pause("evicted", time.Now().Add(-2*time.Minute).Unix())
+		activity := activitylog.New()
+		activity.Record(activitylog.Record{SessionID: "evicted", Action: activitylog.ActionUserInputText})
+		p := New(s, &fakeBridge{connected: true}, PollerCfg{PauseGraceMin: 1}, nil, &fakeEnqueuer{}, nil)
+		p.SetActivityRecorder(activity)
+		n, _ := s.Find("evicted")
+
+		// When
+		p.WalkAndEnqueue(n)
+
+		// Then
+		if got := activity.Entries("evicted"); len(got) != 0 {
+			t.Fatalf("evicted activity = %#v, want cleared", got)
+		}
+	})
+
+	t.Run("retained deleted state preserves activity", func(t *testing.T) {
+		// Given
+		s := sheet.New(5, nil)
+		s.UpsertActive("deleted", nil, time.Now().Unix())
+		s.MarkDeleted("deleted")
+		activity := activitylog.New()
+		activity.Record(activitylog.Record{SessionID: "deleted", Action: activitylog.ActionUserInputText})
+		p := New(s, &fakeBridge{connected: true}, PollerCfg{PauseGraceMin: 1}, nil, &fakeEnqueuer{}, nil)
+		p.SetActivityRecorder(activity)
+		n, _ := s.Find("deleted")
+
+		// When
+		p.WalkAndEnqueue(n)
+
+		// Then
+		if got := activity.Entries("deleted"); len(got) != 1 {
+			t.Fatalf("retained deleted activity = %#v, want preserved entry", got)
+		}
+	})
 }

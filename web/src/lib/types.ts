@@ -1,7 +1,7 @@
 // Type shapes returned by the central /api/state endpoint.
 // These mirror central/internal/sheet.Node and wsserver.{ProcessSummary,BridgeSummary}.
 
-export type NodeState = 'running' | 'paused' | 'sick' | 'error' | 'deleted' | 'subsession_running';
+export type NodeState = 'running' | 'paused' | 'sick' | 'error' | 'deleted' | 'subsession_running' | 'archived';
 
 export interface SheetNode {
     sessionID: string;

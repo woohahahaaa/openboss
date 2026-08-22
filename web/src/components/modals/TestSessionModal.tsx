@@ -9,13 +9,10 @@ import { useNotifications } from '@/lib/notifications';
 
 const POLL_MS = 1000;
 
-function formatTimestamp(ts: number): readonly [date: string, time: string] {
+function formatTimestamp(ts: number): string {
     const d = new Date(ts * 1000);
     const pad = (n: number) => String(n).padStart(2, '0');
-    return [
-        `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
-        `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`,
-    ];
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 /**
@@ -123,21 +120,18 @@ export function TestSessionPanel({ node }: { node: SheetNode }) {
                             </tr>
                         </thead>
                         <tbody>
-                            {entries.map((e) => (
-                                <tr key={e.id}>
-                                    <td>
-                                        {formatTimestamp(e.ts).map((part) => (
-                                            <span className="wg-test-log-timestamp" key={part}>
-                                                {part}
-                                            </span>
-                                        ))}
-                                    </td>
-                                    <td>{e.origin}</td>
-                                    <td>{e.action}</td>
-                                    <td>{e.result}</td>
-                                    <td>{e.state}</td>
-                                </tr>
-                            ))}
+                            {entries.map((e, i) => {
+                                const changed = i > 0 && entries[i - 1].state !== e.state;
+                                return (
+                                    <tr key={e.id}>
+                                        <td><span className="wg-test-log-timestamp">{formatTimestamp(e.ts)}</span></td>
+                                        <td>{e.origin}</td>
+                                        <td>{e.action}</td>
+                                        <td>{e.result}</td>
+                                        <td>{changed ? `变为：${e.state}` : e.state}</td>
+                                    </tr>
+                                );
+                            })}
                         </tbody>
                     </table>
                 )}
