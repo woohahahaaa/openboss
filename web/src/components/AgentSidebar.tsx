@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronRightIcon, SettingsIcon } from 'lucide-react';
 import type { AgentInfo } from '@/lib/types';
+import { formatStartTime } from '@/lib/types';
 import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 
 interface AgentSidebarProps {
@@ -75,26 +76,9 @@ export function AgentSidebar({
                                             <ChevronRightIcon className="size-3.5" />
                                         </span>
                                         <span className="wg-agent-name">{agent.name}</span>
-                                        {isOpen ? (
-                                            // Expanded: count/PID bracket disappears, processes
-                                            // are listed below. Keep the head clean.
-                                            <span className="wg-agent-count">
-                                                {agent.processes.length}
-                                            </span>
-                                        ) : (
-                                            // Collapsed: show the monitored PID (bracketed) when
-                                            // one matches, plus the process count.
-                                            <span className="wg-agent-collapsed">
-                                                {activeProc && (
-                                                    <span className="wg-proc-id">
-                                                        [{activeProc.local ? '本机 ' : ''}PID {activeProc.pid}]
-                                                    </span>
-                                                )}
-                                                <span className="wg-agent-count">
-                                                    {agent.processes.length}
-                                                </span>
-                                            </span>
-                                        )}
+                                        <span className="wg-agent-count">
+                                            {agent.processes.length}
+                                        </span>
                                         <span
                                             className="wg-agent-settings"
                                             role="button"
@@ -140,9 +124,15 @@ export function AgentSidebar({
                                                                 className={`wg-proc-marker ${active ? 'active' : ''}`}
                                                             />
                                                             <div className="wg-proc-body">
-                                                                <span className="wg-proc-name">{agent.name}</span>
+                                                                <span className="wg-proc-name">
+                                                                    {agent.name} ({p.local ? '本机 ' : ''}PID {p.pid})
+                                                                </span>
                                                                 <span className="wg-proc-id">
-                                                                    {p.local ? '本机 ' : ''}PID {p.pid}
+                                                                    {p.startedAtMs > 0 && (
+                                                                        <span className="wg-proc-start">
+                                                                            启动 {formatStartTime(p.startedAtMs)}
+                                                                        </span>
+                                                                    )}
                                                                 </span>
                                                             </div>
                                                         </div>

@@ -1,7 +1,7 @@
 // Type shapes returned by the central /api/state endpoint.
 // These mirror central/internal/sheet.Node and wsserver.{ProcessSummary,BridgeSummary}.
 
-export type NodeState = 'running' | 'paused' | 'sick' | 'error' | 'deleted';
+export type NodeState = 'running' | 'paused' | 'sick' | 'error' | 'deleted' | 'subsession_running';
 
 export interface SheetNode {
     sessionID: string;
@@ -96,6 +96,13 @@ export function formatDuration(seconds: number): string {
     if (m < 60) return `${m}min${s ? `${s}s` : ''}`;
     const h = Math.floor(m / 60);
     return `${h}h${m % 60 ? `${m % 60}min` : ''}`;
+}
+
+/** Local wall-clock time HH:MM for an epoch-ms timestamp. */
+export function formatStartTime(ms: number): string {
+    const d = new Date(ms);
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 /** Human-readable status label, mirroring the original tview meta line. */

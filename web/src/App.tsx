@@ -52,6 +52,14 @@ function AppInner() {
         [state, selection],
     );
 
+    // Agent label for the sheet header title, mirroring the expanded sidebar
+    // process row: "opencode (本机 PID 25976)".
+    const agentLabel = useMemo(() => {
+        if (!activeProcess) return undefined;
+        const loc = activeProcess.local ? '本机 ' : '';
+        return `${activeProcess.agent} (${loc}PID ${activeProcess.pid})`;
+    }, [activeProcess]);
+
     const snapshot = useMemo(
         () => snapshotForState(state, selection?.agent ?? null, selection?.pid ?? null),
         [state, selection],
@@ -149,7 +157,7 @@ function AppInner() {
             <div className="wg-content">
                 <div className="wg-content-head">
                     <span className="wg-content-title">
-                        {activeProcess ? activeProcess.agent : 'Sessions'}
+                        {agentLabel ?? 'Sessions'}
                     </span>
                     <span className="wg-content-sub">
                         {flat.length} session
