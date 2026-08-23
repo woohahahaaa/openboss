@@ -258,7 +258,7 @@ func Fields() []Field {
 		},
 		{
 			Key:   "pollIntervalSec",
-			Label: "轮询间隔（秒）",
+			Label: "主动轮询 session 状态间隔（秒）",
 			Help:  "每两轮会话活动检查之间的等待秒数",
 			Min:   1,
 			Max:   3600,
@@ -267,7 +267,7 @@ func Fields() []Field {
 		},
 		{
 			Key:   "pollConcurrency",
-			Label: "轮询并发数（每批）",
+			Label: "主动轮询 session 状态并发数（每批）",
 			Help:  "每个轮询批次同时发出的会话查询数量；达到后等待间隔再发下一批",
 			Min:   1,
 			Max:   0,
@@ -276,7 +276,7 @@ func Fields() []Field {
 		},
 		{
 			Key:   "pollBatchIntervalMs",
-			Label: "轮询批次间隔（毫秒）",
+			Label: "主动轮询 session 状态批次间隔（毫秒）",
 			Help:  "达到并发上限后，等待该毫秒数再发送下一批查询",
 			Min:   1,
 			Max:   0,

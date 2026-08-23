@@ -218,6 +218,24 @@ function VersionPanel({
                 <button
                     type="button"
                     className="wg-btn"
+                    title="清掉浏览器缓存并绕过 HTTP 缓存重新加载页面（应对一直加载到旧 UI 的情况）"
+                    onClick={() => {
+                        if ('caches' in window) {
+                            void window.caches.keys().then((names) => {
+                                for (const name of names) void window.caches.delete(name);
+                            });
+                        }
+                        // URL 不同 → HTTP 缓存键不同 → 必然回源拿最新 HTML（location.reload() 会继续用旧缓存）。
+                        const url = new URL(window.location.href);
+                        url.searchParams.set('wogo_refresh', String(Date.now()));
+                        window.location.replace(url.toString());
+                    }}
+                >
+                    强制刷新 UI
+                </button>
+                <button
+                    type="button"
+                    className="wg-btn"
                     onClick={onRestart}
                     disabled={restarting}
                 >

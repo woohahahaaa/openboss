@@ -69,7 +69,7 @@ function AppInner() {
     const agentLabel = useMemo(() => {
         if (!activeProcess) return undefined;
         const loc = activeProcess.local ? '本机 ' : '';
-        return `${activeProcess.agent} (${loc}PID ${activeProcess.pid})`;
+        return `${activeProcess.agent}`;
     }, [activeProcess]);
 
     const snapshot = useMemo(
@@ -172,6 +172,7 @@ function AppInner() {
                         {agentLabel ?? 'Sessions'}
                     </span>
                     <span className="wg-content-sub">
+                        {activeProcess ? `本机 PID ${activeProcess.pid} · ` : ''}
                         {flat.length} session
                     </span>
                     <button
