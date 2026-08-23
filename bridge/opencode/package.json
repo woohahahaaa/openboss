@@ -1,6 +1,6 @@
 {
   "name": "@wogo/bridge",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "OpenCode bridge plugin for WOGO central watchdog",
   "type": "module",
   "main": "plugin/opencode-bridge.js",

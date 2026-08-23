@@ -54,7 +54,6 @@ export function AgentSettingsModal({
     const { push } = useNotifications();
     const [view, setView] = useState<View>(initialView);
     const [active, setActive] = useState<ProcessSummary | null>(null);
-    const [showCode, setShowCode] = useState(false);
     const [showWizard, setShowWizard] = useState(false);
 
     const [detail, setDetail] = useState<PluginDetail | null>(null);
@@ -105,15 +104,10 @@ export function AgentSettingsModal({
 
     const openDetail = (p?: ProcessSummary) => {
         setActive(p ?? null);
-        setShowCode(false);
         setView('detail');
     };
 
     const goBack = () => {
-        if (showCode) {
-            setShowCode(false);
-            return;
-        }
         if (view !== 'list') {
             setView('list');
             setActive(null);
@@ -122,9 +116,8 @@ export function AgentSettingsModal({
         }
     };
 
-    const modalTitle = showCode
-        ? '源码'
-        : view === 'detail'
+    const modalTitle =
+        view === 'detail'
           ? '详情'
           : view === 'reinstall'
             ? reinstallMode === 'manual'
@@ -204,14 +197,7 @@ export function AgentSettingsModal({
     };
 
     let body: ReactNode;
-    if (showCode) {
-        body = (
-            <div className="wg-agp-code">
-                <span className="wg-agp-code-title">{detail?.jsPath ?? `${agent}-bridge.js`}</span>
-                <pre className="wg-agp-code-pre">{detail?.jsSource ?? '// 暂无源码内容'}</pre>
-            </div>
-        );
-    } else if (view === 'detail') {
+    if (view === 'detail') {
         body = (
             <div className="wg-agp-detail">
                 <div className="wg-agp-subhead">
@@ -229,9 +215,7 @@ export function AgentSettingsModal({
                         </div>
                         <div className="wg-kv">
                             <span className="wg-kv-key">Bridge插件版本</span>
-                            <button type="button" className="wg-agp-link" onClick={() => setShowCode(true)}>
-                                {detail.jsPath}
-                            </button>
+                            <span className="wg-kv-value">{detail.jsPath}</span>
                         </div>
                         <div className="wg-kv">
                             <span className="wg-kv-key">当前的安装路径</span>
@@ -390,7 +374,7 @@ export function AgentSettingsModal({
                 title={modalTitle}
                 onClose={onClose}
                 size="small"
-                onBack={view !== 'list' || showCode ? goBack : undefined}
+                onBack={view !== 'list' ? goBack : undefined}
             >
                 {body}
             </ModalOverlay>

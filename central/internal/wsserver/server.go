@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -1351,18 +1352,40 @@ func mustMarshal(v any) json.RawMessage {
 	return raw
 }
 
-// withCORS wraps h and stamps permissive CORS headers onto every
-// response so browsers on any origin (e.g. a different-port Vite dev
-// server) can reach the /api and static endpoints. Harmless same-origin.
+// withCORS wraps h and stamps CORS headers for local-origin browsers only.
+// Remote websites are refused so a malicious page cannot drive local /api
+// endpoints (install, restart, etc.). Non-browser clients (curl, bridge)
+// omit the Origin header and pass through unrestricted.
 func withCORS(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		if origin := r.Header.Get("Origin"); isLocalOrigin(origin) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// isLocalOrigin reports whether origin is a browser origin on the local
+// machine (loopback or localhost on any port). Empty origin means a
+// non-browser request (curl, Node bridge) — always allowed.
+func isLocalOrigin(origin string) bool {
+	if origin == "" {
+		return true
+	}
+	for _, prefix := range []string{
+		"http://127.0.0.1:",
+		"http://localhost:",
+		"http://[::1]:",
+	} {
+		if strings.HasPrefix(origin, prefix) {
+			return true
+		}
+	}
+	return false
 }

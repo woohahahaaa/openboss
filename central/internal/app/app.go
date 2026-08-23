@@ -50,6 +50,8 @@
 package app
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -564,10 +566,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			http.Error(w, pluginErrorText(err), http.StatusInternalServerError)
 			return
 		}
-		jsPath := firstCopySource(plan)
+		jsPath := firstPayloadSource(plan)
 		src := ""
-		if jsPath != "" {
-			if data, readErr := readFileCapped(jsPath, maxPluginBytes); readErr == nil {
+		if bundlePath := firstBundleSource(plan); bundlePath != "" {
+			if data, readErr := readFileCapped(bundlePath, maxPluginBytes); readErr == nil {
 				src = string(data)
 			}
 		}
@@ -651,15 +653,24 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			writeInstallError(w, pluginErrorText(err))
 			return
 		}
-		// Best-effort restart: the payload is already in place, so a failed
-		// restart must not turn a successful install into a reported error.
+		warning := ""
 		if plan.Manifest.Restart != nil && plan.Manifest.Restart.Process != "" {
-			_ = installer.RestartDeclared(installer.DefaultRunner(), log.New(io.Discard, "", 0), plan.Manifest.Restart.Process)
+			var logBuf strings.Builder
+			restartErr := installer.RestartDeclared(installer.DefaultRunner(), log.New(&logBuf, "", 0), plan.Manifest.Restart.Process)
+			if restartErr != nil {
+				warning = fmt.Sprintf("安装成功但重启 %s 失败: %v", plan.Manifest.Restart.Process, restartErr)
+			} else if msg := strings.TrimSpace(logBuf.String()); msg != "" {
+				warning = msg
+			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		resp := map[string]any{
 			"ok":      true,
 			"message": fmt.Sprintf("插件已安装到 %s", firstCopyDestination(plan)),
-		})
+		}
+		if warning != "" {
+			resp["warning"] = warning
+		}
+		_ = json.NewEncoder(w).Encode(resp)
 	})
 
 	// 5h. Bridge-plugin download: streams the source bundle with a
@@ -670,18 +681,19 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if agent == "" {
 			agent = "opencode"
 		}
-		plan, err := detectPlan()
+		in, inErr := gatherInstallInputs()
+		if inErr != nil {
+			http.Error(w, pluginErrorText(inErr), http.StatusInternalServerError)
+			return
+		}
+		plan, err := installer.BuildPlan(in, agent)
 		if err != nil {
 			http.Error(w, pluginErrorText(err), http.StatusInternalServerError)
 			return
 		}
-		if len(plan.Files) == 0 {
-			http.Error(w, "no bridge bundle files found", http.StatusInternalServerError)
-			return
+		if err := servePluginDownload(w, r, plan); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, plan.Files[0].Base))
-		w.Header().Set("Content-Type", "application/javascript")
-		http.ServeFile(w, r, plan.Files[0].Path)
 	})
 
 	// 5i. Session-test event log: the web UI reads the classified events the
@@ -1086,6 +1098,112 @@ func firstCopyDestination(plan *installer.Plan) string {
 		}
 	}
 	return ""
+}
+
+// firstPayloadSource returns the source payload path of the first copy/copyDir
+// operation (the directory for copyDir, the file for copy). Used purely as a
+// display label so the UI can show "this bridge ships a directory" vs "this
+// bridge ships a single file".
+func firstPayloadSource(plan *installer.Plan) string {
+	for _, op := range plan.Ops {
+		if op.Op != "copy" && op.Op != "copyDir" {
+			continue
+		}
+		if op.SrcAbs == "" {
+			continue
+		}
+		return op.SrcAbs
+	}
+	return ""
+}
+
+// firstBundleSource returns the source path of the first JS bundle file for
+// the plan. For copy ops this is the file itself; for copyDir ops it looks
+// inside the source directory for dist/index.js (the conventional entry).
+func firstBundleSource(plan *installer.Plan) string {
+	for _, op := range plan.Ops {
+		if op.Op != "copy" && op.Op != "copyDir" {
+			continue
+		}
+		if op.SrcAbs == "" {
+			continue
+		}
+		info, err := os.Stat(op.SrcAbs)
+		if err != nil {
+			continue
+		}
+		if !info.IsDir() {
+			return op.SrcAbs
+		}
+		candidate := filepath.Join(op.SrcAbs, "dist", "index.js")
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+		return ""
+	}
+	return ""
+}
+
+// servePluginDownload streams the plan's first payload to the client. For
+// copy ops the single file is served as JavaScript; for copyDir ops the
+// directory is zipped and served as a .zip attachment.
+func servePluginDownload(w http.ResponseWriter, r *http.Request, plan *installer.Plan) error {
+	for _, op := range plan.Ops {
+		if op.Op == "copy" && op.SrcAbs != "" {
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(op.SrcAbs)))
+			w.Header().Set("Content-Type", "application/javascript")
+			http.ServeFile(w, r, op.SrcAbs)
+			return nil
+		}
+		if op.Op == "copyDir" && op.SrcAbs != "" {
+			data, err := zipDirectory(op.SrcAbs)
+			if err != nil {
+				return fmt.Errorf("zip %s: %w", op.SrcAbs, err)
+			}
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-bridge.zip"`, plan.Agent))
+			w.Header().Set("Content-Type", "application/zip")
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			_, err = w.Write(data)
+			return err
+		}
+	}
+	return fmt.Errorf("no copyable payload found in manifest for %s", plan.Agent)
+}
+
+// zipDirectory creates an in-memory zip of src, preserving relative paths.
+func zipDirectory(src string) ([]byte, error) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	err := filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		zh, err := zw.Create(filepath.ToSlash(rel))
+		if err != nil {
+			return err
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		_, err = io.Copy(zh, f)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // readFileCapped returns the file contents, refusing files larger than max so
