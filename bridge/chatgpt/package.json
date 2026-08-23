@@ -1,0 +1,17 @@
+{
+  "name": "@wogo/chatgpt-bridge",
+  "version": "0.1.0",
+  "description": "ChatGPT bridge for WOGO central watchdog. Connects a running ChatGPT (Codex host) session to WOGO Central over WebSocket; exposes wogo/wogo_pause MCP tools to the ChatGPT desktop app.",
+  "type": "module",
+  "main": "bin/wogo-bridge.js",
+  "scripts": {
+    "build": "bun build src/index.ts --outfile bin/wogo-bridge.js --target node --format esm --external ws",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "bun-types": "latest",
+    "typescript": "^5.6.0"
+  }
+}

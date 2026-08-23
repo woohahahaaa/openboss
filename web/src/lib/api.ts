@@ -75,7 +75,7 @@ export async function saveConfig(
 
 /** One step of an agent's manifest install procedure. */
 export interface PluginOperation {
-    op: 'copy' | 'copyDir' | 'remove' | 'modify' | 'jsonSet' | string;
+    op: 'copy' | 'copyDir' | 'remove' | 'modify' | 'jsonSet' | 'append' | string;
     src?: string;
     srcIsDir?: boolean;
     dst?: string;

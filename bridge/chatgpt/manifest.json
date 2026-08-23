@@ -1,0 +1,36 @@
+{
+  "agent": "chatgpt",
+  "version": "0.1.0",
+  "pluginDir": ".",
+  "homeCandidates": [
+    "$HOME/.codex"
+  ],
+  "operations": [
+    {
+      "op": "copyDir",
+      "src": "bin",
+      "dst": "<home>/wogo-bridge/bin"
+    },
+    {
+      "op": "append",
+      "path": "$HOME/.codex/config.toml",
+      "marker": "# >>> wogo-bridge >>>",
+      "content": "\n# >>> wogo-bridge >>>\n[mcp_servers.wogo]\ncommand = \"node\"\nargs = [\"$HOME/.codex/wogo-bridge/bin/wogo-bridge.js\", \"--mcp\"]\nenabled = true\n# <<< wogo-bridge <<<"
+    },
+    {
+      "op": "copyDir",
+      "src": "skills/wogo",
+      "dst": "$HOME/.codex/skills/wogo"
+    }
+  ],
+  "detect": {
+    "installedFiles": [
+      "$HOME/.codex/wogo-bridge/bin/wogo-bridge.js"
+    ],
+    "versionFiles": [
+      "$HOME/.codex/wogo-bridge/bin/wogo-bridge.js"
+    ],
+    "versionRegex": "BRIDGE_VERSION\\s*=\\s*\"([^\"]+)\"",
+    "expectedName": "wogo-bridge"
+  }
+}

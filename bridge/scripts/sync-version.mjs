@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 const arg = process.argv[2];
-const agents = arg && arg !== "all" ? [arg] : ["opencode", "openclaw"];
+const agents = arg && arg !== "all" ? [arg] : ["opencode", "openclaw", "chatgpt"];
 
 for (const agent of agents) {
   const agentDir = join(root, agent);

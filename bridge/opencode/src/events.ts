@@ -384,6 +384,12 @@ async function eventActionFor(
         ? { sessionID, user: true }
         : { sessionID };
       const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      if (role === "assistant") {
+        const err = asRecord(info.error);
+        if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
+          return { kind: "pause", payload: { sessionID } };
+        }
+      }
       return ancestors.length === 0
         ? { kind: "active", payload: base }
         : { kind: "active", payload: { ...base, ancestors } };
@@ -448,8 +454,26 @@ async function eventActionFor(
     case "session.updated":
     case "session.compacted":
     case "command.executed":
-    case "session.error":
       return undefined;
+    case "session.error": {
+      // A user-initiated abort surfaces as session.error with
+      // error.name === "MessageAbortedError" (e.g. OpenCode's abort button /
+      // Esc). That is the authoritative "user aborted" signal: report it as
+      // a pause so Central stops monitoring the session. Other error names
+      // (provider auth, output length, API…) are not user aborts — keep them
+      // ignored so they stay plain activity. A session abort can also surface
+      // as a message.updated with an errored assistant message, handled in
+      // the message.updated branch below.
+      const props = asRecord(event.properties);
+      if (props === undefined) return undefined;
+      const sessionID = stringOrUndefined(props.sessionID);
+      if (sessionID === undefined) return undefined;
+      const err = asRecord(props.error);
+      if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
+        return { kind: "pause", payload: { sessionID } };
+      }
+      return undefined;
+    }
     case "session.status": {
       // status.type "idle" means the user stopped / the reply finished: the
       // session is quiet (idle) but NOT paused — pause is an explicit user

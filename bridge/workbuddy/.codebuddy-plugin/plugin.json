@@ -1,0 +1,13 @@
+{
+  "name": "wogo-bridge",
+  "version": "0.1.0",
+  "description": "Bridge between WorkBuddy and WOGO Central: reports session activity, injects quiet-session reminders, and aborts stale agent runs.",
+  "author": {
+    "name": "WOGO",
+    "url": "https://wogo.local"
+  },
+  "license": "Proprietary",
+  "defaultEnabled": true,
+  "mcpServers": "./.mcp.json",
+  "hooks": "./hooks/hooks.json"
+}

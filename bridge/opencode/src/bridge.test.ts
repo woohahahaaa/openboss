@@ -483,11 +483,44 @@ describe("events classification", () => {
       { type: "session.updated", properties: { info: { id: "S1" } } },
       { type: "session.compacted", properties: { sessionID: "S1" } },
       { type: "command.executed", properties: { sessionID: "S1" } },
-      { type: "session.error", properties: { sessionID: "S1", error: { name: "MessageAbortedError" } } },
+      { type: "session.error", properties: { sessionID: "S1", error: { name: "ProviderAuthError" } } },
+      { type: "session.error", properties: { sessionID: "S1" } },
     ]) {
       await h.invoke(event);
     }
     expect(h.sent).toHaveLength(0);
+  });
+
+  test("session.error MessageAbortedError forwards EventPause (user abort)", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "session.error",
+      properties: { sessionID: "S1", error: { name: "MessageAbortedError" } },
+    });
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].type).toBe(FRAME.EventPause);
+    const payload = h.sent[0].payload as { sessionID: string };
+    expect(payload.sessionID).toBe("S1");
+  });
+
+  test("assistant message.updated with error MessageAbortedError forwards EventPause", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "message.updated",
+      properties: { info: { sessionID: "S1", role: "assistant", error: { name: "MessageAbortedError" } } },
+    });
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].type).toBe(FRAME.EventPause);
+  });
+
+  test("assistant message.updated with other error stays plain activity", async () => {
+    const h = hook();
+    await h.invoke({
+      type: "message.updated",
+      properties: { info: { sessionID: "S1", role: "assistant", error: { name: "ProviderAuthError" } } },
+    });
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].type).toBe(FRAME.EventActive);
   });
 
   test("session.status idle suppresses wrap-up but does NOT send event.pause", async () => {

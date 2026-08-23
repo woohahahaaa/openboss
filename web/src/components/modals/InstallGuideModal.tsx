@@ -24,6 +24,7 @@ const OP_LABELS: Record<string, string> = {
     remove: '删除',
     modify: '替换内容',
     jsonSet: '写入配置',
+    append: '追加配置',
 };
 
 const jsonSetValue = (op: PluginOperation): string => {

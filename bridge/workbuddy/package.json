@@ -1,0 +1,19 @@
+{
+  "name": "@wogo/workbuddy-bridge",
+  "version": "0.1.0",
+  "description": "WorkBuddy bridge for WOGO central watchdog. Connects a running workbuddy session to WOGO Central via WebSocket, forwards session activity, injects quiet-session reminders, and aborts stale agent runs. Distributed as a workbuddy plugin with the bridge daemon exposed via MCP tools and the workbuddy HTTP control plane.",
+  "type": "module",
+  "main": "bin/wogo-bridge.js",
+  "scripts": {
+    "build": "bun build src/index.ts --outfile bin/wogo-bridge.js --target node --format esm --external ws",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0",
+    "bun-types": "latest"
+  }
+}

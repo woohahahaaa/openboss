@@ -227,6 +227,8 @@ func printPlan(w io.Writer, plan *installer.Plan) {
 			fmt.Fprintf(w, "  - remove  %s\n", op.PathAbs)
 		case "modify":
 			fmt.Fprintf(w, "  - modify  %s  (%q -> %q)\n", op.PathAbs, op.From, op.To)
+		case "append":
+			fmt.Fprintf(w, "  - append  %s  (marker %q)\n", op.PathAbs, op.Marker)
 		}
 	}
 }

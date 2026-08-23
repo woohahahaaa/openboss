@@ -54,6 +54,10 @@ func ApplyManifest(plan *Plan) error {
 			if err := jsonSetFile(op.PathAbs, op.Key, op.Value); err != nil {
 				return fmt.Errorf("installer: jsonSet %s: %w", op.PathAbs, err)
 			}
+		case "append":
+			if err := appendBlock(op.PathAbs, op.Marker, op.Content); err != nil {
+				return fmt.Errorf("installer: append %s: %w", op.PathAbs, err)
+			}
 		default:
 			return fmt.Errorf("installer: unhandled op %q", op.Op)
 		}
@@ -175,4 +179,48 @@ func jsonSetFile(path, key string, value json.RawMessage) error {
 	}
 	out = append(out, '\n')
 	return os.WriteFile(path, out, 0o644)
+}
+
+// appendBlock appends content to the file at path, guarded by marker for
+// idempotency. A missing file is created holding just the block; an existing
+// file is left untouched when it already contains marker; otherwise content
+// is appended after a blank line so the block never merges into the previous
+// line (TOML sections and many config formats need whitespace separation).
+func appendBlock(path, marker, content string) error {
+	if marker == "" {
+		return fmt.Errorf("append requires a non-empty marker")
+	}
+	if content == "" {
+		return fmt.Errorf("append requires non-empty content")
+	}
+	data, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if len(data) > maxManifestFileBytes {
+			return fmt.Errorf("append target %s too large (%d bytes > %d cap)", path, len(data), maxManifestFileBytes)
+		}
+		if strings.Contains(string(data), marker) {
+			return nil
+		}
+		block := content
+		if !strings.HasSuffix(block, "\n") {
+			block += "\n"
+		}
+		sep := "\n"
+		if len(data) > 0 && data[len(data)-1] == '\n' {
+			sep = ""
+		}
+		return os.WriteFile(path, append(data, sep+block...), 0o644)
+	case os.IsNotExist(err):
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		block := content
+		if !strings.HasSuffix(block, "\n") {
+			block += "\n"
+		}
+		return os.WriteFile(path, []byte(block), 0o644)
+	default:
+		return err
+	}
 }

@@ -22,6 +22,7 @@ central:
 bridge:
 	cd bridge/opencode && bun run build
 	cd bridge/openclaw && npm run build
+	cd bridge/chatgpt && bun run build
 	node bridge/scripts/sync-version.mjs
 
 shared:

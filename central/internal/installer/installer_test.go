@@ -835,3 +835,60 @@ func TestRestartOpenClaw_manualInstructionWhenNoRespawn(t *testing.T) {
 		t.Fatalf("manual instruction missing: %q", buf.String())
 	}
 }
+
+func TestAppendBlock_createsMissingFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	block := "\n# >>> marker >>>\nfoo = 1\n"
+	if err := appendBlock(path, "# >>> marker >>>", block); err != nil {
+		t.Fatalf("appendBlock: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !strings.Contains(string(data), "# >>> marker >>>") {
+		t.Fatalf("marker missing in created file: %q", string(data))
+	}
+}
+
+func TestAppendBlock_idempotentWhenMarkerPresent(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	block := "# >>> wogo-bridge >>>\n[mcp_servers.wogo]\nfoo = 1\n"
+	if err := appendBlock(path, "# >>> wogo-bridge >>>", block); err != nil {
+		t.Fatalf("appendBlock: %v", err)
+	}
+	if err := appendBlock(path, "# >>> wogo-bridge >>>", block); err != nil {
+		t.Fatalf("second appendBlock: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if got := strings.Count(string(data), "[mcp_servers.wogo]"); got != 1 {
+		t.Fatalf("block appended twice (count=%d): %q", got, string(data))
+	}
+}
+
+func TestAppendBlock_appendsToExistingPreservingContent(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(path, []byte("a = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	block := "# >>> wogo-bridge >>>\nfoo = 2\n"
+	if err := appendBlock(path, "# >>> wogo-bridge >>>", block); err != nil {
+		t.Fatalf("appendBlock: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !strings.HasPrefix(string(data), "a = 1\n") {
+		t.Fatalf("existing content clobbered: %q", string(data))
+	}
+	if !strings.Contains(string(data), "foo = 2") {
+		t.Fatalf("block missing: %q", string(data))
+	}
+}

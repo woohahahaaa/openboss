@@ -318,6 +318,12 @@ async function eventActionFor(event, getSession, chainCache) {
       const isUser = role === "user";
       const base = isUser ? { sessionID, user: true } : { sessionID };
       const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      if (role === "assistant") {
+        const err = asRecord(info.error);
+        if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
+          return { kind: "pause", payload: { sessionID } };
+        }
+      }
       return ancestors.length === 0 ? { kind: "active", payload: base } : { kind: "active", payload: { ...base, ancestors } };
     }
     case "message.part.updated": {
@@ -360,8 +366,20 @@ async function eventActionFor(event, getSession, chainCache) {
     case "session.updated":
     case "session.compacted":
     case "command.executed":
-    case "session.error":
       return;
+    case "session.error": {
+      const props = asRecord(event.properties);
+      if (props === undefined)
+        return;
+      const sessionID = stringOrUndefined(props.sessionID);
+      if (sessionID === undefined)
+        return;
+      const err = asRecord(props.error);
+      if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
+        return { kind: "pause", payload: { sessionID } };
+      }
+      return;
+    }
     case "session.status": {
       const props = asRecord(event.properties);
       if (props === undefined)

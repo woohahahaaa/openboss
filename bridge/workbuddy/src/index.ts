@@ -1,0 +1,459 @@
+// Main entry point for the workbuddy bridge.
+//
+// Two run modes:
+//
+//   --mcp       Spawned by workbuddy's MCP server config. Runs the
+//               stdio JSON-RPC MCP server; in this mode the process also
+//               owns the Central WebSocket connection.
+//
+//   (default)   Standalone daemon mode. Useful for development: prints
+//               the Central port, opens the WebSocket, prints each frame
+//               it sees, and exits after a few seconds. Most production
+//               users will only ever invoke --mcp.
+//
+// In both modes the bridge drives workbuddy through the HTTP control
+// plane (cbc --serve). The bridge expects workbuddy to already be
+// listening — see README.md for the setup.
+
+import { readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+
+import { HttpCodeBuddyAdapter } from "./codebuddy.js";
+import { classifyRunEvent, envelopeFor, type RawRunEvent } from "./events.js";
+import { FRAME, type Envelope, type FrameType, type Part, type SendFrame } from "./protocol/protocol.js";
+import type {
+  WelcomePayload,
+  RemindPayload,
+  AbortPayload,
+  OCRequestGetSession,
+  OCRequestStatusGet,
+  OCRequestSessionList,
+  OCRequestAbort,
+  OCRequestPromptAsync,
+} from "./protocol/protocol.js";
+import { DisposeBag } from "./disposable.js";
+import { makePauseSuppressor, type PauseSuppressor } from "./pause-suppressor.js";
+import { makeReminderCorrelationTracker, type ReminderCorrelationTracker } from "./reminder-correlation.js";
+import { BridgeState } from "./state.js";
+import { WsClient } from "./wsclient.js";
+import { startMcpServer } from "./codebuddy-mcp.js";
+
+export const BRIDGE_VERSION = "0.1.0";
+export const AGENT_NAME = "workbuddy";
+
+const DEFAULT_CENTRAL_PORT = 18799;
+const DEFAULT_WORKBUDDY_PORT = 8321;
+const DEFAULT_WORKBUDDY_HOST = "127.0.0.1";
+const HEARTBEAT_INTERVAL_MS = 12_000;
+const PORT_FILE = join(homedir(), ".wogo", "port");
+const ENV_PORT = "WOGO_PORT";
+const ENV_WORKBUDDY_URL = "WOGO_WORKBUDDY_URL";
+
+const ABILITIES = [
+  "events.active",
+  "tools.wogo",
+  "tools.wogo_pause",
+  "oc.session.get",
+  "oc.session.list",
+  "oc.status.get",
+  "oc.abort",
+  "oc.prompt_async",
+];
+
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  if (args.includes("--mcp")) {
+    await runBridge();
+    return;
+  }
+  if (args.includes("--help") || args.includes("-h")) {
+    printUsage();
+    return;
+  }
+  await runStandalone();
+}
+
+function printUsage(): void {
+  process.stdout.write(
+    [
+      "wogo-bridge — bridge between WorkBuddy and WOGO Central",
+      "",
+      "Usage:",
+      "  wogo-bridge --mcp        Run as a workbuddy MCP stdio child (production).",
+      "  wogo-bridge              Standalone smoke test: connect to Central, print frames, exit.",
+      "  wogo-bridge --help       Print this message.",
+      "",
+      `Bridge version: ${BRIDGE_VERSION}`,
+      "",
+      "Environment:",
+      `  WOGO_PORT=${DEFAULT_CENTRAL_PORT}            Override the Central WebSocket port.`,
+      `  WOGO_WORKBUDDY_URL=http://127.0.0.1:8321   Override the workbuddy control plane URL.`,
+      "",
+    ].join("\n"),
+  );
+}
+
+main().catch((err) => {
+  console.error(`[wogo-bridge] fatal: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Production bridge (workbuddy MCP child mode)
+// ─────────────────────────────────────────────────────────────────────────────
+
+async function runBridge(): Promise<void> {
+  const bag = new DisposeBag();
+  const port = await discoverPort();
+  const wsURL = `ws://127.0.0.1:${port}/bridge`;
+  const workbuddyURL = process.env[ENV_WORKBUDDY_URL] ?? `http://${DEFAULT_WORKBUDDY_HOST}:${DEFAULT_WORKBUDDY_PORT}`;
+  const adapter = new HttpCodeBuddyAdapter({ baseUrl: workbuddyURL });
+  const state = new BridgeState(
+    {
+      directory: process.env["WOGO_BRIDGE_DIRECTORY"] ?? process.cwd(),
+      worktree: "",
+      serverUrl: workbuddyURL,
+      bridgeVersion: BRIDGE_VERSION,
+      port,
+    },
+    { bridgeInstanceID: randomUUID(), nonce: randomUUID() },
+  );
+
+  const suppressor = makePauseSuppressor();
+  const reminderTracker = makeReminderCorrelationTracker();
+  const subscribedRuns = new Map<string, AbortController>();
+
+  const ws = new WsClient({
+    url: wsURL,
+    state,
+    onOpen: () => onSocketOpen(state, ws),
+    onMessage: () => {
+      return;
+    },
+    onClose: () => state.setOffline(),
+  });
+  bag.add(() => ws.disconnect());
+  ws.start();
+
+  const heartbeat = setInterval(() => {
+    ws.send({
+      type: FRAME.Heartbeat,
+      ts: nowSec(),
+      payload: {},
+    });
+  }, HEARTBEAT_INTERVAL_MS);
+  bag.add(() => clearInterval(heartbeat));
+
+  const send: SendFrame = (env) => ws.send(env);
+  const request = <P>(env: Envelope<P> & { id: string }, responseType: FrameType) =>
+    ws.request(env, responseType);
+
+  const subscribeRun = async (runID: string): Promise<void> => {
+    if (subscribedRuns.has(runID)) return;
+    const ctrl = new AbortController();
+    subscribedRuns.set(runID, ctrl);
+    try {
+      const stream = await adapter.streamRun(runID, ctrl.signal);
+      for await (const line of stream) {
+        if (ctrl.signal.aborted) break;
+        await handleStreamLine(line, {
+          send,
+          suppressor,
+          reminderTracker,
+          state,
+          subscribeRun,
+        });
+      }
+    } catch (err) {
+      if (!ctrl.signal.aborted) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`[wogo-bridge] stream ${runID} error: ${message}`);
+      }
+    } finally {
+      subscribedRuns.delete(runID);
+    }
+  };
+
+  wireIncoming(ws, adapter, state, reminderTracker, subscribeRun);
+
+  // The MCP server reads stdin/stdout. The same process owns both the
+  // WebSocket and the MCP JSON-RPC channel; tool calls translate to
+  // envelopes the daemon pushes to Central.
+  const server = startMcpServer({ send, request });
+  bag.add(() => process.stdin.pause());
+
+  // Install signal handlers — these are what workbuddy sends when it
+  // tears down the MCP child at session end.
+  process.once("SIGINT", () => bag.dispose());
+  process.once("SIGTERM", () => bag.dispose());
+
+  await server.start();
+  bag.dispose();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Standalone smoke test mode
+// ─────────────────────────────────────────────────────────────────────────────
+
+async function runStandalone(): Promise<void> {
+  const port = await discoverPort();
+  const wsURL = `ws://127.0.0.1:${port}/bridge`;
+  process.stderr.write(`[wogo-bridge] standalone: connecting to ${wsURL}\n`);
+  const state = new BridgeState(
+    {
+      directory: process.cwd(),
+      worktree: "",
+      serverUrl: "http://127.0.0.1:8321",
+      bridgeVersion: BRIDGE_VERSION,
+      port,
+    },
+    { bridgeInstanceID: randomUUID(), nonce: randomUUID() },
+  );
+
+  const ws = new WsClient({
+    url: wsURL,
+    state,
+    onOpen: () => {
+      onSocketOpen(state, ws);
+      process.stderr.write(`[wogo-bridge] standalone: registered, exiting after 2s\n`);
+      setTimeout(() => process.exit(0), 2_000);
+    },
+    onMessage: (env) => {
+      process.stderr.write(`[wogo-bridge] frame ${env.type}\n`);
+    },
+    onClose: (code, reason) => {
+      process.stderr.write(`[wogo-bridge] socket closed ${code} ${reason}\n`);
+    },
+  });
+  ws.start();
+
+  await new Promise<void>((resolve) => {
+    process.once("SIGINT", () => resolve());
+    process.once("SIGTERM", () => resolve());
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Shared wiring
+// ─────────────────────────────────────────────────────────────────────────────
+
+function onSocketOpen(state: BridgeState, ws: WsClient): void {
+  const payload = {
+    bridgeInstanceID: state.identity.bridgeInstanceID,
+    agent: AGENT_NAME,
+    version: state.config.bridgeVersion,
+    directory: state.config.directory,
+    worktree: state.config.worktree,
+    serverUrl: state.config.serverUrl,
+    abilities: [...ABILITIES],
+    nonce: state.identity.nonce,
+    bridgeProcessId: process.pid,
+    parentProcessId: discoverParentPid(),
+    startedAtUnixMs: Date.now() - Math.floor(process.uptime() * 1000),
+  };
+  const ok = ws.send({
+    type: FRAME.Register,
+    ts: nowSec(),
+    payload,
+  });
+  if (!ok) state.setOffline();
+}
+
+function wireIncoming(
+  ws: WsClient,
+  adapter: HttpCodeBuddyAdapter,
+  state: BridgeState,
+  reminderTracker: ReminderCorrelationTracker,
+  subscribeRun: (runID: string) => Promise<void>,
+): void {
+  ws.on(FRAME.Welcome, (env) => {
+    const p = env.payload as WelcomePayload;
+    state.setOnline(p.token);
+  });
+
+  ws.on(FRAME.Remind, (env) => {
+    const p = env.payload as RemindPayload;
+    void subscribeRun(p.sessionID);
+    return tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
+      reminderTracker.register(p.sessionID, p.text, p.sessionID);
+      try {
+        await adapter.promptAsync(p.sessionID, [{ type: "text", text: p.text } satisfies Part], {
+          noReply: false,
+        });
+      } catch (err) {
+        reminderTracker.clear(p.sessionID, p.sessionID);
+        throw err;
+      }
+      ws.send({
+        type: FRAME.RemindAck,
+        id: env.id,
+        ts: nowSec(),
+        payload: { sessionID: p.sessionID, requestID: env.id ?? p.requestID },
+      });
+    }, env.id);
+  });
+
+  ws.on(FRAME.Abort, (env) => {
+    const p = env.payload as AbortPayload;
+    void subscribeRun(p.sessionID);
+    return tryOrReport(ws, state, "oc.abort_failed", p.sessionID, async () => {
+      await adapter.abortSession(p.sessionID);
+    });
+  });
+
+  ws.on(FRAME.OCSessionGet, (env) => {
+    const p = env.payload as OCRequestGetSession;
+    void subscribeRun(p.sessionID);
+    return tryOrReport(ws, state, "oc.session_get_failed", p.sessionID, async () => {
+      const session = await adapter.getSession(p.sessionID);
+      ws.send(reply(env, FRAME.OCSession, { requestID: p.requestID, session }));
+    });
+  });
+
+  ws.on(FRAME.OCStatusGet, (env) => {
+    const p = env.payload as OCRequestStatusGet;
+    return tryOrReport(ws, state, "oc.status_get_failed", undefined, async () => {
+      const status = await adapter.getStatus();
+      ws.send(reply(env, FRAME.OCStatus, { requestID: p.requestID, status }));
+    });
+  });
+
+  ws.on(FRAME.OCSessionList, (env) => {
+    const p = env.payload as OCRequestSessionList;
+    return tryOrReport(ws, state, "oc.session_list_failed", undefined, async () => {
+      const sessions = await adapter.listSessions();
+      ws.send(reply(env, FRAME.OCSession, { requestID: p.requestID, sessions }));
+    });
+  });
+
+  ws.on(FRAME.OCAbort, (env) => {
+    const p = env.payload as OCRequestAbort;
+    void subscribeRun(p.sessionID);
+    return tryOrReport(ws, state, "oc.abort_failed", p.sessionID, async () => {
+      await adapter.abortSession(p.sessionID);
+      ws.send(reply(env, FRAME.OCAborted, { sessionID: p.sessionID, requestID: p.requestID }));
+    });
+  });
+
+  ws.on(FRAME.OCPrompt, (env) => {
+    const p = env.payload as OCRequestPromptAsync;
+    void subscribeRun(p.sessionID);
+    return tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
+      await adapter.promptAsync(p.sessionID, p.parts, { noReply: p.noReply ?? false });
+      ws.send(reply(env, FRAME.OCPrompted, { sessionID: p.sessionID, requestID: p.requestID }));
+    });
+  });
+}
+
+interface StreamContext {
+  send: SendFrame;
+  suppressor: PauseSuppressor;
+  reminderTracker: ReminderCorrelationTracker;
+  state: BridgeState;
+  subscribeRun(runID: string): Promise<void>;
+}
+
+async function handleStreamLine(raw: string, ctx: StreamContext): Promise<void> {
+  let event: RawRunEvent;
+  try {
+    event = JSON.parse(raw) as RawRunEvent;
+  } catch {
+    return;
+  }
+  if (ctx.reminderTracker.shouldSuppress(event)) return;
+
+  const action = classifyRunEvent(event);
+  if (action === undefined) return;
+
+  if (action.kind === "pause") {
+    ctx.suppressor.suppress(action.payload.sessionID);
+  } else if (action.kind === "active" && ctx.suppressor.isSuppressed(action.payload.sessionID)) {
+    const role = (event as { role?: unknown }).role;
+    if (role !== "user") return;
+    ctx.suppressor.clear(action.payload.sessionID);
+  }
+
+  const ts = Math.floor(Date.now() / 1000);
+  const env = envelopeFor(action, ctx.state.config.directory, ts);
+  if (env !== undefined) ctx.send(env);
+}
+
+function reply(env: Envelope, type: FrameType, payload: Record<string, unknown>): Envelope {
+  return { type, id: env.id, ts: nowSec(), payload };
+}
+
+async function tryOrReport(
+  ws: WsClient,
+  state: BridgeState,
+  code: string,
+  ctx: string | undefined,
+  work: () => Promise<void>,
+  requestID?: string,
+): Promise<void> {
+  try {
+    await work();
+  } catch (err) {
+    reportError(ws, state, code, err, ctx, requestID);
+  }
+}
+
+function reportError(
+  ws: WsClient,
+  state: BridgeState,
+  code: string,
+  err: unknown,
+  context: string | undefined,
+  requestID?: string,
+): void {
+  const message = err instanceof Error ? err.message : String(err);
+  if (requestID === undefined && !state.claimErrorReport(code, message)) return;
+  ws.send({
+    type: FRAME.Error,
+    ...(requestID !== undefined ? { id: requestID } : {}),
+    ts: nowSec(),
+    payload: { code, message, context: context ?? "" },
+  });
+}
+
+function nowSec(): number {
+  return Math.floor(Date.now() / 1000);
+}
+
+async function discoverPort(): Promise<number> {
+  const fromEnv = process.env[ENV_PORT];
+  if (fromEnv !== undefined && fromEnv.length > 0) {
+    const parsed = parsePort(fromEnv);
+    if (parsed !== undefined) return parsed;
+  }
+  try {
+    const raw = await readFile(PORT_FILE, "utf8");
+    const parsed = parsePort(raw.trim());
+    if (parsed !== undefined) return parsed;
+  } catch {
+    // Fall through to default.
+  }
+  return DEFAULT_CENTRAL_PORT;
+}
+
+function parsePort(s: string): number | undefined {
+  const n = Number.parseInt(s, 10);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) return undefined;
+  return n;
+}
+
+function discoverParentPid(): number {
+  if (process.platform !== "darwin" && process.platform !== "linux") return 0;
+  try {
+    const out = execFileSync("ps", ["-o", "ppid=", "-p", String(process.pid)], {
+      encoding: "utf8",
+      timeout: 1000,
+    });
+    const ppid = Number.parseInt(out.trim().split(/\s+/)[0] ?? "", 10);
+    return Number.isFinite(ppid) && ppid > 0 ? ppid : 0;
+  } catch {
+    return 0;
+  }
+}

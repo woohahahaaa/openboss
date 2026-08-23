@@ -51,13 +51,13 @@ type Manifest struct {
 // expandPath: $HOME, $XDG_CONFIG_HOME, ~ and <home> (first existing home
 // candidate; see Manifest.homeCandidates via DetectInput).
 type Operation struct {
-	// Op is one of: copy | copyDir | remove | modify | jsonSet.
+	// Op is one of: copy | copyDir | remove | modify | jsonSet | append.
 	Op string `json:"op"`
 	// Src is a file or directory relative to PluginDir (copy/copyDir).
 	Src string `json:"src,omitempty"`
 	// Dst is the absolute destination path (copy/copyDir).
 	Dst string `json:"dst,omitempty"`
-	// Path is the absolute target of an existing file (remove/modify/jsonSet).
+	// Path is the absolute target of an existing file (remove/modify/jsonSet/append).
 	Path string `json:"path,omitempty"`
 	// From is the exact substring to replace (modify).
 	From string `json:"from,omitempty"`
@@ -69,6 +69,16 @@ type Operation struct {
 	// Value is the JSON value to set at Key (jsonSet). The value replaces the
 	// current node at that path; everything else in the file is preserved.
 	Value json.RawMessage `json:"value,omitempty"`
+	// Marker is a unique substring identifying an already-applied block
+	// (append). When the target file already contains it, the append is a
+	// no-op so reinstall is idempotent.
+	Marker string `json:"marker,omitempty"`
+	// Content is the text block appended to the target file (append). A
+	// missing file is created holding just the block (with a trailing
+	// newline); an existing file gets "\n" + block appended after its last
+	// non-empty line. Used for config formats without a native merge op
+	// (e.g. TOML).
+	Content string `json:"content,omitempty"`
 }
 
 // DetectSpec describes how central checks whether the plugin is installed.
@@ -107,19 +117,22 @@ type Plan struct {
 
 // OpExec is a single expanded operation.
 type OpExec struct {
-	// Op is one of: copy | copyDir | remove | modify | jsonSet.
+	// Op is one of: copy | copyDir | remove | modify | jsonSet | append.
 	Op string
 	// SrcAbs is the absolute source path (copy/copyDir), or "".
 	SrcAbs string
 	// DstAbs is the absolute destination path (copy/copyDir), or "".
 	DstAbs string
-	// PathAbs is the absolute path of an existing file (remove/modify/jsonSet), or "".
+	// PathAbs is the absolute path of an existing file (remove/modify/jsonSet/append), or "".
 	PathAbs string
 	// From and To are the modify replacement pair ("" for other ops).
 	From, To string
 	// Key and Value are the jsonSet target pair ("" for other ops).
 	Key   string
 	Value json.RawMessage
+	// Marker and Content are the append guard/block pair ("" for other ops).
+	Marker  string
+	Content string
 }
 
 // Installed is the detection result for one agent.
@@ -298,6 +311,24 @@ func BuildPlan(in DetectInput, agent string) (*Plan, error) {
 			exec.PathAbs = p
 			exec.Key = op.Key
 			exec.Value = op.Value
+		case "append":
+			p, err := expandPath(in, op.Path, home)
+			if err != nil {
+				return nil, fmt.Errorf("installer: append path %q: %w", op.Path, err)
+			}
+			if op.Marker == "" {
+				return nil, fmt.Errorf("installer: append %s: missing marker", p)
+			}
+			if op.Content == "" {
+				return nil, fmt.Errorf("installer: append %s: missing content", p)
+			}
+			exec.PathAbs = p
+			exec.Marker = op.Marker
+			content, err := expandPath(in, op.Content, home)
+			if err != nil {
+				return nil, fmt.Errorf("installer: append %s: content expansion: %w", p, err)
+			}
+			exec.Content = content
 		default:
 			return nil, fmt.Errorf("installer: unknown op %q in manifest for %s", op.Op, agent)
 		}
