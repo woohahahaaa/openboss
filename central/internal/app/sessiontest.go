@@ -71,6 +71,12 @@ func sessionTestAction(action string) string {
 		return "Agent 输出文字"
 	case activitylog.ActionAgentToolCall:
 		return "Agent 调用工具"
+	case activitylog.ActionSessionIdle:
+		return "Session 等待输入"
+	case activitylog.ActionSessionAborted:
+		return "Session 被中断"
+	case activitylog.ActionSessionDeleted:
+		return "Session 被删除"
 	case activitylog.ActionQueryStatus:
 		return "Central 查询 Session 状态"
 	case activitylog.ActionTimeoutNoActivity:

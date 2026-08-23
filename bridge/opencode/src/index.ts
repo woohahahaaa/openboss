@@ -139,12 +139,11 @@ export default async function WogoBridgePlugin(
   const wogoTool = makeWogoTool(send);
   const request = <P>(env: Envelope<P> & { id: string }, responseType: FrameType) =>
     ws.request(env, responseType);
-  const wogoPauseTool = makeWogoPauseTool(request, suppressor, (id) => oc.abortSession(id));
+  const wogoPauseTool = makeWogoPauseTool(request, suppressor);
   const eventHook = makeEventHook({
     send,
     suppressor,
     directory: input.directory,
-    abort: (id) => oc.abortSession(id),
     getSession: (id) => oc.getSession(id),
     reminderTracker,
   });

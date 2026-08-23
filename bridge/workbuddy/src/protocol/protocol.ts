@@ -6,6 +6,9 @@ export const FRAME = {
   Unregister: 'unregister',
   EventActive: 'event.active',
   EventPause: 'event.pause',
+  EventAbort: 'event.abort',
+  EventIdle: 'event.idle',
+  EventDeleted: 'event.deleted',
   EventCommand: 'event.command',
   ToolWogo: 'tool.wogo',
   ToolWogoPause: 'tool.wogo_pause',
@@ -75,6 +78,21 @@ export interface ActivePayload {
 }
 
 export interface PausePayload {
+  sessionID: string;
+  directory?: string;
+}
+
+export interface AbortEventPayload {
+  sessionID: string;
+  directory?: string;
+}
+
+export interface IdleEventPayload {
+  sessionID: string;
+  directory?: string;
+}
+
+export interface DeletedEventPayload {
   sessionID: string;
   directory?: string;
 }

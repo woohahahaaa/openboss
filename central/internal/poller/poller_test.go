@@ -8,6 +8,7 @@ import (
 
 	"github.com/woohahahaaa/wogo/central/internal/activitylog"
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
+	"github.com/woohahahaaa/wogo/central/internal/reminder"
 	"github.com/woohahahaaa/wogo/central/internal/sheet"
 )
 
@@ -239,6 +240,51 @@ func TestWalkAndEnqueueSkipsSickNode(t *testing.T) {
 	}
 }
 
+func TestWalkAndEnqueueSkipsRecentlyRemindedNode(t *testing.T) {
+	s := sheet.New(5, nil)
+	s.UpsertActive("warm", nil, 1000)
+	n, _ := s.Find("warm")
+	n.LastActivityAgo = 300
+	n.ReminderedCount = 1
+	s.SetLastRemindedAt("warm", time.Now().Unix())
+
+	enq := &fakeEnqueuer{}
+	p := &Poller{
+		sheet:    s,
+		enqueuer: enq,
+		cfg:      PollerCfg{PollIntervalSec: 30, ReminderLimit: 5, PauseGraceMin: 5},
+		logf:     func(string, ...interface{}) {},
+	}
+	p.WalkAndEnqueue(n)
+
+	if len(enq.ids) != 0 {
+		t.Fatalf("recently reminded node must not be enqueued before cooldown, got %v", enq.ids)
+	}
+}
+
+func TestWalkAndEnqueueReenqueuesAfterCooldownElapses(t *testing.T) {
+	s := sheet.New(5, nil)
+	s.UpsertActive("cooled", nil, 1000)
+	n, _ := s.Find("cooled")
+	n.LastActivityAgo = 300
+	n.QuietSeconds = 300
+	n.ReminderedCount = 1
+	s.SetLastRemindedAt("cooled", time.Now().Unix()-300)
+
+	enq := &fakeEnqueuer{}
+	p := &Poller{
+		sheet:    s,
+		enqueuer: enq,
+		cfg:      PollerCfg{PollIntervalSec: 30, ReminderLimit: 5, PauseGraceMin: 5},
+		logf:     func(string, ...interface{}) {},
+	}
+	p.WalkAndEnqueue(n)
+
+	if len(enq.ids) != 1 || enq.ids[0] != "cooled" {
+		t.Fatalf("cooldown-elapsed node must be enqueued once, got %v", enq.ids)
+	}
+}
+
 func TestPollOncePreservesDataOnTransientErrorAndPollsRetainedStates(t *testing.T) {
 	// Given
 	s := sheet.New(5, nil)
@@ -373,6 +419,149 @@ func TestWalkAndEnqueueTimeoutEntersRemindingNotError(t *testing.T) {
 	}
 }
 
+// recordingSender is a real reminder.Queue sender stub that captures every
+// dispatched remind on a buffered channel, mirroring reminder_test's fakeSender.
+type recordingSender struct {
+	reminds chan string
+	aborts  chan string
+}
+
+func (s *recordingSender) SendRemind(_ context.Context, sessionID, _ string) error {
+	s.reminds <- sessionID
+	return nil
+}
+
+func (s *recordingSender) SendAbort(_ context.Context, sessionID string) error {
+	s.aborts <- sessionID
+	return nil
+}
+
+func newRecordingSender() *recordingSender {
+	return &recordingSender{
+		reminds: make(chan string, 16),
+		aborts:  make(chan string, 16),
+	}
+}
+
+// TestEvaluateSessionEnqueuesQuietSessionImmediately asserts that
+// EvaluateSession wakes the reminder queue for a session that is already quiet
+// at the moment Central mutates it — without any poll cycle and without a
+// connected bridge. The quiet checkpoint is the same one WalkAndEnqueue uses.
+func TestEvaluateSessionEnqueuesQuietSessionImmediately(t *testing.T) {
+	const fixedNow int64 = 1_000_000
+	s := sheet.New(5, nil) // 5 min default quiet -> 300 s
+	s.SetNowFn(func() int64 { return fixedNow })
+	s.UpsertActive("quiet", nil, fixedNow)
+	s.SetLastActivityAt("quiet", fixedNow-400) // idle 400s >= 300s quiet
+
+	sender := newRecordingSender()
+	q := reminder.New(sender, s, 10, nil)
+	p := &Poller{
+		sheet:     s,
+		enqueuer:  q,
+		overrides: nil,
+		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5},
+		logf:      func(string, ...interface{}) {},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go q.Run(ctx)
+
+	// When: Central mutates a session fact and immediately evaluates it.
+	p.EvaluateSession("quiet")
+
+	select {
+	case id := <-sender.reminds:
+		if id != "quiet" {
+			t.Fatalf("dispatched session = %q, want quiet", id)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("quiet session reminder was not dispatched immediately")
+	}
+	select {
+	case extra := <-sender.reminds:
+		t.Fatalf("unexpected extra reminder: %q", extra)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// TestEvaluateSessionDoesNotDuplicateEnqueue asserts two back-to-back
+// evaluations of the same quiet session produce a single dispatch, not two:
+// the queue's pending set deduplicates across the periodic walk and the
+// immediate callback path.
+func TestEvaluateSessionDoesNotDuplicateEnqueue(t *testing.T) {
+	const fixedNow int64 = 1_000_000
+	s := sheet.New(5, nil)
+	s.SetNowFn(func() int64 { return fixedNow })
+	s.UpsertActive("quiet", nil, fixedNow)
+	s.SetLastActivityAt("quiet", fixedNow-400)
+
+	sender := newRecordingSender()
+	q := reminder.New(sender, s, 10, nil)
+	p := &Poller{
+		sheet:     s,
+		enqueuer:  q,
+		overrides: nil,
+		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5},
+		logf:      func(string, ...interface{}) {},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go q.Run(ctx)
+
+	// When: the same quiet session is evaluated twice before dispatch.
+	p.EvaluateSession("quiet")
+	p.EvaluateSession("quiet")
+
+	select {
+	case <-sender.reminds:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no reminder dispatched after double evaluation")
+	}
+	select {
+	case extra := <-sender.reminds:
+		t.Fatalf("duplicate reminder dispatched: %q", extra)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// TestEvaluateSessionSkipsFrozenSession asserts EvaluateSession applies the
+// frozen-parent exemption: a parent waiting on a running child is not reminded
+// even when the callback path evaluates it immediately.
+func TestEvaluateSessionSkipsFrozenSession(t *testing.T) {
+	const fixedNow int64 = 1_000_000
+	s := sheet.New(5, nil)
+	s.SetNowFn(func() int64 { return fixedNow })
+	s.UpsertActive("parent", nil, fixedNow)
+	s.UpsertActive("child", []string{"parent"}, fixedNow+10)
+	s.RecomputeFrozen()
+	s.SetLastActivityAt("parent", fixedNow-400)
+
+	sender := newRecordingSender()
+	q := reminder.New(sender, s, 10, nil)
+	p := &Poller{
+		sheet:     s,
+		enqueuer:  q,
+		overrides: nil,
+		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5},
+		logf:      func(string, ...interface{}) {},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go q.Run(ctx)
+
+	p.EvaluateSession("parent")
+
+	select {
+	case id := <-sender.reminds:
+		t.Fatalf("frozen parent got reminded: %q", id)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
 func TestWalkAndEnqueueClearsActivityOnlyWhenEvicting(t *testing.T) {
 	t.Run("eviction clears activity", func(t *testing.T) {
 		// Given
@@ -413,4 +602,57 @@ func TestWalkAndEnqueueClearsActivityOnlyWhenEvicting(t *testing.T) {
 			t.Fatalf("retained deleted activity = %#v, want preserved entry", got)
 		}
 	})
+}
+
+func TestDeadlineFiresWhenQuietThresholdReached(t *testing.T) {
+	const fixedNow int64 = 1_000_000
+	s := sheet.New(5, nil) // 5 min quiet -> 300s
+	s.SetNowFn(func() int64 { return fixedNow })
+	s.UpsertActive("quiet", nil, fixedNow)
+	s.SetLastActivityAt("quiet", fixedNow-400) // idle 400s >= 300s quiet
+
+	enq := &fakeEnqueuer{}
+	p := &Poller{
+		sheet:      s,
+		enqueuer:   enq,
+		cfg:        PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5},
+		logf:       func(string, ...interface{}) {},
+		deadlineCh: make(chan struct{}, 1),
+	}
+
+	// When: the deadline is already past, so firing evaluates immediately.
+	p.fireDeadlines(context.Background())
+
+	if len(enq.ids) != 1 || enq.ids[0] != "quiet" {
+		t.Fatalf("deadline-fired session %v, want [quiet]", enq.ids)
+	}
+}
+
+func TestDeadlineSkipsFrozenAndNonRunningNodes(t *testing.T) {
+	const fixedNow int64 = 1_000_000
+	s := sheet.New(300, nil)
+	s.SetNowFn(func() int64 { return fixedNow })
+	s.UpsertActive("parent", nil, fixedNow)
+	s.UpsertActive("child", []string{"parent"}, fixedNow)
+	s.SetLastActivityAt("child", fixedNow-400)
+	s.RecomputeFrozen()
+	s.Pause("child2", 1000)
+	s.UpsertActive("child2", nil, fixedNow-400)
+
+	enq := &fakeEnqueuer{}
+	p := &Poller{
+		sheet:      s,
+		enqueuer:   enq,
+		cfg:        PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5},
+		logf:       func(string, ...interface{}) {},
+		deadlineCh: make(chan struct{}, 1),
+	}
+
+	p.fireDeadlines(context.Background())
+
+	for _, id := range enq.ids {
+		if id == "parent" || id == "child2" {
+			t.Fatalf("frozen/paused node %q must not be deadline-fired, got %v", id, enq.ids)
+		}
+	}
 }

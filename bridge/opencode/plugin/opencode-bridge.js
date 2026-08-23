@@ -44,6 +44,9 @@ var FRAME = {
   Unregister: "unregister",
   EventActive: "event.active",
   EventPause: "event.pause",
+  EventAbort: "event.abort",
+  EventIdle: "event.idle",
+  EventDeleted: "event.deleted",
   EventCommand: "event.command",
   ToolWogo: "tool.wogo",
   ToolWogoPause: "tool.wogo_pause",
@@ -201,7 +204,7 @@ function userMessageID(event) {
   return stringOrUndefined(info.id);
 }
 function makeEventHook(deps) {
-  const { send, suppressor, directory, abort, getSession, reminderTracker } = deps;
+  const { send, suppressor, directory, getSession, reminderTracker } = deps;
   const withDir = (payload) => ({
     ...payload,
     directory
@@ -226,7 +229,7 @@ function makeEventHook(deps) {
           return;
         }
       }
-      if ((action.kind === "idle" || action.kind === "pause") && reminderTracker !== undefined) {
+      if ((action.kind === "abort" || action.kind === "idle" || action.kind === "pause" || action.kind === "deleted") && reminderTracker !== undefined) {
         reminderTracker.clearTerminal(payload.sessionID);
       }
       if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
@@ -244,6 +247,9 @@ function makeEventHook(deps) {
       }
       const ts = Math.floor(Date.now() / 1000);
       if (action.kind === "command") {
+        if (action.payload.command === "wogo") {
+          suppressor.suppress(payload.sessionID);
+        }
         const ancestors = payload.ancestors;
         send({
           type: FRAME.EventActive,
@@ -255,21 +261,15 @@ function makeEventHook(deps) {
       }
       if (action.kind === "idle") {
         suppressor.suppress(payload.sessionID);
-        return;
       }
       if (action.kind === "pause") {
         suppressor.suppress(payload.sessionID);
         if (action.sourceMessageID !== undefined) {
           pauseSourceBySession.set(payload.sessionID, action.sourceMessageID);
         }
-        if (action.abort) {
-          abort(payload.sessionID).catch(() => {
-            return;
-          });
-        }
       }
       const sent = send({
-        type: action.kind === "pause" ? FRAME.EventPause : FRAME.EventActive,
+        type: frameTypeFor(action),
         ts,
         payload
       });
@@ -321,7 +321,7 @@ async function eventActionFor(event, getSession, chainCache) {
       if (role === "assistant") {
         const err = asRecord(info.error);
         if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
-          return { kind: "pause", payload: { sessionID } };
+          return { kind: "abort", payload: { sessionID } };
         }
       }
       return ancestors.length === 0 ? { kind: "active", payload: base } : { kind: "active", payload: { ...base, ancestors } };
@@ -345,13 +345,13 @@ async function eventActionFor(event, getSession, chainCache) {
       if (stringOrUndefined(part.type) === "text" && part.synthetic !== true) {
         const text = stringOrUndefined(part.text);
         if (text !== undefined && containsStandalonePauseMarker(text)) {
-          return { kind: "pause", payload: { sessionID }, abort: true, sourceMessageID: stringOrUndefined(part.messageID) };
+          return { kind: "pause", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
         }
         if (text !== undefined && text.startsWith(WOGO_COMMAND_PREFIX) && text.length > WOGO_COMMAND_PREFIX.length) {
           const args = text.slice(WOGO_COMMAND_PREFIX.length).trim();
           if (args.length > 0) {
             if (args === "pause") {
-              return { kind: "pause", payload: { sessionID }, abort: true, sourceMessageID: stringOrUndefined(part.messageID) };
+              return { kind: "pause", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
             }
             const ancestors2 = await resolveAncestors(sessionID, getSession, chainCache);
             return ancestors2.length === 0 ? { kind: "command", payload: { sessionID, command: "wogo", args } } : { kind: "command", payload: { sessionID, command: "wogo", args, ancestors: ancestors2 } };
@@ -376,7 +376,7 @@ async function eventActionFor(event, getSession, chainCache) {
         return;
       const err = asRecord(props.error);
       if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
-        return { kind: "pause", payload: { sessionID } };
+        return { kind: "abort", payload: { sessionID } };
       }
       return;
     }
@@ -400,9 +400,14 @@ async function eventActionFor(event, getSession, chainCache) {
         return;
       return { kind: "idle", payload: { sessionID } };
     }
+    case "session.deleted": {
+      const props = asRecord(event.properties);
+      const info = asRecord(props?.info);
+      const sessionID = stringOrUndefined(info?.id);
+      return sessionID === undefined ? undefined : { kind: "deleted", payload: { sessionID } };
+    }
     case "message.removed":
     case "message.part.removed":
-    case "session.deleted":
     case "session.diff":
     case "permission.updated":
     case "permission.replied":
@@ -426,6 +431,22 @@ async function eventActionFor(event, getSession, chainCache) {
       return;
     default:
       return;
+  }
+}
+function frameTypeFor(action) {
+  switch (action.kind) {
+    case "active":
+      return FRAME.EventActive;
+    case "pause":
+      return FRAME.EventPause;
+    case "abort":
+      return FRAME.EventAbort;
+    case "idle":
+      return FRAME.EventIdle;
+    case "deleted":
+      return FRAME.EventDeleted;
+    case "command":
+      return FRAME.EventActive;
   }
 }
 function asRecord(v) {
@@ -645,7 +666,7 @@ class BridgeState {
 
 // src/tools/wogo-pause.ts
 import { randomUUID } from "node:crypto";
-function makeWogoPauseTool(request, suppressor, abort) {
+function makeWogoPauseTool(request, suppressor) {
   return {
     description: "Tell WOGO Central that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Central removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
 ` + "如无法调用本工具，请在会话中单独发送一行 `wogo_pause`（单独一行，前后无其他文字，桥接也识别为暂停；大小写不敏感）。",
@@ -668,9 +689,6 @@ function makeWogoPauseTool(request, suppressor, abort) {
         throw new Error("wogo: Central did not acknowledge pause");
       }
       suppressor.suppress(sessionID);
-      abort?.(sessionID)?.catch(() => {
-        return;
-      });
       return { output: "wogo: paused" };
     }
   };
@@ -941,12 +959,11 @@ async function WogoBridgePlugin(input) {
   const reminderTracker = makeReminderTracker();
   const wogoTool = makeWogoTool(send);
   const request = (env, responseType) => ws.request(env, responseType);
-  const wogoPauseTool = makeWogoPauseTool(request, suppressor, (id) => oc.abortSession(id));
+  const wogoPauseTool = makeWogoPauseTool(request, suppressor);
   const eventHook = makeEventHook({
     send,
     suppressor,
     directory: input.directory,
-    abort: (id) => oc.abortSession(id),
     getSession: (id) => oc.getSession(id),
     reminderTracker
   });

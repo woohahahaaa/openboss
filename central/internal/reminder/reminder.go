@@ -40,6 +40,8 @@ type SheetAPI interface {
 	IncReminderedCount(id string) int
 	// MarkSick retains a node after the reminder cap and stops its lifecycle.
 	MarkSick(id string, now int64)
+	// SetLastRemindedAt records the timestamp of a successful reminder send.
+	SetLastRemindedAt(id string, at int64)
 }
 
 // Logger is the structured-logging callback the Queue uses.
@@ -238,6 +240,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	}
 	sendCancel()
 	newCount := q.sheet.IncReminderedCount(sessionID)
+	q.sheet.SetLastRemindedAt(sessionID, q.now().Unix())
 	q.clearFailure(sessionID)
 	q.recordActivity(sessionID, q.remindAction(newCount), activitylog.ResultSuccess, fmt.Sprintf("count=%d limit=%d", newCount, q.limit))
 	if q.decisions != nil {

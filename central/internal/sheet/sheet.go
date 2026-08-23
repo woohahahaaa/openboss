@@ -57,6 +57,11 @@ type Node struct {
 	LastActivityAgo int `json:"lastActivityAgo"`
 	// ReminderedCount is how many reminders have been sent for this session.
 	ReminderedCount int `json:"reminderedCount"`
+	// LastRemindedAt is the unix-seconds timestamp of the last successful
+	// reminder send. Cooldown for the reminder gate: a session is not
+	// re-enqueued until a full quiet window has elapsed since the last
+	// reminder, so a session that stays quiet is not reminded on every poll.
+	LastRemindedAt int64 `json:"lastRemindedAt,omitempty"`
 	// LastQueryStatus is the outcome of the most recent poll ("ok", "error", ...).
 	LastQueryStatus string `json:"lastQueryStatus,omitempty"`
 	// State is Central's authoritative lifecycle state.
@@ -162,9 +167,7 @@ func (s *Sheet) SetLastActivityAt(id string, ts int64) bool {
 		return false
 	}
 	n.LastValidAt = ts
-	if n.State == StateSubsessionRunning {
-		n.LastActivityAgo = ageOf(&Node{State: StateRunning, LastValidAt: ts}, s.nowFn())
-	}
+	n.LastActivityAgo = ageOf(&Node{State: StateRunning, LastValidAt: ts}, s.nowFn())
 	return true
 }
 
@@ -586,6 +589,72 @@ func (s *Sheet) IncReminderedCount(id string) int {
 	return n.ReminderedCount
 }
 
+// SetLastRemindedAt records the wall-clock timestamp of the last successful
+// reminder send. The poller's reminder gate uses it as a cooldown: a session
+// is not re-enqueued until an entire quiet window has elapsed since the last
+// reminder, so a session that stays quiet cannot be bombarded on every poll
+// cycle or idle event.
+func (s *Sheet) SetLastRemindedAt(id string, at int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.LastRemindedAt = at
+	}
+}
+
+// SnapshotNode returns a deep copy of the node under the sheet lock, so a
+// caller can read and mutate it without racing the reminder goroutine's
+// lock-protected writes (IncReminderedCount / SetLastRemindedAt) or other
+// event paths. Returns nil when the session is gone.
+func (s *Sheet) SnapshotNode(id string) *Node {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n, ok := s.index[id]
+	if !ok {
+		return nil
+	}
+	return snapshotLocked(n)
+}
+
+// SnapshotAll returns a deep copy of every node on the sheet, taken under the
+// sheet lock. Use for bulk reads (deadline computation) so no field is ever
+// read outside the lock the writers hold.
+func (s *Sheet) SnapshotAll() []*Node {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]*Node, 0, len(s.index))
+	for _, n := range s.index {
+		out = append(out, snapshotLocked(n))
+	}
+	return out
+}
+
+// snapshotLocked deep-copies n and its subtree. Caller must hold s.mu (R or
+// exclusive).
+func snapshotLocked(n *Node) *Node {
+	c := *n
+	c.Parent = nil
+	c.Children = cloneChildren(n.Children)
+	return &c
+}
+
+func cloneChildren(children []*Node) []*Node {
+	if len(children) == 0 {
+		return nil
+	}
+	out := make([]*Node, len(children))
+	for i, child := range children {
+		if child == nil {
+			continue
+		}
+		c := *child
+		c.Parent = nil
+		c.Children = cloneChildren(child.Children)
+		out[i] = &c
+	}
+	return out
+}
+
 // Pause marks the session as paused at unix-seconds now. Paused nodes are
 // exempt from reminders and are removed after the pause grace period unless
 // new activity revives them. A node already marked sick keeps the sick
@@ -647,6 +716,7 @@ func (s *Sheet) ResetReminder(id string) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.ReminderedCount = 0
+		n.LastRemindedAt = 0
 	}
 }
 

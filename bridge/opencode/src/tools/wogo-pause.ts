@@ -25,7 +25,6 @@ export interface WogoPauseToolDefinition {
 export function makeWogoPauseTool(
   request: RequestFrame,
   suppressor: PauseSuppressor,
-  abort?: (sessionID: string) => Promise<boolean>,
 ): WogoPauseToolDefinition {
   return {
     description:
@@ -53,9 +52,6 @@ export function makeWogoPauseTool(
         throw new Error("wogo: Central did not acknowledge pause");
       }
       suppressor.suppress(sessionID);
-      // Best-effort abort so the model stops replying; failure must not
-      // block the tool result or the ToolWogoPause frame.
-      abort?.(sessionID)?.catch(() => undefined);
       // OpenCode requires execute() to resolve to a string or an object with
       // a string `output`; { ok: true } crashes the tool runner (truncate).
       return { output: "wogo: paused" };

@@ -15,6 +15,9 @@ const (
 	FrameUnregister   = "unregister"
 	FrameEventActive  = "event.active"
 	FrameEventPause   = "event.pause"
+	FrameEventAbort   = "event.abort"
+	FrameEventIdle    = "event.idle"
+	FrameEventDeleted = "event.deleted"
 	FrameEventCommand = "event.command"
 	FrameToolWogo     = "tool.wogo"
 	FrameToolWogoP    = "tool.wogo_pause"
@@ -93,6 +96,27 @@ type ActivePayload struct {
 
 // PausePayload is reported when the agent calls wogo_pause.
 type PausePayload struct {
+	SessionID string `json:"sessionID"`
+	Directory string `json:"directory,omitempty"`
+}
+
+// AbortEventPayload is reported when a session run is forcibly interrupted
+// (user abort, agent error). Bridge only reports the fact; Central decides
+// whether/how to change the session state.
+type AbortEventPayload struct {
+	SessionID string `json:"sessionID"`
+	Directory string `json:"directory,omitempty"`
+}
+
+// IdleEventPayload is reported when an agent run finishes and waits for input.
+// Bridge only reports the fact; Central decides the monitoring consequences.
+type IdleEventPayload struct {
+	SessionID string `json:"sessionID"`
+	Directory string `json:"directory,omitempty"`
+}
+
+// DeletedEventPayload is reported when the agent software deletes a session.
+type DeletedEventPayload struct {
 	SessionID string `json:"sessionID"`
 	Directory string `json:"directory,omitempty"`
 }

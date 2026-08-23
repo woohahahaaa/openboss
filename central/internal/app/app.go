@@ -213,6 +213,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	defer cancel()
 
 	// 5. Wsserver with event callbacks that mutate sheet and overrides.
+	// evaluateSession is bound to the poller once it is constructed (step 7);
+	// callbacks invoke it after every state mutation so a session that just
+	// became quiet wakes the reminder queue immediately instead of waiting for
+	// the next poll cycle. Callbacks cannot fire before the poller exists
+	// (the server has not started), so the nil guard is purely defensive.
+	var evaluateSession func(sessionID string)
 	var ws *wsserver.Server
 	ws = wsserver.New(wsserver.Config{
 		Port: listenPort,
@@ -225,18 +231,63 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			logf("wsserver: %s", msg)
 			pushErr(errCh, msg)
 		},
-		OnActive: func(p protocol.ActivePayload, agent string) { handleActive(p, agent, sh, sessLog, cfg.ReminderLimit) },
+		OnActive: func(p protocol.ActivePayload, agent string) {
+			handleActive(p, agent, sh, sessLog, cfg.ReminderLimit)
+			if evaluateSession != nil {
+				evaluateSession(p.SessionID)
+			}
+		},
 		OnPause: func(p protocol.PausePayload) {
 			sh.Pause(p.SessionID, protocol.Now())
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSystemInformation, "收到暂停信号 event.pause")
+			if err := ws.SendToOwner(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+				pushErr(errCh, fmt.Sprintf("send abort after pause: %v", err))
+			}
+			if evaluateSession != nil {
+				evaluateSession(p.SessionID)
+			}
+		},
+		OnAbort: func(p protocol.AbortEventPayload) {
+			// Any abort — user-requested or issued by Central right after a
+			// /wogo command — pauses the session until new activity revives it.
+			sh.Pause(p.SessionID, protocol.Now())
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionAborted, "收到中断事实 event.abort")
+			if evaluateSession != nil {
+				evaluateSession(p.SessionID)
+			}
+		},
+		OnIdle: func(p protocol.IdleEventPayload) {
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionIdle, "收到空闲事实 event.idle")
+			if evaluateSession != nil {
+				evaluateSession(p.SessionID)
+			}
+		},
+		OnDeleted: func(p protocol.DeletedEventPayload) {
+			sh.MarkDeleted(p.SessionID)
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionDeleted, "收到删除事实 event.deleted")
+			if evaluateSession != nil {
+				evaluateSession(p.SessionID)
+			}
 		},
 		OnCommand: func(p protocol.CommandPayload) {
-			handleCommand(p, sh, ov, cfg.QuietDefaultMin*60, errCh)
+			applied := handleCommand(p, sh, ov, cfg.QuietDefaultMin*60, errCh)
 			cmdText := fmt.Sprintf("用户输入命令 /%s", p.Command)
 			if p.Args != "" {
 				cmdText += " " + p.Args
 			}
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionUserInputCommand, cmdText)
+			if applied {
+				// /wogo command applied: the model is about to echo it back,
+				// so stop it immediately; the resulting event.abort pauses
+				// the session (Central's abort policy), which the next user
+				// message revives.
+				if err := ws.SendToOwner(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+					pushErr(errCh, fmt.Sprintf("send abort after /wogo: %v", err))
+				}
+			}
+			if evaluateSession != nil {
+				evaluateSession(p.SessionID)
+			}
 		},
 		OnWogo: func(p protocol.WogoToolPayload) {
 			if p.SessionID == "" {
@@ -256,10 +307,19 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				node.QuietSeconds = secs
 			}
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionUserInputCommand, fmt.Sprintf("用户输入命令 /wogo %d", p.Minutes))
+			if evaluateSession != nil {
+				evaluateSession(p.SessionID)
+			}
 		},
 		OnWogoPause: func(p protocol.WogoPauseToolPayload) {
 			sh.Pause(p.SessionID, protocol.Now())
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionAgentToolCall, "大模型调用工具 wogo_pause")
+			if err := ws.SendToOwner(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+				pushErr(errCh, fmt.Sprintf("send abort after wogo_pause: %v", err))
+			}
+			if evaluateSession != nil {
+				evaluateSession(p.SessionID)
+			}
 		},
 		OnError: func(p protocol.ErrorPayload) {
 			pushErr(errCh, fmt.Sprintf("[bridge] %s: %s", p.Code, p.Message))
@@ -872,6 +932,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	}, ov, rmdq, logf)
 	pol.SetDecisionRecorder(rtStore)
 	pol.SetActivityRecorder(sessLog)
+	evaluateSession = pol.EvaluateSession
 
 	// Signal handling: cancel context on SIGINT/SIGTERM.
 	sigCh := make(chan os.Signal, 1)
@@ -1375,35 +1436,45 @@ func parseMinutes(arg string) (int, error) {
 // handleCommand applies a /wogo slash command. `pause` (or `p`) is a textual
 // alias for wogo_pause and pauses the session directly; a numeric argument
 // sets the per-session quiet threshold override. Errors are pushed to errCh.
-func handleCommand(p protocol.CommandPayload, sh *sheet.Sheet, ov *overrides.Store, defaultQuietSec int, errCh chan<- string) {
+// The boolean result reports whether the command was applied (true, both for
+// pause/p and numeric overrides), so the caller can abort the model that is
+// echoing the /wogo input back. Failed parses return false and do not abort.
+func handleCommand(p protocol.CommandPayload, sh *sheet.Sheet, ov *overrides.Store, defaultQuietSec int, errCh chan<- string) bool {
 	if p.Command != "wogo" || p.SessionID == "" {
-		return
+		return false
 	}
 	if p.Args == "pause" || p.Args == "p" {
 		sh.Pause(p.SessionID, protocol.Now())
-		return
+		return true
 	}
 	mins, parseErr := parseMinutes(p.Args)
 	if parseErr != nil {
 		pushErr(errCh, fmt.Sprintf("/wogo: %v", parseErr))
-		return
+		return false
 	}
 	secs := mins * 60
-	// Setting a session to the system default is the same as not overriding it.
-	if secs == defaultQuietSec {
+	switch {
+	case secs == defaultQuietSec:
 		if err := ov.Delete(p.SessionID); err != nil {
 			pushErr(errCh, fmt.Sprintf("override delete: %v", err))
-			return
+			return false
 		}
-	} else if err := ov.Set(p.SessionID, secs, protocol.Now()); err != nil {
-		pushErr(errCh, fmt.Sprintf("override write: %v", err))
-		return
+	default:
+		if err := ov.Set(p.SessionID, secs, protocol.Now()); err != nil {
+			pushErr(errCh, fmt.Sprintf("override write: %v", err))
+			return false
+		}
 	}
-	sh.Revive(p.SessionID)
+	// A numeric override behaves like pause: it applies the threshold and
+	// pauses the session immediately (pause-style abort), so the model echo
+	// is interrupted and the session is exempt from monitoring until the
+	// next user message revives it.
+	sh.Pause(p.SessionID, protocol.Now())
 	sh.ResetReminder(p.SessionID)
 	if node, ok := sh.Find(p.SessionID); ok {
 		node.QuietSeconds = secs
 	}
+	return true
 }
 
 // wsSender adapts a wsserver.Server to the reminder.Sender interface.

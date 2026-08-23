@@ -47,8 +47,9 @@ func TestHandleCommandPauseAlias(t *testing.T) {
 	}
 }
 
-// TestHandleCommandNumericMinutes asserts a numeric /wogo argument still sets
-// the quiet override and does not pause.
+// TestHandleCommandNumericMinutes asserts a numeric /wogo argument sets the
+// quiet override and pauses the session (pause-style abort: threshold applied,
+// monitoring paused until the next user message revives it).
 func TestHandleCommandNumericMinutes(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
 	sh.UpsertActive("S1", nil, protocol.Now())
@@ -62,8 +63,8 @@ func TestHandleCommandNumericMinutes(t *testing.T) {
 	if !ok || n.QuietSeconds != 1800 {
 		t.Fatalf("QuietSeconds = %d, ok=%v; want 1800, true", n.QuietSeconds, ok)
 	}
-	if n.PausedAt != 0 {
-		t.Fatal("numeric /wogo must not pause")
+	if n.PausedAt == 0 {
+		t.Fatal("numeric /wogo must pause (pause-style abort)")
 	}
 	select {
 	case msg := <-errCh:
@@ -72,26 +73,44 @@ func TestHandleCommandNumericMinutes(t *testing.T) {
 	}
 }
 
-func TestHandleCommandRecoversSuspendedSessionAndResetsReminderEpisode(t *testing.T) {
-	for _, state := range []string{sheet.StatePaused, sheet.StateError, sheet.StateSick} {
-		sh, ov, errCh := newTestSheet(t)
-		sh.UpsertActive("S1", nil, 1000)
-		switch state {
-		case sheet.StatePaused:
-			sh.Pause("S1", 1100)
-		case sheet.StateError:
-			sh.MarkInactivityError("S1")
-		case sheet.StateSick:
-			sh.MarkSick("S1", 1100)
-		}
-		sh.IncReminderedCount("S1")
+func TestHandleCommandNumericPausesOrKeepsSickAndResetsReminderEpisode(t *testing.T) {
+	cases := []struct {
+		name  string
+		state string
+		want  string
+	}{
+		// A paused session stays paused (pause-style abort re-pauses).
+		{name: "paused stays paused", state: sheet.StatePaused, want: sheet.StatePaused},
+		// An errored session is paused by the command.
+		{name: "error becomes paused", state: sheet.StateError, want: sheet.StatePaused},
+		// A sick session must NOT be downgraded to a normal paused state: sheet
+		// protects sick nodes (abnormal stop) from being promoted to pause.
+		{name: "sick stays sick", state: sheet.StateSick, want: sheet.StateSick},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sh, ov, errCh := newTestSheet(t)
+			sh.UpsertActive("S1", nil, 1000)
+			switch tc.state {
+			case sheet.StatePaused:
+				sh.Pause("S1", 1100)
+			case sheet.StateError:
+				sh.MarkInactivityError("S1")
+			case sheet.StateSick:
+				sh.MarkSick("S1", 1100)
+			}
+			sh.IncReminderedCount("S1")
 
-		handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "30"}, sh, ov, 300, errCh)
+			handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "30"}, sh, ov, 300, errCh)
 
-		n, _ := sh.Find("S1")
-		if n.State != sheet.StateRunning || n.ReminderedCount != 0 {
-			t.Fatalf("%s command state=%q reminders=%d, want running/0", state, n.State, n.ReminderedCount)
-		}
+			n, _ := sh.Find("S1")
+			if n.State != tc.want {
+				t.Fatalf("state=%q, want %q", n.State, tc.want)
+			}
+			if n.ReminderedCount != 0 {
+				t.Fatalf("ReminderedCount=%d, want 0", n.ReminderedCount)
+			}
+		})
 	}
 }
 
@@ -153,6 +172,34 @@ func TestHandleCommandIgnoresNonWogo(t *testing.T) {
 	case msg := <-errCh:
 		t.Fatalf("unexpected error %q", msg)
 	default:
+	}
+}
+
+// TestHandleCommandReturnsAppliedFlag asserts the /wogo command result tells
+// the caller whether an abort should be sent to the model: pause/p and numeric
+// overrides apply (true), invalid parses and non-wogo commands do not (false).
+func TestHandleCommandReturnsAppliedFlag(t *testing.T) {
+	cases := []struct {
+		name string
+		cmd  string
+		args string
+		want bool
+	}{
+		{name: "pause alias", cmd: "wogo", args: "pause", want: true},
+		{name: "p alias", cmd: "wogo", args: "p", want: true},
+		{name: "numeric", cmd: "wogo", args: "30", want: true},
+		{name: "invalid", cmd: "wogo", args: "abc", want: false},
+		{name: "non-wogo", cmd: "other", args: "30", want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sh, ov, errCh := newTestSheet(t)
+			sh.UpsertActive("S1", nil, protocol.Now())
+			got := handleCommand(protocol.CommandPayload{SessionID: "S1", Command: tc.cmd, Args: tc.args}, sh, ov, 300, errCh)
+			if got != tc.want {
+				t.Fatalf("handleCommand(%s, %q) = %v, want %v", tc.cmd, tc.args, got, tc.want)
+			}
+		})
 	}
 }
 

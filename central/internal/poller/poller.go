@@ -47,6 +47,13 @@ type SheetAPI interface {
 	Snapshot() []*sheet.Node
 	// All returns every node in the sheet (any depth) for bulk operations.
 	All() []*sheet.Node
+	// SnapshotAll returns a lock-protected deep copy of every node; callers
+	// must use it (not All) when reading fields the reminder goroutine mutates
+	// under the sheet lock, to avoid a data race.
+	SnapshotAll() []*sheet.Node
+	// SnapshotNode returns a lock-protected deep copy of one node (nil when
+	// absent), safe to hand to the evaluation path.
+	SnapshotNode(id string) *sheet.Node
 	// Find looks up a node by its session ID.
 	Find(id string) (*sheet.Node, bool)
 	// UpsertActive ensures a node exists and marks it active just now.
@@ -115,6 +122,14 @@ type DecisionRecorder interface {
 
 // Poller drives the periodic existence-check loop. Construct with New, then
 // call Run in a dedicated goroutine; it returns when ctx is cancelled.
+//
+// Besides the poll cycle, the Poller also runs a quiet-deadline timer: each
+// running session has a next-reminder instant of max(LastValidAt,
+// LastRemindedAt) + QuietSeconds, and the earliest such instant fires
+// EvaluateSession immediately when it passes — so a session that reaches its
+// quiet threshold is reminded on time, not on the next poll cycle. The queue's
+// cooldown gate (LastRemindedAt + QuietSeconds) prevents deadline fires from
+// fanning out into repeated reminders.
 type Poller struct {
 	sheet     SheetAPI
 	bridge    BridgeAPI
@@ -124,6 +139,12 @@ type Poller struct {
 	logf      Logger
 	decisions DecisionRecorder
 	activity  activitylog.Recorder
+
+	// deadlineCh wakes the Run loop when the earliest quiet deadline passes.
+	// dlMu guards dlTimer (reset from event goroutines racing the Run loop).
+	dlMu       sync.Mutex
+	deadlineCh chan struct{}
+	dlTimer    *time.Timer
 }
 
 // New builds a Poller with the given dependencies. logf may be nil.
@@ -147,12 +168,13 @@ func New(s SheetAPI, b BridgeAPI, cfg PollerCfg, ov OverridesAPI, eq Enqueuer, l
 		cfg.PauseGraceMin = 5
 	}
 	return &Poller{
-		sheet:     s,
-		bridge:    b,
-		overrides: ov,
-		enqueuer:  eq,
-		cfg:       cfg,
-		logf:      logf,
+		sheet:      s,
+		bridge:     b,
+		overrides:  ov,
+		enqueuer:   eq,
+		cfg:        cfg,
+		logf:       logf,
+		deadlineCh: make(chan struct{}, 1),
 	}
 }
 
@@ -183,8 +205,73 @@ func (p *Poller) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			p.pollOnce(ctx)
+		case <-p.deadlineCh:
+			p.fireDeadlines(ctx)
 		}
 	}
+}
+
+// fireDeadlines evaluates every session whose quiet deadline has passed. The
+// enqueue cooldown gate (LastRemindedAt + QuietSeconds) prevents deadline
+// fires from fanning out into repeated reminders. Each EvaluateSession
+// re-arms the next deadline (see refreshDeadline), so the loop continues.
+func (p *Poller) fireDeadlines(ctx context.Context) {
+	now := time.Now()
+	for _, n := range p.sheet.SnapshotAll() {
+		if n == nil || n.State != sheet.StateRunning || n.Frozen || n.LastValidAt <= 0 {
+			continue
+		}
+		next := reminderAt(n)
+		if !next.After(now) {
+			p.EvaluateSession(n.SessionID) // enqueues when eligible
+		}
+	}
+	p.refreshDeadline(time.Now())
+}
+
+// refreshDeadline recomputes the earliest quiet deadline across all running
+// sessions and re-arms the timer. Called after every event-driven
+// EvaluateSession and at the end of every poll cycle.
+func (p *Poller) refreshDeadline(now time.Time) {
+	var minNext time.Time
+	for _, n := range p.sheet.SnapshotAll() {
+		if n == nil || n.State != sheet.StateRunning || n.Frozen || n.LastValidAt <= 0 {
+			continue
+		}
+		next := reminderAt(n)
+		if minNext.IsZero() || next.Before(minNext) {
+			minNext = next
+		}
+	}
+	p.dlMu.Lock()
+	if p.dlTimer != nil {
+		p.dlTimer.Stop()
+	}
+	p.dlTimer = nil
+	if !minNext.IsZero() {
+		d := time.Until(minNext)
+		if d < 0 {
+			d = 0
+		}
+		p.dlTimer = time.AfterFunc(d, func() {
+			select {
+			case p.deadlineCh <- struct{}{}:
+			default:
+			}
+		})
+	}
+	p.dlMu.Unlock()
+}
+
+// reminderAt returns the next reminder instant for the node: the later of
+// LastValidAt and LastRemindedAt, plus QuietSeconds. Sessions that never
+// reminded fall back on LastValidAt + QuietSeconds.
+func reminderAt(n *sheet.Node) time.Time {
+	base := n.LastValidAt
+	if n.LastRemindedAt > base {
+		base = n.LastRemindedAt
+	}
+	return time.Unix(base+int64(n.QuietSeconds), 0)
 }
 
 // pollOnce runs a single poll cycle. It is safe to call from a single goroutine
@@ -321,26 +408,12 @@ batchLoop:
 	p.enqueuer.Notify()
 }
 
-// WalkAndEnqueue performs a depth-first walk: children first, then the node.
-// At each node it advances lastActivityAgo, self-heals the override, and if
-// the node qualifies as a quiet leaf, hands it to the reminder queue. Paused
-// and missing (not_found/archived) nodes are never reminded; they are evicted
-// once the grace period has elapsed, unless activity or a successful poll
-// revived them (which clears PausedAt/MissingAt). Nodes marked Frozen by
-// RecomputeFrozen — parents that are still waiting on a running child — are
-// left untouched: their children are processed normally below this call, so
-// the only effect is that the parent's idle clock is paused.
-//
-// Exported so callers (e.g. tests) can walk a snapshot clone they already
-// hold and observe the walker's in-place mutations directly. The poller
-// itself uses this after Snapshot() for the same reason.
-func (p *Poller) WalkAndEnqueue(n *sheet.Node) {
-	if n == nil {
-		return
-	}
-	for _, child := range n.Children {
-		p.WalkAndEnqueue(child)
-	}
+// evaluateNode applies the walker's per-node decision to n: the reminder gate,
+// override self-heal, and the grace-window eviction. It is shared by
+// WalkAndEnqueue (whole-tree walk) and EvaluateSession (single-session,
+// immediate re-evaluation after a Central state mutation) so the enqueue
+// rule lives in exactly one place.
+func (p *Poller) evaluateNode(n *sheet.Node) {
 	if n.State == sheet.StateError || n.State == sheet.StateDeleted || n.State == sheet.StateSubsessionRunning || n.State == sheet.StateArchived {
 		return
 	}
@@ -385,13 +458,55 @@ func (p *Poller) WalkAndEnqueue(n *sheet.Node) {
 	// queue when it dispatches the first reminder of an episode.
 	if n.LastActivityAgo >= n.QuietSeconds &&
 		n.ReminderedCount < p.cfg.ReminderLimit &&
-		!hasLiveChildren(n.Children) {
+		!hasLiveChildren(n.Children) &&
+		(n.LastRemindedAt == 0 || time.Now().Unix()-n.LastRemindedAt >= int64(n.QuietSeconds)) {
 		p.enqueuer.Enqueue(n)
 		if p.decisions != nil {
 			p.decisions.Add(n.Agent, n.SessionID, "enqueue",
 				fmt.Sprintf("quiet %ds>=%ds count=%d limit=%d", n.LastActivityAgo, n.QuietSeconds, n.ReminderedCount, p.cfg.ReminderLimit))
 		}
 	}
+}
+
+// EvaluateSession immediately re-evaluates a single session for reminder
+// eligibility, without waiting for the next poll cycle. Central calls this
+// after a bridge-originated state mutation (active, pause, /wogo threshold,
+// wogo_pause) so a session that just became quiet wakes the existing reminder
+// queue at once. The decision is the same one WalkAndEnqueue would make on
+// the next poll, and the queue's pending set deduplicates across both paths,
+// so an already-pending session is not enqueued twice. Sessions removed from
+// the sheet are no-ops.
+func (p *Poller) EvaluateSession(sessionID string) {
+	n := p.sheet.SnapshotNode(sessionID)
+	if n == nil {
+		return
+	}
+	p.evaluateNode(n)
+	p.enqueuer.Notify()
+	p.refreshDeadline(time.Now())
+}
+
+// WalkAndEnqueue performs a depth-first walk: children first, then the node.
+// At each node it advances lastActivityAgo, self-heals the override, and if
+// the node qualifies as a quiet leaf, hands it to the reminder queue. Paused
+// and missing (not_found/archived) nodes are never reminded; they are evicted
+// once the grace period has elapsed, unless activity or a successful poll
+// revived them (which cleared PausedAt/MissingAt). Nodes marked Frozen by
+// RecomputeFrozen — parents still waiting on a running child — are left
+// untouched: their children are processed below this call, so the only effect is
+// that the parent's idle clock is suspended.
+//
+// Exported so callers (e.g. tests) can walk a snapshot clone they
+// already hold and observe the walker's in-place mutations directly. The poller
+// itself uses this after Snapshot() for the same reason.
+func (p *Poller) WalkAndEnqueue(n *sheet.Node) {
+	if n == nil {
+		return
+	}
+	for _, child := range n.Children {
+		p.WalkAndEnqueue(child)
+	}
+	p.evaluateNode(n)
 }
 
 func statesByID(roots []*sheet.Node) map[string]string {

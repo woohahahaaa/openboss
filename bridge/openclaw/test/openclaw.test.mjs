@@ -355,3 +355,34 @@ test("subagent_spawned without a requester key still forwards the child session"
     directory: "/tmp/workspace",
   });
 });
+
+test("agent_end reports native completion facts without deriving a pause", async () => {
+  // Given: hook wiring for one OpenClaw workspace.
+  const sent = [];
+  const hooks = bridge.createBridgeSessionHooks({
+    directory: "/tmp/workspace",
+    send(envelope) {
+      sent.push(envelope);
+      return true;
+    },
+    request() {
+      return true;
+    },
+  });
+
+  // When: OpenClaw reports both successful and unsuccessful agent completion.
+  await hooks.eventHook({ success: true }, { sessionKey: "session-success" }, "agent_end");
+  await hooks.eventHook({ success: false }, { sessionKey: "session-failure" }, "agent_end");
+
+  // Then: Central receives the distinct native facts, not bridge policy.
+  assert.deepEqual(sent.map((envelope) => ({ type: envelope.type, payload: envelope.payload })), [
+    {
+      type: FRAME.EventIdle,
+      payload: { sessionID: "session-success", directory: "/tmp/workspace" },
+    },
+    {
+      type: FRAME.EventAbort,
+      payload: { sessionID: "session-failure", directory: "/tmp/workspace" },
+    },
+  ]);
+});

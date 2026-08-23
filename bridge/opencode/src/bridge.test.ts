@@ -160,24 +160,18 @@ describe("wogo_pause tool", () => {
     expect(payload.sessionID).toBe("S2");
   });
 
-  test("aborts the session best-effort on execute", async () => {
+  test("reports the pause without mutating the native session", async () => {
     const sent: Envelope[] = [];
-    const aborted: string[] = [];
     const tool = makeWogoPauseTool(
       (env) => {
         sent.push(env);
         return true;
       },
       makePauseSuppressor(),
-      async (id) => {
-        aborted.push(id);
-        return true;
-      },
     );
     await tool.execute({}, { sessionID: "S3" });
     expect(sent).toHaveLength(1);
     expect(sent[0].type).toBe(FRAME.ToolWogoPause);
-    expect(aborted).toEqual(["S3"]);
   });
 
   test("falls back to worktree when sessionID is empty", async () => {
@@ -282,7 +276,8 @@ describe("events classification", () => {
     await wrapped({ event: { type: "message.part.updated", properties: { part: { sessionID: "S1", type: "text", text: "[WOGO] reminder", messageID: "m1" } } } });
     await userPending;
 
-    expect(sent).toHaveLength(0);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.type).toBe(FRAME.EventIdle);
   });
 
   test("keeps an unresolved reminder correlation across idle before user update", async () => {
@@ -296,7 +291,8 @@ describe("events classification", () => {
     const part = wrapped({ event: { type: "message.part.updated", properties: { part: { sessionID: "S1", type: "text", text: "[WOGO] reminder", messageID: "m1" } } } });
     await Promise.all([user, part]);
 
-    expect(sent).toHaveLength(0);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.type).toBe(FRAME.EventIdle);
   });
 
   test("suppresses the synthetic reminder on sibling bridges sharing one process", async () => {
@@ -377,8 +373,9 @@ describe("events classification", () => {
     const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
     await wrapped({ event: { type: "session.idle", properties: { sessionID: "S1" } } });
     await wrapped({ event: { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", text: "[WOGO] reminder" } } } });
-    expect(sent).toHaveLength(1);
-    expect((sent[0]?.payload as { user?: boolean }).user).toBe(true);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]?.type).toBe(FRAME.EventIdle);
+    expect((sent[1]?.payload as { user?: boolean }).user).toBe(true);
   });
 
   test("clears the registration when promptAsync fails", async () => {
@@ -491,26 +488,26 @@ describe("events classification", () => {
     expect(h.sent).toHaveLength(0);
   });
 
-  test("session.error MessageAbortedError forwards EventPause (user abort)", async () => {
+  test("session.error MessageAbortedError forwards EventAbort (native abort)", async () => {
     const h = hook();
     await h.invoke({
       type: "session.error",
       properties: { sessionID: "S1", error: { name: "MessageAbortedError" } },
     });
     expect(h.sent).toHaveLength(1);
-    expect(h.sent[0].type).toBe(FRAME.EventPause);
+    expect(h.sent[0].type).toBe(FRAME.EventAbort);
     const payload = h.sent[0].payload as { sessionID: string };
     expect(payload.sessionID).toBe("S1");
   });
 
-  test("assistant message.updated with error MessageAbortedError forwards EventPause", async () => {
+  test("assistant message.updated with error MessageAbortedError forwards EventAbort", async () => {
     const h = hook();
     await h.invoke({
       type: "message.updated",
       properties: { info: { sessionID: "S1", role: "assistant", error: { name: "MessageAbortedError" } } },
     });
     expect(h.sent).toHaveLength(1);
-    expect(h.sent[0].type).toBe(FRAME.EventPause);
+    expect(h.sent[0].type).toBe(FRAME.EventAbort);
   });
 
   test("assistant message.updated with other error stays plain activity", async () => {
@@ -523,13 +520,13 @@ describe("events classification", () => {
     expect(h.sent[0].type).toBe(FRAME.EventActive);
   });
 
-  test("session.status idle suppresses wrap-up but does NOT send event.pause", async () => {
+  test("session.status idle forwards EventIdle while suppressing wrap-up", async () => {
     const h = hook();
     await h.invoke({
       type: "session.status",
       properties: { sessionID: "S1", status: { type: "idle" } },
     });
-    expect(h.sent).toHaveLength(0);
+    expect(h.sent[0]?.type).toBe(FRAME.EventIdle);
   });
 
   test("does not forward session.status busy (tool running is not speech)", async () => {
@@ -550,10 +547,16 @@ describe("events classification", () => {
     expect(h.sent).toHaveLength(0);
   });
 
-  test("session.idle suppresses wrap-up but does NOT send event.pause", async () => {
+  test("session.idle forwards EventIdle while suppressing wrap-up", async () => {
     const h = hook();
     await h.invoke({ type: "session.idle", properties: { sessionID: "S1" } });
-    expect(h.sent).toHaveLength(0);
+    expect(h.sent[0]?.type).toBe(FRAME.EventIdle);
+  });
+
+  test("session.deleted forwards EventDeleted", async () => {
+    const h = hook();
+    await h.invoke({ type: "session.deleted", properties: { info: { id: "S1" } } });
+    expect(h.sent[0]?.type).toBe(FRAME.EventDeleted);
   });
 
   test("does not forward session.created with parentID", async () => {
@@ -717,7 +720,7 @@ describe("pause suppression", () => {
     // After the user message, agent activity is forwarded again.
     await h.invoke(assistantUpdate("S1"));
     expect(h.sent).toHaveLength(2);
-    expect(h.sent[1].type).toBe(FRAME.EventActive);
+    expect(h.sent[0].type).toBe(FRAME.EventActive);
   });
 
   test("d) a different session is unaffected by the suppression", async () => {
@@ -794,14 +797,15 @@ describe("pause suppression", () => {
       type: "session.status",
       properties: { sessionID: "S1", status: { type: "idle" } },
     });
-    expect(h.sent).toHaveLength(0);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]?.type).toBe(FRAME.EventIdle);
 
     // Wrap-up noise right after idle must be suppressed.
     await h.invoke({
       type: "message.part.updated",
       properties: { part: { sessionID: "S1", type: "text", text: "done" } },
     });
-    expect(h.sent).toHaveLength(0);
+    expect(h.sent).toHaveLength(1);
 
     // Time passage must not release the suppression.
     nowMs += 100_000;
@@ -809,31 +813,32 @@ describe("pause suppression", () => {
       type: "message.part.updated",
       properties: { part: { sessionID: "S1", type: "text", text: "again" } },
     });
-    expect(h.sent).toHaveLength(0);
+    expect(h.sent).toHaveLength(1);
 
     // A user message revives the session and clears the suppression.
     await h.invoke(userUpdate("S1"));
-    expect(h.sent).toHaveLength(1);
-    expect(h.sent[0].type).toBe(FRAME.EventActive);
+    expect(h.sent).toHaveLength(2);
+    expect(h.sent[1].type).toBe(FRAME.EventActive);
 
     await h.invoke({
       type: "message.part.updated",
       properties: { part: { sessionID: "S1", type: "text", text: "resumed" } },
     });
-    expect(h.sent).toHaveLength(2);
-    expect(h.sent[1].type).toBe(FRAME.EventActive);
+    expect(h.sent).toHaveLength(3);
+    expect(h.sent[2].type).toBe(FRAME.EventActive);
   });
 
   test("session.idle suppresses wrap-up the same way", async () => {
     const h = hook();
     await h.invoke({ type: "session.idle", properties: { sessionID: "S1" } });
-    expect(h.sent).toHaveLength(0);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]?.type).toBe(FRAME.EventIdle);
 
     await h.invoke({
       type: "message.part.updated",
       properties: { part: { sessionID: "S1", type: "text", text: "done" } },
     });
-    expect(h.sent).toHaveLength(0);
+    expect(h.sent).toHaveLength(1);
   });
 });
 
@@ -937,7 +942,7 @@ describe("explicit pause markers", () => {
     };
   }
 
-  test("text /wogo pause forwards EventPause and aborts, no EventCommand", async () => {
+  test("text /wogo pause forwards EventPause without native abort, no EventCommand", async () => {
     const h = hook();
     await h.invoke({
       type: "message.part.updated",
@@ -948,20 +953,20 @@ describe("explicit pause markers", () => {
     expect(types).not.toContain(FRAME.EventCommand);
     const pause = h.sent.find((e) => e.type === FRAME.EventPause);
     expect((pause?.payload as { sessionID: string }).sessionID).toBe("S1");
-    expect(h.aborted).toEqual(["S1"]);
+    expect(h.aborted).toHaveLength(0);
   });
 
-  test("text wogo_pause alone on its line forwards EventPause and aborts", async () => {
+  test("text wogo_pause alone on its line forwards EventPause without native abort", async () => {
     const h = hook();
     await h.invoke({
       type: "message.part.updated",
       properties: { part: { sessionID: "S2", type: "text", text: "wogo_pause" } },
     });
     expect(h.sent.map((e) => e.type)).toContain(FRAME.EventPause);
-    expect(h.aborted).toEqual(["S2"]);
+    expect(h.aborted).toHaveLength(0);
   });
 
-  test("text WOGO_PAUSE in any case forwards EventPause and aborts", async () => {
+  test("text WOGO_PAUSE in any case forwards EventPause without native abort", async () => {
     for (const text of ["WOGO_PAUSE", "Wogo_Pause", "wOgO_pAuSe", "  wogo_pause  "]) {
       const h = hook();
       await h.invoke({
@@ -969,7 +974,7 @@ describe("explicit pause markers", () => {
         properties: { part: { sessionID: "S2", type: "text", text } },
       });
       expect(h.sent.map((e) => e.type)).toContain(FRAME.EventPause);
-      expect(h.aborted).toEqual(["S2"]);
+      expect(h.aborted).toHaveLength(0);
     }
   });
 
@@ -997,7 +1002,7 @@ describe("explicit pause markers", () => {
         properties: { part: { sessionID: "S1", type: "text", text } },
       });
       expect(h.sent.map((e) => e.type)).toContain(FRAME.EventPause);
-      expect(h.aborted).toEqual(["S1"]);
+      expect(h.aborted).toHaveLength(0);
     }
   });
 

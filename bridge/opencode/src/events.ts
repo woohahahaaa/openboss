@@ -11,7 +11,17 @@
 // `getSession` and forward it as `ancestors` so Central can build the
 // activity tree in one shot.
 
-import { FRAME, type ActivePayload, type CommandPayload, type Envelope, type OCSession, type PausePayload } from "./protocol/protocol.js";
+import {
+  FRAME,
+  type AbortEventPayload,
+  type ActivePayload,
+  type CommandPayload,
+  type DeletedEventPayload,
+  type Envelope,
+  type IdleEventPayload,
+  type OCSession,
+  type PausePayload,
+} from "./protocol/protocol.js";
 import type { PauseSuppressor } from "./pause-suppressor.js";
 import type { SendFrame } from "./tools/wogo.js";
 
@@ -37,9 +47,6 @@ export interface EventHookDeps {
   /** This bridge's workspace directory, attached to event payloads so Central
    *  can route reminders to the bridge that owns each session. */
   directory: string;
-  /** Best-effort abort of a session (opencode abortSession); failure must not
-   *  block the pause frame, so callers fire it and ignore the result. */
-  abort: (sessionID: string) => Promise<boolean>;
   /** SDK session lookup, used to walk the parent chain for active events.
    *  Optional: when absent, no ancestors are attached (Central falls back
    *  to parentID). */
@@ -189,15 +196,16 @@ export function makeReminderTracker(
   };
 }
 
-/** Distinguishes whether an event means the session is active or paused. */
 export type EventAction =
   | { kind: "active"; payload: ActivePayload }
   // sourceMessageID, when present, is the message whose text part carried the
   // pause marker. It lets the event hook avoid treating that same message's
   // message.updated (role=user) as a genuine new user message that revives the
   // pause — it is semantically the pause itself, not a resume.
-  | { kind: "pause"; payload: PausePayload; abort?: boolean; sourceMessageID?: string }
-  | { kind: "idle"; payload: PausePayload }
+  | { kind: "pause"; payload: PausePayload; sourceMessageID?: string }
+  | { kind: "abort"; payload: AbortEventPayload }
+  | { kind: "idle"; payload: IdleEventPayload }
+  | { kind: "deleted"; payload: DeletedEventPayload }
   | { kind: "command"; payload: CommandPayload };
 
 /** True when the event is a genuine user message (revives a paused session). */
@@ -218,7 +226,7 @@ function userMessageID(event: RawEvent): string | undefined {
 }
 
 export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) => Promise<void> {
-  const { send, suppressor, directory, abort, getSession, reminderTracker } = deps;
+  const { send, suppressor, directory, getSession, reminderTracker } = deps;
   const withDir = <P extends { sessionID: string }>(payload: P): P => ({
     ...payload,
     directory,
@@ -253,7 +261,7 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
           return;
         }
       }
-      if ((action.kind === "idle" || action.kind === "pause") && reminderTracker !== undefined) {
+      if ((action.kind === "abort" || action.kind === "idle" || action.kind === "pause" || action.kind === "deleted") && reminderTracker !== undefined) {
         reminderTracker.clearTerminal(payload.sessionID);
       }
       if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
@@ -281,6 +289,12 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       if (action.kind === "command") {
         // A slash command is both activity (the user is using the session)
         // and a directive: forward both frames.
+        // A numeric /wogo command pauses the session via Central; suppressing
+        // the wrap-up here silences OpenCode's room-abort toast exactly like
+        // /wogo pause does, so both command families read the same.
+        if (action.payload.command === "wogo") {
+          suppressor.suppress(payload.sessionID);
+        }
         const ancestors = (payload as CommandPayload).ancestors;
         void send({
           type: FRAME.EventActive,
@@ -299,7 +313,6 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
         // agent's wrap-up so it can't count as new activity, but do not send
         // EventPause, so Central never marks the session paused on its own.
         suppressor.suppress(payload.sessionID);
-        return;
       }
       if (action.kind === "pause") {
         // Session just went idle: suppress the session so the agent's own
@@ -310,15 +323,9 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
         if (action.sourceMessageID !== undefined) {
           pauseSourceBySession.set(payload.sessionID, action.sourceMessageID);
         }
-        if (action.abort) {
-          // Explicit pause marker (/wogo pause, wogo_pause): stop the
-          // model from replying. Best-effort — a failing abort must not
-          // block the EventPause frame.
-          abort(payload.sessionID).catch(() => undefined);
-        }
       }
       const sent = send({
-        type: action.kind === "pause" ? FRAME.EventPause : FRAME.EventActive,
+        type: frameTypeFor(action),
         ts,
         payload,
       });
@@ -387,7 +394,7 @@ async function eventActionFor(
       if (role === "assistant") {
         const err = asRecord(info.error);
         if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
-          return { kind: "pause", payload: { sessionID } };
+           return { kind: "abort", payload: { sessionID } };
         }
       }
       return ancestors.length === 0
@@ -423,7 +430,7 @@ async function eventActionFor(
       if (stringOrUndefined(part.type) === "text" && part.synthetic !== true) {
         const text = stringOrUndefined(part.text);
         if (text !== undefined && containsStandalonePauseMarker(text)) {
-          return { kind: "pause", payload: { sessionID }, abort: true, sourceMessageID: stringOrUndefined(part.messageID) };
+          return { kind: "pause", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
         }
         // A user-typed /wogo quiet-threshold command arrives as a plain text
         // part when OpenCode does not know the slash command. Forward it as a
@@ -432,10 +439,8 @@ async function eventActionFor(
         if (text !== undefined && text.startsWith(WOGO_COMMAND_PREFIX) && text.length > WOGO_COMMAND_PREFIX.length) {
           const args = text.slice(WOGO_COMMAND_PREFIX.length).trim();
           if (args.length > 0) {
-            // /wogo pause is an explicit pause, not a threshold command:
-            // forward EventPause + abort instead of EventCommand.
             if (args === "pause") {
-              return { kind: "pause", payload: { sessionID }, abort: true, sourceMessageID: stringOrUndefined(part.messageID) };
+              return { kind: "pause", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
             }
             const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
             return ancestors.length === 0
@@ -458,8 +463,7 @@ async function eventActionFor(
     case "session.error": {
       // A user-initiated abort surfaces as session.error with
       // error.name === "MessageAbortedError" (e.g. OpenCode's abort button /
-      // Esc). That is the authoritative "user aborted" signal: report it as
-      // a pause so Central stops monitoring the session. Other error names
+      // Esc). Other error names
       // (provider auth, output length, API…) are not user aborts — keep them
       // ignored so they stay plain activity. A session abort can also surface
       // as a message.updated with an errored assistant message, handled in
@@ -470,7 +474,7 @@ async function eventActionFor(
       if (sessionID === undefined) return undefined;
       const err = asRecord(props.error);
       if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
-        return { kind: "pause", payload: { sessionID } };
+        return { kind: "abort", payload: { sessionID } };
       }
       return undefined;
     }
@@ -494,9 +498,14 @@ async function eventActionFor(
       if (sessionID === undefined) return undefined;
       return { kind: "idle", payload: { sessionID } };
     }
+    case "session.deleted": {
+      const props = asRecord(event.properties);
+      const info = asRecord(props?.info);
+      const sessionID = stringOrUndefined(info?.id);
+      return sessionID === undefined ? undefined : { kind: "deleted", payload: { sessionID } };
+    }
     case "message.removed":
     case "message.part.removed":
-    case "session.deleted":
     case "session.diff":
     case "permission.updated":
     case "permission.replied":
@@ -523,6 +532,17 @@ async function eventActionFor(
       // Unknown future event — treat as non-active so we don't spam
       // Central with phantom activity.
       return undefined;
+  }
+}
+
+function frameTypeFor(action: EventAction): typeof FRAME.EventActive | typeof FRAME.EventPause | typeof FRAME.EventAbort | typeof FRAME.EventIdle | typeof FRAME.EventDeleted {
+  switch (action.kind) {
+    case "active": return FRAME.EventActive;
+    case "pause": return FRAME.EventPause;
+    case "abort": return FRAME.EventAbort;
+    case "idle": return FRAME.EventIdle;
+    case "deleted": return FRAME.EventDeleted;
+    case "command": return FRAME.EventActive;
   }
 }
 

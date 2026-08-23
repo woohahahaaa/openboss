@@ -63,6 +63,12 @@ type Config struct {
 	OnActive func(protocol.ActivePayload, string)
 	// OnPause fires when a session reports itself paused.
 	OnPause func(protocol.PausePayload)
+	// OnAbort fires when Bridge observes a native session interruption.
+	OnAbort func(protocol.AbortEventPayload)
+	// OnIdle fires when Bridge observes a completed session run waiting for input.
+	OnIdle func(protocol.IdleEventPayload)
+	// OnDeleted fires when Bridge observes that the Agent deleted a session.
+	OnDeleted func(protocol.DeletedEventPayload)
 	// OnCommand fires for user-typed slash-command invocations.
 	OnCommand func(protocol.CommandPayload)
 	// OnWogo fires when the wogo custom tool sets a quiet threshold.
@@ -982,6 +988,33 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 				s.cfg.OnPause(p)
 			}
 		}
+	case protocol.FrameEventAbort:
+		var p protocol.AbortEventPayload
+		if decode(env, &p) == nil {
+			s.setOwner(p.SessionID, c)
+			s.setDir(p.SessionID, p.Directory)
+			if s.cfg.OnAbort != nil {
+				s.cfg.OnAbort(p)
+			}
+		}
+	case protocol.FrameEventIdle:
+		var p protocol.IdleEventPayload
+		if decode(env, &p) == nil {
+			s.setOwner(p.SessionID, c)
+			s.setDir(p.SessionID, p.Directory)
+			if s.cfg.OnIdle != nil {
+				s.cfg.OnIdle(p)
+			}
+		}
+	case protocol.FrameEventDeleted:
+		var p protocol.DeletedEventPayload
+		if decode(env, &p) == nil {
+			s.setOwner(p.SessionID, c)
+			s.setDir(p.SessionID, p.Directory)
+			if s.cfg.OnDeleted != nil {
+				s.cfg.OnDeleted(p)
+			}
+		}
 	case protocol.FrameEventCommand:
 		var p protocol.CommandPayload
 		if decode(env, &p) == nil {
@@ -1003,6 +1036,7 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 		var p protocol.WogoPauseToolPayload
 		if decode(env, &p) == nil {
 			s.setOwner(p.SessionID, c)
+			s.setDir(p.SessionID, p.Directory)
 			if s.cfg.OnWogoPause != nil {
 				s.cfg.OnWogoPause(p)
 			}
@@ -1049,7 +1083,7 @@ func (s *Server) handleRegister(c *conn, env protocol.Envelope) {
 	// same directory, so a single project is never handled twice.
 	if p.Directory != "" {
 		for _, existing := range s.active[p.Agent] {
-			if existing.register != nil && existing.register.Directory == p.Directory {
+			if existing.register != nil && existing.register.Directory == p.Directory && p.Agent != "chatgpt" {
 				s.dupCount++
 				s.mu.Unlock()
 				_ = c.send(errorEnvelope("duplicate_workspace",

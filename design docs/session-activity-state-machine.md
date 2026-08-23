@@ -11,6 +11,9 @@
 | Session | 用户输入命令 | -- |
 | Session | Agent 输出文字 | -- |
 | Session | Agent 调用工具 | -- |
+| Session | Session 等待输入 | -- |
+| Session | Session 被中断 | -- |
+| Session | Session 被删除 | -- |
 | Central | Central 查询 Session 状态 | 成功 / 失败 / 超时 / 找不到 |
 | Central | 发现 Session 超时无动作 | -- |
 | Central | 发现 sub session running | -- |

@@ -10,7 +10,15 @@
 // Event payloads are read defensively as records: hook event shapes evolve
 // across OpenClaw versions and we only need the session correlation fields.
 
-import { FRAME, type ActivePayload, type CommandPayload, type Envelope, type PausePayload } from "./protocol/protocol.js";
+import {
+  FRAME,
+  type AbortEventPayload,
+  type ActivePayload,
+  type CommandPayload,
+  type Envelope,
+  type IdleEventPayload,
+  type PausePayload,
+} from "./protocol/protocol.js";
 import type { PauseSuppressor } from "./pause-suppressor.js";
 import type { SendFrame } from "./tools/wogo.js";
 import type { ReminderCorrelationTracker } from "./reminder-correlation.js";
@@ -69,7 +77,8 @@ export type HookOrigin =
 export type EventAction =
   | { kind: "active"; payload: ActivePayload }
   | { kind: "pause"; payload: PausePayload; sourceMessageID?: string }
-  | { kind: "idle"; payload: PausePayload }
+  | { kind: "idle"; payload: IdleEventPayload }
+  | { kind: "abort"; payload: AbortEventPayload }
   | { kind: "command"; payload: CommandPayload };
 
 function isUserMessage(origin: HookOrigin): boolean {
@@ -109,6 +118,11 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
       }
 
       if (action.kind === "command") {
+        // A numeric /wogo command pauses via Central; suppress the wrap-up so
+        // its abort toast reads exactly like /wogo pause.
+        if (action.payload.command === "wogo") {
+          suppressor.suppress(payload.sessionID);
+        }
         void send({
           type: FRAME.EventActive,
           ts,
@@ -118,10 +132,9 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
         return;
       }
 
-      if (action.kind === "idle") {
+      if (action.kind === "idle" || action.kind === "abort") {
         suppressor.suppress(payload.sessionID);
-        console.log(`[openclaw-bridge] event: suppressed session ${payload.sessionID} (idle)`);
-        return;
+        console.log(`[openclaw-bridge] event: suppressed session ${payload.sessionID} (${action.kind})`);
       }
 
       if (action.kind === "pause") {
@@ -130,7 +143,7 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
 
       console.log(`[openclaw-bridge] event: forward ${action.kind} session=${payload.sessionID} isUser=${isUserMessage(origin)}`);
       void send({
-        type: action.kind === "pause" ? FRAME.EventPause : FRAME.EventActive,
+        type: eventFrameType(action.kind),
         ts,
         payload,
       });
@@ -140,7 +153,19 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
   };
 }
 
-/** Classify a hook event as activity, a pause, or neither. */
+function eventFrameType(kind: Exclude<EventAction["kind"], "command">): typeof FRAME.EventActive | typeof FRAME.EventPause | typeof FRAME.EventIdle | typeof FRAME.EventAbort {
+  switch (kind) {
+    case "active":
+      return FRAME.EventActive;
+    case "pause":
+      return FRAME.EventPause;
+    case "idle":
+      return FRAME.EventIdle;
+    case "abort":
+      return FRAME.EventAbort;
+  }
+}
+
 async function eventActionFor(event: RawHookEvent, ctx: HookCtx | undefined, origin: HookOrigin): Promise<EventAction | undefined> {
   const sessionKey =
     str(event.sessionKey) ??
@@ -190,16 +215,11 @@ async function eventActionFor(event: RawHookEvent, ctx: HookCtx | undefined, ori
     return { kind: "active", payload: { sessionID: childKey } };
   }
 
-  // Agent run ended. A run stopped by abort (or by an error) ends with
-  // success=false: report it as a pause so Central stops monitoring (pause
-  // semantics — exempt from reminders, pruned after the grace period, revived
-  // by a new user message). A successful run end is not new activity and is
-  // ignored.
   if (origin === "agent_end") {
     if (event.success === false) {
-      return { kind: "pause", payload: { sessionID: sessionKey } };
+      return { kind: "abort", payload: { sessionID: sessionKey } };
     }
-    return undefined;
+    return { kind: "idle", payload: { sessionID: sessionKey } };
   }
 
   // Everything else on the session (outbound reply, tool turns) is activity.

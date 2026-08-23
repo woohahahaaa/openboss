@@ -18,6 +18,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { FRAME, type Envelope, type FrameType } from "./protocol/protocol.js";
+import { replyUnsupportedCentralCommand } from "./central-capabilities.js";
 import { DisposeBag } from "./disposable.js";
 import { BridgeState } from "./state.js";
 import { WsClient } from "./wsclient.js";
@@ -78,6 +79,7 @@ async function runMcp(): Promise<void> {
   const bag = new DisposeBag();
   const port = await discoverPort();
   const wsURL = `ws://127.0.0.1:${port}/bridge`;
+  const instanceID = randomUUID();
   const state = new BridgeState(
     {
       directory: process.env["WOGO_BRIDGE_DIRECTORY"] ?? process.cwd(),
@@ -86,7 +88,7 @@ async function runMcp(): Promise<void> {
       bridgeVersion: BRIDGE_VERSION,
       port,
     },
-    { bridgeInstanceID: randomUUID(), nonce: randomUUID() },
+    { bridgeInstanceID: instanceID, nonce: randomUUID() },
   );
 
   const ws = new WsClient({
@@ -202,30 +204,15 @@ function wireIncoming(ws: WsClient, state: BridgeState): void {
     state.setOnline(p.token);
   });
 
-  // Central's remind/abort/oc.* frames require a control-plane API that
-  // ChatGPT does not expose. Reply with an Error frame (matching env.id so
-  // Central's request() rejects cleanly) instead of pretending success.
-  const unsupported = (code: string) => async (env: Envelope): Promise<void> => {
-    if (env.id === undefined) return;
-    ws.send({
-      type: FRAME.Error,
-      id: env.id,
-      ts: nowSec(),
-      payload: {
-        code,
-        message: `${AGENT_NAME} bridge does not support ${code} (no ChatGPT control-plane API)`,
-        context: "",
-      },
-    });
-  };
+  const unsupported = (env: Envelope): void => replyUnsupportedCentralCommand({ send: (frame) => ws.send(frame) }, env);
 
-  ws.on(FRAME.Remind, unsupported("oc.prompt_async_failed"));
-  ws.on(FRAME.Abort, unsupported("oc.abort_failed"));
-  ws.on(FRAME.OCSessionGet, unsupported("oc.session_get_failed"));
-  ws.on(FRAME.OCStatusGet, unsupported("oc.status_get_failed"));
-  ws.on(FRAME.OCSessionList, unsupported("oc.session_list_failed"));
-  ws.on(FRAME.OCAbort, unsupported("oc.abort_failed"));
-  ws.on(FRAME.OCPrompt, unsupported("oc.prompt_async_failed"));
+  ws.on(FRAME.OCSessionGet, unsupported);
+  ws.on(FRAME.OCStatusGet, unsupported);
+  ws.on(FRAME.OCSessionList, unsupported);
+  ws.on(FRAME.Remind, unsupported);
+  ws.on(FRAME.Abort, unsupported);
+  ws.on(FRAME.OCAbort, unsupported);
+  ws.on(FRAME.OCPrompt, unsupported);
 }
 
 function nowSec(): number {

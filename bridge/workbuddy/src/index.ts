@@ -54,6 +54,8 @@ const ENV_WORKBUDDY_URL = "WOGO_WORKBUDDY_URL";
 
 const ABILITIES = [
   "events.active",
+  "events.abort",
+  "events.idle",
   "tools.wogo",
   "tools.wogo_pause",
   "oc.session.get",
@@ -178,6 +180,10 @@ async function runBridge(): Promise<void> {
   };
 
   wireIncoming(ws, adapter, state, reminderTracker, subscribeRun);
+  const sessionID = process.env["WOGO_BRIDGE_SESSION_ID"];
+  if (sessionID !== undefined && sessionID.length > 0) {
+    void subscribeRun(sessionID);
+  }
 
   // The MCP server reads stdin/stdout. The same process owns both the
   // WebSocket and the MCP JSON-RPC channel; tool calls translate to
@@ -368,7 +374,8 @@ async function handleStreamLine(raw: string, ctx: StreamContext): Promise<void> 
   const action = classifyRunEvent(event);
   if (action === undefined) return;
 
-  if (action.kind === "pause") {
+  if (action.kind === "pause" || action.kind === "idle" || action.kind === "abort" ||
+    (action.kind === "command" && action.payload.command === "wogo")) {
     ctx.suppressor.suppress(action.payload.sessionID);
   } else if (action.kind === "active" && ctx.suppressor.isSuppressed(action.payload.sessionID)) {
     const role = (event as { role?: unknown }).role;

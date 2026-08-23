@@ -2,14 +2,22 @@
 //
 // The workbuddy HTTP API emits SSE events on /api/v1/runs/:runId/stream.
 // We subscribe to one stream per active run and classify each event as
-// active (assistant or user text/tool parts), pause (run terminal events),
+// active (assistant or user text/tool parts), idle/abort (run terminal events),
 // or command (text starting with /wogo). The classification is best-effort:
 // the SSE schema is broader than the WOGO protocol cares about, so anything
 // we can't classify is dropped.
 //
 // Run id maps 1:1 to WOGO sessionID; Central treats it as an opaque key.
 
-import { FRAME, type ActivePayload, type CommandPayload, type Envelope, type PausePayload } from "./protocol/protocol.js";
+import {
+  FRAME,
+  type AbortEventPayload,
+  type ActivePayload,
+  type CommandPayload,
+  type Envelope,
+  type IdleEventPayload,
+  type PausePayload,
+} from "./protocol/protocol.js";
 
 const WOGO_PAUSE_MARKER = "wogo_pause";
 const WOGO_COMMAND_PREFIX = "/wogo";
@@ -33,7 +41,9 @@ export interface RawRunEvent {
 
 export type RunEventAction =
   | { kind: "active"; payload: ActivePayload }
-  | { kind: "pause"; payload: PausePayload; abort?: boolean; sourceMessageID?: string }
+  | { kind: "pause"; payload: PausePayload; sourceMessageID?: string }
+  | { kind: "idle"; payload: IdleEventPayload }
+  | { kind: "abort"; payload: AbortEventPayload }
   | { kind: "command"; payload: CommandPayload };
 
 function str(v: unknown): string | undefined {
@@ -60,16 +70,12 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
 
   const type = str(event.type);
 
-  // Terminal events — mark the run paused. Abort and error are pauses with
-  // the `abort` flag so callers can short-circuit subsequent activity.
+  // Terminal events report facts to Central. They never mutate the run.
   if (type === "run.completed" || type === "run.finished" || type === "run.done") {
-    return { kind: "pause", payload: { sessionID: runID } };
+    return { kind: "idle", payload: { sessionID: runID } };
   }
-  if (type === "run.aborted" || type === "run.cancelled") {
-    return { kind: "pause", payload: { sessionID: runID }, abort: true };
-  }
-  if (type === "run.error") {
-    return { kind: "pause", payload: { sessionID: runID }, abort: true };
+  if (type === "run.aborted" || type === "run.cancelled" || type === "run.error") {
+    return { kind: "abort", payload: { sessionID: runID } };
   }
 
   // User-submitted message — the only event that can revive a paused run.
@@ -145,6 +151,12 @@ export function envelopeFor(action: RunEventAction, directory: string, ts: numbe
   }
   if (action.kind === "pause") {
     return { type: FRAME.EventPause, ts, payload: { ...action.payload, directory } };
+  }
+  if (action.kind === "idle") {
+    return { type: FRAME.EventIdle, ts, payload: { ...action.payload, directory } };
+  }
+  if (action.kind === "abort") {
+    return { type: FRAME.EventAbort, ts, payload: { ...action.payload, directory } };
   }
   return { type: FRAME.EventActive, ts, payload: { ...action.payload, directory } };
 }

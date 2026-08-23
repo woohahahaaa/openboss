@@ -79,6 +79,21 @@ export interface PausePayload {
   directory?: string;
 }
 
+export interface AbortEventPayload {
+  sessionID: string;
+  directory?: string;
+}
+
+export interface IdleEventPayload {
+  sessionID: string;
+  directory?: string;
+}
+
+export interface DeletedEventPayload {
+  sessionID: string;
+  directory?: string;
+}
+
 export interface CommandPayload {
   sessionID: string;
   command: string;
