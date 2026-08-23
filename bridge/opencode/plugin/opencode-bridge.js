@@ -679,7 +679,7 @@ function makeWogoPauseTool(request, suppressor) {
         ...nonEmpty(ctx.directory) ? { directory: ctx.directory } : {}
       };
       const requestID = randomUUID();
-      const ack = await request({
+      const ack = await requestWithRetry(request, {
         type: FRAME.ToolWogoPause,
         id: requestID,
         ts: Math.floor(Date.now() / 1000),
@@ -692,6 +692,25 @@ function makeWogoPauseTool(request, suppressor) {
       return { output: "wogo: paused" };
     }
   };
+}
+var MAX_PAUSE_TRIES = 4;
+var RETRY_BASE_MS = 500;
+async function requestWithRetry(request, env, responseType) {
+  let lastError;
+  for (let attempt = 0;attempt < MAX_PAUSE_TRIES; attempt++) {
+    try {
+      const ack = await request(env, responseType);
+      if (ack !== false)
+        return ack;
+      lastError = new Error("socket is not open");
+    } catch (err) {
+      lastError = err;
+    }
+    if (attempt < MAX_PAUSE_TRIES - 1) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_BASE_MS * 2 ** attempt));
+    }
+  }
+  throw lastError instanceof Error ? new Error(`wogo: Central unreachable (${lastError.message}); retry later or send a standalone line "wogo_pause"`) : new Error("wogo: Central unreachable");
 }
 function resolveSessionID(ctx) {
   if (ctx.sessionID !== undefined && ctx.sessionID.length > 0)

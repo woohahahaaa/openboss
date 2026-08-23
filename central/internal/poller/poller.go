@@ -250,8 +250,15 @@ func (p *Poller) refreshDeadline(now time.Time) {
 	p.dlTimer = nil
 	if !minNext.IsZero() {
 		d := time.Until(minNext)
-		if d < 0 {
-			d = 0
+		if d <= 0 {
+			// The quiet deadline has already passed while the session is
+			// between enqueue and dispatch (send in flight, or backing off a
+			// failed send). Re-arm with a bounded delay instead of 0: a
+			// zero-delay AfterFunc would re-fire fireDeadlines immediately and
+			// spin into a busy loop that re-evaluates the same overdue session
+			// thousands of times per second. The queue's retry gate paces the
+			// actual re-sends.
+			d = time.Duration(p.cfg.PollIntervalSec) * time.Second / 2
 		}
 		p.dlTimer = time.AfterFunc(d, func() {
 			select {
@@ -288,6 +295,9 @@ func (p *Poller) pollOnce(ctx context.Context) {
 	snapshot := p.sheet.Snapshot()
 	p.recordSubsessionTransitions(beforeStates, snapshot)
 	if len(snapshot) == 0 {
+		// Nothing to poll; make sure a stale quiet-deadline timer cannot fire
+		// for sessions that have since been removed.
+		p.refreshDeadline(time.Now())
 		return
 	}
 
@@ -406,6 +416,10 @@ batchLoop:
 		p.WalkAndEnqueue(root)
 	}
 	p.enqueuer.Notify()
+	// Re-arm the quiet-deadline timer from the freshest sheet state so a
+	// session that goes quiet between poll cycles is reminded on time
+	// instead of only at the next 30s tick.
+	p.refreshDeadline(time.Now())
 }
 
 // evaluateNode applies the walker's per-node decision to n: the reminder gate,

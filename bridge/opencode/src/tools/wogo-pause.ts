@@ -42,7 +42,7 @@ export function makeWogoPauseTool(
         ...(nonEmpty(ctx.directory) ? { directory: ctx.directory } : {}),
       };
       const requestID = randomUUID();
-      const ack = await request<WogoPauseToolPayload>({
+      const ack = await requestWithRetry(request, {
         type: FRAME.ToolWogoPause,
         id: requestID,
         ts: Math.floor(Date.now() / 1000),
@@ -57,6 +57,36 @@ export function makeWogoPauseTool(
       return { output: "wogo: paused" };
     },
   };
+}
+
+const MAX_PAUSE_TRIES = 4;
+const RETRY_BASE_MS = 500;
+
+// Central may be mid-restart when the agent calls wogo_pause, and WsClient is
+// busy backing off its reconnect (500ms -> 30s). Retry with the same pacing so
+// a pause issued in that window still lands once the socket reopens, instead
+// of failing with "socket is not open" and forcing the text form.
+async function requestWithRetry(
+  request: RequestFrame,
+  env: Envelope & { id: string },
+  responseType: FrameType,
+): Promise<Envelope | boolean> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < MAX_PAUSE_TRIES; attempt++) {
+    try {
+      const ack = await request(env, responseType);
+      if (ack !== false) return ack;
+      lastError = new Error("socket is not open");
+    } catch (err) {
+      lastError = err;
+    }
+    if (attempt < MAX_PAUSE_TRIES - 1) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_BASE_MS * 2 ** attempt));
+    }
+  }
+  throw lastError instanceof Error
+    ? new Error(`wogo: Central unreachable (${lastError.message}); retry later or send a standalone line "wogo_pause"`)
+    : new Error("wogo: Central unreachable");
 }
 
 /** sessionID may be empty on subagent tool contexts — fall back to the

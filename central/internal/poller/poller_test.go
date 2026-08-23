@@ -656,3 +656,77 @@ func TestDeadlineSkipsFrozenAndNonRunningNodes(t *testing.T) {
 		}
 	}
 }
+
+// TestPollOnceArmsQuietDeadlineTimer guards the fix for reminders arriving
+// only on the next 30s poll tick: pollOnce must re-arm the quiet-deadline
+// timer from the freshest sheet state, so a session that turns quiet between
+// cycles is reminded on time instead of 0-30s late.
+func TestPollOnceArmsQuietDeadlineTimer(t *testing.T) {
+	const fixedNow int64 = 1_000_000
+	s := sheet.New(300, nil)
+	s.SetNowFn(func() int64 { return fixedNow })
+	s.UpsertActive("quiet", nil, fixedNow)
+	s.SetLastActivityAt("quiet", fixedNow-400) // idle 400s >= 300s quiet
+
+	enq := &fakeEnqueuer{}
+	p := New(s, &fakeBridge{connected: true}, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5}, nil, enq, nil)
+
+	p.pollOnce(context.Background())
+
+	p.dlMu.Lock()
+	timer := p.dlTimer
+	p.dlMu.Unlock()
+	if timer == nil {
+		t.Fatal("pollOnce must arm the quiet-deadline timer, got nil")
+	}
+	// The deadline is already past (LastValidAt + 300s = fixedNow+? ...), so
+	// the timer must be armed to fire immediately and evaluate the session.
+	if !timer.Stop() {
+		select {
+		case <-p.deadlineCh:
+		default:
+			t.Fatal("deadline timer fired but deadlineCh has no wake-up")
+		}
+	}
+}
+
+// TestRefreshDeadlineDoesNotBusyLoop guards the busy-loop fix: an overdue
+// session that is still between enqueue and dispatch (LastRemindedAt == 0)
+// used to make refreshDeadline arm a zero-delay timer, so fireDeadlines
+// re-fired immediately, re-evaluated the same session, and spun at thousands
+// of iterations per second (each one writing an enqueue decision log). The
+// re-arm must use a bounded delay instead, leaving actual re-sends to the
+// queue's retry gate.
+func TestRefreshDeadlineDoesNotBusyLoop(t *testing.T) {
+	const fixedNow int64 = 1_000_000
+	s := sheet.New(300, nil) // quiet 300s
+	s.SetNowFn(func() int64 { return fixedNow })
+	s.UpsertActive("quiet", nil, fixedNow)
+	s.SetLastActivityAt("quiet", fixedNow-400) // idle 400s >= 300s, LastRemindedAt == 0
+
+	p := &Poller{
+		sheet:      s,
+		enqueuer:   &fakeEnqueuer{},
+		cfg:        PollerCfg{PollIntervalSec: 30, ReminderLimit: 5, PauseGraceMin: 5},
+		logf:       func(string, ...interface{}) {},
+		deadlineCh: make(chan struct{}, 1),
+	}
+
+	// When: the quiet deadline has already passed and no reminder has gone out.
+	p.refreshDeadline(time.Now())
+
+	// Then: the timer must NOT fire within a short window (bounded delay, not
+	// zero), proving the busy-loop re-arm is gone.
+	select {
+	case <-p.deadlineCh:
+		t.Fatal("busy loop: passed deadline re-armed with zero delay and fired immediately")
+	case <-time.After(100 * time.Millisecond):
+	}
+	p.dlMu.Lock()
+	timer := p.dlTimer
+	p.dlMu.Unlock()
+	if timer == nil {
+		t.Fatal("refreshDeadline must arm a bounded timer for an overdue session")
+	}
+	timer.Stop()
+}

@@ -13,6 +13,7 @@ import {
 } from "./state.ts";
 import { makeWogoTool } from "./tools/wogo.ts";
 import { makeWogoPauseTool } from "./tools/wogo-pause.ts";
+import { WsRequestError } from "./wsclient.ts";
 import { makeEventHook, makeReminderTracker } from "./events.ts";
 
 const isolatedTracker = () => makeReminderTracker(undefined, []);
@@ -202,6 +203,31 @@ describe("wogo_pause tool", () => {
     expect(payload.sessionID).toBe("S4");
     expect(payload.worktree).toBe("/w");
     expect(payload.directory).toBe("/d");
+  });
+
+  test("retries while the socket is closed, then lands", async () => {
+    let calls = 0;
+    const tool = makeWogoPauseTool(
+      async () => {
+        calls++;
+        if (calls < 3) throw new WsRequestError("socket is not open");
+        return { type: FRAME.WogoPauseAck, id: "x", ts: 0, payload: {} };
+      },
+      makePauseSuppressor(),
+    );
+    const result = await tool.execute({}, { sessionID: "S5" });
+    expect(result).toEqual({ output: "wogo: paused" });
+    expect(calls).toBe(3);
+  });
+
+  test("fails with a helpful message after exhausting retries", async () => {
+    const tool = makeWogoPauseTool(
+      async () => {
+        throw new WsRequestError("socket is not open");
+      },
+      makePauseSuppressor(),
+    );
+    await expect(tool.execute({}, { sessionID: "S6" })).rejects.toThrow(/wogo_pause/);
   });
 });
 
