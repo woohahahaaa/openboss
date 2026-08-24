@@ -1,0 +1,46 @@
+- generic [ref=f1e4]:
+  - generic [ref=f1e6]:
+    - generic [ref=f1e7]:
+      - generic [ref=f1e8]: Agents
+      - generic [ref=f1e9]:
+        - generic [ref=f1e79] [cursor=pointer]:
+          - generic [ref=f1e83]: chatgpt
+          - generic [ref=f1e84]: "1"
+          - button "设置 chatgpt 插件" [ref=f1e85]
+        - generic [ref=f1e90] [cursor=pointer]:
+          - generic [ref=f1e94]: openclaw
+          - generic [ref=f1e95]: "1"
+          - button "设置 openclaw 插件" [ref=f1e96]
+        - generic [ref=f1e100]:
+          - generic [ref=f1e101] [cursor=pointer]:
+            - generic [ref=f1e105]: opencode
+            - generic [ref=f1e106]: "2"
+            - button "设置 opencode 插件" [ref=f1e107]
+          - generic [ref=f1e111]:
+            - generic [ref=f1e112]: 本机
+            - generic "opencode PID 62559" [ref=f1e113] [cursor=pointer]:
+              - generic [ref=f1e115]:
+                - generic [ref=f1e116]: opencode (本机)
+                - generic [ref=f1e117]:
+                  - text: PID 62559
+                  - generic [ref=f1e118]: · 启动 11:12
+            - generic "opencode PID 55110" [ref=f1e119] [cursor=pointer]:
+              - generic [ref=f1e121]:
+                - generic [ref=f1e122]: opencode (本机)
+                - generic [ref=f1e123]:
+                  - text: PID 55110
+                  - generic [ref=f1e124]: · 启动 08:14
+        - generic [ref=f1e126] [cursor=pointer]:
+          - generic [ref=f1e130]: workbuddy
+          - generic [ref=f1e131]: "1"
+          - button "设置 workbuddy 插件" [ref=f1e132]
+    - generic [ref=f1e54]: 系统设置
+  - generic [ref=f1e60]:
+    - generic [ref=f1e61]:
+      - generic [ref=f1e62]: Sessions
+      - generic [ref=f1e63]: 0 session
+      - button "清除 error / deleted / archived session" [ref=f1e64] [cursor=pointer]
+    - generic [ref=f1e70]: 暂无 session
+  - generic [ref=f1e72] [cursor=pointer]:
+    - button "打开通知" [ref=f1e73]
+    - generic [ref=f1e77]: 系统通知

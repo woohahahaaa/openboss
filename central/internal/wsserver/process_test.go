@@ -48,7 +48,30 @@ func TestProcessListLockedSortedNewestFirst(t *testing.T) {
 	}
 }
 
-func TestSelectedProcessFallsBackToNewest(t *testing.T) {
+func TestProcessListMarksConnectedBridgeLocation(t *testing.T) {
+	procs := processListLocked([]*conn{{register: &protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, BridgeInstanceID: "b1"}}}, "opencode")
+	if len(procs) != 1 || procs[0].Location != "local" {
+		t.Fatalf("process location = %+v, want local connected process", procs)
+	}
+}
+
+func TestLocationFromRemoteAddrSeparatesLoopbackAndLAN(t *testing.T) {
+	for _, tc := range []struct{ addr, want, label string }{
+		{"127.0.0.1:1234", "local", "Local"},
+		{"[::1]:1234", "local", "Local"},
+		{"192.168.1.20:1234", "lan:192.168.1.20", "LAN"},
+	} {
+		got := locationFromRemoteAddr(tc.addr)
+		if got != tc.want {
+			t.Errorf("locationFromRemoteAddr(%q) = %q, want %q", tc.addr, got, tc.want)
+		}
+		if got := locationLabel(got); got != tc.label {
+			t.Errorf("locationLabel(%q) = %q, want %q", tc.want, got, tc.label)
+		}
+	}
+}
+
+func TestSelectedProcessRequiresExplicitSelection(t *testing.T) {
 	s := New(Config{})
 	s.mu.Lock()
 	s.active["opencode"] = []*conn{
@@ -58,11 +81,11 @@ func TestSelectedProcessFallsBackToNewest(t *testing.T) {
 	s.mu.Unlock()
 
 	pid, bridges := s.SelectedProcess("opencode")
-	if pid != 200 {
-		t.Errorf("selected = %d, want 200 (newest fallback)", pid)
+	if pid != 0 {
+		t.Errorf("selected = %d, want 0 before explicit selection", pid)
 	}
-	if len(bridges) != 1 {
-		t.Errorf("bridge count = %d, want 1", len(bridges))
+	if len(bridges) != 0 {
+		t.Errorf("bridge count = %d, want 0 before explicit selection", len(bridges))
 	}
 
 	if !s.SelectProcess("opencode", 100) {
@@ -71,5 +94,19 @@ func TestSelectedProcessFallsBackToNewest(t *testing.T) {
 	pid, _ = s.SelectedProcess("opencode")
 	if pid != 100 {
 		t.Errorf("selected after switch = %d, want 100", pid)
+	}
+}
+
+func TestClearProcessSelectionDoesNotFallBack(t *testing.T) {
+	s := New(Config{})
+	s.mu.Lock()
+	s.active["opencode"] = []*conn{{register: &protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100}}}
+	s.mu.Unlock()
+	if !s.SelectProcess("opencode", 100) {
+		t.Fatal("selection failed")
+	}
+	s.ClearProcessSelection("opencode")
+	if pid, _ := s.SelectedProcess("opencode"); pid != 0 {
+		t.Fatalf("selected PID = %d, want 0", pid)
 	}
 }

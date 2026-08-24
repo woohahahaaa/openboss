@@ -246,6 +246,12 @@
     display: flex;
     flex-direction: column;
 }
+.wg-proc-location {
+    padding: 8px 16px 3px 36px;
+    color: var(--muted-foreground);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+}
 .wg-proc {
     display: flex;
     align-items: center;
@@ -573,6 +579,17 @@
     display: flex;
     gap: 8px;
     flex-shrink: 0;
+}
+.wg-modal-note {
+    margin: 16px 0 0;
+    color: var(--muted-foreground);
+    font-size: 13px;
+    line-height: 1.6;
+}
+.wg-modal-target {
+    padding-bottom: 12px;
+    font-size: 14px;
+    font-weight: 600;
 }
 
 /* Modal content helpers. */

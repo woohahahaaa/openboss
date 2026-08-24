@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AgentEntry, AgentInfo, CentralState, ProcessSummary, SheetNode } from './types';
+import { processLocation } from './types';
+import type { AgentEntry, AgentInfo, CentralState, ProcessLocation, ProcessSummary, SheetNode } from './types';
 
 interface UseCentralStateResult {
     state: CentralState | null;
@@ -40,7 +41,6 @@ export function useCentralState(intervalMs = 1000): UseCentralStateResult {
             } catch (err) {
                 if (cancelled) return;
                 setError(err instanceof Error ? err.message : 'unreachable');
-                setState(null);
             } finally {
                 if (!cancelled) setLoading(false);
             }
@@ -62,16 +62,29 @@ export function useCentralState(intervalMs = 1000): UseCentralStateResult {
  * and a daemonized opencode bridge), so picking without an agent would
  * resolve to the wrong process.
  */
-export async function selectProcess(agent: string, pid: number): Promise<boolean> {
+export type ProcessSelectionResult =
+    | { ok: true }
+    | { ok: false; message: string };
+
+export async function selectProcess(
+    agent: string,
+    location: ProcessLocation,
+    pid: number,
+): Promise<ProcessSelectionResult> {
     try {
         const res = await fetch('/api/select', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ agent, pid }),
+            body: JSON.stringify({ agent, location, pid }),
         });
-        return res.ok;
-    } catch {
-        return false;
+        if (res.ok) return { ok: true };
+        const data: unknown = await res.json().catch(() => null);
+        const message = data && typeof data === 'object' && 'message' in data && typeof data.message === 'string'
+            ? data.message
+            : `请求失败（HTTP ${res.status}）`;
+        return { ok: false, message };
+    } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : '无法连接 Central' };
     }
 }
 
@@ -124,9 +137,13 @@ export function allProcesses(state: CentralState | null): ProcessSummary[] {
 export function findProcess(
     state: CentralState | null,
     agent: string | null,
+    location: ProcessLocation | null,
     pid: number,
 ): ProcessSummary | null {
     const procs = allProcesses(state);
+    if (agent && location) {
+        return procs.find((p) => p.agent === agent && processLocation(p) === location && p.pid === pid) ?? null;
+    }
     if (agent) return procs.find((p) => p.agent === agent && p.pid === pid) ?? null;
     return procs.find((p) => p.pid === pid) ?? null;
 }
@@ -140,11 +157,12 @@ export function findProcess(
 export function snapshotForState(
     state: CentralState | null,
     agent: string | null,
+    location: ProcessLocation | null,
     selectedPID: number | null,
 ): SheetNode[] {
     if (!state) return [];
     if (state.agents && Object.keys(state.agents).length > 0) {
-        const proc = findProcess(state, agent, selectedPID ?? -1);
+        const proc = findProcess(state, agent, location, selectedPID ?? -1);
         if (proc && state.agents[proc.agent]?.snapshot) {
             return state.agents[proc.agent]!.snapshot!;
         }
@@ -152,57 +170,21 @@ export function snapshotForState(
     return state.snapshot ?? [];
 }
 
-// --- Persistent process selection -------------------------------------------
-
-const SELECTION_KEY = 'wogo.selectedProcess';
-
 /** A process selection is an (agent, pid) pair — the same PID can belong to
  *  several agents, so the agent is part of the identity. */
 export interface Selection {
     agent: string;
+    location: ProcessLocation;
     pid: number;
 }
 
-/** Reads the persisted process selection, if any. */
-export function readPersistedSelection(): Selection | null {
-    const raw = localStorage.getItem(SELECTION_KEY);
-    if (!raw) return null;
-    const i = raw.indexOf(':');
-    if (i <= 0) return null;
-    const agent = raw.slice(0, i);
-    const n = Number(raw.slice(i + 1));
-    if (!agent || !Number.isFinite(n) || n <= 0) return null;
-    return { agent, pid: n };
-}
-
-function persistSelection(sel: Selection) {
-    localStorage.setItem(SELECTION_KEY, `${sel.agent}:${sel.pid}`);
-}
-
 /**
- * Returns the effective selected process: persisted value when it still
- * exists in state, otherwise the server-provided selectedPID. Switching a
- * process writes the choice to localStorage so it survives a reload.
+ * The server owns the selected process. The browser never marks a target active
+ * until Central has confirmed it through a subsequent state response.
  */
 export function useSelection(state: CentralState | null) {
-    const [local, setLocal] = useState<Selection | null>(readPersistedSelection);
-
     const server = serverSelection(state);
-
-    const effective: Selection | null = (() => {
-        if (!state) return local;
-        if (local && findProcess(state, local.agent, local.pid)) return local;
-        return server;
-    })();
-
-    const select = async (agent: string, pid: number) => {
-        const sel = { agent, pid };
-        setLocal(sel);
-        persistSelection(sel);
-        await selectProcess(agent, pid);
-    };
-
-    return { selection: effective, select };
+    return { selection: server, select: selectProcess };
 }
 
 /**
@@ -215,11 +197,23 @@ function serverSelection(state: CentralState | null): Selection | null {
     if (state.agents && Object.keys(state.agents).length > 0) {
         for (const a of Object.values(state.agents)) {
             if (a.selectedPID && a.selectedPID > 0) {
-                return { agent: a.agent, pid: a.selectedPID };
+                const process = findProcess(state, a.agent, null, a.selectedPID);
+                return {
+                    agent: a.agent,
+                    location: a.selectedLocation === 'lan' ? 'lan' : process ? processLocation(process) : 'local',
+                    pid: a.selectedPID,
+                };
             }
         }
         return null;
     }
-    if (state.selectedPID && state.selectedPID > 0) return { agent: '', pid: state.selectedPID };
+    if (state.selectedPID && state.selectedPID > 0) {
+        const process = findProcess(state, null, null, state.selectedPID);
+        return {
+            agent: '',
+            location: state.selectedLocation === 'lan' ? 'lan' : process ? processLocation(process) : 'local',
+            pid: state.selectedPID,
+        };
+    }
     return null;
 }

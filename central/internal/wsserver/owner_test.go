@@ -17,6 +17,12 @@ func TestSendToOwnerDeliversOnlyToOwner(t *testing.T) {
 	regB := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"}
 	wsA := mustRegisterBridge(t, s, regA)
 	wsB := mustRegisterBridge(t, s, regB)
+	if !s.SelectProcess("opencode", 100) {
+		t.Fatal("selection failed")
+	}
+	if !s.SelectProcess("opencode", 100) {
+		t.Fatal("selection failed")
+	}
 
 	// b1 reports activity for S1 → becomes owner. The server-side readLoop is
 	// async, so give it a moment to record the owner before sending.
@@ -48,6 +54,9 @@ func TestSendToOwnerFallsBackToOneBridge(t *testing.T) {
 	regB := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"}
 	wsA := mustRegisterBridge(t, s, regA)
 	wsB := mustRegisterBridge(t, s, regB)
+	if !s.SelectProcess("opencode", 100) {
+		t.Fatal("selection failed")
+	}
 
 	if err := s.SendToOwner("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != nil {
 		t.Fatalf("SendToOwner: %v", err)
@@ -75,6 +84,9 @@ func TestSendToOwnerFallsBackByDirectory(t *testing.T) {
 	regB := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"}
 	wsA := mustRegisterBridge(t, s, regA)
 	wsB := mustRegisterBridge(t, s, regB)
+	if !s.SelectProcess("opencode", 100) {
+		t.Fatal("selection failed")
+	}
 
 	// Session belongs to workspace /b, even though b1 registered first.
 	s.setDir("S1", "/b")

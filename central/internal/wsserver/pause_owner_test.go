@@ -18,6 +18,9 @@ func TestAnyBridgePauseTriggersOnPause(t *testing.T) {
 	regB := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"}
 	wsA := mustRegisterBridge(t, s, regA)
 	wsB := mustRegisterBridge(t, s, regB)
+	if !s.SelectProcess("opencode", 100) {
+		t.Fatal("selection failed")
+	}
 
 	pauseCh := make(chan string, 4)
 	s.cfg.OnPause = func(p protocol.PausePayload) { pauseCh <- p.SessionID }
@@ -75,6 +78,9 @@ func TestActiveDoesNotStealOwner(t *testing.T) {
 	regB := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"}
 	wsA := mustRegisterBridge(t, s, regA)
 	wsB := mustRegisterBridge(t, s, regB)
+	if !s.SelectProcess("opencode", 100) {
+		t.Fatal("selection failed")
+	}
 
 	if err := wsA.WriteJSON(protocol.Envelope{
 		Type:    protocol.FrameEventActive,

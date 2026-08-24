@@ -27,6 +27,23 @@ export interface ProcessSummary {
     startedAtMs: number;
     /** Whether the PID is a live process on this machine (false for remote bridges). */
     local?: boolean;
+    location?: string;
+    locationLabel?: string;
+}
+
+export type ProcessLocation = 'local' | 'lan';
+
+export function processLocation(process: ProcessSummary): ProcessLocation {
+    if (process.location === 'lan' || process.location === 'remote') return 'lan';
+    if (process.location === 'local') return 'local';
+    return process.local === false ? 'lan' : 'local';
+}
+
+export function processLocationLabel(process: ProcessSummary): '本机' | '局域网' {
+    if (process.locationLabel === '本机' || process.locationLabel === '局域网') {
+        return process.locationLabel;
+    }
+    return processLocation(process) === 'local' ? '本机' : '局域网';
 }
 
 export interface BridgeSummary {
@@ -50,6 +67,7 @@ export interface AgentEntry {
     version?: string;
     snapshot?: SheetNode[];
     selectedPID?: number;
+    selectedLocation?: string;
     versions?: Record<string, string>;
 }
 
@@ -68,6 +86,7 @@ export interface CentralState {
     /** Session tree for the selected agent (top-level list of sheets). */
     snapshot?: SheetNode[];
     selectedPID: number;
+    selectedLocation?: string;
     versions: Record<string, string>;
     bridge?: BridgeSummary;
 }

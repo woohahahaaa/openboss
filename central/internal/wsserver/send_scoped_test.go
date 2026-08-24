@@ -67,12 +67,10 @@ func TestSendDeliversOnlyToSelectedProcess(t *testing.T) {
 	s := New(Config{})
 	b1 := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/a", BridgeInstanceID: "b1"})
 	b2 := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"})
-	// Newest process (highest bridge PID) becomes the selection on register.
 	b3 := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 300, ParentProcessId: 9001, Directory: "/c", BridgeInstanceID: "b3"})
 
-	pid, _ := s.SelectedProcess("opencode")
-	if pid != 300 {
-		t.Fatalf("selected process = %d, want 300", pid)
+	if !s.SelectProcess("opencode", 300) {
+		t.Fatal("SelectProcess(300) failed")
 	}
 
 	if err := s.Send(protocol.FrameRemind, protocol.RemindPayload{SessionID: "ses", Text: "hi"}); err != nil {
@@ -84,6 +82,44 @@ func TestSendDeliversOnlyToSelectedProcess(t *testing.T) {
 	}
 	expectSilence(t, b1, "b1 (other process)")
 	expectSilence(t, b2, "b2 (other process)")
+}
+
+func TestSameDirectoryBridgesRemainConnected(t *testing.T) {
+	// Given
+	s := New(Config{})
+	_ = mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, Directory: "/same", BridgeInstanceID: "b1"})
+	_ = mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 200, Directory: "/same", BridgeInstanceID: "b2"})
+
+	// When
+	processes := s.ActiveProcesses("opencode")
+
+	// Then
+	if len(processes) != 2 {
+		t.Fatalf("processes = %d, want two connected bridge processes", len(processes))
+	}
+}
+
+func TestLocalAndLANSelectionsAreIsolated(t *testing.T) {
+	s := New(Config{})
+	local := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, BridgeInstanceID: "local"})
+	lan := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 200, BridgeInstanceID: "lan"})
+	s.mu.Lock()
+	for _, c := range s.active["opencode"] {
+		if c.register.BridgeInstanceID == "lan" {
+			c.location = "lan:10.0.0.2"
+		}
+	}
+	s.mu.Unlock()
+	if !s.SelectProcessInGroup("opencode", "local", 100) || !s.SelectProcessInGroup("opencode", "lan:10.0.0.2", 200) {
+		t.Fatal("group selection failed")
+	}
+	if err := s.Send(protocol.FrameRemind, protocol.RemindPayload{SessionID: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFrame(t, local, "local"); got.Type != protocol.FrameRemind {
+		t.Fatalf("local frame = %q", got.Type)
+	}
+	expectSilence(t, lan, "lan")
 }
 
 func TestSendAllReachesEveryBridge(t *testing.T) {

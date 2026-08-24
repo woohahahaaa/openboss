@@ -10,6 +10,8 @@ package sheet
 import (
 	"sync"
 	"time"
+
+	"github.com/woohahahaaa/wogo/central/internal/protocol"
 )
 
 // StatusOK is the LastQueryStatus value for a node whose last poll succeeded.
@@ -543,6 +545,53 @@ func (s *Sheet) MarkDeleted(id string) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.State = StateDeleted
+	}
+}
+
+func (s *Sheet) ReconcileSessions(agent string, sessions []protocol.OCSession) {
+	seen := make(map[string]struct{}, len(sessions))
+	for _, session := range sessions {
+		if session.ID != "" {
+			seen[session.ID] = struct{}{}
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.nowFn()
+	for _, session := range sessions {
+		if session.ID == "" {
+			continue
+		}
+		ancestors := []string(nil)
+		if session.ParentID != "" && session.ParentID != session.ID {
+			ancestors = []string{session.ParentID}
+		}
+		n := s.ensureLocked(session.ID, nil, now)
+		if len(ancestors) > 0 {
+			parent := s.ensureLocked(ancestors[0], nil, now)
+			parent.Agent = agent
+			if n.Parent == nil && parent != n {
+				s.detachLocked(n)
+				n.Parent = parent
+				parent.Children = append(parent.Children, n)
+			}
+		}
+		n.Agent = agent
+		if n.State == StateDeleted || n.State == StateArchived || n.State == StateError {
+			n.State = StateRunning
+			n.PausedAt = 0
+			n.SickAt = 0
+		}
+		n.LastQueryStatus = StatusOK
+		n.SessionName = session.Title
+		n.Model = session.Model
+	}
+	for id, n := range s.index {
+		if n.Agent == agent {
+			if _, ok := seen[id]; !ok {
+				n.State = StateDeleted
+			}
+		}
 	}
 }
 

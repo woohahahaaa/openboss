@@ -90,6 +90,7 @@ type conn struct {
 	agent string // agent software name from the register payload
 
 	register *protocol.RegisterPayload
+	location string
 
 	mu            sync.Mutex
 	lastHeartbeat time.Time
@@ -288,14 +289,16 @@ func (s *Server) Bridges() []string {
 
 // BridgeSummary holds the TUI-renderable info for one bridge connection.
 type BridgeSummary struct {
-	Agent       string
-	BridgeID    string
-	PID         int
-	ParentPID   int
-	Project     string
-	Directory   string
-	Version     string
-	StartedAtMs int64
+	Agent         string
+	BridgeID      string
+	PID           int
+	ParentPID     int
+	Project       string
+	Directory     string
+	Version       string
+	StartedAtMs   int64
+	Location      string
+	LocationLabel string
 }
 
 // ProcessSummary holds the TUI-renderable info for one agent process: the
@@ -312,7 +315,9 @@ type ProcessSummary struct {
 	// Local reports whether the PID is a live process on this host. Bridges
 	// connecting from another machine (ListenAddr beyond loopback) report a
 	// PID that does not exist locally.
-	Local bool `json:"local"`
+	Local         bool   `json:"local"`
+	Location      string `json:"location"`
+	LocationLabel string `json:"locationLabel"`
 }
 
 // isLocalProcess probes whether pid belongs to a live process on this host.
@@ -339,7 +344,7 @@ func (s *Server) ActiveProcesses(agent string) []ProcessSummary {
 // agent process itself, since bridges run in-process). Caller holds s.mu
 // (read).
 func processListLocked(list []*conn, agent string) []ProcessSummary {
-	byPID := make(map[int]ProcessSummary)
+	byPID := make(map[string]ProcessSummary)
 	for _, c := range list {
 		if c.register == nil {
 			continue
@@ -350,18 +355,22 @@ func processListLocked(list []*conn, agent string) []ProcessSummary {
 			// process still shows up in the picker.
 			pp = int(c.register.ParentProcessId)
 		}
-		ps := byPID[pp]
+		location := normalizeLocation(c.location)
+		key := fmt.Sprintf("%d\x00%s", pp, location)
+		ps := byPID[key]
 		ps.Agent = agent
 		ps.PID = pp
 		ps.BridgeCount++
 		ps.Local = isLocalProcess(pp)
+		ps.Location = location
+		ps.LocationLabel = locationLabel(c.location)
 		if c.register.StartedAtUnixMs > ps.StartedAtMs {
 			ps.StartedAtMs = c.register.StartedAtUnixMs
 		}
 		if ps.Version == "" {
 			ps.Version = c.register.Version
 		}
-		byPID[pp] = ps
+		byPID[key] = ps
 	}
 	out := make([]ProcessSummary, 0, len(byPID))
 	for _, ps := range byPID {
@@ -389,14 +398,16 @@ func (s *Server) ActiveBridges() []BridgeSummary {
 				continue
 			}
 			out = append(out, BridgeSummary{
-				Agent:       agent,
-				BridgeID:    c.register.BridgeInstanceID,
-				PID:         int(c.register.BridgeProcessId),
-				ParentPID:   int(c.register.ParentProcessId),
-				Project:     c.register.Project,
-				Directory:   c.register.Directory,
-				Version:     c.register.Version,
-				StartedAtMs: c.register.StartedAtUnixMs,
+				Agent:         agent,
+				BridgeID:      c.register.BridgeInstanceID,
+				PID:           int(c.register.BridgeProcessId),
+				ParentPID:     int(c.register.ParentProcessId),
+				Project:       c.register.Project,
+				Directory:     c.register.Directory,
+				Version:       c.register.Version,
+				StartedAtMs:   c.register.StartedAtUnixMs,
+				Location:      normalizeLocation(c.location),
+				LocationLabel: locationLabel(c.location),
 			})
 		}
 	}
@@ -416,6 +427,10 @@ func (s *Server) ActiveBridges() []BridgeSummary {
 // in-process) to select. Returns false when no bridge of that process is
 // connected.
 func (s *Server) SelectProcess(agent string, pid int) bool {
+	return s.SelectProcessInGroup(agent, "local", pid)
+}
+
+func (s *Server) SelectProcessInGroup(agent, location string, pid int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	list, ok := s.active[agent]
@@ -423,34 +438,49 @@ func (s *Server) SelectProcess(agent string, pid int) bool {
 		return false
 	}
 	for _, c := range list {
-		if c.register != nil && int(c.register.BridgeProcessId) == pid {
-			s.selectedProcess[agent] = pid
+		if c.register != nil && normalizeLocation(c.location) == normalizeLocation(location) && connectionProcessPID(c) == pid {
+			s.selectedProcess[selectionKey(agent, location)] = pid
+			s.clearOwnersInGroupLocked(agent, location, pid)
 			return true
 		}
 	}
 	return false
 }
 
+func (s *Server) clearOwnersInGroupLocked(agent, location string, selectedPID int) {
+	s.ownerMu.Lock()
+	defer s.ownerMu.Unlock()
+	for id, owner := range s.sessionOwner {
+		if owner != nil && owner.agent == agent && normalizeLocation(owner.location) == normalizeLocation(location) && connectionProcessPID(owner) != selectedPID {
+			delete(s.sessionOwner, id)
+		}
+	}
+}
+
+func (s *Server) ClearProcessSelection(agent string) {
+	s.ClearProcessSelectionInGroup(agent, "local")
+}
+
+func (s *Server) ClearProcessSelectionInGroup(agent, location string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.selectedProcess, selectionKey(agent, location))
+}
+
 // SelectedProcess returns the currently selected agent process for the agent:
 // its process PID and the list of bridge connections that belong to it.
-// Falls back to the newest process when nothing is selected or the selected
-// one vanished.
 func (s *Server) SelectedProcess(agent string) (int, []BridgeSummary) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	list, ok := s.active[agent]
-	if !ok || len(list) == 0 {
+	return s.SelectedProcessInGroup(agent, "local")
+}
+
+func (s *Server) SelectedProcessInGroup(agent, location string) (int, []BridgeSummary) {
+	selPID := s.resolveSelectionLocked(agent, location)
+	if selPID <= 0 {
 		return 0, nil
 	}
-	selPID := s.selectedProcess[agent]
-	if selPID <= 0 || !hasProcessLocked(list, selPID) {
-		procs := processListLocked(list, agent)
-		if len(procs) == 0 {
-			return 0, nil
-		}
-		selPID = procs[0].PID // newest (highest PID)
-		s.selectedProcess[agent] = selPID
-	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	list := s.active[agent]
 	var bridges []BridgeSummary
 	for _, c := range list {
 		if c.register == nil {
@@ -460,7 +490,7 @@ func (s *Server) SelectedProcess(agent string) (int, []BridgeSummary) {
 		if pp <= 0 {
 			pp = int(c.register.ParentProcessId)
 		}
-		if pp != selPID {
+		if pp != selPID || c.location != location {
 			continue
 		}
 		bridges = append(bridges, BridgeSummary{
@@ -472,9 +502,35 @@ func (s *Server) SelectedProcess(agent string) (int, []BridgeSummary) {
 			Directory:   c.register.Directory,
 			Version:     c.register.Version,
 			StartedAtMs: c.register.StartedAtUnixMs,
+			Location:    c.location, LocationLabel: locationLabel(c.location),
 		})
 	}
 	return selPID, bridges
+}
+
+// resolveSelectionLocked returns the selected process PID for the group,
+// defaulting to the newest process (highest PID) of that group when nothing
+// was selected or the selected one vanished. The fallback is persisted so the
+// UI always has a monitored process per agent group.
+func (s *Server) resolveSelectionLocked(agent, location string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list, ok := s.active[agent]
+	if !ok || len(list) == 0 {
+		return 0
+	}
+	location = normalizeLocation(location)
+	selPID := s.selectedProcess[selectionKey(agent, location)]
+	if selPID > 0 && hasProcessInGroupLocked(list, location, selPID) {
+		return selPID
+	}
+	for _, p := range processListLocked(list, agent) {
+		if p.Location == location {
+			s.selectedProcess[selectionKey(agent, location)] = p.PID
+			return p.PID
+		}
+	}
+	return 0
 }
 
 // hasProcessLocked reports whether any connection of the list belongs to the
@@ -495,28 +551,25 @@ func hasProcessLocked(list []*conn, pid int) bool {
 	return false
 }
 
+func hasProcessInGroupLocked(list []*conn, location string, pid int) bool {
+	for _, c := range list {
+		if c.register != nil && normalizeLocation(c.location) == normalizeLocation(location) && connectionProcessPID(c) == pid {
+			return true
+		}
+	}
+	return false
+}
+
 // pickAgentAndProcess returns the agent and selected process PID. Caller
 // holds s.mu.RLock.
 func (s *Server) pickAgentAndProcess() (string, int) {
 	if list, ok := s.active["opencode"]; ok && len(list) > 0 {
-		selPID := s.selectedProcess["opencode"]
-		if selPID <= 0 || !hasProcessLocked(list, selPID) {
-			procs := processListLocked(list, "opencode")
-			if len(procs) > 0 {
-				selPID = procs[0].PID
-			}
-		}
+		selPID := s.selectedProcess[selectionKey("opencode", "local")]
 		return "opencode", selPID
 	}
 	for agent, list := range s.active {
 		if len(list) > 0 {
-			selPID := s.selectedProcess[agent]
-			if selPID <= 0 || !hasProcessLocked(list, selPID) {
-				procs := processListLocked(list, agent)
-				if len(procs) > 0 {
-					selPID = procs[0].PID
-				}
-			}
+			selPID := s.selectedProcess[selectionKey(agent, "local")]
 			return agent, selPID
 		}
 	}
@@ -615,12 +668,9 @@ func (s *Server) sendEnvelopeTo(agent string, env protocol.Envelope) error {
 	}
 	s.mu.RLock()
 	list, ok := s.active[agent]
-	selPID := s.selectedProcess[agent]
+	selPID := s.selectedProcess[selectionKey(agent, "local")]
 	if ok && (selPID <= 0 || !hasProcessLocked(list, selPID)) {
-		procs := processListLocked(list, agent)
-		if len(procs) > 0 {
-			selPID = procs[0].PID
-		}
+		selPID = 0
 	}
 	var conns []*conn
 	if ok {
@@ -682,6 +732,9 @@ func (s *Server) SendToOwner(sessionID, frameType string, payload any) error {
 	}
 	env := protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: raw}
 	owner := s.getOwner(sessionID)
+	if owner != nil && !s.isSelectedConn(owner) {
+		owner = nil
+	}
 	if owner != nil {
 		if err := owner.send(env); err == nil {
 			return nil
@@ -731,6 +784,9 @@ func (s *Server) SendToOwner(sessionID, frameType string, payload any) error {
 // remembered workspace or selected process.
 func (s *Server) SendToOwnerRequest(ctx context.Context, sessionID, reqID, frameType string, payload any) (protocol.Envelope, error) {
 	target := s.getOwner(sessionID)
+	if target != nil && !s.isSelectedConn(target) {
+		target = nil
+	}
 	if target == nil {
 		target = s.fallbackTarget(sessionID)
 	}
@@ -760,7 +816,7 @@ func (s *Server) fallbackTarget(sessionID string) *conn {
 	var target *conn
 	if agent != "" && selPID > 0 {
 		for _, c := range s.active[agent] {
-			if c.register == nil || connectionProcessPID(c) != selPID {
+			if c.register == nil || connectionProcessPID(c) != selPID || !s.isSelectedConn(c) {
 				continue
 			}
 			if sessionDir != "" && c.register.Directory == sessionDir {
@@ -830,7 +886,7 @@ func (s *Server) SendToSession(sessionID, frameType string, payload any) error {
 		return fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
 	}
 	env := protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: raw}
-	if owner := s.getOwner(sessionID); owner != nil {
+	if owner := s.getOwner(sessionID); owner != nil && s.isSelectedConn(owner) {
 		if err := owner.send(env); err == nil {
 			return nil
 		}
@@ -914,7 +970,7 @@ func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return // Upgrade already wrote the HTTP error response.
 	}
-	c := &conn{ws: ws, name: r.RemoteAddr, lastHeartbeat: time.Now()}
+	c := &conn{ws: ws, name: r.RemoteAddr, location: locationFromRemoteAddr(r.RemoteAddr), lastHeartbeat: time.Now()}
 
 	s.readLoop(c)
 }
@@ -963,6 +1019,9 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 		}
 		_ = c.close()
 	case protocol.FrameEventActive:
+		if !s.isSelectedConn(c) {
+			return
+		}
 		var p protocol.ActivePayload
 		if decode(env, &p) == nil {
 			// First reporter becomes the owner; later bridges cannot steal it.
@@ -975,6 +1034,9 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 			}
 		}
 	case protocol.FrameEventPause:
+		if !s.isSelectedConn(c) {
+			return
+		}
 		var p protocol.PausePayload
 		if decode(env, &p) == nil {
 			// A pause is a global fact about the session: any workspace bridge
@@ -989,6 +1051,9 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 			}
 		}
 	case protocol.FrameEventAbort:
+		if !s.isSelectedConn(c) {
+			return
+		}
 		var p protocol.AbortEventPayload
 		if decode(env, &p) == nil {
 			s.setOwner(p.SessionID, c)
@@ -998,6 +1063,9 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 			}
 		}
 	case protocol.FrameEventIdle:
+		if !s.isSelectedConn(c) {
+			return
+		}
 		var p protocol.IdleEventPayload
 		if decode(env, &p) == nil {
 			s.setOwner(p.SessionID, c)
@@ -1007,6 +1075,9 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 			}
 		}
 	case protocol.FrameEventDeleted:
+		if !s.isSelectedConn(c) {
+			return
+		}
 		var p protocol.DeletedEventPayload
 		if decode(env, &p) == nil {
 			s.setOwner(p.SessionID, c)
@@ -1016,6 +1087,9 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 			}
 		}
 	case protocol.FrameEventCommand:
+		if !s.isSelectedConn(c) {
+			return
+		}
 		var p protocol.CommandPayload
 		if decode(env, &p) == nil {
 			s.setOwner(p.SessionID, c)
@@ -1025,6 +1099,9 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 			}
 		}
 	case protocol.FrameToolWogo:
+		if !s.isSelectedConn(c) {
+			return
+		}
 		var p protocol.WogoToolPayload
 		if decode(env, &p) == nil {
 			s.setOwner(p.SessionID, c)
@@ -1033,6 +1110,9 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 			}
 		}
 	case protocol.FrameToolWogoP:
+		if !s.isSelectedConn(c) {
+			return
+		}
 		var p protocol.WogoPauseToolPayload
 		if decode(env, &p) == nil {
 			s.setOwner(p.SessionID, c)
@@ -1052,14 +1132,48 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 		if decode(env, &p) == nil && s.cfg.OnError != nil {
 			s.cfg.OnError(p)
 		}
-		s.resolve(env)
+		s.resolve(c, env)
 	case protocol.FrameOCSession, protocol.FrameOCStatus,
 		protocol.FrameOCAborted, protocol.FrameOCPrompted,
 		protocol.FrameRemindAck, protocol.FrameWogoPauseAck:
-		s.resolve(env)
+		s.resolve(c, env)
 	default:
 		_ = c.send(errorEnvelope("unknown_frame", env.Type))
 	}
+}
+
+func (s *Server) isSelectedConn(c *conn) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return c != nil && c.register != nil && s.selectedProcess[selectionKey(c.agent, c.location)] > 0 && connectionProcessPID(c) == s.selectedProcess[selectionKey(c.agent, c.location)]
+}
+
+func selectionKey(agent, location string) string { return agent + "\x00" + normalizeLocation(location) }
+
+func normalizeLocation(location string) string {
+	if location == "" {
+		return "local"
+	}
+	return location
+}
+
+func locationLabel(location string) string {
+	if normalizeLocation(location) == "local" {
+		return "Local"
+	}
+	return "LAN"
+}
+
+func locationFromRemoteAddr(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.IsLoopback() {
+		return "local"
+	}
+	return "lan:" + host
 }
 
 // handleRegister validates a register frame, replies with welcome, and notifies.
@@ -1079,40 +1193,10 @@ func (s *Server) handleRegister(c *conn, env protocol.Envelope) {
 	}
 
 	s.mu.Lock()
-	// One bridge per workspace: reject a second connection that claims the
-	// same directory, so a single project is never handled twice.
-	if p.Directory != "" {
-		for _, existing := range s.active[p.Agent] {
-			if existing.register != nil && existing.register.Directory == p.Directory && p.Agent != "chatgpt" {
-				s.dupCount++
-				s.mu.Unlock()
-				_ = c.send(errorEnvelope("duplicate_workspace",
-					fmt.Sprintf("another bridge for %s (pid=%d) is already connected; one bridge per workspace",
-						p.Directory, existing.register.BridgeProcessId)))
-				if s.cfg.OnDuplicate != nil {
-					existingCopy := *existing.register
-					s.cfg.OnDuplicate(existingCopy, p)
-				}
-				_ = c.close()
-				return
-			}
-		}
-	}
-
 	c.name = bridgeName(p)
 	c.agent = p.Agent
 	c.register = &p
 	s.active[p.Agent] = append(s.active[p.Agent], c)
-	// A new agent process (bridge PID never seen before) takes over the
-	// selection; additional workspaces of an already-selected process do not
-	// disturb the user's choice.
-	pp := int(p.BridgeProcessId)
-	if pp <= 0 {
-		pp = int(p.ParentProcessId)
-	}
-	if s.selectedProcess[p.Agent] <= 0 || !hasProcessLocked(s.active[p.Agent][:len(s.active[p.Agent])-1], pp) {
-		s.selectedProcess[p.Agent] = pp
-	}
 	s.mu.Unlock()
 
 	if err := c.send(protocol.Envelope{
@@ -1156,8 +1240,15 @@ func (s *Server) RequestSessionGet(ctx context.Context, agent, id string) (*prot
 
 // RequestSessionList asks the bridge for every session it knows about.
 func (s *Server) RequestSessionList(ctx context.Context) ([]protocol.OCSession, error) {
+	return s.RequestSessionListInGroup(ctx, "opencode", "local", 0)
+}
+
+func (s *Server) RequestSessionListInGroup(ctx context.Context, agent, location string, pid int) ([]protocol.OCSession, error) {
+	if pid <= 0 {
+		pid, _ = s.SelectedProcessInGroup(agent, location)
+	}
 	reqID := uuid.NewString()
-	env, err := s.request(ctx, reqID, protocol.FrameOCSessionLst, protocol.OCRequestSessionList{
+	env, err := s.requestToTarget(ctx, agent, location, pid, reqID, protocol.FrameOCSessionLst, protocol.OCRequestSessionList{
 		RequestID: reqID,
 	})
 	if err != nil {
@@ -1172,8 +1263,15 @@ func (s *Server) RequestSessionList(ctx context.Context) ([]protocol.OCSession, 
 
 // RequestStatus asks the bridge for the busy/idle map of all sessions.
 func (s *Server) RequestStatus(ctx context.Context) (*protocol.OCStatus, error) {
+	return s.RequestStatusInGroup(ctx, "opencode", "local", 0)
+}
+
+func (s *Server) RequestStatusInGroup(ctx context.Context, agent, location string, pid int) (*protocol.OCStatus, error) {
+	if pid <= 0 {
+		pid, _ = s.SelectedProcessInGroup(agent, location)
+	}
 	reqID := uuid.NewString()
-	env, err := s.request(ctx, reqID, protocol.FrameOCStatusGet, protocol.OCRequestStatusGet{
+	env, err := s.requestToTarget(ctx, agent, location, pid, reqID, protocol.FrameOCStatusGet, protocol.OCRequestStatusGet{
 		RequestID: reqID,
 	})
 	if err != nil {
@@ -1184,6 +1282,25 @@ func (s *Server) RequestStatus(ctx context.Context) (*protocol.OCStatus, error) 
 		return nil, err
 	}
 	return p.Status, nil
+}
+
+func (s *Server) requestToTarget(ctx context.Context, agent, location string, pid int, reqID, frameType string, payload any) (protocol.Envelope, error) {
+	c := s.targetConn(agent, location, pid)
+	if c == nil {
+		return protocol.Envelope{}, ErrNoBridge
+	}
+	return s.requestOnConn(ctx, c, reqID, frameType, payload)
+}
+
+func (s *Server) targetConn(agent, location string, pid int) *conn {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, c := range s.active[agent] {
+		if c.register != nil && normalizeLocation(c.location) == normalizeLocation(location) && connectionProcessPID(c) == pid {
+			return c
+		}
+	}
+	return nil
 }
 
 // request sends a correlated frame and waits for the matching response.
@@ -1227,7 +1344,7 @@ func (s *Server) requestTo(ctx context.Context, agent, reqID, frameType string, 
 }
 
 // resolve hands a response frame to the goroutine waiting on its request ID.
-func (s *Server) resolve(env protocol.Envelope) {
+func (s *Server) resolve(c *conn, env protocol.Envelope) {
 	reqID := env.ID
 	if reqID == "" {
 		// Fall back to the requestID carried inside the payload.
@@ -1244,7 +1361,7 @@ func (s *Server) resolve(env protocol.Envelope) {
 	s.mu.RLock()
 	pending, ok := s.pending[reqID]
 	s.mu.RUnlock()
-	if !ok {
+	if !ok || pending.conn != c || !s.isSelectedConn(c) {
 		return
 	}
 	select {
@@ -1298,7 +1415,6 @@ func (s *Server) reapExpired(ctx context.Context) {
 
 // removeConnLocked removes a connection from its agent's slice. Caller must
 // hold s.mu (write). If the removed connection was the last one of the
-// selected process, the selection falls back to the newest remaining process.
 func (s *Server) removeConnLocked(c *conn) {
 	list := s.active[c.agent]
 	for i, cur := range list {
@@ -1309,17 +1425,13 @@ func (s *Server) removeConnLocked(c *conn) {
 	}
 	if len(s.active[c.agent]) == 0 {
 		delete(s.active, c.agent)
-		delete(s.selectedProcess, c.agent)
+		delete(s.selectedProcess, selectionKey(c.agent, c.location))
 		return
 	}
-	selPID := s.selectedProcess[c.agent]
-	if selPID > 0 && !hasProcessLocked(s.active[c.agent], selPID) {
-		procs := processListLocked(s.active[c.agent], c.agent)
-		if len(procs) > 0 {
-			s.selectedProcess[c.agent] = procs[0].PID
-		} else {
-			delete(s.selectedProcess, c.agent)
-		}
+	key := selectionKey(c.agent, c.location)
+	selPID := s.selectedProcess[key]
+	if selPID > 0 && !hasProcessInGroupLocked(s.active[c.agent], c.location, selPID) {
+		delete(s.selectedProcess, key)
 	}
 }
 

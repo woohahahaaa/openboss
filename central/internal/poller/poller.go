@@ -19,6 +19,9 @@ import (
 
 // PollerCfg holds the runtime knobs the polling loop reads.
 type PollerCfg struct {
+	Agent    string
+	Location string
+	PID      int
 	// PollIntervalSec is the wall-clock seconds between two cycles.
 	PollIntervalSec int
 	// ReminderLimit is the maximum number of reminders per session before abort.
@@ -91,6 +94,7 @@ type BridgeAPI interface {
 	RequestSessionGet(ctx context.Context, agent, id string) (*protocol.OCSession, error)
 	// RequestStatus asks the bridge for the busy/idle map of all sessions.
 	RequestStatus(ctx context.Context) (*protocol.OCStatus, error)
+	RequestSessionListInGroup(ctx context.Context, agent, location string, pid int) ([]protocol.OCSession, error)
 }
 
 // OverridesAPI is the narrow view the Poller needs on the user threshold table.
@@ -149,6 +153,12 @@ type Poller struct {
 
 // New builds a Poller with the given dependencies. logf may be nil.
 func New(s SheetAPI, b BridgeAPI, cfg PollerCfg, ov OverridesAPI, eq Enqueuer, logf Logger) *Poller {
+	if cfg.Agent == "" {
+		cfg.Agent = "opencode"
+	}
+	if cfg.Location == "" {
+		cfg.Location = "local"
+	}
 	if logf == nil {
 		logf = func(string, ...interface{}) {}
 	}
@@ -288,6 +298,21 @@ func (p *Poller) pollOnce(ctx context.Context) {
 	// during the design-mandated 1h bridge outage grace period.
 	if !p.bridge.IsConnected() {
 		return
+	}
+	if sessions, err := p.bridge.RequestSessionListInGroup(ctx, p.cfg.Agent, p.cfg.Location, p.cfg.PID); err == nil && sessions != nil {
+		if reconciler, ok := p.sheet.(interface {
+			ReconcileSessions(string, []protocol.OCSession)
+		}); ok {
+			reconciler.ReconcileSessions(p.cfg.Agent, sessions)
+			for _, session := range sessions {
+				if session.Title != "" {
+					p.sheet.UpdateSessionName(session.ID, session.Title)
+				}
+				if session.Model != "" {
+					p.sheet.UpdateSessionModel(session.ID, session.Model)
+				}
+			}
+		}
 	}
 
 	beforeStates := statesByID(p.sheet.Snapshot())

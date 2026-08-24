@@ -16,6 +16,7 @@ import (
 // "connected" flag and a hookable session getter.
 type fakeBridge struct {
 	connected bool
+	sessions  []protocol.OCSession
 	get       func(string) (*protocol.OCSession, error)
 	mu        sync.Mutex
 	calls     []string
@@ -23,7 +24,10 @@ type fakeBridge struct {
 
 func (b *fakeBridge) IsConnected() bool { return b.connected }
 func (b *fakeBridge) RequestSessionList(_ context.Context) ([]protocol.OCSession, error) {
-	return nil, nil
+	return b.sessions, nil
+}
+func (b *fakeBridge) RequestSessionListInGroup(_ context.Context, _, _ string, _ int) ([]protocol.OCSession, error) {
+	return b.sessions, nil
 }
 func (b *fakeBridge) RequestSessionGet(_ context.Context, _, id string) (*protocol.OCSession, error) {
 	b.mu.Lock()
@@ -308,6 +312,18 @@ func TestPollOncePreservesDataOnTransientErrorAndPollsRetainedStates(t *testing.
 	n, _ := s.Find("running")
 	if n.LastQueryStatus != sheet.StatusOK || n.SessionName != "existing" || n.Model != "model" {
 		t.Fatalf("transient error mutated node: %+v", n)
+	}
+}
+
+func TestPollerUsesConfiguredAgentForReconciliation(t *testing.T) {
+	s := sheet.New(5, nil)
+	s.UpsertActiveFor("openclaw", "old", nil, 1000)
+	bridge := &fakeBridge{connected: true, sessions: []protocol.OCSession{}, get: func(string) (*protocol.OCSession, error) { return nil, nil }}
+	p := New(s, bridge, PollerCfg{Agent: "openclaw", RequestTimeoutSec: 1}, nil, &fakeEnqueuer{}, nil)
+	p.pollOnce(context.Background())
+	old, _ := s.Find("old")
+	if old.State != sheet.StateDeleted {
+		t.Fatalf("old state = %q, want %q", old.State, sheet.StateDeleted)
 	}
 }
 

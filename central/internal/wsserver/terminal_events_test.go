@@ -18,9 +18,13 @@ func TestTerminalEventsReachConfiguredCallbacks(t *testing.T) {
 	})
 	ws := mustRegisterBridge(t, s, protocol.RegisterPayload{
 		Agent:            "opencode",
+		BridgeProcessId:  100,
 		BridgeInstanceID: "terminal-events",
 		Directory:        "/terminal-events",
 	})
+	if !s.SelectProcess("opencode", 100) {
+		t.Fatal("selection failed")
+	}
 
 	writeTerminalEvent(t, ws, protocol.FrameEventAbort, protocol.AbortEventPayload{SessionID: "abort"})
 	writeTerminalEvent(t, ws, protocol.FrameEventIdle, protocol.IdleEventPayload{SessionID: "idle"})

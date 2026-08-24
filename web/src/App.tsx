@@ -8,6 +8,7 @@ import { SessionTree, flattenTree } from '@/components/session-tree';
 import type { SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import { SettingsModal } from '@/components/modals/SettingsModal';
 import { NotificationsModal } from '@/components/modals/NotificationsModal';
+import { ProcessSwitchConfirmModal } from '@/components/modals/ProcessSwitchConfirmModal';
 import { Broom } from 'lucide-react';
 import { fetchConfig } from '@/lib/api';
 import {
@@ -18,6 +19,8 @@ import {
     snapshotForState,
 } from '@/lib/central';
 import { NotificationsProvider, useNotifications } from '@/lib/notifications';
+import { processLocation, processLocationLabel } from '@/lib/types';
+import type { ProcessLocation, ProcessSummary } from '@/lib/types';
 
 type ModalKind = 'settings' | 'notifications' | null;
 
@@ -40,6 +43,9 @@ function AppInner() {
     const { selection, select } = useSelection(state);
     const { push, clear: clearNotification, active: systemNotification, history } = useNotifications();
     const [modal, setModal] = useState<ModalKind>(null);
+    const [pendingProcess, setPendingProcess] = useState<ProcessSummary | null>(null);
+    const [selectingProcess, setSelectingProcess] = useState(false);
+    const [selectionError, setSelectionError] = useState<string | null>(null);
     const [expandedAgent, setExpandedAgent] = useState<string | null>(() =>
         localStorage.getItem(EXPAND_KEY),
     );
@@ -60,7 +66,7 @@ function AppInner() {
 
     // Resolve the currently selected process (server value, then persisted).
     const activeProcess = useMemo(
-        () => (selection ? findProcess(state, selection.agent, selection.pid) : null),
+        () => (selection ? findProcess(state, selection.agent, selection.location, selection.pid) : null),
         [state, selection],
     );
 
@@ -68,12 +74,11 @@ function AppInner() {
     // process row: "opencode (本机 PID 25976)".
     const agentLabel = useMemo(() => {
         if (!activeProcess) return undefined;
-        const loc = activeProcess.local ? '本机 ' : '';
         return `${activeProcess.agent}`;
     }, [activeProcess]);
 
     const snapshot = useMemo(
-        () => snapshotForState(state, selection?.agent ?? null, selection?.pid ?? null),
+        () => snapshotForState(state, selection?.agent ?? null, selection?.location ?? null, selection?.pid ?? null),
         [state, selection],
     );
     const flat = useMemo(() => flattenTree(snapshot), [snapshot]);
@@ -88,8 +93,25 @@ function AppInner() {
         }
     }, [error, state, systemNotification, clearNotification]);
 
-    const handleSelectProcess = (agent: string, pid: number) => {
-        void select(agent, pid);
+    const handleProposeProcess = (agent: string, location: ProcessLocation, pid: number) => {
+        const process = findProcess(state, agent, location, pid);
+        if (!process) return;
+        setSelectionError(null);
+        setPendingProcess(process);
+    };
+
+    const handleConfirmProcess = async () => {
+        if (!pendingProcess || selectingProcess) return;
+        setSelectingProcess(true);
+        setSelectionError(null);
+        const result = await select(pendingProcess.agent, processLocation(pendingProcess), pendingProcess.pid);
+        setSelectingProcess(false);
+        if (!result.ok) {
+            setSelectionError(result.message);
+            return;
+        }
+        setPendingProcess(null);
+        refresh();
     };
 
     const handleToggleAgent = (name: string) => {
@@ -152,7 +174,8 @@ function AppInner() {
                     agents={agents}
                     selectedPID={selection?.pid ?? null}
                     selectedAgent={selection?.agent ?? null}
-                    onSelectProcess={handleSelectProcess}
+                    selectedLocation={selection?.location ?? null}
+                    onProposeProcess={handleProposeProcess}
                     onOpenSettings={() => setModal('settings')}
                     expandedAgent={expandedAgent}
                     onToggleAgent={handleToggleAgent}
@@ -172,7 +195,7 @@ function AppInner() {
                         {agentLabel ?? 'Sessions'}
                     </span>
                     <span className="wg-content-sub">
-                        {activeProcess ? `本机 PID ${activeProcess.pid} · ` : ''}
+                        {activeProcess ? `${processLocationLabel(activeProcess)} PID ${activeProcess.pid} · ` : ''}
                         {flat.length} session
                     </span>
                     <button
@@ -198,6 +221,17 @@ function AppInner() {
             )}
             {modal === 'notifications' && (
                 <NotificationsModal items={history} onClose={() => setModal(null)} />
+            )}
+            {pendingProcess && (
+                <ProcessSwitchConfirmModal
+                    process={pendingProcess}
+                    loading={selectingProcess}
+                    error={selectionError}
+                    onCancel={() => {
+                        if (!selectingProcess) setPendingProcess(null);
+                    }}
+                    onConfirm={() => void handleConfirmProcess()}
+                />
             )}
         </AppShell>
     );

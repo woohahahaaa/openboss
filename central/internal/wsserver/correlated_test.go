@@ -11,6 +11,9 @@ import (
 func TestSendToOwnerRequestWaitsForReminderAck(t *testing.T) {
 	s := New(Config{})
 	owner := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "owner"})
+	if !s.SelectProcess("opencode", 10) {
+		t.Fatal("selection failed")
+	}
 	other := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/b", BridgeInstanceID: "other"})
 	s.setOwner("S1", s.active["opencode"][0])
 
@@ -41,6 +44,9 @@ func TestSendToOwnerRequestWaitsForReminderAck(t *testing.T) {
 func TestSendToOwnerRequestReturnsCorrelatedBridgeError(t *testing.T) {
 	s := New(Config{})
 	owner := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "owner"})
+	if !s.SelectProcess("opencode", 10) {
+		t.Fatal("selection failed")
+	}
 	s.setOwner("S1", s.active["opencode"][0])
 	result := make(chan error, 1)
 	go func() {
@@ -65,6 +71,9 @@ func TestSendToOwnerRequestReturnsCorrelatedBridgeError(t *testing.T) {
 func TestPendingOwnerRequestFailsWhenSocketDisconnects(t *testing.T) {
 	s := New(Config{})
 	owner := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "owner"})
+	if !s.SelectProcess("opencode", 10) {
+		t.Fatal("selection failed")
+	}
 	s.setOwner("S1", s.active["opencode"][0])
 	result := make(chan error, 1)
 	go func() {
@@ -105,6 +114,9 @@ func TestWogoPauseSendsAckAfterCallback(t *testing.T) {
 	called := make(chan string, 1)
 	s := New(Config{OnWogoPause: func(p protocol.WogoPauseToolPayload) { called <- p.SessionID }})
 	owner := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "owner"})
+	if !s.SelectProcess("opencode", 10) {
+		t.Fatal("selection failed")
+	}
 	if err := owner.WriteJSON(protocol.Envelope{
 		Type:    protocol.FrameToolWogoP,
 		ID:      "pause-1",

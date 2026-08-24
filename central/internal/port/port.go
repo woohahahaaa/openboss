@@ -15,9 +15,10 @@ import (
 // ErrNotFound is returned by Read when the port file does not exist.
 var ErrNotFound = errors.New("port: port file not found")
 
-// Allocate returns a bindable TCP port on the loopback interface. When
-// preferred is greater than zero it is tried first; if it is taken (or zero) a
-// kernel-assigned free port is returned instead.
+// Allocate returns a bindable TCP port on the loopback interface. A configured
+// preferred port is authoritative: if it is occupied, the error is returned so
+// a supervisor can retry without moving the running UI proxy to a new port.
+// Passing zero requests a kernel-assigned free port.
 func Allocate(preferred int) (int, error) {
 	if preferred > 0 {
 		if ln, err := listen(preferred); err == nil {
@@ -26,6 +27,8 @@ func Allocate(preferred int) (int, error) {
 				return 0, fmt.Errorf("port: close probe listener: %w", err)
 			}
 			return p, nil
+		} else {
+			return 0, fmt.Errorf("port: preferred port %d unavailable: %w", preferred, err)
 		}
 	}
 	ln, err := listen(0)

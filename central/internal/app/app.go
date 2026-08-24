@@ -346,11 +346,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			// Live connection data; empty when the agent is not connected.
 			selPID, _ := ws.SelectedProcess(agent)
 			agents[agent] = map[string]any{
-				"agent":       agent,
-				"processes":   ws.ActiveProcesses(agent), // [] when not connected
-				"selectedPID": selPID,
-				"versions":    versions,
-				"snapshot":    sh.SnapshotForAgent(agent),
+				"agent":            agent,
+				"processes":        ws.ActiveProcesses(agent), // [] when not connected
+				"selectedPID":      selPID,
+				"selectedLocation": "local",
+				"versions":         versions,
+				"snapshot":         sh.SnapshotForAgent(agent),
 			}
 		}
 		// Also include any connected agent that predates the manifest scan
@@ -361,19 +362,26 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			selPID, _ := ws.SelectedProcess(agent)
 			agents[agent] = map[string]any{
-				"agent":       agent,
-				"processes":   ws.ActiveProcesses(agent),
-				"selectedPID": selPID,
-				"versions":    versions,
-				"snapshot":    sh.SnapshotForAgent(agent),
+				"agent":            agent,
+				"processes":        ws.ActiveProcesses(agent),
+				"selectedPID":      selPID,
+				"selectedLocation": "local",
+				"versions":         versions,
+				"snapshot":         sh.SnapshotForAgent(agent),
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents})
 	})
 	ws.RegisterHandler("/api/select", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
 		var req struct {
-			Agent string `json:"agent"`
-			PID   int    `json:"pid"`
+			Agent    string `json:"agent"`
+			PID      int    `json:"pid"`
+			Location string `json:"location"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "bad body", http.StatusBadRequest)
@@ -382,10 +390,22 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if req.Agent == "" {
 			req.Agent = "opencode" // legacy clients omit the agent
 		}
-		if !ws.SelectProcess(req.Agent, req.PID) {
+		previousPID, _ := ws.SelectedProcessInGroup(req.Agent, req.Location)
+		if !ws.SelectProcessInGroup(req.Agent, req.Location, req.PID) {
 			http.Error(w, "process not found", http.StatusNotFound)
 			return
 		}
+		sessions, err := ws.RequestSessionListInGroup(r.Context(), req.Agent, req.Location, req.PID)
+		if err != nil {
+			if previousPID > 0 {
+				_ = ws.SelectProcessInGroup(req.Agent, req.Location, previousPID)
+			} else {
+				ws.ClearProcessSelectionInGroup(req.Agent, req.Location)
+			}
+			http.Error(w, "selected process restoration failed", http.StatusBadGateway)
+			return
+		}
+		sh.ReconcileSessions(req.Agent, sessions)
 		w.WriteHeader(http.StatusOK)
 	})
 	// 5c. Global-config editor: GET returns the editable fields (label/help/
@@ -924,6 +944,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 
 	// 7. Poller.
 	pol := poller.New(sh, ws, poller.PollerCfg{
+		Agent:           "opencode",
+		Location:        "local",
 		PollIntervalSec: cfg.PollIntervalSec,
 		ReminderLimit:   cfg.ReminderLimit,
 		PauseGraceMin:   cfg.PauseGraceMin,

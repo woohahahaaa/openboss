@@ -1,14 +1,16 @@
 import { useState } from 'react';
 import { ChevronRightIcon, SettingsIcon } from 'lucide-react';
 import type { AgentInfo } from '@/lib/types';
-import { formatStartTime } from '@/lib/types';
+import { formatStartTime, processLocation, processLocationLabel } from '@/lib/types';
+import type { ProcessLocation } from '@/lib/types';
 import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 
 interface AgentSidebarProps {
     agents: AgentInfo[];
     selectedPID: number | null;
     selectedAgent: string | null;
-    onSelectProcess: (agent: string, pid: number) => void;
+    selectedLocation: ProcessLocation | null;
+    onProposeProcess: (agent: string, location: ProcessLocation, pid: number) => void;
     onOpenSettings: () => void;
     expandedAgent: string | null;
     onToggleAgent: (name: string) => void;
@@ -18,7 +20,8 @@ export function AgentSidebar({
     agents,
     selectedPID,
     selectedAgent,
-    onSelectProcess,
+    selectedLocation,
+    onProposeProcess,
     onOpenSettings,
     expandedAgent,
     onToggleAgent,
@@ -55,22 +58,11 @@ export function AgentSidebar({
                     ) : (
                         agents.map((agent) => {
                             const isOpen = effective === agent.name;
-                            // The currently monitored process for this agent — if its
-                            // pid matches the global selection for this agent.
-                            const activeProc = agent.processes.find(
-                                (p) => p.pid === selectedPID && agent.name === selectedAgent
-                            );
                             return (
                                 <div key={agent.name} className="wg-agent">
                                     <div
                                         className="wg-agent-head"
-                                        onClick={() => {
-                                            toggle(agent.name);
-                                            const target = activeProc ?? agent.processes[0];
-                                            if (target) {
-                                                onSelectProcess(agent.name, target.pid);
-                                            }
-                                        }}
+                                        onClick={() => toggle(agent.name)}
                                     >
                                         <span className={`wg-agent-caret ${isOpen ? 'open' : ''}`}>
                                             <ChevronRightIcon className="size-3.5" />
@@ -111,13 +103,20 @@ export function AgentSidebar({
                                                     无进程
                                                 </div>
                                             ) : (
-                                                agent.processes.map((p) => {
-                                                    const active = p.pid === selectedPID && agent.name === selectedAgent;
+                                                ['local', 'lan'].flatMap((location) => {
+                                                    const grouped = agent.processes.filter((p) => processLocation(p) === location);
+                                                    if (grouped.length === 0) return [];
+                                                    return [
+                                                        <div key={`${agent.name}-${location}`} className="wg-proc-location">
+                                                            {location === 'local' ? '本机' : '局域网'}
+                                                        </div>,
+                                                        ...grouped.map((p) => {
+                                                    const active = p.pid === selectedPID && agent.name === selectedAgent && processLocation(p) === selectedLocation;
                                                     return (
                                                         <div
-                                                            key={p.pid}
+                                                            key={`${p.pid}-${processLocation(p)}`}
                                                             className={`wg-proc ${active ? 'active' : ''}`}
-                                                            onClick={() => onSelectProcess(agent.name, p.pid)}
+                                                            onClick={() => onProposeProcess(agent.name, processLocation(p), p.pid)}
                                                             title={`${agent.name} PID ${p.pid}`}
                                                         >
                                                             <span
@@ -125,7 +124,7 @@ export function AgentSidebar({
                                                             />
                                                             <div className="wg-proc-body">
                                                                 <span className="wg-proc-name">
-                                                                    {agent.name} {p.local ? '(本机)' : ''}
+                                                                    {agent.name} ({processLocationLabel(p)})
                                                                 </span>
                                                                 <span className="wg-proc-id">
                                                                     PID {p.pid}
@@ -138,6 +137,8 @@ export function AgentSidebar({
                                                             </div>
                                                         </div>
                                                     );
+                                                        }),
+                                                    ];
                                                 })
                                             )}
                                         </div>

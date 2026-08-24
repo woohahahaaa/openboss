@@ -83,8 +83,8 @@ do_start() {
   # instance binds the configured port, the rest fall back to random dynamic
   # ports, and ~/.wogo/port ends up pointing somewhere the Vite proxy is not
   # listening. Kill every loop and every central before starting fresh.
-  pkill -f 'sh ./bin/wogo serve' 2>/dev/null || true
-  pkill -f '\./bin/wogo serve' 2>/dev/null || true
+  pkill -f 'sh .*bin/wogo serve' 2>/dev/null || true
+  pkill -f 'bin/wogo serve' 2>/dev/null || true
   rm -f "$CENTRAL_PID_FILE" "$WEB_PID_FILE"
   sleep 1
 

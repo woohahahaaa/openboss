@@ -114,7 +114,26 @@ Central 作出决定
 4. 所有改变 Session 或 Agent 进程的动作都由 Central 下令。
 5. Central 作出动作决定后立即下发，不等待下一轮轮询。
 
-## 六、Bridge 如何将自己发的内容和用户发的内容进行有效区分
+## 六、进程选择、Bridge 分组与 Activity Sheet
+
+多个 Bridge 可以同时保持连接。连接状态和遥测信息仍然可以上报，用于展示连接、版本、PID、启动时间等事实，但这不等于该 Bridge 正在参与 Central 的监控通信。
+
+Central 对每个 `agent + location` 分组只保留一个用户确认的选中进程：
+
+- `local` 分组只有一个选中的 PID。
+- LAN 分组按 Bridge 的来源 LAN IP 划分。当前实现只依据来源 IP 做分组，不表示 Bridge 之间已经具备完整的 LAN 传输能力。
+- 同一分组内可以有多个已连接 Bridge，但只有选中 PID 对应的 Bridge 才参与 Central 的监控。
+- 未选中的 Bridge 保持连接，却不会收到 Central 的 `poll`、`list`、`status`、`remind`、`abort` 或 `prompt`；它主动上报的监控活动也会被忽略。连接和遥测仍与活动监控明确区分。
+
+进程切换必须由用户确认 `agent`、`location` 和 `PID`。切换 local 分组的 PID 时，多个进程不会各自拥有一份 Activity Sheet，而是共用一份按 Session ID 索引的 Session Activity Sheet：
+
+1. 新选中进程完成一次 Session 对账后，同 ID 的 Session 合并并替换为新进程的事实。
+2. 新进程独有的 Session 出现在同一份 Sheet 中。
+3. 旧进程独有的 Session 只有在新选中进程完成对账后，才标记为 `deleted`。
+
+这样可以避免多个 Bridge 连接到共享的 OpenCode Session 数据库时重复生成相同 Session，也能避免切换到只返回已归档 Session 的进程后，旧列表继续被错误保留为当前活动列表。
+
+## 七、Bridge 如何将自己发的内容和用户发的内容进行有效区分
 
 ### 背景
 
