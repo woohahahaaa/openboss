@@ -9,6 +9,7 @@ export const FRAME = {
   EventAbort: 'event.abort',
   EventIdle: 'event.idle',
   EventDeleted: 'event.deleted',
+  EventSessionInfo: 'event.session_info',
   EventCommand: 'event.command',
   ToolWogo: 'tool.wogo',
   ToolWogoPause: 'tool.wogo_pause',
@@ -89,6 +90,14 @@ export interface AbortEventPayload {
 
 export interface IdleEventPayload {
   sessionID: string;
+  directory?: string;
+}
+
+/** Payload of event.session_info: the session's title (name) as reported by
+ *  the agent, forwarded so Central does not depend on a slow title lookup. */
+export interface SessionInfoPayload {
+  sessionID: string;
+  title?: string;
   directory?: string;
 }
 

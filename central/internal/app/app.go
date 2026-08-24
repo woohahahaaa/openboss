@@ -267,6 +267,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				evaluateSession(p.SessionID)
 			}
 		},
+		OnSessionInfo: func(p protocol.SessionInfoPayload) {
+			if p.Title != "" {
+				sh.UpdateSessionName(p.SessionID, p.Title)
+			}
+		},
 		OnCommand: func(p protocol.CommandPayload) {
 			applied := handleCommand(p, sh, ov, cfg.QuietDefaultMin*60, errCh)
 			cmdText := fmt.Sprintf("用户输入命令 /%s", p.Command)

@@ -71,6 +71,10 @@ type Config struct {
 	OnDeleted func(protocol.DeletedEventPayload)
 	// OnCommand fires for user-typed slash-command invocations.
 	OnCommand func(protocol.CommandPayload)
+	// OnSessionInfo fires when the bridge reports a session's title. Unlike
+	// stateful events it is accepted from any connected bridge: a name is a
+	// fact about the session, not about the process being monitored.
+	OnSessionInfo func(protocol.SessionInfoPayload)
 	// OnWogo fires when the wogo custom tool sets a quiet threshold.
 	OnWogo func(protocol.WogoToolPayload)
 	// OnWogoPause fires when the wogo_pause custom tool is invoked.
@@ -1085,6 +1089,11 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 			if s.cfg.OnDeleted != nil {
 				s.cfg.OnDeleted(p)
 			}
+		}
+	case protocol.FrameEventSessionInfo:
+		var p protocol.SessionInfoPayload
+		if decode(env, &p) == nil && s.cfg.OnSessionInfo != nil {
+			s.cfg.OnSessionInfo(p)
 		}
 	case protocol.FrameEventCommand:
 		if !s.isSelectedConn(c) {

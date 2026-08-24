@@ -47,6 +47,7 @@ var FRAME = {
   EventAbort: "event.abort",
   EventIdle: "event.idle",
   EventDeleted: "event.deleted",
+  EventSessionInfo: "event.session_info",
   EventCommand: "event.command",
   ToolWogo: "tool.wogo",
   ToolWogoPause: "tool.wogo_pause",
@@ -299,6 +300,18 @@ async function resolveAncestors(startID, getSession, cache) {
     cache.set(startID, rootFirst);
   return rootFirst;
 }
+function sessionInfoAction(event) {
+  const info = asRecord(event.properties?.info);
+  if (info === undefined)
+    return;
+  const sessionID = stringOrUndefined(info.id);
+  if (sessionID === undefined)
+    return;
+  const title = typeof info.title === "string" && info.title.length > 0 ? info.title : undefined;
+  if (title === undefined)
+    return;
+  return { kind: "sessionInfo", payload: { sessionID, title } };
+}
 async function eventActionFor(event, getSession, chainCache) {
   switch (event.type) {
     case "message.updated": {
@@ -359,10 +372,9 @@ async function eventActionFor(event, getSession, chainCache) {
       return;
     }
     case "session.created":
+      return sessionInfoAction(event);
     case "session.updated":
-    case "session.compacted":
-    case "command.executed":
-      return;
+      return sessionInfoAction(event);
     case "session.error": {
       const props = asRecord(event.properties);
       if (props === undefined)
@@ -433,6 +445,8 @@ function frameTypeFor(action) {
   switch (action.kind) {
     case "active":
       return FRAME.EventActive;
+    case "sessionInfo":
+      return FRAME.EventSessionInfo;
     case "pause":
       return FRAME.EventPause;
     case "abort":

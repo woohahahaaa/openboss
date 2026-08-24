@@ -10,24 +10,25 @@ import (
 // Direction constants are used as the "type" field of every frame envelope.
 const (
 	// Bridge → Central
-	FrameRegister     = "register"
-	FrameHeartbeat    = "heartbeat"
-	FrameUnregister   = "unregister"
-	FrameEventActive  = "event.active"
-	FrameEventPause   = "event.pause"
-	FrameEventAbort   = "event.abort"
-	FrameEventIdle    = "event.idle"
-	FrameEventDeleted = "event.deleted"
-	FrameEventCommand = "event.command"
-	FrameToolWogo     = "tool.wogo"
-	FrameToolWogoP    = "tool.wogo_pause"
-	FrameOCSession    = "oc.session"
-	FrameOCStatus     = "oc.status"
-	FrameOCAborted    = "oc.aborted"
-	FrameOCPrompted   = "oc.prompted"
-	FrameRemindAck    = "remind.ack"
-	FrameWogoPauseAck = "tool.wogo_pause.ack"
-	FrameError        = "error"
+	FrameRegister         = "register"
+	FrameHeartbeat        = "heartbeat"
+	FrameUnregister       = "unregister"
+	FrameEventActive      = "event.active"
+	FrameEventPause       = "event.pause"
+	FrameEventAbort       = "event.abort"
+	FrameEventIdle        = "event.idle"
+	FrameEventDeleted     = "event.deleted"
+	FrameEventCommand     = "event.command"
+	FrameEventSessionInfo = "event.session_info"
+	FrameToolWogo         = "tool.wogo"
+	FrameToolWogoP        = "tool.wogo_pause"
+	FrameOCSession        = "oc.session"
+	FrameOCStatus         = "oc.status"
+	FrameOCAborted        = "oc.aborted"
+	FrameOCPrompted       = "oc.prompted"
+	FrameRemindAck        = "remind.ack"
+	FrameWogoPauseAck     = "tool.wogo_pause.ack"
+	FrameError            = "error"
 
 	// Central → Bridge
 	FrameWelcome      = "welcome"
@@ -126,6 +127,14 @@ type CommandPayload struct {
 	SessionID string `json:"sessionID"`
 	Command   string `json:"command"`
 	Args      string `json:"args,omitempty"`
+	Directory string `json:"directory,omitempty"`
+}
+
+// SessionInfoPayload is event.session_info: the agent-reported session title,
+// forwarded so Central is not forced into a slow per-session lookup.
+type SessionInfoPayload struct {
+	SessionID string `json:"sessionID"`
+	Title     string `json:"title"`
 	Directory string `json:"directory,omitempty"`
 }
 

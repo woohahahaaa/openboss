@@ -21,6 +21,7 @@ import {
   type IdleEventPayload,
   type OCSession,
   type PausePayload,
+  type SessionInfoPayload,
 } from "./protocol/protocol.js";
 import type { PauseSuppressor } from "./pause-suppressor.js";
 import type { SendFrame } from "./tools/wogo.js";
@@ -220,6 +221,7 @@ export function makeReminderTracker(
 
 export type EventAction =
   | { kind: "active"; payload: ActivePayload }
+  | { kind: "sessionInfo"; payload: SessionInfoPayload }
   // sourceMessageID, when present, is the message whose text part carried the
   // pause marker. It lets the event hook avoid treating that same message's
   // message.updated (role=user) as a genuine new user message that revives the
@@ -393,6 +395,20 @@ async function resolveAncestors(
   return rootFirst;
 }
 
+/** Sessions carry their title in the Session object attached to
+ *  session.created/session.updated. Forward it so Central can show the name
+ *  without a slow per-session lookup. Deliberately synchronous: no extra SDK
+ *  calls on this hot path. */
+function sessionInfoAction(event: RawEvent): EventAction | undefined {
+  const info = asRecord(event.properties?.info);
+  if (info === undefined) return undefined;
+  const sessionID = stringOrUndefined(info.id);
+  if (sessionID === undefined) return undefined;
+  const title = typeof info.title === "string" && info.title.length > 0 ? info.title : undefined;
+  if (title === undefined) return undefined;
+  return { kind: "sessionInfo", payload: { sessionID, title } };
+}
+
 /** Classify an event as activity, a pause, or neither. Async because
  *  resolving the parent chain requires an SDK call. */
 async function eventActionFor(
@@ -478,10 +494,9 @@ async function eventActionFor(
       return undefined;
     }
     case "session.created":
+      return sessionInfoAction(event);
     case "session.updated":
-    case "session.compacted":
-    case "command.executed":
-      return undefined;
+      return sessionInfoAction(event);
     case "session.error": {
       // A user-initiated abort surfaces as session.error with
       // error.name === "MessageAbortedError" (e.g. OpenCode's abort button /
@@ -557,9 +572,10 @@ async function eventActionFor(
   }
 }
 
-function frameTypeFor(action: EventAction): typeof FRAME.EventActive | typeof FRAME.EventPause | typeof FRAME.EventAbort | typeof FRAME.EventIdle | typeof FRAME.EventDeleted {
+function frameTypeFor(action: EventAction): typeof FRAME.EventActive | typeof FRAME.EventPause | typeof FRAME.EventAbort | typeof FRAME.EventIdle | typeof FRAME.EventDeleted | typeof FRAME.EventSessionInfo {
   switch (action.kind) {
     case "active": return FRAME.EventActive;
+    case "sessionInfo": return FRAME.EventSessionInfo;
     case "pause": return FRAME.EventPause;
     case "abort": return FRAME.EventAbort;
     case "idle": return FRAME.EventIdle;
