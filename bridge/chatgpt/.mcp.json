@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "wogo-bridge": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/bin/wogo-bridge.js", "--mcp"]
+    }
+  }
+}

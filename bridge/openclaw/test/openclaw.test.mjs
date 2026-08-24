@@ -100,7 +100,7 @@ test("getSession returns undefined for a missing entry (no throw)", async () => 
   assert.equal(await adapter.getSession("agent:main:dashboard:ghost"), undefined);
 });
 
-test("remind acknowledges before a deferred prompt and reports its later correlated rejection", async () => {
+test("remind acknowledges after execution and reports its later correlated rejection", async () => {
   // Given: Central sends a reminder whose OpenClaw prompt has not settled yet.
   const handlers = new Map();
   const sent = [];
@@ -123,6 +123,7 @@ test("remind acknowledges before a deferred prompt and reports its later correla
     },
   };
   const state = {
+    identity: { bridgeInstanceID: "test-bridge" },
     claimErrorReport() {
       return true;
     },
@@ -143,25 +144,22 @@ test("remind acknowledges before a deferred prompt and reports its later correla
 
   await Promise.resolve();
 
-  // Then: acknowledgement is immediate and the eventual error preserves correlation.
-  assert.deepEqual(sent, [{
-    type: FRAME.RemindAck,
-    id: "remind-42",
-    ts: sent[0]?.ts,
-    payload: { sessionID: "session-42", requestID: "remind-42" },
-  }]);
+  // Then: no ack yet — the receipt must come after the prompt settles so
+  // Central can trust the bridge actually injected the reminder.
+  assert.equal(sent.length, 0, "ack must wait for promptAsync to settle");
+
   prompt.reject(new Error("prompt failed after acceptance"));
   await handling;
-  assert.deepEqual(sent[1], {
+  assert.deepEqual(sent, [{
     type: FRAME.Error,
     id: "remind-42",
-    ts: sent[1]?.ts,
+    ts: sent[0]?.ts,
     payload: {
       code: "oc.prompt_async_failed",
       message: "prompt failed after acceptance",
       context: "session-42",
     },
-  });
+  }]);
 
   const hooks = bridge.createBridgeSessionHooks({
     directory: "/tmp/workspace",
@@ -200,7 +198,7 @@ test("reminder correlation suppresses only its synthetic message and preserves g
       return true;
     },
   };
-  const state = { claimErrorReport() { return true; }, setOnline() {} };
+  const state = { identity: { bridgeInstanceID: "test-bridge" }, claimErrorReport() { return true; }, setOnline() {} };
   bridge.wireIncoming(ws, adapter, state, reminderCorrelation);
   const hooks = bridge.createBridgeSessionHooks({
     directory: "/tmp/workspace",

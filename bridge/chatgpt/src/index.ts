@@ -32,6 +32,9 @@ const DEFAULT_CENTRAL_PORT = 18799;
 const HEARTBEAT_INTERVAL_MS = 12_000;
 const PORT_FILE = join(homedir(), ".wogo", "port");
 const ENV_PORT = "WOGO_PORT";
+/** Shared file where the SessionStart hook records the active session id so
+ *  MCP tool invocations (a different process) can target it. */
+const SESSION_FILE = join(homedir(), ".codex", "wogo-session.json");
 
 const ABILITIES = ["tools.wogo", "tools.wogo_pause"] as const;
 
@@ -189,16 +192,45 @@ async function runHookForwarder(): Promise<void> {
     const hook = JSON.parse(raw) as Record<string, unknown>;
     const sessionID = typeof hook.session_id === "string" ? hook.session_id : "";
     if (sessionID === "") return;
+    const eventName = typeof hook.hook_event_name === "string" ? hook.hook_event_name : "";
+    const cwd = typeof hook.cwd === "string" ? hook.cwd : "";
+    // SessionStart: record the active session so MCP tools (wogo, wogo_pause)
+    // in a separate process can target it — Codex does not set a per-session
+    // env on MCP children, mirroring the codex-plugin-cc session tracking.
+    if (eventName === "SessionStart") {
+      try {
+        const { writeFileSync } = await import("node:fs");
+        writeFileSync(SESSION_FILE, JSON.stringify({ sessionID, cwd, ts: Date.now() }));
+      } catch {
+        // Best-effort: tools fall back to the placeholder otherwise.
+      }
+    }
     const port = await discoverPort();
+    const stringify = (v: unknown): string => {
+      if (typeof v === "string") return v;
+      if (v === undefined || v === null) return "";
+      try {
+        return JSON.stringify(v);
+      } catch {
+        return "";
+      }
+    };
     await fetch(`http://127.0.0.1:${port}/api/bridge/hook?agent=${encodeURIComponent(AGENT_NAME)}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        hook_event_name: hook.hook_event_name ?? "",
+        hook_event_name: eventName,
         session_id: sessionID,
-        cwd: typeof hook.cwd === "string" ? hook.cwd : "",
+        cwd,
         model: typeof hook.model === "string" ? hook.model : "",
+        transcript_path: typeof hook.transcript_path === "string" ? hook.transcript_path : "",
         session_name: await resolveSessionName(sessionID),
+        prompt: stringify(hook.prompt),
+        tool_name: typeof hook.tool_name === "string" ? hook.tool_name : "",
+        tool_input: stringify(hook.tool_input),
+        tool_response: stringify(hook.tool_response),
+        source: typeof hook.source === "string" ? hook.source : "",
+        reason: typeof hook.reason === "string" ? hook.reason : "",
       }),
       signal: AbortSignal.timeout(3_000),
     });

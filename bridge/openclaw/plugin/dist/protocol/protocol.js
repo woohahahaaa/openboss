@@ -16,6 +16,7 @@ export const FRAME = {
     OCAborted: 'oc.aborted',
     OCPrompted: 'oc.prompted',
     RemindAck: 'remind.ack',
+    AbortAck: 'abort.ack',
     WogoPauseAck: 'tool.wogo_pause.ack',
     Error: 'error',
     Welcome: 'welcome',

@@ -1075,7 +1075,7 @@ function wireIncoming(ws, oc, state, reminderTracker) {
         ts: nowSec(),
         payload: {
           sessionID: p.sessionID,
-          requestID: env.id ?? p.requestID,
+          requestID: env.id ?? p.requestID ?? "",
           bridgeInstanceID: state.identity.bridgeInstanceID
         }
       });

@@ -245,12 +245,6 @@ export function wireIncoming(ws, oc, state, reminderCorrelation = makeReminderCo
         const runId = randomUUID();
         reminderCorrelation.register(p.sessionID, p.text, runId);
         return tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
-            ws.send({
-                type: FRAME.RemindAck,
-                id: env.id,
-                ts: nowSec(),
-                payload: { sessionID: p.sessionID, requestID: env.id ?? p.requestID },
-            });
             try {
                 const accepted = await oc.promptAsync(p.sessionID, [{ type: "text", text: p.text }], { runId });
                 if (!accepted)
@@ -260,11 +254,33 @@ export function wireIncoming(ws, oc, state, reminderCorrelation = makeReminderCo
                 reminderCorrelation.clear(p.sessionID, runId);
                 throw error;
             }
+            ws.send({
+                type: FRAME.RemindAck,
+                id: env.id,
+                ts: nowSec(),
+                payload: {
+                    sessionID: p.sessionID,
+                    requestID: env.id ?? p.requestID,
+                    bridgeInstanceID: state.identity.bridgeInstanceID,
+                },
+            });
         }, env.id);
     });
     ws.on(FRAME.Abort, async (env) => {
         const p = env.payload;
-        tryOrReport(ws, state, "oc.abort_failed", p.sessionID, () => oc.abortSession(p.sessionID));
+        return tryOrReport(ws, state, "oc.abort_failed", p.sessionID, async () => {
+            await oc.abortSession(p.sessionID);
+            ws.send({
+                type: FRAME.AbortAck,
+                id: env.id,
+                ts: nowSec(),
+                payload: {
+                    sessionID: p.sessionID,
+                    requestID: env.id ?? p.requestID ?? "",
+                    bridgeInstanceID: state.identity.bridgeInstanceID,
+                },
+            });
+        }, env.id);
     });
     ws.on(FRAME.OCSessionGet, async (env) => {
         const p = env.payload;

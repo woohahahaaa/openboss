@@ -12,6 +12,9 @@
 // WebSocket to WOGO Central; tool calls translate to frames pushed there.
 
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { FRAME, type Envelope, type FrameType, type SendFrame, type WogoPauseAckPayload } from "./protocol/protocol.js";
 
 type RequestFrame = <P>(env: Envelope<P> & { id: string }, responseType: FrameType) => Promise<Envelope | boolean> | Envelope | boolean;
@@ -203,10 +206,10 @@ async function handleWogo(
   send: SendFrame,
 ): Promise<{ content: Array<{ type: "text"; text: string }> }> {
   const minutes = parseMinutes(args.minutes);
-  // MCP tool calls don't carry a session id directly. The ChatGPT desktop
-  // app's MCP server config can pass WOGO_BRIDGE_SESSION_ID via env per
-  // session; falls back to a stable placeholder.
-  const sessionID = process.env["WOGO_BRIDGE_SESSION_ID"] ?? "chatgpt-session";
+  // MCP tool calls don't carry a session id directly. The SessionStart hook
+  // records the active session in ~/.codex/wogo-session.json; read it (with
+  // env override and a stable placeholder as fallbacks).
+  const sessionID = resolveSessionID();
   const ts = Math.floor(Date.now() / 1000);
   // ChatGPT exposes no SSE activity stream for the bridge to observe, so a
   // tool call is the only activity signal we can forward. Report it as
@@ -232,7 +235,7 @@ async function handleWogoPause(
   request: RequestFrame,
   timeoutMs: number,
 ): Promise<{ content: Array<{ type: "text"; text: string }> }> {
-  const sessionID = process.env["WOGO_BRIDGE_SESSION_ID"] ?? "chatgpt-session";
+  const sessionID = resolveSessionID();
   const requestID = randomUUID();
   const ts = Math.floor(Date.now() / 1000);
   // Surface the session in the activity sheet before pausing so the pause
@@ -271,4 +274,23 @@ function parseMinutes(value: unknown): number {
 
 function nonEmpty(v: string | undefined): v is string {
   return v !== undefined && v.length > 0;
+}
+
+const SESSION_FILE = join(homedir(), ".codex", "wogo-session.json");
+
+/** Active session id for MCP tool calls: env override, then the file the
+ *  SessionStart hook wrote, then a stable placeholder. */
+function resolveSessionID(): string {
+  const fromEnv = process.env["WOGO_BRIDGE_SESSION_ID"];
+  if (nonEmpty(fromEnv)) return fromEnv;
+  try {
+    const raw = readFileSync(SESSION_FILE, "utf8");
+    const parsed = JSON.parse(raw) as { sessionID?: unknown };
+    if (typeof parsed.sessionID === "string" && parsed.sessionID.length > 0) {
+      return parsed.sessionID;
+    }
+  } catch {
+    // Missing or malformed — fall through.
+  }
+  return "chatgpt-session";
 }

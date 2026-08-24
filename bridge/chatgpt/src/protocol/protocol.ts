@@ -204,6 +204,7 @@ export interface WogoPauseAckPayload {
 
 export interface AbortPayload {
   sessionID: string;
+  requestID?: string;
 }
 
 export interface ErrorPayload {

@@ -8,33 +8,41 @@
   "operations": [
     {
       "op": "copyDir",
-      "src": "bin",
-      "dst": "<home>/wogo-bridge/bin"
-    },
-    {
-      "op": "append",
-      "path": "$HOME/.codex/config.toml",
-      "marker": "# >>> wogo-bridge >>>",
-      "content": "\n# >>> wogo-bridge >>>\n[mcp_servers.wogo]\ncommand = \"node\"\nargs = [\"$HOME/.codex/wogo-bridge/bin/wogo-bridge.js\", \"--mcp\"]\nenabled = true\n# <<< wogo-bridge <<<"
-    },
-    {
-      "op": "append",
-      "path": "$HOME/.codex/config.toml",
-      "marker": "# >>> wogo-hooks >>>",
-      "content": "\n# >>> wogo-hooks >>>\n[hooks]\nSessionStart = [{ hooks = [{ type = \"command\", command = \"node $HOME/.codex/wogo-bridge/bin/wogo-bridge.js --hook\", timeout = 5 }] }]\nUserPromptSubmit = [{ hooks = [{ type = \"command\", command = \"node $HOME/.codex/wogo-bridge/bin/wogo-bridge.js --hook\", timeout = 5 }] }]\nStop = [{ hooks = [{ type = \"command\", command = \"node $HOME/.codex/wogo-bridge/bin/wogo-bridge.js --hook\", timeout = 5 }] }]\nStopFailure = [{ hooks = [{ type = \"command\", command = \"node $HOME/.codex/wogo-bridge/bin/wogo-bridge.js --hook\", timeout = 5 }] }]\nSessionEnd = [{ hooks = [{ type = \"command\", command = \"node $HOME/.codex/wogo-bridge/bin/wogo-bridge.js --hook\", timeout = 5 }] }]\n# <<< wogo-hooks <<<"
+      "src": ".codex-plugin",
+      "dst": "$HOME/.agents/plugins/plugins/wogo-bridge/.codex-plugin"
     },
     {
       "op": "copyDir",
-      "src": "skills/wogo",
-      "dst": "$HOME/.codex/skills/wogo"
+      "src": "hooks",
+      "dst": "$HOME/.agents/plugins/plugins/wogo-bridge/hooks"
+    },
+    {
+      "op": "copyDir",
+      "src": "bin",
+      "dst": "$HOME/.agents/plugins/plugins/wogo-bridge/bin"
+    },
+    {
+      "op": "copyDir",
+      "src": "skills",
+      "dst": "$HOME/.agents/plugins/plugins/wogo-bridge/skills"
+    },
+    {
+      "op": "copy",
+      "src": ".mcp.json",
+      "dst": "$HOME/.agents/plugins/plugins/wogo-bridge/.mcp.json"
+    },
+    {
+      "op": "copy",
+      "src": "marketplace.json",
+      "dst": "$HOME/.agents/plugins/marketplace.json"
     }
   ],
   "detect": {
     "installedFiles": [
-      "$HOME/.codex/wogo-bridge/bin/wogo-bridge.js"
+      "$HOME/.agents/plugins/plugins/wogo-bridge/bin/wogo-bridge.js"
     ],
     "versionFiles": [
-      "$HOME/.codex/wogo-bridge/bin/wogo-bridge.js"
+      "$HOME/.agents/plugins/plugins/wogo-bridge/bin/wogo-bridge.js"
     ],
     "versionRegex": "BRIDGE_VERSION\\s*=\\s*\"([^\"]+)\"",
     "expectedName": "wogo-bridge"

@@ -1,0 +1,12 @@
+{
+  "name": "wogo-bridge",
+  "version": "0.1.0",
+  "description": "Bridge between ChatGPT/Codex and WOGO Central: reports session activity via lifecycle hooks, exposes wogo/wogo_pause MCP tools.",
+  "author": {
+    "name": "WOGO",
+    "url": "https://wogo.local"
+  },
+  "license": "Proprietary",
+  "hooks": "./hooks/hooks.json",
+  "mcpServers": "./.mcp.json"
+}
