@@ -71,50 +71,54 @@ var FRAME = {
 var WOGO_PAUSE_TOOL = "wogo_pause";
 var WOGO_COMMAND_PREFIX = "/wogo";
 var WOGO_PAUSE_MARKER = "wogo_pause";
-var REMINDER_TTL_MS = 30000;
-var MAX_REMINDERS = 32;
-var PENDING_RESOLVE_MS = 500;
+var HOLD_RESOLVE_MS = 2000;
+var CLASSIFIED_TTL_MS = 60000;
+var SLOT_TTL_MS = 30 * 60000;
+var PRUNE_THROTTLE_MS = 1000;
 var reminderGlobal = globalThis;
-var sharedReminderStore = reminderGlobal.__wogoReminderStore ?? (reminderGlobal.__wogoReminderStore = []);
-function makeReminderTracker(now = Date.now, registrations = sharedReminderStore) {
+var newState = () => ({
+  slotBySession: new Map,
+  classifiedByMessage: new Map,
+  heldByMessage: new Map,
+  lastPrune: 0
+});
+var sharedState = reminderGlobal.__wogoReminderState ?? (reminderGlobal.__wogoReminderState = newState());
+function makeReminderTracker(now = Date.now, state = sharedState) {
   const prune = () => {
     const cutoff = now();
-    for (let i = registrations.length - 1;i >= 0; i--) {
-      if (registrations[i]?.expiresAt <= cutoff)
-        registrations.splice(i, 1);
+    if (cutoff - state.lastPrune < PRUNE_THROTTLE_MS)
+      return;
+    state.lastPrune = cutoff;
+    for (const [mid, held] of state.heldByMessage) {
+      if (held.expiresAt <= cutoff)
+        state.heldByMessage.delete(mid);
     }
+    for (const [mid, rec] of state.classifiedByMessage) {
+      if (cutoff - rec.ts >= CLASSIFIED_TTL_MS)
+        state.classifiedByMessage.delete(mid);
+    }
+  };
+  const classify = (messageID, kind) => {
+    state.classifiedByMessage.set(messageID, { kind, ts: now() });
   };
   return {
     register(sessionID, text) {
-      prune();
-      registrations.push({ sessionID, text, expiresAt: now() + REMINDER_TTL_MS, userConsumed: false, eventSeen: false });
-      if (registrations.length > MAX_REMINDERS)
-        registrations.splice(0, registrations.length - MAX_REMINDERS);
+      state.slotBySession.set(sessionID, text);
     },
     clear(sessionID) {
-      for (let i = registrations.length - 1;i >= 0; i--) {
-        if (registrations[i]?.sessionID === sessionID)
-          registrations.splice(i, 1);
-      }
+      state.slotBySession.delete(sessionID);
     },
-    clearTerminal(sessionID) {
+    clearTerminal() {
       prune();
-      for (let i = registrations.length - 1;i >= 0; i--) {
-        const registration = registrations[i];
-        if (registration?.sessionID === sessionID && registration.eventSeen && registration.pendingUserID === undefined) {
-          registrations.splice(i, 1);
-        }
-      }
     },
     resolvePending(sessionID, messageID, text) {
-      const registration = registrations.find((r) => r.sessionID === sessionID && r.pendingUserID === messageID);
-      if (registration === undefined)
+      const expected = state.slotBySession.get(sessionID);
+      if (expected === undefined)
         return;
-      if (text === undefined || text === registration.text) {
-        registration.userConsumed = true;
-        registration.messageID = messageID;
-        delete registration.pendingUserID;
-      }
+      if (text !== undefined && text !== expected)
+        return;
+      classify(messageID, "echo");
+      state.slotBySession.delete(sessionID);
     },
     matches(event) {
       prune();
@@ -124,63 +128,55 @@ function makeReminderTracker(now = Date.now, registrations = sharedReminderStore
       if (sessionID === undefined)
         return false;
       const messageID = stringOrUndefined(info?.id) ?? stringOrUndefined(part?.messageID);
+      if (messageID !== undefined && state.classifiedByMessage.get(messageID)?.kind === "echo") {
+        return true;
+      }
       const isTextPart = event.type === "message.part.updated" && stringOrUndefined(part?.type) === "text";
       const isUser = event.type === "message.updated" && stringOrUndefined(info?.role) === "user";
       const toolState = asRecord(part?.state);
       const isTool = event.type === "message.part.updated" && stringOrUndefined(part?.tool) !== undefined && stringOrUndefined(toolState?.status) === "completed";
-      if (!isTextPart && !isUser && !isTool)
+      if (isTextPart) {
+        const text = stringOrUndefined(part?.text);
+        const expected = text !== undefined ? state.slotBySession.get(sessionID) : undefined;
+        if (expected !== undefined && text === expected) {
+          if (messageID !== undefined)
+            classify(messageID, "echo");
+          state.slotBySession.delete(sessionID);
+          return true;
+        }
+        if (messageID !== undefined)
+          classify(messageID, "real");
         return false;
-      for (const registration of registrations) {
-        if (registration.sessionID !== sessionID)
-          continue;
-        registration.eventSeen = true;
-        if (isTextPart) {
-          const matchesSynthetic = stringOrUndefined(part?.text) === registration.text;
-          if (!matchesSynthetic)
-            continue;
-          if (registration.pendingUserID === messageID || registration.userConsumed && registration.messageID === messageID) {
-            registration.userConsumed = true;
-            registration.messageID = messageID;
-            delete registration.pendingUserID;
-            return true;
-          }
-          if (registration.messageID === undefined) {
-            registration.messageID = messageID;
-            registration.userConsumed = true;
-            return true;
-          }
-          continue;
-        }
-        if (isUser) {
-          if (registration.userConsumed && registration.messageID === messageID)
-            return true;
-          if (registration.userConsumed)
-            continue;
-          if (messageID === undefined)
-            continue;
-          registration.pendingUserID = messageID;
-          registration.pendingUserDeadline = now() + PENDING_RESOLVE_MS;
+      }
+      if (isUser) {
+        if (messageID === undefined)
+          return false;
+        const known = state.classifiedByMessage.get(messageID);
+        if (known?.kind === "echo")
           return true;
-        }
-        if (isTool && registration.userConsumed && registration.messageID === messageID) {
-          return true;
-        }
+        if (known?.kind === "real")
+          return false;
+        state.heldByMessage.set(messageID, { sessionID, expiresAt: now() + HOLD_RESOLVE_MS });
+        return true;
+      }
+      if (isTool && messageID !== undefined && state.classifiedByMessage.get(messageID)?.kind === "echo") {
+        return true;
       }
       return false;
     },
     async awaitPending(sessionID, messageID) {
-      const deadline = now() + PENDING_RESOLVE_MS;
+      const deadline = now() + HOLD_RESOLVE_MS;
       while (now() < deadline) {
-        const registration = registrations.find((r) => r.sessionID === sessionID && r.pendingUserID === messageID);
-        if (registration === undefined)
-          return true;
-        if (registration.userConsumed && registration.messageID === messageID)
-          return true;
+        prune();
+        const known = state.classifiedByMessage.get(messageID);
+        if (known !== undefined) {
+          state.heldByMessage.delete(messageID);
+          return known.kind === "echo";
+        }
         await new Promise((resolve) => setTimeout(resolve, 16));
       }
-      const stale = registrations.find((r) => r.sessionID === sessionID && r.pendingUserID === messageID);
-      if (stale !== undefined)
-        delete stale.pendingUserID;
+      state.heldByMessage.delete(messageID);
+      classify(messageID, "real");
       return false;
     }
   };

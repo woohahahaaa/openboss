@@ -16,6 +16,7 @@
 // path exposes transcript_path, and CodeBuddy persists every session there).
 
 import { readdir, readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import type {
@@ -52,7 +53,8 @@ export interface CodeBuddyAdapterOptions {
   baseUrl?: string;
   /** Bearer token required by cbc --serve. Read from ~/.codebuddy/settings.json if absent. */
   authToken?: string;
-  /** WorkBuddy stores sessions under ~/.codebuddy/projects/<project>/. Override for tests. */
+  /** WorkBuddy stores sessions under ~/.workbuddy/projects/ (CodeBuddy CLI
+   *  uses ~/.codebuddy/projects/). Both are scanned; override for tests. */
   projectsRoot?: string;
   /** Request timeout in ms. Defaults to 30s. */
   timeoutMs?: number;
@@ -112,6 +114,17 @@ async function readStoredPassword(): Promise<string | undefined> {
   return undefined;
 }
 
+// discoverProjectsRoot picks the session transcript root: WorkBuddy stores
+// sessions under ~/.workbuddy/projects/ while the CodeBuddy CLI uses
+// ~/.codebuddy/projects/. Prefer the one that actually exists (WorkBuddy on
+// this machine), falling back to the legacy CodeBuddy path so CLI-only users
+// keep working.
+function discoverProjectsRoot(): string {
+  const workbuddy = join(homedir(), ".workbuddy", "projects");
+  if (existsSync(workbuddy)) return workbuddy;
+  return join(homedir(), ".codebuddy", "projects");
+}
+
 function stringOrUndefined(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
 }
@@ -135,7 +148,7 @@ export class HttpCodeBuddyAdapter implements CodeBuddyAdapter {
 
   constructor(opts: CodeBuddyAdapterOptions = {}) {
     this.baseUrl = (opts.baseUrl ?? "http://127.0.0.1:8321").replace(/\/+$/, "");
-    this.projectsRoot = opts.projectsRoot ?? join(homedir(), ".codebuddy", "projects");
+    this.projectsRoot = opts.projectsRoot ?? discoverProjectsRoot();
     this.timeoutMs = opts.timeoutMs ?? 30_000;
     this.fetchImpl = opts.fetchImpl ?? fetch;
     if (opts.authToken !== undefined && opts.authToken.length > 0) {
@@ -283,7 +296,14 @@ export class HttpCodeBuddyAdapter implements CodeBuddyAdapter {
       );
       return { busy: result.busy ?? {} };
     } catch {
-      return {};
+      // /api/v1/* may require a token we do not hold; fall back to the
+      // unauthenticated health probe so Central still sees the agent alive.
+      try {
+        await this.request("GET", "/health");
+        return { busy: {} };
+      } catch {
+        return {};
+      }
     }
   }
 

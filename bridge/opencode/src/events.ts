@@ -54,15 +54,32 @@ export interface EventHookDeps {
   reminderTracker?: ReminderTracker;
 }
 
-type ReminderRegistration = {
-  readonly sessionID: string;
-  readonly text: string;
-  readonly expiresAt: number;
-  userConsumed: boolean;
-  eventSeen: boolean;
-  messageID?: string;
-  pendingUserID?: string;
-  pendingUserDeadline?: number;
+// Reminder-echo correlation, single verification slot per session.
+//
+// Central sends a `remind`; the bridge injects it as a USER-role message. That
+// injected message fires the same "user sent a message" events as a real user,
+// so the bridge must tell its own echo apart from genuine input. The rule
+// (see design docs "bridge and central communication.md" §六):
+//   - One verification task per session (single slot). A new remind replaces
+//     the slot text; the slot is only cleared by an exact text match.
+//   - When a user message's TEXT part equals the slot text exactly, that
+//     message is the echo: its user event is swallowed and the slot is freed.
+//   - The message.updated event may arrive before the text part, so an
+//     unclassified user message is held (awaitPending) until its own text part
+//     arrives (which always happens), with a bounded fallback.
+type EchoKind = "echo" | "real";
+
+/** Per-process state shared by every hook instance so sibling bridges in one
+ *  process all swallow the same injected reminder. */
+type ReminderState = {
+  /** sessionID -> expected echo text. Single sticky slot per session. */
+  slotBySession: Map<string, string>;
+  /** messageID -> classification once its text part was seen, with a `ts`
+   *  prune clock so the map cannot grow unbounded. */
+  classifiedByMessage: Map<string, { kind: EchoKind; ts: number }>;
+  /** messageID -> sessionID whose message.updated arrived before its text part. */
+  heldByMessage: Map<string, { sessionID: string; expiresAt: number }>;
+  lastPrune: number;
 };
 
 export interface ReminderTracker {
@@ -74,59 +91,68 @@ export interface ReminderTracker {
   awaitPending(sessionID: string, messageID: string): Promise<boolean>;
 }
 
-const REMINDER_TTL_MS = 30_000;
-const MAX_REMINDERS = 32;
-const PENDING_RESOLVE_MS = 500;
+/** How long a held user message waits for its own text part before being
+ *  released as a genuine user message. Real messages' text parts always arrive
+ *  within milliseconds; this is only a safety net for pathological agents. */
+const HOLD_RESOLVE_MS = 2_000;
+/** Memory guard for per-message classification records. */
+const CLASSIFIED_TTL_MS = 60_000;
+/** Memory guard for stale verification slots (a reminding episode is minutes). */
+const SLOT_TTL_MS = 30 * 60_000;
+/** Prune the transient maps at most this often. */
+const PRUNE_THROTTLE_MS = 1_000;
 
 type ReminderGlobal = typeof globalThis & {
-  __wogoReminderStore?: ReminderRegistration[];
+  __wogoReminderState?: ReminderState;
 };
 
 const reminderGlobal = globalThis as ReminderGlobal;
-const sharedReminderStore = reminderGlobal.__wogoReminderStore ?? (reminderGlobal.__wogoReminderStore = []);
+const newState = (): ReminderState => ({
+  slotBySession: new Map(),
+  classifiedByMessage: new Map(),
+  heldByMessage: new Map(),
+  lastPrune: 0,
+});
+const sharedState = reminderGlobal.__wogoReminderState ?? (reminderGlobal.__wogoReminderState = newState());
 
 export function makeReminderTracker(
   now: () => number = Date.now,
-  registrations: ReminderRegistration[] = sharedReminderStore,
+  state: ReminderState = sharedState,
 ): ReminderTracker {
   const prune = (): void => {
     const cutoff = now();
-    for (let i = registrations.length - 1; i >= 0; i--) {
-      if (registrations[i]?.expiresAt <= cutoff) registrations.splice(i, 1);
+    if (cutoff - state.lastPrune < PRUNE_THROTTLE_MS) return;
+    state.lastPrune = cutoff;
+    for (const [mid, held] of state.heldByMessage) {
+      if (held.expiresAt <= cutoff) state.heldByMessage.delete(mid);
     }
+    for (const [mid, rec] of state.classifiedByMessage) {
+      if (cutoff - rec.ts >= CLASSIFIED_TTL_MS) state.classifiedByMessage.delete(mid);
+    }
+  };
+  const classify = (messageID: string, kind: EchoKind): void => {
+    state.classifiedByMessage.set(messageID, { kind, ts: now() });
   };
   return {
     register(sessionID, text) {
-      prune();
-      registrations.push({ sessionID, text, expiresAt: now() + REMINDER_TTL_MS, userConsumed: false, eventSeen: false });
-      if (registrations.length > MAX_REMINDERS) registrations.splice(0, registrations.length - MAX_REMINDERS);
+      // 任务唯一 + 内容更新：Map 天然是单槽，新任务覆盖旧任务文字。
+      state.slotBySession.set(sessionID, text);
     },
     clear(sessionID) {
-      for (let i = registrations.length - 1; i >= 0; i--) {
-        if (registrations[i]?.sessionID === sessionID) registrations.splice(i, 1);
-      }
+      // 注入失败（promptAsync 拒绝/抛错）：不会再有回声，清掉核验任务。
+      state.slotBySession.delete(sessionID);
     },
-    clearTerminal(sessionID) {
+    // 核验状态保持：idle/abort/pause/deleted 都**不**清除核验任务；
+    // 只有精确匹配（或注入失败 clear、或被新任务覆盖）才说话。
+    clearTerminal() {
       prune();
-      for (let i = registrations.length - 1; i >= 0; i--) {
-        const registration = registrations[i];
-        if (registration?.sessionID === sessionID
-          && registration.eventSeen
-          && registration.pendingUserID === undefined) {
-          registrations.splice(i, 1);
-        }
-      }
     },
     resolvePending(sessionID, messageID, text) {
-      const registration = registrations.find(
-        (r) => r.sessionID === sessionID && r.pendingUserID === messageID,
-      );
-      if (registration === undefined) return;
-      if (text === undefined || text === registration.text) {
-        registration.userConsumed = true;
-        registration.messageID = messageID;
-        delete registration.pendingUserID;
-      }
+      const expected = state.slotBySession.get(sessionID);
+      if (expected === undefined) return;
+      if (text !== undefined && text !== expected) return;
+      classify(messageID, "echo");
+      state.slotBySession.delete(sessionID);
     },
     matches(event) {
       prune();
@@ -135,62 +161,58 @@ export function makeReminderTracker(
       const sessionID = stringOrUndefined(info?.sessionID) ?? stringOrUndefined(part?.sessionID);
       if (sessionID === undefined) return false;
       const messageID = stringOrUndefined(info?.id) ?? stringOrUndefined(part?.messageID);
+
+      // 已分类为回声的消息：其所有事件（updated/text part/tool part）一律吞掉。
+      if (messageID !== undefined && state.classifiedByMessage.get(messageID)?.kind === "echo") {
+        return true;
+      }
+
       const isTextPart = event.type === "message.part.updated"
         && stringOrUndefined(part?.type) === "text";
       const isUser = event.type === "message.updated" && stringOrUndefined(info?.role) === "user";
       const toolState = asRecord(part?.state);
       const isTool = event.type === "message.part.updated" && stringOrUndefined(part?.tool) !== undefined && stringOrUndefined(toolState?.status) === "completed";
-      if (!isTextPart && !isUser && !isTool) return false;
 
-      for (const registration of registrations) {
-        if (registration.sessionID !== sessionID) continue;
-        registration.eventSeen = true;
-
-        if (isTextPart) {
-          const matchesSynthetic = stringOrUndefined(part?.text) === registration.text;
-          if (!matchesSynthetic) continue;
-          if (registration.pendingUserID === messageID
-            || (registration.userConsumed && registration.messageID === messageID)) {
-            registration.userConsumed = true;
-            registration.messageID = messageID;
-            delete registration.pendingUserID;
-            return true;
-          }
-          if (registration.messageID === undefined) {
-            registration.messageID = messageID;
-            registration.userConsumed = true;
-            return true;
-          }
-          continue;
-        }
-        if (isUser) {
-          if (registration.userConsumed && registration.messageID === messageID) return true;
-          if (registration.userConsumed) continue;
-          if (messageID === undefined) continue;
-          registration.pendingUserID = messageID;
-          registration.pendingUserDeadline = now() + PENDING_RESOLVE_MS;
+      if (isTextPart) {
+        const text = stringOrUndefined(part?.text);
+        const expected = text !== undefined ? state.slotBySession.get(sessionID) : undefined;
+        if (expected !== undefined && text === expected) {
+          // 精确命中：这就是提醒回声。记住其消息 ID，清除本任务。
+          if (messageID !== undefined) classify(messageID, "echo");
+          state.slotBySession.delete(sessionID);
           return true;
         }
-        if (isTool && registration.userConsumed && registration.messageID === messageID) {
-          return true;
-        }
+        if (messageID !== undefined) classify(messageID, "real");
+        return false;
+      }
+      if (isUser) {
+        if (messageID === undefined) return false;
+        const known = state.classifiedByMessage.get(messageID);
+        if (known?.kind === "echo") return true;
+        if (known?.kind === "real") return false;
+        // 正文还没到：挂起，等 awaitPending 轮询到正文分类后放行/吞掉。
+        state.heldByMessage.set(messageID, { sessionID, expiresAt: now() + HOLD_RESOLVE_MS });
+        return true;
+      }
+      if (isTool && messageID !== undefined && state.classifiedByMessage.get(messageID)?.kind === "echo") {
+        return true;
       }
       return false;
     },
     async awaitPending(sessionID, messageID) {
-      const deadline = now() + PENDING_RESOLVE_MS;
+      const deadline = now() + HOLD_RESOLVE_MS;
       while (now() < deadline) {
-        const registration = registrations.find(
-          (r) => r.sessionID === sessionID && r.pendingUserID === messageID,
-        );
-        if (registration === undefined) return true;
-        if (registration.userConsumed && registration.messageID === messageID) return true;
+        prune();
+        const known = state.classifiedByMessage.get(messageID);
+        if (known !== undefined) {
+          state.heldByMessage.delete(messageID);
+          return known.kind === "echo";
+        }
         await new Promise((resolve) => setTimeout(resolve, 16));
       }
-      const stale = registrations.find(
-        (r) => r.sessionID === sessionID && r.pendingUserID === messageID,
-      );
-      if (stale !== undefined) delete stale.pendingUserID;
+      // 兜底：正文迟迟未现（极罕见空消息等），按真实用户消息放行。
+      state.heldByMessage.delete(messageID);
+      classify(messageID, "real");
       return false;
     },
   };

@@ -111,7 +111,12 @@ async function runBridge(): Promise<void> {
   const bag = new DisposeBag();
   const port = await discoverPort();
   const wsURL = `ws://127.0.0.1:${port}/bridge`;
-  const workbuddyURL = process.env[ENV_WORKBUDDY_URL] ?? `http://${DEFAULT_WORKBUDDY_HOST}:${DEFAULT_WORKBUDDY_PORT}`;
+  // WorkBuddy runs one `codebuddy --serve --port <N>` per session as the
+  // parent of this MCP child; the port is dynamic per session, so discover it
+  // from the parent command line rather than assuming the legacy fixed 8321.
+  const servePort = process.env[ENV_WORKBUDDY_URL] ? undefined : discoverServePort();
+  const workbuddyURL = process.env[ENV_WORKBUDDY_URL] ??
+    `http://${DEFAULT_WORKBUDDY_HOST}:${servePort ?? DEFAULT_WORKBUDDY_PORT}`;
   const adapter = new HttpCodeBuddyAdapter({ baseUrl: workbuddyURL });
   const state = new BridgeState(
     {
@@ -247,6 +252,11 @@ async function runStandalone(): Promise<void> {
 // ─────────────────────────────────────────────────────────────────────────────
 
 function onSocketOpen(state: BridgeState, ws: WsClient): void {
+  // WorkBuddy spawns one codebuddy --serve plus one bridge per session, so
+  // process.pid would report a fresh PID per session. Report the WorkBuddy
+  // main process PID instead so Central groups every session bridge under a
+  // single process, mirroring how opencode/openclaw expose one process.
+  const mainPid = discoverMainProcessPid();
   const payload = {
     bridgeInstanceID: state.identity.bridgeInstanceID,
     agent: AGENT_NAME,
@@ -256,8 +266,8 @@ function onSocketOpen(state: BridgeState, ws: WsClient): void {
     serverUrl: state.config.serverUrl,
     abilities: [...ABILITIES],
     nonce: state.identity.nonce,
-    bridgeProcessId: process.pid,
-    parentProcessId: discoverParentPid(),
+    bridgeProcessId: mainPid,
+    parentProcessId: mainPid,
     startedAtUnixMs: Date.now() - Math.floor(process.uptime() * 1000),
   };
   const ok = ws.send({
@@ -463,4 +473,60 @@ function discoverParentPid(): number {
   } catch {
     return 0;
   }
+}
+
+// discoverMainProcessPid walks the ancestor chain (bridge -> codebuddy
+// --serve -> WorkBuddy sidecars) and returns the PID of the WorkBuddy main
+// process: the Electron binary invoked with no extra arguments. Falls back to
+// the direct parent when the chain does not look like WorkBuddy (dev runs).
+// discoverServePort reads `--port <N>` from the codebuddy --serve parent
+// command line, since every WorkBuddy session gets its own dynamic port and
+// there is no fixed default to fall back on. Returns 0 when no port is found.
+function discoverServePort(): number {
+  if (process.platform !== "darwin" && process.platform !== "linux") return 0;
+  try {
+    const out = execFileSync("ps", ["-o", "command=", "-p", String(discoverParentPid())], {
+      encoding: "utf8",
+      timeout: 1000,
+    });
+    const m = out.match(/--port\s+(\d+)/);
+    if (m !== null) {
+      const n = Number.parseInt(m[1], 10);
+      if (Number.isInteger(n) && n > 0 && n <= 65535) return n;
+    }
+  } catch {
+    // Fall through to 0; caller falls back to DEFAULT_WORKBUDDY_PORT.
+  }
+  return 0;
+}
+
+function discoverMainProcessPid(): number {
+  if (process.platform !== "darwin" && process.platform !== "linux") {
+    return discoverParentPid();
+  }
+  let pid = process.pid;
+  for (let hop = 0; hop < 8; hop++) {
+    let line: string;
+    try {
+      line = execFileSync("ps", ["-o", "ppid=,command=", "-p", String(pid)], {
+        encoding: "utf8",
+        timeout: 1000,
+      });
+    } catch {
+      break;
+    }
+    const trimmed = line.trim();
+    const m = trimmed.match(/^(\d+)\s+(.*)$/s);
+    if (m === null) break;
+    const ppid = Number.parseInt(m[1], 10);
+    const command = m[2].trim();
+    // The WorkBuddy main process is an Electron launched with no arguments
+    // (everything else in the chain carries an app.asar subcommand).
+    if (/^\/Applications\/WorkBuddy\.app\/Contents\/MacOS\/Electron$/.test(command)) {
+      return pid;
+    }
+    if (!Number.isFinite(ppid) || ppid <= 0 || ppid === pid) break;
+    pid = ppid;
+  }
+  return discoverParentPid();
 }

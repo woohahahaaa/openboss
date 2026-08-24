@@ -16,7 +16,12 @@ import { makeWogoPauseTool } from "./tools/wogo-pause.ts";
 import { WsRequestError } from "./wsclient.ts";
 import { makeEventHook, makeReminderTracker } from "./events.ts";
 
-const isolatedTracker = () => makeReminderTracker(undefined, []);
+const isolatedTracker = () => makeReminderTracker(undefined, {
+    slotBySession: new Map(),
+    classifiedByMessage: new Map(),
+    heldByMessage: new Map(),
+    lastPrune: 0,
+  });
 import { makePauseSuppressor } from "./pause-suppressor.ts";
 import { SdkOpenCodeAdapter } from "./opencode.ts";
 import { DisposeBag } from "./disposable.ts";
@@ -392,16 +397,17 @@ describe("events classification", () => {
     expect((sent[0]?.payload as { tool?: boolean }).tool).toBe(true);
   });
 
-  test("clears an outstanding registration on terminal idle", async () => {
+  test("keeps the verification slot across session idle (echo still swallowed after idle)", async () => {
     const sent: Envelope[] = [];
     const tracker = isolatedTracker();
     tracker.register("S1", "[WOGO] reminder");
     const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
     await wrapped({ event: { type: "session.idle", properties: { sessionID: "S1" } } });
-    await wrapped({ event: { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", text: "[WOGO] reminder" } } } });
-    expect(sent).toHaveLength(2);
+    const user = wrapped({ event: { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", id: "m1" } } } });
+    const part = wrapped({ event: { type: "message.part.updated", properties: { part: { sessionID: "S1", type: "text", text: "[WOGO] reminder", messageID: "m1" } } } });
+    await Promise.all([user, part]);
+    expect(sent).toHaveLength(1);
     expect(sent[0]?.type).toBe(FRAME.EventIdle);
-    expect((sent[1]?.payload as { user?: boolean }).user).toBe(true);
   });
 
   test("clears the registration when promptAsync fails", async () => {
@@ -427,13 +433,52 @@ describe("events classification", () => {
     expect((sent[0]?.payload as { user?: boolean }).user).toBe(true);
   });
 
-  test("skips wogo_pause tool parts", async () => {
-    const h = hook();
-    await h.invoke({
-      type: "message.part.updated",
-      properties: { part: { sessionID: "S1", tool: "wogo_pause" } },
-    });
-    expect(h.sent).toHaveLength(0);
+  test("echo is swallowed when the text part arrives before message.updated", async () => {
+    const sent: Envelope[] = [];
+    const tracker = isolatedTracker();
+    tracker.register("S1", "[WOGO] reminder");
+    const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
+    const part = { type: "message.part.updated", properties: { part: { sessionID: "S1", type: "text", text: "[WOGO] reminder", messageID: "m1" } } };
+    await wrapped({ event: part });
+    await wrapped({ event: { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", id: "m1" } } } });
+    expect(sent).toHaveLength(0);
+  });
+
+  test("real user message keeps the sticky slot; a later echo still swallows", async () => {
+    const sent: Envelope[] = [];
+    const tracker = isolatedTracker();
+    tracker.register("S1", "[WOGO] reminder");
+    const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
+    const real = wrapped({ event: { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", id: "m2" } } } });
+    await wrapped({ event: { type: "message.part.updated", properties: { part: { sessionID: "S1", type: "text", text: "真正的用户输入", messageID: "m2" } } } });
+    await real;
+    const userEventsAfterReal = sent.filter((e) => (e.payload as { user?: boolean }).user === true).length;
+    expect(userEventsAfterReal).toBe(1);
+
+    const echo = wrapped({ event: { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", id: "m3" } } } });
+    await wrapped({ event: { type: "message.part.updated", properties: { part: { sessionID: "S1", type: "text", text: "[WOGO] reminder", messageID: "m3" } } } });
+    await echo;
+    const userEventsFinal = sent.filter((e) => (e.payload as { user?: boolean }).user === true).length;
+    expect(userEventsFinal).toBe(1);
+  });
+
+  test("a new remind replaces the pending slot text", async () => {
+    const sent: Envelope[] = [];
+    const tracker = isolatedTracker();
+    tracker.register("S1", "[WOGO] one");
+    tracker.register("S1", "[WOGO] two");
+    const wrapped = makeEventHook({ send: (env) => { sent.push(env); return true; }, suppressor: makePauseSuppressor(), directory: "/test-dir", abort: async () => true, reminderTracker: tracker });
+    const stale = wrapped({ event: { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", id: "m1" } } } });
+    await wrapped({ event: { type: "message.part.updated", properties: { part: { sessionID: "S1", type: "text", text: "[WOGO] one", messageID: "m1" } } } });
+    await stale;
+    const userEventsAfterOld = sent.filter((e) => (e.payload as { user?: boolean }).user === true).length;
+    expect(userEventsAfterOld).toBe(1);
+
+    const fresh = wrapped({ event: { type: "message.updated", properties: { info: { sessionID: "S1", role: "user", id: "m2" } } } });
+    await wrapped({ event: { type: "message.part.updated", properties: { part: { sessionID: "S1", type: "text", text: "[WOGO] two", messageID: "m2" } } } });
+    const userEventsFinal = sent.filter((e) => (e.payload as { user?: boolean }).user === true).length;
+    expect(userEventsFinal).toBe(1);
+    await fresh;
   });
 
   test("skips tool parts (tool execution is not speech)", async () => {
