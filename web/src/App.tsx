@@ -96,6 +96,16 @@ function AppInner() {
     const handleProposeProcess = (agent: string, location: ProcessLocation, pid: number) => {
         const process = findProcess(state, agent, location, pid);
         if (!process) return;
+        // Clicking the already-monitored process of this agent is a no-op: no
+        // switch dialog. Each agent group carries its own server-side
+        // selection, so compare against that group's selectedPID.
+        const agentEntry = state?.agents?.[agent];
+        if (agentEntry && agentEntry.selectedPID === pid && (agentEntry.selectedLocation ?? 'local') === location) {
+            return;
+        }
+        if (selection && selection.agent === agent && selection.location === location && selection.pid === pid) {
+            return;
+        }
         setSelectionError(null);
         setPendingProcess(process);
     };
