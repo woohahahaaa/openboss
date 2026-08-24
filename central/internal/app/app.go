@@ -932,14 +932,22 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	rmdq.SetActivityRecorder(sessLog)
 
 	// 7. Poller.
+	// Cap the poll batch so a slow bridge/opencode (session.get can trigger
+	// LLM title metadata generation) is not flooded by 40 parallel in-flight
+	// requests; the queued tail would blow the request timeout every cycle.
+	pollConcurrency := cfg.PollConcurrency
+	if pollConcurrency > 10 {
+		pollConcurrency = 10
+	}
 	pol := poller.New(sh, ws, poller.PollerCfg{
-		Agent:           "opencode",
-		Location:        "local",
-		PollIntervalSec: cfg.PollIntervalSec,
-		ReminderLimit:   cfg.ReminderLimit,
-		PauseGraceMin:   cfg.PauseGraceMin,
-		Concurrency:     cfg.PollConcurrency,
-		BatchIntervalMs: cfg.PollBatchIntervalMs,
+		Agent:             "opencode",
+		Location:          "local",
+		PollIntervalSec:   cfg.PollIntervalSec,
+		ReminderLimit:     cfg.ReminderLimit,
+		PauseGraceMin:     cfg.PauseGraceMin,
+		Concurrency:       pollConcurrency,
+		BatchIntervalMs:   cfg.PollBatchIntervalMs,
+		RequestTimeoutSec: 20,
 	}, ov, rmdq, logf)
 	pol.SetDecisionRecorder(rtStore)
 	pol.SetActivityRecorder(sessLog)
