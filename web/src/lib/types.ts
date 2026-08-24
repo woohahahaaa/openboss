@@ -14,6 +14,8 @@ export interface SheetNode {
     state: NodeState;
     lastValidAt: number;
     lastQueryStatus?: string;
+    /** Unix seconds of the last reminder send; the idle display restarts from it. */
+    lastRemindedAt?: number;
     pausedAt?: number;
     sickAt?: number;
     missingAt?: number;
@@ -98,6 +100,9 @@ export interface AgentInfo {
     name: string;
     processes: ProcessSummary[];
     version?: string;
+    /** The process this agent group currently monitors (server-selected). */
+    selectedPID?: number;
+    selectedLocation?: string;
 }
 
 // Status helpers — derived state used across the UI.
@@ -142,7 +147,13 @@ export function metaLine(n: SheetNode, reminderLimit: number): string {
     if (reminding) {
         status = `reminding ${n.reminderedCount}/${reminderLimit}`;
     }
-    const idle = n.state === 'running' ? formatDuration(n.lastActivityAgo) : '0s';
+    // Idle time restarts from the last reminder, so a reminded session shows a
+    // fresh countdown instead of the age since the user's last message.
+    let idleSecs = n.lastActivityAgo;
+    if (n.state === 'running' && n.lastRemindedAt) {
+        idleSecs = Math.max(idleSecs, Math.floor(Date.now() / 1000) - n.lastRemindedAt);
+    }
+    const idle = n.state === 'running' ? formatDuration(idleSecs) : '0s';
     let line = `${status} | ${idle}/${formatDuration(n.quietSeconds)}`;
     if (n.model) {
         line += ` | ${n.model}`;

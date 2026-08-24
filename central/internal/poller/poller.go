@@ -86,15 +86,10 @@ type BridgeAPI interface {
 	// When false the Poller skips the cycle to avoid mass-pruning the sheet
 	// during the design-mandated 1h bridge outage grace period.
 	IsConnected() bool
-	// RequestSessionList asks the bridge for every session it knows about.
-	RequestSessionList(ctx context.Context) ([]protocol.OCSession, error)
 	// RequestSessionGet asks the bridge for a single session by ID. The agent
 	// names which software owns the session (e.g. "opencode" vs "openclaw") so
 	// the request is routed to that agent's bridge, not a fixed default.
 	RequestSessionGet(ctx context.Context, agent, id string) (*protocol.OCSession, error)
-	// RequestStatus asks the bridge for the busy/idle map of all sessions.
-	RequestStatus(ctx context.Context) (*protocol.OCStatus, error)
-	RequestSessionListInGroup(ctx context.Context, agent, location string, pid int) ([]protocol.OCSession, error)
 }
 
 // OverridesAPI is the narrow view the Poller needs on the user threshold table.
@@ -299,21 +294,6 @@ func (p *Poller) pollOnce(ctx context.Context) {
 	if !p.bridge.IsConnected() {
 		return
 	}
-	if sessions, err := p.bridge.RequestSessionListInGroup(ctx, p.cfg.Agent, p.cfg.Location, p.cfg.PID); err == nil && sessions != nil {
-		if reconciler, ok := p.sheet.(interface {
-			ReconcileSessions(string, []protocol.OCSession)
-		}); ok {
-			reconciler.ReconcileSessions(p.cfg.Agent, sessions)
-			for _, session := range sessions {
-				if session.Title != "" {
-					p.sheet.UpdateSessionName(session.ID, session.Title)
-				}
-				if session.Model != "" {
-					p.sheet.UpdateSessionModel(session.ID, session.Model)
-				}
-			}
-		}
-	}
 
 	beforeStates := statesByID(p.sheet.Snapshot())
 	p.sheet.RecomputeFrozen()
@@ -395,6 +375,10 @@ batchLoop:
 			result := activitylog.ResultFailure
 			if errors.Is(r.err, context.DeadlineExceeded) {
 				result = activitylog.ResultTimeout
+				// A timed-out status query means the session is not actually
+				// running: classify it as error. The next successful poll
+				// restores running (MarkPollResult).
+				p.sheet.MarkInactivityError(r.id)
 			}
 			p.recordActivity(r.id, activitylog.ActionQueryStatus, result, r.err.Error())
 			if p.decisions != nil {
@@ -453,7 +437,26 @@ batchLoop:
 // immediate re-evaluation after a Central state mutation) so the enqueue
 // rule lives in exactly one place.
 func (p *Poller) evaluateNode(n *sheet.Node) {
-	if n.State == sheet.StateError || n.State == sheet.StateDeleted || n.State == sheet.StateSubsessionRunning || n.State == sheet.StateArchived {
+	if n.State == sheet.StateSubsessionRunning {
+		return
+	}
+	// Terminal outcomes (error, deleted, archived) stay visible for the grace
+	// window so the user can see what happened, then leave the sheet: a stale
+	// history of timed-out, removed or archived sessions must not linger
+	// forever. LastValidAt is the last confirmed activity, which stops
+	// advancing once the session errors out or drops out of the reconciled
+	// set.
+	if n.State == sheet.StateError || n.State == sheet.StateDeleted || n.State == sheet.StateArchived {
+		if n.LastValidAt > 0 && time.Now().Unix()-n.LastValidAt >= int64(p.cfg.PauseGraceMin)*60 {
+			p.recordActivityWithSnapshot(n.SessionID, activitylog.ActionTimeoutNoActivity, activitylog.ResultNone, "grace elapsed", activitylog.Snapshot{State: sheet.StateDeleted})
+			p.sheet.Remove(n.SessionID)
+			if clearer, ok := p.activity.(interface{ Clear(string) }); ok {
+				clearer.Clear(n.SessionID)
+			}
+			if p.decisions != nil {
+				p.decisions.Add(n.Agent, n.SessionID, "evict", "grace elapsed")
+			}
+		}
 		return
 	}
 

@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"sync"
 	"testing"
-
-	"github.com/woohahahaaa/wogo/central/internal/protocol"
 )
 
 func TestLifecycleStateAndValidActivity(t *testing.T) {
@@ -98,7 +96,7 @@ func TestUpsertActiveCreatesRootWithDefaultQuiet(t *testing.T) {
 	}
 }
 
-func TestUpsertActiveDoesNotReviveSuspendedOrTerminalStates(t *testing.T) {
+func TestUpsertActiveRevivesErrorDeletedButNotPausedOrSick(t *testing.T) {
 	// Given
 	s := New(5, nil)
 	s.UpsertActive("error", nil, 1000)
@@ -110,26 +108,26 @@ func TestUpsertActiveDoesNotReviveSuspendedOrTerminalStates(t *testing.T) {
 	s.Pause("paused", 1100)
 	s.MarkSick("sick", 1100)
 
-	// When
+	// When — ordinary activity arrives for all of them.
 	for _, id := range []string{"error", "deleted", "paused", "sick"} {
 		s.UpsertActive(id, nil, 1200)
 	}
 
-	// Then
-	for _, id := range []string{"error", "paused", "sick"} {
+	// Then — live activity revives terminal-looking states (the user is using
+	// the session again), while paused/sick lifecycle states are preserved.
+	for _, id := range []string{"error", "deleted"} {
+		n, _ := s.Find(id)
+		if n.State != StateRunning {
+			t.Fatalf("%s not revived by activity: %+v", id, n)
+		}
+		if n.LastValidAt != 1200 {
+			t.Fatalf("%s lastValidAt=%d, want 1200", id, n.LastValidAt)
+		}
+	}
+	for _, id := range []string{"paused", "sick"} {
 		n, _ := s.Find(id)
 		if n.State == StateRunning {
 			t.Fatalf("%s was revived by ordinary activity", id)
-		}
-	}
-	deleted, _ := s.Find("deleted")
-	if deleted.State != StateDeleted {
-		t.Fatalf("deleted was revived by ordinary activity: %+v", deleted)
-	}
-	for _, id := range []string{"error", "deleted"} {
-		n, _ := s.Find(id)
-		if n.LastValidAt != 1000 {
-			t.Fatalf("%s lastValidAt=%d, want unchanged 1000", id, n.LastValidAt)
 		}
 	}
 }
@@ -657,8 +655,8 @@ func TestMarkPollResultDeletesOnlyConfirmedNotFound(t *testing.T) {
 	s.MarkDeleted("a")
 	s.UpsertActive("a", nil, 3000)
 	n, _ = s.Find("a")
-	if n.State != StateDeleted || n.LastValidAt != 1000 {
-		t.Fatalf("activity revived terminal session: %+v", n)
+	if n.State != StateRunning || n.LastValidAt != 3000 {
+		t.Fatalf("activity must revive deleted session: %+v", n)
 	}
 }
 
@@ -720,63 +718,20 @@ func TestUpsertActiveForRecordsAgent(t *testing.T) {
 	}
 }
 
-func TestReconcileSessionsReplacesSharedAgentSessions(t *testing.T) {
-	// Given
+func TestUpsertActiveRevivesDeletedSession(t *testing.T) {
+	// Given — a session previously marked deleted (e.g. by another bridge's
+	// reconcile) that the user is now actively using again.
 	s := New(5, nil)
-	s.UpsertActiveFor("openclaw", "shared", nil, 1000)
-	s.UpsertActiveFor("opencode", "old-only", nil, 1000)
-	s.UpsertActiveFor("openclaw", "shared-other-agent", nil, 1000)
-	s.UpdateSessionName("shared", "old title")
+	s.UpsertActiveFor("opencode", "x", nil, 1000)
+	s.MarkDeleted("x")
 
-	// When
-	s.ReconcileSessions("opencode", []protocol.OCSession{
-		{ID: "shared", Title: "selected title", Model: "selected model", ParentID: "parent"},
-		{ID: "new"},
-	})
+	// When — fresh activity arrives for it.
+	s.UpsertActiveFor("opencode", "x", nil, 2000)
 
-	// Then
-	shared, _ := s.Find("shared")
-	if shared.Agent != "opencode" || shared.SessionName != "selected title" || shared.Model != "selected model" || shared.State != StateRunning {
-		t.Fatalf("shared session not replaced: %+v", shared)
-	}
-	if current, ok := s.Find("new"); !ok || current.State != StateRunning {
-		t.Fatalf("new selected session missing: %+v", current)
-	}
-	if old, _ := s.Find("old-only"); old.State != StateDeleted {
-		t.Fatalf("old-only state = %q, want %q", old.State, StateDeleted)
-	}
-	if other, _ := s.Find("shared-other-agent"); other.Agent != "openclaw" {
-		t.Fatalf("unrelated agent ownership changed: %q", other.Agent)
-	}
-	parent, _ := s.Find("parent")
-	if parent.Agent != "opencode" {
-		t.Fatalf("parent agent = %q, want opencode", parent.Agent)
-	}
-}
-
-func TestReconcileSessionsPreservesExplicitPause(t *testing.T) {
-	s := New(5, nil)
-	s.UpsertActiveFor("opencode", "paused", nil, 1000)
-	s.Pause("paused", 2000)
-
-	s.ReconcileSessions("opencode", []protocol.OCSession{{ID: "paused", Title: "updated"}})
-
-	n, _ := s.Find("paused")
-	if n.State != StatePaused || n.PausedAt != 2000 {
-		t.Fatalf("reconciled pause = state:%q pausedAt:%d, want paused:2000", n.State, n.PausedAt)
-	}
-}
-
-func TestReconcileSessionsRevivesDeletedSession(t *testing.T) {
-	s := New(5, nil)
-	s.UpsertActiveFor("opencode", "deleted", nil, 1000)
-	s.MarkDeleted("deleted")
-
-	s.ReconcileSessions("opencode", []protocol.OCSession{{ID: "deleted", Title: "returned"}})
-
-	n, _ := s.Find("deleted")
-	if n.State != StateRunning || n.PausedAt != 0 || n.SickAt != 0 || n.SessionName != "returned" {
-		t.Fatalf("reconciled deleted session = %+v, want running returned session", n)
+	// Then — the activity revives the session instead of being ignored.
+	n, _ := s.Find("x")
+	if n.State != StateRunning || n.LastValidAt != 2000 {
+		t.Fatalf("revived session = state:%q lastValidAt:%d, want running:2000", n.State, n.LastValidAt)
 	}
 }
 

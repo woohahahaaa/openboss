@@ -16,6 +16,7 @@ import {
     useSelection,
     listAgents,
     findProcess,
+    persistSelectedView,
     snapshotForState,
 } from '@/lib/central';
 import { NotificationsProvider, useNotifications } from '@/lib/notifications';
@@ -96,16 +97,15 @@ function AppInner() {
     const handleProposeProcess = (agent: string, location: ProcessLocation, pid: number) => {
         const process = findProcess(state, agent, location, pid);
         if (!process) return;
-        // Clicking the already-monitored process of this agent is a no-op: no
-        // switch dialog. Each agent group carries its own server-side
-        // selection, so compare against that group's selectedPID.
+        // The already-monitored process of this group (green marker) needs no
+        // confirmation: switch the right-hand view to it directly.
         const agentEntry = state?.agents?.[agent];
         if (agentEntry && agentEntry.selectedPID === pid && (agentEntry.selectedLocation ?? 'local') === location) {
+            persistSelectedView(agent, location, pid);
+            refresh();
             return;
         }
-        if (selection && selection.agent === agent && selection.location === location && selection.pid === pid) {
-            return;
-        }
+        // Any other process changes the group's monitoring target — confirm first.
         setSelectionError(null);
         setPendingProcess(process);
     };
@@ -120,6 +120,7 @@ function AppInner() {
             setSelectionError(result.message);
             return;
         }
+        persistSelectedView(pendingProcess.agent, processLocation(pendingProcess), pendingProcess.pid);
         setPendingProcess(null);
         refresh();
     };
@@ -182,9 +183,6 @@ function AppInner() {
             sidebar={
                 <AgentSidebar
                     agents={agents}
-                    selectedPID={selection?.pid ?? null}
-                    selectedAgent={selection?.agent ?? null}
-                    selectedLocation={selection?.location ?? null}
                     onProposeProcess={handleProposeProcess}
                     onOpenSettings={() => setModal('settings')}
                     expandedAgent={expandedAgent}

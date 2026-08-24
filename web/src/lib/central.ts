@@ -102,6 +102,8 @@ export function listAgents(state: CentralState | null): AgentInfo[] {
             name: a.agent,
             processes: a.processes ?? [],
             version: a.version,
+            selectedPID: a.selectedPID,
+            selectedLocation: a.selectedLocation,
         }));
     }
     // Legacy fallback: group the flat process list by agent name.
@@ -179,22 +181,55 @@ export interface Selection {
 }
 
 /**
- * The server owns the selected process. The browser never marks a target active
- * until Central has confirmed it through a subsequent state response.
+ * The right-hand panel follows one "view" selection. With per-agent default
+ * selections on the server, the first selected agent entry is arbitrary
+ * (map order), so the browser remembers the last view the user confirmed and
+ * returns to it whenever it still exists in state.
  */
 export function useSelection(state: CentralState | null) {
     const server = serverSelection(state);
     return { selection: server, select: selectProcess };
 }
 
+const VIEW_KEY = 'wogo.selectedView';
+
+interface PersistedView {
+    agent: string;
+    location: ProcessLocation;
+    pid: number;
+}
+
+function readPersistedView(): PersistedView | null {
+    try {
+        const raw = localStorage.getItem(VIEW_KEY);
+        if (!raw) return null;
+        const v = JSON.parse(raw) as PersistedView;
+        if (typeof v.agent === 'string' && v.agent && (v.location === 'local' || v.location === 'lan') && Number.isFinite(v.pid) && v.pid > 0) {
+            return v;
+        }
+        return null;
+    } catch {
+        return null;
+    }
+}
+
+/** Persists the process the user confirmed, so the panel returns to it. */
+export function persistSelectedView(agent: string, location: ProcessLocation, pid: number) {
+    localStorage.setItem(VIEW_KEY, JSON.stringify({ agent, location, pid }));
+}
+
 /**
- * The server-reported selected process: the first agent entry that has a
- * nonzero selectedPID, matched back to that agent's process list. Returns
+ * The view selection: the last user-confirmed process when it still exists in
+ * state, otherwise the first agent entry with a nonzero selectedPID. Returns
  * null when nothing is selected on the server.
  */
 function serverSelection(state: CentralState | null): Selection | null {
     if (!state) return null;
     if (state.agents && Object.keys(state.agents).length > 0) {
+        const view = readPersistedView();
+        if (view && findProcess(state, view.agent, view.location, view.pid)) {
+            return { agent: view.agent, location: view.location, pid: view.pid };
+        }
         for (const a of Object.values(state.agents)) {
             if (a.selectedPID && a.selectedPID > 0) {
                 const process = findProcess(state, a.agent, null, a.selectedPID);

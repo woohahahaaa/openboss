@@ -33,9 +33,7 @@
 //	wsserver.New(cfg wsserver.Config)      -> *wsserver.Server
 //	wsserver.Server.Run(ctx)               -> error
 //	wsserver.Server.IsConnected()          -> bool
-//	wsserver.Server.RequestSessionList(ctx) ([]protocol.OCSession, error)
 //	wsserver.Server.RequestSessionGet(ctx, id) (*protocol.OCSession, error)
-//	wsserver.Server.RequestStatus(ctx)     (*protocol.OCStatus, error)
 //	wsserver.Server.Bridges()              -> []string
 //	wsserver.Server.Send(frameType string, payload any) error
 //	wsserver.Config.Port                   int
@@ -390,22 +388,13 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if req.Agent == "" {
 			req.Agent = "opencode" // legacy clients omit the agent
 		}
-		previousPID, _ := ws.SelectedProcessInGroup(req.Agent, req.Location)
+		// Session discovery is event-driven: bridge activity events put
+		// sessions on the sheet, and the poller only verifies what is already
+		// there. Selection itself must be instant — no session-list round trip.
 		if !ws.SelectProcessInGroup(req.Agent, req.Location, req.PID) {
 			http.Error(w, "process not found", http.StatusNotFound)
 			return
 		}
-		sessions, err := ws.RequestSessionListInGroup(r.Context(), req.Agent, req.Location, req.PID)
-		if err != nil {
-			if previousPID > 0 {
-				_ = ws.SelectProcessInGroup(req.Agent, req.Location, previousPID)
-			} else {
-				ws.ClearProcessSelectionInGroup(req.Agent, req.Location)
-			}
-			http.Error(w, "selected process restoration failed", http.StatusBadGateway)
-			return
-		}
-		sh.ReconcileSessions(req.Agent, sessions)
 		w.WriteHeader(http.StatusOK)
 	})
 	// 5c. Global-config editor: GET returns the editable fields (label/help/

@@ -23,12 +23,6 @@ type fakeBridge struct {
 }
 
 func (b *fakeBridge) IsConnected() bool { return b.connected }
-func (b *fakeBridge) RequestSessionList(_ context.Context) ([]protocol.OCSession, error) {
-	return b.sessions, nil
-}
-func (b *fakeBridge) RequestSessionListInGroup(_ context.Context, _, _ string, _ int) ([]protocol.OCSession, error) {
-	return b.sessions, nil
-}
 func (b *fakeBridge) RequestSessionGet(_ context.Context, _, id string) (*protocol.OCSession, error) {
 	b.mu.Lock()
 	b.calls = append(b.calls, id)
@@ -37,9 +31,6 @@ func (b *fakeBridge) RequestSessionGet(_ context.Context, _, id string) (*protoc
 		return b.get(id)
 	}
 	return &protocol.OCSession{ID: id, Title: id}, nil
-}
-func (b *fakeBridge) RequestStatus(_ context.Context) (*protocol.OCStatus, error) {
-	return nil, nil
 }
 
 // fakeEnqueuer records every node handed to it by the poller.
@@ -289,7 +280,7 @@ func TestWalkAndEnqueueReenqueuesAfterCooldownElapses(t *testing.T) {
 	}
 }
 
-func TestPollOncePreservesDataOnTransientErrorAndPollsRetainedStates(t *testing.T) {
+func TestPollOnceTimeoutMarksRunningErrorButPreservesData(t *testing.T) {
 	// Given
 	s := sheet.New(5, nil)
 	s.UpsertActive("running", nil, 1000)
@@ -310,20 +301,57 @@ func TestPollOncePreservesDataOnTransientErrorAndPollsRetainedStates(t *testing.
 		t.Fatalf("polled %v, want running and paused", bridge.calls)
 	}
 	n, _ := s.Find("running")
+	if n.State != sheet.StateError {
+		t.Fatalf("timed-out running state = %q, want %q", n.State, sheet.StateError)
+	}
 	if n.LastQueryStatus != sheet.StatusOK || n.SessionName != "existing" || n.Model != "model" {
-		t.Fatalf("transient error mutated node: %+v", n)
+		t.Fatalf("transient error mutated node data: %+v", n)
+	}
+	paused, _ := s.Find("paused")
+	if paused.State != sheet.StatePaused {
+		t.Fatalf("timed-out paused state = %q, want %q (pause must survive)", paused.State, sheet.StatePaused)
 	}
 }
 
-func TestPollerUsesConfiguredAgentForReconciliation(t *testing.T) {
+func TestPollOnceTimeoutMarksSessionError(t *testing.T) {
+	// Given — a running session whose status query times out.
 	s := sheet.New(5, nil)
-	s.UpsertActiveFor("openclaw", "old", nil, 1000)
-	bridge := &fakeBridge{connected: true, sessions: []protocol.OCSession{}, get: func(string) (*protocol.OCSession, error) { return nil, nil }}
-	p := New(s, bridge, PollerCfg{Agent: "openclaw", RequestTimeoutSec: 1}, nil, &fakeEnqueuer{}, nil)
+	s.UpsertActive("slow", nil, 1000)
+	bridge := &fakeBridge{connected: true, get: func(string) (*protocol.OCSession, error) {
+		return nil, context.DeadlineExceeded
+	}}
+	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 1000000000}, nil, &fakeEnqueuer{}, nil)
+
+	// When
 	p.pollOnce(context.Background())
-	old, _ := s.Find("old")
-	if old.State != sheet.StateDeleted {
-		t.Fatalf("old state = %q, want %q", old.State, sheet.StateDeleted)
+
+	// Then — the timed-out session is classified as error, not running.
+	n, ok := s.Find("slow")
+	if !ok {
+		t.Fatal("session missing from sheet")
+	}
+	if n.State != sheet.StateError {
+		t.Fatalf("timed-out state = %q, want %q", n.State, sheet.StateError)
+	}
+}
+
+func TestPollOnceRecoversTimeoutErrorAfterSuccessfulPoll(t *testing.T) {
+	// Given — a session marked error by a previous timeout.
+	s := sheet.New(5, nil)
+	s.UpsertActive("slow", nil, 1000)
+	s.MarkInactivityError("slow")
+	bridge := &fakeBridge{connected: true, get: func(string) (*protocol.OCSession, error) {
+		return &protocol.OCSession{ID: "slow"}, nil
+	}}
+	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5}, nil, &fakeEnqueuer{}, nil)
+
+	// When — the next poll succeeds.
+	p.pollOnce(context.Background())
+
+	// Then — the session recovers to running.
+	n, _ := s.Find("slow")
+	if n.State != sheet.StateRunning {
+		t.Fatalf("recovered state = %q, want %q", n.State, sheet.StateRunning)
 	}
 }
 
@@ -343,7 +371,7 @@ func TestPollOnceRecoversErrorSickAndDeletedOnlyAfterSuccessfulPoll(t *testing.T
 		}
 		return &protocol.OCSession{ID: id}, nil
 	}}
-	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5}, nil, &fakeEnqueuer{}, nil)
+	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 1000000000}, nil, &fakeEnqueuer{}, nil)
 
 	p.pollOnce(context.Background())
 	for _, id := range []string{"error", "sick"} {
@@ -373,7 +401,7 @@ func TestPollOnceArchivedMarksArchivedAndRecovers(t *testing.T) {
 		}
 		return &protocol.OCSession{ID: id}, nil
 	}}
-	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5}, nil, &fakeEnqueuer{}, nil)
+	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 1000000000}, nil, &fakeEnqueuer{}, nil)
 
 	// When — first poll: the archived session reports Archived.
 	p.pollOnce(context.Background())
@@ -401,6 +429,33 @@ func TestPollOnceArchivedMarksArchivedAndRecovers(t *testing.T) {
 	archived, _ = s.Find("archived")
 	if archived.State != sheet.StateRunning {
 		t.Fatalf("unarchived state = %q, want running", archived.State)
+	}
+}
+
+func TestWalkAndEnqueueEvictsStaleErrorAndDeleted(t *testing.T) {
+	// Given — error/deleted/archived sessions whose last valid activity is 10
+	// minutes ago, beyond the 5-minute grace window.
+	s := sheet.New(5, nil)
+	s.SetNowFn(func() int64 { return time.Now().Unix() - 600 })
+	s.UpsertActive("error", nil, 0)
+	s.MarkInactivityError("error")
+	s.UpsertActive("deleted", nil, 0)
+	s.MarkDeleted("deleted")
+	s.UpsertActive("archived", nil, 0)
+	s.MarkArchived("archived")
+	p := New(s, &fakeBridge{connected: true}, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5}, nil, &fakeEnqueuer{}, nil)
+
+	// When
+	for _, root := range s.Snapshot() {
+		p.WalkAndEnqueue(root)
+	}
+
+	// Then — all terminal states are evicted after the grace window instead
+	// of lingering on the sheet forever.
+	for _, id := range []string{"error", "deleted", "archived"} {
+		if _, ok := s.Find(id); ok {
+			t.Fatalf("stale %s session still on sheet, want evicted", id)
+		}
 	}
 }
 

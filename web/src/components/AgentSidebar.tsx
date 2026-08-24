@@ -1,15 +1,12 @@
 import { useState } from 'react';
 import { ChevronRightIcon, SettingsIcon } from 'lucide-react';
 import type { AgentInfo } from '@/lib/types';
-import { formatStartTime, processLocation, processLocationLabel } from '@/lib/types';
+import { formatStartTime, processLocation } from '@/lib/types';
 import type { ProcessLocation } from '@/lib/types';
 import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 
 interface AgentSidebarProps {
     agents: AgentInfo[];
-    selectedPID: number | null;
-    selectedAgent: string | null;
-    selectedLocation: ProcessLocation | null;
     onProposeProcess: (agent: string, location: ProcessLocation, pid: number) => void;
     onOpenSettings: () => void;
     expandedAgent: string | null;
@@ -18,9 +15,6 @@ interface AgentSidebarProps {
 
 export function AgentSidebar({
     agents,
-    selectedPID,
-    selectedAgent,
-    selectedLocation,
     onProposeProcess,
     onOpenSettings,
     expandedAgent,
@@ -111,7 +105,7 @@ export function AgentSidebar({
                                                             {location === 'local' ? '本机' : '局域网'}
                                                         </div>,
                                                         ...grouped.map((p) => {
-                                                    const active = p.pid === selectedPID && agent.name === selectedAgent && processLocation(p) === selectedLocation;
+                                                    const active = p.pid === agent.selectedPID && processLocation(p) === (agent.selectedLocation ?? 'local');
                                                     return (
                                                         <div
                                                             key={`${p.pid}-${processLocation(p)}`}
@@ -124,13 +118,12 @@ export function AgentSidebar({
                                                             />
                                                             <div className="wg-proc-body">
                                                                 <span className="wg-proc-name">
-                                                                    {agent.name} ({processLocationLabel(p)})
+                                                                    {agent.name} (PID {p.pid})
                                                                 </span>
                                                                 <span className="wg-proc-id">
-                                                                    PID {p.pid}
                                                                     {p.startedAtMs > 0 && (
                                                                         <span className="wg-proc-start">
-                                                                            {' · '}启动 {formatStartTime(p.startedAtMs)}
+                                                                            启动 {formatStartTime(p.startedAtMs)}
                                                                         </span>
                                                                     )}
                                                                 </span>
