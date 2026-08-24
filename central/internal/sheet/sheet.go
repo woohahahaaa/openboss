@@ -428,6 +428,15 @@ func (s *Sheet) upsertActiveLocked(agent, id string, ancestors []string, now int
 	}
 
 	if !touch {
+		// Agent-side activity (output, tool calls) proves the session is
+		// alive: clear terminal-looking states so a poll-timeout error does
+		// not stick while the agent is clearly working. The activity clock
+		// is untouched — only genuine user messages reset it.
+		if n.State == StateError || n.State == StateDeleted {
+			n.State = StateRunning
+			n.PausedAt = 0
+			n.SickAt = 0
+		}
 		return n
 	}
 	for cur := n; cur != nil; cur = cur.Parent {

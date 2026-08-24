@@ -508,12 +508,7 @@ class SdkOpenCodeAdapter {
       const session = unwrap(result);
       if (session === undefined || session === null)
         return;
-      const oc = toOCSession(session);
-      const target = await this.resolveSessionTarget(id);
-      if (target !== undefined) {
-        oc.model = `${target.model.providerID}/${target.model.modelID}`;
-      }
-      return oc;
+      return toOCSession(session);
     } catch (err) {
       if (isNotFound(err))
         return;

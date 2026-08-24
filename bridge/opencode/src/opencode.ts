@@ -65,14 +65,10 @@ export class SdkOpenCodeAdapter implements OpenCodeAdapter {
       });
       const session = unwrap(result);
       if (session === undefined || session === null) return undefined;
-      const oc = toOCSession(session);
-      // Best-effort: derive the model from the session's most recent user
-      // message. Adds one messages call per session per poll.
-      const target = await this.resolveSessionTarget(id);
-      if (target !== undefined) {
-        oc.model = `${target.model.providerID}/${target.model.modelID}`;
-      }
-      return oc;
+      // Deliberately cheap: poll and the event parent-chain walk call this
+      // per session, so the extra messages() round trip for the model is
+      // resolved on demand by resolveSessionTarget (reminder injection) only.
+      return toOCSession(session);
     } catch (err) {
       // 404 → undefined; any other error bubbles so callers can decide.
       if (isNotFound(err)) return undefined;

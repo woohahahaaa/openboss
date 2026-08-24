@@ -735,6 +735,39 @@ func TestUpsertActiveRevivesDeletedSession(t *testing.T) {
 	}
 }
 
+func TestEnsureForRevivesErrorAndDeletedWithoutTouchingClock(t *testing.T) {
+	// Given — an error session (poll timeout) and a deleted session, both with
+	// a clock anchored at 1000.
+	s := New(5, nil)
+	s.UpsertActiveFor("opencode", "err", nil, 1000)
+	s.MarkInactivityError("err")
+	s.UpsertActiveFor("opencode", "del", nil, 1000)
+	s.MarkDeleted("del")
+	s.UpsertActiveFor("opencode", "paused", nil, 1000)
+	s.Pause("paused", 1100)
+
+	// When — agent-side activity (output/tool) arrives, which must not be
+	// treated as user activity (clock untouched).
+	for _, id := range []string{"err", "del", "paused"} {
+		s.EnsureFor("opencode", id, nil, 2000)
+	}
+
+	// Then — terminal-looking states are cleared (the agent is clearly
+	// working) while the activity clock and pause survive.
+	err, _ := s.Find("err")
+	if err.State != StateRunning || err.LastValidAt != 1000 {
+		t.Fatalf("error session = state:%q lastValidAt:%d, want running:1000", err.State, err.LastValidAt)
+	}
+	del, _ := s.Find("del")
+	if del.State != StateRunning {
+		t.Fatalf("deleted session state = %q, want running", del.State)
+	}
+	paused, _ := s.Find("paused")
+	if paused.State != StatePaused {
+		t.Fatalf("paused session state = %q, want paused (only user messages revive)", paused.State)
+	}
+}
+
 func TestSnapshotForAgentFiltersTrees(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActiveFor("opencode", "oc-root", nil, 1000)

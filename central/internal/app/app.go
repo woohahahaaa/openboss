@@ -1207,9 +1207,16 @@ func firstBundleSource(plan *installer.Plan) string {
 		if !info.IsDir() {
 			return op.SrcAbs
 		}
-		candidate := filepath.Join(op.SrcAbs, "dist", "index.js")
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return candidate
+		// copyDir payloads use different entry layouts per agent: openclaw
+		// builds plugin/dist/index.js, workbuddy/chatgpt ship bin/wogo-bridge.js.
+		for _, candidate := range []string{
+			filepath.Join(op.SrcAbs, "dist", "index.js"),
+			filepath.Join(op.SrcAbs, "bin", "wogo-bridge.js"),
+			filepath.Join(op.SrcAbs, "wogo-bridge.js"),
+		} {
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return candidate
+			}
 		}
 		return ""
 	}

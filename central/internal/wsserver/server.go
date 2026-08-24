@@ -1296,7 +1296,11 @@ func (s *Server) resolve(c *conn, env protocol.Envelope) {
 	s.mu.RLock()
 	pending, ok := s.pending[reqID]
 	s.mu.RUnlock()
-	if !ok || pending.conn != c || !s.isSelectedConn(c) {
+	// pending.conn is nil for requests broadcast to a process's bridges
+	// (requestTo sends to every conn of the selected PID); the selected-conn
+	// check below is the real guard. A pinned conn (set by precise routing)
+	// must still match exactly.
+	if !ok || (pending.conn != nil && pending.conn != c) || !s.isSelectedConn(c) {
 		return
 	}
 	select {
