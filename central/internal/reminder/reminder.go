@@ -22,6 +22,9 @@ const maxConcurrent = 2
 const (
 	reminderRetryBaseDelay = time.Second
 	reminderRetryMaxDelay  = 30 * time.Second
+	// WorkBuddy's gateway limits POST /api/v1/runs to 2 per minute; a 429
+	// must back off past that window instead of retrying into the limiter.
+	reminderRateLimitedDelay = 60 * time.Second
 )
 
 // Sender is the narrow view the Queue needs on the bridge connection.
@@ -230,7 +233,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	sendCtx, sendCancel := context.WithTimeout(ctx, 10*time.Second)
 	if err := q.sender.SendRemind(sendCtx, sessionID, text); err != nil {
 		sendCancel()
-		q.recordFailure(sessionID)
+		q.recordFailure(sessionID, err)
 		q.recordActivity(sessionID, q.remindAction(nextCount), activitylog.ResultFailure, err.Error())
 		if q.decisions != nil {
 			q.decisions.Add("", sessionID, "remind_send_failed", err.Error())
@@ -282,16 +285,22 @@ func (q *Queue) recordActivity(sessionID, action, result, detail string) {
 	q.activity.Record(activitylog.Record{SessionID: sessionID, Origin: activitylog.OriginCentral, Action: action, Result: result, Detail: detail, Snapshot: activitylog.SnapshotFromNode(node, q.limit)})
 }
 
-func (q *Queue) recordFailure(sessionID string) {
+func (q *Queue) recordFailure(sessionID string, sendErr error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	retry := q.retries[sessionID]
 	retry.failures++
 	delay := reminderRetryBaseDelay
-	for i := 1; i < retry.failures && delay < reminderRetryMaxDelay; i++ {
-		delay *= 2
-		if delay > reminderRetryMaxDelay {
-			delay = reminderRetryMaxDelay
+	// WorkBuddy's gateway throttles POST /api/v1/runs to 2/min; back off past
+	// that window so the retry lands when the limiter has room again.
+	if sendErr != nil && strings.Contains(sendErr.Error(), "RATE_LIMITED") {
+		delay = reminderRateLimitedDelay
+	} else {
+		for i := 1; i < retry.failures && delay < reminderRetryMaxDelay; i++ {
+			delay *= 2
+			if delay > reminderRetryMaxDelay {
+				delay = reminderRetryMaxDelay
+			}
 		}
 	}
 	retry.retryAt = q.now().Add(delay)

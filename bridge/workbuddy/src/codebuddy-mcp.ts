@@ -18,6 +18,10 @@ type RequestFrame = <P>(env: Envelope<P> & { id: string }, responseType: FrameTy
 export interface McpServerOptions {
   send: SendFrame;
   request: RequestFrame;
+  /** The WorkBuddy run/session this MCP server is bound to. Injected by the
+   *  bridge entry point, which discovers it from the parent serve command
+   *  line; fallback to a placeholder only for host-scoped bridges. */
+  sessionID?: string;
   /** How long to wait for Central to ack a wogo_pause before giving up. */
   pauseAckTimeoutMs?: number;
 }
@@ -153,12 +157,12 @@ export function startMcpServer(opts: McpServerOptions): McpServer {
         const args = (params?.arguments ?? {}) as Record<string, unknown>;
         try {
           if (name === "wogo") {
-            const result = await handleWogo(args, send);
+            const result = await handleWogo(args, send, opts.sessionID);
             write({ jsonrpc: "2.0", id, result });
             return;
           }
           if (name === "wogo_pause") {
-            const result = await handleWogoPause(request, pauseAckTimeoutMs);
+            const result = await handleWogoPause(request, pauseAckTimeoutMs, opts.sessionID);
             write({ jsonrpc: "2.0", id, result });
             return;
           }
@@ -215,17 +219,15 @@ export function startMcpServer(opts: McpServerOptions): McpServer {
 async function handleWogo(
   args: Record<string, unknown>,
   send: SendFrame,
+  sessionID?: string,
 ): Promise<{ content: Array<{ type: "text"; text: string }> }> {
   const minutes = parseMinutes(args.minutes);
-  // MCP tool calls don't carry a session id directly — we set whatever
-  // session is bound to the current tool context. WorkBuddy's MCP server
-  // config can pass WOGO_BRIDGE_SESSION_ID via env per session, and the
-  // daemon fills the sessionID from there. Falls back to the placeholder.
-  const sessionID = process.env["WOGO_BRIDGE_SESSION_ID"] ?? "workbuddy-session";
+  // MCP tool calls don't carry a session id directly — the bridge entry
+  // point discovered which WorkBuddy run this MCP server is bound to.
   send({
     type: FRAME.ToolWogo,
     ts: Math.floor(Date.now() / 1000),
-    payload: { sessionID, minutes },
+    payload: { sessionID: sessionID ?? "workbuddy-session", minutes },
   });
   return {
     content: [{ type: "text", text: `wogo: quiet threshold set to ${minutes}min` }],
@@ -235,8 +237,9 @@ async function handleWogo(
 async function handleWogoPause(
   request: RequestFrame,
   timeoutMs: number,
+  sessionID?: string,
 ): Promise<{ content: Array<{ type: "text"; text: string }> }> {
-  const sessionID = process.env["WOGO_BRIDGE_SESSION_ID"] ?? "workbuddy-session";
+  const sid = sessionID ?? "workbuddy-session";
   const requestID = randomUUID();
   const ack = await request<{ sessionID: string }>(
     {
@@ -244,7 +247,7 @@ async function handleWogoPause(
       id: requestID,
       ts: Math.floor(Date.now() / 1000),
       payload: {
-        sessionID,
+        sessionID: sid,
         ...(nonEmpty(process.env["WOGO_BRIDGE_DIRECTORY"]) ? { directory: process.env["WOGO_BRIDGE_DIRECTORY"] } : {}),
       },
     },

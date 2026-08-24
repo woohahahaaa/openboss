@@ -90,12 +90,7 @@ export function AgentSidebar({
                                     {isOpen && (
                                         <div className="wg-agent-procs">
                                             {agent.processes.length === 0 ? (
-                                                <div
-                                                    className="wg-proc wg-empty"
-                                                    style={{ paddingLeft: 36, textAlign: 'left' }}
-                                                >
-                                                    无进程
-                                                </div>
+                                                <div className="wg-proc wg-empty"><span>无进程</span></div>
                                             ) : (
                                                 ['local', 'lan'].flatMap((location) => {
                                                     const grouped = agent.processes.filter((p) => processLocation(p) === location);

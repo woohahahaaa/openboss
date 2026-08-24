@@ -26,6 +26,8 @@ const (
 	ActionSendReminding      = "send_reminding"
 	ActionSendRemindingMax   = "send_reminding_maximum"
 	ActionSendAbort          = "send_abort"
+	ActionRemindReceipt      = "remind_receipt"
+	ActionAbortReceipt       = "abort_receipt"
 
 	ResultNone     = "--"
 	ResultSuccess  = "success"

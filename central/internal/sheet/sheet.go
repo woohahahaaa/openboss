@@ -291,6 +291,14 @@ func ageOf(n *Node, now int64) int {
 	if d < 0 {
 		return 0
 	}
+	// The display freezes once the session reaches its quiet threshold: the
+	// sheet shows the threshold value (not an ever-growing count) until real
+	// activity resets the clock. Whether the reminder send succeeded is a
+	// separate concern handled by the reminder queue — a failed send shows
+	// up in the activity log, not as unbounded quiet time.
+	if n.QuietSeconds > 0 && d > int64(n.QuietSeconds) {
+		return n.QuietSeconds
+	}
 	return int(d)
 }
 

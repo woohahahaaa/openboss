@@ -27,6 +27,7 @@ const (
 	FrameOCAborted        = "oc.aborted"
 	FrameOCPrompted       = "oc.prompted"
 	FrameRemindAck        = "remind.ack"
+	FrameAbortAck         = "abort.ack"
 	FrameWogoPauseAck     = "tool.wogo_pause.ack"
 	FrameError            = "error"
 
@@ -235,10 +236,23 @@ type RemindPayload struct {
 	RequestID string `json:"requestID"`
 }
 
-// RemindAckPayload confirms that OpenCode accepted the reminder prompt.
+// RemindAckPayload confirms that Bridge accepted and executed the reminder
+// prompt. BridgeInstanceID identifies which bridge instance actually ran
+// the action so Central can attribute the receipt when several workspaces
+// share a session store.
 type RemindAckPayload struct {
-	SessionID string `json:"sessionID"`
-	RequestID string `json:"requestID"`
+	SessionID        string `json:"sessionID"`
+	RequestID        string `json:"requestID"`
+	BridgeInstanceID string `json:"bridgeInstanceID"`
+}
+
+// AbortAckPayload confirms that Bridge executed the abort. Same attribution
+// fields as RemindAckPayload so a duplicate receipt can be traced to a
+// concrete bridge instance.
+type AbortAckPayload struct {
+	SessionID        string `json:"sessionID"`
+	RequestID        string `json:"requestID"`
+	BridgeInstanceID string `json:"bridgeInstanceID"`
 }
 
 // WogoPauseAckPayload confirms that Central applied the pause.
@@ -250,6 +264,9 @@ type WogoPauseAckPayload struct {
 // AbortPayload is Central → Bridge.
 type AbortPayload struct {
 	SessionID string `json:"sessionID"`
+	// RequestID correlates the AbortAck that comes back with this specific
+	// dispatch. Empty when the sender doesn't expect a receipt.
+	RequestID string `json:"requestID,omitempty"`
 }
 
 // ErrorPayload is bidirectional.

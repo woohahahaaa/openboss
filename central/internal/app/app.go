@@ -254,6 +254,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				evaluateSession(p.SessionID)
 			}
 		},
+		OnRemindReceipt: func(sessionID, requestID, bridgeInstanceID string) {
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, sessionID, activitylog.ActionRemindReceipt,
+				fmt.Sprintf("bridge %s 已确认提醒执行成功 (requestID=%s)", bridgeInstanceID, requestID))
+		},
+		OnAbortReceipt: func(sessionID, requestID, bridgeInstanceID string) {
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, sessionID, activitylog.ActionAbortReceipt,
+				fmt.Sprintf("bridge %s 已确认终止执行成功 (requestID=%s)", bridgeInstanceID, requestID))
+		},
 		OnIdle: func(p protocol.IdleEventPayload) {
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionIdle, "收到空闲事实 event.idle")
 			if evaluateSession != nil {
@@ -493,6 +501,40 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		default:
 			// Unknown lifecycle event: accept and ignore so bridge scripts
 			// never block on a 4xx from a newly added hook event.
+		}
+		// Event-driven reminder evaluation: the moment any activity lands,
+		// re-check this session for quiet-threshold eligibility instead of
+		// waiting for the next poll cycle. The queue's pending set dedupes
+		// against the periodic walk, so this cannot double-send.
+		if evaluateSession != nil {
+			evaluateSession(payload.SessionID)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	// POST /api/session/evaluate — the UI calls this when it observes a
+	// session cross the quiet threshold in its state snapshot, so Central
+	// dispatches the reminder immediately instead of waiting for the next
+	// poll cycle. Idempotent: the reminder queue dedupes by session.
+	ws.RegisterHandler("/api/session/evaluate", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			SessionID string `json:"sessionID"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		if req.SessionID == "" {
+			http.Error(w, "sessionID required", http.StatusBadRequest)
+			return
+		}
+		if evaluateSession != nil {
+			evaluateSession(req.SessionID)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
@@ -1726,8 +1768,10 @@ func terminateWithGrace(runner installer.Runner, pid int) error {
 
 // SendAbort dispatches a FrameAbort to the bridge that owns the session.
 func (s *wsSender) SendAbort(ctx context.Context, sessionID string) error {
+	reqID := uuid.NewString()
 	err := s.ws.SendToOwner(sessionID, protocol.FrameAbort, protocol.AbortPayload{
 		SessionID: sessionID,
+		RequestID: reqID,
 	})
 	if err != nil {
 		s.logf("send abort %s: %v", sessionID, err)

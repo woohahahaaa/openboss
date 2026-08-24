@@ -20,6 +20,10 @@ export function useCentralState(intervalMs = 1000): UseCentralStateResult {
     const [loading, setLoading] = useState(true);
     const [tick, setTick] = useState(0);
     const aliveRef = useRef(true);
+    /** Sessions we already asked Central to evaluate, so the 1s poll does not
+     *  re-fire the request every tick. A session leaves the set once it is
+     *  active again (its quiet time reset below the threshold). */
+    const triggeredRef = useRef<Set<string>>(new Set());
 
     useEffect(() => {
         aliveRef.current = true;
@@ -38,6 +42,7 @@ export function useCentralState(intervalMs = 1000): UseCentralStateResult {
                 if (cancelled) return;
                 setState(data);
                 setError(null);
+                notifyQuietThresholds(data, triggeredRef.current);
             } catch (err) {
                 if (cancelled) return;
                 setError(err instanceof Error ? err.message : 'unreachable');
@@ -54,6 +59,46 @@ export function useCentralState(intervalMs = 1000): UseCentralStateResult {
     }, [intervalMs, tick]);
 
     return { state, error, loading, refresh: () => setTick((t) => t + 1) };
+}
+
+/**
+ * The UI notices a running session cross its quiet threshold before the
+ * backend's 30s poll cycle would: ask Central to evaluate (and thus remind)
+ * it right now. Fire-and-forget — the periodic poll is the fallback.
+ */
+function notifyQuietThresholds(state: CentralState, triggered: Set<string>): void {
+    for (const entry of Object.values(state.agents ?? {})) {
+        walkSnapshot(entry.snapshot, triggered);
+    }
+    walkSnapshot(state.snapshot, triggered);
+}
+
+function walkSnapshot(nodes: SheetNode[] | undefined, triggered: Set<string>): void {
+    for (const node of nodes ?? []) {
+        const overdue = node.state === 'running' && node.quietSeconds > 0 && node.lastActivityAgo >= node.quietSeconds;
+        if (overdue) {
+            if (!triggered.has(node.sessionID)) {
+                triggered.add(node.sessionID);
+                void evaluateSession(node.sessionID);
+            }
+        } else {
+            triggered.delete(node.sessionID);
+        }
+        walkSnapshot(node.children, triggered);
+    }
+}
+
+/** Asks Central to run the quiet-threshold evaluation for one session now. */
+export async function evaluateSession(sessionID: string): Promise<void> {
+    try {
+        await fetch('/api/session/evaluate', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionID }),
+        });
+    } catch {
+        // Fire-and-forget: the poller re-evaluates on its own schedule.
+    }
 }
 
 /**

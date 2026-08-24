@@ -24,6 +24,7 @@ import {
   type HeartbeatPayload,
   type OCPromptedPayload,
   type RemindAckPayload,
+  type AbortAckPayload,
   type OCRequestAbort,
   type OCRequestGetSession,
   type OCRequestPromptAsync,
@@ -228,16 +229,30 @@ export function wireIncoming(
         type: FRAME.RemindAck,
         id: env.id,
         ts: nowSec(),
-        payload: { sessionID: p.sessionID, requestID: env.id ?? p.requestID },
+        payload: {
+          sessionID: p.sessionID,
+          requestID: env.id ?? p.requestID,
+          bridgeInstanceID: state.identity.bridgeInstanceID,
+        },
       });
     }, env.id);
   });
 
   ws.on(FRAME.Abort, async (env) => {
     const p = env.payload as AbortPayload;
-    tryOrReport(ws, state, "oc.abort_failed", p.sessionID, () =>
-      oc.abortSession(p.sessionID),
-    );
+    return tryOrReport(ws, state, "oc.abort_failed", p.sessionID, async () => {
+      await oc.abortSession(p.sessionID);
+      ws.send<AbortAckPayload>({
+        type: FRAME.AbortAck,
+        id: env.id,
+        ts: nowSec(),
+        payload: {
+          sessionID: p.sessionID,
+          requestID: env.id ?? p.requestID ?? "",
+          bridgeInstanceID: state.identity.bridgeInstanceID,
+        },
+      });
+    }, env.id);
   });
 
   ws.on(FRAME.OCSessionGet, async (env) => {

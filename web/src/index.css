@@ -396,8 +396,17 @@
     font-size: 13px;
 }
 .wg-agent-procs .wg-empty {
-    padding: 20px 16px;
+    padding: 7px 16px 7px 36px;
+    min-height: 80px;
+    display: flex;
+    align-items: center;
+    text-align: left;
+    line-height: 1;
     background: color-mix(in oklab, var(--muted) 60%, transparent);
+}
+.wg-agent-procs .wg-empty > span {
+    vertical-align: middle;
+    line-height: 1;
 }
 
 /* ---------- Help bar ---------- */

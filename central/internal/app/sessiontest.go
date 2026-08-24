@@ -86,11 +86,15 @@ func sessionTestAction(action string) string {
 	case activitylog.ActionSubsessionFinished:
 		return "发现 sub session finished"
 	case activitylog.ActionSendReminding:
-		return "Central 向 Session 发送 reminding"
+		return "Central 向 Session 发送提醒请求"
 	case activitylog.ActionSendRemindingMax:
-		return "Central 向 Session 发送 reminding（达到最大次数）"
+		return "Central 向 Session 发送提醒请求（达到最大次数）"
 	case activitylog.ActionSendAbort:
-		return "Central 向 Session 发送终止信号"
+		return "Central 向 Session 发送终止请求"
+	case activitylog.ActionRemindReceipt:
+		return "Central 收到 Bridge 提醒执行回执"
+	case activitylog.ActionAbortReceipt:
+		return "Central 收到 Bridge 终止执行回执"
 	default:
 		return action
 	}

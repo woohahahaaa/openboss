@@ -28,6 +28,8 @@ import { FRAME, type Envelope, type FrameType, type Part, type SendFrame } from 
 import type {
   WelcomePayload,
   RemindPayload,
+  RemindAckPayload,
+  AbortAckPayload,
   AbortPayload,
   OCRequestGetSession,
   OCRequestStatusGet,
@@ -193,15 +195,15 @@ async function runBridge(): Promise<void> {
   };
 
   wireIncoming(ws, adapter, state, reminderTracker, subscribeRun);
-  const sessionID = process.env["WOGO_BRIDGE_SESSION_ID"];
-  if (sessionID !== undefined && sessionID.length > 0) {
+  const sessionID = discoverSessionID();
+  if (sessionID !== "workbuddy-session" && sessionID.length > 0) {
     void subscribeRun(sessionID);
   }
 
   // The MCP server reads stdin/stdout. The same process owns both the
   // WebSocket and the MCP JSON-RPC channel; tool calls translate to
   // envelopes the daemon pushes to Central.
-  const server = startMcpServer({ send, request });
+  const server = startMcpServer({ send, request, sessionID });
   bag.add(() => process.stdin.pause());
 
   // Install signal handlers — these are what workbuddy sends when it
@@ -376,11 +378,15 @@ function wireIncoming(
         reminderTracker.clear(p.sessionID, p.sessionID);
         throw err;
       }
-      ws.send({
+      ws.send<RemindAckPayload>({
         type: FRAME.RemindAck,
         id: env.id,
         ts: nowSec(),
-        payload: { sessionID: p.sessionID, requestID: env.id ?? p.requestID },
+        payload: {
+          sessionID: p.sessionID,
+          requestID: env.id ?? p.requestID,
+          bridgeInstanceID: state.identity.bridgeInstanceID,
+        },
       });
     }, env.id);
   });
@@ -390,7 +396,17 @@ function wireIncoming(
     void subscribeRun(p.sessionID);
     return tryOrReport(ws, state, "oc.abort_failed", p.sessionID, async () => {
       await adapter.abortSession(p.sessionID);
-    });
+      ws.send<AbortAckPayload>({
+        type: FRAME.AbortAck,
+        id: env.id,
+        ts: nowSec(),
+        payload: {
+          sessionID: p.sessionID,
+          requestID: env.id ?? p.requestID ?? "",
+          bridgeInstanceID: state.identity.bridgeInstanceID,
+        },
+      });
+    }, env.id);
   });
 
   ws.on(FRAME.OCSessionGet, (env) => {
@@ -571,6 +587,30 @@ function discoverServePort(): number {
     // Fall through to 0; caller falls back to DEFAULT_WORKBUDDY_PORT.
   }
   return 0;
+}
+
+// discoverSessionID returns the WorkBuddy run/session id this bridge belongs
+// to. WorkBuddy spawns one `codebuddy --serve --session-id <id>` per session
+// and the MCP child inherits no WOGO_BRIDGE_SESSION_ID env, so the session id
+// is read from the parent command line. Falls back to the env var and then to
+// the placeholder used by host bridges (whose tools are not session-scoped).
+function discoverSessionID(): string {
+  const fromEnv = process.env["WOGO_BRIDGE_SESSION_ID"];
+  if (typeof fromEnv === "string" && fromEnv.length > 0) return fromEnv;
+  if (process.platform !== "darwin" && process.platform !== "linux") {
+    return fromEnv ?? "workbuddy-session";
+  }
+  try {
+    const out = execFileSync("ps", ["-o", "command=", "-p", String(discoverParentPid())], {
+      encoding: "utf8",
+      timeout: 1000,
+    });
+    const m = out.match(/--session-id\s+(\S+)/);
+    if (m !== null && m[1].length > 0) return m[1];
+  } catch {
+    // Fall through to the placeholder.
+  }
+  return "workbuddy-session";
 }
 
 function discoverMainProcessPid(): number {

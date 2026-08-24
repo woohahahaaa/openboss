@@ -81,6 +81,14 @@ type Config struct {
 	OnWogoPause func(protocol.WogoPauseToolPayload)
 	// OnError fires for error frames reported by the bridge.
 	OnError func(protocol.ErrorPayload)
+	// OnRemindReceipt fires when Central receives a RemindAck from a bridge,
+	// confirming it actually injected the reminder prompt. Fires once per ack,
+	// not deduped, so a duplicate broadcast surfaces as multiple receipts.
+	OnRemindReceipt func(sessionID, requestID, bridgeInstanceID string)
+	// OnAbortReceipt fires when Central receives an AbortAck from a bridge,
+	// confirming it actually executed the abort. Same non-deduping contract as
+	// OnRemindReceipt.
+	OnAbortReceipt func(sessionID, requestID, bridgeInstanceID string)
 	// OnDuplicate fires when a second bridge of the same agent registers.
 	OnDuplicate func(previous, incoming protocol.RegisterPayload)
 	// OnDisconnect fires when a bridge connection is torn down.
@@ -1231,9 +1239,21 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 			s.cfg.OnError(p)
 		}
 		s.resolve(c, env)
+	case protocol.FrameRemindAck:
+		var p protocol.RemindAckPayload
+		if decode(env, &p) == nil && s.cfg.OnRemindReceipt != nil {
+			s.cfg.OnRemindReceipt(p.SessionID, p.RequestID, p.BridgeInstanceID)
+		}
+		s.resolve(c, env)
+	case protocol.FrameAbortAck:
+		var p protocol.AbortAckPayload
+		if decode(env, &p) == nil && s.cfg.OnAbortReceipt != nil {
+			s.cfg.OnAbortReceipt(p.SessionID, p.RequestID, p.BridgeInstanceID)
+		}
+		s.resolve(c, env)
 	case protocol.FrameOCSession, protocol.FrameOCStatus,
 		protocol.FrameOCAborted, protocol.FrameOCPrompted,
-		protocol.FrameRemindAck, protocol.FrameWogoPauseAck:
+		protocol.FrameWogoPauseAck:
 		s.resolve(c, env)
 	default:
 		_ = c.send(errorEnvelope("unknown_frame", env.Type))

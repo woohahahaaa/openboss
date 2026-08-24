@@ -113,9 +113,11 @@ func TestSessionTestLogHandler_get_maps_every_public_constant(t *testing.T) {
 		{activitylog.ActionTimeoutNoActivity, "发现 Session 超时无动作"},
 		{activitylog.ActionSubsessionRunning, "发现 sub session running"},
 		{activitylog.ActionSubsessionFinished, "发现 sub session finished"},
-		{activitylog.ActionSendReminding, "Central 向 Session 发送 reminding"},
-		{activitylog.ActionSendRemindingMax, "Central 向 Session 发送 reminding（达到最大次数）"},
-		{activitylog.ActionSendAbort, "Central 向 Session 发送终止信号"},
+		{activitylog.ActionSendReminding, "Central 向 Session 发送提醒请求"},
+		{activitylog.ActionSendRemindingMax, "Central 向 Session 发送提醒请求（达到最大次数）"},
+		{activitylog.ActionSendAbort, "Central 向 Session 发送终止请求"},
+		{activitylog.ActionRemindReceipt, "Central 收到 Bridge 提醒执行回执"},
+		{activitylog.ActionAbortReceipt, "Central 收到 Bridge 终止执行回执"},
 	}
 	results := []struct {
 		raw  string
