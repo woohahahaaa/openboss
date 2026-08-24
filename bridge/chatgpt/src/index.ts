@@ -198,6 +198,7 @@ async function runHookForwarder(): Promise<void> {
         session_id: sessionID,
         cwd: typeof hook.cwd === "string" ? hook.cwd : "",
         model: typeof hook.model === "string" ? hook.model : "",
+        session_name: await resolveSessionName(sessionID),
       }),
       signal: AbortSignal.timeout(3_000),
     });
@@ -205,6 +206,33 @@ async function runHookForwarder(): Promise<void> {
     // Central offline or unreachable: the agent must never be blocked by a
     // failed hook forward, so swallow everything and exit cleanly.
   }
+}
+
+// Codex Desktop persists each conversation's name in
+// ~/.codex/session_index.jsonl as {"id":"...","thread_name":"..."}; the same
+// source its own UI reads, so it is the canonical local title lookup.
+async function resolveSessionName(sessionID: string): Promise<string> {
+  const index = join(homedir(), ".codex", "session_index.jsonl");
+  let raw: string;
+  try {
+    raw = await readFile(index, "utf8");
+  } catch {
+    return "";
+  }
+  let name = "";
+  for (const line of raw.split(/\r?\n/)) {
+    if (line.length === 0) continue;
+    let rec: Record<string, unknown>;
+    try {
+      rec = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (rec.id === sessionID && typeof rec.thread_name === "string" && rec.thread_name !== "") {
+      name = rec.thread_name;
+    }
+  }
+  return name;
 }
 
 // ─────────────────────────────────────────────────────────────

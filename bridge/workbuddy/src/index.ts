@@ -279,6 +279,7 @@ async function runHookForwarder(): Promise<void> {
         session_id: sessionID,
         cwd: typeof hook.cwd === "string" ? hook.cwd : "",
         model: typeof hook.model === "string" ? hook.model : "",
+        session_name: await resolveSessionName(hook),
       }),
       signal: AbortSignal.timeout(3_000),
     });
@@ -286,6 +287,36 @@ async function runHookForwarder(): Promise<void> {
     // Central offline or unreachable: the agent must never be blocked by a
     // failed hook forward, so swallow everything and exit cleanly.
   }
+}
+
+// WorkBuddy appends {"type":"ai-title","aiTitle":"..."} records to the
+// session transcript; that is the canonical local source for the session
+// name (the same mechanism its own UI uses). Scan from the start so the
+// last ai-title record wins, mirroring how Claude Code's custom-title and
+// Codex's session_index.jsonl thread_name are read.
+async function resolveSessionName(hook: Record<string, unknown>): Promise<string> {
+  const transcriptPath = hook.transcript_path;
+  if (typeof transcriptPath !== "string" || transcriptPath === "") return "";
+  let raw: string;
+  try {
+    raw = await readFile(transcriptPath, "utf8");
+  } catch {
+    return "";
+  }
+  let title = "";
+  for (const line of raw.split(/\r?\n/)) {
+    if (line.length === 0) continue;
+    let rec: Record<string, unknown>;
+    try {
+      rec = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (rec.type === "ai-title" && typeof rec.aiTitle === "string" && rec.aiTitle !== "") {
+      title = rec.aiTitle;
+    }
+  }
+  return title;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
