@@ -16,6 +16,7 @@
 // listening — see README.md for the setup.
 
 import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -69,6 +70,13 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.includes("--mcp")) {
     await runBridge();
+    return;
+  }
+  if (args.includes("--hook")) {
+    // Lifecycle hook mode: read the hook JSON from stdin, forward it to
+    // Central over HTTP, and exit. Must stay silent on stdout/stderr —
+    // CodeBuddy parses hook stdout as decision output.
+    await runHookForwarder();
     return;
   }
   if (args.includes("--help") || args.includes("-h")) {
@@ -245,6 +253,39 @@ async function runStandalone(): Promise<void> {
     process.once("SIGINT", () => resolve());
     process.once("SIGTERM", () => resolve());
   });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Lifecycle hook mode (CodeBuddy hooks/hooks.json)
+// ─────────────────────────────────────────────────────────────────────────────
+
+async function runHookForwarder(): Promise<void> {
+  try {
+    let raw = "";
+    try {
+      raw = readFileSync(0, "utf8");
+    } catch {
+      return;
+    }
+    const hook = JSON.parse(raw) as Record<string, unknown>;
+    const sessionID = typeof hook.session_id === "string" ? hook.session_id : "";
+    if (sessionID === "") return;
+    const port = await discoverPort();
+    await fetch(`http://127.0.0.1:${port}/api/bridge/hook?agent=${encodeURIComponent(AGENT_NAME)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        hook_event_name: hook.hook_event_name ?? "",
+        session_id: sessionID,
+        cwd: typeof hook.cwd === "string" ? hook.cwd : "",
+        model: typeof hook.model === "string" ? hook.model : "",
+      }),
+      signal: AbortSignal.timeout(3_000),
+    });
+  } catch {
+    // Central offline or unreachable: the agent must never be blocked by a
+    // failed hook forward, so swallow everything and exit cleanly.
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

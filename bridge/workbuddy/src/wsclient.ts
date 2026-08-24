@@ -37,6 +37,10 @@ export interface WsClientOptions {
 
 const BACKOFF_INITIAL_MS = 500;
 const BACKOFF_MAX_MS = 30_000;
+/** How long to wait for the WebSocket upgrade to complete before tearing the
+ *  half-open connection down. A TCP socket that never fires `open` would
+ *  otherwise leave the bridge unregistered forever. */
+const HANDSHAKE_TIMEOUT_MS = 10_000;
 
 export class WsClient {
   private ws: WebSocket | null = null;
@@ -139,7 +143,20 @@ export class WsClient {
     }
     this.ws = ws;
 
+    // Handshake guard: a connection that never completes the upgrade (e.g.
+    // Central was mid-restart) fires neither `open` nor `close`, so the
+    // bridge would stay half-open forever. Force a retry.
+    const handshakeTimer = setTimeout(() => {
+      try {
+        ws.close();
+      } catch {
+        // Already closing — fine.
+      }
+      this.retrySoon();
+    }, HANDSHAKE_TIMEOUT_MS);
+
     ws.addEventListener("open", () => {
+      clearTimeout(handshakeTimer);
       // Reset backoff — a successful open means the last failure is behind us.
       this.retryDelay = BACKOFF_INITIAL_MS;
       try {

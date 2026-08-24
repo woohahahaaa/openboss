@@ -18,6 +18,12 @@
       "content": "\n# >>> wogo-bridge >>>\n[mcp_servers.wogo]\ncommand = \"node\"\nargs = [\"$HOME/.codex/wogo-bridge/bin/wogo-bridge.js\", \"--mcp\"]\nenabled = true\n# <<< wogo-bridge <<<"
     },
     {
+      "op": "append",
+      "path": "$HOME/.codex/config.toml",
+      "marker": "# >>> wogo-hooks >>>",
+      "content": "\n# >>> wogo-hooks >>>\n[hooks]\nSessionStart = [{ hooks = [{ type = \"command\", command = \"node $HOME/.codex/wogo-bridge/bin/wogo-bridge.js --hook\", timeout = 5 }] }]\nUserPromptSubmit = [{ hooks = [{ type = \"command\", command = \"node $HOME/.codex/wogo-bridge/bin/wogo-bridge.js --hook\", timeout = 5 }] }]\nStop = [{ hooks = [{ type = \"command\", command = \"node $HOME/.codex/wogo-bridge/bin/wogo-bridge.js --hook\", timeout = 5 }] }]\nStopFailure = [{ hooks = [{ type = \"command\", command = \"node $HOME/.codex/wogo-bridge/bin/wogo-bridge.js --hook\", timeout = 5 }] }]\nSessionEnd = [{ hooks = [{ type = \"command\", command = \"node $HOME/.codex/wogo-bridge/bin/wogo-bridge.js --hook\", timeout = 5 }] }]\n# <<< wogo-hooks <<<"
+    },
+    {
       "op": "copyDir",
       "src": "skills/wogo",
       "dst": "$HOME/.codex/skills/wogo"

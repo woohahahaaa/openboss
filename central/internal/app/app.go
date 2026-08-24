@@ -375,6 +375,63 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents})
 	})
+	// POST /api/bridge/hook?agent=<name> — lifecycle events pushed by
+	// agent-native hooks (CodeBuddy/Codex SessionStart, UserPromptSubmit,
+	// Stop, StopFailure, SessionEnd). The hook payload already carries
+	// session_id/cwd, so Central can build the sheet without any SSE
+	// subscription on the bridge side.
+	ws.RegisterHandler("/api/bridge/hook", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		agent := r.URL.Query().Get("agent")
+		if agent == "" {
+			http.Error(w, "agent required", http.StatusBadRequest)
+			return
+		}
+		var payload struct {
+			EventName string `json:"hook_event_name"`
+			SessionID string `json:"session_id"`
+			Cwd       string `json:"cwd"`
+			Model     string `json:"model"`
+			Name      string `json:"session_name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		if payload.EventName == "" || payload.SessionID == "" {
+			http.Error(w, "hook_event_name and session_id required", http.StatusBadRequest)
+			return
+		}
+		now := protocol.Now()
+		switch payload.EventName {
+		case "SessionStart", "UserPromptSubmit":
+			sh.UpsertActiveFor(agent, payload.SessionID, nil, now)
+			if payload.Name != "" {
+				sh.UpdateSessionName(payload.SessionID, payload.Name)
+			}
+			if payload.Model != "" {
+				sh.UpdateSessionModel(payload.SessionID, payload.Model)
+			}
+		case "Stop":
+			sh.Pause(payload.SessionID, now)
+		case "StopFailure":
+			sh.MarkInactivityError(payload.SessionID)
+		case "SessionEnd":
+			sh.MarkArchived(payload.SessionID)
+		default:
+			// Unknown lifecycle event: accept and ignore so bridge scripts
+			// never block on a 4xx from a newly added hook event.
+		}
+		if evaluateSession != nil {
+			evaluateSession(payload.SessionID)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
 	ws.RegisterHandler("/api/select", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)

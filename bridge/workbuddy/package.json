@@ -5,7 +5,7 @@
   "type": "module",
   "main": "bin/wogo-bridge.js",
   "scripts": {
-    "build": "bun build src/index.ts --outfile bin/wogo-bridge.js --target node --format esm --external ws",
+    "build": "bun build src/index.ts --outfile bin/wogo-bridge.js --target node --format esm --external ws --banner \"#!/usr/bin/env node\"",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
