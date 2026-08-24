@@ -15,6 +15,7 @@
 // (each session is a <sessionId>.jsonl file — knowledge-mem verified this
 // path exposes transcript_path, and CodeBuddy persists every session there).
 
+import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -88,9 +89,13 @@ export interface CodeBuddyAdapter {
   health(): Promise<boolean>;
 }
 
-/** Read the password from ~/.codebuddy/settings.json — cbc --serve writes it
- *  there on first start. Returns undefined if the file isn't readable. */
+/** Read the gateway password for cbc --serve. WorkBuddy injects it into the
+ *  environment of every child process (CODEBUDDY_GATEWAY_PASSWORD), falling
+ *  back to ~/.codebuddy/settings.json / ~/.workbuddy/settings.json — cbc
+ *  --serve writes it there on first start. Returns undefined when absent. */
 async function readStoredPassword(): Promise<string | undefined> {
+  const fromEnv = process.env["CODEBUDDY_GATEWAY_PASSWORD"];
+  if (typeof fromEnv === "string" && fromEnv.length > 0) return fromEnv;
   const candidates = [
     join(homedir(), ".codebuddy", "settings.json"),
     join(homedir(), ".workbuddy", "settings.json"),
@@ -341,18 +346,30 @@ export class HttpCodeBuddyAdapter implements CodeBuddyAdapter {
     if (text.length === 0) {
       throw new Error("wogo: promptAsync only supports text parts");
     }
-    // POST /api/v1/runs/:id/follow-up appends a user message to the existing
-    // run; noReply tells the server not to start a new assistant turn.
-    await this.request(
-      "POST",
-      `/api/v1/runs/${encodeURIComponent(id)}/follow-up`,
-      {
-        prompt: text,
-        no_reply: opts?.noReply ?? false,
-        ...(opts?.model !== undefined ? { model: opts.model } : {}),
-        ...(opts?.agent !== undefined ? { agent: opts.agent } : {}),
-      },
-    );
+    // WorkBuddy's serve API has no per-run follow-up route; the documented
+    // way to inject a message is POST /api/v1/runs with the Gateway Protocol
+    // inbound envelope, tying the new run to the target conversation.
+    const messageID = randomUUID();
+    try {
+      await this.request(
+        "POST",
+        `/api/v1/runs`,
+        {
+          id: messageID,
+          type: "message",
+          source: {
+            platform: "generic",
+            sender: { id: "wogo", name: "WOGO" },
+            conversation: { id, type: "direct" },
+          },
+          payload: { text },
+        },
+      );
+    } catch (err) {
+      // A run not found (or an unreachable serve) surfaces here; keep the
+      // original message so the caller can tell the user what happened.
+      throw err;
+    }
     return true;
   }
 

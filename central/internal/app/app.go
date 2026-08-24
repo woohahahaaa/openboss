@@ -417,6 +417,13 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		record := func(action, detail string) {
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, payload.SessionID, action, detail)
 		}
+		// Hook-created sessions never touch a WebSocket, so Central has no
+		// owner/dir route for them. Recording the working directory and agent
+		// lets SendToSession find the session's bridge.
+		if payload.Cwd != "" {
+			ws.SetSessionDir(payload.SessionID, payload.Cwd)
+		}
+		ws.SetSessionAgent(payload.SessionID, agent)
 		// The session name is resolved here, not in the bridge: WorkBuddy
 		// writes the ai-title record asynchronously after the turn starts, so
 		// the hook that fired before the title existed must pick it up on a
@@ -434,18 +441,28 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		name := resolveName()
 		if name == "" && payload.TranscriptPath != "" {
 			// The title may land a few seconds after the event that created
-			// the session; one delayed retry covers that window.
+			// the session (WorkBuddy generates it asynchronously); a short
+			// retry chain covers the delay without holding the hook.
 			tp := payload.TranscriptPath
 			id := payload.SessionID
 			go func() {
-				time.Sleep(5 * time.Second)
-				if n := readTranscriptTitle(tp); n != "" {
-					sh.UpdateSessionName(id, n)
+				for _, delay := range []time.Duration{5 * time.Second, 20 * time.Second, 60 * time.Second} {
+					time.Sleep(delay)
+					if n := readTranscriptTitle(tp); n != "" {
+						sh.UpdateSessionName(id, n)
+						return
+					}
 				}
 			}()
 		}
 		switch payload.EventName {
-		case "SessionStart", "UserPromptSubmit":
+		case "SessionStart", "UserPromptSubmit", "Stop", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStop":
+			// All of these prove the session is alive: the user typed, the
+			// agent is calling tools, or it finished a reply. Stop is NOT a
+			// pause — the conversation is still in use and the quiet clock
+			// keeps ticking until the user actually walks away (reminder
+			// semantics). Paused only ever comes from an explicit wogo_pause
+			// or a polled idle state.
 			sh.UpsertActiveFor(agent, payload.SessionID, nil, now)
 			if payload.Name != "" {
 				sh.UpdateSessionName(payload.SessionID, payload.Name)
@@ -453,24 +470,22 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			if payload.Model != "" {
 				sh.UpdateSessionModel(payload.SessionID, payload.Model)
 			}
-			if payload.EventName == "UserPromptSubmit" && payload.Prompt != "" {
-				record(activitylog.ActionUserInputText, clip(payload.Prompt, 200))
+			switch payload.EventName {
+			case "UserPromptSubmit":
+				if payload.Prompt != "" {
+					record(activitylog.ActionUserInputText, clip(payload.Prompt, 200))
+				}
+			case "PreToolUse":
+				record(activitylog.ActionAgentToolCall, fmt.Sprintf("调用工具 %s%s", payload.ToolName, clipArgs(payload.ToolInput)))
+			case "PostToolUse":
+				record(activitylog.ActionAgentToolCall, fmt.Sprintf("工具 %s 完成", payload.ToolName))
+			case "PostToolUseFailure":
+				record(activitylog.ActionAgentToolCall, fmt.Sprintf("工具 %s 失败", payload.ToolName))
+			case "SubagentStop":
+				record(activitylog.ActionAgentOutputText, "子代理完成")
+			case "Stop":
+				record(activitylog.ActionAgentOutputText, "Agent 回复完成")
 			}
-		case "PreToolUse":
-			sh.EnsureFor(agent, payload.SessionID, nil, now)
-			record(activitylog.ActionAgentToolCall, fmt.Sprintf("调用工具 %s%s", payload.ToolName, clipArgs(payload.ToolInput)))
-		case "PostToolUse":
-			sh.EnsureFor(agent, payload.SessionID, nil, now)
-			record(activitylog.ActionAgentToolCall, fmt.Sprintf("工具 %s 完成", payload.ToolName))
-		case "PostToolUseFailure":
-			sh.EnsureFor(agent, payload.SessionID, nil, now)
-			record(activitylog.ActionAgentToolCall, fmt.Sprintf("工具 %s 失败", payload.ToolName))
-		case "SubagentStop":
-			sh.EnsureFor(agent, payload.SessionID, nil, now)
-			record(activitylog.ActionAgentOutputText, "子代理完成")
-		case "Stop":
-			sh.Pause(payload.SessionID, now)
-			record(activitylog.ActionAgentOutputText, "Agent 回复完成")
 		case "StopFailure":
 			sh.MarkInactivityError(payload.SessionID)
 		case "SessionEnd":
@@ -478,9 +493,6 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		default:
 			// Unknown lifecycle event: accept and ignore so bridge scripts
 			// never block on a 4xx from a newly added hook event.
-		}
-		if evaluateSession != nil {
-			evaluateSession(payload.SessionID)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
@@ -936,7 +948,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			writeJSONError(w, http.StatusBadRequest, "sessionID required")
 			return
 		}
-		err := ws.SendToSession(req.SessionID, protocol.FrameRemind, protocol.RemindPayload{
+		reqID := fmt.Sprintf("test-send-%d", time.Now().UnixNano())
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		_, err := ws.SendToOwnerRequest(ctx, req.SessionID, reqID, protocol.FrameRemind, protocol.RemindPayload{
 			SessionID: req.SessionID,
 			Text:      req.Text,
 		})
@@ -945,7 +960,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			return
 		}
 		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeJSONError(w, http.StatusBadGateway, fmt.Sprintf("发送失败: %v", err))
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "已发送"})

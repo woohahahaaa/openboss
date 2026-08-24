@@ -168,6 +168,10 @@ type Server struct {
 	// the latest event frame), so a reminder can be routed to the exact bridge
 	// that owns the session even when no owner connection is currently known.
 	sessionDir map[string]string
+	// sessionAgent records the agent that reported each session (from bridge
+	// events or agent-native hooks), so frames can fall back to that agent's
+	// bridges when no owner or directory route exists.
+	sessionAgent map[string]string
 
 	// httpRoutes are extra HTTP handlers (e.g. the TUI-client /api routes)
 	// registered via RegisterHandler before Run. Served on the same listener
@@ -198,6 +202,7 @@ func New(cfg Config) *Server {
 		pending:         make(map[string]pendingRequest),
 		sessionOwner:    make(map[string]*conn),
 		sessionDir:      make(map[string]string),
+		sessionAgent:    make(map[string]string),
 		boundPrt:        cfg.Port,
 	}
 }
@@ -751,9 +756,17 @@ func (s *Server) SendToOwner(sessionID, frameType string, payload any) error {
 	// would inject the reminder once per workspace.
 	s.ownerMu.Lock()
 	sessionDir := s.sessionDir[sessionID]
+	sessionAgent := s.sessionAgent[sessionID]
 	s.ownerMu.Unlock()
 	s.mu.RLock()
 	agent, selPID := s.pickAgentAndProcess()
+	if sessionAgent != "" {
+		// Prefer the agent that actually reported the session (hook-created
+		// sessions never go through a bridge), falling back to its selected
+		// process if one is recorded.
+		agent = sessionAgent
+		selPID = s.selectedProcess[selectionKey(agent, "local")]
+	}
 	var target *conn
 	if agent != "" && selPID > 0 {
 		for _, c := range s.active[agent] {
@@ -768,6 +781,24 @@ func (s *Server) SendToOwner(sessionID, frameType string, payload any) error {
 				continue
 			}
 			if sessionDir != "" && c.register.Directory == sessionDir {
+				target = c
+				break
+			}
+			if target == nil {
+				target = c
+			}
+		}
+	} else if agent != "" {
+		// No selected process (or no selection recorded): any bridge of the
+		// agent can forward the frame — prompts are addressed by session ID.
+		// Prefer a session-scoped bridge (registered under the agent's own
+		// workspace dir) over a host/MCP-parent bridge, whose control-plane
+		// port discovery may be wrong.
+		for _, c := range s.active[agent] {
+			if c.register == nil {
+				continue
+			}
+			if strings.Contains(c.register.Directory, agentMarker(agent)) {
 				target = c
 				break
 			}
@@ -814,9 +845,14 @@ func (s *Server) SendToOwnerRequest(ctx context.Context, sessionID, reqID, frame
 func (s *Server) fallbackTarget(sessionID string) *conn {
 	s.ownerMu.Lock()
 	sessionDir := s.sessionDir[sessionID]
+	sessionAgent := s.sessionAgent[sessionID]
 	s.ownerMu.Unlock()
 	s.mu.RLock()
 	agent, selPID := s.pickAgentAndProcess()
+	if sessionAgent != "" {
+		agent = sessionAgent
+		selPID = s.selectedProcess[selectionKey(agent, "local")]
+	}
 	var target *conn
 	if agent != "" && selPID > 0 {
 		for _, c := range s.active[agent] {
@@ -824,6 +860,21 @@ func (s *Server) fallbackTarget(sessionID string) *conn {
 				continue
 			}
 			if sessionDir != "" && c.register.Directory == sessionDir {
+				target = c
+				break
+			}
+			if target == nil {
+				target = c
+			}
+		}
+	} else if agent != "" {
+		// No selected process: any bridge of the reporting agent can serve
+		// the request — prefer a session-scoped bridge over a host bridge.
+		for _, c := range s.active[agent] {
+			if c.register == nil {
+				continue
+			}
+			if strings.Contains(c.register.Directory, agentMarker(agent)) {
 				target = c
 				break
 			}
@@ -897,6 +948,7 @@ func (s *Server) SendToSession(sessionID, frameType string, payload any) error {
 	}
 	s.ownerMu.Lock()
 	sessionDir := s.sessionDir[sessionID]
+	sessionAgent := s.sessionAgent[sessionID]
 	s.ownerMu.Unlock()
 	s.mu.RLock()
 	var target *conn
@@ -910,6 +962,24 @@ func (s *Server) SendToSession(sessionID, frameType string, payload any) error {
 			}
 			if target != nil {
 				break
+			}
+		}
+	}
+	if target == nil && sessionAgent != "" {
+		// Hook-created sessions have no directory route after a restart;
+		// any bridge of the reporting agent can forward the frame. Prefer a
+		// session-scoped bridge over the host bridge for the same reason as
+		// above.
+		for _, c := range s.active[sessionAgent] {
+			if c.register == nil {
+				continue
+			}
+			if strings.Contains(c.register.Directory, agentMarker(sessionAgent)) {
+				target = c
+				break
+			}
+			if target == nil {
+				target = c
 			}
 		}
 	}
@@ -952,6 +1022,25 @@ func (s *Server) setDir(sessionID, directory string) {
 	}
 	s.ownerMu.Lock()
 	s.sessionDir[sessionID] = directory
+	s.ownerMu.Unlock()
+}
+
+// SetSessionDir records the workspace directory a session belongs to so
+// SendToSession/SendToOwner can route frames to the bridge whose registered
+// directory matches — used for sessions created by agent-native hooks that
+// never touch a WebSocket connection.
+func (s *Server) SetSessionDir(sessionID, directory string) {
+	s.setDir(sessionID, directory)
+}
+
+// SetSessionAgent records which agent reported a session, so frames fall back
+// to that agent's bridges when no owner or directory route exists.
+func (s *Server) SetSessionAgent(sessionID, agent string) {
+	if sessionID == "" || agent == "" {
+		return
+	}
+	s.ownerMu.Lock()
+	s.sessionAgent[sessionID] = agent
 	s.ownerMu.Unlock()
 }
 
@@ -1482,4 +1571,17 @@ func isLocalOrigin(origin string) bool {
 		}
 	}
 	return false
+}
+
+// agentMarker returns a substring that distinguishes a session-scoped bridge
+// directory from a host/MCP-parent bridge directory for an agent. WorkBuddy
+// spawns one bridge per session under its own workspace dir; the host bridge
+// lives under a temp CLI-host dir and cannot reliably reach the control plane.
+func agentMarker(agent string) string {
+	switch agent {
+	case "workbuddy":
+		return "WorkBuddy"
+	default:
+		return ""
+	}
 }
