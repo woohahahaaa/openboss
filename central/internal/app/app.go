@@ -392,11 +392,18 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			return
 		}
 		var payload struct {
-			EventName string `json:"hook_event_name"`
-			SessionID string `json:"session_id"`
-			Cwd       string `json:"cwd"`
-			Model     string `json:"model"`
-			Name      string `json:"session_name"`
+			EventName      string `json:"hook_event_name"`
+			SessionID      string `json:"session_id"`
+			Cwd            string `json:"cwd"`
+			Model          string `json:"model"`
+			Name           string `json:"session_name"`
+			TranscriptPath string `json:"transcript_path"`
+			Prompt         string `json:"prompt"`
+			ToolName       string `json:"tool_name"`
+			ToolInput      string `json:"tool_input"`
+			ToolResponse   string `json:"tool_response"`
+			Source         string `json:"source"`
+			Reason         string `json:"reason"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			http.Error(w, "bad body", http.StatusBadRequest)
@@ -407,6 +414,36 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			return
 		}
 		now := protocol.Now()
+		record := func(action, detail string) {
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, payload.SessionID, action, detail)
+		}
+		// The session name is resolved here, not in the bridge: WorkBuddy
+		// writes the ai-title record asynchronously after the turn starts, so
+		// the hook that fired before the title existed must pick it up on a
+		// later event. Re-resolving on every event makes that eventual.
+		resolveName := func() string {
+			name := payload.Name
+			if name == "" && payload.TranscriptPath != "" {
+				name = readTranscriptTitle(payload.TranscriptPath)
+			}
+			if name != "" {
+				sh.UpdateSessionName(payload.SessionID, name)
+			}
+			return name
+		}
+		name := resolveName()
+		if name == "" && payload.TranscriptPath != "" {
+			// The title may land a few seconds after the event that created
+			// the session; one delayed retry covers that window.
+			tp := payload.TranscriptPath
+			id := payload.SessionID
+			go func() {
+				time.Sleep(5 * time.Second)
+				if n := readTranscriptTitle(tp); n != "" {
+					sh.UpdateSessionName(id, n)
+				}
+			}()
+		}
 		switch payload.EventName {
 		case "SessionStart", "UserPromptSubmit":
 			sh.UpsertActiveFor(agent, payload.SessionID, nil, now)
@@ -416,8 +453,24 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			if payload.Model != "" {
 				sh.UpdateSessionModel(payload.SessionID, payload.Model)
 			}
+			if payload.EventName == "UserPromptSubmit" && payload.Prompt != "" {
+				record(activitylog.ActionUserInputText, clip(payload.Prompt, 200))
+			}
+		case "PreToolUse":
+			sh.EnsureFor(agent, payload.SessionID, nil, now)
+			record(activitylog.ActionAgentToolCall, fmt.Sprintf("调用工具 %s%s", payload.ToolName, clipArgs(payload.ToolInput)))
+		case "PostToolUse":
+			sh.EnsureFor(agent, payload.SessionID, nil, now)
+			record(activitylog.ActionAgentToolCall, fmt.Sprintf("工具 %s 完成", payload.ToolName))
+		case "PostToolUseFailure":
+			sh.EnsureFor(agent, payload.SessionID, nil, now)
+			record(activitylog.ActionAgentToolCall, fmt.Sprintf("工具 %s 失败", payload.ToolName))
+		case "SubagentStop":
+			sh.EnsureFor(agent, payload.SessionID, nil, now)
+			record(activitylog.ActionAgentOutputText, "子代理完成")
 		case "Stop":
 			sh.Pause(payload.SessionID, now)
+			record(activitylog.ActionAgentOutputText, "Agent 回复完成")
 		case "StopFailure":
 			sh.MarkInactivityError(payload.SessionID)
 		case "SessionEnd":
@@ -1665,4 +1718,51 @@ func (s *wsSender) SendAbort(ctx context.Context, sessionID string) error {
 		s.logf("send abort %s: %v", sessionID, err)
 	}
 	return err
+}
+
+// clip truncates s to at most max runes, appending an ellipsis when cut.
+func clip(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "…"
+}
+
+// clipArgs renders tool arguments for the activity log: stripped to one line
+// and truncated so log entries stay readable regardless of payload size.
+func clipArgs(s string) string {
+	if s == "" {
+		return ""
+	}
+	one := strings.ReplaceAll(s, "\n", " ")
+	return " " + clip(one, 120)
+}
+
+// readTranscriptTitle scans a WorkBuddy session transcript for the latest
+// {"type":"ai-title","aiTitle":"..."} record — the canonical local source of
+// the session name (the same mechanism WorkBuddy's own UI uses). Returns ""
+// when the file is missing or no title exists yet.
+func readTranscriptTitle(path string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	title := ""
+	for _, line := range strings.Split(string(raw), "\n") {
+		if len(line) == 0 {
+			continue
+		}
+		var rec struct {
+			Type    string `json:"type"`
+			AITitle string `json:"aiTitle"`
+		}
+		if json.Unmarshal([]byte(line), &rec) != nil {
+			continue
+		}
+		if rec.Type == "ai-title" && rec.AITitle != "" {
+			title = rec.AITitle
+		}
+	}
+	return title
 }

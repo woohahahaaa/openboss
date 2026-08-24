@@ -267,10 +267,28 @@ async function runHookForwarder(): Promise<void> {
     } catch {
       return;
     }
+    // Debug aid: dump the raw hook payload once per session.
+    if (process.env["WOGO_HOOK_DEBUG"] === "1") {
+      try {
+        const { appendFileSync } = await import("node:fs");
+        appendFileSync(join(homedir(), ".wogo", "hook-input.log"), raw + "\n");
+      } catch {
+        // Debug-only; ignore failures.
+      }
+    }
     const hook = JSON.parse(raw) as Record<string, unknown>;
     const sessionID = typeof hook.session_id === "string" ? hook.session_id : "";
     if (sessionID === "") return;
     const port = await discoverPort();
+    const stringify = (v: unknown): string => {
+      if (typeof v === "string") return v;
+      if (v === undefined || v === null) return "";
+      try {
+        return JSON.stringify(v);
+      } catch {
+        return "";
+      }
+    };
     await fetch(`http://127.0.0.1:${port}/api/bridge/hook?agent=${encodeURIComponent(AGENT_NAME)}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -279,7 +297,13 @@ async function runHookForwarder(): Promise<void> {
         session_id: sessionID,
         cwd: typeof hook.cwd === "string" ? hook.cwd : "",
         model: typeof hook.model === "string" ? hook.model : "",
-        session_name: await resolveSessionName(hook),
+        transcript_path: typeof hook.transcript_path === "string" ? hook.transcript_path : "",
+        prompt: stringify(hook.prompt),
+        tool_name: typeof hook.tool_name === "string" ? hook.tool_name : "",
+        tool_input: stringify(hook.tool_input),
+        tool_response: stringify(hook.tool_response),
+        source: typeof hook.source === "string" ? hook.source : "",
+        reason: typeof hook.reason === "string" ? hook.reason : "",
       }),
       signal: AbortSignal.timeout(3_000),
     });
@@ -291,33 +315,10 @@ async function runHookForwarder(): Promise<void> {
 
 // WorkBuddy appends {"type":"ai-title","aiTitle":"..."} records to the
 // session transcript; that is the canonical local source for the session
-// name (the same mechanism its own UI uses). Scan from the start so the
-// last ai-title record wins, mirroring how Claude Code's custom-title and
-// Codex's session_index.jsonl thread_name are read.
-async function resolveSessionName(hook: Record<string, unknown>): Promise<string> {
-  const transcriptPath = hook.transcript_path;
-  if (typeof transcriptPath !== "string" || transcriptPath === "") return "";
-  let raw: string;
-  try {
-    raw = await readFile(transcriptPath, "utf8");
-  } catch {
-    return "";
-  }
-  let title = "";
-  for (const line of raw.split(/\r?\n/)) {
-    if (line.length === 0) continue;
-    let rec: Record<string, unknown>;
-    try {
-      rec = JSON.parse(line) as Record<string, unknown>;
-    } catch {
-      continue;
-    }
-    if (rec.type === "ai-title" && typeof rec.aiTitle === "string" && rec.aiTitle !== "") {
-      title = rec.aiTitle;
-    }
-  }
-  return title;
-}
+// name (the same mechanism its own UI uses). Central resolves the name from
+// transcript_path on every hook event so an asynchronously generated title
+// is picked up by the next event.
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared wiring
