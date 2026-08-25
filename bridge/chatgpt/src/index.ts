@@ -18,7 +18,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { FRAME, type Envelope, type FrameType } from "./protocol/protocol.js";
+import { FRAME, type Envelope, type FrameType, type OCSession, type OCRequestGetSession } from "./protocol/protocol.js";
 import { replyUnsupportedCentralCommand } from "./central-capabilities.js";
 import { DisposeBag } from "./disposable.js";
 import { BridgeState } from "./state.js";
@@ -194,16 +194,14 @@ async function runHookForwarder(): Promise<void> {
     if (sessionID === "") return;
     const eventName = typeof hook.hook_event_name === "string" ? hook.hook_event_name : "";
     const cwd = typeof hook.cwd === "string" ? hook.cwd : "";
-    // SessionStart: record the active session so MCP tools (wogo, wogo_pause)
-    // in a separate process can target it — Codex does not set a per-session
-    // env on MCP children, mirroring the codex-plugin-cc session tracking.
-    if (eventName === "SessionStart") {
-      try {
-        const { writeFileSync } = await import("node:fs");
-        writeFileSync(SESSION_FILE, JSON.stringify({ sessionID, cwd, ts: Date.now() }));
-      } catch {
-        // Best-effort: tools fall back to the placeholder otherwise.
-      }
+    // Record the active session on every event so the MCP process (a separate
+    // long-lived child) can answer Central's poll: the session stays alive as
+    // long as hooks keep arriving. Mirrors the codex-plugin-cc session file.
+    try {
+      const { writeFileSync } = await import("node:fs");
+      writeFileSync(SESSION_FILE, JSON.stringify({ sessionID, cwd, ts: Date.now() }));
+    } catch {
+      // Best-effort: tools fall back to the placeholder otherwise.
     }
     const port = await discoverPort();
     const stringify = (v: unknown): string => {
@@ -302,13 +300,49 @@ function wireIncoming(ws: WsClient, state: BridgeState): void {
 
   const unsupported = (env: Envelope): void => replyUnsupportedCentralCommand({ send: (frame) => ws.send(frame) }, env);
 
-  ws.on(FRAME.OCSessionGet, unsupported);
+  // Central polls every sheet session; answer "alive" for the session the
+  // hooks most recently touched so a running chatgpt session is not pruned.
+  ws.on(FRAME.OCSessionGet, (env) => {
+    const p = env.payload as OCRequestGetSession;
+    void (async () => {
+      try {
+        let session: OCSession | undefined;
+        const active = readSessionFile();
+        if (active !== null && active.sessionID === p.sessionID) {
+          session = { id: p.sessionID, title: await resolveSessionName(p.sessionID) };
+        }
+        ws.send({
+          type: FRAME.OCSession,
+          id: env.id,
+          ts: nowSec(),
+          payload: { requestID: p.requestID, ...(session ? { session } : {}) },
+        });
+      } catch {
+        ws.send({ type: FRAME.OCSession, id: env.id, ts: nowSec(), payload: { requestID: p.requestID } });
+      }
+    })();
+  });
   ws.on(FRAME.OCStatusGet, unsupported);
   ws.on(FRAME.OCSessionList, unsupported);
   ws.on(FRAME.Remind, unsupported);
   ws.on(FRAME.Abort, unsupported);
   ws.on(FRAME.OCAbort, unsupported);
   ws.on(FRAME.OCPrompt, unsupported);
+}
+
+function readSessionFile(): { sessionID: string; cwd: string; ts: number } | null {
+  try {
+    const raw = readFileSync(SESSION_FILE, "utf8");
+    const parsed = JSON.parse(raw) as { sessionID?: unknown; cwd?: unknown; ts?: unknown };
+    if (typeof parsed.sessionID !== "string" || parsed.sessionID === "") return null;
+    return {
+      sessionID: parsed.sessionID,
+      cwd: typeof parsed.cwd === "string" ? parsed.cwd : "",
+      ts: typeof parsed.ts === "number" ? parsed.ts : 0,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function nowSec(): number {
