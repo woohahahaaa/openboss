@@ -14,11 +14,12 @@
 
 import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { FRAME, type Envelope, type FrameType, type OCSession, type OCRequestGetSession } from "./protocol/protocol.js";
+import { FRAME, type Envelope, type FrameType, type OCSession, type OCRequestGetSession, type OCRequestPromptAsync, type RemindAckPayload, type RemindPayload } from "./protocol/protocol.js";
 import { replyUnsupportedCentralCommand } from "./central-capabilities.js";
 import { DisposeBag } from "./disposable.js";
 import { BridgeState } from "./state.js";
@@ -36,7 +37,7 @@ const ENV_PORT = "WOGO_PORT";
  *  MCP tool invocations (a different process) can target it. */
 const SESSION_FILE = join(homedir(), ".codex", "wogo-session.json");
 
-const ABILITIES = ["tools.wogo", "tools.wogo_pause"] as const;
+const ABILITIES = ["tools.wogo", "tools.wogo_pause", "oc.prompt_async"] as const;
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -324,10 +325,43 @@ function wireIncoming(ws: WsClient, state: BridgeState): void {
   });
   ws.on(FRAME.OCStatusGet, unsupported);
   ws.on(FRAME.OCSessionList, unsupported);
-  ws.on(FRAME.Remind, unsupported);
+  // ChatGPT exposes no control-plane to push a message into the desktop
+  // conversation; surface reminders as a macOS notification instead, and
+  // acknowledge so Central records a successful delivery.
+  ws.on(FRAME.Remind, (env) => {
+    const p = env.payload as RemindPayload;
+    void (async () => {
+      await notifyUser("WOGO 提醒", p.text);
+      ws.send({
+        type: FRAME.RemindAck,
+        id: env.id,
+        ts: nowSec(),
+        payload: { sessionID: p.sessionID, requestID: p.requestID, bridgeInstanceID: state.identity.bridgeInstanceID } satisfies RemindAckPayload,
+      });
+    })();
+  });
+  ws.on(FRAME.OCPrompt, (env) => {
+    const p = env.payload as OCRequestPromptAsync;
+    void (async () => {
+      const text = (p.parts ?? []).map((part) => ("text" in part ? String(part.text) : "")).filter(Boolean).join("\n");
+      await notifyUser("WOGO 消息", text);
+      ws.send({ type: FRAME.OCPrompted, id: env.id, ts: nowSec(), payload: { sessionID: p.sessionID, requestID: p.requestID } });
+    })();
+  });
   ws.on(FRAME.Abort, unsupported);
   ws.on(FRAME.OCAbort, unsupported);
-  ws.on(FRAME.OCPrompt, unsupported);
+}
+
+function notifyUser(title: string, body: string): Promise<void> {
+  return new Promise((resolve) => {
+    const safeTitle = title.replace(/"/g, "'");
+    const safeBody = body.replace(/"/g, "'").slice(0, 400);
+    try {
+      execFile("osascript", ["-e", `display notification "${safeBody}" with title "${safeTitle}"`], () => resolve());
+    } catch {
+      resolve();
+    }
+  });
 }
 
 function readSessionFile(): { sessionID: string; cwd: string; ts: number } | null {
