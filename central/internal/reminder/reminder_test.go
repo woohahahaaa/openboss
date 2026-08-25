@@ -17,7 +17,7 @@ type fakeSender struct {
 	abortErr  error
 }
 
-func (f *fakeSender) SendRemind(_ context.Context, sessionID, text string) error {
+func (f *fakeSender) SendRemind(_ context.Context, sessionID, text string, _ int64) error {
 	f.reminds <- sessionID + "|" + text
 	return f.remindErr
 }

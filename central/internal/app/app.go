@@ -80,6 +80,7 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/port"
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 	"github.com/woohahahaaa/wogo/central/internal/reminder"
+	"github.com/woohahahaaa/wogo/central/internal/reminderstate"
 	"github.com/woohahahaaa/wogo/central/internal/runtime"
 	"github.com/woohahahaaa/wogo/central/internal/sheet"
 	"github.com/woohahahaaa/wogo/central/internal/wsserver"
@@ -180,6 +181,23 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	sh := sheet.New(cfg.QuietDefaultMin, ov)
 	sh.SetPauseHoldSec(cfg.PauseGraceMin * 60)
 
+	// 4a. Reminder cooldown persistence. The sheet is in-memory, so without a
+	// file mirror a restart would forget which sessions were just reminded and
+	// re-remind them immediately once they re-qualify as quiet. Every
+	// lastRemindedAt/count mutation is mirrored here and restored when a
+	// session reappears (see restoreReminderFromStore).
+	rsPath := filepath.Join(home, ".wogo", reminderstate.FileName)
+	rsStore, err := reminderstate.New(rsPath)
+	if err != nil {
+		return fmt.Errorf("init reminderstate: %w", err)
+	}
+	sh.SetReminderSink(func(id string, lastRemindedAt int64, count int) {
+		if err := rsStore.Set(id, lastRemindedAt, count); err != nil {
+			logf("reminderstate: persist %s: %v", id, err)
+		}
+	})
+	restoreReminder := restoreReminderFromStore(sh, rsStore)
+
 	errCh := make(chan string, 32)
 
 	// 4b. Session-test event log. Keyed by sessionID and independent of the
@@ -231,6 +249,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		},
 		OnActive: func(p protocol.ActivePayload, agent string) {
 			handleActive(p, agent, sh, sessLog, cfg.ReminderLimit)
+			// Seed the reminder cooldown from persisted state on first
+			// reappearance after a restart (no-op otherwise).
+			restoreReminder(p.SessionID)
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
 			}
@@ -1169,6 +1190,30 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	return nil
 }
 
+// restoreReminderFromStore returns a one-shot callback that seeds a session's
+// reminder cooldown from persisted state when it first reappears after a
+// restart. Sessions whose cooldown is still active (lastRemindedAt within the
+// quiet window) must not be re-reminded immediately; without this restore the
+// sheet would start every session at zero and the poller would dispatch a
+// fresh reminder on the next cycle.
+func restoreReminderFromStore(sh *sheet.Sheet, rs *reminderstate.Store) func(id string) {
+	return func(id string) {
+		if id == "" {
+			return
+		}
+		lastAt, count, ok := rs.Last(id)
+		if !ok || lastAt <= 0 {
+			return
+		}
+		// If this process already reminded the session, the in-memory value is
+		// fresher than the file; keep it.
+		if curLast, _ := sh.ReminderState(id); curLast >= lastAt {
+			return
+		}
+		sh.RestoreReminder(id, lastAt, count)
+	}
+}
+
 func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessLog *EventLog, reminderLimits ...int) {
 	reminderLimit := 0
 	if len(reminderLimits) > 0 {
@@ -1683,12 +1728,13 @@ type wsSender struct {
 
 // SendRemind dispatches a FrameRemind to the bridge that owns the session so
 // a multi-workspace process injects it exactly once.
-func (s *wsSender) SendRemind(ctx context.Context, sessionID, text string) error {
+func (s *wsSender) SendRemind(ctx context.Context, sessionID, text string, suppressUntil int64) error {
 	reqID := uuid.NewString()
-	_, err := s.ws.SendToOwnerRequest(ctx, sessionID, reqID, protocol.FrameRemind, protocol.RemindPayload{
-		SessionID: sessionID,
-		Text:      text,
-		RequestID: reqID,
+	err := s.ws.SendToOwner(sessionID, protocol.FrameRemind, protocol.RemindPayload{
+		SessionID:     sessionID,
+		Text:          text,
+		RequestID:     reqID,
+		SuppressUntil: suppressUntil,
 	})
 	if err != nil {
 		s.logf("send remind %s: %v", sessionID, err)
@@ -1767,6 +1813,10 @@ func terminateWithGrace(runner installer.Runner, pid int) error {
 }
 
 // SendAbort dispatches a FrameAbort to the bridge that owns the session.
+// Fire-and-forget (SendToOwner): the send activity entry is recorded by the
+// caller right after this returns, and the bridge's AbortAck arrives later,
+// so the receipt entry always ends up AFTER the send entry in the activity
+// log — matching chronological order under the newest-first UI convention.
 func (s *wsSender) SendAbort(ctx context.Context, sessionID string) error {
 	reqID := uuid.NewString()
 	err := s.ws.SendToOwner(sessionID, protocol.FrameAbort, protocol.AbortPayload{

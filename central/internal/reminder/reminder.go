@@ -30,7 +30,9 @@ const (
 // Sender is the narrow view the Queue needs on the bridge connection.
 type Sender interface {
 	// SendRemind dispatches a remind frame to the bridge for the session.
-	SendRemind(ctx context.Context, sessionID, text string) error
+	// suppressUntil is the unix-seconds cooldown deadline: the bridge must not
+	// execute another reminder for the session before it (duplicate-guard).
+	SendRemind(ctx context.Context, sessionID, text string, suppressUntil int64) error
 	// SendAbort dispatches an abort frame to the bridge for the session.
 	SendAbort(ctx context.Context, sessionID string) error
 }
@@ -230,8 +232,13 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 
 	text := ReminderText(q.tpl, node.QuietSeconds, nextCount, q.limit, "none")
 
+	// The bridge duplicate-guard window: no further reminder for this session
+	// may be executed before now + the session's own quiet threshold. The
+	// cooldown follows the user's custom /wogo N value (node.QuietSeconds).
+	suppressUntil := q.now().Unix() + int64(node.QuietSeconds)
+
 	sendCtx, sendCancel := context.WithTimeout(ctx, 10*time.Second)
-	if err := q.sender.SendRemind(sendCtx, sessionID, text); err != nil {
+	if err := q.sender.SendRemind(sendCtx, sessionID, text, suppressUntil); err != nil {
 		sendCancel()
 		q.recordFailure(sessionID, err)
 		q.recordActivity(sessionID, q.remindAction(nextCount), activitylog.ResultFailure, err.Error())

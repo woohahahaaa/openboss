@@ -92,7 +92,7 @@ func (l *Log) Record(record Record) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.nextID++
-	entry := Entry{ID: l.nextID, Timestamp: time.Now().Unix(), Origin: record.Origin, Action: record.Action, Result: record.Result, Detail: record.Detail, Snapshot: record.Snapshot}
+	entry := Entry{ID: l.nextID, Timestamp: time.Now().UnixMilli(), Origin: record.Origin, Action: record.Action, Result: record.Result, Detail: record.Detail, Snapshot: record.Snapshot}
 	entries := append(l.sessions[record.SessionID], entry)
 	if len(entries) > 200 {
 		entries = append([]Entry(nil), entries[len(entries)-200:]...)

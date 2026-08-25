@@ -105,6 +105,11 @@ type Sheet struct {
 	defaultQuiet func() int
 	nowFn        func() int64
 	pauseHoldSec int
+	// reminderSink, when set, is called after every reminder-cooldown mutation
+	// so a caller can persist lastRemindedAt/count across restarts. It receives
+	// the sessionID plus the mutated node values. Called with the sheet lock
+	// held, so it MUST NOT call back into s. nil disables persistence.
+	reminderSink func(id string, lastRemindedAt int64, count int)
 }
 
 // New constructs an empty Sheet. quietDefaultMin is the fallback threshold
@@ -154,6 +159,40 @@ func (s *Sheet) SetNowFn(fn func() int64) {
 		fn = func() int64 { return time.Now().Unix() }
 	}
 	s.nowFn = fn
+}
+
+// SetReminderSink installs a callback invoked after every reminder-cooldown
+// mutation (SetLastRemindedAt, IncReminderedCount, ResetReminder). It is the
+// persistence hook: it fires with the node's post-mutation lastRemindedAt and
+// count so a caller can mirror the cooldown to disk and survive a restart.
+// Pass nil to disable. The callback runs with the sheet lock held and must
+// not call back into the Sheet.
+func (s *Sheet) SetReminderSink(fn func(id string, lastRemindedAt int64, count int)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reminderSink = fn
+}
+
+// ReminderState returns the current cooldown values for a session.
+func (s *Sheet) ReminderState(id string) (lastRemindedAt int64, count int) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if n, ok := s.index[id]; ok {
+		return n.LastRemindedAt, n.ReminderedCount
+	}
+	return 0, 0
+}
+
+// RestoreReminder seeds the cooldown anchor and count for a session, typically
+// from persisted state after a restart when the session first reappears. It is
+// the complement of the reminder sink. Does not re-invoke the sink.
+func (s *Sheet) RestoreReminder(id string, lastRemindedAt int64, count int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.LastRemindedAt = lastRemindedAt
+		n.ReminderedCount = count
+	}
 }
 
 // SetLastActivityAt overwrites the node's last-activity timestamp. Exposed
@@ -624,6 +663,7 @@ func (s *Sheet) SetLastRemindedAt(id string, at int64) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.LastRemindedAt = at
+		s.fireReminderSinkLocked(id, n)
 	}
 }
 
@@ -735,13 +775,24 @@ func (s *Sheet) Revive(id string) {
 // ResetReminder clears the reminder counter for a session. This is the
 // standalone "reset reminding count" action, separated from Revive: the
 // caller decides which events qualify (user message, tool call) instead of
-// every activity resetting the episode.
+// every activity resetting the episode. The cooldown anchor (LastRemindedAt)
+// is deliberately kept: resetting the count restarts the reminder episode,
+// but a steady stream of tool calls must not reset the cooldown clock, or a
+// quiet session would be re-reminded on every poll.
 func (s *Sheet) ResetReminder(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.ReminderedCount = 0
-		n.LastRemindedAt = 0
+		s.fireReminderSinkLocked(id, n)
+	}
+}
+
+// fireReminderSinkLocked invokes the persistence sink with the node's current
+// cooldown values. Caller must hold s.mu; the sink may not call into s.
+func (s *Sheet) fireReminderSinkLocked(id string, n *Node) {
+	if s.reminderSink != nil {
+		s.reminderSink(id, n.LastRemindedAt, n.ReminderedCount)
 	}
 }
 

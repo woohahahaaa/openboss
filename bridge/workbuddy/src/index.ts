@@ -360,6 +360,12 @@ function wireIncoming(
   reminderTracker: ReminderCorrelationTracker,
   subscribeRun: (runID: string) => Promise<void>,
 ): void {
+  // Last executed cooldown deadline per session (unix seconds). Once a remind
+  // has been executed for a session, any further remind frame inside the
+  // window (before suppressUntil) is a duplicate and is dropped — a Central
+  // that lost its own cooldown state must not make the bridge repeat itself.
+  const suppressUntilBySession = new Map<string, number>();
+
   ws.on(FRAME.Welcome, (env) => {
     const p = env.payload as WelcomePayload;
     state.setOnline(p.token);
@@ -367,6 +373,20 @@ function wireIncoming(
 
   ws.on(FRAME.Remind, (env) => {
     const p = env.payload as RemindPayload;
+    const now = Math.floor(Date.now() / 1000);
+    const stored = suppressUntilBySession.get(p.sessionID) ?? 0;
+    if (stored > now) {
+      if ((p.suppressUntil ?? 0) > stored) {
+        suppressUntilBySession.set(p.sessionID, p.suppressUntil ?? stored);
+      }
+      return;
+    }
+    if (suppressUntilBySession.size > 256) {
+      for (const [sid, until] of suppressUntilBySession) {
+        if (until <= now) suppressUntilBySession.delete(sid);
+      }
+    }
+    suppressUntilBySession.set(p.sessionID, p.suppressUntil ?? now);
     void subscribeRun(p.sessionID);
     return tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
       reminderTracker.register(p.sessionID, p.text, p.sessionID);

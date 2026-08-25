@@ -1037,8 +1037,24 @@ function wireIncoming(ws, oc, state, reminderTracker) {
   ws.on(FRAME.Welcome, (env) => {
     state.setOnline(env.payload.token);
   });
+  const suppressUntilBySession = new Map;
   ws.on(FRAME.Remind, async (env) => {
     const p = env.payload;
+    const now = Math.floor(Date.now() / 1000);
+    const stored = suppressUntilBySession.get(p.sessionID) ?? 0;
+    if (stored > now) {
+      if ((p.suppressUntil ?? 0) > stored) {
+        suppressUntilBySession.set(p.sessionID, p.suppressUntil ?? stored);
+      }
+      return;
+    }
+    if (suppressUntilBySession.size > 256) {
+      for (const [sid, until] of suppressUntilBySession) {
+        if (until <= now)
+          suppressUntilBySession.delete(sid);
+      }
+    }
+    suppressUntilBySession.set(p.sessionID, p.suppressUntil ?? now);
     return tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
       const target = await oc.resolveSessionTarget(p.sessionID);
       reminderTracker.register(p.sessionID, p.text);

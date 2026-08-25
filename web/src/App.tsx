@@ -21,7 +21,7 @@ import {
 } from '@/lib/central';
 import { NotificationsProvider, useNotifications } from '@/lib/notifications';
 import { processLocation, processLocationLabel } from '@/lib/types';
-import type { ProcessLocation, ProcessSummary } from '@/lib/types';
+import type { ProcessLocation, ProcessSummary, AgentInfo } from '@/lib/types';
 
 type ModalKind = 'settings' | 'notifications' | null;
 
@@ -134,6 +134,17 @@ function AppInner() {
         });
     };
 
+// Switch the right pane to the clicked agent's currently monitored process.
+// Unlike handleProposeProcess this never changes the server-side selection,
+// so no confirmation modal is needed.
+const handleSelectAgent = (info: AgentInfo) => {
+        const pid = info.selectedPID;
+        if (!pid || pid <= 0) return;
+        const location: ProcessLocation = info.selectedLocation === 'lan' ? 'lan' : 'local';
+        persistSelectedView(info.name, location, pid);
+        refresh();
+    };
+
     const handleSaveSession = async (updates: SessionEditUpdates) => {
         const body = JSON.stringify({
             sessionID: updates.sessionID,
@@ -184,6 +195,7 @@ function AppInner() {
                 <AgentSidebar
                     agents={agents}
                     onProposeProcess={handleProposeProcess}
+                    onSelectAgent={handleSelectAgent}
                     onOpenSettings={() => setModal('settings')}
                     expandedAgent={expandedAgent}
                     onToggleAgent={handleToggleAgent}

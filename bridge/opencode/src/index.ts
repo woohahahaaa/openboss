@@ -206,8 +206,33 @@ export function wireIncoming(
     state.setOnline((env.payload as WelcomePayload).token);
   });
 
+  // Last executed cooldown deadline per session (unix seconds). Once a remind
+  // has been executed for a session, any further remind frame inside the
+  // window (before suppressUntil) is a duplicate and is dropped — a Central
+  // that lost its own cooldown state must not make the bridge repeat itself.
+  const suppressUntilBySession = new Map<string, number>();
+
   ws.on(FRAME.Remind, async (env) => {
     const p = env.payload as RemindPayload;
+    const now = Math.floor(Date.now() / 1000);
+    const stored = suppressUntilBySession.get(p.sessionID) ?? 0;
+    if (stored > now) {
+      // The session is already inside a window in which the bridge executed a
+      // reminder. Extend the deadline if Central carries a later one, then
+      // drop this duplicate.
+      if ((p.suppressUntil ?? 0) > stored) {
+        suppressUntilBySession.set(p.sessionID, p.suppressUntil ?? stored);
+      }
+      return;
+    }
+    // Guard the map against unbounded growth: drop every expired entry.
+    if (suppressUntilBySession.size > 256) {
+      for (const [sid, until] of suppressUntilBySession) {
+        if (until <= now) suppressUntilBySession.delete(sid);
+      }
+    }
+    // Execute this reminder; the cooldown window starts now.
+    suppressUntilBySession.set(p.sessionID, p.suppressUntil ?? now);
     return tryOrReport(ws, state, "oc.prompt_async_failed", p.sessionID, async () => {
       // Answer with the model the user was last chatting with, not the
       // server default. resolveSessionTarget is best-effort: if it finds

@@ -8,6 +8,7 @@ import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 interface AgentSidebarProps {
     agents: AgentInfo[];
     onProposeProcess: (agent: string, location: ProcessLocation, pid: number) => void;
+    onSelectAgent: (agent: AgentInfo) => void;
     onOpenSettings: () => void;
     expandedAgent: string | null;
     onToggleAgent: (name: string) => void;
@@ -16,6 +17,7 @@ interface AgentSidebarProps {
 export function AgentSidebar({
     agents,
     onProposeProcess,
+    onSelectAgent,
     onOpenSettings,
     expandedAgent,
     onToggleAgent,
@@ -56,7 +58,10 @@ export function AgentSidebar({
                                 <div key={agent.name} className="wg-agent">
                                     <div
                                         className="wg-agent-head"
-                                        onClick={() => toggle(agent.name)}
+                                        onClick={() => {
+                                            toggle(agent.name);
+                                            onSelectAgent(agent);
+                                        }}
                                     >
                                         <span className={`wg-agent-caret ${isOpen ? 'open' : ''}`}>
                                             <ChevronRightIcon className="size-3.5" />

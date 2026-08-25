@@ -10,9 +10,9 @@ import { useNotifications } from '@/lib/notifications';
 const POLL_MS = 1000;
 
 function formatTimestamp(ts: number): string {
-    const d = new Date(ts * 1000);
+    const d = new Date(ts); // epoch milliseconds from the backend entry timestamp.
     const pad = (n: number) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds())}`;
 }
 
 /**

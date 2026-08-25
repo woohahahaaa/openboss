@@ -183,6 +183,10 @@ export interface RemindPayload {
   sessionID: string;
   text: string;
   requestID: string;
+  /** Unix-seconds cooldown deadline: the bridge must not execute another
+   *  reminder for this session before it. Omit when Central sends without a
+   *  deadline. */
+  suppressUntil?: number;
 }
 
 export interface RemindAckPayload {

@@ -234,6 +234,11 @@ type RemindPayload struct {
 	SessionID string `json:"sessionID"`
 	Text      string `json:"text"`
 	RequestID string `json:"requestID"`
+	// SuppressUntil is the unix-seconds cooldown deadline for this session:
+	// the bridge must not execute another reminder for the session before this
+	// instant. The bridge keeps the latest deadline seen per session and drops
+	// duplicate remind frames inside the window.
+	SuppressUntil int64 `json:"suppressUntil,omitempty"`
 }
 
 // RemindAckPayload confirms that Bridge accepted and executed the reminder

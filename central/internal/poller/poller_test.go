@@ -497,7 +497,7 @@ type recordingSender struct {
 	aborts  chan string
 }
 
-func (s *recordingSender) SendRemind(_ context.Context, sessionID, _ string) error {
+func (s *recordingSender) SendRemind(_ context.Context, sessionID, _ string, _ int64) error {
 	s.reminds <- sessionID
 	return nil
 }
