@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChevronRightIcon, SettingsIcon } from 'lucide-react';
 import type { AgentInfo } from '@/lib/types';
-import { formatStartTime } from '@/lib/types';
+import { formatStartTime, hostLabel } from '@/lib/types';
 import type { ProcessSummary } from '@/lib/types';
 import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 
@@ -102,7 +102,7 @@ export function AgentSidebar({
                                                     if (grouped.length === 0) return [];
                                                     return [
                                                         <div key={`${agent.name}-${group.groupID}`} className="wg-proc-location">
-                                                            {group.hostID === 'local' || group.hostID === '本机' ? '本机' : `Host · ${group.hostID || group.groupID}`}
+                                                            {hostLabel(group.hostID, group.groupID)}
                                                         </div>,
                                                         ...(group.groupingMode === 'by_host' ? (grouped.slice(0, 1).map((p) => ({ ...p, pid: 0 }))) : grouped).map((p) => {
                                                     const active = p.pid === agent.selectedPID && p.groupID === (agent.selectedLocation ?? p.groupID);

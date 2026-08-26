@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { type SheetNode } from '@/lib/types';
+import { hostLabel } from '@/lib/types';
 import {
     clearSessionTestLog,
     fetchSessionTestLog,
@@ -18,15 +19,11 @@ function ownerState(owner: SessionOwner | undefined): string {
     return 'unowned';
 }
 
-function ownerHost(hostID: string | undefined): string {
-    return hostID === 'local' || hostID === '本机' ? '本机' : hostID || '—';
-}
-
 function ownerSummary(owner: SessionOwner | undefined): string {
     if (!owner) return '未分配';
     return [
         owner.agent || '—',
-        ownerHost(owner.hostID),
+        hostLabel(owner.hostID),
         owner.bridgeID || '—',
         owner.pid ? `PID ${owner.pid}` : 'PID —',
     ].join(' · ');

@@ -53,6 +53,12 @@ export function processLocationLabel(process: ProcessSummary): '本机' | '局�
     return processLocation(process) === 'local' ? '本机' : '局域网';
 }
 
+export function hostLabel(hostID: string | undefined, fallback?: string): string {
+    if (hostID?.toLowerCase() === 'local' || hostID === '本机') return '本机';
+    const remoteID = hostID || fallback;
+    return remoteID ? `Host · ${remoteID}` : '—';
+}
+
 export interface BridgeSummary {
 	agent: string;
 	bridgeID: string;

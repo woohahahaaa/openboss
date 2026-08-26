@@ -21,6 +21,7 @@ import {
 } from '@/lib/central';
 import { NotificationsProvider, useNotifications } from '@/lib/notifications';
 import type { ProcessSummary, AgentInfo } from '@/lib/types';
+import { hostLabel } from '@/lib/types';
 
 type ModalKind = 'settings' | 'notifications' | null;
 
@@ -145,9 +146,13 @@ function AppInner() {
 // Unlike handleProposeProcess this never changes the server-side selection,
 // so no confirmation modal is needed.
 const handleSelectAgent = (info: AgentInfo) => {
-        const pid = info.selectedPID;
-        if (!pid || pid <= 0) return;
-        const process = findProcess(state, info.name, info.selectedLocation ?? null, pid);
+        const selectedGroup = info.groups.find((group) => group.groupID === info.selectedLocation)
+            ?? info.groups[0];
+        const groupID = selectedGroup?.groupID ?? info.selectedLocation ?? null;
+        const pid = selectedGroup?.groupingMode === 'by_host'
+            ? 0
+            : info.selectedPID ?? selectedGroup?.selectedPID ?? 0;
+        const process = findProcess(state, info.name, groupID, pid);
         if (!process) return;
         persistSelectedView(process);
         refresh();
@@ -223,7 +228,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                         {agentLabel ?? 'Sessions'}
                     </span>
                     <span className="wg-content-sub">
-                         {activeProcess ? `${activeProcess.hostID} ${activeProcess.groupingMode === 'by_process' ? `PID ${activeProcess.pid}` : 'AgentRuntime'} · ` : ''}
+                         {activeProcess ? `${hostLabel(activeProcess.hostID, activeProcess.groupID)} ${activeProcess.groupingMode === 'by_process' ? `PID ${activeProcess.pid}` : 'AgentRuntime'} · ` : ''}
                         {flat.length} session
                     </span>
                     <button
