@@ -14,7 +14,7 @@
 
 import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -42,6 +42,10 @@ const ABILITIES = ["tools.wogo", "tools.wogo_pause", "oc.prompt_async"] as const
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.includes("--mcp")) {
+    if (args.includes("--daemon")) {
+      await runBridgeDaemon();
+      return;
+    }
     await runMcp();
     return;
   }
@@ -86,9 +90,8 @@ main().catch((err) => {
 // Production bridge (ChatGPT MCP child mode)
 // ─────────────────────────────────────────────────────────────
 
-async function runMcp(): Promise<void> {
+async function startBridgeWs(port: number): Promise<{ ws: WsClient; state: BridgeState; bag: DisposeBag }> {
   const bag = new DisposeBag();
-  const port = await discoverPort();
   const wsURL = `ws://127.0.0.1:${port}/bridge`;
   const instanceID = randomUUID();
   const state = new BridgeState(
@@ -121,9 +124,21 @@ async function runMcp(): Promise<void> {
   }, HEARTBEAT_INTERVAL_MS);
   bag.add(() => clearInterval(heartbeat));
 
-  // Unsupported Central→bridge frames (remind/abort/oc.*) are answered with
-  // honest Error frames — ChatGPT exposes no external session API.
   wireIncoming(ws, state);
+  return { ws, state, bag };
+}
+
+async function runBridgeDaemon(): Promise<void> {
+  const port = await discoverPort();
+  const { bag } = await startBridgeWs(port);
+  process.once("SIGINT", () => { bag.dispose(); process.exit(0); });
+  process.once("SIGTERM", () => { bag.dispose(); process.exit(0); });
+  await new Promise<void>(() => {});
+}
+
+async function runMcp(): Promise<void> {
+  const port = await discoverPort();
+  const { ws, state, bag } = await startBridgeWs(port);
 
   const server = startMcpServer({
     send: (env) => ws.send(env),
@@ -205,6 +220,13 @@ async function runHookForwarder(): Promise<void> {
       // Best-effort: tools fall back to the placeholder otherwise.
     }
     const port = await discoverPort();
+    // Direct path for /wogo N and wogo_pause: the command runs through
+    // Central's HTTP API, so it works without the agent calling an MCP tool
+    // (no permission prompt). The tool remains for agents that prefer it.
+    if (eventName === "UserPromptSubmit") {
+      const promptText = typeof hook.prompt === "string" ? hook.prompt : "";
+      await applyCommandShortcuts(port, sessionID, promptText);
+    }
     const stringify = (v: unknown): string => {
       if (typeof v === "string") return v;
       if (v === undefined || v === null) return "";
@@ -271,6 +293,11 @@ async function resolveSessionName(sessionID: string): Promise<string> {
 // ─────────────────────────────────────────────────────────────
 
 function onSocketOpen(state: BridgeState, ws: WsClient): void {
+  // The desktop app spawns one bridge per conversation (MCP child) plus our
+  // daemon, so process.pid would report a fresh PID per session. Report the
+  // ChatGPT main process PID instead so Central groups every session bridge
+  // under a single process — same approach as the WorkBuddy bridge.
+  const mainPid = chatgptMainPid();
   const payload = {
     bridgeInstanceID: state.identity.bridgeInstanceID,
     agent: AGENT_NAME,
@@ -281,8 +308,8 @@ function onSocketOpen(state: BridgeState, ws: WsClient): void {
     serverUrl: state.config.serverUrl,
     abilities: [...ABILITIES],
     nonce: state.identity.nonce,
-    bridgeProcessId: process.pid,
-    parentProcessId: 0,
+    bridgeProcessId: mainPid,
+    parentProcessId: mainPid,
     startedAtUnixMs: Date.now() - Math.floor(process.uptime() * 1000),
   };
   const ok = ws.send({
@@ -291,6 +318,52 @@ function onSocketOpen(state: BridgeState, ws: WsClient): void {
     payload,
   });
   if (!ok) state.setOffline();
+}
+
+// Resolve the ChatGPT desktop GUI process id: the one true "main process"
+// every bridge instance should register as, so Central groups them all.
+// Desktop-spawned MCP children walk their parent chain (self → app-server →
+// GUI); standalone processes (the launchd daemon) fall back to an anchored
+// pgrep whose ^ pattern cannot match the caller's own command line. Never
+// cached across registrations: the GUI pid changes when the app restarts.
+function chatgptMainPid(): number {
+  const fromParents = parentChainGuiPid();
+  if (fromParents > 0) return fromParents;
+  try {
+    const out = execFileSync(
+      "pgrep",
+      ["-f", "^/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"],
+      { encoding: "utf8" },
+    );
+    const pid = Number.parseInt(out.trim().split(/\s+/)[0] ?? "", 10);
+    if (Number.isFinite(pid) && pid > 0) return pid;
+  } catch {
+    // No desktop app running; fall back to this process below.
+  }
+  return process.pid;
+}
+
+// Walk ppid via ps looking for the ancestor whose command is the GUI binary.
+function parentChainGuiPid(): number {
+  let pid = process.pid;
+  for (let i = 0; i < 8 && pid > 1; i++) {
+    let line: string;
+    try {
+      line = execFileSync("ps", ["-o", "ppid=,command=", "-p", String(pid)], { encoding: "utf8" });
+    } catch {
+      return 0;
+    }
+    const m = /^\s*(\d+)\s+(.*)$/m.exec(line.replace(/\n$/, ""));
+    if (!m) return 0;
+    const command = m[2] ?? "";
+    if (command.startsWith("/Applications/ChatGPT.app/Contents/MacOS/ChatGPT")) {
+      return pid;
+    }
+    const ppid = Number.parseInt(m[1] ?? "0", 10);
+    if (!Number.isFinite(ppid) || ppid <= 1) return 0;
+    pid = ppid;
+  }
+  return 0;
 }
 
 function wireIncoming(ws: WsClient, state: BridgeState): void {
@@ -302,21 +375,23 @@ function wireIncoming(ws: WsClient, state: BridgeState): void {
   const unsupported = (env: Envelope): void => replyUnsupportedCentralCommand({ send: (frame) => ws.send(frame) }, env);
 
   // Central polls every sheet session; answer "alive" for the session the
-  // hooks most recently touched so a running chatgpt session is not pruned.
+  // hooks most recently touched or any session Codex still tracks in its
+  // index, so switching between conversations never prunes the others.
   ws.on(FRAME.OCSessionGet, (env) => {
     const p = env.payload as OCRequestGetSession;
     void (async () => {
       try {
-        let session: OCSession | undefined;
+        const title = await resolveSessionName(p.sessionID);
         const active = readSessionFile();
-        if (active !== null && active.sessionID === p.sessionID) {
-          session = { id: p.sessionID, title: await resolveSessionName(p.sessionID) };
-        }
+        const alive = (active !== null && active.sessionID === p.sessionID) || title !== "";
         ws.send({
           type: FRAME.OCSession,
           id: env.id,
           ts: nowSec(),
-          payload: { requestID: p.requestID, ...(session ? { session } : {}) },
+          payload: {
+            requestID: p.requestID,
+            ...(alive ? { session: { id: p.sessionID, title } } : {}),
+          },
         });
       } catch {
         ws.send({ type: FRAME.OCSession, id: env.id, ts: nowSec(), payload: { requestID: p.requestID } });
@@ -362,6 +437,26 @@ function notifyUser(title: string, body: string): Promise<void> {
       resolve();
     }
   });
+}
+
+async function applyCommandShortcuts(port: number, sessionID: string, promptText: string): Promise<void> {
+  const trimmed = promptText.trim();
+  const wogoMatch = /^\/?wogo\s+(\d{1,4})\b/i.exec(trimmed);
+  const isPause = /^\/?wogo_pause\b/i.test(trimmed);
+  if (!wogoMatch && !isPause) return;
+  const body = isPause
+    ? { sessionID, paused: true }
+    : { sessionID, quietSeconds: Number.parseInt(wogoMatch![1], 10) * 60 };
+  try {
+    await fetch(`http://127.0.0.1:${port}/api/session/update`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(3_000),
+    });
+  } catch {
+    // Central unreachable: the hook forward below still reports the event.
+  }
 }
 
 function readSessionFile(): { sessionID: string; cwd: string; ts: number } | null {

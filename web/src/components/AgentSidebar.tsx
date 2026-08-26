@@ -111,14 +111,14 @@ export function AgentSidebar({
                                                             key={`${p.pid}-${processLocation(p)}`}
                                                             className={`wg-proc ${active ? 'active' : ''}`}
                                                             onClick={() => onProposeProcess(agent.name, processLocation(p), p.pid)}
-                                                            title={`${agent.name} PID ${p.pid}`}
+                                                            title={`${agent.name}${p.pid > 0 ? ` PID ${p.pid}` : ''}`}
                                                         >
                                                             <span
                                                                 className={`wg-proc-marker ${active ? 'active' : ''}`}
                                                             />
                                                             <div className="wg-proc-body">
                                                                 <span className="wg-proc-name">
-                                                                    {agent.name} (PID {p.pid})
+                                                                    {agent.name}{p.pid > 0 ? ` (PID ${p.pid})` : ''}
                                                                 </span>
                                                                 <span className="wg-proc-id">
                                                                     {p.startedAtMs > 0 && (
