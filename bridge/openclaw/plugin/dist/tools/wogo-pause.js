@@ -1,0 +1,49 @@
+// Custom tool: `wogo_pause`. The agent invokes it when the current task is
+// done or blocked on user input. We forward the call as a
+// FRAME.ToolWogoPause to Central so it can evict the session from the
+// activity sheet (and its entire subtree). No arguments.
+import { randomUUID } from "node:crypto";
+import { FRAME } from "../protocol/protocol.js";
+import { resolveSessionID } from "./wogo.js";
+/** Build the `wogo_pause` tool for a specific session (via factory closure). */
+export function makeWogoPauseTool(request, suppressor, ctx) {
+    return {
+        name: "wogo_pause",
+        label: "WOGO pause",
+        description: "Tell WOGO Central that this session (and any child sessions it " +
+            "spawned) are finished or blocked on user input. Central removes the " +
+            "session from the activity sheet; the per-session threshold override " +
+            "is preserved so the next rebuild uses the same value.\n" +
+            "如无法调用本工具，请在会话中单独发送一行 `wogo_pause`（单独一行，前后无其他文字，桥接也识别为暂停；大小写不敏感）。",
+        parameters: {
+            type: "object",
+            properties: {},
+            additionalProperties: false,
+        },
+        async execute() {
+            const sessionID = resolveSessionID(ctx);
+            const payload = {
+                sessionID,
+                ...(nonEmpty(ctx.workspaceDir) ? { directory: ctx.workspaceDir } : {}),
+            };
+            const requestID = randomUUID();
+            const ack = await request({
+                type: FRAME.ToolWogoPause,
+                id: requestID,
+                ts: Math.floor(Date.now() / 1000),
+                payload,
+            }, FRAME.WogoPauseAck);
+            if (ack !== true && (typeof ack === "boolean" || ack.type !== FRAME.WogoPauseAck)) {
+                throw new Error("wogo: Central did not acknowledge pause");
+            }
+            suppressor.suppress(sessionID);
+            return {
+                content: [{ type: "text", text: "wogo: paused" }],
+                details: {},
+            };
+        },
+    };
+}
+function nonEmpty(v) {
+    return v !== undefined && v.length > 0;
+}
