@@ -1219,6 +1219,16 @@ func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessL
 	if len(reminderLimits) > 0 {
 		reminderLimit = reminderLimits[0]
 	}
+	ancestors := p.Ancestors
+	if len(ancestors) == 0 && p.ParentID != "" {
+		// Legacy bridges that only carry the immediate parent: fall back
+		// to a single-element chain so the immediate parent at least
+		// gets stamped.
+		ancestors = []string{p.ParentID}
+	}
+	if p.User {
+		sh.UpsertActiveFor(agent, p.SessionID, ancestors, protocol.Now())
+	}
 	// Two standalone actions, judged independently:
 	//  1. Resume monitoring (Revive)  — only a genuine user message revives.
 	//  2. Reset reminding count       — user message OR AI tool call.
@@ -1235,16 +1245,7 @@ func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessL
 		action = activitylog.ActionAgentToolCall
 		detail = "大模型调用了工具"
 	}
-	ancestors := p.Ancestors
-	if len(ancestors) == 0 && p.ParentID != "" {
-		// Legacy bridges that only carry the immediate parent: fall back
-		// to a single-element chain so the immediate parent at least
-		// gets stamped.
-		ancestors = []string{p.ParentID}
-	}
-	if p.User {
-		sh.UpsertActiveFor(agent, p.SessionID, ancestors, protocol.Now())
-	} else {
+	if !p.User {
 		sh.EnsureFor(agent, p.SessionID, ancestors, protocol.Now())
 	}
 	recordSessionActivity(sessLog, sh, reminderLimit, p.SessionID, action, detail)

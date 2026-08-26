@@ -9,6 +9,7 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/installer"
 	"github.com/woohahahaaa/wogo/central/internal/overrides"
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
+	"github.com/woohahahaaa/wogo/central/internal/reminderstate"
 	"github.com/woohahahaaa/wogo/central/internal/sheet"
 	"github.com/woohahahaaa/wogo/central/internal/wsserver"
 )
@@ -247,6 +248,33 @@ func TestHandleActiveUserMessageResetsReminderCount(t *testing.T) {
 	n, _ := sh.Find("S1")
 	if n.ReminderedCount != 0 {
 		t.Fatalf("ReminderedCount = %d, want 0 after user message", n.ReminderedCount)
+	}
+}
+
+func TestUserMessageWinsOverRestartReminderRestore(t *testing.T) {
+	sh, _, _ := newTestSheet(t)
+	rs, err := reminderstate.New(filepath.Join(t.TempDir(), reminderstate.FileName))
+	if err != nil {
+		t.Fatalf("reminderstate.New: %v", err)
+	}
+	if err := rs.Set("S1", 1000, 2); err != nil {
+		t.Fatalf("reminderstate.Set: %v", err)
+	}
+	sh.SetReminderSink(func(id string, lastRemindedAt int64, count int) {
+		if err := rs.Set(id, lastRemindedAt, count); err != nil {
+			t.Fatalf("reminderstate.Set from sink: %v", err)
+		}
+	})
+
+	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "openclaw", sh, NewEventLog())
+	restoreReminderFromStore(sh, rs)("S1")
+
+	n, ok := sh.Find("S1")
+	if !ok {
+		t.Fatal("session missing after user activity")
+	}
+	if n.State != sheet.StateRunning || n.ReminderedCount != 0 {
+		t.Fatalf("state=%q reminderCount=%d, want running/0", n.State, n.ReminderedCount)
 	}
 }
 
