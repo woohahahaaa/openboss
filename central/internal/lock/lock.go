@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/woohahahaaa/wogo/central/internal/statepath"
 	"syscall"
 	"time"
 )
@@ -145,7 +147,7 @@ func path() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("lock: locate home dir: %w", err)
 	}
-	return filepath.Join(home, ".wogo", fileName), nil
+	return statepath.Path(home, fileName), nil
 }
 
 // read deserialises the lock file.
@@ -199,6 +201,7 @@ func isAlive(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
+
 // IsRunning reports whether a Central instance currently holds the lock (the
 // lock file exists and its owning PID is alive). Used by the `wogo` command to
 // decide whether to start a fresh server or attach a TUI client.

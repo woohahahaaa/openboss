@@ -1,10 +1,10 @@
 // src/index.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { readFileSync as readFileSync2 } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
-import { homedir } from "node:os";
+import { join as join2 } from "node:path";
+import { homedir as homedir2 } from "node:os";
 
 // src/disposable.ts
 class DisposeBag {
@@ -49,15 +49,15 @@ var FRAME = {
   EventDeleted: "event.deleted",
   EventSessionInfo: "event.session_info",
   EventCommand: "event.command",
-  ToolWogo: "tool.wogo",
-  ToolWogoPause: "tool.wogo_pause",
+  ToolBoss: "tool.boss",
+  ToolBossPause: "tool.boss_pause",
   OCSession: "oc.session",
   OCStatus: "oc.status",
   OCAborted: "oc.aborted",
   OCPrompted: "oc.prompted",
   RemindAck: "remind.ack",
   AbortAck: "abort.ack",
-  WogoPauseAck: "tool.wogo_pause.ack",
+  BossPauseAck: "tool.boss_pause.ack",
   Error: "error",
   Welcome: "welcome",
   Remind: "remind",
@@ -70,9 +70,9 @@ var FRAME = {
 };
 
 // src/events.ts
-var WOGO_PAUSE_TOOL = "wogo_pause";
-var WOGO_COMMAND_PREFIX = "/wogo";
-var WOGO_PAUSE_MARKER = "wogo_pause";
+var BOSS_PAUSE_TOOL = "boss_pause";
+var BOSS_COMMAND_PREFIX = "/boss";
+var BOSS_PAUSE_MARKER = "boss_pause";
 var HOLD_RESOLVE_MS = 2000;
 var CLASSIFIED_TTL_MS = 60000;
 var SLOT_TTL_MS = 30 * 60000;
@@ -245,7 +245,7 @@ function makeEventHook(deps) {
       }
       const ts = Math.floor(Date.now() / 1000);
       if (action.kind === "command") {
-        if (action.payload.command === "wogo") {
+        if (action.payload.command === "boss") {
           suppressor.suppress(payload.sessionID);
         }
         const ancestors = payload.ancestors;
@@ -343,7 +343,7 @@ async function eventActionFor(event, getSession, chainCache) {
       const sessionID = stringOrUndefined(part.sessionID);
       if (sessionID === undefined)
         return;
-      if (stringOrUndefined(part.tool) === WOGO_PAUSE_TOOL)
+      if (stringOrUndefined(part.tool) === BOSS_PAUSE_TOOL)
         return;
       const toolState = asRecord(part.state);
       if (stringOrUndefined(part.tool) !== undefined && stringOrUndefined(toolState?.status) === "completed") {
@@ -357,14 +357,14 @@ async function eventActionFor(event, getSession, chainCache) {
         if (text !== undefined && containsStandalonePauseMarker(text)) {
           return { kind: "pause", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
         }
-        if (text !== undefined && text.startsWith(WOGO_COMMAND_PREFIX) && text.length > WOGO_COMMAND_PREFIX.length) {
-          const args = text.slice(WOGO_COMMAND_PREFIX.length).trim();
+        if (text !== undefined && text.startsWith(BOSS_COMMAND_PREFIX) && text.length > BOSS_COMMAND_PREFIX.length) {
+          const args = text.slice(BOSS_COMMAND_PREFIX.length).trim();
           if (args.length > 0) {
             if (args === "pause") {
               return { kind: "pause", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
             }
             const ancestors2 = await resolveAncestors(sessionID, getSession, chainCache);
-            return ancestors2.length === 0 ? { kind: "command", payload: { sessionID, command: "wogo", args } } : { kind: "command", payload: { sessionID, command: "wogo", args, ancestors: ancestors2 } };
+            return ancestors2.length === 0 ? { kind: "command", payload: { sessionID, command: "boss", args } } : { kind: "command", payload: { sessionID, command: "boss", args, ancestors: ancestors2 } };
           }
         }
         const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
@@ -470,7 +470,7 @@ function stringOrUndefined(v) {
 }
 function containsStandalonePauseMarker(text) {
   for (const line of text.split(/\r?\n/)) {
-    if (line.trim().toLowerCase() === WOGO_PAUSE_MARKER)
+    if (line.trim().toLowerCase() === BOSS_PAUSE_MARKER)
       return true;
   }
   return false;
@@ -584,7 +584,7 @@ class SdkOpenCodeAdapter {
     const textParts = [];
     for (const p of parts) {
       if (p.type !== "text") {
-        throw new Error(`wogo: promptAsync only supports text parts, got ${p.type}`);
+        throw new Error(`boss: promptAsync only supports text parts, got ${p.type}`);
       }
       textParts.push({ type: "text", text: p.text ?? "" });
     }
@@ -670,12 +670,62 @@ class BridgeState {
   }
 }
 
-// src/tools/wogo-pause.ts
+// src/identity.ts
 import { randomUUID } from "node:crypto";
-function makeWogoPauseTool(request, suppressor) {
+import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+function createBridgeRegistrationIdentity(groupingMode) {
+  const hostID = readOrCreateHostID();
+  const bridgePID = process.pid;
+  const bridgeStartedAtMs = Date.now() - Math.floor(process.uptime() * 1000);
   return {
-    description: "Tell WOGO Central that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Central removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
-` + "如无法调用本工具，请在会话中单独发送一行 `wogo_pause`（单独一行，前后无其他文字，桥接也识别为暂停；大小写不敏感）。",
+    hostID,
+    groupingMode,
+    bridgePID,
+    bridgeStartedAtMs,
+    bridgeID: `${hostID}_${bridgePID}_${bridgeStartedAtMs}`
+  };
+}
+function readOrCreateHostID() {
+  const path = join(homedir(), ".openboss", "host-id");
+  const lockPath = `${path}.lock`;
+  for (;; ) {
+    mkdirSync(dirname(path), { recursive: true });
+    let lockFD;
+    try {
+      lockFD = openSync(lockPath, "wx", 384);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "EEXIST")
+        continue;
+      throw error;
+    }
+    try {
+      try {
+        const hostID2 = readFileSync(path, "utf8").trim();
+        if (hostID2.length > 0)
+          return hostID2;
+      } catch (error) {
+        if (!(error instanceof Error))
+          throw error;
+      }
+      const hostID = randomUUID();
+      writeFileSync(path, `${hostID}
+`, { encoding: "utf8", mode: 384 });
+      return hostID;
+    } finally {
+      closeSync(lockFD);
+      unlinkSync(lockPath);
+    }
+  }
+}
+
+// src/tools/boss-pause.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+function makeBossPauseTool(request, suppressor) {
+  return {
+    description: "Tell OpenBoss Central that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Central removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
+` + "如无法调用本工具，请在会话中单独发送一行 `boss_pause`（单独一行，前后无其他文字，桥接也识别为暂停；大小写不敏感）。",
     args: {},
     async execute(_rawArgs, ctx) {
       const sessionID = resolveSessionID(ctx);
@@ -684,18 +734,18 @@ function makeWogoPauseTool(request, suppressor) {
         ...nonEmpty(ctx.worktree) ? { worktree: ctx.worktree } : {},
         ...nonEmpty(ctx.directory) ? { directory: ctx.directory } : {}
       };
-      const requestID = randomUUID();
+      const requestID = randomUUID2();
       const ack = await requestWithRetry(request, {
-        type: FRAME.ToolWogoPause,
+        type: FRAME.ToolBossPause,
         id: requestID,
         ts: Math.floor(Date.now() / 1000),
         payload
-      }, FRAME.WogoPauseAck);
-      if (ack !== true && (typeof ack === "boolean" || ack.type !== FRAME.WogoPauseAck)) {
-        throw new Error("wogo: Central did not acknowledge pause");
+      }, FRAME.BossPauseAck);
+      if (ack !== true && (typeof ack === "boolean" || ack.type !== FRAME.BossPauseAck)) {
+        throw new Error("boss: Central did not acknowledge pause");
       }
       suppressor.suppress(sessionID);
-      return { output: "wogo: paused" };
+      return { output: "boss: paused" };
     }
   };
 }
@@ -716,7 +766,7 @@ async function requestWithRetry(request, env, responseType) {
       await new Promise((resolve) => setTimeout(resolve, RETRY_BASE_MS * 2 ** attempt));
     }
   }
-  throw lastError instanceof Error ? new Error(`wogo: Central unreachable (${lastError.message}); retry later or send a standalone line "wogo_pause"`) : new Error("wogo: Central unreachable");
+  throw lastError instanceof Error ? new Error(`boss: Central unreachable (${lastError.message}); retry later or send a standalone line "boss_pause"`) : new Error("boss: Central unreachable");
 }
 function resolveSessionID(ctx) {
   if (ctx.sessionID !== undefined && ctx.sessionID.length > 0)
@@ -727,12 +777,12 @@ function nonEmpty(v) {
   return v !== undefined && v.length > 0;
 }
 
-// src/tools/wogo.ts
+// src/tools/boss.ts
 var MIN_MINUTES = 1;
 var MAX_MINUTES = 1440;
-function makeWogoTool(send) {
+function makeBossTool(send) {
   return {
-    description: "Set the WOGO quiet threshold (in minutes) for the current session. " + `Accepts an integer in [${MIN_MINUTES}, ${MAX_MINUTES}]. The override ` + "is persisted by Central and applied to the next quiet-window poll.",
+    description: "Set the OpenBoss quiet threshold (in minutes) for the current session. " + `Accepts an integer in [${MIN_MINUTES}, ${MAX_MINUTES}]. The override ` + "is persisted by Central and applied to the next quiet-window poll.",
     args: {},
     async execute(rawArgs, ctx) {
       const minutes = parseMinutes(rawArgs.minutes);
@@ -741,25 +791,25 @@ function makeWogoTool(send) {
         minutes
       };
       const sent = send({
-        type: FRAME.ToolWogo,
+        type: FRAME.ToolBoss,
         ts: Math.floor(Date.now() / 1000),
         payload
       });
       if (!sent) {}
-      return { output: `wogo: quiet threshold set to ${minutes}min` };
+      return { output: `boss: quiet threshold set to ${minutes}min` };
     }
   };
 }
 function parseMinutes(value) {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) {
-    throw new Error(`wogo: minutes must be a number, got ${String(value)}`);
+    throw new Error(`boss: minutes must be a number, got ${String(value)}`);
   }
   if (!Number.isInteger(n)) {
-    throw new Error(`wogo: minutes must be an integer, got ${n}`);
+    throw new Error(`boss: minutes must be an integer, got ${n}`);
   }
   if (n < MIN_MINUTES || n > MAX_MINUTES) {
-    throw new Error(`wogo: minutes must be in [${MIN_MINUTES}, ${MAX_MINUTES}], got ${n}`);
+    throw new Error(`boss: minutes must be in [${MIN_MINUTES}, ${MAX_MINUTES}], got ${n}`);
   }
   return n;
 }
@@ -930,21 +980,21 @@ class WsClient {
 // src/index.ts
 var DEFAULT_CENTRAL_PORT = 18799;
 var HEARTBEAT_INTERVAL_MS = 12000;
-var PORT_FILE = join(homedir(), ".wogo", "port");
-var ENV_PORT = "WOGO_PORT";
+var PORT_FILE = join2(homedir2(), ".openboss", "port");
+var ENV_PORT = "OPENBOSS_PORT";
 var BRIDGE_VERSION = "0.1.2";
 var AGENT_NAME = "opencode";
 var ABILITIES = [
   "events.active",
-  "tools.wogo",
-  "tools.wogo_pause",
+  "tools.boss",
+  "tools.boss_pause",
   "oc.session.get",
   "oc.session.list",
   "oc.status.get",
   "oc.abort",
   "oc.prompt_async"
 ];
-async function WogoBridgePlugin(input) {
+async function OpenBossBridgePlugin(input) {
   const bag = new DisposeBag;
   const port = await discoverPort();
   const wsURL = `ws://127.0.0.1:${port}/bridge`;
@@ -956,8 +1006,9 @@ async function WogoBridgePlugin(input) {
     bridgeVersion: BRIDGE_VERSION,
     port
   }, {
-    bridgeInstanceID: randomUUID2(),
-    nonce: randomUUID2()
+    bridgeInstanceID: randomUUID3(),
+    nonce: randomUUID3(),
+    registration: createBridgeRegistrationIdentity("by_process")
   });
   const oc = new SdkOpenCodeAdapter(input.client, input.directory);
   const ws = new WsClient({
@@ -982,9 +1033,9 @@ async function WogoBridgePlugin(input) {
   const send = (env) => ws.send(env);
   const suppressor = makePauseSuppressor();
   const reminderTracker = makeReminderTracker();
-  const wogoTool = makeWogoTool(send);
+  const bossTool = makeBossTool(send);
   const request = (env, responseType) => ws.request(env, responseType);
-  const wogoPauseTool = makeWogoPauseTool(request, suppressor);
+  const bossPauseTool = makeBossPauseTool(request, suppressor);
   const eventHook = makeEventHook({
     send,
     suppressor,
@@ -1004,14 +1055,15 @@ async function WogoBridgePlugin(input) {
       bag.dispose();
     },
     tool: {
-      wogo: wogoTool,
-      wogo_pause: wogoPauseTool
+      boss: bossTool,
+      boss_pause: bossPauseTool
     }
   };
 }
 function onSocketOpen(state, ws) {
   const payload = {
     bridgeInstanceID: state.identity.bridgeInstanceID,
+    ...state.identity.registration,
     agent: AGENT_NAME,
     version: state.config.bridgeVersion,
     project: state.config.projectID,
@@ -1021,9 +1073,10 @@ function onSocketOpen(state, ws) {
     opencodeVersion: undefined,
     abilities: [...ABILITIES],
     nonce: state.identity.nonce,
+    agentProcessPID: process.pid,
     bridgeProcessId: process.pid,
     parentProcessId: discoverParentPid(),
-    startedAtUnixMs: Date.now() - Math.floor(process.uptime() * 1000)
+    startedAtUnixMs: state.identity.registration.bridgeStartedAtMs
   };
   const ok = ws.send({
     type: FRAME.Register,
@@ -1181,7 +1234,7 @@ function parsePort(s) {
 function discoverParentPid() {
   if (process.platform === "linux") {
     try {
-      const stat = readFileSync(`/proc/${process.pid}/stat`, { encoding: "utf8" });
+      const stat = readFileSync2(`/proc/${process.pid}/stat`, { encoding: "utf8" });
       const close = stat.lastIndexOf(")");
       if (close < 0)
         return 0;
@@ -1205,5 +1258,6 @@ function discoverParentPid() {
 }
 export {
   wireIncoming,
-  WogoBridgePlugin as default
+  onSocketOpen,
+  OpenBossBridgePlugin as default
 };

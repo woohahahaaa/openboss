@@ -137,6 +137,30 @@ func TestSendAllReachesEveryBridge(t *testing.T) {
 	}
 }
 
+func TestSendDeliversToEveryBridgeInSelectedByHostRuntime(t *testing.T) {
+	// Given
+	s := New(Config{})
+	first := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-a", BridgeID: "a-1", BridgeProcessId: 100, GroupingMode: protocol.GroupingModeByHost})
+	second := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-a", BridgeID: "a-2", BridgeProcessId: 200, GroupingMode: protocol.GroupingModeByHost})
+
+	// When
+	if !s.SelectProcessInGroup("chatgpt", "host-a", 0) {
+		t.Fatal("by-host selection failed")
+	}
+	err := s.Send(protocol.FrameRemind, protocol.RemindPayload{SessionID: "ses"})
+
+	// Then
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if got := readFrame(t, first, "first host bridge"); got.Type != protocol.FrameRemind {
+		t.Fatalf("first frame = %q, want remind", got.Type)
+	}
+	if got := readFrame(t, second, "second host bridge"); got.Type != protocol.FrameRemind {
+		t.Fatalf("second frame = %q, want remind", got.Type)
+	}
+}
+
 func TestRemindPayloadRoundTrips(t *testing.T) {
 	raw, err := json.Marshal(protocol.RemindPayload{SessionID: "s-1", Text: "第 1/10 次提醒"})
 	if err != nil {

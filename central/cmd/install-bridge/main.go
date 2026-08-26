@@ -1,7 +1,7 @@
 // Command install-bridge installs every supported agent's bridge plugin by
 // scanning bridge/<agent>/manifest.json and executing the declared operations.
 // It is invoked as `go run ./cmd/install-bridge` (see the install-bridge
-// Makefile target) and is also runnable as a standalone `wogo-install-bridge`
+// Makefile target) and is also runnable as a standalone `boss-install-bridge`
 // binary if Central is built as a multi-call.
 package main
 
@@ -20,7 +20,7 @@ import (
 
 // envBridgeDir is the env var name the installer reads to locate the
 // bridge source root. --bridge-dir overrides it for one-off invocations.
-const envBridgeDir = "WOGO_BRIDGE_DIR"
+const envBridgeDir = "OPENBOSS_BRIDGE_DIR"
 
 // exitCode is the process exit code returned on failure. main owns the
 // os.Exit call; the installer package never exits the process itself.
@@ -38,7 +38,7 @@ type args struct {
 // stderrLogger returns a *log.Logger that writes exclusively to stderr
 // so the command stays usable in headless / non-tty contexts.
 func stderrLogger() *log.Logger {
-	return log.New(os.Stderr, "[wogo install-bridge] ", log.LstdFlags)
+	return log.New(os.Stderr, "[boss install-bridge] ", log.LstdFlags)
 }
 
 // run is the testable inner entry point. It scans the supported agents,
@@ -54,7 +54,7 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 		return exitCode
 	}
 
-	logger := log.New(stderr, "[wogo install-bridge] ", log.LstdFlags)
+	logger := log.New(stderr, "[boss install-bridge] ", log.LstdFlags)
 
 	in, err := gatherInputs(parsed.bridgeDir)
 	if err != nil {
@@ -132,14 +132,14 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 // is observable via flag.ErrHelp. --dry-run, --no-restart, --bridge-dir,
 // and --agent are all optional.
 func parseFlags(argv []string) (args, error) {
-	fs := flag.NewFlagSet("wogo install-bridge", flag.ContinueOnError)
+	fs := flag.NewFlagSet("boss install-bridge", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 
 	var parsed args
 	fs.BoolVar(&parsed.dryRun, "dry-run", false,
 		"print the install plan and exit without copying or restarting")
 	fs.StringVar(&parsed.bridgeDir, "bridge-dir", "",
-		"override WOGO_BRIDGE_DIR for this invocation (testing/development)")
+		"override OPENBOSS_BRIDGE_DIR for this invocation (testing/development)")
 	fs.BoolVar(&parsed.noRestart, "no-restart", false,
 		"skip the process restart step after installation")
 	fs.StringVar(&parsed.agent, "agent", "",

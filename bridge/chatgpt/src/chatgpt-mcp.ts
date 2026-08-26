@@ -1,6 +1,6 @@
 // Minimal MCP (Model Context Protocol) stdio server exposing two tools:
-//   - wogo:        set the WOGO quiet threshold (in minutes) for a session.
-//   - wogo_pause:  tell Central the session is done / blocked on user input.
+//   - boss:        set the OpenBoss quiet threshold (in minutes) for a session.
+//   - boss_pause:  tell Central the session is done / blocked on user input.
 //
 // We implement the protocol inline rather than depend on @modelcontextprotocol/sdk
 // because the bridge only ships two tools — the dependency cost outweighs the
@@ -15,14 +15,14 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { FRAME, type Envelope, type FrameType, type SendFrame, type WogoPauseAckPayload } from "./protocol/protocol.js";
+import { FRAME, type BossPauseAckPayload, type Envelope, type FrameType, type SendFrame } from "./protocol/protocol.js";
 
 type RequestFrame = <P>(env: Envelope<P> & { id: string }, responseType: FrameType) => Promise<Envelope | boolean> | Envelope | boolean;
 
 export interface McpServerOptions {
   send: SendFrame;
   request: RequestFrame;
-  /** How long to wait for Central to ack a wogo_pause before giving up. */
+  /** How long to wait for Central to ack a boss_pause before giving up. */
   pauseAckTimeoutMs?: number;
 }
 
@@ -32,15 +32,15 @@ export interface McpServer {
 }
 
 const PROTOCOL_VERSION = "2024-11-05";
-const SERVER_INFO = { name: "wogo-bridge", version: "0.1.0" };
+const SERVER_INFO = { name: "boss-bridge", version: "0.1.0" };
 
-const TOOL_WOGO = {
-  name: "wogo",
+const TOOL_BOSS = {
+  name: "boss",
   description:
-    "Set the WOGO quiet threshold (in minutes) for the current session. " +
+    "Set the OpenBoss quiet threshold (in minutes) for the current session. " +
     "Accepts an integer in [1, 1440]. The override is persisted by Central " +
     "and applied to the next quiet-window poll.\n" +
-    "USER SHORTCUT: if the user types '/wogo <N>' or 'wogo <N>' (e.g. '/wogo 30'), " +
+    "USER SHORTCUT: if the user types '/boss <N>' or 'boss <N>' (e.g. '/boss 30'), " +
     "interpret that as a request to call this tool with minutes=N.",
   inputSchema: {
     type: "object",
@@ -57,14 +57,14 @@ const TOOL_WOGO = {
   },
 };
 
-const TOOL_WOGO_PAUSE = {
-  name: "wogo_pause",
+const TOOL_BOSS_PAUSE = {
+  name: "boss_pause",
   description:
-    "Tell WOGO Central that this session (and any child sessions it " +
+    "Tell OpenBoss Central that this session (and any child sessions it " +
     "spawned) are finished or blocked on user input. Central removes the " +
     "session from the activity sheet; the per-session threshold override " +
     "is preserved so the next rebuild uses the same value.\n" +
-    "USER SHORTCUT: if the user types 'wogo_pause' alone on a line, " +
+    "USER SHORTCUT: if the user types 'boss_pause' alone on a line, " +
     "interpret that as a request to call this tool with no arguments.",
   inputSchema: {
     type: "object",
@@ -133,7 +133,7 @@ export function startMcpServer(opts: McpServerOptions): McpServer {
         write({
           jsonrpc: "2.0",
           id,
-          result: { tools: [TOOL_WOGO, TOOL_WOGO_PAUSE] },
+          result: { tools: [TOOL_BOSS, TOOL_BOSS_PAUSE] },
         });
         return;
       }
@@ -142,13 +142,13 @@ export function startMcpServer(opts: McpServerOptions): McpServer {
         const name = typeof params?.name === "string" ? params.name : "";
         const args = (params?.arguments ?? {}) as Record<string, unknown>;
         try {
-          if (name === "wogo") {
-            const result = await handleWogo(args, send);
+          if (name === "boss") {
+            const result = await handleBoss(args, send);
             write({ jsonrpc: "2.0", id, result });
             return;
           }
-          if (name === "wogo_pause") {
-            const result = await handleWogoPause(send, request, pauseAckTimeoutMs);
+          if (name === "boss_pause") {
+            const result = await handleBossPause(send, request, pauseAckTimeoutMs);
             write({ jsonrpc: "2.0", id, result });
             return;
           }
@@ -201,7 +201,7 @@ export function startMcpServer(opts: McpServerOptions): McpServer {
   };
 }
 
-async function handleWogo(
+async function handleBoss(
   args: Record<string, unknown>,
   send: SendFrame,
 ): Promise<{ content: Array<{ type: "text"; text: string }> }> {
@@ -221,16 +221,16 @@ async function handleWogo(
     payload: { sessionID, tool: true },
   });
   send({
-    type: FRAME.ToolWogo,
+    type: FRAME.ToolBoss,
     ts,
     payload: { sessionID, minutes },
   });
   return {
-    content: [{ type: "text", text: `wogo: quiet threshold set to ${minutes}min` }],
+    content: [{ type: "text", text: `boss: quiet threshold set to ${minutes}min` }],
   };
 }
 
-async function handleWogoPause(
+async function handleBossPause(
   send: SendFrame,
   request: RequestFrame,
   timeoutMs: number,
@@ -239,7 +239,7 @@ async function handleWogoPause(
   const requestID = randomUUID();
   const ts = Math.floor(Date.now() / 1000);
   // Surface the session in the activity sheet before pausing so the pause
-  // lands on a visible node (same no-SSE rationale as handleWogo).
+  // lands on a visible node (same no-SSE rationale as handleBoss).
   send({
     type: FRAME.EventActive,
     ts,
@@ -247,28 +247,28 @@ async function handleWogoPause(
   });
   const ack = await request<{ sessionID: string }>(
     {
-      type: FRAME.ToolWogoPause,
+      type: FRAME.ToolBossPause,
       id: requestID,
       ts,
       payload: {
         sessionID,
-        ...(nonEmpty(process.env["WOGO_BRIDGE_DIRECTORY"]) ? { directory: process.env["WOGO_BRIDGE_DIRECTORY"] } : {}),
+        ...(nonEmpty(process.env["OPENBOSS_BRIDGE_DIRECTORY"]) ? { directory: process.env["OPENBOSS_BRIDGE_DIRECTORY"] } : {}),
       },
     },
-    FRAME.WogoPauseAck,
+    FRAME.BossPauseAck,
   );
-  const acked = typeof ack === "object" && ack !== null && (ack as Envelope<WogoPauseAckPayload>).type === FRAME.WogoPauseAck;
+  const acked = typeof ack === "object" && ack !== null && (ack as Envelope<BossPauseAckPayload>).type === FRAME.BossPauseAck;
   if (!acked) {
-    throw new Error("wogo: Central did not acknowledge pause");
+    throw new Error("boss: Central did not acknowledge pause");
   }
-  return { content: [{ type: "text", text: "wogo: paused" }] };
+  return { content: [{ type: "text", text: "boss: paused" }] };
 }
 
 function parseMinutes(value: unknown): number {
   const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) throw new Error(`wogo: minutes must be a number, got ${String(value)}`);
-  if (!Number.isInteger(n)) throw new Error(`wogo: minutes must be an integer, got ${n}`);
-  if (n < 1 || n > 1440) throw new Error(`wogo: minutes must be in [1, 1440], got ${n}`);
+  if (!Number.isFinite(n)) throw new Error(`boss: minutes must be a number, got ${String(value)}`);
+  if (!Number.isInteger(n)) throw new Error(`boss: minutes must be an integer, got ${n}`);
+  if (n < 1 || n > 1440) throw new Error(`boss: minutes must be in [1, 1440], got ${n}`);
   return n;
 }
 
@@ -281,7 +281,7 @@ const SESSION_FILE = join(homedir(), ".codex", "wogo-session.json");
 /** Active session id for MCP tool calls: env override, then the file the
  *  SessionStart hook wrote, then a stable placeholder. */
 function resolveSessionID(): string {
-  const fromEnv = process.env["WOGO_BRIDGE_SESSION_ID"];
+  const fromEnv = process.env["OPENBOSS_BRIDGE_SESSION_ID"];
   if (nonEmpty(fromEnv)) return fromEnv;
   try {
     const raw = readFileSync(SESSION_FILE, "utf8");

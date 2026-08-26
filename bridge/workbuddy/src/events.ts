@@ -3,7 +3,7 @@
 // The workbuddy HTTP API emits SSE events on /api/v1/runs/:runId/stream.
 // We subscribe to one stream per active run and classify each event as
 // active (assistant or user text/tool parts), idle/abort (run terminal events),
-// or command (text starting with /wogo). The classification is best-effort:
+// or command (text starting with /boss). The classification is best-effort:
 // the SSE schema is broader than the WOGO protocol cares about, so anything
 // we can't classify is dropped.
 //
@@ -19,8 +19,8 @@ import {
   type PausePayload,
 } from "./protocol/protocol.js";
 
-const WOGO_PAUSE_MARKER = "wogo_pause";
-const WOGO_COMMAND_PREFIX = "/wogo";
+const BOSS_PAUSE_MARKER = "boss_pause";
+const BOSS_COMMAND_PREFIX = "/boss";
 
 /** Minimal SSE event shape — read defensively because the upstream schema
  *  is documented only on a best-effort basis. */
@@ -56,7 +56,7 @@ function resolveRunID(event: RawRunEvent): string | undefined {
 
 function containsStandalonePauseMarker(text: string): boolean {
   for (const line of text.split(/\r?\n/)) {
-    if (line.trim().toLowerCase() === WOGO_PAUSE_MARKER) return true;
+    if (line.trim().toLowerCase() === BOSS_PAUSE_MARKER) return true;
   }
   return false;
 }
@@ -89,8 +89,8 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
         sourceMessageID: str(event.message_id),
       };
     }
-    if (text !== undefined && text.startsWith(WOGO_COMMAND_PREFIX) && text.length > WOGO_COMMAND_PREFIX.length) {
-      const args = text.slice(WOGO_COMMAND_PREFIX.length).trim();
+    if (text !== undefined && text.startsWith(BOSS_COMMAND_PREFIX) && text.length > BOSS_COMMAND_PREFIX.length) {
+      const args = text.slice(BOSS_COMMAND_PREFIX.length).trim();
       if (args.length > 0) {
         if (args === "pause") {
           return {
@@ -103,8 +103,8 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
         return {
           kind: "command",
           payload: parentID !== undefined
-            ? { sessionID: runID, command: "wogo", args, ancestors: [parentID] }
-            : { sessionID: runID, command: "wogo", args },
+    ? { sessionID: runID, command: "boss", args, ancestors: [parentID] }
+    : { sessionID: runID, command: "boss", args },
         };
       }
     }

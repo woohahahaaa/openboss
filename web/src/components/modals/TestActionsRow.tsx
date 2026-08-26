@@ -7,7 +7,7 @@ import {
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 
-const DEFAULT_TEST_TEXT = '这是一条 WOGO 测试提示';
+const DEFAULT_TEST_TEXT = '这是一条 OpenBoss 测试提示';
 
 function isNotFound(res: SessionTestResult): boolean {
     return res.status === 404 || /未找到|不存在|已删除/.test(res.message);

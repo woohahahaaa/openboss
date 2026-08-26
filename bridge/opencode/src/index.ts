@@ -1,4 +1,4 @@
-// OpenCode plugin entry. Connects to the WOGO Central watchdog and forwards
+// OpenCode plugin entry. Connects to the OpenBoss Central watchdog and forwards
 // OpenCode events + tool calls; routes Central's incoming oc.* requests back
 // into the OpenCode SDK. @opencode-ai/plugin isn't a runtime dep, so we
 // declare narrow local interfaces for the plugin surface we touch.
@@ -41,20 +41,21 @@ import {
   type WelcomePayload,
 } from "./protocol/protocol.js";
 import { BridgeState } from "./state.js";
-import { makeWogoPauseTool } from "./tools/wogo-pause.js";
-import { makeWogoTool } from "./tools/wogo.js";
+import { createBridgeRegistrationIdentity } from "./identity.js";
+import { makeBossPauseTool } from "./tools/boss-pause.js";
+import { makeBossTool } from "./tools/boss.js";
 import { WsClient } from "./wsclient.js";
 
 const DEFAULT_CENTRAL_PORT = 18799;
 const HEARTBEAT_INTERVAL_MS = 12_000;
-const PORT_FILE = join(homedir(), ".wogo", "port");
-const ENV_PORT = "WOGO_PORT";
+const PORT_FILE = join(homedir(), ".openboss", "port");
+const ENV_PORT = "OPENBOSS_PORT";
 const BRIDGE_VERSION = "0.1.2";
 const AGENT_NAME = "opencode";
 const ABILITIES = [
   "events.active",
-  "tools.wogo",
-  "tools.wogo_pause",
+ "tools.boss",
+ "tools.boss_pause",
   "oc.session.get",
   "oc.session.list",
   "oc.status.get",
@@ -63,7 +64,7 @@ const ABILITIES = [
 ] as const;
 
 /** Narrow local view of OpenCode's PluginInput — only fields we touch. */
-export interface WogoPluginInput {
+export interface OpenBossPluginInput {
   client: OpencodeClient;
   project: Project;
   directory: string;
@@ -72,7 +73,7 @@ export interface WogoPluginInput {
 }
 
 /** Narrow local view of OpenCode's Hooks — only the keys we return. */
-interface WogoHooks {
+interface OpenBossHooks {
   event: (input: { event: unknown }) => Promise<void>;
   dispose: () => Promise<void>;
   tool: Record<
@@ -89,9 +90,9 @@ interface WogoHooks {
 type SendFrame = <P>(env: Envelope<P>) => boolean;
 
 /** Default OpenCode plugin entry. OpenCode calls this once per workspace. */
-export default async function WogoBridgePlugin(
-  input: WogoPluginInput,
-): Promise<WogoHooks> {
+export default async function OpenBossBridgePlugin(
+  input: OpenBossPluginInput,
+): Promise<OpenBossHooks> {
   const bag = new DisposeBag();
   const port = await discoverPort();
   const wsURL = `ws://127.0.0.1:${port}/bridge`;
@@ -107,6 +108,7 @@ export default async function WogoBridgePlugin(
     {
       bridgeInstanceID: randomUUID(),
       nonce: randomUUID(),
+      registration: createBridgeRegistrationIdentity("by_process"),
     },
   );
   const oc: OpenCodeAdapter = new SdkOpenCodeAdapter(
@@ -137,10 +139,10 @@ export default async function WogoBridgePlugin(
   const send: SendFrame = <P>(env: Envelope<P>) => ws.send<P>(env);
   const suppressor = makePauseSuppressor();
   const reminderTracker = makeReminderTracker();
-  const wogoTool = makeWogoTool(send);
+  const bossTool = makeBossTool(send);
   const request = <P>(env: Envelope<P> & { id: string }, responseType: FrameType) =>
     ws.request(env, responseType);
-  const wogoPauseTool = makeWogoPauseTool(request, suppressor);
+  const bossPauseTool = makeBossPauseTool(request, suppressor);
   const eventHook = makeEventHook({
     send,
     suppressor,
@@ -164,16 +166,17 @@ export default async function WogoBridgePlugin(
       bag.dispose();
     },
     tool: {
-      wogo: wogoTool,
-      wogo_pause: wogoPauseTool,
+      boss: bossTool,
+      boss_pause: bossPauseTool,
     },
   };
 }
 
 /** Open → emit Register and mark us online. */
-function onSocketOpen(state: BridgeState, ws: WsClient): void {
+export function onSocketOpen(state: BridgeState, ws: Pick<WsClient, "send">): void {
   const payload: RegisterPayload = {
     bridgeInstanceID: state.identity.bridgeInstanceID,
+    ...state.identity.registration,
     agent: AGENT_NAME,
     version: state.config.bridgeVersion,
     project: state.config.projectID,
@@ -183,9 +186,10 @@ function onSocketOpen(state: BridgeState, ws: WsClient): void {
     opencodeVersion: undefined,
     abilities: [...ABILITIES],
     nonce: state.identity.nonce,
+    agentProcessPID: process.pid,
     bridgeProcessId: process.pid,
     parentProcessId: discoverParentPid(),
-    startedAtUnixMs: Date.now() - Math.floor(process.uptime() * 1000),
+    startedAtUnixMs: state.identity.registration.bridgeStartedAtMs,
   };
   const ok = ws.send<RegisterPayload>({
     type: FRAME.Register,

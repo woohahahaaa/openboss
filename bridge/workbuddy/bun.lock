@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "@wogo/workbuddy-bridge",
+      "name": "@openboss/workbuddy-bridge",
       "dependencies": {
         "@modelcontextprotocol/sdk": "^1.0.0",
       },

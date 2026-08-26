@@ -4,10 +4,33 @@ import {
     clearSessionTestLog,
     fetchSessionTestLog,
     type SessionTestEntry,
+    type SessionOwner,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 
 const POLL_MS = 1000;
+
+function ownerState(owner: SessionOwner | undefined): string {
+    if (!owner) return 'unowned';
+    if (owner.connectionState === 'connected') return 'connected';
+    if (owner.graceState) return owner.graceState;
+    if (owner.connectionState === 'disconnected') return 'stale';
+    return 'unowned';
+}
+
+function ownerHost(hostID: string | undefined): string {
+    return hostID === 'local' || hostID === '本机' ? '本机' : hostID || '—';
+}
+
+function ownerSummary(owner: SessionOwner | undefined): string {
+    if (!owner) return '未分配';
+    return [
+        owner.agent || '—',
+        ownerHost(owner.hostID),
+        owner.bridgeID || '—',
+        owner.pid ? `PID ${owner.pid}` : 'PID —',
+    ].join(' · ');
+}
 
 function formatTimestamp(ts: number): string {
     const d = new Date(ts); // epoch milliseconds from the backend entry timestamp.
@@ -36,6 +59,7 @@ export function TestSessionPanel({ node }: { node: SheetNode }) {
     // new entries snap the view to the top; once the user scrolls away the
     // position is left untouched.
     const pinnedRef = useRef(true);
+    const currentOwner = entries.length > 0 ? entries[entries.length - 1].owner : undefined;
 
     useEffect(() => {
         let cancelled = false;
@@ -101,6 +125,16 @@ export function TestSessionPanel({ node }: { node: SheetNode }) {
 
     return (
         <>
+            <div className="wg-session-owner" data-testid="session-owner">
+                <div className="wg-session-owner-head">
+                    <span className="wg-test-log-title">会话归属</span>
+                    <span className={`wg-owner-state wg-owner-state-${ownerState(currentOwner)}`}>
+                        {ownerState(currentOwner)}
+                    </span>
+                </div>
+                <div className="wg-session-id"><span>Session ID</span><code>{node.sessionID}</code></div>
+                <div className="wg-session-owner-value">{ownerSummary(currentOwner)}</div>
+            </div>
             <div className="wg-test-log-head">
                 <span className="wg-test-log-title">实时事件日志</span>
                 {logFailed && <span className="wg-test-log-fail">日志拉取失败</span>}

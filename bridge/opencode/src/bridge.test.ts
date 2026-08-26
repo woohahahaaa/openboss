@@ -11,8 +11,8 @@ import {
   type BridgeIdentity,
   type RuntimeConfig,
 } from "./state.ts";
-import { makeWogoTool } from "./tools/wogo.ts";
-import { makeWogoPauseTool } from "./tools/wogo-pause.ts";
+import { makeBossTool } from "./tools/boss.ts";
+import { makeBossPauseTool } from "./tools/boss-pause.ts";
 import { WsRequestError } from "./wsclient.ts";
 import { makeEventHook, makeReminderTracker } from "./events.ts";
 
@@ -23,9 +23,10 @@ const isolatedTracker = () => makeReminderTracker(undefined, {
     lastPrune: 0,
   });
 import { makePauseSuppressor } from "./pause-suppressor.ts";
+import { createBridgeRegistrationIdentity } from "./identity.ts";
 import { SdkOpenCodeAdapter } from "./opencode.ts";
 import { DisposeBag } from "./disposable.ts";
-import { wireIncoming } from "./index.ts";
+import { onSocketOpen, wireIncoming } from "./index.ts";
 
 const baseConfig: RuntimeConfig = {
   directory: "/d",
@@ -39,6 +40,13 @@ const baseConfig: RuntimeConfig = {
 const baseIdentity: BridgeIdentity = {
   bridgeInstanceID: "bridge-test-001",
   nonce: "nonce-test-001",
+  registration: {
+    hostID: "host-test-001",
+    groupingMode: "by_process",
+    bridgePID: 4312,
+    bridgeStartedAtMs: 1731302400123,
+    bridgeID: "host-test-001_4312_1731302400123",
+  },
 };
 
 describe("protocol constants", () => {
@@ -47,8 +55,8 @@ describe("protocol constants", () => {
     expect(FRAME.Heartbeat).toBe("heartbeat");
     expect(FRAME.EventActive).toBe("event.active");
     expect(FRAME.EventPause).toBe("event.pause");
-    expect(FRAME.ToolWogo).toBe("tool.wogo");
-    expect(FRAME.ToolWogoPause).toBe("tool.wogo_pause");
+    expect(FRAME.ToolBoss).toBe("tool.boss");
+    expect(FRAME.ToolBossPause).toBe("tool.boss_pause");
     expect(FRAME.Welcome).toBe("welcome");
     expect(FRAME.Remind).toBe("remind");
     expect(FRAME.Abort).toBe("abort");
@@ -60,7 +68,12 @@ describe("protocol constants", () => {
       type: FRAME.Register,
       ts: 1731302400,
       payload: {
-        bridgeInstanceID: "abc",
+         bridgeInstanceID: "abc",
+         hostID: "host-test-001",
+         groupingMode: "by_process",
+         bridgePID: 4312,
+         bridgeStartedAtMs: 1731302400123,
+         bridgeID: "host-test-001_4312_1731302400123",
         version: "0.1.0",
         project: "wogo",
         directory: "/tmp",
@@ -105,12 +118,49 @@ describe("state", () => {
     expect(s.claimErrorReport("E", "boom")).toBe(false);
     expect(s.claimErrorReport("E", "different")).toBe(true);
   });
+
+  test("registration identity remains stable for reconnects", () => {
+    const s = new BridgeState(baseConfig, baseIdentity);
+    expect(s.identity.registration.bridgeID).toBe("host-test-001_4312_1731302400123");
+    expect(s.identity.registration.bridgeStartedAtMs).toBe(1731302400123);
+    expect(s.identity.registration.groupingMode).toBe("by_process");
+  });
+
+  test("registers the same process identity on reconnect", () => {
+    // Given
+    const state = new BridgeState(baseConfig, baseIdentity);
+    const sent: Envelope<unknown>[] = [];
+    const ws = {
+      send: <P>(env: Envelope<P>) => {
+        sent.push(env);
+        return true;
+      },
+    };
+
+    // When
+    onSocketOpen(state, ws);
+    onSocketOpen(state, ws);
+
+    // Then
+    const registrations = sent.filter(
+      (env): env is Envelope<RegisterPayload> => env.type === FRAME.Register,
+    );
+    expect(registrations).toHaveLength(2);
+    expect(registrations[0]?.payload).toMatchObject({
+      hostID: "host-test-001",
+      groupingMode: "by_process",
+      bridgePID: 4312,
+      bridgeStartedAtMs: 1731302400123,
+      bridgeID: "host-test-001_4312_1731302400123",
+    });
+    expect(registrations[1]?.payload).toMatchObject(registrations[0]?.payload ?? {});
+  });
 });
 
-describe("wogo tool", () => {
+describe("boss tool", () => {
   test("rejects out-of-range minutes", async () => {
     const sent: Envelope[] = [];
-    const tool = makeWogoTool((env) => {
+    const tool = makeBossTool((env) => {
       sent.push(env);
       return true;
     });
@@ -126,32 +176,32 @@ describe("wogo tool", () => {
     expect(sent).toHaveLength(0);
   });
 
-  test("accepts 1..1440 and sends a FrameToolWogo", async () => {
+  test("accepts 1..1440 and sends a FrameToolBoss", async () => {
     const sent: Envelope[] = [];
-    const tool = makeWogoTool((env) => {
+    const tool = makeBossTool((env) => {
       sent.push(env);
       return true;
     });
     const result = await tool.execute({ minutes: 5 }, { sessionID: "S1" });
-    expect(result).toEqual({ output: "wogo: quiet threshold set to 5min" });
+    expect(result).toEqual({ output: "boss: quiet threshold set to 5min" });
     expect(sent).toHaveLength(1);
-    expect(sent[0].type).toBe(FRAME.ToolWogo);
+    expect(sent[0].type).toBe(FRAME.ToolBoss);
     const payload = sent[0].payload as { sessionID: string; minutes: number };
     expect(payload.sessionID).toBe("S1");
     expect(payload.minutes).toBe(5);
   });
 
   test("returns ok:true even when the socket is offline", async () => {
-    const tool = makeWogoTool(() => false);
+    const tool = makeBossTool(() => false);
     const result = await tool.execute({ minutes: 5 }, { sessionID: "S1" });
-    expect(result).toEqual({ output: "wogo: quiet threshold set to 5min" });
+    expect(result).toEqual({ output: "boss: quiet threshold set to 5min" });
   });
 });
 
-describe("wogo_pause tool", () => {
-  test("sends a FrameToolWogoPause", async () => {
+describe("boss_pause tool", () => {
+  test("sends a FrameToolBossPause", async () => {
     const sent: Envelope[] = [];
-    const tool = makeWogoPauseTool(
+    const tool = makeBossPauseTool(
       (env) => {
         sent.push(env);
         return true;
@@ -159,16 +209,16 @@ describe("wogo_pause tool", () => {
       makePauseSuppressor(),
     );
     const result = await tool.execute({}, { sessionID: "S2" });
-    expect(result).toEqual({ output: "wogo: paused" });
+    expect(result).toEqual({ output: "boss: paused" });
     expect(sent).toHaveLength(1);
-    expect(sent[0].type).toBe(FRAME.ToolWogoPause);
+    expect(sent[0].type).toBe(FRAME.ToolBossPause);
     const payload = sent[0].payload as { sessionID: string };
     expect(payload.sessionID).toBe("S2");
   });
 
   test("reports the pause without mutating the native session", async () => {
     const sent: Envelope[] = [];
-    const tool = makeWogoPauseTool(
+    const tool = makeBossPauseTool(
       (env) => {
         sent.push(env);
         return true;
@@ -177,12 +227,12 @@ describe("wogo_pause tool", () => {
     );
     await tool.execute({}, { sessionID: "S3" });
     expect(sent).toHaveLength(1);
-    expect(sent[0].type).toBe(FRAME.ToolWogoPause);
+    expect(sent[0].type).toBe(FRAME.ToolBossPause);
   });
 
   test("falls back to worktree when sessionID is empty", async () => {
     const sent: Envelope[] = [];
-    const tool = makeWogoPauseTool(
+    const tool = makeBossPauseTool(
       (env) => {
         sent.push(env);
         return true;
@@ -196,7 +246,7 @@ describe("wogo_pause tool", () => {
 
   test("attaches directory/worktree to the frame when present", async () => {
     const sent: Envelope[] = [];
-    const tool = makeWogoPauseTool(
+    const tool = makeBossPauseTool(
       (env) => {
         sent.push(env);
         return true;
@@ -212,27 +262,27 @@ describe("wogo_pause tool", () => {
 
   test("retries while the socket is closed, then lands", async () => {
     let calls = 0;
-    const tool = makeWogoPauseTool(
+      const tool = makeBossPauseTool(
       async () => {
         calls++;
         if (calls < 3) throw new WsRequestError("socket is not open");
-        return { type: FRAME.WogoPauseAck, id: "x", ts: 0, payload: {} };
+        return { type: FRAME.BossPauseAck, id: "x", ts: 0, payload: {} };
       },
       makePauseSuppressor(),
     );
     const result = await tool.execute({}, { sessionID: "S5" });
-    expect(result).toEqual({ output: "wogo: paused" });
+    expect(result).toEqual({ output: "boss: paused" });
     expect(calls).toBe(3);
   });
 
   test("fails with a helpful message after exhausting retries", async () => {
-    const tool = makeWogoPauseTool(
+    const tool = makeBossPauseTool(
       async () => {
         throw new WsRequestError("socket is not open");
       },
       makePauseSuppressor(),
     );
-    await expect(tool.execute({}, { sessionID: "S6" })).rejects.toThrow(/wogo_pause/);
+    await expect(tool.execute({}, { sessionID: "S6" })).rejects.toThrow(/boss_pause/);
   });
 });
 
@@ -757,7 +807,7 @@ describe("pause suppression", () => {
     nowMs = 1_000_000;
   });
 
-  test("a) suppressed: assistant message.updated after wogo_pause yields no event.active", async () => {
+  test("a) suppressed: assistant message.updated after boss_pause yields no event.active", async () => {
     const h = hook();
     h.suppressor.suppress("S1");
     await h.invoke(assistantUpdate("S1"));
@@ -804,10 +854,10 @@ describe("pause suppression", () => {
     expect(payload.sessionID).toBe("S2");
   });
 
-  test("wogo_pause suppresses the session only when the frame is sent", async () => {
+  test("boss_pause suppresses the session only when the frame is sent", async () => {
     const sent: Envelope[] = [];
     const suppressor = makePauseSuppressor(now);
-    const tool = makeWogoPauseTool(
+    const tool = makeBossPauseTool(
       (env) => {
         sent.push(env);
         return true;
@@ -817,20 +867,20 @@ describe("pause suppression", () => {
     await tool.execute({}, { sessionID: "S1" });
     expect(suppressor.isSuppressed("S1")).toBe(true);
 
-    const toolOffline = makeWogoPauseTool(() => false, suppressor);
+    const toolOffline = makeBossPauseTool(() => false, suppressor);
     await expect(toolOffline.execute({}, { sessionID: "S2" })).rejects.toThrow();
     expect(suppressor.isSuppressed("S2")).toBe(false);
   });
 
-  test("wogo_pause suppresses only after the correlated acknowledgement", async () => {
+  test("boss_pause suppresses only after the correlated acknowledgement", async () => {
     const sent: Envelope[] = [];
     const suppressor = makePauseSuppressor(now);
-    const tool = makeWogoPauseTool(
+    const tool = makeBossPauseTool(
       async (env, responseType) => {
         sent.push(env);
-        expect(responseType).toBe(FRAME.WogoPauseAck);
+      expect(responseType).toBe(FRAME.BossPauseAck);
         return {
-          type: FRAME.WogoPauseAck,
+        type: FRAME.BossPauseAck,
           id: env.id,
           ts: 1,
           payload: { sessionID: "S1", requestID: env.id },
@@ -843,7 +893,7 @@ describe("pause suppression", () => {
     expect(suppressor.isSuppressed("S1")).toBe(true);
 
     const failedSuppressor = makePauseSuppressor(now);
-    const failedTool = makeWogoPauseTool(
+    const failedTool = makeBossPauseTool(
       async () => {
         throw new Error("central unavailable");
       },
@@ -934,7 +984,7 @@ describe("dispose bag", () => {
   });
 });
 
-describe("wogo command forwarding", () => {
+describe("boss command forwarding", () => {
   function hook(): { sent: Envelope[]; aborted: string[]; invoke: (event: unknown) => Promise<void> } {
     const sent: Envelope[] = [];
     const aborted: string[] = [];
@@ -961,29 +1011,29 @@ describe("wogo command forwarding", () => {
     const h = hook();
     await h.invoke({
       type: "command.executed",
-      properties: { sessionID: "S1", name: "wogo", arguments: "1" },
+ properties: { sessionID: "S1", name: "boss", arguments: "1" },
     });
     expect(h.sent).toHaveLength(0);
   });
 
-  test("user text /wogo 1 becomes a command directive", async () => {
+  test("user text /boss 1 becomes a command directive", async () => {
     const h = hook();
     await h.invoke({
       type: "message.part.updated",
-      properties: { part: { sessionID: "S1", type: "text", text: "/wogo 1" } },
+      properties: { part: { sessionID: "S1", type: "text", text: "/boss 1" } },
     });
     const cmd = h.sent.find((e) => e.type === FRAME.EventCommand);
     expect(cmd).toBeDefined();
     const payload = cmd?.payload as { sessionID: string; command: string; args: string };
-    expect(payload.command).toBe("wogo");
+ expect(payload.command).toBe("boss");
     expect(payload.args).toBe("1");
   });
 
-  test("bare /wogo with no argument stays plain activity", async () => {
+  test("bare /boss with no argument stays plain activity", async () => {
     const h = hook();
     await h.invoke({
       type: "message.part.updated",
-      properties: { part: { sessionID: "S1", type: "text", text: "/wogo" } },
+      properties: { part: { sessionID: "S1", type: "text", text: "/boss" } },
     });
     expect(h.sent.some((e) => e.type === FRAME.EventCommand)).toBe(false);
     expect(h.sent[0].type).toBe(FRAME.EventActive);
@@ -1013,11 +1063,11 @@ describe("explicit pause markers", () => {
     };
   }
 
-  test("text /wogo pause forwards EventPause without native abort, no EventCommand", async () => {
+  test("text /boss pause forwards EventPause without native abort, no EventCommand", async () => {
     const h = hook();
     await h.invoke({
       type: "message.part.updated",
-      properties: { part: { sessionID: "S1", type: "text", text: "/wogo pause" } },
+      properties: { part: { sessionID: "S1", type: "text", text: "/boss pause" } },
     });
     const types = h.sent.map((e) => e.type);
     expect(types).toContain(FRAME.EventPause);
@@ -1027,18 +1077,18 @@ describe("explicit pause markers", () => {
     expect(h.aborted).toHaveLength(0);
   });
 
-  test("text wogo_pause alone on its line forwards EventPause without native abort", async () => {
+  test("text boss_pause alone on its line forwards EventPause without native abort", async () => {
     const h = hook();
     await h.invoke({
       type: "message.part.updated",
-      properties: { part: { sessionID: "S2", type: "text", text: "wogo_pause" } },
+      properties: { part: { sessionID: "S2", type: "text", text: "boss_pause" } },
     });
     expect(h.sent.map((e) => e.type)).toContain(FRAME.EventPause);
     expect(h.aborted).toHaveLength(0);
   });
 
-  test("text WOGO_PAUSE in any case forwards EventPause without native abort", async () => {
-    for (const text of ["WOGO_PAUSE", "Wogo_Pause", "wOgO_pAuSe", "  wogo_pause  "]) {
+  test("text BOSS_PAUSE in any case forwards EventPause without native abort", async () => {
+    for (const text of ["BOSS_PAUSE", "Boss_Pause", "bOsS_pAuSe", "  boss_pause  "]) {
       const h = hook();
       await h.invoke({
         type: "message.part.updated",
@@ -1049,23 +1099,23 @@ describe("explicit pause markers", () => {
     }
   });
 
-  test("plain text mentioning wogo_pause but not alone stays active", async () => {
+  test("plain text mentioning boss_pause but not alone stays active", async () => {
     const h = hook();
     await h.invoke({
       type: "message.part.updated",
-      properties: { part: { sessionID: "S1", type: "text", text: "see wogo_pause in my note" } },
+      properties: { part: { sessionID: "S1", type: "text", text: "see boss_pause in my note" } },
     });
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0].type).toBe(FRAME.EventActive);
     expect(h.aborted).toHaveLength(0);
   });
 
-  test("wogo_pause on its own line inside multi-line text triggers pause", async () => {
+  test("boss_pause on its own line inside multi-line text triggers pause", async () => {
     for (const text of [
-      "当前任务已闭环。\n\nWOGO_PAUSE",
-      "wogo_pause\n-- end of turn --",
-      "before\nwogo_pause\nafter",
-      "  wogo_pause  \nrest",
+ "当前任务已闭环。\n\nBOSS_PAUSE",
+ "boss_pause\n-- end of turn --",
+ "before\nboss_pause\nafter",
+ "  boss_pause  \nrest",
     ]) {
       const h = hook();
       await h.invoke({
@@ -1077,16 +1127,16 @@ describe("explicit pause markers", () => {
     }
   });
 
-  test("numeric /wogo 2 stays a command (no pause, no abort)", async () => {
+  test("numeric /boss 2 stays a command (no pause, no abort)", async () => {
     const h = hook();
     await h.invoke({
       type: "message.part.updated",
-      properties: { part: { sessionID: "S1", type: "text", text: "/wogo 2" } },
+      properties: { part: { sessionID: "S1", type: "text", text: "/boss 2" } },
     });
     const cmd = h.sent.find((e) => e.type === FRAME.EventCommand);
     expect(cmd).toBeDefined();
     const payload = cmd?.payload as { sessionID: string; command: string; args: string };
-    expect(payload.command).toBe("wogo");
+ expect(payload.command).toBe("boss");
     expect(payload.args).toBe("2");
     expect(h.sent.some((e) => e.type === FRAME.EventPause)).toBe(false);
     expect(h.aborted).toHaveLength(0);
@@ -1121,7 +1171,7 @@ describe("pause marker message does not revive itself", () => {
     // The user message carrying the pause marker: its text part pauses first.
     await h.invoke({
       type: "message.part.updated",
-      properties: { part: { sessionID: "S1", messageID: "m1", type: "text", text: "wogo_pause" } },
+      properties: { part: { sessionID: "S1", messageID: "m1", type: "text", text: "boss_pause" } },
     });
     expect(h.sent.map((e) => e.type)).toContain(FRAME.EventPause);
 
@@ -1139,7 +1189,7 @@ describe("pause marker message does not revive itself", () => {
     const h = hook();
     await h.invoke({
       type: "message.part.updated",
-      properties: { part: { sessionID: "S1", messageID: "m1", type: "text", text: "wogo_pause" } },
+      properties: { part: { sessionID: "S1", messageID: "m1", type: "text", text: "boss_pause" } },
     });
     expect(h.sent.map((e) => e.type)).toContain(FRAME.EventPause);
 
@@ -1154,7 +1204,7 @@ describe("pause marker message does not revive itself", () => {
     // And once revived, a fresh pause marker pauses again as before.
     await h.invoke({
       type: "message.part.updated",
-      properties: { part: { sessionID: "S1", messageID: "m3", type: "text", text: "wogo_pause" } },
+      properties: { part: { sessionID: "S1", messageID: "m3", type: "text", text: "boss_pause" } },
     });
     expect(h.sent.map((e) => e.type)).toContain(FRAME.EventPause);
   });

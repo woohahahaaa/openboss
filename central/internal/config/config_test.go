@@ -6,13 +6,10 @@ import (
 	"testing"
 )
 
-// TestFieldsCount verifies Fields exposes exactly the seven editable entries
-// (queryFailureLimit was removed when the eviction rule moved to
-// pauseGraceMin alone).
 func TestFieldsCount(t *testing.T) {
 	fs := Fields()
-	if len(fs) != 7 {
-		t.Fatalf("Fields() returned %d entries, want 7", len(fs))
+	if len(fs) != 9 {
+		t.Fatalf("Fields() returned %d entries, want 9", len(fs))
 	}
 }
 
@@ -47,6 +44,10 @@ func exportedName(key string) string {
 		return "PollConcurrency"
 	case "pollBatchIntervalMs":
 		return "PollBatchIntervalMs"
+	case "ownerDisconnectDebounceSec":
+		return "OwnerDisconnectDebounceSec"
+	case "ownerObservationStaleSec":
+		return "OwnerObservationStaleSec"
 	case "pauseGraceMin":
 		return "PauseGraceMin"
 	case "port":

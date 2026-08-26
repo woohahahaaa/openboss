@@ -1,5 +1,4 @@
 import { ModalOverlay } from '@/components/ModalOverlay';
-import { processLocationLabel } from '@/lib/types';
 import type { ProcessSummary } from '@/lib/types';
 
 interface ProcessSwitchConfirmModalProps {
@@ -29,7 +28,7 @@ export function ProcessSwitchConfirmModal({
             ]}
         >
             <div className="wg-kv"><span>Agent</span><strong>{process.agent}</strong></div>
-            <div className="wg-kv"><span>位置</span><strong>{processLocationLabel(process)}</strong></div>
+            <div className="wg-kv"><span>Host / Group</span><strong>{process.hostID} / {process.groupID}</strong></div>
             <div className="wg-kv"><span>PID</span><strong>{process.pid}</strong></div>
             <p className="wg-modal-note">central将只监控该进程。</p>
         </ModalOverlay>

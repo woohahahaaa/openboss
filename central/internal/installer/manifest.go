@@ -165,15 +165,15 @@ var (
 const ManifestFile = "manifest.json"
 
 // FindBridgeRoot resolves the bridge source root. Resolution order:
-//  1. $WOGO_BRIDGE_DIR, when set and valid (no silent fallback).
+//  1. $OPENBOSS_BRIDGE_DIR, when set and valid (no silent fallback).
 //  2. <ExeDir>/bridge.
 //  3. <WorkingDir>/bridge.
 func FindBridgeRoot(in DetectInput) (string, error) {
-	if override := envLookup(in.Env, "WOGO_BRIDGE_DIR"); override != "" {
+	if override := envLookup(in.Env, "OPENBOSS_BRIDGE_DIR"); override != "" {
 		if info, err := os.Stat(override); err == nil && info.IsDir() {
 			return override, nil
 		}
-		return "", fmt.Errorf("%w: WOGO_BRIDGE_DIR %q is not a directory", ErrBridgeRootNotFound, override)
+		return "", fmt.Errorf("%w: OPENBOSS_BRIDGE_DIR %q is not a directory", ErrBridgeRootNotFound, override)
 	}
 	for _, base := range []string{in.ExeDir, in.WorkingDir} {
 		if base == "" {

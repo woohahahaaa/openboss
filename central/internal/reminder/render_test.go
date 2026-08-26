@@ -28,12 +28,12 @@ func TestRenderCustomReminderFromConfigTemplate(t *testing.T) {
 		},
 		{
 			name: "user-edited-shorter",
-			tpl:  "[WOGO]\n会话 %min 分钟没动静了，快看第 %cnt/%max 次提醒。\n—— 任务完了就调 wogo_pause。",
+			tpl:  "[OpenBoss]\n会话 %min 分钟没动静了，快看第 %cnt/%max 次提醒。\n—— 任务完了就调 boss_pause。",
 			wantSubs: []string{
-				"[WOGO]",
+				"[OpenBoss]",
 				"会话 4 分钟没动静了", // 240s / 60 = 4 minutes
 				"第 2/5 次提醒",
-				"任务完了就调 wogo_pause",
+				"任务完了就调 boss_pause",
 			},
 		},
 		{
@@ -47,9 +47,9 @@ func TestRenderCustomReminderFromConfigTemplate(t *testing.T) {
 		},
 		{
 			name: "english-with-aborted-list",
-			tpl: "[WOGO]\n\nThe current task has made no real progress for %min minutes.\nThis is reminder %cnt/%max. Sessions aborted in this round: %abort.",
+			tpl: "[OpenBoss]\n\nThe current task has made no real progress for %min minutes.\nThis is reminder %cnt/%max. Sessions aborted in this round: %abort.",
 			wantSubs: []string{
-				"[WOGO]",
+				"[OpenBoss]",
 				"no real progress for 4 minutes",
 				"reminder 2/5",
 				"Sessions aborted in this round: ses_a, ses_b",
@@ -57,9 +57,9 @@ func TestRenderCustomReminderFromConfigTemplate(t *testing.T) {
 		},
 		{
 			name: "english-empty-aborted-falls-back-to-none",
-			tpl:  "[WOGO]\nAborted: %abort.",
+			tpl:  "[OpenBoss]\nAborted: %abort.",
 			wantSubs: []string{
-				"[WOGO]",
+				"[OpenBoss]",
 				"Aborted: none.",
 			},
 		},

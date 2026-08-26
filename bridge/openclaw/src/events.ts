@@ -4,8 +4,8 @@
 // FRAME.EventPause (explicit pause only — idle is suppressed, not paused).
 //
 // OpenClaw sessions are keyed by `sessionKey` (e.g. `agent:main:direct:
-// peer-xxx`); that key becomes the WOGO sessionID. Subagents carry a parent
-// session key, which maps to WOGO's parentID.
+// peer-xxx`); that key becomes the OpenBoss sessionID. Subagents carry a parent
+// session key, which maps to OpenBoss's parentID.
 //
 // Event payloads are read defensively as records: hook event shapes evolve
 // across OpenClaw versions and we only need the session correlation fields.
@@ -20,13 +20,13 @@ import {
   type PausePayload,
 } from "./protocol/protocol.js";
 import type { PauseSuppressor } from "./pause-suppressor.js";
-import type { SendFrame } from "./tools/wogo.js";
+import type { SendFrame } from "./tools/boss.js";
 import type { ReminderCorrelationTracker } from "./reminder-correlation.js";
 
 /** Single-line text marker that also signals a pause (tool-free fallback). */
-const WOGO_PAUSE_MARKER = "wogo_pause";
-/** Text prefix of a user-typed /wogo quiet-threshold command. */
-const WOGO_COMMAND_PREFIX = "/wogo";
+const BOSS_PAUSE_MARKER = "boss_pause";
+/** Text prefix of a user-typed /boss quiet-threshold command. */
+const BOSS_COMMAND_PREFIX = "/boss";
 
 /** Minimal shape of a hook event we need — read defensively. */
 interface RawHookEvent {
@@ -118,9 +118,9 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
       }
 
       if (action.kind === "command") {
-        // A numeric /wogo command pauses via Central; suppress the wrap-up so
-        // its abort toast reads exactly like /wogo pause.
-        if (action.payload.command === "wogo") {
+        // A numeric /boss command pauses via Central; suppress the wrap-up so
+        // its abort toast reads exactly like /boss pause.
+        if (action.payload.command === "boss") {
           suppressor.suppress(payload.sessionID);
         }
         void send({
@@ -186,15 +186,15 @@ async function eventActionFor(event: RawHookEvent, ctx: HookCtx | undefined, ori
         sourceMessageID: str(event.messageId),
       };
     }
-    if (text !== undefined && text.startsWith(WOGO_COMMAND_PREFIX) && text.length > WOGO_COMMAND_PREFIX.length) {
-      const args = text.slice(WOGO_COMMAND_PREFIX.length).trim();
+    if (text !== undefined && text.startsWith(BOSS_COMMAND_PREFIX) && text.length > BOSS_COMMAND_PREFIX.length) {
+      const args = text.slice(BOSS_COMMAND_PREFIX.length).trim();
       if (args.length > 0) {
         if (args === "pause") {
           return { kind: "pause", payload: { sessionID: sessionKey } };
         }
         return {
           kind: "command",
-          payload: { sessionID: sessionKey, command: "wogo", args },
+          payload: { sessionID: sessionKey, command: "boss", args },
         };
       }
     }
@@ -232,7 +232,7 @@ function str(v: unknown): string | undefined {
 
 function containsStandalonePauseMarker(text: string): boolean {
   for (const line of text.split(/\r?\n/)) {
-    if (line.trim().toLowerCase() === WOGO_PAUSE_MARKER) return true;
+    if (line.trim().toLowerCase() === BOSS_PAUSE_MARKER) return true;
   }
   return false;
 }

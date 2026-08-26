@@ -41,6 +41,7 @@ import { DisposeBag } from "./disposable.js";
 import { makePauseSuppressor, type PauseSuppressor } from "./pause-suppressor.js";
 import { makeReminderCorrelationTracker, type ReminderCorrelationTracker } from "./reminder-correlation.js";
 import { BridgeState } from "./state.js";
+import { createBridgeRegistrationIdentity } from "./identity.js";
 import { WsClient } from "./wsclient.js";
 import { startMcpServer } from "./codebuddy-mcp.js";
 
@@ -51,16 +52,16 @@ const DEFAULT_CENTRAL_PORT = 18799;
 const DEFAULT_WORKBUDDY_PORT = 8321;
 const DEFAULT_WORKBUDDY_HOST = "127.0.0.1";
 const HEARTBEAT_INTERVAL_MS = 12_000;
-const PORT_FILE = join(homedir(), ".wogo", "port");
-const ENV_PORT = "WOGO_PORT";
-const ENV_WORKBUDDY_URL = "WOGO_WORKBUDDY_URL";
+const PORT_FILE = join(homedir(), ".openboss", "port");
+const ENV_PORT = "OPENBOSS_PORT";
+const ENV_WORKBUDDY_URL = "OPENBOSS_WORKBUDDY_URL";
 
 const ABILITIES = [
   "events.active",
   "events.abort",
   "events.idle",
-  "tools.wogo",
-  "tools.wogo_pause",
+  "tools.boss",
+  "tools.boss_pause",
   "oc.session.get",
   "oc.session.list",
   "oc.status.get",
@@ -91,25 +92,25 @@ async function main(): Promise<void> {
 function printUsage(): void {
   process.stdout.write(
     [
-      "wogo-bridge — bridge between WorkBuddy and WOGO Central",
+      "boss-bridge — bridge between WorkBuddy and OpenBoss Central",
       "",
       "Usage:",
-      "  wogo-bridge --mcp        Run as a workbuddy MCP stdio child (production).",
-      "  wogo-bridge              Standalone smoke test: connect to Central, print frames, exit.",
-      "  wogo-bridge --help       Print this message.",
+      "  boss-bridge --mcp        Run as a workbuddy MCP stdio child (production).",
+      "  boss-bridge              Standalone smoke test: connect to Central, print frames, exit.",
+      "  boss-bridge --help       Print this message.",
       "",
       `Bridge version: ${BRIDGE_VERSION}`,
       "",
       "Environment:",
-      `  WOGO_PORT=${DEFAULT_CENTRAL_PORT}            Override the Central WebSocket port.`,
-      `  WOGO_WORKBUDDY_URL=http://127.0.0.1:8321   Override the workbuddy control plane URL.`,
+      `  OPENBOSS_PORT=${DEFAULT_CENTRAL_PORT}        Override the Central WebSocket port.`,
+      `  OPENBOSS_WORKBUDDY_URL=http://127.0.0.1:8321 Override the workbuddy control plane URL.`,
       "",
     ].join("\n"),
   );
 }
 
 main().catch((err) => {
-  console.error(`[wogo-bridge] fatal: ${err instanceof Error ? err.message : String(err)}`);
+  console.error(`[boss-bridge] fatal: ${err instanceof Error ? err.message : String(err)}`);
   process.exit(1);
 });
 
@@ -130,13 +131,13 @@ async function runBridge(): Promise<void> {
   const adapter = new HttpCodeBuddyAdapter({ baseUrl: workbuddyURL });
   const state = new BridgeState(
     {
-      directory: process.env["WOGO_BRIDGE_DIRECTORY"] ?? process.cwd(),
+        directory: process.env["OPENBOSS_BRIDGE_DIRECTORY"] ?? process.cwd(),
       worktree: "",
       serverUrl: workbuddyURL,
       bridgeVersion: BRIDGE_VERSION,
       port,
     },
-    { bridgeInstanceID: randomUUID(), nonce: randomUUID() },
+    { bridgeInstanceID: randomUUID(), nonce: randomUUID(), registration: createBridgeRegistrationIdentity("by_host") },
   );
 
   const suppressor = makePauseSuppressor();
@@ -187,7 +188,7 @@ async function runBridge(): Promise<void> {
     } catch (err) {
       if (!ctrl.signal.aborted) {
         const message = err instanceof Error ? err.message : String(err);
-        console.error(`[wogo-bridge] stream ${runID} error: ${message}`);
+        console.error(`[boss-bridge] stream ${runID} error: ${message}`);
       }
     } finally {
       subscribedRuns.delete(runID);
@@ -222,7 +223,7 @@ async function runBridge(): Promise<void> {
 async function runStandalone(): Promise<void> {
   const port = await discoverPort();
   const wsURL = `ws://127.0.0.1:${port}/bridge`;
-  process.stderr.write(`[wogo-bridge] standalone: connecting to ${wsURL}\n`);
+  process.stderr.write(`[boss-bridge] standalone: connecting to ${wsURL}\n`);
   const state = new BridgeState(
     {
       directory: process.cwd(),
@@ -231,7 +232,7 @@ async function runStandalone(): Promise<void> {
       bridgeVersion: BRIDGE_VERSION,
       port,
     },
-    { bridgeInstanceID: randomUUID(), nonce: randomUUID() },
+    { bridgeInstanceID: randomUUID(), nonce: randomUUID(), registration: createBridgeRegistrationIdentity("by_host") },
   );
 
   const ws = new WsClient({
@@ -239,14 +240,14 @@ async function runStandalone(): Promise<void> {
     state,
     onOpen: () => {
       onSocketOpen(state, ws);
-      process.stderr.write(`[wogo-bridge] standalone: registered, exiting after 2s\n`);
+      process.stderr.write(`[boss-bridge] standalone: registered, exiting after 2s\n`);
       setTimeout(() => process.exit(0), 2_000);
     },
     onMessage: (env) => {
-      process.stderr.write(`[wogo-bridge] frame ${env.type}\n`);
+      process.stderr.write(`[boss-bridge] frame ${env.type}\n`);
     },
     onClose: (code, reason) => {
-      process.stderr.write(`[wogo-bridge] socket closed ${code} ${reason}\n`);
+      process.stderr.write(`[boss-bridge] socket closed ${code} ${reason}\n`);
     },
   });
   ws.start();
@@ -270,10 +271,10 @@ async function runHookForwarder(): Promise<void> {
       return;
     }
     // Debug aid: dump the raw hook payload once per session.
-    if (process.env["WOGO_HOOK_DEBUG"] === "1") {
+    if (process.env["OPENBOSS_HOOK_DEBUG"] === "1") {
       try {
         const { appendFileSync } = await import("node:fs");
-        appendFileSync(join(homedir(), ".wogo", "hook-input.log"), raw + "\n");
+        appendFileSync(join(homedir(), ".openboss", "hook-input.log"), raw + "\n");
       } catch {
         // Debug-only; ignore failures.
       }
@@ -306,6 +307,7 @@ async function runHookForwarder(): Promise<void> {
         tool_response: stringify(hook.tool_response),
         source: typeof hook.source === "string" ? hook.source : "",
         reason: typeof hook.reason === "string" ? hook.reason : "",
+        ...hookSourceFields(hook),
       }),
       signal: AbortSignal.timeout(3_000),
     });
@@ -313,6 +315,23 @@ async function runHookForwarder(): Promise<void> {
     // Central offline or unreachable: the agent must never be blocked by a
     // failed hook forward, so swallow everything and exit cleanly.
   }
+}
+
+function hookSourceFields(hook: Record<string, unknown>): Record<string, string | number> {
+  const hostID = typeof hook.hostID === "string" ? hook.hostID : "";
+  const bridgeID = typeof hook.bridgeID === "string" ? hook.bridgeID : "";
+  const sourceBridgeID = typeof hook.sourceBridgeID === "string" ? hook.sourceBridgeID : "";
+  const bridgePID = typeof hook.bridgePID === "number" ? hook.bridgePID : 0;
+  const bridgeStartedAtMs = typeof hook.bridgeStartedAtMs === "number" ? hook.bridgeStartedAtMs : 0;
+  const agentProcessPID = typeof hook.agentProcessPID === "number" ? hook.agentProcessPID : 0;
+  return {
+    ...(hostID !== "" ? { hostID } : {}),
+    ...(bridgeID !== "" ? { bridgeID } : {}),
+    ...(sourceBridgeID !== "" ? { sourceBridgeID } : {}),
+    ...(bridgePID > 0 ? { bridgePID } : {}),
+    ...(bridgeStartedAtMs > 0 ? { bridgeStartedAtMs } : {}),
+    ...(agentProcessPID > 0 ? { agentProcessPID } : {}),
+  };
 }
 
 // WorkBuddy appends {"type":"ai-title","aiTitle":"..."} records to the
@@ -334,6 +353,7 @@ function onSocketOpen(state: BridgeState, ws: WsClient): void {
   const mainPid = discoverMainProcessPid();
   const payload = {
     bridgeInstanceID: state.identity.bridgeInstanceID,
+    ...state.identity.registration,
     agent: AGENT_NAME,
     version: state.config.bridgeVersion,
     directory: state.config.directory,
@@ -341,9 +361,10 @@ function onSocketOpen(state: BridgeState, ws: WsClient): void {
     serverUrl: state.config.serverUrl,
     abilities: [...ABILITIES],
     nonce: state.identity.nonce,
+    agentProcessPID: mainPid,
     bridgeProcessId: mainPid,
     parentProcessId: mainPid,
-    startedAtUnixMs: Date.now() - Math.floor(process.uptime() * 1000),
+    startedAtUnixMs: state.identity.registration.bridgeStartedAtMs,
   };
   const ok = ws.send({
     type: FRAME.Register,
@@ -494,7 +515,7 @@ async function handleStreamLine(raw: string, ctx: StreamContext): Promise<void> 
   if (action === undefined) return;
 
   if (action.kind === "pause" || action.kind === "idle" || action.kind === "abort" ||
-    (action.kind === "command" && action.payload.command === "wogo")) {
+    (action.kind === "command" && action.payload.command === "boss")) {
     ctx.suppressor.suppress(action.payload.sessionID);
   } else if (action.kind === "active" && ctx.suppressor.isSuppressed(action.payload.sessionID)) {
     const role = (event as { role?: unknown }).role;
@@ -611,11 +632,11 @@ function discoverServePort(): number {
 
 // discoverSessionID returns the WorkBuddy run/session id this bridge belongs
 // to. WorkBuddy spawns one `codebuddy --serve --session-id <id>` per session
-// and the MCP child inherits no WOGO_BRIDGE_SESSION_ID env, so the session id
+// and the MCP child inherits no OPENBOSS_BRIDGE_SESSION_ID env, so the session id
 // is read from the parent command line. Falls back to the env var and then to
 // the placeholder used by host bridges (whose tools are not session-scoped).
 function discoverSessionID(): string {
-  const fromEnv = process.env["WOGO_BRIDGE_SESSION_ID"];
+  const fromEnv = process.env["OPENBOSS_BRIDGE_SESSION_ID"];
   if (typeof fromEnv === "string" && fromEnv.length > 0) return fromEnv;
   if (process.platform !== "darwin" && process.platform !== "linux") {
     return fromEnv ?? "workbuddy-session";

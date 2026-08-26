@@ -1,6 +1,6 @@
-# WOGO Bridge for WorkBuddy
+# OpenBoss Bridge for WorkBuddy
 
-Connects a running **WorkBuddy** session to the **WOGO Central** watchdog over
+Connects a running **WorkBuddy** session to the **OpenBoss Central** watchdog over
 the same WebSocket protocol the OpenCode and OpenClaw bridges use. Forwards
 session activity, accepts quiet-session reminders, and aborts stale runs.
 
@@ -11,12 +11,12 @@ sign-in. Drop the folder, edit two JSON files, restart WorkBuddy.
 
 ```
 ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐
-│   WorkBuddy     │  │  wogo-bridge    │  │  WOGO Central   │
+│   WorkBuddy     │  │  boss-bridge    │  │ OpenBoss Central│
 │   (agent)       │  │  (daemon)       │  │  (watchdog)     │
 │                 │  │                 │  │                 │
 │  MCP stdio ◀────┼──┼─ tools:         │  │                 │
-│   wogo          │  │   wogo          │  │                 │
-│   wogo_pause    │  │   wogo_pause    │  │                 │
+│   boss          │  │   boss          │  │                 │
+│   boss_pause    │  │   boss_pause    │  │                 │
 │                 │  │                 │  │                 │
 │  HTTP API ──────┼──┼─ HTTP API:      │  │                 │
 │   GET/POST/     │  │   listSessions  │  │                 │
@@ -32,13 +32,13 @@ sign-in. Drop the folder, edit two JSON files, restart WorkBuddy.
 ```
 
 The bridge is an **external Node process** started by WorkBuddy's MCP server
-config (`bin/wogo-bridge.js --mcp`). It owns the WebSocket to Central and
+config (`bin/boss-bridge.js --mcp`). It owns the WebSocket to Central and
 the HTTP client to WorkBuddy. Sessions are addressed by their WorkBuddy
 `runId`; Central treats that as an opaque sessionID.
 
 ## Prerequisites
 
-1. **WOGO Central is running** (`~/.wogo/port` exists or `WOGO_PORT` is set).
+1. **OpenBoss Central is running** (`~/.openboss/port` exists or `OPENBOSS_PORT` is set).
 2. **WorkBuddy is running with `cbc --serve` reachable** on
    `http://127.0.0.1:8321` (the default). Override with `WOGO_WORKBUDDY_URL`
    if you pinned a different port.
@@ -56,8 +56,8 @@ bun run build
 #    The same manifest the openclaw/opencode bridges use applies:
 node ../../bin/install.mjs workbuddy   # if you have the installer; otherwise
 #    or do it manually:
-mkdir -p ~/.workbuddy/plugins/marketplaces/wogo-local/plugins
-cp -R . ~/.workbuddy/plugins/marketplaces/wogo-local/plugins/wogo-bridge
+mkdir -p ~/.workbuddy/plugins/marketplaces/openboss-local/plugins
+cp -R . ~/.workbuddy/plugins/marketplaces/openboss-local/plugins/boss-bridge
 ```
 
 Then edit `~/.workbuddy/plugins/known_marketplaces.json` to register the local
@@ -65,9 +65,9 @@ marketplace, and edit `~/.workbuddy/settings.json` to enable the plugin. See
 `manifest.json` at this directory root for the exact `jsonSet` operations the
 installer performs.
 
-Restart WorkBuddy. The plugin auto-loads via the `wogo-local` marketplace
-entry. You should see two new MCP tools available to the agent: **`wogo`** and
-**`wogo_pause`**.
+Restart WorkBuddy. The plugin auto-loads via the `openboss-local` marketplace
+entry. You should see two new MCP tools available to the agent: **`boss`** and
+**`boss_pause`**.
 
 ## What the bridge does at runtime
 
@@ -75,15 +75,15 @@ entry. You should see two new MCP tools available to the agent: **`wogo`** and
 
 | Tool          | Args                  | Behavior                                                                                     |
 |---------------|-----------------------|----------------------------------------------------------------------------------------------|
-| `wogo`        | `{ minutes: 1..1440 }`| Set the WOGO quiet threshold override for the current session. Forwarded to Central.         |
-| `wogo_pause`  | none                  | Tell Central the session is done / blocked on user input. Central acks and prunes the sheet. |
+| `boss`        | `{ minutes: 1..1440 }`| Set the OpenBoss quiet threshold override for the current session. Forwarded to Central.     |
+| `boss_pause`  | none                  | Tell Central the session is done / blocked on user input. Central acks and prunes the sheet. |
 
 ### Events forwarded to Central
 
 | Trigger on the WorkBuddy SSE stream        | Central frame              |
 |--------------------------------------------|----------------------------|
-| User message with text `wogo_pause`        | `event.pause`              |
-| User message starting with `/wogo <args>`  | `event.command` (`wogo`)   |
+| User message with text `boss_pause`        | `event.pause`              |
+| User message starting with `/boss <args>`  | `event.command` (`boss`)   |
 | Run completes (`run.completed/finished`)   | `event.pause`              |
 | Run aborted / errored                      | `event.pause`              |
 | User message (regular)                     | `event.active` (`user`)    |
@@ -103,8 +103,8 @@ entry. You should see two new MCP tools available to the agent: **`wogo`** and
 
 ## Uninstall
 
-The reverse of install: remove `wogo-bridge` from `~/.workbuddy/settings.json`'s
-`enabledPlugins`, remove the `wogo-local` entry from
+The reverse of install: remove `boss-bridge` from `~/.workbuddy/settings.json`'s
+`enabledPlugins`, remove the `openboss-local` entry from
 `~/.workbuddy/plugins/known_marketplaces.json`, then `rm -rf` the marketplace
 directory. Restart WorkBuddy.
 
@@ -112,14 +112,14 @@ directory. Restart WorkBuddy.
 
 ```
 bridge/workbuddy/
-├── manifest.json              # install ops for the existing WOGO installer
+├── manifest.json              # install ops for the existing OpenBoss installer
 ├── package.json               # npm metadata
 ├── tsconfig.json              # strict ESM, target ES2022
 ├── .codebuddy-plugin/
 │   └── plugin.json            # WorkBuddy plugin manifest (MCP server entry)
 ├── src/
 │   ├── codebuddy.ts           # HTTP adapter to cbc --serve
-│   ├── codebuddy-mcp.ts       # stdio JSON-RPC MCP server (wogo, wogo_pause)
+│   ├── codebuddy-mcp.ts       # stdio JSON-RPC MCP server (boss, boss_pause)
 │   ├── events.ts              # SSE event → FRAME.Event* classifier
 │   ├── protocol/protocol.ts   # FRAME constants + envelope types
 │   ├── wsclient.ts            # WebSocket client to Central (mirrors openclaw)
@@ -129,7 +129,7 @@ bridge/workbuddy/
 │   ├── reminder-correlation.ts # suppress Central's reminder round-trip
 │   └── index.ts               # main entry: --mcp / standalone modes
 ├── bin/
-│   └── wogo-bridge.js         # bun-bundled output (gitignored, regenerate)
+│   └── boss-bridge.js         # bun-bundled output (gitignored, regenerate)
 └── README.md
 ```
 

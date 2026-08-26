@@ -1,6 +1,6 @@
 {
-  "name": "WOGO — Agent Session Watchdog",
-  "short_name": "WOGO",
+  "name": "OpenBoss — Agent Session Watchdog",
+  "short_name": "OpenBoss",
   "description": "Terminal-style watchdog that monitors AI agent sessions (OpenCode, etc.) and reminds you when they go quiet. Stays watchful, never sleeps.",
   "start_url": "/",
   "display": "standalone",

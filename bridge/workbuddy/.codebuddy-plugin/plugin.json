@@ -1,5 +1,5 @@
 {
-  "name": "wogo-bridge",
+  "name": "boss-bridge",
   "version": "0.1.0",
   "description": "Bridge between WorkBuddy and WOGO Central: reports session activity, injects quiet-session reminders, and aborts stale agent runs.",
   "author": {

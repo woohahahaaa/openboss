@@ -1,8 +1,8 @@
 // OpenCode event hook → Central forwarding. We decide which events represent
 // "active" session activity and forward them as FRAME.EventActive, and which
 // represent the session going idle/paused and forward them as
-// FRAME.EventPause. Tool parts whose `tool === "wogo_pause"` are skipped —
-// that tool's own FRAME.ToolWogoPause is the authoritative pause signal, and
+// FRAME.EventPause. Tool parts whose `tool === "boss_pause"` are skipped —
+// that tool's own FRAME.ToolBossPause is the authoritative pause signal, and
 // we don't want to double-count it as activity.
 //
 // Events are derived from the SDK's Event discriminated union (see
@@ -24,14 +24,14 @@ import {
   type SessionInfoPayload,
 } from "./protocol/protocol.js";
 import type { PauseSuppressor } from "./pause-suppressor.js";
-import type { SendFrame } from "./tools/wogo.js";
+import type { SendFrame } from "./tools/boss.js";
 
 /** Field name for the session parent in Session; keeps it a single source. */
-const WOGO_PAUSE_TOOL = "wogo_pause";
-/** Text prefix of a user-typed /wogo quiet-threshold command. */
-const WOGO_COMMAND_PREFIX = "/wogo";
+const BOSS_PAUSE_TOOL = "boss_pause";
+/** Text prefix of a user-typed /boss quiet-threshold command. */
+const BOSS_COMMAND_PREFIX = "/boss";
 /** Single-line text marker that also signals a pause (tool-free fallback). */
-const WOGO_PAUSE_MARKER = "wogo_pause";
+const BOSS_PAUSE_MARKER = "boss_pause";
 
 /** Minimal shape of an Event we need — narrowed locally because
  *  @opencode-ai/plugin isn't a runtime dep, so we can't import the SDK's
@@ -313,10 +313,10 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       if (action.kind === "command") {
         // A slash command is both activity (the user is using the session)
         // and a directive: forward both frames.
-        // A numeric /wogo command pauses the session via Central; suppressing
+        // A numeric /boss command pauses the session via Central; suppressing
         // the wrap-up here silences OpenCode's room-abort toast exactly like
-        // /wogo pause does, so both command families read the same.
-        if (action.payload.command === "wogo") {
+        // /boss pause does, so both command families read the same.
+        if (action.payload.command === "boss") {
           suppressor.suppress(payload.sessionID);
         }
         const ancestors = (payload as CommandPayload).ancestors;
@@ -332,7 +332,7 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       }
       if (action.kind === "idle") {
         // The model finished replying / the user stopped. This is NOT a pause:
-        // pause is an explicit user action (wogo_pause tool, /wogo pause, or
+        // pause is an explicit user action (boss_pause tool, /boss pause, or
         // the pause marker). It only means the reply is over — suppress the
         // agent's wrap-up so it can't count as new activity, but do not send
         // EventPause, so Central never marks the session paused on its own.
@@ -341,7 +341,7 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       if (action.kind === "pause") {
         // Session just went idle: suppress the session so the agent's own
         // wrap-up events (assistant updates, text parts) can't resurrect the
-        // pause via event.active. Overlaps harmlessly with the wogo_pause
+        // pause via event.active. Overlaps harmlessly with the boss_pause
         // tool's own suppression. Only a new user message clears it.
         suppressor.suppress(payload.sessionID);
         if (action.sourceMessageID !== undefined) {
@@ -444,10 +444,10 @@ async function eventActionFor(
       if (part === undefined) return undefined;
       const sessionID = stringOrUndefined(part.sessionID);
       if (sessionID === undefined) return undefined;
-      // Skip wogo_pause tool parts — pause is signaled via FRAME.ToolWogoPause
+      // Skip boss_pause tool parts — pause is signaled via FRAME.ToolBossPause
       // by the tool's own execute(), and we don't want to flip the
       // activity timestamp for what is semantically a pause event.
-      if (stringOrUndefined(part.tool) === WOGO_PAUSE_TOOL) return undefined;
+      if (stringOrUndefined(part.tool) === BOSS_PAUSE_TOOL) return undefined;
       // A completed tool call is real progress: report it as activity with
       // tool:true so Central resets the reminder count (but does NOT revive
       // a paused session — only genuine user messages do). Intermediate
@@ -461,29 +461,29 @@ async function eventActionFor(
           : { kind: "active", payload: { sessionID, ancestors, tool: true } };
       }
       if (stringOrUndefined(part.tool) !== undefined) return undefined;
-      // A user-typed /wogo quiet-threshold command arrives as a plain text
+      // A user-typed /boss quiet-threshold command arrives as a plain text
       // part when OpenCode does not know the slash command. Forward it as a
       // command directive (only when it carries an argument, so the partial
-      // "/wogo " keystroke states stay plain activity).
+      // "/boss " keystroke states stay plain activity).
       if (stringOrUndefined(part.type) === "text" && part.synthetic !== true) {
         const text = stringOrUndefined(part.text);
         if (text !== undefined && containsStandalonePauseMarker(text)) {
           return { kind: "pause", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
         }
-        // A user-typed /wogo quiet-threshold command arrives as a plain text
+        // A user-typed /boss quiet-threshold command arrives as a plain text
         // part when OpenCode does not know the slash command. Forward it as a
         // command directive (only when it carries an argument, so the partial
-        // "/wogo " keystroke states stay plain activity).
-        if (text !== undefined && text.startsWith(WOGO_COMMAND_PREFIX) && text.length > WOGO_COMMAND_PREFIX.length) {
-          const args = text.slice(WOGO_COMMAND_PREFIX.length).trim();
+        // "/boss " keystroke states stay plain activity).
+        if (text !== undefined && text.startsWith(BOSS_COMMAND_PREFIX) && text.length > BOSS_COMMAND_PREFIX.length) {
+          const args = text.slice(BOSS_COMMAND_PREFIX.length).trim();
           if (args.length > 0) {
             if (args === "pause") {
               return { kind: "pause", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
             }
             const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
             return ancestors.length === 0
-              ? { kind: "command", payload: { sessionID, command: "wogo", args } }
-              : { kind: "command", payload: { sessionID, command: "wogo", args, ancestors } };
+              ? { kind: "command", payload: { sessionID, command: "boss", args } }
+              : { kind: "command", payload: { sessionID, command: "boss", args, ancestors } };
           }
         }
         const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
@@ -595,7 +595,7 @@ function stringOrUndefined(v: unknown): string | undefined {
 
 function containsStandalonePauseMarker(text: string): boolean {
   for (const line of text.split(/\r?\n/)) {
-    if (line.trim().toLowerCase() === WOGO_PAUSE_MARKER) return true;
+  if (line.trim().toLowerCase() === BOSS_PAUSE_MARKER) return true;
   }
   return false;
 }

@@ -248,9 +248,9 @@ func TestDetect_errorsWhenNoAnchorsAvailable(t *testing.T) {
 // Detect: bridge source resolution
 // ---------------------------------------------------------------------------
 
-// Given WOGO_BRIDGE_DIR pointing at a valid bundle, Detect must use
+// Given OPENBOSS_BRIDGE_DIR pointing at a valid bundle, Detect must use
 // that bundle regardless of the exe/cwd candidates.
-func TestDetect_usesWogoBridgeDirOverride(t *testing.T) {
+func TestDetect_usesOpenBossBridgeDirOverride(t *testing.T) {
 	bridgeDir := t.TempDir()
 	mustWrite(t, filepath.Join(bridgeDir, "opencode-bridge.js"), "console.log('hi')")
 	mustWrite(t, filepath.Join(bridgeDir, "opencode-bridge.js.map"), "{}")
@@ -263,7 +263,7 @@ func TestDetect_usesWogoBridgeDirOverride(t *testing.T) {
 		HomeDir:       t.TempDir(),
 		WorkingDir:    t.TempDir(),
 		ExeDir:        exeDir,
-		Env:           []string{"WOGO_BRIDGE_DIR=" + bridgeDir},
+		Env:           []string{"OPENBOSS_BRIDGE_DIR=" + bridgeDir},
 	}
 
 	plan, err := Detect(context.Background(), in)
@@ -277,7 +277,7 @@ func TestDetect_usesWogoBridgeDirOverride(t *testing.T) {
 	}
 }
 
-// When WOGO_BRIDGE_DIR is unset, Detect must use the exe-relative path.
+// When OPENBOSS_BRIDGE_DIR is unset, Detect must use the exe-relative path.
 func TestDetect_usesExeRelativeBridgeDir(t *testing.T) {
 	exeDir := t.TempDir()
 	bridgeDir := filepath.Join(exeDir, "bridge", "dist")
@@ -305,7 +305,7 @@ func TestDetect_usesExeRelativeBridgeDir(t *testing.T) {
 	}
 }
 
-// When neither WOGO_BRIDGE_DIR nor an exe-relative bundle exists,
+// When neither OPENBOSS_BRIDGE_DIR nor an exe-relative bundle exists,
 // Detect must fall back to the cwd-relative path.
 func TestDetect_fallsBackToCwdRelativeBridgeDir(t *testing.T) {
 	exeDir := t.TempDir()
@@ -343,7 +343,7 @@ func TestDetect_includesSourceMapWhenPresent(t *testing.T) {
 		HomeDir:       t.TempDir(),
 		WorkingDir:    t.TempDir(),
 		ExeDir:        bridgeDir, // bridgeDir will be the parent of bridge/dist
-		Env:           []string{"WOGO_BRIDGE_DIR=" + bridgeDir},
+		Env:           []string{"OPENBOSS_BRIDGE_DIR=" + bridgeDir},
 	}
 
 	plan, err := Detect(context.Background(), in)
@@ -388,10 +388,10 @@ func TestDetect_errorsWhenBridgeSourceMissing(t *testing.T) {
 	}
 }
 
-// When WOGO_BRIDGE_DIR is set but does not contain opencode-bridge.js, Detect
+// When OPENBOSS_BRIDGE_DIR is set but does not contain opencode-bridge.js, Detect
 // must NOT silently fall through to the exe/cwd candidates — that
 // would mask a real configuration error.
-func TestDetect_errorsWhenWogoBridgeDirSetButInvalid(t *testing.T) {
+func TestDetect_errorsWhenOpenBossBridgeDirSetButInvalid(t *testing.T) {
 	override := t.TempDir() // exists but no opencode-bridge.js inside
 
 	in := DetectInput{
@@ -399,11 +399,11 @@ func TestDetect_errorsWhenWogoBridgeDirSetButInvalid(t *testing.T) {
 		HomeDir:       t.TempDir(),
 		WorkingDir:    t.TempDir(),
 		ExeDir:        t.TempDir(),
-		Env:           []string{"WOGO_BRIDGE_DIR=" + override},
+		Env:           []string{"OPENBOSS_BRIDGE_DIR=" + override},
 	}
 	_, err := Detect(context.Background(), in)
 	if err == nil {
-		t.Fatal("expected error when WOGO_BRIDGE_DIR is set but invalid")
+		t.Fatal("expected error when OPENBOSS_BRIDGE_DIR is set but invalid")
 	}
 	if !errors.Is(err, ErrBridgeSourceNotFound) {
 		t.Fatalf("err = %v, want errors.Is(ErrBridgeSourceNotFound)", err)
@@ -855,18 +855,18 @@ func TestAppendBlock_createsMissingFile(t *testing.T) {
 func TestAppendBlock_idempotentWhenMarkerPresent(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")
-	block := "# >>> wogo-bridge >>>\n[mcp_servers.wogo]\nfoo = 1\n"
-	if err := appendBlock(path, "# >>> wogo-bridge >>>", block); err != nil {
+	block := "# >>> boss-bridge >>>\n[mcp_servers.boss]\nfoo = 1\n"
+	if err := appendBlock(path, "# >>> boss-bridge >>>", block); err != nil {
 		t.Fatalf("appendBlock: %v", err)
 	}
-	if err := appendBlock(path, "# >>> wogo-bridge >>>", block); err != nil {
+	if err := appendBlock(path, "# >>> boss-bridge >>>", block); err != nil {
 		t.Fatalf("second appendBlock: %v", err)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if got := strings.Count(string(data), "[mcp_servers.wogo]"); got != 1 {
+	if got := strings.Count(string(data), "[mcp_servers.boss]"); got != 1 {
 		t.Fatalf("block appended twice (count=%d): %q", got, string(data))
 	}
 }
@@ -877,8 +877,8 @@ func TestAppendBlock_appendsToExistingPreservingContent(t *testing.T) {
 	if err := os.WriteFile(path, []byte("a = 1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	block := "# >>> wogo-bridge >>>\nfoo = 2\n"
-	if err := appendBlock(path, "# >>> wogo-bridge >>>", block); err != nil {
+	block := "# >>> boss-bridge >>>\nfoo = 2\n"
+	if err := appendBlock(path, "# >>> boss-bridge >>>", block); err != nil {
 		t.Fatalf("appendBlock: %v", err)
 	}
 	data, err := os.ReadFile(path)

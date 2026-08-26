@@ -58,21 +58,11 @@ func TestSendToOwnerFallsBackToOneBridge(t *testing.T) {
 		t.Fatal("selection failed")
 	}
 
-	if err := s.SendToOwner("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != nil {
-		t.Fatalf("SendToOwner: %v", err)
+	if err := s.SendToOwner("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != ErrNoBridge {
+		t.Fatalf("SendToOwner error = %v, want ErrNoBridge", err)
 	}
-	// One of the two receives it; the other must stay silent.
-	first := readFrame(t, wsA, "a")
-	second := wsB
-	if first.Type == protocol.FrameRemind {
-		// b1 got it → b2 must be silent.
-		second = wsB
-	} else {
-		// fallback picked b2 instead; b1 (which returned a non-remind frame)
-		// is the silent path — not expected, fail.
-		t.Fatalf("unexpected first frame type %q", first.Type)
-	}
-	expectSilence(t, second, "non-target")
+	expectSilence(t, wsA, "bridge a")
+	expectSilence(t, wsB, "bridge b")
 }
 
 // TestSendToOwnerFallsBackByDirectory asserts the no-owner fallback picks the
@@ -91,11 +81,9 @@ func TestSendToOwnerFallsBackByDirectory(t *testing.T) {
 	// Session belongs to workspace /b, even though b1 registered first.
 	s.setDir("S1", "/b")
 
-	if err := s.SendToOwner("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != nil {
-		t.Fatalf("SendToOwner: %v", err)
+	if err := s.SendToOwner("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != ErrNoBridge {
+		t.Fatalf("SendToOwner error = %v, want ErrNoBridge", err)
 	}
-	if got := readFrame(t, wsB, "workspace-b"); got.Type != protocol.FrameRemind {
-		t.Fatalf("b2 (owner workspace) frame type = %q, want remind", got.Type)
-	}
-	expectSilence(t, wsA, "non-owner workspace-a")
+	expectSilence(t, wsA, "workspace-a")
+	expectSilence(t, wsB, "workspace-b")
 }

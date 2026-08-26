@@ -4,8 +4,77 @@ package protocol
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 )
+
+// GroupingMode controls which identity scope Central uses for a bridge.
+type GroupingMode string
+
+const (
+	GroupingModeByProcess GroupingMode = "by_process"
+	GroupingModeByHost    GroupingMode = "by_host"
+)
+
+// GroupingModeForAgent returns Central's grouping policy for an agent.
+func GroupingModeForAgent(agent string) GroupingMode {
+	switch agent {
+	case "chatgpt", "workbuddy", "openclaw":
+		return GroupingModeByHost
+	case "opencode":
+		return GroupingModeByProcess
+	default:
+		return GroupingModeByProcess
+	}
+}
+
+type HostID string
+type BridgeID string
+
+// BridgeIdentity contains the stable identity inputs for one bridge process.
+type BridgeIdentity struct {
+	HostID            HostID
+	BridgePID         int
+	BridgeStartedAtMs int64
+}
+
+// HookSource identifies the bridge that produced a lifecycle HTTP hook. Hook
+// processes are independent from bridge WebSocket processes, so Central treats
+// this as a claim until it exactly matches a registered bridge.
+type HookSource struct {
+	HostID            HostID   `json:"hostID,omitempty"`
+	BridgeID          BridgeID `json:"bridgeID,omitempty"`
+	SourceBridgeID    BridgeID `json:"sourceBridgeID,omitempty"`
+	BridgePID         int      `json:"bridgePID,omitempty"`
+	BridgeStartedAtMs int64    `json:"bridgeStartedAtMs,omitempty"`
+	AgentProcessPID   *int     `json:"agentProcessPID,omitempty"`
+}
+
+// RegisteredBridgeID returns the explicitly named source bridge, accepting
+// sourceBridgeID as the backwards-compatible alias.
+func (s HookSource) RegisteredBridgeID() BridgeID {
+	if s.BridgeID != "" {
+		return s.BridgeID
+	}
+	return s.SourceBridgeID
+}
+
+// IsComplete reports whether a hook source has all fields needed to verify its
+// claimed bridge identity against a WebSocket registration.
+func (s HookSource) IsComplete() bool {
+	return s.HostID != "" && s.RegisteredBridgeID() != "" && s.BridgePID > 0 && s.BridgeStartedAtMs > 0
+}
+
+// HasClaim distinguishes a legacy hook from an incomplete or unverified source
+// assertion, which must not fall back to arbitrary bridge metadata.
+func (s HookSource) HasClaim() bool {
+	return s.HostID != "" || s.BridgeID != "" || s.SourceBridgeID != "" || s.BridgePID > 0 || s.BridgeStartedAtMs > 0 || s.AgentProcessPID != nil
+}
+
+// DeriveBridgeID deterministically identifies a bridge process on a host.
+func DeriveBridgeID(identity BridgeIdentity) BridgeID {
+	return BridgeID(fmt.Sprintf("%s_%d_%d", identity.HostID, identity.BridgePID, identity.BridgeStartedAtMs))
+}
 
 // Direction constants are used as the "type" field of every frame envelope.
 const (
@@ -20,15 +89,15 @@ const (
 	FrameEventDeleted     = "event.deleted"
 	FrameEventCommand     = "event.command"
 	FrameEventSessionInfo = "event.session_info"
-	FrameToolWogo         = "tool.wogo"
-	FrameToolWogoP        = "tool.wogo_pause"
+	FrameToolBoss         = "tool.boss"
+	FrameToolBossPause    = "tool.boss_pause"
 	FrameOCSession        = "oc.session"
 	FrameOCStatus         = "oc.status"
 	FrameOCAborted        = "oc.aborted"
 	FrameOCPrompted       = "oc.prompted"
 	FrameRemindAck        = "remind.ack"
 	FrameAbortAck         = "abort.ack"
-	FrameWogoPauseAck     = "tool.wogo_pause.ack"
+	FrameBossPauseAck     = "tool.boss_pause.ack"
 	FrameError            = "error"
 
 	// Central → Bridge
@@ -52,19 +121,25 @@ type Envelope struct {
 
 // RegisterPayload is sent by Bridge on connect.
 type RegisterPayload struct {
-	BridgeInstanceID string   `json:"bridgeInstanceID"`
-	Agent            string   `json:"agent,omitempty"`
-	Version          string   `json:"version"`
-	Project          string   `json:"project,omitempty"`
-	Directory        string   `json:"directory,omitempty"`
-	Worktree         string   `json:"worktree,omitempty"`
-	ServerURL        string   `json:"serverUrl,omitempty"`
-	OpenCodeVersion  string   `json:"opencodeVersion,omitempty"`
-	Abilities        []string `json:"abilities,omitempty"`
-	Nonce            string   `json:"nonce,omitempty"`
-	BridgeProcessId  int      `json:"bridgeProcessId,omitempty"`
-	ParentProcessId  int      `json:"parentProcessId,omitempty"`
-	StartedAtUnixMs  int64    `json:"startedAtUnixMs,omitempty"`
+	BridgeInstanceID  string       `json:"bridgeInstanceID"`
+	HostID            HostID       `json:"hostID"`
+	GroupingMode      GroupingMode `json:"groupingMode"`
+	BridgePID         int          `json:"bridgePID"`
+	BridgeStartedAtMs int64        `json:"bridgeStartedAtMs"`
+	BridgeID          BridgeID     `json:"bridgeID"`
+	Agent             string       `json:"agent,omitempty"`
+	Version           string       `json:"version"`
+	Project           string       `json:"project,omitempty"`
+	Directory         string       `json:"directory,omitempty"`
+	Worktree          string       `json:"worktree,omitempty"`
+	ServerURL         string       `json:"serverUrl,omitempty"`
+	OpenCodeVersion   string       `json:"opencodeVersion,omitempty"`
+	Abilities         []string     `json:"abilities,omitempty"`
+	Nonce             string       `json:"nonce,omitempty"`
+	BridgeProcessId   int          `json:"bridgeProcessId,omitempty"`
+	ParentProcessId   int          `json:"parentProcessId,omitempty"`
+	StartedAtUnixMs   int64        `json:"startedAtUnixMs,omitempty"`
+	AgentProcessPID   *int         `json:"agentProcessPID,omitempty"`
 }
 
 // WelcomePayload is sent by Central in response to register.
@@ -96,7 +171,7 @@ type ActivePayload struct {
 	Tool bool `json:"tool,omitempty"`
 }
 
-// PausePayload is reported when the agent calls wogo_pause.
+// PausePayload is reported when the agent calls boss_pause.
 type PausePayload struct {
 	SessionID string `json:"sessionID"`
 	Directory string `json:"directory,omitempty"`
@@ -139,14 +214,14 @@ type SessionInfoPayload struct {
 	Directory string `json:"directory,omitempty"`
 }
 
-// WogoToolPayload is sent when wogo custom tool is invoked.
-type WogoToolPayload struct {
+// BossToolPayload is sent when boss custom tool is invoked.
+type BossToolPayload struct {
 	SessionID string `json:"sessionID"`
 	Minutes   int    `json:"minutes"`
 }
 
-// WogoPauseToolPayload is sent when wogo_pause custom tool is invoked.
-type WogoPauseToolPayload struct {
+// BossPauseToolPayload is sent when boss_pause custom tool is invoked.
+type BossPauseToolPayload struct {
 	SessionID string `json:"sessionID"`
 	Directory string `json:"directory,omitempty"`
 	Worktree  string `json:"worktree,omitempty"`
@@ -260,8 +335,8 @@ type AbortAckPayload struct {
 	BridgeInstanceID string `json:"bridgeInstanceID"`
 }
 
-// WogoPauseAckPayload confirms that Central applied the pause.
-type WogoPauseAckPayload struct {
+// BossPauseAckPayload confirms that Central applied the pause.
+type BossPauseAckPayload struct {
 	SessionID string `json:"sessionID"`
 	RequestID string `json:"requestID"`
 }

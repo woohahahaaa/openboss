@@ -1,7 +1,7 @@
 {
-  "name": "wogo-bridge",
+  "name": "boss-bridge",
   "version": "0.1.0",
-  "description": "Bridge between ChatGPT/Codex and WOGO Central: reports session activity via lifecycle hooks, exposes wogo/wogo_pause MCP tools.",
+  "description": "Bridge between ChatGPT/Codex and OpenBoss Central: reports session activity via lifecycle hooks, exposes boss/boss_pause MCP tools.",
   "author": {
     "name": "WOGO",
     "url": "https://wogo.local"

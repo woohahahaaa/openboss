@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# start.sh — Launch WOGO in PRODUCTION mode.
+# start.sh — Launch OpenBoss in PRODUCTION mode.
 #
 # Builds the web front-end (web/dist), builds/installs the central Go binary,
 # starts the central service on a dynamic loopback port, then serves the built
@@ -13,7 +13,7 @@
 #
 # Ports:
 #   WEB_PORT   fixed UI port        (default 18006)
-#   backend    dynamic loopback port (written to ~/.wogo/port; bridge+proxy read it)
+#   backend    dynamic loopback port (written to ~/.openboss/port; bridge+proxy read it)
 
 set -eu
 
@@ -21,11 +21,11 @@ ROOT_DIR=$(cd "$(dirname "$0")" && pwd)
 cd "$ROOT_DIR"
 
 WEB_PORT="${WEB_PORT:-18006}"
-WEB_LOG="/tmp/wogo-web.log"
-WEB_PID_FILE="/tmp/wogo-web.pid"
-CENTRAL_LOG="/tmp/wogo.log"
-CENTRAL_PID_FILE="/tmp/wogo-central.pid"
-API_PORT_FILE="$HOME/.wogo/port"
+WEB_LOG="/tmp/openboss-web.log"
+WEB_PID_FILE="/tmp/openboss-web.pid"
+CENTRAL_LOG="/tmp/openboss.log"
+CENTRAL_PID_FILE="/tmp/openboss-central.pid"
+API_PORT_FILE="$HOME/.openboss/port"
 
 need() {
   command -v "$1" >/dev/null 2>&1 || {
@@ -56,7 +56,7 @@ start_ui() {
   echo "[start] serving web UI on port $WEB_PORT (vite preview)..."
   (
     cd web
-    WOGO_PORT="$(read_api_port)" nohup ./node_modules/.bin/vite preview \
+    OPENBOSS_PORT="$(read_api_port)" nohup ./node_modules/.bin/vite preview \
       --outDir dist >"$WEB_LOG" 2>&1 &
     echo $! > "$WEB_PID_FILE"
   )
@@ -79,12 +79,12 @@ do_start() {
 
   # Clear stale central supervisors. Every previous start.sh/start-dev.sh run
   # left a respawn loop behind; if several loops outlive central at once, a
-  # restart makes them all spawn ./bin/wogo serve simultaneously. The first
+  # restart makes them all spawn ./bin/boss serve simultaneously. The first
   # instance binds the configured port, the rest fall back to random dynamic
-  # ports, and ~/.wogo/port ends up pointing somewhere the Vite proxy is not
+  # ports, and ~/.openboss/port ends up pointing somewhere the Vite proxy is not
   # listening. Kill every loop and every central before starting fresh.
-  pkill -f 'sh .*bin/wogo serve' 2>/dev/null || true
-  pkill -f 'bin/wogo serve' 2>/dev/null || true
+  pkill -f 'sh .*bin/boss serve' 2>/dev/null || true
+  pkill -f 'bin/boss serve' 2>/dev/null || true
   rm -f "$CENTRAL_PID_FILE" "$WEB_PID_FILE"
   sleep 1
 
@@ -92,7 +92,7 @@ do_start() {
   (cd web && npm run build)
 
   echo "[start] building central binary..."
-  (cd central && go build -o ../bin/wogo .)
+  (cd central && go build -o ../bin/boss .)
 
   echo "[start] starting central service (dynamic port)..."
   # Supervisor loop respawns central on exit so the /api/admin/restart handler
@@ -104,7 +104,7 @@ do_start() {
         echo "[start] central exited; restarting in 1s" >> '"$CENTRAL_LOG"'
         sleep 1
       done
-  ' sh ./bin/wogo serve >/dev/null 2>&1 &
+  ' sh ./bin/boss serve >/dev/null 2>&1 &
   echo $! > "$CENTRAL_PID_FILE"
 
   echo "[start] waiting for central API..."
@@ -119,7 +119,7 @@ do_start() {
   done
   api_port="$(read_api_port)"
   if [ -z "$api_port" ]; then
-    echo "[start] central API not ready; see /tmp/wogo.log" >&2
+    echo "[start] central API not ready; see /tmp/openboss.log" >&2
     exit 1
   fi
   echo "[start] central API on port $api_port"
@@ -136,7 +136,7 @@ do_start() {
 
   LAN_IF=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
   LAN=$(ipconfig getifaddr "$LAN_IF" 2>/dev/null || true)
-  echo "[start] WOGO ready (production): http://127.0.0.1:$WEB_PORT"
+  echo "[start] OpenBoss ready (production): http://127.0.0.1:$WEB_PORT"
   [ -n "$LAN" ] && echo "[start] LAN access:  http://$LAN:$WEB_PORT"
 }
 

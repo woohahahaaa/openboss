@@ -180,7 +180,7 @@ function VersionPanel({
         <div>
             <div className="wg-section-title">版本信息</div>
             <div className="wg-kv wg-kv-central">
-                <span className="wg-kv-key">WOGO Central</span>
+          <span className="wg-kv-key">OpenBoss Central</span>
                 <span className="wg-kv-value">{ownVersion}</span>
                 <button
                     type="button"
@@ -227,7 +227,7 @@ function VersionPanel({
                         }
                         // URL 不同 → HTTP 缓存键不同 → 必然回源拿最新 HTML（location.reload() 会继续用旧缓存）。
                         const url = new URL(window.location.href);
-                        url.searchParams.set('wogo_refresh', String(Date.now()));
+        url.searchParams.set('openboss_refresh', String(Date.now()));
                         window.location.replace(url.toString());
                     }}
                 >

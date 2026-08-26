@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { ChevronRightIcon, SettingsIcon } from 'lucide-react';
 import type { AgentInfo } from '@/lib/types';
-import { formatStartTime, processLocation } from '@/lib/types';
-import type { ProcessLocation } from '@/lib/types';
+import { formatStartTime } from '@/lib/types';
+import type { ProcessSummary } from '@/lib/types';
 import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 
 interface AgentSidebarProps {
     agents: AgentInfo[];
-    onProposeProcess: (agent: string, location: ProcessLocation, pid: number) => void;
+    onProposeProcess: (process: ProcessSummary) => void;
     onSelectAgent: (agent: AgentInfo) => void;
     onOpenSettings: () => void;
     expandedAgent: string | null;
@@ -68,7 +68,7 @@ export function AgentSidebar({
                                         </span>
                                         <span className="wg-agent-name">{agent.name}</span>
                                         <span className="wg-agent-count">
-                                            {agent.processes.length}
+                                            {agent.groups.length || agent.processes.length}
                                         </span>
                                         <span
                                             className="wg-agent-settings"
@@ -97,20 +97,20 @@ export function AgentSidebar({
                                             {agent.processes.length === 0 ? (
                                                 <div className="wg-proc wg-empty"><span>无进程</span></div>
                                             ) : (
-                                                ['local', 'lan'].flatMap((location) => {
-                                                    const grouped = agent.processes.filter((p) => processLocation(p) === location);
+                                                (agent.groups.length > 0 ? agent.groups : agent.processes.map((p) => ({ hostID: p.hostID, groupID: p.groupID, groupingMode: p.groupingMode }))).flatMap((group) => {
+                                                    const grouped = agent.processes.filter((p) => p.groupID === group.groupID);
                                                     if (grouped.length === 0) return [];
                                                     return [
-                                                        <div key={`${agent.name}-${location}`} className="wg-proc-location">
-                                                            {location === 'local' ? '本机' : '局域网'}
+                                                        <div key={`${agent.name}-${group.groupID}`} className="wg-proc-location">
+                                                            {group.hostID === 'local' || group.hostID === '本机' ? '本机' : `Host · ${group.hostID || group.groupID}`}
                                                         </div>,
-                                                        ...grouped.map((p) => {
-                                                    const active = p.pid === agent.selectedPID && processLocation(p) === (agent.selectedLocation ?? 'local');
+                                                        ...(group.groupingMode === 'by_host' ? (grouped.slice(0, 1).map((p) => ({ ...p, pid: 0 }))) : grouped).map((p) => {
+                                                    const active = p.pid === agent.selectedPID && p.groupID === (agent.selectedLocation ?? p.groupID);
                                                     return (
                                                         <div
-                                                            key={`${p.pid}-${processLocation(p)}`}
+                                                            key={`${p.hostID}-${p.groupID}-${p.pid}`}
                                                             className={`wg-proc ${active ? 'active' : ''}`}
-                                                            onClick={() => onProposeProcess(agent.name, processLocation(p), p.pid)}
+                                                            onClick={() => onProposeProcess(p)}
                                                             title={`${agent.name}${p.pid > 0 ? ` PID ${p.pid}` : ''}`}
                                                         >
                                                             <span

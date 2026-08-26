@@ -1,11 +1,11 @@
 {
-  "name": "@wogo/workbuddy-bridge",
+  "name": "@openboss/workbuddy-bridge",
   "version": "0.1.0",
-  "description": "WorkBuddy bridge for WOGO central watchdog. Connects a running workbuddy session to WOGO Central via WebSocket, forwards session activity, injects quiet-session reminders, and aborts stale agent runs. Distributed as a workbuddy plugin with the bridge daemon exposed via MCP tools and the workbuddy HTTP control plane.",
+  "description": "WorkBuddy bridge for OpenBoss central watchdog. Connects a running workbuddy session to OpenBoss Central via WebSocket, forwards session activity, injects quiet-session reminders, and aborts stale agent runs. Distributed as a workbuddy plugin with the bridge daemon exposed via MCP tools and the workbuddy HTTP control plane.",
   "type": "module",
-  "main": "bin/wogo-bridge.js",
+  "main": "bin/boss-bridge.js",
   "scripts": {
-    "build": "bun build src/index.ts --outfile bin/wogo-bridge.js --target node --format esm --external ws --banner \"#!/usr/bin/env node\"",
+    "build": "bun build src/index.ts --outfile bin/boss-bridge.js --target node --format esm --external ws --banner \"#!/usr/bin/env node\"",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },

@@ -20,12 +20,11 @@ import {
     snapshotForState,
 } from '@/lib/central';
 import { NotificationsProvider, useNotifications } from '@/lib/notifications';
-import { processLocation, processLocationLabel } from '@/lib/types';
-import type { ProcessLocation, ProcessSummary, AgentInfo } from '@/lib/types';
+import type { ProcessSummary, AgentInfo } from '@/lib/types';
 
 type ModalKind = 'settings' | 'notifications' | null;
 
-const EXPAND_KEY = 'wogo.expandedAgent';
+const EXPAND_KEY = 'openboss.expandedAgent';
 
 export function App() {
     const { pathname } = useLocation();
@@ -50,7 +49,7 @@ function AppInner() {
     const [expandedAgent, setExpandedAgent] = useState<string | null>(() =>
         localStorage.getItem(EXPAND_KEY),
     );
-    // Real reminder cap from ~/.wogo/config.json; the Activity Sheet's
+// Real reminder cap from ~/.openboss/config.json; the Activity Sheet's
     // "reminding N/M" denominator must match the backend limit, not a
     // hardcoded fallback.
     const [reminderLimit, setReminderLimit] = useState(10);
@@ -67,7 +66,7 @@ function AppInner() {
 
     // Resolve the currently selected process (server value, then persisted).
     const activeProcess = useMemo(
-        () => (selection ? findProcess(state, selection.agent, selection.location, selection.pid) : null),
+        () => (selection ? findProcess(state, selection.agent, selection.groupID, selection.pid) : null),
         [state, selection],
     );
 
@@ -79,7 +78,7 @@ function AppInner() {
     }, [activeProcess]);
 
     const snapshot = useMemo(
-        () => snapshotForState(state, selection?.agent ?? null, selection?.location ?? null, selection?.pid ?? null),
+        () => snapshotForState(state, selection?.agent ?? null, selection?.groupID ?? null, selection?.pid ?? null),
         [state, selection],
     );
     const flat = useMemo(() => flattenTree(snapshot), [snapshot]);
@@ -94,14 +93,22 @@ function AppInner() {
         }
     }, [error, state, systemNotification, clearNotification]);
 
-    const handleProposeProcess = (agent: string, location: ProcessLocation, pid: number) => {
-        const process = findProcess(state, agent, location, pid);
-        if (!process) return;
+    const handleProposeProcess = async (process: ProcessSummary) => {
+        if (process.groupingMode === 'by_host') {
+            const result = await select(process.agent, process.groupID, 0);
+            if (result.ok) {
+                persistSelectedView(process);
+                refresh();
+            } else {
+                push({ text: result.message, kind: 'error' });
+            }
+            return;
+        }
         // The already-monitored process of this group (green marker) needs no
         // confirmation: switch the right-hand view to it directly.
-        const agentEntry = state?.agents?.[agent];
-        if (agentEntry && agentEntry.selectedPID === pid && (agentEntry.selectedLocation ?? 'local') === location) {
-            persistSelectedView(agent, location, pid);
+        const agentEntry = state?.agents?.[process.agent];
+        if (agentEntry && agentEntry.selectedPID === process.pid && agentEntry.selectedLocation === process.groupID) {
+            persistSelectedView(process);
             refresh();
             return;
         }
@@ -114,13 +121,13 @@ function AppInner() {
         if (!pendingProcess || selectingProcess) return;
         setSelectingProcess(true);
         setSelectionError(null);
-        const result = await select(pendingProcess.agent, processLocation(pendingProcess), pendingProcess.pid);
+        const result = await select(pendingProcess.agent, pendingProcess.groupID, pendingProcess.pid);
         setSelectingProcess(false);
         if (!result.ok) {
             setSelectionError(result.message);
             return;
         }
-        persistSelectedView(pendingProcess.agent, processLocation(pendingProcess), pendingProcess.pid);
+        persistSelectedView(pendingProcess);
         setPendingProcess(null);
         refresh();
     };
@@ -140,8 +147,9 @@ function AppInner() {
 const handleSelectAgent = (info: AgentInfo) => {
         const pid = info.selectedPID;
         if (!pid || pid <= 0) return;
-        const location: ProcessLocation = info.selectedLocation === 'lan' ? 'lan' : 'local';
-        persistSelectedView(info.name, location, pid);
+        const process = findProcess(state, info.name, info.selectedLocation ?? null, pid);
+        if (!process) return;
+        persistSelectedView(process);
         refresh();
     };
 
@@ -215,7 +223,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                         {agentLabel ?? 'Sessions'}
                     </span>
                     <span className="wg-content-sub">
-                        {activeProcess ? `${processLocationLabel(activeProcess)} PID ${activeProcess.pid} · ` : ''}
+                         {activeProcess ? `${activeProcess.hostID} ${activeProcess.groupingMode === 'by_process' ? `PID ${activeProcess.pid}` : 'AgentRuntime'} · ` : ''}
                         {flat.length} session
                     </span>
                     <button

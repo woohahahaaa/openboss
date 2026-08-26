@@ -1,7 +1,7 @@
 {
   "id": "openclaw-bridge",
-  "name": "WOGO Bridge",
-  "description": "Connects WOGO Central to OpenClaw: reports session activity, injects quiet-session reminders, and aborts stale agent runs.",
+  "name": "OpenBoss Bridge",
+  "description": "Connects OpenBoss Central to OpenClaw: reports session activity, injects quiet-session reminders, and aborts stale agent runs.",
   "version": "0.1.1",
   "activation": {
     "onStartup": true
@@ -13,8 +13,8 @@
   },
   "contracts": {
     "tools": [
-      "wogo",
-      "wogo_pause"
+      "boss",
+      "boss_pause"
     ]
   }
 }

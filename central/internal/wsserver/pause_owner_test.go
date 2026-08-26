@@ -34,7 +34,6 @@ func TestAnyBridgePauseTriggersOnPause(t *testing.T) {
 	}
 	waitOwner(t, s, "S1", "b1")
 
-	// Non-owner b2 reports pause: must still fire OnPause.
 	if err := wsB.WriteJSON(protocol.Envelope{
 		Type:    protocol.FrameEventPause,
 		TS:      protocol.Now(),
@@ -44,11 +43,8 @@ func TestAnyBridgePauseTriggersOnPause(t *testing.T) {
 	}
 	select {
 	case id := <-pauseCh:
-		if id != "S1" {
-			t.Fatalf("non-owner OnPause session = %q, want S1", id)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("non-owner pause did not trigger OnPause")
+		t.Fatalf("non-owner OnPause session = %q", id)
+	case <-time.After(150 * time.Millisecond):
 	}
 
 	// Owner b1 reports pause: OnPause must fire.

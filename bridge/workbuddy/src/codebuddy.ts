@@ -344,7 +344,7 @@ export class HttpCodeBuddyAdapter implements CodeBuddyAdapter {
       .map((p) => p.text ?? "")
       .join("\n");
     if (text.length === 0) {
-      throw new Error("wogo: promptAsync only supports text parts");
+throw new Error("boss: promptAsync only supports text parts");
     }
     // WorkBuddy's serve API has no per-run follow-up route; the documented
     // way to inject a message is POST /api/v1/runs with the Gateway Protocol
@@ -359,7 +359,7 @@ export class HttpCodeBuddyAdapter implements CodeBuddyAdapter {
           type: "message",
           source: {
             platform: "generic",
-            sender: { id: "wogo", name: "WOGO" },
+sender: { id: "boss", name: "OpenBoss" },
             conversation: { id, type: "direct" },
           },
           payload: { text },

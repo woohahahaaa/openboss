@@ -9,36 +9,36 @@
     {
       "op": "copyDir",
       "src": ".",
-      "dst": "<home>/plugins/marketplaces/wogo-local/plugins/wogo-bridge"
+      "dst": "<home>/plugins/marketplaces/openboss-local/plugins/boss-bridge"
     },
     {
       "op": "jsonSet",
       "path": "$HOME/.workbuddy/plugins/known_marketplaces.json",
-      "key": "wogo-local",
+      "key": "openboss-local",
       "value": {
         "type": "directory",
-        "source": { "source": "directory", "path": "$HOME/.workbuddy/plugins/marketplaces/wogo-local" },
-        "installLocation": "$HOME/.workbuddy/plugins/marketplaces/wogo-local",
+        "source": { "source": "directory", "path": "$HOME/.workbuddy/plugins/marketplaces/openboss-local" },
+        "installLocation": "$HOME/.workbuddy/plugins/marketplaces/openboss-local",
         "autoUpdate": false,
-        "description": "Local WOGO marketplace"
+        "description": "Local OpenBoss marketplace"
       }
     },
     {
       "op": "jsonSet",
       "path": "$HOME/.workbuddy/settings.json",
-      "key": "enabledPlugins.wogo-bridge@wogo-local",
+      "key": "enabledPlugins.boss-bridge@openboss-local",
       "value": true
     }
   ],
   "detect": {
     "installedFiles": [
-      "$HOME/.workbuddy/plugins/marketplaces/wogo-local/plugins/wogo-bridge/bin/wogo-bridge.js"
+      "$HOME/.workbuddy/plugins/marketplaces/openboss-local/plugins/boss-bridge/bin/boss-bridge.js"
     ],
     "versionFiles": [
-      "$HOME/.workbuddy/plugins/marketplaces/wogo-local/plugins/wogo-bridge/bin/wogo-bridge.js"
+      "$HOME/.workbuddy/plugins/marketplaces/openboss-local/plugins/boss-bridge/bin/boss-bridge.js"
     ],
     "versionRegex": "BRIDGE_VERSION\\s*=\\s*\"([^\"]+)\"",
-    "expectedName": "wogo-bridge"
+    "expectedName": "boss-bridge"
   },
   "restart": {
     "process": "workbuddy"

@@ -10,15 +10,15 @@ export const FRAME = {
   EventIdle: 'event.idle',
   EventDeleted: 'event.deleted',
   EventCommand: 'event.command',
-  ToolWogo: 'tool.wogo',
-  ToolWogoPause: 'tool.wogo_pause',
+  ToolBoss: 'tool.boss',
+  ToolBossPause: 'tool.boss_pause',
   OCSession: 'oc.session',
   OCStatus: 'oc.status',
   OCAborted: 'oc.aborted',
   OCPrompted: 'oc.prompted',
   RemindAck: 'remind.ack',
   AbortAck: 'abort.ack',
-  WogoPauseAck: 'tool.wogo_pause.ack',
+  BossPauseAck: 'tool.boss_pause.ack',
   Error: 'error',
   Welcome: 'welcome',
   Remind: 'remind',
@@ -41,6 +41,11 @@ export interface Envelope<P = unknown> {
 
 export interface RegisterPayload {
   bridgeInstanceID: string;
+  hostID: string;
+  groupingMode: "by_process" | "by_host";
+  bridgePID: number;
+  bridgeStartedAtMs: number;
+  bridgeID: string;
   agent?: string;
   version: string;
   project?: string;
@@ -53,6 +58,7 @@ export interface RegisterPayload {
   bridgeProcessId?: number;
   parentProcessId?: number;
   startedAtUnixMs?: number;
+  agentProcessPID?: number;
 }
 
 export interface WelcomePayload {
@@ -106,12 +112,12 @@ export interface CommandPayload {
   directory?: string;
 }
 
-export interface WogoToolPayload {
+export interface BossToolPayload {
   sessionID: string;
   minutes: number;
 }
 
-export interface WogoPauseToolPayload {
+export interface BossPauseToolPayload {
   sessionID: string;
   directory?: string;
   worktree?: string;
@@ -204,7 +210,7 @@ export interface AbortAckPayload {
   bridgeInstanceID: string;
 }
 
-export interface WogoPauseAckPayload {
+export interface BossPauseAckPayload {
   sessionID: string;
   requestID: string;
 }

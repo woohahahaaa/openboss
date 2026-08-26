@@ -1,14 +1,14 @@
 {
-  "name": "wogo-local",
+  "name": "openboss-local",
   "interface": {
-    "displayName": "WOGO Local Plugins"
+    "displayName": "OpenBoss Local Plugins"
   },
   "plugins": [
     {
-      "name": "wogo-bridge",
+      "name": "boss-bridge",
       "source": {
         "source": "local",
-        "path": "./plugins/wogo-bridge"
+        "path": "./plugins/boss-bridge"
       },
       "policy": {
         "installation": "AVAILABLE",

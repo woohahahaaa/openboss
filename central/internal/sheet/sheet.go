@@ -69,7 +69,7 @@ type Node struct {
 	// LastValidAt is the unix-seconds timestamp of the last confirmed activity.
 	LastValidAt int64 `json:"lastValidAt"`
 	// PausedAt is the unix-seconds timestamp when the session was paused via
-	// wogo_pause; 0 means not paused. While paused the node is exempt from
+	// boss_pause; 0 means not paused. While paused the node is exempt from
 	// reminders and is removed after the pause grace period unless new
 	// activity revives it.
 	PausedAt int64 `json:"pausedAt,omitempty"`

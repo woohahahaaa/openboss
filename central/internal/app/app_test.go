@@ -1,11 +1,17 @@
 package app
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/woohahahaaa/wogo/central/internal/installer"
 	"github.com/woohahahaaa/wogo/central/internal/overrides"
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
@@ -13,6 +19,118 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/sheet"
 	"github.com/woohahahaaa/wogo/central/internal/wsserver"
 )
+
+func TestStateAndSelectEndpointsExposeExactGroups(t *testing.T) {
+	sh, _, _ := newTestSheet(t)
+	ws := wsserver.New(wsserver.Config{})
+	registerStateHandler(ws, sh)
+	registerSelectHandler(ws)
+	httpServer := httptest.NewServer(ws.Handler())
+	defer httpServer.Close()
+	bridge, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(httpServer.URL, "http")+"/bridge", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.Close()
+	reg := protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-a", BridgeID: "bridge-a", BridgeInstanceID: "instance-a", BridgeProcessId: 321}
+	payload, err := json.Marshal(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bridge.WriteJSON(protocol.Envelope{Type: protocol.FrameRegister, TS: protocol.Now(), Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+	var welcome protocol.Envelope
+	if err := bridge.ReadJSON(&welcome); err != nil {
+		t.Fatal(err)
+	}
+	localBridge, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(httpServer.URL, "http")+"/bridge", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer localBridge.Close()
+	localPayload, err := json.Marshal(protocol.RegisterPayload{
+		Agent: "opencode", HostID: "local", BridgeID: "local-stable", BridgeInstanceID: "local-connection",
+		BridgeProcessId: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := localBridge.WriteJSON(protocol.Envelope{Type: protocol.FrameRegister, TS: protocol.Now(), Payload: localPayload}); err != nil {
+		t.Fatal(err)
+	}
+	if err := localBridge.ReadJSON(&welcome); err != nil {
+		t.Fatal(err)
+	}
+	remoteBridge, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(httpServer.URL, "http")+"/bridge", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remoteBridge.Close()
+	remotePayload, err := json.Marshal(protocol.RegisterPayload{
+		Agent: "opencode", HostID: "host-b", BridgeID: "remote-stable", BridgeInstanceID: "remote-connection",
+		BridgeProcessId: 200,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := remoteBridge.WriteJSON(protocol.Envelope{Type: protocol.FrameRegister, TS: protocol.Now(), Payload: remotePayload}); err != nil {
+		t.Fatal(err)
+	}
+	if err := remoteBridge.ReadJSON(&welcome); err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.Get(httpServer.URL + "/api/state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var state struct {
+		Agents map[string]struct {
+			SelectedPID     int                            `json:"selectedPID"`
+			SelectedBridges []wsserver.BridgeSummary       `json:"selectedBridges"`
+			Bridges         []wsserver.BridgeSummary       `json:"bridges"`
+			Groups          []wsserver.RuntimeGroupSummary `json:"groups"`
+		} `json:"agents"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&state); err != nil {
+		t.Fatal(err)
+	}
+	agent := state.Agents["chatgpt"]
+	if agent.SelectedPID != 0 || len(agent.SelectedBridges) != 1 {
+		t.Fatalf("state selection = %+v", agent)
+	}
+	if agent.SelectedBridges[0].GroupID != "host-a" || agent.Bridges[0].HostID != "host-a" || agent.Groups[0].GroupID != "host-a" {
+		t.Fatalf("state identity = %+v", agent)
+	}
+	if agent.Bridges[0].BridgeID != "bridge-a" || agent.SelectedBridges[0].BridgeID != "bridge-a" {
+		t.Fatalf("state bridge IDs = bridges:%+v selected:%+v, want stable bridge-a", agent.Bridges, agent.SelectedBridges)
+	}
+	opencode := state.Agents["opencode"]
+	if opencode.SelectedPID != 100 || len(opencode.SelectedBridges) != 1 || opencode.SelectedBridges[0].GroupID != "local" || opencode.SelectedBridges[0].PID != 100 {
+		t.Fatalf("opencode selected runtime = %+v, want deterministic local process 100", opencode)
+	}
+	selectRes, err := http.Post(httpServer.URL+"/api/select", "application/json", bytes.NewBufferString(`{"agent":"chatgpt","location":"lan","pid":321}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	selectRes.Body.Close()
+	if selectRes.StatusCode != http.StatusBadRequest {
+		t.Fatalf("generic lan status = %d", selectRes.StatusCode)
+	}
+}
+
+func TestSelectRouteIsRegisteredOnlyByCentralHandler(t *testing.T) {
+	source, err := os.ReadFile("app.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sourceText := string(source)
+	if got := strings.Count(sourceText, `ws.RegisterHandler("/api/select"`); got != 1 {
+		t.Fatalf("/api/select registrations = %d, want 1", got)
+	}
+}
 
 func newTestSheet(t *testing.T) (*sheet.Sheet, *overrides.Store, chan string) {
 	t.Helper()
@@ -31,7 +149,7 @@ func TestHandleCommandPauseAlias(t *testing.T) {
 		sh, ov, errCh := newTestSheet(t)
 		sh.UpsertActive("S1", nil, protocol.Now())
 
-		handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: args}, sh, ov, 300, errCh)
+		handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: args}, sh, ov, 300, errCh)
 
 		n, ok := sh.Find("S1")
 		if !ok {
@@ -55,7 +173,7 @@ func TestHandleCommandNumericMinutes(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
 	sh.UpsertActive("S1", nil, protocol.Now())
 
-	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "30"}, sh, ov, 300, errCh)
+	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: "30"}, sh, ov, 300, errCh)
 
 	if secs, ok := ov.Lookup("S1"); !ok || secs != 1800 {
 		t.Fatalf("override = %d, %v; want 1800, true", secs, ok)
@@ -102,7 +220,7 @@ func TestHandleCommandNumericPausesOrKeepsSickAndResetsReminderEpisode(t *testin
 			}
 			sh.IncReminderedCount("S1")
 
-			handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "30"}, sh, ov, 300, errCh)
+			handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: "30"}, sh, ov, 300, errCh)
 
 			n, _ := sh.Find("S1")
 			if n.State != tc.want {
@@ -122,12 +240,12 @@ func TestHandleCommandDefaultClearsOverride(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
 	sh.UpsertActive("S1", nil, protocol.Now())
 
-	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "30"}, sh, ov, 300, errCh)
+	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: "30"}, sh, ov, 300, errCh)
 	if _, ok := ov.Lookup("S1"); !ok {
 		t.Fatal("expected seeded override to exist")
 	}
 
-	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "5"}, sh, ov, 300, errCh)
+	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: "5"}, sh, ov, 300, errCh)
 	if _, ok := ov.Lookup("S1"); ok {
 		t.Fatal("override equal to default must be removed")
 	}
@@ -144,7 +262,7 @@ func TestHandleCommandInvalidMinutes(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
 	sh.UpsertActive("S1", nil, protocol.Now())
 
-	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "abc"}, sh, ov, 300, errCh)
+	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: "abc"}, sh, ov, 300, errCh)
 
 	n, ok := sh.Find("S1")
 	if !ok || n.PausedAt != 0 {
@@ -157,13 +275,13 @@ func TestHandleCommandInvalidMinutes(t *testing.T) {
 	}
 }
 
-// TestHandleCommandIgnoresNonWogo asserts commands other than /wogo are
+// TestHandleCommandRejectsLegacyWogo asserts legacy /wogo commands are
 // ignored entirely.
-func TestHandleCommandIgnoresNonWogo(t *testing.T) {
+func TestHandleCommandRejectsLegacyWogo(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
 	sh.UpsertActive("S1", nil, protocol.Now())
 
-	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "other", Args: "pause"}, sh, ov, 300, errCh)
+	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "pause"}, sh, ov, 300, errCh)
 
 	n, ok := sh.Find("S1")
 	if !ok || n.PausedAt != 0 {
@@ -186,10 +304,10 @@ func TestHandleCommandReturnsAppliedFlag(t *testing.T) {
 		args string
 		want bool
 	}{
-		{name: "pause alias", cmd: "wogo", args: "pause", want: true},
-		{name: "p alias", cmd: "wogo", args: "p", want: true},
-		{name: "numeric", cmd: "wogo", args: "30", want: true},
-		{name: "invalid", cmd: "wogo", args: "abc", want: false},
+		{name: "pause alias", cmd: "boss", args: "pause", want: true},
+		{name: "p alias", cmd: "boss", args: "p", want: true},
+		{name: "numeric", cmd: "boss", args: "30", want: true},
+		{name: "invalid", cmd: "boss", args: "abc", want: false},
 		{name: "non-wogo", cmd: "other", args: "30", want: false},
 	}
 	for _, tc := range cases {

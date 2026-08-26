@@ -1,4 +1,4 @@
-// Package installer provides the WOGO install-bridge command's pure logic:
+// Package installer provides the OpenBoss install-bridge command's pure logic:
 // locating the OpenCode home directory, resolving the bridge source bundle,
 // copying it into <opencode-home>/plugins, and best-effort restarting the
 // OpenCode process. All filesystem and process operations are injectable
@@ -86,7 +86,7 @@ type DetectInput struct {
 	WorkingDir string
 	// ExeDir is the directory containing the running binary.
 	ExeDir string
-	// Env is the raw process environment, scanned for WOGO_BRIDGE_DIR.
+	// Env is the raw process environment, scanned for OPENBOSS_BRIDGE_DIR.
 	Env []string
 }
 
@@ -176,12 +176,12 @@ func openCodeHomeCandidates(in DetectInput) []string {
 }
 
 // resolveBridgeFiles locates the bridge source bundle. The order is:
-//  1. WOGO_BRIDGE_DIR (when set, must be valid; we do not silently fall back).
+//  1. OPENBOSS_BRIDGE_DIR (when set, must be valid; we do not silently fall back).
 //  2. <ExeDir>/bridge/dist.
 //  3. <WorkingDir>/bridge/dist.
 func resolveBridgeFiles(in DetectInput) ([]SourceFile, error) {
 	tried := make([]string, 0, 3)
-	if override := envLookup(in.Env, "WOGO_BRIDGE_DIR"); override != "" {
+	if override := envLookup(in.Env, "OPENBOSS_BRIDGE_DIR"); override != "" {
 		tried = append(tried, override)
 		files, err := collectBridgeFiles(override)
 		if err != nil {

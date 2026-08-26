@@ -1,4 +1,4 @@
-# WOGO WebSocket Protocol (v1)
+# OpenBoss WebSocket Protocol (v1)
 
 All frames are JSON objects. Bidirectional, single WebSocket connection per Bridge.
 
@@ -17,7 +17,7 @@ All frames are JSON objects. Bidirectional, single WebSocket connection per Brid
 
 | type              | payload                                                          |
 |-------------------|------------------------------------------------------------------|
-| `register`        | `{ bridgeInstanceID, version, project, directory, worktree, serverUrl, opencodeVersion, abilities, nonce }` |
+| `register`        | `{ bridgeInstanceID, hostID, groupingMode, bridgePID, bridgeStartedAtMs, bridgeID, agentProcessPID?, version, project, directory, worktree, serverUrl, opencodeVersion, abilities, nonce }` |
 | `heartbeat`       | `{}`                                                              |
 | `unregister`      | `{ reason }`                                                      |
 | `event.active`    | `{ sessionID, parentID?, ancestors?, sessionName?, directory?, user?, tool? }` |
@@ -26,8 +26,8 @@ All frames are JSON objects. Bidirectional, single WebSocket connection per Brid
 | `event.idle`      | `{ sessionID, directory? }`                                      |
 | `event.deleted`   | `{ sessionID, directory? }`                                      |
 | `event.command`   | `{ sessionID, command, args }`                                    |
-| `tool.wogo`       | `{ sessionID, minutes }`                                          |
-| `tool.wogo_pause` | `{ sessionID }`                                                   |
+| `tool.boss`       | `{ sessionID, minutes }`                                          |
+| `tool.boss_pause` | `{ sessionID }`                                                   |
 | `oc.session`      | `{ requestID, session: { id, title, parentID?, time? } }`          |
 | `oc.status`       | `{ requestID, status: { ... } | null }`                            |
 | `oc.aborted`      | `{ sessionID, requestID }`                                        |
@@ -51,9 +51,22 @@ All frames are JSON objects. Bidirectional, single WebSocket connection per Brid
 ## Conventions
 
 - `register` is the first frame Bridge sends; Central responds with `welcome`.
+- `hostID` is a UUID persisted at `~/.openboss/host-id`. During migration, the legacy `~/.wogo/host-id` is copied without being removed. It identifies the host, not a particular Bridge or Agent process.
+- `bridgePID` is the Bridge process PID. `agentProcessPID`, when supplied, is the PID of the Agent process that the Bridge serves. They are distinct fields and must not be substituted for one another.
+- `bridgeStartedAtMs` is the Bridge process start time in Unix milliseconds. `bridgeID` is derived exactly as `${hostID}_${bridgePID}_${bridgeStartedAtMs}` and identifies one Bridge process incarnation.
+- `groupingMode` is Central's policy for the registered agent: `opencode` uses `by_process`; `chatgpt`, `workbuddy`, and `openclaw` use `by_host`; other agents default to `by_process`. Central normalizes the value from the agent policy rather than trusting a Bridge-supplied policy.
+- A `by_process` group selects one `bridgePID` within an exact `agent + hostID` group. A `by_host` group selects the exact `agent + hostID` group as a whole, and ignores the requested PID. There is no universal PID-selection rule and no broad location or LAN fallback.
 - All `oc.*` frames use `requestID` for correlation. Bridge responds with the matching `oc.*` result.
 - Heartbeat interval: 10–15s. Central lease timeout: 30s without heartbeat.
 - `bridgeInstanceID` must change across restarts; nonce adds entropy.
 - `event.active.ancestors`, when present, lists the full ancestor chain root-first; the last element is the session's immediate parent. Central uses this to walk the chain in one shot, falling back to `parentID` when absent.
 - Bridges translate Agent-native signals into these public facts. Central alone decides monitoring state and sends any Session-changing command back to the owning Bridge.
 - `event.abort` reports an observed native interruption; `event.idle` reports a completed run waiting for input; `event.deleted` reports a native session deletion.
+
+## Session owner and hook attribution
+
+- The first selected Bridge that observes a session becomes its owner. Subsequent lifecycle events from other Bridges are retained as observations but do not replace the owner immediately.
+- If the owner disconnects, Central keeps that ownership during the disconnect debounce, 10 seconds by default. Afterward, Central may promote the latest observation from a connected Bridge in the same Bridge group. A connected but stale owner may likewise be replaced after the observation-stale interval, 300 seconds by default.
+- Session-scoped commands go only to the current selected owner. If no selected owner exists or delivery fails, the operation returns `no bridge`; it does not route through stale directory, agent, process, or location metadata.
+- Lifecycle HTTP hooks may attribute their source with `{ hostID, bridgeID, sourceBridgeID?, bridgePID, bridgeStartedAtMs, agentProcessPID? }`. `sourceBridgeID` is a compatibility alias for `bridgeID`.
+- A hook source claim is accepted only when `hostID`, `bridgeID` or `sourceBridgeID`, `bridgePID`, and `bridgeStartedAtMs` are all present; its derived `bridgeID` and all supplied registration fields must exactly match a live Bridge for the same agent. If `agentProcessPID` is supplied, it must also match. Incomplete or unmatched claims do not fall back to arbitrary Bridge metadata.

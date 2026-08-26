@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/woohahahaaa/wogo/central/internal/statepath"
 )
 
 // HistoryLimit caps how many entries are kept. The oldest are dropped first.
@@ -22,12 +24,12 @@ const HistoryLimit = 2000
 
 // Entry is one recorded system decision.
 type Entry struct {
-	ID   int64  `json:"id"`
-	TS   int64  `json:"ts"`
+	ID    int64  `json:"id"`
+	TS    int64  `json:"ts"`
 	Agent string `json:"agent,omitempty"`
-	SID  string `json:"sessionID,omitempty"`
-	Kind string `json:"kind"`
-	Text string `json:"text"`
+	SID   string `json:"sessionID,omitempty"`
+	Kind  string `json:"kind"`
+	Text  string `json:"text"`
 }
 
 // Path returns the on-disk location of the runtime log file. Kept flat under
@@ -37,7 +39,7 @@ func Path() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("runtime: locate home dir: %w", err)
 	}
-	return filepath.Join(home, ".wogo", "runtime.log.json"), nil
+	return statepath.Path(home, "runtime.log.json"), nil
 }
 
 // Store is a thread-safe, file-backed rolling log. A missing file is an
@@ -116,7 +118,7 @@ func (s *Store) persistLocked() error {
 	}
 	body, err := json.MarshalIndent(struct {
 		NextID  int64   `json:"nextID"`
-		Entries  []Entry `json:"entries"`
+		Entries []Entry `json:"entries"`
 	}{NextID: s.nextID, Entries: s.entries}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("runtime: encode: %w", err)

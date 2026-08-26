@@ -5,7 +5,7 @@
 // harness run abort.
 //
 // OpenClaw sessions are addressed by `sessionKey` (e.g. `agent:main:direct:
-// peer-xxx`). We treat that key as the WOGO `sessionID` — Central only ever
+// peer-xxx`). We treat that key as the OpenBoss `sessionID` — Central only ever
 // handles it as an opaque string.
 import { randomUUID } from "node:crypto";
 import { abortAgentHarnessRun } from "openclaw/plugin-sdk/agent-harness-runtime";
@@ -108,7 +108,7 @@ export class OpenClawRuntimeAdapter {
             .map((p) => p.text)
             .join("\n");
         if (text.length === 0) {
-            throw new Error("wogo: promptAsync only supports text parts");
+            throw new Error("boss: promptAsync only supports text parts");
         }
         const agentId = this.agentIdFor(id);
         // runEmbeddedAgent wants the internal session UUID as sessionId, not the

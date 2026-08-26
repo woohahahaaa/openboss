@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# start-dev.sh — Launch WOGO in DEVELOPMENT mode (hot reload).
+# start-dev.sh — Launch OpenBoss in DEVELOPMENT mode (hot reload).
 #
 # Starts the central Go service on a dynamic loopback port and the Vite dev
 # server (HMR) on the fixed web port (default 18006). Vite proxies /api/* to
@@ -12,7 +12,7 @@
 #
 # Ports:
 #   WEB_PORT   fixed UI port        (default 18006)
-#   backend    dynamic loopback port (written to ~/.wogo/port; bridge+proxy read it)
+#   backend    dynamic loopback port (written to ~/.openboss/port; bridge+proxy read it)
 
 set -eu
 
@@ -20,11 +20,11 @@ ROOT_DIR=$(cd "$(dirname "$0")" && pwd)
 cd "$ROOT_DIR"
 
 WEB_PORT="${WEB_PORT:-18006}"
-WEB_LOG="/tmp/wogo-web-dev.log"
-WEB_PID_FILE="/tmp/wogo-web-dev.pid"
-CENTRAL_LOG="/tmp/wogo.log"
-CENTRAL_PID_FILE="/tmp/wogo-central.pid"
-API_PORT_FILE="$HOME/.wogo/port"
+WEB_LOG="/tmp/openboss-web-dev.log"
+WEB_PID_FILE="/tmp/openboss-web-dev.pid"
+CENTRAL_LOG="/tmp/openboss.log"
+CENTRAL_PID_FILE="/tmp/openboss-central.pid"
+API_PORT_FILE="$HOME/.openboss/port"
 
 need() {
   command -v "$1" >/dev/null 2>&1 || {
@@ -67,17 +67,17 @@ do_start() {
 
   # Clear stale central supervisors. Every previous start.sh/start-dev.sh run
   # left a respawn loop behind; if several loops outlive central at once, a
-  # restart makes them all spawn ./bin/wogo serve simultaneously. The first
+  # restart makes them all spawn ./bin/boss serve simultaneously. The first
   # instance binds the configured port, the rest fall back to random dynamic
-  # ports, and ~/.wogo/port ends up pointing somewhere the Vite proxy is not
+  # ports, and ~/.openboss/port ends up pointing somewhere the Vite proxy is not
   # listening. Kill every loop and every central before starting fresh.
-  pkill -f 'sh .*bin/wogo serve' 2>/dev/null || true
-  pkill -f 'bin/wogo serve' 2>/dev/null || true
+  pkill -f 'sh .*bin/boss serve' 2>/dev/null || true
+  pkill -f 'bin/boss serve' 2>/dev/null || true
   rm -f "$CENTRAL_PID_FILE" "$WEB_PID_FILE"
   sleep 1
 
   echo "[start-dev] building central binary..."
-  (cd central && go build -o ../bin/wogo .)
+  (cd central && go build -o ../bin/boss .)
 
   echo "[start-dev] starting central service (dynamic port)..."
   # Supervisor loop respawns central on exit so the /api/admin/restart handler
@@ -89,7 +89,7 @@ do_start() {
         echo "[start-dev] central exited; restarting in 1s" >> '"$CENTRAL_LOG"'
         sleep 1
       done
-  ' sh ./bin/wogo serve --dev >/dev/null 2>&1 &
+' sh ./bin/boss serve --dev >/dev/null 2>&1 &
   echo $! > "$CENTRAL_PID_FILE"
 
   echo "[start-dev] waiting for central API..."
@@ -104,7 +104,7 @@ do_start() {
   done
   api_port="$(read_api_port)"
   if [ -z "$api_port" ]; then
-    echo "[start-dev] central API not ready; see /tmp/wogo.log" >&2
+    echo "[start-dev] central API not ready; see /tmp/openboss.log" >&2
     exit 1
   fi
   echo "[start-dev] central API on port $api_port"
@@ -112,7 +112,7 @@ do_start() {
   echo "[start-dev] launching Vite dev server (hot reload) on port $WEB_PORT..."
   (
     cd web
-    WOGO_PORT="$api_port" nohup ./node_modules/.bin/vite >"$WEB_LOG" 2>&1 &
+    OPENBOSS_PORT="$api_port" nohup ./node_modules/.bin/vite >"$WEB_LOG" 2>&1 &
     echo $! > "$WEB_PID_FILE"
   )
   sleep 1
@@ -127,7 +127,7 @@ do_start() {
 
   LAN_IF=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
   LAN=$(ipconfig getifaddr "$LAN_IF" 2>/dev/null || true)
-  echo "[start-dev] WOGO dev ready: http://127.0.0.1:$WEB_PORT  (hot reload)"
+  echo "[start-dev] OpenBoss dev ready: http://127.0.0.1:$WEB_PORT  (hot reload)"
   [ -n "$LAN" ] && echo "[start-dev] LAN access:  http://$LAN:$WEB_PORT"
 }
 

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/woohahahaaa/wogo/central/internal/port"
+	"github.com/woohahahaaa/wogo/central/internal/statepath"
 )
 
 // Default values applied to any field that is missing or zero.
@@ -38,6 +39,12 @@ const (
 	// missing, archived) stays on the sheet before eviction, unless new
 	// activity revives it.
 	DefaultPauseGraceMin = 5
+	// DefaultOwnerDisconnectDebounceSec is how long Central waits before
+	// releasing an owner after its bridge disconnects.
+	DefaultOwnerDisconnectDebounceSec = 10
+	// DefaultOwnerObservationStaleSec is how long an owner's observation
+	// remains fresh without another activity signal.
+	DefaultOwnerObservationStaleSec = 300
 	// DefaultPort is the preferred WebSocket listen port.
 	DefaultPort = 18799
 	// DefaultReminderText seeds the reminder template into a freshly created
@@ -48,11 +55,11 @@ const (
 The current task has made no real progress for %min minutes.
 
 First, immediately assess the current state and take the matching action:
-- Task is complete: verify the result, then call the wogo_pause tool to pause monitoring; it will automatically resume after the user's next instruction.
-- Just waiting for user choice, confirmation, or additional info: call the wogo_pause tool to pause monitoring; it will automatically resume after the user's next reply.
+- Task is complete: verify the result, then call the boss_pause tool to pause monitoring; it will automatically resume after the user's next instruction.
+- Just waiting for user choice, confirmation, or additional info: call the boss_pause tool to pause monitoring; it will automatically resume after the user's next reply.
 - Task is stuck or still needs work: do NOT pause — review the live state and keep making progress.
 
-If you cannot call the wogo_pause tool, reply with exactly one standalone line: WOGO_PAUSE (case-insensitive). Do not include any other text.
+If you cannot call the boss_pause tool, reply with exactly one standalone line: BOSS_PAUSE (case-insensitive). Do not include any other text.
 
 Inspect the current execution site first. The stall may be caused by the current task, a delegated sub-task, a tool call, or an interrupted upstream request. Diagnose the actual cause and keep moving.
 
@@ -87,19 +94,27 @@ type Config struct {
 	// PollBatchIntervalMs is the wall-clock pause between two poll batches
 	// once the previous batch reached the concurrency limit.
 	PollBatchIntervalMs int `json:"pollBatchIntervalMs"`
+	// OwnerDisconnectDebounceSec is the delay before releasing an owner after
+	// its bridge disconnects.
+	OwnerDisconnectDebounceSec int `json:"ownerDisconnectDebounceSec"`
+	// OwnerObservationStaleSec is the age after which an owner's observation is
+	// considered stale without a new activity signal.
+	OwnerObservationStaleSec int `json:"ownerObservationStaleSec"`
 }
 
 // Defaults returns a Config populated with every documented default.
 func Defaults() Config {
 	return Config{
-		QuietDefaultMin:     DefaultQuietMin,
-		ReminderLimit:       DefaultReminderLimit,
-		PollIntervalSec:     DefaultPollIntervalSec,
-		PauseGraceMin:       DefaultPauseGraceMin,
-		Port:                DefaultPort,
-		ReminderText:        DefaultReminderText,
-		PollConcurrency:     DefaultPollConcurrency,
-		PollBatchIntervalMs: DefaultPollBatchIntervalMs,
+		QuietDefaultMin:            DefaultQuietMin,
+		ReminderLimit:              DefaultReminderLimit,
+		PollIntervalSec:            DefaultPollIntervalSec,
+		PauseGraceMin:              DefaultPauseGraceMin,
+		Port:                       DefaultPort,
+		ReminderText:               DefaultReminderText,
+		PollConcurrency:            DefaultPollConcurrency,
+		PollBatchIntervalMs:        DefaultPollBatchIntervalMs,
+		OwnerDisconnectDebounceSec: DefaultOwnerDisconnectDebounceSec,
+		OwnerObservationStaleSec:   DefaultOwnerObservationStaleSec,
 	}
 }
 
@@ -109,7 +124,7 @@ func Path() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("config: locate home dir: %w", err)
 	}
-	return filepath.Join(home, ".wogo", "config.json"), nil
+	return statepath.Path(home, "config.json"), nil
 }
 
 // Load reads ~/.wogo/config.json. A missing file is created with the defaults;
@@ -177,6 +192,12 @@ func applyDefaults(c Config) Config {
 	}
 	if c.PollBatchIntervalMs == 0 {
 		c.PollBatchIntervalMs = d.PollBatchIntervalMs
+	}
+	if c.OwnerDisconnectDebounceSec == 0 {
+		c.OwnerDisconnectDebounceSec = d.OwnerDisconnectDebounceSec
+	}
+	if c.OwnerObservationStaleSec == 0 {
+		c.OwnerObservationStaleSec = d.OwnerObservationStaleSec
 	}
 	return c
 }
@@ -282,6 +303,24 @@ func Fields() []Field {
 			Max:   0,
 			Get:   func(c Config) int { return c.PollBatchIntervalMs },
 			Set:   func(c *Config, v int) { c.PollBatchIntervalMs = v },
+		},
+		{
+			Key:   "ownerDisconnectDebounceSec",
+			Label: "所有者断开防抖时长（秒）",
+			Help:  "桥接断开后等待该秒数再释放会话所有者",
+			Min:   1,
+			Max:   3600,
+			Get:   func(c Config) int { return c.OwnerDisconnectDebounceSec },
+			Set:   func(c *Config, v int) { c.OwnerDisconnectDebounceSec = v },
+		},
+		{
+			Key:   "ownerObservationStaleSec",
+			Label: "所有者观测过期时长（秒）",
+			Help:  "超过该秒数没有新的活动信号后，所有者观测视为过期",
+			Min:   1,
+			Max:   86400,
+			Get:   func(c Config) int { return c.OwnerObservationStaleSec },
+			Set:   func(c *Config, v int) { c.OwnerObservationStaleSec = v },
 		},
 		{
 			Key:   "pauseGraceMin",

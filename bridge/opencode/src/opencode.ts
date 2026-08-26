@@ -103,7 +103,7 @@ export class SdkOpenCodeAdapter implements OpenCodeAdapter {
 
   /** Find the model (and agent) the session's most recent user message used,
    *  so a reminder is answered by the same model the user was chatting with
-   *  instead of the server default. Mirrors the reference wogo plugin. */
+ *  instead of the server default. Mirrors the reference OpenBoss plugin. */
   async resolveSessionTarget(
     id: string,
   ): Promise<{ model: { providerID: string; modelID: string }; agent?: string } | undefined> {
@@ -138,7 +138,7 @@ export class SdkOpenCodeAdapter implements OpenCodeAdapter {
     const textParts: Array<{ type: "text"; text: string }> = [];
     for (const p of parts) {
       if (p.type !== "text") {
-        throw new Error(`wogo: promptAsync only supports text parts, got ${p.type}`);
+throw new Error(`boss: promptAsync only supports text parts, got ${p.type}`);
       }
       textParts.push({ type: "text", text: p.text ?? "" });
     }

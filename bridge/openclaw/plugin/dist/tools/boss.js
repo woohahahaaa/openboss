@@ -1,6 +1,6 @@
-// Custom tool: `wogo`. The agent (or user) invokes it with a minute count to
+// Custom tool: `boss`. The agent (or user) invokes it with a minute count to
 // set the per-session quiet threshold override. We forward the call as a
-// FRAME.ToolWogo to Central so it can update both the in-memory sheet and
+// FRAME.ToolBoss to Central so it can update both the in-memory sheet and
 // the persistent overrides file.
 //
 // OpenClaw tools are registered via `api.registerTool(toolOrFactory, opts)`.
@@ -9,12 +9,12 @@
 import { FRAME } from "../protocol/protocol.js";
 const MIN_MINUTES = 1;
 const MAX_MINUTES = 1440;
-/** Build the `wogo` tool for a specific session (via factory closure). */
-export function makeWogoTool(send, ctx) {
+/** Build the `boss` tool for a specific session (via factory closure). */
+export function makeBossTool(send, ctx) {
     return {
-        name: "wogo",
-        label: "WOGO quiet threshold",
-        description: "Set the WOGO quiet threshold (in minutes) for the current session. " +
+        name: "boss",
+        label: "OpenBoss quiet threshold",
+        description: "Set the OpenBoss quiet threshold (in minutes) for the current session. " +
             `Accepts an integer in [${MIN_MINUTES}, ${MAX_MINUTES}]. The override ` +
             "is persisted by Central and applied to the next quiet-window poll.",
         parameters: {
@@ -37,7 +37,7 @@ export function makeWogoTool(send, ctx) {
                 minutes,
             };
             const sent = send({
-                type: FRAME.ToolWogo,
+                type: FRAME.ToolBoss,
                 ts: Math.floor(Date.now() / 1000),
                 payload,
             });
@@ -46,7 +46,7 @@ export function makeWogoTool(send, ctx) {
                 // blocked on us — the next poll cycle catches up.
             }
             return {
-                content: [{ type: "text", text: `wogo: quiet threshold set to ${minutes}min` }],
+                content: [{ type: "text", text: `boss: quiet threshold set to ${minutes}min` }],
                 details: { minutes },
             };
         },
@@ -64,13 +64,13 @@ export function resolveSessionID(ctx) {
 function parseMinutes(value) {
     const n = typeof value === "number" ? value : Number(value);
     if (!Number.isFinite(n)) {
-        throw new Error(`wogo: minutes must be a number, got ${String(value)}`);
+        throw new Error(`boss: minutes must be a number, got ${String(value)}`);
     }
     if (!Number.isInteger(n)) {
-        throw new Error(`wogo: minutes must be an integer, got ${n}`);
+        throw new Error(`boss: minutes must be an integer, got ${n}`);
     }
     if (n < MIN_MINUTES || n > MAX_MINUTES) {
-        throw new Error(`wogo: minutes must be in [${MIN_MINUTES}, ${MAX_MINUTES}], got ${n}`);
+        throw new Error(`boss: minutes must be in [${MIN_MINUTES}, ${MAX_MINUTES}], got ${n}`);
     }
     return n;
 }

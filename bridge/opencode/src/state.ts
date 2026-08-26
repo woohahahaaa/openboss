@@ -35,6 +35,7 @@ export interface ConnectionInfo {
 export interface BridgeIdentity {
   bridgeInstanceID: string;
   nonce: string;
+  registration: BridgeRegistrationIdentity;
 }
 
 export class BridgeState {
@@ -74,3 +75,4 @@ export class BridgeState {
     return true;
   }
 }
+import type { BridgeRegistrationIdentity } from "./identity.js";

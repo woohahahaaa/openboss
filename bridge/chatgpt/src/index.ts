@@ -23,6 +23,7 @@ import { FRAME, type Envelope, type FrameType, type OCSession, type OCRequestGet
 import { replyUnsupportedCentralCommand } from "./central-capabilities.js";
 import { DisposeBag } from "./disposable.js";
 import { BridgeState } from "./state.js";
+import { createBridgeRegistrationIdentity } from "./identity.js";
 import { WsClient } from "./wsclient.js";
 import { startMcpServer } from "./chatgpt-mcp.js";
 
@@ -31,13 +32,13 @@ export const AGENT_NAME = "chatgpt";
 
 const DEFAULT_CENTRAL_PORT = 18799;
 const HEARTBEAT_INTERVAL_MS = 12_000;
-const PORT_FILE = join(homedir(), ".wogo", "port");
-const ENV_PORT = "WOGO_PORT";
+const PORT_FILE = join(homedir(), ".openboss", "port");
+const ENV_PORT = "OPENBOSS_PORT";
 /** Shared file where the SessionStart hook records the active session id so
  *  MCP tool invocations (a different process) can target it. */
 const SESSION_FILE = join(homedir(), ".codex", "wogo-session.json");
 
-const ABILITIES = ["tools.wogo", "tools.wogo_pause", "oc.prompt_async"] as const;
+const ABILITIES = ["tools.boss", "tools.boss_pause", "oc.prompt_async"] as const;
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -65,24 +66,24 @@ async function main(): Promise<void> {
 function printUsage(): void {
   process.stdout.write(
     [
-      "wogo-bridge — bridge between ChatGPT and WOGO Central",
+      "boss-bridge — bridge between ChatGPT and OpenBoss Central",
       "",
       "Usage:",
-      "  wogo-bridge --mcp        Run as a ChatGPT MCP stdio child (production).",
-      "  wogo-bridge              Standalone smoke test: connect to Central, print frames, exit.",
-      "  wogo-bridge --help         Print this message.",
+      "  boss-bridge --mcp        Run as a ChatGPT MCP stdio child (production).",
+      "  boss-bridge              Standalone smoke test: connect to Central, print frames, exit.",
+      "  boss-bridge --help         Print this message.",
       "",
       `Bridge version: ${BRIDGE_VERSION}`,
       "",
       "Environment:",
-      `  WOGO_PORT=${DEFAULT_CENTRAL_PORT}            Override the Central WebSocket port.`,
+      `  OPENBOSS_PORT=${DEFAULT_CENTRAL_PORT}        Override the Central WebSocket port.`,
       "",
     ].join("\n"),
   );
 }
 
 main().catch((err) => {
-  console.error(`[wogo-bridge] fatal: ${err instanceof Error ? err.message : String(err)}`);
+  console.error(`[boss-bridge] fatal: ${err instanceof Error ? err.message : String(err)}`);
   process.exit(1);
 });
 
@@ -96,13 +97,13 @@ async function startBridgeWs(port: number): Promise<{ ws: WsClient; state: Bridg
   const instanceID = randomUUID();
   const state = new BridgeState(
     {
-      directory: process.env["WOGO_BRIDGE_DIRECTORY"] ?? process.cwd(),
+        directory: process.env["OPENBOSS_BRIDGE_DIRECTORY"] ?? process.cwd(),
       worktree: "",
       serverUrl: "",
       bridgeVersion: BRIDGE_VERSION,
       port,
     },
-    { bridgeInstanceID: instanceID, nonce: randomUUID() },
+    { bridgeInstanceID: instanceID, nonce: randomUUID(), registration: createBridgeRegistrationIdentity("by_host") },
   );
 
   const ws = new WsClient({
@@ -162,7 +163,7 @@ async function runMcp(): Promise<void> {
 async function runStandalone(): Promise<void> {
   const port = await discoverPort();
   const wsURL = `ws://127.0.0.1:${port}/bridge`;
-  process.stderr.write(`[wogo-bridge] standalone: connecting to ${wsURL}\n`);
+  process.stderr.write(`[boss-bridge] standalone: connecting to ${wsURL}\n`);
   const state = new BridgeState(
     {
       directory: process.cwd(),
@@ -171,7 +172,7 @@ async function runStandalone(): Promise<void> {
       bridgeVersion: BRIDGE_VERSION,
       port,
     },
-    { bridgeInstanceID: randomUUID(), nonce: randomUUID() },
+    { bridgeInstanceID: randomUUID(), nonce: randomUUID(), registration: createBridgeRegistrationIdentity("by_host") },
   );
 
   const ws = new WsClient({
@@ -179,14 +180,14 @@ async function runStandalone(): Promise<void> {
     state,
     onOpen: () => {
       onSocketOpen(state, ws);
-      process.stderr.write(`[wogo-bridge] standalone: registered, exiting after 2s\n`);
+      process.stderr.write(`[boss-bridge] standalone: registered, exiting after 2s\n`);
       setTimeout(() => process.exit(0), 2_000);
     },
     onMessage: (env) => {
-      process.stderr.write(`[wogo-bridge] frame ${env.type}\n`);
+      process.stderr.write(`[boss-bridge] frame ${env.type}\n`);
     },
     onClose: (code, reason) => {
-      process.stderr.write(`[wogo-bridge] socket closed ${code} ${reason}\n`);
+      process.stderr.write(`[boss-bridge] socket closed ${code} ${reason}\n`);
     },
   });
   ws.start();
@@ -220,7 +221,7 @@ async function runHookForwarder(): Promise<void> {
       // Best-effort: tools fall back to the placeholder otherwise.
     }
     const port = await discoverPort();
-    // Direct path for /wogo N and wogo_pause: the command runs through
+  // Direct path for /boss N and boss_pause: the command runs through
     // Central's HTTP API, so it works without the agent calling an MCP tool
     // (no permission prompt). The tool remains for agents that prefer it.
     if (eventName === "UserPromptSubmit") {
@@ -252,6 +253,7 @@ async function runHookForwarder(): Promise<void> {
         tool_response: stringify(hook.tool_response),
         source: typeof hook.source === "string" ? hook.source : "",
         reason: typeof hook.reason === "string" ? hook.reason : "",
+        ...hookSourceFields(hook),
       }),
       signal: AbortSignal.timeout(3_000),
     });
@@ -259,6 +261,23 @@ async function runHookForwarder(): Promise<void> {
     // Central offline or unreachable: the agent must never be blocked by a
     // failed hook forward, so swallow everything and exit cleanly.
   }
+}
+
+function hookSourceFields(hook: Record<string, unknown>): Record<string, string | number> {
+  const hostID = typeof hook.hostID === "string" ? hook.hostID : "";
+  const bridgeID = typeof hook.bridgeID === "string" ? hook.bridgeID : "";
+  const sourceBridgeID = typeof hook.sourceBridgeID === "string" ? hook.sourceBridgeID : "";
+  const bridgePID = typeof hook.bridgePID === "number" ? hook.bridgePID : 0;
+  const bridgeStartedAtMs = typeof hook.bridgeStartedAtMs === "number" ? hook.bridgeStartedAtMs : 0;
+  const agentProcessPID = typeof hook.agentProcessPID === "number" ? hook.agentProcessPID : 0;
+  return {
+    ...(hostID !== "" ? { hostID } : {}),
+    ...(bridgeID !== "" ? { bridgeID } : {}),
+    ...(sourceBridgeID !== "" ? { sourceBridgeID } : {}),
+    ...(bridgePID > 0 ? { bridgePID } : {}),
+    ...(bridgeStartedAtMs > 0 ? { bridgeStartedAtMs } : {}),
+    ...(agentProcessPID > 0 ? { agentProcessPID } : {}),
+  };
 }
 
 // Codex Desktop persists each conversation's name in
@@ -300,6 +319,7 @@ function onSocketOpen(state: BridgeState, ws: WsClient): void {
   const mainPid = chatgptMainPid();
   const payload = {
     bridgeInstanceID: state.identity.bridgeInstanceID,
+    ...state.identity.registration,
     agent: AGENT_NAME,
     version: state.config.bridgeVersion,
     project: state.config.projectID,
@@ -308,9 +328,10 @@ function onSocketOpen(state: BridgeState, ws: WsClient): void {
     serverUrl: state.config.serverUrl,
     abilities: [...ABILITIES],
     nonce: state.identity.nonce,
+    agentProcessPID: mainPid,
     bridgeProcessId: mainPid,
     parentProcessId: mainPid,
-    startedAtUnixMs: Date.now() - Math.floor(process.uptime() * 1000),
+    startedAtUnixMs: state.identity.registration.bridgeStartedAtMs,
   };
   const ok = ws.send({
     type: FRAME.Register,
@@ -406,7 +427,7 @@ function wireIncoming(ws: WsClient, state: BridgeState): void {
   ws.on(FRAME.Remind, (env) => {
     const p = env.payload as RemindPayload;
     void (async () => {
-      await notifyUser("WOGO 提醒", p.text);
+  await notifyUser("OpenBoss 提醒", p.text);
       ws.send({
         type: FRAME.RemindAck,
         id: env.id,
@@ -419,7 +440,7 @@ function wireIncoming(ws: WsClient, state: BridgeState): void {
     const p = env.payload as OCRequestPromptAsync;
     void (async () => {
       const text = (p.parts ?? []).map((part) => ("text" in part ? String(part.text) : "")).filter(Boolean).join("\n");
-      await notifyUser("WOGO 消息", text);
+  await notifyUser("OpenBoss 消息", text);
       ws.send({ type: FRAME.OCPrompted, id: env.id, ts: nowSec(), payload: { sessionID: p.sessionID, requestID: p.requestID } });
     })();
   });
@@ -441,12 +462,12 @@ function notifyUser(title: string, body: string): Promise<void> {
 
 async function applyCommandShortcuts(port: number, sessionID: string, promptText: string): Promise<void> {
   const trimmed = promptText.trim();
-  const wogoMatch = /^\/?wogo\s+(\d{1,4})\b/i.exec(trimmed);
-  const isPause = /^\/?wogo_pause\b/i.test(trimmed);
-  if (!wogoMatch && !isPause) return;
+  const bossMatch = /^\/?boss\s+(\d{1,4})\b/i.exec(trimmed);
+  const isPause = /^\/?boss_pause\b/i.test(trimmed);
+  if (!bossMatch && !isPause) return;
   const body = isPause
     ? { sessionID, paused: true }
-    : { sessionID, quietSeconds: Number.parseInt(wogoMatch![1], 10) * 60 };
+    : { sessionID, quietSeconds: Number.parseInt(bossMatch![1], 10) * 60 };
   try {
     await fetch(`http://127.0.0.1:${port}/api/session/update`, {
       method: "POST",

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"strconv"
 
 	"github.com/woohahahaaa/wogo/central/internal/activitylog"
@@ -12,12 +13,13 @@ type ActivityRecord = activitylog.Record
 type ActivitySnapshot = activitylog.Snapshot
 
 type sessionTestLogEntry struct {
-	ID     int64  `json:"id"`
-	TS     int64  `json:"ts"`
-	Origin string `json:"origin"`
-	Action string `json:"action"`
-	Result string `json:"result"`
-	State  string `json:"state"`
+	ID     int64                      `json:"id"`
+	TS     int64                      `json:"ts"`
+	Origin string                     `json:"origin"`
+	Action string                     `json:"action"`
+	Result string                     `json:"result"`
+	State  string                     `json:"state"`
+	Owner  map[string]json.RawMessage `json:"owner,omitempty"`
 }
 
 const (
@@ -43,7 +45,23 @@ func projectSessionTestLog(entries []activitylog.Entry) []sessionTestLogEntry {
 			Action: sessionTestAction(entry.Action),
 			Result: sessionTestResult(entry.Result),
 			State:  sessionTestState(entry.Snapshot),
+			Owner:  projectOwner(entry.Owner),
 		})
+	}
+	return projected
+}
+
+func projectOwner(owner activitylog.OwnerSnapshot) map[string]json.RawMessage {
+	if owner == (activitylog.OwnerSnapshot{}) {
+		return nil
+	}
+	raw, err := json.Marshal(owner)
+	if err != nil {
+		return nil
+	}
+	var projected map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &projected); err != nil {
+		return nil
 	}
 	return projected
 }
@@ -95,6 +113,14 @@ func sessionTestAction(action string) string {
 		return "Central 收到 Bridge 提醒执行回执"
 	case activitylog.ActionAbortReceipt:
 		return "Central 收到 Bridge 终止执行回执"
+	case activitylog.ActionOwnerClaimed, activitylog.ActionOwnerSwitched,
+		activitylog.ActionOwnerDisconnect, activitylog.ActionOwnerGraceStarted,
+		activitylog.ActionOwnerReconnect, activitylog.ActionOwnerGraceExpired,
+		activitylog.ActionOwnerStaleDetected, activitylog.ActionOwnerStaleTakeover,
+		activitylog.ActionOwnerEventReplayed, activitylog.ActionOwnerCommandRouted,
+		activitylog.ActionOwnerRouteFailed, activitylog.ActionOwnerHookClaimed,
+		activitylog.ActionOwnerHookRejected:
+		return action
 	default:
 		return action
 	}

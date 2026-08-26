@@ -1,9 +1,9 @@
 SHELL := /bin/bash
 
-.PHONY: help build central bridge shared test check install-bridge install-wogo dev clean
+.PHONY: help build central bridge shared test check install-bridge install-boss dev clean
 
 help:
-	@echo "WOGO targets:"
+	@echo "OpenBoss targets:"
 	@echo "  build          - build central and bridge"
 	@echo "  central        - build central Go binary"
 	@echo "  bridge         - build bridge TypeScript bundle"
@@ -17,7 +17,7 @@ help:
 build: central bridge
 
 central:
-	cd central && go build -o ../bin/wogo .
+	cd central && go build -o ../bin/boss .
 
 bridge:
 	cd bridge/opencode && bun run build
@@ -34,13 +34,13 @@ dev:
 install-bridge:
 	cd central && go run ./cmd/install-bridge
 
-install-wogo: build
-	cp bin/wogo /usr/local/bin/wogo
+install-boss: build
+	cp bin/boss /usr/local/bin/boss
 	rm -rf /usr/local/bin/bridge
 	mkdir -p /usr/local/bin/bridge
 	cp -R bridge/opencode bridge/openclaw /usr/local/bin/bridge/
 	rm -rf /usr/local/bin/bridge/opencode/node_modules /usr/local/bin/bridge/openclaw/node_modules
-	@echo "wogo installed to /usr/local/bin/wogo — run \`wogo\` from any terminal"
+	@echo "OpenBoss installed to /usr/local/bin/boss — run \`boss\` from any terminal"
 	@echo "bridge plugin sources installed to /usr/local/bin/bridge (used by the UI install button)"
 
 test:

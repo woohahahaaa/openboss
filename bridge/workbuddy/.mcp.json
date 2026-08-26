@@ -1,11 +1,11 @@
 {
   "mcpServers": {
-    "wogo-bridge": {
+    "boss-bridge": {
       "command": "node",
-      "args": ["${CODEBUDDY_PLUGIN_ROOT}/bin/wogo-bridge.js", "--mcp"],
+      "args": ["${CODEBUDDY_PLUGIN_ROOT}/bin/boss-bridge.js", "--mcp"],
       "env": {
-        "WOGO_BRIDGE_BIN": "${CODEBUDDY_PLUGIN_ROOT}/bin/wogo-bridge.js",
-        "WOGO_BRIDGE_PLUGIN_ROOT": "${CODEBUDDY_PLUGIN_ROOT}"
+        "OPENBOSS_BRIDGE_BIN": "${CODEBUDDY_PLUGIN_ROOT}/bin/boss-bridge.js",
+        "OPENBOSS_BRIDGE_PLUGIN_ROOT": "${CODEBUDDY_PLUGIN_ROOT}"
       }
     }
   }

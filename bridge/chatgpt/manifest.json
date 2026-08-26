@@ -9,27 +9,27 @@
     {
       "op": "copyDir",
       "src": ".codex-plugin",
-      "dst": "$HOME/.agents/plugins/plugins/wogo-bridge/.codex-plugin"
+      "dst": "$HOME/.agents/plugins/plugins/boss-bridge/.codex-plugin"
     },
     {
       "op": "copyDir",
       "src": "hooks",
-      "dst": "$HOME/.agents/plugins/plugins/wogo-bridge/hooks"
+      "dst": "$HOME/.agents/plugins/plugins/boss-bridge/hooks"
     },
     {
       "op": "copyDir",
       "src": "bin",
-      "dst": "$HOME/.agents/plugins/plugins/wogo-bridge/bin"
+      "dst": "$HOME/.agents/plugins/plugins/boss-bridge/bin"
     },
     {
       "op": "copyDir",
       "src": "skills",
-      "dst": "$HOME/.agents/plugins/plugins/wogo-bridge/skills"
+      "dst": "$HOME/.agents/plugins/plugins/boss-bridge/skills"
     },
     {
       "op": "copy",
       "src": ".mcp.json",
-      "dst": "$HOME/.agents/plugins/plugins/wogo-bridge/.mcp.json"
+      "dst": "$HOME/.agents/plugins/plugins/boss-bridge/.mcp.json"
     },
     {
       "op": "copy",
@@ -39,12 +39,12 @@
   ],
   "detect": {
     "installedFiles": [
-      "$HOME/.agents/plugins/plugins/wogo-bridge/bin/wogo-bridge.js"
+      "$HOME/.agents/plugins/plugins/boss-bridge/bin/boss-bridge.js"
     ],
     "versionFiles": [
-      "$HOME/.agents/plugins/plugins/wogo-bridge/bin/wogo-bridge.js"
+      "$HOME/.agents/plugins/plugins/boss-bridge/bin/boss-bridge.js"
     ],
     "versionRegex": "BRIDGE_VERSION\\s*=\\s*\"([^\"]+)\"",
-    "expectedName": "wogo-bridge"
+    "expectedName": "boss-bridge"
   }
 }

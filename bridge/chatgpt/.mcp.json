@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "wogo-bridge": {
+    "boss-bridge": {
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/bin/wogo-bridge.js", "--mcp"]
+      "args": ["${CLAUDE_PLUGIN_ROOT}/bin/boss-bridge.js", "--mcp"]
     }
   }
 }

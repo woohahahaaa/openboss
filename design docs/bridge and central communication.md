@@ -6,7 +6,7 @@
 
 - Agent 软件名称与版本
 - Bridge 实例 ID 与版本
-- Bridge PID、Agent 宿主进程 PID、启动时间
+- `hostID`、`bridgeID`、Bridge PID、Agent 宿主进程 PID、启动时间
 - Directory / Worktree
 
 ### 2. Session 快照信息
@@ -43,6 +43,8 @@ timestamp
 directory
 parentID / ancestors（如果存在）
 ```
+
+生命周期 HTTP Hook 还可携带来源声明：`hostID`、`bridgeID`（或兼容字段 `sourceBridgeID`）、`bridgePID`、`bridgeStartedAtMs`、可选 `agentProcessPID`。Hook 进程与 Bridge WebSocket 进程彼此独立，来源声明只有完整且与同一 Agent 的在线注册 Bridge 完全匹配时才绑定 Session owner。任何不完整或不匹配的声明都不使用目录、Agent、PID 或 location 兜底路由。
 
 ## 三、Central 与 Bridge 的三条通信链路
 
@@ -118,20 +120,29 @@ Central 作出决定
 
 多个 Bridge 可以同时保持连接。连接状态和遥测信息仍然可以上报，用于展示连接、版本、PID、启动时间等事实，但这不等于该 Bridge 正在参与 Central 的监控通信。
 
-Central 对每个 `agent + location` 分组只保留一个用户确认的选中进程：
+每个 Bridge 注册稳定的 `hostID`，保存在 `~/.openboss/host-id`。升级时会从旧的 `~/.wogo/host-id` 复制，旧目录不会删除。`bridgeID` 精确派生为 `${hostID}_${bridgePID}_${bridgeStartedAtMs}`，因此标识一次 Bridge 进程运行。`bridgePID` 是 Bridge 的 PID，`agentProcessPID` 是 Bridge 服务的 Agent 进程 PID，两者不能互换。
 
-- `local` 分组只有一个选中的 PID。
-- LAN 分组按 Bridge 的来源 LAN IP 划分。当前实现只依据来源 IP 做分组，不表示 Bridge 之间已经具备完整的 LAN 传输能力。
-- 同一分组内可以有多个已连接 Bridge，但只有选中 PID 对应的 Bridge 才参与 Central 的监控。
+Central 按 `agent + hostID` 形成精确分组，分组策略由 Agent 固定：
+
+- `opencode` 为 `by_process`，同一 Host group 选择一个 `bridgePID`。
+- `chatgpt`、`workbuddy`、`openclaw` 为 `by_host`，选择整个 Host group，传入 PID 不参与选择。
+- 未知 Agent 默认 `by_process`。
+- 同一精确分组内可以有多个已连接 Bridge，但只有选中范围内的 Bridge 才参与 Central 的监控。
 - 未选中的 Bridge 保持连接，却不会收到 Central 的 `poll`、`list`、`status`、`remind`、`abort` 或 `prompt`；它主动上报的监控活动也会被忽略。连接和遥测仍与活动监控明确区分。
 
-进程切换必须由用户确认 `agent`、`location` 和 `PID`。切换 local 分组的 PID 时，多个进程不会各自拥有一份 Activity Sheet，而是共用一份按 Session ID 索引的 Session Activity Sheet：
+选择请求必须指定精确的 `agent` 和 host group，不接受通用 location 或 LAN 兜底。切换 `by_process` 的 PID 时，多个进程不会各自拥有一份 Activity Sheet，而是共用一份按 Session ID 索引的 Session Activity Sheet：
 
 1. 新选中进程完成一次 Session 对账后，同 ID 的 Session 合并并替换为新进程的事实。
 2. 新进程独有的 Session 出现在同一份 Sheet 中。
 3. 旧进程独有的 Session 只有在新选中进程完成对账后，才标记为 `deleted`。
 
 这样可以避免多个 Bridge 连接到共享的 OpenCode Session 数据库时重复生成相同 Session，也能避免切换到只返回已归档 Session 的进程后，旧列表继续被错误保留为当前活动列表。
+
+### Session owner
+
+选中 Bridge 首次观察到某个 Session 时成为该 Session 的 owner。其他 Bridge 的同 Session 事件只作为候选观察保留，不能立即抢占 owner。owner 断开后，Central 默认等待 10 秒断连防抖；随后只可提升同一 Bridge group 内、仍连接且最近观察到该 Session 的候选 Bridge。owner 仍连接但观察超过默认 300 秒未更新时，也可按相同范围提升候选 Bridge。
+
+Session 定向命令只发送给当前已选中的 owner。没有可用 owner 或发送失败时返回无 Bridge，不再使用旧目录、Agent、PID、location 或其他陈旧元数据改投其他 Bridge。
 
 ## 七、Bridge 如何将自己发的内容和用户发的内容进行有效区分
 

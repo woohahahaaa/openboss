@@ -165,6 +165,17 @@ export interface SessionTestEntry {
     readonly action: string;
     readonly result: string;
     readonly state: string;
+    readonly owner?: SessionOwner;
+}
+
+export interface SessionOwner {
+    readonly agent?: string;
+    readonly hostID?: string;
+    readonly bridgeID?: string;
+    readonly pid?: number;
+    readonly connectionState?: 'connected' | 'disconnected' | string;
+    readonly graceState?: string;
+    readonly lastTransition?: string;
 }
 
 /** Result of a session-test action (send / abort). */
@@ -317,7 +328,7 @@ export async function restartCentral(): Promise<{ ok: boolean; message: string }
 /**
  * POST /api/process/control — terminate or restart a live agent process from
  * the agent settings list. The backend verifies the PID belongs to the agent's
- * active processes, so this can only affect WOGO-managed bridges.
+ * active processes, so this can only affect OpenBoss-managed bridges.
  */
 export async function processControl(
     agent: string,

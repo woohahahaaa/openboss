@@ -1,4 +1,4 @@
-// OpenClaw plugin entry for WOGO. Connects to the WOGO Central watchdog over
+// OpenClaw plugin entry for OpenBoss. Connects to the OpenBoss Central watchdog over
 // WebSocket and forwards OpenClaw session activity; routes Central's incoming
 // oc.* requests back into the OpenClaw plugin runtime.
 //
@@ -44,22 +44,23 @@ import {
   type WelcomePayload,
 } from "./protocol/protocol.js";
 import { BridgeState } from "./state.js";
-import { makeWogoPauseTool } from "./tools/wogo-pause.js";
-import { makeWogoTool } from "./tools/wogo.js";
+import { createBridgeRegistrationIdentity } from "./identity.js";
+import { makeBossPauseTool } from "./tools/boss-pause.js";
+import { makeBossTool } from "./tools/boss.js";
 import { WsClient } from "./wsclient.js";
 
 export { makeReminderCorrelationTracker } from "./reminder-correlation.js";
 
 const DEFAULT_CENTRAL_PORT = 18799;
 const HEARTBEAT_INTERVAL_MS = 12_000;
-const PORT_FILE = join(homedir(), ".wogo", "port");
-const ENV_PORT = "WOGO_PORT";
+const PORT_FILE = join(homedir(), ".openboss", "port");
+const ENV_PORT = "OPENBOSS_PORT";
 const BRIDGE_VERSION = "0.1.1";
 const AGENT_NAME = "openclaw";
 const ABILITIES = [
   "events.active",
-  "tools.wogo",
-  "tools.wogo_pause",
+  "tools.boss",
+  "tools.boss_pause",
   "oc.session.get",
   "oc.session.list",
   "oc.abort",
@@ -72,7 +73,7 @@ type RequestFrame = <P>(env: Envelope<P> & { id: string }, responseType: FrameTy
 
 export interface BridgeSessionHooks {
   readonly eventHook: (event: unknown, ctx: HookCtx | undefined, origin?: HookOrigin) => Promise<void>;
-  readonly wogoPauseTool: (context: Parameters<typeof makeWogoPauseTool>[2]) => ReturnType<typeof makeWogoPauseTool>;
+  readonly bossPauseTool: (context: Parameters<typeof makeBossPauseTool>[2]) => ReturnType<typeof makeBossPauseTool>;
 }
 
 export interface BridgeSessionHooksDeps {
@@ -90,8 +91,8 @@ export function createBridgeSessionHooks(deps: BridgeSessionHooksDeps): BridgeSe
     eventHook(event, ctx, origin = hookOriginFrom(event)) {
       return handleEvent(event, ctx, origin);
     },
-    wogoPauseTool(context) {
-      return makeWogoPauseTool(deps.request, suppressor, context);
+    bossPauseTool(context) {
+      return makeBossPauseTool(deps.request, suppressor, context);
     },
   };
 }
@@ -117,7 +118,7 @@ function hookOriginFrom(event: unknown): HookOrigin {
 // share a single WsClient across every plugin instance in this process via
 // globalThis. Later instances reuse the live connection (or its reconnect
 // loop) instead of opening a duplicate.
-const SHARED_WS_KEY = "__wogo_shared_ws__";
+const SHARED_WS_KEY = "__boss_shared_ws__";
 
 type SharedWsRef = {
   ws: WsClient | null;
@@ -136,9 +137,9 @@ function sharedWs(): SharedWsRef {
 
 const entry = definePluginEntry({
   id: "openclaw-bridge",
-  name: "WOGO Bridge",
+  name: "OpenBoss Bridge",
   description:
-    "Connects WOGO Central to OpenClaw: reports session activity, " +
+    "Connects OpenBoss Central to OpenClaw: reports session activity, " +
     "injects quiet-session reminders, and aborts stale agent runs.",
   register(api) {
     const bag = new DisposeBag();
@@ -192,8 +193,8 @@ const entry = definePluginEntry({
         agentDir: toolContext.agentDir,
       };
       return [
-        makeWogoTool((env) => ws.send(env), ctx),
-        hooks.wogoPauseTool(ctx),
+        makeBossTool((env) => ws.send(env), ctx),
+        hooks.bossPauseTool(ctx),
       ];
     });
 
@@ -212,17 +213,17 @@ const entry = definePluginEntry({
 
 const toolMetadata: ToolPluginMetadata = {
   id: "openclaw-bridge",
-  name: "WOGO Bridge",
+  name: "OpenBoss Bridge",
   description:
-    "Connects WOGO Central to OpenClaw: reports session activity, " +
+    "Connects OpenBoss Central to OpenClaw: reports session activity, " +
     "injects quiet-session reminders, and aborts stale agent runs.",
   activation: { onStartup: true },
   configSchema: { type: "object", additionalProperties: false, properties: {} },
   tools: [
     {
-      name: "wogo",
-      label: "WOGO quiet threshold",
-      description: "Set the WOGO quiet threshold (in minutes) for the current session.",
+      name: "boss",
+      label: "OpenBoss quiet threshold",
+      description: "Set the OpenBoss quiet threshold (in minutes) for the current session.",
       parameters: {
         type: "object",
         properties: {
@@ -233,10 +234,10 @@ const toolMetadata: ToolPluginMetadata = {
       },
     },
     {
-      name: "wogo_pause",
-      label: "WOGO pause",
+      name: "boss_pause",
+      label: "OpenBoss pause",
       description:
-        "Tell WOGO Central that this session (and any child sessions it spawned) " +
+        "Tell OpenBoss Central that this session (and any child sessions it spawned) " +
         "are finished or blocked on user input.",
       parameters: { type: "object", properties: {}, additionalProperties: false },
     },
@@ -269,6 +270,7 @@ function wireBridge(api: OpenClawPluginApi, bag: DisposeBag, reminderCorrelation
     {
       bridgeInstanceID: randomUUID(),
       nonce: randomUUID(),
+      registration: createBridgeRegistrationIdentity("by_host"),
     },
   );
   const oc: OpenClawAdapter = new OpenClawRuntimeAdapter(api, workspaceDir);
@@ -288,14 +290,16 @@ function wireBridge(api: OpenClawPluginApi, bag: DisposeBag, reminderCorrelation
 function onSocketOpen(state: BridgeState, ws: WsClient): void {
   const payload: RegisterPayload = {
     bridgeInstanceID: state.identity.bridgeInstanceID,
+    ...state.identity.registration,
     agent: AGENT_NAME,
     version: state.config.bridgeVersion,
     directory: state.config.directory,
     abilities: [...ABILITIES],
     nonce: state.identity.nonce,
+    agentProcessPID: process.pid,
     bridgeProcessId: process.pid,
     parentProcessId: process.ppid,
-    startedAtUnixMs: Date.now() - Math.floor(process.uptime() * 1000),
+    startedAtUnixMs: state.identity.registration.bridgeStartedAtMs,
   };
   const ok = ws.send<RegisterPayload>({
     type: FRAME.Register,

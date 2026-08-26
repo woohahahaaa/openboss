@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/woohahahaaa/wogo/central/internal/statepath"
 	"sync"
 )
 
@@ -19,10 +21,10 @@ const HistoryLimit = 20
 // Item is one row in the notification history. The fields are aligned with
 // the SystemNotification shape the React side expects.
 type Item struct {
-	ID    string `json:"id"`
-	Text  string `json:"text"`
-	Kind  string `json:"kind"` // "success" | "error"
-	Time  string `json:"time"` // HH:MM:SS, captured server-side at Add time
+	ID   string `json:"id"`
+	Text string `json:"text"`
+	Kind string `json:"kind"` // "success" | "error"
+	Time string `json:"time"` // HH:MM:SS, captured server-side at Add time
 }
 
 // Store is a thread-safe, file-backed history.
@@ -38,7 +40,7 @@ func Path() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("notifications: locate home dir: %w", err)
 	}
-	return filepath.Join(home, ".wogo", "notifications.json"), nil
+	return statepath.Path(home, "notifications.json"), nil
 }
 
 // Load returns a Store rooted at the default path. Missing files are not an

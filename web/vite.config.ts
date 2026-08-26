@@ -6,15 +6,15 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig, loadEnv } from 'vite';
 
-// Read ~/.wogo/port (if it exists) to know which loopback port the running
-// `wogo serve` instance is listening on. We then proxy every /api/* request
-// from the dev/preview server to it. WOGO_PORT env (set by start.sh / the
+// Read ~/.openboss/port (if it exists) to know which loopback port the running
+// `boss serve` instance is listening on. We then proxy every /api/* request
+// from the dev/preview server to it. OPENBOSS_PORT env (set by start.sh / the
 // scripts) takes precedence. If the file is missing we fall back to 28001 so
 // the server still starts; the UI shows a "central not reachable" banner.
-function readWogoPort(): number {
+function readOpenBossPort(): number {
   const fallback = 28001;
   try {
-    const p = path.join(os.homedir(), '.wogo', 'port');
+    const p = path.join(os.homedir(), '.openboss', 'port');
     const raw = fs.readFileSync(p, 'utf8').trim();
     const n = Number(raw);
     return Number.isFinite(n) && n > 0 ? n : fallback;
@@ -26,7 +26,7 @@ function readWogoPort(): number {
 // Derive a build version from the hashed JS bundle in the previous build's
 // dist. Every production build emits a new content-hash, so the version changes
 // on each deploy. We namespace the SW runtime cache names with it: a device that
-// has an older SW can never serve a stale wogo-pages/wogo-static-assets entry
+// has an older SW can never serve a stale openboss-pages/openboss-static-assets entry
 // from a previous version, because the cache name it would look up no longer
 // exists. Combined with skipWaiting + clientsClaim + cleanupOutdatedCaches, this
 // forces installed-PWA devices to the new build instead of reading an old cache.
@@ -43,7 +43,7 @@ function readCacheVersion(): string {
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
-  const targetPort = Number(env.WOGO_PORT) || readWogoPort();
+  const targetPort = Number(env.OPENBOSS_PORT) || readOpenBossPort();
   const WEB_PORT = Number(env.WEB_PORT) || 18006;
   const CACHE_VERSION = readCacheVersion();
 
@@ -75,7 +75,7 @@ export default defineConfig(({ mode }) => {
               urlPattern: ({ request }) => request.mode === 'navigate',
               handler: 'NetworkFirst',
               options: {
-                cacheName: `wogo-pages-${CACHE_VERSION}`,
+                cacheName: `openboss-pages-${CACHE_VERSION}`,
                 networkTimeoutSeconds: 3,
               },
             },
@@ -85,7 +85,7 @@ export default defineConfig(({ mode }) => {
                 url.origin === 'https://fonts.googleapis.com',
               handler: 'CacheFirst',
               options: {
-                cacheName: 'wogo-google-fonts-css',
+                cacheName: 'openboss-google-fonts-css',
                 expiration: { maxEntries: 16, maxAgeSeconds: 60 * 60 * 24 * 30 },
                 cacheableResponse: { statuses: [0, 200] },
               },
@@ -95,7 +95,7 @@ export default defineConfig(({ mode }) => {
                 url.origin === 'https://fonts.gstatic.com',
               handler: 'CacheFirst',
               options: {
-                cacheName: 'wogo-google-fonts-files',
+                cacheName: 'openboss-google-fonts-files',
                 expiration: { maxEntries: 32, maxAgeSeconds: 60 * 60 * 24 * 365 },
                 cacheableResponse: { statuses: [0, 200] },
               },
@@ -106,7 +106,7 @@ export default defineConfig(({ mode }) => {
                 ['image', 'font', 'style'].includes(request.destination),
               handler: 'StaleWhileRevalidate',
               options: {
-                cacheName: `wogo-static-assets-${CACHE_VERSION}`,
+                cacheName: `openboss-static-assets-${CACHE_VERSION}`,
                 expiration: { maxEntries: 64, maxAgeSeconds: 60 * 60 * 24 * 30 },
               },
             },

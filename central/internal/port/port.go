@@ -1,5 +1,5 @@
 // Package port owns TCP port selection for WOGO Central and the small
-// ~/.wogo/port handshake file that Bridge reads to find the server.
+// ~/.openboss/port handshake file that Bridge reads to find the server.
 package port
 
 import (
@@ -8,6 +8,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+
+	"github.com/woohahahaaa/wogo/central/internal/statepath"
 	"strconv"
 	"strings"
 )
@@ -66,13 +68,13 @@ func listen(p int) (net.Listener, error) {
 	return net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)))
 }
 
-// DefaultPath returns the handshake file path (~/.wogo/port).
+// DefaultPath returns the handshake file path (~/.openboss/port).
 func DefaultPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("port: locate home dir: %w", err)
 	}
-	return filepath.Join(home, ".wogo", "port"), nil
+	return statepath.Path(home, "port"), nil
 }
 
 // Write stores the port number at path using a temp file plus rename.

@@ -28,6 +28,19 @@ const (
 	ActionSendAbort          = "send_abort"
 	ActionRemindReceipt      = "remind_receipt"
 	ActionAbortReceipt       = "abort_receipt"
+	ActionOwnerClaimed       = "owner_claimed"
+	ActionOwnerSwitched      = "owner_switched"
+	ActionOwnerDisconnect    = "owner_disconnect"
+	ActionOwnerGraceStarted  = "owner_disconnect_grace_started"
+	ActionOwnerReconnect     = "owner_reconnect"
+	ActionOwnerGraceExpired  = "owner_disconnect_grace_expired"
+	ActionOwnerStaleDetected = "owner_stale_detected"
+	ActionOwnerStaleTakeover = "owner_stale_takeover"
+	ActionOwnerEventReplayed = "owner_event_replayed"
+	ActionOwnerCommandRouted = "owner_command_routed"
+	ActionOwnerRouteFailed   = "owner_command_route_failed"
+	ActionOwnerHookClaimed   = "owner_hook_claimed"
+	ActionOwnerHookRejected  = "owner_hook_claim_rejected"
 
 	ResultNone     = "--"
 	ResultSuccess  = "success"
@@ -42,14 +55,25 @@ type Snapshot struct {
 	ReminderLimit int    `json:"reminderLimit,omitempty"`
 }
 
+type OwnerSnapshot struct {
+	Agent           string `json:"agent,omitempty"`
+	HostID          string `json:"hostID,omitempty"`
+	BridgeID        string `json:"bridgeID,omitempty"`
+	PID             int    `json:"pid,omitempty"`
+	ConnectionState string `json:"connectionState,omitempty"`
+	GraceState      string `json:"graceState,omitempty"`
+	LastTransition  string `json:"lastTransition,omitempty"`
+}
+
 type Entry struct {
-	ID        int64    `json:"id"`
-	Timestamp int64    `json:"timestamp"`
-	Origin    string   `json:"origin"`
-	Action    string   `json:"action"`
-	Result    string   `json:"result"`
-	Detail    string   `json:"detail"`
-	Snapshot  Snapshot `json:"snapshot"`
+	ID        int64         `json:"id"`
+	Timestamp int64         `json:"timestamp"`
+	Origin    string        `json:"origin"`
+	Action    string        `json:"action"`
+	Result    string        `json:"result"`
+	Detail    string        `json:"detail"`
+	Snapshot  Snapshot      `json:"snapshot"`
+	Owner     OwnerSnapshot `json:"owner,omitempty"`
 }
 
 type Record struct {
@@ -59,6 +83,7 @@ type Record struct {
 	Result    string
 	Detail    string
 	Snapshot  Snapshot
+	Owner     OwnerSnapshot
 }
 
 type Recorder interface {
@@ -79,10 +104,11 @@ type Log struct {
 	mu       sync.Mutex
 	nextID   int64
 	sessions map[string][]Entry
+	owners   map[string]OwnerSnapshot
 }
 
 func New() *Log {
-	return &Log{sessions: make(map[string][]Entry)}
+	return &Log{sessions: make(map[string][]Entry), owners: make(map[string]OwnerSnapshot)}
 }
 
 func (l *Log) Record(record Record) {
@@ -92,7 +118,10 @@ func (l *Log) Record(record Record) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.nextID++
-	entry := Entry{ID: l.nextID, Timestamp: time.Now().UnixMilli(), Origin: record.Origin, Action: record.Action, Result: record.Result, Detail: record.Detail, Snapshot: record.Snapshot}
+	if record.Owner != (OwnerSnapshot{}) {
+		l.owners[record.SessionID] = record.Owner
+	}
+	entry := Entry{ID: l.nextID, Timestamp: time.Now().UnixMilli(), Origin: record.Origin, Action: record.Action, Result: record.Result, Detail: record.Detail, Snapshot: record.Snapshot, Owner: l.owners[record.SessionID]}
 	entries := append(l.sessions[record.SessionID], entry)
 	if len(entries) > 200 {
 		entries = append([]Entry(nil), entries[len(entries)-200:]...)

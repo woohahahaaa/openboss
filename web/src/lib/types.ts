@@ -25,15 +25,20 @@ export interface SheetNode {
 export interface ProcessSummary {
     agent: string;
     pid: number;
+    hostID: string;
+    groupID: string;
+    groupingMode: GroupingMode;
     bridgeCount: number;
     startedAtMs: number;
+	version: string;
     /** Whether the PID is a live process on this machine (false for remote bridges). */
     local?: boolean;
     location?: string;
     locationLabel?: string;
 }
 
-export type ProcessLocation = 'local' | 'lan';
+export type ProcessLocation = string;
+export type GroupingMode = 'by_process' | 'by_host';
 
 export function processLocation(process: ProcessSummary): ProcessLocation {
     if (process.location === 'lan' || process.location === 'remote') return 'lan';
@@ -49,14 +54,26 @@ export function processLocationLabel(process: ProcessSummary): '本机' | '局�
 }
 
 export interface BridgeSummary {
-    Agent: string;
-    BridgeID: string;
-    PID: number;
-    ParentPID: number;
-    Project: string;
-    Directory: string;
-    Version: string;
-    StartedAtMs: number;
+	agent: string;
+	bridgeID: string;
+	hostID: string;
+	groupID: string;
+	groupingMode: GroupingMode;
+	pid: number;
+	parentPID: number;
+	project: string;
+	directory: string;
+	version: string;
+	startedAtMs: number;
+	location: string;
+	locationLabel: string;
+}
+
+export interface RuntimeGroupSummary {
+    hostID: string;
+    groupID: string;
+    groupingMode: GroupingMode;
+    selectedPID?: number;
 }
 
 /**
@@ -71,6 +88,9 @@ export interface AgentEntry {
     selectedPID?: number;
     selectedLocation?: string;
     versions?: Record<string, string>;
+    bridges?: BridgeSummary[];
+    selectedBridges?: BridgeSummary[];
+    groups?: RuntimeGroupSummary[];
 }
 
 /**
@@ -103,6 +123,9 @@ export interface AgentInfo {
     /** The process this agent group currently monitors (server-selected). */
     selectedPID?: number;
     selectedLocation?: string;
+    groups: RuntimeGroupSummary[];
+    bridges: BridgeSummary[];
+    selectedBridges: BridgeSummary[];
 }
 
 // Status helpers — derived state used across the UI.

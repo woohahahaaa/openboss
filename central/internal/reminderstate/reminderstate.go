@@ -18,6 +18,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/woohahahaaa/wogo/central/internal/statepath"
 )
 
 // FileName is the basename of the persisted reminder-state file.
@@ -201,5 +203,5 @@ func DefaultPath() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("reminderstate: locate home dir: %w", err)
 	}
-	return filepath.Join(home, ".wogo", FileName), nil
+	return statepath.Path(home, FileName), nil
 }

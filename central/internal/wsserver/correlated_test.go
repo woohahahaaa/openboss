@@ -110,18 +110,18 @@ func TestPendingRequestIsRemovedAfterContextTimeout(t *testing.T) {
 	_ = owner
 }
 
-func TestWogoPauseSendsAckAfterCallback(t *testing.T) {
+func TestBossPauseSendsAckAfterCallback(t *testing.T) {
 	called := make(chan string, 1)
-	s := New(Config{OnWogoPause: func(p protocol.WogoPauseToolPayload) { called <- p.SessionID }})
+	s := New(Config{OnBossPause: func(p protocol.BossPauseToolPayload) { called <- p.SessionID }})
 	owner := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "owner"})
 	if !s.SelectProcess("opencode", 10) {
 		t.Fatal("selection failed")
 	}
 	if err := owner.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameToolWogoP,
+		Type:    protocol.FrameToolBossPause,
 		ID:      "pause-1",
 		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.WogoPauseToolPayload{SessionID: "S1"}),
+		Payload: mustMarshal(protocol.BossPauseToolPayload{SessionID: "S1"}),
 	}); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestWogoPauseSendsAckAfterCallback(t *testing.T) {
 		t.Fatalf("callback session = %q", got)
 	}
 	ack := readFrame(t, owner, "pause ack")
-	if ack.Type != protocol.FrameWogoPauseAck || ack.ID != "pause-1" {
+	if ack.Type != protocol.FrameBossPauseAck || ack.ID != "pause-1" {
 		t.Fatalf("ack = %+v", ack)
 	}
 }

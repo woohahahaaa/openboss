@@ -1,19 +1,19 @@
-// Custom tool: `wogo`. The agent (or user) invokes it with a minute count to
+// Custom tool: `boss`. The agent (or user) invokes it with a minute count to
 // set the per-session quiet threshold override. We forward the call as a
-// FRAME.ToolWogo to Central so it can update both the in-memory sheet and
+// FRAME.ToolBoss to Central so it can update both the in-memory sheet and
 // the persistent overrides file.
 //
 // OpenClaw tools are registered via `api.registerTool(toolOrFactory, opts)`.
 // The session key is only available on the factory's tool context, so the
 // tool is built as a factory that closes over `sessionKey`.
 
-import { FRAME, type Envelope, type WogoToolPayload } from "../protocol/protocol.js";
+import { FRAME, type BossToolPayload, type Envelope } from "../protocol/protocol.js";
 
 export type SendFrame = <P>(env: Envelope<P>) => boolean;
 
 /** Tool context OpenClaw supplies to tool factories. We only need the
  *  session correlation fields. */
-export interface WogoToolContext {
+export interface BossToolContext {
   sessionKey?: string;
   sessionId?: string;
   workspaceDir?: string;
@@ -21,27 +21,27 @@ export interface WogoToolContext {
 }
 
 /** Loose type for the tool body. */
-export type WogoArgs = Record<string, unknown>;
+export type BossArgs = Record<string, unknown>;
 
 const MIN_MINUTES = 1;
 const MAX_MINUTES = 1440;
 
-/** Build the `wogo` tool for a specific session (via factory closure). */
-export function makeWogoTool(
+/** Build the `boss` tool for a specific session (via factory closure). */
+export function makeBossTool(
   send: SendFrame,
-  ctx: WogoToolContext,
+  ctx: BossToolContext,
 ): {
   name: string;
   label: string;
   description: string;
   parameters: Record<string, unknown>;
-  execute(toolCallId: string, params: WogoArgs): Promise<{ content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> }>;
+  execute(toolCallId: string, params: BossArgs): Promise<{ content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> }>;
 } {
   return {
-    name: "wogo",
-    label: "WOGO quiet threshold",
+    name: "boss",
+    label: "OpenBoss quiet threshold",
     description:
-      "Set the WOGO quiet threshold (in minutes) for the current session. " +
+      "Set the OpenBoss quiet threshold (in minutes) for the current session. " +
       `Accepts an integer in [${MIN_MINUTES}, ${MAX_MINUTES}]. The override ` +
       "is persisted by Central and applied to the next quiet-window poll.",
     parameters: {
@@ -59,12 +59,12 @@ export function makeWogoTool(
     },
     async execute(_toolCallId, rawArgs) {
       const minutes = parseMinutes(rawArgs.minutes);
-      const payload: WogoToolPayload = {
+      const payload: BossToolPayload = {
         sessionID: resolveSessionID(ctx),
         minutes,
       };
-      const sent = send<WogoToolPayload>({
-        type: FRAME.ToolWogo,
+      const sent = send<BossToolPayload>({
+        type: FRAME.ToolBoss,
         ts: Math.floor(Date.now() / 1000),
         payload,
       });
@@ -73,7 +73,7 @@ export function makeWogoTool(
         // blocked on us — the next poll cycle catches up.
       }
       return {
-        content: [{ type: "text", text: `wogo: quiet threshold set to ${minutes}min` }],
+        content: [{ type: "text", text: `boss: quiet threshold set to ${minutes}min` }],
         details: { minutes },
       };
     },
@@ -82,7 +82,7 @@ export function makeWogoTool(
 
 /** sessionKey may be empty on some tool contexts — fall back to workspace
  *  dir so Central still has a target. */
-export function resolveSessionID(ctx: WogoToolContext): string {
+export function resolveSessionID(ctx: BossToolContext): string {
   if (ctx.sessionKey !== undefined && ctx.sessionKey.length > 0) return ctx.sessionKey;
   if (ctx.sessionId !== undefined && ctx.sessionId.length > 0) return ctx.sessionId;
   return ctx.workspaceDir ?? ctx.agentDir ?? "";
@@ -91,14 +91,14 @@ export function resolveSessionID(ctx: WogoToolContext): string {
 function parseMinutes(value: unknown): number {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) {
-    throw new Error(`wogo: minutes must be a number, got ${String(value)}`);
+    throw new Error(`boss: minutes must be a number, got ${String(value)}`);
   }
   if (!Number.isInteger(n)) {
-    throw new Error(`wogo: minutes must be an integer, got ${n}`);
+    throw new Error(`boss: minutes must be an integer, got ${n}`);
   }
   if (n < MIN_MINUTES || n > MAX_MINUTES) {
     throw new Error(
-      `wogo: minutes must be in [${MIN_MINUTES}, ${MAX_MINUTES}], got ${n}`,
+      `boss: minutes must be in [${MIN_MINUTES}, ${MAX_MINUTES}], got ${n}`,
     );
   }
   return n;

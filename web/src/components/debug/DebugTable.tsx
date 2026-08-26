@@ -108,7 +108,7 @@ export function DebugTablePage() {
     return (
         <div className="wg-dbg">
             <div className="wg-dbg-head">
-                <span className="wg-dbg-title">WOGO session 状态表 · debug</span>
+        <span className="wg-dbg-title">OpenBoss session 状态表 · debug</span>
                 <span className="wg-dbg-sub">
                     {loading ? '加载中…' : `${rows.length} session · ${error ? 'Central 不可达' : '1s 刷新'}`}
                 </span>

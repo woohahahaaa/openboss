@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/wogo-bridge.js --hook",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/boss-bridge.js --hook",
             "timeout": 5
           }
         ]
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/wogo-bridge.js --hook",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/boss-bridge.js --hook",
             "timeout": 5
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/wogo-bridge.js --hook",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/boss-bridge.js --hook",
             "timeout": 5
           }
         ]
@@ -40,7 +40,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/wogo-bridge.js --hook",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/boss-bridge.js --hook",
             "timeout": 5
           }
         ]
@@ -52,7 +52,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/wogo-bridge.js --hook",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/boss-bridge.js --hook",
             "timeout": 5
           }
         ]
@@ -63,7 +63,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/wogo-bridge.js --hook",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/boss-bridge.js --hook",
             "timeout": 5
           }
         ]
@@ -74,7 +74,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/wogo-bridge.js --hook",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/boss-bridge.js --hook",
             "timeout": 5
           }
         ]
@@ -85,7 +85,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/wogo-bridge.js --hook",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/boss-bridge.js --hook",
             "timeout": 5
           }
         ]
@@ -96,7 +96,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/wogo-bridge.js --hook",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/boss-bridge.js --hook",
             "timeout": 5
           }
         ]

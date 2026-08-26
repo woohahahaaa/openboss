@@ -40,8 +40,8 @@
 //	wsserver.Config.OnActive               func(protocol.ActivePayload)
 //	wsserver.Config.OnPause               func(protocol.PausePayload)
 //	wsserver.Config.OnCommand             func(protocol.CommandPayload)
-//	wsserver.Config.OnWogo                func(protocol.WogoToolPayload)
-//	wsserver.Config.OnWogoPause           func(protocol.WogoPauseToolPayload)
+//	wsserver.Config.OnBoss                func(protocol.BossToolPayload)
+//	wsserver.Config.OnBossPause           func(protocol.BossPauseToolPayload)
 //	wsserver.Config.OnRegister            func(protocol.RegisterPayload)
 //	wsserver.Config.OnUnregister          func(protocol.UnregisterPayload)
 //	wsserver.Config.OnError               func(protocol.ErrorPayload)
@@ -83,11 +83,49 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/reminderstate"
 	"github.com/woohahahaaa/wogo/central/internal/runtime"
 	"github.com/woohahahaaa/wogo/central/internal/sheet"
+	"github.com/woohahahaaa/wogo/central/internal/statepath"
 	"github.com/woohahahaaa/wogo/central/internal/wsserver"
 )
 
 // Version is the WOGO Central version, reported by `wogo version` and the menu.
 const Version = "0.2.0"
+
+type bridgeHookPayload struct {
+	EventName      string `json:"hook_event_name"`
+	SessionID      string `json:"session_id"`
+	Cwd            string `json:"cwd"`
+	Model          string `json:"model"`
+	Name           string `json:"session_name"`
+	TranscriptPath string `json:"transcript_path"`
+	Prompt         string `json:"prompt"`
+	ToolName       string `json:"tool_name"`
+	ToolInput      string `json:"tool_input"`
+	ToolResponse   string `json:"tool_response"`
+	Source         string `json:"source"`
+	Reason         string `json:"reason"`
+	protocol.HookSource
+}
+
+type hookSourceBinder interface {
+	BindSessionSource(sessionID, agent string, source protocol.HookSource) bool
+	SetSessionDir(sessionID, directory string)
+	SetSessionAgent(sessionID, agent string)
+}
+
+func bindHookSource(binder hookSourceBinder, sessionID, agent, directory string, source protocol.HookSource) {
+	if source.HasClaim() {
+		if source.IsComplete() {
+			if binder.BindSessionSource(sessionID, agent, source) {
+				return
+			}
+		}
+		return
+	}
+	if directory != "" {
+		binder.SetSessionDir(sessionID, directory)
+	}
+	binder.SetSessionAgent(sessionID, agent)
+}
 
 // Run is the top-level entry point. It dispatches on the leading positional
 // subcommand: `serve` runs the background service, `start`/`restart`/`stop`
@@ -99,7 +137,7 @@ func Run(args []string) error {
 		subcommand = args[0]
 		args = args[1:]
 	}
-	fs := flag.NewFlagSet("wogo", flag.ContinueOnError)
+	fs := flag.NewFlagSet("boss", flag.ContinueOnError)
 	dev := fs.Bool("dev", false, "enable development logging")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -116,7 +154,7 @@ func Run(args []string) error {
 		fmt.Println(Version)
 		return nil
 	default:
-		return fmt.Errorf("wogo: unknown command %q (expected: serve | version)", subcommand)
+		return fmt.Errorf("boss: unknown command %q (expected: serve | version)", subcommand)
 	}
 }
 
@@ -126,6 +164,13 @@ func Run(args []string) error {
 // served separately by Vite (dev or preview) on the fixed web port; central
 // only exposes the JSON/WebSocket API for the bridge and the web UI.
 func runServer(dev bool, logf func(string, ...interface{})) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("locate home dir: %w", err)
+	}
+	if err := statepath.Migrate(home); err != nil {
+		return fmt.Errorf("migrate state: %w", err)
+	}
 	// 1. Load config.
 	cfg, err := config.Load()
 	if err != nil {
@@ -159,11 +204,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	}
 
 	// 3. Init overrides.
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return fmt.Errorf("locate home dir: %w", err)
-	}
-	overridesPath := filepath.Join(home, ".wogo", "quiet-overrides.json")
+	overridesPath := statepath.Path(home, "quiet-overrides.json")
 	ov, err := overrides.New(overridesPath)
 	if err != nil {
 		return fmt.Errorf("init overrides: %w", err)
@@ -186,7 +227,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// re-remind them immediately once they re-qualify as quiet. Every
 	// lastRemindedAt/count mutation is mirrored here and restored when a
 	// session reappears (see restoreReminderFromStore).
-	rsPath := filepath.Join(home, ".wogo", reminderstate.FileName)
+	rsPath := statepath.Path(home, reminderstate.FileName)
 	rsStore, err := reminderstate.New(rsPath)
 	if err != nil {
 		return fmt.Errorf("init reminderstate: %w", err)
@@ -212,7 +253,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	rtPath, err := runtime.Path()
 	if err != nil {
 		logf("runtime: path: %v (falling back)", err)
-		rtPath = filepath.Join(home, ".wogo", "runtime.log.json")
+		rtPath = statepath.Path(home, "runtime.log.json")
 	}
 	rtStore := runtime.New(rtPath)
 
@@ -222,7 +263,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	notifStore, err := notifications.Load()
 	if err != nil {
 		logf("notifications: load: %v (continuing with empty history)", err)
-		notifStore, _ = notifications.LoadFrom(filepath.Join(home, ".wogo", "notifications.json"))
+		notifStore, _ = notifications.LoadFrom(statepath.Path(home, "notifications.json"))
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -237,7 +278,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	var evaluateSession func(sessionID string)
 	var ws *wsserver.Server
 	ws = wsserver.New(wsserver.Config{
-		Port: listenPort,
+		Port:                       listenPort,
+		OwnerDisconnectDebounceSec: cfg.OwnerDisconnectDebounceSec,
+		OwnerObservationStaleSec:   cfg.OwnerObservationStaleSec,
 		OnRegister: func(p protocol.RegisterPayload) {
 			logf("wsserver: bridge registered agent=%s id=%s pid=%d parent=%d dir=%s",
 				agentLabel(p.Agent), p.BridgeInstanceID, p.BridgeProcessId, p.ParentProcessId, p.Directory)
@@ -268,7 +311,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		},
 		OnAbort: func(p protocol.AbortEventPayload) {
 			// Any abort — user-requested or issued by Central right after a
-			// /wogo command — pauses the session until new activity revives it.
+// /boss command — pauses the session until new activity revives it.
 			sh.Pause(p.SessionID, protocol.Now())
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionAborted, "收到中断事实 event.abort")
 			if evaluateSession != nil {
@@ -309,19 +352,19 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionUserInputCommand, cmdText)
 			if applied {
-				// /wogo command applied: the model is about to echo it back,
+// /boss command applied: the model is about to echo it back,
 				// so stop it immediately; the resulting event.abort pauses
 				// the session (Central's abort policy), which the next user
 				// message revives.
 				if err := ws.SendToOwner(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
-					pushErr(errCh, fmt.Sprintf("send abort after /wogo: %v", err))
+pushErr(errCh, fmt.Sprintf("send abort after /boss: %v", err))
 				}
 			}
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
 			}
 		},
-		OnWogo: func(p protocol.WogoToolPayload) {
+		OnBoss: func(p protocol.BossToolPayload) {
 			if p.SessionID == "" {
 				return
 			}
@@ -338,16 +381,16 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			if node, ok := sh.Find(p.SessionID); ok {
 				node.QuietSeconds = secs
 			}
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionUserInputCommand, fmt.Sprintf("用户输入命令 /wogo %d", p.Minutes))
+recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionUserInputCommand, fmt.Sprintf("用户输入命令 /boss %d", p.Minutes))
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
 			}
 		},
-		OnWogoPause: func(p protocol.WogoPauseToolPayload) {
+		OnBossPause: func(p protocol.BossPauseToolPayload) {
 			sh.Pause(p.SessionID, protocol.Now())
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionAgentToolCall, "大模型调用工具 wogo_pause")
+recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionAgentToolCall, "大模型调用工具 boss_pause")
 			if err := ws.SendToOwner(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
-				pushErr(errCh, fmt.Sprintf("send abort after wogo_pause: %v", err))
+pushErr(errCh, fmt.Sprintf("send abort after boss_pause: %v", err))
 			}
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
@@ -361,49 +404,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				rtStore.Add("", p.Context, "error", msg)
 			}
 		},
+		OnOwnerActivity: func(event wsserver.OwnerActivity) {
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, event.SessionID, event.Action, event.Detail)
+		},
 	})
 
-	// 5b. Web/API endpoints consumed by the React front-end: a per-agent state
-	// snapshot and a process-selection action. The agent list comes from
-	// scanning bridge/<agent>/ for manifests: every supported agent appears
-	// (even when its bridge is not connected), merged with live process data
-	// for the agents that are currently online.
-	ws.RegisterHandler("/api/state", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		versions := ws.BridgeVersions()
-		agents := make(map[string]any)
-		in, _ := gatherInstallInputs()
-		supported, _ := installer.SupportedAgents(in)
-		for _, agent := range supported {
-			// Live connection data; empty when the agent is not connected.
-			selPID, _ := ws.SelectedProcess(agent)
-			agents[agent] = map[string]any{
-				"agent":            agent,
-				"processes":        ws.ActiveProcesses(agent), // [] when not connected
-				"selectedPID":      selPID,
-				"selectedLocation": "local",
-				"versions":         versions,
-				"snapshot":         sh.SnapshotForAgent(agent),
-			}
-		}
-		// Also include any connected agent that predates the manifest scan
-		// (e.g. an agent whose manifest was removed while a bridge stays up).
-		for _, agent := range ws.Bridges() {
-			if _, ok := agents[agent]; ok {
-				continue
-			}
-			selPID, _ := ws.SelectedProcess(agent)
-			agents[agent] = map[string]any{
-				"agent":            agent,
-				"processes":        ws.ActiveProcesses(agent),
-				"selectedPID":      selPID,
-				"selectedLocation": "local",
-				"versions":         versions,
-				"snapshot":         sh.SnapshotForAgent(agent),
-			}
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents})
-	})
+	// 5b. Web/API endpoints consumed by the React front-end.
+	registerStateHandler(ws, sh)
+	registerSelectHandler(ws)
 	// POST /api/bridge/hook?agent=<name> — lifecycle events pushed by
 	// agent-native hooks (CodeBuddy/Codex SessionStart, UserPromptSubmit,
 	// Stop, StopFailure, SessionEnd). The hook payload already carries
@@ -420,20 +428,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			http.Error(w, "agent required", http.StatusBadRequest)
 			return
 		}
-		var payload struct {
-			EventName      string `json:"hook_event_name"`
-			SessionID      string `json:"session_id"`
-			Cwd            string `json:"cwd"`
-			Model          string `json:"model"`
-			Name           string `json:"session_name"`
-			TranscriptPath string `json:"transcript_path"`
-			Prompt         string `json:"prompt"`
-			ToolName       string `json:"tool_name"`
-			ToolInput      string `json:"tool_input"`
-			ToolResponse   string `json:"tool_response"`
-			Source         string `json:"source"`
-			Reason         string `json:"reason"`
-		}
+		var payload bridgeHookPayload
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			http.Error(w, "bad body", http.StatusBadRequest)
 			return
@@ -446,13 +441,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		record := func(action, detail string) {
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, payload.SessionID, action, detail)
 		}
-		// Hook-created sessions never touch a WebSocket, so Central has no
-		// owner/dir route for them. Recording the working directory and agent
-		// lets SendToSession find the session's bridge.
-		if payload.Cwd != "" {
-			ws.SetSessionDir(payload.SessionID, payload.Cwd)
-		}
-		ws.SetSessionAgent(payload.SessionID, agent)
+		// A complete source identity binds only to its exact WebSocket bridge.
+		// Legacy and unverified hooks retain directory/agent fallback behavior.
+		bindHookSource(ws, payload.SessionID, agent, payload.Cwd, payload.HookSource)
 		// The session name is resolved here, not in the bridge: WorkBuddy
 		// writes the ai-title record asynchronously after the turn starts, so
 		// the hook that fired before the title existed must pick it up on a
@@ -490,7 +481,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			// agent is calling tools, or it finished a reply. Stop is NOT a
 			// pause — the conversation is still in use and the quiet clock
 			// keeps ticking until the user actually walks away (reminder
-			// semantics). Paused only ever comes from an explicit wogo_pause
+// semantics). Paused only ever comes from an explicit boss_pause
 			// or a polled idle state.
 			sh.UpsertActiveFor(agent, payload.SessionID, nil, now)
 			if payload.Name != "" {
@@ -559,33 +550,6 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
-	})
-	ws.RegisterHandler("/api/select", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		var req struct {
-			Agent    string `json:"agent"`
-			PID      int    `json:"pid"`
-			Location string `json:"location"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, "bad body", http.StatusBadRequest)
-			return
-		}
-		if req.Agent == "" {
-			req.Agent = "opencode" // legacy clients omit the agent
-		}
-		// Session discovery is event-driven: bridge activity events put
-		// sessions on the sheet, and the poller only verifies what is already
-		// there. Selection itself must be instant — no session-list round trip.
-		if !ws.SelectProcessInGroup(req.Agent, req.Location, req.PID) {
-			http.Error(w, "process not found", http.StatusNotFound)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
 	})
 	// 5c. Global-config editor: GET returns the editable fields (label/help/
 	// range), the current values and the config file path; POST persists a
@@ -1321,6 +1285,72 @@ func runtimeLogHandler(store *runtime.Store) http.HandlerFunc {
 	})
 }
 
+func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet) {
+	ws.RegisterHandler("/api/state", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		versions := ws.BridgeVersions()
+		agents := make(map[string]any)
+		in, _ := gatherInstallInputs()
+		supported, _ := installer.SupportedAgents(in)
+		for _, agent := range supported {
+			agents[agent] = stateAgent(ws, sh, versions, agent)
+		}
+		for _, agent := range ws.Bridges() {
+			if _, ok := agents[agent]; !ok {
+				agents[agent] = stateAgent(ws, sh, versions, agent)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents})
+	})
+}
+
+func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string, agent string) map[string]any {
+	selPID, selectedBridges := ws.SelectedProcess(agent)
+	selectedLocation := "local"
+	groups := ws.ActiveRuntimeGroups(agent)
+	if len(selectedBridges) == 0 && len(groups) > 0 {
+		selectedLocation = groups[0].GroupID
+		selPID, selectedBridges = ws.SelectedProcessInGroup(agent, selectedLocation)
+	}
+	return map[string]any{
+		"agent": agent, "processes": ws.ActiveProcesses(agent), "selectedPID": selPID,
+		"selectedLocation": selectedLocation, "selectedBridges": selectedBridges,
+		"bridges": ws.ActiveBridgesForAgent(agent), "groups": groups,
+		"versions": versions, "snapshot": sh.SnapshotForAgent(agent),
+	}
+}
+
+func registerSelectHandler(ws *wsserver.Server) {
+	ws.RegisterHandler("/api/select", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Agent    string `json:"agent"`
+			PID      int    `json:"pid"`
+			Location string `json:"location"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		if req.Agent == "" {
+			req.Agent = "opencode"
+		}
+		if req.Location == "lan" {
+			http.Error(w, "exact host/group required", http.StatusBadRequest)
+			return
+		}
+		if !ws.SelectProcessInGroup(req.Agent, req.Location, req.PID) {
+			http.Error(w, "process not found", http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+}
+
 // errPump drains the errCh into a no-op loop; it keeps the writer side from
 // blocking on a full channel in headless mode.
 func errPump(ctx context.Context, ch <-chan string) {
@@ -1339,7 +1369,7 @@ const maxPluginBytes = 5 << 20 // 5 MB
 
 // gatherInstallInputs assembles installer.DetectInput from the current process
 // state, mirroring cmd/install-bridge's gatherInputs so the bridge bundle is
-// located the same way (WOGO_BRIDGE_DIR override, exe dir, working dir).
+// located the same way (OPENBOSS_BRIDGE_DIR override, exe dir, working dir).
 func gatherInstallInputs() (installer.DetectInput, error) {
 	exePath, err := os.Executable()
 	if err != nil {
@@ -1434,11 +1464,11 @@ func firstBundleSource(plan *installer.Plan) string {
 			return op.SrcAbs
 		}
 		// copyDir payloads use different entry layouts per agent: openclaw
-		// builds plugin/dist/index.js, workbuddy/chatgpt ship bin/wogo-bridge.js.
+		// builds plugin/dist/index.js, workbuddy/chatgpt ship bin/boss-bridge.js.
 		for _, candidate := range []string{
 			filepath.Join(op.SrcAbs, "dist", "index.js"),
-			filepath.Join(op.SrcAbs, "bin", "wogo-bridge.js"),
-			filepath.Join(op.SrcAbs, "wogo-bridge.js"),
+			filepath.Join(op.SrcAbs, "bin", "boss-bridge.js"),
+			filepath.Join(op.SrcAbs, "boss-bridge.js"),
 		} {
 			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 				return candidate
@@ -1549,7 +1579,7 @@ func detectInstalledPlugin(agent string) (installedPlugin, bool) {
 	case "opencode":
 		candidates = openCodePluginCandidates()
 	case "openclaw":
-		candidates = []string{filepath.Join(home, ".openclaw", "extensions", "wogo-bridge", "dist", "index.js")}
+		candidates = []string{filepath.Join(home, ".openclaw", "extensions", "openboss-bridge", "dist", "index.js")}
 	default:
 		return installedPlugin{}, false
 	}
@@ -1655,7 +1685,7 @@ func formatBridgeLine(label string, p protocol.RegisterPayload) string {
 	return strings.Join(parts, " ")
 }
 
-// parseMinutes converts the user-typed argument of /wogo to minutes.
+// parseMinutes converts the user-typed argument of /boss to minutes.
 // Allowed range: 1..1440, matching the design doc.
 func parseMinutes(arg string) (int, error) {
 	if arg == "" {
@@ -1677,14 +1707,14 @@ func parseMinutes(arg string) (int, error) {
 	return n, nil
 }
 
-// handleCommand applies a /wogo slash command. `pause` (or `p`) is a textual
-// alias for wogo_pause and pauses the session directly; a numeric argument
+// handleCommand applies a /boss slash command. `pause` (or `p`) is a textual
+// alias for boss_pause and pauses the session directly; a numeric argument
 // sets the per-session quiet threshold override. Errors are pushed to errCh.
 // The boolean result reports whether the command was applied (true, both for
 // pause/p and numeric overrides), so the caller can abort the model that is
-// echoing the /wogo input back. Failed parses return false and do not abort.
+// echoing the /boss input back. Failed parses return false and do not abort.
 func handleCommand(p protocol.CommandPayload, sh *sheet.Sheet, ov *overrides.Store, defaultQuietSec int, errCh chan<- string) bool {
-	if p.Command != "wogo" || p.SessionID == "" {
+	if p.Command != "boss" || p.SessionID == "" {
 		return false
 	}
 	if p.Args == "pause" || p.Args == "p" {
@@ -1693,7 +1723,7 @@ func handleCommand(p protocol.CommandPayload, sh *sheet.Sheet, ov *overrides.Sto
 	}
 	mins, parseErr := parseMinutes(p.Args)
 	if parseErr != nil {
-		pushErr(errCh, fmt.Sprintf("/wogo: %v", parseErr))
+		pushErr(errCh, fmt.Sprintf("/boss: %v", parseErr))
 		return false
 	}
 	secs := mins * 60

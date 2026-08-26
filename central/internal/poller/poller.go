@@ -512,8 +512,8 @@ func (p *Poller) evaluateNode(n *sheet.Node) {
 
 // EvaluateSession immediately re-evaluates a single session for reminder
 // eligibility, without waiting for the next poll cycle. Central calls this
-// after a bridge-originated state mutation (active, pause, /wogo threshold,
-// wogo_pause) so a session that just became quiet wakes the existing reminder
+// after a bridge-originated state mutation (active, pause, /boss threshold,
+// boss_pause) so a session that just became quiet wakes the existing reminder
 // queue at once. The decision is the same one WalkAndEnqueue would make on
 // the next poll, and the queue's pending set deduplicates across both paths,
 // so an already-pending session is not enqueued twice. Sessions removed from

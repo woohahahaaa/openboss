@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { processLocation } from './types';
 import type { AgentEntry, AgentInfo, CentralState, ProcessLocation, ProcessSummary, SheetNode } from './types';
 
 interface UseCentralStateResult {
@@ -113,14 +112,14 @@ export type ProcessSelectionResult =
 
 export async function selectProcess(
     agent: string,
-    location: ProcessLocation,
+    groupID: string,
     pid: number,
 ): Promise<ProcessSelectionResult> {
     try {
         const res = await fetch('/api/select', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ agent, location, pid }),
+            body: JSON.stringify({ agent, location: groupID, groupID, pid }),
         });
         if (res.ok) return { ok: true };
         const data: unknown = await res.json().catch(() => null);
@@ -143,13 +142,19 @@ export async function selectProcess(
 export function listAgents(state: CentralState | null): AgentInfo[] {
     if (!state) return [];
     if (state.agents && Object.keys(state.agents).length > 0) {
-        return Object.values(state.agents).map((a: AgentEntry) => ({
+        return Object.values(state.agents).map((a: AgentEntry) => {
+            const selectedGroup = a.groups?.find((group) => (group.selectedPID ?? 0) > 0) ?? a.groups?.[0];
+            return {
             name: a.agent,
             processes: a.processes ?? [],
             version: a.version,
-            selectedPID: a.selectedPID,
-            selectedLocation: a.selectedLocation,
-        }));
+            selectedPID: selectedGroup?.selectedPID ?? a.selectedPID,
+            selectedLocation: selectedGroup?.groupID ?? a.selectedLocation,
+            groups: a.groups ?? [],
+            bridges: a.bridges ?? [],
+            selectedBridges: a.selectedBridges ?? [],
+            };
+        });
     }
     // Legacy fallback: group the flat process list by agent name.
     const procs = state.processes ?? [];
@@ -163,6 +168,9 @@ export function listAgents(state: CentralState | null): AgentInfo[] {
         name,
         processes,
         version: state.versions?.[name],
+        groups: [],
+        bridges: [],
+        selectedBridges: [],
     }));
 }
 
@@ -184,12 +192,12 @@ export function allProcesses(state: CentralState | null): ProcessSummary[] {
 export function findProcess(
     state: CentralState | null,
     agent: string | null,
-    location: ProcessLocation | null,
+    groupID: string | null,
     pid: number,
 ): ProcessSummary | null {
     const procs = allProcesses(state);
-    if (agent && location) {
-        return procs.find((p) => p.agent === agent && processLocation(p) === location && p.pid === pid) ?? null;
+    if (agent && groupID) {
+        return procs.find((p) => p.agent === agent && p.groupID === groupID && (p.groupingMode === 'by_host' || p.pid === pid)) ?? null;
     }
     if (agent) return procs.find((p) => p.agent === agent && p.pid === pid) ?? null;
     return procs.find((p) => p.pid === pid) ?? null;
@@ -210,8 +218,8 @@ export function snapshotForState(
     if (!state) return [];
     if (state.agents && Object.keys(state.agents).length > 0) {
         const proc = findProcess(state, agent, location, selectedPID ?? -1);
-        if (proc && state.agents[proc.agent]?.snapshot) {
-            return state.agents[proc.agent]!.snapshot!;
+        if (proc) {
+            return state.agents[proc.agent]?.snapshot ?? [];
         }
     }
     return state.snapshot ?? [];
@@ -221,7 +229,9 @@ export function snapshotForState(
  *  several agents, so the agent is part of the identity. */
 export interface Selection {
     agent: string;
-    location: ProcessLocation;
+    hostID: string;
+    groupID: string;
+    groupingMode: 'by_process' | 'by_host';
     pid: number;
 }
 
@@ -236,11 +246,13 @@ export function useSelection(state: CentralState | null) {
     return { selection: server, select: selectProcess };
 }
 
-const VIEW_KEY = 'wogo.selectedView';
+const VIEW_KEY = 'openboss.selectedView';
 
 interface PersistedView {
     agent: string;
-    location: ProcessLocation;
+    hostID: string;
+    groupID: string;
+    groupingMode: 'by_process' | 'by_host';
     pid: number;
 }
 
@@ -249,7 +261,7 @@ function readPersistedView(): PersistedView | null {
         const raw = localStorage.getItem(VIEW_KEY);
         if (!raw) return null;
         const v = JSON.parse(raw) as PersistedView;
-        if (typeof v.agent === 'string' && v.agent && (v.location === 'local' || v.location === 'lan') && Number.isFinite(v.pid) && v.pid > 0) {
+        if (typeof v.agent === 'string' && v.agent && typeof v.hostID === 'string' && typeof v.groupID === 'string' && (v.groupingMode === 'by_process' || v.groupingMode === 'by_host') && Number.isFinite(v.pid) && (v.pid > 0 || v.groupingMode === 'by_host')) {
             return v;
         }
         return null;
@@ -259,8 +271,14 @@ function readPersistedView(): PersistedView | null {
 }
 
 /** Persists the process the user confirmed, so the panel returns to it. */
-export function persistSelectedView(agent: string, location: ProcessLocation, pid: number) {
-    localStorage.setItem(VIEW_KEY, JSON.stringify({ agent, location, pid }));
+export function persistSelectedView(process: ProcessSummary) {
+    localStorage.setItem(VIEW_KEY, JSON.stringify({
+        agent: process.agent,
+        hostID: process.hostID,
+        groupID: process.groupID,
+        groupingMode: process.groupingMode,
+        pid: process.pid,
+    }));
 }
 
 /**
@@ -272,15 +290,30 @@ function serverSelection(state: CentralState | null): Selection | null {
     if (!state) return null;
     if (state.agents && Object.keys(state.agents).length > 0) {
         const view = readPersistedView();
-        if (view && findProcess(state, view.agent, view.location, view.pid)) {
-            return { agent: view.agent, location: view.location, pid: view.pid };
+        if (view && findProcess(state, view.agent, view.groupID, view.pid)) {
+            return view;
         }
         for (const a of Object.values(state.agents)) {
+            const selectedGroup = a.groups?.find((group) => (group.selectedPID ?? 0) > 0 || group.groupingMode === 'by_host');
+            if (selectedGroup) {
+                const process = findProcess(state, a.agent, selectedGroup.groupID, selectedGroup.selectedPID ?? 0);
+                if (process) {
+                    return {
+                        agent: a.agent,
+                        hostID: process.hostID,
+                        groupID: selectedGroup.groupID,
+                        groupingMode: selectedGroup.groupingMode,
+                        pid: selectedGroup.selectedPID ?? 0,
+                    };
+                }
+            }
             if (a.selectedPID && a.selectedPID > 0) {
                 const process = findProcess(state, a.agent, null, a.selectedPID);
                 return {
                     agent: a.agent,
-                    location: a.selectedLocation === 'lan' ? 'lan' : process ? processLocation(process) : 'local',
+                    hostID: process?.hostID ?? a.selectedLocation ?? 'local',
+                    groupID: process?.groupID ?? a.selectedLocation ?? 'local',
+                    groupingMode: process?.groupingMode ?? 'by_process',
                     pid: a.selectedPID,
                 };
             }
@@ -291,7 +324,9 @@ function serverSelection(state: CentralState | null): Selection | null {
         const process = findProcess(state, null, null, state.selectedPID);
         return {
             agent: '',
-            location: state.selectedLocation === 'lan' ? 'lan' : process ? processLocation(process) : 'local',
+            hostID: process?.hostID ?? state.selectedLocation ?? 'local',
+            groupID: process?.groupID ?? state.selectedLocation ?? 'local',
+            groupingMode: process?.groupingMode ?? 'by_process',
             pid: state.selectedPID,
         };
     }

@@ -1,5 +1,5 @@
 // Pause suppression. When a pause is triggered (either by the agent calling
-// `wogo_pause` or by the session going idle), the session is suppressed
+// `boss_pause` or by the session going idle), the session is suppressed
 // indefinitely: OpenCode keeps emitting wrap-up events after that (assistant
 // message updates, text parts, session.status busy, session.compacted,
 // command.executed…) and those get forwarded as `event.active`, which would

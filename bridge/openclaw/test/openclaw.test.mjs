@@ -231,7 +231,7 @@ test("reminder correlation suppresses only its synthetic message and preserves g
   assert.equal(typeof runId, "string");
 });
 
-test("wogo_pause and event forwarding share suppression for follow-up non-user activity", async () => {
+test("boss_pause and event forwarding share suppression for follow-up non-user activity", async () => {
   // Given: one registered bridge session with a successful pause request.
   assert.equal(
     typeof bridge.createBridgeSessionHooks,
@@ -251,13 +251,13 @@ test("wogo_pause and event forwarding share suppression for follow-up non-user a
     },
   });
 
-  // When: wogo_pause succeeds and OpenClaw emits its non-user follow-up.
-  await hooks.wogoPauseTool({ sessionKey: "session-7" }).execute();
+  // When: boss_pause succeeds and OpenClaw emits its non-user follow-up.
+  await hooks.bossPauseTool({ sessionKey: "session-7" }).execute();
   await hooks.eventHook({ sessionKey: "session-7", type: "message_sent", messageId: "assistant-message" });
 
   // Then: only the pause request is forwarded; agent wrap-up cannot revive it.
   assert.equal(sent.length, 1);
-  assert.equal(sent[0]?.type, FRAME.ToolWogoPause);
+  assert.equal(sent[0]?.type, FRAME.ToolBossPause);
 });
 
 test("only message_received revives a suppressed session when both events carry messageId", async () => {
@@ -279,7 +279,7 @@ test("only message_received revives a suppressed session when both events carry 
       return true;
     },
   });
-  await hooks.wogoPauseTool({ sessionKey: "session-8" }).execute();
+  await hooks.bossPauseTool({ sessionKey: "session-8" }).execute();
   sent.length = 0;
 
   // When: an outbound event and then an inbound event both carry message IDs.

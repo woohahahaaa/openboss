@@ -1,0 +1,17 @@
+{
+  "name": "OpenBoss — Agent Session Watchdog",
+  "short_name": "OpenBoss",
+  "description": "Terminal-style watchdog that monitors AI agent sessions (OpenCode, etc.) and reminds you when they go quiet. Stays watchful, never sleeps.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a0202",
+  "theme_color": "#0a0202",
+  "icons": [
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

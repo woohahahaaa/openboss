@@ -97,6 +97,24 @@ func TestSessionTestLogHandler_get_returns_entries(t *testing.T) {
 	}
 }
 
+func TestSessionTestLogHandler_get_returns_owner_metadata(t *testing.T) {
+	log := NewEventLog()
+	log.Record(ActivityRecord{SessionID: "S1", Origin: ActivityOriginCentral, Action: activitylog.ActionOwnerClaimed, Result: ActivityResultSuccess, Owner: activitylog.OwnerSnapshot{Agent: "opencode", HostID: "h1", BridgeID: "b1", PID: 42, ConnectionState: "connected", LastTransition: activitylog.ActionOwnerClaimed}})
+	recorder := httptest.NewRecorder()
+	sessionTestLogHandler(log).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/session/test/log?sessionID=S1", nil))
+	var response struct {
+		Entries []struct {
+			Owner activitylog.OwnerSnapshot `json:"owner"`
+		} `json:"entries"`
+	}
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Entries[0].Owner.BridgeID != "b1" || response.Entries[0].Owner.PID != 42 {
+		t.Fatalf("owner = %#v", response.Entries[0].Owner)
+	}
+}
+
 func TestSessionTestLogHandler_get_maps_every_public_constant(t *testing.T) {
 	// Given
 	log := NewEventLog()
