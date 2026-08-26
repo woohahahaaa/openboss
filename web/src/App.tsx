@@ -228,7 +228,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                         {agentLabel ?? 'Sessions'}
                     </span>
                     <span className="wg-content-sub">
-                         {activeProcess ? `${hostLabel(activeProcess.hostID, activeProcess.groupID)} ${activeProcess.groupingMode === 'by_process' ? `PID ${activeProcess.pid}` : 'AgentRuntime'} · ` : ''}
+                         {activeProcess ? `${hostLabel(activeProcess.location, activeProcess.groupID)} ${activeProcess.groupingMode === 'by_process' ? `PID ${activeProcess.pid}` : 'AgentRuntime'} · ` : ''}
                         {flat.length} session
                     </span>
                     <button

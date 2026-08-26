@@ -53,10 +53,25 @@ export function processLocationLabel(process: ProcessSummary): '本机' | '局�
     return processLocation(process) === 'local' ? '本机' : '局域网';
 }
 
-export function hostLabel(hostID: string | undefined, fallback?: string): string {
-    if (hostID?.toLowerCase() === 'local' || hostID === '本机') return '本机';
-    const remoteID = hostID || fallback;
-    return remoteID ? `Host · ${remoteID}` : '—';
+/**
+ * Location-driven, user-facing host label. Renders the connection location and
+ * never the internal hostID UUID: `本机` for the local machine, `局域网 <ip>`
+ * for a LAN peer (`lan:<ip>` with the prefix stripped), `局域网` for a bare
+ * `lan`. Only when no location is known does a local hostID/groupID fall back
+ * to `本机`; any other fallback renders the neutral `远程` so the UUID never
+ * reaches the surface.
+ */
+export function hostLabel(location?: string, fallback?: string): string {
+    const loc = (location ?? '').trim().toLowerCase();
+    if (loc === 'local' || loc === '本机') return '本机';
+    if (loc.startsWith('lan:')) {
+        const ip = (location ?? '').slice(4).trim();
+        return ip ? `局域网 ${ip}` : '局域网';
+    }
+    if (loc === 'lan' || loc === 'remote') return '局域网';
+    const fb = (fallback ?? '').trim().toLowerCase();
+    if (fb === 'local' || fb === '本机') return '本机';
+    return '远程';
 }
 
 export interface BridgeSummary {

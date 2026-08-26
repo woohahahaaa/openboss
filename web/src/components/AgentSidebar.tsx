@@ -102,7 +102,7 @@ export function AgentSidebar({
                                                     if (grouped.length === 0) return [];
                                                     return [
                                                         <div key={`${agent.name}-${group.groupID}`} className="wg-proc-location">
-                                                            {hostLabel(group.hostID, group.groupID)}
+                                                            {hostLabel(grouped[0]?.location, group.groupID)}
                                                         </div>,
                                                         ...(group.groupingMode === 'by_host' ? (grouped.slice(0, 1).map((p) => ({ ...p, pid: 0 }))) : grouped).map((p) => {
                                                     const active = p.pid === agent.selectedPID && p.groupID === (agent.selectedLocation ?? p.groupID);

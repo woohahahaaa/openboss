@@ -40,10 +40,10 @@ const (
 	// activity revives it.
 	DefaultPauseGraceMin = 5
 	// DefaultOwnerDisconnectDebounceSec is how long Central waits before
-	// releasing an owner after its bridge disconnects.
+	// releasing a session's serving bridge after the bridge disconnects.
 	DefaultOwnerDisconnectDebounceSec = 10
-	// DefaultOwnerObservationStaleSec is how long an owner's observation
-	// remains fresh without another activity signal.
+	// DefaultOwnerObservationStaleSec is how long a serving bridge's
+	// observation remains fresh without another activity signal.
 	DefaultOwnerObservationStaleSec = 300
 	// DefaultPort is the preferred WebSocket listen port.
 	DefaultPort = 18799
@@ -94,11 +94,11 @@ type Config struct {
 	// PollBatchIntervalMs is the wall-clock pause between two poll batches
 	// once the previous batch reached the concurrency limit.
 	PollBatchIntervalMs int `json:"pollBatchIntervalMs"`
-	// OwnerDisconnectDebounceSec is the delay before releasing an owner after
-	// its bridge disconnects.
+	// OwnerDisconnectDebounceSec is the delay before releasing a session's
+	// serving bridge after the bridge disconnects.
 	OwnerDisconnectDebounceSec int `json:"ownerDisconnectDebounceSec"`
-	// OwnerObservationStaleSec is the age after which an owner's observation is
-	// considered stale without a new activity signal.
+	// OwnerObservationStaleSec is the age after which a serving bridge's
+	// observation is considered stale without a new activity signal.
 	OwnerObservationStaleSec int `json:"ownerObservationStaleSec"`
 }
 
@@ -306,8 +306,8 @@ func Fields() []Field {
 		},
 		{
 			Key:   "ownerDisconnectDebounceSec",
-			Label: "所有者断开防抖时长（秒）",
-			Help:  "桥接断开后等待该秒数再释放会话所有者",
+			Label: "Session 当前专属 Bridge 断开防抖时长（秒）",
+			Help:  "当前专属 Bridge 断开后等待该秒数再释放会话的专属 Bridge",
 			Min:   1,
 			Max:   3600,
 			Get:   func(c Config) int { return c.OwnerDisconnectDebounceSec },
@@ -315,8 +315,8 @@ func Fields() []Field {
 		},
 		{
 			Key:   "ownerObservationStaleSec",
-			Label: "所有者观测过期时长（秒）",
-			Help:  "超过该秒数没有新的活动信号后，所有者观测视为过期",
+			Label: "Session 当前专属 Bridge 观测过期时长（秒）",
+			Help:  "超过该秒数没有新的活动信号后，当前专属 Bridge 的观测视为过期",
 			Min:   1,
 			Max:   86400,
 			Get:   func(c Config) int { return c.OwnerObservationStaleSec },

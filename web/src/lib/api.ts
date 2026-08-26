@@ -165,14 +165,16 @@ export interface SessionTestEntry {
     readonly action: string;
     readonly result: string;
     readonly state: string;
-    readonly owner?: SessionOwner;
+    readonly servingBridge?: ServingBridge;
 }
 
-export interface SessionOwner {
+export interface ServingBridge {
     readonly agent?: string;
     readonly hostID?: string;
     readonly bridgeID?: string;
     readonly pid?: number;
+    /** Connection location: "local" or "lan:<ip>". */
+    readonly location?: string;
     readonly connectionState?: 'connected' | 'disconnected' | string;
     readonly graceState?: string;
     readonly lastTransition?: string;

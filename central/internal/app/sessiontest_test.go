@@ -97,21 +97,21 @@ func TestSessionTestLogHandler_get_returns_entries(t *testing.T) {
 	}
 }
 
-func TestSessionTestLogHandler_get_returns_owner_metadata(t *testing.T) {
+func TestSessionTestLogHandler_get_returns_serving_bridge_metadata(t *testing.T) {
 	log := NewEventLog()
-	log.Record(ActivityRecord{SessionID: "S1", Origin: ActivityOriginCentral, Action: activitylog.ActionOwnerClaimed, Result: ActivityResultSuccess, Owner: activitylog.OwnerSnapshot{Agent: "opencode", HostID: "h1", BridgeID: "b1", PID: 42, ConnectionState: "connected", LastTransition: activitylog.ActionOwnerClaimed}})
+	log.Record(ActivityRecord{SessionID: "S1", Origin: ActivityOriginCentral, Action: activitylog.ActionServingBridgeClaimed, Result: ActivityResultSuccess, ServingBridge: activitylog.ServingBridgeSnapshot{Agent: "opencode", HostID: "h1", BridgeID: "b1", PID: 42, Location: "lan:10.0.0.2", ConnectionState: "connected", LastTransition: activitylog.ActionServingBridgeClaimed}})
 	recorder := httptest.NewRecorder()
 	sessionTestLogHandler(log).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/session/test/log?sessionID=S1", nil))
 	var response struct {
 		Entries []struct {
-			Owner activitylog.OwnerSnapshot `json:"owner"`
+			ServingBridge activitylog.ServingBridgeSnapshot `json:"servingBridge"`
 		} `json:"entries"`
 	}
 	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
 		t.Fatal(err)
 	}
-	if response.Entries[0].Owner.BridgeID != "b1" || response.Entries[0].Owner.PID != 42 {
-		t.Fatalf("owner = %#v", response.Entries[0].Owner)
+	if response.Entries[0].ServingBridge.BridgeID != "b1" || response.Entries[0].ServingBridge.PID != 42 || response.Entries[0].ServingBridge.Location != "lan:10.0.0.2" {
+		t.Fatalf("serving bridge = %#v", response.Entries[0].ServingBridge)
 	}
 }
 

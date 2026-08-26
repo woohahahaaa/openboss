@@ -7,7 +7,7 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 )
 
-func TestOwnerArbitrationFirstObservationIsAtomic(t *testing.T) {
+func TestServingBridgeArbitrationFirstObservationIsAtomic(t *testing.T) {
 	s := New(Config{})
 	first := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "first"})
 	second := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "second"})
@@ -15,122 +15,122 @@ func TestOwnerArbitrationFirstObservationIsAtomic(t *testing.T) {
 	s.dispatch(first, activeFrame("S1"))
 	s.dispatch(second, activeFrame("S1"))
 
-	if got := s.getOwner("S1"); got != first {
-		t.Fatalf("owner = %v, want first bridge", got)
+	if got := s.getServingBridge("S1"); got != first {
+		t.Fatalf("serving bridge = %v, want first bridge", got)
 	}
 }
 
-func TestOwnerArbitrationNonOwnerObservationDoesNotCallback(t *testing.T) {
+func TestServingBridgeArbitrationNonServingBridgeObservationDoesNotCallback(t *testing.T) {
 	active := make(chan string, 2)
 	s := New(Config{OnActive: func(p protocol.ActivePayload, _ string) { active <- p.SessionID }})
-	owner := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "owner"})
+	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "serving-bridge"})
 	candidate := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "candidate"})
 
-	s.dispatch(owner, activeFrame("S1"))
+	s.dispatch(servingBridge, activeFrame("S1"))
 	s.dispatch(candidate, activeFrame("S1"))
 
 	if got := len(active); got != 1 {
-		t.Fatalf("OnActive calls = %d, want one owner callback", got)
+		t.Fatalf("OnActive calls = %d, want one serving bridge callback", got)
 	}
 }
 
-func TestOwnerArbitrationDisconnectGraceAndReconnectPreserveOwner(t *testing.T) {
+func TestServingBridgeArbitrationDisconnectGraceAndReconnectPreserveServingBridge(t *testing.T) {
 	now := time.Unix(100, 0)
 	s := New(Config{OwnerDisconnectDebounceSec: 10})
 	s.now = func() time.Time { return now }
-	owner := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "owner"})
+	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "serving-bridge"})
 	reconnect := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "reconnect"})
-	s.dispatch(owner, activeFrame("S1"))
-	s.clearOwner(owner)
-	if got := s.getOwner("S1"); got != owner {
-		t.Fatalf("owner cleared during grace: %v", got)
+	s.dispatch(servingBridge, activeFrame("S1"))
+	s.clearServingBridge(servingBridge)
+	if got := s.getServingBridge("S1"); got != servingBridge {
+		t.Fatalf("serving bridge cleared during grace: %v", got)
 	}
 	s.dispatch(reconnect, activeFrame("S1"))
-	if got := s.getOwner("S1"); got != owner {
-		t.Fatalf("reconnect replaced owner before grace expiry: %v", got)
+	if got := s.getServingBridge("S1"); got != servingBridge {
+		t.Fatalf("reconnect replaced serving bridge before grace expiry: %v", got)
 	}
 	now = now.Add(11 * time.Second)
-	s.reapOwners(now)
-	if got := s.getOwner("S1"); got != reconnect {
-		t.Fatalf("owner after grace = %v, want reconnect", got)
+	s.reapServingBridges(now)
+	if got := s.getServingBridge("S1"); got != reconnect {
+		t.Fatalf("serving bridge after grace = %v, want reconnect", got)
 	}
 }
 
-func TestOwnerArbitrationStableBridgeReconnectCancelsGrace(t *testing.T) {
+func TestServingBridgeArbitrationStableBridgeReconnectCancelsGrace(t *testing.T) {
 	now := time.Unix(100, 0)
 	s := New(Config{OwnerDisconnectDebounceSec: 10})
 	s.now = func() time.Time { return now }
-	owner := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeID: "stable", BridgeInstanceID: "old"})
-	s.dispatch(owner, activeFrame("S1"))
-	s.clearOwner(owner)
+	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeID: "stable", BridgeInstanceID: "old"})
+	s.dispatch(servingBridge, activeFrame("S1"))
+	s.clearServingBridge(servingBridge)
 
 	reconnect := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeID: "stable", BridgeInstanceID: "new"})
-	s.rebindOwner(reconnect)
+	s.rebindServingBridge(reconnect)
 
-	if got := s.getOwner("S1"); got != reconnect {
-		t.Fatalf("owner after stable reconnect = %v, want new connection", got)
+	if got := s.getServingBridge("S1"); got != reconnect {
+		t.Fatalf("serving bridge after stable reconnect = %v, want new connection", got)
 	}
-	s.ownerMu.Lock()
-	disconnectedAt := s.ownerStates["S1"].disconnectedAt
-	s.ownerMu.Unlock()
+	s.servingBridgeMu.Lock()
+	disconnectedAt := s.servingBridgeStates["S1"].disconnectedAt
+	s.servingBridgeMu.Unlock()
 	if !disconnectedAt.IsZero() {
 		t.Fatalf("disconnectedAt = %v, want cleared", disconnectedAt)
 	}
 
 	now = now.Add(11 * time.Second)
-	s.reapOwners(now)
-	if got := s.getOwner("S1"); got != reconnect {
-		t.Fatalf("owner after reaper = %v, want reconnected bridge", got)
+	s.reapServingBridges(now)
+	if got := s.getServingBridge("S1"); got != reconnect {
+		t.Fatalf("serving bridge after reaper = %v, want reconnected bridge", got)
 	}
 }
 
-func TestOwnerArbitrationDeadlineTakeoverAppliesLatestCandidate(t *testing.T) {
+func TestServingBridgeArbitrationDeadlineTakeoverAppliesLatestCandidate(t *testing.T) {
 	now := time.Unix(100, 0)
 	s := New(Config{OwnerDisconnectDebounceSec: 10})
 	s.now = func() time.Time { return now }
-	owner := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "owner"})
+	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "serving-bridge"})
 	candidate := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "candidate"})
-	s.dispatch(owner, activeFrame("S1"))
-	s.clearOwner(owner)
+	s.dispatch(servingBridge, activeFrame("S1"))
+	s.clearServingBridge(servingBridge)
 	s.dispatch(candidate, activeFrame("S1"))
 	now = now.Add(11 * time.Second)
-	s.reapOwners(now)
-	if got := s.getOwner("S1"); got != candidate {
-		t.Fatalf("takeover owner = %v, want candidate", got)
+	s.reapServingBridges(now)
+	if got := s.getServingBridge("S1"); got != candidate {
+		t.Fatalf("takeover serving bridge = %v, want candidate", got)
 	}
 }
 
-func TestOwnerArbitrationStaleOwnerNeedsActiveCandidate(t *testing.T) {
+func TestServingBridgeArbitrationStaleServingBridgeNeedsActiveCandidate(t *testing.T) {
 	now := time.Unix(100, 0)
 	s := New(Config{OwnerObservationStaleSec: 10})
 	s.now = func() time.Time { return now }
-	owner := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "owner"})
+	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "serving-bridge"})
 	candidate := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "candidate"})
-	s.dispatch(owner, activeFrame("S1"))
+	s.dispatch(servingBridge, activeFrame("S1"))
 	now = now.Add(11 * time.Second)
-	s.reapOwners(now)
-	if got := s.getOwner("S1"); got != owner {
-		t.Fatalf("stale owner without candidate = %v, want owner", got)
+	s.reapServingBridges(now)
+	if got := s.getServingBridge("S1"); got != servingBridge {
+		t.Fatalf("stale serving bridge without candidate = %v, want serving bridge", got)
 	}
 	s.dispatch(candidate, activeFrame("S1"))
 	now = now.Add(time.Second)
-	s.reapOwners(now)
-	if got := s.getOwner("S1"); got != candidate {
-		t.Fatalf("stale owner with candidate = %v, want candidate", got)
+	s.reapServingBridges(now)
+	if got := s.getServingBridge("S1"); got != candidate {
+		t.Fatalf("stale serving bridge with candidate = %v, want candidate", got)
 	}
 }
 
-func TestOwnerArbitrationSessionSilenceDoesNotTakeover(t *testing.T) {
+func TestServingBridgeArbitrationSessionSilenceDoesNotTakeover(t *testing.T) {
 	now := time.Unix(100, 0)
 	s := New(Config{OwnerObservationStaleSec: 10})
 	s.now = func() time.Time { return now }
-	owner := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "owner"})
+	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "serving-bridge"})
 	addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "silent"})
-	s.dispatch(owner, activeFrame("S1"))
+	s.dispatch(servingBridge, activeFrame("S1"))
 	now = now.Add(11 * time.Second)
-	s.reapOwners(now)
-	if got := s.getOwner("S1"); got != owner {
-		t.Fatalf("silent session owner = %v, want owner", got)
+	s.reapServingBridges(now)
+	if got := s.getServingBridge("S1"); got != servingBridge {
+		t.Fatalf("silent session serving bridge = %v, want serving bridge", got)
 	}
 }
 

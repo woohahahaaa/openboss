@@ -5,28 +5,51 @@ import {
     clearSessionTestLog,
     fetchSessionTestLog,
     type SessionTestEntry,
-    type SessionOwner,
+    type ServingBridge,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 
 const POLL_MS = 1000;
 
-function ownerState(owner: SessionOwner | undefined): string {
-    if (!owner) return 'unowned';
-    if (owner.connectionState === 'connected') return 'connected';
-    if (owner.graceState) return owner.graceState;
-    if (owner.connectionState === 'disconnected') return 'stale';
+function servingBridgeState(bridge: ServingBridge | undefined): string {
+    if (!bridge) return 'unowned';
+    if (bridge.connectionState === 'connected') return 'connected';
+    if (bridge.graceState) return bridge.graceState;
+    if (bridge.connectionState === 'disconnected') return 'stale';
     return 'unowned';
 }
 
-function ownerSummary(owner: SessionOwner | undefined): string {
-    if (!owner) return '未分配';
+function servingBridgeSummary(bridge: ServingBridge | undefined): string {
+    if (!bridge) return '未分配';
     return [
-        owner.agent || '—',
-        hostLabel(owner.hostID),
-        owner.bridgeID || '—',
-        owner.pid ? `PID ${owner.pid}` : 'PID —',
+        bridge.agent || '—',
+        hostLabel(bridge.location, bridge.hostID),
+        bridge.bridgeID || '—',
+        bridge.pid ? `PID ${bridge.pid}` : 'PID —',
     ].join(' · ');
+}
+
+/** Backend `serving_bridge_*` action keys → Chinese labels; legacy `owner_*` keys map too. */
+const SESSION_ACTION_LABELS: Readonly<Record<string, string>> = {
+    claimed: '认领',
+    switched: '切换',
+    disconnect: '断联',
+    disconnect_grace_started: '防抖',
+    reconnect: '重连',
+    disconnect_grace_expired: '失活',
+    stale_detected: '失活检测',
+    stale_takeover: '接管',
+    event_replayed: '回放',
+    command_routed: '命令路由',
+    command_route_failed: '命令路由失败',
+    hook_claimed: '钩子认领',
+    hook_claim_rejected: '钩子认领被拒',
+};
+
+function sessionActionLabel(action: string): string {
+    const match = action.match(/^(?:owner|serving_bridge)_(.+)$/);
+    if (!match) return action;
+    return `专属 Bridge ${SESSION_ACTION_LABELS[match[1]] ?? match[1]}`;
 }
 
 function formatTimestamp(ts: number): string {
@@ -56,7 +79,7 @@ export function TestSessionPanel({ node }: { node: SheetNode }) {
     // new entries snap the view to the top; once the user scrolls away the
     // position is left untouched.
     const pinnedRef = useRef(true);
-    const currentOwner = entries.length > 0 ? entries[entries.length - 1].owner : undefined;
+    const currentBridge = entries.length > 0 ? entries[entries.length - 1].servingBridge : undefined;
 
     useEffect(() => {
         let cancelled = false;
@@ -122,15 +145,15 @@ export function TestSessionPanel({ node }: { node: SheetNode }) {
 
     return (
         <>
-            <div className="wg-session-owner" data-testid="session-owner">
-                <div className="wg-session-owner-head">
-                    <span className="wg-test-log-title">会话归属</span>
-                    <span className={`wg-owner-state wg-owner-state-${ownerState(currentOwner)}`}>
-                        {ownerState(currentOwner)}
+            <div className="wg-serving-bridge" data-testid="session-serving-bridge">
+                <div className="wg-serving-bridge-head">
+                    <span className="wg-test-log-title">Session 当前专属 Bridge</span>
+                    <span className={`wg-serving-bridge-state wg-serving-bridge-state-${servingBridgeState(currentBridge)}`}>
+                        {servingBridgeState(currentBridge)}
                     </span>
                 </div>
                 <div className="wg-session-id"><span>Session ID</span><code>{node.sessionID}</code></div>
-                <div className="wg-session-owner-value">{ownerSummary(currentOwner)}</div>
+                <div className="wg-serving-bridge-value">{servingBridgeSummary(currentBridge)}</div>
             </div>
             <div className="wg-test-log-head">
                 <span className="wg-test-log-title">实时事件日志</span>
@@ -174,7 +197,7 @@ export function TestSessionPanel({ node }: { node: SheetNode }) {
                                         <tr key={e.id}>
                                             <td><span className="wg-test-log-timestamp">{formatTimestamp(e.ts)}</span></td>
                                             <td>{e.origin}</td>
-                                            <td>{e.action}</td>
+                                            <td>{sessionActionLabel(e.action)}</td>
                                             <td>{e.result}</td>
                                             <td>
                                                 <span

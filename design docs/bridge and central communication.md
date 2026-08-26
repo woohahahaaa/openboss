@@ -44,7 +44,7 @@ directory
 parentID / ancestors（如果存在）
 ```
 
-生命周期 HTTP Hook 还可携带来源声明：`hostID`、`bridgeID`（或兼容字段 `sourceBridgeID`）、`bridgePID`、`bridgeStartedAtMs`、可选 `agentProcessPID`。Hook 进程与 Bridge WebSocket 进程彼此独立，来源声明只有完整且与同一 Agent 的在线注册 Bridge 完全匹配时才绑定 Session owner。任何不完整或不匹配的声明都不使用目录、Agent、PID 或 location 兜底路由。
+生命周期 HTTP Hook 还可携带来源声明：`hostID`、`bridgeID`（或兼容字段 `sourceBridgeID`）、`bridgePID`、`bridgeStartedAtMs`、可选 `agentProcessPID`。Hook 进程与 Bridge WebSocket 进程彼此独立，来源声明只有完整且与同一 Agent 的在线注册 Bridge 完全匹配时才绑定为 Session 当前的专属 Bridge。任何不完整或不匹配的声明都不使用目录、Agent、PID 或 location 兜底路由。
 
 ## 三、Central 与 Bridge 的三条通信链路
 
@@ -138,11 +138,11 @@ Central 按 `agent + hostID` 形成精确分组，分组策略由 Agent 固定�
 
 这样可以避免多个 Bridge 连接到共享的 OpenCode Session 数据库时重复生成相同 Session，也能避免切换到只返回已归档 Session 的进程后，旧列表继续被错误保留为当前活动列表。
 
-### Session owner
+### Session 当前专属 Bridge
 
-选中 Bridge 首次观察到某个 Session 时成为该 Session 的 owner。其他 Bridge 的同 Session 事件只作为候选观察保留，不能立即抢占 owner。owner 断开后，Central 默认等待 10 秒断连防抖；随后只可提升同一 Bridge group 内、仍连接且最近观察到该 Session 的候选 Bridge。owner 仍连接但观察超过默认 300 秒未更新时，也可按相同范围提升候选 Bridge。
+选中 Bridge 首次观察到某个 Session 时成为该 Session 的专属 Bridge（serving bridge）。其他 Bridge 的同 Session 事件只作为候选观察保留，不能立即抢占专属 Bridge。专属 Bridge 断开后，Central 默认等待 10 秒断连防抖；随后只可提升同一 Bridge group 内、仍连接且最近观察到该 Session 的候选 Bridge。专属 Bridge 仍连接但观察超过默认 300 秒未更新时，也可按相同范围提升候选 Bridge。
 
-Session 定向命令只发送给当前已选中的 owner。没有可用 owner 或发送失败时返回无 Bridge，不再使用旧目录、Agent、PID、location 或其他陈旧元数据改投其他 Bridge。
+Session 定向命令只发送给当前已选中的专属 Bridge。没有可用专属 Bridge 或发送失败时返回无 Bridge，不再使用旧目录、Agent、PID、location 或其他陈旧元数据改投其他 Bridge。
 
 ## 七、Bridge 如何将自己发的内容和用户发的内容进行有效区分
 

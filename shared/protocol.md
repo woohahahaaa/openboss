@@ -63,10 +63,10 @@ All frames are JSON objects. Bidirectional, single WebSocket connection per Brid
 - Bridges translate Agent-native signals into these public facts. Central alone decides monitoring state and sends any Session-changing command back to the owning Bridge.
 - `event.abort` reports an observed native interruption; `event.idle` reports a completed run waiting for input; `event.deleted` reports a native session deletion.
 
-## Session owner and hook attribution
+## Session serving bridge and hook attribution
 
-- The first selected Bridge that observes a session becomes its owner. Subsequent lifecycle events from other Bridges are retained as observations but do not replace the owner immediately.
-- If the owner disconnects, Central keeps that ownership during the disconnect debounce, 10 seconds by default. Afterward, Central may promote the latest observation from a connected Bridge in the same Bridge group. A connected but stale owner may likewise be replaced after the observation-stale interval, 300 seconds by default.
-- Session-scoped commands go only to the current selected owner. If no selected owner exists or delivery fails, the operation returns `no bridge`; it does not route through stale directory, agent, process, or location metadata.
+- The first selected Bridge that observes a session becomes its serving bridge. Subsequent lifecycle events from other Bridges are retained as observations but do not replace the serving bridge immediately.
+- If the serving bridge disconnects, Central keeps that serving role during the disconnect debounce, 10 seconds by default. Afterward, Central may promote the latest observation from a connected Bridge in the same Bridge group. A connected but stale serving bridge may likewise be replaced after the observation-stale interval, 300 seconds by default.
+- Session-scoped commands go only to the current selected serving bridge. If no serving bridge exists or delivery fails, the operation returns `no bridge`; it does not route through stale directory, agent, process, or location metadata.
 - Lifecycle HTTP hooks may attribute their source with `{ hostID, bridgeID, sourceBridgeID?, bridgePID, bridgeStartedAtMs, agentProcessPID? }`. `sourceBridgeID` is a compatibility alias for `bridgeID`.
 - A hook source claim is accepted only when `hostID`, `bridgeID` or `sourceBridgeID`, `bridgePID`, and `bridgeStartedAtMs` are all present; its derived `bridgeID` and all supplied registration fields must exactly match a live Bridge for the same agent. If `agentProcessPID` is supplied, it must also match. Incomplete or unmatched claims do not fall back to arbitrary Bridge metadata.

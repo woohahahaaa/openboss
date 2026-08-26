@@ -3,7 +3,7 @@
 // bridge registers, the duplicate is recorded so the app can surface the
 // design-mandated error page.
 //
-// The server also owns request/response correlation for the Central → Bridge
+// The server also serves request/response correlation for the Central → Bridge
 // query frames (oc.session.get, oc.status.get, oc.session.list) and the
 // 30-second heartbeat lease that reaps a silent connection.
 package wsserver
@@ -97,15 +97,15 @@ type Config struct {
 	OnDisconnect               func()
 	OwnerDisconnectDebounceSec int
 	OwnerObservationStaleSec   int
-	OnOwnerActivity            func(OwnerActivity)
+	OnServingBridgeActivity    func(ServingBridgeActivity)
 }
 
-type OwnerActivity struct {
-	SessionID string
-	Action    string
-	Result    string
-	Detail    string
-	Owner     activitylog.OwnerSnapshot
+type ServingBridgeActivity struct {
+	SessionID     string
+	Action        string
+	Result        string
+	Detail        string
+	ServingBridge activitylog.ServingBridgeSnapshot
 }
 
 // conn is a single live bridge connection.
@@ -137,11 +137,11 @@ type observedEvent struct {
 	bossPause  protocol.BossPauseToolPayload
 }
 
-type ownerState struct {
-	owner           *conn
-	ownerObservedAt time.Time
-	disconnectedAt  time.Time
-	latestByBridge  map[*conn]observedEvent
+type servingBridgeState struct {
+	servingBridge           *conn
+	servingBridgeObservedAt time.Time
+	disconnectedAt          time.Time
+	latestByBridge          map[*conn]observedEvent
 }
 
 // touch records heartbeat (or any traffic) activity.
@@ -201,23 +201,23 @@ type Server struct {
 	pending         map[string]pendingRequest
 	boundPrt        int
 
-	// ownerMu guards sessionOwner: sessionID -> the bridge connection that
+	// servingBridgeMu guards sessionServingBridge: sessionID -> the bridge connection that
 	// last reported activity for that session. Reminders/aborts are routed to
 	// that single bridge so a multi-workspace process does not inject one
 	// reminder N times (every workspace bridge shares the same session store).
-	ownerMu      sync.Mutex
-	sessionOwner map[string]*conn
+	servingBridgeMu      sync.Mutex
+	sessionServingBridge map[string]*conn
 	// sessionDir records the workspace directory each session belongs to (from
 	// the latest event frame), so a reminder can be routed to the exact bridge
-	// that owns the session even when no owner connection is currently known.
+	// that serves the session even when no serving bridge connection is currently known.
 	sessionDir map[string]string
 	// sessionAgent records the agent that reported each session (from bridge
 	// events or agent-native hooks), so frames can fall back to that agent's
-	// bridges when no owner or directory route exists.
-	sessionAgent   map[string]string
-	ownerStates    map[string]*ownerState
-	observationSeq uint64
-	now            func() time.Time
+	// bridges when no serving bridge or directory route exists.
+	sessionAgent        map[string]string
+	servingBridgeStates map[string]*servingBridgeState
+	observationSeq      uint64
+	now                 func() time.Time
 
 	// httpRoutes are extra HTTP handlers (e.g. the TUI-client /api routes)
 	// registered via RegisterHandler before Run. Served on the same listener
@@ -249,15 +249,15 @@ func New(cfg Config) *Server {
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(*http.Request) bool { return true },
 		},
-		active:          make(map[string][]*conn),
-		selectedProcess: make(map[string]int),
-		pending:         make(map[string]pendingRequest),
-		sessionOwner:    make(map[string]*conn),
-		sessionDir:      make(map[string]string),
-		sessionAgent:    make(map[string]string),
-		ownerStates:     make(map[string]*ownerState),
-		boundPrt:        cfg.Port,
-		now:             time.Now,
+		active:               make(map[string][]*conn),
+		selectedProcess:      make(map[string]int),
+		pending:              make(map[string]pendingRequest),
+		sessionServingBridge: make(map[string]*conn),
+		sessionDir:           make(map[string]string),
+		sessionAgent:         make(map[string]string),
+		servingBridgeStates:  make(map[string]*servingBridgeState),
+		boundPrt:             cfg.Port,
+		now:                  time.Now,
 	}
 }
 
@@ -578,23 +578,23 @@ func (s *Server) SelectProcessInGroup(agent, location string, pid int) bool {
 		if c.register != nil && connectionGroupID(c) == normalizeLocation(location) && (groupingMode(c) == protocol.GroupingModeByHost || connectionProcessPID(c) == pid) {
 			if groupingMode(c) == protocol.GroupingModeByHost {
 				s.selectedProcess[selectionKey(agent, location)] = 1
-				s.clearOwnersInGroupLocked(agent, location, 1)
+				s.clearServingBridgesInGroupLocked(agent, location, 1)
 				return true
 			}
 			s.selectedProcess[selectionKey(agent, location)] = pid
-			s.clearOwnersInGroupLocked(agent, location, pid)
+			s.clearServingBridgesInGroupLocked(agent, location, pid)
 			return true
 		}
 	}
 	return false
 }
 
-func (s *Server) clearOwnersInGroupLocked(agent, location string, selectedPID int) {
-	s.ownerMu.Lock()
-	defer s.ownerMu.Unlock()
-	for id, owner := range s.sessionOwner {
-		if owner != nil && owner.agent == agent && connectionGroupID(owner) == normalizeLocation(location) && groupingMode(owner) == protocol.GroupingModeByProcess && connectionProcessPID(owner) != selectedPID {
-			delete(s.sessionOwner, id)
+func (s *Server) clearServingBridgesInGroupLocked(agent, location string, selectedPID int) {
+	s.servingBridgeMu.Lock()
+	defer s.servingBridgeMu.Unlock()
+	for id, servingBridge := range s.sessionServingBridge {
+		if servingBridge != nil && servingBridge.agent == agent && connectionGroupID(servingBridge) == normalizeLocation(location) && groupingMode(servingBridge) == protocol.GroupingModeByProcess && connectionProcessPID(servingBridge) != selectedPID {
+			delete(s.sessionServingBridge, id)
 		}
 	}
 }
@@ -870,29 +870,29 @@ func (s *Server) sendAllEnvelopes(env protocol.Envelope) error {
 	return firstErr
 }
 
-// SendToOwner marshals payload and writes it only to the bridge that last
-// reported activity for the session. When no owner is known (or it is gone)
+// SendToServingBridge marshals payload and writes it only to the bridge that last
+// reported activity for the session. When no serving bridge is known (or it is gone)
 // it falls back to the selected process's bridges. This keeps a reminder or
 // abort from being injected once per workspace bridge in a multi-workspace
 // process.
-func (s *Server) SendToOwner(sessionID, frameType string, payload any) error {
+func (s *Server) SendToServingBridge(sessionID, frameType string, payload any) error {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
 	}
 	env := protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: raw}
-	owner := s.getOwner(sessionID)
-	if owner == nil || !s.isSelectedConn(owner) {
+	servingBridge := s.getServingBridge(sessionID)
+	if servingBridge == nil || !s.isSelectedConn(servingBridge) {
 		return ErrNoBridge
 	}
-	return owner.send(env)
+	return servingBridge.send(env)
 }
 
-// SendToOwnerRequest delivers one correlated request to the session owner and
-// waits for its response. A failed stale owner is replaced once using the
+// SendToServingBridgeRequest delivers one correlated request to the session serving bridge and
+// waits for its response. A failed stale serving bridge is replaced once using the
 // remembered workspace or selected process.
-func (s *Server) SendToOwnerRequest(ctx context.Context, sessionID, reqID, frameType string, payload any) (protocol.Envelope, error) {
-	target := s.getOwner(sessionID)
+func (s *Server) SendToServingBridgeRequest(ctx context.Context, sessionID, reqID, frameType string, payload any) (protocol.Envelope, error) {
+	target := s.getServingBridge(sessionID)
 	if target != nil && !s.isSelectedConn(target) {
 		target = nil
 	}
@@ -907,10 +907,10 @@ func (s *Server) SendToOwnerRequest(ctx context.Context, sessionID, reqID, frame
 }
 
 func (s *Server) fallbackTarget(sessionID string) *conn {
-	s.ownerMu.Lock()
+	s.servingBridgeMu.Lock()
 	sessionDir := s.sessionDir[sessionID]
 	sessionAgent := s.sessionAgent[sessionID]
-	s.ownerMu.Unlock()
+	s.servingBridgeMu.Unlock()
 	s.mu.RLock()
 	agent, _, selPID := s.pickAgentAndProcess()
 	if sessionAgent != "" {
@@ -990,14 +990,14 @@ func (s *Server) requestOnConn(ctx context.Context, c *conn, reqID, frameType st
 	}
 }
 
-// SendToSession marshals payload and writes it only to the bridge that owns
+// SendToSession marshals payload and writes it only to the bridge that serves
 // the session, or failing that the bridge whose workspace directory matches
-// the session's. Unlike SendToOwner it does NOT fall back to the selected
+// the session's. Unlike SendToServingBridge it does NOT fall back to the selected
 // process: a session that no connected bridge knows about is reported as
 // ErrNoBridge. This is the right contract for the session-test endpoints,
 // where a bogus sessionID must surface as "not found" rather than being
 // delivered to an unrelated process. The directory fallback scans every
-// agent's bridges: a session's directory identifies its owning agent, so
+// agent's bridges: a session's directory identifies its serving agent, so
 // matching on it must not be limited to one agent's process set.
 func (s *Server) SendToSession(sessionID, frameType string, payload any) error {
 	raw, err := json.Marshal(payload)
@@ -1005,28 +1005,28 @@ func (s *Server) SendToSession(sessionID, frameType string, payload any) error {
 		return fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
 	}
 	env := protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: raw}
-	if owner := s.getOwner(sessionID); owner != nil && s.isSelectedConn(owner) {
-		if err := owner.send(env); err == nil {
-			s.emitOwner(sessionID, activitylog.ActionOwnerCommandRouted, activitylog.ResultSuccess, frameType, owner)
+	if servingBridge := s.getServingBridge(sessionID); servingBridge != nil && s.isSelectedConn(servingBridge) {
+		if err := servingBridge.send(env); err == nil {
+			s.emitServingBridge(sessionID, activitylog.ActionServingBridgeCommandRouted, activitylog.ResultSuccess, frameType, servingBridge)
 			return nil
 		}
 	}
-	s.emitOwner(sessionID, activitylog.ActionOwnerRouteFailed, activitylog.ResultFailure, frameType, nil)
+	s.emitServingBridge(sessionID, activitylog.ActionServingBridgeRouteFailed, activitylog.ResultFailure, frameType, nil)
 	return ErrNoBridge
 }
 
-func (s *Server) emitOwner(sessionID, action, result, detail string, c *conn) {
-	if s.cfg.OnOwnerActivity == nil {
+func (s *Server) emitServingBridge(sessionID, action, result, detail string, c *conn) {
+	if s.cfg.OnServingBridgeActivity == nil {
 		return
 	}
-	s.cfg.OnOwnerActivity(OwnerActivity{SessionID: sessionID, Action: action, Result: result, Detail: detail, Owner: ownerSnapshot(c, action)})
+	s.cfg.OnServingBridgeActivity(ServingBridgeActivity{SessionID: sessionID, Action: action, Result: result, Detail: detail, ServingBridge: servingBridgeSnapshot(c, action)})
 }
 
-func ownerSnapshot(c *conn, transition string) activitylog.OwnerSnapshot {
+func servingBridgeSnapshot(c *conn, transition string) activitylog.ServingBridgeSnapshot {
 	if c == nil || c.register == nil {
-		return activitylog.OwnerSnapshot{LastTransition: transition}
+		return activitylog.ServingBridgeSnapshot{LastTransition: transition}
 	}
-	return activitylog.OwnerSnapshot{Agent: c.agent, HostID: string(c.register.HostID), BridgeID: string(c.register.BridgeID), PID: c.register.BridgeProcessId, ConnectionState: "connected", LastTransition: transition}
+	return activitylog.ServingBridgeSnapshot{Agent: c.agent, HostID: string(c.register.HostID), BridgeID: string(c.register.BridgeID), PID: c.register.BridgeProcessId, Location: normalizeLocation(c.location), ConnectionState: "connected", LastTransition: transition}
 }
 
 func observedSessionID(event observedEvent) string {
@@ -1052,47 +1052,47 @@ func observedSessionID(event observedEvent) string {
 	}
 }
 
-// getOwner returns the bridge connection that owns a session, or nil when no
-// owner has been recorded yet. Caller may be any goroutine.
-func (s *Server) getOwner(sessionID string) *conn {
+// getServingBridge returns the bridge connection that serves a session, or nil when no
+// serving bridge has been recorded yet. Caller may be any goroutine.
+func (s *Server) getServingBridge(sessionID string) *conn {
 	if sessionID == "" {
 		return nil
 	}
-	s.ownerMu.Lock()
-	owner := s.sessionOwner[sessionID]
-	s.ownerMu.Unlock()
-	return owner
+	s.servingBridgeMu.Lock()
+	servingBridge := s.sessionServingBridge[sessionID]
+	s.servingBridgeMu.Unlock()
+	return servingBridge
 }
 
-func (s *Server) isOwnerEvent(c *conn, sessionID string) bool {
-	return c != nil && c == s.getOwner(sessionID)
+func (s *Server) isServingBridgeEvent(c *conn, sessionID string) bool {
+	return c != nil && c == s.getServingBridge(sessionID)
 }
 
-// setOwner records the bridge connection that last reported activity for a
+// setServingBridge records the bridge connection that last reported activity for a
 // session. Caller may be any goroutine.
-func (s *Server) setOwner(sessionID string, c *conn) {
+func (s *Server) setServingBridge(sessionID string, c *conn) {
 	if sessionID == "" || c == nil {
 		return
 	}
-	s.ownerMu.Lock()
-	s.sessionOwner[sessionID] = c
-	s.ownerMu.Unlock()
+	s.servingBridgeMu.Lock()
+	s.sessionServingBridge[sessionID] = c
+	s.servingBridgeMu.Unlock()
 }
 
-func (s *Server) rebindOwner(c *conn) {
+func (s *Server) rebindServingBridge(c *conn) {
 	if c == nil || c.register == nil {
 		return
 	}
-	s.ownerMu.Lock()
-	defer s.ownerMu.Unlock()
-	for id, state := range s.ownerStates {
-		if state.owner == nil || state.disconnectedAt.IsZero() || !sameStableBridge(state.owner, c) {
+	s.servingBridgeMu.Lock()
+	defer s.servingBridgeMu.Unlock()
+	for id, state := range s.servingBridgeStates {
+		if state.servingBridge == nil || state.disconnectedAt.IsZero() || !sameStableBridge(state.servingBridge, c) {
 			continue
 		}
-		previous := state.owner
-		state.owner = c
+		previous := state.servingBridge
+		state.servingBridge = c
 		state.disconnectedAt = time.Time{}
-		s.sessionOwner[id] = c
+		s.sessionServingBridge[id] = c
 		if event, ok := state.latestByBridge[previous]; ok {
 			event.conn = c
 			state.latestByBridge[c] = event
@@ -1116,48 +1116,48 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 		return false
 	}
 	now := s.now()
-	s.ownerMu.Lock()
-	state := s.ownerStates[sessionID]
+	s.servingBridgeMu.Lock()
+	state := s.servingBridgeStates[sessionID]
 	if state == nil {
-		state = &ownerState{latestByBridge: make(map[*conn]observedEvent)}
-		s.ownerStates[sessionID] = state
+		state = &servingBridgeState{latestByBridge: make(map[*conn]observedEvent)}
+		s.servingBridgeStates[sessionID] = state
 	}
 	s.observationSeq++
 	event.conn = c
 	event.sequence = s.observationSeq
 	event.observedAt = now
 	state.latestByBridge[c] = event
-	if state.owner == nil {
-		state.owner = c
-		state.ownerObservedAt = now
+	if state.servingBridge == nil {
+		state.servingBridge = c
+		state.servingBridgeObservedAt = now
 		state.disconnectedAt = time.Time{}
-		s.emitOwner(sessionID, activitylog.ActionOwnerClaimed, activitylog.ResultSuccess, "first observation", c)
-	} else if state.owner == c {
-		state.ownerObservedAt = now
+		s.emitServingBridge(sessionID, activitylog.ActionServingBridgeClaimed, activitylog.ResultSuccess, "first observation", c)
+	} else if state.servingBridge == c {
+		state.servingBridgeObservedAt = now
 		state.disconnectedAt = time.Time{}
 	}
-	isOwner := state.owner == c
-	if isOwner {
-		s.sessionOwner[sessionID] = c
+	isServingBridge := state.servingBridge == c
+	if isServingBridge {
+		s.sessionServingBridge[sessionID] = c
 	}
-	s.ownerMu.Unlock()
-	return isOwner
+	s.servingBridgeMu.Unlock()
+	return isServingBridge
 }
 
 // setDir records the workspace directory a session belongs to (from the latest
-// event frame). Kept separately from the owner connection so reminders can be
-// routed precisely even after the owner disconnects.
+// event frame). Kept separately from the serving bridge connection so reminders can be
+// routed precisely even after the serving bridge disconnects.
 func (s *Server) setDir(sessionID, directory string) {
 	if sessionID == "" || directory == "" {
 		return
 	}
-	s.ownerMu.Lock()
+	s.servingBridgeMu.Lock()
 	s.sessionDir[sessionID] = directory
-	s.ownerMu.Unlock()
+	s.servingBridgeMu.Unlock()
 }
 
 // SetSessionDir records the workspace directory a session belongs to so
-// SendToSession/SendToOwner can route frames to the bridge whose registered
+// SendToSession/SendToServingBridge can route frames to the bridge whose registered
 // directory matches — used for sessions created by agent-native hooks that
 // never touch a WebSocket connection.
 func (s *Server) SetSessionDir(sessionID, directory string) {
@@ -1165,20 +1165,20 @@ func (s *Server) SetSessionDir(sessionID, directory string) {
 }
 
 // SetSessionAgent records which agent reported a session, so frames fall back
-// to that agent's bridges when no owner or directory route exists.
+// to that agent's bridges when no serving bridge or directory route exists.
 func (s *Server) SetSessionAgent(sessionID, agent string) {
 	if sessionID == "" || agent == "" {
 		return
 	}
-	s.ownerMu.Lock()
+	s.servingBridgeMu.Lock()
 	s.sessionAgent[sessionID] = agent
-	s.ownerMu.Unlock()
+	s.servingBridgeMu.Unlock()
 }
 
-// BindSessionSource records an HTTP hook session owner only when the claimed
+// BindSessionSource records an HTTP hook session serving bridge only when the claimed
 // identity exactly matches a currently registered bridge. Hook fields are
 // transport input, not authority: unmatched and incomplete claims leave the
-// owner unset so callers may use their legacy metadata fallback.
+// serving bridge unset so callers may use their legacy metadata fallback.
 func (s *Server) BindSessionSource(sessionID, agent string, source protocol.HookSource) bool {
 	if sessionID == "" || agent == "" || !source.IsComplete() {
 		return false
@@ -1189,7 +1189,7 @@ func (s *Server) BindSessionSource(sessionID, agent string, source protocol.Hook
 		return false
 	}
 	s.mu.RLock()
-	var owner *conn
+	var servingBridge *conn
 	for _, candidate := range s.active[agent] {
 		if candidate.register == nil || candidate.register.HostID != source.HostID || candidate.register.BridgeID != source.RegisteredBridgeID() || candidate.register.BridgePID != source.BridgePID || candidate.register.BridgeStartedAtMs != source.BridgeStartedAtMs {
 			continue
@@ -1197,100 +1197,100 @@ func (s *Server) BindSessionSource(sessionID, agent string, source protocol.Hook
 		if source.AgentProcessPID != nil && (candidate.register.AgentProcessPID == nil || *candidate.register.AgentProcessPID != *source.AgentProcessPID) {
 			continue
 		}
-		owner = candidate
+		servingBridge = candidate
 		break
 	}
 	s.mu.RUnlock()
-	if owner == nil {
+	if servingBridge == nil {
 		return false
 	}
-	s.bindOwner(sessionID, owner)
+	s.bindServingBridge(sessionID, servingBridge)
 	return true
 }
 
-func (s *Server) bindOwner(sessionID string, c *conn) {
-	s.ownerMu.Lock()
-	state := s.ownerStates[sessionID]
+func (s *Server) bindServingBridge(sessionID string, c *conn) {
+	s.servingBridgeMu.Lock()
+	state := s.servingBridgeStates[sessionID]
 	if state == nil {
-		state = &ownerState{latestByBridge: make(map[*conn]observedEvent)}
-		s.ownerStates[sessionID] = state
+		state = &servingBridgeState{latestByBridge: make(map[*conn]observedEvent)}
+		s.servingBridgeStates[sessionID] = state
 	}
-	state.owner = c
-	state.ownerObservedAt = s.now()
+	state.servingBridge = c
+	state.servingBridgeObservedAt = s.now()
 	state.disconnectedAt = time.Time{}
-	s.sessionOwner[sessionID] = c
-	s.ownerMu.Unlock()
+	s.sessionServingBridge[sessionID] = c
+	s.servingBridgeMu.Unlock()
 }
 
-// clearOwner drops every session-owner entry pointing at c (called when the
+// clearServingBridge drops every session-serving bridge entry pointing at c (called when the
 // connection is torn down, so reminders fall back to the process bridges).
-func (s *Server) clearOwner(c *conn) {
-	s.ownerMu.Lock()
+func (s *Server) clearServingBridge(c *conn) {
+	s.servingBridgeMu.Lock()
 	now := s.now()
-	for id, state := range s.ownerStates {
-		if state.owner == c {
+	for id, state := range s.servingBridgeStates {
+		if state.servingBridge == c {
 			state.disconnectedAt = now
-			s.sessionOwner[id] = c
-			s.emitOwner(id, activitylog.ActionOwnerDisconnect, activitylog.ResultSuccess, "bridge disconnected", c)
-			s.emitOwner(id, activitylog.ActionOwnerGraceStarted, activitylog.ResultSuccess, "disconnect grace started", c)
+			s.sessionServingBridge[id] = c
+			s.emitServingBridge(id, activitylog.ActionServingBridgeDisconnect, activitylog.ResultSuccess, "bridge disconnected", c)
+			s.emitServingBridge(id, activitylog.ActionServingBridgeGraceStarted, activitylog.ResultSuccess, "disconnect grace started", c)
 		}
 	}
-	s.ownerMu.Unlock()
+	s.servingBridgeMu.Unlock()
 	s.failPending(c, errorEnvelope("disconnect", "bridge disconnected"))
 }
 
-func (s *Server) reapOwners(now time.Time) {
+func (s *Server) reapServingBridges(now time.Time) {
 	debounce := time.Duration(s.cfg.OwnerDisconnectDebounceSec) * time.Second
 	stale := time.Duration(s.cfg.OwnerObservationStaleSec) * time.Second
-	type ownerReap struct {
-		id              string
-		state           *ownerState
-		owner           *conn
-		ownerObservedAt time.Time
-		disconnectedAt  time.Time
-		candidates      []observedEvent
+	type servingBridgeReap struct {
+		id                      string
+		state                   *servingBridgeState
+		servingBridge           *conn
+		servingBridgeObservedAt time.Time
+		disconnectedAt          time.Time
+		candidates              []observedEvent
 	}
-	var reaps []ownerReap
-	s.ownerMu.Lock()
-	for id, state := range s.ownerStates {
+	var reaps []servingBridgeReap
+	s.servingBridgeMu.Lock()
+	for id, state := range s.servingBridgeStates {
 		if (!state.disconnectedAt.IsZero() && now.Sub(state.disconnectedAt) >= debounce) ||
-			(state.owner != nil && state.disconnectedAt.IsZero() && now.Sub(state.ownerObservedAt) >= stale) {
+			(state.servingBridge != nil && state.disconnectedAt.IsZero() && now.Sub(state.servingBridgeObservedAt) >= stale) {
 			candidates := make([]observedEvent, 0, len(state.latestByBridge))
 			for _, candidate := range state.latestByBridge {
 				candidates = append(candidates, candidate)
 			}
-			reaps = append(reaps, ownerReap{id: id, state: state, owner: state.owner, ownerObservedAt: state.ownerObservedAt, disconnectedAt: state.disconnectedAt, candidates: candidates})
+			reaps = append(reaps, servingBridgeReap{id: id, state: state, servingBridge: state.servingBridge, servingBridgeObservedAt: state.servingBridgeObservedAt, disconnectedAt: state.disconnectedAt, candidates: candidates})
 		}
 	}
-	s.ownerMu.Unlock()
+	s.servingBridgeMu.Unlock()
 
 	var takeovers []observedEvent
 	for _, reap := range reaps {
-		candidate := s.latestConnectedCandidate(reap.candidates, reap.owner)
+		candidate := s.latestConnectedCandidate(reap.candidates, reap.servingBridge)
 		if candidate.conn == nil {
 			continue
 		}
-		s.ownerMu.Lock()
-		state := s.ownerStates[reap.id]
-		if state == reap.state && state.owner == reap.owner && state.ownerObservedAt == reap.ownerObservedAt && state.disconnectedAt == reap.disconnectedAt {
-			state.owner = candidate.conn
-			state.ownerObservedAt = candidate.observedAt
+		s.servingBridgeMu.Lock()
+		state := s.servingBridgeStates[reap.id]
+		if state == reap.state && state.servingBridge == reap.servingBridge && state.servingBridgeObservedAt == reap.servingBridgeObservedAt && state.disconnectedAt == reap.disconnectedAt {
+			state.servingBridge = candidate.conn
+			state.servingBridgeObservedAt = candidate.observedAt
 			state.disconnectedAt = time.Time{}
-			s.sessionOwner[reap.id] = candidate.conn
+			s.sessionServingBridge[reap.id] = candidate.conn
 			takeovers = append(takeovers, candidate)
 		}
-		s.ownerMu.Unlock()
+		s.servingBridgeMu.Unlock()
 	}
 	for _, event := range takeovers {
-		s.emitOwner(observedSessionID(event), activitylog.ActionOwnerEventReplayed, activitylog.ResultSuccess, "candidate event replayed", event.conn)
+		s.emitServingBridge(observedSessionID(event), activitylog.ActionServingBridgeEventReplayed, activitylog.ResultSuccess, "candidate event replayed", event.conn)
 		s.applyObservedEvent(event)
 	}
 }
 
-func (s *Server) latestConnectedCandidate(candidates []observedEvent, owner *conn) observedEvent {
+func (s *Server) latestConnectedCandidate(candidates []observedEvent, servingBridge *conn) observedEvent {
 	var best observedEvent
 	for _, candidate := range candidates {
-		if candidate.conn == owner || !sameBridgeGroup(owner, candidate.conn) || candidate.sequence <= best.sequence || !s.isConnected(candidate.conn) {
+		if candidate.conn == servingBridge || !sameBridgeGroup(servingBridge, candidate.conn) || candidate.sequence <= best.sequence || !s.isConnected(candidate.conn) {
 			continue
 		}
 		best = candidate
@@ -1372,7 +1372,7 @@ func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
 func (s *Server) readLoop(c *conn) {
 	defer func() {
 		_ = c.close()
-		s.clearOwner(c)
+		s.clearServingBridge(c)
 		s.mu.Lock()
 		if c.agent != "" {
 			s.removeConnLocked(c)
@@ -1478,7 +1478,7 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 		}
 	case protocol.FrameEventSessionInfo:
 		var p protocol.SessionInfoPayload
-		if decode(env, &p) == nil && s.isOwnerEvent(c, p.SessionID) && s.cfg.OnSessionInfo != nil {
+		if decode(env, &p) == nil && s.isServingBridgeEvent(c, p.SessionID) && s.cfg.OnSessionInfo != nil {
 			s.cfg.OnSessionInfo(p)
 		}
 	case protocol.FrameEventCommand:
@@ -1656,7 +1656,7 @@ func (s *Server) handleRegister(c *conn, env protocol.Envelope) {
 	c.register = &p
 	s.active[p.Agent] = append(s.active[p.Agent], c)
 	s.mu.Unlock()
-	s.rebindOwner(c)
+	s.rebindServingBridge(c)
 
 	if err := c.send(protocol.Envelope{
 		Type:    protocol.FrameWelcome,
@@ -1794,7 +1794,7 @@ func (s *Server) reapExpired(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-t.C:
-			s.reapOwners(now)
+			s.reapServingBridges(now)
 			s.mu.RLock()
 			var expired []*conn
 			for _, list := range s.active {
@@ -1841,7 +1841,7 @@ func (s *Server) dropConn(c *conn, reason string) {
 		s.removeConnLocked(c)
 	}
 	s.mu.Unlock()
-	s.clearOwner(c)
+	s.clearServingBridge(c)
 	_ = c.send(errorEnvelope("disconnect", reason))
 	_ = c.close()
 	if s.cfg.OnDisconnect != nil {

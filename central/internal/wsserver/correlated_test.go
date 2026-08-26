@@ -8,27 +8,27 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 )
 
-func TestSendToOwnerRequestWaitsForReminderAck(t *testing.T) {
+func TestSendToServingBridgeRequestWaitsForReminderAck(t *testing.T) {
 	s := New(Config{})
-	owner := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "owner"})
+	servingBridge := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "serving-bridge"})
 	if !s.SelectProcess("opencode", 10) {
 		t.Fatal("selection failed")
 	}
 	other := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/b", BridgeInstanceID: "other"})
-	s.setOwner("S1", s.active["opencode"][0])
+	s.setServingBridge("S1", s.active["opencode"][0])
 
 	result := make(chan error, 1)
 	go func() {
-		_, err := s.SendToOwnerRequest(context.Background(), "S1", "req-1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-1"})
+		_, err := s.SendToServingBridgeRequest(context.Background(), "S1", "req-1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-1"})
 		result <- err
 	}()
 
-	remind := readFrame(t, owner, "reminder")
+	remind := readFrame(t, servingBridge, "reminder")
 	if remind.ID != "req-1" || remind.Type != protocol.FrameRemind {
 		t.Fatalf("reminder = %+v", remind)
 	}
-	expectSilence(t, other, "non-owner")
-	if err := owner.WriteJSON(protocol.Envelope{
+	expectSilence(t, other, "non-serving bridge")
+	if err := servingBridge.WriteJSON(protocol.Envelope{
 		Type:    protocol.FrameRemindAck,
 		ID:      remind.ID,
 		TS:      protocol.Now(),
@@ -41,20 +41,20 @@ func TestSendToOwnerRequestWaitsForReminderAck(t *testing.T) {
 	}
 }
 
-func TestSendToOwnerRequestReturnsCorrelatedBridgeError(t *testing.T) {
+func TestSendToServingBridgeRequestReturnsCorrelatedBridgeError(t *testing.T) {
 	s := New(Config{})
-	owner := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "owner"})
+	servingBridge := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "serving-bridge"})
 	if !s.SelectProcess("opencode", 10) {
 		t.Fatal("selection failed")
 	}
-	s.setOwner("S1", s.active["opencode"][0])
+	s.setServingBridge("S1", s.active["opencode"][0])
 	result := make(chan error, 1)
 	go func() {
-		_, err := s.SendToOwnerRequest(context.Background(), "S1", "req-2", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-2"})
+		_, err := s.SendToServingBridgeRequest(context.Background(), "S1", "req-2", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-2"})
 		result <- err
 	}()
-	remind := readFrame(t, owner, "reminder")
-	if err := owner.WriteJSON(protocol.Envelope{
+	remind := readFrame(t, servingBridge, "reminder")
+	if err := servingBridge.WriteJSON(protocol.Envelope{
 		Type:    protocol.FrameError,
 		ID:      remind.ID,
 		TS:      protocol.Now(),
@@ -68,21 +68,21 @@ func TestSendToOwnerRequestReturnsCorrelatedBridgeError(t *testing.T) {
 	}
 }
 
-func TestPendingOwnerRequestFailsWhenSocketDisconnects(t *testing.T) {
+func TestPendingServingBridgeRequestFailsWhenSocketDisconnects(t *testing.T) {
 	s := New(Config{})
-	owner := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "owner"})
+	servingBridge := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "serving-bridge"})
 	if !s.SelectProcess("opencode", 10) {
 		t.Fatal("selection failed")
 	}
-	s.setOwner("S1", s.active["opencode"][0])
+	s.setServingBridge("S1", s.active["opencode"][0])
 	result := make(chan error, 1)
 	go func() {
-		_, err := s.SendToOwnerRequest(context.Background(), "S1", "req-3", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-3"})
+		_, err := s.SendToServingBridgeRequest(context.Background(), "S1", "req-3", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-3"})
 		result <- err
 	}()
-	_ = readFrame(t, owner, "reminder")
-	if err := owner.Close(); err != nil {
-		t.Fatalf("close owner: %v", err)
+	_ = readFrame(t, servingBridge, "reminder")
+	if err := servingBridge.Close(); err != nil {
+		t.Fatalf("close serving bridge: %v", err)
 	}
 	select {
 	case err := <-result:
@@ -96,28 +96,28 @@ func TestPendingOwnerRequestFailsWhenSocketDisconnects(t *testing.T) {
 
 func TestPendingRequestIsRemovedAfterContextTimeout(t *testing.T) {
 	s := New(Config{})
-	owner := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "owner"})
-	s.setOwner("S1", s.active["opencode"][0])
+	servingBridge := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "serving-bridge"})
+	s.setServingBridge("S1", s.active["opencode"][0])
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	_, err := s.SendToOwnerRequest(ctx, "S1", "req-timeout", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-timeout"})
+	_, err := s.SendToServingBridgeRequest(ctx, "S1", "req-timeout", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-timeout"})
 	if err == nil {
 		t.Fatal("timeout request returned nil error")
 	}
 	if got := len(s.pending); got != 0 {
 		t.Fatalf("pending requests after timeout = %d, want 0", got)
 	}
-	_ = owner
+	_ = servingBridge
 }
 
 func TestBossPauseSendsAckAfterCallback(t *testing.T) {
 	called := make(chan string, 1)
 	s := New(Config{OnBossPause: func(p protocol.BossPauseToolPayload) { called <- p.SessionID }})
-	owner := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "owner"})
+	servingBridge := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "serving-bridge"})
 	if !s.SelectProcess("opencode", 10) {
 		t.Fatal("selection failed")
 	}
-	if err := owner.WriteJSON(protocol.Envelope{
+	if err := servingBridge.WriteJSON(protocol.Envelope{
 		Type:    protocol.FrameToolBossPause,
 		ID:      "pause-1",
 		TS:      protocol.Now(),
@@ -128,7 +128,7 @@ func TestBossPauseSendsAckAfterCallback(t *testing.T) {
 	if got := <-called; got != "S1" {
 		t.Fatalf("callback session = %q", got)
 	}
-	ack := readFrame(t, owner, "pause ack")
+	ack := readFrame(t, servingBridge, "pause ack")
 	if ack.Type != protocol.FrameBossPauseAck || ack.ID != "pause-1" {
 		t.Fatalf("ack = %+v", ack)
 	}

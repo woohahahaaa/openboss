@@ -13,13 +13,13 @@ type ActivityRecord = activitylog.Record
 type ActivitySnapshot = activitylog.Snapshot
 
 type sessionTestLogEntry struct {
-	ID     int64                      `json:"id"`
-	TS     int64                      `json:"ts"`
-	Origin string                     `json:"origin"`
-	Action string                     `json:"action"`
-	Result string                     `json:"result"`
-	State  string                     `json:"state"`
-	Owner  map[string]json.RawMessage `json:"owner,omitempty"`
+	ID            int64                      `json:"id"`
+	TS            int64                      `json:"ts"`
+	Origin        string                     `json:"origin"`
+	Action        string                     `json:"action"`
+	Result        string                     `json:"result"`
+	State         string                     `json:"state"`
+	ServingBridge map[string]json.RawMessage `json:"servingBridge,omitempty"`
 }
 
 const (
@@ -39,23 +39,23 @@ func projectSessionTestLog(entries []activitylog.Entry) []sessionTestLogEntry {
 	projected := make([]sessionTestLogEntry, 0, len(entries))
 	for _, entry := range entries {
 		projected = append(projected, sessionTestLogEntry{
-			ID:     entry.ID,
-			TS:     entry.Timestamp,
-			Origin: sessionTestOrigin(entry.Origin),
-			Action: sessionTestAction(entry.Action),
-			Result: sessionTestResult(entry.Result),
-			State:  sessionTestState(entry.Snapshot),
-			Owner:  projectOwner(entry.Owner),
+			ID:            entry.ID,
+			TS:            entry.Timestamp,
+			Origin:        sessionTestOrigin(entry.Origin),
+			Action:        sessionTestAction(entry.Action),
+			Result:        sessionTestResult(entry.Result),
+			State:         sessionTestState(entry.Snapshot),
+			ServingBridge: projectServingBridge(entry.ServingBridge),
 		})
 	}
 	return projected
 }
 
-func projectOwner(owner activitylog.OwnerSnapshot) map[string]json.RawMessage {
-	if owner == (activitylog.OwnerSnapshot{}) {
+func projectServingBridge(servingBridge activitylog.ServingBridgeSnapshot) map[string]json.RawMessage {
+	if servingBridge == (activitylog.ServingBridgeSnapshot{}) {
 		return nil
 	}
-	raw, err := json.Marshal(owner)
+	raw, err := json.Marshal(servingBridge)
 	if err != nil {
 		return nil
 	}
@@ -113,14 +113,32 @@ func sessionTestAction(action string) string {
 		return "Central 收到 Bridge 提醒执行回执"
 	case activitylog.ActionAbortReceipt:
 		return "Central 收到 Bridge 终止执行回执"
-	case activitylog.ActionOwnerClaimed, activitylog.ActionOwnerSwitched,
-		activitylog.ActionOwnerDisconnect, activitylog.ActionOwnerGraceStarted,
-		activitylog.ActionOwnerReconnect, activitylog.ActionOwnerGraceExpired,
-		activitylog.ActionOwnerStaleDetected, activitylog.ActionOwnerStaleTakeover,
-		activitylog.ActionOwnerEventReplayed, activitylog.ActionOwnerCommandRouted,
-		activitylog.ActionOwnerRouteFailed, activitylog.ActionOwnerHookClaimed,
-		activitylog.ActionOwnerHookRejected:
-		return action
+	case activitylog.ActionServingBridgeClaimed:
+		return "专属 Bridge 认领会话"
+	case activitylog.ActionServingBridgeSwitched:
+		return "专属 Bridge 切换会话"
+	case activitylog.ActionServingBridgeDisconnect:
+		return "专属 Bridge 断联"
+	case activitylog.ActionServingBridgeGraceStarted:
+		return "专属 Bridge 断联防抖开始"
+	case activitylog.ActionServingBridgeReconnect:
+		return "专属 Bridge 重连"
+	case activitylog.ActionServingBridgeGraceExpired:
+		return "专属 Bridge 断联防抖过期"
+	case activitylog.ActionServingBridgeStaleDetected:
+		return "专属 Bridge 观测失活"
+	case activitylog.ActionServingBridgeStaleTakeover:
+		return "专属 Bridge 接管会话"
+	case activitylog.ActionServingBridgeEventReplayed:
+		return "专属 Bridge 回放事件"
+	case activitylog.ActionServingBridgeCommandRouted:
+		return "专属 Bridge 命令路由"
+	case activitylog.ActionServingBridgeRouteFailed:
+		return "专属 Bridge 命令路由失败"
+	case activitylog.ActionServingBridgeHookClaimed:
+		return "专属 Bridge 钩子认领会话"
+	case activitylog.ActionServingBridgeHookRejected:
+		return "专属 Bridge 钩子认领被拒"
 	default:
 		return action
 	}

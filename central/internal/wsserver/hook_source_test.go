@@ -24,8 +24,8 @@ func TestBindSessionSource_binds_only_registered_bridge_with_complete_identity(t
 	if !bound {
 		t.Fatal("complete registered source must bind")
 	}
-	if got := s.getOwner("session-1"); got != want || got == wrong {
-		t.Fatalf("owner = %v, want exact registered bridge", got)
+	if got := s.getServingBridge("session-1"); got != want || got == wrong {
+		t.Fatalf("serving bridge = %v, want exact registered bridge", got)
 	}
 }
 
@@ -35,7 +35,7 @@ func TestBindSessionSource_disconnectGraceReplaysCandidate(t *testing.T) {
 	active := make(chan string, 1)
 	s := New(Config{OwnerDisconnectDebounceSec: 10, OnActive: func(p protocol.ActivePayload, _ string) { active <- p.SessionID }})
 	s.now = func() time.Time { return now }
-	owner := addTestBridge(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201, BridgeProcessId: 10, BridgeInstanceID: "owner"})
+	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201, BridgeProcessId: 10, BridgeInstanceID: "serving-bridge"})
 	candidate := addTestBridge(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", BridgeID: "host-1_102_202", BridgePID: 102, BridgeStartedAtMs: 202, BridgeProcessId: 10, BridgeInstanceID: "candidate"})
 	if !s.SelectProcessInGroup("chatgpt", "host-1", 10) {
 		t.Fatal("chatgpt host must be selectable")
@@ -46,14 +46,14 @@ func TestBindSessionSource_disconnectGraceReplaysCandidate(t *testing.T) {
 	}
 
 	// When
-	s.clearOwner(owner)
+	s.clearServingBridge(servingBridge)
 	s.dispatch(candidate, activeFrame("session-1"))
 	now = now.Add(11 * time.Second)
-	s.reapOwners(now)
+	s.reapServingBridges(now)
 
 	// Then
-	if got := s.getOwner("session-1"); got != candidate {
-		t.Fatalf("owner after hook disconnect grace = %v, want candidate", got)
+	if got := s.getServingBridge("session-1"); got != candidate {
+		t.Fatalf("serving bridge after hook disconnect grace = %v, want candidate", got)
 	}
 	if got := <-active; got != "session-1" {
 		t.Fatalf("replayed candidate = %q, want session-1", got)
@@ -65,7 +65,7 @@ func TestBindSessionSource_stableReconnectCancelsGrace(t *testing.T) {
 	now := time.Unix(100, 0)
 	s := New(Config{OwnerDisconnectDebounceSec: 10})
 	s.now = func() time.Time { return now }
-	owner := addTestBridge(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201, BridgeProcessId: 10, BridgeInstanceID: "old"})
+	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201, BridgeProcessId: 10, BridgeInstanceID: "old"})
 	if !s.SelectProcessInGroup("chatgpt", "host-1", 10) {
 		t.Fatal("chatgpt host must be selectable")
 	}
@@ -73,26 +73,26 @@ func TestBindSessionSource_stableReconnectCancelsGrace(t *testing.T) {
 	if !s.BindSessionSource("session-1", "chatgpt", source) {
 		t.Fatal("hook source must bind")
 	}
-	s.clearOwner(owner)
+	s.clearServingBridge(servingBridge)
 	reconnect := addTestBridge(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201, BridgeProcessId: 10, BridgeInstanceID: "new"})
 
 	// When
-	s.rebindOwner(reconnect)
+	s.rebindServingBridge(reconnect)
 	now = now.Add(11 * time.Second)
-	s.reapOwners(now)
+	s.reapServingBridges(now)
 
 	// Then
-	if got := s.getOwner("session-1"); got != reconnect {
-		t.Fatalf("owner after stable reconnect = %v, want reconnect", got)
+	if got := s.getServingBridge("session-1"); got != reconnect {
+		t.Fatalf("serving bridge after stable reconnect = %v, want reconnect", got)
 	}
 }
 
-func TestOwnerArbitration_concurrentReapBindAndSelectionCompletes(t *testing.T) {
+func TestServingBridgeArbitration_concurrentReapBindAndSelectionCompletes(t *testing.T) {
 	// Given
 	s := New(Config{})
 	now := time.Unix(100, 0)
-	owner := addTestBridge(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201, BridgeProcessId: 10, BridgeInstanceID: "owner"})
-	s.observe("session-1", owner, observedEvent{kind: protocol.FrameEventActive, active: protocol.ActivePayload{SessionID: "session-1"}})
+	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201, BridgeProcessId: 10, BridgeInstanceID: "serving-bridge"})
+	s.observe("session-1", servingBridge, observedEvent{kind: protocol.FrameEventActive, active: protocol.ActivePayload{SessionID: "session-1"}})
 	source := protocol.HookSource{HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201}
 	start := make(chan struct{})
 	var workers sync.WaitGroup
@@ -103,7 +103,7 @@ func TestOwnerArbitration_concurrentReapBindAndSelectionCompletes(t *testing.T) 
 		defer workers.Done()
 		<-start
 		for range 100 {
-			s.reapOwners(now)
+			s.reapServingBridges(now)
 		}
 	}()
 	go func() {
@@ -134,7 +134,7 @@ func TestBindSessionSource_rejects_unregistered_identity(t *testing.T) {
 	bound := s.BindSessionSource("session-1", "chatgpt", source)
 
 	// Then
-	if bound || s.getOwner("session-1") != nil {
+	if bound || s.getServingBridge("session-1") != nil {
 		t.Fatal("unregistered hook identity must not select an arbitrary bridge")
 	}
 }

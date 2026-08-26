@@ -7,11 +7,11 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 )
 
-// TestSendToOwnerDeliversOnlyToOwner registers two workspace bridges of the
-// same parent process, marks one as the session owner via an event frame, and
-// asserts a reminder reaches only the owner — the fix for duplicate injection
+// TestSendToServingBridgeDeliversOnlyToServingBridge registers two workspace bridges of the
+// same parent process, marks one as the session serving bridge via an event frame, and
+// asserts a reminder reaches only the serving bridge — the fix for duplicate injection
 // in multi-workspace processes.
-func TestSendToOwnerDeliversOnlyToOwner(t *testing.T) {
+func TestSendToServingBridgeDeliversOnlyToServingBridge(t *testing.T) {
 	s := New(Config{})
 	regA := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/a", BridgeInstanceID: "b1"}
 	regB := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"}
@@ -24,8 +24,8 @@ func TestSendToOwnerDeliversOnlyToOwner(t *testing.T) {
 		t.Fatal("selection failed")
 	}
 
-	// b1 reports activity for S1 → becomes owner. The server-side readLoop is
-	// async, so give it a moment to record the owner before sending.
+	// b1 reports activity for S1 → becomes serving bridge. The server-side readLoop is
+	// async, so give it a moment to record the serving bridge before sending.
 	if err := wsA.WriteJSON(protocol.Envelope{
 		Type:    protocol.FrameEventActive,
 		TS:      protocol.Now(),
@@ -35,20 +35,20 @@ func TestSendToOwnerDeliversOnlyToOwner(t *testing.T) {
 	}
 	time.Sleep(150 * time.Millisecond)
 
-	if err := s.SendToOwner("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != nil {
-		t.Fatalf("SendToOwner: %v", err)
+	if err := s.SendToServingBridge("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != nil {
+		t.Fatalf("SendToServingBridge: %v", err)
 	}
 
-	if got := readFrame(t, wsA, "owner b1"); got.Type != protocol.FrameRemind {
-		t.Fatalf("owner frame type = %q, want remind", got.Type)
+	if got := readFrame(t, wsA, "serving bridge b1"); got.Type != protocol.FrameRemind {
+		t.Fatalf("serving bridge frame type = %q, want remind", got.Type)
 	}
-	expectSilence(t, wsB, "non-owner b2")
+	expectSilence(t, wsB, "non-serving bridge b2")
 }
 
-// TestSendToOwnerFallsBackToOneBridge asserts that when no owner is recorded
+// TestSendToServingBridgeFallsBackToOneBridge asserts that when no serving bridge is recorded
 // the reminder reaches exactly one bridge of the selected process (not all of
 // them), so a multi-workspace process still injects it once.
-func TestSendToOwnerFallsBackToOneBridge(t *testing.T) {
+func TestSendToServingBridgeFallsBackToOneBridge(t *testing.T) {
 	s := New(Config{})
 	regA := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/a", BridgeInstanceID: "b1"}
 	regB := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"}
@@ -58,17 +58,17 @@ func TestSendToOwnerFallsBackToOneBridge(t *testing.T) {
 		t.Fatal("selection failed")
 	}
 
-	if err := s.SendToOwner("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != ErrNoBridge {
-		t.Fatalf("SendToOwner error = %v, want ErrNoBridge", err)
+	if err := s.SendToServingBridge("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != ErrNoBridge {
+		t.Fatalf("SendToServingBridge error = %v, want ErrNoBridge", err)
 	}
 	expectSilence(t, wsA, "bridge a")
 	expectSilence(t, wsB, "bridge b")
 }
 
-// TestSendToOwnerFallsBackByDirectory asserts the no-owner fallback picks the
+// TestSendToServingBridgeFallsBackByDirectory asserts the no-serving bridge fallback picks the
 // bridge whose workspace directory matches the session's recorded directory,
 // not an arbitrary one.
-func TestSendToOwnerFallsBackByDirectory(t *testing.T) {
+func TestSendToServingBridgeFallsBackByDirectory(t *testing.T) {
 	s := New(Config{})
 	regA := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/a", BridgeInstanceID: "b1"}
 	regB := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"}
@@ -81,8 +81,8 @@ func TestSendToOwnerFallsBackByDirectory(t *testing.T) {
 	// Session belongs to workspace /b, even though b1 registered first.
 	s.setDir("S1", "/b")
 
-	if err := s.SendToOwner("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != ErrNoBridge {
-		t.Fatalf("SendToOwner error = %v, want ErrNoBridge", err)
+	if err := s.SendToServingBridge("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != ErrNoBridge {
+		t.Fatalf("SendToServingBridge error = %v, want ErrNoBridge", err)
 	}
 	expectSilence(t, wsA, "workspace-a")
 	expectSilence(t, wsB, "workspace-b")

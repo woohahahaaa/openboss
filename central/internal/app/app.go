@@ -302,7 +302,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		OnPause: func(p protocol.PausePayload) {
 			sh.Pause(p.SessionID, protocol.Now())
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSystemInformation, "收到暂停信号 event.pause")
-			if err := ws.SendToOwner(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+			if err := ws.SendToServingBridge(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
 				pushErr(errCh, fmt.Sprintf("send abort after pause: %v", err))
 			}
 			if evaluateSession != nil {
@@ -311,7 +311,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		},
 		OnAbort: func(p protocol.AbortEventPayload) {
 			// Any abort — user-requested or issued by Central right after a
-// /boss command — pauses the session until new activity revives it.
+			// /boss command — pauses the session until new activity revives it.
 			sh.Pause(p.SessionID, protocol.Now())
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionAborted, "收到中断事实 event.abort")
 			if evaluateSession != nil {
@@ -352,12 +352,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionUserInputCommand, cmdText)
 			if applied {
-// /boss command applied: the model is about to echo it back,
+				// /boss command applied: the model is about to echo it back,
 				// so stop it immediately; the resulting event.abort pauses
 				// the session (Central's abort policy), which the next user
 				// message revives.
-				if err := ws.SendToOwner(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
-pushErr(errCh, fmt.Sprintf("send abort after /boss: %v", err))
+				if err := ws.SendToServingBridge(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+					pushErr(errCh, fmt.Sprintf("send abort after /boss: %v", err))
 				}
 			}
 			if evaluateSession != nil {
@@ -381,16 +381,16 @@ pushErr(errCh, fmt.Sprintf("send abort after /boss: %v", err))
 			if node, ok := sh.Find(p.SessionID); ok {
 				node.QuietSeconds = secs
 			}
-recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionUserInputCommand, fmt.Sprintf("用户输入命令 /boss %d", p.Minutes))
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionUserInputCommand, fmt.Sprintf("用户输入命令 /boss %d", p.Minutes))
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
 			}
 		},
 		OnBossPause: func(p protocol.BossPauseToolPayload) {
 			sh.Pause(p.SessionID, protocol.Now())
-recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionAgentToolCall, "大模型调用工具 boss_pause")
-			if err := ws.SendToOwner(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
-pushErr(errCh, fmt.Sprintf("send abort after boss_pause: %v", err))
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionAgentToolCall, "大模型调用工具 boss_pause")
+			if err := ws.SendToServingBridge(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+				pushErr(errCh, fmt.Sprintf("send abort after boss_pause: %v", err))
 			}
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
@@ -404,7 +404,7 @@ pushErr(errCh, fmt.Sprintf("send abort after boss_pause: %v", err))
 				rtStore.Add("", p.Context, "error", msg)
 			}
 		},
-		OnOwnerActivity: func(event wsserver.OwnerActivity) {
+		OnServingBridgeActivity: func(event wsserver.ServingBridgeActivity) {
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, event.SessionID, event.Action, event.Detail)
 		},
 	})
@@ -481,7 +481,7 @@ pushErr(errCh, fmt.Sprintf("send abort after boss_pause: %v", err))
 			// agent is calling tools, or it finished a reply. Stop is NOT a
 			// pause — the conversation is still in use and the quiet clock
 			// keeps ticking until the user actually walks away (reminder
-// semantics). Paused only ever comes from an explicit boss_pause
+			// semantics). Paused only ever comes from an explicit boss_pause
 			// or a polled idle state.
 			sh.UpsertActiveFor(agent, payload.SessionID, nil, now)
 			if payload.Name != "" {
@@ -956,7 +956,7 @@ pushErr(errCh, fmt.Sprintf("send abort after boss_pause: %v", err))
 	})
 
 	// 5j. Session-test send: inject a reminder into the session through the
-	// bridge that owns it, so the UI can verify messages reach the session.
+	// bridge that serves it, so the UI can verify messages reach the session.
 	ws.RegisterHandler("/api/session/test/send", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -978,7 +978,7 @@ pushErr(errCh, fmt.Sprintf("send abort after boss_pause: %v", err))
 		reqID := fmt.Sprintf("test-send-%d", time.Now().UnixNano())
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
-		_, err := ws.SendToOwnerRequest(ctx, req.SessionID, reqID, protocol.FrameRemind, protocol.RemindPayload{
+		_, err := ws.SendToServingBridgeRequest(ctx, req.SessionID, reqID, protocol.FrameRemind, protocol.RemindPayload{
 			SessionID: req.SessionID,
 			Text:      req.Text,
 		})
@@ -993,7 +993,7 @@ pushErr(errCh, fmt.Sprintf("send abort after boss_pause: %v", err))
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "已发送"})
 	})
 
-	// 5k. Session-test abort: terminate the session via the owning bridge so
+	// 5k. Session-test abort: terminate the session via the serving bridge so
 	// the UI can verify termination reaches the session.
 	ws.RegisterHandler("/api/session/test/abort", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -1757,11 +1757,11 @@ type wsSender struct {
 	logf func(string, ...interface{})
 }
 
-// SendRemind dispatches a FrameRemind to the bridge that owns the session so
+// SendRemind dispatches a FrameRemind to the bridge that serves the session so
 // a multi-workspace process injects it exactly once.
 func (s *wsSender) SendRemind(ctx context.Context, sessionID, text string, suppressUntil int64) error {
 	reqID := uuid.NewString()
-	err := s.ws.SendToOwner(sessionID, protocol.FrameRemind, protocol.RemindPayload{
+	err := s.ws.SendToServingBridge(sessionID, protocol.FrameRemind, protocol.RemindPayload{
 		SessionID:     sessionID,
 		Text:          text,
 		RequestID:     reqID,
@@ -1843,14 +1843,14 @@ func terminateWithGrace(runner installer.Runner, pid int) error {
 	return nil
 }
 
-// SendAbort dispatches a FrameAbort to the bridge that owns the session.
-// Fire-and-forget (SendToOwner): the send activity entry is recorded by the
+// SendAbort dispatches a FrameAbort to the bridge that serves the session.
+// Fire-and-forget (SendToServingBridge): the send activity entry is recorded by the
 // caller right after this returns, and the bridge's AbortAck arrives later,
 // so the receipt entry always ends up AFTER the send entry in the activity
 // log — matching chronological order under the newest-first UI convention.
 func (s *wsSender) SendAbort(ctx context.Context, sessionID string) error {
 	reqID := uuid.NewString()
-	err := s.ws.SendToOwner(sessionID, protocol.FrameAbort, protocol.AbortPayload{
+	err := s.ws.SendToServingBridge(sessionID, protocol.FrameAbort, protocol.AbortPayload{
 		SessionID: sessionID,
 		RequestID: reqID,
 	})
