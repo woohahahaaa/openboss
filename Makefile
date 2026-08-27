@@ -18,6 +18,7 @@ build: central
 central:
 	cd EYE/_compatible && bun run validate.mjs
 	cp EYE/_compatible/compatible.json central/internal/pluginpolicy/compatible.json
+	bun run scripts/bump-central-version.mjs
 	cd central && go build -o ../bin/boss .
 
 shared:
