@@ -1,9 +1,16 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from 'react';
 import { Bug, Table2 } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import type { CentralState } from '@/lib/types';
 import {
     fetchConfig,
+    resetConfig,
     saveConfig,
     restartCentral,
     fetchRuntimeLog,
@@ -17,12 +24,12 @@ import {
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
+import { LongPressButton } from '@/components/LongPressButton';
 
-type Tab = 'version' | 'config' | 'prompt' | 'runtime' | 'monitor';
+type Tab = 'version' | 'config' | 'prompt' | 'runtime';
 
 const TABS: { id: Tab; label: string }[] = [
     { id: 'version', label: '版本信息' },
-    { id: 'monitor', label: '全局监控开关' },
     { id: 'config', label: '全局变量配置' },
     { id: 'prompt', label: '全局提示语' },
     { id: 'runtime', label: '运行日志' },
@@ -143,7 +150,6 @@ export function SettingsModal({ state: _state, onClose }: SettingsModalProps) {
                                 restarting={restarting}
                             />
                         )}
-                        {tab === 'monitor' && <MonitorPanel />}
                         {tab === 'config' && <ConfigPanel />}
                         {tab === 'prompt' && <PromptPanel />}
                         {tab === 'runtime' && <RuntimeLogPanel />}
@@ -164,6 +170,9 @@ function VersionPanel({
     const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
     const [centralVersion, setCentralVersion] = useState<string | null>(null);
     const [manageAgent, setManageAgent] = useState<string | null>(null);
+    const [monitorEnabled, setMonitorEnabledState] = useState<boolean | null>(null);
+    const [monitorBusy, setMonitorBusy] = useState(false);
+    const { push } = useNotifications();
 
     useEffect(() => {
         let cancelled = false;
@@ -173,10 +182,30 @@ function VersionPanel({
         void fetchConfig().then((snap) => {
             if (!cancelled && snap) setCentralVersion(snap.version);
         });
+        void fetchMonitorState().then((v) => {
+            if (!cancelled) setMonitorEnabledState(v);
+        });
         return () => {
             cancelled = true;
         };
     }, []);
+
+    const handleToggleMonitor = async () => {
+        if (monitorEnabled === null || monitorBusy) return;
+        setMonitorBusy(true);
+        const next = !monitorEnabled;
+        const res = await setMonitorEnabled(next);
+        setMonitorBusy(false);
+        if (!res.ok) {
+            push({ text: '全局监控开关操作失败', kind: 'error' });
+            return;
+        }
+        setMonitorEnabledState(res.enabled);
+        push({
+            text: `全局监控已${res.enabled ? '开启' : '关闭'}`,
+            kind: 'success',
+        });
+    };
 
     const ownVersion = `v${centralVersion ?? '0.2.0'}`;
 
@@ -233,7 +262,7 @@ function VersionPanel({
                     </div>
                 ))
             )}
-            <div className="wg-modal-actions-row">
+            <div className="wg-modal-actions-row wg-actions-split">
                 <button
                     type="button"
                     className="wg-btn"
@@ -252,14 +281,37 @@ function VersionPanel({
                 >
                     强制刷新 UI
                 </button>
-                <button
-                    type="button"
-                    className="wg-btn"
-                    onClick={onRestart}
-                    disabled={restarting}
-                >
-                    {restarting ? '重启中…' : '重启 central'}
-                </button>
+                <div className="wg-actions-group">
+                    <button
+                        type="button"
+                        className={`wg-btn ${monitorEnabled === null ? '' : monitorEnabled ? 'danger' : 'success'}`}
+                        title={
+                            monitorEnabled === null
+                                ? '全局监控状态加载中…'
+                                : monitorEnabled
+                                  ? '关闭后 Central 停止静默监控（轮询与静默提醒），连接、表格、手动测试不受影响'
+                                  : '开启后 Central 恢复静默监控（轮询与静默提醒）'
+                        }
+                        onClick={() => void handleToggleMonitor()}
+                        disabled={monitorEnabled === null || monitorBusy}
+                    >
+                        {monitorBusy
+                            ? '切换中…'
+                            : monitorEnabled === null
+                              ? '全局监控…'
+                              : monitorEnabled
+                                ? '关闭全局监控'
+                                : '开启全局监控'}
+                    </button>
+                    <button
+                        type="button"
+                        className="wg-btn"
+                        onClick={onRestart}
+                        disabled={restarting}
+                    >
+                        {restarting ? '重启中…' : '重启 central'}
+                    </button>
+                </div>
             </div>
             {manageAgent && (
                 <AgentSettingsModal
@@ -274,73 +326,6 @@ function VersionPanel({
     );
 }
 
-function MonitorPanel() {
-    const { push } = useNotifications();
-    const [enabled, setEnabled] = useState<boolean | null>(null);
-    const [busy, setBusy] = useState(false);
-    const [msg, setMsg] = useState('');
-
-    useEffect(() => {
-        let cancelled = false;
-        void fetchMonitorState().then((v) => {
-            if (!cancelled) setEnabled(v);
-        });
-        return () => {
-            cancelled = true;
-        };
-    }, []);
-
-    const handleToggle = async () => {
-        if (enabled === null || busy) return;
-        setBusy(true);
-        const next = !enabled;
-        const res = await setMonitorEnabled(next);
-        setBusy(false);
-        if (!res.ok) {
-            setMsg(`操作失败：无法${next ? '开启' : '关闭'}全局监控`);
-            push({ text: '全局监控开关操作失败', kind: 'error' });
-            return;
-        }
-        setEnabled(res.enabled);
-        setMsg('');
-        push({
-            text: `全局监控已${res.enabled ? '开启' : '关闭'}`,
-            kind: 'success',
-        });
-    };
-
-    return (
-        <div>
-            <div className="wg-section-title">全局监控开关</div>
-            {enabled === null ? (
-                <div className="wg-empty">加载中…</div>
-            ) : (
-                <>
-                    <div className="wg-monitor-state">
-                        当前状态：
-                        <span className={enabled ? 'wg-monitor-on' : 'wg-monitor-off'}>
-                            {enabled ? '监控中' : '已关闭'}
-                        </span>
-                    </div>
-                    <button
-                        type="button"
-                        className={`wg-btn ${enabled ? '' : 'primary'}`}
-                        onClick={() => void handleToggle()}
-                        disabled={busy}
-                    >
-                        {busy ? '切换中…' : enabled ? '关闭全局监控' : '开启全局监控'}
-                    </button>
-                    {msg && <div className="wg-msg">{msg}</div>}
-                    <div className="wg-help">
-                        关闭后 Central 停止静默监控：不再周期轮询会话、不再触发静默提醒。
-                        EYE/Bridge 连接、活动表格、手动会话测试发送均不受影响。
-                    </div>
-                </>
-            )}
-        </div>
-    );
-}
-
 function ConfigPanel() {
     const { push } = useNotifications();
     const [fields, setFields] = useState<ConfigField[] | null>(null);
@@ -348,7 +333,7 @@ function ConfigPanel() {
     const [msg, setMsg] = useState('');
     const [values, setValues] = useState<Record<string, string>>({});
 
-    useEffect(() => {
+    const loadConfig = useCallback(() => {
         void fetchConfig().then((snap) => {
             if (!snap) {
                 setMsg('无法读取配置');
@@ -363,6 +348,21 @@ function ConfigPanel() {
             );
         });
     }, []);
+
+    useEffect(() => {
+        loadConfig();
+    }, [loadConfig]);
+
+    const handleReset = async () => {
+        const res = await resetConfig('fields');
+        if (!res.ok) {
+            push({ text: res.message ?? '恢复默认失败', kind: 'error' });
+            return;
+        }
+        setMsg('');
+        push({ text: '已恢复默认', kind: 'success' });
+        loadConfig();
+    };
 
     const handleSave = async () => {
         if (!fields) return;
@@ -420,6 +420,9 @@ function ConfigPanel() {
                         <button type="button" className="wg-btn primary" onClick={() => void handleSave()}>
                             保存
                         </button>
+                        <LongPressButton onConfirm={() => void handleReset()}>
+                            恢复默认
+                        </LongPressButton>
                     </div>
                 </>
             )}
@@ -492,7 +495,7 @@ function PromptPanel() {
     const [text, setText] = useState<string | null>(null);
     const [msg, setMsg] = useState('');
 
-    useEffect(() => {
+    const loadText = useCallback(() => {
         void fetchConfig().then((snap) => {
             if (!snap) {
                 setMsg('无法读取配置');
@@ -502,6 +505,21 @@ function PromptPanel() {
             setText(snap.reminderText ?? '');
         });
     }, []);
+
+    useEffect(() => {
+        loadText();
+    }, [loadText]);
+
+    const handleReset = async () => {
+        const res = await resetConfig('prompt');
+        if (!res.ok) {
+            push({ text: res.message ?? '恢复默认失败', kind: 'error' });
+            return;
+        }
+        setMsg('');
+        push({ text: '已恢复默认', kind: 'success' });
+        loadText();
+    };
 
     const handleSave = async () => {
         if (text === null) return;
@@ -551,6 +569,9 @@ function PromptPanel() {
                 >
                     保存
                 </button>
+                <LongPressButton onConfirm={() => void handleReset()} disabled={!ready}>
+                    恢复默认
+                </LongPressButton>
             </div>
         </div>
     );

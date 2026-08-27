@@ -71,6 +71,28 @@ export async function saveConfig(
     }
 }
 
+/**
+ * POST /api/config/reset — restores one section of the global config to its
+ * default values. ok=false (with the server's message when present) on any
+ * failure, so callers never need to throw.
+ */
+export async function resetConfig(
+    scope: 'fields' | 'prompt' | 'all' = 'all',
+): Promise<{ ok: boolean; message?: string }> {
+    try {
+        const res = await fetch('/api/config/reset', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ scope }),
+        });
+        if (res.ok) return { ok: true };
+        const data = (await res.json().catch(() => null)) as { message?: string } | null;
+        return { ok: false, message: data?.message || `恢复默认失败（HTTP ${res.status}）` };
+    } catch {
+        return { ok: false, message: '网络错误' };
+    }
+}
+
 // --- Agent bridge plugin -----------------------------------------------------
 // Backed by central's /api/plugin/detail and /api/plugin/install endpoints
 // (being built in parallel; the frontend only calls the documented URLs).

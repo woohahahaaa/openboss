@@ -255,7 +255,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 
 	// The bridge duplicate-guard window: no further reminder for this session
 	// may be executed before now + the session's own quiet threshold. The
-	// cooldown follows the user's custom /wogo N value (node.QuietSeconds).
+	// cooldown follows the user's custom /boss N value (node.QuietSeconds).
 	suppressUntil := q.now().Unix() + int64(node.QuietSeconds)
 
 	sendCtx, sendCancel := context.WithTimeout(ctx, 10*time.Second)

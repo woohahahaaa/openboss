@@ -470,9 +470,58 @@
     background: transparent;
     color: var(--destructive);
 }
+.wg-btn.success {
+    background: var(--success, #22c55e);
+    color: #fff;
+}
+.wg-btn.success:hover {
+    background: #16a34a;
+}
 .wg-btn:disabled {
     opacity: 0.4;
     cursor: default;
+}
+
+/* ---------- LongPressButton (hold-to-confirm) ---------- */
+
+.lpb-btn {
+    position: relative;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: manipulation;
+}
+/* Translucent destructive fill, grown from the left edge of the button.
+   rAF drives the transform while held (lpb-grow: no transition, so the bar
+   tracks the pointer-down duration); a quick retract uses lpb-reset. */
+.lpb-fill {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background: color-mix(in oklab, var(--destructive) 30%, transparent);
+    transform: scaleX(0);
+    transform-origin: left center;
+    pointer-events: none;
+    will-change: transform;
+}
+.lpb-fill.lpb-grow {
+    transition: none;
+}
+.lpb-fill.lpb-reset {
+    transition: transform 140ms ease-out;
+}
+.lpb-label {
+    position: relative;
+    z-index: 1;
+    display: inline-block;
+}
+/* Success flash: solid destructive fill behind the (unchanged) label. */
+.lpb-btn.lpb-settled .lpb-fill {
+    background: var(--destructive);
+}
+.lpb-btn.lpb-settled .lpb-label {
+    color: var(--background);
 }
 
 /* ---------- Forms ---------- */
@@ -663,18 +712,6 @@
     color: var(--muted-foreground);
     padding: 7px 0;
 }
-.wg-monitor-state {
-    margin-bottom: 12px;
-    color: var(--muted-foreground);
-}
-.wg-monitor-on {
-    color: #16a34a;
-    font-weight: 600;
-}
-.wg-monitor-off {
-    color: #dc2626;
-    font-weight: 600;
-}
 /* The OpenBoss Central row keeps its value on the label column and pushes the
    debug entries to the row's right edge. */
 .wg-kv-central {
@@ -759,6 +796,15 @@
     margin-top: 14px;
     display: flex;
     justify-content: flex-end;
+    gap: 8px;
+}
+/* VersionPanel's row: [强制刷新 UI] 最左，[关闭全局监控][重启 central] 靠右成组。 */
+.wg-actions-split {
+    justify-content: space-between;
+}
+.wg-actions-group {
+    display: flex;
+    gap: 8px;
 }
 .wg-btn {
     background: transparent;

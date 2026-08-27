@@ -80,7 +80,7 @@ func TestSequentialDispatchesGetUniqueCounts(t *testing.T) {
 		q.Enqueue(n) // pending released after previous dispatch
 		select {
 		case got := <-sender.reminds:
-			if !strings.Contains(got, "[WOGO]") {
+			if !strings.Contains(got, "[openboss]") {
 				t.Fatalf("dispatch %d payload = %q, want reminder text", i, got)
 			}
 		case <-time.After(2 * time.Second):
@@ -215,7 +215,7 @@ func TestReminderTextPassesThroughWithoutPlaceholders(t *testing.T) {
 
 func TestReminderTextEmptyFallsBackToDefault(t *testing.T) {
 	got := ReminderText("", 120, 1, 10, "none")
-	if !strings.HasPrefix(got, "[WOGO]") {
+	if !strings.HasPrefix(got, "[openboss]") {
 		t.Errorf("ReminderText = %q, want default template", got)
 	}
 }

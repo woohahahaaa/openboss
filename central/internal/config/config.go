@@ -1,5 +1,5 @@
 // Package config loads, validates, and persists the WOGO Central settings
-// stored at ~/.wogo/config.json. Missing or zero-valued fields are filled with
+// stored at ~/.openboss/config.json. Missing or zero-valued fields are filled with
 // the documented defaults and written back to disk so the file always shows the
 // effective configuration.
 package config
@@ -50,7 +50,7 @@ const (
 	// DefaultReminderText seeds the reminder template into a freshly created
 	// config file. It is not a runtime fallback: the prompt is always read from
 	// the on-disk config, which carries this value once the file exists.
-	DefaultReminderText = `[WOGO]
+	DefaultReminderText = `[openboss]
 
 The current task has made no real progress for %min minutes.
 
@@ -118,7 +118,7 @@ func Defaults() Config {
 	}
 }
 
-// Path returns the absolute path of the config file (~/.wogo/config.json).
+// Path returns the absolute path of the config file (~/.openboss/config.json).
 func Path() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -127,7 +127,7 @@ func Path() (string, error) {
 	return statepath.Path(home, "config.json"), nil
 }
 
-// Load reads ~/.wogo/config.json. A missing file is created with the defaults;
+// Load reads ~/.openboss/config.json. A missing file is created with the defaults;
 // any zero-valued field is filled with its default and the result is persisted.
 func Load() (Config, error) {
 	path, err := Path()
@@ -202,7 +202,7 @@ func applyDefaults(c Config) Config {
 	return c
 }
 
-// Save writes c to ~/.wogo/config.json atomically.
+// Save writes c to ~/.openboss/config.json atomically.
 func Save(c Config) error {
 	path, err := Path()
 	if err != nil {

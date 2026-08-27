@@ -655,6 +655,15 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
 	})
+	// 5c2. Config reset: restore defaults for the numeric fields, the
+	// reminder prompt, or the whole file, per scope, for the settings UI's
+	// "恢复默认" buttons. Writes the config file only; runtime state is
+	// untouched. An empty path falls back to the default config location.
+	configPath, configPathErr := config.Path()
+	if configPathErr != nil {
+		configPath = ""
+	}
+	registerConfigResetHandler(ws, configPath)
 	// 5d. Plugin catalog for the settings plugin panel. Built by scanning
 	// bridge/<agent>/ for manifests (the supported-agent list), then evaluating
 	// each manifest's detect rules against the machine: every supported agent

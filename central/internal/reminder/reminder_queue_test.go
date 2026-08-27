@@ -141,7 +141,7 @@ func TestProcessSuccessfulSendIncrementsOnceBeforeLimitAbort(t *testing.T) {
 	// Then
 	select {
 	case got := <-sender.reminds:
-		if !strings.Contains(got, "[WOGO]") {
+		if !strings.Contains(got, "[openboss]") {
 			t.Fatalf("reminder payload = %q, want template text", got)
 		}
 	case <-time.After(2 * time.Second):
