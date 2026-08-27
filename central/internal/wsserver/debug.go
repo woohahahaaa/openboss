@@ -186,3 +186,22 @@ func (s *Server) captureResult(c *conn, sessionID, frameType, result, detail str
 		Detail:    detail,
 	})
 }
+
+// captureVersionGate records a register frame refused by the identity/version
+// policy (Debug.md §5). The agent name comes from the payload because the
+// connection is never registered. Purely observational.
+func (s *Server) captureVersionGate(c *conn, p protocol.RegisterPayload, event, detail string) {
+	if s.cfg.DebugLog == nil || !s.cfg.DebugLog.Enabled() {
+		return
+	}
+	s.cfg.DebugLog.Append(debuglog.DebugEvent{
+		TS:        time.Now().UnixMilli(),
+		Direction: debuglog.DirIn,
+		Kind:      debuglog.KindVersionGate,
+		BridgeID:  connBridgeID(c),
+		Agent:     p.Agent,
+		Event:     event,
+		Result:    debuglog.ResultFailure,
+		Detail:    detail,
+	})
+}

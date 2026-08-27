@@ -2,7 +2,7 @@
 
 // src/openboss-EYE.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
-import { readFileSync as readFileSync3 } from "node:fs";
+import { readFileSync as readFileSync4 } from "node:fs";
 
 // src/chatgpt.ts
 import { execFile } from "node:child_process";
@@ -451,7 +451,14 @@ var HOOK_TIMEOUT_MS = 3000;
 function makeHookForwarder(opts) {
   const agent = opts.agent ?? "chatgpt";
   const sessionFile = opts.sessionFile ?? DEFAULT_SESSION_FILE;
+  const token = opts.token ?? "";
   const doFetch = opts.fetchImpl ?? ((...args) => fetch(...args));
+  const authHeaders = () => {
+    const headers = { "content-type": "application/json" };
+    if (token.length > 0)
+      headers["Authorization"] = `Bearer ${token}`;
+    return headers;
+  };
   return async (raw) => {
     try {
       const hook = parseCodexHook(raw);
@@ -460,7 +467,7 @@ function makeHookForwarder(opts) {
       writeActiveSession(sessionFile, hook.sessionID, hook.cwd);
       const shortcut = parseBossShortcut(hook.prompt);
       if (shortcut !== undefined) {
-        await applyShortcut(doFetch, opts.port, hook.sessionID, shortcut);
+        await applyShortcut(doFetch, opts.port, hook.sessionID, shortcut, authHeaders());
       }
       const name = opts.resolveSessionName === undefined ? undefined : await opts.resolveSessionName(hook.sessionID);
       const body = hookBody(hook);
@@ -468,19 +475,19 @@ function makeHookForwarder(opts) {
         body.session_name = name;
       await doFetch(`http://127.0.0.1:${opts.port}/api/bridge/hook?agent=${encodeURIComponent(agent)}`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: authHeaders(),
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(HOOK_TIMEOUT_MS)
       });
     } catch {}
   };
 }
-async function applyShortcut(doFetch, port, sessionID, shortcut) {
+async function applyShortcut(doFetch, port, sessionID, shortcut, headers) {
   const body = shortcut.kind === "pause" ? { sessionID, paused: true } : { sessionID, quietSeconds: shortcut.minutes * 60 };
   try {
     await doFetch(`http://127.0.0.1:${port}/api/session/update`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers,
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(HOOK_TIMEOUT_MS)
     });
@@ -495,10 +502,12 @@ function asRecord(v) {
 // src/host.ts
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { readFileSync as readFileSync2 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { join as join2 } from "node:path";
 var DEFAULT_CENTRAL_PORT = 18799;
 var PORT_FILE = join2(homedir2(), ".openboss", "port");
+var TOKEN_FILE = join2(homedir2(), ".openboss", "central-token");
 var ENV_PORT = "OPENBOSS_PORT";
 var ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 function toEyeSocket(ws) {
@@ -542,6 +551,14 @@ function toEyeSocket(ws) {
 }
 function isDebugEnabled() {
   return process.env[ENV_DEBUG] === "1";
+}
+function readCentralToken() {
+  try {
+    return readFileSync2(TOKEN_FILE, "utf8").trim();
+  } catch (err) {
+    console.error(`[openboss] auth token missing: ${err instanceof Error ? err.message : String(err)}`);
+    return "";
+  }
 }
 async function discoverPort() {
   const fromEnv = process.env[ENV_PORT];
@@ -602,7 +619,7 @@ function parentChainGuiPid() {
 
 // src/identity.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync as readFileSync2, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync as readFileSync3, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { dirname, join as join3 } from "node:path";
 function createBridgeRegistrationIdentity(groupingMode) {
@@ -632,7 +649,7 @@ function readOrCreateHostID() {
     }
     try {
       try {
-        const hostID2 = readFileSync2(path, "utf8").trim();
+        const hostID2 = readFileSync3(path, "utf8").trim();
         if (hostID2.length > 0)
           return hostID2;
       } catch (error) {
@@ -1230,6 +1247,7 @@ class EyeManager {
   }
   onSocketOpen() {
     const identity = this.opts.identity;
+    const authToken = this.opts.authToken;
     const payload = {
       bridgeInstanceID: identity.bridgeInstanceID,
       hostID: identity.hostID,
@@ -1238,6 +1256,7 @@ class EyeManager {
       bridgeStartedAtMs: identity.bridgeStartedAtMs,
       bridgeID: identity.bridgeID,
       agent: identity.agent,
+      name: identity.name,
       version: identity.version,
       project: identity.project,
       directory: identity.directory,
@@ -1249,7 +1268,8 @@ class EyeManager {
       agentProcessPID: identity.agentProcessPID,
       bridgeProcessId: identity.bridgeProcessId,
       parentProcessId: identity.parentProcessId,
-      startedAtUnixMs: identity.startedAtUnixMs
+      startedAtUnixMs: identity.startedAtUnixMs,
+      ...authToken !== undefined && authToken.length > 0 ? { token: authToken } : {}
     };
     const ok = this.transport.send({
       type: FRAME.Register,
@@ -1529,6 +1549,7 @@ var EYE_VERSION = "0.1.0";
 // src/openboss-EYE.ts
 var AGENT_NAME = "chatgpt";
 var BRIDGE_VERSION = EYE_VERSION;
+var EYE_NAME = "EYE";
 var ENV_DIRECTORY = "OPENBOSS_BRIDGE_DIRECTORY";
 var ABILITIES = [
   "events.active",
@@ -1590,6 +1611,7 @@ async function runMcp() {
     bridgeStartedAtMs: registration.bridgeStartedAtMs,
     bridgeID: registration.bridgeID,
     agent: AGENT_NAME,
+    name: EYE_NAME,
     version: EYE_VERSION,
     directory: process.env[ENV_DIRECTORY] ?? process.cwd(),
     abilities: [...ABILITIES],
@@ -1602,6 +1624,7 @@ async function runMcp() {
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
+    authToken: readCentralToken(),
     debug: isDebugEnabled()
   });
   bag.add(() => manager.stop("eye-dispose"));
@@ -1629,10 +1652,11 @@ async function runHookForwarder() {
   const forwarder = makeHookForwarder({
     port,
     agent: AGENT_NAME,
+    token: readCentralToken(),
     resolveSessionName: (id) => adapter.resolveSessionName(id)
   });
   try {
-    const raw = readFileSync3(0, { encoding: "utf8" });
+    const raw = readFileSync4(0, { encoding: "utf8" });
     await forwarder(raw);
   } catch {}
 }
@@ -1683,6 +1707,7 @@ async function runSmoke() {
     bridgeStartedAtMs: registration.bridgeStartedAtMs,
     bridgeID: registration.bridgeID,
     agent: AGENT_NAME,
+    name: EYE_NAME,
     version: EYE_VERSION,
     directory: process.cwd(),
     abilities: [...ABILITIES],
@@ -1692,6 +1717,7 @@ async function runSmoke() {
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
+    authToken: readCentralToken(),
     debug: isDebugEnabled(),
     onStatusChange: (status) => {
       if (status === "online") {

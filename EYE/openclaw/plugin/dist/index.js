@@ -1058,6 +1058,7 @@ class EyeManager {
   }
   onSocketOpen() {
     const identity = this.opts.identity;
+    const authToken = this.opts.authToken;
     const payload = {
       bridgeInstanceID: identity.bridgeInstanceID,
       hostID: identity.hostID,
@@ -1066,6 +1067,7 @@ class EyeManager {
       bridgeStartedAtMs: identity.bridgeStartedAtMs,
       bridgeID: identity.bridgeID,
       agent: identity.agent,
+      name: identity.name,
       version: identity.version,
       project: identity.project,
       directory: identity.directory,
@@ -1077,7 +1079,8 @@ class EyeManager {
       agentProcessPID: identity.agentProcessPID,
       bridgeProcessId: identity.bridgeProcessId,
       parentProcessId: identity.parentProcessId,
-      startedAtUnixMs: identity.startedAtUnixMs
+      startedAtUnixMs: identity.startedAtUnixMs,
+      ...authToken !== undefined && authToken.length > 0 ? { token: authToken } : {}
     };
     const ok = this.transport.send({
       type: FRAME.Register,
@@ -1527,9 +1530,11 @@ var EYE_VERSION = "0.1.0";
 // src/openboss-EYE.ts
 var DEFAULT_CENTRAL_PORT = 18799;
 var PORT_FILE = join2(homedir2(), ".openboss", "port");
+var TOKEN_FILE = join2(homedir2(), ".openboss", "central-token");
 var ENV_PORT = "OPENBOSS_PORT";
 var ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 var AGENT_NAME = "openclaw";
+var EYE_NAME = "EYE";
 var ABILITIES = [
   "events.active",
   "tools.boss",
@@ -1654,6 +1659,7 @@ function wireManager(api, _bag) {
     bridgeStartedAtMs: registration.bridgeStartedAtMs,
     bridgeID: registration.bridgeID,
     agent: AGENT_NAME,
+    name: EYE_NAME,
     version: EYE_VERSION,
     directory: workspaceDir,
     abilities: [...ABILITIES],
@@ -1666,6 +1672,7 @@ function wireManager(api, _bag) {
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
+    authToken: readCentralToken(),
     debug: isDebugEnabled()
   });
   manager.start();
@@ -1743,6 +1750,14 @@ function parsePort(s) {
   if (!Number.isInteger(n) || n < 1 || n > 65535)
     return;
   return n;
+}
+function readCentralToken() {
+  try {
+    return readFileSync2(TOKEN_FILE, "utf8").trim();
+  } catch (err) {
+    console.error(`[openboss] auth token missing: ${err instanceof Error ? err.message : String(err)}`);
+    return "";
+  }
 }
 export {
   toEyeSocket,

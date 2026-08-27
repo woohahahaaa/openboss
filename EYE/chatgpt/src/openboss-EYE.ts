@@ -29,7 +29,7 @@ import { setChatGPTHostContext } from "./chatgpt-context.js";
 import { startMcpServer } from "./chatgpt-mcp.js";
 import { DisposeBag } from "./disposable.js";
 import { makeHookForwarder, parseBossShortcut } from "./events.js";
-import { chatgptMainPid, discoverPort, isDebugEnabled, toEyeSocket } from "./host.js";
+import { chatgptMainPid, discoverPort, isDebugEnabled, readCentralToken, toEyeSocket } from "./host.js";
 import { createBridgeRegistrationIdentity } from "./identity.js";
 import { EyeManager, type EyeIdentity } from "./manager.js";
 import type { Envelope } from "./protocol.js";
@@ -37,6 +37,9 @@ import { EYE_VERSION } from "./version.js";
 
 export const AGENT_NAME = "chatgpt";
 export const BRIDGE_VERSION = EYE_VERSION;
+/** Plugin family name — Central's compatibility gate keys on it (protocol.go
+ *  RegisterPayload.Name, EYE/compatible/compatible.json). */
+const EYE_NAME = "EYE";
 
 /** Bridge directory override (used by the desktop MCP spawner). */
 const ENV_DIRECTORY = "OPENBOSS_BRIDGE_DIRECTORY";
@@ -117,6 +120,7 @@ async function runMcp(): Promise<void> {
     bridgeStartedAtMs: registration.bridgeStartedAtMs,
     bridgeID: registration.bridgeID,
     agent: AGENT_NAME,
+    name: EYE_NAME,
     version: EYE_VERSION,
     directory: process.env[ENV_DIRECTORY] ?? process.cwd(),
     abilities: [...ABILITIES],
@@ -130,6 +134,7 @@ async function runMcp(): Promise<void> {
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
+    authToken: readCentralToken(),
     debug: isDebugEnabled(),
   });
   bag.add(() => manager.stop("eye-dispose"));
@@ -163,6 +168,7 @@ async function runHookForwarder(): Promise<void> {
   const forwarder = makeHookForwarder({
     port,
     agent: AGENT_NAME,
+    token: readCentralToken(),
     resolveSessionName: (id) => adapter.resolveSessionName(id),
   });
   // Silent on stdout/stderr — Codex parses hook stdout.
@@ -220,6 +226,7 @@ async function runSmoke(): Promise<void> {
     bridgeStartedAtMs: registration.bridgeStartedAtMs,
     bridgeID: registration.bridgeID,
     agent: AGENT_NAME,
+    name: EYE_NAME,
     version: EYE_VERSION,
     directory: process.cwd(),
     abilities: [...ABILITIES],
@@ -229,6 +236,7 @@ async function runSmoke(): Promise<void> {
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
+    authToken: readCentralToken(),
     debug: isDebugEnabled(),
     onStatusChange: (status) => {
       if (status === "online") {

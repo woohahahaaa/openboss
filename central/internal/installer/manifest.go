@@ -1,7 +1,8 @@
 // Manifest-driven bridge plugin installation.
 //
-// Each supported agent owns a directory under the bridge source root
-// (bridge/<agent>/). That directory contains:
+// Each supported agent owns a directory under a package root — the EYE root
+// (EYE/<agent>/, the primary source) or, as a migration-period fallback, the
+// bridge source root (bridge/<agent>/). That directory contains:
 //
 //   - plugin/      — the files to install (the "payload")
 //   - manifest.json — declarative install instructions (see Manifest)
@@ -9,8 +10,9 @@
 // Everything central knows about an agent's bridge plugin — which agents are
 // supported, where the payload lives, how to install it, how to detect an
 // existing install and its version, and the expected plugin name — comes from
-// scanning bridge/<agent>/manifest.json. No agent-specific layout knowledge is
-// hardcoded in the installer or the HTTP handlers.
+// scanning EYE/<agent>/manifest.json (then bridge/<agent>/manifest.json). No
+// agent-specific layout knowledge is hardcoded in the installer or the HTTP
+// handlers.
 package installer
 
 import (
@@ -187,24 +189,32 @@ func FindBridgeRoot(in DetectInput) (string, error) {
 	return "", ErrBridgeRootNotFound
 }
 
-// packageRoots returns the ordered manifest source roots: the bridge root
-// first, then the EYE root (bridge/<agent>/manifest.json and
-// EYE/<agent>/manifest.json). Bridge packages keep precedence: an agent that
-// ships both resolves to its bridge directory. A set-but-invalid
-// OPENBOSS_BRIDGE_DIR stays a hard error (it is not masked by an EYE root);
-// when no root can be resolved at all, ErrBridgeRootNotFound is returned.
+// packageRoots returns the ordered manifest source roots: the EYE root
+// first, then the bridge root (EYE/<agent>/manifest.json and
+// bridge/<agent>/manifest.json). EYE packages keep precedence: an agent that
+// ships both resolves to its EYE directory, so an installation always picks
+// the current EYE package instead of being rolled back to a stale bridge
+// copy — EYE is the primary path and the bridge root is the migration-period
+// fallback. An explicitly set OPENBOSS_BRIDGE_DIR inverts that order (the
+// explicit override wins); a set-but-invalid OPENBOSS_BRIDGE_DIR stays a hard
+// error (it is not masked by an EYE root); when no root can be resolved at
+// all, ErrBridgeRootNotFound is returned.
 func packageRoots(in DetectInput) ([]string, error) {
 	bridgeRoot, bridgeErr := FindBridgeRoot(in)
 	eyeRoot := findEyeRoot(in)
-	if bridgeErr != nil && (envLookup(in.Env, "OPENBOSS_BRIDGE_DIR") != "" || eyeRoot == "") {
+	envOverride := envLookup(in.Env, "OPENBOSS_BRIDGE_DIR") != ""
+	if bridgeErr != nil && (envOverride || eyeRoot == "") {
 		return nil, bridgeErr
 	}
 	roots := make([]string, 0, 2)
-	if bridgeRoot != "" {
+	if envOverride && bridgeRoot != "" {
 		roots = append(roots, bridgeRoot)
 	}
 	if eyeRoot != "" {
 		roots = append(roots, eyeRoot)
+	}
+	if !envOverride && bridgeRoot != "" {
+		roots = append(roots, bridgeRoot)
 	}
 	if len(roots) == 0 {
 		return nil, ErrBridgeRootNotFound
@@ -228,9 +238,9 @@ func findEyeRoot(in DetectInput) string {
 	return ""
 }
 
-// SupportedAgents scans every package root (bridge first, then EYE) and
+// SupportedAgents scans every package root (EYE first, then bridge) and
 // returns the sorted list of agent names that ship a manifest.json. An agent
-// present in both roots is listed once (the bridge copy wins). Each
+// present in both roots is listed once (the EYE copy wins). Each
 // subdirectory with a manifest is one supported agent.
 func SupportedAgents(in DetectInput) ([]string, error) {
 	roots, err := packageRoots(in)
@@ -242,8 +252,8 @@ func SupportedAgents(in DetectInput) ([]string, error) {
 	for i, root := range roots {
 		entries, err := os.ReadDir(root)
 		if err != nil {
-			// The bridge root is authoritative: failing to read it stays an
-			// error (unchanged behavior). The EYE root is best-effort.
+			// The first package root is authoritative: failing to read it stays
+			// an error. Later roots (the fallback) are best-effort.
 			if i == 0 {
 				return nil, fmt.Errorf("installer: read package root %q: %w", root, err)
 			}
@@ -251,6 +261,12 @@ func SupportedAgents(in DetectInput) ([]string, error) {
 		}
 		for _, e := range entries {
 			if !e.IsDir() {
+				continue
+			}
+			// Underscore-prefixed directories (_source, _compatible, ...) are
+			// shared plumbing, never agent packages; skip them so they never
+			// surface as supported agents.
+			if strings.HasPrefix(e.Name(), "_") {
 				continue
 			}
 			if info, err := os.Stat(filepath.Join(root, e.Name(), ManifestFile)); err == nil && !info.IsDir() {
@@ -266,7 +282,7 @@ func SupportedAgents(in DetectInput) ([]string, error) {
 }
 
 // AgentDir returns the absolute agent directory for a supported agent,
-// searching the bridge root first and the EYE root second, or
+// searching the EYE root first and the bridge root second, or
 // ErrAgentNotSupported when no root ships the agent's manifest. The manifest
 // is validated with the same rule as before: its agent field must equal the
 // directory name.

@@ -45,10 +45,11 @@ const (
 
 // Kind values for DebugEvent.Kind.
 const (
-	KindFrame     = "frame"      // a raw inbound frame was observed
-	KindCommand   = "command"    // Central routed an outbound command
-	KindResult    = "result"     // a command's result/receipt/timeout
-	KindDebugInfo = "debug_info" // an inbound debug.info diagnostic message
+	KindFrame       = "frame"        // a raw inbound frame was observed
+	KindCommand     = "command"      // Central routed an outbound command
+	KindResult      = "result"       // a command's result/receipt/timeout
+	KindDebugInfo   = "debug_info"   // an inbound debug.info diagnostic message
+	KindVersionGate = "version_gate" // a register frame refused by the identity/version policy
 )
 
 // Result values for DebugEvent.Result. ResultNone is the empty string.

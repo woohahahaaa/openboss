@@ -24,6 +24,7 @@ const IDENTITY: EyeIdentity = {
   bridgeStartedAtMs: 1731302400123,
   bridgeID: "host-test-001_4312_1731302400123",
   agent: "chatgpt",
+  name: "EYE",
   version: "0.1.0",
   directory: "/d",
   abilities: ["events.active", "tools.boss", "tools.boss_pause", "oc.session.get", "oc.session.list"],
@@ -37,7 +38,7 @@ interface Harness {
   adapter: MockChatGPTAdapter;
 }
 
-function makeHarness(opts: { debug?: boolean; heartbeatMs?: number } = {}): Harness {
+function makeHarness(opts: { debug?: boolean; heartbeatMs?: number; authToken?: string } = {}): Harness {
   const socket = new FakeSocket();
   const timers = fakeTimers();
   const adapter = new MockChatGPTAdapter();
@@ -45,6 +46,7 @@ function makeHarness(opts: { debug?: boolean; heartbeatMs?: number } = {}): Harn
   const manager = new EyeManager({
     createSocket: () => socket,
     identity: IDENTITY,
+    authToken: opts.authToken,
     debug: opts.debug ?? false,
     heartbeatIntervalMs: opts.heartbeatMs ?? 12_000,
     timers: timers.timers,
@@ -80,9 +82,28 @@ describe("EyeManager identity + lifecycle", () => {
     expect(p.bridgeStartedAtMs).toBe(1731302400123);
     expect(p.bridgeID).toBe("host-test-001_4312_1731302400123");
     expect(p.agent).toBe("chatgpt");
+    expect(p.name).toBe("EYE");
     expect(p.version).toBe("0.1.0");
     expect(p.directory).toBe("/d");
     expect(p.abilities).toEqual(IDENTITY.abilities);
+  });
+
+  test("registers with the auth token when configured", () => {
+    const h = makeHarness({ authToken: "0123456789abcdef0123456789abcdef" });
+    h.manager.start();
+    h.socket.open();
+    const register = h.socket.ofType(FRAME.Register)[0];
+    const p = register.payload as Record<string, unknown>;
+    expect(p.token).toBe("0123456789abcdef0123456789abcdef");
+  });
+
+  test("omits the token from the register frame when none is configured", () => {
+    const h = makeHarness();
+    h.manager.start();
+    h.socket.open();
+    const register = h.socket.ofType(FRAME.Register)[0];
+    const p = register.payload as Record<string, unknown>;
+    expect(p.token).toBeUndefined();
   });
 
   test("welcome sets status online", () => {

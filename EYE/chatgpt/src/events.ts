@@ -161,6 +161,9 @@ export interface HookForwarderOptions {
   resolveSessionName?: (sessionID: string) => Promise<string | undefined>;
   /** Injectable fetch for tests. */
   fetchImpl?: typeof fetch;
+  /** Central auth token (~/.openboss/central-token). Sent as
+   *  Authorization: Bearer on every Central HTTP call; omitted when empty. */
+  token?: string;
 }
 
 export type HookForwarder = (raw: unknown) => Promise<void>;
@@ -173,7 +176,13 @@ const HOOK_TIMEOUT_MS = 3_000;
 export function makeHookForwarder(opts: HookForwarderOptions): HookForwarder {
   const agent = opts.agent ?? "chatgpt";
   const sessionFile = opts.sessionFile ?? DEFAULT_SESSION_FILE;
+  const token = opts.token ?? "";
   const doFetch: typeof fetch = opts.fetchImpl ?? ((...args) => fetch(...args));
+  const authHeaders = (): Record<string, string> => {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (token.length > 0) headers["Authorization"] = `Bearer ${token}`;
+    return headers;
+  };
 
   return async (raw) => {
     try {
@@ -187,7 +196,7 @@ export function makeHookForwarder(opts: HookForwarderOptions): HookForwarder {
       // them.
       const shortcut = parseBossShortcut(hook.prompt);
       if (shortcut !== undefined) {
-        await applyShortcut(doFetch, opts.port, hook.sessionID, shortcut);
+        await applyShortcut(doFetch, opts.port, hook.sessionID, shortcut, authHeaders());
       }
 
       const name = opts.resolveSessionName === undefined
@@ -200,7 +209,7 @@ export function makeHookForwarder(opts: HookForwarderOptions): HookForwarder {
         `http://127.0.0.1:${opts.port}/api/bridge/hook?agent=${encodeURIComponent(agent)}`,
         {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: authHeaders(),
           body: JSON.stringify(body),
           signal: AbortSignal.timeout(HOOK_TIMEOUT_MS),
         },
@@ -217,6 +226,7 @@ async function applyShortcut(
   port: number,
   sessionID: string,
   shortcut: BossShortcut,
+  headers: Record<string, string>,
 ): Promise<void> {
   const body = shortcut.kind === "pause"
     ? { sessionID, paused: true }
@@ -224,7 +234,7 @@ async function applyShortcut(
   try {
     await doFetch(`http://127.0.0.1:${port}/api/session/update`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers,
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(HOOK_TIMEOUT_MS),
     });

@@ -140,6 +140,9 @@ export interface EyeIdentity {
   bridgeStartedAtMs: number;
   bridgeID: string;
   agent: string;
+  /** Plugin family name, "EYE" — mirrors protocol.go Name; Central's
+   *  compatibility gate keys on it (name equal + version >= minCompatible). */
+  name: string;
   version: string;
   project?: string;
   directory?: string;
@@ -163,6 +166,10 @@ export interface EyeManagerOptions {
   /** Host-provided socket factory; called on every (re)connect attempt. */
   createSocket: EyeSocketFactory;
   identity: EyeIdentity;
+  /** Central auth token read from ~/.openboss/central-token. Carried on the
+   *  Register frame as payload.token; empty/absent when the host could not
+   *  read the file (Central rejects and the plugin retries). */
+  authToken?: string;
   /** Heartbeat cadence. Default 12s. */
   heartbeatIntervalMs?: number;
   /** Request timeout for correlated request/response. Default 30s. */
@@ -777,6 +784,7 @@ export class EyeManager {
 
   private onSocketOpen(): void {
     const identity = this.opts.identity;
+    const authToken = this.opts.authToken;
     const payload: RegisterPayload = {
       bridgeInstanceID: identity.bridgeInstanceID,
       hostID: identity.hostID,
@@ -785,6 +793,7 @@ export class EyeManager {
       bridgeStartedAtMs: identity.bridgeStartedAtMs,
       bridgeID: identity.bridgeID,
       agent: identity.agent,
+      name: identity.name,
       version: identity.version,
       project: identity.project,
       directory: identity.directory,
@@ -797,6 +806,10 @@ export class EyeManager {
       bridgeProcessId: identity.bridgeProcessId,
       parentProcessId: identity.parentProcessId,
       startedAtUnixMs: identity.startedAtUnixMs,
+      // Only carry the token when the host actually read one; a missing file
+      // must NOT fabricate a value (Central rejects mismatches and the plugin
+      // retries with a real token).
+      ...(authToken !== undefined && authToken.length > 0 ? { token: authToken } : {}),
     };
     const ok = this.transport.send<RegisterPayload>({
       type: FRAME.Register,

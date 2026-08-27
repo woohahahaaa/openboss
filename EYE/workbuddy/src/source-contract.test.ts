@@ -49,6 +49,7 @@ describe("canonical _source manager", () => {
     bridgeStartedAtMs: 1731302400000,
     bridgeID: "host-src_1_1731302400000",
     agent: "workbuddy",
+    name: "EYE",
     version: "0.1.0",
   };
 

@@ -62,7 +62,7 @@ func writeManifest(t *testing.T, dir, agent string) {
 
 // TestSupportedAgents_discoversBridgeAndEye pins the dual-root discovery:
 // bridge/<agent>/manifest.json and EYE/<agent>/manifest.json are both
-// scanned, an agent present in both is listed once (bridge copy wins), and
+// scanned, an agent present in both is listed once (the EYE copy wins), and
 // the result stays sorted.
 func TestSupportedAgents_discoversBridgeAndEye(t *testing.T) {
 	exe := t.TempDir()
@@ -96,6 +96,24 @@ func TestSupportedAgents_eyeOnlyRepo(t *testing.T) {
 	}
 }
 
+// TestSupportedAgents_skipsUnderscoreDirs pins that underscore-prefixed
+// directories under a package root (_source, _compatible, ...) are shared
+// plumbing and never surface as supported agents, even when they contain a
+// manifest.json.
+func TestSupportedAgents_skipsUnderscoreDirs(t *testing.T) {
+	exe := t.TempDir()
+	writeManifest(t, filepath.Join(exe, "EYE", "_compatible"), "not-an-agent")
+	writeManifest(t, filepath.Join(exe, "EYE", "_source"), "not-an-agent")
+	writeManifest(t, filepath.Join(exe, "EYE", "eyetest"), "eyetest")
+	agents, err := SupportedAgents(testInput(t, exe))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(agents, []string{"eyetest"}) {
+		t.Fatalf("agents = %v, want [eyetest] (underscore dirs must be skipped)", agents)
+	}
+}
+
 // TestSupportedAgents_errorsWhenNoRoots pins that a repo with neither root
 // keeps the original ErrBridgeRootNotFound behavior.
 func TestSupportedAgents_errorsWhenNoRoots(t *testing.T) {
@@ -122,9 +140,10 @@ func TestSupportedAgents_setButInvalidBridgeOverrideNotMaskedByEye(t *testing.T)
 	}
 }
 
-// TestAgentDir_bridgeTakesPrecedenceOverEye pins bridge precedence: the same
-// agent in both roots resolves to its bridge directory.
-func TestAgentDir_bridgeTakesPrecedenceOverEye(t *testing.T) {
+// TestAgentDir_eyeTakesPrecedenceOverBridge pins EYE precedence: the same
+// agent in both roots resolves to its EYE directory, so an install can never
+// be rolled back to a stale bridge copy.
+func TestAgentDir_eyeTakesPrecedenceOverBridge(t *testing.T) {
 	exe := t.TempDir()
 	writeManifest(t, filepath.Join(exe, "bridge", "opencode"), "opencode")
 	writeManifest(t, filepath.Join(exe, "EYE", "opencode"), "opencode")
@@ -132,8 +151,45 @@ func TestAgentDir_bridgeTakesPrecedenceOverEye(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if dir != filepath.Join(exe, "EYE", "opencode") {
+		t.Fatalf("AgentDir = %q, want EYE copy %q", dir, filepath.Join(exe, "EYE", "opencode"))
+	}
+}
+
+// TestAgentDir_bridgeFallbackWithoutEye pins that an agent shipped only under
+// the bridge root still resolves there — the bridge root stays the
+// migration-period fallback when the EYE root is absent or lacks the agent.
+func TestAgentDir_bridgeFallbackWithoutEye(t *testing.T) {
+	exe := t.TempDir()
+	writeManifest(t, filepath.Join(exe, "bridge", "legacy"), "legacy")
+	dir, err := AgentDir(testInput(t, exe), "legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir != filepath.Join(exe, "bridge", "legacy") {
+		t.Fatalf("AgentDir = %q, want bridge copy %q", dir, filepath.Join(exe, "bridge", "legacy"))
+	}
+}
+
+// TestAgentDir_explicitBridgeDirOverridesEye pins that an explicitly set
+// OPENBOSS_BRIDGE_DIR keeps the bridge root first (explicit override beats
+// the EYE default), preserving the env-override semantics.
+func TestAgentDir_explicitBridgeDirOverridesEye(t *testing.T) {
+	exe := t.TempDir()
+	writeManifest(t, filepath.Join(exe, "bridge", "opencode"), "opencode")
+	writeManifest(t, filepath.Join(exe, "EYE", "opencode"), "opencode")
+	in := DetectInput{
+		HomeDir:    t.TempDir(),
+		WorkingDir: t.TempDir(),
+		ExeDir:     exe,
+		Env:        []string{"OPENBOSS_BRIDGE_DIR=" + filepath.Join(exe, "bridge")},
+	}
+	dir, err := AgentDir(in, "opencode")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if dir != filepath.Join(exe, "bridge", "opencode") {
-		t.Fatalf("AgentDir = %q, want bridge copy %q", dir, filepath.Join(exe, "bridge", "opencode"))
+		t.Fatalf("AgentDir = %q, want overridden bridge copy %q", dir, filepath.Join(exe, "bridge", "opencode"))
 	}
 }
 

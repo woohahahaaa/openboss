@@ -43,10 +43,14 @@ import { EYE_VERSION } from "./version.js";
 
 const DEFAULT_CENTRAL_PORT = 18799;
 const PORT_FILE = join(homedir(), ".openboss", "port");
+const TOKEN_FILE = join(homedir(), ".openboss", "central-token");
 const ENV_PORT = "OPENBOSS_PORT";
 /** Enable sanitized debug.info emission: OPENBOSS_EYE_DEBUG=1 */
 const ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 const AGENT_NAME = "openclaw";
+/** Plugin family name — Central's compatibility gate keys on it (protocol.go
+ *  RegisterPayload.Name, EYE/compatible/compatible.json). */
+const EYE_NAME = "EYE";
 const ABILITIES = [
   "events.active",
   "tools.boss",
@@ -223,6 +227,7 @@ function wireManager(api: OpenClawPluginApi, _bag: DisposeBag): EyeManager {
     bridgeStartedAtMs: registration.bridgeStartedAtMs,
     bridgeID: registration.bridgeID,
     agent: AGENT_NAME,
+    name: EYE_NAME,
     version: EYE_VERSION,
     directory: workspaceDir,
     abilities: [...ABILITIES],
@@ -235,6 +240,7 @@ function wireManager(api: OpenClawPluginApi, _bag: DisposeBag): EyeManager {
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
+    authToken: readCentralToken(),
     debug: isDebugEnabled(),
   });
   manager.start();
@@ -321,4 +327,18 @@ function parsePort(s: string): number | undefined {
   const n = Number.parseInt(s, 10);
   if (!Number.isInteger(n) || n < 1 || n > 65535) return undefined;
   return n;
+}
+
+/** Read the Central auth token (~/.openboss/central-token). Missing or
+ *  unreadable → empty string (the manager then registers without a token and
+ *  Central rejects, so the plugin reconnects later with a real token). */
+function readCentralToken(): string {
+  try {
+    return readFileSync(TOKEN_FILE, "utf8").trim();
+  } catch (err) {
+    console.error(
+      `[openboss] auth token missing: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return "";
+  }
 }

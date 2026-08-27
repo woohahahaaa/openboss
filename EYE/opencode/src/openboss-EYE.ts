@@ -30,10 +30,14 @@ import { EYE_VERSION } from "./version.js";
 
 const DEFAULT_CENTRAL_PORT = 18799;
 const PORT_FILE = join(homedir(), ".openboss", "port");
+const TOKEN_FILE = join(homedir(), ".openboss", "central-token");
 const ENV_PORT = "OPENBOSS_PORT";
 /** Enable sanitized debug.info emission: OPENBOSS_EYE_DEBUG=1 */
 const ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 const AGENT_NAME = "opencode";
+/** Plugin family name — Central's compatibility gate keys on it (protocol.go
+ *  RegisterPayload.Name, EYE/compatible/compatible.json). */
+const EYE_NAME = "EYE";
 const ABILITIES = [
   "events.active",
   "tools.boss",
@@ -77,6 +81,7 @@ export default async function OpenBossEyePlugin(
 ): Promise<OpenBossHooks> {
   const bag = new DisposeBag();
   const port = await discoverPort();
+  const authToken = readCentralToken();
   const wsURL = `ws://127.0.0.1:${port}/bridge`;
   const registration = createBridgeRegistrationIdentity("by_process");
   const identity: EyeIdentity = {
@@ -87,6 +92,7 @@ export default async function OpenBossEyePlugin(
     bridgeStartedAtMs: registration.bridgeStartedAtMs,
     bridgeID: registration.bridgeID,
     agent: AGENT_NAME,
+    name: EYE_NAME,
     version: EYE_VERSION,
     project: input.project.id,
     directory: input.directory,
@@ -106,6 +112,7 @@ export default async function OpenBossEyePlugin(
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
+    authToken,
     debug: isDebugEnabled(),
   });
   bag.add(() => manager.stop("plugin-dispose"));
@@ -208,6 +215,21 @@ function parsePort(s: string): number | undefined {
   const n = Number.parseInt(s, 10);
   if (!Number.isInteger(n) || n < 1 || n > 65535) return undefined;
   return n;
+}
+
+/** Read the Central auth token (~/.openboss/central-token). Missing or
+ *  unreadable → empty string (the manager then registers without a token and
+ *  Central rejects, so the plugin reconnects later with a real token). */
+function readCentralToken(): string {
+  try {
+    const raw = readFileSync(TOKEN_FILE, "utf8").trim();
+    return raw;
+  } catch (err) {
+    console.error(
+      `[openboss] auth token missing: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return "";
+  }
 }
 
 function discoverParentPid(): number {

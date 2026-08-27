@@ -66,6 +66,11 @@ export interface RegisterPayload {
   bridgeStartedAtMs: number;
   bridgeID: string;
   agent?: string;
+  /** Plugin family name, "EYE". Mirrors protocol.go Name string `json:"name"`.
+   *  Central's compatibility gate accepts the connection only when this
+   *  equals the compatible name and version >= minCompatible
+   *  (EYE/compatible/compatible.json). */
+  name: string;
   version: string;
   project?: string;
   directory?: string;
@@ -78,6 +83,10 @@ export interface RegisterPayload {
   parentProcessId?: number;
   startedAtUnixMs?: number;
   agentProcessPID?: number;
+  /** Central auth token (~/.openboss/central-token). Mirrors protocol.go
+   *  Token string `json:"token,omitempty"`. Absent when the plugin could not
+   *  read the token file — Central rejects the connection in that case. */
+  token?: string;
 }
 
 /** Mirror of protocol.go WelcomePayload. */

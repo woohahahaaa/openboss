@@ -39,12 +39,16 @@ import { EYE_VERSION } from "./version.js";
 
 export const AGENT_NAME = "workbuddy";
 export const BRIDGE_VERSION = EYE_VERSION;
+/** Plugin family name — Central's compatibility gate keys on it (protocol.go
+ *  RegisterPayload.Name, EYE/compatible/compatible.json). */
+const EYE_NAME = "EYE";
 
 const DEFAULT_CENTRAL_PORT = 18799;
 const DEFAULT_WORKBUDDY_PORT = 8321;
 const DEFAULT_WORKBUDDY_HOST = "127.0.0.1";
 const HEARTBEAT_INTERVAL_MS = 12_000;
 const PORT_FILE = join(homedir(), ".openboss", "port");
+const TOKEN_FILE = join(homedir(), ".openboss", "central-token");
 const ENV_PORT = "OPENBOSS_PORT";
 const ENV_WORKBUDDY_URL = "OPENBOSS_WORKBUDDY_URL";
 /** Enable sanitized debug.info emission: OPENBOSS_EYE_DEBUG=1 */
@@ -155,6 +159,7 @@ async function runBridge(): Promise<void> {
     bridgeStartedAtMs: registration.bridgeStartedAtMs,
     bridgeID: registration.bridgeID,
     agent: AGENT_NAME,
+    name: EYE_NAME,
     version: EYE_VERSION,
     directory,
     worktree: "",
@@ -173,6 +178,7 @@ async function runBridge(): Promise<void> {
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
+    authToken: readCentralToken(),
     debug: isDebugEnabled(),
   });
   bag.add(() => manager.stop("plugin-dispose"));
@@ -263,6 +269,7 @@ async function runStandalone(): Promise<void> {
     bridgeStartedAtMs: registration.bridgeStartedAtMs,
     bridgeID: registration.bridgeID,
     agent: AGENT_NAME,
+    name: EYE_NAME,
     version: EYE_VERSION,
     directory: process.cwd(),
     serverUrl: "http://127.0.0.1:8321",
@@ -272,6 +279,7 @@ async function runStandalone(): Promise<void> {
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
+    authToken: readCentralToken(),
   });
   manager.start();
   process.stderr.write(`[openboss-EYE] standalone: registered, exiting after 2s\n`);
@@ -299,6 +307,9 @@ async function runHookForwarder(): Promise<void> {
     const sessionID = typeof hook.session_id === "string" ? hook.session_id : "";
     if (sessionID === "") return;
     const port = await discoverPort();
+    const token = readCentralToken();
+    const authHeaders: Record<string, string> = { "content-type": "application/json" };
+    if (token.length > 0) authHeaders["Authorization"] = `Bearer ${token}`;
     const stringify = (v: unknown): string => {
       if (typeof v === "string") return v;
       if (v === undefined || v === null) return "";
@@ -310,7 +321,7 @@ async function runHookForwarder(): Promise<void> {
     };
     await fetch(`http://127.0.0.1:${port}/api/bridge/hook?agent=${encodeURIComponent(AGENT_NAME)}`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: authHeaders,
       body: JSON.stringify({
         hook_event_name: hook.hook_event_name ?? "",
         session_id: sessionID,
@@ -423,6 +434,20 @@ function parsePort(s: string): number | undefined {
   const n = Number.parseInt(s, 10);
   if (!Number.isInteger(n) || n < 1 || n > 65535) return undefined;
   return n;
+}
+
+/** Read the Central auth token (~/.openboss/central-token). Missing or
+ *  unreadable → empty string (the manager then registers without a token and
+ *  Central rejects, so the plugin reconnects later with a real token). */
+function readCentralToken(): string {
+  try {
+    return readFileSync(TOKEN_FILE, "utf8").trim();
+  } catch (err) {
+    console.error(
+      `[openboss] auth token missing: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return "";
+  }
 }
 
 function discoverParentPid(): number {

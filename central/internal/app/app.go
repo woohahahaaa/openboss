@@ -37,6 +37,7 @@
 //	wsserver.Server.Bridges()              -> []string
 //	wsserver.Server.Send(frameType string, payload any) error
 //	wsserver.Config.Port                   int
+//	wsserver.Config.Policy                 *pluginpolicy.Policy
 //	wsserver.Config.OnActive               func(protocol.ActivePayload)
 //	wsserver.Config.OnPause               func(protocol.PausePayload)
 //	wsserver.Config.OnCommand             func(protocol.CommandPayload)
@@ -52,6 +53,8 @@
 //	debuglog.Log.Append(debuglog.DebugEvent)  -> non-blocking, sanitizing store
 //	debuglog.Log.List(limit int)              -> []debuglog.DebugEvent, newest first
 //	debuglog.Log.Subscribe()                  -> (<-chan debuglog.DebugEvent, func())
+//
+//	pluginpolicy.Load()                  -> (*pluginpolicy.Policy, error)
 package app
 
 import (
@@ -78,6 +81,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/woohahahaaa/wogo/central/internal/activitylog"
+	"github.com/woohahahaaa/wogo/central/internal/auth"
 	"github.com/woohahahaaa/wogo/central/internal/config"
 	"github.com/woohahahaaa/wogo/central/internal/debuglog"
 	"github.com/woohahahaaa/wogo/central/internal/installer"
@@ -85,6 +89,7 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/monitor"
 	"github.com/woohahahaaa/wogo/central/internal/notifications"
 	"github.com/woohahahaaa/wogo/central/internal/overrides"
+	"github.com/woohahahaaa/wogo/central/internal/pluginpolicy"
 	"github.com/woohahahaaa/wogo/central/internal/poller"
 	"github.com/woohahahaaa/wogo/central/internal/port"
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
@@ -134,6 +139,26 @@ func bindHookSource(binder hookSourceBinder, sessionID, agent, directory string,
 		binder.SetSessionDir(sessionID, directory)
 	}
 	binder.SetSessionAgent(sessionID, agent)
+}
+
+// requestAuthToken extracts the shared OpenBoss auth token from a request,
+// preferring the Authorization: Bearer header and falling back to the
+// X-OpenBoss-Token header.
+func requestAuthToken(r *http.Request) string {
+	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		return strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
+	}
+	return strings.TrimSpace(r.Header.Get("X-OpenBoss-Token"))
+}
+
+// requireAuthToken reports whether the request carries the expected shared
+// token. An empty expected token disables the check (unconfigured servers
+// accept every hook, preserving legacy behavior).
+func requireAuthToken(r *http.Request, authToken string) bool {
+	if authToken == "" {
+		return true
+	}
+	return requestAuthToken(r) == authToken
 }
 
 // Run is the top-level entry point. It dispatches on the leading positional
@@ -288,6 +313,30 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// restart keeps the chosen state; default is on.
 	mon := monitor.New(statepath.Path(home, "monitor.json"))
 
+	// 4f. Shared plugin auth token. Generated once and persisted at
+	// ~/.openboss/central-token (0600); new-style plugins read it at startup
+	// and carry it in their register frames and hook requests. Old plugins
+	// never learned the token, so the server's token checks refuse them —
+	// version control by construction. The file is read back unchanged on
+	// restart so connected plugins do not all need to re-authenticate.
+	tokenPath := statepath.Path(home, auth.FileName)
+	authToken, err := auth.LoadOrCreate(tokenPath)
+	if err != nil {
+		return fmt.Errorf("init auth token: %w", err)
+	}
+	logf("auth token ready: %s", tokenPath)
+
+	// 4g. Sealed plugin identity/version policy (OpenBoss security gate step
+	// 2). Compiled into the binary via go:embed from
+	// EYE/compatible/compatible.json (the Makefile copies it here before
+	// building), so a user cannot edit what a plugin must satisfy. A malformed
+	// policy refuses startup: Central must never run without an enforced gate.
+	pp, err := pluginpolicy.Load()
+	if err != nil {
+		return fmt.Errorf("load plugin policy: %w", err)
+	}
+	logf("plugin policy: name=%s minCompatible=%s", pp.Name, pp.MinCompatible)
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -301,6 +350,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	var ws *wsserver.Server
 	ws = wsserver.New(wsserver.Config{
 		Port:                       listenPort,
+		AuthToken:                  authToken,
+		Policy:                     pp,
 		OwnerDisconnectDebounceSec: cfg.OwnerDisconnectDebounceSec,
 		OwnerObservationStaleSec:   cfg.OwnerObservationStaleSec,
 		DebugLog:                   dl,
@@ -449,6 +500,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		// Shared-token gate: only a plugin that knows ~/.openboss/central-token
+		// may inject hook events. Old plugins without the token get 401.
+		if !requireAuthToken(r, authToken) {
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
 		agent := r.URL.Query().Get("agent")

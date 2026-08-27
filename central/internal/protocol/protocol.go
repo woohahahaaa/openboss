@@ -124,6 +124,14 @@ type Envelope struct {
 
 // RegisterPayload is sent by Bridge on connect.
 type RegisterPayload struct {
+	// Token is the shared OpenBoss auth token read from
+	// ~/.openboss/central-token. New-style plugins carry it so Central can
+	// reject old plugins (which never learned the token) at the door.
+	Token string `json:"token,omitempty"`
+	// Name is the plugin identity the register frame claims. Central's sealed
+	// compatibility policy (pluginpolicy) requires it to exactly equal the
+	// policy name, and its Version to be >= the policy's minCompatible.
+	Name              string       `json:"name"`
 	BridgeInstanceID  string       `json:"bridgeInstanceID"`
 	HostID            HostID       `json:"hostID"`
 	GroupingMode      GroupingMode `json:"groupingMode"`

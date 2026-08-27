@@ -17,6 +17,8 @@ help:
 build: central bridge
 
 central:
+	cd EYE/_compatible && bun run validate.mjs
+	cp EYE/_compatible/compatible.json central/internal/pluginpolicy/compatible.json
 	cd central && go build -o ../bin/boss .
 
 bridge:

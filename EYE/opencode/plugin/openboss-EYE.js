@@ -1347,6 +1347,7 @@ class EyeManager {
   }
   onSocketOpen() {
     const identity = this.opts.identity;
+    const authToken = this.opts.authToken;
     const payload = {
       bridgeInstanceID: identity.bridgeInstanceID,
       hostID: identity.hostID,
@@ -1355,6 +1356,7 @@ class EyeManager {
       bridgeStartedAtMs: identity.bridgeStartedAtMs,
       bridgeID: identity.bridgeID,
       agent: identity.agent,
+      name: identity.name,
       version: identity.version,
       project: identity.project,
       directory: identity.directory,
@@ -1366,7 +1368,8 @@ class EyeManager {
       agentProcessPID: identity.agentProcessPID,
       bridgeProcessId: identity.bridgeProcessId,
       parentProcessId: identity.parentProcessId,
-      startedAtUnixMs: identity.startedAtUnixMs
+      startedAtUnixMs: identity.startedAtUnixMs,
+      ...authToken !== undefined && authToken.length > 0 ? { token: authToken } : {}
     };
     const ok = this.transport.send({
       type: FRAME.Register,
@@ -1787,9 +1790,11 @@ var EYE_VERSION = "0.1.0";
 // src/openboss-EYE.ts
 var DEFAULT_CENTRAL_PORT = 18799;
 var PORT_FILE = join2(homedir2(), ".openboss", "port");
+var TOKEN_FILE = join2(homedir2(), ".openboss", "central-token");
 var ENV_PORT = "OPENBOSS_PORT";
 var ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 var AGENT_NAME = "opencode";
+var EYE_NAME = "EYE";
 var ABILITIES = [
   "events.active",
   "tools.boss",
@@ -1803,6 +1808,7 @@ var ABILITIES = [
 async function OpenBossEyePlugin(input) {
   const bag = new DisposeBag;
   const port = await discoverPort();
+  const authToken = readCentralToken();
   const wsURL = `ws://127.0.0.1:${port}/bridge`;
   const registration = createBridgeRegistrationIdentity("by_process");
   const identity = {
@@ -1813,6 +1819,7 @@ async function OpenBossEyePlugin(input) {
     bridgeStartedAtMs: registration.bridgeStartedAtMs,
     bridgeID: registration.bridgeID,
     agent: AGENT_NAME,
+    name: EYE_NAME,
     version: EYE_VERSION,
     project: input.project.id,
     directory: input.directory,
@@ -1829,6 +1836,7 @@ async function OpenBossEyePlugin(input) {
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
+    authToken,
     debug: isDebugEnabled()
   });
   bag.add(() => manager.stop("plugin-dispose"));
@@ -1919,6 +1927,15 @@ function parsePort(s) {
   if (!Number.isInteger(n) || n < 1 || n > 65535)
     return;
   return n;
+}
+function readCentralToken() {
+  try {
+    const raw = readFileSync2(TOKEN_FILE, "utf8").trim();
+    return raw;
+  } catch (err) {
+    console.error(`[openboss] auth token missing: ${err instanceof Error ? err.message : String(err)}`);
+    return "";
+  }
 }
 function discoverParentPid() {
   if (process.platform === "linux") {

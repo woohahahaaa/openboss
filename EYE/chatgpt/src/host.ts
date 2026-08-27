@@ -5,12 +5,14 @@
 
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { EyeSocket } from "./manager.js";
 
 export const DEFAULT_CENTRAL_PORT = 18799;
 const PORT_FILE = join(homedir(), ".openboss", "port");
+const TOKEN_FILE = join(homedir(), ".openboss", "central-token");
 const ENV_PORT = "OPENBOSS_PORT";
 const ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 
@@ -57,6 +59,20 @@ export function toEyeSocket(ws: WebSocket): EyeSocket {
 
 export function isDebugEnabled(): boolean {
   return process.env[ENV_DEBUG] === "1";
+}
+
+/** Read the Central auth token (~/.openboss/central-token). Missing or
+ *  unreadable → empty string (the manager then registers without a token and
+ *  Central rejects, so the plugin reconnects later with a real token). */
+export function readCentralToken(): string {
+  try {
+    return readFileSync(TOKEN_FILE, "utf8").trim();
+  } catch (err) {
+    console.error(
+      `[openboss] auth token missing: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return "";
+  }
 }
 
 export async function discoverPort(): Promise<number> {

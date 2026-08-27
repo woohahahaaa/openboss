@@ -26,6 +26,7 @@ import (
 
 	"github.com/woohahahaaa/wogo/central/internal/activitylog"
 	"github.com/woohahahaaa/wogo/central/internal/debuglog"
+	"github.com/woohahahaaa/wogo/central/internal/pluginpolicy"
 	"github.com/woohahahaaa/wogo/central/internal/port"
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 )
@@ -106,6 +107,24 @@ type Config struct {
 	// is disabled by default, so business handling is never changed or
 	// deferred.
 	DebugLog *debuglog.Log
+
+	// AuthToken is the shared OpenBoss plugin auth token. When non-empty every
+	// register frame must carry it (payload.token == AuthToken); a bridge that
+	// registers without it or with a wrong one is rejected with an
+	// "auth.rejected" error frame and its connection is closed before it ever
+	// becomes active. Empty disables the check, keeping unconfigured servers
+	// and existing tests byte-for-byte compatible.
+	AuthToken string
+
+	// Policy is the sealed plugin identity/version compatibility policy
+	// (pluginpolicy). When non-nil every register frame is checked after the
+	// auth gate: the payload name must exactly equal policy.Name and its
+	// version must not be below policy.MinCompatible; a mismatch is refused
+	// with an "identity.mismatch" or "version.incompatible" error frame and
+	// the connection is closed before it ever becomes active. Nil disables the
+	// check, keeping unconfigured servers and existing tests byte-for-byte
+	// compatible.
+	Policy *pluginpolicy.Policy
 }
 
 type ServingBridgeActivity struct {
@@ -1660,6 +1679,43 @@ func (s *Server) handleRegister(c *conn, env protocol.Envelope) {
 	if err := decode(env, &p); err != nil {
 		_ = c.send(errorEnvelope("bad_register", err.Error()))
 		return
+	}
+	// Auth gate: an old plugin that never learned the shared token registers
+	// without payload.token and is refused here — it is never added to the
+	// active set, never welcomed, and never triggers OnRegister.
+	if s.cfg.AuthToken != "" && p.Token != s.cfg.AuthToken {
+		_ = c.send(errorEnvelope("auth.rejected", "invalid or missing auth token"))
+		_ = c.close()
+		return
+	}
+	// Identity/version gate: Central holds the compatibility policy alone
+	// (compiled into the binary), so a plugin cannot talk its way past it.
+	// First the name must exactly match the policy's; then the version must
+	// not fall below the policy's minimum. Either failure is refused exactly
+	// like an auth rejection — never active, never welcomed, never OnRegister.
+	if s.cfg.Policy != nil {
+		if p.Name != s.cfg.Policy.Name {
+			detail := fmt.Sprintf("plugin name mismatch: got %s want %s", p.Name, s.cfg.Policy.Name)
+			_ = c.send(errorEnvelope("identity.mismatch", detail))
+			s.captureVersionGate(c, p, "identity.mismatch", detail)
+			_ = c.close()
+			return
+		}
+		version, ok := pluginpolicy.ParseVersion(p.Version)
+		if !ok {
+			detail := fmt.Sprintf("plugin version %s is not a valid x.y.z version", p.Version)
+			_ = c.send(errorEnvelope("version.incompatible", detail))
+			s.captureVersionGate(c, p, "version.incompatible", detail)
+			_ = c.close()
+			return
+		}
+		if pluginpolicy.Compare(version, s.cfg.Policy.MinCompatible) < 0 {
+			detail := fmt.Sprintf("plugin version %s below minCompatible %s", p.Version, s.cfg.Policy.MinCompatible)
+			_ = c.send(errorEnvelope("version.incompatible", detail))
+			s.captureVersionGate(c, p, "version.incompatible", detail)
+			_ = c.close()
+			return
+		}
 	}
 	if p.Agent == "" {
 		_ = c.send(errorEnvelope("bad_register", "agent is required"))

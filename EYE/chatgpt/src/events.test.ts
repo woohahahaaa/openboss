@@ -168,6 +168,46 @@ describe("makeHookForwarder", () => {
     await expect(forwarder({ hook_event_name: "Stop", session_id: "S1" })).resolves.toBeUndefined();
   });
 
+  test("posts with Authorization: Bearer when a token is configured", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "eye-events-"));
+    const sessionFile = join(dir, "session.json");
+    const headersSeen: Array<Record<string, string>> = [];
+    const forwarder = makeHookForwarder({
+      port: 18799,
+      sessionFile,
+      token: "0123456789abcdef0123456789abcdef",
+      fetchImpl: (async (_url: string, init?: RequestInit) => {
+        headersSeen.push((init?.headers ?? {}) as Record<string, string>);
+        return {} as Response;
+      }) as unknown as typeof fetch,
+    });
+    await forwarder({ hook_event_name: "Stop", session_id: "S3" });
+    expect(headersSeen.length).toBeGreaterThan(0);
+    for (const headers of headersSeen) {
+      expect(headers["Authorization"]).toBe("Bearer 0123456789abcdef0123456789abcdef");
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("omits the Authorization header when no token is configured", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "eye-events-"));
+    const sessionFile = join(dir, "session.json");
+    const headersSeen: Array<Record<string, string>> = [];
+    const forwarder = makeHookForwarder({
+      port: 18799,
+      sessionFile,
+      fetchImpl: (async (_url: string, init?: RequestInit) => {
+        headersSeen.push((init?.headers ?? {}) as Record<string, string>);
+        return {} as Response;
+      }) as unknown as typeof fetch,
+    });
+    await forwarder({ hook_event_name: "Stop", session_id: "S4" });
+    for (const headers of headersSeen) {
+      expect(headers["Authorization"]).toBeUndefined();
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   test("a session-less hook is ignored entirely", async () => {
     const dir = mkdtempSync(join(tmpdir(), "eye-events-"));
     const sessionFile = join(dir, "session.json");
