@@ -5,31 +5,31 @@ import {
     clearSessionTestLog,
     fetchSessionTestLog,
     type SessionTestEntry,
-    type ServingBridge,
+    type ServingEye,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 
 const POLL_MS = 1000;
 
-function servingBridgeState(bridge: ServingBridge | undefined): string {
-    if (!bridge) return 'unowned';
-    if (bridge.connectionState === 'connected') return 'connected';
-    if (bridge.graceState) return bridge.graceState;
-    if (bridge.connectionState === 'disconnected') return 'stale';
+function servingEyeState(eye: ServingEye | undefined): string {
+    if (!eye) return 'unowned';
+    if (eye.connectionState === 'connected') return 'connected';
+    if (eye.graceState) return eye.graceState;
+    if (eye.connectionState === 'disconnected') return 'stale';
     return 'unowned';
 }
 
-function servingBridgeSummary(bridge: ServingBridge | undefined): string {
-    if (!bridge) return '未分配';
+function servingEyeSummary(eye: ServingEye | undefined): string {
+    if (!eye) return '未分配';
     return [
-        bridge.agent || '—',
-        hostLabel(bridge.location, bridge.hostID),
-        bridge.bridgeID || '—',
-        bridge.pid ? `PID ${bridge.pid}` : 'PID —',
+        eye.agent || '—',
+        hostLabel(eye.location, eye.hostID),
+        eye.eyeID || '—',
+        eye.pid ? `PID ${eye.pid}` : 'PID —',
     ].join(' · ');
 }
 
-/** Backend `serving_bridge_*` action keys → Chinese labels; legacy `owner_*` keys map too. */
+/** Backend `serving_eye_*` action keys → Chinese labels; legacy `owner_*` keys map too. */
 const SESSION_ACTION_LABELS: Readonly<Record<string, string>> = {
     claimed: '认领',
     switched: '切换',
@@ -47,9 +47,9 @@ const SESSION_ACTION_LABELS: Readonly<Record<string, string>> = {
 };
 
 function sessionActionLabel(action: string): string {
-    const match = action.match(/^(?:owner|serving_bridge)_(.+)$/);
+    const match = action.match(/^(?:owner|serving_eye)_(.+)$/);
     if (!match) return action;
-    return `专属 Bridge ${SESSION_ACTION_LABELS[match[1]] ?? match[1]}`;
+    return `配对的 openboss-EYE ${SESSION_ACTION_LABELS[match[1]] ?? match[1]}`;
 }
 
 function formatTimestamp(ts: number): string {
@@ -59,7 +59,7 @@ function formatTimestamp(ts: number): string {
 }
 
 /**
- * "Session 测试" panel — drive a pinned session through the bridge and watch
+ * "Session 测试" panel — drive a pinned session through the eye and watch
  * the classified event log live. Rendered inline inside the session detail
  * modal (no longer a standalone overlay). The session info is captured once
  * from `node` and locked for the whole test; it never re-fetches the activity
@@ -79,7 +79,7 @@ export function TestSessionPanel({ node }: { node: SheetNode }) {
     // new entries snap the view to the top; once the user scrolls away the
     // position is left untouched.
     const pinnedRef = useRef(true);
-    const currentBridge = entries.length > 0 ? entries[entries.length - 1].servingBridge : undefined;
+    const currentEye = entries.length > 0 ? entries[entries.length - 1].servingEye : undefined;
 
     useEffect(() => {
         let cancelled = false;
@@ -145,15 +145,15 @@ export function TestSessionPanel({ node }: { node: SheetNode }) {
 
     return (
         <>
-            <div className="wg-serving-bridge" data-testid="session-serving-bridge">
-                <div className="wg-serving-bridge-head">
-                    <span className="wg-test-log-title">Session 当前专属 Bridge</span>
-                    <span className={`wg-serving-bridge-state wg-serving-bridge-state-${servingBridgeState(currentBridge)}`}>
-                        {servingBridgeState(currentBridge)}
+            <div className="wg-serving-eye" data-testid="session-serving-eye">
+                <div className="wg-serving-eye-head">
+                    <span className="wg-test-log-title">Session 当前配对 openboss-EYE</span>
+                    <span className={`wg-serving-eye-state wg-serving-eye-state-${servingEyeState(currentEye)}`}>
+                        {servingEyeState(currentEye)}
                     </span>
                 </div>
                 <div className="wg-session-id"><span>Session ID</span><code>{node.sessionID}</code></div>
-                <div className="wg-serving-bridge-value">{servingBridgeSummary(currentBridge)}</div>
+                <div className="wg-serving-eye-value">{servingEyeSummary(currentEye)}</div>
             </div>
             <div className="wg-test-log-head">
                 <span className="wg-test-log-title">实时事件日志</span>

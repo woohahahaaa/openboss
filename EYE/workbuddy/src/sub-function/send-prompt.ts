@@ -1,7 +1,7 @@
 // WorkBuddy host implementation of capability "send.prompt" (EYE/Debug.md §3):
 // an explicit task/message command. Success = the agent accepted the command,
 // not that the downstream task completed. The message is injected via the
-// cbc --serve control plane, exactly like bridge/workbuddy.
+// cbc --serve control plane, exactly like _legacy/workbuddy.
 
 import { getWorkBuddyHostContext } from "../workbuddy-context.js";
 import type {

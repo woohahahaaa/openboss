@@ -30,11 +30,11 @@ func TestBindHookSource_binds_complete_registered_identity(t *testing.T) {
 	// Given
 	binder := &hookSourceBinderFake{bound: true}
 	source := protocol.HookSource{
-		HostID:            "host-1",
-		BridgeID:          "host-1_123_456",
-		BridgePID:         123,
-		BridgeStartedAtMs: 456,
-		AgentProcessPID:   ptr(789),
+		HostID:          "host-1",
+		EyeID:           "host-1_123_456",
+		EyePID:          123,
+		EyeStartedAtMs:  456,
+		AgentProcessPID: ptr(789),
 	}
 
 	// When
@@ -45,7 +45,7 @@ func TestBindHookSource_binds_complete_registered_identity(t *testing.T) {
 		t.Fatalf("bound source = %#v, want session and source identity", binder)
 	}
 	if binder.directory != "" || binder.agent != "" {
-		t.Fatalf("complete source must not fall back to arbitrary bridge metadata: %#v", binder)
+		t.Fatalf("complete source must not fall back to arbitrary eye metadata: %#v", binder)
 	}
 }
 
@@ -68,14 +68,14 @@ func TestBindHookSource_preserves_legacy_directory_and_agent_fallback(t *testing
 func TestBindHookSource_does_not_fallback_when_claim_is_unregistered(t *testing.T) {
 	// Given
 	binder := &hookSourceBinderFake{}
-	source := protocol.HookSource{HostID: "host-1", BridgeID: "host-1_123_456", BridgePID: 123, BridgeStartedAtMs: 456}
+	source := protocol.HookSource{HostID: "host-1", EyeID: "host-1_123_456", EyePID: 123, EyeStartedAtMs: 456}
 
 	// When
 	bindHookSource(binder, "session-1", "chatgpt", "/workspace", source)
 
 	// Then
 	if binder.directory != "" || binder.agent != "" {
-		t.Fatalf("unregistered source must not fall back to arbitrary bridge metadata: %#v", binder)
+		t.Fatalf("unregistered source must not fall back to arbitrary eye metadata: %#v", binder)
 	}
 }
 

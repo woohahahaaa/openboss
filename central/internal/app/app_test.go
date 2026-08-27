@@ -27,57 +27,57 @@ func TestStateAndSelectEndpointsExposeExactGroups(t *testing.T) {
 	registerSelectHandler(ws)
 	httpServer := httptest.NewServer(ws.Handler())
 	defer httpServer.Close()
-	bridge, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(httpServer.URL, "http")+"/bridge", nil)
+	eye, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(httpServer.URL, "http")+"/eye", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer bridge.Close()
-	reg := protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-a", BridgeID: "bridge-a", BridgeInstanceID: "instance-a", BridgeProcessId: 321}
+	defer eye.Close()
+	reg := protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-a", EyeID: "eye-a", EyeInstanceID: "instance-a", EyeProcessId: 321}
 	payload, err := json.Marshal(reg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := bridge.WriteJSON(protocol.Envelope{Type: protocol.FrameRegister, TS: protocol.Now(), Payload: payload}); err != nil {
+	if err := eye.WriteJSON(protocol.Envelope{Type: protocol.FrameRegister, TS: protocol.Now(), Payload: payload}); err != nil {
 		t.Fatal(err)
 	}
 	var welcome protocol.Envelope
-	if err := bridge.ReadJSON(&welcome); err != nil {
+	if err := eye.ReadJSON(&welcome); err != nil {
 		t.Fatal(err)
 	}
-	localBridge, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(httpServer.URL, "http")+"/bridge", nil)
+	localEye, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(httpServer.URL, "http")+"/eye", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer localBridge.Close()
+	defer localEye.Close()
 	localPayload, err := json.Marshal(protocol.RegisterPayload{
-		Agent: "opencode", HostID: "local", BridgeID: "local-stable", BridgeInstanceID: "local-connection",
-		BridgeProcessId: 100,
+		Agent: "opencode", HostID: "local", EyeID: "local-stable", EyeInstanceID: "local-connection",
+		EyeProcessId: 100,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := localBridge.WriteJSON(protocol.Envelope{Type: protocol.FrameRegister, TS: protocol.Now(), Payload: localPayload}); err != nil {
+	if err := localEye.WriteJSON(protocol.Envelope{Type: protocol.FrameRegister, TS: protocol.Now(), Payload: localPayload}); err != nil {
 		t.Fatal(err)
 	}
-	if err := localBridge.ReadJSON(&welcome); err != nil {
+	if err := localEye.ReadJSON(&welcome); err != nil {
 		t.Fatal(err)
 	}
-	remoteBridge, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(httpServer.URL, "http")+"/bridge", nil)
+	remoteEye, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(httpServer.URL, "http")+"/eye", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer remoteBridge.Close()
+	defer remoteEye.Close()
 	remotePayload, err := json.Marshal(protocol.RegisterPayload{
-		Agent: "opencode", HostID: "host-b", BridgeID: "remote-stable", BridgeInstanceID: "remote-connection",
-		BridgeProcessId: 200,
+		Agent: "opencode", HostID: "host-b", EyeID: "remote-stable", EyeInstanceID: "remote-connection",
+		EyeProcessId: 200,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := remoteBridge.WriteJSON(protocol.Envelope{Type: protocol.FrameRegister, TS: protocol.Now(), Payload: remotePayload}); err != nil {
+	if err := remoteEye.WriteJSON(protocol.Envelope{Type: protocol.FrameRegister, TS: protocol.Now(), Payload: remotePayload}); err != nil {
 		t.Fatal(err)
 	}
-	if err := remoteBridge.ReadJSON(&welcome); err != nil {
+	if err := remoteEye.ReadJSON(&welcome); err != nil {
 		t.Fatal(err)
 	}
 	res, err := http.Get(httpServer.URL + "/api/state")
@@ -87,27 +87,27 @@ func TestStateAndSelectEndpointsExposeExactGroups(t *testing.T) {
 	defer res.Body.Close()
 	var state struct {
 		Agents map[string]struct {
-			SelectedPID     int                            `json:"selectedPID"`
-			SelectedBridges []wsserver.BridgeSummary       `json:"selectedBridges"`
-			Bridges         []wsserver.BridgeSummary       `json:"bridges"`
-			Groups          []wsserver.RuntimeGroupSummary `json:"groups"`
+			SelectedPID  int                            `json:"selectedPID"`
+			SelectedEyes []wsserver.EyeSummary          `json:"selectedEyes"`
+			Eyes         []wsserver.EyeSummary          `json:"eyes"`
+			Groups       []wsserver.RuntimeGroupSummary `json:"groups"`
 		} `json:"agents"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&state); err != nil {
 		t.Fatal(err)
 	}
 	agent := state.Agents["chatgpt"]
-	if agent.SelectedPID != 0 || len(agent.SelectedBridges) != 1 {
+	if agent.SelectedPID != 0 || len(agent.SelectedEyes) != 1 {
 		t.Fatalf("state selection = %+v", agent)
 	}
-	if agent.SelectedBridges[0].GroupID != "host-a" || agent.Bridges[0].HostID != "host-a" || agent.Groups[0].GroupID != "host-a" {
+	if agent.SelectedEyes[0].GroupID != "host-a" || agent.Eyes[0].HostID != "host-a" || agent.Groups[0].GroupID != "host-a" {
 		t.Fatalf("state identity = %+v", agent)
 	}
-	if agent.Bridges[0].BridgeID != "bridge-a" || agent.SelectedBridges[0].BridgeID != "bridge-a" {
-		t.Fatalf("state bridge IDs = bridges:%+v selected:%+v, want stable bridge-a", agent.Bridges, agent.SelectedBridges)
+	if agent.Eyes[0].EyeID != "eye-a" || agent.SelectedEyes[0].EyeID != "eye-a" {
+		t.Fatalf("state eye IDs = eyes:%+v selected:%+v, want stable eye-a", agent.Eyes, agent.SelectedEyes)
 	}
 	opencode := state.Agents["opencode"]
-	if opencode.SelectedPID != 100 || len(opencode.SelectedBridges) != 1 || opencode.SelectedBridges[0].GroupID != "local" || opencode.SelectedBridges[0].PID != 100 {
+	if opencode.SelectedPID != 100 || len(opencode.SelectedEyes) != 1 || opencode.SelectedEyes[0].GroupID != "local" || opencode.SelectedEyes[0].PID != 100 {
 		t.Fatalf("opencode selected runtime = %+v, want deterministic local process 100", opencode)
 	}
 	selectRes, err := http.Post(httpServer.URL+"/api/select", "application/json", bytes.NewBufferString(`{"agent":"chatgpt","location":"lan","pid":321}`))
@@ -142,10 +142,10 @@ func newTestSheet(t *testing.T) (*sheet.Sheet, *overrides.Store, chan string) {
 	return sh, ov, make(chan string, 8)
 }
 
-// TestHandleCommandPauseAlias asserts `/wogo pause` and `/wogo p` pause the
+// TestHandleCommandStopAlias asserts `/wogo stop` and `/wogo p` stop the
 // session instead of being parsed as minutes, and push no error.
-func TestHandleCommandPauseAlias(t *testing.T) {
-	for _, args := range []string{"pause", "p"} {
+func TestHandleCommandStopAlias(t *testing.T) {
+	for _, args := range []string{"stop", "p"} {
 		sh, ov, errCh := newTestSheet(t)
 		sh.UpsertActive("S1", nil, protocol.Now())
 
@@ -155,8 +155,8 @@ func TestHandleCommandPauseAlias(t *testing.T) {
 		if !ok {
 			t.Fatalf("args %q: session missing from sheet", args)
 		}
-		if n.PausedAt == 0 {
-			t.Fatalf("args %q: session not paused", args)
+		if n.StoppedAt == 0 {
+			t.Fatalf("args %q: session not stopped", args)
 		}
 		select {
 		case msg := <-errCh:
@@ -167,8 +167,8 @@ func TestHandleCommandPauseAlias(t *testing.T) {
 }
 
 // TestHandleCommandNumericMinutes asserts a numeric /wogo argument sets the
-// quiet override and pauses the session (pause-style abort: threshold applied,
-// monitoring paused until the next user message revives it).
+// quiet override and stops the session (stop-style abort: threshold applied,
+// monitoring stopped until the next user message revives it).
 func TestHandleCommandNumericMinutes(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
 	sh.UpsertActive("S1", nil, protocol.Now())
@@ -182,8 +182,8 @@ func TestHandleCommandNumericMinutes(t *testing.T) {
 	if !ok || n.QuietSeconds != 1800 {
 		t.Fatalf("QuietSeconds = %d, ok=%v; want 1800, true", n.QuietSeconds, ok)
 	}
-	if n.PausedAt == 0 {
-		t.Fatal("numeric /wogo must pause (pause-style abort)")
+	if n.StoppedAt == 0 {
+		t.Fatal("numeric /wogo must stop (stop-style abort)")
 	}
 	select {
 	case msg := <-errCh:
@@ -192,18 +192,18 @@ func TestHandleCommandNumericMinutes(t *testing.T) {
 	}
 }
 
-func TestHandleCommandNumericPausesOrKeepsSickAndResetsReminderEpisode(t *testing.T) {
+func TestHandleCommandNumericStopsOrKeepsSickAndResetsReminderEpisode(t *testing.T) {
 	cases := []struct {
 		name  string
 		state string
 		want  string
 	}{
-		// A paused session stays paused (pause-style abort re-pauses).
-		{name: "paused stays paused", state: sheet.StatePaused, want: sheet.StatePaused},
-		// An errored session is paused by the command.
-		{name: "error becomes paused", state: sheet.StateError, want: sheet.StatePaused},
-		// A sick session must NOT be downgraded to a normal paused state: sheet
-		// protects sick nodes (abnormal stop) from being promoted to pause.
+		// A stopped session stays stopped (stop-style abort re-stops).
+		{name: "stopped stays stopped", state: sheet.StateStopped, want: sheet.StateStopped},
+		// An errored session is stopped by the command.
+		{name: "error becomes stopped", state: sheet.StateError, want: sheet.StateStopped},
+		// A sick session must NOT be downgraded to a normal stopped state: sheet
+		// protects sick nodes (abnormal stop) from being promoted to stop.
 		{name: "sick stays sick", state: sheet.StateSick, want: sheet.StateSick},
 	}
 	for _, tc := range cases {
@@ -211,8 +211,8 @@ func TestHandleCommandNumericPausesOrKeepsSickAndResetsReminderEpisode(t *testin
 			sh, ov, errCh := newTestSheet(t)
 			sh.UpsertActive("S1", nil, 1000)
 			switch tc.state {
-			case sheet.StatePaused:
-				sh.Pause("S1", 1100)
+			case sheet.StateStopped:
+				sh.Stop("S1", 1100)
 			case sheet.StateError:
 				sh.MarkInactivityError("S1")
 			case sheet.StateSick:
@@ -265,8 +265,8 @@ func TestHandleCommandInvalidMinutes(t *testing.T) {
 	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: "abc"}, sh, ov, 300, errCh)
 
 	n, ok := sh.Find("S1")
-	if !ok || n.PausedAt != 0 {
-		t.Fatal("invalid /wogo argument must not pause")
+	if !ok || n.StoppedAt != 0 {
+		t.Fatal("invalid /wogo argument must not stop")
 	}
 	select {
 	case <-errCh:
@@ -281,11 +281,11 @@ func TestHandleCommandRejectsLegacyWogo(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
 	sh.UpsertActive("S1", nil, protocol.Now())
 
-	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "pause"}, sh, ov, 300, errCh)
+	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "stop"}, sh, ov, 300, errCh)
 
 	n, ok := sh.Find("S1")
-	if !ok || n.PausedAt != 0 {
-		t.Fatal("non-wogo command must not pause")
+	if !ok || n.StoppedAt != 0 {
+		t.Fatal("non-wogo command must not stop")
 	}
 	select {
 	case msg := <-errCh:
@@ -295,7 +295,7 @@ func TestHandleCommandRejectsLegacyWogo(t *testing.T) {
 }
 
 // TestHandleCommandReturnsAppliedFlag asserts the /wogo command result tells
-// the caller whether an abort should be sent to the model: pause/p and numeric
+// the caller whether an abort should be sent to the model: stop/p and numeric
 // overrides apply (true), invalid parses and non-wogo commands do not (false).
 func TestHandleCommandReturnsAppliedFlag(t *testing.T) {
 	cases := []struct {
@@ -304,7 +304,7 @@ func TestHandleCommandReturnsAppliedFlag(t *testing.T) {
 		args string
 		want bool
 	}{
-		{name: "pause alias", cmd: "boss", args: "pause", want: true},
+		{name: "stop alias", cmd: "boss", args: "stop", want: true},
 		{name: "p alias", cmd: "boss", args: "p", want: true},
 		{name: "numeric", cmd: "boss", args: "30", want: true},
 		{name: "invalid", cmd: "boss", args: "abc", want: false},
@@ -322,10 +322,10 @@ func TestHandleCommandReturnsAppliedFlag(t *testing.T) {
 	}
 }
 
-func TestHandleActiveKeepsPausedSessionPausedForRepeatedAssistantEvents(t *testing.T) {
+func TestHandleActiveKeepsStoppedSessionStoppedForRepeatedAssistantEvents(t *testing.T) {
 	sh, _, _ := newTestSheet(t)
 	sh.UpsertActive("S1", nil, 1000)
-	sh.Pause("S1", 2000)
+	sh.Stop("S1", 2000)
 	log := NewEventLog()
 
 	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, log)
@@ -335,15 +335,15 @@ func TestHandleActiveKeepsPausedSessionPausedForRepeatedAssistantEvents(t *testi
 	if !ok {
 		t.Fatal("session missing after assistant activity")
 	}
-	if n.PausedAt != 2000 {
-		t.Fatalf("PausedAt = %d, want 2000 after repeated assistant activity", n.PausedAt)
+	if n.StoppedAt != 2000 {
+		t.Fatalf("StoppedAt = %d, want 2000 after repeated assistant activity", n.StoppedAt)
 	}
 }
 
-func TestHandleActiveRevivesPausedSessionForUserActivity(t *testing.T) {
+func TestHandleActiveRevivesStoppedSessionForUserActivity(t *testing.T) {
 	sh, _, _ := newTestSheet(t)
 	sh.UpsertActive("S1", nil, 1000)
-	sh.Pause("S1", 2000)
+	sh.Stop("S1", 2000)
 
 	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog())
 
@@ -351,8 +351,8 @@ func TestHandleActiveRevivesPausedSessionForUserActivity(t *testing.T) {
 	if !ok {
 		t.Fatal("session missing after user activity")
 	}
-	if n.PausedAt != 0 {
-		t.Fatalf("PausedAt = %d, want 0 after user activity", n.PausedAt)
+	if n.StoppedAt != 0 {
+		t.Fatalf("StoppedAt = %d, want 0 after user activity", n.StoppedAt)
 	}
 }
 
@@ -399,7 +399,7 @@ func TestUserMessageWinsOverRestartReminderRestore(t *testing.T) {
 func TestHandleActiveToolCallResetsReminderButDoesNotRevive(t *testing.T) {
 	sh, _, _ := newTestSheet(t)
 	sh.UpsertActive("S1", nil, 1000)
-	sh.Pause("S1", 2000)
+	sh.Stop("S1", 2000)
 	sh.IncReminderedCount("S1")
 
 	handleActive(protocol.ActivePayload{SessionID: "S1", Tool: true}, "opencode", sh, NewEventLog())
@@ -412,9 +412,9 @@ func TestHandleActiveToolCallResetsReminderButDoesNotRevive(t *testing.T) {
 	if n.ReminderedCount != 0 {
 		t.Fatalf("ReminderedCount = %d, want 0 after tool call", n.ReminderedCount)
 	}
-	// ...but must NOT revive a paused session: only user messages do.
-	if n.PausedAt != 2000 {
-		t.Fatalf("PausedAt = %d, want 2000 (tool call must not revive)", n.PausedAt)
+	// ...but must NOT revive a stopped session: only user messages do.
+	if n.StoppedAt != 2000 {
+		t.Fatalf("StoppedAt = %d, want 2000 (tool call must not revive)", n.StoppedAt)
 	}
 	if n.LastValidAt != 1000 {
 		t.Fatalf("LastValidAt = %d, want 1000 (tool call must not reset inactivity)", n.LastValidAt)
@@ -424,15 +424,15 @@ func TestHandleActiveToolCallResetsReminderButDoesNotRevive(t *testing.T) {
 func TestHandleActivePlainTextTouchesNeither(t *testing.T) {
 	sh, _, _ := newTestSheet(t)
 	sh.UpsertActive("S1", nil, 1000)
-	sh.Pause("S1", 2000)
+	sh.Stop("S1", 2000)
 	sh.IncReminderedCount("S1")
 
 	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, NewEventLog())
 
 	n, _ := sh.Find("S1")
-	if n.PausedAt != 2000 || n.ReminderedCount != 1 {
-		t.Fatalf("plain text state = paused:%d reminders:%d, want paused:2000 reminders:1",
-			n.PausedAt, n.ReminderedCount)
+	if n.StoppedAt != 2000 || n.ReminderedCount != 1 {
+		t.Fatalf("plain text state = stopped:%d reminders:%d, want stopped:2000 reminders:1",
+			n.StoppedAt, n.ReminderedCount)
 	}
 	if n.LastValidAt != 1000 {
 		t.Fatalf("LastValidAt = %d, want 1000 (plain text must not reset inactivity)", n.LastValidAt)

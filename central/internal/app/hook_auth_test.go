@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// hookGateHandler mirrors the auth gate of the inline /api/bridge/hook
+// hookGateHandler mirrors the auth gate of the inline /api/eye/hook
 // handler in runServer, so the gate itself is exercisable via httptest.
 func hookGateHandler(authToken string) http.HandlerFunc {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -42,9 +42,9 @@ func post(t *testing.T, url string, headers map[string]string) (int, string) {
 	return resp.StatusCode, string(body)
 }
 
-// TestBridgeHookAuth_rejectsMissingHeader pins that a hook without any auth
+// TestEyeHookAuth_rejectsMissingHeader pins that a hook without any auth
 // header is refused with 401 and the canonical {ok:false,message} body.
-func TestBridgeHookAuth_rejectsMissingHeader(t *testing.T) {
+func TestEyeHookAuth_rejectsMissingHeader(t *testing.T) {
 	// Given: a gate with a configured token.
 	srv := httptest.NewServer(hookGateHandler("s3cret"))
 	defer srv.Close()
@@ -68,9 +68,9 @@ func TestBridgeHookAuth_rejectsMissingHeader(t *testing.T) {
 	}
 }
 
-// TestBridgeHookAuth_rejectsWrongBearer pins that a wrong Bearer token is
+// TestEyeHookAuth_rejectsWrongBearer pins that a wrong Bearer token is
 // refused with 401.
-func TestBridgeHookAuth_rejectsWrongBearer(t *testing.T) {
+func TestEyeHookAuth_rejectsWrongBearer(t *testing.T) {
 	// Given: a gate with a configured token.
 	srv := httptest.NewServer(hookGateHandler("s3cret"))
 	defer srv.Close()
@@ -84,9 +84,9 @@ func TestBridgeHookAuth_rejectsWrongBearer(t *testing.T) {
 	}
 }
 
-// TestBridgeHookAuth_rejectsWrongXOpenBossToken pins that a wrong
+// TestEyeHookAuth_rejectsWrongXOpenBossToken pins that a wrong
 // X-OpenBoss-Token value is refused with 401.
-func TestBridgeHookAuth_rejectsWrongXOpenBossToken(t *testing.T) {
+func TestEyeHookAuth_rejectsWrongXOpenBossToken(t *testing.T) {
 	// Given: a gate with a configured token.
 	srv := httptest.NewServer(hookGateHandler("s3cret"))
 	defer srv.Close()
@@ -100,8 +100,8 @@ func TestBridgeHookAuth_rejectsWrongXOpenBossToken(t *testing.T) {
 	}
 }
 
-// TestBridgeHookAuth_acceptsBearer pins that the correct Bearer token passes.
-func TestBridgeHookAuth_acceptsBearer(t *testing.T) {
+// TestEyeHookAuth_acceptsBearer pins that the correct Bearer token passes.
+func TestEyeHookAuth_acceptsBearer(t *testing.T) {
 	// Given: a gate with a configured token.
 	srv := httptest.NewServer(hookGateHandler("s3cret"))
 	defer srv.Close()
@@ -115,9 +115,9 @@ func TestBridgeHookAuth_acceptsBearer(t *testing.T) {
 	}
 }
 
-// TestBridgeHookAuth_acceptsXOpenBossToken pins the X-OpenBoss-Token fallback
+// TestEyeHookAuth_acceptsXOpenBossToken pins the X-OpenBoss-Token fallback
 // header also passes.
-func TestBridgeHookAuth_acceptsXOpenBossToken(t *testing.T) {
+func TestEyeHookAuth_acceptsXOpenBossToken(t *testing.T) {
 	// Given: a gate with a configured token.
 	srv := httptest.NewServer(hookGateHandler("s3cret"))
 	defer srv.Close()
@@ -131,10 +131,10 @@ func TestBridgeHookAuth_acceptsXOpenBossToken(t *testing.T) {
 	}
 }
 
-// TestBridgeHookAuth_bearerPreferredOverFallback pins that Authorization
+// TestEyeHookAuth_bearerPreferredOverFallback pins that Authorization
 // wins when both headers are present, so a stale X-OpenBoss-Token cannot
 // bypass a wrong (or missing) Bearer.
-func TestBridgeHookAuth_bearerPreferredOverFallback(t *testing.T) {
+func TestEyeHookAuth_bearerPreferredOverFallback(t *testing.T) {
 	// Given: a gate with a configured token.
 	srv := httptest.NewServer(hookGateHandler("s3cret"))
 	defer srv.Close()
@@ -151,9 +151,9 @@ func TestBridgeHookAuth_bearerPreferredOverFallback(t *testing.T) {
 	}
 }
 
-// TestBridgeHookAuth_acceptsEverythingWhenUnconfigured pins the legacy
+// TestEyeHookAuth_acceptsEverythingWhenUnconfigured pins the legacy
 // contract: an empty expected token disables the gate entirely.
-func TestBridgeHookAuth_acceptsEverythingWhenUnconfigured(t *testing.T) {
+func TestEyeHookAuth_acceptsEverythingWhenUnconfigured(t *testing.T) {
 	// Given: an unconfigured gate (empty token).
 	srv := httptest.NewServer(hookGateHandler(""))
 	defer srv.Close()

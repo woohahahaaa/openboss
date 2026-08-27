@@ -27,10 +27,10 @@ func waitFor(t *testing.T, cond func() bool, what string) {
 // and it is attributed to the right connection.
 func TestDebugCapture_inboundFrameObservedBeforeSelectionGate(t *testing.T) {
 	s := New(Config{DebugLog: debuglog.New()})
-	regA := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/a", BridgeInstanceID: "b1"}
-	regB := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 200, ParentProcessId: 9001, Directory: "/b", BridgeInstanceID: "b2"}
-	wsA := mustRegisterBridge(t, s, regA)
-	wsB := mustRegisterBridge(t, s, regB)
+	regA := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"}
+	regB := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 200, ParentProcessId: 9001, Directory: "/b", EyeInstanceID: "b2"}
+	wsA := mustRegisterEye(t, s, regA)
+	wsB := mustRegisterEye(t, s, regB)
 	if !s.SelectProcess("opencode", 100) {
 		t.Fatal("selection failed")
 	}
@@ -58,7 +58,7 @@ func TestDebugCapture_inboundFrameObservedBeforeSelectionGate(t *testing.T) {
 	if ev.Kind != debuglog.KindFrame || ev.Direction != debuglog.DirIn || ev.Event != protocol.FrameEventActive {
 		t.Fatalf("ev = %+v", ev)
 	}
-	if ev.BridgeID != "b2" || ev.Agent != "opencode" {
+	if ev.EyeID != "b2" || ev.Agent != "opencode" {
 		t.Fatalf("conn identity = %+v, want b2/opencode", ev)
 	}
 	_ = wsA
@@ -66,11 +66,11 @@ func TestDebugCapture_inboundFrameObservedBeforeSelectionGate(t *testing.T) {
 
 // TestDebugCapture_commandOutAndReceipt pins the minimal chain (Debug.md §6
 // items 3-5): a routed reminder is recorded as an outbound command to the
-// serving bridge, and the bridge's ack is recorded as a central success
+// paired eye, and the eye's ack is recorded as a central success
 // result.
 func TestDebugCapture_commandOutAndReceipt(t *testing.T) {
 	s := New(Config{DebugLog: debuglog.New()})
-	wsA := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/a", BridgeInstanceID: "b1"})
+	wsA := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"})
 	if !s.SelectProcess("opencode", 100) {
 		t.Fatal("selection failed")
 	}
@@ -83,10 +83,10 @@ func TestDebugCapture_commandOutAndReceipt(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return s.getServingBridge("S1") != nil }, "serving bridge established")
+	waitFor(t, func() bool { return s.getPairedEye("S1") != nil }, "paired eye established")
 
-	if err := s.SendToServingBridge("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != nil {
-		t.Fatalf("SendToServingBridge: %v", err)
+	if err := s.SendToPairedEye("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != nil {
+		t.Fatalf("SendToPairedEye: %v", err)
 	}
 	_ = readFrame(t, wsA, "remind frame") // drain so the ack below is the only traffic
 
@@ -100,7 +100,7 @@ func TestDebugCapture_commandOutAndReceipt(t *testing.T) {
 		}
 		return false
 	}, "command-out capture")
-	if cmd.Direction != debuglog.DirOut || cmd.Event != "send.reminder" || cmd.BridgeID != "b1" {
+	if cmd.Direction != debuglog.DirOut || cmd.Event != "send.reminder" || cmd.EyeID != "b1" {
 		t.Fatalf("cmd = %+v, want out/send.reminder/b1", cmd)
 	}
 
@@ -108,7 +108,7 @@ func TestDebugCapture_commandOutAndReceipt(t *testing.T) {
 		Type:    protocol.FrameRemindAck,
 		TS:      protocol.Now(),
 		ID:      "req-1",
-		Payload: mustMarshal(protocol.RemindAckPayload{SessionID: "S1", RequestID: "req-1", BridgeInstanceID: "b1"}),
+		Payload: mustMarshal(protocol.RemindAckPayload{SessionID: "S1", RequestID: "req-1", EyeInstanceID: "b1"}),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -128,12 +128,12 @@ func TestDebugCapture_commandOutAndReceipt(t *testing.T) {
 }
 
 // TestDebugCapture_routeNotFound pins that a command routed to a session with
-// no serving bridge is recorded as a central not-found result.
+// no paired eye is recorded as a central not-found result.
 func TestDebugCapture_routeNotFound(t *testing.T) {
 	s := New(Config{DebugLog: debuglog.New()})
 	s.cfg.DebugLog.Enable()
-	if err := s.SendToServingBridge("S1", protocol.FrameAbort, protocol.AbortPayload{SessionID: "S1"}); err != ErrNoBridge {
-		t.Fatalf("SendToServingBridge error = %v, want ErrNoBridge", err)
+	if err := s.SendToPairedEye("S1", protocol.FrameAbort, protocol.AbortPayload{SessionID: "S1"}); err != ErrNoPairedEye {
+		t.Fatalf("SendToPairedEye error = %v, want ErrNoPairedEye", err)
 	}
 	var res debuglog.DebugEvent
 	waitFor(t, func() bool {
@@ -154,7 +154,7 @@ func TestDebugCapture_routeNotFound(t *testing.T) {
 // recorded with the dedicated kind and the payload's own event name.
 func TestDebugCapture_debugInfoFrame(t *testing.T) {
 	s := New(Config{DebugLog: debuglog.New()})
-	wsA := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/a", BridgeInstanceID: "b1"})
+	wsA := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"})
 	s.cfg.DebugLog.Enable()
 	if err := wsA.WriteJSON(protocol.Envelope{
 		Type:    protocol.FrameDebugInfo,

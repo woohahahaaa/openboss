@@ -83,7 +83,7 @@ export class SdkChatGPTAdapter implements ChatGPTAdapter {
   }
 }
 
-/** macOS notification via osascript (the bridge's delivery channel). */
+/** macOS notification via osascript (the plugin's delivery channel). */
 function notifyViaOsascript(title: string, body: string): Promise<void> {
   return new Promise((resolve) => {
     const safeTitle = title.replace(/"/g, "'");
@@ -151,7 +151,7 @@ export function writeActiveSession(filePath: string, sessionID: string, cwd: str
 /** Active session id for MCP tool calls: env override, then the hook file,
  *  then a stable placeholder. */
 export function resolveActiveSessionID(filePath: string = DEFAULT_SESSION_FILE): string {
-  const fromEnv = process.env["OPENBOSS_BRIDGE_SESSION_ID"];
+  const fromEnv = process.env["OPENBOSS_EYE_SESSION_ID"];
   if (fromEnv !== undefined && fromEnv.length > 0) return fromEnv;
   const active = readActiveSession(filePath);
   if (active !== null) return active.sessionID;

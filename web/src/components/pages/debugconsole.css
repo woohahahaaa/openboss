@@ -1,4 +1,4 @@
-/* 调试窗口 (DebugConsolePage): live bounded viewer for Central ↔ EYE/Bridge
+/* 调试窗口 (DebugConsolePage): live bounded viewer for Central ↔ EYE
    debug events. Follows the /debug table's flat terminal language. */
 
 .wg-dc {
@@ -208,9 +208,17 @@
 
 .wg-dc-empty {
     padding: 48px 18px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
     text-align: center;
     font-size: 13px;
     color: var(--muted-foreground);
+}
+
+.wg-dc-empty-icon {
+    opacity: 0.6;
 }
 
 .wg-dc-empty-hint {

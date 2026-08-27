@@ -58,7 +58,7 @@ function downloadBlob(blob: Blob, filename: string) {
 }
 
 /**
- * Reinstall wizard for one agent's bridge plugin, opened stacked on top of the
+ * Reinstall wizard for one agent's eye plugin, opened stacked on top of the
  * plugin manager (AgentSettingsModal). Fetches the manifest on mount and walks
  * the user through it in two modes:
  * - auto: one 开始自动安装 button that runs every manifest op server-side

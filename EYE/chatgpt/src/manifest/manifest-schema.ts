@@ -1,6 +1,6 @@
 // TypeScript mirror of central/internal/installer/manifest.go (Manifest,
 // Operation, DetectSpec, RestartSpec). Keep the field names and JSON tags in
-// sync with the Go structs. See bridge/opencode/manifest.json for a concrete
+// sync with the Go structs. See _legacy/opencode/manifest.json for a concrete
 // example.
 
 /** A JSON value as carried by Operation.value (mirror of json.RawMessage). */
@@ -61,8 +61,8 @@ export interface RestartSpec {
   process: string;
 }
 
-/** Manifest-driven bridge plugin installation (manifest.go Manifest). Lives at
- *  bridge/<agent>/manifest.json (or EYE/<agent>/manifest.json) and is the
+/** Manifest-driven EYE plugin installation (manifest.go Manifest). Lives at
+ *  _legacy/<agent>/manifest.json (or EYE/<agent>/manifest.json) and is the
  *  single source of truth for that agent's plugin. */
 export interface Manifest {
   /** Agent name; must equal the manifest's parent directory name. */

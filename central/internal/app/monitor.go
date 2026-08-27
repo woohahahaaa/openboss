@@ -1,7 +1,7 @@
 // Global monitoring switch endpoints: GET the current on/off state, POST to
 // flip it. Backed by the monitor package (persisted at ~/.wogo/monitor.json).
 // Flipping the switch only affects Central's quiet-window machinery (poller
-// cycle + reminders); EYE/Bridge connections, event ingestion, the sheet and
+// cycle + reminders); EYE connections, event ingestion, the sheet and
 // manual session-test sends are unaffected.
 package app
 

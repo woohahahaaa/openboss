@@ -1,5 +1,5 @@
 // Debug-window endpoints (EYE/Debug.md): opt-in, bounded, sanitized capture of
-// inbound EYE/Bridge frames and Central command/result decisions, exposed as
+// inbound EYE frames and Central command/result decisions, exposed as
 // REST plus a live WebSocket stream for the debug window UI. Everything is
 // observational: capture is disabled by default and enabling it never changes
 // business handling.

@@ -17,17 +17,17 @@ import { FakeSocket, MockChatGPTAdapter, fakeTimers, type FakeTimers } from "./t
 const NOW = 1_731_302_400; // fixed unix seconds
 
 const IDENTITY: EyeIdentity = {
-  bridgeInstanceID: "inst-001",
+  eyeInstanceID: "inst-001",
   hostID: "host-test-001",
   groupingMode: "by_host",
-  bridgePID: 4312,
-  bridgeStartedAtMs: 1731302400123,
-  bridgeID: "host-test-001_4312_1731302400123",
+  eyePID: 4312,
+  eyeStartedAtMs: 1731302400123,
+  eyeID: "host-test-001_4312_1731302400123",
   agent: "chatgpt",
   name: "EYE",
   version: "0.1.0",
   directory: "/d",
-  abilities: ["events.active", "tools.boss", "tools.boss_pause", "oc.session.get", "oc.session.list"],
+  abilities: ["events.active", "tools.boss", "tools.boss_stop", "oc.session.get", "oc.session.list"],
   nonce: "nonce-001",
 };
 
@@ -75,12 +75,12 @@ describe("EyeManager identity + lifecycle", () => {
     const register = h.socket.ofType(FRAME.Register)[0];
     expect(register).toBeDefined();
     const p = register.payload as Record<string, unknown>;
-    expect(p.bridgeInstanceID).toBe("inst-001");
+    expect(p.eyeInstanceID).toBe("inst-001");
     expect(p.hostID).toBe("host-test-001");
     expect(p.groupingMode).toBe("by_host");
-    expect(p.bridgePID).toBe(4312);
-    expect(p.bridgeStartedAtMs).toBe(1731302400123);
-    expect(p.bridgeID).toBe("host-test-001_4312_1731302400123");
+    expect(p.eyePID).toBe(4312);
+    expect(p.eyeStartedAtMs).toBe(1731302400123);
+    expect(p.eyeID).toBe("host-test-001_4312_1731302400123");
     expect(p.agent).toBe("chatgpt");
     expect(p.name).toBe("EYE");
     expect(p.version).toBe("0.1.0");
@@ -222,7 +222,7 @@ describe("EyeManager wire-command routing", () => {
     expect(h.socket.ofType(FRAME.AbortAck)).toHaveLength(0);
   });
 
-  test("remind routes to send.reminder (notification) and replies remind.ack with bridgeInstanceID", async () => {
+  test("remind routes to send.reminder (notification) and replies remind.ack with eyeInstanceID", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
@@ -230,8 +230,8 @@ describe("EyeManager wire-command routing", () => {
     await tick();
     expect(h.adapter.notifyCalls).toHaveLength(1);
     expect(h.adapter.notifyCalls[0]).toEqual({ title: "OpenBoss 提醒", body: "wake up" });
-    const reply = h.socket.ofType(FRAME.RemindAck)[0] as { payload: { sessionID: string; requestID: string; bridgeInstanceID: string } };
-    expect(reply.payload).toEqual({ sessionID: "S1", requestID: "env-7", bridgeInstanceID: "inst-001" });
+    const reply = h.socket.ofType(FRAME.RemindAck)[0] as { payload: { sessionID: string; requestID: string; eyeInstanceID: string } };
+    expect(reply.payload).toEqual({ sessionID: "S1", requestID: "env-7", eyeInstanceID: "inst-001" });
   });
 
   test("capability error becomes an error frame", async () => {
@@ -307,7 +307,7 @@ describe("EyeManager request correlation", () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
-    const req = h.manager.request(envelope(FRAME.ToolBossPause, { sessionID: "S1" }, "req-1") as never, FRAME.BossPauseAck, 5_000);
+    const req = h.manager.request(envelope(FRAME.ToolBossStop, { sessionID: "S1" }, "req-1") as never, FRAME.BossStopAck, 5_000);
     h.timers.timeouts.forEach((fn) => fn());
     await expect(req).rejects.toBeInstanceOf(EyeRequestError);
   });
@@ -316,10 +316,10 @@ describe("EyeManager request correlation", () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
-    const req = h.manager.request(envelope(FRAME.ToolBossPause, { sessionID: "S1" }, "req-2") as never, FRAME.BossPauseAck, 5_000);
-    h.socket.receive(envelope(FRAME.BossPauseAck, { sessionID: "S1", requestID: "req-2" }, "req-2"));
+    const req = h.manager.request(envelope(FRAME.ToolBossStop, { sessionID: "S1" }, "req-2") as never, FRAME.BossStopAck, 5_000);
+    h.socket.receive(envelope(FRAME.BossStopAck, { sessionID: "S1", requestID: "req-2" }, "req-2"));
     const ack = await req;
-    expect(ack.type).toBe(FRAME.BossPauseAck);
+    expect(ack.type).toBe(FRAME.BossStopAck);
   });
 
   test("a second request with the same pending id does not double-send", async () => {
@@ -327,13 +327,13 @@ describe("EyeManager request correlation", () => {
     h.manager.start();
     h.socket.open();
     const before = h.socket.sent.length;
-    const p1 = h.manager.request(envelope(FRAME.ToolBossPause, { sessionID: "S1" }, "req-3") as never, FRAME.BossPauseAck, 5_000);
-    const p2 = h.manager.request(envelope(FRAME.ToolBossPause, { sessionID: "S1" }, "req-3") as never, FRAME.BossPauseAck, 5_000);
+    const p1 = h.manager.request(envelope(FRAME.ToolBossStop, { sessionID: "S1" }, "req-3") as never, FRAME.BossStopAck, 5_000);
+    const p2 = h.manager.request(envelope(FRAME.ToolBossStop, { sessionID: "S1" }, "req-3") as never, FRAME.BossStopAck, 5_000);
     expect(h.socket.sent.length).toBe(before + 1);
-    h.socket.receive(envelope(FRAME.BossPauseAck, { sessionID: "S1", requestID: "req-3" }, "req-3"));
+    h.socket.receive(envelope(FRAME.BossStopAck, { sessionID: "S1", requestID: "req-3" }, "req-3"));
     const [a1, a2] = await Promise.all([p1, p2]);
-    expect(a1.type).toBe(FRAME.BossPauseAck);
-    expect(a2.type).toBe(FRAME.BossPauseAck);
+    expect(a1.type).toBe(FRAME.BossStopAck);
+    expect(a2.type).toBe(FRAME.BossStopAck);
   });
 });
 

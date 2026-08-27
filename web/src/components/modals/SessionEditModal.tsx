@@ -28,18 +28,18 @@ export interface SessionEditUpdates {
  *  - `onClose()`: dismiss without persisting (also triggered by Escape / overlay).
  *  - `onSave(updates)`: called with the edited `SessionEditUpdates`. Persistence
  *    is NOT handled here — App wires `updates` to central/backend elsewhere.
- *  - `onPause(sessionID)`: optional, fired when the 暂停监控 button is clicked.
+ *  - `onStop(sessionID)`: optional, fired when the 停止监控 button is clicked.
  */
 export function SessionEditModal({
     node,
     onClose,
     onSave,
-    onPause,
+    onStop,
 }: {
     node: SheetNode;
     onClose: () => void;
     onSave: (updates: SessionEditUpdates) => void;
-    onPause?: (sessionID: string) => void;
+    onStop?: (sessionID: string) => void;
 }) {
     const [quietMinutes, setQuietMinutes] = useState(
         String(Math.round((node.quietSeconds ?? 0) / 60)),
@@ -51,8 +51,8 @@ export function SessionEditModal({
         onSave({ sessionID: node.sessionID, quietSeconds: minutes * 60 });
     };
 
-    const handlePause = () => {
-        onPause?.(node.sessionID);
+    const handleStop = () => {
+        onStop?.(node.sessionID);
     };
 
     return (
@@ -76,7 +76,7 @@ export function SessionEditModal({
                 </div>
             </div>
 
-            <TestActionsRow node={node} onPause={handlePause} />
+            <TestActionsRow node={node} onStop={handleStop} />
             <div className="wg-session-log-zone">
                 <TestSessionPanel node={node} />
             </div>

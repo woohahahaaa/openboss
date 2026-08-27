@@ -1,6 +1,6 @@
-// Package installer provides the WOGO install-bridge command's pure logic:
-// locating the OpenCode home directory, resolving the bridge source bundle,
-// copying it into <opencode-home>/plugins, and best-effort restarting the
+// Package installer provides the WOGO install-eye command's pure logic:
+// locating the OpenCode home directory, resolving the openboss-EYE source
+// bundle, copying it into <opencode-home>/plugins, and best-effort restarting the
 // OpenCode process. All filesystem and process operations are injectable
 // through value-typed seams so the package can be tested without touching
 // the host.
@@ -110,7 +110,7 @@ func TestDetect_picksXDGHomeWhenItExists(t *testing.T) {
 	xdgHome := filepath.Join(root, "xdg")
 	mustMkdir(t, filepath.Join(xdgHome, "opencode"))
 	exeDir := t.TempDir()
-	mustWrite(t, filepath.Join(exeDir, "bridge", "dist", "opencode-bridge.js"), "src")
+	mustWrite(t, filepath.Join(exeDir, "EYE", "opencode", "plugin", "openboss-EYE.js"), "src")
 
 	in := DetectInput{
 		XDGConfigHome: xdgHome,
@@ -143,7 +143,7 @@ func TestDetect_fallsThroughToHomeConfigWhenXDGMissing(t *testing.T) {
 	homeConfig := filepath.Join(homeDir, ".config", "opencode")
 	mustMkdir(t, homeConfig)
 	exeDir := t.TempDir()
-	mustWrite(t, filepath.Join(exeDir, "bridge", "dist", "opencode-bridge.js"), "src")
+	mustWrite(t, filepath.Join(exeDir, "EYE", "opencode", "plugin", "openboss-EYE.js"), "src")
 
 	in := DetectInput{
 		XDGConfigHome: filepath.Join(root, "xdg-missing"),
@@ -169,7 +169,7 @@ func TestDetect_fallsThroughToLegacyHome(t *testing.T) {
 	legacy := filepath.Join(homeDir, ".opencode")
 	mustMkdir(t, legacy)
 	exeDir := t.TempDir()
-	mustWrite(t, filepath.Join(exeDir, "bridge", "dist", "opencode-bridge.js"), "src")
+	mustWrite(t, filepath.Join(exeDir, "EYE", "opencode", "plugin", "openboss-EYE.js"), "src")
 
 	in := DetectInput{
 		XDGConfigHome: "",
@@ -194,7 +194,7 @@ func TestDetect_returnsCreateWhenNoneExist(t *testing.T) {
 	homeDir := filepath.Join(root, "home")
 	xdgHome := filepath.Join(root, "xdg")
 	exeDir := t.TempDir()
-	mustWrite(t, filepath.Join(exeDir, "bridge", "dist", "opencode-bridge.js"), "src")
+	mustWrite(t, filepath.Join(exeDir, "EYE", "opencode", "plugin", "openboss-EYE.js"), "src")
 
 	in := DetectInput{
 		XDGConfigHome: xdgHome,
@@ -245,25 +245,25 @@ func TestDetect_errorsWhenNoAnchorsAvailable(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Detect: bridge source resolution
+// Detect: eye source resolution
 // ---------------------------------------------------------------------------
 
-// Given OPENBOSS_BRIDGE_DIR pointing at a valid bundle, Detect must use
+// Given OPENBOSS_EYE_DIR pointing at a valid bundle, Detect must use
 // that bundle regardless of the exe/cwd candidates.
-func TestDetect_usesOpenBossBridgeDirOverride(t *testing.T) {
-	bridgeDir := t.TempDir()
-	mustWrite(t, filepath.Join(bridgeDir, "opencode-bridge.js"), "console.log('hi')")
-	mustWrite(t, filepath.Join(bridgeDir, "opencode-bridge.js.map"), "{}")
+func TestDetect_usesOpenBossEyeDirOverride(t *testing.T) {
+	eyeDir := t.TempDir()
+	mustWrite(t, filepath.Join(eyeDir, "openboss-EYE.js"), "console.log('hi')")
+	mustWrite(t, filepath.Join(eyeDir, "openboss-EYE.js.map"), "{}")
 
 	exeDir := t.TempDir()
-	mustWrite(t, filepath.Join(exeDir, "bridge", "dist", "opencode-bridge.js"), "WRONG")
+	mustWrite(t, filepath.Join(exeDir, "EYE", "opencode", "plugin", "openboss-EYE.js"), "WRONG")
 
 	in := DetectInput{
 		XDGConfigHome: "",
 		HomeDir:       t.TempDir(),
 		WorkingDir:    t.TempDir(),
 		ExeDir:        exeDir,
-		Env:           []string{"OPENBOSS_BRIDGE_DIR=" + bridgeDir},
+		Env:           []string{"OPENBOSS_EYE_DIR=" + eyeDir},
 	}
 
 	plan, err := Detect(context.Background(), in)
@@ -271,21 +271,21 @@ func TestDetect_usesOpenBossBridgeDirOverride(t *testing.T) {
 		t.Fatalf("Detect: %v", err)
 	}
 	if !slices.ContainsFunc(plan.Files, func(s SourceFile) bool {
-		return s.Path == filepath.Join(bridgeDir, "opencode-bridge.js")
+		return s.Path == filepath.Join(eyeDir, "openboss-EYE.js")
 	}) {
-		t.Fatalf("plan.Files missing %s: %+v", filepath.Join(bridgeDir, "opencode-bridge.js"), plan.Files)
+		t.Fatalf("plan.Files missing %s: %+v", filepath.Join(eyeDir, "openboss-EYE.js"), plan.Files)
 	}
 }
 
-// When OPENBOSS_BRIDGE_DIR is unset, Detect must use the exe-relative path.
-func TestDetect_usesExeRelativeBridgeDir(t *testing.T) {
+// When OPENBOSS_EYE_DIR is unset, Detect must use the exe-relative path.
+func TestDetect_usesExeRelativeEyeDir(t *testing.T) {
 	exeDir := t.TempDir()
-	bridgeDir := filepath.Join(exeDir, "bridge", "dist")
-	mustWrite(t, filepath.Join(bridgeDir, "opencode-bridge.js"), "exe-relative")
+	eyeDir := filepath.Join(exeDir, "EYE", "opencode", "plugin")
+	mustWrite(t, filepath.Join(eyeDir, "openboss-EYE.js"), "exe-relative")
 
 	// Put a decoy in cwd to confirm the exe-relative path wins.
 	wd := t.TempDir()
-	mustWrite(t, filepath.Join(wd, "bridge", "dist", "opencode-bridge.js"), "cwd-relative")
+	mustWrite(t, filepath.Join(wd, "EYE", "opencode", "plugin", "openboss-EYE.js"), "cwd-relative")
 
 	in := DetectInput{
 		XDGConfigHome: "",
@@ -299,19 +299,19 @@ func TestDetect_usesExeRelativeBridgeDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Detect: %v", err)
 	}
-	want := filepath.Join(bridgeDir, "opencode-bridge.js")
+	want := filepath.Join(eyeDir, "openboss-EYE.js")
 	if plan.Files[0].Path != want {
 		t.Fatalf("Files[0].Path = %q, want %q", plan.Files[0].Path, want)
 	}
 }
 
-// When neither OPENBOSS_BRIDGE_DIR nor an exe-relative bundle exists,
+// When neither OPENBOSS_EYE_DIR nor an exe-relative bundle exists,
 // Detect must fall back to the cwd-relative path.
-func TestDetect_fallsBackToCwdRelativeBridgeDir(t *testing.T) {
+func TestDetect_fallsBackToCwdRelativeEyeDir(t *testing.T) {
 	exeDir := t.TempDir()
 	wd := t.TempDir()
-	bridgeDir := filepath.Join(wd, "bridge", "dist")
-	mustWrite(t, filepath.Join(bridgeDir, "opencode-bridge.js"), "cwd")
+	eyeDir := filepath.Join(wd, "EYE", "opencode", "plugin")
+	mustWrite(t, filepath.Join(eyeDir, "openboss-EYE.js"), "cwd")
 
 	in := DetectInput{
 		XDGConfigHome: "",
@@ -325,25 +325,25 @@ func TestDetect_fallsBackToCwdRelativeBridgeDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Detect: %v", err)
 	}
-	want := filepath.Join(bridgeDir, "opencode-bridge.js")
+	want := filepath.Join(eyeDir, "openboss-EYE.js")
 	if plan.Files[0].Path != want {
 		t.Fatalf("Files[0].Path = %q, want %q", plan.Files[0].Path, want)
 	}
 }
 
-// When the bridge directory contains both opencode-bridge.js and opencode-bridge.js.map,
+// When the eye directory contains both openboss-EYE.js and openboss-EYE.js.map,
 // Detect must include both source files in the plan.
 func TestDetect_includesSourceMapWhenPresent(t *testing.T) {
-	bridgeDir := t.TempDir()
-	mustWrite(t, filepath.Join(bridgeDir, "opencode-bridge.js"), "src")
-	mustWrite(t, filepath.Join(bridgeDir, "opencode-bridge.js.map"), "{}")
+	eyeDir := t.TempDir()
+	mustWrite(t, filepath.Join(eyeDir, "openboss-EYE.js"), "src")
+	mustWrite(t, filepath.Join(eyeDir, "openboss-EYE.js.map"), "{}")
 
 	in := DetectInput{
 		XDGConfigHome: "",
 		HomeDir:       t.TempDir(),
 		WorkingDir:    t.TempDir(),
-		ExeDir:        bridgeDir, // bridgeDir will be the parent of bridge/dist
-		Env:           []string{"OPENBOSS_BRIDGE_DIR=" + bridgeDir},
+		ExeDir:        eyeDir, // eyeDir is the override directory holding the bundle
+		Env:           []string{"OPENBOSS_EYE_DIR=" + eyeDir},
 	}
 
 	plan, err := Detect(context.Background(), in)
@@ -356,20 +356,20 @@ func TestDetect_includesSourceMapWhenPresent(t *testing.T) {
 	hasJS, hasMap := false, false
 	for _, f := range plan.Files {
 		switch f.Base {
-		case "opencode-bridge.js":
+		case "openboss-EYE.js":
 			hasJS = true
-		case "opencode-bridge.js.map":
+		case "openboss-EYE.js.map":
 			hasMap = true
 		}
 	}
 	if !hasJS || !hasMap {
-		t.Fatalf("expected both opencode-bridge.js and opencode-bridge.js.map, got: %+v", plan.Files)
+		t.Fatalf("expected both openboss-EYE.js and openboss-EYE.js.map, got: %+v", plan.Files)
 	}
 }
 
-// When the bridge source cannot be located anywhere, Detect must
-// return an error satisfying errors.Is(err, ErrBridgeSourceNotFound).
-func TestDetect_errorsWhenBridgeSourceMissing(t *testing.T) {
+// When the eye source cannot be located anywhere, Detect must
+// return an error satisfying errors.Is(err, ErrEyeSourceNotFound).
+func TestDetect_errorsWhenEyeSourceMissing(t *testing.T) {
 	exeDir := t.TempDir()
 	wd := t.TempDir()
 	in := DetectInput{
@@ -381,32 +381,32 @@ func TestDetect_errorsWhenBridgeSourceMissing(t *testing.T) {
 	}
 	_, err := Detect(context.Background(), in)
 	if err == nil {
-		t.Fatal("expected error for missing bridge source")
+		t.Fatal("expected error for missing eye source")
 	}
-	if !errors.Is(err, ErrBridgeSourceNotFound) {
-		t.Fatalf("err = %v, want errors.Is(ErrBridgeSourceNotFound)", err)
+	if !errors.Is(err, ErrEyeSourceNotFound) {
+		t.Fatalf("err = %v, want errors.Is(ErrEyeSourceNotFound)", err)
 	}
 }
 
-// When OPENBOSS_BRIDGE_DIR is set but does not contain opencode-bridge.js, Detect
+// When OPENBOSS_EYE_DIR is set but does not contain openboss-EYE.js, Detect
 // must NOT silently fall through to the exe/cwd candidates — that
 // would mask a real configuration error.
-func TestDetect_errorsWhenOpenBossBridgeDirSetButInvalid(t *testing.T) {
-	override := t.TempDir() // exists but no opencode-bridge.js inside
+func TestDetect_errorsWhenOpenBossEyeDirSetButInvalid(t *testing.T) {
+	override := t.TempDir() // exists but no openboss-EYE.js inside
 
 	in := DetectInput{
 		XDGConfigHome: "",
 		HomeDir:       t.TempDir(),
 		WorkingDir:    t.TempDir(),
 		ExeDir:        t.TempDir(),
-		Env:           []string{"OPENBOSS_BRIDGE_DIR=" + override},
+		Env:           []string{"OPENBOSS_EYE_DIR=" + override},
 	}
 	_, err := Detect(context.Background(), in)
 	if err == nil {
-		t.Fatal("expected error when OPENBOSS_BRIDGE_DIR is set but invalid")
+		t.Fatal("expected error when OPENBOSS_EYE_DIR is set but invalid")
 	}
-	if !errors.Is(err, ErrBridgeSourceNotFound) {
-		t.Fatalf("err = %v, want errors.Is(ErrBridgeSourceNotFound)", err)
+	if !errors.Is(err, ErrEyeSourceNotFound) {
+		t.Fatalf("err = %v, want errors.Is(ErrEyeSourceNotFound)", err)
 	}
 }
 
@@ -422,8 +422,8 @@ func TestApply_copiesFilesWithMode0644(t *testing.T) {
 	src := filepath.Join(root, "src")
 	mustMkdir(t, src)
 
-	srcJS := filepath.Join(src, "opencode-bridge.js")
-	srcMap := filepath.Join(src, "opencode-bridge.js.map")
+	srcJS := filepath.Join(src, "openboss-EYE.js")
+	srcMap := filepath.Join(src, "openboss-EYE.js.map")
 	mustWrite(t, srcJS, "JS CONTENT")
 	mustWrite(t, srcMap, "MAP CONTENT")
 
@@ -432,8 +432,8 @@ func TestApply_copiesFilesWithMode0644(t *testing.T) {
 		OpenCodeDir: filepath.Join(root, "opencode"),
 		PluginsDir:  pluginsDir,
 		Files: []SourceFile{
-			{Path: srcJS, Base: "opencode-bridge.js"},
-			{Path: srcMap, Base: "opencode-bridge.js.map"},
+			{Path: srcJS, Base: "openboss-EYE.js"},
+			{Path: srcMap, Base: "openboss-EYE.js.map"},
 		},
 	}
 
@@ -441,8 +441,8 @@ func TestApply_copiesFilesWithMode0644(t *testing.T) {
 		t.Fatalf("Apply: %v", err)
 	}
 
-	destJS := filepath.Join(pluginsDir, "opencode-bridge.js")
-	destMap := filepath.Join(pluginsDir, "opencode-bridge.js.map")
+	destJS := filepath.Join(pluginsDir, "openboss-EYE.js")
+	destMap := filepath.Join(pluginsDir, "openboss-EYE.js.map")
 	assertFileEquals(t, destJS, "JS CONTENT")
 	assertFileEquals(t, destMap, "MAP CONTENT")
 	assertFileMode(t, destJS, 0o644)
@@ -455,10 +455,10 @@ func TestApply_overwritesExistingFiles(t *testing.T) {
 	root := t.TempDir()
 	pluginsDir := filepath.Join(root, "plugins")
 	mustMkdir(t, pluginsDir)
-	mustWrite(t, filepath.Join(pluginsDir, "opencode-bridge.js"), "OLD CONTENT")
-	assertFileMode(t, filepath.Join(pluginsDir, "opencode-bridge.js"), 0o644)
+	mustWrite(t, filepath.Join(pluginsDir, "openboss-EYE.js"), "OLD CONTENT")
+	assertFileMode(t, filepath.Join(pluginsDir, "openboss-EYE.js"), 0o644)
 	// Make existing file non-0644 to confirm Apply resets the mode.
-	_ = os.Chmod(filepath.Join(pluginsDir, "opencode-bridge.js"), 0o600)
+	_ = os.Chmod(filepath.Join(pluginsDir, "openboss-EYE.js"), 0o600)
 
 	src := filepath.Join(root, "src.js")
 	mustWrite(t, src, "NEW CONTENT")
@@ -467,14 +467,14 @@ func TestApply_overwritesExistingFiles(t *testing.T) {
 		Action:      "install",
 		PluginsDir:  pluginsDir,
 		OpenCodeDir: filepath.Dir(pluginsDir),
-		Files:       []SourceFile{{Path: src, Base: "opencode-bridge.js"}},
+		Files:       []SourceFile{{Path: src, Base: "openboss-EYE.js"}},
 	}
 
 	if err := Apply(plan); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	assertFileEquals(t, filepath.Join(pluginsDir, "opencode-bridge.js"), "NEW CONTENT")
-	assertFileMode(t, filepath.Join(pluginsDir, "opencode-bridge.js"), 0o644)
+	assertFileEquals(t, filepath.Join(pluginsDir, "openboss-EYE.js"), "NEW CONTENT")
+	assertFileMode(t, filepath.Join(pluginsDir, "openboss-EYE.js"), 0o644)
 }
 
 // When plan.PluginsDir does not yet exist, Apply must create it
@@ -489,12 +489,12 @@ func TestApply_createsMissingPluginsDir(t *testing.T) {
 		Action:      "install",
 		PluginsDir:  pluginsDir,
 		OpenCodeDir: filepath.Dir(pluginsDir),
-		Files:       []SourceFile{{Path: src, Base: "opencode-bridge.js"}},
+		Files:       []SourceFile{{Path: src, Base: "openboss-EYE.js"}},
 	}
 	if err := Apply(plan); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(pluginsDir, "opencode-bridge.js")); err != nil {
+	if _, err := os.Stat(filepath.Join(pluginsDir, "openboss-EYE.js")); err != nil {
 		t.Fatalf("expected copied file: %v", err)
 	}
 }
@@ -505,7 +505,7 @@ func TestApply_errorsWhenSourceMissing(t *testing.T) {
 		Action:      "install",
 		PluginsDir:  t.TempDir(),
 		OpenCodeDir: t.TempDir(),
-		Files:       []SourceFile{{Path: "/this/path/does/not/exist.js", Base: "opencode-bridge.js"}},
+		Files:       []SourceFile{{Path: "/this/path/does/not/exist.js", Base: "openboss-EYE.js"}},
 	}
 	if err := Apply(plan); err == nil {
 		t.Fatal("expected Apply to fail when source is missing")
@@ -542,8 +542,8 @@ func TestRestartOpenCode_noopWhenNotRunning(t *testing.T) {
 // wait, NOT Kill, then Spawn.
 func TestRestartOpenCode_diesOnSigtermAndSpawns(t *testing.T) {
 	f := &fakeRunner{
-		findPIDs:     []int{4242},
-		waitResults:  map[int]bool{4242: false},
+		findPIDs:      []int{4242},
+		waitResults:   map[int]bool{4242: false},
 		onPathResults: map[string]bool{"opencode": true},
 	}
 	if err := RestartOpenCode(f.build(), discardLogger()); err != nil {
@@ -615,8 +615,8 @@ func TestRestartOpenCode_logsManualInstructionWhenNotOnPath(t *testing.T) {
 // to terminate every one and then spawn a single fresh process.
 func TestRestartOpenCode_handlesMultiplePIDs(t *testing.T) {
 	f := &fakeRunner{
-		findPIDs:     []int{101, 202, 303},
-		waitResults:  map[int]bool{101: false, 202: false, 303: true},
+		findPIDs:      []int{101, 202, 303},
+		waitResults:   map[int]bool{101: false, 202: false, 303: true},
 		onPathResults: map[string]bool{"opencode": true},
 	}
 	if err := RestartOpenCode(f.build(), discardLogger()); err != nil {
@@ -688,7 +688,7 @@ func TestJsonSet_mergesIntoExistingPreservingOtherKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry := json.RawMessage(`{"enabled":true,"hooks":{"allowConversationAccess":true}}`)
-	if err := jsonSetFile(path, "plugins.entries.openclaw-bridge", entry); err != nil {
+	if err := jsonSetFile(path, "plugins.entries.openclaw-EYE", entry); err != nil {
 		t.Fatalf("jsonSetFile: %v", err)
 	}
 	var doc map[string]any
@@ -705,7 +705,7 @@ func TestJsonSet_mergesIntoExistingPreservingOtherKeys(t *testing.T) {
 	if doc["models"].(map[string]any)["mode"] != "replace" {
 		t.Fatalf("unrelated key clobbered: %s", data)
 	}
-	entryDoc, ok := doc["plugins"].(map[string]any)["entries"].(map[string]any)["openclaw-bridge"].(map[string]any)
+	entryDoc, ok := doc["plugins"].(map[string]any)["entries"].(map[string]any)["openclaw-EYE"].(map[string]any)
 	if !ok {
 		t.Fatalf("entry missing: %s", data)
 	}
@@ -721,7 +721,7 @@ func TestJsonSet_createsMissingFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "openclaw.json")
 	entry := json.RawMessage(`{"enabled":true}`)
-	if err := jsonSetFile(path, "plugins.entries.openclaw-bridge", entry); err != nil {
+	if err := jsonSetFile(path, "plugins.entries.openclaw-EYE", entry); err != nil {
 		t.Fatalf("jsonSetFile: %v", err)
 	}
 	var doc map[string]any
@@ -732,7 +732,7 @@ func TestJsonSet_createsMissingFile(t *testing.T) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatalf("result not valid JSON: %v\n%s", err, data)
 	}
-	if _, ok := doc["plugins"].(map[string]any)["entries"].(map[string]any)["openclaw-bridge"]; !ok {
+	if _, ok := doc["plugins"].(map[string]any)["entries"].(map[string]any)["openclaw-EYE"]; !ok {
 		t.Fatalf("entry missing: %s", data)
 	}
 }
@@ -744,7 +744,7 @@ func TestJsonSet_rejectsInvalidJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry := json.RawMessage(`{"enabled":true}`)
-	if err := jsonSetFile(path, "plugins.entries.openclaw-bridge", entry); err == nil {
+	if err := jsonSetFile(path, "plugins.entries.openclaw-EYE", entry); err == nil {
 		t.Fatal("expected error for invalid JSON target")
 	}
 	data, err := os.ReadFile(path)
@@ -821,11 +821,11 @@ func TestRestartOpenClaw_manualInstructionWhenNoRespawn(t *testing.T) {
 			}
 			return nil, nil
 		},
-		Terminate:         func(pid int) error { return nil },
-		WaitTerminated:    func(pid int, timeout time.Duration) (bool, error) { return false, nil },
-		Kill:              func(pid int) error { return nil },
-		Spawn:             func(string, ...string) error { return nil },
-		OnPath:            func(string) bool { return true },
+		Terminate:      func(pid int) error { return nil },
+		WaitTerminated: func(pid int, timeout time.Duration) (bool, error) { return false, nil },
+		Kill:           func(pid int) error { return nil },
+		Spawn:          func(string, ...string) error { return nil },
+		OnPath:         func(string) bool { return true },
 	}
 	var buf strings.Builder
 	if err := RestartOpenClaw(r, log.New(&buf, "", 0)); err != nil {
@@ -855,11 +855,11 @@ func TestAppendBlock_createsMissingFile(t *testing.T) {
 func TestAppendBlock_idempotentWhenMarkerPresent(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")
-	block := "# >>> boss-bridge >>>\n[mcp_servers.boss]\nfoo = 1\n"
-	if err := appendBlock(path, "# >>> boss-bridge >>>", block); err != nil {
+	block := "# >>> boss-EYE >>>\n[mcp_servers.boss]\nfoo = 1\n"
+	if err := appendBlock(path, "# >>> boss-EYE >>>", block); err != nil {
 		t.Fatalf("appendBlock: %v", err)
 	}
-	if err := appendBlock(path, "# >>> boss-bridge >>>", block); err != nil {
+	if err := appendBlock(path, "# >>> boss-EYE >>>", block); err != nil {
 		t.Fatalf("second appendBlock: %v", err)
 	}
 	data, err := os.ReadFile(path)
@@ -877,8 +877,8 @@ func TestAppendBlock_appendsToExistingPreservingContent(t *testing.T) {
 	if err := os.WriteFile(path, []byte("a = 1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	block := "# >>> boss-bridge >>>\nfoo = 2\n"
-	if err := appendBlock(path, "# >>> boss-bridge >>>", block); err != nil {
+	block := "# >>> boss-EYE >>>\nfoo = 2\n"
+	if err := appendBlock(path, "# >>> boss-EYE >>>", block); err != nil {
 		t.Fatalf("appendBlock: %v", err)
 	}
 	data, err := os.ReadFile(path)

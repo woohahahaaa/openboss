@@ -1,7 +1,7 @@
-// Package installer provides the OpenBoss install-bridge command's pure logic:
-// locating the OpenCode home directory, resolving the bridge source bundle,
-// copying it into <opencode-home>/plugins, and best-effort restarting the
-// OpenCode process. All filesystem and process operations are injectable
+// Package installer provides the OpenBoss install-eye command's pure logic:
+// locating the OpenCode home directory, resolving the openboss-EYE source
+// bundle, copying it into <opencode-home>/plugins, and best-effort restarting
+// the OpenCode process. All filesystem and process operations are injectable
 // through value-typed seams so the package can be tested without touching
 // the host environment.
 //
@@ -27,26 +27,26 @@ import (
 
 // PlanAction values describe what Detect decided about the OpenCode home.
 const (
-	// ActionInstall means the OpenCode home already existed and the bridge
+	// ActionInstall means the OpenCode home already existed and the eye
 	// will be installed (or overwritten) in place.
 	ActionInstall = "install"
 	// ActionCreate means no OpenCode home existed; Detect created one and
-	// the bridge will be installed into the new location.
+	// the eye will be installed into the new location.
 	ActionCreate = "create"
 )
 
-// defaultBridgeFile is the entry-point filename expected inside the bridge
-// source directory. Unified across the opencode agent as "opencode-bridge.js".
-const defaultBridgeFile = "opencode-bridge.js"
+// defaultEyeFile is the entry-point filename expected inside the eye
+// source directory. Unified across the opencode agent as "openboss-EYE.js".
+const defaultEyeFile = "openboss-EYE.js"
 
-// defaultBridgeMap is the optional source map sibling of defaultBridgeFile.
-const defaultBridgeMap = "opencode-bridge.js.map"
+// defaultEyeMap is the optional source map sibling of defaultEyeFile.
+const defaultEyeMap = "openboss-EYE.js.map"
 
 // Sentinel errors exposed for callers that need to branch on cause.
 var (
-	// ErrBridgeSourceNotFound is returned (wrapped) when Detect cannot
-	// locate the bridge bundle in any of the search paths.
-	ErrBridgeSourceNotFound = errors.New("installer: bridge source not found")
+	// ErrEyeSourceNotFound is returned (wrapped) when Detect cannot
+	// locate the eye bundle in any of the search paths.
+	ErrEyeSourceNotFound = errors.New("installer: eye source not found")
 	// ErrNoHomeAnchor is returned when neither XDG_CONFIG_HOME nor HOME
 	// is available, so no candidate opencode home can be resolved.
 	ErrNoHomeAnchor = errors.New("installer: neither XDG_CONFIG_HOME nor HOME is set")
@@ -75,7 +75,7 @@ type InstallPlan struct {
 }
 
 // DetectInput is the set of environment values Detect needs. Callers
-// (typically cmd/install-bridge) gather these from os.Getenv, os.UserHomeDir,
+// (typically cmd/install-eye) gather these from os.Getenv, os.UserHomeDir,
 // os.Getwd, and os.Executable so the pure detection logic stays testable.
 type DetectInput struct {
 	// XDGConfigHome is the value of $XDG_CONFIG_HOME (may be empty).
@@ -86,29 +86,29 @@ type DetectInput struct {
 	WorkingDir string
 	// ExeDir is the directory containing the running binary.
 	ExeDir string
-	// Env is the raw process environment, scanned for OPENBOSS_BRIDGE_DIR.
+	// Env is the raw process environment, scanned for OPENBOSS_EYE_DIR.
 	Env []string
 }
 
 // SourceError carries the list of paths Detect tried when it could not
-// locate a bridge bundle. It satisfies errors.Is(ErrBridgeSourceNotFound).
+// locate an eye bundle. It satisfies errors.Is(ErrEyeSourceNotFound).
 type SourceError struct {
 	Tried []string
 }
 
 // Error implements error.
 func (e *SourceError) Error() string {
-	return fmt.Sprintf("installer: bridge source not found in any of: %s",
+	return fmt.Sprintf("installer: eye source not found in any of: %s",
 		strings.Join(e.Tried, ", "))
 }
 
-// Is reports whether the target is ErrBridgeSourceNotFound.
+// Is reports whether the target is ErrEyeSourceNotFound.
 func (e *SourceError) Is(target error) bool {
-	return target == ErrBridgeSourceNotFound
+	return target == ErrEyeSourceNotFound
 }
 
 // Detect builds an InstallPlan by resolving the OpenCode home directory and
-// locating the bridge source bundle. The context is reserved for future
+// locating the eye source bundle. The context is reserved for future
 // cancellation hooks; the current implementation does not block on I/O.
 //
 // When the opencode home does not exist, Detect creates it and the plugins
@@ -127,7 +127,7 @@ func Detect(ctx context.Context, in DetectInput) (InstallPlan, error) {
 		return InstallPlan{}, fmt.Errorf("installer: create plugins dir %q: %w", pluginsDir, err)
 	}
 
-	files, err := resolveBridgeFiles(in)
+	files, err := resolveEyeFiles(in)
 	if err != nil {
 		return InstallPlan{}, err
 	}
@@ -175,46 +175,46 @@ func openCodeHomeCandidates(in DetectInput) []string {
 	return all
 }
 
-// resolveBridgeFiles locates the bridge source bundle. The order is:
-//  1. OPENBOSS_BRIDGE_DIR (when set, must be valid; we do not silently fall back).
-//  2. <ExeDir>/bridge/dist.
-//  3. <WorkingDir>/bridge/dist.
-func resolveBridgeFiles(in DetectInput) ([]SourceFile, error) {
+// resolveEyeFiles locates the eye source bundle. The order is:
+//  1. OPENBOSS_EYE_DIR (when set, must be valid; we do not silently fall back).
+//  2. <ExeDir>/EYE/opencode/plugin.
+//  3. <WorkingDir>/EYE/opencode/plugin.
+func resolveEyeFiles(in DetectInput) ([]SourceFile, error) {
 	tried := make([]string, 0, 3)
-	if override := envLookup(in.Env, "OPENBOSS_BRIDGE_DIR"); override != "" {
+	if override := envLookup(in.Env, "OPENBOSS_EYE_DIR"); override != "" {
 		tried = append(tried, override)
-		files, err := collectBridgeFiles(override)
+		files, err := collectEyeFiles(override)
 		if err != nil {
 			return nil, &SourceError{Tried: tried}
 		}
 		return files, nil
 	}
 
-	exeDir := filepath.Join(in.ExeDir, "bridge", "dist")
+	exeDir := filepath.Join(in.ExeDir, "EYE", "opencode", "plugin")
 	tried = append(tried, exeDir)
-	if files, err := collectBridgeFiles(exeDir); err == nil {
+	if files, err := collectEyeFiles(exeDir); err == nil {
 		return files, nil
 	}
 
-	cwdDir := filepath.Join(in.WorkingDir, "bridge", "dist")
+	cwdDir := filepath.Join(in.WorkingDir, "EYE", "opencode", "plugin")
 	tried = append(tried, cwdDir)
-	if files, err := collectBridgeFiles(cwdDir); err == nil {
+	if files, err := collectEyeFiles(cwdDir); err == nil {
 		return files, nil
 	}
 
 	return nil, &SourceError{Tried: tried}
 }
 
-// collectBridgeFiles returns the [index.js, index.js.map?] pair for the
-// given directory, or an error if the entry-point file is missing.
-func collectBridgeFiles(dir string) ([]SourceFile, error) {
-	entry := filepath.Join(dir, defaultBridgeFile)
+// collectEyeFiles returns the [openboss-EYE.js, openboss-EYE.js.map?] pair for
+// the given directory, or an error if the entry-point file is missing.
+func collectEyeFiles(dir string) ([]SourceFile, error) {
+	entry := filepath.Join(dir, defaultEyeFile)
 	if info, err := os.Stat(entry); err != nil || info.IsDir() {
-		return nil, fmt.Errorf("no %s in %q", defaultBridgeFile, dir)
+		return nil, fmt.Errorf("no %s in %q", defaultEyeFile, dir)
 	}
-	files := []SourceFile{{Path: entry, Base: defaultBridgeFile}}
-	if info, err := os.Stat(filepath.Join(dir, defaultBridgeMap)); err == nil && !info.IsDir() {
-		files = append(files, SourceFile{Path: filepath.Join(dir, defaultBridgeMap), Base: defaultBridgeMap})
+	files := []SourceFile{{Path: entry, Base: defaultEyeFile}}
+	if info, err := os.Stat(filepath.Join(dir, defaultEyeMap)); err == nil && !info.IsDir() {
+		files = append(files, SourceFile{Path: filepath.Join(dir, defaultEyeMap), Base: defaultEyeMap})
 	}
 	return files, nil
 }

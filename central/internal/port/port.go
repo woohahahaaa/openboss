@@ -1,5 +1,5 @@
 // Package port owns TCP port selection for WOGO Central and the small
-// ~/.openboss/port handshake file that Bridge reads to find the server.
+// ~/.openboss/port handshake file that Eye reads to find the server.
 package port
 
 import (

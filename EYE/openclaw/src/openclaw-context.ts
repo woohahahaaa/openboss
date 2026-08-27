@@ -11,10 +11,10 @@ import type { ReminderCorrelationTracker } from "./reminder-correlation.js";
 export interface OpenClawHostContext {
   adapter: OpenClawAdapter;
   /** Blocks the injected reminder's own echo from counting as real user
-   *  activity (bridge/openclaw/src/reminder-correlation.ts semantics). */
+   *  activity (_legacy/openclaw/src/reminder-correlation.ts semantics). */
   reminderCorrelation: ReminderCorrelationTracker;
   /** This host's workspace directory; attached to event payloads so Central
-   *  can route reminders to the bridge that owns each session. */
+   *  can route reminders to the plugin that owns each session. */
   workspaceDir: string;
 }
 

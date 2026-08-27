@@ -43,21 +43,21 @@ var FRAME = {
   Heartbeat: "heartbeat",
   Unregister: "unregister",
   EventActive: "event.active",
-  EventPause: "event.pause",
+  EventStop: "event.stop",
   EventAbort: "event.abort",
   EventIdle: "event.idle",
   EventDeleted: "event.deleted",
   EventCommand: "event.command",
   EventSessionInfo: "event.session_info",
   ToolBoss: "tool.boss",
-  ToolBossPause: "tool.boss_pause",
+  ToolBossStop: "tool.boss_stop",
   OCSession: "oc.session",
   OCStatus: "oc.status",
   OCAborted: "oc.aborted",
   OCPrompted: "oc.prompted",
   RemindAck: "remind.ack",
   AbortAck: "abort.ack",
-  BossPauseAck: "tool.boss_pause.ack",
+  BossStopAck: "tool.boss_stop.ack",
   Error: "error",
   DebugInfo: "debug.info",
   Welcome: "welcome",
@@ -71,7 +71,7 @@ var FRAME = {
 };
 
 // src/events.ts
-var BOSS_PAUSE_MARKER = "boss_pause";
+var BOSS_STOP_MARKER = "boss_stop";
 var BOSS_COMMAND_PREFIX = "/boss";
 function isUserMessage(origin) {
   return origin === "message_received";
@@ -117,7 +117,7 @@ function makeEventHook(deps) {
       if (action.kind === "idle" || action.kind === "abort") {
         suppressor.suppress(payload.sessionID);
       }
-      if (action.kind === "pause") {
+      if (action.kind === "stop") {
         suppressor.suppress(payload.sessionID);
       }
       send({
@@ -134,8 +134,8 @@ function eventFrameType(kind) {
   switch (kind) {
     case "active":
       return FRAME.EventActive;
-    case "pause":
-      return FRAME.EventPause;
+    case "stop":
+      return FRAME.EventStop;
     case "idle":
       return FRAME.EventIdle;
     case "abort":
@@ -148,9 +148,9 @@ async function eventActionFor(event, ctx, origin) {
     return;
   if (isUserMessage(origin)) {
     const text = str(event.text) ?? str(event.content);
-    if (text !== undefined && containsStandalonePauseMarker(text)) {
+    if (text !== undefined && containsStandaloneStopMarker(text)) {
       return {
-        kind: "pause",
+        kind: "stop",
         payload: { sessionID: sessionKey },
         sourceMessageID: str(event.messageId)
       };
@@ -158,8 +158,8 @@ async function eventActionFor(event, ctx, origin) {
     if (text !== undefined && text.startsWith(BOSS_COMMAND_PREFIX) && text.length > BOSS_COMMAND_PREFIX.length) {
       const args = text.slice(BOSS_COMMAND_PREFIX.length).trim();
       if (args.length > 0) {
-        if (args === "pause") {
-          return { kind: "pause", payload: { sessionID: sessionKey } };
+        if (args === "stop") {
+          return { kind: "stop", payload: { sessionID: sessionKey } };
         }
         return {
           kind: "command",
@@ -191,16 +191,16 @@ async function eventActionFor(event, ctx, origin) {
 function str(v) {
   return typeof v === "string" && v.length > 0 ? v : undefined;
 }
-function containsStandalonePauseMarker(text) {
+function containsStandaloneStopMarker(text) {
   for (const line of text.split(/\r?\n/)) {
-    if (line.trim().toLowerCase() === BOSS_PAUSE_MARKER)
+    if (line.trim().toLowerCase() === BOSS_STOP_MARKER)
       return true;
   }
   return false;
 }
 
-// src/pause-suppressor.ts
-function makePauseSuppressor(_now = Date.now) {
+// src/stop-suppressor.ts
+function makeStopSuppressor(_now = Date.now) {
   const suppressed = new Set;
   return {
     suppress(sessionID) {
@@ -738,7 +738,7 @@ function buildWireRoutes(identity, nowSec) {
         return reply(env, FRAME.RemindAck, {
           sessionID: p.sessionID,
           requestID: env.id ?? p.requestID,
-          bridgeInstanceID: identity.bridgeInstanceID
+          eyeInstanceID: identity.eyeInstanceID
         });
       },
       toUnsupported: unsupportedFrame,
@@ -757,7 +757,7 @@ function buildWireRoutes(identity, nowSec) {
         return reply(env, FRAME.AbortAck, {
           sessionID: p.sessionID,
           requestID: env.id ?? p.requestID ?? "",
-          bridgeInstanceID: identity.bridgeInstanceID
+          eyeInstanceID: identity.eyeInstanceID
         });
       },
       toUnsupported: unsupportedFrame,
@@ -1060,12 +1060,12 @@ class EyeManager {
     const identity = this.opts.identity;
     const authToken = this.opts.authToken;
     const payload = {
-      bridgeInstanceID: identity.bridgeInstanceID,
+      eyeInstanceID: identity.eyeInstanceID,
       hostID: identity.hostID,
       groupingMode: identity.groupingMode,
-      bridgePID: identity.bridgePID,
-      bridgeStartedAtMs: identity.bridgeStartedAtMs,
-      bridgeID: identity.bridgeID,
+      eyePID: identity.eyePID,
+      eyeStartedAtMs: identity.eyeStartedAtMs,
+      eyeID: identity.eyeID,
       agent: identity.agent,
       name: identity.name,
       version: identity.version,
@@ -1077,7 +1077,7 @@ class EyeManager {
       abilities: identity.abilities === undefined ? undefined : [...identity.abilities],
       nonce: identity.nonce,
       agentProcessPID: identity.agentProcessPID,
-      bridgeProcessId: identity.bridgeProcessId,
+      eyeProcessId: identity.eyeProcessId,
       parentProcessId: identity.parentProcessId,
       startedAtUnixMs: identity.startedAtUnixMs,
       ...authToken !== undefined && authToken.length > 0 ? { token: authToken } : {}
@@ -1359,16 +1359,16 @@ import { randomUUID as randomUUID3 } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-function createBridgeRegistrationIdentity(groupingMode) {
+function createEyeRegistrationIdentity(groupingMode) {
   const hostID = readOrCreateHostID();
-  const bridgePID = process.pid;
-  const bridgeStartedAtMs = Date.now() - Math.floor(process.uptime() * 1000);
+  const eyePID = process.pid;
+  const eyeStartedAtMs = Date.now() - Math.floor(process.uptime() * 1000);
   return {
     hostID,
     groupingMode,
-    bridgePID,
-    bridgeStartedAtMs,
-    bridgeID: `${hostID}_${bridgePID}_${bridgeStartedAtMs}`
+    eyePID,
+    eyeStartedAtMs,
+    eyeID: `${hostID}_${eyePID}_${eyeStartedAtMs}`
   };
 }
 function readOrCreateHostID() {
@@ -1404,7 +1404,12 @@ function readOrCreateHostID() {
   }
 }
 
-// src/tools/boss-pause.ts
+// src/pairing/by-host.ts
+function pairByHost() {
+  return "by_host";
+}
+
+// src/tools/boss-stop.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
 
 // src/tools/boss.ts
@@ -1468,13 +1473,13 @@ function parseMinutes(value) {
   return n;
 }
 
-// src/tools/boss-pause.ts
-function makeBossPauseTool(request, suppressor, ctx) {
+// src/tools/boss-stop.ts
+function makeBossStopTool(request, suppressor, ctx) {
   return {
-    name: "boss_pause",
-    label: "OpenBoss pause",
+    name: "boss_stop",
+    label: "OpenBoss stop",
     description: "Tell OpenBoss Central that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Central removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
-` + "如无法调用本工具，请在会话中单独发送一行 `boss_pause`（单独一行，前后无其他文字，桥接也识别为暂停；大小写不敏感）。",
+` + "如无法调用本工具，请在会话中单独发送一行 `boss_stop`（单独一行，前后无其他文字，插件也识别为停止；大小写不敏感）。",
     parameters: {
       type: "object",
       properties: {},
@@ -1488,37 +1493,37 @@ function makeBossPauseTool(request, suppressor, ctx) {
       };
       const requestID = randomUUID4();
       await requestWithRetry(request, {
-        type: FRAME.ToolBossPause,
+        type: FRAME.ToolBossStop,
         id: requestID,
         ts: Math.floor(Date.now() / 1000),
         payload
-      }, FRAME.BossPauseAck);
+      }, FRAME.BossStopAck);
       suppressor.suppress(sessionID);
       return {
-        content: [{ type: "text", text: "boss: paused" }],
+        content: [{ type: "text", text: "boss: stopped" }],
         details: {}
       };
     }
   };
 }
-var MAX_PAUSE_TRIES = 4;
+var MAX_STOP_TRIES = 4;
 var RETRY_BASE_MS = 500;
 async function requestWithRetry(request, env, responseType) {
   let lastError;
-  for (let attempt = 0;attempt < MAX_PAUSE_TRIES; attempt++) {
+  for (let attempt = 0;attempt < MAX_STOP_TRIES; attempt++) {
     try {
       const ack = await request(env, responseType);
-      if (ack.type === FRAME.BossPauseAck)
+      if (ack.type === FRAME.BossStopAck)
         return;
-      lastError = new Error("Central did not acknowledge pause");
+      lastError = new Error("Central did not acknowledge stop");
     } catch (err) {
       lastError = err;
     }
-    if (attempt < MAX_PAUSE_TRIES - 1) {
+    if (attempt < MAX_STOP_TRIES - 1) {
       await new Promise((resolve) => setTimeout(resolve, RETRY_BASE_MS * 2 ** attempt));
     }
   }
-  throw lastError instanceof Error ? new Error(`boss: Central unreachable (${lastError.message}); retry later or send a standalone line "boss_pause"`) : new Error("boss: Central unreachable");
+  throw lastError instanceof Error ? new Error(`boss: Central unreachable (${lastError.message}); retry later or send a standalone line "boss_stop"`) : new Error("boss: Central unreachable");
 }
 function nonEmpty(v) {
   return v !== undefined && v.length > 0;
@@ -1538,13 +1543,13 @@ var EYE_NAME = "EYE";
 var ABILITIES = [
   "events.active",
   "tools.boss",
-  "tools.boss_pause",
+  "tools.boss_stop",
   "oc.session.get",
   "oc.session.list",
   "oc.abort",
   "oc.prompt_async"
 ];
-var SHARED_MANAGER_KEY = "__boss_eye_shared_manager__";
+var SHARED_MANAGER_KEY = "__eye_shared_manager__";
 function sharedRef() {
   const g = globalThis;
   let ref = g[SHARED_MANAGER_KEY];
@@ -1555,8 +1560,8 @@ function sharedRef() {
   return ref;
 }
 var entry2 = definePluginEntry({
-  id: "openclaw-bridge",
-  name: "OpenBoss Bridge",
+  id: "openclaw-eye",
+  name: "OpenBoss EYE",
   description: "Connects OpenBoss Central to OpenClaw: reports session activity, " + "injects quiet-session reminders, and aborts stale agent runs.",
   register(api) {
     const bag = new DisposeBag;
@@ -1566,12 +1571,12 @@ var entry2 = definePluginEntry({
     }
     const manager = shared.manager;
     if (manager === null) {
-      throw new Error("openclaw-bridge: failed to establish shared EYE manager");
+      throw new Error("openclaw-eye: failed to establish shared EYE manager");
     }
     const workspaceDir = api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api));
     const send = (env) => manager.send(env);
     const request = (env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs);
-    const suppressor = makePauseSuppressor();
+    const suppressor = makeStopSuppressor();
     const adapter = new OpenClawRuntimeAdapter(api, workspaceDir);
     setOpenClawHostContext({
       adapter,
@@ -1602,7 +1607,7 @@ var entry2 = definePluginEntry({
       };
       return [
         makeBossTool(send, ctx),
-        makeBossPauseTool(request, suppressor, ctx)
+        makeBossStopTool(request, suppressor, ctx)
       ];
     });
     return {
@@ -1613,8 +1618,8 @@ var entry2 = definePluginEntry({
   }
 });
 var toolMetadata = {
-  id: "openclaw-bridge",
-  name: "OpenBoss Bridge",
+  id: "openclaw-eye",
+  name: "OpenBoss EYE",
   description: "Connects OpenBoss Central to OpenClaw: reports session activity, " + "injects quiet-session reminders, and aborts stale agent runs.",
   activation: { onStartup: true },
   configSchema: { type: "object", additionalProperties: false, properties: {} },
@@ -1633,8 +1638,8 @@ var toolMetadata = {
       }
     },
     {
-      name: "boss_pause",
-      label: "OpenBoss pause",
+      name: "boss_stop",
+      label: "OpenBoss stop",
       description: "Tell OpenBoss Central that this session (and any child sessions it spawned) " + "are finished or blocked on user input.",
       parameters: { type: "object", properties: {}, additionalProperties: false }
     }
@@ -1649,15 +1654,15 @@ var openboss_EYE_default = entry2;
 function wireManager(api, _bag) {
   const workspaceDir = api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api));
   const port = discoverPortSync();
-  const wsURL = `ws://127.0.0.1:${port}/bridge`;
-  const registration = createBridgeRegistrationIdentity("by_host");
+  const wsURL = `ws://127.0.0.1:${port}/eye`;
+  const registration = createEyeRegistrationIdentity(pairByHost());
   const identity = {
-    bridgeInstanceID: randomUUID5(),
+    eyeInstanceID: randomUUID5(),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
-    bridgePID: registration.bridgePID,
-    bridgeStartedAtMs: registration.bridgeStartedAtMs,
-    bridgeID: registration.bridgeID,
+    eyePID: registration.eyePID,
+    eyeStartedAtMs: registration.eyeStartedAtMs,
+    eyeID: registration.eyeID,
     agent: AGENT_NAME,
     name: EYE_NAME,
     version: EYE_VERSION,
@@ -1665,9 +1670,9 @@ function wireManager(api, _bag) {
     abilities: [...ABILITIES],
     nonce: randomUUID5(),
     agentProcessPID: process.pid,
-    bridgeProcessId: process.pid,
+    eyeProcessId: process.pid,
     parentProcessId: process.ppid,
-    startedAtUnixMs: registration.bridgeStartedAtMs
+    startedAtUnixMs: registration.eyeStartedAtMs
   };
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),

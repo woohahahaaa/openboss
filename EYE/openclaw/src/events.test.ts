@@ -1,19 +1,19 @@
 // Events translator tests: OpenClaw hook events → standard EYE frames.
-// Verifies the mapping of each HookOrigin, pause suppression, /boss command
-// recognition, the standalone boss_pause marker, subagent parenting, and
+// Verifies the mapping of each HookOrigin, stop suppression, /boss command
+// recognition, the standalone boss_stop marker, subagent parenting, and
 // reminder-echo suppression. Mirrors the opencode EYE events coverage with
 // the OpenClaw hook-event shape.
 
 import { describe, expect, test } from "bun:test";
 import { makeEventHook, type HookCtx } from "./events.ts";
-import { makePauseSuppressor, type PauseSuppressor } from "./pause-suppressor.ts";
+import { makeStopSuppressor, type StopSuppressor } from "./stop-suppressor.ts";
 import { makeReminderCorrelationTracker, type ReminderCorrelationTracker } from "./reminder-correlation.ts";
 import { FRAME } from "./protocol.ts";
 import type { SendFrame } from "./tools/boss.ts";
 
 interface HookHarness {
   sent: Array<Record<string, unknown>>;
-  suppressor: PauseSuppressor;
+  suppressor: StopSuppressor;
   reminderCorrelation: ReminderCorrelationTracker;
   call(event: unknown, ctx?: HookCtx | undefined, origin?: "message_received" | "message_sent" | "subagent_spawned" | "session_start" | "agent_end"): Promise<void>;
 }
@@ -24,7 +24,7 @@ function makeHook(): HookHarness {
     sent.push(env as unknown as Record<string, unknown>);
     return true;
   };
-  const suppressor = makePauseSuppressor();
+  const suppressor = makeStopSuppressor();
   const reminderCorrelation = makeReminderCorrelationTracker();
   const hook = makeEventHook({ send, suppressor, directory: "/d", reminderCorrelation });
   return {
@@ -84,18 +84,18 @@ describe("HookOrigin conversion", () => {
   });
 });
 
-describe("pause + /boss command recognition", () => {
-  test("a standalone boss_pause text line on message_received is a pause", async () => {
+describe("stop + /boss command recognition", () => {
+  test("a standalone boss_stop text line on message_received is a stop", async () => {
     const h = makeHook();
-    await h.call({ sessionKey: "S1", messageId: "m1", text: "boss_pause" }, undefined, "message_received");
-    expect(ofType(h, FRAME.EventPause)).toHaveLength(1);
+    await h.call({ sessionKey: "S1", messageId: "m1", text: "boss_stop" }, undefined, "message_received");
+    expect(ofType(h, FRAME.EventStop)).toHaveLength(1);
     expect(ofType(h, FRAME.EventActive)).toHaveLength(0);
   });
 
-  test("a multi-line message containing a boss_pause line is a pause", async () => {
+  test("a multi-line message containing a boss_stop line is a stop", async () => {
     const h = makeHook();
-    await h.call({ sessionKey: "S1", text: "done now\nboss_pause" }, undefined, "message_received");
-    expect(ofType(h, FRAME.EventPause)).toHaveLength(1);
+    await h.call({ sessionKey: "S1", text: "done now\nboss_stop" }, undefined, "message_received");
+    expect(ofType(h, FRAME.EventStop)).toHaveLength(1);
   });
 
   test("a numeric /boss command forwards EventCommand plus EventActive", async () => {
@@ -107,15 +107,15 @@ describe("pause + /boss command recognition", () => {
     expect(ofType(h, FRAME.EventActive)).toHaveLength(1);
   });
 
-  test("a /boss pause command is a pause, not activity", async () => {
+  test("a /boss stop command is a stop, not activity", async () => {
     const h = makeHook();
-    await h.call({ sessionKey: "S1", text: "/boss pause" }, undefined, "message_received");
-    expect(ofType(h, FRAME.EventPause)).toHaveLength(1);
+    await h.call({ sessionKey: "S1", text: "/boss stop" }, undefined, "message_received");
+    expect(ofType(h, FRAME.EventStop)).toHaveLength(1);
     expect(ofType(h, FRAME.EventCommand)).toHaveLength(0);
   });
 });
 
-describe("pause suppression", () => {
+describe("stop suppression", () => {
   test("a suppressed session drops non-user activity but is revived by a user message", async () => {
     const h = makeHook();
     h.suppressor.suppress("S1");

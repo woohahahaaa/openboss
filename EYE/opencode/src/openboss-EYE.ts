@@ -18,13 +18,14 @@ import { createOpencodeClient, type OpencodeClient, type Project } from "@openco
 
 import { DisposeBag } from "./disposable.js";
 import { makeEventHook, makeReminderTracker } from "./events.js";
-import { makePauseSuppressor } from "./pause-suppressor.js";
+import { makeStopSuppressor } from "./stop-suppressor.js";
 import { SdkOpenCodeAdapter, type OpenCodeAdapter } from "./opencode.js";
 import { setOpenCodeHostContext } from "./opencode-context.js";
 import { EyeManager, type EyeIdentity, type EyeSocket } from "./manager.js";
 import { FRAME, type Envelope } from "./protocol.js";
-import { createBridgeRegistrationIdentity } from "./identity.js";
-import { makeBossPauseTool } from "./tools/boss-pause.js";
+import { createEyeRegistrationIdentity } from "./identity.js";
+import { pairByHost } from "./pairing/by-host.js";
+import { makeBossStopTool } from "./tools/boss-stop.js";
 import { makeBossTool } from "./tools/boss.js";
 import { EYE_VERSION } from "./version.js";
 
@@ -41,7 +42,7 @@ const EYE_NAME = "EYE";
 const ABILITIES = [
   "events.active",
   "tools.boss",
-  "tools.boss_pause",
+  "tools.boss_stop",
   "oc.session.get",
   "oc.session.list",
   "oc.status.get",
@@ -82,15 +83,15 @@ export default async function OpenBossEyePlugin(
   const bag = new DisposeBag();
   const port = await discoverPort();
   const authToken = readCentralToken();
-  const wsURL = `ws://127.0.0.1:${port}/bridge`;
-  const registration = createBridgeRegistrationIdentity("by_process");
+  const wsURL = `ws://127.0.0.1:${port}/eye`;
+  const registration = createEyeRegistrationIdentity(pairByHost());
   const identity: EyeIdentity = {
-    bridgeInstanceID: randomUUID(),
+    eyeInstanceID: randomUUID(),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
-    bridgePID: registration.bridgePID,
-    bridgeStartedAtMs: registration.bridgeStartedAtMs,
-    bridgeID: registration.bridgeID,
+    eyePID: registration.eyePID,
+    eyeStartedAtMs: registration.eyeStartedAtMs,
+    eyeID: registration.eyeID,
     agent: AGENT_NAME,
     name: EYE_NAME,
     version: EYE_VERSION,
@@ -101,9 +102,9 @@ export default async function OpenBossEyePlugin(
     abilities: [...ABILITIES],
     nonce: randomUUID(),
     agentProcessPID: process.pid,
-    bridgeProcessId: process.pid,
+    eyeProcessId: process.pid,
     parentProcessId: discoverParentPid(),
-    startedAtUnixMs: registration.bridgeStartedAtMs,
+    startedAtUnixMs: registration.eyeStartedAtMs,
   };
   const oc: OpenCodeAdapter = new SdkOpenCodeAdapter(input.client, input.directory);
 
@@ -118,15 +119,15 @@ export default async function OpenBossEyePlugin(
   bag.add(() => manager.stop("plugin-dispose"));
   manager.start();
 
-  // Reminder-echo correlation and pause suppression are host-side; the
+  // Reminder-echo correlation and stop suppression are host-side; the
   // sub-functions and the event hook share the same tracker instance.
-  const suppressor = makePauseSuppressor();
+  const suppressor = makeStopSuppressor();
   const reminderTracker = makeReminderTracker();
   setOpenCodeHostContext({ adapter: oc, reminderTracker });
 
   const send: SendFrame = <P>(env: Envelope<P>) => manager.send<P>(env);
   const bossTool = makeBossTool(send);
-  const bossPauseTool = makeBossPauseTool(
+  const bossStopTool = makeBossStopTool(
     (env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs),
     suppressor,
   );
@@ -145,7 +146,7 @@ export default async function OpenBossEyePlugin(
     },
     tool: {
       boss: bossTool,
-      boss_pause: bossPauseTool,
+      boss_stop: bossStopTool,
     },
   };
 }

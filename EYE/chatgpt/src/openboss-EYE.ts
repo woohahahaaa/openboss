@@ -5,14 +5,14 @@
 //
 //   --mcp          STDIO MCP child spawned from the codex-plugin .mcp.json.
 //                  Long-lived: owns the EYE manager WebSocket to Central,
-//                  registers the bridge identity, exposes boss / boss_pause
+//                  registers the EYE identity, exposes boss / boss_stop
 //                  MCP tools, and routes Central commands to the six fixed
 //                  sub-functions (reminders land as macOS notifications).
 //   --hook         Short-lived lifecycle-hook process spawned per Codex hook
 //                  event (hooks/hooks.json). Reads the hook JSON from stdin,
 //                  translates it via events.ts (the translator role) and
 //                  reports it to Central. Exits.
-//   --command boss <minutes|pause>
+//   --command boss <minutes|stop>
 //                  The commands/boss CLI: posts the quiet-threshold override
 //                  to Central over HTTP (no MCP permission prompt).
 //   --smoke        Connect to Central, register, exit after 2s (verification).
@@ -30,29 +30,29 @@ import { startMcpServer } from "./chatgpt-mcp.js";
 import { DisposeBag } from "./disposable.js";
 import { makeHookForwarder, parseBossShortcut } from "./events.js";
 import { chatgptMainPid, discoverPort, isDebugEnabled, readCentralToken, toEyeSocket } from "./host.js";
-import { createBridgeRegistrationIdentity } from "./identity.js";
+import { createEyeRegistrationIdentity } from "./identity.js";
+import { pairByHost } from "./pairing/by-host.js";
 import { EyeManager, type EyeIdentity } from "./manager.js";
 import type { Envelope } from "./protocol.js";
 import { EYE_VERSION } from "./version.js";
 
 export const AGENT_NAME = "chatgpt";
-export const BRIDGE_VERSION = EYE_VERSION;
 /** Plugin family name — Central's compatibility gate keys on it (protocol.go
  *  RegisterPayload.Name, EYE/compatible/compatible.json). */
 const EYE_NAME = "EYE";
 
-/** Bridge directory override (used by the desktop MCP spawner). */
-const ENV_DIRECTORY = "OPENBOSS_BRIDGE_DIRECTORY";
+/** EYE directory override (used by the desktop MCP spawner). */
+const ENV_DIRECTORY = "OPENBOSS_EYE_DIRECTORY";
 
 /** Declared capabilities (register.abilities). Only what this host really
- *  provides: activity comes from lifecycle hooks, boss/boss_pause are MCP
+ *  provides: activity comes from lifecycle hooks, boss/boss_stop are MCP
  *  tools, and oc.session.get/list read Codex's conversation index. Everything
  *  else (status, abort, prompt injection, message bodies) returns a stable
  *  "unsupported" answer from the sub-functions — never a fake success. */
 const ABILITIES = [
   "events.active",
   "tools.boss",
-  "tools.boss_pause",
+  "tools.boss_stop",
   "oc.session.get",
   "oc.session.list",
 ] as const;
@@ -81,15 +81,15 @@ async function main(): Promise<void> {
 function printUsage(): void {
   process.stdout.write(
     [
-      "openboss-EYE — ChatGPT/Codex EYE bridge for OpenBoss Central",
+      "openboss-EYE — ChatGPT/Codex EYE plugin for OpenBoss Central",
       "",
       "Usage:",
       "  openboss-EYE --mcp          Run as the ChatGPT MCP stdio child (production).",
       "  openboss-EYE --hook          Read one lifecycle hook JSON from stdin, report it, exit.",
-      "  openboss-EYE --command boss <minutes|pause>   Set/pause the quiet threshold via HTTP.",
+      "  openboss-EYE --command boss <minutes|stop>   Set/stop the quiet threshold via HTTP.",
       "  openboss-EYE --smoke         Standalone check: connect, register, exit after 2s.",
       "",
-      `Bridge version: ${BRIDGE_VERSION}`,
+      `EYE version: ${EYE_VERSION}`,
       "",
       "Environment:",
       `  OPENBOSS_PORT              Override the Central WebSocket port (default 18799).`,
@@ -106,19 +106,19 @@ function printUsage(): void {
 async function runMcp(): Promise<void> {
   const bag = new DisposeBag();
   const port = await discoverPort();
-  const wsURL = `ws://127.0.0.1:${port}/bridge`;
-  const registration = createBridgeRegistrationIdentity("by_host");
+  const wsURL = `ws://127.0.0.1:${port}/eye`;
+  const registration = createEyeRegistrationIdentity(pairByHost());
   // The desktop app spawns one MCP child per conversation, so process.pid
   // would report a fresh PID each time. Report the ChatGPT main process PID
-  // instead so Central groups every session bridge under one process.
+  // instead so Central groups every session under one process.
   const mainPid = chatgptMainPid();
   const identity: EyeIdentity = {
-    bridgeInstanceID: randomUUID(),
+    eyeInstanceID: randomUUID(),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
-    bridgePID: mainPid,
-    bridgeStartedAtMs: registration.bridgeStartedAtMs,
-    bridgeID: registration.bridgeID,
+    eyePID: mainPid,
+    eyeStartedAtMs: registration.eyeStartedAtMs,
+    eyeID: registration.eyeID,
     agent: AGENT_NAME,
     name: EYE_NAME,
     version: EYE_VERSION,
@@ -126,9 +126,9 @@ async function runMcp(): Promise<void> {
     abilities: [...ABILITIES],
     nonce: randomUUID(),
     agentProcessPID: mainPid,
-    bridgeProcessId: mainPid,
+    eyeProcessId: mainPid,
     parentProcessId: mainPid,
-    startedAtUnixMs: registration.bridgeStartedAtMs,
+    startedAtUnixMs: registration.eyeStartedAtMs,
   };
 
   const manager = new EyeManager({
@@ -146,7 +146,7 @@ async function runMcp(): Promise<void> {
     send: (env: Envelope) => manager.send(env),
     request: (env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs),
   });
-  bag.add(() => process.stdin.pause());
+  bag.add(() => process.stdin.pause()); // Node stream API — method name must stay pause()
 
   // What ChatGPT sends when it tears down the MCP child.
   process.once("SIGINT", () => {
@@ -181,7 +181,7 @@ async function runHookForwarder(): Promise<void> {
 }
 
 async function runCommand(args: string[]): Promise<void> {
-  // --command boss <minutes|pause>
+  // --command boss <minutes|stop>
   const kind = args[1] ?? "";
   const arg = args[2] ?? "";
   if (kind !== "boss" || arg === "") {
@@ -190,14 +190,14 @@ async function runCommand(args: string[]): Promise<void> {
   }
   const shortcut = parseBossShortcut(`boss ${arg}`);
   if (shortcut === undefined) {
-    process.stderr.write("boss: expected <minutes> (1..1440) or 'pause'\n");
+    process.stderr.write("boss: expected <minutes> (1..1440) or 'stop'\n");
     process.exitCode = 2;
     return;
   }
   const port = await discoverPort();
   const sessionID = resolveActiveSessionID();
-  const body = shortcut.kind === "pause"
-    ? { sessionID, paused: true }
+  const body = shortcut.kind === "stop"
+    ? { sessionID, stopped: true }
     : { sessionID, quietSeconds: shortcut.minutes * 60 };
   try {
     await fetch(`http://127.0.0.1:${port}/api/session/update`, {
@@ -206,7 +206,7 @@ async function runCommand(args: string[]): Promise<void> {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(3_000),
     });
-    process.stdout.write(shortcut.kind === "pause" ? "boss: paused\n" : `boss: quiet threshold set to ${shortcut.minutes}min\n`);
+    process.stdout.write(shortcut.kind === "stop" ? "boss: stopped\n" : `boss: quiet threshold set to ${shortcut.minutes}min\n`);
   } catch {
     process.stderr.write("boss: Central unreachable\n");
     process.exitCode = 1;
@@ -215,23 +215,23 @@ async function runCommand(args: string[]): Promise<void> {
 
 async function runSmoke(): Promise<void> {
   const port = await discoverPort();
-  const wsURL = `ws://127.0.0.1:${port}/bridge`;
+  const wsURL = `ws://127.0.0.1:${port}/eye`;
   process.stderr.write(`[openboss-EYE] smoke: connecting to ${wsURL}\n`);
-  const registration = createBridgeRegistrationIdentity("by_host");
+  const registration = createEyeRegistrationIdentity(pairByHost());
   const identity: EyeIdentity = {
-    bridgeInstanceID: randomUUID(),
+    eyeInstanceID: randomUUID(),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
-    bridgePID: process.pid,
-    bridgeStartedAtMs: registration.bridgeStartedAtMs,
-    bridgeID: registration.bridgeID,
+    eyePID: process.pid,
+    eyeStartedAtMs: registration.eyeStartedAtMs,
+    eyeID: registration.eyeID,
     agent: AGENT_NAME,
     name: EYE_NAME,
     version: EYE_VERSION,
     directory: process.cwd(),
     abilities: [...ABILITIES],
     nonce: randomUUID(),
-    startedAtUnixMs: registration.bridgeStartedAtMs,
+    startedAtUnixMs: registration.eyeStartedAtMs,
   };
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),

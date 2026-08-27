@@ -9,12 +9,12 @@
     {
       "op": "copyDir",
       "src": ".",
-      "dst": "<home>/openclaw-bridge/"
+      "dst": "<home>/openclaw-eye/"
     },
     {
       "op": "jsonSet",
       "path": "$HOME/.openclaw/openclaw.json",
-      "key": "plugins.entries.openclaw-bridge",
+      "key": "plugins.entries.openclaw-eye",
       "value": {
         "enabled": true,
         "hooks": {
@@ -25,13 +25,13 @@
   ],
   "detect": {
     "installedFiles": [
-      "$HOME/.openclaw/extensions/openclaw-bridge/dist/index.js"
+      "$HOME/.openclaw/extensions/openclaw-eye/dist/index.js"
     ],
     "versionFiles": [
-      "$HOME/.openclaw/extensions/openclaw-bridge/dist/index.js"
+      "$HOME/.openclaw/extensions/openclaw-eye/dist/index.js"
     ],
     "versionRegex": "EYE_VERSION\\s*=\\s*\"([^\"]+)\"",
-    "expectedName": "openclaw-bridge"
+    "expectedName": "openclaw-eye"
   },
   "restart": {
     "process": "openclaw"

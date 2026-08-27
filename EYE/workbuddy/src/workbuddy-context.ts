@@ -10,12 +10,12 @@ import type { ReminderCorrelationTracker } from "./events.js";
 
 export interface WorkBuddyHostContext {
   adapter: WorkBuddyAdapter;
-  /** Subscribe the bridge to a run's SSE stream so activity (including the
+  /** Subscribe the plugin to a run's SSE stream so activity (including the
    *  injected reminder echo) is reported and swallowed. Best-effort and
    *  idempotent per run; never rejects. */
   subscribeRun: (runID: string) => Promise<void>;
   /** Reminder-echo correlation: matches the injected reminder text against
-   *  the run's SSE stream so the bridge can tell its own echo apart from
+   *  the run's SSE stream so the plugin can tell its own echo apart from
    *  genuine user input (events.ts). send-reminder registers before
    *  injecting and clears on failure. */
   reminderTracker: ReminderCorrelationTracker;

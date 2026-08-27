@@ -1,7 +1,7 @@
 // HttpWorkBuddyAdapter tests: transcript-based message reading and target
 // resolution, the HTTP session/list/status surface, and prompt injection.
 // The transcript behaviors are the WorkBuddy-specific parts EYE must lock
-// down — the message capabilities read the same JSONL the old bridge used
+// down — the message capabilities read the same JSONL the old plugin used
 // for session listing, so fixtures are real files in a temp projects root.
 
 import { describe, expect, test } from "bun:test";

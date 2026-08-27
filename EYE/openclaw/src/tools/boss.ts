@@ -7,7 +7,7 @@
 // The session key is only available on the factory's tool context, so the
 // tool is built as a factory that closes over `sessionKey`.
 //
-// Ported from bridge/openclaw/src/tools/boss.ts; the send function is now
+// Ported from _legacy/openclaw/src/tools/boss.ts; the send function is now
 // provided by the EYE manager (manager.send).
 
 import { FRAME, type BossToolPayload, type Envelope } from "../protocol.js";

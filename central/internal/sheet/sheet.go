@@ -18,7 +18,7 @@ const StatusOK = "ok"
 // Lifecycle states describe Central's authoritative view of a session.
 const (
 	StateRunning           = "running"
-	StatePaused            = "paused"
+	StateStopped           = "stopped"
 	StateSick              = "sick"
 	StateError             = "error"
 	StateDeleted           = "deleted"
@@ -26,12 +26,12 @@ const (
 	StateArchived          = "archived"
 )
 
-// defaultPauseHoldSec is how long a paused session stays paused despite
-// incoming active events, so trailing activity right after a pause cannot
+// defaultStopHoldSec is how long a stopped session stays stopped despite
+// incoming active events, so trailing activity right after a stop cannot
 // instantly revive it. 0 disables the window: any active event revives.
-// The bridge already suppresses agent trailing activity while paused and only
+// The eye already suppresses agent trailing activity while stopped and only
 // forwards user messages, so the default window is disabled.
-const defaultPauseHoldSec = 0
+const defaultStopHoldSec = 0
 
 // QuietLookup is the narrow view the Sheet needs on the user override table.
 // *overrides.Store satisfies it.
@@ -45,7 +45,7 @@ type Node struct {
 	// SessionID is the OpenCode session identifier; unique across the sheet.
 	SessionID string `json:"sessionID"`
 	// Agent is the agent software name (e.g. "opencode", "openclaw") whose
-	// bridge reported this session's activity.
+	// eye reported this session's activity.
 	Agent string `json:"agent,omitempty"`
 	// SessionName is the human-readable session title, when known.
 	SessionName string `json:"sessionName,omitempty"`
@@ -68,19 +68,19 @@ type Node struct {
 	State string `json:"state"`
 	// LastValidAt is the unix-seconds timestamp of the last confirmed activity.
 	LastValidAt int64 `json:"lastValidAt"`
-	// PausedAt is the unix-seconds timestamp when the session was paused via
-	// boss_pause; 0 means not paused. While paused the node is exempt from
-	// reminders and is removed after the pause grace period unless new
+	// StoppedAt is the unix-seconds timestamp when the session was stopped via
+	// boss_stop; 0 means not stopped. While stopped the node is exempt from
+	// reminders and is removed after the stop grace period unless new
 	// activity revives it.
-	PausedAt int64 `json:"pausedAt,omitempty"`
+	StoppedAt int64 `json:"stoppedAt,omitempty"`
 	// SickAt is the unix-seconds timestamp when the reminder cap was reached.
-	// Sick nodes share paused lifecycle semantics but remain visible as an
+	// Sick nodes share stopped lifecycle semantics but remain visible as an
 	// abnormal-stop reason.
 	SickAt int64 `json:"sickAt,omitempty"`
 	// MissingAt is the unix-seconds timestamp when the session first stopped
 	// being found by the poller ("not_found"/"archived"); 0 means currently
 	// reachable. Missing sessions stay on the sheet for the same grace period
-	// as paused ones before eviction, and are revived by a successful poll.
+	// as stopped ones before eviction, and are revived by a successful poll.
 	MissingAt int64 `json:"missingAt,omitempty"`
 	// Parent is the owning node; nil for roots. Transient, never serialised.
 	Parent *Node `json:"-"`
@@ -104,7 +104,7 @@ type Sheet struct {
 	lookupQuiet  func(string) (int, bool)
 	defaultQuiet func() int
 	nowFn        func() int64
-	pauseHoldSec int
+	stopHoldSec  int
 	// reminderSink, when set, is called after every reminder-cooldown mutation
 	// so a caller can persist lastRemindedAt/count across restarts. It receives
 	// the sessionID plus the mutated node values. Called with the sheet lock
@@ -124,7 +124,7 @@ func New(quietDefaultMin int, ov QuietLookup) *Sheet {
 		index:        make(map[string]*Node),
 		defaultQuiet: func() int { return quietDefaultMin * 60 },
 		nowFn:        func() int64 { return time.Now().Unix() },
-		pauseHoldSec: defaultPauseHoldSec,
+		stopHoldSec:  defaultStopHoldSec,
 	}
 	if ov != nil {
 		s.lookupQuiet = ov.Lookup
@@ -210,15 +210,15 @@ func (s *Sheet) SetLastActivityAt(id string, ts int64) bool {
 	return true
 }
 
-// SetPauseHoldSec overrides the pause-protection window in seconds; 0 revives
-// paused sessions on any activity. Primarily for tests.
-func (s *Sheet) SetPauseHoldSec(sec int) {
+// SetStopHoldSec overrides the stop-protection window in seconds; 0 revives
+// stopped sessions on any activity. Primarily for tests.
+func (s *Sheet) SetStopHoldSec(sec int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if sec < 0 {
 		sec = 0
 	}
-	s.pauseHoldSec = sec
+	s.stopHoldSec = sec
 }
 
 // LookupQuiet returns the user override for a session, if one is configured.
@@ -365,8 +365,8 @@ func (s *Sheet) All() []*Node {
 }
 
 // RecomputeFrozen walks the tree and marks every parent that has at least one
-// direct child still in Normal state (not paused, not missing) as Frozen. A
-// parent whose children all paused, went missing, or have been evicted is
+// direct child still in Normal state (not stopped, not missing) as Frozen. A
+// parent whose children all stopped, went missing, or have been evicted is
 // unfrozen so the poller resumes counting its idle time. Called by the
 // poller at the start of each cycle so a freshly-arrived activity can stop
 // ticking the parent's clock without an explicit unsubscribe step.
@@ -383,7 +383,7 @@ func (s *Sheet) RecomputeFrozen() {
 			if walk(c) {
 				frozen = true
 			}
-			if c.State == StateRunning && c.PausedAt == 0 && c.SickAt == 0 && c.MissingAt == 0 {
+			if c.State == StateRunning && c.StoppedAt == 0 && c.SickAt == 0 && c.MissingAt == 0 {
 				frozen = true
 			}
 		}
@@ -402,14 +402,14 @@ func (s *Sheet) RecomputeFrozen() {
 	}
 }
 
-// isDead reports whether the node is paused or marked missing (i.e. has
+// isDead reports whether the node is stopped or marked missing (i.e. has
 // left the activity stream) and therefore no longer counts as a running
 // child when deciding whether a parent should freeze its own clock.
 func (n *Node) isDead() bool {
 	if n == nil {
 		return true
 	}
-	return n.State != StateRunning || n.PausedAt > 0 || n.SickAt > 0 || n.MissingAt > 0
+	return n.State != StateRunning || n.StoppedAt > 0 || n.SickAt > 0 || n.MissingAt > 0
 }
 
 // Find returns the live node for a session ID.
@@ -427,7 +427,7 @@ func (s *Sheet) Find(id string) (*Node, bool) {
 // UpsertActive ensures the session and every ancestor in ancestors exist,
 // wires them into a single chain, and marks each node active at unix-seconds now.
 // ancestors is root-first; the last element is the immediate parent of id.
-// Self-references are ignored to keep a malformed bridge payload from
+// Self-references are ignored to keep a malformed eye payload from
 // corrupting the sheet.
 func (s *Sheet) UpsertActive(id string, ancestors []string, now int64) *Node {
 	return s.upsertActiveLocked("", id, ancestors, now, true)
@@ -440,7 +440,7 @@ func (s *Sheet) UpsertActiveFor(agent, id string, ancestors []string, now int64)
 	return s.upsertActiveLocked(agent, id, ancestors, now, true)
 }
 
-// EnsureFor records bridge ownership and tree topology without treating the
+// EnsureFor records eye ownership and tree topology without treating the
 // event as activity for an existing node.
 func (s *Sheet) EnsureFor(agent, id string, ancestors []string, now int64) *Node {
 	return s.upsertActiveLocked(agent, id, ancestors, now, false)
@@ -481,7 +481,7 @@ func (s *Sheet) upsertActiveLocked(agent, id string, ancestors []string, now int
 		// is untouched — only genuine user messages reset it.
 		if n.State == StateError || n.State == StateDeleted {
 			n.State = StateRunning
-			n.PausedAt = 0
+			n.StoppedAt = 0
 			n.SickAt = 0
 		}
 		return n
@@ -497,11 +497,11 @@ func (s *Sheet) upsertActiveLocked(agent, id string, ancestors []string, now int
 			continue
 		}
 		// Live activity revives a terminal-looking session: the user is using
-		// it again, so error/deleted marks from another bridge or a timeout
+		// it again, so error/deleted marks from another eye or a timeout
 		// must not hide it.
 		if cur.State == StateError || cur.State == StateDeleted {
 			cur.State = StateRunning
-			cur.PausedAt = 0
+			cur.StoppedAt = 0
 			cur.SickAt = 0
 		}
 		cur.LastValidAt = now
@@ -575,7 +575,7 @@ func (s *Sheet) MarkPollResult(id, status string, ok bool) {
 		n.LastQueryStatus = status
 		if n.State == StateError || n.State == StateSick || n.State == StateDeleted || n.State == StateArchived {
 			n.State = StateRunning
-			n.PausedAt = 0
+			n.StoppedAt = 0
 			n.SickAt = 0
 		}
 		return
@@ -610,7 +610,7 @@ func (s *Sheet) MarkDeleted(id string) {
 	}
 }
 
-// MarkArchived marks a session whose bridge reports it as archived. Like
+// MarkArchived marks a session whose eye reports it as archived. Like
 // deleted/error the node is retained so the poller keeps polling it; as long
 // as it stays archived it is ignored, and a later non-archived poll result
 // clears the state via MarkPollResult.
@@ -720,13 +720,13 @@ func cloneChildren(children []*Node) []*Node {
 	return out
 }
 
-// Pause marks the session as paused at unix-seconds now. Paused nodes are
-// exempt from reminders and are removed after the pause grace period unless
+// Stop marks the session as stopped at unix-seconds now. Stopped nodes are
+// exempt from reminders and are removed after the stop grace period unless
 // new activity revives them. A node already marked sick keeps the sick
 // reason: the abort acknowledgment that follows a reminder cap must not
-// downgrade the abnormal stop into a normal pause. No-op when the session
+// downgrade the abnormal stop into a normal stop. No-op when the session
 // is not on the sheet.
-func (s *Sheet) Pause(id string, now int64) {
+func (s *Sheet) Stop(id string, now int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if now <= 0 {
@@ -734,16 +734,16 @@ func (s *Sheet) Pause(id string, now int64) {
 	}
 	if n, ok := s.index[id]; ok {
 		if n.SickAt > 0 {
-			n.PausedAt = 0
+			n.StoppedAt = 0
 			return
 		}
-		n.PausedAt = now
-		n.State = StatePaused
+		n.StoppedAt = now
+		n.State = StateStopped
 	}
 }
 
 // MarkSick retains the session but stops its clock and reminder lifecycle.
-// Sick is the abnormal counterpart of Pause and is cleared by new activity.
+// Sick is the abnormal counterpart of Stop and is cleared by new activity.
 func (s *Sheet) MarkSick(id string, now int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -751,22 +751,22 @@ func (s *Sheet) MarkSick(id string, now int64) {
 		now = s.nowFn()
 	}
 	if n, ok := s.index[id]; ok {
-		n.PausedAt = 0
+		n.StoppedAt = 0
 		n.SickAt = now
 		n.State = StateSick
 	}
 }
 
-// Revive clears the paused/sick suspension for a session, returning it to
+// Revive clears the stopped/sick suspension for a session, returning it to
 // active monitoring. Unlike regular activity, this is only called for a
-// genuine new user message, so a paused session stays paused despite agent
-// wrap-up events forwarded by sibling bridges. It does NOT clear the
+// genuine new user message, so a stopped session stays stopped despite agent
+// wrap-up events forwarded by sibling eyes. It does NOT clear the
 // reminder count; that is ResetReminder's job.
 func (s *Sheet) Revive(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if n, ok := s.index[id]; ok && (n.State == StatePaused || n.State == StateError || n.State == StateSick) {
-		n.PausedAt = 0
+	if n, ok := s.index[id]; ok && (n.State == StateStopped || n.State == StateError || n.State == StateSick) {
+		n.StoppedAt = 0
 		n.SickAt = 0
 		n.State = StateRunning
 	}

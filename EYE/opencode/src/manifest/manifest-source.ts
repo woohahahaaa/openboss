@@ -10,7 +10,7 @@ import type { ManifestSource } from "./manifest-schema.js";
 import { EYE_VERSION } from "../version.js";
 
 /** OpenCode home candidates, in install priority order (mirrors
- *  bridge/opencode/manifest.json). */
+ *  _legacy/opencode/manifest.json). */
 const OPENCODE_HOME_CANDIDATES = [
   "$XDG_CONFIG_HOME/opencode",
   "$HOME/.config/opencode",

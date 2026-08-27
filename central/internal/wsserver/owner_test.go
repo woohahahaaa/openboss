@@ -7,16 +7,16 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 )
 
-// TestSendToServingBridgeDeliversOnlyToServingBridge registers two workspace bridges of the
-// same parent process, marks one as the session serving bridge via an event frame, and
-// asserts a reminder reaches only the serving bridge — the fix for duplicate injection
+// TestSendToPairedEyeDeliversOnlyToPairedEye registers two workspace eyes of the
+// same parent process, marks one as the session paired eye via an event frame, and
+// asserts a reminder reaches only the paired eye — the fix for duplicate injection
 // in multi-workspace processes.
-func TestSendToServingBridgeDeliversOnlyToServingBridge(t *testing.T) {
+func TestSendToPairedEyeDeliversOnlyToPairedEye(t *testing.T) {
 	s := New(Config{})
-	regA := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/a", BridgeInstanceID: "b1"}
-	regB := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"}
-	wsA := mustRegisterBridge(t, s, regA)
-	wsB := mustRegisterBridge(t, s, regB)
+	regA := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"}
+	regB := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/b", EyeInstanceID: "b2"}
+	wsA := mustRegisterEye(t, s, regA)
+	wsB := mustRegisterEye(t, s, regB)
 	if !s.SelectProcess("opencode", 100) {
 		t.Fatal("selection failed")
 	}
@@ -24,8 +24,8 @@ func TestSendToServingBridgeDeliversOnlyToServingBridge(t *testing.T) {
 		t.Fatal("selection failed")
 	}
 
-	// b1 reports activity for S1 → becomes serving bridge. The server-side readLoop is
-	// async, so give it a moment to record the serving bridge before sending.
+	// b1 reports activity for S1 → becomes paired eye. The server-side readLoop is
+	// async, so give it a moment to record the paired eye before sending.
 	if err := wsA.WriteJSON(protocol.Envelope{
 		Type:    protocol.FrameEventActive,
 		TS:      protocol.Now(),
@@ -35,45 +35,45 @@ func TestSendToServingBridgeDeliversOnlyToServingBridge(t *testing.T) {
 	}
 	time.Sleep(150 * time.Millisecond)
 
-	if err := s.SendToServingBridge("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != nil {
-		t.Fatalf("SendToServingBridge: %v", err)
+	if err := s.SendToPairedEye("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != nil {
+		t.Fatalf("SendToPairedEye: %v", err)
 	}
 
-	if got := readFrame(t, wsA, "serving bridge b1"); got.Type != protocol.FrameRemind {
-		t.Fatalf("serving bridge frame type = %q, want remind", got.Type)
+	if got := readFrame(t, wsA, "paired eye b1"); got.Type != protocol.FrameRemind {
+		t.Fatalf("paired eye frame type = %q, want remind", got.Type)
 	}
-	expectSilence(t, wsB, "non-serving bridge b2")
+	expectSilence(t, wsB, "non-paired eye b2")
 }
 
-// TestSendToServingBridgeFallsBackToOneBridge asserts that when no serving bridge is recorded
-// the reminder reaches exactly one bridge of the selected process (not all of
+// TestSendToPairedEyeFallsBackToOneEye asserts that when no paired eye is recorded
+// the reminder reaches exactly one eye of the selected process (not all of
 // them), so a multi-workspace process still injects it once.
-func TestSendToServingBridgeFallsBackToOneBridge(t *testing.T) {
+func TestSendToPairedEyeFallsBackToOneEye(t *testing.T) {
 	s := New(Config{})
-	regA := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/a", BridgeInstanceID: "b1"}
-	regB := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"}
-	wsA := mustRegisterBridge(t, s, regA)
-	wsB := mustRegisterBridge(t, s, regB)
+	regA := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"}
+	regB := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/b", EyeInstanceID: "b2"}
+	wsA := mustRegisterEye(t, s, regA)
+	wsB := mustRegisterEye(t, s, regB)
 	if !s.SelectProcess("opencode", 100) {
 		t.Fatal("selection failed")
 	}
 
-	if err := s.SendToServingBridge("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != ErrNoBridge {
-		t.Fatalf("SendToServingBridge error = %v, want ErrNoBridge", err)
+	if err := s.SendToPairedEye("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != ErrNoPairedEye {
+		t.Fatalf("SendToPairedEye error = %v, want ErrNoPairedEye", err)
 	}
-	expectSilence(t, wsA, "bridge a")
-	expectSilence(t, wsB, "bridge b")
+	expectSilence(t, wsA, "eye a")
+	expectSilence(t, wsB, "eye b")
 }
 
-// TestSendToServingBridgeFallsBackByDirectory asserts the no-serving bridge fallback picks the
-// bridge whose workspace directory matches the session's recorded directory,
+// TestSendToPairedEyeFallsBackByDirectory asserts the no-paired eye fallback picks the
+// eye whose workspace directory matches the session's recorded directory,
 // not an arbitrary one.
-func TestSendToServingBridgeFallsBackByDirectory(t *testing.T) {
+func TestSendToPairedEyeFallsBackByDirectory(t *testing.T) {
 	s := New(Config{})
-	regA := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/a", BridgeInstanceID: "b1"}
-	regB := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"}
-	wsA := mustRegisterBridge(t, s, regA)
-	wsB := mustRegisterBridge(t, s, regB)
+	regA := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"}
+	regB := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/b", EyeInstanceID: "b2"}
+	wsA := mustRegisterEye(t, s, regA)
+	wsB := mustRegisterEye(t, s, regB)
 	if !s.SelectProcess("opencode", 100) {
 		t.Fatal("selection failed")
 	}
@@ -81,8 +81,8 @@ func TestSendToServingBridgeFallsBackByDirectory(t *testing.T) {
 	// Session belongs to workspace /b, even though b1 registered first.
 	s.setDir("S1", "/b")
 
-	if err := s.SendToServingBridge("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != ErrNoBridge {
-		t.Fatalf("SendToServingBridge error = %v, want ErrNoBridge", err)
+	if err := s.SendToPairedEye("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != ErrNoPairedEye {
+		t.Fatalf("SendToPairedEye error = %v, want ErrNoPairedEye", err)
 	}
 	expectSilence(t, wsA, "workspace-a")
 	expectSilence(t, wsB, "workspace-b")

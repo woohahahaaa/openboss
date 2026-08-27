@@ -12,15 +12,15 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 )
 
-// mustRegisterBridge dials a fresh bridge connection to s and completes the
+// mustRegisterEye dials a fresh eye connection to s and completes the
 // register handshake so the conn is tracked with agent/register populated.
-func mustRegisterBridge(t *testing.T, s *Server, reg protocol.RegisterPayload) *websocket.Conn {
+func mustRegisterEye(t *testing.T, s *Server, reg protocol.RegisterPayload) *websocket.Conn {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.handleBridge(w, r)
+		s.handleEye(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+bridgePath, nil)
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+eyePath, nil)
 	if err != nil {
 		t.Fatalf("dial %s: %v", reg.Directory, err)
 	}
@@ -65,9 +65,9 @@ func expectSilence(t *testing.T, ws *websocket.Conn, who string) {
 
 func TestSendDeliversOnlyToSelectedProcess(t *testing.T) {
 	s := New(Config{})
-	b1 := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/a", BridgeInstanceID: "b1"})
-	b2 := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/b", BridgeInstanceID: "b2"})
-	b3 := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 300, ParentProcessId: 9001, Directory: "/c", BridgeInstanceID: "b3"})
+	b1 := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"})
+	b2 := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/b", EyeInstanceID: "b2"})
+	b3 := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 300, ParentProcessId: 9001, Directory: "/c", EyeInstanceID: "b3"})
 
 	if !s.SelectProcess("opencode", 300) {
 		t.Fatal("SelectProcess(300) failed")
@@ -76,7 +76,7 @@ func TestSendDeliversOnlyToSelectedProcess(t *testing.T) {
 	if err := s.Send(protocol.FrameRemind, protocol.RemindPayload{SessionID: "ses", Text: "hi"}); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	// Only the selected process's bridge sees the frame.
+	// Only the selected process's eye sees the frame.
 	if got := readFrame(t, b3, "b3 (selected process)"); got.Type != protocol.FrameRemind {
 		t.Fatalf("b3 frame type = %q, want remind", got.Type)
 	}
@@ -84,28 +84,28 @@ func TestSendDeliversOnlyToSelectedProcess(t *testing.T) {
 	expectSilence(t, b2, "b2 (other process)")
 }
 
-func TestSameDirectoryBridgesRemainConnected(t *testing.T) {
+func TestSameDirectoryEyesRemainConnected(t *testing.T) {
 	// Given
 	s := New(Config{})
-	_ = mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, Directory: "/same", BridgeInstanceID: "b1"})
-	_ = mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 200, Directory: "/same", BridgeInstanceID: "b2"})
+	_ = mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, Directory: "/same", EyeInstanceID: "b1"})
+	_ = mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 200, Directory: "/same", EyeInstanceID: "b2"})
 
 	// When
 	processes := s.ActiveProcesses("opencode")
 
 	// Then
 	if len(processes) != 2 {
-		t.Fatalf("processes = %d, want two connected bridge processes", len(processes))
+		t.Fatalf("processes = %d, want two connected eye processes", len(processes))
 	}
 }
 
 func TestLocalAndLANSelectionsAreIsolated(t *testing.T) {
 	s := New(Config{})
-	local := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, BridgeInstanceID: "local"})
-	lan := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 200, BridgeInstanceID: "lan"})
+	local := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, EyeInstanceID: "local"})
+	lan := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 200, EyeInstanceID: "lan"})
 	s.mu.Lock()
 	for _, c := range s.active["opencode"] {
-		if c.register.BridgeInstanceID == "lan" {
+		if c.register.EyeInstanceID == "lan" {
 			c.location = "lan:10.0.0.2"
 		}
 	}
@@ -122,10 +122,10 @@ func TestLocalAndLANSelectionsAreIsolated(t *testing.T) {
 	expectSilence(t, lan, "lan")
 }
 
-func TestSendAllReachesEveryBridge(t *testing.T) {
+func TestSendAllReachesEveryEye(t *testing.T) {
 	s := New(Config{})
-	b1 := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/a", BridgeInstanceID: "b1"})
-	b2 := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 200, ParentProcessId: 9001, Directory: "/b", BridgeInstanceID: "b2"})
+	b1 := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"})
+	b2 := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 200, ParentProcessId: 9001, Directory: "/b", EyeInstanceID: "b2"})
 
 	if err := s.SendAll(protocol.FrameRemind, protocol.RemindPayload{SessionID: "ses", Text: "hi"}); err != nil {
 		t.Fatalf("SendAll: %v", err)
@@ -137,11 +137,11 @@ func TestSendAllReachesEveryBridge(t *testing.T) {
 	}
 }
 
-func TestSendDeliversToEveryBridgeInSelectedByHostRuntime(t *testing.T) {
+func TestSendDeliversToEveryEyeInSelectedByHostRuntime(t *testing.T) {
 	// Given
 	s := New(Config{})
-	first := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-a", BridgeID: "a-1", BridgeProcessId: 100, GroupingMode: protocol.GroupingModeByHost})
-	second := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-a", BridgeID: "a-2", BridgeProcessId: 200, GroupingMode: protocol.GroupingModeByHost})
+	first := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-a", EyeID: "a-1", EyeProcessId: 100, GroupingMode: protocol.GroupingModeByHost})
+	second := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-a", EyeID: "a-2", EyeProcessId: 200, GroupingMode: protocol.GroupingModeByHost})
 
 	// When
 	if !s.SelectProcessInGroup("chatgpt", "host-a", 0) {
@@ -153,10 +153,10 @@ func TestSendDeliversToEveryBridgeInSelectedByHostRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	if got := readFrame(t, first, "first host bridge"); got.Type != protocol.FrameRemind {
+	if got := readFrame(t, first, "first host eye"); got.Type != protocol.FrameRemind {
 		t.Fatalf("first frame = %q, want remind", got.Type)
 	}
-	if got := readFrame(t, second, "second host bridge"); got.Type != protocol.FrameRemind {
+	if got := readFrame(t, second, "second host eye"); got.Type != protocol.FrameRemind {
 		t.Fatalf("second frame = %q, want remind", got.Type)
 	}
 }

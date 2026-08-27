@@ -26,14 +26,14 @@ export function SessionTree({
     activeID,
     onSelect,
     onSaveSession,
-    onPauseSession,
+    onStopSession,
     reminderLimit = 10,
 }: {
     flat: FlatNode[];
     activeID?: string;
     onSelect?: (node: SheetNode) => void;
     onSaveSession?: (updates: SessionEditUpdates) => void;
-    onPauseSession?: (sessionID: string) => void;
+    onStopSession?: (sessionID: string) => void;
     reminderLimit?: number;
 }) {
     const [editing, setEditing] = useState<SheetNode | null>(null);
@@ -109,7 +109,7 @@ export function SessionTree({
                         onSaveSession?.(u);
                         setEditing(null);
                     }}
-                    onPause={(sid) => onPauseSession?.(sid)}
+                    onStop={(sid) => onStopSession?.(sid)}
                 />
             )}
         </div>

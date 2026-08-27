@@ -12,7 +12,7 @@
 #
 # Ports:
 #   WEB_PORT   fixed UI port        (default 18006)
-#   backend    dynamic loopback port (written to ~/.openboss/port; bridge+proxy read it)
+#   backend    dynamic loopback port (written to ~/.openboss/port; openboss-EYE+proxy read it)
 
 set -eu
 

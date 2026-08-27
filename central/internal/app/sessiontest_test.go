@@ -20,7 +20,7 @@ func TestEventLogClear_removes_only_target_and_preserves_next_id(t *testing.T) {
 
 	// When
 	log.Clear("target")
-	log.Record(ActivityRecord{SessionID: "target", Origin: ActivityOriginSession, Action: ActivityActionUserInputCommand, Result: ActivityResultNone, Detail: "third", Snapshot: ActivitySnapshot{State: "paused"}})
+	log.Record(ActivityRecord{SessionID: "target", Origin: ActivityOriginSession, Action: ActivityActionUserInputCommand, Result: ActivityResultNone, Detail: "third", Snapshot: ActivitySnapshot{State: "stopped"}})
 
 	// Then
 	target := log.Entries("target")
@@ -97,21 +97,21 @@ func TestSessionTestLogHandler_get_returns_entries(t *testing.T) {
 	}
 }
 
-func TestSessionTestLogHandler_get_returns_serving_bridge_metadata(t *testing.T) {
+func TestSessionTestLogHandler_get_returns_paired_eye_metadata(t *testing.T) {
 	log := NewEventLog()
-	log.Record(ActivityRecord{SessionID: "S1", Origin: ActivityOriginCentral, Action: activitylog.ActionServingBridgeClaimed, Result: ActivityResultSuccess, ServingBridge: activitylog.ServingBridgeSnapshot{Agent: "opencode", HostID: "h1", BridgeID: "b1", PID: 42, Location: "lan:10.0.0.2", ConnectionState: "connected", LastTransition: activitylog.ActionServingBridgeClaimed}})
+	log.Record(ActivityRecord{SessionID: "S1", Origin: ActivityOriginCentral, Action: activitylog.ActionPairedEyeClaimed, Result: ActivityResultSuccess, PairedEye: activitylog.PairedEyeSnapshot{Agent: "opencode", HostID: "h1", EyeID: "b1", PID: 42, Location: "lan:10.0.0.2", ConnectionState: "connected", LastTransition: activitylog.ActionPairedEyeClaimed}})
 	recorder := httptest.NewRecorder()
 	sessionTestLogHandler(log).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/session/test/log?sessionID=S1", nil))
 	var response struct {
 		Entries []struct {
-			ServingBridge activitylog.ServingBridgeSnapshot `json:"servingBridge"`
+			PairedEye activitylog.PairedEyeSnapshot `json:"pairedEye"`
 		} `json:"entries"`
 	}
 	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
 		t.Fatal(err)
 	}
-	if response.Entries[0].ServingBridge.BridgeID != "b1" || response.Entries[0].ServingBridge.PID != 42 || response.Entries[0].ServingBridge.Location != "lan:10.0.0.2" {
-		t.Fatalf("serving bridge = %#v", response.Entries[0].ServingBridge)
+	if response.Entries[0].PairedEye.EyeID != "b1" || response.Entries[0].PairedEye.PID != 42 || response.Entries[0].PairedEye.Location != "lan:10.0.0.2" {
+		t.Fatalf("paired eye = %#v", response.Entries[0].PairedEye)
 	}
 }
 
@@ -134,8 +134,8 @@ func TestSessionTestLogHandler_get_maps_every_public_constant(t *testing.T) {
 		{activitylog.ActionSendReminding, "Central 向 Session 发送提醒请求"},
 		{activitylog.ActionSendRemindingMax, "Central 向 Session 发送提醒请求（达到最大次数）"},
 		{activitylog.ActionSendAbort, "Central 向 Session 发送终止请求"},
-		{activitylog.ActionRemindReceipt, "Central 收到 Bridge 提醒执行回执"},
-		{activitylog.ActionAbortReceipt, "Central 收到 Bridge 终止执行回执"},
+		{activitylog.ActionRemindReceipt, "Central 收到 Eye 提醒执行回执"},
+		{activitylog.ActionAbortReceipt, "Central 收到 Eye 终止执行回执"},
 	}
 	results := []struct {
 		raw  string

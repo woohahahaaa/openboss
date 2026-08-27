@@ -4,11 +4,11 @@
 // Central. It is imported only by openboss-EYE.ts — never by the manager, and
 // never by a sub-function.
 //
-// Ported from bridge/opencode/src/events.ts. We decide which events represent
+// Ported from _legacy/opencode/src/events.ts. We decide which events represent
 // "active" session activity and forward them as FRAME.EventActive, and which
-// represent the session going idle/paused and forward them as
-// FRAME.EventPause. Tool parts whose `tool === "boss_pause"` are skipped —
-// that tool's own FRAME.ToolBossPause is the authoritative pause signal, and
+// represent the session going idle/stopped and forward them as
+// FRAME.EventStop. Tool parts whose `tool === "boss_stop"` are skipped —
+// that tool's own FRAME.ToolBossStop is the authoritative stop signal, and
 // we don't want to double-count it as activity.
 
 import {
@@ -20,18 +20,18 @@ import {
   type Envelope,
   type IdleEventPayload,
   type OCSession,
-  type PausePayload,
+  type StopPayload,
   type SessionInfoPayload,
 } from "./protocol.js";
-import type { PauseSuppressor } from "./pause-suppressor.js";
+import type { StopSuppressor } from "./stop-suppressor.js";
 import type { SendFrame } from "./tools/boss.js";
 
 /** Field name for the session parent in Session; keeps it a single source. */
-const BOSS_PAUSE_TOOL = "boss_pause";
+const BOSS_STOP_TOOL = "boss_stop";
 /** Text prefix of a user-typed /boss quiet-threshold command. */
 const BOSS_COMMAND_PREFIX = "/boss";
-/** Single-line text marker that also signals a pause (tool-free fallback). */
-const BOSS_PAUSE_MARKER = "boss_pause";
+/** Single-line text marker that also signals a stop (tool-free fallback). */
+const BOSS_STOP_MARKER = "boss_stop";
 
 /** Minimal shape of an Event we need — narrowed locally because
  *  @opencode-ai/plugin isn't a runtime dep, so we can't import the SDK's
@@ -44,9 +44,9 @@ interface RawEvent {
 
 export interface EventHookDeps {
   send: SendFrame;
-  suppressor: PauseSuppressor;
-  /** This bridge's workspace directory, attached to event payloads so Central
-   *  can route reminders to the bridge that owns each session. */
+  suppressor: StopSuppressor;
+  /** This plugin's workspace directory, attached to event payloads so Central
+   *  can route reminders to the plugin that owns each session. */
   directory: string;
   /** SDK session lookup, used to walk the parent chain for active events.
    *  Optional: when absent, no ancestors are attached (Central falls back
@@ -57,10 +57,10 @@ export interface EventHookDeps {
 
 // Reminder-echo correlation, single verification slot per session.
 //
-// Central sends a `remind`; the bridge injects it as a USER-role message. That
+// Central sends a `remind`; the plugin injects it as a USER-role message. That
 // injected message fires the same "user sent a message" events as a real user,
-// so the bridge must tell its own echo apart from genuine input. The rule
-// (see design docs "bridge and central communication.md" §六):
+// so the plugin must tell its own echo apart from genuine input. The rule
+// (see the EYE design docs §六):
 //   - One verification task per session (single slot). A new remind replaces
 //     the slot text; the slot is only cleared by an exact text match.
 //   - When a user message's TEXT part equals the slot text exactly, that
@@ -70,7 +70,7 @@ export interface EventHookDeps {
 //     arrives (which always happens), with a bounded fallback.
 type EchoKind = "echo" | "real";
 
-/** Per-process state shared by every hook instance so sibling bridges in one
+/** Per-process state shared by every hook instance so sibling plugins in one
  *  process all swallow the same injected reminder. */
 type ReminderState = {
   /** sessionID -> expected echo text. Single sticky slot per session. */
@@ -143,7 +143,7 @@ export function makeReminderTracker(
       // 注入失败（promptAsync 拒绝/抛错）：不会再有回声，清掉核验任务。
       state.slotBySession.delete(sessionID);
     },
-    // 核验状态保持：idle/abort/pause/deleted 都**不**清除核验任务；
+    // 核验状态保持：idle/abort/stop/deleted 都**不**清除核验任务；
     // 只有精确匹配（或注入失败 clear、或被新任务覆盖）才说话。
     clearTerminal() {
       prune();
@@ -223,16 +223,16 @@ export type EventAction =
   | { kind: "active"; payload: ActivePayload }
   | { kind: "sessionInfo"; payload: SessionInfoPayload }
   // sourceMessageID, when present, is the message whose text part carried the
-  // pause marker. It lets the event hook avoid treating that same message's
+  // stop marker. It lets the event hook avoid treating that same message's
   // message.updated (role=user) as a genuine new user message that revives the
-  // pause — it is semantically the pause itself, not a resume.
-  | { kind: "pause"; payload: PausePayload; sourceMessageID?: string }
+  // stop — it is semantically the stop itself, not a resume.
+  | { kind: "stop"; payload: StopPayload; sourceMessageID?: string }
   | { kind: "abort"; payload: AbortEventPayload }
   | { kind: "idle"; payload: IdleEventPayload }
   | { kind: "deleted"; payload: DeletedEventPayload }
   | { kind: "command"; payload: CommandPayload };
 
-/** True when the event is a genuine user message (revives a paused session). */
+/** True when the event is a genuine user message (revives a stopped session). */
 function isUserMessage(event: RawEvent): boolean {
   if (event.type !== "message.updated") return false;
   const info = asRecord(event.properties?.info);
@@ -257,10 +257,10 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
   });
   // Per-session cache of resolved parent chains (root → … → immediate parent).
   const chainCache = new Map<string, string[]>();
-  // Per-session ID of the message whose text part carried the pause marker.
+  // Per-session ID of the message whose text part carried the stop marker.
   // When a later message.updated for that exact message arrives (role=user),
-  // it is the pause message itself — it must not revive the paused session.
-  const pauseSourceBySession = new Map<string, string>();
+  // it is the stop message itself — it must not revive the stopped session.
+  const stopSourceBySession = new Map<string, string>();
 
   return async ({ event }) => {
     try {
@@ -280,26 +280,26 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
           return;
         }
       }
-      if ((action.kind === "abort" || action.kind === "idle" || action.kind === "pause" || action.kind === "deleted") && reminderTracker !== undefined) {
+      if ((action.kind === "abort" || action.kind === "idle" || action.kind === "stop" || action.kind === "deleted") && reminderTracker !== undefined) {
         reminderTracker.clearTerminal(payload.sessionID);
       }
       if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
-        // Session is suppressed (paused): only a genuine new user message may
+        // Session is suppressed (stopped): only a genuine new user message may
         // revive it. Everything else (assistant message updates, text parts,
         // session.status busy, session.compacted, command.executed…) is the
         // agent's own wrap-up and is dropped — indefinitely, until the user
         // speaks again.
         if (isUserMessage(event as RawEvent)) {
-          // A user message whose own text part carried the pause marker is the
-          // pause, not a resume — keep it suppressed. Any other user message
+          // A user message whose own text part carried the stop marker is the
+          // stop, not a resume — keep it suppressed. Any other user message
           // (a new message ID) is a genuine new input and revives the session.
-          const src = pauseSourceBySession.get(payload.sessionID);
+          const src = stopSourceBySession.get(payload.sessionID);
           const mid = userMessageID(event as RawEvent);
           if (src !== undefined && mid !== undefined && src === mid) {
             return;
           }
           suppressor.clear(payload.sessionID);
-          pauseSourceBySession.delete(payload.sessionID);
+          stopSourceBySession.delete(payload.sessionID);
         } else {
           return;
         }
@@ -308,9 +308,9 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       if (action.kind === "command") {
         // A slash command is both activity (the user is using the session)
         // and a directive: forward both frames.
-        // A numeric /boss command pauses the session via Central; suppressing
+        // A numeric /boss command stops the session via Central; suppressing
         // the wrap-up here silences OpenCode's room-abort toast exactly like
-        // /boss pause does, so both command families read the same.
+        // /boss stop does, so both command families read the same.
         if (action.payload.command === "boss") {
           suppressor.suppress(payload.sessionID);
         }
@@ -326,21 +326,21 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
         return;
       }
       if (action.kind === "idle") {
-        // The model finished replying / the user stopped. This is NOT a pause:
-        // pause is an explicit user action (boss_pause tool, /boss pause, or
-        // the pause marker). It only means the reply is over — suppress the
+        // The model finished replying / the user stopped. This is NOT a stop:
+        // stop is an explicit user action (boss_stop tool, /boss stop, or
+        // the stop marker). It only means the reply is over — suppress the
         // agent's wrap-up so it can't count as new activity, but do not send
-        // EventPause, so Central never marks the session paused on its own.
+        // EventStop, so Central never marks the session stopped on its own.
         suppressor.suppress(payload.sessionID);
       }
-      if (action.kind === "pause") {
+      if (action.kind === "stop") {
         // Session just went idle: suppress the session so the agent's own
         // wrap-up events (assistant updates, text parts) can't resurrect the
-        // pause via event.active. Overlaps harmlessly with the boss_pause
+        // stop via event.active. Overlaps harmlessly with the boss_stop
         // tool's own suppression. Only a new user message clears it.
         suppressor.suppress(payload.sessionID);
         if (action.sourceMessageID !== undefined) {
-          pauseSourceBySession.set(payload.sessionID, action.sourceMessageID);
+          stopSourceBySession.set(payload.sessionID, action.sourceMessageID);
         }
       }
       const sent = send({
@@ -350,10 +350,10 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       });
       // Best-effort. If the socket is offline the reconnect loop will
       // resync the activity stream via the welcome → re-register cycle
-      // (Central treats reconnecting bridges as a full reset per design).
+      // (Central treats reconnecting plugins as a full reset per design).
       void sent;
     } catch (err) {
-      // A bad event must not bring the bridge down; surface via Central
+      // A bad event must not bring the plugin down; surface via Central
       // error frame later from index.ts when wired, but for now swallow.
       void err;
     }
@@ -404,7 +404,7 @@ function sessionInfoAction(event: RawEvent): EventAction | undefined {
   return { kind: "sessionInfo", payload: { sessionID, title } };
 }
 
-/** Classify an event as activity, a pause, or neither. Async because
+/** Classify an event as activity, a stop, or neither. Async because
  *  resolving the parent chain requires an SDK call. */
 async function eventActionFor(
   event: RawEvent,
@@ -439,13 +439,13 @@ async function eventActionFor(
       if (part === undefined) return undefined;
       const sessionID = stringOrUndefined(part.sessionID);
       if (sessionID === undefined) return undefined;
-      // Skip boss_pause tool parts — pause is signaled via FRAME.ToolBossPause
+      // Skip boss_stop tool parts — stop is signaled via FRAME.ToolBossStop
       // by the tool's own execute(), and we don't want to flip the
-      // activity timestamp for what is semantically a pause event.
-      if (stringOrUndefined(part.tool) === BOSS_PAUSE_TOOL) return undefined;
+      // activity timestamp for what is semantically a stop event.
+      if (stringOrUndefined(part.tool) === BOSS_STOP_TOOL) return undefined;
       // A completed tool call is real progress: report it as activity with
       // tool:true so Central resets the reminder count (but does NOT revive
-      // a paused session — only genuine user messages do). Intermediate
+      // a stopped session — only genuine user messages do). Intermediate
       // pending/running/error states and tool output deltas stay skipped so
       // idle continues accruing while a tool is still working.
       const toolState = asRecord(part.state);
@@ -462,14 +462,14 @@ async function eventActionFor(
       // "/boss " keystroke states stay plain activity).
       if (stringOrUndefined(part.type) === "text" && part.synthetic !== true) {
         const text = stringOrUndefined(part.text);
-        if (text !== undefined && containsStandalonePauseMarker(text)) {
-          return { kind: "pause", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
+        if (text !== undefined && containsStandaloneStopMarker(text)) {
+          return { kind: "stop", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
         }
         if (text !== undefined && text.startsWith(BOSS_COMMAND_PREFIX) && text.length > BOSS_COMMAND_PREFIX.length) {
           const args = text.slice(BOSS_COMMAND_PREFIX.length).trim();
           if (args.length > 0) {
-            if (args === "pause") {
-              return { kind: "pause", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
+            if (args === "stop") {
+              return { kind: "stop", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
             }
             const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
             return ancestors.length === 0
@@ -508,7 +508,7 @@ async function eventActionFor(
     }
     case "session.status": {
       // status.type "idle" means the user stopped / the reply finished: the
-      // session is quiet (idle) but NOT paused — pause is an explicit user
+      // session is quiet (idle) but NOT stopped — stop is an explicit user
       // action. "busy"/"retry" mean tools are running or waiting — not
       // speech — so don't count as activity either.
       const props = asRecord(event.properties);
@@ -563,11 +563,11 @@ async function eventActionFor(
   }
 }
 
-function frameTypeFor(action: EventAction): typeof FRAME.EventActive | typeof FRAME.EventPause | typeof FRAME.EventAbort | typeof FRAME.EventIdle | typeof FRAME.EventDeleted | typeof FRAME.EventSessionInfo {
+function frameTypeFor(action: EventAction): typeof FRAME.EventActive | typeof FRAME.EventStop | typeof FRAME.EventAbort | typeof FRAME.EventIdle | typeof FRAME.EventDeleted | typeof FRAME.EventSessionInfo {
   switch (action.kind) {
     case "active": return FRAME.EventActive;
     case "sessionInfo": return FRAME.EventSessionInfo;
-    case "pause": return FRAME.EventPause;
+    case "stop": return FRAME.EventStop;
     case "abort": return FRAME.EventAbort;
     case "idle": return FRAME.EventIdle;
     case "deleted": return FRAME.EventDeleted;
@@ -584,9 +584,9 @@ function stringOrUndefined(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
 }
 
-function containsStandalonePauseMarker(text: string): boolean {
+function containsStandaloneStopMarker(text: string): boolean {
   for (const line of text.split(/\r?\n/)) {
-  if (line.trim().toLowerCase() === BOSS_PAUSE_MARKER) return true;
+  if (line.trim().toLowerCase() === BOSS_STOP_MARKER) return true;
   }
   return false;
 }

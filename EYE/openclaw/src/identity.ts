@@ -1,7 +1,7 @@
 // Host identity for the OpenClaw EYE package: a stable per-host id persisted
-// under ~/.openboss/host-id plus the per-process bridge registration identity
+// under ~/.openboss/host-id plus the per-process EYE registration identity
 // (derived the same way central/internal/protocol/protocol.go does:
-// hostID_bridgePID_bridgeStartedAtMs). Ported from bridge/openclaw/src/identity.ts.
+// hostID_eyePID_eyeStartedAtMs). Ported from _legacy/openclaw/src/identity.ts.
 
 import { randomUUID } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
@@ -10,24 +10,24 @@ import { dirname, join } from "node:path";
 
 export type GroupingMode = "by_process" | "by_host";
 
-export interface BridgeRegistrationIdentity {
+export interface EyeRegistrationIdentity {
   readonly hostID: string;
   readonly groupingMode: GroupingMode;
-  readonly bridgePID: number;
-  readonly bridgeStartedAtMs: number;
-  readonly bridgeID: string;
+  readonly eyePID: number;
+  readonly eyeStartedAtMs: number;
+  readonly eyeID: string;
 }
 
-export function createBridgeRegistrationIdentity(groupingMode: GroupingMode): BridgeRegistrationIdentity {
+export function createEyeRegistrationIdentity(groupingMode: GroupingMode): EyeRegistrationIdentity {
   const hostID = readOrCreateHostID();
-  const bridgePID = process.pid;
-  const bridgeStartedAtMs = Date.now() - Math.floor(process.uptime() * 1000);
+  const eyePID = process.pid;
+  const eyeStartedAtMs = Date.now() - Math.floor(process.uptime() * 1000);
   return {
     hostID,
     groupingMode,
-    bridgePID,
-    bridgeStartedAtMs,
-    bridgeID: `${hostID}_${bridgePID}_${bridgeStartedAtMs}`,
+    eyePID,
+    eyeStartedAtMs,
+    eyeID: `${hostID}_${eyePID}_${eyeStartedAtMs}`,
   };
 }
 

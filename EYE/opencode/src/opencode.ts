@@ -1,9 +1,9 @@
 // Thin wrapper around @opencode-ai/sdk for the calls EYE's sub-functions make.
-// Ported from bridge/opencode/src/opencode.ts with one deliberate change: the
+// Ported from _legacy/opencode/src/opencode.ts with one deliberate change: the
 // get-session-info path enriches the session's model from its most recent user
-// message (the behavior bridge/opencode's own test suite expects but its
+// message (the behavior _legacy/opencode's own test suite expects but its
 // getSession doesn't yet provide). listSessions stays cheap (no per-session
-// round trips) exactly like the bridge.
+// round trips) exactly like the plugin.
 //
 // The `throwOnError: true` flag is passed so a non-2xx response surfaces as a
 // thrown Error the sub-functions convert into an error ActionResult.
@@ -50,7 +50,7 @@ export class SdkOpenCodeAdapter implements OpenCodeAdapter {
   }
 
   private queryDir(): { directory?: string } {
-    // Pin directory at the request boundary so a bridge running for a
+    // Pin directory at the request boundary so a plugin running for a
     // specific workspace always hits that workspace's data, never an
     // unrelated server default.
     return { directory: this.directory };

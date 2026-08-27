@@ -22,10 +22,10 @@ func TestLifecycleStateAndValidActivity(t *testing.T) {
 	if n.State != StateRunning || n.LastValidAt != 1800 {
 		t.Fatalf("revived lifecycle = (%q,%d)", n.State, n.LastValidAt)
 	}
-	s.Pause("a", 1900)
+	s.Stop("a", 1900)
 	s.UpsertActive("a", nil, 2000)
-	if n.State != StatePaused {
-		t.Fatalf("activity cleared paused state: %q", n.State)
+	if n.State != StateStopped {
+		t.Fatalf("activity cleared stopped state: %q", n.State)
 	}
 	data, err := json.Marshal(n)
 	if err != nil || string(data) == "" {
@@ -37,9 +37,9 @@ func TestNonRunningAgeFreezes(t *testing.T) {
 	s := New(5, nil)
 	s.SetNowFn(func() int64 { return 2000 })
 	s.UpsertActive("a", nil, 1000)
-	s.Pause("a", 1500)
+	s.Stop("a", 1500)
 	if got := s.Snapshot()[0].LastActivityAgo; got != 0 {
-		t.Fatalf("paused age = %d, want 0", got)
+		t.Fatalf("stopped age = %d, want 0", got)
 	}
 }
 
@@ -59,7 +59,7 @@ func TestRecomputeFrozen_transitions_parent_through_subsession_lifecycle(t *test
 	}
 
 	// When
-	s.Pause("child", 1002)
+	s.Stop("child", 1002)
 	s.RecomputeFrozen()
 
 	// Then
@@ -96,25 +96,25 @@ func TestUpsertActiveCreatesRootWithDefaultQuiet(t *testing.T) {
 	}
 }
 
-func TestUpsertActiveRevivesErrorDeletedButNotPausedOrSick(t *testing.T) {
+func TestUpsertActiveRevivesErrorDeletedButNotStoppedOrSick(t *testing.T) {
 	// Given
 	s := New(5, nil)
 	s.UpsertActive("error", nil, 1000)
 	s.UpsertActive("deleted", nil, 1000)
-	s.UpsertActive("paused", nil, 1000)
+	s.UpsertActive("stopped", nil, 1000)
 	s.UpsertActive("sick", nil, 1000)
 	s.MarkInactivityError("error")
 	s.MarkDeleted("deleted")
-	s.Pause("paused", 1100)
+	s.Stop("stopped", 1100)
 	s.MarkSick("sick", 1100)
 
 	// When — ordinary activity arrives for all of them.
-	for _, id := range []string{"error", "deleted", "paused", "sick"} {
+	for _, id := range []string{"error", "deleted", "stopped", "sick"} {
 		s.UpsertActive(id, nil, 1200)
 	}
 
 	// Then — live activity revives terminal-looking states (the user is using
-	// the session again), while paused/sick lifecycle states are preserved.
+	// the session again), while stopped/sick lifecycle states are preserved.
 	for _, id := range []string{"error", "deleted"} {
 		n, _ := s.Find(id)
 		if n.State != StateRunning {
@@ -124,7 +124,7 @@ func TestUpsertActiveRevivesErrorDeletedButNotPausedOrSick(t *testing.T) {
 			t.Fatalf("%s lastValidAt=%d, want 1200", id, n.LastValidAt)
 		}
 	}
-	for _, id := range []string{"paused", "sick"} {
+	for _, id := range []string{"stopped", "sick"} {
 		n, _ := s.Find(id)
 		if n.State == StateRunning {
 			t.Fatalf("%s was revived by ordinary activity", id)
@@ -132,12 +132,12 @@ func TestUpsertActiveRevivesErrorDeletedButNotPausedOrSick(t *testing.T) {
 	}
 }
 
-func TestReviveRecoversPausedErrorAndSickButNotDeletedOrSubsession(t *testing.T) {
+func TestReviveRecoversStoppedErrorAndSickButNotDeletedOrSubsession(t *testing.T) {
 	s := New(5, nil)
-	for _, id := range []string{"paused", "error", "sick", "deleted", "subsession"} {
+	for _, id := range []string{"stopped", "error", "sick", "deleted", "subsession"} {
 		s.UpsertActive(id, nil, 1000)
 	}
-	s.Pause("paused", 1100)
+	s.Stop("stopped", 1100)
 	s.MarkInactivityError("error")
 	s.MarkSick("sick", 1100)
 	s.MarkDeleted("deleted")
@@ -145,11 +145,11 @@ func TestReviveRecoversPausedErrorAndSickButNotDeletedOrSubsession(t *testing.T)
 	s.UpsertActive("child", []string{"subsession"}, 1000)
 	s.RecomputeFrozen()
 
-	for _, id := range []string{"paused", "error", "sick", "deleted", "subsession"} {
+	for _, id := range []string{"stopped", "error", "sick", "deleted", "subsession"} {
 		s.Revive(id)
 	}
 
-	for _, id := range []string{"paused", "error", "sick"} {
+	for _, id := range []string{"stopped", "error", "sick"} {
 		n, _ := s.Find(id)
 		if n.State != StateRunning {
 			t.Fatalf("%s state=%q, want running", id, n.State)
@@ -468,59 +468,59 @@ func TestConcurrentAccessIsRaceFree(t *testing.T) {
 	wg.Wait()
 }
 
-func TestPauseMarksNode(t *testing.T) {
+func TestStopMarksNode(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("a", nil, 1000)
-	s.Pause("a", 2000)
+	s.Stop("a", 2000)
 	n, ok := s.Find("a")
 	if !ok {
-		t.Fatal("node missing after Pause")
+		t.Fatal("node missing after Stop")
 	}
-	if n.PausedAt != 2000 {
-		t.Fatalf("PausedAt = %d, want 2000", n.PausedAt)
+	if n.StoppedAt != 2000 {
+		t.Fatalf("StoppedAt = %d, want 2000", n.StoppedAt)
 	}
-	s.Pause("ghost", 2000) // no-op, must not panic or create
+	s.Stop("ghost", 2000) // no-op, must not panic or create
 	if s.Len() != 1 {
 		t.Fatalf("Len = %d, want 1", s.Len())
 	}
 }
 
-func TestUpsertActivePreservesPauseByDefault(t *testing.T) {
+func TestUpsertActivePreservesStopByDefault(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("a", nil, 1000)
-	s.Pause("a", 2000)
+	s.Stop("a", 2000)
 	s.UpsertActive("a", nil, 2001)
 	n, ok := s.Find("a")
 	if !ok {
 		t.Fatal("node missing after activity")
 	}
-	if n.PausedAt != 2000 {
-		t.Fatalf("PausedAt = %d, want 2000", n.PausedAt)
+	if n.StoppedAt != 2000 {
+		t.Fatalf("StoppedAt = %d, want 2000", n.StoppedAt)
 	}
 }
 
-func TestUpsertActivePreservesPauseAfterHoldWindow(t *testing.T) {
+func TestUpsertActivePreservesStopAfterHoldWindow(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("a", nil, 1000)
-	s.Pause("a", 2000)
+	s.Stop("a", 2000)
 	s.UpsertActive("a", nil, 3000)
 	n, ok := s.Find("a")
 	if !ok {
 		t.Fatal("node missing after activity")
 	}
-	if n.PausedAt != 2000 {
-		t.Fatalf("PausedAt = %d, want 2000", n.PausedAt)
+	if n.StoppedAt != 2000 {
+		t.Fatalf("StoppedAt = %d, want 2000", n.StoppedAt)
 	}
 }
 
-func TestUpsertActiveHoldsPauseWithinWindow(t *testing.T) {
+func TestUpsertActiveHoldsStopWithinWindow(t *testing.T) {
 	s := New(5, nil)
-	s.SetPauseHoldSec(10)
+	s.SetStopHoldSec(10)
 	s.UpsertActive("a", nil, 1000)
-	s.Pause("a", 2000)
-	n := s.UpsertActive("a", nil, 2005) // 5s after pause, inside hold
-	if n.PausedAt != 2000 {
-		t.Fatalf("PausedAt = %d, want 2000 (held inside window)", n.PausedAt)
+	s.Stop("a", 2000)
+	n := s.UpsertActive("a", nil, 2005) // 5s after stop, inside hold
+	if n.StoppedAt != 2000 {
+		t.Fatalf("StoppedAt = %d, want 2000 (held inside window)", n.StoppedAt)
 	}
 	// Activity time still refreshes so idle timing stays correct.
 	if n.LastValidAt != 2005 {
@@ -532,57 +532,57 @@ func TestUpsertActiveHoldsPauseWithinWindow(t *testing.T) {
 	if got.ReminderedCount != 3 {
 		t.Fatalf("ReminderedCount = %d, want preserved 3 (activity no longer resets it)", got.ReminderedCount)
 	}
-	if got.PausedAt != 2000 {
-		t.Fatalf("PausedAt = %d, want 2000 (still held)", got.PausedAt)
+	if got.StoppedAt != 2000 {
+		t.Fatalf("StoppedAt = %d, want 2000 (still held)", got.StoppedAt)
 	}
 }
 
-func TestUpsertActiveRevivesAfterPauseWindow(t *testing.T) {
+func TestUpsertActiveRevivesAfterStopWindow(t *testing.T) {
 	s := New(5, nil)
-	s.SetPauseHoldSec(10)
+	s.SetStopHoldSec(10)
 	s.UpsertActive("a", nil, 1000)
-	s.Pause("a", 2000)
+	s.Stop("a", 2000)
 	s.UpsertActive("a", nil, 2010) // exactly at window expiry
 	n, ok := s.Find("a")
 	if !ok {
 		t.Fatal("node missing after revive")
 	}
-	if n.PausedAt != 2000 {
-		t.Fatalf("PausedAt = %d, want 2000 (assistant activity must not revive)", n.PausedAt)
+	if n.StoppedAt != 2000 {
+		t.Fatalf("StoppedAt = %d, want 2000 (assistant activity must not revive)", n.StoppedAt)
 	}
 }
 
-func TestPauseDoesNotOverwriteSickReason(t *testing.T) {
+func TestStopDoesNotOverwriteSickReason(t *testing.T) {
 	s := New(5, nil)
 	s.SetNowFn(func() int64 { return 3000 })
 	s.UpsertActive("S1", nil, 1000)
 	s.MarkSick("S1", 2000)
 
-	s.Pause("S1", 2100)
+	s.Stop("S1", 2100)
 	n, ok := s.Find("S1")
 	if !ok {
-		t.Fatal("sick node missing after pause")
+		t.Fatal("sick node missing after stop")
 	}
-	if n.SickAt != 2000 || n.PausedAt != 0 {
-		t.Fatalf("pause after sick = sick:%d paused:%d, want sick:2000 paused:0",
-			n.SickAt, n.PausedAt)
+	if n.SickAt != 2000 || n.StoppedAt != 0 {
+		t.Fatalf("stop after sick = sick:%d stopped:%d, want sick:2000 stopped:0",
+			n.SickAt, n.StoppedAt)
 	}
 }
 
-func TestPauseBeforeSickThenMarkSickUpgradesReason(t *testing.T) {
+func TestStopBeforeSickThenMarkSickUpgradesReason(t *testing.T) {
 	s := New(5, nil)
 	s.SetNowFn(func() int64 { return 3000 })
 	s.UpsertActive("S1", nil, 1000)
-	s.Pause("S1", 1500)
+	s.Stop("S1", 1500)
 
 	s.MarkSick("S1", 2000)
 	n, ok := s.Find("S1")
 	if !ok {
 		t.Fatal("node missing after MarkSick")
 	}
-	if n.SickAt != 2000 || n.PausedAt != 0 {
-		t.Fatalf("MarkSick after pause = sick:%d paused:%d, want sick:2000 paused:0",
-			n.SickAt, n.PausedAt)
+	if n.SickAt != 2000 || n.StoppedAt != 0 {
+		t.Fatalf("MarkSick after stop = sick:%d stopped:%d, want sick:2000 stopped:0",
+			n.SickAt, n.StoppedAt)
 	}
 }
 
@@ -603,8 +603,8 @@ func TestMarkSickRetainsNodeAndReviveClearsState(t *testing.T) {
 
 	s.Revive("S1")
 	n, _ = s.Find("S1")
-	if n.SickAt != 0 || n.PausedAt != 0 {
-		t.Fatalf("revive must clear sick:%d paused:%d", n.SickAt, n.PausedAt)
+	if n.SickAt != 0 || n.StoppedAt != 0 {
+		t.Fatalf("revive must clear sick:%d stopped:%d", n.SickAt, n.StoppedAt)
 	}
 	// Revive does NOT reset the reminder count — ResetReminder does.
 	if n.ReminderedCount != 1 {
@@ -618,13 +618,13 @@ func TestMarkSickRetainsNodeAndReviveClearsState(t *testing.T) {
 	}
 }
 
-func TestSnapshotExposesPausedAt(t *testing.T) {
+func TestSnapshotExposesStoppedAt(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("a", nil, 1000)
-	s.Pause("a", 2000)
+	s.Stop("a", 2000)
 	roots := s.Snapshot()
-	if len(roots) != 1 || roots[0].PausedAt != 2000 {
-		t.Fatalf("snapshot does not carry paused state: %+v", roots)
+	if len(roots) != 1 || roots[0].StoppedAt != 2000 {
+		t.Fatalf("snapshot does not carry stopped state: %+v", roots)
 	}
 }
 
@@ -660,18 +660,18 @@ func TestMarkPollResultDeletesOnlyConfirmedNotFound(t *testing.T) {
 	}
 }
 
-func TestMarkPollResultRecoversErrorAndSickButPreservesPausedAndSubsession(t *testing.T) {
+func TestMarkPollResultRecoversErrorAndSickButPreservesStoppedAndSubsession(t *testing.T) {
 	s := New(5, nil)
-	for _, id := range []string{"error", "sick", "paused", "subsession"} {
+	for _, id := range []string{"error", "sick", "stopped", "subsession"} {
 		s.UpsertActive(id, nil, 1000)
 	}
 	s.MarkInactivityError("error")
 	s.MarkSick("sick", 1100)
-	s.Pause("paused", 1100)
+	s.Stop("stopped", 1100)
 	s.UpsertActive("child", []string{"subsession"}, 1000)
 	s.RecomputeFrozen()
 
-	for _, id := range []string{"error", "sick", "paused", "subsession"} {
+	for _, id := range []string{"error", "sick", "stopped", "subsession"} {
 		s.MarkPollResult(id, "ok", true)
 	}
 
@@ -681,9 +681,9 @@ func TestMarkPollResultRecoversErrorAndSickButPreservesPausedAndSubsession(t *te
 			t.Fatalf("%s state=%q, want running", id, n.State)
 		}
 	}
-	for _, id := range []string{"paused", "subsession"} {
+	for _, id := range []string{"stopped", "subsession"} {
 		n, _ := s.Find(id)
-		want := StatePaused
+		want := StateStopped
 		if id == "subsession" {
 			want = StateSubsessionRunning
 		}
@@ -719,7 +719,7 @@ func TestUpsertActiveForRecordsAgent(t *testing.T) {
 }
 
 func TestUpsertActiveRevivesDeletedSession(t *testing.T) {
-	// Given — a session previously marked deleted (e.g. by another bridge's
+	// Given — a session previously marked deleted (e.g. by another eye's
 	// reconcile) that the user is now actively using again.
 	s := New(5, nil)
 	s.UpsertActiveFor("opencode", "x", nil, 1000)
@@ -743,17 +743,17 @@ func TestEnsureForRevivesErrorAndDeletedWithoutTouchingClock(t *testing.T) {
 	s.MarkInactivityError("err")
 	s.UpsertActiveFor("opencode", "del", nil, 1000)
 	s.MarkDeleted("del")
-	s.UpsertActiveFor("opencode", "paused", nil, 1000)
-	s.Pause("paused", 1100)
+	s.UpsertActiveFor("opencode", "stopped", nil, 1000)
+	s.Stop("stopped", 1100)
 
 	// When — agent-side activity (output/tool) arrives, which must not be
 	// treated as user activity (clock untouched).
-	for _, id := range []string{"err", "del", "paused"} {
+	for _, id := range []string{"err", "del", "stopped"} {
 		s.EnsureFor("opencode", id, nil, 2000)
 	}
 
 	// Then — terminal-looking states are cleared (the agent is clearly
-	// working) while the activity clock and pause survive.
+	// working) while the activity clock and stop survive.
 	err, _ := s.Find("err")
 	if err.State != StateRunning || err.LastValidAt != 1000 {
 		t.Fatalf("error session = state:%q lastValidAt:%d, want running:1000", err.State, err.LastValidAt)
@@ -762,9 +762,9 @@ func TestEnsureForRevivesErrorAndDeletedWithoutTouchingClock(t *testing.T) {
 	if del.State != StateRunning {
 		t.Fatalf("deleted session state = %q, want running", del.State)
 	}
-	paused, _ := s.Find("paused")
-	if paused.State != StatePaused {
-		t.Fatalf("paused session state = %q, want paused (only user messages revive)", paused.State)
+	stopped, _ := s.Find("stopped")
+	if stopped.State != StateStopped {
+		t.Fatalf("stopped session state = %q, want stopped (only user messages revive)", stopped.State)
 	}
 }
 
@@ -834,21 +834,21 @@ func TestRecomputeFrozenUnfreezesWhenChildrenLeave(t *testing.T) {
 	}
 }
 
-// TestRecomputeFrozenIgnoresDeadChildren asserts a paused child does not
+// TestRecomputeFrozenIgnoresDeadChildren asserts a stopped child does not
 // keep its parent frozen: the parent has to wait on a child that is still
-// active, not one that has already been paused.
+// active, not one that has already been stopped.
 func TestRecomputeFrozenIgnoresDeadChildren(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("parent", nil, 1000)
 	s.UpsertActive("child", []string{"parent"}, 1100)
 
 	child, _ := s.Find("child")
-	child.PausedAt = 1200
+	child.StoppedAt = 1200
 
 	s.RecomputeFrozen()
 	parent, _ := s.Find("parent")
 	if parent.Frozen {
-		t.Fatalf("paused child must not freeze parent, got Frozen=%v", parent.Frozen)
+		t.Fatalf("stopped child must not freeze parent, got Frozen=%v", parent.Frozen)
 	}
 }
 

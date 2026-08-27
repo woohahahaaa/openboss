@@ -1,18 +1,16 @@
-// Manifest-driven bridge plugin installation.
+// Manifest-driven openboss-EYE plugin installation.
 //
-// Each supported agent owns a directory under a package root — the EYE root
-// (EYE/<agent>/, the primary source) or, as a migration-period fallback, the
-// bridge source root (bridge/<agent>/). That directory contains:
+// Each supported agent owns a directory under the EYE package root
+// (EYE/<agent>/). That directory contains:
 //
 //   - plugin/      — the files to install (the "payload")
 //   - manifest.json — declarative install instructions (see Manifest)
 //
-// Everything central knows about an agent's bridge plugin — which agents are
-// supported, where the payload lives, how to install it, how to detect an
+// Everything central knows about an agent's openboss-EYE plugin — which agents
+// are supported, where the payload lives, how to install it, how to detect an
 // existing install and its version, and the expected plugin name — comes from
-// scanning EYE/<agent>/manifest.json (then bridge/<agent>/manifest.json). No
-// agent-specific layout knowledge is hardcoded in the installer or the HTTP
-// handlers.
+// scanning EYE/<agent>/manifest.json. No agent-specific layout knowledge is
+// hardcoded in the installer or the HTTP handlers.
 package installer
 
 import (
@@ -26,8 +24,8 @@ import (
 	"strings"
 )
 
-// Manifest describes how to install one agent's bridge plugin. It lives at
-// bridge/<agent>/manifest.json and is the single source of truth for that
+// Manifest describes how to install one agent's openboss-EYE plugin. It lives
+// at EYE/<agent>/manifest.json and is the single source of truth for that
 // agent's plugin: install operations, detection rules, expected naming, and
 // optional restart behaviour.
 type Manifest struct {
@@ -66,7 +64,7 @@ type Operation struct {
 	// To is the replacement substring (modify).
 	To string `json:"to,omitempty"`
 	// Key is the dotted JSON path to set on the target file (jsonSet), e.g.
-	// "plugins.entries.openclaw-bridge".
+	// "plugins.entries.openclaw-EYE".
 	Key string `json:"key,omitempty"`
 	// Value is the JSON value to set at Key (jsonSet). The value replaces the
 	// current node at that path; everything else in the file is preserved.
@@ -92,7 +90,7 @@ type DetectSpec struct {
 	// VersionRegex extracts the version from a version file's content.
 	VersionRegex string `json:"versionRegex"`
 	// ExpectedName is the naming-rule filename/directory the plugin must use,
-	// e.g. "opencode-bridge.js" or "openclaw-bridge". central reports a naming
+	// e.g. "openboss-EYE.js" or "openclaw-EYE". central reports a naming
 	// violation when an install is found somewhere that does not match it.
 	ExpectedName string `json:"expectedName"`
 }
@@ -148,17 +146,17 @@ type Installed struct {
 	// InstallPath is the first detected installed file path, or "".
 	InstallPath string
 	// ExpectedName is the manifest's naming rule (detect.expectedName),
-	// e.g. "opencode-bridge.js" or "openclaw-bridge".
+	// e.g. "openboss-EYE.js" or "openclaw-EYE".
 	ExpectedName string
 }
 
 // Sentinel errors.
 var (
-	// ErrManifestNotFound is returned when bridge/<agent>/manifest.json is
+	// ErrManifestNotFound is returned when EYE/<agent>/manifest.json is
 	// missing or unreadable.
 	ErrManifestNotFound = errors.New("installer: manifest not found")
-	// ErrBridgeRootNotFound is returned when no bridge root can be resolved.
-	ErrBridgeRootNotFound = errors.New("installer: bridge root not found")
+	// ErrEyeRootNotFound is returned when no eye root can be resolved.
+	ErrEyeRootNotFound = errors.New("installer: eye root not found")
 	// ErrAgentNotSupported is returned when the agent has no manifest.
 	ErrAgentNotSupported = errors.New("installer: agent not supported")
 )
@@ -166,79 +164,43 @@ var (
 // ManifestFile is the manifest filename inside each agent directory.
 const ManifestFile = "manifest.json"
 
-// FindBridgeRoot resolves the bridge source root. Resolution order:
-//  1. $OPENBOSS_BRIDGE_DIR, when set and valid (no silent fallback).
-//  2. <ExeDir>/bridge.
-//  3. <WorkingDir>/bridge.
-func FindBridgeRoot(in DetectInput) (string, error) {
-	if override := envLookup(in.Env, "OPENBOSS_BRIDGE_DIR"); override != "" {
+// FindEyeRoot resolves the eye source root. Resolution order:
+//  1. $OPENBOSS_EYE_DIR, when set and valid (no silent fallback).
+//  2. <ExeDir>/EYE.
+//  3. <WorkingDir>/EYE.
+func FindEyeRoot(in DetectInput) (string, error) {
+	if override := envLookup(in.Env, "OPENBOSS_EYE_DIR"); override != "" {
 		if info, err := os.Stat(override); err == nil && info.IsDir() {
 			return override, nil
 		}
-		return "", fmt.Errorf("%w: OPENBOSS_BRIDGE_DIR %q is not a directory", ErrBridgeRootNotFound, override)
+		return "", fmt.Errorf("%w: OPENBOSS_EYE_DIR %q is not a directory", ErrEyeRootNotFound, override)
 	}
-	for _, base := range []string{in.ExeDir, in.WorkingDir} {
-		if base == "" {
-			continue
-		}
-		root := filepath.Join(base, "bridge")
-		if info, err := os.Stat(root); err == nil && info.IsDir() {
-			return root, nil
-		}
-	}
-	return "", ErrBridgeRootNotFound
-}
-
-// packageRoots returns the ordered manifest source roots: the EYE root
-// first, then the bridge root (EYE/<agent>/manifest.json and
-// bridge/<agent>/manifest.json). EYE packages keep precedence: an agent that
-// ships both resolves to its EYE directory, so an installation always picks
-// the current EYE package instead of being rolled back to a stale bridge
-// copy — EYE is the primary path and the bridge root is the migration-period
-// fallback. An explicitly set OPENBOSS_BRIDGE_DIR inverts that order (the
-// explicit override wins); a set-but-invalid OPENBOSS_BRIDGE_DIR stays a hard
-// error (it is not masked by an EYE root); when no root can be resolved at
-// all, ErrBridgeRootNotFound is returned.
-func packageRoots(in DetectInput) ([]string, error) {
-	bridgeRoot, bridgeErr := FindBridgeRoot(in)
-	eyeRoot := findEyeRoot(in)
-	envOverride := envLookup(in.Env, "OPENBOSS_BRIDGE_DIR") != ""
-	if bridgeErr != nil && (envOverride || eyeRoot == "") {
-		return nil, bridgeErr
-	}
-	roots := make([]string, 0, 2)
-	if envOverride && bridgeRoot != "" {
-		roots = append(roots, bridgeRoot)
-	}
-	if eyeRoot != "" {
-		roots = append(roots, eyeRoot)
-	}
-	if !envOverride && bridgeRoot != "" {
-		roots = append(roots, bridgeRoot)
-	}
-	if len(roots) == 0 {
-		return nil, ErrBridgeRootNotFound
-	}
-	return roots, nil
-}
-
-// findEyeRoot resolves the EYE source root (<base>/EYE) holding
-// EYE/<agent>/manifest.json packages. Best-effort: it returns "" when no EYE
-// directory exists next to the binary or in the working directory.
-func findEyeRoot(in DetectInput) string {
 	for _, base := range []string{in.ExeDir, in.WorkingDir} {
 		if base == "" {
 			continue
 		}
 		root := filepath.Join(base, "EYE")
 		if info, err := os.Stat(root); err == nil && info.IsDir() {
-			return root
+			return root, nil
 		}
 	}
-	return ""
+	return "", ErrEyeRootNotFound
 }
 
-// SupportedAgents scans every package root (EYE first, then bridge) and
+// packageRoots returns the ordered manifest source roots: the single EYE root
+// (EYE/<agent>/manifest.json). An explicitly set OPENBOSS_EYE_DIR is
+// authoritative — it resolves to the override directory and, when set but
+// invalid, stays a hard error (it is not silently skipped); when no root can
+// be resolved at all, ErrEyeRootNotFound is returned.
+func packageRoots(in DetectInput) ([]string, error) {
+	eyeRoot, err := FindEyeRoot(in)
+	if err != nil {
+		return nil, err
+	}
+	return []string{eyeRoot}, nil
+}
+
+// SupportedAgents scans the EYE package root and
 // returns the sorted list of agent names that ship a manifest.json. An agent
 // present in both roots is listed once (the EYE copy wins). Each
 // subdirectory with a manifest is one supported agent.
@@ -282,7 +244,7 @@ func SupportedAgents(in DetectInput) ([]string, error) {
 }
 
 // AgentDir returns the absolute agent directory for a supported agent,
-// searching the EYE root first and the bridge root second, or
+// searching the EYE package root, or
 // ErrAgentNotSupported when no root ships the agent's manifest. The manifest
 // is validated with the same rule as before: its agent field must equal the
 // directory name.
@@ -300,7 +262,7 @@ func AgentDir(in DetectInput, agent string) (string, error) {
 	return "", fmt.Errorf("%w: %s", ErrAgentNotSupported, agent)
 }
 
-// LoadManifest reads and validates bridge/<agent>/manifest.json.
+// LoadManifest reads and validates EYE/<agent>/manifest.json.
 func LoadManifest(dir string) (*Manifest, error) {
 	path := filepath.Join(dir, ManifestFile)
 	data, err := os.ReadFile(path)
@@ -466,8 +428,8 @@ func CheckInstalled(in DetectInput, agent string) (Installed, error) {
 			if m.Detect.ExpectedName != "" {
 				base := filepath.Base(p)
 				// Accept the expected name as the file itself (opencode:
-				// .../plugins/opencode-bridge.js) or as any ancestor directory
-				// (openclaw: .../extensions/openclaw-bridge/dist/index.js).
+				// .../plugins/openboss-EYE.js) or as any ancestor directory
+				// (openclaw: .../extensions/openclaw-EYE/dist/index.js).
 				nameOK := base == m.Detect.ExpectedName
 				for parent := filepath.Dir(p); parent != "" && parent != string(filepath.Separator); parent = filepath.Dir(parent) {
 					if filepath.Base(parent) == m.Detect.ExpectedName {

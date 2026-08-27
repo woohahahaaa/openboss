@@ -58,7 +58,7 @@ func customConfig() config.Config {
 		QuietDefaultMin:            d.QuietDefaultMin + 1,
 		ReminderLimit:              d.ReminderLimit + 3,
 		PollIntervalSec:            d.PollIntervalSec + 5,
-		PauseGraceMin:              d.PauseGraceMin + 7,
+		StopGraceMin:               d.StopGraceMin + 7,
 		Port:                       d.Port + 9,
 		PollConcurrency:            d.PollConcurrency + 11,
 		PollBatchIntervalMs:        d.PollBatchIntervalMs + 13,

@@ -1,6 +1,6 @@
 {
-  "id": "openclaw-bridge",
-  "name": "OpenBoss Bridge",
+  "id": "openclaw-eye",
+  "name": "OpenBoss EYE",
   "description": "Connects OpenBoss Central to OpenClaw: reports session activity, injects quiet-session reminders, and aborts stale agent runs.",
   "version": "0.1.0",
   "activation": {
@@ -14,7 +14,7 @@
   "contracts": {
     "tools": [
       "boss",
-      "boss_pause"
+      "boss_stop"
     ]
   }
 }

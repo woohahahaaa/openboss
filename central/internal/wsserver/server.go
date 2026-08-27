@@ -1,9 +1,9 @@
-// Package wsserver implements the WOGO Central WebSocket endpoint that Bridge
-// connects to. Exactly one bridge connection is served at a time: when a second
-// bridge registers, the duplicate is recorded so the app can surface the
+// Package wsserver implements the WOGO Central WebSocket endpoint that Eye
+// connects to. Exactly one eye connection is served at a time: when a second
+// eye registers, the duplicate is recorded so the app can surface the
 // design-mandated error page.
 //
-// The server also serves request/response correlation for the Central → Bridge
+// The server also serves request/response correlation for the Central → Eye
 // query frames (oc.session.get, oc.status.get, oc.session.list) and the
 // 30-second heartbeat lease that reaps a silent connection.
 package wsserver
@@ -32,8 +32,8 @@ import (
 )
 
 const (
-	// bridgePath is the only accepted upgrade path.
-	bridgePath = "/bridge"
+	// eyePath is the only accepted upgrade path.
+	eyePath = "/eye"
 	// heartbeatLease is how long a connection may stay silent before it is reaped.
 	heartbeatLease = 30 * time.Second
 	// leaseTick is how often the reaper checks the lease.
@@ -44,8 +44,8 @@ const (
 	shutdownTimeout = 5 * time.Second
 )
 
-// ErrNoBridge is returned when an operation needs a bridge but none is connected.
-var ErrNoBridge = errors.New("wsserver: no bridge connected")
+// ErrNoPairedEye is returned when an operation needs an eye but none is connected.
+var ErrNoPairedEye = errors.New("wsserver: no eye connected")
 
 var errRequestSend = errors.New("wsserver: request send failed")
 
@@ -58,58 +58,58 @@ type Config struct {
 	// "host:port" address (e.g. "0.0.0.0:28003") instead of a loopback port.
 	// This lets the app expose the web front-end and /api beyond localhost.
 	ListenAddr string
-	// OnRegister fires after a bridge completes registration.
+	// OnRegister fires after an eye completes registration.
 	OnRegister func(protocol.RegisterPayload)
-	// OnUnregister fires when a bridge explicitly unregisters.
+	// OnUnregister fires when an eye explicitly unregisters.
 	OnUnregister func(protocol.UnregisterPayload)
 	// OnActive fires for every observed session activity event. The second
-	// argument is the agent software name of the reporting bridge.
+	// argument is the agent software name of the reporting eye.
 	OnActive func(protocol.ActivePayload, string)
-	// OnPause fires when a session reports itself paused.
-	OnPause func(protocol.PausePayload)
-	// OnAbort fires when Bridge observes a native session interruption.
+	// OnStop fires when a session reports itself stopped.
+	OnStop func(protocol.StopPayload)
+	// OnAbort fires when Eye observes a native session interruption.
 	OnAbort func(protocol.AbortEventPayload)
-	// OnIdle fires when Bridge observes a completed session run waiting for input.
+	// OnIdle fires when Eye observes a completed session run waiting for input.
 	OnIdle func(protocol.IdleEventPayload)
-	// OnDeleted fires when Bridge observes that the Agent deleted a session.
+	// OnDeleted fires when Eye observes that the Agent deleted a session.
 	OnDeleted func(protocol.DeletedEventPayload)
 	// OnCommand fires for user-typed slash-command invocations.
 	OnCommand func(protocol.CommandPayload)
-	// OnSessionInfo fires when the bridge reports a session's title. Unlike
-	// stateful events it is accepted from any connected bridge: a name is a
+	// OnSessionInfo fires when the eye reports a session's title. Unlike
+	// stateful events it is accepted from any connected eye: a name is a
 	// fact about the session, not about the process being monitored.
 	OnSessionInfo func(protocol.SessionInfoPayload)
 	// OnBoss fires when the boss custom tool sets a quiet threshold.
 	OnBoss func(protocol.BossToolPayload)
-	// OnBossPause fires when the boss_pause custom tool is invoked.
-	OnBossPause func(protocol.BossPauseToolPayload)
-	// OnError fires for error frames reported by the bridge.
+	// OnBossStop fires when the boss_stop custom tool is invoked.
+	OnBossStop func(protocol.BossStopToolPayload)
+	// OnError fires for error frames reported by the eye.
 	OnError func(protocol.ErrorPayload)
-	// OnRemindReceipt fires when Central receives a RemindAck from a bridge,
+	// OnRemindReceipt fires when Central receives a RemindAck from an eye,
 	// confirming it actually injected the reminder prompt. Fires once per ack,
 	// not deduped, so a duplicate broadcast surfaces as multiple receipts.
-	OnRemindReceipt func(sessionID, requestID, bridgeInstanceID string)
-	// OnAbortReceipt fires when Central receives an AbortAck from a bridge,
+	OnRemindReceipt func(sessionID, requestID, eyeInstanceID string)
+	// OnAbortReceipt fires when Central receives an AbortAck from an eye,
 	// confirming it actually executed the abort. Same non-deduping contract as
 	// OnRemindReceipt.
-	OnAbortReceipt func(sessionID, requestID, bridgeInstanceID string)
-	// OnDuplicate fires when a second bridge of the same agent registers.
+	OnAbortReceipt func(sessionID, requestID, eyeInstanceID string)
+	// OnDuplicate fires when a second eye of the same agent registers.
 	OnDuplicate func(previous, incoming protocol.RegisterPayload)
-	// OnDisconnect fires when a bridge connection is torn down.
+	// OnDisconnect fires when an eye connection is torn down.
 	OnDisconnect               func()
 	OwnerDisconnectDebounceSec int
 	OwnerObservationStaleSec   int
-	OnServingBridgeActivity    func(ServingBridgeActivity)
+	OnPairedEyeActivity        func(PairedEyeActivity)
 
 	// DebugLog, when non-nil, receives opt-in debug observations (EYE/Debug.md):
-	// inbound EYE/Bridge frames, outbound command routing, and command
+	// inbound EYE frames, outbound command routing, and command
 	// results/receipts/timeouts. The log's Append is non-blocking and capture
 	// is disabled by default, so business handling is never changed or
 	// deferred.
 	DebugLog *debuglog.Log
 
 	// AuthToken is the shared OpenBoss plugin auth token. When non-empty every
-	// register frame must carry it (payload.token == AuthToken); a bridge that
+	// register frame must carry it (payload.token == AuthToken); an eye that
 	// registers without it or with a wrong one is rejected with an
 	// "auth.rejected" error frame and its connection is closed before it ever
 	// becomes active. Empty disables the check, keeping unconfigured servers
@@ -127,15 +127,15 @@ type Config struct {
 	Policy *pluginpolicy.Policy
 }
 
-type ServingBridgeActivity struct {
-	SessionID     string
-	Action        string
-	Result        string
-	Detail        string
-	ServingBridge activitylog.ServingBridgeSnapshot
+type PairedEyeActivity struct {
+	SessionID string
+	Action    string
+	Result    string
+	Detail    string
+	PairedEye activitylog.PairedEyeSnapshot
 }
 
-// conn is a single live bridge connection.
+// conn is a single live eye connection.
 type conn struct {
 	ws    *websocket.Conn
 	name  string
@@ -155,20 +155,20 @@ type observedEvent struct {
 	observedAt time.Time
 	kind       string
 	active     protocol.ActivePayload
-	pause      protocol.PausePayload
+	stop       protocol.StopPayload
 	abort      protocol.AbortEventPayload
 	idle       protocol.IdleEventPayload
 	deleted    protocol.DeletedEventPayload
 	command    protocol.CommandPayload
 	boss       protocol.BossToolPayload
-	bossPause  protocol.BossPauseToolPayload
+	bossStop   protocol.BossStopToolPayload
 }
 
-type servingBridgeState struct {
-	servingBridge           *conn
-	servingBridgeObservedAt time.Time
-	disconnectedAt          time.Time
-	latestByBridge          map[*conn]observedEvent
+type pairedEyeState struct {
+	pairedEye           *conn
+	pairedEyeObservedAt time.Time
+	disconnectedAt      time.Time
+	latestByEye         map[*conn]observedEvent
 }
 
 // touch records heartbeat (or any traffic) activity.
@@ -190,7 +190,7 @@ func (c *conn) send(env protocol.Envelope) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return ErrNoBridge
+		return ErrNoPairedEye
 	}
 	if err := c.ws.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
 		return fmt.Errorf("wsserver: set write deadline: %w", err)
@@ -219,36 +219,36 @@ type Server struct {
 	upgrader websocket.Upgrader
 
 	mu       sync.RWMutex
-	active   map[string][]*conn // agent name -> its bridge connections (one per workspace)
+	active   map[string][]*conn // agent name -> its eye connections (one per workspace)
 	dupCount int
-	// selectedProcess holds the agent process PID (the bridge PID, since
-	// bridges run in-process inside the agent) that the poller and other
+	// selectedProcess holds the agent process PID (the eye PID, since
+	// eyes run in-process inside the agent) that the poller and other
 	// subsystems should target, keyed by agent. 0 means no selection.
 	selectedProcess map[string]int
 	pending         map[string]pendingRequest
 	boundPrt        int
 
-	// servingBridgeMu guards sessionServingBridge: sessionID -> the bridge connection that
+	// pairedEyeMu guards sessionPairedEye: sessionID -> the eye connection that
 	// last reported activity for that session. Reminders/aborts are routed to
-	// that single bridge so a multi-workspace process does not inject one
-	// reminder N times (every workspace bridge shares the same session store).
-	servingBridgeMu      sync.Mutex
-	sessionServingBridge map[string]*conn
+	// that single eye so a multi-workspace process does not inject one
+	// reminder N times (every workspace eye shares the same session store).
+	pairedEyeMu      sync.Mutex
+	sessionPairedEye map[string]*conn
 	// sessionDir records the workspace directory each session belongs to (from
-	// the latest event frame), so a reminder can be routed to the exact bridge
-	// that serves the session even when no serving bridge connection is currently known.
+	// the latest event frame), so a reminder can be routed to the exact eye
+	// that serves the session even when no paired eye connection is currently known.
 	sessionDir map[string]string
-	// sessionAgent records the agent that reported each session (from bridge
+	// sessionAgent records the agent that reported each session (from eye
 	// events or agent-native hooks), so frames can fall back to that agent's
-	// bridges when no serving bridge or directory route exists.
-	sessionAgent        map[string]string
-	servingBridgeStates map[string]*servingBridgeState
-	observationSeq      uint64
-	now                 func() time.Time
+	// eyes when no paired eye or directory route exists.
+	sessionAgent    map[string]string
+	pairedEyeStates map[string]*pairedEyeState
+	observationSeq  uint64
+	now             func() time.Time
 
 	// httpRoutes are extra HTTP handlers (e.g. the TUI-client /api routes)
 	// registered via RegisterHandler before Run. Served on the same listener
-	// as the bridge WebSocket endpoint.
+	// as the eye WebSocket endpoint.
 	httpRoutes []httpRoute
 }
 
@@ -276,15 +276,15 @@ func New(cfg Config) *Server {
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(*http.Request) bool { return true },
 		},
-		active:               make(map[string][]*conn),
-		selectedProcess:      make(map[string]int),
-		pending:              make(map[string]pendingRequest),
-		sessionServingBridge: make(map[string]*conn),
-		sessionDir:           make(map[string]string),
-		sessionAgent:         make(map[string]string),
-		servingBridgeStates:  make(map[string]*servingBridgeState),
-		boundPrt:             cfg.Port,
-		now:                  time.Now,
+		active:           make(map[string][]*conn),
+		selectedProcess:  make(map[string]int),
+		pending:          make(map[string]pendingRequest),
+		sessionPairedEye: make(map[string]*conn),
+		sessionDir:       make(map[string]string),
+		sessionAgent:     make(map[string]string),
+		pairedEyeStates:  make(map[string]*pairedEyeState),
+		boundPrt:         cfg.Port,
+		now:              time.Now,
 	}
 }
 
@@ -298,7 +298,7 @@ func (s *Server) RegisterHandler(pattern string, h http.HandlerFunc) {
 // server in an existing listener and to exercise registered HTTP routes.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc(bridgePath, s.handleBridge)
+	mux.HandleFunc(eyePath, s.handleEye)
 	for _, route := range s.httpRoutes {
 		mux.HandleFunc(route.pattern, route.handler)
 	}
@@ -364,15 +364,15 @@ func (s *Server) Addr() int {
 	return s.boundPrt
 }
 
-// IsConnected reports whether at least one bridge is currently registered.
+// IsConnected reports whether at least one eye is currently registered.
 func (s *Server) IsConnected() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return len(s.active) > 0
 }
 
-// Bridges returns the agent names of the currently connected bridges.
-func (s *Server) Bridges() []string {
+// Eyes returns the agent names of the currently connected eyes.
+func (s *Server) Eyes() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]string, 0, len(s.active))
@@ -382,10 +382,10 @@ func (s *Server) Bridges() []string {
 	return out
 }
 
-// BridgeSummary holds the TUI-renderable info for one bridge connection.
-type BridgeSummary struct {
+// EyeSummary holds the TUI-renderable info for one eye connection.
+type EyeSummary struct {
 	Agent         string                `json:"agent"`
-	BridgeID      string                `json:"bridgeID"`
+	EyeID         string                `json:"eyeID"`
 	HostID        string                `json:"hostID"`
 	GroupID       string                `json:"groupID"`
 	GroupingMode  protocol.GroupingMode `json:"groupingMode"`
@@ -400,20 +400,20 @@ type BridgeSummary struct {
 }
 
 // ProcessSummary holds the TUI-renderable info for one agent process: the
-// agent process PID (process.pid of the bridge, which runs in-process inside
-// the agent) shared by one or more workspace bridges. Version is the bridge
-// version reported by the process's bridges (first non-empty); different
-// processes of the same agent may run different bridge versions.
+// agent process PID (process.pid of the eye, which runs in-process inside
+// the agent) shared by one or more workspace eyes. Version is the eye
+// version reported by the process's eyes (first non-empty); different
+// processes of the same agent may run different eye versions.
 type ProcessSummary struct {
 	Agent        string                `json:"agent"`
 	PID          int                   `json:"pid"`
 	HostID       string                `json:"hostID"`
 	GroupID      string                `json:"groupID"`
 	GroupingMode protocol.GroupingMode `json:"groupingMode"`
-	BridgeCount  int                   `json:"bridgeCount"`
+	EyeCount     int                   `json:"eyeCount"`
 	StartedAtMs  int64                 `json:"startedAtMs"`
 	Version      string                `json:"version"`
-	// Local reports whether the PID is a live process on this host. Bridges
+	// Local reports whether the PID is a live process on this host. Eyes
 	// connecting from another machine (ListenAddr beyond loopback) report a
 	// PID that does not exist locally.
 	Local         bool   `json:"local"`
@@ -440,9 +440,9 @@ func isLocalProcess(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
-// ActiveProcesses returns the distinct agent processes (bridge PIDs) for the
+// ActiveProcesses returns the distinct agent processes (eye PIDs) for the
 // agent, sorted by PID descending (newest first). Each entry carries how many
-// workspace bridges it hosts.
+// workspace eyes it hosts.
 func (s *Server) ActiveProcesses(agent string) []ProcessSummary {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -478,8 +478,8 @@ func (s *Server) ActiveRuntimeGroups(agent string) []RuntimeGroupSummary {
 	return out
 }
 
-// processListLocked groups the connections of one agent by bridge PID (the
-// agent process itself, since bridges run in-process). Caller holds s.mu
+// processListLocked groups the connections of one agent by eye PID (the
+// agent process itself, since eyes run in-process). Caller holds s.mu
 // (read).
 func processListLocked(list []*conn, agent string) []ProcessSummary {
 	byPID := make(map[string]ProcessSummary)
@@ -487,9 +487,9 @@ func processListLocked(list []*conn, agent string) []ProcessSummary {
 		if c.register == nil {
 			continue
 		}
-		pp := int(c.register.BridgeProcessId)
+		pp := int(c.register.EyeProcessId)
 		if pp <= 0 {
-			// No bridge PID reported; fall back to the parent PID so the
+			// No eye PID reported; fall back to the parent PID so the
 			// process still shows up in the picker.
 			pp = int(c.register.ParentProcessId)
 		}
@@ -508,7 +508,7 @@ func processListLocked(list []*conn, agent string) []ProcessSummary {
 		ps.HostID = string(c.register.HostID)
 		ps.GroupID = groupID
 		ps.GroupingMode = mode
-		ps.BridgeCount++
+		ps.EyeCount++
 		ps.Local = mode == protocol.GroupingModeByProcess && isLocalProcess(pp)
 		ps.Location = location
 		ps.LocationLabel = locationLabel(c.location)
@@ -534,24 +534,24 @@ func processListLocked(list []*conn, agent string) []ProcessSummary {
 	return out
 }
 
-// ActiveBridges returns every connected bridge across all agents, order by
+// ActiveEyes returns every connected eye across all agents, order by
 // agent then pid descending (newest first).
-func (s *Server) ActiveBridges() []BridgeSummary {
+func (s *Server) ActiveEyes() []EyeSummary {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var out []BridgeSummary
+	var out []EyeSummary
 	for agent, list := range s.active {
 		for _, c := range list {
 			if c.register == nil {
 				continue
 			}
-			out = append(out, BridgeSummary{
+			out = append(out, EyeSummary{
 				Agent:         agent,
-				BridgeID:      summaryBridgeID(c.register),
+				EyeID:         summaryEyeID(c.register),
 				HostID:        string(c.register.HostID),
 				GroupID:       connectionGroupID(c),
 				GroupingMode:  groupingMode(c),
-				PID:           int(c.register.BridgeProcessId),
+				PID:           int(c.register.EyeProcessId),
 				ParentPID:     int(c.register.ParentProcessId),
 				Project:       c.register.Project,
 				Directory:     c.register.Directory,
@@ -573,22 +573,22 @@ func (s *Server) ActiveBridges() []BridgeSummary {
 	return out
 }
 
-// ActiveBridgesForAgent returns every connected bridge for one agent, including
+// ActiveEyesForAgent returns every connected eye for one agent, including
 // its exact host and grouping identity.
-func (s *Server) ActiveBridgesForAgent(agent string) []BridgeSummary {
-	bridges := s.ActiveBridges()
-	out := make([]BridgeSummary, 0, len(bridges))
-	for _, bridge := range bridges {
-		if bridge.Agent == agent {
-			out = append(out, bridge)
+func (s *Server) ActiveEyesForAgent(agent string) []EyeSummary {
+	eyes := s.ActiveEyes()
+	out := make([]EyeSummary, 0, len(eyes))
+	for _, eye := range eyes {
+		if eye.Agent == agent {
+			out = append(out, eye)
 		}
 	}
 	return out
 }
 
 // SelectProcess sets the selected agent process for an agent. The caller
-// provides the agent process PID (the bridge PID, since bridges run
-// in-process) to select. Returns false when no bridge of that process is
+// provides the agent process PID (the eye PID, since eyes run
+// in-process) to select. Returns false when no eye of that process is
 // connected.
 func (s *Server) SelectProcess(agent string, pid int) bool {
 	return s.SelectProcessInGroup(agent, "local", pid)
@@ -605,23 +605,23 @@ func (s *Server) SelectProcessInGroup(agent, location string, pid int) bool {
 		if c.register != nil && connectionGroupID(c) == normalizeLocation(location) && (groupingMode(c) == protocol.GroupingModeByHost || connectionProcessPID(c) == pid) {
 			if groupingMode(c) == protocol.GroupingModeByHost {
 				s.selectedProcess[selectionKey(agent, location)] = 1
-				s.clearServingBridgesInGroupLocked(agent, location, 1)
+				s.clearPairedEyesInGroupLocked(agent, location, 1)
 				return true
 			}
 			s.selectedProcess[selectionKey(agent, location)] = pid
-			s.clearServingBridgesInGroupLocked(agent, location, pid)
+			s.clearPairedEyesInGroupLocked(agent, location, pid)
 			return true
 		}
 	}
 	return false
 }
 
-func (s *Server) clearServingBridgesInGroupLocked(agent, location string, selectedPID int) {
-	s.servingBridgeMu.Lock()
-	defer s.servingBridgeMu.Unlock()
-	for id, servingBridge := range s.sessionServingBridge {
-		if servingBridge != nil && servingBridge.agent == agent && connectionGroupID(servingBridge) == normalizeLocation(location) && groupingMode(servingBridge) == protocol.GroupingModeByProcess && connectionProcessPID(servingBridge) != selectedPID {
-			delete(s.sessionServingBridge, id)
+func (s *Server) clearPairedEyesInGroupLocked(agent, location string, selectedPID int) {
+	s.pairedEyeMu.Lock()
+	defer s.pairedEyeMu.Unlock()
+	for id, pairedEye := range s.sessionPairedEye {
+		if pairedEye != nil && pairedEye.agent == agent && connectionGroupID(pairedEye) == normalizeLocation(location) && groupingMode(pairedEye) == protocol.GroupingModeByProcess && connectionProcessPID(pairedEye) != selectedPID {
+			delete(s.sessionPairedEye, id)
 		}
 	}
 }
@@ -637,35 +637,35 @@ func (s *Server) ClearProcessSelectionInGroup(agent, location string) {
 }
 
 // SelectedProcess returns the currently selected agent process for the agent:
-// its process PID and the list of bridge connections that belong to it.
-func (s *Server) SelectedProcess(agent string) (int, []BridgeSummary) {
+// its process PID and the list of eye connections that belong to it.
+func (s *Server) SelectedProcess(agent string) (int, []EyeSummary) {
 	return s.SelectedProcessInGroup(agent, "local")
 }
 
-func (s *Server) SelectedProcessInGroup(agent, location string) (int, []BridgeSummary) {
+func (s *Server) SelectedProcessInGroup(agent, location string) (int, []EyeSummary) {
 	selPID := s.resolveSelectionLocked(agent, location)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	list := s.active[agent]
-	var bridges []BridgeSummary
+	var eyes []EyeSummary
 	for _, c := range list {
 		if c.register == nil {
 			continue
 		}
-		pp := int(c.register.BridgeProcessId)
+		pp := int(c.register.EyeProcessId)
 		if pp <= 0 {
 			pp = int(c.register.ParentProcessId)
 		}
 		if connectionGroupID(c) != normalizeLocation(location) || (groupingMode(c) == protocol.GroupingModeByProcess && pp != selPID) {
 			continue
 		}
-		bridges = append(bridges, BridgeSummary{
+		eyes = append(eyes, EyeSummary{
 			Agent:        agent,
-			BridgeID:     summaryBridgeID(c.register),
+			EyeID:        summaryEyeID(c.register),
 			HostID:       string(c.register.HostID),
 			GroupID:      connectionGroupID(c),
 			GroupingMode: groupingMode(c),
-			PID:          int(c.register.BridgeProcessId),
+			PID:          int(c.register.EyeProcessId),
 			ParentPID:    int(c.register.ParentProcessId),
 			Project:      c.register.Project,
 			Directory:    c.register.Directory,
@@ -674,10 +674,10 @@ func (s *Server) SelectedProcessInGroup(agent, location string) (int, []BridgeSu
 			Location:     c.location, LocationLabel: locationLabel(c.location),
 		})
 	}
-	if len(bridges) > 0 && groupingModeForList(bridges) == protocol.GroupingModeByHost {
-		return 0, bridges
+	if len(eyes) > 0 && groupingModeForList(eyes) == protocol.GroupingModeByHost {
+		return 0, eyes
 	}
-	return selPID, bridges
+	return selPID, eyes
 }
 
 // resolveSelectionLocked returns the selected process PID for the group,
@@ -716,7 +716,7 @@ func hasProcessLocked(list []*conn, pid int) bool {
 		if c.register == nil {
 			continue
 		}
-		pp := int(c.register.BridgeProcessId)
+		pp := int(c.register.EyeProcessId)
 		if pp <= 0 {
 			pp = int(c.register.ParentProcessId)
 		}
@@ -753,9 +753,9 @@ func (s *Server) pickAgentAndProcess() (string, string, int) {
 	return "", "", 0
 }
 
-// BridgeVersions returns the agent name and reported version of each
-// connected bridge, for display in the TUI status bar.
-func (s *Server) BridgeVersions() map[string]string {
+// EyeVersions returns the agent name and reported version of each
+// connected eye, for display in the TUI status bar.
+func (s *Server) EyeVersions() map[string]string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make(map[string]string, len(s.active))
@@ -773,7 +773,7 @@ func (s *Server) BridgeVersions() map[string]string {
 }
 
 // Send marshals payload into an envelope of the given frame type and writes it
-// to the selected bridge. Use SendAll to broadcast.
+// to the selected eye. Use SendAll to broadcast.
 func (s *Server) Send(frameType string, payload any) error {
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -787,7 +787,7 @@ func (s *Server) Send(frameType string, payload any) error {
 }
 
 // SendAll marshals payload into an envelope and writes it to every connected
-// bridge (used for broadcast frames like remind/abort).
+// eye (used for broadcast frames like remind/abort).
 func (s *Server) SendAll(frameType string, payload any) error {
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -800,23 +800,23 @@ func (s *Server) SendAll(frameType string, payload any) error {
 	})
 }
 
-// sendEnvelope writes a pre-built envelope to every bridge of the selected
-// OpenCode process (all workspace bridges sharing that parent PID). A query
-// is answered by whichever bridge knows the session.
-// sendEnvelope writes env to the bridges of the currently selected process.
+// sendEnvelope writes a pre-built envelope to every eye of the selected
+// OpenCode process (all workspace eyes sharing that parent PID). A query
+// is answered by whichever eye knows the session.
+// sendEnvelope writes env to the eyes of the currently selected process.
 func (s *Server) sendEnvelope(env protocol.Envelope) error {
 	s.mu.RLock()
 	agent, groupID, selPID := s.pickAgentAndProcess()
 	if agent == "" || selPID <= 0 {
 		s.mu.RUnlock()
-		return ErrNoBridge
+		return ErrNoPairedEye
 	}
 	var conns []*conn
 	for _, c := range s.active[agent] {
 		if c.register == nil {
 			continue
 		}
-		pp := int(c.register.BridgeProcessId)
+		pp := int(c.register.EyeProcessId)
 		if pp <= 0 {
 			pp = int(c.register.ParentProcessId)
 		}
@@ -826,7 +826,7 @@ func (s *Server) sendEnvelope(env protocol.Envelope) error {
 	}
 	s.mu.RUnlock()
 	if len(conns) == 0 {
-		return ErrNoBridge
+		return ErrNoPairedEye
 	}
 	var firstErr error
 	for _, c := range conns {
@@ -837,7 +837,7 @@ func (s *Server) sendEnvelope(env protocol.Envelope) error {
 	return firstErr
 }
 
-// sendEnvelopeTo writes env to the bridges of one named agent's selected
+// sendEnvelopeTo writes env to the eyes of one named agent's selected
 // process. An empty agent falls back to sendEnvelope's legacy selection.
 func (s *Server) sendEnvelopeTo(agent string, env protocol.Envelope) error {
 	if agent == "" {
@@ -855,7 +855,7 @@ func (s *Server) sendEnvelopeTo(agent string, env protocol.Envelope) error {
 			if c.register == nil {
 				continue
 			}
-			pp := int(c.register.BridgeProcessId)
+			pp := int(c.register.EyeProcessId)
 			if pp <= 0 {
 				pp = int(c.register.ParentProcessId)
 			}
@@ -866,7 +866,7 @@ func (s *Server) sendEnvelopeTo(agent string, env protocol.Envelope) error {
 	}
 	s.mu.RUnlock()
 	if len(conns) == 0 {
-		return ErrNoBridge
+		return ErrNoPairedEye
 	}
 	var firstErr error
 	for _, c := range conns {
@@ -877,7 +877,7 @@ func (s *Server) sendEnvelopeTo(agent string, env protocol.Envelope) error {
 	return firstErr
 }
 
-// sendAllEnvelopes writes a pre-built envelope to every connected bridge.
+// sendAllEnvelopes writes a pre-built envelope to every connected eye.
 func (s *Server) sendAllEnvelopes(env protocol.Envelope) error {
 	s.mu.RLock()
 	var conns []*conn
@@ -886,7 +886,7 @@ func (s *Server) sendAllEnvelopes(env protocol.Envelope) error {
 	}
 	s.mu.RUnlock()
 	if len(conns) == 0 {
-		return ErrNoBridge
+		return ErrNoPairedEye
 	}
 	var firstErr error
 	for _, c := range conns {
@@ -897,37 +897,37 @@ func (s *Server) sendAllEnvelopes(env protocol.Envelope) error {
 	return firstErr
 }
 
-// SendToServingBridge marshals payload and writes it only to the bridge that last
-// reported activity for the session. When no serving bridge is known (or it is gone)
-// it falls back to the selected process's bridges. This keeps a reminder or
-// abort from being injected once per workspace bridge in a multi-workspace
+// SendToPairedEye marshals payload and writes it only to the eye that last
+// reported activity for the session. When no paired eye is known (or it is gone)
+// it falls back to the selected process's eyes. This keeps a reminder or
+// abort from being injected once per workspace eye in a multi-workspace
 // process.
-func (s *Server) SendToServingBridge(sessionID, frameType string, payload any) error {
+func (s *Server) SendToPairedEye(sessionID, frameType string, payload any) error {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
 	}
 	env := protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: raw}
-	servingBridge := s.getServingBridge(sessionID)
-	if servingBridge == nil || !s.isSelectedConn(servingBridge) {
-		s.captureResult(nil, sessionID, frameType, debuglog.ResultNotFound, "no serving bridge for session")
-		return ErrNoBridge
+	pairedEye := s.getPairedEye(sessionID)
+	if pairedEye == nil || !s.isSelectedConn(pairedEye) {
+		s.captureResult(nil, sessionID, frameType, debuglog.ResultNotFound, "no paired eye for session")
+		return ErrNoPairedEye
 	}
-	err = servingBridge.send(env)
-	s.captureCommandOut(servingBridge, sessionID, frameType)
+	err = pairedEye.send(env)
+	s.captureCommandOut(pairedEye, sessionID, frameType)
 	return err
 }
 
-// SendToServingBridgeRequest delivers one correlated request to the session serving bridge and
-// waits for its response. A failed stale serving bridge is replaced once using the
+// SendToPairedEyeRequest delivers one correlated request to the session paired eye and
+// waits for its response. A failed stale paired eye is replaced once using the
 // remembered workspace or selected process.
-func (s *Server) SendToServingBridgeRequest(ctx context.Context, sessionID, reqID, frameType string, payload any) (protocol.Envelope, error) {
-	target := s.getServingBridge(sessionID)
+func (s *Server) SendToPairedEyeRequest(ctx context.Context, sessionID, reqID, frameType string, payload any) (protocol.Envelope, error) {
+	target := s.getPairedEye(sessionID)
 	if target != nil && !s.isSelectedConn(target) {
 		target = nil
 	}
 	if target == nil {
-		return protocol.Envelope{}, ErrNoBridge
+		return protocol.Envelope{}, ErrNoPairedEye
 	}
 	env, err := s.requestOnConn(ctx, target, reqID, frameType, payload)
 	if err == nil {
@@ -937,10 +937,10 @@ func (s *Server) SendToServingBridgeRequest(ctx context.Context, sessionID, reqI
 }
 
 func (s *Server) fallbackTarget(sessionID string) *conn {
-	s.servingBridgeMu.Lock()
+	s.pairedEyeMu.Lock()
 	sessionDir := s.sessionDir[sessionID]
 	sessionAgent := s.sessionAgent[sessionID]
-	s.servingBridgeMu.Unlock()
+	s.pairedEyeMu.Unlock()
 	s.mu.RLock()
 	agent, _, selPID := s.pickAgentAndProcess()
 	if sessionAgent != "" {
@@ -962,8 +962,8 @@ func (s *Server) fallbackTarget(sessionID string) *conn {
 			}
 		}
 	} else if agent != "" {
-		// No selected process: any bridge of the reporting agent can serve
-		// the request — prefer a session-scoped bridge over a host bridge.
+		// No selected process: any eye of the reporting agent can serve
+		// the request — prefer a session-scoped eye over a host eye.
 		for _, c := range s.active[agent] {
 			if c.register == nil {
 				continue
@@ -982,7 +982,7 @@ func (s *Server) fallbackTarget(sessionID string) *conn {
 }
 
 func connectionProcessPID(c *conn) int {
-	pp := int(c.register.BridgeProcessId)
+	pp := int(c.register.EyeProcessId)
 	if pp <= 0 {
 		pp = int(c.register.ParentProcessId)
 	}
@@ -1022,14 +1022,14 @@ func (s *Server) requestOnConn(ctx context.Context, c *conn, reqID, frameType st
 	}
 }
 
-// SendToSession marshals payload and writes it only to the bridge that serves
-// the session, or failing that the bridge whose workspace directory matches
-// the session's. Unlike SendToServingBridge it does NOT fall back to the selected
-// process: a session that no connected bridge knows about is reported as
-// ErrNoBridge. This is the right contract for the session-test endpoints,
+// SendToSession marshals payload and writes it only to the eye that serves
+// the session, or failing that the eye whose workspace directory matches
+// the session's. Unlike SendToPairedEye it does NOT fall back to the selected
+// process: a session that no connected eye knows about is reported as
+// ErrNoPairedEye. This is the right contract for the session-test endpoints,
 // where a bogus sessionID must surface as "not found" rather than being
 // delivered to an unrelated process. The directory fallback scans every
-// agent's bridges: a session's directory identifies its serving agent, so
+// agent's eyes: a session's directory identifies its serving agent, so
 // matching on it must not be limited to one agent's process set.
 func (s *Server) SendToSession(sessionID, frameType string, payload any) error {
 	raw, err := json.Marshal(payload)
@@ -1037,38 +1037,38 @@ func (s *Server) SendToSession(sessionID, frameType string, payload any) error {
 		return fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
 	}
 	env := protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: raw}
-	if servingBridge := s.getServingBridge(sessionID); servingBridge != nil && s.isSelectedConn(servingBridge) {
-		if err := servingBridge.send(env); err == nil {
-			s.emitServingBridge(sessionID, activitylog.ActionServingBridgeCommandRouted, activitylog.ResultSuccess, frameType, servingBridge)
-			s.captureCommandOut(servingBridge, sessionID, frameType)
+	if pairedEye := s.getPairedEye(sessionID); pairedEye != nil && s.isSelectedConn(pairedEye) {
+		if err := pairedEye.send(env); err == nil {
+			s.emitPairedEye(sessionID, activitylog.ActionPairedEyeCommandRouted, activitylog.ResultSuccess, frameType, pairedEye)
+			s.captureCommandOut(pairedEye, sessionID, frameType)
 			return nil
 		}
 	}
-	s.emitServingBridge(sessionID, activitylog.ActionServingBridgeRouteFailed, activitylog.ResultFailure, frameType, nil)
-	s.captureResult(nil, sessionID, frameType, debuglog.ResultNotFound, "no serving bridge for session")
-	return ErrNoBridge
+	s.emitPairedEye(sessionID, activitylog.ActionPairedEyeRouteFailed, activitylog.ResultFailure, frameType, nil)
+	s.captureResult(nil, sessionID, frameType, debuglog.ResultNotFound, "no paired eye for session")
+	return ErrNoPairedEye
 }
 
-func (s *Server) emitServingBridge(sessionID, action, result, detail string, c *conn) {
-	if s.cfg.OnServingBridgeActivity == nil {
+func (s *Server) emitPairedEye(sessionID, action, result, detail string, c *conn) {
+	if s.cfg.OnPairedEyeActivity == nil {
 		return
 	}
-	s.cfg.OnServingBridgeActivity(ServingBridgeActivity{SessionID: sessionID, Action: action, Result: result, Detail: detail, ServingBridge: servingBridgeSnapshot(c, action)})
+	s.cfg.OnPairedEyeActivity(PairedEyeActivity{SessionID: sessionID, Action: action, Result: result, Detail: detail, PairedEye: pairedEyeSnapshot(c, action)})
 }
 
-func servingBridgeSnapshot(c *conn, transition string) activitylog.ServingBridgeSnapshot {
+func pairedEyeSnapshot(c *conn, transition string) activitylog.PairedEyeSnapshot {
 	if c == nil || c.register == nil {
-		return activitylog.ServingBridgeSnapshot{LastTransition: transition}
+		return activitylog.PairedEyeSnapshot{LastTransition: transition}
 	}
-	return activitylog.ServingBridgeSnapshot{Agent: c.agent, HostID: string(c.register.HostID), BridgeID: string(c.register.BridgeID), PID: c.register.BridgeProcessId, Location: normalizeLocation(c.location), ConnectionState: "connected", LastTransition: transition}
+	return activitylog.PairedEyeSnapshot{Agent: c.agent, HostID: string(c.register.HostID), EyeID: string(c.register.EyeID), PID: c.register.EyeProcessId, Location: normalizeLocation(c.location), ConnectionState: "connected", LastTransition: transition}
 }
 
 func observedSessionID(event observedEvent) string {
 	switch event.kind {
 	case protocol.FrameEventActive:
 		return event.active.SessionID
-	case protocol.FrameEventPause:
-		return event.pause.SessionID
+	case protocol.FrameEventStop:
+		return event.stop.SessionID
 	case protocol.FrameEventAbort:
 		return event.abort.SessionID
 	case protocol.FrameEventIdle:
@@ -1079,70 +1079,70 @@ func observedSessionID(event observedEvent) string {
 		return event.command.SessionID
 	case protocol.FrameToolBoss:
 		return event.boss.SessionID
-	case protocol.FrameToolBossPause:
-		return event.bossPause.SessionID
+	case protocol.FrameToolBossStop:
+		return event.bossStop.SessionID
 	default:
 		return ""
 	}
 }
 
-// getServingBridge returns the bridge connection that serves a session, or nil when no
-// serving bridge has been recorded yet. Caller may be any goroutine.
-func (s *Server) getServingBridge(sessionID string) *conn {
+// getPairedEye returns the eye connection that serves a session, or nil when no
+// paired eye has been recorded yet. Caller may be any goroutine.
+func (s *Server) getPairedEye(sessionID string) *conn {
 	if sessionID == "" {
 		return nil
 	}
-	s.servingBridgeMu.Lock()
-	servingBridge := s.sessionServingBridge[sessionID]
-	s.servingBridgeMu.Unlock()
-	return servingBridge
+	s.pairedEyeMu.Lock()
+	pairedEye := s.sessionPairedEye[sessionID]
+	s.pairedEyeMu.Unlock()
+	return pairedEye
 }
 
-func (s *Server) isServingBridgeEvent(c *conn, sessionID string) bool {
-	return c != nil && c == s.getServingBridge(sessionID)
+func (s *Server) isPairedEyeEvent(c *conn, sessionID string) bool {
+	return c != nil && c == s.getPairedEye(sessionID)
 }
 
-// setServingBridge records the bridge connection that last reported activity for a
+// setPairedEye records the eye connection that last reported activity for a
 // session. Caller may be any goroutine.
-func (s *Server) setServingBridge(sessionID string, c *conn) {
+func (s *Server) setPairedEye(sessionID string, c *conn) {
 	if sessionID == "" || c == nil {
 		return
 	}
-	s.servingBridgeMu.Lock()
-	s.sessionServingBridge[sessionID] = c
-	s.servingBridgeMu.Unlock()
+	s.pairedEyeMu.Lock()
+	s.sessionPairedEye[sessionID] = c
+	s.pairedEyeMu.Unlock()
 }
 
-func (s *Server) rebindServingBridge(c *conn) {
+func (s *Server) rebindPairedEye(c *conn) {
 	if c == nil || c.register == nil {
 		return
 	}
-	s.servingBridgeMu.Lock()
-	defer s.servingBridgeMu.Unlock()
-	for id, state := range s.servingBridgeStates {
-		if state.servingBridge == nil || state.disconnectedAt.IsZero() || !sameStableBridge(state.servingBridge, c) {
+	s.pairedEyeMu.Lock()
+	defer s.pairedEyeMu.Unlock()
+	for id, state := range s.pairedEyeStates {
+		if state.pairedEye == nil || state.disconnectedAt.IsZero() || !sameStableEye(state.pairedEye, c) {
 			continue
 		}
-		previous := state.servingBridge
-		state.servingBridge = c
+		previous := state.pairedEye
+		state.pairedEye = c
 		state.disconnectedAt = time.Time{}
-		s.sessionServingBridge[id] = c
-		if event, ok := state.latestByBridge[previous]; ok {
+		s.sessionPairedEye[id] = c
+		if event, ok := state.latestByEye[previous]; ok {
 			event.conn = c
-			state.latestByBridge[c] = event
-			delete(state.latestByBridge, previous)
+			state.latestByEye[c] = event
+			delete(state.latestByEye, previous)
 		}
 	}
 }
 
-func sameStableBridge(a, b *conn) bool {
+func sameStableEye(a, b *conn) bool {
 	if a == nil || b == nil || a.register == nil || b.register == nil || a.agent != b.agent {
 		return false
 	}
-	if a.register.BridgeID != "" || b.register.BridgeID != "" {
-		return a.register.BridgeID != "" && a.register.BridgeID == b.register.BridgeID
+	if a.register.EyeID != "" || b.register.EyeID != "" {
+		return a.register.EyeID != "" && a.register.EyeID == b.register.EyeID
 	}
-	return a.register.BridgeInstanceID != "" && a.register.BridgeInstanceID == b.register.BridgeInstanceID
+	return a.register.EyeInstanceID != "" && a.register.EyeInstanceID == b.register.EyeInstanceID
 }
 
 func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
@@ -1150,48 +1150,48 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 		return false
 	}
 	now := s.now()
-	s.servingBridgeMu.Lock()
-	state := s.servingBridgeStates[sessionID]
+	s.pairedEyeMu.Lock()
+	state := s.pairedEyeStates[sessionID]
 	if state == nil {
-		state = &servingBridgeState{latestByBridge: make(map[*conn]observedEvent)}
-		s.servingBridgeStates[sessionID] = state
+		state = &pairedEyeState{latestByEye: make(map[*conn]observedEvent)}
+		s.pairedEyeStates[sessionID] = state
 	}
 	s.observationSeq++
 	event.conn = c
 	event.sequence = s.observationSeq
 	event.observedAt = now
-	state.latestByBridge[c] = event
-	if state.servingBridge == nil {
-		state.servingBridge = c
-		state.servingBridgeObservedAt = now
+	state.latestByEye[c] = event
+	if state.pairedEye == nil {
+		state.pairedEye = c
+		state.pairedEyeObservedAt = now
 		state.disconnectedAt = time.Time{}
-		s.emitServingBridge(sessionID, activitylog.ActionServingBridgeClaimed, activitylog.ResultSuccess, "first observation", c)
-	} else if state.servingBridge == c {
-		state.servingBridgeObservedAt = now
+		s.emitPairedEye(sessionID, activitylog.ActionPairedEyeClaimed, activitylog.ResultSuccess, "first observation", c)
+	} else if state.pairedEye == c {
+		state.pairedEyeObservedAt = now
 		state.disconnectedAt = time.Time{}
 	}
-	isServingBridge := state.servingBridge == c
-	if isServingBridge {
-		s.sessionServingBridge[sessionID] = c
+	isPairedEye := state.pairedEye == c
+	if isPairedEye {
+		s.sessionPairedEye[sessionID] = c
 	}
-	s.servingBridgeMu.Unlock()
-	return isServingBridge
+	s.pairedEyeMu.Unlock()
+	return isPairedEye
 }
 
 // setDir records the workspace directory a session belongs to (from the latest
-// event frame). Kept separately from the serving bridge connection so reminders can be
-// routed precisely even after the serving bridge disconnects.
+// event frame). Kept separately from the paired eye connection so reminders can be
+// routed precisely even after the paired eye disconnects.
 func (s *Server) setDir(sessionID, directory string) {
 	if sessionID == "" || directory == "" {
 		return
 	}
-	s.servingBridgeMu.Lock()
+	s.pairedEyeMu.Lock()
 	s.sessionDir[sessionID] = directory
-	s.servingBridgeMu.Unlock()
+	s.pairedEyeMu.Unlock()
 }
 
 // SetSessionDir records the workspace directory a session belongs to so
-// SendToSession/SendToServingBridge can route frames to the bridge whose registered
+// SendToSession/SendToPairedEye can route frames to the eye whose registered
 // directory matches — used for sessions created by agent-native hooks that
 // never touch a WebSocket connection.
 func (s *Server) SetSessionDir(sessionID, directory string) {
@@ -1199,132 +1199,132 @@ func (s *Server) SetSessionDir(sessionID, directory string) {
 }
 
 // SetSessionAgent records which agent reported a session, so frames fall back
-// to that agent's bridges when no serving bridge or directory route exists.
+// to that agent's eyes when no paired eye or directory route exists.
 func (s *Server) SetSessionAgent(sessionID, agent string) {
 	if sessionID == "" || agent == "" {
 		return
 	}
-	s.servingBridgeMu.Lock()
+	s.pairedEyeMu.Lock()
 	s.sessionAgent[sessionID] = agent
-	s.servingBridgeMu.Unlock()
+	s.pairedEyeMu.Unlock()
 }
 
-// BindSessionSource records an HTTP hook session serving bridge only when the claimed
-// identity exactly matches a currently registered bridge. Hook fields are
+// BindSessionSource records an HTTP hook session paired eye only when the claimed
+// identity exactly matches a currently registered eye. Hook fields are
 // transport input, not authority: unmatched and incomplete claims leave the
-// serving bridge unset so callers may use their legacy metadata fallback.
+// paired eye unset so callers may use their legacy metadata fallback.
 func (s *Server) BindSessionSource(sessionID, agent string, source protocol.HookSource) bool {
 	if sessionID == "" || agent == "" || !source.IsComplete() {
 		return false
 	}
-	if protocol.DeriveBridgeID(protocol.BridgeIdentity{
-		HostID: source.HostID, BridgePID: source.BridgePID, BridgeStartedAtMs: source.BridgeStartedAtMs,
-	}) != source.RegisteredBridgeID() {
+	if protocol.DeriveEyeID(protocol.EyeIdentity{
+		HostID: source.HostID, EyePID: source.EyePID, EyeStartedAtMs: source.EyeStartedAtMs,
+	}) != source.RegisteredEyeID() {
 		return false
 	}
 	s.mu.RLock()
-	var servingBridge *conn
+	var pairedEye *conn
 	for _, candidate := range s.active[agent] {
-		if candidate.register == nil || candidate.register.HostID != source.HostID || candidate.register.BridgeID != source.RegisteredBridgeID() || candidate.register.BridgePID != source.BridgePID || candidate.register.BridgeStartedAtMs != source.BridgeStartedAtMs {
+		if candidate.register == nil || candidate.register.HostID != source.HostID || candidate.register.EyeID != source.RegisteredEyeID() || candidate.register.EyePID != source.EyePID || candidate.register.EyeStartedAtMs != source.EyeStartedAtMs {
 			continue
 		}
 		if source.AgentProcessPID != nil && (candidate.register.AgentProcessPID == nil || *candidate.register.AgentProcessPID != *source.AgentProcessPID) {
 			continue
 		}
-		servingBridge = candidate
+		pairedEye = candidate
 		break
 	}
 	s.mu.RUnlock()
-	if servingBridge == nil {
+	if pairedEye == nil {
 		return false
 	}
-	s.bindServingBridge(sessionID, servingBridge)
+	s.bindPairedEye(sessionID, pairedEye)
 	return true
 }
 
-func (s *Server) bindServingBridge(sessionID string, c *conn) {
-	s.servingBridgeMu.Lock()
-	state := s.servingBridgeStates[sessionID]
+func (s *Server) bindPairedEye(sessionID string, c *conn) {
+	s.pairedEyeMu.Lock()
+	state := s.pairedEyeStates[sessionID]
 	if state == nil {
-		state = &servingBridgeState{latestByBridge: make(map[*conn]observedEvent)}
-		s.servingBridgeStates[sessionID] = state
+		state = &pairedEyeState{latestByEye: make(map[*conn]observedEvent)}
+		s.pairedEyeStates[sessionID] = state
 	}
-	state.servingBridge = c
-	state.servingBridgeObservedAt = s.now()
+	state.pairedEye = c
+	state.pairedEyeObservedAt = s.now()
 	state.disconnectedAt = time.Time{}
-	s.sessionServingBridge[sessionID] = c
-	s.servingBridgeMu.Unlock()
+	s.sessionPairedEye[sessionID] = c
+	s.pairedEyeMu.Unlock()
 }
 
-// clearServingBridge drops every session-serving bridge entry pointing at c (called when the
-// connection is torn down, so reminders fall back to the process bridges).
-func (s *Server) clearServingBridge(c *conn) {
-	s.servingBridgeMu.Lock()
+// clearPairedEye drops every session-paired eye entry pointing at c (called when the
+// connection is torn down, so reminders fall back to the process eyes).
+func (s *Server) clearPairedEye(c *conn) {
+	s.pairedEyeMu.Lock()
 	now := s.now()
-	for id, state := range s.servingBridgeStates {
-		if state.servingBridge == c {
+	for id, state := range s.pairedEyeStates {
+		if state.pairedEye == c {
 			state.disconnectedAt = now
-			s.sessionServingBridge[id] = c
-			s.emitServingBridge(id, activitylog.ActionServingBridgeDisconnect, activitylog.ResultSuccess, "bridge disconnected", c)
-			s.emitServingBridge(id, activitylog.ActionServingBridgeGraceStarted, activitylog.ResultSuccess, "disconnect grace started", c)
+			s.sessionPairedEye[id] = c
+			s.emitPairedEye(id, activitylog.ActionPairedEyeDisconnect, activitylog.ResultSuccess, "eye disconnected", c)
+			s.emitPairedEye(id, activitylog.ActionPairedEyeGraceStarted, activitylog.ResultSuccess, "disconnect grace started", c)
 		}
 	}
-	s.servingBridgeMu.Unlock()
-	s.failPending(c, errorEnvelope("disconnect", "bridge disconnected"))
+	s.pairedEyeMu.Unlock()
+	s.failPending(c, errorEnvelope("disconnect", "eye disconnected"))
 }
 
-func (s *Server) reapServingBridges(now time.Time) {
+func (s *Server) reapPairedEyes(now time.Time) {
 	debounce := time.Duration(s.cfg.OwnerDisconnectDebounceSec) * time.Second
 	stale := time.Duration(s.cfg.OwnerObservationStaleSec) * time.Second
-	type servingBridgeReap struct {
-		id                      string
-		state                   *servingBridgeState
-		servingBridge           *conn
-		servingBridgeObservedAt time.Time
-		disconnectedAt          time.Time
-		candidates              []observedEvent
+	type pairedEyeReap struct {
+		id                  string
+		state               *pairedEyeState
+		pairedEye           *conn
+		pairedEyeObservedAt time.Time
+		disconnectedAt      time.Time
+		candidates          []observedEvent
 	}
-	var reaps []servingBridgeReap
-	s.servingBridgeMu.Lock()
-	for id, state := range s.servingBridgeStates {
+	var reaps []pairedEyeReap
+	s.pairedEyeMu.Lock()
+	for id, state := range s.pairedEyeStates {
 		if (!state.disconnectedAt.IsZero() && now.Sub(state.disconnectedAt) >= debounce) ||
-			(state.servingBridge != nil && state.disconnectedAt.IsZero() && now.Sub(state.servingBridgeObservedAt) >= stale) {
-			candidates := make([]observedEvent, 0, len(state.latestByBridge))
-			for _, candidate := range state.latestByBridge {
+			(state.pairedEye != nil && state.disconnectedAt.IsZero() && now.Sub(state.pairedEyeObservedAt) >= stale) {
+			candidates := make([]observedEvent, 0, len(state.latestByEye))
+			for _, candidate := range state.latestByEye {
 				candidates = append(candidates, candidate)
 			}
-			reaps = append(reaps, servingBridgeReap{id: id, state: state, servingBridge: state.servingBridge, servingBridgeObservedAt: state.servingBridgeObservedAt, disconnectedAt: state.disconnectedAt, candidates: candidates})
+			reaps = append(reaps, pairedEyeReap{id: id, state: state, pairedEye: state.pairedEye, pairedEyeObservedAt: state.pairedEyeObservedAt, disconnectedAt: state.disconnectedAt, candidates: candidates})
 		}
 	}
-	s.servingBridgeMu.Unlock()
+	s.pairedEyeMu.Unlock()
 
 	var takeovers []observedEvent
 	for _, reap := range reaps {
-		candidate := s.latestConnectedCandidate(reap.candidates, reap.servingBridge)
+		candidate := s.latestConnectedCandidate(reap.candidates, reap.pairedEye)
 		if candidate.conn == nil {
 			continue
 		}
-		s.servingBridgeMu.Lock()
-		state := s.servingBridgeStates[reap.id]
-		if state == reap.state && state.servingBridge == reap.servingBridge && state.servingBridgeObservedAt == reap.servingBridgeObservedAt && state.disconnectedAt == reap.disconnectedAt {
-			state.servingBridge = candidate.conn
-			state.servingBridgeObservedAt = candidate.observedAt
+		s.pairedEyeMu.Lock()
+		state := s.pairedEyeStates[reap.id]
+		if state == reap.state && state.pairedEye == reap.pairedEye && state.pairedEyeObservedAt == reap.pairedEyeObservedAt && state.disconnectedAt == reap.disconnectedAt {
+			state.pairedEye = candidate.conn
+			state.pairedEyeObservedAt = candidate.observedAt
 			state.disconnectedAt = time.Time{}
-			s.sessionServingBridge[reap.id] = candidate.conn
+			s.sessionPairedEye[reap.id] = candidate.conn
 			takeovers = append(takeovers, candidate)
 		}
-		s.servingBridgeMu.Unlock()
+		s.pairedEyeMu.Unlock()
 	}
 	for _, event := range takeovers {
-		s.emitServingBridge(observedSessionID(event), activitylog.ActionServingBridgeEventReplayed, activitylog.ResultSuccess, "candidate event replayed", event.conn)
+		s.emitPairedEye(observedSessionID(event), activitylog.ActionPairedEyeEventReplayed, activitylog.ResultSuccess, "candidate event replayed", event.conn)
 		s.applyObservedEvent(event)
 	}
 }
 
-func (s *Server) latestConnectedCandidate(candidates []observedEvent, servingBridge *conn) observedEvent {
+func (s *Server) latestConnectedCandidate(candidates []observedEvent, pairedEye *conn) observedEvent {
 	var best observedEvent
 	for _, candidate := range candidates {
-		if candidate.conn == servingBridge || !sameBridgeGroup(servingBridge, candidate.conn) || candidate.sequence <= best.sequence || !s.isConnected(candidate.conn) {
+		if candidate.conn == pairedEye || !sameEyeGroup(pairedEye, candidate.conn) || candidate.sequence <= best.sequence || !s.isConnected(candidate.conn) {
 			continue
 		}
 		best = candidate
@@ -1349,9 +1349,9 @@ func (s *Server) applyObservedEvent(event observedEvent) {
 		if s.cfg.OnActive != nil {
 			s.cfg.OnActive(event.active, event.conn.agent)
 		}
-	case protocol.FrameEventPause:
-		if s.cfg.OnPause != nil {
-			s.cfg.OnPause(event.pause)
+	case protocol.FrameEventStop:
+		if s.cfg.OnStop != nil {
+			s.cfg.OnStop(event.stop)
 		}
 	case protocol.FrameEventAbort:
 		if s.cfg.OnAbort != nil {
@@ -1373,14 +1373,14 @@ func (s *Server) applyObservedEvent(event observedEvent) {
 		if s.cfg.OnBoss != nil {
 			s.cfg.OnBoss(event.boss)
 		}
-	case protocol.FrameToolBossPause:
-		if s.cfg.OnBossPause != nil {
-			s.cfg.OnBossPause(event.bossPause)
+	case protocol.FrameToolBossStop:
+		if s.cfg.OnBossStop != nil {
+			s.cfg.OnBossStop(event.bossStop)
 		}
 	}
 }
 
-func sameBridgeGroup(a, b *conn) bool {
+func sameEyeGroup(a, b *conn) bool {
 	if a == nil || b == nil || a.register == nil || b.register == nil || a.agent != b.agent {
 		return false
 	}
@@ -1391,8 +1391,8 @@ func sameBridgeGroup(a, b *conn) bool {
 	return connectionProcessPID(a) == connectionProcessPID(b)
 }
 
-// handleBridge upgrades an accepted /bridge request and serves its read loop.
-func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
+// handleEye upgrades an accepted /eye request and serves its read loop.
+func (s *Server) handleEye(w http.ResponseWriter, r *http.Request) {
 	ws, err := s.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return // Upgrade already wrote the HTTP error response.
@@ -1406,7 +1406,7 @@ func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
 func (s *Server) readLoop(c *conn) {
 	defer func() {
 		_ = c.close()
-		s.clearServingBridge(c)
+		s.clearPairedEye(c)
 		s.mu.Lock()
 		if c.agent != "" {
 			s.removeConnLocked(c)
@@ -1459,16 +1459,16 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 				}
 			}
 		}
-	case protocol.FrameEventPause:
+	case protocol.FrameEventStop:
 		if !s.isSelectedConn(c) {
 			return
 		}
-		var p protocol.PausePayload
+		var p protocol.StopPayload
 		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventPause, pause: p}) {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventStop, stop: p}) {
 				s.setDir(p.SessionID, p.Directory)
-				if s.cfg.OnPause != nil {
-					s.cfg.OnPause(p)
+				if s.cfg.OnStop != nil {
+					s.cfg.OnStop(p)
 				}
 			}
 		}
@@ -1513,7 +1513,7 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 		}
 	case protocol.FrameEventSessionInfo:
 		var p protocol.SessionInfoPayload
-		if decode(env, &p) == nil && s.isServingBridgeEvent(c, p.SessionID) && s.cfg.OnSessionInfo != nil {
+		if decode(env, &p) == nil && s.isPairedEyeEvent(c, p.SessionID) && s.cfg.OnSessionInfo != nil {
 			s.cfg.OnSessionInfo(p)
 		}
 	case protocol.FrameEventCommand:
@@ -1541,22 +1541,22 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 				}
 			}
 		}
-	case protocol.FrameToolBossPause:
+	case protocol.FrameToolBossStop:
 		if !s.isSelectedConn(c) {
 			return
 		}
-		var p protocol.BossPauseToolPayload
+		var p protocol.BossStopToolPayload
 		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameToolBossPause, bossPause: p}) {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameToolBossStop, bossStop: p}) {
 				s.setDir(p.SessionID, p.Directory)
-				if s.cfg.OnBossPause != nil {
-					s.cfg.OnBossPause(p)
+				if s.cfg.OnBossStop != nil {
+					s.cfg.OnBossStop(p)
 				}
 				_ = c.send(protocol.Envelope{
-					Type:    protocol.FrameBossPauseAck,
+					Type:    protocol.FrameBossStopAck,
 					ID:      env.ID,
 					TS:      protocol.Now(),
-					Payload: mustMarshal(protocol.BossPauseAckPayload{SessionID: p.SessionID, RequestID: env.ID}),
+					Payload: mustMarshal(protocol.BossStopAckPayload{SessionID: p.SessionID, RequestID: env.ID}),
 				})
 			}
 		}
@@ -1572,18 +1572,18 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 	case protocol.FrameRemindAck:
 		var p protocol.RemindAckPayload
 		if decode(env, &p) == nil {
-			s.captureResult(c, p.SessionID, protocol.FrameRemind, debuglog.ResultSuccess, fmt.Sprintf("bridge %s ack (requestID=%s)", p.BridgeInstanceID, p.RequestID))
+			s.captureResult(c, p.SessionID, protocol.FrameRemind, debuglog.ResultSuccess, fmt.Sprintf("eye %s ack (requestID=%s)", p.EyeInstanceID, p.RequestID))
 			if s.cfg.OnRemindReceipt != nil {
-				s.cfg.OnRemindReceipt(p.SessionID, p.RequestID, p.BridgeInstanceID)
+				s.cfg.OnRemindReceipt(p.SessionID, p.RequestID, p.EyeInstanceID)
 			}
 		}
 		s.resolve(c, env)
 	case protocol.FrameAbortAck:
 		var p protocol.AbortAckPayload
 		if decode(env, &p) == nil {
-			s.captureResult(c, p.SessionID, protocol.FrameAbort, debuglog.ResultSuccess, fmt.Sprintf("bridge %s ack (requestID=%s)", p.BridgeInstanceID, p.RequestID))
+			s.captureResult(c, p.SessionID, protocol.FrameAbort, debuglog.ResultSuccess, fmt.Sprintf("eye %s ack (requestID=%s)", p.EyeInstanceID, p.RequestID))
 			if s.cfg.OnAbortReceipt != nil {
-				s.cfg.OnAbortReceipt(p.SessionID, p.RequestID, p.BridgeInstanceID)
+				s.cfg.OnAbortReceipt(p.SessionID, p.RequestID, p.EyeInstanceID)
 			}
 		}
 		s.resolve(c, env)
@@ -1592,7 +1592,7 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 		// captureInbound above; there is no business handling for it.
 	case protocol.FrameOCSession, protocol.FrameOCStatus,
 		protocol.FrameOCAborted, protocol.FrameOCPrompted,
-		protocol.FrameBossPauseAck:
+		protocol.FrameBossStopAck:
 		s.resolve(c, env)
 	default:
 		_ = c.send(errorEnvelope("unknown_frame", env.Type))
@@ -1628,18 +1628,18 @@ func connectionGroupID(c *conn) string {
 	return string(c.register.HostID)
 }
 
-func groupingModeForList(bridges []BridgeSummary) protocol.GroupingMode {
-	if len(bridges) == 0 {
+func groupingModeForList(eyes []EyeSummary) protocol.GroupingMode {
+	if len(eyes) == 0 {
 		return protocol.GroupingModeByProcess
 	}
-	return bridges[0].GroupingMode
+	return eyes[0].GroupingMode
 }
 
-func summaryBridgeID(register *protocol.RegisterPayload) string {
-	if register.BridgeID != "" {
-		return string(register.BridgeID)
+func summaryEyeID(register *protocol.RegisterPayload) string {
+	if register.EyeID != "" {
+		return string(register.EyeID)
 	}
-	return register.BridgeInstanceID
+	return register.EyeInstanceID
 }
 
 func normalizeRegistrationGrouping(p protocol.RegisterPayload) protocol.RegisterPayload {
@@ -1722,25 +1722,25 @@ func (s *Server) handleRegister(c *conn, env protocol.Envelope) {
 		return
 	}
 	p = normalizeRegistrationGrouping(p)
-	if p.BridgeID == "" && p.HostID != "" && p.BridgePID > 0 && p.BridgeStartedAtMs > 0 {
-		p.BridgeID = protocol.DeriveBridgeID(protocol.BridgeIdentity{
-			HostID: p.HostID, BridgePID: p.BridgePID, BridgeStartedAtMs: p.BridgeStartedAtMs,
+	if p.EyeID == "" && p.HostID != "" && p.EyePID > 0 && p.EyeStartedAtMs > 0 {
+		p.EyeID = protocol.DeriveEyeID(protocol.EyeIdentity{
+			HostID: p.HostID, EyePID: p.EyePID, EyeStartedAtMs: p.EyeStartedAtMs,
 		})
 	}
-	if p.BridgeInstanceID == "" {
-		p.BridgeInstanceID = string(p.BridgeID)
+	if p.EyeInstanceID == "" {
+		p.EyeInstanceID = string(p.EyeID)
 	}
-	if p.BridgeInstanceID == "" {
-		p.BridgeInstanceID = p.Agent + ":" + p.Directory
+	if p.EyeInstanceID == "" {
+		p.EyeInstanceID = p.Agent + ":" + p.Directory
 	}
 
 	s.mu.Lock()
-	c.name = bridgeName(p)
+	c.name = eyeName(p)
 	c.agent = p.Agent
 	c.register = &p
 	s.active[p.Agent] = append(s.active[p.Agent], c)
 	s.mu.Unlock()
-	s.rebindServingBridge(c)
+	s.rebindPairedEye(c)
 
 	if err := c.send(protocol.Envelope{
 		Type:    protocol.FrameWelcome,
@@ -1754,17 +1754,17 @@ func (s *Server) handleRegister(c *conn, env protocol.Envelope) {
 	}
 }
 
-// bridgeName builds the display label shown on the TUI bridges page.
-func bridgeName(p protocol.RegisterPayload) string {
+// eyeName builds the display label shown on the TUI eyes page.
+func eyeName(p protocol.RegisterPayload) string {
 	if p.Project != "" {
-		return fmt.Sprintf("%s (%s)", p.Project, p.BridgeInstanceID)
+		return fmt.Sprintf("%s (%s)", p.Project, p.EyeInstanceID)
 	}
-	return p.BridgeInstanceID
+	return p.EyeInstanceID
 }
 
-// RequestSessionGet asks a specific agent's bridge for a single session by ID.
-// The agent routes the request to the right bridge; when empty it falls back
-// to the legacy single-bridge selection.
+// RequestSessionGet asks a specific agent's eye for a single session by ID.
+// The agent routes the request to the right eye; when empty it falls back
+// to the legacy single-eye selection.
 func (s *Server) RequestSessionGet(ctx context.Context, agent, id string) (*protocol.OCSession, error) {
 	reqID := uuid.NewString()
 	env, err := s.requestTo(ctx, agent, reqID, protocol.FrameOCSessionGet, protocol.OCRequestGetSession{
@@ -1786,8 +1786,8 @@ func (s *Server) request(ctx context.Context, reqID, frameType string, payload a
 	return s.requestTo(ctx, "", reqID, frameType, payload)
 }
 
-// requestTo sends a correlated frame to one agent's bridge (empty agent uses
-// the legacy single-bridge selection) and waits for the matching response.
+// requestTo sends a correlated frame to one agent's eye (empty agent uses
+// the legacy single-eye selection) and waits for the matching response.
 func (s *Server) requestTo(ctx context.Context, agent, reqID, frameType string, payload any) (protocol.Envelope, error) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -1840,7 +1840,7 @@ func (s *Server) resolve(c *conn, env protocol.Envelope) {
 	s.mu.RLock()
 	pending, ok := s.pending[reqID]
 	s.mu.RUnlock()
-	// pending.conn is nil for requests broadcast to a process's bridges
+	// pending.conn is nil for requests broadcast to a process's eyes
 	// (requestTo sends to every conn of the selected PID); the selected-conn
 	// check below is the real guard. A pinned conn (set by precise routing)
 	// must still match exactly.
@@ -1879,7 +1879,7 @@ func (s *Server) reapExpired(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-t.C:
-			s.reapServingBridges(now)
+			s.reapPairedEyes(now)
 			s.mu.RLock()
 			var expired []*conn
 			for _, list := range s.active {
@@ -1926,7 +1926,7 @@ func (s *Server) dropConn(c *conn, reason string) {
 		s.removeConnLocked(c)
 	}
 	s.mu.Unlock()
-	s.clearServingBridge(c)
+	s.clearPairedEye(c)
 	_ = c.send(errorEnvelope("disconnect", reason))
 	_ = c.close()
 	if s.cfg.OnDisconnect != nil {
@@ -1934,7 +1934,7 @@ func (s *Server) dropConn(c *conn, reason string) {
 	}
 }
 
-// dropAll closes and clears every registered bridge, notifying the app.
+// dropAll closes and clears every registered eye, notifying the app.
 func (s *Server) dropAll(reason string) {
 	s.mu.Lock()
 	var conns []*conn
@@ -1984,7 +1984,7 @@ func mustMarshal(v any) json.RawMessage {
 
 // withCORS wraps h and stamps CORS headers for local-origin browsers only.
 // Remote websites are refused so a malicious page cannot drive local /api
-// endpoints (install, restart, etc.). Non-browser clients (curl, bridge)
+// endpoints (install, restart, etc.). Non-browser clients (curl, eye)
 // omit the Origin header and pass through unrestricted.
 func withCORS(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2003,7 +2003,7 @@ func withCORS(h http.Handler) http.Handler {
 
 // isLocalOrigin reports whether origin is a browser origin on the local
 // machine (loopback or localhost on any port). Empty origin means a
-// non-browser request (curl, Node bridge) — always allowed.
+// non-browser request (curl, Node eye) — always allowed.
 func isLocalOrigin(origin string) bool {
 	if origin == "" {
 		return true
@@ -2020,9 +2020,9 @@ func isLocalOrigin(origin string) bool {
 	return false
 }
 
-// agentMarker returns a substring that distinguishes a session-scoped bridge
-// directory from a host/MCP-parent bridge directory for an agent. WorkBuddy
-// spawns one bridge per session under its own workspace dir; the host bridge
+// agentMarker returns a substring that distinguishes a session-scoped eye
+// directory from a host/MCP-parent eye directory for an agent. WorkBuddy
+// spawns one eye per session under its own workspace dir; the host eye
 // lives under a temp CLI-host dir and cannot reliably reach the control plane.
 func agentMarker(agent string) string {
 	switch agent {

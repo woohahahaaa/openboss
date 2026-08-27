@@ -5,9 +5,9 @@
 // The Codex host has no SSE stream to observe and no WebSocket to push into:
 // it only fires short-lived lifecycle hook processes. Their raw JSON is
 // translated here into the normalized payload Central's own hook ingestion
-// endpoint (/api/bridge/hook) consumes — the designed path for
+// endpoint (/api/eye/hook) consumes — the designed path for
 // CodeBuddy/Codex, which lets Central build the activity sheet without any
-// SSE subscription on the bridge side (central/internal/app/app.go). The pure
+// SSE subscription on the plugin side (central/internal/app/app.go). The pure
 // functions (parseCodexHook, hookKindOf, parseBossShortcut, hookBody) are the
 // testable translator; makeHookForwarder wires them to I/O.
 
@@ -26,13 +26,13 @@ export interface CodexHookRecord {
   tool_response?: unknown;
   source?: unknown;
   reason?: unknown;
-  // Bridge identity passthrough (HookSource, protocol.go). Optional — legacy
+  // EYE identity passthrough (HookSource, protocol.go). Optional — legacy
   // and unverified hooks fall back to directory/agent binding on Central.
   hostID?: unknown;
-  bridgeID?: unknown;
-  sourceBridgeID?: unknown;
-  bridgePID?: unknown;
-  bridgeStartedAtMs?: unknown;
+  eyeID?: unknown;
+  sourceEyeID?: unknown;
+  eyePID?: unknown;
+  eyeStartedAtMs?: unknown;
   agentProcessPID?: unknown;
 }
 
@@ -72,10 +72,10 @@ export function parseCodexHook(raw: unknown): NormalizedCodexHook {
     if (n !== undefined) hookSource[key] = n;
   };
   push("hostID", rec?.hostID);
-  push("bridgeID", rec?.bridgeID);
-  push("sourceBridgeID", rec?.sourceBridgeID);
-  push("bridgePID", rec?.bridgePID);
-  push("bridgeStartedAtMs", rec?.bridgeStartedAtMs);
+  push("eyeID", rec?.eyeID);
+  push("sourceEyeID", rec?.sourceEyeID);
+  push("eyePID", rec?.eyePID);
+  push("eyeStartedAtMs", rec?.eyeStartedAtMs);
   push("agentProcessPID", rec?.agentProcessPID);
   return {
     eventName: str(rec?.hook_event_name),
@@ -93,7 +93,7 @@ export function parseCodexHook(raw: unknown): NormalizedCodexHook {
   };
 }
 
-/** The HTTP body posted to Central's /api/bridge/hook?agent=<name>. */
+/** The HTTP body posted to Central's /api/eye/hook?agent=<name>. */
 export function hookBody(hook: NormalizedCodexHook): Record<string, unknown> {
   return {
     hook_event_name: hook.eventName,
@@ -135,17 +135,17 @@ export function hookKindOf(eventName: string): HookKind {
 }
 
 /** A /boss quiet-threshold shortcut parsed from a user prompt. */
-export type BossShortcut = { kind: "boss"; minutes: number } | { kind: "pause" };
+export type BossShortcut = { kind: "boss"; minutes: number } | { kind: "stop" };
 
-/** "/boss 30", "boss 30" → {kind:"boss", minutes:30}; "boss_pause" → pause. */
+/** "/boss 30", "boss 30" → {kind:"boss", minutes:30}; "boss_stop" → stop. */
 export function parseBossShortcut(prompt: string): BossShortcut | undefined {
   const trimmed = prompt.trim();
   const bossMatch = /^\/?boss\s+(\d{1,4})\b/i.exec(trimmed);
   if (bossMatch !== null) {
     return { kind: "boss", minutes: Number.parseInt(bossMatch[1] ?? "0", 10) };
   }
-  if (/^\/?boss_pause\b/i.test(trimmed)) {
-    return { kind: "pause" };
+  if (/^\/?boss_stop\b/i.test(trimmed)) {
+    return { kind: "stop" };
   }
   return undefined;
 }
@@ -190,7 +190,7 @@ export function makeHookForwarder(opts: HookForwarderOptions): HookForwarder {
       if (hook.sessionID === "") return;
       writeActiveSession(sessionFile, hook.sessionID, hook.cwd);
 
-      // Direct path for /boss N and boss_pause: the command runs through
+      // Direct path for /boss N and boss_stop: the command runs through
       // Central's HTTP API, so it works without the agent calling an MCP tool
       // (no permission prompt). The MCP tools remain for agents that prefer
       // them.
@@ -206,7 +206,7 @@ export function makeHookForwarder(opts: HookForwarderOptions): HookForwarder {
       if (name !== undefined && name !== "") body.session_name = name;
 
       await doFetch(
-        `http://127.0.0.1:${opts.port}/api/bridge/hook?agent=${encodeURIComponent(agent)}`,
+        `http://127.0.0.1:${opts.port}/api/eye/hook?agent=${encodeURIComponent(agent)}`,
         {
           method: "POST",
           headers: authHeaders(),
@@ -228,8 +228,8 @@ async function applyShortcut(
   shortcut: BossShortcut,
   headers: Record<string, string>,
 ): Promise<void> {
-  const body = shortcut.kind === "pause"
-    ? { sessionID, paused: true }
+  const body = shortcut.kind === "stop"
+    ? { sessionID, stopped: true }
     : { sessionID, quietSeconds: shortcut.minutes * 60 };
   try {
     await doFetch(`http://127.0.0.1:${port}/api/session/update`, {

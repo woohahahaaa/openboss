@@ -30,19 +30,19 @@ const (
 	// at once. With the batch-pacing model it is a batch size, not a hard cap
 	// on in-flight requests.
 	DefaultPollConcurrency = 40
-	// DefaultPollBatchIntervalMs is the wall-clock pause between two poll
+	// DefaultPollBatchIntervalMs is the wall-clock stop between two poll
 	// batches once the previous batch reached the concurrency limit. Pacing by
 	// clock instead of by completion keeps throughput deterministic even when
 	// the agent answers slowly.
 	DefaultPollBatchIntervalMs = 500
-	// DefaultPauseGraceMin is how long any non-running session (paused,
+	// DefaultStopGraceMin is how long any non-running session (stopped,
 	// missing, archived) stays on the sheet before eviction, unless new
 	// activity revives it.
-	DefaultPauseGraceMin = 5
+	DefaultStopGraceMin = 5
 	// DefaultOwnerDisconnectDebounceSec is how long Central waits before
-	// releasing a session's serving bridge after the bridge disconnects.
+	// releasing a session's paired eye after the eye disconnects.
 	DefaultOwnerDisconnectDebounceSec = 10
-	// DefaultOwnerObservationStaleSec is how long a serving bridge's
+	// DefaultOwnerObservationStaleSec is how long a paired eye's
 	// observation remains fresh without another activity signal.
 	DefaultOwnerObservationStaleSec = 300
 	// DefaultPort is the preferred WebSocket listen port.
@@ -55,11 +55,11 @@ const (
 The current task has made no real progress for %min minutes.
 
 First, immediately assess the current state and take the matching action:
-- Task is complete: verify the result, then call the boss_pause tool to pause monitoring; it will automatically resume after the user's next instruction.
-- Just waiting for user choice, confirmation, or additional info: call the boss_pause tool to pause monitoring; it will automatically resume after the user's next reply.
-- Task is stuck or still needs work: do NOT pause — review the live state and keep making progress.
+- Task is complete: verify the result, then call the boss_stop tool to stop monitoring; it will automatically resume after the user's next instruction.
+- Just waiting for user choice, confirmation, or additional info: call the boss_stop tool to stop monitoring; it will automatically resume after the user's next reply.
+- Task is stuck or still needs work: do NOT stop — review the live state and keep making progress.
 
-If you cannot call the boss_pause tool, reply with exactly one standalone line: BOSS_PAUSE (case-insensitive). Do not include any other text.
+If you cannot call the boss_stop tool, reply with exactly one standalone line: BOSS_STOP (case-insensitive). Do not include any other text.
 
 Inspect the current execution site first. The stall may be caused by the current task, a delegated sub-task, a tool call, or an interrupted upstream request. Diagnose the actual cause and keep moving.
 
@@ -78,10 +78,10 @@ type Config struct {
 	ReminderLimit int `json:"reminderLimit"`
 	// PollIntervalSec is the wall-clock seconds between poll cycles.
 	PollIntervalSec int `json:"pollIntervalSec"`
-	// PauseGraceMin is how long any non-running session (paused, missing,
+	// StopGraceMin is how long any non-running session (stopped, missing,
 	// archived) stays on the sheet before eviction, unless new activity
 	// revives it. Stored as minutes to match the user-facing unit.
-	PauseGraceMin int `json:"pauseGraceMin"`
+	StopGraceMin int `json:"stopGraceMin"`
 	// Port is the preferred WebSocket listen port; 0 means allocate dynamically.
 	Port int `json:"port"`
 	// ReminderText is the reminder body template sent to quiet sessions.
@@ -91,13 +91,13 @@ type Config struct {
 	// once. With the batch-pacing model it is a batch size, not a hard cap on
 	// in-flight requests.
 	PollConcurrency int `json:"pollConcurrency"`
-	// PollBatchIntervalMs is the wall-clock pause between two poll batches
+	// PollBatchIntervalMs is the wall-clock stop between two poll batches
 	// once the previous batch reached the concurrency limit.
 	PollBatchIntervalMs int `json:"pollBatchIntervalMs"`
 	// OwnerDisconnectDebounceSec is the delay before releasing a session's
-	// serving bridge after the bridge disconnects.
+	// paired eye after the eye disconnects.
 	OwnerDisconnectDebounceSec int `json:"ownerDisconnectDebounceSec"`
-	// OwnerObservationStaleSec is the age after which a serving bridge's
+	// OwnerObservationStaleSec is the age after which a paired eye's
 	// observation is considered stale without a new activity signal.
 	OwnerObservationStaleSec int `json:"ownerObservationStaleSec"`
 }
@@ -108,7 +108,7 @@ func Defaults() Config {
 		QuietDefaultMin:            DefaultQuietMin,
 		ReminderLimit:              DefaultReminderLimit,
 		PollIntervalSec:            DefaultPollIntervalSec,
-		PauseGraceMin:              DefaultPauseGraceMin,
+		StopGraceMin:               DefaultStopGraceMin,
 		Port:                       DefaultPort,
 		ReminderText:               DefaultReminderText,
 		PollConcurrency:            DefaultPollConcurrency,
@@ -178,8 +178,8 @@ func applyDefaults(c Config) Config {
 	if c.PollIntervalSec == 0 {
 		c.PollIntervalSec = d.PollIntervalSec
 	}
-	if c.PauseGraceMin == 0 {
-		c.PauseGraceMin = d.PauseGraceMin
+	if c.StopGraceMin == 0 {
+		c.StopGraceMin = d.StopGraceMin
 	}
 	if c.Port == 0 {
 		c.Port = d.Port
@@ -306,8 +306,8 @@ func Fields() []Field {
 		},
 		{
 			Key:   "ownerDisconnectDebounceSec",
-			Label: "Session 当前专属 Bridge 断开防抖时长（秒）",
-			Help:  "当前专属 Bridge 断开后等待该秒数再释放会话的专属 Bridge",
+			Label: "Session 当前专属 Eye 断开防抖时长（秒）",
+			Help:  "当前专属 Eye 断开后等待该秒数再释放会话的专属 Eye",
 			Min:   1,
 			Max:   3600,
 			Get:   func(c Config) int { return c.OwnerDisconnectDebounceSec },
@@ -315,21 +315,21 @@ func Fields() []Field {
 		},
 		{
 			Key:   "ownerObservationStaleSec",
-			Label: "Session 当前专属 Bridge 观测过期时长（秒）",
-			Help:  "超过该秒数没有新的活动信号后，当前专属 Bridge 的观测视为过期",
+			Label: "Session 当前专属 Eye 观测过期时长（秒）",
+			Help:  "超过该秒数没有新的活动信号后，当前专属 Eye 的观测视为过期",
 			Min:   1,
 			Max:   86400,
 			Get:   func(c Config) int { return c.OwnerObservationStaleSec },
 			Set:   func(c *Config, v int) { c.OwnerObservationStaleSec = v },
 		},
 		{
-			Key:   "pauseGraceMin",
+			Key:   "stopGraceMin",
 			Label: "非运行会话保留时长（分钟）",
-			Help:  "任何非运行状态（暂停、丢失、归档）的会话在活动表上的保留分钟数，超时后被移除",
+			Help:  "任何非运行状态（停止、丢失、归档）的会话在活动表上的保留分钟数，超时后被移除",
 			Min:   0,
 			Max:   1440,
-			Get:   func(c Config) int { return c.PauseGraceMin },
-			Set:   func(c *Config, v int) { c.PauseGraceMin = v },
+			Get:   func(c Config) int { return c.StopGraceMin },
+			Set:   func(c *Config, v int) { c.StopGraceMin = v },
 		},
 		{
 			Key:   "port",

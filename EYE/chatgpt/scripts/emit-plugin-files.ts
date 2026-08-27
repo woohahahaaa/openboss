@@ -6,7 +6,7 @@
 // (https://developers.openai.com/codex/plugins/build):
 //
 //   .codex-plugin/plugin.json   metadata (skills/mcpServers/hooks refs)
-//   .mcp.json                   boss + boss_pause MCP servers (external Node)
+//   .mcp.json                   boss + boss_stop MCP servers (external Node)
 //   hooks/hooks.json            lifecycle hooks → scripts/openboss-EYE.js --hook
 //   resources/skills/boss/      Codex skill teaching /boss shortcuts
 //   commands/boss/              command.json + run shim (quiet threshold CLI)

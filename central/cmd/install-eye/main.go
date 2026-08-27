@@ -1,7 +1,7 @@
-// Command install-bridge installs every supported agent's bridge plugin by
-// scanning bridge/<agent>/manifest.json and executing the declared operations.
-// It is invoked as `go run ./cmd/install-bridge` (see the install-bridge
-// Makefile target) and is also runnable as a standalone `boss-install-bridge`
+// Command install-eye installs every supported agent's openboss-EYE plugin by
+// scanning EYE/<agent>/manifest.json and executing the declared operations.
+// It is invoked as `go run ./cmd/install-eye` (see the install-eye
+// Makefile target) and is also runnable as a standalone `boss-install-eye`
 // binary if Central is built as a multi-call.
 package main
 
@@ -18,9 +18,9 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/installer"
 )
 
-// envBridgeDir is the env var name the installer reads to locate the
-// bridge source root. --bridge-dir overrides it for one-off invocations.
-const envBridgeDir = "OPENBOSS_BRIDGE_DIR"
+// envEyeDir is the env var name the installer reads to locate the
+// eye source root. --eye-dir overrides it for one-off invocations.
+const envEyeDir = "OPENBOSS_EYE_DIR"
 
 // exitCode is the process exit code returned on failure. main owns the
 // os.Exit call; the installer package never exits the process itself.
@@ -30,7 +30,7 @@ const exitCode = 1
 // site small and makes the values explicit at the use site.
 type args struct {
 	dryRun    bool
-	bridgeDir string
+	eyeDir    string
 	noRestart bool
 	agent     string
 }
@@ -38,7 +38,7 @@ type args struct {
 // stderrLogger returns a *log.Logger that writes exclusively to stderr
 // so the command stays usable in headless / non-tty contexts.
 func stderrLogger() *log.Logger {
-	return log.New(os.Stderr, "[boss install-bridge] ", log.LstdFlags)
+	return log.New(os.Stderr, "[boss install-eye] ", log.LstdFlags)
 }
 
 // run is the testable inner entry point. It scans the supported agents,
@@ -54,9 +54,9 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 		return exitCode
 	}
 
-	logger := log.New(stderr, "[boss install-bridge] ", log.LstdFlags)
+	logger := log.New(stderr, "[boss install-eye] ", log.LstdFlags)
 
-	in, err := gatherInputs(parsed.bridgeDir)
+	in, err := gatherInputs(parsed.eyeDir)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitCode
@@ -76,13 +76,13 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 			}
 		}
 		if !matched {
-			fmt.Fprintf(stderr, "agent %q is not supported (no bridge/%s/manifest.json)\n", parsed.agent, parsed.agent)
+			fmt.Fprintf(stderr, "agent %q is not supported (no EYE/%s/manifest.json)\n", parsed.agent, parsed.agent)
 			return exitCode
 		}
 		agents = []string{parsed.agent}
 	}
 	if len(agents) == 0 {
-		fmt.Fprintln(stdout, "No supported agents found (no bridge/*/manifest.json).")
+		fmt.Fprintln(stdout, "No supported agents found (no EYE/*/manifest.json).")
 		return 0
 	}
 
@@ -129,17 +129,17 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 }
 
 // parseFlags parses argv with flag.ContinueOnError so a --help request
-// is observable via flag.ErrHelp. --dry-run, --no-restart, --bridge-dir,
+// is observable via flag.ErrHelp. --dry-run, --no-restart, --eye-dir,
 // and --agent are all optional.
 func parseFlags(argv []string) (args, error) {
-	fs := flag.NewFlagSet("boss install-bridge", flag.ContinueOnError)
+	fs := flag.NewFlagSet("boss install-eye", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 
 	var parsed args
 	fs.BoolVar(&parsed.dryRun, "dry-run", false,
 		"print the install plan and exit without copying or restarting")
-	fs.StringVar(&parsed.bridgeDir, "bridge-dir", "",
-		"override OPENBOSS_BRIDGE_DIR for this invocation (testing/development)")
+	fs.StringVar(&parsed.eyeDir, "eye-dir", "",
+		"override OPENBOSS_EYE_DIR for this invocation (testing/development)")
 	fs.BoolVar(&parsed.noRestart, "no-restart", false,
 		"skip the process restart step after installation")
 	fs.StringVar(&parsed.agent, "agent", "",
@@ -152,28 +152,28 @@ func parseFlags(argv []string) (args, error) {
 }
 
 // gatherInputs assembles the DetectInput from the current process state,
-// applying the --bridge-dir override on top of the inherited environment.
-func gatherInputs(bridgeOverride string) (installer.DetectInput, error) {
+// applying the --eye-dir override on top of the inherited environment.
+func gatherInputs(eyeOverride string) (installer.DetectInput, error) {
 	exePath, err := os.Executable()
 	if err != nil {
-		return installer.DetectInput{}, fmt.Errorf("install-bridge: locate self: %w", err)
+		return installer.DetectInput{}, fmt.Errorf("install-eye: locate self: %w", err)
 	}
 	exeDir, err := filepath.Abs(filepath.Dir(exePath))
 	if err != nil {
-		return installer.DetectInput{}, fmt.Errorf("install-bridge: resolve exe dir: %w", err)
+		return installer.DetectInput{}, fmt.Errorf("install-eye: resolve exe dir: %w", err)
 	}
 	wd, err := os.Getwd()
 	if err != nil {
-		return installer.DetectInput{}, fmt.Errorf("install-bridge: get working dir: %w", err)
+		return installer.DetectInput{}, fmt.Errorf("install-eye: get working dir: %w", err)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return installer.DetectInput{}, fmt.Errorf("install-bridge: get home dir: %w", err)
+		return installer.DetectInput{}, fmt.Errorf("install-eye: get home dir: %w", err)
 	}
 
 	env := os.Environ()
-	if bridgeOverride != "" {
-		env = upsertEnv(env, envBridgeDir, bridgeOverride)
+	if eyeOverride != "" {
+		env = upsertEnv(env, envEyeDir, eyeOverride)
 	}
 
 	return installer.DetectInput{

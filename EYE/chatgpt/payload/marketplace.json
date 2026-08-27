@@ -5,10 +5,10 @@
   },
   "plugins": [
     {
-      "name": "boss-bridge",
+      "name": "openboss-eye",
       "source": {
         "source": "local",
-        "path": "./plugins/boss-bridge"
+        "path": "./plugins/openboss-eye"
       },
       "policy": {
         "installation": "AVAILABLE",

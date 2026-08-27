@@ -1,5 +1,5 @@
 // Package overrides persists user-tuned quiet thresholds per session in
-// ~/.wogo/quiet-overrides.json. The store survives pause-and-rebuild cycles
+// ~/.wogo/quiet-overrides.json. The store survives stop-and-rebuild cycles
 // so a user's /wogo 3 is remembered when the session reappears.
 package overrides
 

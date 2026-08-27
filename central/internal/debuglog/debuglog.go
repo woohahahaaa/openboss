@@ -1,6 +1,6 @@
 // Package debuglog implements the Central-side debug window subsystem
 // (see EYE/Debug.md): an opt-in, bounded, sanitized capture of inbound
-// EYE/Bridge frames and Central-side command/result decisions, plus live
+// EYE frames and Central-side command/result decisions, plus live
 // delivery to WebSocket subscribers.
 //
 // Everything here is strictly observational. The log never alters business
@@ -38,8 +38,8 @@ const (
 
 // Direction values for DebugEvent.Direction.
 const (
-	DirIn      = "in"      // inbound frame from a bridge/EYE connection
-	DirOut     = "out"     // Central routed a command to a serving bridge
+	DirIn      = "in"      // inbound frame from an EYE connection
+	DirOut     = "out"     // Central routed a command to a paired eye
 	DirCentral = "central" // Central-side result/receipt/timeout
 )
 
@@ -69,7 +69,7 @@ type DebugEvent struct {
 	Direction string `json:"direction"` // in | out | central
 	Kind      string `json:"kind"`      // frame | command | result | debug_info
 	SessionID string `json:"sessionID"`
-	BridgeID  string `json:"bridgeID"`
+	EyeID     string `json:"eyeID"`
 	Agent     string `json:"agent"`
 	Event     string `json:"event"`
 	Result    string `json:"result"` // "" | success | failure | timeout | not_found
@@ -191,7 +191,7 @@ func (l *Log) Enabled() bool {
 // dropped and, past a threshold, that subscriber is disconnected.
 func (l *Log) Append(e DebugEvent) {
 	e.SessionID = truncateRunes(e.SessionID, 200)
-	e.BridgeID = truncateRunes(e.BridgeID, 200)
+	e.EyeID = truncateRunes(e.EyeID, 200)
 	e.Agent = truncateRunes(e.Agent, 100)
 	e.Event = truncateRunes(e.Event, 200)
 	e.Result = truncateRunes(e.Result, 32)

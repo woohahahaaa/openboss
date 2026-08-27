@@ -48,6 +48,8 @@ const SYNCED_FILES: readonly string[] = [
   "sub-function/contract.ts",
   "manifest/manifest-schema.ts",
   "manifest/compose-manifest.ts",
+  "pairing/by-host.ts",
+  "pairing/by-pid.ts",
 ];
 
 const FIXED_SUB_FUNCTIONS = [

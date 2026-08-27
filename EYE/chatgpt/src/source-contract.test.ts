@@ -41,12 +41,12 @@ describe("canonical _source sub-functions", () => {
 
 describe("canonical _source manager", () => {
   const IDENTITY: EyeIdentity = {
-    bridgeInstanceID: "inst-src",
+    eyeInstanceID: "inst-src",
     hostID: "host-src",
     groupingMode: "by_host",
-    bridgePID: 1,
-    bridgeStartedAtMs: 1731302400000,
-    bridgeID: "host-src_1_1731302400000",
+    eyePID: 1,
+    eyeStartedAtMs: 1731302400000,
+    eyeID: "host-src_1_1731302400000",
     agent: "chatgpt",
     name: "EYE",
     version: "0.1.0",

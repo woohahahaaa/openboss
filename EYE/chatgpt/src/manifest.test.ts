@@ -48,7 +48,7 @@ describe("composeManifest", () => {
     expect(composed.pluginDir).toBe("plugin");
     expect(composed.homeCandidates).toEqual(["$HOME/.agents/plugins", "$HOME/.codex"]);
     expect(composed.operations).toHaveLength(7);
-    expect(composed.detect.expectedName).toBe("boss-bridge");
+    expect(composed.detect.expectedName).toBe("openboss-eye");
     expect(composed.detect.versionRegex).toContain("EYE_VERSION");
     // Every copy/copyDir source lives under plugin/ (checked by composeAndVerify).
     expect(composed.restart).toBeUndefined();
@@ -75,7 +75,7 @@ describe("composeAndVerify", () => {
     mkdirSync(join(dir, "plugin", "hooks"), { recursive: true });
     mkdirSync(join(dir, "plugin", "resources"), { recursive: true });
     mkdirSync(join(dir, "plugin", "scripts"), { recursive: true });
-    writeFileSync(join(dir, "plugin", ".codex-plugin", "plugin.json"), '{"name":"boss-bridge","version":"0.1.0"}\n', "utf8");
+    writeFileSync(join(dir, "plugin", ".codex-plugin", "plugin.json"), '{"name":"openboss-eye","version":"0.1.0"}\n', "utf8");
     writeFileSync(join(dir, "plugin", "hooks", "hooks.json"), "{}\n", "utf8");
     writeFileSync(join(dir, "plugin", ".mcp.json"), "{}\n", "utf8");
     writeFileSync(join(dir, "plugin", "marketplace.json"), "{}\n", "utf8");

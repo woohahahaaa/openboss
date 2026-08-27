@@ -1,7 +1,7 @@
 // Small helper for collecting cleanup callbacks and running them in LIFO order
 // when the plugin is disposed. Disposing is idempotent: subsequent calls are
 // no-ops, so callers don't need to guard against double-dispose.
-// Ported from bridge/opencode/src/disposable.ts.
+// Ported from _legacy/opencode/src/disposable.ts.
 
 export class DisposeBag {
   private fns: Array<() => void> = [];

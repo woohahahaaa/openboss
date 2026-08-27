@@ -1,6 +1,6 @@
 // WorkBuddy sub-function contract tests: the six real implementations must
 // return ok on success, error on failure, and never fake success. All six
-// capabilities are genuinely implemented for WorkBuddy (the old bridge
+// capabilities are genuinely implemented for WorkBuddy (the old plugin
 // already drove the same OC wire frames through the cbc --serve control
 // plane), so the assertions cover the ok/error paths plus the reminder
 // correlation registration.

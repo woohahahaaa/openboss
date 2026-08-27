@@ -12,15 +12,15 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 )
 
-// dialBridge opens a raw bridge connection to s without completing the
+// dialEye opens a raw eye connection to s without completing the
 // register handshake, so the test can send an arbitrary register frame.
-func dialBridge(t *testing.T, s *Server) *websocket.Conn {
+func dialEye(t *testing.T, s *Server) *websocket.Conn {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.handleBridge(w, r)
+		s.handleEye(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+bridgePath, nil)
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+eyePath, nil)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -51,8 +51,8 @@ func TestRegisterAuth_rejectsLegacyPluginWithoutToken(t *testing.T) {
 	// (no Token field at all).
 	registered := 0
 	s := New(Config{AuthToken: "s3cret", OnRegister: func(protocol.RegisterPayload) { registered++ }})
-	ws := dialBridge(t, s)
-	reg := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, ParentProcessId: 9000, Directory: "/a", BridgeInstanceID: "b1"}
+	ws := dialEye(t, s)
+	reg := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"}
 
 	// When: the old plugin registers.
 	env := sendRegister(t, ws, reg)
@@ -76,8 +76,8 @@ func TestRegisterAuth_rejectsLegacyPluginWithoutToken(t *testing.T) {
 	if registered != 0 {
 		t.Fatalf("OnRegister fired %d times, want 0", registered)
 	}
-	if s.IsConnected() || len(s.Bridges()) != 0 {
-		t.Fatalf("server tracks the rejected connection: connected=%v bridges=%v", s.IsConnected(), s.Bridges())
+	if s.IsConnected() || len(s.Eyes()) != 0 {
+		t.Fatalf("server tracks the rejected connection: connected=%v eyes=%v", s.IsConnected(), s.Eyes())
 	}
 }
 
@@ -86,8 +86,8 @@ func TestRegisterAuth_rejectsLegacyPluginWithoutToken(t *testing.T) {
 func TestRegisterAuth_rejectsWrongToken(t *testing.T) {
 	// Given: auth enabled, register carrying a wrong token.
 	s := New(Config{AuthToken: "s3cret"})
-	ws := dialBridge(t, s)
-	reg := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, Directory: "/a", BridgeInstanceID: "b1", Token: "wrong-token"}
+	ws := dialEye(t, s)
+	reg := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, Directory: "/a", EyeInstanceID: "b1", Token: "wrong-token"}
 
 	// When: the plugin registers.
 	env := sendRegister(t, ws, reg)
@@ -108,7 +108,7 @@ func TestRegisterAuth_rejectsWrongToken(t *testing.T) {
 
 // TestRegisterAuth_acceptsMatchingToken pins that a new-style plugin carrying
 // the correct token registers normally: welcome frame, OnRegister fired, and
-// the bridge becomes active.
+// the eye becomes active.
 func TestRegisterAuth_acceptsMatchingToken(t *testing.T) {
 	// Given: auth enabled.
 	registered := 0
@@ -117,21 +117,21 @@ func TestRegisterAuth_acceptsMatchingToken(t *testing.T) {
 		registered++
 		gotAgent = p.Agent
 	}})
-	ws := dialBridge(t, s)
-	reg := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, Directory: "/a", BridgeInstanceID: "b1", Token: "s3cret"}
+	ws := dialEye(t, s)
+	reg := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, Directory: "/a", EyeInstanceID: "b1", Token: "s3cret"}
 
 	// When: the plugin registers with the correct token.
 	env := sendRegister(t, ws, reg)
 
-	// Then: it is welcomed and becomes the active bridge.
+	// Then: it is welcomed and becomes the active eye.
 	if env.Type != protocol.FrameWelcome {
 		t.Fatalf("frame type = %q, want welcome", env.Type)
 	}
 	if registered != 1 || gotAgent != "opencode" {
 		t.Fatalf("OnRegister fired %d times for %q, want once for opencode", registered, gotAgent)
 	}
-	if !s.IsConnected() || len(s.Bridges()) != 1 || s.Bridges()[0] != "opencode" {
-		t.Fatalf("bridge not active: connected=%v bridges=%v", s.IsConnected(), s.Bridges())
+	if !s.IsConnected() || len(s.Eyes()) != 1 || s.Eyes()[0] != "opencode" {
+		t.Fatalf("eye not active: connected=%v eyes=%v", s.IsConnected(), s.Eyes())
 	}
 }
 
@@ -142,8 +142,8 @@ func TestRegisterAuth_disabledWhenAuthTokenEmpty(t *testing.T) {
 	// Given: a server without auth configured.
 	registered := 0
 	s := New(Config{OnRegister: func(protocol.RegisterPayload) { registered++ }})
-	ws := dialBridge(t, s)
-	reg := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, Directory: "/a", BridgeInstanceID: "b1"}
+	ws := dialEye(t, s)
+	reg := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, Directory: "/a", EyeInstanceID: "b1"}
 
 	// When: a token-less plugin registers.
 	env := sendRegister(t, ws, reg)

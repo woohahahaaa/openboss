@@ -1,6 +1,6 @@
 // WorkBuddy host implementation of capability "send.reminder" (EYE/Debug.md §3):
 // a silent-session reminder from Central. Injected as a message into the run
-// via the cbc --serve control plane, exactly like bridge/workbuddy. The
+// via the cbc --serve control plane, exactly like _legacy/workbuddy. The
 // manager enforces the counters/cooldown policy before this capability ever
 // runs; the reminder-correlation tracker here registers the exact text so the
 // SSE stream handler (events.ts) can swallow the injected message's echo and
@@ -32,7 +32,7 @@ export async function sendReminder(
     // reply activity. subscribeRun is idempotent and never rejects.
     await subscribeRun(input.sessionID);
     // WorkBuddy reminders are injected with the server default model: the
-    // old bridge's resolveSessionTarget was a stub, so there is no reliable
+    // old plugin's resolveSessionTarget was a stub, so there is no reliable
     // model attribution to answer with (see workbuddy-context.ts).
     reminderTracker.register(input.sessionID, input.text, input.sessionID);
     try {

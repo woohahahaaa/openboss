@@ -1,5 +1,5 @@
 // Translator (events.ts) tests: hook parsing, standard-kind mapping, /boss
-// shortcut parsing, the /api/bridge/hook payload shape, and the forwarder's
+// shortcut parsing, the /api/eye/hook payload shape, and the forwarder's
 // wiring (session file + HTTP posts + error swallowing).
 
 import { describe, expect, test } from "bun:test";
@@ -50,18 +50,18 @@ describe("parseCodexHook", () => {
     expect(hook.eventName).toBe("");
   });
 
-  test("passes through the bridge identity (HookSource)", () => {
-    const hook = parseCodexHook({ hostID: "h", bridgeID: "b", bridgePID: 12, whatever: true });
+  test("passes through the plugin identity (HookSource)", () => {
+    const hook = parseCodexHook({ hostID: "h", eyeID: "b", eyePID: 12, whatever: true });
     expect(hook.hookSource).toEqual({
       hostID: "h",
-      bridgeID: "b",
-      bridgePID: 12,
+      eyeID: "b",
+      eyePID: 12,
     });
   });
 });
 
 describe("hookBody", () => {
-  test("produces the /api/bridge/hook payload with the standard keys", () => {
+  test("produces the /api/eye/hook payload with the standard keys", () => {
     const hook = parseCodexHook({ hook_event_name: "Stop", session_id: "S1", cwd: "/w", model: "m" });
     const body = hookBody(hook);
     expect(body.hook_event_name).toBe("Stop");
@@ -99,10 +99,10 @@ describe("parseBossShortcut", () => {
     expect(parseBossShortcut("  /boss 1440  ")).toEqual({ kind: "boss", minutes: 1440 });
   });
 
-  test("boss_pause parses to a pause", () => {
-    expect(parseBossShortcut("boss_pause")).toEqual({ kind: "pause" });
-    expect(parseBossShortcut("/boss_pause")).toEqual({ kind: "pause" });
-    expect(parseBossShortcut("  Boss_Pause  ")).toEqual({ kind: "pause" });
+  test("boss_stop parses to a stop", () => {
+    expect(parseBossShortcut("boss_stop")).toEqual({ kind: "stop" });
+    expect(parseBossShortcut("/boss_stop")).toEqual({ kind: "stop" });
+    expect(parseBossShortcut("  Boss_Stop  ")).toEqual({ kind: "stop" });
   });
 
   test("ordinary prompts are not shortcuts", () => {
@@ -147,7 +147,7 @@ describe("makeHookForwarder", () => {
     expect(posts).toHaveLength(2);
     expect(posts[0]!.url).toContain("/api/session/update");
     expect(posts[0]!.body).toEqual({ sessionID: "S1", quietSeconds: 1800 });
-    expect(posts[1]!.url).toContain("/api/bridge/hook?agent=chatgpt");
+    expect(posts[1]!.url).toContain("/api/eye/hook?agent=chatgpt");
     const body = posts[1]!.body as Record<string, unknown>;
     expect(body.hook_event_name).toBe("UserPromptSubmit");
     expect(body.session_id).toBe("S1");

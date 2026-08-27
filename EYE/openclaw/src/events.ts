@@ -4,10 +4,10 @@
 // Central. It is imported only by openboss-EYE.ts — never by the manager, and
 // never by a sub-function.
 //
-// Ported from bridge/openclaw/src/events.ts, with the transport swapped from
-// the bridge's WsClient to the EYE manager: `send` is now `manager.send`.
+// Ported from _legacy/openclaw/src/events.ts, with the transport swapped from
+// the plugin's WsClient to the EYE manager: `send` is now `manager.send`.
 // FRAME and the envelope types come from EYE's ./protocol.js. Event
-// conversion, pause suppression and /boss command recognition are unchanged.
+// conversion, stop suppression and /boss command recognition are unchanged.
 //
 // OpenClaw sessions are keyed by `sessionKey` (e.g. `agent:main:direct:
 // peer-xxx`); that key becomes the OpenBoss sessionID. Subagents carry a
@@ -22,14 +22,14 @@ import {
   type ActivePayload,
   type CommandPayload,
   type IdleEventPayload,
-  type PausePayload,
+  type StopPayload,
 } from "./protocol.js";
-import type { PauseSuppressor } from "./pause-suppressor.js";
+import type { StopSuppressor } from "./stop-suppressor.js";
 import type { SendFrame } from "./tools/boss.js";
 import type { ReminderCorrelationTracker } from "./reminder-correlation.js";
 
-/** Single-line text marker that also signals a pause (tool-free fallback). */
-const BOSS_PAUSE_MARKER = "boss_pause";
+/** Single-line text marker that also signals a stop (tool-free fallback). */
+const BOSS_STOP_MARKER = "boss_stop";
 /** Text prefix of a user-typed /boss quiet-threshold command. */
 const BOSS_COMMAND_PREFIX = "/boss";
 
@@ -63,9 +63,9 @@ export interface HookCtx {
 
 export interface EventHookDeps {
   send: SendFrame;
-  suppressor: PauseSuppressor;
+  suppressor: StopSuppressor;
   /** Attached to event payloads so Central can route reminders to the
-   *  bridge that owns each session. */
+   *  plugin that owns each session. */
   directory: string;
   reminderCorrelation: ReminderCorrelationTracker;
 }
@@ -77,10 +77,10 @@ export type HookOrigin =
   | "session_start"
   | "agent_end";
 
-/** Distinguishes whether a hook event means the session is active or paused. */
+/** Distinguishes whether a hook event means the session is active or stopped. */
 export type EventAction =
   | { kind: "active"; payload: ActivePayload }
-  | { kind: "pause"; payload: PausePayload; sourceMessageID?: string }
+  | { kind: "stop"; payload: StopPayload; sourceMessageID?: string }
   | { kind: "idle"; payload: IdleEventPayload }
   | { kind: "abort"; payload: AbortEventPayload }
   | { kind: "command"; payload: CommandPayload };
@@ -110,7 +110,7 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
       const ts = Math.floor(Date.now() / 1000);
 
       if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
-        // Session is suppressed (paused): only a genuine new user message
+        // Session is suppressed (stopped): only a genuine new user message
         // may revive it.
         if (isUserMessage(origin)) {
           suppressor.clear(payload.sessionID);
@@ -120,8 +120,8 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
       }
 
       if (action.kind === "command") {
-        // A numeric /boss command pauses via Central; suppress the wrap-up so
-        // its abort toast reads exactly like /boss pause.
+        // A numeric /boss command stops via Central; suppress the wrap-up so
+        // its abort toast reads exactly like /boss stop.
         if (action.payload.command === "boss") {
           suppressor.suppress(payload.sessionID);
         }
@@ -138,7 +138,7 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
         suppressor.suppress(payload.sessionID);
       }
 
-      if (action.kind === "pause") {
+      if (action.kind === "stop") {
         suppressor.suppress(payload.sessionID);
       }
 
@@ -153,12 +153,12 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
   };
 }
 
-function eventFrameType(kind: Exclude<EventAction["kind"], "command">): typeof FRAME.EventActive | typeof FRAME.EventPause | typeof FRAME.EventIdle | typeof FRAME.EventAbort {
+function eventFrameType(kind: Exclude<EventAction["kind"], "command">): typeof FRAME.EventActive | typeof FRAME.EventStop | typeof FRAME.EventIdle | typeof FRAME.EventAbort {
   switch (kind) {
     case "active":
       return FRAME.EventActive;
-    case "pause":
-      return FRAME.EventPause;
+    case "stop":
+      return FRAME.EventStop;
     case "idle":
       return FRAME.EventIdle;
     case "abort":
@@ -176,12 +176,12 @@ async function eventActionFor(event: RawHookEvent, ctx: HookCtx | undefined, ori
     str(ctx?.childSessionKey);
   if (sessionKey === undefined) return undefined;
 
-  // Inbound user message: genuine activity that can revive a paused session.
+  // Inbound user message: genuine activity that can revive a stopped session.
   if (isUserMessage(origin)) {
     const text = str(event.text) ?? str(event.content);
-    if (text !== undefined && containsStandalonePauseMarker(text)) {
+    if (text !== undefined && containsStandaloneStopMarker(text)) {
       return {
-        kind: "pause",
+        kind: "stop",
         payload: { sessionID: sessionKey },
         sourceMessageID: str(event.messageId),
       };
@@ -189,8 +189,8 @@ async function eventActionFor(event: RawHookEvent, ctx: HookCtx | undefined, ori
     if (text !== undefined && text.startsWith(BOSS_COMMAND_PREFIX) && text.length > BOSS_COMMAND_PREFIX.length) {
       const args = text.slice(BOSS_COMMAND_PREFIX.length).trim();
       if (args.length > 0) {
-        if (args === "pause") {
-          return { kind: "pause", payload: { sessionID: sessionKey } };
+        if (args === "stop") {
+          return { kind: "stop", payload: { sessionID: sessionKey } };
         }
         return {
           kind: "command",
@@ -230,9 +230,9 @@ function str(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
 }
 
-function containsStandalonePauseMarker(text: string): boolean {
+function containsStandaloneStopMarker(text: string): boolean {
   for (const line of text.split(/\r?\n/)) {
-    if (line.trim().toLowerCase() === BOSS_PAUSE_MARKER) return true;
+    if (line.trim().toLowerCase() === BOSS_STOP_MARKER) return true;
   }
   return false;
 }

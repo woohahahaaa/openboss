@@ -2,8 +2,8 @@
 //
 // This file is the canonical EYE copy. The OpenCode package gets a build-time
 // copy (see EYE/opencode/scripts/sync-source.ts) so package-internal relative
-// imports resolve; the wire frame types are NOT renamed — the new plugin is a
-// drop-in for the old bridge at the protocol level.
+// imports resolve; the wire frame types mirror protocol.go exactly
+// (EYE/compatible/compatible.json is the compatibility gate).
 //
 // One addition over protocol.go: the "debug.info" frame type defined by
 // EYE/Debug.md §4 ({ "type": "debug.info", "ts": ..., "payload": { ... } }).
@@ -11,31 +11,31 @@
 // option) and never changes any existing frame type.
 
 export const FRAME = {
-  // Bridge → Central
+  // EYE → Central
   Register: "register",
   Heartbeat: "heartbeat",
   Unregister: "unregister",
   EventActive: "event.active",
-  EventPause: "event.pause",
+  EventStop: "event.stop",
   EventAbort: "event.abort",
   EventIdle: "event.idle",
   EventDeleted: "event.deleted",
   EventCommand: "event.command",
   EventSessionInfo: "event.session_info",
   ToolBoss: "tool.boss",
-  ToolBossPause: "tool.boss_pause",
+  ToolBossStop: "tool.boss_stop",
   OCSession: "oc.session",
   OCStatus: "oc.status",
   OCAborted: "oc.aborted",
   OCPrompted: "oc.prompted",
   RemindAck: "remind.ack",
   AbortAck: "abort.ack",
-  BossPauseAck: "tool.boss_pause.ack",
+  BossStopAck: "tool.boss_stop.ack",
   Error: "error",
   // EYE → Central diagnostic (Debug.md §4) — additive, opt-in.
   DebugInfo: "debug.info",
 
-  // Central → Bridge
+  // Central → EYE
   Welcome: "welcome",
   Remind: "remind",
   Abort: "abort",
@@ -59,12 +59,12 @@ export interface Envelope<P = unknown> {
 
 /** Mirror of protocol.go RegisterPayload. */
 export interface RegisterPayload {
-  bridgeInstanceID: string;
+  eyeInstanceID: string;
   hostID: string;
   groupingMode: GroupingMode;
-  bridgePID: number;
-  bridgeStartedAtMs: number;
-  bridgeID: string;
+  eyePID: number;
+  eyeStartedAtMs: number;
+  eyeID: string;
   agent?: string;
   /** Plugin family name, "EYE". Mirrors protocol.go Name string `json:"name"`.
    *  Central's compatibility gate accepts the connection only when this
@@ -79,7 +79,7 @@ export interface RegisterPayload {
   opencodeVersion?: string;
   abilities?: string[];
   nonce?: string;
-  bridgeProcessId?: number;
+  eyeProcessId?: number;
   parentProcessId?: number;
   startedAtUnixMs?: number;
   agentProcessPID?: number;
@@ -110,14 +110,14 @@ export interface ActivePayload {
   ancestors?: string[];
   sessionName?: string;
   directory?: string;
-  /** True when the activity is a genuine new user message; only these may revive a paused session. */
+  /** True when the activity is a genuine new user message; only these may revive a stopped session. */
   user?: boolean;
   /** True when the AI message contained a tool call. Resets the reminder count without reviving. */
   tool?: boolean;
 }
 
-/** Mirror of protocol.go PausePayload. */
-export interface PausePayload {
+/** Mirror of protocol.go StopPayload. */
+export interface StopPayload {
   sessionID: string;
   directory?: string;
 }
@@ -162,8 +162,8 @@ export interface BossToolPayload {
   minutes: number;
 }
 
-/** Mirror of protocol.go BossPauseToolPayload. */
-export interface BossPauseToolPayload {
+/** Mirror of protocol.go BossStopToolPayload. */
+export interface BossStopToolPayload {
   sessionID: string;
   directory?: string;
   worktree?: string;
@@ -251,7 +251,7 @@ export interface RemindPayload {
   sessionID: string;
   text: string;
   requestID: string;
-  /** Unix-seconds cooldown deadline: the bridge must not execute another
+  /** Unix-seconds cooldown deadline: the plugin must not execute another
    *  reminder for this session before it. Omit when Central sends without a
    *  deadline. */
   suppressUntil?: number;
@@ -261,18 +261,18 @@ export interface RemindPayload {
 export interface RemindAckPayload {
   sessionID: string;
   requestID: string;
-  bridgeInstanceID: string;
+  eyeInstanceID: string;
 }
 
 /** Mirror of protocol.go AbortAckPayload. */
 export interface AbortAckPayload {
   sessionID: string;
   requestID: string;
-  bridgeInstanceID: string;
+  eyeInstanceID: string;
 }
 
-/** Mirror of protocol.go BossPauseAckPayload. */
-export interface BossPauseAckPayload {
+/** Mirror of protocol.go BossStopAckPayload. */
+export interface BossStopAckPayload {
   sessionID: string;
   requestID: string;
 }

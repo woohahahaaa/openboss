@@ -3,7 +3,7 @@
 // "Global monitoring" is the Central-side quiet-window machinery: the poller
 // cycle, deadline-triggered evaluation and the reminder queue. When the
 // switch is off, Central stops polling sessions and stops dispatching
-// reminders, but keeps everything else running — EYE/Bridge connections,
+// reminders, but keeps everything else running — EYE connections,
 // event ingestion, the activity sheet (Table) and manual session-test sends
 // are all unaffected.
 //

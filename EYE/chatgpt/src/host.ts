@@ -98,7 +98,7 @@ function parsePort(s: string): number | undefined {
 }
 
 /** Resolve the ChatGPT desktop GUI process id — the one true "main process"
- *  every bridge instance registers as, so Central groups them all. Never
+ *  every plugin instance registers as, so Central groups them all. Never
  *  cached: the GUI pid changes on app restart. */
 export function chatgptMainPid(): number {
   const fromParents = parentChainGuiPid();

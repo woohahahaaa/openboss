@@ -10,32 +10,32 @@
     {
       "op": "copyDir",
       "src": ".codex-plugin",
-      "dst": "<home>/plugins/boss-bridge/.codex-plugin"
+      "dst": "<home>/plugins/openboss-eye/.codex-plugin"
     },
     {
       "op": "copyDir",
       "src": "commands",
-      "dst": "<home>/plugins/boss-bridge/commands"
+      "dst": "<home>/plugins/openboss-eye/commands"
     },
     {
       "op": "copyDir",
       "src": "hooks",
-      "dst": "<home>/plugins/boss-bridge/hooks"
+      "dst": "<home>/plugins/openboss-eye/hooks"
     },
     {
       "op": "copyDir",
       "src": "resources",
-      "dst": "<home>/plugins/boss-bridge/resources"
+      "dst": "<home>/plugins/openboss-eye/resources"
     },
     {
       "op": "copyDir",
       "src": "scripts",
-      "dst": "<home>/plugins/boss-bridge/scripts"
+      "dst": "<home>/plugins/openboss-eye/scripts"
     },
     {
       "op": "copy",
       "src": ".mcp.json",
-      "dst": "<home>/plugins/boss-bridge/.mcp.json"
+      "dst": "<home>/plugins/openboss-eye/.mcp.json"
     },
     {
       "op": "copy",
@@ -45,12 +45,12 @@
   ],
   "detect": {
     "installedFiles": [
-      "<home>/plugins/boss-bridge/scripts/openboss-EYE.js"
+      "<home>/plugins/openboss-eye/scripts/openboss-EYE.js"
     ],
     "versionFiles": [
-      "<home>/plugins/boss-bridge/scripts/openboss-EYE.js"
+      "<home>/plugins/openboss-eye/scripts/openboss-EYE.js"
     ],
     "versionRegex": "EYE_VERSION\\s*=\\s*\"([^\"]+)\"",
-    "expectedName": "boss-bridge"
+    "expectedName": "openboss-eye"
   }
 }

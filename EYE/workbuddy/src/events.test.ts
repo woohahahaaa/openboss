@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { FRAME, type Envelope } from "./protocol.ts";
 import { classifyRunEvent, envelopeFor, handleStreamLine, makeReminderCorrelationTracker } from "./events.ts";
-import { makePauseSuppressor } from "./pause-suppressor.ts";
+import { makeStopSuppressor } from "./stop-suppressor.ts";
 
 const NOW = 1_731_302_400;
 
@@ -32,9 +32,9 @@ describe("classifyRunEvent", () => {
     expect(tool).toEqual({ kind: "active", payload: { sessionID: "run-1", tool: true } });
   });
 
-  test("a standalone boss_pause line classifies as a pause", () => {
-    const action = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "boss_pause" });
-    expect(action).toEqual({ kind: "pause", payload: { sessionID: "run-1" }, sourceMessageID: undefined });
+  test("a standalone boss_stop line classifies as a stop", () => {
+    const action = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "boss_stop" });
+    expect(action).toEqual({ kind: "stop", payload: { sessionID: "run-1" }, sourceMessageID: undefined });
   });
 
   test("a /boss <args> command classifies as a boss command", () => {
@@ -85,7 +85,7 @@ describe("handleStreamLine", () => {
   function harness() {
     const sent: Array<{ env: Envelope }> = [];
     const emitted: Array<{ type: string; payload: Record<string, unknown> }> = [];
-    const suppressor = makePauseSuppressor();
+    const suppressor = makeStopSuppressor();
     const tracker = makeReminderCorrelationTracker(() => 0);
     const ctx = {
       emit: (env: Envelope) => {
@@ -115,15 +115,15 @@ describe("handleStreamLine", () => {
     expect(h.emitted).toEqual([]);
   });
 
-  test("a pause suppresses the session so wrap-up events are dropped", async () => {
+  test("a stop suppresses the session so wrap-up events are dropped", async () => {
     const h = harness();
-    await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "boss_pause" }), h.ctx);
+    await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "boss_stop" }), h.ctx);
     await handleStreamLine(JSON.stringify({ type: "message.assistant", run_id: "run-1" }), h.ctx);
     expect(h.emitted).toHaveLength(1);
-    expect(h.emitted[0].type).toBe(FRAME.EventPause);
+    expect(h.emitted[0].type).toBe(FRAME.EventStop);
   });
 
-  test("a genuine new user message revives a paused session", async () => {
+  test("a genuine new user message revives a stopped session", async () => {
     const h = harness();
     await handleStreamLine(JSON.stringify({ type: "run.completed", run_id: "run-1" }), h.ctx);
     expect(h.ctx.suppressor.isSuppressed("run-1")).toBe(true);

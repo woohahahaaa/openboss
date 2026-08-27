@@ -83,7 +83,7 @@ function DebugRow({ event }: { event: DebugEvent }) {
             </span>
             <span className="wg-dc-chips">
                 <Chip label="session" value={event.sessionID} />
-                <Chip label="bridge" value={event.bridgeID} />
+                <Chip label="eye" value={event.eyeID} />
                 <Chip label="agent" value={event.agent} />
             </span>
             <span className={`wg-dc-result ${res ? res.cls : 'wg-dc-res-none'}`}>
@@ -151,7 +151,7 @@ export function DebugConsolePage() {
     return (
         <div className="wg-dc">
             <div className="wg-dc-head">
-                <span className="wg-dc-title">调试窗口</span>
+                <span className="wg-dc-title">systemMsg</span>
                 <span className="wg-dc-sub">
                     {stream.events.length} 条事件 · {statusText(stream.status, enabled)}
                 </span>
@@ -191,13 +191,13 @@ export function DebugConsolePage() {
                     <div className="wg-dc-empty">加载中…</div>
                 ) : rows.length === 0 ? (
                     <div className="wg-dc-empty">
-                        <Bug size={20} aria-hidden="true" style={{ marginBottom: 8, opacity: 0.6 }} />
+                        <Bug className="wg-dc-empty-icon" size={20} aria-hidden="true" />
                         <div>尚未捕获调试信息</div>
                         {enabled ? (
                             <div className="wg-dc-empty-hint">
                                 {stream.status === 'polling'
                                     ? '正在通过轮询等待调试事件…'
-                                    : '正在等待 Central ↔ EYE/Bridge 调试事件…'}
+                                    : '正在等待 Central ↔ EYE 调试事件…'}
                             </div>
                         ) : (
                             <div className="wg-dc-empty-hint">

@@ -4,21 +4,20 @@
 // translator role) into standard frames the manager forwards to Central, and
 // starts/stops the shared EYE manager.
 //
-// Ported from bridge/openclaw/src/index.ts (definePluginEntry structure; id
-// stays "openclaw-bridge" so the old openclaw.json plugins.entries.openclaw-
-// bridge install slot keeps working during migration), with one structural
-// change: the bridge's WsClient + wireIncoming central command dispatch is
-// GONE — the shared EyeManager owns the socket, heartbeat, reconnect and the
-// Central → sub-function command routing (manager.ts). openboss-EYE.ts only
-// feeds the manager: hook events go through events.ts → manager.send, and the
-// boss/boss_pause tools send/request via the manager too.
+// Ported from _legacy/openclaw/src/index.ts (definePluginEntry structure; the
+// entry id "openclaw-eye" keeps the OpenClaw plugins.entries slot stable),
+// with one structural change: the old WsClient + wireIncoming central command
+// dispatch is GONE — the shared EyeManager owns the socket, heartbeat,
+// reconnect and the Central → sub-function command routing (manager.ts).
+// openboss-EYE.ts only feeds the manager: hook events go through events.ts →
+// manager.send, and the boss/boss_stop tools send/request via the manager too.
 //
 // OpenClaw hot-reloads plugins on config change without always disposing the
 // old instance first; Central allows one connection per agent (by_host
 // grouping). We share a single EyeManager + reminder-correlation tracker
 // across every plugin instance in this process via globalThis. Later instances
 // reuse the live connection (or its reconnect loop) instead of opening a
-// duplicate, exactly like the bridge shared its WsClient.
+// duplicate, exactly like the plugin shared its WsClient.
 
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -30,14 +29,15 @@ import { toolPluginMetadataSymbol, type ToolPluginMetadata } from "openclaw/plug
 
 import { DisposeBag } from "./disposable.js";
 import { makeEventHook, type HookCtx, type HookOrigin } from "./events.js";
-import { makePauseSuppressor } from "./pause-suppressor.js";
+import { makeStopSuppressor } from "./stop-suppressor.js";
 import { OpenClawRuntimeAdapter, type OpenClawAdapter } from "./openclaw.js";
 import { setOpenClawHostContext } from "./openclaw-context.js";
 import { makeReminderCorrelationTracker, type ReminderCorrelationTracker } from "./reminder-correlation.js";
 import { EyeManager, type EyeIdentity, type EyeSocket } from "./manager.js";
 import { FRAME, type Envelope, type UnregisterPayload } from "./protocol.js";
-import { createBridgeRegistrationIdentity } from "./identity.js";
-import { makeBossPauseTool, type RequestFrame } from "./tools/boss-pause.js";
+import { createEyeRegistrationIdentity } from "./identity.js";
+import { pairByHost } from "./pairing/by-host.js";
+import { makeBossStopTool, type RequestFrame } from "./tools/boss-stop.js";
 import { makeBossTool, type SendFrame } from "./tools/boss.js";
 import { EYE_VERSION } from "./version.js";
 
@@ -54,7 +54,7 @@ const EYE_NAME = "EYE";
 const ABILITIES = [
   "events.active",
   "tools.boss",
-  "tools.boss_pause",
+  "tools.boss_stop",
   "oc.session.get",
   "oc.session.list",
   "oc.abort",
@@ -67,7 +67,7 @@ const ABILITIES = [
 // across every plugin instance in this process via globalThis. Later instances
 // reuse the live manager (or its reconnect loop) instead of opening a
 // duplicate connection.
-const SHARED_MANAGER_KEY = "__boss_eye_shared_manager__";
+const SHARED_MANAGER_KEY = "__eye_shared_manager__";
 
 type SharedEyeRef = {
   manager: EyeManager | null;
@@ -85,8 +85,8 @@ function sharedRef(): SharedEyeRef {
 }
 
 const entry: OpenClawPluginDefinition = definePluginEntry({
-  id: "openclaw-bridge",
-  name: "OpenBoss Bridge",
+  id: "openclaw-eye",
+  name: "OpenBoss EYE",
   description:
     "Connects OpenBoss Central to OpenClaw: reports session activity, " +
     "injects quiet-session reminders, and aborts stale agent runs.",
@@ -98,7 +98,7 @@ const entry: OpenClawPluginDefinition = definePluginEntry({
     }
     const manager = shared.manager;
     if (manager === null) {
-      throw new Error("openclaw-bridge: failed to establish shared EYE manager");
+      throw new Error("openclaw-eye: failed to establish shared EYE manager");
     }
 
     const workspaceDir = api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api));
@@ -109,7 +109,7 @@ const entry: OpenClawPluginDefinition = definePluginEntry({
     // Host-side machinery is per-instance; the manager and the reminder-echo
     // correlation are shared so a hot reload never loses the connection or a
     // pending reminder-echo slot.
-    const suppressor = makePauseSuppressor();
+    const suppressor = makeStopSuppressor();
     const adapter: OpenClawAdapter = new OpenClawRuntimeAdapter(api, workspaceDir);
     setOpenClawHostContext({
       adapter,
@@ -150,7 +150,7 @@ const entry: OpenClawPluginDefinition = definePluginEntry({
       };
       return [
         makeBossTool(send, ctx),
-        makeBossPauseTool(request, suppressor, ctx),
+        makeBossStopTool(request, suppressor, ctx),
       ];
     });
 
@@ -158,7 +158,7 @@ const entry: OpenClawPluginDefinition = definePluginEntry({
       onDispose() {
         // OpenClaw hot-reload: dispose must NOT tear down the shared manager —
         // a new plugin instance registers moments later and reuses the live
-        // connection (the bridge kept its shared WsClient alive the same way).
+        // connection (the plugin kept its shared WsClient alive the same way).
         // Only gateway_stop stops the manager.
         bag.dispose();
       },
@@ -167,8 +167,8 @@ const entry: OpenClawPluginDefinition = definePluginEntry({
 });
 
 const toolMetadata: ToolPluginMetadata = {
-  id: "openclaw-bridge",
-  name: "OpenBoss Bridge",
+  id: "openclaw-eye",
+  name: "OpenBoss EYE",
   description:
     "Connects OpenBoss Central to OpenClaw: reports session activity, " +
     "injects quiet-session reminders, and aborts stale agent runs.",
@@ -189,8 +189,8 @@ const toolMetadata: ToolPluginMetadata = {
       },
     },
     {
-      name: "boss_pause",
-      label: "OpenBoss pause",
+      name: "boss_stop",
+      label: "OpenBoss stop",
       description:
         "Tell OpenBoss Central that this session (and any child sessions it spawned) " +
         "are finished or blocked on user input.",
@@ -217,15 +217,15 @@ export default entry;
 function wireManager(api: OpenClawPluginApi, _bag: DisposeBag): EyeManager {
   const workspaceDir = api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api));
   const port = discoverPortSync();
-  const wsURL = `ws://127.0.0.1:${port}/bridge`;
-  const registration = createBridgeRegistrationIdentity("by_host");
+  const wsURL = `ws://127.0.0.1:${port}/eye`;
+  const registration = createEyeRegistrationIdentity(pairByHost());
   const identity: EyeIdentity = {
-    bridgeInstanceID: randomUUID(),
+    eyeInstanceID: randomUUID(),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode as "by_host",
-    bridgePID: registration.bridgePID,
-    bridgeStartedAtMs: registration.bridgeStartedAtMs,
-    bridgeID: registration.bridgeID,
+    eyePID: registration.eyePID,
+    eyeStartedAtMs: registration.eyeStartedAtMs,
+    eyeID: registration.eyeID,
     agent: AGENT_NAME,
     name: EYE_NAME,
     version: EYE_VERSION,
@@ -233,9 +233,9 @@ function wireManager(api: OpenClawPluginApi, _bag: DisposeBag): EyeManager {
     abilities: [...ABILITIES],
     nonce: randomUUID(),
     agentProcessPID: process.pid,
-    bridgeProcessId: process.pid,
+    eyeProcessId: process.pid,
     parentProcessId: process.ppid,
-    startedAtUnixMs: registration.bridgeStartedAtMs,
+    startedAtUnixMs: registration.eyeStartedAtMs,
   };
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),

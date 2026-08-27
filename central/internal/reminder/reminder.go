@@ -1,6 +1,6 @@
 // Package reminder implements the FIFO reminder queue that the Poller feeds.
 // The queue serialises dispatch through a semaphore of two so at most two
-// reminders are in flight at any time, across all bridges and trees.
+// reminders are in flight at any time, across all eyes and trees.
 package reminder
 
 import (
@@ -27,13 +27,13 @@ const (
 	reminderRateLimitedDelay = 60 * time.Second
 )
 
-// Sender is the narrow view the Queue needs on the bridge connection.
+// Sender is the narrow view the Queue needs on the eye connection.
 type Sender interface {
-	// SendRemind dispatches a remind frame to the bridge for the session.
-	// suppressUntil is the unix-seconds cooldown deadline: the bridge must not
+	// SendRemind dispatches a remind frame to the eye for the session.
+	// suppressUntil is the unix-seconds cooldown deadline: the eye must not
 	// execute another reminder for the session before it (duplicate-guard).
 	SendRemind(ctx context.Context, sessionID, text string, suppressUntil int64) error
-	// SendAbort dispatches an abort frame to the bridge for the session.
+	// SendAbort dispatches an abort frame to the eye for the session.
 	SendAbort(ctx context.Context, sessionID string) error
 }
 
@@ -227,11 +227,11 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	}
 	node, ok := q.sheet.Find(sessionID)
 	if !ok {
-		// Node was removed between enqueue and dispatch (paused, aborted, pruned).
+		// Node was removed between enqueue and dispatch (stopped, aborted, pruned).
 		return
 	}
 	if node.State != sheet.StateRunning {
-		// Paused and sick sessions are exempt from reminders; the poller evicts them.
+		// Stopped and sick sessions are exempt from reminders; the poller evicts them.
 		return
 	}
 
@@ -253,7 +253,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 
 	text := ReminderText(q.tpl, node.QuietSeconds, nextCount, q.limit, "none")
 
-	// The bridge duplicate-guard window: no further reminder for this session
+	// The eye duplicate-guard window: no further reminder for this session
 	// may be executed before now + the session's own quiet threshold. The
 	// cooldown follows the user's custom /boss N value (node.QuietSeconds).
 	suppressUntil := q.now().Unix() + int64(node.QuietSeconds)

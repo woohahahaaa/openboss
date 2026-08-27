@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "boss-bridge": {
+    "openboss-eye": {
       "command": "node",
       "args": ["./scripts/openboss-EYE.js", "--mcp"],
       "cwd": ".",

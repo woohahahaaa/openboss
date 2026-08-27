@@ -1,29 +1,29 @@
 // WorkBuddy MCP (Model Context Protocol) stdio server exposing two tools:
 //   - boss:        set the OpenBoss quiet threshold (in minutes) for a session.
-//   - boss_pause:  tell Central the session is done / blocked on user input.
+//   - boss_stop:  tell Central the session is done / blocked on user input.
 //
-// Ported from bridge/workbuddy/src/codebuddy-mcp.ts. The protocol is
+// Ported from _legacy/workbuddy/src/codebuddy-mcp.ts. The protocol is
 // JSON-RPC 2.0 over stdio, implemented inline rather than via
 // @modelcontextprotocol/sdk because we only ship two tools. stdin/stdout are
 // injectable so the tests can drive the server through pipe streams.
 
 import type { Envelope, FrameType } from "./protocol.js";
 import { makeBossTool, type BossToolContext, type SendFrame } from "./tools/boss.js";
-import { makeBossPauseTool, type RequestFrame } from "./tools/boss-pause.js";
-import type { PauseSuppressor } from "./pause-suppressor.js";
+import { makeBossStopTool, type RequestFrame } from "./tools/boss-stop.js";
+import type { StopSuppressor } from "./stop-suppressor.js";
 
 export interface McpServerOptions {
   send: SendFrame;
   request: RequestFrame;
   /** The WorkBuddy run/session this MCP server is bound to. Injected by the
-   *  bridge entry point, which discovers it from the parent serve command
-   *  line; fallback to a placeholder only for host-scoped bridges. */
+   *  plugin entry point, which discovers it from the parent serve command
+   *  line; fallback to a placeholder only for host-scoped plugins. */
   sessionID?: string;
-  /** Shared pause suppressor: boss_pause suppresses the session after Central
+  /** Shared stop suppressor: boss_stop suppresses the session after Central
    *  acks, so the wrap-up stream events can't resurrect it. */
-  suppressor: PauseSuppressor;
-  /** How long to wait for Central to ack a boss_pause before giving up. */
-  pauseAckTimeoutMs?: number;
+  suppressor: StopSuppressor;
+  /** How long to wait for Central to ack a boss_stop before giving up. */
+  stopAckTimeoutMs?: number;
 }
 
 export interface McpServer {
@@ -37,12 +37,12 @@ const SERVER_INFO = { name: "openboss-EYE", version: "0.1.0" };
 
 export function startMcpServer(opts: McpServerOptions): McpServer {
   const { send, request, suppressor } = opts;
-  const pauseAckTimeoutMs = opts.pauseAckTimeoutMs ?? 10_000;
+  const stopAckTimeoutMs = opts.stopAckTimeoutMs ?? 10_000;
   const toolCtx = (): BossToolContext => ({ sessionID: opts.sessionID ?? "workbuddy-session" });
 
   const bossTool = makeBossTool(send);
-  const bossPauseTool = makeBossPauseTool(request, suppressor);
-  const tools = [bossTool, bossPauseTool];
+  const bossStopTool = makeBossStopTool(request, suppressor);
+  const tools = [bossTool, bossStopTool];
 
   const handle = async (req: McpRequest, write: (line: string) => void): Promise<void> => {
     const id = req.id ?? null;
@@ -97,8 +97,8 @@ export function startMcpServer(opts: McpServerOptions): McpServer {
             write(JSON.stringify({ jsonrpc: "2.0", id, result }));
             return;
           }
-          if (name === bossPauseTool.name) {
-            const result = await bossPauseTool.execute(args, toolCtx());
+          if (name === bossStopTool.name) {
+            const result = await bossStopTool.execute(args, toolCtx());
             write(JSON.stringify({ jsonrpc: "2.0", id, result }));
             return;
           }

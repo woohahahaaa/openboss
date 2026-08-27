@@ -7,130 +7,130 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 )
 
-func TestServingBridgeArbitrationFirstObservationIsAtomic(t *testing.T) {
+func TestPairedEyeArbitrationFirstObservationIsAtomic(t *testing.T) {
 	s := New(Config{})
-	first := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "first"})
-	second := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "second"})
+	first := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "first"})
+	second := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "second"})
 
 	s.dispatch(first, activeFrame("S1"))
 	s.dispatch(second, activeFrame("S1"))
 
-	if got := s.getServingBridge("S1"); got != first {
-		t.Fatalf("serving bridge = %v, want first bridge", got)
+	if got := s.getPairedEye("S1"); got != first {
+		t.Fatalf("paired eye = %v, want first eye", got)
 	}
 }
 
-func TestServingBridgeArbitrationNonServingBridgeObservationDoesNotCallback(t *testing.T) {
+func TestPairedEyeArbitrationNonPairedEyeObservationDoesNotCallback(t *testing.T) {
 	active := make(chan string, 2)
 	s := New(Config{OnActive: func(p protocol.ActivePayload, _ string) { active <- p.SessionID }})
-	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "serving-bridge"})
-	candidate := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "candidate"})
+	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "paired-eye"})
+	candidate := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "candidate"})
 
-	s.dispatch(servingBridge, activeFrame("S1"))
+	s.dispatch(pairedEye, activeFrame("S1"))
 	s.dispatch(candidate, activeFrame("S1"))
 
 	if got := len(active); got != 1 {
-		t.Fatalf("OnActive calls = %d, want one serving bridge callback", got)
+		t.Fatalf("OnActive calls = %d, want one paired eye callback", got)
 	}
 }
 
-func TestServingBridgeArbitrationDisconnectGraceAndReconnectPreserveServingBridge(t *testing.T) {
+func TestPairedEyeArbitrationDisconnectGraceAndReconnectPreservePairedEye(t *testing.T) {
 	now := time.Unix(100, 0)
 	s := New(Config{OwnerDisconnectDebounceSec: 10})
 	s.now = func() time.Time { return now }
-	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "serving-bridge"})
-	reconnect := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "reconnect"})
-	s.dispatch(servingBridge, activeFrame("S1"))
-	s.clearServingBridge(servingBridge)
-	if got := s.getServingBridge("S1"); got != servingBridge {
-		t.Fatalf("serving bridge cleared during grace: %v", got)
+	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "paired-eye"})
+	reconnect := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "reconnect"})
+	s.dispatch(pairedEye, activeFrame("S1"))
+	s.clearPairedEye(pairedEye)
+	if got := s.getPairedEye("S1"); got != pairedEye {
+		t.Fatalf("paired eye cleared during grace: %v", got)
 	}
 	s.dispatch(reconnect, activeFrame("S1"))
-	if got := s.getServingBridge("S1"); got != servingBridge {
-		t.Fatalf("reconnect replaced serving bridge before grace expiry: %v", got)
+	if got := s.getPairedEye("S1"); got != pairedEye {
+		t.Fatalf("reconnect replaced paired eye before grace expiry: %v", got)
 	}
 	now = now.Add(11 * time.Second)
-	s.reapServingBridges(now)
-	if got := s.getServingBridge("S1"); got != reconnect {
-		t.Fatalf("serving bridge after grace = %v, want reconnect", got)
+	s.reapPairedEyes(now)
+	if got := s.getPairedEye("S1"); got != reconnect {
+		t.Fatalf("paired eye after grace = %v, want reconnect", got)
 	}
 }
 
-func TestServingBridgeArbitrationStableBridgeReconnectCancelsGrace(t *testing.T) {
+func TestPairedEyeArbitrationStableEyeReconnectCancelsGrace(t *testing.T) {
 	now := time.Unix(100, 0)
 	s := New(Config{OwnerDisconnectDebounceSec: 10})
 	s.now = func() time.Time { return now }
-	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeID: "stable", BridgeInstanceID: "old"})
-	s.dispatch(servingBridge, activeFrame("S1"))
-	s.clearServingBridge(servingBridge)
+	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeID: "stable", EyeInstanceID: "old"})
+	s.dispatch(pairedEye, activeFrame("S1"))
+	s.clearPairedEye(pairedEye)
 
-	reconnect := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeID: "stable", BridgeInstanceID: "new"})
-	s.rebindServingBridge(reconnect)
+	reconnect := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeID: "stable", EyeInstanceID: "new"})
+	s.rebindPairedEye(reconnect)
 
-	if got := s.getServingBridge("S1"); got != reconnect {
-		t.Fatalf("serving bridge after stable reconnect = %v, want new connection", got)
+	if got := s.getPairedEye("S1"); got != reconnect {
+		t.Fatalf("paired eye after stable reconnect = %v, want new connection", got)
 	}
-	s.servingBridgeMu.Lock()
-	disconnectedAt := s.servingBridgeStates["S1"].disconnectedAt
-	s.servingBridgeMu.Unlock()
+	s.pairedEyeMu.Lock()
+	disconnectedAt := s.pairedEyeStates["S1"].disconnectedAt
+	s.pairedEyeMu.Unlock()
 	if !disconnectedAt.IsZero() {
 		t.Fatalf("disconnectedAt = %v, want cleared", disconnectedAt)
 	}
 
 	now = now.Add(11 * time.Second)
-	s.reapServingBridges(now)
-	if got := s.getServingBridge("S1"); got != reconnect {
-		t.Fatalf("serving bridge after reaper = %v, want reconnected bridge", got)
+	s.reapPairedEyes(now)
+	if got := s.getPairedEye("S1"); got != reconnect {
+		t.Fatalf("paired eye after reaper = %v, want reconnected eye", got)
 	}
 }
 
-func TestServingBridgeArbitrationDeadlineTakeoverAppliesLatestCandidate(t *testing.T) {
+func TestPairedEyeArbitrationDeadlineTakeoverAppliesLatestCandidate(t *testing.T) {
 	now := time.Unix(100, 0)
 	s := New(Config{OwnerDisconnectDebounceSec: 10})
 	s.now = func() time.Time { return now }
-	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "serving-bridge"})
-	candidate := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "candidate"})
-	s.dispatch(servingBridge, activeFrame("S1"))
-	s.clearServingBridge(servingBridge)
+	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "paired-eye"})
+	candidate := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "candidate"})
+	s.dispatch(pairedEye, activeFrame("S1"))
+	s.clearPairedEye(pairedEye)
 	s.dispatch(candidate, activeFrame("S1"))
 	now = now.Add(11 * time.Second)
-	s.reapServingBridges(now)
-	if got := s.getServingBridge("S1"); got != candidate {
-		t.Fatalf("takeover serving bridge = %v, want candidate", got)
+	s.reapPairedEyes(now)
+	if got := s.getPairedEye("S1"); got != candidate {
+		t.Fatalf("takeover paired eye = %v, want candidate", got)
 	}
 }
 
-func TestServingBridgeArbitrationStaleServingBridgeNeedsActiveCandidate(t *testing.T) {
+func TestPairedEyeArbitrationStalePairedEyeNeedsActiveCandidate(t *testing.T) {
 	now := time.Unix(100, 0)
 	s := New(Config{OwnerObservationStaleSec: 10})
 	s.now = func() time.Time { return now }
-	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "serving-bridge"})
-	candidate := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "candidate"})
-	s.dispatch(servingBridge, activeFrame("S1"))
+	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "paired-eye"})
+	candidate := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "candidate"})
+	s.dispatch(pairedEye, activeFrame("S1"))
 	now = now.Add(11 * time.Second)
-	s.reapServingBridges(now)
-	if got := s.getServingBridge("S1"); got != servingBridge {
-		t.Fatalf("stale serving bridge without candidate = %v, want serving bridge", got)
+	s.reapPairedEyes(now)
+	if got := s.getPairedEye("S1"); got != pairedEye {
+		t.Fatalf("stale paired eye without candidate = %v, want paired eye", got)
 	}
 	s.dispatch(candidate, activeFrame("S1"))
 	now = now.Add(time.Second)
-	s.reapServingBridges(now)
-	if got := s.getServingBridge("S1"); got != candidate {
-		t.Fatalf("stale serving bridge with candidate = %v, want candidate", got)
+	s.reapPairedEyes(now)
+	if got := s.getPairedEye("S1"); got != candidate {
+		t.Fatalf("stale paired eye with candidate = %v, want candidate", got)
 	}
 }
 
-func TestServingBridgeArbitrationSessionSilenceDoesNotTakeover(t *testing.T) {
+func TestPairedEyeArbitrationSessionSilenceDoesNotTakeover(t *testing.T) {
 	now := time.Unix(100, 0)
 	s := New(Config{OwnerObservationStaleSec: 10})
 	s.now = func() time.Time { return now }
-	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "serving-bridge"})
-	addTestBridge(s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, BridgeInstanceID: "silent"})
-	s.dispatch(servingBridge, activeFrame("S1"))
+	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "paired-eye"})
+	addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "silent"})
+	s.dispatch(pairedEye, activeFrame("S1"))
 	now = now.Add(11 * time.Second)
-	s.reapServingBridges(now)
-	if got := s.getServingBridge("S1"); got != servingBridge {
-		t.Fatalf("silent session serving bridge = %v, want serving bridge", got)
+	s.reapPairedEyes(now)
+	if got := s.getPairedEye("S1"); got != pairedEye {
+		t.Fatalf("silent session paired eye = %v, want paired eye", got)
 	}
 }
 
@@ -138,8 +138,8 @@ func activeFrame(sessionID string) protocol.Envelope {
 	return protocol.Envelope{Type: protocol.FrameEventActive, Payload: mustMarshal(protocol.ActivePayload{SessionID: sessionID})}
 }
 
-func addTestBridge(s *Server, p protocol.RegisterPayload) *conn {
-	c := &conn{agent: p.Agent, register: &p, name: p.BridgeInstanceID}
+func addTestEye(s *Server, p protocol.RegisterPayload) *conn {
+	c := &conn{agent: p.Agent, register: &p, name: p.EyeInstanceID}
 	s.mu.Lock()
 	s.active[p.Agent] = append(s.active[p.Agent], c)
 	s.selectedProcess[selectionKey(p.Agent, c.location)] = connectionProcessPID(c)

@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// testInput builds a DetectInput rooted at exeDir so bridge/ and EYE/ resolve
+// testInput builds a DetectInput rooted at exeDir so EYE/ resolves
 // like the running binary's layout.
 func testInput(t *testing.T, exeDir string) DetectInput {
 	t.Helper()
@@ -41,7 +41,7 @@ func writeManifest(t *testing.T, dir, agent string) {
 		"detect": map[string]any{
 			"installedFiles": []string{"$HOME/.config/opencode/plugins/" + agent + "-bundle.js"},
 			"versionFiles":   []string{"$HOME/.config/opencode/plugins/" + agent + "-bundle.js"},
-			"versionRegex":   `BRIDGE_VERSION\s*=\s*"([^"]+)"`,
+			"versionRegex":   `EYE_VERSION\s*=\s*"([^"]+)"`,
 			"expectedName":   agent + "-bundle.js",
 		},
 	}
@@ -52,7 +52,7 @@ func writeManifest(t *testing.T, dir, agent string) {
 	if err := os.MkdirAll(filepath.Join(dir, "plugin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "plugin", "bundle.js"), []byte(`BRIDGE_VERSION = "1.0.0"`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "plugin", "bundle.js"), []byte(`EYE_VERSION = "1.0.0"`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, ManifestFile), data, 0o644); err != nil {
@@ -60,18 +60,17 @@ func writeManifest(t *testing.T, dir, agent string) {
 	}
 }
 
-// TestSupportedAgents_discoversBridgeAndEye pins the dual-root discovery:
-// bridge/<agent>/manifest.json and EYE/<agent>/manifest.json are both
-// scanned, an agent present in both is listed once (the EYE copy wins), and
-// the result stays sorted.
-func TestSupportedAgents_discoversBridgeAndEye(t *testing.T) {
+// TestSupportedAgents_discoversEyePackages pins that only the EYE package root
+// is scanned: EYE/<agent>/manifest.json yields the supported agent list, a
+// _legacy archive directory beside the EYE root is never scanned, and the
+// result stays sorted.
+func TestSupportedAgents_discoversEyePackages(t *testing.T) {
 	exe := t.TempDir()
-	for _, a := range []string{"opencode", "openclaw"} {
-		writeManifest(t, filepath.Join(exe, "bridge", a), a)
-	}
-	for _, a := range []string{"eyetest", "opencode"} {
+	for _, a := range []string{"eyetest", "opencode", "openclaw"} {
 		writeManifest(t, filepath.Join(exe, "EYE", a), a)
 	}
+	// A legacy archive at the repo root must not surface as a supported agent.
+	writeManifest(t, filepath.Join(exe, "_legacy", "oldagent"), "oldagent")
 	agents, err := SupportedAgents(testInput(t, exe))
 	if err != nil {
 		t.Fatal(err)
@@ -82,8 +81,8 @@ func TestSupportedAgents_discoversBridgeAndEye(t *testing.T) {
 	}
 }
 
-// TestSupportedAgents_eyeOnlyRepo pins that a repo with only an EYE root (no
-// bridge directory) still resolves its packages.
+// TestSupportedAgents_eyeOnlyRepo pins that a repo with only an EYE root still
+// resolves its packages.
 func TestSupportedAgents_eyeOnlyRepo(t *testing.T) {
 	exe := t.TempDir()
 	writeManifest(t, filepath.Join(exe, "EYE", "eyetest"), "eyetest")
@@ -115,87 +114,34 @@ func TestSupportedAgents_skipsUnderscoreDirs(t *testing.T) {
 }
 
 // TestSupportedAgents_errorsWhenNoRoots pins that a repo with neither root
-// keeps the original ErrBridgeRootNotFound behavior.
+// keeps the original ErrEyeRootNotFound behavior.
 func TestSupportedAgents_errorsWhenNoRoots(t *testing.T) {
 	_, err := SupportedAgents(testInput(t, t.TempDir()))
-	if !errors.Is(err, ErrBridgeRootNotFound) {
-		t.Fatalf("err = %v, want ErrBridgeRootNotFound", err)
+	if !errors.Is(err, ErrEyeRootNotFound) {
+		t.Fatalf("err = %v, want ErrEyeRootNotFound", err)
 	}
 }
 
-// TestSupportedAgents_setButInvalidBridgeOverrideNotMaskedByEye pins that a
-// set-but-invalid OPENBOSS_BRIDGE_DIR stays a hard error and is not silently
-// masked by falling back to EYE packages.
-func TestSupportedAgents_setButInvalidBridgeOverrideNotMaskedByEye(t *testing.T) {
+// TestSupportedAgents_setButInvalidEyeOverrideIsHardError pins that a
+// set-but-invalid OPENBOSS_EYE_DIR stays a hard error and is not silently
+// masked by an EYE package root.
+func TestSupportedAgents_setButInvalidEyeOverrideIsHardError(t *testing.T) {
 	exe := t.TempDir()
 	writeManifest(t, filepath.Join(exe, "EYE", "eyetest"), "eyetest")
 	in := DetectInput{
 		HomeDir:    t.TempDir(),
 		WorkingDir: t.TempDir(),
 		ExeDir:     exe,
-		Env:        []string{"OPENBOSS_BRIDGE_DIR=" + filepath.Join(exe, "missing")},
+		Env:        []string{"OPENBOSS_EYE_DIR=" + filepath.Join(exe, "missing")},
 	}
-	if _, err := SupportedAgents(in); !errors.Is(err, ErrBridgeRootNotFound) {
-		t.Fatalf("err = %v, want ErrBridgeRootNotFound (override stays authoritative)", err)
-	}
-}
-
-// TestAgentDir_eyeTakesPrecedenceOverBridge pins EYE precedence: the same
-// agent in both roots resolves to its EYE directory, so an install can never
-// be rolled back to a stale bridge copy.
-func TestAgentDir_eyeTakesPrecedenceOverBridge(t *testing.T) {
-	exe := t.TempDir()
-	writeManifest(t, filepath.Join(exe, "bridge", "opencode"), "opencode")
-	writeManifest(t, filepath.Join(exe, "EYE", "opencode"), "opencode")
-	dir, err := AgentDir(testInput(t, exe), "opencode")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dir != filepath.Join(exe, "EYE", "opencode") {
-		t.Fatalf("AgentDir = %q, want EYE copy %q", dir, filepath.Join(exe, "EYE", "opencode"))
+	if _, err := SupportedAgents(in); !errors.Is(err, ErrEyeRootNotFound) {
+		t.Fatalf("err = %v, want ErrEyeRootNotFound (override stays authoritative)", err)
 	}
 }
 
-// TestAgentDir_bridgeFallbackWithoutEye pins that an agent shipped only under
-// the bridge root still resolves there — the bridge root stays the
-// migration-period fallback when the EYE root is absent or lacks the agent.
-func TestAgentDir_bridgeFallbackWithoutEye(t *testing.T) {
-	exe := t.TempDir()
-	writeManifest(t, filepath.Join(exe, "bridge", "legacy"), "legacy")
-	dir, err := AgentDir(testInput(t, exe), "legacy")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dir != filepath.Join(exe, "bridge", "legacy") {
-		t.Fatalf("AgentDir = %q, want bridge copy %q", dir, filepath.Join(exe, "bridge", "legacy"))
-	}
-}
-
-// TestAgentDir_explicitBridgeDirOverridesEye pins that an explicitly set
-// OPENBOSS_BRIDGE_DIR keeps the bridge root first (explicit override beats
-// the EYE default), preserving the env-override semantics.
-func TestAgentDir_explicitBridgeDirOverridesEye(t *testing.T) {
-	exe := t.TempDir()
-	writeManifest(t, filepath.Join(exe, "bridge", "opencode"), "opencode")
-	writeManifest(t, filepath.Join(exe, "EYE", "opencode"), "opencode")
-	in := DetectInput{
-		HomeDir:    t.TempDir(),
-		WorkingDir: t.TempDir(),
-		ExeDir:     exe,
-		Env:        []string{"OPENBOSS_BRIDGE_DIR=" + filepath.Join(exe, "bridge")},
-	}
-	dir, err := AgentDir(in, "opencode")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dir != filepath.Join(exe, "bridge", "opencode") {
-		t.Fatalf("AgentDir = %q, want overridden bridge copy %q", dir, filepath.Join(exe, "bridge", "opencode"))
-	}
-}
-
-// TestAgentDir_resolvesEyeFallback pins that an agent shipped only under EYE
-// resolves there, and an agent in neither root stays unsupported.
-func TestAgentDir_resolvesEyeFallback(t *testing.T) {
+// TestAgentDir_resolvesEyePackage pins that an agent shipped under the EYE
+// root resolves there, and an agent in no root stays unsupported.
+func TestAgentDir_resolvesEyePackage(t *testing.T) {
 	exe := t.TempDir()
 	writeManifest(t, filepath.Join(exe, "EYE", "eyetest"), "eyetest")
 	dir, err := AgentDir(testInput(t, exe), "eyetest")
@@ -210,8 +156,30 @@ func TestAgentDir_resolvesEyeFallback(t *testing.T) {
 	}
 }
 
+// TestAgentDir_explicitEyeDirOverride pins that an explicitly set
+// OPENBOSS_EYE_DIR resolves agents under the override directory, preserving
+// the env-override semantics.
+func TestAgentDir_explicitEyeDirOverride(t *testing.T) {
+	exe := t.TempDir()
+	override := filepath.Join(exe, "custom-eye")
+	writeManifest(t, filepath.Join(override, "opencode"), "opencode")
+	in := DetectInput{
+		HomeDir:    t.TempDir(),
+		WorkingDir: t.TempDir(),
+		ExeDir:     exe,
+		Env:        []string{"OPENBOSS_EYE_DIR=" + override},
+	}
+	dir, err := AgentDir(in, "opencode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir != filepath.Join(override, "opencode") {
+		t.Fatalf("AgentDir = %q, want overridden eye copy %q", dir, filepath.Join(override, "opencode"))
+	}
+}
+
 // TestBuildPlan_eyeManifest pins that an EYE package installs through the
-// exact same BuildPlan code path as a bridge package.
+// exact same BuildPlan code path as any eye package.
 func TestBuildPlan_eyeManifest(t *testing.T) {
 	exe := t.TempDir()
 	eye := filepath.Join(exe, "EYE")
@@ -235,7 +203,7 @@ func TestBuildPlan_eyeManifest(t *testing.T) {
 }
 
 // TestCheckInstalled_eyeManifest pins that an EYE package is detected (and
-// removable, via the same CheckInstalled path) exactly like a bridge package.
+// removable, via the same CheckInstalled path) exactly like any eye package.
 func TestCheckInstalled_eyeManifest(t *testing.T) {
 	exe := t.TempDir()
 	writeManifest(t, filepath.Join(exe, "EYE", "eyetest"), "eyetest")
@@ -252,7 +220,7 @@ func TestCheckInstalled_eyeManifest(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(installPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(installPath, []byte(`BRIDGE_VERSION = "2.5.0"`), 0o644); err != nil {
+	if err := os.WriteFile(installPath, []byte(`EYE_VERSION = "2.5.0"`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	inst, err = CheckInstalled(in, "eyetest")
@@ -265,7 +233,7 @@ func TestCheckInstalled_eyeManifest(t *testing.T) {
 }
 
 // TestLoadManifest_eyeRejectsDirAgentMismatch pins that an EYE manifest gets
-// the same validation as a bridge manifest: agent must equal the directory
+// the same validation as any eye manifest: agent must equal the directory
 // name.
 func TestLoadManifest_eyeRejectsDirAgentMismatch(t *testing.T) {
 	exe := t.TempDir()

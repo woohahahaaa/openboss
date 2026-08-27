@@ -4,7 +4,7 @@
 # OpenBoss Central over HTTP (no MCP permission prompt needed).
 #
 #   boss <minutes>   set the quiet threshold to N minutes (1..1440)
-#   boss pause       evict the current session from the activity sheet
+#   boss stop       evict the current session from the activity sheet
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 exec node "${ROOT}/scripts/openboss-EYE.js" --command boss "$@"

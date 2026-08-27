@@ -6,7 +6,7 @@
 // base + overrides produces the static installer manifest.json; no TypeScript
 // runs at install time.
 //
-// The installed plugin folder mirrors bridge/workbuddy's install shape: the
+// The installed plugin folder mirrors _legacy/workbuddy's install shape: the
 // payload is copied into the WorkBuddy marketplace at
 // <home>/plugins/marketplaces/openboss-local/plugins/openboss-EYE, the local
 // marketplace is registered in known_marketplaces.json, and the plugin is
@@ -17,7 +17,7 @@ import type { ManifestSource } from "./manifest-schema.js";
 import { EYE_VERSION } from "../version.js";
 
 /** WorkBuddy home candidates, in install priority order (mirrors
- *  bridge/workbuddy/manifest.json). */
+ *  _legacy/workbuddy/manifest.json). */
 const WORKBUDDY_HOME_CANDIDATES = ["$HOME/.workbuddy"] as const;
 
 /** Plugin folder name inside the local marketplace. Must match

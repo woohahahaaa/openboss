@@ -4,10 +4,9 @@
 //   plugin/
 //     package.json           — the plugin package manifest (OpenClaw plugin
 //                              metadata lives in "openclaw").
-//     openclaw.plugin.json   — static plugin descriptor (id must stay
-//                              "openclaw-bridge" so the old openclaw.json
-//                              plugins.entries.openclaw-bridge install slot
-//                              keeps working during migration).
+//     openclaw.plugin.json   — static plugin descriptor (entry id
+//                              "openclaw-eye", matching the OpenClaw
+//                              plugins.entries slot).
 //     dist/index.js          — the bundled entry produced by `bun build`.
 //
 // Run after the `bun build` step: this script only writes the two static
@@ -31,7 +30,7 @@ if (!existsSync(entryPath)) {
 
 mkdirSync(pluginDir, { recursive: true });
 
-const PLUGIN_ID = "openclaw-bridge";
+const PLUGIN_ID = "openclaw-eye";
 // Version pinned from the bundle's EYE_VERSION constant (src/version.ts): the
 // payload descriptors, the installer manifest (build-manifest.ts) and the
 // bundled literal can never drift apart.
@@ -57,7 +56,7 @@ const pluginPackageJson = {
 
 const pluginDescriptor = {
   id: PLUGIN_ID,
-  name: "OpenBoss Bridge",
+  name: "OpenBoss EYE",
   description:
     "Connects OpenBoss Central to OpenClaw: reports session activity, " +
     "injects quiet-session reminders, and aborts stale agent runs.",
@@ -71,13 +70,13 @@ const pluginDescriptor = {
     properties: {},
   },
   contracts: {
-    tools: ["boss", "boss_pause"],
+    tools: ["boss", "boss_stop"],
   },
 };
 
 writeFileSync(join(pluginDir, "package.json"), `${JSON.stringify(pluginPackageJson, null, 2)}\n`, "utf8");
 // The plugin descriptor also lives at the package ROOT (plugin/openclaw.plugin.json
-// is the install payload copy; the root copy mirrors bridge/openclaw so
+// is the install payload copy; the root copy mirrors _legacy/openclaw so
 // `openclaw plugins validate --entry ./plugin/dist/index.js` and
 // `openclaw plugins build --root ./plugin --entry ./dist/index.js` agree on the
 // same plugin identity from the package root).

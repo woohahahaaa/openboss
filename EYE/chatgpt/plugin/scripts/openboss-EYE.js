@@ -95,7 +95,7 @@ function writeActiveSession(filePath, sessionID, cwd) {
   writeFileSync(filePath, JSON.stringify({ sessionID, cwd, ts: Date.now() }));
 }
 function resolveActiveSessionID(filePath = DEFAULT_SESSION_FILE) {
-  const fromEnv = process.env["OPENBOSS_BRIDGE_SESSION_ID"];
+  const fromEnv = process.env["OPENBOSS_EYE_SESSION_ID"];
   if (fromEnv !== undefined && fromEnv.length > 0)
     return fromEnv;
   const active = readActiveSession(filePath);
@@ -125,21 +125,21 @@ var FRAME = {
   Heartbeat: "heartbeat",
   Unregister: "unregister",
   EventActive: "event.active",
-  EventPause: "event.pause",
+  EventStop: "event.stop",
   EventAbort: "event.abort",
   EventIdle: "event.idle",
   EventDeleted: "event.deleted",
   EventCommand: "event.command",
   EventSessionInfo: "event.session_info",
   ToolBoss: "tool.boss",
-  ToolBossPause: "tool.boss_pause",
+  ToolBossStop: "tool.boss_stop",
   OCSession: "oc.session",
   OCStatus: "oc.status",
   OCAborted: "oc.aborted",
   OCPrompted: "oc.prompted",
   RemindAck: "remind.ack",
   AbortAck: "abort.ack",
-  BossPauseAck: "tool.boss_pause.ack",
+  BossStopAck: "tool.boss_stop.ack",
   Error: "error",
   DebugInfo: "debug.info",
   Welcome: "welcome",
@@ -154,7 +154,7 @@ var FRAME = {
 
 // src/chatgpt-mcp.ts
 var PROTOCOL_VERSION = "2024-11-05";
-var SERVER_INFO = { name: "boss-bridge", version: "0.1.0" };
+var SERVER_INFO = { name: "openboss-eye", version: "0.1.0" };
 var TOOL_BOSS = {
   name: "boss",
   description: "Set the OpenBoss quiet threshold (in minutes) for the current session. " + "Accepts an integer in [1, 1440]. The override is persisted by Central " + `and applied to the next quiet-window poll.
@@ -173,10 +173,10 @@ var TOOL_BOSS = {
     additionalProperties: false
   }
 };
-var TOOL_BOSS_PAUSE = {
-  name: "boss_pause",
+var TOOL_BOSS_STOP = {
+  name: "boss_stop",
   description: "Tell OpenBoss Central that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Central removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
-` + "USER SHORTCUT: if the user types 'boss_pause' alone on a line, " + "interpret that as a request to call this tool with no arguments.",
+` + "USER SHORTCUT: if the user types 'boss_stop' alone on a line, " + "interpret that as a request to call this tool with no arguments.",
   inputSchema: {
     type: "object",
     properties: {},
@@ -186,7 +186,7 @@ var TOOL_BOSS_PAUSE = {
 function startMcpServer(opts) {
   const send = opts.send;
   const request = opts.request;
-  const pauseAckTimeoutMs = opts.pauseAckTimeoutMs ?? 1e4;
+  const stopAckTimeoutMs = opts.stopAckTimeoutMs ?? 1e4;
   let buffer = "";
   let protocolReady = false;
   const write = (resp) => {
@@ -223,7 +223,7 @@ function startMcpServer(opts) {
         write({
           jsonrpc: "2.0",
           id,
-          result: { tools: [TOOL_BOSS, TOOL_BOSS_PAUSE] }
+          result: { tools: [TOOL_BOSS, TOOL_BOSS_STOP] }
         });
         return;
       }
@@ -237,8 +237,8 @@ function startMcpServer(opts) {
             write({ jsonrpc: "2.0", id, result });
             return;
           }
-          if (name === "boss_pause") {
-            const result = await handleBossPause(send, request, pauseAckTimeoutMs);
+          if (name === "boss_stop") {
+            const result = await handleBossStop(send, request, stopAckTimeoutMs);
             write({ jsonrpc: "2.0", id, result });
             return;
           }
@@ -307,7 +307,7 @@ async function handleBoss(args, send) {
     content: [{ type: "text", text: `boss: quiet threshold set to ${minutes}min` }]
   };
 }
-async function handleBossPause(send, request, timeoutMs) {
+async function handleBossStop(send, request, timeoutMs) {
   const sessionID = resolveActiveSessionID();
   const requestID = randomUUID();
   const ts = Math.floor(Date.now() / 1000);
@@ -317,19 +317,19 @@ async function handleBossPause(send, request, timeoutMs) {
     payload: { sessionID, tool: true }
   });
   const ack = await request({
-    type: FRAME.ToolBossPause,
+    type: FRAME.ToolBossStop,
     id: requestID,
     ts,
     payload: {
       sessionID,
-      ...nonEmpty(process.env["OPENBOSS_BRIDGE_DIRECTORY"]) ? { directory: process.env["OPENBOSS_BRIDGE_DIRECTORY"] } : {}
+      ...nonEmpty(process.env["OPENBOSS_EYE_DIRECTORY"]) ? { directory: process.env["OPENBOSS_EYE_DIRECTORY"] } : {}
     }
-  }, FRAME.BossPauseAck, timeoutMs);
-  const acked = ack !== undefined && ack.type === FRAME.BossPauseAck;
+  }, FRAME.BossStopAck, timeoutMs);
+  const acked = ack !== undefined && ack.type === FRAME.BossStopAck;
   if (!acked) {
-    throw new Error("boss: Central did not acknowledge pause");
+    throw new Error("boss: Central did not acknowledge stop");
   }
-  return { content: [{ type: "text", text: "boss: paused" }] };
+  return { content: [{ type: "text", text: "boss: stopped" }] };
 }
 function parseMinutes(value) {
   const n = typeof value === "number" ? value : Number(value);
@@ -400,10 +400,10 @@ function parseCodexHook(raw) {
       hookSource[key] = n;
   };
   push("hostID", rec?.hostID);
-  push("bridgeID", rec?.bridgeID);
-  push("sourceBridgeID", rec?.sourceBridgeID);
-  push("bridgePID", rec?.bridgePID);
-  push("bridgeStartedAtMs", rec?.bridgeStartedAtMs);
+  push("eyeID", rec?.eyeID);
+  push("sourceEyeID", rec?.sourceEyeID);
+  push("eyePID", rec?.eyePID);
+  push("eyeStartedAtMs", rec?.eyeStartedAtMs);
   push("agentProcessPID", rec?.agentProcessPID);
   return {
     eventName: str(rec?.hook_event_name),
@@ -442,8 +442,8 @@ function parseBossShortcut(prompt) {
   if (bossMatch !== null) {
     return { kind: "boss", minutes: Number.parseInt(bossMatch[1] ?? "0", 10) };
   }
-  if (/^\/?boss_pause\b/i.test(trimmed)) {
-    return { kind: "pause" };
+  if (/^\/?boss_stop\b/i.test(trimmed)) {
+    return { kind: "stop" };
   }
   return;
 }
@@ -473,7 +473,7 @@ function makeHookForwarder(opts) {
       const body = hookBody(hook);
       if (name !== undefined && name !== "")
         body.session_name = name;
-      await doFetch(`http://127.0.0.1:${opts.port}/api/bridge/hook?agent=${encodeURIComponent(agent)}`, {
+      await doFetch(`http://127.0.0.1:${opts.port}/api/eye/hook?agent=${encodeURIComponent(agent)}`, {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify(body),
@@ -483,7 +483,7 @@ function makeHookForwarder(opts) {
   };
 }
 async function applyShortcut(doFetch, port, sessionID, shortcut, headers) {
-  const body = shortcut.kind === "pause" ? { sessionID, paused: true } : { sessionID, quietSeconds: shortcut.minutes * 60 };
+  const body = shortcut.kind === "stop" ? { sessionID, stopped: true } : { sessionID, quietSeconds: shortcut.minutes * 60 };
   try {
     await doFetch(`http://127.0.0.1:${port}/api/session/update`, {
       method: "POST",
@@ -622,16 +622,16 @@ import { randomUUID as randomUUID2 } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync as readFileSync3, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { dirname, join as join3 } from "node:path";
-function createBridgeRegistrationIdentity(groupingMode) {
+function createEyeRegistrationIdentity(groupingMode) {
   const hostID = readOrCreateHostID();
-  const bridgePID = process.pid;
-  const bridgeStartedAtMs = Date.now() - Math.floor(process.uptime() * 1000);
+  const eyePID = process.pid;
+  const eyeStartedAtMs = Date.now() - Math.floor(process.uptime() * 1000);
   return {
     hostID,
     groupingMode,
-    bridgePID,
-    bridgeStartedAtMs,
-    bridgeID: `${hostID}_${bridgePID}_${bridgeStartedAtMs}`
+    eyePID,
+    eyeStartedAtMs,
+    eyeID: `${hostID}_${eyePID}_${eyeStartedAtMs}`
   };
 }
 function readOrCreateHostID() {
@@ -665,6 +665,11 @@ function readOrCreateHostID() {
       unlinkSync(lockPath);
     }
   }
+}
+
+// src/pairing/by-host.ts
+function pairByHost() {
+  return "by_host";
 }
 
 // src/sub-function/get-session-info.ts
@@ -927,7 +932,7 @@ function buildWireRoutes(identity, nowSec) {
         return reply(env, FRAME.RemindAck, {
           sessionID: p.sessionID,
           requestID: env.id ?? p.requestID,
-          bridgeInstanceID: identity.bridgeInstanceID
+          eyeInstanceID: identity.eyeInstanceID
         });
       },
       toUnsupported: unsupportedFrame,
@@ -946,7 +951,7 @@ function buildWireRoutes(identity, nowSec) {
         return reply(env, FRAME.AbortAck, {
           sessionID: p.sessionID,
           requestID: env.id ?? p.requestID ?? "",
-          bridgeInstanceID: identity.bridgeInstanceID
+          eyeInstanceID: identity.eyeInstanceID
         });
       },
       toUnsupported: unsupportedFrame,
@@ -1249,12 +1254,12 @@ class EyeManager {
     const identity = this.opts.identity;
     const authToken = this.opts.authToken;
     const payload = {
-      bridgeInstanceID: identity.bridgeInstanceID,
+      eyeInstanceID: identity.eyeInstanceID,
       hostID: identity.hostID,
       groupingMode: identity.groupingMode,
-      bridgePID: identity.bridgePID,
-      bridgeStartedAtMs: identity.bridgeStartedAtMs,
-      bridgeID: identity.bridgeID,
+      eyePID: identity.eyePID,
+      eyeStartedAtMs: identity.eyeStartedAtMs,
+      eyeID: identity.eyeID,
       agent: identity.agent,
       name: identity.name,
       version: identity.version,
@@ -1266,7 +1271,7 @@ class EyeManager {
       abilities: identity.abilities === undefined ? undefined : [...identity.abilities],
       nonce: identity.nonce,
       agentProcessPID: identity.agentProcessPID,
-      bridgeProcessId: identity.bridgeProcessId,
+      eyeProcessId: identity.eyeProcessId,
       parentProcessId: identity.parentProcessId,
       startedAtUnixMs: identity.startedAtUnixMs,
       ...authToken !== undefined && authToken.length > 0 ? { token: authToken } : {}
@@ -1548,13 +1553,12 @@ var EYE_VERSION = "0.1.0";
 
 // src/openboss-EYE.ts
 var AGENT_NAME = "chatgpt";
-var BRIDGE_VERSION = EYE_VERSION;
 var EYE_NAME = "EYE";
-var ENV_DIRECTORY = "OPENBOSS_BRIDGE_DIRECTORY";
+var ENV_DIRECTORY = "OPENBOSS_EYE_DIRECTORY";
 var ABILITIES = [
   "events.active",
   "tools.boss",
-  "tools.boss_pause",
+  "tools.boss_stop",
   "oc.session.get",
   "oc.session.list"
 ];
@@ -1580,15 +1584,15 @@ async function main() {
 }
 function printUsage() {
   process.stdout.write([
-    "openboss-EYE — ChatGPT/Codex EYE bridge for OpenBoss Central",
+    "openboss-EYE — ChatGPT/Codex EYE plugin for OpenBoss Central",
     "",
     "Usage:",
     "  openboss-EYE --mcp          Run as the ChatGPT MCP stdio child (production).",
     "  openboss-EYE --hook          Read one lifecycle hook JSON from stdin, report it, exit.",
-    "  openboss-EYE --command boss <minutes|pause>   Set/pause the quiet threshold via HTTP.",
+    "  openboss-EYE --command boss <minutes|stop>   Set/stop the quiet threshold via HTTP.",
     "  openboss-EYE --smoke         Standalone check: connect, register, exit after 2s.",
     "",
-    `Bridge version: ${BRIDGE_VERSION}`,
+    `EYE version: ${EYE_VERSION}`,
     "",
     "Environment:",
     `  OPENBOSS_PORT              Override the Central WebSocket port (default 18799).`,
@@ -1600,16 +1604,16 @@ function printUsage() {
 async function runMcp() {
   const bag = new DisposeBag;
   const port = await discoverPort();
-  const wsURL = `ws://127.0.0.1:${port}/bridge`;
-  const registration = createBridgeRegistrationIdentity("by_host");
+  const wsURL = `ws://127.0.0.1:${port}/eye`;
+  const registration = createEyeRegistrationIdentity(pairByHost());
   const mainPid = chatgptMainPid();
   const identity = {
-    bridgeInstanceID: randomUUID3(),
+    eyeInstanceID: randomUUID3(),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
-    bridgePID: mainPid,
-    bridgeStartedAtMs: registration.bridgeStartedAtMs,
-    bridgeID: registration.bridgeID,
+    eyePID: mainPid,
+    eyeStartedAtMs: registration.eyeStartedAtMs,
+    eyeID: registration.eyeID,
     agent: AGENT_NAME,
     name: EYE_NAME,
     version: EYE_VERSION,
@@ -1617,9 +1621,9 @@ async function runMcp() {
     abilities: [...ABILITIES],
     nonce: randomUUID3(),
     agentProcessPID: mainPid,
-    bridgeProcessId: mainPid,
+    eyeProcessId: mainPid,
     parentProcessId: mainPid,
-    startedAtUnixMs: registration.bridgeStartedAtMs
+    startedAtUnixMs: registration.eyeStartedAtMs
   };
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
@@ -1669,14 +1673,14 @@ async function runCommand(args) {
   }
   const shortcut = parseBossShortcut(`boss ${arg}`);
   if (shortcut === undefined) {
-    process.stderr.write(`boss: expected <minutes> (1..1440) or 'pause'
+    process.stderr.write(`boss: expected <minutes> (1..1440) or 'stop'
 `);
     process.exitCode = 2;
     return;
   }
   const port = await discoverPort();
   const sessionID = resolveActiveSessionID();
-  const body = shortcut.kind === "pause" ? { sessionID, paused: true } : { sessionID, quietSeconds: shortcut.minutes * 60 };
+  const body = shortcut.kind === "stop" ? { sessionID, stopped: true } : { sessionID, quietSeconds: shortcut.minutes * 60 };
   try {
     await fetch(`http://127.0.0.1:${port}/api/session/update`, {
       method: "POST",
@@ -1684,7 +1688,7 @@ async function runCommand(args) {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(3000)
     });
-    process.stdout.write(shortcut.kind === "pause" ? `boss: paused
+    process.stdout.write(shortcut.kind === "stop" ? `boss: stopped
 ` : `boss: quiet threshold set to ${shortcut.minutes}min
 `);
   } catch {
@@ -1695,24 +1699,24 @@ async function runCommand(args) {
 }
 async function runSmoke() {
   const port = await discoverPort();
-  const wsURL = `ws://127.0.0.1:${port}/bridge`;
+  const wsURL = `ws://127.0.0.1:${port}/eye`;
   process.stderr.write(`[openboss-EYE] smoke: connecting to ${wsURL}
 `);
-  const registration = createBridgeRegistrationIdentity("by_host");
+  const registration = createEyeRegistrationIdentity(pairByHost());
   const identity = {
-    bridgeInstanceID: randomUUID3(),
+    eyeInstanceID: randomUUID3(),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
-    bridgePID: process.pid,
-    bridgeStartedAtMs: registration.bridgeStartedAtMs,
-    bridgeID: registration.bridgeID,
+    eyePID: process.pid,
+    eyeStartedAtMs: registration.eyeStartedAtMs,
+    eyeID: registration.eyeID,
     agent: AGENT_NAME,
     name: EYE_NAME,
     version: EYE_VERSION,
     directory: process.cwd(),
     abilities: [...ABILITIES],
     nonce: randomUUID3(),
-    startedAtUnixMs: registration.bridgeStartedAtMs
+    startedAtUnixMs: registration.eyeStartedAtMs
   };
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
@@ -1739,6 +1743,5 @@ main().catch((err) => {
   process.exit(1);
 });
 export {
-  BRIDGE_VERSION,
   AGENT_NAME
 };

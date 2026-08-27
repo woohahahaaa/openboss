@@ -12,7 +12,7 @@ export interface ModalAction {
 interface ModalOverlayProps {
     title: string;
     onClose: () => void;
-    /** Modal width: 'small' (bridge info) | 'medium' (install wizard) | 'default' | 'large' (settings). */
+    /** Modal width: 'small' (eye info) | 'medium' (install wizard) | 'default' | 'large' (settings). */
     size?: 'small' | 'medium' | 'default' | 'large';
     /** Left-aligned status line shown in the footer. */
     status?: ReactNode;

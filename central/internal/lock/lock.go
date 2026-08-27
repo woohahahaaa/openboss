@@ -1,5 +1,5 @@
 // Package lock implements the central.lock file arbitration for WOGO Central.
-// Only one Central instance should monitor a given bridge group at a time.
+// Only one Central instance should monitor a given eye group at a time.
 // The lock file at ~/.wogo/central.lock holds the current owner's nonce, pid,
 // and port. The holder checks its own nonce every heartbeat interval; if the
 // file has been overwritten by another instance, the old one exits.

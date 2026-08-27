@@ -4,12 +4,12 @@
 // standard EYE event frames the manager forwards to Central. It is imported
 // only by openboss-EYE.ts — never by the manager, and never by a sub-function.
 //
-// Ported from bridge/workbuddy/src/events.ts plus its reminder-correlation
+// Ported from _legacy/workbuddy/src/events.ts plus its reminder-correlation
 // tracker. Run id maps 1:1 to the WOGO sessionID; Central treats it as an
-// opaque key. The reminder correlation stops the bridge from telling its own
+// opaque key. The reminder correlation stops the plugin from telling its own
 // injected reminder apart from genuine user input: a `send.reminder` registers
 // its exact text for the run, and the matching echo event on the stream is
-// swallowed (bridge/workbuddy/src/reminder-correlation.ts design).
+// swallowed (_legacy/workbuddy/src/reminder-correlation.ts design).
 
 import {
   FRAME,
@@ -18,11 +18,11 @@ import {
   type CommandPayload,
   type Envelope,
   type IdleEventPayload,
-  type PausePayload,
+  type StopPayload,
 } from "./protocol.js";
-import type { PauseSuppressor } from "./pause-suppressor.js";
+import type { StopSuppressor } from "./stop-suppressor.js";
 
-const BOSS_PAUSE_MARKER = "boss_pause";
+const BOSS_STOP_MARKER = "boss_stop";
 const BOSS_COMMAND_PREFIX = "/boss";
 
 /** Minimal SSE event shape — read defensively because the upstream schema
@@ -44,7 +44,7 @@ export interface RawRunEvent {
 
 export type RunEventAction =
   | { kind: "active"; payload: ActivePayload }
-  | { kind: "pause"; payload: PausePayload; sourceMessageID?: string }
+  | { kind: "stop"; payload: StopPayload; sourceMessageID?: string }
   | { kind: "idle"; payload: IdleEventPayload }
   | { kind: "abort"; payload: AbortEventPayload }
   | { kind: "command"; payload: CommandPayload };
@@ -57,9 +57,9 @@ function resolveRunID(event: RawRunEvent): string | undefined {
   return str(event.run_id) ?? str(event.session_id);
 }
 
-function containsStandalonePauseMarker(text: string): boolean {
+function containsStandaloneStopMarker(text: string): boolean {
   for (const line of text.split(/\r?\n/)) {
-    if (line.trim().toLowerCase() === BOSS_PAUSE_MARKER) return true;
+    if (line.trim().toLowerCase() === BOSS_STOP_MARKER) return true;
   }
   return false;
 }
@@ -81,13 +81,13 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
     return { kind: "abort", payload: { sessionID: runID } };
   }
 
-  // User-submitted message — the only event that can revive a paused run.
+  // User-submitted message — the only event that can revive a stopped run.
   const role = str(event.role);
   if (type === "message.user" || (type === "message" && role === "user")) {
     const text = str(event.text) ?? str(event.content);
-    if (text !== undefined && containsStandalonePauseMarker(text)) {
+    if (text !== undefined && containsStandaloneStopMarker(text)) {
       return {
-        kind: "pause",
+        kind: "stop",
         payload: { sessionID: runID },
         sourceMessageID: str(event.message_id),
       };
@@ -95,9 +95,9 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
     if (text !== undefined && text.startsWith(BOSS_COMMAND_PREFIX) && text.length > BOSS_COMMAND_PREFIX.length) {
       const args = text.slice(BOSS_COMMAND_PREFIX.length).trim();
       if (args.length > 0) {
-        if (args === "pause") {
+        if (args === "stop") {
           return {
-            kind: "pause",
+            kind: "stop",
             payload: { sessionID: runID },
             sourceMessageID: str(event.message_id),
           };
@@ -123,7 +123,7 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
   }
 
   // Tool call completed — activity, with the `tool` flag so Central can
-  // reset the reminder count without reviving a paused session.
+  // reset the reminder count without reviving a stopped session.
   if (type === "tool.completed" || type === "tool.done") {
     return { kind: "active", payload: { sessionID: runID, tool: true } };
   }
@@ -143,7 +143,7 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
   }
 
   // Default: drop unrecognised events silently. Forwarding an unknown type
-  // would risk infinite pauses being treated as activity.
+  // would risk infinite stops being treated as activity.
   return undefined;
 }
 
@@ -152,8 +152,8 @@ export function envelopeFor(action: RunEventAction, directory: string, ts: numbe
   if (action.kind === "command") {
     return { type: FRAME.EventCommand, ts, payload: { ...action.payload, directory } };
   }
-  if (action.kind === "pause") {
-    return { type: FRAME.EventPause, ts, payload: { ...action.payload, directory } };
+  if (action.kind === "stop") {
+    return { type: FRAME.EventStop, ts, payload: { ...action.payload, directory } };
   }
   if (action.kind === "idle") {
     return { type: FRAME.EventIdle, ts, payload: { ...action.payload, directory } };
@@ -165,7 +165,7 @@ export function envelopeFor(action: RunEventAction, directory: string, ts: numbe
 }
 
 // ---------------------------------------------------------------------------
-// Reminder-echo correlation (bridge/workbuddy/src/reminder-correlation.ts)
+// Reminder-echo correlation (_legacy/workbuddy/src/reminder-correlation.ts)
 // ---------------------------------------------------------------------------
 
 const CORRELATION_EXPIRY_MS = 5 * 60 * 1000;
@@ -179,7 +179,7 @@ interface ReminderCorrelation {
 
 /**
  * Tracks injected reminder texts per run so the stream handler can tell the
- * bridge's own echo apart from genuine user input. `send.reminder` registers
+ * plugin's own echo apart from genuine user input. `send.reminder` registers
  * one task per run; the exact matching user message on the stream frees the
  * task and is swallowed. A run-completed event also frees the task (the
  * reminder never got echoed).
@@ -256,7 +256,7 @@ function stringValue(v: unknown): string | undefined {
 }
 
 // ---------------------------------------------------------------------------
-// Stream line handler (the bridge's handleStreamLine from index.ts)
+// Stream line handler (the plugin's handleStreamLine from index.ts)
 // ---------------------------------------------------------------------------
 
 /** The manager's emit surface — envelopes flow to Central. */
@@ -264,15 +264,15 @@ export type StreamEmit = <P>(env: Envelope<P>) => boolean;
 
 export interface StreamLineContext {
   emit: StreamEmit;
-  suppressor: PauseSuppressor;
+  suppressor: StopSuppressor;
   reminderTracker: ReminderCorrelationTracker;
-  /** This bridge's workspace directory, attached to event payloads so
-   *  Central can route reminders to the bridge that owns each session. */
+  /** This plugin's workspace directory, attached to event payloads so
+   *  Central can route reminders to the plugin that owns each session. */
   directory: string;
 }
 
 /** Classify one raw SSE line and forward it as a standard event frame. The
- *  reminder echo is swallowed before classification; pause/idle/abort and
+ *  reminder echo is swallowed before classification; stop/idle/abort and
  *  /boss commands suppress the session so wrap-up events can't resurrect it. */
 export async function handleStreamLine(raw: string, ctx: StreamLineContext): Promise<void> {
   let event: RawRunEvent;
@@ -287,7 +287,7 @@ export async function handleStreamLine(raw: string, ctx: StreamLineContext): Pro
   if (action === undefined) return;
 
   if (
-    action.kind === "pause" ||
+    action.kind === "stop" ||
     action.kind === "idle" ||
     action.kind === "abort" ||
     (action.kind === "command" && action.payload.command === "boss")

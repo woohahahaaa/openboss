@@ -1,11 +1,11 @@
 // MCP stdio server tests: the JSON-RPC handshake, tools/list, and the
-// boss / boss_pause tool calls wired to the manager's send/request surfaces.
+// boss / boss_stop tool calls wired to the manager's send/request surfaces.
 
 import { describe, expect, test } from "bun:test";
 import { PassThrough } from "node:stream";
 import { FRAME, type Envelope, type FrameType } from "./protocol.ts";
 import { startMcpServer } from "./mcp.ts";
-import { makePauseSuppressor } from "./pause-suppressor.ts";
+import { makeStopSuppressor } from "./stop-suppressor.ts";
 
 interface McpHarness {
   write(request: unknown): void;
@@ -21,7 +21,7 @@ function makeHarness(opts: { request?: (env: Envelope, responseType: FrameType) 
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const request = opts.request ?? (async (env: Envelope) => ({
-    type: FRAME.BossPauseAck,
+    type: FRAME.BossStopAck,
     id: env.id,
     ts: 0,
     payload: {},
@@ -33,7 +33,7 @@ function makeHarness(opts: { request?: (env: Envelope, responseType: FrameType) 
     },
     request: request as never,
     sessionID: "run-1",
-    suppressor: makePauseSuppressor(),
+    suppressor: makeStopSuppressor(),
   });
   const collected: string[] = [];
   stdout.on("data", (chunk: Buffer) => {
@@ -73,13 +73,13 @@ describe("MCP handshake", () => {
     expect(result.result.capabilities.tools).toEqual({});
   });
 
-  test("tools/list exposes exactly boss and boss_pause", async () => {
+  test("tools/list exposes exactly boss and boss_stop", async () => {
     const { harness } = makeHarness();
     harness.write({ jsonrpc: "2.0", id: 2, method: "tools/list" });
     harness.end();
     const lines = await harness.lines();
     const result = JSON.parse(lines[0] as string) as { result: { tools: Array<{ name: string }> } };
-    expect(result.result.tools.map((t) => t.name)).toEqual(["boss", "boss_pause"]);
+    expect(result.result.tools.map((t) => t.name)).toEqual(["boss", "boss_stop"]);
   });
 
   test("unknown methods are rejected", async () => {
@@ -116,29 +116,29 @@ describe("MCP tool calls", () => {
     expect(result.error.message).toContain("[1, 1440]");
   });
 
-  test("boss_pause requests an ack from Central, suppresses the session and returns paused", async () => {
+  test("boss_stop requests an ack from Central, suppresses the session and returns stopped", async () => {
     const request = async (env: Envelope, responseType: FrameType): Promise<Envelope> => ({
-      type: FRAME.BossPauseAck,
+      type: FRAME.BossStopAck,
       id: env.id,
       ts: 0,
       payload: { sessionID: "run-1" },
     });
     const { harness } = makeHarness({ request });
-    harness.write({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "boss_pause", arguments: {} } });
+    harness.write({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "boss_stop", arguments: {} } });
     harness.end();
     const lines = await harness.lines();
     const result = JSON.parse(lines[0] as string) as { result: { content: Array<{ text: string }> } };
-    expect(result.result.content[0].text).toBe("boss: paused");
-    // The request frame must carry the ToolBossPause type.
-    expect(JSON.stringify(lines)).toContain("boss: paused");
+    expect(result.result.content[0].text).toBe("boss: stopped");
+    // The request frame must carry the ToolBossStop type.
+    expect(JSON.stringify(lines)).toContain("boss: stopped");
   });
 
-  test("boss_pause surfaces Central's failure instead of faking success", async () => {
+  test("boss_stop surfaces Central's failure instead of faking success", async () => {
     const request = async (): Promise<Envelope> => {
       throw new Error("socket is not open");
     };
     const { harness } = makeHarness({ request });
-    harness.write({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "boss_pause", arguments: {} } });
+    harness.write({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "boss_stop", arguments: {} } });
     harness.end();
     const lines = await harness.lines();
     const result = JSON.parse(lines[0] as string) as { error: { code: number; message: string } };

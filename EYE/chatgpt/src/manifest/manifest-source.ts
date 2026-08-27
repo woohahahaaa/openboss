@@ -6,11 +6,11 @@
 // base + overrides produces the static installer manifest.json; no TypeScript
 // runs at install time.
 //
-// Install target: the ChatGPT desktop local-plugin root the old bridge used
+// Install target: the ChatGPT desktop local-plugin root the old plugin used
 // (~/.agents/plugins — the local plugin marketplace + per-plugin dirs), with
 // ~/.codex as the fallback candidate. The payload (a whole codex-plugin
-// folder) lands at <home>/plugins/boss-bridge/ and the marketplace entry is
-// refreshed, exactly where bridge/chatgpt installed its boss-bridge. restart
+// folder) lands at <home>/plugins/openboss-eye/ and the marketplace entry is
+// refreshed, exactly where _legacy/chatgpt installed its openboss-eye. restart
 // is deliberately omitted: Central's RestartDeclared only knows opencode and
 // openclaw routines, so naming anything else would make the install fail.
 
@@ -18,16 +18,16 @@ import type { ManifestSource } from "./manifest-schema.js";
 import { EYE_VERSION } from "../version.js";
 
 /** ChatGPT local-plugin roots, in install priority order (mirrors the
- *  bridge/chatgpt install: <home>/plugins/<plugin>/ + <home>/marketplace.json
+ *  _legacy/chatgpt install: <home>/plugins/<plugin>/ + <home>/marketplace.json
  *  live under ~/.agents/plugins; ~/.codex is Codex's own plugin home). */
 const CODEX_HOME_CANDIDATES = [
   "$HOME/.agents/plugins",
   "$HOME/.codex",
 ] as const;
 
-/** Installed plugin directory name (kept from the old boss-bridge so EYE
+/** Installed plugin directory name (kept from the old openboss-eye so EYE
  *  replaces the previous install 1:1). */
-const PLUGIN_INSTALL_NAME = "boss-bridge";
+const PLUGIN_INSTALL_NAME = "openboss-eye";
 
 /** Bundled EYE daemon filename (detect.expectedName match). */
 const EYE_BUNDLE_NAME = "openboss-EYE.js";

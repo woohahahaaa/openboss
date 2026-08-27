@@ -2,7 +2,7 @@
 
 OpenBoss EYE adapter package for the **WorkBuddy** / CodeBuddy host. It connects a
 running WorkBuddy session to OpenBoss Central over the same WebSocket protocol the
-`bridge/` implementations use, forwards session activity, injects quiet-session
+`_legacy/` implementations use, forwards session activity, injects quiet-session
 reminders, and aborts stale runs.
 
 This package follows the EYE architecture (see `EYE/Architecture.md`). The shared
@@ -50,7 +50,7 @@ no TypeScript runs at install time). The operations:
 
 Then **restart WorkBuddy**. The plugin auto-loads via the marketplace entry and the
 agent gains two MCP tools: **`boss`** (quiet-threshold override, minutes 1–1440) and
-**`boss_pause`** (tell Central the session is done / blocked on user input).
+**`boss_stop`** (tell Central the session is done / blocked on user input).
 
 Detection: `detect.installedFiles` / `versionFiles` point at the installed
 `bin/openboss-EYE.js`; the version regex reads the `EYE_VERSION = "0.1.0"` literal
@@ -60,21 +60,21 @@ that the build bakes into the bundle.
 
 One spawned `--mcp` process does everything (single Node process):
 
-- **To Central**: WebSocket to `ws://127.0.0.1:<port>/bridge` (`~/.openboss/port`
+- **To Central**: WebSocket to `ws://127.0.0.1:<port>/eye` (`~/.openboss/port`
   or `OPENBOSS_PORT`, default 18799), register identity (grouping `by_host` — the
   WorkBuddy main process PID is resolved by walking the process chain so every
-  session bridge groups under one host), heartbeat, and the six EYE capabilities.
+  session groups under one host), heartbeat, and the six EYE capabilities.
 - **From WorkBuddy**: the cbc `--serve` HTTP control plane
   (`OPENBOSS_WORKBUDDY_URL`, default `http://127.0.0.1:8321`, dynamic per-session
   port discovered from the parent command line) plus the run's SSE event stream.
 - **Events**: stream lines classify through `events.ts` (user/assistant/tool
   activity, `/boss` commands, run completed/aborted) and forward to Central;
-  pause/idle/abort suppress the session so wrap-up events can't resurrect it.
+  stop/idle/abort suppress the session so wrap-up events can't resurrect it.
 - **Reminders**: `send.reminder` injects the text via the serve API and registers
   the exact text in the echo-correlation tracker; the matching echo on the SSE
   stream is swallowed (never counted as genuine user input).
-- **MCP tools**: `boss` / `boss_pause` speak JSON-RPC 2.0 over stdio and forward
-  `tool.boss` / `tool.boss_pause` frames to Central using the manager's send/request.
+- **MCP tools**: `boss` / `boss_stop` speak JSON-RPC 2.0 over stdio and forward
+  `tool.boss` / `tool.boss_stop` frames to Central using the manager's send/request.
 
 ### Capabilities
 

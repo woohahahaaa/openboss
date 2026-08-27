@@ -48,16 +48,16 @@ describe("composeManifest", () => {
     expect(composed.operations[0]).toEqual({
       op: "copyDir",
       src: ".",
-      dst: "<home>/openclaw-bridge/",
+      dst: "<home>/openclaw-eye/",
     });
     expect(composed.operations[1]).toMatchObject({
       op: "jsonSet",
       path: "$HOME/.openclaw/openclaw.json",
-      key: "plugins.entries.openclaw-bridge",
+      key: "plugins.entries.openclaw-eye",
     });
-    expect(composed.detect.expectedName).toBe("openclaw-bridge");
+    expect(composed.detect.expectedName).toBe("openclaw-eye");
     expect(composed.detect.installedFiles).toEqual([
-      "$HOME/.openclaw/extensions/openclaw-bridge/dist/index.js",
+      "$HOME/.openclaw/extensions/openclaw-eye/dist/index.js",
     ]);
     expect(composed.detect.versionRegex).toContain("EYE_VERSION");
     expect(composed.restart).toEqual({ process: "openclaw" });
@@ -80,7 +80,7 @@ describe("composeAndVerify", () => {
     // copyDir src "." — the plugin payload directory must exist to verify.
     const payload = join(dir, "plugin");
     mkdirSync(join(payload, "dist"), { recursive: true });
-    writeFileSync(join(payload, "openclaw.plugin.json"), '{ "id": "openclaw-bridge" }\n', "utf8");
+    writeFileSync(join(payload, "openclaw.plugin.json"), '{ "id": "openclaw-eye" }\n', "utf8");
     writeFileSync(join(payload, "dist", "index.js"), 'const EYE_VERSION = "0.1.0";\n', "utf8");
     return dir;
   }

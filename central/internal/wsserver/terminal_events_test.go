@@ -16,11 +16,11 @@ func TestTerminalEventsReachConfiguredCallbacks(t *testing.T) {
 		OnIdle:    func(p protocol.IdleEventPayload) { idleIDs <- p.SessionID },
 		OnDeleted: func(p protocol.DeletedEventPayload) { deletedIDs <- p.SessionID },
 	})
-	ws := mustRegisterBridge(t, s, protocol.RegisterPayload{
-		Agent:            "opencode",
-		BridgeProcessId:  100,
-		BridgeInstanceID: "terminal-events",
-		Directory:        "/terminal-events",
+	ws := mustRegisterEye(t, s, protocol.RegisterPayload{
+		Agent:         "opencode",
+		EyeProcessId:  100,
+		EyeInstanceID: "terminal-events",
+		Directory:     "/terminal-events",
 	})
 	if !s.SelectProcess("opencode", 100) {
 		t.Fatal("selection failed")

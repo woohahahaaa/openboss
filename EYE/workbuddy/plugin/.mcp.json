@@ -4,8 +4,8 @@
       "command": "node",
       "args": ["${CODEBUDDY_PLUGIN_ROOT}/bin/openboss-EYE.js", "--mcp"],
       "env": {
-        "OPENBOSS_BRIDGE_BIN": "${CODEBUDDY_PLUGIN_ROOT}/bin/openboss-EYE.js",
-        "OPENBOSS_BRIDGE_PLUGIN_ROOT": "${CODEBUDDY_PLUGIN_ROOT}"
+        "OPENBOSS_EYE_BIN": "${CODEBUDDY_PLUGIN_ROOT}/bin/openboss-EYE.js",
+        "OPENBOSS_EYE_PLUGIN_ROOT": "${CODEBUDDY_PLUGIN_ROOT}"
       }
     }
   }

@@ -12,9 +12,9 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/sheet"
 )
 
-// fakeBridge is the minimum BridgeAPI the poller needs: a configurable
+// fakeEye is the minimum EyeAPI the poller needs: a configurable
 // "connected" flag and a hookable session getter.
-type fakeBridge struct {
+type fakeEye struct {
 	connected bool
 	sessions  []protocol.OCSession
 	get       func(string) (*protocol.OCSession, error)
@@ -22,8 +22,8 @@ type fakeBridge struct {
 	calls     []string
 }
 
-func (b *fakeBridge) IsConnected() bool { return b.connected }
-func (b *fakeBridge) RequestSessionGet(_ context.Context, _, id string) (*protocol.OCSession, error) {
+func (b *fakeEye) IsConnected() bool { return b.connected }
+func (b *fakeEye) RequestSessionGet(_ context.Context, _, id string) (*protocol.OCSession, error) {
 	b.mu.Lock()
 	b.calls = append(b.calls, id)
 	b.mu.Unlock()
@@ -41,11 +41,11 @@ type fakeEnqueuer struct {
 func (e *fakeEnqueuer) Enqueue(n *sheet.Node) { e.ids = append(e.ids, n.SessionID) }
 func (e *fakeEnqueuer) Notify()               {}
 
-// TestPollOnceFrozenParentClockPaused asserts that a parent whose clock is
+// TestPollOnceFrozenParentClockStopped asserts that a parent whose clock is
 // frozen is left alone by the poller: its lastActivityAgo is not incremented
 // and it is never handed to the reminder queue, even when its idle age has
 // already crossed the quiet threshold.
-func TestPollOnceFrozenParentClockPaused(t *testing.T) {
+func TestPollOnceFrozenParentClockStopped(t *testing.T) {
 	const fixedNow int64 = 1_000_000
 	s := sheet.New(5, nil) // 5 min default quiet → 300 s
 	s.SetNowFn(func() int64 { return fixedNow })
@@ -66,10 +66,10 @@ func TestPollOnceFrozenParentClockPaused(t *testing.T) {
 	enq := &fakeEnqueuer{}
 	p := &Poller{
 		sheet:     s,
-		bridge:    &fakeBridge{connected: true},
+		eye:       &fakeEye{connected: true},
 		enqueuer:  enq,
 		overrides: nil,
-		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5},
+		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5},
 		logf:      func(string, ...interface{}) {},
 	}
 	p.pollOnce(context.Background())
@@ -91,14 +91,14 @@ func TestPollerRecordsSubsessionLifecycle_when_running_children_finish(t *testin
 	s.UpsertActive("parent", nil, 1_000_000)
 	s.UpsertActive("child", []string{"parent"}, 1_000_000)
 	activity := activitylog.New()
-	p := New(s, &fakeBridge{connected: true, get: func(id string) (*protocol.OCSession, error) {
+	p := New(s, &fakeEye{connected: true, get: func(id string) (*protocol.OCSession, error) {
 		return &protocol.OCSession{ID: id}, nil
-	}}, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5}, nil, &fakeEnqueuer{}, nil)
+	}}, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5}, nil, &fakeEnqueuer{}, nil)
 	p.SetActivityRecorder(activity)
 
 	// When
 	p.pollOnce(context.Background())
-	s.Pause("child", 1_000_001)
+	s.Stop("child", 1_000_001)
 	p.pollOnce(context.Background())
 
 	// Then
@@ -127,10 +127,10 @@ func TestPollOnceUnfrozenParentAccumulates(t *testing.T) {
 	enq := &fakeEnqueuer{}
 	p := &Poller{
 		sheet:     s,
-		bridge:    &fakeBridge{connected: true},
+		eye:       &fakeEye{connected: true},
 		enqueuer:  enq,
 		overrides: nil,
-		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5},
+		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5},
 		logf:      func(string, ...interface{}) {},
 	}
 	// Walk the snapshot clone the test holds; WalkAndEnqueue mutates the
@@ -148,13 +148,13 @@ func TestPollOnceUnfrozenParentAccumulates(t *testing.T) {
 	}
 }
 
-func TestWalkAndEnqueueRemindsParentWhenChildrenArePaused(t *testing.T) {
+func TestWalkAndEnqueueRemindsParentWhenChildrenAreStopped(t *testing.T) {
 	const fixedNow int64 = 1_000_000
 	s := sheet.New(5, nil)
 	s.SetNowFn(func() int64 { return fixedNow })
 	s.UpsertActive("parent", nil, fixedNow)
 	s.UpsertActive("child", []string{"parent"}, fixedNow)
-	s.Pause("child", fixedNow)
+	s.Stop("child", fixedNow)
 	s.RecomputeFrozen()
 	s.SetLastActivityAt("parent", fixedNow-300)
 
@@ -163,7 +163,7 @@ func TestWalkAndEnqueueRemindsParentWhenChildrenArePaused(t *testing.T) {
 		sheet:     s,
 		enqueuer:  enq,
 		overrides: nil,
-		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5},
+		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5},
 		logf:      func(string, ...interface{}) {},
 	}
 
@@ -171,7 +171,7 @@ func TestWalkAndEnqueueRemindsParentWhenChildrenArePaused(t *testing.T) {
 	p.WalkAndEnqueue(snap[0])
 
 	if len(enq.ids) != 1 || enq.ids[0] != "parent" {
-		t.Fatalf("expected paused-child parent enqueued, got %v", enq.ids)
+		t.Fatalf("expected stopped-child parent enqueued, got %v", enq.ids)
 	}
 }
 
@@ -191,10 +191,10 @@ func TestPollOnceFrozenParentChildStillEnqueued(t *testing.T) {
 	enq := &fakeEnqueuer{}
 	p := &Poller{
 		sheet:     s,
-		bridge:    &fakeBridge{connected: true},
+		eye:       &fakeEye{connected: true},
 		enqueuer:  enq,
 		overrides: nil,
-		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5},
+		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5},
 		logf:      func(string, ...interface{}) {},
 	}
 	// Snapshot is cloned (cloneNode); walkAndEnqueue mutates the clone in
@@ -222,7 +222,7 @@ func TestWalkAndEnqueueSkipsSickNode(t *testing.T) {
 	p := &Poller{
 		sheet:    s,
 		enqueuer: enq,
-		cfg:      PollerCfg{PollIntervalSec: 30, ReminderLimit: 5, PauseGraceMin: 5},
+		cfg:      PollerCfg{PollIntervalSec: 30, ReminderLimit: 5, StopGraceMin: 5},
 		logf:     func(string, ...interface{}) {},
 	}
 	p.WalkAndEnqueue(n)
@@ -247,7 +247,7 @@ func TestWalkAndEnqueueSkipsRecentlyRemindedNode(t *testing.T) {
 	p := &Poller{
 		sheet:    s,
 		enqueuer: enq,
-		cfg:      PollerCfg{PollIntervalSec: 30, ReminderLimit: 5, PauseGraceMin: 5},
+		cfg:      PollerCfg{PollIntervalSec: 30, ReminderLimit: 5, StopGraceMin: 5},
 		logf:     func(string, ...interface{}) {},
 	}
 	p.WalkAndEnqueue(n)
@@ -270,7 +270,7 @@ func TestWalkAndEnqueueReenqueuesAfterCooldownElapses(t *testing.T) {
 	p := &Poller{
 		sheet:    s,
 		enqueuer: enq,
-		cfg:      PollerCfg{PollIntervalSec: 30, ReminderLimit: 5, PauseGraceMin: 5},
+		cfg:      PollerCfg{PollIntervalSec: 30, ReminderLimit: 5, StopGraceMin: 5},
 		logf:     func(string, ...interface{}) {},
 	}
 	p.WalkAndEnqueue(n)
@@ -284,21 +284,21 @@ func TestPollOnceTimeoutMarksRunningErrorButPreservesData(t *testing.T) {
 	// Given
 	s := sheet.New(5, nil)
 	s.UpsertActive("running", nil, 1000)
-	s.UpsertActive("paused", nil, 1000)
-	s.Pause("paused", 1100)
+	s.UpsertActive("stopped", nil, 1000)
+	s.Stop("stopped", 1100)
 	s.UpdateSessionName("running", "existing")
 	s.UpdateSessionModel("running", "model")
-	bridge := &fakeBridge{connected: true, get: func(string) (*protocol.OCSession, error) {
+	eye := &fakeEye{connected: true, get: func(string) (*protocol.OCSession, error) {
 		return nil, context.DeadlineExceeded
 	}}
-	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 1000000000}, nil, &fakeEnqueuer{}, nil)
+	p := New(s, eye, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 1000000000}, nil, &fakeEnqueuer{}, nil)
 
 	// When
 	p.pollOnce(context.Background())
 
 	// Then
-	if len(bridge.calls) != 2 {
-		t.Fatalf("polled %v, want running and paused", bridge.calls)
+	if len(eye.calls) != 2 {
+		t.Fatalf("polled %v, want running and stopped", eye.calls)
 	}
 	n, _ := s.Find("running")
 	if n.State != sheet.StateError {
@@ -307,9 +307,9 @@ func TestPollOnceTimeoutMarksRunningErrorButPreservesData(t *testing.T) {
 	if n.LastQueryStatus != sheet.StatusOK || n.SessionName != "existing" || n.Model != "model" {
 		t.Fatalf("transient error mutated node data: %+v", n)
 	}
-	paused, _ := s.Find("paused")
-	if paused.State != sheet.StatePaused {
-		t.Fatalf("timed-out paused state = %q, want %q (pause must survive)", paused.State, sheet.StatePaused)
+	stopped, _ := s.Find("stopped")
+	if stopped.State != sheet.StateStopped {
+		t.Fatalf("timed-out stopped state = %q, want %q (stop must survive)", stopped.State, sheet.StateStopped)
 	}
 }
 
@@ -317,10 +317,10 @@ func TestPollOnceTimeoutMarksSessionError(t *testing.T) {
 	// Given — a running session whose status query times out.
 	s := sheet.New(5, nil)
 	s.UpsertActive("slow", nil, 1000)
-	bridge := &fakeBridge{connected: true, get: func(string) (*protocol.OCSession, error) {
+	eye := &fakeEye{connected: true, get: func(string) (*protocol.OCSession, error) {
 		return nil, context.DeadlineExceeded
 	}}
-	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 1000000000}, nil, &fakeEnqueuer{}, nil)
+	p := New(s, eye, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 1000000000}, nil, &fakeEnqueuer{}, nil)
 
 	// When
 	p.pollOnce(context.Background())
@@ -340,10 +340,10 @@ func TestPollOnceRecoversTimeoutErrorAfterSuccessfulPoll(t *testing.T) {
 	s := sheet.New(5, nil)
 	s.UpsertActive("slow", nil, 1000)
 	s.MarkInactivityError("slow")
-	bridge := &fakeBridge{connected: true, get: func(string) (*protocol.OCSession, error) {
+	eye := &fakeEye{connected: true, get: func(string) (*protocol.OCSession, error) {
 		return &protocol.OCSession{ID: "slow"}, nil
 	}}
-	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5}, nil, &fakeEnqueuer{}, nil)
+	p := New(s, eye, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5}, nil, &fakeEnqueuer{}, nil)
 
 	// When — the next poll succeeds.
 	p.pollOnce(context.Background())
@@ -358,20 +358,20 @@ func TestPollOnceRecoversTimeoutErrorAfterSuccessfulPoll(t *testing.T) {
 func TestPollOnceRecoversErrorSickAndDeletedOnlyAfterSuccessfulPoll(t *testing.T) {
 	s := sheet.New(5, nil)
 	s.SetNowFn(func() int64 { return 1000 })
-	for _, id := range []string{"error", "sick", "deleted", "paused"} {
+	for _, id := range []string{"error", "sick", "deleted", "stopped"} {
 		s.UpsertActive(id, nil, 1000)
 	}
 	s.MarkInactivityError("error")
 	s.MarkSick("sick", 1100)
 	s.MarkDeleted("deleted")
-	s.Pause("paused", 1100)
-	bridge := &fakeBridge{connected: true, get: func(id string) (*protocol.OCSession, error) {
+	s.Stop("stopped", 1100)
+	eye := &fakeEye{connected: true, get: func(id string) (*protocol.OCSession, error) {
 		if id == "deleted" {
 			return nil, nil
 		}
 		return &protocol.OCSession{ID: id}, nil
 	}}
-	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 1000000000}, nil, &fakeEnqueuer{}, nil)
+	p := New(s, eye, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 1000000000}, nil, &fakeEnqueuer{}, nil)
 
 	p.pollOnce(context.Background())
 	for _, id := range []string{"error", "sick"} {
@@ -392,7 +392,7 @@ func TestPollOnceArchivedMarksArchivedAndRecovers(t *testing.T) {
 	s.UpsertActive("archived", nil, 1000)
 	s.UpsertActive("gone", nil, 1000)
 	archivedFlag := int64(1)
-	bridge := &fakeBridge{connected: true, get: func(id string) (*protocol.OCSession, error) {
+	eye := &fakeEye{connected: true, get: func(id string) (*protocol.OCSession, error) {
 		if id == "gone" {
 			return nil, nil
 		}
@@ -401,7 +401,7 @@ func TestPollOnceArchivedMarksArchivedAndRecovers(t *testing.T) {
 		}
 		return &protocol.OCSession{ID: id}, nil
 	}}
-	p := New(s, bridge, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 1000000000}, nil, &fakeEnqueuer{}, nil)
+	p := New(s, eye, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 1000000000}, nil, &fakeEnqueuer{}, nil)
 
 	// When — first poll: the archived session reports Archived.
 	p.pollOnce(context.Background())
@@ -417,7 +417,7 @@ func TestPollOnceArchivedMarksArchivedAndRecovers(t *testing.T) {
 	}
 
 	// When — second poll: the archive is lifted (no Archived flag).
-	bridge.get = func(id string) (*protocol.OCSession, error) {
+	eye.get = func(id string) (*protocol.OCSession, error) {
 		if id == "gone" {
 			return nil, nil
 		}
@@ -443,7 +443,7 @@ func TestWalkAndEnqueueEvictsStaleErrorAndDeleted(t *testing.T) {
 	s.MarkDeleted("deleted")
 	s.UpsertActive("archived", nil, 0)
 	s.MarkArchived("archived")
-	p := New(s, &fakeBridge{connected: true}, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5}, nil, &fakeEnqueuer{}, nil)
+	p := New(s, &fakeEye{connected: true}, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5}, nil, &fakeEnqueuer{}, nil)
 
 	// When
 	for _, root := range s.Snapshot() {
@@ -467,7 +467,7 @@ func TestWalkAndEnqueueTimeoutEntersRemindingNotError(t *testing.T) {
 	s.SetLastActivityAt("a", 1600)
 	activity := activitylog.New()
 	enq := &fakeEnqueuer{}
-	p := New(s, &fakeBridge{connected: true}, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5}, nil, enq, nil)
+	p := New(s, &fakeEye{connected: true}, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5}, nil, enq, nil)
 	p.SetActivityRecorder(activity)
 	n, _ := s.Find("a")
 
@@ -517,7 +517,7 @@ func newRecordingSender() *recordingSender {
 // TestEvaluateSessionEnqueuesQuietSessionImmediately asserts that
 // EvaluateSession wakes the reminder queue for a session that is already quiet
 // at the moment Central mutates it — without any poll cycle and without a
-// connected bridge. The quiet checkpoint is the same one WalkAndEnqueue uses.
+// connected eye. The quiet checkpoint is the same one WalkAndEnqueue uses.
 func TestEvaluateSessionEnqueuesQuietSessionImmediately(t *testing.T) {
 	const fixedNow int64 = 1_000_000
 	s := sheet.New(5, nil) // 5 min default quiet -> 300 s
@@ -531,7 +531,7 @@ func TestEvaluateSessionEnqueuesQuietSessionImmediately(t *testing.T) {
 		sheet:     s,
 		enqueuer:  q,
 		overrides: nil,
-		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5},
+		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5},
 		logf:      func(string, ...interface{}) {},
 	}
 
@@ -575,7 +575,7 @@ func TestEvaluateSessionGateWhenMonitoringOff(t *testing.T) {
 		sheet:    s,
 		enqueuer: enq,
 		cfg: PollerCfg{
-			PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5,
+			PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5,
 			MonitorEnabled: func() bool { return false },
 		},
 		logf: func(string, ...interface{}) {},
@@ -614,7 +614,7 @@ func TestEvaluateSessionDoesNotDuplicateEnqueue(t *testing.T) {
 		sheet:     s,
 		enqueuer:  q,
 		overrides: nil,
-		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5},
+		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5},
 		logf:      func(string, ...interface{}) {},
 	}
 
@@ -656,7 +656,7 @@ func TestEvaluateSessionSkipsFrozenSession(t *testing.T) {
 		sheet:     s,
 		enqueuer:  q,
 		overrides: nil,
-		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5},
+		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5},
 		logf:      func(string, ...interface{}) {},
 	}
 
@@ -678,10 +678,10 @@ func TestWalkAndEnqueueClearsActivityOnlyWhenEvicting(t *testing.T) {
 		// Given
 		s := sheet.New(5, nil)
 		s.UpsertActive("evicted", nil, time.Now().Unix())
-		s.Pause("evicted", time.Now().Add(-2*time.Minute).Unix())
+		s.Stop("evicted", time.Now().Add(-2*time.Minute).Unix())
 		activity := activitylog.New()
 		activity.Record(activitylog.Record{SessionID: "evicted", Action: activitylog.ActionUserInputText})
-		p := New(s, &fakeBridge{connected: true}, PollerCfg{PauseGraceMin: 1}, nil, &fakeEnqueuer{}, nil)
+		p := New(s, &fakeEye{connected: true}, PollerCfg{StopGraceMin: 1}, nil, &fakeEnqueuer{}, nil)
 		p.SetActivityRecorder(activity)
 		n, _ := s.Find("evicted")
 
@@ -701,7 +701,7 @@ func TestWalkAndEnqueueClearsActivityOnlyWhenEvicting(t *testing.T) {
 		s.MarkDeleted("deleted")
 		activity := activitylog.New()
 		activity.Record(activitylog.Record{SessionID: "deleted", Action: activitylog.ActionUserInputText})
-		p := New(s, &fakeBridge{connected: true}, PollerCfg{PauseGraceMin: 1}, nil, &fakeEnqueuer{}, nil)
+		p := New(s, &fakeEye{connected: true}, PollerCfg{StopGraceMin: 1}, nil, &fakeEnqueuer{}, nil)
 		p.SetActivityRecorder(activity)
 		n, _ := s.Find("deleted")
 
@@ -726,7 +726,7 @@ func TestDeadlineFiresWhenQuietThresholdReached(t *testing.T) {
 	p := &Poller{
 		sheet:      s,
 		enqueuer:   enq,
-		cfg:        PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5},
+		cfg:        PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5},
 		logf:       func(string, ...interface{}) {},
 		deadlineCh: make(chan struct{}, 1),
 	}
@@ -747,14 +747,14 @@ func TestDeadlineSkipsFrozenAndNonRunningNodes(t *testing.T) {
 	s.UpsertActive("child", []string{"parent"}, fixedNow)
 	s.SetLastActivityAt("child", fixedNow-400)
 	s.RecomputeFrozen()
-	s.Pause("child2", 1000)
+	s.Stop("child2", 1000)
 	s.UpsertActive("child2", nil, fixedNow-400)
 
 	enq := &fakeEnqueuer{}
 	p := &Poller{
 		sheet:      s,
 		enqueuer:   enq,
-		cfg:        PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5},
+		cfg:        PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5},
 		logf:       func(string, ...interface{}) {},
 		deadlineCh: make(chan struct{}, 1),
 	}
@@ -763,7 +763,7 @@ func TestDeadlineSkipsFrozenAndNonRunningNodes(t *testing.T) {
 
 	for _, id := range enq.ids {
 		if id == "parent" || id == "child2" {
-			t.Fatalf("frozen/paused node %q must not be deadline-fired, got %v", id, enq.ids)
+			t.Fatalf("frozen/stopped node %q must not be deadline-fired, got %v", id, enq.ids)
 		}
 	}
 }
@@ -780,7 +780,7 @@ func TestPollOnceArmsQuietDeadlineTimer(t *testing.T) {
 	s.SetLastActivityAt("quiet", fixedNow-400) // idle 400s >= 300s quiet
 
 	enq := &fakeEnqueuer{}
-	p := New(s, &fakeBridge{connected: true}, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5}, nil, enq, nil)
+	p := New(s, &fakeEye{connected: true}, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5}, nil, enq, nil)
 
 	p.pollOnce(context.Background())
 
@@ -818,7 +818,7 @@ func TestRefreshDeadlineDoesNotBusyLoop(t *testing.T) {
 	p := &Poller{
 		sheet:      s,
 		enqueuer:   &fakeEnqueuer{},
-		cfg:        PollerCfg{PollIntervalSec: 30, ReminderLimit: 5, PauseGraceMin: 5},
+		cfg:        PollerCfg{PollIntervalSec: 30, ReminderLimit: 5, StopGraceMin: 5},
 		logf:       func(string, ...interface{}) {},
 		deadlineCh: make(chan struct{}, 1),
 	}

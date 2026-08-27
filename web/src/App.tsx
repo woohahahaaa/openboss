@@ -178,15 +178,15 @@ const handleSelectAgent = (info: AgentInfo) => {
         });
     };
 
-    const handlePauseSession = async (sessionID: string) => {
-        const body = JSON.stringify({ sessionID, paused: true });
+    const handleStopSession = async (sessionID: string) => {
+        const body = JSON.stringify({ sessionID, stopped: true });
         const ok = await fetch('/api/session/update', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body,
         }).then((r) => r.ok).catch(() => false);
         push({
-            text: ok ? 'Session 已暂停' : '暂停失败',
+            text: ok ? 'Session 已停止' : '停止失败',
             kind: ok ? 'success' : 'error',
         });
     };
@@ -249,7 +249,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                     flat={flat}
                     reminderLimit={reminderLimit}
                     onSaveSession={handleSaveSession}
-                    onPauseSession={handlePauseSession}
+                    onStopSession={handleStopSession}
                 />
             </div>
 

@@ -1,5 +1,5 @@
 // WorkBuddy/CodeBuddy HTTP adapter for the EYE package (host-specific file).
-// Ported from bridge/workbuddy/src/codebuddy.ts with one addition: message
+// Ported from _legacy/workbuddy/src/codebuddy.ts with one addition: message
 // reading (listMessages/getLastMessage/getMessage) and resolveSessionTarget
 // are now implemented by scanning the on-disk JSONL transcripts, so the
 // get.user_message / get.agent_message capabilities are real, never faked.
@@ -78,9 +78,9 @@ export interface WorkBuddyAdapter {
       agent?: string;
     },
   ): Promise<boolean>;
-  /** Bridge-only: read raw SSE events for a run (consumed once). */
+  /** EYE-only: read raw SSE events for a run (consumed once). */
   streamRun(id: string, signal?: AbortSignal): Promise<AsyncIterable<string>>;
-  /** Bridge-only: report liveness to Central. */
+  /** EYE-only: report liveness to Central. */
   health(): Promise<boolean>;
 }
 

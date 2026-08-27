@@ -133,12 +133,12 @@ export type EyeConnectionStatus = "connecting" | "online" | "offline";
 
 /** Register identity fields (wire-compatible with protocol.go RegisterPayload). */
 export interface EyeIdentity {
-  bridgeInstanceID: string;
+  eyeInstanceID: string;
   hostID: string;
   groupingMode: GroupingMode;
-  bridgePID: number;
-  bridgeStartedAtMs: number;
-  bridgeID: string;
+  eyePID: number;
+  eyeStartedAtMs: number;
+  eyeID: string;
   agent: string;
   /** Plugin family name, "EYE" — mirrors protocol.go Name; Central's
    *  compatibility gate keys on it (name equal + version >= minCompatible). */
@@ -152,7 +152,7 @@ export interface EyeIdentity {
   abilities?: readonly string[];
   nonce?: string;
   agentProcessPID?: number;
-  bridgeProcessId?: number;
+  eyeProcessId?: number;
   parentProcessId?: number;
   startedAtUnixMs?: number;
 }
@@ -240,7 +240,7 @@ function wireRoute<In, Out>(route: WireRoute<In, Out>): WireRoute<unknown, unkno
 
 /**
  * Central → EYE wire commands, mapped onto the six capabilities. Built per
- * instance because the ack frames carry the instance's bridgeInstanceID.
+ * instance because the ack frames carry the instance's eyeInstanceID.
  * `In` is the CAPABILITY input type (the wire payload is read inside toInput).
  */
 function buildWireRoutes(
@@ -374,7 +374,7 @@ function buildWireRoutes(
         return reply(env, FRAME.RemindAck, {
           sessionID: p.sessionID,
           requestID: env.id ?? p.requestID,
-          bridgeInstanceID: identity.bridgeInstanceID,
+          eyeInstanceID: identity.eyeInstanceID,
         });
       },
       toUnsupported: unsupportedFrame,
@@ -394,7 +394,7 @@ function buildWireRoutes(
         return reply(env, FRAME.AbortAck, {
           sessionID: p.sessionID,
           requestID: env.id ?? p.requestID ?? "",
-          bridgeInstanceID: identity.bridgeInstanceID,
+          eyeInstanceID: identity.eyeInstanceID,
         });
       },
       toUnsupported: unsupportedFrame,
@@ -786,12 +786,12 @@ export class EyeManager {
     const identity = this.opts.identity;
     const authToken = this.opts.authToken;
     const payload: RegisterPayload = {
-      bridgeInstanceID: identity.bridgeInstanceID,
+      eyeInstanceID: identity.eyeInstanceID,
       hostID: identity.hostID,
       groupingMode: identity.groupingMode,
-      bridgePID: identity.bridgePID,
-      bridgeStartedAtMs: identity.bridgeStartedAtMs,
-      bridgeID: identity.bridgeID,
+      eyePID: identity.eyePID,
+      eyeStartedAtMs: identity.eyeStartedAtMs,
+      eyeID: identity.eyeID,
       agent: identity.agent,
       name: identity.name,
       version: identity.version,
@@ -803,7 +803,7 @@ export class EyeManager {
       abilities: identity.abilities === undefined ? undefined : [...identity.abilities],
       nonce: identity.nonce,
       agentProcessPID: identity.agentProcessPID,
-      bridgeProcessId: identity.bridgeProcessId,
+      eyeProcessId: identity.eyeProcessId,
       parentProcessId: identity.parentProcessId,
       startedAtUnixMs: identity.startedAtUnixMs,
       // Only carry the token when the host actually read one; a missing file

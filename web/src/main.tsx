@@ -7,7 +7,7 @@ import App from './App.tsx';
 import { ThemeProvider } from '@/components/theme-provider.tsx';
 
 // OpenBoss service worker: auto-update so the watchdog UI always reflects the
-// latest Bridge protocol. We intentionally do NOT cache /api/* — the Central
+// latest EYE protocol. We intentionally do NOT cache /api/* — the Central
 // HTTP endpoint returns live session state and must never go stale.
 const updateSW = registerSW({
     immediate: true,

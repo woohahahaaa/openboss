@@ -36,7 +36,7 @@ export function AgentSidebar({
     const settingsEntry = settingsAgent
         ? agents.find((a) => a.name === settingsAgent) ?? null
         : null;
-    // Shared bridge version map: pid → version for every active process.
+    // Shared eye version map: pid → version for every active process.
     const settingsVersions = (() => {
         if (!settingsEntry?.version) return undefined;
         const map: Record<number, string> = {};

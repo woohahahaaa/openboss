@@ -11,7 +11,7 @@
 //	config.Config.QuietDefaultMin         int (minutes)
 //	config.Config.ReminderLimit            int
 //	config.Config.PollIntervalSec          int
-//	config.Config.PauseGraceMin            int (minutes)
+//	config.Config.StopGraceMin            int (minutes)
 //	config.Config.Port                     int
 //
 //	port.Allocate(preferred int)           -> (int, error)
@@ -34,15 +34,15 @@
 //	wsserver.Server.Run(ctx)               -> error
 //	wsserver.Server.IsConnected()          -> bool
 //	wsserver.Server.RequestSessionGet(ctx, id) (*protocol.OCSession, error)
-//	wsserver.Server.Bridges()              -> []string
+//	wsserver.Server.Eyes()              -> []string
 //	wsserver.Server.Send(frameType string, payload any) error
 //	wsserver.Config.Port                   int
 //	wsserver.Config.Policy                 *pluginpolicy.Policy
 //	wsserver.Config.OnActive               func(protocol.ActivePayload)
-//	wsserver.Config.OnPause               func(protocol.PausePayload)
+//	wsserver.Config.OnStop               func(protocol.StopPayload)
 //	wsserver.Config.OnCommand             func(protocol.CommandPayload)
 //	wsserver.Config.OnBoss                func(protocol.BossToolPayload)
-//	wsserver.Config.OnBossPause           func(protocol.BossPauseToolPayload)
+//	wsserver.Config.OnBossStop           func(protocol.BossStopToolPayload)
 //	wsserver.Config.OnRegister            func(protocol.RegisterPayload)
 //	wsserver.Config.OnUnregister          func(protocol.UnregisterPayload)
 //	wsserver.Config.OnError               func(protocol.ErrorPayload)
@@ -104,7 +104,7 @@ import (
 // Version is the WOGO Central version, reported by `wogo version` and the menu.
 const Version = "0.2.0"
 
-type bridgeHookPayload struct {
+type eyeHookPayload struct {
 	EventName      string `json:"hook_event_name"`
 	SessionID      string `json:"session_id"`
 	Cwd            string `json:"cwd"`
@@ -196,7 +196,7 @@ func Run(args []string) error {
 // overrides, sheet, wsserver with the /api endpoints, reminder queue, poller)
 // and blocks until a signal or context cancellation. The web front-end is
 // served separately by Vite (dev or preview) on the fixed web port; central
-// only exposes the JSON/WebSocket API for the bridge and the web UI.
+// only exposes the JSON/WebSocket API for the eye and the web UI.
 func runServer(dev bool, logf func(string, ...interface{})) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -213,7 +213,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	logf("config: %+v", cfg)
 
 	// 2. Pick a free loopback port, written to the handshake file so the
-	// bridge and the Vite proxy can find the server.
+	// eye and the Vite proxy can find the server.
 	listenPort, err := port.Allocate(cfg.Port)
 	if err != nil {
 		return fmt.Errorf("allocate port: %w", err)
@@ -249,12 +249,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		logf("prune default overrides: %v", err)
 	}
 
-	// 4. Init sheet. A paused session stays paused for the grace window even
-	// if another workspace bridge reports activity for it — per-bridge pause
-	// suppression cannot see events forwarded by sibling bridges of the same
-	// OpenCode process, so Central itself must hold the pause.
+	// 4. Init sheet. A stopped session stays stopped for the grace window even
+	// if another workspace eye reports activity for it — per-eye stop
+	// suppression cannot see events forwarded by sibling eyes of the same
+	// OpenCode process, so Central itself must hold the stop.
 	sh := sheet.New(cfg.QuietDefaultMin, ov)
-	sh.SetPauseHoldSec(cfg.PauseGraceMin * 60)
+	sh.SetStopHoldSec(cfg.StopGraceMin * 60)
 
 	// 4a. Reminder cooldown persistence. The sheet is in-memory, so without a
 	// file mirror a restart would forget which sessions were just reminded and
@@ -277,7 +277,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 
 	// 4b. Session-test event log. Keyed by sessionID and independent of the
 	// activity sheet: events keep accumulating even after a session was removed
-	// from the sheet, as long as the bridge still reports them.
+	// from the sheet, as long as the eye still reports them.
 	sessLog := NewEventLog()
 
 	// 4b. Runtime decision log. File-backed at ~/.wogo/runtime.log.json so
@@ -301,7 +301,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	}
 
 	// 4d. Debug window capture (EYE/Debug.md): opt-in, bounded, sanitized
-	// observation of inbound EYE/Bridge frames and Central command/result
+	// observation of inbound EYE frames and Central command/result
 	// decisions. Disabled by default; the /api/debug/* endpoints control it
 	// and the /api/debug/stream WebSocket delivers it live.
 	dl := debuglog.New()
@@ -356,8 +356,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		OwnerObservationStaleSec:   cfg.OwnerObservationStaleSec,
 		DebugLog:                   dl,
 		OnRegister: func(p protocol.RegisterPayload) {
-			logf("wsserver: bridge registered agent=%s id=%s pid=%d parent=%d dir=%s",
-				agentLabel(p.Agent), p.BridgeInstanceID, p.BridgeProcessId, p.ParentProcessId, p.Directory)
+			logf("wsserver: eye registered agent=%s id=%s pid=%d parent=%d dir=%s",
+				agentLabel(p.Agent), p.EyeInstanceID, p.EyeProcessId, p.ParentProcessId, p.Directory)
 		},
 		OnDuplicate: func(prev, incoming protocol.RegisterPayload) {
 			msg := duplicateMessage(prev, incoming)
@@ -373,11 +373,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				evaluateSession(p.SessionID)
 			}
 		},
-		OnPause: func(p protocol.PausePayload) {
-			sh.Pause(p.SessionID, protocol.Now())
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSystemInformation, "收到暂停信号 event.pause")
-			if err := ws.SendToServingBridge(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
-				pushErr(errCh, fmt.Sprintf("send abort after pause: %v", err))
+		OnStop: func(p protocol.StopPayload) {
+			sh.Stop(p.SessionID, protocol.Now())
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSystemInformation, "收到停止信号 event.stop")
+			if err := ws.SendToPairedEye(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+				pushErr(errCh, fmt.Sprintf("send abort after stop: %v", err))
 			}
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
@@ -385,20 +385,20 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		},
 		OnAbort: func(p protocol.AbortEventPayload) {
 			// Any abort — user-requested or issued by Central right after a
-			// /boss command — pauses the session until new activity revives it.
-			sh.Pause(p.SessionID, protocol.Now())
+			// /boss command — stops the session until new activity revives it.
+			sh.Stop(p.SessionID, protocol.Now())
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionAborted, "收到中断事实 event.abort")
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
 			}
 		},
-		OnRemindReceipt: func(sessionID, requestID, bridgeInstanceID string) {
+		OnRemindReceipt: func(sessionID, requestID, eyeInstanceID string) {
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, sessionID, activitylog.ActionRemindReceipt,
-				fmt.Sprintf("bridge %s 已确认提醒执行成功 (requestID=%s)", bridgeInstanceID, requestID))
+				fmt.Sprintf("eye %s 已确认提醒执行成功 (requestID=%s)", eyeInstanceID, requestID))
 		},
-		OnAbortReceipt: func(sessionID, requestID, bridgeInstanceID string) {
+		OnAbortReceipt: func(sessionID, requestID, eyeInstanceID string) {
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, sessionID, activitylog.ActionAbortReceipt,
-				fmt.Sprintf("bridge %s 已确认终止执行成功 (requestID=%s)", bridgeInstanceID, requestID))
+				fmt.Sprintf("eye %s 已确认终止执行成功 (requestID=%s)", eyeInstanceID, requestID))
 		},
 		OnIdle: func(p protocol.IdleEventPayload) {
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionIdle, "收到空闲事实 event.idle")
@@ -427,10 +427,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionUserInputCommand, cmdText)
 			if applied {
 				// /boss command applied: the model is about to echo it back,
-				// so stop it immediately; the resulting event.abort pauses
+				// so stop it immediately; the resulting event.abort stops
 				// the session (Central's abort policy), which the next user
 				// message revives.
-				if err := ws.SendToServingBridge(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+				if err := ws.SendToPairedEye(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
 					pushErr(errCh, fmt.Sprintf("send abort after /boss: %v", err))
 				}
 			}
@@ -460,25 +460,25 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				evaluateSession(p.SessionID)
 			}
 		},
-		OnBossPause: func(p protocol.BossPauseToolPayload) {
-			sh.Pause(p.SessionID, protocol.Now())
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionAgentToolCall, "大模型调用工具 boss_pause")
-			if err := ws.SendToServingBridge(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
-				pushErr(errCh, fmt.Sprintf("send abort after boss_pause: %v", err))
+		OnBossStop: func(p protocol.BossStopToolPayload) {
+			sh.Stop(p.SessionID, protocol.Now())
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionAgentToolCall, "大模型调用工具 boss_stop")
+			if err := ws.SendToPairedEye(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+				pushErr(errCh, fmt.Sprintf("send abort after boss_stop: %v", err))
 			}
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
 			}
 		},
 		OnError: func(p protocol.ErrorPayload) {
-			pushErr(errCh, fmt.Sprintf("[bridge] %s: %s", p.Code, p.Message))
+			pushErr(errCh, fmt.Sprintf("[eye] %s: %s", p.Code, p.Message))
 			msg := fmt.Sprintf("%s: %s", p.Code, p.Message)
 			if p.Context != "" {
 				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.Context, activitylog.ActionSystemInformation, msg)
 				rtStore.Add("", p.Context, "error", msg)
 			}
 		},
-		OnServingBridgeActivity: func(event wsserver.ServingBridgeActivity) {
+		OnPairedEyeActivity: func(event wsserver.PairedEyeActivity) {
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, event.SessionID, event.Action, event.Detail)
 		},
 	})
@@ -491,12 +491,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	registerDebugHandlers(ws, dl)
 	// 5b3. Global monitoring switch endpoints: GET state, POST enable/disable.
 	registerMonitorHandlers(ws, mon)
-	// POST /api/bridge/hook?agent=<name> — lifecycle events pushed by
+	// POST /api/eye/hook?agent=<name> — lifecycle events pushed by
 	// agent-native hooks (CodeBuddy/Codex SessionStart, UserPromptSubmit,
 	// Stop, StopFailure, SessionEnd). The hook payload already carries
 	// session_id/cwd, so Central can build the sheet without any SSE
-	// subscription on the bridge side.
-	ws.RegisterHandler("/api/bridge/hook", func(w http.ResponseWriter, r *http.Request) {
+	// subscription on the eye side.
+	ws.RegisterHandler("/api/eye/hook", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -513,7 +513,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			http.Error(w, "agent required", http.StatusBadRequest)
 			return
 		}
-		var payload bridgeHookPayload
+		var payload eyeHookPayload
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			http.Error(w, "bad body", http.StatusBadRequest)
 			return
@@ -526,10 +526,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		record := func(action, detail string) {
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, payload.SessionID, action, detail)
 		}
-		// A complete source identity binds only to its exact WebSocket bridge.
+		// A complete source identity binds only to its exact WebSocket eye.
 		// Legacy and unverified hooks retain directory/agent fallback behavior.
 		bindHookSource(ws, payload.SessionID, agent, payload.Cwd, payload.HookSource)
-		// The session name is resolved here, not in the bridge: WorkBuddy
+		// The session name is resolved here, not in the eye: WorkBuddy
 		// writes the ai-title record asynchronously after the turn starts, so
 		// the hook that fired before the title existed must pick it up on a
 		// later event. Re-resolving on every event makes that eventual.
@@ -564,9 +564,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		case "SessionStart", "UserPromptSubmit", "Stop", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStop":
 			// All of these prove the session is alive: the user typed, the
 			// agent is calling tools, or it finished a reply. Stop is NOT a
-			// pause — the conversation is still in use and the quiet clock
+			// stop — the conversation is still in use and the quiet clock
 			// keeps ticking until the user actually walks away (reminder
-			// semantics). Paused only ever comes from an explicit boss_pause
+			// semantics). Stopped only ever comes from an explicit boss_stop
 			// or a polled idle state.
 			sh.UpsertActiveFor(agent, payload.SessionID, nil, now)
 			if payload.Name != "" {
@@ -596,7 +596,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		case "SessionEnd":
 			sh.MarkArchived(payload.SessionID)
 		default:
-			// Unknown lifecycle event: accept and ignore so bridge scripts
+			// Unknown lifecycle event: accept and ignore so eye scripts
 			// never block on a 4xx from a newly added hook event.
 		}
 		// Event-driven reminder evaluation: the moment any activity lands,
@@ -722,7 +722,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	}
 	registerConfigResetHandler(ws, configPath)
 	// 5d. Plugin catalog for the settings plugin panel. Built by scanning
-	// bridge/<agent>/ for manifests (the supported-agent list), then evaluating
+	// eye/<agent>/ for manifests (the supported-agent list), then evaluating
 	// each manifest's detect rules against the machine: every supported agent
 	// is reported with an explicit status — ok / not_installed /
 	// name_mismatch / invalid — instead of silently omitting missing plugins.
@@ -787,7 +787,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		_ = json.NewEncoder(w).Encode(map[string]any{"plugins": plugins})
 	})
 
-	// 5e. Per-session edit: persist a quiet-time override and/or pause state
+	// 5e. Per-session edit: persist a quiet-time override and/or stop state
 	// from the session-edit modal in the React UI.
 	ws.RegisterHandler("/api/session/update", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -797,7 +797,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		var req struct {
 			SessionID    string `json:"sessionID"`
 			QuietSeconds *int   `json:"quietSeconds"`
-			Paused       *bool  `json:"paused"`
+			Stopped      *bool  `json:"stopped"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "bad body", http.StatusBadRequest)
@@ -832,9 +832,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				node.QuietSeconds = secs
 			}
 		}
-		if req.Paused != nil {
-			if *req.Paused {
-				sh.Pause(req.SessionID, protocol.Now())
+		if req.Stopped != nil {
+			if *req.Stopped {
+				sh.Stop(req.SessionID, protocol.Now())
 			} else {
 				sh.Revive(req.SessionID)
 			}
@@ -859,8 +859,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		_ = json.NewEncoder(w).Encode(map[string]int{"removed": removed})
 	})
 
-	// 5f. Bridge-plugin install details for the settings plugin panel: the
-	// bridge version, the resolved source bundle path, the install directory,
+	// 5f. Eye-plugin install details for the settings plugin panel: the
+	// eye version, the resolved source bundle path, the install directory,
 	// and the raw js source so the UI can offer a manual download. Source and
 	// target paths come from the agent's manifest, not hardcoded layouts.
 	ws.RegisterHandler("/api/plugin/detail", func(w http.ResponseWriter, r *http.Request) {
@@ -869,7 +869,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if agent == "" {
 			agent = "opencode"
 		}
-		version := ws.BridgeVersions()[agent]
+		version := ws.EyeVersions()[agent]
 		if version == "" {
 			version = "unknown"
 		}
@@ -927,7 +927,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		})
 	})
 
-	// 5g. Bridge-plugin (re)install: mode "auto" executes the agent's manifest
+	// 5g. Eye-plugin (re)install: mode "auto" executes the agent's manifest
 	// operations and best-effort restarts the manifest-declared process; mode
 	// "manual" performs no install and lets the UI offer the bundle for
 	// download via /api/plugin/download.
@@ -990,7 +990,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		_ = json.NewEncoder(w).Encode(resp)
 	})
 
-	// 5h. Bridge-plugin download: streams the source bundle with a
+	// 5h. Eye-plugin download: streams the source bundle with a
 	// Content-Disposition attachment header for the UI's "download to desktop"
 	// button.
 	ws.RegisterHandler("/api/plugin/download", func(w http.ResponseWriter, r *http.Request) {
@@ -1014,12 +1014,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	})
 
 	// 5i. Session-test event log: the web UI reads the classified events the
-	// bridge reported for a session so it can monitor which /WOGOPAUSE frame
-	// kind arrives (user input, pause, command, tool call, error).
+	// eye reported for a session so it can monitor which /WOGOSTOP frame
+	// kind arrives (user input, stop, command, tool call, error).
 	ws.RegisterHandler("/api/session/test/log", sessionTestLogHandler(sessLog))
 
 	// 5i2. Process control: terminate or restart a live agent process (e.g. an
-	// opencode/openclaw bridge). The PID must belong to the agent's active processes —
+	// opencode/openclaw eye). The PID must belong to the agent's active processes —
 	// this keeps the kill from targeting an arbitrary process on the host. Restart
 	// terminates, then best-effort respawns the same command line.
 	ws.RegisterHandler("/api/process/control", func(w http.ResponseWriter, r *http.Request) {
@@ -1050,7 +1050,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	})
 
 	// 5j. Session-test send: inject a reminder into the session through the
-	// bridge that serves it, so the UI can verify messages reach the session.
+	// eye that serves it, so the UI can verify messages reach the session.
 	ws.RegisterHandler("/api/session/test/send", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -1072,12 +1072,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		reqID := fmt.Sprintf("test-send-%d", time.Now().UnixNano())
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
-		_, err := ws.SendToServingBridgeRequest(ctx, req.SessionID, reqID, protocol.FrameRemind, protocol.RemindPayload{
+		_, err := ws.SendToPairedEyeRequest(ctx, req.SessionID, reqID, protocol.FrameRemind, protocol.RemindPayload{
 			SessionID: req.SessionID,
 			Text:      req.Text,
 		})
-		if errors.Is(err, wsserver.ErrNoBridge) {
-			writeJSONError(w, http.StatusNotFound, "session 未找到或无 bridge 连接")
+		if errors.Is(err, wsserver.ErrNoPairedEye) {
+			writeJSONError(w, http.StatusNotFound, "session 未找到或无 eye 连接")
 			return
 		}
 		if err != nil {
@@ -1087,7 +1087,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "已发送"})
 	})
 
-	// 5k. Session-test abort: terminate the session via the serving bridge so
+	// 5k. Session-test abort: terminate the session via the paired eye so
 	// the UI can verify termination reaches the session.
 	ws.RegisterHandler("/api/session/test/abort", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -1110,8 +1110,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			SessionID: req.SessionID,
 			RequestID: fmt.Sprintf("abort-%d", time.Now().UnixNano()),
 		})
-		if errors.Is(err, wsserver.ErrNoBridge) {
-			writeJSONError(w, http.StatusNotFound, "session 未找到或无 bridge 连接")
+		if errors.Is(err, wsserver.ErrNoPairedEye) {
+			writeJSONError(w, http.StatusNotFound, "session 未找到或无 eye 连接")
 			return
 		}
 		if err != nil {
@@ -1176,7 +1176,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// a frontend-only no-op.
 	ws.RegisterHandler("/api/runtime/log", runtimeLogHandler(rtStore))
 
-	// 6. Reminder queue, fed by the poller, sending through the bridge.
+	// 6. Reminder queue, fed by the poller, sending through the eye.
 	sender := &wsSender{ws: ws, logf: logf}
 	rmdq := reminder.NewWithTemplate(sender, sh, cfg.ReminderLimit, cfg.ReminderText, logf)
 	rmdq.SetDecisionRecorder(rtStore)
@@ -1186,7 +1186,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	rmdq.SetMonitorEnabled(mon.Enabled)
 
 	// 7. Poller.
-	// Cap the poll batch so a slow bridge/opencode (session.get can trigger
+	// Cap the poll batch so a slow eye/opencode (session.get can trigger
 	// LLM title metadata generation) is not flooded by 40 parallel in-flight
 	// requests; the queued tail would blow the request timeout every cycle.
 	pollConcurrency := cfg.PollConcurrency
@@ -1198,7 +1198,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		Location:          "local",
 		PollIntervalSec:   cfg.PollIntervalSec,
 		ReminderLimit:     cfg.ReminderLimit,
-		PauseGraceMin:     cfg.PauseGraceMin,
+		StopGraceMin:      cfg.StopGraceMin,
 		Concurrency:       pollConcurrency,
 		BatchIntervalMs:   cfg.PollBatchIntervalMs,
 		RequestTimeoutSec: 20,
@@ -1283,7 +1283,7 @@ func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessL
 	}
 	ancestors := p.Ancestors
 	if len(ancestors) == 0 && p.ParentID != "" {
-		// Legacy bridges that only carry the immediate parent: fall back
+		// Legacy eyes that only carry the immediate parent: fall back
 		// to a single-element chain so the immediate parent at least
 		// gets stamped.
 		ancestors = []string{p.ParentID}
@@ -1386,14 +1386,14 @@ func runtimeLogHandler(store *runtime.Store) http.HandlerFunc {
 func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet) {
 	ws.RegisterHandler("/api/state", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		versions := ws.BridgeVersions()
+		versions := ws.EyeVersions()
 		agents := make(map[string]any)
 		in, _ := gatherInstallInputs()
 		supported, _ := installer.SupportedAgents(in)
 		for _, agent := range supported {
 			agents[agent] = stateAgent(ws, sh, versions, agent)
 		}
-		for _, agent := range ws.Bridges() {
+		for _, agent := range ws.Eyes() {
 			if _, ok := agents[agent]; !ok {
 				agents[agent] = stateAgent(ws, sh, versions, agent)
 			}
@@ -1403,17 +1403,17 @@ func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet) {
 }
 
 func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string, agent string) map[string]any {
-	selPID, selectedBridges := ws.SelectedProcess(agent)
+	selPID, selectedEyes := ws.SelectedProcess(agent)
 	selectedLocation := "local"
 	groups := ws.ActiveRuntimeGroups(agent)
-	if len(selectedBridges) == 0 && len(groups) > 0 {
+	if len(selectedEyes) == 0 && len(groups) > 0 {
 		selectedLocation = groups[0].GroupID
-		selPID, selectedBridges = ws.SelectedProcessInGroup(agent, selectedLocation)
+		selPID, selectedEyes = ws.SelectedProcessInGroup(agent, selectedLocation)
 	}
 	return map[string]any{
 		"agent": agent, "processes": ws.ActiveProcesses(agent), "selectedPID": selPID,
-		"selectedLocation": selectedLocation, "selectedBridges": selectedBridges,
-		"bridges": ws.ActiveBridgesForAgent(agent), "groups": groups,
+		"selectedLocation": selectedLocation, "selectedEyes": selectedEyes,
+		"eyes": ws.ActiveEyesForAgent(agent), "groups": groups,
 		"versions": versions, "snapshot": sh.SnapshotForAgent(agent),
 	}
 }
@@ -1466,8 +1466,8 @@ func errPump(ctx context.Context, ch <-chan string) {
 const maxPluginBytes = 5 << 20 // 5 MB
 
 // gatherInstallInputs assembles installer.DetectInput from the current process
-// state, mirroring cmd/install-bridge's gatherInputs so the bridge bundle is
-// located the same way (OPENBOSS_BRIDGE_DIR override, exe dir, working dir).
+// state, mirroring cmd/install-eye's gatherInputs so the eye bundle is
+// located the same way (OPENBOSS_EYE_DIR override, exe dir, working dir).
 func gatherInstallInputs() (installer.DetectInput, error) {
 	exePath, err := os.Executable()
 	if err != nil {
@@ -1494,7 +1494,7 @@ func gatherInstallInputs() (installer.DetectInput, error) {
 	}, nil
 }
 
-// detectPlan resolves the bridge plugin install plan for the running binary.
+// detectPlan resolves the openboss-EYE plugin install plan for the running binary.
 func detectPlan() (installer.InstallPlan, error) {
 	in, err := gatherInstallInputs()
 	if err != nil {
@@ -1528,8 +1528,8 @@ func firstCopyDestination(plan *installer.Plan) string {
 
 // firstPayloadSource returns the source payload path of the first copy/copyDir
 // operation (the directory for copyDir, the file for copy). Used purely as a
-// display label so the UI can show "this bridge ships a directory" vs "this
-// bridge ships a single file".
+// display label so the UI can show "this eye ships a directory" vs "this
+// eye ships a single file".
 func firstPayloadSource(plan *installer.Plan) string {
 	for _, op := range plan.Ops {
 		if op.Op != "copy" && op.Op != "copyDir" {
@@ -1562,11 +1562,11 @@ func firstBundleSource(plan *installer.Plan) string {
 			return op.SrcAbs
 		}
 		// copyDir payloads use different entry layouts per agent: openclaw
-		// builds plugin/dist/index.js, workbuddy/chatgpt ship bin/boss-bridge.js.
+		// builds plugin/dist/index.js, workbuddy/chatgpt ship bin/boss-EYE.js.
 		for _, candidate := range []string{
 			filepath.Join(op.SrcAbs, "dist", "index.js"),
-			filepath.Join(op.SrcAbs, "bin", "boss-bridge.js"),
-			filepath.Join(op.SrcAbs, "boss-bridge.js"),
+			filepath.Join(op.SrcAbs, "bin", "boss-EYE.js"),
+			filepath.Join(op.SrcAbs, "boss-EYE.js"),
 		} {
 			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 				return candidate
@@ -1593,7 +1593,7 @@ func servePluginDownload(w http.ResponseWriter, r *http.Request, plan *installer
 			if err != nil {
 				return fmt.Errorf("zip %s: %w", op.SrcAbs, err)
 			}
-			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-bridge.zip"`, plan.Agent))
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-eye.zip"`, plan.Agent))
 			w.Header().Set("Content-Type", "application/zip")
 			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 			_, err = w.Write(data)
@@ -1652,11 +1652,11 @@ func readFileCapped(path string, max int64) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// bundleVersionRegex matches the BRIDGE_VERSION constant that each bridge
+// bundleVersionRegex matches the BRIDGE_VERSION constant that each eye
 // keeps in its compiled plugin bundle, e.g. `BRIDGE_VERSION = "0.1.1"`.
 var bundleVersionRegex = regexp.MustCompile(`BRIDGE_VERSION\s*=\s*"([^"]+)"`)
 
-// installedPlugin describes a bridge plugin found on disk.
+// installedPlugin describes a openboss-EYE plugin found on disk.
 type installedPlugin struct {
 	version     string
 	bundlePath  string
@@ -1664,8 +1664,8 @@ type installedPlugin struct {
 }
 
 // detectInstalledPlugin scans the known install location(s) for the given
-// agent's bridge plugin. It returns the installed bundle path and the version
-// read from the bundle itself, independently of whether a live bridge of that
+// agent's openboss-EYE plugin. It returns the installed bundle path and the version
+// read from the bundle itself, independently of whether a live eye of that
 // agent is currently connected.
 func detectInstalledPlugin(agent string) (installedPlugin, bool) {
 	home, err := os.UserHomeDir()
@@ -1677,7 +1677,7 @@ func detectInstalledPlugin(agent string) (installedPlugin, bool) {
 	case "opencode":
 		candidates = openCodePluginCandidates()
 	case "openclaw":
-		candidates = []string{filepath.Join(home, ".openclaw", "extensions", "openboss-bridge", "dist", "index.js")}
+		candidates = []string{filepath.Join(home, ".openclaw", "extensions", "openboss-EYE", "dist", "index.js")}
 	default:
 		return installedPlugin{}, false
 	}
@@ -1707,11 +1707,11 @@ func detectInstalledPlugin(agent string) (installedPlugin, bool) {
 func openCodePluginCandidates() []string {
 	var out []string
 	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		out = append(out, filepath.Join(xdg, "opencode", "plugins", "opencode-bridge.js"))
+		out = append(out, filepath.Join(xdg, "opencode", "plugins", "openboss-EYE.js"))
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		out = append(out, filepath.Join(home, ".config", "opencode", "plugins", "opencode-bridge.js"))
-		out = append(out, filepath.Join(home, ".opencode", "plugins", "opencode-bridge.js"))
+		out = append(out, filepath.Join(home, ".config", "opencode", "plugins", "openboss-EYE.js"))
+		out = append(out, filepath.Join(home, ".opencode", "plugins", "openboss-EYE.js"))
 	}
 	return out
 }
@@ -1720,8 +1720,8 @@ func openCodePluginCandidates() []string {
 // UI can show a friendly explanation, falling back to the raw error text.
 func pluginErrorText(err error) string {
 	switch {
-	case errors.Is(err, installer.ErrBridgeSourceNotFound):
-		return "检测不到安装路径（bridge 源码未找到）"
+	case errors.Is(err, installer.ErrEyeSourceNotFound):
+		return "检测不到安装路径（eye 源码未找到）"
 	case errors.Is(err, installer.ErrNoHomeAnchor):
 		return "无法解析安装路径（未设置 HOME 或 XDG_CONFIG_HOME）"
 	default:
@@ -1753,8 +1753,8 @@ func duplicateMessage(prev, incoming protocol.RegisterPayload) string {
 	if agent == "agent" {
 		agent = agentLabel(incoming.Agent)
 	}
-	prevLine := formatBridgeLine("existing", prev)
-	incomingLine := formatBridgeLine("new     ", incoming)
+	prevLine := formatEyeLine("existing", prev)
+	incomingLine := formatEyeLine("new     ", incoming)
 	return fmt.Sprintf(
 		"Another %s process tried to connect.\n"+
 			"A machine may run only one %s process (a second one would share\n"+
@@ -1764,15 +1764,15 @@ func duplicateMessage(prev, incoming protocol.RegisterPayload) string {
 		agent, agent, prevLine, incomingLine, agent)
 }
 
-// formatBridgeLine renders one bridge's registration info as a single line.
-func formatBridgeLine(label string, p protocol.RegisterPayload) string {
+// formatEyeLine renders one eye's registration info as a single line.
+func formatEyeLine(label string, p protocol.RegisterPayload) string {
 	parts := []string{label, agentLabel(p.Agent)}
-	parts = append(parts, "id="+p.BridgeInstanceID)
+	parts = append(parts, "id="+p.EyeInstanceID)
 	if p.Directory != "" {
 		parts = append(parts, "dir="+p.Directory)
 	}
-	if p.BridgeProcessId > 0 {
-		parts = append(parts, fmt.Sprintf("bridge_pid=%d", p.BridgeProcessId))
+	if p.EyeProcessId > 0 {
+		parts = append(parts, fmt.Sprintf("eye_pid=%d", p.EyeProcessId))
 	}
 	if p.ParentProcessId > 0 {
 		parts = append(parts, fmt.Sprintf("parent_pid=%d", p.ParentProcessId))
@@ -1805,18 +1805,18 @@ func parseMinutes(arg string) (int, error) {
 	return n, nil
 }
 
-// handleCommand applies a /boss slash command. `pause` (or `p`) is a textual
-// alias for boss_pause and pauses the session directly; a numeric argument
+// handleCommand applies a /boss slash command. `stop` (or `p`) is a textual
+// alias for boss_stop and stops the session directly; a numeric argument
 // sets the per-session quiet threshold override. Errors are pushed to errCh.
 // The boolean result reports whether the command was applied (true, both for
-// pause/p and numeric overrides), so the caller can abort the model that is
+// stop/p and numeric overrides), so the caller can abort the model that is
 // echoing the /boss input back. Failed parses return false and do not abort.
 func handleCommand(p protocol.CommandPayload, sh *sheet.Sheet, ov *overrides.Store, defaultQuietSec int, errCh chan<- string) bool {
 	if p.Command != "boss" || p.SessionID == "" {
 		return false
 	}
-	if p.Args == "pause" || p.Args == "p" {
-		sh.Pause(p.SessionID, protocol.Now())
+	if p.Args == "stop" || p.Args == "p" {
+		sh.Stop(p.SessionID, protocol.Now())
 		return true
 	}
 	mins, parseErr := parseMinutes(p.Args)
@@ -1837,11 +1837,11 @@ func handleCommand(p protocol.CommandPayload, sh *sheet.Sheet, ov *overrides.Sto
 			return false
 		}
 	}
-	// A numeric override behaves like pause: it applies the threshold and
-	// pauses the session immediately (pause-style abort), so the model echo
+	// A numeric override behaves like stop: it applies the threshold and
+	// stops the session immediately (stop-style abort), so the model echo
 	// is interrupted and the session is exempt from monitoring until the
 	// next user message revives it.
-	sh.Pause(p.SessionID, protocol.Now())
+	sh.Stop(p.SessionID, protocol.Now())
 	sh.ResetReminder(p.SessionID)
 	if node, ok := sh.Find(p.SessionID); ok {
 		node.QuietSeconds = secs
@@ -1855,11 +1855,11 @@ type wsSender struct {
 	logf func(string, ...interface{})
 }
 
-// SendRemind dispatches a FrameRemind to the bridge that serves the session so
+// SendRemind dispatches a FrameRemind to the eye that serves the session so
 // a multi-workspace process injects it exactly once.
 func (s *wsSender) SendRemind(ctx context.Context, sessionID, text string, suppressUntil int64) error {
 	reqID := uuid.NewString()
-	err := s.ws.SendToServingBridge(sessionID, protocol.FrameRemind, protocol.RemindPayload{
+	err := s.ws.SendToPairedEye(sessionID, protocol.FrameRemind, protocol.RemindPayload{
 		SessionID:     sessionID,
 		Text:          text,
 		RequestID:     reqID,
@@ -1871,7 +1871,7 @@ func (s *wsSender) SendRemind(ctx context.Context, sessionID, text string, suppr
 	return err
 }
 
-// detectPlan resolves the bridge plugin install plan for the running binary.
+// detectPlan resolves the openboss-EYE plugin install plan for the running binary.
 func processCommandLine(pid int) (string, error) {
 	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "command=").Output()
 	if err != nil {
@@ -1889,7 +1889,7 @@ type processControlOutcome struct {
 }
 
 // controlProcess terminates ("kill") or restarts a live agent process. procs
-// is the agent's active process list taken from its bridge connections; the
+// is the agent's active process list taken from its eye connections; the
 // request is rejected unless pid appears in it, so a stray request cannot kill
 // an arbitrary process on the host. Terminate is graceful (SIGTERM with a 3s
 // grace window before SIGKILL); restart additionally best-effort respawns the
@@ -1941,14 +1941,14 @@ func terminateWithGrace(runner installer.Runner, pid int) error {
 	return nil
 }
 
-// SendAbort dispatches a FrameAbort to the bridge that serves the session.
-// Fire-and-forget (SendToServingBridge): the send activity entry is recorded by the
-// caller right after this returns, and the bridge's AbortAck arrives later,
+// SendAbort dispatches a FrameAbort to the eye that serves the session.
+// Fire-and-forget (SendToPairedEye): the send activity entry is recorded by the
+// caller right after this returns, and the eye's AbortAck arrives later,
 // so the receipt entry always ends up AFTER the send entry in the activity
 // log — matching chronological order under the newest-first UI convention.
 func (s *wsSender) SendAbort(ctx context.Context, sessionID string) error {
 	reqID := uuid.NewString()
-	err := s.ws.SendToServingBridge(sessionID, protocol.FrameAbort, protocol.AbortPayload{
+	err := s.ws.SendToPairedEye(sessionID, protocol.FrameAbort, protocol.AbortPayload{
 		SessionID: sessionID,
 		RequestID: reqID,
 	})

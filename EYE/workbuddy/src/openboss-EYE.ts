@@ -8,7 +8,7 @@
 //             Central (via the shared manager), subscribes to the run's SSE
 //             stream and translates its events through events.ts (the
 //             translator role) into standard frames, and serves the boss /
-//             boss_pause MCP tools over stdio.
+//             boss_stop MCP tools over stdio.
 //   --hook    Lifecycle hook mode: reads one hook JSON from stdin and
 //             forwards it to Central over HTTP. Must stay silent on
 //             stdout/stderr — CodeBuddy parses hook stdout as decision output.
@@ -27,18 +27,18 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { DisposeBag } from "./disposable.js";
-import { makePauseSuppressor } from "./pause-suppressor.js";
+import { makeStopSuppressor } from "./stop-suppressor.js";
 import { makeReminderCorrelationTracker, handleStreamLine, type StreamLineContext } from "./events.js";
 import { HttpWorkBuddyAdapter } from "./workbuddy.js";
 import { setWorkBuddyHostContext } from "./workbuddy-context.js";
 import { EyeManager, type EyeIdentity, type EyeSocket } from "./manager.js";
 import { FRAME, type Envelope, type FrameType } from "./protocol.js";
-import { createBridgeRegistrationIdentity } from "./identity.js";
+import { createEyeRegistrationIdentity } from "./identity.js";
+import { pairByHost } from "./pairing/by-host.js";
 import { startMcpServer } from "./mcp.js";
 import { EYE_VERSION } from "./version.js";
 
 export const AGENT_NAME = "workbuddy";
-export const BRIDGE_VERSION = EYE_VERSION;
 /** Plugin family name — Central's compatibility gate keys on it (protocol.go
  *  RegisterPayload.Name, EYE/compatible/compatible.json). */
 const EYE_NAME = "EYE";
@@ -59,7 +59,7 @@ const ABILITIES = [
   "events.abort",
   "events.idle",
   "tools.boss",
-  "tools.boss_pause",
+  "tools.boss_stop",
   "oc.session.get",
   "oc.session.list",
   "oc.status.get",
@@ -70,7 +70,7 @@ const ABILITIES = [
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.includes("--mcp")) {
-    await runBridge();
+    await runPlugin();
     return;
   }
   if (args.includes("--hook")) {
@@ -107,7 +107,7 @@ function printUsage(): void {
   );
 }
 
-// CodeBuddy spawns one `codebuddy --serve` plus one bridge per session. This
+// CodeBuddy spawns one `codebuddy --serve` plus one plugin per session. This
 // entry is imported by tests without side effects: main() only runs when the
 // file IS the executed entry (bundled as plugin/bin/openboss-EYE.js). The
 // --hook mode is intentionally silent on stdout.
@@ -130,13 +130,13 @@ function isEntryModule(): boolean {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Production bridge (WorkBuddy MCP child mode)
+// Production plugin (WorkBuddy MCP child mode)
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function runBridge(): Promise<void> {
+async function runPlugin(): Promise<void> {
   const bag = new DisposeBag();
   const port = await discoverPort();
-  const wsURL = `ws://127.0.0.1:${port}/bridge`;
+  const wsURL = `ws://127.0.0.1:${port}/eye`;
   // WorkBuddy runs one `codebuddy --serve --port <N>` per session as the
   // parent of this MCP child; the port is dynamic per session, so discover it
   // from the parent command line rather than assuming the legacy fixed 8321.
@@ -144,20 +144,20 @@ async function runBridge(): Promise<void> {
   const workbuddyURL = process.env[ENV_WORKBUDDY_URL] ??
     `http://${DEFAULT_WORKBUDDY_HOST}:${servePort ?? DEFAULT_WORKBUDDY_PORT}`;
   const adapter = new HttpWorkBuddyAdapter({ baseUrl: workbuddyURL });
-  const directory = process.env["OPENBOSS_BRIDGE_DIRECTORY"] ?? process.cwd();
+  const directory = process.env["OPENBOSS_EYE_DIRECTORY"] ?? process.cwd();
 
   // The manager owns the socket lifecycle, heartbeat, reconnect and the
   // routing of every Central command to the six sub-functions. The host only
   // supplies a socket factory over its runtime WebSocket.
-  const registration = createBridgeRegistrationIdentity("by_host");
+  const registration = createEyeRegistrationIdentity(pairByHost());
   const mainPid = discoverMainProcessPid();
   const identity: EyeIdentity = {
-    bridgeInstanceID: randomUUID(),
+    eyeInstanceID: randomUUID(),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
-    bridgePID: registration.bridgePID,
-    bridgeStartedAtMs: registration.bridgeStartedAtMs,
-    bridgeID: registration.bridgeID,
+    eyePID: registration.eyePID,
+    eyeStartedAtMs: registration.eyeStartedAtMs,
+    eyeID: registration.eyeID,
     agent: AGENT_NAME,
     name: EYE_NAME,
     version: EYE_VERSION,
@@ -166,13 +166,13 @@ async function runBridge(): Promise<void> {
     serverUrl: workbuddyURL,
     abilities: [...ABILITIES],
     nonce: randomUUID(),
-    // WorkBuddy spawns one bridge per session, so process.pid would report a
+    // WorkBuddy spawns one plugin per session, so process.pid would report a
     // fresh PID per session. Report the WorkBuddy main process PID instead so
-    // Central groups every session bridge under a single process.
+    // Central groups every session under a single process.
     agentProcessPID: mainPid,
-    bridgeProcessId: mainPid,
+    eyeProcessId: mainPid,
     parentProcessId: mainPid,
-    startedAtUnixMs: registration.bridgeStartedAtMs,
+    startedAtUnixMs: registration.eyeStartedAtMs,
   };
 
   const manager = new EyeManager({
@@ -184,9 +184,9 @@ async function runBridge(): Promise<void> {
   bag.add(() => manager.stop("plugin-dispose"));
   manager.start();
 
-  // Host-side: pause suppression + reminder-echo correlation. The sub-functions
+  // Host-side: stop suppression + reminder-echo correlation. The sub-functions
   // and the stream handler share the same tracker/suppressor instances.
-  const suppressor = makePauseSuppressor();
+  const suppressor = makeStopSuppressor();
   const reminderTracker = makeReminderCorrelationTracker();
   const subscribedRuns = new Map<string, AbortController>();
   const streamCtx: StreamLineContext = {
@@ -224,7 +224,7 @@ async function runBridge(): Promise<void> {
   }, HEARTBEAT_INTERVAL_MS);
   bag.add(() => clearInterval(heartbeat));
 
-  // Subscribe to the bridge's own run so its activity (and reminder echoes)
+  // Subscribe to the plugin's own run so its activity (and reminder echoes)
   // flow to Central.
   const sessionID = discoverSessionID();
   if (sessionID !== "workbuddy-session" && sessionID.length > 0) {
@@ -240,7 +240,7 @@ async function runBridge(): Promise<void> {
     sessionID,
     suppressor,
   });
-  bag.add(() => process.stdin.pause());
+  bag.add(() => process.stdin.pause()); // Node stream API — method name must stay pause()
 
   // These are what WorkBuddy sends when it tears down the MCP child at
   // session end.
@@ -258,16 +258,16 @@ async function runBridge(): Promise<void> {
 
 async function runStandalone(): Promise<void> {
   const port = await discoverPort();
-  const wsURL = `ws://127.0.0.1:${port}/bridge`;
+  const wsURL = `ws://127.0.0.1:${port}/eye`;
   process.stderr.write(`[openboss-EYE] standalone: connecting to ${wsURL}\n`);
-  const registration = createBridgeRegistrationIdentity("by_host");
+  const registration = createEyeRegistrationIdentity(pairByHost());
   const identity: EyeIdentity = {
-    bridgeInstanceID: randomUUID(),
+    eyeInstanceID: randomUUID(),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
-    bridgePID: registration.bridgePID,
-    bridgeStartedAtMs: registration.bridgeStartedAtMs,
-    bridgeID: registration.bridgeID,
+    eyePID: registration.eyePID,
+    eyeStartedAtMs: registration.eyeStartedAtMs,
+    eyeID: registration.eyeID,
     agent: AGENT_NAME,
     name: EYE_NAME,
     version: EYE_VERSION,
@@ -319,7 +319,7 @@ async function runHookForwarder(): Promise<void> {
         return "";
       }
     };
-    await fetch(`http://127.0.0.1:${port}/api/bridge/hook?agent=${encodeURIComponent(AGENT_NAME)}`, {
+    await fetch(`http://127.0.0.1:${port}/api/eye/hook?agent=${encodeURIComponent(AGENT_NAME)}`, {
       method: "POST",
       headers: authHeaders,
       body: JSON.stringify({
@@ -346,17 +346,17 @@ async function runHookForwarder(): Promise<void> {
 
 function hookSourceFields(hook: Record<string, unknown>): Record<string, string | number> {
   const hostID = typeof hook.hostID === "string" ? hook.hostID : "";
-  const bridgeID = typeof hook.bridgeID === "string" ? hook.bridgeID : "";
-  const sourceBridgeID = typeof hook.sourceBridgeID === "string" ? hook.sourceBridgeID : "";
-  const bridgePID = typeof hook.bridgePID === "number" ? hook.bridgePID : 0;
-  const bridgeStartedAtMs = typeof hook.bridgeStartedAtMs === "number" ? hook.bridgeStartedAtMs : 0;
+  const eyeID = typeof hook.eyeID === "string" ? hook.eyeID : "";
+  const sourceEyeID = typeof hook.sourceEyeID === "string" ? hook.sourceEyeID : "";
+  const eyePID = typeof hook.eyePID === "number" ? hook.eyePID : 0;
+  const eyeStartedAtMs = typeof hook.eyeStartedAtMs === "number" ? hook.eyeStartedAtMs : 0;
   const agentProcessPID = typeof hook.agentProcessPID === "number" ? hook.agentProcessPID : 0;
   return {
     ...(hostID !== "" ? { hostID } : {}),
-    ...(bridgeID !== "" ? { bridgeID } : {}),
-    ...(sourceBridgeID !== "" ? { sourceBridgeID } : {}),
-    ...(bridgePID > 0 ? { bridgePID } : {}),
-    ...(bridgeStartedAtMs > 0 ? { bridgeStartedAtMs } : {}),
+    ...(eyeID !== "" ? { eyeID } : {}),
+    ...(sourceEyeID !== "" ? { sourceEyeID } : {}),
+    ...(eyePID > 0 ? { eyePID } : {}),
+    ...(eyeStartedAtMs > 0 ? { eyeStartedAtMs } : {}),
     ...(agentProcessPID > 0 ? { agentProcessPID } : {}),
   };
 }
@@ -464,7 +464,7 @@ function discoverParentPid(): number {
   }
 }
 
-// discoverMainProcessPid walks the ancestor chain (bridge -> codebuddy
+// discoverMainProcessPid walks the ancestor chain (EYE process -> codebuddy
 // --serve -> WorkBuddy sidecars) and returns the PID of the WorkBuddy main
 // process: the Electron binary invoked with no extra arguments. Falls back to
 // the direct parent when the chain does not look like WorkBuddy (dev runs).
@@ -489,13 +489,13 @@ function discoverServePort(): number {
   return 0;
 }
 
-// discoverSessionID returns the WorkBuddy run/session id this bridge belongs
+// discoverSessionID returns the WorkBuddy run/session id this plugin belongs
 // to. WorkBuddy spawns one `codebuddy --serve --session-id <id>` per session
-// and the MCP child inherits no OPENBOSS_BRIDGE_SESSION_ID env, so the session
+// and the MCP child inherits no OPENBOSS_EYE_SESSION_ID env, so the session
 // id is read from the parent command line. Falls back to the env var and then
-// to the placeholder used by host bridges (whose tools are not session-scoped).
+// to the placeholder used by host plugins (whose tools are not session-scoped).
 function discoverSessionID(): string {
-  const fromEnv = process.env["OPENBOSS_BRIDGE_SESSION_ID"];
+  const fromEnv = process.env["OPENBOSS_EYE_SESSION_ID"];
   if (typeof fromEnv === "string" && fromEnv.length > 0) return fromEnv;
   if (process.platform !== "darwin" && process.platform !== "linux") {
     return fromEnv ?? "workbuddy-session";

@@ -1,7 +1,7 @@
 {
-  "name": "boss-bridge",
+  "name": "openboss-eye",
   "version": "%EYE_VERSION%",
-  "description": "OpenBoss EYE plugin for ChatGPT/Codex: reports session activity to the OpenBoss watchdog via lifecycle hooks, exposes the boss / boss_pause MCP tools, and surfaces Central reminders as desktop notifications.",
+  "description": "OpenBoss EYE plugin for ChatGPT/Codex: reports session activity to the OpenBoss watchdog via lifecycle hooks, exposes the boss / boss_stop MCP tools, and surfaces Central reminders as desktop notifications.",
   "author": {
     "name": "WOGO",
     "url": "https://wogo.local"
@@ -20,8 +20,8 @@
   "hooks": "./hooks/hooks.json",
   "interface": {
     "displayName": "OpenBoss EYE",
-    "shortDescription": "OpenBoss watchdog bridge for ChatGPT/Codex sessions",
-    "longDescription": "Connects ChatGPT/Codex sessions to the OpenBoss central watchdog: hook events keep the activity sheet fresh, boss / boss_pause control the quiet threshold, and silent-session reminders are delivered as macOS notifications.",
+    "shortDescription": "OpenBoss watchdog plugin for ChatGPT/Codex sessions",
+    "longDescription": "Connects ChatGPT/Codex sessions to the OpenBoss central watchdog: hook events keep the activity sheet fresh, boss / boss_stop control the quiet threshold, and silent-session reminders are delivered as macOS notifications.",
     "developerName": "WOGO",
     "category": "Developer Tools",
     "capabilities": ["Hooks", "MCP Tools"]

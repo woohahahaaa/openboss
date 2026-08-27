@@ -55,8 +55,8 @@ func TestRegisterPolicy_rejectsNameMismatch(t *testing.T) {
 	// Given: a server with a sealed policy and a register claiming a foreign name.
 	registered := 0
 	s := New(Config{Policy: testPolicy(t), OnRegister: func(protocol.RegisterPayload) { registered++ }})
-	ws := dialBridge(t, s)
-	reg := protocol.RegisterPayload{Agent: "opencode", Name: "Other", Version: "2.0.0", BridgeProcessId: 100, Directory: "/a", BridgeInstanceID: "b1"}
+	ws := dialEye(t, s)
+	reg := protocol.RegisterPayload{Agent: "opencode", Name: "Other", Version: "2.0.0", EyeProcessId: 100, Directory: "/a", EyeInstanceID: "b1"}
 
 	// When: the foreign-named plugin registers.
 	expectRejectedRegister(t, s, ws, reg, "identity.mismatch", "plugin name mismatch: got Other want EYE")
@@ -65,8 +65,8 @@ func TestRegisterPolicy_rejectsNameMismatch(t *testing.T) {
 	if registered != 0 {
 		t.Fatalf("OnRegister fired %d times, want 0", registered)
 	}
-	if s.IsConnected() || len(s.Bridges()) != 0 {
-		t.Fatalf("server tracks the rejected connection: connected=%v bridges=%v", s.IsConnected(), s.Bridges())
+	if s.IsConnected() || len(s.Eyes()) != 0 {
+		t.Fatalf("server tracks the rejected connection: connected=%v eyes=%v", s.IsConnected(), s.Eyes())
 	}
 }
 
@@ -76,15 +76,15 @@ func TestRegisterPolicy_rejectsNameMismatch(t *testing.T) {
 func TestRegisterPolicy_rejectsVersionBelowMin(t *testing.T) {
 	// Given: policy requires >= 1.0.0, plugin claims 0.9.9.
 	s := New(Config{Policy: testPolicy(t)})
-	ws := dialBridge(t, s)
-	reg := protocol.RegisterPayload{Agent: "opencode", Name: "EYE", Version: "0.9.9", BridgeProcessId: 100, Directory: "/a", BridgeInstanceID: "b1"}
+	ws := dialEye(t, s)
+	reg := protocol.RegisterPayload{Agent: "opencode", Name: "EYE", Version: "0.9.9", EyeProcessId: 100, Directory: "/a", EyeInstanceID: "b1"}
 
 	// When: the too-old plugin registers.
 	expectRejectedRegister(t, s, ws, reg, "version.incompatible", "plugin version 0.9.9 below minCompatible 1.0.0")
 
 	// Then: nothing is active.
-	if s.IsConnected() || len(s.Bridges()) != 0 {
-		t.Fatalf("server tracks the rejected connection: connected=%v bridges=%v", s.IsConnected(), s.Bridges())
+	if s.IsConnected() || len(s.Eyes()) != 0 {
+		t.Fatalf("server tracks the rejected connection: connected=%v eyes=%v", s.IsConnected(), s.Eyes())
 	}
 }
 
@@ -94,8 +94,8 @@ func TestRegisterPolicy_rejectsVersionBelowMin(t *testing.T) {
 func TestRegisterPolicy_rejectsUnparseableVersion(t *testing.T) {
 	// Given: policy enabled, plugin claims a garbage version.
 	s := New(Config{Policy: testPolicy(t)})
-	ws := dialBridge(t, s)
-	reg := protocol.RegisterPayload{Agent: "opencode", Name: "EYE", Version: "not-a-version", BridgeProcessId: 100, Directory: "/a", BridgeInstanceID: "b1"}
+	ws := dialEye(t, s)
+	reg := protocol.RegisterPayload{Agent: "opencode", Name: "EYE", Version: "not-a-version", EyeProcessId: 100, Directory: "/a", EyeInstanceID: "b1"}
 
 	// When: the unverifiable plugin registers.
 	expectRejectedRegister(t, s, ws, reg, "version.incompatible", "plugin version not-a-version is not a valid x.y.z version")
@@ -103,7 +103,7 @@ func TestRegisterPolicy_rejectsUnparseableVersion(t *testing.T) {
 
 // TestRegisterPolicy_acceptsCompatible pins the pass path: a correctly named
 // plugin at or above minCompatible is welcomed, fires OnRegister, and becomes
-// the active bridge.
+// the active eye.
 func TestRegisterPolicy_acceptsCompatible(t *testing.T) {
 	// Given: policy requires name EYE at >= 1.0.0.
 	registered := 0
@@ -112,8 +112,8 @@ func TestRegisterPolicy_acceptsCompatible(t *testing.T) {
 		registered++
 		gotName, gotVersion = p.Name, p.Version
 	}})
-	ws := dialBridge(t, s)
-	reg := protocol.RegisterPayload{Agent: "opencode", Name: "EYE", Version: "1.0.0", BridgeProcessId: 100, Directory: "/a", BridgeInstanceID: "b1"}
+	ws := dialEye(t, s)
+	reg := protocol.RegisterPayload{Agent: "opencode", Name: "EYE", Version: "1.0.0", EyeProcessId: 100, Directory: "/a", EyeInstanceID: "b1"}
 
 	// When: the compatible plugin registers (version exactly at the threshold).
 	env := sendRegister(t, ws, reg)
@@ -125,8 +125,8 @@ func TestRegisterPolicy_acceptsCompatible(t *testing.T) {
 	if registered != 1 || gotName != "EYE" || gotVersion != "1.0.0" {
 		t.Fatalf("OnRegister fired %d times for %s@%s, want once for EYE@1.0.0", registered, gotName, gotVersion)
 	}
-	if !s.IsConnected() || len(s.Bridges()) != 1 || s.Bridges()[0] != "opencode" {
-		t.Fatalf("bridge not active: connected=%v bridges=%v", s.IsConnected(), s.Bridges())
+	if !s.IsConnected() || len(s.Eyes()) != 1 || s.Eyes()[0] != "opencode" {
+		t.Fatalf("eye not active: connected=%v eyes=%v", s.IsConnected(), s.Eyes())
 	}
 }
 
@@ -137,8 +137,8 @@ func TestRegisterPolicy_disabledWhenPolicyNil(t *testing.T) {
 	// Given: a server without a policy.
 	registered := 0
 	s := New(Config{OnRegister: func(protocol.RegisterPayload) { registered++ }})
-	ws := dialBridge(t, s)
-	reg := protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 100, Directory: "/a", BridgeInstanceID: "b1"}
+	ws := dialEye(t, s)
+	reg := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, Directory: "/a", EyeInstanceID: "b1"}
 
 	// When: a name-less, version-less plugin registers.
 	env := sendRegister(t, ws, reg)
@@ -159,8 +159,8 @@ func TestRegisterPolicy_rejectionCapturedInDebugLog(t *testing.T) {
 	// Given: policy enabled with debug capture.
 	dl := debuglog.New()
 	s := New(Config{Policy: testPolicy(t), DebugLog: dl})
-	ws := dialBridge(t, s)
-	reg := protocol.RegisterPayload{Agent: "opencode", Name: "Other", Version: "2.0.0", BridgeProcessId: 100, Directory: "/a", BridgeInstanceID: "b1"}
+	ws := dialEye(t, s)
+	reg := protocol.RegisterPayload{Agent: "opencode", Name: "Other", Version: "2.0.0", EyeProcessId: 100, Directory: "/a", EyeInstanceID: "b1"}
 	dl.Enable()
 
 	// When: a foreign-named plugin registers and is refused.

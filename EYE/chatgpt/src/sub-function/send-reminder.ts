@@ -2,7 +2,7 @@
 // a silent-session reminder from Central. ChatGPT cannot receive a message
 // inside the conversation, so the reminder text is delivered through the
 // host's only real channel: a macOS notification (the same delivery the old
-// bridge used). accepted:true means the notification was dispatched — the
+// plugin used). accepted:true means the notification was dispatched — the
 // user actually sees the text, so this is not a fake success. The manager
 // enforces the counters/cooldown policy before this capability ever runs.
 //

@@ -41,13 +41,13 @@ type Runner struct {
 // signals, and exec.Command. Suitable for production use on Linux/macOS.
 func DefaultRunner() Runner {
 	return Runner{
-		FindPIDs:           defaultFindPIDs,
-		FindPIDsByPattern:  defaultFindPIDsByPattern,
-		Terminate:          defaultTerminate,
-		WaitTerminated:     defaultWaitTerminated,
-		Kill:               defaultKill,
-		Spawn:              defaultSpawn,
-		OnPath:             defaultOnPath,
+		FindPIDs:          defaultFindPIDs,
+		FindPIDsByPattern: defaultFindPIDsByPattern,
+		Terminate:         defaultTerminate,
+		WaitTerminated:    defaultWaitTerminated,
+		Kill:              defaultKill,
+		Spawn:             defaultSpawn,
+		OnPath:            defaultOnPath,
 	}
 }
 

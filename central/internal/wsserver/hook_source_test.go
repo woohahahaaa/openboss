@@ -10,12 +10,12 @@ import (
 
 func ptr(value int) *int { return &value }
 
-func TestBindSessionSource_binds_only_registered_bridge_with_complete_identity(t *testing.T) {
+func TestBindSessionSource_binds_only_registered_eye_with_complete_identity(t *testing.T) {
 	// Given
 	s := New(Config{})
-	wrong := addTestBridge(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", BridgeID: "host-1_100_200", BridgePID: 100, BridgeStartedAtMs: 200})
-	want := addTestBridge(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201, AgentProcessPID: ptr(777)})
-	source := protocol.HookSource{HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201, AgentProcessPID: ptr(777)}
+	wrong := addTestEye(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", EyeID: "host-1_100_200", EyePID: 100, EyeStartedAtMs: 200})
+	want := addTestEye(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", EyeID: "host-1_101_201", EyePID: 101, EyeStartedAtMs: 201, AgentProcessPID: ptr(777)})
+	source := protocol.HookSource{HostID: "host-1", EyeID: "host-1_101_201", EyePID: 101, EyeStartedAtMs: 201, AgentProcessPID: ptr(777)}
 
 	// When
 	bound := s.BindSessionSource("session-1", "chatgpt", source)
@@ -24,8 +24,8 @@ func TestBindSessionSource_binds_only_registered_bridge_with_complete_identity(t
 	if !bound {
 		t.Fatal("complete registered source must bind")
 	}
-	if got := s.getServingBridge("session-1"); got != want || got == wrong {
-		t.Fatalf("serving bridge = %v, want exact registered bridge", got)
+	if got := s.getPairedEye("session-1"); got != want || got == wrong {
+		t.Fatalf("paired eye = %v, want exact registered eye", got)
 	}
 }
 
@@ -35,25 +35,25 @@ func TestBindSessionSource_disconnectGraceReplaysCandidate(t *testing.T) {
 	active := make(chan string, 1)
 	s := New(Config{OwnerDisconnectDebounceSec: 10, OnActive: func(p protocol.ActivePayload, _ string) { active <- p.SessionID }})
 	s.now = func() time.Time { return now }
-	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201, BridgeProcessId: 10, BridgeInstanceID: "serving-bridge"})
-	candidate := addTestBridge(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", BridgeID: "host-1_102_202", BridgePID: 102, BridgeStartedAtMs: 202, BridgeProcessId: 10, BridgeInstanceID: "candidate"})
+	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", EyeID: "host-1_101_201", EyePID: 101, EyeStartedAtMs: 201, EyeProcessId: 10, EyeInstanceID: "paired-eye"})
+	candidate := addTestEye(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", EyeID: "host-1_102_202", EyePID: 102, EyeStartedAtMs: 202, EyeProcessId: 10, EyeInstanceID: "candidate"})
 	if !s.SelectProcessInGroup("chatgpt", "host-1", 10) {
 		t.Fatal("chatgpt host must be selectable")
 	}
-	source := protocol.HookSource{HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201}
+	source := protocol.HookSource{HostID: "host-1", EyeID: "host-1_101_201", EyePID: 101, EyeStartedAtMs: 201}
 	if !s.BindSessionSource("session-1", "chatgpt", source) {
 		t.Fatal("hook source must bind")
 	}
 
 	// When
-	s.clearServingBridge(servingBridge)
+	s.clearPairedEye(pairedEye)
 	s.dispatch(candidate, activeFrame("session-1"))
 	now = now.Add(11 * time.Second)
-	s.reapServingBridges(now)
+	s.reapPairedEyes(now)
 
 	// Then
-	if got := s.getServingBridge("session-1"); got != candidate {
-		t.Fatalf("serving bridge after hook disconnect grace = %v, want candidate", got)
+	if got := s.getPairedEye("session-1"); got != candidate {
+		t.Fatalf("paired eye after hook disconnect grace = %v, want candidate", got)
 	}
 	if got := <-active; got != "session-1" {
 		t.Fatalf("replayed candidate = %q, want session-1", got)
@@ -65,35 +65,35 @@ func TestBindSessionSource_stableReconnectCancelsGrace(t *testing.T) {
 	now := time.Unix(100, 0)
 	s := New(Config{OwnerDisconnectDebounceSec: 10})
 	s.now = func() time.Time { return now }
-	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201, BridgeProcessId: 10, BridgeInstanceID: "old"})
+	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", EyeID: "host-1_101_201", EyePID: 101, EyeStartedAtMs: 201, EyeProcessId: 10, EyeInstanceID: "old"})
 	if !s.SelectProcessInGroup("chatgpt", "host-1", 10) {
 		t.Fatal("chatgpt host must be selectable")
 	}
-	source := protocol.HookSource{HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201}
+	source := protocol.HookSource{HostID: "host-1", EyeID: "host-1_101_201", EyePID: 101, EyeStartedAtMs: 201}
 	if !s.BindSessionSource("session-1", "chatgpt", source) {
 		t.Fatal("hook source must bind")
 	}
-	s.clearServingBridge(servingBridge)
-	reconnect := addTestBridge(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201, BridgeProcessId: 10, BridgeInstanceID: "new"})
+	s.clearPairedEye(pairedEye)
+	reconnect := addTestEye(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", EyeID: "host-1_101_201", EyePID: 101, EyeStartedAtMs: 201, EyeProcessId: 10, EyeInstanceID: "new"})
 
 	// When
-	s.rebindServingBridge(reconnect)
+	s.rebindPairedEye(reconnect)
 	now = now.Add(11 * time.Second)
-	s.reapServingBridges(now)
+	s.reapPairedEyes(now)
 
 	// Then
-	if got := s.getServingBridge("session-1"); got != reconnect {
-		t.Fatalf("serving bridge after stable reconnect = %v, want reconnect", got)
+	if got := s.getPairedEye("session-1"); got != reconnect {
+		t.Fatalf("paired eye after stable reconnect = %v, want reconnect", got)
 	}
 }
 
-func TestServingBridgeArbitration_concurrentReapBindAndSelectionCompletes(t *testing.T) {
+func TestPairedEyeArbitration_concurrentReapBindAndSelectionCompletes(t *testing.T) {
 	// Given
 	s := New(Config{})
 	now := time.Unix(100, 0)
-	servingBridge := addTestBridge(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201, BridgeProcessId: 10, BridgeInstanceID: "serving-bridge"})
-	s.observe("session-1", servingBridge, observedEvent{kind: protocol.FrameEventActive, active: protocol.ActivePayload{SessionID: "session-1"}})
-	source := protocol.HookSource{HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201}
+	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", EyeID: "host-1_101_201", EyePID: 101, EyeStartedAtMs: 201, EyeProcessId: 10, EyeInstanceID: "paired-eye"})
+	s.observe("session-1", pairedEye, observedEvent{kind: protocol.FrameEventActive, active: protocol.ActivePayload{SessionID: "session-1"}})
+	source := protocol.HookSource{HostID: "host-1", EyeID: "host-1_101_201", EyePID: 101, EyeStartedAtMs: 201}
 	start := make(chan struct{})
 	var workers sync.WaitGroup
 	workers.Add(3)
@@ -103,7 +103,7 @@ func TestServingBridgeArbitration_concurrentReapBindAndSelectionCompletes(t *tes
 		defer workers.Done()
 		<-start
 		for range 100 {
-			s.reapServingBridges(now)
+			s.reapPairedEyes(now)
 		}
 	}()
 	go func() {
@@ -127,14 +127,14 @@ func TestServingBridgeArbitration_concurrentReapBindAndSelectionCompletes(t *tes
 func TestBindSessionSource_rejects_unregistered_identity(t *testing.T) {
 	// Given
 	s := New(Config{})
-	addTestBridge(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", BridgeID: "host-1_100_200", BridgePID: 100, BridgeStartedAtMs: 200})
-	source := protocol.HookSource{HostID: "host-1", BridgeID: "host-1_101_201", BridgePID: 101, BridgeStartedAtMs: 201}
+	addTestEye(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", EyeID: "host-1_100_200", EyePID: 100, EyeStartedAtMs: 200})
+	source := protocol.HookSource{HostID: "host-1", EyeID: "host-1_101_201", EyePID: 101, EyeStartedAtMs: 201}
 
 	// When
 	bound := s.BindSessionSource("session-1", "chatgpt", source)
 
 	// Then
-	if bound || s.getServingBridge("session-1") != nil {
-		t.Fatal("unregistered hook identity must not select an arbitrary bridge")
+	if bound || s.getPairedEye("session-1") != nil {
+		t.Fatal("unregistered hook identity must not select an arbitrary eye")
 	}
 }

@@ -219,26 +219,26 @@ function VersionPanel({
                     <button
                         type="button"
                         className="wg-dbg-entry"
-                        title="表格：合并版 Session Activity Sheet（新窗口）"
-                        aria-label="打开表格（Session Activity Sheet）"
+                        title="sessions：合并版 Session Activity Sheet（新窗口）"
+                        aria-label="打开 sessions（Session Activity Sheet）"
                         onClick={() => {
                             window.open('/debug', '_blank', 'width=1400,height=900');
                         }}
                     >
                         <Table2 size={14} aria-hidden="true" />
-                        <span>表格</span>
+                        <span>sessions</span>
                     </button>
                     <button
                         type="button"
                         className="wg-dbg-entry"
-                        title="调试窗口：Central ↔ EYE/Bridge 调试事件实时查看（新窗口）"
-                        aria-label="打开调试窗口"
+                        title="systemMsg：Central ↔ EYE 调试事件实时查看（新窗口）"
+                        aria-label="打开 systemMsg"
                         onClick={() => {
                             window.open('/debug/console', '_blank', 'width=1400,height=900');
                         }}
                     >
                         <Bug size={14} aria-hidden="true" />
-                        <span>调试窗口</span>
+                        <span>systemMsg</span>
                     </button>
                 </div>
             </div>

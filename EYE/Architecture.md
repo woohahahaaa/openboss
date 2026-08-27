@@ -1,12 +1,12 @@
 # OpenBoss EYE 架构
 
-> **当前状态：已实现。** opencode 宿主已完成迁移并全绿（测试/类型检查/构建），openclaw、workbuddy、chatgpt 宿主迁移在 EYE/<agent>/ 下进行。共享源位于 `EYE/_source/`（manager、protocol、sub-function 契约、manifest 组合），`EYE/_source/plugincheck.ts` 守护三项不变量（sub-function 同名、共享模块与 _source 一致、manifest.json 由 source 组合生成）。旧实现仍保留在 `bridge/` 供参考与回退。
+> **当前状态：已实现。** opencode 宿主已完成迁移并全绿（测试/类型检查/构建），openclaw、workbuddy、chatgpt 宿主迁移在 EYE/<agent>/ 下进行。共享源位于 `EYE/_source/`（manager、protocol、sub-function 契约、manifest 组合），`EYE/_source/plugincheck.ts` 守护三项不变量（sub-function 同名、共享模块与 _source 一致、manifest.json 由 source 组合生成）。迁移期的旧实现已移入 `_legacy/` 存档（installer 跳过下划线前缀目录，不再参与扫描），仅供查阅。
 
-本文描述已确认的未来架构，不表示任何实现已经存在，也不改变当前 `bridge/` 的运行方式。
+本文描述已确认的未来架构，不表示任何实现已经存在，也不涉及 `_legacy/` 存档中的旧实现。
 
 ## 1. 目标与边界
 
-EYE 是 OpenBoss Agent 集成插件的新名称，未来替代旧的公开概念 `Bridge`。迁移期间保留现有的 `bridge/` 目录，不删除旧实现。
+EYE 是 OpenBoss Agent 集成插件的名称。每个 Agent 宿主通过一个配对的 openboss-EYE（paired）实例接入 Central。迁移期的旧实现已移入 `_legacy/` 存档，不再参与扫描或运行。
 
 新增 Agent 时，未来设计只要求：
 
@@ -165,7 +165,7 @@ EYE/
 
 ## 7. Manifest 设计
 
-当前 Central 消费静态的 `bridge/*/manifest.json`。未来 EYE 的安装器 manifest 仍应是静态文件，安装期间不执行 TypeScript。
+当前 Central 消费静态的 `EYE/*/manifest.json`（迁移期存档的旧版位于 `_legacy/*/manifest.json`，installer 跳过下划线前缀目录，不再参与扫描）。安装器 manifest 仍应是静态文件，安装期间不执行 TypeScript。
 
 未来需要区分三层：
 
@@ -189,7 +189,7 @@ Agent 专用覆盖
 
 组合应返回新值，不原地修改共享对象。每个 Agent 可以提供自己的版本和操作列表，覆盖规则必须明确，生成结果必须确定，并由 Central 的真实加载器检查引用文件是否存在。
 
-## 8. 宿主差异与旧 Bridge 兼容
+## 8. 宿主差异与旧版存档（_legacy）
 
 当前目标宿主的加载方式不同：
 
@@ -200,20 +200,20 @@ Agent 专用覆盖
 
 共同契约是 EYE 与 Central 之间的协议，以及 manager 和 Agent 专用动作之间的固定约定，不是假定所有宿主使用相同的加载器。
 
-迁移只改变公开概念和未来的布局，不应立即改变旧协议。已有 Bridge 安装仍应可被检测、使用、报告和移除。`/bridge`、`BridgeID` 及既有安装、检测、卸载契约，在所有支持的宿主完成迁移并验证前保持兼容。初始迁移不得删除 `bridge/`。
+EYE 是唯一主路径：每个宿主通过一个配对的 openboss-EYE（paired）实例接入 Central，身份字段统一为 eye 命名（如 `EyeID`、`eyeInstanceID`），回调路径为 `/api/eye/hook`，installer 根目录为 EYE 根（环境变量 `OPENBOSS_EYE_DIR`）。迁移期的旧实现统一移入 `_legacy/` 存档（installer 跳过下划线前缀目录），不再参与扫描、检测或安装，仅保留可读参考，不保留任何运行或兼容入口。
 
 ## 9. 未来迁移顺序
 
 以下只是未来工作顺序：
 
-1. 冻结当前 Central、Bridge 和 manifest 的可观察行为。
+1. 冻结当前 Central、EYE 和 manifest 的可观察行为。
 2. 定义共享协议、传输、生命周期和 manager。
 3. 定义固定的 `sub-function/` 文件及能力契约。
 4. 迁移一个受控宿主，并验证 import、打包和运行路径。
 5. 为支持、不支持、断连、超时、取消和确认操作增加契约测试。
 6. 实现带类型的 manifest 组合和确定性生成。
-7. 按各宿主差异迁移其入口，保持旧 Bridge 兼容。
-8. 所有支持的安装完成升级并验证后，再评估旧兼容层的移除。
+7. 按各宿主差异迁移其入口，全部收敛到配对的 openboss-EYE。
+8. 所有支持的安装完成升级并验证后，把旧实现移入 `_legacy/` 存档（installer 跳过下划线前缀目录）。
 
 ## 10. 设计规则
 
@@ -223,4 +223,4 @@ Agent 专用覆盖
 - `_source/manager.ts` 是唯一规范源，按 Agent 构建复制或打包，不手工改写。
 - 所有 Agent 使用相同的 sub-function 文件名和相对路径，支持能力可以不同。
 - Central 安装静态 manifest，不在安装期间执行 TypeScript。
-- 旧 Bridge、`bridge/`、`/bridge` 和 `BridgeID` 的兼容性在迁移完成前保留。
+- 旧实现仅存于 `_legacy/` 存档，installer 跳过下划线前缀目录，不作为运行或兼容入口。

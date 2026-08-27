@@ -13,7 +13,7 @@ export interface AgentSettingsModalProps {
     agent: string;
     /** Active processes for this agent — one row per process. Empty when opened standalone. */
     processes?: ProcessSummary[];
-    /** Per-process bridge version, keyed by process pid. */
+    /** Per-process eye version, keyed by process pid. */
     processVersions?: Record<number, string>;
     /** Fallback version when a process has no per-process entry. */
     defaultVersion?: string;
@@ -31,7 +31,7 @@ type DetailState = 'idle' | 'loading' | 'ready' | 'error';
 type ReinstallMode = 'choose' | 'auto' | 'manual';
 
 /**
- * The "open code bridge" plugin manager for one agent, opened from the gear
+ * The openboss-EYE plugin manager for one agent, opened from the gear
  * button on sidebar agent rows.
  *
  * - list: one row per active process, version on the right, always-visible
@@ -159,10 +159,10 @@ export function AgentSettingsModal({
                 cache: 'no-store',
             });
             if (res.ok) {
-                triggerDownload(await res.blob(), `${agent}-bridge.js`);
+                triggerDownload(await res.blob(), `${agent}-eye.js`);
                 setDownloadResult({ ok: true, text: '已开始下载' });
                 push({
-                    text: `${agent} bridge js 已开始下载`,
+                    text: `${agent} eye js 已开始下载`,
                     kind: 'success',
                 });
                 return;
@@ -172,23 +172,23 @@ export function AgentSettingsModal({
             // returned by /api/plugin/detail.
             const d = await fetchPluginDetail(agent);
             if (d?.jsSource) {
-                triggerDownload(new Blob([d.jsSource], { type: 'text/javascript' }), `${agent}-bridge.js`);
+                triggerDownload(new Blob([d.jsSource], { type: 'text/javascript' }), `${agent}-eye.js`);
                 setDownloadResult({ ok: true, text: '已开始下载' });
                 push({
-                    text: `${agent} bridge js 已开始下载`,
+                    text: `${agent} eye js 已开始下载`,
                     kind: 'success',
                 });
                 return;
             }
             setDownloadResult({ ok: false, text: serverMsg });
             push({
-                text: `${agent} bridge js 下载失败：${serverMsg}`,
+                text: `${agent} eye js 下载失败：${serverMsg}`,
                 kind: 'error',
             });
         } catch {
             setDownloadResult({ ok: false, text: '网络错误' });
             push({
-                text: `${agent} bridge js 下载失败：网络错误`,
+                text: `${agent} eye js 下载失败：网络错误`,
                 kind: 'error',
             });
         } finally {
@@ -214,7 +214,7 @@ export function AgentSettingsModal({
                             <span className="wg-kv-value">{detail.version}</span>
                         </div>
                         <div className="wg-kv">
-                            <span className="wg-kv-key">Bridge插件版本</span>
+                            <span className="wg-kv-key">openboss-EYE 插件版本</span>
                             <span className="wg-kv-value">{detail.jsPath}</span>
                         </div>
                         <div className="wg-kv">
@@ -269,7 +269,7 @@ export function AgentSettingsModal({
                             disabled={downloadBusy}
                             onClick={downloadJs}
                         >
-                            <DownloadIcon className="size-4" /> 下载 bridge js
+                            <DownloadIcon className="size-4" /> 下载 eye js
                         </button>
                         {downloadBusy && <div className="wg-agp-loading">下载中…</div>}
                         {downloadResult && (
@@ -278,7 +278,7 @@ export function AgentSettingsModal({
                             </div>
                         )}
                         <div className="wg-note">
-                            请将下载的 bridge js 文件复制到 {agent} 的插件目录中，然后重启 {agent}
+                            请将下载的 eye js 文件复制到 {agent} 的插件目录中，然后重启 {agent}
                             进程使插件生效。
                         </div>
                     </div>

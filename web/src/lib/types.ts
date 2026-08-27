@@ -1,7 +1,7 @@
 // Type shapes returned by the central /api/state endpoint.
-// These mirror central/internal/sheet.Node and wsserver.{ProcessSummary,BridgeSummary}.
+// These mirror central/internal/sheet.Node and wsserver.{ProcessSummary,EyeSummary}.
 
-export type NodeState = 'running' | 'paused' | 'sick' | 'error' | 'deleted' | 'subsession_running' | 'archived';
+export type NodeState = 'running' | 'stopped' | 'sick' | 'error' | 'deleted' | 'subsession_running' | 'archived';
 
 export interface SheetNode {
     sessionID: string;
@@ -16,7 +16,7 @@ export interface SheetNode {
     lastQueryStatus?: string;
     /** Unix seconds of the last reminder send; the idle display restarts from it. */
     lastRemindedAt?: number;
-    pausedAt?: number;
+    stoppedAt?: number;
     sickAt?: number;
     missingAt?: number;
     children?: SheetNode[];
@@ -28,10 +28,10 @@ export interface ProcessSummary {
     hostID: string;
     groupID: string;
     groupingMode: GroupingMode;
-    bridgeCount: number;
+    eyeCount: number;
     startedAtMs: number;
 	version: string;
-    /** Whether the PID is a live process on this machine (false for remote bridges). */
+    /** Whether the PID is a live process on this machine (false for remote eyes). */
     local?: boolean;
     location?: string;
     locationLabel?: string;
@@ -74,9 +74,9 @@ export function hostLabel(location?: string, fallback?: string): string {
     return '远程';
 }
 
-export interface BridgeSummary {
+export interface EyeSummary {
 	agent: string;
-	bridgeID: string;
+	eyeID: string;
 	hostID: string;
 	groupID: string;
 	groupingMode: GroupingMode;
@@ -99,7 +99,7 @@ export interface RuntimeGroupSummary {
 
 /**
  * A single agent software entry as reported by central. Each entry carries
- * every bridge process running for that agent on this machine.
+ * every eye process running for that agent on this machine.
  */
 export interface AgentEntry {
     agent: string;
@@ -109,8 +109,8 @@ export interface AgentEntry {
     selectedPID?: number;
     selectedLocation?: string;
     versions?: Record<string, string>;
-    bridges?: BridgeSummary[];
-    selectedBridges?: BridgeSummary[];
+    eyes?: EyeSummary[];
+    selectedEyes?: EyeSummary[];
     groups?: RuntimeGroupSummary[];
 }
 
@@ -131,7 +131,7 @@ export interface CentralState {
     selectedPID: number;
     selectedLocation?: string;
     versions: Record<string, string>;
-    bridge?: BridgeSummary;
+    eye?: EyeSummary;
 }
 
 // --- Derived UI model -------------------------------------------------------
@@ -145,8 +145,8 @@ export interface AgentInfo {
     selectedPID?: number;
     selectedLocation?: string;
     groups: RuntimeGroupSummary[];
-    bridges: BridgeSummary[];
-    selectedBridges: BridgeSummary[];
+    eyes: EyeSummary[];
+    selectedEyes: EyeSummary[];
 }
 
 // Status helpers — derived state used across the UI.

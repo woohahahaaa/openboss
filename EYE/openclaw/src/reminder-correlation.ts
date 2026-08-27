@@ -2,10 +2,10 @@
 // injected as an embedded agent run keyed by a runId; the hook events that
 // run produces carry the same runId, so this tracker tells the event hook
 // which events are the injected reminder's own echo and must be swallowed —
-// they are emphatically NOT genuine user activity that would revive a paused
+// they are emphatically NOT genuine user activity that would revive a stopped
 // session or reset reminder counters.
 //
-// Ported from bridge/openclaw/src/reminder-correlation.ts; the EYE event hook
+// Ported from _legacy/openclaw/src/reminder-correlation.ts; the EYE event hook
 // (events.ts) consults shouldSuppress before classifying any hook event.
 
 import type { HookCtx, HookOrigin } from "./events.js";

@@ -8,7 +8,7 @@
 // peer-xxx`). We treat that key as the OpenBoss `sessionID` — Central only ever
 // handles it as an opaque string.
 //
-// Ported from bridge/openclaw/src/openclaw.ts, shaped like the EYE OpenCode
+// Ported from _legacy/openclaw/src/openclaw.ts, shaped like the EYE OpenCode
 // adapter: the interface is the subset of OpenCodeAdapter's capabilities that
 // OpenClaw can actually serve, with the types taken from EYE's ./protocol.js
 // (OCSession/OCStatus/Part). OpenClaw has NO session-message-read API, so this
@@ -142,7 +142,7 @@ export class OpenClawRuntimeAdapter implements OpenClawAdapter {
 
   /** Inject a reminder by running one embedded agent turn on the target
    *  session with the reminder text as its prompt. Mirrors the OpenCode
-   *  bridge's promptAsync(noReply: false): the model sees the reminder and
+   *  plugin's promptAsync(noReply: false): the model sees the reminder and
    *  replies in-session. The `runId` is passed through so the reminder's own
    *  echo (same runId on the hook events) can be suppressed by
    *  reminder-correlation.ts instead of being mistaken for real user input. */

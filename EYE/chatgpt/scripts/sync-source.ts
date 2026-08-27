@@ -9,7 +9,6 @@
 //   _source/sub-function/contract.ts  → src/sub-function/contract.ts
 //   _source/manifest/manifest-schema.ts → src/manifest/manifest-schema.ts
 //   _source/manifest/compose-manifest.ts → src/manifest/compose-manifest.ts
-//
 // src/manifest/manifest-source.ts is a HOST file (per-agent manifest
 // definitions) and is never overwritten by this script. The six sub-function
 // implementations are HOST files too (real implementations using the agent
@@ -30,6 +29,9 @@ const FILES: ReadonlyArray<{ from: string; to: string }> = [
   { from: join(source, "sub-function", "contract.ts"), to: join(target, "sub-function", "contract.ts") },
   { from: join(source, "manifest", "manifest-schema.ts"), to: join(target, "manifest", "manifest-schema.ts") },
   { from: join(source, "manifest", "compose-manifest.ts"), to: join(target, "manifest", "compose-manifest.ts") },
+  { from: join(source, "pairing", "by-host.ts"), to: join(target, "pairing", "by-host.ts") },
+  { from: join(source, "pairing", "by-pid.ts"), to: join(target, "pairing", "by-pid.ts") },
+
 ];
 
 for (const file of FILES) {

@@ -16,15 +16,15 @@ function isNotFound(res: SessionTestResult): boolean {
 type ResultNote = { ok: boolean; text: string } | null;
 
 /**
- * 会话详情弹窗的操作行：发送测试消息 + 暂停监控 + 终止会话。
+ * 会话详情弹窗的操作行：发送测试消息 + 停止监控 + 终止会话。
  * 三个动作共用一行；操作结果提示只保留最新一条，显示在行下方。
  */
 export function TestActionsRow({
     node,
-    onPause,
+    onStop,
 }: {
     node: SheetNode;
-    onPause?: (sessionID: string) => void;
+    onStop?: (sessionID: string) => void;
 }) {
     const label = node.sessionName || node.sessionID;
     const { push } = useNotifications();
@@ -53,10 +53,10 @@ export function TestActionsRow({
         setBusy(null);
     };
 
-    const handlePause = () => {
+    const handleStop = () => {
         if (busy) return;
-        onPause?.(node.sessionID);
-        setResult({ ok: true, text: '已暂停监控' });
+        onStop?.(node.sessionID);
+        setResult({ ok: true, text: '已停止监控' });
     };
 
     const handleTerminate = async () => {
@@ -104,9 +104,9 @@ export function TestActionsRow({
                     type="button"
                     className="wg-btn"
                     disabled={busy !== null}
-                    onClick={handlePause}
+                    onClick={handleStop}
                 >
-                    暂停监控
+                    停止监控
                 </button>
                 <button
                     type="button"

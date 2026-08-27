@@ -116,7 +116,7 @@
     background: oklch(0.72 0.18 145);
 }
 
-.wg-dbg-dot-paused {
+.wg-dbg-dot-stopped {
     background: oklch(0.7 0.18 55);
 }
 

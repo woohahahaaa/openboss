@@ -43,21 +43,21 @@ var FRAME = {
   Heartbeat: "heartbeat",
   Unregister: "unregister",
   EventActive: "event.active",
-  EventPause: "event.pause",
+  EventStop: "event.stop",
   EventAbort: "event.abort",
   EventIdle: "event.idle",
   EventDeleted: "event.deleted",
   EventCommand: "event.command",
   EventSessionInfo: "event.session_info",
   ToolBoss: "tool.boss",
-  ToolBossPause: "tool.boss_pause",
+  ToolBossStop: "tool.boss_stop",
   OCSession: "oc.session",
   OCStatus: "oc.status",
   OCAborted: "oc.aborted",
   OCPrompted: "oc.prompted",
   RemindAck: "remind.ack",
   AbortAck: "abort.ack",
-  BossPauseAck: "tool.boss_pause.ack",
+  BossStopAck: "tool.boss_stop.ack",
   Error: "error",
   DebugInfo: "debug.info",
   Welcome: "welcome",
@@ -71,9 +71,9 @@ var FRAME = {
 };
 
 // src/events.ts
-var BOSS_PAUSE_TOOL = "boss_pause";
+var BOSS_STOP_TOOL = "boss_stop";
 var BOSS_COMMAND_PREFIX = "/boss";
-var BOSS_PAUSE_MARKER = "boss_pause";
+var BOSS_STOP_MARKER = "boss_stop";
 var HOLD_RESOLVE_MS = 2000;
 var CLASSIFIED_TTL_MS = 60000;
 var SLOT_TTL_MS = 30 * 60000;
@@ -209,7 +209,7 @@ function makeEventHook(deps) {
     directory
   });
   const chainCache = new Map;
-  const pauseSourceBySession = new Map;
+  const stopSourceBySession = new Map;
   return async ({ event }) => {
     try {
       const rawEvent = event;
@@ -228,18 +228,18 @@ function makeEventHook(deps) {
           return;
         }
       }
-      if ((action.kind === "abort" || action.kind === "idle" || action.kind === "pause" || action.kind === "deleted") && reminderTracker !== undefined) {
+      if ((action.kind === "abort" || action.kind === "idle" || action.kind === "stop" || action.kind === "deleted") && reminderTracker !== undefined) {
         reminderTracker.clearTerminal(payload.sessionID);
       }
       if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
         if (isUserMessage(event)) {
-          const src = pauseSourceBySession.get(payload.sessionID);
+          const src = stopSourceBySession.get(payload.sessionID);
           const mid = userMessageID(event);
           if (src !== undefined && mid !== undefined && src === mid) {
             return;
           }
           suppressor.clear(payload.sessionID);
-          pauseSourceBySession.delete(payload.sessionID);
+          stopSourceBySession.delete(payload.sessionID);
         } else {
           return;
         }
@@ -261,10 +261,10 @@ function makeEventHook(deps) {
       if (action.kind === "idle") {
         suppressor.suppress(payload.sessionID);
       }
-      if (action.kind === "pause") {
+      if (action.kind === "stop") {
         suppressor.suppress(payload.sessionID);
         if (action.sourceMessageID !== undefined) {
-          pauseSourceBySession.set(payload.sessionID, action.sourceMessageID);
+          stopSourceBySession.set(payload.sessionID, action.sourceMessageID);
         }
       }
       const sent = send({
@@ -344,7 +344,7 @@ async function eventActionFor(event, getSession, chainCache) {
       const sessionID = stringOrUndefined(part.sessionID);
       if (sessionID === undefined)
         return;
-      if (stringOrUndefined(part.tool) === BOSS_PAUSE_TOOL)
+      if (stringOrUndefined(part.tool) === BOSS_STOP_TOOL)
         return;
       const toolState = asRecord(part.state);
       if (stringOrUndefined(part.tool) !== undefined && stringOrUndefined(toolState?.status) === "completed") {
@@ -355,14 +355,14 @@ async function eventActionFor(event, getSession, chainCache) {
         return;
       if (stringOrUndefined(part.type) === "text" && part.synthetic !== true) {
         const text = stringOrUndefined(part.text);
-        if (text !== undefined && containsStandalonePauseMarker(text)) {
-          return { kind: "pause", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
+        if (text !== undefined && containsStandaloneStopMarker(text)) {
+          return { kind: "stop", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
         }
         if (text !== undefined && text.startsWith(BOSS_COMMAND_PREFIX) && text.length > BOSS_COMMAND_PREFIX.length) {
           const args = text.slice(BOSS_COMMAND_PREFIX.length).trim();
           if (args.length > 0) {
-            if (args === "pause") {
-              return { kind: "pause", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
+            if (args === "stop") {
+              return { kind: "stop", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
             }
             const ancestors2 = await resolveAncestors(sessionID, getSession, chainCache);
             return ancestors2.length === 0 ? { kind: "command", payload: { sessionID, command: "boss", args } } : { kind: "command", payload: { sessionID, command: "boss", args, ancestors: ancestors2 } };
@@ -449,8 +449,8 @@ function frameTypeFor(action) {
       return FRAME.EventActive;
     case "sessionInfo":
       return FRAME.EventSessionInfo;
-    case "pause":
-      return FRAME.EventPause;
+    case "stop":
+      return FRAME.EventStop;
     case "abort":
       return FRAME.EventAbort;
     case "idle":
@@ -469,16 +469,16 @@ function asRecord(v) {
 function stringOrUndefined(v) {
   return typeof v === "string" && v.length > 0 ? v : undefined;
 }
-function containsStandalonePauseMarker(text) {
+function containsStandaloneStopMarker(text) {
   for (const line of text.split(/\r?\n/)) {
-    if (line.trim().toLowerCase() === BOSS_PAUSE_MARKER)
+    if (line.trim().toLowerCase() === BOSS_STOP_MARKER)
       return true;
   }
   return false;
 }
 
-// src/pause-suppressor.ts
-function makePauseSuppressor(_now = Date.now) {
+// src/stop-suppressor.ts
+function makeStopSuppressor(_now = Date.now) {
   const suppressed = new Set;
   return {
     suppress(sessionID) {
@@ -1027,7 +1027,7 @@ function buildWireRoutes(identity, nowSec) {
         return reply(env, FRAME.RemindAck, {
           sessionID: p.sessionID,
           requestID: env.id ?? p.requestID,
-          bridgeInstanceID: identity.bridgeInstanceID
+          eyeInstanceID: identity.eyeInstanceID
         });
       },
       toUnsupported: unsupportedFrame,
@@ -1046,7 +1046,7 @@ function buildWireRoutes(identity, nowSec) {
         return reply(env, FRAME.AbortAck, {
           sessionID: p.sessionID,
           requestID: env.id ?? p.requestID ?? "",
-          bridgeInstanceID: identity.bridgeInstanceID
+          eyeInstanceID: identity.eyeInstanceID
         });
       },
       toUnsupported: unsupportedFrame,
@@ -1349,12 +1349,12 @@ class EyeManager {
     const identity = this.opts.identity;
     const authToken = this.opts.authToken;
     const payload = {
-      bridgeInstanceID: identity.bridgeInstanceID,
+      eyeInstanceID: identity.eyeInstanceID,
       hostID: identity.hostID,
       groupingMode: identity.groupingMode,
-      bridgePID: identity.bridgePID,
-      bridgeStartedAtMs: identity.bridgeStartedAtMs,
-      bridgeID: identity.bridgeID,
+      eyePID: identity.eyePID,
+      eyeStartedAtMs: identity.eyeStartedAtMs,
+      eyeID: identity.eyeID,
       agent: identity.agent,
       name: identity.name,
       version: identity.version,
@@ -1366,7 +1366,7 @@ class EyeManager {
       abilities: identity.abilities === undefined ? undefined : [...identity.abilities],
       nonce: identity.nonce,
       agentProcessPID: identity.agentProcessPID,
-      bridgeProcessId: identity.bridgeProcessId,
+      eyeProcessId: identity.eyeProcessId,
       parentProcessId: identity.parentProcessId,
       startedAtUnixMs: identity.startedAtUnixMs,
       ...authToken !== undefined && authToken.length > 0 ? { token: authToken } : {}
@@ -1648,16 +1648,16 @@ import { randomUUID } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-function createBridgeRegistrationIdentity(groupingMode) {
+function createEyeRegistrationIdentity(groupingMode) {
   const hostID = readOrCreateHostID();
-  const bridgePID = process.pid;
-  const bridgeStartedAtMs = Date.now() - Math.floor(process.uptime() * 1000);
+  const eyePID = process.pid;
+  const eyeStartedAtMs = Date.now() - Math.floor(process.uptime() * 1000);
   return {
     hostID,
     groupingMode,
-    bridgePID,
-    bridgeStartedAtMs,
-    bridgeID: `${hostID}_${bridgePID}_${bridgeStartedAtMs}`
+    eyePID,
+    eyeStartedAtMs,
+    eyeID: `${hostID}_${eyePID}_${eyeStartedAtMs}`
   };
 }
 function readOrCreateHostID() {
@@ -1693,12 +1693,17 @@ function readOrCreateHostID() {
   }
 }
 
-// src/tools/boss-pause.ts
+// src/pairing/by-host.ts
+function pairByHost() {
+  return "by_host";
+}
+
+// src/tools/boss-stop.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-function makeBossPauseTool(request, suppressor) {
+function makeBossStopTool(request, suppressor) {
   return {
     description: "Tell OpenBoss Central that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Central removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
-` + "如无法调用本工具，请在会话中单独发送一行 `boss_pause`（单独一行，前后无其他文字，桥接也识别为暂停；大小写不敏感）。",
+` + "如无法调用本工具，请在会话中单独发送一行 `boss_stop`（单独一行，前后无其他文字，插件也识别为停止；大小写不敏感）。",
     args: {},
     async execute(_rawArgs, ctx) {
       const sessionID = resolveSessionID(ctx);
@@ -1709,34 +1714,34 @@ function makeBossPauseTool(request, suppressor) {
       };
       const requestID = randomUUID2();
       await requestWithRetry(request, {
-        type: FRAME.ToolBossPause,
+        type: FRAME.ToolBossStop,
         id: requestID,
         ts: Math.floor(Date.now() / 1000),
         payload
-      }, FRAME.BossPauseAck);
+      }, FRAME.BossStopAck);
       suppressor.suppress(sessionID);
-      return { output: "boss: paused" };
+      return { output: "boss: stopped" };
     }
   };
 }
-var MAX_PAUSE_TRIES = 4;
+var MAX_STOP_TRIES = 4;
 var RETRY_BASE_MS = 500;
 async function requestWithRetry(request, env, responseType) {
   let lastError;
-  for (let attempt = 0;attempt < MAX_PAUSE_TRIES; attempt++) {
+  for (let attempt = 0;attempt < MAX_STOP_TRIES; attempt++) {
     try {
       const ack = await request(env, responseType);
-      if (ack.type === FRAME.BossPauseAck)
+      if (ack.type === FRAME.BossStopAck)
         return;
-      lastError = new Error("Central did not acknowledge pause");
+      lastError = new Error("Central did not acknowledge stop");
     } catch (err) {
       lastError = err;
     }
-    if (attempt < MAX_PAUSE_TRIES - 1) {
+    if (attempt < MAX_STOP_TRIES - 1) {
       await new Promise((resolve) => setTimeout(resolve, RETRY_BASE_MS * 2 ** attempt));
     }
   }
-  throw lastError instanceof Error ? new Error(`boss: Central unreachable (${lastError.message}); retry later or send a standalone line "boss_pause"`) : new Error("boss: Central unreachable");
+  throw lastError instanceof Error ? new Error(`boss: Central unreachable (${lastError.message}); retry later or send a standalone line "boss_stop"`) : new Error("boss: Central unreachable");
 }
 function resolveSessionID(ctx) {
   if (ctx.sessionID !== undefined && ctx.sessionID.length > 0)
@@ -1798,7 +1803,7 @@ var EYE_NAME = "EYE";
 var ABILITIES = [
   "events.active",
   "tools.boss",
-  "tools.boss_pause",
+  "tools.boss_stop",
   "oc.session.get",
   "oc.session.list",
   "oc.status.get",
@@ -1809,15 +1814,15 @@ async function OpenBossEyePlugin(input) {
   const bag = new DisposeBag;
   const port = await discoverPort();
   const authToken = readCentralToken();
-  const wsURL = `ws://127.0.0.1:${port}/bridge`;
-  const registration = createBridgeRegistrationIdentity("by_process");
+  const wsURL = `ws://127.0.0.1:${port}/eye`;
+  const registration = createEyeRegistrationIdentity(pairByHost());
   const identity = {
-    bridgeInstanceID: randomUUID3(),
+    eyeInstanceID: randomUUID3(),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
-    bridgePID: registration.bridgePID,
-    bridgeStartedAtMs: registration.bridgeStartedAtMs,
-    bridgeID: registration.bridgeID,
+    eyePID: registration.eyePID,
+    eyeStartedAtMs: registration.eyeStartedAtMs,
+    eyeID: registration.eyeID,
     agent: AGENT_NAME,
     name: EYE_NAME,
     version: EYE_VERSION,
@@ -1828,9 +1833,9 @@ async function OpenBossEyePlugin(input) {
     abilities: [...ABILITIES],
     nonce: randomUUID3(),
     agentProcessPID: process.pid,
-    bridgeProcessId: process.pid,
+    eyeProcessId: process.pid,
     parentProcessId: discoverParentPid(),
-    startedAtUnixMs: registration.bridgeStartedAtMs
+    startedAtUnixMs: registration.eyeStartedAtMs
   };
   const oc = new SdkOpenCodeAdapter(input.client, input.directory);
   const manager = new EyeManager({
@@ -1841,12 +1846,12 @@ async function OpenBossEyePlugin(input) {
   });
   bag.add(() => manager.stop("plugin-dispose"));
   manager.start();
-  const suppressor = makePauseSuppressor();
+  const suppressor = makeStopSuppressor();
   const reminderTracker = makeReminderTracker();
   setOpenCodeHostContext({ adapter: oc, reminderTracker });
   const send = (env) => manager.send(env);
   const bossTool = makeBossTool(send);
-  const bossPauseTool = makeBossPauseTool((env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs), suppressor);
+  const bossStopTool = makeBossStopTool((env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs), suppressor);
   const eventHook = makeEventHook({
     send,
     suppressor,
@@ -1861,7 +1866,7 @@ async function OpenBossEyePlugin(input) {
     },
     tool: {
       boss: bossTool,
-      boss_pause: bossPauseTool
+      boss_stop: bossStopTool
     }
   };
 }

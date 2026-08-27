@@ -7,7 +7,7 @@
 import { FRAME, type BossToolPayload, type Envelope } from "../protocol.js";
 
 /** Narrow context the MCP server hands us. WorkBuddy tool calls are bound to
- *  the bridge's discovered run; fall back to a placeholder when unknown. */
+ *  the plugin's discovered run; fall back to a placeholder when unknown. */
 export interface BossToolContext {
   sessionID: string;
 }

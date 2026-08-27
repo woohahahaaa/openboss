@@ -110,10 +110,10 @@ func waitForPendingClear(t *testing.T, q *Queue, sessionID string) {
 	t.Fatalf("pending %q never cleared", sessionID)
 }
 
-func TestProcessSkipsPausedSession(t *testing.T) {
+func TestProcessSkipsStoppedSession(t *testing.T) {
 	sh := sheet.New(1, nil)
 	sh.UpsertActive("a", nil, 1000)
-	sh.Pause("a", 2000)
+	sh.Stop("a", 2000)
 	n, ok := sh.Find("a")
 	if !ok {
 		t.Fatal("node missing")
@@ -128,7 +128,7 @@ func TestProcessSkipsPausedSession(t *testing.T) {
 
 	select {
 	case got := <-sender.reminds:
-		t.Fatalf("paused session got a reminder: %q", got)
+		t.Fatalf("stopped session got a reminder: %q", got)
 	case <-time.After(200 * time.Millisecond):
 	}
 }
@@ -232,7 +232,7 @@ func TestReminderTextKeepsExistingMetadataAsPlainText(t *testing.T) {
 
 // TestProcessGateWhenMonitoringOff asserts the global monitoring gate drops
 // queued reminders at dispatch time: an item enqueued just before the switch
-// flipped off is not sent to the bridge.
+// flipped off is not sent to the eye.
 func TestProcessGateWhenMonitoringOff(t *testing.T) {
 	sh := sheet.New(1, nil)
 	sh.UpsertActive("a", nil, 1000)

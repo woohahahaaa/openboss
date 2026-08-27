@@ -3,7 +3,7 @@
 // FRAME.ToolBoss to Central so it can update both the in-memory sheet and
 // the persistent overrides file.
 //
-// Ported from bridge/opencode/src/tools/boss.ts; the send function is now
+// Ported from _legacy/opencode/src/tools/boss.ts; the send function is now
 // provided by the EYE manager.
 
 import { FRAME, type BossToolPayload, type Envelope } from "../protocol.js";

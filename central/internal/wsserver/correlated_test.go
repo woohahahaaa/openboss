@@ -8,27 +8,27 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 )
 
-func TestSendToServingBridgeRequestWaitsForReminderAck(t *testing.T) {
+func TestSendToPairedEyeRequestWaitsForReminderAck(t *testing.T) {
 	s := New(Config{})
-	servingBridge := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "serving-bridge"})
+	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
 	if !s.SelectProcess("opencode", 10) {
 		t.Fatal("selection failed")
 	}
-	other := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/b", BridgeInstanceID: "other"})
-	s.setServingBridge("S1", s.active["opencode"][0])
+	other := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/b", EyeInstanceID: "other"})
+	s.setPairedEye("S1", s.active["opencode"][0])
 
 	result := make(chan error, 1)
 	go func() {
-		_, err := s.SendToServingBridgeRequest(context.Background(), "S1", "req-1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-1"})
+		_, err := s.SendToPairedEyeRequest(context.Background(), "S1", "req-1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-1"})
 		result <- err
 	}()
 
-	remind := readFrame(t, servingBridge, "reminder")
+	remind := readFrame(t, pairedEye, "reminder")
 	if remind.ID != "req-1" || remind.Type != protocol.FrameRemind {
 		t.Fatalf("reminder = %+v", remind)
 	}
-	expectSilence(t, other, "non-serving bridge")
-	if err := servingBridge.WriteJSON(protocol.Envelope{
+	expectSilence(t, other, "non-paired eye")
+	if err := pairedEye.WriteJSON(protocol.Envelope{
 		Type:    protocol.FrameRemindAck,
 		ID:      remind.ID,
 		TS:      protocol.Now(),
@@ -41,20 +41,20 @@ func TestSendToServingBridgeRequestWaitsForReminderAck(t *testing.T) {
 	}
 }
 
-func TestSendToServingBridgeRequestReturnsCorrelatedBridgeError(t *testing.T) {
+func TestSendToPairedEyeRequestReturnsCorrelatedEyeError(t *testing.T) {
 	s := New(Config{})
-	servingBridge := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "serving-bridge"})
+	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
 	if !s.SelectProcess("opencode", 10) {
 		t.Fatal("selection failed")
 	}
-	s.setServingBridge("S1", s.active["opencode"][0])
+	s.setPairedEye("S1", s.active["opencode"][0])
 	result := make(chan error, 1)
 	go func() {
-		_, err := s.SendToServingBridgeRequest(context.Background(), "S1", "req-2", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-2"})
+		_, err := s.SendToPairedEyeRequest(context.Background(), "S1", "req-2", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-2"})
 		result <- err
 	}()
-	remind := readFrame(t, servingBridge, "reminder")
-	if err := servingBridge.WriteJSON(protocol.Envelope{
+	remind := readFrame(t, pairedEye, "reminder")
+	if err := pairedEye.WriteJSON(protocol.Envelope{
 		Type:    protocol.FrameError,
 		ID:      remind.ID,
 		TS:      protocol.Now(),
@@ -68,25 +68,25 @@ func TestSendToServingBridgeRequestReturnsCorrelatedBridgeError(t *testing.T) {
 	}
 }
 
-func TestPendingServingBridgeRequestFailsWhenSocketDisconnects(t *testing.T) {
+func TestPendingPairedEyeRequestFailsWhenSocketDisconnects(t *testing.T) {
 	s := New(Config{})
-	servingBridge := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "serving-bridge"})
+	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
 	if !s.SelectProcess("opencode", 10) {
 		t.Fatal("selection failed")
 	}
-	s.setServingBridge("S1", s.active["opencode"][0])
+	s.setPairedEye("S1", s.active["opencode"][0])
 	result := make(chan error, 1)
 	go func() {
-		_, err := s.SendToServingBridgeRequest(context.Background(), "S1", "req-3", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-3"})
+		_, err := s.SendToPairedEyeRequest(context.Background(), "S1", "req-3", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-3"})
 		result <- err
 	}()
-	_ = readFrame(t, servingBridge, "reminder")
-	if err := servingBridge.Close(); err != nil {
-		t.Fatalf("close serving bridge: %v", err)
+	_ = readFrame(t, pairedEye, "reminder")
+	if err := pairedEye.Close(); err != nil {
+		t.Fatalf("close paired eye: %v", err)
 	}
 	select {
 	case err := <-result:
-		if err == nil || err.Error() != "disconnect: bridge disconnected" {
+		if err == nil || err.Error() != "disconnect: eye disconnected" {
 			t.Fatalf("disconnect error = %v", err)
 		}
 	case <-time.After(2 * time.Second):
@@ -96,40 +96,40 @@ func TestPendingServingBridgeRequestFailsWhenSocketDisconnects(t *testing.T) {
 
 func TestPendingRequestIsRemovedAfterContextTimeout(t *testing.T) {
 	s := New(Config{})
-	servingBridge := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "serving-bridge"})
-	s.setServingBridge("S1", s.active["opencode"][0])
+	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
+	s.setPairedEye("S1", s.active["opencode"][0])
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	_, err := s.SendToServingBridgeRequest(ctx, "S1", "req-timeout", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-timeout"})
+	_, err := s.SendToPairedEyeRequest(ctx, "S1", "req-timeout", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-timeout"})
 	if err == nil {
 		t.Fatal("timeout request returned nil error")
 	}
 	if got := len(s.pending); got != 0 {
 		t.Fatalf("pending requests after timeout = %d, want 0", got)
 	}
-	_ = servingBridge
+	_ = pairedEye
 }
 
-func TestBossPauseSendsAckAfterCallback(t *testing.T) {
+func TestBossStopSendsAckAfterCallback(t *testing.T) {
 	called := make(chan string, 1)
-	s := New(Config{OnBossPause: func(p protocol.BossPauseToolPayload) { called <- p.SessionID }})
-	servingBridge := mustRegisterBridge(t, s, protocol.RegisterPayload{Agent: "opencode", BridgeProcessId: 10, ParentProcessId: 20, Directory: "/a", BridgeInstanceID: "serving-bridge"})
+	s := New(Config{OnBossStop: func(p protocol.BossStopToolPayload) { called <- p.SessionID }})
+	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
 	if !s.SelectProcess("opencode", 10) {
 		t.Fatal("selection failed")
 	}
-	if err := servingBridge.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameToolBossPause,
-		ID:      "pause-1",
+	if err := pairedEye.WriteJSON(protocol.Envelope{
+		Type:    protocol.FrameToolBossStop,
+		ID:      "stop-1",
 		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.BossPauseToolPayload{SessionID: "S1"}),
+		Payload: mustMarshal(protocol.BossStopToolPayload{SessionID: "S1"}),
 	}); err != nil {
-		t.Fatalf("pause: %v", err)
+		t.Fatalf("stop: %v", err)
 	}
 	if got := <-called; got != "S1" {
 		t.Fatalf("callback session = %q", got)
 	}
-	ack := readFrame(t, servingBridge, "pause ack")
-	if ack.Type != protocol.FrameBossPauseAck || ack.ID != "pause-1" {
+	ack := readFrame(t, pairedEye, "stop ack")
+	if ack.Type != protocol.FrameBossStopAck || ack.ID != "stop-1" {
 		t.Fatalf("ack = %+v", ack)
 	}
 }

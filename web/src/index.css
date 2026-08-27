@@ -1091,29 +1091,29 @@
     flex: 1;
 }
 
-.wg-serving-bridge {
+.wg-serving-eye {
     margin: 2px 0 16px;
     padding: 10px 0 12px;
     border-bottom: 1px solid var(--border);
 }
-.wg-serving-bridge-head {
+.wg-serving-eye-head {
     display: flex;
     align-items: center;
     gap: 10px;
     margin-bottom: 8px;
 }
-.wg-serving-bridge-state {
+.wg-serving-eye-state {
     padding: 2px 6px;
     border: 1px solid var(--border);
     color: var(--muted-foreground);
     font-size: 11px;
     text-transform: uppercase;
 }
-.wg-serving-bridge-state-connected { color: oklch(0.72 0.18 145); }
-.wg-serving-bridge-state-grace { color: oklch(0.7 0.18 55); }
-.wg-serving-bridge-state-stale { color: var(--destructive); }
+.wg-serving-eye-state-connected { color: oklch(0.72 0.18 145); }
+.wg-serving-eye-state-grace { color: oklch(0.7 0.18 55); }
+.wg-serving-eye-state-stale { color: var(--destructive); }
 .wg-session-id,
-.wg-serving-bridge-value {
+.wg-serving-eye-value {
     display: flex;
     gap: 12px;
     min-width: 0;
@@ -1125,7 +1125,7 @@
 }
 .wg-session-id span { flex: 0 0 78px; }
 .wg-session-id code,
-.wg-serving-bridge-value {
+.wg-serving-eye-value {
     color: var(--foreground);
     overflow-wrap: anywhere;
 }
@@ -1360,7 +1360,7 @@
    3. Internal scrolling: the modal is a flex column; the body flexes and
       scrolls inside the cap (re-asserted here so it survives any future
       CSS reorder). This matters for the tall 全局变量配置 panel and the
-      open code bridge process list.
+      openboss-EYE process list.
    ===================================================================== */
 
 /* 1. Backdrop — gray (~30% lighter than pure black), 20px margin. */
@@ -1389,7 +1389,7 @@
     overflow-y: auto;
 }
 
-/* ---- open code bridge: per-process rows ---- */
+/* ---- openboss-EYE: per-process rows ---- */
 
 .wg-agp-list {
     display: flex;
@@ -1477,7 +1477,7 @@
     text-align: center;
 }
 
-/* ---- open code bridge: sub-views (detail / reinstall / code viewer) ---- */
+/* ---- openboss-EYE: sub-views (detail / reinstall / code viewer) ---- */
 
 .wg-agp-subhead {
     font-size: 12px;
@@ -1777,7 +1777,7 @@
     margin-bottom: 12px;
 }
 
-/* Action row: test-send input + send / pause-monitor / terminate buttons.
+/* Action row: test-send input + send / stop-monitor / terminate buttons.
    The send group and the control group are separated by a vertical divider. */
 .wg-test-actions-row {
     display: flex;

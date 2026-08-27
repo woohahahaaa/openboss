@@ -1,5 +1,5 @@
 // Package poller runs the periodic existence-check loop for the Session
-// Activity Sheet. On every tick it queries the Bridge for each known session,
+// Activity Sheet. On every tick it queries the Eye for each known session,
 // records the result on the sheet, prunes sessions that have failed too many
 // times in a row, advances lastActivityAgo, and hands leaf nodes that have
 // gone quiet to the reminder queue.
@@ -26,20 +26,20 @@ type PollerCfg struct {
 	PollIntervalSec int
 	// ReminderLimit is the maximum number of reminders per session before abort.
 	ReminderLimit int
-	// PauseGraceMin is how long a paused or missing (not_found/archived)
+	// StopGraceMin is how long a stopped or missing (not_found/archived)
 	// session stays on the sheet before eviction, unless new activity or a
 	// successful poll revives it. Stored as minutes; compared against
 	// deadlines tracked in seconds.
-	PauseGraceMin int
+	StopGraceMin int
 	// Concurrency is the number of session queries one batch fires at once.
 	// Batches are paced by BatchIntervalMs, so this is a batch size, not a
 	// hard cap on in-flight requests.
 	Concurrency int
-	// BatchIntervalMs is the wall-clock pause before launching the next batch
+	// BatchIntervalMs is the wall-clock stop before launching the next batch
 	// once the current batch reached Concurrency, regardless of whether the
 	// earlier requests have completed.
 	BatchIntervalMs int
-	// RequestTimeoutSec bounds each bridge request.
+	// RequestTimeoutSec bounds each eye request.
 	RequestTimeoutSec int
 	// MonitorEnabled, when non-nil, is the global monitoring gate (monitor
 	// package): while it reports false the poller skips poll cycles and
@@ -68,7 +68,7 @@ type SheetAPI interface {
 	// MarkPollResult records the outcome of the most recent poll for a node.
 	// ok=true clears the failure counter; ok=false increments it and stores status.
 	MarkPollResult(id, status string, ok bool)
-	// MarkArchived marks a node whose bridge reports it as archived.
+	// MarkArchived marks a node whose eye reports it as archived.
 	MarkArchived(id string)
 	MarkInactivityError(id string)
 	// UpdateSessionName overwrites the dynamic name on a node.
@@ -84,15 +84,15 @@ type SheetAPI interface {
 	RecomputeFrozen()
 }
 
-// BridgeAPI is the narrow view the Poller needs on the connected bridge.
-type BridgeAPI interface {
-	// IsConnected reports whether at least one bridge is currently registered.
+// EyeAPI is the narrow view the Poller needs on the connected eye.
+type EyeAPI interface {
+	// IsConnected reports whether at least one eye is currently registered.
 	// When false the Poller skips the cycle to avoid mass-pruning the sheet
-	// during the design-mandated 1h bridge outage grace period.
+	// during the design-mandated 1h eye outage grace period.
 	IsConnected() bool
-	// RequestSessionGet asks the bridge for a single session by ID. The agent
+	// RequestSessionGet asks the eye for a single session by ID. The agent
 	// names which software owns the session (e.g. "opencode" vs "openclaw") so
-	// the request is routed to that agent's bridge, not a fixed default.
+	// the request is routed to that agent's eye, not a fixed default.
 	RequestSessionGet(ctx context.Context, agent, id string) (*protocol.OCSession, error)
 }
 
@@ -135,7 +135,7 @@ type DecisionRecorder interface {
 // fanning out into repeated reminders.
 type Poller struct {
 	sheet     SheetAPI
-	bridge    BridgeAPI
+	eye       EyeAPI
 	overrides OverridesAPI
 	enqueuer  Enqueuer
 	cfg       PollerCfg
@@ -151,7 +151,7 @@ type Poller struct {
 }
 
 // New builds a Poller with the given dependencies. logf may be nil.
-func New(s SheetAPI, b BridgeAPI, cfg PollerCfg, ov OverridesAPI, eq Enqueuer, logf Logger) *Poller {
+func New(s SheetAPI, b EyeAPI, cfg PollerCfg, ov OverridesAPI, eq Enqueuer, logf Logger) *Poller {
 	if cfg.Agent == "" {
 		cfg.Agent = "opencode"
 	}
@@ -173,12 +173,12 @@ func New(s SheetAPI, b BridgeAPI, cfg PollerCfg, ov OverridesAPI, eq Enqueuer, l
 	if cfg.RequestTimeoutSec <= 0 {
 		cfg.RequestTimeoutSec = 10
 	}
-	if cfg.PauseGraceMin <= 0 {
-		cfg.PauseGraceMin = 5
+	if cfg.StopGraceMin <= 0 {
+		cfg.StopGraceMin = 5
 	}
 	return &Poller{
 		sheet:      s,
-		bridge:     b,
+		eye:        b,
 		overrides:  ov,
 		enqueuer:   eq,
 		cfg:        cfg,
@@ -308,9 +308,9 @@ func reminderAt(n *sheet.Node) time.Time {
 // pollOnce runs a single poll cycle. It is safe to call from a single goroutine
 // only; Run is the canonical caller.
 func (p *Poller) pollOnce(ctx context.Context) {
-	// Skip when no bridge is connected so we do not mass-prune the sheet
-	// during the design-mandated 1h bridge outage grace period.
-	if !p.bridge.IsConnected() {
+	// Skip when no eye is connected so we do not mass-prune the sheet
+	// during the design-mandated 1h eye outage grace period.
+	if !p.eye.IsConnected() {
 		return
 	}
 
@@ -371,7 +371,7 @@ batchLoop:
 				defer wg.Done()
 				reqCtx, cancel := context.WithTimeout(ctx, time.Duration(p.cfg.RequestTimeoutSec)*time.Second)
 				defer cancel()
-				sess, err := p.bridge.RequestSessionGet(reqCtx, agentByID[id], id)
+				sess, err := p.eye.RequestSessionGet(reqCtx, agentByID[id], id)
 				results <- result{id: id, session: sess, err: err}
 			}()
 		}
@@ -434,7 +434,7 @@ batchLoop:
 	}
 
 	// 4) Advance lastActivityAgo, self-heal overrides, and enqueue reminders.
-	//    Eviction is not a separate step: paused/missing sessions are handled
+	//    Eviction is not a separate step: stopped/missing sessions are handled
 	//    in walkAndEnqueue, which removes them once the grace period elapses.
 	//    Parents with a still-running child are frozen: their clock is
 	//    suspended so they do not accumulate quiet time or receive reminders
@@ -466,7 +466,7 @@ func (p *Poller) evaluateNode(n *sheet.Node) {
 	// advancing once the session errors out or drops out of the reconciled
 	// set.
 	if n.State == sheet.StateError || n.State == sheet.StateDeleted || n.State == sheet.StateArchived {
-		if n.LastValidAt > 0 && time.Now().Unix()-n.LastValidAt >= int64(p.cfg.PauseGraceMin)*60 {
+		if n.LastValidAt > 0 && time.Now().Unix()-n.LastValidAt >= int64(p.cfg.StopGraceMin)*60 {
 			p.recordActivityWithSnapshot(n.SessionID, activitylog.ActionTimeoutNoActivity, activitylog.ResultNone, "grace elapsed", activitylog.Snapshot{State: sheet.StateDeleted})
 			p.sheet.Remove(n.SessionID)
 			if clearer, ok := p.activity.(interface{ Clear(string) }); ok {
@@ -479,7 +479,7 @@ func (p *Poller) evaluateNode(n *sheet.Node) {
 		return
 	}
 
-	deadline := n.PausedAt
+	deadline := n.StoppedAt
 	if n.SickAt > deadline {
 		deadline = n.SickAt
 	}
@@ -487,7 +487,7 @@ func (p *Poller) evaluateNode(n *sheet.Node) {
 		deadline = n.MissingAt
 	}
 	if deadline > 0 {
-		if time.Now().Unix()-deadline >= int64(p.cfg.PauseGraceMin)*60 {
+		if time.Now().Unix()-deadline >= int64(p.cfg.StopGraceMin)*60 {
 			p.recordActivityWithSnapshot(n.SessionID, activitylog.ActionTimeoutNoActivity, activitylog.ResultNone, "grace elapsed", activitylog.Snapshot{State: sheet.StateDeleted})
 			p.sheet.Remove(n.SessionID)
 			if clearer, ok := p.activity.(interface{ Clear(string) }); ok {
@@ -531,14 +531,14 @@ func (p *Poller) evaluateNode(n *sheet.Node) {
 
 // EvaluateSession immediately re-evaluates a single session for reminder
 // eligibility, without waiting for the next poll cycle. Central calls this
-// after a bridge-originated state mutation (active, pause, /boss threshold,
-// boss_pause) so a session that just became quiet wakes the existing reminder
+// after an eye-originated state mutation (active, stop, /boss threshold,
+// boss_stop) so a session that just became quiet wakes the existing reminder
 // queue at once. The decision is the same one WalkAndEnqueue would make on
 // the next poll, and the queue's pending set deduplicates across both paths,
 // so an already-pending session is not enqueued twice. Sessions removed from
 // the sheet are no-ops.
 func (p *Poller) EvaluateSession(sessionID string) {
-	// The event-driven evaluation path (called from activity/command/pause
+	// The event-driven evaluation path (called from activity/command/stop
 	// handlers and the deadline timer) is part of the global monitoring
 	// machinery: while monitoring is off, no quiet evaluation or reminder
 	// enqueue happens.
@@ -556,10 +556,10 @@ func (p *Poller) EvaluateSession(sessionID string) {
 
 // WalkAndEnqueue performs a depth-first walk: children first, then the node.
 // At each node it advances lastActivityAgo, self-heals the override, and if
-// the node qualifies as a quiet leaf, hands it to the reminder queue. Paused
+// the node qualifies as a quiet leaf, hands it to the reminder queue. Stopped
 // and missing (not_found/archived) nodes are never reminded; they are evicted
 // once the grace period has elapsed, unless activity or a successful poll
-// revived them (which cleared PausedAt/MissingAt). Nodes marked Frozen by
+// revived them (which cleared StoppedAt/MissingAt). Nodes marked Frozen by
 // RecomputeFrozen — parents still waiting on a running child — are left
 // untouched: their children are processed below this call, so the only effect is
 // that the parent's idle clock is suspended.
@@ -623,7 +623,7 @@ func (p *Poller) recordActivityWithSnapshot(sessionID, action, result, detail st
 
 func hasLiveChildren(children []*sheet.Node) bool {
 	for _, child := range children {
-		if child != nil && (child.State == sheet.StateRunning || (child.State == "" && child.PausedAt == 0 && child.SickAt == 0 && child.MissingAt == 0)) {
+		if child != nil && (child.State == sheet.StateRunning || (child.State == "" && child.StoppedAt == 0 && child.SickAt == 0 && child.MissingAt == 0)) {
 			return true
 		}
 	}

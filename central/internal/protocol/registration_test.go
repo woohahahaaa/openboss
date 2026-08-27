@@ -40,20 +40,20 @@ func TestGroupingModeForAgent_returns_by_process_for_unknown_agent(t *testing.T)
 	}
 }
 
-func TestDeriveBridgeID_joins_business_identity_fields(t *testing.T) {
+func TestDeriveEyeID_joins_business_identity_fields(t *testing.T) {
 	// Given
-	identity := BridgeIdentity{
-		HostID:            HostID("host-7"),
-		BridgePID:         4312,
-		BridgeStartedAtMs: 1_731_302_400_123,
+	identity := EyeIdentity{
+		HostID:         HostID("host-7"),
+		EyePID:         4312,
+		EyeStartedAtMs: 1_731_302_400_123,
 	}
 
 	// When
-	got := DeriveBridgeID(identity)
+	got := DeriveEyeID(identity)
 
 	// Then
-	want := BridgeID("host-7_4312_1731302400123")
+	want := EyeID("host-7_4312_1731302400123")
 	if got != want {
-		t.Fatalf("DeriveBridgeID() = %q, want %q", got, want)
+		t.Fatalf("DeriveEyeID() = %q, want %q", got, want)
 	}
 }

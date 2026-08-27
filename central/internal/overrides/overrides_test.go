@@ -65,7 +65,7 @@ func TestCleanupTriggersPastCapacity(t *testing.T) {
 	}
 
 	now := int64(1_700_000_000)
-	stale := now - int64((3 * 24 * time.Hour) / time.Second)
+	stale := now - int64((3*24*time.Hour)/time.Second)
 	for i := 0; i < Capacity; i++ {
 		if err := s.Set(sessionIDFor(i), 300, stale); err != nil {
 			t.Fatalf("seed Set: %v", err)

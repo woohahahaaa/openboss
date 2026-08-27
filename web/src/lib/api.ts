@@ -16,11 +16,11 @@ export interface ConfigSnapshot {
     reminderText: string;
 }
 
-/** One detected agent bridge plugin, as reported by /api/plugins. */
+/** One detected agent eye plugin, as reported by /api/plugins. */
 export interface PluginInfo {
     /** Agent software name (e.g. "opencode"). */
     name: string;
-    /** Plugin file display name (manifest expectedName, e.g. "opencode-bridge.js"). */
+    /** Plugin file display name (manifest expectedName, e.g. "opencode-eye.js"). */
     pluginName?: string;
     status: string;
     version: string;
@@ -29,7 +29,7 @@ export interface PluginInfo {
     bundlePath?: string;
 }
 
-/** GET /api/plugins — the list of bridge plugins found installed on disk. */
+/** GET /api/plugins — the list of eye plugins found installed on disk. */
 export async function fetchPlugins(): Promise<PluginInfo[]> {
     try {
         const res = await fetch('/api/plugins', { cache: 'no-store' });
@@ -93,7 +93,7 @@ export async function resetConfig(
     }
 }
 
-// --- Agent bridge plugin -----------------------------------------------------
+// --- Agent eye plugin -------------------------------------------------------
 // Backed by central's /api/plugin/detail and /api/plugin/install endpoints
 // (being built in parallel; the frontend only calls the documented URLs).
 
@@ -177,7 +177,7 @@ export async function installPlugin(
     }
 }
 
-// --- Session test (bridge test harness) --------------------------------------
+// --- Session test (eye test harness) ----------------------------------------
 // Backed by central's /api/session/test/* endpoints (being built in parallel;
 // the frontend only calls the documented URLs).
 
@@ -189,13 +189,13 @@ export interface SessionTestEntry {
     readonly action: string;
     readonly result: string;
     readonly state: string;
-    readonly servingBridge?: ServingBridge;
+    readonly servingEye?: ServingEye;
 }
 
-export interface ServingBridge {
+export interface ServingEye {
     readonly agent?: string;
     readonly hostID?: string;
-    readonly bridgeID?: string;
+    readonly eyeID?: string;
     readonly pid?: number;
     /** Connection location: "local" or "lan:<ip>". */
     readonly location?: string;
@@ -354,7 +354,7 @@ export async function restartCentral(): Promise<{ ok: boolean; message: string }
 // frontend only calls the documented URLs). Mirrors EYE/Debug.md: only EYE
 // plugin get/send actions plus the relevant Central↔EYE interaction.
 
-/** Direction of a debug event relative to the EYE/Bridge boundary. */
+/** Direction of a debug event relative to the EYE/Central boundary. */
 export type DebugDirection = 'in' | 'out' | 'central';
 
 /** Event class: a protocol frame, a Central command, a result, or a debug.info message. */
@@ -370,7 +370,7 @@ export interface DebugEvent {
     readonly direction: DebugDirection;
     readonly kind: DebugEventKind;
     readonly sessionID: string;
-    readonly bridgeID: string;
+    readonly eyeID: string;
     readonly agent: string;
     readonly event: string;
     readonly result: DebugEventResult;
@@ -508,7 +508,7 @@ function normalizeDebugEvent(raw: unknown): DebugEvent | null {
         direction,
         kind,
         sessionID: typeof o.sessionID === 'string' ? o.sessionID : '',
-        bridgeID: typeof o.bridgeID === 'string' ? o.bridgeID : '',
+        eyeID: typeof o.eyeID === 'string' ? o.eyeID : '',
         agent: typeof o.agent === 'string' ? o.agent : '',
         event: typeof o.event === 'string' ? o.event : '',
         result,
@@ -678,7 +678,7 @@ export function useDebugStream(enabled: boolean): UseDebugStreamResult {
 /**
  * POST /api/process/control — terminate or restart a live agent process from
  * the agent settings list. The backend verifies the PID belongs to the agent's
- * active processes, so this can only affect OpenBoss-managed bridges.
+ * active processes, so this can only affect OpenBoss-managed eyes.
  */
 export async function processControl(
     agent: string,

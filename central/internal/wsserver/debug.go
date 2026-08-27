@@ -2,7 +2,7 @@
 //
 // Everything here is strictly observational. The capture hooks run at points
 // where Central already makes its routing/decision choices and only record
-// what happened; they never alter selection, serving-bridge ownership,
+// what happened; they never alter selection, paired-eye ownership,
 // debounce, takeover, routing, or any other business state. When the debug
 // log is nil or capture is disabled, every helper is a no-op, and the log's
 // Append never blocks the dispatch path.
@@ -42,12 +42,12 @@ func connAgent(c *conn) string {
 	return c.agent
 }
 
-// connBridgeID returns the stable bridge identity of a connection, or "".
-func connBridgeID(c *conn) string {
+// connEyeID returns the stable eye identity of a connection, or "".
+func connEyeID(c *conn) string {
 	if c == nil || c.register == nil {
 		return ""
 	}
-	return summaryBridgeID(c.register)
+	return summaryEyeID(c.register)
 }
 
 // payloadSessionID probes a sessionID out of a raw payload without decoding
@@ -79,7 +79,7 @@ func (s *Server) captureInbound(c *conn, env protocol.Envelope) {
 		TS:        time.Now().UnixMilli(),
 		Direction: debuglog.DirIn,
 		Agent:     connAgent(c),
-		BridgeID:  connBridgeID(c),
+		EyeID:     connEyeID(c),
 		Event:     env.Type,
 	}
 	if env.Type == protocol.FrameDebugInfo {
@@ -139,16 +139,16 @@ func frameDetail(env protocol.Envelope) string {
 		}
 	case protocol.FrameRemindAck, protocol.FrameAbortAck:
 		var probe struct {
-			BridgeInstanceID string `json:"bridgeInstanceID"`
+			EyeInstanceID string `json:"eyeInstanceID"`
 		}
 		if json.Unmarshal(env.Payload, &probe) == nil {
-			return probe.BridgeInstanceID
+			return probe.EyeInstanceID
 		}
 	}
 	return ""
 }
 
-// captureCommandOut records Central routing a command to a serving bridge
+// captureCommandOut records Central routing a command to a paired eye
 // (Debug.md §6 item 3: "Central 是否发出了请求"). It fires once the routing
 // decision has passed selection, next to the write, and never influences the
 // decision itself.
@@ -161,7 +161,7 @@ func (s *Server) captureCommandOut(c *conn, sessionID, frameType string) {
 		Direction: debuglog.DirOut,
 		Kind:      debuglog.KindCommand,
 		SessionID: sessionID,
-		BridgeID:  connBridgeID(c),
+		EyeID:     connEyeID(c),
 		Agent:     connAgent(c),
 		Event:     commandEventName(frameType),
 	})
@@ -179,7 +179,7 @@ func (s *Server) captureResult(c *conn, sessionID, frameType, result, detail str
 		Direction: debuglog.DirCentral,
 		Kind:      debuglog.KindResult,
 		SessionID: sessionID,
-		BridgeID:  connBridgeID(c),
+		EyeID:     connEyeID(c),
 		Agent:     connAgent(c),
 		Event:     commandEventName(frameType),
 		Result:    result,
@@ -198,7 +198,7 @@ func (s *Server) captureVersionGate(c *conn, p protocol.RegisterPayload, event, 
 		TS:        time.Now().UnixMilli(),
 		Direction: debuglog.DirIn,
 		Kind:      debuglog.KindVersionGate,
-		BridgeID:  connBridgeID(c),
+		EyeID:     connEyeID(c),
 		Agent:     p.Agent,
 		Event:     event,
 		Result:    debuglog.ResultFailure,

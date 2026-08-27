@@ -1,19 +1,19 @@
 // Minimal MCP (Model Context Protocol) stdio server exposing two tools:
 //   - boss:        set the OpenBoss quiet threshold (in minutes) for a session.
-//   - boss_pause:  tell Central the session is done / blocked on user input.
+//   - boss_stop:  tell Central the session is done / blocked on user input.
 //
 // We implement the protocol inline rather than depend on
-// @modelcontextprotocol/sdk because the bridge only ships two tools — the
+// @modelcontextprotocol/sdk because the plugin only ships two tools — the
 // dependency cost outweighs the ~90 lines of JSON-RPC plumbing (the protocol
 // is JSON-RPC 2.0 over stdio; see https://modelcontextprotocol.io).
 //
 // ChatGPT desktop (Codex host) spawns this process as a STDIO MCP child from
 // the plugin's .mcp.json. The same process owns the WebSocket to OpenBoss
 // Central through the shared EYE manager; tool calls translate to frames
-// pushed through it. Ported from bridge/chatgpt/src/chatgpt-mcp.ts.
+// pushed through it. Ported from _legacy/chatgpt/src/chatgpt-mcp.ts.
 
 import { randomUUID } from "node:crypto";
-import { FRAME, type BossPauseAckPayload, type Envelope, type FrameType } from "./protocol.js";
+import { FRAME, type BossStopAckPayload, type Envelope, type FrameType } from "./protocol.js";
 import { resolveActiveSessionID } from "./chatgpt.js";
 
 /** Best-effort frame send returning whether the socket delivered it. */
@@ -28,8 +28,8 @@ export type RequestFrame = <P>(
 export interface McpServerOptions {
   send: SendFrame;
   request: RequestFrame;
-  /** How long to wait for Central to ack a boss_pause before giving up. */
-  pauseAckTimeoutMs?: number;
+  /** How long to wait for Central to ack a boss_stop before giving up. */
+  stopAckTimeoutMs?: number;
 }
 
 export interface McpServer {
@@ -38,7 +38,7 @@ export interface McpServer {
 }
 
 const PROTOCOL_VERSION = "2024-11-05";
-const SERVER_INFO = { name: "boss-bridge", version: "0.1.0" };
+const SERVER_INFO = { name: "openboss-eye", version: "0.1.0" };
 
 const TOOL_BOSS = {
   name: "boss",
@@ -63,14 +63,14 @@ const TOOL_BOSS = {
   },
 };
 
-const TOOL_BOSS_PAUSE = {
-  name: "boss_pause",
+const TOOL_BOSS_STOP = {
+  name: "boss_stop",
   description:
     "Tell OpenBoss Central that this session (and any child sessions it " +
     "spawned) are finished or blocked on user input. Central removes the " +
     "session from the activity sheet; the per-session threshold override " +
     "is preserved so the next rebuild uses the same value.\n" +
-    "USER SHORTCUT: if the user types 'boss_pause' alone on a line, " +
+    "USER SHORTCUT: if the user types 'boss_stop' alone on a line, " +
     "interpret that as a request to call this tool with no arguments.",
   inputSchema: {
     type: "object",
@@ -96,7 +96,7 @@ interface JsonRpcResponse {
 export function startMcpServer(opts: McpServerOptions): McpServer {
   const send = opts.send;
   const request = opts.request;
-  const pauseAckTimeoutMs = opts.pauseAckTimeoutMs ?? 10_000;
+  const stopAckTimeoutMs = opts.stopAckTimeoutMs ?? 10_000;
 
   let buffer = "";
   let protocolReady = false;
@@ -139,7 +139,7 @@ export function startMcpServer(opts: McpServerOptions): McpServer {
         write({
           jsonrpc: "2.0",
           id,
-          result: { tools: [TOOL_BOSS, TOOL_BOSS_PAUSE] },
+          result: { tools: [TOOL_BOSS, TOOL_BOSS_STOP] },
         });
         return;
       }
@@ -153,8 +153,8 @@ export function startMcpServer(opts: McpServerOptions): McpServer {
             write({ jsonrpc: "2.0", id, result });
             return;
           }
-          if (name === "boss_pause") {
-            const result = await handleBossPause(send, request, pauseAckTimeoutMs);
+          if (name === "boss_stop") {
+            const result = await handleBossStop(send, request, stopAckTimeoutMs);
             write({ jsonrpc: "2.0", id, result });
             return;
           }
@@ -214,7 +214,7 @@ async function handleBoss(
   const minutes = parseMinutes(args.minutes);
   const sessionID = resolveActiveSessionID();
   const ts = Math.floor(Date.now() / 1000);
-  // ChatGPT exposes no SSE activity stream for the bridge to observe, so a
+  // ChatGPT exposes no SSE activity stream for the plugin to observe, so a
   // tool call is the only activity signal we can forward. Report it as agent
   // tool activity (tool=true) first: Central's EnsureFor creates the session
   // node in the activity sheet, marking it as a ChatGPT session.
@@ -233,7 +233,7 @@ async function handleBoss(
   };
 }
 
-async function handleBossPause(
+async function handleBossStop(
   send: SendFrame,
   request: RequestFrame,
   timeoutMs: number,
@@ -241,7 +241,7 @@ async function handleBossPause(
   const sessionID = resolveActiveSessionID();
   const requestID = randomUUID();
   const ts = Math.floor(Date.now() / 1000);
-  // Surface the session in the activity sheet before pausing so the pause
+  // Surface the session in the activity sheet before pausing so the stop
   // lands on a visible node (same no-SSE rationale as handleBoss).
   send({
     type: FRAME.EventActive,
@@ -250,24 +250,24 @@ async function handleBossPause(
   });
   const ack = await request<{ sessionID: string }>(
     {
-      type: FRAME.ToolBossPause,
+      type: FRAME.ToolBossStop,
       id: requestID,
       ts,
       payload: {
         sessionID,
-        ...(nonEmpty(process.env["OPENBOSS_BRIDGE_DIRECTORY"])
-          ? { directory: process.env["OPENBOSS_BRIDGE_DIRECTORY"] }
+        ...(nonEmpty(process.env["OPENBOSS_EYE_DIRECTORY"])
+          ? { directory: process.env["OPENBOSS_EYE_DIRECTORY"] }
           : {}),
       },
     },
-    FRAME.BossPauseAck,
+    FRAME.BossStopAck,
     timeoutMs,
   );
-  const acked = ack !== undefined && (ack as Envelope<BossPauseAckPayload>).type === FRAME.BossPauseAck;
+  const acked = ack !== undefined && (ack as Envelope<BossStopAckPayload>).type === FRAME.BossStopAck;
   if (!acked) {
-    throw new Error("boss: Central did not acknowledge pause");
+    throw new Error("boss: Central did not acknowledge stop");
   }
-  return { content: [{ type: "text", text: "boss: paused" }] };
+  return { content: [{ type: "text", text: "boss: stopped" }] };
 }
 
 function parseMinutes(value: unknown): number {

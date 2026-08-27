@@ -15,21 +15,21 @@ hdr "Toolchain"
 
 hdr "Build"
 (cd central && go build ./...)        && ok "central compiles"   || fail "central build failed"
-(cd bridge/opencode && bun run typecheck) && ok "opencode bridge typechecks" || fail "opencode bridge typecheck failed"
-(cd bridge/openclaw && npm run typecheck) && ok "openclaw bridge typechecks"  || fail "openclaw bridge typecheck failed"
+(cd EYE/opencode && bun run typecheck) && ok "opencode EYE typechecks" || fail "opencode EYE typecheck failed"
+(cd EYE/openclaw && npm run typecheck) && ok "openclaw EYE typechecks"  || fail "openclaw EYE typecheck failed"
 
 hdr "Repository layout"
-for d in central bridge shared; do
+for d in central EYE shared; do
   [[ -d "$d" ]] && ok "$d/" || fail "$d missing"
 done
-for d in bridge/opencode bridge/openclaw; do
+for d in EYE/opencode EYE/openclaw; do
   [[ -d "$d" ]] && ok "$d/" || fail "$d missing"
 done
-for d in bridge/opencode/plugin bridge/openclaw/plugin; do
+for d in EYE/opencode/plugin EYE/openclaw/plugin; do
   [[ -d "$d" ]] && ok "$d/" || fail "$d missing"
 done
-[[ -f bridge/opencode/manifest.json ]] && ok "bridge/opencode/manifest.json" || fail "opencode manifest missing"
-[[ -f bridge/openclaw/manifest.json ]] && ok "bridge/openclaw/manifest.json" || fail "openclaw manifest missing"
+[[ -f EYE/opencode/manifest.json ]] && ok "EYE/opencode/manifest.json" || fail "opencode manifest missing"
+[[ -f EYE/openclaw/manifest.json ]] && ok "EYE/openclaw/manifest.json" || fail "openclaw manifest missing"
 
 hdr "Design doc presence"
 [[ -f design.md ]] && ok "design.md present" || fail "design.md missing"

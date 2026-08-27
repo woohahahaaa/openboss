@@ -48,8 +48,8 @@ func exportedName(key string) string {
 		return "OwnerDisconnectDebounceSec"
 	case "ownerObservationStaleSec":
 		return "OwnerObservationStaleSec"
-	case "pauseGraceMin":
-		return "PauseGraceMin"
+	case "stopGraceMin":
+		return "StopGraceMin"
 	case "port":
 		return "Port"
 	}
@@ -118,7 +118,7 @@ func TestLoadFromPreservesCustomReminderText(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/config.json"
 	custom := "custom reminder without placeholders"
-	if err := writeTestConfig(path, `{"quietDefaultMin":1,"reminderLimit":7,"pollIntervalSec":30,"pauseGraceMin":300,"port":18799,"reminderText":"`+custom+`"}`); err != nil {
+	if err := writeTestConfig(path, `{"quietDefaultMin":1,"reminderLimit":7,"pollIntervalSec":30,"stopGraceMin":300,"port":18799,"reminderText":"`+custom+`"}`); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadFrom(path)

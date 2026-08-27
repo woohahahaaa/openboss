@@ -1,5 +1,5 @@
 // Package protocol defines the WebSocket frame types shared between Central
-// and Bridge. The protocol is documented in shared/protocol.md.
+// and Eye. The protocol is documented in shared/protocol.md.
 package protocol
 
 import (
@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// GroupingMode controls which identity scope Central uses for a bridge.
+// GroupingMode controls which identity scope Central uses for an eye.
 type GroupingMode string
 
 const (
@@ -29,81 +29,81 @@ func GroupingModeForAgent(agent string) GroupingMode {
 }
 
 type HostID string
-type BridgeID string
+type EyeID string
 
-// BridgeIdentity contains the stable identity inputs for one bridge process.
-type BridgeIdentity struct {
-	HostID            HostID
-	BridgePID         int
-	BridgeStartedAtMs int64
+// EyeIdentity contains the stable identity inputs for one eye process.
+type EyeIdentity struct {
+	HostID         HostID
+	EyePID         int
+	EyeStartedAtMs int64
 }
 
-// HookSource identifies the bridge that produced a lifecycle HTTP hook. Hook
-// processes are independent from bridge WebSocket processes, so Central treats
-// this as a claim until it exactly matches a registered bridge.
+// HookSource identifies the eye that produced a lifecycle HTTP hook. Hook
+// processes are independent from eye WebSocket processes, so Central treats
+// this as a claim until it exactly matches a registered eye.
 type HookSource struct {
-	HostID            HostID   `json:"hostID,omitempty"`
-	BridgeID          BridgeID `json:"bridgeID,omitempty"`
-	SourceBridgeID    BridgeID `json:"sourceBridgeID,omitempty"`
-	BridgePID         int      `json:"bridgePID,omitempty"`
-	BridgeStartedAtMs int64    `json:"bridgeStartedAtMs,omitempty"`
-	AgentProcessPID   *int     `json:"agentProcessPID,omitempty"`
+	HostID          HostID `json:"hostID,omitempty"`
+	EyeID           EyeID  `json:"eyeID,omitempty"`
+	SourceEyeID     EyeID  `json:"sourceEyeID,omitempty"`
+	EyePID          int    `json:"eyePID,omitempty"`
+	EyeStartedAtMs  int64  `json:"eyeStartedAtMs,omitempty"`
+	AgentProcessPID *int   `json:"agentProcessPID,omitempty"`
 }
 
-// RegisteredBridgeID returns the explicitly named source bridge, accepting
-// sourceBridgeID as the backwards-compatible alias.
-func (s HookSource) RegisteredBridgeID() BridgeID {
-	if s.BridgeID != "" {
-		return s.BridgeID
+// RegisteredEyeID returns the explicitly named source eye, accepting
+// sourceEyeID as the backwards-compatible alias.
+func (s HookSource) RegisteredEyeID() EyeID {
+	if s.EyeID != "" {
+		return s.EyeID
 	}
-	return s.SourceBridgeID
+	return s.SourceEyeID
 }
 
 // IsComplete reports whether a hook source has all fields needed to verify its
-// claimed bridge identity against a WebSocket registration.
+// claimed eye identity against a WebSocket registration.
 func (s HookSource) IsComplete() bool {
-	return s.HostID != "" && s.RegisteredBridgeID() != "" && s.BridgePID > 0 && s.BridgeStartedAtMs > 0
+	return s.HostID != "" && s.RegisteredEyeID() != "" && s.EyePID > 0 && s.EyeStartedAtMs > 0
 }
 
 // HasClaim distinguishes a legacy hook from an incomplete or unverified source
-// assertion, which must not fall back to arbitrary bridge metadata.
+// assertion, which must not fall back to arbitrary eye metadata.
 func (s HookSource) HasClaim() bool {
-	return s.HostID != "" || s.BridgeID != "" || s.SourceBridgeID != "" || s.BridgePID > 0 || s.BridgeStartedAtMs > 0 || s.AgentProcessPID != nil
+	return s.HostID != "" || s.EyeID != "" || s.SourceEyeID != "" || s.EyePID > 0 || s.EyeStartedAtMs > 0 || s.AgentProcessPID != nil
 }
 
-// DeriveBridgeID deterministically identifies a bridge process on a host.
-func DeriveBridgeID(identity BridgeIdentity) BridgeID {
-	return BridgeID(fmt.Sprintf("%s_%d_%d", identity.HostID, identity.BridgePID, identity.BridgeStartedAtMs))
+// DeriveEyeID deterministically identifies an eye process on a host.
+func DeriveEyeID(identity EyeIdentity) EyeID {
+	return EyeID(fmt.Sprintf("%s_%d_%d", identity.HostID, identity.EyePID, identity.EyeStartedAtMs))
 }
 
 // Direction constants are used as the "type" field of every frame envelope.
 const (
-	// Bridge → Central
+	// Eye → Central
 	FrameRegister         = "register"
 	FrameHeartbeat        = "heartbeat"
 	FrameUnregister       = "unregister"
 	FrameEventActive      = "event.active"
-	FrameEventPause       = "event.pause"
+	FrameEventStop        = "event.stop"
 	FrameEventAbort       = "event.abort"
 	FrameEventIdle        = "event.idle"
 	FrameEventDeleted     = "event.deleted"
 	FrameEventCommand     = "event.command"
 	FrameEventSessionInfo = "event.session_info"
 	FrameToolBoss         = "tool.boss"
-	FrameToolBossPause    = "tool.boss_pause"
+	FrameToolBossStop     = "tool.boss_stop"
 	FrameOCSession        = "oc.session"
 	FrameOCStatus         = "oc.status"
 	FrameOCAborted        = "oc.aborted"
 	FrameOCPrompted       = "oc.prompted"
 	FrameRemindAck        = "remind.ack"
 	FrameAbortAck         = "abort.ack"
-	FrameBossPauseAck     = "tool.boss_pause.ack"
+	FrameBossStopAck      = "tool.boss_stop.ack"
 	FrameError            = "error"
 	// FrameDebugInfo is the EYE → Central diagnostic frame (EYE/Debug.md §4):
 	// additive, opt-in, and carrying no business state.
 	FrameDebugInfo = "debug.info"
 
-	// Central → Bridge
+	// Central → Eye
 	FrameWelcome      = "welcome"
 	FrameRemind       = "remind"
 	FrameAbort        = "abort"
@@ -122,7 +122,7 @@ type Envelope struct {
 	Payload json.RawMessage `json:"payload"`
 }
 
-// RegisterPayload is sent by Bridge on connect.
+// RegisterPayload is sent by Eye on connect.
 type RegisterPayload struct {
 	// Token is the shared OpenBoss auth token read from
 	// ~/.openboss/central-token. New-style plugins carry it so Central can
@@ -131,26 +131,26 @@ type RegisterPayload struct {
 	// Name is the plugin identity the register frame claims. Central's sealed
 	// compatibility policy (pluginpolicy) requires it to exactly equal the
 	// policy name, and its Version to be >= the policy's minCompatible.
-	Name              string       `json:"name"`
-	BridgeInstanceID  string       `json:"bridgeInstanceID"`
-	HostID            HostID       `json:"hostID"`
-	GroupingMode      GroupingMode `json:"groupingMode"`
-	BridgePID         int          `json:"bridgePID"`
-	BridgeStartedAtMs int64        `json:"bridgeStartedAtMs"`
-	BridgeID          BridgeID     `json:"bridgeID"`
-	Agent             string       `json:"agent,omitempty"`
-	Version           string       `json:"version"`
-	Project           string       `json:"project,omitempty"`
-	Directory         string       `json:"directory,omitempty"`
-	Worktree          string       `json:"worktree,omitempty"`
-	ServerURL         string       `json:"serverUrl,omitempty"`
-	OpenCodeVersion   string       `json:"opencodeVersion,omitempty"`
-	Abilities         []string     `json:"abilities,omitempty"`
-	Nonce             string       `json:"nonce,omitempty"`
-	BridgeProcessId   int          `json:"bridgeProcessId,omitempty"`
-	ParentProcessId   int          `json:"parentProcessId,omitempty"`
-	StartedAtUnixMs   int64        `json:"startedAtUnixMs,omitempty"`
-	AgentProcessPID   *int         `json:"agentProcessPID,omitempty"`
+	Name            string       `json:"name"`
+	EyeInstanceID   string       `json:"eyeInstanceID"`
+	HostID          HostID       `json:"hostID"`
+	GroupingMode    GroupingMode `json:"groupingMode"`
+	EyePID          int          `json:"eyePID"`
+	EyeStartedAtMs  int64        `json:"eyeStartedAtMs"`
+	EyeID           EyeID        `json:"eyeID"`
+	Agent           string       `json:"agent,omitempty"`
+	Version         string       `json:"version"`
+	Project         string       `json:"project,omitempty"`
+	Directory       string       `json:"directory,omitempty"`
+	Worktree        string       `json:"worktree,omitempty"`
+	ServerURL       string       `json:"serverUrl,omitempty"`
+	OpenCodeVersion string       `json:"opencodeVersion,omitempty"`
+	Abilities       []string     `json:"abilities,omitempty"`
+	Nonce           string       `json:"nonce,omitempty"`
+	EyeProcessId    int          `json:"eyeProcessId,omitempty"`
+	ParentProcessId int          `json:"parentProcessId,omitempty"`
+	StartedAtUnixMs int64        `json:"startedAtUnixMs,omitempty"`
+	AgentProcessPID *int         `json:"agentProcessPID,omitempty"`
 }
 
 // WelcomePayload is sent by Central in response to register.
@@ -166,7 +166,7 @@ type UnregisterPayload struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// ActivePayload reports a non-pause message observed by Bridge.
+// ActivePayload reports a non-stop message observed by Eye.
 type ActivePayload struct {
 	SessionID   string   `json:"sessionID"`
 	ParentID    string   `json:"parentID,omitempty"`
@@ -174,22 +174,22 @@ type ActivePayload struct {
 	SessionName string   `json:"sessionName,omitempty"`
 	Directory   string   `json:"directory,omitempty"`
 	// User is true when the activity is a genuine new user message, which is
-	// allowed to revive a paused session; agent wrap-up activity is not.
+	// allowed to revive a stopped session; agent wrap-up activity is not.
 	User bool `json:"user,omitempty"`
 	// Tool is true when the AI message contained a tool call. It is the
 	// standalone trigger for resetting the reminder count (but not for
-	// reviving a paused session, which only user messages do).
+	// reviving a stopped session, which only user messages do).
 	Tool bool `json:"tool,omitempty"`
 }
 
-// PausePayload is reported when the agent calls boss_pause.
-type PausePayload struct {
+// StopPayload is reported when the agent calls boss_stop.
+type StopPayload struct {
 	SessionID string `json:"sessionID"`
 	Directory string `json:"directory,omitempty"`
 }
 
 // AbortEventPayload is reported when a session run is forcibly interrupted
-// (user abort, agent error). Bridge only reports the fact; Central decides
+// (user abort, agent error). Eye only reports the fact; Central decides
 // whether/how to change the session state.
 type AbortEventPayload struct {
 	SessionID string `json:"sessionID"`
@@ -197,7 +197,7 @@ type AbortEventPayload struct {
 }
 
 // IdleEventPayload is reported when an agent run finishes and waits for input.
-// Bridge only reports the fact; Central decides the monitoring consequences.
+// Eye only reports the fact; Central decides the monitoring consequences.
 type IdleEventPayload struct {
 	SessionID string `json:"sessionID"`
 	Directory string `json:"directory,omitempty"`
@@ -231,8 +231,8 @@ type BossToolPayload struct {
 	Minutes   int    `json:"minutes"`
 }
 
-// BossPauseToolPayload is sent when boss_pause custom tool is invoked.
-type BossPauseToolPayload struct {
+// BossStopToolPayload is sent when boss_stop custom tool is invoked.
+type BossStopToolPayload struct {
 	SessionID string `json:"sessionID"`
 	Directory string `json:"directory,omitempty"`
 	Worktree  string `json:"worktree,omitempty"`
@@ -279,23 +279,23 @@ type OCPromptedPayload struct {
 	RequestID string `json:"requestID"`
 }
 
-// OCRequestGetSession is Central → Bridge.
+// OCRequestGetSession is Central → Eye.
 type OCRequestGetSession struct {
 	RequestID string `json:"requestID"`
 	SessionID string `json:"sessionID"`
 }
 
-// OCRequestStatusGet is Central → Bridge.
+// OCRequestStatusGet is Central → Eye.
 type OCRequestStatusGet struct {
 	RequestID string `json:"requestID"`
 }
 
-// OCRequestSessionList is Central → Bridge.
+// OCRequestSessionList is Central → Eye.
 type OCRequestSessionList struct {
 	RequestID string `json:"requestID"`
 }
 
-// OCRequestAbort is Central → Bridge.
+// OCRequestAbort is Central → Eye.
 type OCRequestAbort struct {
 	SessionID string `json:"sessionID"`
 	RequestID string `json:"requestID"`
@@ -307,7 +307,7 @@ type Part struct {
 	Text string `json:"text,omitempty"`
 }
 
-// OCRequestPromptAsync is Central → Bridge.
+// OCRequestPromptAsync is Central → Eye.
 type OCRequestPromptAsync struct {
 	SessionID string `json:"sessionID"`
 	Parts     []Part `json:"parts"`
@@ -315,44 +315,44 @@ type OCRequestPromptAsync struct {
 	RequestID string `json:"requestID"`
 }
 
-// RemindPayload is Central → Bridge.
+// RemindPayload is Central → Eye.
 type RemindPayload struct {
 	SessionID string `json:"sessionID"`
 	Text      string `json:"text"`
 	RequestID string `json:"requestID"`
 	// SuppressUntil is the unix-seconds cooldown deadline for this session:
-	// the bridge must not execute another reminder for the session before this
-	// instant. The bridge keeps the latest deadline seen per session and drops
+	// the eye must not execute another reminder for the session before this
+	// instant. The eye keeps the latest deadline seen per session and drops
 	// duplicate remind frames inside the window.
 	SuppressUntil int64 `json:"suppressUntil,omitempty"`
 }
 
-// RemindAckPayload confirms that Bridge accepted and executed the reminder
-// prompt. BridgeInstanceID identifies which bridge instance actually ran
+// RemindAckPayload confirms that Eye accepted and executed the reminder
+// prompt. EyeInstanceID identifies which eye instance actually ran
 // the action so Central can attribute the receipt when several workspaces
 // share a session store.
 type RemindAckPayload struct {
-	SessionID        string `json:"sessionID"`
-	RequestID        string `json:"requestID"`
-	BridgeInstanceID string `json:"bridgeInstanceID"`
+	SessionID     string `json:"sessionID"`
+	RequestID     string `json:"requestID"`
+	EyeInstanceID string `json:"eyeInstanceID"`
 }
 
-// AbortAckPayload confirms that Bridge executed the abort. Same attribution
+// AbortAckPayload confirms that Eye executed the abort. Same attribution
 // fields as RemindAckPayload so a duplicate receipt can be traced to a
-// concrete bridge instance.
+// concrete eye instance.
 type AbortAckPayload struct {
-	SessionID        string `json:"sessionID"`
-	RequestID        string `json:"requestID"`
-	BridgeInstanceID string `json:"bridgeInstanceID"`
+	SessionID     string `json:"sessionID"`
+	RequestID     string `json:"requestID"`
+	EyeInstanceID string `json:"eyeInstanceID"`
 }
 
-// BossPauseAckPayload confirms that Central applied the pause.
-type BossPauseAckPayload struct {
+// BossStopAckPayload confirms that Central applied the stop.
+type BossStopAckPayload struct {
 	SessionID string `json:"sessionID"`
 	RequestID string `json:"requestID"`
 }
 
-// AbortPayload is Central → Bridge.
+// AbortPayload is Central → Eye.
 type AbortPayload struct {
 	SessionID string `json:"sessionID"`
 	// RequestID correlates the AbortAck that comes back with this specific
