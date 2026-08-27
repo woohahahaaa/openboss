@@ -8,7 +8,7 @@ func TestGroupingModeForAgent_returns_declared_policy(t *testing.T) {
 		agent string
 		want  GroupingMode
 	}{
-		{name: "opencode groups by process", agent: "opencode", want: GroupingModeByProcess},
+		{name: "opencode groups by host", agent: "opencode", want: GroupingModeByHost},
 		{name: "chatgpt groups by host", agent: "chatgpt", want: GroupingModeByHost},
 		{name: "workbuddy groups by host", agent: "workbuddy", want: GroupingModeByHost},
 		{name: "openclaw groups by host", agent: "openclaw", want: GroupingModeByHost},

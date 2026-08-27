@@ -230,9 +230,20 @@ func TestRegistrationGroupingUsesCentralPolicy(t *testing.T) {
 	if got := normalizeRegistrationGrouping(legacy); got.GroupingMode != protocol.GroupingModeByHost {
 		t.Fatalf("legacy grouping = %q, want by_host", got.GroupingMode)
 	}
-	mismatch := protocol.RegisterPayload{Agent: "chatgpt", GroupingMode: protocol.GroupingModeByProcess}
-	if got := normalizeRegistrationGrouping(mismatch); got.GroupingMode != protocol.GroupingModeByHost {
-		t.Fatalf("mismatched grouping = %q, want Central policy", got.GroupingMode)
+	// A declared mode wins over the agent policy (modern bundles declare
+	// by_host; explicit by_process is preserved for pid-based routing).
+	byHost := protocol.RegisterPayload{Agent: "opencode", GroupingMode: protocol.GroupingModeByHost}
+	if got := normalizeRegistrationGrouping(byHost); got.GroupingMode != protocol.GroupingModeByHost {
+		t.Fatalf("declared by_host = %q, want by_host", got.GroupingMode)
+	}
+	byProcess := protocol.RegisterPayload{Agent: "chatgpt", GroupingMode: protocol.GroupingModeByProcess}
+	if got := normalizeRegistrationGrouping(byProcess); got.GroupingMode != protocol.GroupingModeByProcess {
+		t.Fatalf("declared by_process = %q, want by_process", got.GroupingMode)
+	}
+	// opencode now defaults to the by_host policy when undeclared.
+	oc := protocol.RegisterPayload{Agent: "opencode"}
+	if got := normalizeRegistrationGrouping(oc); got.GroupingMode != protocol.GroupingModeByHost {
+		t.Fatalf("opencode undefined grouping = %q, want by_host", got.GroupingMode)
 	}
 }
 

@@ -1643,7 +1643,13 @@ func summaryEyeID(register *protocol.RegisterPayload) string {
 }
 
 func normalizeRegistrationGrouping(p protocol.RegisterPayload) protocol.RegisterPayload {
-	p.GroupingMode = protocol.GroupingModeForAgent(p.Agent)
+	// The eye's declared grouping mode wins; the agent policy is only a
+	// fallback for eyes that do not declare one. This is what lets modern
+	// by_host bundles flip opencode to host aggregation without a policy
+	// change, while old by_process bundles keep working as before.
+	if p.GroupingMode == "" {
+		p.GroupingMode = protocol.GroupingModeForAgent(p.Agent)
+	}
 	return p
 }
 

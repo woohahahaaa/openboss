@@ -50,7 +50,7 @@ func TestStateAndSelectEndpointsExposeExactGroups(t *testing.T) {
 	}
 	defer localEye.Close()
 	localPayload, err := json.Marshal(protocol.RegisterPayload{
-		Agent: "opencode", HostID: "local", EyeID: "local-stable", EyeInstanceID: "local-connection",
+		Agent: "opencode", GroupingMode: protocol.GroupingModeByProcess, HostID: "local", EyeID: "local-stable", EyeInstanceID: "local-connection",
 		EyeProcessId: 100,
 	})
 	if err != nil {
@@ -68,7 +68,7 @@ func TestStateAndSelectEndpointsExposeExactGroups(t *testing.T) {
 	}
 	defer remoteEye.Close()
 	remotePayload, err := json.Marshal(protocol.RegisterPayload{
-		Agent: "opencode", HostID: "host-b", EyeID: "remote-stable", EyeInstanceID: "remote-connection",
+		Agent: "opencode", GroupingMode: protocol.GroupingModeByProcess, HostID: "host-b", EyeID: "remote-stable", EyeInstanceID: "remote-connection",
 		EyeProcessId: 200,
 	})
 	if err != nil {

@@ -65,9 +65,9 @@ func expectSilence(t *testing.T, ws *websocket.Conn, who string) {
 
 func TestSendDeliversOnlyToSelectedProcess(t *testing.T) {
 	s := New(Config{})
-	b1 := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"})
-	b2 := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/b", EyeInstanceID: "b2"})
-	b3 := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 300, ParentProcessId: 9001, Directory: "/c", EyeInstanceID: "b3"})
+	b1 := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", GroupingMode: protocol.GroupingModeByProcess, EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"})
+	b2 := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", GroupingMode: protocol.GroupingModeByProcess, EyeProcessId: 100, ParentProcessId: 9000, Directory: "/b", EyeInstanceID: "b2"})
+	b3 := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", GroupingMode: protocol.GroupingModeByProcess, EyeProcessId: 300, ParentProcessId: 9001, Directory: "/c", EyeInstanceID: "b3"})
 
 	if !s.SelectProcess("opencode", 300) {
 		t.Fatal("SelectProcess(300) failed")
@@ -87,8 +87,8 @@ func TestSendDeliversOnlyToSelectedProcess(t *testing.T) {
 func TestSameDirectoryEyesRemainConnected(t *testing.T) {
 	// Given
 	s := New(Config{})
-	_ = mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, Directory: "/same", EyeInstanceID: "b1"})
-	_ = mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 200, Directory: "/same", EyeInstanceID: "b2"})
+	_ = mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", GroupingMode: protocol.GroupingModeByProcess, EyeProcessId: 100, Directory: "/same", EyeInstanceID: "b1"})
+	_ = mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", GroupingMode: protocol.GroupingModeByProcess, EyeProcessId: 200, Directory: "/same", EyeInstanceID: "b2"})
 
 	// When
 	processes := s.ActiveProcesses("opencode")

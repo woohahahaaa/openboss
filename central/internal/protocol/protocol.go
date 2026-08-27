@@ -16,13 +16,14 @@ const (
 	GroupingModeByHost    GroupingMode = "by_host"
 )
 
-// GroupingModeForAgent returns Central's grouping policy for an agent.
+// GroupingModeForAgent returns Central's grouping policy for an agent. It is
+// the default used when an eye registers without declaring its own mode.
+// Every modern EYE bundle declares by_host (single host-aggregated process),
+// so opencode follows the same policy as the other agents.
 func GroupingModeForAgent(agent string) GroupingMode {
 	switch agent {
-	case "chatgpt", "workbuddy", "openclaw":
+	case "chatgpt", "workbuddy", "openclaw", "opencode":
 		return GroupingModeByHost
-	case "opencode":
-		return GroupingModeByProcess
 	default:
 		return GroupingModeByProcess
 	}
