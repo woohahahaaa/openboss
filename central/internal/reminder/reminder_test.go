@@ -86,7 +86,28 @@ func TestSequentialDispatchesGetUniqueCounts(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatalf("dispatch %d never arrived", i)
 		}
+		waitForPendingClear(t, q, "a")
 	}
+}
+
+// waitForPendingClear blocks until the queue's pending set no longer contains
+// sessionID. The dispatch goroutine only clears the pending entry after the
+// send returns, so re-enqueueing immediately after observing the send can
+// otherwise be swallowed by the still-pending entry — a test race, not a
+// queue bug (Enqueue's dedup is the intended behavior).
+func waitForPendingClear(t *testing.T, q *Queue, sessionID string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		q.mu.Lock()
+		pending := q.pending[sessionID]
+		q.mu.Unlock()
+		if !pending {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("pending %q never cleared", sessionID)
 }
 
 func TestProcessSkipsPausedSession(t *testing.T) {

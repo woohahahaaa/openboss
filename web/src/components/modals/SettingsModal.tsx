@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Bug } from 'lucide-react';
+import { Bug, Table2 } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import type { CentralState } from '@/lib/types';
 import {
@@ -182,17 +182,32 @@ function VersionPanel({
             <div className="wg-kv wg-kv-central">
           <span className="wg-kv-key">OpenBoss Central</span>
                 <span className="wg-kv-value">{ownVersion}</span>
-                <button
-                    type="button"
-                    className="wg-dbg-entry"
-                    title="Debug 状态表（新窗口）"
-                    aria-label="打开 Debug 状态表"
-                    onClick={() => {
-                        window.open('/debug', '_blank', 'width=1400,height=900');
-                    }}
-                >
-                    <Bug size={14} aria-hidden="true" />
-                </button>
+                <div className="wg-dbg-entries">
+                    <button
+                        type="button"
+                        className="wg-dbg-entry"
+                        title="表格：合并版 Session Activity Sheet（新窗口）"
+                        aria-label="打开表格（Session Activity Sheet）"
+                        onClick={() => {
+                            window.open('/debug', '_blank', 'width=1400,height=900');
+                        }}
+                    >
+                        <Table2 size={14} aria-hidden="true" />
+                        <span>表格</span>
+                    </button>
+                    <button
+                        type="button"
+                        className="wg-dbg-entry"
+                        title="调试窗口：Central ↔ EYE/Bridge 调试事件实时查看（新窗口）"
+                        aria-label="打开调试窗口"
+                        onClick={() => {
+                            window.open('/debug/console', '_blank', 'width=1400,height=900');
+                        }}
+                    >
+                        <Bug size={14} aria-hidden="true" />
+                        <span>调试窗口</span>
+                    </button>
+                </div>
             </div>
             {plugins === null ? (
                 <KV k="插件" v="扫描中…" />

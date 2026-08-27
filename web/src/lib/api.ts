@@ -1,3 +1,5 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
 export interface ConfigField {
     key: string;
     label: string;
@@ -323,6 +325,294 @@ export async function restartCentral(): Promise<{ ok: boolean; message: string }
         // Central may have died before answering — the restart itself still happened.
         return { ok: true, message: '重启中…' };
     }
+}
+
+// --- EYE debug window --------------------------------------------------------
+// Backed by central's /api/debug/* endpoints (implemented in parallel; the
+// frontend only calls the documented URLs). Mirrors EYE/Debug.md: only EYE
+// plugin get/send actions plus the relevant Central↔EYE interaction.
+
+/** Direction of a debug event relative to the EYE/Bridge boundary. */
+export type DebugDirection = 'in' | 'out' | 'central';
+
+/** Event class: a protocol frame, a Central command, a result, or a debug.info message. */
+export type DebugEventKind = 'frame' | 'command' | 'result' | 'debug_info';
+
+/** Outcome of the operation the event describes; '' means none was reported. */
+export type DebugEventResult = '' | 'success' | 'failure' | 'timeout' | 'not_found';
+
+/** One captured EYE/Central debug event (bounded and sanitized by central). */
+export interface DebugEvent {
+    readonly id: number;
+    readonly ts: number;
+    readonly direction: DebugDirection;
+    readonly kind: DebugEventKind;
+    readonly sessionID: string;
+    readonly bridgeID: string;
+    readonly agent: string;
+    readonly event: string;
+    readonly result: DebugEventResult;
+    readonly detail: string;
+}
+
+/** GET /api/debug/events — the bounded capture plus whether capture is enabled. */
+export interface DebugEventsResponse {
+    readonly enabled: boolean;
+    readonly events: DebugEvent[];
+}
+
+/**
+ * GET /api/debug/events?limit=N — the bounded debug capture (newest last).
+ * Degrades to an empty response on any failure so a stale or unreachable
+ * backend shows an empty console rather than an exception (same contract as
+ * fetchRuntimeLog).
+ */
+export async function getDebugEvents(limit = 200): Promise<DebugEventsResponse> {
+    try {
+        const res = await fetch(`/api/debug/events?limit=${limit}`, { cache: 'no-store' });
+        if (!res.ok) return { enabled: false, events: [] };
+        const data = (await res.json()) as Partial<DebugEventsResponse>;
+        return {
+            enabled: data.enabled ?? false,
+            events: Array.isArray(data.events) ? data.events : [],
+        };
+    } catch {
+        return { enabled: false, events: [] };
+    }
+}
+
+/**
+ * POST /api/debug/enable|disable — flips the runtime debug-capture switch.
+ * Returns the resulting capture state; ok=false on any failure.
+ */
+export async function setDebugEnabled(
+    enabled: boolean,
+): Promise<{ ok: boolean; enabled: boolean }> {
+    try {
+        const res = await fetch(enabled ? '/api/debug/enable' : '/api/debug/disable', {
+            method: 'POST',
+        });
+        if (!res.ok) return { ok: false, enabled };
+        const data = (await res.json().catch(() => null)) as { enabled?: boolean } | null;
+        return { ok: true, enabled: data?.enabled ?? enabled };
+    } catch {
+        return { ok: false, enabled };
+    }
+}
+
+/** Debug stream transport state for the console's header. */
+export type DebugStreamStatus = 'idle' | 'connecting' | 'live' | 'polling';
+
+/** Hard cap on the client-side buffer (independent of the display cap). */
+const DEBUG_BUFFER_CAP = 1000;
+/** How many events to request for the initial seed and the polling fallback. */
+const DEBUG_POLL_LIMIT = 500;
+const DEBUG_POLL_INTERVAL_MS = 2000;
+
+interface UseDebugStreamResult {
+    events: DebugEvent[];
+    status: DebugStreamStatus;
+    clear: () => void;
+}
+
+/**
+ * Coerces an arbitrary parsed WS payload into a DebugEvent. Accepts both the
+ * raw JSON string and an already-parsed object; unknown fields are dropped,
+ * missing fields default, and malformed payloads yield null.
+ */
+function normalizeDebugEvent(raw: unknown): DebugEvent | null {
+    let parsed: unknown = raw;
+    if (typeof parsed === 'string') {
+        try {
+            parsed = JSON.parse(parsed);
+        } catch {
+            return null;
+        }
+    }
+    if (typeof parsed !== 'object' || parsed === null) return null;
+    const o = parsed as Record<string, unknown>;
+    if (typeof o.id !== 'number' || typeof o.ts !== 'number') return null;
+    const direction: DebugDirection =
+        o.direction === 'in' || o.direction === 'out' || o.direction === 'central'
+            ? o.direction
+            : 'central';
+    const kind: DebugEventKind =
+        o.kind === 'frame' || o.kind === 'command' || o.kind === 'result' || o.kind === 'debug_info'
+            ? o.kind
+            : 'debug_info';
+    const result: DebugEventResult =
+        o.result === 'success' || o.result === 'failure' || o.result === 'timeout' || o.result === 'not_found'
+            ? o.result
+            : '';
+    return {
+        id: o.id,
+        ts: o.ts,
+        direction,
+        kind,
+        sessionID: typeof o.sessionID === 'string' ? o.sessionID : '',
+        bridgeID: typeof o.bridgeID === 'string' ? o.bridgeID : '',
+        agent: typeof o.agent === 'string' ? o.agent : '',
+        event: typeof o.event === 'string' ? o.event : '',
+        result,
+        detail: typeof o.detail === 'string' ? o.detail : '',
+    };
+}
+
+/**
+ * Live stream of debug events. While `enabled` is true it connects to the
+ * /api/debug/stream WebSocket and reconnects with backoff; after a few failed
+ * attempts it falls back to polling GET /api/debug/events. Events are merged
+ * by id, so reconnects and the polling fallback never duplicate rows. The
+ * backend capture is bounded (ids reset on restart), which resets the buffer.
+ * Disabling capture stops the transport but keeps the already-captured buffer.
+ */
+export function useDebugStream(enabled: boolean): UseDebugStreamResult {
+    const [events, setEvents] = useState<DebugEvent[]>([]);
+    const [status, setStatus] = useState<DebugStreamStatus>('idle');
+    const bufferRef = useRef<DebugEvent[]>([]);
+    const idsRef = useRef<Set<number>>(new Set());
+    const socketRef = useRef<WebSocket | null>(null);
+    const pollRef = useRef<number | null>(null);
+    const reconnectRef = useRef<number | null>(null);
+    const retryRef = useRef(0);
+
+    const push = useCallback((event: DebugEvent): void => {
+        const last = bufferRef.current[bufferRef.current.length - 1];
+        // The bounded backend capture can restart (ids reset to 0); drop the
+        // stale buffer instead of treating the new ids as duplicates.
+        if (last && event.id < last.id) {
+            bufferRef.current = [];
+            idsRef.current = new Set();
+        }
+        if (idsRef.current.has(event.id)) return;
+        idsRef.current.add(event.id);
+        let next = [...bufferRef.current, event];
+        if (next.length > DEBUG_BUFFER_CAP) {
+            next = next.slice(-DEBUG_BUFFER_CAP);
+            idsRef.current = new Set(next.map((e) => e.id));
+        }
+        bufferRef.current = next;
+        setEvents(next);
+    }, []);
+
+    const clear = useCallback((): void => {
+        bufferRef.current = [];
+        idsRef.current = new Set();
+        setEvents([]);
+    }, []);
+
+    useEffect(() => {
+        if (!enabled) {
+            setStatus('idle');
+            return;
+        }
+
+        let cancelled = false;
+
+        const closeTimers = (): void => {
+            if (pollRef.current !== null) {
+                window.clearInterval(pollRef.current);
+                pollRef.current = null;
+            }
+            if (reconnectRef.current !== null) {
+                window.clearTimeout(reconnectRef.current);
+                reconnectRef.current = null;
+            }
+        };
+
+        const closeSocket = (): void => {
+            const ws = socketRef.current;
+            socketRef.current = null;
+            if (!ws) return;
+            ws.onopen = null;
+            ws.onmessage = null;
+            ws.onclose = null;
+            ws.onerror = null;
+            try {
+                ws.close();
+            } catch {
+                // Already closed — nothing to clean up.
+            }
+        };
+
+        let connect: () => void;
+        let scheduleReconnect: () => void;
+        let startPolling: () => void;
+
+        startPolling = (): void => {
+            if (cancelled) return;
+            setStatus('polling');
+            const poll = (): void => {
+                void getDebugEvents(DEBUG_POLL_LIMIT).then((res) => {
+                    if (cancelled) return;
+                    for (const e of res.events) push(e);
+                });
+            };
+            closeTimers();
+            poll();
+            pollRef.current = window.setInterval(poll, DEBUG_POLL_INTERVAL_MS);
+        };
+
+        scheduleReconnect = (): void => {
+            if (cancelled) return;
+            retryRef.current += 1;
+            if (retryRef.current > 3) {
+                startPolling();
+                return;
+            }
+            setStatus('connecting');
+            const delay = Math.min(1000 * 2 ** (retryRef.current - 1), 5000);
+            reconnectRef.current = window.setTimeout(connect, delay);
+        };
+
+        connect = (): void => {
+            if (cancelled) return;
+            closeTimers();
+            setStatus('connecting');
+            let ws: WebSocket;
+            try {
+                const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+                ws = new WebSocket(`${proto}//${window.location.host}/api/debug/stream`);
+            } catch {
+                scheduleReconnect();
+                return;
+            }
+            socketRef.current = ws;
+            ws.onopen = (): void => {
+                if (cancelled || socketRef.current !== ws) return;
+                retryRef.current = 0;
+                setStatus('live');
+            };
+            ws.onmessage = (ev: MessageEvent): void => {
+                if (cancelled || socketRef.current !== ws) return;
+                const event = normalizeDebugEvent(ev.data);
+                if (event) push(event);
+            };
+            ws.onclose = (): void => {
+                if (cancelled || socketRef.current !== ws) return;
+                socketRef.current = null;
+                scheduleReconnect();
+            };
+            ws.onerror = (): void => {
+                // onclose follows; the close handler owns reconnection.
+            };
+        };
+
+        // Seed with the bounded history, then go live on the WebSocket.
+        void getDebugEvents(DEBUG_POLL_LIMIT).then((res) => {
+            if (cancelled) return;
+            for (const e of res.events) push(e);
+            connect();
+        });
+
+        return () => {
+            cancelled = true;
+            closeTimers();
+            closeSocket();
+        };
+    }, [enabled, push]);
+
+    return { events, status, clear };
 }
 
 // --- Process control ---------------------------------------------------------

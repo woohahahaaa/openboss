@@ -1,0 +1,220 @@
+/* 调试窗口 (DebugConsolePage): live bounded viewer for Central ↔ EYE/Bridge
+   debug events. Follows the /debug table's flat terminal language. */
+
+.wg-dc {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    background: var(--background);
+    color: var(--foreground);
+    font: 12px/1.5 'JetBrains Mono Variable', ui-monospace, monospace;
+}
+
+.wg-dc-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--card);
+}
+
+.wg-dc-title {
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.wg-dc-sub {
+    color: var(--muted-foreground);
+}
+
+.wg-dc-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.wg-dc-toggle,
+.wg-dc-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1;
+    padding: 6px 10px;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--foreground);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+}
+
+.wg-dc-toggle:hover,
+.wg-dc-action:hover {
+    background: var(--muted);
+}
+
+.wg-dc-action.active {
+    color: oklch(0.78 0.16 150);
+}
+
+.wg-dc-toggle.primary {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: var(--primary);
+}
+
+.wg-dc-toggle.danger {
+    color: var(--destructive);
+}
+
+.wg-dc-toggle:disabled,
+.wg-dc-action:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.wg-dc-banner {
+    padding: 6px 12px;
+    color: var(--destructive);
+    border-bottom: 1px solid var(--border);
+}
+
+.wg-dc-scroll {
+    flex: 1;
+    overflow: auto;
+}
+
+.wg-dc-list {
+    display: flex;
+    flex-direction: column;
+}
+
+.wg-dc-row {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+}
+
+.wg-dc-row:nth-child(even) {
+    background: var(--card);
+}
+
+.wg-dc-time {
+    flex-shrink: 0;
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+}
+
+.wg-dc-badge {
+    flex-shrink: 0;
+    padding: 1px 6px;
+    border: 1px solid currentColor;
+    border-radius: 3px;
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+.wg-dc-dir-in {
+    color: oklch(0.78 0.16 150);
+}
+
+.wg-dc-dir-out {
+    color: oklch(0.78 0.16 70);
+}
+
+.wg-dc-dir-central {
+    color: oklch(0.75 0.13 235);
+}
+
+.wg-dc-dir-info {
+    color: oklch(0.76 0.13 300);
+}
+
+.wg-dc-kind {
+    flex-shrink: 0;
+    color: var(--muted-foreground);
+}
+
+.wg-dc-event {
+    flex-shrink: 0;
+    font-weight: 600;
+    color: var(--foreground);
+}
+
+.wg-dc-chips {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.wg-dc-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 180px;
+    padding: 0 5px;
+    background: var(--muted);
+    border-radius: 3px;
+}
+
+.wg-dc-chip-label {
+    flex-shrink: 0;
+    color: var(--muted-foreground);
+}
+
+.wg-dc-chip-value {
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.wg-dc-result {
+    flex-shrink: 0;
+    min-width: 44px;
+}
+
+.wg-dc-res-success {
+    color: oklch(0.72 0.18 145);
+}
+
+.wg-dc-res-fail {
+    color: var(--destructive);
+}
+
+.wg-dc-res-notfound {
+    color: oklch(0.78 0.16 70);
+}
+
+.wg-dc-res-none {
+    color: var(--muted-foreground);
+}
+
+.wg-dc-detail {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--muted-foreground);
+}
+
+.wg-dc-empty {
+    padding: 48px 18px;
+    text-align: center;
+    font-size: 13px;
+    color: var(--muted-foreground);
+}
+
+.wg-dc-empty-hint {
+    margin-top: 8px;
+    font-size: 12px;
+    opacity: 0.8;
+}

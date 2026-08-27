@@ -635,17 +635,26 @@
 .wg-dbg-entry {
     display: inline-flex;
     align-items: center;
-    margin-left: 8px;
-    padding: 2px 4px;
+    gap: 6px;
+    padding: 3px 6px;
     color: var(--muted-foreground);
     background: transparent;
     border: 1px solid transparent;
     cursor: pointer;
     vertical-align: middle;
+    font-size: 12px;
+    line-height: 1;
+    white-space: nowrap;
 }
 .wg-dbg-entry:hover {
     color: var(--foreground);
     border-color: var(--border);
+}
+.wg-dbg-entries {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: 8px;
 }
 .wg-section-title {
     font-size: 12px;
@@ -655,7 +664,7 @@
     padding: 7px 0;
 }
 /* The OpenBoss Central row keeps its value on the label column and pushes the
-   debug entry icon to the row's right edge. */
+   debug entries to the row's right edge. */
 .wg-kv-central {
     display: flex;
     align-items: center;
@@ -663,7 +672,7 @@
 .wg-kv-central .wg-kv-value {
     flex: 1;
 }
-.wg-kv-central .wg-dbg-entry {
+.wg-kv-central .wg-dbg-entries {
     margin-left: auto;
 }
 .wg-field {

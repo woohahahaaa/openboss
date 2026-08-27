@@ -187,44 +187,101 @@ func FindBridgeRoot(in DetectInput) (string, error) {
 	return "", ErrBridgeRootNotFound
 }
 
-// SupportedAgents scans the bridge root and returns the sorted list of agent
-// names that ship a manifest.json (each subdirectory with a manifest is one
-// supported agent).
+// packageRoots returns the ordered manifest source roots: the bridge root
+// first, then the EYE root (bridge/<agent>/manifest.json and
+// EYE/<agent>/manifest.json). Bridge packages keep precedence: an agent that
+// ships both resolves to its bridge directory. A set-but-invalid
+// OPENBOSS_BRIDGE_DIR stays a hard error (it is not masked by an EYE root);
+// when no root can be resolved at all, ErrBridgeRootNotFound is returned.
+func packageRoots(in DetectInput) ([]string, error) {
+	bridgeRoot, bridgeErr := FindBridgeRoot(in)
+	eyeRoot := findEyeRoot(in)
+	if bridgeErr != nil && (envLookup(in.Env, "OPENBOSS_BRIDGE_DIR") != "" || eyeRoot == "") {
+		return nil, bridgeErr
+	}
+	roots := make([]string, 0, 2)
+	if bridgeRoot != "" {
+		roots = append(roots, bridgeRoot)
+	}
+	if eyeRoot != "" {
+		roots = append(roots, eyeRoot)
+	}
+	if len(roots) == 0 {
+		return nil, ErrBridgeRootNotFound
+	}
+	return roots, nil
+}
+
+// findEyeRoot resolves the EYE source root (<base>/EYE) holding
+// EYE/<agent>/manifest.json packages. Best-effort: it returns "" when no EYE
+// directory exists next to the binary or in the working directory.
+func findEyeRoot(in DetectInput) string {
+	for _, base := range []string{in.ExeDir, in.WorkingDir} {
+		if base == "" {
+			continue
+		}
+		root := filepath.Join(base, "EYE")
+		if info, err := os.Stat(root); err == nil && info.IsDir() {
+			return root
+		}
+	}
+	return ""
+}
+
+// SupportedAgents scans every package root (bridge first, then EYE) and
+// returns the sorted list of agent names that ship a manifest.json. An agent
+// present in both roots is listed once (the bridge copy wins). Each
+// subdirectory with a manifest is one supported agent.
 func SupportedAgents(in DetectInput) ([]string, error) {
-	root, err := FindBridgeRoot(in)
+	roots, err := packageRoots(in)
 	if err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return nil, fmt.Errorf("installer: read bridge root %q: %w", root, err)
-	}
+	seen := make(map[string]bool)
 	var agents []string
-	for _, e := range entries {
-		if !e.IsDir() {
+	for i, root := range roots {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			// The bridge root is authoritative: failing to read it stays an
+			// error (unchanged behavior). The EYE root is best-effort.
+			if i == 0 {
+				return nil, fmt.Errorf("installer: read package root %q: %w", root, err)
+			}
 			continue
 		}
-		if info, err := os.Stat(filepath.Join(root, e.Name(), ManifestFile)); err == nil && !info.IsDir() {
-			agents = append(agents, e.Name())
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			if info, err := os.Stat(filepath.Join(root, e.Name(), ManifestFile)); err == nil && !info.IsDir() {
+				if !seen[e.Name()] {
+					seen[e.Name()] = true
+					agents = append(agents, e.Name())
+				}
+			}
 		}
 	}
 	sort.Strings(agents)
 	return agents, nil
 }
 
-// AgentDir returns the absolute agent directory for a supported agent, or
-// ErrAgentNotSupported when the agent's manifest is missing.
+// AgentDir returns the absolute agent directory for a supported agent,
+// searching the bridge root first and the EYE root second, or
+// ErrAgentNotSupported when no root ships the agent's manifest. The manifest
+// is validated with the same rule as before: its agent field must equal the
+// directory name.
 func AgentDir(in DetectInput, agent string) (string, error) {
-	root, err := FindBridgeRoot(in)
+	roots, err := packageRoots(in)
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(root, agent)
-	info, err := os.Stat(filepath.Join(dir, ManifestFile))
-	if err != nil || info.IsDir() {
-		return "", fmt.Errorf("%w: %s", ErrAgentNotSupported, agent)
+	for _, root := range roots {
+		dir := filepath.Join(root, agent)
+		if info, err := os.Stat(filepath.Join(dir, ManifestFile)); err == nil && !info.IsDir() {
+			return dir, nil
+		}
 	}
-	return dir, nil
+	return "", fmt.Errorf("%w: %s", ErrAgentNotSupported, agent)
 }
 
 // LoadManifest reads and validates bridge/<agent>/manifest.json.

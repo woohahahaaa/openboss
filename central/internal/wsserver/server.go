@@ -25,6 +25,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/woohahahaaa/wogo/central/internal/activitylog"
+	"github.com/woohahahaaa/wogo/central/internal/debuglog"
 	"github.com/woohahahaaa/wogo/central/internal/port"
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 )
@@ -98,6 +99,13 @@ type Config struct {
 	OwnerDisconnectDebounceSec int
 	OwnerObservationStaleSec   int
 	OnServingBridgeActivity    func(ServingBridgeActivity)
+
+	// DebugLog, when non-nil, receives opt-in debug observations (EYE/Debug.md):
+	// inbound EYE/Bridge frames, outbound command routing, and command
+	// results/receipts/timeouts. The log's Append is non-blocking and capture
+	// is disabled by default, so business handling is never changed or
+	// deferred.
+	DebugLog *debuglog.Log
 }
 
 type ServingBridgeActivity struct {
@@ -883,9 +891,12 @@ func (s *Server) SendToServingBridge(sessionID, frameType string, payload any) e
 	env := protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: raw}
 	servingBridge := s.getServingBridge(sessionID)
 	if servingBridge == nil || !s.isSelectedConn(servingBridge) {
+		s.captureResult(nil, sessionID, frameType, debuglog.ResultNotFound, "no serving bridge for session")
 		return ErrNoBridge
 	}
-	return servingBridge.send(env)
+	err = servingBridge.send(env)
+	s.captureCommandOut(servingBridge, sessionID, frameType)
+	return err
 }
 
 // SendToServingBridgeRequest delivers one correlated request to the session serving bridge and
@@ -974,6 +985,7 @@ func (s *Server) requestOnConn(ctx context.Context, c *conn, reqID, frameType st
 		s.mu.Unlock()
 	}()
 	if err := c.send(protocol.Envelope{Type: frameType, ID: reqID, TS: protocol.Now(), Payload: raw}); err != nil {
+		s.captureResult(c, payloadSessionID(raw), frameType, debuglog.ResultFailure, err.Error())
 		return protocol.Envelope{}, fmt.Errorf("%w: %v", errRequestSend, err)
 	}
 	select {
@@ -986,6 +998,7 @@ func (s *Server) requestOnConn(ctx context.Context, c *conn, reqID, frameType st
 		}
 		return env, nil
 	case <-ctx.Done():
+		s.captureResult(c, payloadSessionID(raw), frameType, debuglog.ResultTimeout, ctx.Err().Error())
 		return protocol.Envelope{}, ctx.Err()
 	}
 }
@@ -1008,10 +1021,12 @@ func (s *Server) SendToSession(sessionID, frameType string, payload any) error {
 	if servingBridge := s.getServingBridge(sessionID); servingBridge != nil && s.isSelectedConn(servingBridge) {
 		if err := servingBridge.send(env); err == nil {
 			s.emitServingBridge(sessionID, activitylog.ActionServingBridgeCommandRouted, activitylog.ResultSuccess, frameType, servingBridge)
+			s.captureCommandOut(servingBridge, sessionID, frameType)
 			return nil
 		}
 	}
 	s.emitServingBridge(sessionID, activitylog.ActionServingBridgeRouteFailed, activitylog.ResultFailure, frameType, nil)
+	s.captureResult(nil, sessionID, frameType, debuglog.ResultNotFound, "no serving bridge for session")
 	return ErrNoBridge
 }
 
@@ -1400,6 +1415,7 @@ func (s *Server) readLoop(c *conn) {
 
 // dispatch routes a decoded frame to its handler.
 func (s *Server) dispatch(c *conn, env protocol.Envelope) {
+	s.captureInbound(c, env)
 	switch env.Type {
 	case protocol.FrameHeartbeat:
 		// Lease already refreshed by touch().
@@ -1527,22 +1543,34 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 		}
 	case protocol.FrameError:
 		var p protocol.ErrorPayload
-		if decode(env, &p) == nil && s.cfg.OnError != nil {
-			s.cfg.OnError(p)
+		if decode(env, &p) == nil {
+			s.captureResult(c, p.Context, env.Type, debuglog.ResultFailure, fmt.Sprintf("%s: %s", p.Code, p.Message))
+			if s.cfg.OnError != nil {
+				s.cfg.OnError(p)
+			}
 		}
 		s.resolve(c, env)
 	case protocol.FrameRemindAck:
 		var p protocol.RemindAckPayload
-		if decode(env, &p) == nil && s.cfg.OnRemindReceipt != nil {
-			s.cfg.OnRemindReceipt(p.SessionID, p.RequestID, p.BridgeInstanceID)
+		if decode(env, &p) == nil {
+			s.captureResult(c, p.SessionID, protocol.FrameRemind, debuglog.ResultSuccess, fmt.Sprintf("bridge %s ack (requestID=%s)", p.BridgeInstanceID, p.RequestID))
+			if s.cfg.OnRemindReceipt != nil {
+				s.cfg.OnRemindReceipt(p.SessionID, p.RequestID, p.BridgeInstanceID)
+			}
 		}
 		s.resolve(c, env)
 	case protocol.FrameAbortAck:
 		var p protocol.AbortAckPayload
-		if decode(env, &p) == nil && s.cfg.OnAbortReceipt != nil {
-			s.cfg.OnAbortReceipt(p.SessionID, p.RequestID, p.BridgeInstanceID)
+		if decode(env, &p) == nil {
+			s.captureResult(c, p.SessionID, protocol.FrameAbort, debuglog.ResultSuccess, fmt.Sprintf("bridge %s ack (requestID=%s)", p.BridgeInstanceID, p.RequestID))
+			if s.cfg.OnAbortReceipt != nil {
+				s.cfg.OnAbortReceipt(p.SessionID, p.RequestID, p.BridgeInstanceID)
+			}
 		}
 		s.resolve(c, env)
+	case protocol.FrameDebugInfo:
+		// Diagnostic-only frame (Debug.md §4): consumed for debug capture in
+		// captureInbound above; there is no business handling for it.
 	case protocol.FrameOCSession, protocol.FrameOCStatus,
 		protocol.FrameOCAborted, protocol.FrameOCPrompted,
 		protocol.FrameBossPauseAck:
@@ -1733,6 +1761,7 @@ func (s *Server) requestTo(ctx context.Context, agent, reqID, frameType string, 
 	case env := <-ch:
 		return env, nil
 	case <-ctx.Done():
+		s.captureResult(nil, payloadSessionID(raw), frameType, debuglog.ResultTimeout, ctx.Err().Error())
 		return protocol.Envelope{}, ctx.Err()
 	}
 }

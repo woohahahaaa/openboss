@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { DebugTablePage } from '@/components/debug/DebugTable';
+import { DebugConsolePage } from '@/components/pages/DebugConsolePage';
 import { AppShell } from '@/components/AppShell';
 import { AgentSidebar } from '@/components/AgentSidebar';
 import { HelpBar } from '@/components/HelpBar';
@@ -31,6 +32,9 @@ export function App() {
     const { pathname } = useLocation();
     if (pathname === '/debug') {
         return <DebugTablePage />;
+    }
+    if (pathname === '/debug/console') {
+        return <DebugConsolePage />;
     }
     return (
         <NotificationsProvider>

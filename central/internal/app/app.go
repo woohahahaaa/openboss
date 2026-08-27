@@ -45,6 +45,13 @@
 //	wsserver.Config.OnRegister            func(protocol.RegisterPayload)
 //	wsserver.Config.OnUnregister          func(protocol.UnregisterPayload)
 //	wsserver.Config.OnError               func(protocol.ErrorPayload)
+//	wsserver.Config.DebugLog              *debuglog.Log
+//
+//	debuglog.New()                       -> *debuglog.Log
+//	debuglog.Log.Enable()/Disable()/Enabled() -> capture control
+//	debuglog.Log.Append(debuglog.DebugEvent)  -> non-blocking, sanitizing store
+//	debuglog.Log.List(limit int)              -> []debuglog.DebugEvent, newest first
+//	debuglog.Log.Subscribe()                  -> (<-chan debuglog.DebugEvent, func())
 package app
 
 import (
@@ -72,6 +79,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/woohahahaaa/wogo/central/internal/activitylog"
 	"github.com/woohahahaaa/wogo/central/internal/config"
+	"github.com/woohahahaaa/wogo/central/internal/debuglog"
 	"github.com/woohahahaaa/wogo/central/internal/installer"
 	"github.com/woohahahaaa/wogo/central/internal/lock"
 	"github.com/woohahahaaa/wogo/central/internal/notifications"
@@ -266,6 +274,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		notifStore, _ = notifications.LoadFrom(statepath.Path(home, "notifications.json"))
 	}
 
+	// 4d. Debug window capture (EYE/Debug.md): opt-in, bounded, sanitized
+	// observation of inbound EYE/Bridge frames and Central command/result
+	// decisions. Disabled by default; the /api/debug/* endpoints control it
+	// and the /api/debug/stream WebSocket delivers it live.
+	dl := debuglog.New()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -281,6 +295,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		Port:                       listenPort,
 		OwnerDisconnectDebounceSec: cfg.OwnerDisconnectDebounceSec,
 		OwnerObservationStaleSec:   cfg.OwnerObservationStaleSec,
+		DebugLog:                   dl,
 		OnRegister: func(p protocol.RegisterPayload) {
 			logf("wsserver: bridge registered agent=%s id=%s pid=%d parent=%d dir=%s",
 				agentLabel(p.Agent), p.BridgeInstanceID, p.BridgeProcessId, p.ParentProcessId, p.Directory)
@@ -412,6 +427,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// 5b. Web/API endpoints consumed by the React front-end.
 	registerStateHandler(ws, sh)
 	registerSelectHandler(ws)
+	// 5b2. Debug window endpoints (EYE/Debug.md): REST capture control/history
+	// plus the live WebSocket stream consumed by the debug window UI.
+	registerDebugHandlers(ws, dl)
 	// POST /api/bridge/hook?agent=<name> — lifecycle events pushed by
 	// agent-native hooks (CodeBuddy/Codex SessionStart, UserPromptSubmit,
 	// Stop, StopFailure, SessionEnd). The hook payload already carries

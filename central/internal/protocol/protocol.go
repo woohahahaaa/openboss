@@ -99,6 +99,9 @@ const (
 	FrameAbortAck         = "abort.ack"
 	FrameBossPauseAck     = "tool.boss_pause.ack"
 	FrameError            = "error"
+	// FrameDebugInfo is the EYE → Central diagnostic frame (EYE/Debug.md §4):
+	// additive, opt-in, and carrying no business state.
+	FrameDebugInfo = "debug.info"
 
 	// Central → Bridge
 	FrameWelcome      = "welcome"
@@ -354,6 +357,33 @@ type ErrorPayload struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Context string `json:"context,omitempty"`
+}
+
+// DebugInfoPayload is the payload of the EYE → Central "debug.info" frame
+// (EYE/Debug.md §4), mirroring the DebugInfoPayload interface in
+// EYE/_source/protocol.ts. Debug data is bounded and sanitized per Debug.md
+// §8: only allow-listed fields, truncated identifiers, bounded detail. Never
+// tokens, credentials, raw prompts/responses, or arbitrary object dumps.
+type DebugInfoPayload struct {
+	// Source identifies the producer: "plugin" | "translator" | "manager" |
+	// "sub-function:<cap>" | "tool:<name>".
+	Source string `json:"source"`
+	// Event is the machine-readable event name, e.g. "cmd.received" |
+	// "capability.ok" | "capability.error" | "capability.unsupported" |
+	// "route.unsupported" | "transport.status".
+	Event string `json:"event"`
+	// Kind is the capability/event identifier per Debug.md §3, e.g.
+	// "send.prompt".
+	Kind string `json:"kind"`
+	// SessionID is a truncated session identifier (omitted when unknown).
+	SessionID string `json:"sessionID,omitempty"`
+	// RequestID is a truncated request identifier (omitted when unknown).
+	RequestID string `json:"requestID,omitempty"`
+	// Detail is a bounded, sanitized free-text summary.
+	Detail string `json:"detail,omitempty"`
+	// DurationMs is the wall-clock millis a routed operation took, when
+	// measured.
+	DurationMs int64 `json:"durationMs,omitempty"`
 }
 
 // Now returns the unix-seconds timestamp used in frame envelopes.

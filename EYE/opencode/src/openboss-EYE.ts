@@ -1,0 +1,236 @@
+// OpenCode EYE plugin entry (EYE/Architecture.md §4.1). The ONLY runtime entry
+// for the OpenCode host: registers the plugin with OpenCode, collects host
+// lifecycle callbacks and raw events, converts them via events.ts (the
+// translator role) into standard frames the manager forwards to Central, and
+// starts/stops the shared manager.
+//
+// Host-specific ONLY: everything Central-communication lives in the copied
+// manager.ts; everything OpenCode-specific (SDK calls, hooks, tools) lives
+// here and in its sibling host modules.
+
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { homedir } from "node:os";
+import { createOpencodeClient, type OpencodeClient, type Project } from "@opencode-ai/sdk";
+
+import { DisposeBag } from "./disposable.js";
+import { makeEventHook, makeReminderTracker } from "./events.js";
+import { makePauseSuppressor } from "./pause-suppressor.js";
+import { SdkOpenCodeAdapter, type OpenCodeAdapter } from "./opencode.js";
+import { setOpenCodeHostContext } from "./opencode-context.js";
+import { EyeManager, type EyeIdentity, type EyeSocket } from "./manager.js";
+import { FRAME, type Envelope } from "./protocol.js";
+import { createBridgeRegistrationIdentity } from "./identity.js";
+import { makeBossPauseTool } from "./tools/boss-pause.js";
+import { makeBossTool } from "./tools/boss.js";
+import { EYE_VERSION } from "./version.js";
+
+const DEFAULT_CENTRAL_PORT = 18799;
+const PORT_FILE = join(homedir(), ".openboss", "port");
+const ENV_PORT = "OPENBOSS_PORT";
+/** Enable sanitized debug.info emission: OPENBOSS_EYE_DEBUG=1 */
+const ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
+const AGENT_NAME = "opencode";
+const ABILITIES = [
+  "events.active",
+  "tools.boss",
+  "tools.boss_pause",
+  "oc.session.get",
+  "oc.session.list",
+  "oc.status.get",
+  "oc.abort",
+  "oc.prompt_async",
+] as const;
+
+/** Narrow local view of OpenCode's PluginInput — only fields we touch. */
+export interface OpenBossPluginInput {
+  client: OpencodeClient;
+  project: Project;
+  directory: string;
+  worktree: string;
+  serverUrl: URL;
+}
+
+/** Narrow local view of OpenCode's Hooks — only the keys we return. */
+interface OpenBossHooks {
+  event: (input: { event: unknown }) => Promise<void>;
+  dispose: () => Promise<void>;
+  tool: Record<
+    string,
+    {
+      description: string;
+      args: Record<string, unknown>;
+      execute(args: unknown, ctx: { sessionID: string }): Promise<{ output: string }>;
+    }
+  >;
+}
+
+/** Type for any envelope the plugin can send. Generic over payload shape. */
+type SendFrame = <P>(env: Envelope<P>) => boolean;
+
+/** Default OpenCode plugin entry. OpenCode calls this once per workspace. */
+export default async function OpenBossEyePlugin(
+  input: OpenBossPluginInput,
+): Promise<OpenBossHooks> {
+  const bag = new DisposeBag();
+  const port = await discoverPort();
+  const wsURL = `ws://127.0.0.1:${port}/bridge`;
+  const registration = createBridgeRegistrationIdentity("by_process");
+  const identity: EyeIdentity = {
+    bridgeInstanceID: randomUUID(),
+    hostID: registration.hostID,
+    groupingMode: registration.groupingMode,
+    bridgePID: registration.bridgePID,
+    bridgeStartedAtMs: registration.bridgeStartedAtMs,
+    bridgeID: registration.bridgeID,
+    agent: AGENT_NAME,
+    version: EYE_VERSION,
+    project: input.project.id,
+    directory: input.directory,
+    worktree: input.worktree,
+    serverUrl: input.serverUrl.toString(),
+    abilities: [...ABILITIES],
+    nonce: randomUUID(),
+    agentProcessPID: process.pid,
+    bridgeProcessId: process.pid,
+    parentProcessId: discoverParentPid(),
+    startedAtUnixMs: registration.bridgeStartedAtMs,
+  };
+  const oc: OpenCodeAdapter = new SdkOpenCodeAdapter(input.client, input.directory);
+
+  // The manager owns the socket lifecycle, heartbeat and reconnect. The host
+  // only supplies a socket factory over its runtime WebSocket.
+  const manager = new EyeManager({
+    createSocket: () => toEyeSocket(new WebSocket(wsURL)),
+    identity,
+    debug: isDebugEnabled(),
+  });
+  bag.add(() => manager.stop("plugin-dispose"));
+  manager.start();
+
+  // Reminder-echo correlation and pause suppression are host-side; the
+  // sub-functions and the event hook share the same tracker instance.
+  const suppressor = makePauseSuppressor();
+  const reminderTracker = makeReminderTracker();
+  setOpenCodeHostContext({ adapter: oc, reminderTracker });
+
+  const send: SendFrame = <P>(env: Envelope<P>) => manager.send<P>(env);
+  const bossTool = makeBossTool(send);
+  const bossPauseTool = makeBossPauseTool(
+    (env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs),
+    suppressor,
+  );
+  const eventHook = makeEventHook({
+    send,
+    suppressor,
+    directory: input.directory,
+    getSession: (id) => oc.getSession(id),
+    reminderTracker,
+  });
+
+  return {
+    event: async ({ event }) => eventHook({ event }),
+    dispose: async () => {
+      bag.dispose();
+    },
+    tool: {
+      boss: bossTool,
+      boss_pause: bossPauseTool,
+    },
+  };
+}
+
+/** Wrap a runtime WebSocket into the manager's minimal EyeSocket surface. */
+export function toEyeSocket(ws: WebSocket): EyeSocket {
+  return {
+    get readyState(): number {
+      return ws.readyState;
+    },
+    send(data: string): void {
+      ws.send(data);
+    },
+    close(code?: number, reason?: string): void {
+      ws.close(code, reason);
+    },
+    addEventListener(type, listener) {
+      switch (type) {
+        case "message":
+          ws.addEventListener("message", (ev) => {
+            const e = ev as { data: unknown };
+            listener({ type: "message", data: e.data });
+          });
+          break;
+        case "close":
+          ws.addEventListener("close", (ev) => {
+            const e = ev as { code?: number; reason?: string };
+            listener({ type: "close", code: e.code, reason: e.reason });
+          });
+          break;
+        case "open":
+          ws.addEventListener("open", () => {
+            listener({ type: "open" });
+          });
+          break;
+        case "error":
+          ws.addEventListener("error", () => {
+            listener({ type: "error" });
+          });
+          break;
+      }
+    },
+  };
+}
+
+function isDebugEnabled(): boolean {
+  return process.env[ENV_DEBUG] === "1";
+}
+
+async function discoverPort(): Promise<number> {
+  const fromEnv = process.env[ENV_PORT];
+  if (fromEnv !== undefined && fromEnv.length > 0) {
+    const parsed = parsePort(fromEnv);
+    if (parsed !== undefined) return parsed;
+  }
+  try {
+    const raw = await readFile(PORT_FILE, "utf8");
+    const parsed = parsePort(raw.trim());
+    if (parsed !== undefined) return parsed;
+  } catch {
+    // File missing or unreadable — fall through.
+  }
+  return DEFAULT_CENTRAL_PORT;
+}
+
+function parsePort(s: string): number | undefined {
+  const n = Number.parseInt(s, 10);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) return undefined;
+  return n;
+}
+
+function discoverParentPid(): number {
+  if (process.platform === "linux") {
+    try {
+      const stat: string = readFileSync(`/proc/${process.pid}/stat`, { encoding: "utf8" });
+      const close = stat.lastIndexOf(")");
+      if (close < 0) return 0;
+      const fields = stat.slice(close + 1).trim().split(/\s+/);
+      const ppid = Number.parseInt(fields[1] ?? "", 10);
+      return Number.isFinite(ppid) && ppid > 0 ? ppid : 0;
+    } catch {
+      return 0;
+    }
+  }
+  try {
+    const out: string = execFileSync("ps", ["-o", "ppid=", "-p", String(process.pid)], {
+      encoding: "utf8",
+      timeout: 1000,
+    });
+    const ppid = Number.parseInt(out.trim().split(/\s+/)[0] ?? "", 10);
+    return Number.isFinite(ppid) && ppid > 0 ? ppid : 0;
+  } catch {
+    return 0;
+  }
+}
