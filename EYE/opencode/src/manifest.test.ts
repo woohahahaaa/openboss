@@ -2,6 +2,7 @@
 // override semantics, validation (composeAndVerify), and the installer's
 // agent==dir rule.
 
+import { EYE_VERSION } from "./version.ts";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -78,11 +79,11 @@ describe("composeAndVerify", () => {
     const dir = withPluginFile();
     const composed = composeAndVerify(
       baseManifestSource,
-      { ...agentManifestOverrides, version: "0.1.0" },
+      { ...agentManifestOverrides, version: EYE_VERSION },
       dir,
     );
     expect(composed.agent).toBe("opencode");
-    expect(composed.version).toBe("0.1.0");
+    expect(composed.version).toBe(EYE_VERSION);
   });
 
   test("throws when a referenced copy source is missing", () => {

@@ -3,6 +3,7 @@
 // agent==dir rule. Mirrors EYE/opencode/src/manifest.test.ts with the
 // WorkBuddy host overrides (copyDir payload + two jsonSet ops).
 
+import { EYE_VERSION } from "./version.ts";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -79,11 +80,11 @@ describe("composeAndVerify", () => {
     const dir = withPluginDir();
     const composed = composeAndVerify(
       baseManifestSource,
-      { ...agentManifestOverrides, version: "0.1.0" },
+      { ...agentManifestOverrides, version: EYE_VERSION },
       dir,
     );
     expect(composed.agent).toBe("workbuddy");
-    expect(composed.version).toBe("0.1.0");
+    expect(composed.version).toBe(EYE_VERSION);
   });
 
   test("throws when the plugin payload directory is missing", () => {

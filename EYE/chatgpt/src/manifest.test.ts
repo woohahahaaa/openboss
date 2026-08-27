@@ -91,7 +91,7 @@ describe("composeAndVerify", () => {
       dir,
     );
     expect(composed.agent).toBe("chatgpt");
-    expect(composed.version).toBe("0.1.0");
+    expect(composed.version).toBe(EYE_VERSION);
   });
 
   test("throws when a referenced copy source is missing", () => {

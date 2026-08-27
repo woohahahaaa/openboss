@@ -78,7 +78,11 @@ describe("EyeManager identity + lifecycle", () => {
     expect(p.eyeInstanceID).toBe("inst-001");
     expect(p.hostID).toBe("host-test-001");
     expect(p.groupingMode).toBe("by_host");
-    expect(p.eyePID).toBe(4312);
+    // by_host pairing reports no process identity: PID fields are omitted.
+    expect(p.eyePID).toBeUndefined();
+    expect(p.eyeProcessId).toBeUndefined();
+    expect(p.parentProcessId).toBeUndefined();
+    expect(p.agentProcessPID).toBeUndefined();
     expect(p.eyeStartedAtMs).toBe(1731302400123);
     expect(p.eyeID).toBe("host-test-001_4312_1731302400123");
     expect(p.agent).toBe("chatgpt");

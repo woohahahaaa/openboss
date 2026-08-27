@@ -1257,7 +1257,6 @@ class EyeManager {
       eyeInstanceID: identity.eyeInstanceID,
       hostID: identity.hostID,
       groupingMode: identity.groupingMode,
-      eyePID: identity.eyePID,
       eyeStartedAtMs: identity.eyeStartedAtMs,
       eyeID: identity.eyeID,
       agent: identity.agent,
@@ -1270,10 +1269,13 @@ class EyeManager {
       opencodeVersion: identity.opencodeVersion,
       abilities: identity.abilities === undefined ? undefined : [...identity.abilities],
       nonce: identity.nonce,
-      agentProcessPID: identity.agentProcessPID,
-      eyeProcessId: identity.eyeProcessId,
-      parentProcessId: identity.parentProcessId,
       startedAtUnixMs: identity.startedAtUnixMs,
+      ...identity.groupingMode === "by_host" ? {} : {
+        eyePID: identity.eyePID,
+        eyeProcessId: identity.eyeProcessId,
+        parentProcessId: identity.parentProcessId,
+        agentProcessPID: identity.agentProcessPID
+      },
       ...authToken !== undefined && authToken.length > 0 ? { token: authToken } : {}
     };
     const ok = this.transport.send({
@@ -1549,7 +1551,7 @@ function defaultTimers() {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.0";
+var EYE_VERSION = "0.1.1";
 
 // src/openboss-EYE.ts
 var AGENT_NAME = "chatgpt";

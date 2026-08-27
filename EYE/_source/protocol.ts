@@ -62,7 +62,7 @@ export interface RegisterPayload {
   eyeInstanceID: string;
   hostID: string;
   groupingMode: GroupingMode;
-  eyePID: number;
+  eyePID?: number;
   eyeStartedAtMs: number;
   eyeID: string;
   agent?: string;

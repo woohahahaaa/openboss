@@ -136,7 +136,7 @@ export interface EyeIdentity {
   eyeInstanceID: string;
   hostID: string;
   groupingMode: GroupingMode;
-  eyePID: number;
+  eyePID?: number;
   eyeStartedAtMs: number;
   eyeID: string;
   agent: string;
@@ -789,7 +789,6 @@ export class EyeManager {
       eyeInstanceID: identity.eyeInstanceID,
       hostID: identity.hostID,
       groupingMode: identity.groupingMode,
-      eyePID: identity.eyePID,
       eyeStartedAtMs: identity.eyeStartedAtMs,
       eyeID: identity.eyeID,
       agent: identity.agent,
@@ -802,10 +801,18 @@ export class EyeManager {
       opencodeVersion: identity.opencodeVersion,
       abilities: identity.abilities === undefined ? undefined : [...identity.abilities],
       nonce: identity.nonce,
-      agentProcessPID: identity.agentProcessPID,
-      eyeProcessId: identity.eyeProcessId,
-      parentProcessId: identity.parentProcessId,
       startedAtUnixMs: identity.startedAtUnixMs,
+      // by_host pairing needs no process identity: every openboss-EYE of a
+      // host shares one hostID and Central collapses them into one group, so
+      // PID-bearing fields are omitted entirely (by_host never reports them).
+      ...(identity.groupingMode === "by_host"
+        ? {}
+        : {
+            eyePID: identity.eyePID,
+            eyeProcessId: identity.eyeProcessId,
+            parentProcessId: identity.parentProcessId,
+            agentProcessPID: identity.agentProcessPID,
+          }),
       // Only carry the token when the host actually read one; a missing file
       // must NOT fabricate a value (Central rejects mismatches and the plugin
       // retries with a real token).
