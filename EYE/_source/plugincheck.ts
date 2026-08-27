@@ -1,10 +1,12 @@
 // plugincheck.ts — canonical EYE invariants checker (Architecture.md §2/§6/§7,
-// Debug.md §3, PluginCheck.md). Pure check: reads files, never writes or
-// syncs anything.
+// Debug.md §3, PluginCheck.md). By default a pure check: reads files, never
+// writes or syncs anything. The explicit --bump flag is the single write
+// action (version bump + manifest regeneration).
 //
-//   bun run <eyeRoot>/_source/plugincheck.ts <packageRoot> <srcDir> [--strict-missing-manifest]
+//   bun run <eyeRoot>/_source/plugincheck.ts <packageRoot> <srcDir>
+//        [--strict-missing-manifest] [--bump]
 //
-// For one agent package it verifies the three invariants:
+// For one agent package it verifies the invariants:
 //
 //   1. PARITY  — the package's sub-function/ directory holds EXACTLY the same
 //                filenames as _source/sub-function/ (fixed filenames: hosts
@@ -20,10 +22,18 @@
 //                file. A missing manifest.json is a warning (run `bun run
 //                build` to generate it) and a hard failure with
 //                --strict-missing-manifest.
+//   4. VERSION — version discipline: the source owns x.y (EYE_MAJOR_MINOR in
+//                _source/manifest/manifest-source.ts) and each agent owns only
+//                the patch digit z. The agent's EYE_VERSION must be x.y.z with
+//                the x.y part equal to the source's; every run prints the
+//                current numbers plus a soft hint to bump z for agent-local
+//                changes. --bump performs the bump itself: z+1 (aligned to the
+//                source x.y) written to the agent's version file, then
+//                manifest.json regenerated from the sources.
 //
 // Exit code 1 on any violation, 2 on usage error.
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -86,19 +96,22 @@ function firstDiff(a: unknown, b: unknown): string | undefined {
 }
 
 async function main(): Promise<void> {
-  const [packageRootArg, srcDirArg, flag] = process.argv.slice(2);
-  const strictMissing = flag === "--strict-missing-manifest";
-  if (flag !== undefined && !strictMissing) {
+  const args = process.argv.slice(2);
+  const [packageRootArg, srcDirArg, ...flags] = args;
+  const strictMissing = flags.includes("--strict-missing-manifest");
+  const bump = flags.includes("--bump");
+  const unknownFlags = flags.filter((f) => f !== "--strict-missing-manifest" && f !== "--bump");
+  if (unknownFlags.length > 0) {
     console.error(
-      `plugincheck: unknown flag ${JSON.stringify(flag)}\n` +
-        "usage: bun run _source/plugincheck.ts <packageRoot> <srcDir> [--strict-missing-manifest]",
+      `plugincheck: unknown flag(s) ${unknownFlags.map((f) => JSON.stringify(f)).join(", ")}\n` +
+        "usage: bun run _source/plugincheck.ts <packageRoot> <srcDir> [--strict-missing-manifest] [--bump]",
     );
     process.exit(2);
   }
   if (packageRootArg === undefined || srcDirArg === undefined) {
     console.error(
       "plugincheck: packageRoot and srcDir are required\n" +
-        "usage: bun run _source/plugincheck.ts <packageRoot> <srcDir> [--strict-missing-manifest]",
+        "usage: bun run _source/plugincheck.ts <packageRoot> <srcDir> [--strict-missing-manifest] [--bump]",
     );
     process.exit(2);
   }
@@ -109,6 +122,41 @@ async function main(): Promise<void> {
   const sourceSub = join(sourceRoot, "sub-function");
   const pkgSub = join(pkgSrc, "sub-function");
   let failures = 0;
+
+  // Version inputs shared by the --bump step and the VERSION check.
+  const sourceManifest = await import(pathToFileURL(join(sourceRoot, "manifest", "manifest-source.ts")).href);
+  const sourceXY = (sourceManifest.EYE_MAJOR_MINOR as string | undefined) ?? "";
+  let agentVersion = (await tryImportVersion(pkgSrc)) ?? "";
+
+  // --- 0. --bump: bump the agent's patch digit z (aligned to source x.y),
+  // then regenerate manifest.json, so the follow-up checks see the new state.
+  if (bump) {
+    const parsed = parseVersion(agentVersion);
+    if (sourceXY === "" || parsed === undefined) {
+      log(false, "bump: cannot bump — source EYE_MAJOR_MINOR missing or agent version is not x.y.z");
+      failures += 1;
+    } else {
+      const next = `${sourceXY}.${parsed.patch + 1}`;
+      const vf = findVersionFile(pkgSrc);
+      if (vf === undefined || !rewriteVersionFile(vf, next)) {
+        log(false, `bump: cannot rewrite EYE_VERSION in ${vf ?? "version file"} to ${next}`);
+        failures += 1;
+      } else {
+        log(true, `bump: ${agent} version ${agentVersion} -> ${next}`);
+        // The module cache still holds the pre-bump EYE_VERSION; track the
+        // new value here so the VERSION check below reports the bumped state.
+        agentVersion = next;
+        const expected = await composeExpected(pkgSrc, next);
+        if (expected === undefined) {
+          log(false, "bump: could not compose manifest after bump");
+          failures += 1;
+        } else {
+          writeFileSync(join(packageRoot, "manifest.json"), `${JSON.stringify(expected, null, 2)}\n`, "utf8");
+          log(true, "bump: manifest.json regenerated from the manifest sources");
+        }
+      }
+    }
+  }
 
   // --- 1. sub-function parity (fixed filenames)
   const sourceNames = listTsFiles(sourceSub);
@@ -171,23 +219,45 @@ async function main(): Promise<void> {
         failures += 1;
       }
       // Shared fields (version, pluginDir) are defined ONLY in _source; a host
-      // package may extend baseManifestSource but must never alter them.
-      const shared = await import(pathToFileURL(join(sourceRoot, "manifest", "manifest-source.ts")).href);
-      const sharedVersion = (shared.baseManifestSource as Record<string, unknown> | undefined)?.version;
-      const sharedPluginDir = (shared.baseManifestSource as Record<string, unknown> | undefined)?.pluginDir;
+      // package may extend baseManifestSource but must never alter them. The
+      // version's x.y part is shared; the patch digit z is agent-owned, so
+      // only the majorMinor is compared here.
+      const sharedVersion = (sourceManifest.baseManifestSource as Record<string, unknown> | undefined)?.version;
+      const sharedPluginDir = (sourceManifest.baseManifestSource as Record<string, unknown> | undefined)?.pluginDir;
       const hostVersion = (expected as Record<string, unknown> | undefined)?.version;
       const hostPluginDir = (expected as Record<string, unknown> | undefined)?.pluginDir;
+      const hostXY = parseVersion(String(hostVersion ?? ""))?.majorMinor;
+      const sharedXY = parseVersion(String(sharedVersion ?? ""))?.majorMinor;
+      const shareOk = hostPluginDir === sharedPluginDir && hostXY !== undefined && hostXY === sharedXY;
       if (!log(
-        hostVersion === sharedVersion && hostPluginDir === sharedPluginDir,
-        `manifest: shared fields match _source (version=${String(sharedVersion)}, pluginDir=${String(sharedPluginDir)})`,
-        hostVersion !== sharedVersion || hostPluginDir !== sharedPluginDir
-          ? `host base has version=${String(hostVersion)} pluginDir=${String(hostPluginDir)} — change shared fields in _source/manifest/manifest-source.ts only`
-          : undefined,
+        shareOk,
+        `manifest: shared fields match _source (version x.y=${String(sharedXY)}, pluginDir=${String(sharedPluginDir)})`,
+        shareOk
+          ? undefined
+          : `host base has version=${String(hostVersion)} pluginDir=${String(hostPluginDir)} — change shared fields in _source/manifest/manifest-source.ts only`,
       )) {
         failures += 1;
       }
     }
   }
+
+  // --- 4. version discipline: source owns x.y, the agent owns z.
+  const parsed = parseVersion(agentVersion);
+  const xyOk = parsed !== undefined && parsed.majorMinor === sourceXY;
+  if (!log(
+    xyOk,
+    `version: source x.y=${sourceXY} agent=${agentVersion} (z=${parsed?.patch ?? "?"})`,
+    xyOk ? undefined : (parsed === undefined
+      ? `agent EYE_VERSION must be x.y.z, got ${JSON.stringify(agentVersion)}`
+      : `agent x.y=${parsed.majorMinor} must equal source x.y=${sourceXY} — change EYE_MAJOR_MINOR in _source, never the agent`),
+  )) {
+    failures += 1;
+  }
+  // Soft hint every run: agent-local changes should bump z (source-level x.y
+  // changes bump EYE_MAJOR_MINOR in _source instead).
+  console.log(
+    `[hint] 若 ${agent} 有本包改动，请用 --bump 提升 z（当前 z=${parsed?.patch ?? "?"}）；x.y 只允许在 _source 修改`,
+  );
 
   console.log(failures === 0 ? `plugincheck: ${agent}: all invariants hold` : `plugincheck: ${agent}: ${failures} violation(s)`);
   process.exit(failures === 0 ? 0 : 1);
@@ -206,36 +276,66 @@ function listTsFiles(dir: string): string[] {
 }
 
 /** Compose the expected manifest exactly like the package's build-manifest
- *  script does: sources + agent overrides + version pinned from version.ts. */
-async function composeExpected(pkgSrc: string): Promise<unknown> {
+ *  script does: sources + agent overrides + version pinned from version.ts
+ *  (or an explicit override, used by --bump). */
+async function composeExpected(pkgSrc: string, versionOverride?: string): Promise<unknown> {
   const modUrl = (rel: string): string => pathToFileURL(join(pkgSrc, rel)).href;
-  const [manifestSource, compose, version] = await Promise.all([
+  const [manifestSource, compose] = await Promise.all([
     import(modUrl("manifest/manifest-source.ts")),
     import(modUrl("manifest/compose-manifest.ts")),
-    tryImportVersion(pkgSrc),
   ]);
   const base = manifestSource.baseManifestSource as Record<string, unknown> | undefined;
   const overrides = manifestSource.agentManifestOverrides as Record<string, unknown> | undefined;
   if (base === undefined || overrides === undefined || compose.composeManifest === undefined) {
     return undefined;
   }
-  const versionOverride = version ?? base.version;
-  return compose.composeManifest(base, { ...overrides, version: versionOverride });
+  const fallback = await tryImportVersion(pkgSrc);
+  const version = versionOverride ?? fallback ?? base.version;
+  return compose.composeManifest(base, { ...overrides, version });
 }
 
+/** Read EYE_VERSION directly from the package's version file. Done with a
+ *  regex instead of dynamic import so the current on-disk value is always
+ *  returned — an ESM module cache would keep stale values after --bump
+ *  rewrites the file. */
 async function tryImportVersion(pkgSrc: string): Promise<string | undefined> {
+  const p = findVersionFile(pkgSrc);
+  if (p === undefined) return undefined;
+  try {
+    const src = readFileSync(p, "utf8");
+    // Anchor on `export const EYE_VERSION` so comment text like
+    // `the EYE_VERSION = "x.y.z" literal` is never matched.
+    const m = /export\s+const\s+EYE_VERSION\s*=\s*["']([^"']+)["']/.exec(src);
+    return m === null ? undefined : m[1];
+  } catch {
+    return undefined;
+  }
+}
+
+/** Path of the package's EYE_VERSION-bearing file (version.ts preferred). */
+function findVersionFile(pkgSrc: string): string | undefined {
   for (const rel of ["version.ts", "version.js"]) {
     const p = join(pkgSrc, rel);
-    if (!existsSync(p)) continue;
-    try {
-      const mod = await import(pathToFileURL(p).href);
-      const v = mod.EYE_VERSION;
-      if (typeof v === "string") return v;
-    } catch {
-      // Fall through to the next candidate.
-    }
+    if (existsSync(p)) return p;
   }
   return undefined;
+}
+
+/** Rewrite EYE_VERSION "x.y.z" in the version file to next. Returns false when
+ *  the file exists but has no EYE_VERSION literal to replace. */
+function rewriteVersionFile(path: string, next: string): boolean {
+  const src = readFileSync(path, "utf8");
+  const out = src.replace(/EYE_VERSION\s*=\s*["'](\d+\.\d+\.\d+)["']/, `EYE_VERSION = "${next}"`);
+  if (out === src) return false;
+  writeFileSync(path, out, "utf8");
+  return true;
+}
+
+/** Parse "x.y.z" into its x.y and numeric patch z. */
+function parseVersion(v: string): { majorMinor: string; patch: number } | undefined {
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v.trim());
+  if (m === null) return undefined;
+  return { majorMinor: `${m[1]}.${m[2]}`, patch: Number(m[3]) };
 }
 
 void main();

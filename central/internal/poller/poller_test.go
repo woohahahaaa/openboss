@@ -557,6 +557,46 @@ func TestEvaluateSessionEnqueuesQuietSessionImmediately(t *testing.T) {
 	}
 }
 
+// TestEvaluateSessionGateWhenMonitoringOff asserts the global monitoring
+// switch gates the event-driven evaluation path: a quiet session is NOT
+// enqueued while MonitorEnabled reports false, even though everything else
+// (sheet state, queue) would have qualified it.
+func TestEvaluateSessionGateWhenMonitoringOff(t *testing.T) {
+	const fixedNow int64 = 1_000_000
+	s := sheet.New(5, nil) // 5 min default quiet -> 300 s
+	s.SetNowFn(func() int64 { return fixedNow })
+	s.UpsertActive("quiet", nil, fixedNow)
+	s.SetLastActivityAt("quiet", fixedNow-400) // idle 400s >= 300s quiet
+
+	sender := newRecordingSender()
+	q := reminder.New(sender, s, 10, nil)
+	enq := &fakeEnqueuer{}
+	p := &Poller{
+		sheet:    s,
+		enqueuer: enq,
+		cfg: PollerCfg{
+			PollIntervalSec: 30, ReminderLimit: 10, PauseGraceMin: 5,
+			MonitorEnabled: func() bool { return false },
+		},
+		logf: func(string, ...interface{}) {},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go q.Run(ctx)
+
+	p.EvaluateSession("quiet")
+
+	select {
+	case id := <-sender.reminds:
+		t.Fatalf("monitoring off must not dispatch reminders, got %q", id)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if len(enq.ids) != 0 {
+		t.Fatalf("monitoring off must not enqueue; got %v", enq.ids)
+	}
+}
+
 // TestEvaluateSessionDoesNotDuplicateEnqueue asserts two back-to-back
 // evaluations of the same quiet session produce a single dispatch, not two:
 // the queue's pending set deduplicates across the periodic walk and the

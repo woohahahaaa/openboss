@@ -71,6 +71,10 @@ type Queue struct {
 	logf      Logger
 	decisions DecisionRecorder
 	activity  activitylog.Recorder
+	// monitorEnabled, when non-nil, is the global monitoring gate (monitor
+	// package): while it reports false, dequeued reminders are dropped instead
+	// of dispatched. nil means monitoring is always on.
+	monitorEnabled func() bool
 
 	mu      sync.Mutex
 	items   []string
@@ -120,6 +124,13 @@ func (q *Queue) SetDecisionRecorder(d DecisionRecorder) {
 
 func (q *Queue) SetActivityRecorder(recorder activitylog.Recorder) {
 	q.activity = recorder
+}
+
+// SetMonitorEnabled installs the global monitoring gate: when it reports
+// false, queued reminders are dropped at dispatch time instead of being sent.
+// Nil-safe: without one the queue dispatches normally.
+func (q *Queue) SetMonitorEnabled(f func() bool) {
+	q.monitorEnabled = f
 }
 
 // Enqueue adds a node to the queue. The node is read at dispatch time, not
@@ -204,6 +215,16 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 		delete(q.pending, sessionID)
 		q.mu.Unlock()
 	}()
+	// Global monitoring gate: a reminder that was enqueued just before the
+	// switch flipped off is dropped here instead of dispatched. The poller
+	// stops enqueueing while the switch is off, so this only covers in-flight
+	// items; it is not a retry.
+	if q.monitorEnabled != nil && !q.monitorEnabled() {
+		if q.decisions != nil {
+			q.decisions.Add("", sessionID, "remind_skip", "monitor off")
+		}
+		return
+	}
 	node, ok := q.sheet.Find(sessionID)
 	if !ok {
 		// Node was removed between enqueue and dispatch (paused, aborted, pruned).

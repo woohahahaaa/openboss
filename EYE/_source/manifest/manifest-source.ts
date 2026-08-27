@@ -16,6 +16,12 @@ import type { ManifestSource } from "./manifest-schema.js";
  *  literal in its `EYE_VERSION` constant (see detect.versionRegex). */
 export const EYE_VERSION = "0.1.0";
 
+/** Source-owned major.minor — the x.y of every agent's x.y.z version. Agents
+ *  own only the patch digit z (their EYE_VERSION's trailing segment); the
+ *  x.y part must always equal this value (plugincheck enforces it). Bump here
+ *  for shared protocol/capability changes. */
+export const EYE_MAJOR_MINOR = "0.1";
+
 /** Install payload directory, relative to the manifest file. */
 export const PLUGIN_DIR = "plugin";
 

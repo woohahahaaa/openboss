@@ -82,6 +82,7 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/debuglog"
 	"github.com/woohahahaaa/wogo/central/internal/installer"
 	"github.com/woohahahaaa/wogo/central/internal/lock"
+	"github.com/woohahahaaa/wogo/central/internal/monitor"
 	"github.com/woohahahaaa/wogo/central/internal/notifications"
 	"github.com/woohahahaaa/wogo/central/internal/overrides"
 	"github.com/woohahahaaa/wogo/central/internal/poller"
@@ -280,6 +281,13 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// and the /api/debug/stream WebSocket delivers it live.
 	dl := debuglog.New()
 
+	// 4e. Global monitoring switch. When off, Central stops the poll cycle and
+	// quiet reminders (the poller and reminder queue are gated on
+	// mon.Enabled) while connections, event ingestion, the sheet and manual
+	// session-test sends keep working. Persisted at ~/.wogo/monitor.json so a
+	// restart keeps the chosen state; default is on.
+	mon := monitor.New(statepath.Path(home, "monitor.json"))
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -430,6 +438,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// 5b2. Debug window endpoints (EYE/Debug.md): REST capture control/history
 	// plus the live WebSocket stream consumed by the debug window UI.
 	registerDebugHandlers(ws, dl)
+	// 5b3. Global monitoring switch endpoints: GET state, POST enable/disable.
+	registerMonitorHandlers(ws, mon)
 	// POST /api/bridge/hook?agent=<name> — lifecycle events pushed by
 	// agent-native hooks (CodeBuddy/Codex SessionStart, UserPromptSubmit,
 	// Stop, StopFailure, SessionEnd). The hook payload already carries
@@ -1105,6 +1115,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	rmdq := reminder.NewWithTemplate(sender, sh, cfg.ReminderLimit, cfg.ReminderText, logf)
 	rmdq.SetDecisionRecorder(rtStore)
 	rmdq.SetActivityRecorder(sessLog)
+	// Global monitoring gate: while the switch is off, in-flight queued
+	// reminders are dropped instead of sent.
+	rmdq.SetMonitorEnabled(mon.Enabled)
 
 	// 7. Poller.
 	// Cap the poll batch so a slow bridge/opencode (session.get can trigger
@@ -1123,6 +1136,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		Concurrency:       pollConcurrency,
 		BatchIntervalMs:   cfg.PollBatchIntervalMs,
 		RequestTimeoutSec: 20,
+		MonitorEnabled:    mon.Enabled,
 	}, ov, rmdq, logf)
 	pol.SetDecisionRecorder(rtStore)
 	pol.SetActivityRecorder(sessLog)

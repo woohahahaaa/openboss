@@ -229,3 +229,29 @@ func TestReminderTextKeepsExistingMetadataAsPlainText(t *testing.T) {
 		t.Fatalf("ReminderText = %q, want template preserved as-is", got)
 	}
 }
+
+// TestProcessGateWhenMonitoringOff asserts the global monitoring gate drops
+// queued reminders at dispatch time: an item enqueued just before the switch
+// flipped off is not sent to the bridge.
+func TestProcessGateWhenMonitoringOff(t *testing.T) {
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("a", nil, 1000)
+	n, ok := sh.Find("a")
+	if !ok {
+		t.Fatal("node missing")
+	}
+	q, sender := newTestQueue(sh, 3)
+	q.SetMonitorEnabled(func() bool { return false })
+
+	q.Enqueue(n)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go q.Run(ctx)
+
+	select {
+	case id := <-sender.reminds:
+		t.Fatalf("monitoring off must not dispatch reminders, got %q", id)
+	case <-time.After(200 * time.Millisecond):
+	}
+}

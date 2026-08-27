@@ -78,6 +78,7 @@ bun run <eyeRoot>/_source/plugincheck.ts <packageRoot> <srcDir> [--strict-missin
 | `<packageRoot>` | 宿主包根目录（含 `manifest.json`、`plugin/` 负载、`scripts/`） |
 | `<srcDir>` | 包内源码目录（`manager.ts`、`sub-function/`、`manifest/` 所在），如 `src` |
 | `--strict-missing-manifest` | `manifest.json` 缺失时从警告升级为失败（构建末尾使用） |
+| `--bump` | 自动提升该 Agent 的补丁号 z（见 §9 版本纪律） |
 
 退出码：`0` 全部通过；`1` 存在违规；`2` 参数/flag 用法错误。
 
@@ -141,3 +142,33 @@ plugincheck: opencode: 3 violation(s)
 ```
 
 `manifest.json` 缺失时：普通模式输出 `[ok]` 警告（提示重新 build），严格模式（`--strict-missing-manifest`）输出 `[FAIL]`。
+
+## 9. 版本纪律（不变量 4）
+
+版本号采用 `x.y.z`，所有权分开：
+
+- **`x.y` 归 `_source`**：定义在 `EYE/_source/manifest/manifest-source.ts` 的 `EYE_MAJOR_MINOR`。共享协议、能力契约、共享模块发生变更时在此提升，**所有 Agent 必须同步**（plugincheck 强制：Agent 版本的 x.y 不等于 source 的 x.y 时直接 `[FAIL]`，只能在 `_source` 修改，不允许单个 Agent 擅自升 x.y）。
+- **`z` 归单个 Agent**：定义在 `<pkg>/src/version.ts` 的 `EYE_VERSION`（完整 `x.y.z` 字面量，第三段即 z）。该 Agent 的实现变更（sub-function、适配器、tools、宿主入口）只提升 z。
+
+每次执行 plugincheck 都会输出当前版本快照并提示：
+
+```text
+[ok]   version: source x.y=0.1 agent=0.1.0 (z=0)
+[hint] 若 opencode 有本包改动，请用 --bump 提升 z（当前 z=0）；x.y 只允许在 _source 修改
+```
+
+### 9.1 自动提升 z（--bump）
+
+`--bump` 是 plugincheck 唯一的写操作（默认纯检查无副作用）：
+
+```text
+bun run ../_source/plugincheck.ts . src --bump
+```
+
+它执行：`z+1`（按 source 的 x.y 对齐）→ 改写 `<pkg>/src/version.ts` 的 `EYE_VERSION` → 按 manifest 源重新生成 `manifest.json` → 继续跑完整的不变量检查。多 Agent 各自独立 bump，互不影响。
+
+### 9.2 什么时候该 bump
+
+- 改动了 `src/` 里任何本 Agent 文件（sub-function、适配器、tools、入口、manifest-source 的 Agent 部分）→ 升 z。
+- 改动了 `_source/`（manager/protocol/契约/manifest-schema/compose）→ 这些变更对所有 Agent 生效。场景分两种：仅内部行为修正而协议不变 → x.y 不变，各 Agent 检出后各自 `--bump`；协议/能力契约变更 → 提升 `EYE_MAJOR_MINOR`（x.y），各 Agent 同步。
+- z 提示是软的（不影响退出码），x.y 失配是硬的（`[FAIL]`）。

@@ -41,6 +41,10 @@ type PollerCfg struct {
 	BatchIntervalMs int
 	// RequestTimeoutSec bounds each bridge request.
 	RequestTimeoutSec int
+	// MonitorEnabled, when non-nil, is the global monitoring gate (monitor
+	// package): while it reports false the poller skips poll cycles and
+	// reminder evaluation entirely. nil means monitoring is always on.
+	MonitorEnabled func() bool
 }
 
 // SheetAPI is the narrow view the Poller needs on the activity sheet.
@@ -195,11 +199,16 @@ func (p *Poller) SetActivityRecorder(recorder activitylog.Recorder) {
 
 // Run blocks until ctx is cancelled, driving a poll cycle every PollIntervalSec.
 // The first cycle runs immediately; subsequent cycles are wall-clock spaced.
+// While the MonitorEnabled gate reports false, cycles and deadline fires are
+// skipped (the sheet still updates from live events; only the poller-driven
+// quiet evaluation and reminders stop).
 func (p *Poller) Run(ctx context.Context) {
 	interval := time.Duration(p.cfg.PollIntervalSec) * time.Second
 
 	// Run one cycle up front so freshly started Central catches up immediately.
-	p.pollOnce(ctx)
+	if p.monitoring() {
+		p.pollOnce(ctx)
+	}
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -209,11 +218,21 @@ func (p *Poller) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			p.pollOnce(ctx)
+			if p.monitoring() {
+				p.pollOnce(ctx)
+			}
 		case <-p.deadlineCh:
-			p.fireDeadlines(ctx)
+			if p.monitoring() {
+				p.fireDeadlines(ctx)
+			}
 		}
 	}
+}
+
+// monitoring reports whether the global monitoring gate is open. A nil gate
+// (no switch wired) means monitoring is always on.
+func (p *Poller) monitoring() bool {
+	return p.cfg.MonitorEnabled == nil || p.cfg.MonitorEnabled()
 }
 
 // fireDeadlines evaluates every session whose quiet deadline has passed. The
@@ -519,6 +538,13 @@ func (p *Poller) evaluateNode(n *sheet.Node) {
 // so an already-pending session is not enqueued twice. Sessions removed from
 // the sheet are no-ops.
 func (p *Poller) EvaluateSession(sessionID string) {
+	// The event-driven evaluation path (called from activity/command/pause
+	// handlers and the deadline timer) is part of the global monitoring
+	// machinery: while monitoring is off, no quiet evaluation or reminder
+	// enqueue happens.
+	if !p.monitoring() {
+		return
+	}
 	n := p.sheet.SnapshotNode(sessionID)
 	if n == nil {
 		return

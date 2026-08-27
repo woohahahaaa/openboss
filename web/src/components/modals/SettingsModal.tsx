@@ -9,6 +9,8 @@ import {
     fetchRuntimeLog,
     clearRuntimeLog,
     fetchPlugins,
+    fetchMonitorState,
+    setMonitorEnabled,
     type ConfigField,
     type RuntimeLogEntry,
     type PluginInfo,
@@ -16,10 +18,11 @@ import {
 import { useNotifications } from '@/lib/notifications';
 import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 
-type Tab = 'version' | 'config' | 'prompt' | 'runtime';
+type Tab = 'version' | 'config' | 'prompt' | 'runtime' | 'monitor';
 
 const TABS: { id: Tab; label: string }[] = [
     { id: 'version', label: '版本信息' },
+    { id: 'monitor', label: '全局监控开关' },
     { id: 'config', label: '全局变量配置' },
     { id: 'prompt', label: '全局提示语' },
     { id: 'runtime', label: '运行日志' },
@@ -140,6 +143,7 @@ export function SettingsModal({ state: _state, onClose }: SettingsModalProps) {
                                 restarting={restarting}
                             />
                         )}
+                        {tab === 'monitor' && <MonitorPanel />}
                         {tab === 'config' && <ConfigPanel />}
                         {tab === 'prompt' && <PromptPanel />}
                         {tab === 'runtime' && <RuntimeLogPanel />}
@@ -265,6 +269,73 @@ function VersionPanel({
                     initialView="detail"
                     onClose={() => setManageAgent(null)}
                 />
+            )}
+        </div>
+    );
+}
+
+function MonitorPanel() {
+    const { push } = useNotifications();
+    const [enabled, setEnabled] = useState<boolean | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [msg, setMsg] = useState('');
+
+    useEffect(() => {
+        let cancelled = false;
+        void fetchMonitorState().then((v) => {
+            if (!cancelled) setEnabled(v);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    const handleToggle = async () => {
+        if (enabled === null || busy) return;
+        setBusy(true);
+        const next = !enabled;
+        const res = await setMonitorEnabled(next);
+        setBusy(false);
+        if (!res.ok) {
+            setMsg(`操作失败：无法${next ? '开启' : '关闭'}全局监控`);
+            push({ text: '全局监控开关操作失败', kind: 'error' });
+            return;
+        }
+        setEnabled(res.enabled);
+        setMsg('');
+        push({
+            text: `全局监控已${res.enabled ? '开启' : '关闭'}`,
+            kind: 'success',
+        });
+    };
+
+    return (
+        <div>
+            <div className="wg-section-title">全局监控开关</div>
+            {enabled === null ? (
+                <div className="wg-empty">加载中…</div>
+            ) : (
+                <>
+                    <div className="wg-monitor-state">
+                        当前状态：
+                        <span className={enabled ? 'wg-monitor-on' : 'wg-monitor-off'}>
+                            {enabled ? '监控中' : '已关闭'}
+                        </span>
+                    </div>
+                    <button
+                        type="button"
+                        className={`wg-btn ${enabled ? '' : 'primary'}`}
+                        onClick={() => void handleToggle()}
+                        disabled={busy}
+                    >
+                        {busy ? '切换中…' : enabled ? '关闭全局监控' : '开启全局监控'}
+                    </button>
+                    {msg && <div className="wg-msg">{msg}</div>}
+                    <div className="wg-help">
+                        关闭后 Central 停止静默监控：不再周期轮询会话、不再触发静默提醒。
+                        EYE/Bridge 连接、活动表格、手动会话测试发送均不受影响。
+                    </div>
+                </>
             )}
         </div>
     );

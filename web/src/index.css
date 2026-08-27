@@ -663,6 +663,18 @@
     color: var(--muted-foreground);
     padding: 7px 0;
 }
+.wg-monitor-state {
+    margin-bottom: 12px;
+    color: var(--muted-foreground);
+}
+.wg-monitor-on {
+    color: #16a34a;
+    font-weight: 600;
+}
+.wg-monitor-off {
+    color: #dc2626;
+    font-weight: 600;
+}
 /* The OpenBoss Central row keeps its value on the label column and pushes the
    debug entries to the row's right edge. */
 .wg-kv-central {

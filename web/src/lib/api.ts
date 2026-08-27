@@ -400,6 +400,42 @@ export async function setDebugEnabled(
     }
 }
 
+// --- Global monitoring switch -------------------------------------------------
+// Backed by central's /api/monitor/* endpoints (app/monitor.go). "Global
+// monitoring" gates Central's quiet-window machinery (poll cycle + reminders);
+// connections, the sheet and manual session-test sends are unaffected.
+
+/** GET /api/monitor/state — the current global monitoring on/off state. */
+export async function fetchMonitorState(): Promise<boolean> {
+    try {
+        const res = await fetch('/api/monitor/state', { cache: 'no-store' });
+        if (!res.ok) return true;
+        const data = (await res.json()) as { enabled?: boolean };
+        return data.enabled ?? true;
+    } catch {
+        return true;
+    }
+}
+
+/**
+ * POST /api/monitor/enable|disable — flips the global monitoring switch.
+ * Returns the resulting state; ok=false on any failure.
+ */
+export async function setMonitorEnabled(
+    enabled: boolean,
+): Promise<{ ok: boolean; enabled: boolean }> {
+    try {
+        const res = await fetch(enabled ? '/api/monitor/enable' : '/api/monitor/disable', {
+            method: 'POST',
+        });
+        if (!res.ok) return { ok: false, enabled };
+        const data = (await res.json().catch(() => null)) as { enabled?: boolean } | null;
+        return { ok: true, enabled: data?.enabled ?? enabled };
+    } catch {
+        return { ok: false, enabled };
+    }
+}
+
 /** Debug stream transport state for the console's header. */
 export type DebugStreamStatus = 'idle' | 'connecting' | 'live' | 'polling';
 
