@@ -852,6 +852,13 @@ export class EyeManager {
         if (env.type === FRAME.Remind && result?.status === "ok") {
           const p = env.payload as RemindPayload;
           this.noteReminderExecuted(p.sessionID);
+          // Persist the cooldown deadline carried by Central so a duplicate
+          // remind inside the window is dropped (not re-executed or replayed).
+          const deadline = p.suppressUntil ?? 0;
+          const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
+          if (deadline > stored) {
+            this.suppressUntilBySession.set(p.sessionID, deadline);
+          }
         }
         return;
       }
@@ -974,8 +981,8 @@ export class EyeManager {
     return {
       debug: (info) => {
         this.debugEmit({
-          event: "capability.debug",
-          kind: info.kind,
+          event: info.event ?? "capability.debug",
+          kind: info.kind ?? capabilityName,
           sessionID: info.sessionID,
           requestID: info.requestID,
           detail: info.detail,
@@ -1100,8 +1107,8 @@ function truncateDetail(s: string): string {
 function defaultTimers(): EyeTimers {
   return {
     setInterval: (fn, ms) => setInterval(fn, ms),
-    clearInterval: (t) => clearInterval(t),
+    clearInterval: (t) => clearInterval(t as ReturnType<typeof setInterval>),
     setTimeout: (fn, ms) => setTimeout(fn, ms),
-    clearTimeout: (t) => clearTimeout(t),
+    clearTimeout: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
   };
 }

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { composeAndVerify, agentMatchesDirectory } from "../src/manifest/compose-manifest.js";
 import {
   baseManifestSource,
-  opencodeManifestOverrides,
+  agentManifestOverrides,
 } from "../src/manifest/manifest-source.js";
 import type { ManifestOverrides } from "../src/manifest/manifest-schema.js";
 import { EYE_VERSION } from "../src/version.js";
@@ -19,7 +19,7 @@ const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 // The manifest version is pinned to the bundle's EYE_VERSION constant so the
 // two can never drift apart.
 const overrides: ManifestOverrides = {
-  ...opencodeManifestOverrides,
+  ...agentManifestOverrides,
   version: EYE_VERSION,
 };
 

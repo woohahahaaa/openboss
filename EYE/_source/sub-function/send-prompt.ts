@@ -6,31 +6,30 @@
 //
 // Success means the agent accepted/acknowledged the command — not that the
 // downstream task completed.
+//
+// Shape contract: this file exports a `capability` descriptor and a named
+// execute function (`sendPrompt`, ctx-first). Host files MUST keep the same
+// filename, the same export names and the same signature so the shared
+// manager's static imports always resolve (Architecture.md §2).
 
-import type { Part } from "../protocol.js";
-import type { ActionResult, CapabilityContext, CapabilityDescriptor } from "./contract.js";
-
-/** Input of send.prompt. */
-export interface SendPromptInput {
-  sessionID: string;
-  parts: Part[];
-  noReply?: boolean;
-  requestID?: string;
-}
-
-/** Output of send.prompt: the command was acknowledged. */
-export interface SendPromptOutput {
-  acknowledged: true;
-}
+import type {
+  ActionResult,
+  CapabilityContext,
+  CapabilityDescriptor,
+  SendPromptInput,
+  SendPromptValue,
+} from "./contract.js";
+import { notImplementedSource } from "./contract.js";
 
 export const capability: CapabilityDescriptor = {
   name: "send.prompt",
   event: "send.prompt",
+  file: "send-prompt.ts",
 };
 
-export async function execute(
-  _input: SendPromptInput,
+export async function sendPrompt(
   _ctx: CapabilityContext,
-): Promise<ActionResult<SendPromptOutput>> {
-  return { status: "unsupported", reason: "not implemented at source" };
+  _input: SendPromptInput,
+): Promise<ActionResult<SendPromptValue>> {
+  return notImplementedSource();
 }

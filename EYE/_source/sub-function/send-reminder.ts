@@ -6,31 +6,30 @@
 //
 // The reminder policy (counters/cooldown) is enforced by the shared manager;
 // this capability only delivers one reminder text to the agent.
+//
+// Shape contract: this file exports a `capability` descriptor and a named
+// execute function (`sendReminder`, ctx-first). Host files MUST keep the same
+// filename, the same export names and the same signature so the shared
+// manager's static imports always resolve (Architecture.md §2).
 
-import type { ActionResult, CapabilityContext, CapabilityDescriptor } from "./contract.js";
-
-/** Input of send.reminder. */
-export interface SendReminderInput {
-  sessionID: string;
-  text: string;
-  requestID?: string;
-  /** Unix-seconds cooldown deadline carried by Central, when present. */
-  suppressUntil?: number;
-}
-
-/** Output of send.reminder: the reminder was acknowledged. */
-export interface SendReminderOutput {
-  acknowledged: true;
-}
+import type {
+  ActionResult,
+  CapabilityContext,
+  CapabilityDescriptor,
+  SendReminderInput,
+  SendReminderValue,
+} from "./contract.js";
+import { notImplementedSource } from "./contract.js";
 
 export const capability: CapabilityDescriptor = {
   name: "send.reminder",
   event: "send.reminder",
+  file: "send-reminder.ts",
 };
 
-export async function execute(
-  _input: SendReminderInput,
+export async function sendReminder(
   _ctx: CapabilityContext,
-): Promise<ActionResult<SendReminderOutput>> {
-  return { status: "unsupported", reason: "not implemented at source" };
+  _input: SendReminderInput,
+): Promise<ActionResult<SendReminderValue>> {
+  return notImplementedSource();
 }

@@ -1,0 +1,1718 @@
+#!/usr/bin/env node
+
+// src/openboss-EYE.ts
+import { randomUUID as randomUUID3 } from "node:crypto";
+import { readFileSync as readFileSync3 } from "node:fs";
+
+// src/chatgpt.ts
+import { execFile } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+var DEFAULT_SESSION_INDEX = join(homedir(), ".codex", "session_index.jsonl");
+var DEFAULT_SESSION_FILE = join(homedir(), ".codex", "wogo-session.json");
+var PLACEHOLDER_SESSION_ID = "chatgpt-session";
+
+class SdkChatGPTAdapter {
+  sessionIndexPath;
+  notifyImpl;
+  constructor(opts = {}) {
+    this.sessionIndexPath = opts.sessionIndexPath ?? DEFAULT_SESSION_INDEX;
+    this.notifyImpl = opts.notifyImpl ?? notifyViaOsascript;
+  }
+  async listSessions() {
+    const records = readSessionIndex(this.sessionIndexPath);
+    return records.map((r) => ({
+      id: r.id,
+      ...r.title !== "" ? { title: r.title } : {}
+    }));
+  }
+  async getSession(id) {
+    const records = readSessionIndex(this.sessionIndexPath);
+    for (const r of records) {
+      if (r.id === id) {
+        return { id, ...r.title !== "" ? { title: r.title } : {} };
+      }
+    }
+    return;
+  }
+  async resolveSessionName(id) {
+    for (const r of readSessionIndex(this.sessionIndexPath)) {
+      if (r.id === id && r.title !== "")
+        return r.title;
+    }
+    return;
+  }
+  async notify(title, body) {
+    await this.notifyImpl(title, body);
+  }
+}
+function notifyViaOsascript(title, body) {
+  return new Promise((resolve) => {
+    const safeTitle = title.replace(/"/g, "'");
+    const safeBody = body.replace(/"/g, "'").slice(0, 400);
+    execFile("osascript", ["-e", `display notification "${safeBody}" with title "${safeTitle}"`], () => resolve());
+  });
+}
+function readSessionIndex(path) {
+  let raw;
+  try {
+    raw = readFileSync(path, "utf8");
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (line.length === 0)
+      continue;
+    try {
+      const rec = JSON.parse(line);
+      const id = typeof rec.id === "string" && rec.id.length > 0 ? rec.id : undefined;
+      if (id === undefined)
+        continue;
+      const title = typeof rec.thread_name === "string" ? rec.thread_name : "";
+      out.push({ id, title });
+    } catch {}
+  }
+  return out;
+}
+function readActiveSession(filePath = DEFAULT_SESSION_FILE) {
+  try {
+    const raw = readFileSync(filePath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (typeof parsed.sessionID !== "string" || parsed.sessionID === "")
+      return null;
+    return {
+      sessionID: parsed.sessionID,
+      cwd: typeof parsed.cwd === "string" ? parsed.cwd : "",
+      ts: typeof parsed.ts === "number" ? parsed.ts : 0
+    };
+  } catch {
+    return null;
+  }
+}
+function writeActiveSession(filePath, sessionID, cwd) {
+  writeFileSync(filePath, JSON.stringify({ sessionID, cwd, ts: Date.now() }));
+}
+function resolveActiveSessionID(filePath = DEFAULT_SESSION_FILE) {
+  const fromEnv = process.env["OPENBOSS_BRIDGE_SESSION_ID"];
+  if (fromEnv !== undefined && fromEnv.length > 0)
+    return fromEnv;
+  const active = readActiveSession(filePath);
+  if (active !== null)
+    return active.sessionID;
+  return PLACEHOLDER_SESSION_ID;
+}
+
+// src/chatgpt-context.ts
+var current;
+function setChatGPTHostContext(ctx) {
+  current = ctx;
+}
+function getChatGPTHostContext() {
+  if (current === undefined) {
+    throw new Error("EYE: chatgpt host context not initialized");
+  }
+  return current;
+}
+
+// src/chatgpt-mcp.ts
+import { randomUUID } from "node:crypto";
+
+// src/protocol.ts
+var FRAME = {
+  Register: "register",
+  Heartbeat: "heartbeat",
+  Unregister: "unregister",
+  EventActive: "event.active",
+  EventPause: "event.pause",
+  EventAbort: "event.abort",
+  EventIdle: "event.idle",
+  EventDeleted: "event.deleted",
+  EventCommand: "event.command",
+  EventSessionInfo: "event.session_info",
+  ToolBoss: "tool.boss",
+  ToolBossPause: "tool.boss_pause",
+  OCSession: "oc.session",
+  OCStatus: "oc.status",
+  OCAborted: "oc.aborted",
+  OCPrompted: "oc.prompted",
+  RemindAck: "remind.ack",
+  AbortAck: "abort.ack",
+  BossPauseAck: "tool.boss_pause.ack",
+  Error: "error",
+  DebugInfo: "debug.info",
+  Welcome: "welcome",
+  Remind: "remind",
+  Abort: "abort",
+  OCSessionGet: "oc.session.get",
+  OCStatusGet: "oc.status.get",
+  OCSessionList: "oc.session.list",
+  OCAbort: "oc.abort",
+  OCPrompt: "oc.prompt_async"
+};
+
+// src/chatgpt-mcp.ts
+var PROTOCOL_VERSION = "2024-11-05";
+var SERVER_INFO = { name: "boss-bridge", version: "0.1.0" };
+var TOOL_BOSS = {
+  name: "boss",
+  description: "Set the OpenBoss quiet threshold (in minutes) for the current session. " + "Accepts an integer in [1, 1440]. The override is persisted by Central " + `and applied to the next quiet-window poll.
+` + "USER SHORTCUT: if the user types '/boss <N>' or 'boss <N>' (e.g. '/boss 30'), " + "interpret that as a request to call this tool with minutes=N.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      minutes: {
+        type: "integer",
+        minimum: 1,
+        maximum: 1440,
+        description: "Quiet threshold in minutes."
+      }
+    },
+    required: ["minutes"],
+    additionalProperties: false
+  }
+};
+var TOOL_BOSS_PAUSE = {
+  name: "boss_pause",
+  description: "Tell OpenBoss Central that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Central removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
+` + "USER SHORTCUT: if the user types 'boss_pause' alone on a line, " + "interpret that as a request to call this tool with no arguments.",
+  inputSchema: {
+    type: "object",
+    properties: {},
+    additionalProperties: false
+  }
+};
+function startMcpServer(opts) {
+  const send = opts.send;
+  const request = opts.request;
+  const pauseAckTimeoutMs = opts.pauseAckTimeoutMs ?? 1e4;
+  let buffer = "";
+  let protocolReady = false;
+  const write = (resp) => {
+    process.stdout.write(`${JSON.stringify(resp)}
+`);
+  };
+  const replyError = (id, code, message) => {
+    write({ jsonrpc: "2.0", id, error: { code, message } });
+  };
+  const handle = async (req) => {
+    const id = req.id ?? null;
+    switch (req.method) {
+      case "initialize": {
+        write({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            protocolVersion: PROTOCOL_VERSION,
+            serverInfo: SERVER_INFO,
+            capabilities: { tools: {} }
+          }
+        });
+        return;
+      }
+      case "notifications/initialized": {
+        protocolReady = true;
+        return;
+      }
+      case "ping": {
+        write({ jsonrpc: "2.0", id, result: {} });
+        return;
+      }
+      case "tools/list": {
+        write({
+          jsonrpc: "2.0",
+          id,
+          result: { tools: [TOOL_BOSS, TOOL_BOSS_PAUSE] }
+        });
+        return;
+      }
+      case "tools/call": {
+        const params = req.params;
+        const name = typeof params?.name === "string" ? params.name : "";
+        const args = params?.arguments ?? {};
+        try {
+          if (name === "boss") {
+            const result = await handleBoss(args, send);
+            write({ jsonrpc: "2.0", id, result });
+            return;
+          }
+          if (name === "boss_pause") {
+            const result = await handleBossPause(send, request, pauseAckTimeoutMs);
+            write({ jsonrpc: "2.0", id, result });
+            return;
+          }
+          replyError(id, -32601, `unknown tool: ${name}`);
+          return;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          replyError(id, -32000, message);
+          return;
+        }
+      }
+      default: {
+        if (id !== null)
+          replyError(id, -32601, `method not found: ${req.method}`);
+        return;
+      }
+    }
+  };
+  return {
+    async start() {
+      process.stdin.setEncoding("utf-8");
+      process.stdin.on("data", (chunk) => {
+        buffer += chunk;
+        let idx;
+        while ((idx = buffer.indexOf(`
+`)) !== -1) {
+          const line = buffer.slice(0, idx).trim();
+          buffer = buffer.slice(idx + 1);
+          if (line.length === 0)
+            continue;
+          let parsed;
+          try {
+            parsed = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (parsed.jsonrpc !== "2.0")
+            continue;
+          handle(parsed);
+        }
+      });
+      process.stdin.on("end", () => {
+        process.exit(0);
+      });
+      await new Promise((resolve) => {
+        process.stdin.on("close", () => resolve());
+      });
+    }
+  };
+}
+async function handleBoss(args, send) {
+  const minutes = parseMinutes(args.minutes);
+  const sessionID = resolveActiveSessionID();
+  const ts = Math.floor(Date.now() / 1000);
+  send({
+    type: FRAME.EventActive,
+    ts,
+    payload: { sessionID, tool: true }
+  });
+  send({
+    type: FRAME.ToolBoss,
+    ts,
+    payload: { sessionID, minutes }
+  });
+  return {
+    content: [{ type: "text", text: `boss: quiet threshold set to ${minutes}min` }]
+  };
+}
+async function handleBossPause(send, request, timeoutMs) {
+  const sessionID = resolveActiveSessionID();
+  const requestID = randomUUID();
+  const ts = Math.floor(Date.now() / 1000);
+  send({
+    type: FRAME.EventActive,
+    ts,
+    payload: { sessionID, tool: true }
+  });
+  const ack = await request({
+    type: FRAME.ToolBossPause,
+    id: requestID,
+    ts,
+    payload: {
+      sessionID,
+      ...nonEmpty(process.env["OPENBOSS_BRIDGE_DIRECTORY"]) ? { directory: process.env["OPENBOSS_BRIDGE_DIRECTORY"] } : {}
+    }
+  }, FRAME.BossPauseAck, timeoutMs);
+  const acked = ack !== undefined && ack.type === FRAME.BossPauseAck;
+  if (!acked) {
+    throw new Error("boss: Central did not acknowledge pause");
+  }
+  return { content: [{ type: "text", text: "boss: paused" }] };
+}
+function parseMinutes(value) {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n))
+    throw new Error(`boss: minutes must be a number, got ${String(value)}`);
+  if (!Number.isInteger(n))
+    throw new Error(`boss: minutes must be an integer, got ${n}`);
+  if (n < 1 || n > 1440)
+    throw new Error(`boss: minutes must be in [1, 1440], got ${n}`);
+  return n;
+}
+function nonEmpty(v) {
+  return v !== undefined && v.length > 0;
+}
+
+// src/disposable.ts
+class DisposeBag {
+  fns = [];
+  disposed = false;
+  add(fn) {
+    if (this.disposed) {
+      try {
+        fn();
+      } catch {}
+      return;
+    }
+    this.fns.push(fn);
+  }
+  dispose() {
+    if (this.disposed)
+      return;
+    this.disposed = true;
+    while (this.fns.length > 0) {
+      const fn = this.fns.pop();
+      if (fn === undefined)
+        break;
+      try {
+        fn();
+      } catch {}
+    }
+  }
+  get isDisposed() {
+    return this.disposed;
+  }
+}
+
+// src/events.ts
+function parseCodexHook(raw) {
+  const rec = asRecord(raw);
+  const hookSource = {};
+  const str = (v) => {
+    if (typeof v === "string")
+      return v;
+    if (v === undefined || v === null)
+      return "";
+    try {
+      return JSON.stringify(v);
+    } catch {
+      return "";
+    }
+  };
+  const num = (v) => typeof v === "number" && Number.isFinite(v) ? v : undefined;
+  const push = (key, v) => {
+    if (typeof v === "string" && v.length > 0)
+      hookSource[key] = v;
+    const n = num(v);
+    if (n !== undefined)
+      hookSource[key] = n;
+  };
+  push("hostID", rec?.hostID);
+  push("bridgeID", rec?.bridgeID);
+  push("sourceBridgeID", rec?.sourceBridgeID);
+  push("bridgePID", rec?.bridgePID);
+  push("bridgeStartedAtMs", rec?.bridgeStartedAtMs);
+  push("agentProcessPID", rec?.agentProcessPID);
+  return {
+    eventName: str(rec?.hook_event_name),
+    sessionID: str(rec?.session_id),
+    cwd: str(rec?.cwd),
+    model: str(rec?.model),
+    transcriptPath: str(rec?.transcript_path),
+    prompt: str(rec?.prompt),
+    toolName: str(rec?.tool_name),
+    toolInput: str(rec?.tool_input),
+    toolResponse: str(rec?.tool_response),
+    source: str(rec?.source),
+    reason: str(rec?.reason),
+    hookSource
+  };
+}
+function hookBody(hook) {
+  return {
+    hook_event_name: hook.eventName,
+    session_id: hook.sessionID,
+    cwd: hook.cwd,
+    model: hook.model,
+    transcript_path: hook.transcriptPath,
+    prompt: hook.prompt,
+    tool_name: hook.toolName,
+    tool_input: hook.toolInput,
+    tool_response: hook.toolResponse,
+    source: hook.source,
+    reason: hook.reason,
+    ...hook.hookSource
+  };
+}
+function parseBossShortcut(prompt) {
+  const trimmed = prompt.trim();
+  const bossMatch = /^\/?boss\s+(\d{1,4})\b/i.exec(trimmed);
+  if (bossMatch !== null) {
+    return { kind: "boss", minutes: Number.parseInt(bossMatch[1] ?? "0", 10) };
+  }
+  if (/^\/?boss_pause\b/i.test(trimmed)) {
+    return { kind: "pause" };
+  }
+  return;
+}
+var HOOK_TIMEOUT_MS = 3000;
+function makeHookForwarder(opts) {
+  const agent = opts.agent ?? "chatgpt";
+  const sessionFile = opts.sessionFile ?? DEFAULT_SESSION_FILE;
+  const doFetch = opts.fetchImpl ?? ((...args) => fetch(...args));
+  return async (raw) => {
+    try {
+      const hook = parseCodexHook(raw);
+      if (hook.sessionID === "")
+        return;
+      writeActiveSession(sessionFile, hook.sessionID, hook.cwd);
+      const shortcut = parseBossShortcut(hook.prompt);
+      if (shortcut !== undefined) {
+        await applyShortcut(doFetch, opts.port, hook.sessionID, shortcut);
+      }
+      const name = opts.resolveSessionName === undefined ? undefined : await opts.resolveSessionName(hook.sessionID);
+      const body = hookBody(hook);
+      if (name !== undefined && name !== "")
+        body.session_name = name;
+      await doFetch(`http://127.0.0.1:${opts.port}/api/bridge/hook?agent=${encodeURIComponent(agent)}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(HOOK_TIMEOUT_MS)
+      });
+    } catch {}
+  };
+}
+async function applyShortcut(doFetch, port, sessionID, shortcut) {
+  const body = shortcut.kind === "pause" ? { sessionID, paused: true } : { sessionID, quietSeconds: shortcut.minutes * 60 };
+  try {
+    await doFetch(`http://127.0.0.1:${port}/api/session/update`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(HOOK_TIMEOUT_MS)
+    });
+  } catch {}
+}
+function asRecord(v) {
+  if (v === null || typeof v !== "object")
+    return;
+  return v;
+}
+
+// src/host.ts
+import { execFileSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { homedir as homedir2 } from "node:os";
+import { join as join2 } from "node:path";
+var DEFAULT_CENTRAL_PORT = 18799;
+var PORT_FILE = join2(homedir2(), ".openboss", "port");
+var ENV_PORT = "OPENBOSS_PORT";
+var ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
+function toEyeSocket(ws) {
+  return {
+    get readyState() {
+      return ws.readyState;
+    },
+    send(data) {
+      ws.send(data);
+    },
+    close(code, reason) {
+      ws.close(code, reason);
+    },
+    addEventListener(type, listener) {
+      switch (type) {
+        case "message":
+          ws.addEventListener("message", (ev) => {
+            const e = ev;
+            listener({ type: "message", data: e.data });
+          });
+          break;
+        case "close":
+          ws.addEventListener("close", (ev) => {
+            const e = ev;
+            listener({ type: "close", code: e.code, reason: e.reason });
+          });
+          break;
+        case "open":
+          ws.addEventListener("open", () => {
+            listener({ type: "open" });
+          });
+          break;
+        case "error":
+          ws.addEventListener("error", () => {
+            listener({ type: "error" });
+          });
+          break;
+      }
+    }
+  };
+}
+function isDebugEnabled() {
+  return process.env[ENV_DEBUG] === "1";
+}
+async function discoverPort() {
+  const fromEnv = process.env[ENV_PORT];
+  if (fromEnv !== undefined && fromEnv.length > 0) {
+    const parsed = parsePort(fromEnv);
+    if (parsed !== undefined)
+      return parsed;
+  }
+  try {
+    const raw = await readFile(PORT_FILE, "utf8");
+    const parsed = parsePort(raw.trim());
+    if (parsed !== undefined)
+      return parsed;
+  } catch {}
+  return DEFAULT_CENTRAL_PORT;
+}
+function parsePort(s) {
+  const n = Number.parseInt(s, 10);
+  if (!Number.isInteger(n) || n < 1 || n > 65535)
+    return;
+  return n;
+}
+function chatgptMainPid() {
+  const fromParents = parentChainGuiPid();
+  if (fromParents > 0)
+    return fromParents;
+  try {
+    const out = execFileSync("pgrep", ["-f", "^/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"], { encoding: "utf8" });
+    const pid = Number.parseInt(out.trim().split(/\s+/)[0] ?? "", 10);
+    if (Number.isFinite(pid) && pid > 0)
+      return pid;
+  } catch {}
+  return process.pid;
+}
+function parentChainGuiPid() {
+  let pid = process.pid;
+  for (let i = 0;i < 8 && pid > 1; i++) {
+    let line;
+    try {
+      line = execFileSync("ps", ["-o", "ppid=,command=", "-p", String(pid)], { encoding: "utf8" });
+    } catch {
+      return 0;
+    }
+    const m = /^\s*(\d+)\s+(.*)$/m.exec(line.replace(/\n$/, ""));
+    if (m === null)
+      return 0;
+    const command = m[2] ?? "";
+    if (command.startsWith("/Applications/ChatGPT.app/Contents/MacOS/ChatGPT")) {
+      return pid;
+    }
+    const ppid = Number.parseInt(m[1] ?? "0", 10);
+    if (!Number.isFinite(ppid) || ppid <= 1)
+      return 0;
+    pid = ppid;
+  }
+  return 0;
+}
+
+// src/identity.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { closeSync, mkdirSync, openSync, readFileSync as readFileSync2, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { homedir as homedir3 } from "node:os";
+import { dirname, join as join3 } from "node:path";
+function createBridgeRegistrationIdentity(groupingMode) {
+  const hostID = readOrCreateHostID();
+  const bridgePID = process.pid;
+  const bridgeStartedAtMs = Date.now() - Math.floor(process.uptime() * 1000);
+  return {
+    hostID,
+    groupingMode,
+    bridgePID,
+    bridgeStartedAtMs,
+    bridgeID: `${hostID}_${bridgePID}_${bridgeStartedAtMs}`
+  };
+}
+function readOrCreateHostID() {
+  const path = join3(homedir3(), ".openboss", "host-id");
+  const lockPath = `${path}.lock`;
+  for (;; ) {
+    mkdirSync(dirname(path), { recursive: true });
+    let lockFD;
+    try {
+      lockFD = openSync(lockPath, "wx", 384);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "EEXIST")
+        continue;
+      throw error;
+    }
+    try {
+      try {
+        const hostID2 = readFileSync2(path, "utf8").trim();
+        if (hostID2.length > 0)
+          return hostID2;
+      } catch (error) {
+        if (!(error instanceof Error))
+          throw error;
+      }
+      const hostID = randomUUID2();
+      writeFileSync2(path, `${hostID}
+`, { encoding: "utf8", mode: 384 });
+      return hostID;
+    } finally {
+      closeSync(lockFD);
+      unlinkSync(lockPath);
+    }
+  }
+}
+
+// src/sub-function/get-session-info.ts
+var capability = {
+  name: "get.session_info",
+  event: "get.session_info",
+  file: "get-session-info.ts"
+};
+async function getSessionInfo(_ctx, input) {
+  const { adapter } = getChatGPTHostContext();
+  try {
+    if (input.status === true) {
+      return {
+        status: "unsupported",
+        reason: "chatgpt: no session status/busy map API (Codex exposes no status endpoint)"
+      };
+    }
+    if (input.sessionID !== undefined) {
+      const session = await adapter.getSession(input.sessionID);
+      return { status: "ok", value: { session } };
+    }
+    const sessions = await adapter.listSessions();
+    return { status: "ok", value: { sessions } };
+  } catch (err) {
+    return { status: "error", error: errorMessage(err) };
+  }
+}
+function errorMessage(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// src/sub-function/get-user-message.ts
+var capability2 = {
+  name: "get.user_message",
+  event: "get.user_message",
+  file: "get-user-message.ts"
+};
+async function getUserMessage(_ctx, _input) {
+  return {
+    status: "unsupported",
+    reason: "chatgpt: no message-reading API (transcripts live in app-private storage; only the conversation index is readable)"
+  };
+}
+
+// src/sub-function/get-agent-message.ts
+var capability3 = {
+  name: "get.agent_message",
+  event: "get.agent_message",
+  file: "get-agent-message.ts"
+};
+async function getAgentMessage(_ctx, _input) {
+  return {
+    status: "unsupported",
+    reason: "chatgpt: no message-reading API (transcripts live in app-private storage; only the conversation index is readable)"
+  };
+}
+
+// src/sub-function/send-prompt.ts
+var capability4 = {
+  name: "send.prompt",
+  event: "send.prompt",
+  file: "send-prompt.ts"
+};
+async function sendPrompt(_ctx, _input) {
+  return {
+    status: "unsupported",
+    reason: "chatgpt: no control-plane API to inject a message into a conversation (only a desktop notification is possible, which the session never receives)"
+  };
+}
+
+// src/sub-function/send-reminder.ts
+var capability5 = {
+  name: "send.reminder",
+  event: "send.reminder",
+  file: "send-reminder.ts"
+};
+async function sendReminder(_ctx, input) {
+  const { adapter } = getChatGPTHostContext();
+  try {
+    await adapter.notify("OpenBoss 提醒", input.text);
+    return { status: "ok", value: { accepted: true } };
+  } catch (err) {
+    return { status: "error", error: errorMessage2(err) };
+  }
+}
+function errorMessage2(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// src/sub-function/send-abort.ts
+var capability6 = {
+  name: "send.abort",
+  event: "send.abort",
+  file: "send-abort.ts"
+};
+async function sendAbort(_ctx, _input) {
+  return {
+    status: "unsupported",
+    reason: "chatgpt: no control-plane API to abort or stop a Codex session"
+  };
+}
+
+// src/manager.ts
+var DEFAULT_HEARTBEAT_INTERVAL_MS = 12000;
+var DEFAULT_REQUEST_TIMEOUT_MS = 30000;
+var RECONNECT_INITIAL_MS = 500;
+var RECONNECT_MAX_MS = 30000;
+var EYE_SOCKET_OPEN = 1;
+var COMMAND_DEDUPE_TTL_MS = 5000;
+var COMMAND_DEDUPE_MAX = 256;
+var REMINDER_MAX_PER_SESSION = 10;
+var REMINDER_COUNTER_WINDOW_MS = 30 * 60000;
+var SUPPRESS_MAP_MAX = 256;
+var DEBUG_DETAIL_MAX = 200;
+var DEBUG_ID_MAX = 16;
+function entry(descriptor, invoke) {
+  return {
+    name: descriptor.name,
+    file: descriptor.file,
+    invoke: (ctx, input) => invoke(ctx, input)
+  };
+}
+var CAPABILITIES = [
+  entry(capability, getSessionInfo),
+  entry(capability2, getUserMessage),
+  entry(capability3, getAgentMessage),
+  entry(capability4, sendPrompt),
+  entry(capability5, sendReminder),
+  entry(capability6, sendAbort)
+];
+function wireRoute(route) {
+  return {
+    frame: route.frame,
+    capabilityName: route.capabilityName,
+    toInput: (env) => route.toInput(env),
+    invoke: (ctx, input) => route.invoke(ctx, input),
+    toOk: (env, value) => route.toOk(env, value),
+    toUnsupported: (env, reason) => route.toUnsupported(env, reason),
+    toError: (env, message) => route.toError(env, message)
+  };
+}
+function buildWireRoutes(identity, nowSec) {
+  const reply = (env, type, payload) => ({
+    type,
+    ...env.id !== undefined ? { id: env.id } : {},
+    ts: nowSec(),
+    payload
+  });
+  const unsupportedFrame = (env, reason) => {
+    const p = {
+      code: "capability.unsupported",
+      message: reason,
+      context: `capability ${env.type} is not supported by this host`
+    };
+    return reply(env, FRAME.Error, p);
+  };
+  const errorFrame = (env, message) => {
+    const p = {
+      code: "capability.error",
+      message,
+      context: `capability ${env.type} failed`
+    };
+    return reply(env, FRAME.Error, p);
+  };
+  return [
+    wireRoute({
+      frame: FRAME.OCSessionGet,
+      capabilityName: capability.name,
+      toInput: (env) => {
+        const p = env.payload;
+        return { sessionID: p.sessionID };
+      },
+      invoke: (ctx, input) => getSessionInfo(ctx, input),
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.OCSession, {
+          requestID: p.requestID,
+          session: value.session
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.OCSessionList,
+      capabilityName: capability.name,
+      toInput: () => ({ sessionID: undefined }),
+      invoke: (ctx, input) => getSessionInfo(ctx, input),
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.OCSession, {
+          requestID: p.requestID,
+          sessions: value.sessions
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.OCStatusGet,
+      capabilityName: capability.name,
+      toInput: () => ({ status: true }),
+      invoke: (ctx, input) => getSessionInfo(ctx, input),
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.OCStatus, {
+          requestID: p.requestID,
+          status: value.status
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.OCAbort,
+      capabilityName: capability6.name,
+      toInput: (env) => {
+        const p = env.payload;
+        return { sessionID: p.sessionID };
+      },
+      invoke: (ctx, input) => sendAbort(ctx, input),
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.OCAborted, {
+          sessionID: p.sessionID,
+          requestID: p.requestID
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.OCPrompt,
+      capabilityName: capability4.name,
+      toInput: (env) => {
+        const p = env.payload;
+        return { sessionID: p.sessionID, parts: p.parts, noReply: p.noReply ?? false };
+      },
+      invoke: (ctx, input) => sendPrompt(ctx, input),
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.OCPrompted, {
+          sessionID: p.sessionID,
+          requestID: p.requestID
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.Remind,
+      capabilityName: capability5.name,
+      toInput: (env) => {
+        const p = env.payload;
+        return { sessionID: p.sessionID, text: p.text };
+      },
+      invoke: (ctx, input) => sendReminder(ctx, input),
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.RemindAck, {
+          sessionID: p.sessionID,
+          requestID: env.id ?? p.requestID,
+          bridgeInstanceID: identity.bridgeInstanceID
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.Abort,
+      capabilityName: capability6.name,
+      toInput: (env) => {
+        const p = env.payload;
+        return { sessionID: p.sessionID };
+      },
+      invoke: (ctx, input) => sendAbort(ctx, input),
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.AbortAck, {
+          sessionID: p.sessionID,
+          requestID: env.id ?? p.requestID ?? "",
+          bridgeInstanceID: identity.bridgeInstanceID
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    })
+  ];
+}
+
+class EyeTransport {
+  socket = null;
+  handlers = new Map;
+  pending = new Map;
+  retryDelay;
+  retryTimer = null;
+  closedByUs = false;
+  opts;
+  constructor(opts) {
+    this.opts = opts;
+    this.retryDelay = opts.reconnect.initialMs;
+  }
+  start() {
+    this.closedByUs = false;
+    this.connect();
+  }
+  on(type, handler) {
+    let set = this.handlers.get(type);
+    if (set === undefined) {
+      set = new Set;
+      this.handlers.set(type, set);
+    }
+    set.add(handler);
+  }
+  send(env) {
+    const ws = this.socket;
+    if (ws === null || ws.readyState !== EYE_SOCKET_OPEN)
+      return false;
+    try {
+      ws.send(JSON.stringify(env));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  request(env, responseType, timeoutMs = this.opts.requestTimeoutMs) {
+    const existing = this.pending.get(env.id);
+    if (existing !== undefined) {
+      return new Promise((resolve, reject) => {
+        const origResolve = existing.resolve;
+        const origReject = existing.reject;
+        existing.resolve = (e) => {
+          origResolve(e);
+          resolve(e);
+        };
+        existing.reject = (err) => {
+          origReject(err);
+          reject(err);
+        };
+      });
+    }
+    return new Promise((resolve, reject) => {
+      const timer = this.opts.timers.setTimeout(() => {
+        this.pending.delete(env.id);
+        reject(new EyeRequestError(`request ${env.id} timed out`));
+      }, timeoutMs);
+      this.pending.set(env.id, {
+        responseType,
+        resolve,
+        reject,
+        timer
+      });
+      if (!this.send(env)) {
+        this.opts.timers.clearTimeout(timer);
+        this.pending.delete(env.id);
+        reject(new EyeRequestError("socket is not open"));
+      }
+    });
+  }
+  disconnect() {
+    this.closedByUs = true;
+    if (this.retryTimer !== null) {
+      this.opts.timers.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    if (this.socket !== null) {
+      try {
+        this.socket.close(1000, "eye-dispose");
+      } catch {}
+      this.socket = null;
+    }
+    this.rejectPending(new EyeRequestError("socket disconnected"));
+    this.handlers.clear();
+  }
+  connect() {
+    if (this.closedByUs)
+      return;
+    let ws;
+    try {
+      ws = this.opts.createSocket();
+    } catch (err) {
+      this.opts.onClose(-1, err instanceof Error ? err.message : String(err));
+      this.scheduleRetry();
+      return;
+    }
+    this.socket = ws;
+    ws.addEventListener("open", () => {
+      this.retryDelay = this.opts.reconnect.initialMs;
+      try {
+        this.opts.onOpen();
+      } catch {}
+    });
+    ws.addEventListener("message", (ev) => {
+      if (ev.type !== "message")
+        return;
+      const data = ev.data;
+      if (typeof data !== "string")
+        return;
+      let env;
+      try {
+        env = JSON.parse(data);
+      } catch {
+        return;
+      }
+      if (typeof env?.type !== "string")
+        return;
+      const id = env.id;
+      const pending = typeof id === "string" ? this.pending.get(id) : undefined;
+      if (typeof id === "string" && pending !== undefined && env.type === pending.responseType) {
+        this.opts.timers.clearTimeout(pending.timer);
+        this.pending.delete(id);
+        pending.resolve(env);
+      } else if (typeof id === "string" && pending !== undefined && env.type === "error") {
+        this.opts.timers.clearTimeout(pending.timer);
+        this.pending.delete(id);
+        pending.reject(new EyeRequestError(errorMessageOf(env)));
+      }
+      this.opts.onMessage(env);
+      const set = this.handlers.get(env.type);
+      if (set === undefined)
+        return;
+      for (const h of set) {
+        try {
+          h(env);
+        } catch {}
+      }
+    });
+    ws.addEventListener("close", (ev) => {
+      if (ev.type !== "close")
+        return;
+      this.socket = null;
+      this.rejectPending(new EyeRequestError("socket closed"));
+      if (this.closedByUs)
+        return;
+      this.opts.onClose(ev.code ?? -1, ev.reason ?? "");
+      this.scheduleRetry();
+    });
+    ws.addEventListener("error", () => {});
+  }
+  rejectPending(error) {
+    const pending = [...this.pending.values()];
+    this.pending.clear();
+    for (const request of pending) {
+      this.opts.timers.clearTimeout(request.timer);
+      request.reject(error);
+    }
+  }
+  scheduleRetry() {
+    if (this.closedByUs)
+      return;
+    const delay = this.retryDelay;
+    this.retryDelay = Math.min(this.retryDelay * 2, this.opts.reconnect.maxMs);
+    this.retryTimer = this.opts.timers.setTimeout(() => {
+      this.retryTimer = null;
+      this.connect();
+    }, delay);
+  }
+}
+
+class EyeRequestError extends Error {
+  name = "EyeRequestError";
+}
+
+class EyeManager {
+  opts;
+  transport;
+  timers;
+  nowSecFn;
+  heartbeatIntervalMs;
+  debugEnabled;
+  wireRoutes;
+  heartbeatTimer = null;
+  connectionStatus = "connecting";
+  suppressUntilBySession = new Map;
+  reminderCountBySession = new Map;
+  recentResponses = new Map;
+  lastPruneAt = 0;
+  constructor(opts) {
+    this.opts = opts;
+    this.timers = opts.timers ?? defaultTimers();
+    this.nowSecFn = opts.now ?? (() => Math.floor(Date.now() / 1000));
+    this.heartbeatIntervalMs = opts.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
+    this.debugEnabled = opts.debug ?? false;
+    const reconnect = {
+      initialMs: opts.reconnect?.initialMs ?? RECONNECT_INITIAL_MS,
+      maxMs: opts.reconnect?.maxMs ?? RECONNECT_MAX_MS
+    };
+    this.wireRoutes = buildWireRoutes(opts.identity, this.nowSecFn);
+    this.transport = new EyeTransport({
+      createSocket: opts.createSocket,
+      reconnect,
+      requestTimeoutMs: opts.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
+      timers: this.timers,
+      onOpen: () => this.onSocketOpen(),
+      onMessage: (env) => this.onFrame(env),
+      onClose: () => this.setStatus("offline")
+    });
+    this.transport.on(FRAME.Welcome, (env) => {
+      env.payload.token;
+      this.setStatus("online");
+    });
+  }
+  start() {
+    this.transport.start();
+    this.startHeartbeat();
+  }
+  stop(reason = "eye-dispose") {
+    this.transport.send({
+      type: FRAME.Unregister,
+      ts: this.nowSec(),
+      payload: { reason }
+    });
+    this.stopHeartbeat();
+    this.transport.disconnect();
+  }
+  send(env) {
+    return this.transport.send(env);
+  }
+  request(env, responseType, timeoutMs) {
+    return this.transport.request(env, responseType, timeoutMs);
+  }
+  emit(type, payload) {
+    if (type === FRAME.EventActive) {
+      const active = payload;
+      if (active.user === true)
+        this.noteUserActivity(active.sessionID);
+    }
+    return this.transport.send({ type, ts: this.nowSec(), payload });
+  }
+  async route(capabilityName, input) {
+    for (const cap of CAPABILITIES) {
+      if (cap.name === capabilityName) {
+        const started = this.nowMs();
+        let result;
+        try {
+          result = await cap.invoke(this.makeContext(capabilityName), input);
+        } catch (err) {
+          result = { status: "error", error: errorMessage3(err) };
+        }
+        this.debugEmit({
+          event: debugEventFor(result.status),
+          kind: capabilityName,
+          sessionID: payloadString(input, "sessionID"),
+          requestID: payloadString(input, "requestID"),
+          detail: `capability invoked (${cap.file})`,
+          durationMs: this.nowMs() - started
+        });
+        return result;
+      }
+    }
+    this.debugEmit({
+      event: "route.unsupported",
+      kind: capabilityName,
+      detail: "no such capability"
+    });
+    return { status: "unsupported", reason: `unknown capability: ${capabilityName}` };
+  }
+  debugInfo(info) {
+    if (!this.debugEnabled)
+      return;
+    this.transport.send({
+      type: FRAME.DebugInfo,
+      ts: info.ts ?? this.nowSec(),
+      payload: {
+        source: info.source,
+        event: info.event,
+        kind: info.kind,
+        sessionID: truncateId(info.sessionID),
+        requestID: truncateId(info.requestID),
+        detail: info.detail === undefined ? undefined : truncateDetail(info.detail),
+        durationMs: info.durationMs
+      }
+    });
+  }
+  get status() {
+    return this.connectionStatus;
+  }
+  get online() {
+    return this.connectionStatus === "online";
+  }
+  onSocketOpen() {
+    const identity = this.opts.identity;
+    const payload = {
+      bridgeInstanceID: identity.bridgeInstanceID,
+      hostID: identity.hostID,
+      groupingMode: identity.groupingMode,
+      bridgePID: identity.bridgePID,
+      bridgeStartedAtMs: identity.bridgeStartedAtMs,
+      bridgeID: identity.bridgeID,
+      agent: identity.agent,
+      version: identity.version,
+      project: identity.project,
+      directory: identity.directory,
+      worktree: identity.worktree,
+      serverUrl: identity.serverUrl,
+      opencodeVersion: identity.opencodeVersion,
+      abilities: identity.abilities === undefined ? undefined : [...identity.abilities],
+      nonce: identity.nonce,
+      agentProcessPID: identity.agentProcessPID,
+      bridgeProcessId: identity.bridgeProcessId,
+      parentProcessId: identity.parentProcessId,
+      startedAtUnixMs: identity.startedAtUnixMs
+    };
+    const ok = this.transport.send({
+      type: FRAME.Register,
+      ts: this.nowSec(),
+      payload
+    });
+    if (!ok)
+      this.setStatus("offline");
+    this.debugEmit({
+      event: "transport.status",
+      kind: "register",
+      detail: ok ? "register sent" : "register send failed (offline)"
+    });
+  }
+  onFrame(env) {
+    if (env.type === FRAME.Welcome) {
+      return;
+    }
+    const id = env.id;
+    if (typeof id === "string") {
+      const cached = this.recentResponses.get(id);
+      if (cached !== undefined && cached.expiresAt > this.nowMs()) {
+        this.transport.send(cached.env);
+        return;
+      }
+      if (cached !== undefined)
+        this.recentResponses.delete(id);
+    }
+    this.pruneRecent();
+    this.dispatchCommand(env);
+  }
+  async dispatchCommand(env) {
+    if (env.type === FRAME.Remind) {
+      const p = env.payload;
+      const policy = this.reminderPolicy(env);
+      if (policy !== "execute") {
+        this.debugEmit({
+          event: "capability.skipped",
+          kind: capability5.name,
+          sessionID: p.sessionID,
+          requestID: env.id ?? p.requestID,
+          detail: `reminder dropped (${policy})`
+        });
+        return;
+      }
+    }
+    for (const route of this.wireRoutes) {
+      if (route.frame === env.type) {
+        const result = await this.runRoute(route, env);
+        if (env.type === FRAME.Remind && result?.status === "ok") {
+          const p = env.payload;
+          this.noteReminderExecuted(p.sessionID);
+          const deadline = p.suppressUntil ?? 0;
+          const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
+          if (deadline > stored) {
+            this.suppressUntilBySession.set(p.sessionID, deadline);
+          }
+        }
+        return;
+      }
+    }
+    this.debugEmit({
+      event: "route.unsupported",
+      kind: env.type,
+      sessionID: payloadString(env.payload, "sessionID"),
+      requestID: payloadString(env.payload, "requestID"),
+      detail: `no wire route for ${env.type}`
+    });
+  }
+  async runRoute(route, env) {
+    const started = this.nowMs();
+    const input = route.toInput(env);
+    this.debugEmit({
+      event: "cmd.received",
+      kind: route.capabilityName,
+      sessionID: payloadString(env.payload, "sessionID"),
+      requestID: payloadString(env.payload, "requestID"),
+      detail: `routing ${env.type} to ${route.capabilityName}`
+    });
+    let result;
+    try {
+      result = await route.invoke(this.makeContext(route.capabilityName), input);
+    } catch (err) {
+      result = { status: "error", error: errorMessage3(err) };
+    }
+    const durationMs = this.nowMs() - started;
+    let response;
+    switch (result.status) {
+      case "ok":
+        response = route.toOk(env, result.value);
+        break;
+      case "unsupported":
+        response = route.toUnsupported(env, result.reason);
+        break;
+      case "error":
+        response = route.toError(env, result.error);
+        break;
+    }
+    if (response === undefined)
+      return result;
+    const sent = this.transport.send(response);
+    const id = env.id;
+    if (typeof id === "string" && sent) {
+      this.recentResponses.set(id, { env: response, expiresAt: this.nowMs() + COMMAND_DEDUPE_TTL_MS });
+      if (this.recentResponses.size > COMMAND_DEDUPE_MAX) {
+        const now = this.nowMs();
+        for (const [rid, rec] of this.recentResponses) {
+          if (rec.expiresAt <= now)
+            this.recentResponses.delete(rid);
+        }
+      }
+    }
+    this.debugEmit({
+      event: debugEventFor(result.status),
+      kind: route.capabilityName,
+      sessionID: payloadString(env.payload, "sessionID"),
+      requestID: payloadString(env.payload, "requestID"),
+      detail: result.status === "unsupported" ? result.reason : result.status === "error" ? result.error : `ok (sent=${sent ? "yes" : "no"})`,
+      durationMs
+    });
+    return result;
+  }
+  reminderPolicy(env) {
+    const p = env.payload;
+    const now = this.nowSec();
+    const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
+    if (stored > now) {
+      if ((p.suppressUntil ?? 0) > stored) {
+        this.suppressUntilBySession.set(p.sessionID, p.suppressUntil ?? stored);
+      }
+      return "drop-duplicate";
+    }
+    const rec = this.reminderCountBySession.get(p.sessionID);
+    if (rec !== undefined && this.nowMs() - rec.windowStart < REMINDER_COUNTER_WINDOW_MS) {
+      if (rec.count >= REMINDER_MAX_PER_SESSION)
+        return "drop-counter";
+    }
+    return "execute";
+  }
+  noteReminderExecuted(sessionID) {
+    const now = this.nowMs();
+    const rec = this.reminderCountBySession.get(sessionID);
+    if (rec === undefined || now - rec.windowStart >= REMINDER_COUNTER_WINDOW_MS) {
+      this.reminderCountBySession.set(sessionID, { count: 1, windowStart: now });
+    } else {
+      rec.count += 1;
+    }
+    if (this.reminderCountBySession.size > SUPPRESS_MAP_MAX) {
+      for (const [sid, r] of this.reminderCountBySession) {
+        if (now - r.windowStart >= REMINDER_COUNTER_WINDOW_MS)
+          this.reminderCountBySession.delete(sid);
+      }
+    }
+  }
+  noteUserActivity(sessionID) {
+    this.reminderCountBySession.delete(sessionID);
+  }
+  makeContext(capabilityName) {
+    return {
+      debug: (info) => {
+        this.debugEmit({
+          event: info.event ?? "capability.debug",
+          kind: info.kind ?? capabilityName,
+          sessionID: info.sessionID,
+          requestID: info.requestID,
+          detail: info.detail
+        });
+      }
+    };
+  }
+  debugEmit(info) {
+    if (!this.debugEnabled)
+      return;
+    this.transport.send({
+      type: FRAME.DebugInfo,
+      ts: this.nowSec(),
+      payload: {
+        source: "manager",
+        event: info.event,
+        kind: info.kind,
+        sessionID: truncateId(info.sessionID),
+        requestID: truncateId(info.requestID),
+        detail: info.detail === undefined ? undefined : truncateDetail(info.detail),
+        durationMs: info.durationMs
+      }
+    });
+  }
+  setStatus(status) {
+    if (this.connectionStatus === status)
+      return;
+    this.connectionStatus = status;
+    try {
+      this.opts.onStatusChange?.(status);
+    } catch {}
+  }
+  startHeartbeat() {
+    this.heartbeatTimer = this.timers.setInterval(() => {
+      this.transport.send({
+        type: FRAME.Heartbeat,
+        ts: this.nowSec(),
+        payload: {}
+      });
+    }, this.heartbeatIntervalMs);
+  }
+  stopHeartbeat() {
+    if (this.heartbeatTimer !== null) {
+      this.timers.clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+  pruneRecent() {
+    const now = this.nowMs();
+    if (now - this.lastPruneAt < 1000 && this.recentResponses.size < COMMAND_DEDUPE_MAX)
+      return;
+    this.lastPruneAt = now;
+    for (const [rid, rec] of this.recentResponses) {
+      if (rec.expiresAt <= now)
+        this.recentResponses.delete(rid);
+    }
+  }
+  nowSec() {
+    return this.nowSecFn();
+  }
+  nowMs() {
+    return this.nowSecFn() * 1000;
+  }
+}
+function errorMessage3(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+function errorMessageOf(env) {
+  const payload = env.payload;
+  if (typeof payload === "object" && payload !== null && "message" in payload) {
+    return String(payload.message);
+  }
+  return "request failed";
+}
+function payloadString(payload, key) {
+  if (typeof payload !== "object" || payload === null)
+    return;
+  const rec = payload;
+  const v = rec[key];
+  return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+function debugEventFor(status) {
+  switch (status) {
+    case "ok":
+      return "capability.ok";
+    case "unsupported":
+      return "capability.unsupported";
+    case "error":
+      return "capability.error";
+  }
+}
+function truncateId(s) {
+  if (s === undefined)
+    return;
+  return s.length <= DEBUG_ID_MAX ? s : `${s.slice(0, DEBUG_ID_MAX)}…`;
+}
+function truncateDetail(s) {
+  if (s.length <= DEBUG_DETAIL_MAX)
+    return s;
+  return `${s.slice(0, DEBUG_DETAIL_MAX)}…`;
+}
+function defaultTimers() {
+  return {
+    setInterval: (fn, ms) => setInterval(fn, ms),
+    clearInterval: (t) => clearInterval(t),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (t) => clearTimeout(t)
+  };
+}
+
+// src/version.ts
+var EYE_VERSION = "0.1.0";
+
+// src/openboss-EYE.ts
+var AGENT_NAME = "chatgpt";
+var BRIDGE_VERSION = EYE_VERSION;
+var ENV_DIRECTORY = "OPENBOSS_BRIDGE_DIRECTORY";
+var ABILITIES = [
+  "events.active",
+  "tools.boss",
+  "tools.boss_pause",
+  "oc.session.get",
+  "oc.session.list"
+];
+async function main() {
+  const args = process.argv.slice(2);
+  if (args.includes("--mcp")) {
+    await runMcp();
+    return;
+  }
+  if (args.includes("--hook")) {
+    await runHookForwarder();
+    return;
+  }
+  if (args.includes("--command")) {
+    await runCommand(args);
+    return;
+  }
+  if (args.includes("--smoke")) {
+    await runSmoke();
+    return;
+  }
+  printUsage();
+}
+function printUsage() {
+  process.stdout.write([
+    "openboss-EYE — ChatGPT/Codex EYE bridge for OpenBoss Central",
+    "",
+    "Usage:",
+    "  openboss-EYE --mcp          Run as the ChatGPT MCP stdio child (production).",
+    "  openboss-EYE --hook          Read one lifecycle hook JSON from stdin, report it, exit.",
+    "  openboss-EYE --command boss <minutes|pause>   Set/pause the quiet threshold via HTTP.",
+    "  openboss-EYE --smoke         Standalone check: connect, register, exit after 2s.",
+    "",
+    `Bridge version: ${BRIDGE_VERSION}`,
+    "",
+    "Environment:",
+    `  OPENBOSS_PORT              Override the Central WebSocket port (default 18799).`,
+    `  OPENBOSS_EYE_DEBUG=1        Enable sanitized debug.info frames.`,
+    `  ${ENV_DIRECTORY}            Override the reported workspace directory.`
+  ].join(`
+`));
+}
+async function runMcp() {
+  const bag = new DisposeBag;
+  const port = await discoverPort();
+  const wsURL = `ws://127.0.0.1:${port}/bridge`;
+  const registration = createBridgeRegistrationIdentity("by_host");
+  const mainPid = chatgptMainPid();
+  const identity = {
+    bridgeInstanceID: randomUUID3(),
+    hostID: registration.hostID,
+    groupingMode: registration.groupingMode,
+    bridgePID: mainPid,
+    bridgeStartedAtMs: registration.bridgeStartedAtMs,
+    bridgeID: registration.bridgeID,
+    agent: AGENT_NAME,
+    version: EYE_VERSION,
+    directory: process.env[ENV_DIRECTORY] ?? process.cwd(),
+    abilities: [...ABILITIES],
+    nonce: randomUUID3(),
+    agentProcessPID: mainPid,
+    bridgeProcessId: mainPid,
+    parentProcessId: mainPid,
+    startedAtUnixMs: registration.bridgeStartedAtMs
+  };
+  const manager = new EyeManager({
+    createSocket: () => toEyeSocket(new WebSocket(wsURL)),
+    identity,
+    debug: isDebugEnabled()
+  });
+  bag.add(() => manager.stop("eye-dispose"));
+  manager.start();
+  setChatGPTHostContext({ adapter: new SdkChatGPTAdapter });
+  const server = startMcpServer({
+    send: (env) => manager.send(env),
+    request: (env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs)
+  });
+  bag.add(() => process.stdin.pause());
+  process.once("SIGINT", () => {
+    bag.dispose();
+    process.exit(0);
+  });
+  process.once("SIGTERM", () => {
+    bag.dispose();
+    process.exit(0);
+  });
+  await server.start();
+  bag.dispose();
+}
+async function runHookForwarder() {
+  const port = await discoverPort();
+  const adapter = new SdkChatGPTAdapter;
+  const forwarder = makeHookForwarder({
+    port,
+    agent: AGENT_NAME,
+    resolveSessionName: (id) => adapter.resolveSessionName(id)
+  });
+  try {
+    const raw = readFileSync3(0, { encoding: "utf8" });
+    await forwarder(raw);
+  } catch {}
+}
+async function runCommand(args) {
+  const kind = args[1] ?? "";
+  const arg = args[2] ?? "";
+  if (kind !== "boss" || arg === "") {
+    process.exitCode = 2;
+    return;
+  }
+  const shortcut = parseBossShortcut(`boss ${arg}`);
+  if (shortcut === undefined) {
+    process.stderr.write(`boss: expected <minutes> (1..1440) or 'pause'
+`);
+    process.exitCode = 2;
+    return;
+  }
+  const port = await discoverPort();
+  const sessionID = resolveActiveSessionID();
+  const body = shortcut.kind === "pause" ? { sessionID, paused: true } : { sessionID, quietSeconds: shortcut.minutes * 60 };
+  try {
+    await fetch(`http://127.0.0.1:${port}/api/session/update`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(3000)
+    });
+    process.stdout.write(shortcut.kind === "pause" ? `boss: paused
+` : `boss: quiet threshold set to ${shortcut.minutes}min
+`);
+  } catch {
+    process.stderr.write(`boss: Central unreachable
+`);
+    process.exitCode = 1;
+  }
+}
+async function runSmoke() {
+  const port = await discoverPort();
+  const wsURL = `ws://127.0.0.1:${port}/bridge`;
+  process.stderr.write(`[openboss-EYE] smoke: connecting to ${wsURL}
+`);
+  const registration = createBridgeRegistrationIdentity("by_host");
+  const identity = {
+    bridgeInstanceID: randomUUID3(),
+    hostID: registration.hostID,
+    groupingMode: registration.groupingMode,
+    bridgePID: process.pid,
+    bridgeStartedAtMs: registration.bridgeStartedAtMs,
+    bridgeID: registration.bridgeID,
+    agent: AGENT_NAME,
+    version: EYE_VERSION,
+    directory: process.cwd(),
+    abilities: [...ABILITIES],
+    nonce: randomUUID3(),
+    startedAtUnixMs: registration.bridgeStartedAtMs
+  };
+  const manager = new EyeManager({
+    createSocket: () => toEyeSocket(new WebSocket(wsURL)),
+    identity,
+    debug: isDebugEnabled(),
+    onStatusChange: (status) => {
+      if (status === "online") {
+        process.stderr.write(`[openboss-EYE] smoke: registered; exiting after 2s
+`);
+        setTimeout(() => process.exit(0), 2000);
+      }
+    }
+  });
+  manager.start();
+  await new Promise((resolve) => {
+    process.once("SIGINT", () => resolve());
+    process.once("SIGTERM", () => resolve());
+  });
+  manager.stop("smoke-exit");
+}
+main().catch((err) => {
+  console.error(`[openboss-EYE] fatal: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+});
+export {
+  BRIDGE_VERSION,
+  AGENT_NAME
+};

@@ -1,0 +1,27 @@
+// stage-payload.ts — copies the static WorkBuddy plugin payload files from
+// payload/ into the build output plugin/ directory (alongside the bundled
+// bin/openboss-EYE.js produced by the build step). The installed WorkBuddy
+// plugin needs these three files at its root so the host can discover the
+// plugin (.codebuddy-plugin/), start the MCP stdio child (.mcp.json) and
+// register lifecycle hooks (hooks/). plugin/ is the generated install payload
+// — its sources of truth are src/ (bundled entry) and payload/ (static files).
+
+import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const packageRoot = fileURLToPath(new URL("..", import.meta.url));
+const payload = join(packageRoot, "payload");
+const plugin = join(packageRoot, "plugin");
+
+const STATIC_FILES = [".codebuddy-plugin", ".mcp.json", "hooks"] as const;
+
+mkdirSync(join(plugin, "bin"), { recursive: true });
+for (const rel of STATIC_FILES) {
+  // Re-stage from the canonical payload sources so a stale plugin/ can never
+  // drift from them after a rebuild.
+  rmSync(join(plugin, rel), { recursive: true, force: true });
+  cpSync(join(payload, rel), join(plugin, rel), { recursive: true });
+}
+
+console.log(`[stage-payload] staged ${STATIC_FILES.join(", ")} into plugin/`);

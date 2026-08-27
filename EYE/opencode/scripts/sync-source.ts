@@ -7,10 +7,13 @@
 //   _source/manager.ts                → src/manager.ts
 //   _source/protocol.ts               → src/protocol.ts
 //   _source/sub-function/contract.ts  → src/sub-function/contract.ts
-//   _source/manifest/*.ts             → src/manifest/*.ts
+//   _source/manifest/manifest-schema.ts → src/manifest/manifest-schema.ts
+//   _source/manifest/compose-manifest.ts → src/manifest/compose-manifest.ts
 //
-// The six sub-function implementations are HOST files (real implementations
-// using the OpenCode SDK adapter) and are never overwritten by this script.
+// src/manifest/manifest-source.ts is a HOST file (per-agent manifest
+// definitions) and is never overwritten by this script. The six sub-function
+// implementations are HOST files too (real implementations using the agent
+// SDK adapter) and are never overwritten by this script.
 
 import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -26,7 +29,6 @@ const FILES: ReadonlyArray<{ from: string; to: string }> = [
   { from: join(source, "protocol.ts"), to: join(target, "protocol.ts") },
   { from: join(source, "sub-function", "contract.ts"), to: join(target, "sub-function", "contract.ts") },
   { from: join(source, "manifest", "manifest-schema.ts"), to: join(target, "manifest", "manifest-schema.ts") },
-  { from: join(source, "manifest", "manifest-source.ts"), to: join(target, "manifest", "manifest-source.ts") },
   { from: join(source, "manifest", "compose-manifest.ts"), to: join(target, "manifest", "compose-manifest.ts") },
 ];
 

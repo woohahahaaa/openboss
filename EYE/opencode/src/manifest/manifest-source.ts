@@ -1,47 +1,42 @@
-// Canonical manifest sources (EYE/Architecture.md §7, layer 1): agent-
-// agnostic shared defaults plus the opencode agent's overrides. Pure data —
-// composing them produces the static installer manifest that Central consumes.
-// The generated manifest.json is a static file; no TypeScript runs at install
-// time.
+// OpenCode host manifest sources (EYE/Architecture.md §7). HOST file — not
+// synced from _source. Shared manifest defaults live in
+// EYE/_source/manifest/manifest-source.ts (plugincheck enforces that
+// version/pluginDir stay equal); everything OpenCode-specific (home
+// candidates, install operations, detection rules) is defined here. Composing
+// base + overrides produces the static installer manifest.json; no TypeScript
+// runs at install time.
 
 import type { ManifestSource } from "./manifest-schema.js";
-
-/** Shared EYE plugin version. The installed bundle carries the same value in
- *  its `EYE_VERSION` constant (see detect.versionRegex). */
-export const EYE_VERSION = "0.1.0";
+import { EYE_VERSION } from "../version.js";
 
 /** OpenCode home candidates, in install priority order (mirrors
  *  bridge/opencode/manifest.json). */
-export const OPENCODE_HOME_CANDIDATES = [
+const OPENCODE_HOME_CANDIDATES = [
   "$XDG_CONFIG_HOME/opencode",
   "$HOME/.config/opencode",
   "$HOME/.opencode",
 ] as const;
 
-/** Install payload directory, relative to the manifest file. */
-export const PLUGIN_DIR = "plugin";
-
 /** Expected plugin filename (detect.expectedName). */
-export const OPENCODE_PLUGIN_NAME = "openboss-EYE.js";
+const OPENCODE_PLUGIN_NAME = "openboss-EYE.js";
 
 /** Regex extracting EYE_VERSION from the installed bundle. */
-export const EYE_VERSION_REGEX = 'EYE_VERSION\\s*=\\s*"([^"]+)"';
+const EYE_VERSION_REGEX = 'EYE_VERSION\\s*=\\s*"([^"]+)"';
 
-/** Agent-agnostic shared defaults. Agent-specific fields (agent, operations,
- *  detect, restart) are supplied by the per-agent overrides. */
-export const baseManifest: ManifestSource = {
+/** OpenCode view of the shared defaults: the shared fields (version,
+ *  pluginDir) plus OpenCode-specific install roots. */
+export const baseManifestSource: ManifestSource = {
   version: EYE_VERSION,
-  pluginDir: PLUGIN_DIR,
+  pluginDir: "plugin",
   homeCandidates: [...OPENCODE_HOME_CANDIDATES],
 };
 
-/** OpenCode-specific overrides. Compose with baseManifest via
- *  compose-manifest.ts; the result must validate and reference real payload
- *  files. */
-export const opencodeOverrides: ManifestSource = {
+/** OpenCode-specific overrides. Fixed export name `agentManifestOverrides`
+ *  (every agent package ships it; plugincheck depends on the name). Compose
+ *  with baseManifestSource via compose-manifest.ts; the result must validate
+ *  and reference real payload files. */
+export const agentManifestOverrides: ManifestSource = {
   agent: "opencode",
-  version: EYE_VERSION,
-  pluginDir: PLUGIN_DIR,
   operations: [
     {
       op: "copy",

@@ -1,6 +1,6 @@
 # OpenBoss EYE 架构
 
-> **当前状态：仅为设计提案。** EYE 重构尚未开始。当前有效代码仍位于 `bridge/`，`EYE/` 目前只包含设计文档。当前 Central 消费静态的 `bridge/*/manifest.json`。`_source`、manifest 组合、manager 及其子函数目前都不存在。
+> **当前状态：已实现。** opencode 宿主已完成迁移并全绿（测试/类型检查/构建），openclaw、workbuddy、chatgpt 宿主迁移在 EYE/<agent>/ 下进行。共享源位于 `EYE/_source/`（manager、protocol、sub-function 契约、manifest 组合），`EYE/_source/plugincheck.ts` 守护三项不变量（sub-function 同名、共享模块与 _source 一致、manifest.json 由 source 组合生成）。旧实现仍保留在 `bridge/` 供参考与回退。
 
 本文描述已确认的未来架构，不表示任何实现已经存在，也不改变当前 `bridge/` 的运行方式。
 

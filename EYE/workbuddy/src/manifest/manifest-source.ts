@@ -1,0 +1,86 @@
+// WorkBuddy host manifest sources (EYE/Architecture.md §7). HOST file — not
+// synced from _source. Shared manifest defaults live in
+// EYE/_source/manifest/manifest-source.ts (plugincheck enforces that
+// version/pluginDir stay equal); everything WorkBuddy-specific (home
+// candidates, install operations, detection rules) is defined here. Composing
+// base + overrides produces the static installer manifest.json; no TypeScript
+// runs at install time.
+//
+// The installed plugin folder mirrors bridge/workbuddy's install shape: the
+// payload is copied into the WorkBuddy marketplace at
+// <home>/plugins/marketplaces/openboss-local/plugins/openboss-EYE, the local
+// marketplace is registered in known_marketplaces.json, and the plugin is
+// enabled in settings.json. Agent runtime versioning comes from the
+// `EYE_VERSION` literal inside the bundled plugin/bin/openboss-EYE.js.
+
+import type { ManifestSource } from "./manifest-schema.js";
+import { EYE_VERSION } from "../version.js";
+
+/** WorkBuddy home candidates, in install priority order (mirrors
+ *  bridge/workbuddy/manifest.json). */
+const WORKBUDDY_HOME_CANDIDATES = ["$HOME/.workbuddy"] as const;
+
+/** Plugin folder name inside the local marketplace. Must match
+ *  `.codebuddy-plugin/plugin.json`'s `name` and the enabledPlugins key. */
+const WORKBUDDY_PLUGIN_ID = "openboss-EYE";
+
+/** Local marketplace key registered in known_marketplaces.json. */
+const MARKETPLACE = "openboss-local";
+
+/** Installed bundle path relative to the plugin folder. */
+const PLUGIN_BUNDLE = "bin/openboss-EYE.js";
+
+/** Regex extracting EYE_VERSION from the installed bundle. */
+const EYE_VERSION_REGEX = 'EYE_VERSION\\s*=\\s*"([^"]+)"';
+
+/** WorkBuddy view of the shared defaults: the shared fields (version,
+ *  pluginDir) plus WorkBuddy-specific install roots. */
+export const baseManifestSource: ManifestSource = {
+  version: EYE_VERSION,
+  pluginDir: "plugin",
+  homeCandidates: [...WORKBUDDY_HOME_CANDIDATES],
+};
+
+/** WorkBuddy-specific overrides. Fixed export name `agentManifestOverrides`
+ *  (every agent package ships it; plugincheck depends on the name). Compose
+ *  with baseManifestSource via compose-manifest.ts; the result must validate
+ *  and reference real payload files. */
+export const agentManifestOverrides: ManifestSource = {
+  agent: "workbuddy",
+  operations: [
+    {
+      op: "copyDir",
+      src: ".",
+      dst: `<home>/plugins/marketplaces/${MARKETPLACE}/plugins/${WORKBUDDY_PLUGIN_ID}`,
+    },
+    {
+      op: "jsonSet",
+      path: "$HOME/.workbuddy/plugins/known_marketplaces.json",
+      key: MARKETPLACE,
+      value: {
+        type: "directory",
+        source: { source: "directory", path: `$HOME/.workbuddy/plugins/marketplaces/${MARKETPLACE}` },
+        installLocation: `$HOME/.workbuddy/plugins/marketplaces/${MARKETPLACE}`,
+        autoUpdate: false,
+        description: "Local OpenBoss marketplace",
+      },
+    },
+    {
+      op: "jsonSet",
+      path: "$HOME/.workbuddy/settings.json",
+      key: `enabledPlugins.${WORKBUDDY_PLUGIN_ID}@${MARKETPLACE}`,
+      value: true,
+    },
+  ],
+  detect: {
+    installedFiles: [
+      `$HOME/.workbuddy/plugins/marketplaces/${MARKETPLACE}/plugins/${WORKBUDDY_PLUGIN_ID}/${PLUGIN_BUNDLE}`,
+    ],
+    versionFiles: [
+      `$HOME/.workbuddy/plugins/marketplaces/${MARKETPLACE}/plugins/${WORKBUDDY_PLUGIN_ID}/${PLUGIN_BUNDLE}`,
+    ],
+    versionRegex: EYE_VERSION_REGEX,
+    expectedName: WORKBUDDY_PLUGIN_ID,
+  },
+  restart: { process: "workbuddy" },
+};

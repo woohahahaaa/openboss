@@ -11,23 +11,33 @@
 
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import type { DetectSpec, JsonValue, Manifest, ManifestOverrides, Operation } from "./manifest-schema.js";
+import type {
+  DetectSpec,
+  JsonValue,
+  Manifest,
+  ManifestOverrides,
+  ManifestSource,
+  Operation,
+} from "./manifest-schema.js";
 
-/** Compose base + overrides into a NEW, fully detached Manifest. */
-export function composeManifest(base: Manifest, overrides: ManifestOverrides): Manifest {
+/** Compose base + overrides into a NEW, fully detached Manifest. The base is
+ *  a source (possibly incomplete): the override determines every present
+ *  field, and a required field that neither base nor override carries makes
+ *  composition throw. */
+export function composeManifest(base: ManifestSource, overrides: ManifestOverrides): Manifest {
   const detect: DetectSpec = {
     installedFiles: pickReq(
       overrides.detect?.installedFiles,
-      base.detect.installedFiles,
+      base.detect?.installedFiles,
       (v) => [...v],
     ),
     versionFiles: pickReq(
       overrides.detect?.versionFiles,
-      base.detect.versionFiles,
+      base.detect?.versionFiles,
       (v) => [...v],
     ),
-    versionRegex: pickReq(overrides.detect?.versionRegex, base.detect.versionRegex, (v) => v),
-    expectedName: pickReq(overrides.detect?.expectedName, base.detect.expectedName, (v) => v),
+    versionRegex: pickReq(overrides.detect?.versionRegex, base.detect?.versionRegex, (v) => v),
+    expectedName: pickReq(overrides.detect?.expectedName, base.detect?.expectedName, (v) => v),
   };
   return {
     agent: pickReq(overrides.agent, base.agent, (v) => v),
@@ -103,9 +113,15 @@ export function agentMatchesDirectory(manifest: Manifest, directoryName: string)
 
 // ---------------------------------------------------------------------------
 
-/** Override when present, else base — required fields (result never undefined). */
-function pickReq<T>(override: T | undefined, base: T, clone: (v: T) => T): T {
-  return clone(override !== undefined ? override : base);
+/** Override when present, else base — required fields (result never
+ *  undefined; a missing value in both base and override is a composition
+ *  error). */
+function pickReq<T>(override: T | undefined, base: T | undefined, clone: (v: T) => T): T {
+  const v = override !== undefined ? override : base;
+  if (v === undefined) {
+    throw new Error("compose: required manifest field missing in base and overrides");
+  }
+  return clone(v);
 }
 
 /** Override when present, else base — optional fields (result may be undefined). */
@@ -119,12 +135,12 @@ function cloneOperation(op: Operation): Operation {
   return { ...op, value: op.value === undefined ? undefined : cloneJson(op.value) };
 }
 
-function cloneJson(v: JsonValue): JsonValue {
+function cloneJson(v: unknown): JsonValue {
   if (Array.isArray(v)) return v.map(cloneJson);
   if (v !== null && typeof v === "object") {
     const out: Record<string, JsonValue> = {};
     for (const [k, val] of Object.entries(v)) out[k] = cloneJson(val);
     return out;
   }
-  return v;
+  return v as JsonValue;
 }

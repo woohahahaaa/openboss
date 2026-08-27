@@ -3,31 +3,30 @@
 // reads from the agent software; the canonical version returns a stable
 // "unsupported" result so a host that never wired an implementation cannot
 // fake success (Architecture.md §5).
+//
+// Shape contract: this file exports a `capability` descriptor and a named
+// execute function (`getUserMessage`, ctx-first). Host files MUST keep the
+// same filename, the same export names and the same signature so the shared
+// manager's static imports always resolve (Architecture.md §2).
 
-import type { ActionResult, CapabilityContext, CapabilityDescriptor } from "./contract.js";
-
-/** Input of get.user_message: the session whose last user message to fetch. */
-export interface GetUserMessageInput {
-  sessionID: string;
-}
-
-/** Output of get.user_message. */
-export interface GetUserMessageOutput {
-  messageID?: string;
-  role: "user";
-  text?: string;
-  model?: string;
-  ts?: number;
-}
+import type {
+  ActionResult,
+  CapabilityContext,
+  CapabilityDescriptor,
+  GetUserMessageInput,
+  GetUserMessageValue,
+} from "./contract.js";
+import { notImplementedSource } from "./contract.js";
 
 export const capability: CapabilityDescriptor = {
   name: "get.user_message",
   event: "get.user_message",
+  file: "get-user-message.ts",
 };
 
-export async function execute(
-  _input: GetUserMessageInput,
+export async function getUserMessage(
   _ctx: CapabilityContext,
-): Promise<ActionResult<GetUserMessageOutput>> {
-  return { status: "unsupported", reason: "not implemented at source" };
+  _input: GetUserMessageInput,
+): Promise<ActionResult<GetUserMessageValue>> {
+  return notImplementedSource();
 }

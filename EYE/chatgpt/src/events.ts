@@ -1,0 +1,239 @@
+// ChatGPT/Codex hook → Central translator (EYE/Architecture.md §4.3) plus the
+// short-lived hook forwarder. Imported only by openboss-EYE.ts — never by the
+// manager, and never by a sub-function.
+//
+// The Codex host has no SSE stream to observe and no WebSocket to push into:
+// it only fires short-lived lifecycle hook processes. Their raw JSON is
+// translated here into the normalized payload Central's own hook ingestion
+// endpoint (/api/bridge/hook) consumes — the designed path for
+// CodeBuddy/Codex, which lets Central build the activity sheet without any
+// SSE subscription on the bridge side (central/internal/app/app.go). The pure
+// functions (parseCodexHook, hookKindOf, parseBossShortcut, hookBody) are the
+// testable translator; makeHookForwarder wires them to I/O.
+
+import { DEFAULT_SESSION_FILE, writeActiveSession } from "./chatgpt.js";
+
+/** One raw lifecycle-hook JSON object (Codex hook schema). */
+export interface CodexHookRecord {
+  hook_event_name?: unknown;
+  session_id?: unknown;
+  cwd?: unknown;
+  model?: unknown;
+  transcript_path?: unknown;
+  prompt?: unknown;
+  tool_name?: unknown;
+  tool_input?: unknown;
+  tool_response?: unknown;
+  source?: unknown;
+  reason?: unknown;
+  // Bridge identity passthrough (HookSource, protocol.go). Optional — legacy
+  // and unverified hooks fall back to directory/agent binding on Central.
+  hostID?: unknown;
+  bridgeID?: unknown;
+  sourceBridgeID?: unknown;
+  bridgePID?: unknown;
+  bridgeStartedAtMs?: unknown;
+  agentProcessPID?: unknown;
+}
+
+/** Normalized view of one hook event. */
+export interface NormalizedCodexHook {
+  eventName: string;
+  sessionID: string;
+  cwd: string;
+  model: string;
+  transcriptPath: string;
+  prompt: string;
+  toolName: string;
+  toolInput: string;
+  toolResponse: string;
+  source: string;
+  reason: string;
+  hookSource: Record<string, string | number>;
+}
+
+export function parseCodexHook(raw: unknown): NormalizedCodexHook {
+  const rec = asRecord(raw);
+  const hookSource: Record<string, string | number> = {};
+  const str = (v: unknown): string => {
+    if (typeof v === "string") return v;
+    if (v === undefined || v === null) return "";
+    try {
+      return JSON.stringify(v);
+    } catch {
+      return "";
+    }
+  };
+  const num = (v: unknown): number | undefined =>
+    typeof v === "number" && Number.isFinite(v) ? v : undefined;
+  const push = (key: string, v: unknown): void => {
+    if (typeof v === "string" && v.length > 0) hookSource[key] = v;
+    const n = num(v);
+    if (n !== undefined) hookSource[key] = n;
+  };
+  push("hostID", rec?.hostID);
+  push("bridgeID", rec?.bridgeID);
+  push("sourceBridgeID", rec?.sourceBridgeID);
+  push("bridgePID", rec?.bridgePID);
+  push("bridgeStartedAtMs", rec?.bridgeStartedAtMs);
+  push("agentProcessPID", rec?.agentProcessPID);
+  return {
+    eventName: str(rec?.hook_event_name),
+    sessionID: str(rec?.session_id),
+    cwd: str(rec?.cwd),
+    model: str(rec?.model),
+    transcriptPath: str(rec?.transcript_path),
+    prompt: str(rec?.prompt),
+    toolName: str(rec?.tool_name),
+    toolInput: str(rec?.tool_input),
+    toolResponse: str(rec?.tool_response),
+    source: str(rec?.source),
+    reason: str(rec?.reason),
+    hookSource,
+  };
+}
+
+/** The HTTP body posted to Central's /api/bridge/hook?agent=<name>. */
+export function hookBody(hook: NormalizedCodexHook): Record<string, unknown> {
+  return {
+    hook_event_name: hook.eventName,
+    session_id: hook.sessionID,
+    cwd: hook.cwd,
+    model: hook.model,
+    transcript_path: hook.transcriptPath,
+    prompt: hook.prompt,
+    tool_name: hook.toolName,
+    tool_input: hook.toolInput,
+    tool_response: hook.toolResponse,
+    source: hook.source,
+    reason: hook.reason,
+    ...hook.hookSource,
+  };
+}
+
+/** The sheet semantics Central applies per hook event (app.go's switch). */
+export type HookKind = "active" | "failure" | "archived" | "unknown";
+
+/** Map a Codex hook event name onto the standard activity vocabulary. */
+export function hookKindOf(eventName: string): HookKind {
+  switch (eventName) {
+    case "SessionStart":
+    case "UserPromptSubmit":
+    case "Stop":
+    case "PreToolUse":
+    case "PostToolUse":
+    case "PostToolUseFailure":
+    case "SubagentStop":
+      return "active";
+    case "StopFailure":
+      return "failure";
+    case "SessionEnd":
+      return "archived";
+    default:
+      return "unknown";
+  }
+}
+
+/** A /boss quiet-threshold shortcut parsed from a user prompt. */
+export type BossShortcut = { kind: "boss"; minutes: number } | { kind: "pause" };
+
+/** "/boss 30", "boss 30" → {kind:"boss", minutes:30}; "boss_pause" → pause. */
+export function parseBossShortcut(prompt: string): BossShortcut | undefined {
+  const trimmed = prompt.trim();
+  const bossMatch = /^\/?boss\s+(\d{1,4})\b/i.exec(trimmed);
+  if (bossMatch !== null) {
+    return { kind: "boss", minutes: Number.parseInt(bossMatch[1] ?? "0", 10) };
+  }
+  if (/^\/?boss_pause\b/i.test(trimmed)) {
+    return { kind: "pause" };
+  }
+  return undefined;
+}
+
+export interface HookForwarderOptions {
+  /** Discovered Central HTTP/WebSocket port (used for the hook endpoint). */
+  port: number;
+  /** Agent query-string value; defaults to "chatgpt". */
+  agent?: string;
+  /** Session-file path written by every hook invocation. */
+  sessionFile?: string;
+  /** Best-effort conversation-title resolution (adapter.resolveSessionName). */
+  resolveSessionName?: (sessionID: string) => Promise<string | undefined>;
+  /** Injectable fetch for tests. */
+  fetchImpl?: typeof fetch;
+}
+
+export type HookForwarder = (raw: unknown) => Promise<void>;
+
+const HOOK_TIMEOUT_MS = 3_000;
+
+/** Build the hook forwarder: write session file, apply /boss shortcuts over
+ *  HTTP, then report the lifecycle event to Central. NEVER throws — a failed
+ *  hook forward must not slow down or block the agent. */
+export function makeHookForwarder(opts: HookForwarderOptions): HookForwarder {
+  const agent = opts.agent ?? "chatgpt";
+  const sessionFile = opts.sessionFile ?? DEFAULT_SESSION_FILE;
+  const doFetch: typeof fetch = opts.fetchImpl ?? ((...args) => fetch(...args));
+
+  return async (raw) => {
+    try {
+      const hook = parseCodexHook(raw);
+      if (hook.sessionID === "") return;
+      writeActiveSession(sessionFile, hook.sessionID, hook.cwd);
+
+      // Direct path for /boss N and boss_pause: the command runs through
+      // Central's HTTP API, so it works without the agent calling an MCP tool
+      // (no permission prompt). The MCP tools remain for agents that prefer
+      // them.
+      const shortcut = parseBossShortcut(hook.prompt);
+      if (shortcut !== undefined) {
+        await applyShortcut(doFetch, opts.port, hook.sessionID, shortcut);
+      }
+
+      const name = opts.resolveSessionName === undefined
+        ? undefined
+        : await opts.resolveSessionName(hook.sessionID);
+      const body = hookBody(hook);
+      if (name !== undefined && name !== "") body.session_name = name;
+
+      await doFetch(
+        `http://127.0.0.1:${opts.port}/api/bridge/hook?agent=${encodeURIComponent(agent)}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(HOOK_TIMEOUT_MS),
+        },
+      );
+    } catch {
+      // Central offline or unreachable: swallow everything and exit cleanly —
+      // the agent must never be blocked by a failed hook forward.
+    }
+  };
+}
+
+async function applyShortcut(
+  doFetch: typeof fetch,
+  port: number,
+  sessionID: string,
+  shortcut: BossShortcut,
+): Promise<void> {
+  const body = shortcut.kind === "pause"
+    ? { sessionID, paused: true }
+    : { sessionID, quietSeconds: shortcut.minutes * 60 };
+  try {
+    await doFetch(`http://127.0.0.1:${port}/api/session/update`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(HOOK_TIMEOUT_MS),
+    });
+  } catch {
+    // Central unreachable: the hook forward below still reports the event.
+  }
+}
+
+function asRecord(v: unknown): Record<string, unknown> | undefined {
+  if (v === null || typeof v !== "object") return undefined;
+  return v as Record<string, unknown>;
+}

@@ -1,0 +1,32 @@
+{
+  "name": "@openboss/eye-openclaw",
+  "version": "0.1.0",
+  "description": "OpenClaw EYE plugin for OpenBoss central watchdog",
+  "type": "module",
+  "main": "plugin/dist/index.js",
+  "scripts": {
+    "check": "bun run ../_source/plugincheck.ts . src",
+    "sync": "bun run scripts/sync-source.ts",
+    "build": "bun run ../_source/plugincheck.ts . src && bun run scripts/sync-source.ts && bun build src/openboss-EYE.ts --outfile plugin/dist/index.js --target node --format esm --external openclaw --external \"openclaw/plugin-sdk/plugin-entry\" --external \"openclaw/plugin-sdk/tool-plugin\" --external \"openclaw/plugin-sdk/agent-harness-runtime\" --external bun:test && bun run scripts/publish-plugin.ts && bun run scripts/build-manifest.ts && bun run ../_source/plugincheck.ts . src --strict-missing-manifest",
+    "typecheck": "bun run ../_source/plugincheck.ts . src && bun run scripts/sync-source.ts && tsc --noEmit",
+    "test": "bun run ../_source/plugincheck.ts . src && bun run scripts/sync-source.ts && bun test",
+    "manifest": "bun run ../_source/plugincheck.ts . src && bun run scripts/sync-source.ts && bun run scripts/build-manifest.ts"
+  },
+  "peerDependencies": {
+    "openclaw": ">=2026.3.24-beta.2"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "@types/node": "^22.0.0",
+    "openclaw": ">=2026.3.24-beta.2"
+  },
+  "openclaw": {
+    "extensions": [
+      "./plugin/dist/index.js"
+    ],
+    "compat": {
+      "pluginApi": ">=2026.3.24-beta.2",
+      "minGatewayVersion": "2026.3.24-beta.2"
+    }
+  }
+}

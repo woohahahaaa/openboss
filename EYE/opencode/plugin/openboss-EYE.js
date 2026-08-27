@@ -1,0 +1,1951 @@
+// src/openboss-EYE.ts
+import { randomUUID as randomUUID3 } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { readFileSync as readFileSync2 } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { join as join2 } from "node:path";
+import { homedir as homedir2 } from "node:os";
+
+// src/disposable.ts
+class DisposeBag {
+  fns = [];
+  disposed = false;
+  add(fn) {
+    if (this.disposed) {
+      try {
+        fn();
+      } catch {}
+      return;
+    }
+    this.fns.push(fn);
+  }
+  dispose() {
+    if (this.disposed)
+      return;
+    this.disposed = true;
+    while (this.fns.length > 0) {
+      const fn = this.fns.pop();
+      if (fn === undefined)
+        break;
+      try {
+        fn();
+      } catch {}
+    }
+  }
+  get isDisposed() {
+    return this.disposed;
+  }
+}
+
+// src/protocol.ts
+var FRAME = {
+  Register: "register",
+  Heartbeat: "heartbeat",
+  Unregister: "unregister",
+  EventActive: "event.active",
+  EventPause: "event.pause",
+  EventAbort: "event.abort",
+  EventIdle: "event.idle",
+  EventDeleted: "event.deleted",
+  EventCommand: "event.command",
+  EventSessionInfo: "event.session_info",
+  ToolBoss: "tool.boss",
+  ToolBossPause: "tool.boss_pause",
+  OCSession: "oc.session",
+  OCStatus: "oc.status",
+  OCAborted: "oc.aborted",
+  OCPrompted: "oc.prompted",
+  RemindAck: "remind.ack",
+  AbortAck: "abort.ack",
+  BossPauseAck: "tool.boss_pause.ack",
+  Error: "error",
+  DebugInfo: "debug.info",
+  Welcome: "welcome",
+  Remind: "remind",
+  Abort: "abort",
+  OCSessionGet: "oc.session.get",
+  OCStatusGet: "oc.status.get",
+  OCSessionList: "oc.session.list",
+  OCAbort: "oc.abort",
+  OCPrompt: "oc.prompt_async"
+};
+
+// src/events.ts
+var BOSS_PAUSE_TOOL = "boss_pause";
+var BOSS_COMMAND_PREFIX = "/boss";
+var BOSS_PAUSE_MARKER = "boss_pause";
+var HOLD_RESOLVE_MS = 2000;
+var CLASSIFIED_TTL_MS = 60000;
+var SLOT_TTL_MS = 30 * 60000;
+var PRUNE_THROTTLE_MS = 1000;
+var reminderGlobal = globalThis;
+var newState = () => ({
+  slotBySession: new Map,
+  classifiedByMessage: new Map,
+  heldByMessage: new Map,
+  lastPrune: 0
+});
+var sharedState = reminderGlobal.__wogoReminderState ?? (reminderGlobal.__wogoReminderState = newState());
+function makeReminderTracker(now = Date.now, state = sharedState) {
+  const prune = () => {
+    const cutoff = now();
+    if (cutoff - state.lastPrune < PRUNE_THROTTLE_MS)
+      return;
+    state.lastPrune = cutoff;
+    for (const [mid, held] of state.heldByMessage) {
+      if (held.expiresAt <= cutoff)
+        state.heldByMessage.delete(mid);
+    }
+    for (const [mid, rec] of state.classifiedByMessage) {
+      if (cutoff - rec.ts >= CLASSIFIED_TTL_MS)
+        state.classifiedByMessage.delete(mid);
+    }
+  };
+  const classify = (messageID, kind) => {
+    state.classifiedByMessage.set(messageID, { kind, ts: now() });
+  };
+  return {
+    register(sessionID, text) {
+      state.slotBySession.set(sessionID, text);
+    },
+    clear(sessionID) {
+      state.slotBySession.delete(sessionID);
+    },
+    clearTerminal() {
+      prune();
+    },
+    resolvePending(sessionID, messageID, text) {
+      const expected = state.slotBySession.get(sessionID);
+      if (expected === undefined)
+        return;
+      if (text !== undefined && text !== expected)
+        return;
+      classify(messageID, "echo");
+      state.slotBySession.delete(sessionID);
+    },
+    matches(event) {
+      prune();
+      const info = asRecord(event.properties?.info);
+      const part = asRecord(event.properties?.part);
+      const sessionID = stringOrUndefined(info?.sessionID) ?? stringOrUndefined(part?.sessionID);
+      if (sessionID === undefined)
+        return false;
+      const messageID = stringOrUndefined(info?.id) ?? stringOrUndefined(part?.messageID);
+      if (messageID !== undefined && state.classifiedByMessage.get(messageID)?.kind === "echo") {
+        return true;
+      }
+      const isTextPart = event.type === "message.part.updated" && stringOrUndefined(part?.type) === "text";
+      const isUser = event.type === "message.updated" && stringOrUndefined(info?.role) === "user";
+      const toolState = asRecord(part?.state);
+      const isTool = event.type === "message.part.updated" && stringOrUndefined(part?.tool) !== undefined && stringOrUndefined(toolState?.status) === "completed";
+      if (isTextPart) {
+        const text = stringOrUndefined(part?.text);
+        const expected = text !== undefined ? state.slotBySession.get(sessionID) : undefined;
+        if (expected !== undefined && text === expected) {
+          if (messageID !== undefined)
+            classify(messageID, "echo");
+          state.slotBySession.delete(sessionID);
+          return true;
+        }
+        if (messageID !== undefined)
+          classify(messageID, "real");
+        return false;
+      }
+      if (isUser) {
+        if (messageID === undefined)
+          return false;
+        const known = state.classifiedByMessage.get(messageID);
+        if (known?.kind === "echo")
+          return true;
+        if (known?.kind === "real")
+          return false;
+        state.heldByMessage.set(messageID, { sessionID, expiresAt: now() + HOLD_RESOLVE_MS });
+        return true;
+      }
+      if (isTool && messageID !== undefined && state.classifiedByMessage.get(messageID)?.kind === "echo") {
+        return true;
+      }
+      return false;
+    },
+    async awaitPending(sessionID, messageID) {
+      const deadline = now() + HOLD_RESOLVE_MS;
+      while (now() < deadline) {
+        prune();
+        const known = state.classifiedByMessage.get(messageID);
+        if (known !== undefined) {
+          state.heldByMessage.delete(messageID);
+          return known.kind === "echo";
+        }
+        await new Promise((resolve) => setTimeout(resolve, 16));
+      }
+      state.heldByMessage.delete(messageID);
+      classify(messageID, "real");
+      return false;
+    }
+  };
+}
+function isUserMessage(event) {
+  if (event.type !== "message.updated")
+    return false;
+  const info = asRecord(event.properties?.info);
+  if (info === undefined)
+    return false;
+  return stringOrUndefined(info.role) === "user";
+}
+function userMessageID(event) {
+  if (event.type !== "message.updated")
+    return;
+  const info = asRecord(event.properties?.info);
+  if (info === undefined)
+    return;
+  if (stringOrUndefined(info.role) !== "user")
+    return;
+  return stringOrUndefined(info.id);
+}
+function makeEventHook(deps) {
+  const { send, suppressor, directory, getSession, reminderTracker } = deps;
+  const withDir = (payload) => ({
+    ...payload,
+    directory
+  });
+  const chainCache = new Map;
+  const pauseSourceBySession = new Map;
+  return async ({ event }) => {
+    try {
+      const rawEvent = event;
+      const reminderEvent = reminderTracker?.matches(rawEvent) ?? false;
+      const action = await eventActionFor(event, getSession, chainCache);
+      if (action === undefined)
+        return;
+      const payload = withDir(action.payload);
+      if (reminderEvent) {
+        if (reminderTracker !== undefined && isUserMessage(rawEvent)) {
+          const mid = userMessageID(rawEvent);
+          if (mid !== undefined && !await reminderTracker.awaitPending(payload.sessionID, mid)) {} else {
+            return;
+          }
+        } else {
+          return;
+        }
+      }
+      if ((action.kind === "abort" || action.kind === "idle" || action.kind === "pause" || action.kind === "deleted") && reminderTracker !== undefined) {
+        reminderTracker.clearTerminal(payload.sessionID);
+      }
+      if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
+        if (isUserMessage(event)) {
+          const src = pauseSourceBySession.get(payload.sessionID);
+          const mid = userMessageID(event);
+          if (src !== undefined && mid !== undefined && src === mid) {
+            return;
+          }
+          suppressor.clear(payload.sessionID);
+          pauseSourceBySession.delete(payload.sessionID);
+        } else {
+          return;
+        }
+      }
+      const ts = Math.floor(Date.now() / 1000);
+      if (action.kind === "command") {
+        if (action.payload.command === "boss") {
+          suppressor.suppress(payload.sessionID);
+        }
+        const ancestors = payload.ancestors;
+        send({
+          type: FRAME.EventActive,
+          ts,
+          payload: ancestors === undefined ? { sessionID: payload.sessionID, directory } : { sessionID: payload.sessionID, ancestors, directory }
+        });
+        send({ type: FRAME.EventCommand, ts, payload });
+        return;
+      }
+      if (action.kind === "idle") {
+        suppressor.suppress(payload.sessionID);
+      }
+      if (action.kind === "pause") {
+        suppressor.suppress(payload.sessionID);
+        if (action.sourceMessageID !== undefined) {
+          pauseSourceBySession.set(payload.sessionID, action.sourceMessageID);
+        }
+      }
+      const sent = send({
+        type: frameTypeFor(action),
+        ts,
+        payload
+      });
+    } catch (err) {}
+  };
+}
+async function resolveAncestors(startID, getSession, cache) {
+  if (getSession === undefined)
+    return [];
+  const cached = cache.get(startID);
+  if (cached !== undefined)
+    return cached;
+  const chain = [];
+  const visited = new Set([startID]);
+  let cursor = startID;
+  while (cursor !== undefined) {
+    const sess = await getSession(cursor);
+    if (sess === undefined)
+      break;
+    const parentID = sess.parentID;
+    if (parentID === undefined || parentID === "" || parentID === cursor)
+      break;
+    if (visited.has(parentID))
+      break;
+    visited.add(parentID);
+    chain.push(parentID);
+    cursor = parentID;
+  }
+  const rootFirst = chain.reverse();
+  if (rootFirst.length > 0)
+    cache.set(startID, rootFirst);
+  return rootFirst;
+}
+function sessionInfoAction(event) {
+  const info = asRecord(event.properties?.info);
+  if (info === undefined)
+    return;
+  const sessionID = stringOrUndefined(info.id);
+  if (sessionID === undefined)
+    return;
+  const title = typeof info.title === "string" && info.title.length > 0 ? info.title : undefined;
+  if (title === undefined)
+    return;
+  return { kind: "sessionInfo", payload: { sessionID, title } };
+}
+async function eventActionFor(event, getSession, chainCache) {
+  switch (event.type) {
+    case "message.updated": {
+      const info = asRecord(event.properties?.info);
+      if (info === undefined)
+        return;
+      const sessionID = stringOrUndefined(info.sessionID);
+      if (sessionID === undefined)
+        return;
+      const role = stringOrUndefined(info.role);
+      if (role !== "user" && role !== "assistant")
+        return;
+      const isUser = role === "user";
+      const base = isUser ? { sessionID, user: true } : { sessionID };
+      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      if (role === "assistant") {
+        const err = asRecord(info.error);
+        if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
+          return { kind: "abort", payload: { sessionID } };
+        }
+      }
+      return ancestors.length === 0 ? { kind: "active", payload: base } : { kind: "active", payload: { ...base, ancestors } };
+    }
+    case "message.part.updated": {
+      const part = asRecord(event.properties?.part);
+      if (part === undefined)
+        return;
+      const sessionID = stringOrUndefined(part.sessionID);
+      if (sessionID === undefined)
+        return;
+      if (stringOrUndefined(part.tool) === BOSS_PAUSE_TOOL)
+        return;
+      const toolState = asRecord(part.state);
+      if (stringOrUndefined(part.tool) !== undefined && stringOrUndefined(toolState?.status) === "completed") {
+        const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+        return ancestors.length === 0 ? { kind: "active", payload: { sessionID, tool: true } } : { kind: "active", payload: { sessionID, ancestors, tool: true } };
+      }
+      if (stringOrUndefined(part.tool) !== undefined)
+        return;
+      if (stringOrUndefined(part.type) === "text" && part.synthetic !== true) {
+        const text = stringOrUndefined(part.text);
+        if (text !== undefined && containsStandalonePauseMarker(text)) {
+          return { kind: "pause", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
+        }
+        if (text !== undefined && text.startsWith(BOSS_COMMAND_PREFIX) && text.length > BOSS_COMMAND_PREFIX.length) {
+          const args = text.slice(BOSS_COMMAND_PREFIX.length).trim();
+          if (args.length > 0) {
+            if (args === "pause") {
+              return { kind: "pause", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
+            }
+            const ancestors2 = await resolveAncestors(sessionID, getSession, chainCache);
+            return ancestors2.length === 0 ? { kind: "command", payload: { sessionID, command: "boss", args } } : { kind: "command", payload: { sessionID, command: "boss", args, ancestors: ancestors2 } };
+          }
+        }
+        const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+        return ancestors.length === 0 ? { kind: "active", payload: { sessionID } } : { kind: "active", payload: { sessionID, ancestors } };
+      }
+      return;
+    }
+    case "session.created":
+      return sessionInfoAction(event);
+    case "session.updated":
+      return sessionInfoAction(event);
+    case "session.error": {
+      const props = asRecord(event.properties);
+      if (props === undefined)
+        return;
+      const sessionID = stringOrUndefined(props.sessionID);
+      if (sessionID === undefined)
+        return;
+      const err = asRecord(props.error);
+      if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
+        return { kind: "abort", payload: { sessionID } };
+      }
+      return;
+    }
+    case "session.status": {
+      const props = asRecord(event.properties);
+      if (props === undefined)
+        return;
+      const sessionID = stringOrUndefined(props.sessionID);
+      if (sessionID === undefined)
+        return;
+      const status = asRecord(props.status);
+      const statusType = status === undefined ? undefined : stringOrUndefined(status.type);
+      return statusType === "idle" ? { kind: "idle", payload: { sessionID } } : undefined;
+    }
+    case "session.idle": {
+      const props = asRecord(event.properties);
+      if (props === undefined)
+        return;
+      const sessionID = stringOrUndefined(props.sessionID);
+      if (sessionID === undefined)
+        return;
+      return { kind: "idle", payload: { sessionID } };
+    }
+    case "session.deleted": {
+      const props = asRecord(event.properties);
+      const info = asRecord(props?.info);
+      const sessionID = stringOrUndefined(info?.id);
+      return sessionID === undefined ? undefined : { kind: "deleted", payload: { sessionID } };
+    }
+    case "message.removed":
+    case "message.part.removed":
+    case "session.diff":
+    case "permission.updated":
+    case "permission.replied":
+    case "file.edited":
+    case "file.watcher.updated":
+    case "todo.updated":
+    case "vcs.branch.updated":
+    case "lsp.updated":
+    case "lsp.client.diagnostics":
+    case "installation.updated":
+    case "installation.update-available":
+    case "pty.created":
+    case "pty.updated":
+    case "pty.exited":
+    case "pty.deleted":
+    case "tui.prompt.append":
+    case "tui.command.execute":
+    case "tui.toast.show":
+    case "server.instance.disposed":
+    case "server.connected":
+      return;
+    default:
+      return;
+  }
+}
+function frameTypeFor(action) {
+  switch (action.kind) {
+    case "active":
+      return FRAME.EventActive;
+    case "sessionInfo":
+      return FRAME.EventSessionInfo;
+    case "pause":
+      return FRAME.EventPause;
+    case "abort":
+      return FRAME.EventAbort;
+    case "idle":
+      return FRAME.EventIdle;
+    case "deleted":
+      return FRAME.EventDeleted;
+    case "command":
+      return FRAME.EventActive;
+  }
+}
+function asRecord(v) {
+  if (v === null || typeof v !== "object")
+    return;
+  return v;
+}
+function stringOrUndefined(v) {
+  return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+function containsStandalonePauseMarker(text) {
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trim().toLowerCase() === BOSS_PAUSE_MARKER)
+      return true;
+  }
+  return false;
+}
+
+// src/pause-suppressor.ts
+function makePauseSuppressor(_now = Date.now) {
+  const suppressed = new Set;
+  return {
+    suppress(sessionID) {
+      suppressed.add(sessionID);
+    },
+    isSuppressed(sessionID) {
+      return suppressed.has(sessionID);
+    },
+    clear(sessionID) {
+      suppressed.delete(sessionID);
+    }
+  };
+}
+
+// src/opencode.ts
+class SdkOpenCodeAdapter {
+  client;
+  directory;
+  constructor(client, directory) {
+    this.client = client;
+    this.directory = directory;
+  }
+  queryDir() {
+    return { directory: this.directory };
+  }
+  async listSessions() {
+    const result = await this.client.session.list({
+      throwOnError: true,
+      query: this.queryDir()
+    });
+    const sessions = unwrap(result);
+    if (!Array.isArray(sessions))
+      return [];
+    return sessions.map(toOCSession);
+  }
+  async getSession(id) {
+    const session = await this.getSessionRaw(id);
+    if (session === undefined)
+      return;
+    const target = await this.resolveSessionTarget(id);
+    if (target === undefined)
+      return session;
+    return { ...session, model: `${target.model.providerID}/${target.model.modelID}` };
+  }
+  async getSessionRaw(id) {
+    try {
+      const result = await this.client.session.get({
+        throwOnError: true,
+        path: { id },
+        query: this.queryDir()
+      });
+      const session = unwrap(result);
+      if (session === undefined || session === null)
+        return;
+      return toOCSession(session);
+    } catch (err) {
+      if (isNotFound(err))
+        return;
+      throw err;
+    }
+  }
+  async getStatus() {
+    const result = await this.client.session.status({
+      throwOnError: true,
+      query: this.queryDir()
+    });
+    const busy = unwrap(result);
+    if (busy === null || busy === undefined)
+      return {};
+    return { busy };
+  }
+  async abortSession(id) {
+    try {
+      const result = await this.client.session.abort({
+        throwOnError: true,
+        path: { id },
+        query: this.queryDir()
+      });
+      const ok = unwrap(result);
+      return ok === true;
+    } catch (err) {
+      if (isNotFound(err))
+        return false;
+      throw err;
+    }
+  }
+  async resolveSessionTarget(id) {
+    const messages = await this.listMessages(id, 100);
+    for (let i = messages.length - 1;i >= 0; i--) {
+      const message = messages[i];
+      if (message === undefined || message.role !== "user")
+        continue;
+      if (message.model === undefined || message.model === "")
+        continue;
+      const [providerID, modelID] = splitModel(message.model);
+      if (providerID === undefined || modelID === undefined)
+        continue;
+      return {
+        model: { providerID, modelID },
+        ...message.agent !== undefined ? { agent: message.agent } : {}
+      };
+    }
+    return;
+  }
+  async listMessages(sessionID, limit = 100) {
+    const result = await this.client.session.messages({
+      throwOnError: true,
+      path: { id: sessionID },
+      query: { ...this.queryDir(), limit }
+    });
+    const messages = unwrap(result);
+    if (!Array.isArray(messages))
+      return [];
+    const views = [];
+    for (const m of messages) {
+      const view = toMessageView(m);
+      if (view !== undefined)
+        views.push(view);
+    }
+    return views;
+  }
+  async getLastMessage(sessionID, role) {
+    const views = await this.listMessages(sessionID, 100);
+    for (let i = views.length - 1;i >= 0; i--) {
+      const view = views[i];
+      if (view !== undefined && view.role === role)
+        return view;
+    }
+    return;
+  }
+  async getMessage(sessionID, messageID) {
+    const views = await this.listMessages(sessionID, 100);
+    for (let i = views.length - 1;i >= 0; i--) {
+      const view = views[i];
+      if (view !== undefined && view.id === messageID)
+        return view;
+    }
+    return;
+  }
+  async promptAsync(id, parts, opts) {
+    const textParts = [];
+    for (const p of parts) {
+      if (p.type !== "text") {
+        throw new Error(`boss: promptAsync only supports text parts, got ${p.type}`);
+      }
+      textParts.push({ type: "text", text: p.text ?? "" });
+    }
+    const body = {
+      parts: textParts,
+      noReply: opts?.noReply ?? false,
+      ...opts?.model !== undefined ? { model: opts.model } : {},
+      ...opts?.agent !== undefined ? { agent: opts.agent } : {}
+    };
+    const result = await this.client.session.promptAsync({
+      throwOnError: true,
+      path: { id },
+      body,
+      query: this.queryDir()
+    });
+    unwrap(result);
+    return true;
+  }
+}
+function asRecord2(v) {
+  if (v === null || typeof v !== "object")
+    return;
+  return v;
+}
+function unwrap(result) {
+  if (result === null || typeof result !== "object")
+    return result;
+  const rec = result;
+  return rec.data;
+}
+function toOCSession(s) {
+  const obj = asRecord2(s) ?? {};
+  return {
+    id: String(obj.id ?? ""),
+    title: typeof obj.title === "string" ? obj.title : undefined,
+    parentID: typeof obj.parentID === "string" ? obj.parentID : undefined,
+    archived: typeof obj.time === "object" && obj.time !== null && "archived" in obj.time ? obj.time.archived : undefined,
+    time: typeof obj.time === "object" && obj.time !== null ? obj.time : undefined,
+    model: typeof obj.model === "string" ? obj.model : undefined
+  };
+}
+function toMessageView(m) {
+  const obj = asRecord2(m);
+  const info = obj === undefined ? undefined : asRecord2(obj.info);
+  if (info === undefined)
+    return;
+  const id = stringOf(info.id);
+  if (id === undefined)
+    return;
+  const role = info.role === "user" ? "user" : info.role === "assistant" ? "assistant" : undefined;
+  if (role === undefined)
+    return;
+  let text = "";
+  const rawParts = obj === undefined ? undefined : obj.parts;
+  if (Array.isArray(rawParts)) {
+    for (const p of rawParts) {
+      const pr = asRecord2(p);
+      if (pr?.type === "text" && typeof pr.text === "string") {
+        text = pr.text;
+        break;
+      }
+    }
+  }
+  const modelInfo = asRecord2(info.model);
+  const model = modelInfo !== undefined && typeof modelInfo.providerID === "string" && typeof modelInfo.modelID === "string" ? `${modelInfo.providerID}/${modelInfo.modelID}` : undefined;
+  const agent = stringOf(info.agent);
+  return {
+    id,
+    role,
+    text,
+    ...model !== undefined ? { model } : {},
+    ...agent !== undefined ? { agent } : {}
+  };
+}
+function splitModel(model) {
+  const slash = model.indexOf("/");
+  if (slash < 0)
+    return [undefined, undefined];
+  return [model.slice(0, slash), model.slice(slash + 1)];
+}
+function stringOf(v) {
+  return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+function isNotFound(err) {
+  if (err === null || typeof err !== "object")
+    return false;
+  const rec = err;
+  if (typeof rec.name === "string" && rec.name.toLowerCase().includes("notfound"))
+    return true;
+  if (rec.response instanceof Response && rec.response.status === 404)
+    return true;
+  if (typeof rec.status === "number" && rec.status === 404)
+    return true;
+  return false;
+}
+
+// src/opencode-context.ts
+var current;
+function setOpenCodeHostContext(ctx) {
+  current = ctx;
+}
+function getOpenCodeHostContext() {
+  if (current === undefined) {
+    throw new Error("EYE: opencode host context not initialized");
+  }
+  return current;
+}
+
+// src/sub-function/get-session-info.ts
+var capability = {
+  name: "get.session_info",
+  event: "get.session_info",
+  file: "get-session-info.ts"
+};
+async function getSessionInfo(_ctx, input) {
+  const { adapter } = getOpenCodeHostContext();
+  try {
+    if (input.status === true) {
+      const status = await adapter.getStatus();
+      return { status: "ok", value: { status } };
+    }
+    if (input.sessionID !== undefined) {
+      const session = await adapter.getSession(input.sessionID);
+      return { status: "ok", value: { session } };
+    }
+    const sessions = await adapter.listSessions();
+    return { status: "ok", value: { sessions } };
+  } catch (err) {
+    return { status: "error", error: errorMessage(err) };
+  }
+}
+function errorMessage(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// src/sub-function/get-user-message.ts
+var capability2 = {
+  name: "get.user_message",
+  event: "get.user_message",
+  file: "get-user-message.ts"
+};
+async function getUserMessage(_ctx, input) {
+  const { adapter } = getOpenCodeHostContext();
+  try {
+    const message = input.messageID !== undefined ? await adapter.getMessage(input.sessionID, input.messageID) : await adapter.getLastMessage(input.sessionID, "user");
+    return { status: "ok", value: { message } };
+  } catch (err) {
+    return { status: "error", error: errorMessage2(err) };
+  }
+}
+function errorMessage2(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// src/sub-function/get-agent-message.ts
+var capability3 = {
+  name: "get.agent_message",
+  event: "get.agent_message",
+  file: "get-agent-message.ts"
+};
+async function getAgentMessage(_ctx, input) {
+  const { adapter } = getOpenCodeHostContext();
+  try {
+    const message = input.messageID !== undefined ? await adapter.getMessage(input.sessionID, input.messageID) : await adapter.getLastMessage(input.sessionID, "assistant");
+    return { status: "ok", value: { message } };
+  } catch (err) {
+    return { status: "error", error: errorMessage3(err) };
+  }
+}
+function errorMessage3(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// src/sub-function/send-prompt.ts
+var capability4 = {
+  name: "send.prompt",
+  event: "send.prompt",
+  file: "send-prompt.ts"
+};
+async function sendPrompt(_ctx, input) {
+  const { adapter } = getOpenCodeHostContext();
+  try {
+    await adapter.promptAsync(input.sessionID, input.parts, {
+      noReply: input.noReply ?? false
+    });
+    return { status: "ok", value: { accepted: true } };
+  } catch (err) {
+    return { status: "error", error: errorMessage4(err) };
+  }
+}
+function errorMessage4(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// src/sub-function/send-reminder.ts
+var capability5 = {
+  name: "send.reminder",
+  event: "send.reminder",
+  file: "send-reminder.ts"
+};
+async function sendReminder(_ctx, input) {
+  const { adapter, reminderTracker } = getOpenCodeHostContext();
+  try {
+    const target = await adapter.resolveSessionTarget(input.sessionID);
+    reminderTracker.register(input.sessionID, input.text);
+    try {
+      const accepted = await adapter.promptAsync(input.sessionID, [{ type: "text", text: input.text }], {
+        noReply: false,
+        ...target !== undefined ? { model: target.model, agent: target.agent } : {}
+      });
+      if (!accepted)
+        reminderTracker.clear(input.sessionID);
+    } catch (err) {
+      reminderTracker.clear(input.sessionID);
+      throw err;
+    }
+    return { status: "ok", value: { accepted: true } };
+  } catch (err) {
+    return { status: "error", error: errorMessage5(err) };
+  }
+}
+function errorMessage5(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// src/sub-function/send-abort.ts
+var capability6 = {
+  name: "send.abort",
+  event: "send.abort",
+  file: "send-abort.ts"
+};
+async function sendAbort(_ctx, input) {
+  const { adapter } = getOpenCodeHostContext();
+  try {
+    const aborted = await adapter.abortSession(input.sessionID);
+    return { status: "ok", value: { aborted } };
+  } catch (err) {
+    return { status: "error", error: errorMessage6(err) };
+  }
+}
+function errorMessage6(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// src/manager.ts
+var DEFAULT_HEARTBEAT_INTERVAL_MS = 12000;
+var DEFAULT_REQUEST_TIMEOUT_MS = 30000;
+var RECONNECT_INITIAL_MS = 500;
+var RECONNECT_MAX_MS = 30000;
+var EYE_SOCKET_OPEN = 1;
+var COMMAND_DEDUPE_TTL_MS = 5000;
+var COMMAND_DEDUPE_MAX = 256;
+var REMINDER_MAX_PER_SESSION = 10;
+var REMINDER_COUNTER_WINDOW_MS = 30 * 60000;
+var SUPPRESS_MAP_MAX = 256;
+var DEBUG_DETAIL_MAX = 200;
+var DEBUG_ID_MAX = 16;
+function entry(descriptor, invoke) {
+  return {
+    name: descriptor.name,
+    file: descriptor.file,
+    invoke: (ctx, input) => invoke(ctx, input)
+  };
+}
+var CAPABILITIES = [
+  entry(capability, getSessionInfo),
+  entry(capability2, getUserMessage),
+  entry(capability3, getAgentMessage),
+  entry(capability4, sendPrompt),
+  entry(capability5, sendReminder),
+  entry(capability6, sendAbort)
+];
+function wireRoute(route) {
+  return {
+    frame: route.frame,
+    capabilityName: route.capabilityName,
+    toInput: (env) => route.toInput(env),
+    invoke: (ctx, input) => route.invoke(ctx, input),
+    toOk: (env, value) => route.toOk(env, value),
+    toUnsupported: (env, reason) => route.toUnsupported(env, reason),
+    toError: (env, message) => route.toError(env, message)
+  };
+}
+function buildWireRoutes(identity, nowSec) {
+  const reply = (env, type, payload) => ({
+    type,
+    ...env.id !== undefined ? { id: env.id } : {},
+    ts: nowSec(),
+    payload
+  });
+  const unsupportedFrame = (env, reason) => {
+    const p = {
+      code: "capability.unsupported",
+      message: reason,
+      context: `capability ${env.type} is not supported by this host`
+    };
+    return reply(env, FRAME.Error, p);
+  };
+  const errorFrame = (env, message) => {
+    const p = {
+      code: "capability.error",
+      message,
+      context: `capability ${env.type} failed`
+    };
+    return reply(env, FRAME.Error, p);
+  };
+  return [
+    wireRoute({
+      frame: FRAME.OCSessionGet,
+      capabilityName: capability.name,
+      toInput: (env) => {
+        const p = env.payload;
+        return { sessionID: p.sessionID };
+      },
+      invoke: (ctx, input) => getSessionInfo(ctx, input),
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.OCSession, {
+          requestID: p.requestID,
+          session: value.session
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.OCSessionList,
+      capabilityName: capability.name,
+      toInput: () => ({ sessionID: undefined }),
+      invoke: (ctx, input) => getSessionInfo(ctx, input),
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.OCSession, {
+          requestID: p.requestID,
+          sessions: value.sessions
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.OCStatusGet,
+      capabilityName: capability.name,
+      toInput: () => ({ status: true }),
+      invoke: (ctx, input) => getSessionInfo(ctx, input),
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.OCStatus, {
+          requestID: p.requestID,
+          status: value.status
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.OCAbort,
+      capabilityName: capability6.name,
+      toInput: (env) => {
+        const p = env.payload;
+        return { sessionID: p.sessionID };
+      },
+      invoke: (ctx, input) => sendAbort(ctx, input),
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.OCAborted, {
+          sessionID: p.sessionID,
+          requestID: p.requestID
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.OCPrompt,
+      capabilityName: capability4.name,
+      toInput: (env) => {
+        const p = env.payload;
+        return { sessionID: p.sessionID, parts: p.parts, noReply: p.noReply ?? false };
+      },
+      invoke: (ctx, input) => sendPrompt(ctx, input),
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.OCPrompted, {
+          sessionID: p.sessionID,
+          requestID: p.requestID
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.Remind,
+      capabilityName: capability5.name,
+      toInput: (env) => {
+        const p = env.payload;
+        return { sessionID: p.sessionID, text: p.text };
+      },
+      invoke: (ctx, input) => sendReminder(ctx, input),
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.RemindAck, {
+          sessionID: p.sessionID,
+          requestID: env.id ?? p.requestID,
+          bridgeInstanceID: identity.bridgeInstanceID
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.Abort,
+      capabilityName: capability6.name,
+      toInput: (env) => {
+        const p = env.payload;
+        return { sessionID: p.sessionID };
+      },
+      invoke: (ctx, input) => sendAbort(ctx, input),
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.AbortAck, {
+          sessionID: p.sessionID,
+          requestID: env.id ?? p.requestID ?? "",
+          bridgeInstanceID: identity.bridgeInstanceID
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    })
+  ];
+}
+
+class EyeTransport {
+  socket = null;
+  handlers = new Map;
+  pending = new Map;
+  retryDelay;
+  retryTimer = null;
+  closedByUs = false;
+  opts;
+  constructor(opts) {
+    this.opts = opts;
+    this.retryDelay = opts.reconnect.initialMs;
+  }
+  start() {
+    this.closedByUs = false;
+    this.connect();
+  }
+  on(type, handler) {
+    let set = this.handlers.get(type);
+    if (set === undefined) {
+      set = new Set;
+      this.handlers.set(type, set);
+    }
+    set.add(handler);
+  }
+  send(env) {
+    const ws = this.socket;
+    if (ws === null || ws.readyState !== EYE_SOCKET_OPEN)
+      return false;
+    try {
+      ws.send(JSON.stringify(env));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  request(env, responseType, timeoutMs = this.opts.requestTimeoutMs) {
+    const existing = this.pending.get(env.id);
+    if (existing !== undefined) {
+      return new Promise((resolve, reject) => {
+        const origResolve = existing.resolve;
+        const origReject = existing.reject;
+        existing.resolve = (e) => {
+          origResolve(e);
+          resolve(e);
+        };
+        existing.reject = (err) => {
+          origReject(err);
+          reject(err);
+        };
+      });
+    }
+    return new Promise((resolve, reject) => {
+      const timer = this.opts.timers.setTimeout(() => {
+        this.pending.delete(env.id);
+        reject(new EyeRequestError(`request ${env.id} timed out`));
+      }, timeoutMs);
+      this.pending.set(env.id, {
+        responseType,
+        resolve,
+        reject,
+        timer
+      });
+      if (!this.send(env)) {
+        this.opts.timers.clearTimeout(timer);
+        this.pending.delete(env.id);
+        reject(new EyeRequestError("socket is not open"));
+      }
+    });
+  }
+  disconnect() {
+    this.closedByUs = true;
+    if (this.retryTimer !== null) {
+      this.opts.timers.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    if (this.socket !== null) {
+      try {
+        this.socket.close(1000, "eye-dispose");
+      } catch {}
+      this.socket = null;
+    }
+    this.rejectPending(new EyeRequestError("socket disconnected"));
+    this.handlers.clear();
+  }
+  connect() {
+    if (this.closedByUs)
+      return;
+    let ws;
+    try {
+      ws = this.opts.createSocket();
+    } catch (err) {
+      this.opts.onClose(-1, err instanceof Error ? err.message : String(err));
+      this.scheduleRetry();
+      return;
+    }
+    this.socket = ws;
+    ws.addEventListener("open", () => {
+      this.retryDelay = this.opts.reconnect.initialMs;
+      try {
+        this.opts.onOpen();
+      } catch {}
+    });
+    ws.addEventListener("message", (ev) => {
+      if (ev.type !== "message")
+        return;
+      const data = ev.data;
+      if (typeof data !== "string")
+        return;
+      let env;
+      try {
+        env = JSON.parse(data);
+      } catch {
+        return;
+      }
+      if (typeof env?.type !== "string")
+        return;
+      const id = env.id;
+      const pending = typeof id === "string" ? this.pending.get(id) : undefined;
+      if (typeof id === "string" && pending !== undefined && env.type === pending.responseType) {
+        this.opts.timers.clearTimeout(pending.timer);
+        this.pending.delete(id);
+        pending.resolve(env);
+      } else if (typeof id === "string" && pending !== undefined && env.type === "error") {
+        this.opts.timers.clearTimeout(pending.timer);
+        this.pending.delete(id);
+        pending.reject(new EyeRequestError(errorMessageOf(env)));
+      }
+      this.opts.onMessage(env);
+      const set = this.handlers.get(env.type);
+      if (set === undefined)
+        return;
+      for (const h of set) {
+        try {
+          h(env);
+        } catch {}
+      }
+    });
+    ws.addEventListener("close", (ev) => {
+      if (ev.type !== "close")
+        return;
+      this.socket = null;
+      this.rejectPending(new EyeRequestError("socket closed"));
+      if (this.closedByUs)
+        return;
+      this.opts.onClose(ev.code ?? -1, ev.reason ?? "");
+      this.scheduleRetry();
+    });
+    ws.addEventListener("error", () => {});
+  }
+  rejectPending(error) {
+    const pending = [...this.pending.values()];
+    this.pending.clear();
+    for (const request of pending) {
+      this.opts.timers.clearTimeout(request.timer);
+      request.reject(error);
+    }
+  }
+  scheduleRetry() {
+    if (this.closedByUs)
+      return;
+    const delay = this.retryDelay;
+    this.retryDelay = Math.min(this.retryDelay * 2, this.opts.reconnect.maxMs);
+    this.retryTimer = this.opts.timers.setTimeout(() => {
+      this.retryTimer = null;
+      this.connect();
+    }, delay);
+  }
+}
+
+class EyeRequestError extends Error {
+  name = "EyeRequestError";
+}
+
+class EyeManager {
+  opts;
+  transport;
+  timers;
+  nowSecFn;
+  heartbeatIntervalMs;
+  debugEnabled;
+  wireRoutes;
+  heartbeatTimer = null;
+  connectionStatus = "connecting";
+  suppressUntilBySession = new Map;
+  reminderCountBySession = new Map;
+  recentResponses = new Map;
+  lastPruneAt = 0;
+  constructor(opts) {
+    this.opts = opts;
+    this.timers = opts.timers ?? defaultTimers();
+    this.nowSecFn = opts.now ?? (() => Math.floor(Date.now() / 1000));
+    this.heartbeatIntervalMs = opts.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
+    this.debugEnabled = opts.debug ?? false;
+    const reconnect = {
+      initialMs: opts.reconnect?.initialMs ?? RECONNECT_INITIAL_MS,
+      maxMs: opts.reconnect?.maxMs ?? RECONNECT_MAX_MS
+    };
+    this.wireRoutes = buildWireRoutes(opts.identity, this.nowSecFn);
+    this.transport = new EyeTransport({
+      createSocket: opts.createSocket,
+      reconnect,
+      requestTimeoutMs: opts.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
+      timers: this.timers,
+      onOpen: () => this.onSocketOpen(),
+      onMessage: (env) => this.onFrame(env),
+      onClose: () => this.setStatus("offline")
+    });
+    this.transport.on(FRAME.Welcome, (env) => {
+      env.payload.token;
+      this.setStatus("online");
+    });
+  }
+  start() {
+    this.transport.start();
+    this.startHeartbeat();
+  }
+  stop(reason = "eye-dispose") {
+    this.transport.send({
+      type: FRAME.Unregister,
+      ts: this.nowSec(),
+      payload: { reason }
+    });
+    this.stopHeartbeat();
+    this.transport.disconnect();
+  }
+  send(env) {
+    return this.transport.send(env);
+  }
+  request(env, responseType, timeoutMs) {
+    return this.transport.request(env, responseType, timeoutMs);
+  }
+  emit(type, payload) {
+    if (type === FRAME.EventActive) {
+      const active = payload;
+      if (active.user === true)
+        this.noteUserActivity(active.sessionID);
+    }
+    return this.transport.send({ type, ts: this.nowSec(), payload });
+  }
+  async route(capabilityName, input) {
+    for (const cap of CAPABILITIES) {
+      if (cap.name === capabilityName) {
+        const started = this.nowMs();
+        let result;
+        try {
+          result = await cap.invoke(this.makeContext(capabilityName), input);
+        } catch (err) {
+          result = { status: "error", error: errorMessage7(err) };
+        }
+        this.debugEmit({
+          event: debugEventFor(result.status),
+          kind: capabilityName,
+          sessionID: payloadString(input, "sessionID"),
+          requestID: payloadString(input, "requestID"),
+          detail: `capability invoked (${cap.file})`,
+          durationMs: this.nowMs() - started
+        });
+        return result;
+      }
+    }
+    this.debugEmit({
+      event: "route.unsupported",
+      kind: capabilityName,
+      detail: "no such capability"
+    });
+    return { status: "unsupported", reason: `unknown capability: ${capabilityName}` };
+  }
+  debugInfo(info) {
+    if (!this.debugEnabled)
+      return;
+    this.transport.send({
+      type: FRAME.DebugInfo,
+      ts: info.ts ?? this.nowSec(),
+      payload: {
+        source: info.source,
+        event: info.event,
+        kind: info.kind,
+        sessionID: truncateId(info.sessionID),
+        requestID: truncateId(info.requestID),
+        detail: info.detail === undefined ? undefined : truncateDetail(info.detail),
+        durationMs: info.durationMs
+      }
+    });
+  }
+  get status() {
+    return this.connectionStatus;
+  }
+  get online() {
+    return this.connectionStatus === "online";
+  }
+  onSocketOpen() {
+    const identity = this.opts.identity;
+    const payload = {
+      bridgeInstanceID: identity.bridgeInstanceID,
+      hostID: identity.hostID,
+      groupingMode: identity.groupingMode,
+      bridgePID: identity.bridgePID,
+      bridgeStartedAtMs: identity.bridgeStartedAtMs,
+      bridgeID: identity.bridgeID,
+      agent: identity.agent,
+      version: identity.version,
+      project: identity.project,
+      directory: identity.directory,
+      worktree: identity.worktree,
+      serverUrl: identity.serverUrl,
+      opencodeVersion: identity.opencodeVersion,
+      abilities: identity.abilities === undefined ? undefined : [...identity.abilities],
+      nonce: identity.nonce,
+      agentProcessPID: identity.agentProcessPID,
+      bridgeProcessId: identity.bridgeProcessId,
+      parentProcessId: identity.parentProcessId,
+      startedAtUnixMs: identity.startedAtUnixMs
+    };
+    const ok = this.transport.send({
+      type: FRAME.Register,
+      ts: this.nowSec(),
+      payload
+    });
+    if (!ok)
+      this.setStatus("offline");
+    this.debugEmit({
+      event: "transport.status",
+      kind: "register",
+      detail: ok ? "register sent" : "register send failed (offline)"
+    });
+  }
+  onFrame(env) {
+    if (env.type === FRAME.Welcome) {
+      return;
+    }
+    const id = env.id;
+    if (typeof id === "string") {
+      const cached = this.recentResponses.get(id);
+      if (cached !== undefined && cached.expiresAt > this.nowMs()) {
+        this.transport.send(cached.env);
+        return;
+      }
+      if (cached !== undefined)
+        this.recentResponses.delete(id);
+    }
+    this.pruneRecent();
+    this.dispatchCommand(env);
+  }
+  async dispatchCommand(env) {
+    if (env.type === FRAME.Remind) {
+      const p = env.payload;
+      const policy = this.reminderPolicy(env);
+      if (policy !== "execute") {
+        this.debugEmit({
+          event: "capability.skipped",
+          kind: capability5.name,
+          sessionID: p.sessionID,
+          requestID: env.id ?? p.requestID,
+          detail: `reminder dropped (${policy})`
+        });
+        return;
+      }
+    }
+    for (const route of this.wireRoutes) {
+      if (route.frame === env.type) {
+        const result = await this.runRoute(route, env);
+        if (env.type === FRAME.Remind && result?.status === "ok") {
+          const p = env.payload;
+          this.noteReminderExecuted(p.sessionID);
+          const deadline = p.suppressUntil ?? 0;
+          const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
+          if (deadline > stored) {
+            this.suppressUntilBySession.set(p.sessionID, deadline);
+          }
+        }
+        return;
+      }
+    }
+    this.debugEmit({
+      event: "route.unsupported",
+      kind: env.type,
+      sessionID: payloadString(env.payload, "sessionID"),
+      requestID: payloadString(env.payload, "requestID"),
+      detail: `no wire route for ${env.type}`
+    });
+  }
+  async runRoute(route, env) {
+    const started = this.nowMs();
+    const input = route.toInput(env);
+    this.debugEmit({
+      event: "cmd.received",
+      kind: route.capabilityName,
+      sessionID: payloadString(env.payload, "sessionID"),
+      requestID: payloadString(env.payload, "requestID"),
+      detail: `routing ${env.type} to ${route.capabilityName}`
+    });
+    let result;
+    try {
+      result = await route.invoke(this.makeContext(route.capabilityName), input);
+    } catch (err) {
+      result = { status: "error", error: errorMessage7(err) };
+    }
+    const durationMs = this.nowMs() - started;
+    let response;
+    switch (result.status) {
+      case "ok":
+        response = route.toOk(env, result.value);
+        break;
+      case "unsupported":
+        response = route.toUnsupported(env, result.reason);
+        break;
+      case "error":
+        response = route.toError(env, result.error);
+        break;
+    }
+    if (response === undefined)
+      return result;
+    const sent = this.transport.send(response);
+    const id = env.id;
+    if (typeof id === "string" && sent) {
+      this.recentResponses.set(id, { env: response, expiresAt: this.nowMs() + COMMAND_DEDUPE_TTL_MS });
+      if (this.recentResponses.size > COMMAND_DEDUPE_MAX) {
+        const now = this.nowMs();
+        for (const [rid, rec] of this.recentResponses) {
+          if (rec.expiresAt <= now)
+            this.recentResponses.delete(rid);
+        }
+      }
+    }
+    this.debugEmit({
+      event: debugEventFor(result.status),
+      kind: route.capabilityName,
+      sessionID: payloadString(env.payload, "sessionID"),
+      requestID: payloadString(env.payload, "requestID"),
+      detail: result.status === "unsupported" ? result.reason : result.status === "error" ? result.error : `ok (sent=${sent ? "yes" : "no"})`,
+      durationMs
+    });
+    return result;
+  }
+  reminderPolicy(env) {
+    const p = env.payload;
+    const now = this.nowSec();
+    const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
+    if (stored > now) {
+      if ((p.suppressUntil ?? 0) > stored) {
+        this.suppressUntilBySession.set(p.sessionID, p.suppressUntil ?? stored);
+      }
+      return "drop-duplicate";
+    }
+    const rec = this.reminderCountBySession.get(p.sessionID);
+    if (rec !== undefined && this.nowMs() - rec.windowStart < REMINDER_COUNTER_WINDOW_MS) {
+      if (rec.count >= REMINDER_MAX_PER_SESSION)
+        return "drop-counter";
+    }
+    return "execute";
+  }
+  noteReminderExecuted(sessionID) {
+    const now = this.nowMs();
+    const rec = this.reminderCountBySession.get(sessionID);
+    if (rec === undefined || now - rec.windowStart >= REMINDER_COUNTER_WINDOW_MS) {
+      this.reminderCountBySession.set(sessionID, { count: 1, windowStart: now });
+    } else {
+      rec.count += 1;
+    }
+    if (this.reminderCountBySession.size > SUPPRESS_MAP_MAX) {
+      for (const [sid, r] of this.reminderCountBySession) {
+        if (now - r.windowStart >= REMINDER_COUNTER_WINDOW_MS)
+          this.reminderCountBySession.delete(sid);
+      }
+    }
+  }
+  noteUserActivity(sessionID) {
+    this.reminderCountBySession.delete(sessionID);
+  }
+  makeContext(capabilityName) {
+    return {
+      debug: (info) => {
+        this.debugEmit({
+          event: info.event ?? "capability.debug",
+          kind: info.kind ?? capabilityName,
+          sessionID: info.sessionID,
+          requestID: info.requestID,
+          detail: info.detail
+        });
+      }
+    };
+  }
+  debugEmit(info) {
+    if (!this.debugEnabled)
+      return;
+    this.transport.send({
+      type: FRAME.DebugInfo,
+      ts: this.nowSec(),
+      payload: {
+        source: "manager",
+        event: info.event,
+        kind: info.kind,
+        sessionID: truncateId(info.sessionID),
+        requestID: truncateId(info.requestID),
+        detail: info.detail === undefined ? undefined : truncateDetail(info.detail),
+        durationMs: info.durationMs
+      }
+    });
+  }
+  setStatus(status) {
+    if (this.connectionStatus === status)
+      return;
+    this.connectionStatus = status;
+    try {
+      this.opts.onStatusChange?.(status);
+    } catch {}
+  }
+  startHeartbeat() {
+    this.heartbeatTimer = this.timers.setInterval(() => {
+      this.transport.send({
+        type: FRAME.Heartbeat,
+        ts: this.nowSec(),
+        payload: {}
+      });
+    }, this.heartbeatIntervalMs);
+  }
+  stopHeartbeat() {
+    if (this.heartbeatTimer !== null) {
+      this.timers.clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+  pruneRecent() {
+    const now = this.nowMs();
+    if (now - this.lastPruneAt < 1000 && this.recentResponses.size < COMMAND_DEDUPE_MAX)
+      return;
+    this.lastPruneAt = now;
+    for (const [rid, rec] of this.recentResponses) {
+      if (rec.expiresAt <= now)
+        this.recentResponses.delete(rid);
+    }
+  }
+  nowSec() {
+    return this.nowSecFn();
+  }
+  nowMs() {
+    return this.nowSecFn() * 1000;
+  }
+}
+function errorMessage7(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+function errorMessageOf(env) {
+  const payload = env.payload;
+  if (typeof payload === "object" && payload !== null && "message" in payload) {
+    return String(payload.message);
+  }
+  return "request failed";
+}
+function payloadString(payload, key) {
+  if (typeof payload !== "object" || payload === null)
+    return;
+  const rec = payload;
+  const v = rec[key];
+  return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+function debugEventFor(status) {
+  switch (status) {
+    case "ok":
+      return "capability.ok";
+    case "unsupported":
+      return "capability.unsupported";
+    case "error":
+      return "capability.error";
+  }
+}
+function truncateId(s) {
+  if (s === undefined)
+    return;
+  return s.length <= DEBUG_ID_MAX ? s : `${s.slice(0, DEBUG_ID_MAX)}…`;
+}
+function truncateDetail(s) {
+  if (s.length <= DEBUG_DETAIL_MAX)
+    return s;
+  return `${s.slice(0, DEBUG_DETAIL_MAX)}…`;
+}
+function defaultTimers() {
+  return {
+    setInterval: (fn, ms) => setInterval(fn, ms),
+    clearInterval: (t) => clearInterval(t),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (t) => clearTimeout(t)
+  };
+}
+
+// src/identity.ts
+import { randomUUID } from "node:crypto";
+import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+function createBridgeRegistrationIdentity(groupingMode) {
+  const hostID = readOrCreateHostID();
+  const bridgePID = process.pid;
+  const bridgeStartedAtMs = Date.now() - Math.floor(process.uptime() * 1000);
+  return {
+    hostID,
+    groupingMode,
+    bridgePID,
+    bridgeStartedAtMs,
+    bridgeID: `${hostID}_${bridgePID}_${bridgeStartedAtMs}`
+  };
+}
+function readOrCreateHostID() {
+  const path = join(homedir(), ".openboss", "host-id");
+  const lockPath = `${path}.lock`;
+  for (;; ) {
+    mkdirSync(dirname(path), { recursive: true });
+    let lockFD;
+    try {
+      lockFD = openSync(lockPath, "wx", 384);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "EEXIST")
+        continue;
+      throw error;
+    }
+    try {
+      try {
+        const hostID2 = readFileSync(path, "utf8").trim();
+        if (hostID2.length > 0)
+          return hostID2;
+      } catch (error) {
+        if (!(error instanceof Error))
+          throw error;
+      }
+      const hostID = randomUUID();
+      writeFileSync(path, `${hostID}
+`, { encoding: "utf8", mode: 384 });
+      return hostID;
+    } finally {
+      closeSync(lockFD);
+      unlinkSync(lockPath);
+    }
+  }
+}
+
+// src/tools/boss-pause.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+function makeBossPauseTool(request, suppressor) {
+  return {
+    description: "Tell OpenBoss Central that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Central removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
+` + "如无法调用本工具，请在会话中单独发送一行 `boss_pause`（单独一行，前后无其他文字，桥接也识别为暂停；大小写不敏感）。",
+    args: {},
+    async execute(_rawArgs, ctx) {
+      const sessionID = resolveSessionID(ctx);
+      const payload = {
+        sessionID,
+        ...nonEmpty(ctx.worktree) ? { worktree: ctx.worktree } : {},
+        ...nonEmpty(ctx.directory) ? { directory: ctx.directory } : {}
+      };
+      const requestID = randomUUID2();
+      await requestWithRetry(request, {
+        type: FRAME.ToolBossPause,
+        id: requestID,
+        ts: Math.floor(Date.now() / 1000),
+        payload
+      }, FRAME.BossPauseAck);
+      suppressor.suppress(sessionID);
+      return { output: "boss: paused" };
+    }
+  };
+}
+var MAX_PAUSE_TRIES = 4;
+var RETRY_BASE_MS = 500;
+async function requestWithRetry(request, env, responseType) {
+  let lastError;
+  for (let attempt = 0;attempt < MAX_PAUSE_TRIES; attempt++) {
+    try {
+      const ack = await request(env, responseType);
+      if (ack.type === FRAME.BossPauseAck)
+        return;
+      lastError = new Error("Central did not acknowledge pause");
+    } catch (err) {
+      lastError = err;
+    }
+    if (attempt < MAX_PAUSE_TRIES - 1) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_BASE_MS * 2 ** attempt));
+    }
+  }
+  throw lastError instanceof Error ? new Error(`boss: Central unreachable (${lastError.message}); retry later or send a standalone line "boss_pause"`) : new Error("boss: Central unreachable");
+}
+function resolveSessionID(ctx) {
+  if (ctx.sessionID !== undefined && ctx.sessionID.length > 0)
+    return ctx.sessionID;
+  return ctx.worktree ?? ctx.directory ?? ctx.serverUrl ?? "";
+}
+function nonEmpty(v) {
+  return v !== undefined && v.length > 0;
+}
+
+// src/tools/boss.ts
+var MIN_MINUTES = 1;
+var MAX_MINUTES = 1440;
+function makeBossTool(send) {
+  return {
+    description: "Set the OpenBoss quiet threshold (in minutes) for the current session. " + `Accepts an integer in [${MIN_MINUTES}, ${MAX_MINUTES}]. The override ` + "is persisted by Central and applied to the next quiet-window poll.",
+    args: {},
+    async execute(rawArgs, ctx) {
+      const minutes = parseMinutes(rawArgs.minutes);
+      const payload = {
+        sessionID: ctx.sessionID,
+        minutes
+      };
+      const sent = send({
+        type: FRAME.ToolBoss,
+        ts: Math.floor(Date.now() / 1000),
+        payload
+      });
+      if (!sent) {}
+      return { output: `boss: quiet threshold set to ${minutes}min` };
+    }
+  };
+}
+function parseMinutes(value) {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) {
+    throw new Error(`boss: minutes must be a number, got ${String(value)}`);
+  }
+  if (!Number.isInteger(n)) {
+    throw new Error(`boss: minutes must be an integer, got ${n}`);
+  }
+  if (n < MIN_MINUTES || n > MAX_MINUTES) {
+    throw new Error(`boss: minutes must be in [${MIN_MINUTES}, ${MAX_MINUTES}], got ${n}`);
+  }
+  return n;
+}
+
+// src/version.ts
+var EYE_VERSION = "0.1.0";
+
+// src/openboss-EYE.ts
+var DEFAULT_CENTRAL_PORT = 18799;
+var PORT_FILE = join2(homedir2(), ".openboss", "port");
+var ENV_PORT = "OPENBOSS_PORT";
+var ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
+var AGENT_NAME = "opencode";
+var ABILITIES = [
+  "events.active",
+  "tools.boss",
+  "tools.boss_pause",
+  "oc.session.get",
+  "oc.session.list",
+  "oc.status.get",
+  "oc.abort",
+  "oc.prompt_async"
+];
+async function OpenBossEyePlugin(input) {
+  const bag = new DisposeBag;
+  const port = await discoverPort();
+  const wsURL = `ws://127.0.0.1:${port}/bridge`;
+  const registration = createBridgeRegistrationIdentity("by_process");
+  const identity = {
+    bridgeInstanceID: randomUUID3(),
+    hostID: registration.hostID,
+    groupingMode: registration.groupingMode,
+    bridgePID: registration.bridgePID,
+    bridgeStartedAtMs: registration.bridgeStartedAtMs,
+    bridgeID: registration.bridgeID,
+    agent: AGENT_NAME,
+    version: EYE_VERSION,
+    project: input.project.id,
+    directory: input.directory,
+    worktree: input.worktree,
+    serverUrl: input.serverUrl.toString(),
+    abilities: [...ABILITIES],
+    nonce: randomUUID3(),
+    agentProcessPID: process.pid,
+    bridgeProcessId: process.pid,
+    parentProcessId: discoverParentPid(),
+    startedAtUnixMs: registration.bridgeStartedAtMs
+  };
+  const oc = new SdkOpenCodeAdapter(input.client, input.directory);
+  const manager = new EyeManager({
+    createSocket: () => toEyeSocket(new WebSocket(wsURL)),
+    identity,
+    debug: isDebugEnabled()
+  });
+  bag.add(() => manager.stop("plugin-dispose"));
+  manager.start();
+  const suppressor = makePauseSuppressor();
+  const reminderTracker = makeReminderTracker();
+  setOpenCodeHostContext({ adapter: oc, reminderTracker });
+  const send = (env) => manager.send(env);
+  const bossTool = makeBossTool(send);
+  const bossPauseTool = makeBossPauseTool((env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs), suppressor);
+  const eventHook = makeEventHook({
+    send,
+    suppressor,
+    directory: input.directory,
+    getSession: (id) => oc.getSession(id),
+    reminderTracker
+  });
+  return {
+    event: async ({ event }) => eventHook({ event }),
+    dispose: async () => {
+      bag.dispose();
+    },
+    tool: {
+      boss: bossTool,
+      boss_pause: bossPauseTool
+    }
+  };
+}
+function toEyeSocket(ws) {
+  return {
+    get readyState() {
+      return ws.readyState;
+    },
+    send(data) {
+      ws.send(data);
+    },
+    close(code, reason) {
+      ws.close(code, reason);
+    },
+    addEventListener(type, listener) {
+      switch (type) {
+        case "message":
+          ws.addEventListener("message", (ev) => {
+            const e = ev;
+            listener({ type: "message", data: e.data });
+          });
+          break;
+        case "close":
+          ws.addEventListener("close", (ev) => {
+            const e = ev;
+            listener({ type: "close", code: e.code, reason: e.reason });
+          });
+          break;
+        case "open":
+          ws.addEventListener("open", () => {
+            listener({ type: "open" });
+          });
+          break;
+        case "error":
+          ws.addEventListener("error", () => {
+            listener({ type: "error" });
+          });
+          break;
+      }
+    }
+  };
+}
+function isDebugEnabled() {
+  return process.env[ENV_DEBUG] === "1";
+}
+async function discoverPort() {
+  const fromEnv = process.env[ENV_PORT];
+  if (fromEnv !== undefined && fromEnv.length > 0) {
+    const parsed = parsePort(fromEnv);
+    if (parsed !== undefined)
+      return parsed;
+  }
+  try {
+    const raw = await readFile(PORT_FILE, "utf8");
+    const parsed = parsePort(raw.trim());
+    if (parsed !== undefined)
+      return parsed;
+  } catch {}
+  return DEFAULT_CENTRAL_PORT;
+}
+function parsePort(s) {
+  const n = Number.parseInt(s, 10);
+  if (!Number.isInteger(n) || n < 1 || n > 65535)
+    return;
+  return n;
+}
+function discoverParentPid() {
+  if (process.platform === "linux") {
+    try {
+      const stat = readFileSync2(`/proc/${process.pid}/stat`, { encoding: "utf8" });
+      const close = stat.lastIndexOf(")");
+      if (close < 0)
+        return 0;
+      const fields = stat.slice(close + 1).trim().split(/\s+/);
+      const ppid = Number.parseInt(fields[1] ?? "", 10);
+      return Number.isFinite(ppid) && ppid > 0 ? ppid : 0;
+    } catch {
+      return 0;
+    }
+  }
+  try {
+    const out = execFileSync("ps", ["-o", "ppid=", "-p", String(process.pid)], {
+      encoding: "utf8",
+      timeout: 1000
+    });
+    const ppid = Number.parseInt(out.trim().split(/\s+/)[0] ?? "", 10);
+    return Number.isFinite(ppid) && ppid > 0 ? ppid : 0;
+  } catch {
+    return 0;
+  }
+}
+export {
+  toEyeSocket,
+  OpenBossEyePlugin as default
+};

@@ -1,0 +1,20 @@
+{
+  "name": "openboss-local",
+  "interface": {
+    "displayName": "OpenBoss Local Plugins"
+  },
+  "plugins": [
+    {
+      "name": "boss-bridge",
+      "source": {
+        "source": "local",
+        "path": "./plugins/boss-bridge"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

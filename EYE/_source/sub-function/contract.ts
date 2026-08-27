@@ -30,10 +30,14 @@ export type ActionResult<T> =
   | { status: "error"; error: string };
 
 /** Fixed machine-readable capability identity (Debug.md §3). `name` and
- *  `event` carry the same value; `event` is the diagnostic event name. */
+ *  `event` carry the same value; `event` is the diagnostic event name. `file`
+ *  is the FIXED sub-function filename the capability lives in
+ *  (Architecture.md §2): the manager uses it for diagnostics, and hosts must
+ *  keep the same filename in every package. */
 export interface CapabilityDescriptor {
   name: string;
   event: string;
+  file: string;
 }
 
 /** Ambient context handed to every capability invocation by the manager. */
@@ -87,7 +91,7 @@ export interface GetSessionInfoInput {
   status?: boolean;
 }
 
-export interface GetSessionInfoOutput {
+export interface GetSessionInfoValue {
   session?: OCSession;
   sessions?: OCSession[];
   status?: OCStatus;
@@ -103,7 +107,7 @@ export interface GetUserMessageInput {
   messageID?: string;
 }
 
-export interface GetUserMessageOutput {
+export interface GetUserMessageValue {
   message?: MessageView;
 }
 
@@ -117,7 +121,7 @@ export interface GetAgentMessageInput {
   messageID?: string;
 }
 
-export interface GetAgentMessageOutput {
+export interface GetAgentMessageValue {
   message?: MessageView;
 }
 
@@ -131,7 +135,7 @@ export interface SendPromptInput {
   noReply?: boolean;
 }
 
-export interface SendPromptOutput {
+export interface SendPromptValue {
   /** True = the agent accepted/acknowledged the command, not that it finished. */
   accepted: boolean;
 }
@@ -145,7 +149,7 @@ export interface SendReminderInput {
   text: string;
 }
 
-export interface SendReminderOutput {
+export interface SendReminderValue {
   accepted: boolean;
 }
 
@@ -157,7 +161,7 @@ export interface SendAbortInput {
   sessionID: string;
 }
 
-export interface SendAbortOutput {
+export interface SendAbortValue {
   aborted: boolean;
 }
 

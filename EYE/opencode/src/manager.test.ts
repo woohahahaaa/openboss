@@ -243,9 +243,9 @@ describe("EyeManager wire-command routing", () => {
     h.socket.receive(envelope("oc.no.such.frame", { sessionID: "S1" }, "env-10"));
     await tick();
     expect(h.socket.ofType(FRAME.Error).length).toBe(0);
-    const debug = h.socket.ofType(FRAME.DebugInfo)[0] as { payload: { event: string; kind: string } };
-    expect(debug.payload.event).toBe("route.unsupported");
-    expect(debug.payload.kind).toBe("oc.no.such.frame");
+    const debug = debugInfoWith(h, "route.unsupported");
+    expect(debug).toBeDefined();
+    expect((debug.payload as { kind: string }).kind).toBe("oc.no.such.frame");
   });
 });
 
@@ -319,15 +319,17 @@ describe("EyeManager debug.info", () => {
     h.socket.open();
     h.socket.receive(envelope(FRAME.OCSessionGet, { requestID: "very-long-request-id-12345", sessionID: "very-long-session-id-12345" }, "env-d1"));
     await tick();
-    const infos = h.socket.ofType(FRAME.DebugInfo);
-    expect(infos.length).toBeGreaterThanOrEqual(2);
-    const received = infos[0] as { payload: { source: string; event: string; kind: string; sessionID: string; requestID: string; detail?: string } };
-    expect(received.payload.source).toBe("manager");
-    expect(received.payload.event).toBe("cmd.received");
-    expect(received.payload.kind).toBe("get.session_info");
+    // The first DebugInfo frame on a connection is transport.status (register);
+    // locate the command event instead of assuming frame order.
+    const received = debugInfoWith(h, "cmd.received");
+    expect(received).toBeDefined();
+    expect((received.payload as { source: string }).source).toBe("manager");
+    expect((received.payload as { event: string }).event).toBe("cmd.received");
+    expect((received.payload as { kind: string }).kind).toBe("get.session_info");
     // Truncated identifiers (Debug.md §8).
-    expect(received.payload.sessionID.length).toBeLessThan("very-long-session-id-12345".length);
-    expect(received.payload.requestID.length).toBeLessThan("very-long-request-id-12345".length);
+    const p = received.payload as { sessionID: string; requestID: string };
+    expect(p.sessionID.length).toBeLessThan("very-long-session-id-12345".length);
+    expect(p.requestID.length).toBeLessThan("very-long-request-id-12345".length);
   });
 
   test("emits no debug.info frames when debug is disabled", async () => {
@@ -367,4 +369,18 @@ describe("EyeManager capability route()", () => {
 
 async function tick(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** First sent debug.info frame whose payload.event matches, or undefined. */
+function debugInfoWith(
+  h: Harness,
+  event: string,
+): { payload: { event: string; kind?: string; source?: string; sessionID?: string; requestID?: string } } | undefined {
+  for (const env of h.socket.ofType(FRAME.DebugInfo)) {
+    const p = env.payload as { event?: string };
+    if (p.event === event) {
+      return env as { payload: { event: string; kind?: string; source?: string; sessionID?: string; requestID?: string } };
+    }
+  }
+  return undefined;
 }

@@ -5,11 +5,12 @@
   "type": "module",
   "main": "plugin/openboss-EYE.js",
   "scripts": {
+    "check": "bun run ../_source/plugincheck.ts . src",
     "sync": "bun run scripts/sync-source.ts",
-    "build": "bun run scripts/sync-source.ts && bun build src/openboss-EYE.ts --outfile plugin/openboss-EYE.js --target node --format esm --external @opencode-ai/sdk --external bun:test && bun run scripts/build-manifest.ts",
-    "typecheck": "bun run scripts/sync-source.ts && tsc --noEmit",
-    "test": "bun run scripts/sync-source.ts && bun test",
-    "manifest": "bun run scripts/sync-source.ts && bun run scripts/build-manifest.ts"
+    "build": "bun run ../_source/plugincheck.ts . src && bun run scripts/sync-source.ts && bun build src/openboss-EYE.ts --outfile plugin/openboss-EYE.js --target node --format esm --external @opencode-ai/sdk --external bun:test && bun run scripts/build-manifest.ts && bun run ../_source/plugincheck.ts . src --strict-missing-manifest",
+    "typecheck": "bun run ../_source/plugincheck.ts . src && bun run scripts/sync-source.ts && tsc --noEmit",
+    "test": "bun run ../_source/plugincheck.ts . src && bun run scripts/sync-source.ts && bun test",
+    "manifest": "bun run ../_source/plugincheck.ts . src && bun run scripts/sync-source.ts && bun run scripts/build-manifest.ts"
   },
   "dependencies": {
     "@opencode-ai/sdk": "1.18.16"

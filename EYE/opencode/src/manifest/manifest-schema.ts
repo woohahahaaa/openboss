@@ -3,6 +3,15 @@
 // sync with the Go structs. See bridge/opencode/manifest.json for a concrete
 // example.
 
+/** A JSON value as carried by Operation.value (mirror of json.RawMessage). */
+export type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | JsonValue[]
+  | { [key: string]: JsonValue };
+
 /** Supported install operations (manifest.go Operation.Op). */
 export type ManifestOp = "copy" | "copyDir" | "remove" | "modify" | "jsonSet" | "append";
 
@@ -77,3 +86,18 @@ export interface Manifest {
  *  completes. Base sources carry shared defaults; overrides carry per-agent
  *  values (Architecture.md §7). */
 export type ManifestSource = Partial<Manifest>;
+
+/** Per-agent overrides layered over the shared base source by composition
+ *  (Architecture.md §7). A present key replaces the whole base value
+ *  (arrays/objects are replaced, never merged); an absent key falls back to
+ *  the base. `detect` is partial because overrides commonly set only some of
+ *  its rules. */
+export type ManifestOverrides = Partial<{
+  agent: string;
+  version: string;
+  pluginDir: string;
+  homeCandidates: string[];
+  operations: Operation[];
+  detect: Partial<DetectSpec>;
+  restart: RestartSpec;
+}>;

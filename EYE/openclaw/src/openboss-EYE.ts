@@ -1,0 +1,324 @@
+// OpenClaw EYE plugin entry (EYE/Architecture.md §4.1). The ONLY runtime entry
+// for the OpenClaw host: registers the plugin with OpenClaw, collects host
+// lifecycle callbacks and raw hook events, converts them via events.ts (the
+// translator role) into standard frames the manager forwards to Central, and
+// starts/stops the shared EYE manager.
+//
+// Ported from bridge/openclaw/src/index.ts (definePluginEntry structure; id
+// stays "openclaw-bridge" so the old openclaw.json plugins.entries.openclaw-
+// bridge install slot keeps working during migration), with one structural
+// change: the bridge's WsClient + wireIncoming central command dispatch is
+// GONE — the shared EyeManager owns the socket, heartbeat, reconnect and the
+// Central → sub-function command routing (manager.ts). openboss-EYE.ts only
+// feeds the manager: hook events go through events.ts → manager.send, and the
+// boss/boss_pause tools send/request via the manager too.
+//
+// OpenClaw hot-reloads plugins on config change without always disposing the
+// old instance first; Central allows one connection per agent (by_host
+// grouping). We share a single EyeManager + reminder-correlation tracker
+// across every plugin instance in this process via globalThis. Later instances
+// reuse the live connection (or its reconnect loop) instead of opening a
+// duplicate, exactly like the bridge shared its WsClient.
+
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { homedir } from "node:os";
+
+import { definePluginEntry, type OpenClawPluginApi, type OpenClawPluginDefinition } from "openclaw/plugin-sdk/plugin-entry";
+import { toolPluginMetadataSymbol, type ToolPluginMetadata } from "openclaw/plugin-sdk/tool-plugin";
+
+import { DisposeBag } from "./disposable.js";
+import { makeEventHook, type HookCtx, type HookOrigin } from "./events.js";
+import { makePauseSuppressor } from "./pause-suppressor.js";
+import { OpenClawRuntimeAdapter, type OpenClawAdapter } from "./openclaw.js";
+import { setOpenClawHostContext } from "./openclaw-context.js";
+import { makeReminderCorrelationTracker, type ReminderCorrelationTracker } from "./reminder-correlation.js";
+import { EyeManager, type EyeIdentity, type EyeSocket } from "./manager.js";
+import { FRAME, type Envelope, type UnregisterPayload } from "./protocol.js";
+import { createBridgeRegistrationIdentity } from "./identity.js";
+import { makeBossPauseTool, type RequestFrame } from "./tools/boss-pause.js";
+import { makeBossTool, type SendFrame } from "./tools/boss.js";
+import { EYE_VERSION } from "./version.js";
+
+const DEFAULT_CENTRAL_PORT = 18799;
+const PORT_FILE = join(homedir(), ".openboss", "port");
+const ENV_PORT = "OPENBOSS_PORT";
+/** Enable sanitized debug.info emission: OPENBOSS_EYE_DEBUG=1 */
+const ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
+const AGENT_NAME = "openclaw";
+const ABILITIES = [
+  "events.active",
+  "tools.boss",
+  "tools.boss_pause",
+  "oc.session.get",
+  "oc.session.list",
+  "oc.abort",
+  "oc.prompt_async",
+] as const;
+
+// OpenClaw hot-reloads plugins on config change without always disposing the
+// old instance first. Central allows one connection per agent process, so we
+// share a single EyeManager (plus the reminder-echo correlation tracker)
+// across every plugin instance in this process via globalThis. Later instances
+// reuse the live manager (or its reconnect loop) instead of opening a
+// duplicate connection.
+const SHARED_MANAGER_KEY = "__boss_eye_shared_manager__";
+
+type SharedEyeRef = {
+  manager: EyeManager | null;
+  reminderCorrelation: ReminderCorrelationTracker;
+};
+
+function sharedRef(): SharedEyeRef {
+  const g = globalThis as Record<string, unknown>;
+  let ref = g[SHARED_MANAGER_KEY] as SharedEyeRef | undefined;
+  if (ref === undefined) {
+    ref = { manager: null, reminderCorrelation: makeReminderCorrelationTracker() };
+    g[SHARED_MANAGER_KEY] = ref;
+  }
+  return ref;
+}
+
+const entry: OpenClawPluginDefinition = definePluginEntry({
+  id: "openclaw-bridge",
+  name: "OpenBoss Bridge",
+  description:
+    "Connects OpenBoss Central to OpenClaw: reports session activity, " +
+    "injects quiet-session reminders, and aborts stale agent runs.",
+  register(api) {
+    const bag = new DisposeBag();
+    const shared = sharedRef();
+    if (shared.manager === null) {
+      shared.manager = wireManager(api, bag);
+    }
+    const manager = shared.manager;
+    if (manager === null) {
+      throw new Error("openclaw-bridge: failed to establish shared EYE manager");
+    }
+
+    const workspaceDir = api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api));
+    const send: SendFrame = <P>(env: Envelope<P>) => manager.send(env);
+    const request: RequestFrame = (env, responseType, timeoutMs) =>
+      manager.request(env, responseType, timeoutMs);
+
+    // Host-side machinery is per-instance; the manager and the reminder-echo
+    // correlation are shared so a hot reload never loses the connection or a
+    // pending reminder-echo slot.
+    const suppressor = makePauseSuppressor();
+    const adapter: OpenClawAdapter = new OpenClawRuntimeAdapter(api, workspaceDir);
+    setOpenClawHostContext({
+      adapter,
+      reminderCorrelation: shared.reminderCorrelation,
+      workspaceDir,
+    });
+
+    // Session activity hooks → Central. OpenClaw hook callbacks are
+    // (event, ctx); agent_runtime hooks (agent_end, subagent_spawned) carry
+    // the session correlation on ctx, so it is forwarded too.
+    const handleEvent = makeEventHook({
+      send,
+      suppressor,
+      directory: workspaceDir,
+      reminderCorrelation: shared.reminderCorrelation,
+    });
+    api.on("message_received", (event, ctx) => handleEvent(event, ctx, "message_received"));
+    api.on("message_sent", (event, ctx) => handleEvent(event, ctx, "message_sent"));
+    api.on("subagent_spawned", (event, ctx) => handleEvent(event, ctx, "subagent_spawned"));
+    api.on("session_start", (event, ctx) => handleEvent(event, ctx, "session_start"));
+    api.on("agent_end", (event, ctx) => handleEvent(event, ctx, "agent_end"));
+    api.on("gateway_stop", () => {
+      // The whole gateway is going down: unregister and stop the shared
+      // manager (disconnects + stops the reconnect loop). Hot reloads never
+      // reach this path — they dispose plugin instances, not the gateway.
+      manager.stop("gateway-stop");
+      bag.dispose();
+    });
+
+    // Tools. Factories receive the per-run tool context, which carries the
+    // session key we need for Central routing.
+    api.registerTool((toolContext) => {
+      const ctx = {
+        sessionKey: toolContext.sessionKey,
+        sessionId: toolContext.sessionId,
+        workspaceDir: toolContext.workspaceDir,
+        agentDir: toolContext.agentDir,
+      };
+      return [
+        makeBossTool(send, ctx),
+        makeBossPauseTool(request, suppressor, ctx),
+      ];
+    });
+
+    return {
+      onDispose() {
+        // OpenClaw hot-reload: dispose must NOT tear down the shared manager —
+        // a new plugin instance registers moments later and reuses the live
+        // connection (the bridge kept its shared WsClient alive the same way).
+        // Only gateway_stop stops the manager.
+        bag.dispose();
+      },
+    };
+  },
+});
+
+const toolMetadata: ToolPluginMetadata = {
+  id: "openclaw-bridge",
+  name: "OpenBoss Bridge",
+  description:
+    "Connects OpenBoss Central to OpenClaw: reports session activity, " +
+    "injects quiet-session reminders, and aborts stale agent runs.",
+  activation: { onStartup: true },
+  configSchema: { type: "object", additionalProperties: false, properties: {} },
+  tools: [
+    {
+      name: "boss",
+      label: "OpenBoss quiet threshold",
+      description: "Set the OpenBoss quiet threshold (in minutes) for the current session.",
+      parameters: {
+        type: "object",
+        properties: {
+          minutes: { type: "integer", minimum: 1, maximum: 1440, description: "Quiet threshold in minutes." },
+        },
+        required: ["minutes"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "boss_pause",
+      label: "OpenBoss pause",
+      description:
+        "Tell OpenBoss Central that this session (and any child sessions it spawned) " +
+        "are finished or blocked on user input.",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  ],
+};
+
+// Attach the tool-plugin metadata symbol so `openclaw plugins validate` /
+// `openclaw plugins build` can read the tool contract without loading the
+// runtime.
+Object.defineProperty(entry, toolPluginMetadataSymbol, {
+  value: toolMetadata,
+  enumerable: false,
+  configurable: true,
+});
+
+export default entry;
+
+/** Build the EYE manager and wire it to Central. The manager owns the socket,
+ *  heartbeat, reconnect and Central → sub-function command dispatch; nothing
+ *  else in this file touches the wire (this is the EYE architecture: manager.ts
+ *  is the shared orchestration layer). */
+function wireManager(api: OpenClawPluginApi, _bag: DisposeBag): EyeManager {
+  const workspaceDir = api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api));
+  const port = discoverPortSync();
+  const wsURL = `ws://127.0.0.1:${port}/bridge`;
+  const registration = createBridgeRegistrationIdentity("by_host");
+  const identity: EyeIdentity = {
+    bridgeInstanceID: randomUUID(),
+    hostID: registration.hostID,
+    groupingMode: registration.groupingMode as "by_host",
+    bridgePID: registration.bridgePID,
+    bridgeStartedAtMs: registration.bridgeStartedAtMs,
+    bridgeID: registration.bridgeID,
+    agent: AGENT_NAME,
+    version: EYE_VERSION,
+    directory: workspaceDir,
+    abilities: [...ABILITIES],
+    nonce: randomUUID(),
+    agentProcessPID: process.pid,
+    bridgeProcessId: process.pid,
+    parentProcessId: process.ppid,
+    startedAtUnixMs: registration.bridgeStartedAtMs,
+  };
+  const manager = new EyeManager({
+    createSocket: () => toEyeSocket(new WebSocket(wsURL)),
+    identity,
+    debug: isDebugEnabled(),
+  });
+  manager.start();
+  return manager;
+}
+
+/** Wrap a runtime WebSocket into the manager's minimal EyeSocket surface.
+ *  The two are structurally close but Node's WebSocket listener types differ
+ *  from the union the transport feeds, so we adapt explicitly. */
+export function toEyeSocket(ws: WebSocket): EyeSocket {
+  return {
+    get readyState(): number {
+      return ws.readyState;
+    },
+    send(data: string): void {
+      ws.send(data);
+    },
+    close(code?: number, reason?: string): void {
+      ws.close(code, reason);
+    },
+    addEventListener(type, listener) {
+      switch (type) {
+        case "message":
+          ws.addEventListener("message", (ev) => {
+            const e = ev as { data: unknown };
+            listener({ type: "message", data: e.data });
+          });
+          break;
+        case "close":
+          ws.addEventListener("close", (ev) => {
+            const e = ev as { code?: number; reason?: string };
+            listener({ type: "close", code: e.code, reason: e.reason });
+          });
+          break;
+        case "open":
+          ws.addEventListener("open", () => {
+            listener({ type: "open" });
+          });
+          break;
+        case "error":
+          ws.addEventListener("error", () => {
+            listener({ type: "error" });
+          });
+          break;
+      }
+    },
+  };
+}
+
+function isDebugEnabled(): boolean {
+  return process.env[ENV_DEBUG] === "1";
+}
+
+function defaultAgentId(api: OpenClawPluginApi): string {
+  const list = api.config.agents?.list;
+  if (Array.isArray(list)) {
+    const def = list.find((a) => a.default === true) ?? list[0];
+    if (def !== undefined && typeof def.id === "string" && def.id.length > 0) {
+      return def.id;
+    }
+  }
+  return "main";
+}
+
+/** Port discovery. OpenClaw plugins run inside the gateway process, so a
+ *  sync read at registration time is fine — the gateway is long-lived. */
+function discoverPortSync(): number {
+  const fromEnv = process.env[ENV_PORT];
+  if (fromEnv !== undefined && fromEnv.length > 0) {
+    const parsed = parsePort(fromEnv);
+    if (parsed !== undefined) return parsed;
+  }
+  try {
+    const raw = readFileSync(PORT_FILE, "utf8");
+    const parsed = parsePort(raw.trim());
+    if (parsed !== undefined) return parsed;
+  } catch {
+    // File missing or unreadable — fall through.
+  }
+  return DEFAULT_CENTRAL_PORT;
+}
+
+function parsePort(s: string): number | undefined {
+  const n = Number.parseInt(s, 10);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) return undefined;
+  return n;
+}

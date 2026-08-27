@@ -14,6 +14,12 @@ out/
 !bridge/*/plugin/
 !bridge/*/plugin/**
 
+# EYE/<agent>/plugin/ holds the generated EYE install payload
+# (openboss-EYE.js, referenced by EYE/<agent>/manifest.json); the same
+# tracked-payload rule applies.
+!EYE/*/plugin/
+!EYE/*/plugin/**
+
 # Testing
 coverage/
 .nyc_output/

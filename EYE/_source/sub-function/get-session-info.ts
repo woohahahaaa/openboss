@@ -3,31 +3,30 @@
 // reads from the agent software; the canonical version returns a stable
 // "unsupported" result so a host that never wired an implementation cannot
 // fake success (Architecture.md §5).
+//
+// Shape contract: this file exports a `capability` descriptor and a named
+// execute function (`getSessionInfo`, ctx-first). Host files MUST keep the
+// same filename, the same export names and the same signature so the shared
+// manager's static imports always resolve (Architecture.md §2).
 
-import type { OCSession } from "../protocol.js";
-import type { ActionResult, CapabilityContext, CapabilityDescriptor } from "./contract.js";
-
-/** Input of get.session_info: fetch one session, list all sessions, or read
- *  the session store status (busy map). */
-export interface GetSessionInfoInput {
-  sessionID?: string;
-  status?: boolean;
-}
-
-/** Output of get.session_info. */
-export interface GetSessionInfoOutput {
-  session?: OCSession;
-  sessions?: OCSession[];
-}
+import type {
+  ActionResult,
+  CapabilityContext,
+  CapabilityDescriptor,
+  GetSessionInfoInput,
+  GetSessionInfoValue,
+} from "./contract.js";
+import { notImplementedSource } from "./contract.js";
 
 export const capability: CapabilityDescriptor = {
   name: "get.session_info",
   event: "get.session_info",
+  file: "get-session-info.ts",
 };
 
-export async function execute(
-  _input: GetSessionInfoInput,
+export async function getSessionInfo(
   _ctx: CapabilityContext,
-): Promise<ActionResult<GetSessionInfoOutput>> {
-  return { status: "unsupported", reason: "not implemented at source" };
+  _input: GetSessionInfoInput,
+): Promise<ActionResult<GetSessionInfoValue>> {
+  return notImplementedSource();
 }

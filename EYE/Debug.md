@@ -1,6 +1,6 @@
-# EYE 调试窗口设计提案
+# EYE 调试窗口设计
 
-> **当前状态：尚未实现。** 本文只是未来设计提案。当前不存在调试窗口、页面、图标、端点、WebSocket 或专用运行时通道。EYE 重构也尚未开始，当前有效代码仍位于 `bridge/`。
+> **当前状态：已实现。** 调试窗口位于 web 前端的 `/debug/console` 页（系统设置中提供入口），数据来自 Central 的 `/api/debug/events|enable|disable|stream` 端点，由 `central/internal/debuglog`（有界、脱敏、可选捕获）支撑。EYE 侧 debug.info 与 Central 调试事件已汇入统一观察流；关闭窗口只停捕获/保留/推送，不影响正常 EYE/Bridge 通信。旧版 Bridge 报告同样进入该观察面。
 
 ## 1. 目的与范围
 

@@ -1,0 +1,20 @@
+{
+  "id": "openclaw-bridge",
+  "name": "OpenBoss Bridge",
+  "description": "Connects OpenBoss Central to OpenClaw: reports session activity, injects quiet-session reminders, and aborts stale agent runs.",
+  "version": "0.1.0",
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "contracts": {
+    "tools": [
+      "boss",
+      "boss_pause"
+    ]
+  }
+}

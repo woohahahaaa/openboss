@@ -1,0 +1,13 @@
+{
+  "name": "openboss-EYE",
+  "version": "0.1.0",
+  "description": "EYE plugin for OpenBoss central watchdog: reports session activity, injects quiet-session reminders, and aborts stale agent runs.",
+  "author": {
+    "name": "OpenBoss",
+    "url": "https://openboss.local"
+  },
+  "license": "Proprietary",
+  "defaultEnabled": true,
+  "mcpServers": "./.mcp.json",
+  "hooks": "./hooks/hooks.json"
+}

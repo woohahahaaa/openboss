@@ -1,0 +1,19 @@
+{
+  "name": "@openboss/eye-openclaw",
+  "version": "0.1.0",
+  "description": "OpenClaw EYE plugin for OpenBoss central watchdog",
+  "type": "module",
+  "main": "dist/index.js",
+  "peerDependencies": {
+    "openclaw": ">=2026.3.24-beta.2"
+  },
+  "openclaw": {
+    "extensions": [
+      "./dist/index.js"
+    ],
+    "compat": {
+      "pluginApi": ">=2026.3.24-beta.2",
+      "minGatewayVersion": "2026.3.24-beta.2"
+    }
+  }
+}
