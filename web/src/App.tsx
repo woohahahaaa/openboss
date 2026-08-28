@@ -15,7 +15,6 @@ import { fetchConfig } from '@/lib/api';
 import {
     useFrozenCentralState,
     useSelection,
-    useRestartDialog,
     listAgents,
     findProcess,
     persistSelectedView,
@@ -49,7 +48,6 @@ export function App() {
 
 function AppInner() {
     const { state, error, refresh, freezeAtSecs } = useFrozenCentralState();
-    const restart = useRestartDialog(state, refresh);
     const liveSecs = useTickSecs();
     const nowSecs = freezeAtSecs ?? liveSecs;
     const { selection, select } = useSelection(state);
@@ -277,29 +275,6 @@ const handleSelectAgent = (info: AgentInfo) => {
                     }}
                     onConfirm={() => void handleConfirmProcess()}
                 />
-            )}
-            {restart.choice === 'pending' && (
-                <div className="wg-restart-overlay">
-                    <div className="wg-restart-dialog">
-                        <h3>Central 已重启</h3>
-                        <p>已保留 {restart.restoredCount} 个会话的监控数据。</p>
-                        <div className="wg-restart-actions">
-                            <button
-                                className="wg-restart-keep"
-                                onClick={() => void restart.decide('keep')}
-                            >
-                                保留监控
-                            </button>
-                            <button
-                                className="wg-restart-clear"
-                                disabled={restart.busy}
-                                onClick={() => void restart.decide('clear')}
-                            >
-                                {restart.busy ? '清空中…' : '清空监控'}
-                            </button>
-                        </div>
-                    </div>
-                </div>
             )}
         </AppShell>
     );

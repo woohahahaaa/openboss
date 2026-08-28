@@ -7,6 +7,8 @@ import {
 } from 'react';
 import { Bug, Table2 } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
 import type { CentralState } from '@/lib/types';
 import {
     fetchConfig,
@@ -141,12 +143,21 @@ interface SettingsModalProps {
 export function SettingsModal({ state: _state, onClose }: SettingsModalProps) {
     const [tab, setTab] = useState<Tab>('version');
     const [restarting, setRestarting] = useState(false);
+    const [restartChoice, setRestartChoice] = useState(false);
+    const [clearing, setClearing] = useState(false);
     const { push } = useNotifications();
 
-    const handleRestart = async () => {
+    const doRestart = async (clear: boolean) => {
         if (restarting) return;
-        if (!window.confirm('确认重启 central 进程？当前 session 会临时中断 ~1 秒。')) return;
         setRestarting(true);
+        if (clear) {
+            setClearing(true);
+            await fetch('/api/session/purge', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ all: true }),
+            }).catch(() => undefined);
+        }
         push({
             text: 'Central 重启中…',
             kind: 'success',
@@ -175,7 +186,7 @@ export function SettingsModal({ state: _state, onClose }: SettingsModalProps) {
                     <div className="wg-modal-nav-pane">
                         {tab === 'version' && (
                             <VersionPanel
-                                onRestart={() => void handleRestart()}
+                                onRestart={() => setRestartChoice(true)}
                                 restarting={restarting}
                             />
                         )}
@@ -185,6 +196,36 @@ export function SettingsModal({ state: _state, onClose }: SettingsModalProps) {
                     </div>
                 </div>
             </div>
+            {restartChoice && (
+                <Dialog open onOpenChange={() => {}}>
+                    <DialogContent>
+                        <DialogHeader>
+                            <DialogTitle>重启 Central</DialogTitle>
+                            <DialogDescription>
+                                {clearing ? '正在清空会话监控…' : '重启后现有会话监控会保留（sheet 已持久化）。请选择：'}
+                            </DialogDescription>
+                        </DialogHeader>
+                        <DialogFooter>
+                            <Button variant="outline" disabled={restarting} onClick={() => setRestartChoice(false)}>
+                                取消
+                            </Button>
+                            <Button
+                                disabled={restarting}
+                                onClick={() => void doRestart(false)}
+                            >
+                                保留监控并重启
+                            </Button>
+                            <Button
+                                variant="destructive"
+                                disabled={restarting}
+                                onClick={() => void doRestart(true)}
+                            >
+                                清空监控并重启
+                            </Button>
+                        </DialogFooter>
+                    </DialogContent>
+                </Dialog>
+            )}
         </ModalOverlay>
     );
 }
