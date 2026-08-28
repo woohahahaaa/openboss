@@ -138,6 +138,8 @@ export interface CentralState {
     selectedLocation?: string;
     versions: Record<string, string>;
     eye?: EyeSummary;
+    /** Epoch-ms of Central's last boot; changes on every restart. */
+    bootedAtMs?: number;
 }
 
 // --- Derived UI model -------------------------------------------------------

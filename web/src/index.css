@@ -1937,3 +1937,57 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
+
+/* Restart dialog: Central was restarted, the sheet survived — ask the user
+ * to keep or clear the preserved monitoring data. */
+.wg-restart-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    background: rgba(0, 0, 0, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.wg-restart-dialog {
+    background: var(--wg-panel-bg, #1e1f22);
+    border: 1px solid var(--wg-border, #3a3b3e);
+    border-radius: 10px;
+    padding: 18px 22px;
+    min-width: 300px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+}
+.wg-restart-dialog h3 {
+    margin: 0 0 8px;
+    font-size: 15px;
+}
+.wg-restart-dialog p {
+    margin: 0 0 16px;
+    font-size: 13px;
+    opacity: 0.85;
+}
+.wg-restart-actions {
+    display: flex;
+    gap: 10px;
+    justify-content: flex-end;
+}
+.wg-restart-actions button {
+    padding: 6px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    cursor: pointer;
+    border: 1px solid transparent;
+}
+.wg-restart-keep {
+    background: var(--wg-accent, #2f6fed);
+    color: #fff;
+}
+.wg-restart-clear {
+    background: transparent;
+    border-color: #c0392b !important;
+    color: #e74c3c;
+}
+.wg-restart-clear:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}

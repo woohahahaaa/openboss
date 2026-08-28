@@ -102,7 +102,7 @@ import (
 )
 
 // Version is the WOGO Central version, reported by `wogo version` and the menu.
-const Version = "0.9.0"
+const Version = "0.10.0"
 
 type eyeHookPayload struct {
 	EventName      string `json:"hook_event_name"`
@@ -255,6 +255,17 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// OpenCode process, so Central itself must hold the stop.
 	sh := sheet.New(cfg.QuietDefaultMin, ov)
 	sh.SetStopHoldSec(cfg.StopGraceMin * 60)
+	// Restart-survival: the sheet forest is mirrored to a JSON file so the UI
+	// can offer "保留现有监控" after a restart; bootedAtMs lets the web page
+	// detect a Central restart (its boot id changes).
+	sheetPath := statepath.Path(home, sheet.FileName)
+	if err := sh.LoadInto(sheetPath); err != nil {
+		logf("sheet restore: %v (starting empty)", err)
+	} else {
+		sh.RecomputeFrozen()
+		logf("sheet restored from %s (%d sessions)", sheetPath, sh.Len())
+	}
+	bootedAtMs := time.Now().UnixMilli()
 
 	// 4a. Reminder cooldown persistence. The sheet is in-memory, so without a
 	// file mirror a restart would forget which sessions were just reminded and
@@ -340,6 +351,23 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// Periodic sheet mirror: keeps the persisted forest fresh enough that a
+	// crash (which skips the restart-handler save) loses at most one window.
+	go func() {
+		t := time.NewTicker(30 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if err := sh.Save(sheetPath); err != nil {
+					pushErr(errCh, fmt.Sprintf("sheet save: %v", err))
+				}
+			}
+		}
+	}()
+
 	// 5. Wsserver with event callbacks that mutate sheet and overrides.
 	// evaluateSession is bound to the poller once it is constructed (step 7);
 	// callbacks invoke it after every state mutation so a session that just
@@ -358,6 +386,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		OnRegister: func(p protocol.RegisterPayload) {
 			logf("wsserver: eye registered agent=%s id=%s pid=%d parent=%d dir=%s",
 				agentLabel(p.Agent), p.EyeInstanceID, p.EyeProcessId, p.ParentProcessId, p.Directory)
+			// Selection is not persisted, so after a restart no eye would be
+			// selected and every event would be dropped. Auto-select the first
+			// by_host group on first registration to keep the stream flowing.
+			if p.GroupingMode == protocol.GroupingModeByHost && p.HostID != "" {
+				if sel, _ := ws.SelectedProcessInGroup(p.Agent, string(p.HostID)); sel <= 0 {
+					ws.SelectProcessInGroup(p.Agent, string(p.HostID), 0)
+				}
+			}
 		},
 		OnDuplicate: func(prev, incoming protocol.RegisterPayload) {
 			msg := duplicateMessage(prev, incoming)
@@ -501,7 +537,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	})
 
 	// 5b. Web/API endpoints consumed by the React front-end.
-	registerStateHandler(ws, sh)
+	registerStateHandler(ws, sh, bootedAtMs)
 	registerSelectHandler(ws)
 	// 5b2. Debug window endpoints (EYE/Debug.md): REST capture control/history
 	// plus the live WebSocket stream consumed by the debug window UI.
@@ -866,12 +902,19 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		}
 		var req struct {
 			Agent string `json:"agent"`
+			All   bool   `json:"all"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "bad body", http.StatusBadRequest)
 			return
 		}
-		removed := sh.RemoveFinished(req.Agent)
+		var removed int
+		if req.All {
+			// all=true: evict the entire sheet, not just finished sessions.
+			removed = sh.RemoveAll()
+		} else {
+			removed = sh.RemoveFinished(req.Agent)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]int{"removed": removed})
 	})
@@ -1153,6 +1196,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if f, ok := w.(http.Flusher); ok {
 			f.Flush()
 		}
+		// Persist the sheet before dying so the restart-popup can offer
+		// "保留现有监控"; the mirror then survives the process exit.
+		if err := sh.Save(sheetPath); err != nil {
+			logf("save sheet before restart: %v", err)
+		}
 		// Give the response time to reach the client before the process dies.
 		time.Sleep(200 * time.Millisecond)
 		os.Exit(0)
@@ -1402,7 +1450,7 @@ func runtimeLogHandler(store *runtime.Store) http.HandlerFunc {
 	})
 }
 
-func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet) {
+func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64) {
 	ws.RegisterHandler("/api/state", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		versions := ws.EyeVersions()
@@ -1417,7 +1465,7 @@ func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet) {
 				agents[agent] = stateAgent(ws, sh, versions, agent)
 			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents})
+		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents, "bootedAtMs": bootedAtMs})
 	})
 }
 

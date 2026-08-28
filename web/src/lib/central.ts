@@ -9,6 +9,80 @@ interface UseCentralStateResult {
     refresh: () => void;
 }
 
+/** Restart-popup outcome: pending → shown, keep/clear → user decided. */
+export type RestartChoice = 'pending' | 'keep' | 'clear';
+
+const RESTART_BOOT_KEY = 'openboss.restart.bootedAtMs';
+
+/** Counts every session node currently reported across all agents. */
+function countSessions(state: CentralState | null): number {
+    if (!state) return 0;
+    let n = 0;
+    if (state.agents) {
+        for (const entry of Object.values(state.agents)) {
+            n += (entry.snapshot ?? []).length;
+        }
+    } else if (state.snapshot) {
+        n = state.snapshot.length;
+    }
+    return n;
+}
+
+/**
+ * Detects a Central restart by comparing `state.bootedAtMs` against the value
+ * remembered in sessionStorage. When a restart is detected and sessions were
+ * preserved (sheet persistence), exposes a pending choice; the caller renders
+ * the 保留/清空 dialog. decide("keep") silences the prompt for this boot;
+ * decide("clear") purges the whole sheet via POST /api/session/purge {all:true}
+ * and refreshes. A restart with zero preserved sessions never prompts.
+ */
+export function useRestartDialog(
+    state: CentralState | null,
+    refresh: () => void,
+): { choice: RestartChoice; restoredCount: number; busy: boolean; decide: (c: 'keep' | 'clear') => Promise<void> } {
+    const [choice, setChoice] = useState<RestartChoice>('pending');
+    const [restoredCount, setRestoredCount] = useState(0);
+    const [busy, setBusy] = useState(false);
+    const boot = state?.bootedAtMs;
+
+    useEffect(() => {
+        if (typeof boot !== 'number' || boot <= 0) return;
+        if (choice !== 'pending') return;
+        const seen = sessionStorage.getItem(RESTART_BOOT_KEY);
+        if (seen === String(boot)) return;
+        const n = countSessions(state);
+        if (n === 0) {
+            sessionStorage.setItem(RESTART_BOOT_KEY, String(boot));
+            return;
+        }
+        setRestoredCount(n);
+        // Keep the prompt visible until the user decides; refresh() re-renders
+        // with the same boot so the effect stays stable across ticks.
+    }, [boot, state, choice]);
+
+    const decide = async (c: 'keep' | 'clear'): Promise<void> => {
+        if (typeof boot !== 'number') return;
+        if (c === 'clear') {
+            setBusy(true);
+            try {
+                await fetch('/api/session/purge', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ all: true }),
+                });
+            } finally {
+                setBusy(false);
+            }
+            refresh();
+        }
+        sessionStorage.setItem(RESTART_BOOT_KEY, String(boot));
+        setChoice(c);
+    };
+
+    const prompted = choice === 'pending' && typeof boot === 'number' && restoredCount > 0;
+    return { choice: prompted ? 'pending' : choice, restoredCount, busy, decide };
+}
+
 /**
  * Per-session snapshot of `lastActivityAgo` captured at the moment the user
  * disabled global monitoring, plus the unix-seconds stamp when capture began.

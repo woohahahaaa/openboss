@@ -883,6 +883,9 @@ func (s *Sheet) Len() int {
 	return len(s.index)
 }
 
+// FileName is the canonical persisted-sheet filename under the state dir.
+const FileName = "sheet.json"
+
 // ---------------------------------------------------------------------------
 // Persistence (restart-survival): Save writes the node forest to a JSON file,
 // LoadInto replaces the current forest from it. Derived/transient state
