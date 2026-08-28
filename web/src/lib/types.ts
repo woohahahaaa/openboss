@@ -128,6 +128,8 @@ export interface AgentEntry {
     groups?: RuntimeGroupSummary[];
     /** Agent.MD fingerprint-block state (set-agentMd), when Central checked it. */
     agentMd?: AgentMdView;
+    /** True when the user added this agent to the sidebar (install record). */
+    added?: boolean;
 }
 
 /** Agent.MD fingerprint-block state (/api/state agent entry.agentMd). When
@@ -184,6 +186,8 @@ export interface AgentInfo {
     selectedEyes: EyeSummary[];
     /** Agent.MD fingerprint-block state (set-agentMd), when Central checked it. */
     agentMd?: AgentMdView;
+    /** True when the user added this agent to the sidebar (install record). */
+    added?: boolean;
 }
 
 // Status helpers — derived state used across the UI.
@@ -291,9 +295,9 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
             over: remaining <= 0 || projectedPct >= 100,
         };
     }
-    let tail = ` | 已 ${idle}/${formatDuration(n.quietSeconds)} 无输出`;
+    let tail = `\u2009|\u2009已 ${idle}/${formatDuration(n.quietSeconds)} 无输出`;
     if (n.model) {
-        tail += ` | ${n.model}`;
+        tail += `\u2009|\u2009${n.model}`;
     }
     return { statusLine: status, progress, tail };
 }

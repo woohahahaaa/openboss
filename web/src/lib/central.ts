@@ -252,6 +252,7 @@ export function listAgents(state: CentralState | null): AgentInfo[] {
             eyes: a.eyes ?? [],
             selectedEyes: a.selectedEyes ?? [],
             agentMd: a.agentMd,
+            added: a.added,
             };
         });
     }

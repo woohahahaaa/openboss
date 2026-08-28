@@ -746,3 +746,116 @@ export async function processControl(
         return { ok: false, message: '网络错误' };
     }
 }
+
+// --- Added-agent registry & per-agent operations ---------------------------
+
+/** GET /api/agent/registry — the agents the user has added to the sidebar. */
+export async function fetchAgentRegistry(): Promise<string[]> {
+    try {
+        const res = await fetch('/api/agent/registry', { cache: 'no-store' });
+        if (!res.ok) return [];
+        const data = (await res.json()) as { agents?: string[] };
+        return data.agents ?? [];
+    } catch {
+        return [];
+    }
+}
+
+/** POST /api/agent/registry/add — marks an agent as added (idempotent). */
+export async function addAgentToRegistry(agent: string): Promise<{ ok: boolean; message?: string }> {
+    try {
+        const res = await fetch('/api/agent/registry/add', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agent }),
+        });
+        if (res.ok) return { ok: true };
+        const data = (await res.json().catch(() => null)) as { message?: string } | null;
+        return { ok: false, message: data?.message || `添加失败（HTTP ${res.status}）` };
+    } catch {
+        return { ok: false, message: '网络错误' };
+    }
+}
+
+/** POST /api/agent/registry/remove — removes an agent from the sidebar. */
+export async function removeAgentFromRegistry(agent: string): Promise<{ ok: boolean; message?: string }> {
+    try {
+        const res = await fetch('/api/agent/registry/remove', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agent }),
+        });
+        if (res.ok) return { ok: true };
+        const data = (await res.json().catch(() => null)) as { message?: string } | null;
+        return { ok: false, message: data?.message || `移除失败（HTTP ${res.status}）` };
+    } catch {
+        return { ok: false, message: '网络错误' };
+    }
+}
+
+/**
+ * POST /api/agent/operate — restart or terminate the agent software itself
+ * (not a PID-scoped process). The backend refuses agents whose operator does
+ * not declare the capability.
+ */
+export async function agentOperate(
+    agent: string,
+    action: 'restart' | 'terminate',
+): Promise<{ ok: boolean; message: string }> {
+    try {
+        const res = await fetch('/api/agent/operate', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agent, action }),
+        });
+        const data = (await res.json().catch(() => null)) as
+            | { ok?: boolean; message?: string }
+            | null;
+        if (res.ok && data?.ok !== false) {
+            return { ok: true, message: data?.message || 'ok' };
+        }
+        return { ok: false, message: data?.message || `操作失败（HTTP ${res.status}）` };
+    } catch {
+        return { ok: false, message: '网络错误' };
+    }
+}
+
+/** POST /api/agent/uninstall — uninstalls the plugin via the installed manifest. */
+export async function agentUninstall(agent: string): Promise<{ ok: boolean; message: string }> {
+    try {
+        const res = await fetch('/api/agent/uninstall', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agent }),
+        });
+        const data = (await res.json().catch(() => null)) as
+            | { ok?: boolean; message?: string }
+            | null;
+        if (res.ok && data?.ok !== false) {
+            return { ok: true, message: data?.message || '卸载成功' };
+        }
+        return { ok: false, message: data?.message || `卸载失败（HTTP ${res.status}）` };
+    } catch {
+        return { ok: false, message: '网络错误' };
+    }
+}
+
+/** POST /api/agent/update — uninstall old manifest, install the latest. */
+export async function agentUpdate(agent: string): Promise<{ ok: boolean; message: string }> {
+    try {
+        const res = await fetch('/api/agent/update', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agent }),
+        });
+        const data = (await res.json().catch(() => null)) as
+            | { ok?: boolean; message?: string }
+            | null;
+        if (res.ok && data?.ok !== false) {
+            return { ok: true, message: data?.message || '更新成功' };
+        }
+        return { ok: false, message: data?.message || `更新失败（HTTP ${res.status}）` };
+    } catch {
+        return { ok: false, message: '网络错误' };
+    }
+}
