@@ -7,7 +7,7 @@
 
 import { useMemo, useState } from 'react';
 import type { SheetNode } from '@/lib/types';
-import { metaLineParts, nodeStatus } from '@/lib/types';
+import { formatCountdown, metaLineParts, nodeStatus } from '@/lib/types';
 import { SessionEditModal, type SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import {
     ROW,
@@ -105,11 +105,21 @@ export function SessionTree({
                                         <>
                                             {' '}
                                             <span
-                                                className={
-                                                    meta.progress.gray ? 'wg-progress-gray' : undefined
-                                                }
+                                                className={`wg-progress-seg${meta.progress.paused ? ' paused' : ''}${meta.progress.over ? ' over' : ''}`}
                                             >
-                                                {meta.progress.text}
+                                                <span className="wg-progress-bar">
+                                                    <span
+                                                        className="wg-progress-mid"
+                                                        style={{ width: `${meta.progress.projectedPct}%` }}
+                                                    />
+                                                    <span
+                                                        className="wg-progress-top"
+                                                        style={{ width: `${meta.progress.reportedPct}%` }}
+                                                    />
+                                                </span>
+                                                {meta.progress.paused
+                                                    ? '倒计时查询中'
+                                                    : `预估剩余时间 ${formatCountdown(meta.progress.remaining)}`}
                                             </span>
                                         </>
                                     ) : null}

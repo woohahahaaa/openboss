@@ -29,6 +29,10 @@ export interface SheetNode {
      *  quick/simple projects: no progress segment is rendered, but the
      *  periodic reminder clock still restarts from this report. */
     progressSkipped?: boolean;
+    /** Reminder-clock anchor (unix s); freezes the paused growth/countdown. */
+    progressAnchorAt?: number;
+    /** True between a progress-reminder send and the agent's next report. */
+    progressPaused?: boolean;
     children?: SheetNode[];
 }
 
@@ -223,30 +227,35 @@ export function statusLabel(n: SheetNode): string {
     return n.state;
 }
 
-/** Terminal-style progress bar over a fixed width, e.g. "[████░░░░░░░░]". */
-export function progressBar(percent: number, width = 12): string {
-    const clamped = Math.max(0, Math.min(100, Math.round(percent)));
-    const filled = Math.round((clamped / 100) * width);
-    return `[${'█'.repeat(filled)}${'░'.repeat(width - filled)}]`;
+export interface ProgressView {
+    /** Agent's reported progress (top layer; frozen until the next report). */
+    reportedPct: number;
+    /** Time-projected progress (middle layer): grows linearly from
+     *  reportedPct toward 100 over the reported remaining duration. */
+    projectedPct: number;
+    /** Remaining seconds for the countdown. */
+    remaining: number;
+    /** True while a progress reminder is awaiting the agent's reply: the
+     *  growth/countdown freeze and the segment shows "倒计时查询中". */
+    paused: boolean;
+    /** True when the countdown hit zero or the projection reached 100:
+     *  the segment stops and dims. */
+    over: boolean;
 }
-
-/** Progress reports older than this many seconds are stale: the countdown
- *  freezes where it was and the whole progress segment turns gray. Mirrors
- *  the server-side 20-minute staleness rule (EYE/_design/progress-report.md). */
-export const PROGRESS_STALE_SEC = 20 * 60;
 
 export interface MetaLineParts {
     statusLine: string;
-    progress: { text: string; gray: boolean } | null;
+    progress: ProgressView | null;
     tail: string;
 }
 
 /**
- * Status line split for rendering: the progress segment (bar + percent +
- * remaining) is isolated so the UI can gray it out when the countdown
- * reached zero or the report went stale. The countdown ticks client-side:
- * remaining = reported remaining - elapsed since the report, frozen at the
- * 20-minute staleness boundary.
+ * Status line split for rendering. The progress segment is a three-layer bar:
+ * the reported progress stays fixed on top, a dimmer middle layer projects
+ * the reported estimate forward linearly (elapsed / reported remaining), and
+ * the countdown ticks client-side second by second (MM:SS). While a progress
+ * reminder is pending (`paused`), both the growth and the countdown freeze at
+ * the reminder-send moment and the UI shows "倒计时查询中".
  */
 export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: number): MetaLineParts {
     let status = statusLabel(n);
@@ -260,42 +269,30 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
         idleSecs = Math.max(idleSecs, now - n.lastRemindedAt);
     }
     const idle = n.state === 'running' ? formatDuration(idleSecs) : '0s';
-    let progress: { text: string; gray: boolean } | null = null;
+    let progress: ProgressView | null = null;
     if (n.progressReportedAt && !n.progressSkipped) {
         const now = nowSecs ?? Math.floor(Date.now() / 1000);
-        const pct = n.progressPercent ?? 0;
-        const reported = n.remainingSeconds ?? 0;
-        const elapsed = now - n.progressReportedAt;
-        let remaining = reported - elapsed;
-        let gray = false;
-        if (elapsed >= PROGRESS_STALE_SEC) {
-            remaining = Math.max(0, reported - PROGRESS_STALE_SEC);
-            gray = true;
-        } else if (remaining <= 0) {
-            remaining = 0;
-            gray = true;
-        }
-        progress = { text: `${progressBar(pct)} · 预估剩余时间 ${formatCountdown(remaining)}`, gray };
+        const pct = Math.max(0, Math.min(100, n.progressPercent ?? 0));
+        const reported = Math.max(0, n.remainingSeconds ?? 0);
+        const elapsed = Math.max(0, now - n.progressReportedAt);
+        const paused = n.progressPaused ?? false;
+        const pausedElapsed =
+            paused && n.progressAnchorAt ? Math.max(0, n.progressAnchorAt - n.progressReportedAt) : elapsed;
+        const effectiveElapsed = paused ? pausedElapsed : elapsed;
+        const remaining = Math.max(0, reported - effectiveElapsed);
+        const growth = reported > 0 ? Math.min(effectiveElapsed / reported, 1) : 1;
+        const projectedPct = Math.min(100, pct + (100 - pct) * growth);
+        progress = {
+            reportedPct: pct,
+            projectedPct,
+            remaining,
+            paused,
+            over: remaining <= 0 || projectedPct >= 100,
+        };
     }
     let tail = ` | ${idle}/${formatDuration(n.quietSeconds)}`;
     if (n.model) {
         tail += ` | ${n.model}`;
     }
     return { statusLine: status, progress, tail };
-}
-
-/**
- * The second, dimmed line under each session name — mirrors the tview
- * metaLine: status first, then quiet/idle durations, then the model. A
- * running session already being reminded shows "reminding x/y" (count
- * against the cap). Idle time only accrues for running sessions; all other
- * authoritative lifecycle states freeze it at 0s.
- *
- * `nowSecs` overrides the wall-clock used for the `lastRemindedAt`-relative
- * correction; pass a frozen timestamp to keep reminded sessions from ticking
- * while global monitoring is off.
- */
-export function metaLine(n: SheetNode, reminderLimit: number, nowSecs?: number): string {
-    const parts = metaLineParts(n, reminderLimit, nowSecs);
-    return parts.statusLine + (parts.progress ? ` ${parts.progress.text}` : '') + parts.tail;
 }

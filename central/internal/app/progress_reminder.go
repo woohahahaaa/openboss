@@ -48,9 +48,12 @@ func runProgressReminders(ctx context.Context, sh *sheet.Sheet, sender reminder.
 //     and child nodes are not scanned at all;
 //   - the session is running or running subagents (sending to a stopped or
 //     sick session is pointless);
-//   - the session has reported at least once (nothing to remind about yet);
-//   - no report arrived within the interval;
-//   - the last reminder is older than the interval (10-minute cadence).
+//   - the reminder-clock anchor exists (every session entering the sheet gets
+//     one, so never-reported sessions are asked too);
+//   - no progress interaction (report or reminder send) within the interval.
+//
+// On a successful send the anchor is refreshed to now and the session is
+// marked paused ("倒计时查询中") until the agent reports again.
 func scanProgressRemindersOnce(sh *sheet.Sheet, sender reminder.Sender, now, remindSec int64, tpl string, sessLog *EventLog, reminderLimit int, rtStore reminder.DecisionRecorder, logf func(string, ...any)) int {
 	if remindSec <= 0 {
 		return 0
@@ -62,13 +65,7 @@ func scanProgressRemindersOnce(sh *sheet.Sheet, sender reminder.Sender, now, rem
 		default:
 			continue
 		}
-		if root.ProgressReportedAt == 0 {
-			continue
-		}
-		if now-root.ProgressReportedAt < remindSec {
-			continue
-		}
-		if root.ProgressRemindedAt > 0 && now-root.ProgressRemindedAt < remindSec {
+		if root.ProgressAnchorAt == 0 || now-root.ProgressAnchorAt < remindSec {
 			continue
 		}
 		text := renderProgressText(tpl, remindSec, root.ProgressPercent, root.ProgressReportedAt, now)
@@ -81,10 +78,10 @@ func scanProgressRemindersOnce(sh *sheet.Sheet, sender reminder.Sender, now, rem
 			}
 			continue
 		}
-		sh.SetProgressRemindedAt(root.SessionID, now)
+		sh.TouchProgressAnchor(root.SessionID, now)
 		minutes := remindSec / 60
 		recordSessionActivity(sessLog, sh, reminderLimit, root.SessionID, activitylog.ActionSendReminding,
-			fmt.Sprintf("进度汇报提醒：已 %d 分钟未上报进度", minutes))
+			fmt.Sprintf("进度汇报提醒：已 %d 分钟无进度交互", minutes))
 		if rtStore != nil {
 			rtStore.Add("", root.SessionID, "progress_remind_sent", fmt.Sprintf("interval=%dmin", minutes))
 		}
@@ -95,16 +92,23 @@ func scanProgressRemindersOnce(sh *sheet.Sheet, sender reminder.Sender, now, rem
 
 // renderProgressText renders the progress-report prompt. %min goes through the
 // shared reminder renderer; the progress-context placeholders are then
-// substituted — %last_pct (last reported percent), %last_at (last report
-// HH:MM) and %now (current HH:MM) — so the agent can estimate the delta since
-// its last report before reporting again.
+// substituted — %last_pct (last reported percent, "--" if never reported),
+// %last_at (last report HH:MM, "未汇报过" if never reported) and %now
+// (current HH:MM) — so the agent can estimate the delta since its last report
+// before reporting again.
 func renderProgressText(tpl string, remindSec int64, lastPct int, lastAt, now int64) string {
 	text := reminder.ReminderText(tpl, int(remindSec), 0, 1, "")
 	clock := func(unix int64) string {
 		return time.Unix(unix, 0).Format("15:04")
 	}
-	text = strings.ReplaceAll(text, "%last_pct", strconv.Itoa(lastPct))
-	text = strings.ReplaceAll(text, "%last_at", clock(lastAt))
+	pct := strconv.Itoa(lastPct)
+	at := clock(lastAt)
+	if lastAt <= 0 {
+		pct = "--"
+		at = "未汇报过"
+	}
+	text = strings.ReplaceAll(text, "%last_pct", pct)
+	text = strings.ReplaceAll(text, "%last_at", at)
 	text = strings.ReplaceAll(text, "%now", clock(now))
 	return text
 }

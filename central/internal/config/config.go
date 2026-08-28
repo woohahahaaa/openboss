@@ -79,6 +79,9 @@ This is reminder %cnt/%max. Sessions aborted in this round: %abort.`
 	// the remind interval elapses without a new boss_progress report.
 	DefaultProgressReportText = `[openboss]
 
+This is a progress-report check-in. It is NOT a task interruption: keep
+working on your main task and simply report your progress as a side note.
+
 You have not reported progress for %min minutes.
 
 Last report: %last_pct% at %last_at. It is now %now.

@@ -150,10 +150,11 @@ type Operator interface {
 - ✅ 已添加 Agent 记录表放 **central 侧**（`~/.openboss/` 状态文件）
 
 **待确认**：
-1. F 章方案：manifest 扩展控制声明（restart 已有 + terminate 新增）+ central 按 agent 名控制 + opencode/openclaw 支持、workbuddy/chatgpt 留空 —— 是否同意？
+1. I 章 operator.Agent：目录结构（包名 `operatoragent`）、Operator 接口、工具归类、能力矩阵（opencode/openclaw 有 restart，workbuddy/chatgpt 留空；query 全有）—— 是否同意？
 2. G 章：详情弹窗是「只显示当前 Agent」（甲）还是「显示所属分类全部 Agent 行」（乙）？（用户表示没懂此问题，需重新解释）
 3. 预览/更新按钮、移除按钮的位置细节：详情弹窗布局（左下重装 / 右下重启终止 / MD 行位置 / 移除按钮在哪）是否有指定顺序？
 4. 「安装到本机」步骤列表判定与 `InstallGuideModal` 自动模式步骤表共用同一份 manifest ops + 状态列？（默认共用）
+5. F 章原方案已并入 I 章（能力矩阵替代 manifest 声明为按钮显隐唯一来源）—— 确认这样收敛？
 
 ---
 
@@ -164,5 +165,5 @@ type Operator interface {
 - [ ] C1–C6 记录驱动展示 + 激活 + 移除
 - [ ] D1–D3 首次空状态中心弹窗
 - [ ] E1–E4 安装弹窗 + 步骤状态 + 下载确认
-- [ ] F1–F2 详情内 Agent 列表行
-- [ ] G1–G5 manifest 卸载 op + 旧版卸载 + 备份原子 + 更新版本
+- [ ] I1–I4 operator.Agent 目录 + Operator 接口 + 能力矩阵 + 注册表
+- [ ] H1–H5 manifest 卸载 op + 旧版卸载 + 备份原子 + 更新版本

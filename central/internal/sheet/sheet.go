@@ -84,21 +84,31 @@ type Node struct {
 	// reachable. Missing sessions stay on the sheet for the same grace period
 	// as stopped ones before eviction, and are revived by a successful poll.
 	MissingAt int64 `json:"missingAt,omitempty"`
-	// ProgressReportedAt is the unix-seconds timestamp of the latest
-	// boss_progress report; 0 means the agent never reported progress.
+	// ProgressAnchorAt is the reminder-clock anchor for progress tracking: the
+	// unix-seconds moment the 10-minute countdown is measured from. It is set
+	// when the session enters the sheet, refreshed on every boss_progress
+	// report (real or noProgress opt-out) and on every progress-reminder send
+	// decision, and drives the periodic "report progress" prompt.
+	ProgressAnchorAt int64 `json:"progressAnchorAt,omitempty"`
+	// ProgressReportedAt is the unix-seconds timestamp of the last REAL
+	// progress report (boss_progress with actual numbers). It controls the
+	// progress-bar display and is the start point of the on-screen countdown;
+	// a session that only ever reported noProgress keeps it zero and shows no
+	// progress segment.
 	ProgressReportedAt int64 `json:"progressReportedAt,omitempty"`
 	// ProgressPercent is the agent's own estimate of completion (0..100).
 	ProgressPercent int `json:"progressPercent,omitempty"`
 	// RemainingSeconds is the agent's own estimate of remaining time.
 	RemainingSeconds int64 `json:"remainingSeconds,omitempty"`
 	// ProgressSkipped is true when the agent opted out of progress tracking
-	// (boss_progress noProgress): no progress segment is shown, but the
+	// (boss_progress noProgress): the progress segment is hidden, but the
 	// reminder clock still restarts from that report.
 	ProgressSkipped bool `json:"progressSkipped,omitempty"`
-	// ProgressRemindedAt is the unix-seconds timestamp of the last progress
-	// reminder sent to this session; 0 means none yet. Reset on every new
-	// progress report so the cadence restarts from the report.
-	ProgressRemindedAt int64 `json:"progressRemindedAt,omitempty"`
+	// ProgressPaused is true between a progress-reminder send and the agent's
+	// next report: the on-screen progress growth and countdown freeze, the
+	// segment goes 50% transparent and shows "倒计时查询中" until the agent
+	// reports again (real or noProgress).
+	ProgressPaused bool `json:"progressPaused,omitempty"`
 	// Parent is the owning node; nil for roots. Transient, never serialised.
 	Parent *Node `json:"-"`
 	// Children are the sub-sessions spawned by this session.
@@ -543,11 +553,12 @@ func (s *Sheet) ensureLocked(id string, parent *Node, now int64) *Node {
 		return n
 	}
 	n := &Node{
-		SessionID:       id,
-		QuietSeconds:    s.quietFor(id),
-		LastQueryStatus: StatusOK,
-		State:           StateRunning,
-		LastValidAt:     now,
+		SessionID:        id,
+		QuietSeconds:     s.quietFor(id),
+		LastQueryStatus:  StatusOK,
+		State:            StateRunning,
+		LastValidAt:      now,
+		ProgressAnchorAt: now, // entering the sheet starts the progress clock
 	}
 	if parent != nil {
 		n.Parent = parent
@@ -665,36 +676,55 @@ func (s *Sheet) UpdateProgress(id string, percent int, remainingSeconds int64) {
 	if n, ok := s.index[id]; ok {
 		n.ProgressPercent = percent
 		n.RemainingSeconds = remainingSeconds
-		n.ProgressSkipped = false
 		n.ProgressReportedAt = s.nowFn()
-		n.ProgressRemindedAt = 0
+		n.ProgressSkipped = false
+		n.ProgressPaused = false
+		n.ProgressAnchorAt = s.nowFn()
 	}
 }
 
 // SkipProgress records a boss_progress report with noProgress=true (a quick
-// project): nothing to display, but the report clock restarts so the
-// progress reminder is postponed for another full interval.
+// project): the progress segment disappears and the reminder clock restarts,
+// so the progress reminder is postponed for another full interval.
 func (s *Sheet) SkipProgress(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.ProgressPercent = 0
 		n.RemainingSeconds = 0
+		n.ProgressReportedAt = 0
 		n.ProgressSkipped = true
-		n.ProgressReportedAt = s.nowFn()
-		n.ProgressRemindedAt = 0
+		n.ProgressPaused = false
+		n.ProgressAnchorAt = s.nowFn()
 	}
 }
 
-// SetProgressRemindedAt records when a progress reminder was last sent.
-func (s *Sheet) SetProgressRemindedAt(id string, at int64) bool {
+// TouchProgressAnchor refreshes the progress reminder clock to now and marks
+// the session as awaiting a progress report (paused display). Called when a
+// progress reminder was actually sent, per the design: the "decided to ask"
+// moment restarts the 10-minute countdown.
+func (s *Sheet) TouchProgressAnchor(id string, now int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n, ok := s.index[id]
 	if !ok {
 		return false
 	}
-	n.ProgressRemindedAt = at
+	n.ProgressAnchorAt = now
+	n.ProgressPaused = true
+	return true
+}
+
+// SetProgressAnchorAt seeds the reminder-clock anchor. Exposed so restores
+// and tests can pin a deterministic anchor age.
+func (s *Sheet) SetProgressAnchorAt(id string, at int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return false
+	}
+	n.ProgressAnchorAt = at
 	return true
 }
 
@@ -980,11 +1010,12 @@ type diskNode struct {
 	StoppedAt          int64       `json:"stoppedAt,omitempty"`
 	SickAt             int64       `json:"sickAt,omitempty"`
 	MissingAt          int64       `json:"missingAt,omitempty"`
+	ProgressAnchorAt   int64       `json:"progressAnchorAt,omitempty"`
 	ProgressReportedAt int64       `json:"progressReportedAt,omitempty"`
 	ProgressPercent    int         `json:"progressPercent,omitempty"`
 	RemainingSeconds   int64       `json:"remainingSeconds,omitempty"`
-	ProgressRemindedAt int64       `json:"progressRemindedAt,omitempty"`
 	ProgressSkipped    bool        `json:"progressSkipped,omitempty"`
+	ProgressPaused     bool        `json:"progressPaused,omitempty"`
 	Children           []*diskNode `json:"children,omitempty"`
 }
 
@@ -1049,11 +1080,12 @@ func toDiskNode(n *Node) *diskNode {
 		StoppedAt:          n.StoppedAt,
 		SickAt:             n.SickAt,
 		MissingAt:          n.MissingAt,
+		ProgressAnchorAt:   n.ProgressAnchorAt,
 		ProgressReportedAt: n.ProgressReportedAt,
 		ProgressPercent:    n.ProgressPercent,
 		RemainingSeconds:   n.RemainingSeconds,
-		ProgressRemindedAt: n.ProgressRemindedAt,
 		ProgressSkipped:    n.ProgressSkipped,
+		ProgressPaused:     n.ProgressPaused,
 	}
 	for _, c := range n.Children {
 		d.Children = append(d.Children, toDiskNode(c))
@@ -1076,11 +1108,12 @@ func restoreNodeLocked(s *Sheet, d *diskNode, parent *Node) *Node {
 		StoppedAt:          d.StoppedAt,
 		SickAt:             d.SickAt,
 		MissingAt:          d.MissingAt,
+		ProgressAnchorAt:   d.ProgressAnchorAt,
 		ProgressReportedAt: d.ProgressReportedAt,
 		ProgressPercent:    d.ProgressPercent,
 		RemainingSeconds:   d.RemainingSeconds,
-		ProgressRemindedAt: d.ProgressRemindedAt,
 		ProgressSkipped:    d.ProgressSkipped,
+		ProgressPaused:     d.ProgressPaused,
 		Parent:             parent,
 	}
 	s.index[d.SessionID] = n

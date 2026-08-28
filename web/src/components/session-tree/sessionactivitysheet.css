@@ -129,9 +129,49 @@
     text-overflow: ellipsis;
     max-width: 100%;
 }
-/* 进度段：倒计时归零或 20 分钟未再汇报时整段变灰（stale/finished） */
-.wg-progress-gray {
-    opacity: 0.42;
+/* 进度段：三层条（底=100% 背景，顶=汇报进度，中=按预估时长线性生长）+ 倒计时 */
+.wg-progress-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.wg-progress-bar {
+    position: relative;
+    display: inline-block;
+    width: 76px;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--border);
+    overflow: hidden;
+    vertical-align: middle;
+}
+.wg-progress-mid {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    background: oklch(0.72 0.14 225 / 0.5);
+    transition: width 0.5s ease;
+}
+.wg-progress-top {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    background: oklch(0.68 0.2 235);
+    transition: width 0.5s ease;
+}
+.wg-progress-seg.paused {
+    opacity: 0.5;
+}
+.wg-progress-seg.paused .wg-progress-mid {
+    transition: none;
+}
+.wg-progress-seg.over {
+    opacity: 0.5;
+}
+.wg-progress-seg.over .wg-progress-mid {
+    transition: none;
 }
 
 /* 空态 */
