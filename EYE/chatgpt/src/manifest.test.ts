@@ -47,7 +47,8 @@ describe("composeManifest", () => {
     expect(composed.version).toBe(EYE_VERSION);
     expect(composed.pluginDir).toBe("plugin");
     expect(composed.homeCandidates).toEqual(["$HOME/.agents/plugins", "$HOME/.codex"]);
-    expect(composed.operations).toHaveLength(7);
+    expect(composed.operations).toHaveLength(8);
+    expect(composed.operations[7].op).toBe("blockReplace");
     expect(composed.detect.expectedName).toBe("openboss-eye");
     expect(composed.detect.versionRegex).toContain("EYE_VERSION");
     // Every copy/copyDir source lives under plugin/ (checked by composeAndVerify).
@@ -60,7 +61,7 @@ describe("composeManifest", () => {
     composed.detect.installedFiles.push("/y");
     // Re-composing must not see the mutation.
     const again = composeManifest(baseManifestSource, agentManifestOverrides);
-    expect(again.operations).toHaveLength(7);
+    expect(again.operations).toHaveLength(8);
     expect(again.detect.installedFiles).toHaveLength(1);
   });
 });
@@ -75,11 +76,13 @@ describe("composeAndVerify", () => {
     mkdirSync(join(dir, "plugin", "hooks"), { recursive: true });
     mkdirSync(join(dir, "plugin", "resources"), { recursive: true });
     mkdirSync(join(dir, "plugin", "scripts"), { recursive: true });
+    mkdirSync(join(dir, "plugin", "agents-md"), { recursive: true });
     writeFileSync(join(dir, "plugin", ".codex-plugin", "plugin.json"), '{"name":"openboss-eye","version":"0.1.0"}\n', "utf8");
     writeFileSync(join(dir, "plugin", "hooks", "hooks.json"), "{}\n", "utf8");
     writeFileSync(join(dir, "plugin", ".mcp.json"), "{}\n", "utf8");
     writeFileSync(join(dir, "plugin", "marketplace.json"), "{}\n", "utf8");
     writeFileSync(join(dir, "plugin", "scripts", "openboss-EYE.js"), 'const EYE_VERSION = "0.1.0";\n', "utf8");
+    writeFileSync(join(dir, "plugin", "agents-md", "chatgpt.md"), "<!-- [openboss]:start -->\n", "utf8");
     return dir;
   }
 

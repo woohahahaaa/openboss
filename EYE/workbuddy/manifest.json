@@ -1,6 +1,6 @@
 {
   "agent": "workbuddy",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "pluginDir": "plugin",
   "homeCandidates": [
     "$HOME/.workbuddy"
@@ -31,6 +31,13 @@
       "path": "$HOME/.workbuddy/settings.json",
       "key": "enabledPlugins.openboss-EYE@openboss-local",
       "value": true
+    },
+    {
+      "op": "blockReplace",
+      "src": "agents-md/workbuddy.md",
+      "dst": "$HOME/.workbuddy/AGENTS.md",
+      "startMarker": "<!-- [openboss]:start",
+      "endMarker": "<!-- [openboss]:end"
     }
   ],
   "detect": {

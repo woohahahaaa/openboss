@@ -135,3 +135,20 @@ func TestScanProgressRemindersOnceNoProgressRestartsClock(t *testing.T) {
 		t.Fatalf("scan after interval since noProgress sent = %d, want 1", sent)
 	}
 }
+
+// TestRenderProgressTextSubstitutesContext asserts the progress prompt's
+// context placeholders: %last_pct (last reported percent), %last_at (last
+// report HH:MM) and %now (current HH:MM) are substituted around the shared
+// %min rendering.
+func TestRenderProgressTextSubstitutesContext(t *testing.T) {
+	base := time.Date(2026, 1, 2, 9, 4, 0, 0, time.Local)
+	now := base.Add(37 * time.Minute)
+	got := renderProgressText(
+		"[openboss] %min min; last %last_pct at %last_at; now %now",
+		10*60, 42, base.Unix(), now.Unix(),
+	)
+	want := "[openboss] 10 min; last 42 at " + base.Format("15:04") + "; now " + now.Format("15:04")
+	if got != want {
+		t.Fatalf("renderProgressText = %q, want %q", got, want)
+	}
+}

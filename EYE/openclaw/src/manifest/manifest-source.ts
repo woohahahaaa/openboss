@@ -65,6 +65,15 @@ export const agentManifestOverrides: ManifestSource = {
         },
       },
     },
+    // set-agentMd: write the [openboss] fingerprint block at the very top of
+    // the openclaw global AGENTS.md on every install (idempotent replace).
+    {
+      op: "blockReplace",
+      src: "agents-md/openclaw.md",
+      dst: "$HOME/.openclaw/AGENTS.md",
+      startMarker: "<!-- [openboss]:start",
+      endMarker: "<!-- [openboss]:end",
+    },
   ],
   detect: {
     installedFiles: [OPENCLAW_BUNDLE_PATH],

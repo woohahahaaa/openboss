@@ -8,6 +8,8 @@ import { getUserMessage } from "../../_source/sub-function/get-user-message.ts";
 import { getAgentMessage } from "../../_source/sub-function/get-agent-message.ts";
 import { sendMessage } from "../../_source/sub-function/send-message.ts";
 import { sendAbort } from "../../_source/sub-function/send-abort.ts";
+import { setAgentMd } from "../../_source/sub-function/set-agent-md.ts";
+import { checkAgentMd } from "../../_source/sub-function/check-agent-md.ts";
 import { notImplementedSource } from "../../_source/sub-function/contract.ts";
 import {
   validateSessionInfoValue,
@@ -28,12 +30,14 @@ const ctx: CapabilityContext = {
 };
 
 describe("canonical _source sub-functions", () => {
-  test("all six return the stable unsupported result", async () => {
+  test("all seven return the stable unsupported result", async () => {
     expect(await getSessionInfo(ctx, { sessionID: "S1" })).toEqual(notImplementedSource());
     expect(await getUserMessage(ctx, { sessionID: "S1" })).toEqual(notImplementedSource());
     expect(await getAgentMessage(ctx, { sessionID: "S1" })).toEqual(notImplementedSource());
     expect(await sendMessage(ctx, { sessionID: "S1", type: "test", content: "x" })).toEqual(notImplementedSource());
     expect(await sendAbort(ctx, { sessionID: "S1" })).toEqual(notImplementedSource());
+    expect(await setAgentMd(ctx, { content: "x" })).toEqual(notImplementedSource());
+    expect(await checkAgentMd(ctx, {})).toEqual(notImplementedSource());
   });
 
   test("the unsupported result is stable (same object shape every call)", async () => {

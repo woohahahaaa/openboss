@@ -2,7 +2,7 @@
 
 // src/openboss-EYE.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
-import { readFileSync as readFileSync4 } from "node:fs";
+import { readFileSync as readFileSync6 } from "node:fs";
 
 // src/chatgpt.ts
 import { execFile } from "node:child_process";
@@ -142,11 +142,15 @@ var FRAME = {
   SendMessageAck: "send.message.ack",
   AbortAck: "abort.ack",
   BossStopAck: "tool.boss_stop.ack",
+  AgentMdSetAck: "agent.md.set.ack",
+  AgentMdCheckAck: "agent.md.check.ack",
   Error: "error",
   DebugInfo: "debug.info",
   Welcome: "welcome",
   SendMessage: "send.message",
   Abort: "abort",
+  AgentMdSet: "agent.md.set",
+  AgentMdCheck: "agent.md.check",
   OCSessionGet: "oc.session.get",
   OCStatusGet: "oc.status.get",
   OCSessionList: "oc.session.list",
@@ -806,6 +810,34 @@ function validateSendMessageValue(v) {
     return `accepted must be a boolean, got ${JSON.stringify(v.accepted)}`;
   return;
 }
+function validateSetAgentMdValue(v) {
+  if (!isRecord(v))
+    return "value is not an object";
+  const unexpected = onlyKeys(v, ["path", "written", "replaced"]);
+  if (unexpected !== undefined)
+    return unexpected;
+  if (typeof v.path !== "string" || v.path.length === 0)
+    return "path is missing";
+  if (typeof v.written !== "boolean")
+    return `written must be a boolean, got ${JSON.stringify(v.written)}`;
+  if (typeof v.replaced !== "boolean")
+    return `replaced must be a boolean, got ${JSON.stringify(v.replaced)}`;
+  return;
+}
+function validateCheckAgentMdValue(v) {
+  if (!isRecord(v))
+    return "value is not an object";
+  const unexpected = onlyKeys(v, ["path", "missing", "hash"]);
+  if (unexpected !== undefined)
+    return unexpected;
+  if (typeof v.path !== "string" || v.path.length === 0)
+    return "path is missing";
+  if (typeof v.missing !== "boolean")
+    return `missing must be a boolean, got ${JSON.stringify(v.missing)}`;
+  if (v.hash !== undefined && typeof v.hash !== "string")
+    return "hash must be a string";
+  return;
+}
 function validateSendAbortValue(v) {
   if (!isRecord(v))
     return "value is not an object";
@@ -911,6 +943,150 @@ async function sendAbort(_ctx, _input) {
   };
 }
 
+// src/sub-function/set-agent-md.ts
+import { mkdirSync as mkdirSync2, readFileSync as readFileSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { dirname as dirname2 } from "node:path";
+
+// src/sub-function/agents-md.ts
+import { createHash } from "node:crypto";
+var AGENT_MD_START_MARKER = "<!-- [openboss]:start";
+var AGENT_MD_END_MARKER = "<!-- [openboss]:end";
+function agentMdHash(content) {
+  return createHash("sha256").update(content, "utf8").digest("hex").slice(0, 16);
+}
+function wrapAgentMdBlock(content, startMarker, endMarker) {
+  return `${startMarker} -->
+
+${content}
+
+${endMarker} -->
+`;
+}
+function blockBounds(text, startMarker, endMarker) {
+  if (startMarker === "" || endMarker === "") {
+    return { start: 0, end: 0, ok: false };
+  }
+  const lines = text.split(`
+`);
+  for (let i = 0;i < lines.length; i++) {
+    if (lines[i].includes(startMarker)) {
+      for (let j = i + 1;j < lines.length; j++) {
+        if (lines[j].includes(endMarker)) {
+          const start = lines.slice(0, i).join(`
+`).length + (i > 0 ? 1 : 0);
+          const end = start + lines.slice(i, j + 1).join(`
+`).length;
+          return { start, end, ok: true };
+        }
+      }
+    }
+  }
+  return { start: 0, end: 0, ok: false };
+}
+function applyAgentMdBlock(current2, block, startMarker, endMarker) {
+  const normalized = normalizeBlock(block);
+  const bounds = blockBounds(current2, startMarker, endMarker);
+  if (bounds.ok) {
+    return current2.slice(0, bounds.start) + normalized + current2.slice(bounds.end).replace(/^\n+/, "");
+  }
+  return normalized + current2.replace(/^\n+/, "");
+}
+function extractAgentMdBody(text, startMarker, endMarker) {
+  const bounds = blockBounds(text, startMarker, endMarker);
+  if (!bounds.ok) {
+    return;
+  }
+  const lines = text.slice(bounds.start, bounds.end).split(`
+`);
+  const body = lines.slice(1, -1).join(`
+`).trim();
+  return body === "" ? undefined : body;
+}
+function normalizeBlock(block) {
+  return block.replace(/\n+$/, "") + `
+
+`;
+}
+
+// src/sub-function/agent-md-path.ts
+import { homedir as homedir4 } from "node:os";
+import { join as join4 } from "node:path";
+function agentMdPath() {
+  const override = process.env.OPENBOSS_AGENT_MD_PATH;
+  if (override !== undefined && override !== "") {
+    return override;
+  }
+  return join4(homedir4(), ".codex", "AGENTS.md");
+}
+
+// src/sub-function/set-agent-md.ts
+var capability6 = {
+  name: "set.agent_md",
+  event: "set.agent_md",
+  file: "set-agent-md.ts"
+};
+async function setAgentMd(_ctx, input) {
+  try {
+    const target = agentMdPath();
+    const block = wrapAgentMdBlock(input.content, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER);
+    let current2 = "";
+    let existed = false;
+    try {
+      current2 = readFileSync4(target, "utf8");
+      existed = true;
+    } catch (err) {
+      if (err.code !== "ENOENT")
+        throw err;
+    }
+    const replaced = existed && blockBounds(current2, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER).ok;
+    const out = applyAgentMdBlock(current2, block, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER);
+    mkdirSync2(dirname2(target), { recursive: true });
+    writeFileSync3(target, out, "utf8");
+    return { status: "ok", value: { path: target, written: true, replaced } };
+  } catch (err) {
+    return { status: "error", error: errorMessage3(err) };
+  }
+}
+function errorMessage3(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// src/sub-function/check-agent-md.ts
+import { readFileSync as readFileSync5 } from "node:fs";
+var capability7 = {
+  name: "check.agent_md",
+  event: "check.agent_md",
+  file: "check-agent-md.ts"
+};
+async function checkAgentMd(_ctx, _input) {
+  try {
+    const target = agentMdPath();
+    let text;
+    try {
+      text = readFileSync5(target, "utf8");
+    } catch (err) {
+      if (err.code !== "ENOENT")
+        throw err;
+    }
+    if (text === undefined) {
+      return { status: "ok", value: { path: target, missing: true } };
+    }
+    if (!blockBounds(text, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER).ok) {
+      return { status: "ok", value: { path: target, missing: true } };
+    }
+    const body = extractAgentMdBody(text, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER);
+    if (body === undefined) {
+      return { status: "ok", value: { path: target, missing: true } };
+    }
+    return { status: "ok", value: { path: target, missing: false, hash: agentMdHash(body) } };
+  } catch (err) {
+    return { status: "error", error: errorMessage4(err) };
+  }
+}
+function errorMessage4(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
 // src/manager.ts
 var DEFAULT_HEARTBEAT_INTERVAL_MS = 12000;
 var DEFAULT_REQUEST_TIMEOUT_MS = 30000;
@@ -937,7 +1113,9 @@ var CAPABILITIES = [
   entry(capability2, getUserMessage),
   entry(capability3, getAgentMessage),
   entry(capability4, sendMessage),
-  entry(capability5, sendAbort)
+  entry(capability5, sendAbort),
+  entry(capability6, setAgentMd),
+  entry(capability7, checkAgentMd)
 ];
 function wireRoute(route) {
   return {
@@ -1087,6 +1265,45 @@ function buildWireRoutes(identity, nowSec) {
           sessionID: p.sessionID,
           requestID: env.id ?? p.requestID ?? "",
           eyeInstanceID: identity.eyeInstanceID
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.AgentMdSet,
+      capabilityName: capability6.name,
+      toInput: (env) => {
+        const p = env.payload;
+        return { content: p.content, taskID: p.taskID };
+      },
+      invoke: (ctx, input) => setAgentMd(ctx, input),
+      validate: validateSetAgentMdValue,
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.AgentMdSetAck, {
+          eyeInstanceID: identity.eyeInstanceID,
+          path: value.path,
+          written: value.written,
+          replaced: value.replaced,
+          taskID: env.id ?? p.taskID
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.AgentMdCheck,
+      capabilityName: capability7.name,
+      toInput: (_env) => ({}),
+      invoke: (ctx, input) => checkAgentMd(ctx, input),
+      validate: validateCheckAgentMdValue,
+      toOk: (env, value) => {
+        return reply(env, FRAME.AgentMdCheckAck, {
+          eyeInstanceID: identity.eyeInstanceID,
+          path: value.path,
+          missing: value.missing,
+          ...value.hash !== undefined ? { hash: value.hash } : {}
         });
       },
       toUnsupported: unsupportedFrame,
@@ -1342,7 +1559,7 @@ class EyeManager {
         try {
           result = await cap.invoke(this.makeContext(capabilityName), input);
         } catch (err) {
-          result = { status: "error", error: errorMessage3(err) };
+          result = { status: "error", error: errorMessage5(err) };
         }
         this.debugEmit({
           event: debugEventFor(result.status),
@@ -1499,7 +1716,7 @@ class EyeManager {
     try {
       result = await route.invoke(this.makeContext(route.capabilityName), input);
     } catch (err) {
-      result = { status: "error", error: errorMessage3(err) };
+      result = { status: "error", error: errorMessage5(err) };
     }
     const durationMs = this.nowMs() - started;
     let response;
@@ -1652,7 +1869,7 @@ class EyeManager {
     return this.nowSecFn() * 1000;
   }
 }
-function errorMessage3(err) {
+function errorMessage5(err) {
   return err instanceof Error ? err.message : String(err);
 }
 function errorMessageOf(env) {
@@ -1699,7 +1916,7 @@ function defaultTimers() {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.1";
+var EYE_VERSION = "0.1.2";
 
 // src/openboss-EYE.ts
 var AGENT_NAME = "chatgpt";
@@ -1812,7 +2029,7 @@ async function runHookForwarder() {
     resolveSessionName: (id) => adapter.resolveSessionName(id)
   });
   try {
-    const raw = readFileSync4(0, { encoding: "utf8" });
+    const raw = readFileSync6(0, { encoding: "utf8" });
     await forwarder(raw);
   } catch {}
 }

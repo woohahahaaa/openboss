@@ -27,6 +27,7 @@ const FILES: ReadonlyArray<{ from: string; to: string }> = [
   { from: join(source, "manager.ts"), to: join(target, "manager.ts") },
   { from: join(source, "protocol.ts"), to: join(target, "protocol.ts") },
   { from: join(source, "sub-function", "contract.ts"), to: join(target, "sub-function", "contract.ts") },
+  { from: join(source, "sub-function", "agents-md.ts"), to: join(target, "sub-function", "agents-md.ts") },
   { from: join(source, "manifest", "manifest-schema.ts"), to: join(target, "manifest", "manifest-schema.ts") },
   { from: join(source, "manifest", "compose-manifest.ts"), to: join(target, "manifest", "compose-manifest.ts") },
   { from: join(source, "pairing", "by-host.ts"), to: join(target, "pairing", "by-host.ts") },

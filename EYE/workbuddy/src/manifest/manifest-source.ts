@@ -71,6 +71,15 @@ export const agentManifestOverrides: ManifestSource = {
       key: `enabledPlugins.${WORKBUDDY_PLUGIN_ID}@${MARKETPLACE}`,
       value: true,
     },
+    // set-agentMd: write the [openboss] fingerprint block at the very top of
+    // the workbuddy global AGENTS.md on every install (idempotent replace).
+    {
+      op: "blockReplace",
+      src: "agents-md/workbuddy.md",
+      dst: "$HOME/.workbuddy/AGENTS.md",
+      startMarker: "<!-- [openboss]:start",
+      endMarker: "<!-- [openboss]:end",
+    },
   ],
   detect: {
     installedFiles: [

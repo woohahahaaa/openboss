@@ -13,6 +13,12 @@ import { getUserMessage, capability as userCap } from "./sub-function/get-user-m
 import { getAgentMessage, capability as agentCap } from "./sub-function/get-agent-message.ts";
 import { sendMessage, capability as messageCap } from "./sub-function/send-message.ts";
 import { sendAbort, capability as abortCap } from "./sub-function/send-abort.ts";
+import { setAgentMd, capability as setMdCap } from "./sub-function/set-agent-md.ts";
+import { checkAgentMd, capability as checkMdCap } from "./sub-function/check-agent-md.ts";
+import { AGENT_MD_START_MARKER, AGENT_MD_END_MARKER, agentMdHash } from "./sub-function/agents-md.ts";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import type { CapabilityContext } from "./sub-function/contract.ts";
 
 const ctx: CapabilityContext = { debug: () => {} };
@@ -151,5 +157,101 @@ describe("send.abort", () => {
     adapter.failEverything = true;
     const result = await sendAbort(ctx, { sessionID: "S1" });
     expect(result.status).toBe("error");
+  });
+});
+describe("set.agent_md", () => {
+  test("writes the fingerprint block at the top of AGENTS.md", async () => {
+    const target = join(tmpdir(), `openboss-agentmd-${Math.random().toString(36).slice(2)}.md`);
+    process.env.OPENBOSS_AGENT_MD_PATH = target;
+    try {
+      const result = await setAgentMd(ctx, { content: "[openboss] hello" });
+      expect(result.status).toBe("ok");
+      if (result.status !== "ok") return;
+      expect(result.value.written).toBe(true);
+      expect(result.value.replaced).toBe(false);
+      const text = readFileSync(target, "utf8");
+      expect(text.startsWith(`${AGENT_MD_START_MARKER} -->`)).toBe(true);
+      expect(text).toContain("[openboss] hello");
+    } finally {
+      delete process.env.OPENBOSS_AGENT_MD_PATH;
+    }
+  });
+
+  test("replace is idempotent and preserves user content", async () => {
+    const target = join(tmpdir(), `openboss-agentmd-${Math.random().toString(36).slice(2)}.md`);
+    writeFileSync(target, "# 用户自己的内容\n");
+    process.env.OPENBOSS_AGENT_MD_PATH = target;
+    try {
+      const first = await setAgentMd(ctx, { content: "[openboss] v1" });
+      expect(first.status).toBe("ok");
+      if (first.status !== "ok") return;
+      expect(first.value.replaced).toBe(false);
+      const second = await setAgentMd(ctx, { content: "[openboss] v2" });
+      expect(second.status).toBe("ok");
+      if (second.status !== "ok") return;
+      expect(second.value.replaced).toBe(true);
+      const text = readFileSync(target, "utf8");
+      expect(text).toContain("# 用户自己的内容");
+      expect(text).toContain("[openboss] v2");
+      expect(text).not.toContain("[openboss] v1");
+      const once = (text.match(new RegExp(AGENT_MD_START_MARKER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g")) ?? []).length;
+      expect(once).toBe(1);
+    } finally {
+      delete process.env.OPENBOSS_AGENT_MD_PATH;
+    }
+  });
+
+});
+
+describe("check.agent_md", () => {
+  test("reports missing when the file does not exist", async () => {
+    const target = join(tmpdir(), `openboss-agentmd-check-${Math.random().toString(36).slice(2)}.md`);
+    process.env.OPENBOSS_AGENT_MD_PATH = target;
+    try {
+      const result = await checkAgentMd(ctx, {});
+      expect(result.status).toBe("ok");
+      if (result.status !== "ok") return;
+      expect(result.value.missing).toBe(true);
+    } finally {
+      delete process.env.OPENBOSS_AGENT_MD_PATH;
+    }
+  });
+
+  test("reports the block body hash when present", async () => {
+    const target = join(tmpdir(), `openboss-agentmd-check-${Math.random().toString(36).slice(2)}.md`);
+    process.env.OPENBOSS_AGENT_MD_PATH = target;
+    try {
+      const write = await setAgentMd(ctx, { content: "[openboss] known" });
+      expect(write.status).toBe("ok");
+      if (write.status !== "ok") return;
+      const result = await checkAgentMd(ctx, {});
+      expect(result.status).toBe("ok");
+      if (result.status !== "ok") return;
+      expect(result.value.missing).toBe(false);
+      expect(result.value.hash).toBe(agentMdHash("[openboss] known"));
+    } finally {
+      delete process.env.OPENBOSS_AGENT_MD_PATH;
+    }
+  });
+
+  test("hash changes when the block body is edited", async () => {
+    const target = join(tmpdir(), `openboss-agentmd-check-${Math.random().toString(36).slice(2)}.md`);
+    process.env.OPENBOSS_AGENT_MD_PATH = target;
+    try {
+      const write = await setAgentMd(ctx, { content: "[openboss] original" });
+      expect(write.status).toBe("ok");
+      if (write.status !== "ok") return;
+      const before = await checkAgentMd(ctx, {});
+      expect(before.status).toBe("ok");
+      if (before.status !== "ok") return;
+      const edited = readFileSync(target, "utf8").replace("[openboss] original", "[openboss] edited");
+      writeFileSync(target, edited);
+      const after = await checkAgentMd(ctx, {});
+      expect(after.status).toBe("ok");
+      if (after.status !== "ok") return;
+      expect(after.value.hash).not.toBe(before.value.hash);
+    } finally {
+      delete process.env.OPENBOSS_AGENT_MD_PATH;
+    }
   });
 });

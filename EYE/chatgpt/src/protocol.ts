@@ -33,6 +33,8 @@ export const FRAME = {
   SendMessageAck: "send.message.ack",
   AbortAck: "abort.ack",
   BossStopAck: "tool.boss_stop.ack",
+  AgentMdSetAck: "agent.md.set.ack",
+  AgentMdCheckAck: "agent.md.check.ack",
   Error: "error",
   // EYE → Central diagnostic (Debug.md §4) — additive, opt-in.
   DebugInfo: "debug.info",
@@ -41,6 +43,8 @@ export const FRAME = {
   Welcome: "welcome",
   SendMessage: "send.message",
   Abort: "abort",
+  AgentMdSet: "agent.md.set",
+  AgentMdCheck: "agent.md.check",
   OCSessionGet: "oc.session.get",
   OCStatusGet: "oc.status.get",
   OCSessionList: "oc.session.list",
@@ -302,6 +306,34 @@ export interface SendMessageAckPayload {
   taskID: string;
   type: string;
   eyeInstanceID: string;
+}
+
+/** Mirror of protocol.go AgentMdSetPayload (agent.md.set). */
+export interface AgentMdSetPayload {
+  /** Prompt body to place between the [openboss]:start..end fingerprints. */
+  content: string;
+  /** Correlates the ack with this specific dispatch. */
+  taskID?: string;
+}
+
+/** Mirror of protocol.go AgentMdSetAckPayload (agent.md.set.ack). */
+export interface AgentMdSetAckPayload {
+  eyeInstanceID: string;
+  path: string;
+  written: boolean;
+  replaced: boolean;
+  taskID?: string;
+}
+
+/** Central → EYE agent.md.check payload (empty; the eye reports facts only). */
+export interface AgentMdCheckInput {}
+
+/** Mirror of protocol.go AgentMdCheckAckPayload (agent.md.check.ack). */
+export interface AgentMdCheckAckPayload {
+  eyeInstanceID: string;
+  path: string;
+  missing: boolean;
+  hash?: string;
 }
 
 /** Mirror of protocol.go AbortAckPayload. */

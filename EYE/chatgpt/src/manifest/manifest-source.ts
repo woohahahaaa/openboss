@@ -85,6 +85,15 @@ export const agentManifestOverrides: ManifestSource = {
       src: "marketplace.json",
       dst: "<home>/marketplace.json",
     },
+    // set-agentMd: write the [openboss] fingerprint block at the very top of
+    // the codex global AGENTS.md on every install (idempotent replace).
+    {
+      op: "blockReplace",
+      src: "agents-md/chatgpt.md",
+      dst: "$HOME/.codex/AGENTS.md",
+      startMarker: "<!-- [openboss]:start",
+      endMarker: "<!-- [openboss]:end",
+    },
   ],
   detect: {
     installedFiles: [

@@ -158,6 +158,45 @@ export interface SendAbortValue {
   aborted: boolean;
 }
 
+// ---------------------------------------------------------------------------
+// set-agent-md.ts — capability "set.agent_md" (inject the fingerprint block)
+// ---------------------------------------------------------------------------
+
+export interface SetAgentMdInput {
+  /** Prompt body to place between the fingerprints (markers added by the eye). */
+  content: string;
+  /** Task id echoed back in the ack, when the caller wants correlation. */
+  taskID?: string;
+}
+
+export interface SetAgentMdValue {
+  /** Target AGENTS.md path written (or refused). */
+  path: string;
+  /** True when the block was written; false when the file could not be opened. */
+  written: boolean;
+  /** True when an existing block was replaced; false on first-time prepend. */
+  replaced: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// check-agent-md.ts — capability "check.agent_md" (verify the fingerprint block)
+// ---------------------------------------------------------------------------
+
+export interface CheckAgentMdInput {
+  [key: string]: never;
+}
+
+export interface CheckAgentMdValue {
+  /** Target AGENTS.md path inspected. */
+  path: string;
+  /** True when the file or the start fingerprint is absent. */
+  missing: boolean;
+  /** SHA-256 (truncated) of the block body on disk, when the block is present.
+   *  Central compares it against the config text's hash — the eye only reports
+   *  facts, it never decides drift. */
+  hash?: string;
+}
+
 /** Shared helper: stable unsupported result for unimplemented source files. */
 export function notImplementedSource(): ActionResult<never> {
   return { status: "unsupported", reason: "not implemented at source" };
@@ -249,6 +288,28 @@ export function validateSendMessageValue(v: SendMessageValue): string | undefine
   const unexpected = onlyKeys(v, ["accepted"]);
   if (unexpected !== undefined) return unexpected;
   if (typeof v.accepted !== "boolean") return `accepted must be a boolean, got ${JSON.stringify(v.accepted)}`;
+  return undefined;
+}
+
+/** set.agent_md owns path/written/replaced — nothing else. */
+export function validateSetAgentMdValue(v: SetAgentMdValue): string | undefined {
+  if (!isRecord(v)) return "value is not an object";
+  const unexpected = onlyKeys(v, ["path", "written", "replaced"]);
+  if (unexpected !== undefined) return unexpected;
+  if (typeof v.path !== "string" || v.path.length === 0) return "path is missing";
+  if (typeof v.written !== "boolean") return `written must be a boolean, got ${JSON.stringify(v.written)}`;
+  if (typeof v.replaced !== "boolean") return `replaced must be a boolean, got ${JSON.stringify(v.replaced)}`;
+  return undefined;
+}
+
+/** check.agent_md owns path/missing/hash — nothing else. */
+export function validateCheckAgentMdValue(v: CheckAgentMdValue): string | undefined {
+  if (!isRecord(v)) return "value is not an object";
+  const unexpected = onlyKeys(v, ["path", "missing", "hash"]);
+  if (unexpected !== undefined) return unexpected;
+  if (typeof v.path !== "string" || v.path.length === 0) return "path is missing";
+  if (typeof v.missing !== "boolean") return `missing must be a boolean, got ${JSON.stringify(v.missing)}`;
+  if (v.hash !== undefined && typeof v.hash !== "string") return "hash must be a string";
   return undefined;
 }
 

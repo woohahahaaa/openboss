@@ -106,6 +106,13 @@ func resetConfigTo(scope, path string) error {
 		}
 		cfg.ProgressReportText = config.Defaults().ProgressReportText
 		return save(cfg)
+	case "agentmd":
+		cfg, err := load()
+		if err != nil {
+			return err
+		}
+		cfg.AgentMdText = config.Defaults().AgentMdText
+		return save(cfg)
 	default:
 		return fmt.Errorf("%w %q", errUnknownScope, scope)
 	}

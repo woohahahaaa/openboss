@@ -8,6 +8,8 @@ package app
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/woohahahaaa/wogo/central/internal/activitylog"
@@ -69,7 +71,7 @@ func scanProgressRemindersOnce(sh *sheet.Sheet, sender reminder.Sender, now, rem
 		if root.ProgressRemindedAt > 0 && now-root.ProgressRemindedAt < remindSec {
 			continue
 		}
-		text := reminder.ReminderText(tpl, int(remindSec), 0, 1, "")
+		text := renderProgressText(tpl, remindSec, root.ProgressPercent, root.ProgressReportedAt, now)
 		sendCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		err := sender.SendRemind(sendCtx, root.SessionID, text, now+remindSec)
 		cancel()
@@ -89,4 +91,20 @@ func scanProgressRemindersOnce(sh *sheet.Sheet, sender reminder.Sender, now, rem
 		sent++
 	}
 	return sent
+}
+
+// renderProgressText renders the progress-report prompt. %min goes through the
+// shared reminder renderer; the progress-context placeholders are then
+// substituted — %last_pct (last reported percent), %last_at (last report
+// HH:MM) and %now (current HH:MM) — so the agent can estimate the delta since
+// its last report before reporting again.
+func renderProgressText(tpl string, remindSec int64, lastPct int, lastAt, now int64) string {
+	text := reminder.ReminderText(tpl, int(remindSec), 0, 1, "")
+	clock := func(unix int64) string {
+		return time.Unix(unix, 0).Format("15:04")
+	}
+	text = strings.ReplaceAll(text, "%last_pct", strconv.Itoa(lastPct))
+	text = strings.ReplaceAll(text, "%last_at", clock(lastAt))
+	text = strings.ReplaceAll(text, "%now", clock(now))
+	return text
 }

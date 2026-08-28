@@ -80,28 +80,30 @@ func DeriveEyeID(identity EyeIdentity) EyeID {
 // Direction constants are used as the "type" field of every frame envelope.
 const (
 	// Eye → Central
-	FrameRegister         = "register"
-	FrameHeartbeat        = "heartbeat"
-	FrameUnregister       = "unregister"
-	FrameEventActive      = "event.active"
-	FrameEventStop        = "event.stop"
-	FrameEventAbort       = "event.abort"
-	FrameEventIdle        = "event.idle"
-	FrameEventDeleted     = "event.deleted"
-	FrameEventCommand     = "event.command"
-	FrameEventSessionInfo = "event.session_info"
-	FrameEventSystemNotice = "event.system_notice"
+	FrameRegister             = "register"
+	FrameHeartbeat            = "heartbeat"
+	FrameUnregister           = "unregister"
+	FrameEventActive          = "event.active"
+	FrameEventStop            = "event.stop"
+	FrameEventAbort           = "event.abort"
+	FrameEventIdle            = "event.idle"
+	FrameEventDeleted         = "event.deleted"
+	FrameEventCommand         = "event.command"
+	FrameEventSessionInfo     = "event.session_info"
+	FrameEventSystemNotice    = "event.system_notice"
 	FrameEventWaitingDecision = "event.waiting_decision"
-	FrameToolBoss         = "tool.boss"
-	FrameToolBossStop     = "tool.boss_stop"
-	FrameToolBossProgress = "tool.boss_progress"
-	FrameOCSession        = "oc.session"
-	FrameOCStatus         = "oc.status"
-	FrameOCAborted        = "oc.aborted"
-	FrameSendMessageAck   = "send.message.ack"
-	FrameAbortAck         = "abort.ack"
-	FrameBossStopAck      = "tool.boss_stop.ack"
-	FrameError            = "error"
+	FrameToolBoss             = "tool.boss"
+	FrameToolBossStop         = "tool.boss_stop"
+	FrameToolBossProgress     = "tool.boss_progress"
+	FrameOCSession            = "oc.session"
+	FrameOCStatus             = "oc.status"
+	FrameOCAborted            = "oc.aborted"
+	FrameSendMessageAck       = "send.message.ack"
+	FrameAbortAck             = "abort.ack"
+	FrameBossStopAck          = "tool.boss_stop.ack"
+	FrameAgentMdSetAck        = "agent.md.set.ack"
+	FrameAgentMdCheckAck      = "agent.md.check.ack"
+	FrameError                = "error"
 	// FrameDebugInfo is the EYE → Central diagnostic frame (EYE/Debug.md §4):
 	// additive, opt-in, and carrying no business state.
 	FrameDebugInfo = "debug.info"
@@ -110,6 +112,8 @@ const (
 	FrameWelcome      = "welcome"
 	FrameSendMessage  = "send.message"
 	FrameAbort        = "abort"
+	FrameAgentMdSet   = "agent.md.set"
+	FrameAgentMdCheck = "agent.md.check"
 	FrameOCSessionGet = "oc.session.get"
 	FrameOCStatusGet  = "oc.status.get"
 	FrameOCSessionLst = "oc.session.list"
@@ -250,7 +254,7 @@ type BossProgressToolPayload struct {
 	RemainingSeconds int64  `json:"remainingSeconds"`
 	// NoProgress marks a quick/simple project: Central keeps nothing to
 	// display but still restarts the periodic progress-reminder clock.
-	NoProgress bool `json:"noProgress,omitempty"`
+	NoProgress bool   `json:"noProgress,omitempty"`
 	Directory  string `json:"directory,omitempty"`
 	Worktree   string `json:"worktree,omitempty"`
 }
@@ -355,6 +359,38 @@ type SystemNoticePayload struct {
 	Directory string `json:"directory,omitempty"`
 }
 
+// AgentMdSetPayload is Central → Eye (agent.md.set): inject/replace the
+// [openboss]:start..end fingerprint block in the agent's AGENTS.md. Content is
+// the bare prompt body; the eye wraps it with the fingerprint markers.
+type AgentMdSetPayload struct {
+	// Content is the prompt body to place between the fingerprints.
+	Content string `json:"content"`
+	// TaskID correlates the ack with this specific dispatch.
+	TaskID string `json:"taskID,omitempty"`
+}
+
+// AgentMdSetAckPayload confirms that Eye wrote (or refused) the fingerprint
+// block. Written=false means the target file could not be located/written.
+type AgentMdSetAckPayload struct {
+	EyeInstanceID string `json:"eyeInstanceID"`
+	Path          string `json:"path"`
+	Written       bool   `json:"written"`
+	Replaced      bool   `json:"replaced"`
+	TaskID        string `json:"taskID,omitempty"`
+}
+
+// AgentMdCheckAckPayload reports the state of the agent's AGENTS.md fingerprint
+// block back to Central (agent.md.check.ack). The eye reports facts only:
+// Missing=true when the file or the start fingerprint is absent, Hash is the
+// truncated SHA-256 of the block body on disk. Central decides whether the
+// block drifted from the configured text; the eye never judges mismatch.
+type AgentMdCheckAckPayload struct {
+	EyeInstanceID string `json:"eyeInstanceID"`
+	Path          string `json:"path"`
+	Missing       bool   `json:"missing"`
+	Hash          string `json:"hash,omitempty"`
+}
+
 // WaitingDecisionType is the kind of user decision a session is waiting on.
 type WaitingDecisionType string
 
@@ -367,10 +403,10 @@ const (
 // session is waiting on a user decision. Skippable is decided by the host
 // (whether the flow can continue without the user acting), not by the user.
 type WaitingDecisionPayload struct {
-	SessionID  string             `json:"sessionID"`
-	Type       WaitingDecisionType `json:"type"`
-	Skippable  bool               `json:"skippable"`
-	Directory  string             `json:"directory,omitempty"`
+	SessionID string              `json:"sessionID"`
+	Type      WaitingDecisionType `json:"type"`
+	Skippable bool                `json:"skippable"`
+	Directory string              `json:"directory,omitempty"`
 }
 
 // AbortAckPayload confirms that Eye executed the abort. Same attribution

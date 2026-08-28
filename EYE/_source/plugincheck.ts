@@ -46,6 +46,7 @@ const SYNCED_FILES: readonly string[] = [
   "manager.ts",
   "protocol.ts",
   "sub-function/contract.ts",
+  "sub-function/agents-md.ts",
   "manifest/manifest-schema.ts",
   "manifest/compose-manifest.ts",
   "pairing/by-host.ts",
@@ -58,9 +59,20 @@ const FIXED_SUB_FUNCTIONS = [
   "get-agent-message.ts",
   "send-message.ts",
   "send-abort.ts",
+  "set-agent-md.ts",
+  "check-agent-md.ts",
 ] as const;
 
 const fixedSubFunctionNames: ReadonlySet<string> = new Set(FIXED_SUB_FUNCTIONS);
+
+/** Files allowed in a package's sub-function/ beyond the fixed capabilities:
+ *  shared helper synced from _source (agents-md.ts) and host-owned config
+ *  (agent-md-path.ts, whose path constant legitimately differs per host). */
+const NON_CAPABILITY_SUB_FILES: ReadonlySet<string> = new Set([
+  "contract.ts",
+  "agents-md.ts",
+  "agent-md-path.ts",
+]);
 
 function log(ok: boolean, message: string, detail?: string): boolean {
   console.log(`${ok ? "[ok]  " : "[FAIL]"} ${message}${detail !== undefined ? ` — ${detail}` : ""}`);
@@ -163,7 +175,7 @@ async function main(): Promise<void> {
   const sourceNames = listTsFiles(sourceSub);
   const pkgNames = listTsFiles(pkgSub);
   const missing = FIXED_SUB_FUNCTIONS.filter((n) => !pkgNames.includes(n));
-  const extra = pkgNames.filter((n) => !fixedSubFunctionNames.has(n) && n !== "contract.ts");
+  const extra = pkgNames.filter((n) => !fixedSubFunctionNames.has(n) && !NON_CAPABILITY_SUB_FILES.has(n));
   if (!log(
     missing.length === 0 && extra.length === 0,
     `sub-function parity: expected ${FIXED_SUB_FUNCTIONS.join(", ")}` +

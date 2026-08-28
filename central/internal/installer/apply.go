@@ -58,6 +58,14 @@ func ApplyManifest(plan *Plan) error {
 			if err := appendBlock(op.PathAbs, op.Marker, op.Content); err != nil {
 				return fmt.Errorf("installer: append %s: %w", op.PathAbs, err)
 			}
+		case "blockReplace":
+			if err := blockReplaceFile(op.PathAbs, op.SrcAbs, op.StartMarker, op.EndMarker); err != nil {
+				return fmt.Errorf("installer: blockReplace %s: %w", op.PathAbs, err)
+			}
+		case "blockRemove":
+			if err := blockRemoveFile(op.PathAbs, op.StartMarker, op.EndMarker); err != nil {
+				return fmt.Errorf("installer: blockRemove %s: %w", op.PathAbs, err)
+			}
 		default:
 			return fmt.Errorf("installer: unhandled op %q", op.Op)
 		}
@@ -97,6 +105,153 @@ func copyTree(src, dst string) error {
 		}
 	}
 	return nil
+}
+
+// Max agent.md block size: the injected prompt body is bounded so a runaway
+// config value cannot make the fingerprint block replace user content.
+const maxAgentMdBlockBytes = 64 << 10 // 64 KB
+
+// blockLines locates the fingerprint block boundaries in text: the first line
+// containing startMarker, and the first later line containing endMarker.
+// Returns start/end byte offsets (start inclusive, end exclusive) and whether
+// both markers were found. The trailing newline of the end line stays outside
+// the block so a remove leaves a clean line boundary.
+func blockLines(text, startMarker, endMarker string) (start, end int, ok bool) {
+	if startMarker == "" || endMarker == "" {
+		return 0, 0, false
+	}
+	from := 0
+	for {
+		nl := strings.IndexByte(text[from:], '\n')
+		var line string
+		if nl < 0 {
+			line = text[from:]
+		} else {
+			line = text[from : from+nl]
+		}
+		if strings.Contains(line, startMarker) {
+			to := from
+			afterStart := from + len(line)
+			if nl >= 0 {
+				afterStart = from + nl + 1
+			}
+			for {
+				nl2 := strings.IndexByte(text[afterStart:], '\n')
+				var line2 string
+				if nl2 < 0 {
+					line2 = text[afterStart:]
+				} else {
+					line2 = text[afterStart : afterStart+nl2]
+				}
+				if strings.Contains(line2, endMarker) {
+					to = afterStart + len(line2)
+					return from, to, true
+				}
+				if nl2 < 0 {
+					break
+				}
+				afterStart += nl2 + 1
+			}
+		}
+		if nl < 0 {
+			break
+		}
+		from += nl + 1
+	}
+	return 0, 0, false
+}
+
+// applyAgentMdBlock is the shared fingerprint-block algorithm (mirrors
+// EYE/_source/sub-function/agents-md.ts applyAgentMdBlock). When current text
+// already contains the start marker the block between the markers is replaced
+// by block (everything else is preserved byte-for-byte); otherwise block is
+// prepended at the very top. block must carry both marker lines. The block
+// always ends with one blank line, and the incoming text's leading newlines
+// are trimmed at the seam, so inject/replace/inject is byte-idempotent.
+func applyAgentMdBlock(current string, block, startMarker, endMarker string) string {
+	block = normalizeBlock(block)
+	start, end, ok := blockLines(current, startMarker, endMarker)
+	if ok {
+		return current[:start] + block + strings.TrimLeft(current[end:], "\n")
+	}
+	return block + strings.TrimLeft(current, "\n")
+}
+
+// stripAgentMdBlock removes the fingerprint block (markers inclusive) from
+// text, returning it unchanged when no block is present.
+func stripAgentMdBlock(text, startMarker, endMarker string) string {
+	start, end, ok := blockLines(text, startMarker, endMarker)
+	if !ok {
+		return text
+	}
+	return text[:start] + text[end:]
+}
+
+// normalizeBlock ensures block ends with one blank line (two newlines): the
+// seam with following content is then always a single blank line.
+func normalizeBlock(block string) string {
+	return strings.TrimRight(block, "\n") + "\n\n"
+}
+
+// blockReplaceFile puts the block from srcAbs (a full fingerprint block) into
+// the file at path: replace the existing marked block or prepend at the top.
+// A missing target file is created. The source is size-capped.
+func blockReplaceFile(path, srcAbs, startMarker, endMarker string) error {
+	if startMarker == "" || endMarker == "" {
+		return fmt.Errorf("blockReplace requires start/end markers")
+	}
+	block, err := readManifestFileCapped(srcAbs)
+	if err != nil {
+		return fmt.Errorf("read block source %s: %w", srcAbs, err)
+	}
+	if len(block) > maxAgentMdBlockBytes {
+		return fmt.Errorf("block source %s too large (%d bytes > %d cap)", srcAbs, len(block), maxAgentMdBlockBytes)
+	}
+	data, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if len(data) > maxManifestFileBytes {
+			return fmt.Errorf("target %s too large (%d bytes > %d cap)", path, len(data), maxManifestFileBytes)
+		}
+		return os.WriteFile(path, []byte(applyAgentMdBlock(string(data), string(block), startMarker, endMarker)), 0o644)
+	case os.IsNotExist(err):
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(path, []byte(normalizeBlock(string(block))), 0o644)
+	default:
+		return err
+	}
+}
+
+// blockRemoveFile strips the fingerprint block from the file at path. A
+// missing file is not an error (nothing to strip).
+func blockRemoveFile(path, startMarker, endMarker string) error {
+	if startMarker == "" || endMarker == "" {
+		return fmt.Errorf("blockRemove requires start/end markers")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if len(data) > maxManifestFileBytes {
+		return fmt.Errorf("target %s too large (%d bytes > %d cap)", path, len(data), maxManifestFileBytes)
+	}
+	out := stripAgentMdBlock(string(data), startMarker, endMarker)
+	if out == string(data) {
+		return nil
+	}
+	return os.WriteFile(path, []byte(normalizeTrailingNL(out)), 0o644)
+}
+
+// normalizeTrailingNL trims the file to a single trailing newline after a
+// strip: two blank lines left behind by the removed block collapse to one.
+func normalizeTrailingNL(s string) string {
+	s = strings.TrimRight(s, "\n")
+	return s + "\n"
 }
 
 // modifyFile performs an exact-substring replacement inside path. The file is

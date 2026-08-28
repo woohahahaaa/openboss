@@ -251,6 +251,7 @@ export function listAgents(state: CentralState | null): AgentInfo[] {
             groups: a.groups ?? [],
             eyes: a.eyes ?? [],
             selectedEyes: a.selectedEyes ?? [],
+            agentMd: a.agentMd,
             };
         });
     }

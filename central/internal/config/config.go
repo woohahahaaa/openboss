@@ -45,6 +45,9 @@ const (
 	// DefaultOwnerObservationStaleSec is how long a paired eye's
 	// observation remains fresh without another activity signal.
 	DefaultOwnerObservationStaleSec = 300
+	// DefaultAgentMdCheckIntervalMin is how often Central asks connected eyes
+	// to verify their AGENTS.md fingerprint block (set-agentMd monitoring).
+	DefaultAgentMdCheckIntervalMin = 30
 	// DefaultPort is the preferred WebSocket listen port.
 	DefaultPort = 18799
 	// DefaultReminderText seeds the reminder template into a freshly created
@@ -78,6 +81,8 @@ This is reminder %cnt/%max. Sessions aborted in this round: %abort.`
 
 You have not reported progress for %min minutes.
 
+Last report: %last_pct% at %last_at. It is now %now.
+
 Report your current status now with the boss_progress tool:
 - progressPercent: your honest estimate of task completion (0-100).
 - remainingSeconds: your estimate of remaining time in seconds.
@@ -91,6 +96,19 @@ Report your current status now with the boss_progress tool:
 Only the main session reports progress — subagents do not report.
 
 This is a periodic check-in; it repeats every %min minutes until you report.`
+	// DefaultAgentMdText seeds the injected AGENTS.md fingerprint block
+	// (set-agentMd). It is written to each agent's AGENTS.md by the installer
+	// (manifest blockReplace op) and by the set.agent_md capability, so every
+	// new session of a managed agent knows what OpenBoss is from the start.
+	DefaultAgentMdText = `[openboss] OpenBoss 正在监管本会话
+
+本会话由 OpenBoss Central 监管。你可以通过调用工具与它协作：
+- boss_stop：停止本轮静默监控。任务完成或正在等待用户时调用；下次用户活动自动恢复。
+- boss_progress：上报真实任务进度（完成百分比 + 剩余时间预估），多步骤任务请定期上报。
+- boss：查看/调整本轮静默监控的安静阈值。
+
+OpenBoss 会在会话长时间无进展时发送提醒；收到提醒请按提醒文案中的约定行动。
+本段文字由 OpenBoss 自动维护，位于 [openboss]:start / [openboss]:end 指纹之间，请勿手动修改或删除。`
 )
 
 // Config is the on-disk WOGO Central configuration.
@@ -118,6 +136,12 @@ type Config struct {
 	// ProgressReportRemindMin is the interval in minutes after which a running
 	// main session with no fresh progress report is reminded.
 	ProgressReportRemindMin int `json:"progressReportRemindMin"`
+	// AgentMdText is the body injected into each agent's AGENTS.md between the
+	// [openboss]:start / [openboss]:end fingerprints (set-agentMd).
+	AgentMdText string `json:"agentMdText"`
+	// AgentMdCheckIntervalMin is how often Central asks connected eyes to
+	// verify their AGENTS.md fingerprint block.
+	AgentMdCheckIntervalMin int `json:"agentMdCheckIntervalMin"`
 	// PollConcurrency is how many session queries one poll batch fires at
 	// once. With the batch-pacing model it is a batch size, not a hard cap on
 	// in-flight requests.
@@ -144,6 +168,8 @@ func Defaults() Config {
 		ReminderText:               DefaultReminderText,
 		ProgressReportText:         DefaultProgressReportText,
 		ProgressReportRemindMin:    DefaultProgressReportRemindMin,
+		AgentMdText:                DefaultAgentMdText,
+		AgentMdCheckIntervalMin:    DefaultAgentMdCheckIntervalMin,
 		PollConcurrency:            DefaultPollConcurrency,
 		PollBatchIntervalMs:        DefaultPollBatchIntervalMs,
 		OwnerDisconnectDebounceSec: DefaultOwnerDisconnectDebounceSec,
@@ -225,6 +251,12 @@ func applyDefaults(c Config) Config {
 	}
 	if c.ProgressReportRemindMin == 0 {
 		c.ProgressReportRemindMin = d.ProgressReportRemindMin
+	}
+	if c.AgentMdText == "" {
+		c.AgentMdText = d.AgentMdText
+	}
+	if c.AgentMdCheckIntervalMin == 0 {
+		c.AgentMdCheckIntervalMin = d.AgentMdCheckIntervalMin
 	}
 	if c.PollConcurrency == 0 {
 		c.PollConcurrency = d.PollConcurrency
@@ -378,6 +410,15 @@ func Fields() []Field {
 			Max:   1440,
 			Get:   func(c Config) int { return c.ProgressReportRemindMin },
 			Set:   func(c *Config, v int) { c.ProgressReportRemindMin = v },
+		},
+		{
+			Key:   "agentMdCheckIntervalMin",
+			Label: "Agent 认知提示语检查间隔（分钟）",
+			Help:  "每隔该分钟数主动检查已连接 Agent 的 AGENTS.md 指纹块是否缺失或内容不一致",
+			Min:   1,
+			Max:   1440,
+			Get:   func(c Config) int { return c.AgentMdCheckIntervalMin },
+			Set:   func(c *Config, v int) { c.AgentMdCheckIntervalMin = v },
 		},
 		{
 			Key:   "port",

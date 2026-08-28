@@ -46,12 +46,13 @@ describe("composeManifest", () => {
   test("overrides replace whole values (arrays are not concatenated)", () => {
     const composed = composeManifest(baseManifestSource, agentManifestOverrides);
     expect(composed.agent).toBe("opencode");
-    expect(composed.operations).toHaveLength(1);
+    expect(composed.operations).toHaveLength(2);
     expect(composed.operations[0]).toEqual({
       op: "copy",
       src: "openboss-EYE.js",
       dst: "<home>/plugins/openboss-EYE.js",
     });
+    expect(composed.operations[1].op).toBe("blockReplace");
     expect(composed.detect.expectedName).toBe("openboss-EYE.js");
     expect(composed.detect.versionRegex).toContain("EYE_VERSION");
   });
@@ -62,7 +63,7 @@ describe("composeManifest", () => {
     composed.detect.installedFiles.push("/y");
     // Re-composing must not see the mutation.
     const again = composeManifest(baseManifestSource, agentManifestOverrides);
-    expect(again.operations).toHaveLength(1);
+    expect(again.operations).toHaveLength(2);
     expect(again.detect.installedFiles).toHaveLength(3);
   });
 });
@@ -71,7 +72,9 @@ describe("composeAndVerify", () => {
   function withPluginFile(): string {
     const dir = mkdtempSync(join(tmpdir(), "eye-manifest-"));
     mkdirSync(join(dir, "plugin"), { recursive: true });
+    mkdirSync(join(dir, "plugin", "agents-md"), { recursive: true });
     writeFileSync(join(dir, "plugin", "openboss-EYE.js"), 'const EYE_VERSION = "0.1.0";\n', "utf8");
+    writeFileSync(join(dir, "plugin", "agents-md", "opencode.md"), "<!-- [openboss]:start -->\n", "utf8");
     return dir;
   }
 

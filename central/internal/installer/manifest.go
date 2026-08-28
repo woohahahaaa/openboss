@@ -51,7 +51,8 @@ type Manifest struct {
 // expandPath: $HOME, $XDG_CONFIG_HOME, ~ and <home> (first existing home
 // candidate; see Manifest.homeCandidates via DetectInput).
 type Operation struct {
-	// Op is one of: copy | copyDir | remove | modify | jsonSet | append.
+	// Op is one of: copy | copyDir | remove | modify | jsonSet | append |
+	// blockReplace | blockRemove.
 	Op string `json:"op"`
 	// Src is a file or directory relative to PluginDir (copy/copyDir).
 	Src string `json:"src,omitempty"`
@@ -79,6 +80,14 @@ type Operation struct {
 	// non-empty line. Used for config formats without a native merge op
 	// (e.g. TOML).
 	Content string `json:"content,omitempty"`
+	// StartMarker / EndMarker delimit a fingerprint block in a text file
+	// (blockReplace/blockRemove). Matching is per-line "contains" so a start
+	// marker carrying metadata (e.g. agent/version) still matches.
+	// blockReplace: write src (a full block incl. markers) at the very top,
+	// or replace the existing block between the markers when present.
+	// blockRemove: strip the block between the markers.
+	StartMarker string `json:"startMarker,omitempty"`
+	EndMarker   string `json:"endMarker,omitempty"`
 }
 
 // DetectSpec describes how central checks whether the plugin is installed.
@@ -133,6 +142,11 @@ type OpExec struct {
 	// Marker and Content are the append guard/block pair ("" for other ops).
 	Marker  string
 	Content string
+	// StartMarker/EndMarker are the fingerprint block delimiters
+	// (blockReplace/blockRemove); SrcAbs holds the full block for
+	// blockReplace ("" for other ops).
+	StartMarker string
+	EndMarker   string
 }
 
 // Installed is the detection result for one agent.
@@ -364,6 +378,33 @@ func BuildPlan(in DetectInput, agent string) (*Plan, error) {
 				return nil, fmt.Errorf("installer: append %s: content expansion: %w", p, err)
 			}
 			exec.Content = content
+		case "blockReplace":
+			p, err := expandPath(in, op.Path, home)
+			if err != nil {
+				return nil, fmt.Errorf("installer: blockReplace path %q: %w", op.Path, err)
+			}
+			if op.Src == "" {
+				return nil, fmt.Errorf("installer: blockReplace %s: missing src", p)
+			}
+			if op.StartMarker == "" || op.EndMarker == "" {
+				return nil, fmt.Errorf("installer: blockReplace %s: missing start/end marker", p)
+			}
+			srcAbs := filepath.Join(pluginDir, filepath.FromSlash(op.Src))
+			exec.SrcAbs = srcAbs
+			exec.PathAbs = p
+			exec.StartMarker = op.StartMarker
+			exec.EndMarker = op.EndMarker
+		case "blockRemove":
+			p, err := expandPath(in, op.Path, home)
+			if err != nil {
+				return nil, fmt.Errorf("installer: blockRemove path %q: %w", op.Path, err)
+			}
+			if op.StartMarker == "" || op.EndMarker == "" {
+				return nil, fmt.Errorf("installer: blockRemove %s: missing start/end marker", p)
+			}
+			exec.PathAbs = p
+			exec.StartMarker = op.StartMarker
+			exec.EndMarker = op.EndMarker
 		default:
 			return nil, fmt.Errorf("installer: unknown op %q in manifest for %s", op.Op, agent)
 		}

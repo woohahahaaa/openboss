@@ -15,6 +15,7 @@ export interface ConfigSnapshot {
     version: string;
     reminderText: string;
     progressReportText: string;
+    agentMdText?: string;
 }
 
 /** One detected agent eye plugin, as reported by /api/plugins. */
@@ -56,12 +57,14 @@ export async function saveConfig(
     values?: Record<string, number>,
     reminderText?: string,
     progressReportText?: string,
+    agentMdText?: string,
 ): Promise<string | null> {
     try {
         const body: Record<string, unknown> = {};
         if (values !== undefined) body.values = values;
         if (reminderText !== undefined) body.reminderText = reminderText;
         if (progressReportText !== undefined) body.progressReportText = progressReportText;
+        if (agentMdText !== undefined) body.agentMdText = agentMdText;
         const res = await fetch('/api/config', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -80,7 +83,7 @@ export async function saveConfig(
  * failure, so callers never need to throw.
  */
 export async function resetConfig(
-    scope: 'fields' | 'prompt' | 'progress' | 'all' = 'all',
+    scope: 'fields' | 'prompt' | 'progress' | 'agentmd' | 'all' = 'all',
 ): Promise<{ ok: boolean; message?: string }> {
     try {
         const res = await fetch('/api/config/reset', {
@@ -349,6 +352,42 @@ export async function restartCentral(): Promise<{ ok: boolean; message: string }
     } catch {
         // Central may have died before answering — the restart itself still happened.
         return { ok: true, message: '重启中…' };
+    }
+}
+
+// --- Agent.MD fingerprint block (set-agentMd) --------------------------------
+
+/** POST /api/agentmd/apply — push the configured agentMdText into the named
+ *  agent's AGENTS.md through its eye (sidebar repair button). */
+export async function applyAgentMd(agent: string): Promise<{ ok: boolean; message?: string }> {
+    try {
+        const res = await fetch('/api/agentmd/apply', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agent }),
+        });
+        const data = (await res.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
+        if (res.ok && data?.ok) return { ok: true };
+        return { ok: false, message: data?.message || `推送失败（HTTP ${res.status}）` };
+    } catch {
+        return { ok: false, message: '网络错误' };
+    }
+}
+
+/** POST /api/agentmd/check — force an immediate re-check of one agent's
+ *  AGENTS.md fingerprint block. */
+export async function checkAgentMd(agent: string): Promise<{ ok: boolean; message?: string }> {
+    try {
+        const res = await fetch('/api/agentmd/check', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agent }),
+        });
+        if (res.ok) return { ok: true };
+        const data = (await res.json().catch(() => null)) as { message?: string } | null;
+        return { ok: false, message: data?.message || `检查失败（HTTP ${res.status}）` };
+    } catch {
+        return { ok: false, message: '网络错误' };
     }
 }
 

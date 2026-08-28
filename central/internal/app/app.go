@@ -102,7 +102,7 @@ import (
 )
 
 // Version is the WOGO Central version, reported by `wogo version` and the menu.
-const Version = "0.15.0"
+const Version = "0.16.0"
 
 type eyeHookPayload struct {
 	EventName      string `json:"hook_event_name"`
@@ -546,7 +546,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	})
 
 	// 5b. Web/API endpoints consumed by the React front-end.
-	registerStateHandler(ws, sh, bootedAtMs)
+	agentMd := newAgentMdStore()
+	initAgentMdWiring(ws, agentMd, cfg.AgentMdCheckIntervalMin, logf)
+	registerAgentMdHandlers(ws, agentMd, logf)
+	registerStateHandler(ws, sh, bootedAtMs, agentMd)
 	registerSelectHandler(ws)
 	// 5b2. Debug window endpoints (EYE/Debug.md): REST capture control/history
 	// plus the live WebSocket stream consumed by the debug window UI.
@@ -728,12 +731,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				"version":            Version,
 				"reminderText":       cfg.ReminderText,
 				"progressReportText": cfg.ProgressReportText,
+				"agentMdText":        cfg.AgentMdText,
 			})
 		case http.MethodPost:
 			var req struct {
 				Values             map[string]int `json:"values"`
 				ReminderText       *string        `json:"reminderText"`
 				ProgressReportText *string        `json:"progressReportText"`
+				AgentMdText        *string        `json:"agentMdText"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				http.Error(w, "bad body", http.StatusBadRequest)
@@ -769,6 +774,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			if req.ProgressReportText != nil {
 				cfg.ProgressReportText = *req.ProgressReportText
+			}
+			if req.AgentMdText != nil {
+				cfg.AgentMdText = *req.AgentMdText
 			}
 			if err := config.Save(cfg); err != nil {
 				http.Error(w, "save: "+err.Error(), http.StatusInternalServerError)
@@ -1468,7 +1476,7 @@ func runtimeLogHandler(store *runtime.Store) http.HandlerFunc {
 	})
 }
 
-func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64) {
+func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64, amd *agentMdStore) {
 	ws.RegisterHandler("/api/state", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		versions := ws.EyeVersions()
@@ -1476,18 +1484,18 @@ func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64
 		in, _ := gatherInstallInputs()
 		supported, _ := installer.SupportedAgents(in)
 		for _, agent := range supported {
-			agents[agent] = stateAgent(ws, sh, versions, agent)
+			agents[agent] = stateAgent(ws, sh, versions, agent, amd)
 		}
 		for _, agent := range ws.Eyes() {
 			if _, ok := agents[agent]; !ok {
-				agents[agent] = stateAgent(ws, sh, versions, agent)
+				agents[agent] = stateAgent(ws, sh, versions, agent, amd)
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents, "bootedAtMs": bootedAtMs, "bossTools": ws.SystemToolNames()})
 	})
 }
 
-func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string, agent string) map[string]any {
+func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string, agent string, amd *agentMdStore) map[string]any {
 	selPID, selectedEyes := ws.SelectedProcess(agent)
 	selectedLocation := "local"
 	groups := ws.ActiveRuntimeGroups(agent)
@@ -1495,11 +1503,16 @@ func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string
 		selectedLocation = groups[0].GroupID
 		selPID, selectedEyes = ws.SelectedProcessInGroup(agent, selectedLocation)
 	}
+	expectedHash := ""
+	if cfg, err := config.Load(); err == nil {
+		expectedHash = expectedAgentMdHash(cfg.AgentMdText)
+	}
 	return map[string]any{
 		"agent": agent, "processes": ws.ActiveProcesses(agent), "selectedPID": selPID,
 		"selectedLocation": selectedLocation, "selectedEyes": selectedEyes,
 		"eyes": ws.ActiveEyesForAgent(agent), "groups": groups,
 		"versions": versions, "snapshot": sh.SnapshotForAgent(agent),
+		"agentMd": amd.get(agent).view(expectedHash),
 	}
 }
 

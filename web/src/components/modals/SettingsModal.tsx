@@ -79,6 +79,24 @@ const PLACEHOLDERS: Placeholder[] = [
         description: '本轮因达到上限被中止的会话 ID 列表',
         colorClass: 'wg-ph-4',
     },
+    {
+        code: '%last_pct',
+        label: '上次进度',
+        description: '上次上报的完成度百分比（0-100），用于估算本次应报的进度',
+        colorClass: 'wg-ph-5',
+    },
+    {
+        code: '%last_at',
+        label: '上次汇报时间',
+        description: '上次上报进度的时刻（HH:MM），用于估算距上次汇报的时长',
+        colorClass: 'wg-ph-6',
+    },
+    {
+        code: '%now',
+        label: '当前时间',
+        description: '当前时刻（HH:MM）',
+        colorClass: 'wg-ph-7',
+    },
 ];
 
 const DEFAULT_COMMANDS: string[] = ['boss_stop'];
@@ -99,6 +117,24 @@ function commandTokens(names: string[] | undefined): CommandToken[] {
                 ? '停止本轮静默监控。Agent 调用此工具后，中央不再向此会话发送提醒；下次用户活动自动恢复。'
                 : `系统命令 ${name}。调用后由 OpenBoss Central 处理。`,
     }));
+}
+
+// Whole-word presence check matching the editor's highlighting rule: the
+// command counts as "used" only when it stands alone (no adjacent letter,
+// digit or underscore), case-insensitively.
+function textContainsCommand(text: string, code: string): boolean {
+    const hay = text.toLowerCase();
+    const needle = code.toLowerCase();
+    let idx = hay.indexOf(needle);
+    while (idx !== -1) {
+        const before = idx > 0 ? text[idx - 1] : '';
+        const after = text[idx + code.length] ?? '';
+        if (!/[A-Za-z0-9_]/.test(before) && !/[A-Za-z0-9_]/.test(after)) {
+            return true;
+        }
+        idx = hay.indexOf(needle, idx + 1);
+    }
+    return false;
 }
 
 function renderHighlighted(text: string, commands: CommandToken[]): React.ReactNode[] {
@@ -578,11 +614,12 @@ function HighlightedTextarea({
     );
 }
 
-type PromptTab = 'monitor' | 'progress';
+type PromptTab = 'monitor' | 'progress' | 'agentmd';
 
 const PROMPT_TABS: Array<{ id: PromptTab; label: string }> = [
     { id: 'monitor', label: '监工提示语' },
     { id: 'progress', label: '进度汇报提示语' },
+    { id: 'agentmd', label: 'Agent 认知提示语' },
 ];
 
 function PromptPanel({ state }: { state: CentralState | null }) {
@@ -590,6 +627,7 @@ function PromptPanel({ state }: { state: CentralState | null }) {
     const [promptTab, setPromptTab] = useState<PromptTab>('monitor');
     const [text, setText] = useState<string | null>(null);
     const [progressText, setProgressText] = useState<string | null>(null);
+    const [agentMdText, setAgentMdText] = useState<string | null>(null);
     const [msg, setMsg] = useState('');
     const commands = useMemo(
         () => commandTokens(state?.bossTools),
@@ -602,10 +640,12 @@ function PromptPanel({ state }: { state: CentralState | null }) {
                 setMsg('无法读取配置');
                 setText('');
                 setProgressText('');
+                setAgentMdText('');
                 return;
             }
             setText(snap.reminderText ?? '');
             setProgressText(snap.progressReportText ?? '');
+            setAgentMdText(snap.agentMdText ?? '');
         });
     }, []);
 
@@ -614,7 +654,8 @@ function PromptPanel({ state }: { state: CentralState | null }) {
     }, [loadText]);
 
     const handleReset = async () => {
-        const res = await resetConfig(promptTab === 'monitor' ? 'prompt' : 'progress');
+        const scope = promptTab === 'monitor' ? 'prompt' : promptTab === 'progress' ? 'progress' : 'agentmd';
+        const res = await resetConfig(scope);
         if (!res.ok) {
             push({ text: res.message ?? '恢复默认失败', kind: 'error' });
             return;
@@ -625,8 +666,8 @@ function PromptPanel({ state }: { state: CentralState | null }) {
     };
 
     const handleSave = async () => {
-        if (text === null || progressText === null) return;
-        const err = await saveConfig(undefined, text, progressText);
+        if (text === null || progressText === null || agentMdText === null) return;
+        const err = await saveConfig(undefined, text, progressText, agentMdText);
         setMsg(err ? `保存失败: ${err}` : '已保存（重启 central 后生效）');
         push({
             text: err ? `提示语保存失败：${err}` : '提示语已保存（重启 central 后生效）',
@@ -635,8 +676,14 @@ function PromptPanel({ state }: { state: CentralState | null }) {
     };
 
     const monitorTab = promptTab === 'monitor';
-    const value = monitorTab ? (text ?? '') : (progressText ?? '');
-    const ready = text !== null && progressText !== null;
+    const value = monitorTab ? (text ?? '') : promptTab === 'progress' ? (progressText ?? '') : (agentMdText ?? '');
+    const ready = text !== null && progressText !== null && agentMdText !== null;
+
+    const usedPlaceholders = PLACEHOLDERS.filter((p) => value.includes(p.code));
+    const usedCommands = commands.filter((c) => textContainsCommand(value, c.code));
+
+    const progressTab = promptTab === 'progress';
+    const textareaId = monitorTab ? 'reminder-text' : progressTab ? 'progress-text' : 'agentmd-text';
 
     return (
         <div>
@@ -654,41 +701,49 @@ function PromptPanel({ state }: { state: CentralState | null }) {
                 ))}
             </div>
             <div className="wg-field">
-                <label htmlFor={monitorTab ? 'reminder-text' : 'progress-text'}>
-                    {monitorTab ? '提示语（提醒模板）' : '提示语（进度汇报模板，静态保存，暂不触发）'}
+                <label htmlFor={textareaId}>
+                    {monitorTab
+                        ? '提示语（提醒模板）'
+                        : progressTab
+                          ? '提示语（进度汇报模板）'
+                          : 'Agent 认知提示语（写入各 Agent 的 AGENTS.md）'}
                 </label>
                 <HighlightedTextarea
-                    id={monitorTab ? 'reminder-text' : 'progress-text'}
+                    id={textareaId}
                     value={value}
-                    onChange={monitorTab ? setText : setProgressText}
+                    onChange={monitorTab ? setText : progressTab ? setProgressText : setAgentMdText}
                     rows={20}
                     placeholder={ready ? '' : '加载中…'}
                     disabled={!ready}
                     systemCommands={state?.bossTools}
                 />
                 <div className="wg-help">
-                    {monitorTab
-                        ? '每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义。系统命令（如 boss_stop）会自动以标签样式高亮，便于检查拼写。'
-                        : '当前仅保存这份文案；触发时机与方式还未设计，接入后 Central 会按这里的约定向 Agent 下发进度汇报要求。系统命令会自动以标签样式高亮。'}
+                    {monitorTab ? (
+                        '每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义。系统命令（如 boss_stop）会自动以标签样式高亮，便于检查拼写。'
+                    ) : progressTab ? (
+                        '主会话距上次 boss_progress 汇报超过设定间隔时，Central 按此文案向会话注入进度提醒。变量如 %min 会被替换为实际分钟数。系统命令会自动以标签样式高亮。'
+                    ) : (
+                        '这份文案会在插件安装时，以及点击侧边栏红色修复图标时，被写入各 Agent 的 AGENTS.md 文件顶部，位于 [openboss]:start / [openboss]:end 指纹之间，让会话一开始 Agent 就知道 OpenBoss 的作用。修改这里保存后，可在侧边栏重新推送。'
+                    )}
                 </div>
                 <div className="wg-ph-legend">
-                    {monitorTab && (
-                        <>
-                            <div className="wg-ph-legend-section">变量</div>
-                            {PLACEHOLDERS.map((p) => (
-                                <div key={p.code} className="wg-ph-legend-row">
-                                    <span className={`wg-ph-chip ${p.colorClass}`}>{p.code}</span>
-                                    <span className="wg-ph-label">{p.label}</span>
-                                    <span className="wg-ph-desc">{p.description}</span>
-                                </div>
-                            ))}
-                        </>
-                    )}
+                    <div className="wg-ph-legend-section">变量</div>
+                    {usedPlaceholders.map((p) => (
+                        <div key={p.code} className="wg-ph-legend-row">
+                            <span className={`wg-ph-chip ${p.colorClass}`}>{p.code}</span>
+                            <span className="wg-ph-legend-text">
+                                <span className="wg-ph-label">{p.label}</span>
+                                <span className="wg-ph-desc">{p.description}</span>
+                            </span>
+                        </div>
+                    ))}
                     <div className="wg-ph-legend-section">系统命令</div>
-                    {commands.map((c) => (
-                        <div key={c.code} className="wg-ph-legend-row wg-ph-legend-row-cmd">
+                    {usedCommands.map((c) => (
+                        <div key={c.code} className="wg-ph-legend-row">
                             <span className="wg-tag-chip">{c.code}</span>
-                            <span className="wg-ph-desc">{c.description}</span>
+                            <span className="wg-ph-legend-text">
+                                <span className="wg-ph-desc">{c.description}</span>
+                            </span>
                         </div>
                     ))}
                 </div>

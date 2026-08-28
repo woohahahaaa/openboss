@@ -1,6 +1,6 @@
 {
   "agent": "chatgpt",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "pluginDir": "plugin",
   "homeCandidates": [
     "$HOME/.agents/plugins",
@@ -41,6 +41,13 @@
       "op": "copy",
       "src": "marketplace.json",
       "dst": "<home>/marketplace.json"
+    },
+    {
+      "op": "blockReplace",
+      "src": "agents-md/chatgpt.md",
+      "dst": "$HOME/.codex/AGENTS.md",
+      "startMarker": "<!-- [openboss]:start",
+      "endMarker": "<!-- [openboss]:end"
     }
   ],
   "detect": {

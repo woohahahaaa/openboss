@@ -43,6 +43,15 @@ export const agentManifestOverrides: ManifestSource = {
       src: OPENCODE_PLUGIN_NAME,
       dst: `<home>/plugins/${OPENCODE_PLUGIN_NAME}`,
     },
+    // set-agentMd: write the [openboss] fingerprint block at the very top of
+    // the opencode global AGENTS.md on every install (idempotent replace).
+    {
+      op: "blockReplace",
+      src: "agents-md/opencode.md",
+      dst: "<home>/AGENTS.md",
+      startMarker: "<!-- [openboss]:start",
+      endMarker: "<!-- [openboss]:end",
+    },
   ],
   detect: {
     installedFiles: OPENCODE_HOME_CANDIDATES.map(

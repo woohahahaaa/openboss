@@ -1,6 +1,6 @@
 {
   "agent": "openclaw",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "pluginDir": "plugin",
   "homeCandidates": [
     "$HOME/.openclaw/extensions"
@@ -21,6 +21,13 @@
           "allowConversationAccess": true
         }
       }
+    },
+    {
+      "op": "blockReplace",
+      "src": "agents-md/openclaw.md",
+      "dst": "$HOME/.openclaw/AGENTS.md",
+      "startMarker": "<!-- [openboss]:start",
+      "endMarker": "<!-- [openboss]:end"
     }
   ],
   "detect": {

@@ -122,6 +122,21 @@ export interface AgentEntry {
     eyes?: EyeSummary[];
     selectedEyes?: EyeSummary[];
     groups?: RuntimeGroupSummary[];
+    /** Agent.MD fingerprint-block state (set-agentMd), when Central checked it. */
+    agentMd?: AgentMdView;
+}
+
+/** Agent.MD fingerprint-block state (/api/state agent entry.agentMd). When
+ *  `checked` is false (no eye has answered yet) the UI shows nothing. */
+export interface AgentMdView {
+    checked: boolean;
+    /** True = checked and block present + matching the configured text. */
+    ok: boolean;
+    missing: boolean;
+    mismatch: boolean;
+    /** Unix seconds of the last check ack (0 = never checked). */
+    checkedAt: number;
+    path?: string;
 }
 
 /**
@@ -163,6 +178,8 @@ export interface AgentInfo {
     groups: RuntimeGroupSummary[];
     eyes: EyeSummary[];
     selectedEyes: EyeSummary[];
+    /** Agent.MD fingerprint-block state (set-agentMd), when Central checked it. */
+    agentMd?: AgentMdView;
 }
 
 // Status helpers — derived state used across the UI.

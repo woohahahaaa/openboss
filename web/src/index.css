@@ -1031,6 +1031,33 @@
     box-decoration-break: clone;
     font-weight: 700;
 }
+.wg-ph-5 {
+    color: oklch(0.93 0.16 195);
+    background-color: oklch(0.4 0.16 195 / 0.45);
+    box-shadow: 0 0 0 1px oklch(0.7 0.18 195);
+    border-radius: 3px;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+    font-weight: 700;
+}
+.wg-ph-6 {
+    color: oklch(0.93 0.16 305);
+    background-color: oklch(0.4 0.16 305 / 0.45);
+    box-shadow: 0 0 0 1px oklch(0.7 0.18 305);
+    border-radius: 3px;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+    font-weight: 700;
+}
+.wg-ph-7 {
+    color: oklch(0.94 0.18 45);
+    background-color: oklch(0.4 0.16 45 / 0.45);
+    box-shadow: 0 0 0 1px oklch(0.72 0.18 45);
+    border-radius: 3px;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+    font-weight: 700;
+}
 
 /* Placeholder legend (under the textarea). */
 .wg-ph-legend {
@@ -1041,14 +1068,17 @@
     font-size: 13px;
 }
 .wg-ph-legend-row {
-    display: grid;
-    grid-template-columns: 64px 110px 1fr;
-    gap: 10px;
-    align-items: baseline;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    margin-bottom: 6px;
     color: var(--muted-foreground);
 }
-.wg-ph-legend-row-cmd {
-    grid-template-columns: 96px 1fr;
+.wg-ph-legend-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
 }
 .wg-prompt-tabs {
     display: flex;
@@ -1092,6 +1122,7 @@
     font-family: var(--font-mono);
     font-size: 12px;
     line-height: 1.5;
+    white-space: nowrap;
 }
 .wg-ph-label {
     color: var(--foreground);
@@ -1120,6 +1151,7 @@
     font-family: var(--font-mono);
     font-size: 12px;
     line-height: 1.5;
+    white-space: nowrap;
 }
 
 /* Session detail: quiet threshold block — label row + full-width input row. */
@@ -1226,6 +1258,28 @@
     color: var(--foreground);
 }
 .wg-agent-settings:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+}
+
+/* Agent.MD fingerprint-block alert: red error icon next to the agent name
+   when the [openboss] block is missing or content-mismatched (set-agentMd). */
+.wg-agent-md-alert {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    margin-left: 4px;
+    flex-shrink: 0;
+    border-radius: 6px;
+    color: var(--destructive, #dc2626);
+    cursor: pointer;
+}
+.wg-agent-md-alert:hover {
+    background: var(--sidebar-accent);
+}
+.wg-agent-md-alert:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 1px;
 }

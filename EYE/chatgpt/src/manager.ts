@@ -35,6 +35,9 @@ import {
   type OCRequestStatusGet,
   type RegisterPayload,
   type SendMessagePayload,
+  type AgentMdSetPayload,
+  type AgentMdSetAckPayload,
+  type AgentMdCheckAckPayload,
   type UnregisterPayload,
   type WelcomePayload,
 } from "./protocol.js";
@@ -48,6 +51,10 @@ import type {
   SendAbortValue,
   SendMessageInput,
   SendMessageValue,
+  SetAgentMdInput,
+  SetAgentMdValue,
+  CheckAgentMdInput,
+  CheckAgentMdValue,
   ReturnValidator,
 } from "./sub-function/contract.js";
 import {
@@ -56,12 +63,16 @@ import {
   validateAgentMessageValue,
   validateSendMessageValue,
   validateSendAbortValue,
+  validateSetAgentMdValue,
+  validateCheckAgentMdValue,
 } from "./sub-function/contract.js";
 import { capability as sessionInfoCap, getSessionInfo } from "./sub-function/get-session-info.js";
 import { capability as userMessageCap, getUserMessage } from "./sub-function/get-user-message.js";
 import { capability as agentMessageCap, getAgentMessage } from "./sub-function/get-agent-message.js";
 import { capability as messageCap, sendMessage } from "./sub-function/send-message.js";
 import { capability as abortCap, sendAbort } from "./sub-function/send-abort.js";
+import { capability as setAgentMdCap, setAgentMd } from "./sub-function/set-agent-md.js";
+import { capability as checkAgentMdCap, checkAgentMd } from "./sub-function/check-agent-md.js";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -211,13 +222,15 @@ function entry<In, Out>(
   };
 }
 
-/** The FIVE fixed capabilities, in fixed order (Debug.md §3 / Architecture.md §2). */
+/** The SEVEN fixed capabilities, in fixed order (Debug.md §3 / Architecture.md §2). */
 const CAPABILITIES: readonly CapabilityEntry[] = [
   entry(sessionInfoCap, getSessionInfo),
   entry(userMessageCap, getUserMessage),
   entry(agentMessageCap, getAgentMessage),
   entry(messageCap, sendMessage),
   entry(abortCap, sendAbort),
+  entry(setAgentMdCap, setAgentMd),
+  entry(checkAgentMdCap, checkAgentMd),
 ];
 
 interface WireRoute<In, Out> {
@@ -400,6 +413,47 @@ function buildWireRoutes(
           sessionID: p.sessionID,
           requestID: env.id ?? p.requestID ?? "",
           eyeInstanceID: identity.eyeInstanceID,
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame,
+    }),
+    // agent.md.set → set.agent_md (write/replace the AGENTS.md block)
+    wireRoute<SetAgentMdInput, SetAgentMdValue>({
+      frame: FRAME.AgentMdSet,
+      capabilityName: setAgentMdCap.name,
+      toInput: (env) => {
+        const p = env.payload as AgentMdSetPayload;
+        return { content: p.content, taskID: p.taskID };
+      },
+      invoke: (ctx, input) => setAgentMd(ctx, input),
+      validate: validateSetAgentMdValue,
+      toOk: (env, value) => {
+        const p = env.payload as AgentMdSetPayload;
+        return reply(env, FRAME.AgentMdSetAck, {
+          eyeInstanceID: identity.eyeInstanceID,
+          path: value.path,
+          written: value.written,
+          replaced: value.replaced,
+          taskID: env.id ?? p.taskID,
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame,
+    }),
+    // agent.md.check → check.agent_md (report the block state)
+    wireRoute<CheckAgentMdInput, CheckAgentMdValue>({
+      frame: FRAME.AgentMdCheck,
+      capabilityName: checkAgentMdCap.name,
+      toInput: (_env) => ({}),
+      invoke: (ctx, input) => checkAgentMd(ctx, input),
+      validate: validateCheckAgentMdValue,
+      toOk: (env, value) => {
+        return reply(env, FRAME.AgentMdCheckAck, {
+          eyeInstanceID: identity.eyeInstanceID,
+          path: value.path,
+          missing: value.missing,
+          ...(value.hash !== undefined ? { hash: value.hash } : {}),
         });
       },
       toUnsupported: unsupportedFrame,

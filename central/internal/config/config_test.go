@@ -8,8 +8,8 @@ import (
 
 func TestFieldsCount(t *testing.T) {
 	fs := Fields()
-	if len(fs) != 10 {
-		t.Fatalf("Fields() returned %d entries, want 10", len(fs))
+	if len(fs) != 11 {
+		t.Fatalf("Fields() returned %d entries, want 11", len(fs))
 	}
 }
 
@@ -54,6 +54,8 @@ func exportedName(key string) string {
 		return "Port"
 	case "progressReportRemindMin":
 		return "ProgressReportRemindMin"
+	case "agentMdCheckIntervalMin":
+		return "AgentMdCheckIntervalMin"
 	}
 	return ""
 }

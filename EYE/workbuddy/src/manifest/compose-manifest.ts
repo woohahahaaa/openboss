@@ -96,7 +96,7 @@ export function composeAndVerify(
   }
   const pluginRoot = resolve(manifestDir, composed.pluginDir);
   for (const op of composed.operations) {
-    if ((op.op === "copy" || op.op === "copyDir") && op.src !== undefined && op.src !== "") {
+    if ((op.op === "copy" || op.op === "copyDir" || op.op === "blockReplace") && op.src !== undefined && op.src !== "") {
       const srcAbs = resolve(pluginRoot, op.src);
       if (!existsSync(srcAbs)) {
         throw new Error(`compose: ${op.op} source missing: ${srcAbs}`);

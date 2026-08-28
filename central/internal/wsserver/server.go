@@ -102,6 +102,13 @@ type Config struct {
 	// confirming it actually executed the abort. Same non-deduping contract as
 	// OnRemindReceipt.
 	OnAbortReceipt func(sessionID, requestID, eyeInstanceID string)
+	// OnAgentMdSetAck fires when Central receives an agent.md.set.ack from an
+	// eye, confirming it wrote (or refused) the AGENTS.md fingerprint block.
+	OnAgentMdSetAck func(agent string, p protocol.AgentMdSetAckPayload)
+	// OnAgentMdCheckAck fires when Central receives an agent.md.check.ack from
+	// an eye, reporting the fingerprint block state. The agent attribute lets
+	// Central attribute the state without relying on the eye instance id.
+	OnAgentMdCheckAck func(agent string, p protocol.AgentMdCheckAckPayload)
 	// OnDuplicate fires when a second eye of the same agent registers.
 	OnDuplicate func(previous, incoming protocol.RegisterPayload)
 	// OnDisconnect fires when an eye connection is torn down.
@@ -159,18 +166,18 @@ type conn struct {
 }
 
 type observedEvent struct {
-	conn       *conn
-	sequence   uint64
-	observedAt time.Time
-	kind       string
-	active     protocol.ActivePayload
-	stop       protocol.StopPayload
-	abort      protocol.AbortEventPayload
-	idle       protocol.IdleEventPayload
-	deleted    protocol.DeletedEventPayload
-	command    protocol.CommandPayload
-	boss       protocol.BossToolPayload
-	bossStop   protocol.BossStopToolPayload
+	conn            *conn
+	sequence        uint64
+	observedAt      time.Time
+	kind            string
+	active          protocol.ActivePayload
+	stop            protocol.StopPayload
+	abort           protocol.AbortEventPayload
+	idle            protocol.IdleEventPayload
+	deleted         protocol.DeletedEventPayload
+	command         protocol.CommandPayload
+	boss            protocol.BossToolPayload
+	bossStop        protocol.BossStopToolPayload
 	systemNotice    protocol.SystemNoticePayload
 	waitingDecision protocol.WaitingDecisionPayload
 }
@@ -425,7 +432,6 @@ func (s *Server) SystemToolNames() []string {
 	}
 	return out
 }
-
 
 // EyeSummary holds the TUI-renderable info for one eye connection.
 type EyeSummary struct {
@@ -928,6 +934,54 @@ func (s *Server) sendAllEnvelopes(env protocol.Envelope) error {
 	var conns []*conn
 	for _, list := range s.active {
 		conns = append(conns, list...)
+	}
+	s.mu.RUnlock()
+	if len(conns) == 0 {
+		return ErrNoPairedEye
+	}
+	var firstErr error
+	for _, c := range conns {
+		if err := c.send(env); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// SetAgentMdAcks installs the agent.md.set / agent.md.check ack callbacks
+// after the server was constructed but BEFORE Run starts (the app builds the
+// Agent.MD state store after Config is assembled). Callbacks are read from
+// the event loop without locking, mirroring the rest of Config.
+func (s *Server) SetAgentMdAcks(
+	onSet func(agent string, p protocol.AgentMdSetAckPayload),
+	onCheck func(agent string, p protocol.AgentMdCheckAckPayload),
+) {
+	s.cfg.OnAgentMdSetAck = onSet
+	s.cfg.OnAgentMdCheckAck = onCheck
+}
+
+// SendToAgent marshals payload into an envelope and writes it to EVERY
+// registered eye of the named agent. Used by agent.md.set / agent.md.check:
+// each eye of the agent independently applies the command to its own
+// AGENTS.md, so every workspace eye must receive it.
+func (s *Server) SendToAgent(agent, frameType string, payload any) error {
+	if agent == "" {
+		return s.SendAll(frameType, payload)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
+	}
+	env := protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: raw}
+	s.mu.RLock()
+	list, ok := s.active[agent]
+	var conns []*conn
+	if ok {
+		for _, c := range list {
+			if c.register != nil {
+				conns = append(conns, c)
+			}
+		}
 	}
 	s.mu.RUnlock()
 	if len(conns) == 0 {
@@ -1676,6 +1730,24 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 			s.captureResult(c, p.SessionID, protocol.FrameAbort, debuglog.ResultSuccess, fmt.Sprintf("配对插件 %s 已确认中止（请求 %s）", p.EyeInstanceID, p.RequestID))
 			if s.cfg.OnAbortReceipt != nil {
 				s.cfg.OnAbortReceipt(p.SessionID, p.RequestID, p.EyeInstanceID)
+			}
+		}
+		s.resolve(c, env)
+	case protocol.FrameAgentMdSetAck:
+		var p protocol.AgentMdSetAckPayload
+		if decode(env, &p) == nil {
+			s.captureResult(c, p.Path, protocol.FrameAgentMdSet, debuglog.ResultSuccess, fmt.Sprintf("插件 %s 已写入 Agent.MD（replaced=%v）", p.EyeInstanceID, p.Replaced))
+			if s.cfg.OnAgentMdSetAck != nil {
+				s.cfg.OnAgentMdSetAck(c.agent, p)
+			}
+		}
+		s.resolve(c, env)
+	case protocol.FrameAgentMdCheckAck:
+		var p protocol.AgentMdCheckAckPayload
+		if decode(env, &p) == nil {
+			s.captureResult(c, p.Path, protocol.FrameAgentMdCheck, debuglog.ResultSuccess, fmt.Sprintf("插件 %s 上报 Agent.MD 状态（missing=%v）", p.EyeInstanceID, p.Missing))
+			if s.cfg.OnAgentMdCheckAck != nil {
+				s.cfg.OnAgentMdCheckAck(c.agent, p)
 			}
 		}
 		s.resolve(c, env)

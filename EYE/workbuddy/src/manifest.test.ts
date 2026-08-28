@@ -43,7 +43,8 @@ describe("composeManifest", () => {
   test("overrides replace whole values (arrays are not concatenated)", () => {
     const composed = composeManifest(baseManifestSource, agentManifestOverrides);
     expect(composed.agent).toBe("workbuddy");
-    expect(composed.operations).toHaveLength(3);
+    expect(composed.operations).toHaveLength(4);
+    expect(composed.operations[3].op).toBe("blockReplace");
     expect(composed.operations[0]).toEqual({
       op: "copyDir",
       src: ".",
@@ -62,7 +63,7 @@ describe("composeManifest", () => {
     composed.operations.push({ op: "remove", path: "/x" });
     composed.detect.installedFiles.push("/y");
     const again = composeManifest(baseManifestSource, agentManifestOverrides);
-    expect(again.operations).toHaveLength(3);
+    expect(again.operations).toHaveLength(4);
     expect(again.detect.installedFiles).toHaveLength(1);
   });
 });
@@ -72,7 +73,9 @@ describe("composeAndVerify", () => {
     const dir = mkdtempSync(join(tmpdir(), "eye-workbuddy-manifest-"));
     // copyDir src "." resolves to <dir>/plugin — the bundled payload dir.
     mkdirSync(join(dir, "plugin", "bin"), { recursive: true });
+    mkdirSync(join(dir, "plugin", "agents-md"), { recursive: true });
     writeFileSync(join(dir, "plugin", "bin", "openboss-EYE.js"), 'const EYE_VERSION = "0.1.0";\n', "utf8");
+    writeFileSync(join(dir, "plugin", "agents-md", "workbuddy.md"), "<!-- [openboss]:start -->\n", "utf8");
     return dir;
   }
 
