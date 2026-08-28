@@ -43,13 +43,16 @@ export async function checkAgentMd(
       return { status: "ok", value: { path: target, missing: true } };
     }
     if (!blockBounds(text, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER).ok) {
-      return { status: "ok", value: { path: target, missing: true } };
+      return { status: "ok", value: { path: target, missing: true, content: text } };
     }
     const body = extractAgentMdBody(text, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER);
     if (body === undefined) {
-      return { status: "ok", value: { path: target, missing: true } };
+      return { status: "ok", value: { path: target, missing: true, content: text } };
     }
-    return { status: "ok", value: { path: target, missing: false, hash: agentMdHash(body) } };
+    return {
+      status: "ok",
+      value: { path: target, missing: false, hash: agentMdHash(body), content: text },
+    };
   } catch (err) {
     return { status: "error", error: errorMessage(err) };
   }

@@ -270,7 +270,9 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
     let idleSecs = n.lastActivityAgo;
     if (n.state === 'running' && n.lastRemindedAt) {
         const now = nowSecs ?? Math.floor(Date.now() / 1000);
-        idleSecs = Math.max(idleSecs, now - n.lastRemindedAt);
+        // min 等价于从最近的锚点（活动或上次提醒）算起；max 会把陈旧的
+        // lastRemindedAt 当主时钟，让"已 X 无输出"在提醒发送长期失败时永不归零。
+        idleSecs = Math.min(idleSecs, now - n.lastRemindedAt);
     }
     const idle = n.state === 'running' ? formatDuration(idleSecs) : '0s';
     const progressState = n.state === 'running' || n.state === 'subsession_running';

@@ -2020,3 +2020,103 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
+
+/* First-run empty state: plain full-screen background, centered install
+   wizard. The sidebar (incl. its system-settings entry) is not rendered. */
+.wg-firstrun {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--background);
+}
+
+/* Sidebar "Agents" header + button on its right edge. */
+.wg-sidebar-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+.wg-add-agent {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--muted-foreground);
+    background: transparent;
+    cursor: pointer;
+}
+.wg-add-agent:hover {
+    color: var(--foreground);
+    background: var(--muted);
+}
+
+/* InstallAgentModal: per-row steps + manual download controls. */
+.wg-ig-steps {
+    grid-column: 1 / -1;
+    padding: 4px 0 8px;
+    margin-top: 4px;
+    border-top: 1px solid var(--border);
+}
+.wg-ig-step-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 0;
+    font-size: 13px;
+}
+.wg-ig-step-label {
+    flex-shrink: 0;
+    min-width: 72px;
+    color: var(--foreground);
+}
+.wg-ig-step-path {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted-foreground);
+    font-size: 12px;
+}
+.wg-ig-step-status {
+    flex-shrink: 0;
+    font-size: 12px;
+    color: var(--destructive);
+}
+.wg-ig-step-status.ok {
+    color: oklch(0.65 0.15 150);
+}
+.wg-ig-manual-inline {
+    display: inline-flex;
+    gap: 8px;
+}
+.wg-ig-confirm-overlay {
+    position: fixed;
+    inset: 0;
+    background: color-mix(in oklab, black 40%, transparent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 60;
+}
+.wg-ig-confirm {
+    background: var(--card);
+    border: 1px solid var(--border);
+    padding: 20px 24px;
+    min-width: 300px;
+}
+.wg-ig-confirm-title {
+    font-size: 14px;
+    font-weight: 600;
+    margin-bottom: 14px;
+}
+.wg-ig-confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}

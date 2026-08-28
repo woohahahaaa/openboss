@@ -8,6 +8,7 @@ import { HelpBar } from '@/components/HelpBar';
 import { SessionTree, flattenTree } from '@/components/session-tree';
 import type { SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import { SettingsModal } from '@/components/modals/SettingsModal';
+import { InstallAgentModal } from '@/components/modals/InstallAgentModal';
 import { NotificationsModal } from '@/components/modals/NotificationsModal';
 import { ProcessSwitchConfirmModal } from '@/components/modals/ProcessSwitchConfirmModal';
 import { Broom } from 'lucide-react';
@@ -211,6 +212,17 @@ const handleSelectAgent = (info: AgentInfo) => {
         refresh();
     };
 
+    // First-run empty state: the user has not added or connected any agent.
+    // The whole screen is a plain background with a centered install wizard,
+    // and the sidebar's system settings entry is not shown at all.
+    if (connected && agents.length === 0) {
+        return (
+            <div className="wg-firstrun">
+                <InstallAgentModal onInstalled={() => refresh()} onClose={() => undefined} />
+            </div>
+        );
+    }
+
     return (
         <AppShell
             sidebar={
@@ -221,6 +233,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                     onOpenSettings={() => setModal('settings')}
                     expandedAgent={expandedAgent}
                     onToggleAgent={handleToggleAgent}
+                    onInstalled={() => refresh()}
                 />
             }
             helpbar={

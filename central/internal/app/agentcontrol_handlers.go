@@ -41,6 +41,14 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 		}
 		w.Header().Set("Content-Type", "application/json")
 		inst, _ := installer.CheckInstalled(in, agent)
+		// Capabilities declare which agent operations are supported
+		// (restart/terminate); the UI hides buttons the operator lacks.
+		capabilities := []string{}
+		if op := operatoragent.New(agent, installer.DefaultRunner(), log.New(io.Discard, "", 0)); op != nil {
+			for _, c := range op.Capabilities() {
+				capabilities = append(capabilities, string(c))
+			}
+		}
 		// Per-step applied status from the latest manifest (used by the
 		// install wizard's 已安装/未完成 column).
 		steps := []map[string]any{}
@@ -55,11 +63,12 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"installed":   inst.Found,
-			"nameOK":      inst.NameOK,
-			"version":     inst.Version,
-			"installPath": inst.InstallPath,
-			"steps":       steps,
+			"installed":    inst.Found,
+			"nameOK":       inst.NameOK,
+			"version":      inst.Version,
+			"installPath":  inst.InstallPath,
+			"capabilities": capabilities,
+			"steps":        steps,
 		})
 	})
 

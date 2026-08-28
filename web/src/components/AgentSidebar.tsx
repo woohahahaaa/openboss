@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { AlertCircle, ChevronRightIcon, SettingsIcon } from 'lucide-react';
+import { AlertCircle, ChevronRightIcon, Plus, SettingsIcon } from 'lucide-react';
 import type { AgentInfo } from '@/lib/types';
 import { formatStartTime, hostLabel } from '@/lib/types';
 import type { ProcessSummary } from '@/lib/types';
 import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
+import { InstallAgentModal } from '@/components/modals/InstallAgentModal';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { applyAgentMd, checkAgentMd } from '@/lib/api';
@@ -16,6 +17,8 @@ interface AgentSidebarProps {
     onOpenSettings: () => void;
     expandedAgent: string | null;
     onToggleAgent: (name: string) => void;
+    /** Fired after any agent becomes registered in the sidebar. */
+    onInstalled?: (agent: string) => void;
 }
 
 export function AgentSidebar({
@@ -25,10 +28,13 @@ export function AgentSidebar({
     onOpenSettings,
     expandedAgent,
     onToggleAgent,
+    onInstalled,
 }: AgentSidebarProps) {
     const [open, setOpen] = useState<string | null>(expandedAgent);
     // Name of the agent whose plugin settings modal is open (null = closed).
     const [settingsAgent, setSettingsAgent] = useState<string | null>(null);
+    // True while the add-agent install wizard is open (sidebar + button).
+    const [installOpen, setInstallOpen] = useState(false);
     // Name of the agent whose Agent.MD fingerprint block needs repair.
     const [repairAgent, setRepairAgent] = useState<string | null>(null);
     const [repairing, setRepairing] = useState(false);
@@ -55,7 +61,18 @@ export function AgentSidebar({
     return (
         <div className="wg-sidebar">
             <div className="wg-sidebar-upper">
-                <div className="wg-sidebar-head">Agents</div>
+                <div className="wg-sidebar-head">
+                    <span>Agents</span>
+                    <button
+                        type="button"
+                        className="wg-add-agent"
+                        aria-label="添加 Agent"
+                        title="安装新的 Agent 插件"
+                        onClick={() => setInstallOpen(true)}
+                    >
+                        <Plus className="size-3.5" />
+                    </button>
+                </div>
                 <div className="wg-sidebar-body">
                     {agents.length === 0 ? (
                         <div className="wg-empty">未发现 Agent</div>
@@ -190,6 +207,17 @@ export function AgentSidebar({
                     processes={settingsEntry.processes}
                     processVersions={settingsVersions}
                     defaultVersion={settingsEntry.version}
+                    initialView="detail"
+                />
+            )}
+
+            {installOpen && (
+                <InstallAgentModal
+                    onInstalled={(agent) => {
+                        setInstallOpen(false);
+                        onInstalled?.(agent);
+                    }}
+                    onClose={() => setInstallOpen(false)}
                 />
             )}
 

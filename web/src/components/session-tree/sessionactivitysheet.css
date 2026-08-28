@@ -145,7 +145,7 @@
 .wg-progress-block.visible {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 8px;
     vertical-align: middle;
 }
 .wg-mx {
@@ -161,13 +161,13 @@
     height: 1px;
 }
 .wg-mx-cell-base {
-    background: var(--border);
+    background: color-mix(in srgb, var(--muted-foreground) 50%, transparent);
 }
 .wg-mx-cell-mid {
     background: oklch(1 0 0);
 }
 .wg-mx-cell-top {
-    background: var(--primary);
+    background: oklch(0.72 0.18 145);
 }
 .wg-mx.dimmed {
     opacity: 0.5;

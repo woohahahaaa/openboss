@@ -162,6 +162,28 @@ func TestScanProgressRemindersOnceSkipsCompleted(t *testing.T) {
 	}
 }
 
+// TestScanProgressRemindersOnceUsesMinOfIntervalAndEstimate asserts the next
+// prompt fires at the earlier of the reminder interval and the agent's own
+// remaining-time estimate.
+func TestScanProgressRemindersOnceUsesMinOfIntervalAndEstimate(t *testing.T) {
+	sh := sheet.New(5, nil)
+	now := time.Now().Unix()
+	remindSec := int64(10 * 60)
+	sh.UpsertActiveFor("opencode", "root", nil, now-3600)
+	// Estimate 90s remaining: the prompt waits only 90s, not 10min.
+	sh.UpdateProgress("root", 30, 90)
+
+	sender := &fakeRemindSender{}
+	sh.SetProgressAnchorAt("root", now-60)
+	if sent := scanProgressRemindersOnce(sh, sender, now, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 0 {
+		t.Fatalf("anchor 60s old (<90s estimate): sent = %d, want 0", sent)
+	}
+	sh.SetProgressAnchorAt("root", now-100)
+	if sent := scanProgressRemindersOnce(sh, sender, now, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 1 {
+		t.Fatalf("anchor 100s old (>90s estimate): sent = %d, want 1", sent)
+	}
+}
+
 // TestRenderProgressTextSubstitutesContext asserts the progress prompt's
 // context placeholders: %last_pct (last reported percent), %last_at (last
 // report HH:MM) and %now (current HH:MM) are substituted around the shared

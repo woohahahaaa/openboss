@@ -5,7 +5,6 @@ import {
     type AgentCatalogEntry,
     type AgentInstallStatus,
     addAgentToRegistry,
-    agentOperate,
     fetchAgentCatalog,
     fetchAgentStatus,
     installPlugin,

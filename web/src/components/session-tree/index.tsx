@@ -144,7 +144,7 @@ export function SessionTree({
                                                 <span className="wg-progress-caption">
                                                     {meta.progress.completed
                                                         ? '任务完成'
-                                                        : `预计完成: ${formatCountdown(meta.progress.remaining)}`}
+                                                        : `预计完成 ${formatCountdown(meta.progress.remaining)}`}
                                                 </span>
                                             </>
                                         ) : null}
