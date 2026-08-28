@@ -83,6 +83,10 @@ Report your current status now with the boss_progress tool:
 - remainingSeconds: your estimate of remaining time in seconds.
 - Report 100% / remaining 0 when the task is fully done.
 - Keep estimates conservative; never inflate progress.
+- Quick/simple projects: if no progress tracking is needed, call
+  boss_progress with noProgress: true instead — nothing is displayed and
+  you will simply be asked again in %min minutes whether an update is
+  needed (answer noProgress: true again to keep it skipped).
 
 Only the main session reports progress — subagents do not report.
 

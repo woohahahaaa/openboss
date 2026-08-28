@@ -102,7 +102,7 @@ import (
 )
 
 // Version is the WOGO Central version, reported by `wogo version` and the menu.
-const Version = "0.14.0"
+const Version = "0.15.0"
 
 type eyeHookPayload struct {
 	EventName      string `json:"hook_event_name"`
@@ -520,6 +520,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		},
 		OnBossProgress: func(p protocol.BossProgressToolPayload) {
 			if !sh.IsRoot(p.SessionID) {
+				return
+			}
+			if p.NoProgress {
+				sh.SkipProgress(p.SessionID)
+				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionAgentToolCall,
+					"调用工具 boss_progress：noProgress（快速项目，不跟踪进度；提醒计时已重置）")
 				return
 			}
 			sh.UpdateProgress(p.SessionID, p.ProgressPercent, p.RemainingSeconds)

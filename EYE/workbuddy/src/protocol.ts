@@ -201,6 +201,9 @@ export interface BossProgressToolPayload {
   progressPercent: number;
   /** The agent's own estimate of remaining time, in seconds. */
   remainingSeconds: number;
+  /** True for quick/simple projects: skip progress tracking. Central keeps
+   *  nothing to display but still restarts the periodic reminder clock. */
+  noProgress?: boolean;
   directory?: string;
   worktree?: string;
 }

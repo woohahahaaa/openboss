@@ -40,8 +40,12 @@ export function makeBossProgressTool(
           type: "number",
           description: "Your own estimate of remaining time, in seconds.",
         },
+        noProgress: {
+          type: "boolean",
+          description: "True for quick/simple projects that need no progress tracking; progressPercent/remainingSeconds are then ignored.",
+        },
       },
-      required: ["progressPercent", "remainingSeconds"],
+      required: [],
       additionalProperties: false,
     },
     async execute(_toolCallId, rawArgs) {
@@ -58,6 +62,7 @@ export function makeBossProgressTool(
         parsed.remainingSeconds,
         ctx.workspaceDir,
         undefined,
+        parsed.noProgress,
       );
       send({
         type: FRAME.ToolBossProgress,
@@ -65,7 +70,7 @@ export function makeBossProgressTool(
         payload,
       });
       return {
-        content: [{ type: "text", text: `boss: progress ${parsed.progressPercent}%` }],
+        content: [{ type: "text", text: parsed.noProgress ? "boss: progress tracking skipped (quick project)" : `boss: progress ${parsed.progressPercent}%` }],
         details: { progressPercent: parsed.progressPercent },
       };
     },

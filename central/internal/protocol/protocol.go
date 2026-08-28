@@ -248,8 +248,11 @@ type BossProgressToolPayload struct {
 	SessionID        string `json:"sessionID"`
 	ProgressPercent  int    `json:"progressPercent"`
 	RemainingSeconds int64  `json:"remainingSeconds"`
-	Directory        string `json:"directory,omitempty"`
-	Worktree         string `json:"worktree,omitempty"`
+	// NoProgress marks a quick/simple project: Central keeps nothing to
+	// display but still restarts the periodic progress-reminder clock.
+	NoProgress bool `json:"noProgress,omitempty"`
+	Directory  string `json:"directory,omitempty"`
+	Worktree   string `json:"worktree,omitempty"`
 }
 
 // OCSession mirrors the relevant subset of an OpenCode session.

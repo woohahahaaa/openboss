@@ -91,6 +91,10 @@ type Node struct {
 	ProgressPercent int `json:"progressPercent,omitempty"`
 	// RemainingSeconds is the agent's own estimate of remaining time.
 	RemainingSeconds int64 `json:"remainingSeconds,omitempty"`
+	// ProgressSkipped is true when the agent opted out of progress tracking
+	// (boss_progress noProgress): no progress segment is shown, but the
+	// reminder clock still restarts from that report.
+	ProgressSkipped bool `json:"progressSkipped,omitempty"`
 	// ProgressRemindedAt is the unix-seconds timestamp of the last progress
 	// reminder sent to this session; 0 means none yet. Reset on every new
 	// progress report so the cadence restarts from the report.
@@ -661,6 +665,22 @@ func (s *Sheet) UpdateProgress(id string, percent int, remainingSeconds int64) {
 	if n, ok := s.index[id]; ok {
 		n.ProgressPercent = percent
 		n.RemainingSeconds = remainingSeconds
+		n.ProgressSkipped = false
+		n.ProgressReportedAt = s.nowFn()
+		n.ProgressRemindedAt = 0
+	}
+}
+
+// SkipProgress records a boss_progress report with noProgress=true (a quick
+// project): nothing to display, but the report clock restarts so the
+// progress reminder is postponed for another full interval.
+func (s *Sheet) SkipProgress(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.ProgressPercent = 0
+		n.RemainingSeconds = 0
+		n.ProgressSkipped = true
 		n.ProgressReportedAt = s.nowFn()
 		n.ProgressRemindedAt = 0
 	}
@@ -964,6 +984,7 @@ type diskNode struct {
 	ProgressPercent    int         `json:"progressPercent,omitempty"`
 	RemainingSeconds   int64       `json:"remainingSeconds,omitempty"`
 	ProgressRemindedAt int64       `json:"progressRemindedAt,omitempty"`
+	ProgressSkipped    bool        `json:"progressSkipped,omitempty"`
 	Children           []*diskNode `json:"children,omitempty"`
 }
 
@@ -1032,6 +1053,7 @@ func toDiskNode(n *Node) *diskNode {
 		ProgressPercent:    n.ProgressPercent,
 		RemainingSeconds:   n.RemainingSeconds,
 		ProgressRemindedAt: n.ProgressRemindedAt,
+		ProgressSkipped:    n.ProgressSkipped,
 	}
 	for _, c := range n.Children {
 		d.Children = append(d.Children, toDiskNode(c))
@@ -1058,6 +1080,7 @@ func restoreNodeLocked(s *Sheet, d *diskNode, parent *Node) *Node {
 		ProgressPercent:    d.ProgressPercent,
 		RemainingSeconds:   d.RemainingSeconds,
 		ProgressRemindedAt: d.ProgressRemindedAt,
+		ProgressSkipped:    d.ProgressSkipped,
 		Parent:             parent,
 	}
 	s.index[d.SessionID] = n

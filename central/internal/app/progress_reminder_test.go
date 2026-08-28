@@ -108,3 +108,30 @@ func TestScanProgressRemindersOnceResetsCadenceOnReport(t *testing.T) {
 		t.Fatalf("scan after another interval elapsed sent = %d, want 1", sent)
 	}
 }
+
+// TestScanProgressRemindersOnceNoProgressRestartsClock asserts that a
+// noProgress opt-out report restarts the reminder clock exactly like a real
+// progress report: no reminder right after it, one after the interval.
+func TestScanProgressRemindersOnceNoProgressRestartsClock(t *testing.T) {
+	sh := sheet.New(5, nil)
+	now := time.Now().Unix()
+	remindSec := int64(10 * 60)
+	sh.UpsertActiveFor("opencode", "root", nil, now-3600)
+	if node, ok := sh.Find("root"); ok {
+		node.State = sheet.StateRunning
+	}
+	sh.SetProgressReportedAt("root", now-11*60)
+
+	sender := &fakeRemindSender{}
+	if sent := scanProgressRemindersOnce(sh, sender, now, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 1 {
+		t.Fatalf("pre-skip scan sent = %d, want 1", sent)
+	}
+
+	sh.SkipProgress("root")
+	if sent := scanProgressRemindersOnce(sh, sender, now, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 0 {
+		t.Fatalf("scan right after noProgress sent = %d, want 0", sent)
+	}
+	if sent := scanProgressRemindersOnce(sh, sender, now+11*60, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 1 {
+		t.Fatalf("scan after interval since noProgress sent = %d, want 1", sent)
+	}
+}

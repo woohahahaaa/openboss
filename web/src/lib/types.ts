@@ -25,6 +25,10 @@ export interface SheetNode {
     progressPercent?: number;
     /** Agent's own estimate of remaining time in seconds, from boss_progress. */
     remainingSeconds?: number;
+    /** True when the agent opted out of progress tracking (noProgress) for
+     *  quick/simple projects: no progress segment is rendered, but the
+     *  periodic reminder clock still restarts from this report. */
+    progressSkipped?: boolean;
     children?: SheetNode[];
 }
 
@@ -239,7 +243,7 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
     }
     const idle = n.state === 'running' ? formatDuration(idleSecs) : '0s';
     let progress: { text: string; gray: boolean } | null = null;
-    if (n.progressReportedAt) {
+    if (n.progressReportedAt && !n.progressSkipped) {
         const now = nowSecs ?? Math.floor(Date.now() / 1000);
         const pct = n.progressPercent ?? 0;
         const reported = n.remainingSeconds ?? 0;
@@ -253,7 +257,7 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
             remaining = 0;
             gray = true;
         }
-        progress = { text: `${progressBar(pct)} ${pct}% · 剩${formatRemaining(remaining)}`, gray };
+        progress = { text: `${progressBar(pct)} · 剩${formatRemaining(remaining)}`, gray };
     }
     let tail = ` | ${idle}/${formatDuration(n.quietSeconds)}`;
     if (n.model) {

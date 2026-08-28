@@ -154,8 +154,12 @@ var FRAME = {
 };
 
 // src/tools/boss-progress.ts
-var BOSS_PROGRESS_DESCRIPTION = "Report your own estimate of the current task's progress to OpenBoss " + "Central. Call this proactively while a long-running task is in progress, " + "roughly every few minutes or whenever the estimate changes materially. " + "Two arguments: progressPercent (0..100, how complete the task is) and " + "remainingSeconds (your estimate of how much time is left). Central shows " + "both next to the session so the user sees live progress.";
+var BOSS_PROGRESS_DESCRIPTION = "Report your own estimate of the current task's progress to OpenBoss " + "Central. Call this proactively while a long-running task is in progress, " + "roughly every few minutes or whenever the estimate changes materially. " + "Arguments: progressPercent (0..100, how complete the task is) and " + "remainingSeconds (your estimate of how much time is left); Central shows " + "both next to the session so the user sees live progress. For quick or " + "simple projects that need no progress tracking, call with noProgress: " + "true instead (progressPercent/remainingSeconds are then ignored): " + "nothing is displayed, and Central will simply ask you again later " + "whether an update is needed.";
 function parseBossProgressArgs(args) {
+  const noProgress = args.noProgress === true || args.noProgress === "true";
+  if (noProgress) {
+    return { ok: true, progressPercent: 0, remainingSeconds: 0, noProgress: true };
+  }
   const rawPercent = typeof args.progressPercent === "number" ? args.progressPercent : Number(args.progressPercent);
   if (!Number.isFinite(rawPercent) || rawPercent < 0 || rawPercent > 100) {
     return { ok: false, reason: "progressPercent must be a number in [0, 100]" };
@@ -164,13 +168,14 @@ function parseBossProgressArgs(args) {
   if (!Number.isFinite(rawSeconds) || rawSeconds < 0) {
     return { ok: false, reason: "remainingSeconds must be a non-negative number (seconds)" };
   }
-  return { ok: true, progressPercent: Math.round(rawPercent), remainingSeconds: Math.round(rawSeconds) };
+  return { ok: true, progressPercent: Math.round(rawPercent), remainingSeconds: Math.round(rawSeconds), noProgress: false };
 }
-function buildBossProgressPayload(sessionID, progressPercent, remainingSeconds, directory, worktree) {
+function buildBossProgressPayload(sessionID, progressPercent, remainingSeconds, directory, worktree, noProgress) {
   return {
     sessionID: sessionID.length > 0 ? sessionID : worktree ?? directory ?? "",
     progressPercent,
     remainingSeconds,
+    ...noProgress ? { noProgress: true } : {},
     ...nonEmpty(directory) ? { directory } : {},
     ...nonEmpty(worktree) ? { worktree } : {}
   };
@@ -224,9 +229,13 @@ USER SHORTCUT: if the user asks about progress or remaining time, ` + "call this
       remainingSeconds: {
         type: "number",
         description: "Your own estimate of remaining time, in seconds."
+      },
+      noProgress: {
+        type: "boolean",
+        description: "True for quick/simple projects that need no progress tracking; progressPercent/remainingSeconds are then ignored."
       }
     },
-    required: ["progressPercent", "remainingSeconds"],
+    required: [],
     additionalProperties: false
   }
 };
@@ -398,9 +407,9 @@ function handleBossProgress(args, send) {
   send({
     type: FRAME.ToolBossProgress,
     ts,
-    payload: buildBossProgressPayload(sessionID, parsed.progressPercent, parsed.remainingSeconds, process.env["OPENBOSS_EYE_DIRECTORY"], undefined)
+    payload: buildBossProgressPayload(sessionID, parsed.progressPercent, parsed.remainingSeconds, process.env["OPENBOSS_EYE_DIRECTORY"], undefined, parsed.noProgress)
   });
-  return { content: [{ type: "text", text: `boss: progress ${parsed.progressPercent}%` }] };
+  return { content: [{ type: "text", text: parsed.noProgress ? "boss: progress tracking skipped (quick project)" : `boss: progress ${parsed.progressPercent}%` }] };
 }
 function parseMinutes(value) {
   const n = typeof value === "number" ? value : Number(value);
