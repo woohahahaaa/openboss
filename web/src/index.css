@@ -719,6 +719,7 @@
 .wg-central-group .wg-btn {
     min-width: 200px;
     justify-content: center;
+    height: 36px;
 }
 .wg-central-row {
     display: flex;
@@ -726,6 +727,9 @@
     gap: 14px 10px;
     align-items: flex-start;
     width: 100%;
+}
+.wg-central-row + .wg-central-row {
+    margin-top: 8px;
 }
 .wg-central-row > * {
     flex: 1 1 0;

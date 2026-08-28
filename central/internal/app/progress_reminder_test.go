@@ -140,6 +140,28 @@ func TestScanProgressRemindersOnceNoProgressRestartsClock(t *testing.T) {
 	}
 }
 
+// TestScanProgressRemindersOnceSkipsCompleted asserts a 100% report marks the
+// session stopped via the polling fallback and never gets prompted again.
+func TestScanProgressRemindersOnceSkipsCompleted(t *testing.T) {
+	sh := sheet.New(5, nil)
+	now := time.Now().Unix()
+	remindSec := int64(10 * 60)
+	sh.UpsertActiveFor("opencode", "root", nil, now-3600)
+
+	sender := &fakeRemindSender{}
+	if sent := scanProgressRemindersOnce(sh, sender, now, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 1 {
+		t.Fatalf("first scan sent = %d, want 1", sent)
+	}
+
+	sh.UpdateProgress("root", 100, 0)
+	if sent := scanProgressRemindersOnce(sh, sender, now+11*60, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 0 {
+		t.Fatalf("completed session still prompted: sent = %d, want 0", sent)
+	}
+	if state := findState(t, sh, "root").State; state != sheet.StateStopped {
+		t.Fatalf("completed session state = %q, want stopped (poll fallback)", state)
+	}
+}
+
 // TestRenderProgressTextSubstitutesContext asserts the progress prompt's
 // context placeholders: %last_pct (last reported percent), %last_at (last
 // report HH:MM) and %now (current HH:MM) are substituted around the shared

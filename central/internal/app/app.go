@@ -81,6 +81,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/woohahahaaa/wogo/central/internal/activitylog"
+	"github.com/woohahahaaa/wogo/central/internal/agentregistry"
 	"github.com/woohahahaaa/wogo/central/internal/auth"
 	"github.com/woohahahaaa/wogo/central/internal/config"
 	"github.com/woohahahaaa/wogo/central/internal/debuglog"
@@ -102,7 +103,7 @@ import (
 )
 
 // Version is the WOGO Central version, reported by `wogo version` and the menu.
-const Version = "0.18.0"
+const Version = "0.20.0"
 
 type eyeHookPayload struct {
 	EventName      string `json:"hook_event_name"`
@@ -504,6 +505,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				return
 			}
 			sh.UpdateProgress(p.SessionID, p.ProgressPercent, p.RemainingSeconds)
+			// 100% means the task is really done: stop the session right at
+			// the report moment so the task visibly completes (the reminder
+			// scan re-checks this and stops stragglers).
+			if p.ProgressPercent >= 100 {
+				sh.Stop(p.SessionID, protocol.Now())
+				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionStopped,
+					"任务进度 100%：自动将任务状态置为 stop")
+			}
 		},
 		OnError: func(p protocol.ErrorPayload) {
 			pushErr(errCh, fmt.Sprintf("[eye] %s: %s", p.Code, p.Message))
@@ -525,7 +534,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	agentMd := newAgentMdStore()
 	initAgentMdWiring(ws, agentMd, cfg.AgentMdCheckIntervalMin, logf)
 	registerAgentMdHandlers(ws, agentMd, logf)
-	registerStateHandler(ws, sh, bootedAtMs, agentMd)
+	// 5b1. Added-agent registry: which agents are shown in the sidebar.
+	agentReg, regErr := agentregistry.Load(statepath.Path(home, agentregistry.FileName))
+	if regErr != nil {
+		logf("agentregistry: load: %v (starting empty)", regErr)
+		agentReg = agentregistry.New(statepath.Path(home, agentregistry.FileName))
+	}
+	registerAgentRegistryHandlers(ws, agentReg)
+	registerStateHandler(ws, sh, bootedAtMs, agentMd, agentReg)
 	registerSelectHandler(ws)
 	// 5b2. Debug window endpoints (EYE/Debug.md): REST capture control/history
 	// plus the live WebSocket stream consumed by the debug window UI.
@@ -553,6 +569,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if agent == "" {
 			http.Error(w, "agent required", http.StatusBadRequest)
 			return
+		}
+		// An agent that reports lifecycle activity becomes visible in the
+		// sidebar even without an install record (activity-driven display).
+		if err := agentReg.Add(agent); err != nil {
+			logf("agentregistry: auto-add %s: %v", agent, err)
 		}
 		var payload eyeHookPayload
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -1028,6 +1049,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			writeInstallError(w, pluginErrorText(err))
 			return
 		}
+		// A successful install adds the agent to the sidebar registry.
+		if err := agentReg.Add(req.Agent); err != nil {
+			logf("agentregistry: add after install %s: %v", req.Agent, err)
+		}
 		warning := ""
 		if plan.Manifest.Restart != nil && plan.Manifest.Restart.Process != "" {
 			var logBuf strings.Builder
@@ -1452,26 +1477,28 @@ func runtimeLogHandler(store *runtime.Store) http.HandlerFunc {
 	})
 }
 
-func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64, amd *agentMdStore) {
+func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64, amd *agentMdStore, reg *agentregistry.Registry) {
 	ws.RegisterHandler("/api/state", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		versions := ws.EyeVersions()
 		agents := make(map[string]any)
-		in, _ := gatherInstallInputs()
-		supported, _ := installer.SupportedAgents(in)
-		for _, agent := range supported {
-			agents[agent] = stateAgent(ws, sh, versions, agent, amd)
+		// The sidebar shows the recorded agents plus any eye that is
+		// connected right now; agents that exist only in the EYE bundle
+		// (not added, never active) stay hidden until the user installs
+		// them or they first report activity.
+		for _, agent := range reg.List() {
+			agents[agent] = stateAgent(ws, sh, versions, agent, amd, reg)
 		}
 		for _, agent := range ws.Eyes() {
 			if _, ok := agents[agent]; !ok {
-				agents[agent] = stateAgent(ws, sh, versions, agent, amd)
+				agents[agent] = stateAgent(ws, sh, versions, agent, amd, reg)
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents, "bootedAtMs": bootedAtMs, "bossTools": ws.SystemToolNames()})
 	})
 }
 
-func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string, agent string, amd *agentMdStore) map[string]any {
+func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string, agent string, amd *agentMdStore, reg *agentregistry.Registry) map[string]any {
 	selPID, selectedEyes := ws.SelectedProcess(agent)
 	selectedLocation := "local"
 	groups := ws.ActiveRuntimeGroups(agent)
@@ -1489,6 +1516,7 @@ func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string
 		"eyes": ws.ActiveEyesForAgent(agent), "groups": groups,
 		"versions": versions, "snapshot": sh.SnapshotForAgent(agent),
 		"agentMd": amd.get(agent).view(expectedHash),
+		"added":   reg.Has(agent),
 	}
 }
 

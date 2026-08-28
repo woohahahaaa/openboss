@@ -678,6 +678,8 @@ func (s *Sheet) UpdateProgress(id string, percent int, remainingSeconds int64) {
 		n.RemainingSeconds = remainingSeconds
 		n.ProgressReportedAt = s.nowFn()
 		n.ProgressSkipped = false
+		// Completion is expressed as the session lifecycle state (stop) by the
+		// caller, not by the progress pause flag.
 		n.ProgressPaused = false
 		n.ProgressAnchorAt = s.nowFn()
 	}

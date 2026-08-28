@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/woohahahaaa/wogo/central/internal/agentregistry"
 	"github.com/woohahahaaa/wogo/central/internal/installer"
 	"github.com/woohahahaaa/wogo/central/internal/overrides"
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
@@ -23,7 +24,7 @@ import (
 func TestStateAndSelectEndpointsExposeExactGroups(t *testing.T) {
 	sh, _, _ := newTestSheet(t)
 	ws := wsserver.New(wsserver.Config{})
-	registerStateHandler(ws, sh, 1_700_000_000_000, newAgentMdStore())
+	registerStateHandler(ws, sh, 1_700_000_000_000, newAgentMdStore(), agentregistry.New(filepath.Join(t.TempDir(), "agents.json")))
 	registerSelectHandler(ws)
 	httpServer := httptest.NewServer(ws.Handler())
 	defer httpServer.Close()

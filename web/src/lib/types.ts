@@ -270,10 +270,14 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
     }
     const idle = n.state === 'running' ? formatDuration(idleSecs) : '0s';
     const progressState = n.state === 'running' || n.state === 'subsession_running';
+    const reportedPctRaw = Math.max(0, Math.min(100, n.progressPercent ?? 0));
+    const completed = reportedPctRaw >= 100;
     let progress: ProgressView | null = null;
-    if (progressState && n.progressReportedAt && !n.progressSkipped && !(n.progressPaused ?? false)) {
+    // A completed (100%) report stays visible even while the session is
+    // paused (central marks 100% reports as paused), so "任务完成" is shown.
+    if (progressState && n.progressReportedAt && !n.progressSkipped && (!(n.progressPaused ?? false) || completed)) {
         const now = nowSecs ?? Math.floor(Date.now() / 1000);
-        const pct = Math.max(0, Math.min(100, n.progressPercent ?? 0));
+        const pct = reportedPctRaw;
         const reported = Math.max(0, n.remainingSeconds ?? 0);
         const elapsed = Math.max(0, now - n.progressReportedAt);
         const remaining = Math.max(0, reported - elapsed);
@@ -283,7 +287,7 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
             reportedPct: pct,
             projectedPct,
             remaining,
-            completed: pct >= 100,
+            completed,
             over: remaining <= 0 || projectedPct >= 100,
         };
     }

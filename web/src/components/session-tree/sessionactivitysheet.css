@@ -129,62 +129,39 @@
     text-overflow: ellipsis;
     max-width: 100%;
 }
-/* 进度段：三层条（底=100% 背景，顶=汇报进度，中=灰、按预估时长线性生长）+ 倒计时。
-   方形两头、总宽 50px（约原 2/3）。单独占第二行，用 max-height 过渡让整表行
-   高在 0.5s 内平滑展开/收回。 */
-.wg-progress-bar {
-    position: relative;
-    display: block;
-    width: 100px;
-    height: 2px;
-    background: var(--border);
-    overflow: hidden;
-}
-.wg-progress-mid {
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    background: oklch(0.7 0 0 / 0.4);
-    transition: width 0.5s ease;
-}
-.wg-progress-top {
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    background: oklch(0.68 0.2 235);
-    transition: width 0.5s ease;
-}
-.wg-progress-seg {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
+/* 进度模块：矩阵 + 文案同一 inline-flex 容器内对齐，矩阵在文字高度内真正
+   居中；矩阵为整数 1px×1px 网格 + 1px 间距，设备像素对齐不产生模糊。 */
+.wg-progress-block {
+    display: inline-flex;
+    align-items: center;
     gap: 2px;
-    line-height: 1.2;
+}
+.wg-mx {
+    display: inline-grid;
+    grid-template-columns: repeat(15, 1px);
+    grid-template-rows: repeat(4, 1px);
+    grid-auto-flow: column;
+    gap: 1px;
+}
+.wg-mx-cell {
+    display: block;
+    width: 1px;
+    height: 1px;
+}
+.wg-mx-cell-base {
+    background: color-mix(in srgb, oklch(0.72 0.18 145) 22%, transparent);
+}
+.wg-mx-cell-mid {
+    background: color-mix(in srgb, oklch(0.72 0.18 145) 50%, transparent);
+}
+.wg-mx-cell-top {
+    background: oklch(0.72 0.18 145);
+}
+.wg-mx.dimmed {
+    opacity: 0.5;
 }
 .wg-progress-caption {
     color: var(--muted-foreground);
-}
-.wg-progress-seg.paused {
-    opacity: 0.5;
-}
-.wg-progress-seg.paused .wg-progress-mid {
-    transition: none;
-}
-.wg-progress-seg.over {
-    opacity: 0.5;
-}
-.wg-progress-seg.over .wg-progress-mid {
-    transition: none;
-}
-.part-meta-progress-wrap {
-    max-height: 0;
-    overflow: hidden;
-    transition: max-height 0.5s ease;
-}
-.part-meta-progress-wrap.open {
-    max-height: 32px;
 }
 
 /* 空态 */

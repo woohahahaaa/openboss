@@ -5,7 +5,7 @@
 //  本文件负责拼 JSX、展开/折叠、编辑弹窗。
 // ============================================================================
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { SheetNode } from '@/lib/types';
 import { formatCountdown, metaLineParts, nodeStatus } from '@/lib/types';
 import { SessionEditModal, type SessionEditUpdates } from '@/components/modals/SessionEditModal';
@@ -41,7 +41,7 @@ function MatrixBar({ reported, projected, dimmed }: MatrixBarProps) {
     const total = MATRIX_COLS * MATRIX_ROWS;
     const topN = Math.round((total * reported) / 100);
     const midN = Math.round((total * projected) / 100);
-    const cells: React.ReactNode[] = [];
+    const cells: ReactNode[] = [];
     for (let i = 0; i < total; i++) {
         const cls = i < topN ? 'wg-mx-cell-top' : i < midN ? 'wg-mx-cell-mid' : 'wg-mx-cell-base';
         cells.push(<span key={i} className={`wg-mx-cell ${cls}`} />);
@@ -130,15 +130,17 @@ export function SessionTree({
                                 <div className="part-meta">
                                     {meta.progress ? (
                                         <>
-                                            <MatrixBar
-                                                reported={meta.progress.reportedPct}
-                                                projected={meta.progress.projectedPct}
-                                                dimmed={meta.progress.over}
-                                            />
-                                            <span className="wg-progress-caption">
-                                                {meta.progress.completed
-                                                    ? '任务完成'
-                                                    : `预计完成: ${formatCountdown(meta.progress.remaining)}`}
+                                            <span className="wg-progress-block">
+                                                <MatrixBar
+                                                    reported={meta.progress.reportedPct}
+                                                    projected={meta.progress.projectedPct}
+                                                    dimmed={meta.progress.over}
+                                                />
+                                                <span className="wg-progress-caption">
+                                                    {meta.progress.completed
+                                                        ? '任务完成'
+                                                        : `预计完成: ${formatCountdown(meta.progress.remaining)}`}
+                                                </span>
                                             </span>
                                         </>
                                     ) : (

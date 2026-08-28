@@ -65,6 +65,18 @@ func scanProgressRemindersOnce(sh *sheet.Sheet, sender reminder.Sender, now, rem
 		default:
 			continue
 		}
+		// A 100% report means the task is really done: if the poll/send path
+		// missed stopping it (e.g. the report landed while another eye was
+		// selected), stop it here as the polling fallback. Completed sessions
+		// are never prompted again.
+		if root.ProgressPercent >= 100 {
+			if root.State != sheet.StateStopped {
+				sh.Stop(root.SessionID, now)
+				recordSessionActivity(sessLog, sh, reminderLimit, root.SessionID, activitylog.ActionSessionStopped,
+					"轮询发现任务进度 100%：自动将任务状态置为 stop")
+			}
+			continue
+		}
 		if root.ProgressAnchorAt == 0 || now-root.ProgressAnchorAt < remindSec {
 			continue
 		}

@@ -1,0 +1,177 @@
+package app
+
+import (
+	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"strings"
+
+	"github.com/woohahahaaa/wogo/central/internal/installer"
+	"github.com/woohahahaaa/wogo/central/internal/operatoragent"
+	"github.com/woohahahaaa/wogo/central/internal/wsserver"
+)
+
+// registerAgentControlHandlers wires the per-agent process-control endpoints
+// and the manifest-driven uninstall/update endpoints:
+//
+//	POST /api/agent/operate   {"agent","action":"restart"|"terminate"}
+//	POST /api/agent/uninstall {"agent"}   → uninstall via the installed manifest
+//	POST /api/agent/update    {"agent"}   → uninstall old + install latest
+//
+// Capabilities come from the operator registry (Capabilities()): an agent
+// without the "restart"/"terminate" capability rejects the action so the UI
+// can never trigger an unsupported operation.
+func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...interface{})) {
+	ws.RegisterHandler("/api/agent/operate", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Agent  string `json:"agent"`
+			Action string `json:"action"` // "restart" | "terminate"
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "bad body")
+			return
+		}
+		if req.Agent == "" || (req.Action != "restart" && req.Action != "terminate") {
+			writeJSONError(w, http.StatusBadRequest, "agent and action (restart|terminate) required")
+			return
+		}
+		op := operatoragent.New(req.Agent, installer.DefaultRunner(), log.New(io.Discard, "", 0))
+		if op == nil {
+			writeJSONError(w, http.StatusNotFound, "no operator for agent")
+			return
+		}
+		cap := operatoragent.CapRestart
+		if req.Action == "terminate" {
+			cap = operatoragent.CapTerminate
+		}
+		supported := false
+		for _, c := range op.Capabilities() {
+			if c == cap {
+				supported = true
+				break
+			}
+		}
+		if !supported {
+			writeJSONError(w, http.StatusBadRequest, "agent does not support "+req.Action)
+			return
+		}
+		var err error
+		if req.Action == "restart" {
+			err = op.Restart(r.Context())
+		} else {
+			err = op.Terminate(r.Context())
+		}
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": req.Action + " 指令已执行"})
+	})
+
+	ws.RegisterHandler("/api/agent/uninstall", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Agent string `json:"agent"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Agent == "" {
+			writeJSONError(w, http.StatusBadRequest, "agent required")
+			return
+		}
+		in, inErr := gatherInstallInputs()
+		if inErr != nil {
+			writeJSONError(w, http.StatusInternalServerError, pluginErrorText(inErr))
+			return
+		}
+		plan, err := installer.BuildUninstallPlan(in, req.Agent)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, pluginErrorText(err))
+			return
+		}
+		backupDir, err := installer.ApplyUninstall(plan)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		resp := map[string]any{
+			"ok":      true,
+			"message": "插件已卸载",
+		}
+		if backupDir != "" {
+			resp["backupDir"] = backupDir
+			resp["message"] = "插件已卸载（原文件备份于 " + backupDir + "）"
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	})
+
+	ws.RegisterHandler("/api/agent/update", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Agent string `json:"agent"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Agent == "" {
+			writeJSONError(w, http.StatusBadRequest, "agent required")
+			return
+		}
+		in, inErr := gatherInstallInputs()
+		if inErr != nil {
+			writeJSONError(w, http.StatusInternalServerError, pluginErrorText(inErr))
+			return
+		}
+		// Update = uninstall via the installed manifest, then install the
+		// latest manifest the repo ships.
+		newVersion, err := updateAgentToLatest(in, req.Agent)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, pluginErrorText(err))
+			return
+		}
+		resp := map[string]any{"ok": true, "message": "已更新至 " + newVersion}
+		if plan, planErr := installer.BuildPlan(in, req.Agent); planErr == nil &&
+			plan.Manifest.Restart != nil && plan.Manifest.Restart.Process != "" {
+			var logBuf strings.Builder
+			restartErr := installer.RestartDeclared(installer.DefaultRunner(), log.New(&logBuf, "", 0), plan.Manifest.Restart.Process)
+			if restartErr != nil {
+				resp["warning"] = "安装成功但重启 " + plan.Manifest.Restart.Process + " 失败: " + restartErr.Error()
+			} else if msg := strings.TrimSpace(logBuf.String()); msg != "" {
+				resp["warning"] = msg
+			}
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	})
+}
+
+// updateAgentToLatest uninstalls the agent's currently installed plugin using
+// its on-disk manifest and then applies the latest manifest from the repo.
+func updateAgentToLatest(in installer.DetectInput, agent string) (string, error) {
+	// Uninstall from the current (installed) manifest first so old-version
+	// operations that the latest manifest no longer carries are still undone.
+	plan, err := installer.BuildUninstallPlan(in, agent)
+	if err != nil {
+		return "", err
+	}
+	if _, err := installer.ApplyUninstall(plan); err != nil {
+		return "", err
+	}
+	newPlan, err := installer.BuildPlan(in, agent)
+	if err != nil {
+		return "", err
+	}
+	if err := installer.ApplyManifest(newPlan); err != nil {
+		return "", err
+	}
+	return newPlan.Manifest.Version, nil
+}
