@@ -5,15 +5,54 @@ import (
 	"net/http"
 
 	"github.com/woohahahaaa/wogo/central/internal/agentregistry"
+	"github.com/woohahahaaa/wogo/central/internal/installer"
 	"github.com/woohahahaaa/wogo/central/internal/wsserver"
 )
 
 // registerAgentRegistryHandlers wires the added-agent registry endpoints:
 //
-//	GET  /api/agent/registry        → list of added agent names
-//	POST /api/agent/registry/add    → {"agent": "opencode"} (idempotent)
-//	POST /api/agent/registry/remove → {"agent": "opencode"} → error when absent
+//	GET  /api/agent/registry         → list of added agent names
+//	POST /api/agent/registry/add     → {"agent": "opencode"} (idempotent)
+//	POST /api/agent/registry/remove  → {"agent": "opencode"} → error when absent
+//	GET  /api/agent/catalog          → installable agents from the EYE bundle
+//
+// The catalog scans the EYE directory's manifest folders (installer's
+// SupportedAgents) so the install wizard can list what is installable and at
+// what version.
 func registerAgentRegistryHandlers(ws *wsserver.Server, reg *agentregistry.Registry) {
+	ws.RegisterHandler("/api/agent/catalog", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		in, inErr := gatherInstallInputs()
+		if inErr != nil {
+			_ = json.NewEncoder(w).Encode(map[string]any{"agents": []any{}, "error": pluginErrorText(inErr)})
+			return
+		}
+		names, err := installer.SupportedAgents(in)
+		if err != nil {
+			_ = json.NewEncoder(w).Encode(map[string]any{"agents": []any{}, "error": pluginErrorText(err)})
+			return
+		}
+		entries := make([]map[string]any, 0, len(names))
+		for _, name := range names {
+			dir, dirErr := installer.AgentDir(in, name)
+			version := ""
+			if dirErr == nil {
+				if m, loadErr := installer.LoadManifest(dir); loadErr == nil {
+					version = m.Version
+				}
+			}
+			entries = append(entries, map[string]any{
+				"agent":   name,
+				"version": version,
+			})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"agents": entries})
+	})
 	ws.RegisterHandler("/api/agent/registry", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", http.MethodGet)

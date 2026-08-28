@@ -77,7 +77,13 @@ func scanProgressRemindersOnce(sh *sheet.Sheet, sender reminder.Sender, now, rem
 			}
 			continue
 		}
-		if root.ProgressAnchorAt == 0 || now-root.ProgressAnchorAt < remindSec {
+		// The next prompt fires at the earlier of the reminder interval and
+		// the agent's own remaining-time estimate: whichever comes first.
+		wait := remindSec
+		if root.RemainingSeconds > 0 && root.RemainingSeconds < wait {
+			wait = root.RemainingSeconds
+		}
+		if root.ProgressAnchorAt == 0 || now-root.ProgressAnchorAt < wait {
 			continue
 		}
 		text := renderProgressText(tpl, remindSec, root.ProgressPercent, root.ProgressReportedAt, now)

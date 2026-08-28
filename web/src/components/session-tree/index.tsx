@@ -128,9 +128,14 @@ export function SessionTree({
                                     </span>
                                 </span>
                                 <div className="part-meta">
-                                    {meta.progress ? (
-                                        <>
-                                            <span className="wg-progress-block">
+                                    <span className={`wg-status-text${meta.progress ? ' hidden' : ''}`}>
+                                        {meta.statusLine}
+                                    </span>
+                                    <span
+                                        className={`wg-progress-block${meta.progress ? ' visible' : ''}`}
+                                    >
+                                        {meta.progress ? (
+                                            <>
                                                 <MatrixBar
                                                     reported={meta.progress.reportedPct}
                                                     projected={meta.progress.projectedPct}
@@ -141,11 +146,9 @@ export function SessionTree({
                                                         ? '任务完成'
                                                         : `预计完成: ${formatCountdown(meta.progress.remaining)}`}
                                                 </span>
-                                            </span>
-                                        </>
-                                    ) : (
-                                        meta.statusLine
-                                    )}
+                                            </>
+                                        ) : null}
+                                    </span>
                                     {meta.tail}
                                 </div>
                             </div>

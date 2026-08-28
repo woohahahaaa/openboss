@@ -131,10 +131,22 @@
 }
 /* 进度模块：矩阵 + 文案同一 inline-flex 容器内对齐，矩阵在文字高度内真正
    居中；矩阵为整数 1px×1px 网格 + 1px 间距，设备像素对齐不产生模糊。 */
+/* 进度替换状态文字：进度模块恒渲染在 running 字段之后（占位稳定），平时
+   display:none；需要出现时隐藏状态文字、显示进度模块，二者同占位不跳动。 */
+.wg-status-text {
+    display: inline;
+}
+.wg-status-text.hidden {
+    display: none;
+}
 .wg-progress-block {
+    display: none;
+}
+.wg-progress-block.visible {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
+    gap: 4px;
+    vertical-align: middle;
 }
 .wg-mx {
     display: inline-grid;
@@ -149,13 +161,13 @@
     height: 1px;
 }
 .wg-mx-cell-base {
-    background: color-mix(in srgb, oklch(0.72 0.18 145) 22%, transparent);
+    background: var(--border);
 }
 .wg-mx-cell-mid {
-    background: color-mix(in srgb, oklch(0.72 0.18 145) 50%, transparent);
+    background: oklch(1 0 0);
 }
 .wg-mx-cell-top {
-    background: oklch(0.72 0.18 145);
+    background: var(--primary);
 }
 .wg-mx.dimmed {
     opacity: 0.5;

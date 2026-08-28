@@ -23,6 +23,46 @@ import (
 // without the "restart"/"terminate" capability rejects the action so the UI
 // can never trigger an unsupported operation.
 func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...interface{})) {
+	ws.RegisterHandler("/api/agent/status", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		agent := r.URL.Query().Get("agent")
+		if agent == "" {
+			writeJSONError(w, http.StatusBadRequest, "agent required")
+			return
+		}
+		in, inErr := gatherInstallInputs()
+		if inErr != nil {
+			writeJSONError(w, http.StatusInternalServerError, pluginErrorText(inErr))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		inst, _ := installer.CheckInstalled(in, agent)
+		// Per-step applied status from the latest manifest (used by the
+		// install wizard's 已安装/未完成 column).
+		steps := []map[string]any{}
+		if plan, err := installer.BuildPlan(in, agent); err == nil {
+			done := installer.CheckOpsApplied(plan.Ops)
+			for i, op := range plan.Ops {
+				steps = append(steps, map[string]any{
+					"op":   op.Op,
+					"path": op.DstAbs,
+					"done": done[i],
+				})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"installed":   inst.Found,
+			"nameOK":      inst.NameOK,
+			"version":     inst.Version,
+			"installPath": inst.InstallPath,
+			"steps":       steps,
+		})
+	})
+
 	ws.RegisterHandler("/api/agent/operate", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)

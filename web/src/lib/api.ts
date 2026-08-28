@@ -747,8 +747,6 @@ export async function processControl(
     }
 }
 
-// --- Added-agent registry & per-agent operations ---------------------------
-
 /** GET /api/agent/registry — the agents the user has added to the sidebar. */
 export async function fetchAgentRegistry(): Promise<string[]> {
     try {
@@ -758,6 +756,52 @@ export async function fetchAgentRegistry(): Promise<string[]> {
         return data.agents ?? [];
     } catch {
         return [];
+    }
+}
+
+/** One installable agent as reported by /api/agent/catalog. */
+export interface AgentCatalogEntry {
+    agent: string;
+    version?: string;
+}
+
+/** GET /api/agent/catalog — the agents installable from the EYE bundle. */
+export async function fetchAgentCatalog(): Promise<AgentCatalogEntry[]> {
+    try {
+        const res = await fetch('/api/agent/catalog', { cache: 'no-store' });
+        if (!res.ok) return [];
+        const data = (await res.json()) as { agents?: AgentCatalogEntry[] };
+        return data.agents ?? [];
+    } catch {
+        return [];
+    }
+}
+
+/** One install-step verification result from /api/agent/status. */
+export interface AgentStepStatus {
+    op: string;
+    path?: string;
+    done: boolean;
+}
+
+export interface AgentInstallStatus {
+    installed: boolean;
+    nameOK?: boolean;
+    version?: string;
+    installPath?: string;
+    steps: AgentStepStatus[];
+}
+
+/** GET /api/agent/status?agent=... — installed state + per-step applied flags. */
+export async function fetchAgentStatus(agent: string): Promise<AgentInstallStatus | null> {
+    try {
+        const res = await fetch(`/api/agent/status?agent=${encodeURIComponent(agent)}`, {
+            cache: 'no-store',
+        });
+        if (!res.ok) return null;
+        return (await res.json()) as AgentInstallStatus;
+    } catch {
+        return null;
     }
 }
 
