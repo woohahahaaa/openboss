@@ -21,7 +21,7 @@ const KIND_LABELS: Record<DebugEventKind, string> = {
 };
 
 function formatTime(ts: number): string {
-    return new Date(ts * 1000).toLocaleTimeString('zh-CN', { hour12: false });
+    return new Date(ts).toLocaleTimeString('zh-CN', { hour12: false });
 }
 
 function directionLabel(e: DebugEvent): { text: string; cls: string } {

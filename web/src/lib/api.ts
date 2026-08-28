@@ -468,6 +468,7 @@ const DEBUG_BUFFER_CAP = 1000;
 /** How many events to request for the initial seed and the polling fallback. */
 const DEBUG_POLL_LIMIT = 500;
 const DEBUG_POLL_INTERVAL_MS = 2000;
+const DEBUG_CONNECT_TIMEOUT_MS = 8000;
 
 interface UseDebugStreamResult {
     events: DebugEvent[];
@@ -535,6 +536,7 @@ export function useDebugStream(enabled: boolean): UseDebugStreamResult {
     const socketRef = useRef<WebSocket | null>(null);
     const pollRef = useRef<number | null>(null);
     const reconnectRef = useRef<number | null>(null);
+    const connectGuardRef = useRef<number | null>(null);
     const retryRef = useRef(0);
 
     const push = useCallback((event: DebugEvent): void => {
@@ -584,6 +586,10 @@ export function useDebugStream(enabled: boolean): UseDebugStreamResult {
             if (reconnectRef.current !== null) {
                 window.clearTimeout(reconnectRef.current);
                 reconnectRef.current = null;
+            }
+            if (connectGuardRef.current !== null) {
+                window.clearTimeout(connectGuardRef.current);
+                connectGuardRef.current = null;
             }
         };
 
@@ -645,8 +651,20 @@ export function useDebugStream(enabled: boolean): UseDebugStreamResult {
                 return;
             }
             socketRef.current = ws;
+            connectGuardRef.current = window.setTimeout(() => {
+                if (socketRef.current !== ws) return;
+                try {
+                    ws.close();
+                } catch {
+                    // onclose owns reconnection.
+                }
+            }, DEBUG_CONNECT_TIMEOUT_MS);
             ws.onopen = (): void => {
                 if (cancelled || socketRef.current !== ws) return;
+                if (connectGuardRef.current !== null) {
+                    window.clearTimeout(connectGuardRef.current);
+                    connectGuardRef.current = null;
+                }
                 retryRef.current = 0;
                 setStatus('live');
             };
