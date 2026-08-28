@@ -102,7 +102,7 @@ import (
 )
 
 // Version is the WOGO Central version, reported by `wogo version` and the menu.
-const Version = "0.10.0"
+const Version = "0.11.0"
 
 type eyeHookPayload struct {
 	EventName      string `json:"hook_event_name"`
@@ -1246,6 +1246,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// 6. Reminder queue, fed by the poller, sending through the eye.
 	sender := &wsSender{ws: ws, logf: logf}
 	rmdq := reminder.NewWithTemplate(sender, sh, cfg.ReminderLimit, cfg.ReminderText, logf)
+	rmdq.SetStopTool(ws.StopToolName())
 	rmdq.SetDecisionRecorder(rtStore)
 	rmdq.SetActivityRecorder(sessLog)
 	// Global monitoring gate: while the switch is off, in-flight queued
@@ -1465,7 +1466,7 @@ func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64
 				agents[agent] = stateAgent(ws, sh, versions, agent)
 			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents, "bootedAtMs": bootedAtMs})
+		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents, "bootedAtMs": bootedAtMs, "bossTools": ws.SystemToolNames()})
 	})
 }
 

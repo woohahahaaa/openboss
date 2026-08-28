@@ -393,6 +393,60 @@ func (s *Server) Eyes() []string {
 	return out
 }
 
+// SystemToolNames returns the deduped "tools.*" names (without the "tools."
+// prefix) declared across all connected eyes' abilities — the real tool names
+// the agents can call (e.g. boss_stop, boss_progress). Used to render
+// %boss_stop% in reminder templates and to drive the UI's command-tag
+// recognition, so renaming a tool in the plugin code propagates everywhere
+// without a hardcoded string. Falls back to ["boss_stop"] when nothing is
+// connected yet.
+func (s *Server) SystemToolNames() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	seen := make(map[string]bool)
+	var out []string
+	for _, list := range s.active {
+		for _, c := range list {
+			if c.register == nil {
+				continue
+			}
+			for _, a := range c.register.Abilities {
+				name, ok := strings.CutPrefix(a, "tools.")
+				if !ok || name == "" || seen[name] {
+					continue
+				}
+				seen[name] = true
+				out = append(out, name)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return []string{"boss_stop"}
+	}
+	return out
+}
+
+// StopToolName picks the stop-tool name from SystemToolNames: the exact
+// "boss_stop" when present, else the first name containing "stop", else the
+// first entry, else the default. This is what %boss_stop% renders to.
+func (s *Server) StopToolName() string {
+	names := s.SystemToolNames()
+	for _, n := range names {
+		if n == "boss_stop" {
+			return n
+		}
+	}
+	for _, n := range names {
+		if strings.Contains(n, "stop") {
+			return n
+		}
+	}
+	if len(names) > 0 {
+		return names[0]
+	}
+	return "boss_stop"
+}
+
 // EyeSummary holds the TUI-renderable info for one eye connection.
 type EyeSummary struct {
 	Agent         string                `json:"agent"`

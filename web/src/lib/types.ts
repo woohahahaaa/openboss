@@ -140,6 +140,10 @@ export interface CentralState {
     eye?: EyeSummary;
     /** Epoch-ms of Central's last boot; changes on every restart. */
     bootedAtMs?: number;
+    /** Real "tools.*" names declared by connected eyes (e.g. boss_stop,
+     *  boss_progress) — drives the prompt-editor command tags without a
+     *  hardcoded list, so a plugin-side tool rename propagates here. */
+    bossTools?: string[];
 }
 
 // --- Derived UI model -------------------------------------------------------

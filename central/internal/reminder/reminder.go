@@ -71,6 +71,9 @@ type Queue struct {
 	logf      Logger
 	decisions DecisionRecorder
 	activity  activitylog.Recorder
+	// stopTool is the name substituted for %boss_stop in the reminder text;
+	// defaults to "boss_stop" (see SetStopTool).
+	stopTool string
 	// monitorEnabled, when non-nil, is the global monitoring gate (monitor
 	// package): while it reports false, dequeued reminders are dropped instead
 	// of dispatched. nil means monitoring is always on.
@@ -89,6 +92,18 @@ type retryState struct {
 	retryAt  time.Time
 }
 
+// SetStopTool overrides the name substituted for %boss_stop in reminder
+// text. Pass "" to restore the default "boss_stop".
+func (q *Queue) SetStopTool(name string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if name == "" {
+		q.stopTool = "boss_stop"
+		return
+	}
+	q.stopTool = name
+}
+
 // New constructs a Queue. limit is the per-session cap; pass <=0 to use 10.
 func New(sender Sender, sh SheetAPI, limit int, logf Logger) *Queue {
 	return NewWithTemplate(sender, sh, limit, "", logf)
@@ -104,14 +119,15 @@ func NewWithTemplate(sender Sender, sh SheetAPI, limit int, tpl string, logf Log
 		limit = 10
 	}
 	return &Queue{
-		sender:  sender,
-		sheet:   sh,
-		limit:   limit,
-		tpl:     tpl,
-		logf:    logf,
-		pending: make(map[string]bool),
-		retries: make(map[string]retryState),
-		wakeCh:  make(chan struct{}, 1),
+		sender:    sender,
+		sheet:     sh,
+		limit:     limit,
+		tpl:       tpl,
+		logf:      logf,
+		stopTool:  "boss_stop",
+		pending:   make(map[string]bool),
+		retries:   make(map[string]retryState),
+		wakeCh:    make(chan struct{}, 1),
 		now:     time.Now,
 	}
 }
@@ -251,7 +267,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 		q.recordActivity(sessionID, activitylog.ActionTimeoutNoActivity, activitylog.ResultNone, "")
 	}
 
-	text := ReminderText(q.tpl, node.QuietSeconds, nextCount, q.limit, "none")
+	text := ReminderText(q.tpl, node.QuietSeconds, nextCount, q.limit, "none", q.stopTool)
 
 	// The eye duplicate-guard window: no further reminder for this session
 	// may be executed before now + the session's own quiet threshold. The
@@ -343,10 +359,11 @@ func (q *Queue) clearFailure(sessionID string) {
 
 // ReminderText renders the reminder body from tpl. Each placeholder is
 // substituted independently: %min (quiet minutes), %cnt (current reminder
-// count), %max (per-session limit), %abort (aborted-sessions list). A tpl
-// with none of these is preserved verbatim. An empty tpl uses the canonical
-// wording. Exposed for tests and so other surfaces can reuse the rendering.
-func ReminderText(tpl string, quietSec, remindedCount, limit int, aborted string) string {
+// count), %max (per-session limit), %abort (aborted-sessions list),
+// %boss_stop (the stop-tool name, defaulting to "boss_stop"). A tpl with none
+// of these is preserved verbatim. An empty tpl uses the canonical wording.
+// Exposed for tests and so other surfaces can reuse the rendering.
+func ReminderText(tpl string, quietSec, remindedCount, limit int, aborted string, stopTool ...string) string {
 	minutes := quietSec / 60
 	if minutes < 1 {
 		minutes = 1
@@ -357,10 +374,15 @@ func ReminderText(tpl string, quietSec, remindedCount, limit int, aborted string
 	if aborted == "" {
 		aborted = "none"
 	}
+	stopName := "boss_stop"
+	if len(stopTool) > 0 && stopTool[0] != "" {
+		stopName = stopTool[0]
+	}
 	rendered := tpl
 	rendered = strings.ReplaceAll(rendered, "%min", strconv.Itoa(minutes))
 	rendered = strings.ReplaceAll(rendered, "%cnt", strconv.Itoa(remindedCount))
 	rendered = strings.ReplaceAll(rendered, "%max", strconv.Itoa(limit))
 	rendered = strings.ReplaceAll(rendered, "%abort", aborted)
+	rendered = strings.ReplaceAll(rendered, "%boss_stop", stopName)
 	return rendered
 }

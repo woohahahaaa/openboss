@@ -2,6 +2,7 @@ import {
     useCallback,
     useEffect,
     useLayoutEffect,
+    useMemo,
     useRef,
     useState,
 } from 'react';
@@ -78,16 +79,33 @@ const PLACEHOLDERS: Placeholder[] = [
         description: '本轮因达到上限被中止的会话 ID 列表',
         colorClass: 'wg-ph-4',
     },
-];
-
-const COMMAND_TOKENS: CommandToken[] = [
     {
-        code: 'boss_stop',
-        description: '停止本轮静默监控。Agent 调用此工具后，中央不再向此会话发送提醒；下次用户活动自动恢复。',
+        code: '%boss_stop',
+        label: '停止监控工具',
+        description: '替换为系统当前真实的停止工具名（如 boss_stop，后续改名自动联动）',
+        colorClass: 'wg-ph-1',
     },
 ];
 
-function renderHighlighted(text: string): React.ReactNode[] {
+const DEFAULT_COMMANDS: string[] = ['boss_stop'];
+
+// System commands are recognised purely for visual feedback in the editor;
+// the server does not substitute them. The canonical spelliings come from the
+// connected eyes' real tool names (state.bossTools), so a tool rename in the
+// plugin code propagates here without a hardcoded list; matching is
+// case-insensitive and the original casing is preserved.
+function commandTokens(names: string[] | undefined): CommandToken[] {
+    const list = names && names.length > 0 ? names : DEFAULT_COMMANDS;
+    return list.map((name) => ({
+        code: name,
+        description:
+            name === 'boss_stop'
+                ? '停止本轮静默监控。Agent 调用此工具后，中央不再向此会话发送提醒；下次用户活动自动恢复。'
+                : `系统命令 ${name}。调用后由 OpenBoss Central 处理。`,
+    }));
+}
+
+function renderHighlighted(text: string, commands: CommandToken[]): React.ReactNode[] {
     const nodes: React.ReactNode[] = [];
     const push = (content: React.ReactNode, className?: string) => {
         nodes.push(
@@ -104,7 +122,7 @@ function renderHighlighted(text: string): React.ReactNode[] {
     const matchPlaceholder = (pos: number): Placeholder | null =>
         PLACEHOLDERS.find((p) => text.startsWith(p.code, pos)) ?? null;
     const matchCommand = (pos: number): { token: CommandToken; matched: string } | null => {
-        for (const c of COMMAND_TOKENS) {
+        for (const c of commands) {
             const slice = text.substring(pos, pos + c.code.length);
             if (slice.length === c.code.length && slice.toLowerCase() === c.code.toLowerCase()) {
                 return { token: c, matched: slice };
@@ -140,7 +158,7 @@ interface SettingsModalProps {
     onClose: () => void;
 }
 
-export function SettingsModal({ state: _state, onClose }: SettingsModalProps) {
+export function SettingsModal({ state, onClose }: SettingsModalProps) {
     const [tab, setTab] = useState<Tab>('version');
     const [restarting, setRestarting] = useState(false);
     const [restartChoice, setRestartChoice] = useState(false);
@@ -191,7 +209,7 @@ export function SettingsModal({ state: _state, onClose }: SettingsModalProps) {
                             />
                         )}
                         {tab === 'config' && <ConfigPanel />}
-                        {tab === 'prompt' && <PromptPanel />}
+                        {tab === 'prompt' && <PromptPanel state={state} />}
                         {tab === 'runtime' && <RuntimeLogPanel />}
                     </div>
                 </div>
@@ -499,6 +517,7 @@ function HighlightedTextarea({
     rows,
     placeholder,
     disabled,
+    systemCommands,
 }: {
     id?: string;
     value: string;
@@ -506,7 +525,9 @@ function HighlightedTextarea({
     rows?: number;
     placeholder?: string;
     disabled?: boolean;
+    systemCommands?: string[];
 }) {
+    const commands = useMemo(() => commandTokens(systemCommands), [systemCommands]);
     const overlayRef = useRef<HTMLDivElement | null>(null);
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -534,7 +555,7 @@ function HighlightedTextarea({
     return (
         <div className="wg-hl-wrap">
             <div ref={overlayRef} className="wg-hl-overlay" aria-hidden="true">
-                {renderHighlighted(value)}
+                {renderHighlighted(value, commands)}
             </div>
             <textarea
                 ref={textareaRef}
@@ -552,10 +573,14 @@ function HighlightedTextarea({
     );
 }
 
-function PromptPanel() {
+function PromptPanel({ state }: { state: CentralState | null }) {
     const { push } = useNotifications();
     const [text, setText] = useState<string | null>(null);
     const [msg, setMsg] = useState('');
+    const commands = useMemo(
+        () => commandTokens(state?.bossTools),
+        [state?.bossTools],
+    );
 
     const loadText = useCallback(() => {
         void fetchConfig().then((snap) => {
@@ -607,6 +632,7 @@ function PromptPanel() {
                     rows={20}
                     placeholder={ready ? '' : '加载中…'}
                     disabled={!ready}
+                    systemCommands={state?.bossTools}
                 />
                 <div className="wg-help">
                     每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义。
@@ -622,7 +648,7 @@ function PromptPanel() {
                         </div>
                     ))}
                     <div className="wg-ph-legend-section">系统命令</div>
-                    {COMMAND_TOKENS.map((c) => (
+                    {commands.map((c) => (
                         <div key={c.code} className="wg-ph-legend-row wg-ph-legend-row-cmd">
                             <span className="wg-tag-chip">{c.code}</span>
                             <span className="wg-ph-desc">{c.description}</span>
