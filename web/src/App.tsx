@@ -13,7 +13,7 @@ import { ProcessSwitchConfirmModal } from '@/components/modals/ProcessSwitchConf
 import { Broom } from 'lucide-react';
 import { fetchConfig } from '@/lib/api';
 import {
-    useCentralState,
+    useFrozenCentralState,
     useSelection,
     listAgents,
     findProcess,
@@ -21,6 +21,7 @@ import {
     snapshotForState,
 } from '@/lib/central';
 import { NotificationsProvider, useNotifications } from '@/lib/notifications';
+import { MonitorProvider } from '@/lib/monitor';
 import type { ProcessSummary, AgentInfo } from '@/lib/types';
 import { hostLabel } from '@/lib/types';
 
@@ -38,13 +39,17 @@ export function App() {
     }
     return (
         <NotificationsProvider>
-            <AppInner />
+            <MonitorProvider>
+                <AppInner />
+            </MonitorProvider>
         </NotificationsProvider>
     );
 }
 
 function AppInner() {
-    const { state, error, refresh } = useCentralState();
+    const { state, error, refresh, freezeAtSecs } = useFrozenCentralState();
+    const liveSecs = useTickSecs();
+    const nowSecs = freezeAtSecs ?? liveSecs;
     const { selection, select } = useSelection(state);
     const { push, clear: clearNotification, active: systemNotification, history } = useNotifications();
     const [modal, setModal] = useState<ModalKind>(null);
@@ -248,6 +253,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                 <SessionTree
                     flat={flat}
                     reminderLimit={reminderLimit}
+                    nowSecs={nowSecs}
                     onSaveSession={handleSaveSession}
                     onStopSession={handleStopSession}
                 />
@@ -275,3 +281,13 @@ const handleSelectAgent = (info: AgentInfo) => {
 }
 
 export default App;
+
+/** Current unix-seconds, refreshed every second via setInterval. */
+function useTickSecs(): number {
+    const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+    useEffect(() => {
+        const id = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+        return () => window.clearInterval(id);
+    }, []);
+    return now;
+}

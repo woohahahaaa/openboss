@@ -1,5 +1,5 @@
 // OpenCode host implementation of capability "get.session_info"
-// (EYE/Debug.md §3). Backed by the OpenCode SDK adapter; single-session fetches
+// (design docs/Debug.md §3). Backed by the OpenCode SDK adapter; single-session fetches
 // are enriched with the model from the session's most recent user message.
 
 import { getOpenCodeHostContext } from "../opencode-context.js";

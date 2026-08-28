@@ -373,6 +373,8 @@ export interface DebugEvent {
     readonly eyeID: string;
     readonly agent: string;
     readonly event: string;
+    /** Stable machine-readable semantic event type, e.g. "session.active.user". */
+    readonly type: string;
     readonly result: DebugEventResult;
     readonly detail: string;
 }
@@ -511,6 +513,7 @@ function normalizeDebugEvent(raw: unknown): DebugEvent | null {
         eyeID: typeof o.eyeID === 'string' ? o.eyeID : '',
         agent: typeof o.agent === 'string' ? o.agent : '',
         event: typeof o.event === 'string' ? o.event : '',
+        type: typeof o.type === 'string' ? o.type : '',
         result,
         detail: typeof o.detail === 'string' ? o.detail : '',
     };

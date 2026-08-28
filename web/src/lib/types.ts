@@ -19,6 +19,12 @@ export interface SheetNode {
     stoppedAt?: number;
     sickAt?: number;
     missingAt?: number;
+    /** Unix seconds of the latest boss_progress report; absent = never reported. */
+    progressReportedAt?: number;
+    /** Agent's own estimate of completion (0..100), from boss_progress. */
+    progressPercent?: number;
+    /** Agent's own estimate of remaining time in seconds, from boss_progress. */
+    remainingSeconds?: number;
     children?: SheetNode[];
 }
 
@@ -166,6 +172,17 @@ export function formatDuration(seconds: number): string {
     return `${h}h${m % 60 ? `${m % 60}min` : ''}`;
 }
 
+/** A seconds count as 天时分 ("2天3时5分"), omitting zero leading units. */
+export function formatRemaining(seconds: number): string {
+    if (seconds <= 0) return '0秒';
+    const days = Math.floor(seconds / 86400);
+    const hours = Math.floor((seconds % 86400) / 3600);
+    const mins = Math.floor((seconds % 3600) / 60);
+    if (days > 0) return `${days}天${hours}时${mins}分`;
+    if (hours > 0) return `${hours}时${mins}分`;
+    return `${mins}分`;
+}
+
 /** Local wall-clock time HH:MM for an epoch-ms timestamp. */
 export function formatStartTime(ms: number): string {
     const d = new Date(ms);
@@ -184,8 +201,12 @@ export function statusLabel(n: SheetNode): string {
  * running session already being reminded shows "reminding x/y" (count
  * against the cap). Idle time only accrues for running sessions; all other
  * authoritative lifecycle states freeze it at 0s.
+ *
+ * `nowSecs` overrides the wall-clock used for the `lastRemindedAt`-relative
+ * correction; pass a frozen timestamp to keep reminded sessions from ticking
+ * while global monitoring is off.
  */
-export function metaLine(n: SheetNode, reminderLimit: number): string {
+export function metaLine(n: SheetNode, reminderLimit: number, nowSecs?: number): string {
     let status = statusLabel(n);
     const reminding = n.state === 'running' && n.reminderedCount > 0;
     if (reminding) {
@@ -195,10 +216,17 @@ export function metaLine(n: SheetNode, reminderLimit: number): string {
     // fresh countdown instead of the age since the user's last message.
     let idleSecs = n.lastActivityAgo;
     if (n.state === 'running' && n.lastRemindedAt) {
-        idleSecs = Math.max(idleSecs, Math.floor(Date.now() / 1000) - n.lastRemindedAt);
+        const now = nowSecs ?? Math.floor(Date.now() / 1000);
+        idleSecs = Math.max(idleSecs, now - n.lastRemindedAt);
     }
     const idle = n.state === 'running' ? formatDuration(idleSecs) : '0s';
-    let line = `${status} | ${idle}/${formatDuration(n.quietSeconds)}`;
+    let statusLine = status;
+    if (n.progressReportedAt) {
+        const pct = n.progressPercent ?? 0;
+        const rem = n.remainingSeconds ?? 0;
+        statusLine = `${status} ${pct}% · 剩${formatRemaining(rem)}`;
+    }
+    let line = `${statusLine} | ${idle}/${formatDuration(n.quietSeconds)}`;
     if (n.model) {
         line += ` | ${n.model}`;
     }

@@ -143,6 +143,7 @@ func TestAppend_sanitizesAtBoundary(t *testing.T) {
 	l.Enable()
 	l.Append(DebugEvent{
 		SessionID: strings.Repeat("s", 500),
+		Type:      strings.Repeat("t", 100),
 		Detail:    "token=super-secret-raw",
 	})
 	events := l.List(0)
@@ -155,5 +156,53 @@ func TestAppend_sanitizesAtBoundary(t *testing.T) {
 	// truncateRunes keeps max runes plus a trailing ellipsis.
 	if runes := len([]rune(events[0].SessionID)); runes > 201 {
 		t.Fatalf("sessionID not truncated: %d runes", runes)
+	}
+	if runes := len([]rune(events[0].Type)); runes > 65 {
+		t.Fatalf("type not truncated: %d runes", runes)
+	}
+}
+
+// TestAppend_retainsType pins that the semantic event type survives the
+// capture boundary and round-trips through List.
+func TestAppend_retainsType(t *testing.T) {
+	l := New()
+	l.Enable()
+	l.Append(DebugEvent{Type: TypeSessionActiveUser, Event: "event.active"})
+	l.Append(DebugEvent{Type: TypeCmdSendMessage, Event: "send.message"})
+	l.Append(DebugEvent{})
+	events := l.List(0)
+	if len(events) != 3 {
+		t.Fatalf("events = %+v", events)
+	}
+	if events[2].Type != TypeSessionActiveUser || events[1].Type != TypeCmdSendMessage || events[0].Type != "" {
+		t.Fatalf("types = [%q %q %q], want [session.active.user cmd.send_message \"\"]",
+			events[2].Type, events[1].Type, events[0].Type)
+	}
+}
+
+// TestTypeEnumeration_isClosedAndUnique pins the closed event-type set: every
+// constant is non-empty, unique, and dot-namespaced so the web filter options
+// stay stable.
+func TestTypeEnumeration_isClosedAndUnique(t *testing.T) {
+	types := []string{
+		TypeSessionActiveUser, TypeSessionActiveTool, TypeSessionStop, TypeSessionAbort,
+		TypeSessionIdle, TypeSessionDeleted, TypeSessionCommand, TypeSessionInfo,
+		TypeSessionNotice, TypeSessionWaitingDecision, TypeFrameHeartbeat, TypeFrameRegister,
+		TypeFrameUnregister, TypeCmdSendMessage, TypeCmdAbort, TypeCmdOCSessionGet,
+		TypeResultOk, TypeResultError, TypeResultTimeout, TypeResultNotFound, TypeResultSkipped,
+		TypeDebugInfo, TypeVersionGate, TypeToolBoss, TypeToolBossStop, TypeConnOpen, TypeConnClosed,
+	}
+	seen := make(map[string]bool, len(types))
+	for _, tt := range types {
+		if tt == "" {
+			t.Fatal("empty type constant in the closed set")
+		}
+		if strings.Count(tt, ".") < 1 && tt != "version_gate" {
+			t.Fatalf("type %q is not dot-namespaced", tt)
+		}
+		if seen[tt] {
+			t.Fatalf("duplicate type constant %q", tt)
+		}
+		seen[tt] = true
 	}
 }

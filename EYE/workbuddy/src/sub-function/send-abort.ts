@@ -1,4 +1,4 @@
-// WorkBuddy host implementation of capability "send.abort" (EYE/Debug.md §3):
+// WorkBuddy host implementation of capability "send.abort" (design docs/Debug.md §3):
 // a stop command for a session. The run is deleted through the cbc --serve
 // control plane; the SSE subscription is (re)started so the run's terminal
 // events reach Central.

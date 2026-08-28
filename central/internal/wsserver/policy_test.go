@@ -180,6 +180,9 @@ func TestRegisterPolicy_rejectionCapturedInDebugLog(t *testing.T) {
 	if ev.Direction != debuglog.DirIn || ev.Result != debuglog.ResultFailure || ev.Event != "identity.mismatch" {
 		t.Fatalf("ev = %+v, want in/failure/identity.mismatch", ev)
 	}
+	if ev.Type != debuglog.TypeVersionGate {
+		t.Fatalf("ev.Type = %q, want %q", ev.Type, debuglog.TypeVersionGate)
+	}
 	if ev.Agent != "opencode" {
 		t.Fatalf("ev.Agent = %q, want opencode", ev.Agent)
 	}

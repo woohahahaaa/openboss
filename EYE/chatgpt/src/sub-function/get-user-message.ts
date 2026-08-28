@@ -1,5 +1,5 @@
 // ChatGPT host implementation of capability "get.user_message"
-// (EYE/Debug.md §3). UNSUPPORTED: ChatGPT exposes no API to read a
+// (design docs/Debug.md §3). UNSUPPORTED: ChatGPT exposes no API to read a
 // conversation's message bodies — transcripts live in app-private storage the
 // plugin cannot reach, so any fabricated message would be fake success
 // (Architecture.md §5). Only the conversation INDEX is readable (session ids

@@ -35,11 +35,11 @@ func TestSendToPairedEyeDeliversOnlyToPairedEye(t *testing.T) {
 	}
 	time.Sleep(150 * time.Millisecond)
 
-	if err := s.SendToPairedEye("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != nil {
+	if err := s.SendToPairedEye("S1", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", Type: "reminder", Content: "hi"}); err != nil {
 		t.Fatalf("SendToPairedEye: %v", err)
 	}
 
-	if got := readFrame(t, wsA, "paired eye b1"); got.Type != protocol.FrameRemind {
+	if got := readFrame(t, wsA, "paired eye b1"); got.Type != protocol.FrameSendMessage {
 		t.Fatalf("paired eye frame type = %q, want remind", got.Type)
 	}
 	expectSilence(t, wsB, "non-paired eye b2")
@@ -58,7 +58,7 @@ func TestSendToPairedEyeFallsBackToOneEye(t *testing.T) {
 		t.Fatal("selection failed")
 	}
 
-	if err := s.SendToPairedEye("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != ErrNoPairedEye {
+	if err := s.SendToPairedEye("S1", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", Type: "reminder", Content: "hi"}); err != ErrNoPairedEye {
 		t.Fatalf("SendToPairedEye error = %v, want ErrNoPairedEye", err)
 	}
 	expectSilence(t, wsA, "eye a")
@@ -81,7 +81,7 @@ func TestSendToPairedEyeFallsBackByDirectory(t *testing.T) {
 	// Session belongs to workspace /b, even though b1 registered first.
 	s.setDir("S1", "/b")
 
-	if err := s.SendToPairedEye("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != ErrNoPairedEye {
+	if err := s.SendToPairedEye("S1", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", Type: "reminder", Content: "hi"}); err != ErrNoPairedEye {
 		t.Fatalf("SendToPairedEye error = %v, want ErrNoPairedEye", err)
 	}
 	expectSilence(t, wsA, "workspace-a")

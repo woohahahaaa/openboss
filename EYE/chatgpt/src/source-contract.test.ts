@@ -6,10 +6,16 @@ import { describe, expect, test } from "bun:test";
 import { getSessionInfo } from "../../_source/sub-function/get-session-info.ts";
 import { getUserMessage } from "../../_source/sub-function/get-user-message.ts";
 import { getAgentMessage } from "../../_source/sub-function/get-agent-message.ts";
-import { sendPrompt } from "../../_source/sub-function/send-prompt.ts";
-import { sendReminder } from "../../_source/sub-function/send-reminder.ts";
+import { sendMessage } from "../../_source/sub-function/send-message.ts";
 import { sendAbort } from "../../_source/sub-function/send-abort.ts";
 import { notImplementedSource } from "../../_source/sub-function/contract.ts";
+import {
+  validateSessionInfoValue,
+  validateUserMessageValue,
+  validateAgentMessageValue,
+  validateSendMessageValue,
+  validateSendAbortValue,
+} from "../../_source/sub-function/contract.ts";
 import type { CapabilityContext } from "../../_source/sub-function/contract.ts";
 import { EyeManager } from "../../_source/manager.ts";
 import type { EyeIdentity } from "../../_source/manager.ts";
@@ -26,8 +32,7 @@ describe("canonical _source sub-functions", () => {
     expect(await getSessionInfo(ctx, { sessionID: "S1" })).toEqual(notImplementedSource());
     expect(await getUserMessage(ctx, { sessionID: "S1" })).toEqual(notImplementedSource());
     expect(await getAgentMessage(ctx, { sessionID: "S1" })).toEqual(notImplementedSource());
-    expect(await sendPrompt(ctx, { sessionID: "S1", parts: [{ type: "text", text: "x" }] })).toEqual(notImplementedSource());
-    expect(await sendReminder(ctx, { sessionID: "S1", text: "x" })).toEqual(notImplementedSource());
+    expect(await sendMessage(ctx, { sessionID: "S1", type: "test", content: "x" })).toEqual(notImplementedSource());
     expect(await sendAbort(ctx, { sessionID: "S1" })).toEqual(notImplementedSource());
   });
 
@@ -80,7 +85,7 @@ describe("canonical _source manager", () => {
     expect(socket.ofType(FRAME.OCSession)).toHaveLength(0);
   });
 
-  test("a remind routes to an unimplemented send.reminder and reports unsupported", async () => {
+  test("a send.message routes to an unimplemented send.message and reports unsupported", async () => {
     const socket = new FakeSocket();
     const timers = fakeTimers();
     const manager = new EyeManager({
@@ -92,17 +97,51 @@ describe("canonical _source manager", () => {
     manager.start();
     socket.open();
     socket.receive({
-      type: FRAME.Remind,
+      type: FRAME.SendMessage,
       id: "env-2",
       ts: NOW,
-      payload: { sessionID: "S1", text: "wake up", requestID: "r2" },
+      payload: { sessionID: "S1", taskID: "r2", type: "reminder", content: "wake up" },
     });
     await tick();
     const errors = socket.ofType(FRAME.Error);
     expect(errors).toHaveLength(1);
     const err = errors[0] as { payload: { code: string } };
     expect(err.payload.code).toBe("capability.unsupported");
-    expect(socket.ofType(FRAME.RemindAck)).toHaveLength(0);
+    expect(socket.ofType(FRAME.SendMessageAck)).toHaveLength(0);
+  });
+});
+
+describe("return validators (Subfunctions.md 通用约定: capability 职责隔离)", () => {
+  test("get.session_info accepts its own shape", () => {
+    expect(validateSessionInfoValue({ session: { id: "s1", title: "t" } })).toBeUndefined();
+    expect(validateSessionInfoValue({ sessions: [{ id: "s1" }, { id: "s2" }] })).toBeUndefined();
+    expect(validateSessionInfoValue({ status: { busy: {} } })).toBeUndefined();
+  });
+
+  test("get.session_info rejects out-of-scope fields", () => {
+    expect(validateSessionInfoValue({ session: { id: "s1" }, sessionName: "x" })).toContain("sessionName");
+    expect(validateSessionInfoValue({ message: { id: "m1" } })).toContain("message");
+    expect(validateSessionInfoValue({ session: { title: "no-id" } })).toContain("id");
+  });
+
+  test("get.user_message accepts only a user message", () => {
+    expect(validateUserMessageValue({ message: { id: "m1", role: "user", text: "hi" } })).toBeUndefined();
+    expect(validateUserMessageValue({ message: { id: "m1", role: "assistant" } })).toContain("role");
+    // A session name smuggled through the message capability is out of scope.
+    expect(validateUserMessageValue({ message: { id: "m1", role: "user", sessionName: "s" } })).toContain("sessionName");
+    expect(validateUserMessageValue({ message: { id: "m1", role: "user" }, session: { id: "s1" } })).toContain("session");
+  });
+
+  test("get.agent_message accepts only an assistant message", () => {
+    expect(validateAgentMessageValue({ message: { id: "m1", role: "assistant", text: "ok" } })).toBeUndefined();
+    expect(validateAgentMessageValue({ message: { id: "m1", role: "user" } })).toContain("role");
+  });
+
+  test("send.message / send.abort accept only their boolean", () => {
+    expect(validateSendMessageValue({ accepted: true })).toBeUndefined();
+    expect(validateSendMessageValue({ accepted: "yes" })).toContain("accepted");
+    expect(validateSendAbortValue({ aborted: true })).toBeUndefined();
+    expect(validateSendAbortValue({ aborted: 1 })).toContain("aborted");
   });
 });
 

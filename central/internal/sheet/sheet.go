@@ -8,6 +8,8 @@
 package sheet
 
 import (
+	"encoding/json"
+	"os"
 	"sync"
 	"time"
 )
@@ -82,6 +84,13 @@ type Node struct {
 	// reachable. Missing sessions stay on the sheet for the same grace period
 	// as stopped ones before eviction, and are revived by a successful poll.
 	MissingAt int64 `json:"missingAt,omitempty"`
+	// ProgressReportedAt is the unix-seconds timestamp of the latest
+	// boss_progress report; 0 means the agent never reported progress.
+	ProgressReportedAt int64 `json:"progressReportedAt,omitempty"`
+	// ProgressPercent is the agent's own estimate of completion (0..100).
+	ProgressPercent int `json:"progressPercent,omitempty"`
+	// RemainingSeconds is the agent's own estimate of remaining time.
+	RemainingSeconds int64 `json:"remainingSeconds,omitempty"`
 	// Parent is the owning node; nil for roots. Transient, never serialised.
 	Parent *Node `json:"-"`
 	// Children are the sub-sessions spawned by this session.
@@ -640,6 +649,18 @@ func (s *Sheet) UpdateSessionModel(id, model string) {
 	}
 }
 
+// UpdateProgress stores the agent's latest boss_progress report (percent +
+// remaining seconds) on the session node. No-op when the session is unknown.
+func (s *Sheet) UpdateProgress(id string, percent int, remainingSeconds int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.ProgressPercent = percent
+		n.RemainingSeconds = remainingSeconds
+		n.ProgressReportedAt = s.nowFn()
+	}
+}
+
 // IncReminderedCount increments the reminder counter and returns the new value.
 // It returns 0 when the session is no longer on the sheet.
 func (s *Sheet) IncReminderedCount(id string) int {
@@ -860,4 +881,139 @@ func (s *Sheet) Len() int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return len(s.index)
+}
+
+// ---------------------------------------------------------------------------
+// Persistence (restart-survival): Save writes the node forest to a JSON file,
+// LoadInto replaces the current forest from it. Derived/transient state
+// (LastActivityAgo, Frozen, Parent pointers) is not stored — LoadInto callers
+// must run RecomputeFrozen afterwards. Atomic write via tmp+rename.
+// ---------------------------------------------------------------------------
+
+type diskNode struct {
+	SessionID          string      `json:"sessionID"`
+	Agent              string      `json:"agent,omitempty"`
+	SessionName        string      `json:"sessionName,omitempty"`
+	Model              string      `json:"model,omitempty"`
+	QuietSeconds       int         `json:"quietSeconds"`
+	ReminderedCount    int         `json:"reminderedCount"`
+	LastRemindedAt     int64       `json:"lastRemindedAt,omitempty"`
+	LastQueryStatus    string      `json:"lastQueryStatus,omitempty"`
+	State              string      `json:"state"`
+	LastValidAt        int64       `json:"lastValidAt"`
+	StoppedAt          int64       `json:"stoppedAt,omitempty"`
+	SickAt             int64       `json:"sickAt,omitempty"`
+	MissingAt          int64       `json:"missingAt,omitempty"`
+	ProgressReportedAt int64       `json:"progressReportedAt,omitempty"`
+	ProgressPercent    int         `json:"progressPercent,omitempty"`
+	RemainingSeconds   int64       `json:"remainingSeconds,omitempty"`
+	Children           []*diskNode `json:"children,omitempty"`
+}
+
+// Save writes the whole forest (roots plus nested children) to path using an
+// atomic tmp+rename so a crash mid-write cannot corrupt the previous file.
+func (s *Sheet) Save(path string) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	roots := make([]*diskNode, 0, len(s.roots))
+	for _, r := range s.roots {
+		roots = append(roots, toDiskNode(r))
+	}
+	data, err := json.Marshal(roots)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// LoadInto replaces the current forest with the one persisted at path. A
+// missing file is a no-op (first run). Parent pointers and the node index are
+// rebuilt; callers should run RecomputeFrozen afterwards to restore the
+// derived Frozen/SubsessionRunning states.
+func (s *Sheet) LoadInto(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var roots []*diskNode
+	if err := json.Unmarshal(raw, &roots); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.roots = nil
+	s.index = make(map[string]*Node, len(roots))
+	for _, d := range roots {
+		s.roots = append(s.roots, restoreNodeLocked(s, d, nil))
+	}
+	return nil
+}
+
+func toDiskNode(n *Node) *diskNode {
+	d := &diskNode{
+		SessionID:          n.SessionID,
+		Agent:              n.Agent,
+		SessionName:        n.SessionName,
+		Model:              n.Model,
+		QuietSeconds:       n.QuietSeconds,
+		ReminderedCount:    n.ReminderedCount,
+		LastRemindedAt:     n.LastRemindedAt,
+		LastQueryStatus:    n.LastQueryStatus,
+		State:              n.State,
+		LastValidAt:        n.LastValidAt,
+		StoppedAt:          n.StoppedAt,
+		SickAt:             n.SickAt,
+		MissingAt:          n.MissingAt,
+		ProgressReportedAt: n.ProgressReportedAt,
+		ProgressPercent:    n.ProgressPercent,
+		RemainingSeconds:   n.RemainingSeconds,
+	}
+	for _, c := range n.Children {
+		d.Children = append(d.Children, toDiskNode(c))
+	}
+	return d
+}
+
+func restoreNodeLocked(s *Sheet, d *diskNode, parent *Node) *Node {
+	n := &Node{
+		SessionID:          d.SessionID,
+		Agent:              d.Agent,
+		SessionName:        d.SessionName,
+		Model:              d.Model,
+		QuietSeconds:       d.QuietSeconds,
+		ReminderedCount:    d.ReminderedCount,
+		LastRemindedAt:     d.LastRemindedAt,
+		LastQueryStatus:    d.LastQueryStatus,
+		State:              d.State,
+		LastValidAt:        d.LastValidAt,
+		StoppedAt:          d.StoppedAt,
+		SickAt:             d.SickAt,
+		MissingAt:          d.MissingAt,
+		ProgressReportedAt: d.ProgressReportedAt,
+		ProgressPercent:    d.ProgressPercent,
+		RemainingSeconds:   d.RemainingSeconds,
+		Parent:             parent,
+	}
+	s.index[d.SessionID] = n
+	for _, cd := range d.Children {
+		n.Children = append(n.Children, restoreNodeLocked(s, cd, n))
+	}
+	return n
+}
+
+// RemoveAll evicts every node from the sheet.
+func (s *Sheet) RemoveAll() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := len(s.index)
+	s.roots = nil
+	s.index = make(map[string]*Node)
+	return n
 }

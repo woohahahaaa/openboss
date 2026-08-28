@@ -6,7 +6,7 @@
 // (EYE/compatible/compatible.json is the compatibility gate).
 //
 // One addition over protocol.go: the "debug.info" frame type defined by
-// EYE/Debug.md §4 ({ "type": "debug.info", "ts": ..., "payload": { ... } }).
+// design docs/Debug.md §4 ({ "type": "debug.info", "ts": ..., "payload": { ... } }).
 // It is an additive, opt-in diagnostic frame (gated by the manager's debug
 // option) and never changes any existing frame type.
 
@@ -22,13 +22,15 @@ export const FRAME = {
   EventDeleted: "event.deleted",
   EventCommand: "event.command",
   EventSessionInfo: "event.session_info",
+  EventSystemNotice: "event.system_notice",
+  EventWaitingDecision: "event.waiting_decision",
   ToolBoss: "tool.boss",
   ToolBossStop: "tool.boss_stop",
+  ToolBossProgress: "tool.boss_progress",
   OCSession: "oc.session",
   OCStatus: "oc.status",
   OCAborted: "oc.aborted",
-  OCPrompted: "oc.prompted",
-  RemindAck: "remind.ack",
+  SendMessageAck: "send.message.ack",
   AbortAck: "abort.ack",
   BossStopAck: "tool.boss_stop.ack",
   Error: "error",
@@ -37,13 +39,12 @@ export const FRAME = {
 
   // Central → EYE
   Welcome: "welcome",
-  Remind: "remind",
+  SendMessage: "send.message",
   Abort: "abort",
   OCSessionGet: "oc.session.get",
   OCStatusGet: "oc.status.get",
   OCSessionList: "oc.session.list",
   OCAbort: "oc.abort",
-  OCPrompt: "oc.prompt_async",
 } as const;
 
 export type FrameType = typeof FRAME[keyof typeof FRAME];
@@ -153,6 +154,30 @@ export interface CommandPayload {
 export interface SessionInfoPayload {
   sessionID: string;
   title?: string;
+  /** Session model, when the host attached one to the session object. */
+  model?: string;
+  directory?: string;
+}
+
+/** Mirror of protocol.go SystemNoticePayload (event.system_notice). */
+export interface SystemNoticePayload {
+  sessionID: string;
+  /** Bounded free-text summary of the notice (e.g. the error message). */
+  notice?: string;
+  directory?: string;
+}
+
+/** Waiting-decision kind (protocol.go WaitingDecisionType). */
+export type WaitingDecisionType = "authorization" | "question";
+
+/** Mirror of protocol.go WaitingDecisionPayload (event.waiting_decision). */
+export interface WaitingDecisionPayload {
+  sessionID: string;
+  /** What the session is waiting on: an authorization or a question. */
+  type: WaitingDecisionType;
+  /** Whether the flow can continue without the user acting: decided by the
+   *  host system, not by the user. */
+  skippable: boolean;
   directory?: string;
 }
 
@@ -165,6 +190,17 @@ export interface BossToolPayload {
 /** Mirror of protocol.go BossStopToolPayload. */
 export interface BossStopToolPayload {
   sessionID: string;
+  directory?: string;
+  worktree?: string;
+}
+
+/** Mirror of protocol.go BossProgressToolPayload (tool.boss_progress). */
+export interface BossProgressToolPayload {
+  sessionID: string;
+  /** The agent's own estimate of completion, 0..100. */
+  progressPercent: number;
+  /** The agent's own estimate of remaining time, in seconds. */
+  remainingSeconds: number;
   directory?: string;
   worktree?: string;
 }
@@ -204,12 +240,6 @@ export interface OCAbortedPayload {
   requestID: string;
 }
 
-/** Mirror of protocol.go OCPromptedPayload. */
-export interface OCPromptedPayload {
-  sessionID: string;
-  requestID: string;
-}
-
 /** Mirror of protocol.go OCRequestGetSession. */
 export interface OCRequestGetSession {
   requestID: string;
@@ -232,35 +262,42 @@ export interface OCRequestAbort {
   requestID: string;
 }
 
-/** Mirror of protocol.go Part. */
+/** A single part of a prompt message (host adapter shape; used by the host
+ *  send-message implementations to build the injection payload). */
 export interface Part {
   type: string;
   text?: string;
 }
 
-/** Mirror of protocol.go OCRequestPromptAsync. */
-export interface OCRequestPromptAsync {
-  sessionID: string;
-  parts: Part[];
-  noReply?: boolean;
-  requestID: string;
-}
-
-/** Mirror of protocol.go RemindPayload. */
+/** Mirror of protocol.go RemindPayload (legacy; superseded by SendMessage). */
 export interface RemindPayload {
   sessionID: string;
   text: string;
   requestID: string;
-  /** Unix-seconds cooldown deadline: the plugin must not execute another
-   *  reminder for this session before it. Omit when Central sends without a
-   *  deadline. */
   suppressUntil?: number;
 }
 
-/** Mirror of protocol.go RemindAckPayload. */
-export interface RemindAckPayload {
+/** Mirror of protocol.go SendMessagePayload (send.message). */
+export interface SendMessagePayload {
   sessionID: string;
-  requestID: string;
+  /** Unique id of this action task; echoed back in the ack so Central knows
+   *  which task (and of which type) was executed. */
+  taskID: string;
+  /** Message type: reminder, stop, test, ... (extensible). */
+  type: string;
+  /** The message content to inject; the plugin never records or generates
+   *  it, Central sends the full content on every call. */
+  content: string;
+  /** Extra fields that depend on the concrete task type (e.g. suppressUntil
+   *  for legacy reminder cooldown). */
+  extend?: Record<string, unknown>;
+}
+
+/** Mirror of protocol.go SendMessageAckPayload (send.message.ack). */
+export interface SendMessageAckPayload {
+  sessionID: string;
+  taskID: string;
+  type: string;
   eyeInstanceID: string;
 }
 
@@ -291,7 +328,7 @@ export interface ErrorPayload {
 }
 
 /**
- * Payload of the EYE → Central "debug.info" frame (EYE/Debug.md §4).
+ * Payload of the EYE → Central "debug.info" frame (design docs/Debug.md §4).
  *
  * Debug data is bounded and sanitized per Debug.md §8: only allow-listed
  * fields, truncated identifiers, bounded detail. Never tokens, credentials,
@@ -304,7 +341,7 @@ export interface DebugInfoPayload {
   source: string;
   /** Machine-readable event name, e.g. "cmd.received" | "capability.ok" | "capability.error" | "capability.unsupported" | "route.unsupported" | "transport.status". */
   event: string;
-  /** Capability/event identifier per Debug.md §3, e.g. "send.prompt". */
+  /** Capability/event identifier per Debug.md §3, e.g. "send.message". */
   kind: string;
   /** Truncated session identifier (may be omitted when unknown). */
   sessionID?: string;

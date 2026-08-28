@@ -7,7 +7,7 @@
 //     host passes its socket; no host SDK is imported here).
 //   - Register EYE identity on open, maintain heartbeat + exponential-backoff
 //     reconnect, and mark offline/online on socket transitions.
-//   - Receive Central commands and route them to the SIX fixed sub-function
+//   - Receive Central commands and route them to the fixed sub-function
 //     files via fixed relative imports.
 //   - Forward host standard events to Central.
 //   - Request/response matching by id correlation, with timeout, cancel
@@ -29,14 +29,12 @@ import {
   type OCSessionPayload,
   type OCStatusPayload,
   type OCAbortedPayload,
-  type OCPromptedPayload,
   type OCRequestAbort,
   type OCRequestGetSession,
-  type OCRequestPromptAsync,
   type OCRequestSessionList,
   type OCRequestStatusGet,
   type RegisterPayload,
-  type RemindPayload,
+  type SendMessagePayload,
   type UnregisterPayload,
   type WelcomePayload,
 } from "./protocol.js";
@@ -48,16 +46,21 @@ import type {
   GetSessionInfoValue,
   SendAbortInput,
   SendAbortValue,
-  SendPromptInput,
-  SendPromptValue,
-  SendReminderInput,
-  SendReminderValue,
+  SendMessageInput,
+  SendMessageValue,
+  ReturnValidator,
+} from "./sub-function/contract.js";
+import {
+  validateSessionInfoValue,
+  validateUserMessageValue,
+  validateAgentMessageValue,
+  validateSendMessageValue,
+  validateSendAbortValue,
 } from "./sub-function/contract.js";
 import { capability as sessionInfoCap, getSessionInfo } from "./sub-function/get-session-info.js";
 import { capability as userMessageCap, getUserMessage } from "./sub-function/get-user-message.js";
 import { capability as agentMessageCap, getAgentMessage } from "./sub-function/get-agent-message.js";
-import { capability as promptCap, sendPrompt } from "./sub-function/send-prompt.js";
-import { capability as reminderCap, sendReminder } from "./sub-function/send-reminder.js";
+import { capability as messageCap, sendMessage } from "./sub-function/send-message.js";
 import { capability as abortCap, sendAbort } from "./sub-function/send-abort.js";
 
 // ---------------------------------------------------------------------------
@@ -75,9 +78,12 @@ const COMMAND_DEDUPE_TTL_MS = 5_000;
 /** Bounded memory guard for the command-response replay cache. */
 const COMMAND_DEDUPE_MAX = 256;
 /** Reminder policy: max consecutive silent reminders per session inside the
- *  counter window before further ones are dropped (see the remind route). */
-const REMINDER_MAX_PER_SESSION = 10;
-const REMINDER_COUNTER_WINDOW_MS = 30 * 60_000;
+   *  counter window before further ones are dropped (see the reminder gate in
+   *  dispatchCommand). */
+  const REMINDER_MAX_PER_SESSION = 10;
+  const REMINDER_COUNTER_WINDOW_MS = 30 * 60_000;
+  /** send.message type discriminator that gates the reminder policy. */
+  const REMINDER_TYPE = "reminder";
 /** Bounded maps: reminder cooldown + counter. */
 const SUPPRESS_MAP_MAX = 256;
 /** Debug detail bound (Debug.md §8). */
@@ -205,13 +211,12 @@ function entry<In, Out>(
   };
 }
 
-/** The SIX fixed capabilities, in fixed order (Debug.md §3 / Architecture.md §2). */
+/** The FIVE fixed capabilities, in fixed order (Debug.md §3 / Architecture.md §2). */
 const CAPABILITIES: readonly CapabilityEntry[] = [
   entry(sessionInfoCap, getSessionInfo),
   entry(userMessageCap, getUserMessage),
   entry(agentMessageCap, getAgentMessage),
-  entry(promptCap, sendPrompt),
-  entry(reminderCap, sendReminder),
+  entry(messageCap, sendMessage),
   entry(abortCap, sendAbort),
 ];
 
@@ -220,6 +225,10 @@ interface WireRoute<In, Out> {
   readonly capabilityName: string;
   readonly toInput: (env: Envelope) => In;
   readonly invoke: (ctx: CapabilityContext, input: In) => Promise<ActionResult<Out>>;
+  /** Provenance guard (Subfunctions.md 通用约定): proves an ok value is the
+   *  kind of information THIS capability owns. A sub-function that returns
+   *  fields outside its scope is rejected by the manager, never forwarded. */
+  readonly validate?: ReturnValidator<Out>;
   readonly toOk: (env: Envelope, value: Out) => Envelope | undefined;
   readonly toUnsupported: (env: Envelope, reason: string) => Envelope;
   readonly toError: (env: Envelope, message: string) => Envelope;
@@ -232,6 +241,7 @@ function wireRoute<In, Out>(route: WireRoute<In, Out>): WireRoute<unknown, unkno
     capabilityName: route.capabilityName,
     toInput: (env) => route.toInput(env),
     invoke: (ctx, input) => route.invoke(ctx, input as In),
+    ...(route.validate !== undefined ? { validate: route.validate as ReturnValidator<unknown> } : {}),
     toOk: (env, value) => route.toOk(env, value as Out),
     toUnsupported: (env, reason) => route.toUnsupported(env, reason),
     toError: (env, message) => route.toError(env, message),
@@ -239,7 +249,7 @@ function wireRoute<In, Out>(route: WireRoute<In, Out>): WireRoute<unknown, unkno
 }
 
 /**
- * Central → EYE wire commands, mapped onto the six capabilities. Built per
+ * Central → EYE wire commands, mapped onto the five capabilities. Built per
  * instance because the ack frames carry the instance's eyeInstanceID.
  * `In` is the CAPABILITY input type (the wire payload is read inside toInput).
  */
@@ -280,6 +290,7 @@ function buildWireRoutes(
         return { sessionID: p.sessionID };
       },
       invoke: (ctx, input) => getSessionInfo(ctx, input),
+      validate: validateSessionInfoValue,
       toOk: (env, value) => {
         const p = env.payload as OCRequestGetSession;
         return reply(env, FRAME.OCSession, {
@@ -296,6 +307,7 @@ function buildWireRoutes(
       capabilityName: sessionInfoCap.name,
       toInput: () => ({ sessionID: undefined }),
       invoke: (ctx, input) => getSessionInfo(ctx, input),
+      validate: validateSessionInfoValue,
       toOk: (env, value) => {
         const p = env.payload as OCRequestSessionList;
         return reply(env, FRAME.OCSession, {
@@ -312,6 +324,7 @@ function buildWireRoutes(
       capabilityName: sessionInfoCap.name,
       toInput: () => ({ status: true }),
       invoke: (ctx, input) => getSessionInfo(ctx, input),
+      validate: validateSessionInfoValue,
       toOk: (env, value) => {
         const p = env.payload as OCRequestStatusGet;
         return reply(env, FRAME.OCStatus, {
@@ -331,6 +344,7 @@ function buildWireRoutes(
         return { sessionID: p.sessionID };
       },
       invoke: (ctx, input) => sendAbort(ctx, input),
+      validate: validateSendAbortValue,
       toOk: (env, value) => {
         const p = env.payload as OCRequestAbort;
         return reply(env, FRAME.OCAborted, {
@@ -341,39 +355,29 @@ function buildWireRoutes(
       toUnsupported: unsupportedFrame,
       toError: errorFrame,
     }),
-    // oc.prompt_async → send.prompt
-    wireRoute<SendPromptInput, SendPromptValue>({
-      frame: FRAME.OCPrompt,
-      capabilityName: promptCap.name,
+    // send.message → send.message (typed message injection; a reminder is
+    // just one type, gated by the manager-side reminder policy)
+    wireRoute<SendMessageInput, SendMessageValue>({
+      frame: FRAME.SendMessage,
+      capabilityName: messageCap.name,
       toInput: (env) => {
-        const p = env.payload as OCRequestPromptAsync;
-        return { sessionID: p.sessionID, parts: p.parts, noReply: p.noReply ?? false };
-      },
-      invoke: (ctx, input) => sendPrompt(ctx, input),
-      toOk: (env, value) => {
-        const p = env.payload as OCRequestPromptAsync;
-        return reply(env, FRAME.OCPrompted, {
+        const p = env.payload as SendMessagePayload;
+        return {
           sessionID: p.sessionID,
-          requestID: p.requestID,
-        });
+          taskID: p.taskID,
+          type: p.type,
+          content: p.content,
+          extend: p.extend,
+        };
       },
-      toUnsupported: unsupportedFrame,
-      toError: errorFrame,
-    }),
-    // remind → send.reminder (gated by the manager-side reminder policy)
-    wireRoute<SendReminderInput, SendReminderValue>({
-      frame: FRAME.Remind,
-      capabilityName: reminderCap.name,
-      toInput: (env) => {
-        const p = env.payload as RemindPayload;
-        return { sessionID: p.sessionID, text: p.text };
-      },
-      invoke: (ctx, input) => sendReminder(ctx, input),
+      invoke: (ctx, input) => sendMessage(ctx, input),
+      validate: validateSendMessageValue,
       toOk: (env, value) => {
-        const p = env.payload as RemindPayload;
-        return reply(env, FRAME.RemindAck, {
+        const p = env.payload as SendMessagePayload;
+        return reply(env, FRAME.SendMessageAck, {
           sessionID: p.sessionID,
-          requestID: env.id ?? p.requestID,
+          taskID: env.id ?? p.taskID,
+          type: p.type,
           eyeInstanceID: identity.eyeInstanceID,
         });
       },
@@ -389,6 +393,7 @@ function buildWireRoutes(
         return { sessionID: p.sessionID };
       },
       invoke: (ctx, input) => sendAbort(ctx, input),
+      validate: validateSendAbortValue,
       toOk: (env, value) => {
         const p = env.payload as AbortPayload;
         return reply(env, FRAME.AbortAck, {
@@ -851,33 +856,38 @@ export class EyeManager {
   }
 
   private async dispatchCommand(env: Envelope): Promise<void> {
-    // Reminder policy gates the remind route before any capability runs.
-    if (env.type === FRAME.Remind) {
-      const p = env.payload as RemindPayload;
-      const policy = this.reminderPolicy(env);
-      if (policy !== "execute") {
-        this.debugEmit({
-          event: "capability.skipped",
-          kind: reminderCap.name,
-          sessionID: p.sessionID,
-          requestID: env.id ?? p.requestID,
-          detail: `reminder dropped (${policy})`,
-        });
-        return;
+    // The reminder policy gates only reminder-typed messages before any
+    // capability runs.
+    if (env.type === FRAME.SendMessage) {
+      const p = env.payload as SendMessagePayload;
+      if (p.type === REMINDER_TYPE) {
+        const policy = this.reminderPolicy(env);
+        if (policy !== "execute") {
+          this.debugEmit({
+            event: "capability.skipped",
+            kind: messageCap.name,
+            sessionID: p.sessionID,
+            requestID: env.id ?? p.taskID,
+            detail: `reminder dropped (${policy})`,
+          });
+          return;
+        }
       }
     }
     for (const route of this.wireRoutes) {
       if (route.frame === env.type) {
         const result = await this.runRoute(route, env);
-        if (env.type === FRAME.Remind && result?.status === "ok") {
-          const p = env.payload as RemindPayload;
-          this.noteReminderExecuted(p.sessionID);
-          // Persist the cooldown deadline carried by Central so a duplicate
-          // remind inside the window is dropped (not re-executed or replayed).
-          const deadline = p.suppressUntil ?? 0;
-          const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
-          if (deadline > stored) {
-            this.suppressUntilBySession.set(p.sessionID, deadline);
+        if (env.type === FRAME.SendMessage && result?.status === "ok") {
+          const p = env.payload as SendMessagePayload;
+          if (p.type === REMINDER_TYPE) {
+            this.noteReminderExecuted(p.sessionID);
+            // Persist the cooldown deadline carried by Central so a duplicate
+            // remind inside the window is dropped (not re-executed or replayed).
+            const deadline = (p.extend?.suppressUntil as number | undefined) ?? 0;
+            const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
+            if (deadline > stored) {
+              this.suppressUntilBySession.set(p.sessionID, deadline);
+            }
           }
         }
         return;
@@ -917,9 +927,19 @@ export class EyeManager {
 
     let response: Envelope | undefined;
     switch (result.status) {
-      case "ok":
+      case "ok": {
+        if (route.validate !== undefined) {
+          const reason = route.validate(result.value);
+          if (reason !== undefined) {
+            // Out-of-scope data from the capability: never forward it. This
+            // is a broken host implementation, not a transient failure.
+            response = route.toError(env, `out-of-scope value from ${route.capabilityName}: ${reason}`);
+            break;
+          }
+        }
         response = route.toOk(env, result.value);
         break;
+      }
       case "unsupported":
         response = route.toUnsupported(env, result.reason);
         break;
@@ -957,16 +977,19 @@ export class EyeManager {
 
   /** Reminder policy: cooldown window (suppressUntil per session) + a
    *  consecutive-reminder counter. Central's own cooldown state must not make
-   *  the host repeat itself; a lost Central must not loop reminders forever. */
+   *  the host repeat itself; a lost Central must not loop reminders forever.
+   *  Only reminder-typed send.message frames reach this gate (dispatchCommand
+   *  checks the type first); the cooldown deadline rides in extend. */
   private reminderPolicy(env: Envelope): "execute" | "drop-duplicate" | "drop-counter" {
-    const p = env.payload as RemindPayload;
+    const p = env.payload as SendMessagePayload;
     const now = this.nowSec();
+    const suppressUntil = (p.extend?.suppressUntil as number | undefined) ?? 0;
     const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
     if (stored > now) {
       // Inside an executed window: extend the deadline if Central carries a
       // later one, then drop this duplicate.
-      if ((p.suppressUntil ?? 0) > stored) {
-        this.suppressUntilBySession.set(p.sessionID, p.suppressUntil ?? stored);
+      if (suppressUntil > stored) {
+        this.suppressUntilBySession.set(p.sessionID, suppressUntil);
       }
       return "drop-duplicate";
     }

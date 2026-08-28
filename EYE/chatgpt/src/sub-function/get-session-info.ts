@@ -1,5 +1,5 @@
 // ChatGPT host implementation of capability "get.session_info"
-// (EYE/Debug.md §3). Backed by Codex's conversation index (~/.codex/
+// (design docs/Debug.md §3). Backed by Codex's conversation index (~/.codex/
 // session_index.jsonl): single-session fetches and session LISTING are real
 // (id + saved title). The status view (a busy map) is NOT — ChatGPT has no
 // session status API, so it returns a stable, specific unsupported result

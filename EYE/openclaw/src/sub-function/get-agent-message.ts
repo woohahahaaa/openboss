@@ -1,5 +1,5 @@
 // OpenClaw host implementation of capability "get.agent_message"
-// (EYE/Debug.md §3).
+// (design docs/Debug.md §3).
 //
 // OpenClaw exposes NO session-message-read API through its plugin runtime, so
 // this capability returns a stable, explicit `unsupported` result — it must

@@ -90,13 +90,15 @@ const (
 	FrameEventDeleted     = "event.deleted"
 	FrameEventCommand     = "event.command"
 	FrameEventSessionInfo = "event.session_info"
+	FrameEventSystemNotice = "event.system_notice"
+	FrameEventWaitingDecision = "event.waiting_decision"
 	FrameToolBoss         = "tool.boss"
 	FrameToolBossStop     = "tool.boss_stop"
+	FrameToolBossProgress = "tool.boss_progress"
 	FrameOCSession        = "oc.session"
 	FrameOCStatus         = "oc.status"
 	FrameOCAborted        = "oc.aborted"
-	FrameOCPrompted       = "oc.prompted"
-	FrameRemindAck        = "remind.ack"
+	FrameSendMessageAck   = "send.message.ack"
 	FrameAbortAck         = "abort.ack"
 	FrameBossStopAck      = "tool.boss_stop.ack"
 	FrameError            = "error"
@@ -106,13 +108,12 @@ const (
 
 	// Central → Eye
 	FrameWelcome      = "welcome"
-	FrameRemind       = "remind"
+	FrameSendMessage  = "send.message"
 	FrameAbort        = "abort"
 	FrameOCSessionGet = "oc.session.get"
 	FrameOCStatusGet  = "oc.status.get"
 	FrameOCSessionLst = "oc.session.list"
 	FrameOCAbort      = "oc.abort"
-	FrameOCPrompt     = "oc.prompt_async"
 )
 
 // Envelope is the outer JSON object for every frame.
@@ -239,6 +240,18 @@ type BossStopToolPayload struct {
 	Worktree  string `json:"worktree,omitempty"`
 }
 
+// BossProgressToolPayload is sent when the boss_progress custom tool is
+// invoked: the agent's own estimate of completion (0..100) and of remaining
+// time (seconds). Fire-and-forget; Central keeps the latest values on the
+// session node for the UI to render next to the session state.
+type BossProgressToolPayload struct {
+	SessionID        string `json:"sessionID"`
+	ProgressPercent  int    `json:"progressPercent"`
+	RemainingSeconds int64  `json:"remainingSeconds"`
+	Directory        string `json:"directory,omitempty"`
+	Worktree         string `json:"worktree,omitempty"`
+}
+
 // OCSession mirrors the relevant subset of an OpenCode session.
 type OCSession struct {
 	ID        string                 `json:"id"`
@@ -274,12 +287,6 @@ type OCAbortedPayload struct {
 	RequestID string `json:"requestID"`
 }
 
-// OCPromptedPayload confirms a prompt_async submission.
-type OCPromptedPayload struct {
-	SessionID string `json:"sessionID"`
-	RequestID string `json:"requestID"`
-}
-
 // OCRequestGetSession is Central → Eye.
 type OCRequestGetSession struct {
 	RequestID string `json:"requestID"`
@@ -302,21 +309,7 @@ type OCRequestAbort struct {
 	RequestID string `json:"requestID"`
 }
 
-// Part is a single part of a prompt message.
-type Part struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
-}
-
-// OCRequestPromptAsync is Central → Eye.
-type OCRequestPromptAsync struct {
-	SessionID string `json:"sessionID"`
-	Parts     []Part `json:"parts"`
-	NoReply   bool   `json:"noReply,omitempty"`
-	RequestID string `json:"requestID"`
-}
-
-// RemindPayload is Central → Eye.
+// RemindPayload is Central → Eye (legacy; superseded by SendMessagePayload).
 type RemindPayload struct {
 	SessionID string `json:"sessionID"`
 	Text      string `json:"text"`
@@ -328,18 +321,57 @@ type RemindPayload struct {
 	SuppressUntil int64 `json:"suppressUntil,omitempty"`
 }
 
-// RemindAckPayload confirms that Eye accepted and executed the reminder
-// prompt. EyeInstanceID identifies which eye instance actually ran
-// the action so Central can attribute the receipt when several workspaces
-// share a session store.
-type RemindAckPayload struct {
+// SendMessagePayload is Central → Eye: inject one typed message into a
+// session. The eye only passes content through; it never records or generates
+// it. TaskID is unique per action and echoed back in the ack so Central knows
+// which task (and of which type) was executed. Extend carries type-specific
+// extra fields (e.g. suppressUntil for legacy reminder cooldown).
+type SendMessagePayload struct {
+	SessionID string         `json:"sessionID"`
+	TaskID    string         `json:"taskID"`
+	Type      string         `json:"type"`
+	Content   string         `json:"content"`
+	Extend    map[string]any `json:"extend,omitempty"`
+}
+
+// SendMessageAckPayload confirms that Eye accepted and executed the message.
+// TaskID plus Type attribute the receipt to the originating task.
+type SendMessageAckPayload struct {
 	SessionID     string `json:"sessionID"`
-	RequestID     string `json:"requestID"`
+	TaskID        string `json:"taskID"`
+	Type          string `json:"type"`
 	EyeInstanceID string `json:"eyeInstanceID"`
 }
 
+// SystemNoticePayload is Eye → Central (event.system_notice): a system-level
+// notice surfaced in the session (e.g. an error). Notice is a bounded
+// free-text summary.
+type SystemNoticePayload struct {
+	SessionID string `json:"sessionID"`
+	Notice    string `json:"notice,omitempty"`
+	Directory string `json:"directory,omitempty"`
+}
+
+// WaitingDecisionType is the kind of user decision a session is waiting on.
+type WaitingDecisionType string
+
+const (
+	WaitingDecisionAuthorization WaitingDecisionType = "authorization"
+	WaitingDecisionQuestion      WaitingDecisionType = "question"
+)
+
+// WaitingDecisionPayload is Eye → Central (event.waiting_decision): the
+// session is waiting on a user decision. Skippable is decided by the host
+// (whether the flow can continue without the user acting), not by the user.
+type WaitingDecisionPayload struct {
+	SessionID  string             `json:"sessionID"`
+	Type       WaitingDecisionType `json:"type"`
+	Skippable  bool               `json:"skippable"`
+	Directory  string             `json:"directory,omitempty"`
+}
+
 // AbortAckPayload confirms that Eye executed the abort. Same attribution
-// fields as RemindAckPayload so a duplicate receipt can be traced to a
+// fields as SendMessageAckPayload so a duplicate receipt can be traced to a
 // concrete eye instance.
 type AbortAckPayload struct {
 	SessionID     string `json:"sessionID"`

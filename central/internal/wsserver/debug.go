@@ -22,12 +22,10 @@ import (
 // frames, etc.) keep their raw type as the event name.
 func commandEventName(frameType string) string {
 	switch frameType {
-	case protocol.FrameRemind:
-		return "send.reminder"
+	case protocol.FrameSendMessage:
+		return "send.message"
 	case protocol.FrameAbort, protocol.FrameOCAbort:
 		return "send.abort"
-	case protocol.FrameOCPrompt:
-		return "send.prompt"
 	default:
 		return frameType
 	}
@@ -65,6 +63,51 @@ func payloadSessionID(raw json.RawMessage) string {
 	return ""
 }
 
+// commandType maps an outbound command frame to its stable semantic debug
+// event type. Unmapped command frames carry an empty type.
+func commandType(frameType string) string {
+	switch frameType {
+	case protocol.FrameSendMessage:
+		return debuglog.TypeCmdSendMessage
+	case protocol.FrameAbort, protocol.FrameOCAbort:
+		return debuglog.TypeCmdAbort
+	case protocol.FrameOCSessionGet:
+		return debuglog.TypeCmdOCSessionGet
+	default:
+		return ""
+	}
+}
+
+// commandDetail renders the semantic description of an outbound command by
+// interpolating the sessionID and the mapped command name into a fixed
+// template. Raw payloads are never dumped.
+func commandDetail(frameType, sessionID string) string {
+	name := commandEventName(frameType)
+	if name == "" {
+		return ""
+	}
+	if sessionID == "" {
+		return fmt.Sprintf("发送 %s 命令到配对插件", name)
+	}
+	return fmt.Sprintf("向会话 %s 发送 %s 命令", sessionID, name)
+}
+
+// resultType maps a command result to its stable semantic debug event type.
+func resultType(result string) string {
+	switch result {
+	case debuglog.ResultSuccess:
+		return debuglog.TypeResultOk
+	case debuglog.ResultFailure:
+		return debuglog.TypeResultError
+	case debuglog.ResultTimeout:
+		return debuglog.TypeResultTimeout
+	case debuglog.ResultNotFound:
+		return debuglog.TypeResultNotFound
+	default:
+		return ""
+	}
+}
+
 // captureInbound records an inbound frame observation at the very top of
 // dispatch, before any selection gate or business handling, so unselected and
 // unmonitored connections are observable when capture is enabled (Debug.md
@@ -84,6 +127,7 @@ func (s *Server) captureInbound(c *conn, env protocol.Envelope) {
 	}
 	if env.Type == protocol.FrameDebugInfo {
 		e.Kind = debuglog.KindDebugInfo
+		e.Type = debuglog.TypeDebugInfo
 		var p protocol.DebugInfoPayload
 		if decode(env, &p) == nil {
 			if p.Event != "" {
@@ -94,55 +138,143 @@ func (s *Server) captureInbound(c *conn, env protocol.Envelope) {
 		}
 	} else {
 		e.Kind = debuglog.KindFrame
+		e.Type = inboundType(env)
 		e.SessionID = payloadSessionID(env.Payload)
-		e.Detail = frameDetail(env)
+		e.Detail = inboundDetail(env)
 	}
 	s.cfg.DebugLog.Append(e)
 }
 
-// frameDetail returns a short, bounded detail line for an inbound frame,
-// derived only from allow-listed payload fields. Everything is re-sanitized
-// and truncated at the debuglog.Append boundary, so a raw secret can never be
-// retained even if a payload field is misused here.
-func frameDetail(env protocol.Envelope) string {
+// inboundType maps a raw inbound frame type to its stable semantic debug
+// event type. event.active is disambiguated by the payload's user/tool flags;
+// unmapped frames carry an empty type.
+func inboundType(env protocol.Envelope) string {
+	if env.Type == protocol.FrameEventActive {
+		var p protocol.ActivePayload
+		if decode(env, &p) == nil {
+			if p.Tool {
+				return debuglog.TypeSessionActiveTool
+			}
+			if p.User {
+				return debuglog.TypeSessionActiveUser
+			}
+		}
+		return ""
+	}
 	switch env.Type {
+	case protocol.FrameHeartbeat:
+		return debuglog.TypeFrameHeartbeat
+	case protocol.FrameRegister:
+		return debuglog.TypeFrameRegister
+	case protocol.FrameUnregister:
+		return debuglog.TypeFrameUnregister
+	case protocol.FrameEventStop:
+		return debuglog.TypeSessionStop
+	case protocol.FrameEventAbort:
+		return debuglog.TypeSessionAbort
+	case protocol.FrameEventIdle:
+		return debuglog.TypeSessionIdle
+	case protocol.FrameEventDeleted:
+		return debuglog.TypeSessionDeleted
+	case protocol.FrameEventCommand:
+		return debuglog.TypeSessionCommand
+	case protocol.FrameEventSessionInfo:
+		return debuglog.TypeSessionInfo
+	case protocol.FrameEventSystemNotice:
+		return debuglog.TypeSessionNotice
+	case protocol.FrameEventWaitingDecision:
+		return debuglog.TypeSessionWaitingDecision
+	case protocol.FrameToolBoss:
+		return debuglog.TypeToolBoss
+	case protocol.FrameToolBossStop:
+		return debuglog.TypeToolBossStop
+	default:
+		return ""
+	}
+}
+
+// inboundDetail renders a short, bounded, semantic description of an inbound
+// frame, derived only from allow-listed payload fields interpolated into fixed
+// templates (Debug.md §8). Raw payloads are never dumped. Everything is
+// re-sanitized and truncated at the debuglog.Append boundary.
+func inboundDetail(env protocol.Envelope) string {
+	switch env.Type {
+	case protocol.FrameHeartbeat:
+		return "收到心跳，连接保持活跃"
 	case protocol.FrameRegister:
 		var p protocol.RegisterPayload
 		if decode(env, &p) == nil {
 			if p.Directory != "" {
-				return fmt.Sprintf("%s %s", p.Directory, p.Version)
+				return fmt.Sprintf("插件 %s 注册成功（版本 %s，目录 %s）", p.Agent, p.Version, p.Directory)
 			}
-			return p.Version
+			return fmt.Sprintf("插件 %s 注册成功（版本 %s）", p.Agent, p.Version)
 		}
+	case protocol.FrameUnregister:
+		var p protocol.UnregisterPayload
+		if decode(env, &p) == nil && p.Reason != "" {
+			return fmt.Sprintf("插件注销连接：%s", p.Reason)
+		}
+		return "插件注销连接"
 	case protocol.FrameEventActive:
 		var p protocol.ActivePayload
 		if decode(env, &p) == nil {
-			return fmt.Sprintf("user=%t tool=%t", p.User, p.Tool)
+			if p.Tool {
+				return "会话活跃：正在调用工具"
+			}
+			if p.User {
+				return "会话活跃：用户正在输入"
+			}
+			return "会话活跃"
 		}
+	case protocol.FrameEventStop:
+		return "收到停止信号，会话已停止"
+	case protocol.FrameEventAbort:
+		return "收到中止信号，会话已中止"
+	case protocol.FrameEventIdle:
+		return "会话进入空闲，等待用户输入"
+	case protocol.FrameEventDeleted:
+		return "会话已删除"
 	case protocol.FrameEventCommand:
 		var p protocol.CommandPayload
 		if decode(env, &p) == nil {
 			if p.Args != "" {
-				return fmt.Sprintf("%s %s", p.Command, p.Args)
+				return fmt.Sprintf("用户命令：%s %s", p.Command, p.Args)
 			}
-			return p.Command
+			return fmt.Sprintf("用户命令：%s", p.Command)
 		}
 	case protocol.FrameEventSessionInfo:
 		var p protocol.SessionInfoPayload
 		if decode(env, &p) == nil {
-			return p.Title
+			if p.Title != "" {
+				return fmt.Sprintf("会话信息：%s", p.Title)
+			}
+			return "会话信息已更新"
 		}
+	case protocol.FrameEventSystemNotice:
+		var p protocol.SystemNoticePayload
+		if decode(env, &p) == nil {
+			if p.Notice != "" {
+				return fmt.Sprintf("系统提示：%s", p.Notice)
+			}
+			return "收到系统提示"
+		}
+	case protocol.FrameEventWaitingDecision:
+		var p protocol.WaitingDecisionPayload
+		if decode(env, &p) == nil && p.Skippable {
+			return "等待用户决策（可跳过）"
+		}
+		return "等待用户决策"
+	case protocol.FrameToolBoss:
+		var p protocol.BossToolPayload
+		if decode(env, &p) == nil {
+			return fmt.Sprintf("调用 boss 工具：静默阈值 %d 分钟", p.Minutes)
+		}
+	case protocol.FrameToolBossStop:
+		return "调用 boss_stop 工具，停止当前会话"
 	case protocol.FrameError:
 		var p protocol.ErrorPayload
 		if decode(env, &p) == nil {
-			return fmt.Sprintf("%s: %s", p.Code, p.Message)
-		}
-	case protocol.FrameRemindAck, protocol.FrameAbortAck:
-		var probe struct {
-			EyeInstanceID string `json:"eyeInstanceID"`
-		}
-		if json.Unmarshal(env.Payload, &probe) == nil {
-			return probe.EyeInstanceID
+			return fmt.Sprintf("%s：%s", p.Code, p.Message)
 		}
 	}
 	return ""
@@ -160,10 +292,12 @@ func (s *Server) captureCommandOut(c *conn, sessionID, frameType string) {
 		TS:        time.Now().UnixMilli(),
 		Direction: debuglog.DirOut,
 		Kind:      debuglog.KindCommand,
+		Type:      commandType(frameType),
 		SessionID: sessionID,
 		EyeID:     connEyeID(c),
 		Agent:     connAgent(c),
 		Event:     commandEventName(frameType),
+		Detail:    commandDetail(frameType, sessionID),
 	})
 }
 
@@ -178,6 +312,7 @@ func (s *Server) captureResult(c *conn, sessionID, frameType, result, detail str
 		TS:        time.Now().UnixMilli(),
 		Direction: debuglog.DirCentral,
 		Kind:      debuglog.KindResult,
+		Type:      resultType(result),
 		SessionID: sessionID,
 		EyeID:     connEyeID(c),
 		Agent:     connAgent(c),
@@ -198,10 +333,45 @@ func (s *Server) captureVersionGate(c *conn, p protocol.RegisterPayload, event, 
 		TS:        time.Now().UnixMilli(),
 		Direction: debuglog.DirIn,
 		Kind:      debuglog.KindVersionGate,
+		Type:      debuglog.TypeVersionGate,
 		EyeID:     connEyeID(c),
 		Agent:     p.Agent,
 		Event:     event,
 		Result:    debuglog.ResultFailure,
 		Detail:    detail,
+	})
+}
+
+// captureConnOpen records a new eye connection at accept time (Debug.md §6
+// item 1). The connection is not yet registered, so agent identity is empty.
+func (s *Server) captureConnOpen(c *conn) {
+	if s.cfg.DebugLog == nil || !s.cfg.DebugLog.Enabled() {
+		return
+	}
+	s.cfg.DebugLog.Append(debuglog.DebugEvent{
+		TS:        time.Now().UnixMilli(),
+		Direction: debuglog.DirIn,
+		Kind:      debuglog.KindFrame,
+		Type:      debuglog.TypeConnOpen,
+		Event:     "conn.open",
+		Agent:     connAgent(c),
+		Detail:    "插件连接已建立",
+	})
+}
+
+// captureConnClosed records the teardown of an eye connection.
+func (s *Server) captureConnClosed(c *conn) {
+	if s.cfg.DebugLog == nil || !s.cfg.DebugLog.Enabled() {
+		return
+	}
+	s.cfg.DebugLog.Append(debuglog.DebugEvent{
+		TS:        time.Now().UnixMilli(),
+		Direction: debuglog.DirIn,
+		Kind:      debuglog.KindFrame,
+		Type:      debuglog.TypeConnClosed,
+		Event:     "conn.closed",
+		EyeID:     connEyeID(c),
+		Agent:     connAgent(c),
+		Detail:    "插件连接已关闭",
 	})
 }

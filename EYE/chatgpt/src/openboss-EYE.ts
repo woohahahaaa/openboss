@@ -53,8 +53,10 @@ const ABILITIES = [
   "events.active",
   "tools.boss",
   "tools.boss_stop",
+  "tools.boss_progress",
   "oc.session.get",
   "oc.session.list",
+  "send.message",
 ] as const;
 
 async function main(): Promise<void> {

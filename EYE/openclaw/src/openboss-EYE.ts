@@ -37,7 +37,8 @@ import { EyeManager, type EyeIdentity, type EyeSocket } from "./manager.js";
 import { FRAME, type Envelope, type UnregisterPayload } from "./protocol.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
-import { makeBossStopTool, type RequestFrame } from "./tools/boss-stop.js";
+import { makeBossStopTool, type RequestFrame } from "./tools/boss-stop-tool.js";
+import { makeBossProgressTool } from "./tools/boss-progress-tool.js";
 import { makeBossTool, type SendFrame } from "./tools/boss.js";
 import { EYE_VERSION } from "./version.js";
 
@@ -55,10 +56,11 @@ const ABILITIES = [
   "events.active",
   "tools.boss",
   "tools.boss_stop",
+  "tools.boss_progress",
   "oc.session.get",
   "oc.session.list",
   "oc.abort",
-  "oc.prompt_async",
+  "send.message",
 ] as const;
 
 // OpenClaw hot-reloads plugins on config change without always disposing the
@@ -151,6 +153,7 @@ const entry: OpenClawPluginDefinition = definePluginEntry({
       return [
         makeBossTool(send, ctx),
         makeBossStopTool(request, suppressor, ctx),
+        makeBossProgressTool(send, ctx),
       ];
     });
 

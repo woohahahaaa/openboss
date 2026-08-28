@@ -1,4 +1,4 @@
-// OpenCode host implementation of capability "send.abort" (EYE/Debug.md §3):
+// OpenCode host implementation of capability "send.abort" (design docs/Debug.md §3):
 // a stop command for a session.
 
 import { getOpenCodeHostContext } from "../opencode-context.js";

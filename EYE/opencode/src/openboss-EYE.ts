@@ -25,7 +25,8 @@ import { EyeManager, type EyeIdentity, type EyeSocket } from "./manager.js";
 import { FRAME, type Envelope } from "./protocol.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
-import { makeBossStopTool } from "./tools/boss-stop.js";
+import { makeBossStopTool } from "./tools/boss-stop-tool.js";
+import { makeBossProgressTool } from "./tools/boss-progress-tool.js";
 import { makeBossTool } from "./tools/boss.js";
 import { EYE_VERSION } from "./version.js";
 
@@ -43,11 +44,12 @@ const ABILITIES = [
   "events.active",
   "tools.boss",
   "tools.boss_stop",
+  "tools.boss_progress",
   "oc.session.get",
   "oc.session.list",
   "oc.status.get",
   "oc.abort",
-  "oc.prompt_async",
+  "send.message",
 ] as const;
 
 /** Narrow local view of OpenCode's PluginInput — only fields we touch. */
@@ -131,6 +133,7 @@ export default async function OpenBossEyePlugin(
     (env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs),
     suppressor,
   );
+  const bossProgressTool = makeBossProgressTool(send);
   const eventHook = makeEventHook({
     send,
     suppressor,
@@ -147,6 +150,7 @@ export default async function OpenBossEyePlugin(
     tool: {
       boss: bossTool,
       boss_stop: bossStopTool,
+      boss_progress: bossProgressTool,
     },
   };
 }

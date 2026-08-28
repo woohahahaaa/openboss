@@ -1,4 +1,4 @@
-// Canonical _source contract tests: the six _source sub-functions must return
+// Canonical _source contract tests: the five _source sub-functions must return
 // the stable "not implemented at source" unsupported result, and the _source
 // manager must route wire commands to them without ever faking success.
 // Mirrors EYE/opencode/src/source-contract.test.ts.
@@ -7,8 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { getSessionInfo } from "../../_source/sub-function/get-session-info.ts";
 import { getUserMessage } from "../../_source/sub-function/get-user-message.ts";
 import { getAgentMessage } from "../../_source/sub-function/get-agent-message.ts";
-import { sendPrompt } from "../../_source/sub-function/send-prompt.ts";
-import { sendReminder } from "../../_source/sub-function/send-reminder.ts";
+import { sendMessage } from "../../_source/sub-function/send-message.ts";
 import { sendAbort } from "../../_source/sub-function/send-abort.ts";
 import { notImplementedSource } from "../../_source/sub-function/contract.ts";
 import type { CapabilityContext } from "../../_source/sub-function/contract.ts";
@@ -23,12 +22,11 @@ const ctx: CapabilityContext = {
 };
 
 describe("canonical _source sub-functions", () => {
-  test("all six return the stable unsupported result", async () => {
+  test("all five return the stable unsupported result", async () => {
     expect(await getSessionInfo(ctx, { sessionID: "S1" })).toEqual(notImplementedSource());
     expect(await getUserMessage(ctx, { sessionID: "S1" })).toEqual(notImplementedSource());
     expect(await getAgentMessage(ctx, { sessionID: "S1" })).toEqual(notImplementedSource());
-    expect(await sendPrompt(ctx, { sessionID: "S1", parts: [{ type: "text", text: "x" }] })).toEqual(notImplementedSource());
-    expect(await sendReminder(ctx, { sessionID: "S1", text: "x" })).toEqual(notImplementedSource());
+    expect(await sendMessage(ctx, { sessionID: "S1", type: "reminder", content: "x" })).toEqual(notImplementedSource());
     expect(await sendAbort(ctx, { sessionID: "S1" })).toEqual(notImplementedSource());
   });
 
@@ -81,7 +79,7 @@ describe("canonical _source manager", () => {
     expect(socket.ofType(FRAME.OCSession)).toHaveLength(0);
   });
 
-  test("a remind routes to an unimplemented send.reminder and reports unsupported", async () => {
+  test("a send.message routes to an unimplemented send.message and reports unsupported", async () => {
     const socket = new FakeSocket();
     const timers = fakeTimers();
     const manager = new EyeManager({
@@ -93,17 +91,17 @@ describe("canonical _source manager", () => {
     manager.start();
     socket.open();
     socket.receive({
-      type: FRAME.Remind,
+      type: FRAME.SendMessage,
       id: "env-2",
       ts: NOW,
-      payload: { sessionID: "S1", text: "wake up", requestID: "r2" },
+      payload: { sessionID: "S1", taskID: "t2", type: "reminder", content: "wake up" },
     });
     await tick();
     const errors = socket.ofType(FRAME.Error);
     expect(errors).toHaveLength(1);
     const err = errors[0] as { payload: { code: string } };
     expect(err.payload.code).toBe("capability.unsupported");
-    expect(socket.ofType(FRAME.RemindAck)).toHaveLength(0);
+    expect(socket.ofType(FRAME.SendMessageAck)).toHaveLength(0);
   });
 });
 

@@ -1,15 +1,17 @@
-// WorkBuddy MCP (Model Context Protocol) stdio server exposing two tools:
-//   - boss:        set the OpenBoss quiet threshold (in minutes) for a session.
-//   - boss_stop:  tell Central the session is done / blocked on user input.
+// WorkBuddy MCP (Model Context Protocol) stdio server exposing three tools:
+//   - boss:          set the OpenBoss quiet threshold (in minutes) for a session.
+//   - boss_stop:     tell Central the session is done / blocked on user input.
+//   - boss_progress: report the agent's own progress estimate to Central.
 //
 // Ported from _legacy/workbuddy/src/codebuddy-mcp.ts. The protocol is
 // JSON-RPC 2.0 over stdio, implemented inline rather than via
-// @modelcontextprotocol/sdk because we only ship two tools. stdin/stdout are
+// @modelcontextprotocol/sdk because we only ship three tools. stdin/stdout are
 // injectable so the tests can drive the server through pipe streams.
 
 import type { Envelope, FrameType } from "./protocol.js";
 import { makeBossTool, type BossToolContext, type SendFrame } from "./tools/boss.js";
-import { makeBossStopTool, type RequestFrame } from "./tools/boss-stop.js";
+import { makeBossStopTool, type RequestFrame } from "./tools/boss-stop-tool.js";
+import { makeBossProgressTool } from "./tools/boss-progress-tool.js";
 import type { StopSuppressor } from "./stop-suppressor.js";
 
 export interface McpServerOptions {
@@ -42,7 +44,8 @@ export function startMcpServer(opts: McpServerOptions): McpServer {
 
   const bossTool = makeBossTool(send);
   const bossStopTool = makeBossStopTool(request, suppressor);
-  const tools = [bossTool, bossStopTool];
+  const bossProgressTool = makeBossProgressTool(send);
+  const tools = [bossTool, bossStopTool, bossProgressTool];
 
   const handle = async (req: McpRequest, write: (line: string) => void): Promise<void> => {
     const id = req.id ?? null;

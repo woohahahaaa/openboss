@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bug, RadioReceiver, Trash2 } from 'lucide-react';
 import {
     getDebugEvents,
@@ -101,6 +101,7 @@ export function DebugConsolePage() {
     const [toggling, setToggling] = useState(false);
     const [msg, setMsg] = useState('');
     const [autoScroll, setAutoScroll] = useState(true);
+    const [typeFilter, setTypeFilter] = useState('');
     const scrollRef = useRef<HTMLDivElement | null>(null);
     const stickRef = useRef(true);
     const stream = useDebugStream(enabled === true);
@@ -116,6 +117,28 @@ export function DebugConsolePage() {
             cancelled = true;
         };
     }, []);
+
+    // Closing the window stops capture: the switch follows the console
+    // lifecycle (open + start -> enable; close/stop -> disable).
+    useEffect(() => {
+        return () => {
+            void setDebugEnabled(false);
+        };
+    }, []);
+
+    // Filter options derive from the types present in the live buffer, newest
+    // included, so a type no longer seen drops out of the bar.
+    const typeOptions = useMemo(() => {
+        const seen = new Set<string>();
+        for (const e of stream.events) {
+            if (e.type) seen.add(e.type);
+        }
+        return [...seen].sort();
+    }, [stream.events]);
+
+    useEffect(() => {
+        if (typeFilter && !typeOptions.includes(typeFilter)) setTypeFilter('');
+    }, [typeFilter, typeOptions]);
 
     const handleScroll = (): void => {
         const el = scrollRef.current;
@@ -146,15 +169,38 @@ export function DebugConsolePage() {
         }
     };
 
-    const rows = stream.events.slice(-MAX_ROWS);
+    const filtered = useMemo(
+        () => (typeFilter ? stream.events.filter((e) => e.type === typeFilter) : stream.events).slice(-MAX_ROWS),
+        [stream.events, typeFilter],
+    );
+    const rows = filtered;
 
     return (
         <div className="wg-dc">
             <div className="wg-dc-head">
-                <span className="wg-dc-title">systemMsg</span>
+                <span className="wg-dc-title">debug console</span>
                 <span className="wg-dc-sub">
                     {stream.events.length} 条事件 · {statusText(stream.status, enabled)}
                 </span>
+                <div className="wg-dc-filter">
+                    <label className="wg-dc-filter-label" htmlFor="wg-dc-type-filter">
+                        类型
+                    </label>
+                    <select
+                        id="wg-dc-type-filter"
+                        className="wg-dc-filter-select"
+                        value={typeFilter}
+                        onChange={(e) => setTypeFilter(e.target.value)}
+                        disabled={typeOptions.length === 0}
+                    >
+                        <option value="">全部</option>
+                        {typeOptions.map((t) => (
+                            <option key={t} value={t}>
+                                {t}
+                            </option>
+                        ))}
+                    </select>
+                </div>
                 <div className="wg-dc-actions">
                     <button
                         type="button"

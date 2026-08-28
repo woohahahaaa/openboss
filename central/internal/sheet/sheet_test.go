@@ -345,6 +345,80 @@ func TestUpdateSessionModel(t *testing.T) {
 	s.UpdateSessionModel("missing", "x")
 }
 
+func TestUpdateProgress(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
+	s.SetNowFn(func() int64 { return 5000 })
+	s.UpdateProgress("a", 42, 3600)
+	n, ok := s.Find("a")
+	if !ok {
+		t.Fatal("session missing")
+	}
+	if n.ProgressPercent != 42 || n.RemainingSeconds != 3600 || n.ProgressReportedAt != 5000 {
+		t.Fatalf("progress not stored: %+v", n)
+	}
+	// Unknown IDs must be a no-op, not a panic.
+	s.UpdateProgress("missing", 1, 1)
+}
+
+func TestSaveLoadIntoRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/sheet.json"
+	s := New(5, nil)
+	s.UpsertActive("root", nil, 1000)
+	s.UpsertActive("mid", []string{"root"}, 1000)
+	s.UpsertActive("leaf", []string{"mid"}, 1000)
+	s.UpdateSessionName("root", "标题")
+	s.UpdateProgress("root", 42, 3600)
+	s.Stop("mid", 1100)
+	if err := s.Save(path); err != nil {
+		t.Fatal(err)
+	}
+
+	s2 := New(5, nil)
+	if err := s2.LoadInto(path); err != nil {
+		t.Fatal(err)
+	}
+	s2.RecomputeFrozen()
+	if s2.Len() != 3 {
+		t.Fatalf("Len after load = %d, want 3", s2.Len())
+	}
+	root, ok := s2.Find("root")
+	if !ok {
+		t.Fatal("root missing after load")
+	}
+	if root.SessionName != "标题" || root.ProgressPercent != 42 || root.RemainingSeconds != 3600 {
+		t.Fatalf("root fields not restored: %+v", root)
+	}
+	mid, ok := s2.Find("mid")
+	if !ok || mid.State != StateStopped || mid.StoppedAt != 1100 {
+		t.Fatalf("mid state not restored: %+v", mid)
+	}
+	if len(root.Children) != 1 || root.Children[0].SessionID != "mid" {
+		t.Fatalf("children tree not restored: %+v", root.Children)
+	}
+	if leaf, ok := s2.Find("leaf"); !ok || leaf.Parent == nil || leaf.Parent.SessionID != "mid" {
+		t.Fatalf("leaf parent not rebuilt: %+v", leaf)
+	}
+
+	// Missing file is a no-op.
+	if err := s2.LoadInto(dir + "/nope.json"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRemoveAll(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
+	s.UpsertActive("b", nil, 1000)
+	if got := s.RemoveAll(); got != 2 {
+		t.Fatalf("removed = %d, want 2", got)
+	}
+	if s.Len() != 0 {
+		t.Fatalf("Len after RemoveAll = %d, want 0", s.Len())
+	}
+}
+
 func TestRemoveDropsSubtree(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("root", nil, 1000)

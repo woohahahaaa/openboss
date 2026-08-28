@@ -79,16 +79,25 @@ type Config struct {
 	// stateful events it is accepted from any connected eye: a name is a
 	// fact about the session, not about the process being monitored.
 	OnSessionInfo func(protocol.SessionInfoPayload)
+	// OnSystemNotice fires when the eye reports a system-level notice
+	// surfaced in the session (e.g. an error).
+	OnSystemNotice func(protocol.SystemNoticePayload)
+	// OnWaitingDecision fires when the eye reports the session is waiting on
+	// a user decision (authorization / question).
+	OnWaitingDecision func(protocol.WaitingDecisionPayload)
 	// OnBoss fires when the boss custom tool sets a quiet threshold.
 	OnBoss func(protocol.BossToolPayload)
 	// OnBossStop fires when the boss_stop custom tool is invoked.
 	OnBossStop func(protocol.BossStopToolPayload)
+	// OnBossProgress fires when the boss_progress custom tool reports the
+	// agent's own progress estimate (percent + remaining seconds).
+	OnBossProgress func(protocol.BossProgressToolPayload)
 	// OnError fires for error frames reported by the eye.
 	OnError func(protocol.ErrorPayload)
-	// OnRemindReceipt fires when Central receives a RemindAck from an eye,
-	// confirming it actually injected the reminder prompt. Fires once per ack,
-	// not deduped, so a duplicate broadcast surfaces as multiple receipts.
-	OnRemindReceipt func(sessionID, requestID, eyeInstanceID string)
+	// OnMessageReceipt fires when Central receives a SendMessageAck from an
+	// eye, confirming it actually injected a send.message frame, attributed
+	// by taskID + type.
+	OnMessageReceipt func(sessionID, taskID, messageType, eyeInstanceID string)
 	// OnAbortReceipt fires when Central receives an AbortAck from an eye,
 	// confirming it actually executed the abort. Same non-deduping contract as
 	// OnRemindReceipt.
@@ -162,6 +171,8 @@ type observedEvent struct {
 	command    protocol.CommandPayload
 	boss       protocol.BossToolPayload
 	bossStop   protocol.BossStopToolPayload
+	systemNotice    protocol.SystemNoticePayload
+	waitingDecision protocol.WaitingDecisionPayload
 }
 
 type pairedEyeState struct {
@@ -910,7 +921,7 @@ func (s *Server) SendToPairedEye(sessionID, frameType string, payload any) error
 	env := protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: raw}
 	pairedEye := s.getPairedEye(sessionID)
 	if pairedEye == nil || !s.isSelectedConn(pairedEye) {
-		s.captureResult(nil, sessionID, frameType, debuglog.ResultNotFound, "no paired eye for session")
+		s.captureResult(nil, sessionID, frameType, debuglog.ResultNotFound, fmt.Sprintf("会话 %s 无配对插件，命令未发送", sessionID))
 		return ErrNoPairedEye
 	}
 	err = pairedEye.send(env)
@@ -1004,7 +1015,7 @@ func (s *Server) requestOnConn(ctx context.Context, c *conn, reqID, frameType st
 		s.mu.Unlock()
 	}()
 	if err := c.send(protocol.Envelope{Type: frameType, ID: reqID, TS: protocol.Now(), Payload: raw}); err != nil {
-		s.captureResult(c, payloadSessionID(raw), frameType, debuglog.ResultFailure, err.Error())
+		s.captureResult(c, payloadSessionID(raw), frameType, debuglog.ResultFailure, fmt.Sprintf("命令发送失败：%s", err))
 		return protocol.Envelope{}, fmt.Errorf("%w: %v", errRequestSend, err)
 	}
 	select {
@@ -1017,7 +1028,7 @@ func (s *Server) requestOnConn(ctx context.Context, c *conn, reqID, frameType st
 		}
 		return env, nil
 	case <-ctx.Done():
-		s.captureResult(c, payloadSessionID(raw), frameType, debuglog.ResultTimeout, ctx.Err().Error())
+		s.captureResult(c, payloadSessionID(raw), frameType, debuglog.ResultTimeout, "等待命令响应超时")
 		return protocol.Envelope{}, ctx.Err()
 	}
 }
@@ -1045,7 +1056,7 @@ func (s *Server) SendToSession(sessionID, frameType string, payload any) error {
 		}
 	}
 	s.emitPairedEye(sessionID, activitylog.ActionPairedEyeRouteFailed, activitylog.ResultFailure, frameType, nil)
-	s.captureResult(nil, sessionID, frameType, debuglog.ResultNotFound, "no paired eye for session")
+	s.captureResult(nil, sessionID, frameType, debuglog.ResultNotFound, fmt.Sprintf("会话 %s 无配对插件，命令未发送", sessionID))
 	return ErrNoPairedEye
 }
 
@@ -1377,6 +1388,14 @@ func (s *Server) applyObservedEvent(event observedEvent) {
 		if s.cfg.OnBossStop != nil {
 			s.cfg.OnBossStop(event.bossStop)
 		}
+	case protocol.FrameEventSystemNotice:
+		if s.cfg.OnSystemNotice != nil {
+			s.cfg.OnSystemNotice(event.systemNotice)
+		}
+	case protocol.FrameEventWaitingDecision:
+		if s.cfg.OnWaitingDecision != nil {
+			s.cfg.OnWaitingDecision(event.waitingDecision)
+		}
 	}
 }
 
@@ -1399,12 +1418,14 @@ func (s *Server) handleEye(w http.ResponseWriter, r *http.Request) {
 	}
 	c := &conn{ws: ws, name: r.RemoteAddr, location: locationFromRemoteAddr(r.RemoteAddr), lastHeartbeat: time.Now()}
 
+	s.captureConnOpen(c)
 	s.readLoop(c)
 }
 
 // readLoop consumes frames until the connection fails or is closed.
 func (s *Server) readLoop(c *conn) {
 	defer func() {
+		s.captureConnClosed(c)
 		_ = c.close()
 		s.clearPairedEye(c)
 		s.mu.Lock()
@@ -1529,6 +1550,32 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 				}
 			}
 		}
+	case protocol.FrameEventSystemNotice:
+		if !s.isSelectedConn(c) {
+			return
+		}
+		var p protocol.SystemNoticePayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventSystemNotice, systemNotice: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnSystemNotice != nil {
+					s.cfg.OnSystemNotice(p)
+				}
+			}
+		}
+	case protocol.FrameEventWaitingDecision:
+		if !s.isSelectedConn(c) {
+			return
+		}
+		var p protocol.WaitingDecisionPayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventWaitingDecision, waitingDecision: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnWaitingDecision != nil {
+					s.cfg.OnWaitingDecision(p)
+				}
+			}
+		}
 	case protocol.FrameToolBoss:
 		if !s.isSelectedConn(c) {
 			return
@@ -1560,28 +1607,39 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 				})
 			}
 		}
+	case protocol.FrameToolBossProgress:
+		if !s.isSelectedConn(c) {
+			return
+		}
+		var p protocol.BossProgressToolPayload
+		if decode(env, &p) == nil {
+			s.setDir(p.SessionID, p.Directory)
+			if s.cfg.OnBossProgress != nil {
+				s.cfg.OnBossProgress(p)
+			}
+		}
 	case protocol.FrameError:
 		var p protocol.ErrorPayload
 		if decode(env, &p) == nil {
-			s.captureResult(c, p.Context, env.Type, debuglog.ResultFailure, fmt.Sprintf("%s: %s", p.Code, p.Message))
+			s.captureResult(c, p.Context, env.Type, debuglog.ResultFailure, fmt.Sprintf("命令执行失败：%s（%s）", p.Message, p.Code))
 			if s.cfg.OnError != nil {
 				s.cfg.OnError(p)
 			}
 		}
 		s.resolve(c, env)
-	case protocol.FrameRemindAck:
-		var p protocol.RemindAckPayload
+	case protocol.FrameSendMessageAck:
+		var p protocol.SendMessageAckPayload
 		if decode(env, &p) == nil {
-			s.captureResult(c, p.SessionID, protocol.FrameRemind, debuglog.ResultSuccess, fmt.Sprintf("eye %s ack (requestID=%s)", p.EyeInstanceID, p.RequestID))
-			if s.cfg.OnRemindReceipt != nil {
-				s.cfg.OnRemindReceipt(p.SessionID, p.RequestID, p.EyeInstanceID)
+			s.captureResult(c, p.SessionID, protocol.FrameSendMessage, debuglog.ResultSuccess, fmt.Sprintf("配对插件 %s 已确认消息（类型 %s，任务 %s）", p.EyeInstanceID, p.Type, p.TaskID))
+			if s.cfg.OnMessageReceipt != nil {
+				s.cfg.OnMessageReceipt(p.SessionID, p.TaskID, p.Type, p.EyeInstanceID)
 			}
 		}
 		s.resolve(c, env)
 	case protocol.FrameAbortAck:
 		var p protocol.AbortAckPayload
 		if decode(env, &p) == nil {
-			s.captureResult(c, p.SessionID, protocol.FrameAbort, debuglog.ResultSuccess, fmt.Sprintf("eye %s ack (requestID=%s)", p.EyeInstanceID, p.RequestID))
+			s.captureResult(c, p.SessionID, protocol.FrameAbort, debuglog.ResultSuccess, fmt.Sprintf("配对插件 %s 已确认中止（请求 %s）", p.EyeInstanceID, p.RequestID))
 			if s.cfg.OnAbortReceipt != nil {
 				s.cfg.OnAbortReceipt(p.SessionID, p.RequestID, p.EyeInstanceID)
 			}
@@ -1591,7 +1649,7 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 		// Diagnostic-only frame (Debug.md §4): consumed for debug capture in
 		// captureInbound above; there is no business handling for it.
 	case protocol.FrameOCSession, protocol.FrameOCStatus,
-		protocol.FrameOCAborted, protocol.FrameOCPrompted,
+		protocol.FrameOCAborted,
 		protocol.FrameBossStopAck:
 		s.resolve(c, env)
 	default:
@@ -1823,7 +1881,7 @@ func (s *Server) requestTo(ctx context.Context, agent, reqID, frameType string, 
 	case env := <-ch:
 		return env, nil
 	case <-ctx.Done():
-		s.captureResult(nil, payloadSessionID(raw), frameType, debuglog.ResultTimeout, ctx.Err().Error())
+		s.captureResult(nil, payloadSessionID(raw), frameType, debuglog.ResultTimeout, "等待命令响应超时")
 		return protocol.Envelope{}, ctx.Err()
 	}
 }

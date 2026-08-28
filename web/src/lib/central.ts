@@ -1,11 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentEntry, AgentInfo, CentralState, ProcessLocation, ProcessSummary, SheetNode } from './types';
+import { useMonitor } from './monitor';
 
 interface UseCentralStateResult {
     state: CentralState | null;
     error: string | null;
     loading: boolean;
     refresh: () => void;
+}
+
+/**
+ * Per-session snapshot of `lastActivityAgo` captured at the moment the user
+ * disabled global monitoring, plus the unix-seconds stamp when capture began.
+ * Sessions that appear after the freeze are appended to `ages` at their
+ * first-seen value, so the freeze always covers the visible tree.
+ */
+interface FreezeInfo {
+    ages: Map<string, number>;
+    atSecs: number;
 }
 
 /**
@@ -58,6 +70,92 @@ export function useCentralState(intervalMs = 1000): UseCentralStateResult {
     }, [intervalMs, tick]);
 
     return { state, error, loading, refresh: () => setTick((t) => t + 1) };
+}
+
+/**
+ * Like `useCentralState`, but freezes each session's `lastActivityAgo` to the
+ * value it had at the moment global monitoring was disabled. Also exposes
+ * `freezeAtSecs` so consumers that compute wall-clock deltas (e.g. `metaLine`
+ * using `lastRemindedAt`) can use the same frozen timestamp.
+ *
+ * When monitoring is enabled this is a passthrough over `useCentralState`.
+ */
+export function useFrozenCentralState(): UseCentralStateResult & { freezeAtSecs: number | null } {
+    const raw = useCentralState();
+    const { enabled: monitorEnabled } = useMonitor();
+    const [freezeInfo, setFreezeInfo] = useState<FreezeInfo | null>(null);
+
+    const effectiveFreezeInfo = monitorEnabled !== false ? null : freezeInfo;
+
+    useEffect(() => {
+        if (monitorEnabled !== false) return;
+        const snapshot = raw.state;
+        if (!snapshot) return;
+        // Updater returns `prev` when nothing new was captured, so this never
+        // triggers a redundant render despite being inside the effect.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setFreezeInfo((prev) => {
+            const ages = prev ? new Map(prev.ages) : new Map<string, number>();
+            let added = !prev;
+            const walk = (nodes?: SheetNode[]) => {
+                for (const n of nodes ?? []) {
+                    if (!ages.has(n.sessionID)) {
+                        ages.set(n.sessionID, n.lastActivityAgo);
+                        added = true;
+                    }
+                    walk(n.children);
+                }
+            };
+            for (const entry of Object.values(snapshot.agents ?? {})) {
+                walk(entry.snapshot);
+            }
+            walk(snapshot.snapshot);
+            if (!added) return prev;
+            return { ages, atSecs: prev?.atSecs ?? Math.floor(Date.now() / 1000) };
+        });
+    }, [monitorEnabled, raw.state, freezeInfo]);
+
+    const effectiveState = useMemo(() => {
+        if (!raw.state || !effectiveFreezeInfo) return raw.state;
+        return applyFreeze(raw.state, effectiveFreezeInfo.ages);
+    }, [raw.state, effectiveFreezeInfo]);
+
+    return {
+        ...raw,
+        state: effectiveState,
+        freezeAtSecs: effectiveFreezeInfo?.atSecs ?? null,
+    };
+}
+
+function applyFreeze(state: CentralState, ages: Map<string, number>): CentralState {
+    const replace = (nodes: SheetNode[] | undefined): SheetNode[] | undefined => {
+        if (!nodes) return nodes;
+        let changed = false;
+        const out = nodes.map((n) => {
+            const children = replace(n.children);
+            const frozen = ages.get(n.sessionID);
+            const usesFrozen = frozen !== undefined && frozen !== n.lastActivityAgo;
+            if (!usesFrozen && children === n.children) return n;
+            changed = true;
+            return {
+                ...n,
+                lastActivityAgo: usesFrozen ? (frozen as number) : n.lastActivityAgo,
+                ...(children === n.children ? null : { children }),
+            };
+        });
+        return changed ? out : nodes;
+    };
+    const newAgents = state.agents
+        ? Object.fromEntries(
+              Object.entries(state.agents).map(([k, v]) => {
+                  const snap = replace(v.snapshot);
+                  return [k, snap === v.snapshot ? v : { ...v, snapshot: snap ?? v.snapshot }];
+              }),
+          )
+        : undefined;
+    const newSnapshot = replace(state.snapshot);
+    if (newAgents === state.agents && newSnapshot === state.snapshot) return state;
+    return { ...state, agents: newAgents, snapshot: newSnapshot };
 }
 
 /**

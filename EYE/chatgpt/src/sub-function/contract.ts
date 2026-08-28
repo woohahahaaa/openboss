@@ -21,7 +21,7 @@
 // The file also carries the shared `MessageView` shape returned by the get-*
 // capabilities.
 
-import type { DebugInfoPayload, FrameType, OCSession, OCStatus, Part } from "../protocol.js";
+import type { DebugInfoPayload, FrameType, OCSession, OCStatus } from "../protocol.js";
 
 /** Result of one capability invocation, discriminated on `status`. */
 export type ActionResult<T> =
@@ -126,30 +126,23 @@ export interface GetAgentMessageValue {
 }
 
 // ---------------------------------------------------------------------------
-// send-prompt.ts — capability "send.prompt" (explicit task/message command)
+// send-message.ts — capability "send.message" (inject one message)
 // ---------------------------------------------------------------------------
 
-export interface SendPromptInput {
+export interface SendMessageInput {
   sessionID: string;
-  parts: Part[];
-  noReply?: boolean;
+  /** Unique id of the action task; echoed back in the ack. */
+  taskID?: string;
+  /** Message type: reminder, stop, test, ... (extensible). */
+  type: string;
+  /** The message content to inject; the plugin only passes it through. */
+  content: string;
+  /** Extra fields that depend on the concrete task type. */
+  extend?: Record<string, unknown>;
 }
 
-export interface SendPromptValue {
-  /** True = the agent accepted/acknowledged the command, not that it finished. */
-  accepted: boolean;
-}
-
-// ---------------------------------------------------------------------------
-// send-reminder.ts — capability "send.reminder" (silent-session reminder)
-// ---------------------------------------------------------------------------
-
-export interface SendReminderInput {
-  sessionID: string;
-  text: string;
-}
-
-export interface SendReminderValue {
+export interface SendMessageValue {
+  /** True = the agent accepted/acknowledged the message, not that it finished. */
   accepted: boolean;
 }
 
@@ -168,4 +161,102 @@ export interface SendAbortValue {
 /** Shared helper: stable unsupported result for unimplemented source files. */
 export function notImplementedSource(): ActionResult<never> {
   return { status: "unsupported", reason: "not implemented at source" };
+}
+
+// ---------------------------------------------------------------------------
+// Return validators (Subfunctions.md 通用约定): each capability owns exactly
+// one kind of information. The manager validates every ok value before
+// forwarding it — a sub-function that returns fields outside its scope (e.g.
+// a session name from get.user_message) is an out-of-scope error, never a
+// passthrough.
+// ---------------------------------------------------------------------------
+
+/** Proves an ok value is structurally the kind of information the capability
+ *  owns. Returns an undefined (ok) or a human-readable reason (reject). */
+export type ReturnValidator<V> = (value: V) => string | undefined;
+
+const SESSION_KEYS = ["id", "title", "parentID", "archived", "time", "rawStatus", "model"];
+const MESSAGE_KEYS = ["id", "role", "text", "model", "agent"];
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+function onlyKeys(record: Record<string, unknown>, allowed: readonly string[]): string | undefined {
+  for (const key of Object.keys(record)) {
+    if (!allowed.includes(key)) {
+      return `unexpected field "${key}" (allowed: ${allowed.join(", ")})`;
+    }
+  }
+  return undefined;
+}
+
+function validateOCSession(v: unknown): string | undefined {
+  if (!isRecord(v)) return "session is not an object";
+  if (typeof v.id !== "string" || v.id.length === 0) return "session.id is missing";
+  return onlyKeys(v, SESSION_KEYS);
+}
+
+/** get.session_info owns session / sessions / status — nothing else. */
+export function validateSessionInfoValue(v: GetSessionInfoValue): string | undefined {
+  if (!isRecord(v)) return "value is not an object";
+  const unexpected = onlyKeys(v, ["session", "sessions", "status"]);
+  if (unexpected !== undefined) return unexpected;
+  if (v.session !== undefined) {
+    const reason = validateOCSession(v.session);
+    if (reason !== undefined) return `session: ${reason}`;
+  }
+  if (v.sessions !== undefined) {
+    if (!Array.isArray(v.sessions)) return "sessions is not an array";
+    for (const s of v.sessions) {
+      const reason = validateOCSession(s);
+      if (reason !== undefined) return `sessions[]: ${reason}`;
+    }
+  }
+  if (v.status !== undefined && !isRecord(v.status)) return "status is not an object";
+  return undefined;
+}
+
+/** get.user_message owns a single user message. */
+export function validateUserMessageValue(v: GetUserMessageValue): string | undefined {
+  if (!isRecord(v)) return "value is not an object";
+  const unexpected = onlyKeys(v, ["message"]);
+  if (unexpected !== undefined) return unexpected;
+  if (v.message === undefined) return undefined;
+  if (!isRecord(v.message)) return "message is not an object";
+  const reason = onlyKeys(v.message, MESSAGE_KEYS);
+  if (reason !== undefined) return `message: ${reason}`;
+  if (v.message.role !== "user") return `message.role must be "user", got ${JSON.stringify(v.message.role)}`;
+  return undefined;
+}
+
+/** get.agent_message owns a single agent message. */
+export function validateAgentMessageValue(v: GetAgentMessageValue): string | undefined {
+  if (!isRecord(v)) return "value is not an object";
+  const unexpected = onlyKeys(v, ["message"]);
+  if (unexpected !== undefined) return unexpected;
+  if (v.message === undefined) return undefined;
+  if (!isRecord(v.message)) return "message is not an object";
+  const reason = onlyKeys(v.message, MESSAGE_KEYS);
+  if (reason !== undefined) return `message: ${reason}`;
+  if (v.message.role !== "assistant") return `message.role must be "assistant", got ${JSON.stringify(v.message.role)}`;
+  return undefined;
+}
+
+/** send.message owns a single accepted boolean. */
+export function validateSendMessageValue(v: SendMessageValue): string | undefined {
+  if (!isRecord(v)) return "value is not an object";
+  const unexpected = onlyKeys(v, ["accepted"]);
+  if (unexpected !== undefined) return unexpected;
+  if (typeof v.accepted !== "boolean") return `accepted must be a boolean, got ${JSON.stringify(v.accepted)}`;
+  return undefined;
+}
+
+/** send.abort owns a single aborted boolean. */
+export function validateSendAbortValue(v: SendAbortValue): string | undefined {
+  if (!isRecord(v)) return "value is not an object";
+  const unexpected = onlyKeys(v, ["aborted"]);
+  if (unexpected !== undefined) return unexpected;
+  if (typeof v.aborted !== "boolean") return `aborted must be a boolean, got ${JSON.stringify(v.aborted)}`;
+  return undefined;
 }

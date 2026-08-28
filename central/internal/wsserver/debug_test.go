@@ -41,7 +41,7 @@ func TestDebugCapture_inboundFrameObservedBeforeSelectionGate(t *testing.T) {
 	if err := wsB.WriteJSON(protocol.Envelope{
 		Type:    protocol.FrameEventActive,
 		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.ActivePayload{SessionID: "S2"}),
+		Payload: mustMarshal(protocol.ActivePayload{SessionID: "S2", Tool: true}),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -57,6 +57,9 @@ func TestDebugCapture_inboundFrameObservedBeforeSelectionGate(t *testing.T) {
 	}, "inbound frame capture from unselected conn")
 	if ev.Kind != debuglog.KindFrame || ev.Direction != debuglog.DirIn || ev.Event != protocol.FrameEventActive {
 		t.Fatalf("ev = %+v", ev)
+	}
+	if ev.Type != debuglog.TypeSessionActiveTool {
+		t.Fatalf("ev.Type = %q, want %q", ev.Type, debuglog.TypeSessionActiveTool)
 	}
 	if ev.EyeID != "b2" || ev.Agent != "opencode" {
 		t.Fatalf("conn identity = %+v, want b2/opencode", ev)
@@ -85,7 +88,7 @@ func TestDebugCapture_commandOutAndReceipt(t *testing.T) {
 	}
 	waitFor(t, func() bool { return s.getPairedEye("S1") != nil }, "paired eye established")
 
-	if err := s.SendToPairedEye("S1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi"}); err != nil {
+	if err := s.SendToPairedEye("S1", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", Type: "reminder", Content: "hi"}); err != nil {
 		t.Fatalf("SendToPairedEye: %v", err)
 	}
 	_ = readFrame(t, wsA, "remind frame") // drain so the ack below is the only traffic
@@ -100,15 +103,18 @@ func TestDebugCapture_commandOutAndReceipt(t *testing.T) {
 		}
 		return false
 	}, "command-out capture")
-	if cmd.Direction != debuglog.DirOut || cmd.Event != "send.reminder" || cmd.EyeID != "b1" {
-		t.Fatalf("cmd = %+v, want out/send.reminder/b1", cmd)
+	if cmd.Direction != debuglog.DirOut || cmd.Event != "send.message" || cmd.EyeID != "b1" {
+		t.Fatalf("cmd = %+v, want out/send.message/b1", cmd)
+	}
+	if cmd.Type != debuglog.TypeCmdSendMessage || cmd.Detail == "" {
+		t.Fatalf("cmd = %+v, want type %q with semantic detail", cmd, debuglog.TypeCmdSendMessage)
 	}
 
 	if err := wsA.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameRemindAck,
+		Type:    protocol.FrameSendMessageAck,
 		TS:      protocol.Now(),
 		ID:      "req-1",
-		Payload: mustMarshal(protocol.RemindAckPayload{SessionID: "S1", RequestID: "req-1", EyeInstanceID: "b1"}),
+		Payload: mustMarshal(protocol.SendMessageAckPayload{SessionID: "S1", TaskID: "req-1", Type: "reminder", EyeInstanceID: "b1"}),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -122,8 +128,11 @@ func TestDebugCapture_commandOutAndReceipt(t *testing.T) {
 		}
 		return false
 	}, "receipt capture")
-	if res.Direction != debuglog.DirCentral || res.Event != "send.reminder" {
-		t.Fatalf("res = %+v, want central/send.reminder", res)
+	if res.Direction != debuglog.DirCentral || res.Event != "send.message" {
+		t.Fatalf("res = %+v, want central/send.message", res)
+	}
+	if res.Type != debuglog.TypeResultOk {
+		t.Fatalf("res.Type = %q, want %q", res.Type, debuglog.TypeResultOk)
 	}
 }
 
@@ -148,6 +157,9 @@ func TestDebugCapture_routeNotFound(t *testing.T) {
 	if res.Result != debuglog.ResultNotFound || res.Event != "send.abort" || res.Direction != debuglog.DirCentral {
 		t.Fatalf("res = %+v, want not_found/send.abort/central", res)
 	}
+	if res.Type != debuglog.TypeResultNotFound {
+		t.Fatalf("res.Type = %q, want %q", res.Type, debuglog.TypeResultNotFound)
+	}
 }
 
 // TestDebugCapture_debugInfoFrame pins that an inbound debug.info frame is
@@ -159,7 +171,7 @@ func TestDebugCapture_debugInfoFrame(t *testing.T) {
 	if err := wsA.WriteJSON(protocol.Envelope{
 		Type:    protocol.FrameDebugInfo,
 		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.DebugInfoPayload{Source: "manager", Event: "capability.ok", Kind: "send.prompt", SessionID: "S9"}),
+		Payload: mustMarshal(protocol.DebugInfoPayload{Source: "manager", Event: "capability.ok", Kind: "send.message", SessionID: "S9"}),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -175,5 +187,8 @@ func TestDebugCapture_debugInfoFrame(t *testing.T) {
 	}, "debug.info capture")
 	if ev.Event != "capability.ok" || ev.SessionID != "S9" || ev.Direction != debuglog.DirIn {
 		t.Fatalf("ev = %+v, want capability.ok/S9/in", ev)
+	}
+	if ev.Type != debuglog.TypeDebugInfo {
+		t.Fatalf("ev.Type = %q, want %q", ev.Type, debuglog.TypeDebugInfo)
 	}
 }

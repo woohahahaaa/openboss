@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/woohahahaaa/wogo/central/internal/monitor"
 	"github.com/woohahahaaa/wogo/central/internal/wsserver"
@@ -17,7 +18,8 @@ import (
 func TestMonitorEndpoints_restContract(t *testing.T) {
 	mon := monitor.New(filepath.Join(t.TempDir(), "monitor.json"))
 	ws := wsserver.New(wsserver.Config{})
-	registerMonitorHandlers(ws, mon)
+	sh, _, _ := newTestSheet(t)
+	registerMonitorHandlers(ws, mon, sh)
 	srv := httptest.NewServer(ws.Handler())
 	defer srv.Close()
 
@@ -75,5 +77,61 @@ func TestMonitorEndpoints_restContract(t *testing.T) {
 		if resp.StatusCode != http.StatusMethodNotAllowed {
 			t.Fatalf("%s /api/monitor/enable = %d, want 405", m, resp.StatusCode)
 		}
+	}
+}
+
+// TestMonitorDisableFreezesSessionAges pins the freeze semantics: while the
+// switch is off, every session's lastActivityAgo stops moving (the sheet
+// clock is pinned); enabling resumes the tick.
+func TestMonitorDisableFreezesSessionAges(t *testing.T) {
+	mon := monitor.New(filepath.Join(t.TempDir(), "monitor.json"))
+	ws := wsserver.New(wsserver.Config{})
+	sh, _, _ := newTestSheet(t)
+	registerMonitorHandlers(ws, mon, sh)
+	srv := httptest.NewServer(ws.Handler())
+	defer srv.Close()
+
+	// A session whose last valid activity was 100 seconds ago.
+	ageBase := time.Now().Unix() - 100
+	sh.UpsertActiveFor("opencode", "s-frozen", nil, ageBase)
+
+	readAge := func() int {
+		t.Helper()
+		nodes := sh.SnapshotForAgent("opencode")
+		for _, n := range nodes {
+			if n.LastActivityAgo >= 100 {
+				return n.LastActivityAgo
+			}
+		}
+		return -1
+	}
+
+	time.Sleep(1100 * time.Millisecond)
+	after := readAge()
+	if after < 100 {
+		t.Fatalf("age after 1.1s = %d, want >= 100 (clock ticking)", after)
+	}
+
+	res, err := http.Post(srv.URL+"/api/monitor/disable", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+
+	first := readAge()
+	time.Sleep(1100 * time.Millisecond)
+	second := readAge()
+	if first != second {
+		t.Fatalf("age moved while monitor off: %d -> %d, want frozen", first, second)
+	}
+
+	res, err = http.Post(srv.URL+"/api/monitor/enable", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	time.Sleep(1100 * time.Millisecond)
+	if third := readAge(); third <= second {
+		t.Fatalf("age did not resume after enable: %d -> %d", second, third)
 	}
 }

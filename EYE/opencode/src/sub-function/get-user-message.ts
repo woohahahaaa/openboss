@@ -1,5 +1,5 @@
 // OpenCode host implementation of capability "get.user_message"
-// (EYE/Debug.md §3). Reads the most recent user message (or a specific one)
+// (design docs/Debug.md §3). Reads the most recent user message (or a specific one)
 // from the session via the OpenCode SDK adapter.
 
 import { getOpenCodeHostContext } from "../opencode-context.js";

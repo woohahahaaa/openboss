@@ -1,4 +1,4 @@
-/* 调试窗口 (DebugConsolePage): live bounded viewer for Central ↔ EYE
+/* debug console (DebugConsolePage): live bounded viewer for Central ↔ EYE
    debug events. Follows the /debug table's flat terminal language. */
 
 .wg-dc {

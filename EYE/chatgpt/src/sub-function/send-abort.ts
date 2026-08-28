@@ -1,4 +1,4 @@
-// ChatGPT host implementation of capability "send.abort" (EYE/Debug.md §3):
+// ChatGPT host implementation of capability "send.abort" (design docs/Debug.md §3):
 // a stop command for a session. UNSUPPORTED: ChatGPT exposes no control-plane
 // API to abort or stop a running Codex session, so there is no real channel
 // to deliver the stop command (Architecture.md §5: never fake success).

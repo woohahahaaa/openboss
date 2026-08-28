@@ -73,11 +73,11 @@ func TestSendDeliversOnlyToSelectedProcess(t *testing.T) {
 		t.Fatal("SelectProcess(300) failed")
 	}
 
-	if err := s.Send(protocol.FrameRemind, protocol.RemindPayload{SessionID: "ses", Text: "hi"}); err != nil {
+	if err := s.Send(protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "ses", Type: "reminder", Content: "hi"}); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 	// Only the selected process's eye sees the frame.
-	if got := readFrame(t, b3, "b3 (selected process)"); got.Type != protocol.FrameRemind {
+	if got := readFrame(t, b3, "b3 (selected process)"); got.Type != protocol.FrameSendMessage {
 		t.Fatalf("b3 frame type = %q, want remind", got.Type)
 	}
 	expectSilence(t, b1, "b1 (other process)")
@@ -113,10 +113,10 @@ func TestLocalAndLANSelectionsAreIsolated(t *testing.T) {
 	if !s.SelectProcessInGroup("opencode", "local", 100) || !s.SelectProcessInGroup("opencode", "lan:10.0.0.2", 200) {
 		t.Fatal("group selection failed")
 	}
-	if err := s.Send(protocol.FrameRemind, protocol.RemindPayload{SessionID: "local"}); err != nil {
+	if err := s.Send(protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "local", Type: "reminder"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := readFrame(t, local, "local"); got.Type != protocol.FrameRemind {
+	if got := readFrame(t, local, "local"); got.Type != protocol.FrameSendMessage {
 		t.Fatalf("local frame = %q", got.Type)
 	}
 	expectSilence(t, lan, "lan")
@@ -127,11 +127,11 @@ func TestSendAllReachesEveryEye(t *testing.T) {
 	b1 := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"})
 	b2 := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 200, ParentProcessId: 9001, Directory: "/b", EyeInstanceID: "b2"})
 
-	if err := s.SendAll(protocol.FrameRemind, protocol.RemindPayload{SessionID: "ses", Text: "hi"}); err != nil {
+	if err := s.SendAll(protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "ses", Type: "reminder", Content: "hi"}); err != nil {
 		t.Fatalf("SendAll: %v", err)
 	}
 	for _, ws := range []*websocket.Conn{b1, b2} {
-		if got := readFrame(t, ws, "broadcast target"); got.Type != protocol.FrameRemind {
+		if got := readFrame(t, ws, "broadcast target"); got.Type != protocol.FrameSendMessage {
 			t.Fatalf("frame type = %q, want remind", got.Type)
 		}
 	}
@@ -147,16 +147,16 @@ func TestSendDeliversToEveryEyeInSelectedByHostRuntime(t *testing.T) {
 	if !s.SelectProcessInGroup("chatgpt", "host-a", 0) {
 		t.Fatal("by-host selection failed")
 	}
-	err := s.Send(protocol.FrameRemind, protocol.RemindPayload{SessionID: "ses"})
+	err := s.Send(protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "ses", Type: "reminder"})
 
 	// Then
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	if got := readFrame(t, first, "first host eye"); got.Type != protocol.FrameRemind {
+	if got := readFrame(t, first, "first host eye"); got.Type != protocol.FrameSendMessage {
 		t.Fatalf("first frame = %q, want remind", got.Type)
 	}
-	if got := readFrame(t, second, "second host eye"); got.Type != protocol.FrameRemind {
+	if got := readFrame(t, second, "second host eye"); got.Type != protocol.FrameSendMessage {
 		t.Fatalf("second frame = %q, want remind", got.Type)
 	}
 }

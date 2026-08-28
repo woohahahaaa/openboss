@@ -72,9 +72,44 @@ type DebugEvent struct {
 	EyeID     string `json:"eyeID"`
 	Agent     string `json:"agent"`
 	Event     string `json:"event"`
+	Type      string `json:"type"`   // stable machine-readable semantic event type
 	Result    string `json:"result"` // "" | success | failure | timeout | not_found
-	Detail    string `json:"detail"` // truncated + redacted
+	Detail    string `json:"detail"` // semantic description, truncated + redacted
 }
+
+// Type values for DebugEvent.Type. Each is a stable, machine-readable semantic
+// event type assigned at the capture site (never parsed from a payload). The
+// debug window filter consumes this closed set; add a constant here when a new
+// semantic event is introduced.
+const (
+	TypeSessionActiveUser   = "session.active.user"
+	TypeSessionActiveTool   = "session.active.tool"
+	TypeSessionStop         = "session.stop"
+	TypeSessionAbort        = "session.abort"
+	TypeSessionIdle         = "session.idle"
+	TypeSessionDeleted      = "session.deleted"
+	TypeSessionCommand      = "session.command"
+	TypeSessionInfo         = "session.info"
+	TypeSessionNotice       = "session.notice"
+	TypeSessionWaitingDecision = "session.waiting_decision"
+	TypeFrameHeartbeat      = "frame.heartbeat"
+	TypeFrameRegister       = "frame.register"
+	TypeFrameUnregister     = "frame.unregister"
+	TypeCmdSendMessage      = "cmd.send_message"
+	TypeCmdAbort            = "cmd.abort"
+	TypeCmdOCSessionGet     = "cmd.oc_session_get"
+	TypeResultOk            = "result.ok"
+	TypeResultError         = "result.error"
+	TypeResultTimeout       = "result.timeout"
+	TypeResultNotFound      = "result.not_found"
+	TypeResultSkipped       = "result.skipped"
+	TypeDebugInfo           = "debug.info"
+	TypeVersionGate         = "version_gate"
+	TypeToolBoss            = "tool.boss"
+	TypeToolBossStop        = "tool.boss_stop"
+	TypeConnOpen            = "conn.open"
+	TypeConnClosed          = "conn.closed"
+)
 
 // redactPatterns are applied in order. Pattern 1 redacts the common
 // key=value / key: value credential pair (including quoted JSON values, which
@@ -194,6 +229,7 @@ func (l *Log) Append(e DebugEvent) {
 	e.EyeID = truncateRunes(e.EyeID, 200)
 	e.Agent = truncateRunes(e.Agent, 100)
 	e.Event = truncateRunes(e.Event, 200)
+	e.Type = truncateRunes(e.Type, 64)
 	e.Result = truncateRunes(e.Result, 32)
 	e.Detail = Sanitize(e.Detail)
 

@@ -31,6 +31,8 @@ const FILES: ReadonlyArray<{ from: string; to: string }> = [
   { from: join(source, "manifest", "compose-manifest.ts"), to: join(target, "manifest", "compose-manifest.ts") },
   { from: join(source, "pairing", "by-host.ts"), to: join(target, "pairing", "by-host.ts") },
   { from: join(source, "pairing", "by-pid.ts"), to: join(target, "pairing", "by-pid.ts") },
+  { from: join(source, "tools", "boss-stop.ts"), to: join(target, "tools", "boss-stop.ts") },
+  { from: join(source, "tools", "boss-progress.ts"), to: join(target, "tools", "boss-progress.ts") },
 
 ];
 

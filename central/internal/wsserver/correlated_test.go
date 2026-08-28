@@ -8,7 +8,7 @@ import (
 	"github.com/woohahahaaa/wogo/central/internal/protocol"
 )
 
-func TestSendToPairedEyeRequestWaitsForReminderAck(t *testing.T) {
+func TestSendToPairedEyeRequestWaitsForMessageAck(t *testing.T) {
 	s := New(Config{})
 	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
 	if !s.SelectProcess("opencode", 10) {
@@ -19,20 +19,20 @@ func TestSendToPairedEyeRequestWaitsForReminderAck(t *testing.T) {
 
 	result := make(chan error, 1)
 	go func() {
-		_, err := s.SendToPairedEyeRequest(context.Background(), "S1", "req-1", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-1"})
+		_, err := s.SendToPairedEyeRequest(context.Background(), "S1", "req-1", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", TaskID: "req-1", Type: "reminder", Content: "hi"})
 		result <- err
 	}()
 
 	remind := readFrame(t, pairedEye, "reminder")
-	if remind.ID != "req-1" || remind.Type != protocol.FrameRemind {
+	if remind.ID != "req-1" || remind.Type != protocol.FrameSendMessage {
 		t.Fatalf("reminder = %+v", remind)
 	}
 	expectSilence(t, other, "non-paired eye")
 	if err := pairedEye.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameRemindAck,
+		Type:    protocol.FrameSendMessageAck,
 		ID:      remind.ID,
 		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.RemindAckPayload{SessionID: "S1", RequestID: "req-1"}),
+		Payload: mustMarshal(protocol.SendMessageAckPayload{SessionID: "S1", TaskID: "req-1", Type: "reminder"}),
 	}); err != nil {
 		t.Fatalf("ack: %v", err)
 	}
@@ -50,7 +50,7 @@ func TestSendToPairedEyeRequestReturnsCorrelatedEyeError(t *testing.T) {
 	s.setPairedEye("S1", s.active["opencode"][0])
 	result := make(chan error, 1)
 	go func() {
-		_, err := s.SendToPairedEyeRequest(context.Background(), "S1", "req-2", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-2"})
+		_, err := s.SendToPairedEyeRequest(context.Background(), "S1", "req-2", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", TaskID: "req-2", Type: "reminder", Content: "hi"})
 		result <- err
 	}()
 	remind := readFrame(t, pairedEye, "reminder")
@@ -77,7 +77,7 @@ func TestPendingPairedEyeRequestFailsWhenSocketDisconnects(t *testing.T) {
 	s.setPairedEye("S1", s.active["opencode"][0])
 	result := make(chan error, 1)
 	go func() {
-		_, err := s.SendToPairedEyeRequest(context.Background(), "S1", "req-3", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-3"})
+		_, err := s.SendToPairedEyeRequest(context.Background(), "S1", "req-3", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", TaskID: "req-3", Type: "reminder", Content: "hi"})
 		result <- err
 	}()
 	_ = readFrame(t, pairedEye, "reminder")
@@ -100,7 +100,7 @@ func TestPendingRequestIsRemovedAfterContextTimeout(t *testing.T) {
 	s.setPairedEye("S1", s.active["opencode"][0])
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	_, err := s.SendToPairedEyeRequest(ctx, "S1", "req-timeout", protocol.FrameRemind, protocol.RemindPayload{SessionID: "S1", Text: "hi", RequestID: "req-timeout"})
+	_, err := s.SendToPairedEyeRequest(ctx, "S1", "req-timeout", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", TaskID: "req-timeout", Type: "reminder", Content: "hi"})
 	if err == nil {
 		t.Fatal("timeout request returned nil error")
 	}

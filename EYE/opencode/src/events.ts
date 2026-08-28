@@ -22,6 +22,8 @@ import {
   type OCSession,
   type StopPayload,
   type SessionInfoPayload,
+  type SystemNoticePayload,
+  type WaitingDecisionPayload,
 } from "./protocol.js";
 import type { StopSuppressor } from "./stop-suppressor.js";
 import type { SendFrame } from "./tools/boss.js";
@@ -230,7 +232,9 @@ export type EventAction =
   | { kind: "abort"; payload: AbortEventPayload }
   | { kind: "idle"; payload: IdleEventPayload }
   | { kind: "deleted"; payload: DeletedEventPayload }
-  | { kind: "command"; payload: CommandPayload };
+  | { kind: "command"; payload: CommandPayload }
+  | { kind: "systemNotice"; payload: SystemNoticePayload }
+  | { kind: "waitingDecision"; payload: WaitingDecisionPayload };
 
 /** True when the event is a genuine user message (revives a stopped session). */
 function isUserMessage(event: RawEvent): boolean {
@@ -477,6 +481,10 @@ async function eventActionFor(
               : { kind: "command", payload: { sessionID, command: "boss", args, ancestors } };
           }
         }
+        // Non-boss slash commands are classified as user command calls via
+        // the tui.command.execute hook (the official one); the raw text
+        // keystroke states stay plain activity, so only the hook reports
+        // the command as a command.
         const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
         return ancestors.length === 0
           ? { kind: "active", payload: { sessionID } }
@@ -491,20 +499,53 @@ async function eventActionFor(
     case "session.error": {
       // A user-initiated abort surfaces as session.error with
       // error.name === "MessageAbortedError" (e.g. OpenCode's abort button /
-      // Esc). Other error names
-      // (provider auth, output length, API…) are not user aborts — keep them
-      // ignored so they stay plain activity. A session abort can also surface
-      // as a message.updated with an errored assistant message, handled in
-      // the message.updated branch below.
+      // Esc). Any other error (provider auth, output length, API…) is a
+      // system notice: report it so Central can surface it, but the session
+      // is still running (it stays plain activity, no abort).
       const props = asRecord(event.properties);
       if (props === undefined) return undefined;
       const sessionID = stringOrUndefined(props.sessionID);
       if (sessionID === undefined) return undefined;
       const err = asRecord(props.error);
-      if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
+      const errName = err === undefined ? undefined : stringOrUndefined(err.name);
+      if (errName === "MessageAbortedError") {
         return { kind: "abort", payload: { sessionID } };
       }
-      return undefined;
+      const detail = errName ?? stringOrUndefined(props.errorMessage);
+      return { kind: "systemNotice", payload: { sessionID, notice: boundDetail(detail) } };
+    }
+    case "tui.command.execute": {
+      // Official hook for a user slash command. /boss has its own semantics
+      // handled by the text-part path; every other command is classified as
+      // user.command_call (subfunctions.md 第二类). The matching raw text
+      // part stays plain activity, so only this hook reports the command.
+      const info = asRecord(event.properties?.info) ?? asRecord(event.properties);
+      if (info === undefined) return undefined;
+      const sessionID = stringOrUndefined(info.sessionID) ?? stringOrUndefined(info.sessionId);
+      if (sessionID === undefined) return undefined;
+      const raw = stringOrUndefined(info.input) ?? stringOrUndefined(info.command);
+      if (raw === undefined) return undefined;
+      const input = raw.trim();
+      if (input.startsWith(BOSS_COMMAND_PREFIX)) return undefined;
+      if (!input.startsWith("/")) return undefined;
+      const [name, ...rest] = input.slice(1).split(/\s+/);
+      const command = name ?? "command";
+      const args = rest.join(" ").trim();
+      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      return ancestors.length === 0
+        ? { kind: "command", payload: { sessionID, command, args: args || undefined } }
+        : { kind: "command", payload: { sessionID, command, args: args || undefined, ancestors } };
+    }
+    case "permission.updated": {
+      // A waiting user decision (authorization). Optional capability: only
+      // the hosts that surface permission events report it. Skippability is
+      // decided by the host system; when the event does not say, default to
+      // not skippable (conservative — tells the user to act on it).
+      const props = asRecord(event.properties);
+      if (props === undefined) return undefined;
+      const sessionID = stringOrUndefined(props.sessionID);
+      if (sessionID === undefined) return undefined;
+      return { kind: "waitingDecision", payload: { sessionID, type: "authorization", skippable: false } };
     }
     case "session.status": {
       // status.type "idle" means the user stopped / the reply finished: the
@@ -535,7 +576,6 @@ async function eventActionFor(
     case "message.removed":
     case "message.part.removed":
     case "session.diff":
-    case "permission.updated":
     case "permission.replied":
     case "file.edited":
     case "file.watcher.updated":
@@ -550,7 +590,6 @@ async function eventActionFor(
     case "pty.exited":
     case "pty.deleted":
     case "tui.prompt.append":
-    case "tui.command.execute":
     case "tui.toast.show":
     case "server.instance.disposed":
     case "server.connected":
@@ -563,7 +602,7 @@ async function eventActionFor(
   }
 }
 
-function frameTypeFor(action: EventAction): typeof FRAME.EventActive | typeof FRAME.EventStop | typeof FRAME.EventAbort | typeof FRAME.EventIdle | typeof FRAME.EventDeleted | typeof FRAME.EventSessionInfo {
+function frameTypeFor(action: EventAction): typeof FRAME.EventActive | typeof FRAME.EventStop | typeof FRAME.EventAbort | typeof FRAME.EventIdle | typeof FRAME.EventDeleted | typeof FRAME.EventSessionInfo | typeof FRAME.EventCommand | typeof FRAME.EventSystemNotice | typeof FRAME.EventWaitingDecision {
   switch (action.kind) {
     case "active": return FRAME.EventActive;
     case "sessionInfo": return FRAME.EventSessionInfo;
@@ -571,7 +610,9 @@ function frameTypeFor(action: EventAction): typeof FRAME.EventActive | typeof FR
     case "abort": return FRAME.EventAbort;
     case "idle": return FRAME.EventIdle;
     case "deleted": return FRAME.EventDeleted;
-    case "command": return FRAME.EventActive;
+    case "command": return FRAME.EventCommand;
+    case "systemNotice": return FRAME.EventSystemNotice;
+    case "waitingDecision": return FRAME.EventWaitingDecision;
   }
 }
 
@@ -589,6 +630,12 @@ function containsStandaloneStopMarker(text: string): boolean {
   if (line.trim().toLowerCase() === BOSS_STOP_MARKER) return true;
   }
   return false;
+}
+
+/** Bounded, redaction-safe summary for system notices (kept short). */
+function boundDetail(s: string | undefined, max = 200): string | undefined {
+  if (s === undefined) return undefined;
+  return s.length > max ? s.slice(0, max) + "…" : s;
 }
 
 /** Re-export for callers that want to mint their own envelopes. */

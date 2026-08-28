@@ -11,8 +11,7 @@ import { OpenClawMockAdapter } from "./test-helpers.ts";
 import { getSessionInfo, capability as sessionCap } from "./sub-function/get-session-info.ts";
 import { getUserMessage, capability as userCap } from "./sub-function/get-user-message.ts";
 import { getAgentMessage, capability as agentCap } from "./sub-function/get-agent-message.ts";
-import { sendPrompt, capability as promptCap } from "./sub-function/send-prompt.ts";
-import { sendReminder, capability as reminderCap } from "./sub-function/send-reminder.ts";
+import { sendMessage, capability as messageCap } from "./sub-function/send-message.ts";
 import { sendAbort, capability as abortCap } from "./sub-function/send-abort.ts";
 import type { CapabilityContext } from "./sub-function/contract.ts";
 
@@ -35,8 +34,7 @@ describe("capability descriptors (Debug.md §3 names)", () => {
     expect(sessionCap).toEqual({ name: "get.session_info", event: "get.session_info", file: "get-session-info.ts" });
     expect(userCap).toEqual({ name: "get.user_message", event: "get.user_message", file: "get-user-message.ts" });
     expect(agentCap).toEqual({ name: "get.agent_message", event: "get.agent_message", file: "get-agent-message.ts" });
-    expect(promptCap).toEqual({ name: "send.prompt", event: "send.prompt", file: "send-prompt.ts" });
-    expect(reminderCap).toEqual({ name: "send.reminder", event: "send.reminder", file: "send-reminder.ts" });
+    expect(messageCap).toEqual({ name: "send.message", event: "send.message", file: "send-message.ts" });
     expect(abortCap).toEqual({ name: "send.abort", event: "send.abort", file: "send-abort.ts" });
   });
 });
@@ -94,12 +92,9 @@ describe("get.user_message / get.agent_message", () => {
   });
 });
 
-describe("send.prompt", () => {
-  test("returns ok with accepted when the adapter acknowledges", async () => {
-    const result = await sendPrompt(ctx, {
-      sessionID: "S1",
-      parts: [{ type: "text", text: "do the thing" }],
-    });
+describe("send.message (non-reminder)", () => {
+  test("injects the content and returns accepted when the adapter acknowledges", async () => {
+    const result = await sendMessage(ctx, { sessionID: "S1", type: "test", content: "do the thing" });
     expect(result).toEqual({ status: "ok", value: { accepted: true } });
     expect(adapter.promptCalls).toHaveLength(1);
     expect(adapter.promptCalls[0]).toMatchObject({ id: "S1" });
@@ -107,14 +102,14 @@ describe("send.prompt", () => {
 
   test("returns error when the adapter fails", async () => {
     adapter.failEverything = true;
-    const result = await sendPrompt(ctx, { sessionID: "S1", parts: [{ type: "text", text: "x" }] });
+    const result = await sendMessage(ctx, { sessionID: "S1", type: "test", content: "x" });
     expect(result.status).toBe("error");
   });
 });
 
-describe("send.reminder", () => {
+describe("send.message (reminder type)", () => {
   test("registers an echo-correlation slot and injects the reminder with its runId", async () => {
-    const result = await sendReminder(ctx, { sessionID: "S1", text: "wake up" });
+    const result = await sendMessage(ctx, { sessionID: "S1", type: "reminder", content: "wake up" });
     expect(result.status).toBe("ok");
     if (result.status === "ok") {
       expect(result.value.accepted).toBe(true);
@@ -138,7 +133,7 @@ describe("send.reminder", () => {
 
   test("clears the echo slot when the adapter rejects", async () => {
     adapter.failEverything = true;
-    const result = await sendReminder(ctx, { sessionID: "S1", text: "wake up" });
+    const result = await sendMessage(ctx, { sessionID: "S1", type: "reminder", content: "wake up" });
     expect(result.status).toBe("error");
     // No dangling slot: nothing suppresses events for S1 anymore.
     expect(tracker.shouldSuppress({ runId: "whatever", sessionKey: "S1", text: "wake up" }, undefined, "message_received")).toBe(false);

@@ -56,6 +56,7 @@ func TestDebugEndpoints_restContract(t *testing.T) {
 	l.Append(debuglog.DebugEvent{
 		TS: 123, Direction: "in", Kind: "frame",
 		SessionID: "S1", EyeID: "b1", Agent: "opencode", Event: "event.active",
+		Type: "session.active.tool",
 	})
 	res, err = http.Get(srv.URL + "/api/debug/events?limit=5")
 	if err != nil {
@@ -74,7 +75,8 @@ func TestDebugEndpoints_restContract(t *testing.T) {
 	}
 	ev := got.Events[0]
 	if ev.Direction != "in" || ev.Kind != "frame" || ev.SessionID != "S1" ||
-		ev.EyeID != "b1" || ev.Agent != "opencode" || ev.Event != "event.active" || ev.Result != "" {
+		ev.EyeID != "b1" || ev.Agent != "opencode" || ev.Event != "event.active" ||
+		ev.Type != "session.active.tool" || ev.Result != "" {
 		t.Fatalf("ev = %+v", ev)
 	}
 

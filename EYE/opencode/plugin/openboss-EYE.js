@@ -49,25 +49,26 @@ var FRAME = {
   EventDeleted: "event.deleted",
   EventCommand: "event.command",
   EventSessionInfo: "event.session_info",
+  EventSystemNotice: "event.system_notice",
+  EventWaitingDecision: "event.waiting_decision",
   ToolBoss: "tool.boss",
   ToolBossStop: "tool.boss_stop",
+  ToolBossProgress: "tool.boss_progress",
   OCSession: "oc.session",
   OCStatus: "oc.status",
   OCAborted: "oc.aborted",
-  OCPrompted: "oc.prompted",
-  RemindAck: "remind.ack",
+  SendMessageAck: "send.message.ack",
   AbortAck: "abort.ack",
   BossStopAck: "tool.boss_stop.ack",
   Error: "error",
   DebugInfo: "debug.info",
   Welcome: "welcome",
-  Remind: "remind",
+  SendMessage: "send.message",
   Abort: "abort",
   OCSessionGet: "oc.session.get",
   OCStatusGet: "oc.status.get",
   OCSessionList: "oc.session.list",
-  OCAbort: "oc.abort",
-  OCPrompt: "oc.prompt_async"
+  OCAbort: "oc.abort"
 };
 
 // src/events.ts
@@ -385,10 +386,42 @@ async function eventActionFor(event, getSession, chainCache) {
       if (sessionID === undefined)
         return;
       const err = asRecord(props.error);
-      if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
+      const errName = err === undefined ? undefined : stringOrUndefined(err.name);
+      if (errName === "MessageAbortedError") {
         return { kind: "abort", payload: { sessionID } };
       }
-      return;
+      const detail = errName ?? stringOrUndefined(props.errorMessage);
+      return { kind: "systemNotice", payload: { sessionID, notice: boundDetail(detail) } };
+    }
+    case "tui.command.execute": {
+      const info = asRecord(event.properties?.info) ?? asRecord(event.properties);
+      if (info === undefined)
+        return;
+      const sessionID = stringOrUndefined(info.sessionID) ?? stringOrUndefined(info.sessionId);
+      if (sessionID === undefined)
+        return;
+      const raw = stringOrUndefined(info.input) ?? stringOrUndefined(info.command);
+      if (raw === undefined)
+        return;
+      const input = raw.trim();
+      if (input.startsWith(BOSS_COMMAND_PREFIX))
+        return;
+      if (!input.startsWith("/"))
+        return;
+      const [name, ...rest] = input.slice(1).split(/\s+/);
+      const command = name ?? "command";
+      const args = rest.join(" ").trim();
+      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      return ancestors.length === 0 ? { kind: "command", payload: { sessionID, command, args: args || undefined } } : { kind: "command", payload: { sessionID, command, args: args || undefined, ancestors } };
+    }
+    case "permission.updated": {
+      const props = asRecord(event.properties);
+      if (props === undefined)
+        return;
+      const sessionID = stringOrUndefined(props.sessionID);
+      if (sessionID === undefined)
+        return;
+      return { kind: "waitingDecision", payload: { sessionID, type: "authorization", skippable: false } };
     }
     case "session.status": {
       const props = asRecord(event.properties);
@@ -419,7 +452,6 @@ async function eventActionFor(event, getSession, chainCache) {
     case "message.removed":
     case "message.part.removed":
     case "session.diff":
-    case "permission.updated":
     case "permission.replied":
     case "file.edited":
     case "file.watcher.updated":
@@ -434,7 +466,6 @@ async function eventActionFor(event, getSession, chainCache) {
     case "pty.exited":
     case "pty.deleted":
     case "tui.prompt.append":
-    case "tui.command.execute":
     case "tui.toast.show":
     case "server.instance.disposed":
     case "server.connected":
@@ -458,7 +489,11 @@ function frameTypeFor(action) {
     case "deleted":
       return FRAME.EventDeleted;
     case "command":
-      return FRAME.EventActive;
+      return FRAME.EventCommand;
+    case "systemNotice":
+      return FRAME.EventSystemNotice;
+    case "waitingDecision":
+      return FRAME.EventWaitingDecision;
   }
 }
 function asRecord(v) {
@@ -475,6 +510,11 @@ function containsStandaloneStopMarker(text) {
       return true;
   }
   return false;
+}
+function boundDetail(s, max = 200) {
+  if (s === undefined)
+    return;
+  return s.length > max ? s.slice(0, max) + "…" : s;
 }
 
 // src/stop-suppressor.ts
@@ -731,6 +771,71 @@ function getOpenCodeHostContext() {
   return current;
 }
 
+// src/sub-function/contract.ts
+var SESSION_KEYS = ["id", "title", "parentID", "archived", "time", "rawStatus", "model"];
+function isRecord(v) {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+function onlyKeys(record, allowed) {
+  for (const key of Object.keys(record)) {
+    if (!allowed.includes(key)) {
+      return `unexpected field "${key}" (allowed: ${allowed.join(", ")})`;
+    }
+  }
+  return;
+}
+function validateOCSession(v) {
+  if (!isRecord(v))
+    return "session is not an object";
+  if (typeof v.id !== "string" || v.id.length === 0)
+    return "session.id is missing";
+  return onlyKeys(v, SESSION_KEYS);
+}
+function validateSessionInfoValue(v) {
+  if (!isRecord(v))
+    return "value is not an object";
+  const unexpected = onlyKeys(v, ["session", "sessions", "status"]);
+  if (unexpected !== undefined)
+    return unexpected;
+  if (v.session !== undefined) {
+    const reason = validateOCSession(v.session);
+    if (reason !== undefined)
+      return `session: ${reason}`;
+  }
+  if (v.sessions !== undefined) {
+    if (!Array.isArray(v.sessions))
+      return "sessions is not an array";
+    for (const s of v.sessions) {
+      const reason = validateOCSession(s);
+      if (reason !== undefined)
+        return `sessions[]: ${reason}`;
+    }
+  }
+  if (v.status !== undefined && !isRecord(v.status))
+    return "status is not an object";
+  return;
+}
+function validateSendMessageValue(v) {
+  if (!isRecord(v))
+    return "value is not an object";
+  const unexpected = onlyKeys(v, ["accepted"]);
+  if (unexpected !== undefined)
+    return unexpected;
+  if (typeof v.accepted !== "boolean")
+    return `accepted must be a boolean, got ${JSON.stringify(v.accepted)}`;
+  return;
+}
+function validateSendAbortValue(v) {
+  if (!isRecord(v))
+    return "value is not an object";
+  const unexpected = onlyKeys(v, ["aborted"]);
+  if (unexpected !== undefined)
+    return unexpected;
+  if (typeof v.aborted !== "boolean")
+    return `aborted must be a boolean, got ${JSON.stringify(v.aborted)}`;
+  return;
+}
+
 // src/sub-function/get-session-info.ts
 var capability = {
   name: "get.session_info",
@@ -796,18 +901,33 @@ function errorMessage3(err) {
   return err instanceof Error ? err.message : String(err);
 }
 
-// src/sub-function/send-prompt.ts
+// src/sub-function/send-message.ts
 var capability4 = {
-  name: "send.prompt",
-  event: "send.prompt",
-  file: "send-prompt.ts"
+  name: "send.message",
+  event: "send.message",
+  file: "send-message.ts"
 };
-async function sendPrompt(_ctx, input) {
-  const { adapter } = getOpenCodeHostContext();
+var REMINDER_TYPE = "reminder";
+async function sendMessage(_ctx, input) {
+  const { adapter, reminderTracker } = getOpenCodeHostContext();
   try {
-    await adapter.promptAsync(input.sessionID, input.parts, {
-      noReply: input.noReply ?? false
-    });
+    const isReminder = input.type === REMINDER_TYPE;
+    const target = isReminder ? await adapter.resolveSessionTarget(input.sessionID) : undefined;
+    if (isReminder) {
+      reminderTracker.register(input.sessionID, input.content);
+    }
+    try {
+      const accepted = await adapter.promptAsync(input.sessionID, [{ type: "text", text: input.content }], {
+        noReply: false,
+        ...target !== undefined ? { model: target.model, agent: target.agent } : {}
+      });
+      if (!accepted && isReminder)
+        reminderTracker.clear(input.sessionID);
+    } catch (err) {
+      if (isReminder)
+        reminderTracker.clear(input.sessionID);
+      throw err;
+    }
     return { status: "ok", value: { accepted: true } };
   } catch (err) {
     return { status: "error", error: errorMessage4(err) };
@@ -817,39 +937,8 @@ function errorMessage4(err) {
   return err instanceof Error ? err.message : String(err);
 }
 
-// src/sub-function/send-reminder.ts
-var capability5 = {
-  name: "send.reminder",
-  event: "send.reminder",
-  file: "send-reminder.ts"
-};
-async function sendReminder(_ctx, input) {
-  const { adapter, reminderTracker } = getOpenCodeHostContext();
-  try {
-    const target = await adapter.resolveSessionTarget(input.sessionID);
-    reminderTracker.register(input.sessionID, input.text);
-    try {
-      const accepted = await adapter.promptAsync(input.sessionID, [{ type: "text", text: input.text }], {
-        noReply: false,
-        ...target !== undefined ? { model: target.model, agent: target.agent } : {}
-      });
-      if (!accepted)
-        reminderTracker.clear(input.sessionID);
-    } catch (err) {
-      reminderTracker.clear(input.sessionID);
-      throw err;
-    }
-    return { status: "ok", value: { accepted: true } };
-  } catch (err) {
-    return { status: "error", error: errorMessage5(err) };
-  }
-}
-function errorMessage5(err) {
-  return err instanceof Error ? err.message : String(err);
-}
-
 // src/sub-function/send-abort.ts
-var capability6 = {
+var capability5 = {
   name: "send.abort",
   event: "send.abort",
   file: "send-abort.ts"
@@ -860,10 +949,10 @@ async function sendAbort(_ctx, input) {
     const aborted = await adapter.abortSession(input.sessionID);
     return { status: "ok", value: { aborted } };
   } catch (err) {
-    return { status: "error", error: errorMessage6(err) };
+    return { status: "error", error: errorMessage5(err) };
   }
 }
-function errorMessage6(err) {
+function errorMessage5(err) {
   return err instanceof Error ? err.message : String(err);
 }
 
@@ -877,6 +966,7 @@ var COMMAND_DEDUPE_TTL_MS = 5000;
 var COMMAND_DEDUPE_MAX = 256;
 var REMINDER_MAX_PER_SESSION = 10;
 var REMINDER_COUNTER_WINDOW_MS = 30 * 60000;
+var REMINDER_TYPE2 = "reminder";
 var SUPPRESS_MAP_MAX = 256;
 var DEBUG_DETAIL_MAX = 200;
 var DEBUG_ID_MAX = 16;
@@ -891,9 +981,8 @@ var CAPABILITIES = [
   entry(capability, getSessionInfo),
   entry(capability2, getUserMessage),
   entry(capability3, getAgentMessage),
-  entry(capability4, sendPrompt),
-  entry(capability5, sendReminder),
-  entry(capability6, sendAbort)
+  entry(capability4, sendMessage),
+  entry(capability5, sendAbort)
 ];
 function wireRoute(route) {
   return {
@@ -901,6 +990,7 @@ function wireRoute(route) {
     capabilityName: route.capabilityName,
     toInput: (env) => route.toInput(env),
     invoke: (ctx, input) => route.invoke(ctx, input),
+    ...route.validate !== undefined ? { validate: route.validate } : {},
     toOk: (env, value) => route.toOk(env, value),
     toUnsupported: (env, reason) => route.toUnsupported(env, reason),
     toError: (env, message) => route.toError(env, message)
@@ -938,6 +1028,7 @@ function buildWireRoutes(identity, nowSec) {
         return { sessionID: p.sessionID };
       },
       invoke: (ctx, input) => getSessionInfo(ctx, input),
+      validate: validateSessionInfoValue,
       toOk: (env, value) => {
         const p = env.payload;
         return reply(env, FRAME.OCSession, {
@@ -953,6 +1044,7 @@ function buildWireRoutes(identity, nowSec) {
       capabilityName: capability.name,
       toInput: () => ({ sessionID: undefined }),
       invoke: (ctx, input) => getSessionInfo(ctx, input),
+      validate: validateSessionInfoValue,
       toOk: (env, value) => {
         const p = env.payload;
         return reply(env, FRAME.OCSession, {
@@ -968,6 +1060,7 @@ function buildWireRoutes(identity, nowSec) {
       capabilityName: capability.name,
       toInput: () => ({ status: true }),
       invoke: (ctx, input) => getSessionInfo(ctx, input),
+      validate: validateSessionInfoValue,
       toOk: (env, value) => {
         const p = env.payload;
         return reply(env, FRAME.OCStatus, {
@@ -980,12 +1073,13 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.OCAbort,
-      capabilityName: capability6.name,
+      capabilityName: capability5.name,
       toInput: (env) => {
         const p = env.payload;
         return { sessionID: p.sessionID };
       },
       invoke: (ctx, input) => sendAbort(ctx, input),
+      validate: validateSendAbortValue,
       toOk: (env, value) => {
         const p = env.payload;
         return reply(env, FRAME.OCAborted, {
@@ -997,36 +1091,26 @@ function buildWireRoutes(identity, nowSec) {
       toError: errorFrame
     }),
     wireRoute({
-      frame: FRAME.OCPrompt,
+      frame: FRAME.SendMessage,
       capabilityName: capability4.name,
       toInput: (env) => {
         const p = env.payload;
-        return { sessionID: p.sessionID, parts: p.parts, noReply: p.noReply ?? false };
+        return {
+          sessionID: p.sessionID,
+          taskID: p.taskID,
+          type: p.type,
+          content: p.content,
+          extend: p.extend
+        };
       },
-      invoke: (ctx, input) => sendPrompt(ctx, input),
+      invoke: (ctx, input) => sendMessage(ctx, input),
+      validate: validateSendMessageValue,
       toOk: (env, value) => {
         const p = env.payload;
-        return reply(env, FRAME.OCPrompted, {
+        return reply(env, FRAME.SendMessageAck, {
           sessionID: p.sessionID,
-          requestID: p.requestID
-        });
-      },
-      toUnsupported: unsupportedFrame,
-      toError: errorFrame
-    }),
-    wireRoute({
-      frame: FRAME.Remind,
-      capabilityName: capability5.name,
-      toInput: (env) => {
-        const p = env.payload;
-        return { sessionID: p.sessionID, text: p.text };
-      },
-      invoke: (ctx, input) => sendReminder(ctx, input),
-      toOk: (env, value) => {
-        const p = env.payload;
-        return reply(env, FRAME.RemindAck, {
-          sessionID: p.sessionID,
-          requestID: env.id ?? p.requestID,
+          taskID: env.id ?? p.taskID,
+          type: p.type,
           eyeInstanceID: identity.eyeInstanceID
         });
       },
@@ -1035,12 +1119,13 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.Abort,
-      capabilityName: capability6.name,
+      capabilityName: capability5.name,
       toInput: (env) => {
         const p = env.payload;
         return { sessionID: p.sessionID };
       },
       invoke: (ctx, input) => sendAbort(ctx, input),
+      validate: validateSendAbortValue,
       toOk: (env, value) => {
         const p = env.payload;
         return reply(env, FRAME.AbortAck, {
@@ -1302,7 +1387,7 @@ class EyeManager {
         try {
           result = await cap.invoke(this.makeContext(capabilityName), input);
         } catch (err) {
-          result = { status: "error", error: errorMessage7(err) };
+          result = { status: "error", error: errorMessage6(err) };
         }
         this.debugEmit({
           event: debugEventFor(result.status),
@@ -1404,30 +1489,34 @@ class EyeManager {
     this.dispatchCommand(env);
   }
   async dispatchCommand(env) {
-    if (env.type === FRAME.Remind) {
+    if (env.type === FRAME.SendMessage) {
       const p = env.payload;
-      const policy = this.reminderPolicy(env);
-      if (policy !== "execute") {
-        this.debugEmit({
-          event: "capability.skipped",
-          kind: capability5.name,
-          sessionID: p.sessionID,
-          requestID: env.id ?? p.requestID,
-          detail: `reminder dropped (${policy})`
-        });
-        return;
+      if (p.type === REMINDER_TYPE2) {
+        const policy = this.reminderPolicy(env);
+        if (policy !== "execute") {
+          this.debugEmit({
+            event: "capability.skipped",
+            kind: capability4.name,
+            sessionID: p.sessionID,
+            requestID: env.id ?? p.taskID,
+            detail: `reminder dropped (${policy})`
+          });
+          return;
+        }
       }
     }
     for (const route of this.wireRoutes) {
       if (route.frame === env.type) {
         const result = await this.runRoute(route, env);
-        if (env.type === FRAME.Remind && result?.status === "ok") {
+        if (env.type === FRAME.SendMessage && result?.status === "ok") {
           const p = env.payload;
-          this.noteReminderExecuted(p.sessionID);
-          const deadline = p.suppressUntil ?? 0;
-          const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
-          if (deadline > stored) {
-            this.suppressUntilBySession.set(p.sessionID, deadline);
+          if (p.type === REMINDER_TYPE2) {
+            this.noteReminderExecuted(p.sessionID);
+            const deadline = p.extend?.suppressUntil ?? 0;
+            const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
+            if (deadline > stored) {
+              this.suppressUntilBySession.set(p.sessionID, deadline);
+            }
           }
         }
         return;
@@ -1455,14 +1544,22 @@ class EyeManager {
     try {
       result = await route.invoke(this.makeContext(route.capabilityName), input);
     } catch (err) {
-      result = { status: "error", error: errorMessage7(err) };
+      result = { status: "error", error: errorMessage6(err) };
     }
     const durationMs = this.nowMs() - started;
     let response;
     switch (result.status) {
-      case "ok":
+      case "ok": {
+        if (route.validate !== undefined) {
+          const reason = route.validate(result.value);
+          if (reason !== undefined) {
+            response = route.toError(env, `out-of-scope value from ${route.capabilityName}: ${reason}`);
+            break;
+          }
+        }
         response = route.toOk(env, result.value);
         break;
+      }
       case "unsupported":
         response = route.toUnsupported(env, result.reason);
         break;
@@ -1497,10 +1594,11 @@ class EyeManager {
   reminderPolicy(env) {
     const p = env.payload;
     const now = this.nowSec();
+    const suppressUntil = p.extend?.suppressUntil ?? 0;
     const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
     if (stored > now) {
-      if ((p.suppressUntil ?? 0) > stored) {
-        this.suppressUntilBySession.set(p.sessionID, p.suppressUntil ?? stored);
+      if (suppressUntil > stored) {
+        this.suppressUntilBySession.set(p.sessionID, suppressUntil);
       }
       return "drop-duplicate";
     }
@@ -1599,7 +1697,7 @@ class EyeManager {
     return this.nowSecFn() * 1000;
   }
 }
-function errorMessage7(err) {
+function errorMessage6(err) {
   return err instanceof Error ? err.message : String(err);
 }
 function errorMessageOf(env) {
@@ -1702,29 +1800,25 @@ function pairByHost() {
 
 // src/tools/boss-stop.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-function makeBossStopTool(request, suppressor) {
+var BOSS_STOP_DESCRIPTION = "Tell OpenBoss Central that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Central removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
+` + "如无法调用本工具，请在会话中单独发送一行 `boss_stop`（单独一行，前后无其他文字，插件也识别为停止；大小写不敏感）。";
+function buildBossStopPayload(sessionID, directory, worktree) {
   return {
-    description: "Tell OpenBoss Central that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Central removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
-` + "如无法调用本工具，请在会话中单独发送一行 `boss_stop`（单独一行，前后无其他文字，插件也识别为停止；大小写不敏感）。",
-    args: {},
-    async execute(_rawArgs, ctx) {
-      const sessionID = resolveSessionID(ctx);
-      const payload = {
-        sessionID,
-        ...nonEmpty(ctx.worktree) ? { worktree: ctx.worktree } : {},
-        ...nonEmpty(ctx.directory) ? { directory: ctx.directory } : {}
-      };
-      const requestID = randomUUID2();
-      await requestWithRetry(request, {
-        type: FRAME.ToolBossStop,
-        id: requestID,
-        ts: Math.floor(Date.now() / 1000),
-        payload
-      }, FRAME.BossStopAck);
-      suppressor.suppress(sessionID);
-      return { output: "boss: stopped" };
-    }
+    sessionID: sessionID.length > 0 ? sessionID : worktree ?? directory ?? "",
+    ...nonEmpty(directory) ? { directory } : {},
+    ...nonEmpty(worktree) ? { worktree } : {}
   };
+}
+async function executeBossStop(request, suppressor, sessionID, directory, worktree) {
+  const payload = buildBossStopPayload(sessionID, directory, worktree);
+  const requestID = randomUUID2();
+  await requestWithRetry(request, {
+    type: FRAME.ToolBossStop,
+    id: requestID,
+    ts: Math.floor(Date.now() / 1000),
+    payload
+  }, FRAME.BossStopAck);
+  suppressor.suppress(payload.sessionID);
 }
 var MAX_STOP_TRIES = 4;
 var RETRY_BASE_MS = 500;
@@ -1745,13 +1839,70 @@ async function requestWithRetry(request, env, responseType) {
   }
   throw lastError instanceof Error ? new Error(`boss: Central unreachable (${lastError.message}); retry later or send a standalone line "boss_stop"`) : new Error("boss: Central unreachable");
 }
-function resolveSessionID(ctx) {
-  if (ctx.sessionID !== undefined && ctx.sessionID.length > 0)
-    return ctx.sessionID;
-  return ctx.worktree ?? ctx.directory ?? ctx.serverUrl ?? "";
-}
 function nonEmpty(v) {
   return v !== undefined && v.length > 0;
+}
+
+// src/tools/boss-stop-tool.ts
+function makeBossStopTool(request, suppressor) {
+  return {
+    description: BOSS_STOP_DESCRIPTION,
+    args: {},
+    async execute(_rawArgs, ctx) {
+      await executeBossStop(request, suppressor, ctx.sessionID, ctx.directory, ctx.worktree);
+      return { output: "boss: stopped" };
+    }
+  };
+}
+
+// src/tools/boss-progress.ts
+var BOSS_PROGRESS_DESCRIPTION = "Report your own estimate of the current task's progress to OpenBoss " + "Central. Call this proactively while a long-running task is in progress, " + "roughly every few minutes or whenever the estimate changes materially. " + "Two arguments: progressPercent (0..100, how complete the task is) and " + "remainingSeconds (your estimate of how much time is left). Central shows " + "both next to the session so the user sees live progress.";
+function parseBossProgressArgs(args) {
+  const rawPercent = typeof args.progressPercent === "number" ? args.progressPercent : Number(args.progressPercent);
+  if (!Number.isFinite(rawPercent) || rawPercent < 0 || rawPercent > 100) {
+    return { ok: false, reason: "progressPercent must be a number in [0, 100]" };
+  }
+  const rawSeconds = typeof args.remainingSeconds === "number" ? args.remainingSeconds : Number(args.remainingSeconds);
+  if (!Number.isFinite(rawSeconds) || rawSeconds < 0) {
+    return { ok: false, reason: "remainingSeconds must be a non-negative number (seconds)" };
+  }
+  return { ok: true, progressPercent: Math.round(rawPercent), remainingSeconds: Math.round(rawSeconds) };
+}
+function buildBossProgressPayload(sessionID, progressPercent, remainingSeconds, directory, worktree) {
+  return {
+    sessionID: sessionID.length > 0 ? sessionID : worktree ?? directory ?? "",
+    progressPercent,
+    remainingSeconds,
+    ...nonEmpty2(directory) ? { directory } : {},
+    ...nonEmpty2(worktree) ? { worktree } : {}
+  };
+}
+function nonEmpty2(v) {
+  return v !== undefined && v.length > 0;
+}
+
+// src/tools/boss-progress-tool.ts
+function makeBossProgressTool(send) {
+  return {
+    description: BOSS_PROGRESS_DESCRIPTION,
+    args: {
+      progressPercent: { type: "number" },
+      remainingSeconds: { type: "number" }
+    },
+    async execute(rawArgs, ctx) {
+      const parsed = parseBossProgressArgs(rawArgs);
+      if (!parsed.ok) {
+        return { output: `boss: ${parsed.reason}` };
+      }
+      const payload = buildBossProgressPayload(ctx.sessionID, parsed.progressPercent, parsed.remainingSeconds, ctx.directory, ctx.worktree);
+      send({
+        type: FRAME.ToolBossProgress,
+        ts: Math.floor(Date.now() / 1000),
+        payload
+      });
+      return { output: `boss: progress ${parsed.progressPercent}%` };
+    }
+  };
 }
 
 // src/tools/boss.ts
@@ -1806,11 +1957,12 @@ var ABILITIES = [
   "events.active",
   "tools.boss",
   "tools.boss_stop",
+  "tools.boss_progress",
   "oc.session.get",
   "oc.session.list",
   "oc.status.get",
   "oc.abort",
-  "oc.prompt_async"
+  "send.message"
 ];
 async function OpenBossEyePlugin(input) {
   const bag = new DisposeBag;
@@ -1854,6 +2006,7 @@ async function OpenBossEyePlugin(input) {
   const send = (env) => manager.send(env);
   const bossTool = makeBossTool(send);
   const bossStopTool = makeBossStopTool((env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs), suppressor);
+  const bossProgressTool = makeBossProgressTool(send);
   const eventHook = makeEventHook({
     send,
     suppressor,
@@ -1868,7 +2021,8 @@ async function OpenBossEyePlugin(input) {
     },
     tool: {
       boss: bossTool,
-      boss_stop: bossStopTool
+      boss_stop: bossStopTool,
+      boss_progress: bossProgressTool
     }
   };
 }

@@ -1,5 +1,5 @@
 // WorkBuddy host implementation of capability "get.user_message"
-// (EYE/Debug.md §3). Reads the most recent user message (or a specific one)
+// (design docs/Debug.md §3). Reads the most recent user message (or a specific one)
 // from the session's on-disk JSONL transcript — the same transcript source
 // _legacy/workbuddy already used for session listing.
 

@@ -9,8 +9,7 @@ import { MockChatGPTAdapter } from "./test-helpers.ts";
 import { getSessionInfo, capability as sessionCap } from "./sub-function/get-session-info.ts";
 import { getUserMessage, capability as userCap } from "./sub-function/get-user-message.ts";
 import { getAgentMessage, capability as agentCap } from "./sub-function/get-agent-message.ts";
-import { sendPrompt, capability as promptCap } from "./sub-function/send-prompt.ts";
-import { sendReminder, capability as reminderCap } from "./sub-function/send-reminder.ts";
+import { sendMessage, capability as messageCap } from "./sub-function/send-message.ts";
 import { sendAbort, capability as abortCap } from "./sub-function/send-abort.ts";
 import type { CapabilityContext } from "./sub-function/contract.ts";
 
@@ -27,8 +26,7 @@ describe("capability descriptors (Debug.md §3 names)", () => {
     expect(sessionCap).toEqual({ name: "get.session_info", event: "get.session_info", file: "get-session-info.ts" });
     expect(userCap).toEqual({ name: "get.user_message", event: "get.user_message", file: "get-user-message.ts" });
     expect(agentCap).toEqual({ name: "get.agent_message", event: "get.agent_message", file: "get-agent-message.ts" });
-    expect(promptCap).toEqual({ name: "send.prompt", event: "send.prompt", file: "send-prompt.ts" });
-    expect(reminderCap).toEqual({ name: "send.reminder", event: "send.reminder", file: "send-reminder.ts" });
+    expect(messageCap).toEqual({ name: "send.message", event: "send.message", file: "send-message.ts" });
     expect(abortCap).toEqual({ name: "send.abort", event: "send.abort", file: "send-abort.ts" });
   });
 });
@@ -89,23 +87,24 @@ describe("get.user_message / get.agent_message (no message-reading API)", () => 
   });
 });
 
-describe("send.prompt (no injection API)", () => {
-  test("returns a stable specific unsupported result, never fake accepted", async () => {
-    const result = await sendPrompt(ctx, {
+describe("send.message (no injection API for non-reminder types)", () => {
+  test("non-reminder types return a stable specific unsupported result, never fake accepted", async () => {
+    const result = await sendMessage(ctx, {
       sessionID: "S1",
-      parts: [{ type: "text", text: "do the thing" }],
+      type: "test",
+      content: "do the thing",
     });
     expect(result.status).toBe("unsupported");
     if (result.status === "unsupported") {
       expect(result.reason).toContain("no control-plane API");
     }
-    expect(await sendPrompt(ctx, { sessionID: "S1", parts: [{ type: "text", text: "x" }] })).toEqual(result);
+    expect(await sendMessage(ctx, { sessionID: "S1", type: "test", content: "x" })).toEqual(result);
   });
 });
 
-describe("send.reminder", () => {
+describe("send.message (reminder type)", () => {
   test("delivers the reminder as a notification and returns accepted", async () => {
-    const result = await sendReminder(ctx, { sessionID: "S1", text: "wake up" });
+    const result = await sendMessage(ctx, { sessionID: "S1", type: "reminder", content: "wake up" });
     expect(result.status).toBe("ok");
     if (result.status === "ok") {
       expect(result.value.accepted).toBe(true);
@@ -116,7 +115,7 @@ describe("send.reminder", () => {
 
   test("returns error when the notification cannot be delivered", async () => {
     adapter.failEverything = true;
-    const result = await sendReminder(ctx, { sessionID: "S1", text: "wake up" });
+    const result = await sendMessage(ctx, { sessionID: "S1", type: "reminder", content: "wake up" });
     expect(result.status).toBe("error");
   });
 });

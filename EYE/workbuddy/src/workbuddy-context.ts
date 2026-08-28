@@ -14,9 +14,9 @@ export interface WorkBuddyHostContext {
    *  injected reminder echo) is reported and swallowed. Best-effort and
    *  idempotent per run; never rejects. */
   subscribeRun: (runID: string) => Promise<void>;
-  /** Reminder-echo correlation: matches the injected reminder text against
-   *  the run's SSE stream so the plugin can tell its own echo apart from
-   *  genuine user input (events.ts). send-reminder registers before
+  /** Reminder-echo correlation: matches an injected reminder-typed message's
+   *  text against the run's SSE stream so the plugin can tell its own echo
+   *  apart from genuine user input (events.ts). send-message registers before
    *  injecting and clears on failure. */
   reminderTracker: ReminderCorrelationTracker;
 }

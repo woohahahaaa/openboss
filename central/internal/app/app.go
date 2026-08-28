@@ -102,7 +102,7 @@ import (
 )
 
 // Version is the WOGO Central version, reported by `wogo version` and the menu.
-const Version = "0.5.0"
+const Version = "0.9.0"
 
 type eyeHookPayload struct {
 	EventName      string `json:"hook_event_name"`
@@ -392,10 +392,6 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				evaluateSession(p.SessionID)
 			}
 		},
-		OnRemindReceipt: func(sessionID, requestID, eyeInstanceID string) {
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, sessionID, activitylog.ActionRemindReceipt,
-				fmt.Sprintf("eye %s 已确认提醒执行成功 (requestID=%s)", eyeInstanceID, requestID))
-		},
 		OnAbortReceipt: func(sessionID, requestID, eyeInstanceID string) {
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, sessionID, activitylog.ActionAbortReceipt,
 				fmt.Sprintf("eye %s 已确认终止执行成功 (requestID=%s)", eyeInstanceID, requestID))
@@ -417,6 +413,22 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			if p.Title != "" {
 				sh.UpdateSessionName(p.SessionID, p.Title)
 			}
+		},
+		OnSystemNotice: func(p protocol.SystemNoticePayload) {
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSystemNotice,
+				fmt.Sprintf("收到系统提示 event.system_notice: %s", clip(p.Notice, 120)))
+		},
+		OnWaitingDecision: func(p protocol.WaitingDecisionPayload) {
+			sk := "可跳过"
+			if !p.Skippable {
+				sk = "不可跳过"
+			}
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionWaitingDecision,
+				fmt.Sprintf("等待用户决策 event.waiting_decision type=%s %s", p.Type, sk))
+		},
+		OnMessageReceipt: func(sessionID, taskID, messageType, eyeInstanceID string) {
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, sessionID, activitylog.ActionMessageReceipt,
+				fmt.Sprintf("eye %s 已确认发送消息执行成功 type=%s (taskID=%s)", eyeInstanceID, messageType, taskID))
 		},
 		OnCommand: func(p protocol.CommandPayload) {
 			applied := handleCommand(p, sh, ov, cfg.QuietDefaultMin*60, errCh)
@@ -470,6 +482,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				evaluateSession(p.SessionID)
 			}
 		},
+		OnBossProgress: func(p protocol.BossProgressToolPayload) {
+			sh.UpdateProgress(p.SessionID, p.ProgressPercent, p.RemainingSeconds)
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionAgentToolCall,
+				fmt.Sprintf("大模型调用工具 boss_progress: %d%% 剩余 %s", p.ProgressPercent, formatRemaining(p.RemainingSeconds)))
+		},
 		OnError: func(p protocol.ErrorPayload) {
 			pushErr(errCh, fmt.Sprintf("[eye] %s: %s", p.Code, p.Message))
 			msg := fmt.Sprintf("%s: %s", p.Code, p.Message)
@@ -490,7 +507,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// plus the live WebSocket stream consumed by the debug window UI.
 	registerDebugHandlers(ws, dl)
 	// 5b3. Global monitoring switch endpoints: GET state, POST enable/disable.
-	registerMonitorHandlers(ws, mon)
+	registerMonitorHandlers(ws, mon, sh)
 	// POST /api/eye/hook?agent=<name> — lifecycle events pushed by
 	// agent-native hooks (CodeBuddy/Codex SessionStart, UserPromptSubmit,
 	// Stop, StopFailure, SessionEnd). The hook payload already carries
@@ -1072,9 +1089,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		reqID := fmt.Sprintf("test-send-%d", time.Now().UnixNano())
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
-		_, err := ws.SendToPairedEyeRequest(ctx, req.SessionID, reqID, protocol.FrameRemind, protocol.RemindPayload{
+		_, err := ws.SendToPairedEyeRequest(ctx, req.SessionID, reqID, protocol.FrameSendMessage, protocol.SendMessagePayload{
 			SessionID: req.SessionID,
-			Text:      req.Text,
+			TaskID:    reqID,
+			Type:      "test",
+			Content:   req.Text,
 		})
 		if errors.Is(err, wsserver.ErrNoPairedEye) {
 			writeJSONError(w, http.StatusNotFound, "session 未找到或无 eye 连接")
@@ -1855,15 +1874,20 @@ type wsSender struct {
 	logf func(string, ...interface{})
 }
 
-// SendRemind dispatches a FrameRemind to the eye that serves the session so
-// a multi-workspace process injects it exactly once.
+// SendRemind dispatches a send.message frame (type reminder) to the eye that
+// serves the session so a multi-workspace process injects it exactly once.
 func (s *wsSender) SendRemind(ctx context.Context, sessionID, text string, suppressUntil int64) error {
-	reqID := uuid.NewString()
-	err := s.ws.SendToPairedEye(sessionID, protocol.FrameRemind, protocol.RemindPayload{
-		SessionID:     sessionID,
-		Text:          text,
-		RequestID:     reqID,
-		SuppressUntil: suppressUntil,
+	taskID := uuid.NewString()
+	extend := map[string]any{}
+	if suppressUntil > 0 {
+		extend["suppressUntil"] = suppressUntil
+	}
+	err := s.ws.SendToPairedEye(sessionID, protocol.FrameSendMessage, protocol.SendMessagePayload{
+		SessionID: sessionID,
+		TaskID:    taskID,
+		Type:      "reminder",
+		Content:   text,
+		Extend:    extend,
 	})
 	if err != nil {
 		s.logf("send remind %s: %v", sessionID, err)
@@ -1975,6 +1999,25 @@ func clipArgs(s string) string {
 	}
 	one := strings.ReplaceAll(s, "\n", " ")
 	return " " + clip(one, 120)
+}
+
+// formatRemaining renders a seconds count as 天时分 ("2天3时5分"), omitting
+// zero leading units ("3时5分", "5分", "0秒").
+func formatRemaining(seconds int64) string {
+	if seconds <= 0 {
+		return "0秒"
+	}
+	days := seconds / 86400
+	hours := (seconds % 86400) / 3600
+	mins := (seconds % 3600) / 60
+	switch {
+	case days > 0:
+		return fmt.Sprintf("%d天%d时%d分", days, hours, mins)
+	case hours > 0:
+		return fmt.Sprintf("%d时%d分", hours, mins)
+	default:
+		return fmt.Sprintf("%d分", mins)
+	}
 }
 
 // readTranscriptTitle scans a WorkBuddy session transcript for the latest

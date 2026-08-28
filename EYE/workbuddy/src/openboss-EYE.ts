@@ -60,11 +60,12 @@ const ABILITIES = [
   "events.idle",
   "tools.boss",
   "tools.boss_stop",
+  "tools.boss_progress",
   "oc.session.get",
   "oc.session.list",
   "oc.status.get",
   "oc.abort",
-  "oc.prompt_async",
+  "send.message",
 ] as const;
 
 async function main(): Promise<void> {

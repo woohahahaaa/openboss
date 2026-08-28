@@ -28,6 +28,7 @@ export function SessionTree({
     onSaveSession,
     onStopSession,
     reminderLimit = 10,
+    nowSecs,
 }: {
     flat: FlatNode[];
     activeID?: string;
@@ -35,6 +36,9 @@ export function SessionTree({
     onSaveSession?: (updates: SessionEditUpdates) => void;
     onStopSession?: (sessionID: string) => void;
     reminderLimit?: number;
+    /** Frozen wall-clock for `metaLine`; pass when global monitoring is off
+     *  so reminded-session countdowns stop ticking too. */
+    nowSecs?: number;
 }) {
     const [editing, setEditing] = useState<SheetNode | null>(null);
     const visible = flat;
@@ -94,7 +98,7 @@ export function SessionTree({
                                         {n.sessionName || abbreviate(n.sessionID)}
                                     </span>
                                 </span>
-                                <div className="part-meta">{metaLine(n, reminderLimit)}</div>
+                                <div className="part-meta">{metaLine(n, reminderLimit, nowSecs)}</div>
                             </div>
                         </div>
                     );

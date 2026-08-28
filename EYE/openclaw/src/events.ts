@@ -23,6 +23,8 @@ import {
   type CommandPayload,
   type IdleEventPayload,
   type StopPayload,
+  type SystemNoticePayload,
+  type WaitingDecisionPayload,
 } from "./protocol.js";
 import type { StopSuppressor } from "./stop-suppressor.js";
 import type { SendFrame } from "./tools/boss.js";
@@ -75,7 +77,8 @@ export type HookOrigin =
   | "message_sent"
   | "subagent_spawned"
   | "session_start"
-  | "agent_end";
+  | "agent_end"
+  | "channel_pairing_requested";
 
 /** Distinguishes whether a hook event means the session is active or stopped. */
 export type EventAction =
@@ -83,7 +86,9 @@ export type EventAction =
   | { kind: "stop"; payload: StopPayload; sourceMessageID?: string }
   | { kind: "idle"; payload: IdleEventPayload }
   | { kind: "abort"; payload: AbortEventPayload }
-  | { kind: "command"; payload: CommandPayload };
+  | { kind: "command"; payload: CommandPayload }
+  | { kind: "systemNotice"; payload: SystemNoticePayload }
+  | { kind: "waitingDecision"; payload: WaitingDecisionPayload };
 
 function isUserMessage(origin: HookOrigin): boolean {
   return origin === "message_received";
@@ -153,7 +158,7 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
   };
 }
 
-function eventFrameType(kind: Exclude<EventAction["kind"], "command">): typeof FRAME.EventActive | typeof FRAME.EventStop | typeof FRAME.EventIdle | typeof FRAME.EventAbort {
+function eventFrameType(kind: Exclude<EventAction["kind"], "command">): typeof FRAME.EventActive | typeof FRAME.EventStop | typeof FRAME.EventIdle | typeof FRAME.EventAbort | typeof FRAME.EventSystemNotice | typeof FRAME.EventWaitingDecision {
   switch (kind) {
     case "active":
       return FRAME.EventActive;
@@ -163,6 +168,10 @@ function eventFrameType(kind: Exclude<EventAction["kind"], "command">): typeof F
       return FRAME.EventIdle;
     case "abort":
       return FRAME.EventAbort;
+    case "systemNotice":
+      return FRAME.EventSystemNotice;
+    case "waitingDecision":
+      return FRAME.EventWaitingDecision;
   }
 }
 

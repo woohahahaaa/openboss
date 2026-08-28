@@ -189,19 +189,19 @@ describe("EyeManager wire-command routing", () => {
     expect(h.socket.ofType(FRAME.OCStatus)).toHaveLength(0);
   });
 
-  test("oc.prompt_async answers a stable capability.unsupported error frame", async () => {
+  test("send.message (non-reminder) answers a stable capability.unsupported error frame", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
     h.socket.receive(
-      envelope(FRAME.OCPrompt, { sessionID: "S1", requestID: "r4", parts: [{ type: "text", text: "hi" }] }, "env-4"),
+      envelope(FRAME.SendMessage, { sessionID: "S1", taskID: "r4", type: "test", content: "hi" }, "env-4"),
     );
     await tick();
     const errs = h.socket.ofType(FRAME.Error);
     expect(errs).toHaveLength(1);
     const err = errs[0] as { payload: { code: string } };
     expect(err.payload.code).toBe("capability.unsupported");
-    expect(h.socket.ofType(FRAME.OCPrompted)).toHaveLength(0);
+    expect(h.socket.ofType(FRAME.SendMessageAck)).toHaveLength(0);
   });
 
   test("oc.abort answers a stable capability.unsupported error frame", async () => {
@@ -226,16 +226,16 @@ describe("EyeManager wire-command routing", () => {
     expect(h.socket.ofType(FRAME.AbortAck)).toHaveLength(0);
   });
 
-  test("remind routes to send.reminder (notification) and replies remind.ack with eyeInstanceID", async () => {
+  test("send.message type=reminder routes to the notification path and replies send.message.ack with eyeInstanceID", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
-    h.socket.receive(envelope(FRAME.Remind, { sessionID: "S1", text: "wake up", requestID: "r7" }, "env-7"));
+    h.socket.receive(envelope(FRAME.SendMessage, { sessionID: "S1", taskID: "r7", type: "reminder", content: "wake up" }, "env-7"));
     await tick();
     expect(h.adapter.notifyCalls).toHaveLength(1);
     expect(h.adapter.notifyCalls[0]).toEqual({ title: "OpenBoss 提醒", body: "wake up" });
-    const reply = h.socket.ofType(FRAME.RemindAck)[0] as { payload: { sessionID: string; requestID: string; eyeInstanceID: string } };
-    expect(reply.payload).toEqual({ sessionID: "S1", requestID: "env-7", eyeInstanceID: "inst-001" });
+    const reply = h.socket.ofType(FRAME.SendMessageAck)[0] as { payload: { sessionID: string; taskID: string; type: string; eyeInstanceID: string } };
+    expect(reply.payload).toEqual({ sessionID: "S1", taskID: "env-7", type: "reminder", eyeInstanceID: "inst-001" });
   });
 
   test("capability error becomes an error frame", async () => {
@@ -280,28 +280,28 @@ describe("EyeManager wire-command routing", () => {
 });
 
 describe("EyeManager reminder policy", () => {
-  test("a duplicate remind inside the cooldown window is dropped", async () => {
+  test("a duplicate reminder inside the cooldown window is dropped", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
-    h.socket.receive(envelope(FRAME.Remind, { sessionID: "S1", text: "first", requestID: "r1", suppressUntil: NOW + 60 }, "e1"));
+    h.socket.receive(envelope(FRAME.SendMessage, { sessionID: "S1", taskID: "r1", type: "reminder", content: "first", extend: { suppressUntil: NOW + 60 } }, "e1"));
     await tick();
-    h.socket.receive(envelope(FRAME.Remind, { sessionID: "S1", text: "first again", requestID: "r1", suppressUntil: NOW + 60 }, "e2"));
+    h.socket.receive(envelope(FRAME.SendMessage, { sessionID: "S1", taskID: "r1", type: "reminder", content: "first again", extend: { suppressUntil: NOW + 60 } }, "e2"));
     await tick();
-    expect(h.socket.ofType(FRAME.RemindAck)).toHaveLength(1);
+    expect(h.socket.ofType(FRAME.SendMessageAck)).toHaveLength(1);
     expect(h.adapter.notifyCalls).toHaveLength(1);
   });
 
-  test("a remind after the cooldown window executes again", async () => {
+  test("a reminder after the cooldown window executes again", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
     // suppressUntil === now: the cooldown expires exactly at the second remind.
-    h.socket.receive(envelope(FRAME.Remind, { sessionID: "S1", text: "first", requestID: "r1", suppressUntil: NOW }, "e1"));
+    h.socket.receive(envelope(FRAME.SendMessage, { sessionID: "S1", taskID: "r1", type: "reminder", content: "first", extend: { suppressUntil: NOW } }, "e1"));
     await tick();
-    h.socket.receive(envelope(FRAME.Remind, { sessionID: "S1", text: "later", requestID: "r2" }, "e2"));
+    h.socket.receive(envelope(FRAME.SendMessage, { sessionID: "S1", taskID: "r2", type: "reminder", content: "later" }, "e2"));
     await tick();
-    expect(h.socket.ofType(FRAME.RemindAck)).toHaveLength(2);
+    expect(h.socket.ofType(FRAME.SendMessageAck)).toHaveLength(2);
     expect(h.adapter.notifyCalls).toHaveLength(2);
   });
 });
@@ -389,7 +389,7 @@ describe("EyeManager capability route()", () => {
   test("capabilities without a real backend return stable unsupported results", async () => {
     const h = makeHarness();
     h.manager.start();
-    for (const name of ["get.user_message", "get.agent_message", "send.prompt", "send.abort"]) {
+    for (const name of ["get.user_message", "get.agent_message", "send.message", "send.abort"]) {
       const result = await h.manager.route(name, { sessionID: "S1" });
       expect(result.status).toBe("unsupported");
       expect(result).toEqual({ status: "unsupported", reason: expect.any(String) });

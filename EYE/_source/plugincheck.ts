@@ -56,8 +56,7 @@ const FIXED_SUB_FUNCTIONS = [
   "get-session-info.ts",
   "get-user-message.ts",
   "get-agent-message.ts",
-  "send-prompt.ts",
-  "send-reminder.ts",
+  "send-message.ts",
   "send-abort.ts",
 ] as const;
 

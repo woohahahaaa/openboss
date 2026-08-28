@@ -14,6 +14,7 @@
 
 import { randomUUID } from "node:crypto";
 import { FRAME, type BossStopAckPayload, type Envelope, type FrameType } from "./protocol.js";
+import { BOSS_PROGRESS_DESCRIPTION, buildBossProgressPayload, parseBossProgressArgs, type BossProgressArgs } from "./tools/boss-progress.js";
 import { resolveActiveSessionID } from "./chatgpt.js";
 
 /** Best-effort frame send returning whether the socket delivered it. */
@@ -79,6 +80,29 @@ const TOOL_BOSS_STOP = {
   },
 };
 
+const TOOL_BOSS_PROGRESS = {
+  name: "boss_progress",
+  description:
+    BOSS_PROGRESS_DESCRIPTION +
+    "\nUSER SHORTCUT: if the user asks about progress or remaining time, " +
+    "call this tool with your estimates.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      progressPercent: {
+        type: "number",
+        description: "Your own estimate of completion, 0..100.",
+      },
+      remainingSeconds: {
+        type: "number",
+        description: "Your own estimate of remaining time, in seconds.",
+      },
+    },
+    required: ["progressPercent", "remainingSeconds"],
+    additionalProperties: false,
+  },
+};
+
 interface JsonRpcRequest {
   jsonrpc: "2.0";
   id?: string | number;
@@ -139,7 +163,7 @@ export function startMcpServer(opts: McpServerOptions): McpServer {
         write({
           jsonrpc: "2.0",
           id,
-          result: { tools: [TOOL_BOSS, TOOL_BOSS_STOP] },
+          result: { tools: [TOOL_BOSS, TOOL_BOSS_STOP, TOOL_BOSS_PROGRESS] },
         });
         return;
       }
@@ -155,6 +179,11 @@ export function startMcpServer(opts: McpServerOptions): McpServer {
           }
           if (name === "boss_stop") {
             const result = await handleBossStop(send, request, stopAckTimeoutMs);
+            write({ jsonrpc: "2.0", id, result });
+            return;
+          }
+          if (name === "boss_progress") {
+            const result = handleBossProgress(args, send);
             write({ jsonrpc: "2.0", id, result });
             return;
           }
@@ -268,6 +297,31 @@ async function handleBossStop(
     throw new Error("boss: Central did not acknowledge stop");
   }
   return { content: [{ type: "text", text: "boss: stopped" }] };
+}
+
+function handleBossProgress(
+  args: Record<string, unknown>,
+  send: SendFrame,
+): { content: Array<{ type: "text"; text: string }> } {
+  const parsed = parseBossProgressArgs(args as BossProgressArgs);
+  if (!parsed.ok) {
+    return { content: [{ type: "text", text: `boss: ${parsed.reason}` }] };
+  }
+  const sessionID = resolveActiveSessionID();
+  const ts = Math.floor(Date.now() / 1000);
+  // Same no-SSE rationale as handleBoss: anchor the session node first, then
+  // report the progress (fire-and-forget, no ack).
+  send({
+    type: FRAME.EventActive,
+    ts,
+    payload: { sessionID, tool: true },
+  });
+  send({
+    type: FRAME.ToolBossProgress,
+    ts,
+    payload: buildBossProgressPayload(sessionID, parsed.progressPercent, parsed.remainingSeconds, process.env["OPENBOSS_EYE_DIRECTORY"], undefined),
+  });
+  return { content: [{ type: "text", text: `boss: progress ${parsed.progressPercent}%` }] };
 }
 
 function parseMinutes(value: unknown): number {

@@ -7,9 +7,10 @@
 // Ported from _legacy/workbuddy/src/events.ts plus its reminder-correlation
 // tracker. Run id maps 1:1 to the WOGO sessionID; Central treats it as an
 // opaque key. The reminder correlation stops the plugin from telling its own
-// injected reminder apart from genuine user input: a `send.reminder` registers
-// its exact text for the run, and the matching echo event on the stream is
-// swallowed (_legacy/workbuddy/src/reminder-correlation.ts design).
+// injected reminder apart from genuine user input: a `send.message` typed
+// "reminder" registers its exact text for the run, and the matching echo event
+// on the stream is swallowed (_legacy/workbuddy/src/reminder-correlation.ts
+// design).
 
 import {
   FRAME,
@@ -19,11 +20,15 @@ import {
   type Envelope,
   type IdleEventPayload,
   type StopPayload,
+  type SystemNoticePayload,
+  type WaitingDecisionPayload,
 } from "./protocol.js";
 import type { StopSuppressor } from "./stop-suppressor.js";
 
 const BOSS_STOP_MARKER = "boss_stop";
 const BOSS_COMMAND_PREFIX = "/boss";
+/** Bound for the system-notice text (Debug.md §8-style bounded detail). */
+const NOTICE_MAX = 200;
 
 /** Minimal SSE event shape — read defensively because the upstream schema
  *  is documented only on a best-effort basis. */
@@ -47,7 +52,9 @@ export type RunEventAction =
   | { kind: "stop"; payload: StopPayload; sourceMessageID?: string }
   | { kind: "idle"; payload: IdleEventPayload }
   | { kind: "abort"; payload: AbortEventPayload }
-  | { kind: "command"; payload: CommandPayload };
+  | { kind: "command"; payload: CommandPayload }
+  | { kind: "systemNotice"; payload: SystemNoticePayload }
+  | { kind: "waitingDecision"; payload: WaitingDecisionPayload };
 
 function str(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
@@ -77,8 +84,18 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
   if (type === "run.completed" || type === "run.finished" || type === "run.done") {
     return { kind: "idle", payload: { sessionID: runID } };
   }
-  if (type === "run.aborted" || type === "run.cancelled" || type === "run.error") {
+  // A user-initiated abort surfaces as run.aborted / run.cancelled. Any other
+  // run failure (provider auth, output length, API…) is a system notice: it
+  // reports the error but the session itself is not marked aborted by the user
+  // (subfunctions.md 第三类 agent.system_notice).
+  if (type === "run.aborted" || type === "run.cancelled") {
     return { kind: "abort", payload: { sessionID: runID } };
+  }
+  if (type === "run.error") {
+    return {
+      kind: "systemNotice",
+      payload: { sessionID: runID, notice: boundedNotice(errorDetailOf(event)) },
+    };
   }
 
   // User-submitted message — the only event that can revive a stopped run.
@@ -111,6 +128,21 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
         };
       }
     }
+    // Non-boss slash command → user.command_call (subfunctions.md 第二类).
+    // WorkBuddy surfaces no command hook on the SSE stream, so the fuzzy
+    // slash fallback applies (the message itself is the command). The event is
+    // reported as the command only — never also as plain activity, so the raw
+    // text is not double-reported.
+    if (text !== undefined && text.startsWith("/") && !text.startsWith(BOSS_COMMAND_PREFIX) && text.length > 1) {
+      const [name, ...rest] = text.slice(1).split(/\s+/);
+      const args = rest.join(" ").trim();
+      const parentID = str(event.parent_id);
+      const base = { sessionID: runID, command: name ?? "command", args: args || undefined };
+      return {
+        kind: "command",
+        payload: parentID !== undefined ? { ...base, ancestors: [parentID] } : base,
+      };
+    }
     return {
       kind: "active",
       payload: { sessionID: runID, user: true },
@@ -128,11 +160,24 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
     return { kind: "active", payload: { sessionID: runID, tool: true } };
   }
 
+  // A run waiting on the user (e.g. a permission-gated tool needs approval)
+  // surfaces as a session.status event carrying a waiting status. Status may
+  // be a plain string or an object with a type/name field; only waiting-ish
+  // statuses classify as waiting_decision (subfunctions.md 第三类, optional),
+  // everything else stays plain dropped steady state.
+  if (type === "session.status") {
+    return waitingStatusLabel(event) !== undefined
+      ? {
+          kind: "waitingDecision",
+          payload: { sessionID: runID, type: "authorization" as const, skippable: false },
+        }
+      : undefined;
+  }
+
   // Idle / status events are not forwarded — Central only cares about
   // transitions, not steady state.
   if (
     type === "session.idle" ||
-    type === "session.status" ||
     type === "message.part.updated" ||
     type === "message.part.delta" ||
     type === "session.created" ||
@@ -151,6 +196,12 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
 export function envelopeFor(action: RunEventAction, directory: string, ts: number): Envelope | undefined {
   if (action.kind === "command") {
     return { type: FRAME.EventCommand, ts, payload: { ...action.payload, directory } };
+  }
+  if (action.kind === "systemNotice") {
+    return { type: FRAME.EventSystemNotice, ts, payload: { ...action.payload, directory } };
+  }
+  if (action.kind === "waitingDecision") {
+    return { type: FRAME.EventWaitingDecision, ts, payload: { ...action.payload, directory } };
   }
   if (action.kind === "stop") {
     return { type: FRAME.EventStop, ts, payload: { ...action.payload, directory } };
@@ -179,10 +230,10 @@ interface ReminderCorrelation {
 
 /**
  * Tracks injected reminder texts per run so the stream handler can tell the
- * plugin's own echo apart from genuine user input. `send.reminder` registers
- * one task per run; the exact matching user message on the stream frees the
- * task and is swallowed. A run-completed event also frees the task (the
- * reminder never got echoed).
+ * plugin's own echo apart from genuine user input. A reminder-typed
+ * `send.message` registers one task per run; the exact matching user message
+ * on the stream frees the task and is swallowed. A run-completed event also
+ * frees the task (the reminder never got echoed).
  */
 export interface ReminderCorrelationTracker {
   register(sessionID: string, text: string, runId: string): void;
@@ -253,6 +304,33 @@ function asRecord(v: unknown): Record<string, unknown> | undefined {
 
 function stringValue(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+
+/** Best-effort bounded error text of a run.error event (system_notice). */
+function errorDetailOf(event: RawRunEvent): string | undefined {
+  return str(event.error) ?? str(event.message) ?? str(event.content);
+}
+
+function boundedNotice(v: string | undefined): string | undefined {
+  if (v === undefined) return undefined;
+  const trimmed = v.trim();
+  if (trimmed.length === 0) return undefined;
+  return trimmed.length <= NOTICE_MAX ? trimmed : `${trimmed.slice(0, NOTICE_MAX)}…`;
+}
+
+/** The status label of a session.status event, when it is a waiting one. */
+function waitingStatusLabel(event: RawRunEvent): string | undefined {
+  const status = event.status;
+  const label =
+    typeof status === "string"
+      ? status
+      : (() => {
+          const rec = asRecord(status);
+          if (rec === undefined) return undefined;
+          return stringValue(rec.type) ?? stringValue(rec.name);
+        })();
+  if (label === undefined) return undefined;
+  return /waiting|authoriz|approval|permission/i.test(label) ? label : undefined;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 // Manager tests: register identity, welcome/online, wire-command routing to
-// the six sub-functions, id-correlated requests (timeout + idempotency),
+// the five sub-functions, id-correlated requests (timeout + idempotency),
 // reminder policy (cooldown + counter), debug.info frame shape, heartbeat,
 // and stop/unregister. Mirrors EYE/opencode/src/manager.test.ts with the
 // host context swapped for the WorkBuddy one.
@@ -29,7 +29,7 @@ const IDENTITY: EyeIdentity = {
   version: "0.1.0",
   directory: "/d",
   serverUrl: "http://127.0.0.1:8321",
-  abilities: ["oc.session.get", "oc.session.list", "oc.status.get", "oc.abort", "oc.prompt_async"],
+  abilities: ["oc.session.get", "oc.session.list", "oc.status.get", "oc.abort", "send.message"],
   nonce: "nonce-001",
 };
 
@@ -188,17 +188,30 @@ describe("EyeManager wire-command routing", () => {
     expect(reply.payload.status).toEqual({ busy: { S1: { running: true } } });
   });
 
-  test("oc.prompt_async routes to send.prompt and replies oc.prompted", async () => {
+  test("send.message routes to send.message and replies send.message.ack for a reminder input", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
     h.socket.receive(
-      envelope(FRAME.OCPrompt, { sessionID: "S1", requestID: "r4", parts: [{ type: "text", text: "hi" }] }, "env-4"),
+      envelope(
+        FRAME.SendMessage,
+        { sessionID: "S1", taskID: "t4", type: "reminder", content: "wake up" },
+        "env-4",
+      ),
     );
     await tick();
     expect(h.adapter.promptCalls).toHaveLength(1);
-    const reply = h.socket.ofType(FRAME.OCPrompted)[0] as { payload: { sessionID: string; requestID: string } };
-    expect(reply.payload).toEqual({ sessionID: "S1", requestID: "r4" });
+    expect(h.adapter.promptCalls[0]).toMatchObject({
+      id: "S1",
+      parts: [{ type: "text", text: "wake up" }],
+    });
+    // Reminder-typed messages keep the run's SSE stream subscribed so the
+    // injected message's echo can be swallowed by the correlation tracker.
+    expect(subscribed).toContain("S1");
+    const reply = h.socket.ofType(FRAME.SendMessageAck)[0] as {
+      payload: { sessionID: string; taskID: string; type: string; eyeInstanceID: string };
+    };
+    expect(reply.payload).toEqual({ sessionID: "S1", taskID: "env-4", type: "reminder", eyeInstanceID: "inst-001" });
   });
 
   test("oc.abort routes to send.abort and replies oc.aborted", async () => {
@@ -222,16 +235,23 @@ describe("EyeManager wire-command routing", () => {
     expect(reply.payload).toEqual({ sessionID: "S1", requestID: "env-6", eyeInstanceID: "inst-001" });
   });
 
-  test("remind routes to send.reminder, subscribes the run and replies remind.ack", async () => {
+  test("send.message injects a non-reminder message and replies send.message.ack with eyeInstanceID", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
-    h.socket.receive(envelope(FRAME.Remind, { sessionID: "S1", text: "wake up", requestID: "r7" }, "env-7"));
+    h.socket.receive(
+      envelope(
+        FRAME.SendMessage,
+        { sessionID: "S1", taskID: "t7", type: "test", content: "ping" },
+        "env-7",
+      ),
+    );
     await tick();
     expect(h.adapter.promptCalls).toHaveLength(1);
-    expect(subscribed).toContain("S1");
-    const reply = h.socket.ofType(FRAME.RemindAck)[0] as { payload: { sessionID: string; requestID: string; eyeInstanceID: string } };
-    expect(reply.payload).toEqual({ sessionID: "S1", requestID: "env-7", eyeInstanceID: "inst-001" });
+    const reply = h.socket.ofType(FRAME.SendMessageAck)[0] as {
+      payload: { sessionID: string; taskID: string; type: string; eyeInstanceID: string };
+    };
+    expect(reply.payload).toEqual({ sessionID: "S1", taskID: "env-7", type: "test", eyeInstanceID: "inst-001" });
   });
 
   test("capability error becomes an error frame", async () => {
@@ -276,28 +296,52 @@ describe("EyeManager wire-command routing", () => {
 });
 
 describe("EyeManager reminder policy", () => {
-  test("a duplicate remind inside the cooldown window is dropped", async () => {
+  test("a duplicate reminder-typed send.message inside the cooldown window is dropped", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
-    h.socket.receive(envelope(FRAME.Remind, { sessionID: "S1", text: "first", requestID: "r1", suppressUntil: NOW + 60 }, "e1"));
+    h.socket.receive(
+      envelope(
+        FRAME.SendMessage,
+        { sessionID: "S1", taskID: "t1", type: "reminder", content: "first", extend: { suppressUntil: NOW + 60 } },
+        "e1",
+      ),
+    );
     await tick();
-    h.socket.receive(envelope(FRAME.Remind, { sessionID: "S1", text: "first again", requestID: "r1", suppressUntil: NOW + 60 }, "e2"));
+    h.socket.receive(
+      envelope(
+        FRAME.SendMessage,
+        { sessionID: "S1", taskID: "t2", type: "reminder", content: "first again", extend: { suppressUntil: NOW + 60 } },
+        "e2",
+      ),
+    );
     await tick();
-    expect(h.socket.ofType(FRAME.RemindAck)).toHaveLength(1);
+    expect(h.socket.ofType(FRAME.SendMessageAck)).toHaveLength(1);
     expect(h.adapter.promptCalls).toHaveLength(1);
   });
 
-  test("a remind after the cooldown window executes again", async () => {
+  test("a reminder-typed send.message after the cooldown window executes again", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
     // suppressUntil === now: the cooldown expires exactly at the second remind.
-    h.socket.receive(envelope(FRAME.Remind, { sessionID: "S1", text: "first", requestID: "r1", suppressUntil: NOW }, "e1"));
+    h.socket.receive(
+      envelope(
+        FRAME.SendMessage,
+        { sessionID: "S1", taskID: "t1", type: "reminder", content: "first", extend: { suppressUntil: NOW } },
+        "e1",
+      ),
+    );
     await tick();
-    h.socket.receive(envelope(FRAME.Remind, { sessionID: "S1", text: "later", requestID: "r2" }, "e2"));
+    h.socket.receive(
+      envelope(
+        FRAME.SendMessage,
+        { sessionID: "S1", taskID: "t2", type: "reminder", content: "later" },
+        "e2",
+      ),
+    );
     await tick();
-    expect(h.socket.ofType(FRAME.RemindAck)).toHaveLength(2);
+    expect(h.socket.ofType(FRAME.SendMessageAck)).toHaveLength(2);
     expect(h.adapter.promptCalls).toHaveLength(2);
   });
 });

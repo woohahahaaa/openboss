@@ -15,13 +15,58 @@ describe("classifyRunEvent", () => {
     expect(action === undefined ? undefined : envelopeFor(action, "/work", 10)?.type).toBe(FRAME.EventIdle);
   });
 
-  test.each(["run.aborted", "run.cancelled", "run.error"])(
+  test.each(["run.aborted", "run.cancelled"])(
     "a failed run (%s) reports abort",
     (type) => {
       const action = classifyRunEvent({ type, run_id: "run-1" });
       expect(action).toEqual({ kind: "abort", payload: { sessionID: "run-1" } });
     },
   );
+
+  test("a run.error reports a system notice with a bounded notice", () => {
+    const action = classifyRunEvent({ type: "run.error", run_id: "run-1", error: "provider auth failed" });
+    expect(action).toEqual({
+      kind: "systemNotice",
+      payload: { sessionID: "run-1", notice: "provider auth failed" },
+    });
+    expect(action === undefined ? undefined : envelopeFor(action, "/work", 10)?.type).toBe(FRAME.EventSystemNotice);
+  });
+
+  test("a run.error without an error detail still reports a system notice", () => {
+    const action = classifyRunEvent({ type: "run.error", run_id: "run-1" });
+    expect(action).toEqual({ kind: "systemNotice", payload: { sessionID: "run-1" } });
+  });
+
+  test("a long run.error detail is bounded", () => {
+    const long = "x".repeat(500);
+    const action = classifyRunEvent({ type: "run.error", run_id: "run-1", message: long });
+    expect(action).toEqual({
+      kind: "systemNotice",
+      payload: { sessionID: "run-1", notice: `${"x".repeat(200)}…` },
+    });
+  });
+
+  test("a session.status waiting for authorization reports waiting_decision", () => {
+    const action = classifyRunEvent({ type: "session.status", run_id: "run-1", status: "waiting_for_authorization" });
+    expect(action).toEqual({
+      kind: "waitingDecision",
+      payload: { sessionID: "run-1", type: "authorization", skippable: false },
+    });
+    expect(action === undefined ? undefined : envelopeFor(action, "/work", 10)?.type).toBe(FRAME.EventWaitingDecision);
+  });
+
+  test("a session.status with a waiting status object reports waiting_decision", () => {
+    const action = classifyRunEvent({ type: "session.status", run_id: "run-1", status: { type: "awaiting_approval" } });
+    expect(action).toEqual({
+      kind: "waitingDecision",
+      payload: { sessionID: "run-1", type: "authorization", skippable: false },
+    });
+  });
+
+  test("a non-waiting session.status stays dropped", () => {
+    expect(classifyRunEvent({ type: "session.status", run_id: "run-1", status: "running" })).toBeUndefined();
+    expect(classifyRunEvent({ type: "session.status", run_id: "run-1", status: { type: "idle" } })).toBeUndefined();
+  });
 
   test("user / assistant / tool events map to activity", () => {
     const user = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "continue" });
@@ -43,6 +88,30 @@ describe("classifyRunEvent", () => {
       kind: "command",
       payload: { sessionID: "run-1", command: "boss", args: "30", ancestors: ["p1"] },
     });
+  });
+
+  test("a non-boss slash command classifies as a user command call, not activity", () => {
+    const action = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "/switch agent-x", parent_id: "p1" });
+    expect(action).toEqual({
+      kind: "command",
+      payload: { sessionID: "run-1", command: "switch", args: "agent-x", ancestors: ["p1"] },
+    });
+    expect(action === undefined ? undefined : envelopeFor(action, "/work", 10)?.type).toBe(FRAME.EventCommand);
+    // The same message is never also reported as plain activity.
+    expect(action?.kind).not.toBe("active");
+  });
+
+  test("a bare slash command without arguments still classifies as a command", () => {
+    const action = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "/agents" });
+    expect(action).toEqual({
+      kind: "command",
+      payload: { sessionID: "run-1", command: "agents" },
+    });
+  });
+
+  test("a bare /boss with no arguments stays plain activity", () => {
+    const action = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "/boss" });
+    expect(action).toEqual({ kind: "active", payload: { sessionID: "run-1", user: true } });
   });
 
   test("unknown types are dropped, never forwarded", () => {
@@ -139,5 +208,36 @@ describe("handleStreamLine", () => {
     const h = harness();
     await handleStreamLine("not json", h.ctx);
     expect(h.emitted).toEqual([]);
+  });
+
+  test("a run.error is forwarded as event.system_notice without suppressing the session", async () => {
+    const h = harness();
+    await handleStreamLine(JSON.stringify({ type: "run.error", run_id: "run-1", error: "api down" }), h.ctx);
+    expect(h.emitted).toEqual([
+      { type: FRAME.EventSystemNotice, payload: { sessionID: "run-1", notice: "api down", directory: "/work" } },
+    ]);
+    expect(h.ctx.suppressor.isSuppressed("run-1")).toBe(false);
+  });
+
+  test("a waiting session.status is forwarded as event.waiting_decision", async () => {
+    const h = harness();
+    await handleStreamLine(
+      JSON.stringify({ type: "session.status", run_id: "run-1", status: "waiting_for_authorization" }),
+      h.ctx,
+    );
+    expect(h.emitted).toEqual([
+      {
+        type: FRAME.EventWaitingDecision,
+        payload: { sessionID: "run-1", type: "authorization", skippable: false, directory: "/work" },
+      },
+    ]);
+  });
+
+  test("a non-boss slash command is forwarded as event.command", async () => {
+    const h = harness();
+    await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "/agents" }), h.ctx);
+    expect(h.emitted).toEqual([
+      { type: FRAME.EventCommand, payload: { sessionID: "run-1", command: "agents", directory: "/work" } },
+    ]);
   });
 });

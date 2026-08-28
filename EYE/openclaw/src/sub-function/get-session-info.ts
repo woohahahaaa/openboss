@@ -1,5 +1,5 @@
 // OpenClaw host implementation of capability "get.session_info"
-// (EYE/Debug.md §3). Backed by the OpenClaw runtime adapter. OpenClaw has no
+// (design docs/Debug.md §3). Backed by the OpenClaw runtime adapter. OpenClaw has no
 // busy-session status endpoint, so the status view returns an empty status
 // (adapter.getStatus always resolves {}); the per-session and list views read
 // the OpenClaw session store.

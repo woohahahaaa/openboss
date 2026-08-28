@@ -1,5 +1,5 @@
 // WorkBuddy host implementation of capability "get.session_info"
-// (EYE/Debug.md §3). Backed by the WorkBuddy HTTP control plane (cbc --serve)
+// (design docs/Debug.md §3). Backed by the WorkBuddy HTTP control plane (cbc --serve)
 // with the on-disk transcript fallback; single-session fetches, the session
 // list (disk scan) and the daemon status view are all provided.
 

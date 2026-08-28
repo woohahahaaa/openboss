@@ -131,26 +131,53 @@ var FRAME = {
   EventDeleted: "event.deleted",
   EventCommand: "event.command",
   EventSessionInfo: "event.session_info",
+  EventSystemNotice: "event.system_notice",
+  EventWaitingDecision: "event.waiting_decision",
   ToolBoss: "tool.boss",
   ToolBossStop: "tool.boss_stop",
+  ToolBossProgress: "tool.boss_progress",
   OCSession: "oc.session",
   OCStatus: "oc.status",
   OCAborted: "oc.aborted",
-  OCPrompted: "oc.prompted",
-  RemindAck: "remind.ack",
+  SendMessageAck: "send.message.ack",
   AbortAck: "abort.ack",
   BossStopAck: "tool.boss_stop.ack",
   Error: "error",
   DebugInfo: "debug.info",
   Welcome: "welcome",
-  Remind: "remind",
+  SendMessage: "send.message",
   Abort: "abort",
   OCSessionGet: "oc.session.get",
   OCStatusGet: "oc.status.get",
   OCSessionList: "oc.session.list",
-  OCAbort: "oc.abort",
-  OCPrompt: "oc.prompt_async"
+  OCAbort: "oc.abort"
 };
+
+// src/tools/boss-progress.ts
+var BOSS_PROGRESS_DESCRIPTION = "Report your own estimate of the current task's progress to OpenBoss " + "Central. Call this proactively while a long-running task is in progress, " + "roughly every few minutes or whenever the estimate changes materially. " + "Two arguments: progressPercent (0..100, how complete the task is) and " + "remainingSeconds (your estimate of how much time is left). Central shows " + "both next to the session so the user sees live progress.";
+function parseBossProgressArgs(args) {
+  const rawPercent = typeof args.progressPercent === "number" ? args.progressPercent : Number(args.progressPercent);
+  if (!Number.isFinite(rawPercent) || rawPercent < 0 || rawPercent > 100) {
+    return { ok: false, reason: "progressPercent must be a number in [0, 100]" };
+  }
+  const rawSeconds = typeof args.remainingSeconds === "number" ? args.remainingSeconds : Number(args.remainingSeconds);
+  if (!Number.isFinite(rawSeconds) || rawSeconds < 0) {
+    return { ok: false, reason: "remainingSeconds must be a non-negative number (seconds)" };
+  }
+  return { ok: true, progressPercent: Math.round(rawPercent), remainingSeconds: Math.round(rawSeconds) };
+}
+function buildBossProgressPayload(sessionID, progressPercent, remainingSeconds, directory, worktree) {
+  return {
+    sessionID: sessionID.length > 0 ? sessionID : worktree ?? directory ?? "",
+    progressPercent,
+    remainingSeconds,
+    ...nonEmpty(directory) ? { directory } : {},
+    ...nonEmpty(worktree) ? { worktree } : {}
+  };
+}
+function nonEmpty(v) {
+  return v !== undefined && v.length > 0;
+}
 
 // src/chatgpt-mcp.ts
 var PROTOCOL_VERSION = "2024-11-05";
@@ -180,6 +207,26 @@ var TOOL_BOSS_STOP = {
   inputSchema: {
     type: "object",
     properties: {},
+    additionalProperties: false
+  }
+};
+var TOOL_BOSS_PROGRESS = {
+  name: "boss_progress",
+  description: BOSS_PROGRESS_DESCRIPTION + `
+USER SHORTCUT: if the user asks about progress or remaining time, ` + "call this tool with your estimates.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      progressPercent: {
+        type: "number",
+        description: "Your own estimate of completion, 0..100."
+      },
+      remainingSeconds: {
+        type: "number",
+        description: "Your own estimate of remaining time, in seconds."
+      }
+    },
+    required: ["progressPercent", "remainingSeconds"],
     additionalProperties: false
   }
 };
@@ -223,7 +270,7 @@ function startMcpServer(opts) {
         write({
           jsonrpc: "2.0",
           id,
-          result: { tools: [TOOL_BOSS, TOOL_BOSS_STOP] }
+          result: { tools: [TOOL_BOSS, TOOL_BOSS_STOP, TOOL_BOSS_PROGRESS] }
         });
         return;
       }
@@ -239,6 +286,11 @@ function startMcpServer(opts) {
           }
           if (name === "boss_stop") {
             const result = await handleBossStop(send, request, stopAckTimeoutMs);
+            write({ jsonrpc: "2.0", id, result });
+            return;
+          }
+          if (name === "boss_progress") {
+            const result = handleBossProgress(args, send);
             write({ jsonrpc: "2.0", id, result });
             return;
           }
@@ -322,7 +374,7 @@ async function handleBossStop(send, request, timeoutMs) {
     ts,
     payload: {
       sessionID,
-      ...nonEmpty(process.env["OPENBOSS_EYE_DIRECTORY"]) ? { directory: process.env["OPENBOSS_EYE_DIRECTORY"] } : {}
+      ...nonEmpty2(process.env["OPENBOSS_EYE_DIRECTORY"]) ? { directory: process.env["OPENBOSS_EYE_DIRECTORY"] } : {}
     }
   }, FRAME.BossStopAck, timeoutMs);
   const acked = ack !== undefined && ack.type === FRAME.BossStopAck;
@@ -330,6 +382,25 @@ async function handleBossStop(send, request, timeoutMs) {
     throw new Error("boss: Central did not acknowledge stop");
   }
   return { content: [{ type: "text", text: "boss: stopped" }] };
+}
+function handleBossProgress(args, send) {
+  const parsed = parseBossProgressArgs(args);
+  if (!parsed.ok) {
+    return { content: [{ type: "text", text: `boss: ${parsed.reason}` }] };
+  }
+  const sessionID = resolveActiveSessionID();
+  const ts = Math.floor(Date.now() / 1000);
+  send({
+    type: FRAME.EventActive,
+    ts,
+    payload: { sessionID, tool: true }
+  });
+  send({
+    type: FRAME.ToolBossProgress,
+    ts,
+    payload: buildBossProgressPayload(sessionID, parsed.progressPercent, parsed.remainingSeconds, process.env["OPENBOSS_EYE_DIRECTORY"], undefined)
+  });
+  return { content: [{ type: "text", text: `boss: progress ${parsed.progressPercent}%` }] };
 }
 function parseMinutes(value) {
   const n = typeof value === "number" ? value : Number(value);
@@ -341,7 +412,7 @@ function parseMinutes(value) {
     throw new Error(`boss: minutes must be in [1, 1440], got ${n}`);
   return n;
 }
-function nonEmpty(v) {
+function nonEmpty2(v) {
   return v !== undefined && v.length > 0;
 }
 
@@ -672,6 +743,71 @@ function pairByHost() {
   return "by_host";
 }
 
+// src/sub-function/contract.ts
+var SESSION_KEYS = ["id", "title", "parentID", "archived", "time", "rawStatus", "model"];
+function isRecord(v) {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+function onlyKeys(record, allowed) {
+  for (const key of Object.keys(record)) {
+    if (!allowed.includes(key)) {
+      return `unexpected field "${key}" (allowed: ${allowed.join(", ")})`;
+    }
+  }
+  return;
+}
+function validateOCSession(v) {
+  if (!isRecord(v))
+    return "session is not an object";
+  if (typeof v.id !== "string" || v.id.length === 0)
+    return "session.id is missing";
+  return onlyKeys(v, SESSION_KEYS);
+}
+function validateSessionInfoValue(v) {
+  if (!isRecord(v))
+    return "value is not an object";
+  const unexpected = onlyKeys(v, ["session", "sessions", "status"]);
+  if (unexpected !== undefined)
+    return unexpected;
+  if (v.session !== undefined) {
+    const reason = validateOCSession(v.session);
+    if (reason !== undefined)
+      return `session: ${reason}`;
+  }
+  if (v.sessions !== undefined) {
+    if (!Array.isArray(v.sessions))
+      return "sessions is not an array";
+    for (const s of v.sessions) {
+      const reason = validateOCSession(s);
+      if (reason !== undefined)
+        return `sessions[]: ${reason}`;
+    }
+  }
+  if (v.status !== undefined && !isRecord(v.status))
+    return "status is not an object";
+  return;
+}
+function validateSendMessageValue(v) {
+  if (!isRecord(v))
+    return "value is not an object";
+  const unexpected = onlyKeys(v, ["accepted"]);
+  if (unexpected !== undefined)
+    return unexpected;
+  if (typeof v.accepted !== "boolean")
+    return `accepted must be a boolean, got ${JSON.stringify(v.accepted)}`;
+  return;
+}
+function validateSendAbortValue(v) {
+  if (!isRecord(v))
+    return "value is not an object";
+  const unexpected = onlyKeys(v, ["aborted"]);
+  if (unexpected !== undefined)
+    return unexpected;
+  if (typeof v.aborted !== "boolean")
+    return `aborted must be a boolean, got ${JSON.stringify(v.aborted)}`;
+  return;
+}
+
 // src/sub-function/get-session-info.ts
 var capability = {
   name: "get.session_info",
@@ -727,29 +863,23 @@ async function getAgentMessage(_ctx, _input) {
   };
 }
 
-// src/sub-function/send-prompt.ts
+// src/sub-function/send-message.ts
 var capability4 = {
-  name: "send.prompt",
-  event: "send.prompt",
-  file: "send-prompt.ts"
+  name: "send.message",
+  event: "send.message",
+  file: "send-message.ts"
 };
-async function sendPrompt(_ctx, _input) {
-  return {
-    status: "unsupported",
-    reason: "chatgpt: no control-plane API to inject a message into a conversation (only a desktop notification is possible, which the session never receives)"
-  };
-}
-
-// src/sub-function/send-reminder.ts
-var capability5 = {
-  name: "send.reminder",
-  event: "send.reminder",
-  file: "send-reminder.ts"
-};
-async function sendReminder(_ctx, input) {
+var REMINDER_TYPE = "reminder";
+async function sendMessage(_ctx, input) {
+  if (input.type !== REMINDER_TYPE) {
+    return {
+      status: "unsupported",
+      reason: "chatgpt: no control-plane API to inject a message into a conversation (only a desktop notification is possible, for reminders)"
+    };
+  }
   const { adapter } = getChatGPTHostContext();
   try {
-    await adapter.notify("OpenBoss 提醒", input.text);
+    await adapter.notify("OpenBoss 提醒", input.content);
     return { status: "ok", value: { accepted: true } };
   } catch (err) {
     return { status: "error", error: errorMessage2(err) };
@@ -760,7 +890,7 @@ function errorMessage2(err) {
 }
 
 // src/sub-function/send-abort.ts
-var capability6 = {
+var capability5 = {
   name: "send.abort",
   event: "send.abort",
   file: "send-abort.ts"
@@ -782,6 +912,7 @@ var COMMAND_DEDUPE_TTL_MS = 5000;
 var COMMAND_DEDUPE_MAX = 256;
 var REMINDER_MAX_PER_SESSION = 10;
 var REMINDER_COUNTER_WINDOW_MS = 30 * 60000;
+var REMINDER_TYPE2 = "reminder";
 var SUPPRESS_MAP_MAX = 256;
 var DEBUG_DETAIL_MAX = 200;
 var DEBUG_ID_MAX = 16;
@@ -796,9 +927,8 @@ var CAPABILITIES = [
   entry(capability, getSessionInfo),
   entry(capability2, getUserMessage),
   entry(capability3, getAgentMessage),
-  entry(capability4, sendPrompt),
-  entry(capability5, sendReminder),
-  entry(capability6, sendAbort)
+  entry(capability4, sendMessage),
+  entry(capability5, sendAbort)
 ];
 function wireRoute(route) {
   return {
@@ -806,6 +936,7 @@ function wireRoute(route) {
     capabilityName: route.capabilityName,
     toInput: (env) => route.toInput(env),
     invoke: (ctx, input) => route.invoke(ctx, input),
+    ...route.validate !== undefined ? { validate: route.validate } : {},
     toOk: (env, value) => route.toOk(env, value),
     toUnsupported: (env, reason) => route.toUnsupported(env, reason),
     toError: (env, message) => route.toError(env, message)
@@ -843,6 +974,7 @@ function buildWireRoutes(identity, nowSec) {
         return { sessionID: p.sessionID };
       },
       invoke: (ctx, input) => getSessionInfo(ctx, input),
+      validate: validateSessionInfoValue,
       toOk: (env, value) => {
         const p = env.payload;
         return reply(env, FRAME.OCSession, {
@@ -858,6 +990,7 @@ function buildWireRoutes(identity, nowSec) {
       capabilityName: capability.name,
       toInput: () => ({ sessionID: undefined }),
       invoke: (ctx, input) => getSessionInfo(ctx, input),
+      validate: validateSessionInfoValue,
       toOk: (env, value) => {
         const p = env.payload;
         return reply(env, FRAME.OCSession, {
@@ -873,6 +1006,7 @@ function buildWireRoutes(identity, nowSec) {
       capabilityName: capability.name,
       toInput: () => ({ status: true }),
       invoke: (ctx, input) => getSessionInfo(ctx, input),
+      validate: validateSessionInfoValue,
       toOk: (env, value) => {
         const p = env.payload;
         return reply(env, FRAME.OCStatus, {
@@ -885,12 +1019,13 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.OCAbort,
-      capabilityName: capability6.name,
+      capabilityName: capability5.name,
       toInput: (env) => {
         const p = env.payload;
         return { sessionID: p.sessionID };
       },
       invoke: (ctx, input) => sendAbort(ctx, input),
+      validate: validateSendAbortValue,
       toOk: (env, value) => {
         const p = env.payload;
         return reply(env, FRAME.OCAborted, {
@@ -902,36 +1037,26 @@ function buildWireRoutes(identity, nowSec) {
       toError: errorFrame
     }),
     wireRoute({
-      frame: FRAME.OCPrompt,
+      frame: FRAME.SendMessage,
       capabilityName: capability4.name,
       toInput: (env) => {
         const p = env.payload;
-        return { sessionID: p.sessionID, parts: p.parts, noReply: p.noReply ?? false };
+        return {
+          sessionID: p.sessionID,
+          taskID: p.taskID,
+          type: p.type,
+          content: p.content,
+          extend: p.extend
+        };
       },
-      invoke: (ctx, input) => sendPrompt(ctx, input),
+      invoke: (ctx, input) => sendMessage(ctx, input),
+      validate: validateSendMessageValue,
       toOk: (env, value) => {
         const p = env.payload;
-        return reply(env, FRAME.OCPrompted, {
+        return reply(env, FRAME.SendMessageAck, {
           sessionID: p.sessionID,
-          requestID: p.requestID
-        });
-      },
-      toUnsupported: unsupportedFrame,
-      toError: errorFrame
-    }),
-    wireRoute({
-      frame: FRAME.Remind,
-      capabilityName: capability5.name,
-      toInput: (env) => {
-        const p = env.payload;
-        return { sessionID: p.sessionID, text: p.text };
-      },
-      invoke: (ctx, input) => sendReminder(ctx, input),
-      toOk: (env, value) => {
-        const p = env.payload;
-        return reply(env, FRAME.RemindAck, {
-          sessionID: p.sessionID,
-          requestID: env.id ?? p.requestID,
+          taskID: env.id ?? p.taskID,
+          type: p.type,
           eyeInstanceID: identity.eyeInstanceID
         });
       },
@@ -940,12 +1065,13 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.Abort,
-      capabilityName: capability6.name,
+      capabilityName: capability5.name,
       toInput: (env) => {
         const p = env.payload;
         return { sessionID: p.sessionID };
       },
       invoke: (ctx, input) => sendAbort(ctx, input),
+      validate: validateSendAbortValue,
       toOk: (env, value) => {
         const p = env.payload;
         return reply(env, FRAME.AbortAck, {
@@ -1309,30 +1435,34 @@ class EyeManager {
     this.dispatchCommand(env);
   }
   async dispatchCommand(env) {
-    if (env.type === FRAME.Remind) {
+    if (env.type === FRAME.SendMessage) {
       const p = env.payload;
-      const policy = this.reminderPolicy(env);
-      if (policy !== "execute") {
-        this.debugEmit({
-          event: "capability.skipped",
-          kind: capability5.name,
-          sessionID: p.sessionID,
-          requestID: env.id ?? p.requestID,
-          detail: `reminder dropped (${policy})`
-        });
-        return;
+      if (p.type === REMINDER_TYPE2) {
+        const policy = this.reminderPolicy(env);
+        if (policy !== "execute") {
+          this.debugEmit({
+            event: "capability.skipped",
+            kind: capability4.name,
+            sessionID: p.sessionID,
+            requestID: env.id ?? p.taskID,
+            detail: `reminder dropped (${policy})`
+          });
+          return;
+        }
       }
     }
     for (const route of this.wireRoutes) {
       if (route.frame === env.type) {
         const result = await this.runRoute(route, env);
-        if (env.type === FRAME.Remind && result?.status === "ok") {
+        if (env.type === FRAME.SendMessage && result?.status === "ok") {
           const p = env.payload;
-          this.noteReminderExecuted(p.sessionID);
-          const deadline = p.suppressUntil ?? 0;
-          const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
-          if (deadline > stored) {
-            this.suppressUntilBySession.set(p.sessionID, deadline);
+          if (p.type === REMINDER_TYPE2) {
+            this.noteReminderExecuted(p.sessionID);
+            const deadline = p.extend?.suppressUntil ?? 0;
+            const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
+            if (deadline > stored) {
+              this.suppressUntilBySession.set(p.sessionID, deadline);
+            }
           }
         }
         return;
@@ -1365,9 +1495,17 @@ class EyeManager {
     const durationMs = this.nowMs() - started;
     let response;
     switch (result.status) {
-      case "ok":
+      case "ok": {
+        if (route.validate !== undefined) {
+          const reason = route.validate(result.value);
+          if (reason !== undefined) {
+            response = route.toError(env, `out-of-scope value from ${route.capabilityName}: ${reason}`);
+            break;
+          }
+        }
         response = route.toOk(env, result.value);
         break;
+      }
       case "unsupported":
         response = route.toUnsupported(env, result.reason);
         break;
@@ -1402,10 +1540,11 @@ class EyeManager {
   reminderPolicy(env) {
     const p = env.payload;
     const now = this.nowSec();
+    const suppressUntil = p.extend?.suppressUntil ?? 0;
     const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
     if (stored > now) {
-      if ((p.suppressUntil ?? 0) > stored) {
-        this.suppressUntilBySession.set(p.sessionID, p.suppressUntil ?? stored);
+      if (suppressUntil > stored) {
+        this.suppressUntilBySession.set(p.sessionID, suppressUntil);
       }
       return "drop-duplicate";
     }
@@ -1561,8 +1700,10 @@ var ABILITIES = [
   "events.active",
   "tools.boss",
   "tools.boss_stop",
+  "tools.boss_progress",
   "oc.session.get",
-  "oc.session.list"
+  "oc.session.list",
+  "send.message"
 ];
 async function main() {
   const args = process.argv.slice(2);

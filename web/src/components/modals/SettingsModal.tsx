@@ -16,13 +16,12 @@ import {
     fetchRuntimeLog,
     clearRuntimeLog,
     fetchPlugins,
-    fetchMonitorState,
-    setMonitorEnabled,
     type ConfigField,
     type RuntimeLogEntry,
     type PluginInfo,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
+import { useMonitor } from '@/lib/monitor';
 import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 import { LongPressButton } from '@/components/LongPressButton';
 
@@ -42,6 +41,14 @@ type Placeholder = {
     label: string;
     description: string;
     colorClass: string;
+};
+
+// System commands are recognised purely for visual feedback in the editor;
+// the server does not substitute them. `code` is the canonical spelling;
+// matching is case-insensitive and the original casing is preserved.
+type CommandToken = {
+    code: string;
+    description: string;
 };
 
 const PLACEHOLDERS: Placeholder[] = [
@@ -71,6 +78,13 @@ const PLACEHOLDERS: Placeholder[] = [
     },
 ];
 
+const COMMAND_TOKENS: CommandToken[] = [
+    {
+        code: 'boss_stop',
+        description: '停止本轮静默监控。Agent 调用此工具后，中央不再向此会话发送提醒；下次用户活动自动恢复。',
+    },
+];
+
 function renderHighlighted(text: string): React.ReactNode[] {
     const nodes: React.ReactNode[] = [];
     const push = (content: React.ReactNode, className?: string) => {
@@ -85,17 +99,32 @@ function renderHighlighted(text: string): React.ReactNode[] {
         );
     };
     let i = 0;
-    const isSpecialStart = (pos: number) =>
-        PLACEHOLDERS.some((ph) => text.startsWith(ph.code, pos));
+    const matchPlaceholder = (pos: number): Placeholder | null =>
+        PLACEHOLDERS.find((p) => text.startsWith(p.code, pos)) ?? null;
+    const matchCommand = (pos: number): { token: CommandToken; matched: string } | null => {
+        for (const c of COMMAND_TOKENS) {
+            const slice = text.substring(pos, pos + c.code.length);
+            if (slice.length === c.code.length && slice.toLowerCase() === c.code.toLowerCase()) {
+                return { token: c, matched: slice };
+            }
+        }
+        return null;
+    };
     while (i < text.length) {
-        if (isSpecialStart(i)) {
-            const ph = PLACEHOLDERS.find((p) => text.startsWith(p.code, i))!;
+        const ph = matchPlaceholder(i);
+        if (ph) {
             push(ph.code, ph.colorClass);
             i += ph.code.length;
             continue;
         }
+        const cmd = matchCommand(i);
+        if (cmd) {
+            push(cmd.matched, 'wg-tag');
+            i += cmd.matched.length;
+            continue;
+        }
         let j = i + 1;
-        while (j < text.length && !isSpecialStart(j)) j++;
+        while (j < text.length && !matchPlaceholder(j) && !matchCommand(j)) j++;
         push(text.slice(i, j));
         i = j;
     }
@@ -170,8 +199,7 @@ function VersionPanel({
     const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
     const [centralVersion, setCentralVersion] = useState<string | null>(null);
     const [manageAgent, setManageAgent] = useState<string | null>(null);
-    const [monitorEnabled, setMonitorEnabledState] = useState<boolean | null>(null);
-    const [monitorBusy, setMonitorBusy] = useState(false);
+    const { enabled: monitorEnabled, busy: monitorBusy, setEnabled: setMonitorEnabledState } = useMonitor();
     const { push } = useNotifications();
 
     useEffect(() => {
@@ -182,9 +210,6 @@ function VersionPanel({
         void fetchConfig().then((snap) => {
             if (!cancelled && snap) setCentralVersion(snap.version);
         });
-        void fetchMonitorState().then((v) => {
-            if (!cancelled) setMonitorEnabledState(v);
-        });
         return () => {
             cancelled = true;
         };
@@ -192,15 +217,11 @@ function VersionPanel({
 
     const handleToggleMonitor = async () => {
         if (monitorEnabled === null || monitorBusy) return;
-        setMonitorBusy(true);
-        const next = !monitorEnabled;
-        const res = await setMonitorEnabled(next);
-        setMonitorBusy(false);
-        if (!res.ok) {
+        const res = await setMonitorEnabledState(!monitorEnabled);
+        if (!res) {
             push({ text: '全局监控开关操作失败', kind: 'error' });
             return;
         }
-        setMonitorEnabledState(res.enabled);
         push({
             text: `全局监控已${res.enabled ? '开启' : '关闭'}`,
             kind: 'success',
@@ -231,14 +252,14 @@ function VersionPanel({
                     <button
                         type="button"
                         className="wg-dbg-entry"
-                        title="systemMsg：Central ↔ EYE 调试事件实时查看（新窗口）"
-                        aria-label="打开 systemMsg"
+                        title="debug console：Central ↔ EYE 调试事件实时查看（新窗口）"
+                        aria-label="打开 debug console"
                         onClick={() => {
                             window.open('/debug/console', '_blank', 'width=1400,height=900');
                         }}
                     >
                         <Bug size={14} aria-hidden="true" />
-                        <span>systemMsg</span>
+                        <span>debug console</span>
                     </button>
                 </div>
             </div>
@@ -548,13 +569,22 @@ function PromptPanel() {
                 />
                 <div className="wg-help">
                     每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义。
+                    系统命令（如 boss_stop）会自动以标签样式高亮，便于检查拼写。
                 </div>
                 <div className="wg-ph-legend">
+                    <div className="wg-ph-legend-section">变量</div>
                     {PLACEHOLDERS.map((p) => (
                         <div key={p.code} className="wg-ph-legend-row">
                             <span className={`wg-ph-chip ${p.colorClass}`}>{p.code}</span>
                             <span className="wg-ph-label">{p.label}</span>
                             <span className="wg-ph-desc">{p.description}</span>
+                        </div>
+                    ))}
+                    <div className="wg-ph-legend-section">系统命令</div>
+                    {COMMAND_TOKENS.map((c) => (
+                        <div key={c.code} className="wg-ph-legend-row wg-ph-legend-row-cmd">
+                            <span className="wg-tag-chip">{c.code}</span>
+                            <span className="wg-ph-desc">{c.description}</span>
                         </div>
                     ))}
                 </div>

@@ -1,5 +1,5 @@
 // Canonical _source implementation of capability "get.session_info"
-// (EYE/Debug.md §3). Hosts replace this file with a real implementation that
+// (design docs/Debug.md §3). Hosts replace this file with a real implementation that
 // reads from the agent software; the canonical version returns a stable
 // "unsupported" result so a host that never wired an implementation cannot
 // fake success (Architecture.md §5).

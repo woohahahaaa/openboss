@@ -73,13 +73,13 @@ describe("MCP handshake", () => {
     expect(result.result.capabilities.tools).toEqual({});
   });
 
-  test("tools/list exposes exactly boss and boss_stop", async () => {
+  test("tools/list exposes exactly boss, boss_stop and boss_progress", async () => {
     const { harness } = makeHarness();
     harness.write({ jsonrpc: "2.0", id: 2, method: "tools/list" });
     harness.end();
     const lines = await harness.lines();
     const result = JSON.parse(lines[0] as string) as { result: { tools: Array<{ name: string }> } };
-    expect(result.result.tools.map((t) => t.name)).toEqual(["boss", "boss_stop"]);
+    expect(result.result.tools.map((t) => t.name)).toEqual(["boss", "boss_stop", "boss_progress"]);
   });
 
   test("unknown methods are rejected", async () => {
