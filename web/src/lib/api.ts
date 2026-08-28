@@ -563,12 +563,18 @@ export function useDebugStream(enabled: boolean): UseDebugStreamResult {
     }, []);
 
     useEffect(() => {
+        let cancelled = false;
+
         if (!enabled) {
             setStatus('idle');
-            return;
+            void getDebugEvents(DEBUG_POLL_LIMIT).then((res) => {
+                if (cancelled) return;
+                for (const e of res.events) push(e);
+            });
+            return () => {
+                cancelled = true;
+            };
         }
-
-        let cancelled = false;
 
         const closeTimers = (): void => {
             if (pollRef.current !== null) {

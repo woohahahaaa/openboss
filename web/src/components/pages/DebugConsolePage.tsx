@@ -178,7 +178,7 @@ export function DebugConsolePage() {
     return (
         <div className="wg-dc">
             <div className="wg-dc-head">
-                <span className="wg-dc-title">debug console</span>
+                    <span className="wg-dc-title">Debug Console</span>
                 <span className="wg-dc-sub">
                     {stream.events.length} 条事件 · {statusText(stream.status, enabled)}
                 </span>

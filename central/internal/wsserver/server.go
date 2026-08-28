@@ -426,26 +426,6 @@ func (s *Server) SystemToolNames() []string {
 	return out
 }
 
-// StopToolName picks the stop-tool name from SystemToolNames: the exact
-// "boss_stop" when present, else the first name containing "stop", else the
-// first entry, else the default. This is what %boss_stop% renders to.
-func (s *Server) StopToolName() string {
-	names := s.SystemToolNames()
-	for _, n := range names {
-		if n == "boss_stop" {
-			return n
-		}
-	}
-	for _, n := range names {
-		if strings.Contains(n, "stop") {
-			return n
-		}
-	}
-	if len(names) > 0 {
-		return names[0]
-	}
-	return "boss_stop"
-}
 
 // EyeSummary holds the TUI-renderable info for one eye connection.
 type EyeSummary struct {

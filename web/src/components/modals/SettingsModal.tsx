@@ -79,12 +79,6 @@ const PLACEHOLDERS: Placeholder[] = [
         description: '本轮因达到上限被中止的会话 ID 列表',
         colorClass: 'wg-ph-4',
     },
-    {
-        code: '%boss_stop',
-        label: '停止监控工具',
-        description: '替换为系统当前真实的停止工具名（如 boss_stop，后续改名自动联动）',
-        colorClass: 'wg-ph-1',
-    },
 ];
 
 const DEFAULT_COMMANDS: string[] = ['boss_stop'];
@@ -93,9 +87,11 @@ const DEFAULT_COMMANDS: string[] = ['boss_stop'];
 // the server does not substitute them. The canonical spelliings come from the
 // connected eyes' real tool names (state.bossTools), so a tool rename in the
 // plugin code propagates here without a hardcoded list; matching is
-// case-insensitive and the original casing is preserved.
+// case-insensitive and the original casing is preserved. The generic "boss"
+// command (quiet threshold) is not tagged — only the specific commands
+// (boss_stop, boss_progress, …) highlight.
 function commandTokens(names: string[] | undefined): CommandToken[] {
-    const list = names && names.length > 0 ? names : DEFAULT_COMMANDS;
+    const list = (names && names.length > 0 ? names : DEFAULT_COMMANDS).filter((name) => name !== 'boss');
     return list.map((name) => ({
         code: name,
         description:
@@ -123,9 +119,18 @@ function renderHighlighted(text: string, commands: CommandToken[]): React.ReactN
         PLACEHOLDERS.find((p) => text.startsWith(p.code, pos)) ?? null;
     const matchCommand = (pos: number): { token: CommandToken; matched: string } | null => {
         for (const c of commands) {
-            const slice = text.substring(pos, pos + c.code.length);
+            const end = pos + c.code.length;
+            const slice = text.substring(pos, end);
+            // Whole-word match only: the command must stand alone — a
+            // preceding/following letter, digit or underscore (e.g. inside
+            // "boss_stopping" or "xboss_stop") disqualifies it.
             if (slice.length === c.code.length && slice.toLowerCase() === c.code.toLowerCase()) {
-                return { token: c, matched: slice };
+                const before = pos > 0 ? text[pos - 1] : '';
+                const after = text[end] ?? '';
+                const isWordChar = (ch: string): boolean => /[A-Za-z0-9_]/.test(ch);
+                if (!isWordChar(before) && !isWordChar(after)) {
+                    return { token: c, matched: slice };
+                }
             }
         }
         return null;
@@ -299,26 +304,26 @@ function VersionPanel({
                     <button
                         type="button"
                         className="wg-dbg-entry"
-                        title="sessions：合并版 Session Activity Sheet（新窗口）"
-                        aria-label="打开 sessions（Session Activity Sheet）"
+                        title="Session Sheet：会话活动总表（新窗口）"
+                        aria-label="打开 Session Sheet"
                         onClick={() => {
                             window.open('/debug', '_blank', 'width=1400,height=900');
                         }}
                     >
                         <Table2 size={14} aria-hidden="true" />
-                        <span>sessions</span>
+                        <span>Session Sheet</span>
                     </button>
                     <button
                         type="button"
                         className="wg-dbg-entry"
-                        title="debug console：Central ↔ EYE 调试事件实时查看（新窗口）"
-                        aria-label="打开 debug console"
+                        title="Debug Console：Central ↔ EYE 调试事件实时查看（新窗口）"
+                        aria-label="打开 Debug Console"
                         onClick={() => {
                             window.open('/debug/console', '_blank', 'width=1400,height=900');
                         }}
                     >
                         <Bug size={14} aria-hidden="true" />
-                        <span>debug console</span>
+                        <span>Debug Console</span>
                     </button>
                 </div>
             </div>
