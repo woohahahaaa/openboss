@@ -328,86 +328,92 @@ function CentralPanel({
             </div>
             <div className="wg-central-group">
                 <div className="wg-section-title">工具</div>
-                <div className="wg-central-item">
-                    <button
-                        type="button"
-                        className="wg-btn wg-central-btn"
-                        title="Session Sheet：会话活动总表（新窗口）"
-                        aria-label="打开 Session Sheet"
-                        onClick={() => {
-                            window.open('/debug', '_blank', 'width=1400,height=900');
-                        }}
-                    >
-                        <Table2 size={16} strokeWidth={1.5} aria-hidden="true" />
-                        <span>Session Sheet</span>
-                    </button>
-                    <span className="wg-central-hint">会话活动总表（新窗口）</span>
-                </div>
-                <div className="wg-central-item">
-                    <button
-                        type="button"
-                        className="wg-btn wg-central-btn"
-                        title="Debug Console：Central ↔ EYE 调试事件实时查看（新窗口）"
-                        aria-label="打开 Debug Console"
-                        onClick={() => {
-                            window.open('/debug/console', '_blank', 'width=1400,height=900');
-                        }}
-                    >
-                        <Bug size={16} strokeWidth={1.5} aria-hidden="true" />
-                        <span>Debug Console</span>
-                    </button>
-                    <span className="wg-central-hint">Central ↔ EYE 调试事件实时查看（新窗口）</span>
+                <div className="wg-central-row">
+                    <div className="wg-central-cell">
+                        <button
+                            type="button"
+                            className="wg-btn wg-central-btn"
+                            title="Session Sheet：会话活动总表（新窗口）"
+                            aria-label="打开 Session Sheet"
+                            onClick={() => {
+                                window.open('/debug', '_blank', 'width=1400,height=900');
+                            }}
+                        >
+                            <Table2 size={16} strokeWidth={1.5} aria-hidden="true" />
+                            <span>Session Sheet</span>
+                        </button>
+                        <span className="wg-central-hint">会话活动总表（新窗口）</span>
+                    </div>
+                    <div className="wg-central-cell">
+                        <button
+                            type="button"
+                            className="wg-btn wg-central-btn"
+                            title="Debug Console：Central ↔ EYE 调试事件实时查看（新窗口）"
+                            aria-label="打开 Debug Console"
+                            onClick={() => {
+                                window.open('/debug/console', '_blank', 'width=1400,height=900');
+                            }}
+                        >
+                            <Bug size={16} strokeWidth={1.5} aria-hidden="true" />
+                            <span>Debug Console</span>
+                        </button>
+                        <span className="wg-central-hint">Central ↔ EYE 调试事件实时查看（新窗口）</span>
+                    </div>
                 </div>
             </div>
             <div className="wg-central-group">
-                <div className="wg-section-title">操作</div>
-                <button
-                    type="button"
-                    className="wg-btn wg-central-btn"
-                    title="清掉浏览器缓存并绕过 HTTP 缓存重新加载页面（应对一直加载到旧 UI 的情况）"
-                    onClick={() => {
-                        if ('caches' in window) {
-                            void window.caches.keys().then((names) => {
-                                for (const name of names) void window.caches.delete(name);
-                            });
+                <div className="wg-section-title">系统操作</div>
+                <div className="wg-central-row">
+                    <button
+                        type="button"
+                        className="wg-btn wg-central-btn"
+                        title="清掉浏览器缓存并绕过 HTTP 缓存重新加载页面（应对一直加载到旧 UI 的情况）"
+                        onClick={() => {
+                            if ('caches' in window) {
+                                void window.caches.keys().then((names) => {
+                                    for (const name of names) void window.caches.delete(name);
+                                });
+                            }
+                            // URL 不同 → HTTP 缓存键不同 → 必然回源拿最新 HTML（location.reload() 会继续用旧缓存）。
+                            const url = new URL(window.location.href);
+            url.searchParams.set('openboss_refresh', String(Date.now()));
+                            window.location.replace(url.toString());
+                        }}
+                    >
+                        强制刷新 UI
+                    </button>
+                </div>
+                <div className="wg-central-row">
+                    <button
+                        type="button"
+                        className={`wg-btn ${monitorEnabled === null ? '' : monitorEnabled ? 'danger' : 'success'}`}
+                        title={
+                            monitorEnabled === null
+                                ? '全局监控状态加载中…'
+                                : monitorEnabled
+                                  ? '关闭后 Central 停止静默监控（轮询与静默提醒），连接、表格、手动测试不受影响'
+                                  : '开启后 Central 恢复静默监控（轮询与静默提醒）'
                         }
-                        // URL 不同 → HTTP 缓存键不同 → 必然回源拿最新 HTML（location.reload() 会继续用旧缓存）。
-                        const url = new URL(window.location.href);
-        url.searchParams.set('openboss_refresh', String(Date.now()));
-                        window.location.replace(url.toString());
-                    }}
-                >
-                    强制刷新 UI
-                </button>
-                <button
-                    type="button"
-                    className={`wg-btn ${monitorEnabled === null ? '' : monitorEnabled ? 'danger' : 'success'}`}
-                    title={
-                        monitorEnabled === null
-                            ? '全局监控状态加载中…'
-                            : monitorEnabled
-                              ? '关闭后 Central 停止静默监控（轮询与静默提醒），连接、表格、手动测试不受影响'
-                              : '开启后 Central 恢复静默监控（轮询与静默提醒）'
-                    }
-                    onClick={() => void handleToggleMonitor()}
-                    disabled={monitorEnabled === null || monitorBusy}
-                >
-                    {monitorBusy
-                        ? '切换中…'
-                        : monitorEnabled === null
-                          ? '全局监控…'
-                          : monitorEnabled
-                            ? '关闭全局监控'
-                            : '开启全局监控'}
-                </button>
-                <button
-                    type="button"
-                    className="wg-btn"
-                    onClick={onRestart}
-                    disabled={restarting}
-                >
-                    {restarting ? '重启中…' : '重启 central'}
-                </button>
+                        onClick={() => void handleToggleMonitor()}
+                        disabled={monitorEnabled === null || monitorBusy}
+                    >
+                        {monitorBusy
+                            ? '切换中…'
+                            : monitorEnabled === null
+                              ? '全局监控…'
+                              : monitorEnabled
+                                ? '关闭全局监控'
+                                : '开启全局监控'}
+                    </button>
+                    <button
+                        type="button"
+                        className="wg-btn danger"
+                        onClick={onRestart}
+                        disabled={restarting}
+                    >
+                        {restarting ? '重启中…' : '重启 central'}
+                    </button>
+                </div>
             </div>
         </div>
     );

@@ -336,6 +336,105 @@ func jsonSetFile(path, key string, value json.RawMessage) error {
 	return os.WriteFile(path, out, 0o644)
 }
 
+// jsonKeyDelete removes the dotted key from a JSON document. A missing key is
+// a no-op (returns the document unchanged). Returns the re-marshalled
+// document or an error when the input is not valid JSON.
+func jsonKeyDelete(data []byte, key string) ([]byte, error) {
+	var doc map[string]any
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return nil, nil
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	if doc == nil {
+		return nil, nil
+	}
+	segments := strings.Split(key, ".")
+	if len(segments) == 0 || segments[0] == "" {
+		return nil, fmt.Errorf("jsonKeyDelete: empty key")
+	}
+	cur := doc
+	for _, seg := range segments[:len(segments)-1] {
+		next, ok := cur[seg].(map[string]any)
+		if !ok {
+			return data, nil // path does not exist: nothing to delete
+		}
+		cur = next
+	}
+	last := segments[len(segments)-1]
+	if _, ok := cur[last]; !ok {
+		return data, nil // key not present: nothing to delete
+	}
+	delete(cur, last)
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(out, '\n'), nil
+}
+
+// appendBlockContent returns the exact block text an append op wrote, so
+// uninstall can remove it byte-for-byte. The op's Content with a trailing
+// newline matches what appendBlock writes for a new file; existing files get
+// "\n"+block. The returned string is the canonical append payload.
+func appendBlockContent(op OpExec) (string, bool) {
+	if op.Content == "" {
+		return "", false
+	}
+	block := op.Content
+	if !strings.HasSuffix(block, "\n") {
+		block += "\n"
+	}
+	return block, true
+}
+
+// stripAppendedBlockByContent removes the exact block text (as written by an
+// append op) from content, along with the empty/separator line that preceded
+// it. A missing block leaves the content unchanged.
+func stripAppendedBlockByContent(text, block string) string {
+	idx := strings.Index(text, block)
+	if idx < 0 {
+		return text
+	}
+	end := idx + len(block)
+	start := idx
+	// Swallow the "\n"-or-blank separator that lies just before the block
+	// when the block does not start at the file top. One newline is the
+	// append separator; a blank line (two newlines) is kept intact so
+	// surrounding sections keep their spacing.
+	if start > 0 && text[start-1] == '\n' {
+		if start >= 2 && text[start-2] == '\n' {
+			start-- // consume one of the two newlines: keep the blank line
+		} else {
+			start-- // consume the single separator newline
+		}
+	}
+	return text[:start] + text[end:]
+}
+
+// stripAppendedBlock removes the marker line (and its trailing newline)
+// from text. It is best-effort: a missing marker leaves the content
+// unchanged. Prefer stripAppendedBlockByContent when the appended block text
+// is known — it removes the whole block, not just the marker line.
+func stripAppendedBlock(text, marker string) string {
+	idx := strings.Index(text, marker)
+	if idx < 0 {
+		return text
+	}
+	start := idx
+	if nl := strings.LastIndexByte(text[:idx], '\n'); nl >= 0 {
+		start = nl + 1
+	}
+	end := start
+	if nl := strings.IndexByte(text[start:], '\n'); nl >= 0 {
+		end = start + nl + 1
+	} else {
+		end = len(text)
+	}
+	return text[:start] + text[end:]
+}
+
 // appendBlock appends content to the file at path, guarded by marker for
 // idempotency. A missing file is created holding just the block; an existing
 // file is left untouched when it already contains marker; otherwise content

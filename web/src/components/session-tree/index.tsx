@@ -21,6 +21,34 @@ import './sessionactivitysheet.css';
 export type { FlatNode } from './sessionactivitysheet';
 export { flattenTree } from './sessionactivitysheet';
 
+const MATRIX_COLS = 15;
+const MATRIX_ROWS = 4;
+
+interface MatrixBarProps {
+    reported: number;
+    projected: number;
+    dimmed?: boolean;
+}
+
+/**
+ * Terminal-style dot-matrix progress: a 4×N block grid filled left-to-right,
+ * column by column, proportionally to the percent. Three layers share the
+ * cells: the filled-to-projection cells are the middle layer (50% theme
+ * color), the reported cells on top use the full theme color, the rest is a
+ * faint base. Each dot is a tiny block with 1px gaps like a terminal glyph.
+ */
+function MatrixBar({ reported, projected, dimmed }: MatrixBarProps) {
+    const total = MATRIX_COLS * MATRIX_ROWS;
+    const topN = Math.round((total * reported) / 100);
+    const midN = Math.round((total * projected) / 100);
+    const cells: React.ReactNode[] = [];
+    for (let i = 0; i < total; i++) {
+        const cls = i < topN ? 'wg-mx-cell-top' : i < midN ? 'wg-mx-cell-mid' : 'wg-mx-cell-base';
+        cells.push(<span key={i} className={`wg-mx-cell ${cls}`} />);
+    }
+    return <span className={`wg-mx${dimmed ? ' dimmed' : ''}`}>{cells}</span>;
+}
+
 export function SessionTree({
     flat,
     activeID,
@@ -100,29 +128,22 @@ export function SessionTree({
                                     </span>
                                 </span>
                                 <div className="part-meta">
-                                    {meta.statusLine}
                                     {meta.progress ? (
                                         <>
-                                            {' '}
-                                            <span
-                                                className={`wg-progress-seg${meta.progress.paused ? ' paused' : ''}${meta.progress.over ? ' over' : ''}`}
-                                            >
-                                                <span className="wg-progress-bar">
-                                                    <span
-                                                        className="wg-progress-mid"
-                                                        style={{ width: `${meta.progress.projectedPct}%` }}
-                                                    />
-                                                    <span
-                                                        className="wg-progress-top"
-                                                        style={{ width: `${meta.progress.reportedPct}%` }}
-                                                    />
-                                                </span>
-                                                {meta.progress.paused
-                                                    ? '倒计时查询中'
-                                                    : `预估剩余时间 ${formatCountdown(meta.progress.remaining)}`}
+                                            <MatrixBar
+                                                reported={meta.progress.reportedPct}
+                                                projected={meta.progress.projectedPct}
+                                                dimmed={meta.progress.over}
+                                            />
+                                            <span className="wg-progress-caption">
+                                                {meta.progress.completed
+                                                    ? '任务完成'
+                                                    : `预计完成: ${formatCountdown(meta.progress.remaining)}`}
                                             </span>
                                         </>
-                                    ) : null}
+                                    ) : (
+                                        meta.statusLine
+                                    )}
                                     {meta.tail}
                                 </div>
                             </div>

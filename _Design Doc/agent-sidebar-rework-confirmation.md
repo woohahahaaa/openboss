@@ -110,28 +110,33 @@ central/internal/operatoragent/            ← 包名小写（Go 约定）；目
 └── chatgpt/chatgpt.go                     ← chatgpt 工具实现（暂留空）
 ```
 
-**Operator 接口（统一归类）**：
+**Operator 接口（统一归类，v2 — 削掉 Query）**：
 
 ```go
 type Operator interface {
     Agent() string                    // "opencode" / "openclaw" / ...
     Capabilities() []Capability       // 该 Agent 支持哪些工具（无则按钮不显示）
-    Restart(ctx) error                // 重启 Agent 软件本身
-    Terminate(ctx) error              // 终止 Agent 软件本身（不重新拉起）
-    Query(ctx) (Status, error)        // 在线/离线、进程发现
+    Restart(ctx) error                // 重启 Agent 软件本身（内部自找 PID，无需独立进程发现）
+    Terminate(ctx) error              // 终止 Agent 软件本身（不重新拉起，内部自找 PID）
     Install(ctx, manifest) error      // 薄封装：manifest → installer 通用执行
     Uninstall(ctx, manifest) error    // 薄封装：manifest 反向 → 备份+原子卸载
 }
 ```
 
-**按 Agent 的工具矩阵（初版）**：
+**为什么没有 Query / 进程发现（用户 2026-08-28 质疑后结论）**：
+- 在线/离线、本机/远程、IP、进程拓扑 → **全部来自 eye 插件 WebSocket 汇报**（现有 state 机制），
+  central 不需要自行发现进程
+- `FindPIDs` 只是 Restart/Terminate 的**内部实现步骤**（重启前须知当前有无存活 PID 才能决定
+  拉起还是先杀再拉），不暴露为独立工具/能力
 
-| Agent | Restart | Terminate | Query | Install | Uninstall |
-|-------|:---:|:---:|:---:|:---:|:---:|
-| opencode | ✅ 现成 RestartOpenCode 迁入 | ✅ FindPIDs+SIGTERM | ✅ | 通用 | 通用 |
-| openclaw | ✅ 现成 RestartOpenClaw 迁入 | ⚠️ gateway 终止后靠 supervisor，先留空 | ✅ | 通用 | 通用 |
-| workbuddy | ❌ 留空 | ❌ 留空 | ✅ 进程发现 | 通用 | 通用 |
-| chatgpt | ❌ 留空 | ❌ 留空 | ✅ MCP/会话进程 | 通用 | 通用 |
+**按 Agent 的工具矩阵（初版，v2）**：
+
+| Agent | Restart | Terminate | Install | Uninstall |
+|-------|:---:|:---:|:---:|:---:|
+| opencode | ✅ 现成 RestartOpenCode 迁入 | ✅ FindPIDs+SIGTERM | 通用 | 通用 |
+| openclaw | ✅ 现成 RestartOpenClaw 迁入 | ⚠️ gateway 终止后靠 supervisor，先留空 | 通用 | 通用 |
+| workbuddy | ❌ 留空 | ❌ 留空 | 通用 | 通用 |
+| chatgpt | ❌ 留空 | ❌ 留空 | 通用 | 通用 |
 
 **归类原则说明**：
 - **安装/卸载/更新**：ops 执行逻辑对所有 Agent 相同（manifest 驱动），保留在 `installer` 通用层，
@@ -148,6 +153,9 @@ type Operator interface {
 - ✅ 重启/终止 = **Agent 本身**（不是 PID 级）；**可选项**；插件不支持 → 不显示按钮；自动安装后不支持自动重启 → 弹提示手动重启
 - ✅ 首次弹窗与加号弹窗内容相同，**仅呈现不同**（一个背景全屏一个弹窗）
 - ✅ 已添加 Agent 记录表放 **central 侧**（`~/.openboss/` 状态文件）
+- ✅ Query/进程发现 **砍掉**（在线/本机/远程全走 eye 汇报；FindPIDs 仅为 Restart/Terminate 内部实现）
+- ✅ operator.Agent 归类通过
+- ✅ G 章详情弹窗 = **方案甲**（只显示当前 Agent，不列同分类其他 Agent）
 
 **待确认**：
 1. I 章 operator.Agent：目录结构（包名 `operatoragent`）、Operator 接口、工具归类、能力矩阵（opencode/openclaw 有 restart，workbuddy/chatgpt 留空；query 全有）—— 是否同意？

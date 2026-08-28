@@ -5,69 +5,73 @@
 
 ## 1. 数据模型
 
-会话节点（`sheet.Node`）上存放最近一次进度汇报：
+会话节点（`sheet.Node`）上存放进度相关字段：
 
 | 字段 | 含义 |
 |---|---|
-| `ProgressReportedAt` | 最近一次**进度交互**的 unix 秒：真实汇报、noProgress 跳过汇报都会刷新它 |
-| `ProgressPercent` | 最近上报的完成度（0-100）；noProgress 时清 0 |
-| `RemainingSeconds` | 最近上报的预估剩余秒数；noProgress 时清 0 |
-| `ProgressRemindedAt` | 最近一次进度提醒发送时刻；每次新交互（汇报/跳过/提醒）后重置为 0 |
-| `ProgressSkipped` | true = 最近一次汇报为 noProgress（快速项目）：不渲染进度段，但提醒照常 |
+| `ProgressAnchorAt` | **提醒计时锚点**：10 分钟倒计时的起点。session 进表时初始化；每次真实汇报 / noProgress / **成功发送进度提醒**都刷新 |
+| `ProgressReportedAt` | 最近一次**真实**汇报（带数字）的 unix 秒；控制进度条显隐与倒计时起点；noProgress 时清零 |
+| `ProgressPercent` / `RemainingSeconds` | 最近一次真实汇报的完成度与剩余秒数 |
+| `ProgressSkipped` | true = 最近一次汇报为 noProgress：进度条消失，但计时照常刷新 |
+| `ProgressPaused` | true = 已发送进度提醒、等待 Agent 答复：进度生长/倒计时冻结、显示「倒计时查询中」半透明，直到 Agent 汇报（真实或 noProgress） |
 
-三者随 sheet 持久化到 `~/.openboss/sheet.json`，重启不丢。
+随 sheet 持久化到 `~/.openboss/sheet.json`，重启不丢。
 
 ## 2. 汇报入口与主会话门
 
-- 只有**主会话**（`Parent == nil` 的根节点）产生进度：`OnBossProgress` 收到非根会话的 `boss_progress` 帧时**直接丢弃**（不记录、不展示）。
+- 只有**主会话**（`Parent == nil` 的根节点）产生进度：`OnBossProgress` 收到非根会话的 `boss_progress` 帧时**业务直接丢弃**——但入站活动日志仍会记录"收到了这次事件"。
 - 子会话（subagent）不汇报、不展示进度。
 
 ## 2.5 noProgress（快速项目跳过跟踪）
 
-- `boss_progress` 支持可选参数 `noProgress: true`：适用于不需要进度跟踪的快速/简单项目。
-- 语义：**不算进度值**（清空 Percent/Remaining，标记 `ProgressSkipped`，界面上不渲染进度段），但**仍是一次进度交互**——`ProgressReportedAt` 重置为当前时刻，10 分钟倒计时照常重新起算。
-- **提醒不会因 noProgress 跳过**：中央仍然每 10 分钟问一次"当前是否需要更新进度"；agent 若仍不需要，再次传 `noProgress: true` 即可（每次都刷新计时）。
-- 中途改主意：传真实进度值（不带 noProgress）即恢复跟踪与展示。
+- `boss_progress` 可选参数 `noProgress: true`：不记进度值、进度条消失，但仍是一次进度交互——`ProgressAnchorAt` 刷新、10 分钟照常重计；Agent 继续答"不需要"就继续问。
+- 中途改主意：传真实进度值即恢复跟踪与显示。
 
 ## 3. 进度提醒（触发机制）
 
 每 30 秒扫描一次根会话，全部满足才发送提醒（`send.message`，type=`reminder`，内容=渲染后的进度汇报提示语）：
 
-1. 状态为 `running` **或** `subsession_running` —— 发送瞬间再查状态，不满足就不发；
-2. 至少有过一次进度交互（`ProgressReportedAt != 0`）；
-3. 两个时间节点都超过提醒间隔：`now - ProgressReportedAt >= 间隔` **且** `ProgressRemindedAt == 0 || now - ProgressRemindedAt >= 间隔`；
-4. 等价语义：从**最近一次进度交互或提醒**起计时满 10 分钟即再次询问（noProgress 调用同样视为交互）。
+1. 状态为 `running` **或** `subsession_running` —— 发送瞬间再查；
+2. `ProgressAnchorAt != 0` 且 `now - ProgressAnchorAt >= 间隔`。**锚点进表即初始化**，所以从未汇报的会话也会在被问之列；
+3. **发送成功**（SendRemind 无错）的同一刻刷新锚点并置 `ProgressPaused=true` —— "决定发送那一刻"重新计时 10 分钟，且界面进入「倒计时查询中」。
 
-- 提醒间隔 = 配置字段 **`progressReportRemindMin`**（默认 **10 分钟**，可在系统设置 → 全局变量配置修改）。
-- 发送成功后记录 `ProgressRemindedAt = now`；**任何新交互（汇报/跳过）重置它**，节奏从该交互重新起算。
-- 提醒复用静默提醒的发送管线（`SendRemind`），suppressUntil = now + 间隔，插件侧去重与回声抑制行为一致。
-- 全局监控开关关闭时不发送。
-- 无上限次数（与静默提醒不同，进度提醒不会触发 abort）。
+- 只有两个事件刷新锚点：①Agent 调用 `boss_progress`（真实或 noProgress）②进度提醒**成功发送**（无需回执确认）。
+- 间隔 = 配置字段 **`progressReportRemindMin`**（默认 **10 分钟**，可改）。
+- 全局监控关闭时不发送；无上限次数（不会触发 abort）。
 
 ## 4. 展示与倒计时（Web 侧）
 
-客户端每秒重渲染时计算（服务端不逐秒递减）：
+客户端每秒重渲染时计算（服务端不逐秒递减）。
 
-```
-remaining = 上报的 RemainingSeconds - (now - ProgressReportedAt)
-```
+**三条进度条（三层结构）**：
 
-| 条件 | 表现 |
+| 层 | 语义 | 变化 |
+|---|---|---|
+| 顶层 | Agent 最近汇报的真实进度（如 10%） | 固定不变，直到下次汇报 |
+| 中层 | 按预估时长线性投影：`报告进度 + (100−报告进度) × 已过时间 ÷ 预估剩余时长` | 每秒生长，封顶 100% |
+| 底层 | 100% 背景 | 不变 |
+
+- 汇报瞬间：顶层+中层通过 **0.5s 动效**弹到新值（变长变短都弹），倒计时立即更新（`预估剩余时间 MM:SS`，秒级跳动）。
+- noProgress：收到瞬间进度条+倒计时**直接消失**。
+
+**暂停态（进度提醒等待回复）**：
+
+| 阶段 | 表现 |
 |---|---|
-| 倒计时未到 0 且汇报未超时 | 正常色：`running [████░░░░░░░░] · 剩2时3分`（无百分比数字，进度条已表达比例） |
-| `remaining <= 0` | 停止在 0，进度段**变灰** |
-| `now - ProgressReportedAt >= 20 分钟`（无新交互） | 倒计时**冻结**在上报剩余 - 20 分钟处，整段**变灰** |
-| `ProgressSkipped` | 不渲染进度段（快速项目） |
+| 系统触发进度提醒的那一瞬间 | 中层**停止生长**、整体 **50% 透明度**、倒计时改显示「**倒计时查询中**」（不显示数字） |
+| 直到 Agent 汇报（真实或 noProgress） | 显示新时间；半透明 0.5s 恢复全透；两层进度弹到新值并恢复生长 |
 
-- 20 分钟超时阈值当前为硬编码常量（`PROGRESS_STALE_SEC = 1200`，Web 侧；服务端不感知）。如需配置化，把 `progressReportStaleMin` 加入 config.Fields 即可。
+**倒计时归零**：停止在 0、变灰（over）。显示条件：`ProgressReportedAt > 0` **且** 未 skipped。从未汇报的会话不显示进度条（但照样被提醒）。
 
 ## 5. 提示语
 
-- 进度汇报提示语（配置字段 `progressReportText`）沿用监工提示语的 `[openboss]` 风格，占位符 `%min` = 提醒间隔分钟数；发送时经 `ReminderText` 渲染。
+- 进度汇报提示语（配置字段 `progressReportText`）沿用监工提示语的 `[openboss]` 风格，**开头必须先声明"这是进度汇报提醒、请继续主要工作、顺带汇报"**，防止 Agent 收到后停下主任务。
+- 占位符：`%min`（提醒间隔分钟）、`%last_pct`（上次真实进度；从未汇报显示 `--`）、`%last_at`（上次汇报时刻 HH:MM；从未汇报显示"未汇报过"）、`%now`（当前时刻 HH:MM）。
 - 系统设置 → 提示语 → 「进度汇报提示语」tab 可编辑；「恢复默认」独立恢复该字段。
 
 ## 6. 待定 / 后续
 
 - 提醒后仍无汇报时是否升级（如连续 N 次后中止）——当前无上限。
+- 暂停态的重复提醒节奏（锚点在每次发送后重置，目前是每 10 分钟问一次直到答复）。
 - 20 分钟冻结阈值是否配置化。
 - 汇报完成后（100%/0）是否自动清除进度展示。

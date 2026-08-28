@@ -235,9 +235,9 @@ export interface ProgressView {
     projectedPct: number;
     /** Remaining seconds for the countdown. */
     remaining: number;
-    /** True while a progress reminder is awaiting the agent's reply: the
-     *  growth/countdown freeze and the segment shows "倒计时查询中". */
-    paused: boolean;
+    /** True when the agent reported 100%: the task is really done and the
+     *  countdown is ignored — the segment shows "任务完成". */
+    completed: boolean;
     /** True when the countdown hit zero or the projection reached 100:
      *  the segment stops and dims. */
     over: boolean;
@@ -250,12 +250,12 @@ export interface MetaLineParts {
 }
 
 /**
- * Status line split for rendering. The progress segment is a three-layer bar:
- * the reported progress stays fixed on top, a dimmer middle layer projects
- * the reported estimate forward linearly (elapsed / reported remaining), and
- * the countdown ticks client-side second by second (MM:SS). While a progress
- * reminder is pending (`paused`), both the growth and the countdown freeze at
- * the reminder-send moment and the UI shows "倒计时查询中".
+ * Status line split for rendering. A progress segment (dot-matrix bar +
+ * countdown) replaces the state word (running / subsession_running) while the
+ * agent reports progress; during a pending progress reminder the state word
+ * is shown instead. The progress segment only ever appears for sessions in
+ * the running or subsession_running state; any other state (stopped, sick,
+ * ...) falls back to the plain status line.
  */
 export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: number): MetaLineParts {
     let status = statusLabel(n);
@@ -269,28 +269,25 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
         idleSecs = Math.max(idleSecs, now - n.lastRemindedAt);
     }
     const idle = n.state === 'running' ? formatDuration(idleSecs) : '0s';
+    const progressState = n.state === 'running' || n.state === 'subsession_running';
     let progress: ProgressView | null = null;
-    if (n.progressReportedAt && !n.progressSkipped) {
+    if (progressState && n.progressReportedAt && !n.progressSkipped && !(n.progressPaused ?? false)) {
         const now = nowSecs ?? Math.floor(Date.now() / 1000);
         const pct = Math.max(0, Math.min(100, n.progressPercent ?? 0));
         const reported = Math.max(0, n.remainingSeconds ?? 0);
         const elapsed = Math.max(0, now - n.progressReportedAt);
-        const paused = n.progressPaused ?? false;
-        const pausedElapsed =
-            paused && n.progressAnchorAt ? Math.max(0, n.progressAnchorAt - n.progressReportedAt) : elapsed;
-        const effectiveElapsed = paused ? pausedElapsed : elapsed;
-        const remaining = Math.max(0, reported - effectiveElapsed);
-        const growth = reported > 0 ? Math.min(effectiveElapsed / reported, 1) : 1;
+        const remaining = Math.max(0, reported - elapsed);
+        const growth = reported > 0 ? Math.min(elapsed / reported, 1) : 1;
         const projectedPct = Math.min(100, pct + (100 - pct) * growth);
         progress = {
             reportedPct: pct,
             projectedPct,
             remaining,
-            paused,
+            completed: pct >= 100,
             over: remaining <= 0 || projectedPct >= 100,
         };
     }
-    let tail = ` | ${idle}/${formatDuration(n.quietSeconds)}`;
+    let tail = ` | 已 ${idle}/${formatDuration(n.quietSeconds)} 无输出`;
     if (n.model) {
         tail += ` | ${n.model}`;
     }

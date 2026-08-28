@@ -129,28 +129,23 @@
     text-overflow: ellipsis;
     max-width: 100%;
 }
-/* 进度段：三层条（底=100% 背景，顶=汇报进度，中=按预估时长线性生长）+ 倒计时 */
-.wg-progress-seg {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-}
+/* 进度段：三层条（底=100% 背景，顶=汇报进度，中=灰、按预估时长线性生长）+ 倒计时。
+   方形两头、总宽 50px（约原 2/3）。单独占第二行，用 max-height 过渡让整表行
+   高在 0.5s 内平滑展开/收回。 */
 .wg-progress-bar {
     position: relative;
-    display: inline-block;
-    width: 76px;
-    height: 6px;
-    border-radius: 3px;
+    display: block;
+    width: 100px;
+    height: 2px;
     background: var(--border);
     overflow: hidden;
-    vertical-align: middle;
 }
 .wg-progress-mid {
     position: absolute;
     left: 0;
     top: 0;
     bottom: 0;
-    background: oklch(0.72 0.14 225 / 0.5);
+    background: oklch(0.7 0 0 / 0.4);
     transition: width 0.5s ease;
 }
 .wg-progress-top {
@@ -160,6 +155,16 @@
     bottom: 0;
     background: oklch(0.68 0.2 235);
     transition: width 0.5s ease;
+}
+.wg-progress-seg {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    line-height: 1.2;
+}
+.wg-progress-caption {
+    color: var(--muted-foreground);
 }
 .wg-progress-seg.paused {
     opacity: 0.5;
@@ -172,6 +177,14 @@
 }
 .wg-progress-seg.over .wg-progress-mid {
     transition: none;
+}
+.part-meta-progress-wrap {
+    max-height: 0;
+    overflow: hidden;
+    transition: max-height 0.5s ease;
+}
+.part-meta-progress-wrap.open {
+    max-height: 32px;
 }
 
 /* 空态 */

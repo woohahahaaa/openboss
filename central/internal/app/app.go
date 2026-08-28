@@ -102,7 +102,7 @@ import (
 )
 
 // Version is the WOGO Central version, reported by `wogo version` and the menu.
-const Version = "0.17.0"
+const Version = "0.18.0"
 
 type eyeHookPayload struct {
 	EventName      string `json:"hook_event_name"`

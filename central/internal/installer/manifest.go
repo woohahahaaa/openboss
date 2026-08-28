@@ -41,6 +41,9 @@ type Manifest struct {
 	HomeCandidates []string `json:"homeCandidates,omitempty"`
 	// Operations is the ordered install action list.
 	Operations []Operation `json:"operations"`
+	// Uninstall is the optional explicit uninstall action list. When
+	// present it replaces the default reversed-install uninstall plan.
+	Uninstall []Operation `json:"uninstall,omitempty"`
 	// Detect describes how central reports the plugin's install state.
 	Detect DetectSpec `json:"detect"`
 	// Restart optionally names a process to restart after install.

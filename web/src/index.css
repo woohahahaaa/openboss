@@ -707,7 +707,7 @@
 .wg-central-group {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
     gap: 4px;
 }
 .wg-central-group + .wg-central-group {
@@ -718,19 +718,32 @@
 }
 .wg-central-group .wg-btn {
     min-width: 200px;
+    justify-content: center;
 }
-.wg-central-item {
+.wg-central-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px 10px;
+    align-items: flex-start;
+    width: 100%;
+}
+.wg-central-row > * {
+    flex: 1 1 0;
+    min-width: 0;
+}
+.wg-central-cell {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 3px;
+    align-items: stretch;
+    gap: 7px;
 }
-.wg-central-item + .wg-central-item {
-    margin-top: 4px;
+.wg-central-cell .wg-btn {
+    width: 100%;
 }
 .wg-central-btn {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 6px;
 }
 .wg-central-hint {
