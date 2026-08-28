@@ -95,9 +95,11 @@
 
 .wg-dc-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
-    gap: 10px;
-    padding: 4px 12px;
+    column-gap: 14px;
+    row-gap: 2px;
+    padding: 5px 12px;
     border-bottom: 1px solid var(--border);
     white-space: nowrap;
 }
@@ -112,15 +114,6 @@
     font-variant-numeric: tabular-nums;
 }
 
-.wg-dc-badge {
-    flex-shrink: 0;
-    padding: 1px 6px;
-    border: 1px solid currentColor;
-    border-radius: 3px;
-    font-size: 11px;
-    line-height: 1.5;
-}
-
 .wg-dc-dir-in {
     color: oklch(0.78 0.16 150);
 }
@@ -133,37 +126,12 @@
     color: oklch(0.75 0.13 235);
 }
 
-.wg-dc-dir-info {
-    color: oklch(0.76 0.13 300);
-}
-
-.wg-dc-kind {
-    flex-shrink: 0;
-    color: var(--muted-foreground);
-}
-
-.wg-dc-event {
-    flex-shrink: 0;
-    font-weight: 600;
-    color: var(--foreground);
-}
-
-.wg-dc-chips {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-    overflow: hidden;
-}
-
 .wg-dc-chip {
     display: inline-flex;
-    align-items: center;
+    align-items: baseline;
     gap: 4px;
-    max-width: 180px;
-    padding: 0 5px;
-    background: var(--muted);
-    border-radius: 3px;
+    max-width: 100%;
+    min-width: 0;
 }
 
 .wg-dc-chip-label {
@@ -172,14 +140,11 @@
 }
 
 .wg-dc-chip-value {
-    max-width: 140px;
+    min-width: 0;
+    max-width: 320px;
     overflow: hidden;
     text-overflow: ellipsis;
-}
-
-.wg-dc-result {
-    flex-shrink: 0;
-    min-width: 44px;
+    color: var(--foreground);
 }
 
 .wg-dc-res-success {
@@ -195,14 +160,6 @@
 }
 
 .wg-dc-res-none {
-    color: var(--muted-foreground);
-}
-
-.wg-dc-detail {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
     color: var(--muted-foreground);
 }
 

@@ -99,6 +99,13 @@ func resetConfigTo(scope, path string) error {
 		}
 		cfg.ReminderText = config.Defaults().ReminderText
 		return save(cfg)
+	case "progress":
+		cfg, err := load()
+		if err != nil {
+			return err
+		}
+		cfg.ProgressReportText = config.Defaults().ProgressReportText
+		return save(cfg)
 	default:
 		return fmt.Errorf("%w %q", errUnknownScope, scope)
 	}

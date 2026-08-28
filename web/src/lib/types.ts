@@ -201,6 +201,13 @@ export function statusLabel(n: SheetNode): string {
     return n.state;
 }
 
+/** Terminal-style progress bar over a fixed width, e.g. "[████░░░░░░░░]". */
+export function progressBar(percent: number, width = 12): string {
+    const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+    const filled = Math.round((clamped / 100) * width);
+    return `[${'█'.repeat(filled)}${'░'.repeat(width - filled)}]`;
+}
+
 /**
  * The second, dimmed line under each session name — mirrors the tview
  * metaLine: status first, then quiet/idle durations, then the model. A
@@ -230,7 +237,7 @@ export function metaLine(n: SheetNode, reminderLimit: number, nowSecs?: number):
     if (n.progressReportedAt) {
         const pct = n.progressPercent ?? 0;
         const rem = n.remainingSeconds ?? 0;
-        statusLine = `${status} ${pct}% · 剩${formatRemaining(rem)}`;
+        statusLine = `${status} ${progressBar(pct)} ${pct}% · 剩${formatRemaining(rem)}`;
     }
     let line = `${statusLine} | ${idle}/${formatDuration(n.quietSeconds)}`;
     if (n.model) {

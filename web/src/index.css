@@ -1050,6 +1050,30 @@
 .wg-ph-legend-row-cmd {
     grid-template-columns: 96px 1fr;
 }
+.wg-prompt-tabs {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+.wg-prompt-tab {
+    padding: 5px 12px;
+    font-size: 12px;
+    font-family: inherit;
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    user-select: none;
+}
+.wg-prompt-tab:hover {
+    background: var(--muted);
+}
+.wg-prompt-tab.active {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--primary-foreground);
+}
 .wg-ph-legend-section {
     margin-top: 4px;
     font-size: 12px;

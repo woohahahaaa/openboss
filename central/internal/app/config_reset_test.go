@@ -65,6 +65,7 @@ func customConfig() config.Config {
 		OwnerDisconnectDebounceSec: d.OwnerDisconnectDebounceSec + 17,
 		OwnerObservationStaleSec:   d.OwnerObservationStaleSec + 19,
 		ReminderText:               "custom reminder kept",
+		ProgressReportText:         "custom progress kept",
 	}
 }
 
@@ -128,6 +129,7 @@ func TestConfigReset_fieldsRestoresNumericKeepsReminder(t *testing.T) {
 	}
 	want := config.Defaults()
 	want.ReminderText = cfg.ReminderText
+	want.ProgressReportText = cfg.ProgressReportText
 	if got != want {
 		t.Fatalf("after fields reset = %+v, want defaults with ReminderText %q kept", got, want.ReminderText)
 	}
@@ -159,6 +161,35 @@ func TestConfigReset_promptRestoresReminderKeepsNumeric(t *testing.T) {
 	want.ReminderText = config.Defaults().ReminderText
 	if got != want {
 		t.Fatalf("after prompt reset = %+v, want custom with default ReminderText", got)
+	}
+}
+
+// TestConfigReset_progressRestoresProgressKeepsReminder covers scope
+// "progress": ProgressReportText returns to the default while the reminder
+// template and every numeric field keep their custom values.
+func TestConfigReset_progressRestoresProgressKeepsReminder(t *testing.T) {
+	cfg := customConfig()
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := config.SaveTo(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	srv := resetTestServer(t, path)
+
+	res := postReset(t, srv, `{"scope":"progress"}`)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", res.StatusCode)
+	}
+	if ok, _ := decodeResetResponse(t, res); !ok {
+		t.Fatal("response ok must be true")
+	}
+	got, err := config.LoadFrom(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := cfg
+	want.ProgressReportText = config.Defaults().ProgressReportText
+	if got != want {
+		t.Fatalf("after progress reset = %+v, want custom with default ProgressReportText", got)
 	}
 }
 

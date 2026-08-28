@@ -102,7 +102,7 @@ import (
 )
 
 // Version is the WOGO Central version, reported by `wogo version` and the menu.
-const Version = "0.12.0"
+const Version = "0.13.0"
 
 type eyeHookPayload struct {
 	EventName      string `json:"hook_event_name"`
@@ -714,15 +714,17 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			path, _ := config.Path()
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"fields":       fields,
-				"path":         path,
-				"version":      Version,
-				"reminderText": cfg.ReminderText,
+				"fields":             fields,
+				"path":               path,
+				"version":            Version,
+				"reminderText":       cfg.ReminderText,
+				"progressReportText": cfg.ProgressReportText,
 			})
 		case http.MethodPost:
 			var req struct {
-				Values       map[string]int `json:"values"`
-				ReminderText *string        `json:"reminderText"`
+				Values             map[string]int `json:"values"`
+				ReminderText       *string        `json:"reminderText"`
+				ProgressReportText *string        `json:"progressReportText"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				http.Error(w, "bad body", http.StatusBadRequest)
@@ -755,6 +757,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			if req.ReminderText != nil {
 				cfg.ReminderText = *req.ReminderText
+			}
+			if req.ProgressReportText != nil {
+				cfg.ProgressReportText = *req.ProgressReportText
 			}
 			if err := config.Save(cfg); err != nil {
 				http.Error(w, "save: "+err.Error(), http.StatusInternalServerError)

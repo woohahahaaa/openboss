@@ -14,10 +14,10 @@ import './debugconsole.css';
 const MAX_ROWS = 500;
 
 const KIND_LABELS: Record<DebugEventKind, string> = {
-    frame: '帧',
-    command: '命令',
+    frame: '事件',
+    command: '指令',
     result: '结果',
-    debug_info: '调试信息',
+    debug_info: '调试说明',
 };
 
 function formatTime(ts: number): string {
@@ -25,10 +25,9 @@ function formatTime(ts: number): string {
 }
 
 function directionLabel(e: DebugEvent): { text: string; cls: string } {
-    if (e.direction === 'in') return { text: '入站', cls: 'wg-dc-dir-in' };
-    if (e.direction === 'out') return { text: '出站', cls: 'wg-dc-dir-out' };
-    if (e.kind === 'debug_info') return { text: '调试信息', cls: 'wg-dc-dir-info' };
-    return { text: 'Central', cls: 'wg-dc-dir-central' };
+    if (e.direction === 'in') return { text: '插件 → Central', cls: 'wg-dc-dir-in' };
+    if (e.direction === 'out') return { text: 'Central → 插件', cls: 'wg-dc-dir-out' };
+    return { text: 'Central 内部', cls: 'wg-dc-dir-central' };
 }
 
 function resultBadge(e: DebugEvent): { text: string; cls: string } | null {
@@ -60,11 +59,11 @@ function statusText(status: DebugStreamStatus, enabled: boolean | null): string 
     }
 }
 
-function Chip({ label, value }: { label: string; value: string }) {
+function Chip({ label, value, cls }: { label: string; value: string; cls?: string }) {
     if (!value) return null;
     return (
-        <span className="wg-dc-chip" title={`${label}: ${value}`}>
-            <span className="wg-dc-chip-label">{label}</span>
+        <span className={`wg-dc-chip${cls ? ` ${cls}` : ''}`} title={`${label}: ${value}`}>
+            <span className="wg-dc-chip-label">{label}:</span>
             <span className="wg-dc-chip-value">{value}</span>
         </span>
     );
@@ -76,22 +75,15 @@ function DebugRow({ event }: { event: DebugEvent }) {
     return (
         <div className="wg-dc-row">
             <span className="wg-dc-time">{formatTime(event.ts)}</span>
-            <span className={`wg-dc-badge ${dir.cls}`}>{dir.text}</span>
-            <span className="wg-dc-kind">{KIND_LABELS[event.kind]}</span>
-            <span className="wg-dc-event" title={event.event}>
-                {event.event}
-            </span>
-            <span className="wg-dc-chips">
-                <Chip label="session" value={event.sessionID} />
-                <Chip label="eye" value={event.eyeID} />
-                <Chip label="agent" value={event.agent} />
-            </span>
-            <span className={`wg-dc-result ${res ? res.cls : 'wg-dc-res-none'}`}>
-                {res ? res.text : '—'}
-            </span>
-            <span className="wg-dc-detail" title={event.detail || undefined}>
-                {event.detail || '—'}
-            </span>
+            <Chip label="方向" value={dir.text} cls={dir.cls} />
+            <Chip label="类型" value={KIND_LABELS[event.kind]} />
+            <Chip label="名称" value={event.event} />
+            <Chip label="语义" value={event.type} />
+            <Chip label="会话" value={event.sessionID} />
+            <Chip label="eye" value={event.eyeID} />
+            <Chip label="agent" value={event.agent} />
+            <Chip label="状态" value={res ? res.text : '—'} cls={res ? res.cls : 'wg-dc-res-none'} />
+            <Chip label="详情" value={event.detail} />
         </div>
     );
 }

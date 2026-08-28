@@ -14,6 +14,7 @@ export interface ConfigSnapshot {
     path: string;
     version: string;
     reminderText: string;
+    progressReportText: string;
 }
 
 /** One detected agent eye plugin, as reported by /api/plugins. */
@@ -54,11 +55,13 @@ export async function fetchConfig(): Promise<ConfigSnapshot | null> {
 export async function saveConfig(
     values?: Record<string, number>,
     reminderText?: string,
+    progressReportText?: string,
 ): Promise<string | null> {
     try {
         const body: Record<string, unknown> = {};
         if (values !== undefined) body.values = values;
         if (reminderText !== undefined) body.reminderText = reminderText;
+        if (progressReportText !== undefined) body.progressReportText = progressReportText;
         const res = await fetch('/api/config', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -77,7 +80,7 @@ export async function saveConfig(
  * failure, so callers never need to throw.
  */
 export async function resetConfig(
-    scope: 'fields' | 'prompt' | 'all' = 'all',
+    scope: 'fields' | 'prompt' | 'progress' | 'all' = 'all',
 ): Promise<{ ok: boolean; message?: string }> {
     try {
         const res = await fetch('/api/config/reset', {

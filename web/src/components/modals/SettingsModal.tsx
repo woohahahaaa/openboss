@@ -578,9 +578,18 @@ function HighlightedTextarea({
     );
 }
 
+type PromptTab = 'monitor' | 'progress';
+
+const PROMPT_TABS: Array<{ id: PromptTab; label: string }> = [
+    { id: 'monitor', label: '监工提示语' },
+    { id: 'progress', label: '进度汇报提示语' },
+];
+
 function PromptPanel({ state }: { state: CentralState | null }) {
     const { push } = useNotifications();
+    const [promptTab, setPromptTab] = useState<PromptTab>('monitor');
     const [text, setText] = useState<string | null>(null);
+    const [progressText, setProgressText] = useState<string | null>(null);
     const [msg, setMsg] = useState('');
     const commands = useMemo(
         () => commandTokens(state?.bossTools),
@@ -592,9 +601,11 @@ function PromptPanel({ state }: { state: CentralState | null }) {
             if (!snap) {
                 setMsg('无法读取配置');
                 setText('');
+                setProgressText('');
                 return;
             }
             setText(snap.reminderText ?? '');
+            setProgressText(snap.progressReportText ?? '');
         });
     }, []);
 
@@ -603,7 +614,7 @@ function PromptPanel({ state }: { state: CentralState | null }) {
     }, [loadText]);
 
     const handleReset = async () => {
-        const res = await resetConfig('prompt');
+        const res = await resetConfig(promptTab === 'monitor' ? 'prompt' : 'progress');
         if (!res.ok) {
             push({ text: res.message ?? '恢复默认失败', kind: 'error' });
             return;
@@ -614,8 +625,8 @@ function PromptPanel({ state }: { state: CentralState | null }) {
     };
 
     const handleSave = async () => {
-        if (text === null) return;
-        const err = await saveConfig(undefined, text);
+        if (text === null || progressText === null) return;
+        const err = await saveConfig(undefined, text, progressText);
         setMsg(err ? `保存失败: ${err}` : '已保存（重启 central 后生效）');
         push({
             text: err ? `提示语保存失败：${err}` : '提示语已保存（重启 central 后生效）',
@@ -623,35 +634,56 @@ function PromptPanel({ state }: { state: CentralState | null }) {
         });
     };
 
-    const ready = text !== null;
+    const monitorTab = promptTab === 'monitor';
+    const value = monitorTab ? (text ?? '') : (progressText ?? '');
+    const ready = text !== null && progressText !== null;
 
     return (
         <div>
             <div className="wg-section-title">全局提示语</div>
+            <div className="wg-prompt-tabs">
+                {PROMPT_TABS.map((t) => (
+                    <button
+                        key={t.id}
+                        type="button"
+                        className={`wg-prompt-tab${promptTab === t.id ? ' active' : ''}`}
+                        onClick={() => setPromptTab(t.id)}
+                    >
+                        {t.label}
+                    </button>
+                ))}
+            </div>
             <div className="wg-field">
-                <label htmlFor="reminder-text">提示语（提醒模板）</label>
+                <label htmlFor={monitorTab ? 'reminder-text' : 'progress-text'}>
+                    {monitorTab ? '提示语（提醒模板）' : '提示语（进度汇报模板，静态保存，暂不触发）'}
+                </label>
                 <HighlightedTextarea
-                    id="reminder-text"
-                    value={text ?? ''}
-                    onChange={setText}
+                    id={monitorTab ? 'reminder-text' : 'progress-text'}
+                    value={value}
+                    onChange={monitorTab ? setText : setProgressText}
                     rows={20}
                     placeholder={ready ? '' : '加载中…'}
                     disabled={!ready}
                     systemCommands={state?.bossTools}
                 />
                 <div className="wg-help">
-                    每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义。
-                    系统命令（如 boss_stop）会自动以标签样式高亮，便于检查拼写。
+                    {monitorTab
+                        ? '每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义。系统命令（如 boss_stop）会自动以标签样式高亮，便于检查拼写。'
+                        : '当前仅保存这份文案；触发时机与方式还未设计，接入后 Central 会按这里的约定向 Agent 下发进度汇报要求。系统命令会自动以标签样式高亮。'}
                 </div>
                 <div className="wg-ph-legend">
-                    <div className="wg-ph-legend-section">变量</div>
-                    {PLACEHOLDERS.map((p) => (
-                        <div key={p.code} className="wg-ph-legend-row">
-                            <span className={`wg-ph-chip ${p.colorClass}`}>{p.code}</span>
-                            <span className="wg-ph-label">{p.label}</span>
-                            <span className="wg-ph-desc">{p.description}</span>
-                        </div>
-                    ))}
+                    {monitorTab && (
+                        <>
+                            <div className="wg-ph-legend-section">变量</div>
+                            {PLACEHOLDERS.map((p) => (
+                                <div key={p.code} className="wg-ph-legend-row">
+                                    <span className={`wg-ph-chip ${p.colorClass}`}>{p.code}</span>
+                                    <span className="wg-ph-label">{p.label}</span>
+                                    <span className="wg-ph-desc">{p.description}</span>
+                                </div>
+                            ))}
+                        </>
+                    )}
                     <div className="wg-ph-legend-section">系统命令</div>
                     {commands.map((c) => (
                         <div key={c.code} className="wg-ph-legend-row wg-ph-legend-row-cmd">

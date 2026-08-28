@@ -104,14 +104,14 @@ func NewWithTemplate(sender Sender, sh SheetAPI, limit int, tpl string, logf Log
 		limit = 10
 	}
 	return &Queue{
-		sender:    sender,
-		sheet:     sh,
-		limit:     limit,
-		tpl:       tpl,
-		logf:      logf,
-		pending:   make(map[string]bool),
-		retries:   make(map[string]retryState),
-		wakeCh:    make(chan struct{}, 1),
+		sender:  sender,
+		sheet:   sh,
+		limit:   limit,
+		tpl:     tpl,
+		logf:    logf,
+		pending: make(map[string]bool),
+		retries: make(map[string]retryState),
+		wakeCh:  make(chan struct{}, 1),
 		now:     time.Now,
 	}
 }

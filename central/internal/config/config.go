@@ -66,6 +66,18 @@ Inspect the current execution site first. The stall may be caused by the current
 Review existing messages, tool results, todos, error output, and workspace changes. Reuse valid prior work; only redo work after confirming it cannot be recovered.
 
 This is reminder %cnt/%max. Sessions aborted in this round: %abort.`
+	// DefaultProgressReportText seeds the progress-report prompt into a freshly
+	// created config file. Static for now: no trigger mechanism exists yet, the
+	// text is only stored and editable from the settings UI.
+	DefaultProgressReportText = `[openboss] 进度汇报约定
+
+在执行多步骤任务时，用 boss_progress 工具持续上报真实进度：
+- 任务开工时：先做一次初始上报（如 5%，并给出剩余时间预估）。
+- 每完成一个主要步骤：更新一次进度与剩余时间。
+- 全部完成时：上报 100%，剩余时间填 0。
+
+进度必须是你对真实完成度的估算：宁可保守，不要虚报。
+简单的一次性小任务（小改动、快问快答）不需要上报。`
 )
 
 // Config is the on-disk WOGO Central configuration.
@@ -87,6 +99,9 @@ type Config struct {
 	// ReminderText is the reminder body template sent to quiet sessions.
 	// %d placeholders are minutes, current count and limit respectively.
 	ReminderText string `json:"reminderText"`
+	// ProgressReportText is the progress-report prompt. Static for now: it is
+	// stored and editable but no trigger mechanism consumes it yet.
+	ProgressReportText string `json:"progressReportText"`
 	// PollConcurrency is how many session queries one poll batch fires at
 	// once. With the batch-pacing model it is a batch size, not a hard cap on
 	// in-flight requests.
@@ -111,6 +126,7 @@ func Defaults() Config {
 		StopGraceMin:               DefaultStopGraceMin,
 		Port:                       DefaultPort,
 		ReminderText:               DefaultReminderText,
+		ProgressReportText:         DefaultProgressReportText,
 		PollConcurrency:            DefaultPollConcurrency,
 		PollBatchIntervalMs:        DefaultPollBatchIntervalMs,
 		OwnerDisconnectDebounceSec: DefaultOwnerDisconnectDebounceSec,
@@ -186,6 +202,9 @@ func applyDefaults(c Config) Config {
 	}
 	if c.ReminderText == "" {
 		c.ReminderText = d.ReminderText
+	}
+	if c.ProgressReportText == "" {
+		c.ProgressReportText = d.ProgressReportText
 	}
 	if c.PollConcurrency == 0 {
 		c.PollConcurrency = d.PollConcurrency
