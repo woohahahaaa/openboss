@@ -91,6 +91,10 @@ type Node struct {
 	ProgressPercent int `json:"progressPercent,omitempty"`
 	// RemainingSeconds is the agent's own estimate of remaining time.
 	RemainingSeconds int64 `json:"remainingSeconds,omitempty"`
+	// ProgressRemindedAt is the unix-seconds timestamp of the last progress
+	// reminder sent to this session; 0 means none yet. Reset on every new
+	// progress report so the cadence restarts from the report.
+	ProgressRemindedAt int64 `json:"progressRemindedAt,omitempty"`
 	// Parent is the owning node; nil for roots. Transient, never serialised.
 	Parent *Node `json:"-"`
 	// Children are the sub-sessions spawned by this session.
@@ -658,7 +662,56 @@ func (s *Sheet) UpdateProgress(id string, percent int, remainingSeconds int64) {
 		n.ProgressPercent = percent
 		n.RemainingSeconds = remainingSeconds
 		n.ProgressReportedAt = s.nowFn()
+		n.ProgressRemindedAt = 0
 	}
+}
+
+// SetProgressRemindedAt records when a progress reminder was last sent.
+func (s *Sheet) SetProgressRemindedAt(id string, at int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return false
+	}
+	n.ProgressRemindedAt = at
+	return true
+}
+
+// SetProgressReportedAt seeds the last-progress-report timestamp. Exposed so
+// restores and tests can pin a deterministic report age.
+func (s *Sheet) SetProgressReportedAt(id string, at int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return false
+	}
+	n.ProgressReportedAt = at
+	return true
+}
+
+// IsRoot reports whether the session exists and has no parent node.
+func (s *Sheet) IsRoot(id string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n, ok := s.index[id]
+	if !ok {
+		return false
+	}
+	return n.Parent == nil
+}
+
+// SnapshotRoots returns a deep copy of every root (main) session node. Used
+// by the progress-reminder scan, which only ever targets main sessions.
+func (s *Sheet) SnapshotRoots() []*Node {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]*Node, 0, len(s.roots))
+	for _, r := range s.roots {
+		out = append(out, snapshotLocked(r))
+	}
+	return out
 }
 
 // IncReminderedCount increments the reminder counter and returns the new value.
@@ -910,6 +963,7 @@ type diskNode struct {
 	ProgressReportedAt int64       `json:"progressReportedAt,omitempty"`
 	ProgressPercent    int         `json:"progressPercent,omitempty"`
 	RemainingSeconds   int64       `json:"remainingSeconds,omitempty"`
+	ProgressRemindedAt int64       `json:"progressRemindedAt,omitempty"`
 	Children           []*diskNode `json:"children,omitempty"`
 }
 
@@ -977,6 +1031,7 @@ func toDiskNode(n *Node) *diskNode {
 		ProgressReportedAt: n.ProgressReportedAt,
 		ProgressPercent:    n.ProgressPercent,
 		RemainingSeconds:   n.RemainingSeconds,
+		ProgressRemindedAt: n.ProgressRemindedAt,
 	}
 	for _, c := range n.Children {
 		d.Children = append(d.Children, toDiskNode(c))
@@ -1002,6 +1057,7 @@ func restoreNodeLocked(s *Sheet, d *diskNode, parent *Node) *Node {
 		ProgressReportedAt: d.ProgressReportedAt,
 		ProgressPercent:    d.ProgressPercent,
 		RemainingSeconds:   d.RemainingSeconds,
+		ProgressRemindedAt: d.ProgressRemindedAt,
 		Parent:             parent,
 	}
 	s.index[d.SessionID] = n

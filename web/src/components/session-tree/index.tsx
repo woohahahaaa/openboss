@@ -7,7 +7,7 @@
 
 import { useMemo, useState } from 'react';
 import type { SheetNode } from '@/lib/types';
-import { metaLine, nodeStatus } from '@/lib/types';
+import { metaLineParts, nodeStatus } from '@/lib/types';
 import { SessionEditModal, type SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import {
     ROW,
@@ -80,6 +80,7 @@ export function SessionTree({
                     const cls = levelClass(fn.depth);
                     const pre1W = levelWidth(fn.depth);
                     const isActive = activeID === n.sessionID;
+                    const meta = metaLineParts(n, reminderLimit, nowSecs);
                     return (
                         <div
                             key={n.sessionID}
@@ -98,7 +99,22 @@ export function SessionTree({
                                         {n.sessionName || abbreviate(n.sessionID)}
                                     </span>
                                 </span>
-                                <div className="part-meta">{metaLine(n, reminderLimit, nowSecs)}</div>
+                                <div className="part-meta">
+                                    {meta.statusLine}
+                                    {meta.progress ? (
+                                        <>
+                                            {' '}
+                                            <span
+                                                className={
+                                                    meta.progress.gray ? 'wg-progress-gray' : undefined
+                                                }
+                                            >
+                                                {meta.progress.text}
+                                            </span>
+                                        </>
+                                    ) : null}
+                                    {meta.tail}
+                                </div>
                             </div>
                         </div>
                     );

@@ -208,6 +208,60 @@ export function progressBar(percent: number, width = 12): string {
     return `[${'█'.repeat(filled)}${'░'.repeat(width - filled)}]`;
 }
 
+/** Progress reports older than this many seconds are stale: the countdown
+ *  freezes where it was and the whole progress segment turns gray. Mirrors
+ *  the server-side 20-minute staleness rule (EYE/_design/progress-report.md). */
+export const PROGRESS_STALE_SEC = 20 * 60;
+
+export interface MetaLineParts {
+    statusLine: string;
+    progress: { text: string; gray: boolean } | null;
+    tail: string;
+}
+
+/**
+ * Status line split for rendering: the progress segment (bar + percent +
+ * remaining) is isolated so the UI can gray it out when the countdown
+ * reached zero or the report went stale. The countdown ticks client-side:
+ * remaining = reported remaining - elapsed since the report, frozen at the
+ * 20-minute staleness boundary.
+ */
+export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: number): MetaLineParts {
+    let status = statusLabel(n);
+    const reminding = n.state === 'running' && n.reminderedCount > 0;
+    if (reminding) {
+        status = `reminding ${n.reminderedCount}/${reminderLimit}`;
+    }
+    let idleSecs = n.lastActivityAgo;
+    if (n.state === 'running' && n.lastRemindedAt) {
+        const now = nowSecs ?? Math.floor(Date.now() / 1000);
+        idleSecs = Math.max(idleSecs, now - n.lastRemindedAt);
+    }
+    const idle = n.state === 'running' ? formatDuration(idleSecs) : '0s';
+    let progress: { text: string; gray: boolean } | null = null;
+    if (n.progressReportedAt) {
+        const now = nowSecs ?? Math.floor(Date.now() / 1000);
+        const pct = n.progressPercent ?? 0;
+        const reported = n.remainingSeconds ?? 0;
+        const elapsed = now - n.progressReportedAt;
+        let remaining = reported - elapsed;
+        let gray = false;
+        if (elapsed >= PROGRESS_STALE_SEC) {
+            remaining = Math.max(0, reported - PROGRESS_STALE_SEC);
+            gray = true;
+        } else if (remaining <= 0) {
+            remaining = 0;
+            gray = true;
+        }
+        progress = { text: `${progressBar(pct)} ${pct}% · 剩${formatRemaining(remaining)}`, gray };
+    }
+    let tail = ` | ${idle}/${formatDuration(n.quietSeconds)}`;
+    if (n.model) {
+        tail += ` | ${n.model}`;
+    }
+    return { statusLine: status, progress, tail };
+}
+
 /**
  * The second, dimmed line under each session name — mirrors the tview
  * metaLine: status first, then quiet/idle durations, then the model. A
@@ -220,28 +274,6 @@ export function progressBar(percent: number, width = 12): string {
  * while global monitoring is off.
  */
 export function metaLine(n: SheetNode, reminderLimit: number, nowSecs?: number): string {
-    let status = statusLabel(n);
-    const reminding = n.state === 'running' && n.reminderedCount > 0;
-    if (reminding) {
-        status = `reminding ${n.reminderedCount}/${reminderLimit}`;
-    }
-    // Idle time restarts from the last reminder, so a reminded session shows a
-    // fresh countdown instead of the age since the user's last message.
-    let idleSecs = n.lastActivityAgo;
-    if (n.state === 'running' && n.lastRemindedAt) {
-        const now = nowSecs ?? Math.floor(Date.now() / 1000);
-        idleSecs = Math.max(idleSecs, now - n.lastRemindedAt);
-    }
-    const idle = n.state === 'running' ? formatDuration(idleSecs) : '0s';
-    let statusLine = status;
-    if (n.progressReportedAt) {
-        const pct = n.progressPercent ?? 0;
-        const rem = n.remainingSeconds ?? 0;
-        statusLine = `${status} ${progressBar(pct)} ${pct}% · 剩${formatRemaining(rem)}`;
-    }
-    let line = `${statusLine} | ${idle}/${formatDuration(n.quietSeconds)}`;
-    if (n.model) {
-        line += ` | ${n.model}`;
-    }
-    return line;
+    const parts = metaLineParts(n, reminderLimit, nowSecs);
+    return parts.statusLine + (parts.progress ? ` ${parts.progress.text}` : '') + parts.tail;
 }

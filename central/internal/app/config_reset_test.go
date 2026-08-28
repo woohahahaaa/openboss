@@ -66,6 +66,7 @@ func customConfig() config.Config {
 		OwnerObservationStaleSec:   d.OwnerObservationStaleSec + 19,
 		ReminderText:               "custom reminder kept",
 		ProgressReportText:         "custom progress kept",
+		ProgressReportRemindMin:    d.ProgressReportRemindMin + 1,
 	}
 }
 

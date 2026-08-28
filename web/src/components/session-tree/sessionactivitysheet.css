@@ -129,6 +129,10 @@
     text-overflow: ellipsis;
     max-width: 100%;
 }
+/* 进度段：倒计时归零或 20 分钟未再汇报时整段变灰（stale/finished） */
+.wg-progress-gray {
+    opacity: 0.42;
+}
 
 /* 空态 */
 .wg-sheet-empty {

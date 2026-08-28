@@ -66,18 +66,27 @@ Inspect the current execution site first. The stall may be caused by the current
 Review existing messages, tool results, todos, error output, and workspace changes. Reuse valid prior work; only redo work after confirming it cannot be recovered.
 
 This is reminder %cnt/%max. Sessions aborted in this round: %abort.`
+	// DefaultProgressReportRemindMin is the interval in minutes after which a
+	// running main session with no fresh progress report is reminded to
+	// report progress via boss_progress.
+	DefaultProgressReportRemindMin = 10
 	// DefaultProgressReportText seeds the progress-report prompt into a freshly
-	// created config file. Static for now: no trigger mechanism exists yet, the
-	// text is only stored and editable from the settings UI.
-	DefaultProgressReportText = `[openboss] 进度汇报约定
+	// created config file. Rendered with ReminderText placeholders (%min is the
+	// remind interval in minutes) and sent to the main session's eye whenever
+	// the remind interval elapses without a new boss_progress report.
+	DefaultProgressReportText = `[openboss]
 
-在执行多步骤任务时，用 boss_progress 工具持续上报真实进度：
-- 任务开工时：先做一次初始上报（如 5%，并给出剩余时间预估）。
-- 每完成一个主要步骤：更新一次进度与剩余时间。
-- 全部完成时：上报 100%，剩余时间填 0。
+You have not reported progress for %min minutes.
 
-进度必须是你对真实完成度的估算：宁可保守，不要虚报。
-简单的一次性小任务（小改动、快问快答）不需要上报。`
+Report your current status now with the boss_progress tool:
+- progressPercent: your honest estimate of task completion (0-100).
+- remainingSeconds: your estimate of remaining time in seconds.
+- Report 100% / remaining 0 when the task is fully done.
+- Keep estimates conservative; never inflate progress.
+
+Only the main session reports progress — subagents do not report.
+
+This is a periodic check-in; it repeats every %min minutes until you report.`
 )
 
 // Config is the on-disk WOGO Central configuration.
@@ -99,9 +108,12 @@ type Config struct {
 	// ReminderText is the reminder body template sent to quiet sessions.
 	// %d placeholders are minutes, current count and limit respectively.
 	ReminderText string `json:"reminderText"`
-	// ProgressReportText is the progress-report prompt. Static for now: it is
-	// stored and editable but no trigger mechanism consumes it yet.
+	// ProgressReportText is the progress-report prompt sent to the main
+	// session's eye when the remind interval elapses without a new report.
 	ProgressReportText string `json:"progressReportText"`
+	// ProgressReportRemindMin is the interval in minutes after which a running
+	// main session with no fresh progress report is reminded.
+	ProgressReportRemindMin int `json:"progressReportRemindMin"`
 	// PollConcurrency is how many session queries one poll batch fires at
 	// once. With the batch-pacing model it is a batch size, not a hard cap on
 	// in-flight requests.
@@ -127,6 +139,7 @@ func Defaults() Config {
 		Port:                       DefaultPort,
 		ReminderText:               DefaultReminderText,
 		ProgressReportText:         DefaultProgressReportText,
+		ProgressReportRemindMin:    DefaultProgressReportRemindMin,
 		PollConcurrency:            DefaultPollConcurrency,
 		PollBatchIntervalMs:        DefaultPollBatchIntervalMs,
 		OwnerDisconnectDebounceSec: DefaultOwnerDisconnectDebounceSec,
@@ -205,6 +218,9 @@ func applyDefaults(c Config) Config {
 	}
 	if c.ProgressReportText == "" {
 		c.ProgressReportText = d.ProgressReportText
+	}
+	if c.ProgressReportRemindMin == 0 {
+		c.ProgressReportRemindMin = d.ProgressReportRemindMin
 	}
 	if c.PollConcurrency == 0 {
 		c.PollConcurrency = d.PollConcurrency
@@ -349,6 +365,15 @@ func Fields() []Field {
 			Max:   1440,
 			Get:   func(c Config) int { return c.StopGraceMin },
 			Set:   func(c *Config, v int) { c.StopGraceMin = v },
+		},
+		{
+			Key:   "progressReportRemindMin",
+			Label: "进度汇报提醒间隔（分钟）",
+			Help:  "主会话距上次 boss_progress 汇报超过该分钟数、且状态为运行中或子代理运行中时，提醒其汇报一次进度",
+			Min:   1,
+			Max:   1440,
+			Get:   func(c Config) int { return c.ProgressReportRemindMin },
+			Set:   func(c *Config, v int) { c.ProgressReportRemindMin = v },
 		},
 		{
 			Key:   "port",

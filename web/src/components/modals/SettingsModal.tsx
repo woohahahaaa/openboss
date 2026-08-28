@@ -33,7 +33,7 @@ type Tab = 'version' | 'config' | 'prompt' | 'runtime';
 const TABS: { id: Tab; label: string }[] = [
     { id: 'version', label: '版本信息' },
     { id: 'config', label: '全局变量配置' },
-    { id: 'prompt', label: '全局提示语' },
+    { id: 'prompt', label: '提示语' },
     { id: 'runtime', label: '运行日志' },
 ];
 
@@ -640,7 +640,7 @@ function PromptPanel({ state }: { state: CentralState | null }) {
 
     return (
         <div>
-            <div className="wg-section-title">全局提示语</div>
+            <div className="wg-section-title">提示语</div>
             <div className="wg-prompt-tabs">
                 {PROMPT_TABS.map((t) => (
                     <button

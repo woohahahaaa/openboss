@@ -102,7 +102,7 @@ import (
 )
 
 // Version is the WOGO Central version, reported by `wogo version` and the menu.
-const Version = "0.13.0"
+const Version = "0.14.0"
 
 type eyeHookPayload struct {
 	EventName      string `json:"hook_event_name"`
@@ -519,6 +519,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 		},
 		OnBossProgress: func(p protocol.BossProgressToolPayload) {
+			if !sh.IsRoot(p.SessionID) {
+				return
+			}
 			sh.UpdateProgress(p.SessionID, p.ProgressPercent, p.RemainingSeconds)
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionAgentToolCall,
 				fmt.Sprintf("大模型调用工具 boss_progress: %d%% 剩余 %s", p.ProgressPercent, formatRemaining(p.RemainingSeconds)))
@@ -1289,7 +1292,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 
 	// 8-9. Start all subsystems.
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(5)
 	go func() {
 		defer wg.Done()
 		defer cancel()
@@ -1305,6 +1308,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	go func() {
 		defer wg.Done()
 		rmdq.Run(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		runProgressReminders(ctx, sh, sender, cfg, sessLog, rtStore, mon.Enabled, logf)
 	}()
 	go func() {
 		defer wg.Done()
