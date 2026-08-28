@@ -18,31 +18,6 @@ export interface ConfigSnapshot {
     agentMdText?: string;
 }
 
-/** One detected agent eye plugin, as reported by /api/plugins. */
-export interface PluginInfo {
-    /** Agent software name (e.g. "opencode"). */
-    name: string;
-    /** Plugin file display name (manifest expectedName, e.g. "opencode-eye.js"). */
-    pluginName?: string;
-    status: string;
-    version: string;
-    detail: string;
-    installPath?: string;
-    bundlePath?: string;
-}
-
-/** GET /api/plugins — the list of eye plugins found installed on disk. */
-export async function fetchPlugins(): Promise<PluginInfo[]> {
-    try {
-        const res = await fetch('/api/plugins', { cache: 'no-store' });
-        if (!res.ok) return [];
-        const data = (await res.json()) as { plugins?: PluginInfo[] };
-        return data.plugins ?? [];
-    } catch {
-        return [];
-    }
-}
-
 export async function fetchConfig(): Promise<ConfigSnapshot | null> {
     try {
         const res = await fetch('/api/config', { cache: 'no-store' });

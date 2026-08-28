@@ -12,12 +12,15 @@ const (
 	OriginCentral = "central"
 
 	ActionSystemInformation      = "system_information"
+	ActionSessionActive          = "session_active"
+	ActionSessionInfo            = "session_info"
 	ActionUserInputText          = "user_input_text"
 	ActionUserInputCommand       = "user_input_command"
 	ActionAgentOutputText        = "agent_output_text"
 	ActionAgentToolCall          = "agent_tool_call"
 	ActionSessionIdle            = "session_idle"
 	ActionSessionAborted         = "session_aborted"
+	ActionSessionStopped         = "session_stopped"
 	ActionSessionDeleted         = "session_deleted"
 	ActionQueryStatus            = "query_status"
 	ActionTimeoutNoActivity      = "timeout_no_activity"
@@ -44,6 +47,7 @@ const (
 	ActionPairedEyeRouteFailed   = "paired_eye_command_route_failed"
 	ActionPairedEyeHookClaimed   = "paired_eye_hook_claimed"
 	ActionPairedEyeHookRejected  = "paired_eye_hook_claim_rejected"
+	ActionFrameReceived          = "frame_received"
 
 	ResultNone     = "--"
 	ResultSuccess  = "success"

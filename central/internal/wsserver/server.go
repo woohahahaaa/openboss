@@ -92,6 +92,12 @@ type Config struct {
 	// OnBossProgress fires when the boss_progress custom tool reports the
 	// agent's own progress estimate (percent + remaining seconds).
 	OnBossProgress func(protocol.BossProgressToolPayload)
+	// OnInboundFrame fires for EVERY inbound frame at the very top of
+	// dispatch, before any selection gate or business handling — the same
+	// vantage point as debug capture. It lets the app record "Central
+	// received this event" for the activity log even when a later gate
+	// (e.g. isSelectedConn) drops the frame's business handling.
+	OnInboundFrame func(env protocol.Envelope)
 	// OnError fires for error frames reported by the eye.
 	OnError func(protocol.ErrorPayload)
 	// OnMessageReceipt fires when Central receives a SendMessageAck from an
@@ -1544,6 +1550,9 @@ func (s *Server) readLoop(c *conn) {
 // dispatch routes a decoded frame to its handler.
 func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 	s.captureInbound(c, env)
+	if s.cfg.OnInboundFrame != nil {
+		s.cfg.OnInboundFrame(env)
+	}
 	switch env.Type {
 	case protocol.FrameHeartbeat:
 		// Lease already refreshed by touch().

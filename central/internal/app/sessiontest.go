@@ -81,6 +81,12 @@ func sessionTestAction(action string) string {
 	switch action {
 	case activitylog.ActionSystemInformation:
 		return "Session 系统信息"
+	case activitylog.ActionSessionActive:
+		return "Session 活跃"
+	case activitylog.ActionSessionInfo:
+		return "Session 信息更新"
+	case activitylog.ActionSessionStopped:
+		return "Session 停止"
 	case activitylog.ActionUserInputText:
 		return "用户输入文字"
 	case activitylog.ActionUserInputCommand:
@@ -139,6 +145,8 @@ func sessionTestAction(action string) string {
 		return "专属 Eye 钩子认领会话"
 	case activitylog.ActionPairedEyeHookRejected:
 		return "专属 Eye 钩子认领被拒"
+	case activitylog.ActionFrameReceived:
+		return "收到原始入站帧"
 	default:
 		return action
 	}

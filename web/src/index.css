@@ -671,8 +671,6 @@
 }
 .wg-kv-key {
     color: var(--foreground);
-    /* Same label column as .wg-vp-plugin-name so version values in the
-       VersionPanel line up vertically across KV and plugin rows. */
     width: 190px;
     flex-shrink: 0;
 }
@@ -681,30 +679,6 @@
     color: var(--muted-foreground);
     overflow-wrap: anywhere;
 }
-.wg-dbg-entry {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 3px 6px;
-    color: var(--muted-foreground);
-    background: transparent;
-    border: 1px solid transparent;
-    cursor: pointer;
-    vertical-align: middle;
-    font-size: 12px;
-    line-height: 1;
-    white-space: nowrap;
-}
-.wg-dbg-entry:hover {
-    color: var(--foreground);
-    border-color: var(--border);
-}
-.wg-dbg-entries {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    margin-left: 8px;
-}
 .wg-section-title {
     font-size: 12px;
     letter-spacing: 0.04em;
@@ -712,17 +686,57 @@
     color: var(--muted-foreground);
     padding: 7px 0;
 }
-/* The OpenBoss Central row keeps its value on the label column and pushes the
-   debug entries to the row's right edge. */
-.wg-kv-central {
+/* Central panel: hero header, then grouped full-width rows. */
+.wg-central-hero {
     display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding-bottom: 12px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--border);
+}
+.wg-central-hero-name {
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--foreground);
+}
+.wg-central-hero-ver {
+    font-size: 12px;
+    color: var(--muted-foreground);
+}
+.wg-central-group {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+}
+.wg-central-group + .wg-central-group {
+    margin-top: 18px;
+}
+.wg-central-group .wg-section-title {
+    margin-bottom: 4px;
+}
+.wg-central-group .wg-btn {
+    min-width: 200px;
+}
+.wg-central-item {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+}
+.wg-central-item + .wg-central-item {
+    margin-top: 4px;
+}
+.wg-central-btn {
+    display: inline-flex;
     align-items: center;
+    gap: 6px;
 }
-.wg-kv-central .wg-kv-value {
-    flex: 1;
-}
-.wg-kv-central .wg-dbg-entries {
-    margin-left: auto;
+.wg-central-hint {
+    font-size: 12px;
+    color: var(--muted-foreground);
+    margin-bottom: 2px;
 }
 .wg-field {
     margin-bottom: 14px;
@@ -1718,32 +1732,6 @@
     margin-top: 14px;
     padding-top: 12px;
     border-top: 1px solid var(--border);
-}
-
-/* VersionPanel (SettingsModal) plugin rows — name, status, always-visible
-   详情 button. Mirrors .wg-kv row rhythm. */
-.wg-vp-plugin {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 7px 0;
-    border-bottom: 1px solid var(--border);
-    font-size: 14px;
-}
-.wg-vp-plugin:last-child {
-    border-bottom: 0;
-}
-.wg-vp-plugin-name {
-    /* Fixed label column so every row's version number starts on the same
-       vertical line regardless of plugin name length. */
-    min-width: 190px;
-    white-space: nowrap;
-    color: var(--foreground);
-}
-.wg-vp-plugin-status {
-    flex: 1;
-    color: var(--muted-foreground);
-    overflow-wrap: anywhere;
 }
 
 /* ---- InstallGuideModal (install wizard) ---- */

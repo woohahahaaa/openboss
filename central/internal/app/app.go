@@ -102,7 +102,7 @@ import (
 )
 
 // Version is the WOGO Central version, reported by `wogo version` and the menu.
-const Version = "0.16.0"
+const Version = "0.17.0"
 
 type eyeHookPayload struct {
 	EventName      string `json:"hook_event_name"`
@@ -411,7 +411,6 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		},
 		OnStop: func(p protocol.StopPayload) {
 			sh.Stop(p.SessionID, protocol.Now())
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSystemInformation, "收到停止信号 event.stop")
 			if err := ws.SendToPairedEye(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
 				pushErr(errCh, fmt.Sprintf("send abort after stop: %v", err))
 			}
@@ -423,7 +422,6 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			// Any abort — user-requested or issued by Central right after a
 			// /boss command — stops the session until new activity revives it.
 			sh.Stop(p.SessionID, protocol.Now())
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionAborted, "收到中断事实 event.abort")
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
 			}
@@ -433,14 +431,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				fmt.Sprintf("eye %s 已确认终止执行成功 (requestID=%s)", eyeInstanceID, requestID))
 		},
 		OnIdle: func(p protocol.IdleEventPayload) {
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionIdle, "收到空闲事实 event.idle")
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
 			}
 		},
 		OnDeleted: func(p protocol.DeletedEventPayload) {
 			sh.MarkDeleted(p.SessionID)
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionDeleted, "收到删除事实 event.deleted")
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
 			}
@@ -450,29 +446,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				sh.UpdateSessionName(p.SessionID, p.Title)
 			}
 		},
-		OnSystemNotice: func(p protocol.SystemNoticePayload) {
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSystemNotice,
-				fmt.Sprintf("收到系统提示 event.system_notice: %s", clip(p.Notice, 120)))
-		},
-		OnWaitingDecision: func(p protocol.WaitingDecisionPayload) {
-			sk := "可跳过"
-			if !p.Skippable {
-				sk = "不可跳过"
-			}
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionWaitingDecision,
-				fmt.Sprintf("等待用户决策 event.waiting_decision type=%s %s", p.Type, sk))
-		},
 		OnMessageReceipt: func(sessionID, taskID, messageType, eyeInstanceID string) {
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, sessionID, activitylog.ActionMessageReceipt,
 				fmt.Sprintf("eye %s 已确认发送消息执行成功 type=%s (taskID=%s)", eyeInstanceID, messageType, taskID))
 		},
 		OnCommand: func(p protocol.CommandPayload) {
 			applied := handleCommand(p, sh, ov, cfg.QuietDefaultMin*60, errCh)
-			cmdText := fmt.Sprintf("用户输入命令 /%s", p.Command)
-			if p.Args != "" {
-				cmdText += " " + p.Args
-			}
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionUserInputCommand, cmdText)
 			if applied {
 				// /boss command applied: the model is about to echo it back,
 				// so stop it immediately; the resulting event.abort stops
@@ -503,14 +482,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			if node, ok := sh.Find(p.SessionID); ok {
 				node.QuietSeconds = secs
 			}
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionUserInputCommand, fmt.Sprintf("用户输入命令 /boss %d", p.Minutes))
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
 			}
 		},
 		OnBossStop: func(p protocol.BossStopToolPayload) {
 			sh.Stop(p.SessionID, protocol.Now())
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionAgentToolCall, "大模型调用工具 boss_stop")
 			if err := ws.SendToPairedEye(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
 				pushErr(errCh, fmt.Sprintf("send abort after boss_stop: %v", err))
 			}
@@ -524,13 +501,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			if p.NoProgress {
 				sh.SkipProgress(p.SessionID)
-				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionAgentToolCall,
-					"调用工具 boss_progress：noProgress（快速项目，不跟踪进度；提醒计时已重置）")
 				return
 			}
 			sh.UpdateProgress(p.SessionID, p.ProgressPercent, p.RemainingSeconds)
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionAgentToolCall,
-				fmt.Sprintf("大模型调用工具 boss_progress: %d%% 剩余 %s", p.ProgressPercent, formatRemaining(p.RemainingSeconds)))
 		},
 		OnError: func(p protocol.ErrorPayload) {
 			pushErr(errCh, fmt.Sprintf("[eye] %s: %s", p.Code, p.Message))
@@ -542,6 +515,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		},
 		OnPairedEyeActivity: func(event wsserver.PairedEyeActivity) {
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, event.SessionID, event.Action, event.Detail)
+		},
+		OnInboundFrame: func(env protocol.Envelope) {
+			inboundActivityRecord(sessLog, sh, cfg.ReminderLimit, env)
 		},
 	})
 

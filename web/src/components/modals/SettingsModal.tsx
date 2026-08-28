@@ -18,21 +18,18 @@ import {
     restartCentral,
     fetchRuntimeLog,
     clearRuntimeLog,
-    fetchPlugins,
     type ConfigField,
     type RuntimeLogEntry,
-    type PluginInfo,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 import { useMonitor } from '@/lib/monitor';
-import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 import { LongPressButton } from '@/components/LongPressButton';
 
-type Tab = 'version' | 'config' | 'prompt' | 'runtime';
+type Tab = 'central' | 'config' | 'prompt' | 'runtime';
 
 const TABS: { id: Tab; label: string }[] = [
-    { id: 'version', label: '版本信息' },
-    { id: 'config', label: '全局变量配置' },
+    { id: 'central', label: 'Central设置' },
+    { id: 'config', label: '全局变量' },
     { id: 'prompt', label: '提示语' },
     { id: 'runtime', label: '运行日志' },
 ];
@@ -200,7 +197,7 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({ state, onClose }: SettingsModalProps) {
-    const [tab, setTab] = useState<Tab>('version');
+    const [tab, setTab] = useState<Tab>('central');
     const [restarting, setRestarting] = useState(false);
     const [restartChoice, setRestartChoice] = useState(false);
     const [clearing, setClearing] = useState(false);
@@ -243,8 +240,8 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
                         ))}
                     </div>
                     <div className="wg-modal-nav-pane">
-                        {tab === 'version' && (
-                            <VersionPanel
+                        {tab === 'central' && (
+                            <CentralPanel
                                 onRestart={() => setRestartChoice(true)}
                                 restarting={restarting}
                             />
@@ -289,24 +286,19 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
     );
 }
 
-function VersionPanel({
+function CentralPanel({
     onRestart,
     restarting,
 }: {
     onRestart: () => void;
     restarting: boolean;
 }) {
-    const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
     const [centralVersion, setCentralVersion] = useState<string | null>(null);
-    const [manageAgent, setManageAgent] = useState<string | null>(null);
     const { enabled: monitorEnabled, busy: monitorBusy, setEnabled: setMonitorEnabledState } = useMonitor();
     const { push } = useNotifications();
 
     useEffect(() => {
         let cancelled = false;
-        void fetchPlugins().then((list) => {
-            if (!cancelled) setPlugins(list);
-        });
         void fetchConfig().then((snap) => {
             if (!cancelled && snap) setCentralVersion(snap.version);
         });
@@ -328,65 +320,50 @@ function VersionPanel({
         });
     };
 
-    const ownVersion = `v${centralVersion ?? '0.2.0'}`;
-
     return (
         <div>
-            <div className="wg-section-title">版本信息</div>
-            <div className="wg-kv wg-kv-central">
-          <span className="wg-kv-key">OpenBoss Central</span>
-                <span className="wg-kv-value">{ownVersion}</span>
-                <div className="wg-dbg-entries">
+            <div className="wg-central-hero">
+                <span className="wg-central-hero-name">OpenBoss Central</span>
+                <span className="wg-central-hero-ver">{`v${centralVersion ?? '0.2.0'}`}</span>
+            </div>
+            <div className="wg-central-group">
+                <div className="wg-section-title">工具</div>
+                <div className="wg-central-item">
                     <button
                         type="button"
-                        className="wg-dbg-entry"
+                        className="wg-btn wg-central-btn"
                         title="Session Sheet：会话活动总表（新窗口）"
                         aria-label="打开 Session Sheet"
                         onClick={() => {
                             window.open('/debug', '_blank', 'width=1400,height=900');
                         }}
                     >
-                        <Table2 size={14} aria-hidden="true" />
+                        <Table2 size={16} strokeWidth={1.5} aria-hidden="true" />
                         <span>Session Sheet</span>
                     </button>
+                    <span className="wg-central-hint">会话活动总表（新窗口）</span>
+                </div>
+                <div className="wg-central-item">
                     <button
                         type="button"
-                        className="wg-dbg-entry"
+                        className="wg-btn wg-central-btn"
                         title="Debug Console：Central ↔ EYE 调试事件实时查看（新窗口）"
                         aria-label="打开 Debug Console"
                         onClick={() => {
                             window.open('/debug/console', '_blank', 'width=1400,height=900');
                         }}
                     >
-                        <Bug size={14} aria-hidden="true" />
+                        <Bug size={16} strokeWidth={1.5} aria-hidden="true" />
                         <span>Debug Console</span>
                     </button>
+                    <span className="wg-central-hint">Central ↔ EYE 调试事件实时查看（新窗口）</span>
                 </div>
             </div>
-            {plugins === null ? (
-                <KV k="插件" v="扫描中…" />
-            ) : plugins.length === 0 ? (
-                <KV k="插件" v="未发现已安装的插件" />
-            ) : (
-                plugins.map((p) => (
-                    <div key={p.name} className="wg-vp-plugin">
-                        <span className="wg-vp-plugin-name">{p.pluginName || p.name}</span>
-                        <span className="wg-vp-plugin-status">{formatPluginStatus(p)}</span>
-                        <button
-                            type="button"
-                            className="wg-agp-action"
-                            onClick={() => setManageAgent(p.name)}
-                            aria-label={`查看 ${p.name} 插件详情`}
-                        >
-                            详情
-                        </button>
-                    </div>
-                ))
-            )}
-            <div className="wg-modal-actions-row wg-actions-split">
+            <div className="wg-central-group">
+                <div className="wg-section-title">操作</div>
                 <button
                     type="button"
-                    className="wg-btn"
+                    className="wg-btn wg-central-btn"
                     title="清掉浏览器缓存并绕过 HTTP 缓存重新加载页面（应对一直加载到旧 UI 的情况）"
                     onClick={() => {
                         if ('caches' in window) {
@@ -402,47 +379,36 @@ function VersionPanel({
                 >
                     强制刷新 UI
                 </button>
-                <div className="wg-actions-group">
-                    <button
-                        type="button"
-                        className={`wg-btn ${monitorEnabled === null ? '' : monitorEnabled ? 'danger' : 'success'}`}
-                        title={
-                            monitorEnabled === null
-                                ? '全局监控状态加载中…'
-                                : monitorEnabled
-                                  ? '关闭后 Central 停止静默监控（轮询与静默提醒），连接、表格、手动测试不受影响'
-                                  : '开启后 Central 恢复静默监控（轮询与静默提醒）'
-                        }
-                        onClick={() => void handleToggleMonitor()}
-                        disabled={monitorEnabled === null || monitorBusy}
-                    >
-                        {monitorBusy
-                            ? '切换中…'
-                            : monitorEnabled === null
-                              ? '全局监控…'
-                              : monitorEnabled
-                                ? '关闭全局监控'
-                                : '开启全局监控'}
-                    </button>
-                    <button
-                        type="button"
-                        className="wg-btn"
-                        onClick={onRestart}
-                        disabled={restarting}
-                    >
-                        {restarting ? '重启中…' : '重启 central'}
-                    </button>
-                </div>
+                <button
+                    type="button"
+                    className={`wg-btn ${monitorEnabled === null ? '' : monitorEnabled ? 'danger' : 'success'}`}
+                    title={
+                        monitorEnabled === null
+                            ? '全局监控状态加载中…'
+                            : monitorEnabled
+                              ? '关闭后 Central 停止静默监控（轮询与静默提醒），连接、表格、手动测试不受影响'
+                              : '开启后 Central 恢复静默监控（轮询与静默提醒）'
+                    }
+                    onClick={() => void handleToggleMonitor()}
+                    disabled={monitorEnabled === null || monitorBusy}
+                >
+                    {monitorBusy
+                        ? '切换中…'
+                        : monitorEnabled === null
+                          ? '全局监控…'
+                          : monitorEnabled
+                            ? '关闭全局监控'
+                            : '开启全局监控'}
+                </button>
+                <button
+                    type="button"
+                    className="wg-btn"
+                    onClick={onRestart}
+                    disabled={restarting}
+                >
+                    {restarting ? '重启中…' : '重启 central'}
+                </button>
             </div>
-            {manageAgent && (
-                <AgentSettingsModal
-                    agent={manageAgent}
-                    processes={[]}
-                    standalone
-                    initialView="detail"
-                    onClose={() => setManageAgent(null)}
-                />
-            )}
         </div>
     );
 }
@@ -515,7 +481,7 @@ function ConfigPanel() {
 
     return (
         <div>
-            <div className="wg-section-title">全局变量配置</div>
+            <div className="wg-section-title">全局变量</div>
             {!fields ? (
                 <div className="wg-empty">加载中…</div>
             ) : (
@@ -762,30 +728,6 @@ function PromptPanel({ state }: { state: CentralState | null }) {
                     恢复默认
                 </LongPressButton>
             </div>
-        </div>
-    );
-}
-
-function formatPluginStatus(p: PluginInfo): string {
-    switch (p.status) {
-        case 'ok':
-            return p.version ? `v${p.version}` : '已安装';
-        case 'not_installed':
-            return '未安装';
-        case 'name_mismatch':
-            return '⚠ 命名不符合规范';
-        case 'invalid':
-            return '⚠ 插件损坏';
-        default:
-            return p.version ? `v${p.version}` : '未知';
-    }
-}
-
-function KV({ k, v }: { k: string; v: string }) {
-    return (
-        <div className="wg-kv">
-            <span className="wg-kv-key">{k}</span>
-            <span className="wg-kv-value">{v}</span>
         </div>
     );
 }

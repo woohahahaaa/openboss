@@ -199,15 +199,16 @@ export function formatDuration(seconds: number): string {
     return `${h}h${m % 60 ? `${m % 60}min` : ''}`;
 }
 
-/** A seconds count as 天时分 ("2天3时5分"), omitting zero leading units. */
-export function formatRemaining(seconds: number): string {
-    if (seconds <= 0) return '0秒';
-    const days = Math.floor(seconds / 86400);
-    const hours = Math.floor((seconds % 86400) / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    if (days > 0) return `${days}天${hours}时${mins}分`;
-    if (hours > 0) return `${hours}时${mins}分`;
-    return `${mins}分`;
+/** Second-level countdown: "MM:SS" under an hour, "H:MM:SS" above, so the
+ *  ticking is visible second by second (59 秒 → 58 秒…). */
+export function formatCountdown(seconds: number): string {
+    const s = Math.max(0, Math.floor(seconds));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    const mm = String(m).padStart(2, '0');
+    const ss = String(sec).padStart(2, '0');
+    return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
 /** Local wall-clock time HH:MM for an epoch-ms timestamp. */
@@ -274,7 +275,7 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
             remaining = 0;
             gray = true;
         }
-        progress = { text: `${progressBar(pct)} · 剩${formatRemaining(remaining)}`, gray };
+        progress = { text: `${progressBar(pct)} · 预估剩余时间 ${formatCountdown(remaining)}`, gray };
     }
     let tail = ` | ${idle}/${formatDuration(n.quietSeconds)}`;
     if (n.model) {
