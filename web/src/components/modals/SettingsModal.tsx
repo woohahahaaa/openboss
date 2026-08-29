@@ -762,7 +762,7 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                     id={textareaId}
                     value={value}
                     onChange={monitorTab ? setText : progressTab ? setProgressText : setAgentMdText}
-                    rows={13}
+                    rows={12}
                     placeholder={ready ? '' : '加载中…'}
                     disabled={!ready}
                     systemCommands={state?.bossTools}

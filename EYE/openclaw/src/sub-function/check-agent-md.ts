@@ -27,6 +27,13 @@ export const capability: CapabilityDescriptor = {
   file: "check-agent-md.ts",
 };
 
+// Cap the AGENTS.md content we echo back over the WS check frame: large
+// files (mega-byte guides, embedded docs) would otherwise bloat every
+// periodic re-check. When the file is bigger than this we still report the
+// fingerprint facts (path/missing/hash) but drop `content`, so the sidebar
+// status renders and the preview button just stays disabled.
+const MAX_AGENT_MD_PREVIEW_BYTES = 256 * 1024;
+
 export async function checkAgentMd(
   _ctx: CapabilityContext,
   _input: CheckAgentMdInput,
@@ -35,7 +42,8 @@ export async function checkAgentMd(
     const target = agentMdPath();
     let text: string | undefined;
     try {
-      text = readFileSync(target, "utf8");
+      const raw = readFileSync(target, "utf8");
+      text = raw.length > MAX_AGENT_MD_PREVIEW_BYTES ? undefined : raw;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
     }

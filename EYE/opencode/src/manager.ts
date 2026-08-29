@@ -454,6 +454,7 @@ function buildWireRoutes(
           path: value.path,
           missing: value.missing,
           ...(value.hash !== undefined ? { hash: value.hash } : {}),
+          ...(value.content !== undefined ? { content: value.content } : {}),
         });
       },
       toUnsupported: unsupportedFrame,

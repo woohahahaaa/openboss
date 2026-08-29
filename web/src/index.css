@@ -1342,6 +1342,13 @@
     background: transparent !important;
     color: transparent;
     caret-color: var(--foreground);
+    /* Cap the textarea at 12 rows so very long prompts scroll internally
+       instead of pushing the modal taller than the viewport. The
+       HighlightedTextarea component otherwise grows the box to fit its
+       content (so the highlight overlay stays aligned), which made the
+       modal huge. 12 × 14px × 1.6 line-height + 8px×2 padding ≈ 285px. */
+    max-height: 285px;
+    overflow-y: auto;
 }
 .wg-hl-input::placeholder {
     color: var(--muted-foreground);
