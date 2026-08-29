@@ -8,8 +8,7 @@ import {
 } from 'react';
 import { Bug, Table2 } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import { Button } from '@/components/Button';
 import type { CentralState } from '@/lib/types';
 import {
     fetchConfig,
@@ -253,34 +252,40 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
                 </div>
             </div>
             {restartChoice && (
-                <Dialog open onOpenChange={() => {}}>
-                    <DialogContent>
-                        <DialogHeader>
-                            <DialogTitle>重启 Central</DialogTitle>
-                            <DialogDescription>
-                                {clearing ? '正在清空会话监控…' : '重启后现有会话监控会保留（sheet 已持久化）。请选择：'}
-                            </DialogDescription>
-                        </DialogHeader>
-                        <DialogFooter>
-                            <Button variant="outline" disabled={restarting} onClick={() => setRestartChoice(false)}>
+                <div className="wg-ig-confirm-overlay" onClick={() => setRestartChoice(false)}>
+                    <div className="wg-ig-confirm" onClick={(e) => e.stopPropagation()}>
+                        <div className="wg-ig-confirm-title">重启 Central</div>
+                        <div className="wg-ig-confirm-msg">
+                            {clearing ? '正在清空会话监控…' : '重启后现有会话监控会保留（sheet 已持久化）。请选择：'}
+                        </div>
+                        <div className="wg-ig-confirm-actions">
+                            <Button
+                                size="sm"
+                                variant="default"
+                                disabled={restarting}
+                                onClick={() => setRestartChoice(false)}
+                            >
                                 取消
                             </Button>
                             <Button
+                                size="sm"
+                                variant="primary"
                                 disabled={restarting}
                                 onClick={() => void doRestart(false)}
                             >
                                 保留监控并重启
                             </Button>
                             <Button
-                                variant="destructive"
+                                size="sm"
+                                variant="danger"
                                 disabled={restarting}
                                 onClick={() => void doRestart(true)}
                             >
                                 清空监控并重启
                             </Button>
-                        </DialogFooter>
-                    </DialogContent>
-                </Dialog>
+                        </div>
+                    </div>
+                </div>
             )}
         </ModalOverlay>
     );
@@ -330,33 +335,35 @@ function CentralPanel({
                 <div className="wg-section-title">工具</div>
                 <div className="wg-central-row">
                     <div className="wg-central-cell">
-                        <button
-                            type="button"
-                            className="wg-btn wg-central-btn"
+                        <Button
+                            size="md"
+                            variant="default"
+                            width={200}
                             title="Session Sheet：会话活动总表（新窗口）"
-                            aria-label="打开 Session Sheet"
+                            ariaLabel="打开 Session Sheet"
                             onClick={() => {
                                 window.open('/debug', '_blank', 'width=1400,height=900');
                             }}
+                            icon={<Table2 size={16} strokeWidth={1.5} aria-hidden="true" />}
                         >
-                            <Table2 size={16} strokeWidth={1.5} aria-hidden="true" />
-                            <span>Session Sheet</span>
-                        </button>
+                            Session Sheet
+                        </Button>
                         <span className="wg-central-hint">会话活动总表（新窗口）</span>
                     </div>
                     <div className="wg-central-cell">
-                        <button
-                            type="button"
-                            className="wg-btn wg-central-btn"
+                        <Button
+                            size="md"
+                            variant="default"
+                            width={200}
                             title="Debug Console：Central ↔ EYE 调试事件实时查看（新窗口）"
-                            aria-label="打开 Debug Console"
+                            ariaLabel="打开 Debug Console"
                             onClick={() => {
                                 window.open('/debug/console', '_blank', 'width=1400,height=900');
                             }}
+                            icon={<Bug size={16} strokeWidth={1.5} aria-hidden="true" />}
                         >
-                            <Bug size={16} strokeWidth={1.5} aria-hidden="true" />
-                            <span>Debug Console</span>
-                        </button>
+                            Debug Console
+                        </Button>
                         <span className="wg-central-hint">Central ↔ EYE 调试事件实时查看（新窗口）</span>
                     </div>
                 </div>
@@ -364,21 +371,23 @@ function CentralPanel({
             <div className="wg-central-group">
                 <div className="wg-section-title">系统操作</div>
                 <div className="wg-central-row">
-                    <button
-                        type="button"
-                        className="wg-btn wg-central-btn"
+                    <Button
+                        size="md"
+                        variant="default"
+                        width={200}
                         title="清掉浏览器缓存并绕过 HTTP 缓存重新加载页面（应对一直加载到旧 UI 的情况）"
                         onClick={() => {
                             void refreshUI();
                         }}
                     >
                         强制刷新 UI
-                    </button>
+                    </Button>
                 </div>
                 <div className="wg-central-row">
-                    <button
-                        type="button"
-                        className={`wg-btn ${monitorEnabled === null ? '' : monitorEnabled ? 'danger' : 'success'}`}
+                    <Button
+                        size="md"
+                        variant={monitorEnabled ? 'danger' : 'warning'}
+                        width={200}
                         title={
                             monitorEnabled === null
                                 ? '全局监控状态加载中…'
@@ -396,15 +405,16 @@ function CentralPanel({
                               : monitorEnabled
                                 ? '关闭全局监控'
                                 : '开启全局监控'}
-                    </button>
-                    <button
-                        type="button"
-                        className="wg-btn danger"
+                    </Button>
+                    <Button
+                        size="md"
+                        variant="danger"
+                        width={200}
                         onClick={onRestart}
                         disabled={restarting}
                     >
                         {restarting ? '重启中…' : '重启 central'}
-                    </button>
+                    </Button>
                 </div>
             </div>
         </div>

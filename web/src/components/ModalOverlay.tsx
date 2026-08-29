@@ -1,11 +1,12 @@
 import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { XIcon, ChevronRightIcon } from 'lucide-react';
+import { Button, type ButtonVariant } from '@/components/Button';
 
 export interface ModalAction {
     label: string;
     onClick: () => void;
-    variant?: 'default' | 'primary' | 'danger';
+    variant?: ButtonVariant;
     disabled?: boolean;
 }
 
@@ -98,15 +99,15 @@ export function ModalOverlay({
                         {actions.length > 0 && (
                             <div className="wg-modal-actions">
                                 {actions.map((a, i) => (
-                                    <button
+                                    <Button
                                         key={i}
-                                        type="button"
-                                        className={`wg-btn ${a.variant === 'primary' ? 'primary' : a.variant === 'danger' ? 'danger' : ''}`}
+                                        size="sm"
+                                        variant={a.variant ?? 'default'}
                                         onClick={a.onClick}
                                         disabled={a.disabled}
                                     >
                                         {a.label}
-                                    </button>
+                                    </Button>
                                 ))}
                             </div>
                         )}
