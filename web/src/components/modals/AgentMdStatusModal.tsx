@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import { Button } from '@/components/Button';
 import type { AgentMdView } from '@/lib/types';
-import { applyAgentMd } from '@/lib/api';
+import { applyAgentMd, fetchConfig } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 import { AgentMdPreviewModal } from './AgentMdPreviewModal';
 
@@ -25,8 +25,23 @@ export function AgentMdStatusModal({ agent, agentMd, remote, onClose }: AgentMdS
     const { push } = useNotifications();
     const [previewing, setPreviewing] = useState(false);
     const [updating, setUpdating] = useState(false);
+    // The prompt body we expect the fingerprint to carry (from /api/config).
+    // Eagerly loaded on mount so the "预览差异" path can render without waiting.
+    const [expectedBody, setExpectedBody] = useState<string | null>(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        void fetchConfig().then((snap) => {
+            if (cancelled) return;
+            setExpectedBody(snap?.agentMdText ?? '');
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
     const checked = agentMd?.checked === true;
+    const mismatch = checked && !agentMd.ok && !agentMd.missing;
     const statusText = !checked
         ? '未检查'
         : remote
@@ -35,7 +50,7 @@ export function AgentMdStatusModal({ agent, agentMd, remote, onClose }: AgentMdS
             ? '完全和当前最新版本一致'
             : agentMd.missing
               ? '连指纹都没有'
-              : '有指纹但版本不一致';
+              : '不是最新版';
     const statusTone = !checked
         ? 'unknown'
         : remote
@@ -48,6 +63,13 @@ export function AgentMdStatusModal({ agent, agentMd, remote, onClose }: AgentMdS
     const location = agentMd?.path ?? (remote ? '（远程机器上）' : '未知');
 
     const canPreview = agentMd?.content != null && agentMd.content.length > 0;
+    const showDiff = mismatch && canPreview && expectedBody != null;
+    const previewLabel = showDiff ? '预览差异' : '预览';
+    const previewTitle = showDiff
+        ? '对比当前 AGENTS.md 与最新版本的差异（只读）'
+        : canPreview
+          ? '查看当前 AGENTS.md 真实内容（只读）'
+          : '尚未读取到文件内容，暂时无法预览';
 
     const handleUpdate = async () => {
         setUpdating(true);
@@ -81,10 +103,10 @@ export function AgentMdStatusModal({ agent, agentMd, remote, onClose }: AgentMdS
                         size="sm"
                         variant="default"
                         disabled={!canPreview}
-                        title={canPreview ? '查看当前 AGENTS.md 真实内容（只读）' : '尚未读取到文件内容，暂时无法预览'}
+                        title={previewTitle}
                         onClick={() => setPreviewing(true)}
                     >
-                        预览
+                        {previewLabel}
                     </Button>
                     <Button
                         size="sm"
@@ -97,7 +119,13 @@ export function AgentMdStatusModal({ agent, agentMd, remote, onClose }: AgentMdS
                 </div>
             </div>
             {previewing && canPreview && (
-                <AgentMdPreviewModal agent={agent} content={agentMd?.content ?? ''} onClose={() => setPreviewing(false)} />
+                <AgentMdPreviewModal
+                    agent={agent}
+                    content={agentMd?.content ?? ''}
+                    diffMode={showDiff}
+                    expectedBody={expectedBody ?? undefined}
+                    onClose={() => setPreviewing(false)}
+                />
             )}
         </ModalOverlay>
     );

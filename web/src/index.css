@@ -1352,68 +1352,62 @@
 }
 
 /* Per-placeholder colors. */
-.wg-ph-1 {
-    color: oklch(0.92 0.22 230);
-    background-color: oklch(0.4 0.2 230 / 0.45);
-    box-shadow: 0 0 0 1px oklch(0.7 0.22 230);
-    border-radius: 3px;
+/* Inline highlight chips used in the prompt textarea overlay. The legend
+   table below reuses the same color classes (.wg-ph-N) so chips in both
+   spots share the same flat colored-fill look: bright text on a
+   semi-transparent tinted background, no border and no rounded corners
+   (the `.wg-ph-table .wg-ph-chip` override inside the table pins
+   box-shadow/border-radius to none, so we match that here too). */
+.wg-tag,
+.wg-ph-1,
+.wg-ph-2,
+.wg-ph-3,
+.wg-ph-4,
+.wg-ph-5,
+.wg-ph-6,
+.wg-ph-7 {
+    display: inline-block;
+    padding: 0 4px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.5;
+    white-space: nowrap;
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
-    font-weight: 700;
+}
+
+.wg-tag {
+    color: oklch(0.95 0.18 25);
+    background-color: oklch(0.4 0.18 25 / 0.55);
+}
+.wg-ph-1 {
+    color: oklch(0.92 0.22 230);
+    background-color: oklch(0.4 0.2 230 / 0.55);
 }
 .wg-ph-2 {
     color: oklch(0.94 0.23 150);
-    background-color: oklch(0.4 0.2 150 / 0.45);
-    box-shadow: 0 0 0 1px oklch(0.72 0.22 150);
-    border-radius: 3px;
-    -webkit-box-decoration-break: clone;
-    box-decoration-break: clone;
-    font-weight: 700;
+    background-color: oklch(0.4 0.2 150 / 0.55);
 }
 .wg-ph-3 {
     color: oklch(0.92 0.22 295);
-    background-color: oklch(0.4 0.2 295 / 0.45);
-    box-shadow: 0 0 0 1px oklch(0.7 0.22 295);
-    border-radius: 3px;
-    -webkit-box-decoration-break: clone;
-    box-decoration-break: clone;
-    font-weight: 700;
+    background-color: oklch(0.4 0.2 295 / 0.55);
 }
 .wg-ph-4 {
     color: oklch(0.95 0.2 65);
-    background-color: oklch(0.4 0.18 65 / 0.45);
-    box-shadow: 0 0 0 1px oklch(0.72 0.2 65);
-    border-radius: 3px;
-    -webkit-box-decoration-break: clone;
-    box-decoration-break: clone;
-    font-weight: 700;
+    background-color: oklch(0.4 0.18 65 / 0.55);
 }
 .wg-ph-5 {
     color: oklch(0.93 0.16 195);
-    background-color: oklch(0.4 0.16 195 / 0.45);
-    box-shadow: 0 0 0 1px oklch(0.7 0.18 195);
-    border-radius: 3px;
-    -webkit-box-decoration-break: clone;
-    box-decoration-break: clone;
-    font-weight: 700;
+    background-color: oklch(0.4 0.16 195 / 0.55);
 }
 .wg-ph-6 {
     color: oklch(0.93 0.16 305);
-    background-color: oklch(0.4 0.16 305 / 0.45);
-    box-shadow: 0 0 0 1px oklch(0.7 0.18 305);
-    border-radius: 3px;
-    -webkit-box-decoration-break: clone;
-    box-decoration-break: clone;
-    font-weight: 700;
+    background-color: oklch(0.4 0.16 305 / 0.55);
 }
 .wg-ph-7 {
     color: oklch(0.94 0.18 45);
-    background-color: oklch(0.4 0.16 45 / 0.45);
-    box-shadow: 0 0 0 1px oklch(0.72 0.18 45);
-    border-radius: 3px;
-    -webkit-box-decoration-break: clone;
-    box-decoration-break: clone;
-    font-weight: 700;
+    background-color: oklch(0.4 0.16 45 / 0.55);
 }
 
 /* Placeholder legend (under the textarea). */
@@ -1508,17 +1502,6 @@
     color: var(--muted-foreground);
 }
 
-.wg-tag {
-    color: oklch(0.95 0.18 25);
-    background-color: oklch(0.4 0.18 25 / 0.45);
-    box-shadow: 0 0 0 1px oklch(0.7 0.2 25);
-    border-radius: 3px;
-    -webkit-box-decoration-break: clone;
-    box-decoration-break: clone;
-    font-family: var(--font-mono);
-    font-weight: 700;
-    font-size: 0.92em;
-}
 .wg-tag-chip {
     display: inline-block;
     text-align: center;
@@ -2259,6 +2242,7 @@
 .wg-ig-actions-row {
     display: flex;
     justify-content: flex-end;
+    gap: 8px;
 }
 .wg-ig-none {
     color: var(--muted-foreground);
@@ -2612,6 +2596,23 @@
     background: color-mix(in oklab, var(--primary) 18%, transparent);
     color: var(--foreground);
     border-radius: 2px;
+}
+/* Diff line tones inside the fingerprint block (preview-diff mode). The mark
+ * wrapper keeps the whole block tinted; add/del lines paint on top so a line
+ * present only on disk still reads as "old", only-on-server as "new". */
+.wg-md-diff-add {
+    background: color-mix(in oklab, #2ea043 35%, transparent);
+    color: var(--foreground);
+    display: inline-block;
+    width: 100%;
+}
+.wg-md-diff-del {
+    background: color-mix(in oklab, #d1383d 35%, transparent);
+    color: var(--foreground);
+    text-decoration: line-through;
+    text-decoration-color: color-mix(in oklab, #d1383d 70%, transparent);
+    display: inline-block;
+    width: 100%;
 }
 
 /* Remote "how to check" popup. */

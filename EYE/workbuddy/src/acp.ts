@@ -166,8 +166,16 @@ export async function acpConnect(opts: AcpConnectOptions): Promise<AcpConnection
         throw new Error(`acp initialize → ${initResp.status}: ${text.slice(0, 500)}`);
     }
     // We don't care about the capabilities payload here; the connection is
-    // ready once the response stream has flushed. Drain & discard.
-    await initResp.body?.cancel();
+    // ready once the response stream has flushed. Drain & discard. A failure
+    // here just means we drop capabilities info; the connection is still
+    // usable for subsequent calls.
+    try {
+        await initResp.body?.cancel();
+    } catch (err) {
+        const cause = err instanceof Error ? (err as Error & { cause?: unknown }).cause : undefined;
+        const causeMsg = cause instanceof Error ? cause.message : cause;
+        throw new Error(`acp initialize drain failed: ${err instanceof Error ? err.message : String(err)}${causeMsg !== undefined ? ` (cause: ${String(causeMsg)})` : ""}`);
+    }
 
     return {
         baseUrl,
@@ -240,6 +248,13 @@ async function* subscribeAsyncIterable(
     let resp: Response;
     try {
         resp = await conn.fetchImpl(`${conn.baseUrl}/api/v1/acp`, init);
+    } catch (err) {
+        // Surface the underlying network error so the host's stream-run error
+        // log shows why a subscription failed (node's "fetch failed" is
+        // generic — the cause carries the real reason).
+        const cause = err instanceof Error ? (err as Error & { cause?: unknown }).cause : undefined;
+        const causeMsg = cause instanceof Error ? cause.message : cause;
+        throw new Error(`acp session/load network error: ${err instanceof Error ? err.message : String(err)}${causeMsg !== undefined ? ` (cause: ${String(causeMsg)})` : ""}`);
     } finally {
         clearTimeout(timer);
     }
@@ -460,6 +475,16 @@ async function fetchWithTimeout(
     init.signal = init.signal ?? ctrl.signal;
     try {
         return await fetchImpl(url, init);
+    } catch (err) {
+        // node's "fetch failed" is a generic umbrella over every underlying
+        // cause (ECONNRESET, DNS, abort, TLS handshake). Surface the real
+        // cause so a misconfigured plugin doesn't fail silently.
+        const cause = err instanceof Error ? (err as Error & { cause?: unknown }).cause : undefined;
+        const causeMsg = cause instanceof Error ? cause.message : cause;
+        throw new Error(
+            `${init.method ?? "GET"} ${url}: ${err instanceof Error ? err.message : String(err)}` +
+                (causeMsg !== undefined ? ` (cause: ${String(causeMsg)})` : ""),
+        );
     } finally {
         clearTimeout(timer);
     }
