@@ -16,7 +16,7 @@ import (
 
 // HistoryLimit caps how many items are kept. The oldest entries are dropped
 // first once the cap is exceeded.
-const HistoryLimit = 20
+const HistoryLimit = 100
 
 // Item is one row in the notification history. The fields are aligned with
 // the SystemNotification shape the React side expects.

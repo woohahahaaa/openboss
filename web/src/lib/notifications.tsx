@@ -24,7 +24,7 @@ const Ctx = createContext<NotificationsAPI | null>(null);
 
 const API_PATH = '/api/notifications';
 /** Maximum number of history entries kept and displayed. */
-export const HISTORY_LIMIT = 20;
+export const HISTORY_LIMIT = 100;
 /** How long a bottom-bar notification stays visible before auto-dismissing. */
 const AUTO_DISMISS_MS = 2 * 60 * 1000; // 2 minutes
 

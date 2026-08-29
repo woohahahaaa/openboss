@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { setWorkBuddyHostContext } from "./workbuddy-context.ts";
 import { makeReminderCorrelationTracker } from "./events.ts";
 import { MockAdapter } from "./test-helpers.ts";
-import { getSessionInfo, capability as sessionCap } from "./sub-function/get-session-info.ts";
+import { getSessionInfo, capability as sessionCap, discoverLatestActiveSession } from "./sub-function/get-session-info.ts";
 import { getUserMessage, capability as userCap } from "./sub-function/get-user-message.ts";
 import { getAgentMessage, capability as agentCap } from "./sub-function/get-agent-message.ts";
 import { sendMessage, capability as messageCap } from "./sub-function/send-message.ts";
@@ -276,5 +276,83 @@ describe("check.agent_md", () => {
     } finally {
       delete process.env.OPENBOSS_AGENT_MD_PATH;
     }
+  });
+});
+
+describe("discoverLatestActiveSession", () => {
+  beforeEach(() => {
+    process.env.HOME = tmpdir();
+  });
+
+  test("returns the freshest non-archived session by recorded timestamp", async () => {
+    const adapter = new MockAdapter();
+    adapter.sessions.push(
+      {
+        id: "old",
+        title: "old",
+        time: { created: 1000 },
+      },
+      {
+        id: "newer",
+        title: "newer",
+        time: { updated: 5000 },
+      },
+      {
+        id: "archived",
+        title: "archived",
+        time: { created: 9999 },
+        archived: 1,
+      },
+    );
+    setWorkBuddyHostContext({
+      adapter,
+      subscribeRun: async () => {},
+      reminderTracker: makeReminderCorrelationTracker(),
+    });
+    const candidate = await discoverLatestActiveSession();
+    expect(candidate?.id).toBe("newer");
+  });
+
+  test("falls back to recorded timestamp when mtime is older", async () => {
+    const adapter = new MockAdapter();
+    const newerId = "newer-time";
+    adapter.sessions.push({
+      id: newerId,
+      title: newerId,
+      time: { created: Math.floor(Date.now() / 1000) },
+    });
+    setWorkBuddyHostContext({
+      adapter,
+      subscribeRun: async () => {},
+      reminderTracker: makeReminderCorrelationTracker(),
+    });
+    const candidate = await discoverLatestActiveSession();
+    expect(candidate?.id).toBe(newerId);
+    expect(candidate?.fromMtime).toBe(false);
+  });
+
+  test("returns undefined when every session is archived", async () => {
+    const adapter = new MockAdapter();
+    adapter.sessions.push(
+      { id: "a", time: { created: 1 }, archived: 1 },
+      { id: "b", time: { created: 2 }, archived: 1 },
+    );
+    setWorkBuddyHostContext({
+      adapter,
+      subscribeRun: async () => {},
+      reminderTracker: makeReminderCorrelationTracker(),
+    });
+    expect(await discoverLatestActiveSession()).toBeUndefined();
+  });
+
+  test("returns undefined when listSessions throws", async () => {
+    const adapter = new MockAdapter();
+    adapter.failEverything = true;
+    setWorkBuddyHostContext({
+      adapter,
+      subscribeRun: async () => {},
+      reminderTracker: makeReminderCorrelationTracker(),
+    });
+    expect(await discoverLatestActiveSession()).toBeUndefined();
   });
 });

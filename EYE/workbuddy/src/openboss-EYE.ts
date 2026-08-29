@@ -31,6 +31,7 @@ import { makeStopSuppressor } from "./stop-suppressor.js";
 import { makeReminderCorrelationTracker, handleStreamLine, type StreamLineContext } from "./events.js";
 import { HttpWorkBuddyAdapter } from "./workbuddy.js";
 import { setWorkBuddyHostContext } from "./workbuddy-context.js";
+import { discoverLatestActiveSession } from "./sub-function/get-session-info.js";
 import { EyeManager, type EyeIdentity, type EyeSocket } from "./manager.js";
 import { FRAME, type Envelope, type FrameType } from "./protocol.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
@@ -230,7 +231,30 @@ async function runPlugin(): Promise<void> {
   const sessionID = discoverSessionID();
   if (sessionID !== "workbuddy-session" && sessionID.length > 0) {
     void subscribeRun(sessionID);
+  } else {
+    // Newer WorkBuddy spawns `codebuddy --serve` without a `--session-id`
+    // flag, so the command-line probe falls back to the placeholder. Ask
+    // the get-session-info sub-function for the freshest on-disk session
+    // and subscribe to that, so user activity (text + tools) reaches
+    // Central from the very first message.
+    void discoverLatestActiveSession().then((candidate) => {
+      if (candidate === undefined) return;
+      void subscribeRun(candidate.id);
+    });
   }
+
+  // Watch for new sessions started after the MCP child spawned: scan the
+  // same list every 20s and subscribe to anything we don't already track.
+  // Cheap (a single listSessions call) and bounded by the disk scan
+  // already done inside get-session-info.
+  const pollIntervalMs = 20_000;
+  const pollTimer = setInterval(() => {
+    void discoverLatestActiveSession().then((candidate) => {
+      if (candidate === undefined) return;
+      void subscribeRun(candidate.id);
+    });
+  }, pollIntervalMs);
+  bag.add(() => clearInterval(pollTimer));
 
   // The MCP server reads stdin/stdout. The same process owns both the
   // WebSocket and the MCP JSON-RPC channel; tool calls translate to

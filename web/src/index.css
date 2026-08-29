@@ -397,6 +397,65 @@
     font-variant-numeric: tabular-nums;
 }
 
+/* Notifications history modal: table-style rows.
+   No boxes — adjacent rows are split by a horizontal divider that runs
+   edge-to-edge (the negative side margins break out of the modal-body's
+   16px padding so the line reaches both modal edges). */
+.wg-notif-table {
+    display: flex;
+    flex-direction: column;
+    margin: 0 -16px;
+}
+.wg-notif-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--border);
+    transition: background-color 120ms ease;
+}
+.wg-notif-row:last-child {
+    border-bottom: 0;
+}
+.wg-notif-row:hover {
+    background: color-mix(in oklab, var(--muted) 70%, transparent);
+}
+.wg-notif-row[data-kind="error"]:hover {
+    background: color-mix(in oklab, var(--destructive) 10%, var(--muted) 70%);
+}
+.wg-notif-row-text {
+    flex: 1;
+    min-width: 0;
+    appearance: none;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    border-radius: 4px;
+}
+.wg-notif-row-text:hover {
+    color: var(--primary);
+}
+.wg-notif-row-text:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+.wg-notif-row-time {
+    flex-shrink: 0;
+    color: var(--muted-foreground);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
 .wg-empty {
     color: var(--muted-foreground);
     padding: 40px 18px;

@@ -3,6 +3,7 @@
 // with the on-disk transcript fallback; single-session fetches, the session
 // list (disk scan) and the daemon status view are all provided.
 
+import { stat } from "node:fs/promises";
 import { getWorkBuddyHostContext } from "../workbuddy-context.js";
 import type {
   ActionResult,
@@ -11,6 +12,7 @@ import type {
   GetSessionInfoInput,
   GetSessionInfoValue,
 } from "./contract.js";
+import type { OCSession } from "../protocol.js";
 
 export const capability: CapabilityDescriptor = {
   name: "get.session_info",
@@ -41,4 +43,108 @@ export async function getSessionInfo(
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/** Session candidate returned by {@link discoverLatestActiveSession}, carrying
+ *  the freshness score and any recorded WorkBuddy-side timestamps so the
+ *  caller can log / surface a "current session" hint. */
+export interface ActiveSessionCandidate {
+  id: string;
+  freshnessMs: number;
+  /** True when the freshness came from the transcript file mtime; false when
+   *  it came from the session record's `time` field. Useful for debugging. */
+  fromMtime: boolean;
+}
+
+/**
+ * Session-discovery helper, kept inside the get.session_info sub-function per
+ * the host's per-action architecture: the entry point asks "which session
+ * should I subscribe to?" and the answer lives next to the read-side action
+ * that already walks the same sources.
+ *
+ * Newer WorkBuddy spawns the per-session `codebuddy --serve` without a
+ * `--session-id` flag, so the startup command-line probe returns the
+ * placeholder. Fall back to the disk-transcript scan already done by
+ * `adapter.listSessions()` and pick the freshest non-archived session — that
+ * matches the "current session the MCP child belongs to" in the same
+ * per-serve-process model.
+ *
+ * Returns `undefined` when no usable candidate exists (empty list, every
+ * session archived, or adapter error) so the caller can keep trying via the
+ * periodic poll.
+ */
+export async function discoverLatestActiveSession(): Promise<ActiveSessionCandidate | undefined> {
+  const { adapter } = getWorkBuddyHostContext();
+  let sessions: OCSession[];
+  try {
+    sessions = await adapter.listSessions();
+  } catch {
+    return undefined;
+  }
+
+  let best: ActiveSessionCandidate | undefined;
+  for (const s of sessions) {
+    if (s.archived !== undefined && s.archived > 0) continue;
+    const recorded = readRecordedTimestampMs(s.time);
+    const fallback = await readTranscriptMTimeMs(s.id);
+    const recordedFirst = recorded !== undefined ? recorded : Number.POSITIVE_INFINITY;
+    const fallbackFirst = fallback !== undefined ? fallback : Number.POSITIVE_INFINITY;
+    const freshness = Math.min(recordedFirst, fallbackFirst);
+    if (!Number.isFinite(freshness)) continue;
+    const fromMtime =
+      recorded === undefined || (fallback !== undefined && fallback <= recorded);
+    if (best === undefined || freshness > best.freshnessMs) {
+      best = { id: s.id, freshnessMs: freshness, fromMtime };
+    }
+  }
+  return best;
+}
+
+/** Pick the freshest of `created` / `finished` / `updated` from the session's
+ *  `time` map, when the WorkBuddy side populated any of them. */
+function readRecordedTimestampMs(
+  time: OCSession["time"],
+): number | undefined {
+  if (time === undefined) return undefined;
+  const pick = (v: unknown): number | undefined => {
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) return undefined;
+    // WorkBuddy uses unix-seconds in some fields and unix-millis in others;
+    // anything above 1e12 is treated as millis, otherwise seconds.
+    return v > 1e12 ? Math.floor(v) : Math.floor(v * 1000);
+  };
+  const order: ReadonlyArray<string> = ["updated", "finished", "created"];
+  for (const key of order) {
+    const ts = pick((time as Record<string, unknown>)[key]);
+    if (ts !== undefined) return ts;
+  }
+  return undefined;
+}
+
+/** Best-effort mtime of the session's on-disk transcript. The session info
+ *  helper already walks every transcript file under
+ *  `~/.workbuddy/projects/<project>/`; duplicating the walk here keeps the
+ *  helper pure (no adapter I/O). */
+async function readTranscriptMTimeMs(
+  sessionID: string,
+): Promise<number | undefined> {
+  const home = process.env["HOME"];
+  if (home === undefined || home.length === 0) return undefined;
+  const projectsRoot = `${home}/.workbuddy/projects`;
+  let projects: string[];
+  try {
+    const { readdir } = await import("node:fs/promises");
+    projects = await readdir(projectsRoot);
+  } catch {
+    return undefined;
+  }
+  for (const project of projects) {
+    const file = `${projectsRoot}/${project}/${sessionID}.jsonl`;
+    try {
+      const info = await stat(file);
+      return info.mtimeMs;
+    } catch {
+      // missing file → keep walking other projects
+    }
+  }
+  return undefined;
 }
