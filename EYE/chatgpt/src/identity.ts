@@ -2,9 +2,12 @@
 // persisted under ~/.openboss/host-id plus the per-process EYE registration
 // identity (derived the same way central/internal/protocol/protocol.go does:
 // hostID_eyePID_eyeStartedAtMs). Ported from _legacy/chatgpt/src/identity.ts.
+//
+// Async file I/O so the MCP handshake isn't gated on synchronous mkdir/
+// openSync/writeFileSync during startup.
 
 import { randomUUID } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdir, open, readFile, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -18,8 +21,10 @@ export interface EyeRegistrationIdentity {
   readonly eyeID: string;
 }
 
-export function createEyeRegistrationIdentity(groupingMode: GroupingMode): EyeRegistrationIdentity {
-  const hostID = readOrCreateHostID();
+export async function createEyeRegistrationIdentity(
+  groupingMode: GroupingMode,
+): Promise<EyeRegistrationIdentity> {
+  const hostID = await readOrCreateHostID();
   const eyePID = process.pid;
   const eyeStartedAtMs = Date.now() - Math.floor(process.uptime() * 1000);
   return {
@@ -31,32 +36,36 @@ export function createEyeRegistrationIdentity(groupingMode: GroupingMode): EyeRe
   };
 }
 
-function readOrCreateHostID(): string {
+async function readOrCreateHostID(): Promise<string> {
   const path = join(homedir(), ".openboss", "host-id");
   const lockPath = `${path}.lock`;
   for (;;) {
-    mkdirSync(dirname(path), { recursive: true });
-    let lockFD: number;
+    await mkdir(dirname(path), { recursive: true });
+    let lockHandle: import("node:fs/promises").FileHandle;
     try {
-      lockFD = openSync(lockPath, "wx", 0o600);
+      lockHandle = await open(lockPath, "wx", 0o600);
     } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "EEXIST") continue;
+      if (isErrnoCode(error, "EEXIST")) continue;
       throw error;
     }
 
     try {
       try {
-        const hostID = readFileSync(path, "utf8").trim();
+        const hostID = (await readFile(path, "utf8")).trim();
         if (hostID.length > 0) return hostID;
-      } catch (error) {
-        if (!(error instanceof Error)) throw error;
+      } catch {
+        // file absent or unreadable — write a fresh id below.
       }
       const hostID = randomUUID();
-      writeFileSync(path, `${hostID}\n`, { encoding: "utf8", mode: 0o600 });
+      await writeFile(path, `${hostID}\n`, { encoding: "utf8", mode: 0o600 });
       return hostID;
     } finally {
-      closeSync(lockFD);
-      unlinkSync(lockPath);
+      await lockHandle.close().catch(() => {});
+      await unlink(lockPath).catch(() => {});
     }
   }
+}
+
+function isErrnoCode(err: unknown, code: string): boolean {
+  return err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === code;
 }

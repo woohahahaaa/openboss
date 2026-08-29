@@ -55,21 +55,21 @@ func decodeResetResponse(t *testing.T, res *http.Response) (ok bool, message str
 func customConfig() config.Config {
 	d := config.Defaults()
 	return config.Config{
-		QuietDefaultMin:            d.QuietDefaultMin + 1,
-		ReminderLimit:              d.ReminderLimit + 3,
-		ReminderFailSickCount:      d.ReminderFailSickCount,
-		PollIntervalSec:            d.PollIntervalSec + 5,
-		StopGraceMin:               d.StopGraceMin + 7,
-		Port:                       d.Port + 9,
-		PollConcurrency:            d.PollConcurrency + 11,
-		PollBatchIntervalMs:        d.PollBatchIntervalMs + 13,
-		OwnerDisconnectDebounceSec: d.OwnerDisconnectDebounceSec + 17,
-		OwnerObservationStaleSec:   d.OwnerObservationStaleSec + 19,
-		ReminderText:               "custom reminder kept",
-		ProgressReportText:         "custom progress kept",
-		ProgressReportRemindMin:    d.ProgressReportRemindMin + 1,
-		AgentMdText:                "custom agentmd text",
-		AgentMdCheckIntervalMin:    d.AgentMdCheckIntervalMin + 1,
+		QuietDefaultMin:          d.QuietDefaultMin + 1,
+		ReminderLimit:            d.ReminderLimit + 3,
+		ReminderFailSickCount:    d.ReminderFailSickCount,
+		PollIntervalSec:          d.PollIntervalSec + 5,
+		StopGraceMin:             d.StopGraceMin + 7,
+		Port:                     d.Port + 9,
+		PollConcurrency:          d.PollConcurrency + 11,
+		PollBatchIntervalMs:      d.PollBatchIntervalMs + 13,
+		SessionEyePairTimeoutSec: d.SessionEyePairTimeoutSec + 17,
+		EyeDisplayRetentionSec:   d.EyeDisplayRetentionSec + 19,
+		ReminderText:             "custom reminder kept",
+		ProgressReportText:       "custom progress kept",
+		ProgressReportRemindMin:  d.ProgressReportRemindMin + 1,
+		AgentMdText:              "custom agentmd text",
+		AgentMdCheckIntervalMin:  d.AgentMdCheckIntervalMin + 1,
 	}
 }
 

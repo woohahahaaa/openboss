@@ -3,9 +3,9 @@
 // and ChatGPT main-process detection (so every per-conversation MCP child
 // registers under one process on Central).
 
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { promisify } from "node:util";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { EyeSocket } from "./manager.js";
@@ -15,6 +15,8 @@ const PORT_FILE = join(homedir(), ".openboss", "port");
 const TOKEN_FILE = join(homedir(), ".openboss", "central-token");
 const ENV_PORT = "OPENBOSS_PORT";
 const ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
+
+const execFileAsync = promisify(execFile);
 
 /** Wrap a runtime WebSocket into the manager's minimal EyeSocket surface. */
 export function toEyeSocket(ws: WebSocket): EyeSocket {
@@ -64,9 +66,9 @@ export function isDebugEnabled(): boolean {
 /** Read the Central auth token (~/.openboss/central-token). Missing or
  *  unreadable → empty string (the manager then registers without a token and
  *  Central rejects, so the plugin reconnects later with a real token). */
-export function readCentralToken(): string {
+export async function readCentralToken(): Promise<string> {
   try {
-    return readFileSync(TOKEN_FILE, "utf8").trim();
+    return (await readFile(TOKEN_FILE, "utf8")).trim();
   } catch (err) {
     console.error(
       `[openboss] auth token missing: ${err instanceof Error ? err.message : String(err)}`,
@@ -99,17 +101,18 @@ function parsePort(s: string): number | undefined {
 
 /** Resolve the ChatGPT desktop GUI process id — the one true "main process"
  *  every plugin instance registers as, so Central groups them all. Never
- *  cached: the GUI pid changes on app restart. */
-export function chatgptMainPid(): number {
-  const fromParents = parentChainGuiPid();
+ *  cached: the GUI pid changes on app restart. Async so the ppid walk
+ *  doesn't block the event loop during MCP startup. */
+export async function chatgptMainPid(): Promise<number> {
+  const fromParents = await parentChainGuiPid();
   if (fromParents > 0) return fromParents;
   try {
-    const out = execFileSync(
+    const { stdout } = await execFileAsync(
       "pgrep",
       ["-f", "^/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"],
       { encoding: "utf8" },
     );
-    const pid = Number.parseInt(out.trim().split(/\s+/)[0] ?? "", 10);
+    const pid = Number.parseInt(stdout.trim().split(/\s+/)[0] ?? "", 10);
     if (Number.isFinite(pid) && pid > 0) return pid;
   } catch {
     // No desktop app running; fall back to this process below.
@@ -118,16 +121,20 @@ export function chatgptMainPid(): number {
 }
 
 /** Walk ppid via ps looking for the ancestor whose command is the GUI binary. */
-function parentChainGuiPid(): number {
+async function parentChainGuiPid(): Promise<number> {
   let pid = process.pid;
   for (let i = 0; i < 8 && pid > 1; i++) {
-    let line: string;
+    let stdout: string;
     try {
-      line = execFileSync("ps", ["-o", "ppid=,command=", "-p", String(pid)], { encoding: "utf8" });
+      ({ stdout } = await execFileAsync(
+        "ps",
+        ["-o", "ppid=,command=", "-p", String(pid)],
+        { encoding: "utf8" },
+      ));
     } catch {
       return 0;
     }
-    const m = /^\s*(\d+)\s+(.*)$/m.exec(line.replace(/\n$/, ""));
+    const m = /^\s*(\d+)\s+(.*)$/m.exec(stdout.replace(/\n$/, ""));
     if (m === null) return 0;
     const command = m[2] ?? "";
     if (command.startsWith("/Applications/ChatGPT.app/Contents/MacOS/ChatGPT")) {

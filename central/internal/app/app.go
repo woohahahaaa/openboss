@@ -378,12 +378,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	var evaluateSession func(sessionID string)
 	var ws *wsserver.Server
 	ws = wsserver.New(wsserver.Config{
-		Port:                       listenPort,
-		AuthToken:                  authToken,
-		Policy:                     pp,
-		OwnerDisconnectDebounceSec: cfg.OwnerDisconnectDebounceSec,
-		OwnerObservationStaleSec:   cfg.OwnerObservationStaleSec,
-		DebugLog:                   dl,
+		Port:                     listenPort,
+		AuthToken:                authToken,
+		Policy:                   pp,
+		SessionEyePairTimeoutSec: cfg.SessionEyePairTimeoutSec,
+		EyeIdleEvictionSec:       cfg.EyeDisplayRetentionSec,
+		DebugLog:                 dl,
 		OnRegister: func(p protocol.RegisterPayload) {
 			logf("wsserver: eye registered agent=%s id=%s pid=%d parent=%d dir=%s",
 				agentLabel(p.Agent), p.EyeInstanceID, p.EyeProcessId, p.ParentProcessId, p.Directory)

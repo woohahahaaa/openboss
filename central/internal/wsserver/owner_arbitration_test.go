@@ -36,7 +36,7 @@ func TestPairedEyeArbitrationNonPairedEyeObservationDoesNotCallback(t *testing.T
 
 func TestPairedEyeArbitrationDisconnectGraceAndReconnectPreservePairedEye(t *testing.T) {
 	now := time.Unix(100, 0)
-	s := New(Config{OwnerDisconnectDebounceSec: 10})
+	s := New(Config{SessionEyePairTimeoutSec: 10})
 	s.now = func() time.Time { return now }
 	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "paired-eye"})
 	reconnect := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "reconnect"})
@@ -58,7 +58,7 @@ func TestPairedEyeArbitrationDisconnectGraceAndReconnectPreservePairedEye(t *tes
 
 func TestPairedEyeArbitrationStableEyeReconnectCancelsGrace(t *testing.T) {
 	now := time.Unix(100, 0)
-	s := New(Config{OwnerDisconnectDebounceSec: 10})
+	s := New(Config{SessionEyePairTimeoutSec: 10})
 	s.now = func() time.Time { return now }
 	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeID: "stable", EyeInstanceID: "old"})
 	s.dispatch(pairedEye, activeFrame("S1"))
@@ -86,7 +86,7 @@ func TestPairedEyeArbitrationStableEyeReconnectCancelsGrace(t *testing.T) {
 
 func TestPairedEyeArbitrationDeadlineTakeoverAppliesLatestCandidate(t *testing.T) {
 	now := time.Unix(100, 0)
-	s := New(Config{OwnerDisconnectDebounceSec: 10})
+	s := New(Config{SessionEyePairTimeoutSec: 10})
 	s.now = func() time.Time { return now }
 	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "paired-eye"})
 	candidate := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "candidate"})
@@ -102,7 +102,7 @@ func TestPairedEyeArbitrationDeadlineTakeoverAppliesLatestCandidate(t *testing.T
 
 func TestPairedEyeArbitrationStalePairedEyeNeedsActiveCandidate(t *testing.T) {
 	now := time.Unix(100, 0)
-	s := New(Config{OwnerObservationStaleSec: 10})
+	s := New(Config{SessionEyePairTimeoutSec: 10})
 	s.now = func() time.Time { return now }
 	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "paired-eye"})
 	candidate := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "candidate"})
@@ -122,7 +122,7 @@ func TestPairedEyeArbitrationStalePairedEyeNeedsActiveCandidate(t *testing.T) {
 
 func TestPairedEyeArbitrationSessionSilenceDoesNotTakeover(t *testing.T) {
 	now := time.Unix(100, 0)
-	s := New(Config{OwnerObservationStaleSec: 10})
+	s := New(Config{SessionEyePairTimeoutSec: 10})
 	s.now = func() time.Time { return now }
 	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "paired-eye"})
 	addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "silent"})

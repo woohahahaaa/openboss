@@ -33,7 +33,7 @@ import { chatgptMainPid, discoverPort, isDebugEnabled, readCentralToken, toEyeSo
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
 import { EyeManager, type EyeIdentity } from "./manager.js";
-import type { Envelope } from "./protocol.js";
+import type { Envelope, FrameType } from "./protocol.js";
 import { EYE_VERSION } from "./version.js";
 
 export const AGENT_NAME = "chatgpt";
@@ -107,13 +107,42 @@ function printUsage(): void {
 
 async function runMcp(): Promise<void> {
   const bag = new DisposeBag();
-  const port = await discoverPort();
+  // Holder so the MCP server's send/request callbacks see the manager once
+  // it's created. The server is registered BEFORE identity setup runs, so
+  // initialize/initialized/tools/list respond immediately (ChatGPT's MCP
+  // client gates further work on those). Setup runs in parallel below.
+  const ctx: { manager?: EyeManager } = {};
+  const server = startMcpServer({
+    send: (env: Envelope) => {
+      const m = ctx.manager;
+      return m !== undefined ? m.send(env) : false;
+    },
+    request: <P>(
+      env: Envelope<P> & { id: string },
+      responseType: FrameType,
+      timeoutMs?: number,
+    ): Promise<Envelope> => {
+      const m = ctx.manager;
+      if (m === undefined) return Promise.reject(new Error("eye: manager not ready"));
+      return m.request(env, responseType, timeoutMs);
+    },
+  });
+  // Fire-and-forget: registers stdin handlers synchronously (initialize can
+  // now respond in one event-loop tick), then awaits stdin close internally.
+  // The stdin close listener inside start() keeps the event loop alive while
+  // we finish identity setup below.
+  void server.start();
+
+  // Resolve identity in parallel — independent I/O whose wall time is bounded
+  // by chatgptMainPid (up to 8 async ps execFile calls up the ppid chain).
+  const [port, registration, mainPid, authToken] = await Promise.all([
+    discoverPort(),
+    createEyeRegistrationIdentity(pairByHost()),
+    chatgptMainPid(),
+    readCentralToken(),
+  ]);
+
   const wsURL = `ws://127.0.0.1:${port}/eye`;
-  const registration = createEyeRegistrationIdentity(pairByHost());
-  // The desktop app spawns one MCP child per conversation, so process.pid
-  // would report a fresh PID each time. Report the ChatGPT main process PID
-  // instead so Central groups every session under one process.
-  const mainPid = chatgptMainPid();
   const identity: EyeIdentity = {
     eyeInstanceID: randomUUID(),
     hostID: registration.hostID,
@@ -133,22 +162,17 @@ async function runMcp(): Promise<void> {
     startedAtUnixMs: registration.eyeStartedAtMs,
   };
 
-  const manager = new EyeManager({
+  ctx.manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
-    authToken: readCentralToken(),
+    authToken,
     debug: isDebugEnabled(),
   });
-  bag.add(() => manager.stop("eye-dispose"));
-  manager.start();
+  const mgr = ctx.manager;
+  bag.add(() => mgr.stop("eye-dispose"));
+  mgr.start();
 
   setChatGPTHostContext({ adapter: new SdkChatGPTAdapter() });
-
-  const server = startMcpServer({
-    send: (env: Envelope) => manager.send(env),
-    request: (env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs),
-  });
-  bag.add(() => process.stdin.pause()); // Node stream API — method name must stay pause()
 
   // What ChatGPT sends when it tears down the MCP child.
   process.once("SIGINT", () => {
@@ -160,7 +184,12 @@ async function runMcp(): Promise<void> {
     process.exit(0);
   });
 
-  await server.start();
+  // Block until stdin closes — the server is process-lifetime bound to the
+  // ChatGPT MCP session. (server.start() also waits on stdin close, but we
+  // never awaited it.)
+  await new Promise<void>((resolve) => {
+    process.stdin.on("close", () => resolve());
+  });
   bag.dispose();
 }
 
@@ -170,7 +199,7 @@ async function runHookForwarder(): Promise<void> {
   const forwarder = makeHookForwarder({
     port,
     agent: AGENT_NAME,
-    token: readCentralToken(),
+    token: await readCentralToken(),
     resolveSessionName: (id) => adapter.resolveSessionName(id),
   });
   // Silent on stdout/stderr — Codex parses hook stdout.
@@ -219,7 +248,7 @@ async function runSmoke(): Promise<void> {
   const port = await discoverPort();
   const wsURL = `ws://127.0.0.1:${port}/eye`;
   process.stderr.write(`[openboss-EYE] smoke: connecting to ${wsURL}\n`);
-  const registration = createEyeRegistrationIdentity(pairByHost());
+  const registration = await createEyeRegistrationIdentity(pairByHost());
   const identity: EyeIdentity = {
     eyeInstanceID: randomUUID(),
     hostID: registration.hostID,
@@ -238,7 +267,7 @@ async function runSmoke(): Promise<void> {
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
-    authToken: readCentralToken(),
+    authToken: await readCentralToken(),
     debug: isDebugEnabled(),
     onStatusChange: (status) => {
       if (status === "online") {

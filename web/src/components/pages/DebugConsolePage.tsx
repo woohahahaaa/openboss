@@ -95,6 +95,7 @@ export function DebugConsolePage() {
     const [msg, setMsg] = useState('');
     const [autoScroll, setAutoScroll] = useState(true);
     const [typeFilter, setTypeFilter] = useState('');
+    const [agentFilter, setAgentFilter] = useState('');
     const scrollRef = useRef<HTMLDivElement | null>(null);
     const stickRef = useRef(true);
     const stream = useDebugStream(enabled === true);
@@ -133,6 +134,25 @@ export function DebugConsolePage() {
         if (typeFilter && !typeOptions.includes(typeFilter)) setTypeFilter('');
     }, [typeFilter, typeOptions]);
 
+    // Agent filter options: every distinct agent name seen in the live buffer.
+    // Empty string (no agent field on an event) is its own bucket so the user
+    // can isolate Central-internal rows from plugin rows.
+    const agentOptions = useMemo(() => {
+        const seen = new Set<string>();
+        for (const e of stream.events) {
+            seen.add(e.agent || '');
+        }
+        return [...seen].sort((a, b) => {
+            if (a === '') return 1;
+            if (b === '') return -1;
+            return a.localeCompare(b);
+        });
+    }, [stream.events]);
+
+    useEffect(() => {
+        if (agentFilter && !agentOptions.includes(agentFilter)) setAgentFilter('');
+    }, [agentFilter, agentOptions]);
+
     const handleScroll = (): void => {
         const el = scrollRef.current;
         if (!el) return;
@@ -163,8 +183,15 @@ export function DebugConsolePage() {
     };
 
     const filtered = useMemo(
-        () => (typeFilter ? stream.events.filter((e) => e.type === typeFilter) : stream.events).slice(-MAX_ROWS),
-        [stream.events, typeFilter],
+        () => {
+            let rows = stream.events;
+            if (typeFilter) rows = rows.filter((e) => e.type === typeFilter);
+            if (agentFilter) {
+                rows = rows.filter((e) => (e.agent || '') === agentFilter);
+            }
+            return rows.slice(-MAX_ROWS);
+        },
+        [stream.events, typeFilter, agentFilter],
     );
     const rows = filtered;
 
@@ -190,6 +217,23 @@ export function DebugConsolePage() {
                         {typeOptions.map((t) => (
                             <option key={t} value={t}>
                                 {t}
+                            </option>
+                        ))}
+                    </select>
+                    <label className="wg-dc-filter-label" htmlFor="wg-dc-agent-filter">
+                        agent
+                    </label>
+                    <select
+                        id="wg-dc-agent-filter"
+                        className="wg-dc-filter-select"
+                        value={agentFilter}
+                        onChange={(e) => setAgentFilter(e.target.value)}
+                        disabled={agentOptions.length === 0}
+                    >
+                        <option value="">全部</option>
+                        {agentOptions.map((a) => (
+                            <option key={a || '(无)'} value={a}>
+                                {a === '' ? '(无)' : a}
                             </option>
                         ))}
                     </select>
