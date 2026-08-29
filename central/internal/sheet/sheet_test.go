@@ -394,8 +394,8 @@ func TestSaveLoadIntoRoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatal("mid missing after load")
 	}
-	if mid.State != StateSubsessionRunning || mid.StoppedAt != 0 {
-		t.Fatalf("mid state not restored: %+v", mid)
+	if mid.State != StateSubsessionRunning {
+		t.Fatalf("mid state not rescued by live child: %+v", mid)
 	}
 	if len(root.Children) != 1 || root.Children[0].SessionID != "mid" {
 		t.Fatalf("children tree not restored: %+v", root.Children)

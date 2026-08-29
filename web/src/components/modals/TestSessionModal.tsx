@@ -1,7 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { type SheetNode } from '@/lib/types';
 import { hostLabel } from '@/lib/types';
-import { type SessionTestEntry, type ServingEye } from '@/lib/api';
+import { type SessionEyeRelationship, type SessionTestEntry, type ServingEye, fetchSessionPairing, unpairSession } from '@/lib/api';
 import { Button } from '@/components/Button';
 
 function servingEyeDisplay(eye: ServingEye | undefined): string {
@@ -58,12 +58,60 @@ export type SessionTestLog = {
 };
 
 export function SessionIdentity({ node, entries }: { node: SheetNode; entries: SessionTestEntry[] }) {
-    const currentEye = entries.length > 0 ? entries[entries.length - 1].servingEye : undefined;
+    const logEye = entries.length > 0 ? entries[entries.length - 1].servingEye : undefined;
+    const [currentEye, setCurrentEye] = useState<SessionEyeRelationship | null>(null);
+    const [otherEyes, setOtherEyes] = useState<SessionEyeRelationship[]>([]);
+    const [unpairBusy, setUnpairBusy] = useState(false);
+
+    useEffect(() => {
+        let cancelled = false;
+        const poll = async () => {
+            const pairing = await fetchSessionPairing(node.sessionID);
+            if (cancelled || !pairing) return;
+            setCurrentEye(pairing.current);
+            setOtherEyes((prev) => {
+                const byID = new Map(prev.map((eye) => [eye.eyeID, eye]));
+                for (const eye of pairing.otherEyes) byID.set(eye.eyeID, eye);
+                return [...byID.values()];
+            });
+        };
+        void poll();
+        const timer = window.setInterval(() => void poll(), 1000);
+        return () => {
+            cancelled = true;
+            window.clearInterval(timer);
+        };
+    }, [node.sessionID]);
+
+    const handleUnpair = async () => {
+        if (unpairBusy) return;
+        setUnpairBusy(true);
+        setCurrentEye(null);
+        const result = await unpairSession(node.sessionID);
+        if (!result.ok) setCurrentEye(currentEye);
+        setUnpairBusy(false);
+    };
+
+    const formatEyeTime = (ts: number): string => ts > 0 ? formatTimestamp(ts) : '暂无';
 
     return (
         <div className="wg-serving-eye" data-testid="session-serving-eye">
             <div className="wg-session-id"><span>Session ID</span><code>{node.sessionID}</code></div>
-            <div className="wg-serving-eye-row"><span>配对的 EYE</span><span>{servingEyeDisplay(currentEye)}</span></div>
+            <div className="wg-serving-eye-row">
+                <span>配对的 EYE</span>
+                <span className="wg-pairing-value">
+                    {currentEye ? <><code>{currentEye.eyeID}</code><small>{formatEyeTime(currentEye.lastActiveAt)}</small></> : servingEyeDisplay(logEye)}
+                    <Button size="sm" variant="default" disabled={unpairBusy || !currentEye} onClick={() => void handleUnpair()}>
+                        {unpairBusy ? '解除中…' : '解除配对关系'}
+                    </Button>
+                </span>
+            </div>
+            <div className="wg-serving-eye-row wg-other-eyes-row">
+                <span>意外激活的其他EYE</span>
+                <span className="wg-other-eyes">
+                    {otherEyes.length === 0 ? '暂无' : otherEyes.map((eye) => <span className="wg-other-eye" key={eye.eyeID}><code>{eye.eyeID}</code><small>{formatEyeTime(eye.lastActiveAt)}</small></span>)}
+                </span>
+            </div>
         </div>
     );
 }

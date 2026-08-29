@@ -1437,7 +1437,7 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 	s.pairedEyeMu.Lock()
 	state := s.pairedEyeStates[sessionID]
 	if state == nil {
-		state = &pairedEyeState{latestByEye: make(map[*conn]observedEvent)}
+		state = &pairedEyeState{latestByEye: make(map[*conn]observedEvent), firstSeenByEye: make(map[*conn]time.Time)}
 		s.pairedEyeStates[sessionID] = state
 	}
 	s.observationSeq++
@@ -1445,6 +1445,9 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 	event.sequence = s.observationSeq
 	event.observedAt = now
 	state.latestByEye[c] = event
+	if _, ok := state.firstSeenByEye[c]; !ok {
+		state.firstSeenByEye[c] = now
+	}
 	if state.pairedEye == nil {
 		state.pairedEye = c
 		state.pairedEyeObservedAt = now
@@ -1530,7 +1533,7 @@ func (s *Server) bindPairedEye(sessionID string, c *conn) {
 	s.pairedEyeMu.Lock()
 	state := s.pairedEyeStates[sessionID]
 	if state == nil {
-		state = &pairedEyeState{latestByEye: make(map[*conn]observedEvent)}
+		state = &pairedEyeState{latestByEye: make(map[*conn]observedEvent), firstSeenByEye: make(map[*conn]time.Time)}
 		s.pairedEyeStates[sessionID] = state
 	}
 	state.pairedEye = c

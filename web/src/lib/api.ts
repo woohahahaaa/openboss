@@ -185,6 +185,86 @@ export interface ServingEye {
     readonly lastTransition?: string;
 }
 
+export interface SessionEyeRelationship {
+    readonly eyeID: string;
+    readonly lastActiveAt: number;
+}
+
+export interface SessionPairing {
+    readonly current: SessionEyeRelationship | null;
+    readonly otherEyes: readonly SessionEyeRelationship[];
+}
+
+interface StateEyeSession {
+    readonly eye?: { readonly eyeID?: string };
+    readonly sessionIDs?: readonly string[];
+    readonly pairedSessionIDs?: readonly string[];
+    readonly observedSessionIDs?: readonly string[];
+    readonly firstSeenAt?: string | number;
+    readonly lastSeenAt?: string | number;
+    readonly firstObservedAt?: number;
+    readonly lastObservedAt?: number;
+    readonly isPaired?: boolean;
+}
+
+function timestamp(value: string | number | undefined): number {
+    if (typeof value === 'number') return value;
+    if (typeof value === 'string') {
+        const parsed = Date.parse(value);
+        return Number.isNaN(parsed) ? 0 : parsed;
+    }
+    return 0;
+}
+
+export async function fetchSessionPairing(sessionID: string): Promise<SessionPairing | null> {
+    try {
+        const res = await fetch('/api/state', { cache: 'no-store' });
+        if (!res.ok) return null;
+        const raw = (await res.json()) as {
+            agents?: Record<string, { readonly eyeSessions?: readonly StateEyeSession[] }>;
+        };
+        const relationships = Object.values(raw.agents ?? {})
+            .flatMap((agent) => agent.eyeSessions ?? [])
+            .map((item) => {
+                const eyeID = item.eye?.eyeID;
+                if (!eyeID) return null;
+                const sessionIDs = item.sessionIDs ?? [];
+                const observed = item.observedSessionIDs ?? sessionIDs;
+                const paired = item.pairedSessionIDs ?? [];
+                const firstSeenAt = timestamp(item.firstSeenAt) || item.firstObservedAt || 0;
+                const lastSeenAt = timestamp(item.lastSeenAt) || item.lastObservedAt || 0;
+                return {
+                    eyeID,
+                    lastActiveAt: lastSeenAt,
+                    firstSeenAt,
+                    current: (item.isPaired ?? paired.includes(sessionID)) && paired.includes(sessionID),
+                    observed: observed.includes(sessionID),
+                };
+            })
+            .filter((item): item is {
+                readonly eyeID: string;
+                readonly lastActiveAt: number;
+                readonly firstSeenAt: number;
+                readonly current: boolean;
+                readonly observed: boolean;
+            } => item !== null && item.observed)
+            .sort((a, b) => a.firstSeenAt - b.firstSeenAt);
+        const current = relationships.find((item) => item.current) ?? null;
+        return {
+            current: current ? { eyeID: current.eyeID, lastActiveAt: current.lastActiveAt } : null,
+            otherEyes: relationships
+                .filter((item) => !current || item.eyeID !== current.eyeID)
+                .map(({ eyeID, lastActiveAt }) => ({ eyeID, lastActiveAt })),
+        };
+    } catch {
+        return null;
+    }
+}
+
+export async function unpairSession(sessionID: string): Promise<SessionTestResult> {
+    return postSessionTestAction('/api/session/unpair', { sessionID });
+}
+
 /** Result of a session-test action (send / abort). */
 export interface SessionTestResult {
     ok: boolean;
