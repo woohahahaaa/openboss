@@ -76,7 +76,6 @@ var FRAME = {
 };
 
 // src/events.ts
-var BOSS_STOP_TOOL = "boss_stop";
 var BOSS_COMMAND_PREFIX = "/boss";
 var BOSS_STOP_MARKER = "boss_stop";
 var HOLD_RESOLVE_MS = 2000;
@@ -349,12 +348,14 @@ async function eventActionFor(event, getSession, chainCache) {
       const sessionID = stringOrUndefined(part.sessionID);
       if (sessionID === undefined)
         return;
-      if (stringOrUndefined(part.tool) === BOSS_STOP_TOOL)
+      const toolName = stringOrUndefined(part.tool);
+      if (toolName !== undefined && (toolName === "boss" || toolName === "boss_stop" || toolName === "boss_progress"))
         return;
       const toolState = asRecord(part.state);
       if (stringOrUndefined(part.tool) !== undefined && stringOrUndefined(toolState?.status) === "completed") {
         const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-        return ancestors.length === 0 ? { kind: "active", payload: { sessionID, tool: true } } : { kind: "active", payload: { sessionID, ancestors, tool: true } };
+        const base = { sessionID, tool: true, toolName: stringOrUndefined(part.tool) };
+        return ancestors.length === 0 ? { kind: "active", payload: base } : { kind: "active", payload: { ...base, ancestors } };
       }
       if (stringOrUndefined(part.tool) !== undefined)
         return;
@@ -1119,10 +1120,16 @@ async function checkAgentMd(_ctx, _input) {
       return { status: "ok", value: { path: target, missing: true } };
     }
     if (!blockBounds(text, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER).ok) {
+      if (text.includes(AGENT_MD_START_MARKER)) {
+        return { status: "ok", value: { path: target, missing: false, hash: "", content: text } };
+      }
       return { status: "ok", value: { path: target, missing: true, content: text } };
     }
     const body = extractAgentMdBody(text, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER);
     if (body === undefined) {
+      if (text.includes(AGENT_MD_START_MARKER)) {
+        return { status: "ok", value: { path: target, missing: false, hash: "", content: text } };
+      }
       return { status: "ok", value: { path: target, missing: true, content: text } };
     }
     return {

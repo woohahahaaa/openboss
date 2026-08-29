@@ -250,11 +250,13 @@ async function handleBoss(
   // ChatGPT exposes no SSE activity stream for the plugin to observe, so a
   // tool call is the only activity signal we can forward. Report it as agent
   // tool activity (tool=true) first: Central's EnsureFor creates the session
-  // node in the activity sheet, marking it as a ChatGPT session.
+  // node in the activity sheet, marking it as a ChatGPT session. The toolName
+  // makes Central classify it as an OpenBoss tool, which never revives a
+  // stopped session.
   send({
     type: FRAME.EventActive,
     ts,
-    payload: { sessionID, tool: true },
+    payload: { sessionID, tool: true, toolName: "boss" },
   });
   send({
     type: FRAME.ToolBoss,
@@ -275,11 +277,12 @@ async function handleBossStop(
   const requestID = randomUUID();
   const ts = Math.floor(Date.now() / 1000);
   // Surface the session in the activity sheet before pausing so the stop
-  // lands on a visible node (same no-SSE rationale as handleBoss).
+  // lands on a visible node (same no-SSE rationale as handleBoss). The
+  // toolName keeps Central from treating the anchor as a revive signal.
   send({
     type: FRAME.EventActive,
     ts,
-    payload: { sessionID, tool: true },
+    payload: { sessionID, tool: true, toolName: "boss_stop" },
   });
   const ack = await request<{ sessionID: string }>(
     {
@@ -314,11 +317,12 @@ function handleBossProgress(
   const sessionID = resolveActiveSessionID();
   const ts = Math.floor(Date.now() / 1000);
   // Same no-SSE rationale as handleBoss: anchor the session node first, then
-  // report the progress (fire-and-forget, no ack).
+  // report the progress (fire-and-forget, no ack). The toolName keeps Central
+  // from treating the anchor as a revive signal.
   send({
     type: FRAME.EventActive,
     ts,
-    payload: { sessionID, tool: true },
+    payload: { sessionID, tool: true, toolName: "boss_progress" },
   });
   send({
     type: FRAME.ToolBossProgress,

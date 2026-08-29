@@ -194,9 +194,15 @@ export function makeHookForwarder(opts: HookForwarderOptions): HookForwarder {
       // Central's HTTP API, so it works without the agent calling an MCP tool
       // (no permission prompt). The MCP tools remain for agents that prefer
       // them.
+      //
+      // A boss shortcut is a monitoring instruction, not user activity: skip
+      // the hook report entirely, so Central neither revives a stopped
+      // session nor ticks the quiet clock for what is semantically a stop or
+      // a threshold change.
       const shortcut = parseBossShortcut(hook.prompt);
       if (shortcut !== undefined) {
         await applyShortcut(doFetch, opts.port, hook.sessionID, shortcut, authHeaders());
+        return;
       }
 
       const name = opts.resolveSessionName === undefined

@@ -361,7 +361,7 @@ async function handleBoss(args, send) {
   send({
     type: FRAME.EventActive,
     ts,
-    payload: { sessionID, tool: true }
+    payload: { sessionID, tool: true, toolName: "boss" }
   });
   send({
     type: FRAME.ToolBoss,
@@ -379,7 +379,7 @@ async function handleBossStop(send, request, timeoutMs) {
   send({
     type: FRAME.EventActive,
     ts,
-    payload: { sessionID, tool: true }
+    payload: { sessionID, tool: true, toolName: "boss_stop" }
   });
   const ack = await request({
     type: FRAME.ToolBossStop,
@@ -406,7 +406,7 @@ function handleBossProgress(args, send) {
   send({
     type: FRAME.EventActive,
     ts,
-    payload: { sessionID, tool: true }
+    payload: { sessionID, tool: true, toolName: "boss_progress" }
   });
   send({
     type: FRAME.ToolBossProgress,
@@ -552,6 +552,7 @@ function makeHookForwarder(opts) {
       const shortcut = parseBossShortcut(hook.prompt);
       if (shortcut !== undefined) {
         await applyShortcut(doFetch, opts.port, hook.sessionID, shortcut, authHeaders());
+        return;
       }
       const name = opts.resolveSessionName === undefined ? undefined : await opts.resolveSessionName(hook.sessionID);
       const body = hookBody(hook);
@@ -1074,10 +1075,16 @@ async function checkAgentMd(_ctx, _input) {
       return { status: "ok", value: { path: target, missing: true } };
     }
     if (!blockBounds(text, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER).ok) {
+      if (text.includes(AGENT_MD_START_MARKER)) {
+        return { status: "ok", value: { path: target, missing: false, hash: "", content: text } };
+      }
       return { status: "ok", value: { path: target, missing: true, content: text } };
     }
     const body = extractAgentMdBody(text, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER);
     if (body === undefined) {
+      if (text.includes(AGENT_MD_START_MARKER)) {
+        return { status: "ok", value: { path: target, missing: false, hash: "", content: text } };
+      }
       return { status: "ok", value: { path: target, missing: true, content: text } };
     }
     return {

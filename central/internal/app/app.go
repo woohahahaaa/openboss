@@ -633,32 +633,26 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				}
 			}()
 		}
+		if payload.Model != "" {
+			sh.UpdateSessionModel(payload.SessionID, payload.Model)
+		}
+		// Lifecycle events carry the same activity semantics as the live-eye
+		// stream, so they go through handleActive: a user message revives a
+		// stopped session and resets the reminder episode, a tool call resets
+		// it too (and a non-OpenBoss tool also revives), while plain
+		// terminal-ish events keep the quiet clock ticking.
 		switch payload.EventName {
-		case "SessionStart", "UserPromptSubmit", "Stop", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStop":
-			// All of these prove the session is alive: the user typed, the
-			// agent is calling tools, or it finished a reply. Stop is NOT a
-			// stop — the conversation is still in use and the quiet clock
-			// keeps ticking until the user actually walks away (reminder
-			// semantics). Stopped only ever comes from an explicit boss_stop
-			// or a polled idle state.
+		case "UserPromptSubmit":
+			handleActive(protocol.ActivePayload{SessionID: payload.SessionID, User: true}, agent, sh, sessLog, cfg.ReminderLimit)
+		case "PreToolUse", "PostToolUse", "PostToolUseFailure":
+			handleActive(protocol.ActivePayload{SessionID: payload.SessionID, Tool: true, ToolName: payload.ToolName}, agent, sh, sessLog, cfg.ReminderLimit)
+		case "SessionStart", "Stop", "SubagentStop":
+			// All of these prove the session is alive: the session started,
+			// the agent finished a reply, or a subagent wrapped up. None is a
+			// user message or a tool call, so the stopped/quiet semantics are
+			// untouched.
 			sh.UpsertActiveFor(agent, payload.SessionID, nil, now)
-			if payload.Name != "" {
-				sh.UpdateSessionName(payload.SessionID, payload.Name)
-			}
-			if payload.Model != "" {
-				sh.UpdateSessionModel(payload.SessionID, payload.Model)
-			}
 			switch payload.EventName {
-			case "UserPromptSubmit":
-				if payload.Prompt != "" {
-					record(activitylog.ActionUserInputText, clip(payload.Prompt, 200))
-				}
-			case "PreToolUse":
-				record(activitylog.ActionAgentToolCall, fmt.Sprintf("调用工具 %s%s", payload.ToolName, clipArgs(payload.ToolInput)))
-			case "PostToolUse":
-				record(activitylog.ActionAgentToolCall, fmt.Sprintf("工具 %s 完成", payload.ToolName))
-			case "PostToolUseFailure":
-				record(activitylog.ActionAgentToolCall, fmt.Sprintf("工具 %s 失败", payload.ToolName))
 			case "SubagentStop":
 				record(activitylog.ActionAgentOutputText, "子代理完成")
 			case "Stop":

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
+import { Menu } from 'lucide-react';
 import { DebugTablePage } from '@/components/debug/DebugTable';
 import { DebugConsolePage } from '@/components/pages/DebugConsolePage';
 import { AppShell } from '@/components/AppShell';
@@ -23,6 +24,7 @@ import {
 } from '@/lib/central';
 import { NotificationsProvider, useNotifications } from '@/lib/notifications';
 import { MonitorProvider } from '@/lib/monitor';
+import { useIsMobile } from '@/lib/mobile';
 import type { ProcessSummary, AgentInfo } from '@/lib/types';
 import { hostLabel } from '@/lib/types';
 
@@ -60,6 +62,8 @@ function AppInner() {
     const [expandedAgent, setExpandedAgent] = useState<string | null>(() =>
         localStorage.getItem(EXPAND_KEY),
     );
+    const [mobileNavOpen, setMobileNavOpen] = useState(false);
+    const isMobile = useIsMobile();
 // Real reminder cap from ~/.openboss/config.json; the Activity Sheet's
     // "reminding N/M" denominator must match the backend limit, not a
     // hardcoded fallback.
@@ -214,8 +218,16 @@ const handleSelectAgent = (info: AgentInfo) => {
 
     // First-run empty state: the user has not added or connected any agent.
     // The whole screen is a plain background with a centered install wizard,
-    // and the sidebar's system settings entry is not shown at all.
+    // and the sidebar's system settings entry is not shown at all. On mobile
+    // the wizard is skipped (no complex dialogs); a plain hint is shown.
     if (connected && agents.length === 0) {
+        if (isMobile) {
+            return (
+                <div className="wg-firstrun">
+                    <div className="wg-empty">暂无 Agent，请先在电脑端安装</div>
+                </div>
+            );
+        }
         return (
             <div className="wg-firstrun">
                 <InstallAgentModal onInstalled={() => refresh()} onClose={() => undefined} />
@@ -226,15 +238,17 @@ const handleSelectAgent = (info: AgentInfo) => {
     return (
         <AppShell
             sidebar={
-                <AgentSidebar
-                    agents={agents}
-                    onProposeProcess={handleProposeProcess}
-                    onSelectAgent={handleSelectAgent}
-                    onOpenSettings={() => setModal('settings')}
-                    expandedAgent={expandedAgent}
-                    onToggleAgent={handleToggleAgent}
-                    onInstalled={() => refresh()}
-                />
+                isMobile ? null : (
+                    <AgentSidebar
+                        agents={agents}
+                        onProposeProcess={handleProposeProcess}
+                        onSelectAgent={handleSelectAgent}
+                        onOpenSettings={() => setModal('settings')}
+                        expandedAgent={expandedAgent}
+                        onToggleAgent={handleToggleAgent}
+                        onInstalled={() => refresh()}
+                    />
+                )
             }
             helpbar={
                 <HelpBar
@@ -244,6 +258,51 @@ const handleSelectAgent = (info: AgentInfo) => {
             }
         >
             {!connected && <div className="wg-banner">Central API 不可达 — 显示缓存或空数据</div>}
+            {isMobile && (
+                <>
+                    <div className="wg-mobile-bar">
+                        <button
+                            type="button"
+                            className="wg-mobile-hamburger"
+                            aria-label="切换 Agent"
+                            onClick={() => setMobileNavOpen(true)}
+                        >
+                            <Menu className="size-5" />
+                        </button>
+                        <span className="wg-mobile-title">{agentLabel ?? 'Sessions'}</span>
+                    </div>
+                    {mobileNavOpen && (
+                        <div
+                            className="wg-mobile-nav-overlay"
+                            onClick={() => setMobileNavOpen(false)}
+                        >
+                            <div className="wg-mobile-nav" onClick={(e) => e.stopPropagation()}>
+                                <div className="wg-mobile-nav-title">切换 Agent</div>
+                                {agents.length === 0 ? (
+                                    <div className="wg-empty">未发现 Agent</div>
+                                ) : (
+                                    agents.map((info) => (
+                                        <button
+                                            key={info.name}
+                                            type="button"
+                                            className="wg-mobile-nav-item"
+                                            onClick={() => {
+                                                handleSelectAgent(info);
+                                                setMobileNavOpen(false);
+                                            }}
+                                        >
+                                            <span className="wg-mobile-nav-name">{info.name}</span>
+                                            <span className="wg-mobile-nav-count">
+                                                {info.groups.length || info.processes.length}
+                                            </span>
+                                        </button>
+                                    ))
+                                )}
+                            </div>
+                        </div>
+                    )}
+                </>
+            )}
             <div className="wg-content">
                 <div className="wg-content-head">
                     <span className="wg-content-title">
@@ -255,7 +314,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                     </span>
                     <button
                         type="button"
-                        className="wg-purge-btn"
+                        className="wg-purge-btn wg-mobile-hidden"
                         aria-label="清除 error / deleted / archived session"
                         title="清除 error / deleted / archived session"
                         onClick={() => void handlePurgeSessions()}
@@ -267,8 +326,9 @@ const handleSelectAgent = (info: AgentInfo) => {
                     flat={flat}
                     reminderLimit={reminderLimit}
                     nowSecs={nowSecs}
-                    onSaveSession={handleSaveSession}
-                    onStopSession={handleStopSession}
+                    onSaveSession={isMobile ? undefined : handleSaveSession}
+                    onStopSession={isMobile ? undefined : handleStopSession}
+                    readOnly={isMobile}
                 />
             </div>
 

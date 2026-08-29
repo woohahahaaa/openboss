@@ -113,7 +113,7 @@ describe("parseBossShortcut", () => {
 });
 
 describe("makeHookForwarder", () => {
-  test("writes the session file, posts the hook body, and applies shortcuts", async () => {
+  test("writes the session file, applies the shortcut, and skips the hook report", async () => {
     const dir = mkdtempSync(join(tmpdir(), "eye-events-"));
     const sessionFile = join(dir, "session.json");
     const posts: Array<{ url: string; body: unknown }> = [];
@@ -143,15 +143,12 @@ describe("makeHookForwarder", () => {
     expect(session.sessionID).toBe("S1");
     expect(session.cwd).toBe("/work");
 
-    // Shortcut applied first (session/update), then the hook report.
-    expect(posts).toHaveLength(2);
+    // A boss shortcut is a monitoring instruction, not user activity: only the
+    // session/update call fires, and no hook report reaches Central (which
+    // would otherwise revive a stopped session or tick the quiet clock).
+    expect(posts).toHaveLength(1);
     expect(posts[0]!.url).toContain("/api/session/update");
     expect(posts[0]!.body).toEqual({ sessionID: "S1", quietSeconds: 1800 });
-    expect(posts[1]!.url).toContain("/api/eye/hook?agent=chatgpt");
-    const body = posts[1]!.body as Record<string, unknown>;
-    expect(body.hook_event_name).toBe("UserPromptSubmit");
-    expect(body.session_id).toBe("S1");
-    expect(body.prompt).toBe("/boss 30");
 
     rmSync(dir, { recursive: true, force: true });
   });

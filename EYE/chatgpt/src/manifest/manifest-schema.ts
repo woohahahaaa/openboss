@@ -13,10 +13,10 @@ export type JsonValue =
   | { [key: string]: JsonValue };
 
 /** Supported install operations (manifest.go Operation.Op). */
-export type ManifestOp = "copy" | "copyDir" | "remove" | "modify" | "jsonSet" | "append";
+export type ManifestOp = "copy" | "copyDir" | "remove" | "modify" | "jsonSet" | "append" | "blockReplace";
 
-/** The six supported operations, as a const tuple for runtime checks. */
-export const MANIFEST_OPS = ["copy", "copyDir", "remove", "modify", "jsonSet", "append"] as const;
+/** The supported operations, as a const tuple for runtime checks. */
+export const MANIFEST_OPS = ["copy", "copyDir", "remove", "modify", "jsonSet", "append", "blockReplace"] as const;
 
 /** One install action (manifest.go Operation). Paths may contain $HOME,
  *  $XDG_CONFIG_HOME, ~ and the "<home>" placeholder (first existing
@@ -42,6 +42,10 @@ export interface Operation {
   marker?: string;
   /** Text block appended to the target file (append). */
   content?: string;
+  /** Start marker line of the block to replace (blockReplace). */
+  startMarker?: string;
+  /** End marker line of the block to replace (blockReplace). */
+  endMarker?: string;
 }
 
 /** How central reports the plugin's install state (manifest.go DetectSpec). */

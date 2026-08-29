@@ -87,6 +87,7 @@ export function SessionTree({
     onStopSession,
     reminderLimit = 10,
     nowSecs,
+    readOnly,
 }: {
     flat: FlatNode[];
     activeID?: string;
@@ -97,6 +98,8 @@ export function SessionTree({
     /** Frozen wall-clock for `metaLine`; pass when global monitoring is off
      *  so reminded-session countdowns stop ticking too. */
     nowSecs?: number;
+    /** Read-only mode: rows are view-only, no edit popup on click. */
+    readOnly?: boolean;
 }) {
     const [editing, setEditing] = useState<SheetNode | null>(null);
     const visible = flat;
@@ -109,7 +112,7 @@ export function SessionTree({
 
     const handleRowClick = (node: SheetNode) => {
         onSelect?.(node);
-        setEditing(node);
+        if (!readOnly) setEditing(node);
     };
 
     return (
