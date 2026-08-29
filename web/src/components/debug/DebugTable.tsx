@@ -3,16 +3,31 @@ import { useCentralState } from '@/lib/central';
 import type { AgentEntry, SheetNode } from '@/lib/types';
 import './debugtable.css';
 
+// Every field on SheetNode (mirrors central/internal/sheet.Node) is exposed as
+// a sortable column here, so the Session Sheet / debug table shows the complete
+// data the system actually stores — not just the curated subset.
 type SortKey =
     | 'agent'
     | 'sessionName'
     | 'sessionID'
+    | 'model'
     | 'state'
     | 'lastValidAt'
     | 'lastActivityAgo'
     | 'quietSeconds'
     | 'reminderedCount'
-    | 'lastQueryStatus';
+    | 'queryFailureCount'
+    | 'lastQueryStatus'
+    | 'lastRemindedAt'
+    | 'stoppedAt'
+    | 'sickAt'
+    | 'missingAt'
+    | 'progressReportedAt'
+    | 'progressPercent'
+    | 'remainingSeconds'
+    | 'progressSkipped'
+    | 'progressPaused'
+    | 'progressAnchorAt';
 
 interface SortState {
     key: SortKey;
@@ -24,16 +39,36 @@ interface Row extends SheetNode {
     depth: number;
 }
 
-const COLUMNS: { key: SortKey; label: string; numeric: boolean }[] = [
-    { key: 'agent', label: 'agent', numeric: false },
-    { key: 'sessionName', label: 'session name', numeric: false },
-    { key: 'sessionID', label: 'sessionID', numeric: false },
-    { key: 'state', label: 'state', numeric: false },
-    { key: 'lastValidAt', label: 'lastValidAt', numeric: true },
-    { key: 'lastActivityAgo', label: 'age', numeric: true },
-    { key: 'quietSeconds', label: 'quiet', numeric: true },
-    { key: 'reminderedCount', label: 'remind', numeric: true },
-    { key: 'lastQueryStatus', label: 'query', numeric: false },
+type ColKind = 'text' | 'num' | 'time' | 'dur' | 'pct' | 'bool';
+
+interface Column {
+    key: SortKey;
+    label: string;
+    kind: ColKind;
+}
+
+const COLUMNS: Column[] = [
+    { key: 'agent', label: 'agent', kind: 'text' },
+    { key: 'sessionName', label: 'session name', kind: 'text' },
+    { key: 'sessionID', label: 'sessionID', kind: 'text' },
+    { key: 'model', label: 'model', kind: 'text' },
+    { key: 'state', label: 'state', kind: 'text' },
+    { key: 'lastValidAt', label: 'lastValidAt', kind: 'time' },
+    { key: 'lastActivityAgo', label: 'age', kind: 'dur' },
+    { key: 'quietSeconds', label: 'quiet', kind: 'dur' },
+    { key: 'reminderedCount', label: 'remind', kind: 'num' },
+    { key: 'queryFailureCount', label: 'query fail', kind: 'num' },
+    { key: 'lastQueryStatus', label: 'query', kind: 'text' },
+    { key: 'lastRemindedAt', label: 'lastRemindedAt', kind: 'time' },
+    { key: 'stoppedAt', label: 'stoppedAt', kind: 'time' },
+    { key: 'sickAt', label: 'sickAt', kind: 'time' },
+    { key: 'missingAt', label: 'missingAt', kind: 'time' },
+    { key: 'progressReportedAt', label: 'progress reported', kind: 'time' },
+    { key: 'progressPercent', label: 'progress %', kind: 'pct' },
+    { key: 'remainingSeconds', label: 'remaining', kind: 'dur' },
+    { key: 'progressSkipped', label: 'skipped', kind: 'bool' },
+    { key: 'progressPaused', label: 'paused', kind: 'bool' },
+    { key: 'progressAnchorAt', label: 'anchorAt', kind: 'time' },
 ];
 
 const DEFAULT_SORT: SortState = { key: 'lastValidAt', desc: true };
@@ -59,6 +94,7 @@ function sortValue(row: Row, key: SortKey): number | string | null {
     const v = row[key];
     if (v === undefined || v === null) return null;
     if (typeof v === 'number') return v;
+    if (typeof v === 'boolean') return v ? 1 : 0;
     return String(v);
 }
 
@@ -84,6 +120,25 @@ function formatDuration(seconds: number | undefined): string {
     if (m < 60) return `${m}min${seconds % 60 ? `${seconds % 60}s` : ''}`;
     const h = Math.floor(m / 60);
     return `${h}h${m % 60}min`;
+}
+
+function formatCell(row: Row, col: Column): string {
+    const v = row[col.key];
+    switch (col.kind) {
+        case 'time':
+            return formatTime(v as number | undefined);
+        case 'dur':
+            return formatDuration(v as number | undefined);
+        case 'pct':
+            return v && (v as number) > 0 ? `${v}%` : '—';
+        case 'bool':
+            return v ? 'yes' : 'no';
+        case 'num':
+            return v === undefined || v === null ? '—' : String(v);
+        case 'text':
+        default:
+            return v === undefined || v === null || v === '' ? '—' : String(v);
+    }
 }
 
 export function DebugTablePage() {
@@ -126,7 +181,7 @@ export function DebugTablePage() {
                                     key={col.key}
                                     className="wg-dbg-th"
                                     onClick={() => toggleSort(col.key)}
-                                    title={col.numeric ? '数字排序' : '字典序排序'}
+                                    title={col.kind === 'num' || col.kind === 'time' || col.kind === 'dur' || col.kind === 'pct' ? '数字排序' : '字典序排序'}
                                 >
                                     <span className="wg-dbg-th-label">{col.label}</span>
                                     <span className="wg-dbg-th-sort">
@@ -139,22 +194,36 @@ export function DebugTablePage() {
                     <tbody>
                         {rows.map((r, i) => (
                             <tr key={`${r.agent}:${r.sessionID}`} className={i % 2 === 1 ? 'zed' : ''}>
-                                <td className="wg-dbg-cell wg-dbg-agent">{r.agent}</td>
-                                <td className="wg-dbg-cell">{r.sessionName || '—'}</td>
-                                <td className="wg-dbg-cell wg-dbg-sid">
-                                    <span style={{ paddingLeft: r.depth * 14 }} />
-                                    {r.depth > 0 && '└ '}
-                                    {r.sessionID}
-                                </td>
-                                <td className="wg-dbg-cell">
-                                    <span className={`wg-dbg-dot wg-dbg-dot-${r.state}`} />
-                                    {r.state}
-                                </td>
-                                <td className="wg-dbg-cell wg-dbg-num">{formatTime(r.lastValidAt)}</td>
-                                <td className="wg-dbg-cell wg-dbg-num">{formatDuration(r.lastActivityAgo)}</td>
-                                <td className="wg-dbg-cell wg-dbg-num">{formatDuration(r.quietSeconds)}</td>
-                                <td className="wg-dbg-cell wg-dbg-num">{r.reminderedCount}</td>
-                                <td className="wg-dbg-cell">{r.lastQueryStatus ?? '—'}</td>
+                                {COLUMNS.map((col) => {
+                                    const cell = formatCell(r, col);
+                                    const cls =
+                                        col.kind === 'num' || col.kind === 'time' || col.kind === 'dur' || col.kind === 'pct'
+                                            ? 'wg-dbg-cell wg-dbg-num'
+                                            : col.kind === 'bool'
+                                              ? 'wg-dbg-cell wg-dbg-centered'
+                                              : 'wg-dbg-cell wg-dbg-txt';
+                                    if (col.key === 'agent') {
+                                        return <td key={col.key} className="wg-dbg-cell wg-dbg-agent">{cell}</td>;
+                                    }
+                                    if (col.key === 'sessionID') {
+                                        return (
+                                            <td key={col.key} className="wg-dbg-cell wg-dbg-sid">
+                                                <span style={{ paddingLeft: r.depth * 14 }} />
+                                                {r.depth > 0 && '└ '}
+                                                {cell}
+                                            </td>
+                                        );
+                                    }
+                                    if (col.key === 'state') {
+                                        return (
+                                            <td key={col.key} className={cls}>
+                                                <span className={`wg-dbg-dot wg-dbg-dot-${r.state}`} />
+                                                {cell}
+                                            </td>
+                                        );
+                                    }
+                                    return <td key={col.key} className={cls}>{cell}</td>;
+                                })}
                             </tr>
                         ))}
                     </tbody>
