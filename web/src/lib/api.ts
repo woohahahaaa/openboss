@@ -75,7 +75,7 @@ export async function resetConfig(
 }
 
 // --- Agent eye plugin -------------------------------------------------------
-// Backed by central's /api/plugin/detail and /api/plugin/install endpoints
+// Backed by center's /api/plugin/detail and /api/plugin/install endpoints
 // (being built in parallel; the frontend only calls the documented URLs).
 
 /** One step of an agent's manifest install procedure. */
@@ -159,7 +159,7 @@ export async function installPlugin(
 }
 
 // --- Session test (eye test harness) ----------------------------------------
-// Backed by central's /api/session/test/* endpoints (being built in parallel;
+// Backed by center's /api/session/test/* endpoints (being built in parallel;
 // the frontend only calls the documented URLs).
 
 /** One semantic Activity Sheet event emitted by the session under test. */
@@ -346,9 +346,9 @@ async function postSessionTestAction(
 }
 
 // --- Runtime log --------------------------------------------------------------
-// Backed by central's /api/runtime/log endpoints.
+// Backed by center's /api/runtime/log endpoints.
 
-/** One runtime event logged by the central backend (oldest first, capped at 500). */
+/** One runtime event logged by the center backend (oldest first, capped at 500). */
 export interface RuntimeLogEntry {
     id: number;
     ts: number;
@@ -393,19 +393,19 @@ export async function clearRuntimeLog(): Promise<{ ok: boolean; message: string 
 // --- Admin -------------------------------------------------------------------
 
 /**
- * POST /api/admin/restart — asks central to exit so the launcher can respawn
+ * POST /api/admin/restart — asks center to exit so the launcher can respawn
  * it. The endpoint flushes a JSON ack before calling os.Exit(0), so a 200
  * response means the request was accepted and the process is on its way down.
- * A network error here usually means central died before responding, which is
+ * A network error here usually means center died before responding, which is
  * the same outcome the caller wants — surface it as ok.
  */
-export async function restartCentral(): Promise<{ ok: boolean; message: string }> {
+export async function restartCenter(): Promise<{ ok: boolean; message: string }> {
     try {
         const res = await fetch('/api/admin/restart', { method: 'POST' });
         if (res.ok) return { ok: true, message: '重启中…' };
         return { ok: false, message: (await res.text()) || '重启失败' };
     } catch {
-        // Central may have died before answering — the restart itself still happened.
+        // Center may have died before answering — the restart itself still happened.
         return { ok: true, message: '重启中…' };
     }
 }
@@ -447,20 +447,20 @@ export async function checkAgentMd(agent: string): Promise<{ ok: boolean; messag
 }
 
 // --- EYE debug window --------------------------------------------------------
-// Backed by central's /api/debug/* endpoints (implemented in parallel; the
+// Backed by center's /api/debug/* endpoints (implemented in parallel; the
 // frontend only calls the documented URLs). Mirrors EYE/Debug.md: only EYE
-// plugin get/send actions plus the relevant Central↔EYE interaction.
+// plugin get/send actions plus the relevant Center↔EYE interaction.
 
-/** Direction of a debug event relative to the EYE/Central boundary. */
-export type DebugDirection = 'in' | 'out' | 'central';
+/** Direction of a debug event relative to the EYE/Center boundary. */
+export type DebugDirection = 'in' | 'out' | 'center';
 
-/** Event class: a protocol frame, a Central command, a result, or a debug.info message. */
+/** Event class: a protocol frame, a Center command, a result, or a debug.info message. */
 export type DebugEventKind = 'frame' | 'command' | 'result' | 'debug_info';
 
 /** Outcome of the operation the event describes; '' means none was reported. */
 export type DebugEventResult = '' | 'success' | 'failure' | 'timeout' | 'not_found';
 
-/** One captured EYE/Central debug event (bounded and sanitized by central). */
+/** One captured EYE/Center debug event (bounded and sanitized by center). */
 export interface DebugEvent {
     readonly id: number;
     readonly ts: number;
@@ -522,8 +522,8 @@ export async function setDebugEnabled(
 }
 
 // --- Global monitoring switch -------------------------------------------------
-// Backed by central's /api/monitor/* endpoints (app/monitor.go). "Global
-// monitoring" gates Central's quiet-window machinery (poll cycle + reminders);
+// Backed by center's /api/monitor/* endpoints (app/monitor.go). "Global
+// monitoring" gates Center's quiet-window machinery (poll cycle + reminders);
 // connections, the sheet and manual session-test sends are unaffected.
 
 /** GET /api/monitor/state — the current global monitoring on/off state. */
@@ -591,9 +591,9 @@ function normalizeDebugEvent(raw: unknown): DebugEvent | null {
     const o = parsed as Record<string, unknown>;
     if (typeof o.id !== 'number' || typeof o.ts !== 'number') return null;
     const direction: DebugDirection =
-        o.direction === 'in' || o.direction === 'out' || o.direction === 'central'
+        o.direction === 'in' || o.direction === 'out' || o.direction === 'center'
             ? o.direction
-            : 'central';
+            : 'center';
     const kind: DebugEventKind =
         o.kind === 'frame' || o.kind === 'command' || o.kind === 'result' || o.kind === 'debug_info'
             ? o.kind

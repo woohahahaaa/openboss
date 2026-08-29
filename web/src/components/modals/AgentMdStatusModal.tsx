@@ -11,7 +11,7 @@ export interface AgentMdStatusModalProps {
     /** Fingerprint-block state from /api/state; undefined = never checked. */
     agentMd?: AgentMdView;
     /** True when this agent's processes are all remote (LAN), so the block
-     *  cannot be inspected from Central. */
+     *  cannot be inspected from Center. */
     remote?: boolean;
     onClose: () => void;
 }

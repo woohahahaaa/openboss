@@ -17,13 +17,13 @@ import { ProcessSwitchConfirmModal } from '@/components/modals/ProcessSwitchConf
 import { Broom } from 'lucide-react';
 import { fetchConfig } from '@/lib/api';
 import {
-    useFrozenCentralState,
+    useFrozenCenterState,
     useSelection,
     listAgents,
     findProcess,
     persistSelectedView,
     snapshotForState,
-} from '@/lib/central';
+} from '@/lib/center';
 import { NotificationsProvider, useNotifications } from '@/lib/notifications';
 import { MonitorProvider } from '@/lib/monitor';
 import { useIsMobile } from '@/lib/mobile';
@@ -52,7 +52,7 @@ export function App() {
 }
 
 function AppInner() {
-    const { state, error, refresh, freezeAtSecs } = useFrozenCentralState();
+    const { state, error, refresh, freezeAtSecs } = useFrozenCenterState();
     const liveSecs = useTickSecs();
     const nowSecs = freezeAtSecs ?? liveSecs;
     const { selection, select } = useSelection(state);
@@ -262,7 +262,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                 />
             }
         >
-            {!connected && <div className="wg-banner">Central API 不可达 — 显示缓存或空数据</div>}
+            {!connected && <div className="wg-banner">Center API 不可达 — 显示缓存或空数据</div>}
             {isMobile && mobileNavOpen && (
                 <div
                     className="wg-mobile-nav-overlay"

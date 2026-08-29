@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { useCentralState } from '@/lib/central';
+import { useCenterState } from '@/lib/center';
 import type { AgentEntry, SheetNode } from '@/lib/types';
 import './debugtable.css';
 
-// Every field on SheetNode (mirrors central/internal/sheet.Node) is exposed as
+// Every field on SheetNode (mirrors center/internal/sheet.Node) is exposed as
 // a sortable column here, so the Session Sheet / debug table shows the complete
 // data the system actually stores — not just the curated subset.
 type SortKey =
@@ -142,7 +142,7 @@ function formatCell(row: Row, col: Column): string {
 }
 
 export function DebugTablePage() {
-    const { state, error, loading } = useCentralState(1000);
+    const { state, error, loading } = useCenterState(1000);
     const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
 
     const rows = useMemo(() => {
@@ -165,13 +165,13 @@ export function DebugTablePage() {
             <div className="wg-dbg-head">
         <span className="wg-dbg-title">OpenBoss session 状态表 · debug</span>
                 <span className="wg-dbg-sub">
-                    {loading ? '加载中…' : `${rows.length} session · ${error ? 'Central 不可达' : '1s 刷新'}`}
+                    {loading ? '加载中…' : `${rows.length} session · ${error ? 'Center 不可达' : '1s 刷新'}`}
                 </span>
                 <span className="wg-dbg-sort">
                     排序：{sort.key} {sort.desc ? '↓' : '↑'}
                 </span>
             </div>
-            {error && <div className="wg-dbg-banner">Central API 不可达 — 显示缓存或空数据</div>}
+            {error && <div className="wg-dbg-banner">Center API 不可达 — 显示缓存或空数据</div>}
             <div className="wg-dbg-scroll">
                 <table className="wg-dbg-table">
                     <thead>

@@ -9,12 +9,12 @@ import {
 import { Bug, Table2 } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import { Button } from '@/components/Button';
-import type { CentralState } from '@/lib/types';
+import type { CenterState } from '@/lib/types';
 import {
     fetchConfig,
     resetConfig,
     saveConfig,
-    restartCentral,
+    restartCenter,
     fetchRuntimeLog,
     clearRuntimeLog,
     type ConfigField,
@@ -24,10 +24,10 @@ import { useNotifications } from '@/lib/notifications';
 import { useMonitor } from '@/lib/monitor';
 import { LongPressButton } from '@/components/LongPressButton';
 
-type Tab = 'central' | 'config' | 'prompt' | 'runtime';
+type Tab = 'center' | 'config' | 'prompt' | 'runtime';
 
 const TABS: { id: Tab; label: string }[] = [
-    { id: 'central', label: 'Central设置' },
+    { id: 'center', label: 'Center设置' },
     { id: 'config', label: '全局变量' },
     { id: 'prompt', label: '提示语' },
     { id: 'runtime', label: '运行日志' },
@@ -111,7 +111,7 @@ function commandTokens(names: string[] | undefined): CommandToken[] {
         description:
             name === 'boss_stop'
                 ? '停止本轮静默监控。Agent 调用此工具后，中央不再向此会话发送提醒；下次用户活动自动恢复。'
-                : `系统命令 ${name}。调用后由 OpenBoss Central 处理。`,
+                : `系统命令 ${name}。调用后由 OpenBoss Center 处理。`,
     }));
 }
 
@@ -191,12 +191,12 @@ function renderHighlighted(text: string, commands: CommandToken[]): React.ReactN
 }
 
 interface SettingsModalProps {
-    state: CentralState | null;
+    state: CenterState | null;
     onClose: () => void;
 }
 
 export function SettingsModal({ state, onClose }: SettingsModalProps) {
-    const [tab, setTab] = useState<Tab>('central');
+    const [tab, setTab] = useState<Tab>('center');
     const [restarting, setRestarting] = useState(false);
     const [restartChoice, setRestartChoice] = useState(false);
     const [clearing, setClearing] = useState(false);
@@ -214,11 +214,11 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
             }).catch(() => undefined);
         }
         push({
-            text: 'Central 重启中…',
+            text: 'Center 重启中…',
             kind: 'success',
         });
-        await restartCentral();
-        // Central will exit before responding in most cases; either way we
+        await restartCenter();
+        // Center will exit before responding in most cases; either way we
         // close so the modal doesn't sit on a dead connection.
         onClose();
     };
@@ -239,8 +239,8 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
                         ))}
                     </div>
                     <div className="wg-modal-nav-pane">
-                        {tab === 'central' && (
-                            <CentralPanel
+                        {tab === 'center' && (
+                            <CenterPanel
                                 onRestart={() => setRestartChoice(true)}
                                 restarting={restarting}
                             />
@@ -254,7 +254,7 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
             {restartChoice && (
                 <div className="wg-ig-confirm-overlay" onClick={() => setRestartChoice(false)}>
                     <div className="wg-ig-confirm" onClick={(e) => e.stopPropagation()}>
-                        <div className="wg-ig-confirm-title">重启 Central</div>
+                        <div className="wg-ig-confirm-title">重启 Center</div>
                         <div className="wg-ig-confirm-msg">
                             {clearing ? '正在清空会话监控…' : '重启后现有会话监控会保留（sheet 已持久化）。请选择：'}
                         </div>
@@ -291,21 +291,21 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
     );
 }
 
-function CentralPanel({
+function CenterPanel({
     onRestart,
     restarting,
 }: {
     onRestart: () => void;
     restarting: boolean;
 }) {
-    const [centralVersion, setCentralVersion] = useState<string | null>(null);
+    const [centerVersion, setCenterVersion] = useState<string | null>(null);
     const { enabled: monitorEnabled, busy: monitorBusy, setEnabled: setMonitorEnabledState } = useMonitor();
     const { push } = useNotifications();
 
     useEffect(() => {
         let cancelled = false;
         void fetchConfig().then((snap) => {
-            if (!cancelled && snap) setCentralVersion(snap.version);
+            if (!cancelled && snap) setCenterVersion(snap.version);
         });
         return () => {
             cancelled = true;
@@ -327,14 +327,14 @@ function CentralPanel({
 
     return (
         <div>
-            <div className="wg-central-hero">
-                <span className="wg-central-hero-name">OpenBoss Central</span>
-                <span className="wg-central-hero-ver">{`v${centralVersion ?? '0.2.0'}`}</span>
+            <div className="wg-center-hero">
+                <span className="wg-center-hero-name">OpenBoss Center</span>
+                <span className="wg-center-hero-ver">{`v${centerVersion ?? '0.2.0'}`}</span>
             </div>
-            <div className="wg-central-group">
+            <div className="wg-center-group">
                 <div className="wg-section-title">工具</div>
-                <div className="wg-central-row">
-                    <div className="wg-central-cell">
+                <div className="wg-center-row">
+                    <div className="wg-center-cell">
                         <Button
                             size="md"
                             variant="default"
@@ -348,14 +348,14 @@ function CentralPanel({
                         >
                             Session Sheet
                         </Button>
-                        <span className="wg-central-hint">会话活动总表（新窗口）</span>
+                        <span className="wg-center-hint">会话活动总表（新窗口）</span>
                     </div>
-                    <div className="wg-central-cell">
+                    <div className="wg-center-cell">
                         <Button
                             size="md"
                             variant="default"
                             width="full"
-                            title="Debug Console：Central ↔ EYE 调试事件实时查看（新窗口）"
+                            title="Debug Console：Center ↔ EYE 调试事件实时查看（新窗口）"
                             ariaLabel="打开 Debug Console"
                             onClick={() => {
                                 window.open('/debug/console', '_blank', 'width=1400,height=900');
@@ -364,13 +364,13 @@ function CentralPanel({
                         >
                             Debug Console
                         </Button>
-                        <span className="wg-central-hint">Central ↔ EYE 调试事件实时查看（新窗口）</span>
+                        <span className="wg-center-hint">Center ↔ EYE 调试事件实时查看（新窗口）</span>
                     </div>
                 </div>
             </div>
-            <div className="wg-central-group">
+            <div className="wg-center-group">
                 <div className="wg-section-title">系统操作</div>
-                <div className="wg-central-row">
+                <div className="wg-center-row">
                     <Button
                         size="md"
                         variant="default"
@@ -383,7 +383,7 @@ function CentralPanel({
                         强制刷新 UI
                     </Button>
                 </div>
-                <div className="wg-central-row">
+                <div className="wg-center-row">
                     <Button
                         size="md"
                         variant={monitorEnabled ? 'danger' : 'warning'}
@@ -392,8 +392,8 @@ function CentralPanel({
                             monitorEnabled === null
                                 ? '全局监控状态加载中…'
                                 : monitorEnabled
-                                  ? '关闭后 Central 停止静默监控（轮询与静默提醒），连接、表格、手动测试不受影响'
-                                  : '开启后 Central 恢复静默监控（轮询与静默提醒）'
+                                  ? '关闭后 Center 停止静默监控（轮询与静默提醒），连接、表格、手动测试不受影响'
+                                  : '开启后 Center 恢复静默监控（轮询与静默提醒）'
                         }
                         onClick={() => void handleToggleMonitor()}
                         disabled={monitorEnabled === null || monitorBusy}
@@ -413,7 +413,7 @@ function CentralPanel({
                         onClick={onRestart}
                         disabled={restarting}
                     >
-                        {restarting ? '重启中…' : '重启 central'}
+                        {restarting ? '重启中…' : '重启 center'}
                     </Button>
                 </div>
             </div>
@@ -496,9 +496,9 @@ function ConfigPanel() {
             out[f.key] = v;
         }
         const err = await saveConfig(out);
-        setMsg(err ? `保存失败: ${err}` : '已保存（重启 central 后生效）');
+        setMsg(err ? `保存失败: ${err}` : '已保存（重启 center 后生效）');
         push({
-            text: err ? `配置保存失败：${err}` : '配置已保存（重启 central 后生效）',
+            text: err ? `配置保存失败：${err}` : '配置已保存（重启 center 后生效）',
             kind: err ? 'error' : 'success',
         });
     };
@@ -616,7 +616,7 @@ const PROMPT_TABS: Array<{ id: PromptTab; label: string }> = [
     { id: 'agentmd', label: 'Agent.md 全局提示' },
 ];
 
-function PromptPanel({ state }: { state: CentralState | null }) {
+function PromptPanel({ state }: { state: CenterState | null }) {
     const { push } = useNotifications();
     const [promptTab, setPromptTab] = useState<PromptTab>('monitor');
     const [text, setText] = useState<string | null>(null);
@@ -662,9 +662,9 @@ function PromptPanel({ state }: { state: CentralState | null }) {
     const handleSave = async () => {
         if (text === null || progressText === null || agentMdText === null) return;
         const err = await saveConfig(undefined, text, progressText, agentMdText);
-        setMsg(err ? `保存失败: ${err}` : '已保存（重启 central 后生效）');
+        setMsg(err ? `保存失败: ${err}` : '已保存（重启 center 后生效）');
         push({
-            text: err ? `提示语保存失败：${err}` : '提示语已保存（重启 central 后生效）',
+            text: err ? `提示语保存失败：${err}` : '提示语已保存（重启 center 后生效）',
             kind: err ? 'error' : 'success',
         });
     };
@@ -716,7 +716,7 @@ function PromptPanel({ state }: { state: CentralState | null }) {
                     {monitorTab ? (
                         '每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义。系统命令（如 boss_stop）会自动以标签样式高亮，便于检查拼写。'
                     ) : progressTab ? (
-                        '主会话距上次 boss_progress 汇报超过设定间隔时，Central 按此文案向会话注入进度提醒。变量如 %min 会被替换为实际分钟数。系统命令会自动以标签样式高亮。'
+                        '主会话距上次 boss_progress 汇报超过设定间隔时，Center 按此文案向会话注入进度提醒。变量如 %min 会被替换为实际分钟数。系统命令会自动以标签样式高亮。'
                     ) : (
                         '这份文案会在插件安装时，以及点击侧边栏红色修复图标时，被写入各 Agent 的 AGENTS.md 文件顶部，位于 [openboss]:start / [openboss]:end 指纹之间，让会话一开始 Agent 就知道 OpenBoss 的作用。修改这里保存后，可在侧边栏重新推送。'
                     )}

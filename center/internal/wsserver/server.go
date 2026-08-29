@@ -1,0 +1,2415 @@
+// Package wsserver implements the WOGO Center WebSocket endpoint that Eye
+// connects to. Exactly one eye connection is served at a time: when a second
+// eye registers, the duplicate is recorded so the app can surface the
+// design-mandated error page.
+//
+// The server also serves request/response correlation for the Center → Eye
+// query frames (oc.session.get, oc.status.get, oc.session.list) and the
+// 30-second heartbeat lease that reaps a silent connection.
+package wsserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
+
+	"github.com/woohahahaaa/wogo/center/internal/activitylog"
+	"github.com/woohahahaaa/wogo/center/internal/debuglog"
+	"github.com/woohahahaaa/wogo/center/internal/pluginpolicy"
+	"github.com/woohahahaaa/wogo/center/internal/port"
+	"github.com/woohahahaaa/wogo/center/internal/protocol"
+)
+
+const (
+	// eyePath is the only accepted upgrade path.
+	eyePath = "/eye"
+	// heartbeatLease is how long a connection may stay silent before it is reaped.
+	heartbeatLease = 30 * time.Second
+	// leaseTick is how often the reaper checks the lease.
+	leaseTick = 5 * time.Second
+	// writeTimeout bounds a single frame write.
+	writeTimeout = 10 * time.Second
+	// shutdownTimeout bounds the graceful HTTP shutdown.
+	shutdownTimeout = 5 * time.Second
+)
+
+// ErrNoPairedEye is returned when an operation needs an eye but none is connected.
+var ErrNoPairedEye = errors.New("wsserver: no eye connected")
+
+var errRequestSend = errors.New("wsserver: request send failed")
+
+// Config carries the listen port and the event callbacks the app installs.
+// Every callback is optional; nil callbacks are skipped.
+type Config struct {
+	// Port is the TCP port to listen on; 0 allocates a free loopback port.
+	Port int
+	// ListenAddr, when non-empty, overrides Port: the server binds this full
+	// "host:port" address (e.g. "0.0.0.0:28003") instead of a loopback port.
+	// This lets the app expose the web front-end and /api beyond localhost.
+	ListenAddr string
+	// OnRegister fires after an eye completes registration.
+	OnRegister func(protocol.RegisterPayload)
+	// OnUnregister fires when an eye explicitly unregisters.
+	OnUnregister func(protocol.UnregisterPayload)
+	// OnActive fires for every observed session activity event. The second
+	// argument is the agent software name of the reporting eye.
+	OnActive func(protocol.ActivePayload, string)
+	// OnStop fires when a session reports itself stopped.
+	OnStop func(protocol.StopPayload)
+	// OnAbort fires when Eye observes a native session interruption.
+	OnAbort func(protocol.AbortEventPayload)
+	// OnIdle fires when Eye observes a completed session run waiting for input.
+	OnIdle func(protocol.IdleEventPayload)
+	// OnDeleted fires when Eye observes that the Agent deleted a session.
+	OnDeleted func(protocol.DeletedEventPayload)
+	// OnCommand fires for user-typed slash-command invocations.
+	OnCommand func(protocol.CommandPayload)
+	// OnSessionInfo fires when the eye reports a session's title. Unlike
+	// stateful events it is accepted from any connected eye: a name is a
+	// fact about the session, not about the process being monitored.
+	OnSessionInfo func(protocol.SessionInfoPayload)
+	// OnSystemNotice fires when the eye reports a system-level notice
+	// surfaced in the session (e.g. an error).
+	OnSystemNotice func(protocol.SystemNoticePayload)
+	// OnWaitingDecision fires when the eye reports the session is waiting on
+	// a user decision (authorization / question).
+	OnWaitingDecision func(protocol.WaitingDecisionPayload)
+	// OnBoss fires when the boss custom tool sets a quiet threshold.
+	OnBoss func(protocol.BossToolPayload)
+	// OnBossStop fires when the boss_stop custom tool is invoked.
+	OnBossStop func(protocol.BossStopToolPayload)
+	// OnBossProgress fires when the boss_progress custom tool reports the
+	// agent's own progress estimate (percent + remaining seconds).
+	OnBossProgress func(protocol.BossProgressToolPayload)
+	// OnInboundFrame fires for EVERY inbound frame at the very top of
+	// dispatch, before any selection gate or business handling — the same
+	// vantage point as debug capture. It lets the app record "Center
+	// received this event" for the activity log even when a later gate
+	// (e.g. isSelectedConn) drops the frame's business handling.
+	OnInboundFrame func(env protocol.Envelope)
+	// OnError fires for error frames reported by the eye.
+	OnError func(protocol.ErrorPayload)
+	// OnMessageReceipt fires when Center receives a SendMessageAck from an
+	// eye, confirming it actually injected a send.message frame, attributed
+	// by taskID + type.
+	OnMessageReceipt func(sessionID, taskID, messageType, eyeInstanceID string)
+	// OnAbortReceipt fires when Center receives an AbortAck from an eye,
+	// confirming it actually executed the abort. Same non-deduping contract as
+	// OnRemindReceipt.
+	OnAbortReceipt func(sessionID, requestID, eyeInstanceID string)
+	// OnAgentMdSetAck fires when Center receives an agent.md.set.ack from an
+	// eye, confirming it wrote (or refused) the AGENTS.md fingerprint block.
+	OnAgentMdSetAck func(agent string, p protocol.AgentMdSetAckPayload)
+	// OnAgentMdCheckAck fires when Center receives an agent.md.check.ack from
+	// an eye, reporting the fingerprint block state. The agent attribute lets
+	// Center attribute the state without relying on the eye instance id.
+	OnAgentMdCheckAck func(agent string, p protocol.AgentMdCheckAckPayload)
+	// OnDuplicate fires when a second eye of the same agent registers.
+	OnDuplicate func(previous, incoming protocol.RegisterPayload)
+	// OnDisconnect fires when an eye connection is torn down.
+	OnDisconnect             func()
+	SessionEyePairTimeoutSec int
+	EyeIdleEvictionSec       int
+	OnPairedEyeActivity      func(PairedEyeActivity)
+
+	// DebugLog, when non-nil, receives opt-in debug observations (EYE/Debug.md):
+	// inbound EYE frames, outbound command routing, and command
+	// results/receipts/timeouts. The log's Append is non-blocking and capture
+	// is disabled by default, so business handling is never changed or
+	// deferred.
+	DebugLog *debuglog.Log
+
+	// AuthToken is the shared OpenBoss plugin auth token. When non-empty every
+	// register frame must carry it (payload.token == AuthToken); an eye that
+	// registers without it or with a wrong one is rejected with an
+	// "auth.rejected" error frame and its connection is closed before it ever
+	// becomes active. Empty disables the check, keeping unconfigured servers
+	// and existing tests byte-for-byte compatible.
+	AuthToken string
+
+	// Policy is the sealed plugin identity/version compatibility policy
+	// (pluginpolicy). When non-nil every register frame is checked after the
+	// auth gate: the payload name must exactly equal policy.Name and its
+	// version must not be below policy.MinCompatible; a mismatch is refused
+	// with an "identity.mismatch" or "version.incompatible" error frame and
+	// the connection is closed before it ever becomes active. Nil disables the
+	// check, keeping unconfigured servers and existing tests byte-for-byte
+	// compatible.
+	Policy *pluginpolicy.Policy
+}
+
+type PairedEyeActivity struct {
+	SessionID string
+	Action    string
+	Result    string
+	Detail    string
+	PairedEye activitylog.PairedEyeSnapshot
+}
+
+// conn is a single live eye connection.
+type conn struct {
+	ws    *websocket.Conn
+	name  string
+	agent string // agent software name from the register payload
+
+	register *protocol.RegisterPayload
+	location string
+
+	mu            sync.Mutex
+	lastHeartbeat time.Time
+	closed        bool
+}
+
+type observedEvent struct {
+	conn            *conn
+	sequence        uint64
+	observedAt      time.Time
+	kind            string
+	active          protocol.ActivePayload
+	stop            protocol.StopPayload
+	abort           protocol.AbortEventPayload
+	idle            protocol.IdleEventPayload
+	deleted         protocol.DeletedEventPayload
+	command         protocol.CommandPayload
+	boss            protocol.BossToolPayload
+	bossStop        protocol.BossStopToolPayload
+	systemNotice    protocol.SystemNoticePayload
+	waitingDecision protocol.WaitingDecisionPayload
+}
+
+type pairedEyeState struct {
+	pairedEye           *conn
+	pairedEyeObservedAt time.Time
+	disconnectedAt      time.Time
+	latestByEye         map[*conn]observedEvent
+	firstSeenByEye      map[*conn]time.Time
+}
+
+// touch records heartbeat (or any traffic) activity.
+func (c *conn) touch() {
+	c.mu.Lock()
+	c.lastHeartbeat = time.Now()
+	c.mu.Unlock()
+}
+
+// expired reports whether the heartbeat lease has run out.
+func (c *conn) expired(now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return now.Sub(c.lastHeartbeat) > heartbeatLease
+}
+
+// send writes one frame; concurrent callers are serialised.
+func (c *conn) send(env protocol.Envelope) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return ErrNoPairedEye
+	}
+	if err := c.ws.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
+		return fmt.Errorf("wsserver: set write deadline: %w", err)
+	}
+	if err := c.ws.WriteJSON(env); err != nil {
+		return fmt.Errorf("wsserver: write frame %s: %w", env.Type, err)
+	}
+	return nil
+}
+
+// close tears the socket down; safe to call more than once.
+func (c *conn) close() error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil
+	}
+	c.closed = true
+	c.mu.Unlock()
+	return c.ws.Close()
+}
+
+// Server is the WOGO Center WebSocket endpoint.
+type Server struct {
+	cfg      Config
+	upgrader websocket.Upgrader
+
+	mu       sync.RWMutex
+	active   map[string][]*conn // agent name -> its eye connections (one per workspace)
+	dupCount int
+	// selectedProcess holds the agent process PID (the eye PID, since
+	// eyes run in-process inside the agent) that the poller and other
+	// subsystems should target, keyed by agent. 0 means no selection.
+	selectedProcess map[string]int
+	pending         map[string]pendingRequest
+	boundPrt        int
+
+	// pairedEyeMu guards sessionPairedEye: sessionID -> the eye connection that
+	// last reported activity for that session. Reminders/aborts are routed to
+	// that single eye so a multi-workspace process does not inject one
+	// reminder N times (every workspace eye shares the same session store).
+	pairedEyeMu      sync.Mutex
+	sessionPairedEye map[string]*conn
+	// sessionDir records the workspace directory each session belongs to (from
+	// the latest event frame), so a reminder can be routed to the exact eye
+	// that serves the session even when no paired eye connection is currently known.
+	sessionDir map[string]string
+	// sessionAgent records the agent that reported each session (from eye
+	// events or agent-native hooks), so frames can fall back to that agent's
+	// eyes when no paired eye or directory route exists.
+	sessionAgent    map[string]string
+	pairedEyeStates map[string]*pairedEyeState
+	observationSeq  uint64
+	now             func() time.Time
+
+	// httpRoutes are extra HTTP handlers (e.g. the TUI-client /api routes)
+	// registered via RegisterHandler before Run. Served on the same listener
+	// as the eye WebSocket endpoint.
+	httpRoutes []httpRoute
+}
+
+type pendingRequest struct {
+	ch   chan protocol.Envelope
+	conn *conn
+}
+
+// httpRoute is one extra HTTP handler registered on the server's mux.
+type httpRoute struct {
+	pattern string
+	handler http.HandlerFunc
+}
+
+// New constructs a Server from cfg. Call Run to bind and serve.
+func New(cfg Config) *Server {
+	if cfg.SessionEyePairTimeoutSec == 0 {
+		cfg.SessionEyePairTimeoutSec = 60
+	}
+	if cfg.EyeIdleEvictionSec == 0 {
+		cfg.EyeIdleEvictionSec = 60
+	}
+	return &Server{
+		cfg: cfg,
+		upgrader: websocket.Upgrader{
+			CheckOrigin: func(*http.Request) bool { return true },
+		},
+		active:           make(map[string][]*conn),
+		selectedProcess:  make(map[string]int),
+		pending:          make(map[string]pendingRequest),
+		sessionPairedEye: make(map[string]*conn),
+		sessionDir:       make(map[string]string),
+		sessionAgent:     make(map[string]string),
+		pairedEyeStates:  make(map[string]*pairedEyeState),
+		boundPrt:         cfg.Port,
+		now:              time.Now,
+	}
+}
+
+// RegisterHandler adds an HTTP handler (e.g. a TUI-client API route) to the
+// server's mux. Must be called before Run.
+func (s *Server) RegisterHandler(pattern string, h http.HandlerFunc) {
+	s.httpRoutes = append(s.httpRoutes, httpRoute{pattern: pattern, handler: h})
+}
+
+// Handler returns the HTTP handler used by Run. It is useful to embed the
+// server in an existing listener and to exercise registered HTTP routes.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc(eyePath, s.handleEye)
+	for _, route := range s.httpRoutes {
+		mux.HandleFunc(route.pattern, route.handler)
+	}
+	return withCORS(mux)
+}
+
+// Run binds the listener and serves until ctx is cancelled.
+func (s *Server) Run(ctx context.Context) error {
+	ln, err := s.listen()
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	if addr, ok := ln.Addr().(*net.TCPAddr); ok {
+		s.boundPrt = addr.Port
+	}
+	s.mu.Unlock()
+
+	srv := &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.Serve(ln) }()
+
+	go s.reapExpired(ctx)
+
+	select {
+	case <-ctx.Done():
+		shutCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		if err := srv.Shutdown(shutCtx); err != nil {
+			return fmt.Errorf("wsserver: shutdown: %w", err)
+		}
+		s.dropAll("server stopping")
+		return ctx.Err()
+	case err := <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return fmt.Errorf("wsserver: serve: %w", err)
+	}
+}
+
+// listen binds cfg.Port, or cfg.ListenAddr when set, or a dynamic loopback
+// port when Port is zero.
+func (s *Server) listen() (net.Listener, error) {
+	if s.cfg.ListenAddr != "" {
+		return net.Listen("tcp", s.cfg.ListenAddr)
+	}
+	if s.cfg.Port > 0 {
+		return port.Listen(s.cfg.Port)
+	}
+	return port.AllocateListener()
+}
+
+// Addr returns the bound TCP port, or the configured port before Run.
+func (s *Server) Addr() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.boundPrt
+}
+
+// IsConnected reports whether at least one eye is currently registered.
+func (s *Server) IsConnected() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.active) > 0
+}
+
+// Eyes returns the agent names of the currently connected eyes.
+func (s *Server) Eyes() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]string, 0, len(s.active))
+	for agent := range s.active {
+		out = append(out, agent)
+	}
+	return out
+}
+
+// SystemToolNames returns the deduped "tools.*" names (without the "tools."
+// prefix) declared across all connected eyes' abilities — the real tool names
+// the agents can call (e.g. boss_stop, boss_progress). Used to render
+// %boss_stop% in reminder templates and to drive the UI's command-tag
+// recognition, so renaming a tool in the plugin code propagates everywhere
+// without a hardcoded string. Falls back to ["boss_stop"] when nothing is
+// connected yet.
+func (s *Server) SystemToolNames() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	seen := make(map[string]bool)
+	var out []string
+	for _, list := range s.active {
+		for _, c := range list {
+			if c.register == nil {
+				continue
+			}
+			for _, a := range c.register.Abilities {
+				name, ok := strings.CutPrefix(a, "tools.")
+				if !ok || name == "" || seen[name] {
+					continue
+				}
+				seen[name] = true
+				out = append(out, name)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return []string{"boss_stop"}
+	}
+	return out
+}
+
+// EyeSummary holds the TUI-renderable info for one eye connection.
+type EyeSummary struct {
+	Agent         string                `json:"agent"`
+	EyeID         string                `json:"eyeID"`
+	HostID        string                `json:"hostID"`
+	GroupID       string                `json:"groupID"`
+	GroupingMode  protocol.GroupingMode `json:"groupingMode"`
+	PID           int                   `json:"pid"`
+	ParentPID     int                   `json:"parentPID"`
+	Project       string                `json:"project"`
+	Directory     string                `json:"directory"`
+	Version       string                `json:"version"`
+	StartedAtMs   int64                 `json:"startedAtMs"`
+	Location      string                `json:"location"`
+	LocationLabel string                `json:"locationLabel"`
+}
+
+// EyeSessionSummary is one connected eye together with the sessions Center
+// currently routes through it. A non-empty SessionIDs slice means this eye is
+// active in the product sense: it is serving at least one real session.
+type EyeSessionSummary struct {
+	Eye                EyeSummary `json:"eye"`
+	SessionIDs         []string   `json:"sessionIDs"`
+	PairedSessionIDs   []string   `json:"pairedSessionIDs"`
+	ObservedSessionIDs []string   `json:"observedSessionIDs,omitempty"`
+	AdminSessionIDs    []string   `json:"adminSessionIDs,omitempty"`
+	FirstSeenAt        time.Time  `json:"firstSeenAt,omitempty"`
+	LastSeenAt         time.Time  `json:"lastSeenAt,omitempty"`
+	IsPaired           bool       `json:"isPaired"`
+}
+
+// ProcessSummary holds the TUI-renderable info for one agent process: the
+// agent process PID (process.pid of the eye, which runs in-process inside
+// the agent) shared by one or more workspace eyes. Version is the eye
+// version reported by the process's eyes (first non-empty); different
+// processes of the same agent may run different eye versions.
+type ProcessSummary struct {
+	Agent        string                `json:"agent"`
+	PID          int                   `json:"pid"`
+	HostID       string                `json:"hostID"`
+	GroupID      string                `json:"groupID"`
+	GroupingMode protocol.GroupingMode `json:"groupingMode"`
+	EyeCount     int                   `json:"eyeCount"`
+	StartedAtMs  int64                 `json:"startedAtMs"`
+	Version      string                `json:"version"`
+	// Local reports whether the PID is a live process on this host. Eyes
+	// connecting from another machine (ListenAddr beyond loopback) report a
+	// PID that does not exist locally.
+	Local         bool   `json:"local"`
+	Location      string `json:"location"`
+	LocationLabel string `json:"locationLabel"`
+}
+
+// RuntimeGroupSummary identifies one independently selectable agent runtime.
+type RuntimeGroupSummary struct {
+	HostID       string                `json:"hostID"`
+	GroupID      string                `json:"groupID"`
+	GroupingMode protocol.GroupingMode `json:"groupingMode"`
+	SelectedPID  int                   `json:"selectedPID,omitempty"`
+}
+
+// isLocalProcess probes whether pid belongs to a live process on this host.
+// Signal 0 never delivers a signal: nil means the process exists, EPERM means
+// it exists but belongs to another user, ESRCH means no such process.
+func isLocalProcess(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// ActiveProcesses returns the distinct agent processes (eye PIDs) for the
+// agent, sorted by PID descending (newest first). Each entry carries how many
+// workspace eyes it hosts.
+func (s *Server) ActiveProcesses(agent string) []ProcessSummary {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return processListLocked(s.active[agent], agent)
+}
+
+// ActiveRuntimeGroups returns each independently selectable runtime for agent.
+func (s *Server) ActiveRuntimeGroups(agent string) []RuntimeGroupSummary {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	groups := make(map[string]RuntimeGroupSummary)
+	for _, c := range s.active[agent] {
+		if c.register == nil {
+			continue
+		}
+		groupID := connectionGroupID(c)
+		selectedPID := s.selectedProcess[selectionKey(agent, groupID)]
+		if groupingMode(c) == protocol.GroupingModeByHost {
+			selectedPID = 0
+		}
+		groups[groupID] = RuntimeGroupSummary{
+			HostID:       string(c.register.HostID),
+			GroupID:      groupID,
+			GroupingMode: groupingMode(c),
+			SelectedPID:  selectedPID,
+		}
+	}
+	out := make([]RuntimeGroupSummary, 0, len(groups))
+	for _, group := range groups {
+		out = append(out, group)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].GroupID < out[j].GroupID })
+	return out
+}
+
+// processListLocked groups the connections of one agent by eye PID (the
+// agent process itself, since eyes run in-process). Caller holds s.mu
+// (read).
+func processListLocked(list []*conn, agent string) []ProcessSummary {
+	byPID := make(map[string]ProcessSummary)
+	for _, c := range list {
+		if c.register == nil {
+			continue
+		}
+		pp := int(c.register.EyeProcessId)
+		if pp <= 0 {
+			// No eye PID reported; fall back to the parent PID so the
+			// process still shows up in the picker.
+			pp = int(c.register.ParentProcessId)
+		}
+		location := normalizeLocation(c.location)
+		groupID := connectionGroupID(c)
+		mode := groupingMode(c)
+		key := groupID
+		if mode == protocol.GroupingModeByProcess {
+			key = fmt.Sprintf("%s\x00%d", groupID, pp)
+		}
+		ps := byPID[key]
+		ps.Agent = agent
+		if mode == protocol.GroupingModeByProcess {
+			ps.PID = pp
+		}
+		ps.HostID = string(c.register.HostID)
+		ps.GroupID = groupID
+		ps.GroupingMode = mode
+		ps.EyeCount++
+		ps.Local = mode == protocol.GroupingModeByProcess && isLocalProcess(pp)
+		ps.Location = location
+		ps.LocationLabel = locationLabel(c.location)
+		if c.register.StartedAtUnixMs > ps.StartedAtMs {
+			ps.StartedAtMs = c.register.StartedAtUnixMs
+		}
+		if ps.Version == "" {
+			ps.Version = c.register.Version
+		}
+		byPID[key] = ps
+	}
+	out := make([]ProcessSummary, 0, len(byPID))
+	for _, ps := range byPID {
+		out = append(out, ps)
+	}
+	for i := 0; i < len(out); i++ {
+		for j := i + 1; j < len(out); j++ {
+			if out[j].PID > out[i].PID {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+	}
+	return out
+}
+
+// ActiveEyes returns every connected eye across all agents, order by
+// agent then pid descending (newest first).
+func (s *Server) ActiveEyes() []EyeSummary {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []EyeSummary
+	for agent, list := range s.active {
+		for _, c := range list {
+			if c.register == nil {
+				continue
+			}
+			out = append(out, EyeSummary{
+				Agent:         agent,
+				EyeID:         summaryEyeID(c.register),
+				HostID:        string(c.register.HostID),
+				GroupID:       connectionGroupID(c),
+				GroupingMode:  groupingMode(c),
+				PID:           int(c.register.EyeProcessId),
+				ParentPID:     int(c.register.ParentProcessId),
+				Project:       c.register.Project,
+				Directory:     c.register.Directory,
+				Version:       c.register.Version,
+				StartedAtMs:   c.register.StartedAtUnixMs,
+				Location:      normalizeLocation(c.location),
+				LocationLabel: locationLabel(c.location),
+			})
+		}
+	}
+	// Sort by pid descending (newest first).
+	for i := 0; i < len(out); i++ {
+		for j := i + 1; j < len(out); j++ {
+			if out[j].PID > out[i].PID {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+	}
+	return out
+}
+
+// ActiveEyesForAgent returns every connected eye for one agent, including
+// its exact host and grouping identity.
+func (s *Server) ActiveEyesForAgent(agent string) []EyeSummary {
+	eyes := s.ActiveEyes()
+	out := make([]EyeSummary, 0, len(eyes))
+	for _, eye := range eyes {
+		if eye.Agent == agent {
+			out = append(out, eye)
+		}
+	}
+	return out
+}
+
+// PairedEyeCount returns the number of currently connected eyes for agent
+// that are the recorded routing peer of at least one session. This is
+// deliberately different from the selected-process count: a selected eye may
+// have no session pair, while a paired eye proves Center has a real
+// bidirectional session route through it.
+func (s *Server) PairedEyeCount(agent string) int {
+	s.pairedEyeMu.Lock()
+	paired := make(map[*conn]struct{})
+	for _, eye := range s.sessionPairedEye {
+		if eye != nil && eye.agent == agent {
+			paired[eye] = struct{}{}
+		}
+	}
+	s.pairedEyeMu.Unlock()
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	active := make(map[*conn]struct{}, len(s.active[agent]))
+	for _, eye := range s.active[agent] {
+		active[eye] = struct{}{}
+	}
+	count := 0
+	for eye := range paired {
+		if _, ok := active[eye]; ok {
+			count++
+		}
+	}
+	return count
+}
+
+// PairedSessionsForAgent returns every currently connected eye for agent and
+// the session IDs whose bidirectional route currently terminates at that eye.
+// It intentionally includes idle eyes with an empty list so the UI can show
+// the meaningful active/total EYE fraction without conflating it with process
+// selection.
+func (s *Server) PairedSessionsForAgent(agent string) []EyeSessionSummary {
+	s.pairedEyeMu.Lock()
+	pairs := make(map[*conn][]string)
+	observed := make(map[*conn][]string)
+	firstSeen := make(map[*conn]time.Time)
+	lastSeen := make(map[*conn]time.Time)
+	now := s.now()
+	for sessionID, eye := range s.sessionPairedEye {
+		if eye != nil && eye.agent == agent {
+			pairs[eye] = append(pairs[eye], sessionID)
+		}
+	}
+	for sessionID, state := range s.pairedEyeStates {
+		for eye, event := range state.latestByEye {
+			if eye.agent != agent || now.Sub(event.observedAt) >= time.Duration(s.cfg.EyeIdleEvictionSec)*time.Second {
+				continue
+			}
+			observed[eye] = append(observed[eye], sessionID)
+			if firstSeen[eye].IsZero() || state.firstSeenByEye[eye].Before(firstSeen[eye]) {
+				firstSeen[eye] = state.firstSeenByEye[eye]
+			}
+			if event.observedAt.After(lastSeen[eye]) {
+				lastSeen[eye] = event.observedAt
+			}
+		}
+	}
+	s.pairedEyeMu.Unlock()
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]EyeSessionSummary, 0, len(s.active[agent]))
+	for _, eye := range s.active[agent] {
+		if eye.register == nil {
+			continue
+		}
+		ids := pairs[eye]
+		if ids == nil {
+			ids = []string{}
+		}
+		sort.Strings(ids)
+		observedIDs := observed[eye]
+		sort.Strings(observedIDs)
+		adminIDs := make([]string, 0, len(observedIDs))
+		for _, sessionID := range observedIDs {
+			if !containsString(ids, sessionID) {
+				adminIDs = append(adminIDs, sessionID)
+			}
+		}
+		out = append(out, EyeSessionSummary{
+			Eye: EyeSummary{
+				Agent:         agent,
+				EyeID:         summaryEyeID(eye.register),
+				HostID:        string(eye.register.HostID),
+				GroupID:       connectionGroupID(eye),
+				GroupingMode:  groupingMode(eye),
+				PID:           int(eye.register.EyeProcessId),
+				ParentPID:     int(eye.register.ParentProcessId),
+				Project:       eye.register.Project,
+				Directory:     eye.register.Directory,
+				Version:       eye.register.Version,
+				StartedAtMs:   eye.register.StartedAtUnixMs,
+				Location:      normalizeLocation(eye.location),
+				LocationLabel: locationLabel(eye.location),
+			},
+			SessionIDs:         ids,
+			PairedSessionIDs:   ids,
+			ObservedSessionIDs: observedIDs,
+			AdminSessionIDs:    adminIDs,
+			FirstSeenAt:        firstSeen[eye], LastSeenAt: lastSeen[eye], IsPaired: len(ids) > 0,
+		})
+	}
+	return out
+}
+
+// SelectProcess sets the selected agent process for an agent. The caller
+// provides the agent process PID (the eye PID, since eyes run
+// in-process) to select. Returns false when no eye of that process is
+// connected.
+func (s *Server) SelectProcess(agent string, pid int) bool {
+	return s.SelectProcessInGroup(agent, "local", pid)
+}
+
+func (s *Server) SelectProcessInGroup(agent, location string, pid int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list, ok := s.active[agent]
+	if !ok {
+		return false
+	}
+	for _, c := range list {
+		if c.register != nil && connectionGroupID(c) == normalizeLocation(location) && (groupingMode(c) == protocol.GroupingModeByHost || connectionProcessPID(c) == pid) {
+			if groupingMode(c) == protocol.GroupingModeByHost {
+				s.selectedProcess[selectionKey(agent, location)] = 1
+				s.clearPairedEyesInGroupLocked(agent, location, 1)
+				return true
+			}
+			s.selectedProcess[selectionKey(agent, location)] = pid
+			s.clearPairedEyesInGroupLocked(agent, location, pid)
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) clearPairedEyesInGroupLocked(agent, location string, selectedPID int) {
+	s.pairedEyeMu.Lock()
+	defer s.pairedEyeMu.Unlock()
+	for id, pairedEye := range s.sessionPairedEye {
+		if pairedEye != nil && pairedEye.agent == agent && connectionGroupID(pairedEye) == normalizeLocation(location) && groupingMode(pairedEye) == protocol.GroupingModeByProcess && connectionProcessPID(pairedEye) != selectedPID {
+			delete(s.sessionPairedEye, id)
+		}
+	}
+}
+
+func (s *Server) ClearProcessSelection(agent string) {
+	s.ClearProcessSelectionInGroup(agent, "local")
+}
+
+func (s *Server) ClearProcessSelectionInGroup(agent, location string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.selectedProcess, selectionKey(agent, location))
+}
+
+// SelectedProcess returns the currently selected agent process for the agent:
+// its process PID and the list of eye connections that belong to it.
+func (s *Server) SelectedProcess(agent string) (int, []EyeSummary) {
+	return s.SelectedProcessInGroup(agent, "local")
+}
+
+func (s *Server) SelectedProcessInGroup(agent, location string) (int, []EyeSummary) {
+	selPID := s.resolveSelectionLocked(agent, location)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	list := s.active[agent]
+	var eyes []EyeSummary
+	for _, c := range list {
+		if c.register == nil {
+			continue
+		}
+		pp := int(c.register.EyeProcessId)
+		if pp <= 0 {
+			pp = int(c.register.ParentProcessId)
+		}
+		if connectionGroupID(c) != normalizeLocation(location) || (groupingMode(c) == protocol.GroupingModeByProcess && pp != selPID) {
+			continue
+		}
+		eyes = append(eyes, EyeSummary{
+			Agent:        agent,
+			EyeID:        summaryEyeID(c.register),
+			HostID:       string(c.register.HostID),
+			GroupID:      connectionGroupID(c),
+			GroupingMode: groupingMode(c),
+			PID:          int(c.register.EyeProcessId),
+			ParentPID:    int(c.register.ParentProcessId),
+			Project:      c.register.Project,
+			Directory:    c.register.Directory,
+			Version:      c.register.Version,
+			StartedAtMs:  c.register.StartedAtUnixMs,
+			Location:     c.location, LocationLabel: locationLabel(c.location),
+		})
+	}
+	if len(eyes) > 0 && groupingModeForList(eyes) == protocol.GroupingModeByHost {
+		return 0, eyes
+	}
+	return selPID, eyes
+}
+
+// resolveSelectionLocked returns the selected process PID for the group,
+// defaulting to the newest process (highest PID) of that group when nothing
+// was selected or the selected one vanished. The fallback is persisted so the
+// UI always has a monitored process per agent group.
+func (s *Server) resolveSelectionLocked(agent, location string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list, ok := s.active[agent]
+	if !ok || len(list) == 0 {
+		return 0
+	}
+	location = normalizeLocation(location)
+	selPID := s.selectedProcess[selectionKey(agent, location)]
+	if selPID > 0 && hasProcessInGroupLocked(list, location, selPID) {
+		return selPID
+	}
+	for _, p := range processListLocked(list, agent) {
+		if p.GroupID == location {
+			if p.GroupingMode == protocol.GroupingModeByHost {
+				s.selectedProcess[selectionKey(agent, location)] = 1
+				return 1
+			}
+			s.selectedProcess[selectionKey(agent, location)] = p.PID
+			return p.PID
+		}
+	}
+	return 0
+}
+
+// hasProcessLocked reports whether any connection of the list belongs to the
+// given agent process PID. Caller holds s.mu (read).
+func hasProcessLocked(list []*conn, pid int) bool {
+	for _, c := range list {
+		if c.register == nil {
+			continue
+		}
+		pp := int(c.register.EyeProcessId)
+		if pp <= 0 {
+			pp = int(c.register.ParentProcessId)
+		}
+		if pp == pid {
+			return true
+		}
+	}
+	return false
+}
+
+func hasProcessInGroupLocked(list []*conn, location string, pid int) bool {
+	for _, c := range list {
+		if c.register != nil && connectionGroupID(c) == normalizeLocation(location) && (groupingMode(c) == protocol.GroupingModeByHost || connectionProcessPID(c) == pid) {
+			return true
+		}
+	}
+	return false
+}
+
+// pickAgentAndProcess returns the agent and selected process PID. Caller
+// holds s.mu.RLock.
+func (s *Server) pickAgentAndProcess() (string, string, int) {
+	if list, ok := s.active["opencode"]; ok && len(list) > 0 {
+		selPID := s.selectedProcess[selectionKey("opencode", "local")]
+		return "opencode", "local", selPID
+	}
+	for agent, list := range s.active {
+		if len(list) > 0 {
+			groupID := connectionGroupID(list[0])
+			selPID := s.selectedProcess[selectionKey(agent, groupID)]
+			return agent, groupID, selPID
+		}
+	}
+	return "", "", 0
+}
+
+// EyeVersions returns the agent name and reported version of each
+// connected eye, for display in the TUI status bar.
+func (s *Server) EyeVersions() map[string]string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]string, len(s.active))
+	for agent, conns := range s.active {
+		version := ""
+		for _, c := range conns {
+			if c.register != nil && c.register.Version != "" {
+				version = c.register.Version
+				break
+			}
+		}
+		out[agent] = version
+	}
+	return out
+}
+
+// Send marshals payload into an envelope of the given frame type and writes it
+// to the selected eye. Use SendAll to broadcast.
+func (s *Server) Send(frameType string, payload any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
+	}
+	return s.sendEnvelope(protocol.Envelope{
+		Type:    frameType,
+		TS:      protocol.Now(),
+		Payload: raw,
+	})
+}
+
+// SendAll marshals payload into an envelope and writes it to every connected
+// eye (used for broadcast frames like remind/abort).
+func (s *Server) SendAll(frameType string, payload any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
+	}
+	return s.sendAllEnvelopes(protocol.Envelope{
+		Type:    frameType,
+		TS:      protocol.Now(),
+		Payload: raw,
+	})
+}
+
+// sendEnvelope writes a pre-built envelope to every eye of the selected
+// OpenCode process (all workspace eyes sharing that parent PID). A query
+// is answered by whichever eye knows the session.
+// sendEnvelope writes env to the eyes of the currently selected process.
+func (s *Server) sendEnvelope(env protocol.Envelope) error {
+	s.mu.RLock()
+	agent, groupID, selPID := s.pickAgentAndProcess()
+	if agent == "" || selPID <= 0 {
+		s.mu.RUnlock()
+		return ErrNoPairedEye
+	}
+	var conns []*conn
+	for _, c := range s.active[agent] {
+		if c.register == nil {
+			continue
+		}
+		pp := int(c.register.EyeProcessId)
+		if pp <= 0 {
+			pp = int(c.register.ParentProcessId)
+		}
+		if connectionGroupID(c) == groupID && (groupingMode(c) == protocol.GroupingModeByHost || pp == selPID) {
+			conns = append(conns, c)
+		}
+	}
+	s.mu.RUnlock()
+	if len(conns) == 0 {
+		return ErrNoPairedEye
+	}
+	var firstErr error
+	for _, c := range conns {
+		if err := c.send(env); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// sendEnvelopeTo writes env to the eyes of one named agent's selected
+// process. An empty agent falls back to sendEnvelope's legacy selection.
+func (s *Server) sendEnvelopeTo(agent string, env protocol.Envelope) error {
+	if agent == "" {
+		return s.sendEnvelope(env)
+	}
+	s.mu.RLock()
+	list, ok := s.active[agent]
+	selPID := s.selectedProcess[selectionKey(agent, "local")]
+	if ok && (selPID <= 0 || !hasProcessLocked(list, selPID)) {
+		selPID = 0
+	}
+	var conns []*conn
+	if ok {
+		for _, c := range list {
+			if c.register == nil {
+				continue
+			}
+			pp := int(c.register.EyeProcessId)
+			if pp <= 0 {
+				pp = int(c.register.ParentProcessId)
+			}
+			if pp == selPID {
+				conns = append(conns, c)
+			}
+		}
+	}
+	s.mu.RUnlock()
+	if len(conns) == 0 {
+		return ErrNoPairedEye
+	}
+	var firstErr error
+	for _, c := range conns {
+		if err := c.send(env); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// sendAllEnvelopes writes a pre-built envelope to every connected eye.
+func (s *Server) sendAllEnvelopes(env protocol.Envelope) error {
+	s.mu.RLock()
+	var conns []*conn
+	for _, list := range s.active {
+		conns = append(conns, list...)
+	}
+	s.mu.RUnlock()
+	if len(conns) == 0 {
+		return ErrNoPairedEye
+	}
+	var firstErr error
+	for _, c := range conns {
+		if err := c.send(env); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// SetAgentMdAcks installs the agent.md.set / agent.md.check ack callbacks
+// after the server was constructed but BEFORE Run starts (the app builds the
+// Agent.MD state store after Config is assembled). Callbacks are read from
+// the event loop without locking, mirroring the rest of Config.
+func (s *Server) SetAgentMdAcks(
+	onSet func(agent string, p protocol.AgentMdSetAckPayload),
+	onCheck func(agent string, p protocol.AgentMdCheckAckPayload),
+) {
+	s.cfg.OnAgentMdSetAck = onSet
+	s.cfg.OnAgentMdCheckAck = onCheck
+}
+
+// SendToAgent marshals payload into an envelope and writes it to EVERY
+// registered eye of the named agent. Used by agent.md.set / agent.md.check:
+// each eye of the agent independently applies the command to its own
+// AGENTS.md, so every workspace eye must receive it.
+func (s *Server) SendToAgent(agent, frameType string, payload any) error {
+	if agent == "" {
+		return s.SendAll(frameType, payload)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
+	}
+	env := protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: raw}
+	s.mu.RLock()
+	list, ok := s.active[agent]
+	var conns []*conn
+	if ok {
+		for _, c := range list {
+			if c.register != nil {
+				conns = append(conns, c)
+			}
+		}
+	}
+	s.mu.RUnlock()
+	if len(conns) == 0 {
+		return ErrNoPairedEye
+	}
+	var firstErr error
+	for _, c := range conns {
+		if err := c.send(env); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// SendToPairedEye marshals payload and writes it only to the eye that serves
+// the session. The target is resolved per interaction: the recorded paired
+// eye while it is still connected and selected; when that eye went away or
+// the selection moved, the pairing is migrated to a live eye first and every
+// subsequent interaction keeps using it. A session with no paired eye at all
+// still reports ErrNoPairedEye — guessing a target for an unknown session
+// risks duplicate injection across workspaces.
+func (s *Server) SendToPairedEye(sessionID, frameType string, payload any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
+	}
+	env := protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: raw}
+	target := s.resolveSendTarget(sessionID)
+	if target == nil {
+		s.captureResult(nil, sessionID, frameType, debuglog.ResultNotFound, fmt.Sprintf("会话 %s 无可用插件，命令未发送", sessionID))
+		return ErrNoPairedEye
+	}
+	err = target.send(env)
+	s.captureCommandOut(target, sessionID, frameType)
+	if err != nil {
+		s.captureResult(target, sessionID, frameType, debuglog.ResultFailure, fmt.Sprintf("命令发送失败：%s", err))
+	}
+	return err
+}
+
+// resolveSendTarget resolves the single eye a session interaction goes to.
+// The recorded paired eye is authoritative while it is connected and still
+// part of the selected process; otherwise the pairing is migrated once (see
+// migrateSendTarget) and the new eye is used from then on. Sessions that
+// never had a pairing are reported as unroutable — guessing a target for an
+// unknown session risks duplicate injection across workspaces. A session
+// that DID have a pairing (disconnected, or the process selection moved and
+// cleared it) is migrated instead, so interactions keep flowing after a
+// switch.
+func (s *Server) resolveSendTarget(sessionID string) *conn {
+	paired := s.getPairedEye(sessionID)
+	if paired != nil && s.isConnected(paired) && s.isSelectedConn(paired) {
+		return paired
+	}
+	if paired == nil && s.recordedPairedEye(sessionID) == nil {
+		return nil
+	}
+	stale := paired
+	if stale == nil {
+		stale = s.recordedPairedEye(sessionID)
+	}
+	return s.migrateSendTarget(sessionID, stale)
+}
+
+// recordedPairedEye returns the paired eye remembered by the arbitration
+// state, even when the routing entry in sessionPairedEye was cleared (e.g.
+// by a process-selection switch). Nil when the session never reported.
+func (s *Server) recordedPairedEye(sessionID string) *conn {
+	s.pairedEyeMu.Lock()
+	defer s.pairedEyeMu.Unlock()
+	if state := s.pairedEyeStates[sessionID]; state != nil {
+		return state.pairedEye
+	}
+	return nil
+}
+
+// migrateSendTarget rebinds a session whose recorded paired eye is no longer
+// usable (disconnected, or the selection moved to another process) to a live
+// eye: it prefers the same-group candidate the pairing arbitration has already
+// heard from, then the workspace/agent fallback target. The rebind is atomic
+// with the paired-eye state so concurrent senders converge on one target.
+func (s *Server) migrateSendTarget(sessionID string, stale *conn) *conn {
+	candidate := s.liveSendCandidate(sessionID, stale)
+	if candidate == nil {
+		candidate = s.fallbackTarget(sessionID)
+	}
+	if candidate == nil {
+		return nil
+	}
+	s.pairedEyeMu.Lock()
+	if state := s.pairedEyeStates[sessionID]; state != nil {
+		state.pairedEye = candidate
+		state.pairedEyeObservedAt = s.now()
+		state.disconnectedAt = time.Time{}
+	}
+	s.sessionPairedEye[sessionID] = candidate
+	s.pairedEyeMu.Unlock()
+	s.emitPairedEye(sessionID, activitylog.ActionPairedEyeCommandRouted, activitylog.ResultSuccess, "send target re-routed to live eye", candidate)
+	return candidate
+}
+
+// liveSendCandidate returns the freshest connected observation from an eye of
+// the stale pair's group, mirroring the takeover policy of reapPairedEyes.
+func (s *Server) liveSendCandidate(sessionID string, stale *conn) *conn {
+	s.pairedEyeMu.Lock()
+	var candidates []observedEvent
+	if state := s.pairedEyeStates[sessionID]; state != nil {
+		candidates = make([]observedEvent, 0, len(state.latestByEye))
+		for _, event := range state.latestByEye {
+			candidates = append(candidates, event)
+		}
+	}
+	s.pairedEyeMu.Unlock()
+	return s.latestConnectedCandidate(candidates, stale).conn
+}
+
+// SendToPairedEyeRequest delivers one correlated request to the session paired eye and
+// waits for its response. A failed stale paired eye is replaced once using the
+// remembered workspace or selected process.
+func (s *Server) SendToPairedEyeRequest(ctx context.Context, sessionID, reqID, frameType string, payload any) (protocol.Envelope, error) {
+	target := s.getPairedEye(sessionID)
+	if target != nil && !s.isSelectedConn(target) {
+		target = nil
+	}
+	if target == nil {
+		return protocol.Envelope{}, ErrNoPairedEye
+	}
+	env, err := s.requestOnConn(ctx, target, reqID, frameType, payload)
+	if err == nil {
+		return env, nil
+	}
+	return protocol.Envelope{}, err
+}
+
+func (s *Server) fallbackTarget(sessionID string) *conn {
+	s.pairedEyeMu.Lock()
+	sessionDir := s.sessionDir[sessionID]
+	sessionAgent := s.sessionAgent[sessionID]
+	s.pairedEyeMu.Unlock()
+	s.mu.RLock()
+	agent, _, selPID := s.pickAgentAndProcess()
+	if sessionAgent != "" {
+		agent = sessionAgent
+		selPID = s.selectedProcess[selectionKey(agent, "local")]
+	}
+	hasSelected := agent != "" && selPID > 0
+	var target *conn
+	if hasSelected {
+		for _, c := range s.active[agent] {
+			if c.register == nil || !s.isSelectedConn(c) {
+				continue
+			}
+			if sessionDir != "" && c.register.Directory == sessionDir {
+				target = c
+				break
+			}
+			if target == nil {
+				target = c
+			}
+		}
+	}
+	s.mu.RUnlock()
+	if target != nil {
+		return target
+	}
+	// No selected process: any eye of the reporting agent can serve the
+	// request — prefer a session-scoped eye over a host eye.
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, c := range s.active[agent] {
+		if c.register == nil {
+			continue
+		}
+		if strings.Contains(c.register.Directory, agentMarker(agent)) {
+			return c
+		}
+		if target == nil {
+			target = c
+		}
+	}
+	return target
+}
+
+func connectionProcessPID(c *conn) int {
+	pp := int(c.register.EyeProcessId)
+	if pp <= 0 {
+		pp = int(c.register.ParentProcessId)
+	}
+	return pp
+}
+
+func (s *Server) requestOnConn(ctx context.Context, c *conn, reqID, frameType string, payload any) (protocol.Envelope, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return protocol.Envelope{}, fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
+	}
+	ch := make(chan protocol.Envelope, 1)
+	s.mu.Lock()
+	s.pending[reqID] = pendingRequest{ch: ch, conn: c}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.pending, reqID)
+		s.mu.Unlock()
+	}()
+	if err := c.send(protocol.Envelope{Type: frameType, ID: reqID, TS: protocol.Now(), Payload: raw}); err != nil {
+		s.captureResult(c, payloadSessionID(raw), frameType, debuglog.ResultFailure, fmt.Sprintf("命令发送失败：%s", err))
+		return protocol.Envelope{}, fmt.Errorf("%w: %v", errRequestSend, err)
+	}
+	select {
+	case env := <-ch:
+		if env.Type == protocol.FrameError {
+			var p protocol.ErrorPayload
+			if decode(env, &p) == nil {
+				return protocol.Envelope{}, fmt.Errorf("%s: %s", p.Code, p.Message)
+			}
+		}
+		return env, nil
+	case <-ctx.Done():
+		s.captureResult(c, payloadSessionID(raw), frameType, debuglog.ResultTimeout, "等待命令响应超时")
+		return protocol.Envelope{}, ctx.Err()
+	}
+}
+
+// SendToSession marshals payload and writes it only to the eye that serves
+// the session, or failing that the eye whose workspace directory matches
+// the session's. Unlike SendToPairedEye it does NOT fall back to the selected
+// process: a session that no connected eye knows about is reported as
+// ErrNoPairedEye. This is the right contract for the session-test endpoints,
+// where a bogus sessionID must surface as "not found" rather than being
+// delivered to an unrelated process. The directory fallback scans every
+// agent's eyes: a session's directory identifies its serving agent, so
+// matching on it must not be limited to one agent's process set.
+func (s *Server) SendToSession(sessionID, frameType string, payload any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
+	}
+	env := protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: raw}
+	if pairedEye := s.getPairedEye(sessionID); pairedEye != nil && s.isSelectedConn(pairedEye) {
+		if err := pairedEye.send(env); err == nil {
+			s.emitPairedEye(sessionID, activitylog.ActionPairedEyeCommandRouted, activitylog.ResultSuccess, frameType, pairedEye)
+			s.captureCommandOut(pairedEye, sessionID, frameType)
+			return nil
+		}
+	}
+	s.emitPairedEye(sessionID, activitylog.ActionPairedEyeRouteFailed, activitylog.ResultFailure, frameType, nil)
+	s.captureResult(nil, sessionID, frameType, debuglog.ResultNotFound, fmt.Sprintf("会话 %s 无配对插件，命令未发送", sessionID))
+	return ErrNoPairedEye
+}
+
+func (s *Server) emitPairedEye(sessionID, action, result, detail string, c *conn) {
+	if s.cfg.OnPairedEyeActivity == nil {
+		return
+	}
+	s.cfg.OnPairedEyeActivity(PairedEyeActivity{SessionID: sessionID, Action: action, Result: result, Detail: detail, PairedEye: pairedEyeSnapshot(c, action)})
+}
+
+func pairedEyeSnapshot(c *conn, transition string) activitylog.PairedEyeSnapshot {
+	if c == nil || c.register == nil {
+		return activitylog.PairedEyeSnapshot{LastTransition: transition}
+	}
+	return activitylog.PairedEyeSnapshot{Agent: c.agent, HostID: string(c.register.HostID), EyeID: string(c.register.EyeID), PID: c.register.EyeProcessId, Location: normalizeLocation(c.location), ConnectionState: "connected", LastTransition: transition}
+}
+
+func observedSessionID(event observedEvent) string {
+	switch event.kind {
+	case protocol.FrameEventActive:
+		return event.active.SessionID
+	case protocol.FrameEventStop:
+		return event.stop.SessionID
+	case protocol.FrameEventAbort:
+		return event.abort.SessionID
+	case protocol.FrameEventIdle:
+		return event.idle.SessionID
+	case protocol.FrameEventDeleted:
+		return event.deleted.SessionID
+	case protocol.FrameEventCommand:
+		return event.command.SessionID
+	case protocol.FrameToolBoss:
+		return event.boss.SessionID
+	case protocol.FrameToolBossStop:
+		return event.bossStop.SessionID
+	default:
+		return ""
+	}
+}
+
+// getPairedEye returns the eye connection that serves a session, or nil when no
+// paired eye has been recorded yet. Caller may be any goroutine.
+func (s *Server) getPairedEye(sessionID string) *conn {
+	if sessionID == "" {
+		return nil
+	}
+	s.pairedEyeMu.Lock()
+	pairedEye := s.sessionPairedEye[sessionID]
+	s.pairedEyeMu.Unlock()
+	return pairedEye
+}
+
+func (s *Server) isPairedEyeEvent(c *conn, sessionID string) bool {
+	return c != nil && c == s.getPairedEye(sessionID)
+}
+
+// setPairedEye records the eye connection that last reported activity for a
+// session. Caller may be any goroutine.
+func (s *Server) setPairedEye(sessionID string, c *conn) {
+	if sessionID == "" || c == nil {
+		return
+	}
+	s.pairedEyeMu.Lock()
+	s.sessionPairedEye[sessionID] = c
+	s.pairedEyeMu.Unlock()
+}
+
+func (s *Server) rebindPairedEye(c *conn) {
+	if c == nil || c.register == nil {
+		return
+	}
+	s.pairedEyeMu.Lock()
+	defer s.pairedEyeMu.Unlock()
+	for id, state := range s.pairedEyeStates {
+		if state.pairedEye == nil || state.disconnectedAt.IsZero() || !sameStableEye(state.pairedEye, c) {
+			continue
+		}
+		previous := state.pairedEye
+		state.pairedEye = c
+		state.pairedEyeObservedAt = s.now()
+		state.disconnectedAt = time.Time{}
+		s.sessionPairedEye[id] = c
+		if event, ok := state.latestByEye[previous]; ok {
+			event.conn = c
+			state.latestByEye[c] = event
+			delete(state.latestByEye, previous)
+		}
+	}
+}
+
+func sameStableEye(a, b *conn) bool {
+	if a == nil || b == nil || a.register == nil || b.register == nil || a.agent != b.agent {
+		return false
+	}
+	if a.register.EyeID != "" || b.register.EyeID != "" {
+		return a.register.EyeID != "" && a.register.EyeID == b.register.EyeID
+	}
+	return a.register.EyeInstanceID != "" && a.register.EyeInstanceID == b.register.EyeInstanceID
+}
+
+func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
+	if sessionID == "" || c == nil {
+		return false
+	}
+	now := s.now()
+	s.pairedEyeMu.Lock()
+	state := s.pairedEyeStates[sessionID]
+	if state == nil {
+		state = &pairedEyeState{latestByEye: make(map[*conn]observedEvent), firstSeenByEye: make(map[*conn]time.Time)}
+		s.pairedEyeStates[sessionID] = state
+	}
+	s.observationSeq++
+	event.conn = c
+	event.sequence = s.observationSeq
+	event.observedAt = now
+	state.latestByEye[c] = event
+	if _, ok := state.firstSeenByEye[c]; !ok {
+		state.firstSeenByEye[c] = now
+	}
+	if state.pairedEye == nil {
+		state.pairedEye = c
+		state.pairedEyeObservedAt = now
+		state.disconnectedAt = time.Time{}
+		s.emitPairedEye(sessionID, activitylog.ActionPairedEyeClaimed, activitylog.ResultSuccess, "first observation", c)
+	} else if state.pairedEye == c {
+		state.pairedEyeObservedAt = now
+		state.disconnectedAt = time.Time{}
+	}
+	isPairedEye := state.pairedEye == c
+	if isPairedEye {
+		s.sessionPairedEye[sessionID] = c
+	}
+	s.pairedEyeMu.Unlock()
+	return isPairedEye
+}
+
+// setDir records the workspace directory a session belongs to (from the latest
+// event frame). Kept separately from the paired eye connection so reminders can be
+// routed precisely even after the paired eye disconnects.
+func (s *Server) setDir(sessionID, directory string) {
+	if sessionID == "" || directory == "" {
+		return
+	}
+	s.pairedEyeMu.Lock()
+	s.sessionDir[sessionID] = directory
+	s.pairedEyeMu.Unlock()
+}
+
+// SetSessionDir records the workspace directory a session belongs to so
+// SendToSession/SendToPairedEye can route frames to the eye whose registered
+// directory matches — used for sessions created by agent-native hooks that
+// never touch a WebSocket connection.
+func (s *Server) SetSessionDir(sessionID, directory string) {
+	s.setDir(sessionID, directory)
+}
+
+// SetSessionAgent records which agent reported a session, so frames fall back
+// to that agent's eyes when no paired eye or directory route exists.
+func (s *Server) SetSessionAgent(sessionID, agent string) {
+	if sessionID == "" || agent == "" {
+		return
+	}
+	s.pairedEyeMu.Lock()
+	s.sessionAgent[sessionID] = agent
+	s.pairedEyeMu.Unlock()
+}
+
+// BindSessionSource records an HTTP hook session paired eye only when the claimed
+// identity exactly matches a currently registered eye. Hook fields are
+// transport input, not authority: unmatched and incomplete claims leave the
+// paired eye unset so callers may use their legacy metadata fallback.
+func (s *Server) BindSessionSource(sessionID, agent string, source protocol.HookSource) bool {
+	if sessionID == "" || agent == "" || !source.IsComplete() {
+		return false
+	}
+	if protocol.DeriveEyeID(protocol.EyeIdentity{
+		HostID: source.HostID, EyePID: source.EyePID, EyeStartedAtMs: source.EyeStartedAtMs,
+	}) != source.RegisteredEyeID() {
+		return false
+	}
+	s.mu.RLock()
+	var pairedEye *conn
+	for _, candidate := range s.active[agent] {
+		if candidate.register == nil || candidate.register.HostID != source.HostID || candidate.register.EyeID != source.RegisteredEyeID() || candidate.register.EyePID != source.EyePID || candidate.register.EyeStartedAtMs != source.EyeStartedAtMs {
+			continue
+		}
+		if source.AgentProcessPID != nil && (candidate.register.AgentProcessPID == nil || *candidate.register.AgentProcessPID != *source.AgentProcessPID) {
+			continue
+		}
+		pairedEye = candidate
+		break
+	}
+	s.mu.RUnlock()
+	if pairedEye == nil {
+		return false
+	}
+	s.bindPairedEye(sessionID, pairedEye)
+	return true
+}
+
+// UnpairSession immediately clears the routing pair while retaining all
+// observations for the session.
+func (s *Server) UnpairSession(sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	s.pairedEyeMu.Lock()
+	state := s.pairedEyeStates[sessionID]
+	if state == nil || state.pairedEye == nil {
+		s.pairedEyeMu.Unlock()
+		return false
+	}
+	paired := state.pairedEye
+	state.pairedEye = nil
+	state.pairedEyeObservedAt = time.Time{}
+	state.disconnectedAt = time.Time{}
+	delete(s.sessionPairedEye, sessionID)
+	s.pairedEyeMu.Unlock()
+	s.emitPairedEye(sessionID, activitylog.ActionPairedEyeUnpaired, activitylog.ResultSuccess, "session unpaired", paired)
+	return true
+}
+
+func (s *Server) bindPairedEye(sessionID string, c *conn) {
+	s.pairedEyeMu.Lock()
+	state := s.pairedEyeStates[sessionID]
+	if state == nil {
+		state = &pairedEyeState{latestByEye: make(map[*conn]observedEvent), firstSeenByEye: make(map[*conn]time.Time)}
+		s.pairedEyeStates[sessionID] = state
+	}
+	state.pairedEye = c
+	state.pairedEyeObservedAt = s.now()
+	state.disconnectedAt = time.Time{}
+	s.sessionPairedEye[sessionID] = c
+	s.pairedEyeMu.Unlock()
+}
+
+// clearPairedEye drops every session-paired eye entry pointing at c (called when the
+// connection is torn down, so reminders fall back to the process eyes).
+func (s *Server) clearPairedEye(c *conn) {
+	s.pairedEyeMu.Lock()
+	now := s.now()
+	for id, state := range s.pairedEyeStates {
+		if state.pairedEye == c {
+			state.disconnectedAt = now
+			s.emitPairedEye(id, activitylog.ActionPairedEyeDisconnect, activitylog.ResultSuccess, "eye disconnected", c)
+		}
+	}
+	s.pairedEyeMu.Unlock()
+	s.failPending(c, errorEnvelope("disconnect", "eye disconnected"))
+}
+
+func (s *Server) reapPairedEyes(now time.Time) {
+	timeout := time.Duration(s.cfg.SessionEyePairTimeoutSec) * time.Second
+	s.pairedEyeMu.Lock()
+	for id, state := range s.pairedEyeStates {
+		if state.pairedEye != nil && now.Sub(state.pairedEyeObservedAt) >= timeout {
+			paired := state.pairedEye
+			state.pairedEye = nil
+			state.pairedEyeObservedAt = time.Time{}
+			state.disconnectedAt = time.Time{}
+			delete(s.sessionPairedEye, id)
+			s.emitPairedEye(id, activitylog.ActionPairedEyeDisconnect, activitylog.ResultTimeout, "pair observation timeout", paired)
+		}
+	}
+	s.pairedEyeMu.Unlock()
+}
+
+func (s *Server) latestConnectedCandidate(candidates []observedEvent, pairedEye *conn) observedEvent {
+	var best observedEvent
+	for _, candidate := range candidates {
+		if candidate.conn == pairedEye || !sameEyeGroup(pairedEye, candidate.conn) || candidate.sequence <= best.sequence || !s.isConnected(candidate.conn) {
+			continue
+		}
+		best = candidate
+	}
+	return best
+}
+
+func (s *Server) isConnected(c *conn) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, candidate := range s.active[c.agent] {
+		if candidate == c {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) applyObservedEvent(event observedEvent) {
+	switch event.kind {
+	case protocol.FrameEventActive:
+		if s.cfg.OnActive != nil {
+			s.cfg.OnActive(event.active, event.conn.agent)
+		}
+	case protocol.FrameEventStop:
+		if s.cfg.OnStop != nil {
+			s.cfg.OnStop(event.stop)
+		}
+	case protocol.FrameEventAbort:
+		if s.cfg.OnAbort != nil {
+			s.cfg.OnAbort(event.abort)
+		}
+	case protocol.FrameEventIdle:
+		if s.cfg.OnIdle != nil {
+			s.cfg.OnIdle(event.idle)
+		}
+	case protocol.FrameEventDeleted:
+		if s.cfg.OnDeleted != nil {
+			s.cfg.OnDeleted(event.deleted)
+		}
+	case protocol.FrameEventCommand:
+		if s.cfg.OnCommand != nil {
+			s.cfg.OnCommand(event.command)
+		}
+	case protocol.FrameToolBoss:
+		if s.cfg.OnBoss != nil {
+			s.cfg.OnBoss(event.boss)
+		}
+	case protocol.FrameToolBossStop:
+		if s.cfg.OnBossStop != nil {
+			s.cfg.OnBossStop(event.bossStop)
+		}
+	case protocol.FrameEventSystemNotice:
+		if s.cfg.OnSystemNotice != nil {
+			s.cfg.OnSystemNotice(event.systemNotice)
+		}
+	case protocol.FrameEventWaitingDecision:
+		if s.cfg.OnWaitingDecision != nil {
+			s.cfg.OnWaitingDecision(event.waitingDecision)
+		}
+	}
+}
+
+func sameEyeGroup(a, b *conn) bool {
+	if a == nil || b == nil || a.register == nil || b.register == nil || a.agent != b.agent {
+		return false
+	}
+	mode := protocol.GroupingModeForAgent(a.agent)
+	if mode == protocol.GroupingModeByHost {
+		return a.register.HostID == b.register.HostID
+	}
+	return connectionProcessPID(a) == connectionProcessPID(b)
+}
+
+// handleEye upgrades an accepted /eye request and serves its read loop.
+func (s *Server) handleEye(w http.ResponseWriter, r *http.Request) {
+	ws, err := s.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return // Upgrade already wrote the HTTP error response.
+	}
+	c := &conn{ws: ws, name: r.RemoteAddr, location: locationFromRemoteAddr(r.RemoteAddr), lastHeartbeat: time.Now()}
+
+	s.captureConnOpen(c)
+	s.readLoop(c)
+}
+
+// readLoop consumes frames until the connection fails or is closed.
+func (s *Server) readLoop(c *conn) {
+	defer func() {
+		s.captureConnClosed(c)
+		_ = c.close()
+		s.clearPairedEye(c)
+		s.mu.Lock()
+		if c.agent != "" {
+			s.removeConnLocked(c)
+		}
+		s.mu.Unlock()
+		if s.cfg.OnDisconnect != nil {
+			s.cfg.OnDisconnect()
+		}
+	}()
+
+	for {
+		_, data, err := c.ws.ReadMessage()
+		if err != nil {
+			return
+		}
+		var env protocol.Envelope
+		if err := json.Unmarshal(data, &env); err != nil {
+			_ = c.send(errorEnvelope("bad_frame", err.Error()))
+			continue
+		}
+		c.touch()
+		s.dispatch(c, env)
+	}
+}
+
+// dispatch routes a decoded frame to its handler.
+func (s *Server) dispatch(c *conn, env protocol.Envelope) {
+	s.captureInbound(c, env)
+	if s.cfg.OnInboundFrame != nil {
+		s.cfg.OnInboundFrame(env)
+	}
+	switch env.Type {
+	case protocol.FrameHeartbeat:
+		// Lease already refreshed by touch().
+	case protocol.FrameRegister:
+		s.handleRegister(c, env)
+	case protocol.FrameUnregister:
+		var p protocol.UnregisterPayload
+		if decode(env, &p) == nil && s.cfg.OnUnregister != nil {
+			s.cfg.OnUnregister(p)
+		}
+		_ = c.close()
+	case protocol.FrameEventActive:
+		if !s.isSelectedConn(c) {
+			return
+		}
+		var p protocol.ActivePayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventActive, active: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnActive != nil {
+					s.cfg.OnActive(p, c.agent)
+				}
+			}
+		}
+	case protocol.FrameEventStop:
+		if !s.isSelectedConn(c) {
+			return
+		}
+		var p protocol.StopPayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventStop, stop: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnStop != nil {
+					s.cfg.OnStop(p)
+				}
+			}
+		}
+	case protocol.FrameEventAbort:
+		if !s.isSelectedConn(c) {
+			return
+		}
+		var p protocol.AbortEventPayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventAbort, abort: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnAbort != nil {
+					s.cfg.OnAbort(p)
+				}
+			}
+		}
+	case protocol.FrameEventIdle:
+		if !s.isSelectedConn(c) {
+			return
+		}
+		var p protocol.IdleEventPayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventIdle, idle: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnIdle != nil {
+					s.cfg.OnIdle(p)
+				}
+			}
+		}
+	case protocol.FrameEventDeleted:
+		if !s.isSelectedConn(c) {
+			return
+		}
+		var p protocol.DeletedEventPayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventDeleted, deleted: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnDeleted != nil {
+					s.cfg.OnDeleted(p)
+				}
+			}
+		}
+	case protocol.FrameEventSessionInfo:
+		var p protocol.SessionInfoPayload
+		if decode(env, &p) == nil && s.isPairedEyeEvent(c, p.SessionID) && s.cfg.OnSessionInfo != nil {
+			s.cfg.OnSessionInfo(p)
+		}
+	case protocol.FrameEventCommand:
+		if !s.isSelectedConn(c) {
+			return
+		}
+		var p protocol.CommandPayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventCommand, command: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnCommand != nil {
+					s.cfg.OnCommand(p)
+				}
+			}
+		}
+	case protocol.FrameEventSystemNotice:
+		if !s.isSelectedConn(c) {
+			return
+		}
+		var p protocol.SystemNoticePayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventSystemNotice, systemNotice: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnSystemNotice != nil {
+					s.cfg.OnSystemNotice(p)
+				}
+			}
+		}
+	case protocol.FrameEventWaitingDecision:
+		if !s.isSelectedConn(c) {
+			return
+		}
+		var p protocol.WaitingDecisionPayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventWaitingDecision, waitingDecision: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnWaitingDecision != nil {
+					s.cfg.OnWaitingDecision(p)
+				}
+			}
+		}
+	case protocol.FrameToolBoss:
+		if !s.isSelectedConn(c) {
+			return
+		}
+		var p protocol.BossToolPayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameToolBoss, boss: p}) {
+				if s.cfg.OnBoss != nil {
+					s.cfg.OnBoss(p)
+				}
+			}
+		}
+	case protocol.FrameToolBossStop:
+		if !s.isSelectedConn(c) {
+			return
+		}
+		var p protocol.BossStopToolPayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameToolBossStop, bossStop: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnBossStop != nil {
+					s.cfg.OnBossStop(p)
+				}
+				_ = c.send(protocol.Envelope{
+					Type:    protocol.FrameBossStopAck,
+					ID:      env.ID,
+					TS:      protocol.Now(),
+					Payload: mustMarshal(protocol.BossStopAckPayload{SessionID: p.SessionID, RequestID: env.ID}),
+				})
+			}
+		}
+	case protocol.FrameToolBossProgress:
+		// Progress frames are per-session by nature and never change which
+		// connection is selected, so they are accepted from ANY connected
+		// eye: an unselected process/host reporting 100% must still stop its
+		// session instead of being silently dropped at the selection gate.
+		var p protocol.BossProgressToolPayload
+		if decode(env, &p) == nil {
+			s.setDir(p.SessionID, p.Directory)
+			if s.cfg.OnBossProgress != nil {
+				s.cfg.OnBossProgress(p)
+			}
+		}
+	case protocol.FrameError:
+		var p protocol.ErrorPayload
+		if decode(env, &p) == nil {
+			s.captureResult(c, p.Context, env.Type, debuglog.ResultFailure, fmt.Sprintf("命令执行失败：%s（%s）", p.Message, p.Code))
+			if s.cfg.OnError != nil {
+				s.cfg.OnError(p)
+			}
+		}
+		s.resolve(c, env)
+	case protocol.FrameSendMessageAck:
+		var p protocol.SendMessageAckPayload
+		if decode(env, &p) == nil {
+			s.captureResult(c, p.SessionID, protocol.FrameSendMessage, debuglog.ResultSuccess, fmt.Sprintf("配对插件 %s 已确认消息（类型 %s，任务 %s）", p.EyeInstanceID, p.Type, p.TaskID))
+			if s.cfg.OnMessageReceipt != nil {
+				s.cfg.OnMessageReceipt(p.SessionID, p.TaskID, p.Type, p.EyeInstanceID)
+			}
+		}
+		s.resolve(c, env)
+	case protocol.FrameAbortAck:
+		var p protocol.AbortAckPayload
+		if decode(env, &p) == nil {
+			s.captureResult(c, p.SessionID, protocol.FrameAbort, debuglog.ResultSuccess, fmt.Sprintf("配对插件 %s 已确认中止（请求 %s）", p.EyeInstanceID, p.RequestID))
+			if s.cfg.OnAbortReceipt != nil {
+				s.cfg.OnAbortReceipt(p.SessionID, p.RequestID, p.EyeInstanceID)
+			}
+		}
+		s.resolve(c, env)
+	case protocol.FrameAgentMdSetAck:
+		var p protocol.AgentMdSetAckPayload
+		if decode(env, &p) == nil {
+			s.captureResult(c, p.Path, protocol.FrameAgentMdSet, debuglog.ResultSuccess, fmt.Sprintf("插件 %s 已写入 Agent.MD（replaced=%v）", p.EyeInstanceID, p.Replaced))
+			if s.cfg.OnAgentMdSetAck != nil {
+				s.cfg.OnAgentMdSetAck(c.agent, p)
+			}
+		}
+		s.resolve(c, env)
+	case protocol.FrameAgentMdCheckAck:
+		var p protocol.AgentMdCheckAckPayload
+		if decode(env, &p) == nil {
+			s.captureResult(c, p.Path, protocol.FrameAgentMdCheck, debuglog.ResultSuccess, fmt.Sprintf("插件 %s 上报 Agent.MD 状态（missing=%v）", p.EyeInstanceID, p.Missing))
+			if s.cfg.OnAgentMdCheckAck != nil {
+				s.cfg.OnAgentMdCheckAck(c.agent, p)
+			}
+		}
+		s.resolve(c, env)
+	case protocol.FrameDebugInfo:
+		// Diagnostic-only frame (Debug.md §4): consumed for debug capture in
+		// captureInbound above; there is no business handling for it.
+	case protocol.FrameOCSession, protocol.FrameOCStatus,
+		protocol.FrameOCAborted,
+		protocol.FrameBossStopAck:
+		s.resolve(c, env)
+	default:
+		_ = c.send(errorEnvelope("unknown_frame", env.Type))
+	}
+}
+
+func (s *Server) isSelectedConn(c *conn) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if c == nil || c.register == nil {
+		return false
+	}
+	selected := s.selectedProcess[selectionKey(c.agent, connectionGroupID(c))]
+	if selected <= 0 {
+		return false
+	}
+	return groupingMode(c) == protocol.GroupingModeByHost || connectionProcessPID(c) == selected
+}
+
+func selectionKey(agent, location string) string { return agent + "\x00" + normalizeLocation(location) }
+
+func groupingMode(c *conn) protocol.GroupingMode {
+	if c != nil && c.register != nil && c.register.GroupingMode != "" {
+		return c.register.GroupingMode
+	}
+	return protocol.GroupingModeForAgent(c.agent)
+}
+
+func connectionGroupID(c *conn) string {
+	if c == nil || c.register == nil || c.register.HostID == "" {
+		return normalizeLocation(c.location)
+	}
+	return string(c.register.HostID)
+}
+
+func groupingModeForList(eyes []EyeSummary) protocol.GroupingMode {
+	if len(eyes) == 0 {
+		return protocol.GroupingModeByProcess
+	}
+	return eyes[0].GroupingMode
+}
+
+func summaryEyeID(register *protocol.RegisterPayload) string {
+	if register.EyeID != "" {
+		return string(register.EyeID)
+	}
+	return register.EyeInstanceID
+}
+
+func normalizeRegistrationGrouping(p protocol.RegisterPayload) protocol.RegisterPayload {
+	// The eye's declared grouping mode wins; the agent policy is only a
+	// fallback for eyes that do not declare one. This is what lets modern
+	// by_host bundles flip opencode to host aggregation without a policy
+	// change, while old by_process bundles keep working as before.
+	if p.GroupingMode == "" {
+		p.GroupingMode = protocol.GroupingModeForAgent(p.Agent)
+	}
+	return p
+}
+
+func normalizeLocation(location string) string {
+	if location == "" {
+		return "local"
+	}
+	return location
+}
+
+func locationLabel(location string) string {
+	if normalizeLocation(location) == "local" {
+		return "Local"
+	}
+	return "LAN"
+}
+
+func locationFromRemoteAddr(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.IsLoopback() {
+		return "local"
+	}
+	return "lan:" + host
+}
+
+// handleRegister validates a register frame, replies with welcome, and notifies.
+func (s *Server) handleRegister(c *conn, env protocol.Envelope) {
+	var p protocol.RegisterPayload
+	if err := decode(env, &p); err != nil {
+		_ = c.send(errorEnvelope("bad_register", err.Error()))
+		return
+	}
+	// Auth gate: an old plugin that never learned the shared token registers
+	// without payload.token and is refused here — it is never added to the
+	// active set, never welcomed, and never triggers OnRegister.
+	if s.cfg.AuthToken != "" && p.Token != s.cfg.AuthToken {
+		_ = c.send(errorEnvelope("auth.rejected", "invalid or missing auth token"))
+		_ = c.close()
+		return
+	}
+	// Identity/version gate: Center holds the compatibility policy alone
+	// (compiled into the binary), so a plugin cannot talk its way past it.
+	// First the name must exactly match the policy's; then the version must
+	// not fall below the policy's minimum. Either failure is refused exactly
+	// like an auth rejection — never active, never welcomed, never OnRegister.
+	if s.cfg.Policy != nil {
+		if p.Name != s.cfg.Policy.Name {
+			detail := fmt.Sprintf("plugin name mismatch: got %s want %s", p.Name, s.cfg.Policy.Name)
+			_ = c.send(errorEnvelope("identity.mismatch", detail))
+			s.captureVersionGate(c, p, "identity.mismatch", detail)
+			_ = c.close()
+			return
+		}
+		version, ok := pluginpolicy.ParseVersion(p.Version)
+		if !ok {
+			detail := fmt.Sprintf("plugin version %s is not a valid x.y.z version", p.Version)
+			_ = c.send(errorEnvelope("version.incompatible", detail))
+			s.captureVersionGate(c, p, "version.incompatible", detail)
+			_ = c.close()
+			return
+		}
+		if pluginpolicy.Compare(version, s.cfg.Policy.MinCompatible) < 0 {
+			detail := fmt.Sprintf("plugin version %s below minCompatible %s", p.Version, s.cfg.Policy.MinCompatible)
+			_ = c.send(errorEnvelope("version.incompatible", detail))
+			s.captureVersionGate(c, p, "version.incompatible", detail)
+			_ = c.close()
+			return
+		}
+	}
+	if p.Agent == "" {
+		_ = c.send(errorEnvelope("bad_register", "agent is required"))
+		return
+	}
+	p = normalizeRegistrationGrouping(p)
+	if p.EyeID == "" && p.HostID != "" && p.EyePID > 0 && p.EyeStartedAtMs > 0 {
+		p.EyeID = protocol.DeriveEyeID(protocol.EyeIdentity{
+			HostID: p.HostID, EyePID: p.EyePID, EyeStartedAtMs: p.EyeStartedAtMs,
+		})
+	}
+	if p.EyeInstanceID == "" {
+		p.EyeInstanceID = string(p.EyeID)
+	}
+	if p.EyeInstanceID == "" {
+		p.EyeInstanceID = p.Agent + ":" + p.Directory
+	}
+
+	s.mu.Lock()
+	c.name = eyeName(p)
+	c.agent = p.Agent
+	c.register = &p
+	s.active[p.Agent] = append(s.active[p.Agent], c)
+	s.mu.Unlock()
+	s.rebindPairedEye(c)
+
+	if err := c.send(protocol.Envelope{
+		Type:    protocol.FrameWelcome,
+		TS:      protocol.Now(),
+		Payload: mustMarshal(protocol.WelcomePayload{Token: uuid.NewString()}),
+	}); err != nil {
+		return
+	}
+	if s.cfg.OnRegister != nil {
+		s.cfg.OnRegister(p)
+	}
+}
+
+// eyeName builds the display label shown on the TUI eyes page.
+func eyeName(p protocol.RegisterPayload) string {
+	if p.Project != "" {
+		return fmt.Sprintf("%s (%s)", p.Project, p.EyeInstanceID)
+	}
+	return p.EyeInstanceID
+}
+
+// RequestSessionGet asks a specific agent's eye for a single session by ID.
+// The agent routes the request to the right eye; when empty it falls back
+// to the legacy single-eye selection.
+func (s *Server) RequestSessionGet(ctx context.Context, agent, id string) (*protocol.OCSession, error) {
+	reqID := uuid.NewString()
+	env, err := s.requestTo(ctx, agent, reqID, protocol.FrameOCSessionGet, protocol.OCRequestGetSession{
+		RequestID: reqID,
+		SessionID: id,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var p protocol.OCSessionPayload
+	if err := decode(env, &p); err != nil {
+		return nil, err
+	}
+	return p.Session, nil
+}
+
+// request sends a correlated frame and waits for the matching response.
+func (s *Server) request(ctx context.Context, reqID, frameType string, payload any) (protocol.Envelope, error) {
+	return s.requestTo(ctx, "", reqID, frameType, payload)
+}
+
+// requestTo sends a correlated frame to one agent's eye (empty agent uses
+// the legacy single-eye selection) and waits for the matching response.
+func (s *Server) requestTo(ctx context.Context, agent, reqID, frameType string, payload any) (protocol.Envelope, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return protocol.Envelope{}, fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
+	}
+
+	ch := make(chan protocol.Envelope, 1)
+	s.mu.Lock()
+	s.pending[reqID] = pendingRequest{ch: ch}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.pending, reqID)
+		s.mu.Unlock()
+	}()
+
+	if err := s.sendEnvelopeTo(agent, protocol.Envelope{
+		Type:    frameType,
+		ID:      reqID,
+		TS:      protocol.Now(),
+		Payload: raw,
+	}); err != nil {
+		return protocol.Envelope{}, err
+	}
+
+	select {
+	case env := <-ch:
+		return env, nil
+	case <-ctx.Done():
+		s.captureResult(nil, payloadSessionID(raw), frameType, debuglog.ResultTimeout, "等待命令响应超时")
+		return protocol.Envelope{}, ctx.Err()
+	}
+}
+
+// resolve hands a response frame to the goroutine waiting on its request ID.
+func (s *Server) resolve(c *conn, env protocol.Envelope) {
+	reqID := env.ID
+	if reqID == "" {
+		// Fall back to the requestID carried inside the payload.
+		var probe struct {
+			RequestID string `json:"requestID"`
+		}
+		if err := json.Unmarshal(env.Payload, &probe); err == nil {
+			reqID = probe.RequestID
+		}
+	}
+	if reqID == "" {
+		return
+	}
+	s.mu.RLock()
+	pending, ok := s.pending[reqID]
+	s.mu.RUnlock()
+	// pending.conn is nil for requests broadcast to a process's eyes
+	// (requestTo sends to every conn of the selected PID); the selected-conn
+	// check below is the real guard. A pinned conn (set by precise routing)
+	// must still match exactly.
+	if !ok || (pending.conn != nil && pending.conn != c) || !s.isSelectedConn(c) {
+		return
+	}
+	select {
+	case pending.ch <- env:
+	default:
+	}
+}
+
+func (s *Server) failPending(c *conn, env protocol.Envelope) {
+	s.mu.RLock()
+	requests := make([]pendingRequest, 0)
+	for _, pending := range s.pending {
+		if c == nil || pending.conn == c {
+			requests = append(requests, pending)
+		}
+	}
+	s.mu.RUnlock()
+	for _, pending := range requests {
+		select {
+		case pending.ch <- env:
+		default:
+		}
+	}
+}
+
+// reapExpired terminates connections that have missed their heartbeat lease.
+func (s *Server) reapExpired(ctx context.Context) {
+	t := time.NewTicker(leaseTick)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-t.C:
+			s.reapPairedEyes(now)
+			s.mu.RLock()
+			var expired []*conn
+			for _, list := range s.active {
+				for _, c := range list {
+					if c.expired(now) {
+						expired = append(expired, c)
+					}
+				}
+			}
+			s.mu.RUnlock()
+			for _, c := range expired {
+				s.dropConn(c, "heartbeat lease expired")
+			}
+		}
+	}
+}
+
+// removeConnLocked removes a connection from its agent's slice. Caller must
+// hold s.mu (write). If the removed connection was the last one of the
+func (s *Server) removeConnLocked(c *conn) {
+	list := s.active[c.agent]
+	for i, cur := range list {
+		if cur == c {
+			s.active[c.agent] = append(list[:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(s.active[c.agent]) == 0 {
+		delete(s.active, c.agent)
+		delete(s.selectedProcess, selectionKey(c.agent, connectionGroupID(c)))
+		return
+	}
+	key := selectionKey(c.agent, connectionGroupID(c))
+	selPID := s.selectedProcess[key]
+	if selPID > 0 && !hasProcessInGroupLocked(s.active[c.agent], connectionGroupID(c), selPID) {
+		delete(s.selectedProcess, key)
+	}
+}
+
+// dropConn closes a single registered connection and removes it from the map.
+func (s *Server) dropConn(c *conn, reason string) {
+	s.mu.Lock()
+	if c.agent != "" {
+		s.removeConnLocked(c)
+	}
+	s.mu.Unlock()
+	s.clearPairedEye(c)
+	_ = c.send(errorEnvelope("disconnect", reason))
+	_ = c.close()
+	if s.cfg.OnDisconnect != nil {
+		s.cfg.OnDisconnect()
+	}
+}
+
+// dropAll closes and clears every registered eye, notifying the app.
+func (s *Server) dropAll(reason string) {
+	s.mu.Lock()
+	var conns []*conn
+	for _, list := range s.active {
+		conns = append(conns, list...)
+	}
+	s.active = make(map[string][]*conn)
+	s.mu.Unlock()
+	for _, c := range conns {
+		_ = c.send(errorEnvelope("disconnect", reason))
+		_ = c.close()
+	}
+	if len(conns) > 0 && s.cfg.OnDisconnect != nil {
+		s.cfg.OnDisconnect()
+	}
+}
+
+// decode unmarshals an envelope payload into out.
+func decode(env protocol.Envelope, out any) error {
+	if len(env.Payload) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(env.Payload, out); err != nil {
+		return fmt.Errorf("wsserver: decode %s payload: %w", env.Type, err)
+	}
+	return nil
+}
+
+// errorEnvelope builds a ready-to-send error frame.
+func errorEnvelope(code, message string) protocol.Envelope {
+	raw, err := json.Marshal(protocol.ErrorPayload{Code: code, Message: message})
+	if err != nil {
+		raw = []byte(`{"code":"internal","message":"encode failed"}`)
+	}
+	return protocol.Envelope{Type: protocol.FrameError, TS: protocol.Now(), Payload: raw}
+}
+
+// mustMarshal encodes a payload into raw JSON. The payload types are all
+// simple structs so a marshal error is treated as a programming bug.
+func mustMarshal(v any) json.RawMessage {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return raw
+}
+
+// withCORS wraps h and stamps CORS headers for local-origin browsers only.
+// Remote websites are refused so a malicious page cannot drive local /api
+// endpoints (install, restart, etc.). Non-browser clients (curl, eye)
+// omit the Origin header and pass through unrestricted.
+func withCORS(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if origin := r.Header.Get("Origin"); isLocalOrigin(origin) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// isLocalOrigin reports whether origin is a browser origin on the local
+// machine (loopback or localhost on any port). Empty origin means a
+// non-browser request (curl, Node eye) — always allowed.
+func isLocalOrigin(origin string) bool {
+	if origin == "" {
+		return true
+	}
+	for _, prefix := range []string{
+		"http://127.0.0.1:",
+		"http://localhost:",
+		"http://[::1]:",
+	} {
+		if strings.HasPrefix(origin, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// agentMarker returns a substring that distinguishes a session-scoped eye
+// directory from a host/MCP-parent eye directory for an agent. WorkBuddy
+// spawns one eye per session under its own workspace dir; the host eye
+// lives under a temp CLI-host dir and cannot reliably reach the control plane.
+func agentMarker(agent string) string {
+	switch agent {
+	case "workbuddy":
+		return "WorkBuddy"
+	default:
+		return ""
+	}
+}

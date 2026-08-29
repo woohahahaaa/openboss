@@ -1,0 +1,2172 @@
+// Package app wires together the WOGO Center binary: config loading,
+// the fixed WebSocket port, the WebSocket server, the session activity sheet,
+// the polling engine, the reminder queue, and the web front-end static hosting.
+// The interactive entry point is a small stdin menu; the background `serve`
+// process runs the real center service.
+//
+// The wiring assumes the following contracts on packages owned by sibling
+// agents; if those contracts drift, only this file needs to change:
+//
+//	config.Load()                          -> (*config.Config, error)
+//	config.Config.QuietDefaultMin         int (minutes)
+//	config.Config.ReminderLimit            int
+//	config.Config.PollIntervalSec          int
+//	config.Config.StopGraceMin            int (minutes)
+//	config.Config.Port                     int
+//
+//	port.Allocate(preferred int)           -> (int, error)
+//
+//	overrides.New(path string)             -> (*overrides.Store, error)
+//	overrides.Store.Lookup(id)             -> (int, bool)
+//	overrides.Store.Set(id, sec, ts)       -> error
+//
+//	sheet.New(quietDefaultMin int, ov *overrides.Store) -> *Sheet
+//	sheet.Sheet.Snapshot()                 -> []*sheet.Node
+//	sheet.Sheet.All()                      -> []*sheet.Node
+//	sheet.Sheet.Find(id)                   -> (*sheet.Node, bool)
+//	sheet.Sheet.UpsertActive(id, parent, now int64) -> *sheet.Node
+//	sheet.Sheet.MarkPollResult(id, status string, ok bool)
+//	sheet.Sheet.UpdateSessionName(id, name string)
+//	sheet.Sheet.Remove(id)
+//	sheet.Sheet.IncReminderedCount(id)     -> int
+//
+//	wsserver.New(cfg wsserver.Config)      -> *wsserver.Server
+//	wsserver.Server.Run(ctx)               -> error
+//	wsserver.Server.IsConnected()          -> bool
+//	wsserver.Server.RequestSessionGet(ctx, id) (*protocol.OCSession, error)
+//	wsserver.Server.Eyes()              -> []string
+//	wsserver.Server.Send(frameType string, payload any) error
+//	wsserver.Config.Port                   int
+//	wsserver.Config.Policy                 *pluginpolicy.Policy
+//	wsserver.Config.OnActive               func(protocol.ActivePayload)
+//	wsserver.Config.OnStop               func(protocol.StopPayload)
+//	wsserver.Config.OnCommand             func(protocol.CommandPayload)
+//	wsserver.Config.OnBoss                func(protocol.BossToolPayload)
+//	wsserver.Config.OnBossStop           func(protocol.BossStopToolPayload)
+//	wsserver.Config.OnRegister            func(protocol.RegisterPayload)
+//	wsserver.Config.OnUnregister          func(protocol.UnregisterPayload)
+//	wsserver.Config.OnError               func(protocol.ErrorPayload)
+//	wsserver.Config.DebugLog              *debuglog.Log
+//
+//	debuglog.New()                       -> *debuglog.Log
+//	debuglog.Log.Enable()/Disable()/Enabled() -> capture control
+//	debuglog.Log.Append(debuglog.DebugEvent)  -> non-blocking, sanitizing store
+//	debuglog.Log.List(limit int)              -> []debuglog.DebugEvent, newest first
+//	debuglog.Log.Subscribe()                  -> (<-chan debuglog.DebugEvent, func())
+//
+//	pluginpolicy.Load()                  -> (*pluginpolicy.Policy, error)
+package app
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/woohahahaaa/wogo/center/internal/activitylog"
+	"github.com/woohahahaaa/wogo/center/internal/agentregistry"
+	"github.com/woohahahaaa/wogo/center/internal/auth"
+	"github.com/woohahahaaa/wogo/center/internal/config"
+	"github.com/woohahahaaa/wogo/center/internal/debuglog"
+	"github.com/woohahahaaa/wogo/center/internal/installer"
+	"github.com/woohahahaaa/wogo/center/internal/lock"
+	"github.com/woohahahaaa/wogo/center/internal/monitor"
+	"github.com/woohahahaaa/wogo/center/internal/notifications"
+	"github.com/woohahahaaa/wogo/center/internal/overrides"
+	"github.com/woohahahaaa/wogo/center/internal/pluginpolicy"
+	"github.com/woohahahaaa/wogo/center/internal/poller"
+	"github.com/woohahahaaa/wogo/center/internal/port"
+	"github.com/woohahahaaa/wogo/center/internal/protocol"
+	"github.com/woohahahaaa/wogo/center/internal/reminder"
+	"github.com/woohahahaaa/wogo/center/internal/reminderstate"
+	"github.com/woohahahaaa/wogo/center/internal/runtime"
+	"github.com/woohahahaaa/wogo/center/internal/sheet"
+	"github.com/woohahahaaa/wogo/center/internal/statepath"
+	"github.com/woohahahaaa/wogo/center/internal/wsserver"
+)
+
+// Version is the WOGO Center version, reported by `wogo version` and the menu.
+const Version = "0.23.0"
+
+type eyeHookPayload struct {
+	EventName      string `json:"hook_event_name"`
+	SessionID      string `json:"session_id"`
+	Cwd            string `json:"cwd"`
+	Model          string `json:"model"`
+	Name           string `json:"session_name"`
+	TranscriptPath string `json:"transcript_path"`
+	Prompt         string `json:"prompt"`
+	ToolName       string `json:"tool_name"`
+	ToolInput      string `json:"tool_input"`
+	ToolResponse   string `json:"tool_response"`
+	Source         string `json:"source"`
+	Reason         string `json:"reason"`
+	protocol.HookSource
+}
+
+type hookSourceBinder interface {
+	BindSessionSource(sessionID, agent string, source protocol.HookSource) bool
+	SetSessionDir(sessionID, directory string)
+	SetSessionAgent(sessionID, agent string)
+}
+
+func bindHookSource(binder hookSourceBinder, sessionID, agent, directory string, source protocol.HookSource) {
+	if source.HasClaim() {
+		if source.IsComplete() {
+			if binder.BindSessionSource(sessionID, agent, source) {
+				return
+			}
+		}
+		return
+	}
+	if directory != "" {
+		binder.SetSessionDir(sessionID, directory)
+	}
+	binder.SetSessionAgent(sessionID, agent)
+}
+
+// requestAuthToken extracts the shared OpenBoss auth token from a request,
+// preferring the Authorization: Bearer header and falling back to the
+// X-OpenBoss-Token header.
+func requestAuthToken(r *http.Request) string {
+	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		return strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
+	}
+	return strings.TrimSpace(r.Header.Get("X-OpenBoss-Token"))
+}
+
+// requireAuthToken reports whether the request carries the expected shared
+// token. An empty expected token disables the check (unconfigured servers
+// accept every hook, preserving legacy behavior).
+func requireAuthToken(r *http.Request, authToken string) bool {
+	if authToken == "" {
+		return true
+	}
+	return requestAuthToken(r) == authToken
+}
+
+// Run is the top-level entry point. It dispatches on the leading positional
+// subcommand: `serve` runs the background service, `start`/`restart`/`stop`
+// manage a running service, `version` prints the version, and the default form
+// opens the interactive stdin menu.
+func Run(args []string) error {
+	subcommand := ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		subcommand = args[0]
+		args = args[1:]
+	}
+	fs := flag.NewFlagSet("boss", flag.ContinueOnError)
+	dev := fs.Bool("dev", false, "enable development logging")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	logf := makeLogger(*dev)
+
+	switch subcommand {
+	case "serve":
+		return runServer(*dev, logf)
+	case "version":
+		fmt.Println(Version)
+		return nil
+	default:
+		return fmt.Errorf("boss: unknown command %q (expected: serve | version)", subcommand)
+	}
+}
+
+// runServer runs the center service (config, dynamic loopback port, lock,
+// overrides, sheet, wsserver with the /api endpoints, reminder queue, poller)
+// and blocks until a signal or context cancellation. The web front-end is
+// served separately by Vite (dev or preview) on the fixed web port; center
+// only exposes the JSON/WebSocket API for the eye and the web UI.
+func runServer(dev bool, logf func(string, ...interface{})) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("locate home dir: %w", err)
+	}
+	if err := statepath.Migrate(home); err != nil {
+		return fmt.Errorf("migrate state: %w", err)
+	}
+	// 1. Load config.
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	logf("config: %+v", cfg)
+
+	// 2. Pick a free loopback port, written to the handshake file so the
+	// eye and the Vite proxy can find the server.
+	listenPort, err := port.Allocate(cfg.Port)
+	if err != nil {
+		return fmt.Errorf("allocate port: %w", err)
+	}
+	logf("port: %d", listenPort)
+
+	// 2b. Acquire center.lock. A second center is refused outright: the
+	// core is a singleton; extra `wogo` invocations manage it.
+	lk, err := lock.TryAcquire(listenPort)
+	if err != nil {
+		return fmt.Errorf("lock: %w (a center service is already running; run `wogo` to manage it)", err)
+	}
+	logf("lock acquired: nonce=%s pid=%d port=%d", lk.Nonce, lk.PID, lk.Port)
+
+	portPath, pathErr := port.DefaultPath()
+	if pathErr != nil {
+		logf("port path: %v", pathErr)
+	} else if err := port.Write(portPath, listenPort); err != nil {
+		logf("port write %s: %v", portPath, err)
+	} else {
+		logf("port file: %s", portPath)
+	}
+
+	// 3. Init overrides.
+	overridesPath := statepath.Path(home, "quiet-overrides.json")
+	ov, err := overrides.New(overridesPath)
+	if err != nil {
+		return fmt.Errorf("init overrides: %w", err)
+	}
+	// A per-session threshold identical to the system default is redundant:
+	// it shadows nothing and only obscures the real state, so drop it.
+	if err := ov.PruneByValue(cfg.QuietDefaultMin * 60); err != nil {
+		logf("prune default overrides: %v", err)
+	}
+
+	// 4. Init sheet. A stopped session stays stopped for the grace window even
+	// if another workspace eye reports activity for it — per-eye stop
+	// suppression cannot see events forwarded by sibling eyes of the same
+	// OpenCode process, so Center itself must hold the stop.
+	sh := sheet.New(cfg.QuietDefaultMin, ov)
+	sh.SetStopHoldSec(cfg.StopGraceMin * 60)
+	// Restart-survival: the sheet forest is mirrored to a JSON file so the UI
+	// can offer "保留现有监控" after a restart; bootedAtMs lets the web page
+	// detect a Center restart (its boot id changes).
+	sheetPath := statepath.Path(home, sheet.FileName)
+	if err := sh.LoadInto(sheetPath); err != nil {
+		logf("sheet restore: %v (starting empty)", err)
+	} else {
+		sh.RecomputeFrozen()
+		logf("sheet restored from %s (%d sessions)", sheetPath, sh.Len())
+	}
+	bootedAtMs := time.Now().UnixMilli()
+
+	// 4a. Reminder cooldown persistence. The sheet is in-memory, so without a
+	// file mirror a restart would forget which sessions were just reminded and
+	// re-remind them immediately once they re-qualify as quiet. Every
+	// lastRemindedAt/count mutation is mirrored here and restored when a
+	// session reappears (see restoreReminderFromStore).
+	rsPath := statepath.Path(home, reminderstate.FileName)
+	rsStore, err := reminderstate.New(rsPath)
+	if err != nil {
+		return fmt.Errorf("init reminderstate: %w", err)
+	}
+	sh.SetReminderSink(func(id string, lastRemindedAt int64, count int) {
+		if err := rsStore.Set(id, lastRemindedAt, count); err != nil {
+			logf("reminderstate: persist %s: %v", id, err)
+		}
+	})
+	restoreReminder := restoreReminderFromStore(sh, rsStore)
+
+	errCh := make(chan string, 32)
+
+	// 4b. Session-test event log. Keyed by sessionID and independent of the
+	// activity sheet: events keep accumulating even after a session was removed
+	// from the sheet, as long as the eye still reports them.
+	sessLog := NewEventLog()
+
+	// 4b. Runtime decision log. File-backed at ~/.wogo/runtime.log.json so
+	// the rolling history survives a center restart and every browser that
+	// opens the UI sees the same log. "Clearing" deletes the backing file,
+	// which is a real backend clear rather than a frontend-only no-op.
+	rtPath, err := runtime.Path()
+	if err != nil {
+		logf("runtime: path: %v (falling back)", err)
+		rtPath = statepath.Path(home, "runtime.log.json")
+	}
+	rtStore := runtime.New(rtPath)
+
+	// 4c. System notification history. Backed by ~/.wogo/notifications.json so
+	// the rolling history survives center restarts and is shared across every
+	// browser that opens the UI.
+	notifStore, err := notifications.Load()
+	if err != nil {
+		logf("notifications: load: %v (continuing with empty history)", err)
+		notifStore, _ = notifications.LoadFrom(statepath.Path(home, "notifications.json"))
+	}
+
+	// 4d. Debug window capture (EYE/Debug.md): opt-in, bounded, sanitized
+	// observation of inbound EYE frames and Center command/result
+	// decisions. Disabled by default; the /api/debug/* endpoints control it
+	// and the /api/debug/stream WebSocket delivers it live.
+	dl := debuglog.New()
+
+	// 4e. Global monitoring switch. When off, Center stops the poll cycle and
+	// quiet reminders (the poller and reminder queue are gated on
+	// mon.Enabled) while connections, event ingestion, the sheet and manual
+	// session-test sends keep working. Persisted at ~/.wogo/monitor.json so a
+	// restart keeps the chosen state; default is on.
+	mon := monitor.New(statepath.Path(home, "monitor.json"))
+
+	// 4f. Shared plugin auth token. Generated once and persisted at
+	// ~/.openboss/center-token (0600); new-style plugins read it at startup
+	// and carry it in their register frames and hook requests. Old plugins
+	// never learned the token, so the server's token checks refuse them —
+	// version control by construction. The file is read back unchanged on
+	// restart so connected plugins do not all need to re-authenticate.
+	tokenPath := statepath.Path(home, auth.FileName)
+	authToken, err := auth.LoadOrCreate(tokenPath)
+	if err != nil {
+		return fmt.Errorf("init auth token: %w", err)
+	}
+	logf("auth token ready: %s", tokenPath)
+
+	// 4g. Sealed plugin identity/version policy (OpenBoss security gate step
+	// 2). Compiled into the binary via go:embed from
+	// EYE/compatible/compatible.json (the Makefile copies it here before
+	// building), so a user cannot edit what a plugin must satisfy. A malformed
+	// policy refuses startup: Center must never run without an enforced gate.
+	pp, err := pluginpolicy.Load()
+	if err != nil {
+		return fmt.Errorf("load plugin policy: %w", err)
+	}
+	logf("plugin policy: name=%s minCompatible=%s", pp.Name, pp.MinCompatible)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Periodic sheet mirror: keeps the persisted forest fresh enough that a
+	// crash (which skips the restart-handler save) loses at most one window.
+	go func() {
+		t := time.NewTicker(30 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if err := sh.Save(sheetPath); err != nil {
+					pushErr(errCh, fmt.Sprintf("sheet save: %v", err))
+				}
+			}
+		}
+	}()
+
+	// 5. Wsserver with event callbacks that mutate sheet and overrides.
+	// evaluateSession is bound to the poller once it is constructed (step 7);
+	// callbacks invoke it after every state mutation so a session that just
+	// became quiet wakes the reminder queue immediately instead of waiting for
+	// the next poll cycle. Callbacks cannot fire before the poller exists
+	// (the server has not started), so the nil guard is purely defensive.
+	var evaluateSession func(sessionID string)
+	var ws *wsserver.Server
+	ws = wsserver.New(wsserver.Config{
+		Port:                     listenPort,
+		AuthToken:                authToken,
+		Policy:                   pp,
+		SessionEyePairTimeoutSec: cfg.SessionEyePairTimeoutSec,
+		EyeIdleEvictionSec:       cfg.EyeDisplayRetentionSec,
+		DebugLog:                 dl,
+		OnRegister: func(p protocol.RegisterPayload) {
+			logf("wsserver: eye registered agent=%s id=%s pid=%d parent=%d dir=%s",
+				agentLabel(p.Agent), p.EyeInstanceID, p.EyeProcessId, p.ParentProcessId, p.Directory)
+			// Selection is not persisted, so after a restart no eye would be
+			// selected and every event would be dropped. Auto-select the first
+			// by_host group on first registration to keep the stream flowing.
+			if p.GroupingMode == protocol.GroupingModeByHost && p.HostID != "" {
+				if sel, _ := ws.SelectedProcessInGroup(p.Agent, string(p.HostID)); sel <= 0 {
+					ws.SelectProcessInGroup(p.Agent, string(p.HostID), 0)
+				}
+			}
+		},
+		OnDuplicate: func(prev, incoming protocol.RegisterPayload) {
+			msg := duplicateMessage(prev, incoming)
+			logf("wsserver: %s", msg)
+			pushErr(errCh, msg)
+		},
+		OnActive: func(p protocol.ActivePayload, agent string) {
+			handleActive(p, agent, sh, sessLog, cfg.ReminderLimit)
+			// Seed the reminder cooldown from persisted state on first
+			// reappearance after a restart (no-op otherwise).
+			restoreReminder(p.SessionID)
+			if evaluateSession != nil {
+				evaluateSession(p.SessionID)
+			}
+		},
+		OnStop: func(p protocol.StopPayload) {
+			sh.Stop(p.SessionID, protocol.Now())
+			// event.stop only ever comes from an explicit user stop (the
+			// /boss stop command or the standalone stop marker), so record
+			// it as what it is: a boss stop. The abort sent below keeps the
+			// session from producing wrap-up activity after the stop.
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID,
+				activitylog.ActionSessionStopped, "boss stop（stop 事件：/boss stop 或 stop 标记）")
+			if err := ws.SendToPairedEye(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+				pushErr(errCh, fmt.Sprintf("send abort after stop: %v", err))
+			}
+			if evaluateSession != nil {
+				evaluateSession(p.SessionID)
+			}
+		},
+		OnAbort: func(p protocol.AbortEventPayload) {
+			// Any abort — user-requested or issued by Center right after a
+			// /boss command — stops the session until new activity revives it.
+			sh.Stop(p.SessionID, protocol.Now())
+			if evaluateSession != nil {
+				evaluateSession(p.SessionID)
+			}
+		},
+		OnAbortReceipt: func(sessionID, requestID, eyeInstanceID string) {
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, sessionID, activitylog.ActionAbortReceipt,
+				fmt.Sprintf("eye %s 已确认终止执行成功 (requestID=%s)", eyeInstanceID, requestID))
+		},
+		OnIdle: func(p protocol.IdleEventPayload) {
+			if evaluateSession != nil {
+				evaluateSession(p.SessionID)
+			}
+		},
+		OnDeleted: func(p protocol.DeletedEventPayload) {
+			sh.MarkDeleted(p.SessionID)
+			if evaluateSession != nil {
+				evaluateSession(p.SessionID)
+			}
+		},
+		OnSessionInfo: func(p protocol.SessionInfoPayload) {
+			if p.Title != "" {
+				sh.UpdateSessionName(p.SessionID, p.Title)
+			}
+		},
+		OnMessageReceipt: func(sessionID, taskID, messageType, eyeInstanceID string) {
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, sessionID, activitylog.ActionMessageReceipt,
+				fmt.Sprintf("eye %s 已确认发送消息执行成功 type=%s (taskID=%s)", eyeInstanceID, messageType, taskID))
+		},
+		OnCommand: func(p protocol.CommandPayload) {
+			applied := handleCommand(p, sh, ov, cfg.QuietDefaultMin*60, errCh)
+			if applied {
+				// /boss command applied: the model is about to echo it back,
+				// so stop it immediately; the resulting event.abort stops
+				// the session (Center's abort policy), which the next user
+				// message revives.
+				if err := ws.SendToPairedEye(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+					pushErr(errCh, fmt.Sprintf("send abort after /boss: %v", err))
+				}
+			}
+			if evaluateSession != nil {
+				evaluateSession(p.SessionID)
+			}
+		},
+		OnBoss: func(p protocol.BossToolPayload) {
+			if p.SessionID == "" {
+				return
+			}
+			secs := p.Minutes * 60
+			if secs == cfg.QuietDefaultMin*60 {
+				if err := ov.Delete(p.SessionID); err != nil {
+					pushErr(errCh, fmt.Sprintf("override delete: %v", err))
+					return
+				}
+			} else if err := ov.Set(p.SessionID, secs, protocol.Now()); err != nil {
+				pushErr(errCh, fmt.Sprintf("override write: %v", err))
+				return
+			}
+			if node, ok := sh.Find(p.SessionID); ok {
+				node.QuietSeconds = secs
+			}
+			if evaluateSession != nil {
+				evaluateSession(p.SessionID)
+			}
+		},
+		OnBossStop: func(p protocol.BossStopToolPayload) {
+			sh.Stop(p.SessionID, protocol.Now())
+			if err := ws.SendToPairedEye(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+				pushErr(errCh, fmt.Sprintf("send abort after boss_stop: %v", err))
+			}
+			if evaluateSession != nil {
+				evaluateSession(p.SessionID)
+			}
+		},
+		OnBossProgress: func(p protocol.BossProgressToolPayload) {
+			if !sh.IsRoot(p.SessionID) {
+				return
+			}
+			if p.NoProgress {
+				sh.SkipProgress(p.SessionID)
+				return
+			}
+			sh.UpdateProgress(p.SessionID, p.ProgressPercent, p.RemainingSeconds)
+			// 100% means the task is really done: behave exactly like a
+			// boss_stop tool call — stop the session AND abort the agent so
+			// it stops producing follow-up activity (the reminder scan
+			// re-checks this and stops stragglers).
+			if p.ProgressPercent >= 100 {
+				sh.Stop(p.SessionID, protocol.Now())
+				if err := ws.SendToPairedEye(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+					pushErr(errCh, fmt.Sprintf("send abort after 100%% progress: %v", err))
+				}
+				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionStopped,
+					"任务进度 100%：自动将任务状态置为 stop（等同收到 stop 工具，已发送中止）")
+			}
+		},
+		OnError: func(p protocol.ErrorPayload) {
+			pushErr(errCh, fmt.Sprintf("[eye] %s: %s", p.Code, p.Message))
+			msg := fmt.Sprintf("%s: %s", p.Code, p.Message)
+			if p.Context != "" {
+				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.Context, activitylog.ActionSystemInformation, msg)
+				rtStore.Add("", p.Context, "error", msg)
+			}
+		},
+		OnPairedEyeActivity: func(event wsserver.PairedEyeActivity) {
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, event.SessionID, event.Action, event.Detail)
+		},
+		OnInboundFrame: func(env protocol.Envelope) {
+			inboundActivityRecord(sessLog, sh, cfg.ReminderLimit, env)
+		},
+	})
+
+	// 5b. Web/API endpoints consumed by the React front-end.
+	agentMd := newAgentMdStore()
+	initAgentMdWiring(ws, agentMd, cfg.AgentMdCheckIntervalMin, logf)
+	registerAgentMdHandlers(ws, agentMd, logf)
+	// 5b1. Added-agent registry: which agents are shown in the sidebar.
+	agentReg, regErr := agentregistry.Load(statepath.Path(home, agentregistry.FileName))
+	if regErr != nil {
+		logf("agentregistry: load: %v (starting empty)", regErr)
+		agentReg = agentregistry.New(statepath.Path(home, agentregistry.FileName))
+	}
+	registerAgentRegistryHandlers(ws, agentReg)
+	registerAgentControlHandlers(ws, logf)
+	registerStateHandler(ws, sh, bootedAtMs, agentMd, agentReg)
+	registerSelectHandler(ws)
+	// 5b2. Debug window endpoints (EYE/Debug.md): REST capture control/history
+	// plus the live WebSocket stream consumed by the debug window UI.
+	registerDebugHandlers(ws, dl)
+	// 5b3. Global monitoring switch endpoints: GET state, POST enable/disable.
+	registerMonitorHandlers(ws, mon, sh)
+	// POST /api/eye/hook?agent=<name> — lifecycle events pushed by
+	// agent-native hooks (CodeBuddy/Codex SessionStart, UserPromptSubmit,
+	// Stop, StopFailure, SessionEnd). The hook payload already carries
+	// session_id/cwd, so Center can build the sheet without any SSE
+	// subscription on the eye side.
+	ws.RegisterHandler("/api/eye/hook", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		// Shared-token gate: only a plugin that knows ~/.openboss/center-token
+		// may inject hook events. Old plugins without the token get 401.
+		if !requireAuthToken(r, authToken) {
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		agent := r.URL.Query().Get("agent")
+		if agent == "" {
+			http.Error(w, "agent required", http.StatusBadRequest)
+			return
+		}
+		// An agent that reports lifecycle activity becomes visible in the
+		// sidebar even without an install record (activity-driven display).
+		if err := agentReg.Add(agent); err != nil {
+			logf("agentregistry: auto-add %s: %v", agent, err)
+		}
+		var payload eyeHookPayload
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		if payload.EventName == "" || payload.SessionID == "" {
+			http.Error(w, "hook_event_name and session_id required", http.StatusBadRequest)
+			return
+		}
+		now := protocol.Now()
+		record := func(action, detail string) {
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, payload.SessionID, action, detail)
+		}
+		// A complete source identity binds only to its exact WebSocket eye.
+		// Legacy and unverified hooks retain directory/agent fallback behavior.
+		bindHookSource(ws, payload.SessionID, agent, payload.Cwd, payload.HookSource)
+		// The session name is resolved here, not in the eye: WorkBuddy
+		// writes the ai-title record asynchronously after the turn starts, so
+		// the hook that fired before the title existed must pick it up on a
+		// later event. Re-resolving on every event makes that eventual.
+		resolveName := func() string {
+			name := payload.Name
+			if name == "" && payload.TranscriptPath != "" {
+				name = readTranscriptTitle(payload.TranscriptPath)
+			}
+			if name != "" {
+				sh.UpdateSessionName(payload.SessionID, name)
+			}
+			return name
+		}
+		name := resolveName()
+		if name == "" && payload.TranscriptPath != "" {
+			// The title may land a few seconds after the event that created
+			// the session (WorkBuddy generates it asynchronously); a short
+			// retry chain covers the delay without holding the hook.
+			tp := payload.TranscriptPath
+			id := payload.SessionID
+			go func() {
+				for _, delay := range []time.Duration{5 * time.Second, 20 * time.Second, 60 * time.Second} {
+					time.Sleep(delay)
+					if n := readTranscriptTitle(tp); n != "" {
+						sh.UpdateSessionName(id, n)
+						return
+					}
+				}
+			}()
+		}
+		if payload.Model != "" {
+			sh.UpdateSessionModel(payload.SessionID, payload.Model)
+		}
+		// Lifecycle events carry the same activity semantics as the live-eye
+		// stream, so they go through handleActive: a user message revives a
+		// stopped session and resets the reminder episode, a tool call resets
+		// it too (and a non-OpenBoss tool also revives), while plain
+		// terminal-ish events keep the quiet clock ticking.
+		switch payload.EventName {
+		case "UserPromptSubmit":
+			handleActive(protocol.ActivePayload{SessionID: payload.SessionID, User: true}, agent, sh, sessLog, cfg.ReminderLimit)
+		case "PreToolUse", "PostToolUse", "PostToolUseFailure":
+			handleActive(protocol.ActivePayload{SessionID: payload.SessionID, Tool: true, ToolName: payload.ToolName}, agent, sh, sessLog, cfg.ReminderLimit)
+		case "SessionStart", "Stop", "SubagentStop":
+			// All of these prove the session is alive: the session started,
+			// the agent finished a reply, or a subagent wrapped up. None is a
+			// user message or a tool call, so the stopped/quiet semantics are
+			// untouched.
+			sh.UpsertActiveFor(agent, payload.SessionID, nil, now)
+			switch payload.EventName {
+			case "SubagentStop":
+				record(activitylog.ActionAgentOutputText, "子代理完成")
+			case "Stop":
+				record(activitylog.ActionAgentOutputText, "Agent 回复完成")
+			}
+		case "StopFailure":
+			sh.MarkInactivityError(payload.SessionID)
+		case "SessionEnd":
+			sh.MarkArchived(payload.SessionID)
+		default:
+			// Unknown lifecycle event: accept and ignore so eye scripts
+			// never block on a 4xx from a newly added hook event.
+		}
+		// Event-driven reminder evaluation: the moment any activity lands,
+		// re-check this session for quiet-threshold eligibility instead of
+		// waiting for the next poll cycle. The queue's pending set dedupes
+		// against the periodic walk, so this cannot double-send.
+		if evaluateSession != nil {
+			evaluateSession(payload.SessionID)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	// POST /api/session/evaluate — the UI calls this when it observes a
+	// session cross the quiet threshold in its state snapshot, so Center
+	// dispatches the reminder immediately instead of waiting for the next
+	// poll cycle. Idempotent: the reminder queue dedupes by session.
+	ws.RegisterHandler("/api/session/evaluate", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			SessionID string `json:"sessionID"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		if req.SessionID == "" {
+			http.Error(w, "sessionID required", http.StatusBadRequest)
+			return
+		}
+		if evaluateSession != nil {
+			evaluateSession(req.SessionID)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	// 5c. Global-config editor: GET returns the editable fields (label/help/
+	// range), the current values and the config file path; POST persists a
+	// new set of values via config.Save.
+	ws.RegisterHandler("/api/config", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodGet:
+			cfg, err := config.Load()
+			if err != nil {
+				cfg = config.Defaults()
+			}
+			type fieldJSON struct {
+				Key   string `json:"key"`
+				Label string `json:"label"`
+				Help  string `json:"help"`
+				Min   int    `json:"min"`
+				Max   int    `json:"max"`
+				Value int    `json:"value"`
+			}
+			fields := make([]fieldJSON, 0, len(config.Fields()))
+			for _, f := range config.Fields() {
+				fields = append(fields, fieldJSON{Key: f.Key, Label: f.Label, Help: f.Help, Min: f.Min, Max: f.Max, Value: f.Get(cfg)})
+			}
+			path, _ := config.Path()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"fields":             fields,
+				"path":               path,
+				"version":            Version,
+				"reminderText":       cfg.ReminderText,
+				"progressReportText": cfg.ProgressReportText,
+				"agentMdText":        cfg.AgentMdText,
+			})
+		case http.MethodPost:
+			var req struct {
+				Values             map[string]int `json:"values"`
+				ReminderText       *string        `json:"reminderText"`
+				ProgressReportText *string        `json:"progressReportText"`
+				AgentMdText        *string        `json:"agentMdText"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, "bad body", http.StatusBadRequest)
+				return
+			}
+			cfg, err := config.Load()
+			if err != nil {
+				cfg = config.Defaults()
+			}
+			valid := true
+			for _, f := range config.Fields() {
+				v, ok := req.Values[f.Key]
+				if !ok {
+					continue
+				}
+				if f.Min > 0 && v < f.Min {
+					http.Error(w, fmt.Sprintf("%s 不能小于 %d", f.Label, f.Min), http.StatusBadRequest)
+					valid = false
+					break
+				}
+				if f.Max > 0 && v > f.Max {
+					http.Error(w, fmt.Sprintf("%s 不能大于 %d", f.Label, f.Max), http.StatusBadRequest)
+					valid = false
+					break
+				}
+				f.Set(&cfg, v)
+			}
+			if !valid {
+				return
+			}
+			if req.ReminderText != nil {
+				cfg.ReminderText = *req.ReminderText
+			}
+			if req.ProgressReportText != nil {
+				cfg.ProgressReportText = *req.ProgressReportText
+			}
+			if req.AgentMdText != nil {
+				cfg.AgentMdText = *req.AgentMdText
+			}
+			if err := config.Save(cfg); err != nil {
+				http.Error(w, "save: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+	// 5c2. Config reset: restore defaults for the numeric fields, the
+	// reminder prompt, or the whole file, per scope, for the settings UI's
+	// "恢复默认" buttons. Writes the config file only; runtime state is
+	// untouched. An empty path falls back to the default config location.
+	configPath, configPathErr := config.Path()
+	if configPathErr != nil {
+		configPath = ""
+	}
+	registerConfigResetHandler(ws, configPath)
+	// 5d. Plugin catalog for the settings plugin panel. Built by scanning
+	// eye/<agent>/ for manifests (the supported-agent list), then evaluating
+	// each manifest's detect rules against the machine: every supported agent
+	// is reported with an explicit status — ok / not_installed /
+	// name_mismatch / invalid — instead of silently omitting missing plugins.
+	ws.RegisterHandler("/api/plugins", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		type pluginJSON struct {
+			Name        string `json:"name"`
+			Status      string `json:"status"`
+			Version     string `json:"version"`
+			Detail      string `json:"detail"`
+			InstallPath string `json:"installPath,omitempty"`
+			BundlePath  string `json:"bundlePath,omitempty"`
+		}
+		in, err := gatherInstallInputs()
+		agents, err := installer.SupportedAgents(in)
+		if err != nil {
+			writeInstallError(w, pluginErrorText(err))
+			return
+		}
+		plugins := []pluginJSON{}
+		for _, agent := range agents {
+			inst, err := installer.CheckInstalled(in, agent)
+			if err != nil {
+				plugins = append(plugins, pluginJSON{
+					Name:   agent,
+					Status: "invalid",
+					Detail: "检测失败: " + err.Error(),
+				})
+				continue
+			}
+			switch {
+			case !inst.Found:
+				plugins = append(plugins, pluginJSON{
+					Name:   agent,
+					Status: "not_installed",
+					Detail: "插件: " + agent + "\n安装状态: 未安装",
+				})
+			case !inst.NameOK:
+				plugins = append(plugins, pluginJSON{
+					Name:    agent,
+					Status:  "name_mismatch",
+					Version: inst.Version,
+					Detail:  "插件: " + agent + "\n安装状态: 命名不符合规范\n当前路径: " + inst.InstallPath,
+				})
+			case inst.Version == "":
+				plugins = append(plugins, pluginJSON{
+					Name:        agent,
+					Status:      "invalid",
+					InstallPath: inst.InstallPath,
+					Detail:      "插件: " + agent + "\n安装状态: 无法读取版本（bundle 可能损坏）",
+				})
+			default:
+				plugins = append(plugins, pluginJSON{
+					Name:        agent,
+					Status:      "ok",
+					Version:     inst.Version,
+					InstallPath: inst.InstallPath,
+					Detail:      "插件: " + agent + "\n安装状态: 已安装\n版本: " + inst.Version,
+				})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"plugins": plugins})
+	})
+
+	// 5e. Per-session edit: persist a quiet-time override and/or stop state
+	// from the session-edit modal in the React UI.
+	ws.RegisterHandler("/api/session/update", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			SessionID    string `json:"sessionID"`
+			QuietSeconds *int   `json:"quietSeconds"`
+			Stopped      *bool  `json:"stopped"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		if req.SessionID == "" {
+			http.Error(w, "sessionID required", http.StatusBadRequest)
+			return
+		}
+		if _, ok := sh.Find(req.SessionID); !ok {
+			http.Error(w, "session not found", http.StatusNotFound)
+			return
+		}
+		if req.QuietSeconds != nil {
+			secs := *req.QuietSeconds
+			if secs < 0 {
+				http.Error(w, "quietSeconds must be >= 0", http.StatusBadRequest)
+				return
+			}
+			// Setting a session to the system default is the same as not
+			// overriding it; drop any stored override so it inherits the default.
+			if secs == cfg.QuietDefaultMin*60 {
+				if err := ov.Delete(req.SessionID); err != nil {
+					http.Error(w, "override delete: "+err.Error(), http.StatusInternalServerError)
+					return
+				}
+			} else if err := ov.Set(req.SessionID, secs, protocol.Now()); err != nil {
+				http.Error(w, "override write: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+			if node, ok := sh.Find(req.SessionID); ok {
+				node.QuietSeconds = secs
+			}
+		}
+		if req.Stopped != nil {
+			if *req.Stopped {
+				sh.Stop(req.SessionID, protocol.Now())
+			} else {
+				sh.Revive(req.SessionID)
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+
+	ws.RegisterHandler("/api/session/purge", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Agent string `json:"agent"`
+			All   bool   `json:"all"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		var removed int
+		if req.All {
+			// all=true: evict the entire sheet, not just finished sessions.
+			removed = sh.RemoveAll()
+		} else {
+			removed = sh.RemoveFinished(req.Agent)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]int{"removed": removed})
+	})
+
+	// 5f. Eye-plugin install details for the settings plugin panel: the
+	// eye version, the resolved source bundle path, the install directory,
+	// and the raw js source so the UI can offer a manual download. Source and
+	// target paths come from the agent's manifest, not hardcoded layouts.
+	ws.RegisterHandler("/api/plugin/detail", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		agent := r.URL.Query().Get("agent")
+		if agent == "" {
+			agent = "opencode"
+		}
+		version := ws.EyeVersions()[agent]
+		if version == "" {
+			version = "unknown"
+		}
+		in, inErr := gatherInstallInputs()
+		if inErr != nil {
+			http.Error(w, pluginErrorText(inErr), http.StatusInternalServerError)
+			return
+		}
+		plan, err := installer.BuildPlan(in, agent)
+		if err != nil {
+			http.Error(w, pluginErrorText(err), http.StatusInternalServerError)
+			return
+		}
+		jsPath := firstPayloadSource(plan)
+		src := ""
+		if bundlePath := firstBundleSource(plan); bundlePath != "" {
+			if data, readErr := readFileCapped(bundlePath, maxPluginBytes); readErr == nil {
+				src = string(data)
+			}
+		}
+		type opJSON struct {
+			Op       string          `json:"op"`
+			Src      string          `json:"src,omitempty"`
+			SrcIsDir bool            `json:"srcIsDir,omitempty"`
+			Dst      string          `json:"dst,omitempty"`
+			Path     string          `json:"path,omitempty"`
+			From     string          `json:"from,omitempty"`
+			To       string          `json:"to,omitempty"`
+			Key      string          `json:"key,omitempty"`
+			Value    json.RawMessage `json:"value,omitempty"`
+		}
+		ops := make([]opJSON, 0, len(plan.Ops))
+		for _, op := range plan.Ops {
+			o := opJSON{
+				Op:    op.Op,
+				Src:   op.SrcAbs,
+				Dst:   op.DstAbs,
+				Path:  op.PathAbs,
+				From:  op.From,
+				To:    op.To,
+				Key:   op.Key,
+				Value: op.Value,
+			}
+			if op.Op == "copyDir" {
+				o.SrcIsDir = true
+			}
+			ops = append(ops, o)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version":     version,
+			"jsPath":      jsPath,
+			"installPath": firstCopyDestination(plan),
+			"jsSource":    src,
+			"operations":  ops,
+		})
+	})
+
+	// 5g. Eye-plugin (re)install: mode "auto" executes the agent's manifest
+	// operations and best-effort restarts the manifest-declared process; mode
+	// "manual" performs no install and lets the UI offer the bundle for
+	// download via /api/plugin/download.
+	ws.RegisterHandler("/api/plugin/install", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		var req struct {
+			Agent string `json:"agent"`
+			Mode  string `json:"mode"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		if req.Agent == "" {
+			req.Agent = "opencode"
+		}
+		if req.Mode == "manual" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "manual"})
+			return
+		}
+		if req.Mode != "auto" {
+			http.Error(w, `mode must be "auto" or "manual"`, http.StatusBadRequest)
+			return
+		}
+		in, inErr := gatherInstallInputs()
+		if inErr != nil {
+			writeInstallError(w, pluginErrorText(inErr))
+			return
+		}
+		plan, err := installer.BuildPlan(in, req.Agent)
+		if err != nil {
+			writeInstallError(w, pluginErrorText(err))
+			return
+		}
+		if err := installer.ApplyManifest(plan); err != nil {
+			writeInstallError(w, pluginErrorText(err))
+			return
+		}
+		// A successful install adds the agent to the sidebar registry.
+		if err := agentReg.Add(req.Agent); err != nil {
+			logf("agentregistry: add after install %s: %v", req.Agent, err)
+		}
+		warning := ""
+		if plan.Manifest.Restart != nil && plan.Manifest.Restart.Process != "" {
+			var logBuf strings.Builder
+			restartErr := installer.RestartDeclared(installer.DefaultRunner(), log.New(&logBuf, "", 0), plan.Manifest.Restart.Process)
+			if restartErr != nil {
+				warning = fmt.Sprintf("安装成功但重启 %s 失败: %v", plan.Manifest.Restart.Process, restartErr)
+			} else if msg := strings.TrimSpace(logBuf.String()); msg != "" {
+				warning = msg
+			}
+		}
+		resp := map[string]any{
+			"ok":      true,
+			"message": fmt.Sprintf("插件已安装到 %s", firstCopyDestination(plan)),
+		}
+		if warning != "" {
+			resp["warning"] = warning
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	})
+
+	// 5h. Eye-plugin download: streams the source bundle with a
+	// Content-Disposition attachment header for the UI's "download to desktop"
+	// button.
+	ws.RegisterHandler("/api/plugin/download", func(w http.ResponseWriter, r *http.Request) {
+		agent := r.URL.Query().Get("agent")
+		if agent == "" {
+			agent = "opencode"
+		}
+		in, inErr := gatherInstallInputs()
+		if inErr != nil {
+			http.Error(w, pluginErrorText(inErr), http.StatusInternalServerError)
+			return
+		}
+		plan, err := installer.BuildPlan(in, agent)
+		if err != nil {
+			http.Error(w, pluginErrorText(err), http.StatusInternalServerError)
+			return
+		}
+		if err := servePluginDownload(w, r, plan); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+	})
+
+	// 5i. Session-test event log: the web UI reads the classified events the
+	// eye reported for a session so it can monitor which /WOGOSTOP frame
+	// kind arrives (user input, stop, command, tool call, error).
+	ws.RegisterHandler("/api/session/test/log", sessionTestLogHandler(sessLog))
+	ws.RegisterHandler("/api/session/unpair", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		var req struct {
+			SessionID string `json:"sessionID"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.SessionID == "" {
+			writeJSONError(w, http.StatusBadRequest, "sessionID is required")
+			return
+		}
+		if !ws.UnpairSession(req.SessionID) {
+			writeJSONError(w, http.StatusNotFound, "session is not paired")
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "session unpaired"})
+	})
+
+	// 5i2. Process control: terminate or restart a live agent process (e.g. an
+	// opencode/openclaw eye). The PID must belong to the agent's active processes —
+	// this keeps the kill from targeting an arbitrary process on the host. Restart
+	// terminates, then best-effort respawns the same command line.
+	ws.RegisterHandler("/api/process/control", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		var req struct {
+			Agent  string `json:"agent"`
+			PID    int    `json:"pid"`
+			Action string `json:"action"` // "kill" | "restart"
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "bad body")
+			return
+		}
+		if req.Agent == "" || req.PID <= 0 || (req.Action != "kill" && req.Action != "restart") {
+			writeJSONError(w, http.StatusBadRequest, "agent/pid/action required")
+			return
+		}
+		out := controlProcess(ws.ActiveProcesses(req.Agent), req.PID, req.Action, installer.DefaultRunner(), processCommandLine)
+		if out.Status != http.StatusOK {
+			writeJSONError(w, out.Status, out.Message)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": out.OK, "message": out.Message})
+	})
+
+	// 5j. Session-test send: inject a reminder into the session through the
+	// eye that serves it, so the UI can verify messages reach the session.
+	ws.RegisterHandler("/api/session/test/send", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		var req struct {
+			SessionID string `json:"sessionID"`
+			Text      string `json:"text"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "bad body")
+			return
+		}
+		if req.SessionID == "" {
+			writeJSONError(w, http.StatusBadRequest, "sessionID required")
+			return
+		}
+		reqID := fmt.Sprintf("test-send-%d", time.Now().UnixNano())
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		_, err := ws.SendToPairedEyeRequest(ctx, req.SessionID, reqID, protocol.FrameSendMessage, protocol.SendMessagePayload{
+			SessionID: req.SessionID,
+			TaskID:    reqID,
+			Type:      "test",
+			Content:   req.Text,
+		})
+		if errors.Is(err, wsserver.ErrNoPairedEye) {
+			writeJSONError(w, http.StatusNotFound, "session 未找到或无 eye 连接")
+			return
+		}
+		if err != nil {
+			writeJSONError(w, http.StatusBadGateway, fmt.Sprintf("发送失败: %v", err))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "已发送"})
+	})
+
+	// 5k. Session-test abort: terminate the session via the paired eye so
+	// the UI can verify termination reaches the session.
+	ws.RegisterHandler("/api/session/test/abort", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		var req struct {
+			SessionID string `json:"sessionID"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "bad body")
+			return
+		}
+		if req.SessionID == "" {
+			writeJSONError(w, http.StatusBadRequest, "sessionID required")
+			return
+		}
+		err := ws.SendToSession(req.SessionID, protocol.FrameOCAbort, protocol.OCRequestAbort{
+			SessionID: req.SessionID,
+			RequestID: fmt.Sprintf("abort-%d", time.Now().UnixNano()),
+		})
+		if errors.Is(err, wsserver.ErrNoPairedEye) {
+			writeJSONError(w, http.StatusNotFound, "session 未找到或无 eye 连接")
+			return
+		}
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "已发送"})
+	})
+
+	// 5l. Admin: restart the center process. Used by the "重启 center" button
+	// in the settings dialog; relies on the launcher scripts (start.sh /
+	// start-dev.sh) running a respawn loop so a fresh instance comes back up.
+	ws.RegisterHandler("/api/admin/restart", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"message":"重启中..."}`))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		// Persist the sheet before dying so the restart-popup can offer
+		// "保留现有监控"; the mirror then survives the process exit.
+		if err := sh.Save(sheetPath); err != nil {
+			logf("save sheet before restart: %v", err)
+		}
+		// Give the response time to reach the client before the process dies.
+		time.Sleep(200 * time.Millisecond)
+		os.Exit(0)
+	})
+
+	// 5m. Notification history: GET returns the rolling list, POST appends one.
+	// Stored server-side in ~/.wogo/notifications.json so every browser that
+	// opens the UI sees the same history.
+	ws.RegisterHandler("/api/notifications", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": notifStore.List()})
+		case http.MethodPost:
+			var req struct {
+				Text string `json:"text"`
+				Kind string `json:"kind"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, "bad body", http.StatusBadRequest)
+				return
+			}
+			if req.Text == "" {
+				http.Error(w, "text required", http.StatusBadRequest)
+				return
+			}
+			if req.Kind == "" {
+				req.Kind = "success"
+			}
+			item := notifStore.Add(req.Text, req.Kind)
+			_ = json.NewEncoder(w).Encode(item)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+
+	// 5n. Runtime decision log: GET returns every recorded system decision
+	// (poll outcomes, evictions, reminder sends/aborts), DELETE clears the log
+	// by removing the backing file, which is a real backend clear rather than
+	// a frontend-only no-op.
+	ws.RegisterHandler("/api/runtime/log", runtimeLogHandler(rtStore))
+
+	// 6. Reminder queue, fed by the poller, sending through the eye.
+	sender := &wsSender{ws: ws, logf: logf}
+	rmdq := reminder.NewWithTemplate(sender, sh, cfg.ReminderLimit, cfg.ReminderText, logf)
+	rmdq.SetFailSickThreshold(cfg.ReminderFailSickCount)
+	rmdq.SetDecisionRecorder(rtStore)
+	rmdq.SetActivityRecorder(sessLog)
+	// Global monitoring gate: while the switch is off, in-flight queued
+	// reminders are dropped instead of sent.
+	rmdq.SetMonitorEnabled(mon.Enabled)
+
+	// 7. Poller.
+	// Cap the poll batch so a slow eye/opencode (session.get can trigger
+	// LLM title metadata generation) is not flooded by 40 parallel in-flight
+	// requests; the queued tail would blow the request timeout every cycle.
+	pollConcurrency := cfg.PollConcurrency
+	if pollConcurrency > 10 {
+		pollConcurrency = 10
+	}
+	pol := poller.New(sh, ws, poller.PollerCfg{
+		Agent:             "opencode",
+		Location:          "local",
+		PollIntervalSec:   cfg.PollIntervalSec,
+		ReminderLimit:     cfg.ReminderLimit,
+		StopGraceMin:      cfg.StopGraceMin,
+		Concurrency:       pollConcurrency,
+		BatchIntervalMs:   cfg.PollBatchIntervalMs,
+		RequestTimeoutSec: 20,
+		MonitorEnabled:    mon.Enabled,
+	}, ov, rmdq, logf)
+	pol.SetDecisionRecorder(rtStore)
+	pol.SetActivityRecorder(sessLog)
+	evaluateSession = pol.EvaluateSession
+
+	// Signal handling: cancel context on SIGINT/SIGTERM.
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+
+	// 7b. Lock heartbeat: watch for lock theft.
+	go lock.WatchHeartbeat(ctx, cancel, lk)
+
+	// 8-9. Start all subsystems.
+	var wg sync.WaitGroup
+	wg.Add(5)
+	go func() {
+		defer wg.Done()
+		defer cancel()
+		defer lock.Release(lk)
+		if err := ws.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			logf("wsserver exited: %v", err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		pol.Run(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		rmdq.Run(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		runProgressReminders(ctx, sh, sender, cfg, sessLog, rtStore, mon.Enabled, logf)
+	}()
+	go func() {
+		defer wg.Done()
+		errPump(ctx, errCh)
+	}()
+
+	// 10. Block until a signal or context cancellation (lock theft).
+	select {
+	case sig := <-sigCh:
+		logf("signal received: %v", sig)
+	case <-ctx.Done():
+	}
+	cancel()
+
+	wg.Wait()
+	logf("wogo stopped")
+	return nil
+}
+
+// restoreReminderFromStore returns a one-shot callback that seeds a session's
+// reminder cooldown from persisted state when it first reappears after a
+// restart. Sessions whose cooldown is still active (lastRemindedAt within the
+// quiet window) must not be re-reminded immediately; without this restore the
+// sheet would start every session at zero and the poller would dispatch a
+// fresh reminder on the next cycle.
+func restoreReminderFromStore(sh *sheet.Sheet, rs *reminderstate.Store) func(id string) {
+	return func(id string) {
+		if id == "" {
+			return
+		}
+		lastAt, count, ok := rs.Last(id)
+		if !ok || lastAt <= 0 {
+			return
+		}
+		// If this process already reminded the session, the in-memory value is
+		// fresher than the file; keep it.
+		if curLast, _ := sh.ReminderState(id); curLast >= lastAt {
+			return
+		}
+		sh.RestoreReminder(id, lastAt, count)
+	}
+}
+
+// bossToolNames are the OpenBoss-provided tools. Their calls report on the
+// monitoring itself (quiet threshold, stop, progress); they are evidence of the
+// assistant talking to OpenBoss, not of the assistant resuming real work, so
+// they must never revive a stopped session.
+var bossToolNames = map[string]bool{"boss": true, "boss_stop": true, "boss_progress": true}
+
+func isBossTool(name string) bool { return name != "" && bossToolNames[name] }
+
+func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessLog *EventLog, reminderLimits ...int) {
+	reminderLimit := 0
+	if len(reminderLimits) > 0 {
+		reminderLimit = reminderLimits[0]
+	}
+	ancestors := p.Ancestors
+	if len(ancestors) == 0 && p.ParentID != "" {
+		// Legacy eyes that only carry the immediate parent: fall back
+		// to a single-element chain so the immediate parent at least
+		// gets stamped.
+		ancestors = []string{p.ParentID}
+	}
+	if p.User {
+		sh.UpsertActiveFor(agent, p.SessionID, ancestors, protocol.Now())
+	}
+	// Two standalone actions, judged independently:
+	//  1. Resume monitoring (Revive)  — a user message or a non-OpenBoss tool
+	//     call revives; OpenBoss tools and plain agent text do not.
+	//  2. Reset reminding count       — user message OR any AI tool call.
+	// Plain AI text and everything else touch neither.
+	action := activitylog.ActionAgentOutputText
+	detail := "Agent 输出文字"
+	if p.User {
+		sh.Revive(p.SessionID)
+		sh.ResetReminder(p.SessionID)
+		action = activitylog.ActionUserInputText
+		detail = "用户输入（新消息）"
+	} else if p.Tool {
+		sh.ResetReminder(p.SessionID)
+		if !isBossTool(p.ToolName) {
+			sh.Revive(p.SessionID)
+		}
+		action = activitylog.ActionAgentToolCall
+		detail = "大模型调用了工具"
+		if p.ToolName != "" {
+			detail += " " + p.ToolName
+		}
+	}
+	if !p.User {
+		sh.EnsureFor(agent, p.SessionID, ancestors, protocol.Now())
+	}
+	recordSessionActivity(sessLog, sh, reminderLimit, p.SessionID, action, detail)
+}
+
+func recordSessionActivity(log *EventLog, sh *sheet.Sheet, reminderLimit int, sessionID, action, detail string) {
+	node, _ := sh.Find(sessionID)
+	log.Record(ActivityRecord{SessionID: sessionID, Origin: activitylog.OriginSession, Action: action, Result: activitylog.ResultNone, Detail: detail, Snapshot: activitylog.SnapshotFromNode(node, reminderLimit)})
+}
+
+// makeLogger returns a structured-logging callback that prints to stderr when
+// dev mode is on, and is silent otherwise.
+func makeLogger(dev bool) func(string, ...interface{}) {
+	if !dev {
+		return func(string, ...interface{}) {}
+	}
+	return func(format string, args ...interface{}) {
+		fmt.Fprintf(os.Stderr, "[wogo] "+format+"\n", args...)
+	}
+}
+
+// pushErr forwards msg into the error channel without blocking. If the channel
+// is full the message is dropped and counted in the drop counter.
+func pushErr(ch chan<- string, msg string) {
+	select {
+	case ch <- msg:
+	default:
+	}
+}
+
+// writeJSONError writes a JSON error body with the canonical {ok,message}
+// shape used by the session-test endpoints.
+func writeJSONError(w http.ResponseWriter, status int, message string) {
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "message": message})
+}
+
+func sessionTestLogHandler(log *EventLog) http.HandlerFunc {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		sessionID := r.URL.Query().Get("sessionID")
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"entries": projectSessionTestLog(log.Entries(sessionID))})
+		case http.MethodDelete:
+			if sessionID == "" {
+				writeJSONError(w, http.StatusBadRequest, "sessionID required")
+				return
+			}
+			log.Clear(sessionID)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		default:
+			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		}
+	})
+}
+
+// runtimeLogHandler serves the file-backed system decision log: GET returns
+// every recorded entry (oldest first), DELETE clears the log by removing the
+// backing file — a real backend clear rather than a frontend-only no-op.
+func runtimeLogHandler(store *runtime.Store) http.HandlerFunc {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"entries": store.List()})
+		case http.MethodDelete:
+			store.Clear()
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		default:
+			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		}
+	})
+}
+
+func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64, amd *agentMdStore, reg *agentregistry.Registry) {
+	ws.RegisterHandler("/api/state", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		versions := ws.EyeVersions()
+		agents := make(map[string]any)
+		// The sidebar shows the recorded agents plus any eye that is
+		// connected right now; agents that exist only in the EYE bundle
+		// (not added, never active) stay hidden until the user installs
+		// them or they first report activity.
+		for _, agent := range reg.List() {
+			agents[agent] = stateAgent(ws, sh, versions, agent, amd, reg)
+		}
+		for _, agent := range ws.Eyes() {
+			if _, ok := agents[agent]; !ok {
+				agents[agent] = stateAgent(ws, sh, versions, agent, amd, reg)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents, "bootedAtMs": bootedAtMs, "bossTools": ws.SystemToolNames()})
+	})
+}
+
+func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string, agent string, amd *agentMdStore, reg *agentregistry.Registry) map[string]any {
+	selPID, selectedEyes := ws.SelectedProcess(agent)
+	selectedLocation := "local"
+	groups := ws.ActiveRuntimeGroups(agent)
+	if len(selectedEyes) == 0 && len(groups) > 0 {
+		selectedLocation = groups[0].GroupID
+		selPID, selectedEyes = ws.SelectedProcessInGroup(agent, selectedLocation)
+	}
+	expectedHash := ""
+	if cfg, err := config.Load(); err == nil {
+		expectedHash = expectedAgentMdHash(cfg.AgentMdText)
+	}
+	return map[string]any{
+		"agent": agent, "processes": ws.ActiveProcesses(agent), "selectedPID": selPID,
+		"selectedLocation": selectedLocation, "selectedEyes": selectedEyes,
+		"eyes": ws.ActiveEyesForAgent(agent), "eyeSessions": ws.PairedSessionsForAgent(agent), "groups": groups,
+		"versions": versions, "snapshot": sh.SnapshotForAgent(agent),
+		"agentMd": amd.get(agent).view(expectedHash),
+		"added":   reg.Has(agent),
+	}
+}
+
+func registerSelectHandler(ws *wsserver.Server) {
+	ws.RegisterHandler("/api/select", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Agent    string `json:"agent"`
+			PID      int    `json:"pid"`
+			Location string `json:"location"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		if req.Agent == "" {
+			req.Agent = "opencode"
+		}
+		if req.Location == "lan" {
+			http.Error(w, "exact host/group required", http.StatusBadRequest)
+			return
+		}
+		if !ws.SelectProcessInGroup(req.Agent, req.Location, req.PID) {
+			http.Error(w, "process not found", http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+}
+
+// errPump drains the errCh into a no-op loop; it keeps the writer side from
+// blocking on a full channel in headless mode.
+func errPump(ctx context.Context, ch <-chan string) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ch:
+		}
+	}
+}
+
+// maxPluginBytes caps the js bundle read for /api/plugin/detail so an
+// unexpectedly large bundle cannot exhaust center's memory.
+const maxPluginBytes = 5 << 20 // 5 MB
+
+// gatherInstallInputs assembles installer.DetectInput from the current process
+// state, mirroring cmd/install-eye's gatherInputs so the eye bundle is
+// located the same way (OPENBOSS_EYE_DIR override, exe dir, working dir).
+func gatherInstallInputs() (installer.DetectInput, error) {
+	exePath, err := os.Executable()
+	if err != nil {
+		return installer.DetectInput{}, fmt.Errorf("locate self: %w", err)
+	}
+	exeDir, err := filepath.Abs(filepath.Dir(exePath))
+	if err != nil {
+		return installer.DetectInput{}, fmt.Errorf("resolve exe dir: %w", err)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return installer.DetectInput{}, fmt.Errorf("get working dir: %w", err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return installer.DetectInput{}, fmt.Errorf("get home dir: %w", err)
+	}
+	return installer.DetectInput{
+		XDGConfigHome: os.Getenv("XDG_CONFIG_HOME"),
+		HomeDir:       home,
+		WorkingDir:    wd,
+		ExeDir:        exeDir,
+		Env:           os.Environ(),
+	}, nil
+}
+
+// detectPlan resolves the openboss-EYE plugin install plan for the running binary.
+func detectPlan() (installer.InstallPlan, error) {
+	in, err := gatherInstallInputs()
+	if err != nil {
+		return installer.InstallPlan{}, err
+	}
+	return installer.Detect(context.Background(), in)
+}
+
+// firstCopySource returns the absolute source path of the first copy/copyDir
+// operation in the plan (used for plugin detail/download), or "" when the
+// manifest declares no copy operation.
+func firstCopySource(plan *installer.Plan) string {
+	for _, op := range plan.Ops {
+		if op.Op == "copy" || op.Op == "copyDir" {
+			return op.SrcAbs
+		}
+	}
+	return ""
+}
+
+// firstCopyDestination returns the absolute destination of the first
+// copy/copyDir operation, or "" when the manifest declares none.
+func firstCopyDestination(plan *installer.Plan) string {
+	for _, op := range plan.Ops {
+		if op.Op == "copy" || op.Op == "copyDir" {
+			return op.DstAbs
+		}
+	}
+	return ""
+}
+
+// firstPayloadSource returns the source payload path of the first copy/copyDir
+// operation (the directory for copyDir, the file for copy). Used purely as a
+// display label so the UI can show "this eye ships a directory" vs "this
+// eye ships a single file".
+func firstPayloadSource(plan *installer.Plan) string {
+	for _, op := range plan.Ops {
+		if op.Op != "copy" && op.Op != "copyDir" {
+			continue
+		}
+		if op.SrcAbs == "" {
+			continue
+		}
+		return op.SrcAbs
+	}
+	return ""
+}
+
+// firstBundleSource returns the source path of the first JS bundle file for
+// the plan. For copy ops this is the file itself; for copyDir ops it looks
+// inside the source directory for dist/index.js (the conventional entry).
+func firstBundleSource(plan *installer.Plan) string {
+	for _, op := range plan.Ops {
+		if op.Op != "copy" && op.Op != "copyDir" {
+			continue
+		}
+		if op.SrcAbs == "" {
+			continue
+		}
+		info, err := os.Stat(op.SrcAbs)
+		if err != nil {
+			continue
+		}
+		if !info.IsDir() {
+			return op.SrcAbs
+		}
+		// copyDir payloads use different entry layouts per agent: openclaw
+		// builds plugin/dist/index.js, workbuddy/chatgpt ship bin/boss-EYE.js.
+		for _, candidate := range []string{
+			filepath.Join(op.SrcAbs, "dist", "index.js"),
+			filepath.Join(op.SrcAbs, "bin", "boss-EYE.js"),
+			filepath.Join(op.SrcAbs, "boss-EYE.js"),
+		} {
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return candidate
+			}
+		}
+		return ""
+	}
+	return ""
+}
+
+// servePluginDownload streams the plan's first payload to the client. For
+// copy ops the single file is served as JavaScript; for copyDir ops the
+// directory is zipped and served as a .zip attachment.
+func servePluginDownload(w http.ResponseWriter, r *http.Request, plan *installer.Plan) error {
+	for _, op := range plan.Ops {
+		if op.Op == "copy" && op.SrcAbs != "" {
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(op.SrcAbs)))
+			w.Header().Set("Content-Type", "application/javascript")
+			http.ServeFile(w, r, op.SrcAbs)
+			return nil
+		}
+		if op.Op == "copyDir" && op.SrcAbs != "" {
+			data, err := zipDirectory(op.SrcAbs)
+			if err != nil {
+				return fmt.Errorf("zip %s: %w", op.SrcAbs, err)
+			}
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-eye.zip"`, plan.Agent))
+			w.Header().Set("Content-Type", "application/zip")
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			_, err = w.Write(data)
+			return err
+		}
+	}
+	return fmt.Errorf("no copyable payload found in manifest for %s", plan.Agent)
+}
+
+// zipDirectory creates an in-memory zip of src, preserving relative paths.
+func zipDirectory(src string) ([]byte, error) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	err := filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		zh, err := zw.Create(filepath.ToSlash(rel))
+		if err != nil {
+			return err
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		_, err = io.Copy(zh, f)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// readFileCapped returns the file contents, refusing files larger than max so
+// the js bundle is not read unbounded into memory.
+func readFileCapped(path string, max int64) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() > max {
+		return nil, fmt.Errorf("file too large (%d bytes > %d cap)", info.Size(), max)
+	}
+	return os.ReadFile(path)
+}
+
+// bundleVersionRegex matches the BRIDGE_VERSION constant that each eye
+// keeps in its compiled plugin bundle, e.g. `BRIDGE_VERSION = "0.1.1"`.
+var bundleVersionRegex = regexp.MustCompile(`BRIDGE_VERSION\s*=\s*"([^"]+)"`)
+
+// installedPlugin describes a openboss-EYE plugin found on disk.
+type installedPlugin struct {
+	version     string
+	bundlePath  string
+	installPath string
+}
+
+// detectInstalledPlugin scans the known install location(s) for the given
+// agent's openboss-EYE plugin. It returns the installed bundle path and the version
+// read from the bundle itself, independently of whether a live eye of that
+// agent is currently connected.
+func detectInstalledPlugin(agent string) (installedPlugin, bool) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return installedPlugin{}, false
+	}
+	var candidates []string
+	switch agent {
+	case "opencode":
+		candidates = openCodePluginCandidates()
+	case "openclaw":
+		candidates = []string{filepath.Join(home, ".openclaw", "extensions", "openboss-EYE", "dist", "index.js")}
+	default:
+		return installedPlugin{}, false
+	}
+	for _, path := range candidates {
+		if info, err := os.Stat(path); err != nil || info.IsDir() {
+			continue
+		}
+		src, err := readFileCapped(path, maxPluginBytes)
+		if err != nil {
+			continue
+		}
+		m := bundleVersionRegex.FindSubmatch(src)
+		if len(m) < 2 {
+			continue
+		}
+		return installedPlugin{
+			version:     string(m[1]),
+			bundlePath:  path,
+			installPath: filepath.Dir(path),
+		}, true
+	}
+	return installedPlugin{}, false
+}
+
+// openCodePluginCandidates returns the candidate plugin bundle paths for the
+// opencode agent, mirroring the installer's home-resolution order.
+func openCodePluginCandidates() []string {
+	var out []string
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
+		out = append(out, filepath.Join(xdg, "opencode", "plugins", "openboss-EYE.js"))
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		out = append(out, filepath.Join(home, ".config", "opencode", "plugins", "openboss-EYE.js"))
+		out = append(out, filepath.Join(home, ".opencode", "plugins", "openboss-EYE.js"))
+	}
+	return out
+}
+
+// pluginErrorText maps known installer failures to user-facing messages so the
+// UI can show a friendly explanation, falling back to the raw error text.
+func pluginErrorText(err error) string {
+	switch {
+	case errors.Is(err, installer.ErrEyeSourceNotFound):
+		return "检测不到安装路径（eye 源码未找到）"
+	case errors.Is(err, installer.ErrNoHomeAnchor):
+		return "无法解析安装路径（未设置 HOME 或 XDG_CONFIG_HOME）"
+	default:
+		return err.Error()
+	}
+}
+
+// writeInstallError writes a JSON error body so the UI can parse ok/message.
+func writeInstallError(w http.ResponseWriter, msg string) {
+	w.WriteHeader(http.StatusInternalServerError)
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "message": msg})
+}
+
+// agentLabel returns a human-friendly agent name for log/error messages.
+func agentLabel(name string) string {
+	if name == "" {
+		return "agent"
+	}
+	return name
+}
+
+// duplicateMessage builds the blocking-error text shown to the user when a
+// second *process* of the same agent software connects. Multiple workspaces
+// of one process are fine; a second process would share the agent's config
+// and session database, so both lines show process info to identify the
+// duplicate.
+func duplicateMessage(prev, incoming protocol.RegisterPayload) string {
+	agent := agentLabel(prev.Agent)
+	if agent == "agent" {
+		agent = agentLabel(incoming.Agent)
+	}
+	prevLine := formatEyeLine("existing", prev)
+	incomingLine := formatEyeLine("new     ", incoming)
+	return fmt.Sprintf(
+		"Another %s process tried to connect.\n"+
+			"A machine may run only one %s process (a second one would share\n"+
+			"the same config and session database, causing double handling).\n\n"+
+			"%s\n%s\n\n"+
+			"Close the duplicate %s process, then relaunch WOGO.",
+		agent, agent, prevLine, incomingLine, agent)
+}
+
+// formatEyeLine renders one eye's registration info as a single line.
+func formatEyeLine(label string, p protocol.RegisterPayload) string {
+	parts := []string{label, agentLabel(p.Agent)}
+	parts = append(parts, "id="+p.EyeInstanceID)
+	if p.Directory != "" {
+		parts = append(parts, "dir="+p.Directory)
+	}
+	if p.EyeProcessId > 0 {
+		parts = append(parts, fmt.Sprintf("eye_pid=%d", p.EyeProcessId))
+	}
+	if p.ParentProcessId > 0 {
+		parts = append(parts, fmt.Sprintf("parent_pid=%d", p.ParentProcessId))
+	}
+	if p.StartedAtUnixMs > 0 {
+		parts = append(parts, time.UnixMilli(p.StartedAtUnixMs).Format("started=15:04:05"))
+	}
+	return strings.Join(parts, " ")
+}
+
+// parseMinutes converts the user-typed argument of /boss to minutes.
+// Allowed range: 1..1440, matching the design doc.
+func parseMinutes(arg string) (int, error) {
+	if arg == "" {
+		return 0, fmt.Errorf("missing minutes")
+	}
+	n := 0
+	for _, ch := range arg {
+		if ch < '0' || ch > '9' {
+			return 0, fmt.Errorf("invalid minutes %q", arg)
+		}
+		n = n*10 + int(ch-'0')
+		if n > 1440 {
+			return 0, fmt.Errorf("minutes must be 1..1440")
+		}
+	}
+	if n < 1 {
+		return 0, fmt.Errorf("minutes must be >= 1")
+	}
+	return n, nil
+}
+
+// handleCommand applies a /boss slash command. `stop` (or `p`) is a textual
+// alias for boss_stop and stops the session directly; a numeric argument
+// sets the per-session quiet threshold override. Errors are pushed to errCh.
+// The boolean result reports whether the command was applied (true, both for
+// stop/p and numeric overrides), so the caller can abort the model that is
+// echoing the /boss input back. Failed parses return false and do not abort.
+func handleCommand(p protocol.CommandPayload, sh *sheet.Sheet, ov *overrides.Store, defaultQuietSec int, errCh chan<- string) bool {
+	if p.Command != "boss" || p.SessionID == "" {
+		return false
+	}
+	if p.Args == "stop" || p.Args == "p" {
+		sh.Stop(p.SessionID, protocol.Now())
+		return true
+	}
+	mins, parseErr := parseMinutes(p.Args)
+	if parseErr != nil {
+		pushErr(errCh, fmt.Sprintf("/boss: %v", parseErr))
+		return false
+	}
+	secs := mins * 60
+	switch {
+	case secs == defaultQuietSec:
+		if err := ov.Delete(p.SessionID); err != nil {
+			pushErr(errCh, fmt.Sprintf("override delete: %v", err))
+			return false
+		}
+	default:
+		if err := ov.Set(p.SessionID, secs, protocol.Now()); err != nil {
+			pushErr(errCh, fmt.Sprintf("override write: %v", err))
+			return false
+		}
+	}
+	// A numeric override behaves like stop: it applies the threshold and
+	// stops the session immediately (stop-style abort), so the model echo
+	// is interrupted and the session is exempt from monitoring until the
+	// next user message revives it.
+	sh.Stop(p.SessionID, protocol.Now())
+	sh.ResetReminder(p.SessionID)
+	if node, ok := sh.Find(p.SessionID); ok {
+		node.QuietSeconds = secs
+	}
+	return true
+}
+
+// wsSender adapts a wsserver.Server to the reminder.Sender interface.
+type wsSender struct {
+	ws   *wsserver.Server
+	logf func(string, ...interface{})
+}
+
+// SendRemind dispatches a send.message frame (type reminder) to the eye that
+// serves the session so a multi-workspace process injects it exactly once.
+func (s *wsSender) SendRemind(ctx context.Context, sessionID, text string, suppressUntil int64) error {
+	taskID := uuid.NewString()
+	extend := map[string]any{}
+	if suppressUntil > 0 {
+		extend["suppressUntil"] = suppressUntil
+	}
+	err := s.ws.SendToPairedEye(sessionID, protocol.FrameSendMessage, protocol.SendMessagePayload{
+		SessionID: sessionID,
+		TaskID:    taskID,
+		Type:      "reminder",
+		Content:   text,
+		Extend:    extend,
+	})
+	if err != nil {
+		s.logf("send remind %s: %v", sessionID, err)
+	}
+	return err
+}
+
+// detectPlan resolves the openboss-EYE plugin install plan for the running binary.
+func processCommandLine(pid int) (string, error) {
+	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "command=").Output()
+	if err != nil {
+		return "", fmt.Errorf("read process command line: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// processControlOutcome carries the HTTP status and JSON body fields a
+// /api/process/control request should respond with.
+type processControlOutcome struct {
+	Status  int
+	OK      bool
+	Message string
+}
+
+// controlProcess terminates ("kill") or restarts a live agent process. procs
+// is the agent's active process list taken from its eye connections; the
+// request is rejected unless pid appears in it, so a stray request cannot kill
+// an arbitrary process on the host. Terminate is graceful (SIGTERM with a 3s
+// grace window before SIGKILL); restart additionally best-effort respawns the
+// original command line via cmdline.
+func controlProcess(procs []wsserver.ProcessSummary, pid int, action string, runner installer.Runner, cmdline func(int) (string, error)) processControlOutcome {
+	found := false
+	for _, p := range procs {
+		if p.PID == pid {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return processControlOutcome{Status: http.StatusNotFound, Message: "pid not found for agent"}
+	}
+	if err := terminateWithGrace(runner, pid); err != nil {
+		return processControlOutcome{Status: http.StatusInternalServerError, Message: err.Error()}
+	}
+	if action == "kill" {
+		return processControlOutcome{Status: http.StatusOK, OK: true, Message: "进程已终止"}
+	}
+	cmd, err := cmdline(pid)
+	if err != nil || cmd == "" {
+		return processControlOutcome{Status: http.StatusOK, Message: "进程已终止，但无法读取原启动命令，请手动重启"}
+	}
+	args := strings.Fields(cmd)
+	if len(args) == 0 {
+		return processControlOutcome{Status: http.StatusOK, Message: "进程已终止，但原命令为空，请手动重启"}
+	}
+	if err := runner.Spawn(args[0], args[1:]...); err != nil {
+		return processControlOutcome{Status: http.StatusOK, Message: fmt.Sprintf("进程已终止，但自动重启失败：%v——请手动启动", err)}
+	}
+	return processControlOutcome{Status: http.StatusOK, OK: true, Message: "进程已重启"}
+}
+
+// terminateWithGrace sends SIGTERM, waits the grace window, then escalates to
+// SIGKILL if the process is still alive.
+func terminateWithGrace(runner installer.Runner, pid int) error {
+	if err := runner.Terminate(pid); err != nil {
+		return err
+	}
+	alive, err := runner.WaitTerminated(pid, 3*time.Second)
+	if err != nil {
+		return err
+	}
+	if alive {
+		return runner.Kill(pid)
+	}
+	return nil
+}
+
+// SendAbort dispatches a FrameAbort to the eye that serves the session.
+// Fire-and-forget (SendToPairedEye): the send activity entry is recorded by the
+// caller right after this returns, and the eye's AbortAck arrives later,
+// so the receipt entry always ends up AFTER the send entry in the activity
+// log — matching chronological order under the newest-first UI convention.
+func (s *wsSender) SendAbort(ctx context.Context, sessionID string) error {
+	reqID := uuid.NewString()
+	err := s.ws.SendToPairedEye(sessionID, protocol.FrameAbort, protocol.AbortPayload{
+		SessionID: sessionID,
+		RequestID: reqID,
+	})
+	if err != nil {
+		s.logf("send abort %s: %v", sessionID, err)
+	}
+	return err
+}
+
+// clip truncates s to at most max runes, appending an ellipsis when cut.
+func clip(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "…"
+}
+
+// clipArgs renders tool arguments for the activity log: stripped to one line
+// and truncated so log entries stay readable regardless of payload size.
+func clipArgs(s string) string {
+	if s == "" {
+		return ""
+	}
+	one := strings.ReplaceAll(s, "\n", " ")
+	return " " + clip(one, 120)
+}
+
+// formatRemaining renders a seconds count as 天时分 ("2天3时5分"), omitting
+// zero leading units ("3时5分", "5分", "0秒").
+func formatRemaining(seconds int64) string {
+	if seconds <= 0 {
+		return "0秒"
+	}
+	days := seconds / 86400
+	hours := (seconds % 86400) / 3600
+	mins := (seconds % 3600) / 60
+	switch {
+	case days > 0:
+		return fmt.Sprintf("%d天%d时%d分", days, hours, mins)
+	case hours > 0:
+		return fmt.Sprintf("%d时%d分", hours, mins)
+	default:
+		return fmt.Sprintf("%d分", mins)
+	}
+}
+
+// readTranscriptTitle scans a WorkBuddy session transcript for the latest
+// {"type":"ai-title","aiTitle":"..."} record — the canonical local source of
+// the session name (the same mechanism WorkBuddy's own UI uses). Returns ""
+// when the file is missing or no title exists yet.
+func readTranscriptTitle(path string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	title := ""
+	for _, line := range strings.Split(string(raw), "\n") {
+		if len(line) == 0 {
+			continue
+		}
+		var rec struct {
+			Type    string `json:"type"`
+			AITitle string `json:"aiTitle"`
+		}
+		if json.Unmarshal([]byte(line), &rec) != nil {
+			continue
+		}
+		if rec.Type == "ai-title" && rec.AITitle != "" {
+			title = rec.AITitle
+		}
+	}
+	return title
+}

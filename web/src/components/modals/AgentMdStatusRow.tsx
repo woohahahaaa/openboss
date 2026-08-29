@@ -10,7 +10,7 @@ export interface AgentMdStatusRowProps {
     /** Fingerprint-block state from /api/state; undefined = never checked. */
     agentMd?: AgentMdView;
     /** True when this agent's processes are all remote (LAN), so the block
-     *  cannot be inspected from Central. */
+     *  cannot be inspected from Center. */
     remote?: boolean;
     /** AGENTS.md path the eye reported (shown in the how-to-check popup for
      *  remote agents; also the local path when known). */

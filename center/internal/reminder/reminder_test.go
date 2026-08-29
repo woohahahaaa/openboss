@@ -1,0 +1,351 @@
+package reminder
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/woohahahaaa/wogo/center/internal/sheet"
+)
+
+// fakeSender records remind/abort calls on buffered channels.
+type fakeSender struct {
+	reminds   chan string
+	aborts    chan string
+	remindErr error
+	abortErr  error
+}
+
+func (f *fakeSender) SendRemind(_ context.Context, sessionID, text string, _ int64) error {
+	f.reminds <- sessionID + "|" + text
+	return f.remindErr
+}
+
+func (f *fakeSender) SendAbort(_ context.Context, sessionID string) error {
+	f.aborts <- sessionID
+	return f.abortErr
+}
+
+func newTestQueue(sh *sheet.Sheet, limit int) (*Queue, *fakeSender) {
+	sender := &fakeSender{
+		reminds: make(chan string, 16),
+		aborts:  make(chan string, 16),
+	}
+	return New(sender, sh, limit, nil), sender
+}
+
+func TestEnqueueDeduplicatesPendingSession(t *testing.T) {
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("a", nil, 1000)
+	n, ok := sh.Find("a")
+	if !ok {
+		t.Fatal("node missing")
+	}
+	q, sender := newTestQueue(sh, 3)
+
+	q.Enqueue(n)
+	q.Enqueue(n) // duplicate while pending must be ignored
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go q.Run(ctx)
+
+	select {
+	case <-sender.reminds:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no reminder dispatched")
+	}
+	select {
+	case extra := <-sender.reminds:
+		t.Fatalf("duplicate reminder dispatched: %q", extra)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func TestSequentialDispatchesGetUniqueCounts(t *testing.T) {
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("a", nil, 1000)
+	q, sender := newTestQueue(sh, 3)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go q.Run(ctx)
+
+	for i := range 2 {
+		n, ok := sh.Find("a")
+		if !ok {
+			t.Fatal("node missing")
+		}
+		q.Enqueue(n) // pending released after previous dispatch
+		select {
+		case got := <-sender.reminds:
+			if !strings.Contains(got, "[openboss]") {
+				t.Fatalf("dispatch %d payload = %q, want reminder text", i, got)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("dispatch %d never arrived", i)
+		}
+		waitForPendingClear(t, q, "a")
+	}
+}
+
+// waitForPendingClear blocks until the queue's pending set no longer contains
+// sessionID. The dispatch goroutine only clears the pending entry after the
+// send returns, so re-enqueueing immediately after observing the send can
+// otherwise be swallowed by the still-pending entry — a test race, not a
+// queue bug (Enqueue's dedup is the intended behavior).
+func waitForPendingClear(t *testing.T, q *Queue, sessionID string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		q.mu.Lock()
+		pending := q.pending[sessionID]
+		q.mu.Unlock()
+		if !pending {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("pending %q never cleared", sessionID)
+}
+
+func TestProcessSkipsStoppedSession(t *testing.T) {
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("a", nil, 1000)
+	sh.Stop("a", 2000)
+	n, ok := sh.Find("a")
+	if !ok {
+		t.Fatal("node missing")
+	}
+	q, sender := newTestQueue(sh, 3)
+
+	q.Enqueue(n)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go q.Run(ctx)
+
+	select {
+	case got := <-sender.reminds:
+		t.Fatalf("stopped session got a reminder: %q", got)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func TestProcessSkipsErrorAndDeletedSessions(t *testing.T) {
+	for _, state := range []string{sheet.StateError, sheet.StateDeleted} {
+		// Given
+		sh := sheet.New(1, nil)
+		sh.UpsertActive("a", nil, 1000)
+		if state == sheet.StateError {
+			sh.MarkInactivityError("a")
+		} else {
+			sh.MarkDeleted("a")
+		}
+		n, _ := sh.Find("a")
+		q, sender := newTestQueue(sh, 3)
+
+		// When
+		q.Enqueue(n)
+		id, ok := q.dequeue(context.Background())
+		if !ok {
+			t.Fatal("queued reminder missing")
+		}
+		q.process(context.Background(), id)
+
+		// Then
+		select {
+		case got := <-sender.reminds:
+			t.Fatalf("%s session got reminder: %q", state, got)
+		default:
+		}
+	}
+}
+
+func TestReminderLimitTriggersAbortAndRemoval(t *testing.T) {
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("a", nil, 1000)
+	q, sender := newTestQueue(sh, 2)
+
+	for i := 0; i < 2; i++ {
+		n, ok := sh.Find("a")
+		if !ok {
+			t.Fatal("node missing")
+		}
+		q.Enqueue(n)
+		id, ok := q.dequeue(context.Background())
+		if !ok || id != "a" {
+			t.Fatalf("dequeued session = %q, want a", id)
+		}
+		q.process(context.Background(), id)
+		<-sender.reminds
+	}
+
+	select {
+	case id := <-sender.aborts:
+		if id != "a" {
+			t.Fatalf("aborted %q, want a", id)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("abort never sent at limit")
+	}
+	if n, ok := sh.Find("a"); !ok || n.SickAt == 0 {
+		t.Fatal("session should remain on sheet as sick after abort")
+	}
+}
+
+func TestReminderTextSubstitutesPlaceholders(t *testing.T) {
+	got := ReminderText("已安静 %min 分钟\n第 %cnt/%max 次提醒", 300, 2, 10, "none")
+	if !strings.HasPrefix(got, "已安静 5 分钟\n第 2/10 次提醒") {
+		t.Errorf("ReminderText = %q, want rendered legacy prefix", got)
+	}
+	if strings.Contains(got, "wogo-reminder-metadata") {
+		t.Errorf("ReminderText = %q, want no metadata line", got)
+	}
+}
+
+func TestReminderTextPassesThroughWithoutPlaceholders(t *testing.T) {
+	text := "多行\n提示语\n无占位符"
+	got := ReminderText(text, 300, 2, 10, "none")
+	if !strings.HasPrefix(got, text) {
+		t.Errorf("ReminderText = %q, want custom text preserved", got)
+	}
+}
+
+func TestReminderTextEmptyFallsBackToDefault(t *testing.T) {
+	got := ReminderText("", 120, 1, 10, "none")
+	if !strings.HasPrefix(got, "[openboss]") {
+		t.Errorf("ReminderText = %q, want default template", got)
+	}
+}
+
+func TestReminderTextKeepsExistingMetadataAsPlainText(t *testing.T) {
+	text := "custom\n" + `<!-- wogo-reminder-metadata {"currentCount":1,"limit":2} -->`
+	got := ReminderText(text, 300, 4, 10, "none")
+	// The marker in the user template is plain content now; it is not
+	// rewritten to the live count/limit.
+	if got != text {
+		t.Fatalf("ReminderText = %q, want template preserved as-is", got)
+	}
+}
+
+// TestProcessGateWhenMonitoringOff asserts the global monitoring gate drops
+// queued reminders at dispatch time: an item enqueued just before the switch
+// flipped off is not sent to the eye.
+func TestProcessGateWhenMonitoringOff(t *testing.T) {
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("a", nil, 1000)
+	n, ok := sh.Find("a")
+	if !ok {
+		t.Fatal("node missing")
+	}
+	q, sender := newTestQueue(sh, 3)
+	q.SetMonitorEnabled(func() bool { return false })
+
+	q.Enqueue(n)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go q.Run(ctx)
+
+	select {
+	case id := <-sender.reminds:
+		t.Fatalf("monitoring off must not dispatch reminders, got %q", id)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// TestSendFailuresMarkSickAfterThreshold asserts that enough consecutive send
+// failures (spaced by the queue's backoff gate between Enqueue calls) turn the
+// session sick, stopping the failure/retry loop that would otherwise run
+// forever without advancing the reminder count.
+func TestSendFailuresMarkSickAfterThreshold(t *testing.T) {
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("a", nil, 1000)
+	q, sender := newTestQueue(sh, 3)
+	sender.remindErr = errors.New("wsserver: no eye connected")
+
+	for i := 0; i < 3; i++ {
+		q.process(context.Background(), "a")
+	}
+
+	n, ok := sh.Find("a")
+	if !ok {
+		t.Fatal("node missing")
+	}
+	if n.State != sheet.StateSick || n.SickAt == 0 {
+		t.Fatalf("state = %s sickAt=%d, want sick after consecutive failures", n.State, n.SickAt)
+	}
+	q.mu.Lock()
+	_, stillRetrying := q.retries["a"]
+	q.mu.Unlock()
+	if stillRetrying {
+		t.Fatal("retry state must be cleared after the sick transition")
+	}
+
+	// Drain the failure attempts: fakeSender buffers every SendRemind call
+	// even when it returns the error, so they must not be mistaken for a
+	// post-sick dispatch below.
+	for len(sender.reminds) > 0 {
+		<-sender.reminds
+	}
+
+	// A sick session must not receive further reminders.
+	q.Enqueue(n)
+	id, ok := q.dequeue(context.Background())
+	if !ok || id != "a" {
+		t.Fatalf("dequeued session = %q, want a", id)
+	}
+	q.process(context.Background(), id)
+	select {
+	case got := <-sender.reminds:
+		t.Fatalf("sick session got another reminder: %q", got)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// TestEnqueueRespectsRetryBackoff asserts the queue rejects re-enqueueing a
+// session whose last send failed: the retry only lands after the backoff
+// delay, so consecutive failures are naturally spaced apart instead of firing
+// back-to-back on every poll cycle.
+func TestEnqueueRespectsRetryBackoff(t *testing.T) {
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("a", nil, 1000)
+	q, sender := newTestQueue(sh, 3)
+	sender.remindErr = errors.New("no eye connected")
+
+	q.process(context.Background(), "a") // first failure arms retryAt = now+1s
+
+	n, _ := sh.Find("a")
+	q.Enqueue(n)
+	q.mu.Lock()
+	queued := len(q.items)
+	q.mu.Unlock()
+	if queued != 0 {
+		t.Fatalf("enqueue during backoff window accepted %d items, want 0", queued)
+	}
+}
+
+// TestRateLimitedFailuresDoNotCountTowardSick asserts WorkBuddy-style 429s
+// keep the session running: rate limits are transient, so they back off long
+// (60s) but never mark the session sick.
+func TestRateLimitedFailuresDoNotCountTowardSick(t *testing.T) {
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("a", nil, 1000)
+	q, sender := newTestQueue(sh, 3)
+	sender.remindErr = errors.New("RATE_LIMITED")
+
+	for i := 0; i < 5; i++ {
+		q.process(context.Background(), "a")
+	}
+
+	n, ok := sh.Find("a")
+	if !ok {
+		t.Fatal("node missing")
+	}
+	if n.State != sheet.StateRunning || n.SickAt != 0 {
+		t.Fatalf("rate-limited session state = %s sickAt=%d, want running", n.State, n.SickAt)
+	}
+}

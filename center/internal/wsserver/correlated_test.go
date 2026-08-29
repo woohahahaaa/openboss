@@ -1,0 +1,135 @@
+package wsserver
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/woohahahaaa/wogo/center/internal/protocol"
+)
+
+func TestSendToPairedEyeRequestWaitsForMessageAck(t *testing.T) {
+	s := New(Config{})
+	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
+	if !s.SelectProcess("opencode", 10) {
+		t.Fatal("selection failed")
+	}
+	other := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/b", EyeInstanceID: "other"})
+	s.setPairedEye("S1", s.active["opencode"][0])
+
+	result := make(chan error, 1)
+	go func() {
+		_, err := s.SendToPairedEyeRequest(context.Background(), "S1", "req-1", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", TaskID: "req-1", Type: "reminder", Content: "hi"})
+		result <- err
+	}()
+
+	remind := readFrame(t, pairedEye, "reminder")
+	if remind.ID != "req-1" || remind.Type != protocol.FrameSendMessage {
+		t.Fatalf("reminder = %+v", remind)
+	}
+	expectSilence(t, other, "non-paired eye")
+	if err := pairedEye.WriteJSON(protocol.Envelope{
+		Type:    protocol.FrameSendMessageAck,
+		ID:      remind.ID,
+		TS:      protocol.Now(),
+		Payload: mustMarshal(protocol.SendMessageAckPayload{SessionID: "S1", TaskID: "req-1", Type: "reminder"}),
+	}); err != nil {
+		t.Fatalf("ack: %v", err)
+	}
+	if err := <-result; err != nil {
+		t.Fatalf("request: %v", err)
+	}
+}
+
+func TestSendToPairedEyeRequestReturnsCorrelatedEyeError(t *testing.T) {
+	s := New(Config{})
+	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
+	if !s.SelectProcess("opencode", 10) {
+		t.Fatal("selection failed")
+	}
+	s.setPairedEye("S1", s.active["opencode"][0])
+	result := make(chan error, 1)
+	go func() {
+		_, err := s.SendToPairedEyeRequest(context.Background(), "S1", "req-2", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", TaskID: "req-2", Type: "reminder", Content: "hi"})
+		result <- err
+	}()
+	remind := readFrame(t, pairedEye, "reminder")
+	if err := pairedEye.WriteJSON(protocol.Envelope{
+		Type:    protocol.FrameError,
+		ID:      remind.ID,
+		TS:      protocol.Now(),
+		Payload: mustMarshal(protocol.ErrorPayload{Code: "oc.prompt_async_failed", Message: "rejected"}),
+	}); err != nil {
+		t.Fatalf("error: %v", err)
+	}
+	err := <-result
+	if err == nil || err.Error() != "oc.prompt_async_failed: rejected" {
+		t.Fatalf("request error = %v", err)
+	}
+}
+
+func TestPendingPairedEyeRequestFailsWhenSocketDisconnects(t *testing.T) {
+	s := New(Config{})
+	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
+	if !s.SelectProcess("opencode", 10) {
+		t.Fatal("selection failed")
+	}
+	s.setPairedEye("S1", s.active["opencode"][0])
+	result := make(chan error, 1)
+	go func() {
+		_, err := s.SendToPairedEyeRequest(context.Background(), "S1", "req-3", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", TaskID: "req-3", Type: "reminder", Content: "hi"})
+		result <- err
+	}()
+	_ = readFrame(t, pairedEye, "reminder")
+	if err := pairedEye.Close(); err != nil {
+		t.Fatalf("close paired eye: %v", err)
+	}
+	select {
+	case err := <-result:
+		if err == nil || err.Error() != "disconnect: eye disconnected" {
+			t.Fatalf("disconnect error = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("pending request was not cleaned up")
+	}
+}
+
+func TestPendingRequestIsRemovedAfterContextTimeout(t *testing.T) {
+	s := New(Config{})
+	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
+	s.setPairedEye("S1", s.active["opencode"][0])
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, err := s.SendToPairedEyeRequest(ctx, "S1", "req-timeout", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", TaskID: "req-timeout", Type: "reminder", Content: "hi"})
+	if err == nil {
+		t.Fatal("timeout request returned nil error")
+	}
+	if got := len(s.pending); got != 0 {
+		t.Fatalf("pending requests after timeout = %d, want 0", got)
+	}
+	_ = pairedEye
+}
+
+func TestBossStopSendsAckAfterCallback(t *testing.T) {
+	called := make(chan string, 1)
+	s := New(Config{OnBossStop: func(p protocol.BossStopToolPayload) { called <- p.SessionID }})
+	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
+	if !s.SelectProcess("opencode", 10) {
+		t.Fatal("selection failed")
+	}
+	if err := pairedEye.WriteJSON(protocol.Envelope{
+		Type:    protocol.FrameToolBossStop,
+		ID:      "stop-1",
+		TS:      protocol.Now(),
+		Payload: mustMarshal(protocol.BossStopToolPayload{SessionID: "S1"}),
+	}); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if got := <-called; got != "S1" {
+		t.Fatalf("callback session = %q", got)
+	}
+	ack := readFrame(t, pairedEye, "stop ack")
+	if ack.Type != protocol.FrameBossStopAck || ack.ID != "stop-1" {
+		t.Fatalf("ack = %+v", ack)
+	}
+}

@@ -14,12 +14,12 @@ hdr "Toolchain"
 [[ -x "$(command -v node)" ]]  && ok "node $(node --version | tr -d v)"         || fail "node missing"
 
 hdr "Build"
-(cd central && go build ./...)        && ok "central compiles"   || fail "central build failed"
+(cd center && go build ./...)        && ok "center compiles"   || fail "center build failed"
 (cd EYE/opencode && bun run typecheck) && ok "opencode EYE typechecks" || fail "opencode EYE typecheck failed"
 (cd EYE/openclaw && npm run typecheck) && ok "openclaw EYE typechecks"  || fail "openclaw EYE typecheck failed"
 
 hdr "Repository layout"
-for d in central EYE shared; do
+for d in center EYE shared; do
   [[ -d "$d" ]] && ok "$d/" || fail "$d missing"
 done
 for d in EYE/opencode EYE/openclaw; do

@@ -878,8 +878,8 @@
     color: var(--muted-foreground);
     padding: 7px 0;
 }
-/* Central panel: hero header, then grouped full-width rows. */
-.wg-central-hero {
+/* Center panel: hero header, then grouped full-width rows. */
+.wg-center-hero {
     display: flex;
     align-items: baseline;
     gap: 10px;
@@ -887,62 +887,62 @@
     margin-bottom: 4px;
     border-bottom: 1px solid var(--border);
 }
-.wg-central-hero-name {
+.wg-center-hero-name {
     font-size: 18px;
     font-weight: 600;
     color: var(--foreground);
 }
-.wg-central-hero-ver {
+.wg-center-hero-ver {
     font-size: 12px;
     color: var(--muted-foreground);
 }
-.wg-central-group {
+.wg-center-group {
     display: flex;
     flex-direction: column;
     align-items: stretch;
     gap: 4px;
 }
-.wg-central-group + .wg-central-group {
+.wg-center-group + .wg-center-group {
     margin-top: 18px;
 }
-.wg-central-group .wg-section-title {
+.wg-center-group .wg-section-title {
     margin-bottom: 4px;
 }
-.wg-central-group .wg-btn {
+.wg-center-group .wg-btn {
     min-width: 200px;
     justify-content: center;
     height: 36px;
 }
-.wg-central-row {
+.wg-center-row {
     display: flex;
     flex-wrap: wrap;
     gap: 14px 10px;
     align-items: flex-start;
     width: 100%;
 }
-.wg-central-row + .wg-central-row {
+.wg-center-row + .wg-center-row {
     margin-top: 8px;
 }
-.wg-central-row > * {
+.wg-center-row > * {
     flex: 1 1 0;
     min-width: 0;
 }
-.wg-central-cell {
+.wg-center-cell {
     display: flex;
     flex-direction: column;
     align-items: stretch;
     gap: 7px;
 }
-.wg-central-cell .wg-btn {
+.wg-center-cell .wg-btn {
     width: 100%;
 }
-.wg-central-btn {
+.wg-center-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
 }
-.wg-central-hint {
+.wg-center-hint {
     font-size: 12px;
     color: var(--muted-foreground);
     margin-bottom: 2px;
@@ -962,7 +962,7 @@
     margin-top: 8px;
 }
 
-/* Banner shown when the central API is unreachable. */
+/* Banner shown when the center API is unreachable. */
 .wg-banner {
     background: oklch(0.2 0.02 0);
     color: oklch(0.9 0 0);
@@ -1021,7 +1021,7 @@
     justify-content: flex-end;
     gap: 8px;
 }
-/* VersionPanel's row: [强制刷新 UI] 最左，[关闭全局监控][重启 central] 靠右成组。 */
+/* VersionPanel's row: [强制刷新 UI] 最左，[关闭全局监控][重启 center] 靠右成组。 */
 .wg-actions-split {
     justify-content: space-between;
 }

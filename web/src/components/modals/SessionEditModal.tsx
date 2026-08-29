@@ -102,7 +102,7 @@ function useSessionTestLog(node: SheetNode): SessionTestLog {
  *  - `node`: the SheetNode being edited (its current values seed the fields).
  *  - `onClose()`: dismiss without persisting (also triggered by Escape / overlay).
  *  - `onSave(updates)`: called with the edited `SessionEditUpdates`. Persistence
- *    is NOT handled here — App wires `updates` to central/backend elsewhere.
+ *    is NOT handled here — App wires `updates` to center/backend elsewhere.
  *  - `onStop(sessionID)`: optional, fired when the 停止监控 button is clicked.
  */
 export function SessionEditModal({

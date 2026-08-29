@@ -26,9 +26,9 @@ function formatTime(ts: number): string {
 }
 
 function directionLabel(e: DebugEvent): { text: string; cls: string } {
-    if (e.direction === 'in') return { text: '插件 → Central', cls: 'wg-dc-dir-in' };
-    if (e.direction === 'out') return { text: 'Central → 插件', cls: 'wg-dc-dir-out' };
-    return { text: 'Central 内部', cls: 'wg-dc-dir-central' };
+    if (e.direction === 'in') return { text: '插件 → Center', cls: 'wg-dc-dir-in' };
+    if (e.direction === 'out') return { text: 'Center → 插件', cls: 'wg-dc-dir-out' };
+    return { text: 'Center 内部', cls: 'wg-dc-dir-center' };
 }
 
 function resultBadge(e: DebugEvent): { text: string; cls: string } | null {
@@ -135,7 +135,7 @@ export function DebugConsolePage() {
     }, [typeFilter, typeOptions]);
 
     // Agent filter shows every agent OpenBoss supports plus an explicit
-    // empty bucket (Central-internal rows have no agent field). The list is
+    // empty bucket (Center-internal rows have no agent field). The list is
     // fixed — users want to pick "opencode" before any opencode event has
     // arrived, so we do not wait for the buffer to surface it.
     const SUPPORTED_AGENTS: readonly string[] = ['workbuddy', 'opencode', 'openclaw', 'chatgpt'];
@@ -179,7 +179,7 @@ export function DebugConsolePage() {
         if (res.ok) {
             setEnabled(res.enabled);
         } else {
-            setMsg('切换失败：无法连接 Central 或调试接口尚未就绪');
+            setMsg('切换失败：无法连接 Center 或调试接口尚未就绪');
         }
     };
 
@@ -259,7 +259,7 @@ export function DebugConsolePage() {
                     <Button
                         size="sm"
                         variant="default"
-                        title="清空当前界面显示的事件（不影响 Central 的捕获）"
+                        title="清空当前界面显示的事件（不影响 Center 的捕获）"
                         onClick={() => stream.clear()}
                         disabled={stream.events.length === 0}
                         icon={<Trash2 size={13} aria-hidden="true" />}
@@ -280,7 +280,7 @@ export function DebugConsolePage() {
                             <div className="wg-dc-empty-hint">
                                 {stream.status === 'polling'
                                     ? '正在通过轮询等待调试事件…'
-                                    : '正在等待 Central ↔ EYE 调试事件…'}
+                                    : '正在等待 Center ↔ EYE 调试事件…'}
                             </div>
                         ) : (
                             <div className="wg-dc-empty-hint">

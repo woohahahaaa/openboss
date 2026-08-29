@@ -11,7 +11,7 @@
 |---|------|---------|------|
 | A1 | 去掉 Agent 目录上常驻设置按钮 | 常驻设置 icon 删除；**hover 到 Agent 行时**右侧才出现设置 icon | `AgentSidebar.tsx` `.wg-agent-settings` 改 hover 显隐 |
 | A2 | 设置 icon 点击进入详情弹窗 | 复用 `AgentSettingsModal`，直接进 detail 视图；不再从列表页开始 | 同上 |
-| A3 | 详情弹窗显示本机/远程 + 远程 IP | detail 视图顶部加一行「本机 / 远程（IP: xxx）」 | `AgentSettingsModal` + central 需要提供 location/IP 信息 |
+| A3 | 详情弹窗显示本机/远程 + 远程 IP | detail 视图顶部加一行「本机 / 远程（IP: xxx）」 | `AgentSettingsModal` + center 需要提供 location/IP 信息 |
 | A4 | 同一弹窗内右下角：重启 + 终止 **Agent 本身** | 见 F 章（manifest 控制声明驱动，可选功能；eye 侧不加 sub-function） |
 | A5 | 左下角：重新安装 | 现有「重新安装」按钮移到左下角 | 同上 |
 | A6 | 侧边栏头部「Agent」右侧加号 icon | 常驻；点击弹出安装弹窗 | `AgentSidebar.tsx` 新增 |
@@ -21,7 +21,7 @@
 | # | 需求 | 我的理解 |
 |---|------|---------|
 | B1 | 位置 | 详情弹窗**最上方单独一行**：`Agent MD 接管` 右侧显示状态 |
-| B2 | 三态 | ① 完全和最新版本一致（指纹存在 + 内容 hash 与 central 当前配置一致）② 有指纹但版本不一致 ③ 连指纹都没有 |
+| B2 | 三态 | ① 完全和最新版本一致（指纹存在 + 内容 hash 与 center 当前配置一致）② 有指纹但版本不一致 ③ 连指纹都没有 |
 | B3 | 按钮规则 | ① 仅「预览」；②③「预览」+「更新」 |
 | B4 | 更新动作 | 调 `applyAgentMd` 重新注入最新指纹块（已有能力） |
 | B5 | 本机限制 | 本机：正常三态；**远程：显示「未知」** + 括号备注"只有本机 Agent 可以被检查" + 「如何自己检查」按钮 → 新弹窗显示远程机上的实际目录路径（纯提示） |
@@ -32,7 +32,7 @@
 | # | 需求 | 我的理解 |
 |---|------|---------|
 | C1 | 不再扫描 EYE 目录自动展示 | 侧边栏只显示：**已添加记录** 的 Agent + **收到过活动信息**的 Agent |
-| C2 | 后台记录表 | central 新增持久化「已添加 Agent」表（计划 `~/.openboss/` 状态文件） |
+| C2 | 后台记录表 | center 新增持久化「已添加 Agent」表（计划 `~/.openboss/` 状态文件） |
 | C3 | 添加时机 | 安装成功（自动安装成功 / 手动点「安装成功」）→ 记录 → 侧边栏出现 |
 | C4 | 激活 | 未记录但收到某 Agent 插件活动信息 → 自动出现在侧边栏 |
 | C5 | 持续显示 | 一旦出现（记录或激活），无论在线与否都展示该分类条目 |
@@ -62,15 +62,15 @@ workbuddy/chatgpt 每 session 一进程，复杂 → 重启/终止是**可选项
 插件不支持则不显示按钮；自主安装后若插件不支持自动重启 → 弹提示让用户手动重启。
 
 **勘察发现（已有实现，意见据此给出）**：
-- `central/internal/installer/installer.go` 已有 `RestartOpenCode`（SIGTERM→3s→SIGKILL→PATH 上则 spawn）/ `RestartOpenClaw`（SIGTERM→等 supervisor 拉起）/ `RestartDeclared`（按 manifest 声明分派）
+- `center/internal/installer/installer.go` 已有 `RestartOpenCode`（SIGTERM→3s→SIGKILL→PATH 上则 spawn）/ `RestartOpenClaw`（SIGTERM→等 supervisor 拉起）/ `RestartDeclared`（按 manifest 声明分派）
 - **manifest 已有 `restart.process` 声明字段**，`/api/plugin/install` 与 `cmd/install-eye` 安装成功后自动调用
 - 结论：**不需要在 eye sub-function 里加重启/终止**——eye 插件跑在 Agent 进程内部，重启宿主=自杀，做不到；
-  正确架构 = **能力声明在 manifest（eye 侧），执行在 central（进程控制）**，与本需求"可选项"天然吻合
+  正确架构 = **能力声明在 manifest（eye 侧），执行在 center（进程控制）**，与本需求"可选项"天然吻合
 
 | # | 建议方案（待用户确认） |
 |---|---------|
 | F1 | manifest 扩展控制声明：`restart.process`（已有）+ `terminate`（新增：FindPIDs+SIGTERM，不 spawn），或合并为 control 对象 |
-| F2 | central 新增按 agent 名解析的 control API（现有 `processControl` 是按 PID；新增按进程名） |
+| F2 | center 新增按 agent 名解析的 control API（现有 `processControl` 是按 PID；新增按进程名） |
 | F3 | 支持矩阵初版：opencode ✅ / openclaw ✅（均已实现）；workbuddy ❓ / chatgpt ❌（暂不声明 → 按钮隐藏 → "留空"） |
 | F4 | 安装完成后：manifest 声明了 restart → 自动重启（现状已有）；未声明 → 弹提示「请手动重启 {agent} 使插件生效」 |
 | F5 | UI：按钮显隐由 plugin detail 返回的 manifest 控制声明驱动；**仅在线 Agent 显示**（离线/远程不显示） |
@@ -91,17 +91,17 @@ workbuddy/chatgpt 每 session 一进程，复杂 → 重启/终止是**可选项
 | H2 | 卸载读取服役目录 manifest | **读本地已安装版本**的 manifest（如用户还在 1.0.0，按 1.0.0 卸载，即使最新 1.0.1） |
 | H3 | 安全 | 涉及修改文件：先备份 + 原子更新 |
 | H4 | 详情内卸载按钮 | 本机且检测安装成功 → 详情里有「卸载」按钮 |
-| H5 | 更新版本 | 详情显示当前版本；低于最新 → 「更新版本」按钮 = **按旧 manifest 卸载 → 按 central 最新 manifest 安装** |
+| H5 | 更新版本 | 详情显示当前版本；低于最新 → 「更新版本」按钮 = **按旧 manifest 卸载 → 按 center 最新 manifest 安装** |
 
 ## I. operator.Agent 目录结构（用户 2026-08-28 指示，执行侧架构）
 
-**用户指示**：central 里建专门文件夹 `operator.Agent`，每个 Agent 一个子文件夹，存放工具
+**用户指示**：center 里建专门文件夹 `operator.Agent`，每个 Agent 一个子文件夹，存放工具
 （安装、卸载、重启、查询等，具体工具由我归类）。
 
 **我的归类设计（待确认）**：
 
 ```
-central/internal/operatoragent/            ← 包名小写（Go 约定）；目录即用户指定名
+center/internal/operatoragent/            ← 包名小写（Go 约定）；目录即用户指定名
 ├── operator.go                            ← Operator 接口 + 注册表 + Capability 枚举
 ├── registry.go                            ← name → Operator 查找、可用能力查询
 ├── opencode/opencode.go                   ← opencode 工具实现
@@ -125,7 +125,7 @@ type Operator interface {
 
 **为什么没有 Query / 进程发现（用户 2026-08-28 质疑后结论）**：
 - 在线/离线、本机/远程、IP、进程拓扑 → **全部来自 eye 插件 WebSocket 汇报**（现有 state 机制），
-  central 不需要自行发现进程
+  center 不需要自行发现进程
 - `FindPIDs` 只是 Restart/Terminate 的**内部实现步骤**（重启前须知当前有无存活 PID 才能决定
   拉起还是先杀再拉），不暴露为独立工具/能力
 
@@ -152,7 +152,7 @@ type Operator interface {
 - ✅ B6 预览 = **真实内容**（当前 AGENTS.md 实际内容，高亮指纹段、滚动到指纹）
 - ✅ 重启/终止 = **Agent 本身**（不是 PID 级）；**可选项**；插件不支持 → 不显示按钮；自动安装后不支持自动重启 → 弹提示手动重启
 - ✅ 首次弹窗与加号弹窗内容相同，**仅呈现不同**（一个背景全屏一个弹窗）
-- ✅ 已添加 Agent 记录表放 **central 侧**（`~/.openboss/` 状态文件）
+- ✅ 已添加 Agent 记录表放 **center 侧**（`~/.openboss/` 状态文件）
 - ✅ Query/进程发现 **砍掉**（在线/本机/远程全走 eye 汇报；FindPIDs 仅为 Restart/Terminate 内部实现）
 - ✅ operator.Agent 归类通过
 - ✅ G 章详情弹窗 = **方案甲**（只显示当前 Agent，不列同分类其他 Agent）

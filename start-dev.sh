@@ -1,9 +1,9 @@
 #!/usr/bin/env sh
 # start-dev.sh — Launch OpenBoss in DEVELOPMENT mode (hot reload).
 #
-# Starts the central Go service on a dynamic loopback port and the Vite dev
+# Starts the center Go service on a dynamic loopback port and the Vite dev
 # server (HMR) on the fixed web port (default 18006). Vite proxies /api/* to
-# central's dynamic port, so the browser talks to a single origin.
+# center's dynamic port, so the browser talks to a single origin.
 #
 # Usage:
 #   ./start-dev.sh          # start backend + vite dev server, wait for ports
@@ -22,8 +22,8 @@ cd "$ROOT_DIR"
 WEB_PORT="${WEB_PORT:-18006}"
 WEB_LOG="/tmp/openboss-web-dev.log"
 WEB_PID_FILE="/tmp/openboss-web-dev.pid"
-CENTRAL_LOG="/tmp/openboss.log"
-CENTRAL_PID_FILE="/tmp/openboss-central.pid"
+CENTER_LOG="/tmp/openboss.log"
+CENTER_PID_FILE="/tmp/openboss-center.pid"
 API_PORT_FILE="$HOME/.openboss/port"
 
 need() {
@@ -65,34 +65,34 @@ do_start() {
     sleep 1
   fi
 
-  # Clear stale central supervisors. Every previous start.sh/start-dev.sh run
-  # left a respawn loop behind; if several loops outlive central at once, a
+  # Clear stale center supervisors. Every previous start.sh/start-dev.sh run
+  # left a respawn loop behind; if several loops outlive center at once, a
   # restart makes them all spawn ./bin/boss serve simultaneously. The first
   # instance binds the configured port, the rest fall back to random dynamic
   # ports, and ~/.openboss/port ends up pointing somewhere the Vite proxy is not
-  # listening. Kill every loop and every central before starting fresh.
+  # listening. Kill every loop and every center before starting fresh.
   pkill -f 'sh .*bin/boss serve' 2>/dev/null || true
   pkill -f 'bin/boss serve' 2>/dev/null || true
-  rm -f "$CENTRAL_PID_FILE" "$WEB_PID_FILE"
+  rm -f "$CENTER_PID_FILE" "$WEB_PID_FILE"
   sleep 1
 
-  echo "[start-dev] building central binary..."
-  (cd central && go build -o ../bin/boss .)
+  echo "[start-dev] building center binary..."
+  (cd center && go build -o ../bin/boss .)
 
-  echo "[start-dev] starting central service (dynamic port)..."
-  # Supervisor loop respawns central on exit so the /api/admin/restart handler
+  echo "[start-dev] starting center service (dynamic port)..."
+  # Supervisor loop respawns center on exit so the /api/admin/restart handler
   # can bounce the process without manual intervention. The supervisor itself
   # runs under nohup so it survives this script exiting.
   nohup sh -c '
     while :; do
-        "$@" >> '"$CENTRAL_LOG"' 2>&1 || true
-        echo "[start-dev] central exited; restarting in 1s" >> '"$CENTRAL_LOG"'
+        "$@" >> '"$CENTER_LOG"' 2>&1 || true
+        echo "[start-dev] center exited; restarting in 1s" >> '"$CENTER_LOG"'
         sleep 1
       done
 ' sh ./bin/boss serve --dev >/dev/null 2>&1 &
-  echo $! > "$CENTRAL_PID_FILE"
+  echo $! > "$CENTER_PID_FILE"
 
-  echo "[start-dev] waiting for central API..."
+  echo "[start-dev] waiting for center API..."
   i=0
   while [ "$i" -lt 30 ]; do
     api_port="$(read_api_port)"
@@ -104,10 +104,10 @@ do_start() {
   done
   api_port="$(read_api_port)"
   if [ -z "$api_port" ]; then
-    echo "[start-dev] central API not ready; see /tmp/openboss.log" >&2
+    echo "[start-dev] center API not ready; see /tmp/openboss.log" >&2
     exit 1
   fi
-  echo "[start-dev] central API on port $api_port"
+  echo "[start-dev] center API on port $api_port"
 
   echo "[start-dev] launching Vite dev server (hot reload) on port $WEB_PORT..."
   (
@@ -140,13 +140,13 @@ do_status() {
   else
     echo "  not running"
   fi
-  echo "-- central supervisor --"
-  if [ -f "$CENTRAL_PID_FILE" ] && kill -0 "$(cat "$CENTRAL_PID_FILE")" 2>/dev/null; then
-    echo "  pid: $(cat "$CENTRAL_PID_FILE")"
+  echo "-- center supervisor --"
+  if [ -f "$CENTER_PID_FILE" ] && kill -0 "$(cat "$CENTER_PID_FILE")" 2>/dev/null; then
+    echo "  pid: $(cat "$CENTER_PID_FILE")"
   else
     echo "  not running"
   fi
-  echo "-- central --"
+  echo "-- center --"
   api_port="$(read_api_port)"
   echo "  api port: ${api_port:-unknown}"
   if [ -n "$api_port" ]; then
@@ -157,17 +157,17 @@ do_status() {
 }
 
 do_stop() {
-  if [ -f "$CENTRAL_PID_FILE" ]; then
-    sup_pid="$(cat "$CENTRAL_PID_FILE")"
+  if [ -f "$CENTER_PID_FILE" ]; then
+    sup_pid="$(cat "$CENTER_PID_FILE")"
     kill "$sup_pid" 2>/dev/null || true
-    rm -f "$CENTRAL_PID_FILE"
+    rm -f "$CENTER_PID_FILE"
   fi
   api_port="$(read_api_port)"
   if [ -n "$api_port" ]; then
     pids="$(lsof -nP -iTCP:"$api_port" -sTCP:LISTEN -t 2>/dev/null)"
     if [ -n "$pids" ]; then
       kill $pids 2>/dev/null || true
-      echo "[start-dev] stopped central"
+      echo "[start-dev] stopped center"
     fi
   fi
   web_pid="$(lsof -nP -iTCP:"$WEB_PORT" -sTCP:LISTEN -t 2>/dev/null | head -1)"

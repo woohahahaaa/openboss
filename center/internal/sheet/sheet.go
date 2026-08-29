@@ -1,0 +1,1201 @@
+// Package sheet implements the Session Activity Sheet: the in-memory forest of
+// session nodes that the Poller refreshes, the reminder queue reads, and the
+// TUI renders. All exported operations are safe for concurrent use.
+//
+// Activity is stored as an absolute timestamp (lastActivityAt) rather than a
+// counter, so a snapshot taken at any moment reports a correct idle age
+// without the caller having to tick it forward.
+package sheet
+
+import (
+	"encoding/json"
+	"os"
+	"sync"
+	"time"
+)
+
+// StatusOK is the LastQueryStatus value for a node whose last poll succeeded.
+const StatusOK = "ok"
+
+// Lifecycle states describe Center's authoritative view of a session.
+const (
+	StateRunning           = "running"
+	StateStopped           = "stopped"
+	StateSick              = "sick"
+	StateError             = "error"
+	StateDeleted           = "deleted"
+	StateSubsessionRunning = "subsession_running"
+	StateArchived          = "archived"
+)
+
+// defaultStopHoldSec is how long a stopped session stays stopped despite
+// incoming active events, so trailing activity right after a stop cannot
+// instantly revive it. 0 disables the window: any active event revives.
+// The eye already suppresses agent trailing activity while stopped and only
+// forwards user messages, so the default window is disabled.
+const defaultStopHoldSec = 0
+
+// QuietLookup is the narrow view the Sheet needs on the user override table.
+// *overrides.Store satisfies it.
+type QuietLookup interface {
+	// Lookup returns the user-defined quiet threshold for a session, if any.
+	Lookup(sessionID string) (quietSeconds int, found bool)
+}
+
+// Node is one session in the activity sheet.
+type Node struct {
+	// SessionID is the OpenCode session identifier; unique across the sheet.
+	SessionID string `json:"sessionID"`
+	// Agent is the agent software name (e.g. "opencode", "openclaw") whose
+	// eye reported this session's activity.
+	Agent string `json:"agent,omitempty"`
+	// SessionName is the human-readable session title, when known.
+	SessionName string `json:"sessionName,omitempty"`
+	// Model is the model ID (providerID/modelID) used by the session, when known.
+	Model string `json:"model,omitempty"`
+	// QuietSeconds is the idle threshold after which a reminder is due.
+	QuietSeconds int `json:"quietSeconds"`
+	// LastActivityAgo is the seconds elapsed since the last observed activity.
+	LastActivityAgo int `json:"lastActivityAgo"`
+	// ReminderedCount is how many reminders have been sent for this session.
+	ReminderedCount int `json:"reminderedCount"`
+	// LastRemindedAt is the unix-seconds timestamp of the last successful
+	// reminder send. Cooldown for the reminder gate: a session is not
+	// re-enqueued until a full quiet window has elapsed since the last
+	// reminder, so a session that stays quiet is not reminded on every poll.
+	LastRemindedAt int64 `json:"lastRemindedAt,omitempty"`
+	// LastQueryStatus is the outcome of the most recent poll ("ok", "error", ...).
+	LastQueryStatus string `json:"lastQueryStatus,omitempty"`
+	// State is Center's authoritative lifecycle state.
+	State string `json:"state"`
+	// LastValidAt is the unix-seconds timestamp of the last confirmed activity.
+	LastValidAt int64 `json:"lastValidAt"`
+	// StoppedAt is the unix-seconds timestamp when the session was stopped via
+	// boss_stop; 0 means not stopped. While stopped the node is exempt from
+	// reminders and is removed after the stop grace period unless new
+	// activity revives it.
+	StoppedAt int64 `json:"stoppedAt,omitempty"`
+	// SickAt is the unix-seconds timestamp when the reminder cap was reached.
+	// Sick nodes share stopped lifecycle semantics but remain visible as an
+	// abnormal-stop reason.
+	SickAt int64 `json:"sickAt,omitempty"`
+	// MissingAt is the unix-seconds timestamp when the session first stopped
+	// being found by the poller ("not_found"/"archived"); 0 means currently
+	// reachable. Missing sessions stay on the sheet for the same grace period
+	// as stopped ones before eviction, and are revived by a successful poll.
+	MissingAt int64 `json:"missingAt,omitempty"`
+	// ProgressAnchorAt is the reminder-clock anchor for progress tracking: the
+	// unix-seconds moment the 10-minute countdown is measured from. It is set
+	// when the session enters the sheet, refreshed on every boss_progress
+	// report (real or noProgress opt-out) and on every progress-reminder send
+	// decision, and drives the periodic "report progress" prompt.
+	ProgressAnchorAt int64 `json:"progressAnchorAt,omitempty"`
+	// ProgressReportedAt is the unix-seconds timestamp of the last REAL
+	// progress report (boss_progress with actual numbers). It controls the
+	// progress-bar display and is the start point of the on-screen countdown;
+	// a session that only ever reported noProgress keeps it zero and shows no
+	// progress segment.
+	ProgressReportedAt int64 `json:"progressReportedAt,omitempty"`
+	// ProgressPercent is the agent's own estimate of completion (0..100).
+	ProgressPercent int `json:"progressPercent,omitempty"`
+	// RemainingSeconds is the agent's own estimate of remaining time.
+	RemainingSeconds int64 `json:"remainingSeconds,omitempty"`
+	// ProgressSkipped is true when the agent opted out of progress tracking
+	// (boss_progress noProgress): the progress segment is hidden, but the
+	// reminder clock still restarts from that report.
+	ProgressSkipped bool `json:"progressSkipped,omitempty"`
+	// ProgressPaused is true between a progress-reminder send and the agent's
+	// next report: the on-screen progress growth and countdown freeze, the
+	// segment goes 50% transparent and shows "倒计时查询中" until the agent
+	// reports again (real or noProgress).
+	ProgressPaused bool `json:"progressPaused,omitempty"`
+	// Parent is the owning node; nil for roots. Transient, never serialised.
+	Parent *Node `json:"-"`
+	// Children are the sub-sessions spawned by this session.
+	Children []*Node `json:"children,omitempty"`
+
+	// Frozen marks a parent whose own clock is suspended: it has at least one
+	// child still in Normal state (running or recently active). Frozen
+	// parents are exempt from lastActivityAgo accumulation and reminder
+	// evaluation; their children are processed normally. Recomputed by the
+	// poller each cycle. Transient, never serialised.
+	Frozen bool `json:"-"`
+}
+
+// Sheet is the thread-safe forest of session nodes.
+type Sheet struct {
+	mu    sync.RWMutex
+	roots []*Node
+	index map[string]*Node
+
+	lookupQuiet  func(string) (int, bool)
+	defaultQuiet func() int
+	nowFn        func() int64
+	stopHoldSec  int
+	// reminderSink, when set, is called after every reminder-cooldown mutation
+	// so a caller can persist lastRemindedAt/count across restarts. It receives
+	// the sessionID plus the mutated node values. Called with the sheet lock
+	// held, so it MUST NOT call back into s. nil disables persistence.
+	reminderSink func(id string, lastRemindedAt int64, count int)
+}
+
+// New constructs an empty Sheet. quietDefaultMin is the fallback threshold
+// in minutes for sessions with no user override; ov may be nil. The node's
+// per-session QuietSeconds stays in seconds for the per-second counter, so
+// the minute value is multiplied here.
+func New(quietDefaultMin int, ov QuietLookup) *Sheet {
+	if quietDefaultMin <= 0 {
+		quietDefaultMin = 5
+	}
+	s := &Sheet{
+		index:        make(map[string]*Node),
+		defaultQuiet: func() int { return quietDefaultMin * 60 },
+		nowFn:        func() int64 { return time.Now().Unix() },
+		stopHoldSec:  defaultStopHoldSec,
+	}
+	if ov != nil {
+		s.lookupQuiet = ov.Lookup
+	}
+	return s
+}
+
+// SetLookupQuiet replaces the per-session override lookup. Pass nil to clear.
+func (s *Sheet) SetLookupQuiet(fn func(string) (int, bool)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lookupQuiet = fn
+}
+
+// SetDefaultQuiet replaces the fallback quiet-threshold provider. nil is ignored.
+func (s *Sheet) SetDefaultQuiet(fn func() int) {
+	if fn == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.defaultQuiet = fn
+}
+
+// SetNowFn replaces the wall-clock source used for idle-age and grace-period
+// math. Pass nil to restore time.Now. Primarily for tests that want
+// deterministic clocks.
+func (s *Sheet) SetNowFn(fn func() int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if fn == nil {
+		fn = func() int64 { return time.Now().Unix() }
+	}
+	s.nowFn = fn
+}
+
+// SetReminderSink installs a callback invoked after every reminder-cooldown
+// mutation (SetLastRemindedAt, IncReminderedCount, ResetReminder). It is the
+// persistence hook: it fires with the node's post-mutation lastRemindedAt and
+// count so a caller can mirror the cooldown to disk and survive a restart.
+// Pass nil to disable. The callback runs with the sheet lock held and must
+// not call back into the Sheet.
+func (s *Sheet) SetReminderSink(fn func(id string, lastRemindedAt int64, count int)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reminderSink = fn
+}
+
+// ReminderState returns the current cooldown values for a session.
+func (s *Sheet) ReminderState(id string) (lastRemindedAt int64, count int) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if n, ok := s.index[id]; ok {
+		return n.LastRemindedAt, n.ReminderedCount
+	}
+	return 0, 0
+}
+
+// RestoreReminder seeds the cooldown anchor and count for a session, typically
+// from persisted state after a restart when the session first reappears. It is
+// the complement of the reminder sink. Does not re-invoke the sink.
+func (s *Sheet) RestoreReminder(id string, lastRemindedAt int64, count int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.LastRemindedAt = lastRemindedAt
+		n.ReminderedCount = count
+	}
+}
+
+// SetLastActivityAt overwrites the node's last-activity timestamp. Exposed
+// so tests in other packages can seed a deterministic idle age without
+// reaching into the unexported field.
+func (s *Sheet) SetLastActivityAt(id string, ts int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return false
+	}
+	n.LastValidAt = ts
+	n.LastActivityAgo = ageOf(&Node{State: StateRunning, LastValidAt: ts}, s.nowFn())
+	return true
+}
+
+// SetStopHoldSec overrides the stop-protection window in seconds; 0 revives
+// stopped sessions on any activity. Primarily for tests.
+func (s *Sheet) SetStopHoldSec(sec int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sec < 0 {
+		sec = 0
+	}
+	s.stopHoldSec = sec
+}
+
+// LookupQuiet returns the user override for a session, if one is configured.
+func (s *Sheet) LookupQuiet(id string) (int, bool) {
+	s.mu.RLock()
+	fn := s.lookupQuiet
+	s.mu.RUnlock()
+	if fn == nil {
+		return 0, false
+	}
+	return fn(id)
+}
+
+// quietFor resolves the initial threshold for a new node. Caller holds s.mu.
+func (s *Sheet) quietFor(id string) int {
+	if s.lookupQuiet != nil {
+		if q, ok := s.lookupQuiet(id); ok && q > 0 {
+			return q
+		}
+	}
+	if s.defaultQuiet != nil {
+		if q := s.defaultQuiet(); q > 0 {
+			return q
+		}
+	}
+	return 300
+}
+
+// Snapshot returns a deep clone of the forest, safe for the TUI to render
+// concurrently with sheet mutation. LastActivityAgo is recomputed from the
+// wall clock at snapshot time.
+func (s *Sheet) Snapshot() []*Node {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	now := s.nowFn()
+	out := make([]*Node, 0, len(s.roots))
+	for _, r := range s.roots {
+		out = append(out, cloneNode(r, nil, now))
+	}
+	return out
+}
+
+// SnapshotForAgent returns a snapshot restricted to the session trees
+// reported by one agent. Nodes belonging to other agents are excluded
+// entirely, so each agent's UI view shows only its own sessions.
+func (s *Sheet) SnapshotForAgent(agent string) []*Node {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	now := s.nowFn()
+	out := make([]*Node, 0, len(s.roots))
+	for _, r := range s.roots {
+		c := cloneNodeForAgent(r, nil, now, agent)
+		if c != nil {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// cloneNodeForAgent deep-copies n's subtree keeping only nodes owned by the
+// given agent; a subtree with no matching nodes yields nil. Caller holds s.mu.
+func cloneNodeForAgent(n *Node, parent *Node, now int64, agent string) *Node {
+	if n == nil {
+		return nil
+	}
+	c := *n
+	c.Parent = parent
+	c.LastActivityAgo = ageOf(n, now)
+	c.Children = nil
+	for _, ch := range n.Children {
+		cc := cloneNodeForAgent(ch, &c, now, agent)
+		if cc != nil {
+			c.Children = append(c.Children, cc)
+		}
+	}
+	if n.Agent != agent && len(c.Children) == 0 {
+		return nil
+	}
+	return &c
+}
+
+// cloneNode deep-copies n (and its subtree) with a refreshed idle age.
+func cloneNode(n *Node, parent *Node, now int64) *Node {
+	if n == nil {
+		return nil
+	}
+	c := *n
+	c.Parent = parent
+	c.LastActivityAgo = ageOf(n, now)
+	c.Children = nil
+	for _, ch := range n.Children {
+		c.Children = append(c.Children, cloneNode(ch, &c, now))
+	}
+	return &c
+}
+
+// ageOf returns the idle seconds of n relative to now.
+func ageOf(n *Node, now int64) int {
+	if n.State == StateSubsessionRunning {
+		return n.LastActivityAgo
+	}
+	if n.State != "" && n.State != StateRunning {
+		return 0
+	}
+	if n.LastValidAt <= 0 {
+		return n.LastActivityAgo
+	}
+	d := now - n.LastValidAt
+	if d < 0 {
+		return 0
+	}
+	// The display freezes once the session reaches its quiet threshold: the
+	// sheet shows the threshold value (not an ever-growing count) until real
+	// activity resets the clock. Whether the reminder send succeeded is a
+	// separate concern handled by the reminder queue — a failed send shows
+	// up in the activity log, not as unbounded quiet time.
+	if n.QuietSeconds > 0 && d > int64(n.QuietSeconds) {
+		return n.QuietSeconds
+	}
+	return int(d)
+}
+
+// All returns every live node in depth-first order, for bulk iteration.
+// The returned pointers alias sheet state; treat reads as advisory.
+func (s *Sheet) All() []*Node {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*Node
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		if n == nil {
+			return
+		}
+		n.LastActivityAgo = ageOf(n, s.nowFn())
+		out = append(out, n)
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	for _, r := range s.roots {
+		walk(r)
+	}
+	return out
+}
+
+// RecomputeFrozen reconciles every parent's visible state from its direct
+// children. A parent whose state is {running, subsession_running, stopped,
+// sick} and has at least one live direct child (state is running or
+// subsession_running) is promoted to subsession_running. A
+// subsession_running parent with no live direct child reverts to running.
+// {deleted, archived, error} are terminal and never rescued. Frozen still
+// cascades through descendants. Called by the poller at the start of every
+// poll cycle.
+func (s *Sheet) RecomputeFrozen() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var walk func(n *Node) bool
+	walk = func(n *Node) bool {
+		if n == nil {
+			return false
+		}
+		frozen := false
+		for _, c := range n.Children {
+			if walk(c) {
+				frozen = true
+			}
+			if isLiveChild(c) {
+				frozen = true
+			}
+		}
+		n.Frozen = frozen
+
+		switch {
+		case hasLiveDirectChild(n):
+			switch n.State {
+			case StateRunning, StateSubsessionRunning, StateStopped, StateSick:
+				n.LastActivityAgo = ageOf(n, s.nowFn())
+				n.State = StateSubsessionRunning
+			}
+		case n.State == StateSubsessionRunning:
+			n.State = StateRunning
+		}
+		return frozen
+	}
+	for _, r := range s.roots {
+		walk(r)
+	}
+}
+
+// isLiveChild reports whether c counts as live for the parent's frozen /
+// subsession_running reconciliation based solely on its current state.
+func isLiveChild(c *Node) bool {
+	if c == nil {
+		return false
+	}
+	return c.State == StateRunning || c.State == StateSubsessionRunning
+}
+
+// hasLiveDirectChild reports whether n has at least one direct child that
+// isLiveChild considers live.
+func hasLiveDirectChild(n *Node) bool {
+	if n == nil {
+		return false
+	}
+	for _, c := range n.Children {
+		if isLiveChild(c) {
+			return true
+		}
+	}
+	return false
+}
+
+// isDead reports whether the node is stopped or marked missing (i.e. has
+// left the activity stream) and therefore no longer counts as a running
+// child when deciding whether a parent should freeze its own clock.
+func (n *Node) isDead() bool {
+	if n == nil {
+		return true
+	}
+	return n.State != StateRunning || n.StoppedAt > 0 || n.SickAt > 0 || n.MissingAt > 0
+}
+
+// Find returns the live node for a session ID.
+func (s *Sheet) Find(id string) (*Node, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return nil, false
+	}
+	n.LastActivityAgo = ageOf(n, s.nowFn())
+	return n, true
+}
+
+// UpsertActive ensures the session and every ancestor in ancestors exist,
+// wires them into a single chain, and marks each node active at unix-seconds now.
+// ancestors is root-first; the last element is the immediate parent of id.
+// Self-references are ignored to keep a malformed eye payload from
+// corrupting the sheet.
+func (s *Sheet) UpsertActive(id string, ancestors []string, now int64) *Node {
+	return s.upsertActiveLocked("", id, ancestors, now, true)
+}
+
+// UpsertActiveFor is UpsertActive with the reporting agent recorded on the
+// node (and on any ancestors created along the way). Center uses it to
+// bucket sessions per agent so each agent's sheet view stays separate.
+func (s *Sheet) UpsertActiveFor(agent, id string, ancestors []string, now int64) *Node {
+	return s.upsertActiveLocked(agent, id, ancestors, now, true)
+}
+
+// EnsureFor records eye ownership and tree topology without treating the
+// event as activity for an existing node.
+func (s *Sheet) EnsureFor(agent, id string, ancestors []string, now int64) *Node {
+	return s.upsertActiveLocked(agent, id, ancestors, now, false)
+}
+
+func (s *Sheet) upsertActiveLocked(agent, id string, ancestors []string, now int64, touch bool) *Node {
+	if id == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now <= 0 {
+		now = s.nowFn()
+	}
+
+	var prev *Node
+	for _, a := range ancestors {
+		// Stop at the first self-reference or empty slot: ancestors are
+		// root-first, so anything after a self-reference can't be a real
+		// ancestor and is silently dropped.
+		if a == "" || a == id {
+			break
+		}
+		prev = s.ensureLocked(a, prev, now)
+		if agent != "" && prev.Agent == "" {
+			prev.Agent = agent
+		}
+	}
+	n := s.ensureLocked(id, prev, now)
+	if agent != "" && n.Agent == "" {
+		n.Agent = agent
+	}
+
+	if !touch {
+		// Agent-side activity (output, tool calls) proves the session is
+		// alive: clear terminal-looking states so a poll-timeout error does
+		// not stick while the agent is clearly working. The activity clock
+		// is untouched — only genuine user messages reset it.
+		if n.State == StateError || n.State == StateDeleted {
+			n.State = StateRunning
+			n.StoppedAt = 0
+			n.SickAt = 0
+		}
+		return n
+	}
+	for cur := n; cur != nil; cur = cur.Parent {
+		if cur.Frozen {
+			// A parent whose clock is suspended must not be reset by its
+			// child's activity; the poller will keep the child's clock ticking
+			// while this node stays frozen.
+			continue
+		}
+		if cur.State == StateArchived {
+			continue
+		}
+		// Live activity revives a terminal-looking session: the user is using
+		// it again, so error/deleted marks from another eye or a timeout
+		// must not hide it.
+		if cur.State == StateError || cur.State == StateDeleted {
+			cur.State = StateRunning
+			cur.StoppedAt = 0
+			cur.SickAt = 0
+		}
+		cur.LastValidAt = now
+		cur.LastActivityAgo = 0
+		cur.LastQueryStatus = StatusOK
+		// Reminder count is NOT cleared here: resetting the reminder episode
+		// is a separate action (ResetReminder) with its own trigger
+		// conditions, applied by the caller.
+	}
+	return n
+}
+
+// ensureLocked returns the node for id, creating it (and attaching it to
+// parent) if needed. Caller holds s.mu.
+func (s *Sheet) ensureLocked(id string, parent *Node, now int64) *Node {
+	if n, ok := s.index[id]; ok {
+		if parent != nil && n.Parent == nil && parent != n {
+			s.detachLocked(n)
+			n.Parent = parent
+			parent.Children = append(parent.Children, n)
+		}
+		return n
+	}
+	n := &Node{
+		SessionID:        id,
+		QuietSeconds:     s.quietFor(id),
+		LastQueryStatus:  StatusOK,
+		State:            StateRunning,
+		LastValidAt:      now,
+		ProgressAnchorAt: now, // entering the sheet starts the progress clock
+	}
+	if parent != nil {
+		n.Parent = parent
+		parent.Children = append(parent.Children, n)
+	} else {
+		s.roots = append(s.roots, n)
+	}
+	s.index[id] = n
+	return n
+}
+
+// detachLocked unlinks n from its parent or from the root list. Caller holds s.mu.
+func (s *Sheet) detachLocked(n *Node) {
+	if n.Parent != nil {
+		n.Parent.Children = removeChild(n.Parent.Children, n)
+		n.Parent = nil
+		return
+	}
+	s.roots = removeChild(s.roots, n)
+}
+
+// removeChild returns list without target, preserving order.
+func removeChild(list []*Node, target *Node) []*Node {
+	out := list[:0]
+	for _, c := range list {
+		if c != target {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// MarkPollResult records authoritative poll results without treating a query as activity.
+func (s *Sheet) MarkPollResult(id, status string, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, found := s.index[id]
+	if !found {
+		return
+	}
+	if ok {
+		n.LastQueryStatus = status
+		if n.State == StateError || n.State == StateSick || n.State == StateDeleted || n.State == StateArchived {
+			n.State = StateRunning
+			n.StoppedAt = 0
+			n.SickAt = 0
+		}
+		return
+	}
+	if status == "not_found" {
+		n.State = StateDeleted
+		n.LastQueryStatus = status
+	}
+}
+
+// MarkPollError transitions a running session to error after its global idle
+// threshold elapses. It leaves poll diagnostics and valid activity untouched.
+func (s *Sheet) MarkPollError(id string, now int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok && n.State == StateRunning {
+		n.State = StateError
+	}
+}
+
+// MarkInactivityError transitions a running session to the terminal error state.
+func (s *Sheet) MarkInactivityError(id string) {
+	s.MarkPollError(id, 0)
+}
+
+// MarkDeleted retains a session whose poll returned not-found.
+func (s *Sheet) MarkDeleted(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.State = StateDeleted
+	}
+}
+
+// MarkArchived marks a session whose eye reports it as archived. Like
+// deleted/error the node is retained so the poller keeps polling it; as long
+// as it stays archived it is ignored, and a later non-archived poll result
+// clears the state via MarkPollResult.
+func (s *Sheet) MarkArchived(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.State = StateArchived
+	}
+}
+
+// UpdateSessionName overwrites the display name of a session.
+func (s *Sheet) UpdateSessionName(id, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.SessionName = name
+	}
+}
+
+// UpdateSessionModel overwrites the model of a session.
+func (s *Sheet) UpdateSessionModel(id, model string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.Model = model
+	}
+}
+
+// UpdateProgress stores the agent's latest boss_progress report (percent +
+// remaining seconds) on the session node. No-op when the session is unknown.
+func (s *Sheet) UpdateProgress(id string, percent int, remainingSeconds int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.ProgressPercent = percent
+		n.RemainingSeconds = remainingSeconds
+		n.ProgressReportedAt = s.nowFn()
+		n.ProgressSkipped = false
+		// Completion is expressed as the session lifecycle state (stop) by the
+		// caller, not by the progress pause flag.
+		n.ProgressPaused = false
+		n.ProgressAnchorAt = s.nowFn()
+	}
+}
+
+// SkipProgress records a boss_progress report with noProgress=true (a quick
+// project): the progress segment disappears and the reminder clock restarts,
+// so the progress reminder is postponed for another full interval.
+func (s *Sheet) SkipProgress(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.ProgressPercent = 0
+		n.RemainingSeconds = 0
+		n.ProgressReportedAt = 0
+		n.ProgressSkipped = true
+		n.ProgressPaused = false
+		n.ProgressAnchorAt = s.nowFn()
+	}
+}
+
+// TouchProgressAnchor refreshes the progress reminder clock to now and marks
+// the session as awaiting a progress report (paused display). Called when a
+// progress reminder was actually sent, per the design: the "decided to ask"
+// moment restarts the 10-minute countdown.
+func (s *Sheet) TouchProgressAnchor(id string, now int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return false
+	}
+	n.ProgressAnchorAt = now
+	n.ProgressPaused = true
+	return true
+}
+
+// SetProgressAnchorAt seeds the reminder-clock anchor. Exposed so restores
+// and tests can pin a deterministic anchor age.
+func (s *Sheet) SetProgressAnchorAt(id string, at int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return false
+	}
+	n.ProgressAnchorAt = at
+	return true
+}
+
+// SetProgressReportedAt seeds the last-progress-report timestamp. Exposed so
+// restores and tests can pin a deterministic report age.
+func (s *Sheet) SetProgressReportedAt(id string, at int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return false
+	}
+	n.ProgressReportedAt = at
+	return true
+}
+
+// ClearProgress removes every progress value and its reminder-clock anchor.
+// The next allowed-state check starts a fresh anchor from that moment.
+func (s *Sheet) ClearProgress(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return false
+	}
+	n.ProgressAnchorAt = 0
+	n.ProgressReportedAt = 0
+	n.ProgressPercent = 0
+	n.RemainingSeconds = 0
+	n.ProgressSkipped = false
+	n.ProgressPaused = false
+	return true
+}
+
+// EnsureProgressAnchor starts the progress reminder clock for an existing
+// session whose previous progress state was cleared or absent.
+func (s *Sheet) EnsureProgressAnchor(id string, at int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return false
+	}
+	if n.ProgressAnchorAt == 0 {
+		if at <= 0 {
+			at = s.nowFn()
+		}
+		n.ProgressAnchorAt = at
+	}
+	return true
+}
+
+// IsRoot reports whether the session exists and has no parent node.
+func (s *Sheet) IsRoot(id string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n, ok := s.index[id]
+	if !ok {
+		return false
+	}
+	return n.Parent == nil
+}
+
+// SnapshotRoots returns a deep copy of every root (main) session node. Used
+// by the progress-reminder scan, which only ever targets main sessions.
+func (s *Sheet) SnapshotRoots() []*Node {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]*Node, 0, len(s.roots))
+	for _, r := range s.roots {
+		out = append(out, snapshotLocked(r))
+	}
+	return out
+}
+
+// IncReminderedCount increments the reminder counter and returns the new value.
+// It returns 0 when the session is no longer on the sheet.
+func (s *Sheet) IncReminderedCount(id string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return 0
+	}
+	n.ReminderedCount++
+	return n.ReminderedCount
+}
+
+// SetLastRemindedAt records the wall-clock timestamp of the last successful
+// reminder send. The poller's reminder gate uses it as a cooldown: a session
+// is not re-enqueued until an entire quiet window has elapsed since the last
+// reminder, so a session that stays quiet cannot be bombarded on every poll
+// cycle or idle event.
+func (s *Sheet) SetLastRemindedAt(id string, at int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.LastRemindedAt = at
+		s.fireReminderSinkLocked(id, n)
+	}
+}
+
+// SnapshotNode returns a deep copy of the node under the sheet lock, so a
+// caller can read and mutate it without racing the reminder goroutine's
+// lock-protected writes (IncReminderedCount / SetLastRemindedAt) or other
+// event paths. Returns nil when the session is gone.
+func (s *Sheet) SnapshotNode(id string) *Node {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n, ok := s.index[id]
+	if !ok {
+		return nil
+	}
+	return snapshotLocked(n)
+}
+
+// SnapshotAll returns a deep copy of every node on the sheet, taken under the
+// sheet lock. Use for bulk reads (deadline computation) so no field is ever
+// read outside the lock the writers hold.
+func (s *Sheet) SnapshotAll() []*Node {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]*Node, 0, len(s.index))
+	for _, n := range s.index {
+		out = append(out, snapshotLocked(n))
+	}
+	return out
+}
+
+// snapshotLocked deep-copies n and its subtree. Caller must hold s.mu (R or
+// exclusive).
+func snapshotLocked(n *Node) *Node {
+	c := *n
+	c.Parent = nil
+	c.Children = cloneChildren(n.Children)
+	return &c
+}
+
+func cloneChildren(children []*Node) []*Node {
+	if len(children) == 0 {
+		return nil
+	}
+	out := make([]*Node, len(children))
+	for i, child := range children {
+		if child == nil {
+			continue
+		}
+		c := *child
+		c.Parent = nil
+		c.Children = cloneChildren(child.Children)
+		out[i] = &c
+	}
+	return out
+}
+
+// Stop marks the session as stopped at unix-seconds now. Stopped nodes are
+// exempt from reminders and are removed after the stop grace period unless
+// new activity revives them. A node already marked sick keeps the sick
+// reason: the abort acknowledgment that follows a reminder cap must not
+// downgrade the abnormal stop into a normal stop. No-op when the session
+// is not on the sheet.
+func (s *Sheet) Stop(id string, now int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now <= 0 {
+		now = s.nowFn()
+	}
+	if n, ok := s.index[id]; ok {
+		if n.SickAt > 0 {
+			n.StoppedAt = 0
+			return
+		}
+		n.StoppedAt = now
+		n.State = StateStopped
+	}
+}
+
+// MarkSick retains the session but stops its clock and reminder lifecycle.
+// Sick is the abnormal counterpart of Stop and is cleared by new activity.
+func (s *Sheet) MarkSick(id string, now int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now <= 0 {
+		now = s.nowFn()
+	}
+	if n, ok := s.index[id]; ok {
+		n.StoppedAt = 0
+		n.SickAt = now
+		n.State = StateSick
+	}
+}
+
+// Revive clears the stopped/sick suspension for a session, returning it to
+// active monitoring. Unlike regular activity, this is only called for a
+// genuine new user message, so a stopped session stays stopped despite agent
+// wrap-up events forwarded by sibling eyes. It does NOT clear the
+// reminder count; that is ResetReminder's job.
+func (s *Sheet) Revive(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok && (n.State == StateStopped || n.State == StateError || n.State == StateSick) {
+		n.StoppedAt = 0
+		n.SickAt = 0
+		n.State = StateRunning
+	}
+}
+
+// ResetReminder clears the reminder counter for a session. This is the
+// standalone "reset reminding count" action, separated from Revive: the
+// caller decides which events qualify (user message, tool call) instead of
+// every activity resetting the episode. The cooldown anchor (LastRemindedAt)
+// is deliberately kept: resetting the count restarts the reminder episode,
+// but a steady stream of tool calls must not reset the cooldown clock, or a
+// quiet session would be re-reminded on every poll.
+func (s *Sheet) ResetReminder(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.ReminderedCount = 0
+		s.fireReminderSinkLocked(id, n)
+	}
+}
+
+// fireReminderSinkLocked invokes the persistence sink with the node's current
+// cooldown values. Caller must hold s.mu; the sink may not call into s.
+func (s *Sheet) fireReminderSinkLocked(id string, n *Node) {
+	if s.reminderSink != nil {
+		s.reminderSink(id, n.LastRemindedAt, n.ReminderedCount)
+	}
+}
+
+// Remove deletes a session and its entire subtree from the sheet.
+func (s *Sheet) Remove(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		s.removeLocked(n)
+	}
+}
+
+// removeLocked unlinks n from its parent and drops its entire subtree from the
+// index. Caller holds s.mu.
+func (s *Sheet) removeLocked(n *Node) {
+	s.detachLocked(n)
+	var drop func(x *Node)
+	drop = func(x *Node) {
+		delete(s.index, x.SessionID)
+		for _, c := range x.Children {
+			drop(c)
+		}
+		x.Children = nil
+	}
+	drop(n)
+}
+
+// RemoveFinished evicts every node belonging to the given agent whose state is
+// error, deleted, or archived, together with its subtree. Pass an empty agent
+// to purge across all agents. Returns how many nodes were removed.
+func (s *Sheet) RemoveFinished(agent string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var doomed []string
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		if n == nil {
+			return
+		}
+		if (n.State == StateError || n.State == StateDeleted || n.State == StateArchived) &&
+			(agent == "" || n.Agent == agent) {
+			doomed = append(doomed, n.SessionID)
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	for _, r := range s.roots {
+		walk(r)
+	}
+	removed := 0
+	for _, id := range doomed {
+		n, ok := s.index[id]
+		if !ok {
+			continue
+		}
+		s.removeLocked(n)
+		removed++
+	}
+	return removed
+}
+
+// Len returns the total number of nodes on the sheet.
+func (s *Sheet) Len() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.index)
+}
+
+// FileName is the canonical persisted-sheet filename under the state dir.
+const FileName = "sheet.json"
+
+// ---------------------------------------------------------------------------
+// Persistence (restart-survival): Save writes the node forest to a JSON file,
+// LoadInto replaces the current forest from it. Derived/transient state
+// (LastActivityAgo, Frozen, Parent pointers) is not stored — LoadInto callers
+// must run RecomputeFrozen afterwards. Atomic write via tmp+rename.
+// ---------------------------------------------------------------------------
+
+type diskNode struct {
+	SessionID          string      `json:"sessionID"`
+	Agent              string      `json:"agent,omitempty"`
+	SessionName        string      `json:"sessionName,omitempty"`
+	Model              string      `json:"model,omitempty"`
+	QuietSeconds       int         `json:"quietSeconds"`
+	ReminderedCount    int         `json:"reminderedCount"`
+	LastRemindedAt     int64       `json:"lastRemindedAt,omitempty"`
+	LastQueryStatus    string      `json:"lastQueryStatus,omitempty"`
+	State              string      `json:"state"`
+	LastValidAt        int64       `json:"lastValidAt"`
+	StoppedAt          int64       `json:"stoppedAt,omitempty"`
+	SickAt             int64       `json:"sickAt,omitempty"`
+	MissingAt          int64       `json:"missingAt,omitempty"`
+	ProgressAnchorAt   int64       `json:"progressAnchorAt,omitempty"`
+	ProgressReportedAt int64       `json:"progressReportedAt,omitempty"`
+	ProgressPercent    int         `json:"progressPercent,omitempty"`
+	RemainingSeconds   int64       `json:"remainingSeconds,omitempty"`
+	ProgressSkipped    bool        `json:"progressSkipped,omitempty"`
+	ProgressPaused     bool        `json:"progressPaused,omitempty"`
+	Children           []*diskNode `json:"children,omitempty"`
+}
+
+// Save writes the whole forest (roots plus nested children) to path using an
+// atomic tmp+rename so a crash mid-write cannot corrupt the previous file.
+func (s *Sheet) Save(path string) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	roots := make([]*diskNode, 0, len(s.roots))
+	for _, r := range s.roots {
+		roots = append(roots, toDiskNode(r))
+	}
+	data, err := json.Marshal(roots)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// LoadInto replaces the current forest with the one persisted at path. A
+// missing file is a no-op (first run). Parent pointers and the node index are
+// rebuilt; callers should run RecomputeFrozen afterwards to restore the
+// derived Frozen/SubsessionRunning states.
+func (s *Sheet) LoadInto(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var roots []*diskNode
+	if err := json.Unmarshal(raw, &roots); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.roots = nil
+	s.index = make(map[string]*Node, len(roots))
+	for _, d := range roots {
+		s.roots = append(s.roots, restoreNodeLocked(s, d, nil))
+	}
+	return nil
+}
+
+func toDiskNode(n *Node) *diskNode {
+	d := &diskNode{
+		SessionID:          n.SessionID,
+		Agent:              n.Agent,
+		SessionName:        n.SessionName,
+		Model:              n.Model,
+		QuietSeconds:       n.QuietSeconds,
+		ReminderedCount:    n.ReminderedCount,
+		LastRemindedAt:     n.LastRemindedAt,
+		LastQueryStatus:    n.LastQueryStatus,
+		State:              n.State,
+		LastValidAt:        n.LastValidAt,
+		StoppedAt:          n.StoppedAt,
+		SickAt:             n.SickAt,
+		MissingAt:          n.MissingAt,
+		ProgressAnchorAt:   n.ProgressAnchorAt,
+		ProgressReportedAt: n.ProgressReportedAt,
+		ProgressPercent:    n.ProgressPercent,
+		RemainingSeconds:   n.RemainingSeconds,
+		ProgressSkipped:    n.ProgressSkipped,
+		ProgressPaused:     n.ProgressPaused,
+	}
+	for _, c := range n.Children {
+		d.Children = append(d.Children, toDiskNode(c))
+	}
+	return d
+}
+
+func restoreNodeLocked(s *Sheet, d *diskNode, parent *Node) *Node {
+	n := &Node{
+		SessionID:          d.SessionID,
+		Agent:              d.Agent,
+		SessionName:        d.SessionName,
+		Model:              d.Model,
+		QuietSeconds:       d.QuietSeconds,
+		ReminderedCount:    d.ReminderedCount,
+		LastRemindedAt:     d.LastRemindedAt,
+		LastQueryStatus:    d.LastQueryStatus,
+		State:              d.State,
+		LastValidAt:        d.LastValidAt,
+		StoppedAt:          d.StoppedAt,
+		SickAt:             d.SickAt,
+		MissingAt:          d.MissingAt,
+		ProgressAnchorAt:   d.ProgressAnchorAt,
+		ProgressReportedAt: d.ProgressReportedAt,
+		ProgressPercent:    d.ProgressPercent,
+		RemainingSeconds:   d.RemainingSeconds,
+		ProgressSkipped:    d.ProgressSkipped,
+		ProgressPaused:     d.ProgressPaused,
+		Parent:             parent,
+	}
+	s.index[d.SessionID] = n
+	for _, cd := range d.Children {
+		n.Children = append(n.Children, restoreNodeLocked(s, cd, n))
+	}
+	return n
+}
+
+// RemoveAll evicts every node from the sheet.
+func (s *Sheet) RemoveAll() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := len(s.index)
+	s.roots = nil
+	s.index = make(map[string]*Node)
+	return n
+}

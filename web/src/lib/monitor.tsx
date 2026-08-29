@@ -5,10 +5,10 @@ import { fetchMonitorState, setMonitorEnabled as setMonitorEnabledApi } from './
 /**
  * Global monitoring switch context.
  *
- * The "global monitoring" toggle in SettingsModal gates Central's quiet-window
+ * The "global monitoring" toggle in SettingsModal gates Center's quiet-window
  * machinery (poll cycle + reminders). The rest of the UI reads this so it can
- * react — e.g. `useFrozenCentralState` freezes the per-session `lastActivityAgo`
- * display while monitoring is off, matching the button's "关闭后 Central 停止
+ * react — e.g. `useFrozenCenterState` freezes the per-session `lastActivityAgo`
+ * display while monitoring is off, matching the button's "关闭后 Center 停止
  * 静默监控；连接、表格、手动测试不受影响" promise.
  *
  * Initial state is fetched from `/api/monitor/state` once on mount; the value

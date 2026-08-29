@@ -1,5 +1,5 @@
-// Type shapes returned by the central /api/state endpoint.
-// These mirror central/internal/sheet.Node and wsserver.{ProcessSummary,EyeSummary}.
+// Type shapes returned by the center /api/state endpoint.
+// These mirror center/internal/sheet.Node and wsserver.{ProcessSummary,EyeSummary}.
 
 export type NodeState = 'running' | 'stopped' | 'sick' | 'error' | 'deleted' | 'subsession_running' | 'archived';
 
@@ -122,7 +122,7 @@ export interface RuntimeGroupSummary {
 }
 
 /**
- * A single agent software entry as reported by central. Each entry carries
+ * A single agent software entry as reported by center. Each entry carries
  * every eye process running for that agent on this machine.
  */
 export interface AgentEntry {
@@ -137,7 +137,7 @@ export interface AgentEntry {
     selectedEyes?: EyeSummary[];
     eyeSessions?: EyeSessionSummary[];
     groups?: RuntimeGroupSummary[];
-    /** Agent.MD fingerprint-block state (set-agentMd), when Central checked it. */
+    /** Agent.MD fingerprint-block state (set-agentMd), when Center checked it. */
     agentMd?: AgentMdView;
     /** True when the user added this agent to the sidebar (install record). */
     added?: boolean;
@@ -164,9 +164,9 @@ export interface AgentMdView {
  * The contract is an `agents` map keyed by agent software name (e.g.
  * "opencode", "claude"). To stay tolerant while the backend lands, the UI
  * also accepts the legacy flat `processes`/`snapshot` shape and derives the
- * same structure from it — see `lib/central.ts`.
+ * same structure from it — see `lib/center.ts`.
  */
-export interface CentralState {
+export interface CenterState {
     agents?: Record<string, AgentEntry>;
     /** Legacy fallback: flat process list. */
     processes?: ProcessSummary[];
@@ -176,7 +176,7 @@ export interface CentralState {
     selectedLocation?: string;
     versions: Record<string, string>;
     eye?: EyeSummary;
-    /** Epoch-ms of Central's last boot; changes on every restart. */
+    /** Epoch-ms of Center's last boot; changes on every restart. */
     bootedAtMs?: number;
     /** Real "tools.*" names declared by connected eyes (e.g. boss_stop,
      *  boss_progress) — drives the prompt-editor command tags without a
@@ -198,7 +198,7 @@ export interface AgentInfo {
     eyes: EyeSummary[];
     selectedEyes: EyeSummary[];
     eyeSessions: EyeSessionSummary[];
-    /** Agent.MD fingerprint-block state (set-agentMd), when Central checked it. */
+    /** Agent.MD fingerprint-block state (set-agentMd), when Center checked it. */
     agentMd?: AgentMdView;
     /** Session tree for the selected agent (top-level list of sheets). */
     snapshot?: SheetNode[];
@@ -296,7 +296,7 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
     const completed = reportedPctRaw >= 100;
     let progress: ProgressView | null = null;
     // A completed (100%) report stays visible even while the session is
-    // paused (central marks 100% reports as paused), so "任务完成" is shown.
+    // paused (center marks 100% reports as paused), so "任务完成" is shown.
     if (progressState && n.progressReportedAt && !n.progressSkipped && (!(n.progressPaused ?? false) || completed)) {
         const now = nowSecs ?? Math.floor(Date.now() / 1000);
         const pct = reportedPctRaw;

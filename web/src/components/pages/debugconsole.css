@@ -1,4 +1,4 @@
-/* debug console (DebugConsolePage): live bounded viewer for Central ↔ EYE
+/* debug console (DebugConsolePage): live bounded viewer for Center ↔ EYE
    debug events. Follows the /debug table's flat terminal language. */
 
 .wg-dc {
@@ -122,7 +122,7 @@
     color: oklch(0.78 0.16 70);
 }
 
-.wg-dc-dir-central {
+.wg-dc-dir-center {
     color: oklch(0.75 0.13 235);
 }
 
