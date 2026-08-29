@@ -382,6 +382,14 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+/* Notification list rows wrap and show the full message text. */
+.wg-notif-row .wg-row-label {
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    line-height: 1.45;
+}
 .wg-row-meta {
     color: var(--muted-foreground);
     font-size: 12px;
@@ -1615,7 +1623,12 @@
     font-family: inherit;
     font-size: 12px;
     line-height: 1;
-    padding: 4px 8px;
+    min-width: 96px;
+    height: 36px;
+    padding: 0 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     cursor: pointer;
 }
 .wg-agp-action:hover {
@@ -2273,33 +2286,19 @@
    the session tree below, and the system-message helpbar pinned at the bottom.
    No complex dialogs are reachable: the first-run wizard and notifications
    panel are the only overlays, the latter full-screen by the modal CSS. */
-.wg-mobile-bar {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 10px 14px;
-    border-bottom: 1px solid var(--border);
-    flex-shrink: 0;
-}
 .wg-mobile-hamburger {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 34px;
-    height: 34px;
+    width: 30px;
+    height: 30px;
     background: transparent;
     border: 1px solid var(--border);
     border-radius: 6px;
     color: var(--foreground);
     cursor: pointer;
     flex-shrink: 0;
-}
-.wg-mobile-title {
-    font-weight: 600;
-    font-size: 15px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    margin-left: -6px;
 }
 .wg-mobile-nav-overlay {
     position: fixed;
@@ -2311,9 +2310,9 @@
 }
 .wg-mobile-nav {
     background: var(--background);
-    border-bottom: 1px solid var(--border);
     padding: 10px 0 14px;
-    max-height: 70vh;
+    flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
 }
 .wg-mobile-nav-title {
@@ -2378,4 +2377,62 @@
         border: none;
         border-radius: 0;
     }
+}
+
+/* Mobile full-screen Agent-switch panel — two-line rows (name + meta). */
+.wg-mobile-nav-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 14px 6px;
+    border-bottom: 1px solid var(--border);
+}
+.wg-mobile-nav-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+}
+.wg-mobile-nav-close:hover {
+    color: var(--foreground);
+    background: var(--muted);
+}
+.wg-mobile-nav-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    padding: 12px 14px;
+    background: transparent;
+    border: none;
+    border-top: 1px solid var(--border);
+    color: var(--foreground);
+    font-family: inherit;
+    cursor: pointer;
+    text-align: left;
+}
+.wg-mobile-nav-item:active {
+    background: var(--muted);
+}
+.wg-mobile-nav-name {
+    font-size: 15px;
+    font-weight: 600;
+}
+.wg-mobile-nav-meta {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    color: var(--muted-foreground);
+    font-size: 12px;
+}
+.wg-mobile-nav-loc {
+    flex-shrink: 0;
 }

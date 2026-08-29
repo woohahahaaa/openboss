@@ -111,8 +111,9 @@ export function SessionTree({
     }
 
     const handleRowClick = (node: SheetNode) => {
+        if (readOnly) return;
         onSelect?.(node);
-        if (!readOnly) setEditing(node);
+        setEditing(node);
     };
 
     return (

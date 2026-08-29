@@ -743,6 +743,42 @@ func (s *Sheet) SetProgressReportedAt(id string, at int64) bool {
 	return true
 }
 
+// ClearProgress removes every progress value and its reminder-clock anchor.
+// The next allowed-state check starts a fresh anchor from that moment.
+func (s *Sheet) ClearProgress(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return false
+	}
+	n.ProgressAnchorAt = 0
+	n.ProgressReportedAt = 0
+	n.ProgressPercent = 0
+	n.RemainingSeconds = 0
+	n.ProgressSkipped = false
+	n.ProgressPaused = false
+	return true
+}
+
+// EnsureProgressAnchor starts the progress reminder clock for an existing
+// session whose previous progress state was cleared or absent.
+func (s *Sheet) EnsureProgressAnchor(id string, at int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return false
+	}
+	if n.ProgressAnchorAt == 0 {
+		if at <= 0 {
+			at = s.nowFn()
+		}
+		n.ProgressAnchorAt = at
+	}
+	return true
+}
+
 // IsRoot reports whether the session exists and has no parent node.
 func (s *Sheet) IsRoot(id string) bool {
 	s.mu.RLock()

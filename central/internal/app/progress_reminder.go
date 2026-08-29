@@ -60,6 +60,11 @@ func scanProgressRemindersOnce(sh *sheet.Sheet, sender reminder.Sender, now, rem
 	}
 	sent := 0
 	for _, root := range sh.SnapshotRoots() {
+		if root.State != sheet.StateRunning && root.State != sheet.StateSubsessionRunning {
+			sh.ClearProgress(root.SessionID)
+			continue
+		}
+		sh.EnsureProgressAnchor(root.SessionID, now)
 		switch root.State {
 		case sheet.StateRunning, sheet.StateSubsessionRunning:
 		default:
@@ -123,7 +128,7 @@ func renderProgressText(tpl string, remindSec int64, lastPct int, lastAt, now in
 	at := clock(lastAt)
 	if lastAt <= 0 {
 		pct = "--"
-		at = "未汇报过"
+		at = "not reported yet"
 	}
 	text = strings.ReplaceAll(text, "%last_pct", pct)
 	text = strings.ReplaceAll(text, "%last_at", at)

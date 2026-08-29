@@ -25,7 +25,7 @@ import {
 import { NotificationsProvider, useNotifications } from '@/lib/notifications';
 import { MonitorProvider } from '@/lib/monitor';
 import { useIsMobile } from '@/lib/mobile';
-import type { ProcessSummary, AgentInfo } from '@/lib/types';
+import type { ProcessSummary, AgentInfo, SheetNode } from '@/lib/types';
 import { hostLabel } from '@/lib/types';
 
 type ModalKind = 'settings' | 'notifications' | null;
@@ -258,9 +258,58 @@ const handleSelectAgent = (info: AgentInfo) => {
             }
         >
             {!connected && <div className="wg-banner">Central API 不可达 — 显示缓存或空数据</div>}
-            {isMobile && (
-                <>
-                    <div className="wg-mobile-bar">
+            {isMobile && mobileNavOpen && (
+                <div
+                    className="wg-mobile-nav-overlay"
+                    onClick={() => setMobileNavOpen(false)}
+                >
+                    <div className="wg-mobile-nav" onClick={(e) => e.stopPropagation()}>
+                        <div className="wg-mobile-nav-head">
+                            <span className="wg-mobile-nav-title">切换 Agent</span>
+                            <button
+                                type="button"
+                                className="wg-mobile-nav-close"
+                                aria-label="关闭"
+                                onClick={() => setMobileNavOpen(false)}
+                            >
+                                ✕
+                            </button>
+                        </div>
+                        {agents.length === 0 ? (
+                            <div className="wg-empty">未发现 Agent</div>
+                        ) : (
+                            agents.map((info) => {
+                                const loc = locationOf(info);
+                                const census = sessionCensus(info.snapshot);
+                                return (
+                                    <button
+                                        key={info.name}
+                                        type="button"
+                                        className="wg-mobile-nav-item"
+                                        onClick={() => {
+                                            handleSelectAgent(info);
+                                            setMobileNavOpen(false);
+                                        }}
+                                    >
+                                        <span className="wg-mobile-nav-name">{info.name}</span>
+                                        <span className="wg-mobile-nav-meta">
+                                            <span className="wg-mobile-nav-loc">{loc}</span>
+                                            {census.total > 0 && (
+                                                <span className="wg-mobile-nav-census">
+                                                    {`${census.total}session·${census.running}running${census.sick > 0 ? `·${census.sick}sick` : ''}`}
+                                                </span>
+                                            )}
+                                        </span>
+                                    </button>
+                                );
+                            })
+                        )}
+                    </div>
+                </div>
+            )}
+            <div className="wg-content">
+                <div className="wg-content-head">
+                    {isMobile && (
                         <button
                             type="button"
                             className="wg-mobile-hamburger"
@@ -269,42 +318,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                         >
                             <Menu className="size-5" />
                         </button>
-                        <span className="wg-mobile-title">{agentLabel ?? 'Sessions'}</span>
-                    </div>
-                    {mobileNavOpen && (
-                        <div
-                            className="wg-mobile-nav-overlay"
-                            onClick={() => setMobileNavOpen(false)}
-                        >
-                            <div className="wg-mobile-nav" onClick={(e) => e.stopPropagation()}>
-                                <div className="wg-mobile-nav-title">切换 Agent</div>
-                                {agents.length === 0 ? (
-                                    <div className="wg-empty">未发现 Agent</div>
-                                ) : (
-                                    agents.map((info) => (
-                                        <button
-                                            key={info.name}
-                                            type="button"
-                                            className="wg-mobile-nav-item"
-                                            onClick={() => {
-                                                handleSelectAgent(info);
-                                                setMobileNavOpen(false);
-                                            }}
-                                        >
-                                            <span className="wg-mobile-nav-name">{info.name}</span>
-                                            <span className="wg-mobile-nav-count">
-                                                {info.groups.length || info.processes.length}
-                                            </span>
-                                        </button>
-                                    ))
-                                )}
-                            </div>
-                        </div>
                     )}
-                </>
-            )}
-            <div className="wg-content">
-                <div className="wg-content-head">
                     <span className="wg-content-title">
                         {agentLabel ?? 'Sessions'}
                     </span>
@@ -363,4 +377,26 @@ function useTickSecs(): number {
         return () => window.clearInterval(id);
     }, []);
     return now;
+}
+
+/** One-line location label for an agent's process row, falling back to
+ *  "本机" when no process is registered. */
+function locationOf(info: AgentInfo): string {
+    const p = info.processes[0];
+    if (!p) return '本机';
+    return hostLabel(p.location, p.groupID);
+}
+
+/** Total / running / sick counts for an agent's session snapshot. */
+function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; running: number; sick: number } {
+    const walk = (nodes: SheetNode[] | undefined, acc: { total: number; running: number; sick: number }) => {
+        for (const n of nodes ?? []) {
+            acc.total += 1;
+            if (n.state === 'running' || n.state === 'subsession_running') acc.running += 1;
+            if (n.state === 'sick') acc.sick += 1;
+            walk(n.children, acc);
+        }
+        return acc;
+    };
+    return walk(snapshot, { total: 0, running: 0, sick: 0 });
 }

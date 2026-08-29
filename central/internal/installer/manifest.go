@@ -382,9 +382,13 @@ func BuildPlan(in DetectInput, agent string) (*Plan, error) {
 			}
 			exec.Content = content
 		case "blockReplace":
-			p, err := expandPath(in, op.Path, home)
+			target := op.Dst
+			if target == "" {
+				target = op.Path // legacy manifests that used Path instead of Dst
+			}
+			p, err := expandPath(in, target, home)
 			if err != nil {
-				return nil, fmt.Errorf("installer: blockReplace path %q: %w", op.Path, err)
+				return nil, fmt.Errorf("installer: blockReplace path %q: %w", target, err)
 			}
 			if op.Src == "" {
 				return nil, fmt.Errorf("installer: blockReplace %s: missing src", p)
@@ -398,9 +402,13 @@ func BuildPlan(in DetectInput, agent string) (*Plan, error) {
 			exec.StartMarker = op.StartMarker
 			exec.EndMarker = op.EndMarker
 		case "blockRemove":
-			p, err := expandPath(in, op.Path, home)
+			target := op.Dst
+			if target == "" {
+				target = op.Path // legacy manifests that used Path instead of Dst
+			}
+			p, err := expandPath(in, target, home)
 			if err != nil {
-				return nil, fmt.Errorf("installer: blockRemove path %q: %w", op.Path, err)
+				return nil, fmt.Errorf("installer: blockRemove path %q: %w", target, err)
 			}
 			if op.StartMarker == "" || op.EndMarker == "" {
 				return nil, fmt.Errorf("installer: blockRemove %s: missing start/end marker", p)

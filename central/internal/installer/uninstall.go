@@ -39,7 +39,7 @@ func reverseOps(ops []Operation) []Operation {
 		case "append":
 			rev = append(rev, Operation{Op: "appendRemove", Path: op.Path, Marker: op.Marker, Content: op.Content})
 		case "blockReplace":
-			rev = append(rev, Operation{Op: "blockRemove", Path: op.Path, StartMarker: op.StartMarker, EndMarker: op.EndMarker})
+			rev = append(rev, Operation{Op: "blockRemove", Dst: op.Dst, Path: op.Path, StartMarker: op.StartMarker, EndMarker: op.EndMarker})
 		default:
 			// remove / blockRemove / unknown: nothing to undo.
 		}

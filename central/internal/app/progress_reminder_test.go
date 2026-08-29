@@ -184,6 +184,32 @@ func TestScanProgressRemindersOnceUsesMinOfIntervalAndEstimate(t *testing.T) {
 	}
 }
 
+func TestScanProgressRemindersOnceClearsProgressForNonRunningState(t *testing.T) {
+	sh := sheet.New(5, nil)
+	now := time.Now().Unix()
+	sh.UpsertActiveFor("opencode", "root", nil, now)
+	sh.UpdateProgress("root", 42, 900)
+	sh.TouchProgressAnchor("root", now)
+	findState(t, sh, "root").State = sheet.StateStopped
+
+	sender := &fakeRemindSender{}
+	if sent := scanProgressRemindersOnce(sh, sender, now, 10*60, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 0 {
+		t.Fatalf("non-running session sent = %d, want 0", sent)
+	}
+	node := findState(t, sh, "root")
+	if node.ProgressAnchorAt != 0 || node.ProgressReportedAt != 0 || node.ProgressPercent != 0 || node.RemainingSeconds != 0 || node.ProgressPaused || node.ProgressSkipped {
+		t.Fatalf("non-running progress was not cleared: %+v", node)
+	}
+
+	node.State = sheet.StateRunning
+	if sent := scanProgressRemindersOnce(sh, sender, now, 10*60, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 0 {
+		t.Fatalf("freshly restored session sent = %d, want 0", sent)
+	}
+	if anchor := findState(t, sh, "root").ProgressAnchorAt; anchor != now {
+		t.Fatalf("restored session anchor = %d, want %d", anchor, now)
+	}
+}
+
 // TestRenderProgressTextSubstitutesContext asserts the progress prompt's
 // context placeholders: %last_pct (last reported percent), %last_at (last
 // report HH:MM) and %now (current HH:MM) are substituted around the shared
@@ -201,7 +227,7 @@ func TestRenderProgressTextSubstitutesContext(t *testing.T) {
 	}
 
 	never := renderProgressText("[openboss] last %last_pct at %last_at", 10*60, 0, 0, now.Unix())
-	if never != "[openboss] last -- at 未汇报过" {
+	if never != "[openboss] last -- at not reported yet" {
 		t.Fatalf("never-reported render = %q", never)
 	}
 }
