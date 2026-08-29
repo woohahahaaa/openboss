@@ -369,15 +369,7 @@ function CentralPanel({
                         className="wg-btn wg-central-btn"
                         title="清掉浏览器缓存并绕过 HTTP 缓存重新加载页面（应对一直加载到旧 UI 的情况）"
                         onClick={() => {
-                            if ('caches' in window) {
-                                void window.caches.keys().then((names) => {
-                                    for (const name of names) void window.caches.delete(name);
-                                });
-                            }
-                            // URL 不同 → HTTP 缓存键不同 → 必然回源拿最新 HTML（location.reload() 会继续用旧缓存）。
-                            const url = new URL(window.location.href);
-            url.searchParams.set('openboss_refresh', String(Date.now()));
-                            window.location.replace(url.toString());
+                            void refreshUI();
                         }}
                     >
                         强制刷新 UI
@@ -417,6 +409,22 @@ function CentralPanel({
             </div>
         </div>
     );
+}
+
+async function refreshUI(): Promise<void> {
+    const registrations = 'serviceWorker' in navigator
+        ? await navigator.serviceWorker.getRegistrations()
+        : [];
+    const cacheNames = 'caches' in window ? await window.caches.keys() : [];
+
+    await Promise.all([
+        ...registrations.map((registration) => registration.unregister()),
+        ...cacheNames.map((name) => window.caches.delete(name)),
+    ]);
+
+    const url = new URL(window.location.href);
+    url.searchParams.set('openboss_refresh', String(Date.now()));
+    window.location.replace(url.toString());
 }
 
 function ConfigPanel() {

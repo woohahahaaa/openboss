@@ -371,6 +371,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                 <EyeSessionsModal
                     agent={agentLabel ?? 'Agent'}
                     eyes={activeAgent?.eyeSessions ?? []}
+                    sessionNames={sessionNames(snapshot)}
                     onClose={() => setEyePanelOpen(false)}
                 />
             )}
@@ -394,10 +395,12 @@ export default App;
 function EyeSessionsModal({
     agent,
     eyes,
+    sessionNames,
     onClose,
 }: {
     agent: string;
     eyes: EyeSessionSummary[];
+    sessionNames: Map<string, string>;
     onClose: () => void;
 }) {
     const active = eyes.filter((item) => item.sessionIDs.length > 0);
@@ -416,12 +419,18 @@ function EyeSessionsModal({
                         <div key={eye.eyeID} className="wg-eye-row">
                             <div className="wg-eye-head">
                                 <span className={`wg-eye-dot ${sessionIDs.length > 0 ? 'active' : ''}`} />
-                                <span className="wg-eye-id">{eye.eyeID}</span>
-                                <span className="wg-eye-meta">{hostLabel(eye.location, eye.groupID)} · {eye.directory || '未知目录'}</span>
+                                <span className="wg-eye-id" title={eye.eyeID}>{eye.eyeID}</span>
                             </div>
+                            <span className="wg-eye-location" title={hostLabel(eye.location, eye.groupID)}>
+                                {hostLabel(eye.location, eye.groupID)}
+                            </span>
                             <div className="wg-eye-sessions">
                                 {sessionIDs.length > 0 ? (
-                                    sessionIDs.map((id) => <code key={id}>{id}</code>)
+                                    sessionIDs.map((id) => (
+                                        <code key={id} title={sessionNames.get(id) ?? id}>
+                                            {sessionNames.get(id) ?? id}
+                                        </code>
+                                    ))
                                 ) : (
                                     <span>当前未接管 session</span>
                                 )}
@@ -432,6 +441,18 @@ function EyeSessionsModal({
             </div>
         </ModalOverlay>
     );
+}
+
+function sessionNames(snapshot: SheetNode[]): Map<string, string> {
+    const names = new Map<string, string>();
+    const walk = (nodes: SheetNode[]) => {
+        for (const node of nodes) {
+            if (node.sessionName?.trim()) names.set(node.sessionID, node.sessionName.trim());
+            if (node.children) walk(node.children);
+        }
+    };
+    walk(snapshot);
+    return names;
 }
 
 /** Current unix-seconds, refreshed every second via setInterval. */
