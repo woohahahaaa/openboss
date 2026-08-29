@@ -111,7 +111,7 @@ func TestSendToPairedEyeMigratesAfterPairedEyeDisconnects(t *testing.T) {
 	// Kill the paired eye's transport; the read loop drops it from the active
 	// set, which is exactly the "host went away" condition of the reminder bug.
 	_ = wsA.Close()
-	waitFor(t, 2*time.Second, func() bool { return !s.isConnected(paired) }, "paired eye still connected after close")
+	waitUntil(t, 2*time.Second, func() bool { return !s.isConnected(paired) }, "paired eye still connected after close")
 
 	if err := s.SendToPairedEye("S1", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", Type: "reminder", Content: "hi"}); err != nil {
 		t.Fatalf("SendToPairedEye after disconnect: %v", err)
@@ -139,8 +139,8 @@ func TestSendToPairedEyeMigratesAfterPairedEyeDisconnects(t *testing.T) {
 // instead of dying with ErrNoPairedEye.
 func TestSendToPairedEyeMigratesAfterSelectionMoves(t *testing.T) {
 	s := New(Config{})
-	wsA := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, Directory: "/a", EyeInstanceID: "b1"})
-	wsC := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 200, Directory: "/c", EyeInstanceID: "b3"})
+	wsA := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", GroupingMode: protocol.GroupingModeByProcess, EyeProcessId: 100, Directory: "/a", EyeInstanceID: "b1"})
+	wsC := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", GroupingMode: protocol.GroupingModeByProcess, EyeProcessId: 200, Directory: "/c", EyeInstanceID: "b3"})
 	if !s.SelectProcess("opencode", 100) {
 		t.Fatal("selection 100 failed")
 	}
@@ -172,11 +172,11 @@ func TestSendToPairedEyeMigratesAfterSelectionMoves(t *testing.T) {
 func waitForPairedEye(t *testing.T, s *Server, sessionID string) *conn {
 	t.Helper()
 	var paired *conn
-	waitFor(t, 2*time.Second, func() bool { paired = s.getPairedEye(sessionID); return paired != nil }, "no paired eye recorded")
+	waitUntil(t, 2*time.Second, func() bool { paired = s.getPairedEye(sessionID); return paired != nil }, "no paired eye recorded")
 	return paired
 }
 
-func waitFor(t *testing.T, timeout time.Duration, cond func() bool, msg string) {
+func waitUntil(t *testing.T, timeout time.Duration, cond func() bool, msg string) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {

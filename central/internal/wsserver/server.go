@@ -1031,17 +1031,37 @@ func (s *Server) SendToPairedEye(sessionID, frameType string, payload any) error
 // resolveSendTarget resolves the single eye a session interaction goes to.
 // The recorded paired eye is authoritative while it is connected and still
 // part of the selected process; otherwise the pairing is migrated once (see
-// migrateSendTarget) and the new eye is used from then on. Nil means no eye
-// can serve the session.
+// migrateSendTarget) and the new eye is used from then on. Sessions that
+// never had a pairing are reported as unroutable — guessing a target for an
+// unknown session risks duplicate injection across workspaces. A session
+// that DID have a pairing (disconnected, or the process selection moved and
+// cleared it) is migrated instead, so interactions keep flowing after a
+// switch.
 func (s *Server) resolveSendTarget(sessionID string) *conn {
 	paired := s.getPairedEye(sessionID)
 	if paired != nil && s.isConnected(paired) && s.isSelectedConn(paired) {
 		return paired
 	}
-	if paired == nil {
+	if paired == nil && s.recordedPairedEye(sessionID) == nil {
 		return nil
 	}
-	return s.migrateSendTarget(sessionID, paired)
+	stale := paired
+	if stale == nil {
+		stale = s.recordedPairedEye(sessionID)
+	}
+	return s.migrateSendTarget(sessionID, stale)
+}
+
+// recordedPairedEye returns the paired eye remembered by the arbitration
+// state, even when the routing entry in sessionPairedEye was cleared (e.g.
+// by a process-selection switch). Nil when the session never reported.
+func (s *Server) recordedPairedEye(sessionID string) *conn {
+	s.pairedEyeMu.Lock()
+	defer s.pairedEyeMu.Unlock()
+	if state := s.pairedEyeStates[sessionID]; state != nil {
+		return state.pairedEye
+	}
+	return nil
 }
 
 // migrateSendTarget rebinds a session whose recorded paired eye is no longer
@@ -1113,10 +1133,11 @@ func (s *Server) fallbackTarget(sessionID string) *conn {
 		agent = sessionAgent
 		selPID = s.selectedProcess[selectionKey(agent, "local")]
 	}
+	hasSelected := agent != "" && selPID > 0
 	var target *conn
-	if agent != "" && selPID > 0 {
+	if hasSelected {
 		for _, c := range s.active[agent] {
-			if c.register == nil || connectionProcessPID(c) != selPID || !s.isSelectedConn(c) {
+			if c.register == nil || !s.isSelectedConn(c) {
 				continue
 			}
 			if sessionDir != "" && c.register.Directory == sessionDir {
@@ -1127,23 +1148,26 @@ func (s *Server) fallbackTarget(sessionID string) *conn {
 				target = c
 			}
 		}
-	} else if agent != "" {
-		// No selected process: any eye of the reporting agent can serve
-		// the request — prefer a session-scoped eye over a host eye.
-		for _, c := range s.active[agent] {
-			if c.register == nil {
-				continue
-			}
-			if strings.Contains(c.register.Directory, agentMarker(agent)) {
-				target = c
-				break
-			}
-			if target == nil {
-				target = c
-			}
-		}
 	}
 	s.mu.RUnlock()
+	if target != nil {
+		return target
+	}
+	// No selected process: any eye of the reporting agent can serve the
+	// request — prefer a session-scoped eye over a host eye.
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, c := range s.active[agent] {
+		if c.register == nil {
+			continue
+		}
+		if strings.Contains(c.register.Directory, agentMarker(agent)) {
+			return c
+		}
+		if target == nil {
+			target = c
+		}
+	}
 	return target
 }
 

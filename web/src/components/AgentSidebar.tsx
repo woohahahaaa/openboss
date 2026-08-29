@@ -5,10 +5,7 @@ import { formatStartTime, hostLabel } from '@/lib/types';
 import type { ProcessSummary, SheetNode } from '@/lib/types';
 import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 import { InstallAgentModal } from '@/components/modals/InstallAgentModal';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
-import { applyAgentMd, checkAgentMd } from '@/lib/api';
-import { useNotifications } from '@/lib/notifications';
+import { AgentMdStatusModal } from '@/components/modals/AgentMdStatusModal';
 
 interface AgentSidebarProps {
     agents: AgentInfo[];
@@ -58,10 +55,8 @@ export function AgentSidebar({
     const [settingsAgent, setSettingsAgent] = useState<string | null>(null);
     // True while the add-agent install wizard is open (sidebar + button).
     const [installOpen, setInstallOpen] = useState(false);
-    // Name of the agent whose Agent.MD fingerprint block needs repair.
-    const [repairAgent, setRepairAgent] = useState<string | null>(null);
-    const [repairing, setRepairing] = useState(false);
-    const { push } = useNotifications();
+    // Name of the agent whose Agent.MD status dialog is open (brain icon).
+    const [mdModalAgent, setMdModalAgent] = useState<string | null>(null);
     const effective = open ?? expandedAgent;
 
     const toggle = (name: string) => {
@@ -175,23 +170,17 @@ export function AgentSidebar({
                                                                                 className={`wg-proc-md ${tone}`}
                                                                                 role="button"
                                                                                 tabIndex={0}
-                                                                                aria-label={`AGENTS.md 接管状态：${tone === 'grey' ? '正常' : tone === 'red' ? '缺少指纹' : '指纹内容不一致'}（点击修复）`}
-                                                                                title={
-                                                                                    tone === 'grey'
-                                                                                        ? 'AGENTS.md 全局提示正常'
-                                                                                        : tone === 'red'
-                                                                                          ? 'AGENTS.md 缺少 OpenBoss 全局提示指纹块，点击修复'
-                                                                                          : 'AGENTS.md 全局提示内容与设置不一致，点击修复'
-                                                                                }
+                                                                                aria-label={`查看 ${agent.name} 的 Agent.md 接收情况`}
+                                                                                title="Agent.md 全局提示状态，点击查看详情"
                                                                                 onClick={(e) => {
                                                                                     e.stopPropagation();
-                                                                                    if (tone !== 'grey') setRepairAgent(agent.name);
+                                                                                    setMdModalAgent(agent.name);
                                                                                 }}
                                                                                 onKeyDown={(e) => {
                                                                                     if (e.key === 'Enter' || e.key === ' ') {
                                                                                         e.preventDefault();
                                                                                         e.stopPropagation();
-                                                                                        if (tone !== 'grey') setRepairAgent(agent.name);
+                                                                                        setMdModalAgent(agent.name);
                                                                                     }
                                                                                 }}
                                                                             >
@@ -261,51 +250,25 @@ export function AgentSidebar({
                 />
             )}
 
-            {repairAgent && (
-                <Dialog open onOpenChange={() => {}}>
-                    <DialogContent>
-                        <DialogHeader>
-                            <DialogTitle>修复 AGENTS.md 提示语</DialogTitle>
-                            <DialogDescription>
-                                {(() => {
-                                    const a = agents.find((x) => x.name === repairAgent);
-                                    if (a?.agentMd?.missing) {
-                                        return `${repairAgent} 的 AGENTS.md 缺少 OpenBoss 全局提示指纹块，Agent 新会话将无法获知 OpenBoss 的存在。是否用当前设置内容重新注入？`;
-                                    }
-                                    return `${repairAgent} 的 AGENTS.md 中 OpenBoss 提示语内容与你的设置不一致（可能被手动修改过）。是否用当前设置内容覆盖？`;
-                                })()}
-                            </DialogDescription>
-                        </DialogHeader>
-                        <DialogFooter>
-                            <Button variant="outline" disabled={repairing} onClick={() => setRepairAgent(null)}>
-                                取消
-                            </Button>
-                            <Button
-                                disabled={repairing}
-                                onClick={() => {
-                                    const name = repairAgent;
-                                    setRepairing(true);
-                                    void (async () => {
-                                        const res = await applyAgentMd(name);
-                                        setRepairing(false);
-                                        setRepairAgent(null);
-                                        if (!res.ok) {
-                                            push({ text: res.message ?? '修复失败', kind: 'error' });
-                                            return;
-                                        }
-                                        push({ text: `已重新注入 ${name} 的 AGENTS.md 提示语`, kind: 'success' });
-                                        // Immediately re-check so the sidebar alert clears without
-                                        // waiting for the next periodic poll.
-                                        await checkAgentMd(name);
-                                    })();
-                                }}
-                            >
-                                {repairing ? '修复中…' : '修复'}
-                            </Button>
-                        </DialogFooter>
-                    </DialogContent>
-                </Dialog>
-            )}
+            {mdModalAgent && (() => {
+                const entry = agents.find((a) => a.name === mdModalAgent) ?? null;
+                const remote = (() => {
+                    const procs = entry?.processes ?? [];
+                    return procs.length > 0 && procs.every((p) => {
+                        const loc = (p.location ?? '').toLowerCase();
+                        return loc.startsWith('lan') || loc === 'remote';
+                    });
+                })();
+                return (
+                    <AgentMdStatusModal
+                        agent={mdModalAgent}
+                        agentMd={entry?.agentMd}
+                        remote={remote}
+                        onClose={() => setMdModalAgent(null)}
+                    />
+                );
+            })()}
+
         </div>
     );
 }
