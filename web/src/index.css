@@ -587,6 +587,14 @@
     text-align: center;
     font-size: 13px;
 }
+.wg-empty-link {
+    color: var(--primary, #4f8cff);
+    text-decoration: underline;
+    cursor: pointer;
+}
+.wg-empty-link:hover {
+    opacity: 0.85;
+}
 .wg-agent-procs .wg-empty {
     padding: 7px 16px 7px 36px;
     min-height: 80px;
@@ -956,14 +964,11 @@
     color: var(--muted-foreground);
     margin-bottom: 6px;
 }
-/* Config (global-variables) editor: one field per row, each field laid out
-   as a small grid — label spans the full row, then input sits in a fixed
-   left column and the help text fills the right column at the input's top
-   edge. `grid-template-columns: 300px 1fr` keeps the input width the same
-   as the previous 2-column layout (~300px) so a small number like "5"
-   doesn't stretch across the whole pane, while leaving the rest of the row
-   for help text. `align-items: start` keeps short help text top-aligned with
-   the input instead of vertically centered. */
+/* Config (global-variables) editor: one field per row. Each field is a
+   vertical stack — label, then a 300px-wide input, then help text under
+   the input. `grid-template-columns: 300px` keeps the input width locked
+   to 300px (same as before) so a small number like "5" doesn't stretch
+   across the whole pane. */
 .wg-cfg-group {
     display: grid;
     grid-template-columns: 1fr;
@@ -972,23 +977,22 @@
 }
 .wg-cfg-group > .wg-field {
     display: grid;
-    grid-template-columns: 300px 1fr;
-    column-gap: 18px;
+    grid-template-columns: 300px;
     row-gap: 6px;
-    align-items: start;
     margin-bottom: 0;
 }
 .wg-cfg-group > .wg-field > label {
-    grid-column: 1 / -1;
-    margin-bottom: 0;
+    grid-column: 1;
+    margin-bottom: 4px;
 }
 .wg-cfg-group > .wg-field > .wg-input {
     grid-column: 1;
+    width: 100%;
 }
 .wg-cfg-group > .wg-field > .wg-help {
-    grid-column: 2;
+    grid-column: 1;
     margin-top: 0;
-    align-self: start;
+    max-width: 300px;
 }
 .wg-cfg-group + .wg-cfg-group {
     margin-top: 16px;
@@ -1000,28 +1004,27 @@
     grid-column: 1 / -1;
 }
 /* Inside a cfg group, override the global section-title padding so the
-   description sits flush under the title instead of being pushed down by
-   the 7px bottom padding. */
+   description can sit a bit further under the title with breathing room. */
 .wg-cfg-group .wg-section-title {
     margin-bottom: 0;
     padding-bottom: 0;
     color: var(--foreground);
     font-weight: 600;
 }
-/* Group description sits tight under the title and shares the help-text style
-   so the two muted captions read as one family. */
+/* Group description sits a small gap below the title and matches the
+   input-label font size so all muted captions read as one family. */
 .wg-cfg-group-desc {
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.45;
     opacity: 0.78;
     color: var(--muted-foreground);
-    margin-top: 0;
-    margin-bottom: 4px;
+    margin-top: 6px;
+    margin-bottom: 6px;
 }
-/* Help text inside a config field is intentionally small and tight so it
-   provides context without dominating the row visually. */
+/* Help text inside a config field matches the input-label size so labels
+   and help share the same visual weight. */
 .wg-cfg-group .wg-field .wg-help {
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.45;
     margin-top: 0;
     opacity: 0.78;

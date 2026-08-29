@@ -258,14 +258,14 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
                                     disabled={busy === entry.agent}
                                     onClick={() => void openSteps(entry.agent, false)}
                                 >
-                                    安装到本机
+接管本机 Agent
                                 </Button>
                                 <Button
                                     size="sm"
                                     variant="default"
                                     onClick={() => void openSteps(entry.agent, true)}
                                 >
-                                    安装到远程
+接管远程 Agent
                                 </Button>
                             </div>
                         </div>

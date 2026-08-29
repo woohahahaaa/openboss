@@ -17,7 +17,7 @@ import { Button } from './Button';
 interface LongPressButtonProps {
     /** Invoked exactly once, when the button has been held for `holdMs`. */
     onConfirm: () => void;
-    /** Hold duration before confirming. Defaults to 5000 ms. */
+    /** Hold duration before confirming. Defaults to 3000 ms. */
     holdMs?: number;
     /** Extra classes appended to the built-in `wg-btn lpb-btn`. */
     className?: string;
@@ -35,7 +35,7 @@ const RESET_MS = 150;
 
 export function LongPressButton({
     onConfirm,
-    holdMs = 5000,
+    holdMs = 3000,
     className = '',
     disabled = false,
     title,
@@ -92,7 +92,7 @@ export function LongPressButton({
             const f = fillRef.current;
             if (f) {
                 f.classList.add('lpb-reset');
-                f.style.transform = 'scaleX(0)';
+                f.style.transform = `scaleX(0)`;
                 window.setTimeout(() => f.classList.remove('lpb-reset'), RESET_MS);
             }
             settledTimerRef.current = null;
@@ -140,7 +140,9 @@ export function LongPressButton({
             title={title ?? `按住 ${holdSeconds} 秒不放以确认`}
         >
             <span ref={fillRef} className="lpb-fill" aria-hidden="true" />
-            <span className="lpb-label">{children}</span>
+            <span className="lpb-label">
+                {children}（长按{holdSeconds}秒）
+            </span>
         </Button>
     );
 }

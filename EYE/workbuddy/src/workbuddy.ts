@@ -88,7 +88,14 @@ export interface WorkBuddyAdapter {
 /** Read the gateway password for cbc --serve. WorkBuddy injects it into the
  *  environment of every child process (CODEBUDDY_GATEWAY_PASSWORD), falling
  *  back to ~/.codebuddy/settings.json / ~/.workbuddy/settings.json — cbc
- *  --serve writes it there on first start. Returns undefined when absent. */
+ *  --serve writes it there on first start.
+ *
+ *  When neither of those paths produces a password (the gateway may be
+ *  configured as `gateway: {auth: "none"}` in settings.json), fall back to
+ *  the bearer token the parent `codebuddy --serve` process carries inside
+ *  its `--mcp-config` JSON. The same token authenticates ACP connect /acp
+ *  requests, so it doubles as the gateway password for our purposes. Returns
+ *  undefined when every source is empty. */
 async function readStoredPassword(): Promise<string | undefined> {
   const fromEnv = process.env["CODEBUDDY_GATEWAY_PASSWORD"];
   if (typeof fromEnv === "string" && fromEnv.length > 0) return fromEnv;
@@ -110,7 +117,36 @@ async function readStoredPassword(): Promise<string | undefined> {
       // File missing or unreadable — try the next candidate.
     }
   }
-  return undefined;
+  return await readBearerTokenFromParentCmdline();
+}
+
+/** Last-resort token recovery: parse the parent `codebuddy --serve` process's
+ *  command line and pluck out the first `Bearer <token>` it sees inside the
+ *  `--mcp-config` JSON. codebuddy generates this token for its in-process
+ *  MCP client; the same token authenticates ACP requests, so it works as
+ *  our gateway password. macOS / Linux only (ps -o command=). */
+async function readBearerTokenFromParentCmdline(): Promise<string | undefined> {
+  if (process.platform !== "darwin" && process.platform !== "linux") {
+    return undefined;
+  }
+  const { execFileSync } = await import("node:child_process");
+  let ppid: number;
+  try {
+    ppid = process.ppid;
+  } catch {
+    return undefined;
+  }
+  let out: string;
+  try {
+    out = execFileSync("ps", ["-o", "command=", "-p", String(ppid)], {
+      encoding: "utf8",
+      timeout: 1000,
+    });
+  } catch {
+    return undefined;
+  }
+  const match = out.match(/Bearer\s+([A-Za-z0-9_-]+)/);
+  return match?.[1];
 }
 
 // discoverProjectsRoot picks the session transcript root: WorkBuddy stores

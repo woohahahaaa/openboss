@@ -66,6 +66,7 @@ function AppInner() {
         localStorage.getItem(EXPAND_KEY),
     );
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
+    const [showInstallOnMobile, setShowInstallOnMobile] = useState(false);
     const isMobile = useIsMobile();
 // Real reminder cap from ~/.openboss/config.json; the Activity Sheet's
     // "reminding N/M" denominator must match the backend limit, not a
@@ -229,7 +230,32 @@ const handleSelectAgent = (info: AgentInfo) => {
         if (isMobile) {
             return (
                 <div className="wg-firstrun">
-                    <div className="wg-empty">暂无 Agent，请先在电脑端安装</div>
+                    <div className="wg-empty">
+                        暂无 Agent，请先接管电脑上的{' '}
+                        <a
+                            className="wg-empty-link"
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => setShowInstallOnMobile(true)}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    setShowInstallOnMobile(true);
+                                }
+                            }}
+                        >
+                            Agent
+                        </a>
+                    </div>
+                    {showInstallOnMobile && (
+                        <InstallAgentModal
+                            onInstalled={() => {
+                                setShowInstallOnMobile(false);
+                                refresh();
+                            }}
+                            onClose={() => setShowInstallOnMobile(false)}
+                        />
+                    )}
                 </div>
             );
         }
@@ -335,7 +361,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                         {agentLabel ?? 'Sessions'}
                     </span>
                     <span className="wg-content-sub">
-                        {flat.length} session<span className="wg-content-sep">·</span>
+                        {flat.length} session <span className="wg-content-sep"> · </span>
                         <button
                             type="button"
                             className="wg-eye-count"
