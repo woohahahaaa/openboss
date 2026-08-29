@@ -281,6 +281,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                             agents.map((info) => {
                                 const loc = locationOf(info);
                                 const census = sessionCensus(info.snapshot);
+                                const tone = agentTone(info.snapshot);
                                 return (
                                     <button
                                         key={info.name}
@@ -291,15 +292,18 @@ const handleSelectAgent = (info: AgentInfo) => {
                                             setMobileNavOpen(false);
                                         }}
                                     >
-                                        <span className="wg-mobile-nav-name">{info.name}</span>
-                                        <span className="wg-mobile-nav-meta">
+                                        <div className="wg-mobile-nav-main">
+                                            <span className={`wg-mobile-nav-light wg-mobile-nav-light-${tone}`} aria-hidden="true" />
+                                            <span className="wg-mobile-nav-name">{info.name}</span>
+                                        </div>
+                                        <div className="wg-mobile-nav-meta">
                                             <span className="wg-mobile-nav-loc">{loc}</span>
                                             {census.total > 0 && (
                                                 <span className="wg-mobile-nav-census">
                                                     {`${census.total}session·${census.running}running${census.sick > 0 ? `·${census.sick}sick` : ''}`}
                                                 </span>
                                             )}
-                                        </span>
+                                        </div>
                                     </button>
                                 );
                             })
@@ -399,4 +403,19 @@ function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; runn
         return acc;
     };
     return walk(snapshot, { total: 0, running: 0, sick: 0 });
+}
+
+/** One-line status dot for an agent: green when any session is running,
+ *  red when any is sick, gray otherwise (no sessions or all idle). */
+function agentTone(snapshot: SheetNode[] | undefined): 'green' | 'red' | 'gray' {
+    let hasRunning = false;
+    const walk = (nodes: SheetNode[] | undefined) => {
+        for (const n of nodes ?? []) {
+            if (n.state === 'sick') return true;
+            if (n.state === 'running' || n.state === 'subsession_running') hasRunning = true;
+            walk(n.children);
+        }
+    };
+    if (walk(snapshot)) return 'red';
+    return hasRunning ? 'green' : 'gray';
 }
