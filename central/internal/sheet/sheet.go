@@ -391,12 +391,14 @@ func (s *Sheet) All() []*Node {
 	return out
 }
 
-// RecomputeFrozen walks the tree and marks every parent that has at least one
-// direct child still in Normal state (not stopped, not missing) as Frozen. A
-// parent whose children all stopped, went missing, or have been evicted is
-// unfrozen so the poller resumes counting its idle time. Called by the
-// poller at the start of each cycle so a freshly-arrived activity can stop
-// ticking the parent's clock without an explicit unsubscribe step.
+// RecomputeFrozen reconciles every parent's visible state from its direct
+// children. A parent whose state is {running, subsession_running, stopped,
+// sick} and has at least one live direct child (running or
+// subsession_running, no terminal timestamp set) is promoted to
+// subsession_running with StoppedAt and SickAt cleared. A subsession_running
+// parent with no live direct child reverts to running. {deleted, archived,
+// error} are terminal and never rescued. Frozen still cascades through
+// descendants. Called by the poller at the start of every poll cycle.
 func (s *Sheet) RecomputeFrozen() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -410,16 +412,22 @@ func (s *Sheet) RecomputeFrozen() {
 			if walk(c) {
 				frozen = true
 			}
-			if c.State == StateRunning && c.StoppedAt == 0 && c.SickAt == 0 && c.MissingAt == 0 {
+			if isLiveChild(c) {
 				frozen = true
 			}
 		}
 		n.Frozen = frozen
-		if frozen && n.State == StateRunning {
-			n.LastActivityAgo = ageOf(n, s.nowFn())
-			n.State = StateSubsessionRunning
-		}
-		if !frozen && n.State == StateSubsessionRunning {
+
+		switch {
+		case hasLiveDirectChild(n):
+			switch n.State {
+			case StateRunning, StateSubsessionRunning, StateStopped, StateSick:
+				n.LastActivityAgo = ageOf(n, s.nowFn())
+				n.State = StateSubsessionRunning
+				n.StoppedAt = 0
+				n.SickAt = 0
+			}
+		case n.State == StateSubsessionRunning:
 			n.State = StateRunning
 		}
 		return frozen
@@ -427,6 +435,32 @@ func (s *Sheet) RecomputeFrozen() {
 	for _, r := range s.roots {
 		walk(r)
 	}
+}
+
+// isLiveChild reports whether c counts as live for the parent's frozen /
+// subsession_running reconciliation.
+func isLiveChild(c *Node) bool {
+	if c == nil {
+		return false
+	}
+	if c.StoppedAt > 0 || c.SickAt > 0 || c.MissingAt > 0 {
+		return false
+	}
+	return c.State == StateRunning || c.State == StateSubsessionRunning
+}
+
+// hasLiveDirectChild reports whether n has at least one direct child that
+// isLiveChild considers live.
+func hasLiveDirectChild(n *Node) bool {
+	if n == nil {
+		return false
+	}
+	for _, c := range n.Children {
+		if isLiveChild(c) {
+			return true
+		}
+	}
+	return false
 }
 
 // isDead reports whether the node is stopped or marked missing (i.e. has

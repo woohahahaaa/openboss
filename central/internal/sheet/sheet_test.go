@@ -391,8 +391,15 @@ func TestSaveLoadIntoRoundTrip(t *testing.T) {
 		t.Fatalf("root fields not restored: %+v", root)
 	}
 	mid, ok := s2.Find("mid")
-	if !ok || mid.State != StateStopped || mid.StoppedAt != 1100 {
-		t.Fatalf("mid state not restored: %+v", mid)
+	if !ok {
+		t.Fatal("mid missing after load")
+	}
+	// mid was saved as stopped, but RecomputeFrozen now rescues a stopped
+	// parent whose child is still running. StoppedAt is cleared on rescue
+	// so the grace-eviction timer does not evict a node that is alive via
+	// its children. Verify the rescue rule, not the pre-rescue state.
+	if mid.State != StateSubsessionRunning || mid.StoppedAt != 0 {
+		t.Fatalf("mid state not rescued by live child: %+v", mid)
 	}
 	if len(root.Children) != 1 || root.Children[0].SessionID != "mid" {
 		t.Fatalf("children tree not restored: %+v", root.Children)
@@ -981,5 +988,144 @@ func TestUpsertActiveLeavesFrozenParentUntouched(t *testing.T) {
 	}
 	if parent.ReminderedCount != 7 {
 		t.Fatalf("frozen parent reminderedCount = %d, want preserved 7", parent.ReminderedCount)
+	}
+}
+
+// TestRecomputeFrozenRescuesStoppedParentWithRunningChild asserts that a
+// parent which called boss_stop while delegating to a still-running child
+// is promoted back to subsession_running on the next cycle, and that its
+// StoppedAt timestamp is cleared so the grace-eviction timer does not
+// evict a node that is alive via its children.
+func TestRecomputeFrozenRescuesStoppedParentWithRunningChild(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("parent", nil, 1000)
+	s.UpsertActive("child", []string{"parent"}, 1001)
+
+	s.Stop("parent", 1100)
+	parent, _ := s.Find("parent")
+	if parent.State != StateStopped {
+		t.Fatalf("precondition: parent state = %q, want %q", parent.State, StateStopped)
+	}
+	if parent.StoppedAt == 0 {
+		t.Fatal("precondition: parent.StoppedAt must be set after Stop")
+	}
+
+	s.RecomputeFrozen()
+
+	parent, _ = s.Find("parent")
+	if parent.State != StateSubsessionRunning {
+		t.Fatalf("parent state = %q, want %q (rescued by live child)",
+			parent.State, StateSubsessionRunning)
+	}
+	if parent.StoppedAt != 0 {
+		t.Fatalf("parent StoppedAt = %d, want 0 after rescue", parent.StoppedAt)
+	}
+}
+
+// TestRecomputeFrozenRescuesSickParentWithRunningChild mirrors the stopped
+// rescue for the abnormal-stop case (reminder cap reached).
+func TestRecomputeFrozenRescuesSickParentWithRunningChild(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("parent", nil, 1000)
+	s.UpsertActive("child", []string{"parent"}, 1001)
+
+	s.MarkSick("parent", 1100)
+	parent, _ := s.Find("parent")
+	if parent.State != StateSick {
+		t.Fatalf("precondition: parent state = %q, want %q", parent.State, StateSick)
+	}
+	if parent.SickAt == 0 {
+		t.Fatal("precondition: parent.SickAt must be set after MarkSick")
+	}
+
+	s.RecomputeFrozen()
+
+	parent, _ = s.Find("parent")
+	if parent.State != StateSubsessionRunning {
+		t.Fatalf("parent state = %q, want %q (rescued by live child)",
+			parent.State, StateSubsessionRunning)
+	}
+	if parent.SickAt != 0 {
+		t.Fatalf("parent SickAt = %d, want 0 after rescue", parent.SickAt)
+	}
+}
+
+// TestRecomputeFrozenCountsSubsessionRunningChildAsLive asserts that a
+// child in subsession_running state keeps its parent alive too, so the
+// rescue cascades through a chain of sub-agents in a single cycle.
+func TestRecomputeFrozenCountsSubsessionRunningChildAsLive(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("grandparent", nil, 1000)
+	s.UpsertActive("parent", []string{"grandparent"}, 1001)
+	s.UpsertActive("child", []string{"parent"}, 1002)
+
+	s.RecomputeFrozen()
+
+	grandparent, _ := s.Find("grandparent")
+	parent, _ := s.Find("parent")
+	if grandparent.State != StateSubsessionRunning {
+		t.Fatalf("grandparent state = %q, want %q (cascade via parent)",
+			grandparent.State, StateSubsessionRunning)
+	}
+	if parent.State != StateSubsessionRunning {
+		t.Fatalf("parent state = %q, want %q", parent.State, StateSubsessionRunning)
+	}
+}
+
+// TestRecomputeFrozenDoesNotRescueTerminalParents asserts that deleted,
+// archived, and error parents stay where they are even when they still
+// have live children: those states are terminal.
+func TestRecomputeFrozenDoesNotRescueTerminalParents(t *testing.T) {
+	s := New(5, nil)
+
+	s.UpsertActive("delParent", nil, 1000)
+	s.UpsertActive("delChild", []string{"delParent"}, 1001)
+	s.MarkDeleted("delParent")
+	s.RecomputeFrozen()
+	del, _ := s.Find("delParent")
+	if del.State != StateDeleted {
+		t.Fatalf("deleted parent state = %q, want %q", del.State, StateDeleted)
+	}
+
+	s.UpsertActive("archParent", nil, 1000)
+	s.UpsertActive("archChild", []string{"archParent"}, 1001)
+	s.MarkArchived("archParent")
+	s.RecomputeFrozen()
+	arch, _ := s.Find("archParent")
+	if arch.State != StateArchived {
+		t.Fatalf("archived parent state = %q, want %q", arch.State, StateArchived)
+	}
+
+	s.UpsertActive("errParent", nil, 1000)
+	s.UpsertActive("errChild", []string{"errParent"}, 1001)
+	s.MarkInactivityError("errParent")
+	s.RecomputeFrozen()
+	er, _ := s.Find("errParent")
+	if er.State != StateError {
+		t.Fatalf("error parent state = %q, want %q", er.State, StateError)
+	}
+}
+
+// TestRecomputeFrozenDemotesSubsessionRunningWithNoLiveChild asserts the
+// inverse: once the last live child leaves, a subsession_running parent
+// reverts to running rather than staying frozen.
+func TestRecomputeFrozenDemotesSubsessionRunningWithNoLiveChild(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("parent", nil, 1000)
+	s.UpsertActive("child", []string{"parent"}, 1001)
+
+	s.RecomputeFrozen()
+	parent, _ := s.Find("parent")
+	if parent.State != StateSubsessionRunning {
+		t.Fatalf("precondition: parent state = %q, want %q", parent.State, StateSubsessionRunning)
+	}
+
+	s.Stop("child", 1100)
+	s.RecomputeFrozen()
+
+	parent, _ = s.Find("parent")
+	if parent.State != StateRunning {
+		t.Fatalf("parent state = %q, want %q after child stopped",
+			parent.State, StateRunning)
 	}
 }

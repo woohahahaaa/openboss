@@ -6,6 +6,7 @@ import { DebugConsolePage } from '@/components/pages/DebugConsolePage';
 import { AppShell } from '@/components/AppShell';
 import { AgentSidebar } from '@/components/AgentSidebar';
 import { HelpBar } from '@/components/HelpBar';
+import { Button } from '@/components/Button';
 import { SessionTree, flattenTree } from '@/components/session-tree';
 import type { SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import { SettingsModal } from '@/components/modals/SettingsModal';
@@ -270,14 +271,15 @@ const handleSelectAgent = (info: AgentInfo) => {
                     <div className="wg-mobile-nav" onClick={(e) => e.stopPropagation()}>
                         <div className="wg-mobile-nav-head">
                             <span className="wg-mobile-nav-title">切换 Agent</span>
-                            <button
-                                type="button"
-                                className="wg-mobile-nav-close"
-                                aria-label="关闭"
+                            <Button
+                                size="sm"
+                                width={28}
+                                variant="default"
+                                ariaLabel="关闭"
                                 onClick={() => setMobileNavOpen(false)}
                             >
                                 ✕
-                            </button>
+                            </Button>
                         </div>
                         {agents.length === 0 ? (
                             <div className="wg-empty">未发现 Agent</div>
@@ -287,14 +289,16 @@ const handleSelectAgent = (info: AgentInfo) => {
                                 const census = sessionCensus(info.snapshot);
                                 const tone = agentTone(info.snapshot);
                                 return (
-                                    <button
+                                    <Button
                                         key={info.name}
-                                        type="button"
-                                        className="wg-mobile-nav-item"
+                                        size="md"
+                                        width="full"
+                                        variant="default"
                                         onClick={() => {
                                             handleSelectAgent(info);
                                             setMobileNavOpen(false);
                                         }}
+                                        className="wg-mobile-nav-item"
                                     >
                                         <div className="wg-mobile-nav-main">
                                             <span className={`wg-mobile-nav-light wg-mobile-nav-light-${tone}`} aria-hidden="true" />
@@ -308,7 +312,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                                                 </span>
                                             )}
                                         </div>
-                                    </button>
+                                    </Button>
                                 );
                             })
                         )}
@@ -318,14 +322,14 @@ const handleSelectAgent = (info: AgentInfo) => {
             <div className="wg-content">
                 <div className="wg-content-head">
                     {isMobile && (
-                        <button
-                            type="button"
-                            className="wg-mobile-hamburger"
-                            aria-label="切换 Agent"
+                        <Button
+                            size="sm"
+                            width={30}
+                            variant="default"
+                            ariaLabel="切换 Agent"
                             onClick={() => setMobileNavOpen(true)}
-                        >
-                            <Menu className="size-5" />
-                        </button>
+                            icon={<Menu className="size-5" />}
+                        />
                     )}
                     <span className="wg-content-title">
                         {agentLabel ?? 'Sessions'}

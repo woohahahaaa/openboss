@@ -8,6 +8,7 @@ import {
     type DebugEventKind,
     type DebugStreamStatus,
 } from '@/lib/api';
+import { Button } from '@/components/Button';
 import './debugconsole.css';
 
 /** Bounded render cap — the client buffer may hold more, the list shows the latest N. */
@@ -194,33 +195,33 @@ export function DebugConsolePage() {
                     </select>
                 </div>
                 <div className="wg-dc-actions">
-                    <button
-                        type="button"
-                        className={`wg-dc-toggle ${enabled ? 'danger' : 'primary'}`}
+                    <Button
+                        size="sm"
+                        variant={enabled ? 'danger' : 'primary'}
                         onClick={() => void handleToggle()}
                         disabled={enabled === null || toggling}
                     >
                         {toggling ? '切换中…' : enabled ? '停止捕获' : '开启捕获'}
-                    </button>
-                    <button
-                        type="button"
-                        className={`wg-dc-action ${autoScroll ? 'active' : ''}`}
+                    </Button>
+                    <Button
+                        size="sm"
+                        variant="default"
                         title="新事件到达时自动滚动到底部"
                         onClick={() => setAutoScroll((v) => !v)}
+                        icon={<RadioReceiver size={13} aria-hidden="true" />}
                     >
-                        <RadioReceiver size={13} aria-hidden="true" />
                         自动滚动{autoScroll ? '开' : '关'}
-                    </button>
-                    <button
-                        type="button"
-                        className="wg-dc-action"
+                    </Button>
+                    <Button
+                        size="sm"
+                        variant="default"
                         title="清空当前界面显示的事件（不影响 Central 的捕获）"
                         onClick={() => stream.clear()}
                         disabled={stream.events.length === 0}
+                        icon={<Trash2 size={13} aria-hidden="true" />}
                     >
-                        <Trash2 size={13} aria-hidden="true" />
                         清空
-                    </button>
+                    </Button>
                 </div>
             </div>
             {msg && <div className="wg-dc-banner">{msg}</div>}

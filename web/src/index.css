@@ -69,6 +69,7 @@
     --accent: oklch(0.24 0 0);
     --accent-foreground: oklch(0.92 0 0);
     --destructive: oklch(0.7 0.15 25);
+    --warning: oklch(0.78 0.15 80);
     --border: oklch(0.3 0 0);
     --input: oklch(0.28 0 0);
     --ring: oklch(0.5 0 0);
@@ -98,6 +99,7 @@
     --accent: oklch(0.24 0 0);
     --accent-foreground: oklch(0.92 0 0);
     --destructive: oklch(0.7 0.15 25);
+    --warning: oklch(0.78 0.15 80);
     --border: oklch(0.3 0 0);
     --input: oklch(0.28 0 0);
     --ring: oklch(0.5 0 0);
@@ -2633,4 +2635,80 @@
 }
 .wg-mobile-nav-loc {
     flex-shrink: 0;
+}
+
+/* =====================================================================
+   Unified Button (components/Button.tsx)
+   ===================================================================== */
+
+.wg-u-btn {
+    font-family: inherit;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: 0;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--foreground);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+    box-sizing: border-box;
+}
+.wg-u-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.wg-u-btn-sm {
+    min-height: 28px;
+    padding: 0 12px;
+    font-size: 13px;
+    line-height: 1;
+}
+.wg-u-btn-md {
+    min-height: 36px;
+    padding: 0 16px;
+    font-size: 14px;
+    line-height: 1;
+}
+/* Default inline icon size follows the button size; consumer-provided
+   `size-*` className wins. */
+.wg-u-btn-sm > svg:not([class*='size-']) {
+    width: 14px;
+    height: 14px;
+}
+.wg-u-btn-md > svg:not([class*='size-']) {
+    width: 16px;
+    height: 16px;
+}
+
+.wg-u-btn-default:hover:not(:disabled) {
+    background: var(--muted);
+}
+.wg-u-btn-primary {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: var(--primary);
+}
+.wg-u-btn-primary:hover:not(:disabled) {
+    opacity: 0.9;
+}
+.wg-u-btn-danger {
+    background: var(--destructive);
+    color: var(--background);
+    border-color: var(--destructive);
+}
+.wg-u-btn-danger:hover:not(:disabled) {
+    opacity: 0.9;
+}
+.wg-u-btn-warning {
+    background: var(--warning);
+    color: oklch(0.15 0 0);
+    border-color: var(--warning);
+}
+.wg-u-btn-warning:hover:not(:disabled) {
+    opacity: 0.9;
 }

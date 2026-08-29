@@ -6,6 +6,7 @@ import type { ProcessSummary, SheetNode } from '@/lib/types';
 import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 import { InstallAgentModal } from '@/components/modals/InstallAgentModal';
 import { AgentMdStatusModal } from '@/components/modals/AgentMdStatusModal';
+import { Button } from '@/components/Button';
 import { checkAgentMd } from '@/lib/api';
 
 interface AgentSidebarProps {
@@ -82,15 +83,15 @@ export function AgentSidebar({
             <div className="wg-sidebar-upper">
                 <div className="wg-sidebar-head">
                     <span>Agents</span>
-                    <button
-                        type="button"
-                        className="wg-add-agent"
-                        aria-label="添加 Agent"
+                    <Button
+                        size="sm"
+                        variant="default"
+                        width={22}
+                        ariaLabel="添加 Agent"
                         title="安装新的 Agent 插件"
                         onClick={() => setInstallOpen(true)}
-                    >
-                        <Plus className="size-3.5" />
-                    </button>
+                        icon={<Plus className="size-3.5" />}
+                    />
                 </div>
                 <div className="wg-sidebar-body">
                     {agents.length === 0 ? (
