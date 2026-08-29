@@ -132,6 +132,7 @@ export function SessionEditModal({
 
     return (
         <ModalOverlay title={`会话详情 · ${title}`} size="large" onClose={onClose}>
+            <SessionIdentity node={node} entries={testLog.entries} />
             <div className="wg-quiet-block">
                 <span className="wg-quiet-label" title="超过该时长无消息视为空闲">
                     触发提醒的静默时长（分钟）
@@ -151,7 +152,6 @@ export function SessionEditModal({
                 </div>
             </div>
 
-            <SessionIdentity node={node} entries={testLog.entries} />
             <TestActionsRow node={node} onStop={handleStop} />
             <div className="wg-session-log-zone">
                 <TestSessionPanel testLog={testLog} />
