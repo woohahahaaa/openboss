@@ -6,7 +6,7 @@ ChatGPT 桌面（Codex 宿主）会话接入 OpenBoss Central 看门狗，通过
 `~/.openboss/port`，可被 `OPENBOSS_PORT` 覆盖，默认 `18799`）。
 
 与 OpenCode（在宿主进程内加载 JS 插件）不同，ChatGPT/Codex **没有进程内
-插件加载器**（EYE/Architecture.md §8）：JavaScript 以**外部 Node 进程**形态
+插件加载器**（EYE/_Design Doc/Architecture.md §8）：JavaScript 以**外部 Node 进程**形态
 运行——一个长期存活的 **MCP stdio server** 进程加若干**短生命周期 hook
 进程**，再配合 **Skills / Commands / 资源打包**。本包即按该形态交付。
 

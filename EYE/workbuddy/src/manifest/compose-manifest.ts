@@ -1,4 +1,4 @@
-// Deterministic manifest composition (EYE/Architecture.md §7).
+// Deterministic manifest composition (EYE/_Design Doc/Architecture.md §7).
 //
 //   base + overrides → NEW object (never mutates the shared sources),
 //   deterministic (same inputs → deep-equal output), and validated by

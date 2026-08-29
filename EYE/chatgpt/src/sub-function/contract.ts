@@ -1,4 +1,4 @@
-// EYE capability contract — canonical _source copy (EYE/Architecture.md §5).
+// EYE capability contract — canonical _source copy (EYE/_Design Doc/Architecture.md §5).
 //
 // The manager imports this contract plus the SIX fixed sub-function files
 // (Architecture.md §2, filenames and relative paths are fixed). Each file

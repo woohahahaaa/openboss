@@ -1,4 +1,4 @@
-// OpenClaw EYE plugin entry (EYE/Architecture.md §4.1). The ONLY runtime entry
+// OpenClaw EYE plugin entry (EYE/_Design Doc/Architecture.md §4.1). The ONLY runtime entry
 // for the OpenClaw host: registers the plugin with OpenClaw, collects host
 // lifecycle callbacks and raw hook events, converts them via events.ts (the
 // translator role) into standard frames the manager forwards to Central, and

@@ -1,4 +1,4 @@
-// OpenCode EYE plugin entry (EYE/Architecture.md §4.1). The ONLY runtime entry
+// OpenCode EYE plugin entry (EYE/_Design Doc/Architecture.md §4.1). The ONLY runtime entry
 // for the OpenCode host: registers the plugin with OpenCode, collects host
 // lifecycle callbacks and raw events, converts them via events.ts (the
 // translator role) into standard frames the manager forwards to Central, and

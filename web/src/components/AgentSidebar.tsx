@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Brain, ChevronRightIcon, Plus, SettingsIcon } from 'lucide-react';
 import type { AgentInfo } from '@/lib/types';
-import { formatStartTime, hostLabel } from '@/lib/types';
+import { hostLabel } from '@/lib/types';
 import type { ProcessSummary, SheetNode } from '@/lib/types';
 import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 import { InstallAgentModal } from '@/components/modals/InstallAgentModal';
@@ -199,11 +199,7 @@ export function AgentSidebar({
                                                                         const census = sessionCensus(agent.snapshot);
                                                                         return (
                                                                             <span className="wg-proc-meta">
-                                                                                {census.total > 0
-                                                                                    ? `${census.total}session·${census.running}running${census.sick > 0 ? `·${census.sick}sick` : ''}`
-                                                                                    : p.startedAtMs > 0
-                                                                                      ? `启动 ${formatStartTime(p.startedAtMs)}`
-                                                                                      : ''}
+                                                                                {`${census.total}session·${census.running}running${census.sick > 0 ? `·${census.sick}sick` : ''}`}
                                                                             </span>
                                                                         );
                                                                     })()}

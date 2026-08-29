@@ -1,4 +1,4 @@
-// WorkBuddy EYE plugin entry (EYE/Architecture.md §4.1). The ONLY runtime
+// WorkBuddy EYE plugin entry (EYE/_Design Doc/Architecture.md §4.1). The ONLY runtime
 // entry for the WorkBuddy host. WorkBuddy has no in-process plugin API
 // (Architecture.md §8: WorkBuddy integrates via MCP, Hooks or an external
 // Node process), so this file is a standalone Node entry driven by WorkBuddy's

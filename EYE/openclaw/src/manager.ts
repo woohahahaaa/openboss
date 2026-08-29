@@ -1,5 +1,5 @@
 // EYE manager — host-agnostic Central communication and orchestration
-// (EYE/Architecture.md §4.2). Canonical _source copy; every agent package gets
+// (EYE/_Design Doc/Architecture.md §4.2). Canonical _source copy; every agent package gets
 // a build-time copy at the same relative position as its sub-function/ dir.
 //
 // Responsibilities:

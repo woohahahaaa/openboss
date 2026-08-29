@@ -5,7 +5,7 @@ running WorkBuddy session to OpenBoss Central over the same WebSocket protocol t
 `_legacy/` implementations use, forwards session activity, injects quiet-session
 reminders, and aborts stale runs.
 
-This package follows the EYE architecture (see `EYE/Architecture.md`). The shared
+This package follows the EYE architecture (see `EYE/_Design Doc/Architecture.md`). The shared
 `manager`, `protocol`, manifest composition and the capability contract are
 build-time copies of the canonical `EYE/_source/` files (never hand-edited);
 everything WorkBuddy-specific lives in host files (`openboss-EYE.ts`, `workbuddy.ts`,
@@ -13,7 +13,7 @@ everything WorkBuddy-specific lives in host files (`openboss-EYE.ts`, `workbuddy
 
 ## How WorkBuddy loads EYE
 
-WorkBuddy has **no in-process plugin API** — per `EYE/Architecture.md §8` it
+WorkBuddy has **no in-process plugin API** — per `EYE/_Design Doc/Architecture.md §8` it
 integrates via an **external Node process** exposed as an **MCP stdio server**
 plus **lifecycle hooks**. This package therefore ships a standalone Node binary
 (`plugin/bin/openboss-EYE.js`) that WorkBuddy spawns as an MCP child.
