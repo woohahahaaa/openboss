@@ -1464,80 +1464,72 @@
 .wg-serving-eye-state-connected { color: oklch(0.72 0.18 145); }
 .wg-serving-eye-state-grace { color: oklch(0.7 0.18 55); }
 .wg-serving-eye-state-stale { color: var(--destructive); }
-.wg-session-id,
-.wg-serving-eye-value,
-.wg-serving-eye-row {
-    display: flex;
-    gap: 12px;
-    min-width: 0;
+
+.wg-identity {
+    margin: 2px 0 16px;
+    padding: 10px 0 12px;
+    border-bottom: 1px solid var(--border);
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    column-gap: 16px;
+    row-gap: 6px;
     font-size: 12px;
 }
-.wg-session-id-row code,
-.wg-session-id-row span { flex: 0 0 auto; }
-.wg-session-id {
+.wg-identity dt {
     color: var(--muted-foreground);
-    margin-bottom: 6px;
 }
-.wg-session-id-row {
-    justify-content: space-between;
-    align-items: center;
-}
-.wg-session-id span { flex: 0 0 78px; }
-.wg-session-id code,
-.wg-serving-eye-value,
-.wg-serving-eye-row span:last-child {
+.wg-identity dd {
+    margin: 0;
     color: var(--foreground);
-    overflow-wrap: anywhere;
-}
-.wg-serving-eye-row {
-    color: var(--muted-foreground);
-    margin-bottom: 4px;
-    justify-content: space-between;
-    align-items: center;
-    gap: 16px;
-}
-.wg-serving-eye-row .wg-serving-eye-label { flex: 0 0 auto; }
-.wg-pairing-value,
-.wg-other-eyes,
-.wg-other-eye {
-    display: flex;
-    align-items: center;
-    gap: 8px;
     min-width: 0;
+    text-align: right;
 }
-.wg-pairing-value {
-    flex: 1;
-    flex-wrap: wrap;
+.wg-identity code {
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    padding: 0;
 }
-.wg-pairing-value code,
-.wg-other-eye code {
-    color: var(--foreground);
-    overflow-wrap: anywhere;
-}
-.wg-pairing-value small,
-.wg-other-eye small {
+.wg-identity small {
     color: var(--muted-foreground);
     font-size: 11px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
-.wg-pairing-value .wg-u-btn {
-    margin-left: auto;
+.wg-identity-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    justify-content: flex-end;
+    min-width: 0;
 }
-.wg-other-eyes {
-    flex: 1;
+.wg-identity-row > code {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wg-identity-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
     display: flex;
     flex-direction: column;
     gap: 4px;
 }
-.wg-other-eye {
+.wg-identity-list li {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 3px 0;
+    justify-content: flex-end;
+    min-width: 0;
 }
-.wg-other-eye code { flex: 0 0 auto; }
-.wg-other-eye small { margin-left: auto; }
+.wg-identity-list li > code {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 
 /* =====================================================================
    AgentSidebar rework (sidebar-specific overrides — do not affect other

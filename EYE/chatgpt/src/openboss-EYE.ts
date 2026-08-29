@@ -205,7 +205,8 @@ async function runHookForwarder(): Promise<void> {
   // Silent on stdout/stderr — Codex parses hook stdout.
   try {
     const raw = readFileSync(0, { encoding: "utf8" });
-    await forwarder(raw);
+    // parseCodexHook expects a parsed object; stdin is the raw hook JSON.
+    await forwarder(JSON.parse(raw));
   } catch {
     // A malformed hook must still not block the agent.
   }

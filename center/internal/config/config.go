@@ -174,7 +174,9 @@ type Config struct {
 // (Defaults()); the on-disk file only carries values the user changed. Every
 // field is omitempty so SaveTo drops zero values, and load re-fills them from
 // Defaults(). Source updates to Defaults() therefore propagate automatically
-// the next time Center starts.
+// the next time Center starts — provided the user has not customized that
+// field. To pull a fresh source default for a field the user once edited, use
+// the /api/config/reset endpoint (or delete ~/.openboss/config.json).
 type Overrides struct {
 	QuietDefaultMin          int    `json:"quietDefaultMin,omitempty"`
 	ReminderLimit            int    `json:"reminderLimit,omitempty"`
@@ -251,15 +253,6 @@ func LoadFrom(path string) (Config, error) {
 	}
 
 	cfg := applyOverrides(o)
-
-	// Migration: older Center builds dumped every default to disk. Drop any
-	// override that matches the current source default so the on-disk file
-	// stops carrying what code owns, and future source edits propagate cleanly.
-	if cleaned := dropDefaultOverrides(o); cleaned != o {
-		if err := SaveTo(path, cfg); err != nil {
-			return Config{}, err
-		}
-	}
 	return cfg, nil
 }
 
@@ -383,7 +376,8 @@ func SaveTo(path string, c Config) error {
 
 // overridesOf returns the smallest Overrides struct that reproduces c when
 // merged with Defaults(). Fields equal to the source default are left at
-// their zero value so json.MarshalIndent drops them via omitempty.
+// their zero value so json.MarshalIndent drops them via omitempty. The
+// schema version is always written so LoadFrom can recognise legacy files.
 func overridesOf(c Config) Overrides {
 	d := Defaults()
 	o := Overrides{}

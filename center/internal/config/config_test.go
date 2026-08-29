@@ -1,8 +1,10 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -156,6 +158,71 @@ func TestLoadFromFillsPollDefaults(t *testing.T) {
 		t.Errorf("PollBatchIntervalMs = %d, want default %d", cfg.PollBatchIntervalMs, DefaultPollBatchIntervalMs)
 	}
 }
+
+// TestLoadFromMissingFileReturnsDefaults verifies a fresh install with no
+// config file returns Defaults() in memory and does not auto-create the file.
+func TestLoadFromMissingFileReturnsDefaults(t *testing.T) {
+	path := t.TempDir() + "/config.json"
+	cfg, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg != Defaults() {
+		t.Fatalf("LoadFrom returned %+v, want Defaults()", cfg)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("LoadFrom auto-created the config file at %q; want no file", path)
+	}
+}
+
+// TestSaveOnlyPersistsOverrides verifies the on-disk file holds only fields
+// that differ from Defaults(), not the entire resolved config.
+func TestSaveOnlyPersistsOverrides(t *testing.T) {
+	path := t.TempDir() + "/config.json"
+	custom := Defaults()
+	custom.QuietDefaultMin = 7
+	custom.ReminderText = "custom template"
+	if err := SaveTo(path, custom); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var o Overrides
+	if err := json.Unmarshal(raw, &o); err != nil {
+		t.Fatalf("parse on-disk file: %v", err)
+	}
+	if o.QuietDefaultMin != 7 {
+		t.Errorf("on-disk QuietDefaultMin = %d, want 7", o.QuietDefaultMin)
+	}
+	if o.ReminderText != "custom template" {
+		t.Errorf("on-disk ReminderText = %q, want %q", o.ReminderText, "custom template")
+	}
+	// Untouched defaults must be absent from disk.
+	for _, k := range []string{"reminderLimit", "pollIntervalSec", "progressReportText", "agentMdText", "port"} {
+		if strings.Contains(string(raw), `"`+k+`"`) {
+			t.Errorf("on-disk file should not contain untouched default key %q", k)
+		}
+	}
+}
+
+// TestSaveDefaultsWritesEmptyOverrides verifies saving an unmodified Defaults()
+// produces a file that round-trips back to Defaults().
+func TestSaveDefaultsWritesEmptyOverrides(t *testing.T) {
+	path := t.TempDir() + "/config.json"
+	if err := SaveTo(path, Defaults()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if got != Defaults() {
+		t.Fatalf("round-trip = %+v, want Defaults()", got)
+	}
+}
+
 
 // countVerb returns the number of occurrences of sub in s.
 func countVerb(s, sub string) int {

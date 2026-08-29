@@ -27,7 +27,7 @@ import { LongPressButton } from '@/components/LongPressButton';
 type Tab = 'center' | 'config' | 'prompt' | 'runtime';
 
 const TABS: { id: Tab; label: string }[] = [
-    { id: 'center', label: 'Center设置' },
+    { id: 'center', label: 'OpenBoss Center' },
     { id: 'config', label: '全局变量' },
     { id: 'prompt', label: '提示语' },
     { id: 'runtime', label: '运行日志' },
@@ -539,7 +539,6 @@ function ConfigPanel() {
 
     return (
         <div>
-            <div className="wg-section-title">全局变量</div>
             {!fields ? (
                 <div className="wg-empty">加载中…</div>
             ) : (
@@ -743,7 +742,6 @@ function PromptPanel({ state }: { state: CenterState | null }) {
 
     return (
         <div>
-            <div className="wg-section-title">提示语</div>
             <div className="wg-prompt-tabs">
                 {PROMPT_TABS.map((t) => (
                     <Button
@@ -894,7 +892,6 @@ function RuntimeLogPanel() {
 
     return (
         <div>
-            <div className="wg-section-title">运行日志</div>
             {!entries ? (
                 <div className="wg-empty">加载中…</div>
             ) : (
