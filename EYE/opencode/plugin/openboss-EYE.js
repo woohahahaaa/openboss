@@ -1106,12 +1106,14 @@ var capability7 = {
   event: "check.agent_md",
   file: "check-agent-md.ts"
 };
+var MAX_AGENT_MD_PREVIEW_BYTES = 256 * 1024;
 async function checkAgentMd(_ctx, _input) {
   try {
     const target = agentMdPath();
     let text;
     try {
-      text = readFileSync2(target, "utf8");
+      const raw = readFileSync2(target, "utf8");
+      text = raw.length > MAX_AGENT_MD_PREVIEW_BYTES ? undefined : raw;
     } catch (err) {
       if (err.code !== "ENOENT")
         throw err;
@@ -1360,7 +1362,8 @@ function buildWireRoutes(identity, nowSec) {
           eyeInstanceID: identity.eyeInstanceID,
           path: value.path,
           missing: value.missing,
-          ...value.hash !== undefined ? { hash: value.hash } : {}
+          ...value.hash !== undefined ? { hash: value.hash } : {},
+          ...value.content !== undefined ? { content: value.content } : {}
         });
       },
       toUnsupported: unsupportedFrame,
