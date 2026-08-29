@@ -10,10 +10,10 @@ import {
     installPlugin,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
-import chatgptLogo from '@/assets/agents/chatgpt.svg';
-import openclawLogo from '@/assets/agents/openclaw.svg';
-import opencodeLogo from '@/assets/agents/opencode.svg';
-import workbuddyLogo from '@/assets/agents/workbuddy.svg';
+import chatgptLogo from '../../../../EYE/chatgpt/logo.svg';
+import openclawLogo from '../../../../EYE/openclaw/logo.svg';
+import opencodeLogo from '../../../../EYE/opencode/logo.svg';
+import workbuddyLogo from '../../../../EYE/workbuddy/logo.svg';
 
 const AGENT_LOGOS: Record<string, string> = {
     opencode: opencodeLogo,

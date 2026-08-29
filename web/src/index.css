@@ -1649,6 +1649,8 @@
     align-self: center;
     vertical-align: middle;
     display: inline-block;
+    border-radius: 6px;
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 35%, transparent);
 }
 .wg-agp-pid {
     color: var(--muted-foreground);

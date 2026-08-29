@@ -493,23 +493,55 @@ function discoverParentPid(): number {
 // --serve -> WorkBuddy sidecars) and returns the PID of the WorkBuddy main
 // process: the Electron binary invoked with no extra arguments. Falls back to
 // the direct parent when the chain does not look like WorkBuddy (dev runs).
-// discoverServePort reads `--port <N>` from the codebuddy --serve parent
-// command line, since every WorkBuddy session gets its own dynamic port and
-// there is no fixed default to fall back on. Returns 0 when no port is found.
+// discoverServePort walks the MCP child's ancestors for the WorkBuddy
+// `codebuddy --serve --port <N>` process. Newer WorkBuddy inserts sidecars
+// between the MCP child and codebuddy, so looking at only the direct parent
+// silently produced port 0 and made every SSE fetch fail.
 function discoverServePort(): number {
   if (process.platform !== "darwin" && process.platform !== "linux") return 0;
+  let pid = discoverParentPid();
+  for (let hop = 0; hop < 8 && pid > 0; hop++) {
+    try {
+      const out = execFileSync("ps", ["-o", "ppid=,command=", "-p", String(pid)], {
+        encoding: "utf8",
+        timeout: 1000,
+      }).trim();
+      const m = out.match(/^(\d+)\s+(.*)$/s);
+      if (m === null) break;
+      const port = m[2].match(/codebuddy\s+--serve\b[\s\S]*?--port\s+(\d+)/);
+      if (port !== null) {
+        const n = Number.parseInt(port[1], 10);
+        if (Number.isInteger(n) && n > 0 && n <= 65535) return n;
+        // WorkBuddy now launches cbc with --port 0 and lets the OS pick an
+        // ephemeral loopback port. The process owns exactly that per-session
+        // listener, so resolve it from lsof instead of assuming the literal 0.
+        return discoverListeningPort(pid);
+      }
+      const parent = Number.parseInt(m[1], 10);
+      if (!Number.isFinite(parent) || parent <= 0 || parent === pid) break;
+      pid = parent;
+    } catch {
+      break;
+    }
+  }
+  return 0;
+}
+
+function discoverListeningPort(pid: number): number {
   try {
-    const out = execFileSync("ps", ["-o", "command=", "-p", String(discoverParentPid())], {
-      encoding: "utf8",
-      timeout: 1000,
-    });
-    const m = out.match(/--port\s+(\d+)/);
-    if (m !== null) {
-      const n = Number.parseInt(m[1], 10);
-      if (Number.isInteger(n) && n > 0 && n <= 65535) return n;
+    const out = execFileSync(
+      "lsof",
+      ["-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:LISTEN"],
+      { encoding: "utf8", timeout: 1000 },
+    );
+    const match = out.match(/127\.0\.0\.1:(\d+)\s+\(LISTEN\)/);
+    if (match !== null) {
+      const port = Number.parseInt(match[1], 10);
+      if (Number.isInteger(port) && port > 0 && port <= 65535) return port;
     }
   } catch {
-    // Fall through to 0; caller falls back to DEFAULT_WORKBUDDY_PORT.
+    // lsof unavailable or the listener is not ready yet; caller retries via
+    // the session discovery poll instead of blocking the MCP server.
   }
   return 0;
 }

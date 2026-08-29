@@ -87,9 +87,9 @@ export async function discoverLatestActiveSession(): Promise<ActiveSessionCandid
     if (s.archived !== undefined && s.archived > 0) continue;
     const recorded = readRecordedTimestampMs(s.time);
     const fallback = await readTranscriptMTimeMs(s.id);
-    const recordedFirst = recorded !== undefined ? recorded : Number.POSITIVE_INFINITY;
-    const fallbackFirst = fallback !== undefined ? fallback : Number.POSITIVE_INFINITY;
-    const freshness = Math.min(recordedFirst, fallbackFirst);
+    const recordedFirst = recorded ?? 0;
+    const fallbackFirst = fallback ?? 0;
+    const freshness = Math.max(recordedFirst, fallbackFirst);
     if (!Number.isFinite(freshness)) continue;
     const fromMtime =
       recorded === undefined || (fallback !== undefined && fallback <= recorded);
