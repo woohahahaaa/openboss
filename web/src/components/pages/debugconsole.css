@@ -183,3 +183,27 @@
     font-size: 12px;
     opacity: 0.8;
 }
+
+.wg-dc-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.wg-dc-filter-label {
+    color: var(--muted-foreground);
+}
+
+.wg-dc-filter-select {
+    font: inherit;
+    color: var(--foreground);
+    background: transparent;
+    border: 1px solid var(--border);
+    padding: 4px 6px;
+    cursor: pointer;
+}
+
+.wg-dc-filter-select:disabled {
+    opacity: 0.5;
+    cursor: default;
+}

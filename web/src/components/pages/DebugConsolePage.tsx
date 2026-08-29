@@ -134,19 +134,25 @@ export function DebugConsolePage() {
         if (typeFilter && !typeOptions.includes(typeFilter)) setTypeFilter('');
     }, [typeFilter, typeOptions]);
 
-    // Agent filter options: every distinct agent name seen in the live buffer.
-    // Empty string (no agent field on an event) is its own bucket so the user
-    // can isolate Central-internal rows from plugin rows.
+    // Agent filter shows every agent OpenBoss supports plus an explicit
+    // empty bucket (Central-internal rows have no agent field). The list is
+    // fixed — users want to pick "opencode" before any opencode event has
+    // arrived, so we do not wait for the buffer to surface it.
+    const SUPPORTED_AGENTS: readonly string[] = ['workbuddy', 'opencode', 'openclaw', 'chatgpt'];
     const agentOptions = useMemo(() => {
-        const seen = new Set<string>();
-        for (const e of stream.events) {
-            seen.add(e.agent || '');
+        const seen = new Set<string>(stream.events.map((e) => e.agent || ''));
+        const out: string[] = [];
+        for (const a of SUPPORTED_AGENTS) {
+            if (seen.has(a)) {
+                out.push(a);
+                seen.delete(a);
+            }
         }
-        return [...seen].sort((a, b) => {
-            if (a === '') return 1;
-            if (b === '') return -1;
-            return a.localeCompare(b);
-        });
+        // Surface any unknown agent names the buffer happens to carry
+        // (legacy data, future agents) below the canonical list.
+        const extras = [...seen].filter((a) => a !== '').sort();
+        out.push(...extras);
+        return out;
     }, [stream.events]);
 
     useEffect(() => {
@@ -228,7 +234,6 @@ export function DebugConsolePage() {
                         className="wg-dc-filter-select"
                         value={agentFilter}
                         onChange={(e) => setAgentFilter(e.target.value)}
-                        disabled={agentOptions.length === 0}
                     >
                         <option value="">全部</option>
                         {agentOptions.map((a) => (

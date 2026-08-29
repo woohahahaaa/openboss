@@ -86,7 +86,7 @@ export function AgentSidebar({
                     <Button
                         size="sm"
                         variant="default"
-                        width={22}
+                        width={28}
                         ariaLabel="添加 Agent"
                         title="安装新的 Agent 插件"
                         onClick={() => setInstallOpen(true)}

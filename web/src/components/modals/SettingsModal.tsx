@@ -338,7 +338,7 @@ function CentralPanel({
                         <Button
                             size="md"
                             variant="default"
-                            width={200}
+                            width="full"
                             title="Session Sheet：会话活动总表（新窗口）"
                             ariaLabel="打开 Session Sheet"
                             onClick={() => {
@@ -354,7 +354,7 @@ function CentralPanel({
                         <Button
                             size="md"
                             variant="default"
-                            width={200}
+                            width="full"
                             title="Debug Console：Central ↔ EYE 调试事件实时查看（新窗口）"
                             ariaLabel="打开 Debug Console"
                             onClick={() => {
@@ -387,7 +387,7 @@ function CentralPanel({
                     <Button
                         size="md"
                         variant={monitorEnabled ? 'danger' : 'warning'}
-                        width={200}
+                        width="full"
                         title={
                             monitorEnabled === null
                                 ? '全局监控状态加载中…'
@@ -409,7 +409,7 @@ function CentralPanel({
                     <Button
                         size="md"
                         variant="danger"
-                        width={200}
+                        width="full"
                         onClick={onRestart}
                         disabled={restarting}
                     >
