@@ -1820,6 +1820,7 @@
     vertical-align: middle;
     display: inline-block;
     border-radius: 6px;
+    border: 1px solid var(--border);
 }
 .wg-agp-pid {
     color: var(--muted-foreground);

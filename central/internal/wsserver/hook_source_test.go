@@ -33,7 +33,7 @@ func TestBindSessionSource_disconnectGraceReplaysCandidate(t *testing.T) {
 	// Given
 	now := time.Unix(100, 0)
 	active := make(chan string, 1)
-	s := New(Config{OwnerDisconnectDebounceSec: 10, OnActive: func(p protocol.ActivePayload, _ string) { active <- p.SessionID }})
+	s := New(Config{SessionEyePairTimeoutSec: 10, OnActive: func(p protocol.ActivePayload, _ string) { active <- p.SessionID }})
 	s.now = func() time.Time { return now }
 	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", EyeID: "host-1_101_201", EyePID: 101, EyeStartedAtMs: 201, EyeProcessId: 10, EyeInstanceID: "paired-eye"})
 	candidate := addTestEye(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", EyeID: "host-1_102_202", EyePID: 102, EyeStartedAtMs: 202, EyeProcessId: 10, EyeInstanceID: "candidate"})
@@ -63,7 +63,7 @@ func TestBindSessionSource_disconnectGraceReplaysCandidate(t *testing.T) {
 func TestBindSessionSource_stableReconnectCancelsGrace(t *testing.T) {
 	// Given
 	now := time.Unix(100, 0)
-	s := New(Config{OwnerDisconnectDebounceSec: 10})
+	s := New(Config{SessionEyePairTimeoutSec: 10})
 	s.now = func() time.Time { return now }
 	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", EyeID: "host-1_101_201", EyePID: 101, EyeStartedAtMs: 201, EyeProcessId: 10, EyeInstanceID: "old"})
 	if !s.SelectProcessInGroup("chatgpt", "host-1", 10) {

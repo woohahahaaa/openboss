@@ -5,20 +5,20 @@ import (
 	"testing"
 )
 
-func TestDefaultsOwnerTimingSeconds(t *testing.T) {
+func TestDefaultsEyeTimingSeconds(t *testing.T) {
 	// When
 	cfg := Defaults()
 
 	// Then
-	if cfg.OwnerDisconnectDebounceSec != 10 {
-		t.Errorf("OwnerDisconnectDebounceSec = %d, want 10", cfg.OwnerDisconnectDebounceSec)
+	if cfg.SessionEyePairTimeoutSec != 60 {
+		t.Errorf("SessionEyePairTimeoutSec = %d, want 60", cfg.SessionEyePairTimeoutSec)
 	}
-	if cfg.OwnerObservationStaleSec != 300 {
-		t.Errorf("OwnerObservationStaleSec = %d, want 300", cfg.OwnerObservationStaleSec)
+	if cfg.EyeDisplayRetentionSec != 60 {
+		t.Errorf("EyeDisplayRetentionSec = %d, want 60", cfg.EyeDisplayRetentionSec)
 	}
 }
 
-func TestLoadFromFillsMissingOwnerTimingSeconds(t *testing.T) {
+func TestLoadFromFillsMissingEyeTimingSeconds(t *testing.T) {
 	// Given
 	path := t.TempDir() + "/config.json"
 	if err := writeTestConfig(path, `{"quietDefaultMin":1}`); err != nil {
@@ -32,22 +32,22 @@ func TestLoadFromFillsMissingOwnerTimingSeconds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	if cfg.OwnerDisconnectDebounceSec != 10 {
-		t.Errorf("OwnerDisconnectDebounceSec = %d, want 10", cfg.OwnerDisconnectDebounceSec)
+	if cfg.SessionEyePairTimeoutSec != 60 {
+		t.Errorf("SessionEyePairTimeoutSec = %d, want 60", cfg.SessionEyePairTimeoutSec)
 	}
-	if cfg.OwnerObservationStaleSec != 300 {
-		t.Errorf("OwnerObservationStaleSec = %d, want 300", cfg.OwnerObservationStaleSec)
+	if cfg.EyeDisplayRetentionSec != 60 {
+		t.Errorf("EyeDisplayRetentionSec = %d, want 60", cfg.EyeDisplayRetentionSec)
 	}
 	if cfg.QuietDefaultMin != 1 {
 		t.Errorf("QuietDefaultMin = %d, want 1 preserved", cfg.QuietDefaultMin)
 	}
 }
 
-func TestOwnerTimingFieldsKeysMatchJSONTags(t *testing.T) {
+func TestEyeTimingFieldsKeysMatchJSONTags(t *testing.T) {
 	// Given
 	wantFields := map[string]string{
-		"ownerDisconnectDebounceSec": "OwnerDisconnectDebounceSec",
-		"ownerObservationStaleSec":   "OwnerObservationStaleSec",
+		"sessionEyePairTimeoutSec": "SessionEyePairTimeoutSec",
+		"eyeDisplayRetentionSec":   "EyeDisplayRetentionSec",
 	}
 	fieldsByKey := make(map[string]Field, len(Fields()))
 	for _, field := range Fields() {
@@ -78,12 +78,12 @@ func TestOwnerTimingFieldsKeysMatchJSONTags(t *testing.T) {
 	}
 }
 
-func TestOwnerTimingSecondsSaveLoadRoundTrip(t *testing.T) {
+func TestEyeTimingSecondsSaveLoadRoundTrip(t *testing.T) {
 	// Given
 	path := t.TempDir() + "/config.json"
 	cfg := Defaults()
-	cfg.OwnerDisconnectDebounceSec = 17
-	cfg.OwnerObservationStaleSec = 601
+	cfg.SessionEyePairTimeoutSec = 17
+	cfg.EyeDisplayRetentionSec = 601
 	if err := SaveTo(path, cfg); err != nil {
 		t.Fatalf("SaveTo: %v", err)
 	}
@@ -95,10 +95,10 @@ func TestOwnerTimingSecondsSaveLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	if loaded.OwnerDisconnectDebounceSec != 17 {
-		t.Errorf("OwnerDisconnectDebounceSec = %d, want 17", loaded.OwnerDisconnectDebounceSec)
+	if loaded.SessionEyePairTimeoutSec != 17 {
+		t.Errorf("SessionEyePairTimeoutSec = %d, want 17", loaded.SessionEyePairTimeoutSec)
 	}
-	if loaded.OwnerObservationStaleSec != 601 {
-		t.Errorf("OwnerObservationStaleSec = %d, want 601", loaded.OwnerObservationStaleSec)
+	if loaded.EyeDisplayRetentionSec != 601 {
+		t.Errorf("EyeDisplayRetentionSec = %d, want 601", loaded.EyeDisplayRetentionSec)
 	}
 }

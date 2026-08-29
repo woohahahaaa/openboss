@@ -118,10 +118,10 @@ type Config struct {
 	// OnDuplicate fires when a second eye of the same agent registers.
 	OnDuplicate func(previous, incoming protocol.RegisterPayload)
 	// OnDisconnect fires when an eye connection is torn down.
-	OnDisconnect               func()
+	OnDisconnect             func()
 	SessionEyePairTimeoutSec int
 	EyeIdleEvictionSec       int
-	OnPairedEyeActivity        func(PairedEyeActivity)
+	OnPairedEyeActivity      func(PairedEyeActivity)
 
 	// DebugLog, when non-nil, receives opt-in debug observations (EYE/Debug.md):
 	// inbound EYE frames, outbound command routing, and command
@@ -193,7 +193,6 @@ type pairedEyeState struct {
 	pairedEyeObservedAt time.Time
 	disconnectedAt      time.Time
 	latestByEye         map[*conn]observedEvent
-	firstSeenByEye      map[*conn]time.Time
 	firstSeenByEye      map[*conn]time.Time
 }
 
@@ -696,9 +695,27 @@ func (s *Server) PairedEyeCount(agent string) int {
 func (s *Server) PairedSessionsForAgent(agent string) []EyeSessionSummary {
 	s.pairedEyeMu.Lock()
 	pairs := make(map[*conn][]string)
+	observed := make(map[*conn][]string)
+	firstSeen := make(map[*conn]time.Time)
+	lastSeen := make(map[*conn]time.Time)
+	now := s.now()
 	for sessionID, eye := range s.sessionPairedEye {
 		if eye != nil && eye.agent == agent {
 			pairs[eye] = append(pairs[eye], sessionID)
+		}
+	}
+	for sessionID, state := range s.pairedEyeStates {
+		for eye, event := range state.latestByEye {
+			if eye.agent != agent || now.Sub(event.observedAt) >= time.Duration(s.cfg.EyeIdleEvictionSec)*time.Second {
+				continue
+			}
+			observed[eye] = append(observed[eye], sessionID)
+			if firstSeen[eye].IsZero() || state.firstSeenByEye[eye].Before(firstSeen[eye]) {
+				firstSeen[eye] = state.firstSeenByEye[eye]
+			}
+			if event.observedAt.After(lastSeen[eye]) {
+				lastSeen[eye] = event.observedAt
+			}
 		}
 	}
 	s.pairedEyeMu.Unlock()
@@ -715,6 +732,8 @@ func (s *Server) PairedSessionsForAgent(agent string) []EyeSessionSummary {
 			ids = []string{}
 		}
 		sort.Strings(ids)
+		observedIDs := observed[eye]
+		sort.Strings(observedIDs)
 		out = append(out, EyeSessionSummary{
 			Eye: EyeSummary{
 				Agent:         agent,
@@ -731,7 +750,10 @@ func (s *Server) PairedSessionsForAgent(agent string) []EyeSessionSummary {
 				Location:      normalizeLocation(eye.location),
 				LocationLabel: locationLabel(eye.location),
 			},
-			SessionIDs: ids,
+			SessionIDs:         ids,
+			PairedSessionIDs:   ids,
+			ObservedSessionIDs: observedIDs,
+			FirstSeenAt:        firstSeen[eye], LastSeenAt: lastSeen[eye], IsPaired: len(ids) > 0,
 		})
 	}
 	return out
@@ -1529,6 +1551,27 @@ func (s *Server) BindSessionSource(sessionID, agent string, source protocol.Hook
 	return true
 }
 
+// UnpairSession immediately clears the routing pair while retaining all
+// observations for the session.
+func (s *Server) UnpairSession(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	s.pairedEyeMu.Lock()
+	state := s.pairedEyeStates[sessionID]
+	if state == nil || state.pairedEye == nil {
+		s.pairedEyeMu.Unlock()
+		return
+	}
+	paired := state.pairedEye
+	state.pairedEye = nil
+	state.pairedEyeObservedAt = time.Time{}
+	state.disconnectedAt = time.Time{}
+	delete(s.sessionPairedEye, sessionID)
+	s.pairedEyeMu.Unlock()
+	s.emitPairedEye(sessionID, activitylog.ActionPairedEyeDisconnect, activitylog.ResultSuccess, "session unpaired", paired)
+}
+
 func (s *Server) bindPairedEye(sessionID string, c *conn) {
 	s.pairedEyeMu.Lock()
 	state := s.pairedEyeStates[sessionID]
@@ -1551,9 +1594,7 @@ func (s *Server) clearPairedEye(c *conn) {
 	for id, state := range s.pairedEyeStates {
 		if state.pairedEye == c {
 			state.disconnectedAt = now
-			s.sessionPairedEye[id] = c
 			s.emitPairedEye(id, activitylog.ActionPairedEyeDisconnect, activitylog.ResultSuccess, "eye disconnected", c)
-			s.emitPairedEye(id, activitylog.ActionPairedEyeGraceStarted, activitylog.ResultSuccess, "disconnect grace started", c)
 		}
 	}
 	s.pairedEyeMu.Unlock()
@@ -1561,51 +1602,19 @@ func (s *Server) clearPairedEye(c *conn) {
 }
 
 func (s *Server) reapPairedEyes(now time.Time) {
-	debounce := time.Duration(s.cfg.OwnerDisconnectDebounceSec) * time.Second
-	stale := time.Duration(s.cfg.OwnerObservationStaleSec) * time.Second
-	type pairedEyeReap struct {
-		id                  string
-		state               *pairedEyeState
-		pairedEye           *conn
-		pairedEyeObservedAt time.Time
-		disconnectedAt      time.Time
-		candidates          []observedEvent
-	}
-	var reaps []pairedEyeReap
+	timeout := time.Duration(s.cfg.SessionEyePairTimeoutSec) * time.Second
 	s.pairedEyeMu.Lock()
 	for id, state := range s.pairedEyeStates {
-		if (!state.disconnectedAt.IsZero() && now.Sub(state.disconnectedAt) >= debounce) ||
-			(state.pairedEye != nil && state.disconnectedAt.IsZero() && now.Sub(state.pairedEyeObservedAt) >= stale) {
-			candidates := make([]observedEvent, 0, len(state.latestByEye))
-			for _, candidate := range state.latestByEye {
-				candidates = append(candidates, candidate)
-			}
-			reaps = append(reaps, pairedEyeReap{id: id, state: state, pairedEye: state.pairedEye, pairedEyeObservedAt: state.pairedEyeObservedAt, disconnectedAt: state.disconnectedAt, candidates: candidates})
+		if state.pairedEye != nil && now.Sub(state.pairedEyeObservedAt) >= timeout {
+			paired := state.pairedEye
+			state.pairedEye = nil
+			state.pairedEyeObservedAt = time.Time{}
+			state.disconnectedAt = time.Time{}
+			delete(s.sessionPairedEye, id)
+			s.emitPairedEye(id, activitylog.ActionPairedEyeDisconnect, activitylog.ResultTimeout, "pair observation timeout", paired)
 		}
 	}
 	s.pairedEyeMu.Unlock()
-
-	var takeovers []observedEvent
-	for _, reap := range reaps {
-		candidate := s.latestConnectedCandidate(reap.candidates, reap.pairedEye)
-		if candidate.conn == nil {
-			continue
-		}
-		s.pairedEyeMu.Lock()
-		state := s.pairedEyeStates[reap.id]
-		if state == reap.state && state.pairedEye == reap.pairedEye && state.pairedEyeObservedAt == reap.pairedEyeObservedAt && state.disconnectedAt == reap.disconnectedAt {
-			state.pairedEye = candidate.conn
-			state.pairedEyeObservedAt = candidate.observedAt
-			state.disconnectedAt = time.Time{}
-			s.sessionPairedEye[reap.id] = candidate.conn
-			takeovers = append(takeovers, candidate)
-		}
-		s.pairedEyeMu.Unlock()
-	}
-	for _, event := range takeovers {
-		s.emitPairedEye(observedSessionID(event), activitylog.ActionPairedEyeEventReplayed, activitylog.ResultSuccess, "candidate event replayed", event.conn)
-		s.applyObservedEvent(event)
-	}
 }
 
 func (s *Server) latestConnectedCandidate(candidates []observedEvent, pairedEye *conn) observedEvent {

@@ -61,6 +61,7 @@ export function SessionIdentity({ node, entries }: { node: SheetNode; entries: S
     const logEye = entries.length > 0 ? entries[entries.length - 1].servingEye : undefined;
     const [currentEye, setCurrentEye] = useState<SessionEyeRelationship | null>(null);
     const [otherEyes, setOtherEyes] = useState<SessionEyeRelationship[]>([]);
+    const [pairingReady, setPairingReady] = useState(false);
     const [unpairBusy, setUnpairBusy] = useState(false);
 
     useEffect(() => {
@@ -68,6 +69,7 @@ export function SessionIdentity({ node, entries }: { node: SheetNode; entries: S
         const poll = async () => {
             const pairing = await fetchSessionPairing(node.sessionID);
             if (cancelled || !pairing) return;
+            setPairingReady(true);
             setCurrentEye(pairing.current);
             setOtherEyes((prev) => {
                 const byID = new Map(prev.map((eye) => [eye.eyeID, eye]));
@@ -100,7 +102,7 @@ export function SessionIdentity({ node, entries }: { node: SheetNode; entries: S
             <div className="wg-serving-eye-row">
                 <span>配对的 EYE</span>
                 <span className="wg-pairing-value">
-                    {currentEye ? <><code>{currentEye.eyeID}</code><small>{formatEyeTime(currentEye.lastActiveAt)}</small></> : servingEyeDisplay(logEye)}
+                    {currentEye ? <><code>{currentEye.eyeID}</code><small>{formatEyeTime(currentEye.lastActiveAt)}</small></> : pairingReady ? '暂无' : servingEyeDisplay(logEye)}
                     <Button size="sm" variant="default" disabled={unpairBusy || !currentEye} onClick={() => void handleUnpair()}>
                         {unpairBusy ? '解除中…' : '解除配对关系'}
                     </Button>

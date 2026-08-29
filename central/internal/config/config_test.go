@@ -46,10 +46,10 @@ func exportedName(key string) string {
 		return "PollConcurrency"
 	case "pollBatchIntervalMs":
 		return "PollBatchIntervalMs"
-	case "ownerDisconnectDebounceSec":
-		return "OwnerDisconnectDebounceSec"
-	case "ownerObservationStaleSec":
-		return "OwnerObservationStaleSec"
+	case "sessionEyePairTimeoutSec":
+		return "SessionEyePairTimeoutSec"
+	case "eyeDisplayRetentionSec":
+		return "EyeDisplayRetentionSec"
 	case "stopGraceMin":
 		return "StopGraceMin"
 	case "port":

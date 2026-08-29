@@ -44,12 +44,12 @@ const (
 	// missing, archived) stays on the sheet before eviction, unless new
 	// activity revives it.
 	DefaultStopGraceMin = 5
-	// DefaultOwnerDisconnectDebounceSec is how long Central waits before
-	// releasing a session's paired eye after the eye disconnects.
-	DefaultOwnerDisconnectDebounceSec = 10
-	// DefaultOwnerObservationStaleSec is how long a paired eye's
-	// observation remains fresh without another activity signal.
-	DefaultOwnerObservationStaleSec = 300
+	// DefaultSessionEyePairTimeoutSec is how long Central waits for a session's
+	// paired eye to respond before considering the pairing expired.
+	DefaultSessionEyePairTimeoutSec = 60
+	// DefaultEyeDisplayRetentionSec is how long a disconnected eye remains
+	// visible in the display.
+	DefaultEyeDisplayRetentionSec = 60
 	// DefaultAgentMdCheckIntervalMin is how often Central asks connected eyes
 	// to verify their AGENTS.md fingerprint block (set-agentMd monitoring).
 	DefaultAgentMdCheckIntervalMin = 30
@@ -160,32 +160,30 @@ type Config struct {
 	// PollBatchIntervalMs is the wall-clock stop between two poll batches
 	// once the previous batch reached the concurrency limit.
 	PollBatchIntervalMs int `json:"pollBatchIntervalMs"`
-	// OwnerDisconnectDebounceSec is the delay before releasing a session's
-	// paired eye after the eye disconnects.
-	OwnerDisconnectDebounceSec int `json:"ownerDisconnectDebounceSec"`
-	// OwnerObservationStaleSec is the age after which a paired eye's
-	// observation is considered stale without a new activity signal.
-	OwnerObservationStaleSec int `json:"ownerObservationStaleSec"`
+	// SessionEyePairTimeoutSec is the timeout for a session's paired eye.
+	SessionEyePairTimeoutSec int `json:"sessionEyePairTimeoutSec"`
+	// EyeDisplayRetentionSec is how long a disconnected eye remains visible.
+	EyeDisplayRetentionSec int `json:"eyeDisplayRetentionSec"`
 }
 
 // Defaults returns a Config populated with every documented default.
 func Defaults() Config {
 	return Config{
-		QuietDefaultMin:            DefaultQuietMin,
-		ReminderLimit:              DefaultReminderLimit,
-		ReminderFailSickCount:      DefaultReminderFailSickCount,
-		PollIntervalSec:            DefaultPollIntervalSec,
-		StopGraceMin:               DefaultStopGraceMin,
-		Port:                       DefaultPort,
-		ReminderText:               DefaultReminderText,
-		ProgressReportText:         DefaultProgressReportText,
-		ProgressReportRemindMin:    DefaultProgressReportRemindMin,
-		AgentMdText:                DefaultAgentMdText,
-		AgentMdCheckIntervalMin:    DefaultAgentMdCheckIntervalMin,
-		PollConcurrency:            DefaultPollConcurrency,
-		PollBatchIntervalMs:        DefaultPollBatchIntervalMs,
-		OwnerDisconnectDebounceSec: DefaultOwnerDisconnectDebounceSec,
-		OwnerObservationStaleSec:   DefaultOwnerObservationStaleSec,
+		QuietDefaultMin:          DefaultQuietMin,
+		ReminderLimit:            DefaultReminderLimit,
+		ReminderFailSickCount:    DefaultReminderFailSickCount,
+		PollIntervalSec:          DefaultPollIntervalSec,
+		StopGraceMin:             DefaultStopGraceMin,
+		Port:                     DefaultPort,
+		ReminderText:             DefaultReminderText,
+		ProgressReportText:       DefaultProgressReportText,
+		ProgressReportRemindMin:  DefaultProgressReportRemindMin,
+		AgentMdText:              DefaultAgentMdText,
+		AgentMdCheckIntervalMin:  DefaultAgentMdCheckIntervalMin,
+		PollConcurrency:          DefaultPollConcurrency,
+		PollBatchIntervalMs:      DefaultPollBatchIntervalMs,
+		SessionEyePairTimeoutSec: DefaultSessionEyePairTimeoutSec,
+		EyeDisplayRetentionSec:   DefaultEyeDisplayRetentionSec,
 	}
 }
 
@@ -279,11 +277,11 @@ func applyDefaults(c Config) Config {
 	if c.PollBatchIntervalMs == 0 {
 		c.PollBatchIntervalMs = d.PollBatchIntervalMs
 	}
-	if c.OwnerDisconnectDebounceSec == 0 {
-		c.OwnerDisconnectDebounceSec = d.OwnerDisconnectDebounceSec
+	if c.SessionEyePairTimeoutSec == 0 {
+		c.SessionEyePairTimeoutSec = d.SessionEyePairTimeoutSec
 	}
-	if c.OwnerObservationStaleSec == 0 {
-		c.OwnerObservationStaleSec = d.OwnerObservationStaleSec
+	if c.EyeDisplayRetentionSec == 0 {
+		c.EyeDisplayRetentionSec = d.EyeDisplayRetentionSec
 	}
 	return c
 }
@@ -400,22 +398,22 @@ func Fields() []Field {
 			Set:   func(c *Config, v int) { c.PollBatchIntervalMs = v },
 		},
 		{
-			Key:   "ownerDisconnectDebounceSec",
-			Label: "Session 当前专属 Eye 断开防抖时长（秒）",
-			Help:  "当前专属 Eye 断开后等待该秒数再释放会话的专属 Eye",
+			Key:   "sessionEyePairTimeoutSec",
+			Label: "Session 专属 Eye 配对超时（秒）",
+			Help:  "Session 等待专属 Eye 响应的最长秒数，超时后配对失效",
 			Min:   1,
 			Max:   3600,
-			Get:   func(c Config) int { return c.OwnerDisconnectDebounceSec },
-			Set:   func(c *Config, v int) { c.OwnerDisconnectDebounceSec = v },
+			Get:   func(c Config) int { return c.SessionEyePairTimeoutSec },
+			Set:   func(c *Config, v int) { c.SessionEyePairTimeoutSec = v },
 		},
 		{
-			Key:   "ownerObservationStaleSec",
-			Label: "Session 当前专属 Eye 观测过期时长（秒）",
-			Help:  "超过该秒数没有新的活动信号后，当前专属 Eye 的观测视为过期",
+			Key:   "eyeDisplayRetentionSec",
+			Label: "Eye 断开后显示保留时长（秒）",
+			Help:  "Eye 断开后在显示中的保留秒数",
 			Min:   1,
 			Max:   86400,
-			Get:   func(c Config) int { return c.OwnerObservationStaleSec },
-			Set:   func(c *Config, v int) { c.OwnerObservationStaleSec = v },
+			Get:   func(c Config) int { return c.EyeDisplayRetentionSec },
+			Set:   func(c *Config, v int) { c.EyeDisplayRetentionSec = v },
 		},
 		{
 			Key:   "stopGraceMin",
