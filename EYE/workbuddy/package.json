@@ -1,7 +1,7 @@
 {
   "name": "@openboss/eye-workbuddy",
   "version": "0.1.0",
-  "description": "WorkBuddy EYE plugin for OpenBoss central watchdog",
+  "description": "WorkBuddy EYE plugin for OpenBoss center watchdog",
   "type": "module",
   "main": "plugin/bin/openboss-EYE.js",
   "scripts": {

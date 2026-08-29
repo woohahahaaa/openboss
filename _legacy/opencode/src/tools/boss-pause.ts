@@ -1,6 +1,6 @@
 // Custom tool: `boss_pause`. The agent invokes it when the current task is
 // done or blocked on user input. We forward the call as a
-// FRAME.ToolBossPause to Central so it can evict the session from the
+// FRAME.ToolBossPause to Center so it can evict the session from the
 // activity sheet (and its entire subtree). No arguments.
 //
 // The companion `event.active` forwarding in events.ts skips tool parts
@@ -28,8 +28,8 @@ export function makeBossPauseTool(
 ): BossPauseToolDefinition {
   return {
     description:
-      "Tell OpenBoss Central that this session (and any child sessions it " +
-      "spawned) are finished or blocked on user input. Central removes the " +
+      "Tell OpenBoss Center that this session (and any child sessions it " +
+      "spawned) are finished or blocked on user input. Center removes the " +
       "session from the activity sheet; the per-session threshold override " +
       "is preserved so the next rebuild uses the same value.\n" +
       "如无法调用本工具，请在会话中单独发送一行 `boss_pause`（单独一行，前后无其他文字，桥接也识别为暂停；大小写不敏感）。",
@@ -49,7 +49,7 @@ export function makeBossPauseTool(
         payload,
       }, FRAME.BossPauseAck);
       if (ack !== true && (typeof ack === "boolean" || ack.type !== FRAME.BossPauseAck)) {
-        throw new Error("boss: Central did not acknowledge pause");
+        throw new Error("boss: Center did not acknowledge pause");
       }
       suppressor.suppress(sessionID);
       // OpenCode requires execute() to resolve to a string or an object with
@@ -62,7 +62,7 @@ export function makeBossPauseTool(
 const MAX_PAUSE_TRIES = 4;
 const RETRY_BASE_MS = 500;
 
-// Central may be mid-restart when the agent calls boss_pause, and WsClient is
+// Center may be mid-restart when the agent calls boss_pause, and WsClient is
 // busy backing off its reconnect (500ms -> 30s). Retry with the same pacing so
 // a pause issued in that window still lands once the socket reopens, instead
 // of failing with "socket is not open" and forcing the text form.
@@ -85,12 +85,12 @@ async function requestWithRetry(
     }
   }
   throw lastError instanceof Error
-    ? new Error(`boss: Central unreachable (${lastError.message}); retry later or send a standalone line "boss_pause"`)
-    : new Error("boss: Central unreachable");
+    ? new Error(`boss: Center unreachable (${lastError.message}); retry later or send a standalone line "boss_pause"`)
+    : new Error("boss: Center unreachable");
 }
 
 /** sessionID may be empty on subagent tool contexts — fall back to the
- *  workspace/worktree key so Central still has a target. */
+ *  workspace/worktree key so Center still has a target. */
 function resolveSessionID(ctx: BossToolContext): string {
   if (ctx.sessionID !== undefined && ctx.sessionID.length > 0) return ctx.sessionID;
   return ctx.worktree ?? ctx.directory ?? ctx.serverUrl ?? "";

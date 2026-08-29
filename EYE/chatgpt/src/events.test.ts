@@ -144,7 +144,7 @@ describe("makeHookForwarder", () => {
     expect(session.cwd).toBe("/work");
 
     // A boss shortcut is a monitoring instruction, not user activity: only the
-    // session/update call fires, and no hook report reaches Central (which
+    // session/update call fires, and no hook report reaches Center (which
     // would otherwise revive a stopped session or tick the quiet clock).
     expect(posts).toHaveLength(1);
     expect(posts[0]!.url).toContain("/api/session/update");
@@ -161,7 +161,7 @@ describe("makeHookForwarder", () => {
         throw new Error("connection refused");
       }) as unknown as typeof fetch,
     });
-    // No reject: the hook forward swallows Central being unreachable.
+    // No reject: the hook forward swallows Center being unreachable.
     await expect(forwarder({ hook_event_name: "Stop", session_id: "S1" })).resolves.toBeUndefined();
   });
 

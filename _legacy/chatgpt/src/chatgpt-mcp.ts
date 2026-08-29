@@ -1,6 +1,6 @@
 // Minimal MCP (Model Context Protocol) stdio server exposing two tools:
 //   - boss:        set the OpenBoss quiet threshold (in minutes) for a session.
-//   - boss_pause:  tell Central the session is done / blocked on user input.
+//   - boss_pause:  tell Center the session is done / blocked on user input.
 //
 // We implement the protocol inline rather than depend on @modelcontextprotocol/sdk
 // because the bridge only ships two tools — the dependency cost outweighs the
@@ -9,7 +9,7 @@
 //
 // ChatGPT desktop app (Codex host) spawns this process as a STDIO MCP child
 // from ~/.codex/config.toml ([mcp_servers.wogo]). The same process owns the
-// WebSocket to WOGO Central; tool calls translate to frames pushed there.
+// WebSocket to WOGO Center; tool calls translate to frames pushed there.
 
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -22,7 +22,7 @@ type RequestFrame = <P>(env: Envelope<P> & { id: string }, responseType: FrameTy
 export interface McpServerOptions {
   send: SendFrame;
   request: RequestFrame;
-  /** How long to wait for Central to ack a boss_pause before giving up. */
+  /** How long to wait for Center to ack a boss_pause before giving up. */
   pauseAckTimeoutMs?: number;
 }
 
@@ -38,7 +38,7 @@ const TOOL_BOSS = {
   name: "boss",
   description:
     "Set the OpenBoss quiet threshold (in minutes) for the current session. " +
-    "Accepts an integer in [1, 1440]. The override is persisted by Central " +
+    "Accepts an integer in [1, 1440]. The override is persisted by Center " +
     "and applied to the next quiet-window poll.\n" +
     "USER SHORTCUT: if the user types '/boss <N>' or 'boss <N>' (e.g. '/boss 30'), " +
     "interpret that as a request to call this tool with minutes=N.",
@@ -60,8 +60,8 @@ const TOOL_BOSS = {
 const TOOL_BOSS_PAUSE = {
   name: "boss_pause",
   description:
-    "Tell OpenBoss Central that this session (and any child sessions it " +
-    "spawned) are finished or blocked on user input. Central removes the " +
+    "Tell OpenBoss Center that this session (and any child sessions it " +
+    "spawned) are finished or blocked on user input. Center removes the " +
     "session from the activity sheet; the per-session threshold override " +
     "is preserved so the next rebuild uses the same value.\n" +
     "USER SHORTCUT: if the user types 'boss_pause' alone on a line, " +
@@ -213,7 +213,7 @@ async function handleBoss(
   const ts = Math.floor(Date.now() / 1000);
   // ChatGPT exposes no SSE activity stream for the bridge to observe, so a
   // tool call is the only activity signal we can forward. Report it as
-  // agent tool activity (tool=true) first: Central's EnsureFor creates the
+  // agent tool activity (tool=true) first: Center's EnsureFor creates the
   // session node in the activity sheet, marking it as a ChatGPT session.
   send({
     type: FRAME.EventActive,
@@ -259,7 +259,7 @@ async function handleBossPause(
   );
   const acked = typeof ack === "object" && ack !== null && (ack as Envelope<BossPauseAckPayload>).type === FRAME.BossPauseAck;
   if (!acked) {
-    throw new Error("boss: Central did not acknowledge pause");
+    throw new Error("boss: Center did not acknowledge pause");
   }
   return { content: [{ type: "text", text: "boss: paused" }] };
 }

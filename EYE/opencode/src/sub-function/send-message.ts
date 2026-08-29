@@ -1,7 +1,7 @@
 // OpenCode host implementation of capability "send.message" (design docs/Debug.md §3):
 // inject one message into a session. The plugin only passes the content
 // through — it never records or generates it (subfunctions.md 动作). The type
-// field is stored for the ack so Central knows which task was executed.
+// field is stored for the ack so Center knows which task was executed.
 // Reminder-typed messages additionally arm the echo tracker so the injected
 // message is not mistaken for genuine user input.
 

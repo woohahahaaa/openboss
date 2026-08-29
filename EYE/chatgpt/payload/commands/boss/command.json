@@ -2,7 +2,7 @@
   "name": "boss",
   "description": "Set or stop the OpenBoss quiet window for the current ChatGPT session.",
   "spec": {
-    "description": "Set the OpenBoss quiet threshold (integer minutes in [1, 1440]) for the current session, or pass the word 'stop' to evict the session from the OpenBoss activity sheet. Forwarded to OpenBoss Central over HTTP.",
+    "description": "Set the OpenBoss quiet threshold (integer minutes in [1, 1440]) for the current session, or pass the word 'stop' to evict the session from the OpenBoss activity sheet. Forwarded to OpenBoss Center over HTTP.",
     "arguments": [
       {
         "name": "minutes",

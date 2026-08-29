@@ -4,10 +4,10 @@
 //
 //   --mcp       Spawned by workbuddy's MCP server config. Runs the
 //               stdio JSON-RPC MCP server; in this mode the process also
-//               owns the Central WebSocket connection.
+//               owns the Center WebSocket connection.
 //
 //   (default)   Standalone daemon mode. Useful for development: prints
-//               the Central port, opens the WebSocket, prints each frame
+//               the Center port, opens the WebSocket, prints each frame
 //               it sees, and exits after a few seconds. Most production
 //               users will only ever invoke --mcp.
 //
@@ -48,7 +48,7 @@ import { startMcpServer } from "./codebuddy-mcp.js";
 export const BRIDGE_VERSION = "0.1.0";
 export const AGENT_NAME = "workbuddy";
 
-const DEFAULT_CENTRAL_PORT = 18799;
+const DEFAULT_CENTER_PORT = 18799;
 const DEFAULT_WORKBUDDY_PORT = 8321;
 const DEFAULT_WORKBUDDY_HOST = "127.0.0.1";
 const HEARTBEAT_INTERVAL_MS = 12_000;
@@ -77,7 +77,7 @@ async function main(): Promise<void> {
   }
   if (args.includes("--hook")) {
     // Lifecycle hook mode: read the hook JSON from stdin, forward it to
-    // Central over HTTP, and exit. Must stay silent on stdout/stderr —
+    // Center over HTTP, and exit. Must stay silent on stdout/stderr —
     // CodeBuddy parses hook stdout as decision output.
     await runHookForwarder();
     return;
@@ -92,17 +92,17 @@ async function main(): Promise<void> {
 function printUsage(): void {
   process.stdout.write(
     [
-      "boss-bridge — bridge between WorkBuddy and OpenBoss Central",
+      "boss-bridge — bridge between WorkBuddy and OpenBoss Center",
       "",
       "Usage:",
       "  boss-bridge --mcp        Run as a workbuddy MCP stdio child (production).",
-      "  boss-bridge              Standalone smoke test: connect to Central, print frames, exit.",
+      "  boss-bridge              Standalone smoke test: connect to Center, print frames, exit.",
       "  boss-bridge --help       Print this message.",
       "",
       `Bridge version: ${BRIDGE_VERSION}`,
       "",
       "Environment:",
-      `  OPENBOSS_PORT=${DEFAULT_CENTRAL_PORT}        Override the Central WebSocket port.`,
+      `  OPENBOSS_PORT=${DEFAULT_CENTER_PORT}        Override the Center WebSocket port.`,
       `  OPENBOSS_WORKBUDDY_URL=http://127.0.0.1:8321 Override the workbuddy control plane URL.`,
       "",
     ].join("\n"),
@@ -203,7 +203,7 @@ async function runBridge(): Promise<void> {
 
   // The MCP server reads stdin/stdout. The same process owns both the
   // WebSocket and the MCP JSON-RPC channel; tool calls translate to
-  // envelopes the daemon pushes to Central.
+  // envelopes the daemon pushes to Center.
   const server = startMcpServer({ send, request, sessionID });
   bag.add(() => process.stdin.pause());
 
@@ -312,7 +312,7 @@ async function runHookForwarder(): Promise<void> {
       signal: AbortSignal.timeout(3_000),
     });
   } catch {
-    // Central offline or unreachable: the agent must never be blocked by a
+    // Center offline or unreachable: the agent must never be blocked by a
     // failed hook forward, so swallow everything and exit cleanly.
   }
 }
@@ -336,7 +336,7 @@ function hookSourceFields(hook: Record<string, unknown>): Record<string, string 
 
 // WorkBuddy appends {"type":"ai-title","aiTitle":"..."} records to the
 // session transcript; that is the canonical local source for the session
-// name (the same mechanism its own UI uses). Central resolves the name from
+// name (the same mechanism its own UI uses). Center resolves the name from
 // transcript_path on every hook event so an asynchronously generated title
 // is picked up by the next event.
 
@@ -348,7 +348,7 @@ function hookSourceFields(hook: Record<string, unknown>): Record<string, string 
 function onSocketOpen(state: BridgeState, ws: WsClient): void {
   // WorkBuddy spawns one codebuddy --serve plus one bridge per session, so
   // process.pid would report a fresh PID per session. Report the WorkBuddy
-  // main process PID instead so Central groups every session bridge under a
+  // main process PID instead so Center groups every session bridge under a
   // single process, mirroring how opencode/openclaw expose one process.
   const mainPid = discoverMainProcessPid();
   const payload = {
@@ -383,7 +383,7 @@ function wireIncoming(
 ): void {
   // Last executed cooldown deadline per session (unix seconds). Once a remind
   // has been executed for a session, any further remind frame inside the
-  // window (before suppressUntil) is a duplicate and is dropped — a Central
+  // window (before suppressUntil) is a duplicate and is dropped — a Center
   // that lost its own cooldown state must not make the bridge repeat itself.
   const suppressUntilBySession = new Map<string, number>();
 
@@ -582,7 +582,7 @@ async function discoverPort(): Promise<number> {
   } catch {
     // Fall through to default.
   }
-  return DEFAULT_CENTRAL_PORT;
+  return DEFAULT_CENTER_PORT;
 }
 
 function parsePort(s: string): number | undefined {

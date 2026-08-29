@@ -80,7 +80,7 @@ export interface WorkBuddyAdapter {
   ): Promise<boolean>;
   /** EYE-only: read raw SSE events for a run (consumed once). */
   streamRun(id: string, signal?: AbortSignal): Promise<AsyncIterable<string>>;
-  /** EYE-only: report liveness to Central. */
+  /** EYE-only: report liveness to Center. */
   health(): Promise<boolean>;
 }
 
@@ -297,7 +297,7 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
       return { busy: result.busy ?? {} };
     } catch {
       // /api/v1/* may require a token we do not hold; fall back to the
-      // unauthenticated health probe so Central still sees the agent alive.
+      // unauthenticated health probe so Center still sees the agent alive.
       try {
         await this.request("GET", "/health");
         return { busy: {} };

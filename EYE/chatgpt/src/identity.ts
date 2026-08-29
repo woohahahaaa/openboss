@@ -1,6 +1,6 @@
 // Host identity for the ChatGPT/Codex EYE package: a stable per-host id
 // persisted under ~/.openboss/host-id plus the per-process EYE registration
-// identity (derived the same way central/internal/protocol/protocol.go does:
+// identity (derived the same way center/internal/protocol/protocol.go does:
 // hostID_eyePID_eyeStartedAtMs). Ported from _legacy/chatgpt/src/identity.ts.
 //
 // Async file I/O so the MCP handshake isn't gated on synchronous mkdir/

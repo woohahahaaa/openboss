@@ -1,4 +1,4 @@
-// OpenClaw plugin hooks → Central forwarding. We decide which hook events
+// OpenClaw plugin hooks → Center forwarding. We decide which hook events
 // represent "active" session activity and forward them as FRAME.EventActive,
 // and which represent the session going idle and forward them as
 // FRAME.EventPause (explicit pause only — idle is suppressed, not paused).
@@ -60,7 +60,7 @@ export type { HookCtx };
 export interface EventHookDeps {
   send: SendFrame;
   suppressor: PauseSuppressor;
-  /** Attached to event payloads so Central can route reminders to the
+  /** Attached to event payloads so Center can route reminders to the
    *  bridge that owns each session. */
   directory: string;
   reminderCorrelation: ReminderCorrelationTracker;
@@ -118,7 +118,7 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
       }
 
       if (action.kind === "command") {
-        // A numeric /boss command pauses via Central; suppress the wrap-up so
+        // A numeric /boss command pauses via Center; suppress the wrap-up so
         // its abort toast reads exactly like /boss pause.
         if (action.payload.command === "boss") {
           suppressor.suppress(payload.sessionID);

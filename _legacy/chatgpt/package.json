@@ -1,7 +1,7 @@
 {
   "name": "@openboss/chatgpt-bridge",
   "version": "0.1.0",
-  "description": "ChatGPT bridge for OpenBoss central watchdog. Connects a running ChatGPT (Codex host) session to OpenBoss Central over WebSocket; exposes boss/boss_pause MCP tools to the ChatGPT desktop app.",
+  "description": "ChatGPT bridge for OpenBoss center watchdog. Connects a running ChatGPT (Codex host) session to OpenBoss Center over WebSocket; exposes boss/boss_pause MCP tools to the ChatGPT desktop app.",
   "type": "module",
   "main": "bin/boss-bridge.js",
   "scripts": {

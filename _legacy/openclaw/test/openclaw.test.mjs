@@ -101,7 +101,7 @@ test("getSession returns undefined for a missing entry (no throw)", async () => 
 });
 
 test("remind acknowledges after execution and reports its later correlated rejection", async () => {
-  // Given: Central sends a reminder whose OpenClaw prompt has not settled yet.
+  // Given: Center sends a reminder whose OpenClaw prompt has not settled yet.
   const handlers = new Map();
   const sent = [];
   const prompt = deferred();
@@ -139,13 +139,13 @@ test("remind acknowledges after execution and reports its later correlated rejec
     type: FRAME.Remind,
     id: "remind-42",
     ts: 1,
-    payload: { sessionID: "session-42", requestID: "central-42", text: "Please continue." },
+    payload: { sessionID: "session-42", requestID: "center-42", text: "Please continue." },
   });
 
   await Promise.resolve();
 
   // Then: no ack yet — the receipt must come after the prompt settles so
-  // Central can trust the bridge actually injected the reminder.
+  // Center can trust the bridge actually injected the reminder.
   assert.equal(sent.length, 0, "ack must wait for promptAsync to settle");
 
   prompt.reject(new Error("prompt failed after acceptance"));
@@ -212,12 +212,12 @@ test("reminder correlation suppresses only its synthetic message and preserves g
     reminderCorrelation,
   });
 
-  // When: Central injects a reminder, then OpenClaw emits its correlated hook.
+  // When: Center injects a reminder, then OpenClaw emits its correlated hook.
   await handlers.get(FRAME.Remind)({
     type: FRAME.Remind,
     id: "remind-correlated",
     ts: 1,
-    payload: { sessionID: "session-correlated", requestID: "central-correlated", text: "[WOGO] continue" },
+    payload: { sessionID: "session-correlated", requestID: "center-correlated", text: "[WOGO] continue" },
   });
   const sentBeforeSynthetic = sent.length;
   await hooks.eventHook({ sessionKey: "session-correlated", text: "[WOGO] continue", runId }, undefined, "message_received");
@@ -372,7 +372,7 @@ test("agent_end reports native completion facts without deriving a pause", async
   await hooks.eventHook({ success: true }, { sessionKey: "session-success" }, "agent_end");
   await hooks.eventHook({ success: false }, { sessionKey: "session-failure" }, "agent_end");
 
-  // Then: Central receives the distinct native facts, not bridge policy.
+  // Then: Center receives the distinct native facts, not bridge policy.
   assert.deepEqual(sent.map((envelope) => ({ type: envelope.type, payload: envelope.payload })), [
     {
       type: FRAME.EventIdle,

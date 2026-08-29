@@ -1,4 +1,4 @@
-// WorkBuddy SSE event → Central frame translation.
+// WorkBuddy SSE event → Center frame translation.
 //
 // The workbuddy HTTP API emits SSE events on /api/v1/runs/:runId/stream.
 // We subscribe to one stream per active run and classify each event as
@@ -7,7 +7,7 @@
 // the SSE schema is broader than the WOGO protocol cares about, so anything
 // we can't classify is dropped.
 //
-// Run id maps 1:1 to WOGO sessionID; Central treats it as an opaque key.
+// Run id maps 1:1 to WOGO sessionID; Center treats it as an opaque key.
 
 import {
   FRAME,
@@ -70,7 +70,7 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
 
   const type = str(event.type);
 
-  // Terminal events report facts to Central. They never mutate the run.
+  // Terminal events report facts to Center. They never mutate the run.
   if (type === "run.completed" || type === "run.finished" || type === "run.done") {
     return { kind: "idle", payload: { sessionID: runID } };
   }
@@ -119,13 +119,13 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
     return { kind: "active", payload: { sessionID: runID } };
   }
 
-  // Tool call completed — activity, with the `tool` flag so Central can
+  // Tool call completed — activity, with the `tool` flag so Center can
   // reset the reminder count without reviving a paused session.
   if (type === "tool.completed" || type === "tool.done") {
     return { kind: "active", payload: { sessionID: runID, tool: true } };
   }
 
-  // Idle / status events are not forwarded — Central only cares about
+  // Idle / status events are not forwarded — Center only cares about
   // transitions, not steady state.
   if (
     type === "session.idle" ||

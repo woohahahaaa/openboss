@@ -4,20 +4,20 @@
 // single bundled file dispatches on its argv:
 //
 //   --mcp          STDIO MCP child spawned from the codex-plugin .mcp.json.
-//                  Long-lived: owns the EYE manager WebSocket to Central,
+//                  Long-lived: owns the EYE manager WebSocket to Center,
 //                  registers the EYE identity, exposes boss / boss_stop
-//                  MCP tools, and routes Central commands to the six fixed
+//                  MCP tools, and routes Center commands to the six fixed
 //                  sub-functions (reminders land as macOS notifications).
 //   --hook         Short-lived lifecycle-hook process spawned per Codex hook
 //                  event (hooks/hooks.json). Reads the hook JSON from stdin,
 //                  translates it via events.ts (the translator role) and
-//                  reports it to Central. Exits.
+//                  reports it to Center. Exits.
 //   --command boss <minutes|stop>
 //                  The commands/boss CLI: posts the quiet-threshold override
-//                  to Central over HTTP (no MCP permission prompt).
-//   --smoke        Connect to Central, register, exit after 2s (verification).
+//                  to Center over HTTP (no MCP permission prompt).
+//   --smoke        Connect to Center, register, exit after 2s (verification).
 //
-// Host-specific ONLY: everything Central-communication lives in the copied
+// Host-specific ONLY: everything Center-communication lives in the copied
 // manager.ts; everything ChatGPT-specific (MCP, hooks, session files) lives
 // here and in its sibling host modules.
 
@@ -29,7 +29,7 @@ import { setChatGPTHostContext } from "./chatgpt-context.js";
 import { startMcpServer } from "./chatgpt-mcp.js";
 import { DisposeBag } from "./disposable.js";
 import { makeHookForwarder, parseBossShortcut } from "./events.js";
-import { chatgptMainPid, discoverPort, isDebugEnabled, readCentralToken, toEyeSocket } from "./host.js";
+import { chatgptMainPid, discoverPort, isDebugEnabled, readCenterToken, toEyeSocket } from "./host.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
 import { EyeManager, type EyeIdentity } from "./manager.js";
@@ -37,7 +37,7 @@ import type { Envelope, FrameType } from "./protocol.js";
 import { EYE_VERSION } from "./version.js";
 
 export const AGENT_NAME = "chatgpt";
-/** Plugin family name — Central's compatibility gate keys on it (protocol.go
+/** Plugin family name — Center's compatibility gate keys on it (protocol.go
  *  RegisterPayload.Name, EYE/compatible/compatible.json). */
 const EYE_NAME = "EYE";
 
@@ -83,7 +83,7 @@ async function main(): Promise<void> {
 function printUsage(): void {
   process.stdout.write(
     [
-      "openboss-EYE — ChatGPT/Codex EYE plugin for OpenBoss Central",
+      "openboss-EYE — ChatGPT/Codex EYE plugin for OpenBoss Center",
       "",
       "Usage:",
       "  openboss-EYE --mcp          Run as the ChatGPT MCP stdio child (production).",
@@ -94,7 +94,7 @@ function printUsage(): void {
       `EYE version: ${EYE_VERSION}`,
       "",
       "Environment:",
-      `  OPENBOSS_PORT              Override the Central WebSocket port (default 18799).`,
+      `  OPENBOSS_PORT              Override the Center WebSocket port (default 18799).`,
       `  OPENBOSS_EYE_DEBUG=1        Enable sanitized debug.info frames.`,
       `  ${ENV_DIRECTORY}            Override the reported workspace directory.`,
     ].join("\n"),
@@ -139,7 +139,7 @@ async function runMcp(): Promise<void> {
     discoverPort(),
     createEyeRegistrationIdentity(pairByHost()),
     chatgptMainPid(),
-    readCentralToken(),
+    readCenterToken(),
   ]);
 
   const wsURL = `ws://127.0.0.1:${port}/eye`;
@@ -199,7 +199,7 @@ async function runHookForwarder(): Promise<void> {
   const forwarder = makeHookForwarder({
     port,
     agent: AGENT_NAME,
-    token: await readCentralToken(),
+    token: await readCenterToken(),
     resolveSessionName: (id) => adapter.resolveSessionName(id),
   });
   // Silent on stdout/stderr — Codex parses hook stdout.
@@ -239,7 +239,7 @@ async function runCommand(args: string[]): Promise<void> {
     });
     process.stdout.write(shortcut.kind === "stop" ? "boss: stopped\n" : `boss: quiet threshold set to ${shortcut.minutes}min\n`);
   } catch {
-    process.stderr.write("boss: Central unreachable\n");
+    process.stderr.write("boss: Center unreachable\n");
     process.exitCode = 1;
   }
 }
@@ -267,7 +267,7 @@ async function runSmoke(): Promise<void> {
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
-    authToken: await readCentralToken(),
+    authToken: await readCenterToken(),
     debug: isDebugEnabled(),
     onStatusChange: (status) => {
       if (status === "online") {

@@ -1,7 +1,7 @@
 {
   "name": "@openboss/eye-openclaw",
   "version": "0.1.0",
-  "description": "OpenClaw EYE plugin for OpenBoss central watchdog",
+  "description": "OpenClaw EYE plugin for OpenBoss center watchdog",
   "type": "module",
   "main": "plugin/dist/index.js",
   "scripts": {

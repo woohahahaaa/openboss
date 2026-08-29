@@ -1,4 +1,4 @@
-// OpenCode event hook → Central forwarding. We decide which events represent
+// OpenCode event hook → Center forwarding. We decide which events represent
 // "active" session activity and forward them as FRAME.EventActive, and which
 // represent the session going idle/paused and forward them as
 // FRAME.EventPause. Tool parts whose `tool === "boss_pause"` are skipped —
@@ -8,7 +8,7 @@
 // Events are derived from the SDK's Event discriminated union (see
 // bridge/node_modules/@opencode-ai/sdk/dist/gen/types.gen.d.ts). For
 // active/command events we additionally walk the parent chain via
-// `getSession` and forward it as `ancestors` so Central can build the
+// `getSession` and forward it as `ancestors` so Center can build the
 // activity tree in one shot.
 
 import {
@@ -45,11 +45,11 @@ interface RawEvent {
 export interface EventHookDeps {
   send: SendFrame;
   suppressor: PauseSuppressor;
-  /** This bridge's workspace directory, attached to event payloads so Central
+  /** This bridge's workspace directory, attached to event payloads so Center
    *  can route reminders to the bridge that owns each session. */
   directory: string;
   /** SDK session lookup, used to walk the parent chain for active events.
-   *  Optional: when absent, no ancestors are attached (Central falls back
+   *  Optional: when absent, no ancestors are attached (Center falls back
    *  to parentID). */
   getSession?: (id: string) => Promise<OCSession | undefined>;
   reminderTracker?: ReminderTracker;
@@ -57,10 +57,10 @@ export interface EventHookDeps {
 
 // Reminder-echo correlation, single verification slot per session.
 //
-// Central sends a `remind`; the bridge injects it as a USER-role message. That
+// Center sends a `remind`; the bridge injects it as a USER-role message. That
 // injected message fires the same "user sent a message" events as a real user,
 // so the bridge must tell its own echo apart from genuine input. The rule
-// (see design docs "bridge and central communication.md" §六):
+// (see design docs "bridge and center communication.md" §六):
 //   - One verification task per session (single slot). A new remind replaces
 //     the slot text; the slot is only cleared by an exact text match.
 //   - When a user message's TEXT part equals the slot text exactly, that
@@ -259,7 +259,7 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
   // Keys are sessionIDs; values are arrays of ancestor IDs in root-first order.
   // The cache is invalidated implicitly: a session whose parent is re-parented
   // will produce a fresh chain on the next walk, and the stale entry is harmless
-  // (Central will just see an extra root that gets stamped with the same timestamp).
+  // (Center will just see an extra root that gets stamped with the same timestamp).
   // Per-session cache of resolved parent chains (root → … → immediate parent).
   const chainCache = new Map<string, string[]>();
   // Per-session ID of the message whose text part carried the pause marker.
@@ -313,7 +313,7 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       if (action.kind === "command") {
         // A slash command is both activity (the user is using the session)
         // and a directive: forward both frames.
-        // A numeric /boss command pauses the session via Central; suppressing
+        // A numeric /boss command pauses the session via Center; suppressing
         // the wrap-up here silences OpenCode's room-abort toast exactly like
         // /boss pause does, so both command families read the same.
         if (action.payload.command === "boss") {
@@ -335,7 +335,7 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
         // pause is an explicit user action (boss_pause tool, /boss pause, or
         // the pause marker). It only means the reply is over — suppress the
         // agent's wrap-up so it can't count as new activity, but do not send
-        // EventPause, so Central never marks the session paused on its own.
+        // EventPause, so Center never marks the session paused on its own.
         suppressor.suppress(payload.sessionID);
       }
       if (action.kind === "pause") {
@@ -355,10 +355,10 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       });
       // Best-effort. If the socket is offline the reconnect loop will
       // resync the activity stream via the welcome → re-register cycle
-      // (Central treats reconnecting bridges as a full reset per design).
+      // (Center treats reconnecting bridges as a full reset per design).
       void sent;
     } catch (err) {
-      // A bad event must not bring the bridge down; surface via Central
+      // A bad event must not bring the bridge down; surface via Center
       // error frame later from index.ts when wired, but for now swallow.
       void err;
     }
@@ -396,7 +396,7 @@ async function resolveAncestors(
 }
 
 /** Sessions carry their title in the Session object attached to
- *  session.created/session.updated. Forward it so Central can show the name
+ *  session.created/session.updated. Forward it so Center can show the name
  *  without a slow per-session lookup. Deliberately synchronous: no extra SDK
  *  calls on this hot path. */
 function sessionInfoAction(event: RawEvent): EventAction | undefined {
@@ -449,7 +449,7 @@ async function eventActionFor(
       // activity timestamp for what is semantically a pause event.
       if (stringOrUndefined(part.tool) === BOSS_PAUSE_TOOL) return undefined;
       // A completed tool call is real progress: report it as activity with
-      // tool:true so Central resets the reminder count (but does NOT revive
+      // tool:true so Center resets the reminder count (but does NOT revive
       // a paused session — only genuine user messages do). Intermediate
       // pending/running/error states and tool output deltas stay skipped so
       // idle continues accruing while a tool is still working.
@@ -567,7 +567,7 @@ async function eventActionFor(
       return undefined;
     default:
       // Unknown future event — treat as non-active so we don't spam
-      // Central with phantom activity.
+      // Center with phantom activity.
       return undefined;
   }
 }

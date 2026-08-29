@@ -1,7 +1,7 @@
 {
   "name": "@openboss/eye-chatgpt",
   "version": "0.1.0",
-  "description": "ChatGPT/Codex EYE plugin for the OpenBoss central watchdog. ChatGPT has no in-process plugin loader: JavaScript runs as an external MCP-server process and as short-lived hook processes (EYE/_Design Doc/Architecture.md §8). This package ships the MCP daemon entry (openboss-EYE.ts), the hook forwarder, a Codex skill, a boss command, and the codex-plugin payload.",
+  "description": "ChatGPT/Codex EYE plugin for the OpenBoss center watchdog. ChatGPT has no in-process plugin loader: JavaScript runs as an external MCP-server process and as short-lived hook processes (EYE/_Design Doc/Architecture.md §8). This package ships the MCP daemon entry (openboss-EYE.ts), the hook forwarder, a Codex skill, a boss command, and the codex-plugin payload.",
   "type": "module",
   "main": "plugin/scripts/openboss-EYE.js",
   "scripts": {

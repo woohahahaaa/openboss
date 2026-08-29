@@ -1,11 +1,11 @@
-// Thin adapter around the OpenClaw plugin runtime for the calls Central asks
+// Thin adapter around the OpenClaw plugin runtime for the calls Center asks
 // us to make. We talk to OpenClaw through the plugin `api.runtime` surface:
 // session entries via `api.runtime.agent.session.*`, reminder injection by
 // running an embedded agent turn on the target session, and abort via the
 // harness run abort.
 //
 // OpenClaw sessions are addressed by `sessionKey` (e.g. `agent:main:direct:
-// peer-xxx`). We treat that key as the OpenBoss `sessionID` — Central only ever
+// peer-xxx`). We treat that key as the OpenBoss `sessionID` — Center only ever
 // handles it as an opaque string.
 
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry";

@@ -1,4 +1,4 @@
-// TypeScript mirror of central/internal/installer/manifest.go (Manifest,
+// TypeScript mirror of center/internal/installer/manifest.go (Manifest,
 // Operation, DetectSpec, RestartSpec). Keep the field names and JSON tags in
 // sync with the Go structs. See _legacy/opencode/manifest.json for a concrete
 // example.
@@ -48,7 +48,7 @@ export interface Operation {
   endMarker?: string;
 }
 
-/** How central reports the plugin's install state (manifest.go DetectSpec). */
+/** How center reports the plugin's install state (manifest.go DetectSpec). */
 export interface DetectSpec {
   /** The plugin counts as installed when any of these exist. */
   installedFiles: string[];

@@ -2,7 +2,7 @@
 // own estimate of completion. Each host package wraps this core into its own
 // tool-registration shape (OpenCode custom tool / OpenClaw registerTool / MCP
 // tool). The report is fire-and-forget (FRAME.ToolBossProgress, no ack): a
-// dropped progress report costs nothing — the next one overwrites it. Central
+// dropped progress report costs nothing — the next one overwrites it. Center
 // stores the latest values on the session and the UI renders them next to the
 // session state (percent + remaining time as 天时分).
 
@@ -10,14 +10,14 @@ import { FRAME, type BossProgressToolPayload } from "../protocol.js";
 
 export const BOSS_PROGRESS_DESCRIPTION =
   "Report your own estimate of the current task's progress to OpenBoss " +
-  "Central. Call this proactively while a long-running task is in progress, " +
+  "Center. Call this proactively while a long-running task is in progress, " +
   "roughly every few minutes or whenever the estimate changes materially. " +
   "Arguments: progressPercent (0..100, how complete the task is) and " +
-  "remainingSeconds (your estimate of how much time is left); Central shows " +
+  "remainingSeconds (your estimate of how much time is left); Center shows " +
   "both next to the session so the user sees live progress. For quick or " +
   "simple projects that need no progress tracking, call with noProgress: " +
   "true instead (progressPercent/remainingSeconds are then ignored): " +
-  "nothing is displayed, and Central will simply ask you again later " +
+  "nothing is displayed, and Center will simply ask you again later " +
   "whether an update is needed.";
 
 /** Accepted raw argument shape from any host's tool invocation. */

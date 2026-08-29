@@ -1,10 +1,10 @@
 // OpenCode EYE plugin entry (EYE/_Design Doc/Architecture.md §4.1). The ONLY runtime entry
 // for the OpenCode host: registers the plugin with OpenCode, collects host
 // lifecycle callbacks and raw events, converts them via events.ts (the
-// translator role) into standard frames the manager forwards to Central, and
+// translator role) into standard frames the manager forwards to Center, and
 // starts/stops the shared manager.
 //
-// Host-specific ONLY: everything Central-communication lives in the copied
+// Host-specific ONLY: everything Center-communication lives in the copied
 // manager.ts; everything OpenCode-specific (SDK calls, hooks, tools) lives
 // here and in its sibling host modules.
 
@@ -30,14 +30,14 @@ import { makeBossProgressTool } from "./tools/boss-progress-tool.js";
 import { makeBossTool } from "./tools/boss.js";
 import { EYE_VERSION } from "./version.js";
 
-const DEFAULT_CENTRAL_PORT = 18799;
+const DEFAULT_CENTER_PORT = 18799;
 const PORT_FILE = join(homedir(), ".openboss", "port");
-const TOKEN_FILE = join(homedir(), ".openboss", "central-token");
+const TOKEN_FILE = join(homedir(), ".openboss", "center-token");
 const ENV_PORT = "OPENBOSS_PORT";
 /** Enable sanitized debug.info emission: OPENBOSS_EYE_DEBUG=1 */
 const ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 const AGENT_NAME = "opencode";
-/** Plugin family name — Central's compatibility gate keys on it (protocol.go
+/** Plugin family name — Center's compatibility gate keys on it (protocol.go
  *  RegisterPayload.Name, EYE/compatible/compatible.json). */
 const EYE_NAME = "EYE";
 const ABILITIES = [
@@ -84,7 +84,7 @@ export default async function OpenBossEyePlugin(
 ): Promise<OpenBossHooks> {
   const bag = new DisposeBag();
   const port = await discoverPort();
-  const authToken = readCentralToken();
+  const authToken = readCenterToken();
   const wsURL = `ws://127.0.0.1:${port}/eye`;
   const registration = createEyeRegistrationIdentity(pairByHost());
   const identity: EyeIdentity = {
@@ -213,7 +213,7 @@ async function discoverPort(): Promise<number> {
   } catch {
     // File missing or unreadable — fall through.
   }
-  return DEFAULT_CENTRAL_PORT;
+  return DEFAULT_CENTER_PORT;
 }
 
 function parsePort(s: string): number | undefined {
@@ -222,10 +222,10 @@ function parsePort(s: string): number | undefined {
   return n;
 }
 
-/** Read the Central auth token (~/.openboss/central-token). Missing or
+/** Read the Center auth token (~/.openboss/center-token). Missing or
  *  unreadable → empty string (the manager then registers without a token and
- *  Central rejects, so the plugin reconnects later with a real token). */
-function readCentralToken(): string {
+ *  Center rejects, so the plugin reconnects later with a real token). */
+function readCenterToken(): string {
   try {
     const raw = readFileSync(TOKEN_FILE, "utf8").trim();
     return raw;

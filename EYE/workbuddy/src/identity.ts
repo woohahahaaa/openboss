@@ -1,12 +1,12 @@
 // Host identity for the WorkBuddy EYE package: a stable per-host id persisted
 // under ~/.openboss/host-id plus the per-process EYE registration identity
-// (derived the same way central/internal/protocol/protocol.go does:
+// (derived the same way center/internal/protocol/protocol.go does:
 // hostID_eyePID_eyeStartedAtMs). Mirrors EYE/opencode/src/identity.ts.
 //
 // WorkBuddy spawns one `codebuddy --serve` plus one MCP child process per
 // session, so the EYE processes group BY_HOST: the registration PID is the
 // WorkBuddy main process (see openboss-EYE.ts discoverMainProcessPid), which
-// lets Central group every session under a single process.
+// lets Center group every session under a single process.
 
 import { randomUUID } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";

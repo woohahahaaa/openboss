@@ -7,7 +7,7 @@
 // `agentManifestOverrides`. plugincheck enforces that a host's shared fields
 // (version, pluginDir) never drift from this file.
 //
-// Composing produces the static installer manifest.json that Central consumes;
+// Composing produces the static installer manifest.json that Center consumes;
 // no TypeScript runs at install time.
 
 import type { ManifestSource } from "./manifest-schema.js";

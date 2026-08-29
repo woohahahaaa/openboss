@@ -1,4 +1,4 @@
-// Reminder-echo correlation for the OpenClaw host. A Central `remind` is
+// Reminder-echo correlation for the OpenClaw host. A Center `remind` is
 // injected as an embedded agent run keyed by a runId; the hook events that
 // run produces carry the same runId, so this tracker tells the event hook
 // which events are the injected reminder's own echo and must be swallowed —

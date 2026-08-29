@@ -1,7 +1,7 @@
-// OpenCode event hook → Central forwarding. This file plays the optional
+// OpenCode event hook → Center forwarding. This file plays the optional
 // "translator" role from EYE/_Design Doc/Architecture.md §4.3: it converts OpenCode's raw
 // hook events into the standard EYE event frames the manager forwards to
-// Central. It is imported only by openboss-EYE.ts — never by the manager, and
+// Center. It is imported only by openboss-EYE.ts — never by the manager, and
 // never by a sub-function.
 //
 // Ported from _legacy/opencode/src/events.ts. We decide which events represent
@@ -45,11 +45,11 @@ interface RawEvent {
 export interface EventHookDeps {
   send: SendFrame;
   suppressor: StopSuppressor;
-  /** This plugin's workspace directory, attached to event payloads so Central
+  /** This plugin's workspace directory, attached to event payloads so Center
    *  can route reminders to the plugin that owns each session. */
   directory: string;
   /** SDK session lookup, used to walk the parent chain for active events.
-   *  Optional: when absent, no ancestors are attached (Central falls back
+   *  Optional: when absent, no ancestors are attached (Center falls back
    *  to parentID). */
   getSession?: (id: string) => Promise<OCSession | undefined>;
   reminderTracker?: ReminderTracker;
@@ -57,7 +57,7 @@ export interface EventHookDeps {
 
 // Reminder-echo correlation, single verification slot per session.
 //
-// Central sends a `remind`; the plugin injects it as a USER-role message. That
+// Center sends a `remind`; the plugin injects it as a USER-role message. That
 // injected message fires the same "user sent a message" events as a real user,
 // so the plugin must tell its own echo apart from genuine input. The rule
 // (see the EYE design docs §六):
@@ -310,7 +310,7 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       if (action.kind === "command") {
         // A slash command is both activity (the user is using the session)
         // and a directive: forward both frames.
-        // A numeric /boss command stops the session via Central; suppressing
+        // A numeric /boss command stops the session via Center; suppressing
         // the wrap-up here silences OpenCode's room-abort toast exactly like
         // /boss stop does, so both command families read the same.
         if (action.payload.command === "boss") {
@@ -332,7 +332,7 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
         // stop is an explicit user action (boss_stop tool, /boss stop, or
         // the stop marker). It only means the reply is over — suppress the
         // agent's wrap-up so it can't count as new activity, but do not send
-        // EventStop, so Central never marks the session stopped on its own.
+        // EventStop, so Center never marks the session stopped on its own.
         suppressor.suppress(payload.sessionID);
       }
       if (action.kind === "stop") {
@@ -352,10 +352,10 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       });
       // Best-effort. If the socket is offline the reconnect loop will
       // resync the activity stream via the welcome → re-register cycle
-      // (Central treats reconnecting plugins as a full reset per design).
+      // (Center treats reconnecting plugins as a full reset per design).
       void sent;
     } catch (err) {
-      // A bad event must not bring the plugin down; surface via Central
+      // A bad event must not bring the plugin down; surface via Center
       // error frame later from index.ts when wired, but for now swallow.
       void err;
     }
@@ -393,7 +393,7 @@ async function resolveAncestors(
 }
 
 /** Sessions carry their title in the Session object attached to
- *  session.created/session.updated. Forward it so Central can show the name
+ *  session.created/session.updated. Forward it so Center can show the name
  *  without a slow per-session lookup. Deliberately synchronous: no extra SDK
  *  calls on this hot path. */
 function sessionInfoAction(event: RawEvent): EventAction | undefined {
@@ -449,8 +449,8 @@ async function eventActionFor(
       if (toolName !== undefined && (toolName === "boss" || toolName === "boss_stop" || toolName === "boss_progress"))
         return undefined;
       // A completed tool call is real progress: report it as activity with
-      // tool:true (plus the tool name, so Central exempts the OpenBoss tools
-      // from reviving a stopped session) — Central resets the reminder count
+      // tool:true (plus the tool name, so Center exempts the OpenBoss tools
+      // from reviving a stopped session) — Center resets the reminder count
       // for any tool call, but only a user message or a non-OpenBoss tool
       // call revives. Intermediate pending/running/error states and tool
       // output deltas stay skipped so idle continues accruing while a tool
@@ -502,7 +502,7 @@ async function eventActionFor(
       // A user-initiated abort surfaces as session.error with
       // error.name === "MessageAbortedError" (e.g. OpenCode's abort button /
       // Esc). Any other error (provider auth, output length, API…) is a
-      // system notice: report it so Central can surface it, but the session
+      // system notice: report it so Center can surface it, but the session
       // is still running (it stays plain activity, no abort).
       const props = asRecord(event.properties);
       if (props === undefined) return undefined;
@@ -599,7 +599,7 @@ async function eventActionFor(
       return undefined;
     default:
       // Unknown future event — treat as non-active so we don't spam
-      // Central with phantom activity.
+      // Center with phantom activity.
       return undefined;
   }
 }

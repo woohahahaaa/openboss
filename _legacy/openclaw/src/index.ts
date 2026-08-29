@@ -1,5 +1,5 @@
-// OpenClaw plugin entry for OpenBoss. Connects to the OpenBoss Central watchdog over
-// WebSocket and forwards OpenClaw session activity; routes Central's incoming
+// OpenClaw plugin entry for OpenBoss. Connects to the OpenBoss Center watchdog over
+// WebSocket and forwards OpenClaw session activity; routes Center's incoming
 // oc.* requests back into the OpenClaw plugin runtime.
 //
 // The WebSocket protocol (protocol.ts), WS client (wsclient.ts), state
@@ -51,7 +51,7 @@ import { WsClient } from "./wsclient.js";
 
 export { makeReminderCorrelationTracker } from "./reminder-correlation.js";
 
-const DEFAULT_CENTRAL_PORT = 18799;
+const DEFAULT_CENTER_PORT = 18799;
 const HEARTBEAT_INTERVAL_MS = 12_000;
 const PORT_FILE = join(homedir(), ".openboss", "port");
 const ENV_PORT = "OPENBOSS_PORT";
@@ -114,7 +114,7 @@ function hookOriginFrom(event: unknown): HookOrigin {
 }
 
 // OpenClaw hot-reloads plugins on config change without always disposing the
-// old instance first. Central allows one connection per agent process, so we
+// old instance first. Center allows one connection per agent process, so we
 // share a single WsClient across every plugin instance in this process via
 // globalThis. Later instances reuse the live connection (or its reconnect
 // loop) instead of opening a duplicate.
@@ -139,7 +139,7 @@ const entry = definePluginEntry({
   id: "openclaw-bridge",
   name: "OpenBoss Bridge",
   description:
-    "Connects OpenBoss Central to OpenClaw: reports session activity, " +
+    "Connects OpenBoss Center to OpenClaw: reports session activity, " +
     "injects quiet-session reminders, and aborts stale agent runs.",
   register(api) {
     const bag = new DisposeBag();
@@ -160,7 +160,7 @@ const entry = definePluginEntry({
       throw new Error("openclaw-bridge: failed to establish shared WebSocket");
     }
 
-    // Session activity hooks → Central. OpenClaw hook callbacks are
+    // Session activity hooks → Center. OpenClaw hook callbacks are
     // (event, ctx); agent_runtime hooks (agent_end, subagent_spawned) carry
     // the session correlation on ctx, so it is forwarded too.
     const hooks = createBridgeSessionHooks({
@@ -184,7 +184,7 @@ const entry = definePluginEntry({
     });
 
     // Tools. Factories receive the per-run tool context, which carries the
-    // session key we need for Central routing.
+    // session key we need for Center routing.
     api.registerTool((toolContext) => {
       const ctx = {
         sessionKey: toolContext.sessionKey,
@@ -215,7 +215,7 @@ const toolMetadata: ToolPluginMetadata = {
   id: "openclaw-bridge",
   name: "OpenBoss Bridge",
   description:
-    "Connects OpenBoss Central to OpenClaw: reports session activity, " +
+    "Connects OpenBoss Center to OpenClaw: reports session activity, " +
     "injects quiet-session reminders, and aborts stale agent runs.",
   activation: { onStartup: true },
   configSchema: { type: "object", additionalProperties: false, properties: {} },
@@ -237,7 +237,7 @@ const toolMetadata: ToolPluginMetadata = {
       name: "boss_pause",
       label: "OpenBoss pause",
       description:
-        "Tell OpenBoss Central that this session (and any child sessions it spawned) " +
+        "Tell OpenBoss Center that this session (and any child sessions it spawned) " +
         "are finished or blocked on user input.",
       parameters: { type: "object", properties: {}, additionalProperties: false },
     },
@@ -254,7 +254,7 @@ Object.defineProperty(entry, toolPluginMetadataSymbol, {
 
 export default entry;
 
-/** Build the WS connection and wire Central → OpenClaw frame dispatch. */
+/** Build the WS connection and wire Center → OpenClaw frame dispatch. */
 function wireBridge(api: OpenClawPluginApi, bag: DisposeBag, reminderCorrelation: ReminderCorrelationTracker): WsClient {
   const workspaceDir = api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api));
   const port = discoverPortSync();
@@ -309,7 +309,7 @@ function onSocketOpen(state: BridgeState, ws: WsClient): void {
   if (!ok) state.setOffline();
 }
 
-/** Central → Bridge frame dispatch. */
+/** Center → Bridge frame dispatch. */
 export function wireIncoming(
   ws: WsClient,
   oc: OpenClawAdapter,
@@ -318,7 +318,7 @@ export function wireIncoming(
 ): void {
   // Last executed cooldown deadline per session (unix seconds). Once a remind
   // has been executed for a session, any further remind frame inside the
-  // window (before suppressUntil) is a duplicate and is dropped — a Central
+  // window (before suppressUntil) is a duplicate and is dropped — a Center
   // that lost its own cooldown state must not make the bridge repeat itself.
   const suppressUntilBySession = new Map<string, number>();
 
@@ -505,7 +505,7 @@ function discoverPortSync(): number {
   } catch {
     // File missing or unreadable — fall through.
   }
-  return DEFAULT_CENTRAL_PORT;
+  return DEFAULT_CENTER_PORT;
 }
 
 function readFileSyncPort(): string {

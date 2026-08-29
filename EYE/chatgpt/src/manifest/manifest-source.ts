@@ -11,7 +11,7 @@
 // ~/.codex as the fallback candidate. The payload (a whole codex-plugin
 // folder) lands at <home>/plugins/openboss-eye/ and the marketplace entry is
 // refreshed, exactly where _legacy/chatgpt installed its openboss-eye. restart
-// is deliberately omitted: Central's RestartDeclared only knows opencode and
+// is deliberately omitted: Center's RestartDeclared only knows opencode and
 // openclaw routines, so naming anything else would make the install fail.
 
 import type { ManifestSource } from "./manifest-schema.js";

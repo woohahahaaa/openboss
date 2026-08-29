@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 
 import { FRAME, type Envelope } from "./protocol/protocol.js";
-import { replyUnsupportedCentralCommand } from "./central-capabilities.js";
+import { replyUnsupportedCenterCommand } from "./center-capabilities.js";
 
-test("replyUnsupportedCentralCommand rejects a session snapshot request", () => {
-  // Given: Central asks ChatGPT for a session snapshot it cannot observe.
+test("replyUnsupportedCenterCommand rejects a session snapshot request", () => {
+  // Given: Center asks ChatGPT for a session snapshot it cannot observe.
   const frames: Envelope[] = [];
   const request = {
     type: FRAME.OCSessionGet,
@@ -14,7 +14,7 @@ test("replyUnsupportedCentralCommand rejects a session snapshot request", () => 
   } as const;
 
   // When: the bridge handles the command.
-  replyUnsupportedCentralCommand({
+  replyUnsupportedCenterCommand({
     send: (frame) => {
       frames.push(frame);
       return true;

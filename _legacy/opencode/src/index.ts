@@ -1,5 +1,5 @@
-// OpenCode plugin entry. Connects to the OpenBoss Central watchdog and forwards
-// OpenCode events + tool calls; routes Central's incoming oc.* requests back
+// OpenCode plugin entry. Connects to the OpenBoss Center watchdog and forwards
+// OpenCode events + tool calls; routes Center's incoming oc.* requests back
 // into the OpenCode SDK. @opencode-ai/plugin isn't a runtime dep, so we
 // declare narrow local interfaces for the plugin surface we touch.
 
@@ -46,7 +46,7 @@ import { makeBossPauseTool } from "./tools/boss-pause.js";
 import { makeBossTool } from "./tools/boss.js";
 import { WsClient } from "./wsclient.js";
 
-const DEFAULT_CENTRAL_PORT = 18799;
+const DEFAULT_CENTER_PORT = 18799;
 const HEARTBEAT_INTERVAL_MS = 12_000;
 const PORT_FILE = join(homedir(), ".openboss", "port");
 const ENV_PORT = "OPENBOSS_PORT";
@@ -151,7 +151,7 @@ export default async function OpenBossBridgePlugin(
     reminderTracker,
   });
 
-  // Incoming frames: dispatch each known Central → Bridge type.
+  // Incoming frames: dispatch each known Center → Bridge type.
   wireIncoming(ws, oc, state, reminderTracker);
 
   return {
@@ -199,7 +199,7 @@ export function onSocketOpen(state: BridgeState, ws: Pick<WsClient, "send">): vo
   if (!ok) state.setOffline();
 }
 
-/** Central → Bridge frame dispatch. */
+/** Center → Bridge frame dispatch. */
 export function wireIncoming(
   ws: WsClient,
   oc: OpenCodeAdapter,
@@ -212,7 +212,7 @@ export function wireIncoming(
 
   // Last executed cooldown deadline per session (unix seconds). Once a remind
   // has been executed for a session, any further remind frame inside the
-  // window (before suppressUntil) is a duplicate and is dropped — a Central
+  // window (before suppressUntil) is a duplicate and is dropped — a Center
   // that lost its own cooldown state must not make the bridge repeat itself.
   const suppressUntilBySession = new Map<string, number>();
 
@@ -222,7 +222,7 @@ export function wireIncoming(
     const stored = suppressUntilBySession.get(p.sessionID) ?? 0;
     if (stored > now) {
       // The session is already inside a window in which the bridge executed a
-      // reminder. Extend the deadline if Central carries a later one, then
+      // reminder. Extend the deadline if Center carries a later one, then
       // drop this duplicate.
       if ((p.suppressUntil ?? 0) > stored) {
         suppressUntilBySession.set(p.sessionID, p.suppressUntil ?? stored);
@@ -378,7 +378,7 @@ async function discoverPort(): Promise<number> {
   } catch {
     // File missing or unreadable — fall through.
   }
-  return DEFAULT_CENTRAL_PORT;
+  return DEFAULT_CENTER_PORT;
 }
 
 function parsePort(s: string): number | undefined {

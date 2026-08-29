@@ -16,7 +16,7 @@
 //                            disconnect.
 //   - error{error}         — the action was attempted and failed; `error` is a
 //                            bounded message. The manager wraps it into a
-//                            Central error frame (code "capability.error").
+//                            Center error frame (code "capability.error").
 //
 // The file also carries the shared `MessageView` shape returned by the get-*
 // capabilities.
@@ -192,10 +192,10 @@ export interface CheckAgentMdValue {
   /** True when the file or the start fingerprint is absent. */
   missing: boolean;
   /** SHA-256 (truncated) of the block body on disk, when the block is present.
-   *  Central compares it against the config text's hash — the eye only reports
+   *  Center compares it against the config text's hash — the eye only reports
    *  facts, it never decides drift. */
   hash?: string;
-  /** Full AGENTS.md file content as read from disk, so Central can render a
+  /** Full AGENTS.md file content as read from disk, so Center can render a
    *  read-only preview with the fingerprint block highlighted. Absent for
    *  remote/filesystems the eye cannot read back (missing stays true). */
   content?: string;

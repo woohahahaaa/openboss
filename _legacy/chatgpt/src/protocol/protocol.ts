@@ -1,4 +1,4 @@
-// TypeScript mirror of shared/protocol.md. Keep in sync with central/internal/protocol/protocol.go.
+// TypeScript mirror of shared/protocol.md. Keep in sync with center/internal/protocol/protocol.go.
 
 export const FRAME = {
   Register: 'register',
@@ -190,7 +190,7 @@ export interface RemindPayload {
   text: string;
   requestID: string;
   /** Unix-seconds cooldown deadline: the bridge must not execute another
-   *  reminder for this session before it. Omit when Central sends without a
+   *  reminder for this session before it. Omit when Center sends without a
    *  deadline. */
   suppressUntil?: number;
 }
@@ -225,5 +225,5 @@ export interface ErrorPayload {
 
 /** Convenience: the type of a send function that takes any envelope and
  *  reports whether the underlying socket accepted the frame. The bridge
- *  uses this signature everywhere a frame is forwarded to Central. */
+ *  uses this signature everywhere a frame is forwarded to Center. */
 export type SendFrame = <P>(env: Envelope<P>) => boolean;

@@ -1,6 +1,6 @@
 // Custom tool: `boss_pause`. The agent invokes it when the current task is
 // done or blocked on user input. We forward the call as a
-// FRAME.ToolBossPause to Central so it can evict the session from the
+// FRAME.ToolBossPause to Center so it can evict the session from the
 // activity sheet (and its entire subtree). No arguments.
 
 import { randomUUID } from "node:crypto";
@@ -26,8 +26,8 @@ export function makeBossPauseTool(
     name: "boss_pause",
     label: "OpenBoss pause",
     description:
-      "Tell OpenBoss Central that this session (and any child sessions it " +
-      "spawned) are finished or blocked on user input. Central removes the " +
+      "Tell OpenBoss Center that this session (and any child sessions it " +
+      "spawned) are finished or blocked on user input. Center removes the " +
       "session from the activity sheet; the per-session threshold override " +
       "is preserved so the next rebuild uses the same value.\n" +
       "如无法调用本工具，请在会话中单独发送一行 `boss_pause`（单独一行，前后无其他文字，桥接也识别为暂停；大小写不敏感）。",
@@ -50,7 +50,7 @@ export function makeBossPauseTool(
         payload,
       }, FRAME.BossPauseAck);
       if (ack !== true && (typeof ack === "boolean" || ack.type !== FRAME.BossPauseAck)) {
-        throw new Error("boss: Central did not acknowledge pause");
+        throw new Error("boss: Center did not acknowledge pause");
       }
       suppressor.suppress(sessionID);
       return {

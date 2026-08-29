@@ -1,6 +1,6 @@
 // Custom MCP tool: `boss`. The agent (or user) invokes it with a minute count
 // to set the per-session quiet threshold override. We forward the call as a
-// FRAME.ToolBoss to Central so it can update both the in-memory sheet and
+// FRAME.ToolBoss to Center so it can update both the in-memory sheet and
 // the persistent overrides file. Mirrors EYE/opencode/src/tools/boss.ts,
 // adapted to the WorkBuddy MCP stdio surface.
 
@@ -37,7 +37,7 @@ export function makeBossTool(send: SendFrame): BossToolDefinition {
     description:
       "Set the OpenBoss quiet threshold (in minutes) for the current session. " +
       `Accepts an integer in [${MIN_MINUTES}, ${MAX_MINUTES}]. The override ` +
-      "is persisted by Central and applied to the next quiet-window poll.",
+      "is persisted by Center and applied to the next quiet-window poll.",
     inputSchema: {
       type: "object",
       properties: {
@@ -63,8 +63,8 @@ export function makeBossTool(send: SendFrame): BossToolDefinition {
         payload,
       });
       if (!sent) {
-        // Central is offline; still return ok so the agent's loop isn't
-        // blocked on us — Central's overrides file will be out of sync
+        // Center is offline; still return ok so the agent's loop isn't
+        // blocked on us — Center's overrides file will be out of sync
         // until reconnect, but the next poll cycle will catch up via the
         // regular active-event heartbeat.
       }

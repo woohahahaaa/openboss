@@ -136,7 +136,7 @@ describe("reminder-echo suppression", () => {
     const h = makeHook();
     h.reminderCorrelation.register("S1", "wake up", "run-1");
 
-    // The injected reminder's own outbound events must never reach Central.
+    // The injected reminder's own outbound events must never reach Center.
     await h.call({ runId: "run-1", sessionKey: "S1" }, undefined, "message_sent");
     expect(ofType(h, FRAME.EventActive)).toHaveLength(0);
 

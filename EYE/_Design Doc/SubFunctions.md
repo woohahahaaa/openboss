@@ -47,5 +47,5 @@
 
 | 具体类型 | 代码名称 | 备注 |
 |---|---|---|
-| 发送消息 | send.message | 输入 type + content 两个字段；type 如 stop、reminder、test，可扩展；插件无状态，不记录、不生成内容，central 发什么注入什么 |
+| 发送消息 | send.message | 输入 type + content 两个字段；type 如 stop、reminder、test，可扩展；插件无状态，不记录、不生成内容，center 发什么注入什么 |
 | 停止会话 | send.abort | 终止会话操作 |

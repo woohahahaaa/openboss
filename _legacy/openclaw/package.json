@@ -1,7 +1,7 @@
 {
   "name": "@openboss/openclaw-bridge",
   "version": "0.1.1",
-  "description": "OpenClaw bridge plugin for OpenBoss central watchdog",
+  "description": "OpenClaw bridge plugin for OpenBoss center watchdog",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

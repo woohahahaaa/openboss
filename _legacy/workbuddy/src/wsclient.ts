@@ -1,4 +1,4 @@
-// WebSocket client to Central. Owns the socket lifecycle and exposes
+// WebSocket client to Center. Owns the socket lifecycle and exposes
 // send/on/disconnect. We rely on the runtime's global WebSocket (Node ≥22
 // ships one in undici, Bun ships one natively) so we don't need the `ws`
 // package as a runtime dep — `ws` lives in devDependencies for tooling
@@ -144,7 +144,7 @@ export class WsClient {
     this.ws = ws;
 
     // Handshake guard: a connection that never completes the upgrade (e.g.
-    // Central was mid-restart) fires neither `open` nor `close`, so the
+    // Center was mid-restart) fires neither `open` nor `close`, so the
     // bridge would stay half-open forever. Force a retry.
     const handshakeTimer = setTimeout(() => {
       try {

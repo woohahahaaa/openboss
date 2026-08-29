@@ -1,7 +1,7 @@
 # 进度汇报（boss_progress / 进度提醒）
 
 状态：**设计中**（触发机制已实现一版，随时可调）
-涉及侧：Central（扫描/提醒/存储）、插件 Eye（`boss_progress` 工具上报）、Web（倒计时渲染）。
+涉及侧：Center（扫描/提醒/存储）、插件 Eye（`boss_progress` 工具上报）、Web（倒计时渲染）。
 
 ## 1. 数据模型
 

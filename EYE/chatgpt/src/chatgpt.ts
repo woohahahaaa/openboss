@@ -5,7 +5,7 @@
 //
 //   - listSessions / getSession / resolveSessionName: read Codex's own
 //     conversation index at ~/.codex/session_index.jsonl (the same file its
-//     UI reads), so Central gets real session ids + titles.
+//     UI reads), so Center gets real session ids + titles.
 //   - notify: deliver text OUTSIDE the conversation as a macOS notification.
 //     This is the only delivery channel the host offers, and is what
 //     send.reminder uses — the reminder is visible, never faked.

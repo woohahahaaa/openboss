@@ -4,7 +4,7 @@ export interface UnsupportedCommandReplyOptions {
   readonly send: SendFrame;
 }
 
-export function replyUnsupportedCentralCommand(
+export function replyUnsupportedCenterCommand(
   opts: UnsupportedCommandReplyOptions,
   env: Envelope,
 ): void {

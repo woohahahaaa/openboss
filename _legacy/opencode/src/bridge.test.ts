@@ -895,11 +895,11 @@ describe("pause suppression", () => {
     const failedSuppressor = makePauseSuppressor(now);
     const failedTool = makeBossPauseTool(
       async () => {
-        throw new Error("central unavailable");
+        throw new Error("center unavailable");
       },
       failedSuppressor,
     );
-    await expect(failedTool.execute({}, { sessionID: "S2" })).rejects.toThrow("central unavailable");
+    await expect(failedTool.execute({}, { sessionID: "S2" })).rejects.toThrow("center unavailable");
     expect(failedSuppressor.isSuppressed("S2")).toBe(false);
   });
 

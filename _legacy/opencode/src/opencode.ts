@@ -1,8 +1,8 @@
-// Thin wrapper around @opencode-ai/sdk for the calls Central asks us to make.
+// Thin wrapper around @opencode-ai/sdk for the calls Center asks us to make.
 // We use the generated client (typed) rather than rolling our own fetch — the
 // SDK is what OpenCode itself ships, so wire format drift stays OpenCode's
 // problem. The `throwOnError: true` flag is passed so a non-2xx response
-// surfaces as a thrown Error we can convert into a Central-facing error
+// surfaces as a thrown Error we can convert into a Center-facing error
 // frame.
 
 import type { OpencodeClient } from "@opencode-ai/sdk/client";

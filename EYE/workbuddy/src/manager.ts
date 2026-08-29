@@ -1,15 +1,15 @@
-// EYE manager — host-agnostic Central communication and orchestration
+// EYE manager — host-agnostic Center communication and orchestration
 // (EYE/_Design Doc/Architecture.md §4.2). Canonical _source copy; every agent package gets
 // a build-time copy at the same relative position as its sub-function/ dir.
 //
 // Responsibilities:
-//   - Connect to Central over a minimal injectable WebSocket interface (the
+//   - Connect to Center over a minimal injectable WebSocket interface (the
 //     host passes its socket; no host SDK is imported here).
 //   - Register EYE identity on open, maintain heartbeat + exponential-backoff
 //     reconnect, and mark offline/online on socket transitions.
-//   - Receive Central commands and route them to the fixed sub-function
+//   - Receive Center commands and route them to the fixed sub-function
 //     files via fixed relative imports.
-//   - Forward host standard events to Central.
+//   - Forward host standard events to Center.
 //   - Request/response matching by id correlation, with timeout, cancel
 //     (disconnect), confirm (ack/reply frames) and idempotency (recent
 //     response replay + reminder cooldown + pending-request dedupe).
@@ -84,7 +84,7 @@ const RECONNECT_INITIAL_MS = 500;
 const RECONNECT_MAX_MS = 30_000;
 /** WebSocket.OPEN as a number — the only readyState we treat as sendable. */
 const EYE_SOCKET_OPEN = 1;
-/** Replay window for an executed Central command (idempotent re-delivery). */
+/** Replay window for an executed Center command (idempotent re-delivery). */
 const COMMAND_DEDUPE_TTL_MS = 5_000;
 /** Bounded memory guard for the command-response replay cache. */
 const COMMAND_DEDUPE_MAX = 256;
@@ -157,7 +157,7 @@ export interface EyeIdentity {
   eyeStartedAtMs: number;
   eyeID: string;
   agent: string;
-  /** Plugin family name, "EYE" — mirrors protocol.go Name; Central's
+  /** Plugin family name, "EYE" — mirrors protocol.go Name; Center's
    *  compatibility gate keys on it (name equal + version >= minCompatible). */
   name: string;
   version: string;
@@ -183,9 +183,9 @@ export interface EyeManagerOptions {
   /** Host-provided socket factory; called on every (re)connect attempt. */
   createSocket: EyeSocketFactory;
   identity: EyeIdentity;
-  /** Central auth token read from ~/.openboss/central-token. Carried on the
+  /** Center auth token read from ~/.openboss/center-token. Carried on the
    *  Register frame as payload.token; empty/absent when the host could not
-   *  read the file (Central rejects and the plugin retries). */
+   *  read the file (Center rejects and the plugin retries). */
   authToken?: string;
   /** Heartbeat cadence. Default 12s. */
   heartbeatIntervalMs?: number;
@@ -262,7 +262,7 @@ function wireRoute<In, Out>(route: WireRoute<In, Out>): WireRoute<unknown, unkno
 }
 
 /**
- * Central → EYE wire commands, mapped onto the five capabilities. Built per
+ * Center → EYE wire commands, mapped onto the five capabilities. Built per
  * instance because the ack frames carry the instance's eyeInstanceID.
  * `In` is the CAPABILITY input type (the wire payload is read inside toInput).
  */
@@ -704,7 +704,7 @@ export class EyeManager {
   private readonly suppressUntilBySession = new Map<string, number>();
   /** Session → consecutive reminder counter inside the window (policy). */
   private readonly reminderCountBySession = new Map<string, { count: number; windowStart: number }>();
-  /** Envelope id → last response (idempotent replay of Central commands). */
+  /** Envelope id → last response (idempotent replay of Center commands). */
   private readonly recentResponses = new Map<string, { env: Envelope; expiresAt: number }>();
   private lastPruneAt = 0;
 
@@ -735,7 +735,7 @@ export class EyeManager {
 
   // --- lifecycle -----------------------------------------------------------
 
-  /** Connect to Central, register, and start the heartbeat. */
+  /** Connect to Center, register, and start the heartbeat. */
   start(): void {
     this.transport.start();
     this.startHeartbeat();
@@ -753,12 +753,12 @@ export class EyeManager {
     this.transport.disconnect();
   }
 
-  /** Low-level envelope send to Central (used by host tools). */
+  /** Low-level envelope send to Center (used by host tools). */
   send<P>(env: Envelope<P>): boolean {
     return this.transport.send<P>(env);
   }
 
-  /** Correlated request/response against Central. */
+  /** Correlated request/response against Center. */
   request<P>(
     env: Envelope<P> & { id: string },
     responseType: FrameType,
@@ -767,7 +767,7 @@ export class EyeManager {
     return this.transport.request<P>(env, responseType, timeoutMs);
   }
 
-  /** Forward a host standard event frame to Central. */
+  /** Forward a host standard event frame to Center. */
   emit<P>(type: FrameType, payload: P): boolean {
     if (type === FRAME.EventActive) {
       const active = payload as ActivePayload;
@@ -780,7 +780,7 @@ export class EyeManager {
 
   /**
    * Invoke a capability by its fixed name (Debug.md §3). Used by hosts/tools
-   * that need a capability Central has no wire frame for yet (e.g.
+   * that need a capability Center has no wire frame for yet (e.g.
    * get.user_message / get.agent_message). Returns the raw ActionResult.
    */
   async route(capabilityName: string, input: unknown): Promise<ActionResult<unknown>> {
@@ -862,7 +862,7 @@ export class EyeManager {
       nonce: identity.nonce,
       startedAtUnixMs: identity.startedAtUnixMs,
       // by_host pairing needs no process identity: every openboss-EYE of a
-      // host shares one hostID and Central collapses them into one group, so
+      // host shares one hostID and Center collapses them into one group, so
       // PID-bearing fields are omitted entirely (by_host never reports them).
       ...(identity.groupingMode === "by_host"
         ? {}
@@ -873,7 +873,7 @@ export class EyeManager {
             agentProcessPID: identity.agentProcessPID,
           }),
       // Only carry the token when the host actually read one; a missing file
-      // must NOT fabricate a value (Central rejects mismatches and the plugin
+      // must NOT fabricate a value (Center rejects mismatches and the plugin
       // retries with a real token).
       ...(authToken !== undefined && authToken.length > 0 ? { token: authToken } : {}),
     };
@@ -935,7 +935,7 @@ export class EyeManager {
           const p = env.payload as SendMessagePayload;
           if (p.type === REMINDER_TYPE) {
             this.noteReminderExecuted(p.sessionID);
-            // Persist the cooldown deadline carried by Central so a duplicate
+            // Persist the cooldown deadline carried by Center so a duplicate
             // remind inside the window is dropped (not re-executed or replayed).
             const deadline = (p.extend?.suppressUntil as number | undefined) ?? 0;
             const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
@@ -947,7 +947,7 @@ export class EyeManager {
         return;
       }
     }
-    // No wire route: report unsupported for a command Central might expect a
+    // No wire route: report unsupported for a command Center might expect a
     // receipt for; never fake success.
     this.debugEmit({
       event: "route.unsupported",
@@ -1030,8 +1030,8 @@ export class EyeManager {
   }
 
   /** Reminder policy: cooldown window (suppressUntil per session) + a
-   *  consecutive-reminder counter. Central's own cooldown state must not make
-   *  the host repeat itself; a lost Central must not loop reminders forever.
+   *  consecutive-reminder counter. Center's own cooldown state must not make
+   *  the host repeat itself; a lost Center must not loop reminders forever.
    *  Only reminder-typed send.message frames reach this gate (dispatchCommand
    *  checks the type first); the cooldown deadline rides in extend. */
   private reminderPolicy(env: Envelope): "execute" | "drop-duplicate" | "drop-counter" {
@@ -1040,7 +1040,7 @@ export class EyeManager {
     const suppressUntil = (p.extend?.suppressUntil as number | undefined) ?? 0;
     const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
     if (stored > now) {
-      // Inside an executed window: extend the deadline if Central carries a
+      // Inside an executed window: extend the deadline if Center carries a
       // later one, then drop this duplicate.
       if (suppressUntil > stored) {
         this.suppressUntilBySession.set(p.sessionID, suppressUntil);

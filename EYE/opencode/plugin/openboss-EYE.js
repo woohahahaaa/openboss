@@ -2029,7 +2029,7 @@ function pairByHost() {
 
 // src/tools/boss-stop.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-var BOSS_STOP_DESCRIPTION = "Tell OpenBoss Central that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Central removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
+var BOSS_STOP_DESCRIPTION = "Tell OpenBoss Center that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Center removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
 ` + "如无法调用本工具，请在会话中单独发送一行 `boss_stop`（单独一行，前后无其他文字，插件也识别为停止；大小写不敏感）。";
 function buildBossStopPayload(sessionID, directory, worktree) {
   return {
@@ -2058,7 +2058,7 @@ async function requestWithRetry(request, env, responseType) {
       const ack = await request(env, responseType);
       if (ack.type === FRAME.BossStopAck)
         return;
-      lastError = new Error("Central did not acknowledge stop");
+      lastError = new Error("Center did not acknowledge stop");
     } catch (err) {
       lastError = err;
     }
@@ -2066,7 +2066,7 @@ async function requestWithRetry(request, env, responseType) {
       await new Promise((resolve) => setTimeout(resolve, RETRY_BASE_MS * 2 ** attempt));
     }
   }
-  throw lastError instanceof Error ? new Error(`boss: Central unreachable (${lastError.message}); retry later or send a standalone line "boss_stop"`) : new Error("boss: Central unreachable");
+  throw lastError instanceof Error ? new Error(`boss: Center unreachable (${lastError.message}); retry later or send a standalone line "boss_stop"`) : new Error("boss: Center unreachable");
 }
 function nonEmpty(v) {
   return v !== undefined && v.length > 0;
@@ -2085,7 +2085,7 @@ function makeBossStopTool(request, suppressor) {
 }
 
 // src/tools/boss-progress.ts
-var BOSS_PROGRESS_DESCRIPTION = "Report your own estimate of the current task's progress to OpenBoss " + "Central. Call this proactively while a long-running task is in progress, " + "roughly every few minutes or whenever the estimate changes materially. " + "Arguments: progressPercent (0..100, how complete the task is) and " + "remainingSeconds (your estimate of how much time is left); Central shows " + "both next to the session so the user sees live progress. For quick or " + "simple projects that need no progress tracking, call with noProgress: " + "true instead (progressPercent/remainingSeconds are then ignored): " + "nothing is displayed, and Central will simply ask you again later " + "whether an update is needed.";
+var BOSS_PROGRESS_DESCRIPTION = "Report your own estimate of the current task's progress to OpenBoss " + "Center. Call this proactively while a long-running task is in progress, " + "roughly every few minutes or whenever the estimate changes materially. " + "Arguments: progressPercent (0..100, how complete the task is) and " + "remainingSeconds (your estimate of how much time is left); Center shows " + "both next to the session so the user sees live progress. For quick or " + "simple projects that need no progress tracking, call with noProgress: " + "true instead (progressPercent/remainingSeconds are then ignored): " + "nothing is displayed, and Center will simply ask you again later " + "whether an update is needed.";
 function parseBossProgressArgs(args) {
   const noProgress = args.noProgress === true || args.noProgress === "true";
   if (noProgress) {
@@ -2145,7 +2145,7 @@ var MIN_MINUTES = 1;
 var MAX_MINUTES = 1440;
 function makeBossTool(send) {
   return {
-    description: "Set the OpenBoss quiet threshold (in minutes) for the current session. " + `Accepts an integer in [${MIN_MINUTES}, ${MAX_MINUTES}]. The override ` + "is persisted by Central and applied to the next quiet-window poll.",
+    description: "Set the OpenBoss quiet threshold (in minutes) for the current session. " + `Accepts an integer in [${MIN_MINUTES}, ${MAX_MINUTES}]. The override ` + "is persisted by Center and applied to the next quiet-window poll.",
     args: {},
     async execute(rawArgs, ctx) {
       const minutes = parseMinutes(rawArgs.minutes);
@@ -2181,9 +2181,9 @@ function parseMinutes(value) {
 var EYE_VERSION = "0.1.2";
 
 // src/openboss-EYE.ts
-var DEFAULT_CENTRAL_PORT = 18799;
+var DEFAULT_CENTER_PORT = 18799;
 var PORT_FILE = join3(homedir3(), ".openboss", "port");
-var TOKEN_FILE = join3(homedir3(), ".openboss", "central-token");
+var TOKEN_FILE = join3(homedir3(), ".openboss", "center-token");
 var ENV_PORT = "OPENBOSS_PORT";
 var ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 var AGENT_NAME = "opencode";
@@ -2202,7 +2202,7 @@ var ABILITIES = [
 async function OpenBossEyePlugin(input) {
   const bag = new DisposeBag;
   const port = await discoverPort();
-  const authToken = readCentralToken();
+  const authToken = readCenterToken();
   const wsURL = `ws://127.0.0.1:${port}/eye`;
   const registration = createEyeRegistrationIdentity(pairByHost());
   const identity = {
@@ -2316,7 +2316,7 @@ async function discoverPort() {
     if (parsed !== undefined)
       return parsed;
   } catch {}
-  return DEFAULT_CENTRAL_PORT;
+  return DEFAULT_CENTER_PORT;
 }
 function parsePort(s) {
   const n = Number.parseInt(s, 10);
@@ -2324,7 +2324,7 @@ function parsePort(s) {
     return;
   return n;
 }
-function readCentralToken() {
+function readCenterToken() {
   try {
     const raw = readFileSync4(TOKEN_FILE, "utf8").trim();
     return raw;

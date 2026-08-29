@@ -1,4 +1,4 @@
-// TypeScript mirror of central/internal/protocol/protocol.go. Keep in sync.
+// TypeScript mirror of center/internal/protocol/protocol.go. Keep in sync.
 //
 // This file is the canonical EYE copy. The OpenCode package gets a build-time
 // copy (see EYE/opencode/scripts/sync-source.ts) so package-internal relative
@@ -11,7 +11,7 @@
 // option) and never changes any existing frame type.
 
 export const FRAME = {
-  // EYE → Central
+  // EYE → Center
   Register: "register",
   Heartbeat: "heartbeat",
   Unregister: "unregister",
@@ -36,10 +36,10 @@ export const FRAME = {
   AgentMdSetAck: "agent.md.set.ack",
   AgentMdCheckAck: "agent.md.check.ack",
   Error: "error",
-  // EYE → Central diagnostic (Debug.md §4) — additive, opt-in.
+  // EYE → Center diagnostic (Debug.md §4) — additive, opt-in.
   DebugInfo: "debug.info",
 
-  // Central → EYE
+  // Center → EYE
   Welcome: "welcome",
   SendMessage: "send.message",
   Abort: "abort",
@@ -72,7 +72,7 @@ export interface RegisterPayload {
   eyeID: string;
   agent?: string;
   /** Plugin family name, "EYE". Mirrors protocol.go Name string `json:"name"`.
-   *  Central's compatibility gate accepts the connection only when this
+   *  Center's compatibility gate accepts the connection only when this
    *  equals the compatible name and version >= minCompatible
    *  (EYE/compatible/compatible.json). */
   name: string;
@@ -88,9 +88,9 @@ export interface RegisterPayload {
   parentProcessId?: number;
   startedAtUnixMs?: number;
   agentProcessPID?: number;
-  /** Central auth token (~/.openboss/central-token). Mirrors protocol.go
+  /** Center auth token (~/.openboss/center-token). Mirrors protocol.go
    *  Token string `json:"token,omitempty"`. Absent when the plugin could not
-   *  read the token file — Central rejects the connection in that case. */
+   *  read the token file — Center rejects the connection in that case. */
   token?: string;
 }
 
@@ -119,7 +119,7 @@ export interface ActivePayload {
   user?: boolean;
   /** True when the AI message contained a tool call. Resets the reminder count; revives a stopped session unless toolName is an OpenBoss tool. */
   tool?: boolean;
-  /** Invoked tool's name, when known, so Central can exempt the OpenBoss tools (boss/boss_stop/boss_progress) from reviving a stopped session. */
+  /** Invoked tool's name, when known, so Center can exempt the OpenBoss tools (boss/boss_stop/boss_progress) from reviving a stopped session. */
   toolName?: string;
 }
 
@@ -207,7 +207,7 @@ export interface BossProgressToolPayload {
   progressPercent: number;
   /** The agent's own estimate of remaining time, in seconds. */
   remainingSeconds: number;
-  /** True for quick/simple projects: skip progress tracking. Central keeps
+  /** True for quick/simple projects: skip progress tracking. Center keeps
    *  nothing to display but still restarts the periodic reminder clock. */
   noProgress?: boolean;
   directory?: string;
@@ -289,13 +289,13 @@ export interface RemindPayload {
 /** Mirror of protocol.go SendMessagePayload (send.message). */
 export interface SendMessagePayload {
   sessionID: string;
-  /** Unique id of this action task; echoed back in the ack so Central knows
+  /** Unique id of this action task; echoed back in the ack so Center knows
    *  which task (and of which type) was executed. */
   taskID: string;
   /** Message type: reminder, stop, test, ... (extensible). */
   type: string;
   /** The message content to inject; the plugin never records or generates
-   *  it, Central sends the full content on every call. */
+   *  it, Center sends the full content on every call. */
   content: string;
   /** Extra fields that depend on the concrete task type (e.g. suppressUntil
    *  for legacy reminder cooldown). */
@@ -327,7 +327,7 @@ export interface AgentMdSetAckPayload {
   taskID?: string;
 }
 
-/** Central → EYE agent.md.check payload (empty; the eye reports facts only). */
+/** Center → EYE agent.md.check payload (empty; the eye reports facts only). */
 export interface AgentMdCheckInput {}
 
 /** Mirror of protocol.go AgentMdCheckAckPayload (agent.md.check.ack). */
@@ -367,7 +367,7 @@ export interface ErrorPayload {
 }
 
 /**
- * Payload of the EYE → Central "debug.info" frame (design docs/Debug.md §4).
+ * Payload of the EYE → Center "debug.info" frame (design docs/Debug.md §4).
  *
  * Debug data is bounded and sanitized per Debug.md §8: only allow-listed
  * fields, truncated identifiers, bounded detail. Never tokens, credentials,

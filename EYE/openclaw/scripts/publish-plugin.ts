@@ -39,7 +39,7 @@ const PLUGIN_VERSION = EYE_VERSION;
 const pluginPackageJson = {
   name: "@openboss/eye-openclaw",
   version: PLUGIN_VERSION,
-  description: "OpenClaw EYE plugin for OpenBoss central watchdog",
+  description: "OpenClaw EYE plugin for OpenBoss center watchdog",
   type: "module",
   main: "dist/index.js",
   peerDependencies: {
@@ -58,7 +58,7 @@ const pluginDescriptor = {
   id: PLUGIN_ID,
   name: "OpenBoss EYE",
   description:
-    "Connects OpenBoss Central to OpenClaw: reports session activity, " +
+    "Connects OpenBoss Center to OpenClaw: reports session activity, " +
     "injects quiet-session reminders, and aborts stale agent runs.",
   version: PLUGIN_VERSION,
   activation: {

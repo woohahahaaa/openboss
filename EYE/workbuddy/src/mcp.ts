@@ -1,7 +1,7 @@
 // WorkBuddy MCP (Model Context Protocol) stdio server exposing three tools:
 //   - boss:          set the OpenBoss quiet threshold (in minutes) for a session.
-//   - boss_stop:     tell Central the session is done / blocked on user input.
-//   - boss_progress: report the agent's own progress estimate to Central.
+//   - boss_stop:     tell Center the session is done / blocked on user input.
+//   - boss_progress: report the agent's own progress estimate to Center.
 //
 // Ported from _legacy/workbuddy/src/codebuddy-mcp.ts. The protocol is
 // JSON-RPC 2.0 over stdio, implemented inline rather than via
@@ -21,10 +21,10 @@ export interface McpServerOptions {
    *  plugin entry point, which discovers it from the parent serve command
    *  line; fallback to a placeholder only for host-scoped plugins. */
   sessionID?: string;
-  /** Shared stop suppressor: boss_stop suppresses the session after Central
+  /** Shared stop suppressor: boss_stop suppresses the session after Center
    *  acks, so the wrap-up stream events can't resurrect it. */
   suppressor: StopSuppressor;
-  /** How long to wait for Central to ack a boss_stop before giving up. */
+  /** How long to wait for Center to ack a boss_stop before giving up. */
   stopAckTimeoutMs?: number;
 }
 

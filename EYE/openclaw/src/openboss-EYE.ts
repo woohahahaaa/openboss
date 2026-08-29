@@ -1,19 +1,19 @@
 // OpenClaw EYE plugin entry (EYE/_Design Doc/Architecture.md §4.1). The ONLY runtime entry
 // for the OpenClaw host: registers the plugin with OpenClaw, collects host
 // lifecycle callbacks and raw hook events, converts them via events.ts (the
-// translator role) into standard frames the manager forwards to Central, and
+// translator role) into standard frames the manager forwards to Center, and
 // starts/stops the shared EYE manager.
 //
 // Ported from _legacy/openclaw/src/index.ts (definePluginEntry structure; the
 // entry id "openclaw-eye" keeps the OpenClaw plugins.entries slot stable),
-// with one structural change: the old WsClient + wireIncoming central command
+// with one structural change: the old WsClient + wireIncoming center command
 // dispatch is GONE — the shared EyeManager owns the socket, heartbeat,
-// reconnect and the Central → sub-function command routing (manager.ts).
+// reconnect and the Center → sub-function command routing (manager.ts).
 // openboss-EYE.ts only feeds the manager: hook events go through events.ts →
 // manager.send, and the boss/boss_stop tools send/request via the manager too.
 //
 // OpenClaw hot-reloads plugins on config change without always disposing the
-// old instance first; Central allows one connection per agent (by_host
+// old instance first; Center allows one connection per agent (by_host
 // grouping). We share a single EyeManager + reminder-correlation tracker
 // across every plugin instance in this process via globalThis. Later instances
 // reuse the live connection (or its reconnect loop) instead of opening a
@@ -42,14 +42,14 @@ import { makeBossProgressTool } from "./tools/boss-progress-tool.js";
 import { makeBossTool, type SendFrame } from "./tools/boss.js";
 import { EYE_VERSION } from "./version.js";
 
-const DEFAULT_CENTRAL_PORT = 18799;
+const DEFAULT_CENTER_PORT = 18799;
 const PORT_FILE = join(homedir(), ".openboss", "port");
-const TOKEN_FILE = join(homedir(), ".openboss", "central-token");
+const TOKEN_FILE = join(homedir(), ".openboss", "center-token");
 const ENV_PORT = "OPENBOSS_PORT";
 /** Enable sanitized debug.info emission: OPENBOSS_EYE_DEBUG=1 */
 const ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 const AGENT_NAME = "openclaw";
-/** Plugin family name — Central's compatibility gate keys on it (protocol.go
+/** Plugin family name — Center's compatibility gate keys on it (protocol.go
  *  RegisterPayload.Name, EYE/compatible/compatible.json). */
 const EYE_NAME = "EYE";
 const ABILITIES = [
@@ -64,7 +64,7 @@ const ABILITIES = [
 ] as const;
 
 // OpenClaw hot-reloads plugins on config change without always disposing the
-// old instance first. Central allows one connection per agent process, so we
+// old instance first. Center allows one connection per agent process, so we
 // share a single EyeManager (plus the reminder-echo correlation tracker)
 // across every plugin instance in this process via globalThis. Later instances
 // reuse the live manager (or its reconnect loop) instead of opening a
@@ -90,7 +90,7 @@ const entry: OpenClawPluginDefinition = definePluginEntry({
   id: "openclaw-eye",
   name: "OpenBoss EYE",
   description:
-    "Connects OpenBoss Central to OpenClaw: reports session activity, " +
+    "Connects OpenBoss Center to OpenClaw: reports session activity, " +
     "injects quiet-session reminders, and aborts stale agent runs.",
   register(api) {
     const bag = new DisposeBag();
@@ -119,7 +119,7 @@ const entry: OpenClawPluginDefinition = definePluginEntry({
       workspaceDir,
     });
 
-    // Session activity hooks → Central. OpenClaw hook callbacks are
+    // Session activity hooks → Center. OpenClaw hook callbacks are
     // (event, ctx); agent_runtime hooks (agent_end, subagent_spawned) carry
     // the session correlation on ctx, so it is forwarded too.
     const handleEvent = makeEventHook({
@@ -142,7 +142,7 @@ const entry: OpenClawPluginDefinition = definePluginEntry({
     });
 
     // Tools. Factories receive the per-run tool context, which carries the
-    // session key we need for Central routing.
+    // session key we need for Center routing.
     api.registerTool((toolContext) => {
       const ctx = {
         sessionKey: toolContext.sessionKey,
@@ -173,7 +173,7 @@ const toolMetadata: ToolPluginMetadata = {
   id: "openclaw-eye",
   name: "OpenBoss EYE",
   description:
-    "Connects OpenBoss Central to OpenClaw: reports session activity, " +
+    "Connects OpenBoss Center to OpenClaw: reports session activity, " +
     "injects quiet-session reminders, and aborts stale agent runs.",
   activation: { onStartup: true },
   configSchema: { type: "object", additionalProperties: false, properties: {} },
@@ -195,7 +195,7 @@ const toolMetadata: ToolPluginMetadata = {
       name: "boss_stop",
       label: "OpenBoss stop",
       description:
-        "Tell OpenBoss Central that this session (and any child sessions it spawned) " +
+        "Tell OpenBoss Center that this session (and any child sessions it spawned) " +
         "are finished or blocked on user input.",
       parameters: { type: "object", properties: {}, additionalProperties: false },
     },
@@ -213,8 +213,8 @@ Object.defineProperty(entry, toolPluginMetadataSymbol, {
 
 export default entry;
 
-/** Build the EYE manager and wire it to Central. The manager owns the socket,
- *  heartbeat, reconnect and Central → sub-function command dispatch; nothing
+/** Build the EYE manager and wire it to Center. The manager owns the socket,
+ *  heartbeat, reconnect and Center → sub-function command dispatch; nothing
  *  else in this file touches the wire (this is the EYE architecture: manager.ts
  *  is the shared orchestration layer). */
 function wireManager(api: OpenClawPluginApi, _bag: DisposeBag): EyeManager {
@@ -243,7 +243,7 @@ function wireManager(api: OpenClawPluginApi, _bag: DisposeBag): EyeManager {
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
-    authToken: readCentralToken(),
+    authToken: readCenterToken(),
     debug: isDebugEnabled(),
   });
   manager.start();
@@ -323,7 +323,7 @@ function discoverPortSync(): number {
   } catch {
     // File missing or unreadable — fall through.
   }
-  return DEFAULT_CENTRAL_PORT;
+  return DEFAULT_CENTER_PORT;
 }
 
 function parsePort(s: string): number | undefined {
@@ -332,10 +332,10 @@ function parsePort(s: string): number | undefined {
   return n;
 }
 
-/** Read the Central auth token (~/.openboss/central-token). Missing or
+/** Read the Center auth token (~/.openboss/center-token). Missing or
  *  unreadable → empty string (the manager then registers without a token and
- *  Central rejects, so the plugin reconnects later with a real token). */
-function readCentralToken(): string {
+ *  Center rejects, so the plugin reconnects later with a real token). */
+function readCenterToken(): string {
   try {
     return readFileSync(TOKEN_FILE, "utf8").trim();
   } catch (err) {

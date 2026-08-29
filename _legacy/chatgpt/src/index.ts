@@ -4,12 +4,12 @@
 //
 //   --mcp       Spawned by ChatGPT desktop's MCP server config. Runs the
 //                stdio JSON-RPC MCP server; in this mode the process also
-//                owns the Central WebSocket connection.
+//                owns the Center WebSocket connection.
 //
-//   (default)   Standalone smoke test: connect to Central, print each frame
+//   (default)   Standalone smoke test: connect to Center, print each frame
 //                it sees, exit after 2s.
 //
-// In both modes the bridge drives Central through the shared WebSocket
+// In both modes the bridge drives Center through the shared WebSocket
 // protocol the other bridges use. See README.md for setup.
 
 import { readFile } from "node:fs/promises";
@@ -20,7 +20,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { FRAME, type Envelope, type FrameType, type OCSession, type OCRequestGetSession, type OCRequestPromptAsync, type RemindAckPayload, type RemindPayload } from "./protocol/protocol.js";
-import { replyUnsupportedCentralCommand } from "./central-capabilities.js";
+import { replyUnsupportedCenterCommand } from "./center-capabilities.js";
 import { DisposeBag } from "./disposable.js";
 import { BridgeState } from "./state.js";
 import { createBridgeRegistrationIdentity } from "./identity.js";
@@ -30,7 +30,7 @@ import { startMcpServer } from "./chatgpt-mcp.js";
 export const BRIDGE_VERSION = "0.1.0";
 export const AGENT_NAME = "chatgpt";
 
-const DEFAULT_CENTRAL_PORT = 18799;
+const DEFAULT_CENTER_PORT = 18799;
 const HEARTBEAT_INTERVAL_MS = 12_000;
 const PORT_FILE = join(homedir(), ".openboss", "port");
 const ENV_PORT = "OPENBOSS_PORT";
@@ -51,7 +51,7 @@ async function main(): Promise<void> {
     return;
   }
   if (args.includes("--hook")) {
-    // Lifecycle hook mode: forward the hook JSON from stdin to Central over
+    // Lifecycle hook mode: forward the hook JSON from stdin to Center over
     // HTTP and exit. Silent on stdout/stderr — Codex parses hook stdout.
     await runHookForwarder();
     return;
@@ -66,17 +66,17 @@ async function main(): Promise<void> {
 function printUsage(): void {
   process.stdout.write(
     [
-      "boss-bridge — bridge between ChatGPT and OpenBoss Central",
+      "boss-bridge — bridge between ChatGPT and OpenBoss Center",
       "",
       "Usage:",
       "  boss-bridge --mcp        Run as a ChatGPT MCP stdio child (production).",
-      "  boss-bridge              Standalone smoke test: connect to Central, print frames, exit.",
+      "  boss-bridge              Standalone smoke test: connect to Center, print frames, exit.",
       "  boss-bridge --help         Print this message.",
       "",
       `Bridge version: ${BRIDGE_VERSION}`,
       "",
       "Environment:",
-      `  OPENBOSS_PORT=${DEFAULT_CENTRAL_PORT}        Override the Central WebSocket port.`,
+      `  OPENBOSS_PORT=${DEFAULT_CENTER_PORT}        Override the Center WebSocket port.`,
       "",
     ].join("\n"),
   );
@@ -212,7 +212,7 @@ async function runHookForwarder(): Promise<void> {
     const eventName = typeof hook.hook_event_name === "string" ? hook.hook_event_name : "";
     const cwd = typeof hook.cwd === "string" ? hook.cwd : "";
     // Record the active session on every event so the MCP process (a separate
-    // long-lived child) can answer Central's poll: the session stays alive as
+    // long-lived child) can answer Center's poll: the session stays alive as
     // long as hooks keep arriving. Mirrors the codex-plugin-cc session file.
     try {
       const { writeFileSync } = await import("node:fs");
@@ -222,7 +222,7 @@ async function runHookForwarder(): Promise<void> {
     }
     const port = await discoverPort();
   // Direct path for /boss N and boss_pause: the command runs through
-    // Central's HTTP API, so it works without the agent calling an MCP tool
+    // Center's HTTP API, so it works without the agent calling an MCP tool
     // (no permission prompt). The tool remains for agents that prefer it.
     if (eventName === "UserPromptSubmit") {
       const promptText = typeof hook.prompt === "string" ? hook.prompt : "";
@@ -258,7 +258,7 @@ async function runHookForwarder(): Promise<void> {
       signal: AbortSignal.timeout(3_000),
     });
   } catch {
-    // Central offline or unreachable: the agent must never be blocked by a
+    // Center offline or unreachable: the agent must never be blocked by a
     // failed hook forward, so swallow everything and exit cleanly.
   }
 }
@@ -314,7 +314,7 @@ async function resolveSessionName(sessionID: string): Promise<string> {
 function onSocketOpen(state: BridgeState, ws: WsClient): void {
   // The desktop app spawns one bridge per conversation (MCP child) plus our
   // daemon, so process.pid would report a fresh PID per session. Report the
-  // ChatGPT main process PID instead so Central groups every session bridge
+  // ChatGPT main process PID instead so Center groups every session bridge
   // under a single process — same approach as the WorkBuddy bridge.
   const mainPid = chatgptMainPid();
   const payload = {
@@ -342,7 +342,7 @@ function onSocketOpen(state: BridgeState, ws: WsClient): void {
 }
 
 // Resolve the ChatGPT desktop GUI process id: the one true "main process"
-// every bridge instance should register as, so Central groups them all.
+// every bridge instance should register as, so Center groups them all.
 // Desktop-spawned MCP children walk their parent chain (self → app-server →
 // GUI); standalone processes (the launchd daemon) fall back to an anchored
 // pgrep whose ^ pattern cannot match the caller's own command line. Never
@@ -393,9 +393,9 @@ function wireIncoming(ws: WsClient, state: BridgeState): void {
     state.setOnline(p.token);
   });
 
-  const unsupported = (env: Envelope): void => replyUnsupportedCentralCommand({ send: (frame) => ws.send(frame) }, env);
+  const unsupported = (env: Envelope): void => replyUnsupportedCenterCommand({ send: (frame) => ws.send(frame) }, env);
 
-  // Central polls every sheet session; answer "alive" for the session the
+  // Center polls every sheet session; answer "alive" for the session the
   // hooks most recently touched or any session Codex still tracks in its
   // index, so switching between conversations never prunes the others.
   ws.on(FRAME.OCSessionGet, (env) => {
@@ -423,7 +423,7 @@ function wireIncoming(ws: WsClient, state: BridgeState): void {
   ws.on(FRAME.OCSessionList, unsupported);
   // ChatGPT exposes no control-plane to push a message into the desktop
   // conversation; surface reminders as a macOS notification instead, and
-  // acknowledge so Central records a successful delivery.
+  // acknowledge so Center records a successful delivery.
   ws.on(FRAME.Remind, (env) => {
     const p = env.payload as RemindPayload;
     void (async () => {
@@ -476,7 +476,7 @@ async function applyCommandShortcuts(port: number, sessionID: string, promptText
       signal: AbortSignal.timeout(3_000),
     });
   } catch {
-    // Central unreachable: the hook forward below still reports the event.
+    // Center unreachable: the hook forward below still reports the event.
   }
 }
 
@@ -512,7 +512,7 @@ async function discoverPort(): Promise<number> {
   } catch {
     // Fall through to default.
   }
-  return DEFAULT_CENTRAL_PORT;
+  return DEFAULT_CENTER_PORT;
 }
 
 function parsePort(s: string): number | undefined {

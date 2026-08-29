@@ -1,7 +1,7 @@
-// OpenClaw plugin hooks → Central forwarding. This file plays the optional
+// OpenClaw plugin hooks → Center forwarding. This file plays the optional
 // "translator" role from EYE/_Design Doc/Architecture.md §4.3: it converts OpenClaw's raw
 // hook events into the standard EYE event frames the manager forwards to
-// Central. It is imported only by openboss-EYE.ts — never by the manager, and
+// Center. It is imported only by openboss-EYE.ts — never by the manager, and
 // never by a sub-function.
 //
 // Ported from _legacy/openclaw/src/events.ts, with the transport swapped from
@@ -66,7 +66,7 @@ export interface HookCtx {
 export interface EventHookDeps {
   send: SendFrame;
   suppressor: StopSuppressor;
-  /** Attached to event payloads so Central can route reminders to the
+  /** Attached to event payloads so Center can route reminders to the
    *  plugin that owns each session. */
   directory: string;
   reminderCorrelation: ReminderCorrelationTracker;
@@ -125,7 +125,7 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
       }
 
       if (action.kind === "command") {
-        // A numeric /boss command stops via Central; suppress the wrap-up so
+        // A numeric /boss command stops via Center; suppress the wrap-up so
         // its abort toast reads exactly like /boss stop.
         if (action.payload.command === "boss") {
           suppressor.suppress(payload.sessionID);

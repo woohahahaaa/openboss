@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // validate.mjs — format validator for EYE/compatible/compatible.json
-// (the Central compatibility contract's source-of-truth file).
+// (the Center compatibility contract's source-of-truth file).
 //
 //   bun run validate.mjs [path]
 //

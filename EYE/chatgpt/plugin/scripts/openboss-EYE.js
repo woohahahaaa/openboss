@@ -158,7 +158,7 @@ var FRAME = {
 };
 
 // src/tools/boss-progress.ts
-var BOSS_PROGRESS_DESCRIPTION = "Report your own estimate of the current task's progress to OpenBoss " + "Central. Call this proactively while a long-running task is in progress, " + "roughly every few minutes or whenever the estimate changes materially. " + "Arguments: progressPercent (0..100, how complete the task is) and " + "remainingSeconds (your estimate of how much time is left); Central shows " + "both next to the session so the user sees live progress. For quick or " + "simple projects that need no progress tracking, call with noProgress: " + "true instead (progressPercent/remainingSeconds are then ignored): " + "nothing is displayed, and Central will simply ask you again later " + "whether an update is needed.";
+var BOSS_PROGRESS_DESCRIPTION = "Report your own estimate of the current task's progress to OpenBoss " + "Center. Call this proactively while a long-running task is in progress, " + "roughly every few minutes or whenever the estimate changes materially. " + "Arguments: progressPercent (0..100, how complete the task is) and " + "remainingSeconds (your estimate of how much time is left); Center shows " + "both next to the session so the user sees live progress. For quick or " + "simple projects that need no progress tracking, call with noProgress: " + "true instead (progressPercent/remainingSeconds are then ignored): " + "nothing is displayed, and Center will simply ask you again later " + "whether an update is needed.";
 function parseBossProgressArgs(args) {
   const noProgress = args.noProgress === true || args.noProgress === "true";
   if (noProgress) {
@@ -193,7 +193,7 @@ var PROTOCOL_VERSION = "2024-11-05";
 var SERVER_INFO = { name: "openboss-eye", version: "0.1.0" };
 var TOOL_BOSS = {
   name: "boss",
-  description: "Set the OpenBoss quiet threshold (in minutes) for the current session. " + "Accepts an integer in [1, 1440]. The override is persisted by Central " + `and applied to the next quiet-window poll.
+  description: "Set the OpenBoss quiet threshold (in minutes) for the current session. " + "Accepts an integer in [1, 1440]. The override is persisted by Center " + `and applied to the next quiet-window poll.
 ` + "USER SHORTCUT: if the user types '/boss <N>' or 'boss <N>' (e.g. '/boss 30'), " + "interpret that as a request to call this tool with minutes=N.",
   inputSchema: {
     type: "object",
@@ -211,7 +211,7 @@ var TOOL_BOSS = {
 };
 var TOOL_BOSS_STOP = {
   name: "boss_stop",
-  description: "Tell OpenBoss Central that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Central removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
+  description: "Tell OpenBoss Center that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Center removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
 ` + "USER SHORTCUT: if the user types 'boss_stop' alone on a line, " + "interpret that as a request to call this tool with no arguments.",
   inputSchema: {
     type: "object",
@@ -392,7 +392,7 @@ async function handleBossStop(send, request, timeoutMs) {
   }, FRAME.BossStopAck, timeoutMs);
   const acked = ack !== undefined && ack.type === FRAME.BossStopAck;
   if (!acked) {
-    throw new Error("boss: Central did not acknowledge stop");
+    throw new Error("boss: Center did not acknowledge stop");
   }
   return { content: [{ type: "text", text: "boss: stopped" }] };
 }
@@ -590,9 +590,9 @@ import { readFile } from "node:fs/promises";
 import { readFileSync as readFileSync2 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { join as join2 } from "node:path";
-var DEFAULT_CENTRAL_PORT = 18799;
+var DEFAULT_CENTER_PORT = 18799;
 var PORT_FILE = join2(homedir2(), ".openboss", "port");
-var TOKEN_FILE = join2(homedir2(), ".openboss", "central-token");
+var TOKEN_FILE = join2(homedir2(), ".openboss", "center-token");
 var ENV_PORT = "OPENBOSS_PORT";
 var ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 function toEyeSocket(ws) {
@@ -637,7 +637,7 @@ function toEyeSocket(ws) {
 function isDebugEnabled() {
   return process.env[ENV_DEBUG] === "1";
 }
-function readCentralToken() {
+function readCenterToken() {
   try {
     return readFileSync2(TOKEN_FILE, "utf8").trim();
   } catch (err) {
@@ -658,7 +658,7 @@ async function discoverPort() {
     if (parsed !== undefined)
       return parsed;
   } catch {}
-  return DEFAULT_CENTRAL_PORT;
+  return DEFAULT_CENTER_PORT;
 }
 function parsePort(s) {
   const n = Number.parseInt(s, 10);
@@ -1965,7 +1965,7 @@ async function main() {
 }
 function printUsage() {
   process.stdout.write([
-    "openboss-EYE — ChatGPT/Codex EYE plugin for OpenBoss Central",
+    "openboss-EYE — ChatGPT/Codex EYE plugin for OpenBoss Center",
     "",
     "Usage:",
     "  openboss-EYE --mcp          Run as the ChatGPT MCP stdio child (production).",
@@ -1976,7 +1976,7 @@ function printUsage() {
     `EYE version: ${EYE_VERSION}`,
     "",
     "Environment:",
-    `  OPENBOSS_PORT              Override the Central WebSocket port (default 18799).`,
+    `  OPENBOSS_PORT              Override the Center WebSocket port (default 18799).`,
     `  OPENBOSS_EYE_DEBUG=1        Enable sanitized debug.info frames.`,
     `  ${ENV_DIRECTORY}            Override the reported workspace directory.`
   ].join(`
@@ -2009,7 +2009,7 @@ async function runMcp() {
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
-    authToken: readCentralToken(),
+    authToken: readCenterToken(),
     debug: isDebugEnabled()
   });
   bag.add(() => manager.stop("eye-dispose"));
@@ -2037,7 +2037,7 @@ async function runHookForwarder() {
   const forwarder = makeHookForwarder({
     port,
     agent: AGENT_NAME,
-    token: readCentralToken(),
+    token: readCenterToken(),
     resolveSessionName: (id) => adapter.resolveSessionName(id)
   });
   try {
@@ -2073,7 +2073,7 @@ async function runCommand(args) {
 ` : `boss: quiet threshold set to ${shortcut.minutes}min
 `);
   } catch {
-    process.stderr.write(`boss: Central unreachable
+    process.stderr.write(`boss: Center unreachable
 `);
     process.exitCode = 1;
   }
@@ -2102,7 +2102,7 @@ async function runSmoke() {
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
-    authToken: readCentralToken(),
+    authToken: readCenterToken(),
     debug: isDebugEnabled(),
     onStatusChange: (status) => {
       if (status === "online") {

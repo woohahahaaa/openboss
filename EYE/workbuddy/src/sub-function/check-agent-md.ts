@@ -2,7 +2,7 @@
 // read the opencode global AGENTS.md and report whether the
 // [openboss]:start..end fingerprint block is missing, plus its body hash when
 // present. The eye reports facts only — whether the block drifted from the
-// configured text is Central's judgement, never this plugin's.
+// configured text is Center's judgement, never this plugin's.
 
 import { readFileSync } from "node:fs";
 import type {
@@ -43,7 +43,7 @@ export async function checkAgentMd(
       return { status: "ok", value: { path: target, missing: true } };
     }
     // A left-over start marker without a complete block (half fingerprint)
-    // is mismatch, not missing: central renders it as the orange warning.
+    // is mismatch, not missing: center renders it as the orange warning.
     if (!blockBounds(text, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER).ok) {
       if (text.includes(AGENT_MD_START_MARKER)) {
         return { status: "ok", value: { path: target, missing: false, hash: "", content: text } };

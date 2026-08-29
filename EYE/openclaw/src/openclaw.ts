@@ -5,7 +5,7 @@
 // via the harness run abort.
 //
 // OpenClaw sessions are addressed by `sessionKey` (e.g. `agent:main:direct:
-// peer-xxx`). We treat that key as the OpenBoss `sessionID` — Central only ever
+// peer-xxx`). We treat that key as the OpenBoss `sessionID` — Center only ever
 // handles it as an opaque string.
 //
 // Ported from _legacy/openclaw/src/openclaw.ts, shaped like the EYE OpenCode

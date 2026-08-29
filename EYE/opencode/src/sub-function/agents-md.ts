@@ -1,6 +1,6 @@
 // Shared AGENTS.md fingerprint-block logic for the set.agent_md /
 // check.agent_md capabilities (set-agentMd). Mirrored 1:1 in
-// central/internal/installer/apply.go (applyAgentMdBlock / stripAgentMdBlock /
+// center/internal/installer/apply.go (applyAgentMdBlock / stripAgentMdBlock /
 // blockLines / normalizeBlock) — both sides must agree on the marker format
 // and the inject semantics, so any change here MUST be duplicated there and
 // verified against the same fixture cases.

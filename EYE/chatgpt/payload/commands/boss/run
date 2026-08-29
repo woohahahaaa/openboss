@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # boss — OpenBoss quiet threshold control for the current ChatGPT session.
 # Thin CLI wrapper around the bundled EYE daemon, which posts the override to
-# OpenBoss Central over HTTP (no MCP permission prompt needed).
+# OpenBoss Center over HTTP (no MCP permission prompt needed).
 #
 #   boss <minutes>   set the quiet threshold to N minutes (1..1440)
 #   boss stop       evict the current session from the activity sheet

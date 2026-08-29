@@ -2,7 +2,7 @@
 // inject or replace the [openboss]:start..end fingerprint block at the very
 // top of the opencode global AGENTS.md (~/.config/opencode/AGENTS.md), so
 // every new session knows OpenBoss the moment it starts. The content is
-// passed through from Central — the plugin never generates or records it.
+// passed through from Center — the plugin never generates or records it.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";

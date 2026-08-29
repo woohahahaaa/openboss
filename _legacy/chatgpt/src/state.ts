@@ -1,10 +1,10 @@
 // Pure-data runtime state for the Bridge. Holds everything the WebSocket
 // client and frame handlers need to reach for: the OpenCode runtime inputs
-// we were started with, the discovered Central port, the bridge identity, the
-// welcome token Central sent us, and the current connection status.
+// we were started with, the discovered Center port, the bridge identity, the
+// welcome token Center sent us, and the current connection status.
 //
 // No I/O lives here. The wsclient mutates `connection` when the socket opens
-// or drops; frame handlers mutate `token` when Central welcomes us; the
+// or drops; frame handlers mutate `token` when Center welcomes us; the
 // register-payload builder reads everything else at handshake time.
 
 export type ConnectionStatus = "connecting" | "online" | "offline";
@@ -20,13 +20,13 @@ export interface RuntimeConfig {
   projectID?: string;
   /** Bridge package version (sent in register.abilities? No — bridgeVersion). */
   bridgeVersion: string;
-  /** Discovered Central port for the WebSocket endpoint. */
+  /** Discovered Center port for the WebSocket endpoint. */
   port: number;
 }
 
 export interface ConnectionInfo {
   status: ConnectionStatus;
-  /** Set once we receive a welcome frame from Central. */
+  /** Set once we receive a welcome frame from Center. */
   token?: string;
   /** Wall-clock timestamp of last successful (re)connect. */
   lastConnectedAt?: number;
@@ -42,7 +42,7 @@ export class BridgeState {
   readonly config: RuntimeConfig;
   readonly identity: BridgeIdentity;
   readonly connection: ConnectionInfo = { status: "connecting" };
-  /** Last (code|message) forwarded to Central — prevents duplicate spam. */
+  /** Last (code|message) forwarded to Center — prevents duplicate spam. */
   lastReportedErrorKey: string | undefined = undefined;
 
   constructor(config: RuntimeConfig, identity: BridgeIdentity) {

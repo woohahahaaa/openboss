@@ -1,6 +1,6 @@
 // Custom tool: `boss`. The agent invokes it with a minute count to
 // set the per-session quiet threshold override. We forward the call as a
-// FRAME.ToolBoss to Central so it can update both the in-memory sheet and
+// FRAME.ToolBoss to Center so it can update both the in-memory sheet and
 // the persistent overrides file.
 //
 // OpenClaw tools are registered via `api.registerTool(toolOrFactory, opts)`.
@@ -52,7 +52,7 @@ export function makeBossTool(
     description:
       "Set the OpenBoss quiet threshold (in minutes) for the current session. " +
       `Accepts an integer in [${MIN_MINUTES}, ${MAX_MINUTES}]. The override ` +
-      "is persisted by Central and applied to the next quiet-window poll.",
+      "is persisted by Center and applied to the next quiet-window poll.",
     parameters: {
       type: "object",
       properties: {
@@ -78,7 +78,7 @@ export function makeBossTool(
         payload,
       });
       if (!sent) {
-        // Central is offline; still return ok so the agent's loop isn't
+        // Center is offline; still return ok so the agent's loop isn't
         // blocked on us — the next poll cycle catches up.
       }
       return {
@@ -90,7 +90,7 @@ export function makeBossTool(
 }
 
 /** sessionKey may be empty on some tool contexts — fall back to workspace
- *  dir so Central still has a target. */
+ *  dir so Center still has a target. */
 export function resolveSessionID(ctx: BossToolContext): string {
   if (ctx.sessionKey !== undefined && ctx.sessionKey.length > 0) return ctx.sessionKey;
   if (ctx.sessionId !== undefined && ctx.sessionId.length > 0) return ctx.sessionId;

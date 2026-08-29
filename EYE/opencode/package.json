@@ -1,7 +1,7 @@
 {
   "name": "@openboss/eye",
   "version": "0.1.0",
-  "description": "OpenCode EYE plugin for OpenBoss central watchdog",
+  "description": "OpenCode EYE plugin for OpenBoss center watchdog",
   "type": "module",
   "main": "plugin/openboss-EYE.js",
   "scripts": {

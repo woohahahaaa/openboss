@@ -4,10 +4,10 @@
 // semantics live here, in one place.
 //
 // The agent invokes it when the current task is done or blocked on user
-// input; we forward FRAME.ToolBossStop to Central (which evicts the session
+// input; we forward FRAME.ToolBossStop to Center (which evicts the session
 // and its subtree from the activity sheet) and then suppress the session so
 // the wrap-up event stream cannot resurrect it. The request is retried with
-// backoff so a stop issued while Central is mid-restart still lands once the
+// backoff so a stop issued while Center is mid-restart still lands once the
 // socket reopens, instead of failing immediately and forcing the text form.
 
 import { randomUUID } from "node:crypto";
@@ -30,14 +30,14 @@ export interface StopSuppressor {
 }
 
 export const BOSS_STOP_DESCRIPTION =
-  "Tell OpenBoss Central that this session (and any child sessions it " +
-  "spawned) are finished or blocked on user input. Central removes the " +
+  "Tell OpenBoss Center that this session (and any child sessions it " +
+  "spawned) are finished or blocked on user input. Center removes the " +
   "session from the activity sheet; the per-session threshold override " +
   "is preserved so the next rebuild uses the same value.\n" +
   "如无法调用本工具，请在会话中单独发送一行 `boss_stop`（单独一行，前后无其他文字，插件也识别为停止；大小写不敏感）。";
 
 /** Build the stop payload; sessionID may be empty on subagent tool contexts
- *  — fall back to the workspace/worktree key so Central still has a target. */
+ *  — fall back to the workspace/worktree key so Center still has a target. */
 export function buildBossStopPayload(
   sessionID: string,
   directory: string | undefined,
@@ -51,7 +51,7 @@ export function buildBossStopPayload(
 }
 
 /** Send ToolBossStop with retry/backoff, then suppress the session so its
- *  wrap-up events cannot resurrect it. Throws when Central stays unreachable. */
+ *  wrap-up events cannot resurrect it. Throws when Center stays unreachable. */
 export async function executeBossStop(
   request: RequestFrame,
   suppressor: StopSuppressor,
@@ -83,7 +83,7 @@ async function requestWithRetry(
     try {
       const ack = await request(env, responseType);
       if (ack.type === FRAME.BossStopAck) return;
-      lastError = new Error("Central did not acknowledge stop");
+      lastError = new Error("Center did not acknowledge stop");
     } catch (err) {
       lastError = err;
     }
@@ -92,8 +92,8 @@ async function requestWithRetry(
     }
   }
   throw lastError instanceof Error
-    ? new Error(`boss: Central unreachable (${lastError.message}); retry later or send a standalone line "boss_stop"`)
-    : new Error("boss: Central unreachable");
+    ? new Error(`boss: Center unreachable (${lastError.message}); retry later or send a standalone line "boss_stop"`)
+    : new Error("boss: Center unreachable");
 }
 
 function nonEmpty(v: string | undefined): v is string {

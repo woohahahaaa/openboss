@@ -1,13 +1,13 @@
-// ChatGPT/Codex hook → Central translator (EYE/_Design Doc/Architecture.md §4.3) plus the
+// ChatGPT/Codex hook → Center translator (EYE/_Design Doc/Architecture.md §4.3) plus the
 // short-lived hook forwarder. Imported only by openboss-EYE.ts — never by the
 // manager, and never by a sub-function.
 //
 // The Codex host has no SSE stream to observe and no WebSocket to push into:
 // it only fires short-lived lifecycle hook processes. Their raw JSON is
-// translated here into the normalized payload Central's own hook ingestion
+// translated here into the normalized payload Center's own hook ingestion
 // endpoint (/api/eye/hook) consumes — the designed path for
-// CodeBuddy/Codex, which lets Central build the activity sheet without any
-// SSE subscription on the plugin side (central/internal/app/app.go). The pure
+// CodeBuddy/Codex, which lets Center build the activity sheet without any
+// SSE subscription on the plugin side (center/internal/app/app.go). The pure
 // functions (parseCodexHook, hookKindOf, parseBossShortcut, hookBody) are the
 // testable translator; makeHookForwarder wires them to I/O.
 
@@ -27,7 +27,7 @@ export interface CodexHookRecord {
   source?: unknown;
   reason?: unknown;
   // EYE identity passthrough (HookSource, protocol.go). Optional — legacy
-  // and unverified hooks fall back to directory/agent binding on Central.
+  // and unverified hooks fall back to directory/agent binding on Center.
   hostID?: unknown;
   eyeID?: unknown;
   sourceEyeID?: unknown;
@@ -93,7 +93,7 @@ export function parseCodexHook(raw: unknown): NormalizedCodexHook {
   };
 }
 
-/** The HTTP body posted to Central's /api/eye/hook?agent=<name>. */
+/** The HTTP body posted to Center's /api/eye/hook?agent=<name>. */
 export function hookBody(hook: NormalizedCodexHook): Record<string, unknown> {
   return {
     hook_event_name: hook.eventName,
@@ -111,7 +111,7 @@ export function hookBody(hook: NormalizedCodexHook): Record<string, unknown> {
   };
 }
 
-/** The sheet semantics Central applies per hook event (app.go's switch). */
+/** The sheet semantics Center applies per hook event (app.go's switch). */
 export type HookKind = "active" | "failure" | "archived" | "unknown";
 
 /** Map a Codex hook event name onto the standard activity vocabulary. */
@@ -151,7 +151,7 @@ export function parseBossShortcut(prompt: string): BossShortcut | undefined {
 }
 
 export interface HookForwarderOptions {
-  /** Discovered Central HTTP/WebSocket port (used for the hook endpoint). */
+  /** Discovered Center HTTP/WebSocket port (used for the hook endpoint). */
   port: number;
   /** Agent query-string value; defaults to "chatgpt". */
   agent?: string;
@@ -161,8 +161,8 @@ export interface HookForwarderOptions {
   resolveSessionName?: (sessionID: string) => Promise<string | undefined>;
   /** Injectable fetch for tests. */
   fetchImpl?: typeof fetch;
-  /** Central auth token (~/.openboss/central-token). Sent as
-   *  Authorization: Bearer on every Central HTTP call; omitted when empty. */
+  /** Center auth token (~/.openboss/center-token). Sent as
+   *  Authorization: Bearer on every Center HTTP call; omitted when empty. */
   token?: string;
 }
 
@@ -171,7 +171,7 @@ export type HookForwarder = (raw: unknown) => Promise<void>;
 const HOOK_TIMEOUT_MS = 3_000;
 
 /** Build the hook forwarder: write session file, apply /boss shortcuts over
- *  HTTP, then report the lifecycle event to Central. NEVER throws — a failed
+ *  HTTP, then report the lifecycle event to Center. NEVER throws — a failed
  *  hook forward must not slow down or block the agent. */
 export function makeHookForwarder(opts: HookForwarderOptions): HookForwarder {
   const agent = opts.agent ?? "chatgpt";
@@ -191,12 +191,12 @@ export function makeHookForwarder(opts: HookForwarderOptions): HookForwarder {
       writeActiveSession(sessionFile, hook.sessionID, hook.cwd);
 
       // Direct path for /boss N and boss_stop: the command runs through
-      // Central's HTTP API, so it works without the agent calling an MCP tool
+      // Center's HTTP API, so it works without the agent calling an MCP tool
       // (no permission prompt). The MCP tools remain for agents that prefer
       // them.
       //
       // A boss shortcut is a monitoring instruction, not user activity: skip
-      // the hook report entirely, so Central neither revives a stopped
+      // the hook report entirely, so Center neither revives a stopped
       // session nor ticks the quiet clock for what is semantically a stop or
       // a threshold change.
       const shortcut = parseBossShortcut(hook.prompt);
@@ -221,7 +221,7 @@ export function makeHookForwarder(opts: HookForwarderOptions): HookForwarder {
         },
       );
     } catch {
-      // Central offline or unreachable: swallow everything and exit cleanly —
+      // Center offline or unreachable: swallow everything and exit cleanly —
       // the agent must never be blocked by a failed hook forward.
     }
   };
@@ -245,7 +245,7 @@ async function applyShortcut(
       signal: AbortSignal.timeout(HOOK_TIMEOUT_MS),
     });
   } catch {
-    // Central unreachable: the hook forward below still reports the event.
+    // Center unreachable: the hook forward below still reports the event.
   }
 }
 

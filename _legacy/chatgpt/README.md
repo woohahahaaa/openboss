@@ -1,7 +1,7 @@
 # OpenBoss Bridge for ChatGPT (macOS desktop)
 
 Connects a running **ChatGPT** desktop session (Codex host) to the **OpenBoss
-Central** watchdog over the same WebSocket protocol the OpenCode, OpenClaw,
+Center** watchdog over the same WebSocket protocol the OpenCode, OpenClaw,
 and WorkBuddy bridges use. Exposes the `boss` / `boss_pause` MCP tools to
 ChatGPT so the user can set quiet-threshold overrides for the current session.
 
@@ -12,7 +12,7 @@ sign-in. Drop the folder, append one TOML block, restart ChatGPT.
 
 ```
 ┌─────────────────┐   ┌─────────────────┐   ┌─────────────────┐
-│  ChatGPT        │   │  boss-bridge    │   │ OpenBoss Central│
+│  ChatGPT        │   │  boss-bridge    │   │ OpenBoss Center│
 │  (Codex host)   │   │  (MCP stdio)    │   │  (watchdog)     │
 │                 │   │                 │   │                 │
 │  MCP stdio ◀────┼───┼─ tools:         │   │                 │
@@ -26,12 +26,12 @@ sign-in. Drop the folder, append one TOML block, restart ChatGPT.
 
 The bridge is an **external Node process** spawned by ChatGPT's Codex host
 from `~/.codex/config.toml` (`[mcp_servers.wogo]`, STDIO transport). It owns
-the WebSocket to Central. Sessions use one stable placeholder ID
+the WebSocket to Center. Sessions use one stable placeholder ID
 (`chatgpt-session`) unless `OPENBOSS_BRIDGE_SESSION_ID` is set per session.
 
 ## Prerequisites
 
-1. **OpenBoss Central is running** (`~/.openboss/port` exists or `OPENBOSS_PORT` is set).
+1. **OpenBoss Center is running** (`~/.openboss/port` exists or `OPENBOSS_PORT` is set).
 2. **ChatGPT desktop (macOS)** with a Codex-enabled session (the app creates
    `~/.codex/config.toml` on first use).
 3. **Node ≥ 20** — the bridge targets ES2022.
@@ -46,7 +46,7 @@ bun run build
 
 # 2. Install via the manifest (copies the bridge, appends the MCP server
 #    block to ~/.codex/config.toml, copies the wogo skill).
-cd ../../central && OPENBOSS_BRIDGE_DIR=../bridge go run ./cmd/install-bridge --agent chatgpt
+cd ../../center && OPENBOSS_BRIDGE_DIR=../bridge go run ./cmd/install-bridge --agent chatgpt
 ```
 
 Or do it by hand: copy `bin/boss-bridge.js` to `~/.codex/boss-bridge/bin/`,
@@ -64,8 +64,8 @@ and **`boss_pause`**.
 
 | Tool          | Args                  | Behavior                                                                                  |
 |---------------|-----------------------|-------------------------------------------------------------------------------------------|
-| `boss`        | `{ minutes: 1..1440 }`| Set the OpenBoss quiet threshold override for the current session. Forwarded to Central.  |
-| `boss_pause`  | none                  | Tell Central the session is done / blocked on user input. Central acks and prunes sheet.  |
+| `boss`        | `{ minutes: 1..1440 }`| Set the OpenBoss quiet threshold override for the current session. Forwarded to Center.  |
+| `boss_pause`  | none                  | Tell Center the session is done / blocked on user input. Center acks and prunes sheet.  |
 
 Both tool descriptions teach the model to treat `/boss <N>`, `boss <N>`, and
 a standalone `boss_pause` line as requests to call the tool.
@@ -73,10 +73,10 @@ a standalone `boss_pause` line as requests to call the tool.
 ### What is NOT supported (ChatGPT bridges only)
 
 ChatGPT exposes no external control-plane API (unlike WorkBuddy's `cbc
---serve`), so Central→bridge frames that need one are answered with
+--serve`), so Center→bridge frames that need one are answered with
 `Error` frames:
 
-| Central frame      | Bridge reply                                          |
+| Center frame      | Bridge reply                                          |
 |--------------------|-------------------------------------------------------|
 | `remind`           | Error "chatgpt bridge does not support remind"        |
 | `abort` / `oc.abort` | Error "chatgpt bridge does not support abort"       |
@@ -106,7 +106,7 @@ bridge/chatgpt/
 │   ├── index.ts             # main entry: --mcp / standalone modes
 │   ├── chatgpt-mcp.ts       # stdio JSON-RPC MCP server (boss, boss_pause)
 │   ├── protocol/protocol.ts # FRAME constants + envelope types
-│   ├── wsclient.ts          # WebSocket client to Central
+│   ├── wsclient.ts          # WebSocket client to Center
 │   ├── state.ts             # BridgeState
 │   └── disposable.ts        # cleanup helper
 └── bin/
@@ -116,7 +116,7 @@ bridge/chatgpt/
 ## Versions
 
 - Bridge: `0.1.0` — first MVP. MCP server exposes `boss`/`boss_pause`;
-  Central-directed remind/abort/oc.* frames answered with Error (no ChatGPT
+  Center-directed remind/abort/oc.* frames answered with Error (no ChatGPT
   control-plane API yet).
 - ChatGPT desktop: Codex-hosted MCP via `~/.codex/config.toml`
   (`[mcp_servers.<name>]` tables, STDIO transport).

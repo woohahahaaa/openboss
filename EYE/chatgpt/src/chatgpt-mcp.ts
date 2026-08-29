@@ -1,6 +1,6 @@
 // Minimal MCP (Model Context Protocol) stdio server exposing two tools:
 //   - boss:        set the OpenBoss quiet threshold (in minutes) for a session.
-//   - boss_stop:  tell Central the session is done / blocked on user input.
+//   - boss_stop:  tell Center the session is done / blocked on user input.
 //
 // We implement the protocol inline rather than depend on
 // @modelcontextprotocol/sdk because the plugin only ships two tools — the
@@ -9,7 +9,7 @@
 //
 // ChatGPT desktop (Codex host) spawns this process as a STDIO MCP child from
 // the plugin's .mcp.json. The same process owns the WebSocket to OpenBoss
-// Central through the shared EYE manager; tool calls translate to frames
+// Center through the shared EYE manager; tool calls translate to frames
 // pushed through it. Ported from _legacy/chatgpt/src/chatgpt-mcp.ts.
 
 import { randomUUID } from "node:crypto";
@@ -29,7 +29,7 @@ export type RequestFrame = <P>(
 export interface McpServerOptions {
   send: SendFrame;
   request: RequestFrame;
-  /** How long to wait for Central to ack a boss_stop before giving up. */
+  /** How long to wait for Center to ack a boss_stop before giving up. */
   stopAckTimeoutMs?: number;
 }
 
@@ -45,7 +45,7 @@ const TOOL_BOSS = {
   name: "boss",
   description:
     "Set the OpenBoss quiet threshold (in minutes) for the current session. " +
-    "Accepts an integer in [1, 1440]. The override is persisted by Central " +
+    "Accepts an integer in [1, 1440]. The override is persisted by Center " +
     "and applied to the next quiet-window poll.\n" +
     "USER SHORTCUT: if the user types '/boss <N>' or 'boss <N>' (e.g. '/boss 30'), " +
     "interpret that as a request to call this tool with minutes=N.",
@@ -67,8 +67,8 @@ const TOOL_BOSS = {
 const TOOL_BOSS_STOP = {
   name: "boss_stop",
   description:
-    "Tell OpenBoss Central that this session (and any child sessions it " +
-    "spawned) are finished or blocked on user input. Central removes the " +
+    "Tell OpenBoss Center that this session (and any child sessions it " +
+    "spawned) are finished or blocked on user input. Center removes the " +
     "session from the activity sheet; the per-session threshold override " +
     "is preserved so the next rebuild uses the same value.\n" +
     "USER SHORTCUT: if the user types 'boss_stop' alone on a line, " +
@@ -249,9 +249,9 @@ async function handleBoss(
   const ts = Math.floor(Date.now() / 1000);
   // ChatGPT exposes no SSE activity stream for the plugin to observe, so a
   // tool call is the only activity signal we can forward. Report it as agent
-  // tool activity (tool=true) first: Central's EnsureFor creates the session
+  // tool activity (tool=true) first: Center's EnsureFor creates the session
   // node in the activity sheet, marking it as a ChatGPT session. The toolName
-  // makes Central classify it as an OpenBoss tool, which never revives a
+  // makes Center classify it as an OpenBoss tool, which never revives a
   // stopped session.
   send({
     type: FRAME.EventActive,
@@ -278,7 +278,7 @@ async function handleBossStop(
   const ts = Math.floor(Date.now() / 1000);
   // Surface the session in the activity sheet before pausing so the stop
   // lands on a visible node (same no-SSE rationale as handleBoss). The
-  // toolName keeps Central from treating the anchor as a revive signal.
+  // toolName keeps Center from treating the anchor as a revive signal.
   send({
     type: FRAME.EventActive,
     ts,
@@ -301,7 +301,7 @@ async function handleBossStop(
   );
   const acked = ack !== undefined && (ack as Envelope<BossStopAckPayload>).type === FRAME.BossStopAck;
   if (!acked) {
-    throw new Error("boss: Central did not acknowledge stop");
+    throw new Error("boss: Center did not acknowledge stop");
   }
   return { content: [{ type: "text", text: "boss: stopped" }] };
 }
@@ -317,7 +317,7 @@ function handleBossProgress(
   const sessionID = resolveActiveSessionID();
   const ts = Math.floor(Date.now() / 1000);
   // Same no-SSE rationale as handleBoss: anchor the session node first, then
-  // report the progress (fire-and-forget, no ack). The toolName keeps Central
+  // report the progress (fire-and-forget, no ack). The toolName keeps Center
   // from treating the anchor as a revive signal.
   send({
     type: FRAME.EventActive,

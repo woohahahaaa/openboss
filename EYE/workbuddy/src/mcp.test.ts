@@ -116,7 +116,7 @@ describe("MCP tool calls", () => {
     expect(result.error.message).toContain("[1, 1440]");
   });
 
-  test("boss_stop requests an ack from Central, suppresses the session and returns stopped", async () => {
+  test("boss_stop requests an ack from Center, suppresses the session and returns stopped", async () => {
     const request = async (env: Envelope, responseType: FrameType): Promise<Envelope> => ({
       type: FRAME.BossStopAck,
       id: env.id,
@@ -133,7 +133,7 @@ describe("MCP tool calls", () => {
     expect(JSON.stringify(lines)).toContain("boss: stopped");
   });
 
-  test("boss_stop surfaces Central's failure instead of faking success", async () => {
+  test("boss_stop surfaces Center's failure instead of faking success", async () => {
     const request = async (): Promise<Envelope> => {
       throw new Error("socket is not open");
     };
@@ -143,7 +143,7 @@ describe("MCP tool calls", () => {
     const lines = await harness.lines();
     const result = JSON.parse(lines[0] as string) as { error: { code: number; message: string } };
     expect(result.error.code).toBe(-32000);
-    expect(result.error.message).toContain("Central unreachable");
+    expect(result.error.message).toContain("Center unreachable");
   });
 
   test("unknown tools are rejected", async () => {

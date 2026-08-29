@@ -1,8 +1,8 @@
 // Reminder correlation tracker for the workbuddy bridge.
 //
-// When Central sends a `remind` frame, we register (sessionID, text) here
+// When Center sends a `remind` frame, we register (sessionID, text) here
 // before injecting the prompt. We then suppress the resulting user-message
-// event from being forwarded as event.active (so Central doesn't see its
+// event from being forwarded as event.active (so Center doesn't see its
 // own reminder bounce back as fresh activity) and suppress the terminal
 // event that closes the reminder round-trip.
 //

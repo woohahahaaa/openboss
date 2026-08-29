@@ -13,7 +13,7 @@ export interface OpenClawHostContext {
   /** Blocks the injected reminder's own echo from counting as real user
    *  activity (_legacy/openclaw/src/reminder-correlation.ts semantics). */
   reminderCorrelation: ReminderCorrelationTracker;
-  /** This host's workspace directory; attached to event payloads so Central
+  /** This host's workspace directory; attached to event payloads so Center
    *  can route reminders to the plugin that owns each session. */
   workspaceDir: string;
 }

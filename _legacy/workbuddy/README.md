@@ -1,6 +1,6 @@
 # OpenBoss Bridge for WorkBuddy
 
-Connects a running **WorkBuddy** session to the **OpenBoss Central** watchdog over
+Connects a running **WorkBuddy** session to the **OpenBoss Center** watchdog over
 the same WebSocket protocol the OpenCode and OpenClaw bridges use. Forwards
 session activity, accepts quiet-session reminders, and aborts stale runs.
 
@@ -11,7 +11,7 @@ sign-in. Drop the folder, edit two JSON files, restart WorkBuddy.
 
 ```
 ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐
-│   WorkBuddy     │  │  boss-bridge    │  │ OpenBoss Central│
+│   WorkBuddy     │  │  boss-bridge    │  │ OpenBoss Center│
 │   (agent)       │  │  (daemon)       │  │  (watchdog)     │
 │                 │  │                 │  │                 │
 │  MCP stdio ◀────┼──┼─ tools:         │  │                 │
@@ -32,13 +32,13 @@ sign-in. Drop the folder, edit two JSON files, restart WorkBuddy.
 ```
 
 The bridge is an **external Node process** started by WorkBuddy's MCP server
-config (`bin/boss-bridge.js --mcp`). It owns the WebSocket to Central and
+config (`bin/boss-bridge.js --mcp`). It owns the WebSocket to Center and
 the HTTP client to WorkBuddy. Sessions are addressed by their WorkBuddy
-`runId`; Central treats that as an opaque sessionID.
+`runId`; Center treats that as an opaque sessionID.
 
 ## Prerequisites
 
-1. **OpenBoss Central is running** (`~/.openboss/port` exists or `OPENBOSS_PORT` is set).
+1. **OpenBoss Center is running** (`~/.openboss/port` exists or `OPENBOSS_PORT` is set).
 2. **WorkBuddy is running with `cbc --serve` reachable** on
    `http://127.0.0.1:8321` (the default). Override with `WOGO_WORKBUDDY_URL`
    if you pinned a different port.
@@ -75,12 +75,12 @@ entry. You should see two new MCP tools available to the agent: **`boss`** and
 
 | Tool          | Args                  | Behavior                                                                                     |
 |---------------|-----------------------|----------------------------------------------------------------------------------------------|
-| `boss`        | `{ minutes: 1..1440 }`| Set the OpenBoss quiet threshold override for the current session. Forwarded to Central.     |
-| `boss_pause`  | none                  | Tell Central the session is done / blocked on user input. Central acks and prunes the sheet. |
+| `boss`        | `{ minutes: 1..1440 }`| Set the OpenBoss quiet threshold override for the current session. Forwarded to Center.     |
+| `boss_pause`  | none                  | Tell Center the session is done / blocked on user input. Center acks and prunes the sheet. |
 
-### Events forwarded to Central
+### Events forwarded to Center
 
-| Trigger on the WorkBuddy SSE stream        | Central frame              |
+| Trigger on the WorkBuddy SSE stream        | Center frame              |
 |--------------------------------------------|----------------------------|
 | User message with text `boss_pause`        | `event.pause`              |
 | User message starting with `/boss <args>`  | `event.command` (`boss`)   |
@@ -89,9 +89,9 @@ entry. You should see two new MCP tools available to the agent: **`boss`** and
 | User message (regular)                     | `event.active` (`user`)    |
 | Assistant message / tool completion        | `event.active`             |
 
-### Commands handled from Central
+### Commands handled from Center
 
-| Central frame      | Bridge action                                                  |
+| Center frame      | Bridge action                                                  |
 |--------------------|----------------------------------------------------------------|
 | `remind`           | POST the reminder text into the run (`/runs/:id/follow-up`)   |
 | `abort`            | DELETE `/runs/:id`                                            |
@@ -122,11 +122,11 @@ bridge/workbuddy/
 │   ├── codebuddy-mcp.ts       # stdio JSON-RPC MCP server (boss, boss_pause)
 │   ├── events.ts              # SSE event → FRAME.Event* classifier
 │   ├── protocol/protocol.ts   # FRAME constants + envelope types
-│   ├── wsclient.ts            # WebSocket client to Central (mirrors openclaw)
+│   ├── wsclient.ts            # WebSocket client to Center (mirrors openclaw)
 │   ├── state.ts               # BridgeState (mirrors openclaw)
 │   ├── disposable.ts          # cleanup helper (mirrors openclaw)
 │   ├── pause-suppressor.ts    # drop post-pause wrap-up events (mirrors openclaw)
-│   ├── reminder-correlation.ts # suppress Central's reminder round-trip
+│   ├── reminder-correlation.ts # suppress Center's reminder round-trip
 │   └── index.ts               # main entry: --mcp / standalone modes
 ├── bin/
 │   └── boss-bridge.js         # bun-bundled output (gitignored, regenerate)

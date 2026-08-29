@@ -1,4 +1,4 @@
-// WebSocket client to Central. Owns the socket lifecycle and exposes
+// WebSocket client to Center. Owns the socket lifecycle and exposes
 // send/on/disconnect. We rely on the runtime's global WebSocket (Node ≥22
 // ships one in undici, Bun ships one natively) so we don't need the `ws`
 // package as a runtime dep — `ws` lives in devDependencies for tooling

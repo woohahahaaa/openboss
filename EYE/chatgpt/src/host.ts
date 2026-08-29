@@ -1,7 +1,7 @@
-// ChatGPT host plumbing shared by the EYE entry's run modes: Central port
+// ChatGPT host plumbing shared by the EYE entry's run modes: Center port
 // discovery, the runtime-WebSocket adapter the manager needs, the debug gate,
 // and ChatGPT main-process detection (so every per-conversation MCP child
-// registers under one process on Central).
+// registers under one process on Center).
 
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -10,9 +10,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { EyeSocket } from "./manager.js";
 
-export const DEFAULT_CENTRAL_PORT = 18799;
+export const DEFAULT_CENTER_PORT = 18799;
 const PORT_FILE = join(homedir(), ".openboss", "port");
-const TOKEN_FILE = join(homedir(), ".openboss", "central-token");
+const TOKEN_FILE = join(homedir(), ".openboss", "center-token");
 const ENV_PORT = "OPENBOSS_PORT";
 const ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 
@@ -63,10 +63,10 @@ export function isDebugEnabled(): boolean {
   return process.env[ENV_DEBUG] === "1";
 }
 
-/** Read the Central auth token (~/.openboss/central-token). Missing or
+/** Read the Center auth token (~/.openboss/center-token). Missing or
  *  unreadable → empty string (the manager then registers without a token and
- *  Central rejects, so the plugin reconnects later with a real token). */
-export async function readCentralToken(): Promise<string> {
+ *  Center rejects, so the plugin reconnects later with a real token). */
+export async function readCenterToken(): Promise<string> {
   try {
     return (await readFile(TOKEN_FILE, "utf8")).trim();
   } catch (err) {
@@ -90,7 +90,7 @@ export async function discoverPort(): Promise<number> {
   } catch {
     // File missing or unreadable — fall through.
   }
-  return DEFAULT_CENTRAL_PORT;
+  return DEFAULT_CENTER_PORT;
 }
 
 function parsePort(s: string): number | undefined {
@@ -100,7 +100,7 @@ function parsePort(s: string): number | undefined {
 }
 
 /** Resolve the ChatGPT desktop GUI process id — the one true "main process"
- *  every plugin instance registers as, so Central groups them all. Never
+ *  every plugin instance registers as, so Center groups them all. Never
  *  cached: the GUI pid changes on app restart. Async so the ppid walk
  *  doesn't block the event loop during MCP startup. */
 export async function chatgptMainPid(): Promise<number> {

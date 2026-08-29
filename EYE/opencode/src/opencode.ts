@@ -69,7 +69,7 @@ export class SdkOpenCodeAdapter implements OpenCodeAdapter {
   async getSession(id: string): Promise<OCSession | undefined> {
     const session = await this.getSessionRaw(id);
     if (session === undefined) return undefined;
-    // Enrich the model from the most recent user message so Central sees the
+    // Enrich the model from the most recent user message so Center sees the
     // model the user was actually chatting with.
     const target = await this.resolveSessionTarget(id);
     if (target === undefined) return session;

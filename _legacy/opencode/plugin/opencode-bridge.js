@@ -724,7 +724,7 @@ function readOrCreateHostID() {
 import { randomUUID as randomUUID2 } from "node:crypto";
 function makeBossPauseTool(request, suppressor) {
   return {
-    description: "Tell OpenBoss Central that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Central removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
+    description: "Tell OpenBoss Center that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Center removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
 ` + "如无法调用本工具，请在会话中单独发送一行 `boss_pause`（单独一行，前后无其他文字，桥接也识别为暂停；大小写不敏感）。",
     args: {},
     async execute(_rawArgs, ctx) {
@@ -742,7 +742,7 @@ function makeBossPauseTool(request, suppressor) {
         payload
       }, FRAME.BossPauseAck);
       if (ack !== true && (typeof ack === "boolean" || ack.type !== FRAME.BossPauseAck)) {
-        throw new Error("boss: Central did not acknowledge pause");
+        throw new Error("boss: Center did not acknowledge pause");
       }
       suppressor.suppress(sessionID);
       return { output: "boss: paused" };
@@ -766,7 +766,7 @@ async function requestWithRetry(request, env, responseType) {
       await new Promise((resolve) => setTimeout(resolve, RETRY_BASE_MS * 2 ** attempt));
     }
   }
-  throw lastError instanceof Error ? new Error(`boss: Central unreachable (${lastError.message}); retry later or send a standalone line "boss_pause"`) : new Error("boss: Central unreachable");
+  throw lastError instanceof Error ? new Error(`boss: Center unreachable (${lastError.message}); retry later or send a standalone line "boss_pause"`) : new Error("boss: Center unreachable");
 }
 function resolveSessionID(ctx) {
   if (ctx.sessionID !== undefined && ctx.sessionID.length > 0)
@@ -782,7 +782,7 @@ var MIN_MINUTES = 1;
 var MAX_MINUTES = 1440;
 function makeBossTool(send) {
   return {
-    description: "Set the OpenBoss quiet threshold (in minutes) for the current session. " + `Accepts an integer in [${MIN_MINUTES}, ${MAX_MINUTES}]. The override ` + "is persisted by Central and applied to the next quiet-window poll.",
+    description: "Set the OpenBoss quiet threshold (in minutes) for the current session. " + `Accepts an integer in [${MIN_MINUTES}, ${MAX_MINUTES}]. The override ` + "is persisted by Center and applied to the next quiet-window poll.",
     args: {},
     async execute(rawArgs, ctx) {
       const minutes = parseMinutes(rawArgs.minutes);
@@ -978,7 +978,7 @@ class WsClient {
 }
 
 // src/index.ts
-var DEFAULT_CENTRAL_PORT = 18799;
+var DEFAULT_CENTER_PORT = 18799;
 var HEARTBEAT_INTERVAL_MS = 12000;
 var PORT_FILE = join2(homedir2(), ".openboss", "port");
 var ENV_PORT = "OPENBOSS_PORT";
@@ -1223,7 +1223,7 @@ async function discoverPort() {
     if (parsed !== undefined)
       return parsed;
   } catch {}
-  return DEFAULT_CENTRAL_PORT;
+  return DEFAULT_CENTER_PORT;
 }
 function parsePort(s) {
   const n = Number.parseInt(s, 10);

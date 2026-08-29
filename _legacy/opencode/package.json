@@ -1,7 +1,7 @@
 {
   "name": "@openboss/bridge",
   "version": "0.1.2",
-  "description": "OpenCode bridge plugin for OpenBoss central watchdog",
+  "description": "OpenCode bridge plugin for OpenBoss center watchdog",
   "type": "module",
   "main": "plugin/opencode-bridge.js",
   "scripts": {

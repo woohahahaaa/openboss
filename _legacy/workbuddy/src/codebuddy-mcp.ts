@@ -1,6 +1,6 @@
 // Minimal MCP (Model Context Protocol) stdio server exposing two tools:
 //   - boss:        set the OpenBoss quiet threshold (in minutes) for a session.
-//   - boss_pause:  tell Central the session is done / blocked on user input.
+//   - boss_pause:  tell Center the session is done / blocked on user input.
 //
 // We implement the protocol inline rather than depend on @modelcontextprotocol/sdk
 // because the bridge only ships two tools — the dependency cost outweighs the
@@ -22,7 +22,7 @@ export interface McpServerOptions {
    *  bridge entry point, which discovers it from the parent serve command
    *  line; fallback to a placeholder only for host-scoped bridges. */
   sessionID?: string;
-  /** How long to wait for Central to ack a boss_pause before giving up. */
+  /** How long to wait for Center to ack a boss_pause before giving up. */
   pauseAckTimeoutMs?: number;
 }
 
@@ -48,7 +48,7 @@ const TOOL_BOSS = {
   name: "boss",
   description:
     "Set the OpenBoss quiet threshold (in minutes) for the current session. " +
-    "Accepts an integer in [1, 1440]. The override is persisted by Central " +
+    "Accepts an integer in [1, 1440]. The override is persisted by Center " +
     "and applied to the next quiet-window poll.",
   inputSchema: {
     type: "object",
@@ -68,8 +68,8 @@ const TOOL_BOSS = {
 const TOOL_BOSS_PAUSE = {
   name: "boss_pause",
   description:
-    "Tell OpenBoss Central that this session (and any child sessions it " +
-    "spawned) are finished or blocked on user input. Central removes the " +
+    "Tell OpenBoss Center that this session (and any child sessions it " +
+    "spawned) are finished or blocked on user input. Center removes the " +
     "session from the activity sheet; the per-session threshold override " +
     "is preserved so the next rebuild uses the same value.\n" +
     "如无法调用本工具，请在会话中单独发送一行 `boss_pause`（单独一行，前后无其他文字，桥接也识别为暂停；大小写不敏感）。",
@@ -255,7 +255,7 @@ async function handleBossPause(
   );
   const acked = typeof ack === "object" && ack !== null && (ack as Envelope<BossPauseAckPayload>).type === FRAME.BossPauseAck;
   if (!acked) {
-    throw new Error("boss: Central did not acknowledge pause");
+    throw new Error("boss: Center did not acknowledge pause");
   }
   return { content: [{ type: "text", text: "boss: paused" }] };
 }

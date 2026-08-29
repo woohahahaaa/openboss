@@ -53,7 +53,7 @@ export class FakeSocket implements EyeSocket {
     this.emit("open", { type: "open" });
   }
 
-  /** Simulate an incoming envelope from Central. */
+  /** Simulate an incoming envelope from Center. */
   receive(env: unknown): void {
     this.emit("message", { type: "message", data: JSON.stringify(env) });
   }

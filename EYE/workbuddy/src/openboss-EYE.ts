@@ -5,16 +5,16 @@
 // plugin config (payload/.mcp.json + payload/hooks/hooks.json):
 //
 //   --mcp     Spawned by WorkBuddy's MCP server config. Owns the WebSocket to
-//             Central (via the shared manager), subscribes to the run's SSE
+//             Center (via the shared manager), subscribes to the run's SSE
 //             stream and translates its events through events.ts (the
 //             translator role) into standard frames, and serves the boss /
 //             boss_stop MCP tools over stdio.
 //   --hook    Lifecycle hook mode: reads one hook JSON from stdin and
-//             forwards it to Central over HTTP. Must stay silent on
+//             forwards it to Center over HTTP. Must stay silent on
 //             stdout/stderr — CodeBuddy parses hook stdout as decision output.
 //   (default) Standalone smoke test: connect, register, print frames, exit.
 //
-// Host-specific ONLY: everything Central-communication lives in the copied
+// Host-specific ONLY: everything Center-communication lives in the copied
 // manager.ts; everything WorkBuddy-specific (HTTP adapter, SSE translator,
 // MCP tools, process discovery) lives here and in its sibling host modules.
 
@@ -40,16 +40,16 @@ import { startMcpServer } from "./mcp.js";
 import { EYE_VERSION } from "./version.js";
 
 export const AGENT_NAME = "workbuddy";
-/** Plugin family name — Central's compatibility gate keys on it (protocol.go
+/** Plugin family name — Center's compatibility gate keys on it (protocol.go
  *  RegisterPayload.Name, EYE/compatible/compatible.json). */
 const EYE_NAME = "EYE";
 
-const DEFAULT_CENTRAL_PORT = 18799;
+const DEFAULT_CENTER_PORT = 18799;
 const DEFAULT_WORKBUDDY_PORT = 8321;
 const DEFAULT_WORKBUDDY_HOST = "127.0.0.1";
 const HEARTBEAT_INTERVAL_MS = 12_000;
 const PORT_FILE = join(homedir(), ".openboss", "port");
-const TOKEN_FILE = join(homedir(), ".openboss", "central-token");
+const TOKEN_FILE = join(homedir(), ".openboss", "center-token");
 const ENV_PORT = "OPENBOSS_PORT";
 const ENV_WORKBUDDY_URL = "OPENBOSS_WORKBUDDY_URL";
 /** Enable sanitized debug.info emission: OPENBOSS_EYE_DEBUG=1 */
@@ -77,7 +77,7 @@ async function main(): Promise<void> {
   }
   if (args.includes("--hook")) {
     // Lifecycle hook mode: read the hook JSON from stdin, forward it to
-    // Central over HTTP, and exit. Must stay silent on stdout/stderr —
+    // Center over HTTP, and exit. Must stay silent on stdout/stderr —
     // CodeBuddy parses hook stdout as decision output.
     await runHookForwarder();
     return;
@@ -92,17 +92,17 @@ async function main(): Promise<void> {
 function printUsage(): void {
   process.stdout.write(
     [
-      "openboss-EYE — WorkBuddy EYE plugin for OpenBoss Central",
+      "openboss-EYE — WorkBuddy EYE plugin for OpenBoss Center",
       "",
       "Usage:",
       "  openboss-EYE --mcp        Run as a workbuddy MCP stdio child (production).",
-      "  openboss-EYE              Standalone smoke test: connect to Central, print frames, exit.",
+      "  openboss-EYE              Standalone smoke test: connect to Center, print frames, exit.",
       "  openboss-EYE --help       Print this message.",
       "",
       `EYE version: ${EYE_VERSION}`,
       "",
       "Environment:",
-      `  OPENBOSS_PORT=${DEFAULT_CENTRAL_PORT}        Override the Central WebSocket port.`,
+      `  OPENBOSS_PORT=${DEFAULT_CENTER_PORT}        Override the Center WebSocket port.`,
       `  OPENBOSS_WORKBUDDY_URL=http://127.0.0.1:8321 Override the workbuddy control plane URL.`,
       "",
     ].join("\n"),
@@ -149,7 +149,7 @@ async function runPlugin(): Promise<void> {
   const directory = process.env["OPENBOSS_EYE_DIRECTORY"] ?? process.cwd();
 
   // The manager owns the socket lifecycle, heartbeat, reconnect and the
-  // routing of every Central command to the six sub-functions. The host only
+  // routing of every Center command to the six sub-functions. The host only
   // supplies a socket factory over its runtime WebSocket.
   const registration = createEyeRegistrationIdentity(pairByHost());
   const mainPid = discoverMainProcessPid();
@@ -170,7 +170,7 @@ async function runPlugin(): Promise<void> {
     nonce: randomUUID(),
     // WorkBuddy spawns one plugin per session, so process.pid would report a
     // fresh PID per session. Report the WorkBuddy main process PID instead so
-    // Central groups every session under a single process.
+    // Center groups every session under a single process.
     agentProcessPID: mainPid,
     eyeProcessId: mainPid,
     parentProcessId: mainPid,
@@ -180,7 +180,7 @@ async function runPlugin(): Promise<void> {
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
-    authToken: readCentralToken(),
+    authToken: readCenterToken(),
     debug: isDebugEnabled(),
   });
   bag.add(() => manager.stop("plugin-dispose"));
@@ -227,7 +227,7 @@ async function runPlugin(): Promise<void> {
   bag.add(() => clearInterval(heartbeat));
 
   // Subscribe to the plugin's own run so its activity (and reminder echoes)
-  // flow to Central.
+  // flow to Center.
   const sessionID = discoverSessionID();
   if (sessionID !== "workbuddy-session" && sessionID.length > 0) {
     void subscribeRun(sessionID);
@@ -236,7 +236,7 @@ async function runPlugin(): Promise<void> {
     // flag, so the command-line probe falls back to the placeholder. Ask
     // the get-session-info sub-function for the freshest on-disk session
     // and subscribe to that, so user activity (text + tools) reaches
-    // Central from the very first message.
+    // Center from the very first message.
     void discoverLatestActiveSession().then((candidate) => {
       if (candidate === undefined) return;
       void subscribeRun(candidate.id);
@@ -258,7 +258,7 @@ async function runPlugin(): Promise<void> {
 
   // The MCP server reads stdin/stdout. The same process owns both the
   // WebSocket and the MCP JSON-RPC channel; tool calls translate to
-  // envelopes the manager pushes to Central.
+  // envelopes the manager pushes to Center.
   const server = startMcpServer({
     send: (env) => manager.send(env),
     request: (env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs),
@@ -304,7 +304,7 @@ async function runStandalone(): Promise<void> {
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
-    authToken: readCentralToken(),
+    authToken: readCenterToken(),
   });
   manager.start();
   process.stderr.write(`[openboss-EYE] standalone: registered, exiting after 2s\n`);
@@ -332,7 +332,7 @@ async function runHookForwarder(): Promise<void> {
     const sessionID = typeof hook.session_id === "string" ? hook.session_id : "";
     if (sessionID === "") return;
     const port = await discoverPort();
-    const token = readCentralToken();
+    const token = readCenterToken();
     const authHeaders: Record<string, string> = { "content-type": "application/json" };
     if (token.length > 0) authHeaders["Authorization"] = `Bearer ${token}`;
     const stringify = (v: unknown): string => {
@@ -364,7 +364,7 @@ async function runHookForwarder(): Promise<void> {
       signal: AbortSignal.timeout(3_000),
     });
   } catch {
-    // Central offline or unreachable: the agent must never be blocked by a
+    // Center offline or unreachable: the agent must never be blocked by a
     // failed hook forward, so swallow everything and exit cleanly.
   }
 }
@@ -452,7 +452,7 @@ async function discoverPort(): Promise<number> {
   } catch {
     // File missing or unreadable — fall through.
   }
-  return DEFAULT_CENTRAL_PORT;
+  return DEFAULT_CENTER_PORT;
 }
 
 function parsePort(s: string): number | undefined {
@@ -461,10 +461,10 @@ function parsePort(s: string): number | undefined {
   return n;
 }
 
-/** Read the Central auth token (~/.openboss/central-token). Missing or
+/** Read the Center auth token (~/.openboss/center-token). Missing or
  *  unreadable → empty string (the manager then registers without a token and
- *  Central rejects, so the plugin reconnects later with a real token). */
-function readCentralToken(): string {
+ *  Center rejects, so the plugin reconnects later with a real token). */
+function readCenterToken(): string {
   try {
     return readFileSync(TOKEN_FILE, "utf8").trim();
   } catch (err) {

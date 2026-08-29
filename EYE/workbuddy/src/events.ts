@@ -1,11 +1,11 @@
-// WorkBuddy SSE event → Central frame translation. This file plays the
+// WorkBuddy SSE event → Center frame translation. This file plays the
 // optional "translator" role from EYE/_Design Doc/Architecture.md §4.3: it converts the
 // raw SSE events WorkBuddy streams on /api/v1/runs/:runId/stream into the
-// standard EYE event frames the manager forwards to Central. It is imported
+// standard EYE event frames the manager forwards to Center. It is imported
 // only by openboss-EYE.ts — never by the manager, and never by a sub-function.
 //
 // Ported from _legacy/workbuddy/src/events.ts plus its reminder-correlation
-// tracker. Run id maps 1:1 to the WOGO sessionID; Central treats it as an
+// tracker. Run id maps 1:1 to the WOGO sessionID; Center treats it as an
 // opaque key. The reminder correlation stops the plugin from telling its own
 // injected reminder apart from genuine user input: a `send.message` typed
 // "reminder" registers its exact text for the run, and the matching echo event
@@ -91,7 +91,7 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
 
   const type = str(event.type);
 
-  // Terminal events report facts to Central. They never mutate the run.
+  // Terminal events report facts to Center. They never mutate the run.
   if (type === "run.completed" || type === "run.finished" || type === "run.done") {
     return { kind: "idle", payload: { sessionID: runID } };
   }
@@ -165,12 +165,12 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
     return { kind: "active", payload: { sessionID: runID } };
   }
 
-  // Tool call completed — activity, with the `tool` flag so Central can
-  // reset the reminder count. The tool name rides along so Central exempts
+  // Tool call completed — activity, with the `tool` flag so Center can
+  // reset the reminder count. The tool name rides along so Center exempts
   // the OpenBoss tools (boss/boss_stop/boss_progress): they report on the
   // monitoring itself and must not revive a stopped session. When the tool is
   // one of ours we stay silent (the tool's own frame already reported to
-  // Central), so a stopped session stays stopped.
+  // Center), so a stopped session stays stopped.
   if (type === "tool.completed" || type === "tool.done") {
     const toolName = toolNameOf(event.tool);
     if (toolName !== undefined && (toolName === "boss" || toolName === "boss_stop" || toolName === "boss_progress")) {
@@ -194,7 +194,7 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
       : undefined;
   }
 
-  // Idle / status events are not forwarded — Central only cares about
+  // Idle / status events are not forwarded — Center only cares about
   // transitions, not steady state.
   if (
     type === "session.idle" ||
@@ -357,7 +357,7 @@ function waitingStatusLabel(event: RawRunEvent): string | undefined {
 // Stream line handler (the plugin's handleStreamLine from index.ts)
 // ---------------------------------------------------------------------------
 
-/** The manager's emit surface — envelopes flow to Central. */
+/** The manager's emit surface — envelopes flow to Center. */
 export type StreamEmit = <P>(env: Envelope<P>) => boolean;
 
 export interface StreamLineContext {
@@ -365,7 +365,7 @@ export interface StreamLineContext {
   suppressor: StopSuppressor;
   reminderTracker: ReminderCorrelationTracker;
   /** This plugin's workspace directory, attached to event payloads so
-   *  Central can route reminders to the plugin that owns each session. */
+   *  Center can route reminders to the plugin that owns each session. */
   directory: string;
 }
 
