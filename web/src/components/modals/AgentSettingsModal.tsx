@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { DownloadIcon } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
+import { Button } from '@/components/Button';
 import {
     fetchPluginDetail,
     installPlugin,
@@ -347,65 +348,65 @@ export function AgentSettingsModal({
                 )}
                 {/* Restart / terminate in the bottom-right, reinstall bottom-left. */}
                 <div className="wg-agp-detail-footer wg-agp-detail-footer-split">
-                    <button
-                        type="button"
-                        className="wg-btn primary"
+                    <Button
+                        size="sm"
+                        variant="primary"
                         onClick={() => setShowWizard(true)}
-                        aria-label={`重新安装 ${agent} 插件`}
+                        ariaLabel={`重新安装 ${agent} 插件`}
                     >
                         重新安装
-                    </button>
+                    </Button>
                     <div className="wg-agp-actions">
                         {!isRemote && canRestart && (
-                            <button
-                                type="button"
-                                className="wg-agp-action"
+                            <Button
+                                size="sm"
+                                variant="default"
                                 disabled={operateBusy !== null || processes.length === 0}
                                 onClick={() => void handleOperate('restart')}
                             >
                                 {operateBusy === 'restart' ? '…' : '重启'}
-                            </button>
+                            </Button>
                         )}
                         {!isRemote && canTerminate && (
-                            <button
-                                type="button"
-                                className="wg-agp-action wg-agp-danger"
+                            <Button
+                                size="sm"
+                                variant="danger"
                                 disabled={operateBusy !== null || processes.length === 0}
                                 onClick={() => void handleOperate('terminate')}
                             >
                                 {operateBusy === 'terminate' ? '…' : '终止'}
-                            </button>
+                            </Button>
                         )}
                         {!isRemote && installed && (
-                            <button
-                                type="button"
-                                className="wg-agp-action"
+                            <Button
+                                size="sm"
+                                variant="default"
                                 disabled={uninstallBusy}
                                 onClick={() => void handleUninstall()}
                             >
                                 {uninstallBusy ? '卸载中…' : '卸载'}
-                            </button>
+                            </Button>
                         )}
-                        <button
-                            type="button"
-                            className="wg-agp-action"
+                        <Button
+                            size="sm"
+                            variant="default"
                             disabled={updateBusy}
                             onClick={() => void handleUpdate()}
                         >
                             {updateBusy ? '更新中…' : '更新版本'}
-                        </button>
+                        </Button>
                     </div>
                 </div>
                 {added && (
                     <div className="wg-agp-remove-row">
-                        <button
-                            type="button"
-                            className="wg-btn"
+                        <Button
+                            size="sm"
+                            variant="default"
                             disabled={removing}
                             onClick={() => void handleRemove()}
                         >
                             {removing ? '移除中…' : '从侧边栏移除'}
-                        </button>
+                        </Button>
                     </div>
                 )}
             </div>
@@ -418,12 +419,20 @@ export function AgentSettingsModal({
                 </div>
                 {reinstallMode === 'choose' && (
                     <div className="wg-agp-chooser">
-                        <button type="button" className="wg-btn primary" onClick={startAuto}>
+                        <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={startAuto}
+                        >
                             自动安装
-                        </button>
-                        <button type="button" className="wg-btn" onClick={() => setReinstallMode('manual')}>
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="default"
+                            onClick={() => setReinstallMode('manual')}
+                        >
                             手动安装
-                        </button>
+                        </Button>
                     </div>
                 )}
                 {reinstallMode === 'auto' && (
@@ -438,14 +447,15 @@ export function AgentSettingsModal({
                 )}
                 {reinstallMode === 'manual' && (
                     <div className="wg-agp-manual">
-                        <button
-                            type="button"
-                            className="wg-btn primary"
+                        <Button
+                            size="sm"
+                            variant="primary"
                             disabled={downloadBusy}
                             onClick={downloadJs}
+                            icon={<DownloadIcon className="size-4" />}
                         >
-                            <DownloadIcon className="size-4" /> 下载 eye js
-                        </button>
+                            下载 eye js
+                        </Button>
                         {downloadBusy && <div className="wg-agp-loading">下载中…</div>}
                         {downloadResult && (
                             <div className={`wg-agp-msg ${downloadResult.ok ? 'ok' : 'err'}`}>
@@ -472,14 +482,14 @@ export function AgentSettingsModal({
                             </div>
                             <div className="wg-agp-row-right">
                                 <span className="wg-agp-actions">
-                                    <button
-                                        type="button"
-                                        className="wg-agp-action"
+                                    <Button
+                                        size="sm"
+                                        variant="default"
                                         onClick={() => openDetail()}
-                                        aria-label={`查看 ${agent} 插件详情`}
+                                        ariaLabel={`查看 ${agent} 插件详情`}
                                     >
                                         详情
-                                    </button>
+                                    </Button>
                                 </span>
                             </div>
                         </div>
@@ -497,47 +507,47 @@ export function AgentSettingsModal({
                                 {versionFor(p) && (
                                     <span className="wg-agp-version">{versionFor(p)}</span>
                                 )}
-<span className="wg-agp-actions">
-                                    <button
-                                        type="button"
-                                        className="wg-agp-action wg-agp-danger"
+                                <span className="wg-agp-actions">
+                                    <Button
+                                        size="sm"
+                                        variant="danger"
                                         disabled={controlBusy === p.pid}
                                         onClick={() => void handleProcessControl(p, 'kill')}
-                                        aria-label={`终止 ${p.agent} PID ${p.pid} 进程`}
+                                        ariaLabel={`终止 ${p.agent} PID ${p.pid} 进程`}
                                     >
                                         {controlBusy === p.pid ? '…' : '终止'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className="wg-agp-action"
+                                    </Button>
+                                    <Button
+                                        size="sm"
+                                        variant="default"
                                         disabled={controlBusy === p.pid}
                                         onClick={() => void handleProcessControl(p, 'restart')}
-                                        aria-label={`重启 ${p.agent} PID ${p.pid} 进程`}
+                                        ariaLabel={`重启 ${p.agent} PID ${p.pid} 进程`}
                                     >
                                         重启
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className="wg-agp-action"
+                                    </Button>
+                                    <Button
+                                        size="sm"
+                                        variant="default"
                                         onClick={() => openDetail(p)}
-                                        aria-label={`查看 ${p.agent} PID ${p.pid} 详情`}
+                                        ariaLabel={`查看 ${p.agent} PID ${p.pid} 详情`}
                                     >
                                         详情
-                                    </button>
+                                    </Button>
                                 </span>
                             </div>
                         </div>
                     ))
                 )}
                 <div className="wg-agp-list-footer">
-                    <button
-                        type="button"
-                        className="wg-btn primary"
+                    <Button
+                        size="sm"
+                        variant="primary"
                         onClick={() => setShowWizard(true)}
-                        aria-label={`安装 ${agent} 插件`}
+                        ariaLabel={`安装 ${agent} 插件`}
                     >
                         安装插件
-                    </button>
+                    </Button>
                 </div>
             </div>
         );

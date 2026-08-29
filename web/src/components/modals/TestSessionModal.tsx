@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { type SheetNode } from '@/lib/types';
 import { hostLabel } from '@/lib/types';
 import { type SessionTestEntry, type ServingEye } from '@/lib/api';
+import { Button } from '@/components/Button';
 
 function servingEyeDisplay(eye: ServingEye | undefined): string {
     if (!eye) return '暂无配对的 EYE';
@@ -90,14 +91,14 @@ export function TestSessionPanel({ testLog }: { testLog: SessionTestLog }) {
             <div className="wg-test-log-head">
                 <span className="wg-test-log-title">实时事件日志</span>
                 {logFailed && <span className="wg-test-log-fail">日志拉取失败</span>}
-                <button
-                    type="button"
-                    className="wg-test-clear"
+                <Button
+                    size="sm"
+                    variant="default"
                     disabled={clearBusy}
                     onClick={() => void handleClear()}
                 >
                     清空
-                </button>
+                </Button>
             </div>
             <div className="wg-test-log" ref={logRef} onScroll={handleLogScroll}>
                 {entries.length === 0 && !logFailed && (

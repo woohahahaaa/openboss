@@ -13,6 +13,7 @@ import {
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 import { type SheetNode } from '@/lib/types';
+import { Button } from '@/components/Button';
 
 const POLL_MS = 1000;
 
@@ -146,9 +147,9 @@ export function SessionEditModal({
                         value={quietMinutes}
                         onChange={(e) => setQuietMinutes(e.target.value)}
                     />
-                    <button type="button" className="wg-btn primary" onClick={handleSave}>
+                    <Button size="sm" variant="primary" onClick={handleSave}>
                         保存
-                    </button>
+                    </Button>
                 </div>
             </div>
 

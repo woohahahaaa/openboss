@@ -6,6 +6,7 @@ import {
     type SessionTestResult,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
+import { Button } from '@/components/Button';
 
 const DEFAULT_TEST_TEXT = '这是一条 OpenBoss 测试提示';
 
@@ -91,31 +92,31 @@ export function TestActionsRow({
                         if (e.key === 'Enter') void handleSend();
                     }}
                 />
-                <button
-                    type="button"
-                    className="wg-btn primary"
+                <Button
+                    size="sm"
+                    variant="primary"
                     disabled={busy !== null || !text.trim()}
                     onClick={() => void handleSend()}
                 >
                     {busy === 'send' ? '发送中…' : '发送测试消息'}
-                </button>
+                </Button>
                 <div className="wg-test-sep" />
-                <button
-                    type="button"
-                    className="wg-btn"
+                <Button
+                    size="sm"
+                    variant="default"
                     disabled={busy !== null}
                     onClick={handleStop}
                 >
                     停止监控
-                </button>
-                <button
-                    type="button"
-                    className="wg-btn danger"
+                </Button>
+                <Button
+                    size="sm"
+                    variant="danger"
                     disabled={busy !== null}
                     onClick={() => void handleTerminate()}
                 >
                     {busy === 'abort' ? '终止中…' : '终止会话'}
-                </button>
+                </Button>
             </div>
             {result && (
                 <div className={`wg-test-note ${result.ok ? 'ok' : 'err'}`}>{result.text}</div>

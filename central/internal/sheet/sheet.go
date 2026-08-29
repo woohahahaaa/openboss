@@ -393,12 +393,12 @@ func (s *Sheet) All() []*Node {
 
 // RecomputeFrozen reconciles every parent's visible state from its direct
 // children. A parent whose state is {running, subsession_running, stopped,
-// sick} and has at least one live direct child (running or
-// subsession_running, no terminal timestamp set) is promoted to
-// subsession_running with StoppedAt and SickAt cleared. A subsession_running
-// parent with no live direct child reverts to running. {deleted, archived,
-// error} are terminal and never rescued. Frozen still cascades through
-// descendants. Called by the poller at the start of every poll cycle.
+// sick} and has at least one live direct child (state is running or
+// subsession_running) is promoted to subsession_running. A
+// subsession_running parent with no live direct child reverts to running.
+// {deleted, archived, error} are terminal and never rescued. Frozen still
+// cascades through descendants. Called by the poller at the start of every
+// poll cycle.
 func (s *Sheet) RecomputeFrozen() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -424,8 +424,6 @@ func (s *Sheet) RecomputeFrozen() {
 			case StateRunning, StateSubsessionRunning, StateStopped, StateSick:
 				n.LastActivityAgo = ageOf(n, s.nowFn())
 				n.State = StateSubsessionRunning
-				n.StoppedAt = 0
-				n.SickAt = 0
 			}
 		case n.State == StateSubsessionRunning:
 			n.State = StateRunning
@@ -438,12 +436,9 @@ func (s *Sheet) RecomputeFrozen() {
 }
 
 // isLiveChild reports whether c counts as live for the parent's frozen /
-// subsession_running reconciliation.
+// subsession_running reconciliation based solely on its current state.
 func isLiveChild(c *Node) bool {
 	if c == nil {
-		return false
-	}
-	if c.StoppedAt > 0 || c.SickAt > 0 || c.MissingAt > 0 {
 		return false
 	}
 	return c.State == StateRunning || c.State == StateSubsessionRunning

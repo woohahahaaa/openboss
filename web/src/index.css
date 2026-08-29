@@ -2712,3 +2712,16 @@
 .wg-u-btn-warning:hover:not(:disabled) {
     opacity: 0.9;
 }
+
+.wg-prompt-tab-active {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: var(--primary);
+}
+
+.wg-ig-confirm-msg {
+    font-size: 13px;
+    color: var(--muted-foreground);
+    margin-bottom: 14px;
+    line-height: 1.5;
+}

@@ -3,6 +3,7 @@ import {
     AGENT_MD_START_MARKER,
     AGENT_MD_END_MARKER,
 } from '@/lib/agentmd';
+import { Button } from '@/components/Button';
 
 export interface AgentMdPreviewModalProps {
     agent: string;
@@ -49,14 +50,15 @@ export function AgentMdPreviewModal({ agent, content, onClose }: AgentMdPreviewM
         <div className="wg-md-preview" role="dialog" aria-label={`${agent} AGENTS.md 预览`}>
             <div className="wg-md-preview-head">
                 <span className="wg-md-preview-title">{agent} · AGENTS.md 预览</span>
-                <button
-                    type="button"
-                    className="wg-md-preview-close"
+                <Button
+                    size="sm"
+                    width={28}
+                    variant="default"
+                    ariaLabel="关闭预览"
                     onClick={onClose}
-                    aria-label="关闭预览"
                 >
                     ✕
-                </button>
+                </Button>
             </div>
             <div className="wg-md-preview-body" ref={bodyRef}>
                 <pre>

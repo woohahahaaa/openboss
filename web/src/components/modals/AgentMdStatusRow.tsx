@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { AgentMdView } from '@/lib/types';
 import { applyAgentMd } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
+import { Button } from '@/components/Button';
 import { AgentMdPreviewModal } from './AgentMdPreviewModal';
 
 export interface AgentMdStatusRowProps {
@@ -54,42 +55,68 @@ export function AgentMdStatusRow({ agent, agentMd, remote, path }: AgentMdStatus
                 <>
                     <span className="wg-agp-md-status unknown">未知</span>
                     <span className="wg-agp-md-hint">（只有本机 Agent 可以被检查）</span>
-                    <button type="button" className="wg-agp-action" onClick={() => setHowto(true)}>
+                    <Button
+                        size="sm"
+                        variant="default"
+                        onClick={() => setHowto(true)}
+                    >
                         如何自己检查
-                    </button>
+                    </Button>
                 </>
             ) : agentMd.ok ? (
                 <>
                     <span className="wg-agp-md-status ok">完全和当前最新版本一致</span>
                     {agentMd.content !== undefined && (
-                        <button type="button" className="wg-agp-action" onClick={() => setPreviewing(true)}>
+                        <Button
+                            size="sm"
+                            variant="default"
+                            onClick={() => setPreviewing(true)}
+                        >
                             预览
-                        </button>
+                        </Button>
                     )}
                 </>
             ) : agentMd.missing ? (
                 <>
                     <span className="wg-agp-md-status err">连指纹都没有</span>
                     {agentMd.content !== undefined && (
-                        <button type="button" className="wg-agp-action" onClick={() => setPreviewing(true)}>
+                        <Button
+                            size="sm"
+                            variant="default"
+                            onClick={() => setPreviewing(true)}
+                        >
                             预览
-                        </button>
+                        </Button>
                     )}
-                    <button type="button" className="wg-agp-action" disabled={updating} onClick={() => void handleUpdate()}>
+                    <Button
+                        size="sm"
+                        variant="default"
+                        disabled={updating}
+                        onClick={() => void handleUpdate()}
+                    >
                         {updating ? '更新中…' : '更新'}
-                    </button>
+                    </Button>
                 </>
             ) : (
                 <>
                     <span className="wg-agp-md-status warn">有指纹但版本不一致</span>
                     {agentMd.content !== undefined && (
-                        <button type="button" className="wg-agp-action" onClick={() => setPreviewing(true)}>
+                        <Button
+                            size="sm"
+                            variant="default"
+                            onClick={() => setPreviewing(true)}
+                        >
                             预览
-                        </button>
+                        </Button>
                     )}
-                    <button type="button" className="wg-agp-action" disabled={updating} onClick={() => void handleUpdate()}>
+                    <Button
+                        size="sm"
+                        variant="default"
+                        disabled={updating}
+                        onClick={() => void handleUpdate()}
+                    >
                         {updating ? '更新中…' : '更新'}
-                    </button>
+                    </Button>
                 </>
             )}
             {previewing && agentMd.content !== undefined && (
@@ -105,9 +132,13 @@ export function AgentMdStatusRow({ agent, agentMd, remote, path }: AgentMdStatus
                         </p>
                         <code className="wg-agp-howto-path">{path ?? '（未报告 AGENTS.md 路径）'}</code>
                         <p>找到文件后用任意文本编辑器打开，确认 [openboss] 块存在且内容与设置一致。</p>
-                        <button type="button" className="wg-btn" onClick={() => setHowto(false)}>
+                        <Button
+                            size="sm"
+                            variant="default"
+                            onClick={() => setHowto(false)}
+                        >
                             关闭
-                        </button>
+                        </Button>
                     </div>
                 </div>
             )}

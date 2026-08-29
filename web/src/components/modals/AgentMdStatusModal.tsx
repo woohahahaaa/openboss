@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ModalOverlay } from '@/components/ModalOverlay';
+import { Button } from '@/components/Button';
 import type { AgentMdView } from '@/lib/types';
 import { applyAgentMd } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
@@ -76,24 +77,24 @@ export function AgentMdStatusModal({ agent, agentMd, remote, onClose }: AgentMdS
                     </tbody>
                 </table>
                 <div className="wg-ig-actions-row">
-                        <button
-                            type="button"
-                            className="wg-btn"
-                            disabled={!canPreview}
-                            title={canPreview ? '查看当前 AGENTS.md 真实内容（只读）' : '尚未读取到文件内容，暂时无法预览'}
-                            onClick={() => setPreviewing(true)}
-                        >
-                            预览
-                        </button>
-                        <button
-                            type="button"
-                            className="wg-btn primary"
-                            disabled={updating}
-                            onClick={() => void handleUpdate()}
-                        >
-                            {updating ? '更新中…' : '更新到最新版本'}
-                        </button>
-                    </div>
+                    <Button
+                        size="sm"
+                        variant="default"
+                        disabled={!canPreview}
+                        title={canPreview ? '查看当前 AGENTS.md 真实内容（只读）' : '尚未读取到文件内容，暂时无法预览'}
+                        onClick={() => setPreviewing(true)}
+                    >
+                        预览
+                    </Button>
+                    <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={updating}
+                        onClick={() => void handleUpdate()}
+                    >
+                        {updating ? '更新中…' : '更新到最新版本'}
+                    </Button>
+                </div>
             </div>
             {previewing && canPreview && (
                 <AgentMdPreviewModal agent={agent} content={agentMd?.content ?? ''} onClose={() => setPreviewing(false)} />

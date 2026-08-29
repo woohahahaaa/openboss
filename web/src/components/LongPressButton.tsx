@@ -5,6 +5,7 @@ import {
     type PointerEvent as ReactPointerEvent,
     type ReactNode,
 } from 'react';
+import { Button } from './Button';
 
 /**
  * Hold-to-confirm button, no modal: press and keep holding — a translucent
@@ -127,9 +128,10 @@ export function LongPressButton({
     const holdSeconds = Math.max(1, Math.round(holdMs / 1000));
 
     return (
-        <button
-            type="button"
-            className={`wg-btn lpb-btn${settled ? ' lpb-settled' : ''}${className ? ` ${className}` : ''}`}
+        <Button
+            size="sm"
+            variant={settled ? 'danger' : 'default'}
+            className={`lpb-btn${settled ? ' lpb-settled' : ''}${className ? ` ${className}` : ''}`}
             onPointerDown={handlePointerDown}
             onPointerUp={cancel}
             onPointerLeave={cancel}
@@ -139,6 +141,6 @@ export function LongPressButton({
         >
             <span ref={fillRef} className="lpb-fill" aria-hidden="true" />
             <span className="lpb-label">{children}</span>
-        </button>
+        </Button>
     );
 }

@@ -528,9 +528,13 @@ function ConfigPanel() {
                     <div className="wg-note">配置文件: {path}，也可直接编辑该文件</div>
                     {msg && <div className="wg-msg">{msg}</div>}
                     <div className="wg-modal-actions-row">
-                        <button type="button" className="wg-btn primary" onClick={() => void handleSave()}>
+                        <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={() => void handleSave()}
+                        >
                             保存
-                        </button>
+                        </Button>
                         <LongPressButton onConfirm={() => void handleReset()}>
                             恢复默认
                         </LongPressButton>
@@ -680,14 +684,15 @@ function PromptPanel({ state }: { state: CentralState | null }) {
             <div className="wg-section-title">提示语</div>
             <div className="wg-prompt-tabs">
                 {PROMPT_TABS.map((t) => (
-                    <button
+                    <Button
                         key={t.id}
-                        type="button"
-                        className={`wg-prompt-tab${promptTab === t.id ? ' active' : ''}`}
+                        size="sm"
+                        variant="default"
                         onClick={() => setPromptTab(t.id)}
+                        className={promptTab === t.id ? 'wg-prompt-tab-active' : undefined}
                     >
                         {t.label}
-                    </button>
+                    </Button>
                 ))}
             </div>
             <div className="wg-field">
@@ -740,14 +745,14 @@ function PromptPanel({ state }: { state: CentralState | null }) {
             </div>
             {msg && <div className="wg-msg">{msg}</div>}
             <div className="wg-modal-actions-row">
-                <button
-                    type="button"
-                    className="wg-btn primary"
+                <Button
+                    size="sm"
+                    variant="primary"
                     onClick={() => void handleSave()}
                     disabled={!ready}
                 >
                     保存
-                </button>
+                </Button>
                 <LongPressButton onConfirm={() => void handleReset()} disabled={!ready}>
                     恢复默认
                 </LongPressButton>
@@ -821,14 +826,14 @@ function RuntimeLogPanel() {
             )}
             {msg && <div className="wg-msg">{msg}</div>}
             <div className="wg-modal-actions-row">
-                <button
-                    type="button"
-                    className="wg-btn"
+                <Button
+                    size="sm"
+                    variant="default"
                     onClick={() => void handleClear()}
                     disabled={clearing}
                 >
                     {clearing ? '清空中…' : '清空日志'}
-                </button>
+                </Button>
             </div>
         </div>
     );

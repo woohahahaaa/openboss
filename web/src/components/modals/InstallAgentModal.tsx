@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { DownloadIcon } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
+import { Button } from '@/components/Button';
 import {
     type AgentCatalogEntry,
     type AgentInstallStatus,
@@ -206,28 +207,28 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
                     <div className="wg-ig-actions-row">
                         {stepManual ? (
                             <>
-                                <button
-                                    type="button"
-                                    className="wg-btn"
+                                <Button
+                                    size="sm"
+                                    variant="default"
                                     disabled={downloading}
                                     onClick={() => void downloadBundle(stepAgent)}
+                                    icon={<DownloadIcon className="size-3.5" />}
                                 >
-                                    <DownloadIcon className="size-3.5" />
                                     {downloading ? '下载中…' : '下载安装文件'}
-                                </button>
+                                </Button>
                                 <div className="wg-note">
                                     下载后请按上述步骤在远程机器上操作，完成后确认安装结果。
                                 </div>
                             </>
                         ) : (
-                            <button
-                                type="button"
-                                className="wg-btn primary"
+                            <Button
+                                size="sm"
+                                variant="primary"
                                 disabled={busy === stepAgent}
                                 onClick={() => void runInstall(stepAgent)}
                             >
                                 {busy === stepAgent ? '安装中…' : agentButtonLabel(stepAgent)}
-                            </button>
+                            </Button>
                         )}
                     </div>
                 </div>
@@ -251,21 +252,21 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
                                 {entry.version && <span className="wg-agp-pid">v{entry.version}</span>}
                             </div>
                             <div className="wg-agp-actions">
-                                <button
-                                    type="button"
-                                    className="wg-agp-action"
+                                <Button
+                                    size="sm"
+                                    variant="default"
                                     disabled={busy === entry.agent}
                                     onClick={() => void openSteps(entry.agent, false)}
                                 >
                                     安装到本机
-                                </button>
-                                <button
-                                    type="button"
-                                    className="wg-agp-action"
+                                </Button>
+                                <Button
+                                    size="sm"
+                                    variant="default"
                                     onClick={() => void openSteps(entry.agent, true)}
                                 >
                                     安装到远程
-                                </button>
+                                </Button>
                             </div>
                         </div>
                     ))}
@@ -276,12 +277,20 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
                     <div className="wg-ig-confirm" onClick={(e) => e.stopPropagation()}>
                         <div className="wg-ig-confirm-title">{confirmAgent} 安装是否成功？</div>
                         <div className="wg-ig-confirm-actions">
-                            <button type="button" className="wg-btn" onClick={() => void confirmManual(confirmAgent, false)}>
+                            <Button
+                                size="sm"
+                                variant="default"
+                                onClick={() => void confirmManual(confirmAgent, false)}
+                            >
                                 没有成功
-                            </button>
-                            <button type="button" className="wg-btn primary" onClick={() => void confirmManual(confirmAgent, true)}>
+                            </Button>
+                            <Button
+                                size="sm"
+                                variant="primary"
+                                onClick={() => void confirmManual(confirmAgent, true)}
+                            >
                                 安装成功
-                            </button>
+                            </Button>
                         </div>
                     </div>
                 </div>

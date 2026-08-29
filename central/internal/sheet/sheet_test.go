@@ -394,11 +394,7 @@ func TestSaveLoadIntoRoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatal("mid missing after load")
 	}
-	// mid was saved as stopped, but RecomputeFrozen now rescues a stopped
-	// parent whose child is still running. StoppedAt is cleared on rescue
-	// so the grace-eviction timer does not evict a node that is alive via
-	// its children. Verify the rescue rule, not the pre-rescue state.
-	if mid.State != StateSubsessionRunning || mid.StoppedAt != 0 {
+	if mid.State != StateSubsessionRunning {
 		t.Fatalf("mid state not rescued by live child: %+v", mid)
 	}
 	if len(root.Children) != 1 || root.Children[0].SessionID != "mid" {
@@ -921,10 +917,9 @@ func TestRecomputeFrozenUnfreezesWhenChildrenLeave(t *testing.T) {
 func TestRecomputeFrozenIgnoresDeadChildren(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("parent", nil, 1000)
-	s.UpsertActive("child", []string{"parent"}, 1100)
+	s.UpsertActive("child", []string{"parent"}, 1000)
 
-	child, _ := s.Find("child")
-	child.StoppedAt = 1200
+	s.Stop("child", 1200)
 
 	s.RecomputeFrozen()
 	parent, _ := s.Find("parent")
@@ -993,9 +988,7 @@ func TestUpsertActiveLeavesFrozenParentUntouched(t *testing.T) {
 
 // TestRecomputeFrozenRescuesStoppedParentWithRunningChild asserts that a
 // parent which called boss_stop while delegating to a still-running child
-// is promoted back to subsession_running on the next cycle, and that its
-// StoppedAt timestamp is cleared so the grace-eviction timer does not
-// evict a node that is alive via its children.
+// is promoted back to subsession_running on the next cycle.
 func TestRecomputeFrozenRescuesStoppedParentWithRunningChild(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("parent", nil, 1000)
@@ -1006,9 +999,6 @@ func TestRecomputeFrozenRescuesStoppedParentWithRunningChild(t *testing.T) {
 	if parent.State != StateStopped {
 		t.Fatalf("precondition: parent state = %q, want %q", parent.State, StateStopped)
 	}
-	if parent.StoppedAt == 0 {
-		t.Fatal("precondition: parent.StoppedAt must be set after Stop")
-	}
 
 	s.RecomputeFrozen()
 
@@ -1016,9 +1006,6 @@ func TestRecomputeFrozenRescuesStoppedParentWithRunningChild(t *testing.T) {
 	if parent.State != StateSubsessionRunning {
 		t.Fatalf("parent state = %q, want %q (rescued by live child)",
 			parent.State, StateSubsessionRunning)
-	}
-	if parent.StoppedAt != 0 {
-		t.Fatalf("parent StoppedAt = %d, want 0 after rescue", parent.StoppedAt)
 	}
 }
 
@@ -1034,9 +1021,6 @@ func TestRecomputeFrozenRescuesSickParentWithRunningChild(t *testing.T) {
 	if parent.State != StateSick {
 		t.Fatalf("precondition: parent state = %q, want %q", parent.State, StateSick)
 	}
-	if parent.SickAt == 0 {
-		t.Fatal("precondition: parent.SickAt must be set after MarkSick")
-	}
 
 	s.RecomputeFrozen()
 
@@ -1044,9 +1028,6 @@ func TestRecomputeFrozenRescuesSickParentWithRunningChild(t *testing.T) {
 	if parent.State != StateSubsessionRunning {
 		t.Fatalf("parent state = %q, want %q (rescued by live child)",
 			parent.State, StateSubsessionRunning)
-	}
-	if parent.SickAt != 0 {
-		t.Fatalf("parent SickAt = %d, want 0 after rescue", parent.SickAt)
 	}
 }
 
