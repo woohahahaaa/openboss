@@ -1,6 +1,6 @@
 // ChatGPT/Codex EYE plugin entry (EYE/_Design Doc/Architecture.md §4.1). The ONLY runtime
 // entry for the ChatGPT host — but ChatGPT has no in-process plugin loader
-// (EYE/Architecture.md §8): JavaScript runs as an external Node process. This
+// (EYE/_Design Doc/Architecture.md §8): JavaScript runs as an external Node process. This
 // single bundled file dispatches on its argv:
 //
 //   --mcp          STDIO MCP child spawned from the codex-plugin .mcp.json.

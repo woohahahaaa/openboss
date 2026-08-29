@@ -1,5 +1,5 @@
 // OpenClaw plugin hooks → Central forwarding. This file plays the optional
-// "translator" role from EYE/Architecture.md §4.3: it converts OpenClaw's raw
+// "translator" role from EYE/_Design Doc/Architecture.md §4.3: it converts OpenClaw's raw
 // hook events into the standard EYE event frames the manager forwards to
 // Central. It is imported only by openboss-EYE.ts — never by the manager, and
 // never by a sub-function.

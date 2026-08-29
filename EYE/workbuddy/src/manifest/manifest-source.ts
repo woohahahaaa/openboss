@@ -1,4 +1,4 @@
-// WorkBuddy host manifest sources (EYE/Architecture.md §7). HOST file — not
+// WorkBuddy host manifest sources (EYE/_Design Doc/Architecture.md §7). HOST file — not
 // synced from _source. Shared manifest defaults live in
 // EYE/_source/manifest/manifest-source.ts (plugincheck enforces that
 // version/pluginDir stay equal); everything WorkBuddy-specific (home

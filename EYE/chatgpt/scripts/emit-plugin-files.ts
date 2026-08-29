@@ -1,7 +1,7 @@
 // emit-plugin-files.ts — materializes the Codex plugin payload under plugin/
 // from the checked-in templates under payload/ plus the bundle's EYE_VERSION.
 //
-// ChatGPT/Codex has no in-process plugin loader (EYE/Architecture.md §8), so
+// ChatGPT/Codex has no in-process plugin loader (EYE/_Design Doc/Architecture.md §8), so
 // the deliverable is a codex-plugin folder with the official layout
 // (https://developers.openai.com/codex/plugins/build):
 //

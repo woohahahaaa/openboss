@@ -1,5 +1,5 @@
 // build-manifest.ts — composes and writes the static EYE/workbuddy/manifest.json
-// from the canonical manifest sources (EYE/Architecture.md §7). Run after a
+// from the canonical manifest sources (EYE/_Design Doc/Architecture.md §7). Run after a
 // successful build so composeAndVerify can check that the plugin payload
 // (`plugin/bin/openboss-EYE.js`) actually exists.
 

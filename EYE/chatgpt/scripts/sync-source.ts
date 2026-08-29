@@ -1,6 +1,6 @@
 // sync-source.ts — copies the canonical EYE _source files into this package
 // so package-internal relative imports resolve in-package
-// (EYE/Architecture.md §6). Idempotent; run from `bun run scripts/sync-source.ts`
+// (EYE/_Design Doc/Architecture.md §6). Idempotent; run from `bun run scripts/sync-source.ts`
 // (each package.json script syncs first).
 //
 // Copied files (must never be hand-edited here):

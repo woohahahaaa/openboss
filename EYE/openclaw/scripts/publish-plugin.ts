@@ -1,5 +1,5 @@
 // publish-plugin.ts — assembles the OpenClaw installable plugin payload under
-// plugin/ (EYE/Architecture.md §8: OpenClaw loads a built JS plugin package).
+// plugin/ (EYE/_Design Doc/Architecture.md §8: OpenClaw loads a built JS plugin package).
 //
 //   plugin/
 //     package.json           — the plugin package manifest (OpenClaw plugin

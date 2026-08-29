@@ -1,4 +1,4 @@
-// ChatGPT/Codex hook → Central translator (EYE/Architecture.md §4.3) plus the
+// ChatGPT/Codex hook → Central translator (EYE/_Design Doc/Architecture.md §4.3) plus the
 // short-lived hook forwarder. Imported only by openboss-EYE.ts — never by the
 // manager, and never by a sub-function.
 //
