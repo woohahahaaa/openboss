@@ -1,4 +1,4 @@
-// Canonical manifest SHARED base (EYE/Architecture.md §7, layer 1).
+// Canonical manifest SHARED base (EYE/_Design Doc/Architecture.md §7, layer 1).
 //
 // This file defines only agent-agnostic shared manifest defaults. Per-agent
 // fields (homeCandidates, operations, detect, restart) are supplied by each
