@@ -12,15 +12,15 @@ import { useNotifications } from '@/lib/notifications';
 const POLL_MS = 1000;
 
 function servingEyeState(eye: ServingEye | undefined): string {
-    if (!eye) return 'unowned';
+    if (!eye) return 'unpaired';
     if (eye.connectionState === 'connected') return 'connected';
     if (eye.graceState) return eye.graceState;
     if (eye.connectionState === 'disconnected') return 'stale';
-    return 'unowned';
+    return 'unpaired';
 }
 
 function servingEyeSummary(eye: ServingEye | undefined): string {
-    if (!eye) return '未分配';
+    if (!eye) return '—';
     return [
         eye.agent || '—',
         hostLabel(eye.location, eye.hostID),
@@ -146,13 +146,13 @@ export function TestSessionPanel({ node }: { node: SheetNode }) {
     return (
         <>
             <div className="wg-serving-eye" data-testid="session-serving-eye">
+                <div className="wg-session-id"><span>Session ID</span><code>{node.sessionID}</code></div>
                 <div className="wg-serving-eye-head">
-                    <span className="wg-test-log-title">Session 当前配对 openboss-EYE</span>
+                    <span className="wg-test-log-title">Session 当前配对 Eye</span>
                     <span className={`wg-serving-eye-state wg-serving-eye-state-${servingEyeState(currentEye)}`}>
                         {servingEyeState(currentEye)}
                     </span>
                 </div>
-                <div className="wg-session-id"><span>Session ID</span><code>{node.sessionID}</code></div>
                 <div className="wg-serving-eye-value">{servingEyeSummary(currentEye)}</div>
             </div>
             <div className="wg-test-log-head">

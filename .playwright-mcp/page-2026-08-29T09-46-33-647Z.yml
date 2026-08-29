@@ -1,0 +1,87 @@
+- generic [ref=e4]:
+  - generic [ref=e6]:
+    - generic [ref=e7]:
+      - generic [ref=e8]:
+        - generic [ref=e9]: Agents
+        - button "添加 Agent" [active] [ref=e10] [cursor=pointer]
+      - generic [ref=e12]:
+        - generic [ref=e14] [cursor=pointer]:
+          - generic [ref=e18]: chatgpt
+          - generic [ref=e19]: "0"
+          - button "设置 chatgpt 插件" [ref=e20]
+        - generic [ref=e25] [cursor=pointer]:
+          - generic [ref=e29]: opencode
+          - generic [ref=e30]: "1"
+          - button "设置 opencode 插件" [ref=e31]
+        - generic [ref=e36] [cursor=pointer]:
+          - generic [ref=e40]: workbuddy
+          - generic [ref=e41]: "1"
+          - button "设置 workbuddy 插件" [ref=e42]
+    - generic [ref=e46]: 系统设置
+    - dialog "选择 Agent" [ref=e113]:
+      - generic [ref=e114]:
+        - generic [ref=e115]:
+          - heading "选择 Agent" [level=2] [ref=e116]
+          - button "关闭" [ref=e117] [cursor=pointer]
+        - generic [ref=e122]:
+          - generic [ref=e123]:
+            - generic [ref=e124]:
+              - generic [ref=e126]: chatgpt
+              - generic [ref=e127]: v0.1.2
+            - generic [ref=e128]:
+              - button "安装到本机" [ref=e129] [cursor=pointer]
+              - button "安装到远程" [ref=e130] [cursor=pointer]
+          - generic [ref=e131]:
+            - generic [ref=e132]:
+              - generic [ref=e134]: openclaw
+              - generic [ref=e135]: v0.1.2
+            - generic [ref=e136]:
+              - button "安装到本机" [ref=e137] [cursor=pointer]
+              - button "安装到远程" [ref=e138] [cursor=pointer]
+          - generic [ref=e139]:
+            - generic [ref=e140]:
+              - generic [ref=e142]: opencode
+              - generic [ref=e143]: v0.1.2
+            - generic [ref=e144]:
+              - button "安装到本机" [ref=e145] [cursor=pointer]
+              - button "安装到远程" [ref=e146] [cursor=pointer]
+          - generic [ref=e147]:
+            - generic [ref=e148]:
+              - generic [ref=e150]: workbuddy
+              - generic [ref=e151]: v0.1.2
+            - generic [ref=e152]:
+              - button "安装到本机" [ref=e153] [cursor=pointer]
+              - button "安装到远程" [ref=e154] [cursor=pointer]
+  - generic [ref=e52]:
+    - generic [ref=e53]:
+      - generic [ref=e54]: opencode
+      - generic [ref=e55]: 本机 AgentRuntime · 6 session
+      - button "清除 error / deleted / archived session" [ref=e56] [cursor=pointer]
+    - generic [ref=e63]:
+      - generic "ses_fb35cbdddffel2PI3TbsLDmk4F" [ref=e64] [cursor=pointer]:
+        - generic [ref=e66]:
+          - generic [ref=e67]: Background startup check and error UI adjustments
+          - generic [ref=e70]: running | 已5s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb4e03c1effeFQsBwFIXJoNvHb" [ref=e71] [cursor=pointer]:
+        - generic [ref=e73]:
+          - generic [ref=e74]: Workbuddy调试
+          - generic [ref=e77]: running | 已58s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb32f6194ffeAGPT9qUaH3rYge" [ref=e78] [cursor=pointer]:
+        - generic [ref=e80]:
+          - generic [ref=e81]: 检查侧边栏分割线颜色
+          - generic [ref=e84]: archived | 已0s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb3213933ffe7bs2Nl1G6Kt65B" [ref=e85] [cursor=pointer]:
+        - generic [ref=e87]:
+          - generic [ref=e88]: 修正 Central 会话详情 UI
+          - generic [ref=e91]: running | 已5min/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb31c2964ffez4XjuNYH8p3Rln" [ref=e92] [cursor=pointer]:
+        - generic [ref=e94]:
+          - generic [ref=e95]: 修正 Session Eye 详情顺序与空态
+          - generic [ref=e98]: running | 已3min13s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb4b616a9ffeOl7DSMA992nDaw" [ref=e99] [cursor=pointer]:
+        - generic [ref=e101]:
+          - generic [ref=e102]: 接管配置文件模块改造
+          - generic [ref=e105]: running | 已1min12s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+  - generic [ref=e107] [cursor=pointer]:
+    - button "打开通知" [ref=e108]
+    - generic [ref=e112]: 系统通知

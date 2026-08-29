@@ -1337,8 +1337,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 24px;
-    height: 24px;
+    width: 22px;
+    height: 22px;
     margin-left: 4px;
     flex-shrink: 0;
     border-radius: 0;
@@ -1634,22 +1634,22 @@
     display: flex;
     align-items: baseline;
     gap: 8px;
-    overflow: hidden;
 }
 .wg-agp-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-weight: 600;
     font-size: 14px;
 }
-/* Agent brand logo at the left of an install-list row. Larger than the text
-   so the mark stays legible: 24px square, vertically centered. */
 .wg-agent-logo {
-    width: 24px;
-    height: 24px;
+    width: 22px;
+    height: 22px;
     flex-shrink: 0;
     align-self: center;
     vertical-align: middle;
     display: inline-block;
-    border-radius: 6px;
     box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 35%, transparent);
 }
 .wg-agp-pid {

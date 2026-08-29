@@ -1,0 +1,87 @@
+- generic [ref=f2e4]:
+  - generic [ref=f2e6]:
+    - generic [ref=f2e7]:
+      - generic [ref=f2e8]:
+        - generic [ref=f2e9]: Agents
+        - button "添加 Agent" [active] [ref=f2e10] [cursor=pointer]
+      - generic [ref=f2e12]:
+        - generic [ref=f2e14] [cursor=pointer]:
+          - generic [ref=f2e18]: chatgpt
+          - generic [ref=f2e19]: "0"
+          - button "设置 chatgpt 插件" [ref=f2e20]
+        - generic [ref=f2e25] [cursor=pointer]:
+          - generic [ref=f2e29]: opencode
+          - generic [ref=f2e30]: "1"
+          - button "设置 opencode 插件" [ref=f2e31]
+        - generic [ref=f2e36] [cursor=pointer]:
+          - generic [ref=f2e40]: workbuddy
+          - generic [ref=f2e41]: "1"
+          - button "设置 workbuddy 插件" [ref=f2e42]
+    - generic [ref=f2e46]: 系统设置
+    - dialog "选择 Agent" [ref=f2e51]:
+      - generic [ref=f2e52]:
+        - generic [ref=f2e53]:
+          - heading "选择 Agent" [level=2] [ref=f2e54]
+          - button "关闭" [ref=f2e55] [cursor=pointer]
+        - generic [ref=f2e60]:
+          - generic [ref=f2e61]:
+            - generic [ref=f2e62]:
+              - generic [ref=f2e64]: chatgpt
+              - generic [ref=f2e65]: v0.1.2
+            - generic [ref=f2e66]:
+              - button "安装到本机" [ref=f2e67] [cursor=pointer]
+              - button "安装到远程" [ref=f2e68] [cursor=pointer]
+          - generic [ref=f2e69]:
+            - generic [ref=f2e70]:
+              - generic [ref=f2e72]: openclaw
+              - generic [ref=f2e73]: v0.1.2
+            - generic [ref=f2e74]:
+              - button "安装到本机" [ref=f2e75] [cursor=pointer]
+              - button "安装到远程" [ref=f2e76] [cursor=pointer]
+          - generic [ref=f2e77]:
+            - generic [ref=f2e78]:
+              - generic [ref=f2e80]: opencode
+              - generic [ref=f2e81]: v0.1.2
+            - generic [ref=f2e82]:
+              - button "安装到本机" [ref=f2e83] [cursor=pointer]
+              - button "安装到远程" [ref=f2e84] [cursor=pointer]
+          - generic [ref=f2e85]:
+            - generic [ref=f2e86]:
+              - generic [ref=f2e88]: workbuddy
+              - generic [ref=f2e89]: v0.1.2
+            - generic [ref=f2e90]:
+              - button "安装到本机" [ref=f2e91] [cursor=pointer]
+              - button "安装到远程" [ref=f2e92] [cursor=pointer]
+  - generic [ref=f2e94]:
+    - generic [ref=f2e95]:
+      - generic [ref=f2e96]: opencode
+      - generic [ref=f2e97]: 本机 AgentRuntime · 6 session
+      - button "清除 error / deleted / archived session" [ref=f2e98] [cursor=pointer]
+    - generic [ref=f2e105]:
+      - generic "ses_fb35cbdddffel2PI3TbsLDmk4F" [ref=f2e106] [cursor=pointer]:
+        - generic [ref=f2e108]:
+          - generic [ref=f2e109]: Background startup check and error UI adjustments
+          - generic [ref=f2e112]: running | 已1min31s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb4e03c1effeFQsBwFIXJoNvHb" [ref=f2e113] [cursor=pointer]:
+        - generic [ref=f2e115]:
+          - generic [ref=f2e116]: Workbuddy调试
+          - generic [ref=f2e119]: running | 已2s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb32f6194ffeAGPT9qUaH3rYge" [ref=f2e120] [cursor=pointer]:
+        - generic [ref=f2e122]:
+          - generic [ref=f2e123]: 检查侧边栏分割线颜色
+          - generic [ref=f2e126]: archived | 已0s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb3213933ffe7bs2Nl1G6Kt65B" [ref=f2e127] [cursor=pointer]:
+        - generic [ref=f2e129]:
+          - generic [ref=f2e130]: 修正 Central 会话详情 UI
+          - generic [ref=f2e133]: running | 已3s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb31c2964ffez4XjuNYH8p3Rln" [ref=f2e134] [cursor=pointer]:
+        - generic [ref=f2e136]:
+          - generic [ref=f2e137]: 修正 Session Eye 详情顺序与空态
+          - generic [ref=f2e140]: stopped | 已0s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb4b616a9ffeOl7DSMA992nDaw" [ref=f2e141] [cursor=pointer]:
+        - generic [ref=f2e143]:
+          - generic [ref=f2e144]: 接管配置文件模块改造
+          - generic [ref=f2e147]: running | 已5min/5min无输出 | wooh-openai-r/gpt-5.6-terra
+  - generic [ref=f2e149] [cursor=pointer]:
+    - button "打开通知" [ref=f2e150]
+    - generic [ref=f2e154]: 系统通知
