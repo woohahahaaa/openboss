@@ -956,6 +956,24 @@
     color: var(--muted-foreground);
     margin-bottom: 6px;
 }
+/* Config (global-variables) editor: each group is a stack of fields with an
+   uppercase title; every group after the first gets a 1px divider above it
+   so related fields visually cluster without needing extra heading chrome. */
+.wg-cfg-group + .wg-cfg-group {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+}
+.wg-cfg-group .wg-section-title {
+    margin-bottom: 4px;
+    color: var(--foreground);
+    font-weight: 600;
+}
+.wg-cfg-group-desc {
+    font-size: 12px;
+    color: var(--muted-foreground);
+    margin-bottom: 10px;
+}
 .wg-note {
     color: var(--muted-foreground);
     font-size: 12px;
@@ -1287,21 +1305,49 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    margin-top: 6px;
+    margin-top: 10px;
     font-size: 13px;
 }
-.wg-ph-legend-row {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
-    margin-bottom: 6px;
+.wg-ph-legend-section {
+    margin-top: 10px;
+    font-size: 12px;
+    font-weight: 500;
     color: var(--muted-foreground);
+    letter-spacing: 0.02em;
 }
-.wg-ph-legend-text {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
+.wg-ph-legend-section:first-child {
+    margin-top: 0;
+}
+.wg-ph-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    background: var(--card);
+}
+.wg-ph-table th,
+.wg-ph-table td {
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+}
+.wg-ph-table th {
+    font-weight: 500;
+    color: var(--muted-foreground);
+    font-size: 12px;
+    background: var(--muted);
+    white-space: nowrap;
+}
+.wg-ph-table tr:last-child td {
+    border-bottom: none;
+}
+.wg-ph-table .wg-ph-chip,
+.wg-ph-table .wg-tag-chip {
+    box-shadow: none;
+    border: none;
+    border-radius: 0;
+    padding: 0 4px;
+    font-weight: 600;
 }
 .wg-prompt-tabs {
     display: flex;
@@ -1327,16 +1373,6 @@
     border-color: var(--primary);
     color: var(--primary-foreground);
 }
-.wg-ph-legend-section {
-    margin-top: 4px;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--muted-foreground);
-    letter-spacing: 0.02em;
-}
-.wg-ph-legend-section:first-child {
-    margin-top: 0;
-}
 .wg-ph-chip {
     display: inline-block;
     text-align: center;
@@ -1349,6 +1385,8 @@
 }
 .wg-ph-label {
     color: var(--foreground);
+    font-weight: 500;
+    white-space: nowrap;
 }
 .wg-ph-desc {
     color: var(--muted-foreground);
@@ -1434,9 +1472,15 @@
     min-width: 0;
     font-size: 12px;
 }
+.wg-session-id-row code,
+.wg-session-id-row span { flex: 0 0 auto; }
 .wg-session-id {
     color: var(--muted-foreground);
     margin-bottom: 6px;
+}
+.wg-session-id-row {
+    justify-content: space-between;
+    align-items: center;
 }
 .wg-session-id span { flex: 0 0 78px; }
 .wg-session-id code,
@@ -1448,8 +1492,11 @@
 .wg-serving-eye-row {
     color: var(--muted-foreground);
     margin-bottom: 4px;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
 }
-.wg-serving-eye-row > span:first-child { flex: 0 0 78px; }
+.wg-serving-eye-row .wg-serving-eye-label { flex: 0 0 auto; }
 .wg-pairing-value,
 .wg-other-eyes,
 .wg-other-eye {
@@ -1479,14 +1526,18 @@
 }
 .wg-other-eyes {
     flex: 1;
+    display: flex;
     flex-direction: column;
-    align-items: stretch;
     gap: 4px;
 }
 .wg-other-eye {
-    justify-content: space-between;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     padding: 3px 0;
 }
+.wg-other-eye code { flex: 0 0 auto; }
+.wg-other-eye small { margin-left: auto; }
 
 /* =====================================================================
    AgentSidebar rework (sidebar-specific overrides — do not affect other

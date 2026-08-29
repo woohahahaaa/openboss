@@ -91,6 +91,9 @@ You have not reported progress for %min minutes.
 
 Last report: %last_pct% at %last_at. It is now %now.
 
+After reporting, immediately resume your actual work in the very next turn
+— never stop, summarize, or wait just because you sent a progress update.
+
 Report your current status now with the boss_progress tool:
 - progressPercent: your honest estimate of task completion (0-100).
 - remainingSeconds: your estimate of remaining time in seconds.
@@ -166,6 +169,30 @@ type Config struct {
 	EyeDisplayRetentionSec int `json:"eyeDisplayRetentionSec"`
 }
 
+// Overrides is the user-customized subset of Config that gets persisted to
+// ~/.openboss/config.json. Defaults live in this package's source constants
+// (Defaults()); the on-disk file only carries values the user changed. Every
+// field is omitempty so SaveTo drops zero values, and load re-fills them from
+// Defaults(). Source updates to Defaults() therefore propagate automatically
+// the next time Center starts.
+type Overrides struct {
+	QuietDefaultMin          int    `json:"quietDefaultMin,omitempty"`
+	ReminderLimit            int    `json:"reminderLimit,omitempty"`
+	ReminderFailSickCount    int    `json:"reminderFailSickCount,omitempty"`
+	PollIntervalSec          int    `json:"pollIntervalSec,omitempty"`
+	StopGraceMin             int    `json:"stopGraceMin,omitempty"`
+	Port                     int    `json:"port,omitempty"`
+	ReminderText             string `json:"reminderText,omitempty"`
+	ProgressReportText       string `json:"progressReportText,omitempty"`
+	ProgressReportRemindMin  int    `json:"progressReportRemindMin,omitempty"`
+	AgentMdText              string `json:"agentMdText,omitempty"`
+	AgentMdCheckIntervalMin  int    `json:"agentMdCheckIntervalMin,omitempty"`
+	PollConcurrency          int    `json:"pollConcurrency,omitempty"`
+	PollBatchIntervalMs      int    `json:"pollBatchIntervalMs,omitempty"`
+	SessionEyePairTimeoutSec int    `json:"sessionEyePairTimeoutSec,omitempty"`
+	EyeDisplayRetentionSec   int    `json:"eyeDisplayRetentionSec,omitempty"`
+}
+
 // Defaults returns a Config populated with every documented default.
 func Defaults() Config {
 	return Config{
@@ -196,8 +223,10 @@ func Path() (string, error) {
 	return statepath.Path(home, "config.json"), nil
 }
 
-// Load reads ~/.openboss/config.json. A missing file is created with the defaults;
-// any zero-valued field is filled with its default and the result is persisted.
+// Load reads ~/.openboss/config.json. A missing file is treated as no user
+// overrides (Defaults() apply); the file is not auto-created. Source-of-truth
+// defaults live in Defaults(), so updates to the package's Default* constants
+// reach every user on next start without touching the on-disk file.
 func Load() (Config, error) {
 	path, err := Path()
 	if err != nil {
@@ -208,85 +237,107 @@ func Load() (Config, error) {
 
 // LoadFrom is Load against an explicit path. Exposed for tests and tooling.
 func LoadFrom(path string) (Config, error) {
-	cfg := Defaults()
-
 	raw, err := os.ReadFile(path) // #nosec G304 -- path is derived from the user home dir
 	if err != nil {
-		if !os.IsNotExist(err) {
-			return Config{}, fmt.Errorf("config: read %q: %w", path, err)
+		if os.IsNotExist(err) {
+			return Defaults(), nil
 		}
-		if writeErr := SaveTo(path, cfg); writeErr != nil {
-			return Config{}, writeErr
-		}
-		return cfg, nil
+		return Config{}, fmt.Errorf("config: read %q: %w", path, err)
 	}
 
-	var onDisk Config
-	if err := json.Unmarshal(raw, &onDisk); err != nil {
+	var o Overrides
+	if err := json.Unmarshal(raw, &o); err != nil {
 		return Config{}, fmt.Errorf("config: parse %q: %w", path, err)
 	}
 
-	filled := applyDefaults(onDisk)
-	if filled != onDisk {
-		if err := SaveTo(path, filled); err != nil {
+	cfg := applyOverrides(o)
+
+	// Migration: older Center builds dumped every default to disk. Drop any
+	// override that matches the current source default so the on-disk file
+	// stops carrying what code owns, and future source edits propagate cleanly.
+	if cleaned := dropDefaultOverrides(o); cleaned != o {
+		if err := SaveTo(path, cfg); err != nil {
 			return Config{}, err
 		}
 	}
-	return filled, nil
+	return cfg, nil
 }
 
-// applyDefaults replaces every zero field of c with its default.
-func applyDefaults(c Config) Config {
+// applyOverrides merges user overrides on top of Defaults(). Only non-zero
+// override fields take effect; everything else falls through to the source
+// defaults.
+func applyOverrides(o Overrides) Config {
 	d := Defaults()
-	if c.QuietDefaultMin == 0 {
-		c.QuietDefaultMin = d.QuietDefaultMin
+	c := d
+	if o.QuietDefaultMin != 0 {
+		c.QuietDefaultMin = o.QuietDefaultMin
 	}
-	if c.ReminderLimit == 0 {
-		c.ReminderLimit = d.ReminderLimit
+	if o.ReminderLimit != 0 {
+		c.ReminderLimit = o.ReminderLimit
 	}
-	if c.ReminderFailSickCount == 0 {
-		c.ReminderFailSickCount = d.ReminderFailSickCount
+	if o.ReminderFailSickCount != 0 {
+		c.ReminderFailSickCount = o.ReminderFailSickCount
 	}
-	if c.PollIntervalSec == 0 {
-		c.PollIntervalSec = d.PollIntervalSec
+	if o.PollIntervalSec != 0 {
+		c.PollIntervalSec = o.PollIntervalSec
 	}
-	if c.StopGraceMin == 0 {
-		c.StopGraceMin = d.StopGraceMin
+	if o.StopGraceMin != 0 {
+		c.StopGraceMin = o.StopGraceMin
 	}
-	if c.Port == 0 {
-		c.Port = d.Port
+	if o.Port != 0 {
+		c.Port = o.Port
 	}
-	if c.ReminderText == "" {
-		c.ReminderText = d.ReminderText
+	if o.ReminderText != "" {
+		c.ReminderText = o.ReminderText
 	}
-	if c.ProgressReportText == "" {
-		c.ProgressReportText = d.ProgressReportText
+	if o.ProgressReportText != "" {
+		c.ProgressReportText = o.ProgressReportText
 	}
-	if c.ProgressReportRemindMin == 0 {
-		c.ProgressReportRemindMin = d.ProgressReportRemindMin
+	if o.ProgressReportRemindMin != 0 {
+		c.ProgressReportRemindMin = o.ProgressReportRemindMin
 	}
-	if c.AgentMdText == "" {
-		c.AgentMdText = d.AgentMdText
+	if o.AgentMdText != "" {
+		c.AgentMdText = o.AgentMdText
 	}
-	if c.AgentMdCheckIntervalMin == 0 {
-		c.AgentMdCheckIntervalMin = d.AgentMdCheckIntervalMin
+	if o.AgentMdCheckIntervalMin != 0 {
+		c.AgentMdCheckIntervalMin = o.AgentMdCheckIntervalMin
 	}
-	if c.PollConcurrency == 0 {
-		c.PollConcurrency = d.PollConcurrency
+	if o.PollConcurrency != 0 {
+		c.PollConcurrency = o.PollConcurrency
 	}
-	if c.PollBatchIntervalMs == 0 {
-		c.PollBatchIntervalMs = d.PollBatchIntervalMs
+	if o.PollBatchIntervalMs != 0 {
+		c.PollBatchIntervalMs = o.PollBatchIntervalMs
 	}
-	if c.SessionEyePairTimeoutSec == 0 {
-		c.SessionEyePairTimeoutSec = d.SessionEyePairTimeoutSec
+	if o.SessionEyePairTimeoutSec != 0 {
+		c.SessionEyePairTimeoutSec = o.SessionEyePairTimeoutSec
 	}
-	if c.EyeDisplayRetentionSec == 0 {
-		c.EyeDisplayRetentionSec = d.EyeDisplayRetentionSec
+	if o.EyeDisplayRetentionSec != 0 {
+		c.EyeDisplayRetentionSec = o.EyeDisplayRetentionSec
 	}
 	return c
 }
 
-// Save writes c to ~/.openboss/config.json atomically.
+// dropDefaultOverrides returns o with every override that currently equals
+// the source default cleared. Used to migrate older disk files that were
+// auto-populated with every default value, so future saves don't re-write the
+// template strings and source updates propagate.
+func dropDefaultOverrides(o Overrides) Overrides {
+	d := Defaults()
+	if o.ReminderText == d.ReminderText {
+		o.ReminderText = ""
+	}
+	if o.ProgressReportText == d.ProgressReportText {
+		o.ProgressReportText = ""
+	}
+	if o.AgentMdText == d.AgentMdText {
+		o.AgentMdText = ""
+	}
+	return o
+}
+
+// Save writes the user-customized subset of c to ~/.openboss/config.json
+// atomically. Fields that equal Defaults() are omitted so the on-disk file
+// stays a record of overrides only — source-of-truth defaults live in code.
 func Save(c Config) error {
 	path, err := Path()
 	if err != nil {
@@ -295,12 +346,13 @@ func Save(c Config) error {
 	return SaveTo(path, c)
 }
 
-// SaveTo writes c to an explicit path using a temp file plus rename.
+// SaveTo writes the user-customized subset of c to an explicit path using a
+// temp file plus rename.
 func SaveTo(path string, c Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("config: create dir for %q: %w", path, err)
 	}
-	data, err := json.MarshalIndent(c, "", "  ")
+	data, err := json.MarshalIndent(overridesOf(c), "", "  ")
 	if err != nil {
 		return fmt.Errorf("config: encode: %w", err)
 	}
@@ -329,6 +381,60 @@ func SaveTo(path string, c Config) error {
 	return nil
 }
 
+// overridesOf returns the smallest Overrides struct that reproduces c when
+// merged with Defaults(). Fields equal to the source default are left at
+// their zero value so json.MarshalIndent drops them via omitempty.
+func overridesOf(c Config) Overrides {
+	d := Defaults()
+	o := Overrides{}
+	if c.QuietDefaultMin != d.QuietDefaultMin {
+		o.QuietDefaultMin = c.QuietDefaultMin
+	}
+	if c.ReminderLimit != d.ReminderLimit {
+		o.ReminderLimit = c.ReminderLimit
+	}
+	if c.ReminderFailSickCount != d.ReminderFailSickCount {
+		o.ReminderFailSickCount = c.ReminderFailSickCount
+	}
+	if c.PollIntervalSec != d.PollIntervalSec {
+		o.PollIntervalSec = c.PollIntervalSec
+	}
+	if c.StopGraceMin != d.StopGraceMin {
+		o.StopGraceMin = c.StopGraceMin
+	}
+	if c.Port != d.Port {
+		o.Port = c.Port
+	}
+	if c.ReminderText != d.ReminderText {
+		o.ReminderText = c.ReminderText
+	}
+	if c.ProgressReportText != d.ProgressReportText {
+		o.ProgressReportText = c.ProgressReportText
+	}
+	if c.ProgressReportRemindMin != d.ProgressReportRemindMin {
+		o.ProgressReportRemindMin = c.ProgressReportRemindMin
+	}
+	if c.AgentMdText != d.AgentMdText {
+		o.AgentMdText = c.AgentMdText
+	}
+	if c.AgentMdCheckIntervalMin != d.AgentMdCheckIntervalMin {
+		o.AgentMdCheckIntervalMin = c.AgentMdCheckIntervalMin
+	}
+	if c.PollConcurrency != d.PollConcurrency {
+		o.PollConcurrency = c.PollConcurrency
+	}
+	if c.PollBatchIntervalMs != d.PollBatchIntervalMs {
+		o.PollBatchIntervalMs = c.PollBatchIntervalMs
+	}
+	if c.SessionEyePairTimeoutSec != d.SessionEyePairTimeoutSec {
+		o.SessionEyePairTimeoutSec = c.SessionEyePairTimeoutSec
+	}
+	if c.EyeDisplayRetentionSec != d.EyeDisplayRetentionSec {
+		o.EyeDisplayRetentionSec = c.EyeDisplayRetentionSec
+	}
+	return o
+}
+
 // Field describes one editable global-config entry for the settings UI.
 type Field struct {
 	Key   string // JSON key, e.g. "quietDefaultSec"
@@ -346,7 +452,7 @@ func Fields() []Field {
 		{
 			Key:   "quietDefaultMin",
 			Label: "触发提醒的静默时长（分钟）",
-			Help:  "会话超过该分钟数无活动后，即视为静默并触发提醒",
+			Help:  "如果一个 agent 几分钟没动静，Center 就当它可能在偷懒，按这个时长开始催它",
 			Min:   1,
 			Max:   1440,
 			Get:   func(c Config) int { return c.QuietDefaultMin },
@@ -355,7 +461,7 @@ func Fields() []Field {
 		{
 			Key:   "reminderLimit",
 			Label: "每会话最大提醒次数",
-			Help:  "单个会话静默后连续提醒达到该次数即中止该会话",
+			Help:  "同一个 agent 被提醒这么多次还没动静，就别再催了，强制把它停下来",
 			Min:   1,
 			Max:   100,
 			Get:   func(c Config) int { return c.ReminderLimit },
@@ -364,7 +470,7 @@ func Fields() []Field {
 		{
 			Key:   "reminderFailSickCount",
 			Label: "发送失败连续多少次标记病态",
-			Help:  "提醒消息发送连续失败（每次失败之间有退避间隔）达到该次数，即将该会话标记为病态并停止提醒",
+			Help:  "提醒消息发不出去这么多次（每次发不出去中间有等待），就认为这个 agent 出问题了，不再发提醒，避免越堆越多",
 			Min:   1,
 			Max:   20,
 			Get:   func(c Config) int { return c.ReminderFailSickCount },
@@ -373,7 +479,7 @@ func Fields() []Field {
 		{
 			Key:   "pollIntervalSec",
 			Label: "主动轮询 session 状态间隔（秒）",
-			Help:  "每两轮会话活动检查之间的等待秒数",
+			Help:  "Center 每隔这么多秒主动去看一眼所有 agent 在干什么。数越小越及时，电脑的负担越大",
 			Min:   1,
 			Max:   3600,
 			Get:   func(c Config) int { return c.PollIntervalSec },
@@ -382,7 +488,7 @@ func Fields() []Field {
 		{
 			Key:   "pollConcurrency",
 			Label: "主动轮询 session 状态并发数（每批）",
-			Help:  "每个轮询批次同时发出的会话查询数量；达到后等待间隔再发下一批",
+			Help:  "一次同时去看几个 agent。机器强或多 agent 同时跑可以调大，否则别调太高",
 			Min:   1,
 			Max:   0,
 			Get:   func(c Config) int { return c.PollConcurrency },
@@ -391,7 +497,7 @@ func Fields() []Field {
 		{
 			Key:   "pollBatchIntervalMs",
 			Label: "主动轮询 session 状态批次间隔（毫秒）",
-			Help:  "达到并发上限后，等待该毫秒数再发送下一批查询",
+			Help:  "一次最多看 N 个，剩下的就每隔这么久再看下一批，避免一下子把电脑打满",
 			Min:   1,
 			Max:   0,
 			Get:   func(c Config) int { return c.PollBatchIntervalMs },
@@ -400,7 +506,7 @@ func Fields() []Field {
 		{
 			Key:   "sessionEyePairTimeoutSec",
 			Label: "Session 专属 Eye 配对超时（秒）",
-			Help:  "Session 等待专属 Eye 响应的最长秒数，超时后配对失效",
+			Help:  "Eye 是 Center 配的小助手，最多等这么久让它接上。超过就当它没接上，不要再等",
 			Min:   1,
 			Max:   3600,
 			Get:   func(c Config) int { return c.SessionEyePairTimeoutSec },
@@ -409,7 +515,7 @@ func Fields() []Field {
 		{
 			Key:   "eyeDisplayRetentionSec",
 			Label: "Eye 断开后显示保留时长（秒）",
-			Help:  "Eye 断开后在显示中的保留秒数",
+			Help:  "Eye 掉线后在界面上继续保留这么久才彻底消失，方便你看历史",
 			Min:   1,
 			Max:   86400,
 			Get:   func(c Config) int { return c.EyeDisplayRetentionSec },
@@ -418,7 +524,7 @@ func Fields() []Field {
 		{
 			Key:   "stopGraceMin",
 			Label: "非运行会话保留时长（分钟）",
-			Help:  "任何非运行状态（停止、丢失、归档）的会话在活动表上的保留分钟数，超时后被移除",
+			Help:  "已经停掉或断线的会话在列表里保留这么久再清除；保留期间如果再有活动会自动复活",
 			Min:   0,
 			Max:   1440,
 			Get:   func(c Config) int { return c.StopGraceMin },
@@ -427,7 +533,7 @@ func Fields() []Field {
 		{
 			Key:   "progressReportRemindMin",
 			Label: "进度汇报提醒间隔（分钟）",
-			Help:  "主会话距上次 boss_progress 汇报超过该分钟数、且状态为运行中或子代理运行中时，提醒其汇报一次进度",
+			Help:  "主任务超过这么久没主动汇报进度就催它一次，避免长任务做没了也没人知道",
 			Min:   1,
 			Max:   1440,
 			Get:   func(c Config) int { return c.ProgressReportRemindMin },
@@ -436,7 +542,7 @@ func Fields() []Field {
 		{
 			Key:   "agentMdCheckIntervalMin",
 			Label: "Agent 认知提示语检查间隔（分钟）",
-			Help:  "每隔该分钟数主动检查已连接 Agent 的 AGENTS.md 指纹块是否缺失或内容不一致",
+			Help:  "每隔这么久检查一次每个 agent 还记不记得 OpenBoss 的规矩，忘了会自动补上",
 			Min:   1,
 			Max:   1440,
 			Get:   func(c Config) int { return c.AgentMdCheckIntervalMin },
@@ -445,7 +551,7 @@ func Fields() []Field {
 		{
 			Key:   "port",
 			Label: "中央服务端口",
-			Help:  "WebSocket 监听端口；为 0 时自动分配空闲端口",
+			Help:  "Center 自己开的服务占用的端口；端口被占就换一个，填 0 让 Center 自己找一个空闲的",
 			Min:   1024,
 			Max:   65535,
 			Get:   func(c Config) int { return c.Port },

@@ -97,6 +97,40 @@ const PLACEHOLDERS: Placeholder[] = [
 
 const DEFAULT_COMMANDS: string[] = ['boss_stop'];
 
+// Visual grouping for the global-variables editor. The backend returns a flat
+// list; `keys` are the field keys that belong to each group, in the order
+// they should appear. `description` is a one-liner explaining what the group
+// controls, written for a non-technical user. Fields whose key is missing
+// from this map are dropped into an "其他" group at the bottom so they never
+// disappear silently.
+const CONFIG_FIELD_GROUPS: { title: string; description: string; keys: string[] }[] = [
+    {
+        title: '提醒',
+        description: '决定 agent 多久没动静算偷懒、最多催几次就放弃 — 控制 Center 对 agent 的催促节奏。',
+        keys: ['quietDefaultMin', 'reminderLimit', 'reminderFailSickCount'],
+    },
+    {
+        title: '主动轮询',
+        description: 'Center 多久去看一次所有 agent 在干嘛、一次看几个 — 越频繁越及时，电脑也越累。',
+        keys: ['pollIntervalSec', 'pollConcurrency', 'pollBatchIntervalMs'],
+    },
+    {
+        title: '进度与 Agent 监控',
+        description: '主任务多久没报进度就催一次、多久检查一次 agent 是否还记得 OpenBoss 的规矩。',
+        keys: ['progressReportRemindMin', 'agentMdCheckIntervalMin'],
+    },
+    {
+        title: '会话与 Eye',
+        description: 'Eye 小助手没回话等多久算掉线、已经停掉的会话在列表里保留多久才彻底清掉。',
+        keys: ['sessionEyePairTimeoutSec', 'eyeDisplayRetentionSec', 'stopGraceMin'],
+    },
+    {
+        title: '服务',
+        description: 'Center 自己对外提供 Web 服务的端口号。',
+        keys: ['port'],
+    },
+];
+
 // System commands are recognised purely for visual feedback in the editor;
 // the server does not substitute them. The canonical spelliings come from the
 // connected eyes' real tool names (state.bossTools), so a tool rename in the
@@ -510,21 +544,49 @@ function ConfigPanel() {
                 <div className="wg-empty">加载中…</div>
             ) : (
                 <>
-                    {fields.map((f) => {
-                        return (
+                    {(() => {
+                        const byKey = new Map(fields.map((f) => [f.key, f]));
+                        const used = new Set<string>();
+                        const renderField = (f: ConfigField) => (
                             <div key={f.key} className="wg-field">
                                 <label>{f.label}</label>
                                 <input
                                     className="wg-input"
                                     value={values[f.key] ?? ''}
                                     onChange={(e) =>
-                                        setValues((prev) => ({ ...prev, [f.key]: e.target.value }))
+                                        setValues((prev) => ({
+                                            ...prev,
+                                            [f.key]: e.target.value,
+                                        }))
                                     }
                                 />
                                 {f.help && <div className="wg-help">{f.help}</div>}
                             </div>
                         );
-                    })}
+                        const renderGroup = (
+                            title: string,
+                            description: string,
+                            items: ConfigField[],
+                            key: string,
+                        ) =>
+                            items.length === 0 ? null : (
+                                <div key={key} className="wg-cfg-group">
+                                    <div className="wg-section-title">{title}</div>
+                                    <div className="wg-cfg-group-desc">{description}</div>
+                                    {items.map(renderField)}
+                                </div>
+                            );
+                        const namedGroups = CONFIG_FIELD_GROUPS.map((g) => {
+                            const items = g.keys
+                                .map((k) => byKey.get(k))
+                                .filter((f): f is ConfigField => Boolean(f));
+                            g.keys.forEach((k) => used.add(k));
+                            return renderGroup(g.title, g.description, items, g.title);
+                        });
+                        const leftover = fields.filter((f) => !used.has(f.key));
+                        const trailing = renderGroup('其他', '暂未归类的配置项。', leftover, '其他');
+                        return [...namedGroups, trailing];
+                    })()}
                     <div className="wg-note">配置文件: {path}，也可直接编辑该文件</div>
                     {msg && <div className="wg-msg">{msg}</div>}
                     <div className="wg-modal-actions-row">
@@ -723,24 +785,45 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                 </div>
                 <div className="wg-ph-legend">
                     <div className="wg-ph-legend-section">变量</div>
-                    {usedPlaceholders.map((p) => (
-                        <div key={p.code} className="wg-ph-legend-row">
-                            <span className={`wg-ph-chip ${p.colorClass}`}>{p.code}</span>
-                            <span className="wg-ph-legend-text">
-                                <span className="wg-ph-label">{p.label}</span>
-                                <span className="wg-ph-desc">{p.description}</span>
-                            </span>
-                        </div>
-                    ))}
+                    {usedPlaceholders.length > 0 && (
+                        <table className="wg-ph-table">
+                            <thead>
+                                <tr>
+                                    <th>代号</th>
+                                    <th>名称</th>
+                                    <th>说明</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {usedPlaceholders.map((p) => (
+                                    <tr key={p.code}>
+                                        <td><span className={`wg-ph-chip ${p.colorClass}`}>{p.code}</span></td>
+                                        <td className="wg-ph-label">{p.label}</td>
+                                        <td className="wg-ph-desc">{p.description}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    )}
                     <div className="wg-ph-legend-section">系统命令</div>
-                    {usedCommands.map((c) => (
-                        <div key={c.code} className="wg-ph-legend-row">
-                            <span className="wg-tag-chip">{c.code}</span>
-                            <span className="wg-ph-legend-text">
-                                <span className="wg-ph-desc">{c.description}</span>
-                            </span>
-                        </div>
-                    ))}
+                    {usedCommands.length > 0 && (
+                        <table className="wg-ph-table">
+                            <thead>
+                                <tr>
+                                    <th>代号</th>
+                                    <th>说明</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {usedCommands.map((c) => (
+                                    <tr key={c.code}>
+                                        <td><span className="wg-tag-chip">{c.code}</span></td>
+                                        <td className="wg-ph-desc">{c.description}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    )}
                 </div>
             </div>
             {msg && <div className="wg-msg">{msg}</div>}

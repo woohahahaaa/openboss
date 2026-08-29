@@ -40,7 +40,7 @@ function sessionActionLabel(action: string): string {
 function formatTimestamp(ts: number): string {
     const d = new Date(ts); // epoch milliseconds from the backend entry timestamp.
     const pad = (n: number) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds())}`;
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 /**
@@ -98,20 +98,35 @@ export function SessionIdentity({ node, entries }: { node: SheetNode; entries: S
 
     return (
         <div className="wg-serving-eye" data-testid="session-serving-eye">
-            <div className="wg-session-id"><span>Session ID</span><code>{node.sessionID}</code></div>
+            <div className="wg-serving-eye-row wg-session-id-row">
+                <span className="wg-serving-eye-label">Session ID</span>
+                <code>{node.sessionID}</code>
+            </div>
             <div className="wg-serving-eye-row">
-                <span>配对的 EYE</span>
+                <span className="wg-serving-eye-label">配对的 EYE</span>
                 <span className="wg-pairing-value">
-                    {currentEye ? <><code>{currentEye.eyeID}</code><small>{formatEyeTime(currentEye.lastActiveAt)}</small></> : pairingReady ? '暂无' : servingEyeDisplay(logEye)}
-                    <Button size="sm" variant="default" disabled={unpairBusy || !currentEye} onClick={() => void handleUnpair()}>
-                        {unpairBusy ? '解除中…' : '解除配对关系'}
-                    </Button>
+                    {currentEye ? (
+                        <>
+                            <code>{currentEye.eyeID}</code>
+                            <small>{formatEyeTime(currentEye.lastActiveAt)}</small>
+                            <Button size="sm" variant="default" disabled={unpairBusy} onClick={() => void handleUnpair()}>
+                                {unpairBusy ? '解除中…' : '解除配对关系'}
+                            </Button>
+                        </>
+                    ) : pairingReady ? '暂无' : servingEyeDisplay(logEye)}
                 </span>
             </div>
             <div className="wg-serving-eye-row wg-other-eyes-row">
-                <span>意外激活的其他EYE</span>
+                <span className="wg-serving-eye-label">意外激活的其他EYE</span>
                 <span className="wg-other-eyes">
-                    {otherEyes.length === 0 ? '暂无' : otherEyes.map((eye) => <span className="wg-other-eye" key={eye.eyeID}><code>{eye.eyeID}</code><small>{formatEyeTime(eye.lastActiveAt)}</small></span>)}
+                    {otherEyes.length === 0
+                        ? '暂无'
+                        : otherEyes.map((eye) => (
+                            <span className="wg-other-eye" key={eye.eyeID}>
+                                <code>{eye.eyeID}</code>
+                                <small>{formatEyeTime(eye.lastActiveAt)}</small>
+                            </span>
+                        ))}
                 </span>
             </div>
         </div>

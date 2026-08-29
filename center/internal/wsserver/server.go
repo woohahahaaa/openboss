@@ -464,11 +464,14 @@ type EyeSessionSummary struct {
 	Eye                EyeSummary `json:"eye"`
 	SessionIDs         []string   `json:"sessionIDs"`
 	PairedSessionIDs   []string   `json:"pairedSessionIDs"`
-	ObservedSessionIDs []string   `json:"observedSessionIDs,omitempty"`
-	AdminSessionIDs    []string   `json:"adminSessionIDs,omitempty"`
-	FirstSeenAt        time.Time  `json:"firstSeenAt,omitempty"`
-	LastSeenAt         time.Time  `json:"lastSeenAt,omitempty"`
+	ObservedSessionIDs []string   `json:"observedSessionIDs"`
+	AdminSessionIDs    []string   `json:"adminSessionIDs"`
+	FirstSeenAt        time.Time  `json:"firstSeenAt"`
+	LastSeenAt         time.Time  `json:"lastSeenAt"`
 	IsPaired           bool       `json:"isPaired"`
+	FirstObservedAt    int64      `json:"firstObservedAt"`
+	LastObservedAt     int64      `json:"lastObservedAt"`
+	HasCurrentPair     bool       `json:"hasCurrentPair"`
 }
 
 // ProcessSummary holds the TUI-renderable info for one agent process: the
@@ -735,11 +738,20 @@ func (s *Server) PairedSessionsForAgent(agent string) []EyeSessionSummary {
 		sort.Strings(ids)
 		observedIDs := observed[eye]
 		sort.Strings(observedIDs)
-		adminIDs := make([]string, 0, len(observedIDs))
+		adminIDs := make([]string, 0)
 		for _, sessionID := range observedIDs {
 			if !containsString(ids, sessionID) {
 				adminIDs = append(adminIDs, sessionID)
 			}
+		}
+		if len(adminIDs) == 0 {
+			adminIDs = []string{}
+		}
+		var observedOut []string
+		if len(observedIDs) == 0 {
+			observedOut = []string{}
+		} else {
+			observedOut = observedIDs
 		}
 		out = append(out, EyeSessionSummary{
 			Eye: EyeSummary{
@@ -759,12 +771,28 @@ func (s *Server) PairedSessionsForAgent(agent string) []EyeSessionSummary {
 			},
 			SessionIDs:         ids,
 			PairedSessionIDs:   ids,
-			ObservedSessionIDs: observedIDs,
+			ObservedSessionIDs: observedOut,
 			AdminSessionIDs:    adminIDs,
 			FirstSeenAt:        firstSeen[eye], LastSeenAt: lastSeen[eye], IsPaired: len(ids) > 0,
+			FirstObservedAt: firstSeen[eye].UnixMilli(), LastObservedAt: lastSeen[eye].UnixMilli(), HasCurrentPair: len(ids) > 0,
 		})
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].IsPaired != out[j].IsPaired {
+			return out[i].IsPaired
+		}
+		return out[i].Eye.EyeID < out[j].Eye.EyeID
+	})
 	return out
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 // SelectProcess sets the selected agent process for an agent. The caller
