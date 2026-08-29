@@ -392,13 +392,23 @@
 .wg-eye-id {
     font-family: var(--font-mono, monospace);
     font-size: 12px;
-    overflow-wrap: anywhere;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
-.wg-eye-meta,
+.wg-eye-location,
 .wg-eye-sessions {
     color: var(--muted-foreground);
     font-size: 12px;
-    overflow-wrap: anywhere;
+}
+.wg-eye-location {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .wg-eye-sessions {
     display: flex;
@@ -409,7 +419,11 @@
     color: var(--foreground);
     background: var(--secondary);
     padding: 2px 5px;
-    overflow-wrap: anywhere;
+    flex: 0 0 auto;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .wg-purge-btn {
