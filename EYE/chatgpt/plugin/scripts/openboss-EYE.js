@@ -2,7 +2,7 @@
 
 // src/openboss-EYE.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
-import { readFileSync as readFileSync6 } from "node:fs";
+import { readFileSync as readFileSync4 } from "node:fs";
 
 // src/chatgpt.ts
 import { execFile } from "node:child_process";
@@ -585,9 +585,9 @@ function asRecord(v) {
 }
 
 // src/host.ts
-import { execFileSync } from "node:child_process";
+import { execFile as execFile2 } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { readFileSync as readFileSync2 } from "node:fs";
+import { promisify } from "node:util";
 import { homedir as homedir2 } from "node:os";
 import { join as join2 } from "node:path";
 var DEFAULT_CENTER_PORT = 18799;
@@ -595,6 +595,7 @@ var PORT_FILE = join2(homedir2(), ".openboss", "port");
 var TOKEN_FILE = join2(homedir2(), ".openboss", "center-token");
 var ENV_PORT = "OPENBOSS_PORT";
 var ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
+var execFileAsync = promisify(execFile2);
 function toEyeSocket(ws) {
   return {
     get readyState() {
@@ -637,9 +638,9 @@ function toEyeSocket(ws) {
 function isDebugEnabled() {
   return process.env[ENV_DEBUG] === "1";
 }
-function readCenterToken() {
+async function readCenterToken() {
   try {
-    return readFileSync2(TOKEN_FILE, "utf8").trim();
+    return (await readFile(TOKEN_FILE, "utf8")).trim();
   } catch (err) {
     console.error(`[openboss] auth token missing: ${err instanceof Error ? err.message : String(err)}`);
     return "";
@@ -666,28 +667,28 @@ function parsePort(s) {
     return;
   return n;
 }
-function chatgptMainPid() {
-  const fromParents = parentChainGuiPid();
+async function chatgptMainPid() {
+  const fromParents = await parentChainGuiPid();
   if (fromParents > 0)
     return fromParents;
   try {
-    const out = execFileSync("pgrep", ["-f", "^/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"], { encoding: "utf8" });
-    const pid = Number.parseInt(out.trim().split(/\s+/)[0] ?? "", 10);
+    const { stdout } = await execFileAsync("pgrep", ["-f", "^/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"], { encoding: "utf8" });
+    const pid = Number.parseInt(stdout.trim().split(/\s+/)[0] ?? "", 10);
     if (Number.isFinite(pid) && pid > 0)
       return pid;
   } catch {}
   return process.pid;
 }
-function parentChainGuiPid() {
+async function parentChainGuiPid() {
   let pid = process.pid;
   for (let i = 0;i < 8 && pid > 1; i++) {
-    let line;
+    let stdout;
     try {
-      line = execFileSync("ps", ["-o", "ppid=,command=", "-p", String(pid)], { encoding: "utf8" });
+      ({ stdout } = await execFileAsync("ps", ["-o", "ppid=,command=", "-p", String(pid)], { encoding: "utf8" }));
     } catch {
       return 0;
     }
-    const m = /^\s*(\d+)\s+(.*)$/m.exec(line.replace(/\n$/, ""));
+    const m = /^\s*(\d+)\s+(.*)$/m.exec(stdout.replace(/\n$/, ""));
     if (m === null)
       return 0;
     const command = m[2] ?? "";
@@ -704,11 +705,11 @@ function parentChainGuiPid() {
 
 // src/identity.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync as readFileSync3, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { mkdir, open, readFile as readFile2, unlink, writeFile } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
 import { dirname, join as join3 } from "node:path";
-function createEyeRegistrationIdentity(groupingMode) {
-  const hostID = readOrCreateHostID();
+async function createEyeRegistrationIdentity(groupingMode) {
+  const hostID = await readOrCreateHostID();
   const eyePID = process.pid;
   const eyeStartedAtMs = Date.now() - Math.floor(process.uptime() * 1000);
   return {
@@ -719,37 +720,37 @@ function createEyeRegistrationIdentity(groupingMode) {
     eyeID: `${hostID}_${eyePID}_${eyeStartedAtMs}`
   };
 }
-function readOrCreateHostID() {
+async function readOrCreateHostID() {
   const path = join3(homedir3(), ".openboss", "host-id");
   const lockPath = `${path}.lock`;
   for (;; ) {
-    mkdirSync(dirname(path), { recursive: true });
-    let lockFD;
+    await mkdir(dirname(path), { recursive: true });
+    let lockHandle;
     try {
-      lockFD = openSync(lockPath, "wx", 384);
+      lockHandle = await open(lockPath, "wx", 384);
     } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "EEXIST")
+      if (isErrnoCode(error, "EEXIST"))
         continue;
       throw error;
     }
     try {
       try {
-        const hostID2 = readFileSync3(path, "utf8").trim();
+        const hostID2 = (await readFile2(path, "utf8")).trim();
         if (hostID2.length > 0)
           return hostID2;
-      } catch (error) {
-        if (!(error instanceof Error))
-          throw error;
-      }
+      } catch {}
       const hostID = randomUUID2();
-      writeFileSync2(path, `${hostID}
+      await writeFile(path, `${hostID}
 `, { encoding: "utf8", mode: 384 });
       return hostID;
     } finally {
-      closeSync(lockFD);
-      unlinkSync(lockPath);
+      await lockHandle.close().catch(() => {});
+      await unlink(lockPath).catch(() => {});
     }
   }
+}
+function isErrnoCode(err, code) {
+  return err instanceof Error && "code" in err && err.code === code;
 }
 
 // src/pairing/by-host.ts
@@ -947,7 +948,7 @@ async function sendAbort(_ctx, _input) {
 }
 
 // src/sub-function/set-agent-md.ts
-import { mkdirSync as mkdirSync2, readFileSync as readFileSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { mkdirSync, readFileSync as readFileSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import { dirname as dirname2 } from "node:path";
 
 // src/sub-function/agents-md.ts
@@ -1035,7 +1036,7 @@ async function setAgentMd(_ctx, input) {
     let current2 = "";
     let existed = false;
     try {
-      current2 = readFileSync4(target, "utf8");
+      current2 = readFileSync2(target, "utf8");
       existed = true;
     } catch (err) {
       if (err.code !== "ENOENT")
@@ -1043,8 +1044,8 @@ async function setAgentMd(_ctx, input) {
     }
     const replaced = existed && blockBounds(current2, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER).ok;
     const out = applyAgentMdBlock(current2, block, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER);
-    mkdirSync2(dirname2(target), { recursive: true });
-    writeFileSync3(target, out, "utf8");
+    mkdirSync(dirname2(target), { recursive: true });
+    writeFileSync2(target, out, "utf8");
     return { status: "ok", value: { path: target, written: true, replaced } };
   } catch (err) {
     return { status: "error", error: errorMessage3(err) };
@@ -1055,7 +1056,7 @@ function errorMessage3(err) {
 }
 
 // src/sub-function/check-agent-md.ts
-import { readFileSync as readFileSync5 } from "node:fs";
+import { readFileSync as readFileSync3 } from "node:fs";
 var capability7 = {
   name: "check.agent_md",
   event: "check.agent_md",
@@ -1066,7 +1067,7 @@ async function checkAgentMd(_ctx, _input) {
     const target = agentMdPath();
     let text;
     try {
-      text = readFileSync5(target, "utf8");
+      text = readFileSync3(target, "utf8");
     } catch (err) {
       if (err.code !== "ENOENT")
         throw err;
@@ -1984,10 +1985,27 @@ function printUsage() {
 }
 async function runMcp() {
   const bag = new DisposeBag;
-  const port = await discoverPort();
+  const ctx = {};
+  const server = startMcpServer({
+    send: (env) => {
+      const m = ctx.manager;
+      return m !== undefined ? m.send(env) : false;
+    },
+    request: (env, responseType, timeoutMs) => {
+      const m = ctx.manager;
+      if (m === undefined)
+        return Promise.reject(new Error("eye: manager not ready"));
+      return m.request(env, responseType, timeoutMs);
+    }
+  });
+  server.start();
+  const [port, registration, mainPid, authToken] = await Promise.all([
+    discoverPort(),
+    createEyeRegistrationIdentity(pairByHost()),
+    chatgptMainPid(),
+    readCenterToken()
+  ]);
   const wsURL = `ws://127.0.0.1:${port}/eye`;
-  const registration = createEyeRegistrationIdentity(pairByHost());
-  const mainPid = chatgptMainPid();
   const identity = {
     eyeInstanceID: randomUUID3(),
     hostID: registration.hostID,
@@ -2006,20 +2024,16 @@ async function runMcp() {
     parentProcessId: mainPid,
     startedAtUnixMs: registration.eyeStartedAtMs
   };
-  const manager = new EyeManager({
+  ctx.manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
-    authToken: readCenterToken(),
+    authToken,
     debug: isDebugEnabled()
   });
-  bag.add(() => manager.stop("eye-dispose"));
-  manager.start();
+  const mgr = ctx.manager;
+  bag.add(() => mgr.stop("eye-dispose"));
+  mgr.start();
   setChatGPTHostContext({ adapter: new SdkChatGPTAdapter });
-  const server = startMcpServer({
-    send: (env) => manager.send(env),
-    request: (env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs)
-  });
-  bag.add(() => process.stdin.pause());
   process.once("SIGINT", () => {
     bag.dispose();
     process.exit(0);
@@ -2028,7 +2042,9 @@ async function runMcp() {
     bag.dispose();
     process.exit(0);
   });
-  await server.start();
+  await new Promise((resolve) => {
+    process.stdin.on("close", () => resolve());
+  });
   bag.dispose();
 }
 async function runHookForwarder() {
@@ -2037,12 +2053,12 @@ async function runHookForwarder() {
   const forwarder = makeHookForwarder({
     port,
     agent: AGENT_NAME,
-    token: readCenterToken(),
+    token: await readCenterToken(),
     resolveSessionName: (id) => adapter.resolveSessionName(id)
   });
   try {
-    const raw = readFileSync6(0, { encoding: "utf8" });
-    await forwarder(raw);
+    const raw = readFileSync4(0, { encoding: "utf8" });
+    await forwarder(JSON.parse(raw));
   } catch {}
 }
 async function runCommand(args) {
@@ -2083,7 +2099,7 @@ async function runSmoke() {
   const wsURL = `ws://127.0.0.1:${port}/eye`;
   process.stderr.write(`[openboss-EYE] smoke: connecting to ${wsURL}
 `);
-  const registration = createEyeRegistrationIdentity(pairByHost());
+  const registration = await createEyeRegistrationIdentity(pairByHost());
   const identity = {
     eyeInstanceID: randomUUID3(),
     hostID: registration.hostID,
@@ -2102,7 +2118,7 @@ async function runSmoke() {
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),
     identity,
-    authToken: readCenterToken(),
+    authToken: await readCenterToken(),
     debug: isDebugEnabled(),
     onStatusChange: (status) => {
       if (status === "online") {

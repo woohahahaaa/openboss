@@ -974,6 +974,55 @@
     color: var(--muted-foreground);
     margin-bottom: 10px;
 }
+/* Runtime-log panel: rows styled to match DebugConsolePage's per-event layout
+   (mono font, chip-prefixed key/value pairs, alternating row background)
+   without sharing class names so the two viewers can diverge later. */
+.wg-rl-scroll {
+    overflow: auto;
+    border: 1px solid var(--border);
+    background: var(--background);
+    font: 12px/1.5 'JetBrains Mono Variable', ui-monospace, monospace;
+}
+.wg-rl-list {
+    display: flex;
+    flex-direction: column;
+}
+.wg-rl-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 14px;
+    row-gap: 2px;
+    padding: 5px 12px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+}
+.wg-rl-row:nth-child(even) {
+    background: var(--card);
+}
+.wg-rl-time {
+    flex-shrink: 0;
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+}
+.wg-rl-chip {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    max-width: 100%;
+    min-width: 0;
+}
+.wg-rl-chip-label {
+    flex-shrink: 0;
+    color: var(--muted-foreground);
+}
+.wg-rl-chip-value {
+    min-width: 0;
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--foreground);
+}
 .wg-note {
     color: var(--muted-foreground);
     font-size: 12px;
@@ -1473,6 +1522,7 @@
     grid-template-columns: max-content 1fr;
     column-gap: 16px;
     row-gap: 6px;
+    align-items: baseline;
     font-size: 12px;
 }
 .wg-identity dt {
@@ -1482,7 +1532,6 @@
     margin: 0;
     color: var(--foreground);
     min-width: 0;
-    text-align: right;
 }
 .wg-identity code {
     font: inherit;
@@ -1497,10 +1546,9 @@
     white-space: nowrap;
 }
 .wg-identity-row {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     gap: 8px;
-    justify-content: flex-end;
     min-width: 0;
 }
 .wg-identity-row > code {
@@ -1521,7 +1569,6 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    justify-content: flex-end;
     min-width: 0;
 }
 .wg-identity-list li > code {

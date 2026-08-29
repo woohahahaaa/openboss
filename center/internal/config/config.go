@@ -310,24 +310,6 @@ func applyOverrides(o Overrides) Config {
 	return c
 }
 
-// dropDefaultOverrides returns o with every override that currently equals
-// the source default cleared. Used to migrate older disk files that were
-// auto-populated with every default value, so future saves don't re-write the
-// template strings and source updates propagate.
-func dropDefaultOverrides(o Overrides) Overrides {
-	d := Defaults()
-	if o.ReminderText == d.ReminderText {
-		o.ReminderText = ""
-	}
-	if o.ProgressReportText == d.ProgressReportText {
-		o.ProgressReportText = ""
-	}
-	if o.AgentMdText == d.AgentMdText {
-		o.AgentMdText = ""
-	}
-	return o
-}
-
 // Save writes the user-customized subset of c to ~/.openboss/config.json
 // atomically. Fields that equal Defaults() are omitted so the on-disk file
 // stays a record of overrides only — source-of-truth defaults live in code.

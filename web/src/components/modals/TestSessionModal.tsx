@@ -5,7 +5,7 @@ import { type SessionEyeRelationship, type SessionTestEntry, type ServingEye, fe
 import { Button } from '@/components/Button';
 
 function servingEyeDisplay(eye: ServingEye | undefined): string {
-    if (!eye) return '暂无配对的 EYE';
+    if (!eye) return '暂无和当前session配对的EYE';
     return [
         eye.agent || '—',
         hostLabel(eye.location, eye.hostID),
@@ -101,7 +101,7 @@ export function SessionIdentity({ node, entries }: { node: SheetNode; entries: S
             <dt>Session ID</dt>
             <dd><code>{node.sessionID}</code></dd>
 
-            <dt>配对的 EYE</dt>
+            <dt>和当前session配对的EYE</dt>
             <dd>
                 {currentEye ? (
                     <span className="wg-identity-row">

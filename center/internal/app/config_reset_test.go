@@ -19,7 +19,7 @@ import (
 func resetTestServer(t *testing.T, path string) *httptest.Server {
 	t.Helper()
 	ws := wsserver.New(wsserver.Config{})
-	registerConfigResetHandler(ws, path)
+	registerConfigResetHandler(ws, path, nil)
 	srv := httptest.NewServer(ws.Handler())
 	t.Cleanup(srv.Close)
 	return srv

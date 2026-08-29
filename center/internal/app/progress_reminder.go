@@ -24,7 +24,10 @@ const progressReminderScanSec = 30
 
 // runProgressReminders is the periodic scan loop. It respects the global
 // monitoring gate: while the switch is off, progress reminders are not sent.
-func runProgressReminders(ctx context.Context, sh *sheet.Sheet, sender reminder.Sender, cfg config.Config, sessLog *EventLog, rtStore reminder.DecisionRecorder, monitorEnabled func() bool, logf func(string, ...any)) {
+// loadConfig is called once per scan so updates to the on-disk config (via
+// the /api/config or /api/config/reset endpoints) take effect on the next
+// scan without restarting Center.
+func runProgressReminders(ctx context.Context, sh *sheet.Sheet, sender reminder.Sender, loadConfig func() (config.Config, error), sessLog *EventLog, rtStore reminder.DecisionRecorder, monitorEnabled func() bool, logf func(string, ...any)) {
 	ticker := time.NewTicker(progressReminderScanSec * time.Second)
 	defer ticker.Stop()
 	for {
@@ -34,6 +37,11 @@ func runProgressReminders(ctx context.Context, sh *sheet.Sheet, sender reminder.
 		case <-ticker.C:
 		}
 		if monitorEnabled != nil && !monitorEnabled() {
+			continue
+		}
+		cfg, err := loadConfig()
+		if err != nil {
+			logf("progress reminder: reload config: %v", err)
 			continue
 		}
 		scanProgressRemindersOnce(sh, sender, time.Now().Unix(), int64(cfg.ProgressReportRemindMin)*60, cfg.ProgressReportText, sessLog, cfg.ReminderLimit, rtStore, logf)

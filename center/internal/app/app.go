@@ -705,7 +705,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	})
 	// 5c. Global-config editor: GET returns the editable fields (label/help/
 	// range), the current values and the config file path; POST persists a
-	// new set of values via config.Save.
+	// new set of values via config.Save and hot-reloads the live reminder
+	// queue's template so updates take effect without a Center restart.
+	var rmdq *reminder.Queue
 	ws.RegisterHandler("/api/config", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method {
@@ -784,6 +786,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				http.Error(w, "save: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
+			if rmdq != nil {
+				rmdq.SetTemplate(cfg.ReminderText)
+			}
 			w.WriteHeader(http.StatusOK)
 		default:
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -791,13 +796,17 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	})
 	// 5c2. Config reset: restore defaults for the numeric fields, the
 	// reminder prompt, or the whole file, per scope, for the settings UI's
-	// "恢复默认" buttons. Writes the config file only; runtime state is
-	// untouched. An empty path falls back to the default config location.
+	// "恢复默认" buttons. Writes the config file and hot-reloads the live
+	// reminder queue's template so changes apply without a Center restart.
 	configPath, configPathErr := config.Path()
 	if configPathErr != nil {
 		configPath = ""
 	}
-	registerConfigResetHandler(ws, configPath)
+	registerConfigResetHandler(ws, configPath, func(cfg config.Config) {
+		if rmdq != nil {
+			rmdq.SetTemplate(cfg.ReminderText)
+		}
+	})
 	// 5d. Plugin catalog for the settings plugin panel. Built by scanning
 	// eye/<agent>/ for manifests (the supported-agent list), then evaluating
 	// each manifest's detect rules against the machine: every supported agent
@@ -1292,7 +1301,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 
 	// 6. Reminder queue, fed by the poller, sending through the eye.
 	sender := &wsSender{ws: ws, logf: logf}
-	rmdq := reminder.NewWithTemplate(sender, sh, cfg.ReminderLimit, cfg.ReminderText, logf)
+	rmdq = reminder.NewWithTemplate(sender, sh, cfg.ReminderLimit, cfg.ReminderText, logf)
 	rmdq.SetFailSickThreshold(cfg.ReminderFailSickCount)
 	rmdq.SetDecisionRecorder(rtStore)
 	rmdq.SetActivityRecorder(sessLog)
@@ -1351,7 +1360,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	}()
 	go func() {
 		defer wg.Done()
-		runProgressReminders(ctx, sh, sender, cfg, sessLog, rtStore, mon.Enabled, logf)
+		runProgressReminders(ctx, sh, sender, config.Load, sessLog, rtStore, mon.Enabled, logf)
 	}()
 	go func() {
 		defer wg.Done()

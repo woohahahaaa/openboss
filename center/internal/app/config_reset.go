@@ -25,10 +25,13 @@ var errUnknownScope = errors.New("unknown scope")
 // server's mux. path is the config file to rewrite; an empty path falls back
 // to the usual ~/.openboss/config.json location (config.Save semantics).
 //
-//	POST /api/config/reset {"scope":"fields"|"prompt"|"all"} -> 200 {"ok":true}
-//	unknown scope or malformed body                          -> 400 {"ok":false,"message":...}
-//	load/save failure                                        -> 500 {"ok":false,"message":...}
-func registerConfigResetHandler(ws *wsserver.Server, path string) {
+//	POST /api/config/reset {"scope":"fields"|"prompt"|"progress"|"agentmd"|"all"} -> 200 {"ok":true}
+//	unknown scope or malformed body                                              -> 400 {"ok":false,"message":...}
+//	load/save failure                                                            -> 500 {"ok":false,"message":...}
+//
+// onReset, when non-nil, is called with the freshly written Config so the
+// running reminder queue can hot-reload its template without a restart.
+func registerConfigResetHandler(ws *wsserver.Server, path string, onReset func(config.Config)) {
 	ws.RegisterHandler("/api/config/reset", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -42,7 +45,8 @@ func registerConfigResetHandler(ws *wsserver.Server, path string) {
 			writeJSONError(w, http.StatusBadRequest, "bad body")
 			return
 		}
-		if err := resetConfigTo(req.Scope, path); err != nil {
+		cfg, err := resetConfigTo(req.Scope, path)
+		if err != nil {
 			status := http.StatusInternalServerError
 			if errors.Is(err, errUnknownScope) {
 				status = http.StatusBadRequest
@@ -50,23 +54,30 @@ func registerConfigResetHandler(ws *wsserver.Server, path string) {
 			writeJSONError(w, status, err.Error())
 			return
 		}
+		if onReset != nil {
+			onReset(cfg)
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 	})
 }
 
-// resetConfigTo rewrites the config file at path according to scope:
+// resetConfigTo rewrites the config file at path according to scope and
+// returns the resulting effective Config:
 //
-//	"" or "all":  the whole file becomes config.Defaults()
+//	"" or "all":  the whole file becomes config.Defaults(); returns Defaults()
 //	"fields":     every numeric field returns to its default; ReminderText
-//	              keeps its current value
+//	              keeps its current value; returns the reloaded Config
 //	"prompt":     ReminderText returns to config.Defaults().ReminderText;
-//	              numeric fields keep their current values
+//	              numeric fields keep their current values; returns the
+//	              reloaded Config
+//	"progress":   same idea for ProgressReportText
+//	"agentmd":    same idea for AgentMdText
 //	other:        errUnknownScope
 //
 // The defaults come from config.Defaults() — an explicit reset to the
-// documented defaults, not applyDefaults zero-filling. An empty path resolves
-// to the default config location, matching config.Save.
-func resetConfigTo(scope, path string) error {
+// documented defaults. An empty path resolves to the default config
+// location, matching config.Save.
+func resetConfigTo(scope, path string) (config.Config, error) {
 	load := func() (config.Config, error) {
 		if path == "" {
 			return config.Load()
@@ -81,39 +92,54 @@ func resetConfigTo(scope, path string) error {
 	}
 	switch scope {
 	case "", "all":
-		return save(config.Defaults())
+		if err := save(config.Defaults()); err != nil {
+			return config.Config{}, err
+		}
+		return config.Defaults(), nil
 	case "fields":
 		cfg, err := load()
 		if err != nil {
-			return err
+			return config.Config{}, err
 		}
 		d := config.Defaults()
 		for _, f := range config.Fields() {
 			f.Set(&cfg, f.Get(d))
 		}
-		return save(cfg)
+		if err := save(cfg); err != nil {
+			return config.Config{}, err
+		}
+		return cfg, nil
 	case "prompt":
 		cfg, err := load()
 		if err != nil {
-			return err
+			return config.Config{}, err
 		}
 		cfg.ReminderText = config.Defaults().ReminderText
-		return save(cfg)
+		if err := save(cfg); err != nil {
+			return config.Config{}, err
+		}
+		return cfg, nil
 	case "progress":
 		cfg, err := load()
 		if err != nil {
-			return err
+			return config.Config{}, err
 		}
 		cfg.ProgressReportText = config.Defaults().ProgressReportText
-		return save(cfg)
+		if err := save(cfg); err != nil {
+			return config.Config{}, err
+		}
+		return cfg, nil
 	case "agentmd":
 		cfg, err := load()
 		if err != nil {
-			return err
+			return config.Config{}, err
 		}
 		cfg.AgentMdText = config.Defaults().AgentMdText
-		return save(cfg)
+		if err := save(cfg); err != nil {
+			return config.Config{}, err
+		}
+		return cfg, nil
 	default:
-		return fmt.Errorf("%w %q", errUnknownScope, scope)
+		return config.Config{}, fmt.Errorf("%w %q", errUnknownScope, scope)
 	}
 }

@@ -152,6 +152,16 @@ func (q *Queue) SetMonitorEnabled(f func() bool) {
 	q.monitorEnabled = f
 }
 
+// SetTemplate installs the reminder body template used at dispatch time. An
+// empty tpl falls back to the canonical WOGO wording on the next dispatch.
+// Safe to call concurrently; takes effect on the next rendered reminder so
+// updates to the on-disk config reach running queues without a restart.
+func (q *Queue) SetTemplate(tpl string) {
+	q.mu.Lock()
+	q.tpl = tpl
+	q.mu.Unlock()
+}
+
 // Enqueue adds a node to the queue. The node is read at dispatch time, not
 // now, so a stale snapshot is fine; nil nodes and already-pending sessions
 // are ignored.
