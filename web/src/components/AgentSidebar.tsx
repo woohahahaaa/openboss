@@ -18,6 +18,10 @@ interface AgentSidebarProps {
     onToggleAgent: (name: string) => void;
     /** Fired after any agent becomes registered in the sidebar. */
     onInstalled?: (agent: string) => void;
+    /** Fired after the brain icon forces an Agent.MD re-check, so the
+     *  parent can refresh /api/state once the ack lands (the modal opened
+     *  on click otherwise sits on a stale "no content" snapshot). */
+    onMdChecked?: (agent: string) => void;
 }
 
 /** One-line session census for an agent's process row: total / running / sick. */
@@ -51,6 +55,7 @@ export function AgentSidebar({
     expandedAgent,
     onToggleAgent,
     onInstalled,
+    onMdChecked,
 }: AgentSidebarProps) {
     const [open, setOpen] = useState<string | null>(expandedAgent);
     // Name of the agent whose plugin settings modal is open (null = closed).
@@ -177,15 +182,21 @@ export function AgentSidebar({
                                                                                 onClick={(e) => {
                                                                                     e.stopPropagation();
                                                                                     // Nudge a fresh check so the dialog does not sit on a
-                                                                                    // stale "未检查" state; the 1s state poll updates it.
-                                                                                    void checkAgentMd(agent.name);
+                                                                                    // stale "未检查" state; then ask the parent to refresh so
+                                                                                    // the modal's agentMd.content lands without waiting on
+                                                                                    // the 1s poll.
+                                                                                    void checkAgentMd(agent.name).then(() => {
+                                                                                        onMdChecked?.(agent.name);
+                                                                                    });
                                                                                     setMdModalAgent(agent.name);
                                                                                 }}
                                                                                 onKeyDown={(e) => {
                                                                                     if (e.key === 'Enter' || e.key === ' ') {
                                                                                         e.preventDefault();
                                                                                         e.stopPropagation();
-                                                                                        void checkAgentMd(agent.name);
+                                                                                        void checkAgentMd(agent.name).then(() => {
+                                                                                            onMdChecked?.(agent.name);
+                                                                                        });
                                                                                         setMdModalAgent(agent.name);
                                                                                     }
                                                                                 }}

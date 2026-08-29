@@ -270,15 +270,16 @@ const handleSelectAgent = (info: AgentInfo) => {
         <AppShell
             sidebar={
                 isMobile ? null : (
-                    <AgentSidebar
-                        agents={agents}
-                        onProposeProcess={handleProposeProcess}
-                        onSelectAgent={handleSelectAgent}
-                        onOpenSettings={() => setModal('settings')}
-                        expandedAgent={expandedAgent}
-                        onToggleAgent={handleToggleAgent}
-                        onInstalled={() => refresh()}
-                    />
+<AgentSidebar
+                    agents={agents}
+                    onProposeProcess={handleProposeProcess}
+                    onSelectAgent={handleSelectAgent}
+                    onOpenSettings={() => setModal('settings')}
+                    expandedAgent={expandedAgent}
+                    onToggleAgent={handleToggleAgent}
+                    onInstalled={() => refresh()}
+                    onMdChecked={() => refresh()}
+                />
                 )
             }
             helpbar={
