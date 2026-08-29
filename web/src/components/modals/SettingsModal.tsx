@@ -543,6 +543,7 @@ function ConfigPanel() {
                 <div className="wg-empty">加载中…</div>
             ) : (
                 <>
+                    <div className="wg-cfg-path-note">配置文件: {path}，可以在本界面编辑也可以直接编辑该文件</div>
                     {(() => {
                         const byKey = new Map(fields.map((f) => [f.key, f]));
                         const used = new Set<string>();
@@ -586,7 +587,6 @@ function ConfigPanel() {
                         const trailing = renderGroup('其他', '暂未归类的配置项。', leftover, '其他');
                         return [...namedGroups, trailing];
                     })()}
-                    <div className="wg-note">配置文件: {path}，也可直接编辑该文件</div>
                     {msg && <div className="wg-msg">{msg}</div>}
                     <div className="wg-modal-actions-row">
                         <Button
@@ -684,28 +684,30 @@ function PromptPanel({ state }: { state: CenterState | null }) {
     const [progressText, setProgressText] = useState<string | null>(null);
     const [agentMdText, setAgentMdText] = useState<string | null>(null);
     const [msg, setMsg] = useState('');
+    const textLoadRequestRef = useRef(0);
     const commands = useMemo(
         () => commandTokens(state?.bossTools),
         [state?.bossTools],
     );
 
-    const loadText = useCallback(() => {
-        void fetchConfig().then((snap) => {
-            if (!snap) {
-                setMsg('无法读取配置');
-                setText('');
-                setProgressText('');
-                setAgentMdText('');
-                return;
-            }
-            setText(snap.reminderText ?? '');
-            setProgressText(snap.progressReportText ?? '');
-            setAgentMdText(snap.agentMdText ?? '');
-        });
+    const loadText = useCallback(async () => {
+        const requestId = ++textLoadRequestRef.current;
+        const snap = await fetchConfig();
+        if (requestId !== textLoadRequestRef.current) return;
+        if (!snap) {
+            setMsg('无法读取配置');
+            setText('');
+            setProgressText('');
+            setAgentMdText('');
+            return;
+        }
+        setText(snap.reminderText ?? '');
+        setProgressText(snap.progressReportText ?? '');
+        setAgentMdText(snap.agentMdText ?? '');
     }, []);
 
     useEffect(() => {
-        loadText();
+        void loadText();
     }, [loadText]);
 
     const handleReset = async () => {
@@ -717,7 +719,7 @@ function PromptPanel({ state }: { state: CenterState | null }) {
         }
         setMsg('');
         push({ text: '已恢复默认', kind: 'success' });
-        loadText();
+        await loadText();
     };
 
     const handleSave = async () => {

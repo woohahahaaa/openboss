@@ -335,7 +335,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                         {agentLabel ?? 'Sessions'}
                     </span>
                     <span className="wg-content-sub">
-                        {flat.length} session <span className="wg-content-sep">·</span>
+                        {flat.length} session<span className="wg-content-sep">·</span>
                         <button
                             type="button"
                             className="wg-eye-count"

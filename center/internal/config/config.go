@@ -428,7 +428,7 @@ func Fields() []Field {
 		{
 			Key:   "quietDefaultMin",
 			Label: "触发提醒的静默时长（分钟）",
-			Help:  "如果一个 agent 几分钟没动静，Center 就当它可能在偷懒，按这个时长开始催它",
+			Help:  "Agent 静默这么久开始催",
 			Min:   1,
 			Max:   1440,
 			Get:   func(c Config) int { return c.QuietDefaultMin },
@@ -437,7 +437,7 @@ func Fields() []Field {
 		{
 			Key:   "reminderLimit",
 			Label: "每会话最大提醒次数",
-			Help:  "同一个 agent 被提醒这么多次还没动静，就别再催了，强制把它停下来",
+			Help:  "催这么多次还没动静就强制停下",
 			Min:   1,
 			Max:   100,
 			Get:   func(c Config) int { return c.ReminderLimit },
@@ -446,7 +446,7 @@ func Fields() []Field {
 		{
 			Key:   "reminderFailSickCount",
 			Label: "发送失败连续多少次标记病态",
-			Help:  "提醒消息发不出去这么多次（每次发不出去中间有等待），就认为这个 agent 出问题了，不再发提醒，避免越堆越多",
+			Help:  "连续发不出去就停止提醒",
 			Min:   1,
 			Max:   20,
 			Get:   func(c Config) int { return c.ReminderFailSickCount },
@@ -455,7 +455,7 @@ func Fields() []Field {
 		{
 			Key:   "pollIntervalSec",
 			Label: "主动轮询 session 状态间隔（秒）",
-			Help:  "Center 每隔这么多秒主动去看一眼所有 agent 在干什么。数越小越及时，电脑的负担越大",
+			Help:  "轮询所有 agent 状态的间隔",
 			Min:   1,
 			Max:   3600,
 			Get:   func(c Config) int { return c.PollIntervalSec },
@@ -464,7 +464,7 @@ func Fields() []Field {
 		{
 			Key:   "pollConcurrency",
 			Label: "主动轮询 session 状态并发数（每批）",
-			Help:  "一次同时去看几个 agent。机器强或多 agent 同时跑可以调大，否则别调太高",
+			Help:  "每批同时轮询几个 agent",
 			Min:   1,
 			Max:   0,
 			Get:   func(c Config) int { return c.PollConcurrency },
@@ -473,7 +473,7 @@ func Fields() []Field {
 		{
 			Key:   "pollBatchIntervalMs",
 			Label: "主动轮询 session 状态批次间隔（毫秒）",
-			Help:  "一次最多看 N 个，剩下的就每隔这么久再看下一批，避免一下子把电脑打满",
+			Help:  "批次之间的间隔，避免瞬时压力",
 			Min:   1,
 			Max:   0,
 			Get:   func(c Config) int { return c.PollBatchIntervalMs },
@@ -482,7 +482,7 @@ func Fields() []Field {
 		{
 			Key:   "sessionEyePairTimeoutSec",
 			Label: "Session 专属 Eye 配对超时（秒）",
-			Help:  "Eye 是 Center 配的小助手，最多等这么久让它接上。超过就当它没接上，不要再等",
+			Help:  "Eye 配对超时；超过就视为未接上",
 			Min:   1,
 			Max:   3600,
 			Get:   func(c Config) int { return c.SessionEyePairTimeoutSec },
@@ -491,7 +491,7 @@ func Fields() []Field {
 		{
 			Key:   "eyeDisplayRetentionSec",
 			Label: "Eye 断开后显示保留时长（秒）",
-			Help:  "Eye 掉线后在界面上继续保留这么久才彻底消失，方便你看历史",
+			Help:  "Eye 掉线后在界面保留多久",
 			Min:   1,
 			Max:   86400,
 			Get:   func(c Config) int { return c.EyeDisplayRetentionSec },
@@ -500,7 +500,7 @@ func Fields() []Field {
 		{
 			Key:   "stopGraceMin",
 			Label: "非运行会话保留时长（分钟）",
-			Help:  "已经停掉或断线的会话在列表里保留这么久再清除；保留期间如果再有活动会自动复活",
+			Help:  "停掉的会话保留多久；期间再有活动会复活",
 			Min:   0,
 			Max:   1440,
 			Get:   func(c Config) int { return c.StopGraceMin },
@@ -509,7 +509,7 @@ func Fields() []Field {
 		{
 			Key:   "progressReportRemindMin",
 			Label: "进度汇报提醒间隔（分钟）",
-			Help:  "主任务超过这么久没主动汇报进度就催它一次，避免长任务做没了也没人知道",
+			Help:  "主任务多久没汇报进度就催",
 			Min:   1,
 			Max:   1440,
 			Get:   func(c Config) int { return c.ProgressReportRemindMin },
@@ -518,7 +518,7 @@ func Fields() []Field {
 		{
 			Key:   "agentMdCheckIntervalMin",
 			Label: "Agent 认知提示语检查间隔（分钟）",
-			Help:  "每隔这么久检查一次每个 agent 还记不记得 OpenBoss 的规矩，忘了会自动补上",
+			Help:  "Agent 认知提示语的检查间隔",
 			Min:   1,
 			Max:   1440,
 			Get:   func(c Config) int { return c.AgentMdCheckIntervalMin },
@@ -527,7 +527,7 @@ func Fields() []Field {
 		{
 			Key:   "port",
 			Label: "中央服务端口",
-			Help:  "Center 自己开的服务占用的端口；端口被占就换一个，填 0 让 Center 自己找一个空闲的",
+			Help:  "Center Web 服务的端口；占用了就换一个",
 			Min:   1024,
 			Max:   65535,
 			Get:   func(c Config) int { return c.Port },

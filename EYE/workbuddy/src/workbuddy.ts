@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import type { OCStatus, OCSession, Part } from "./protocol.js";
 import type { MessageView } from "./sub-function/contract.js";
+import { acpConnect, acpSubscribe } from "./acp.js";
 
 export interface HttpRun {
   id: string;
@@ -407,26 +408,30 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
   }
 
   async streamRun(id: string, signal?: AbortSignal): Promise<AsyncIterable<string>> {
-    const headers = await this.authHeaders();
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
-    const resp = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/runs/${encodeURIComponent(id)}/stream`,
-      {
-        method: "GET",
-        headers,
-        signal: signal ?? ctrl.signal,
-      },
-    );
-    clearTimeout(timer);
-    if (!resp.ok) {
-      const text = await safeText(resp);
-      throw new Error(`cbc GET /api/v1/runs/${id}/stream → ${resp.status}: ${text.slice(0, 500)}`);
+    // WorkBuddy's `codebuddy --serve` migrated event transport from
+    // `/api/v1/runs/:id/stream` (legacy SSE, removed) to ACP JSON-RPC
+    // (`/api/v1/acp/connect` + `/api/v1/acp` with session/load). The SSE
+    // payload shape is preserved by acpSubscribe — see ./acp.ts probe
+    // findings for the wire-format mapping.
+    const authToken = await this.ensureAuthToken();
+    const conn = await acpConnect({
+      baseUrl: this.baseUrl,
+      authToken,
+      fetchImpl: this.fetchImpl,
+      timeoutMs: this.timeoutMs,
+    });
+    return acpSubscribe(conn, id, { signal });
+  }
+
+  private async ensureAuthToken(): Promise<string> {
+    if (!this.authTokenLoaded) {
+      this.authToken = await readStoredPassword();
+      this.authTokenLoaded = true;
     }
-    if (resp.body === null) {
-      throw new Error(`cbc stream: empty body`);
+    if (this.authToken === undefined || this.authToken.length === 0) {
+      throw new Error("WorkBuddy gateway token missing (set CODEBUDDY_GATEWAY_PASSWORD or write ~/.workbuddy/settings.json)");
     }
-    return sseLines(resp.body);
+    return this.authToken;
   }
 }
 
@@ -565,35 +570,3 @@ async function readSessionFromTranscript(
   };
 }
 
-/** Parse a fetch ReadableStream<Uint8Array> into SSE data lines. Yields the
- *  `data:` payload for each `data: <payload>` line; ignores comments and
- *  event-name fields. Trailing blank lines flush each event. */
-async function* sseLines(body: ReadableStream<Uint8Array>): AsyncIterable<string> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder("utf-8");
-  let buf = "";
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      let idx: number;
-      while ((idx = buf.indexOf("\n\n")) !== -1) {
-        const event = buf.slice(0, idx);
-        buf = buf.slice(idx + 2);
-        const data = event
-          .split(/\r?\n/)
-          .filter((line) => line.startsWith("data:"))
-          .map((line) => line.slice("data:".length).trimStart())
-          .join("\n");
-        if (data.length > 0) yield data;
-      }
-    }
-  } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      // Already released — fine.
-    }
-  }
-}
