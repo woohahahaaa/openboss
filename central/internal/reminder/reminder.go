@@ -25,6 +25,10 @@ const (
 	// WorkBuddy's gateway limits POST /api/v1/runs to 2 per minute; a 429
 	// must back off past that window instead of retrying into the limiter.
 	reminderRateLimitedDelay = 60 * time.Second
+	// defaultFailSickCount is how many consecutive send failures (with backoff
+	// between each) mark a session sick. app config overrides via
+	// SetFailSickThreshold; config.DefaultReminderFailSickCount matches.
+	defaultFailSickCount = 3
 )
 
 // Sender is the narrow view the Queue needs on the eye connection.
@@ -82,6 +86,9 @@ type Queue struct {
 	retries map[string]retryState
 	wakeCh  chan struct{}
 	now     func() time.Time
+	// failSickCount is how many consecutive send failures (with backoff
+	// between each) mark a session sick; 0 means the default.
+	failSickCount int
 }
 
 type retryState struct {
@@ -104,16 +111,28 @@ func NewWithTemplate(sender Sender, sh SheetAPI, limit int, tpl string, logf Log
 		limit = 10
 	}
 	return &Queue{
-		sender:  sender,
-		sheet:   sh,
-		limit:   limit,
-		tpl:     tpl,
-		logf:    logf,
-		pending: make(map[string]bool),
-		retries: make(map[string]retryState),
-		wakeCh:  make(chan struct{}, 1),
-		now:     time.Now,
+		sender:       sender,
+		sheet:        sh,
+		limit:        limit,
+		tpl:          tpl,
+		logf:         logf,
+		pending:      make(map[string]bool),
+		retries:      make(map[string]retryState),
+		wakeCh:       make(chan struct{}, 1),
+		now:          time.Now,
+		failSickCount: defaultFailSickCount,
 	}
+}
+
+// SetFailSickThreshold sets how many consecutive send failures (with backoff
+// between each) mark the session sick. Values <= 0 keep the current setting.
+func (q *Queue) SetFailSickThreshold(n int) {
+	if n <= 0 {
+		return
+	}
+	q.mu.Lock()
+	q.failSickCount = n
+	q.mu.Unlock()
 }
 
 // SetDecisionRecorder installs the optional runtime-log hook. Nil-safe: the
@@ -314,16 +333,17 @@ func (q *Queue) recordActivity(sessionID, action, result, detail string) {
 }
 
 func (q *Queue) recordFailure(sessionID string, sendErr error) {
+	rateLimited := sendErr != nil && strings.Contains(sendErr.Error(), "RATE_LIMITED")
 	q.mu.Lock()
-	defer q.mu.Unlock()
 	retry := q.retries[sessionID]
-	retry.failures++
 	delay := reminderRetryBaseDelay
-	// WorkBuddy's gateway throttles POST /api/v1/runs to 2/min; back off past
-	// that window so the retry lands when the limiter has room again.
-	if sendErr != nil && strings.Contains(sendErr.Error(), "RATE_LIMITED") {
+	if rateLimited {
+		// WorkBuddy's gateway throttles POST /api/v1/runs to 2/min; back off
+		// past that window without counting toward the sick threshold: rate
+		// limits are transient, unlike a dead eye connection.
 		delay = reminderRateLimitedDelay
 	} else {
+		retry.failures++
 		for i := 1; i < retry.failures && delay < reminderRetryMaxDelay; i++ {
 			delay *= 2
 			if delay > reminderRetryMaxDelay {
@@ -333,6 +353,30 @@ func (q *Queue) recordFailure(sessionID string, sendErr error) {
 	}
 	retry.retryAt = q.now().Add(delay)
 	q.retries[sessionID] = retry
+	failures := retry.failures
+	threshold := q.failSickCount
+	if threshold <= 0 {
+		threshold = defaultFailSickCount
+	}
+	q.mu.Unlock()
+
+	if !rateLimited && failures >= threshold {
+		q.markSickAfterSendFailures(sessionID, failures)
+	}
+}
+
+// markSickAfterSendFailures turns a session sick once its reminder sends have
+// failed enough consecutive times (spaced by backoff). The sick state stops
+// the reminder loop, frees the parent's frozen clock (a sick child is not a
+// live child), and the session leaves the sheet after the stop grace period.
+func (q *Queue) markSickAfterSendFailures(sessionID string, failures int) {
+	q.sheet.MarkSick(sessionID, q.now().Unix())
+	q.clearFailure(sessionID)
+	detail := fmt.Sprintf("send failed %d times in a row", failures)
+	if q.decisions != nil {
+		q.decisions.Add("", sessionID, "remind_sick", detail)
+	}
+	q.logf("reminder: %s: marked sick after %d consecutive send failures", sessionID, failures)
 }
 
 func (q *Queue) clearFailure(sessionID string) {

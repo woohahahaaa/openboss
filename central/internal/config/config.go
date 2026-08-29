@@ -22,6 +22,11 @@ const (
 	DefaultQuietMin = 5
 	// DefaultReminderLimit is the per-session reminder cap.
 	DefaultReminderLimit = 10
+	// DefaultReminderFailSickCount is how many consecutive reminder-send
+	// failures (with backoff between retries) mark the session sick. Sick
+	// sessions stop the reminder loop, are no longer counted as a live child
+	// by their parent, and leave the sheet after the stop grace period.
+	DefaultReminderFailSickCount = 3
 	// DefaultPollIntervalSec is the seconds between two poll cycles. Kept in
 	// seconds because the value is small and ticks too fast to be useful in
 	// minutes.
@@ -122,6 +127,9 @@ type Config struct {
 	QuietDefaultMin int `json:"quietDefaultMin"`
 	// ReminderLimit is the maximum reminders per session before abort.
 	ReminderLimit int `json:"reminderLimit"`
+	// ReminderFailSickCount is how many consecutive reminder-send failures
+	// (with backoff between retries) mark the session sick. 0 uses the default.
+	ReminderFailSickCount int `json:"reminderFailSickCount"`
 	// PollIntervalSec is the wall-clock seconds between poll cycles.
 	PollIntervalSec int `json:"pollIntervalSec"`
 	// StopGraceMin is how long any non-running session (stopped, missing,
@@ -165,6 +173,7 @@ func Defaults() Config {
 	return Config{
 		QuietDefaultMin:            DefaultQuietMin,
 		ReminderLimit:              DefaultReminderLimit,
+		ReminderFailSickCount:      DefaultReminderFailSickCount,
 		PollIntervalSec:            DefaultPollIntervalSec,
 		StopGraceMin:               DefaultStopGraceMin,
 		Port:                       DefaultPort,
@@ -236,6 +245,9 @@ func applyDefaults(c Config) Config {
 	}
 	if c.ReminderLimit == 0 {
 		c.ReminderLimit = d.ReminderLimit
+	}
+	if c.ReminderFailSickCount == 0 {
+		c.ReminderFailSickCount = d.ReminderFailSickCount
 	}
 	if c.PollIntervalSec == 0 {
 		c.PollIntervalSec = d.PollIntervalSec
@@ -350,6 +362,15 @@ func Fields() []Field {
 			Max:   100,
 			Get:   func(c Config) int { return c.ReminderLimit },
 			Set:   func(c *Config, v int) { c.ReminderLimit = v },
+		},
+		{
+			Key:   "reminderFailSickCount",
+			Label: "发送失败连续多少次标记病态",
+			Help:  "提醒消息发送连续失败（每次失败之间有退避间隔）达到该次数，即将该会话标记为病态并停止提醒",
+			Min:   1,
+			Max:   20,
+			Get:   func(c Config) int { return c.ReminderFailSickCount },
+			Set:   func(c *Config, v int) { c.ReminderFailSickCount = v },
 		},
 		{
 			Key:   "pollIntervalSec",

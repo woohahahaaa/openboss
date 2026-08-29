@@ -1562,11 +1562,11 @@
     font-weight: 600;
     font-size: 14px;
 }
-/* Agent brand logo at the left of an install-list row. Square box whose
-   height matches the 14px name text so the row reads as one line. */
+/* Agent brand logo at the left of an install-list row. Larger than the text
+   so the mark stays legible: 24px square, vertically centered. */
 .wg-agent-logo {
-    width: 15px;
-    height: 15px;
+    width: 24px;
+    height: 24px;
     flex-shrink: 0;
     align-self: center;
     vertical-align: middle;
@@ -2065,45 +2065,29 @@
     background: var(--muted);
 }
 
-/* InstallAgentModal: per-row steps + manual download controls. */
-.wg-ig-steps {
+/* InstallAgentModal: the manifest step table (same wg-ig-table style as the
+   agent detail's reinstall wizard) spans the full row width. */
+.wg-ig-steps-table {
     grid-column: 1 / -1;
-    padding: 4px 0 8px;
+    padding: 8px 0 4px;
     margin-top: 4px;
     border-top: 1px solid var(--border);
 }
-.wg-ig-step-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 4px 0;
-    font-size: 13px;
+.wg-ig-steps-table .wg-ig-actions-row {
+    margin-top: 10px;
+    flex-wrap: wrap;
+    gap: 8px;
 }
-.wg-ig-step-label {
-    flex-shrink: 0;
-    min-width: 72px;
-    color: var(--foreground);
+.wg-ig-steps-table .wg-note {
+    flex-basis: 100%;
+    margin-top: 0;
 }
-.wg-ig-step-path {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+.wg-ig-stage {
     white-space: nowrap;
-    color: var(--muted-foreground);
-    font-size: 12px;
-}
-.wg-ig-step-status {
-    flex-shrink: 0;
-    font-size: 12px;
     color: var(--destructive);
 }
-.wg-ig-step-status.ok {
+.wg-ig-stage.ok {
     color: oklch(0.65 0.15 150);
-}
-.wg-ig-manual-inline {
-    display: inline-flex;
-    gap: 8px;
 }
 .wg-ig-confirm-overlay {
     position: fixed;

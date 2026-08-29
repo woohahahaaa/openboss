@@ -231,7 +231,7 @@ export function AgentSettingsModal({
               : reinstallMode === 'auto'
                 ? '自动安装'
                 : '重新安装'
-            : '插件管理';
+            : `最近活跃过的 ${agent} 的子进程`;
 
     const startAuto = async () => {
         setReinstallMode('auto');
@@ -468,7 +468,7 @@ export function AgentSettingsModal({
                         <div className="wg-agp-row">
                             <div className="wg-agp-identity">
                                 <span className="wg-agp-name">{agent}</span>
-                                <span className="wg-agp-pid">插件管理</span>
+                                <span className="wg-agp-pid">子进程</span>
                             </div>
                             <div className="wg-agp-row-right">
                                 <span className="wg-agp-actions">

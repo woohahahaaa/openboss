@@ -207,7 +207,6 @@ export function AgentSidebar({
                     processes={settingsEntry.processes}
                     processVersions={settingsVersions}
                     defaultVersion={settingsEntry.version}
-                    initialView="detail"
                     agentMd={settingsEntry.agentMd}
                     added={settingsEntry.added ?? true}
                     onRemoved={(name) => {

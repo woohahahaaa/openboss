@@ -22,6 +22,17 @@ const AGENT_LOGOS: Record<string, string> = {
     chatgpt: chatgptLogo,
 };
 
+const OP_LABELS: Record<string, string> = {
+    copy: '复制文件',
+    copyDir: '复制目录',
+    remove: '删除',
+    modify: '替换内容',
+    jsonSet: '写入配置',
+    append: '追加配置',
+    blockReplace: '写入指纹块',
+    blockRemove: '移除指纹块',
+};
+
 export interface InstallAgentModalProps {
     /** Fired when the user confirms an install succeeded (auto or manual). */
     onInstalled: (agent: string) => void;
@@ -31,19 +42,20 @@ export interface InstallAgentModalProps {
 /**
  * The agent install wizard, shared by the first-run empty state and the
  * sidebar's + button. Lists every installable agent from the EYE bundle and
- * offers two install paths:
- * - 安装到本机: checks the local filesystem state, shows a per-step status
- *   column, and runs the manifest install (via /api/plugin/install auto).
- * - 安装到远程: manual flow — action guide, bundle download, and a
- *   "安装成功 / 没有成功" confirmation that records the agent in the sidebar.
+ * offers two install paths, both of which first show the manifest step table
+ * (the same wg-ig-table style as the agent detail's reinstall wizard):
+ * - 安装到本机: checks the local filesystem state, shows each step's
+ *   已安装/未完成 status, then runs the manifest install.
+ * - 安装到远程: manual flow — the same step table, a bundle download, and a
+ *   "安装成功 / 没有成功" confirmation that records the agent.
  */
 export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalProps) {
     const { push } = useNotifications();
     const [catalog, setCatalog] = useState<AgentCatalogEntry[] | null>(null);
-    // agent → status of a locally-initiated install (null = not started).
+    // agent → status (null = not started yet).
     const [localState, setLocalState] = useState<Record<string, AgentInstallStatus | null>>({});
     const [busy, setBusy] = useState<string | null>(null);
-    // agent → "manual" when the remote/manual flow is open for it.
+    // agent → "manual" while the remote/manual flow is open for it.
     const [manualAgent, setManualAgent] = useState<string | null>(null);
     // agent → "confirming" while the 安装成功/没有成功 dialog is up.
     const [confirmAgent, setConfirmAgent] = useState<string | null>(null);
@@ -59,18 +71,28 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
         };
     }, []);
 
-    const checkLocal = async (agent: string) => {
-        setBusy(agent);
-        const status = await fetchAgentStatus(agent);
-        setBusy(null);
+    // Shared entry: both install paths first load the manifest step table so
+    // the user sees what the install will do before anything is downloaded.
+    const openSteps = async (agent: string, manual: boolean) => {
+        if (manual) setManualAgent(agent);
+        const status = localState[agent] ?? (await fetchAgentStatus(agent));
         if (!status) {
-            push({ text: `无法检查 ${agent} 的安装状态`, kind: 'error' });
+            push({ text: `无法读取 ${agent} 的安装步骤`, kind: 'error' });
             return;
         }
         setLocalState((prev) => ({ ...prev, [agent]: status }));
-        if (status.installed) {
+        if (status.installed && !manual) {
             push({ text: `${agent} 已检测到历史安装`, kind: 'success' });
         }
+    };
+
+    const closeSteps = (agent: string) => {
+        setLocalState((prev) => {
+            const next = { ...prev };
+            delete next[agent];
+            return next;
+        });
+        if (manualAgent === agent) setManualAgent(null);
     };
 
     const runInstall = async (agent: string) => {
@@ -133,6 +155,9 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
         return '安装';
     };
 
+    const manual = (agent: string): boolean => manualAgent === agent;
+    const stepsOpen = (agent: string): boolean => localState[agent] != null;
+
     if (!catalog) {
         return (
             <ModalOverlay title="选择 Agent" onClose={onClose} size="medium">
@@ -147,90 +172,115 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
                 {catalog.length === 0 && (
                     <div className="wg-ig-empty">未发现可安装的 Agent 插件（未找到 EYE 目录）</div>
                 )}
-                {catalog.map((entry) => (
-                    <div key={entry.agent} className="wg-agp-row">
-                        <div className="wg-agp-identity">
-                            {AGENT_LOGOS[entry.agent] && (
-                                <img
-                                    className="wg-agent-logo"
-                                    src={AGENT_LOGOS[entry.agent]}
-                                    alt=""
-                                    aria-hidden="true"
-                                />
-                            )}
-                            <span className="wg-agp-name">{entry.agent}</span>
-                            {entry.version && <span className="wg-agp-pid">v{entry.version}</span>}
-                        </div>
-                        <div className="wg-agp-row-right">
-                            {manualAgent === entry.agent ? (
-                                <div className="wg-ig-manual-inline">
-                                    <button
-                                        type="button"
-                                        className="wg-ig-action"
-                                        disabled={downloading}
-                                        onClick={() => void downloadBundle(entry.agent)}
-                                    >
-                                        <DownloadIcon className="size-3.5" />
-                                        {downloading ? '下载中…' : '下载安装文件'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className="wg-ig-action"
-                                        onClick={() => setManualAgent(null)}
-                                    >
-                                        取消
-                                    </button>
-                                </div>
-                            ) : (
-                                <span className="wg-agp-actions">
-                                    <button
-                                        type="button"
-                                        className="wg-agp-action"
-                                        disabled={busy === entry.agent}
-                                        onClick={() => void checkLocal(entry.agent)}
-                                    >
-                                        安装到本机
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className="wg-agp-action"
-                                        onClick={() => setManualAgent(entry.agent)}
-                                    >
-                                        安装到远程
-                                    </button>
-                                </span>
-                            )}
-                        </div>
-                        {localState[entry.agent] && manualAgent !== entry.agent && (
-                            <div className="wg-ig-steps">
-                                {localState[entry.agent]?.steps.length === 0 ? (
-                                    <div className="wg-ig-empty">没有可执行的安装步骤</div>
-                                ) : (
-                                    (localState[entry.agent]?.steps ?? []).map((s, i) => (
-                                        <div key={i} className="wg-ig-step-row">
-                                            <span className="wg-ig-step-label">
-                                                {i + 1}. {s.op}
-                                            </span>
-                                            <span className="wg-ig-step-path">{s.path ?? ''}</span>
-                                            <span className={`wg-ig-step-status ${s.done ? 'ok' : ''}`}>
-                                                {s.done ? '已安装' : '未完成'}
-                                            </span>
-                                        </div>
-                                    ))
+                {catalog.map((entry) => {
+                    const status = localState[entry.agent];
+                    return (
+                        <div key={entry.agent} className="wg-agp-row">
+                            <div className="wg-agp-identity">
+                                {AGENT_LOGOS[entry.agent] && (
+                                    <img
+                                        className="wg-agent-logo"
+                                        src={AGENT_LOGOS[entry.agent]}
+                                        alt=""
+                                        aria-hidden="true"
+                                    />
                                 )}
-                                <button
-                                    type="button"
-                                    className="wg-btn primary"
-                                    disabled={busy === entry.agent}
-                                    onClick={() => void runInstall(entry.agent)}
-                                >
-                                    {busy === entry.agent ? '安装中…' : agentButtonLabel(entry.agent)}
-                                </button>
+                                <span className="wg-agp-name">{entry.agent}</span>
+                                {entry.version && <span className="wg-agp-pid">v{entry.version}</span>}
                             </div>
-                        )}
-                    </div>
-                ))}
-                {/* Manual-install success confirmation dialog. */}
+                            <div className="wg-agp-row-right">
+                                {stepsOpen(entry.agent) ? (
+                                    <button
+                                        type="button"
+                                        className="wg-ig-action"
+                                        onClick={() => closeSteps(entry.agent)}
+                                    >
+                                        收起
+                                    </button>
+                                ) : (
+                                    <span className="wg-agp-actions">
+                                        <button
+                                            type="button"
+                                            className="wg-agp-action"
+                                            disabled={busy === entry.agent}
+                                            onClick={() => void openSteps(entry.agent, false)}
+                                        >
+                                            安装到本机
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="wg-agp-action"
+                                            onClick={() => void openSteps(entry.agent, true)}
+                                        >
+                                            安装到远程
+                                        </button>
+                                    </span>
+                                )}
+                            </div>
+                            {stepsOpen(entry.agent) && (
+                                <div className="wg-ig-steps-table">
+                                    <table className="wg-ig-table">
+                                        <thead>
+                                            <tr>
+                                                <th>步骤</th>
+                                                <th>操作类型</th>
+                                                <th>目标/说明</th>
+                                                <th>状态</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {!status || status.steps.length === 0 ? (
+                                                <tr>
+                                                    <td colSpan={4} className="wg-ig-empty">
+                                                        没有可执行的安装步骤
+                                                    </td>
+                                                </tr>
+                                            ) : (
+                                                status.steps.map((s, i) => (
+                                                    <tr key={i}>
+                                                        <td className="wg-ig-step">{i + 1}</td>
+                                                        <td>{OP_LABELS[s.op] ?? s.op}</td>
+                                                        <td className="wg-ig-path">{s.path ?? ''}</td>
+                                                        <td className={`wg-ig-stage ${s.done ? 'ok' : ''}`}>
+                                                            {s.done ? '已安装' : '未完成'}
+                                                        </td>
+                                                    </tr>
+                                                ))
+                                            )}
+                                        </tbody>
+                                    </table>
+                                    <div className="wg-ig-actions-row">
+                                        {manual(entry.agent) ? (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    className="wg-btn"
+                                                    disabled={downloading}
+                                                    onClick={() => void downloadBundle(entry.agent)}
+                                                >
+                                                    <DownloadIcon className="size-3.5" />
+                                                    {downloading ? '下载中…' : '下载安装文件'}
+                                                </button>
+                                                <div className="wg-note">
+                                                    下载后请按上述步骤在远程机器上操作，完成后确认安装结果。
+                                                </div>
+                                            </>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                className="wg-btn primary"
+                                                disabled={busy === entry.agent}
+                                                onClick={() => void runInstall(entry.agent)}
+                                            >
+                                                {busy === entry.agent ? '安装中…' : agentButtonLabel(entry.agent)}
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    );
+                })}
                 {confirmAgent && (
                     <div className="wg-ig-confirm-overlay" onClick={() => setConfirmAgent(null)}>
                         <div className="wg-ig-confirm" onClick={(e) => e.stopPropagation()}>
