@@ -1507,7 +1507,8 @@
     text-align: center;
     padding: 1px 6px;
     border: 1px solid currentColor;
-    color: oklch(0.72 0.2 25);
+    color: oklch(0.95 0.18 25);
+    background-color: oklch(0.4 0.18 25 / 0.55);
     font-family: var(--font-mono);
     font-size: 12px;
     line-height: 1.5;
