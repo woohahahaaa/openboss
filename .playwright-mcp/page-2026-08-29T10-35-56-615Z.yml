@@ -1,0 +1,93 @@
+- generic [ref=e4]:
+  - generic [ref=e6]:
+    - generic [ref=e7]:
+      - generic [ref=e8]:
+        - generic [ref=e9]: Agents
+        - button "添加 Agent" [ref=e10] [cursor=pointer]
+      - generic [ref=e12]:
+        - generic [ref=e14] [cursor=pointer]:
+          - generic [ref=e18]: chatgpt
+          - generic [ref=e19]: "0"
+          - button "设置 chatgpt 插件" [ref=e20]
+        - generic [ref=e25] [cursor=pointer]:
+          - generic [ref=e29]: opencode
+          - generic [ref=e30]: "1"
+          - button "设置 opencode 插件" [ref=e31]
+        - generic [ref=e36] [cursor=pointer]:
+          - generic [ref=e40]: workbuddy
+          - generic [ref=e41]: "0"
+          - button "设置 workbuddy 插件" [ref=e42]
+    - generic [ref=e46]: 系统设置
+  - generic [ref=e52]:
+    - generic [ref=e53]:
+      - generic [ref=e54]: opencode
+      - generic [ref=e55]:
+        - text: 15 session ·
+        - button "EYE 2/3" [ref=e56] [cursor=pointer]
+      - button "清除 error / deleted / archived session" [ref=e57] [cursor=pointer]
+    - generic [ref=e64]:
+      - generic "ses_fb35cbdddffel2PI3TbsLDmk4F" [ref=e65] [cursor=pointer]:
+        - generic [ref=e67]:
+          - generic [ref=e68]: Background startup check and error UI adjustments
+          - generic [ref=e71]: running | 已23s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb4e03c1effeFQsBwFIXJoNvHb" [ref=e72] [cursor=pointer]:
+        - generic [ref=e74]:
+          - generic [ref=e75]: Workbuddy调试
+          - generic [ref=e78]:
+            - generic [ref=e79]: 预计完成 01:45
+            - text: "| 已52s/5min无输出 | wooh-openai-r/gpt-5.6-terra"
+      - generic "ses_fb3213933ffe7bs2Nl1G6Kt65B" [ref=e142] [cursor=pointer]:
+        - generic [ref=e144]:
+          - generic [ref=e145]: 修正 Central 会话详情 UI
+          - generic [ref=e148]: subsession_running | 已0s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb3087b4dffejo3yusyKpxoKwQ" [ref=e149] [cursor=pointer]:
+        - generic [ref=e151]:
+          - generic [ref=e152]: Plan Session Identity Placement
+          - generic [ref=e155]: sick | 已0s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb307db30ffeY2dzwFGSv77Kw2" [ref=e156] [cursor=pointer]:
+        - generic [ref=e158]:
+          - generic [ref=e159]: Explore codebase patterns (@explore subagent)
+          - generic [ref=e162]: sick | 已0s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb307d7b1ffeSJaWlEUZk9anyf" [ref=e163] [cursor=pointer]:
+        - generic [ref=e165]:
+          - generic [ref=e166]: 研究 SessionEditModal UI 约定
+          - generic [ref=e169]: sick | 已0s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb2f202dfffeNHdSpuzMdSqWLv" [ref=e170] [cursor=pointer]:
+        - generic [ref=e172]:
+          - generic [ref=e173]: Reorder session detail fields (@Sisyphus-Junior subagent)
+          - generic [ref=e176]: running | 已4min48s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb4b616a9ffeOl7DSMA992nDaw" [ref=e177] [cursor=pointer]:
+        - generic [ref=e179]:
+          - generic [ref=e180]: 接管配置文件模块改造
+          - generic [ref=e183]: subsession_running | 已0s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb2eae281ffeanfjmILZ81lOcJ" [ref=e184] [cursor=pointer]:
+        - generic [ref=e186]:
+          - generic [ref=e187]: Plan shared code dialog (@plan subagent)
+          - generic [ref=e190]: subsession_running | 已0s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb2e9f034ffe1S03o7GXsKASjf" [ref=e191] [cursor=pointer]:
+        - generic [ref=e193]:
+          - generic [ref=e194]: Explore component extraction (@explore subagent)
+          - generic [ref=e197]: running | 已33s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb2e9c5e5ffeX37WOTrdtpmVol" [ref=e198] [cursor=pointer]:
+        - generic [ref=e200]:
+          - generic [ref=e201]: RTL 测试规划研究
+          - generic [ref=e204]: running | 已37s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb2fd309effe2O78EIbT5FGoua" [ref=e205] [cursor=pointer]:
+        - generic [ref=e207]:
+          - generic [ref=e208]: Central session sheet 字段完整性检查
+          - generic [ref=e211]: stopped | 已0s/5min无输出 | opencode/big-pickle
+      - generic "ses_fb2eefb63ffe00rsbnQFEJRoTI" [ref=e212] [cursor=pointer]:
+        - generic [ref=e214]:
+          - generic [ref=e215]: "look_at: 这是 OpenBoss 的 /debug 页面,应该是一个 session 状态表格。请描述:1)"
+          - generic [ref=e218]: stopped | 已0s/5min无输出 | wooh-anthropic/MiniMax-M3
+      - generic "ses_fb2ed3780ffeA0r5bp51CObu3k" [ref=e219] [cursor=pointer]:
+        - generic [ref=e221]:
+          - generic [ref=e222]: "look_at: OpenBoss /debug session 状态表格。请逐一列出表格所有表头列(从最左到最右,数"
+          - generic [ref=e225]: running | 已4min8s/5min无输出 | wooh-anthropic/MiniMax-M3
+      - generic "ses_fb2eb0caaffeYPxLrYWPZVwA4s" [ref=e226] [cursor=pointer]:
+        - generic [ref=e228]:
+          - generic [ref=e229]: "look_at: OpenBoss /debug session 表格。请列出所有表头列(从最左到最右),确认是否 2"
+          - generic [ref=e232]: running | 已1min36s/5min无输出 | wooh-anthropic/MiniMax-M3
+  - generic [ref=e234] [cursor=pointer]:
+    - button "打开通知" [ref=e235]
+    - generic [ref=e239]: 系统通知

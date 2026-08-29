@@ -331,14 +331,14 @@ const handleSelectAgent = (info: AgentInfo) => {
                         {agentLabel ?? 'Sessions'}
                     </span>
                     <span className="wg-content-sub">
-                        {flat.length} session ·
+                        {flat.length} session <span className="wg-content-sep">·</span>
                         <button
                             type="button"
                             className="wg-eye-count"
                             onClick={() => setEyePanelOpen(true)}
                             title="查看当前 EYE 与它们接管的 session"
                         >
-                            EYE {activeAgent?.eyeSessions.filter((item) => item.sessionIDs.length > 0).length ?? 0}/{activeAgent?.eyeSessions.length ?? 0}
+                            eye {activeAgent?.eyeSessions.filter((item) => item.sessionIDs.length > 0).length ?? 0}/{activeAgent?.eyeSessions.length ?? 0}
                         </button>
                     </span>
                     <button
