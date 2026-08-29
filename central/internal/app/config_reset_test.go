@@ -57,6 +57,7 @@ func customConfig() config.Config {
 	return config.Config{
 		QuietDefaultMin:            d.QuietDefaultMin + 1,
 		ReminderLimit:              d.ReminderLimit + 3,
+		ReminderFailSickCount:      d.ReminderFailSickCount,
 		PollIntervalSec:            d.PollIntervalSec + 5,
 		StopGraceMin:               d.StopGraceMin + 7,
 		Port:                       d.Port + 9,

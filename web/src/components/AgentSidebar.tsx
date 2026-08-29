@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { AlertCircle, ChevronRightIcon, Plus, SettingsIcon } from 'lucide-react';
+import { Brain, ChevronRightIcon, Plus, SettingsIcon } from 'lucide-react';
 import type { AgentInfo } from '@/lib/types';
 import { formatStartTime, hostLabel } from '@/lib/types';
-import type { ProcessSummary } from '@/lib/types';
+import type { ProcessSummary, SheetNode } from '@/lib/types';
 import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 import { InstallAgentModal } from '@/components/modals/InstallAgentModal';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -19,6 +19,29 @@ interface AgentSidebarProps {
     onToggleAgent: (name: string) => void;
     /** Fired after any agent becomes registered in the sidebar. */
     onInstalled?: (agent: string) => void;
+}
+
+/** One-line session census for an agent's process row: total / running / sick. */
+function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; running: number; sick: number } {
+    const walk = (nodes: SheetNode[] | undefined, acc: { total: number; running: number; sick: number }) => {
+        for (const n of nodes ?? []) {
+            acc.total += 1;
+            if (n.state === 'running' || n.state === 'subsession_running') acc.running += 1;
+            if (n.state === 'sick') acc.sick += 1;
+            walk(n.children, acc);
+        }
+        return acc;
+    };
+    return walk(snapshot, { total: 0, running: 0, sick: 0 });
+}
+
+/** Drives the brain-icon colour: ok → grey, missing → red, mismatch → orange.
+ *  An un-checked agent also renders grey until the next periodic check lands. */
+function agentMdTone(agentMd: AgentInfo['agentMd']): 'grey' | 'red' | 'orange' | 'none' {
+    if (!agentMd?.checked) return 'grey';
+    if (agentMd.ok) return 'grey';
+    if (agentMd.missing) return 'red';
+    return 'orange';
 }
 
 export function AgentSidebar({
@@ -95,32 +118,6 @@ export function AgentSidebar({
                                         <span className="wg-agent-count">
                                             {agent.groups.length || agent.processes.length}
                                         </span>
-                                        {agent.agentMd?.checked && !agent.agentMd.ok && (
-                                            <span
-                                                className="wg-agent-md-alert"
-                                                role="button"
-                                                tabIndex={0}
-                                                aria-label={`修复 ${agent.name} 的 AGENTS.md 提示语`}
-                                                title={
-                                                    agent.agentMd.missing
-                                                        ? 'AGENTS.md 缺少 OpenBoss 提示语指纹块'
-                                                        : 'AGENTS.md 提示语内容与设置不一致'
-                                                }
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    setRepairAgent(agent.name);
-                                                }}
-                                                onKeyDown={(e) => {
-                                                    if (e.key === 'Enter' || e.key === ' ') {
-                                                        e.preventDefault();
-                                                        e.stopPropagation();
-                                                        setRepairAgent(agent.name);
-                                                    }
-                                                }}
-                                            >
-                                                <AlertCircle className="size-4" />
-                                            </span>
-                                        )}
                                         <span
                                             className="wg-agent-settings"
                                             role="button"
@@ -170,13 +167,52 @@ export function AgentSidebar({
                                                             <div className="wg-proc-body">
                                                                 <span className="wg-proc-name">
                                                                     {agent.name}{p.pid > 0 ? ` (PID ${p.pid})` : ''}
+                                                                    {(() => {
+                                                                        const tone = agentMdTone(agent.agentMd);
+                                                                        const mdOk = tone !== 'none';
+                                                                        return mdOk ? (
+                                                                            <span
+                                                                                className={`wg-proc-md ${tone}`}
+                                                                                role="button"
+                                                                                tabIndex={0}
+                                                                                aria-label={`AGENTS.md 接管状态：${tone === 'grey' ? '正常' : tone === 'red' ? '缺少指纹' : '指纹内容不一致'}（点击修复）`}
+                                                                                title={
+                                                                                    tone === 'grey'
+                                                                                        ? 'AGENTS.md 全局提示正常'
+                                                                                        : tone === 'red'
+                                                                                          ? 'AGENTS.md 缺少 OpenBoss 全局提示指纹块，点击修复'
+                                                                                          : 'AGENTS.md 全局提示内容与设置不一致，点击修复'
+                                                                                }
+                                                                                onClick={(e) => {
+                                                                                    e.stopPropagation();
+                                                                                    if (tone !== 'grey') setRepairAgent(agent.name);
+                                                                                }}
+                                                                                onKeyDown={(e) => {
+                                                                                    if (e.key === 'Enter' || e.key === ' ') {
+                                                                                        e.preventDefault();
+                                                                                        e.stopPropagation();
+                                                                                        if (tone !== 'grey') setRepairAgent(agent.name);
+                                                                                    }
+                                                                                }}
+                                                                            >
+                                                                                <Brain className="size-3" />
+                                                                            </span>
+                                                                        ) : null;
+                                                                    })()}
                                                                 </span>
                                                                 <span className="wg-proc-id">
-                                                                    {p.startedAtMs > 0 && (
-                                                                        <span className="wg-proc-start">
-                                                                            启动 {formatStartTime(p.startedAtMs)}
-                                                                        </span>
-                                                                    )}
+                                                                    {(() => {
+                                                                        const census = sessionCensus(agent.snapshot);
+                                                                        return (
+                                                                            <span className="wg-proc-meta">
+                                                                                {census.total > 0
+                                                                                    ? `${census.total}session · ${census.running}running${census.sick > 0 ? ` · ${census.sick}sick` : ''}`
+                                                                                    : p.startedAtMs > 0
+                                                                                      ? `启动 ${formatStartTime(p.startedAtMs)}`
+                                                                                      : ''}
+                                                                            </span>
+                                                                        );
+                                                                    })()}
                                                                 </span>
                                                             </div>
                                                         </div>
@@ -234,7 +270,7 @@ export function AgentSidebar({
                                 {(() => {
                                     const a = agents.find((x) => x.name === repairAgent);
                                     if (a?.agentMd?.missing) {
-                                        return `${repairAgent} 的 AGENTS.md 缺少 OpenBoss 认知提示语指纹块，Agent 新会话将无法获知 OpenBoss 的存在。是否用当前设置内容重新注入？`;
+                                        return `${repairAgent} 的 AGENTS.md 缺少 OpenBoss 全局提示指纹块，Agent 新会话将无法获知 OpenBoss 的存在。是否用当前设置内容重新注入？`;
                                     }
                                     return `${repairAgent} 的 AGENTS.md 中 OpenBoss 提示语内容与你的设置不一致（可能被手动修改过）。是否用当前设置内容覆盖？`;
                                 })()}

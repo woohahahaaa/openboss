@@ -591,7 +591,7 @@ type PromptTab = 'monitor' | 'progress' | 'agentmd';
 const PROMPT_TABS: Array<{ id: PromptTab; label: string }> = [
     { id: 'monitor', label: '监工提示语' },
     { id: 'progress', label: '进度汇报提示语' },
-    { id: 'agentmd', label: 'Agent 认知提示语' },
+    { id: 'agentmd', label: 'Agent.md 全局提示' },
 ];
 
 function PromptPanel({ state }: { state: CentralState | null }) {
@@ -678,7 +678,7 @@ function PromptPanel({ state }: { state: CentralState | null }) {
                         ? '提示语（提醒模板）'
                         : progressTab
                           ? '提示语（进度汇报模板）'
-                          : 'Agent 认知提示语（写入各 Agent 的 AGENTS.md）'}
+                          : 'Agent.md 全局提示（写入各 Agent 的 AGENTS.md）'}
                 </label>
                 <HighlightedTextarea
                     id={textareaId}

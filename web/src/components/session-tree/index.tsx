@@ -5,7 +5,7 @@
 //  本文件负责拼 JSX、展开/折叠、编辑弹窗。
 // ============================================================================
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SheetNode } from '@/lib/types';
 import { formatCountdown, metaLineParts, nodeStatus } from '@/lib/types';
 import { SessionEditModal, type SessionEditUpdates } from '@/components/modals/SessionEditModal';
@@ -41,12 +41,42 @@ function MatrixBar({ reported, projected, dimmed }: MatrixBarProps) {
     const total = MATRIX_COLS * MATRIX_ROWS;
     const topN = Math.round((total * reported) / 100);
     const midN = Math.round((total * projected) / 100);
+    const prevRef = useRef({ top: 0, mid: 0 });
+    const prev = prevRef.current;
+    prevRef.current = { top: topN, mid: midN };
     const cells: ReactNode[] = [];
     for (let i = 0; i < total; i++) {
         const cls = i < topN ? 'wg-mx-cell-top' : i < midN ? 'wg-mx-cell-mid' : 'wg-mx-cell-base';
-        cells.push(<span key={i} className={`wg-mx-cell ${cls}`} />);
+        const delay = staggerDelay(i, topN, midN, prev.top, prev.mid);
+        cells.push(
+            <span
+                key={i}
+                className={`wg-mx-cell ${cls}`}
+                style={delay > 0 ? { transitionDelay: `${delay}s` } : undefined}
+            />,
+        );
     }
     return <span className={`wg-mx${dimmed ? ' dimmed' : ''}`}>{cells}</span>;
+}
+
+/**
+ * Per-dot stagger offset for the 0.5s grow/shrink transition. Newly lit dots
+ * light up left-to-right within the changed band; newly dimmed dots go out
+ * in reverse (rightmost first), so the dot count grows/shrinks one dot at a
+ * time instead of jumping all at once.
+ */
+function staggerDelay(i: number, nowTop: number, nowMid: number, prevTop: number, prevMid: number): number {
+    if (i < nowTop) {
+        if (nowTop > prevTop && i >= prevTop) return ((i - prevTop) / (nowTop - prevTop)) * 0.5;
+        if (nowTop < prevTop && i >= nowTop) return ((prevTop - 1 - i) / (prevTop - nowTop)) * 0.5;
+        return 0;
+    }
+    if (i < nowMid) {
+        if (nowMid > prevMid && i >= prevMid) return ((i - prevMid) / (nowMid - prevMid)) * 0.5;
+        if (nowMid < prevMid && i >= nowMid) return ((prevMid - 1 - i) / (prevMid - nowMid)) * 0.5;
+        return 0;
+    }
+    return 0;
 }
 
 export function SessionTree({

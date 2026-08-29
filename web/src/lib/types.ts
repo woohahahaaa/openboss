@@ -188,6 +188,8 @@ export interface AgentInfo {
     selectedEyes: EyeSummary[];
     /** Agent.MD fingerprint-block state (set-agentMd), when Central checked it. */
     agentMd?: AgentMdView;
+    /** Session tree for the selected agent (top-level list of sheets). */
+    snapshot?: SheetNode[];
     /** True when the user added this agent to the sidebar (install record). */
     added?: boolean;
 }

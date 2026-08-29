@@ -159,8 +159,9 @@
     display: block;
     width: 1px;
     height: 1px;
-    /* 粒子点亮/熄灭 0.5s 渐变，而不是突变：数量怎么点亮就怎么渐变回去 */
-    transition: background-color 0.5s ease;
+    /* 单颗点亮/熄灭用时极短；错开延迟（transitionDelay）让数量在 0.5s 内
+       逐颗递增/递减，而不是整体突变 */
+    transition: background-color 0.05s ease;
 }
 .wg-mx-cell-base {
     background: color-mix(in srgb, var(--muted-foreground) 50%, transparent);

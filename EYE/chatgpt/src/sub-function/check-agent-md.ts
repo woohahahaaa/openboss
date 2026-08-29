@@ -42,11 +42,19 @@ export async function checkAgentMd(
     if (text === undefined) {
       return { status: "ok", value: { path: target, missing: true } };
     }
+    // A left-over start marker without a complete block (half fingerprint)
+    // is mismatch, not missing: central renders it as the orange warning.
     if (!blockBounds(text, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER).ok) {
+      if (text.includes(AGENT_MD_START_MARKER)) {
+        return { status: "ok", value: { path: target, missing: false, hash: "", content: text } };
+      }
       return { status: "ok", value: { path: target, missing: true, content: text } };
     }
     const body = extractAgentMdBody(text, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER);
     if (body === undefined) {
+      if (text.includes(AGENT_MD_START_MARKER)) {
+        return { status: "ok", value: { path: target, missing: false, hash: "", content: text } };
+      }
       return { status: "ok", value: { path: target, missing: true, content: text } };
     }
     return {

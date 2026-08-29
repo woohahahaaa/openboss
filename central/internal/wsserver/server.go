@@ -1002,25 +1002,86 @@ func (s *Server) SendToAgent(agent, frameType string, payload any) error {
 	return firstErr
 }
 
-// SendToPairedEye marshals payload and writes it only to the eye that last
-// reported activity for the session. When no paired eye is known (or it is gone)
-// it falls back to the selected process's eyes. This keeps a reminder or
-// abort from being injected once per workspace eye in a multi-workspace
-// process.
+// SendToPairedEye marshals payload and writes it only to the eye that serves
+// the session. The target is resolved per interaction: the recorded paired
+// eye while it is still connected and selected; when that eye went away or
+// the selection moved, the pairing is migrated to a live eye first and every
+// subsequent interaction keeps using it. A session with no paired eye at all
+// still reports ErrNoPairedEye — guessing a target for an unknown session
+// risks duplicate injection across workspaces.
 func (s *Server) SendToPairedEye(sessionID, frameType string, payload any) error {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
 	}
 	env := protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: raw}
-	pairedEye := s.getPairedEye(sessionID)
-	if pairedEye == nil || !s.isSelectedConn(pairedEye) {
-		s.captureResult(nil, sessionID, frameType, debuglog.ResultNotFound, fmt.Sprintf("会话 %s 无配对插件，命令未发送", sessionID))
+	target := s.resolveSendTarget(sessionID)
+	if target == nil {
+		s.captureResult(nil, sessionID, frameType, debuglog.ResultNotFound, fmt.Sprintf("会话 %s 无可用插件，命令未发送", sessionID))
 		return ErrNoPairedEye
 	}
-	err = pairedEye.send(env)
-	s.captureCommandOut(pairedEye, sessionID, frameType)
+	err = target.send(env)
+	s.captureCommandOut(target, sessionID, frameType)
+	if err != nil {
+		s.captureResult(target, sessionID, frameType, debuglog.ResultFailure, fmt.Sprintf("命令发送失败：%s", err))
+	}
 	return err
+}
+
+// resolveSendTarget resolves the single eye a session interaction goes to.
+// The recorded paired eye is authoritative while it is connected and still
+// part of the selected process; otherwise the pairing is migrated once (see
+// migrateSendTarget) and the new eye is used from then on. Nil means no eye
+// can serve the session.
+func (s *Server) resolveSendTarget(sessionID string) *conn {
+	paired := s.getPairedEye(sessionID)
+	if paired != nil && s.isConnected(paired) && s.isSelectedConn(paired) {
+		return paired
+	}
+	if paired == nil {
+		return nil
+	}
+	return s.migrateSendTarget(sessionID, paired)
+}
+
+// migrateSendTarget rebinds a session whose recorded paired eye is no longer
+// usable (disconnected, or the selection moved to another process) to a live
+// eye: it prefers the same-group candidate the pairing arbitration has already
+// heard from, then the workspace/agent fallback target. The rebind is atomic
+// with the paired-eye state so concurrent senders converge on one target.
+func (s *Server) migrateSendTarget(sessionID string, stale *conn) *conn {
+	candidate := s.liveSendCandidate(sessionID, stale)
+	if candidate == nil {
+		candidate = s.fallbackTarget(sessionID)
+	}
+	if candidate == nil {
+		return nil
+	}
+	s.pairedEyeMu.Lock()
+	if state := s.pairedEyeStates[sessionID]; state != nil {
+		state.pairedEye = candidate
+		state.pairedEyeObservedAt = s.now()
+		state.disconnectedAt = time.Time{}
+	}
+	s.sessionPairedEye[sessionID] = candidate
+	s.pairedEyeMu.Unlock()
+	s.emitPairedEye(sessionID, activitylog.ActionPairedEyeCommandRouted, activitylog.ResultSuccess, "send target re-routed to live eye", candidate)
+	return candidate
+}
+
+// liveSendCandidate returns the freshest connected observation from an eye of
+// the stale pair's group, mirroring the takeover policy of reapPairedEyes.
+func (s *Server) liveSendCandidate(sessionID string, stale *conn) *conn {
+	s.pairedEyeMu.Lock()
+	var candidates []observedEvent
+	if state := s.pairedEyeStates[sessionID]; state != nil {
+		candidates = make([]observedEvent, 0, len(state.latestByEye))
+		for _, event := range state.latestByEye {
+			candidates = append(candidates, event)
+		}
+	}
+	s.pairedEyeMu.Unlock()
+	return s.latestConnectedCandidate(candidates, stale).conn
 }
 
 // SendToPairedEyeRequest delivers one correlated request to the session paired eye and
