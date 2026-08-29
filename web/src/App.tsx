@@ -28,7 +28,7 @@ import { NotificationsProvider, useNotifications } from '@/lib/notifications';
 import { MonitorProvider } from '@/lib/monitor';
 import { useIsMobile } from '@/lib/mobile';
 import type { ProcessSummary, AgentInfo, EyeSessionSummary, SheetNode } from '@/lib/types';
-import { hostLabel } from '@/lib/types';
+import { hostLabel, nodeStatus } from '@/lib/types';
 
 type ModalKind = 'settings' | 'notifications' | null;
 
@@ -376,6 +376,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                     agent={agentLabel ?? 'Agent'}
                     eyes={activeAgent?.eyeSessions ?? []}
                     sessionNames={sessionNames(snapshot)}
+                    sessionStatuses={sessionStatuses(snapshot)}
                     onClose={() => setEyePanelOpen(false)}
                 />
             )}
@@ -400,14 +401,16 @@ function EyeSessionsModal({
     agent,
     eyes,
     sessionNames,
+    sessionStatuses,
     onClose,
 }: {
     agent: string;
     eyes: EyeSessionSummary[];
     sessionNames: Map<string, string>;
+    sessionStatuses: Map<string, ReturnType<typeof nodeStatus>>;
     onClose: () => void;
 }) {
-    const active = eyes.filter((item) => item.sessionIDs.length > 0);
+    const active = eyes.filter((item) => eyeSessionIDs(item).length > 0);
     return (
         <ModalOverlay
             title={`${agent} · EYE`}
@@ -419,32 +422,55 @@ function EyeSessionsModal({
                 {eyes.length === 0 ? (
                     <div className="wg-empty">当前没有已连接的 EYE</div>
                 ) : (
-                    eyes.map(({ eye, sessionIDs }) => (
+                    eyes.map((item) => {
+                        const { eye } = item;
+                        const pairedSessionIDs = item.pairedSessionIDs ?? item.sessionIDs;
+                        const adminSessionIDs = item.adminSessionIDs ?? [];
+                        return (
                         <div key={eye.eyeID} className="wg-eye-row">
                             <div className="wg-eye-head">
-                                <span className="wg-eye-dot" data-active={sessionIDs.length > 0 ? 'true' : 'false'} />
+                                <span className="wg-eye-dot" data-active={eyeSessionIDs(item).length > 0 ? 'true' : 'false'} />
                                 <span className="wg-eye-location-tag" title={hostLabel(eye.location, eye.groupID)}>
                                     {hostLabel(eye.location, eye.groupID)}
                                 </span>
                                 <span className="wg-eye-id" title={eye.eyeID}>{eye.eyeID}</span>
                             </div>
                             <div className="wg-eye-sessions">
-                                {sessionIDs.length > 0 ? (
-                                    sessionIDs.map((id) => (
-                                        <code key={id} title={sessionNames.get(id) ?? id}>
-                                            {sessionNames.get(id) ?? id}
-                                        </code>
-                                    ))
+                                {pairedSessionIDs.length > 0 || adminSessionIDs.length > 0 ? (
+                                    <>
+                                        {pairedSessionIDs.map((id) => (
+                                            <code key={`paired-${id}`} className="wg-eye-session" title={sessionNames.get(id) ?? id}>
+                                                <span className={`wg-status-light wg-status-light-${sessionStatuses.get(id) ?? 'idle'}`} aria-hidden="true" />
+                                                <span>{sessionNames.get(id) ?? id}</span>
+                                            </code>
+                                        ))}
+                                        {adminSessionIDs.map((id) => (
+                                            <code key={`admin-${id}`} className="wg-eye-session wg-eye-session-admin" title={sessionNames.get(id) ?? id}>
+                                                {sessionNames.get(id) ?? id}
+                                            </code>
+                                        ))}
+                                    </>
                                 ) : (
                                     <span>当前未接管 session</span>
                                 )}
                             </div>
                         </div>
-                    ))
+                        );
+                    })
                 )}
             </div>
         </ModalOverlay>
     );
+}
+
+type EyeSessionGroups = EyeSessionSummary & {
+    pairedSessionIDs?: string[];
+    adminSessionIDs?: string[];
+};
+
+function eyeSessionIDs(item: EyeSessionSummary): string[] {
+    const grouped = item as EyeSessionGroups;
+    return [...(grouped.pairedSessionIDs ?? grouped.sessionIDs), ...(grouped.adminSessionIDs ?? [])];
 }
 
 function sessionNames(snapshot: SheetNode[]): Map<string, string> {
@@ -457,6 +483,18 @@ function sessionNames(snapshot: SheetNode[]): Map<string, string> {
     };
     walk(snapshot);
     return names;
+}
+
+function sessionStatuses(snapshot: SheetNode[]): Map<string, ReturnType<typeof nodeStatus>> {
+    const statuses = new Map<string, ReturnType<typeof nodeStatus>>();
+    const walk = (nodes: SheetNode[]) => {
+        for (const node of nodes) {
+            statuses.set(node.sessionID, nodeStatus(node));
+            if (node.children) walk(node.children);
+        }
+    };
+    walk(snapshot);
+    return statuses;
 }
 
 /** Current unix-seconds, refreshed every second via setInterval. */

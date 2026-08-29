@@ -540,14 +540,14 @@ export function AgentSettingsModal({
                     ))
                 )}
                 <div className="wg-agp-list-footer">
-                    <Button
-                        size="sm"
-                        variant="primary"
+                    <button
+                        type="button"
+                        className="wg-btn primary"
                         onClick={() => setShowWizard(true)}
-                        ariaLabel={`安装 ${agent} 插件`}
+                        aria-label={`安装 ${agent} 插件`}
                     >
                         安装插件
-                    </Button>
+                    </button>
                 </div>
             </div>
         );

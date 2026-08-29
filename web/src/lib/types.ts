@@ -107,6 +107,11 @@ export interface EyeSummary {
 export interface EyeSessionSummary {
     eye: EyeSummary;
     sessionIDs: string[];
+    pairedSessionIDs?: string[];
+    adminSessionIDs?: string[];
+    firstObservedAt?: number;
+    lastObservedAt?: number;
+    hasCurrentPair?: boolean;
 }
 
 export interface RuntimeGroupSummary {

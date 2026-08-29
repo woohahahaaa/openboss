@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { CopyIcon, DownloadIcon } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
-import { Button } from '@/components/Button';
 import { downloadPluginOperation, fetchPluginDetail, installPlugin } from '@/lib/api';
 import type { PluginDetail, PluginOperation } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
@@ -192,15 +191,15 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
             const isZip = op.op === 'copyDir' || op.srcIsDir === true;
             return (
                 <div className="wg-ig-action-cell">
-                    <Button
-                        size="sm"
-                        variant="default"
+                    <button
+                        type="button"
+                        className="wg-ig-action"
                         disabled={busy}
                         onClick={() => handleDownload(opIndex, op)}
-                        icon={<DownloadIcon className="size-3.5" />}
                     >
+                        <DownloadIcon className="size-3.5" />
                         {busy ? '下载中…' : isZip ? '下载 zip' : '下载'}
-                    </Button>
+                    </button>
                     {msg && <span className="wg-ig-rowmsg">{msg}</span>}
                 </div>
             );
@@ -208,15 +207,15 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
         if (op.op === 'remove') {
             return (
                 <div className="wg-ig-action-cell">
-                    <Button
-                        size="sm"
-                        variant="default"
+                    <button
+                        type="button"
+                        className="wg-ig-action"
                         disabled={busy}
                         onClick={() => handleCopyPath(opIndex, op.path ?? '')}
-                        icon={<CopyIcon className="size-3.5" />}
                     >
+                        <CopyIcon className="size-3.5" />
                         {busy ? '复制中…' : '复制路径'}
-                    </Button>
+                    </button>
                     {msg && <span className="wg-ig-rowmsg">{msg}</span>}
                 </div>
             );
@@ -224,15 +223,15 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
         if (op.op === 'modify') {
             return (
                 <div className="wg-ig-action-cell">
-                    <Button
-                        size="sm"
-                        variant="default"
+                    <button
+                        type="button"
+                        className="wg-ig-action"
                         disabled={busy}
                         onClick={() => handleCopyReplacement(opIndex, op)}
-                        icon={<CopyIcon className="size-3.5" />}
                     >
+                        <CopyIcon className="size-3.5" />
                         {busy ? '复制中…' : '复制替换'}
-                    </Button>
+                    </button>
                     {msg && <span className="wg-ig-rowmsg">{msg}</span>}
                 </div>
             );
@@ -243,24 +242,22 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
     return (
         <ModalOverlay title={title ?? `重新安装 — ${agent}`} onClose={onClose} size="medium">
             <div className="wg-ig">
-            <div className="wg-ig-modes">
-                <Button
-                    size="sm"
-                    variant="default"
-                    onClick={() => setMode('auto')}
-                    className={mode === 'auto' ? 'wg-prompt-tab-active' : undefined}
-                >
-                    自动安装
-                </Button>
-                <Button
-                    size="sm"
-                    variant="default"
-                    onClick={() => setMode('manual')}
-                    className={mode === 'manual' ? 'wg-prompt-tab-active' : undefined}
-                >
-                    手动安装
-                </Button>
-            </div>
+                <div className="wg-ig-modes">
+                    <button
+                        type="button"
+                        className={`wg-ig-mode ${mode === 'auto' ? 'active' : ''}`}
+                        onClick={() => setMode('auto')}
+                    >
+                        自动安装
+                    </button>
+                    <button
+                        type="button"
+                        className={`wg-ig-mode ${mode === 'manual' ? 'active' : ''}`}
+                        onClick={() => setMode('manual')}
+                    >
+                        手动安装
+                    </button>
+                </div>
 
                 {detailState === 'loading' && <div className="wg-agp-loading">加载中…</div>}
                 {detailState === 'error' && (
@@ -299,14 +296,14 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
                                 </tbody>
                             </table>
                             <div className="wg-ig-actions-row">
-                                <Button
-                                    size="sm"
-                                    variant="primary"
+                                <button
+                                    type="button"
+                                    className="wg-btn primary"
                                     disabled={autoBusy || (detail.operations ?? []).length === 0}
                                     onClick={() => void startAuto()}
                                 >
                                     {autoBusy ? '安装中…' : '开始自动安装'}
-                                </Button>
+                                </button>
                             </div>
                             {autoResult && (
                                 <div className={`wg-agp-msg ${autoResult.ok ? 'ok' : 'err'}`}>

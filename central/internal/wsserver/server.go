@@ -119,8 +119,8 @@ type Config struct {
 	OnDuplicate func(previous, incoming protocol.RegisterPayload)
 	// OnDisconnect fires when an eye connection is torn down.
 	OnDisconnect               func()
-	OwnerDisconnectDebounceSec int
-	OwnerObservationStaleSec   int
+	SessionEyePairTimeoutSec int
+	EyeIdleEvictionSec       int
 	OnPairedEyeActivity        func(PairedEyeActivity)
 
 	// DebugLog, when non-nil, receives opt-in debug observations (EYE/Debug.md):
@@ -193,6 +193,8 @@ type pairedEyeState struct {
 	pairedEyeObservedAt time.Time
 	disconnectedAt      time.Time
 	latestByEye         map[*conn]observedEvent
+	firstSeenByEye      map[*conn]time.Time
+	firstSeenByEye      map[*conn]time.Time
 }
 
 // touch records heartbeat (or any traffic) activity.
@@ -289,11 +291,11 @@ type httpRoute struct {
 
 // New constructs a Server from cfg. Call Run to bind and serve.
 func New(cfg Config) *Server {
-	if cfg.OwnerDisconnectDebounceSec == 0 {
-		cfg.OwnerDisconnectDebounceSec = 10
+	if cfg.SessionEyePairTimeoutSec == 0 {
+		cfg.SessionEyePairTimeoutSec = 60
 	}
-	if cfg.OwnerObservationStaleSec == 0 {
-		cfg.OwnerObservationStaleSec = 300
+	if cfg.EyeIdleEvictionSec == 0 {
+		cfg.EyeIdleEvictionSec = 60
 	}
 	return &Server{
 		cfg: cfg,
@@ -460,8 +462,13 @@ type EyeSummary struct {
 // currently routes through it. A non-empty SessionIDs slice means this eye is
 // active in the product sense: it is serving at least one real session.
 type EyeSessionSummary struct {
-	Eye        EyeSummary `json:"eye"`
-	SessionIDs []string   `json:"sessionIDs"`
+	Eye                EyeSummary `json:"eye"`
+	SessionIDs         []string   `json:"sessionIDs"`
+	PairedSessionIDs   []string   `json:"pairedSessionIDs"`
+	ObservedSessionIDs []string   `json:"observedSessionIDs,omitempty"`
+	FirstSeenAt        time.Time  `json:"firstSeenAt,omitempty"`
+	LastSeenAt         time.Time  `json:"lastSeenAt,omitempty"`
+	IsPaired           bool       `json:"isPaired"`
 }
 
 // ProcessSummary holds the TUI-renderable info for one agent process: the

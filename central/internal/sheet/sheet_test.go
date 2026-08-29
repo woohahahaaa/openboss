@@ -394,8 +394,8 @@ func TestSaveLoadIntoRoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatal("mid missing after load")
 	}
-	if mid.State != StateSubsessionRunning {
-		t.Fatalf("mid state not rescued by live child: %+v", mid)
+	if mid.State != StateSubsessionRunning || mid.StoppedAt != 0 {
+		t.Fatalf("mid state not restored: %+v", mid)
 	}
 	if len(root.Children) != 1 || root.Children[0].SessionID != "mid" {
 		t.Fatalf("children tree not restored: %+v", root.Children)
@@ -988,7 +988,10 @@ func TestUpsertActiveLeavesFrozenParentUntouched(t *testing.T) {
 
 // TestRecomputeFrozenRescuesStoppedParentWithRunningChild asserts that a
 // parent which called boss_stop while delegating to a still-running child
-// is promoted back to subsession_running on the next cycle.
+// is promoted back to subsession_running on the next cycle. RecomputeFrozen
+// reads only the current state — the original StoppedAt is kept for when
+// the sub-tasks finish and the parent eventually reverts to running, at
+// which point the original eviction timer resumes.
 func TestRecomputeFrozenRescuesStoppedParentWithRunningChild(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("parent", nil, 1000)

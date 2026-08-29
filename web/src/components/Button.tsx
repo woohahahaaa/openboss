@@ -1,4 +1,5 @@
-import type { CSSProperties, MouseEvent, ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
+import type { ComponentPropsWithoutRef } from 'react';
 
 /**
  * Unified button.
@@ -16,14 +17,12 @@ import type { CSSProperties, MouseEvent, ReactNode } from 'react';
 export type ButtonSize = 'sm' | 'md';
 export type ButtonVariant = 'default' | 'primary' | 'danger' | 'warning';
 
-export interface ButtonProps {
+export interface ButtonProps extends Omit<ComponentPropsWithoutRef<'button'>, 'children' | 'className' | 'style' | 'type'> {
     size?: ButtonSize;
     variant?: ButtonVariant;
     icon?: ReactNode;
     width?: number | 'full';
     type?: 'button' | 'submit' | 'reset';
-    disabled?: boolean;
-    onClick?: (e: MouseEvent<HTMLButtonElement>) => void;
     title?: string;
     ariaLabel?: string;
     className?: string;
@@ -44,6 +43,7 @@ export function Button({
     className,
     style: styleProp,
     children,
+    ...buttonProps
 }: ButtonProps) {
     const style: CSSProperties = { ...styleProp };
     if (width === 'full') {
@@ -55,6 +55,7 @@ export function Button({
         'wg-u-btn',
         `wg-u-btn-${size}`,
         `wg-u-btn-${variant}`,
+        icon != null && children == null ? 'wg-u-btn-icon-only' : undefined,
         className,
     ]
         .filter(Boolean)
@@ -68,6 +69,7 @@ export function Button({
             aria-label={ariaLabel}
             style={style}
             className={classes}
+            {...buttonProps}
         >
             {icon}
             {children}

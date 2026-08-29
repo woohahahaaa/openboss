@@ -440,6 +440,25 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+.wg-eye-session {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+.wg-eye-session > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wg-eye-session-admin {
+    color: var(--muted-foreground);
+}
+.wg-eye-session .wg-status-light {
+    width: 7px;
+    height: 7px;
+    flex: 0 0 auto;
+}
 
 .wg-purge-btn {
     display: inline-flex;
@@ -2673,6 +2692,10 @@
     padding: 0 16px;
     font-size: 14px;
     line-height: 1;
+}
+.wg-u-btn-icon-only {
+    padding-left: 0;
+    padding-right: 0;
 }
 /* Default inline icon size follows the button size; consumer-provided
    `size-*` className wins. */

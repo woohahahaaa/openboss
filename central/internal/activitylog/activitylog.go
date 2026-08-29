@@ -36,6 +36,7 @@ const (
 	ActionMessageReceipt         = "message_receipt"
 	ActionPairedEyeClaimed       = "paired_eye_claimed"
 	ActionPairedEyeSwitched      = "paired_eye_switched"
+	ActionPairedEyeUnpaired      = "paired_eye_unpaired"
 	ActionPairedEyeDisconnect    = "paired_eye_disconnect"
 	ActionPairedEyeGraceStarted  = "paired_eye_disconnect_grace_started"
 	ActionPairedEyeReconnect     = "paired_eye_reconnect"

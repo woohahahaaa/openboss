@@ -123,6 +123,8 @@ func sessionTestAction(action string) string {
 		return "专属 Eye 认领会话"
 	case activitylog.ActionPairedEyeSwitched:
 		return "专属 Eye 切换会话"
+	case activitylog.ActionPairedEyeUnpaired:
+		return "专属 Eye 解除配对"
 	case activitylog.ActionPairedEyeDisconnect:
 		return "专属 Eye 断联"
 	case activitylog.ActionPairedEyeGraceStarted:
