@@ -2,6 +2,7 @@ package reminder
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -253,5 +254,98 @@ func TestProcessGateWhenMonitoringOff(t *testing.T) {
 	case id := <-sender.reminds:
 		t.Fatalf("monitoring off must not dispatch reminders, got %q", id)
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// TestSendFailuresMarkSickAfterThreshold asserts that enough consecutive send
+// failures (spaced by the queue's backoff gate between Enqueue calls) turn the
+// session sick, stopping the failure/retry loop that would otherwise run
+// forever without advancing the reminder count.
+func TestSendFailuresMarkSickAfterThreshold(t *testing.T) {
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("a", nil, 1000)
+	q, sender := newTestQueue(sh, 3)
+	sender.remindErr = errors.New("wsserver: no eye connected")
+
+	for i := 0; i < 3; i++ {
+		q.process(context.Background(), "a")
+	}
+
+	n, ok := sh.Find("a")
+	if !ok {
+		t.Fatal("node missing")
+	}
+	if n.State != sheet.StateSick || n.SickAt == 0 {
+		t.Fatalf("state = %s sickAt=%d, want sick after consecutive failures", n.State, n.SickAt)
+	}
+	q.mu.Lock()
+	_, stillRetrying := q.retries["a"]
+	q.mu.Unlock()
+	if stillRetrying {
+		t.Fatal("retry state must be cleared after the sick transition")
+	}
+
+	// Drain the failure attempts: fakeSender buffers every SendRemind call
+	// even when it returns the error, so they must not be mistaken for a
+	// post-sick dispatch below.
+	for len(sender.reminds) > 0 {
+		<-sender.reminds
+	}
+
+	// A sick session must not receive further reminders.
+	q.Enqueue(n)
+	id, ok := q.dequeue(context.Background())
+	if !ok || id != "a" {
+		t.Fatalf("dequeued session = %q, want a", id)
+	}
+	q.process(context.Background(), id)
+	select {
+	case got := <-sender.reminds:
+		t.Fatalf("sick session got another reminder: %q", got)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// TestEnqueueRespectsRetryBackoff asserts the queue rejects re-enqueueing a
+// session whose last send failed: the retry only lands after the backoff
+// delay, so consecutive failures are naturally spaced apart instead of firing
+// back-to-back on every poll cycle.
+func TestEnqueueRespectsRetryBackoff(t *testing.T) {
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("a", nil, 1000)
+	q, sender := newTestQueue(sh, 3)
+	sender.remindErr = errors.New("no eye connected")
+
+	q.process(context.Background(), "a") // first failure arms retryAt = now+1s
+
+	n, _ := sh.Find("a")
+	q.Enqueue(n)
+	q.mu.Lock()
+	queued := len(q.items)
+	q.mu.Unlock()
+	if queued != 0 {
+		t.Fatalf("enqueue during backoff window accepted %d items, want 0", queued)
+	}
+}
+
+// TestRateLimitedFailuresDoNotCountTowardSick asserts WorkBuddy-style 429s
+// keep the session running: rate limits are transient, so they back off long
+// (60s) but never mark the session sick.
+func TestRateLimitedFailuresDoNotCountTowardSick(t *testing.T) {
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("a", nil, 1000)
+	q, sender := newTestQueue(sh, 3)
+	sender.remindErr = errors.New("RATE_LIMITED")
+
+	for i := 0; i < 5; i++ {
+		q.process(context.Background(), "a")
+	}
+
+	n, ok := sh.Find("a")
+	if !ok {
+		t.Fatal("node missing")
+	}
+	if n.State != sheet.StateRunning || n.SickAt != 0 {
+		t.Fatalf("rate-limited session state = %s sickAt=%d, want running", n.State, n.SickAt)
 	}
 }

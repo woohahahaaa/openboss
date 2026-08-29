@@ -8,8 +8,8 @@ import (
 
 func TestFieldsCount(t *testing.T) {
 	fs := Fields()
-	if len(fs) != 11 {
-		t.Fatalf("Fields() returned %d entries, want 11", len(fs))
+	if len(fs) != 12 {
+		t.Fatalf("Fields() returned %d entries, want 12", len(fs))
 	}
 }
 
@@ -38,6 +38,8 @@ func exportedName(key string) string {
 		return "QuietDefaultMin"
 	case "reminderLimit":
 		return "ReminderLimit"
+	case "reminderFailSickCount":
+		return "ReminderFailSickCount"
 	case "pollIntervalSec":
 		return "PollIntervalSec"
 	case "pollConcurrency":

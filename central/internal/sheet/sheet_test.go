@@ -926,6 +926,33 @@ func TestRecomputeFrozenIgnoresDeadChildren(t *testing.T) {
 	}
 }
 
+// TestRecomputeFrozenIgnoresSickChildren asserts a child marked sick (the
+// abnormal counterpart of stopped) no longer counts as live, so the parent
+// unfreezes and resumes its normal lifecycle instead of waiting forever on a
+// child whose reminder sends can never be delivered.
+func TestRecomputeFrozenIgnoresSickChildren(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("parent", nil, 1000)
+	s.UpsertActive("child", []string{"parent"}, 1100)
+
+	s.RecomputeFrozen()
+	parent, _ := s.Find("parent")
+	if !parent.Frozen {
+		t.Fatal("precondition: parent must be frozen while child is alive")
+	}
+
+	s.MarkSick("child", 1200)
+	s.RecomputeFrozen()
+
+	parent, _ = s.Find("parent")
+	if parent.Frozen {
+		t.Fatalf("sick child must not freeze parent, got Frozen=%v", parent.Frozen)
+	}
+	if parent.State == StateSubsessionRunning {
+		t.Fatalf("parent state = %s, want back to %s after child went sick", parent.State, StateRunning)
+	}
+}
+
 // TestUpsertActiveLeavesFrozenParentUntouched asserts a child event stops
 // at the first frozen ancestor instead of walking all the way up to the
 // root, so a parent that is already waiting on its children does not get
