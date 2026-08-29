@@ -1,15 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { type SheetNode } from '@/lib/types';
 import { hostLabel } from '@/lib/types';
-import {
-    clearSessionTestLog,
-    fetchSessionTestLog,
-    type SessionTestEntry,
-    type ServingEye,
-} from '@/lib/api';
-import { useNotifications } from '@/lib/notifications';
-
-const POLL_MS = 1000;
+import { type SessionTestEntry, type ServingEye } from '@/lib/api';
 
 function servingEyeState(eye: ServingEye | undefined): string {
     if (!eye) return 'unpaired';
@@ -65,77 +57,12 @@ function formatTimestamp(ts: number): string {
  * from `node` and locked for the whole test; it never re-fetches the activity
  * list.
  */
-type SessionTestLog = {
+export type SessionTestLog = {
     entries: SessionTestEntry[];
     logFailed: boolean;
     clearBusy: boolean;
     handleClear: () => Promise<void>;
 };
-
-export function useSessionTestLog(node: SheetNode): SessionTestLog {
-    const { push } = useNotifications();
-
-    const [clearBusy, setClearBusy] = useState(false);
-
-    const [entries, setEntries] = useState<SessionTestEntry[]>([]);
-    const [logFailed, setLogFailed] = useState(false);
-    const seenIds = useRef<Set<number>>(new Set());
-    const pollGeneration = useRef(0);
-
-    useEffect(() => {
-        let cancelled = false;
-
-        const poll = async () => {
-            const generation = pollGeneration.current;
-            try {
-                const fresh = await fetchSessionTestLog(node.sessionID);
-                if (cancelled || generation !== pollGeneration.current) return;
-                setLogFailed(false);
-                if (fresh.length > 0) {
-                    setEntries((prev) => {
-                        const next = [...prev];
-                        for (const e of fresh) {
-                            if (!seenIds.current.has(e.id)) {
-                                seenIds.current.add(e.id);
-                                next.push(e);
-                            }
-                        }
-                        return next;
-                    });
-                }
-            } catch {
-                if (cancelled || generation !== pollGeneration.current) return;
-                setLogFailed(true);
-            }
-        };
-
-        void poll();
-        const timer = setInterval(() => void poll(), POLL_MS);
-        return () => {
-            cancelled = true;
-            clearInterval(timer);
-        };
-    }, [node.sessionID]);
-
-    const handleClear = async () => {
-        if (clearBusy) return;
-        setClearBusy(true);
-        pollGeneration.current += 1;
-        const res = await clearSessionTestLog(node.sessionID);
-        if (!res.ok) {
-            setClearBusy(false);
-            push({ text: `日志清空失败：${res.message}`, kind: 'error' });
-            return;
-        }
-        pollGeneration.current += 1;
-        seenIds.current.clear();
-        setEntries([]);
-        setLogFailed(false);
-        setClearBusy(false);
-    };
-
-    return { entries, logFailed, clearBusy, handleClear };
-}
 
 export function SessionIdentity({ node, entries }: { node: SheetNode; entries: SessionTestEntry[] }) {
     const currentEye = entries.length > 0 ? entries[entries.length - 1].servingEye : undefined;
@@ -154,7 +81,6 @@ export function SessionIdentity({ node, entries }: { node: SheetNode; entries: S
     );
 }
 
-/** Renders the live event log for the session test polling owned by the modal. */
 export function TestSessionPanel({ testLog }: { testLog: SessionTestLog }) {
     const { entries, logFailed, clearBusy, handleClear } = testLog;
     const logRef = useRef<HTMLDivElement>(null);

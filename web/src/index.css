@@ -342,11 +342,24 @@
     font: inherit;
     padding: 0;
     cursor: pointer;
-    text-decoration: underline;
-    text-underline-offset: 3px;
+    border-radius: 2px;
 }
 .wg-eye-count:hover {
     color: var(--foreground);
+    background: color-mix(in srgb, var(--muted-foreground) 12%, transparent);
+    outline: 1px solid color-mix(in srgb, var(--muted-foreground) 18%, transparent);
+    margin: -3px -5px;
+    padding: 3px 5px;
+}
+.wg-eye-count:focus-visible {
+    color: var(--foreground);
+    background: color-mix(in srgb, var(--muted-foreground) 12%, transparent);
+    outline: 1px solid color-mix(in srgb, var(--muted-foreground) 35%, transparent);
+    margin: -3px -5px;
+    padding: 3px 5px;
+}
+.wg-eye-count:active {
+    background: color-mix(in srgb, var(--muted-foreground) 18%, transparent);
 }
 .wg-eye-list {
     display: flex;

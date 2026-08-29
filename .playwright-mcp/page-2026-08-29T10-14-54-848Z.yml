@@ -1,0 +1,105 @@
+- generic [ref=f6e15]:
+  - generic [ref=f6e17]:
+    - generic [ref=f6e18]:
+      - generic [ref=f6e19]:
+        - generic [ref=f6e20]: Agents
+        - button "添加 Agent" [active] [ref=f6e21] [cursor=pointer]
+      - generic [ref=f6e23]:
+        - generic [ref=f6e25] [cursor=pointer]:
+          - generic [ref=f6e29]: chatgpt
+          - generic [ref=f6e30]: "0"
+          - button "设置 chatgpt 插件" [ref=f6e31]
+        - generic [ref=f6e36] [cursor=pointer]:
+          - generic [ref=f6e40]: opencode
+          - generic [ref=f6e41]: "1"
+          - button "设置 opencode 插件" [ref=f6e42]
+        - generic [ref=f6e47] [cursor=pointer]:
+          - generic [ref=f6e51]: workbuddy
+          - generic [ref=f6e52]: "0"
+          - button "设置 workbuddy 插件" [ref=f6e53]
+    - generic [ref=f6e57]: 系统设置
+    - dialog "选择 Agent" [ref=f6e356]:
+      - generic [ref=f6e357]:
+        - generic [ref=f6e358]:
+          - heading "选择 Agent" [level=2] [ref=f6e359]
+          - button "关闭" [ref=f6e360] [cursor=pointer]
+        - generic [ref=f6e365]:
+          - generic [ref=f6e366]:
+            - generic [ref=f6e367]:
+              - generic [ref=f6e369]: chatgpt
+              - generic [ref=f6e370]: v0.1.2
+            - generic [ref=f6e371]:
+              - button "安装到本机" [ref=f6e372] [cursor=pointer]
+              - button "安装到远程" [ref=f6e373] [cursor=pointer]
+          - generic [ref=f6e374]:
+            - generic [ref=f6e375]:
+              - generic [ref=f6e377]: openclaw
+              - generic [ref=f6e378]: v0.1.2
+            - generic [ref=f6e379]:
+              - button "安装到本机" [ref=f6e380] [cursor=pointer]
+              - button "安装到远程" [ref=f6e381] [cursor=pointer]
+          - generic [ref=f6e382]:
+            - generic [ref=f6e383]:
+              - generic [ref=f6e385]: opencode
+              - generic [ref=f6e386]: v0.1.2
+            - generic [ref=f6e387]:
+              - button "安装到本机" [ref=f6e388] [cursor=pointer]
+              - button "安装到远程" [ref=f6e389] [cursor=pointer]
+          - generic [ref=f6e390]:
+            - generic [ref=f6e391]:
+              - generic [ref=f6e393]: workbuddy
+              - generic [ref=f6e394]: v0.1.2
+            - generic [ref=f6e395]:
+              - button "安装到本机" [ref=f6e396] [cursor=pointer]
+              - button "安装到远程" [ref=f6e397] [cursor=pointer]
+  - generic [ref=f6e63]:
+    - generic [ref=f6e64]:
+      - generic [ref=f6e65]: opencode
+      - generic [ref=f6e66]:
+        - text: 9 session ·
+        - button "EYE 2/3" [ref=f6e67] [cursor=pointer]
+      - button "清除 error / deleted / archived session" [ref=f6e68] [cursor=pointer]
+    - generic [ref=f6e75]:
+      - generic "ses_fb35cbdddffel2PI3TbsLDmk4F" [ref=f6e76] [cursor=pointer]:
+        - generic [ref=f6e78]:
+          - generic [ref=f6e79]: Background startup check and error UI adjustments
+          - generic [ref=f6e82]: running | 已3s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb4e03c1effeFQsBwFIXJoNvHb" [ref=f6e146] [cursor=pointer]:
+        - generic [ref=f6e148]:
+          - generic [ref=f6e149]: Workbuddy调试
+          - generic [ref=f6e152]:
+            - generic [ref=f6e153]: 预计完成 02:15
+            - text: "| 已4s/5min无输出 | wooh-openai-r/gpt-5.6-terra"
+      - generic "ses_fb3213933ffe7bs2Nl1G6Kt65B" [ref=f6e216] [cursor=pointer]:
+        - generic [ref=f6e218]:
+          - generic [ref=f6e219]: 修正 Central 会话详情 UI
+          - generic [ref=f6e222]: subsession_running | 已0s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb3087b4dffejo3yusyKpxoKwQ" [ref=f6e223] [cursor=pointer]:
+        - generic [ref=f6e225]:
+          - generic [ref=f6e226]: Plan Session Identity Placement
+          - generic [ref=f6e229]: subsession_running | 已0s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb307db30ffeY2dzwFGSv77Kw2" [ref=f6e230] [cursor=pointer]:
+        - generic [ref=f6e232]:
+          - generic [ref=f6e233]: Explore codebase patterns (@explore subagent)
+          - generic [ref=f6e236]: reminding 1/10 | 已2min15s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb307d7b1ffeSJaWlEUZk9anyf" [ref=f6e237] [cursor=pointer]:
+        - generic [ref=f6e239]:
+          - generic [ref=f6e240]: 研究 SessionEditModal UI 约定
+          - generic [ref=f6e243]: running | 已5min/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb30018beffe09Q3OEwg3BUz07" [ref=f6e244] [cursor=pointer]:
+        - generic [ref=f6e246]:
+          - generic [ref=f6e247]: 调整会话编辑身份区块布局
+          - generic [ref=f6e250]: running | 已1s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb4b616a9ffeOl7DSMA992nDaw" [ref=f6e251] [cursor=pointer]:
+        - generic [ref=f6e253]:
+          - generic [ref=f6e254]: 接管配置文件模块改造
+          - generic [ref=f6e257]:
+            - generic [ref=f6e258]: 预计完成 13:07
+            - text: "| 已0s/5min无输出 | wooh-openai-r/gpt-5.6-terra"
+      - generic "ses_fb2fd309effe2O78EIbT5FGoua" [ref=f6e342] [cursor=pointer]:
+        - generic [ref=f6e344]:
+          - generic [ref=f6e345]: Central session sheet 字段完整性检查
+          - generic [ref=f6e348]: running | 已2s/5min无输出 | opencode/big-pickle
+  - generic [ref=f6e350] [cursor=pointer]:
+    - button "打开通知" [ref=f6e351]
+    - generic [ref=f6e355]: 系统通知

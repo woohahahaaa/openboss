@@ -1,12 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import { TestActionsRow } from '@/components/modals/TestActionsRow';
 import {
     SessionIdentity,
     TestSessionPanel,
-    useSessionTestLog,
+    type SessionTestLog,
 } from '@/components/modals/TestSessionModal';
+import {
+    clearSessionTestLog,
+    fetchSessionTestLog,
+    type SessionTestEntry,
+} from '@/lib/api';
+import { useNotifications } from '@/lib/notifications';
 import { type SheetNode } from '@/lib/types';
+
+const POLL_MS = 1000;
 
 /** The subset of per-session variables editable through the modal. */
 export interface SessionEditUpdates {
@@ -14,6 +22,68 @@ export interface SessionEditUpdates {
     sessionID: string;
     /** 触发提醒的静默时长, in seconds. */
     quietSeconds: number;
+}
+
+function useSessionTestLog(node: SheetNode): SessionTestLog {
+    const { push } = useNotifications();
+    const [clearBusy, setClearBusy] = useState(false);
+    const [entries, setEntries] = useState<SessionTestEntry[]>([]);
+    const [logFailed, setLogFailed] = useState(false);
+    const seenIds = useRef<Set<number>>(new Set());
+    const pollGeneration = useRef(0);
+
+    useEffect(() => {
+        let cancelled = false;
+        const poll = async () => {
+            const generation = pollGeneration.current;
+            try {
+                const fresh = await fetchSessionTestLog(node.sessionID);
+                if (cancelled || generation !== pollGeneration.current) return;
+                setLogFailed(false);
+                if (fresh.length > 0) {
+                    setEntries((prev) => {
+                        const next = [...prev];
+                        for (const entry of fresh) {
+                            if (!seenIds.current.has(entry.id)) {
+                                seenIds.current.add(entry.id);
+                                next.push(entry);
+                            }
+                        }
+                        return next;
+                    });
+                }
+            } catch {
+                if (cancelled || generation !== pollGeneration.current) return;
+                setLogFailed(true);
+            }
+        };
+
+        void poll();
+        const timer = setInterval(() => void poll(), POLL_MS);
+        return () => {
+            cancelled = true;
+            clearInterval(timer);
+        };
+    }, [node.sessionID]);
+
+    const handleClear = async () => {
+        if (clearBusy) return;
+        setClearBusy(true);
+        pollGeneration.current += 1;
+        const res = await clearSessionTestLog(node.sessionID);
+        if (!res.ok) {
+            setClearBusy(false);
+            push({ text: `日志清空失败：${res.message}`, kind: 'error' });
+            return;
+        }
+        pollGeneration.current += 1;
+        seenIds.current.clear();
+        setEntries([]);
+        setLogFailed(false);
+        setClearBusy(false);
+    };
+
+    return { entries, logFailed, clearBusy, handleClear };
 }
 
 /**
