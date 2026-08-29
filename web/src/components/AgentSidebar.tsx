@@ -6,6 +6,7 @@ import type { ProcessSummary, SheetNode } from '@/lib/types';
 import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 import { InstallAgentModal } from '@/components/modals/InstallAgentModal';
 import { AgentMdStatusModal } from '@/components/modals/AgentMdStatusModal';
+import { checkAgentMd } from '@/lib/api';
 
 interface AgentSidebarProps {
     agents: AgentInfo[];
@@ -170,16 +171,20 @@ export function AgentSidebar({
                                                                                 className={`wg-proc-md ${tone}`}
                                                                                 role="button"
                                                                                 tabIndex={0}
-                                                                                aria-label={`查看 ${agent.name} 的 Agent.md 接收情况`}
+                                                                                aria-label={`查看 ${agent.name} 的 Agent.md 接管情况`}
                                                                                 title="Agent.md 全局提示状态，点击查看详情"
                                                                                 onClick={(e) => {
                                                                                     e.stopPropagation();
+                                                                                    // Nudge a fresh check so the dialog does not sit on a
+                                                                                    // stale "未检查" state; the 1s state poll updates it.
+                                                                                    void checkAgentMd(agent.name);
                                                                                     setMdModalAgent(agent.name);
                                                                                 }}
                                                                                 onKeyDown={(e) => {
                                                                                     if (e.key === 'Enter' || e.key === ' ') {
                                                                                         e.preventDefault();
                                                                                         e.stopPropagation();
+                                                                                        void checkAgentMd(agent.name);
                                                                                         setMdModalAgent(agent.name);
                                                                                     }
                                                                                 }}
@@ -195,7 +200,7 @@ export function AgentSidebar({
                                                                         return (
                                                                             <span className="wg-proc-meta">
                                                                                 {census.total > 0
-                                                                                    ? `${census.total}session · ${census.running}running${census.sick > 0 ? ` · ${census.sick}sick` : ''}`
+                                                                                    ? `${census.total}session·${census.running}running${census.sick > 0 ? `·${census.sick}sick` : ''}`
                                                                                     : p.startedAtMs > 0
                                                                                       ? `启动 ${formatStartTime(p.startedAtMs)}`
                                                                                       : ''}

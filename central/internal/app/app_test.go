@@ -397,28 +397,47 @@ func TestUserMessageWinsOverRestartReminderRestore(t *testing.T) {
 	}
 }
 
-func TestHandleActiveToolCallResetsReminderButDoesNotRevive(t *testing.T) {
+func TestHandleActiveToolCallRevivesAndResetsReminder(t *testing.T) {
 	sh, _, _ := newTestSheet(t)
 	sh.UpsertActive("S1", nil, 1000)
 	sh.Stop("S1", 2000)
 	sh.IncReminderedCount("S1")
 
-	handleActive(protocol.ActivePayload{SessionID: "S1", Tool: true}, "opencode", sh, NewEventLog())
+	handleActive(protocol.ActivePayload{SessionID: "S1", Tool: true, ToolName: "read_file"}, "opencode", sh, NewEventLog())
 
 	n, ok := sh.Find("S1")
 	if !ok {
 		t.Fatal("session missing after tool call")
 	}
-	// Tool call resets the reminder episode...
+	// A real tool call proves the agent resumed work: it resets the reminder
+	// episode and revives the stopped session.
 	if n.ReminderedCount != 0 {
 		t.Fatalf("ReminderedCount = %d, want 0 after tool call", n.ReminderedCount)
 	}
-	// ...but must NOT revive a stopped session: only user messages do.
-	if n.StoppedAt != 2000 {
-		t.Fatalf("StoppedAt = %d, want 2000 (tool call must not revive)", n.StoppedAt)
+	if n.StoppedAt != 0 || n.State != sheet.StateRunning {
+		t.Fatalf("tool call must revive stopped session, state=%q stoppedAt=%d", n.State, n.StoppedAt)
 	}
-	if n.LastValidAt != 1000 {
-		t.Fatalf("LastValidAt = %d, want 1000 (tool call must not reset inactivity)", n.LastValidAt)
+}
+
+func TestHandleActiveBossToolDoesNotRevive(t *testing.T) {
+	for _, name := range []string{"boss", "boss_stop", "boss_progress"} {
+		sh, _, _ := newTestSheet(t)
+		sh.UpsertActive("S1", nil, 1000)
+		sh.Stop("S1", 2000)
+		sh.IncReminderedCount("S1")
+
+		handleActive(protocol.ActivePayload{SessionID: "S1", Tool: true, ToolName: name}, "opencode", sh, NewEventLog())
+
+		n, _ := sh.Find("S1")
+		// An OpenBoss tool reports on the monitoring itself, not on resumed
+		// work: the stopped session stays stopped, only the reminder episode
+		// is reset.
+		if n.ReminderedCount != 0 {
+			t.Fatalf("%s: ReminderedCount = %d, want 0", name, n.ReminderedCount)
+		}
+		if n.StoppedAt == 0 || n.State == sheet.StateRunning {
+			t.Fatalf("%s: boss tool must not revive, state=%q stoppedAt=%d", name, n.State, n.StoppedAt)
+		}
 	}
 }
 

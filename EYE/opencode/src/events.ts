@@ -29,8 +29,6 @@ import type { StopSuppressor } from "./stop-suppressor.js";
 import type { SendFrame } from "./tools/boss.js";
 
 /** Field name for the session parent in Session; keeps it a single source. */
-const BOSS_STOP_TOOL = "boss_stop";
-/** Text prefix of a user-typed /boss quiet-threshold command. */
 const BOSS_COMMAND_PREFIX = "/boss";
 /** Single-line text marker that also signals a stop (tool-free fallback). */
 const BOSS_STOP_MARKER = "boss_stop";
@@ -443,21 +441,25 @@ async function eventActionFor(
       if (part === undefined) return undefined;
       const sessionID = stringOrUndefined(part.sessionID);
       if (sessionID === undefined) return undefined;
-      // Skip boss_stop tool parts — stop is signaled via FRAME.ToolBossStop
-      // by the tool's own execute(), and we don't want to flip the
-      // activity timestamp for what is semantically a stop event.
-      if (stringOrUndefined(part.tool) === BOSS_STOP_TOOL) return undefined;
+      // Skip OpenBoss tool parts — stop is signaled via FRAME.ToolBossStop by
+      // the tool's own execute(), and the boss/boss_progress tools report on
+      // the monitoring itself: none of them counts as resumed work, so they
+      // never flip the activity timestamp or revive a stopped session.
+      const toolName = stringOrUndefined(part.tool);
+      if (toolName !== undefined && (toolName === "boss" || toolName === "boss_stop" || toolName === "boss_progress"))
+        return undefined;
       // A completed tool call is real progress: report it as activity with
-      // tool:true so Central resets the reminder count (but does NOT revive
-      // a stopped session — only genuine user messages do). Intermediate
-      // pending/running/error states and tool output deltas stay skipped so
-      // idle continues accruing while a tool is still working.
+      // tool:true (plus the tool name, so Central exempts the OpenBoss tools
+      // from reviving a stopped session) — Central resets the reminder count
+      // for any tool call, but only a user message or a non-OpenBoss tool
+      // call revives. Intermediate pending/running/error states and tool
+      // output deltas stay skipped so idle continues accruing while a tool
+      // is still working.
       const toolState = asRecord(part.state);
       if (stringOrUndefined(part.tool) !== undefined && stringOrUndefined(toolState?.status) === "completed") {
         const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-        return ancestors.length === 0
-          ? { kind: "active", payload: { sessionID, tool: true } }
-          : { kind: "active", payload: { sessionID, ancestors, tool: true } };
+        const base = { sessionID, tool: true, toolName: stringOrUndefined(part.tool) };
+        return ancestors.length === 0 ? { kind: "active", payload: base } : { kind: "active", payload: { ...base, ancestors } };
       }
       if (stringOrUndefined(part.tool) !== undefined) return undefined;
       // A user-typed /boss quiet-threshold command arrives as a plain text

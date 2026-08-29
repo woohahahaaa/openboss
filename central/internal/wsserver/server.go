@@ -1790,9 +1790,10 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 			}
 		}
 	case protocol.FrameToolBossProgress:
-		if !s.isSelectedConn(c) {
-			return
-		}
+		// Progress frames are per-session by nature and never change which
+		// connection is selected, so they are accepted from ANY connected
+		// eye: an unselected process/host reporting 100% must still stop its
+		// session instead of being silently dropped at the selection gate.
 		var p protocol.BossProgressToolPayload
 		if decode(env, &p) == nil {
 			s.setDir(p.SessionID, p.Directory)

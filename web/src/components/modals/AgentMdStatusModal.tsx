@@ -16,7 +16,7 @@ export interface AgentMdStatusModalProps {
 }
 
 /**
- * The "Agent.md 接收情况" dialog opened from the sidebar's brain icon (always
+ * The "Agent.md 接管情况" dialog opened from the sidebar's brain icon (always
  * clickable). It shows where the MD lives and its takeover status in the
  * system's table style (wg-ig-table), with 预览 / 更新到最新版本 at the bottom.
  */
@@ -59,7 +59,7 @@ export function AgentMdStatusModal({ agent, agentMd, remote, onClose }: AgentMdS
     };
 
     return (
-        <ModalOverlay title={`${agent} 的 Agent.md 接收情况`} onClose={onClose} size="small">
+        <ModalOverlay title={`${agent} 的 Agent.md 接管情况`} onClose={onClose} size="small">
             <div className="wg-ig">
                 <table className="wg-ig-table">
                     <thead>

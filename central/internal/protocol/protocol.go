@@ -182,10 +182,15 @@ type ActivePayload struct {
 	// User is true when the activity is a genuine new user message, which is
 	// allowed to revive a stopped session; agent wrap-up activity is not.
 	User bool `json:"user,omitempty"`
-	// Tool is true when the AI message contained a tool call. It is the
-	// standalone trigger for resetting the reminder count (but not for
-	// reviving a stopped session, which only user messages do).
+	// Tool is true when the AI message contained a tool call. It resets the
+	// reminder count and, unless the tool is an OpenBoss-provided one, revives
+	// a stopped session: a real tool call proves the agent resumed work.
 	Tool bool `json:"tool,omitempty"`
+	// ToolName is the invoked tool's name, when the eye can report it. Used to
+	// exempt the OpenBoss tools (boss, boss_stop, boss_progress) from reviving
+	// a stopped session — those report on the monitoring itself and must not
+	// count as resumed work.
+	ToolName string `json:"toolName,omitempty"`
 }
 
 // StopPayload is reported when the agent calls boss_stop.

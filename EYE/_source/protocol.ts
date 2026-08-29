@@ -117,8 +117,10 @@ export interface ActivePayload {
   directory?: string;
   /** True when the activity is a genuine new user message; only these may revive a stopped session. */
   user?: boolean;
-  /** True when the AI message contained a tool call. Resets the reminder count without reviving. */
+  /** True when the AI message contained a tool call. Resets the reminder count; revives a stopped session unless toolName is an OpenBoss tool. */
   tool?: boolean;
+  /** Invoked tool's name, when known, so Central can exempt the OpenBoss tools (boss/boss_stop/boss_progress) from reviving a stopped session. */
+  toolName?: string;
 }
 
 /** Mirror of protocol.go StopPayload. */

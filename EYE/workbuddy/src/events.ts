@@ -60,6 +60,17 @@ function str(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
 }
 
+/** Best-effort tool name from an SSE event's `tool` field: a plain string, or
+ *  an object carrying name/id/toolName. Unknown shapes yield undefined. */
+function toolNameOf(tool: unknown): string | undefined {
+  if (typeof tool === "string") return str(tool);
+  if (tool !== null && typeof tool === "object") {
+    const o = tool as Record<string, unknown>;
+    return str(o.name) ?? str(o.toolName) ?? str(o.id);
+  }
+  return undefined;
+}
+
 function resolveRunID(event: RawRunEvent): string | undefined {
   return str(event.run_id) ?? str(event.session_id);
 }
@@ -155,9 +166,18 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
   }
 
   // Tool call completed — activity, with the `tool` flag so Central can
-  // reset the reminder count without reviving a stopped session.
+  // reset the reminder count. The tool name rides along so Central exempts
+  // the OpenBoss tools (boss/boss_stop/boss_progress): they report on the
+  // monitoring itself and must not revive a stopped session. When the tool is
+  // one of ours we stay silent (the tool's own frame already reported to
+  // Central), so a stopped session stays stopped.
   if (type === "tool.completed" || type === "tool.done") {
-    return { kind: "active", payload: { sessionID: runID, tool: true } };
+    const toolName = toolNameOf(event.tool);
+    if (toolName !== undefined && (toolName === "boss" || toolName === "boss_stop" || toolName === "boss_progress")) {
+      return undefined;
+    }
+    const payload: ActivePayload = { sessionID: runID, tool: true, ...(toolName !== undefined ? { toolName } : {}) };
+    return { kind: "active", payload };
   }
 
   // A run waiting on the user (e.g. a permission-gated tool needs approval)

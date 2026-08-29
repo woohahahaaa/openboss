@@ -103,7 +103,7 @@ import (
 )
 
 // Version is the WOGO Central version, reported by `wogo version` and the menu.
-const Version = "0.21.0"
+const Version = "0.22.0"
 
 type eyeHookPayload struct {
 	EventName      string `json:"hook_event_name"`
@@ -412,6 +412,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		},
 		OnStop: func(p protocol.StopPayload) {
 			sh.Stop(p.SessionID, protocol.Now())
+			// event.stop only ever comes from an explicit user stop (the
+			// /boss stop command or the standalone stop marker), so record
+			// it as what it is: a boss stop. The abort sent below keeps the
+			// session from producing wrap-up activity after the stop.
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID,
+				activitylog.ActionSessionStopped, "boss stop（stop 事件：/boss stop 或 stop 标记）")
 			if err := ws.SendToPairedEye(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
 				pushErr(errCh, fmt.Sprintf("send abort after stop: %v", err))
 			}
@@ -505,13 +511,17 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				return
 			}
 			sh.UpdateProgress(p.SessionID, p.ProgressPercent, p.RemainingSeconds)
-			// 100% means the task is really done: stop the session right at
-			// the report moment so the task visibly completes (the reminder
-			// scan re-checks this and stops stragglers).
+			// 100% means the task is really done: behave exactly like a
+			// boss_stop tool call — stop the session AND abort the agent so
+			// it stops producing follow-up activity (the reminder scan
+			// re-checks this and stops stragglers).
 			if p.ProgressPercent >= 100 {
 				sh.Stop(p.SessionID, protocol.Now())
+				if err := ws.SendToPairedEye(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+					pushErr(errCh, fmt.Sprintf("send abort after 100%% progress: %v", err))
+				}
 				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionStopped,
-					"任务进度 100%：自动将任务状态置为 stop")
+					"任务进度 100%：自动将任务状态置为 stop（等同收到 stop 工具，已发送中止）")
 			}
 		},
 		OnError: func(p protocol.ErrorPayload) {
@@ -1372,6 +1382,14 @@ func restoreReminderFromStore(sh *sheet.Sheet, rs *reminderstate.Store) func(id 
 	}
 }
 
+// bossToolNames are the OpenBoss-provided tools. Their calls report on the
+// monitoring itself (quiet threshold, stop, progress); they are evidence of the
+// assistant talking to OpenBoss, not of the assistant resuming real work, so
+// they must never revive a stopped session.
+var bossToolNames = map[string]bool{"boss": true, "boss_stop": true, "boss_progress": true}
+
+func isBossTool(name string) bool { return name != "" && bossToolNames[name] }
+
 func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessLog *EventLog, reminderLimits ...int) {
 	reminderLimit := 0
 	if len(reminderLimits) > 0 {
@@ -1388,8 +1406,9 @@ func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessL
 		sh.UpsertActiveFor(agent, p.SessionID, ancestors, protocol.Now())
 	}
 	// Two standalone actions, judged independently:
-	//  1. Resume monitoring (Revive)  — only a genuine user message revives.
-	//  2. Reset reminding count       — user message OR AI tool call.
+	//  1. Resume monitoring (Revive)  — a user message or a non-OpenBoss tool
+	//     call revives; OpenBoss tools and plain agent text do not.
+	//  2. Reset reminding count       — user message OR any AI tool call.
 	// Plain AI text and everything else touch neither.
 	action := activitylog.ActionAgentOutputText
 	detail := "Agent 输出文字"
@@ -1400,8 +1419,14 @@ func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessL
 		detail = "用户输入（新消息）"
 	} else if p.Tool {
 		sh.ResetReminder(p.SessionID)
+		if !isBossTool(p.ToolName) {
+			sh.Revive(p.SessionID)
+		}
 		action = activitylog.ActionAgentToolCall
 		detail = "大模型调用了工具"
+		if p.ToolName != "" {
+			detail += " " + p.ToolName
+		}
 	}
 	if !p.User {
 		sh.EnsureFor(agent, p.SessionID, ancestors, protocol.Now())

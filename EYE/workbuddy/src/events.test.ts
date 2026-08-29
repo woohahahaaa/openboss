@@ -77,6 +77,20 @@ describe("classifyRunEvent", () => {
     expect(tool).toEqual({ kind: "active", payload: { sessionID: "run-1", tool: true } });
   });
 
+  test("a named tool completion carries the tool name", () => {
+    const named = classifyRunEvent({ type: "tool.completed", run_id: "run-1", tool: { name: "read_file" } });
+    expect(named).toEqual({ kind: "active", payload: { sessionID: "run-1", tool: true, toolName: "read_file" } });
+    const plain = classifyRunEvent({ type: "tool.completed", run_id: "run-1", tool: "write_file" });
+    expect(plain).toEqual({ kind: "active", payload: { sessionID: "run-1", tool: true, toolName: "write_file" } });
+  });
+
+  test("an OpenBoss tool completion stays silent (never revives a stopped session)", () => {
+    for (const name of ["boss", "boss_stop", "boss_progress"]) {
+      const action = classifyRunEvent({ type: "tool.completed", run_id: "run-1", tool: { name } });
+      expect(action).toBeUndefined();
+    }
+  });
+
   test("a standalone boss_stop line classifies as a stop", () => {
     const action = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "boss_stop" });
     expect(action).toEqual({ kind: "stop", payload: { sessionID: "run-1" }, sourceMessageID: undefined });
