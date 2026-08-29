@@ -141,18 +141,13 @@ export function DebugConsolePage() {
     const SUPPORTED_AGENTS: readonly string[] = ['workbuddy', 'opencode', 'openclaw', 'chatgpt'];
     const agentOptions = useMemo(() => {
         const seen = new Set<string>(stream.events.map((e) => e.agent || ''));
-        const out: string[] = [];
-        for (const a of SUPPORTED_AGENTS) {
-            if (seen.has(a)) {
-                out.push(a);
-                seen.delete(a);
-            }
-        }
-        // Surface any unknown agent names the buffer happens to carry
-        // (legacy data, future agents) below the canonical list.
-        const extras = [...seen].filter((a) => a !== '').sort();
-        out.push(...extras);
-        return out;
+        // Always include the canonical agents, then surface any unknown
+        // agent names the buffer happens to carry (legacy data, future
+        // agents) below the canonical list.
+        const extras = [...seen]
+            .filter((a) => a !== '' && !SUPPORTED_AGENTS.includes(a))
+            .sort();
+        return [...SUPPORTED_AGENTS, ...extras];
     }, [stream.events]);
 
     useEffect(() => {
