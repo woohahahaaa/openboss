@@ -386,8 +386,21 @@
     flex: 0 0 auto;
     background: var(--muted-foreground);
 }
-.wg-eye-dot.active {
+.wg-eye-dot[data-active='true'] {
     background: var(--success, #2d9d5b);
+}
+.wg-eye-location-tag {
+    flex: 0 0 auto;
+    font-size: 11px;
+    line-height: 1;
+    padding: 3px 7px;
+    border-radius: 3px;
+    background: var(--secondary);
+    color: var(--foreground);
+    max-width: 50%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .wg-eye-id {
     font-family: var(--font-mono, monospace);
@@ -1393,7 +1406,8 @@
 .wg-serving-eye-state-grace { color: oklch(0.7 0.18 55); }
 .wg-serving-eye-state-stale { color: var(--destructive); }
 .wg-session-id,
-.wg-serving-eye-value {
+.wg-serving-eye-value,
+.wg-serving-eye-row {
     display: flex;
     gap: 12px;
     min-width: 0;
@@ -1405,10 +1419,16 @@
 }
 .wg-session-id span { flex: 0 0 78px; }
 .wg-session-id code,
-.wg-serving-eye-value {
+.wg-serving-eye-value,
+.wg-serving-eye-row span:last-child {
     color: var(--foreground);
     overflow-wrap: anywhere;
 }
+.wg-serving-eye-row {
+    color: var(--muted-foreground);
+    margin-bottom: 4px;
+}
+.wg-serving-eye-row > span:first-child { flex: 0 0 78px; }
 
 /* =====================================================================
    AgentSidebar rework (sidebar-specific overrides — do not affect other

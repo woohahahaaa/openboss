@@ -3,16 +3,8 @@ import { type SheetNode } from '@/lib/types';
 import { hostLabel } from '@/lib/types';
 import { type SessionTestEntry, type ServingEye } from '@/lib/api';
 
-function servingEyeState(eye: ServingEye | undefined): string {
-    if (!eye) return 'unpaired';
-    if (eye.connectionState === 'connected') return 'connected';
-    if (eye.graceState) return eye.graceState;
-    if (eye.connectionState === 'disconnected') return 'stale';
-    return 'unpaired';
-}
-
-function servingEyeSummary(eye: ServingEye | undefined): string {
-    if (!eye) return '—';
+function servingEyeDisplay(eye: ServingEye | undefined): string {
+    if (!eye) return '暂无配对的 EYE';
     return [
         eye.agent || '—',
         hostLabel(eye.location, eye.hostID),
@@ -70,13 +62,7 @@ export function SessionIdentity({ node, entries }: { node: SheetNode; entries: S
     return (
         <div className="wg-serving-eye" data-testid="session-serving-eye">
             <div className="wg-session-id"><span>Session ID</span><code>{node.sessionID}</code></div>
-            <div className="wg-serving-eye-head">
-                <span className="wg-test-log-title">Session 当前配对 Eye</span>
-                <span className={`wg-serving-eye-state wg-serving-eye-state-${servingEyeState(currentEye)}`}>
-                    {servingEyeState(currentEye)}
-                </span>
-            </div>
-            <div className="wg-serving-eye-value">{servingEyeSummary(currentEye)}</div>
+            <div className="wg-serving-eye-row"><span>配对的 EYE</span><span>{servingEyeDisplay(currentEye)}</span></div>
         </div>
     );
 }

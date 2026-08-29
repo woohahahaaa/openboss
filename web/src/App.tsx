@@ -418,12 +418,12 @@ function EyeSessionsModal({
                     eyes.map(({ eye, sessionIDs }) => (
                         <div key={eye.eyeID} className="wg-eye-row">
                             <div className="wg-eye-head">
-                                <span className={`wg-eye-dot ${sessionIDs.length > 0 ? 'active' : ''}`} />
+                                <span className="wg-eye-dot" data-active={sessionIDs.length > 0 ? 'true' : 'false'} />
+                                <span className="wg-eye-location-tag" title={hostLabel(eye.location, eye.groupID)}>
+                                    {hostLabel(eye.location, eye.groupID)}
+                                </span>
                                 <span className="wg-eye-id" title={eye.eyeID}>{eye.eyeID}</span>
                             </div>
-                            <span className="wg-eye-location" title={hostLabel(eye.location, eye.groupID)}>
-                                {hostLabel(eye.location, eye.groupID)}
-                            </span>
                             <div className="wg-eye-sessions">
                                 {sessionIDs.length > 0 ? (
                                     sessionIDs.map((id) => (
