@@ -541,6 +541,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		agentReg = agentregistry.New(statepath.Path(home, agentregistry.FileName))
 	}
 	registerAgentRegistryHandlers(ws, agentReg)
+	registerAgentControlHandlers(ws, logf)
 	registerStateHandler(ws, sh, bootedAtMs, agentMd, agentReg)
 	registerSelectHandler(ws)
 	// 5b2. Debug window endpoints (EYE/Debug.md): REST capture control/history

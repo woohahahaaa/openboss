@@ -789,6 +789,8 @@ export interface AgentInstallStatus {
     nameOK?: boolean;
     version?: string;
     installPath?: string;
+    /** Agent-operation capabilities ("restart"/"terminate") this agent supports. */
+    capabilities?: string[];
     steps: AgentStepStatus[];
 }
 

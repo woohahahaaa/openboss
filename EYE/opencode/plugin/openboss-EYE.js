@@ -846,7 +846,7 @@ function validateSetAgentMdValue(v) {
 function validateCheckAgentMdValue(v) {
   if (!isRecord(v))
     return "value is not an object";
-  const unexpected = onlyKeys(v, ["path", "missing", "hash"]);
+  const unexpected = onlyKeys(v, ["path", "missing", "hash", "content"]);
   if (unexpected !== undefined)
     return unexpected;
   if (typeof v.path !== "string" || v.path.length === 0)
@@ -855,6 +855,8 @@ function validateCheckAgentMdValue(v) {
     return `missing must be a boolean, got ${JSON.stringify(v.missing)}`;
   if (v.hash !== undefined && typeof v.hash !== "string")
     return "hash must be a string";
+  if (v.content !== undefined && typeof v.content !== "string")
+    return "content must be a string";
   return;
 }
 function validateSendAbortValue(v) {
@@ -1117,13 +1119,16 @@ async function checkAgentMd(_ctx, _input) {
       return { status: "ok", value: { path: target, missing: true } };
     }
     if (!blockBounds(text, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER).ok) {
-      return { status: "ok", value: { path: target, missing: true } };
+      return { status: "ok", value: { path: target, missing: true, content: text } };
     }
     const body = extractAgentMdBody(text, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER);
     if (body === undefined) {
-      return { status: "ok", value: { path: target, missing: true } };
+      return { status: "ok", value: { path: target, missing: true, content: text } };
     }
-    return { status: "ok", value: { path: target, missing: false, hash: agentMdHash(body) } };
+    return {
+      status: "ok",
+      value: { path: target, missing: false, hash: agentMdHash(body), content: text }
+    };
   } catch (err) {
     return { status: "error", error: errorMessage7(err) };
   }

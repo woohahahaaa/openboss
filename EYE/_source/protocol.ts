@@ -334,6 +334,8 @@ export interface AgentMdCheckAckPayload {
   path: string;
   missing: boolean;
   hash?: string;
+  /** Full AGENTS.md text read from disk; preview source when present. */
+  content?: string;
 }
 
 /** Mirror of protocol.go AbortAckPayload. */

@@ -1562,6 +1562,16 @@
     font-weight: 600;
     font-size: 14px;
 }
+/* Agent brand logo at the left of an install-list row. Square box whose
+   height matches the 14px name text so the row reads as one line. */
+.wg-agent-logo {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    align-self: center;
+    vertical-align: middle;
+    display: inline-block;
+}
 .wg-agp-pid {
     color: var(--muted-foreground);
     font-size: 12px;
@@ -2119,4 +2129,144 @@
     display: flex;
     justify-content: flex-end;
     gap: 8px;
+}
+
+/* Agent.MD takeover status row (detail dialog top). */
+.wg-agp-md-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    margin-bottom: 10px;
+    border: 1px solid var(--border);
+    background: var(--muted);
+    font-size: 13px;
+    flex-wrap: wrap;
+}
+.wg-agp-md-label {
+    color: var(--muted-foreground);
+    font-weight: 600;
+}
+.wg-agp-md-status.ok {
+    color: oklch(0.65 0.15 150);
+}
+.wg-agp-md-status.warn {
+    color: oklch(0.75 0.13 80);
+}
+.wg-agp-md-status.err {
+    color: var(--destructive);
+}
+.wg-agp-md-status.unknown {
+    color: var(--muted-foreground);
+}
+.wg-agp-md-hint {
+    color: var(--muted-foreground);
+    font-size: 12px;
+}
+
+/* Full-screen AGENTS.md preview. */
+.wg-md-preview {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    background: var(--background);
+    display: flex;
+    flex-direction: column;
+}
+.wg-md-preview-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+}
+.wg-md-preview-title {
+    font-weight: 600;
+    font-size: 14px;
+}
+.wg-md-preview-close {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--muted-foreground);
+    width: 28px;
+    height: 28px;
+    cursor: pointer;
+    font-size: 13px;
+}
+.wg-md-preview-close:hover {
+    color: var(--foreground);
+    background: var(--muted);
+}
+.wg-md-preview-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 16px 20px;
+}
+.wg-md-preview-body pre {
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 13px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin: 0;
+}
+.wg-md-fingerprint {
+    background: color-mix(in oklab, var(--primary) 18%, transparent);
+    color: var(--foreground);
+    border-radius: 2px;
+}
+
+/* Remote "how to check" popup. */
+.wg-agp-howto {
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    background: color-mix(in oklab, black 40%, transparent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.wg-agp-howto-box {
+    background: var(--card);
+    border: 1px solid var(--border);
+    padding: 20px 24px;
+    max-width: 460px;
+    font-size: 13px;
+}
+.wg-agp-howto-title {
+    font-weight: 600;
+    margin-bottom: 8px;
+}
+.wg-agp-howto-box p {
+    margin: 8px 0;
+    line-height: 1.5;
+}
+.wg-agp-howto-path {
+    display: block;
+    padding: 6px 8px;
+    background: var(--muted);
+    border: 1px solid var(--border);
+    overflow-wrap: anywhere;
+    font-size: 12px;
+}
+
+/* Detail dialog: bottom-row split, left reinstall / right controls. */
+.wg-agp-detail-footer-split {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+}
+.wg-agp-detail-footer-split .wg-agp-actions {
+    display: inline-flex;
+    gap: 6px;
+}
+.wg-agp-remove-row {
+    margin-top: 12px;
+    display: flex;
+    justify-content: flex-end;
 }

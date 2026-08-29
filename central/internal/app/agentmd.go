@@ -33,6 +33,9 @@ type AgentMdState struct {
 	Hash string
 	// Path is the AGENTS.md path the eye reported.
 	Path string
+	// Content is the full AGENTS.md text the eye read (empty when missing
+	// or when the read failed) — the preview source.
+	Content string
 }
 
 // AgentMdView is the state advertised to the UI: Ok condenses the facts into
@@ -53,6 +56,9 @@ func (s *AgentMdState) view(expectedHash string) map[string]any {
 	if checked {
 		out["checkedAt"] = s.CheckedAt
 		out["path"] = s.Path
+		if s.Content != "" {
+			out["content"] = s.Content
+		}
 	}
 	return out
 }
@@ -113,7 +119,7 @@ func initAgentMdWiring(ws *wsserver.Server, amd *agentMdStore, intervalMin int, 
 		// as matching the configured text so the sidebar alert clears at once.
 		amd.update(agent, &AgentMdState{CheckedAt: time.Now().Unix(), Missing: false, Hash: expected(), Path: p.Path})
 	}, func(agent string, p protocol.AgentMdCheckAckPayload) {
-		amd.update(agent, &AgentMdState{CheckedAt: time.Now().Unix(), Missing: p.Missing, Hash: p.Hash, Path: p.Path})
+		amd.update(agent, &AgentMdState{CheckedAt: time.Now().Unix(), Missing: p.Missing, Hash: p.Hash, Path: p.Path, Content: p.Content})
 		logf("agent.md.check: agent=%s missing=%v path=%s", agent, p.Missing, p.Path)
 	})
 

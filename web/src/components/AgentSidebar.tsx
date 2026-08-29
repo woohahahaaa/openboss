@@ -208,6 +208,11 @@ export function AgentSidebar({
                     processVersions={settingsVersions}
                     defaultVersion={settingsEntry.version}
                     initialView="detail"
+                    agentMd={settingsEntry.agentMd}
+                    added={settingsEntry.added ?? true}
+                    onRemoved={(name) => {
+                        onInstalled?.(name);
+                    }}
                 />
             )}
 

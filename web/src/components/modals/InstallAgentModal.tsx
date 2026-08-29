@@ -10,6 +10,17 @@ import {
     installPlugin,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
+import chatgptLogo from '@/assets/agents/chatgpt.svg';
+import openclawLogo from '@/assets/agents/openclaw.svg';
+import opencodeLogo from '@/assets/agents/opencode.svg';
+import workbuddyLogo from '@/assets/agents/workbuddy.svg';
+
+const AGENT_LOGOS: Record<string, string> = {
+    opencode: opencodeLogo,
+    openclaw: openclawLogo,
+    workbuddy: workbuddyLogo,
+    chatgpt: chatgptLogo,
+};
 
 export interface InstallAgentModalProps {
     /** Fired when the user confirms an install succeeded (auto or manual). */
@@ -139,6 +150,14 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
                 {catalog.map((entry) => (
                     <div key={entry.agent} className="wg-agp-row">
                         <div className="wg-agp-identity">
+                            {AGENT_LOGOS[entry.agent] && (
+                                <img
+                                    className="wg-agent-logo"
+                                    src={AGENT_LOGOS[entry.agent]}
+                                    alt=""
+                                    aria-hidden="true"
+                                />
+                            )}
                             <span className="wg-agp-name">{entry.agent}</span>
                             {entry.version && <span className="wg-agp-pid">v{entry.version}</span>}
                         </div>

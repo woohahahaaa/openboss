@@ -384,11 +384,14 @@ type AgentMdSetAckPayload struct {
 // Missing=true when the file or the start fingerprint is absent, Hash is the
 // truncated SHA-256 of the block body on disk. Central decides whether the
 // block drifted from the configured text; the eye never judges mismatch.
+// Content carries the full AGENTS.md file text when the eye could read it,
+// used to render a read-only preview with the fingerprint block highlighted.
 type AgentMdCheckAckPayload struct {
 	EyeInstanceID string `json:"eyeInstanceID"`
 	Path          string `json:"path"`
 	Missing       bool   `json:"missing"`
 	Hash          string `json:"hash,omitempty"`
+	Content       string `json:"content,omitempty"`
 }
 
 // WaitingDecisionType is the kind of user decision a session is waiting on.

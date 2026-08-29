@@ -143,6 +143,8 @@ export interface AgentMdView {
     /** Unix seconds of the last check ack (0 = never checked). */
     checkedAt: number;
     path?: string;
+    /** Full AGENTS.md text read by the eye — the read-only preview source. */
+    content?: string;
 }
 
 /**
@@ -297,9 +299,9 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
             over: remaining <= 0 || projectedPct >= 100,
         };
     }
-    let tail = `\u2009|\u2009已 ${idle}/${formatDuration(n.quietSeconds)} 无输出`;
+    let tail = `\u2004|\u2004已${idle}/${formatDuration(n.quietSeconds)}无输出`;
     if (n.model) {
-        tail += `\u2009|\u2009${n.model}`;
+        tail += `\u2004|\u2004${n.model}`;
     }
     return { statusLine: status, progress, tail };
 }

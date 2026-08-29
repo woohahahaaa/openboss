@@ -195,6 +195,10 @@ export interface CheckAgentMdValue {
    *  Central compares it against the config text's hash — the eye only reports
    *  facts, it never decides drift. */
   hash?: string;
+  /** Full AGENTS.md file content as read from disk, so Central can render a
+   *  read-only preview with the fingerprint block highlighted. Absent for
+   *  remote/filesystems the eye cannot read back (missing stays true). */
+  content?: string;
 }
 
 /** Shared helper: stable unsupported result for unimplemented source files. */
@@ -302,14 +306,15 @@ export function validateSetAgentMdValue(v: SetAgentMdValue): string | undefined 
   return undefined;
 }
 
-/** check.agent_md owns path/missing/hash — nothing else. */
+/** check.agent_md owns path/missing/hash/content — nothing else. */
 export function validateCheckAgentMdValue(v: CheckAgentMdValue): string | undefined {
   if (!isRecord(v)) return "value is not an object";
-  const unexpected = onlyKeys(v, ["path", "missing", "hash"]);
+  const unexpected = onlyKeys(v, ["path", "missing", "hash", "content"]);
   if (unexpected !== undefined) return unexpected;
   if (typeof v.path !== "string" || v.path.length === 0) return "path is missing";
   if (typeof v.missing !== "boolean") return `missing must be a boolean, got ${JSON.stringify(v.missing)}`;
   if (v.hash !== undefined && typeof v.hash !== "string") return "hash must be a string";
+  if (v.content !== undefined && typeof v.content !== "string") return "content must be a string";
   return undefined;
 }
 
