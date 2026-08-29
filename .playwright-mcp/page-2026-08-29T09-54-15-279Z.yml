@@ -1,0 +1,41 @@
+- generic [ref=f3e4]:
+  - generic [ref=f3e6]:
+    - generic [ref=f3e7]:
+      - generic [ref=f3e8]:
+        - generic [ref=f3e9]: Agents
+        - button "添加 Agent" [ref=f3e10] [cursor=pointer]
+      - generic [ref=f3e12]:
+        - generic [ref=f3e14] [cursor=pointer]:
+          - generic [ref=f3e18]: chatgpt
+          - generic [ref=f3e19]: "0"
+          - button "设置 chatgpt 插件" [ref=f3e20]
+        - generic [ref=f3e25] [cursor=pointer]:
+          - generic [ref=f3e29]: opencode
+          - generic [ref=f3e30]: "1"
+          - button "设置 opencode 插件" [ref=f3e31]
+        - generic [ref=f3e36] [cursor=pointer]:
+          - generic [ref=f3e40]: workbuddy
+          - generic [ref=f3e41]: "0"
+          - button "设置 workbuddy 插件" [ref=f3e42]
+    - generic [ref=f3e46]: 系统设置
+  - generic [ref=f3e52]:
+    - generic [ref=f3e53]:
+      - generic [ref=f3e54]: opencode
+      - generic [ref=f3e55]: 本机 AgentRuntime · 3 session
+      - button "清除 error / deleted / archived session" [ref=f3e56] [cursor=pointer]
+    - generic [ref=f3e63]:
+      - generic "ses_fb35cbdddffel2PI3TbsLDmk4F" [ref=f3e64] [cursor=pointer]:
+        - generic [ref=f3e66]:
+          - generic [ref=f3e67]: Background startup check and error UI adjustments
+          - generic [ref=f3e70]: running | 已7s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb4e03c1effeFQsBwFIXJoNvHb" [ref=f3e71] [cursor=pointer]:
+        - generic [ref=f3e73]:
+          - generic [ref=f3e74]: Workbuddy调试
+          - generic [ref=f3e77]: running | 已18s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+      - generic "ses_fb3213933ffe7bs2Nl1G6Kt65B" [ref=f3e78] [cursor=pointer]:
+        - generic [ref=f3e80]:
+          - generic [ref=f3e81]: 修正 Central 会话详情 UI
+          - generic [ref=f3e84]: running | 已33s/5min无输出 | wooh-openai-r/gpt-5.6-terra
+  - generic [ref=f3e86] [cursor=pointer]:
+    - button "打开通知" [ref=f3e87]
+    - generic [ref=f3e91]: 系统通知

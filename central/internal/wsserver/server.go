@@ -456,6 +456,14 @@ type EyeSummary struct {
 	LocationLabel string                `json:"locationLabel"`
 }
 
+// EyeSessionSummary is one connected eye together with the sessions Central
+// currently routes through it. A non-empty SessionIDs slice means this eye is
+// active in the product sense: it is serving at least one real session.
+type EyeSessionSummary struct {
+	Eye        EyeSummary `json:"eye"`
+	SessionIDs []string   `json:"sessionIDs"`
+}
+
 // ProcessSummary holds the TUI-renderable info for one agent process: the
 // agent process PID (process.pid of the eye, which runs in-process inside
 // the agent) shared by one or more workspace eyes. Version is the eye
@@ -639,6 +647,85 @@ func (s *Server) ActiveEyesForAgent(agent string) []EyeSummary {
 		if eye.Agent == agent {
 			out = append(out, eye)
 		}
+	}
+	return out
+}
+
+// PairedEyeCount returns the number of currently connected eyes for agent
+// that are the recorded routing peer of at least one session. This is
+// deliberately different from the selected-process count: a selected eye may
+// have no session pair, while a paired eye proves Central has a real
+// bidirectional session route through it.
+func (s *Server) PairedEyeCount(agent string) int {
+	s.pairedEyeMu.Lock()
+	paired := make(map[*conn]struct{})
+	for _, eye := range s.sessionPairedEye {
+		if eye != nil && eye.agent == agent {
+			paired[eye] = struct{}{}
+		}
+	}
+	s.pairedEyeMu.Unlock()
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	active := make(map[*conn]struct{}, len(s.active[agent]))
+	for _, eye := range s.active[agent] {
+		active[eye] = struct{}{}
+	}
+	count := 0
+	for eye := range paired {
+		if _, ok := active[eye]; ok {
+			count++
+		}
+	}
+	return count
+}
+
+// PairedSessionsForAgent returns every currently connected eye for agent and
+// the session IDs whose bidirectional route currently terminates at that eye.
+// It intentionally includes idle eyes with an empty list so the UI can show
+// the meaningful active/total EYE fraction without conflating it with process
+// selection.
+func (s *Server) PairedSessionsForAgent(agent string) []EyeSessionSummary {
+	s.pairedEyeMu.Lock()
+	pairs := make(map[*conn][]string)
+	for sessionID, eye := range s.sessionPairedEye {
+		if eye != nil && eye.agent == agent {
+			pairs[eye] = append(pairs[eye], sessionID)
+		}
+	}
+	s.pairedEyeMu.Unlock()
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]EyeSessionSummary, 0, len(s.active[agent]))
+	for _, eye := range s.active[agent] {
+		if eye.register == nil {
+			continue
+		}
+		ids := pairs[eye]
+		if ids == nil {
+			ids = []string{}
+		}
+		sort.Strings(ids)
+		out = append(out, EyeSessionSummary{
+			Eye: EyeSummary{
+				Agent:         agent,
+				EyeID:         summaryEyeID(eye.register),
+				HostID:        string(eye.register.HostID),
+				GroupID:       connectionGroupID(eye),
+				GroupingMode:  groupingMode(eye),
+				PID:           int(eye.register.EyeProcessId),
+				ParentPID:     int(eye.register.ParentProcessId),
+				Project:       eye.register.Project,
+				Directory:     eye.register.Directory,
+				Version:       eye.register.Version,
+				StartedAtMs:   eye.register.StartedAtUnixMs,
+				Location:      normalizeLocation(eye.location),
+				LocationLabel: locationLabel(eye.location),
+			},
+			SessionIDs: ids,
+		})
 	}
 	return out
 }

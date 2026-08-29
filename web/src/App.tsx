@@ -11,6 +11,7 @@ import type { SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import { SettingsModal } from '@/components/modals/SettingsModal';
 import { InstallAgentModal } from '@/components/modals/InstallAgentModal';
 import { NotificationsModal } from '@/components/modals/NotificationsModal';
+import { ModalOverlay } from '@/components/ModalOverlay';
 import { ProcessSwitchConfirmModal } from '@/components/modals/ProcessSwitchConfirmModal';
 import { Broom } from 'lucide-react';
 import { fetchConfig } from '@/lib/api';
@@ -25,7 +26,7 @@ import {
 import { NotificationsProvider, useNotifications } from '@/lib/notifications';
 import { MonitorProvider } from '@/lib/monitor';
 import { useIsMobile } from '@/lib/mobile';
-import type { ProcessSummary, AgentInfo, SheetNode } from '@/lib/types';
+import type { ProcessSummary, AgentInfo, EyeSessionSummary, SheetNode } from '@/lib/types';
 import { hostLabel } from '@/lib/types';
 
 type ModalKind = 'settings' | 'notifications' | null;
@@ -56,6 +57,7 @@ function AppInner() {
     const { selection, select } = useSelection(state);
     const { push, clear: clearNotification, active: systemNotification, history } = useNotifications();
     const [modal, setModal] = useState<ModalKind>(null);
+    const [eyePanelOpen, setEyePanelOpen] = useState(false);
     const [pendingProcess, setPendingProcess] = useState<ProcessSummary | null>(null);
     const [selectingProcess, setSelectingProcess] = useState(false);
     const [selectionError, setSelectionError] = useState<string | null>(null);
@@ -85,12 +87,14 @@ function AppInner() {
         [state, selection],
     );
 
-    // Agent label for the sheet header title, mirroring the expanded sidebar
-    // process row: "opencode (本机 PID 25976)".
+    const activeAgent = useMemo(
+        () => agents.find((info) => info.name === (selection?.agent ?? activeProcess?.agent)),
+        [agents, selection, activeProcess],
+    );
+
     const agentLabel = useMemo(() => {
-        if (!activeProcess) return undefined;
-        return `${activeProcess.agent}`;
-    }, [activeProcess]);
+        return activeAgent?.name ?? activeProcess?.agent;
+    }, [activeAgent, activeProcess]);
 
     const snapshot = useMemo(
         () => snapshotForState(state, selection?.agent ?? null, selection?.groupID ?? null, selection?.pid ?? null),
@@ -327,8 +331,15 @@ const handleSelectAgent = (info: AgentInfo) => {
                         {agentLabel ?? 'Sessions'}
                     </span>
                     <span className="wg-content-sub">
-                         {activeProcess ? `${hostLabel(activeProcess.location, activeProcess.groupID)} ${activeProcess.groupingMode === 'by_process' ? `PID ${activeProcess.pid}` : 'AgentRuntime'} · ` : ''}
-                        {flat.length} session
+                        {flat.length} session ·
+                        <button
+                            type="button"
+                            className="wg-eye-count"
+                            onClick={() => setEyePanelOpen(true)}
+                            title="查看当前 EYE 与它们接管的 session"
+                        >
+                            EYE {activeAgent?.eyeSessions.filter((item) => item.sessionIDs.length > 0).length ?? 0}/{activeAgent?.eyeSessions.length ?? 0}
+                        </button>
                     </span>
                     <button
                         type="button"
@@ -356,6 +367,13 @@ const handleSelectAgent = (info: AgentInfo) => {
             {modal === 'notifications' && (
                 <NotificationsModal items={history} onClose={() => setModal(null)} />
             )}
+            {eyePanelOpen && (
+                <EyeSessionsModal
+                    agent={agentLabel ?? 'Agent'}
+                    eyes={activeAgent?.eyeSessions ?? []}
+                    onClose={() => setEyePanelOpen(false)}
+                />
+            )}
             {pendingProcess && (
                 <ProcessSwitchConfirmModal
                     process={pendingProcess}
@@ -372,6 +390,49 @@ const handleSelectAgent = (info: AgentInfo) => {
 }
 
 export default App;
+
+function EyeSessionsModal({
+    agent,
+    eyes,
+    onClose,
+}: {
+    agent: string;
+    eyes: EyeSessionSummary[];
+    onClose: () => void;
+}) {
+    const active = eyes.filter((item) => item.sessionIDs.length > 0);
+    return (
+        <ModalOverlay
+            title={`${agent} · EYE`}
+            status={`活跃 ${active.length}/${eyes.length}`}
+            onClose={onClose}
+            size="medium"
+        >
+            <div className="wg-eye-list">
+                {eyes.length === 0 ? (
+                    <div className="wg-empty">当前没有已连接的 EYE</div>
+                ) : (
+                    eyes.map(({ eye, sessionIDs }) => (
+                        <div key={eye.eyeID} className="wg-eye-row">
+                            <div className="wg-eye-head">
+                                <span className={`wg-eye-dot ${sessionIDs.length > 0 ? 'active' : ''}`} />
+                                <span className="wg-eye-id">{eye.eyeID}</span>
+                                <span className="wg-eye-meta">{hostLabel(eye.location, eye.groupID)} · {eye.directory || '未知目录'}</span>
+                            </div>
+                            <div className="wg-eye-sessions">
+                                {sessionIDs.length > 0 ? (
+                                    sessionIDs.map((id) => <code key={id}>{id}</code>)
+                                ) : (
+                                    <span>当前未接管 session</span>
+                                )}
+                            </div>
+                        </div>
+                    ))
+                )}
+            </div>
+        </ModalOverlay>
+    );
+}
 
 /** Current unix-seconds, refreshed every second via setInterval. */
 function useTickSecs(): number {

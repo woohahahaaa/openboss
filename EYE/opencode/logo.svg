@@ -1,7 +1,7 @@
 <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
   <!-- OpenCode official mark (opencode.ai favicon-v3, sst/anomalyco opencode).
        White "OC" frame glyph on the brand's dark tile, re-cut to 32x32. -->
-  <rect width="32" height="32" rx="7" fill="#101014"/>
+  <rect width="32" height="32" rx="7.25" fill="#101014"/>
   <path d="M20 14V22H12V14H20Z" fill="#5A5858"/>
   <path fill-rule="evenodd" clip-rule="evenodd" d="M24 26H8V6H24V26ZM20 10H12V22H20V10Z" fill="white"/>
 </svg>

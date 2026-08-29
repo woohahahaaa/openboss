@@ -1,7 +1,11 @@
 import { useState } from 'react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import { TestActionsRow } from '@/components/modals/TestActionsRow';
-import { TestSessionPanel } from '@/components/modals/TestSessionModal';
+import {
+    SessionIdentity,
+    TestSessionPanel,
+    useSessionTestLog,
+} from '@/components/modals/TestSessionModal';
 import { type SheetNode } from '@/lib/types';
 
 /** The subset of per-session variables editable through the modal. */
@@ -44,6 +48,7 @@ export function SessionEditModal({
     const [quietMinutes, setQuietMinutes] = useState(
         String(Math.round((node.quietSeconds ?? 0) / 60)),
     );
+    const testLog = useSessionTestLog(node);
     const title = node.sessionName || node.sessionID;
 
     const handleSave = () => {
@@ -76,9 +81,10 @@ export function SessionEditModal({
                 </div>
             </div>
 
+            <SessionIdentity node={node} entries={testLog.entries} />
             <TestActionsRow node={node} onStop={handleStop} />
             <div className="wg-session-log-zone">
-                <TestSessionPanel node={node} />
+                <TestSessionPanel testLog={testLog} />
             </div>
         </ModalOverlay>
     );

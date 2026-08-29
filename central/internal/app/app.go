@@ -1534,7 +1534,7 @@ func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string
 	return map[string]any{
 		"agent": agent, "processes": ws.ActiveProcesses(agent), "selectedPID": selPID,
 		"selectedLocation": selectedLocation, "selectedEyes": selectedEyes,
-		"eyes": ws.ActiveEyesForAgent(agent), "groups": groups,
+		"eyes": ws.ActiveEyesForAgent(agent), "eyeSessions": ws.PairedSessionsForAgent(agent), "groups": groups,
 		"versions": versions, "snapshot": sh.SnapshotForAgent(agent),
 		"agentMd": amd.get(agent).view(expectedHash),
 		"added":   reg.Has(agent),

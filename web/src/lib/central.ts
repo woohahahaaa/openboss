@@ -251,6 +251,7 @@ export function listAgents(state: CentralState | null): AgentInfo[] {
             groups: a.groups ?? [],
             eyes: a.eyes ?? [],
             selectedEyes: a.selectedEyes ?? [],
+            eyeSessions: a.eyeSessions ?? [],
             agentMd: a.agentMd,
             snapshot: a.snapshot,
             added: a.added,
@@ -272,6 +273,7 @@ export function listAgents(state: CentralState | null): AgentInfo[] {
         groups: [],
         eyes: [],
         selectedEyes: [],
+        eyeSessions: [],
     }));
 }
 

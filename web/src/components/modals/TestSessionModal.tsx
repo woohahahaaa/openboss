@@ -65,7 +65,14 @@ function formatTimestamp(ts: number): string {
  * from `node` and locked for the whole test; it never re-fetches the activity
  * list.
  */
-export function TestSessionPanel({ node }: { node: SheetNode }) {
+type SessionTestLog = {
+    entries: SessionTestEntry[];
+    logFailed: boolean;
+    clearBusy: boolean;
+    handleClear: () => Promise<void>;
+};
+
+export function useSessionTestLog(node: SheetNode): SessionTestLog {
     const { push } = useNotifications();
 
     const [clearBusy, setClearBusy] = useState(false);
@@ -73,13 +80,7 @@ export function TestSessionPanel({ node }: { node: SheetNode }) {
     const [entries, setEntries] = useState<SessionTestEntry[]>([]);
     const [logFailed, setLogFailed] = useState(false);
     const seenIds = useRef<Set<number>>(new Set());
-    const logRef = useRef<HTMLDivElement>(null);
     const pollGeneration = useRef(0);
-    // Whether the user is still pinned to the newest row (top). While pinned
-    // new entries snap the view to the top; once the user scrolls away the
-    // position is left untouched.
-    const pinnedRef = useRef(true);
-    const currentEye = entries.length > 0 ? entries[entries.length - 1].servingEye : undefined;
 
     useEffect(() => {
         let cancelled = false;
@@ -116,16 +117,6 @@ export function TestSessionPanel({ node }: { node: SheetNode }) {
         };
     }, [node.sessionID]);
 
-    useEffect(() => {
-        const el = logRef.current;
-        if (el && pinnedRef.current) el.scrollTop = 0;
-    }, [entries]);
-
-    const handleLogScroll = () => {
-        const el = logRef.current;
-        if (el) pinnedRef.current = el.scrollTop <= 8;
-    };
-
     const handleClear = async () => {
         if (clearBusy) return;
         setClearBusy(true);
@@ -143,18 +134,47 @@ export function TestSessionPanel({ node }: { node: SheetNode }) {
         setClearBusy(false);
     };
 
+    return { entries, logFailed, clearBusy, handleClear };
+}
+
+export function SessionIdentity({ node, entries }: { node: SheetNode; entries: SessionTestEntry[] }) {
+    const currentEye = entries.length > 0 ? entries[entries.length - 1].servingEye : undefined;
+
+    return (
+        <div className="wg-serving-eye" data-testid="session-serving-eye">
+            <div className="wg-session-id"><span>Session ID</span><code>{node.sessionID}</code></div>
+            <div className="wg-serving-eye-head">
+                <span className="wg-test-log-title">Session 当前配对 Eye</span>
+                <span className={`wg-serving-eye-state wg-serving-eye-state-${servingEyeState(currentEye)}`}>
+                    {servingEyeState(currentEye)}
+                </span>
+            </div>
+            <div className="wg-serving-eye-value">{servingEyeSummary(currentEye)}</div>
+        </div>
+    );
+}
+
+/** Renders the live event log for the session test polling owned by the modal. */
+export function TestSessionPanel({ testLog }: { testLog: SessionTestLog }) {
+    const { entries, logFailed, clearBusy, handleClear } = testLog;
+    const logRef = useRef<HTMLDivElement>(null);
+    // Whether the user is still pinned to the newest row (top). While pinned
+    // new entries snap the view to the top; once the user scrolls away the
+    // position is left untouched.
+    const pinnedRef = useRef(true);
+
+    useEffect(() => {
+        const el = logRef.current;
+        if (el && pinnedRef.current) el.scrollTop = 0;
+    }, [entries]);
+
+    const handleLogScroll = () => {
+        const el = logRef.current;
+        if (el) pinnedRef.current = el.scrollTop <= 8;
+    };
+
     return (
         <>
-            <div className="wg-serving-eye" data-testid="session-serving-eye">
-                <div className="wg-session-id"><span>Session ID</span><code>{node.sessionID}</code></div>
-                <div className="wg-serving-eye-head">
-                    <span className="wg-test-log-title">Session 当前配对 Eye</span>
-                    <span className={`wg-serving-eye-state wg-serving-eye-state-${servingEyeState(currentEye)}`}>
-                        {servingEyeState(currentEye)}
-                    </span>
-                </div>
-                <div className="wg-serving-eye-value">{servingEyeSummary(currentEye)}</div>
-            </div>
             <div className="wg-test-log-head">
                 <span className="wg-test-log-title">实时事件日志</span>
                 {logFailed && <span className="wg-test-log-fail">日志拉取失败</span>}

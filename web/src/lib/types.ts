@@ -104,6 +104,11 @@ export interface EyeSummary {
 	locationLabel: string;
 }
 
+export interface EyeSessionSummary {
+    eye: EyeSummary;
+    sessionIDs: string[];
+}
+
 export interface RuntimeGroupSummary {
     hostID: string;
     groupID: string;
@@ -125,6 +130,7 @@ export interface AgentEntry {
     versions?: Record<string, string>;
     eyes?: EyeSummary[];
     selectedEyes?: EyeSummary[];
+    eyeSessions?: EyeSessionSummary[];
     groups?: RuntimeGroupSummary[];
     /** Agent.MD fingerprint-block state (set-agentMd), when Central checked it. */
     agentMd?: AgentMdView;
@@ -186,6 +192,7 @@ export interface AgentInfo {
     groups: RuntimeGroupSummary[];
     eyes: EyeSummary[];
     selectedEyes: EyeSummary[];
+    eyeSessions: EyeSessionSummary[];
     /** Agent.MD fingerprint-block state (set-agentMd), when Central checked it. */
     agentMd?: AgentMdView;
     /** Session tree for the selected agent (top-level list of sheets). */
