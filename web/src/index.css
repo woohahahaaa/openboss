@@ -2528,6 +2528,9 @@
     color: var(--muted-foreground);
     font-weight: 600;
 }
+.wg-agp-md-status {
+    white-space: nowrap;
+}
 .wg-agp-md-status.ok {
     color: oklch(0.65 0.15 150);
 }

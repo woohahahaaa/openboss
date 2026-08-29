@@ -758,18 +758,11 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                 ))}
             </div>
             <div className="wg-field">
-                <label htmlFor={textareaId}>
-                    {monitorTab
-                        ? '提示语（提醒模板）'
-                        : progressTab
-                          ? '提示语（进度汇报模板）'
-                          : 'Agent.md 全局提示（写入各 Agent 的 AGENTS.md）'}
-                </label>
                 <HighlightedTextarea
                     id={textareaId}
                     value={value}
                     onChange={monitorTab ? setText : progressTab ? setProgressText : setAgentMdText}
-                    rows={20}
+                    rows={13}
                     placeholder={ready ? '' : '加载中…'}
                     disabled={!ready}
                     systemCommands={state?.bossTools}
