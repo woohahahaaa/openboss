@@ -249,6 +249,10 @@ export function AgentSidebar({
                     added={settingsEntry.added ?? true}
                     onRemoved={(name) => {
                         onInstalled?.(name);
+                        // After removal, jump straight into the agent picker
+                        // so the user can take over another Agent.
+                        setSettingsAgent(null);
+                        setInstallOpen(true);
                     }}
                 />
             )}

@@ -1944,12 +1944,12 @@
 .wg-agp-row:hover {
     background: var(--muted);
 }
-/* Identity on the left: agent name + PID. */
+/* Identity on the left: agent logo + name + PID/version. */
 .wg-agp-identity {
     flex: 1;
     min-width: 0;
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 8px;
 }
 .wg-agp-name {

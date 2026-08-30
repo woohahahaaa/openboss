@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { DownloadIcon } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
@@ -7,12 +7,7 @@ import {
     fetchPluginDetail,
     installPlugin,
     processControl,
-    agentOperate,
-    agentUninstall,
-    agentUpdate,
-    fetchAgentStatus,
     removeAgentFromRegistry,
-    type AgentInstallStatus,
 } from '@/lib/api';
 import type { PluginDetail } from '@/lib/api';
 import type { AgentMdView, ProcessSummary } from '@/lib/types';
@@ -79,7 +74,6 @@ export function AgentSettingsModal({
 
     const [detail, setDetail] = useState<PluginDetail | null>(null);
     const [detailState, setDetailState] = useState<DetailState>('idle');
-    const [installStatus, setInstallStatus] = useState<AgentInstallStatus | null>(null);
 
     const [reinstallMode, setReinstallMode] = useState<ReinstallMode>('choose');
     const [autoBusy, setAutoBusy] = useState(false);
@@ -88,9 +82,6 @@ export function AgentSettingsModal({
     const [downloadResult, setDownloadResult] = useState<{ ok: boolean; text: string } | null>(null);
 
     const [controlBusy, setControlBusy] = useState<number | null>(null);
-    const [operateBusy, setOperateBusy] = useState<string | null>(null);
-    const [uninstallBusy, setUninstallBusy] = useState(false);
-    const [updateBusy, setUpdateBusy] = useState(false);
     const [removing, setRemoving] = useState(false);
 
     const handleProcessControl = async (p: ProcessSummary, action: 'kill' | 'restart') => {
@@ -134,9 +125,6 @@ export function AgentSettingsModal({
             setDetail(d);
             setDetailState(d ? 'ready' : 'error');
         });
-        void fetchAgentStatus(agent).then((st) => {
-            if (!cancelled) setInstallStatus(st);
-        });
         return () => {
             cancelled = true;
         };
@@ -150,46 +138,6 @@ export function AgentSettingsModal({
         const loc = (p.location ?? '').toLowerCase();
         return loc.startsWith('lan') || loc === 'remote';
     });
-
-    const capabilities = useMemo(() => {
-        const set = new Set<string>();
-        for (const c of installStatus?.capabilities ?? []) set.add(c);
-        return set;
-    }, [installStatus]);
-    const canRestart = capabilities.has('restart');
-    const canTerminate = capabilities.has('terminate');
-    const installed = installStatus?.installed ?? detail !== null;
-
-    const handleOperate = async (action: 'restart' | 'terminate') => {
-        if (operateBusy !== null) return;
-        const label = action === 'restart' ? '重启' : '终止';
-        if (!window.confirm(`确定${label} Agent 软件 ${agent} 吗？`)) return;
-        setOperateBusy(action);
-        const res = await agentOperate(agent, action);
-        setOperateBusy(null);
-        push({
-            text: res.ok ? `${label}指令已执行：${res.message}` : `${label}失败：${res.message}`,
-            kind: res.ok ? 'success' : 'error',
-        });
-    };
-
-    const handleUninstall = async () => {
-        if (uninstallBusy) return;
-        if (!window.confirm(`确定卸载 ${agent} 的插件吗？将按已安装清单移除文件并备份原配置。`)) return;
-        setUninstallBusy(true);
-        const res = await agentUninstall(agent);
-        setUninstallBusy(false);
-        push({ text: res.ok ? res.message : `卸载失败：${res.message}`, kind: res.ok ? 'success' : 'error' });
-    };
-
-    const handleUpdate = async () => {
-        if (updateBusy) return;
-        if (!window.confirm(`确定更新 ${agent} 插件吗？将先按旧清单卸载，再安装最新版本。`)) return;
-        setUpdateBusy(true);
-        const res = await agentUpdate(agent);
-        setUpdateBusy(false);
-        push({ text: res.ok ? res.message : `更新失败：${res.message}`, kind: res.ok ? 'success' : 'error' });
-    };
 
     const handleRemove = async () => {
         if (removing) return;
@@ -232,7 +180,7 @@ export function AgentSettingsModal({
               : reinstallMode === 'auto'
                 ? '自动安装'
                 : '重新安装'
-            : `最近活跃过的 ${agent} 的子进程`;
+            : `最近活跃过的 ${agent} 进程`;
 
     const startAuto = async () => {
         setReinstallMode('auto');
@@ -307,12 +255,6 @@ export function AgentSettingsModal({
     if (view === 'detail') {
         body = (
             <div className="wg-agp-detail">
-                <AgentMdStatusRow
-                    agent={agent}
-                    agentMd={agentMd}
-                    remote={isRemote}
-                    path={agentMd?.path}
-                />
                 <div className="wg-agp-subhead">
                         {active ? `${active.agent} PID ${active.pid}` : agent} · 安装详情
                 </div>
@@ -346,8 +288,14 @@ export function AgentSettingsModal({
                         </div>
                     </>
                 )}
-                {/* Restart / terminate in the bottom-right, reinstall bottom-left. */}
-                <div className="wg-agp-detail-footer wg-agp-detail-footer-split">
+                {/* Agent.MD takeover status as the last field. */}
+                <AgentMdStatusRow
+                    agent={agent}
+                    agentMd={agentMd}
+                    remote={isRemote}
+                    path={agentMd?.path}
+                />
+                <div className="wg-agp-detail-footer">
                     <Button
                         size="sm"
                         variant="primary"
@@ -356,59 +304,7 @@ export function AgentSettingsModal({
                     >
                         重新安装
                     </Button>
-                    <div className="wg-agp-actions">
-                        {!isRemote && canRestart && (
-                            <Button
-                                size="sm"
-                                variant="default"
-                                disabled={operateBusy !== null || processes.length === 0}
-                                onClick={() => void handleOperate('restart')}
-                            >
-                                {operateBusy === 'restart' ? '…' : '重启'}
-                            </Button>
-                        )}
-                        {!isRemote && canTerminate && (
-                            <Button
-                                size="sm"
-                                variant="danger"
-                                disabled={operateBusy !== null || processes.length === 0}
-                                onClick={() => void handleOperate('terminate')}
-                            >
-                                {operateBusy === 'terminate' ? '…' : '终止'}
-                            </Button>
-                        )}
-                        {!isRemote && installed && (
-                            <Button
-                                size="sm"
-                                variant="default"
-                                disabled={uninstallBusy}
-                                onClick={() => void handleUninstall()}
-                            >
-                                {uninstallBusy ? '卸载中…' : '卸载'}
-                            </Button>
-                        )}
-                        <Button
-                            size="sm"
-                            variant="default"
-                            disabled={updateBusy}
-                            onClick={() => void handleUpdate()}
-                        >
-                            {updateBusy ? '更新中…' : '更新版本'}
-                        </Button>
-                    </div>
                 </div>
-                {added && (
-                    <div className="wg-agp-remove-row">
-                        <Button
-                            size="sm"
-                            variant="default"
-                            disabled={removing}
-                            onClick={() => void handleRemove()}
-                        >
-                            {removing ? '移除中…' : '从侧边栏移除'}
-                        </Button>
-                    </div>
-                )}
             </div>
         );
     } else if (view === 'reinstall') {
@@ -540,14 +436,17 @@ export function AgentSettingsModal({
                     ))
                 )}
                 <div className="wg-agp-list-footer">
-                    <button
-                        type="button"
-                        className="wg-btn primary"
-                        onClick={() => setShowWizard(true)}
-                        aria-label={`安装 ${agent} 插件`}
-                    >
-                        安装插件
-                    </button>
+                    {added && (
+                        <button
+                            type="button"
+                            className="wg-btn"
+                            disabled={removing}
+                            onClick={() => void handleRemove()}
+                            aria-label={`从侧边栏移除 ${agent}`}
+                        >
+                            {removing ? '移除中…' : `从侧边栏移除 ${agent}`}
+                        </button>
+                    )}
                 </div>
             </div>
         );

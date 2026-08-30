@@ -154,7 +154,7 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
 
     if (!catalog) {
         return (
-            <ModalOverlay title="选择 Agent" onClose={onClose} size="medium">
+            <ModalOverlay title="选择要接管的Agent" onClose={onClose} size="medium">
                 <div className="wg-agp-loading">扫描 EYE 目录…</div>
             </ModalOverlay>
         );
@@ -167,7 +167,7 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
 
     return (
         <ModalOverlay
-            title={stepAgent ? `${stepAgent} 安装 · ${stepManual ? '远程' : '本机'}` : '选择 Agent'}
+            title={stepAgent ? `${stepAgent} 安装 · ${stepManual ? '远程' : '本机'}` : '选择要接管的Agent'}
             onClose={handleClose}
             onBack={stepAgent ? closeSteps : undefined}
             size="medium"
