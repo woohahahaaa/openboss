@@ -9,6 +9,7 @@
 // here and in its sibling host modules.
 
 import { randomUUID } from "node:crypto";
+import { loadOrCreateEyeInstanceID } from "./identity-instance.js";
 import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -88,7 +89,7 @@ export default async function OpenBossEyePlugin(
   const wsURL = `ws://127.0.0.1:${port}/eye`;
   const registration = createEyeRegistrationIdentity(pairByHost());
   const identity: EyeIdentity = {
-    eyeInstanceID: randomUUID(),
+    eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
     eyePID: registration.eyePID,

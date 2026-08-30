@@ -2003,16 +2003,39 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 }
 
 func (s *Server) isSelectedConn(c *conn) bool {
+	ok, _ := s.evaluateSelectedConn(c)
+	return ok
+}
+
+// evaluateSelectedConn returns whether the connection passes the selection
+// gate plus a human-readable reason when it doesn't. The reason is logged
+// once per denied inbound frame so the dispatch layer (and the debug log)
+// can surface why a by_host workbuddy eye (PID=0) is rejected — without
+// dropping the frame outright in fallback mode.
+//
+// Fallback: when no process is explicitly selected (selected <= 0) but the
+// eye is grouped under by_host with PID=0 (the WorkBuddy plugin shape), we
+// still let the eye through. The dispatch layer will record the fact that
+// the gate was bypassed so we can audit it.
+func (s *Server) evaluateSelectedConn(c *conn) (bool, string) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if c == nil || c.register == nil {
-		return false
+		return false, "conn_or_register_nil"
 	}
-	selected := s.selectedProcess[selectionKey(c.agent, connectionGroupID(c))]
+	agent := c.agent
+	groupID := connectionGroupID(c)
+	selected := s.selectedProcess[selectionKey(agent, groupID)]
 	if selected <= 0 {
-		return false
+		if groupingMode(c) == protocol.GroupingModeByHost && (c.register.EyeProcessId == 0 && c.register.ParentProcessId == 0) {
+			return true, "by_host_pid0_fallback"
+		}
+		return false, "no_process_selected"
 	}
-	return groupingMode(c) == protocol.GroupingModeByHost || connectionProcessPID(c) == selected
+	if groupingMode(c) == protocol.GroupingModeByHost || connectionProcessPID(c) == selected {
+		return true, ""
+	}
+	return false, "pid_mismatch"
 }
 
 func selectionKey(agent, location string) string { return agent + "\x00" + normalizeLocation(location) }

@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import { DisposeBag } from "./disposable.js";
 import { makeStopSuppressor } from "./stop-suppressor.js";
 import { makeReminderCorrelationTracker, handleStreamLine, type StreamLineContext } from "./events.js";
+import { loadOrCreateEyeInstanceID } from "./identity-instance.js";
 import { HttpWorkBuddyAdapter } from "./workbuddy.js";
 import { setWorkBuddyHostContext } from "./workbuddy-context.js";
 import { discoverLatestActiveSession } from "./sub-function/get-session-info.js";
@@ -151,10 +152,10 @@ async function runPlugin(): Promise<void> {
   // The manager owns the socket lifecycle, heartbeat, reconnect and the
   // routing of every Center command to the six sub-functions. The host only
   // supplies a socket factory over its runtime WebSocket.
-  const registration = createEyeRegistrationIdentity(pairByHost());
-  const mainPid = discoverMainProcessPid();
-  const identity: EyeIdentity = {
-    eyeInstanceID: randomUUID(),
+const registration = createEyeRegistrationIdentity(pairByHost());
+    const mainPid = discoverMainProcessPid();
+    const identity: EyeIdentity = {
+      eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
     eyePID: registration.eyePID,
@@ -282,12 +283,12 @@ async function runPlugin(): Promise<void> {
 // ─────────────────────────────────────────────────────────────────────────────
 
 async function runStandalone(): Promise<void> {
-  const port = await discoverPort();
-  const wsURL = `ws://127.0.0.1:${port}/eye`;
-  process.stderr.write(`[openboss-EYE] standalone: connecting to ${wsURL}\n`);
-  const registration = createEyeRegistrationIdentity(pairByHost());
-  const identity: EyeIdentity = {
-    eyeInstanceID: randomUUID(),
+    const port = await discoverPort();
+    const wsURL = `ws://127.0.0.1:${port}/eye`;
+    process.stderr.write(`[openboss-EYE] standalone: connecting to ${wsURL}\n`);
+    const registration = createEyeRegistrationIdentity(pairByHost());
+    const identity: EyeIdentity = {
+      eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
     eyePID: registration.eyePID,

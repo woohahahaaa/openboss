@@ -20,6 +20,7 @@
 // duplicate, exactly like the plugin shared its WsClient.
 
 import { randomUUID } from "node:crypto";
+import { loadOrCreateEyeInstanceID } from "./identity-instance.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -223,7 +224,7 @@ function wireManager(api: OpenClawPluginApi, _bag: DisposeBag): EyeManager {
   const wsURL = `ws://127.0.0.1:${port}/eye`;
   const registration = createEyeRegistrationIdentity(pairByHost());
   const identity: EyeIdentity = {
-    eyeInstanceID: randomUUID(),
+    eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode as "by_host",
     eyePID: registration.eyePID,

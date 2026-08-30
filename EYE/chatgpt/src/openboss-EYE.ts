@@ -22,6 +22,7 @@
 // here and in its sibling host modules.
 
 import { randomUUID } from "node:crypto";
+import { loadOrCreateEyeInstanceID } from "./identity-instance.js";
 import { readFileSync } from "node:fs";
 
 import { SdkChatGPTAdapter, resolveActiveSessionID } from "./chatgpt.js";
@@ -144,7 +145,7 @@ async function runMcp(): Promise<void> {
 
   const wsURL = `ws://127.0.0.1:${port}/eye`;
   const identity: EyeIdentity = {
-    eyeInstanceID: randomUUID(),
+    eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
     eyePID: mainPid,
@@ -251,7 +252,7 @@ async function runSmoke(): Promise<void> {
   process.stderr.write(`[openboss-EYE] smoke: connecting to ${wsURL}\n`);
   const registration = await createEyeRegistrationIdentity(pairByHost());
   const identity: EyeIdentity = {
-    eyeInstanceID: randomUUID(),
+    eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
     eyePID: process.pid,
