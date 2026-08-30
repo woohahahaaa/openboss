@@ -755,10 +755,11 @@ import { randomUUID as randomUUID3 } from "node:crypto";
 import { mkdir, open, readFile as readFile2, unlink, writeFile } from "node:fs/promises";
 import { homedir as homedir4 } from "node:os";
 import { dirname, join as join4 } from "node:path";
+var NOT_PAIRABLE = -1;
 async function createEyeRegistrationIdentity(groupingMode) {
   const hostID = await readOrCreateHostID();
-  const eyePID = 0;
-  const eyeStartedAtMs = 0;
+  const eyePID = NOT_PAIRABLE;
+  const eyeStartedAtMs = NOT_PAIRABLE;
   return {
     hostID,
     groupingMode,

@@ -10,11 +10,11 @@
 // .mcp.json). The MCP child is short-lived — it dies when the session
 // ends — so deriving EyeID from the child's real PID + startedAt would
 // change the ID on every MCP respawn, breaking Center's pair recovery. We
-// pin eyePID and eyeStartedAtMs to 0 so the EyeID stays stable across
-// respawns: hostID (per-host persisted UUID) + stable EyeInstanceID (per-
-// agent persisted UUID, loaded by the caller) is enough for by_host
-// grouping and pair recovery. OpenCode/OpenClaw keep the real values:
-// those hosts run a long-lived parent process.
+// pin eyePID and eyeStartedAtMs to the NOT_PAIRABLE sentinel (-1) so the
+// EyeID stays stable across respawns: hostID (per-host persisted UUID) +
+// stable EyeInstanceID (per-agent persisted UUID, loaded by the caller)
+// is enough for by_host grouping and pair recovery. OpenCode/OpenClaw
+// keep the real values: those hosts run a long-lived parent process.
 
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, unlink, writeFile } from "node:fs/promises";
@@ -31,15 +31,28 @@ export interface EyeRegistrationIdentity {
   readonly eyeID: string;
 }
 
+/**
+ * Sentinel for EYE hosts whose MCP/plugin process is too short-lived to
+ * pair by real PID + startedAt. The eyeID string is derived as
+ * `${hostID}_${eyePID}_${eyeStartedAtMs}`; using this constant for both
+ * fields makes the derived EyeID stable across respawns (MCP children die
+ * when their session ends) AND gives Center a way to recognize "this eye
+ * cannot be paired by process identity — fall back to last-activity routing"
+ * without parsing the string. Real PIDs and startedAt timestamps are always
+ * positive integers, so -1 is unambiguous on the wire.
+ */
+export const NOT_PAIRABLE = -1;
+
 export async function createEyeRegistrationIdentity(
   groupingMode: GroupingMode,
 ): Promise<EyeRegistrationIdentity> {
   const hostID = await readOrCreateHostID();
-  // Pin the process-derived fields to 0: the MCP child is per-session and
-  // dies when the session ends, so any value derived from process.pid /
-  // process.uptime() would change every respawn and break EyeID stability.
-  const eyePID = 0;
-  const eyeStartedAtMs = 0;
+  // Pin the process-derived fields to NOT_PAIRABLE: the MCP child is
+  // per-session and dies when the session ends, so any value derived from
+  // process.pid / process.uptime() would change every respawn and break
+  // EyeID stability.
+  const eyePID = NOT_PAIRABLE;
+  const eyeStartedAtMs = NOT_PAIRABLE;
   return {
     hostID,
     groupingMode,

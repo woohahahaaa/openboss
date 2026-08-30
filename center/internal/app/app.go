@@ -48,9 +48,9 @@
 //	wsserver.Config.OnError               func(sessionID string, p protocol.ErrorPayload)
 //	wsserver.Config.DebugLog              *debuglog.Log
 //
-//	debuglog.New()                       -> *debuglog.Log
-//	debuglog.Log.Enable()/Disable()/Enabled() -> capture control
-//	debuglog.Log.Append(debuglog.DebugEvent)  -> non-blocking, sanitizing store
+//	debuglog.New(path)                    -> *debuglog.Log (always-on, file-backed)
+//	debuglog.Log.Append(debuglog.DebugEvent)  -> protocol-class observation
+//	debuglog.Log.AppendDecision(agent, sessionID, kind, text) -> watchdog decision
 //	debuglog.Log.List(limit int)              -> []debuglog.DebugEvent, newest first
 //	debuglog.Log.Subscribe()                  -> (<-chan debuglog.DebugEvent, func())
 //
@@ -276,16 +276,16 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// from the sheet, as long as the eye still reports them.
 	sessLog := NewEventLog()
 
-	// 4b. Runtime decision log. File-backed at ~/.wogo/runtime.log.json so
-	// the rolling history survives a center restart and every browser that
-	// opens the UI sees the same log. "Clearing" deletes the backing file,
-	// which is a real backend clear rather than a frontend-only no-op.
-	rtPath, err := runtime.Path()
-	if err != nil {
-		logf("runtime: path: %v (falling back)", err)
-		rtPath = statepath.Path(home, "runtime.log.json")
-	}
-	rtStore := runtime.New(rtPath)
+	// 4c. Unified debug log (EYE/Debug.md). Always-on, file-backed at
+	// ~/.wogo/debug.log.jsonl (30 MiB ring): one JSONL line per event,
+	// compaction drops the oldest half when the cap is exceeded. Carries
+	// both protocol-class observations (EYE↔Center traffic, sanitized at
+	// the Append boundary) and watchdog-class decisions (poll/remind/evict,
+	// kept raw because they may carry user-message previews).
+	debugPath := statepath.Path(home, "debug.log.jsonl")
+	dl := debuglog.NewWithErrorSink(debugPath, func(err error) {
+		logf("debuglog: %v", err)
+	})
 
 	// 4c. System notification history. Backed by ~/.wogo/notifications.json so
 	// the rolling history survives center restarts and is shared across every
@@ -296,13 +296,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		notifStore, _ = notifications.LoadFrom(statepath.Path(home, "notifications.json"))
 	}
 
-	// 4d. Debug window capture (EYE/Debug.md): opt-in, bounded, sanitized
-	// observation of inbound EYE frames and Center command/result
-	// decisions. Disabled by default; the /api/debug/* endpoints control it
-	// and the /api/debug/stream WebSocket delivers it live.
-	dl := debuglog.New()
-
-	// 4e. Global monitoring switch. When off, Center stops the poll cycle and
+	// 4d. Global monitoring switch. When off, Center stops the poll cycle and
 	// quiet reminders (the poller and reminder queue are gated on
 	// mon.Enabled) while connections, event ingestion, the sheet and manual
 	// session-test sends keep working. Persisted at ~/.wogo/monitor.json so a
@@ -514,7 +508,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			if target != "" {
 				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, target, activitylog.ActionSystemInformation, msg)
-				rtStore.Add("", target, "error", msg)
+				dl.AppendDecision("", target, "error", msg)
 			}
 		},
 		OnPairedEyeActivity: func(event wsserver.PairedEyeActivity) {
@@ -1288,17 +1282,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		}
 	})
 
-	// 5n. Runtime decision log: GET returns every recorded system decision
-	// (poll outcomes, evictions, reminder sends/aborts), DELETE clears the log
-	// by removing the backing file, which is a real backend clear rather than
-	// a frontend-only no-op.
-	ws.RegisterHandler("/api/runtime/log", runtimeLogHandler(rtStore))
-
 	// 6. Reminder queue, fed by the poller, sending through the eye.
 	sender := &wsSender{ws: ws, logf: logf}
 	rmdq = reminder.NewWithTemplate(sender, sh, cfg.ReminderLimit, cfg.ReminderText, logf)
 	rmdq.SetFailSickThreshold(cfg.ReminderFailSickCount)
-	rmdq.SetDecisionRecorder(rtStore)
+	rmdq.SetDecisionRecorder(dl)
 	rmdq.SetActivityRecorder(sessLog)
 	// Global monitoring gate: while the switch is off, in-flight queued
 	// reminders are dropped instead of sent.
@@ -1323,7 +1311,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		RequestTimeoutSec: 20,
 		MonitorEnabled:    mon.Enabled,
 	}, ov, rmdq, logf)
-	pol.SetDecisionRecorder(rtStore)
+	pol.SetDecisionRecorder(dl)
 	pol.SetActivityRecorder(sessLog)
 	evaluateSession = pol.EvaluateSession
 
@@ -1355,7 +1343,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	}()
 	go func() {
 		defer wg.Done()
-		runProgressReminders(ctx, sh, sender, config.Load, sessLog, rtStore, mon.Enabled, logf)
+		runProgressReminders(ctx, sh, sender, config.Load, sessLog, dl, mon.Enabled, logf)
 	}()
 	go func() {
 		defer wg.Done()
@@ -1496,24 +1484,6 @@ func sessionTestLogHandler(log *EventLog) http.HandlerFunc {
 				return
 			}
 			log.Clear(sessionID)
-			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
-		default:
-			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
-		}
-	})
-}
-
-// runtimeLogHandler serves the file-backed system decision log: GET returns
-// every recorded entry (oldest first), DELETE clears the log by removing the
-// backing file — a real backend clear rather than a frontend-only no-op.
-func runtimeLogHandler(store *runtime.Store) http.HandlerFunc {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.Method {
-		case http.MethodGet:
-			_ = json.NewEncoder(w).Encode(map[string]any{"entries": store.List()})
-		case http.MethodDelete:
-			store.Clear()
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 		default:
 			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
