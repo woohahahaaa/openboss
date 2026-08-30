@@ -38,13 +38,11 @@ function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; runn
     return walk(snapshot, { total: 0, running: 0, sick: 0 });
 }
 
-/** Drives the brain-icon colour: ok → grey, missing → red, mismatch → orange.
- *  An un-checked agent also renders grey until the next periodic check lands. */
-function agentMdTone(agentMd: AgentInfo['agentMd']): 'grey' | 'red' | 'orange' | 'none' {
-    if (!agentMd?.checked) return 'grey';
-    if (agentMd.ok) return 'grey';
-    if (agentMd.missing) return 'red';
-    return 'orange';
+/** Drives the brain-icon colour: ok → gold, anything else (missing,
+ *  mismatch, unchecked) → grey. */
+function agentMdTone(agentMd: AgentInfo['agentMd']): 'gold' | 'grey' {
+    if (agentMd?.checked && agentMd.ok) return 'gold';
+    return 'grey';
 }
 
 export function AgentSidebar({

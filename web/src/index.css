@@ -1868,11 +1868,8 @@
     color: var(--muted-foreground);
     cursor: default;
 }
-.wg-proc-md.red {
-    color: var(--destructive);
-}
-.wg-proc-md.orange {
-    color: oklch(0.75 0.13 80);
+.wg-proc-md.gold {
+    color: oklch(0.8 0.14 95);
 }
 .wg-proc-md:hover:not(.grey) {
     background: var(--muted);
