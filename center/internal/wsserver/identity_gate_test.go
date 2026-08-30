@@ -1,8 +1,9 @@
-// Tests for the identity-based selection gate (select by stable
-// EyeInstanceID before falling back to legacy PID comparison). Pins the
-// behaviour the WorkBuddy plugin needs to be selected without a real
-// process PID, and that an identity-mismatched connection is rejected
-// even when its group would otherwise qualify.
+// Tests for the selection gate's by_host grouping semantics and the
+// identity-based by_process path. by_host (the WorkBuddy plugin shape:
+// PID=0 Electron hosts spawn one EYE child per session) selects the whole
+// host GROUP, never one child — otherwise sibling sessions from the same
+// host get rejected. by_process keeps the legacy PID / now optional
+// identity pin for OpenCode-style hosts.
 
 package wsserver
 
@@ -12,39 +13,55 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/protocol"
 )
 
-func TestEvaluateSelectedConn_IdentityMatchAccepts(t *testing.T) {
+func TestEvaluateSelectedConn_ByHostSelectedGroupAccepts(t *testing.T) {
 	s := New(Config{})
 	eye := addTestEye(s, protocol.RegisterPayload{
 		Agent: "workbuddy", EyeProcessId: 0, ParentProcessId: 0,
 		EyeInstanceID: "stable-eye-id-1", GroupingMode: "by_host",
 	})
 	s.mu.Lock()
-	s.selectedIdentity[selectionKey("workbuddy", connectionGroupID(eye))] = "stable-eye-id-1"
+	s.selectedProcess[selectionKey("workbuddy", connectionGroupID(eye))] = 1
 	s.mu.Unlock()
 	ok, reason := s.evaluateSelectedConn(eye)
 	if !ok {
-		t.Fatalf("expected identity match, got reason=%q", reason)
+		t.Fatalf("by_host group selection must accept, got reason=%q", reason)
 	}
-	if reason != "identity_match" {
-		t.Errorf("reason = %q, want identity_match", reason)
+	if reason != "by_host_group_selected" {
+		t.Errorf("reason = %q, want by_host_group_selected", reason)
 	}
 }
 
-func TestEvaluateSelectedConn_IdentityMismatchRejects(t *testing.T) {
+func TestEvaluateSelectedConn_ByHostSelectedGroupAcceptsSiblingEye(t *testing.T) {
+	// Two EYE children under one host group: selecting the host must admit
+	// BOTH children (WorkBuddy creates a fresh EYE per session).
 	s := New(Config{})
-	eye := addTestEye(s, protocol.RegisterPayload{
+	first := addTestEye(s, protocol.RegisterPayload{
 		Agent: "workbuddy", EyeProcessId: 0, ParentProcessId: 0,
-		EyeInstanceID: "actual-eye", GroupingMode: "by_host",
+		EyeInstanceID: "first-eye", GroupingMode: "by_host",
+	})
+	addTestEye(s, protocol.RegisterPayload{
+		Agent: "workbuddy", EyeProcessId: 0, ParentProcessId: 0,
+		EyeInstanceID: "second-eye", GroupingMode: "by_host",
 	})
 	s.mu.Lock()
-	s.selectedIdentity[selectionKey("workbuddy", connectionGroupID(eye))] = "some-other-eye"
+	s.selectedProcess[selectionKey("workbuddy", connectionGroupID(first))] = 1
 	s.mu.Unlock()
-	ok, reason := s.evaluateSelectedConn(eye)
-	if ok {
-		t.Fatalf("expected identity mismatch to reject")
+	// The gate consults only the group index; Eyes registered after the
+	// selection (the "sibling" session's EYE) still pass.
+	second := &conn{
+		agent:    "workbuddy",
+		location: first.location,
+		register: &protocol.RegisterPayload{
+			Agent: "workbuddy", EyeProcessId: 0, ParentProcessId: 0,
+			EyeInstanceID: "second-EYE", GroupingMode: "by_host",
+		},
 	}
-	if reason != "identity_mismatch" {
-		t.Errorf("reason = %q, want identity_mismatch", reason)
+	ok, reason := s.evaluateSelectedConn(second)
+	if !ok {
+		t.Fatalf("sibling EYE of selected host must pass, got reason=%q", reason)
+	}
+	if reason != "by_host_group_selected" {
+		t.Errorf("reason = %q, want by_host_group_selected", reason)
 	}
 }
 
@@ -63,7 +80,7 @@ func TestEvaluateSelectedConn_ByHostPID0FallbackAccepts(t *testing.T) {
 	}
 }
 
-func TestEvaluateSelectedConn_NoSelectionRejectsNonFallback(t *testing.T) {
+func TestEvaluateSelectedConn_NoSelectionRejectsByProcess(t *testing.T) {
 	s := New(Config{})
 	eye := addTestEye(s, protocol.RegisterPayload{
 		Agent: "opencode", EyeProcessId: 100, ParentProcessId: 99,
@@ -84,7 +101,7 @@ func TestEvaluateSelectedConn_NoSelectionRejectsNonFallback(t *testing.T) {
 	}
 }
 
-func TestResolveSelection_PinsIdentityOnFirstSelection(t *testing.T) {
+func TestResolveSelectionByHost_SelectsGroupNotOneChild(t *testing.T) {
 	s := New(Config{})
 	eye := addTestEye(s, protocol.RegisterPayload{
 		Agent: "workbuddy", EyeProcessId: 0, ParentProcessId: 0,
@@ -94,17 +111,67 @@ func TestResolveSelection_PinsIdentityOnFirstSelection(t *testing.T) {
 	if !s.SelectProcessInGroup("workbuddy", hostID, 0) {
 		t.Fatal("SelectProcessInGroup failed")
 	}
-	// After selection, both the PID index and the identity index must be
-	// populated so a later evaluateSelectedConn hits the identity path.
+	// by_host selection records the group (PID=1 sentinel) and must NOT
+	// pin a single child identity — the group admittance check runs in
+	// evaluateSelectedConn above.
 	s.mu.RLock()
-	pinned := s.selectedIdentity[selectionKey("workbuddy", hostID)]
+	sel := s.selectedProcess[selectionKey("workbuddy", hostID)]
+	_, pinned := s.selectedIdentity[selectionKey("workbuddy", hostID)]
 	s.mu.RUnlock()
-	if pinned != "stable-eye-id-3" {
-		t.Errorf("pinned identity = %q, want stable-eye-id-3", pinned)
+	if sel != 1 {
+		t.Errorf("selectedProcess = %d, want 1 (by_host group sentinel)", sel)
 	}
-	// And a second connection of the same instance must pass the gate.
+	if pinned {
+		t.Errorf("by_host selection must not pin a child identity")
+	}
+	// A later-connecting sibling eye passes the gate because only the
+	// group index matters.
+	sibling := &conn{
+		agent:    "workbuddy",
+		location: eye.location,
+		register: &protocol.RegisterPayload{
+			Agent: "workbuddy", EyeProcessId: 0, ParentProcessId: 0,
+			EyeInstanceID: "sibling-EYE", GroupingMode: "by_host",
+		},
+	}
+	ok, reason := s.evaluateSelectedConn(sibling)
+	if !ok || reason != "by_host_group_selected" {
+		t.Errorf("post-select sibling evaluate = (%v, %q), want (true, by_host_group_selected)", ok, reason)
+	}
+}
+
+func TestEvaluateSelectedConn_ByProcessIdentityMatchAccepts(t *testing.T) {
+	s := New(Config{})
+	eye := addTestEye(s, protocol.RegisterPayload{
+		Agent: "opencode", EyeProcessId: 100, ParentProcessId: 99,
+		EyeInstanceID: "opencode-stable", GroupingMode: "by_process",
+	})
+	s.mu.Lock()
+	s.selectedIdentity[selectionKey("opencode", connectionGroupID(eye))] = "opencode-stable"
+	s.mu.Unlock()
 	ok, reason := s.evaluateSelectedConn(eye)
-	if !ok || reason != "identity_match" {
-		t.Errorf("post-select evaluate = (%v, %q), want (true, identity_match)", ok, reason)
+	if !ok {
+		t.Fatalf("by_process identity match should accept, got reason=%q", reason)
+	}
+	if reason != "identity_match" {
+		t.Errorf("reason = %q, want identity_match", reason)
+	}
+}
+
+func TestEvaluateSelectedConn_ByProcessIdentityMismatchRejects(t *testing.T) {
+	s := New(Config{})
+	eye := addTestEye(s, protocol.RegisterPayload{
+		Agent: "opencode", EyeProcessId: 100, ParentProcessId: 99,
+		EyeInstanceID: "actual-eye", GroupingMode: "by_process",
+	})
+	s.mu.Lock()
+	s.selectedIdentity[selectionKey("opencode", connectionGroupID(eye))] = "some-other-eye"
+	s.mu.Unlock()
+	ok, reason := s.evaluateSelectedConn(eye)
+	if ok {
+		t.Fatalf("by_process identity mismatch must reject")
+	}
+	if reason != "identity_mismatch" {
+		t.Errorf("reason = %q, want identity_mismatch", reason)
 	}
 }

@@ -822,7 +822,10 @@ func (s *Server) SelectProcessInGroup(agent, location string, pid int) bool {
 			key := selectionKey(agent, location)
 			if groupingMode(c) == protocol.GroupingModeByHost {
 				s.selectedProcess[key] = 1
-				s.selectedIdentity[key] = identity
+				// by_host selects the whole host group, not one MCP/EYE
+				// child. WorkBuddy creates one EYE per session, so pinning
+				// one EyeInstanceID here would reject every other session.
+				delete(s.selectedIdentity, key)
 				s.clearPairedEyesInGroupLocked(agent, location, 1)
 				return true
 			}
@@ -926,7 +929,8 @@ func (s *Server) resolveSelectionLocked(agent, location string) int {
 	if first := firstEyeInGroup(list, location); first != nil {
 		if groupingMode(first) == protocol.GroupingModeByHost {
 			s.selectedProcess[key] = 1
-			s.selectedIdentity[key] = connIdentity(first)
+			// by_host means every eye in this host group is selected.
+			delete(s.selectedIdentity, key)
 			return 1
 		}
 		pid := connectionProcessPID(first)
@@ -2089,10 +2093,24 @@ func (s *Server) evaluateSelectedConn(c *conn) (bool, string) {
 	groupID := connectionGroupID(c)
 	key := selectionKey(agent, groupID)
 
-	// Identity match is primary — it survives across reconnects and is the
+	// by_host selection is group-scoped — it survives individual MCP/EYE
+	// child churn and must not pin one session child. The session pairing
+	// arbitration below still records which concrete eye owns each session.
+	if groupingMode(c) == protocol.GroupingModeByHost {
+		selected := s.selectedProcess[key]
+		if selected > 0 {
+			return true, "by_host_group_selected"
+		}
+		if c.register.EyeProcessId == 0 && c.register.ParentProcessId == 0 {
+			return true, "by_host_pid0_fallback"
+		}
+		return false, "no_host_selected"
+	}
+
+	// Identity match is primary for by_process — it survives across reconnects and is the
 	// only stable selector for plugins that can't expose a meaningful one
-	// (workbuddy Electron helpers). When the user has selected a specific
-	// instance via the UI we trust that pin.
+	// (future hosts). When the user has selected a specific instance via the
+	// UI we trust that pin.
 	if id := s.selectedIdentity[key]; id != "" {
 		if connIdentity(c) == id {
 			return true, "identity_match"
@@ -2102,14 +2120,9 @@ func (s *Server) evaluateSelectedConn(c *conn) (bool, string) {
 		return false, "identity_mismatch"
 	}
 
-	// No identity pin: fall back to the legacy PID selection. by_host
-	// plugins with PID=0 are accepted when nothing is selected so a
-	// freshly-started eye can still establish its first pairing.
+	// No identity pin: fall back to the legacy PID selection.
 	selected := s.selectedProcess[key]
 	if selected <= 0 {
-		if groupingMode(c) == protocol.GroupingModeByHost && (c.register.EyeProcessId == 0 && c.register.ParentProcessId == 0) {
-			return true, "by_host_pid0_fallback"
-		}
 		return false, "no_process_selected"
 	}
 	if groupingMode(c) == protocol.GroupingModeByHost || connectionProcessPID(c) == selected {
