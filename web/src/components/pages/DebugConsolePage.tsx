@@ -49,6 +49,48 @@ function typeLabel(e: DebugEvent): string {
     return `插件通信 · ${KIND_LABELS[e.kind]}`;
 }
 
+/**
+ * 类型下拉的静态候选项（value = 底层 machine type，label = 可读中文）。
+ * 覆盖后端 debuglog 的封闭 Type 集合；未知的 type 由 buffer 里出现的
+ * 事件补充（与 agent 下拉相同的 static + extras 逻辑）。
+ */
+const STATIC_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+    { value: 'session.active.user', label: '插件通信 · 用户输入' },
+    { value: 'session.active.tool', label: '插件通信 · 工具调用' },
+    { value: 'session.stop', label: '插件通信 · 会话停止' },
+    { value: 'session.abort', label: '插件通信 · 会话中止' },
+    { value: 'session.idle', label: '插件通信 · 会话空闲' },
+    { value: 'session.deleted', label: '插件通信 · 会话删除' },
+    { value: 'session.command', label: '插件通信 · 用户命令' },
+    { value: 'session.info', label: '插件通信 · 会话信息' },
+    { value: 'session.notice', label: '插件通信 · 系统提示' },
+    { value: 'session.waiting_decision', label: '插件通信 · 等待决策' },
+    { value: 'frame.heartbeat', label: '插件通信 · 心跳' },
+    { value: 'frame.register', label: '插件通信 · 插件注册' },
+    { value: 'frame.unregister', label: '插件通信 · 插件注销' },
+    { value: 'cmd.send_message', label: '插件通信 · 发送消息指令' },
+    { value: 'cmd.abort', label: '插件通信 · 中止指令' },
+    { value: 'cmd.oc_session_get', label: '插件通信 · 读取会话指令' },
+    { value: 'result.ok', label: '插件通信 · 结果成功' },
+    { value: 'result.error', label: '插件通信 · 结果失败' },
+    { value: 'result.timeout', label: '插件通信 · 结果超时' },
+    { value: 'result.not_found', label: '插件通信 · 结果未找到' },
+    { value: 'result.skipped', label: '插件通信 · 结果跳过' },
+    { value: 'debug.info', label: '插件通信 · 调试说明' },
+    { value: 'version_gate', label: '插件通信 · 版本门禁' },
+    { value: 'tool.boss', label: '插件通信 · boss 工具' },
+    { value: 'tool.boss_stop', label: '插件通信 · boss_stop' },
+    { value: 'conn.open', label: '插件通信 · 连接建立' },
+    { value: 'conn.closed', label: '插件通信 · 连接关闭' },
+    { value: 'gate.denial', label: '插件通信 · 被门禁拒绝' },
+    { value: 'watchdog.poll', label: 'Center 决策 · 轮询查询' },
+    { value: 'watchdog.enqueue', label: 'Center 决策 · 进入提醒队列' },
+    { value: 'watchdog.evict', label: 'Center 决策 · 超时移除会话' },
+    { value: 'watchdog.remind', label: 'Center 决策 · 提醒' },
+    { value: 'watchdog.progress', label: 'Center 决策 · 进度提醒' },
+    { value: 'watchdog.error', label: 'Center 决策 · 错误' },
+];
+
 function formatTime(ts: number): string {
     return new Date(ts).toLocaleTimeString('zh-CN', { hour12: false });
 }
@@ -127,19 +169,20 @@ export function DebugConsolePage() {
     const stickRef = useRef(true);
     const stream = useDebugStream();
 
-    // Filter options derive from the types present in the live buffer, newest
-    // included, so a type no longer seen drops out of the bar. The dropdown
-    // shows the same readable label as the rows, while the value stays the
-    // stable machine type used for filtering.
+    // Filter options: the static closed set first, then any unknown type the
+    // buffer happens to carry (legacy or future server types). Same
+    // static + extras shape as the agent filter, so options exist before any
+    // matching event has arrived.
     const typeOptions = useMemo(() => {
-        const seen = new Map<string, string>();
+        const seen = new Set(STATIC_TYPE_OPTIONS.map((o) => o.value));
+        const extras: { value: string; label: string }[] = [];
         for (const e of stream.events) {
-            if (!e.type) continue;
-            if (!seen.has(e.type)) seen.set(e.type, typeLabel(e));
+            if (!e.type || seen.has(e.type)) continue;
+            seen.add(e.type);
+            extras.push({ value: e.type, label: typeLabel(e) });
         }
-        return [...seen.entries()]
-            .sort((a, b) => a[1].localeCompare(b[1], 'zh'))
-            .map(([value, label]) => ({ value, label }));
+        extras.sort((a, b) => a.label.localeCompare(b.label, 'zh'));
+        return [...STATIC_TYPE_OPTIONS, ...extras];
     }, [stream.events]);
 
     useEffect(() => {
