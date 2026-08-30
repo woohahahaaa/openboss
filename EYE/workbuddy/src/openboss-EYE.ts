@@ -215,6 +215,17 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     if (subscribedRuns.has(runID)) return;
     const ctrl = new AbortController();
     subscribedRuns.set(runID, ctrl);
+    // Do not start ACP replay until the EYE WebSocket registration has been
+    // acknowledged. manager.emit() is best-effort and drops frames while the
+    // socket is connecting; starting session/load before welcome therefore
+    // loses the only initial activity that can create the Center session.
+    for (let waited = 0; !manager.online && waited < 10_000; waited += 25) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    if (!manager.online) {
+      subscribedRuns.delete(runID);
+      return;
+    }
     diag(`subscribe start run=${runID} method=${discoverSessionID() === "workbuddy-session" || discoverSessionID() === "" ? "latest-active" : "cmdline"}`);
     try {
       const stream = await adapter.streamRun(runID, ctrl.signal);
