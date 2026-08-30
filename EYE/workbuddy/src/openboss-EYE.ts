@@ -19,7 +19,7 @@
 // MCP tools, process discovery) lives here and in its sibling host modules.
 
 import { readFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
@@ -110,6 +110,18 @@ function printUsage(): void {
   );
 }
 
+// Diagnostic ring-buffer append to ~/.openboss/workbuddy-eye-diag.log. Written
+// to a file (not stderr) because WorkBuddy consumes MCP child stderr and does
+// not persist it; appending is cheap and bounded by the caller's i/o.
+const DIAG_FILE = join(homedir(), ".openboss", "workbuddy-eye-diag.log");
+function diag(msg: string): void {
+  try {
+    appendFileSync(DIAG_FILE, `${new Date().toISOString()} ${msg}\n`);
+  } catch {
+    // Failure to write diagnostics must never affect plugin behavior.
+  }
+}
+
 // CodeBuddy spawns one `codebuddy --serve` plus one plugin per session. This
 // entry is imported by tests without side effects: main() only runs when the
 // file IS the executed entry (bundled as plugin/bin/openboss-EYE.js). The
@@ -186,6 +198,7 @@ const registration = createEyeRegistrationIdentity(pairByHost());
   });
   bag.add(() => manager.stop("plugin-dispose"));
   manager.start();
+  diag(`manager started pid=${process.pid} serve=${workbuddyURL} sessionID-cmdline=${discoverSessionID()}`);
 
   // Host-side: stop suppression + reminder-echo correlation. The sub-functions
   // and the stream handler share the same tracker/suppressor instances.
@@ -202,16 +215,22 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     if (subscribedRuns.has(runID)) return;
     const ctrl = new AbortController();
     subscribedRuns.set(runID, ctrl);
+    diag(`subscribe start run=${runID} method=${discoverSessionID() === "workbuddy-session" || discoverSessionID() === "" ? "latest-active" : "cmdline"}`);
     try {
       const stream = await adapter.streamRun(runID, ctrl.signal);
+      diag(`subscribe ok run=${runID} (stream attached)`);
+      let lines = 0;
       for await (const line of stream) {
         if (ctrl.signal.aborted) break;
+        lines += 1;
+        if (lines <= 3) diag(`subscribe event run=${runID} line#${lines}: ${line.slice(0, 160)}`);
         await handleStreamLine(line, streamCtx);
       }
+      diag(`subscribe closed run=${runID} events=${lines}`);
     } catch (err) {
       if (!ctrl.signal.aborted) {
         const message = err instanceof Error ? err.message : String(err);
-        console.error(`[openboss-EYE] stream ${runID} error: ${message}`);
+        diag(`stream ${runID} error: ${message}`);
       }
     } finally {
       subscribedRuns.delete(runID);

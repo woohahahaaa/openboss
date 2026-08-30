@@ -4,7 +4,6 @@ import {
     clearDebugEvents,
     useDebugStream,
     type DebugEvent,
-    type DebugEventClass,
     type DebugEventKind,
     type DebugStreamStatus,
 } from '@/lib/api';
@@ -20,13 +19,35 @@ const KIND_LABELS: Record<DebugEventKind, string> = {
     result: '结果',
     debug_info: '调试说明',
     version_gate: '版本门禁',
-    watchdog: '守护决策',
+    watchdog: 'Center 决策',
 };
 
-const CLASS_LABELS: Record<DebugEventClass, string> = {
-    protocol: '协议',
-    watchdog: '守护',
+/** Center 后台决策的具体操作（watchdog 类的 event 值 → 中文）。 */
+const WATCHDOG_OP_LABELS: Record<string, string> = {
+    poll: '轮询查询',
+    poll_error: '轮询出错',
+    enqueue: '进入提醒队列',
+    evict: '超时移除会话',
+    remind_sent: '提醒已发送',
+    remind_aborted: '提醒终止',
+    remind_send_failed: '提醒发送失败',
+    remind_skip: '提醒跳过',
+    remind_sick: '标记异常',
+    progress_remind_sent: '进度提醒已发送',
+    error: '错误',
 };
+
+/**
+ * 合并后的「类型」显示：大类（插件通信 / Center 决策）在前，具体操作在后，
+ * 用「·」连接，避免「类别」和「类型」两个并列词。
+ */
+function typeLabel(e: DebugEvent): string {
+    if (e.class === 'watchdog') {
+        const op = WATCHDOG_OP_LABELS[e.event] ?? e.event;
+        return op ? `Center 决策 · ${op}` : 'Center 决策';
+    }
+    return `插件通信 · ${KIND_LABELS[e.kind]}`;
+}
 
 function formatTime(ts: number): string {
     return new Date(ts).toLocaleTimeString('zh-CN', { hour12: false });
@@ -80,14 +101,12 @@ function Chip({ label, value, cls }: { label: string; value: string; cls?: strin
 function DebugRow({ event }: { event: DebugEvent }) {
     const dir = directionLabel(event);
     const res = resultBadge(event);
+    const type = typeLabel(event);
     return (
         <div className="wg-dc-row" data-class={event.class}>
             <span className="wg-dc-time">{formatTime(event.ts)}</span>
-            <Chip label="类别" value={CLASS_LABELS[event.class]} />
             <Chip label="方向" value={dir.text} cls={dir.cls} />
-            <Chip label="类型" value={KIND_LABELS[event.kind]} />
-            <Chip label="名称" value={event.event} />
-            <Chip label="语义" value={event.type} />
+            <Chip label="类型" value={type} />
             <Chip label="会话" value={event.sessionID} />
             <Chip label="eye" value={event.eyeID} />
             <Chip label="agent" value={event.agent} />
@@ -99,7 +118,6 @@ function DebugRow({ event }: { event: DebugEvent }) {
 
 export function DebugConsolePage() {
     const [autoScroll, setAutoScroll] = useState(true);
-    const [classFilter, setClassFilter] = useState<'' | DebugEventClass>('');
     const [typeFilter, setTypeFilter] = useState('');
     const [agentFilter, setAgentFilter] = useState('');
     const [sessionFilter, setSessionFilter] = useState('');
@@ -110,17 +128,22 @@ export function DebugConsolePage() {
     const stream = useDebugStream();
 
     // Filter options derive from the types present in the live buffer, newest
-    // included, so a type no longer seen drops out of the bar.
+    // included, so a type no longer seen drops out of the bar. The dropdown
+    // shows the same readable label as the rows, while the value stays the
+    // stable machine type used for filtering.
     const typeOptions = useMemo(() => {
-        const seen = new Set<string>();
+        const seen = new Map<string, string>();
         for (const e of stream.events) {
-            if (e.type) seen.add(e.type);
+            if (!e.type) continue;
+            if (!seen.has(e.type)) seen.set(e.type, typeLabel(e));
         }
-        return [...seen].sort();
+        return [...seen.entries()]
+            .sort((a, b) => a[1].localeCompare(b[1], 'zh'))
+            .map(([value, label]) => ({ value, label }));
     }, [stream.events]);
 
     useEffect(() => {
-        if (typeFilter && !typeOptions.includes(typeFilter)) setTypeFilter('');
+        if (typeFilter && !typeOptions.some((o) => o.value === typeFilter)) setTypeFilter('');
     }, [typeFilter, typeOptions]);
 
     // Agent filter shows every agent OpenBoss supports plus an explicit
@@ -185,7 +208,6 @@ export function DebugConsolePage() {
     const filtered = useMemo(
         () => {
             let rows = stream.events;
-            if (classFilter) rows = rows.filter((e) => e.class === classFilter);
             if (typeFilter) rows = rows.filter((e) => e.type === typeFilter);
             if (agentFilter) {
                 rows = rows.filter((e) => (e.agent || '') === agentFilter);
@@ -195,7 +217,7 @@ export function DebugConsolePage() {
             }
             return rows.slice(-MAX_ROWS);
         },
-        [stream.events, classFilter, typeFilter, agentFilter, sessionFilter],
+        [stream.events, typeFilter, agentFilter, sessionFilter],
     );
     const rows = filtered;
 
@@ -207,19 +229,6 @@ export function DebugConsolePage() {
                     {stream.events.length} 条事件 · {statusText(stream.status)}
                 </span>
                 <div className="wg-dc-filter">
-                    <label className="wg-dc-filter-label" htmlFor="wg-dc-class-filter">
-                        类别
-                    </label>
-                    <select
-                        id="wg-dc-class-filter"
-                        className="wg-dc-filter-select"
-                        value={classFilter}
-                        onChange={(e) => setClassFilter(e.target.value as '' | DebugEventClass)}
-                    >
-                        <option value="">全部</option>
-                        <option value="protocol">协议</option>
-                        <option value="watchdog">守护决策</option>
-                    </select>
                     <label className="wg-dc-filter-label" htmlFor="wg-dc-type-filter">
                         类型
                     </label>
@@ -231,9 +240,9 @@ export function DebugConsolePage() {
                         disabled={typeOptions.length === 0}
                     >
                         <option value="">全部</option>
-                        {typeOptions.map((t) => (
-                            <option key={t} value={t}>
-                                {t}
+                        {typeOptions.map((o) => (
+                            <option key={o.value} value={o.value}>
+                                {o.label}
                             </option>
                         ))}
                     </select>

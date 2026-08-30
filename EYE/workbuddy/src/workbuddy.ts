@@ -456,7 +456,14 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
       fetchImpl: this.fetchImpl,
       timeoutMs: this.timeoutMs,
     });
-    return acpSubscribe(conn, id, { signal });
+    // replayBudgetMs: 0 disables the initial-replay suppression window.
+    // That window was added to stop session/load history replays from
+    // resetting Central's idle timer, but it also drops LIVE activity
+    // arriving in the first seconds of a fresh MCP child — which is
+    // exactly when a new WorkBuddy session's first message lands. With it
+    // off (matching the proven-good behavior before the budget was added),
+    // every message reaches Center promptly.
+    return acpSubscribe(conn, id, { signal, replayBudgetMs: 0 });
   }
 
   private async ensureAuthToken(): Promise<string> {
