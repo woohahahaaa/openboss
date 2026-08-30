@@ -222,10 +222,6 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     for (let waited = 0; !manager.online && waited < 10_000; waited += 25) {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    if (!manager.online) {
-      subscribedRuns.delete(runID);
-      return;
-    }
     diag(`subscribe start run=${runID} method=${discoverSessionID() === "workbuddy-session" || discoverSessionID() === "" ? "latest-active" : "cmdline"}`);
     try {
       const stream = await adapter.streamRun(runID, ctrl.signal);
