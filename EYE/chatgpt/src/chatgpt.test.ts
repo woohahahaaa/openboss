@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SdkChatGPTAdapter, readSessionIndex } from "./chatgpt.ts";
+import { BUNDLED_CODEX_BIN, SdkChatGPTAdapter, readSessionIndex, resolveCodexBin } from "./chatgpt.ts";
 
 const INDEX_LINES = [
   JSON.stringify({ id: "S1", thread_name: "First Thread" }),
@@ -89,5 +89,56 @@ describe("SdkChatGPTAdapter notify", () => {
     await adapter.notify("OpenBoss 提醒", "wake up");
     expect(notifyCalls).toEqual([{ title: "OpenBoss 提醒", body: "wake up" }]);
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("SdkChatGPTAdapter injectMessage", () => {
+  test("queues the message through the injected impl", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "eye-adapter-"));
+    const path = join(dir, "index.jsonl");
+    writeFileSync(path, "", "utf8");
+    const calls: Array<{ sessionID: string; content: string }> = [];
+    const adapter = new SdkChatGPTAdapter({
+      sessionIndexPath: path,
+      injectImpl: async (sessionID, content) => {
+        calls.push({ sessionID, content });
+      },
+    });
+    await adapter.injectMessage("S1", "hello");
+    expect(calls).toEqual([{ sessionID: "S1", content: "hello" }]);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("propagates the injection failure with the real reason", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "eye-adapter-"));
+    const path = join(dir, "index.jsonl");
+    writeFileSync(path, "", "utf8");
+    const adapter = new SdkChatGPTAdapter({
+      sessionIndexPath: path,
+      injectImpl: async () => {
+        throw new Error("codex queue 注入失败：spawn codex ENOENT");
+      },
+    });
+    await expect(adapter.injectMessage("S1", "hello")).rejects.toThrow(/codex queue 注入失败/);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("resolveCodexBin", () => {
+  test("honours the OPENBOSS_CODEX_BIN override", () => {
+    process.env.OPENBOSS_CODEX_BIN = "/tmp/fake-codex";
+    try {
+      expect(resolveCodexBin()).toBe("/tmp/fake-codex");
+    } finally {
+      delete process.env.OPENBOSS_CODEX_BIN;
+    }
+  });
+
+  test("resolves to the bundle binary when present, else PATH codex, without an override", () => {
+    delete process.env.OPENBOSS_CODEX_BIN;
+    const bin = resolveCodexBin();
+    // On a real ChatGPT install the bundled binary exists; in CI the PATH
+    // fallback "codex" is returned instead. Both are valid without overrides.
+    expect([BUNDLED_CODEX_BIN, "codex"]).toContain(bin);
   });
 });

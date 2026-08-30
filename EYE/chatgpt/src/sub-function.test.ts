@@ -93,38 +93,58 @@ describe("get.user_message / get.agent_message (no message-reading API)", () => 
   });
 });
 
-describe("send.message (no injection API for non-reminder types)", () => {
-  test("non-reminder types return a stable specific unsupported result, never fake accepted", async () => {
+describe("send.message (codex queue injection into the live session)", () => {
+  test("injects any type as a user message into the session and returns accepted", async () => {
     const result = await sendMessage(ctx, {
       sessionID: "S1",
       type: "test",
       content: "do the thing",
     });
-    expect(result.status).toBe("unsupported");
-    if (result.status === "unsupported") {
-      // Canonical user-facing message that Center surfaces verbatim into the
-      // session activity log when "send test message" fails.
-      expect(result.reason).toBe("ChatGPT 不支持推送消息到session");
+    expect(result.status).toBe("ok");
+    if (result.status === "ok") {
+      expect(result.value.accepted).toBe(true);
     }
-    expect(await sendMessage(ctx, { sessionID: "S1", type: "test", content: "x" })).toEqual(result);
+    expect(adapter.injectCalls).toEqual([{ sessionID: "S1", content: "do the thing" }]);
+    expect(adapter.notifyCalls).toHaveLength(0);
   });
-});
 
-describe("send.message (reminder type)", () => {
-  test("delivers the reminder as a notification and returns accepted", async () => {
+  test("reminder types also inject; notifications are not used while injection works", async () => {
     const result = await sendMessage(ctx, { sessionID: "S1", type: "reminder", content: "wake up" });
     expect(result.status).toBe("ok");
     if (result.status === "ok") {
       expect(result.value.accepted).toBe(true);
     }
-    expect(adapter.notifyCalls).toHaveLength(1);
-    expect(adapter.notifyCalls[0]).toEqual({ title: "OpenBoss 提醒", body: "wake up" });
+    expect(adapter.injectCalls).toEqual([{ sessionID: "S1", content: "wake up" }]);
+    expect(adapter.notifyCalls).toHaveLength(0);
   });
 
-  test("returns error when the notification cannot be delivered", async () => {
+  test("returns the real failure reason when injection fails for a non-reminder send", async () => {
+    adapter.failInject = true;
+    const result = await sendMessage(ctx, { sessionID: "S1", type: "test", content: "do the thing" });
+    expect(result.status).toBe("error");
+    if (result.status === "error") {
+      expect(result.error).toContain("mock adapter failure");
+    }
+    expect(adapter.notifyCalls).toHaveLength(0);
+  });
+
+  test("falls back to a macOS notification when injection fails for a reminder", async () => {
+    adapter.failInject = true;
+    const result = await sendMessage(ctx, { sessionID: "S1", type: "reminder", content: "wake up" });
+    expect(result.status).toBe("ok");
+    if (result.status === "ok") {
+      expect(result.value.accepted).toBe(true);
+    }
+    expect(adapter.notifyCalls).toEqual([{ title: "OpenBoss 提醒", body: "wake up" }]);
+  });
+
+  test("errors when injection and the notification fallback both fail", async () => {
     adapter.failEverything = true;
     const result = await sendMessage(ctx, { sessionID: "S1", type: "reminder", content: "wake up" });
     expect(result.status).toBe("error");
+    if (result.status === "error") {
+      expect(result.error).toContain("mock adapter failure");
+    }
   });
 });
 

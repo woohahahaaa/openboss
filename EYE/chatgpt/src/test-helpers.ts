@@ -124,7 +124,10 @@ export function fakeTimers(): FakeTimers {
 export class MockChatGPTAdapter implements ChatGPTAdapter {
   sessions: OCSession[] = [];
   readonly notifyCalls: Array<{ title: string; body: string }> = [];
+  readonly injectCalls: Array<{ sessionID: string; content: string }> = [];
   failEverything = false;
+  /** When set, only injectMessage fails (notify keeps working). */
+  failInject = false;
 
   async listSessions(): Promise<OCSession[]> {
     this.maybeFail();
@@ -139,6 +142,11 @@ export class MockChatGPTAdapter implements ChatGPTAdapter {
   async resolveSessionName(): Promise<string | undefined> {
     this.maybeFail();
     return undefined;
+  }
+
+  async injectMessage(sessionID: string, content: string): Promise<void> {
+    if (this.failEverything || this.failInject) throw new Error("mock adapter failure");
+    this.injectCalls.push({ sessionID, content });
   }
 
   async notify(title: string, body: string): Promise<void> {

@@ -53,18 +53,24 @@ import { readFileSync as readFileSync5 } from "node:fs";
 
 // src/chatgpt.ts
 import { execFile } from "node:child_process";
-import { readFileSync as readFileSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync, readFileSync as readFileSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { join as join2 } from "node:path";
+import { promisify } from "node:util";
+var execFileAsync = promisify(execFile);
 var DEFAULT_SESSION_INDEX = join2(homedir2(), ".codex", "session_index.jsonl");
 var DEFAULT_SESSION_FILE = join2(homedir2(), ".codex", "wogo-session.json");
 var PLACEHOLDER_SESSION_ID = "chatgpt-session";
+var BUNDLED_CODEX_BIN = "/Applications/ChatGPT.app/Contents/Resources/codex";
+var INJECT_TIMEOUT_MS = 15000;
 
 class SdkChatGPTAdapter {
   sessionIndexPath;
+  injectImpl;
   notifyImpl;
   constructor(opts = {}) {
     this.sessionIndexPath = opts.sessionIndexPath ?? DEFAULT_SESSION_INDEX;
+    this.injectImpl = opts.injectImpl;
     this.notifyImpl = opts.notifyImpl ?? notifyViaOsascript;
   }
   async listSessions() {
@@ -90,9 +96,37 @@ class SdkChatGPTAdapter {
     }
     return;
   }
+  async injectMessage(sessionID, content) {
+    if (this.injectImpl !== undefined) {
+      await this.injectImpl(sessionID, content);
+      return;
+    }
+    const bin = resolveCodexBin();
+    let out;
+    try {
+      out = await execFileAsync(bin, ["queue", "--thread", sessionID, "--message", content], {
+        timeout: INJECT_TIMEOUT_MS,
+        maxBuffer: 1 << 20
+      });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new Error(`codex queue 注入失败：${detail}`);
+    }
+    if (!/Queued message .* for thread/.test(out.stdout ?? "")) {
+      throw new Error(`codex queue 未确认注入（${(out.stderr ?? "").trim() || "无输出"}）`);
+    }
+  }
   async notify(title, body) {
     await this.notifyImpl(title, body);
   }
+}
+function resolveCodexBin() {
+  const override = process.env["OPENBOSS_CODEX_BIN"];
+  if (override !== undefined && override.trim() !== "")
+    return override.trim();
+  if (existsSync(BUNDLED_CODEX_BIN))
+    return BUNDLED_CODEX_BIN;
+  return "codex";
 }
 function notifyViaOsascript(title, body) {
   return new Promise((resolve) => {
@@ -634,7 +668,7 @@ function asRecord(v) {
 // src/host.ts
 import { execFile as execFile2 } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { promisify } from "node:util";
+import { promisify as promisify2 } from "node:util";
 import { homedir as homedir3 } from "node:os";
 import { join as join3 } from "node:path";
 var DEFAULT_CENTER_PORT = 18799;
@@ -642,7 +676,7 @@ var PORT_FILE = join3(homedir3(), ".openboss", "port");
 var TOKEN_FILE = join3(homedir3(), ".openboss", "center-token");
 var ENV_PORT = "OPENBOSS_PORT";
 var ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
-var execFileAsync = promisify(execFile2);
+var execFileAsync2 = promisify2(execFile2);
 function toEyeSocket(ws) {
   return {
     get readyState() {
@@ -719,7 +753,7 @@ async function chatgptMainPid() {
   if (fromParents > 0)
     return fromParents;
   try {
-    const { stdout } = await execFileAsync("pgrep", ["-f", "^/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"], { encoding: "utf8" });
+    const { stdout } = await execFileAsync2("pgrep", ["-f", "^/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"], { encoding: "utf8" });
     const pid = Number.parseInt(stdout.trim().split(/\s+/)[0] ?? "", 10);
     if (Number.isFinite(pid) && pid > 0)
       return pid;
@@ -731,7 +765,7 @@ async function parentChainGuiPid() {
   for (let i = 0;i < 8 && pid > 1; i++) {
     let stdout;
     try {
-      ({ stdout } = await execFileAsync("ps", ["-o", "ppid=,command=", "-p", String(pid)], { encoding: "utf8" }));
+      ({ stdout } = await execFileAsync2("ps", ["-o", "ppid=,command=", "-p", String(pid)], { encoding: "utf8" }));
     } catch {
       return 0;
     }
@@ -964,17 +998,19 @@ var capability4 = {
 };
 var REMINDER_TYPE = "reminder";
 async function sendMessage(_ctx, input) {
-  if (input.type !== REMINDER_TYPE) {
-    return {
-      status: "unsupported",
-      reason: "ChatGPT 不支持推送消息到session"
-    };
-  }
   const { adapter } = getChatGPTHostContext();
   try {
-    await adapter.notify("OpenBoss 提醒", input.content);
+    await adapter.injectMessage(input.sessionID, input.content);
     return { status: "ok", value: { accepted: true } };
   } catch (err) {
+    if (input.type === REMINDER_TYPE) {
+      try {
+        await adapter.notify("OpenBoss 提醒", input.content);
+        return { status: "ok", value: { accepted: true } };
+      } catch (notifyErr) {
+        return { status: "error", error: `${errorMessage2(err)}；通知投递也失败：${errorMessage2(notifyErr)}` };
+      }
+    }
     return { status: "error", error: errorMessage2(err) };
   }
 }
