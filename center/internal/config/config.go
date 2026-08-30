@@ -23,9 +23,11 @@ const (
 	// DefaultReminderLimit is the per-session reminder cap.
 	DefaultReminderLimit = 10
 	// DefaultReminderFailSickCount is how many consecutive reminder-send
-	// failures (with backoff between retries) mark the session sick. Sick
-	// sessions stop the reminder loop, are no longer counted as a live child
-	// by their parent, and leave the sheet after the stop grace period.
+	// failures (spaced 10 seconds apart) put the session into the
+	// failed-in-reminding state (a stopped substate: exempt from reminders,
+	// evicted after the stop grace period, revived by a new user message).
+	// Failed sessions stop the reminder loop and are no longer counted as a
+	// live child by their parent.
 	DefaultReminderFailSickCount = 3
 	// DefaultPollIntervalSec is the seconds between two poll cycles. Kept in
 	// seconds because the value is small and ticks too fast to be useful in
@@ -133,7 +135,8 @@ type Config struct {
 	// ReminderLimit is the maximum reminders per session before abort.
 	ReminderLimit int `json:"reminderLimit"`
 	// ReminderFailSickCount is how many consecutive reminder-send failures
-	// (with backoff between retries) mark the session sick. 0 uses the default.
+	// (spaced 10 seconds apart) put the session into the failed-in-reminding
+	// state. 0 uses the default.
 	ReminderFailSickCount int `json:"reminderFailSickCount"`
 	// PollIntervalSec is the wall-clock seconds between poll cycles.
 	PollIntervalSec int `json:"pollIntervalSec"`

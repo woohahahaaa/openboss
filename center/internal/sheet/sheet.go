@@ -22,6 +22,7 @@ const (
 	StateRunning           = "running"
 	StateStopped           = "stopped"
 	StateSick              = "sick"
+	StateRemindFailed      = "remind_failed"
 	StateError             = "error"
 	StateDeleted           = "deleted"
 	StateSubsessionRunning = "subsession_running"
@@ -73,7 +74,9 @@ type Node struct {
 	// StoppedAt is the unix-seconds timestamp when the session was stopped via
 	// boss_stop; 0 means not stopped. While stopped the node is exempt from
 	// reminders and is removed after the stop grace period unless new
-	// activity revives it.
+	// activity revives it. Also set by MarkRemindFailed, whose
+	// failed-in-reminding state is a stopped substate: same lifecycle
+	// semantics, different label.
 	StoppedAt int64 `json:"stoppedAt,omitempty"`
 	// SickAt is the unix-seconds timestamp when the reminder cap was reached.
 	// Sick nodes share stopped lifecycle semantics but remain visible as an
@@ -421,7 +424,7 @@ func (s *Sheet) RecomputeFrozen() {
 		switch {
 		case hasLiveDirectChild(n):
 			switch n.State {
-			case StateRunning, StateSubsessionRunning, StateStopped, StateSick:
+			case StateRunning, StateSubsessionRunning, StateStopped, StateSick, StateRemindFailed:
 				n.LastActivityAgo = ageOf(n, s.nowFn())
 				n.State = StateSubsessionRunning
 			}
@@ -948,6 +951,24 @@ func (s *Sheet) MarkSick(id string, now int64) {
 	}
 }
 
+// MarkRemindFailed marks a session whose reminder sends failed enough times
+// in a row as failed-in-reminding. It is a substate of stopped: the node
+// keeps the stopped lifecycle (exempt from reminders, evicted after the stop
+// grace period, revived by a genuine new user message) and differs only in
+// the visible label, so the abnormal stop reason survives until eviction.
+func (s *Sheet) MarkRemindFailed(id string, now int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now <= 0 {
+		now = s.nowFn()
+	}
+	if n, ok := s.index[id]; ok {
+		n.StoppedAt = now
+		n.SickAt = 0
+		n.State = StateRemindFailed
+	}
+}
+
 // Revive clears the stopped/sick suspension for a session, returning it to
 // active monitoring. Unlike regular activity, this is only called for a
 // genuine new user message, so a stopped session stays stopped despite agent
@@ -956,7 +977,7 @@ func (s *Sheet) MarkSick(id string, now int64) {
 func (s *Sheet) Revive(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if n, ok := s.index[id]; ok && (n.State == StateStopped || n.State == StateError || n.State == StateSick) {
+	if n, ok := s.index[id]; ok && (n.State == StateStopped || n.State == StateError || n.State == StateSick || n.State == StateRemindFailed) {
 		n.StoppedAt = 0
 		n.SickAt = 0
 		n.State = StateRunning

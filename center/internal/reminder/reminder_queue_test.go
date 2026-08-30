@@ -50,7 +50,7 @@ func TestProcessFailedSendPreservesCountAndRetriesAfterCooldown(t *testing.T) {
 	}
 
 	// When
-	now = now.Add(reminderRetryBaseDelay)
+	now = now.Add(reminderRetryDelay)
 	sender.remindErr = nil
 	q.Enqueue(n)
 	id, ok = q.dequeue(context.Background())

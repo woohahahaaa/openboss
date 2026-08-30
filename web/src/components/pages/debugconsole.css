@@ -211,3 +211,18 @@
     opacity: 0.5;
     cursor: default;
 }
+
+.wg-dc-filter-input {
+    font: inherit;
+    color: var(--foreground);
+    background: transparent;
+    border: 1px solid var(--border);
+    padding: 4px 6px;
+    width: 5em;
+    min-width: 5em;
+    outline: none;
+}
+
+.wg-dc-filter-input:focus {
+    border-color: var(--primary);
+}

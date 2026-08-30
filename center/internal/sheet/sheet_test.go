@@ -695,6 +695,33 @@ func TestMarkSickRetainsNodeAndReviveClearsState(t *testing.T) {
 	}
 }
 
+func TestMarkRemindFailedIsStoppedSubstate(t *testing.T) {
+	s := New(5, nil)
+	s.SetNowFn(func() int64 { return 3000 })
+	s.UpsertActive("S1", nil, 1000)
+
+	s.MarkRemindFailed("S1", 2000)
+	n, ok := s.Find("S1")
+	if !ok {
+		t.Fatal("remind-failed node missing")
+	}
+	if n.State != StateRemindFailed || n.StoppedAt != 2000 || n.SickAt != 0 {
+		t.Fatalf("remind-failed = state:%s stopped:%d sick:%d, want remind_failed/2000/0",
+			n.State, n.StoppedAt, n.SickAt)
+	}
+	// Failed-in-reminding is a stopped substate: age freezes like stopped.
+	if n.LastActivityAgo != 0 {
+		t.Fatalf("remind-failed age = %d, want frozen 0", n.LastActivityAgo)
+	}
+
+	s.Revive("S1")
+	n, _ = s.Find("S1")
+	if n.State != StateRunning || n.StoppedAt != 0 {
+		t.Fatalf("revive after remind-failed = state:%s stopped:%d, want running/0",
+			n.State, n.StoppedAt)
+	}
+}
+
 func TestSnapshotExposesStoppedAt(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("a", nil, 1000)

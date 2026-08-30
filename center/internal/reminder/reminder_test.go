@@ -257,11 +257,12 @@ func TestProcessGateWhenMonitoringOff(t *testing.T) {
 	}
 }
 
-// TestSendFailuresMarkSickAfterThreshold asserts that enough consecutive send
-// failures (spaced by the queue's backoff gate between Enqueue calls) turn the
-// session sick, stopping the failure/retry loop that would otherwise run
+// TestSendFailuresMarkRemindFailedAfterThreshold asserts that enough
+// consecutive send failures (spaced by the queue's 10-second retry gate)
+// put the session into the failed-in-reminding state — a stopped substate,
+// not sick — stopping the failure/retry loop that would otherwise run
 // forever without advancing the reminder count.
-func TestSendFailuresMarkSickAfterThreshold(t *testing.T) {
+func TestSendFailuresMarkRemindFailedAfterThreshold(t *testing.T) {
 	sh := sheet.New(1, nil)
 	sh.UpsertActive("a", nil, 1000)
 	q, sender := newTestQueue(sh, 3)
@@ -275,24 +276,24 @@ func TestSendFailuresMarkSickAfterThreshold(t *testing.T) {
 	if !ok {
 		t.Fatal("node missing")
 	}
-	if n.State != sheet.StateSick || n.SickAt == 0 {
-		t.Fatalf("state = %s sickAt=%d, want sick after consecutive failures", n.State, n.SickAt)
+	if n.State != sheet.StateRemindFailed || n.StoppedAt == 0 {
+		t.Fatalf("state = %s stoppedAt=%d, want failed-in-reminding after consecutive failures", n.State, n.StoppedAt)
 	}
 	q.mu.Lock()
 	_, stillRetrying := q.retries["a"]
 	q.mu.Unlock()
 	if stillRetrying {
-		t.Fatal("retry state must be cleared after the sick transition")
+		t.Fatal("retry state must be cleared after the remind-failed transition")
 	}
 
 	// Drain the failure attempts: fakeSender buffers every SendRemind call
 	// even when it returns the error, so they must not be mistaken for a
-	// post-sick dispatch below.
+	// post-transition dispatch below.
 	for len(sender.reminds) > 0 {
 		<-sender.reminds
 	}
 
-	// A sick session must not receive further reminders.
+	// A failed-in-reminding session must not receive further reminders.
 	q.Enqueue(n)
 	id, ok := q.dequeue(context.Background())
 	if !ok || id != "a" {
@@ -301,22 +302,56 @@ func TestSendFailuresMarkSickAfterThreshold(t *testing.T) {
 	q.process(context.Background(), id)
 	select {
 	case got := <-sender.reminds:
-		t.Fatalf("sick session got another reminder: %q", got)
+		t.Fatalf("failed-in-reminding session got another reminder: %q", got)
 	case <-time.After(200 * time.Millisecond):
 	}
 }
 
+// TestRequeueIfDueReaddsAfterRetryWindow asserts the retry gate only lets a
+// session back into the queue once its 10-second retry window has elapsed:
+// retries are naturally spaced 10s apart instead of firing back-to-back.
+func TestRequeueIfDueHonoursRetryWindow(t *testing.T) {
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("a", nil, 1000)
+	q, _ := newTestQueue(sh, 3)
+	fakeNow := time.Unix(1000, 0)
+	q.now = func() time.Time { return fakeNow }
+
+	// First failure arms retryAt = fakeNow + 10s; collecting the retry entry.
+	q.mu.Lock()
+	q.retries["a"] = retryState{failures: 1, retryAt: fakeNow.Add(10 * time.Second)}
+	q.mu.Unlock()
+
+	q.requeueIfDue("a")
+	q.mu.Lock()
+	queued := len(q.items)
+	q.mu.Unlock()
+	if queued != 0 {
+		t.Fatalf("requeue inside retry window accepted %d items, want 0", queued)
+	}
+
+	fakeNow = fakeNow.Add(10*time.Second + time.Second)
+	q.requeueIfDue("a")
+	q.mu.Lock()
+	queued = len(q.items)
+	pending := q.pending["a"]
+	q.mu.Unlock()
+	if queued != 1 || !pending {
+		t.Fatalf("requeue after retry window = queued:%d pending:%v, want 1/true", queued, pending)
+	}
+}
+
 // TestEnqueueRespectsRetryBackoff asserts the queue rejects re-enqueueing a
-// session whose last send failed: the retry only lands after the backoff
-// delay, so consecutive failures are naturally spaced apart instead of firing
-// back-to-back on every poll cycle.
+// session whose last send failed: the retry only lands after the 10-second
+// backoff delay, so consecutive failures are naturally spaced apart instead
+// of firing back-to-back on every poll cycle.
 func TestEnqueueRespectsRetryBackoff(t *testing.T) {
 	sh := sheet.New(1, nil)
 	sh.UpsertActive("a", nil, 1000)
 	q, sender := newTestQueue(sh, 3)
 	sender.remindErr = errors.New("no eye connected")
 
-	q.process(context.Background(), "a") // first failure arms retryAt = now+1s
+	q.process(context.Background(), "a") // first failure arms retryAt = now+10s
 
 	n, _ := sh.Find("a")
 	q.Enqueue(n)
@@ -328,10 +363,10 @@ func TestEnqueueRespectsRetryBackoff(t *testing.T) {
 	}
 }
 
-// TestRateLimitedFailuresDoNotCountTowardSick asserts WorkBuddy-style 429s
+// TestRateLimitedFailuresDoNotCountTowardFailed asserts WorkBuddy-style 429s
 // keep the session running: rate limits are transient, so they back off long
-// (60s) but never mark the session sick.
-func TestRateLimitedFailuresDoNotCountTowardSick(t *testing.T) {
+// (60s) but never put the session into the failed-in-reminding state.
+func TestRateLimitedFailuresDoNotCountTowardFailed(t *testing.T) {
 	sh := sheet.New(1, nil)
 	sh.UpsertActive("a", nil, 1000)
 	q, sender := newTestQueue(sh, 3)
@@ -345,7 +380,7 @@ func TestRateLimitedFailuresDoNotCountTowardSick(t *testing.T) {
 	if !ok {
 		t.Fatal("node missing")
 	}
-	if n.State != sheet.StateRunning || n.SickAt != 0 {
-		t.Fatalf("rate-limited session state = %s sickAt=%d, want running", n.State, n.SickAt)
+	if n.State != sheet.StateRunning || n.StoppedAt != 0 {
+		t.Fatalf("rate-limited session state = %s stoppedAt=%d, want running", n.State, n.StoppedAt)
 	}
 }

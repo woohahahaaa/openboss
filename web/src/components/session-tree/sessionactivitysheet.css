@@ -111,6 +111,7 @@
 .wg-status-light-subsession_running { background: oklch(0.72 0.18 145); }
 .wg-status-light-stopped  { background: oklch(0.7 0.18 55); }
 .wg-status-light-sick      { background: oklch(0.66 0.2 25); }
+.wg-status-light-remind_failed { background: oklch(0.7 0.18 55); }
 .wg-status-light-reminding { background: oklch(0.62 0.2 25); }
 .wg-status-light-error     { background: var(--muted-foreground); }
 .wg-status-light-deleted   { background: var(--muted-foreground); }

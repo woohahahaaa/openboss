@@ -32,7 +32,7 @@ const WATCHDOG_OP_LABELS: Record<string, string> = {
     remind_aborted: '提醒终止',
     remind_send_failed: '提醒发送失败',
     remind_skip: '提醒跳过',
-    remind_sick: '标记异常',
+    remind_failed: '提醒多次失败，标记异常',
     progress_remind_sent: '进度提醒已发送',
     error: '错误',
 };
@@ -209,18 +209,11 @@ export function DebugConsolePage() {
         if (agentFilter && !agentOptions.includes(agentFilter)) setAgentFilter('');
     }, [agentFilter, agentOptions]);
 
-    // Session filter options come from sessions present in the buffer.
-    const sessionOptions = useMemo(() => {
-        const seen = new Set<string>();
-        for (const e of stream.events) {
-            if (e.sessionID) seen.add(e.sessionID);
-        }
-        return [...seen].sort();
-    }, [stream.events]);
-
-    useEffect(() => {
-        if (sessionFilter && !sessionOptions.includes(sessionFilter)) setSessionFilter('');
-    }, [sessionFilter, sessionOptions]);
+    // Session filter is a free-text substring (case-insensitive) match — the
+    // sessionID is often long, users type a distinctive fragment like "SEC
+    // 123" and any row whose sessionID contains it is kept, wherever the
+    // fragment sits in the string.
+    const sessionQuery = sessionFilter.trim().toLowerCase();
 
     const handleScroll = (): void => {
         const el = scrollRef.current;
@@ -255,12 +248,12 @@ export function DebugConsolePage() {
             if (agentFilter) {
                 rows = rows.filter((e) => (e.agent || '') === agentFilter);
             }
-            if (sessionFilter) {
-                rows = rows.filter((e) => (e.sessionID || '') === sessionFilter);
+            if (sessionQuery) {
+                rows = rows.filter((e) => (e.sessionID || '').toLowerCase().includes(sessionQuery));
             }
             return rows.slice(-MAX_ROWS);
         },
-        [stream.events, typeFilter, agentFilter, sessionFilter],
+        [stream.events, typeFilter, agentFilter, sessionQuery],
     );
     const rows = filtered;
 
@@ -308,20 +301,16 @@ export function DebugConsolePage() {
                     <label className="wg-dc-filter-label" htmlFor="wg-dc-session-filter">
                         会话
                     </label>
-                    <select
+                    <input
                         id="wg-dc-session-filter"
-                        className="wg-dc-filter-select"
+                        className="wg-dc-filter-input"
+                        type="text"
+                        placeholder="会话ID 片段"
                         value={sessionFilter}
                         onChange={(e) => setSessionFilter(e.target.value)}
-                        disabled={sessionOptions.length === 0}
-                    >
-                        <option value="">全部</option>
-                        {sessionOptions.map((s) => (
-                            <option key={s} value={s}>
-                                {s}
-                            </option>
-                        ))}
-                    </select>
+                        spellCheck={false}
+                        autoComplete="off"
+                    />
                 </div>
                 <div className="wg-dc-actions">
                     <Button

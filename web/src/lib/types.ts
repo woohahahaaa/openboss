@@ -1,7 +1,7 @@
 // Type shapes returned by the center /api/state endpoint.
 // These mirror center/internal/sheet.Node and wsserver.{ProcessSummary,EyeSummary}.
 
-export type NodeState = 'running' | 'stopped' | 'sick' | 'error' | 'deleted' | 'subsession_running' | 'archived';
+export type NodeState = 'running' | 'stopped' | 'sick' | 'remind_failed' | 'error' | 'deleted' | 'subsession_running' | 'archived';
 
 export interface SheetNode {
     sessionID: string;

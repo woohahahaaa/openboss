@@ -20,14 +20,17 @@ import (
 const maxConcurrent = 2
 
 const (
-	reminderRetryBaseDelay = time.Second
-	reminderRetryMaxDelay  = 30 * time.Second
+	// reminderRetryDelay is how long a failed reminder send waits before the
+	// queue retries it. Fixed at 10 seconds per the design: up to
+	// failSickCount attempts in total, spaced 10s apart.
+	reminderRetryDelay = 10 * time.Second
 	// WorkBuddy's gateway limits POST /api/v1/runs to 2 per minute; a 429
 	// must back off past that window instead of retrying into the limiter.
 	reminderRateLimitedDelay = 60 * time.Second
-	// defaultFailSickCount is how many consecutive send failures (with backoff
-	// between each) mark a session sick. app config overrides via
-	// SetFailSickThreshold; config.DefaultReminderFailSickCount matches.
+	// defaultFailSickCount is how many consecutive send failures (spaced
+	// 10 seconds apart) put a session in the failed-in-reminding state.
+	// app config overrides via SetFailSickThreshold;
+	// config.DefaultReminderFailSickCount matches.
 	defaultFailSickCount = 3
 )
 
@@ -49,6 +52,9 @@ type SheetAPI interface {
 	IncReminderedCount(id string) int
 	// MarkSick retains a node after the reminder cap and stops its lifecycle.
 	MarkSick(id string, now int64)
+	// MarkRemindFailed puts a node whose reminder sends failed too many times
+	// in a row into the failed-in-reminding state (a stopped substate).
+	MarkRemindFailed(id string, now int64)
 	// SetLastRemindedAt records the timestamp of a successful reminder send.
 	SetLastRemindedAt(id string, at int64)
 }
@@ -87,8 +93,9 @@ type Queue struct {
 	retries map[string]retryState
 	wakeCh  chan struct{}
 	now     func() time.Time
-	// failSickCount is how many consecutive send failures (with backoff
-	// between each) mark a session sick; 0 means the default.
+	// failSickCount is how many consecutive send failures (spaced 10 seconds
+	// apart) put the session in the failed-in-reminding state; 0 means the
+	// default.
 	failSickCount int
 }
 
@@ -125,8 +132,9 @@ func NewWithTemplate(sender Sender, sh SheetAPI, limit int, tpl string, logf Log
 	}
 }
 
-// SetFailSickThreshold sets how many consecutive send failures (with backoff
-// between each) mark the session sick. Values <= 0 keep the current setting.
+// SetFailSickThreshold sets how many consecutive send failures (spaced 10
+// seconds apart) put the session in the failed-in-reminding state. Values
+// <= 0 keep the current setting.
 func (q *Queue) SetFailSickThreshold(n int) {
 	if n <= 0 {
 		return
@@ -291,12 +299,15 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	sendCtx, sendCancel := context.WithTimeout(ctx, 10*time.Second)
 	if err := q.sender.SendRemind(sendCtx, sessionID, text, suppressUntil); err != nil {
 		sendCancel()
-		q.recordFailure(sessionID, err)
+		terminal := q.recordFailure(sessionID, err)
 		q.recordActivity(sessionID, q.remindAction(nextCount), activitylog.ResultFailure, err.Error())
 		if q.decisions != nil {
 			q.decisions.AppendDecision("", sessionID, "remind_send_failed", err.Error())
 		}
 		q.logf("reminder: %s: send failed: %v", sessionID, err)
+		if !terminal {
+			q.scheduleSendRetry(ctx, sessionID)
+		}
 		return
 	}
 	sendCancel()
@@ -343,28 +354,26 @@ func (q *Queue) recordActivity(sessionID, action, result, detail string) {
 	q.activity.Record(activitylog.Record{SessionID: sessionID, Origin: activitylog.OriginCenter, Action: action, Result: result, Detail: detail, Snapshot: activitylog.SnapshotFromNode(node, q.limit)})
 }
 
-func (q *Queue) recordFailure(sessionID string, sendErr error) {
+// recordFailure records a failed send and arms the 10-second retry window.
+// It returns true when the failure is terminal: the attempt count reached
+// the threshold and the session was put into the failed-in-reminding state,
+// so no further retry should be scheduled. Rate-limited (429) failures are
+// transient gateway throttles: they back off for 60s but never count toward
+// the threshold or the terminal transition.
+func (q *Queue) recordFailure(sessionID string, sendErr error) bool {
 	rateLimited := sendErr != nil && strings.Contains(sendErr.Error(), "RATE_LIMITED")
 	q.mu.Lock()
 	retry := q.retries[sessionID]
-	delay := reminderRetryBaseDelay
+	failures := retry.failures
+	delay := reminderRetryDelay
 	if rateLimited {
-		// WorkBuddy's gateway throttles POST /api/v1/runs to 2/min; back off
-		// past that window without counting toward the sick threshold: rate
-		// limits are transient, unlike a dead eye connection.
 		delay = reminderRateLimitedDelay
 	} else {
-		retry.failures++
-		for i := 1; i < retry.failures && delay < reminderRetryMaxDelay; i++ {
-			delay *= 2
-			if delay > reminderRetryMaxDelay {
-				delay = reminderRetryMaxDelay
-			}
-		}
+		failures++
+		retry.failures = failures
 	}
 	retry.retryAt = q.now().Add(delay)
 	q.retries[sessionID] = retry
-	failures := retry.failures
 	threshold := q.failSickCount
 	if threshold <= 0 {
 		threshold = defaultFailSickCount
@@ -372,22 +381,73 @@ func (q *Queue) recordFailure(sessionID string, sendErr error) {
 	q.mu.Unlock()
 
 	if !rateLimited && failures >= threshold {
-		q.markSickAfterSendFailures(sessionID, failures)
+		q.markRemindFailedAfterSendFailures(sessionID, failures, sendErr)
+		return true
 	}
+	return false
 }
 
-// markSickAfterSendFailures turns a session sick once its reminder sends have
-// failed enough consecutive times (spaced by backoff). The sick state stops
-// the reminder loop, frees the parent's frozen clock (a sick child is not a
-// live child), and the session leaves the sheet after the stop grace period.
-func (q *Queue) markSickAfterSendFailures(sessionID string, failures int) {
-	q.sheet.MarkSick(sessionID, q.now().Unix())
-	q.clearFailure(sessionID)
-	detail := fmt.Sprintf("send failed %d times in a row", failures)
-	if q.decisions != nil {
-		q.decisions.AppendDecision("", sessionID, "remind_sick", detail)
+// scheduleSendRetry re-enqueues the session once its 10-second retry window
+// elapses, so the next attempt fires on time instead of waiting for the
+// poller's next 30-second cycle. It is a self-retry of the queue: the requeue
+// honours the same pending/retryAt gates as Enqueue. Only called for
+// non-terminal failures; the terminal transition clears the retry entry,
+// which makes a later timer fire a no-op.
+func (q *Queue) scheduleSendRetry(ctx context.Context, sessionID string) {
+	q.mu.Lock()
+	retry, ok := q.retries[sessionID]
+	q.mu.Unlock()
+	if !ok {
+		return
 	}
-	q.logf("reminder: %s: marked sick after %d consecutive send failures", sessionID, failures)
+	wait := time.Until(retry.retryAt)
+	if wait < 0 {
+		wait = 0
+	}
+	timer := time.NewTimer(wait)
+	go func() {
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+		case <-timer.C:
+			q.requeueIfDue(sessionID)
+		}
+	}()
+}
+
+// requeueIfDue re-adds a session to the queue once its retry window has
+// elapsed, unless it is already pending or the retry was superseded (a later
+// delivery cleared the entry). Shares the Enqueue gates so a still-due
+// session can never be queued twice by the timer and the poller racing.
+func (q *Queue) requeueIfDue(sessionID string) {
+	q.mu.Lock()
+	retry, ok := q.retries[sessionID]
+	if !ok || q.pending[sessionID] || q.now().Before(retry.retryAt) {
+		q.mu.Unlock()
+		return
+	}
+	q.pending[sessionID] = true
+	q.items = append(q.items, sessionID)
+	q.mu.Unlock()
+	q.signal()
+}
+
+// markRemindFailedAfterSendFailures puts a session into the
+// failed-in-reminding state once its reminder sends have failed enough
+// consecutive times (spaced 10 seconds apart). The state is a stopped
+// substate: it stops the reminder loop, is not a live child for the parent's
+// frozen clock, and leaves the sheet after the stop grace period like any
+// stopped session — the label is what differs. The last error is recorded
+// with the transition so the debug console shows why the session could not
+// be reminded.
+func (q *Queue) markRemindFailedAfterSendFailures(sessionID string, failures int, lastErr error) {
+	q.sheet.MarkRemindFailed(sessionID, q.now().Unix())
+	q.clearFailure(sessionID)
+	detail := fmt.Sprintf("send failed %d times in a row: %v", failures, lastErr)
+	if q.decisions != nil {
+		q.decisions.AppendDecision("", sessionID, "remind_failed", detail)
+	}
+	q.logf("reminder: %s: marked failed-in-reminding after %d consecutive send failures: %v", sessionID, failures, lastErr)
 }
 
 func (q *Queue) clearFailure(sessionID string) {

@@ -10,7 +10,7 @@
 //     Every payload-derived field is sanitized at the Append boundary so a
 //     raw secret can never be retained.
 //   - "watchdog" — Center's quiet-window bookkeeping: poll outcomes, reminder
-//     enqueues/sends/aborts/sick, progress reminders, evictions, and EYE
+//     enqueues/sends/aborts/failures, progress reminders, evictions, and EYE
 //     protocol errors. These events may contain user-message previews and
 //     tool output text, so sanitization is intentionally skipped.
 //
@@ -223,7 +223,7 @@ type subscriber struct {
 // "opencode"); sessionID may be empty for global decisions.
 //
 // kind is one of: poll, poll_error, enqueue, evict, remind_sent,
-// remind_aborted, remind_send_failed, remind_skip, remind_sick,
+// remind_aborted, remind_send_failed, remind_skip, remind_failed,
 // progress_remind_sent, error. The kind is mapped to the closed set of
 // watchdog Type values inside AppendDecision.
 type DecisionRecorder interface {
@@ -417,7 +417,7 @@ func watchdogTypeAndResult(kind string) (string, string) {
 		return TypeWatchdogRemind, ResultFailure
 	case "remind_skip":
 		return TypeWatchdogRemind, ResultSkipped
-	case "remind_sick":
+	case "remind_failed":
 		return TypeWatchdogRemind, ResultSkipped
 	case "progress_remind_sent":
 		return TypeWatchdogProgress, ResultSuccess
