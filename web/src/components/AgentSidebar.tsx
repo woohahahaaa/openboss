@@ -169,10 +169,9 @@ export function AgentSidebar({
                                                                     {agent.name}{p.pid > 0 ? ` (PID ${p.pid})` : ''}
                                                                     {(() => {
                                                                         const tone = agentMdTone(agent.agentMd);
-                                                                        const mdOk = tone === 'gold';
-                                                                        return mdOk ? (
-                                                                            <span
-                                                                                className={`wg-proc-md ${tone}`}
+                                                                        return (
+                                                                             <span
+                                                                                 className={`wg-proc-md ${tone}`}
                                                                                 role="button"
                                                                                 tabIndex={0}
                                                                                 aria-label={`查看 ${agent.name} 的 Agent.md 接管情况`}
@@ -200,8 +199,8 @@ export function AgentSidebar({
                                                                                 }}
                                                                             >
                                                                                 <Brain className="size-3" />
-                                                                            </span>
-                                                                        ) : null;
+                                                                             </span>
+                                                                         );
                                                                     })()}
                                                                 </span>
                                                                 <span className="wg-proc-id">
