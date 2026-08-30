@@ -966,7 +966,7 @@ async function sendMessage(_ctx, input) {
   if (input.type !== REMINDER_TYPE) {
     return {
       status: "unsupported",
-      reason: "chatgpt: no control-plane API to inject a message into a conversation (only a desktop notification is possible, for reminders)"
+      reason: "ChatGPT 不支持推送消息到session"
     };
   }
   const { adapter } = getChatGPTHostContext();

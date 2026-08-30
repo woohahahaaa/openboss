@@ -1,10 +1,57 @@
 // src/openboss-EYE.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID4 } from "node:crypto";
+
+// src/identity-instance.ts
+import { randomUUID } from "node:crypto";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+function eyeInstanceIDPath(agent, baseDir) {
+  const parent = baseDir ?? join(homedir(), `.${agent}`);
+  return join(parent, agent, "eye-instance.id");
+}
+function loadOrCreateEyeInstanceID(agent, baseDir) {
+  const path = eyeInstanceIDPath(agent, baseDir);
+  const dir = join(path, "..");
+  mkdirSync(dir, { recursive: true });
+  const existing = readSafe(path);
+  if (existing !== null) {
+    return existing;
+  }
+  const fresh = randomUUID();
+  writeAtomic(path, fresh);
+  return fresh;
+}
+function readSafe(path) {
+  try {
+    const raw = readFileSync(path, "utf8").trim();
+    if (raw.length === 0)
+      return null;
+    if (!/^[0-9a-fA-F-]{8,}$/.test(raw))
+      return null;
+    return raw;
+  } catch {
+    return null;
+  }
+}
+function writeAtomic(path, content) {
+  const tmp = `${path}.tmp`;
+  const fd = openSync(tmp, "wx", 384);
+  try {
+    writeFileSync(fd, `${content}
+`, { encoding: "utf8", mode: 384 });
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(tmp, path);
+}
+
+// src/openboss-EYE.ts
 import { readFile } from "node:fs/promises";
-import { readFileSync as readFileSync4 } from "node:fs";
+import { readFileSync as readFileSync5 } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join as join3 } from "node:path";
-import { homedir as homedir3 } from "node:os";
+import { join as join4 } from "node:path";
+import { homedir as homedir4 } from "node:os";
 
 // src/disposable.ts
 class DisposeBag {
@@ -992,7 +1039,7 @@ function errorMessage5(err) {
 }
 
 // src/sub-function/set-agent-md.ts
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync as mkdirSync2, readFileSync as readFileSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import { dirname } from "node:path";
 
 // src/sub-function/agents-md.ts
@@ -1057,14 +1104,14 @@ function normalizeBlock(block) {
 }
 
 // src/sub-function/agent-md-path.ts
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { homedir as homedir2 } from "node:os";
+import { join as join2 } from "node:path";
 function agentMdPath() {
   const override = process.env.OPENBOSS_AGENT_MD_PATH;
   if (override !== undefined && override !== "") {
     return override;
   }
-  return join(homedir(), ".config", "opencode", "AGENTS.md");
+  return join2(homedir2(), ".config", "opencode", "AGENTS.md");
 }
 
 // src/sub-function/set-agent-md.ts
@@ -1080,7 +1127,7 @@ async function setAgentMd(_ctx, input) {
     let current2 = "";
     let existed = false;
     try {
-      current2 = readFileSync(target, "utf8");
+      current2 = readFileSync2(target, "utf8");
       existed = true;
     } catch (err) {
       if (err.code !== "ENOENT")
@@ -1088,8 +1135,8 @@ async function setAgentMd(_ctx, input) {
     }
     const replaced = existed && blockBounds(current2, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER).ok;
     const out = applyAgentMdBlock(current2, block, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER);
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, out, "utf8");
+    mkdirSync2(dirname(target), { recursive: true });
+    writeFileSync2(target, out, "utf8");
     return { status: "ok", value: { path: target, written: true, replaced } };
   } catch (err) {
     return { status: "error", error: errorMessage6(err) };
@@ -1100,7 +1147,7 @@ function errorMessage6(err) {
 }
 
 // src/sub-function/check-agent-md.ts
-import { readFileSync as readFileSync2 } from "node:fs";
+import { readFileSync as readFileSync3 } from "node:fs";
 var capability7 = {
   name: "check.agent_md",
   event: "check.agent_md",
@@ -1112,7 +1159,7 @@ async function checkAgentMd(_ctx, _input) {
     const target = agentMdPath();
     let text;
     try {
-      const raw = readFileSync2(target, "utf8");
+      const raw = readFileSync3(target, "utf8");
       text = raw.length > MAX_AGENT_MD_PREVIEW_BYTES ? undefined : raw;
     } catch (err) {
       if (err.code !== "ENOENT")
@@ -1976,10 +2023,10 @@ function defaultTimers() {
 }
 
 // src/identity.ts
-import { randomUUID } from "node:crypto";
-import { closeSync, mkdirSync as mkdirSync2, openSync, readFileSync as readFileSync3, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
-import { homedir as homedir2 } from "node:os";
-import { dirname as dirname2, join as join2 } from "node:path";
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { closeSync as closeSync2, mkdirSync as mkdirSync3, openSync as openSync2, readFileSync as readFileSync4, unlinkSync, writeFileSync as writeFileSync3 } from "node:fs";
+import { homedir as homedir3 } from "node:os";
+import { dirname as dirname2, join as join3 } from "node:path";
 function createEyeRegistrationIdentity(groupingMode) {
   const hostID = readOrCreateHostID();
   const eyePID = process.pid;
@@ -1993,13 +2040,13 @@ function createEyeRegistrationIdentity(groupingMode) {
   };
 }
 function readOrCreateHostID() {
-  const path = join2(homedir2(), ".openboss", "host-id");
+  const path = join3(homedir3(), ".openboss", "host-id");
   const lockPath = `${path}.lock`;
   for (;; ) {
-    mkdirSync2(dirname2(path), { recursive: true });
+    mkdirSync3(dirname2(path), { recursive: true });
     let lockFD;
     try {
-      lockFD = openSync(lockPath, "wx", 384);
+      lockFD = openSync2(lockPath, "wx", 384);
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "EEXIST")
         continue;
@@ -2007,19 +2054,19 @@ function readOrCreateHostID() {
     }
     try {
       try {
-        const hostID2 = readFileSync3(path, "utf8").trim();
+        const hostID2 = readFileSync4(path, "utf8").trim();
         if (hostID2.length > 0)
           return hostID2;
       } catch (error) {
         if (!(error instanceof Error))
           throw error;
       }
-      const hostID = randomUUID();
-      writeFileSync2(path, `${hostID}
+      const hostID = randomUUID2();
+      writeFileSync3(path, `${hostID}
 `, { encoding: "utf8", mode: 384 });
       return hostID;
     } finally {
-      closeSync(lockFD);
+      closeSync2(lockFD);
       unlinkSync(lockPath);
     }
   }
@@ -2031,7 +2078,7 @@ function pairByHost() {
 }
 
 // src/tools/boss-stop.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 var BOSS_STOP_DESCRIPTION = "Tell OpenBoss Center that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Center removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
 ` + "如无法调用本工具，请在会话中单独发送一行 `boss_stop`（单独一行，前后无其他文字，插件也识别为停止；大小写不敏感）。";
 function buildBossStopPayload(sessionID, directory, worktree) {
@@ -2043,7 +2090,7 @@ function buildBossStopPayload(sessionID, directory, worktree) {
 }
 async function executeBossStop(request, suppressor, sessionID, directory, worktree) {
   const payload = buildBossStopPayload(sessionID, directory, worktree);
-  const requestID = randomUUID2();
+  const requestID = randomUUID3();
   await requestWithRetry(request, {
     type: FRAME.ToolBossStop,
     id: requestID,
@@ -2185,8 +2232,8 @@ var EYE_VERSION = "0.1.2";
 
 // src/openboss-EYE.ts
 var DEFAULT_CENTER_PORT = 18799;
-var PORT_FILE = join3(homedir3(), ".openboss", "port");
-var TOKEN_FILE = join3(homedir3(), ".openboss", "center-token");
+var PORT_FILE = join4(homedir4(), ".openboss", "port");
+var TOKEN_FILE = join4(homedir4(), ".openboss", "center-token");
 var ENV_PORT = "OPENBOSS_PORT";
 var ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 var AGENT_NAME = "opencode";
@@ -2209,7 +2256,7 @@ async function OpenBossEyePlugin(input) {
   const wsURL = `ws://127.0.0.1:${port}/eye`;
   const registration = createEyeRegistrationIdentity(pairByHost());
   const identity = {
-    eyeInstanceID: randomUUID3(),
+    eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
     eyePID: registration.eyePID,
@@ -2223,7 +2270,7 @@ async function OpenBossEyePlugin(input) {
     worktree: input.worktree,
     serverUrl: input.serverUrl.toString(),
     abilities: [...ABILITIES],
-    nonce: randomUUID3(),
+    nonce: randomUUID4(),
     agentProcessPID: process.pid,
     eyeProcessId: process.pid,
     parentProcessId: discoverParentPid(),
@@ -2329,7 +2376,7 @@ function parsePort(s) {
 }
 function readCenterToken() {
   try {
-    const raw = readFileSync4(TOKEN_FILE, "utf8").trim();
+    const raw = readFileSync5(TOKEN_FILE, "utf8").trim();
     return raw;
   } catch (err) {
     console.error(`[openboss] auth token missing: ${err instanceof Error ? err.message : String(err)}`);
@@ -2339,7 +2386,7 @@ function readCenterToken() {
 function discoverParentPid() {
   if (process.platform === "linux") {
     try {
-      const stat = readFileSync4(`/proc/${process.pid}/stat`, { encoding: "utf8" });
+      const stat = readFileSync5(`/proc/${process.pid}/stat`, { encoding: "utf8" });
       const close = stat.lastIndexOf(")");
       if (close < 0)
         return 0;

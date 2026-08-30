@@ -97,6 +97,66 @@ func TestBlockReplaceFile_createsMissingFile(t *testing.T) {
 	}
 }
 
+func TestWriteAgentMdBlock_createsMissingFile(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "AGENTS.md")
+	body := "[openboss] OpenBoss is supervising this session\n\nbody"
+	if err := writeAgentMdBlock(target, body, tStartMarker, tEndMarker); err != nil {
+		t.Fatalf("writeAgentMdBlock: %v", err)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !strings.Contains(string(data), tStartMarker+" -->") {
+		t.Fatalf("start marker missing: %q", string(data))
+	}
+	if !strings.Contains(string(data), body) {
+		t.Fatalf("body missing: %q", string(data))
+	}
+	if !strings.Contains(string(data), tEndMarker+" -->") {
+		t.Fatalf("end marker missing: %q", string(data))
+	}
+}
+
+func TestWriteAgentMdBlock_replacesExistingBlock(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "AGENTS.md")
+	// Pre-existing block with old content; new body should replace it while
+	// user content below stays untouched.
+	oldBlock := tStartMarker + " -->\n\nOLD\n\n" + tEndMarker + " -->\n"
+	user := "\n# user content\n"
+	if err := os.WriteFile(target, []byte(oldBlock+user), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	newBody := "[openboss] NEW"
+	if err := writeAgentMdBlock(target, newBody, tStartMarker, tEndMarker); err != nil {
+		t.Fatalf("writeAgentMdBlock: %v", err)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "OLD") {
+		t.Fatalf("old block not replaced: %q", string(data))
+	}
+	if !strings.Contains(string(data), newBody) {
+		t.Fatalf("new body missing: %q", string(data))
+	}
+	if !strings.Contains(string(data), "# user content") {
+		t.Fatalf("user content lost: %q", string(data))
+	}
+}
+
+func TestWriteAgentMdBlock_rejectsOversizedBody(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "AGENTS.md")
+	oversized := strings.Repeat("x", maxAgentMdBlockBytes+1)
+	if err := writeAgentMdBlock(target, oversized, tStartMarker, tEndMarker); err == nil {
+		t.Fatal("expected size-cap error")
+	}
+}
+
 func TestBlockRemoveFile_missingFileOK(t *testing.T) {
 	dir := t.TempDir()
 	if err := blockRemoveFile(filepath.Join(dir, "nope.md"), tStartMarker, tEndMarker); err != nil {

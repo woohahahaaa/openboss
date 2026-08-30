@@ -13,10 +13,29 @@ export type JsonValue =
   | { [key: string]: JsonValue };
 
 /** Supported install operations (manifest.go Operation.Op). */
-export type ManifestOp = "copy" | "copyDir" | "remove" | "modify" | "jsonSet" | "append" | "blockReplace";
+export type ManifestOp =
+  | "copy"
+  | "copyDir"
+  | "remove"
+  | "modify"
+  | "jsonSet"
+  | "append"
+  | "blockReplace"
+  | "blockRemove"
+  | "fetchAgentMd";
 
 /** The supported operations, as a const tuple for runtime checks. */
-export const MANIFEST_OPS = ["copy", "copyDir", "remove", "modify", "jsonSet", "append", "blockReplace"] as const;
+export const MANIFEST_OPS = [
+  "copy",
+  "copyDir",
+  "remove",
+  "modify",
+  "jsonSet",
+  "append",
+  "blockReplace",
+  "blockRemove",
+  "fetchAgentMd",
+] as const;
 
 /** One install action (manifest.go Operation). Paths may contain $HOME,
  *  $XDG_CONFIG_HOME, ~ and the "<home>" placeholder (first existing
@@ -42,9 +61,12 @@ export interface Operation {
   marker?: string;
   /** Text block appended to the target file (append). */
   content?: string;
-  /** Start marker line of the block to replace (blockReplace). */
+  /** Start marker line of the block to replace (blockReplace /
+   *  fetchAgentMd). fetchAgentMd carries no src — the body is sourced live
+   *  from Center at install time. */
   startMarker?: string;
-  /** End marker line of the block to replace (blockReplace). */
+  /** End marker line of the block to replace (blockReplace / fetchAgentMd
+   *  / blockRemove). */
   endMarker?: string;
 }
 

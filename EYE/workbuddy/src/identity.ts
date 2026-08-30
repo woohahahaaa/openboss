@@ -1,12 +1,20 @@
 // Host identity for the WorkBuddy EYE package: a stable per-host id persisted
 // under ~/.openboss/host-id plus the per-process EYE registration identity
 // (derived the same way center/internal/protocol/protocol.go does:
-// hostID_eyePID_eyeStartedAtMs). Mirrors EYE/opencode/src/identity.ts.
+// hostID_eyePID_eyeStartedAtMs).
 //
 // WorkBuddy spawns one `codebuddy --serve` plus one MCP child process per
-// session, so the EYE processes group BY_HOST: the registration PID is the
-// WorkBuddy main process (see openboss-EYE.ts discoverMainProcessPid), which
-// lets Center group every session under a single process.
+// session, so the EYE processes group BY_HOST. The MCP child is short-lived
+// (lives exactly as long as the session), so deriving EyeID from the child's
+// real PID + startedAt would change the ID every time the MCP child re-spawns
+// — breaking Center's ability to pair sessions across reconnects.
+//
+// To get a stable EyeID across MCP respawns, we pin eyePID and eyeStartedAtMs
+// to 0. The remaining components — hostID (persisted per host) and the
+// stable EyeInstanceID UUID (loaded from ~/.{agent}/eye-instance.id by the
+// caller) — are unchanged across restarts. OpenCode/OpenClaw keep the real
+// PID + startedAt: those hosts run a long-lived parent process so the
+// real values are themselves stable for the EYE's lifetime.
 
 import { randomUUID } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
@@ -25,8 +33,13 @@ export interface EyeRegistrationIdentity {
 
 export function createEyeRegistrationIdentity(groupingMode: GroupingMode): EyeRegistrationIdentity {
   const hostID = readOrCreateHostID();
-  const eyePID = process.pid;
-  const eyeStartedAtMs = Date.now() - Math.floor(process.uptime() * 1000);
+  // Pin the process-derived fields to 0: the MCP child is per-session and
+  // dies when the session ends, so any value derived from process.pid /
+  // process.uptime() would change every respawn and break EyeID stability.
+  // hostID alone is enough for the by_host grouping scope; pair recovery
+  // keys on the stable EyeInstanceID UUID (see identity-instance.ts).
+  const eyePID = 0;
+  const eyeStartedAtMs = 0;
   return {
     hostID,
     groupingMode,
