@@ -1,25 +1,52 @@
-// Package debuglog implements the Center-side debug window subsystem
-// (see EYE/Debug.md): an opt-in, bounded, sanitized capture of inbound
-// EYE frames and Center-side command/result decisions, plus live
-// delivery to WebSocket subscribers.
+// Package debuglog is Center's always-on, file-backed capture of every
+// observable action the watchdog takes and every wire interaction between
+// EYE and Center. It is the single source of truth for the Debug Console UI
+// (see EYE/Debug.md), replacing the former opt-in debug stream and the
+// separate file-backed runtime decision log.
 //
-// Everything here is strictly observational. The log never alters business
-// handling: append is non-blocking with respect to the dispatch path, capture
-// is disabled by default, and while disabled no extra retention or delivery
-// happens.
+// Two event classes share one store, distinguishable on every row:
+//   - "protocol" — inbound EYE frames, outbound commands, results/receipts,
+//     version-gate refusals, debug.info messages, and connection lifecycle.
+//     Every payload-derived field is sanitized at the Append boundary so a
+//     raw secret can never be retained.
+//   - "watchdog" — Center's quiet-window bookkeeping: poll outcomes, reminder
+//     enqueues/sends/aborts/sick, progress reminders, evictions, and EYE
+//     protocol errors. These events may contain user-message previews and
+//     tool output text, so sanitization is intentionally skipped.
+//
+// Everything here is strictly observational: append is non-blocking with
+// respect to the dispatch path, capture cannot be disabled, and Clear just
+// resets the buffer plus truncates the backing file.
 package debuglog
 
 import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
-// Bounds of the ring buffer and subscriber delivery.
+// Disk + in-memory bounds.
 const (
-	// MaxEvents caps how many debug events are retained. Oldest are dropped
-	// first (ring buffer).
-	MaxEvents = 1000
+	// MaxEvents caps the in-memory ring fed to live subscribers. Older events
+	// past this cap are dropped from memory but remain on disk until the disk
+	// cap evicts them.
+	MaxEvents = 3000
+	// MaxDiskBytes caps the size of the on-disk JSONL file. When an append
+	// pushes the file past this, the oldest half is dropped (compaction) so
+	// the file stays bounded while preserving recent history.
+	MaxDiskBytes = 30 << 20 // 30 MiB
+	// compactionFraction is how much of the file is dropped when MaxDiskBytes
+	// is exceeded: 0.5 = keep the newest half. Fraction is applied to the
+	// line count, so a uniform event size keeps roughly the same byte size.
+	compactionFraction = 0.5
+
 	// MaxDetailLen is the rune budget for a sanitized detail string.
 	MaxDetailLen = 500
 	// maxSubscribers caps how many live WebSocket consumers the log pushes to.
@@ -27,7 +54,7 @@ const (
 	// subscriberBuf is the per-subscriber channel capacity.
 	subscriberBuf = 256
 	// subscriberDropLimit is how many times a subscriber may be dropped for
-	// being slow before it is disconnected (channel closed) to free the slot.
+	// being slow before its channel is closed to free the slot.
 	subscriberDropLimit = 1024
 	// redactInputCap bounds how much input Sanitize applies redaction to, so
 	// an oversized payload cannot stall the dispatch path with regex work.
@@ -36,20 +63,28 @@ const (
 	redactPasses = 3
 )
 
-// Direction values for DebugEvent.Direction.
+// Event class values for DebugEvent.Class.
 const (
-	DirIn      = "in"      // inbound frame from an EYE connection
-	DirOut     = "out"     // Center routed a command to a paired eye
+	ClassProtocol = "protocol"
+	ClassWatchdog = "watchdog"
+)
+
+// Direction values for DebugEvent.Direction (protocol class only).
+const (
+	DirIn     = "in"     // inbound frame from an EYE connection
+	DirOut    = "out"    // Center routed a command to a paired eye
 	DirCenter = "center" // Center-side result/receipt/timeout
 )
 
-// Kind values for DebugEvent.Kind.
+// Kind values for DebugEvent.Kind. The protocol class uses the first five;
+// the watchdog class always uses KindWatchdog.
 const (
-	KindFrame       = "frame"        // a raw inbound frame was observed
-	KindCommand     = "command"      // Center routed an outbound command
-	KindResult      = "result"       // a command's result/receipt/timeout
-	KindDebugInfo   = "debug_info"   // an inbound debug.info diagnostic message
-	KindVersionGate = "version_gate" // a register frame refused by the identity/version policy
+	KindFrame       = "frame"
+	KindCommand     = "command"
+	KindResult      = "result"
+	KindDebugInfo   = "debug_info"
+	KindVersionGate = "version_gate"
+	KindWatchdog    = "watchdog"
 )
 
 // Result values for DebugEvent.Result. ResultNone is the empty string.
@@ -59,29 +94,31 @@ const (
 	ResultFailure  = "failure"
 	ResultTimeout  = "timeout"
 	ResultNotFound = "not_found"
+	ResultSkipped  = "skipped"
 )
 
-// DebugEvent is one captured diagnostic observation. The JSON wire shape is
-// the exact contract the debug window web UI consumes; do not rename fields.
+// DebugEvent is one captured observation. The JSON wire shape is the exact
+// contract the debug console web UI consumes; do not rename fields.
 type DebugEvent struct {
 	ID        int64  `json:"id"`
 	TS        int64  `json:"ts"`
-	Direction string `json:"direction"` // in | out | center
-	Kind      string `json:"kind"`      // frame | command | result | debug_info
+	Class     string `json:"class"`     // protocol | watchdog
+	Direction string `json:"direction"` // in | out | center (protocol only)
+	Kind      string `json:"kind"`      // frame | command | result | debug_info | version_gate | watchdog
 	SessionID string `json:"sessionID"`
 	EyeID     string `json:"eyeID"`
 	Agent     string `json:"agent"`
 	Event     string `json:"event"`
 	Type      string `json:"type"`   // stable machine-readable semantic event type
-	Result    string `json:"result"` // "" | success | failure | timeout | not_found
-	Detail    string `json:"detail"` // semantic description, truncated + redacted
+	Result    string `json:"result"` // "" | success | failure | timeout | not_found | skipped
+	Detail    string `json:"detail"` // semantic description (sanitized for protocol, raw for watchdog)
 }
 
-// Type values for DebugEvent.Type. Each is a stable, machine-readable semantic
-// event type assigned at the capture site (never parsed from a payload). The
-// debug window filter consumes this closed set; add a constant here when a new
-// semantic event is introduced.
+// Type values for DebugEvent.Type. Each is a stable, machine-readable
+// semantic event type assigned at the capture site (never parsed from a
+// payload). The debug console filter consumes this closed set.
 const (
+	// Protocol class
 	TypeSessionActiveUser   = "session.active.user"
 	TypeSessionActiveTool   = "session.active.tool"
 	TypeSessionStop         = "session.stop"
@@ -109,6 +146,15 @@ const (
 	TypeToolBossStop        = "tool.boss_stop"
 	TypeConnOpen            = "conn.open"
 	TypeConnClosed          = "conn.closed"
+	TypeGateDenial          = "gate.denial"
+
+	// Watchdog class — see AppendDecision below.
+	TypeWatchdogPoll     = "watchdog.poll"
+	TypeWatchdogEnqueue  = "watchdog.enqueue"
+	TypeWatchdogEvict    = "watchdog.evict"
+	TypeWatchdogRemind   = "watchdog.remind"
+	TypeWatchdogProgress = "watchdog.progress"
+	TypeWatchdogError    = "watchdog.error"
 )
 
 // redactPatterns are applied in order. Pattern 1 redacts the common
@@ -172,59 +218,153 @@ type subscriber struct {
 	dropped int
 }
 
-// Log is the opt-in, bounded, sanitized debug capture store. Zero value is
-// usable after New; capture is disabled until Enable is called. All methods
-// are safe for concurrent use; Append never blocks on subscriber delivery.
+// DecisionRecorder is the watchdog-side hook for recording quiet-window
+// decisions into the unified debug log. agent is the caller label (e.g.
+// "opencode"); sessionID may be empty for global decisions.
+//
+// kind is one of: poll, poll_error, enqueue, evict, remind_sent,
+// remind_aborted, remind_send_failed, remind_skip, remind_sick,
+// progress_remind_sent, error. The kind is mapped to the closed set of
+// watchdog Type values inside AppendDecision.
+type DecisionRecorder interface {
+	AppendDecision(agent, sessionID, kind, text string)
+}
+
+// Log is the always-on, file-backed, sanitized debug capture store. A Log
+// loaded with New(path) immediately starts accepting events; there is no
+// Enable/Disable. All methods are safe for concurrent use.
 type Log struct {
-	mu      sync.Mutex
-	enabled bool
-	events  []DebugEvent // ring buffer of capacity MaxEvents
-	head    int          // index of the oldest retained event
-	count   int          // number of retained events
-	nextID  int64
+	mu     sync.Mutex
+	events []DebugEvent
+	head   int
+	count  int
+	nextID int64
+
+	path   string
+	writer *bufio.Writer
+	file   *os.File
+	size   int64
 
 	subsMu  sync.Mutex
 	subs    map[int]*subscriber
 	nextSub int
 }
 
-// New returns a disabled debug log with MaxEvents retention capacity.
-func New() *Log {
-	return &Log{
+// New returns a debug log ready to accept events. If path is non-empty and
+// writable, events are persisted as JSONL and survive restarts; otherwise the
+// log is in-memory only (suitable for tests). A missing or corrupt backing
+// file yields an empty store; persistence failures are logged to the returned
+// Log's optional errorSink rather than aborting startup.
+func New(path string) *Log {
+	return newWithErrorSink(path, nil)
+}
+
+// NewWithErrorSink is New plus a callback invoked when a persistence failure
+// happens (used by the center process to surface the error in its own log).
+// Tests pass nil so persistence failures are silent.
+func NewWithErrorSink(path string, errorSink func(error)) *Log {
+	return newWithErrorSink(path, errorSink)
+}
+
+func newWithErrorSink(path string, errorSink func(error)) *Log {
+	l := &Log{
 		events: make([]DebugEvent, MaxEvents),
 		subs:   make(map[int]*subscriber),
+		path:   path,
+	}
+	if path == "" {
+		return l
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		reportError(errorSink, fmt.Errorf("debuglog: mkdir %s: %w", filepath.Dir(path), err))
+		return l
+	}
+	if err := l.replayFromDisk(); err != nil {
+		reportError(errorSink, fmt.Errorf("debuglog: replay %s: %w", path, err))
+		// Recover by truncating any partial/corrupt state and starting fresh.
+		_ = os.Remove(path)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		reportError(errorSink, fmt.Errorf("debuglog: open %s: %w", path, err))
+		return l
+	}
+	l.file = f
+	l.writer = bufio.NewWriter(f)
+	if info, err := f.Stat(); err == nil {
+		l.size = info.Size()
+	}
+	return l
+}
+
+func reportError(sink func(error), err error) {
+	if sink == nil || err == nil {
+		return
+	}
+	sink(err)
+}
+
+// replayFromDisk reads the backing JSONL file line-by-line and rebuilds the
+// in-memory ring (newest MaxEvents). It survives malformed lines by skipping
+// them so a single bad write never poisons the whole log.
+func (l *Log) replayFromDisk() error {
+	f, err := os.Open(l.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20) // up to 1 MiB per line
+	var tmp []DebugEvent
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		var e DebugEvent
+		if json.Unmarshal(line, &e) != nil {
+			continue
+		}
+		tmp = append(tmp, e)
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	if len(tmp) > MaxEvents {
+		tmp = tmp[len(tmp)-MaxEvents:]
+	}
+	for _, e := range tmp {
+		l.appendToRing(e)
+		if e.ID >= l.nextID {
+			l.nextID = e.ID
+		}
+	}
+	return nil
+}
+
+// appendToRing inserts e into the in-memory ring buffer. Caller must hold
+// l.mu or be the initial-replay path (single-threaded).
+func (l *Log) appendToRing(e DebugEvent) {
+	if l.count < len(l.events) {
+		l.events[(l.head+l.count)%len(l.events)] = e
+		l.count++
+	} else {
+		l.events[l.head] = e
+		l.head = (l.head + 1) % len(l.events)
 	}
 }
 
-// Enable turns on capture: subsequent Appends are retained and delivered.
-func (l *Log) Enable() {
-	l.mu.Lock()
-	l.enabled = true
-	l.mu.Unlock()
-}
-
-// Disable turns off capture: subsequent Appends are no-ops. Already retained
-// events stay readable via List until Clear.
-func (l *Log) Disable() {
-	l.mu.Lock()
-	l.enabled = false
-	l.mu.Unlock()
-}
-
-// Enabled reports whether capture is currently on.
-func (l *Log) Enabled() bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.enabled
-}
-
-// Append records one event. Sanitization is enforced at this boundary — every
-// payload-derived field is truncated and detail is redacted+truncated, so a
-// raw secret can never be retained even if a caller forgets to pre-sanitize.
-// When capture is disabled Append is a no-op (no retention, no delivery).
-// Broadcast to subscribers is non-blocking; a slow subscriber's events are
-// dropped and, past a threshold, that subscriber is disconnected.
+// Append records one protocol-class event. Sanitization is enforced at this
+// boundary: every payload-derived field is truncated and Detail is
+// redacted+truncated, so a raw secret can never be retained even if the
+// caller forgets to pre-sanitize. Broadcast to subscribers is non-blocking;
+// a slow subscriber's events are dropped and, past a threshold, that
+// subscriber is disconnected.
 func (l *Log) Append(e DebugEvent) {
+	e.Class = ClassProtocol
 	e.SessionID = truncateRunes(e.SessionID, 200)
 	e.EyeID = truncateRunes(e.EyeID, 200)
 	e.Agent = truncateRunes(e.Agent, 100)
@@ -233,23 +373,213 @@ func (l *Log) Append(e DebugEvent) {
 	e.Result = truncateRunes(e.Result, 32)
 	e.Detail = Sanitize(e.Detail)
 
-	l.mu.Lock()
-	if !l.enabled {
-		l.mu.Unlock()
-		return
+	l.commit(e)
+}
+
+// AppendDecision records one watchdog-class decision (poll/evict/remind/
+// progress/error). Sanitization is intentionally skipped because these
+// events legitimately carry user-message previews and tool output text.
+// The kind string is mapped to a closed set of watchdog Type values.
+func (l *Log) AppendDecision(agent, sessionID, kind, text string) {
+	typ, result := watchdogTypeAndResult(kind)
+	e := DebugEvent{
+		Class:     ClassWatchdog,
+		Kind:      KindWatchdog,
+		SessionID: truncateRunes(sessionID, 200),
+		Agent:     truncateRunes(agent, 100),
+		Event:     truncateRunes(kind, 64),
+		Type:      typ,
+		Result:    result,
+		Detail:    truncateRunes(text, MaxDetailLen),
 	}
+	l.commit(e)
+}
+
+// watchdogTypeAndResult maps the legacy runtime decision kind to a closed
+// (Type, Result) pair. Unknown kinds collapse to TypeWatchdogError so an
+// accidentally misspelled decision still shows up with a recognisable type
+// rather than a blank row.
+func watchdogTypeAndResult(kind string) (string, string) {
+	switch kind {
+	case "poll":
+		return TypeWatchdogPoll, ResultSuccess
+	case "poll_error":
+		return TypeWatchdogPoll, ResultFailure
+	case "enqueue":
+		return TypeWatchdogEnqueue, ""
+	case "evict":
+		return TypeWatchdogEvict, ""
+	case "remind_sent":
+		return TypeWatchdogRemind, ResultSuccess
+	case "remind_aborted":
+		return TypeWatchdogRemind, ResultFailure
+	case "remind_send_failed":
+		return TypeWatchdogRemind, ResultFailure
+	case "remind_skip":
+		return TypeWatchdogRemind, ResultSkipped
+	case "remind_sick":
+		return TypeWatchdogRemind, ResultSkipped
+	case "progress_remind_sent":
+		return TypeWatchdogProgress, ResultSuccess
+	case "error":
+		return TypeWatchdogError, ResultFailure
+	default:
+		return TypeWatchdogError, ""
+	}
+}
+
+// commit assigns the next ID, writes the event to the in-memory ring, persists
+// to disk, and broadcasts to subscribers.
+func (l *Log) commit(e DebugEvent) {
+	l.mu.Lock()
 	l.nextID++
 	e.ID = l.nextID
-	if l.count < len(l.events) {
-		l.events[(l.head+l.count)%len(l.events)] = e
-		l.count++
-	} else {
-		l.events[l.head] = e
-		l.head = (l.head + 1) % len(l.events)
-	}
+	l.appendToRing(e)
+	persistLine := l.persistLocked(e)
 	l.mu.Unlock()
 
+	if persistLine != "" {
+		if err := l.writeLine(persistLine); err != nil {
+			l.compactOnError(err)
+		}
+	}
 	l.broadcast(e)
+}
+
+// persistLocked returns the JSON line to write to disk for e. Caller holds
+// l.mu. Returns "" when no disk persistence is configured.
+func (l *Log) persistLocked(e DebugEvent) string {
+	if l.path == "" {
+		return ""
+	}
+	body, err := json.Marshal(e)
+	if err != nil {
+		return ""
+	}
+	return string(body) + "\n"
+}
+
+// writeLine appends one JSONL line, flushing the bufio writer. If the file
+// exceeds MaxDiskBytes after the write, compaction runs.
+func (l *Log) writeLine(line string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.writer == nil || l.file == nil {
+		return nil
+	}
+	if _, err := l.writer.WriteString(line); err != nil {
+		return err
+	}
+	if err := l.writer.Flush(); err != nil {
+		return err
+	}
+	l.size += int64(len(line))
+	if l.size > MaxDiskBytes {
+		return l.compactLocked()
+	}
+	return nil
+}
+
+// compactOnError runs after a write failure (which usually means the file is
+// gone or unwritable). Drop the writer; the next startup will recover by
+// reopening the file.
+func (l *Log) compactOnError(_ error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closeLocked()
+}
+
+// compactLocked drops the oldest compactionFraction of lines so the file
+// stays bounded while preserving recent history. Caller must hold l.mu.
+func (l *Log) compactLocked() error {
+	if l.file == nil {
+		return nil
+	}
+	// Close the writer so we can re-open the file fresh after rewrite.
+	l.closeLocked()
+	tmp := l.path + ".compact"
+	in, err := os.Open(l.path)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	var lines []string
+	for scanner.Scan() {
+		lines = append(lines, scanner.Text())
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	keep := len(lines) - int(float64(len(lines))*compactionFraction)
+	if keep < 1 {
+		keep = 1
+	}
+	start := len(lines) - keep
+	w := bufio.NewWriter(out)
+	for _, line := range lines[start:] {
+		if _, err := w.WriteString(line + "\n"); err != nil {
+			return err
+		}
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, l.path); err != nil {
+		return err
+	}
+	info, err := os.Stat(l.path)
+	if err != nil {
+		return err
+	}
+	l.size = info.Size()
+	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	l.file = f
+	l.writer = bufio.NewWriter(f)
+	return nil
+}
+
+// closeLocked closes the writer and file. Caller must hold l.mu.
+func (l *Log) closeLocked() {
+	if l.writer != nil {
+		_ = l.writer.Flush()
+		l.writer = nil
+	}
+	if l.file != nil {
+		_ = l.file.Close()
+		l.file = nil
+	}
+}
+
+// Close flushes and closes the backing file. Safe to call multiple times.
+func (l *Log) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.writer == nil && l.file == nil {
+		return nil
+	}
+	if l.writer != nil {
+		_ = l.writer.Flush()
+	}
+	var err error
+	if l.file != nil {
+		err = l.file.Close()
+	}
+	l.writer = nil
+	l.file = nil
+	return err
 }
 
 // broadcast delivers e to every subscriber with a non-blocking send. A full
@@ -271,7 +601,7 @@ func (l *Log) broadcast(e DebugEvent) {
 	}
 }
 
-// List returns a snapshot of the retained events, newest first, capped at
+// List returns a snapshot of the in-memory ring, newest first, capped at
 // limit when limit > 0. The returned slice is never nil.
 func (l *Log) List(limit int) []DebugEvent {
 	l.mu.Lock()
@@ -290,19 +620,59 @@ func (l *Log) List(limit int) []DebugEvent {
 	return out
 }
 
-// Clear drops every retained event. The enabled state is preserved.
-func (l *Log) Clear() {
-	l.mu.Lock()
-	l.head = 0
-	l.count = 0
-	l.mu.Unlock()
+// Filter options restrict List. Empty values disable a filter. class is
+// "protocol" or "watchdog" (empty = both); agent and sessionID are exact
+// matches against DebugEvent.Agent / DebugEvent.SessionID.
+type Filter struct {
+	Class     string
+	Agent     string
+	SessionID string
 }
 
-// Subscribe registers a bounded channel that receives every event delivered
-// while capture is enabled. The returned unsubscribe must be called when the
-// consumer is done. When the subscriber limit is reached, nil is returned so
-// the caller can reject the connection. The channel is closed by the log only
-// when a slow subscriber is dropped.
+// ListFiltered returns the in-memory ring newest-first filtered by f and
+// capped at limit when limit > 0.
+func (l *Log) ListFiltered(f Filter, limit int) []DebugEvent {
+	all := l.List(0)
+	out := all[:0]
+	for _, e := range all {
+		if f.Class != "" && e.Class != f.Class {
+			continue
+		}
+		if f.Agent != "" && e.Agent != f.Agent {
+			continue
+		}
+		if f.SessionID != "" && e.SessionID != f.SessionID {
+			continue
+		}
+		out = append(out, e)
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+// Clear drops every retained event and truncates the backing file so a
+// later List returns empty even across restarts.
+func (l *Log) Clear() {
+	l.mu.Lock()
+	path := l.path
+	l.head = 0
+	l.count = 0
+	l.path = ""
+	l.size = 0
+	l.closeLocked()
+	l.mu.Unlock()
+	if path != "" {
+		_ = os.Remove(path)
+	}
+}
+
+// Subscribe registers a bounded channel that receives every event committed
+// while the subscriber is attached. The returned unsubscribe must be called
+// when the consumer is done. When the subscriber limit is reached, nil is
+// returned so the caller can reject the connection. The channel is closed by
+// the log only when a slow subscriber is dropped.
 func (l *Log) Subscribe() (<-chan DebugEvent, func()) {
 	l.subsMu.Lock()
 	defer l.subsMu.Unlock()
@@ -324,5 +694,7 @@ func (l *Log) Subscribe() (<-chan DebugEvent, func()) {
 	return ch, unsub
 }
 
-// sanitize helpers used by tests and callers.
+// Compile-time guard.
 var _ = strings.TrimSpace
+var _ io.Reader = (*os.File)(nil)
+var _ = time.Now

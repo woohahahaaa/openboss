@@ -1,14 +1,18 @@
 package debuglog
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-// TestSanitize_redactsCredentialsAndTokens pins the Debug.md §8 privacy
-// boundary: token/cookie/authorization/secret patterns and bare Bearer/JWT
-// values are replaced with REDACTED and can never survive into the log.
+// TestSanitize_redactsCredentialsAndTokens pins the privacy boundary:
+// token/cookie/authorization/secret patterns and bare Bearer/JWT values are
+// replaced with REDACTED and can never survive into the log.
 func TestSanitize_redactsCredentialsAndTokens(t *testing.T) {
 	cases := []struct{ in, secret string }{
 		{"Authorization: Bearer sk-abc123def456", "sk-abc123def456"},
@@ -32,9 +36,6 @@ func TestSanitize_redactsCredentialsAndTokens(t *testing.T) {
 	}
 }
 
-// TestSanitize_redactsBeforeTruncation pins the ordering guarantee: a secret
-// straddling the truncation boundary is redacted first, so cutting the string
-// can never expose it.
 func TestSanitize_redactsBeforeTruncation(t *testing.T) {
 	secret := "token=THE-SECRET-VALUE"
 	in := secret + strings.Repeat("x", MaxDetailLen*2)
@@ -47,9 +48,6 @@ func TestSanitize_redactsBeforeTruncation(t *testing.T) {
 	}
 }
 
-// TestSanitize_capsOversizedInputBeforeRedaction pins the bounded-cost rule:
-// an oversized payload is cut before any regex work, so a secret hidden past
-// the input cap is dropped rather than processed.
 func TestSanitize_capsOversizedInputBeforeRedaction(t *testing.T) {
 	secret := "Authorization: Bearer tail-secret-xyz"
 	in := strings.Repeat("a", redactInputCap) + secret
@@ -62,7 +60,6 @@ func TestSanitize_capsOversizedInputBeforeRedaction(t *testing.T) {
 	}
 }
 
-// TestSanitize_truncatesDetailToMaxDetailLen pins the bounded-detail rule.
 func TestSanitize_truncatesDetailToMaxDetailLen(t *testing.T) {
 	out := Sanitize(strings.Repeat("a", MaxDetailLen+100))
 	if runes := len([]rune(out)); runes > MaxDetailLen+1 {
@@ -73,36 +70,18 @@ func TestSanitize_truncatesDetailToMaxDetailLen(t *testing.T) {
 	}
 }
 
-// TestEnableDisable_captureSemantics pins the opt-in contract: a fresh log is
-// disabled, disabled appends are dropped, enabling turns retention on, and
-// disabling stops it while keeping already-retained events readable.
-func TestEnableDisable_captureSemantics(t *testing.T) {
-	l := New()
-	if l.Enabled() {
-		t.Fatal("new log must start disabled")
-	}
-	l.Append(DebugEvent{Event: "dropped"})
-	if got := len(l.List(0)); got != 0 {
-		t.Fatalf("disabled append retained %d events", got)
-	}
-	l.Enable()
+// TestAppend_isAlwaysOn pins that a fresh log has no Enable/Disable switch:
+// Append on a brand-new store retains the event immediately.
+func TestAppend_isAlwaysOn(t *testing.T) {
+	l := New("")
 	l.Append(DebugEvent{Event: "kept"})
-	l.Disable()
-	l.Append(DebugEvent{Event: "dropped-again"})
-	if l.Enabled() {
-		t.Fatal("Disable must turn capture off")
-	}
-	events := l.List(0)
-	if len(events) != 1 || events[0].Event != "kept" {
-		t.Fatalf("events = %+v, want [kept]", events)
+	if got := len(l.List(0)); got != 1 {
+		t.Fatalf("new log dropped event: %d events, want 1", got)
 	}
 }
 
-// TestAppend_ringBufferBounded pins the MaxEvents cap: beyond it the oldest
-// events are dropped first and the newest survive.
 func TestAppend_ringBufferBounded(t *testing.T) {
-	l := New()
-	l.Enable()
+	l := New("")
 	n := MaxEvents + 250
 	for i := 0; i < n; i++ {
 		l.Append(DebugEvent{Event: fmt.Sprintf("e%d", i)})
@@ -119,10 +98,8 @@ func TestAppend_ringBufferBounded(t *testing.T) {
 	}
 }
 
-// TestList_limitAndOrder pins List's newest-first order and the limit cap.
 func TestList_limitAndOrder(t *testing.T) {
-	l := New()
-	l.Enable()
+	l := New("")
 	for i := 1; i <= 5; i++ {
 		l.Append(DebugEvent{Event: fmt.Sprintf("e%d", i)})
 	}
@@ -136,11 +113,11 @@ func TestList_limitAndOrder(t *testing.T) {
 	}
 }
 
-// TestAppend_sanitizesAtBoundary pins that payload-derived fields are
-// truncated and detail redacted even when the caller passes a raw secret.
-func TestAppend_sanitizesAtBoundary(t *testing.T) {
-	l := New()
-	l.Enable()
+// TestAppend_protocolClass_sanitizesAtBoundary pins that payload-derived
+// fields are truncated and detail redacted for protocol class, even when
+// the caller passes a raw secret.
+func TestAppend_protocolClass_sanitizesAtBoundary(t *testing.T) {
+	l := New("")
 	l.Append(DebugEvent{
 		SessionID: strings.Repeat("s", 500),
 		Type:      strings.Repeat("t", 100),
@@ -150,23 +127,288 @@ func TestAppend_sanitizesAtBoundary(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("events = %+v", events)
 	}
-	if strings.Contains(events[0].Detail, "super-secret-raw") {
-		t.Fatalf("raw secret retained: %q", events[0].Detail)
+	e := events[0]
+	if e.Class != ClassProtocol {
+		t.Fatalf("class = %q, want %q", e.Class, ClassProtocol)
 	}
-	// truncateRunes keeps max runes plus a trailing ellipsis.
-	if runes := len([]rune(events[0].SessionID)); runes > 201 {
+	if strings.Contains(e.Detail, "super-secret-raw") {
+		t.Fatalf("raw secret retained: %q", e.Detail)
+	}
+	if runes := len([]rune(e.SessionID)); runes > 201 {
 		t.Fatalf("sessionID not truncated: %d runes", runes)
 	}
-	if runes := len([]rune(events[0].Type)); runes > 65 {
+	if runes := len([]rune(e.Type)); runes > 65 {
 		t.Fatalf("type not truncated: %d runes", runes)
+	}
+}
+
+// TestAppendDecision_watchdogClass_skipsSanitization pins the asymmetric
+// contract: watchdog-class events keep their raw detail (because user
+// message previews and tool output may legitimately appear) and are tagged
+// with the watchdog class and kind.
+func TestAppendDecision_watchdogClass_skipsSanitization(t *testing.T) {
+	l := New("")
+	l.AppendDecision("opencode", "S1", "remind_sent", "count=3 limit=10, user said: token=should-NOT-be-redacted")
+	events := l.List(0)
+	if len(events) != 1 {
+		t.Fatalf("events = %+v", events)
+	}
+	e := events[0]
+	if e.Class != ClassWatchdog {
+		t.Fatalf("class = %q, want %q", e.Class, ClassWatchdog)
+	}
+	if e.Kind != KindWatchdog {
+		t.Fatalf("kind = %q, want %q", e.Kind, KindWatchdog)
+	}
+	if e.Type != TypeWatchdogRemind || e.Result != ResultSuccess {
+		t.Fatalf("type/result = %q/%q, want %q/%q", e.Type, e.Result, TypeWatchdogRemind, ResultSuccess)
+	}
+	if !strings.Contains(e.Detail, "token=should-NOT-be-redacted") {
+		t.Fatalf("watchdog detail was sanitized: %q", e.Detail)
+	}
+}
+
+// TestAppendDecision_kindMapping pins the closed (kind -> type, result) map
+// for every legacy runtime decision kind.
+func TestAppendDecision_kindMapping(t *testing.T) {
+	cases := []struct {
+		kind   string
+		wantTp string
+		wantRe string
+	}{
+		{"poll", TypeWatchdogPoll, ResultSuccess},
+		{"poll_error", TypeWatchdogPoll, ResultFailure},
+		{"enqueue", TypeWatchdogEnqueue, ""},
+		{"evict", TypeWatchdogEvict, ""},
+		{"remind_sent", TypeWatchdogRemind, ResultSuccess},
+		{"remind_aborted", TypeWatchdogRemind, ResultFailure},
+		{"remind_send_failed", TypeWatchdogRemind, ResultFailure},
+		{"remind_skip", TypeWatchdogRemind, ResultSkipped},
+		{"remind_sick", TypeWatchdogRemind, ResultSkipped},
+		{"progress_remind_sent", TypeWatchdogProgress, ResultSuccess},
+		{"error", TypeWatchdogError, ResultFailure},
+	}
+	for _, c := range cases {
+		gotTp, gotRe := watchdogTypeAndResult(c.kind)
+		if gotTp != c.wantTp || gotRe != c.wantRe {
+			t.Errorf("kind %q -> (%q, %q), want (%q, %q)", c.kind, gotTp, gotRe, c.wantTp, c.wantRe)
+		}
+	}
+	// Unknown kinds collapse to watchdog.error so they remain visible.
+	if tp, re := watchdogTypeAndResult("never-seen-kind"); tp != TypeWatchdogError || re != "" {
+		t.Errorf("unknown kind -> (%q, %q), want (%q, \"\")", tp, re, TypeWatchdogError)
+	}
+}
+
+// TestListFiltered_byClassAgentSession pins the filter contract: each
+// non-empty filter is an exact match; empty disables that filter.
+func TestListFiltered_byClassAgentSession(t *testing.T) {
+	l := New("")
+	l.Append(DebugEvent{Class: ClassProtocol, Agent: "opencode", SessionID: "S1", Event: "frame1"})
+	l.Append(DebugEvent{Class: ClassProtocol, Agent: "openclaw", SessionID: "S2", Event: "frame2"})
+	l.AppendDecision("opencode", "S1", "remind_sent", "ok")
+
+	all := l.ListFiltered(Filter{}, 0)
+	if len(all) != 3 {
+		t.Fatalf("no-filter list = %d, want 3", len(all))
+	}
+
+	onlyProtocol := l.ListFiltered(Filter{Class: ClassProtocol}, 0)
+	if len(onlyProtocol) != 2 {
+		t.Fatalf("class=protocol list = %d, want 2", len(onlyProtocol))
+	}
+
+	onlyWatchdog := l.ListFiltered(Filter{Class: ClassWatchdog}, 0)
+	if len(onlyWatchdog) != 1 {
+		t.Fatalf("class=watchdog list = %d, want 1", len(onlyWatchdog))
+	}
+
+	byAgent := l.ListFiltered(Filter{Agent: "opencode"}, 0)
+	if len(byAgent) != 2 {
+		t.Fatalf("agent=opencode list = %d, want 2", len(byAgent))
+	}
+
+	bySession := l.ListFiltered(Filter{SessionID: "S1"}, 0)
+	if len(bySession) != 2 {
+		t.Fatalf("sessionID=S1 list = %d, want 2", len(bySession))
+	}
+
+	combined := l.ListFiltered(Filter{Class: ClassProtocol, Agent: "openclaw"}, 0)
+	if len(combined) != 1 || combined[0].Event != "frame2" {
+		t.Fatalf("class+agent filter list = %+v, want [frame2]", combined)
+	}
+
+	limited := l.ListFiltered(Filter{}, 1)
+	if len(limited) != 1 {
+		t.Fatalf("limit=1 list = %d, want 1", len(limited))
+	}
+}
+
+// TestDiskPersistence_survivesRestart pins the always-on durable contract:
+// events written before close must be readable after a fresh New() against
+// the same path. Backing file is JSONL, one DebugEvent per line.
+func TestDiskPersistence_survivesRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "debug.log.jsonl")
+	l := New(path)
+	l.Append(DebugEvent{Event: "frame", Detail: "alpha"})
+	l.AppendDecision("opencode", "S1", "remind_sent", "beta")
+	if err := l.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	reloaded := New(path)
+	events := reloaded.List(0)
+	if len(events) != 2 {
+		t.Fatalf("reloaded events = %d, want 2", len(events))
+	}
+	// Newest first: watchdog decision then protocol frame.
+	if events[0].Class != ClassWatchdog || events[0].Detail != "beta" {
+		t.Fatalf("newest reloaded = %+v, want watchdog/beta", events[0])
+	}
+	if events[1].Class != ClassProtocol || events[1].Event != "frame" {
+		t.Fatalf("oldest reloaded = %+v, want protocol/frame", events[1])
+	}
+	// nextID continues across restart so subsequent events get fresh ids.
+	more := reloaded.List(0)
+	lastID := more[0].ID
+	reloaded.Append(DebugEvent{Event: "next"})
+	if id := reloaded.List(0)[0].ID; id != lastID+1 {
+		t.Fatalf("next id = %d, want %d (continuation)", id, lastID+1)
+	}
+	if err := reloaded.Close(); err != nil {
+		t.Fatalf("close reload: %v", err)
+	}
+}
+
+// TestDiskPersistence_compactsWhenOverCap pins the bounded-disk contract:
+// when the file grows past MaxDiskBytes the oldest compactionFraction of
+// lines is dropped on the next append.
+func TestDiskPersistence_compactsWhenOverCap(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "debug.log.jsonl")
+	l := New(path)
+	// Each line is roughly 200 bytes (an Event with a moderately long
+	// Detail); MaxDiskBytes/200 * 2 lines guarantees we cross the cap.
+	target := (MaxDiskBytes / 200) * 2
+	for i := 0; i < target; i++ {
+		l.Append(DebugEvent{
+			Event:  fmt.Sprintf("e%05d", i),
+			Detail: strings.Repeat("x", 100),
+		})
+	}
+	if err := l.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if info.Size() > MaxDiskBytes {
+		t.Fatalf("file size %d exceeds MaxDiskBytes %d (compaction did not run)", info.Size(), MaxDiskBytes)
+	}
+	// Reload and confirm the newest line survived.
+	reloaded := New(path)
+	events := reloaded.List(0)
+	if len(events) == 0 {
+		t.Fatal("reloaded events empty after compaction")
+	}
+	if events[0].Event != fmt.Sprintf("e%05d", target-1) {
+		t.Fatalf("newest event after compaction = %q, want e%05d", events[0].Event, target-1)
+	}
+	if err := reloaded.Close(); err != nil {
+		t.Fatalf("close reload: %v", err)
+	}
+}
+
+// TestDiskPersistence_reloadsAreTolerantToBadLines pins the replay recovery:
+// a single malformed line in the file must not poison the whole replay.
+func TestDiskPersistence_reloadsAreTolerantToBadLines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "debug.log.jsonl")
+	if err := os.WriteFile(path, []byte(`{"id":1,"class":"protocol","event":"ok"}`+"\n"+`this is not json`+"\n"+`{"id":2,"class":"watchdog","event":"ok2"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l := New(path)
+	events := l.List(0)
+	if len(events) != 2 {
+		t.Fatalf("events = %d, want 2 (malformed line skipped)", len(events))
+	}
+	if events[0].ID != 2 || events[1].ID != 1 {
+		t.Fatalf("ids = [%d %d], want [2 1]", events[0].ID, events[1].ID)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+}
+
+// TestClear_truncatesFileAndMemory pins that Clear wipes both the in-memory
+// ring and the on-disk file so a later List returns empty even across
+// restarts.
+func TestClear_truncatesFileAndMemory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "debug.log.jsonl")
+	l := New(path)
+	l.Append(DebugEvent{Event: "frame"})
+	l.AppendDecision("opencode", "S1", "remind_sent", "ok")
+	l.Clear()
+	if events := l.List(0); len(events) != 0 {
+		t.Fatalf("events after Clear = %d, want 0", len(events))
+	}
+	if err := l.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("file still exists after Clear: %v", err)
+	}
+}
+
+// TestSubscribe_streamsLiveEvents pins that the subscriber channel receives
+// every committed event regardless of class.
+func TestSubscribe_streamsLiveEvents(t *testing.T) {
+	l := New("")
+	ch, unsub := l.Subscribe()
+	defer unsub()
+	l.Append(DebugEvent{Event: "frame", Detail: "one"})
+	l.AppendDecision("opencode", "S1", "remind_sent", "two")
+	deadline := time.After(2 * time.Second)
+	got := 0
+	for got < 2 {
+		select {
+		case e := <-ch:
+			if e.Event == "" {
+				t.Fatalf("got empty event: %+v", e)
+			}
+			got++
+		case <-deadline:
+			t.Fatalf("timeout: got %d/2 events", got)
+		}
+	}
+}
+
+func TestTypeEnumeration_isClosedAndUnique(t *testing.T) {
+	types := []string{
+		TypeSessionActiveUser, TypeSessionActiveTool, TypeSessionStop, TypeSessionAbort,
+		TypeSessionIdle, TypeSessionDeleted, TypeSessionCommand, TypeSessionInfo,
+		TypeSessionNotice, TypeSessionWaitingDecision, TypeFrameHeartbeat, TypeFrameRegister,
+		TypeFrameUnregister, TypeCmdSendMessage, TypeCmdAbort, TypeCmdOCSessionGet,
+		TypeResultOk, TypeResultError, TypeResultTimeout, TypeResultNotFound, TypeResultSkipped,
+		TypeDebugInfo, TypeVersionGate, TypeToolBoss, TypeToolBossStop, TypeConnOpen, TypeConnClosed,
+		TypeGateDenial, TypeWatchdogPoll, TypeWatchdogEnqueue, TypeWatchdogEvict,
+		TypeWatchdogRemind, TypeWatchdogProgress, TypeWatchdogError,
+	}
+	seen := make(map[string]bool, len(types))
+	for _, tt := range types {
+		if tt == "" {
+			t.Fatal("empty type constant in the closed set")
+		}
+		if seen[tt] {
+			t.Fatalf("duplicate type constant %q", tt)
+		}
+		seen[tt] = true
 	}
 }
 
 // TestAppend_retainsType pins that the semantic event type survives the
 // capture boundary and round-trips through List.
 func TestAppend_retainsType(t *testing.T) {
-	l := New()
-	l.Enable()
+	l := New("")
 	l.Append(DebugEvent{Type: TypeSessionActiveUser, Event: "event.active"})
 	l.Append(DebugEvent{Type: TypeCmdSendMessage, Event: "send.message"})
 	l.Append(DebugEvent{})
@@ -178,31 +420,36 @@ func TestAppend_retainsType(t *testing.T) {
 		t.Fatalf("types = [%q %q %q], want [session.active.user cmd.send_message \"\"]",
 			events[2].Type, events[1].Type, events[0].Type)
 	}
+	for _, e := range events {
+		if e.Class != ClassProtocol {
+			t.Fatalf("protocol Append produced non-protocol class: %+v", e)
+		}
+	}
 }
 
-// TestTypeEnumeration_isClosedAndUnique pins the closed event-type set: every
-// constant is non-empty, unique, and dot-namespaced so the web filter options
-// stay stable.
-func TestTypeEnumeration_isClosedAndUnique(t *testing.T) {
-	types := []string{
-		TypeSessionActiveUser, TypeSessionActiveTool, TypeSessionStop, TypeSessionAbort,
-		TypeSessionIdle, TypeSessionDeleted, TypeSessionCommand, TypeSessionInfo,
-		TypeSessionNotice, TypeSessionWaitingDecision, TypeFrameHeartbeat, TypeFrameRegister,
-		TypeFrameUnregister, TypeCmdSendMessage, TypeCmdAbort, TypeCmdOCSessionGet,
-		TypeResultOk, TypeResultError, TypeResultTimeout, TypeResultNotFound, TypeResultSkipped,
-		TypeDebugInfo, TypeVersionGate, TypeToolBoss, TypeToolBossStop, TypeConnOpen, TypeConnClosed,
+// TestAppendDecision_wireShape pins the on-disk JSON shape for a watchdog
+// event so the web UI's TypeScript interface stays in lock-step.
+func TestAppendDecision_wireShape(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "debug.log.jsonl")
+	l := New(path)
+	l.AppendDecision("opencode", "S1", "remind_sent", "ok")
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
 	}
-	seen := make(map[string]bool, len(types))
-	for _, tt := range types {
-		if tt == "" {
-			t.Fatal("empty type constant in the closed set")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(raw))), &got); err != nil {
+		t.Fatalf("line is not valid JSON: %v", err)
+	}
+	for _, key := range []string{"id", "ts", "class", "kind", "sessionID", "agent", "event", "type", "result", "detail"} {
+		if _, ok := got[key]; !ok {
+			t.Errorf("missing key %q in on-disk event: %v", key, got)
 		}
-		if strings.Count(tt, ".") < 1 && tt != "version_gate" {
-			t.Fatalf("type %q is not dot-namespaced", tt)
-		}
-		if seen[tt] {
-			t.Fatalf("duplicate type constant %q", tt)
-		}
-		seen[tt] = true
+	}
+	if got["class"] != ClassWatchdog || got["kind"] != KindWatchdog || got["type"] != TypeWatchdogRemind {
+		t.Errorf("unexpected class/kind/type: %v", got)
 	}
 }

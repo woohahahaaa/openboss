@@ -1,8 +1,10 @@
-// Debug-window endpoints (EYE/Debug.md): opt-in, bounded, sanitized capture of
-// inbound EYE frames and Center command/result decisions, exposed as
-// REST plus a live WebSocket stream for the debug window UI. Everything is
-// observational: capture is disabled by default and enabling it never changes
-// business handling.
+// Debug-window endpoints (EYE/Debug.md): always-on, bounded, sanitized
+// capture of EYE↔Center protocol traffic and Center watchdog decisions,
+// exposed as REST plus a live WebSocket stream for the debug console UI.
+// Capture is permanent; there is no enable/disable switch. Filtering is
+// purely a read-side concern so the same store serves the live console,
+// a watchdog-only view, and a per-session drilldown without any extra
+// configuration.
 package app
 
 import (
@@ -18,52 +20,41 @@ import (
 // registerDebugHandlers wires the debug-window endpoints onto the center
 // server's mux:
 //
-//	GET  /api/debug/events?limit=N -> {"enabled":bool,"events":[...DebugEvent]}
-//	POST /api/debug/enable         -> {"enabled":true}
-//	POST /api/debug/disable        -> {"enabled":false}
-//	WS   /api/debug/stream         -> one DebugEvent JSON object per message
+//	GET  /api/debug/events?limit=N&class=...&agent=...&sessionID=... -> {"events":[...]}
+//	DELETE /api/debug/events                                         -> {"ok":true}
+//	WS    /api/debug/stream                                          -> one DebugEvent JSON per message
 func registerDebugHandlers(ws *wsserver.Server, l *debuglog.Log) {
 	ws.RegisterHandler("/api/debug/events", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
 		w.Header().Set("Content-Type", "application/json")
-		limit := 0
-		if raw := r.URL.Query().Get("limit"); raw != "" {
-			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-				limit = n
+		switch r.Method {
+		case http.MethodGet:
+			limit := 0
+			if raw := r.URL.Query().Get("limit"); raw != "" {
+				if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+					limit = n
+				}
 			}
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"enabled": l.Enabled(),
-			"events":  l.List(limit),
-		})
-	})
-	ws.RegisterHandler("/api/debug/enable", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
+			filt := debuglog.Filter{
+				Class:     r.URL.Query().Get("class"),
+				Agent:     r.URL.Query().Get("agent"),
+				SessionID: r.URL.Query().Get("sessionID"),
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"events": l.ListFiltered(filt, limit),
+			})
+		case http.MethodDelete:
+			l.Clear()
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
 		}
-		l.Enable()
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"enabled":true}`))
-	})
-	ws.RegisterHandler("/api/debug/disable", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		l.Disable()
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"enabled":false}`))
 	})
 	ws.RegisterHandler("/api/debug/stream", debugStreamHandler(l))
 }
 
-// debugStreamHandler upgrades /api/debug/stream to a WebSocket that pushes one
-// DebugEvent JSON object per message (subscribe at connect, matching the
-// opt-in capture: only events appended while capture is enabled are pushed).
+// debugStreamHandler upgrades /api/debug/stream to a WebSocket that pushes
+// one DebugEvent JSON object per message. Capture is permanent, so the
+// stream is live from the moment the client connects.
 func debugStreamHandler(l *debuglog.Log) http.HandlerFunc {
 	upgrader := websocket.Upgrader{
 		CheckOrigin: func(*http.Request) bool { return true },

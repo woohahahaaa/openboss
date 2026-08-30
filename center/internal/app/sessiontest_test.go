@@ -4,12 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/woohahahaaa/wogo/center/internal/activitylog"
-	"github.com/woohahahaaa/wogo/center/internal/runtime"
 )
 
 func TestEventLogClear_removes_only_target_and_preserves_next_id(t *testing.T) {

@@ -757,8 +757,8 @@ import { homedir as homedir4 } from "node:os";
 import { dirname, join as join4 } from "node:path";
 async function createEyeRegistrationIdentity(groupingMode) {
   const hostID = await readOrCreateHostID();
-  const eyePID = process.pid;
-  const eyeStartedAtMs = Date.now() - Math.floor(process.uptime() * 1000);
+  const eyePID = 0;
+  const eyeStartedAtMs = 0;
   return {
     hostID,
     groupingMode,
