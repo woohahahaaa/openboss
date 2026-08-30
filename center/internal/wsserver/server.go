@@ -250,8 +250,15 @@ type Server struct {
 	// eyes run in-process inside the agent) that the poller and other
 	// subsystems should target, keyed by agent. 0 means no selection.
 	selectedProcess map[string]int
-	pending         map[string]pendingRequest
-	boundPrt        int
+	// selectedIdentity holds the stable EyeInstanceID the user picked.
+	// Set together with selectedProcess by SelectProcess*, used by
+	// isSelectedConn as the primary match so plugins without a meaningful
+	// PID (workbuddy Electron helpers, future plugins) can still be
+	// pinned. Empty string means "no identity selection". A non-empty
+	// value here passes the gate independently of selectedProcess.
+	selectedIdentity  map[string]string
+	pending           map[string]pendingRequest
+	boundPrt          int
 
 	// pairedEyeMu guards sessionPairedEye: sessionID -> the eye connection that
 	// last reported activity for that session. Reminders/aborts are routed to
@@ -303,6 +310,7 @@ func New(cfg Config) *Server {
 		},
 		active:           make(map[string][]*conn),
 		selectedProcess:  make(map[string]int),
+		selectedIdentity:  make(map[string]string),
 		pending:          make(map[string]pendingRequest),
 		sessionPairedEye: make(map[string]*conn),
 		sessionDir:       make(map[string]string),
@@ -798,7 +806,9 @@ func containsString(values []string, want string) bool {
 // SelectProcess sets the selected agent process for an agent. The caller
 // provides the agent process PID (the eye PID, since eyes run
 // in-process) to select. Returns false when no eye of that process is
-// connected.
+// connected. Also records the matched eye's stable identity so subsequent
+// identity-based gates (see evaluateSelectedConn) recognise reconnects
+// from the same plugin instance even when the PID changes.
 func (s *Server) SelectProcess(agent string, pid int) bool {
 	return s.SelectProcessInGroup(agent, "local", pid)
 }
@@ -812,12 +822,16 @@ func (s *Server) SelectProcessInGroup(agent, location string, pid int) bool {
 	}
 	for _, c := range list {
 		if c.register != nil && connectionGroupID(c) == normalizeLocation(location) && (groupingMode(c) == protocol.GroupingModeByHost || connectionProcessPID(c) == pid) {
+			identity := connIdentity(c)
+			key := selectionKey(agent, location)
 			if groupingMode(c) == protocol.GroupingModeByHost {
-				s.selectedProcess[selectionKey(agent, location)] = 1
+				s.selectedProcess[key] = 1
+				s.selectedIdentity[key] = identity
 				s.clearPairedEyesInGroupLocked(agent, location, 1)
 				return true
 			}
-			s.selectedProcess[selectionKey(agent, location)] = pid
+			s.selectedProcess[key] = pid
+			s.selectedIdentity[key] = identity
 			s.clearPairedEyesInGroupLocked(agent, location, pid)
 			return true
 		}
@@ -905,15 +919,23 @@ func (s *Server) resolveSelectionLocked(agent, location string) int {
 	if selPID > 0 && hasProcessInGroupLocked(list, location, selPID) {
 		return selPID
 	}
-	for _, p := range processListLocked(list, agent) {
-		if p.GroupID == location {
-			if p.GroupingMode == protocol.GroupingModeByHost {
-				s.selectedProcess[selectionKey(agent, location)] = 1
-				return 1
-			}
-			s.selectedProcess[selectionKey(agent, location)] = p.PID
-			return p.PID
+	key := selectionKey(agent, location)
+	for _, c := range list {
+		if c.register == nil {
+			continue
 		}
+		if connectionGroupID(c) != location {
+			continue
+		}
+		mode := groupingMode(c)
+		if mode == protocol.GroupingModeByHost {
+			s.selectedProcess[key] = 1
+			s.selectedIdentity[key] = connIdentity(c)
+			return 1
+		}
+		s.selectedProcess[key] = connectionProcessPID(c)
+		s.selectedIdentity[key] = connIdentity(c)
+		return connectionProcessPID(c)
 	}
 	return 0
 }
@@ -2025,7 +2047,25 @@ func (s *Server) evaluateSelectedConn(c *conn) (bool, string) {
 	}
 	agent := c.agent
 	groupID := connectionGroupID(c)
-	selected := s.selectedProcess[selectionKey(agent, groupID)]
+	key := selectionKey(agent, groupID)
+
+	// Identity match is primary — it survives across reconnects and is the
+	// only stable selector for plugins that can't expose a meaningful one
+	// (workbuddy Electron helpers). When the user has selected a specific
+	// instance via the UI we trust that pin.
+	if id := s.selectedIdentity[key]; id != "" {
+		if connIdentity(c) == id {
+			return true, "identity_match"
+		}
+		// Identity pinned but this connection isn't it — fail fast so
+		// foreign eyes can't impersonate a selected instance.
+		return false, "identity_mismatch"
+	}
+
+	// No identity pin: fall back to the legacy PID selection. by_host
+	// plugins with PID=0 are accepted when nothing is selected so a
+	// freshly-started eye can still establish its first pairing.
+	selected := s.selectedProcess[key]
 	if selected <= 0 {
 		if groupingMode(c) == protocol.GroupingModeByHost && (c.register.EyeProcessId == 0 && c.register.ParentProcessId == 0) {
 			return true, "by_host_pid0_fallback"
@@ -2038,7 +2078,39 @@ func (s *Server) evaluateSelectedConn(c *conn) (bool, string) {
 	return false, "pid_mismatch"
 }
 
+// connIdentity returns the eye's declared stable identifier. Prefers
+// EyeInstanceID; falls back to EyeID (the wire-format host_pid_started
+// composite) when the plugin only sent the legacy field. Plugins that
+// omit both still produce a non-empty "anonymous" placeholder so the
+// caller can distinguish "unidentified eye" from "matching identity"
+// without conflating the two.
+func connIdentity(c *conn) string {
+	if c == nil || c.register == nil {
+		return ""
+	}
+	if c.register.EyeInstanceID != "" {
+		return c.register.EyeInstanceID
+	}
+	return string(c.register.EyeID)
+}
+
 func selectionKey(agent, location string) string { return agent + "\x00" + normalizeLocation(location) }
+
+// connIdentity returns the eye's declared stable identifier. Prefers
+// EyeInstanceID; falls back to EyeID (the wire-format host_pid_started
+// composite) when the plugin only sent the legacy field. Plugins that
+// omit both still produce a non-empty "anonymous" placeholder so the
+// caller can distinguish "unidentified eye" from "matching identity"
+// without conflating the two.
+func connIdentity(c *conn) string {
+	if c == nil || c.register == nil {
+		return ""
+	}
+	if c.register.EyeInstanceID != "" {
+		return c.register.EyeInstanceID
+	}
+	return string(c.register.EyeID)
+}
 
 func groupingMode(c *conn) protocol.GroupingMode {
 	if c != nil && c.register != nil && c.register.GroupingMode != "" {

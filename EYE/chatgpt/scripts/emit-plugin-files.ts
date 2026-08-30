@@ -7,7 +7,7 @@
 //
 //   .codex-plugin/plugin.json   metadata (skills/mcpServers/hooks refs)
 //   .mcp.json                   boss + boss_stop MCP servers (external Node)
-//   hooks/hooks.json            lifecycle hooks → scripts/openboss-EYE.js --hook
+//   hooks.json                  lifecycle hooks → scripts/openboss-EYE.js --hook
 //   resources/skills/boss/      Codex skill teaching /boss shortcuts
 //   commands/boss/              command.json + run shim (quiet threshold CLI)
 //   marketplace.json            local marketplace entry for ChatGPT desktop
@@ -29,7 +29,7 @@ const pluginRoot = join(packageRoot, "plugin");
 /** Static payload files copied byte-for-byte from payload/ (relative paths). */
 const STATIC_FILES: ReadonlyArray<string> = [
   ".mcp.json",
-  "hooks/hooks.json",
+  "hooks.json",
   "marketplace.json",
   "resources/skills/boss/SKILL.md",
   "commands/boss/command.json",
