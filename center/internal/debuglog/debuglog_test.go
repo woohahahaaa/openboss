@@ -341,7 +341,7 @@ func TestDiskPersistence_reloadsAreTolerantToBadLines(t *testing.T) {
 
 // TestClear_truncatesFileAndMemory pins that Clear wipes both the in-memory
 // ring and the on-disk file so a later List returns empty even across
-// restarts.
+// restarts, and that persistence stays active afterwards.
 func TestClear_truncatesFileAndMemory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "debug.log.jsonl")
 	l := New(path)
@@ -351,11 +351,25 @@ func TestClear_truncatesFileAndMemory(t *testing.T) {
 	if events := l.List(0); len(events) != 0 {
 		t.Fatalf("events after Clear = %d, want 0", len(events))
 	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("file missing after Clear: %v", err)
+	}
+	if info.Size() != 0 {
+		t.Fatalf("file size after Clear = %d, want 0", info.Size())
+	}
+	// Persistence stays active: a fresh write lands on disk and survives reload.
+	l.Append(DebugEvent{Event: "after-clear"})
 	if err := l.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("file still exists after Clear: %v", err)
+	reloaded := New(path)
+	events := reloaded.List(0)
+	if len(events) != 1 || events[0].Event != "after-clear" {
+		t.Fatalf("reloaded events = %+v, want [after-clear]", events)
+	}
+	if err := reloaded.Close(); err != nil {
+		t.Fatalf("close reloaded: %v", err)
 	}
 }
 

@@ -108,6 +108,10 @@
     background: var(--card);
 }
 
+.wg-dc-row[data-class='watchdog'] .wg-dc-time {
+    color: oklch(0.78 0.16 70);
+}
+
 .wg-dc-time {
     flex-shrink: 0;
     color: var(--muted-foreground);

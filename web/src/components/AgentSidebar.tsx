@@ -169,7 +169,7 @@ export function AgentSidebar({
                                                                     {agent.name}{p.pid > 0 ? ` (PID ${p.pid})` : ''}
                                                                     {(() => {
                                                                         const tone = agentMdTone(agent.agentMd);
-                                                                        const mdOk = tone !== 'none';
+                                                                        const mdOk = tone === 'gold';
                                                                         return mdOk ? (
                                                                             <span
                                                                                 className={`wg-proc-md ${tone}`}

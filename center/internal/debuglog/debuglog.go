@@ -653,19 +653,21 @@ func (l *Log) ListFiltered(f Filter, limit int) []DebugEvent {
 }
 
 // Clear drops every retained event and truncates the backing file so a
-// later List returns empty even across restarts.
+// later List returns empty even across restarts. Disk persistence stays
+// active: subsequent Appends start a fresh file.
 func (l *Log) Clear() {
 	l.mu.Lock()
-	path := l.path
 	l.head = 0
 	l.count = 0
-	l.path = ""
 	l.size = 0
-	l.closeLocked()
-	l.mu.Unlock()
-	if path != "" {
-		_ = os.Remove(path)
+	if l.writer != nil {
+		_ = l.writer.Flush()
 	}
+	if l.file != nil {
+		_ = l.file.Truncate(0)
+		_, _ = l.file.Seek(0, io.SeekStart)
+	}
+	l.mu.Unlock()
 }
 
 // Subscribe registers a bounded channel that receives every event committed
