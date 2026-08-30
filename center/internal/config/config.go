@@ -109,17 +109,19 @@ Only the main session reports progress — subagents do not report.
 This is a periodic check-in; it repeats every %min minutes until you report.`
 	// DefaultAgentMdText seeds the injected AGENTS.md fingerprint block
 	// (set-agentMd). It is written to each agent's AGENTS.md by the installer
-	// (manifest blockReplace op) and by the set.agent_md capability, so every
+	// (manifest fetchAgentMd op) and by the set.agent_md capability, so every
 	// new session of a managed agent knows what OpenBoss is from the start.
-	DefaultAgentMdText = `[openboss] OpenBoss 正在监管本会话
+	// Single source of truth: the plugin package's bundled md file is just a
+	// thin wrapper; changing this constant changes every install.
+	DefaultAgentMdText = `[openboss] OpenBoss is supervising this session
 
-本会话由 OpenBoss Center 监管。你可以通过调用工具与它协作：
-- boss_stop：停止本轮静默监控。任务完成或正在等待用户时调用；下次用户活动自动恢复。
-- boss_progress：上报真实任务进度（完成百分比 + 剩余时间预估），多步骤任务请定期上报。
-- boss：查看/调整本轮静默监控的安静阈值。
+This session is supervised by OpenBoss Center. You collaborate with it via these tools:
+- boss_stop: stop the current quiet-watch window. Call it when the task is done or you are waiting on the user; the next user activity resumes supervision.
+- boss_progress: report real task progress (completion percent + remaining seconds). Call it periodically for multi-step work.
+- boss: view or adjust the quiet-watch threshold.
 
-OpenBoss 会在会话长时间无进展时发送提醒；收到提醒请按提醒文案中的约定行动。
-本段文字由 OpenBoss 自动维护，位于 [openboss]:start / [openboss]:end 指纹之间，请勿手动修改或删除。`
+OpenBoss will send a reminder when the session goes idle for too long; follow the reminder text's contract when one arrives.
+This block is auto-maintained by OpenBoss. It sits between the [openboss]:start / [openboss]:end fingerprints — do not edit by hand.`
 )
 
 // Config is the on-disk WOGO Center configuration.

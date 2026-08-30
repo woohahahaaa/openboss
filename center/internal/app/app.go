@@ -45,7 +45,7 @@
 //	wsserver.Config.OnBossStop           func(protocol.BossStopToolPayload)
 //	wsserver.Config.OnRegister            func(protocol.RegisterPayload)
 //	wsserver.Config.OnUnregister          func(protocol.UnregisterPayload)
-//	wsserver.Config.OnError               func(protocol.ErrorPayload)
+//	wsserver.Config.OnError               func(sessionID string, p protocol.ErrorPayload)
 //	wsserver.Config.DebugLog              *debuglog.Log
 //
 //	debuglog.New()                       -> *debuglog.Log
@@ -501,12 +501,21 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 					"任务进度 100%：自动将任务状态置为 stop（等同收到 stop 工具，已发送中止）")
 			}
 		},
-		OnError: func(p protocol.ErrorPayload) {
+		OnError: func(sessionID string, p protocol.ErrorPayload) {
 			pushErr(errCh, fmt.Sprintf("[eye] %s: %s", p.Code, p.Message))
 			msg := fmt.Sprintf("%s: %s", p.Code, p.Message)
-			if p.Context != "" {
-				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.Context, activitylog.ActionSystemInformation, msg)
-				rtStore.Add("", p.Context, "error", msg)
+			// Attribute the failure to the session the command was scoped to
+			// (passed in by wsserver). Fall back to p.Context only when the
+			// error wasn't correlated to any pending request — p.Context is a
+			// capability description, not a sessionID, so it must never be
+			// trusted on its own.
+			target := sessionID
+			if target == "" {
+				target = p.Context
+			}
+			if target != "" {
+				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, target, activitylog.ActionSystemInformation, msg)
+				rtStore.Add("", target, "error", msg)
 			}
 		},
 		OnPairedEyeActivity: func(event wsserver.PairedEyeActivity) {
@@ -1030,6 +1039,21 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if err != nil {
 			writeInstallError(w, pluginErrorText(err))
 			return
+		}
+		// fetchAgentMd ops source the block body from live Center config —
+		// the per-agent md file the plugin package used to ship is gone. The
+		// fetcher reads config fresh each time so an in-flight config edit
+		// (or the next center upgrade) takes effect on the next install.
+		plan.Fetcher = func(agent string) (string, error) {
+			cfg, err := config.Load()
+			if err != nil {
+				return "", err
+			}
+			body := cfg.AgentMdText
+			if body == "" {
+				body = config.DefaultAgentMdText
+			}
+			return body, nil
 		}
 		if err := installer.ApplyManifest(plan); err != nil {
 			writeInstallError(w, pluginErrorText(err))

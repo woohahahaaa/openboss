@@ -55,7 +55,7 @@ type Manifest struct {
 // candidate; see Manifest.homeCandidates via DetectInput).
 type Operation struct {
 	// Op is one of: copy | copyDir | remove | modify | jsonSet | append |
-	// blockReplace | blockRemove.
+	// blockReplace | blockRemove | fetchAgentMd.
 	Op string `json:"op"`
 	// Src is a file or directory relative to PluginDir (copy/copyDir).
 	Src string `json:"src,omitempty"`
@@ -125,7 +125,17 @@ type Plan struct {
 	PluginDir string
 	// Ops are the expanded operations in install order.
 	Ops []OpExec
+	// Fetcher returns the live agent-md body for fetchAgentMd ops. The
+	// caller (typically Center's /api/plugin/install handler) sets this so
+	// the body always matches the current config, not a stale bundled copy.
+	// Required when any op is fetchAgentMd.
+	Fetcher BodyFetcher
 }
+
+// BodyFetcher returns the agent-md body text for the named agent. It is
+// called once per fetchAgentMd op at apply time. Returning an error aborts
+// the install.
+type BodyFetcher func(agent string) (string, error)
 
 // OpExec is a single expanded operation.
 type OpExec struct {
@@ -398,6 +408,28 @@ func BuildPlan(in DetectInput, agent string) (*Plan, error) {
 			}
 			srcAbs := filepath.Join(pluginDir, filepath.FromSlash(op.Src))
 			exec.SrcAbs = srcAbs
+			exec.PathAbs = p
+			exec.StartMarker = op.StartMarker
+			exec.EndMarker = op.EndMarker
+		case "fetchAgentMd":
+			// fetchAgentMd writes the [openboss] fingerprint block to the
+			// target AGENTS.md. Unlike blockReplace, the body is sourced from
+			// the live Center config (the installer's BodyFetcher, set by
+			// the caller of ApplyManifest) instead of a local file in the
+			// plugin payload — there is no md file shipped per-agent anymore.
+			// The body comes from config.DefaultAgentMdText / cfg.AgentMdText
+			// at apply time so the on-disk seed always matches the runtime.
+			target := op.Dst
+			if target == "" {
+				target = op.Path
+			}
+			p, err := expandPath(in, target, home)
+			if err != nil {
+				return nil, fmt.Errorf("installer: fetchAgentMd path %q: %w", target, err)
+			}
+			if op.StartMarker == "" || op.EndMarker == "" {
+				return nil, fmt.Errorf("installer: fetchAgentMd %s: missing start/end marker", p)
+			}
 			exec.PathAbs = p
 			exec.StartMarker = op.StartMarker
 			exec.EndMarker = op.EndMarker

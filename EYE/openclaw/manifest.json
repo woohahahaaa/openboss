@@ -23,8 +23,7 @@
       }
     },
     {
-      "op": "blockReplace",
-      "src": "agents-md/openclaw.md",
+      "op": "fetchAgentMd",
       "dst": "$HOME/.openclaw/AGENTS.md",
       "startMarker": "<!-- [openboss]:start",
       "endMarker": "<!-- [openboss]:end"

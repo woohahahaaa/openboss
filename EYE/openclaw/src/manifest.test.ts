@@ -46,7 +46,12 @@ describe("composeManifest", () => {
     expect(composed.pluginDir).toBe("plugin");
     expect(composed.homeCandidates).toEqual(["$HOME/.openclaw/extensions"]);
     expect(composed.operations).toHaveLength(3);
-    expect(composed.operations[2].op).toBe("blockReplace");
+    expect(composed.operations[2]).toEqual({
+      op: "fetchAgentMd",
+      dst: "$HOME/.openclaw/AGENTS.md",
+      startMarker: "<!-- [openboss]:start",
+      endMarker: "<!-- [openboss]:end",
+    });
     expect(composed.operations[0]).toEqual({
       op: "copyDir",
       src: ".",
@@ -82,10 +87,8 @@ describe("composeAndVerify", () => {
     // copyDir src "." — the plugin payload directory must exist to verify.
     const payload = join(dir, "plugin");
     mkdirSync(join(payload, "dist"), { recursive: true });
-    mkdirSync(join(payload, "agents-md"), { recursive: true });
     writeFileSync(join(payload, "openclaw.plugin.json"), '{ "id": "openclaw-eye" }\n', "utf8");
     writeFileSync(join(payload, "dist", "index.js"), 'const EYE_VERSION = "0.1.0";\n', "utf8");
-    writeFileSync(join(payload, "agents-md", "openclaw.md"), "<!-- [openboss]:start -->\n", "utf8");
     return dir;
   }
 

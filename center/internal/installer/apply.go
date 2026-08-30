@@ -30,7 +30,11 @@ func readManifestFileCapped(path string) ([]byte, error) {
 // copy/copyDir overwrite existing destinations; remove deletes a file
 // (missing file is not an error); modify performs an exact-substring
 // replacement inside an existing file; jsonSet deep-merges a JSON value
-// into a file at a dotted key path.
+// into a file at a dotted key path. blockReplace reads a fingerprint block
+// from a local payload file; fetchAgentMd instead pulls the body via
+// plan.Fetcher (set by the caller, usually Center's config) so the on-disk
+// seed always matches Center's runtime config — no per-agent md file needs
+// to be shipped.
 func ApplyManifest(plan *Plan) error {
 	for _, op := range plan.Ops {
 		switch op.Op {
@@ -61,6 +65,17 @@ func ApplyManifest(plan *Plan) error {
 		case "blockReplace":
 			if err := blockReplaceFile(op.PathAbs, op.SrcAbs, op.StartMarker, op.EndMarker); err != nil {
 				return fmt.Errorf("installer: blockReplace %s: %w", op.PathAbs, err)
+			}
+		case "fetchAgentMd":
+			if plan.Fetcher == nil {
+				return fmt.Errorf("installer: fetchAgentMd %s: no BodyFetcher configured", op.PathAbs)
+			}
+			body, err := plan.Fetcher(plan.Agent)
+			if err != nil {
+				return fmt.Errorf("installer: fetchAgentMd %s: %w", op.PathAbs, err)
+			}
+			if err := writeAgentMdBlock(op.PathAbs, body, op.StartMarker, op.EndMarker); err != nil {
+				return fmt.Errorf("installer: fetchAgentMd %s: %w", op.PathAbs, err)
 			}
 		case "blockRemove":
 			if err := blockRemoveFile(op.PathAbs, op.StartMarker, op.EndMarker); err != nil {
@@ -219,6 +234,36 @@ func blockReplaceFile(path, srcAbs, startMarker, endMarker string) error {
 			return err
 		}
 		return os.WriteFile(path, []byte(normalizeBlock(string(block))), 0o644)
+	default:
+		return err
+	}
+}
+
+// writeAgentMdBlock is the fetchAgentMd counterpart to blockReplaceFile: the
+// block body comes from a live fetcher (Center config) instead of a payload
+// file, so we wrap it with the fingerprint markers here. The seam semantics
+// (inject when absent, replace when present, trailing blank line) come from
+// the shared applyAgentMdBlock algorithm — same as the local-file path.
+func writeAgentMdBlock(path, body, startMarker, endMarker string) error {
+	if startMarker == "" || endMarker == "" {
+		return fmt.Errorf("fetchAgentMd requires start/end markers")
+	}
+	if len(body) > maxAgentMdBlockBytes {
+		return fmt.Errorf("fetchAgentMd body too large (%d bytes > %d cap)", len(body), maxAgentMdBlockBytes)
+	}
+	block := startMarker + " -->\n\n" + body + "\n\n" + endMarker + " -->\n"
+	data, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if len(data) > maxManifestFileBytes {
+			return fmt.Errorf("target %s too large (%d bytes > %d cap)", path, len(data), maxManifestFileBytes)
+		}
+		return os.WriteFile(path, []byte(applyAgentMdBlock(string(data), block, startMarker, endMarker)), 0o644)
+	case os.IsNotExist(err):
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(path, []byte(normalizeBlock(block)), 0o644)
 	default:
 		return err
 	}

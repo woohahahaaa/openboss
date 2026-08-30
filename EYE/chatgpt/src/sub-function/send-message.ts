@@ -4,6 +4,11 @@
 // unsupported: ChatGPT exposes no control-plane API to inject a message into a
 // live conversation, so delivering only a desktop notification would be fake
 // success (Architecture.md §5).
+//
+// The unsupported reason is the canonical, user-facing message that Center
+// surfaces in the session activity log when "send test message" fails — keep
+// it short and in the user's voice ("ChatGPT 不支持推送消息到session") rather
+// than the developer-facing "chatgpt: no control-plane API…" phrasing.
 
 import { getChatGPTHostContext } from "../chatgpt-context.js";
 import type {
@@ -29,8 +34,7 @@ export async function sendMessage(
   if (input.type !== REMINDER_TYPE) {
     return {
       status: "unsupported",
-      reason:
-        "chatgpt: no control-plane API to inject a message into a conversation (only a desktop notification is possible, for reminders)",
+      reason: "ChatGPT 不支持推送消息到session",
     };
   }
   const { adapter } = getChatGPTHostContext();

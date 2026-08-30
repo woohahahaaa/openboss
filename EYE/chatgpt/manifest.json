@@ -43,8 +43,7 @@
       "dst": "<home>/marketplace.json"
     },
     {
-      "op": "blockReplace",
-      "src": "agents-md/chatgpt.md",
+      "op": "fetchAgentMd",
       "dst": "$HOME/.codex/AGENTS.md",
       "startMarker": "<!-- [openboss]:start",
       "endMarker": "<!-- [openboss]:end"

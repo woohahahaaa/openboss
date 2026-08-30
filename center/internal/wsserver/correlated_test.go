@@ -110,6 +110,94 @@ func TestPendingRequestIsRemovedAfterContextTimeout(t *testing.T) {
 	_ = pairedEye
 }
 
+func TestErrorFrameOnSessionScopedRequestPassesSessionIDToOnError(t *testing.T) {
+	gotSessionID := make(chan string, 1)
+	gotContext := make(chan string, 1)
+	s := New(Config{
+		OnError: func(sessionID string, p protocol.ErrorPayload) {
+			gotSessionID <- sessionID
+			gotContext <- p.Context
+		},
+	})
+	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
+	if !s.SelectProcess("opencode", 10) {
+		t.Fatal("selection failed")
+	}
+	s.setPairedEye("S1", s.active["opencode"][0])
+
+	go func() {
+		_, _ = s.SendToPairedEyeRequest(context.Background(), "S1", "req-err", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", TaskID: "req-err", Type: "test", Content: "hi"})
+	}()
+	remind := readFrame(t, pairedEye, "send.message")
+	if err := pairedEye.WriteJSON(protocol.Envelope{
+		Type:    protocol.FrameError,
+		ID:      remind.ID,
+		TS:      protocol.Now(),
+		Payload: mustMarshal(protocol.ErrorPayload{Code: "capability.unsupported", Message: "ChatGPT 不支持推送消息到session", Context: "capability send.message is not supported by this host"}),
+	}); err != nil {
+		t.Fatalf("error frame: %v", err)
+	}
+
+	select {
+	case got := <-gotSessionID:
+		if got != "S1" {
+			t.Fatalf("OnError sessionID = %q, want %q (the pending request session, NOT the eye-supplied capability context)", got, "S1")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("OnError was not called")
+	}
+	select {
+	case got := <-gotContext:
+		if got != "capability send.message is not supported by this host" {
+			t.Fatalf("OnError context = %q, want capability description preserved on payload", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("context not received")
+	}
+}
+
+func TestErrorFrameWithoutPendingRequestFallsBackToContext(t *testing.T) {
+	// Eye-initiated error frames (not correlated to a Center-initiated
+	// request) have no pending entry; OnError should still see the eye's
+	// capability description in the context field.
+	gotSessionID := make(chan string, 1)
+	gotContext := make(chan string, 1)
+	s := New(Config{
+		OnError: func(sessionID string, p protocol.ErrorPayload) {
+			gotSessionID <- sessionID
+			gotContext <- p.Context
+		},
+	})
+	eye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "no-pending"})
+	if !s.SelectProcess("opencode", 10) {
+		t.Fatal("selection failed")
+	}
+	if err := eye.WriteJSON(protocol.Envelope{
+		Type:    protocol.FrameError,
+		ID:      "no-pending-id",
+		TS:      protocol.Now(),
+		Payload: mustMarshal(protocol.ErrorPayload{Code: "capability.error", Message: "boom", Context: "capability oc.session.get failed"}),
+	}); err != nil {
+		t.Fatalf("error frame: %v", err)
+	}
+	select {
+	case got := <-gotSessionID:
+		if got != "" {
+			t.Fatalf("OnError sessionID = %q, want empty (no pending request)", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("OnError was not called")
+	}
+	select {
+	case got := <-gotContext:
+		if got != "capability oc.session.get failed" {
+			t.Fatalf("OnError context = %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("context not received")
+	}
+}
+
 func TestBossStopSendsAckAfterCallback(t *testing.T) {
 	called := make(chan string, 1)
 	s := New(Config{OnBossStop: func(p protocol.BossStopToolPayload) { called <- p.SessionID }})

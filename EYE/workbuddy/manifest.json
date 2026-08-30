@@ -33,8 +33,7 @@
       "value": true
     },
     {
-      "op": "blockReplace",
-      "src": "agents-md/workbuddy.md",
+      "op": "fetchAgentMd",
       "dst": "$HOME/.workbuddy/AGENTS.md",
       "startMarker": "<!-- [openboss]:start",
       "endMarker": "<!-- [openboss]:end"

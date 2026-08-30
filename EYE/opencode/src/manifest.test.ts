@@ -52,7 +52,12 @@ describe("composeManifest", () => {
       src: "openboss-EYE.js",
       dst: "<home>/plugins/openboss-EYE.js",
     });
-    expect(composed.operations[1].op).toBe("blockReplace");
+    expect(composed.operations[1]).toEqual({
+      op: "fetchAgentMd",
+      dst: "<home>/AGENTS.md",
+      startMarker: "<!-- [openboss]:start",
+      endMarker: "<!-- [openboss]:end",
+    });
     expect(composed.detect.expectedName).toBe("openboss-EYE.js");
     expect(composed.detect.versionRegex).toContain("EYE_VERSION");
   });
@@ -72,9 +77,7 @@ describe("composeAndVerify", () => {
   function withPluginFile(): string {
     const dir = mkdtempSync(join(tmpdir(), "eye-manifest-"));
     mkdirSync(join(dir, "plugin"), { recursive: true });
-    mkdirSync(join(dir, "plugin", "agents-md"), { recursive: true });
     writeFileSync(join(dir, "plugin", "openboss-EYE.js"), 'const EYE_VERSION = "0.1.0";\n', "utf8");
-    writeFileSync(join(dir, "plugin", "agents-md", "opencode.md"), "<!-- [openboss]:start -->\n", "utf8");
     return dir;
   }
 

@@ -102,8 +102,14 @@ type Config struct {
 	// denials, pair arbitrations, etc.). Optional; a no-op default is used
 	// when nil so tests and embedded callers don't need to wire one.
 	Logger func(format string, args ...interface{})
-	// OnError fires for error frames reported by the eye.
-	OnError func(protocol.ErrorPayload)
+	// OnError fires for error frames reported by the eye. SessionID is the
+	// Center-side session the failing command was scoped to, taken from the
+	// pending request when one exists (SendToPairedEyeRequest / SendToSession
+	// fill it in); empty when no pending request matched. Listeners should
+	// prefer SessionID over ErrorPayload.Context — the Context field is a
+	// free-form capability description from the eye, not a session id, and
+	// must not be used as one.
+	OnError func(sessionID string, p protocol.ErrorPayload)
 	// OnMessageReceipt fires when Center receives a SendMessageAck from an
 	// eye, confirming it actually injected a send.message frame, attributed
 	// by taskID + type.
@@ -283,6 +289,14 @@ type Server struct {
 type pendingRequest struct {
 	ch   chan protocol.Envelope
 	conn *conn
+	// sessionID is the Center-side session the request was scoped to (the
+	// value passed into SendToPairedEyeRequest / SendToSession). When an
+	// error frame resolves a pending request, the dispatch handler uses this
+	// as the sessionID for captureResult / activity-log records; the
+	// ErrorPayload.Context field is a free-form capability description that
+	// is not a valid sessionID and would otherwise attribute the failure to
+	// a non-existent session.
+	sessionID string
 }
 
 // httpRoute is one extra HTTP handler registered on the server's mux.
@@ -1318,7 +1332,7 @@ func (s *Server) SendToPairedEyeRequest(ctx context.Context, sessionID, reqID, f
 	if target == nil {
 		return protocol.Envelope{}, ErrNoPairedEye
 	}
-	env, err := s.requestOnConn(ctx, target, reqID, frameType, payload)
+	env, err := s.requestOnConn(ctx, target, reqID, sessionID, frameType, payload)
 	if err == nil {
 		return env, nil
 	}
@@ -1382,14 +1396,14 @@ func connectionProcessPID(c *conn) int {
 	return pp
 }
 
-func (s *Server) requestOnConn(ctx context.Context, c *conn, reqID, frameType string, payload any) (protocol.Envelope, error) {
+func (s *Server) requestOnConn(ctx context.Context, c *conn, reqID, sessionID, frameType string, payload any) (protocol.Envelope, error) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return protocol.Envelope{}, fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
 	}
 	ch := make(chan protocol.Envelope, 1)
 	s.mu.Lock()
-	s.pending[reqID] = pendingRequest{ch: ch, conn: c}
+	s.pending[reqID] = pendingRequest{ch: ch, conn: c, sessionID: sessionID}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
@@ -2014,9 +2028,16 @@ case protocol.FrameEventActive:
 	case protocol.FrameError:
 		var p protocol.ErrorPayload
 		if decode(env, &p) == nil {
-			s.captureResult(c, p.Context, env.Type, debuglog.ResultFailure, fmt.Sprintf("命令执行失败：%s（%s）", p.Message, p.Code))
+			// Resolve the pending request id so we can attribute the error to
+			// the correct session in the activity log. ErrorPayload.Context is
+			// the eye-supplied capability description ("capability send.message
+			// is not supported by this host"), not a sessionID — using it as a
+			// sessionID would record the entry against a non-existent session
+			// and silently drop it from the UI.
+			errSessionID := s.pendingSessionID(env.ID)
+			s.captureResult(c, errSessionID, env.Type, debuglog.ResultFailure, fmt.Sprintf("命令执行失败：%s（%s）", p.Message, p.Code))
 			if s.cfg.OnError != nil {
-				s.cfg.OnError(p)
+				s.cfg.OnError(errSessionID, p)
 			}
 		}
 		s.resolve(c, env)
@@ -2416,6 +2437,20 @@ func (s *Server) resolve(c *conn, env protocol.Envelope) {
 	case pending.ch <- env:
 	default:
 	}
+}
+
+// pendingSessionID returns the sessionID stored on the pending request for
+// the given envelope id, or "" when no matching pending request exists. It is
+// used to attribute error frames to the right session in captureResult / the
+// activity log: ErrorPayload.Context is a capability description, not a
+// sessionID.
+func (s *Server) pendingSessionID(envID string) string {
+	if envID == "" {
+		return ""
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.pending[envID].sessionID
 }
 
 func (s *Server) failPending(c *conn, env protocol.Envelope) {

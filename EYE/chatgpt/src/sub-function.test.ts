@@ -102,7 +102,9 @@ describe("send.message (no injection API for non-reminder types)", () => {
     });
     expect(result.status).toBe("unsupported");
     if (result.status === "unsupported") {
-      expect(result.reason).toContain("no control-plane API");
+      // Canonical user-facing message that Center surfaces verbatim into the
+      // session activity log when "send test message" fails.
+      expect(result.reason).toBe("ChatGPT 不支持推送消息到session");
     }
     expect(await sendMessage(ctx, { sessionID: "S1", type: "test", content: "x" })).toEqual(result);
   });
