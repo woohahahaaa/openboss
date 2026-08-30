@@ -26,7 +26,7 @@ func waitFor(t *testing.T, cond func() bool, what string) {
 // (whose business handling is ignored) is still observable in the debug log,
 // and it is attributed to the right connection.
 func TestDebugCapture_inboundFrameObservedBeforeSelectionGate(t *testing.T) {
-	s := New(Config{DebugLog: debuglog.New()})
+	s := New(Config{DebugLog: debuglog.New("")})
 	regA := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"}
 	regB := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 200, ParentProcessId: 9001, Directory: "/b", EyeInstanceID: "b2"}
 	wsA := mustRegisterEye(t, s, regA)
@@ -34,7 +34,6 @@ func TestDebugCapture_inboundFrameObservedBeforeSelectionGate(t *testing.T) {
 	if !s.SelectProcess("opencode", 100) {
 		t.Fatal("selection failed")
 	}
-	s.cfg.DebugLog.Enable()
 
 	// b2 is NOT the selected process: business logic ignores this frame, but
 	// the capture at the top of dispatch must still observe it.
@@ -72,12 +71,11 @@ func TestDebugCapture_inboundFrameObservedBeforeSelectionGate(t *testing.T) {
 // paired eye, and the eye's ack is recorded as a center success
 // result.
 func TestDebugCapture_commandOutAndReceipt(t *testing.T) {
-	s := New(Config{DebugLog: debuglog.New()})
+	s := New(Config{DebugLog: debuglog.New("")})
 	wsA := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"})
 	if !s.SelectProcess("opencode", 100) {
 		t.Fatal("selection failed")
 	}
-	s.cfg.DebugLog.Enable()
 
 	if err := wsA.WriteJSON(protocol.Envelope{
 		Type:    protocol.FrameEventActive,
@@ -139,8 +137,7 @@ func TestDebugCapture_commandOutAndReceipt(t *testing.T) {
 // TestDebugCapture_routeNotFound pins that a command routed to a session with
 // no paired eye is recorded as a center not-found result.
 func TestDebugCapture_routeNotFound(t *testing.T) {
-	s := New(Config{DebugLog: debuglog.New()})
-	s.cfg.DebugLog.Enable()
+	s := New(Config{DebugLog: debuglog.New("")})
 	if err := s.SendToPairedEye("S1", protocol.FrameAbort, protocol.AbortPayload{SessionID: "S1"}); err != ErrNoPairedEye {
 		t.Fatalf("SendToPairedEye error = %v, want ErrNoPairedEye", err)
 	}
@@ -165,9 +162,8 @@ func TestDebugCapture_routeNotFound(t *testing.T) {
 // TestDebugCapture_debugInfoFrame pins that an inbound debug.info frame is
 // recorded with the dedicated kind and the payload's own event name.
 func TestDebugCapture_debugInfoFrame(t *testing.T) {
-	s := New(Config{DebugLog: debuglog.New()})
+	s := New(Config{DebugLog: debuglog.New("")})
 	wsA := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"})
-	s.cfg.DebugLog.Enable()
 	if err := wsA.WriteJSON(protocol.Envelope{
 		Type:    protocol.FrameDebugInfo,
 		TS:      protocol.Now(),

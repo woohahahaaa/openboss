@@ -114,7 +114,7 @@ func scanProgressRemindersOnce(sh *sheet.Sheet, sender reminder.Sender, now, rem
 		recordSessionActivity(sessLog, sh, reminderLimit, root.SessionID, activitylog.ActionSendReminding,
 			fmt.Sprintf("进度汇报提醒：已 %d 分钟无进度交互", minutes))
 		if rtStore != nil {
-			rtStore.Add("", root.SessionID, "progress_remind_sent", fmt.Sprintf("interval=%dmin", minutes))
+			rtStore.AppendDecision("", root.SessionID, "progress_remind_sent", fmt.Sprintf("interval=%dmin", minutes))
 		}
 		sent++
 	}

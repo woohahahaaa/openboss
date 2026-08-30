@@ -345,51 +345,6 @@ async function postSessionTestAction(
     }
 }
 
-// --- Runtime log --------------------------------------------------------------
-// Backed by center's /api/runtime/log endpoints.
-
-/** One runtime event logged by the center backend (oldest first, capped at 500). */
-export interface RuntimeLogEntry {
-    id: number;
-    ts: number;
-    agent: string;
-    sessionID: string;
-    kind: string;
-    text: string;
-}
-
-/**
- * GET /api/runtime/log — the backend runtime event log (oldest first, capped
- * at 500). Returns [] on any failure so a stale or unreachable backend
- * degrades to an empty log rather than an exception.
- */
-export async function fetchRuntimeLog(): Promise<RuntimeLogEntry[]> {
-    try {
-        const res = await fetch('/api/runtime/log', { cache: 'no-store' });
-        if (!res.ok) return [];
-        const data = (await res.json()) as { entries?: RuntimeLogEntry[] };
-        return data.entries ?? [];
-    } catch {
-        return [];
-    }
-}
-
-/** DELETE /api/runtime/log — deletes the backend runtime log file. */
-export async function clearRuntimeLog(): Promise<{ ok: boolean; message: string }> {
-    try {
-        const res = await fetch('/api/runtime/log', { method: 'DELETE' });
-        const data = (await res.json().catch(() => null)) as
-            | { message?: string }
-            | null;
-        if (res.ok) {
-            return { ok: true, message: data?.message || 'ok' };
-        }
-        return { ok: false, message: data?.message || '清空失败' };
-    } catch {
-        return { ok: false, message: '网络错误' };
-    }
-}
-
 // --- Admin -------------------------------------------------------------------
 
 /**
@@ -446,24 +401,29 @@ export async function checkAgentMd(agent: string): Promise<{ ok: boolean; messag
     }
 }
 
-// --- EYE debug window --------------------------------------------------------
-// Backed by center's /api/debug/* endpoints (implemented in parallel; the
-// frontend only calls the documented URLs). Mirrors EYE/Debug.md: only EYE
-// plugin get/send actions plus the relevant Center↔EYE interaction.
+// --- Debug console -----------------------------------------------------------
+// Backed by center's /api/debug/* endpoints: always-on, file-backed capture
+// of EYE↔Center protocol traffic (class=protocol) plus Center watchdog
+// decisions (class=watchdog). One store, two classes, filterable by class /
+// agent / sessionID.
 
-/** Direction of a debug event relative to the EYE/Center boundary. */
+/** Event class: protocol (EYE↔Center wire traffic) or watchdog (Center decisions). */
+export type DebugEventClass = 'protocol' | 'watchdog';
+
+/** Direction of a protocol-class event relative to the EYE/Center boundary. */
 export type DebugDirection = 'in' | 'out' | 'center';
 
-/** Event class: a protocol frame, a Center command, a result, or a debug.info message. */
-export type DebugEventKind = 'frame' | 'command' | 'result' | 'debug_info';
+/** Kind of a protocol-class event, or the single watchdog kind. */
+export type DebugEventKind = 'frame' | 'command' | 'result' | 'debug_info' | 'version_gate' | 'watchdog';
 
 /** Outcome of the operation the event describes; '' means none was reported. */
-export type DebugEventResult = '' | 'success' | 'failure' | 'timeout' | 'not_found';
+export type DebugEventResult = '' | 'success' | 'failure' | 'timeout' | 'not_found' | 'skipped';
 
-/** One captured EYE/Center debug event (bounded and sanitized by center). */
+/** One captured debug event (bounded by center; sanitized for protocol class). */
 export interface DebugEvent {
     readonly id: number;
     readonly ts: number;
+    readonly class: DebugEventClass;
     readonly direction: DebugDirection;
     readonly kind: DebugEventKind;
     readonly sessionID: string;
@@ -476,48 +436,50 @@ export interface DebugEvent {
     readonly detail: string;
 }
 
-/** GET /api/debug/events — the bounded capture plus whether capture is enabled. */
+/** GET /api/debug/events — the bounded capture. */
 export interface DebugEventsResponse {
-    readonly enabled: boolean;
     readonly events: DebugEvent[];
 }
 
 /**
- * GET /api/debug/events?limit=N — the bounded debug capture (newest last).
- * Degrades to an empty response on any failure so a stale or unreachable
- * backend shows an empty console rather than an exception (same contract as
- * fetchRuntimeLog).
+ * GET /api/debug/events?limit=N&class=...&agent=...&sessionID=... — the
+ * bounded debug capture (newest last), optionally filtered. Degrades to an
+ * empty response on any failure so a stale or unreachable backend shows an
+ * empty console rather than an exception.
  */
-export async function getDebugEvents(limit = 200): Promise<DebugEventsResponse> {
+export async function getDebugEvents(
+    limit = 200,
+    filter: { class?: DebugEventClass; agent?: string; sessionID?: string } = {},
+): Promise<DebugEventsResponse> {
     try {
-        const res = await fetch(`/api/debug/events?limit=${limit}`, { cache: 'no-store' });
-        if (!res.ok) return { enabled: false, events: [] };
+        const params = new URLSearchParams({ limit: String(limit) });
+        if (filter.class) params.set('class', filter.class);
+        if (filter.agent) params.set('agent', filter.agent);
+        if (filter.sessionID) params.set('sessionID', filter.sessionID);
+        const res = await fetch(`/api/debug/events?${params.toString()}`, { cache: 'no-store' });
+        if (!res.ok) return { events: [] };
         const data = (await res.json()) as Partial<DebugEventsResponse>;
         return {
-            enabled: data.enabled ?? false,
             events: Array.isArray(data.events) ? data.events : [],
         };
     } catch {
-        return { enabled: false, events: [] };
+        return { events: [] };
     }
 }
 
-/**
- * POST /api/debug/enable|disable — flips the runtime debug-capture switch.
- * Returns the resulting capture state; ok=false on any failure.
- */
-export async function setDebugEnabled(
-    enabled: boolean,
-): Promise<{ ok: boolean; enabled: boolean }> {
+/** DELETE /api/debug/events — clears the backend debug log file. */
+export async function clearDebugEvents(): Promise<{ ok: boolean; message: string }> {
     try {
-        const res = await fetch(enabled ? '/api/debug/enable' : '/api/debug/disable', {
-            method: 'POST',
-        });
-        if (!res.ok) return { ok: false, enabled };
-        const data = (await res.json().catch(() => null)) as { enabled?: boolean } | null;
-        return { ok: true, enabled: data?.enabled ?? enabled };
+        const res = await fetch('/api/debug/events', { method: 'DELETE' });
+        const data = (await res.json().catch(() => null)) as
+            | { message?: string }
+            | null;
+        if (res.ok) {
+            return { ok: true, message: data?.message || 'ok' };
+        }
+        return { ok: false, message: data?.message || '清空失败' };
     } catch {
-        return { ok: false, enabled };
+        return { ok: false, message: '网络错误' };
     }
 }
 
@@ -595,16 +557,26 @@ function normalizeDebugEvent(raw: unknown): DebugEvent | null {
             ? o.direction
             : 'center';
     const kind: DebugEventKind =
-        o.kind === 'frame' || o.kind === 'command' || o.kind === 'result' || o.kind === 'debug_info'
+        o.kind === 'frame' ||
+        o.kind === 'command' ||
+        o.kind === 'result' ||
+        o.kind === 'debug_info' ||
+        o.kind === 'version_gate' ||
+        o.kind === 'watchdog'
             ? o.kind
             : 'debug_info';
     const result: DebugEventResult =
-        o.result === 'success' || o.result === 'failure' || o.result === 'timeout' || o.result === 'not_found'
+        o.result === 'success' ||
+        o.result === 'failure' ||
+        o.result === 'timeout' ||
+        o.result === 'not_found' ||
+        o.result === 'skipped'
             ? o.result
             : '';
     return {
         id: o.id,
         ts: o.ts,
+        class: o.class === 'protocol' || o.class === 'watchdog' ? o.class : 'protocol',
         direction,
         kind,
         sessionID: typeof o.sessionID === 'string' ? o.sessionID : '',
@@ -618,14 +590,14 @@ function normalizeDebugEvent(raw: unknown): DebugEvent | null {
 }
 
 /**
- * Live stream of debug events. While `enabled` is true it connects to the
- * /api/debug/stream WebSocket and reconnects with backoff; after a few failed
- * attempts it falls back to polling GET /api/debug/events. Events are merged
- * by id, so reconnects and the polling fallback never duplicate rows. The
- * backend capture is bounded (ids reset on restart), which resets the buffer.
- * Disabling capture stops the transport but keeps the already-captured buffer.
+ * Live stream of debug events. Capture is always on at the backend, so the
+ * hook connects to the /api/debug/stream WebSocket immediately (reconnecting
+ * with backoff) and falls back to polling GET /api/debug/events after a few
+ * failed attempts. Events are merged by id, so reconnects and the polling
+ * fallback never duplicate rows. The backend capture is bounded (ids reset on
+ * restart), which resets the buffer.
  */
-export function useDebugStream(enabled: boolean): UseDebugStreamResult {
+export function useDebugStream(): UseDebugStreamResult {
     const [events, setEvents] = useState<DebugEvent[]>([]);
     const [status, setStatus] = useState<DebugStreamStatus>('idle');
     const bufferRef = useRef<DebugEvent[]>([]);

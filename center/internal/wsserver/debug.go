@@ -115,7 +115,7 @@ func resultType(result string) string {
 // payload's own event name; every other frame is a kind "frame" event named
 // by its protocol type.
 func (s *Server) captureInbound(c *conn, env protocol.Envelope) {
-	if s.cfg.DebugLog == nil || !s.cfg.DebugLog.Enabled() {
+	if s.cfg.DebugLog == nil {
 		return
 	}
 	e := debuglog.DebugEvent{
@@ -285,7 +285,7 @@ func inboundDetail(env protocol.Envelope) string {
 // decision has passed selection, next to the write, and never influences the
 // decision itself.
 func (s *Server) captureCommandOut(c *conn, sessionID, frameType string) {
-	if s.cfg.DebugLog == nil || !s.cfg.DebugLog.Enabled() {
+	if s.cfg.DebugLog == nil {
 		return
 	}
 	s.cfg.DebugLog.Append(debuglog.DebugEvent{
@@ -305,7 +305,7 @@ func (s *Server) captureCommandOut(c *conn, sessionID, frameType string) {
 // timeout, not-found, or failure — at the same points where activitylog
 // records it. Purely observational.
 func (s *Server) captureResult(c *conn, sessionID, frameType, result, detail string) {
-	if s.cfg.DebugLog == nil || !s.cfg.DebugLog.Enabled() {
+	if s.cfg.DebugLog == nil {
 		return
 	}
 	s.cfg.DebugLog.Append(debuglog.DebugEvent{
@@ -326,7 +326,7 @@ func (s *Server) captureResult(c *conn, sessionID, frameType, result, detail str
 // policy (Debug.md §5). The agent name comes from the payload because the
 // connection is never registered. Purely observational.
 func (s *Server) captureVersionGate(c *conn, p protocol.RegisterPayload, event, detail string) {
-	if s.cfg.DebugLog == nil || !s.cfg.DebugLog.Enabled() {
+	if s.cfg.DebugLog == nil {
 		return
 	}
 	s.cfg.DebugLog.Append(debuglog.DebugEvent{
@@ -345,7 +345,7 @@ func (s *Server) captureVersionGate(c *conn, p protocol.RegisterPayload, event, 
 // captureConnOpen records a new eye connection at accept time (Debug.md §6
 // item 1). The connection is not yet registered, so agent identity is empty.
 func (s *Server) captureConnOpen(c *conn) {
-	if s.cfg.DebugLog == nil || !s.cfg.DebugLog.Enabled() {
+	if s.cfg.DebugLog == nil {
 		return
 	}
 	s.cfg.DebugLog.Append(debuglog.DebugEvent{
@@ -361,7 +361,7 @@ func (s *Server) captureConnOpen(c *conn) {
 
 // captureConnClosed records the teardown of an eye connection.
 func (s *Server) captureConnClosed(c *conn) {
-	if s.cfg.DebugLog == nil || !s.cfg.DebugLog.Enabled() {
+	if s.cfg.DebugLog == nil {
 		return
 	}
 	s.cfg.DebugLog.Append(debuglog.DebugEvent{

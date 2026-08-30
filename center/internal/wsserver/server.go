@@ -258,9 +258,9 @@ type Server struct {
 	// PID (workbuddy Electron helpers, future plugins) can still be
 	// pinned. Empty string means "no identity selection". A non-empty
 	// value here passes the gate independently of selectedProcess.
-	selectedIdentity  map[string]string
-	pending           map[string]pendingRequest
-	boundPrt          int
+	selectedIdentity map[string]string
+	pending          map[string]pendingRequest
+	boundPrt         int
 
 	// pairedEyeMu guards sessionPairedEye: sessionID -> the eye connection that
 	// last reported activity for that session. Reminders/aborts are routed to
@@ -320,7 +320,7 @@ func New(cfg Config) *Server {
 		},
 		active:           make(map[string][]*conn),
 		selectedProcess:  make(map[string]int),
-		selectedIdentity:  make(map[string]string),
+		selectedIdentity: make(map[string]string),
 		pending:          make(map[string]pendingRequest),
 		sessionPairedEye: make(map[string]*conn),
 		sessionDir:       make(map[string]string),
@@ -1863,156 +1863,156 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 			s.cfg.OnUnregister(p)
 		}
 		_ = c.close()
-case protocol.FrameEventActive:
-			if ok, reason := s.evaluateSelectedConn(c); !ok {
-				s.recordGateDenial(c, env, reason)
-				return
-			}
-			var p protocol.ActivePayload
-			if decode(env, &p) == nil {
-				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventActive, active: p}) {
-					s.setDir(p.SessionID, p.Directory)
-					if s.cfg.OnActive != nil {
-						s.cfg.OnActive(p, c.agent)
-					}
+	case protocol.FrameEventActive:
+		if ok, reason := s.evaluateSelectedConn(c); !ok {
+			s.recordGateDenial(c, env, reason)
+			return
+		}
+		var p protocol.ActivePayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventActive, active: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnActive != nil {
+					s.cfg.OnActive(p, c.agent)
 				}
 			}
-		case protocol.FrameEventStop:
-			if ok, reason := s.evaluateSelectedConn(c); !ok {
-				s.recordGateDenial(c, env, reason)
-				return
-			}
-			var p protocol.StopPayload
-			if decode(env, &p) == nil {
-				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventStop, stop: p}) {
-					s.setDir(p.SessionID, p.Directory)
-					if s.cfg.OnStop != nil {
-						s.cfg.OnStop(p)
-					}
+		}
+	case protocol.FrameEventStop:
+		if ok, reason := s.evaluateSelectedConn(c); !ok {
+			s.recordGateDenial(c, env, reason)
+			return
+		}
+		var p protocol.StopPayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventStop, stop: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnStop != nil {
+					s.cfg.OnStop(p)
 				}
 			}
-		case protocol.FrameEventAbort:
-			if ok, reason := s.evaluateSelectedConn(c); !ok {
-				s.recordGateDenial(c, env, reason)
-				return
-			}
-			var p protocol.AbortEventPayload
-			if decode(env, &p) == nil {
-				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventAbort, abort: p}) {
-					s.setDir(p.SessionID, p.Directory)
-					if s.cfg.OnAbort != nil {
-						s.cfg.OnAbort(p)
-					}
+		}
+	case protocol.FrameEventAbort:
+		if ok, reason := s.evaluateSelectedConn(c); !ok {
+			s.recordGateDenial(c, env, reason)
+			return
+		}
+		var p protocol.AbortEventPayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventAbort, abort: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnAbort != nil {
+					s.cfg.OnAbort(p)
 				}
 			}
-		case protocol.FrameEventIdle:
-			if ok, reason := s.evaluateSelectedConn(c); !ok {
-				s.recordGateDenial(c, env, reason)
-				return
-			}
-			var p protocol.IdleEventPayload
-			if decode(env, &p) == nil {
-				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventIdle, idle: p}) {
-					s.setDir(p.SessionID, p.Directory)
-					if s.cfg.OnIdle != nil {
-						s.cfg.OnIdle(p)
-					}
+		}
+	case protocol.FrameEventIdle:
+		if ok, reason := s.evaluateSelectedConn(c); !ok {
+			s.recordGateDenial(c, env, reason)
+			return
+		}
+		var p protocol.IdleEventPayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventIdle, idle: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnIdle != nil {
+					s.cfg.OnIdle(p)
 				}
 			}
-		case protocol.FrameEventDeleted:
-			if ok, reason := s.evaluateSelectedConn(c); !ok {
-				s.recordGateDenial(c, env, reason)
-				return
-			}
-			var p protocol.DeletedEventPayload
-			if decode(env, &p) == nil {
-				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventDeleted, deleted: p}) {
-					s.setDir(p.SessionID, p.Directory)
-					if s.cfg.OnDeleted != nil {
-						s.cfg.OnDeleted(p)
-					}
+		}
+	case protocol.FrameEventDeleted:
+		if ok, reason := s.evaluateSelectedConn(c); !ok {
+			s.recordGateDenial(c, env, reason)
+			return
+		}
+		var p protocol.DeletedEventPayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventDeleted, deleted: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnDeleted != nil {
+					s.cfg.OnDeleted(p)
 				}
 			}
-		case protocol.FrameEventSessionInfo:
-			var p protocol.SessionInfoPayload
-			if decode(env, &p) == nil && s.isPairedEyeEvent(c, p.SessionID) && s.cfg.OnSessionInfo != nil {
-				s.cfg.OnSessionInfo(p)
-			}
-		case protocol.FrameEventCommand:
-			if ok, reason := s.evaluateSelectedConn(c); !ok {
-				s.recordGateDenial(c, env, reason)
-				return
-			}
-			var p protocol.CommandPayload
-			if decode(env, &p) == nil {
-				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventCommand, command: p}) {
-					s.setDir(p.SessionID, p.Directory)
-					if s.cfg.OnCommand != nil {
-						s.cfg.OnCommand(p)
-					}
+		}
+	case protocol.FrameEventSessionInfo:
+		var p protocol.SessionInfoPayload
+		if decode(env, &p) == nil && s.isPairedEyeEvent(c, p.SessionID) && s.cfg.OnSessionInfo != nil {
+			s.cfg.OnSessionInfo(p)
+		}
+	case protocol.FrameEventCommand:
+		if ok, reason := s.evaluateSelectedConn(c); !ok {
+			s.recordGateDenial(c, env, reason)
+			return
+		}
+		var p protocol.CommandPayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventCommand, command: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnCommand != nil {
+					s.cfg.OnCommand(p)
 				}
 			}
-		case protocol.FrameEventSystemNotice:
-			if ok, reason := s.evaluateSelectedConn(c); !ok {
-				s.recordGateDenial(c, env, reason)
-				return
-			}
-			var p protocol.SystemNoticePayload
-			if decode(env, &p) == nil {
-				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventSystemNotice, systemNotice: p}) {
-					s.setDir(p.SessionID, p.Directory)
-					if s.cfg.OnSystemNotice != nil {
-						s.cfg.OnSystemNotice(p)
-					}
+		}
+	case protocol.FrameEventSystemNotice:
+		if ok, reason := s.evaluateSelectedConn(c); !ok {
+			s.recordGateDenial(c, env, reason)
+			return
+		}
+		var p protocol.SystemNoticePayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventSystemNotice, systemNotice: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnSystemNotice != nil {
+					s.cfg.OnSystemNotice(p)
 				}
 			}
-		case protocol.FrameEventWaitingDecision:
-			if ok, reason := s.evaluateSelectedConn(c); !ok {
-				s.recordGateDenial(c, env, reason)
-				return
-			}
-			var p protocol.WaitingDecisionPayload
-			if decode(env, &p) == nil {
-				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventWaitingDecision, waitingDecision: p}) {
-					s.setDir(p.SessionID, p.Directory)
-					if s.cfg.OnWaitingDecision != nil {
-						s.cfg.OnWaitingDecision(p)
-					}
+		}
+	case protocol.FrameEventWaitingDecision:
+		if ok, reason := s.evaluateSelectedConn(c); !ok {
+			s.recordGateDenial(c, env, reason)
+			return
+		}
+		var p protocol.WaitingDecisionPayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventWaitingDecision, waitingDecision: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnWaitingDecision != nil {
+					s.cfg.OnWaitingDecision(p)
 				}
 			}
-		case protocol.FrameToolBoss:
-			if ok, reason := s.evaluateSelectedConn(c); !ok {
-				s.recordGateDenial(c, env, reason)
-				return
-			}
-			var p protocol.BossToolPayload
-			if decode(env, &p) == nil {
-				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameToolBoss, boss: p}) {
-					if s.cfg.OnBoss != nil {
-						s.cfg.OnBoss(p)
-					}
+		}
+	case protocol.FrameToolBoss:
+		if ok, reason := s.evaluateSelectedConn(c); !ok {
+			s.recordGateDenial(c, env, reason)
+			return
+		}
+		var p protocol.BossToolPayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameToolBoss, boss: p}) {
+				if s.cfg.OnBoss != nil {
+					s.cfg.OnBoss(p)
 				}
 			}
-		case protocol.FrameToolBossStop:
-			if ok, reason := s.evaluateSelectedConn(c); !ok {
-				s.recordGateDenial(c, env, reason)
-				return
-			}
-			var p protocol.BossStopToolPayload
-			if decode(env, &p) == nil {
-				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameToolBossStop, bossStop: p}) {
-					s.setDir(p.SessionID, p.Directory)
-					if s.cfg.OnBossStop != nil {
-						s.cfg.OnBossStop(p)
-					}
-					_ = c.send(protocol.Envelope{
-						Type:    protocol.FrameBossStopAck,
-						ID:      env.ID,
-						TS:      protocol.Now(),
-						Payload: mustMarshal(protocol.BossStopAckPayload{SessionID: p.SessionID, RequestID: env.ID}),
-					})
+		}
+	case protocol.FrameToolBossStop:
+		if ok, reason := s.evaluateSelectedConn(c); !ok {
+			s.recordGateDenial(c, env, reason)
+			return
+		}
+		var p protocol.BossStopToolPayload
+		if decode(env, &p) == nil {
+			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameToolBossStop, bossStop: p}) {
+				s.setDir(p.SessionID, p.Directory)
+				if s.cfg.OnBossStop != nil {
+					s.cfg.OnBossStop(p)
 				}
+				_ = c.send(protocol.Envelope{
+					Type:    protocol.FrameBossStopAck,
+					ID:      env.ID,
+					TS:      protocol.Now(),
+					Payload: mustMarshal(protocol.BossStopAckPayload{SessionID: p.SessionID, RequestID: env.ID}),
+				})
 			}
+		}
 	case protocol.FrameToolBossProgress:
 		// Progress frames are per-session by nature and never change which
 		// connection is selected, so they are accepted from ANY connected
@@ -2163,7 +2163,7 @@ func (s *Server) recordGateDenial(c *conn, env protocol.Envelope, reason string)
 	}
 	s.logf("gate-reject agent=%s eye=%s type=%s reason=%s",
 		c.agent, string(c.register.EyeInstanceID), env.Type, reason)
-	if s.cfg.DebugLog != nil && s.cfg.DebugLog.Enabled() {
+	if s.cfg.DebugLog != nil {
 		s.cfg.DebugLog.Append(debuglog.DebugEvent{
 			TS:        time.Now().UnixMilli(),
 			Direction: debuglog.DirIn,

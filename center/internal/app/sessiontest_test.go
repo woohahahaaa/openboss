@@ -250,3 +250,4 @@ func assertJSONError(t *testing.T, recorder *httptest.ResponseRecorder, status i
 	if response.OK || response.Message != message {
 		t.Fatalf("response = %#v; want ok=false message=%q", response, message)
 	}
+}

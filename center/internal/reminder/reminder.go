@@ -60,7 +60,7 @@ type Logger func(format string, args ...interface{})
 // the file-backed runtime log. agent is the caller label (e.g. "opencode"),
 // sessionID may be empty for global decisions. Implemented by the runtime.Store.
 type DecisionRecorder interface {
-	Add(agent, sessionID, kind, text string)
+	AppendDecision(agent, sessionID, kind, text string)
 }
 
 // Queue is a thread-safe FIFO of session IDs awaiting reminder dispatch. Each
@@ -111,15 +111,15 @@ func NewWithTemplate(sender Sender, sh SheetAPI, limit int, tpl string, logf Log
 		limit = 10
 	}
 	return &Queue{
-		sender:       sender,
-		sheet:        sh,
-		limit:        limit,
-		tpl:          tpl,
-		logf:         logf,
-		pending:      make(map[string]bool),
-		retries:      make(map[string]retryState),
-		wakeCh:       make(chan struct{}, 1),
-		now:          time.Now,
+		sender:        sender,
+		sheet:         sh,
+		limit:         limit,
+		tpl:           tpl,
+		logf:          logf,
+		pending:       make(map[string]bool),
+		retries:       make(map[string]retryState),
+		wakeCh:        make(chan struct{}, 1),
+		now:           time.Now,
 		failSickCount: defaultFailSickCount,
 	}
 }
@@ -250,7 +250,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	// items; it is not a retry.
 	if q.monitorEnabled != nil && !q.monitorEnabled() {
 		if q.decisions != nil {
-			q.decisions.Add("", sessionID, "remind_skip", "monitor off")
+			q.decisions.AppendDecision("", sessionID, "remind_skip", "monitor off")
 		}
 		return
 	}
@@ -267,7 +267,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	nextCount := node.ReminderedCount + 1
 	if nextCount > q.limit {
 		if q.decisions != nil {
-			q.decisions.Add("", sessionID, "remind_skip", fmt.Sprintf("count=%d limit=%d", nextCount, q.limit))
+			q.decisions.AppendDecision("", sessionID, "remind_skip", fmt.Sprintf("count=%d limit=%d", nextCount, q.limit))
 		}
 		return
 	}
@@ -293,7 +293,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 		q.recordFailure(sessionID, err)
 		q.recordActivity(sessionID, q.remindAction(nextCount), activitylog.ResultFailure, err.Error())
 		if q.decisions != nil {
-			q.decisions.Add("", sessionID, "remind_send_failed", err.Error())
+			q.decisions.AppendDecision("", sessionID, "remind_send_failed", err.Error())
 		}
 		q.logf("reminder: %s: send failed: %v", sessionID, err)
 		return
@@ -304,7 +304,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	q.clearFailure(sessionID)
 	q.recordActivity(sessionID, q.remindAction(newCount), activitylog.ResultSuccess, fmt.Sprintf("count=%d limit=%d", newCount, q.limit))
 	if q.decisions != nil {
-		q.decisions.Add("", sessionID, "remind_sent", fmt.Sprintf("count=%d limit=%d", newCount, q.limit))
+		q.decisions.AppendDecision("", sessionID, "remind_sent", fmt.Sprintf("count=%d limit=%d", newCount, q.limit))
 	}
 	if newCount < q.limit {
 		return
@@ -323,7 +323,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	q.sheet.MarkSick(sessionID, q.now().Unix())
 	q.recordActivity(sessionID, activitylog.ActionSendAbort, abortResult, abortDetail)
 	if q.decisions != nil {
-		q.decisions.Add("", sessionID, "remind_aborted", "limit reached")
+		q.decisions.AppendDecision("", sessionID, "remind_aborted", "limit reached")
 	}
 }
 
@@ -384,7 +384,7 @@ func (q *Queue) markSickAfterSendFailures(sessionID string, failures int) {
 	q.clearFailure(sessionID)
 	detail := fmt.Sprintf("send failed %d times in a row", failures)
 	if q.decisions != nil {
-		q.decisions.Add("", sessionID, "remind_sick", detail)
+		q.decisions.AppendDecision("", sessionID, "remind_sick", detail)
 	}
 	q.logf("reminder: %s: marked sick after %d consecutive send failures", sessionID, failures)
 }

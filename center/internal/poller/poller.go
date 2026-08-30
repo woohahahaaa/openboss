@@ -120,7 +120,7 @@ type Logger func(format string, args ...interface{})
 // the file-backed runtime log. agent is the caller label (e.g. "opencode"),
 // sessionID may be empty for global decisions. Implemented by the runtime.Store.
 type DecisionRecorder interface {
-	Add(agent, sessionID, kind, text string)
+	AppendDecision(agent, sessionID, kind, text string)
 }
 
 // Poller drives the periodic existence-check loop. Construct with New, then
@@ -401,7 +401,7 @@ batchLoop:
 			}
 			p.recordActivity(r.id, activitylog.ActionQueryStatus, result, r.err.Error())
 			if p.decisions != nil {
-				p.decisions.Add(agentByID[r.id], r.id, "poll_error", r.err.Error())
+				p.decisions.AppendDecision(agentByID[r.id], r.id, "poll_error", r.err.Error())
 			}
 			p.logf("poller: %s: %v", r.id, r.err)
 			continue
@@ -410,19 +410,19 @@ batchLoop:
 			p.sheet.MarkPollResult(r.id, "not_found", false)
 			p.recordActivity(r.id, activitylog.ActionQueryStatus, activitylog.ResultNotFound, "not found")
 			if p.decisions != nil {
-				p.decisions.Add(agentByID[r.id], r.id, "poll", "not_found")
+				p.decisions.AppendDecision(agentByID[r.id], r.id, "poll", "not_found")
 			}
 			continue
 		}
 		p.sheet.MarkPollResult(r.id, "ok", true)
 		p.recordActivity(r.id, activitylog.ActionQueryStatus, activitylog.ResultSuccess, "")
 		if p.decisions != nil {
-			p.decisions.Add(agentByID[r.id], r.id, "poll", "ok")
+			p.decisions.AppendDecision(agentByID[r.id], r.id, "poll", "ok")
 		}
 		if r.session.Archived != nil && *r.session.Archived > 0 {
 			p.sheet.MarkArchived(r.id)
 			if p.decisions != nil {
-				p.decisions.Add(agentByID[r.id], r.id, "poll", "archived")
+				p.decisions.AppendDecision(agentByID[r.id], r.id, "poll", "archived")
 			}
 		}
 		if r.session.Title != "" {
@@ -473,7 +473,7 @@ func (p *Poller) evaluateNode(n *sheet.Node) {
 				clearer.Clear(n.SessionID)
 			}
 			if p.decisions != nil {
-				p.decisions.Add(n.Agent, n.SessionID, "evict", "grace elapsed")
+				p.decisions.AppendDecision(n.Agent, n.SessionID, "evict", "grace elapsed")
 			}
 		}
 		return
@@ -494,7 +494,7 @@ func (p *Poller) evaluateNode(n *sheet.Node) {
 				clearer.Clear(n.SessionID)
 			}
 			if p.decisions != nil {
-				p.decisions.Add(n.Agent, n.SessionID, "evict", "grace elapsed")
+				p.decisions.AppendDecision(n.Agent, n.SessionID, "evict", "grace elapsed")
 			}
 		}
 		return
@@ -523,7 +523,7 @@ func (p *Poller) evaluateNode(n *sheet.Node) {
 		(n.LastRemindedAt == 0 || time.Now().Unix()-n.LastRemindedAt >= int64(n.QuietSeconds)) {
 		p.enqueuer.Enqueue(n)
 		if p.decisions != nil {
-			p.decisions.Add(n.Agent, n.SessionID, "enqueue",
+			p.decisions.AppendDecision(n.Agent, n.SessionID, "enqueue",
 				fmt.Sprintf("quiet %ds>=%ds count=%d limit=%d", n.LastActivityAgo, n.QuietSeconds, n.ReminderedCount, p.cfg.ReminderLimit))
 		}
 	}

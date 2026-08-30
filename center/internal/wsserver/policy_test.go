@@ -157,11 +157,10 @@ func TestRegisterPolicy_disabledWhenPolicyNil(t *testing.T) {
 // the claiming plugin.
 func TestRegisterPolicy_rejectionCapturedInDebugLog(t *testing.T) {
 	// Given: policy enabled with debug capture.
-	dl := debuglog.New()
+	dl := debuglog.New("")
 	s := New(Config{Policy: testPolicy(t), DebugLog: dl})
 	ws := dialEye(t, s)
 	reg := protocol.RegisterPayload{Agent: "opencode", Name: "Other", Version: "2.0.0", EyeProcessId: 100, Directory: "/a", EyeInstanceID: "b1"}
-	dl.Enable()
 
 	// When: a foreign-named plugin registers and is refused.
 	_ = sendRegister(t, ws, reg)
