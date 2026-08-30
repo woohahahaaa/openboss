@@ -1041,55 +1041,9 @@
     margin-bottom: 14px;
     word-break: break-all;
 }
-/* Runtime-log panel: rows styled to match DebugConsolePage's per-event layout
-   (mono font, chip-prefixed key/value pairs, alternating row background)
-   without sharing class names so the two viewers can diverge later. */
-.wg-rl-scroll {
-    overflow: auto;
-    border: 1px solid var(--border);
-    background: var(--background);
-    font: 12px/1.5 'JetBrains Mono Variable', ui-monospace, monospace;
-}
-.wg-rl-list {
-    display: flex;
-    flex-direction: column;
-}
-.wg-rl-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    column-gap: 14px;
-    row-gap: 2px;
-    padding: 5px 12px;
-    border-bottom: 1px solid var(--border);
-    white-space: nowrap;
-}
-.wg-rl-row:nth-child(even) {
-    background: var(--card);
-}
-.wg-rl-time {
-    flex-shrink: 0;
-    color: var(--muted-foreground);
-    font-variant-numeric: tabular-nums;
-}
-.wg-rl-chip {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 4px;
-    max-width: 100%;
-    min-width: 0;
-}
-.wg-rl-chip-label {
-    flex-shrink: 0;
-    color: var(--muted-foreground);
-}
-.wg-rl-chip-value {
-    min-width: 0;
-    max-width: 320px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--foreground);
-}
+/* Runtime-log panel removed with the /api/runtime/log feature: watchdog
+   decisions now live in the debug console (web/src/components/pages/
+   DebugConsolePage.tsx) under the same store as protocol events. */
 .wg-note {
     color: var(--muted-foreground);
     font-size: 12px;

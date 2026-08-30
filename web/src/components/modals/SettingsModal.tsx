@@ -15,22 +15,18 @@ import {
     resetConfig,
     saveConfig,
     restartCenter,
-    fetchRuntimeLog,
-    clearRuntimeLog,
     type ConfigField,
-    type RuntimeLogEntry,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 import { useMonitor } from '@/lib/monitor';
 import { LongPressButton } from '@/components/LongPressButton';
 
-type Tab = 'center' | 'config' | 'prompt' | 'runtime';
+type Tab = 'center' | 'config' | 'prompt';
 
 const TABS: { id: Tab; label: string }[] = [
     { id: 'center', label: 'OpenBoss Center' },
     { id: 'config', label: '全局变量' },
     { id: 'prompt', label: '提示语' },
-    { id: 'runtime', label: '运行日志' },
 ];
 
 // Each placeholder is content-named; the server substitutes every occurrence
@@ -281,7 +277,6 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
                         )}
                         {tab === 'config' && <ConfigPanel />}
                         {tab === 'prompt' && <PromptPanel state={state} />}
-                        {tab === 'runtime' && <RuntimeLogPanel />}
                     </div>
                 </div>
             </div>
@@ -837,108 +832,3 @@ function PromptPanel({ state }: { state: CenterState | null }) {
     );
 }
 
-function truncateSessionID(id: string): string {
-    return id.length > 24 ? `${id.slice(0, 24)}…` : id;
-}
-
-function formatRuntimeTime(ts: number): string {
-    return new Date(ts * 1000).toLocaleTimeString('zh-CN', { hour12: false });
-}
-
-function RuntimeLogPanel() {
-    const [entries, setEntries] = useState<RuntimeLogEntry[] | null>(null);
-    const [msg, setMsg] = useState('');
-    const [clearing, setClearing] = useState(false);
-    const scrollRef = useRef<HTMLDivElement | null>(null);
-    const stickRef = useRef(true);
-
-    useEffect(() => {
-        let cancelled = false;
-        const load = () => {
-            void fetchRuntimeLog().then((list) => {
-                if (!cancelled) setEntries(list);
-            });
-        };
-        load();
-        const timer = window.setInterval(load, 3000);
-        return () => {
-            cancelled = true;
-            window.clearInterval(timer);
-        };
-    }, []);
-
-    // Auto-stick to the newest entry unless the user has scrolled away. Same
-    // convention as DebugConsolePage, so live tails behave identically.
-    const handleScroll = (): void => {
-        const el = scrollRef.current;
-        if (!el) return;
-        stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-    };
-
-    useEffect(() => {
-        const el = scrollRef.current;
-        if (el && stickRef.current) el.scrollTop = el.scrollHeight;
-    }, [entries]);
-
-    const handleClear = async () => {
-        if (clearing) return;
-        if (!window.confirm('确认清空全部运行日志？此操作会删除后端日志文件。')) return;
-        setClearing(true);
-        const res = await clearRuntimeLog();
-        setClearing(false);
-        setMsg(res.ok ? '日志已清空' : `清空失败：${res.message}`);
-        void fetchRuntimeLog().then((list) => setEntries(list));
-    };
-
-    const Chip = ({ label, value }: { label?: string; value: string }) => (
-        <span className="wg-rl-chip">
-            {label && <span className="wg-rl-chip-label">{label}:</span>}
-            <span className="wg-rl-chip-value">{value}</span>
-        </span>
-    );
-
-    return (
-        <div>
-            <div
-                className="wg-rl-scroll"
-                ref={scrollRef}
-                onScroll={handleScroll}
-                style={{ height: 480 }}
-            >
-                {!entries ? (
-                    <div className="wg-empty">加载中…</div>
-                ) : entries.length === 0 ? (
-                    <div className="wg-empty">暂无日志</div>
-                ) : (
-                    <div className="wg-rl-list">
-                        {entries.map((e) => (
-                            <div key={e.id} className="wg-rl-row">
-                                <span className="wg-rl-time">{formatRuntimeTime(e.ts)}</span>
-                                <Chip label="类型" value={e.kind} />
-                                <Chip label="agent" value={e.agent || '-'} />
-                                <Chip
-                                    label="会话"
-                                    value={
-                                        e.sessionID ? truncateSessionID(e.sessionID) : '-'
-                                    }
-                                />
-                                <Chip value={e.text} />
-                            </div>
-                        ))}
-                    </div>
-                )}
-            </div>
-            {msg && <div className="wg-msg">{msg}</div>}
-            <div className="wg-modal-actions-row">
-                <Button
-                    size="sm"
-                    variant="default"
-                    onClick={() => void handleClear()}
-                    disabled={clearing}
-                >
-                    {clearing ? '清空中…' : '清空日志'}
-                </Button>
-            </div>
-        </div>
-    );
-}

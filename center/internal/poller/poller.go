@@ -116,9 +116,10 @@ type Enqueuer interface {
 // Pass nil to silence the poller.
 type Logger func(format string, args ...interface{})
 
-// DecisionRecorder is the optional hook that records each system decision into
-// the file-backed runtime log. agent is the caller label (e.g. "opencode"),
-// sessionID may be empty for global decisions. Implemented by the runtime.Store.
+// DecisionRecorder is the optional hook that records each system decision
+// into the unified debug log. agent is the caller label (e.g. "opencode"),
+// sessionID may be empty for global decisions. Implemented by the
+// debuglog.Log.
 type DecisionRecorder interface {
 	AppendDecision(agent, sessionID, kind, text string)
 }

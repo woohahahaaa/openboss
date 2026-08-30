@@ -636,17 +636,6 @@ export function useDebugStream(): UseDebugStreamResult {
     useEffect(() => {
         let cancelled = false;
 
-        if (!enabled) {
-            setStatus('idle');
-            void getDebugEvents(DEBUG_POLL_LIMIT).then((res) => {
-                if (cancelled) return;
-                for (const e of res.events) push(e);
-            });
-            return () => {
-                cancelled = true;
-            };
-        }
-
         const closeTimers = (): void => {
             if (pollRef.current !== null) {
                 window.clearInterval(pollRef.current);
@@ -764,7 +753,7 @@ export function useDebugStream(): UseDebugStreamResult {
             closeTimers();
             closeSocket();
         };
-    }, [enabled, push]);
+    }, [push]);
 
     return { events, status, clear };
 }

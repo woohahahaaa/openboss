@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bug, RadioReceiver, Trash2 } from 'lucide-react';
 import {
-    getDebugEvents,
-    setDebugEnabled,
+    clearDebugEvents,
     useDebugStream,
     type DebugEvent,
+    type DebugEventClass,
     type DebugEventKind,
     type DebugStreamStatus,
 } from '@/lib/api';
@@ -19,6 +19,13 @@ const KIND_LABELS: Record<DebugEventKind, string> = {
     command: '指令',
     result: '结果',
     debug_info: '调试说明',
+    version_gate: '版本门禁',
+    watchdog: '守护决策',
+};
+
+const CLASS_LABELS: Record<DebugEventClass, string> = {
+    protocol: '协议',
+    watchdog: '守护',
 };
 
 function formatTime(ts: number): string {
@@ -40,14 +47,14 @@ function resultBadge(e: DebugEvent): { text: string; cls: string } | null {
             return { text: e.result === 'failure' ? '失败' : '超时', cls: 'wg-dc-res-fail' };
         case 'not_found':
             return { text: '未找到', cls: 'wg-dc-res-notfound' };
+        case 'skipped':
+            return { text: '跳过', cls: 'wg-dc-res-notfound' };
         default:
             return null;
     }
 }
 
-function statusText(status: DebugStreamStatus, enabled: boolean | null): string {
-    if (enabled === null) return '加载中…';
-    if (!enabled) return '捕获已停止';
+function statusText(status: DebugStreamStatus): string {
     switch (status) {
         case 'connecting':
             return '连接中…';
@@ -74,8 +81,9 @@ function DebugRow({ event }: { event: DebugEvent }) {
     const dir = directionLabel(event);
     const res = resultBadge(event);
     return (
-        <div className="wg-dc-row">
+        <div className="wg-dc-row" data-class={event.class}>
             <span className="wg-dc-time">{formatTime(event.ts)}</span>
+            <Chip label="类别" value={CLASS_LABELS[event.class]} />
             <Chip label="方向" value={dir.text} cls={dir.cls} />
             <Chip label="类型" value={KIND_LABELS[event.kind]} />
             <Chip label="名称" value={event.event} />
@@ -90,35 +98,16 @@ function DebugRow({ event }: { event: DebugEvent }) {
 }
 
 export function DebugConsolePage() {
-    const [enabled, setEnabled] = useState<boolean | null>(null);
-    const [toggling, setToggling] = useState(false);
-    const [msg, setMsg] = useState('');
     const [autoScroll, setAutoScroll] = useState(true);
+    const [classFilter, setClassFilter] = useState<'' | DebugEventClass>('');
     const [typeFilter, setTypeFilter] = useState('');
     const [agentFilter, setAgentFilter] = useState('');
+    const [sessionFilter, setSessionFilter] = useState('');
+    const [msg, setMsg] = useState('');
+    const [clearing, setClearing] = useState(false);
     const scrollRef = useRef<HTMLDivElement | null>(null);
     const stickRef = useRef(true);
-    const stream = useDebugStream(enabled === true);
-
-    // The backend owns the capture switch; a fresh page load must reflect it.
-    useEffect(() => {
-        let cancelled = false;
-        void getDebugEvents(MAX_ROWS).then((res) => {
-            if (cancelled) return;
-            if (enabled === null) setEnabled(res.enabled);
-        });
-        return () => {
-            cancelled = true;
-        };
-    }, []);
-
-    // Closing the window stops capture: the switch follows the console
-    // lifecycle (open + start -> enable; close/stop -> disable).
-    useEffect(() => {
-        return () => {
-            void setDebugEnabled(false);
-        };
-    }, []);
+    const stream = useDebugStream();
 
     // Filter options derive from the types present in the live buffer, newest
     // included, so a type no longer seen drops out of the bar.
@@ -154,6 +143,19 @@ export function DebugConsolePage() {
         if (agentFilter && !agentOptions.includes(agentFilter)) setAgentFilter('');
     }, [agentFilter, agentOptions]);
 
+    // Session filter options come from sessions present in the buffer.
+    const sessionOptions = useMemo(() => {
+        const seen = new Set<string>();
+        for (const e of stream.events) {
+            if (e.sessionID) seen.add(e.sessionID);
+        }
+        return [...seen].sort();
+    }, [stream.events]);
+
+    useEffect(() => {
+        if (sessionFilter && !sessionOptions.includes(sessionFilter)) setSessionFilter('');
+    }, [sessionFilter, sessionOptions]);
+
     const handleScroll = (): void => {
         const el = scrollRef.current;
         if (!el) return;
@@ -169,41 +171,55 @@ export function DebugConsolePage() {
         }
     }, [stream.events, autoScroll]);
 
-    const handleToggle = async (): Promise<void> => {
-        if (enabled === null || toggling) return;
-        const target = !enabled;
-        setToggling(true);
+    const handleClear = async (): Promise<void> => {
+        if (clearing) return;
+        if (!window.confirm('确认清空全部调试日志？此操作会删除后端日志文件。')) return;
+        setClearing(true);
         setMsg('');
-        const res = await setDebugEnabled(target);
-        setToggling(false);
-        if (res.ok) {
-            setEnabled(res.enabled);
-        } else {
-            setMsg('切换失败：无法连接 Center 或调试接口尚未就绪');
-        }
+        const res = await clearDebugEvents();
+        setClearing(false);
+        setMsg(res.ok ? '日志已清空' : `清空失败：${res.message}`);
+        stream.clear();
     };
 
     const filtered = useMemo(
         () => {
             let rows = stream.events;
+            if (classFilter) rows = rows.filter((e) => e.class === classFilter);
             if (typeFilter) rows = rows.filter((e) => e.type === typeFilter);
             if (agentFilter) {
                 rows = rows.filter((e) => (e.agent || '') === agentFilter);
             }
+            if (sessionFilter) {
+                rows = rows.filter((e) => (e.sessionID || '') === sessionFilter);
+            }
             return rows.slice(-MAX_ROWS);
         },
-        [stream.events, typeFilter, agentFilter],
+        [stream.events, classFilter, typeFilter, agentFilter, sessionFilter],
     );
     const rows = filtered;
 
     return (
         <div className="wg-dc">
             <div className="wg-dc-head">
-                    <span className="wg-dc-title">Debug Console</span>
+                <span className="wg-dc-title">Debug Console</span>
                 <span className="wg-dc-sub">
-                    {stream.events.length} 条事件 · {statusText(stream.status, enabled)}
+                    {stream.events.length} 条事件 · {statusText(stream.status)}
                 </span>
                 <div className="wg-dc-filter">
+                    <label className="wg-dc-filter-label" htmlFor="wg-dc-class-filter">
+                        类别
+                    </label>
+                    <select
+                        id="wg-dc-class-filter"
+                        className="wg-dc-filter-select"
+                        value={classFilter}
+                        onChange={(e) => setClassFilter(e.target.value as '' | DebugEventClass)}
+                    >
+                        <option value="">全部</option>
+                        <option value="protocol">协议</option>
+                        <option value="watchdog">守护决策</option>
+                    </select>
                     <label className="wg-dc-filter-label" htmlFor="wg-dc-type-filter">
                         类型
                     </label>
@@ -237,16 +253,25 @@ export function DebugConsolePage() {
                             </option>
                         ))}
                     </select>
+                    <label className="wg-dc-filter-label" htmlFor="wg-dc-session-filter">
+                        会话
+                    </label>
+                    <select
+                        id="wg-dc-session-filter"
+                        className="wg-dc-filter-select"
+                        value={sessionFilter}
+                        onChange={(e) => setSessionFilter(e.target.value)}
+                        disabled={sessionOptions.length === 0}
+                    >
+                        <option value="">全部</option>
+                        {sessionOptions.map((s) => (
+                            <option key={s} value={s}>
+                                {s}
+                            </option>
+                        ))}
+                    </select>
                 </div>
                 <div className="wg-dc-actions">
-                    <Button
-                        size="sm"
-                        variant={enabled ? 'danger' : 'primary'}
-                        onClick={() => void handleToggle()}
-                        disabled={enabled === null || toggling}
-                    >
-                        {toggling ? '切换中…' : enabled ? '停止捕获' : '开启捕获'}
-                    </Button>
                     <Button
                         size="sm"
                         variant="default"
@@ -259,34 +284,26 @@ export function DebugConsolePage() {
                     <Button
                         size="sm"
                         variant="default"
-                        title="清空当前界面显示的事件（不影响 Center 的捕获）"
-                        onClick={() => stream.clear()}
-                        disabled={stream.events.length === 0}
+                        title="清空后端调试日志（清空当前界面显示）"
+                        onClick={() => void handleClear()}
+                        disabled={clearing || stream.events.length === 0}
                         icon={<Trash2 size={13} aria-hidden="true" />}
                     >
-                        清空
+                        {clearing ? '清空中…' : '清空'}
                     </Button>
                 </div>
             </div>
             {msg && <div className="wg-dc-banner">{msg}</div>}
             <div className="wg-dc-scroll" ref={scrollRef} onScroll={handleScroll}>
-                {enabled === null ? (
-                    <div className="wg-dc-empty">加载中…</div>
-                ) : rows.length === 0 ? (
+                {rows.length === 0 ? (
                     <div className="wg-dc-empty">
                         <Bug className="wg-dc-empty-icon" size={20} aria-hidden="true" />
-                        <div>尚未捕获调试信息</div>
-                        {enabled ? (
-                            <div className="wg-dc-empty-hint">
-                                {stream.status === 'polling'
-                                    ? '正在通过轮询等待调试事件…'
-                                    : '正在等待 Center ↔ EYE 调试事件…'}
-                            </div>
-                        ) : (
-                            <div className="wg-dc-empty-hint">
-                                调试捕获已停止，点击「开启捕获」开始记录调试事件
-                            </div>
-                        )}
+                        <div>尚无调试事件</div>
+                        <div className="wg-dc-empty-hint">
+                            {stream.status === 'polling'
+                                ? '正在通过轮询等待调试事件…'
+                                : '正在等待 Center ↔ EYE 调试事件…'}
+                        </div>
                     </div>
                 ) : (
                     <div className="wg-dc-list">
