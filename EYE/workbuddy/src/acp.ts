@@ -75,6 +75,13 @@
 
 import type { RawRunEvent } from "./events.js";
 
+/** Initial-replay window after `session/load` starts: frames arriving in
+ *  this window are the session history that the server replays before live
+ *  events start. Drop them so Central's idle timer doesn't reset on every
+ *  reconnect. 3s is empirically enough for WorkBuddy's history replay to
+ *  finish while staying well under human reaction time. */
+const REPLAY_BUDGET_MS = 3_000;
+
 export interface AcpConnection {
     baseUrl: string;
     connectionId: string;
@@ -191,6 +198,9 @@ export interface AcpSubscribeOptions {
     signal?: AbortSignal;
     /** Optional override for the project cwd hint sent in session/load. */
     cwd?: string;
+    /** Override the initial-replay suppression window. Tests use 0 to
+     *  disable; production defaults to REPLAY_BUDGET_MS. */
+    replayBudgetMs?: number;
 }
 
 /** Stream live notifications for an existing session. Yields the same JSON
@@ -268,8 +278,24 @@ async function* subscribeAsyncIterable(
         throw new Error("acp session/load: empty body");
     }
     const state = new SubscribeState(sessionId);
+    const replayBudgetMs = opts.replayBudgetMs ?? REPLAY_BUDGET_MS;
+    // WorkBuddy's `session/load` replays the entire session history in one
+    // burst before live events start streaming. Each replayed user message
+    // triggers Central's `event.active {user:true}` -> `UpsertActiveFor`,
+    // which resets the per-session idle timer back to zero — so every poll
+    // cycle (or every reconnect) makes the timer "jump to 1s" no matter
+    // what the user actually did. Drop activity frames (user/agent/tool)
+    // emitted within the first `replayBudgetMs` of subscription start.
+    // After the budget elapses, treat subsequent frames as live and
+    // forward them normally.
+    const startedAt = Date.now();
+    let replaying = replayBudgetMs > 0;
     for await (const rpc of sseRpcPayloads(resp.body)) {
         if (ctrl.signal.aborted) break;
+        if (replaying && Date.now() - startedAt > replayBudgetMs) {
+            replaying = false;
+        }
+        if (replaying) continue;
         for (const line of notificationsToLegacyLines(rpc, state)) {
             yield line;
         }
