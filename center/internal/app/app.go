@@ -585,6 +585,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			if name == "" && payload.TranscriptPath != "" {
 				name = readTranscriptTitle(payload.TranscriptPath)
 			}
+			if name == "" && agent == "workbuddy" {
+				name = findWorkBuddyTranscriptTitle(payload.SessionID)
+			}
 			if name != "" {
 				sh.UpdateSessionName(payload.SessionID, name)
 			}
@@ -2142,5 +2145,35 @@ func readTranscriptTitle(path string) string {
 			title = rec.AITitle
 		}
 	}
+	return title
+}
+
+// findWorkBuddyTranscriptTitle finds a WorkBuddy transcript by session ID when
+// its hook did not include transcript_path. WorkBuddy stores transcripts under
+// ~/.workbuddy/projects/<project>/<sessionID>.jsonl; this is the same on-disk
+// source used by the WorkBuddy EYE's session-info reader.
+func findWorkBuddyTranscriptTitle(sessionID string) string {
+	if sessionID == "" {
+		return ""
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	root := filepath.Join(home, ".workbuddy", "projects")
+	var title string
+	_ = filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil || info == nil {
+			return nil
+		}
+		if info.IsDir() {
+			return nil
+		}
+		if filepath.Base(path) != sessionID+".jsonl" {
+			return nil
+		}
+		title = readTranscriptTitle(path)
+		return filepath.SkipDir
+	})
 	return title
 }

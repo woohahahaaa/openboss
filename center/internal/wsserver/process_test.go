@@ -56,6 +56,21 @@ func TestEyeSummariesUseStableIDAndCamelCaseJSON(t *testing.T) {
 	}
 }
 
+func TestActiveEyesForAgentMergesConnectionsWithSameEyeID(t *testing.T) {
+	s := New(Config{})
+	s.mu.Lock()
+	s.active["workbuddy"] = []*conn{
+		{location: "local", register: &protocol.RegisterPayload{Agent: "workbuddy", EyeID: "host_-1_-1", EyeInstanceID: "instance", HostID: "host", GroupingMode: protocol.GroupingModeByHost, Directory: "/old"}},
+		{location: "local", register: &protocol.RegisterPayload{Agent: "workbuddy", EyeID: "host_-1_-1", EyeInstanceID: "instance", HostID: "host", GroupingMode: protocol.GroupingModeByHost, Directory: "/new"}},
+	}
+	s.mu.Unlock()
+
+	eyes := s.ActiveEyesForAgent("workbuddy")
+	if len(eyes) != 1 {
+		t.Fatalf("eye count = %d, want one merged row: %+v", len(eyes), eyes)
+	}
+}
+
 // Eyes run in-process inside the agent, so the agent process PID is the
 // eye PID; multiple workspaces of one agent share it.
 func TestProcessListLockedGroupsByProcessPID(t *testing.T) {

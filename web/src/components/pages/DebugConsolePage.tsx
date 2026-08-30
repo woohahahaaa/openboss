@@ -305,7 +305,7 @@ export function DebugConsolePage() {
                         id="wg-dc-session-filter"
                         className="wg-dc-filter-input"
                         type="text"
-                        placeholder="会话ID 片段"
+                        placeholder="会话 ID"
                         value={sessionFilter}
                         onChange={(e) => setSessionFilter(e.target.value)}
                         spellCheck={false}

@@ -671,8 +671,14 @@ func (s *Server) ActiveEyes() []EyeSummary {
 func (s *Server) ActiveEyesForAgent(agent string) []EyeSummary {
 	eyes := s.ActiveEyes()
 	out := make([]EyeSummary, 0, len(eyes))
+	seen := make(map[string]struct{}, len(eyes))
 	for _, eye := range eyes {
 		if eye.Agent == agent {
+			key := eye.Agent + "\x00" + eye.EyeID
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
 			out = append(out, eye)
 		}
 	}
@@ -745,6 +751,7 @@ func (s *Server) PairedSessionsForAgent(agent string) []EyeSessionSummary {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]EyeSessionSummary, 0, len(s.active[agent]))
+	byIdentity := make(map[string]int, len(s.active[agent]))
 	for _, eye := range s.active[agent] {
 		if eye.register == nil {
 			continue
@@ -771,7 +778,7 @@ func (s *Server) PairedSessionsForAgent(agent string) []EyeSessionSummary {
 		} else {
 			observedOut = observedIDs
 		}
-		out = append(out, EyeSessionSummary{
+		item := EyeSessionSummary{
 			Eye: EyeSummary{
 				Agent:         agent,
 				EyeID:         summaryEyeID(eye.register),
@@ -793,7 +800,14 @@ func (s *Server) PairedSessionsForAgent(agent string) []EyeSessionSummary {
 			AdminSessionIDs:    adminIDs,
 			FirstSeenAt:        firstSeen[eye], LastSeenAt: lastSeen[eye], IsPaired: len(ids) > 0,
 			FirstObservedAt: firstSeen[eye].UnixMilli(), LastObservedAt: lastSeen[eye].UnixMilli(), HasCurrentPair: len(ids) > 0,
-		})
+		}
+		key := agent + "\x00" + item.Eye.EyeID
+		if index, ok := byIdentity[key]; ok {
+			out[index] = mergeEyeSessionSummary(out[index], item)
+		} else {
+			byIdentity[key] = len(out)
+			out = append(out, item)
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].IsPaired != out[j].IsPaired {
@@ -802,6 +816,54 @@ func (s *Server) PairedSessionsForAgent(agent string) []EyeSessionSummary {
 		return out[i].Eye.EyeID < out[j].Eye.EyeID
 	})
 	return out
+}
+
+func mergeEyeSessionSummary(a, b EyeSessionSummary) EyeSessionSummary {
+	a.SessionIDs = unionStrings(a.SessionIDs, b.SessionIDs)
+	a.PairedSessionIDs = unionStrings(a.PairedSessionIDs, b.PairedSessionIDs)
+	a.ObservedSessionIDs = unionStrings(a.ObservedSessionIDs, b.ObservedSessionIDs)
+	a.AdminSessionIDs = unionStrings(a.AdminSessionIDs, b.AdminSessionIDs)
+	if b.IsPaired {
+		a.IsPaired = true
+		a.HasCurrentPair = true
+	}
+	if a.FirstSeenAt.IsZero() || (!b.FirstSeenAt.IsZero() && b.FirstSeenAt.Before(a.FirstSeenAt)) {
+		a.FirstSeenAt = b.FirstSeenAt
+	}
+	if b.LastSeenAt.After(a.LastSeenAt) {
+		a.LastSeenAt = b.LastSeenAt
+	}
+	a.FirstObservedAt = minNonZero(a.FirstObservedAt, b.FirstObservedAt)
+	if b.LastObservedAt > a.LastObservedAt {
+		a.LastObservedAt = b.LastObservedAt
+	}
+	return a
+}
+
+func unionStrings(a, b []string) []string {
+	seen := make(map[string]struct{}, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+	for _, values := range [2][]string{a, b} {
+		for _, value := range values {
+			if _, ok := seen[value]; ok {
+				continue
+			}
+			seen[value] = struct{}{}
+			out = append(out, value)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func minNonZero(a, b int64) int64 {
+	if a == 0 {
+		return b
+	}
+	if b == 0 || a < b {
+		return a
+	}
+	return b
 }
 
 func containsString(values []string, want string) bool {

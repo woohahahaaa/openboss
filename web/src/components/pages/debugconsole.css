@@ -205,6 +205,12 @@
     border: 1px solid var(--border);
     padding: 4px 6px;
     cursor: pointer;
+    width: 5em;
+    min-width: 0;
+    max-width: 5em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
 }
 
 .wg-dc-filter-select:disabled {
@@ -218,8 +224,8 @@
     background: transparent;
     border: 1px solid var(--border);
     padding: 4px 6px;
-    width: 5em;
-    min-width: 5em;
+    width: 10em;
+    min-width: 10em;
     outline: none;
 }
 
