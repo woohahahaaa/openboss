@@ -68,6 +68,69 @@ class FakeAcpServer {
   };
 }
 
+/** Variant of FakeAcpServer that streams its session/load body in two
+ *  batches: replay[0..N] emitted synchronously, then a short pause, then
+ *  live events. Lets tests prove the replay-budget suppresses only the
+ *  early burst and forwards later ones. */
+class FakeAcpServerPaced {
+  readonly calls: FakeRequest[] = [];
+  private readonly replay: unknown[];
+  private readonly live: unknown[];
+  private readonly liveDelayMs: number;
+
+  constructor(replay: unknown[], live: unknown[], liveDelayMs = 150) {
+    this.replay = replay;
+    this.live = live;
+    this.liveDelayMs = liveDelayMs;
+  }
+
+  fetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(init.body as string) : undefined;
+    this.calls.push({ url, method, body });
+
+    if (url.endsWith("/api/v1/acp/connect")) {
+      return new Response(
+        JSON.stringify({ connectionId: "cid-test", sessionToken: "tok-test" }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.endsWith("/api/v1/acp") && (body as { method?: string })?.method === "initialize") {
+      return new Response(
+        ":ok\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"2\",\"result\":{\"protocolVersion\":1}}\n\n",
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      );
+    }
+    if (url.endsWith("/api/v1/acp") && (body as { method?: string })?.method === "session/load") {
+      const replay = this.replay;
+      const live = this.live;
+      const liveDelayMs = this.liveDelayMs;
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          // Replay burst first.
+          for (const n of replay) {
+            controller.enqueue(encoder.encode(`event: message\ndata: ${JSON.stringify(n)}\n\n`));
+          }
+          // Then a brief pause, then live events.
+          setTimeout(() => {
+            for (const n of live) {
+              controller.enqueue(encoder.encode(`event: message\ndata: ${JSON.stringify(n)}\n\n`));
+            }
+            controller.close();
+          }, liveDelayMs);
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    }
+    return new Response("not found", { status: 404 });
+  };
+}
+
 describe("acpConnect", () => {
   test("connects + initializes + returns handle", async () => {
     const server = new FakeAcpServer([]);
@@ -183,7 +246,7 @@ describe("acpSubscribe", () => {
       fetchImpl: server.fetch,
       timeoutMs: 5000,
     });
-    const stream = acpSubscribe(conn, "sess-1");
+    const stream = acpSubscribe(conn, "sess-1", { replayBudgetMs: 0 });
     const lines: string[] = [];
     for await (const line of stream) lines.push(line);
     return { lines, server };
@@ -272,13 +335,56 @@ describe("acpSubscribe", () => {
       timeoutMs: 5000,
     });
     const ctrl = new AbortController();
-    const stream = acpSubscribe(conn, "sess-1", { signal: ctrl.signal });
+    const stream = acpSubscribe(conn, "sess-1", { signal: ctrl.signal, replayBudgetMs: 0 });
     const lines: string[] = [];
     for await (const line of stream) {
       lines.push(line);
       if (lines.length === 3) ctrl.abort();
     }
     expect(lines.length).toBe(3);
+  });
+
+  test("drops activity frames emitted within the replay budget window", async () => {
+    const replayActivity = Array.from({ length: 5 }, (_, i) => ({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "sess-1",
+        update: {
+          sessionUpdate: "user_message_chunk",
+          messageId: `replay-${i}`,
+          content: { type: "text", text: "old" },
+        },
+      },
+    }));
+    const liveUser = {
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "sess-1",
+        update: {
+          sessionUpdate: "user_message_chunk",
+          messageId: "live-1",
+          content: { type: "text", text: "new" },
+        },
+      },
+    };
+    // Use a server that gates body emission so we can pace it: flush
+    // the replay burst synchronously, hold the body open, then send live.
+    const server = new FakeAcpServerPaced(replayActivity, [liveUser]);
+    const conn = await acpConnect({
+      baseUrl: "http://127.0.0.1:8321",
+      authToken: "tok-x",
+      fetchImpl: server.fetch,
+      timeoutMs: 5000,
+    });
+    const stream = acpSubscribe(conn, "sess-1", { replayBudgetMs: 100 });
+    const lines: string[] = [];
+    for await (const line of stream) lines.push(line);
+    // The 5 replay frames must NOT show up; only the live frame after the
+    // budget elapses should be forwarded.
+    const events = lines.map((l) => JSON.parse(l) as { message_id: string });
+    expect(events.map((e) => e.message_id)).toEqual(["live-1"]);
   });
 });
 
