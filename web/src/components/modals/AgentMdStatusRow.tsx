@@ -33,7 +33,7 @@ export function AgentMdStatusRow({ agent, agentMd, remote, path }: AgentMdStatus
     const [updating, setUpdating] = useState(false);
 
     if (!agentMd?.checked) {
-        return <div className="wg-agp-md-row" />;
+        return null;
     }
 
     const localStatus = !remote && (agentMd.ok || agentMd.mismatch || agentMd.missing);
