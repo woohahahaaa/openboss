@@ -30,7 +30,7 @@ https://developers.openai.com/codex/plugins/build ）：
 | --- | --- |
 | `.codex-plugin/plugin.json` | 插件元数据：`skills` / `mcpServers` / `hooks` 指向（version 来自 `EYE_VERSION`，build 生成） |
 | `.mcp.json` | `openboss-eye` MCP server：`node ./scripts/openboss-EYE.js --mcp`（STDIO，外部 Node 进程） |
-| `hooks/hooks.json` | 生命周期 hook：`SessionStart` / `UserPromptSubmit` / `PreToolUse` / `PostToolUse` / `PostToolUseFailure` / `SubagentStop` / `Stop` / `StopFailure` / `SessionEnd` → `node "${PLUGIN_ROOT}/scripts/openboss-EYE.js" --hook` |
+| `hooks.json` | 生命周期 hook：`SessionStart` / `UserPromptSubmit` / `PreToolUse` / `PostToolUse` / `PostToolUseFailure` / `SubagentStop` / `Stop` / `StopFailure` / `SessionEnd` → `node "${PLUGIN_ROOT}/scripts/openboss-EYE.js" --hook` |
 | `resources/skills/boss/SKILL.md` | Codex skill：教模型把 `/boss <N>`、`boss <N>`、`boss_stop` 调用成 MCP 工具 |
 | `commands/boss/` | `command.json` + `run` CLI：`boss <minutes|stop>` 直接经 Center HTTP 设置静默阈值（无需权限弹窗） |
 | `scripts/openboss-EYE.js` | 打包后的 EYE 入口（含 `--mcp` / `--hook` / `--command` / `--smoke` 四个模式） |

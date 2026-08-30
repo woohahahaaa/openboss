@@ -1,6 +1,6 @@
 {
   "name": "openboss-eye",
-  "version": "0.1.2",
+  "version": "0.1.4",
   "description": "OpenBoss EYE plugin for ChatGPT/Codex: reports session activity to the OpenBoss Center via lifecycle hooks, exposes the boss / boss_stop MCP tools, and surfaces Center reminders as desktop notifications.",
   "author": {
     "name": "WOGO",
@@ -17,7 +17,112 @@
   ],
   "skills": "./resources/skills/",
   "mcpServers": "./.mcp.json",
-  "hooks": "./hooks/hooks.json",
+  "hooks":   {
+    "hooks": {
+      "SessionStart": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "node \"${PLUGIN_ROOT}/scripts/openboss-EYE.js\" --hook",
+              "timeout": 5
+            }
+          ]
+        }
+      ],
+      "UserPromptSubmit": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "node \"${PLUGIN_ROOT}/scripts/openboss-EYE.js\" --hook",
+              "timeout": 5
+            }
+          ]
+        }
+      ],
+      "PreToolUse": [
+        {
+          "matcher": "*",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "node \"${PLUGIN_ROOT}/scripts/openboss-EYE.js\" --hook",
+              "timeout": 5
+            }
+          ]
+        }
+      ],
+      "PostToolUse": [
+        {
+          "matcher": "*",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "node \"${PLUGIN_ROOT}/scripts/openboss-EYE.js\" --hook",
+              "timeout": 5
+            }
+          ]
+        }
+      ],
+      "PostToolUseFailure": [
+        {
+          "matcher": "*",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "node \"${PLUGIN_ROOT}/scripts/openboss-EYE.js\" --hook",
+              "timeout": 5
+            }
+          ]
+        }
+      ],
+      "SubagentStop": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "node \"${PLUGIN_ROOT}/scripts/openboss-EYE.js\" --hook",
+              "timeout": 5
+            }
+          ]
+        }
+      ],
+      "Stop": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "node \"${PLUGIN_ROOT}/scripts/openboss-EYE.js\" --hook",
+              "timeout": 5
+            }
+          ]
+        }
+      ],
+      "StopFailure": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "node \"${PLUGIN_ROOT}/scripts/openboss-EYE.js\" --hook",
+              "timeout": 5
+            }
+          ]
+        }
+      ],
+      "SessionEnd": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "node \"${PLUGIN_ROOT}/scripts/openboss-EYE.js\" --hook",
+              "timeout": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
   "interface": {
     "displayName": "OpenBoss EYE",
     "shortDescription": "OpenBoss watchdog plugin for ChatGPT/Codex sessions",

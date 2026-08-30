@@ -159,9 +159,11 @@ type RegisterPayload struct {
 	AgentProcessPID *int         `json:"agentProcessPID,omitempty"`
 }
 
-// WelcomePayload is sent by Center in response to register.
+// WelcomePayload is sent by Center in response to register. Reserved
+// for future handshake fields; the legacy Token field was removed when
+// the shared-token auth gate was dropped (the token was only readable
+// by same-host processes anyway, so the gate was decorative).
 type WelcomePayload struct {
-	Token string `json:"token"`
 }
 
 // HeartbeatPayload is empty.

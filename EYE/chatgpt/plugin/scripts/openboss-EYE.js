@@ -1,16 +1,63 @@
 #!/usr/bin/env node
 
 // src/openboss-EYE.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
-import { readFileSync as readFileSync4 } from "node:fs";
+import { randomUUID as randomUUID4 } from "node:crypto";
+
+// src/identity-instance.ts
+import { randomUUID } from "node:crypto";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+function eyeInstanceIDPath(agent, baseDir) {
+  const parent = baseDir ?? join(homedir(), `.${agent}`);
+  return join(parent, agent, "eye-instance.id");
+}
+function loadOrCreateEyeInstanceID(agent, baseDir) {
+  const path = eyeInstanceIDPath(agent, baseDir);
+  const dir = join(path, "..");
+  mkdirSync(dir, { recursive: true });
+  const existing = readSafe(path);
+  if (existing !== null) {
+    return existing;
+  }
+  const fresh = randomUUID();
+  writeAtomic(path, fresh);
+  return fresh;
+}
+function readSafe(path) {
+  try {
+    const raw = readFileSync(path, "utf8").trim();
+    if (raw.length === 0)
+      return null;
+    if (!/^[0-9a-fA-F-]{8,}$/.test(raw))
+      return null;
+    return raw;
+  } catch {
+    return null;
+  }
+}
+function writeAtomic(path, content) {
+  const tmp = `${path}.tmp`;
+  const fd = openSync(tmp, "wx", 384);
+  try {
+    writeFileSync(fd, `${content}
+`, { encoding: "utf8", mode: 384 });
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(tmp, path);
+}
+
+// src/openboss-EYE.ts
+import { readFileSync as readFileSync5 } from "node:fs";
 
 // src/chatgpt.ts
 import { execFile } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-var DEFAULT_SESSION_INDEX = join(homedir(), ".codex", "session_index.jsonl");
-var DEFAULT_SESSION_FILE = join(homedir(), ".codex", "wogo-session.json");
+import { readFileSync as readFileSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { join as join2 } from "node:path";
+var DEFAULT_SESSION_INDEX = join2(homedir2(), ".codex", "session_index.jsonl");
+var DEFAULT_SESSION_FILE = join2(homedir2(), ".codex", "wogo-session.json");
 var PLACEHOLDER_SESSION_ID = "chatgpt-session";
 
 class SdkChatGPTAdapter {
@@ -57,7 +104,7 @@ function notifyViaOsascript(title, body) {
 function readSessionIndex(path) {
   let raw;
   try {
-    raw = readFileSync(path, "utf8");
+    raw = readFileSync2(path, "utf8");
   } catch {
     return [];
   }
@@ -78,7 +125,7 @@ function readSessionIndex(path) {
 }
 function readActiveSession(filePath = DEFAULT_SESSION_FILE) {
   try {
-    const raw = readFileSync(filePath, "utf8");
+    const raw = readFileSync2(filePath, "utf8");
     const parsed = JSON.parse(raw);
     if (typeof parsed.sessionID !== "string" || parsed.sessionID === "")
       return null;
@@ -92,7 +139,7 @@ function readActiveSession(filePath = DEFAULT_SESSION_FILE) {
   }
 }
 function writeActiveSession(filePath, sessionID, cwd) {
-  writeFileSync(filePath, JSON.stringify({ sessionID, cwd, ts: Date.now() }));
+  writeFileSync2(filePath, JSON.stringify({ sessionID, cwd, ts: Date.now() }));
 }
 function resolveActiveSessionID(filePath = DEFAULT_SESSION_FILE) {
   const fromEnv = process.env["OPENBOSS_EYE_SESSION_ID"];
@@ -117,7 +164,7 @@ function getChatGPTHostContext() {
 }
 
 // src/chatgpt-mcp.ts
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 
 // src/protocol.ts
 var FRAME = {
@@ -374,7 +421,7 @@ async function handleBoss(args, send) {
 }
 async function handleBossStop(send, request, timeoutMs) {
   const sessionID = resolveActiveSessionID();
-  const requestID = randomUUID();
+  const requestID = randomUUID2();
   const ts = Math.floor(Date.now() / 1000);
   send({
     type: FRAME.EventActive,
@@ -588,11 +635,11 @@ function asRecord(v) {
 import { execFile as execFile2 } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
-import { homedir as homedir2 } from "node:os";
-import { join as join2 } from "node:path";
+import { homedir as homedir3 } from "node:os";
+import { join as join3 } from "node:path";
 var DEFAULT_CENTER_PORT = 18799;
-var PORT_FILE = join2(homedir2(), ".openboss", "port");
-var TOKEN_FILE = join2(homedir2(), ".openboss", "center-token");
+var PORT_FILE = join3(homedir3(), ".openboss", "port");
+var TOKEN_FILE = join3(homedir3(), ".openboss", "center-token");
 var ENV_PORT = "OPENBOSS_PORT";
 var ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 var execFileAsync = promisify(execFile2);
@@ -704,10 +751,10 @@ async function parentChainGuiPid() {
 }
 
 // src/identity.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 import { mkdir, open, readFile as readFile2, unlink, writeFile } from "node:fs/promises";
-import { homedir as homedir3 } from "node:os";
-import { dirname, join as join3 } from "node:path";
+import { homedir as homedir4 } from "node:os";
+import { dirname, join as join4 } from "node:path";
 async function createEyeRegistrationIdentity(groupingMode) {
   const hostID = await readOrCreateHostID();
   const eyePID = process.pid;
@@ -721,7 +768,7 @@ async function createEyeRegistrationIdentity(groupingMode) {
   };
 }
 async function readOrCreateHostID() {
-  const path = join3(homedir3(), ".openboss", "host-id");
+  const path = join4(homedir4(), ".openboss", "host-id");
   const lockPath = `${path}.lock`;
   for (;; ) {
     await mkdir(dirname(path), { recursive: true });
@@ -739,7 +786,7 @@ async function readOrCreateHostID() {
         if (hostID2.length > 0)
           return hostID2;
       } catch {}
-      const hostID = randomUUID2();
+      const hostID = randomUUID3();
       await writeFile(path, `${hostID}
 `, { encoding: "utf8", mode: 384 });
       return hostID;
@@ -948,7 +995,7 @@ async function sendAbort(_ctx, _input) {
 }
 
 // src/sub-function/set-agent-md.ts
-import { mkdirSync, readFileSync as readFileSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { mkdirSync as mkdirSync2, readFileSync as readFileSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { dirname as dirname2 } from "node:path";
 
 // src/sub-function/agents-md.ts
@@ -1013,14 +1060,14 @@ function normalizeBlock(block) {
 }
 
 // src/sub-function/agent-md-path.ts
-import { homedir as homedir4 } from "node:os";
-import { join as join4 } from "node:path";
+import { homedir as homedir5 } from "node:os";
+import { join as join5 } from "node:path";
 function agentMdPath() {
   const override = process.env.OPENBOSS_AGENT_MD_PATH;
   if (override !== undefined && override !== "") {
     return override;
   }
-  return join4(homedir4(), ".codex", "AGENTS.md");
+  return join5(homedir5(), ".codex", "AGENTS.md");
 }
 
 // src/sub-function/set-agent-md.ts
@@ -1036,7 +1083,7 @@ async function setAgentMd(_ctx, input) {
     let current2 = "";
     let existed = false;
     try {
-      current2 = readFileSync2(target, "utf8");
+      current2 = readFileSync3(target, "utf8");
       existed = true;
     } catch (err) {
       if (err.code !== "ENOENT")
@@ -1044,8 +1091,8 @@ async function setAgentMd(_ctx, input) {
     }
     const replaced = existed && blockBounds(current2, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER).ok;
     const out = applyAgentMdBlock(current2, block, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER);
-    mkdirSync(dirname2(target), { recursive: true });
-    writeFileSync2(target, out, "utf8");
+    mkdirSync2(dirname2(target), { recursive: true });
+    writeFileSync3(target, out, "utf8");
     return { status: "ok", value: { path: target, written: true, replaced } };
   } catch (err) {
     return { status: "error", error: errorMessage3(err) };
@@ -1056,7 +1103,7 @@ function errorMessage3(err) {
 }
 
 // src/sub-function/check-agent-md.ts
-import { readFileSync as readFileSync3 } from "node:fs";
+import { readFileSync as readFileSync4 } from "node:fs";
 var capability7 = {
   name: "check.agent_md",
   event: "check.agent_md",
@@ -1068,7 +1115,7 @@ async function checkAgentMd(_ctx, _input) {
     const target = agentMdPath();
     let text;
     try {
-      const raw = readFileSync3(target, "utf8");
+      const raw = readFileSync4(target, "utf8");
       text = raw.length > MAX_AGENT_MD_PREVIEW_BYTES ? undefined : raw;
     } catch (err) {
       if (err.code !== "ENOENT")
@@ -1932,7 +1979,7 @@ function defaultTimers() {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.2";
+var EYE_VERSION = "0.1.4";
 
 // src/openboss-EYE.ts
 var AGENT_NAME = "chatgpt";
@@ -2010,7 +2057,7 @@ async function runMcp() {
   ]);
   const wsURL = `ws://127.0.0.1:${port}/eye`;
   const identity = {
-    eyeInstanceID: randomUUID3(),
+    eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
     eyePID: mainPid,
@@ -2021,7 +2068,7 @@ async function runMcp() {
     version: EYE_VERSION,
     directory: process.env[ENV_DIRECTORY] ?? process.cwd(),
     abilities: [...ABILITIES],
-    nonce: randomUUID3(),
+    nonce: randomUUID4(),
     agentProcessPID: mainPid,
     eyeProcessId: mainPid,
     parentProcessId: mainPid,
@@ -2060,7 +2107,7 @@ async function runHookForwarder() {
     resolveSessionName: (id) => adapter.resolveSessionName(id)
   });
   try {
-    const raw = readFileSync4(0, { encoding: "utf8" });
+    const raw = readFileSync5(0, { encoding: "utf8" });
     await forwarder(JSON.parse(raw));
   } catch {}
 }
@@ -2104,7 +2151,7 @@ async function runSmoke() {
 `);
   const registration = await createEyeRegistrationIdentity(pairByHost());
   const identity = {
-    eyeInstanceID: randomUUID3(),
+    eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
     eyePID: process.pid,
@@ -2115,7 +2162,7 @@ async function runSmoke() {
     version: EYE_VERSION,
     directory: process.cwd(),
     abilities: [...ABILITIES],
-    nonce: randomUUID3(),
+    nonce: randomUUID4(),
     startedAtUnixMs: registration.eyeStartedAtMs
   };
   const manager = new EyeManager({

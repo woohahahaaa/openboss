@@ -49,7 +49,13 @@ const template = readFileSync(join(templateRoot, ".codex-plugin", "plugin.json.t
 if (!template.includes("%EYE_VERSION%")) {
   throw new Error("plugin.json.tmpl does not contain %EYE_VERSION% placeholder");
 }
-const pluginJson = template.replaceAll("%EYE_VERSION%", EYE_VERSION);
+if (!template.includes("%HOOKS%")) {
+  throw new Error("plugin.json.tmpl does not contain %HOOKS% placeholder");
+}
+const hooks = JSON.parse(readFileSync(join(templateRoot, "hooks.json"), "utf8"));
+const pluginJson = template
+  .replaceAll("%EYE_VERSION%", EYE_VERSION)
+  .replace("%HOOKS%", JSON.stringify(hooks, null, 2).replace(/^/gm, "  "));
 const target = join(pluginRoot, ".codex-plugin", "plugin.json");
 mkdirSync(dirname(target), { recursive: true });
 writeFileSync(target, pluginJson, "utf8");

@@ -82,7 +82,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/woohahahaaa/wogo/center/internal/activitylog"
 	"github.com/woohahahaaa/wogo/center/internal/agentregistry"
-	"github.com/woohahahaaa/wogo/center/internal/auth"
+	// "github.com/woohahahaaa/wogo/center/internal/auth" — removed with the
+	// shared-token auth gate.
 	"github.com/woohahahaaa/wogo/center/internal/config"
 	"github.com/woohahahaaa/wogo/center/internal/debuglog"
 	"github.com/woohahahaaa/wogo/center/internal/installer"
@@ -103,7 +104,7 @@ import (
 )
 
 // Version is the WOGO Center version, reported by `wogo version` and the menu.
-const Version = "0.23.0"
+const Version = "0.24.0"
 
 type eyeHookPayload struct {
 	EventName      string `json:"hook_event_name"`
@@ -142,25 +143,9 @@ func bindHookSource(binder hookSourceBinder, sessionID, agent, directory string,
 	binder.SetSessionAgent(sessionID, agent)
 }
 
-// requestAuthToken extracts the shared OpenBoss auth token from a request,
-// preferring the Authorization: Bearer header and falling back to the
-// X-OpenBoss-Token header.
-func requestAuthToken(r *http.Request) string {
-	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
-		return strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
-	}
-	return strings.TrimSpace(r.Header.Get("X-OpenBoss-Token"))
-}
-
-// requireAuthToken reports whether the request carries the expected shared
-// token. An empty expected token disables the check (unconfigured servers
-// accept every hook, preserving legacy behavior).
-func requireAuthToken(r *http.Request, authToken string) bool {
-	if authToken == "" {
-		return true
-	}
-	return requestAuthToken(r) == authToken
-}
+// (requestAuthToken / requireAuthToken removed together with the
+// shared-token auth gate — same-host processes could always read the
+// token file, so the gate only added ceremony without security.)
 
 // Run is the top-level entry point. It dispatches on the leading positional
 // subcommand: `serve` runs the background service, `start`/`restart`/`stop`
@@ -325,18 +310,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// restart keeps the chosen state; default is on.
 	mon := monitor.New(statepath.Path(home, "monitor.json"))
 
-	// 4f. Shared plugin auth token. Generated once and persisted at
-	// ~/.openboss/center-token (0600); new-style plugins read it at startup
-	// and carry it in their register frames and hook requests. Old plugins
-	// never learned the token, so the server's token checks refuse them —
-	// version control by construction. The file is read back unchanged on
-	// restart so connected plugins do not all need to re-authenticate.
-	tokenPath := statepath.Path(home, auth.FileName)
-	authToken, err := auth.LoadOrCreate(tokenPath)
-	if err != nil {
-		return fmt.Errorf("init auth token: %w", err)
-	}
-	logf("auth token ready: %s", tokenPath)
+	// (4f removed: shared plugin auth token. The token only filtered
+	// same-host processes that could read the file anyway; dropping it
+	// removes a non-zero token persistence path and an unused HTTP header
+	// check. pluginpolicy below still enforces agent name + version.)
 
 	// 4g. Sealed plugin identity/version policy (OpenBoss security gate step
 	// 2). Compiled into the binary via go:embed from
@@ -379,11 +356,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	var ws *wsserver.Server
 	ws = wsserver.New(wsserver.Config{
 		Port:                     listenPort,
-		AuthToken:                authToken,
 		Policy:                   pp,
 		SessionEyePairTimeoutSec: cfg.SessionEyePairTimeoutSec,
 		EyeIdleEvictionSec:       cfg.EyeDisplayRetentionSec,
 		DebugLog:                 dl,
+		Logger:                   logf,
 		OnRegister: func(p protocol.RegisterPayload) {
 			logf("wsserver: eye registered agent=%s id=%s pid=%d parent=%d dir=%s",
 				agentLabel(p.Agent), p.EyeInstanceID, p.EyeProcessId, p.ParentProcessId, p.Directory)
@@ -570,12 +547,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		// Shared-token gate: only a plugin that knows ~/.openboss/center-token
-		// may inject hook events. Old plugins without the token get 401.
-		if !requireAuthToken(r, authToken) {
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
+		// (Auth gate removed — see comment on the deleted requireAuthToken.)
 		agent := r.URL.Query().Get("agent")
 		if agent == "" {
 			http.Error(w, "agent required", http.StatusBadRequest)

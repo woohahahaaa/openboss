@@ -98,6 +98,10 @@ type Config struct {
 	// received this event" for the activity log even when a later gate
 	// (e.g. isSelectedConn) drops the frame's business handling.
 	OnInboundFrame func(env protocol.Envelope)
+	// Logger receives structured operational messages (selection-gate
+	// denials, pair arbitrations, etc.). Optional; a no-op default is used
+	// when nil so tests and embedded callers don't need to wire one.
+	Logger func(format string, args ...interface{})
 	// OnError fires for error frames reported by the eye.
 	OnError func(protocol.ErrorPayload)
 	// OnMessageReceipt fires when Center receives a SendMessageAck from an
@@ -129,14 +133,6 @@ type Config struct {
 	// is disabled by default, so business handling is never changed or
 	// deferred.
 	DebugLog *debuglog.Log
-
-	// AuthToken is the shared OpenBoss plugin auth token. When non-empty every
-	// register frame must carry it (payload.token == AuthToken); an eye that
-	// registers without it or with a wrong one is rejected with an
-	// "auth.rejected" error frame and its connection is closed before it ever
-	// becomes active. Empty disables the check, keeping unconfigured servers
-	// and existing tests byte-for-byte compatible.
-	AuthToken string
 
 	// Policy is the sealed plugin identity/version compatibility policy
 	// (pluginpolicy). When non-nil every register frame is checked after the
@@ -856,7 +852,9 @@ func (s *Server) ClearProcessSelection(agent string) {
 func (s *Server) ClearProcessSelectionInGroup(agent, location string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.selectedProcess, selectionKey(agent, location))
+	key := selectionKey(agent, location)
+	delete(s.selectedProcess, key)
+	delete(s.selectedIdentity, key)
 }
 
 // SelectedProcess returns the currently selected agent process for the agent:
@@ -919,7 +917,33 @@ func (s *Server) resolveSelectionLocked(agent, location string) int {
 	if selPID > 0 && hasProcessInGroupLocked(list, location, selPID) {
 		return selPID
 	}
+	// No explicit selection: default to the newest process of the group so
+	// the UI never shows an unmonitored agent. For by_host groups, any eye
+	// of the host shares one selection — the first matching eye is the
+	// canonical "host" instance. Pinning the identity lets the gate
+	// recognise reconnects from the same plugin instance.
 	key := selectionKey(agent, location)
+	if first := firstEyeInGroup(list, location); first != nil {
+		if groupingMode(first) == protocol.GroupingModeByHost {
+			s.selectedProcess[key] = 1
+			s.selectedIdentity[key] = connIdentity(first)
+			return 1
+		}
+		pid := connectionProcessPID(first)
+		s.selectedProcess[key] = pid
+		s.selectedIdentity[key] = connIdentity(first)
+		return pid
+	}
+	return 0
+}
+
+// firstEyeInGroup returns the eye of the given agent + group that should
+// own the default selection. For by_process it is the eye with the
+// highest EyeProcessId (the plugin's tie-breaker is "newest process has
+// highest PID"); for by_host it is the first eye seen — all by_host
+// eyes share the same instance identity. Caller holds s.mu.
+func firstEyeInGroup(list []*conn, location string) *conn {
+	var best *conn
 	for _, c := range list {
 		if c.register == nil {
 			continue
@@ -927,17 +951,18 @@ func (s *Server) resolveSelectionLocked(agent, location string) int {
 		if connectionGroupID(c) != location {
 			continue
 		}
-		mode := groupingMode(c)
-		if mode == protocol.GroupingModeByHost {
-			s.selectedProcess[key] = 1
-			s.selectedIdentity[key] = connIdentity(c)
-			return 1
+		if groupingMode(c) == protocol.GroupingModeByProcess {
+			if best == nil || int(c.register.EyeProcessId) > int(best.register.EyeProcessId) {
+				best = c
+			}
+			continue
 		}
-		s.selectedProcess[key] = connectionProcessPID(c)
-		s.selectedIdentity[key] = connIdentity(c)
-		return connectionProcessPID(c)
+		// by_host: any eye works; take the first matching one.
+		if best == nil {
+			best = c
+		}
 	}
-	return 0
+	return best
 }
 
 // hasProcessLocked reports whether any connection of the list belongs to the
@@ -1798,7 +1823,12 @@ func (s *Server) readLoop(c *conn) {
 	}
 }
 
-// dispatch routes a decoded frame to its handler.
+// dispatch routes a decoded frame to its handler. Each gate-checked branch
+// first establishes the eye↔session pairing via observe() (so a freshly
+// connected eye can build pairings before any selection state exists),
+// then evaluates the selection gate. When the gate denies, the reason
+// is recorded on the inbound debug event and logged once per denial so
+// the runtime log captures why an eye was rejected.
 func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 	s.captureInbound(c, env)
 	if s.cfg.OnInboundFrame != nil {
@@ -1815,146 +1845,156 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 			s.cfg.OnUnregister(p)
 		}
 		_ = c.close()
-	case protocol.FrameEventActive:
-		if !s.isSelectedConn(c) {
-			return
-		}
-		var p protocol.ActivePayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventActive, active: p}) {
-				s.setDir(p.SessionID, p.Directory)
-				if s.cfg.OnActive != nil {
-					s.cfg.OnActive(p, c.agent)
+case protocol.FrameEventActive:
+			if ok, reason := s.evaluateSelectedConn(c); !ok {
+				s.recordGateDenial(c, env, reason)
+				return
+			}
+			var p protocol.ActivePayload
+			if decode(env, &p) == nil {
+				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventActive, active: p}) {
+					s.setDir(p.SessionID, p.Directory)
+					if s.cfg.OnActive != nil {
+						s.cfg.OnActive(p, c.agent)
+					}
 				}
 			}
-		}
-	case protocol.FrameEventStop:
-		if !s.isSelectedConn(c) {
-			return
-		}
-		var p protocol.StopPayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventStop, stop: p}) {
-				s.setDir(p.SessionID, p.Directory)
-				if s.cfg.OnStop != nil {
-					s.cfg.OnStop(p)
+		case protocol.FrameEventStop:
+			if ok, reason := s.evaluateSelectedConn(c); !ok {
+				s.recordGateDenial(c, env, reason)
+				return
+			}
+			var p protocol.StopPayload
+			if decode(env, &p) == nil {
+				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventStop, stop: p}) {
+					s.setDir(p.SessionID, p.Directory)
+					if s.cfg.OnStop != nil {
+						s.cfg.OnStop(p)
+					}
 				}
 			}
-		}
-	case protocol.FrameEventAbort:
-		if !s.isSelectedConn(c) {
-			return
-		}
-		var p protocol.AbortEventPayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventAbort, abort: p}) {
-				s.setDir(p.SessionID, p.Directory)
-				if s.cfg.OnAbort != nil {
-					s.cfg.OnAbort(p)
+		case protocol.FrameEventAbort:
+			if ok, reason := s.evaluateSelectedConn(c); !ok {
+				s.recordGateDenial(c, env, reason)
+				return
+			}
+			var p protocol.AbortEventPayload
+			if decode(env, &p) == nil {
+				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventAbort, abort: p}) {
+					s.setDir(p.SessionID, p.Directory)
+					if s.cfg.OnAbort != nil {
+						s.cfg.OnAbort(p)
+					}
 				}
 			}
-		}
-	case protocol.FrameEventIdle:
-		if !s.isSelectedConn(c) {
-			return
-		}
-		var p protocol.IdleEventPayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventIdle, idle: p}) {
-				s.setDir(p.SessionID, p.Directory)
-				if s.cfg.OnIdle != nil {
-					s.cfg.OnIdle(p)
+		case protocol.FrameEventIdle:
+			if ok, reason := s.evaluateSelectedConn(c); !ok {
+				s.recordGateDenial(c, env, reason)
+				return
+			}
+			var p protocol.IdleEventPayload
+			if decode(env, &p) == nil {
+				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventIdle, idle: p}) {
+					s.setDir(p.SessionID, p.Directory)
+					if s.cfg.OnIdle != nil {
+						s.cfg.OnIdle(p)
+					}
 				}
 			}
-		}
-	case protocol.FrameEventDeleted:
-		if !s.isSelectedConn(c) {
-			return
-		}
-		var p protocol.DeletedEventPayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventDeleted, deleted: p}) {
-				s.setDir(p.SessionID, p.Directory)
-				if s.cfg.OnDeleted != nil {
-					s.cfg.OnDeleted(p)
+		case protocol.FrameEventDeleted:
+			if ok, reason := s.evaluateSelectedConn(c); !ok {
+				s.recordGateDenial(c, env, reason)
+				return
+			}
+			var p protocol.DeletedEventPayload
+			if decode(env, &p) == nil {
+				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventDeleted, deleted: p}) {
+					s.setDir(p.SessionID, p.Directory)
+					if s.cfg.OnDeleted != nil {
+						s.cfg.OnDeleted(p)
+					}
 				}
 			}
-		}
-	case protocol.FrameEventSessionInfo:
-		var p protocol.SessionInfoPayload
-		if decode(env, &p) == nil && s.isPairedEyeEvent(c, p.SessionID) && s.cfg.OnSessionInfo != nil {
-			s.cfg.OnSessionInfo(p)
-		}
-	case protocol.FrameEventCommand:
-		if !s.isSelectedConn(c) {
-			return
-		}
-		var p protocol.CommandPayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventCommand, command: p}) {
-				s.setDir(p.SessionID, p.Directory)
-				if s.cfg.OnCommand != nil {
-					s.cfg.OnCommand(p)
+		case protocol.FrameEventSessionInfo:
+			var p protocol.SessionInfoPayload
+			if decode(env, &p) == nil && s.isPairedEyeEvent(c, p.SessionID) && s.cfg.OnSessionInfo != nil {
+				s.cfg.OnSessionInfo(p)
+			}
+		case protocol.FrameEventCommand:
+			if ok, reason := s.evaluateSelectedConn(c); !ok {
+				s.recordGateDenial(c, env, reason)
+				return
+			}
+			var p protocol.CommandPayload
+			if decode(env, &p) == nil {
+				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventCommand, command: p}) {
+					s.setDir(p.SessionID, p.Directory)
+					if s.cfg.OnCommand != nil {
+						s.cfg.OnCommand(p)
+					}
 				}
 			}
-		}
-	case protocol.FrameEventSystemNotice:
-		if !s.isSelectedConn(c) {
-			return
-		}
-		var p protocol.SystemNoticePayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventSystemNotice, systemNotice: p}) {
-				s.setDir(p.SessionID, p.Directory)
-				if s.cfg.OnSystemNotice != nil {
-					s.cfg.OnSystemNotice(p)
+		case protocol.FrameEventSystemNotice:
+			if ok, reason := s.evaluateSelectedConn(c); !ok {
+				s.recordGateDenial(c, env, reason)
+				return
+			}
+			var p protocol.SystemNoticePayload
+			if decode(env, &p) == nil {
+				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventSystemNotice, systemNotice: p}) {
+					s.setDir(p.SessionID, p.Directory)
+					if s.cfg.OnSystemNotice != nil {
+						s.cfg.OnSystemNotice(p)
+					}
 				}
 			}
-		}
-	case protocol.FrameEventWaitingDecision:
-		if !s.isSelectedConn(c) {
-			return
-		}
-		var p protocol.WaitingDecisionPayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventWaitingDecision, waitingDecision: p}) {
-				s.setDir(p.SessionID, p.Directory)
-				if s.cfg.OnWaitingDecision != nil {
-					s.cfg.OnWaitingDecision(p)
+		case protocol.FrameEventWaitingDecision:
+			if ok, reason := s.evaluateSelectedConn(c); !ok {
+				s.recordGateDenial(c, env, reason)
+				return
+			}
+			var p protocol.WaitingDecisionPayload
+			if decode(env, &p) == nil {
+				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventWaitingDecision, waitingDecision: p}) {
+					s.setDir(p.SessionID, p.Directory)
+					if s.cfg.OnWaitingDecision != nil {
+						s.cfg.OnWaitingDecision(p)
+					}
 				}
 			}
-		}
-	case protocol.FrameToolBoss:
-		if !s.isSelectedConn(c) {
-			return
-		}
-		var p protocol.BossToolPayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameToolBoss, boss: p}) {
-				if s.cfg.OnBoss != nil {
-					s.cfg.OnBoss(p)
+		case protocol.FrameToolBoss:
+			if ok, reason := s.evaluateSelectedConn(c); !ok {
+				s.recordGateDenial(c, env, reason)
+				return
+			}
+			var p protocol.BossToolPayload
+			if decode(env, &p) == nil {
+				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameToolBoss, boss: p}) {
+					if s.cfg.OnBoss != nil {
+						s.cfg.OnBoss(p)
+					}
 				}
 			}
-		}
-	case protocol.FrameToolBossStop:
-		if !s.isSelectedConn(c) {
-			return
-		}
-		var p protocol.BossStopToolPayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameToolBossStop, bossStop: p}) {
-				s.setDir(p.SessionID, p.Directory)
-				if s.cfg.OnBossStop != nil {
-					s.cfg.OnBossStop(p)
-				}
-				_ = c.send(protocol.Envelope{
-					Type:    protocol.FrameBossStopAck,
-					ID:      env.ID,
-					TS:      protocol.Now(),
-					Payload: mustMarshal(protocol.BossStopAckPayload{SessionID: p.SessionID, RequestID: env.ID}),
-				})
+		case protocol.FrameToolBossStop:
+			if ok, reason := s.evaluateSelectedConn(c); !ok {
+				s.recordGateDenial(c, env, reason)
+				return
 			}
-		}
+			var p protocol.BossStopToolPayload
+			if decode(env, &p) == nil {
+				if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameToolBossStop, bossStop: p}) {
+					s.setDir(p.SessionID, p.Directory)
+					if s.cfg.OnBossStop != nil {
+						s.cfg.OnBossStop(p)
+					}
+					_ = c.send(protocol.Envelope{
+						Type:    protocol.FrameBossStopAck,
+						ID:      env.ID,
+						TS:      protocol.Now(),
+						Payload: mustMarshal(protocol.BossStopAckPayload{SessionID: p.SessionID, RequestID: env.ID}),
+					})
+				}
+			}
 	case protocol.FrameToolBossProgress:
 		// Progress frames are per-session by nature and never change which
 		// connection is selected, so they are accepted from ANY connected
@@ -2078,12 +2118,39 @@ func (s *Server) evaluateSelectedConn(c *conn) (bool, string) {
 	return false, "pid_mismatch"
 }
 
-// connIdentity returns the eye's declared stable identifier. Prefers
-// EyeInstanceID; falls back to EyeID (the wire-format host_pid_started
-// composite) when the plugin only sent the legacy field. Plugins that
-// omit both still produce a non-empty "anonymous" placeholder so the
-// caller can distinguish "unidentified eye" from "matching identity"
-// without conflating the two.
+// recordGateDenial writes a single audit line to the runtime log and
+// stamps the gate reason onto the inbound debug event's detail field so
+// both the terminal log and the debug console show why a frame was
+// rejected. Idempotent enough for the call site: the caller always
+// returns immediately after, so a duplicate log per second is fine.
+func (s *Server) recordGateDenial(c *conn, env protocol.Envelope, reason string) {
+	if c == nil || c.register == nil {
+		return
+	}
+	s.logf("gate-reject agent=%s eye=%s type=%s reason=%s",
+		c.agent, string(c.register.EyeInstanceID), env.Type, reason)
+	if s.cfg.DebugLog != nil && s.cfg.DebugLog.Enabled() {
+		s.cfg.DebugLog.Append(debuglog.DebugEvent{
+			TS:        time.Now().UnixMilli(),
+			Direction: debuglog.DirIn,
+			Agent:     c.agent,
+			EyeID:     connEyeID(c),
+			Event:     env.Type,
+			Kind:      debuglog.KindFrame,
+			Detail:    "selection-gate denied: " + reason,
+		})
+	}
+}
+
+// logf forwards to the configured Logger, falling back to a no-op when
+// none is set. Lets the gate-audit log lines stay terse at every call
+// site without nil checks.
+func (s *Server) logf(format string, args ...interface{}) {
+	if s.cfg.Logger != nil {
+		s.cfg.Logger(format, args...)
+	}
+}
+
 func connIdentity(c *conn) string {
 	if c == nil || c.register == nil {
 		return ""
@@ -2095,22 +2162,6 @@ func connIdentity(c *conn) string {
 }
 
 func selectionKey(agent, location string) string { return agent + "\x00" + normalizeLocation(location) }
-
-// connIdentity returns the eye's declared stable identifier. Prefers
-// EyeInstanceID; falls back to EyeID (the wire-format host_pid_started
-// composite) when the plugin only sent the legacy field. Plugins that
-// omit both still produce a non-empty "anonymous" placeholder so the
-// caller can distinguish "unidentified eye" from "matching identity"
-// without conflating the two.
-func connIdentity(c *conn) string {
-	if c == nil || c.register == nil {
-		return ""
-	}
-	if c.register.EyeInstanceID != "" {
-		return c.register.EyeInstanceID
-	}
-	return string(c.register.EyeID)
-}
 
 func groupingMode(c *conn) protocol.GroupingMode {
 	if c != nil && c.register != nil && c.register.GroupingMode != "" {
@@ -2184,14 +2235,11 @@ func (s *Server) handleRegister(c *conn, env protocol.Envelope) {
 		_ = c.send(errorEnvelope("bad_register", err.Error()))
 		return
 	}
-	// Auth gate: an old plugin that never learned the shared token registers
-	// without payload.token and is refused here — it is never added to the
-	// active set, never welcomed, and never triggers OnRegister.
-	if s.cfg.AuthToken != "" && p.Token != s.cfg.AuthToken {
-		_ = c.send(errorEnvelope("auth.rejected", "invalid or missing auth token"))
-		_ = c.close()
-		return
-	}
+	// (Auth gate removed: the shared token only filtered same-host
+	// processes that could read ~/.openboss/central-token anyway, so the
+	// "no cross-talk" guarantee it promised was illusory. Identity is now
+	// established via the agent name + stable EyeInstanceID handled by
+	// the policy gate and the selection gate below.)
 	// Identity/version gate: Center holds the compatibility policy alone
 	// (compiled into the binary), so a plugin cannot talk its way past it.
 	// First the name must exactly match the policy's; then the version must
@@ -2249,7 +2297,7 @@ func (s *Server) handleRegister(c *conn, env protocol.Envelope) {
 	if err := c.send(protocol.Envelope{
 		Type:    protocol.FrameWelcome,
 		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.WelcomePayload{Token: uuid.NewString()}),
+		Payload: mustMarshal(protocol.WelcomePayload{}),
 	}); err != nil {
 		return
 	}
@@ -2413,13 +2461,16 @@ func (s *Server) removeConnLocked(c *conn) {
 	}
 	if len(s.active[c.agent]) == 0 {
 		delete(s.active, c.agent)
-		delete(s.selectedProcess, selectionKey(c.agent, connectionGroupID(c)))
+		key := selectionKey(c.agent, connectionGroupID(c))
+		delete(s.selectedProcess, key)
+		delete(s.selectedIdentity, key)
 		return
 	}
 	key := selectionKey(c.agent, connectionGroupID(c))
 	selPID := s.selectedProcess[key]
 	if selPID > 0 && !hasProcessInGroupLocked(s.active[c.agent], connectionGroupID(c), selPID) {
 		delete(s.selectedProcess, key)
+		delete(s.selectedIdentity, key)
 	}
 }
 
