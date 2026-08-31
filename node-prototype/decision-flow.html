@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenBoss 入站判定决策图</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(circle at 30% 20%, #141c28 0, #0d1117 60%);
+    color: #e6edf3;
+    font: 13px/1.5 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    display: flex; align-items: center; justify-content: center;
+    min-height: 100vh; padding: 24px;
+  }
+  .card {
+    background: #10151d; border: 1px solid #2d333b; border-radius: 16px;
+    padding: 22px 26px 18px; box-shadow: 0 18px 60px rgba(0,0,0,.5);
+  }
+  h1 { margin: 0 0 2px; font-size: 18px; font-weight: 700; }
+  .sub { color: #8b949e; font-size: 12px; margin-bottom: 14px; }
+  .legend { display: flex; gap: 18px; font-size: 12px; color: #8b949e; margin-bottom: 8px; }
+  .legend b { font-weight: 600; }
+  .lg { color: #34d399; } .ln { color: #fb923c; }
+  svg { display: block; width: 100%; height: auto; }
+  .note {
+    margin-top: 14px; font-size: 12px; color: #6e7681;
+    border-top: 1px solid #21262d; padding-top: 10px;
+  }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>OpenBoss 入站事件判定 · Yes / No 决策图</h1>
+  <div class="sub">每次插件上报（会话ID · 名字 · 事件类型）都会走这条判定路</div>
+  <div class="legend"><span class="lg">✔ <b>是</b> = 走该分支</span><span class="ln">✘ <b>否</b> = 继续往下判</span></div>
+  <svg viewBox="0 0 1020 700" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <marker id="mGray" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6e7681"/></marker>
+      <marker id="mGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#34d399"/></marker>
+      <marker id="mAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#fbbf24"/></marker>
+    </defs>
+
+    <style>
+      .edge { fill: none; stroke: #6e7681; stroke-width: 1.6; }
+      .edge.g { stroke: #34d399; }
+      .edge.a { stroke: #fb923c; }
+      .edge.b { stroke: #fbbf24; }
+      .ylab { font-size: 12.5px; font-weight: 700; }
+      .ylab.g { fill: #34d399; } .ylab.a { fill: #fb923c; } .ylab.b { fill: #fbbf24; }
+      .tStart { fill: #12263a; stroke: #39d0d8; stroke-width: 1.6; }
+      .diamond { fill: #221a08; stroke: #fbbf24; stroke-width: 1.6; }
+      .action { fill: #0f271f; stroke: #34d399; stroke-width: 1.6; }
+      .term { fill: #0f2b3a; stroke: #39d0d8; stroke-width: 1.6; }
+      .txt { fill: #e6edf3; font-size: 13px; font-weight: 600; text-anchor: middle; }
+      .txt.sm { fill: #8b949e; font-size: 11px; font-weight: 400; }
+      .txt.d { fill: #fbbf24; font-size: 13.5px; font-weight: 700; text-anchor: middle; }
+      .txt.e { fill: #39d0d8; font-size: 12.5px; font-weight: 700; text-anchor: middle; }
+    </style>
+
+    <g stroke="#6e7681" stroke-width="1.6">
+      <path class="edge" marker-end="url(#mGray)" d="M510,56 L510,80"/>
+    </g>
+
+    <rect class="tStart" x="370" y="10" width="280" height="48" rx="24"/>
+    <text class="txt" x="510" y="41">收到插件上报（会话ID · 名字 · 事件类型）</text>
+
+    <polygon class="diamond" points="410,130 510,80 610,130 510,180"/>
+    <text class="txt.d" x="510" y="136">用户触发？</text>
+
+    <polygon class="diamond" points="410,260 510,210 610,260 510,310"/>
+    <text class="txt.d" x="510" y="266">Agent 触发？</text>
+
+    <polygon class="diamond" points="690,260 790,210 890,260 790,310"/>
+    <text class="txt.d" x="790" y="266">工具调用？</text>
+
+    <polygon class="diamond" points="690,500 790,450 890,500 790,550"/>
+    <text class="txt.d" x="790" y="506">boss 工具？</text>
+
+    <polygon class="diamond" points="410,420 510,370 610,420 510,470"/>
+    <text class="txt.d" x="510" y="426">系统触发？<tspan class="txt.sm" x="510" dy="16" fill="#8b949e">（哪个系统）</tspan></text>
+
+    <rect class="action" x="670" y="104" width="238" height="58" rx="10"/>
+    <text class="txt" x="789" y="130">刷新活跃 · 复活会话</text>
+    <text class="txt sm" x="789" y="148">重置提醒计数 → 写回表格</text>
+
+    <rect class="action" x="665" y="362" width="250" height="52" rx="10"/>
+    <text class="txt" x="790" y="395">重置提醒计数</text>
+
+    <rect class="action" x="495" y="296" width="184" height="52" rx="10"/>
+    <text class="txt" x="587" y="317">仅确认存活</text>
+    <text class="txt sm" x="587" y="335">不复活 · 不重置计数</text>
+
+    <rect class="action" x="505" y="472" width="182" height="56" rx="10"/>
+    <text class="txt" x="596" y="503">复活会话</text>
+    <text class="txt sm" x="596" y="519">恢复监控</text>
+
+    <rect class="action" x="915" y="472" width="185" height="56" rx="10"/>
+    <text class="txt" x="1007" y="493">进度 / 阈值 / 停止</text>
+    <text class="txt sm" x="1007" y="509">停止类立刻中止下发</text>
+
+    <rect class="action" x="665" y="392" width="250" height="56" rx="10"/>
+    <text class="txt" x="790" y="423">只改标题 · 记日志 · 状态标记</text>
+
+    <rect class="action" x="420" y="516" width="176" height="46" rx="10"/>
+    <text class="txt" x="508" y="546">忽略 · 不处理</text>
+
+    <rect class="term" x="398" y="628" width="224" height="46" rx="23"/>
+    <text class="txt e" x="510" y="656">完成（等待下一次上报）</text>
+
+    <g>
+      <path class="edge g" marker-end="url(#mGreen)" d="M610,130 L670,131"/>
+      <text class="ylab g" x="628" y="122">是</text>
+
+      <path class="edge a" marker-end="url(#mAmber)" d="M510,180 L510,210"/>
+      <text class="ylab a" x="524" y="200">否</text>
+
+      <path class="edge g" marker-end="url(#mGreen)" d="M610,260 L690,260"/>
+      <text class="ylab g" x="642" y="252">是</text>
+
+      <path class="edge a" marker-end="url(#mAmber)" d="M510,310 L510,370"/>
+      <text class="ylab a" x="524" y="345">否</text>
+
+      <path class="edge g" marker-end="url(#mGreen)" d="M790,310 L790,362"/>
+      <text class="ylab g" x="802" y="340">是</text>
+
+      <path class="edge a" marker-end="url(#mAmber)" d="M690,260 L644,260 L644,296 L587,296"/>
+      <text class="ylab a" x="666" y="252">否</text>
+
+      <path class="edge" marker-end="url(#mGray)" d="M790,414 L790,450"/>
+
+      <path class="edge a" marker-end="url(#mAmber)" d="M690,500 L687,500"/>
+      <text class="ylab a" x="681" y="492">否</text>
+
+      <path class="edge g" marker-end="url(#mGreen)" d="M890,500 L915,500"/>
+      <text class="ylab g" x="900" y="492">是</text>
+
+      <path class="edge g" marker-end="url(#mGreen)" d="M610,420 L665,420"/>
+      <text class="ylab g" x="630" y="412">是</text>
+
+      <path class="edge a" marker-end="url(#mAmber)" d="M510,470 L510,516"/>
+      <text class="ylab a" x="524" y="498">否</text>
+    </g>
+
+    <g>
+      <path class="edge" d="M508,562 L508,603 L523,603 L523,628"/>
+      <path class="edge b" marker-end="url(#mGray)" d="M596,528 L596,603 L575,603 L575,628"/>
+      <path class="edge b" marker-end="url(#mGray)" d="M1007,528 L1007,603 L585,603 L585,628"/>
+      <path class="edge b" marker-end="url(#mGray)" d="M587,348 L587,603 L555,603 L555,628"/>
+      <path class="edge b" marker-end="url(#mGray)" d="M790,448 L790,603 L565,603 L565,628"/>
+      <path class="edge b" marker-end="url(#mGray)" d="M789,162 L789,603 L545,603 L545,628"/>
+    </g>
+  </svg>
+  <div class="note">收尾：每次写回表格后立即触发一次"安静评估"，是否下发提醒交由周期扫描（第②块）决定。这是最简单的入口判定骨架，可继续扩展。</div>
+</div>
+</body>
+</html>
