@@ -91,31 +91,28 @@ export function PairingModePanel({ catalog, stateAgents }: PairingModePanelProps
                         const st = stateByAgent.get(entry.agent);
                         const supported = entry.pairingSupported ?? st?.pairingSupported ?? false;
                         const requested = enabled[entry.agent] ?? false;
-                        const active = st?.pairingEnabled ?? false;
-                        const failed = supported && requested && !active;
                         return (
                             <tr key={entry.agent}>
                                 <td className="wg-ig-path">{entry.agent}</td>
                                 <td>
                                     {supported ? (
-                                        <button
-                                            type="button"
-                                            role="switch"
-                                            aria-checked={requested}
-                                            className={`wg-switch ${requested ? 'on' : ''}`}
-                                            disabled={busyAgent === entry.agent}
-                                            onClick={() => void toggle(entry.agent, !requested)}
-                                        >
-                                            <span className="wg-switch-thumb" />
-                                            <span className="wg-switch-label">
-                                                {requested ? '已开启' : '已关闭'}
-                                            </span>
-                                        </button>
+                                        <div className="wg-pairing-cell">
+                                            <button
+                                                type="button"
+                                                role="switch"
+                                                aria-checked={requested}
+                                                className={`wg-switch ${requested ? 'on' : ''}`}
+                                                disabled={busyAgent === entry.agent}
+                                                onClick={() => void toggle(entry.agent, !requested)}
+                                            >
+                                                <span className="wg-switch-thumb" />
+                                                <span className="wg-switch-label">
+                                                    {requested ? '已开启' : '已关闭'}
+                                                </span>
+                                            </button>
+                                        </div>
                                     ) : (
                                         <span className="wg-pairing-nosupport">不支持</span>
-                                    )}
-                                    {failed && (
-                                        <span className="wg-pairing-failed">开启失败</span>
                                     )}
                                 </td>
                             </tr>

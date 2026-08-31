@@ -252,18 +252,20 @@ type BossStopToolPayload struct {
 }
 
 // BossProgressToolPayload is sent when the boss_progress custom tool is
-// invoked: the agent's own estimate of completion (0..100) and of remaining
-// time (seconds). Fire-and-forget; Center keeps the latest values on the
-// session node for the UI to render next to the session state.
+// invoked: the agent's own estimate of completion (0..100) and/or of
+// remaining time (seconds). Either field may be omitted: a missing
+// progressPercent means "no percent known" (Center renders countdown-only,
+// no bar), a missing remainingSeconds means "no time estimate" (Center
+// renders the bar without the projected middle band and without a
+// countdown). Both fields omitted signals a "skip" report — Center stores
+// nothing to display but still restarts the periodic progress-reminder
+// anchor clock. Fire-and-forget; the latest values win.
 type BossProgressToolPayload struct {
 	SessionID        string `json:"sessionID"`
-	ProgressPercent  int    `json:"progressPercent"`
-	RemainingSeconds int64  `json:"remainingSeconds"`
-	// NoProgress marks a quick/simple project: Center keeps nothing to
-	// display but still restarts the periodic progress-reminder clock.
-	NoProgress bool   `json:"noProgress,omitempty"`
-	Directory  string `json:"directory,omitempty"`
-	Worktree   string `json:"worktree,omitempty"`
+	ProgressPercent  *int   `json:"progressPercent,omitempty"`
+	RemainingSeconds *int64 `json:"remainingSeconds,omitempty"`
+	Directory        string `json:"directory,omitempty"`
+	Worktree         string `json:"worktree,omitempty"`
 }
 
 // OCSession mirrors the relevant subset of an OpenCode session.

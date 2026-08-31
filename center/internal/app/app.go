@@ -494,16 +494,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			if !sh.IsRoot(p.SessionID) {
 				return
 			}
-			if p.NoProgress {
-				sh.SkipProgress(p.SessionID)
-				return
-			}
 			sh.UpdateProgress(p.SessionID, p.ProgressPercent, p.RemainingSeconds)
 			// 100% means the task is really done: behave exactly like a
 			// boss_stop tool call — stop the session AND abort the agent so
 			// it stops producing follow-up activity (the reminder scan
-			// re-checks this and stops stragglers).
-			if p.ProgressPercent >= 100 {
+			// re-checks this and stops stragglers). Only triggers when the
+			// agent actually reported a percent; a skip or time-only report
+			// is never 100% by definition.
+			if p.ProgressPercent != nil && *p.ProgressPercent >= 100 {
 				sh.Stop(p.SessionID, protocol.Now())
 				if err := ws.SendToPairedEye(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
 					pushErr(errCh, fmt.Sprintf("send abort after 100%% progress: %v", err))
@@ -709,7 +707,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		case http.MethodGet:
 			cfg, err := config.Load()
 			if err != nil {
-				cfg = config.Defaults()
+				def, defErr := config.Defaults()
+				if defErr != nil {
+					http.Error(w, defErr.Error(), http.StatusInternalServerError)
+					return
+				}
+				cfg = def
 			}
 			type fieldJSON struct {
 				Key   string `json:"key"`
@@ -747,7 +750,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			cfg, err := config.Load()
 			if err != nil {
-				cfg = config.Defaults()
+				def, defErr := config.Defaults()
+				if defErr != nil {
+					http.Error(w, defErr.Error(), http.StatusInternalServerError)
+					return
+				}
+				cfg = def
 			}
 			valid := true
 			for _, f := range config.Fields() {

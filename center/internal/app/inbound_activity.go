@@ -119,10 +119,16 @@ func inboundActivityAction(env protocol.Envelope) (action, detail string) {
 	case protocol.FrameToolBossProgress:
 		var p protocol.BossProgressToolPayload
 		if json.Unmarshal(env.Payload, &p) == nil {
-			if p.NoProgress {
-				return activitylog.ActionAgentToolCall, "调用工具 boss_progress：noProgress（快速项目，不跟踪进度；提醒计时已重置）"
+			switch {
+			case p.ProgressPercent == nil && p.RemainingSeconds == nil:
+				return activitylog.ActionAgentToolCall, "调用工具 boss_progress：skip（快速项目，不跟踪进度；提醒计时已重置）"
+			case p.ProgressPercent == nil:
+				return activitylog.ActionAgentToolCall, fmt.Sprintf("调用工具 boss_progress：剩余 %s（无完成度）", formatRemaining(*p.RemainingSeconds))
+			case p.RemainingSeconds == nil:
+				return activitylog.ActionAgentToolCall, fmt.Sprintf("调用工具 boss_progress：%d%%（无时间预估）", *p.ProgressPercent)
+			default:
+				return activitylog.ActionAgentToolCall, fmt.Sprintf("调用工具 boss_progress：%d%% 剩余 %s", *p.ProgressPercent, formatRemaining(*p.RemainingSeconds))
 			}
-			return activitylog.ActionAgentToolCall, fmt.Sprintf("调用工具 boss_progress：%d%% 剩余 %s", p.ProgressPercent, formatRemaining(p.RemainingSeconds))
 		}
 		return activitylog.ActionAgentToolCall, "调用工具 boss_progress"
 	case protocol.FrameSendMessageAck, protocol.FrameAbortAck, protocol.FrameError,

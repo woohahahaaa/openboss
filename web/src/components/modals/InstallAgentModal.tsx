@@ -12,6 +12,7 @@ import {
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
+import { OpSummary, OP_VERBS } from '@/components/modals/OpSummary';
 import chatgptLogo from '../../../../EYE/chatgpt/logo.svg';
 import openclawLogo from '../../../../EYE/openclaw/logo.svg';
 import opencodeLogo from '../../../../EYE/opencode/logo.svg';
@@ -29,16 +30,7 @@ const AGENT_LOGOS: Record<string, string> = {
 // up on subsequent entries even if state.agents is briefly empty.
 const INSTALL_FLAG_KEY = 'openboss.hasInstalledAgent';
 
-const OP_LABELS: Record<string, string> = {
-    copy: '复制文件',
-    copyDir: '复制目录',
-    remove: '删除',
-    modify: '替换内容',
-    jsonSet: '写入配置',
-    append: '追加配置',
-    blockReplace: '写入指纹块',
-    blockRemove: '移除指纹块',
-};
+const OP_LABELS = OP_VERBS;
 
 export interface InstallAgentModalProps {
     /** Fired when the user confirms an install succeeded (auto or manual). */
@@ -210,7 +202,7 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
                                     <tr key={i}>
                                         <td className="wg-ig-step">{i + 1}</td>
                                         <td>{OP_LABELS[s.op] ?? s.op}</td>
-                                        <td className="wg-ig-path">{s.path ?? ''}</td>
+                                        <td className="wg-ig-detail"><OpSummary op={s} /></td>
                                         <td className={`wg-ig-stage ${s.done ? 'ok' : ''}`}>
                                             {s.done ? '已安装' : '未完成'}
                                         </td>

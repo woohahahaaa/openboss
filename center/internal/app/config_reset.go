@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 
 	"github.com/woohahahaaa/wogo/center/internal/config"
 	"github.com/woohahahaaa/wogo/center/internal/wsserver"
@@ -90,18 +91,39 @@ func resetConfigTo(scope, path string) (config.Config, error) {
 		}
 		return config.SaveTo(path, c)
 	}
+	// defaults returns the documented defaults: the three prompt bodies come
+	// from ~/.openboss/auto-prompt/ (or the embedded Markdown on disk-miss).
+	// A home-dir failure is treated as the same shape of error a caller
+	// already surfaces from Load/Save.
+	defaults := func() (config.Config, error) {
+		if path == "" {
+			return config.Defaults()
+		}
+		home, homeErr := homeFromConfigPath(path)
+		if homeErr != nil {
+			return config.Config{}, homeErr
+		}
+		return config.DefaultsFrom(home)
+	}
 	switch scope {
 	case "", "all":
-		if err := save(config.Defaults()); err != nil {
+		d, err := defaults()
+		if err != nil {
 			return config.Config{}, err
 		}
-		return config.Defaults(), nil
+		if err := save(d); err != nil {
+			return config.Config{}, err
+		}
+		return d, nil
 	case "fields":
 		cfg, err := load()
 		if err != nil {
 			return config.Config{}, err
 		}
-		d := config.Defaults()
+		d, err := defaults()
+		if err != nil {
+			return config.Config{}, err
+		}
 		for _, f := range config.Fields() {
 			f.Set(&cfg, f.Get(d))
 		}
@@ -114,7 +136,11 @@ func resetConfigTo(scope, path string) (config.Config, error) {
 		if err != nil {
 			return config.Config{}, err
 		}
-		cfg.ReminderText = config.Defaults().ReminderText
+		d, err := defaults()
+		if err != nil {
+			return config.Config{}, err
+		}
+		cfg.ReminderText = d.ReminderText
 		if err := save(cfg); err != nil {
 			return config.Config{}, err
 		}
@@ -124,7 +150,11 @@ func resetConfigTo(scope, path string) (config.Config, error) {
 		if err != nil {
 			return config.Config{}, err
 		}
-		cfg.ProgressReportText = config.Defaults().ProgressReportText
+		d, err := defaults()
+		if err != nil {
+			return config.Config{}, err
+		}
+		cfg.ProgressReportText = d.ProgressReportText
 		if err := save(cfg); err != nil {
 			return config.Config{}, err
 		}
@@ -134,7 +164,11 @@ func resetConfigTo(scope, path string) (config.Config, error) {
 		if err != nil {
 			return config.Config{}, err
 		}
-		cfg.AgentMdText = config.Defaults().AgentMdText
+		d, err := defaults()
+		if err != nil {
+			return config.Config{}, err
+		}
+		cfg.AgentMdText = d.AgentMdText
 		if err := save(cfg); err != nil {
 			return config.Config{}, err
 		}
@@ -142,4 +176,21 @@ func resetConfigTo(scope, path string) (config.Config, error) {
 	default:
 		return config.Config{}, fmt.Errorf("%w %q", errUnknownScope, scope)
 	}
+}
+
+// homeFromConfigPath returns the home directory that contains path, used to
+// resolve the auto-prompt folder when resetConfigTo is pointed at an
+// explicit config path (tests). Returns an error if path can't be made
+// absolute.
+func homeFromConfigPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("config: resolve %q: %w", path, err)
+	}
+	// Walk up two levels: ~/.openboss/config.json -> home.
+	dir := filepath.Dir(abs)
+	if filepath.Base(dir) != ".openboss" {
+		return "", fmt.Errorf("config: %q does not live under ~/.openboss/", path)
+	}
+	return filepath.Dir(dir), nil
 }

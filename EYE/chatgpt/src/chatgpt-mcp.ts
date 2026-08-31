@@ -97,10 +97,6 @@ const TOOL_BOSS_PROGRESS = {
         type: "number",
         description: "Your own estimate of remaining time, in seconds.",
       },
-      noProgress: {
-        type: "boolean",
-        description: "True for quick/simple projects that need no progress tracking; progressPercent/remainingSeconds are then ignored.",
-      },
     },
     required: [],
     additionalProperties: false,
@@ -327,9 +323,16 @@ function handleBossProgress(
   send({
     type: FRAME.ToolBossProgress,
     ts,
-    payload: buildBossProgressPayload(sessionID, parsed.progressPercent, parsed.remainingSeconds, process.env["OPENBOSS_EYE_DIRECTORY"], undefined, parsed.noProgress),
+    payload: buildBossProgressPayload(sessionID, parsed.progressPercent, parsed.remainingSeconds, process.env["OPENBOSS_EYE_DIRECTORY"], undefined),
   });
-  return { content: [{ type: "text", text: parsed.noProgress ? "boss: progress tracking skipped (quick project)" : `boss: progress ${parsed.progressPercent}%` }] };
+  const text = parsed.skipped
+    ? "boss: progress tracking skipped (quick project)"
+    : parsed.progressPercent !== null && parsed.remainingSeconds !== null
+      ? `boss: progress ${parsed.progressPercent}%`
+      : parsed.progressPercent !== null
+        ? `boss: progress ${parsed.progressPercent}% (no time estimate)`
+        : `boss: remaining ${parsed.remainingSeconds}s (no percent)`;
+  return { content: [{ type: "text", text }] };
 }
 
 function parseMinutes(value: unknown): number {

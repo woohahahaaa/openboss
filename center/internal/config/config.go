@@ -1,7 +1,10 @@
 // Package config loads, validates, and persists the WOGO Center settings
 // stored at ~/.openboss/config.json. Missing or zero-valued fields are filled with
 // the documented defaults and written back to disk so the file always shows the
-// effective configuration.
+// effective configuration. Numeric defaults live as constants in this file;
+// the three prompt bodies ship as Markdown under auto-prompt/ (see
+// auto_prompt.go) so the user can edit them in place at
+// ~/.openboss/auto-prompt/*.md.
 package config
 
 import (
@@ -57,73 +60,10 @@ const (
 	DefaultAgentMdCheckIntervalMin = 30
 	// DefaultPort is the preferred WebSocket listen port.
 	DefaultPort = 18799
-	// DefaultReminderText seeds the reminder template into a freshly created
-	// config file. It is not a runtime fallback: the prompt is always read from
-	// the on-disk config, which carries this value once the file exists.
-	DefaultReminderText = `[openboss]
-
-The current task has made no real progress for %min minutes.
-
-First, immediately assess the current state and take the matching action:
-- Task is complete: verify the result, then call the boss_stop tool to stop monitoring; it will automatically resume after the user's next instruction.
-- Just waiting for user choice, confirmation, or additional info: call the boss_stop tool to stop monitoring; it will automatically resume after the user's next reply.
-- Task is stuck or still needs work: do NOT stop — review the live state and keep making progress.
-
-If you cannot call the boss_stop tool, reply with exactly one standalone line: boss_stop (case-insensitive). Do not include any other text.
-
-Inspect the current execution site first. The stall may be caused by the current task, a delegated sub-task, a tool call, or an interrupted upstream request. Diagnose the actual cause and keep moving.
-
-Review existing messages, tool results, todos, error output, and workspace changes. Reuse valid prior work; only redo work after confirming it cannot be recovered.
-
-This is reminder %cnt/%max. Sessions aborted in this round: %abort.`
 	// DefaultProgressReportRemindMin is the interval in minutes after which a
 	// running main session with no fresh progress report is reminded to
 	// report progress via boss_progress.
 	DefaultProgressReportRemindMin = 10
-	// DefaultProgressReportText seeds the progress-report prompt into a freshly
-	// created config file. Rendered with ReminderText placeholders (%min is the
-	// remind interval in minutes) and sent to the main session's eye whenever
-	// the remind interval elapses without a new boss_progress report.
-	DefaultProgressReportText = `[openboss]
-
-This is a progress-report check-in. It is NOT a task interruption: keep
-working on your main task and simply report your progress as a side note.
-
-You have not reported progress for %min minutes.
-
-Last report: %last_pct% at %last_at. It is now %now.
-
-After reporting, immediately resume your actual work in the very next turn
-— never stop, summarize, or wait just because you sent a progress update.
-
-Report your current status now with the boss_progress tool:
-- progressPercent: your honest estimate of task completion (0-100).
-- remainingSeconds: your estimate of remaining time in seconds.
-- Report 100% / remaining 0 when the task is fully done.
-- Keep estimates conservative; never inflate progress.
-- Quick/simple projects: if no progress tracking is needed, call
-  boss_progress with noProgress: true instead — nothing is displayed and
-  you will simply be asked again in %min minutes whether an update is
-  needed (answer noProgress: true again to keep it skipped).
-
-Only the main session reports progress — subagents do not report.
-
-This is a periodic check-in; it repeats every %min minutes until you report.`
-	// DefaultAgentMdText seeds the injected AGENTS.md fingerprint block
-	// (set-agentMd). It is written to each agent's AGENTS.md by the installer
-	// (manifest fetchAgentMd op) and by the set.agent_md capability, so every
-	// new session of a managed agent knows what OpenBoss is from the start.
-	// Single source of truth: the plugin package's bundled md file is just a
-	// thin wrapper; changing this constant changes every install.
-	DefaultAgentMdText = `[openboss] OpenBoss is supervising this session
-
-This session is supervised by OpenBoss Center. You collaborate with it via these tools:
-- boss_stop: stop the current quiet-watch window. Call it when the task is done or you are waiting on the user; the next user activity resumes supervision.
-- boss_progress: report real task progress (completion percent + remaining seconds). Call it periodically for multi-step work.
-- boss: view or adjust the quiet-watch threshold.
-
-OpenBoss will send a reminder when the session goes idle for too long; follow the reminder text's contract when one arrives.
-This block is auto-maintained by OpenBoss. It sits between the [openboss]:start / [openboss]:end fingerprints — do not edit by hand.`
 )
 
 // Config is the on-disk WOGO Center configuration.
@@ -207,8 +147,23 @@ type Overrides struct {
 	PairingEnabled           map[string]bool `json:"pairingEnabled,omitempty"`
 }
 
-// Defaults returns a Config populated with every documented default.
-func Defaults() Config {
+// Defaults returns a Config populated with every documented default. The
+// prompt bodies (ReminderText, ProgressReportText, AgentMdText) are loaded
+// from ~/.openboss/auto-prompt/ and fall back to the embedded Markdown if
+// any file is missing — see auto_prompt.go.
+func Defaults() (Config, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return Config{}, fmt.Errorf("config: locate home dir: %w", err)
+	}
+	return DefaultsFrom(home)
+}
+
+// DefaultsFrom returns a Config populated with every documented default,
+// reading the three prompt bodies from home/.openboss/auto-prompt/.
+// Exposed for tests that need to point at a temp directory.
+func DefaultsFrom(home string) (Config, error) {
+	bodies := loadAutoPrompt(home)
 	return Config{
 		QuietDefaultMin:          DefaultQuietMin,
 		ReminderLimit:            DefaultReminderLimit,
@@ -216,16 +171,16 @@ func Defaults() Config {
 		PollIntervalSec:          DefaultPollIntervalSec,
 		StopGraceMin:             DefaultStopGraceMin,
 		Port:                     DefaultPort,
-		ReminderText:             DefaultReminderText,
-		ProgressReportText:       DefaultProgressReportText,
+		ReminderText:             bodies["ReminderText"],
+		ProgressReportText:       bodies["ProgressReportText"],
 		ProgressReportRemindMin:  DefaultProgressReportRemindMin,
-		AgentMdText:              DefaultAgentMdText,
+		AgentMdText:              bodies["AgentMdText"],
 		AgentMdCheckIntervalMin:  DefaultAgentMdCheckIntervalMin,
 		PollConcurrency:          DefaultPollConcurrency,
 		PollBatchIntervalMs:      DefaultPollBatchIntervalMs,
 		SessionEyePairTimeoutSec: DefaultSessionEyePairTimeoutSec,
 		EyeDisplayRetentionSec:   DefaultEyeDisplayRetentionSec,
-	}
+	}, nil
 }
 
 // Path returns the absolute path of the config file (~/.openboss/config.json).

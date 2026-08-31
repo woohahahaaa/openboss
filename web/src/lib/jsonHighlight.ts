@@ -1,13 +1,10 @@
-import type { ReactNode } from 'react';
-import { cn } from '@/lib/utils';
-
 export interface JsonToken {
     text: string;
     kind: 'key' | 'string' | 'number' | 'boolean' | 'null' | 'punct';
 }
 
 const TOKEN_RE =
-    /"(?:\\.|[^"\\])*"(?=\s*:)|"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|[{}\[\],:]/g;
+    /"(?:\\.|[^"\\])*"(?=\s*:)|"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|[{}[\],:]/g;
 
 /**
  * Tokenise a JSON string into highlighted spans. Keys (string immediately
@@ -48,26 +45,4 @@ export function formatJson(value: unknown): string {
     } catch {
         return String(value);
     }
-}
-
-export interface JsonCodeProps {
-    value: unknown;
-    className?: string;
-}
-
-/** Syntax-highlighted JSON code block. No external highlighter dependency. */
-export function JsonCode({ value, className }: JsonCodeProps): ReactNode {
-    const text = formatJson(value);
-    const tokens = tokeniseJson(text);
-    return (
-        <pre className={cn('wg-op-json-pre', className)}>
-            <code>
-                {tokens.map((t, i) => (
-                    <span key={i} className={`wg-op-tok-${t.kind}`}>
-                        {t.text}
-                    </span>
-                ))}
-            </code>
-        </pre>
-    );
 }

@@ -15,7 +15,6 @@ export function makeBossProgressTool(send: SendFrame): BossToolDefinition {
     args: {
       progressPercent: { type: "number" },
       remainingSeconds: { type: "number" },
-      noProgress: { type: "boolean" },
     },
     async execute(rawArgs: BossArgs, ctx: BossToolContext) {
       const parsed = parseBossProgressArgs(rawArgs as BossProgressArgs);
@@ -28,14 +27,20 @@ export function makeBossProgressTool(send: SendFrame): BossToolDefinition {
         parsed.remainingSeconds,
         ctx.directory,
         ctx.worktree,
-        parsed.noProgress,
       );
       send({
         type: FRAME.ToolBossProgress,
         ts: Math.floor(Date.now() / 1000),
         payload,
       });
-      return { output: parsed.noProgress ? "boss: progress tracking skipped (quick project)" : `boss: progress ${parsed.progressPercent}%` };
+      const output = parsed.skipped
+        ? "boss: progress tracking skipped (quick project)"
+        : parsed.progressPercent !== null && parsed.remainingSeconds !== null
+          ? `boss: progress ${parsed.progressPercent}%`
+          : parsed.progressPercent !== null
+            ? `boss: progress ${parsed.progressPercent}% (no time estimate)`
+            : `boss: remaining ${parsed.remainingSeconds}s (no percent)`;
+      return { output };
     },
   };
 }

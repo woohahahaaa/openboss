@@ -6,6 +6,7 @@ import { downloadPluginOperation, fetchPluginDetail, installPlugin } from '@/lib
 import type { PluginDetail, PluginOperation } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
+import { OpSummary, OP_VERBS } from '@/components/modals/OpSummary';
 
 export interface InstallGuideModalProps {
     /** Name of the agent software this install wizard is for (e.g. "opencode"). */
@@ -19,32 +20,17 @@ export interface InstallGuideModalProps {
 type DetailState = 'idle' | 'loading' | 'ready' | 'error';
 type Mode = 'auto' | 'manual';
 
-const OP_LABELS: Record<string, string> = {
-    copy: '复制文件',
-    copyDir: '复制目录',
-    remove: '删除',
-    modify: '替换内容',
-    jsonSet: '写入配置',
-    append: '追加配置',
-};
-
-const jsonSetValue = (op: PluginOperation): string => {
-    if (op.value === undefined) return '-';
-    return typeof op.value === 'string' ? op.value : JSON.stringify(op.value);
-};
+const OP_LABELS = OP_VERBS;
 
 function opSource(op: PluginOperation): string {
     if (op.op === 'remove') return op.path ?? '-';
     if (op.op === 'modify') return op.from ?? '-';
     if (op.op === 'jsonSet') return op.key ?? '-';
+    if (op.op === 'append') return op.marker ?? '-';
+    if (op.op === 'fetchAgentMd' || op.op === 'blockReplace' || op.op === 'blockRemove') {
+        return op.path ?? '-';
+    }
     return op.src ?? '-';
-}
-
-function opTarget(op: PluginOperation): string {
-    if (op.op === 'remove') return op.path ?? '-';
-    if (op.op === 'modify') return op.to ?? '-';
-    if (op.op === 'jsonSet') return jsonSetValue(op);
-    return op.dst ?? '-';
 }
 
 function downloadBlob(blob: Blob, filename: string) {
@@ -292,7 +278,7 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
                                                 <td className="wg-ig-step">{i + 1}</td>
                                                 <td>{OP_LABELS[op.op] ?? op.op}</td>
                                                 <td className="wg-ig-path">{opSource(op)}</td>
-                                                <td className="wg-ig-path">{opTarget(op)}</td>
+                                                <td className="wg-ig-detail"><OpSummary op={op} /></td>
                                             </tr>
                                         ))
                                     )}
@@ -349,7 +335,7 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
                                                 <td className="wg-ig-step">{i + 1}</td>
                                                 <td>{OP_LABELS[op.op] ?? op.op}</td>
                                                 <td className="wg-ig-path">{opSource(op)}</td>
-                                                <td className="wg-ig-path">{opTarget(op)}</td>
+                                                <td className="wg-ig-detail"><OpSummary op={op} /></td>
                                                 <td>{renderAction(op, i)}</td>
                                             </tr>
                                         ))

@@ -1,0 +1,25 @@
+[openboss]
+
+This is a progress-report check-in. It is NOT a task interruption: keep
+working on your main task and simply report your progress as a side note.
+
+You have not reported progress for %min minutes.
+
+Last report: %last_pct% at %last_at. It is now %now.
+
+After reporting, immediately resume your actual work in the very next turn
+— never stop, summarize, or wait just because you sent a progress update.
+
+Report your current status now with the boss_progress tool:
+- progressPercent: your honest estimate of task completion (0-100).
+- remainingSeconds: your estimate of how much time is left.
+- Report 100% / remaining 0 when the task is fully done.
+- Keep estimates conservative; never inflate progress.
+- Quick/simple projects: if no progress tracking is needed, call
+  boss_progress with noProgress: true instead — nothing is displayed and
+  you will simply be asked again in %min minutes whether an update is
+  needed (answer noProgress: true again to keep it skipped).
+
+Only the main session reports progress — subagents do not report.
+
+This is a periodic check-in; it repeats every %min minutes until you report.

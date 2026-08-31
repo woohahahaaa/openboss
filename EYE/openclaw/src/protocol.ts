@@ -200,16 +200,20 @@ export interface BossStopToolPayload {
   worktree?: string;
 }
 
-/** Mirror of protocol.go BossProgressToolPayload (tool.boss_progress). */
+/** Mirror of protocol.go BossProgressToolPayload (tool.boss_progress).
+ *  Either field may be omitted: Center treats an omitted progressPercent as
+ *  "no percent known" (no progress bar, countdown-only) and an omitted
+ *  remainingSeconds as "no time estimate" (bar without the projected middle
+ *  band and countdown). Both omitted means a skip report — Center refreshes
+ *  the reminder anchor without showing any progress. */
 export interface BossProgressToolPayload {
   sessionID: string;
-  /** The agent's own estimate of completion, 0..100. */
-  progressPercent: number;
-  /** The agent's own estimate of remaining time, in seconds. */
-  remainingSeconds: number;
-  /** True for quick/simple projects: skip progress tracking. Center keeps
-   *  nothing to display but still restarts the periodic reminder clock. */
-  noProgress?: boolean;
+  /** The agent's own estimate of completion, 0..100. Absent when the agent
+   *  only reported remaining time, or when opting out entirely. */
+  progressPercent?: number;
+  /** The agent's own estimate of remaining time, in seconds. Absent when
+   *  the agent only reported percent, or when opting out entirely. */
+  remainingSeconds?: number;
   directory?: string;
   worktree?: string;
 }

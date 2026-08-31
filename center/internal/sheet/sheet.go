@@ -90,22 +90,26 @@ type Node struct {
 	// ProgressAnchorAt is the reminder-clock anchor for progress tracking: the
 	// unix-seconds moment the 10-minute countdown is measured from. It is set
 	// when the session enters the sheet, refreshed on every boss_progress
-	// report (real or noProgress opt-out) and on every progress-reminder send
+	// report (real or skip opt-out) and on every progress-reminder send
 	// decision, and drives the periodic "report progress" prompt.
 	ProgressAnchorAt int64 `json:"progressAnchorAt,omitempty"`
 	// ProgressReportedAt is the unix-seconds timestamp of the last REAL
-	// progress report (boss_progress with actual numbers). It controls the
-	// progress-bar display and is the start point of the on-screen countdown;
-	// a session that only ever reported noProgress keeps it zero and shows no
-	// progress segment.
+	// progress report (boss_progress with at least one numeric value). It
+	// controls the progress-bar display and is the start point of the
+	// on-screen countdown; a session that only ever sent skip reports keeps
+	// it zero and shows no progress segment.
 	ProgressReportedAt int64 `json:"progressReportedAt,omitempty"`
-	// ProgressPercent is the agent's own estimate of completion (0..100).
-	ProgressPercent int `json:"progressPercent,omitempty"`
-	// RemainingSeconds is the agent's own estimate of remaining time.
-	RemainingSeconds int64 `json:"remainingSeconds,omitempty"`
-	// ProgressSkipped is true when the agent opted out of progress tracking
-	// (boss_progress noProgress): the progress segment is hidden, but the
-	// reminder clock still restarts from that report.
+	// ProgressPercent is the agent's own estimate of completion (0..100),
+	// nil when the agent did not supply it on the latest report (either a
+	// skip, or a time-only report that gave only remainingSeconds).
+	ProgressPercent *int `json:"progressPercent,omitempty"`
+	// RemainingSeconds is the agent's own estimate of remaining time, nil
+	// when the agent did not supply it on the latest report (either a skip,
+	// or a percent-only report that gave only progressPercent).
+	RemainingSeconds *int64 `json:"remainingSeconds,omitempty"`
+	// ProgressSkipped is true when the agent omitted both fields on the
+	// latest report (a quick/simple project): the progress segment is hidden,
+	// but the reminder clock still restarts from that report.
 	ProgressSkipped bool `json:"progressSkipped,omitempty"`
 	// ProgressPaused is true between a progress-reminder send and the agent's
 	// next report: the on-screen progress growth and countdown freeze, the
@@ -700,36 +704,40 @@ func (s *Sheet) UpdateSessionModel(id, model string) {
 	}
 }
 
-// UpdateProgress stores the agent's latest boss_progress report (percent +
-// remaining seconds) on the session node. No-op when the session is unknown.
-func (s *Sheet) UpdateProgress(id string, percent int, remainingSeconds int64) {
+// UpdateProgress stores the agent's latest boss_progress report on the
+// session node. Either argument may be nil: nil means the agent omitted that
+// field on this report. The three cases:
+//
+//   - both nil: a skip report. ProgressPercent/RemainingSeconds are cleared,
+//     ProgressSkipped is set, ProgressReportedAt stays at 0; the reminder
+//     clock still restarts (ProgressAnchorAt = now).
+//   - only one supplied: a partial report. The other field is cleared, but
+//     ProgressReportedAt is set so the UI can render whichever piece the
+//     agent gave (bar without countdown, or countdown alone).
+//   - both supplied: a full report. All fields populated, ProgressSkipped
+//     cleared.
+//
+// No-op when the session is unknown.
+func (s *Sheet) UpdateProgress(id string, percent *int, remainingSeconds *int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if n, ok := s.index[id]; ok {
-		n.ProgressPercent = percent
-		n.RemainingSeconds = remainingSeconds
-		n.ProgressReportedAt = s.nowFn()
-		n.ProgressSkipped = false
-		// Completion is expressed as the session lifecycle state (stop) by the
-		// caller, not by the progress pause flag.
-		n.ProgressPaused = false
-		n.ProgressAnchorAt = s.nowFn()
+	n, ok := s.index[id]
+	if !ok {
+		return
 	}
-}
-
-// SkipProgress records a boss_progress report with noProgress=true (a quick
-// project): the progress segment disappears and the reminder clock restarts,
-// so the progress reminder is postponed for another full interval.
-func (s *Sheet) SkipProgress(id string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if n, ok := s.index[id]; ok {
-		n.ProgressPercent = 0
-		n.RemainingSeconds = 0
+	now := s.nowFn()
+	skip := percent == nil && remainingSeconds == nil
+	n.ProgressPercent = percent
+	n.RemainingSeconds = remainingSeconds
+	n.ProgressSkipped = skip
+	// Completion is expressed as the session lifecycle state (stop) by the
+	// caller, not by the progress pause flag.
+	n.ProgressPaused = false
+	n.ProgressAnchorAt = now
+	if skip {
 		n.ProgressReportedAt = 0
-		n.ProgressSkipped = true
-		n.ProgressPaused = false
-		n.ProgressAnchorAt = s.nowFn()
+	} else {
+		n.ProgressReportedAt = now
 	}
 }
 
@@ -786,8 +794,8 @@ func (s *Sheet) ClearProgress(id string) bool {
 	}
 	n.ProgressAnchorAt = 0
 	n.ProgressReportedAt = 0
-	n.ProgressPercent = 0
-	n.RemainingSeconds = 0
+	n.ProgressPercent = nil
+	n.RemainingSeconds = nil
 	n.ProgressSkipped = false
 	n.ProgressPaused = false
 	return true
@@ -1100,8 +1108,8 @@ type diskNode struct {
 	MissingAt          int64       `json:"missingAt,omitempty"`
 	ProgressAnchorAt   int64       `json:"progressAnchorAt,omitempty"`
 	ProgressReportedAt int64       `json:"progressReportedAt,omitempty"`
-	ProgressPercent    int         `json:"progressPercent,omitempty"`
-	RemainingSeconds   int64       `json:"remainingSeconds,omitempty"`
+	ProgressPercent    *int        `json:"progressPercent,omitempty"`
+	RemainingSeconds   *int64      `json:"remainingSeconds,omitempty"`
 	ProgressSkipped    bool        `json:"progressSkipped,omitempty"`
 	ProgressPaused     bool        `json:"progressPaused,omitempty"`
 	Children           []*diskNode `json:"children,omitempty"`

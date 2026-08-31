@@ -2479,6 +2479,10 @@
 .wg-ig-stage.ok {
     color: oklch(0.65 0.15 150);
 }
+.wg-ig-detail {
+    min-width: 0;
+    max-width: 480px;
+}
 .wg-ig-confirm-overlay {
     position: fixed;
     inset: 0;
@@ -3029,4 +3033,117 @@
     color: var(--destructive);
     font-size: 13px;
     margin-left: 4px;
+}
+
+/* OpSummary: colored diff-style preview for install op payloads (jsonSet /
+ * modify / fetchAgentMd). Uses the same muted backgrounds and mono font as
+ * wg-agp-code-pre so it sits inside the table without breaking the layout. */
+.wg-op {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+.wg-op-key {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted-foreground);
+    font-weight: 500;
+}
+.wg-op-key-path {
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-size: 12px;
+    color: var(--foreground);
+    background: color-mix(in oklab, var(--muted) 70%, transparent);
+    padding: 1px 6px;
+    border: 1px solid var(--border);
+    overflow-wrap: anywhere;
+}
+.wg-op-key-sep {
+    color: var(--muted-foreground);
+    font-family: var(--font-mono), ui-monospace, monospace;
+}
+.wg-op-foot {
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-size: 11px;
+    color: var(--muted-foreground);
+    overflow-wrap: anywhere;
+}
+.wg-op-json-pre,
+.wg-op-markers,
+.wg-op-snippet-add,
+.wg-op-snippet-del,
+.wg-op-snippet-arr {
+    margin: 0;
+    padding: 8px 10px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-size: 12px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 240px;
+    overflow-y: auto;
+    color: var(--foreground);
+}
+.wg-op-markers {
+    white-space: pre;
+}
+.wg-op-snippet-add,
+.wg-op-snippet-del,
+.wg-op-snippet-arr {
+    margin: 0;
+}
+.wg-op-snippet-add {
+    background: color-mix(in oklab, #46a86a 18%, var(--card));
+    border-color: color-mix(in oklab, #46a86a 45%, var(--border));
+}
+.wg-op-snippet-del {
+    background: color-mix(in oklab, #d1383d 18%, var(--card));
+    border-color: color-mix(in oklab, #d1383d 45%, var(--border));
+    text-decoration: line-through;
+    text-decoration-color: color-mix(in oklab, #d1383d 70%, transparent);
+}
+.wg-op-snippet-arr {
+    background: transparent;
+    border: 0;
+    color: var(--muted-foreground);
+    text-align: center;
+    padding: 2px 0;
+}
+.wg-op-diff {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.wg-op-tok-key {
+    color: #c8a96a;
+}
+.wg-op-tok-string {
+    color: #8fb87a;
+}
+.wg-op-tok-number {
+    color: #c98a6a;
+}
+.wg-op-tok-boolean {
+    color: #8a9bd1;
+    font-weight: 600;
+}
+.wg-op-tok-null {
+    color: #b86a8f;
+    font-style: italic;
+}
+.wg-op-tok-punct {
+    color: var(--muted-foreground);
+}
+.wg-pairing-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+.wg-pairing-cell .wg-switch {
+    margin: 0;
 }

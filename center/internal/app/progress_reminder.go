@@ -81,8 +81,9 @@ func scanProgressRemindersOnce(sh *sheet.Sheet, sender reminder.Sender, now, rem
 		// A 100% report means the task is really done: if the poll/send path
 		// missed stopping it (e.g. the report landed while another eye was
 		// selected), stop it here as the polling fallback. Completed sessions
-		// are never prompted again.
-		if root.ProgressPercent >= 100 {
+		// are never prompted again. A skipped session has no percent; a
+		// partial report without percent is not 100% by definition.
+		if root.ProgressPercent != nil && *root.ProgressPercent >= 100 {
 			if root.State != sheet.StateStopped {
 				sh.Stop(root.SessionID, now)
 				recordSessionActivity(sessLog, sh, reminderLimit, root.SessionID, activitylog.ActionSessionStopped,
@@ -92,14 +93,19 @@ func scanProgressRemindersOnce(sh *sheet.Sheet, sender reminder.Sender, now, rem
 		}
 		// The next prompt fires at the earlier of the reminder interval and
 		// the agent's own remaining-time estimate: whichever comes first.
+		// A skipped or partial-without-time session has no usable estimate.
 		wait := remindSec
-		if root.RemainingSeconds > 0 && root.RemainingSeconds < wait {
-			wait = root.RemainingSeconds
+		if root.RemainingSeconds != nil && *root.RemainingSeconds > 0 && *root.RemainingSeconds < wait {
+			wait = *root.RemainingSeconds
 		}
 		if root.ProgressAnchorAt == 0 || now-root.ProgressAnchorAt < wait {
 			continue
 		}
-		text := renderProgressText(tpl, remindSec, root.ProgressPercent, root.ProgressReportedAt, now)
+		var lastPct int
+		if root.ProgressPercent != nil {
+			lastPct = *root.ProgressPercent
+		}
+		text := renderProgressText(tpl, remindSec, lastPct, root.ProgressReportedAt, now)
 		sendCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		err := sender.SendRemind(sendCtx, root.SessionID, text, now+remindSec)
 		cancel()
