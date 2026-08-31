@@ -2026,7 +2026,7 @@ function defaultTimers() {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.5";
+var EYE_VERSION = "0.1.6";
 
 // src/openboss-EYE.ts
 var AGENT_NAME = "chatgpt";
