@@ -22,6 +22,7 @@ import { useMonitor } from '@/lib/monitor';
 import { LongPressButton } from '@/components/LongPressButton';
 import { PairingModePanel } from '@/components/modals/PairingModePanel';
 import { listAgents } from '@/lib/center';
+import { fetchAgentCatalog, type AgentCatalogEntry } from '@/lib/api';
 
 type Tab = 'center' | 'config' | 'prompt' | 'pairing';
 
@@ -233,7 +234,18 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
     const [restarting, setRestarting] = useState(false);
     const [restartChoice, setRestartChoice] = useState(false);
     const [clearing, setClearing] = useState(false);
+    const [catalog, setCatalog] = useState<AgentCatalogEntry[]>([]);
     const { push } = useNotifications();
+
+    useEffect(() => {
+        let cancelled = false;
+        void fetchAgentCatalog().then((list) => {
+            if (!cancelled) setCatalog(list);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
     const doRestart = async (clear: boolean) => {
         if (restarting) return;
@@ -280,7 +292,9 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
                         )}
                         {tab === 'config' && <ConfigPanel />}
                         {tab === 'prompt' && <PromptPanel state={state} />}
-                        {tab === 'pairing' && <PairingModePanel agents={listAgents(state)} />}
+                        {tab === 'pairing' && (
+                            <PairingModePanel catalog={catalog} stateAgents={listAgents(state)} />
+                        )}
                     </div>
                 </div>
             </div>
@@ -736,7 +750,12 @@ function PromptPanel({ state }: { state: CenterState | null }) {
     const ready = text !== null && progressText !== null && agentMdText !== null;
 
     const usedPlaceholders = PLACEHOLDERS.filter((p) => value.includes(p.code));
-    const usedCommands = commands.filter((c) => textContainsCommand(value, c.code));
+    // System commands are intentionally shown in full under every prompt tab
+    // (not filtered by `textContainsCommand` like placeholders). The set is
+    // the same across prompts — sourced from `state.bossTools` — and the
+    // user may want to know what's available even if a command isn't yet
+    // used in this particular prompt.
+    const systemCommands = commands;
 
     const progressTab = promptTab === 'progress';
     const textareaId = monitorTab ? 'reminder-text' : progressTab ? 'progress-text' : 'agentmd-text';

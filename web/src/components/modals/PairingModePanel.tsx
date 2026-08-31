@@ -1,26 +1,34 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNotifications } from '@/lib/notifications';
-import { fetchConfig, saveConfig } from '@/lib/api';
+import { fetchConfig, saveConfig, type AgentCatalogEntry } from '@/lib/api';
 import type { AgentInfo } from '@/lib/types';
 
 interface PairingModePanelProps {
-    agents: AgentInfo[];
+    /** Full agent list scanned from the EYE bundle (like the install page). */
+    catalog: AgentCatalogEntry[];
+    /** State for agents currently present (pairing active/requested). */
+    stateAgents: AgentInfo[];
 }
 
 /**
- * Pair-mode switch panel. 每个 Agent 一行：左 Agent、右配对模式开关。
- * 支持配对的（opencode / openclaw）可开关，不支持的固定显示"不支持"。
- * 切换即时持久化到 Center config（/api/config pairingEnabled），失败自动回滚，
- * 不提供保存按钮。
+ * Pair-mode switch panel. 一行一个 EYE 目录里扫描到的 Agent（与安装列表一致）：
+ * 支持配对的白名单 Agent 显示开关（默认关），其余显示"不支持"。打开开关后若
+ * 运行时激活失败（例如装的还是旧版插件、没有兼容 EYE 注册），行内显示"开启失败"，
+ * 该 Agent 降级为非配对模式运行。
  */
-export function PairingModePanel({ agents }: PairingModePanelProps) {
+export function PairingModePanel({ catalog, stateAgents }: PairingModePanelProps) {
     const { push } = useNotifications();
     // Only load the initial state once per agent-set; never reload on parent
     // re-renders (state updates every second) or a toggled switch would reset.
-    const agentKey = useMemo(() => agents.map((a) => a.name).sort().join(','), [agents]);
+    const agentKey = useMemo(() => catalog.map((a) => a.agent).sort().join(','), [catalog]);
     const [enabled, setEnabled] = useState<Record<string, boolean>>({});
     const [busyAgent, setBusyAgent] = useState<string | null>(null);
     const loadedRef = useRef<string | null>(null);
+
+    const stateByAgent = useMemo(
+        () => new Map(stateAgents.map((a) => [a.name, a])),
+        [stateAgents],
+    );
 
     useEffect(() => {
         let cancelled = false;
@@ -31,14 +39,14 @@ export function PairingModePanel({ agents }: PairingModePanelProps) {
             if (cancelled) return;
             const current = config?.pairingEnabled ?? {};
             const next: Record<string, boolean> = {};
-            for (const agent of agents) next[agent.name] = current[agent.name] ?? false;
+            for (const agent of catalog) next[agent.agent] = current[agent.agent] ?? false;
             setEnabled(next);
         };
         void load();
         return () => {
             cancelled = true;
         };
-    }, [agentKey, agents]);
+    }, [agentKey, catalog]);
 
     const toggle = async (agent: string, next: boolean) => {
         if (busyAgent !== null) return;
@@ -72,21 +80,22 @@ export function PairingModePanel({ agents }: PairingModePanelProps) {
                     </tr>
                 </thead>
                 <tbody>
-                    {agents.length === 0 && (
+                    {catalog.length === 0 && (
                         <tr>
                             <td colSpan={2} className="wg-ig-empty">
-                                暂无已接入的 Agent
+                                未扫描到可安装的 Agent
                             </td>
                         </tr>
                     )}
-                    {agents.map((agent) => {
-                        const supported = agent.pairingSupported ?? false;
-                        const requested = enabled[agent.name] ?? false;
-                        const active = agent.pairingEnabled ?? false;
+                    {catalog.map((entry) => {
+                        const st = stateByAgent.get(entry.agent);
+                        const supported = entry.pairingSupported ?? st?.pairingSupported ?? false;
+                        const requested = enabled[entry.agent] ?? false;
+                        const active = st?.pairingEnabled ?? false;
                         const failed = supported && requested && !active;
                         return (
-                            <tr key={agent.name}>
-                                <td className="wg-ig-path">{agent.name}</td>
+                            <tr key={entry.agent}>
+                                <td className="wg-ig-path">{entry.agent}</td>
                                 <td>
                                     {supported ? (
                                         <button
@@ -94,8 +103,8 @@ export function PairingModePanel({ agents }: PairingModePanelProps) {
                                             role="switch"
                                             aria-checked={requested}
                                             className={`wg-switch ${requested ? 'on' : ''}`}
-                                            disabled={busyAgent === agent.name}
-                                            onClick={() => void toggle(agent.name, !requested)}
+                                            disabled={busyAgent === entry.agent}
+                                            onClick={() => void toggle(entry.agent, !requested)}
                                         >
                                             <span className="wg-switch-thumb" />
                                             <span className="wg-switch-label">

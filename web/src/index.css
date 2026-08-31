@@ -2934,6 +2934,23 @@
     color: var(--primary-foreground);
     border-color: var(--primary);
 }
+/* The default-variant hover rule (.wg-u-btn-default:hover) has higher
+   specificity than .wg-prompt-tab-active alone, so without these the
+   active tab's primary background is replaced by --muted on hover/click,
+   making the primary-foreground text nearly invisible. Pin the active
+   look and only nudge opacity for click feedback. */
+.wg-prompt-tab-active:hover:not(:disabled) {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: var(--primary);
+    opacity: 0.92;
+}
+.wg-prompt-tab-active:active:not(:disabled) {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: var(--primary);
+    opacity: 0.85;
+}
 
 .wg-ig-confirm-msg {
     font-size: 13px;

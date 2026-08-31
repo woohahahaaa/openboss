@@ -351,7 +351,8 @@ ChatGPT 的正式接管不应再只有“复制插件文件”一步。自动接
   - `observe()` 在开关关闭时仍保留观察，但不 claim 配对、不写 `sessionPairedEye`；
   - `resolveSendTarget` / `BindSessionSource` 在开关关闭时跳过配对，统一按“session 归属 agent → 任一在线 EYE”兜底路由（命令照常送达）；
   - 开关开启时恢复原有观察式配对与“命令只发配对 EYE”的约束。
-- **支持/不支持**：产品白名单 `eyeconnect.SupportsPairing` 判定；仅 opencode/openclaw 支持（`TypePaired`，可观察式配对）。WorkBuddy、chatgpt 产品层不支持（WorkBuddy 工程上虽可观察式配对，但 `-1` 哨兵只表示不能按进程身份配对；产品决策是不对 WorkBuddy 开放配对开关）。
+- **支持/不支持**：支持白名单存放在 source 文件 `center/internal/eyeconnect/pairing-supported.json`（`go:embed`）；仅 opencode/openclaw 支持（`TypePaired`，可观察式配对）。WorkBuddy、chatgpt 产品层不支持（WorkBuddy 工程上虽可观察式配对，但 `-1` 哨兵只表示不能按进程身份配对；产品决策是不对 WorkBuddy 开放配对开关）。
+- **开启失败**：开启配对是"尝试开启"——必须在白名单、配置已开、运行时就绪（该 agent 有兼容已注册 EYE）三者兼备才激活。装旧版插件未注册 → 开启失败，降级非配对运行，UI 显示"开启失败"。
 - **界面**：设置新增“配对模式”面板；未开启配对的 Agent 不显示 EYE 数量，会话详情不显示配对 EYE 字段。
 - **API**：`/api/config` GET/POST 透传 `pairingEnabled`；`/api/state` 每个 agent 返回 `pairingEnabled`+`pairingSupported`。
 - 设计详见 `EYE/_Design Doc/eye-session-pairing-modes.md`。

@@ -48,8 +48,9 @@ func registerAgentRegistryHandlers(ws *wsserver.Server, reg *agentregistry.Regis
 				}
 			}
 			entries = append(entries, map[string]any{
-				"agent":   name,
-				"version": version,
+				"agent":            name,
+				"version":          version,
+				"pairingSupported": eyeconnect.SupportsPairing(name),
 			})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"agents": entries})

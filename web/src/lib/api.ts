@@ -930,6 +930,8 @@ export async function fetchAgentRegistry(): Promise<string[]> {
 export interface AgentCatalogEntry {
     agent: string;
     version?: string;
+    /** Whether this host offers the pair-mode switch (see eyeconnect whitelist). */
+    pairingSupported?: boolean;
 }
 
 /** GET /api/agent/catalog — the agents installable from the EYE bundle. */
