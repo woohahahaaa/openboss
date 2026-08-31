@@ -149,24 +149,6 @@ function commandTokens(names: string[] | undefined): CommandToken[] {
     }));
 }
 
-// Whole-word presence check matching the editor's highlighting rule: the
-// command counts as "used" only when it stands alone (no adjacent letter,
-// digit or underscore), case-insensitively.
-function textContainsCommand(text: string, code: string): boolean {
-    const hay = text.toLowerCase();
-    const needle = code.toLowerCase();
-    let idx = hay.indexOf(needle);
-    while (idx !== -1) {
-        const before = idx > 0 ? text[idx - 1] : '';
-        const after = text[idx + code.length] ?? '';
-        if (!/[A-Za-z0-9_]/.test(before) && !/[A-Za-z0-9_]/.test(after)) {
-            return true;
-        }
-        idx = hay.indexOf(needle, idx + 1);
-    }
-    return false;
-}
-
 function renderHighlighted(text: string, commands: CommandToken[]): React.ReactNode[] {
     const nodes: React.ReactNode[] = [];
     const push = (content: React.ReactNode, className?: string) => {
@@ -751,10 +733,10 @@ function PromptPanel({ state }: { state: CenterState | null }) {
 
     const usedPlaceholders = PLACEHOLDERS.filter((p) => value.includes(p.code));
     // System commands are intentionally shown in full under every prompt tab
-    // (not filtered by `textContainsCommand` like placeholders). The set is
-    // the same across prompts — sourced from `state.bossTools` — and the
-    // user may want to know what's available even if a command isn't yet
-    // used in this particular prompt.
+    // (unlike placeholders, which are filtered to those the current text
+    // actually uses). The command set is the same across prompts — sourced
+    // from `state.bossTools` — and the user may want to know what's
+    // available even if a command isn't yet used in this particular prompt.
     const systemCommands = commands;
 
     const progressTab = promptTab === 'progress';
@@ -817,7 +799,7 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                         </table>
                     )}
                     <div className="wg-ph-legend-section">系统命令</div>
-                    {usedCommands.length > 0 && (
+                    {systemCommands.length > 0 && (
                         <table className="wg-ph-table">
                             <thead>
                                 <tr>
@@ -826,7 +808,7 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                                 </tr>
                             </thead>
                             <tbody>
-                                {usedCommands.map((c) => (
+                                {systemCommands.map((c) => (
                                     <tr key={c.code}>
                                         <td><span className="wg-tag-chip">{c.code}</span></td>
                                         <td className="wg-ph-desc">{c.description}</td>

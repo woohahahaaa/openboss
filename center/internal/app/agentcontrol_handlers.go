@@ -51,16 +51,36 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 			}
 		}
 		// Per-step applied status from the latest manifest (used by the
-		// install wizard's 已安装/未完成 column).
+		// install wizard's 已安装/未完成 column). Each step carries the op-
+		// specific fields the UI needs to render a colored diff preview:
+		// jsonSet → key/value, modify → from/to, blockReplace/fetchAgentMd →
+		// start/end markers.
 		steps := []map[string]any{}
 		if plan, err := installer.BuildPlan(in, agent); err == nil {
 			done := installer.CheckOpsApplied(plan.Ops)
 			for i, op := range plan.Ops {
-				steps = append(steps, map[string]any{
+				entry := map[string]any{
 					"op":   op.Op,
 					"path": op.DstAbs,
 					"done": done[i],
-				})
+				}
+				switch op.Op {
+				case "jsonSet":
+					entry["key"] = op.Key
+					entry["value"] = op.Value
+				case "modify":
+					entry["from"] = op.From
+					entry["to"] = op.To
+					entry["path"] = op.PathAbs
+				case "append":
+					entry["marker"] = op.Marker
+					entry["path"] = op.PathAbs
+				case "blockReplace", "blockRemove", "fetchAgentMd":
+					entry["startMarker"] = op.StartMarker
+					entry["endMarker"] = op.EndMarker
+					entry["path"] = op.PathAbs
+				}
+				steps = append(steps, entry)
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{

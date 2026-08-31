@@ -949,7 +949,25 @@ export async function fetchAgentCatalog(): Promise<AgentCatalogEntry[]> {
 /** One install-step verification result from /api/agent/status. */
 export interface AgentStepStatus {
     op: string;
+    /** Absolute target path; for copy/copyDir this is the destination, for
+     *  jsonSet/modify/append/blockReplace/blockRemove/fetchAgentMd this is
+     *  the existing file that gets mutated. */
     path?: string;
+    /** jsonSet: dotted JSON path the value is written under. */
+    key?: string;
+    /** jsonSet: the JSON value the installer deep-merges at `key`. */
+    value?: unknown;
+    /** modify: the exact substring to look for in the file. */
+    from?: string;
+    /** modify: the replacement substring. */
+    to?: string;
+    /** append: unique marker identifying an already-applied block. */
+    marker?: string;
+    /** blockReplace / blockRemove / fetchAgentMd: opening fingerprint line. */
+    startMarker?: string;
+    /** blockReplace / blockRemove / fetchAgentMd: closing fingerprint line. */
+    endMarker?: string;
+    /** True when the step is already applied on the filesystem. */
     done: boolean;
 }
 
