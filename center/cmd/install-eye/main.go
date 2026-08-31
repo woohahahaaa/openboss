@@ -109,7 +109,7 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 			if cfg.AgentMdText != "" {
 				return cfg.AgentMdText, nil
 			}
-			return config.DefaultAgentMdText, nil
+			return config.EmbeddedAgentMdText(), nil
 		}
 		if err := installer.ApplyManifest(plan); err != nil {
 			fmt.Fprintf(stderr, "%s: install failed: %v\n", agent, err)

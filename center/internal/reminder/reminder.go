@@ -467,7 +467,7 @@ func ReminderText(tpl string, quietSec, remindedCount, limit int, aborted string
 		minutes = 1
 	}
 	if tpl == "" {
-		tpl = config.DefaultReminderText
+		tpl = config.EmbeddedReminderText()
 	}
 	if aborted == "" {
 		aborted = "none"

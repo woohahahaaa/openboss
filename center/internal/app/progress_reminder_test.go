@@ -102,7 +102,7 @@ func TestScanProgressRemindersOnceResetsCadenceOnReport(t *testing.T) {
 	}
 
 	// The agent reports now: the clock restarts from the report.
-	sh.UpdateProgress("root", 60, 300)
+	sh.UpdateProgress("root", intPtr(60), int64Ptr(300))
 	if findState(t, sh, "root").ProgressPaused {
 		t.Error("a fresh report must clear the paused state")
 	}
@@ -114,10 +114,10 @@ func TestScanProgressRemindersOnceResetsCadenceOnReport(t *testing.T) {
 	}
 }
 
-// TestScanProgressRemindersOnceNoProgressRestartsClock asserts that a
-// noProgress opt-out report restarts the reminder clock exactly like a real
+// TestScanProgressRemindersOnceSkipRestartsClock asserts that a skip report
+// (both fields omitted) restarts the reminder clock exactly like a real
 // progress report and clears the paused state.
-func TestScanProgressRemindersOnceNoProgressRestartsClock(t *testing.T) {
+func TestScanProgressRemindersOnceSkipRestartsClock(t *testing.T) {
 	sh := sheet.New(5, nil)
 	now := time.Now().Unix()
 	remindSec := int64(10 * 60)
@@ -128,15 +128,15 @@ func TestScanProgressRemindersOnceNoProgressRestartsClock(t *testing.T) {
 		t.Fatalf("pre-skip scan sent = %d, want 1", sent)
 	}
 
-	sh.SkipProgress("root")
+	sh.UpdateProgress("root", nil, nil)
 	if findState(t, sh, "root").ProgressPaused {
-		t.Error("a noProgress report must clear the paused state")
+		t.Error("a skip report must clear the paused state")
 	}
 	if sent := scanProgressRemindersOnce(sh, sender, now, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 0 {
-		t.Fatalf("scan right after noProgress sent = %d, want 0", sent)
+		t.Fatalf("scan right after skip sent = %d, want 0", sent)
 	}
 	if sent := scanProgressRemindersOnce(sh, sender, now+11*60, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 1 {
-		t.Fatalf("scan after interval since noProgress sent = %d, want 1", sent)
+		t.Fatalf("scan after interval since skip sent = %d, want 1", sent)
 	}
 }
 
