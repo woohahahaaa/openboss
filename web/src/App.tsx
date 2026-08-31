@@ -396,9 +396,9 @@ const handleSelectAgent = (info: AgentInfo) => {
                             >
                                 eye {activeAgent?.eyeSessions.filter((item) => item.sessionIDs.length > 0).length ?? 0}/{activeAgent?.eyeSessions.length ?? 0}
                             </button>
-                        ) : activeAgent?.pairingRequested ? (
+                        ) : activeAgent?.pairingRequested && activeAgent?.pairingSupported ? (
                             <span className="wg-eye-count-failed" title="配对模式开启失败，已按非配对模式运行">
-                                EYE配session &amp; EYE配对模式开启失败
+                                session 和 EYE 配对模式开启失败
                             </span>
                         ) : null}
                     </span>

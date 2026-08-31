@@ -92,6 +92,12 @@ export interface PluginOperation {
     to?: string;
     key?: string;
     value?: unknown;
+    /** append: unique marker guarding an already-applied block. */
+    marker?: string;
+    /** blockReplace / blockRemove / fetchAgentMd: opening fingerprint line. */
+    startMarker?: string;
+    /** blockReplace / blockRemove / fetchAgentMd: closing fingerprint line. */
+    endMarker?: string;
     /** Index of the copy/copyDir step for /api/plugin/op downloads. */
     downloadOp?: number;
 }

@@ -12,7 +12,8 @@ import {
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
-import { OpSummary, OP_VERBS } from '@/components/modals/OpSummary';
+import { OpSummary } from '@/components/modals/OpSummary';
+import { OP_VERBS } from '@/lib/opVerbs';
 import chatgptLogo from '../../../../EYE/chatgpt/logo.svg';
 import openclawLogo from '../../../../EYE/openclaw/logo.svg';
 import opencodeLogo from '../../../../EYE/opencode/logo.svg';

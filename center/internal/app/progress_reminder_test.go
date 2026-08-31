@@ -44,7 +44,7 @@ func TestScanProgressRemindersOnceCoversEligibleRoots(t *testing.T) {
 	findState(t, sh, "root-due-subsession").State = sheet.StateSubsessionRunning
 	// Fresh interaction: reporting refreshes the anchor.
 	sh.UpsertActiveFor("opencode", "root-fresh", nil, now-3600)
-	sh.UpdateProgress("root-fresh", 10, 7200)
+	sh.UpdateProgress("root-fresh", intPtr(10), int64Ptr(7200))
 	// Never reported but old anchor (entered the sheet long ago) → due.
 	sh.UpsertActiveFor("opencode", "root-never-reported", nil, now-3600)
 	// Non-running state → exempt.

@@ -102,7 +102,12 @@ func initAgentMdWiring(ws *wsserver.Server, amd *agentMdStore, intervalMin int, 
 	expected := func() string {
 		cfg, err := config.Load()
 		if err != nil {
-			cfg = config.Defaults()
+			def, defErr := config.Defaults()
+			if defErr != nil {
+				logf("agentmd: defaults unavailable: %v", defErr)
+				return ""
+			}
+			cfg = def
 		}
 		return expectedAgentMdHash(cfg.AgentMdText)
 	}
@@ -174,7 +179,12 @@ func registerAgentMdHandlers(ws *wsserver.Server, amd *agentMdStore, logf func(f
 		}
 		cfg, err := config.Load()
 		if err != nil {
-			cfg = config.Defaults()
+			def, defErr := config.Defaults()
+			if defErr != nil {
+				writeJSONError(w, http.StatusInternalServerError, defErr.Error())
+				return
+			}
+			cfg = def
 		}
 		taskID := fmt.Sprintf("agentmd-set-%d", time.Now().UnixNano())
 		if err := ws.SendToAgent(req.Agent, protocol.FrameAgentMdSet, protocol.AgentMdSetPayload{

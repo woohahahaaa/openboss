@@ -6,7 +6,8 @@ import { downloadPluginOperation, fetchPluginDetail, installPlugin } from '@/lib
 import type { PluginDetail, PluginOperation } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
-import { OpSummary, OP_VERBS } from '@/components/modals/OpSummary';
+import { OpSummary } from '@/components/modals/OpSummary';
+import { OP_VERBS } from '@/lib/opVerbs';
 
 export interface InstallGuideModalProps {
     /** Name of the agent software this install wizard is for (e.g. "opencode"). */

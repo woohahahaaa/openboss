@@ -349,17 +349,92 @@ func TestUpdateProgress(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("a", nil, 1000)
 	s.SetNowFn(func() int64 { return 5000 })
-	s.UpdateProgress("a", 42, 3600)
+	s.UpdateProgress("a", intPtr(42), int64Ptr(3600))
 	n, ok := s.Find("a")
 	if !ok {
 		t.Fatal("session missing")
 	}
-	if n.ProgressPercent != 42 || n.RemainingSeconds != 3600 || n.ProgressReportedAt != 5000 {
+	if n.ProgressPercent == nil || *n.ProgressPercent != 42 || n.RemainingSeconds == nil || *n.RemainingSeconds != 3600 || n.ProgressReportedAt != 5000 {
 		t.Fatalf("progress not stored: %+v", n)
 	}
+	if n.ProgressSkipped {
+		t.Fatal("a full report must not be marked skipped")
+	}
 	// Unknown IDs must be a no-op, not a panic.
-	s.UpdateProgress("missing", 1, 1)
+	s.UpdateProgress("missing", intPtr(1), int64Ptr(1))
 }
+
+func TestUpdateProgressPartialPercentOnly(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
+	s.SetNowFn(func() int64 { return 5000 })
+	s.UpdateProgress("a", intPtr(42), nil)
+	n, ok := s.Find("a")
+	if !ok {
+		t.Fatal("session missing")
+	}
+	if n.ProgressPercent == nil || *n.ProgressPercent != 42 {
+		t.Fatalf("percent not stored: %+v", n)
+	}
+	if n.RemainingSeconds != nil {
+		t.Fatalf("remaining must be cleared on partial report, got %+v", n.RemainingSeconds)
+	}
+	if n.ProgressSkipped {
+		t.Fatal("a percent-only report must not be marked skipped")
+	}
+	if n.ProgressReportedAt != 5000 {
+		t.Fatalf("ProgressReportedAt = %d, want 5000 (partial report still renders)", n.ProgressReportedAt)
+	}
+}
+
+func TestUpdateProgressPartialRemainingOnly(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
+	s.SetNowFn(func() int64 { return 5000 })
+	s.UpdateProgress("a", nil, int64Ptr(3600))
+	n, ok := s.Find("a")
+	if !ok {
+		t.Fatal("session missing")
+	}
+	if n.ProgressPercent != nil {
+		t.Fatalf("percent must be cleared on partial report, got %+v", n.ProgressPercent)
+	}
+	if n.RemainingSeconds == nil || *n.RemainingSeconds != 3600 {
+		t.Fatalf("remaining not stored: %+v", n)
+	}
+	if n.ProgressSkipped {
+		t.Fatal("a time-only report must not be marked skipped")
+	}
+	if n.ProgressReportedAt != 5000 {
+		t.Fatalf("ProgressReportedAt = %d, want 5000 (partial report still renders)", n.ProgressReportedAt)
+	}
+}
+
+func TestUpdateProgressSkip(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
+	s.SetNowFn(func() int64 { return 5000 })
+	s.UpdateProgress("a", nil, nil)
+	n, ok := s.Find("a")
+	if !ok {
+		t.Fatal("session missing")
+	}
+	if n.ProgressPercent != nil || n.RemainingSeconds != nil {
+		t.Fatalf("skip must clear values: %+v", n)
+	}
+	if !n.ProgressSkipped {
+		t.Fatal("skip must set ProgressSkipped")
+	}
+	if n.ProgressReportedAt != 0 {
+		t.Fatalf("ProgressReportedAt = %d, want 0 on skip", n.ProgressReportedAt)
+	}
+	if n.ProgressAnchorAt != 5000 {
+		t.Fatalf("ProgressAnchorAt = %d, want 5000 (anchor still refreshes)", n.ProgressAnchorAt)
+	}
+}
+
+func intPtr(v int) *int    { return &v }
+func int64Ptr(v int64) *int64 { return &v }
 
 func TestSaveLoadIntoRoundTrip(t *testing.T) {
 	dir := t.TempDir()
@@ -369,7 +444,7 @@ func TestSaveLoadIntoRoundTrip(t *testing.T) {
 	s.UpsertActive("mid", []string{"root"}, 1000)
 	s.UpsertActive("leaf", []string{"mid"}, 1000)
 	s.UpdateSessionName("root", "标题")
-	s.UpdateProgress("root", 42, 3600)
+	s.UpdateProgress("root", intPtr(42), int64Ptr(3600))
 	s.Stop("mid", 1100)
 	if err := s.Save(path); err != nil {
 		t.Fatal(err)
@@ -387,7 +462,7 @@ func TestSaveLoadIntoRoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatal("root missing after load")
 	}
-	if root.SessionName != "标题" || root.ProgressPercent != 42 || root.RemainingSeconds != 3600 {
+	if root.SessionName != "标题" || root.ProgressPercent == nil || *root.ProgressPercent != 42 || root.RemainingSeconds == nil || *root.RemainingSeconds != 3600 {
 		t.Fatalf("root fields not restored: %+v", root)
 	}
 	mid, ok := s2.Find("mid")

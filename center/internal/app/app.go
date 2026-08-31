@@ -1088,7 +1088,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			body := cfg.AgentMdText
 			if body == "" {
-				body = config.DefaultAgentMdText
+				body = config.EmbeddedAgentMdText()
 			}
 			return body, nil
 		}
