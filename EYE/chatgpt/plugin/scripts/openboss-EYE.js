@@ -1550,7 +1550,7 @@ class EyeTransport {
       }
     });
     ws.addEventListener("close", (ev) => {
-      if (ev.type !== "close")
+      if (ev.type !== "close" || this.socket !== ws)
         return;
       this.socket = null;
       this.rejectPending(new EyeRequestError("socket closed"));
@@ -1559,7 +1559,15 @@ class EyeTransport {
       this.opts.onClose(ev.code ?? -1, ev.reason ?? "");
       this.scheduleRetry();
     });
-    ws.addEventListener("error", () => {});
+    ws.addEventListener("error", () => {
+      if (this.socket !== ws)
+        return;
+      this.socket = null;
+      this.rejectPending(new EyeRequestError("socket error"));
+      if (this.closedByUs)
+        return;
+      this.scheduleRetry();
+    });
   }
   rejectPending(error) {
     const pending = [...this.pending.values()];
@@ -1571,6 +1579,8 @@ class EyeTransport {
   }
   scheduleRetry() {
     if (this.closedByUs)
+      return;
+    if (this.retryTimer !== null)
       return;
     const delay = this.retryDelay;
     this.retryDelay = Math.min(this.retryDelay * 2, this.opts.reconnect.maxMs);
@@ -2016,7 +2026,7 @@ function defaultTimers() {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.4";
+var EYE_VERSION = "0.1.5";
 
 // src/openboss-EYE.ts
 var AGENT_NAME = "chatgpt";

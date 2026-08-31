@@ -649,7 +649,7 @@ class EyeTransport {
     });
 
     ws.addEventListener("close", (ev) => {
-      if (ev.type !== "close") return;
+      if (ev.type !== "close" || this.socket !== ws) return;
       this.socket = null;
       this.rejectPending(new EyeRequestError("socket closed"));
       if (this.closedByUs) return;
@@ -658,8 +658,16 @@ class EyeTransport {
     });
 
     ws.addEventListener("error", () => {
-      // A close event follows; the close handler drives the reconnect loop so
-      // we don't double-schedule.
+      // A failed or dropped connection does not reliably emit 'close' in every
+      // runtime — a refused connect while Center restarts can otherwise leave
+      // the socket wedged with no retry. Treat the transport error as a close
+      // so the reconnect loop always advances. On a healthy socket the
+      // subsequent 'close' is a no-op because this.socket is already nulled.
+      if (this.socket !== ws) return;
+      this.socket = null;
+      this.rejectPending(new EyeRequestError("socket error"));
+      if (this.closedByUs) return;
+      this.scheduleRetry();
     });
   }
 
@@ -674,6 +682,7 @@ class EyeTransport {
 
   private scheduleRetry(): void {
     if (this.closedByUs) return;
+    if (this.retryTimer !== null) return; // already armed
     const delay = this.retryDelay;
     this.retryDelay = Math.min(this.retryDelay * 2, this.opts.reconnect.maxMs);
     this.retryTimer = this.opts.timers.setTimeout(() => {

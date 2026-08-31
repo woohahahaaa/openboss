@@ -25,7 +25,7 @@ import { randomUUID } from "node:crypto";
 import { loadOrCreateEyeInstanceID } from "./identity-instance.js";
 import { readFileSync } from "node:fs";
 
-import { SdkChatGPTAdapter, resolveActiveSessionID } from "./chatgpt.js";
+import { resolveActiveSessionID, SdkChatGPTAdapter } from "./chatgpt.js";
 import { setChatGPTHostContext } from "./chatgpt-context.js";
 import { startMcpServer } from "./chatgpt-mcp.js";
 import { DisposeBag } from "./disposable.js";
