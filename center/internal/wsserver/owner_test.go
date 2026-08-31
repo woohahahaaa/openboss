@@ -87,6 +87,44 @@ func TestSendToPairedEyeFallsBackByDirectory(t *testing.T) {
 	expectSilence(t, wsB, "workspace-b")
 }
 
+// TestSendToPairedEyeFallbackHookAttributedAgent asserts a session attributed
+// to a hook-attributed agent (chatgpt, see eyeconnect.TypeHookAttributed) is
+// routed to a connected eye of that agent even though the session was never
+// paired: hook-only hosts can never pair, so the pairing gate must not block
+// their sessions.
+func TestSendToPairedEyeFallbackHookAttributedAgent(t *testing.T) {
+	s := New(Config{})
+	reg := protocol.RegisterPayload{
+		Agent: "chatgpt", EyeInstanceID: "c1", HostID: protocol.HostID("h1"),
+		EyePID: -1, EyeStartedAtMs: -1, Directory: "/codex",
+	}
+	ws := mustRegisterEye(t, s, reg)
+	s.SetSessionAgent("S1", "chatgpt")
+
+	if err := s.SendToPairedEye("S1", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", Type: "test", Content: "hi"}); err != nil {
+		t.Fatalf("SendToPairedEye for hook-attributed agent: %v", err)
+	}
+	if got := readFrame(t, ws, "chatgpt eye"); got.Type != protocol.FrameSendMessage {
+		t.Fatalf("chatgpt eye frame type = %q, want send message", got.Type)
+	}
+}
+
+// TestSendToPairedEyeKeepsStrictGateForPairableAgents asserts an unpaired
+// session of a process-pairable agent (opencode) still fails with
+// ErrNoPairedEye even when hooks attributed the agent: the cross-talk guard
+// must not leak sends to an arbitrary eye of a multi-eye agent.
+func TestSendToPairedEyeKeepsStrictGateForPairableAgents(t *testing.T) {
+	s := New(Config{})
+	reg := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1", EyeStartedAtMs: 1_700_000_000_000}
+	wsA := mustRegisterEye(t, s, reg)
+	s.SetSessionAgent("S1", "opencode")
+
+	if err := s.SendToPairedEye("S1", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", Type: "reminder", Content: "hi"}); err != ErrNoPairedEye {
+		t.Fatalf("SendToPairedEye error = %v, want ErrNoPairedEye", err)
+	}
+	expectSilence(t, wsA, "opencode eye")
+}
+
 // TestSendToPairedEyeMigratesAfterPairedEyeDisconnects asserts a reminder is
 // re-routed to a live eye of the same process once the recorded paired eye
 // disconnects, and the pairing follows the send so every later interaction

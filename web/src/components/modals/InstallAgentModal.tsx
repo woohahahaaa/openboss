@@ -23,6 +23,11 @@ const AGENT_LOGOS: Record<string, string> = {
     chatgpt: chatgptLogo,
 };
 
+// Mirrors App.tsx INSTALL_FLAG_KEY. Latched the first time a user completes
+// an install via this modal, so the empty-state auto-wizard never pops back
+// up on subsequent entries even if state.agents is briefly empty.
+const INSTALL_FLAG_KEY = 'openboss.hasInstalledAgent';
+
 const OP_LABELS: Record<string, string> = {
     copy: '复制文件',
     copyDir: '复制目录',
@@ -98,6 +103,7 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
         setBusy(null);
         if (res.ok) {
             await addAgentToRegistry(agent);
+            localStorage.setItem(INSTALL_FLAG_KEY, 'true');
             onInstalled(agent);
         }
         push({ text: res.ok ? `${agent} 插件安装成功` : `${agent} 安装失败：${res.message}`, kind: res.ok ? 'success' : 'error' });
@@ -137,6 +143,7 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
         setConfirmAgent(null);
         if (ok) {
             await addAgentToRegistry(agent);
+            localStorage.setItem(INSTALL_FLAG_KEY, 'true');
             onInstalled(agent);
         }
         push({ text: ok ? `${agent} 已记录为安装成功` : `${agent} 安装未确认`, kind: ok ? 'success' : 'error' });

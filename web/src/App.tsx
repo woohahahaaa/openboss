@@ -33,6 +33,11 @@ import { hostLabel, nodeStatus } from '@/lib/types';
 type ModalKind = 'settings' | 'notifications' | null;
 
 const EXPAND_KEY = 'openboss.expandedAgent';
+// Set the first time a user completes an install. Gates the auto-shown
+// "scan EYE…" install wizard on the empty state: once true, the wizard is
+// only reachable from the sidebar's + button, never auto-popping on entry
+// when state.agents happens to be empty for any reason.
+const INSTALL_FLAG_KEY = 'openboss.hasInstalledAgent';
 
 export function App() {
     const { pathname } = useLocation();
@@ -67,6 +72,9 @@ function AppInner() {
     );
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
     const [showInstallOnMobile, setShowInstallOnMobile] = useState(false);
+    const [hasInstalledAgent, setHasInstalledAgent] = useState(
+        () => localStorage.getItem(INSTALL_FLAG_KEY) === 'true',
+    );
     const isMobile = useIsMobile();
 // Real reminder cap from ~/.openboss/config.json; the Activity Sheet's
     // "reminding N/M" denominator must match the backend limit, not a
@@ -82,6 +90,18 @@ function AppInner() {
 
     const agents = useMemo(() => listAgents(state), [state]);
     const connected = !error;
+
+    // Migration: users who already have agents before this flag existed
+    // (or who cleared localStorage) should still be treated as "installed"
+    // the first time the new code sees a non-empty agent list, so the empty
+    // state doesn't flash.
+    useEffect(() => {
+        if (state && agents.length > 0 && !hasInstalledAgent) {
+            localStorage.setItem(INSTALL_FLAG_KEY, 'true');
+            // eslint-disable-next-line react-hooks/set-state-in-effect
+            setHasInstalledAgent(true);
+        }
+    }, [state, agents.length, hasInstalledAgent]);
 
     // Resolve the currently selected process (server value, then persisted).
     const activeProcess = useMemo(
@@ -222,11 +242,15 @@ const handleSelectAgent = (info: AgentInfo) => {
         refresh();
     };
 
-    // First-run empty state: the user has not added or connected any agent.
-    // The whole screen is a plain background with a centered install wizard,
-    // and the sidebar's system settings entry is not shown at all. On mobile
-    // the wizard is skipped (no complex dialogs); a plain hint is shown.
-    if (connected && agents.length === 0) {
+    // First-run empty state: the user has not added or connected any agent
+    // AND has never completed an install on this device. The whole screen is
+    // a plain background with a centered install wizard, and the sidebar's
+    // system settings entry is not shown at all. On mobile the wizard is
+    // skipped (no complex dialogs); a plain hint is shown. Once an install
+    // has succeeded once, hasInstalledAgent stays true and this branch is
+    // skipped on every subsequent load — the wizard is then only reachable
+    // from the sidebar's + button.
+    if (connected && !hasInstalledAgent && agents.length === 0) {
         if (isMobile) {
             return (
                 <div className="wg-firstrun">

@@ -26,6 +26,7 @@ import (
 
 	"github.com/woohahahaaa/wogo/center/internal/activitylog"
 	"github.com/woohahahaaa/wogo/center/internal/debuglog"
+	"github.com/woohahahaaa/wogo/center/internal/eyeconnect"
 	"github.com/woohahahaaa/wogo/center/internal/pluginpolicy"
 	"github.com/woohahahaaa/wogo/center/internal/port"
 	"github.com/woohahahaaa/wogo/center/internal/protocol"
@@ -1281,6 +1282,56 @@ func (s *Server) SendToAgent(agent, frameType string, payload any) error {
 	return firstErr
 }
 
+// hookAttributedTarget implements the eyeconnect.TypeHookAttributed method
+// (see center/internal/eyeconnect/hook_attributed.go): routes a session that
+// can never pair to a connected eye of its hook-recorded agent. chatgpt's
+// sessions are attributed to the agent by HTTP hooks (SetSessionAgent) and
+// its eyes never observe over WebSocket, so no pairing record exists and any
+// connected eye of that agent can serve the session — the sessionID rides in
+// the frame payload, so the exact eye does not matter.
+//
+// Returns nil when the session has no agent attribution, when the agent's
+// connection method is not hook-attributed, or when no live eye of the agent
+// is connected. Other agents (opencode/openclaw/workbuddy) keep the strict
+// pairing gate: an unpaired session must not leak to an arbitrary workspace
+// eye (cross-talk protection).
+func (s *Server) hookAttributedTarget(sessionID string) *conn {
+	s.pairedEyeMu.Lock()
+	sessionAgent := s.sessionAgent[sessionID]
+	s.pairedEyeMu.Unlock()
+	if sessionAgent == "" || eyeconnect.TypeForAgent(sessionAgent) != eyeconnect.TypeHookAttributed {
+		return nil
+	}
+	s.mu.RLock()
+	conns := make([]*conn, 0, len(s.active[sessionAgent]))
+	for _, c := range s.active[sessionAgent] {
+		if c.register != nil {
+			conns = append(conns, c)
+		}
+	}
+	s.mu.RUnlock()
+
+	candidates := make([]eyeconnect.EyeCandidate, 0, len(conns))
+	for _, c := range conns {
+		candidates = append(candidates, eyeconnect.EyeCandidate{
+			Agent:    c.agent,
+			EyeID:    summaryEyeID(c.register),
+			Selected: s.isSelectedConn(c),
+			Online:   s.isConnected(c),
+		})
+	}
+	picked := eyeconnect.PickHookAttributedTarget(sessionAgent, candidates)
+	if picked == nil {
+		return nil
+	}
+	for _, c := range conns {
+		if summaryEyeID(c.register) == picked.EyeID {
+			return c
+		}
+	}
+	return nil
+}
+
 // SendToPairedEye marshals payload and writes it only to the eye that serves
 // the session. The target is resolved per interaction: the recorded paired
 // eye while it is still connected and selected; when that eye went away or
@@ -1322,6 +1373,16 @@ func (s *Server) resolveSendTarget(sessionID string) *conn {
 		return paired
 	}
 	if paired == nil && s.recordedPairedEye(sessionID) == nil {
+		// No pairing record at all. For hook-attributed hosts (chatgpt, see
+		// eyeconnect.TypeHookAttributed) no pairing can ever form — their
+		// sessions arrive over HTTP hooks and their eyes never observe over
+		// WebSocket — so delivery falls back to routing by the attributed
+		// agent, which is their connection method. Other agents keep the
+		// strict gate so an unpaired session never leaks to an arbitrary eye
+		// (cross-talk protection).
+		if t := s.hookAttributedTarget(sessionID); t != nil {
+			return t
+		}
 		return nil
 	}
 	stale := paired
@@ -1385,12 +1446,12 @@ func (s *Server) liveSendCandidate(sessionID string, stale *conn) *conn {
 
 // SendToPairedEyeRequest delivers one correlated request to the session paired eye and
 // waits for its response. A failed stale paired eye is replaced once using the
-// remembered workspace or selected process.
+// remembered workspace or selected process. Target resolution is shared with
+// SendToPairedEye (resolveSendTarget), so hook-attributed sessions of
+// NOT_PAIRABLE hosts (chatgpt/workbuddy) reach their single connected eye even
+// without a pairing record.
 func (s *Server) SendToPairedEyeRequest(ctx context.Context, sessionID, reqID, frameType string, payload any) (protocol.Envelope, error) {
-	target := s.getPairedEye(sessionID)
-	if target != nil && !s.isSelectedConn(target) {
-		target = nil
-	}
+	target := s.resolveSendTarget(sessionID)
 	if target == nil {
 		return protocol.Envelope{}, ErrNoPairedEye
 	}
