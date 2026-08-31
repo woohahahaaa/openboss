@@ -2207,6 +2207,41 @@
     color: var(--muted-foreground);
     font-size: 12px;
 }
+.wg-chatgpt-hooks {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid color-mix(in oklab, var(--primary) 42%, var(--border));
+    background: color-mix(in oklab, var(--primary) 7%, var(--card));
+    font-size: 13px;
+    line-height: 1.55;
+}
+.wg-chatgpt-hooks-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: 650;
+}
+.wg-chatgpt-hooks p {
+    margin: 0;
+}
+.wg-chatgpt-hooks-path,
+.wg-chatgpt-hooks-warning {
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+.wg-chatgpt-hooks-warning {
+    color: var(--muted-foreground);
+}
+.wg-chatgpt-hooks-table {
+    background: var(--card);
+}
+.wg-chatgpt-hooks-table td:nth-child(1),
+.wg-chatgpt-hooks-table td:nth-child(3) {
+    white-space: nowrap;
+}
 /* Per-row manual action: small outline button matching .wg-agp-action. */
 .wg-ig-action-cell {
     display: flex;

@@ -100,36 +100,57 @@ OPENBOSS_EYE_DIR=EYE go run ./center/cmd/install-eye --agent chatgpt
 ```
 
 `manifest.json` 的 `operations` 会：
-1. 把 `plugin/` 负载拷贝到 `<home>/plugins/openboss-eye/`（
-   `<home>` = 第一个存在的 `homeCandidates`：`$HOME/.agents/plugins`，
-   回退 `$HOME/.codex`）；
-2. 刷新 `<home>/marketplace.json` 的本地 marketplace 条目；其余
-   （`.codex-plugin` 元数据、MCP、hooks、skills、commands）随插件目录原样
-   落位。
+1. 把完整 `plugin/` 负载拷贝到 `$HOME/plugins/openboss-eye/`。这是当前
+   Codex 本地 marketplace 实际读取的源目录；不要只覆盖
+   `~/.codex/plugins/cache/`。
+2. 刷新 `~/.agents/plugins/marketplace.json` 的本地 marketplace 条目。
+3. 调用 Codex 官方 `plugin remove/add openboss-eye@openboss-local`，以当前
+   payload 重建 Codex cache。
+4. **单独审核并授权 hooks**：Center UI 会调用 Codex `hooks/list` 展示实际
+   命令、当前 hash、信任状态和宿主 warning。只有用户明确同意后，才把本次
+   `currentHash` 写入 `~/.codex/config.toml` 的 `hooks.state`。文件复制成功
+   不等于自动 session 上报已启用。
+5. 完整退出 ChatGPT（Command+Q）并重新打开，再发送一条普通消息验证。
 
 检测规则 `detect` 用 `EYE_VERSION` 正则从
-`<home>/plugins/openboss-eye/scripts/openboss-EYE.js` 读版本。
+`$HOME/plugins/openboss-eye/scripts/openboss-EYE.js` 读版本。
 
 ### 方式二：手动安装
 
 ```bash
 # 构建出负载后
-mkdir -p ~/.agents/plugins/plugins/openboss-eye
-cp -R plugin/. ~/.agents/plugins/plugins/openboss-eye/
-cp plugin/marketplace.json ~/.agents/plugins/marketplace.json   # 合并/覆盖本地 marketplace
+mkdir -p ~/plugins/openboss-eye ~/.agents/plugins
+cp -R plugin/. ~/plugins/openboss-eye/
+cp plugin/marketplace.json ~/.agents/plugins/marketplace.json
+codex plugin remove openboss-eye@openboss-local
+codex plugin add openboss-eye@openboss-local
 ```
 
-重启 ChatGPT 桌面（或用 `/mcp` 查看已连接的 MCP 服务器）。也可以在
-`~/.agents/plugins/plugins/openboss-eye` 上直接再 `cp -R` 一份到
-`~/.codex/plugins/` 下（Codex 原生插件缓存目录），使其出现在 Codex
-原生的插件列表。
+之后必须**单独审核 hooks**。在目标机器的 Center UI 中打开 ChatGPT 的安装
+流程，确认每条实际命令均为 OpenBoss 的
+`node .../openboss-EYE.js --hook`，再点击“我已审核，同意执行并授权”。
+Center 会用目标机器 Codex 返回的 `currentHash` 更新
+`~/.codex/config.toml`，随后复查 `trustStatus=trusted`。不要自行从旧版本复制
+hash，也不要把 `trusted_hash` 写入插件的 `hooks.json`。
+
+如果使用无 UI 的 CLI，`boss-install-eye --agent chatgpt` 会安装文件、刷新
+Codex cache 并打印实际 hook 命令，但不会静默授信。仅在已经审核输出命令后，
+才使用显式授权参数：
+
+```bash
+boss-install-eye --agent chatgpt --authorize-chatgpt-hooks
+```
+
+最后完整退出并重开 ChatGPT，发送一条普通消息。确认 Codex 出现
+`hook/started` / `hook/completed`，且 Center 收到该真实 session。
 
 ### 加载过程（Codex 实际读取什么）
 
 1. ChatGPT 桌面在 Plugins 目录发现 marketplace 中的 `openboss-eye`；
-2. 从 `.codex-plugin/plugin.json` 读取元数据，按其指向启用
-   `resources/skills/`（skill）、`hooks/hooks.json`（默认路径，自动发现；
-   hook 命令收到 `PLUGIN_ROOT` 环境变量）与 `.mcp.json`（MCP server）；
+2. 从 `.codex-plugin/plugin.json` 读取元数据，按其指向发现
+   `resources/skills/`（skill）、`hooks.json`（hook 命令收到
+   `PLUGIN_ROOT` 环境变量）与 `.mcp.json`（MCP server）。发现不表示可执行：
+   非托管 command hook 必须处于 `trusted` 状态；
 3. 会话启用/进行时，Codex 为每个 hook 事件 spawn 一个短暂的
    `--hook` 进程（stdin 传 hook JSON，5s 超时）；MCP server 在首个用到
    boss/boss_stop 工具的会话中被 spawn 为 STDIO 子进程；

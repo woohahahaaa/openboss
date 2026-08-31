@@ -1,6 +1,6 @@
 {
   "agent": "chatgpt",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "pluginDir": "plugin",
   "homeCandidates": [
     "$HOME/.agents/plugins",
@@ -9,33 +9,8 @@
   "operations": [
     {
       "op": "copyDir",
-      "src": ".codex-plugin",
-      "dst": "<home>/plugins/openboss-eye/.codex-plugin"
-    },
-    {
-      "op": "copyDir",
-      "src": "commands",
-      "dst": "<home>/plugins/openboss-eye/commands"
-    },
-    {
-      "op": "copyDir",
-      "src": "hooks",
-      "dst": "<home>/plugins/openboss-eye/hooks"
-    },
-    {
-      "op": "copyDir",
-      "src": "resources",
-      "dst": "<home>/plugins/openboss-eye/resources"
-    },
-    {
-      "op": "copyDir",
-      "src": "scripts",
-      "dst": "<home>/plugins/openboss-eye/scripts"
-    },
-    {
-      "op": "copy",
-      "src": ".mcp.json",
-      "dst": "<home>/plugins/openboss-eye/.mcp.json"
+      "src": ".",
+      "dst": "$HOME/plugins/openboss-eye"
     },
     {
       "op": "copy",
@@ -51,10 +26,10 @@
   ],
   "detect": {
     "installedFiles": [
-      "<home>/plugins/openboss-eye/scripts/openboss-EYE.js"
+      "$HOME/plugins/openboss-eye/scripts/openboss-EYE.js"
     ],
     "versionFiles": [
-      "<home>/plugins/openboss-eye/scripts/openboss-EYE.js"
+      "$HOME/plugins/openboss-eye/scripts/openboss-EYE.js"
     ],
     "versionRegex": "EYE_VERSION\\s*=\\s*\"([^\"]+)\"",
     "expectedName": "openboss-eye"

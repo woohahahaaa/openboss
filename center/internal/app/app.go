@@ -84,6 +84,7 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/agentregistry"
 	// "github.com/woohahahaaa/wogo/center/internal/auth" — removed with the
 	// shared-token auth gate.
+	"github.com/woohahahaaa/wogo/center/internal/codexhooks"
 	"github.com/woohahahaaa/wogo/center/internal/config"
 	"github.com/woohahahaaa/wogo/center/internal/debuglog"
 	"github.com/woohahahaaa/wogo/center/internal/installer"
@@ -1055,9 +1056,24 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			writeInstallError(w, pluginErrorText(err))
 			return
 		}
-		// A successful install adds the agent to the sidebar registry.
-		if err := agentReg.Add(req.Agent); err != nil {
-			logf("agentregistry: add after install %s: %v", req.Agent, err)
+		if req.Agent == "chatgpt" {
+			client, clientErr := codexhooks.New()
+			if clientErr != nil {
+				writeInstallError(w, clientErr.Error())
+				return
+			}
+			if err := client.SyncPlugin(r.Context()); err != nil {
+				writeInstallError(w, err.Error())
+				return
+			}
+		}
+		// ChatGPT needs a second, separately consented hook-authorization phase
+		// before it can report sessions. Do not present it as fully taken over
+		// until that phase succeeds.
+		if req.Agent != "chatgpt" {
+			if err := agentReg.Add(req.Agent); err != nil {
+				logf("agentregistry: add after install %s: %v", req.Agent, err)
+			}
 		}
 		warning := ""
 		if plan.Manifest.Restart != nil && plan.Manifest.Restart.Process != "" {
@@ -1073,10 +1089,79 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			"ok":      true,
 			"message": fmt.Sprintf("插件已安装到 %s", firstCopyDestination(plan)),
 		}
+		if req.Agent == "chatgpt" {
+			resp["hookAuthorizationRequired"] = true
+			resp["restartRequired"] = true
+			resp["message"] = "插件文件和 Codex cache 已安装。请审核并授权 OpenBoss hooks，然后完整退出并重新打开 ChatGPT。"
+		}
 		if warning != "" {
 			resp["warning"] = warning
 		}
 		_ = json.NewEncoder(w).Encode(resp)
+	})
+
+	// ChatGPT/Codex keeps plugin hook execution permission separate from plugin
+	// installation. These endpoints expose only this plugin's loaded hook
+	// commands and require a separate user-confirmed authorize request.
+	ws.RegisterHandler("/api/chatgpt/hooks/inspect", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Cwd string `json:"cwd"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		client, err := codexhooks.New()
+		if err != nil {
+			writeJSONError(w, http.StatusServiceUnavailable, err.Error())
+			return
+		}
+		inspection, err := client.Inspect(r.Context(), req.Cwd)
+		if err != nil {
+			writeJSONError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "inspection": inspection})
+	})
+	ws.RegisterHandler("/api/chatgpt/hooks/authorize", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Cwd     string   `json:"cwd"`
+			Keys    []string `json:"keys"`
+			Consent bool     `json:"consent"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Consent {
+			writeJSONError(w, http.StatusBadRequest, "explicit hook consent is required")
+			return
+		}
+		client, err := codexhooks.New()
+		if err != nil {
+			writeJSONError(w, http.StatusServiceUnavailable, err.Error())
+			return
+		}
+		inspection, err := client.Authorize(r.Context(), req.Cwd, req.Keys)
+		if err != nil {
+			writeJSONError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		if err := agentReg.Add("chatgpt"); err != nil {
+			logf("agentregistry: add after ChatGPT hook authorization: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":              true,
+			"inspection":      inspection,
+			"restartRequired": true,
+			"message":         "OpenBoss hooks 已授权。请完整退出并重新打开 ChatGPT，然后发送一条普通消息验证 session 自动进入 Center。",
+		})
 	})
 
 	// 5h. Eye-plugin download: streams the source bundle with a

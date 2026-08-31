@@ -15,6 +15,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/woohahahaaa/wogo/center/internal/codexhooks"
+	"github.com/woohahahaaa/wogo/center/internal/config"
 	"github.com/woohahahaaa/wogo/center/internal/installer"
 )
 
@@ -29,10 +31,11 @@ const exitCode = 1
 // args holds the parsed flag values. Using a struct keeps the parsing
 // site small and makes the values explicit at the use site.
 type args struct {
-	dryRun    bool
-	eyeDir    string
-	noRestart bool
-	agent     string
+	dryRun                bool
+	eyeDir                string
+	noRestart             bool
+	agent                 string
+	authorizeChatGPTHooks bool
 }
 
 // stderrLogger returns a *log.Logger that writes exclusively to stderr
@@ -98,10 +101,55 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 		if parsed.dryRun {
 			continue
 		}
+		plan.Fetcher = func(_ string) (string, error) {
+			cfg, err := config.Load()
+			if err != nil {
+				return "", err
+			}
+			if cfg.AgentMdText != "" {
+				return cfg.AgentMdText, nil
+			}
+			return config.DefaultAgentMdText, nil
+		}
 		if err := installer.ApplyManifest(plan); err != nil {
 			fmt.Fprintf(stderr, "%s: install failed: %v\n", agent, err)
 			allOK = false
 			continue
+		}
+		if agent == "chatgpt" {
+			client, clientErr := codexhooks.New()
+			if clientErr != nil {
+				fmt.Fprintf(stderr, "chatgpt: Codex cache was not refreshed: %v\n", clientErr)
+				allOK = false
+				continue
+			}
+			if err := client.SyncPlugin(ctx); err != nil {
+				fmt.Fprintf(stderr, "chatgpt: Codex cache refresh failed: %v\n", err)
+				allOK = false
+				continue
+			}
+			inspection, err := client.Inspect(ctx, "")
+			if err != nil {
+				fmt.Fprintf(stderr, "chatgpt: hook inspection failed: %v\n", err)
+				allOK = false
+				continue
+			}
+			printHookInspection(stdout, inspection)
+			if parsed.authorizeChatGPTHooks {
+				keys := make([]string, 0, len(inspection.Hooks))
+				for _, hook := range inspection.Hooks {
+					keys = append(keys, hook.Key)
+				}
+				inspection, err = client.Authorize(ctx, "", keys)
+				if err != nil {
+					fmt.Fprintf(stderr, "chatgpt: hook authorization failed: %v\n", err)
+					allOK = false
+					continue
+				}
+				printHookInspection(stdout, inspection)
+			} else if !inspection.AllTrusted {
+				fmt.Fprintln(stdout, "chatgpt: plugin is installed but hooks remain untrusted. Review commands in Center UI, or rerun with --authorize-chatgpt-hooks after reviewing this output.")
+			}
 		}
 		fmt.Fprintf(stdout, "%s: installed (%d operation(s))\n", agent, len(plan.Ops))
 		if parsed.noRestart {
@@ -144,11 +192,26 @@ func parseFlags(argv []string) (args, error) {
 		"skip the process restart step after installation")
 	fs.StringVar(&parsed.agent, "agent", "",
 		"install only this agent (default: all supported agents)")
+	fs.BoolVar(&parsed.authorizeChatGPTHooks, "authorize-chatgpt-hooks", false,
+		"explicitly trust every currently loaded OpenBoss ChatGPT hook after displaying its command")
 
 	if err := fs.Parse(argv); err != nil {
 		return args{}, err
 	}
 	return parsed, nil
+}
+
+func printHookInspection(w io.Writer, inspection codexhooks.Inspection) {
+	fmt.Fprintln(w, "chatgpt: Codex hook inspection:")
+	for _, hook := range inspection.Hooks {
+		fmt.Fprintf(w, "  - %s [%s] %s\n", hook.EventName, hook.TrustStatus, hook.Command)
+	}
+	for _, event := range inspection.UnloadedEvents {
+		fmt.Fprintf(w, "  - %s [not loaded by this Codex version]\n", event)
+	}
+	for _, warning := range inspection.Warnings {
+		fmt.Fprintf(w, "  - warning: %s\n", warning)
+	}
 }
 
 // gatherInputs assembles the DetectInput from the current process state,

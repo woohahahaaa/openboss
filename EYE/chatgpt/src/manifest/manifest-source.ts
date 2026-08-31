@@ -9,8 +9,9 @@
 // Install target: the ChatGPT desktop local-plugin root the old plugin used
 // (~/.agents/plugins — the local plugin marketplace + per-plugin dirs), with
 // ~/.codex as the fallback candidate. The payload (a whole codex-plugin
-// folder) lands at <home>/plugins/openboss-eye/ and the marketplace entry is
-// refreshed, exactly where _legacy/chatgpt installed its openboss-eye. restart
+// folder) lands at $HOME/plugins/openboss-eye/, which is the source path the
+// current Codex local-marketplace resolver reports for `./plugins/openboss-eye`.
+// The marketplace descriptor remains under ~/.agents/plugins. restart
 // is deliberately omitted: Center's RestartDeclared only knows opencode and
 // openclaw routines, so naming anything else would make the install fail.
 
@@ -52,33 +53,8 @@ export const agentManifestOverrides: ManifestSource = {
   operations: [
     {
       op: "copyDir",
-      src: ".codex-plugin",
-      dst: `<home>/plugins/${PLUGIN_INSTALL_NAME}/.codex-plugin`,
-    },
-    {
-      op: "copyDir",
-      src: "commands",
-      dst: `<home>/plugins/${PLUGIN_INSTALL_NAME}/commands`,
-    },
-    {
-      op: "copyDir",
-      src: "hooks",
-      dst: `<home>/plugins/${PLUGIN_INSTALL_NAME}/hooks`,
-    },
-    {
-      op: "copyDir",
-      src: "resources",
-      dst: `<home>/plugins/${PLUGIN_INSTALL_NAME}/resources`,
-    },
-    {
-      op: "copyDir",
-      src: "scripts",
-      dst: `<home>/plugins/${PLUGIN_INSTALL_NAME}/scripts`,
-    },
-    {
-      op: "copy",
-      src: ".mcp.json",
-      dst: `<home>/plugins/${PLUGIN_INSTALL_NAME}/.mcp.json`,
+      src: ".",
+      dst: `$HOME/plugins/${PLUGIN_INSTALL_NAME}`,
     },
     {
       op: "copy",
@@ -98,10 +74,10 @@ export const agentManifestOverrides: ManifestSource = {
   ],
   detect: {
     installedFiles: [
-      `<home>/plugins/${PLUGIN_INSTALL_NAME}/scripts/${EYE_BUNDLE_NAME}`,
+      `$HOME/plugins/${PLUGIN_INSTALL_NAME}/scripts/${EYE_BUNDLE_NAME}`,
     ],
     versionFiles: [
-      `<home>/plugins/${PLUGIN_INSTALL_NAME}/scripts/${EYE_BUNDLE_NAME}`,
+      `$HOME/plugins/${PLUGIN_INSTALL_NAME}/scripts/${EYE_BUNDLE_NAME}`,
     ],
     versionRegex: EYE_VERSION_REGEX,
     expectedName: PLUGIN_INSTALL_NAME,

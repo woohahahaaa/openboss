@@ -11,6 +11,7 @@ import {
     installPlugin,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
+import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
 import chatgptLogo from '../../../../EYE/chatgpt/logo.svg';
 import openclawLogo from '../../../../EYE/openclaw/logo.svg';
 import opencodeLogo from '../../../../EYE/opencode/logo.svg';
@@ -68,6 +69,7 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
     // agent → "confirming" while the 安装成功/没有成功 dialog is up.
     const [confirmAgent, setConfirmAgent] = useState<string | null>(null);
     const [downloading, setDownloading] = useState(false);
+    const [chatgptFilesInstalled, setChatgptFilesInstalled] = useState(false);
 
     useEffect(() => {
         let cancelled = false;
@@ -90,6 +92,7 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
         setLocalState((prev) => ({ ...prev, [agent]: status }));
         setStepManual(manual);
         setStepAgent(agent);
+        if (agent !== 'chatgpt') setChatgptFilesInstalled(false);
         if (status.installed && !manual) {
             push({ text: `${agent} 已检测到历史安装`, kind: 'success' });
         }
@@ -102,6 +105,11 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
         const res = await installPlugin(agent, 'auto');
         setBusy(null);
         if (res.ok) {
+            if (agent === 'chatgpt' && res.hookAuthorizationRequired) {
+                setChatgptFilesInstalled(true);
+                push({ text: 'ChatGPT 插件文件已安装，请单独审核并授权 hooks', kind: 'success' });
+                return;
+            }
             await addAgentToRegistry(agent);
             localStorage.setItem(INSTALL_FLAG_KEY, 'true');
             onInstalled(agent);
@@ -238,6 +246,16 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
                             </Button>
                         )}
                     </div>
+                    {stepAgent === 'chatgpt' && (
+                        <ChatGPTHookAuthorization
+                            local={!stepManual && chatgptFilesInstalled}
+                            onAuthorized={() => {
+                                void addAgentToRegistry('chatgpt');
+                                localStorage.setItem(INSTALL_FLAG_KEY, 'true');
+                                onInstalled('chatgpt');
+                            }}
+                        />
+                    )}
                 </div>
             ) : (
                 <div className="wg-ig">
@@ -282,7 +300,16 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
             {confirmAgent && (
                 <div className="wg-ig-confirm-overlay" onClick={() => setConfirmAgent(null)}>
                     <div className="wg-ig-confirm" onClick={(e) => e.stopPropagation()}>
-                        <div className="wg-ig-confirm-title">{confirmAgent} 安装是否成功？</div>
+                        <div className="wg-ig-confirm-title">
+                            {confirmAgent === 'chatgpt'
+                                ? 'ChatGPT 插件文件、Hook 授信和完整重启都已完成？'
+                                : `${confirmAgent} 安装是否成功？`}
+                        </div>
+                        {confirmAgent === 'chatgpt' && (
+                            <div className="wg-note">
+                                仅复制插件文件不能确认接管成功。请先在目标机器审核 OpenBoss hook 命令、确认实际加载项为 trusted，并完整退出重开 ChatGPT。
+                            </div>
+                        )}
                         <div className="wg-ig-confirm-actions">
                             <Button
                                 size="sm"
@@ -296,7 +323,7 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
                                 variant="primary"
                                 onClick={() => void confirmManual(confirmAgent, true)}
                             >
-                                安装成功
+                                {confirmAgent === 'chatgpt' ? '已完成全部步骤' : '安装成功'}
                             </Button>
                         </div>
                     </div>

@@ -144,15 +144,93 @@ export async function downloadPluginOperation(
 export async function installPlugin(
     agent: string,
     mode: 'auto' | 'manual',
-): Promise<{ ok: boolean; message: string }> {
+): Promise<{ ok: boolean; message: string; hookAuthorizationRequired?: boolean; restartRequired?: boolean }> {
     try {
         const res = await fetch('/api/plugin/install', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ agent, mode }),
         });
-        if (res.ok) return { ok: true, message: '安装成功' };
-        return { ok: false, message: (await res.text()) || '安装失败' };
+        const data = (await res.json().catch(() => null)) as
+            | { ok?: boolean; message?: string; hookAuthorizationRequired?: boolean; restartRequired?: boolean }
+            | null;
+        if (res.ok && data?.ok !== false) {
+            return {
+                ok: true,
+                message: data?.message ?? '安装成功',
+                hookAuthorizationRequired: data?.hookAuthorizationRequired,
+                restartRequired: data?.restartRequired,
+            };
+        }
+        return { ok: false, message: data?.message || '安装失败' };
+    } catch {
+        return { ok: false, message: '网络错误' };
+    }
+}
+
+export interface ChatGPTHookStatus {
+    key: string;
+    eventName: string;
+    command: string;
+    currentHash: string;
+    enabled: boolean;
+    source: string;
+    sourcePath: string;
+    pluginId: string;
+    trustStatus: 'managed' | 'untrusted' | 'trusted' | 'modified' | string;
+    timeoutSec: number;
+}
+
+export interface ChatGPTHookInspection {
+    pluginId: string;
+    configPath: string;
+    hooks: ChatGPTHookStatus[];
+    declaredEvents: string[];
+    unloadedEvents: string[];
+    warnings: string[];
+    errors: string[];
+    allTrusted: boolean;
+}
+
+export async function inspectChatGPTHooks(cwd = ''): Promise<{ ok: boolean; inspection?: ChatGPTHookInspection; message: string }> {
+    try {
+        const res = await fetch('/api/chatgpt/hooks/inspect', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ cwd }),
+        });
+        const data = (await res.json().catch(() => null)) as
+            | { ok?: boolean; inspection?: ChatGPTHookInspection; message?: string }
+            | null;
+        return res.ok && data?.ok !== false
+            ? { ok: true, inspection: data?.inspection, message: data?.message ?? 'ok' }
+            : { ok: false, message: data?.message ?? `检查失败（HTTP ${res.status}）` };
+    } catch {
+        return { ok: false, message: '网络错误' };
+    }
+}
+
+export async function authorizeChatGPTHooks(
+    cwd: string,
+    keys: string[],
+): Promise<{ ok: boolean; inspection?: ChatGPTHookInspection; message: string; restartRequired?: boolean }> {
+    try {
+        const res = await fetch('/api/chatgpt/hooks/authorize', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ cwd, keys, consent: true }),
+        });
+        const data = (await res.json().catch(() => null)) as
+            | { ok?: boolean; inspection?: ChatGPTHookInspection; message?: string; restartRequired?: boolean }
+            | null;
+        return res.ok && data?.ok !== false
+            ? {
+                ok: true,
+                inspection: data?.inspection,
+                message: data?.message ?? '授权成功',
+                restartRequired: data?.restartRequired,
+            }
+            : { ok: false, message: data?.message ?? `授权失败（HTTP ${res.status}）` };
     } catch {
         return { ok: false, message: '网络错误' };
     }

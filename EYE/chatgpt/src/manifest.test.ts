@@ -47,8 +47,13 @@ describe("composeManifest", () => {
     expect(composed.version).toBe(EYE_VERSION);
     expect(composed.pluginDir).toBe("plugin");
     expect(composed.homeCandidates).toEqual(["$HOME/.agents/plugins", "$HOME/.codex"]);
-    expect(composed.operations).toHaveLength(8);
-    expect(composed.operations[7]).toEqual({
+    expect(composed.operations).toHaveLength(3);
+    expect(composed.operations[0]).toEqual({
+      op: "copyDir",
+      src: ".",
+      dst: "$HOME/plugins/openboss-eye",
+    });
+    expect(composed.operations[2]).toEqual({
       op: "fetchAgentMd",
       dst: "$HOME/.codex/AGENTS.md",
       startMarker: "<!-- [openboss]:start",
@@ -66,7 +71,7 @@ describe("composeManifest", () => {
     composed.detect.installedFiles.push("/y");
     // Re-composing must not see the mutation.
     const again = composeManifest(baseManifestSource, agentManifestOverrides);
-    expect(again.operations).toHaveLength(8);
+    expect(again.operations).toHaveLength(3);
     expect(again.detect.installedFiles).toHaveLength(1);
   });
 });

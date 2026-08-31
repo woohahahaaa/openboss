@@ -5,6 +5,7 @@ import { ModalOverlay } from '@/components/ModalOverlay';
 import { downloadPluginOperation, fetchPluginDetail, installPlugin } from '@/lib/api';
 import type { PluginDetail, PluginOperation } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
+import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
 
 export interface InstallGuideModalProps {
     /** Name of the agent software this install wizard is for (e.g. "opencode"). */
@@ -75,6 +76,7 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
 
     const [autoBusy, setAutoBusy] = useState(false);
     const [autoResult, setAutoResult] = useState<{ ok: boolean; text: string } | null>(null);
+    const [chatgptFilesInstalled, setChatgptFilesInstalled] = useState(false);
 
     const [rowBusy, setRowBusy] = useState<Record<number, boolean>>({});
     const [rowMsg, setRowMsg] = useState<Record<number, string>>({});
@@ -178,6 +180,7 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
         const res = await installPlugin(agent, 'auto');
         setAutoBusy(false);
         setAutoResult({ ok: res.ok, text: res.message });
+        if (res.ok && agent === 'chatgpt' && res.hookAuthorizationRequired) setChatgptFilesInstalled(true);
         push({
             text: res.ok ? `${agent} 插件自动安装成功` : `${agent} 插件自动安装失败：${res.message}`,
             kind: res.ok ? 'success' : 'error',
@@ -315,12 +318,14 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
                                     已安装到 {detail.installPath}，重启 {agent} 进程生效。
                                 </div>
                             )}
+                            {agent === 'chatgpt' && chatgptFilesInstalled && <ChatGPTHookAuthorization local onAuthorized={() => undefined} />}
                         </div>
                     ) : (
                         <div className="wg-ig-manual">
                             <div className="wg-note">
                                 按表格顺序执行以下操作，全部完成后重启 {agent} 进程。
                             </div>
+                            {agent === 'chatgpt' && <ChatGPTHookAuthorization local={false} />}
                             <table className="wg-ig-table">
                                 <thead>
                                     <tr>

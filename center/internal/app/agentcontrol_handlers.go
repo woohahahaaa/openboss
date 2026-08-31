@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/woohahahaaa/wogo/center/internal/codexhooks"
 	"github.com/woohahahaaa/wogo/center/internal/installer"
 	"github.com/woohahahaaa/wogo/center/internal/operatoragent"
 	"github.com/woohahahaaa/wogo/center/internal/wsserver"
@@ -188,7 +189,23 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 			writeJSONError(w, http.StatusInternalServerError, pluginErrorText(err))
 			return
 		}
+		if req.Agent == "chatgpt" {
+			client, clientErr := codexhooks.New()
+			if clientErr != nil {
+				writeJSONError(w, http.StatusServiceUnavailable, clientErr.Error())
+				return
+			}
+			if err := client.SyncPlugin(r.Context()); err != nil {
+				writeJSONError(w, http.StatusBadGateway, err.Error())
+				return
+			}
+		}
 		resp := map[string]any{"ok": true, "message": "已更新至 " + newVersion}
+		if req.Agent == "chatgpt" {
+			resp["hookAuthorizationRequired"] = true
+			resp["restartRequired"] = true
+			resp["message"] = "插件文件和 Codex cache 已更新。请重新审核 OpenBoss hooks，并完整退出后重新打开 ChatGPT。"
+		}
 		if plan, planErr := installer.BuildPlan(in, req.Agent); planErr == nil &&
 			plan.Manifest.Restart != nil && plan.Manifest.Restart.Process != "" {
 			var logBuf strings.Builder
