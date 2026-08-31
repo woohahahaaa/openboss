@@ -261,6 +261,28 @@ function makeEventHook(deps) {
   });
   const chainCache = new Map;
   const stopSourceBySession = new Map;
+  const sessionNameCache = new Map;
+  const attachName = async (p) => {
+    const cached = sessionNameCache.get(p.sessionID);
+    if (cached !== undefined) {
+      if (cached !== "")
+        p.sessionName = cached;
+      return p;
+    }
+    let name = "";
+    if (getSession !== undefined) {
+      try {
+        const sess = await getSession(p.sessionID);
+        name = typeof sess?.title === "string" ? sess.title : "";
+      } catch {
+        name = "";
+      }
+    }
+    sessionNameCache.set(p.sessionID, name);
+    if (name !== "")
+      p.sessionName = name;
+    return p;
+  };
   return async ({ event }) => {
     try {
       const rawEvent = event;
@@ -318,10 +340,18 @@ function makeEventHook(deps) {
           stopSourceBySession.set(payload.sessionID, action.sourceMessageID);
         }
       }
+      let outPayload = payload;
+      if (action.kind === "active") {
+        outPayload = await attachName(payload);
+      } else if (action.kind === "sessionInfo") {
+        const info = payload;
+        if (info.title !== undefined)
+          sessionNameCache.set(info.sessionID, info.title);
+      }
       const sent = send({
         type: frameTypeFor(action),
         ts,
-        payload
+        payload: outPayload
       });
     } catch (err) {}
   };
@@ -1557,7 +1587,7 @@ class EyeTransport {
       }
     });
     ws.addEventListener("close", (ev) => {
-      if (ev.type !== "close")
+      if (ev.type !== "close" || this.socket !== ws)
         return;
       this.socket = null;
       this.rejectPending(new EyeRequestError("socket closed"));
@@ -1566,7 +1596,15 @@ class EyeTransport {
       this.opts.onClose(ev.code ?? -1, ev.reason ?? "");
       this.scheduleRetry();
     });
-    ws.addEventListener("error", () => {});
+    ws.addEventListener("error", () => {
+      if (this.socket !== ws)
+        return;
+      this.socket = null;
+      this.rejectPending(new EyeRequestError("socket error"));
+      if (this.closedByUs)
+        return;
+      this.scheduleRetry();
+    });
   }
   rejectPending(error) {
     const pending = [...this.pending.values()];
@@ -1578,6 +1616,8 @@ class EyeTransport {
   }
   scheduleRetry() {
     if (this.closedByUs)
+      return;
+    if (this.retryTimer !== null)
       return;
     const delay = this.retryDelay;
     this.retryDelay = Math.min(this.retryDelay * 2, this.opts.reconnect.maxMs);

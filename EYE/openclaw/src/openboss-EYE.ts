@@ -128,6 +128,9 @@ const entry: OpenClawPluginDefinition = definePluginEntry({
       suppressor,
       directory: workspaceDir,
       reminderCorrelation: shared.reminderCorrelation,
+      // Every activity frame carries the session title when the adapter knows
+      // one (cached per session), so Center refreshes the name continuously.
+      resolveSessionName: cachedSessionName(adapter),
     });
     api.on("message_received", (event, ctx) => handleEvent(event, ctx, "message_received"));
     api.on("message_sent", (event, ctx) => handleEvent(event, ctx, "message_sent"));
@@ -296,6 +299,24 @@ export function toEyeSocket(ws: WebSocket): EyeSocket {
 
 function isDebugEnabled(): boolean {
   return process.env[ENV_DEBUG] === "1";
+}
+
+/** Cached session-title resolver for the event hook: one adapter lookup per
+ *  session (negatives cached too), so attaching names never taxes the hot
+ *  event path. */
+function cachedSessionName(adapter: OpenClawAdapter): (id: string) => Promise<string | undefined> {
+  const cache = new Map<string, string | undefined>();
+  return async (id: string): Promise<string | undefined> => {
+    if (cache.has(id)) return cache.get(id);
+    let name: string | undefined;
+    try {
+      name = (await adapter.getSession(id))?.title;
+    } catch {
+      name = undefined;
+    }
+    cache.set(id, name);
+    return name;
+  };
 }
 
 function defaultAgentId(api: OpenClawPluginApi): string {

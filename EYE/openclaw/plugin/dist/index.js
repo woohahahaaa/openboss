@@ -129,11 +129,29 @@ function isUserMessage(origin) {
   return origin === "message_received";
 }
 function makeEventHook(deps) {
-  const { send, suppressor, directory, reminderCorrelation } = deps;
+  const { send, suppressor, directory, reminderCorrelation, resolveSessionName } = deps;
+  const sessionNameCache = new Map;
   const withDir = (payload) => ({
     ...payload,
     directory
   });
+  const attachName = async (payload) => {
+    if (resolveSessionName === undefined)
+      return payload;
+    if (!sessionNameCache.has(payload.sessionID)) {
+      let name2;
+      try {
+        name2 = await resolveSessionName(payload.sessionID);
+      } catch {
+        name2 = undefined;
+      }
+      sessionNameCache.set(payload.sessionID, name2);
+    }
+    const name = sessionNameCache.get(payload.sessionID);
+    if (name !== undefined && name !== "")
+      payload.sessionName = name;
+    return payload;
+  };
   return async (event, ctx, origin) => {
     try {
       if (reminderCorrelation.shouldSuppress(event, ctx, origin))
@@ -172,10 +190,14 @@ function makeEventHook(deps) {
       if (action.kind === "stop") {
         suppressor.suppress(payload.sessionID);
       }
+      let outPayload = payload;
+      if (action.kind === "active") {
+        outPayload = await attachName(payload);
+      }
       send({
         type: eventFrameType(action.kind),
         ts,
-        payload
+        payload: outPayload
       });
     } catch (err) {
       console.log(`[openboss-EYE] event hook error: ${err instanceof Error ? err.message : String(err)}`);
@@ -1232,7 +1254,7 @@ class EyeTransport {
       }
     });
     ws.addEventListener("close", (ev) => {
-      if (ev.type !== "close")
+      if (ev.type !== "close" || this.socket !== ws)
         return;
       this.socket = null;
       this.rejectPending(new EyeRequestError("socket closed"));
@@ -1241,7 +1263,15 @@ class EyeTransport {
       this.opts.onClose(ev.code ?? -1, ev.reason ?? "");
       this.scheduleRetry();
     });
-    ws.addEventListener("error", () => {});
+    ws.addEventListener("error", () => {
+      if (this.socket !== ws)
+        return;
+      this.socket = null;
+      this.rejectPending(new EyeRequestError("socket error"));
+      if (this.closedByUs)
+        return;
+      this.scheduleRetry();
+    });
   }
   rejectPending(error) {
     const pending = [...this.pending.values()];
@@ -1253,6 +1283,8 @@ class EyeTransport {
   }
   scheduleRetry() {
     if (this.closedByUs)
+      return;
+    if (this.retryTimer !== null)
       return;
     const delay = this.retryDelay;
     this.retryDelay = Math.min(this.retryDelay * 2, this.opts.reconnect.maxMs);
@@ -2016,7 +2048,8 @@ var entry2 = definePluginEntry({
       send,
       suppressor,
       directory: workspaceDir,
-      reminderCorrelation: shared.reminderCorrelation
+      reminderCorrelation: shared.reminderCorrelation,
+      resolveSessionName: cachedSessionName(adapter)
     });
     api.on("message_received", (event, ctx) => handleEvent(event, ctx, "message_received"));
     api.on("message_sent", (event, ctx) => handleEvent(event, ctx, "message_sent"));
@@ -2154,6 +2187,21 @@ function toEyeSocket(ws) {
 }
 function isDebugEnabled() {
   return process.env[ENV_DEBUG] === "1";
+}
+function cachedSessionName(adapter) {
+  const cache = new Map;
+  return async (id) => {
+    if (cache.has(id))
+      return cache.get(id);
+    let name;
+    try {
+      name = (await adapter.getSession(id))?.title;
+    } catch {
+      name = undefined;
+    }
+    cache.set(id, name);
+    return name;
+  };
 }
 function defaultAgentId(api) {
   const list = api.config.agents?.list;

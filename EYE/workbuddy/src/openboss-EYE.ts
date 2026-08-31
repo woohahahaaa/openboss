@@ -205,11 +205,28 @@ const registration = createEyeRegistrationIdentity(pairByHost());
   const suppressor = makeStopSuppressor();
   const reminderTracker = makeReminderCorrelationTracker();
   const subscribedRuns = new Map<string, AbortController>();
+  // Per-session title cache (undefined = known-no-title). WorkBuddy's title
+  // lives in an on-disk transcript, so resolve once per session and reuse;
+  // a later ai-title record is picked up by the next resolution slot unless
+  // cleared. Keep it simple: titles are stable enough within a process.
+  const sessionNameCache = new Map<string, string | undefined>();
+  const resolveSessionName = async (sessionID: string): Promise<string | undefined> => {
+    if (sessionNameCache.has(sessionID)) return sessionNameCache.get(sessionID);
+    let name: string | undefined;
+    try {
+      name = (await adapter.getSession(sessionID))?.title;
+    } catch {
+      name = undefined;
+    }
+    sessionNameCache.set(sessionID, name);
+    return name;
+  };
   const streamCtx: StreamLineContext = {
     emit: (env) => manager.emit(env.type, env.payload),
     suppressor,
     reminderTracker,
     directory,
+    resolveSessionName,
   };
   const subscribeRun = async (runID: string): Promise<void> => {
     if (subscribedRuns.has(runID)) return;

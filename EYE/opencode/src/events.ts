@@ -263,6 +263,32 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
   // When a later message.updated for that exact message arrives (role=user),
   // it is the stop message itself — it must not revive the stopped session.
   const stopSourceBySession = new Map<string, string>();
+  // Per-session title cache ("" = known-no-title). Keeps the per-event name
+  // attach an O(1) hot path after the first lookup per session.
+  const sessionNameCache = new Map<string, string>();
+
+  /** Attach the session title to an active payload when the host knows one,
+   *  so Center refreshes the displayed name on every event — not just at
+   *  session creation. Negatives are cached so the hot path stays cheap. */
+  const attachName = async (p: ActivePayload): Promise<ActivePayload> => {
+    const cached = sessionNameCache.get(p.sessionID);
+    if (cached !== undefined) {
+      if (cached !== "") p.sessionName = cached;
+      return p;
+    }
+    let name = "";
+    if (getSession !== undefined) {
+      try {
+        const sess = await getSession(p.sessionID);
+        name = typeof sess?.title === "string" ? sess.title : "";
+      } catch {
+        name = "";
+      }
+    }
+    sessionNameCache.set(p.sessionID, name);
+    if (name !== "") p.sessionName = name;
+    return p;
+  };
 
   return async ({ event }) => {
     try {
@@ -345,10 +371,22 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
           stopSourceBySession.set(payload.sessionID, action.sourceMessageID);
         }
       }
+      let outPayload = payload;
+      if (action.kind === "active") {
+        // Every activity event carries the session title when the host knows
+        // one, so Center refreshes the name instead of waiting for the next
+        // session.created.
+        outPayload = await attachName(payload as ActivePayload);
+      } else if (action.kind === "sessionInfo") {
+        // Prime the cache from session.created/updated so the first activity
+        // after creation is already named without a store lookup.
+        const info = payload as SessionInfoPayload;
+        if (info.title !== undefined) sessionNameCache.set(info.sessionID, info.title);
+      }
       const sent = send({
         type: frameTypeFor(action),
         ts,
-        payload,
+        payload: outPayload,
       });
       // Best-effort. If the socket is offline the reconnect loop will
       // resync the activity stream via the welcome → re-register cycle

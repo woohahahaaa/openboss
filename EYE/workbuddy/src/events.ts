@@ -367,6 +367,10 @@ export interface StreamLineContext {
   /** This plugin's workspace directory, attached to event payloads so
    *  Center can route reminders to the plugin that owns each session. */
   directory: string;
+  /** Optional session-title source; when provided, every activity frame
+   *  carries the sessionName so Center refreshes the displayed name without
+   *  its own lookup. Resolutions are expected to be cached by the caller. */
+  resolveSessionName?: (sessionID: string) => Promise<string | undefined>;
 }
 
 /** Classify one raw SSE line and forward it as a standard event frame. The
@@ -398,6 +402,12 @@ export async function handleStreamLine(raw: string, ctx: StreamLineContext): Pro
   }
 
   const ts = Math.floor(Date.now() / 1000);
+  if (action.kind === "active" && ctx.resolveSessionName !== undefined) {
+    // Every activity event carries the session title when the host knows one
+    // (cached by the caller), so Center updates the name continuously.
+    const name = await ctx.resolveSessionName(action.payload.sessionID);
+    if (name !== undefined && name !== "") action.payload.sessionName = name;
+  }
   const env = envelopeFor(action, ctx.directory, ts);
   if (env !== undefined) ctx.emit(env);
 }

@@ -70,6 +70,10 @@ export interface EventHookDeps {
    *  plugin that owns each session. */
   directory: string;
   reminderCorrelation: ReminderCorrelationTracker;
+  /** Optional session-title source; when provided, every activity frame
+   *  carries the sessionName so Center refreshes the name continuously.
+   *  Resolutions are expected to be cached by the caller. */
+  resolveSessionName?: (sessionID: string) => Promise<string | undefined>;
 }
 
 export type HookOrigin =
@@ -95,11 +99,32 @@ function isUserMessage(origin: HookOrigin): boolean {
 }
 
 export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCtx | undefined, origin: HookOrigin) => Promise<void> {
-  const { send, suppressor, directory, reminderCorrelation } = deps;
+  const { send, suppressor, directory, reminderCorrelation, resolveSessionName } = deps;
+  // Per-session title cache (undefined = known-no-title); keeps the per-event
+  // name attach O(1) after the first resolution per session.
+  const sessionNameCache = new Map<string, string | undefined>();
   const withDir = <P extends { sessionID: string }>(payload: P): P => ({
     ...payload,
     directory,
   });
+
+  /** Attach the session title to an active payload when the host knows one,
+   *  so Center refreshes the displayed name on every event. */
+  const attachName = async (payload: ActivePayload): Promise<ActivePayload> => {
+    if (resolveSessionName === undefined) return payload;
+    if (!sessionNameCache.has(payload.sessionID)) {
+      let name: string | undefined;
+      try {
+        name = await resolveSessionName(payload.sessionID);
+      } catch {
+        name = undefined;
+      }
+      sessionNameCache.set(payload.sessionID, name);
+    }
+    const name = sessionNameCache.get(payload.sessionID);
+    if (name !== undefined && name !== "") payload.sessionName = name;
+    return payload;
+  };
 
   return async (event, ctx, origin) => {
     try {
@@ -147,10 +172,14 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
         suppressor.suppress(payload.sessionID);
       }
 
+      let outPayload = payload;
+      if (action.kind === "active") {
+        outPayload = await attachName(payload as ActivePayload);
+      }
       void send({
         type: eventFrameType(action.kind),
         ts,
-        payload,
+        payload: outPayload,
       });
     } catch (err) {
       console.log(`[openboss-EYE] event hook error: ${err instanceof Error ? err.message : String(err)}`);
