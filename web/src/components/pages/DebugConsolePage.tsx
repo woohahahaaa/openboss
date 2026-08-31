@@ -10,8 +10,12 @@ import {
 import { Button } from '@/components/Button';
 import './debugconsole.css';
 
-/** Bounded render cap — the client buffer may hold more, the list shows the latest N. */
-const MAX_ROWS = 500;
+/**
+ * Bounded render cap — matches the backend's in-memory ring
+ * (debuglog.MaxEvents) and the client buffer, so the console shows the full
+ * retained history.
+ */
+const MAX_ROWS = 3000;
 
 const KIND_LABELS: Record<DebugEventKind, string> = {
     frame: '事件',

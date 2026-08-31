@@ -443,7 +443,7 @@ export interface DebugEventsResponse {
 
 /**
  * GET /api/debug/events?limit=N&class=...&agent=...&sessionID=... — the
- * bounded debug capture (newest last), optionally filtered. Degrades to an
+ * bounded debug capture (newest first), optionally filtered. Degrades to an
  * empty response on any failure so a stale or unreachable backend shows an
  * empty console rather than an exception.
  */
@@ -523,8 +523,15 @@ export async function setMonitorEnabled(
 export type DebugStreamStatus = 'idle' | 'connecting' | 'live' | 'polling';
 
 /** Hard cap on the client-side buffer (independent of the display cap). */
-const DEBUG_BUFFER_CAP = 1000;
-/** How many events to request for the initial seed and the polling fallback. */
+const DEBUG_BUFFER_CAP = 3000;
+/**
+ * How many events to request for the initial seed. Matches the backend's
+ * in-memory ring (debuglog.MaxEvents), so opening the console loads the full
+ * retained history. The polling fallback requests less — it only needs the
+ * live tail.
+ */
+const DEBUG_SEED_LIMIT = 3000;
+/** How many events to request per poll in the polling fallback. */
 const DEBUG_POLL_LIMIT = 500;
 const DEBUG_POLL_INTERVAL_MS = 2000;
 const DEBUG_CONNECT_TIMEOUT_MS = 8000;
@@ -627,6 +634,31 @@ export function useDebugStream(): UseDebugStreamResult {
         setEvents(next);
     }, []);
 
+    /**
+     * Merge a REST batch (newest first) into the buffer in chronological
+     * order. The restart check compares the batch's newest id against the
+     * buffer once — per-event checks would false-positive on every older
+     * overlap a poll naturally carries and wipe the buffer each time.
+     */
+    const pushEvents = useCallback((batch: DebugEvent[]): void => {
+        if (batch.length === 0) return;
+        const last = bufferRef.current[bufferRef.current.length - 1];
+        if (last && batch[0].id < last.id) {
+            bufferRef.current = [];
+            idsRef.current = new Set();
+        }
+        const fresh = [...batch].reverse().filter((e) => !idsRef.current.has(e.id));
+        if (fresh.length === 0) return;
+        for (const e of fresh) idsRef.current.add(e.id);
+        let next = [...bufferRef.current, ...fresh];
+        if (next.length > DEBUG_BUFFER_CAP) {
+            next = next.slice(-DEBUG_BUFFER_CAP);
+            idsRef.current = new Set(next.map((e) => e.id));
+        }
+        bufferRef.current = next;
+        setEvents(next);
+    }, []);
+
     const clear = useCallback((): void => {
         bufferRef.current = [];
         idsRef.current = new Set();
@@ -676,7 +708,7 @@ export function useDebugStream(): UseDebugStreamResult {
             const poll = (): void => {
                 void getDebugEvents(DEBUG_POLL_LIMIT).then((res) => {
                     if (cancelled) return;
-                    for (const e of res.events) push(e);
+                    pushEvents(res.events);
                 });
             };
             closeTimers();
@@ -741,10 +773,10 @@ export function useDebugStream(): UseDebugStreamResult {
             };
         };
 
-        // Seed with the bounded history, then go live on the WebSocket.
-        void getDebugEvents(DEBUG_POLL_LIMIT).then((res) => {
+        // Seed with the full retained history, then go live on the WebSocket.
+        void getDebugEvents(DEBUG_SEED_LIMIT).then((res) => {
             if (cancelled) return;
-            for (const e of res.events) push(e);
+            pushEvents(res.events);
             connect();
         });
 
@@ -753,7 +785,7 @@ export function useDebugStream(): UseDebugStreamResult {
             closeTimers();
             closeSocket();
         };
-    }, [push]);
+    }, [push, pushEvents]);
 
     return { events, status, clear };
 }
