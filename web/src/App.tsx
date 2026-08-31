@@ -387,14 +387,16 @@ const handleSelectAgent = (info: AgentInfo) => {
                     </span>
                     <span className="wg-content-sub">
                         {flat.length} session <span className="wg-content-sep"> · </span>
-                        <button
-                            type="button"
-                            className="wg-eye-count"
-                            onClick={() => setEyePanelOpen(true)}
-                            title="查看当前 EYE 与它们接管的 session"
-                        >
-                            eye {activeAgent?.eyeSessions.filter((item) => item.sessionIDs.length > 0).length ?? 0}/{activeAgent?.eyeSessions.length ?? 0}
-                        </button>
+                        {activeAgent?.pairingEnabled ? (
+                            <button
+                                type="button"
+                                className="wg-eye-count"
+                                onClick={() => setEyePanelOpen(true)}
+                                title="查看当前 EYE 与它们接管的 session"
+                            >
+                                eye {activeAgent?.eyeSessions.filter((item) => item.sessionIDs.length > 0).length ?? 0}/{activeAgent?.eyeSessions.length ?? 0}
+                            </button>
+                        ) : null}
                     </span>
                     <button
                         type="button"
@@ -410,6 +412,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                     flat={flat}
                     reminderLimit={reminderLimit}
                     nowSecs={nowSecs}
+                    pairingEnabled={activeAgent?.pairingEnabled}
                     onSaveSession={isMobile ? undefined : handleSaveSession}
                     onStopSession={isMobile ? undefined : handleStopSession}
                     readOnly={isMobile}

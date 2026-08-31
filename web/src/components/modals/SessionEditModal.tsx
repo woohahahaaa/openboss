@@ -110,11 +110,13 @@ export function SessionEditModal({
     onClose,
     onSave,
     onStop,
+    pairingEnabled = true,
 }: {
     node: SheetNode;
     onClose: () => void;
     onSave: (updates: SessionEditUpdates) => void;
     onStop?: (sessionID: string) => void;
+    pairingEnabled?: boolean;
 }) {
     const [quietMinutes, setQuietMinutes] = useState(
         String(Math.round((node.quietSeconds ?? 0) / 60)),
@@ -133,7 +135,7 @@ export function SessionEditModal({
 
     return (
         <ModalOverlay title={`会话详情 · ${title}`} size="large" onClose={onClose}>
-            <SessionIdentity node={node} entries={testLog.entries} />
+            <SessionIdentity node={node} entries={testLog.entries} pairingEnabled={pairingEnabled} />
             <div className="wg-quiet-block">
                 <span className="wg-quiet-label" title="超过该时长无消息视为空闲">
                     触发提醒的静默时长（分钟）

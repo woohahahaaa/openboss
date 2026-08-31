@@ -20,13 +20,16 @@ import {
 import { useNotifications } from '@/lib/notifications';
 import { useMonitor } from '@/lib/monitor';
 import { LongPressButton } from '@/components/LongPressButton';
+import { PairingModePanel } from '@/components/modals/PairingModePanel';
+import { listAgents } from '@/lib/center';
 
-type Tab = 'center' | 'config' | 'prompt';
+type Tab = 'center' | 'config' | 'prompt' | 'pairing';
 
 const TABS: { id: Tab; label: string }[] = [
     { id: 'center', label: 'OpenBoss Center' },
     { id: 'config', label: '全局变量' },
     { id: 'prompt', label: '提示语' },
+    { id: 'pairing', label: '配对模式' },
 ];
 
 // Each placeholder is content-named; the server substitutes every occurrence
@@ -277,6 +280,7 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
                         )}
                         {tab === 'config' && <ConfigPanel />}
                         {tab === 'prompt' && <PromptPanel state={state} />}
+                        {tab === 'pairing' && <PairingModePanel agents={listAgents(state)} />}
                     </div>
                 </div>
             </div>

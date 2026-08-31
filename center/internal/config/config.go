@@ -172,6 +172,12 @@ type Config struct {
 	SessionEyePairTimeoutSec int `json:"sessionEyePairTimeoutSec"`
 	// EyeDisplayRetentionSec is how long a disconnected eye remains visible.
 	EyeDisplayRetentionSec int `json:"eyeDisplayRetentionSec"`
+	// PairingEnabled is the per-agent pair-mode switch. Pairing is OFF by
+	// default: Center routes commands by the session's attributed agent and
+	// hides session↔eye pairing details in the UI. Agents that support
+	// observation-based pairing (opencode/openclaw/workbuddy) may be enabled
+	// here; host that cannot pair (chatgpt) ignore the flag.
+	PairingEnabled map[string]bool `json:"pairingEnabled,omitempty"`
 }
 
 // Overrides is the user-customized subset of Config that gets persisted to
@@ -183,21 +189,22 @@ type Config struct {
 // field. To pull a fresh source default for a field the user once edited, use
 // the /api/config/reset endpoint (or delete ~/.openboss/config.json).
 type Overrides struct {
-	QuietDefaultMin          int    `json:"quietDefaultMin,omitempty"`
-	ReminderLimit            int    `json:"reminderLimit,omitempty"`
-	ReminderFailSickCount    int    `json:"reminderFailSickCount,omitempty"`
-	PollIntervalSec          int    `json:"pollIntervalSec,omitempty"`
-	StopGraceMin             int    `json:"stopGraceMin,omitempty"`
-	Port                     int    `json:"port,omitempty"`
-	ReminderText             string `json:"reminderText,omitempty"`
-	ProgressReportText       string `json:"progressReportText,omitempty"`
-	ProgressReportRemindMin  int    `json:"progressReportRemindMin,omitempty"`
-	AgentMdText              string `json:"agentMdText,omitempty"`
-	AgentMdCheckIntervalMin  int    `json:"agentMdCheckIntervalMin,omitempty"`
-	PollConcurrency          int    `json:"pollConcurrency,omitempty"`
-	PollBatchIntervalMs      int    `json:"pollBatchIntervalMs,omitempty"`
-	SessionEyePairTimeoutSec int    `json:"sessionEyePairTimeoutSec,omitempty"`
-	EyeDisplayRetentionSec   int    `json:"eyeDisplayRetentionSec,omitempty"`
+	QuietDefaultMin          int             `json:"quietDefaultMin,omitempty"`
+	ReminderLimit            int             `json:"reminderLimit,omitempty"`
+	ReminderFailSickCount    int             `json:"reminderFailSickCount,omitempty"`
+	PollIntervalSec          int             `json:"pollIntervalSec,omitempty"`
+	StopGraceMin             int             `json:"stopGraceMin,omitempty"`
+	Port                     int             `json:"port,omitempty"`
+	ReminderText             string          `json:"reminderText,omitempty"`
+	ProgressReportText       string          `json:"progressReportText,omitempty"`
+	ProgressReportRemindMin  int             `json:"progressReportRemindMin,omitempty"`
+	AgentMdText              string          `json:"agentMdText,omitempty"`
+	AgentMdCheckIntervalMin  int             `json:"agentMdCheckIntervalMin,omitempty"`
+	PollConcurrency          int             `json:"pollConcurrency,omitempty"`
+	PollBatchIntervalMs      int             `json:"pollBatchIntervalMs,omitempty"`
+	SessionEyePairTimeoutSec int             `json:"sessionEyePairTimeoutSec,omitempty"`
+	EyeDisplayRetentionSec   int             `json:"eyeDisplayRetentionSec,omitempty"`
+	PairingEnabled           map[string]bool `json:"pairingEnabled,omitempty"`
 }
 
 // Defaults returns a Config populated with every documented default.
@@ -312,6 +319,9 @@ func applyOverrides(o Overrides) Config {
 	if o.EyeDisplayRetentionSec != 0 {
 		c.EyeDisplayRetentionSec = o.EyeDisplayRetentionSec
 	}
+	if o.PairingEnabled != nil {
+		c.PairingEnabled = o.PairingEnabled
+	}
 	return c
 }
 
@@ -412,6 +422,9 @@ func overridesOf(c Config) Overrides {
 	}
 	if c.EyeDisplayRetentionSec != d.EyeDisplayRetentionSec {
 		o.EyeDisplayRetentionSec = c.EyeDisplayRetentionSec
+	}
+	if len(c.PairingEnabled) > 0 {
+		o.PairingEnabled = c.PairingEnabled
 	}
 	return o
 }
@@ -556,4 +569,15 @@ func ResolvePort(cfg Config) (int, error) {
 		}
 	}
 	return chosen, nil
+}
+
+// PairingEnabledFor reports whether session↔eye pairing is enabled for an
+// agent. Empty config and unknown agents are treated as "off" (default:
+// pairing is the optional mode). Hosts that cannot pair at all (chatgpt) are
+// handled by the caller via the pairing-supported classification, not here.
+func (c Config) PairingEnabledFor(agent string) bool {
+	if c.PairingEnabled == nil {
+		return false
+	}
+	return c.PairingEnabled[agent]
 }

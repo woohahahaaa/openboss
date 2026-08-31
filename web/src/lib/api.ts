@@ -16,6 +16,7 @@ export interface ConfigSnapshot {
     reminderText: string;
     progressReportText: string;
     agentMdText?: string;
+    pairingEnabled?: Record<string, boolean>;
 }
 
 export async function fetchConfig(): Promise<ConfigSnapshot | null> {
@@ -33,6 +34,7 @@ export async function saveConfig(
     reminderText?: string,
     progressReportText?: string,
     agentMdText?: string,
+    pairingEnabled?: Record<string, boolean>,
 ): Promise<string | null> {
     try {
         const body: Record<string, unknown> = {};
@@ -40,6 +42,7 @@ export async function saveConfig(
         if (reminderText !== undefined) body.reminderText = reminderText;
         if (progressReportText !== undefined) body.progressReportText = progressReportText;
         if (agentMdText !== undefined) body.agentMdText = agentMdText;
+        if (pairingEnabled !== undefined) body.pairingEnabled = pairingEnabled;
         const res = await fetch('/api/config', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -514,34 +517,35 @@ export interface DebugEvent {
     readonly detail: string;
 }
 
-/** GET /api/debug/events — the bounded capture. */
-export interface DebugEventsResponse {
+/** GET /api/debug/history — one file-backed page, newest first. */
+export interface DebugHistoryResponse {
     readonly events: DebugEvent[];
+    readonly hasMore: boolean;
 }
 
 /**
- * GET /api/debug/events?limit=N&class=...&agent=...&sessionID=... — the
- * bounded debug capture (newest first), optionally filtered. Degrades to an
- * empty response on any failure so a stale or unreachable backend shows an
- * empty console rather than an exception.
+ * GET /api/debug/history?before=N&limit=M — one page of the persisted debug
+ * log (newest first): the events with id < before (exclusive; omit before for
+ * the newest page), plus hasMore for the lazy loader. Degrades to an empty
+ * page on any failure so a stale or unreachable backend shows an empty
+ * console rather than an exception.
  */
-export async function getDebugEvents(
-    limit = 200,
-    filter: { class?: DebugEventClass; agent?: string; sessionID?: string } = {},
-): Promise<DebugEventsResponse> {
+export async function getDebugHistory(
+    before: number | undefined,
+    limit = DEBUG_PAGE_SIZE,
+): Promise<DebugHistoryResponse> {
     try {
-        const params = new URLSearchParams({ limit: String(limit) });
-        if (filter.class) params.set('class', filter.class);
-        if (filter.agent) params.set('agent', filter.agent);
-        if (filter.sessionID) params.set('sessionID', filter.sessionID);
-        const res = await fetch(`/api/debug/events?${params.toString()}`, { cache: 'no-store' });
-        if (!res.ok) return { events: [] };
-        const data = (await res.json()) as Partial<DebugEventsResponse>;
+        const params = new URLSearchParams({ limit: String(Math.min(limit, DEBUG_PAGE_MAX)) });
+        if (before !== undefined) params.set('before', String(before));
+        const res = await fetch(`/api/debug/history?${params.toString()}`, { cache: 'no-store' });
+        if (!res.ok) return { events: [], hasMore: false };
+        const data = (await res.json()) as Partial<DebugHistoryResponse>;
         return {
             events: Array.isArray(data.events) ? data.events : [],
+            hasMore: data.hasMore === true,
         };
     } catch {
-        return { events: [] };
+        return { events: [], hasMore: false };
     }
 }
 
@@ -600,23 +604,22 @@ export async function setMonitorEnabled(
 /** Debug stream transport state for the console's header. */
 export type DebugStreamStatus = 'idle' | 'connecting' | 'live' | 'polling';
 
-/** Hard cap on the client-side buffer (independent of the display cap). */
-const DEBUG_BUFFER_CAP = 3000;
-/**
- * How many events to request for the initial seed. Matches the backend's
- * in-memory ring (debuglog.MaxEvents), so opening the console loads the full
- * retained history. The polling fallback requests less — it only needs the
- * live tail.
- */
-const DEBUG_SEED_LIMIT = 3000;
-/** How many events to request per poll in the polling fallback. */
-const DEBUG_POLL_LIMIT = 500;
+/** Rows per history page (the initial seed and each scroll-up load). */
+const DEBUG_PAGE_SIZE = 200;
+/** Backend clamp for /api/debug/history — keep UI requests within range. */
+const DEBUG_PAGE_MAX = 1000;
 const DEBUG_POLL_INTERVAL_MS = 2000;
 const DEBUG_CONNECT_TIMEOUT_MS = 8000;
 
 interface UseDebugStreamResult {
     events: DebugEvent[];
     status: DebugStreamStatus;
+    /** Whether older history pages remain on the backend. */
+    hasMore: boolean;
+    /** Whether a scroll-up load of an older page is in flight. */
+    loadingOlder: boolean;
+    /** Load the next older page from the persisted log. */
+    loadOlder: () => void;
     clear: () => void;
 }
 
@@ -675,18 +678,22 @@ function normalizeDebugEvent(raw: unknown): DebugEvent | null {
 }
 
 /**
- * Live stream of debug events. Capture is always on at the backend, so the
- * hook connects to the /api/debug/stream WebSocket immediately (reconnecting
- * with backoff) and falls back to polling GET /api/debug/events after a few
- * failed attempts. Events are merged by id, so reconnects and the polling
- * fallback never duplicate rows. The backend capture is bounded (ids reset on
- * restart), which resets the buffer.
+ * Live stream of debug events with lazy-loaded history. Capture is always on
+ * at the backend, so the hook seeds the newest page from the persisted log
+ * (GET /api/debug/history), connects to the /api/debug/stream WebSocket for
+ * live events (reconnecting with backoff), and falls back to polling the
+ * history endpoint after a few failed attempts. Older pages load on demand
+ * via loadOlder(). Everything is merged by id, so reconnects, page loads and
+ * the polling fallback never duplicate rows.
  */
 export function useDebugStream(): UseDebugStreamResult {
     const [events, setEvents] = useState<DebugEvent[]>([]);
     const [status, setStatus] = useState<DebugStreamStatus>('idle');
+    const [hasMore, setHasMore] = useState(false);
+    const [loadingOlder, setLoadingOlder] = useState(false);
     const bufferRef = useRef<DebugEvent[]>([]);
     const idsRef = useRef<Set<number>>(new Set());
+    const loadingRef = useRef(false);
     const socketRef = useRef<WebSocket | null>(null);
     const pollRef = useRef<number | null>(null);
     const reconnectRef = useRef<number | null>(null);
@@ -695,51 +702,58 @@ export function useDebugStream(): UseDebugStreamResult {
 
     const push = useCallback((event: DebugEvent): void => {
         const last = bufferRef.current[bufferRef.current.length - 1];
-        // The bounded backend capture can restart (ids reset to 0); drop the
-        // stale buffer instead of treating the new ids as duplicates.
+        // The persisted log can be wiped (ids reset to 0); drop the stale
+        // buffer instead of treating the new ids as duplicates.
         if (last && event.id < last.id) {
             bufferRef.current = [];
             idsRef.current = new Set();
+            setHasMore(false);
         }
         if (idsRef.current.has(event.id)) return;
         idsRef.current.add(event.id);
-        let next = [...bufferRef.current, event];
-        if (next.length > DEBUG_BUFFER_CAP) {
-            next = next.slice(-DEBUG_BUFFER_CAP);
-            idsRef.current = new Set(next.map((e) => e.id));
-        }
+        const next = [...bufferRef.current, event];
         bufferRef.current = next;
         setEvents(next);
     }, []);
 
     /**
-     * Merge a REST batch (newest first) into the buffer in chronological
-     * order. The restart check compares the batch's newest id against the
-     * buffer once — per-event checks would false-positive on every older
-     * overlap a poll naturally carries and wipe the buffer each time.
+     * Merge a file-backed page (newest first) into the buffer. Pages may be
+     * older than everything loaded (lazy scroll-up loads) or the newest page
+     * (seed, polling fallback), so merge + sort by id — ids are unique and
+     * monotonic in the persisted log, which keeps the display chronological
+     * no matter which page landed.
      */
-    const pushEvents = useCallback((batch: DebugEvent[]): void => {
+    const mergePage = useCallback((batch: DebugEvent[]): void => {
         if (batch.length === 0) return;
-        const last = bufferRef.current[bufferRef.current.length - 1];
-        if (last && batch[0].id < last.id) {
-            bufferRef.current = [];
-            idsRef.current = new Set();
-        }
-        const fresh = [...batch].reverse().filter((e) => !idsRef.current.has(e.id));
+        const fresh = batch.filter((e) => !idsRef.current.has(e.id));
         if (fresh.length === 0) return;
         for (const e of fresh) idsRef.current.add(e.id);
-        let next = [...bufferRef.current, ...fresh];
-        if (next.length > DEBUG_BUFFER_CAP) {
-            next = next.slice(-DEBUG_BUFFER_CAP);
-            idsRef.current = new Set(next.map((e) => e.id));
-        }
+        const next = [...bufferRef.current, ...fresh];
+        next.sort((a, b) => a.id - b.id);
         bufferRef.current = next;
         setEvents(next);
     }, []);
 
+    const loadOlder = useCallback((): void => {
+        const buffer = bufferRef.current;
+        if (loadingRef.current || buffer.length === 0) return;
+        loadingRef.current = true;
+        setLoadingOlder(true);
+        void getDebugHistory(buffer[0].id)
+            .then((res) => {
+                mergePage(res.events);
+                setHasMore(res.hasMore);
+            })
+            .finally(() => {
+                loadingRef.current = false;
+                setLoadingOlder(false);
+            });
+    }, [mergePage]);
+
     const clear = useCallback((): void => {
         bufferRef.current = [];
         idsRef.current = new Set();
+        setHasMore(false);
         setEvents([]);
     }, []);
 
@@ -784,9 +798,9 @@ export function useDebugStream(): UseDebugStreamResult {
             if (cancelled) return;
             setStatus('polling');
             const poll = (): void => {
-                void getDebugEvents(DEBUG_POLL_LIMIT).then((res) => {
+                void getDebugHistory(undefined).then((res) => {
                     if (cancelled) return;
-                    pushEvents(res.events);
+                    mergePage(res.events);
                 });
             };
             closeTimers();
@@ -851,10 +865,12 @@ export function useDebugStream(): UseDebugStreamResult {
             };
         };
 
-        // Seed with the full retained history, then go live on the WebSocket.
-        void getDebugEvents(DEBUG_SEED_LIMIT).then((res) => {
+        // Seed with the newest page of the persisted log (older pages load
+        // lazily on scroll-up), then go live on the WebSocket.
+        void getDebugHistory(undefined).then((res) => {
             if (cancelled) return;
-            pushEvents(res.events);
+            mergePage(res.events);
+            setHasMore(res.hasMore);
             connect();
         });
 
@@ -863,9 +879,9 @@ export function useDebugStream(): UseDebugStreamResult {
             closeTimers();
             closeSocket();
         };
-    }, [push, pushEvents]);
+    }, [push, mergePage]);
 
-    return { events, status, clear };
+    return { events, status, hasMore, loadingOlder, loadOlder, clear };
 }
 
 // --- Process control ---------------------------------------------------------

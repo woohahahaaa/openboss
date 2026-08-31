@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -102,7 +103,7 @@ func TestConfigReset_allScopeRestoresDefaults(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := config.Defaults(); got != want {
+			if want := config.Defaults(); !reflect.DeepEqual(got, want) {
 				t.Fatalf("after reset = %+v, want defaults %+v", got, want)
 			}
 		})
@@ -135,7 +136,7 @@ func TestConfigReset_fieldsRestoresNumericKeepsReminder(t *testing.T) {
 	want.ReminderText = cfg.ReminderText
 	want.ProgressReportText = cfg.ProgressReportText
 	want.AgentMdText = cfg.AgentMdText
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("after fields reset = %+v, want defaults with ReminderText %q kept", got, want.ReminderText)
 	}
 }
@@ -164,7 +165,7 @@ func TestConfigReset_promptRestoresReminderKeepsNumeric(t *testing.T) {
 	}
 	want := cfg
 	want.ReminderText = config.Defaults().ReminderText
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("after prompt reset = %+v, want custom with default ReminderText", got)
 	}
 }
@@ -193,7 +194,7 @@ func TestConfigReset_progressRestoresProgressKeepsReminder(t *testing.T) {
 	}
 	want := cfg
 	want.ProgressReportText = config.Defaults().ProgressReportText
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("after progress reset = %+v, want custom with default ProgressReportText", got)
 	}
 }

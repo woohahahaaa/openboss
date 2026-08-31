@@ -2,8 +2,10 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -107,6 +109,66 @@ func TestDebugEndpoints_methodNotAllowed(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("status = %d, want 405", res.StatusCode)
+	}
+}
+
+// TestDebugHistory_pagesFromDisk pins the lazy-load REST contract: GET
+// /api/debug/history returns {events, hasMore} — newest-first pages read
+// from the persisted log, the events with id < before (exclusive), and
+// hasMore=false once the first line of the log is reached. Non-GET is
+// rejected.
+func TestDebugHistory_pagesFromDisk(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "debug.log.jsonl")
+	l := debuglog.New(path)
+	defer l.Close()
+	ws := wsserver.New(wsserver.Config{DebugLog: l})
+	registerDebugHandlers(ws, l)
+	srv := httptest.NewServer(ws.Handler())
+	defer srv.Close()
+
+	for i := 1; i <= 5; i++ {
+		l.Append(debuglog.DebugEvent{Event: fmt.Sprintf("e%d", i)})
+	}
+
+	fetch := func(query string) (events []debuglog.DebugEvent, hasMore bool) {
+		t.Helper()
+		res, err := http.Get(srv.URL + "/api/debug/history" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var got struct {
+			Events  []debuglog.DebugEvent `json:"events"`
+			HasMore bool                  `json:"hasMore"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got.Events, got.HasMore
+	}
+
+	page1, hasMore := fetch("?limit=2")
+	if !hasMore || len(page1) != 2 || page1[0].Event != "e5" || page1[1].Event != "e4" {
+		t.Fatalf("page1 = %+v hasMore=%v, want [e5 e4]/true", page1, hasMore)
+	}
+
+	page2, hasMore2 := fetch(fmt.Sprintf("?limit=2&before=%d", page1[1].ID))
+	if !hasMore2 || len(page2) != 2 || page2[0].Event != "e3" || page2[1].Event != "e2" {
+		t.Fatalf("page2 = %+v hasMore=%v, want [e3 e2]/true", page2, hasMore2)
+	}
+
+	page3, hasMore3 := fetch(fmt.Sprintf("?limit=2&before=%d", page2[1].ID))
+	if hasMore3 || len(page3) != 1 || page3[0].Event != "e1" {
+		t.Fatalf("page3 = %+v hasMore=%v, want [e1]/false", page3, hasMore3)
+	}
+
+	res, err := http.Post(srv.URL+"/api/debug/history", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("post status = %d, want 405", res.StatusCode)
 	}
 }
 

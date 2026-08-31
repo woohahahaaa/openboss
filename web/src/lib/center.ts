@@ -262,6 +262,8 @@ export function listAgents(state: CenterState | null): AgentInfo[] {
             agentMd: a.agentMd,
             snapshot: a.snapshot,
             added: a.added,
+            pairingEnabled: a.pairingEnabled ?? false,
+            pairingSupported: a.pairingSupported ?? true,
             };
         });
     }

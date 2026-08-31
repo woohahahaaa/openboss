@@ -341,3 +341,17 @@ ChatGPT 的正式接管不应再只有“复制插件文件”一步。自动接
 9. 用户发送一条普通消息后，安装完成标准是：Codex 有 hook 日志、`wogo-session.json` 为真实 ID、Center 出现 session、name 可获取。
 
 远程接管不能由本机 Center 读取或修改目标机器的 `~/.codex/config.toml`。手动步骤必须把“插件文件已复制”和“hooks 已信任”分开说明，要求用户在目标机器执行相同的 inspect、审核、授权、复查和完整重启流程。
+
+## 12. 配对模式改为可选项（本次设计变更）
+
+本次把 session↔EYE 配对从“默认开启”改为“默认关闭、按 Agent 可选”，理由是上一节确认的结论：不配对是常见且正常的形态，只有需要精确区分“这个 session 属于哪个 EYE”时才要配对。
+
+- **配置**：`~/.openboss/config.json` 新增 `pairingEnabled`（按 agent 的布尔 map，默认全关）。
+- **Center 行为**（`wsserver/server.go`）：
+  - `observe()` 在开关关闭时仍保留观察，但不 claim 配对、不写 `sessionPairedEye`；
+  - `resolveSendTarget` / `BindSessionSource` 在开关关闭时跳过配对，统一按“session 归属 agent → 任一在线 EYE”兜底路由（命令照常送达）；
+  - 开关开启时恢复原有观察式配对与“命令只发配对 EYE”的约束。
+- **支持/不支持**：`eyeconnect.TypeForAgent` 判定；chatgpt → 不支持（`TypeHookAttributed`）；opencode/openclaw/workbuddy → 支持（`TypePaired`，可观察式配对）。WorkBuddy 的 `-1` 哨兵只表示不能按进程身份配对，不影响观察式配对。
+- **界面**：设置新增“配对模式”面板；未开启配对的 Agent 不显示 EYE 数量，会话详情不显示配对 EYE 字段。
+- **API**：`/api/config` GET/POST 透传 `pairingEnabled`；`/api/state` 每个 agent 返回 `pairingEnabled`+`pairingSupported`。
+- 设计详见 `EYE/_Design Doc/eye-session-pairing-modes.md`。

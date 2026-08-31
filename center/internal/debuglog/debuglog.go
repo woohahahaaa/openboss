@@ -21,6 +21,7 @@ package debuglog
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -650,6 +651,95 @@ func (l *Log) ListFiltered(f Filter, limit int) []DebugEvent {
 		out = out[:limit]
 	}
 	return out
+}
+
+// PageFromDisk returns up to limit events older than before (exclusive),
+// newest first, read directly from the backing JSONL file so history beyond
+// the in-memory ring stays reachable for the debug console's lazy loader.
+// before == 0 starts at the newest line. The second return value reports
+// whether older events remain. When no backing file is configured
+// (in-memory logs, tests) it pages the ring instead. Malformed lines are
+// skipped; read errors degrade to whatever was collected.
+func (l *Log) PageFromDisk(before int64, limit int) ([]DebugEvent, bool) {
+	out := make([]DebugEvent, 0, limit+1)
+	collect := func(e DebugEvent) bool {
+		if before > 0 && e.ID >= before {
+			return false
+		}
+		out = append(out, e)
+		return len(out) > limit
+	}
+
+	if l.path == "" {
+		for _, e := range l.List(0) {
+			if collect(e) {
+				break
+			}
+		}
+	} else if err := l.scanBackwards(collect); err != nil {
+		return out[:min(len(out), limit)], false
+	}
+	hasMore := len(out) > limit
+	return out[:min(len(out), limit)], hasMore
+}
+
+// scanBackwards walks the backing JSONL file from the end, line by line, in
+// newest-first order, feeding every parseable event to collect until collect
+// reports true. Reading in fixed chunks with a carried partial-line leftover
+// keeps memory bounded regardless of file size.
+func (l *Log) scanBackwards(collect func(DebugEvent) bool) error {
+	f, err := os.Open(l.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+
+	const chunkSize = 64 << 10
+	buf := make([]byte, chunkSize)
+	var leftover []byte
+	pos := info.Size()
+	for pos > 0 {
+		start := pos - chunkSize
+		if start < 0 {
+			start = 0
+		}
+		n, err := f.ReadAt(buf[:pos-start], start)
+		if err != nil && err != io.EOF {
+			return err
+		}
+		pos = start
+		// leftover holds the earlier bytes of the line whose tail was in the
+		// previous (more recent) chunk; append forces a copy away from buf.
+		data := append(buf[:n:n], leftover...)
+		parts := bytes.Split(data, []byte{'\n'})
+		if pos > 0 {
+			leftover = append([]byte(nil), parts[0]...)
+			parts = parts[1:]
+		} else {
+			leftover = nil
+		}
+		for i := len(parts) - 1; i >= 0; i-- {
+			line := bytes.TrimSpace(parts[i])
+			if len(line) == 0 {
+				continue
+			}
+			var e DebugEvent
+			if json.Unmarshal(line, &e) != nil {
+				continue
+			}
+			if collect(e) {
+				return nil
+			}
+		}
+	}
+	return nil
 }
 
 // Clear drops every retained event and truncates the backing file so a

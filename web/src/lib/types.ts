@@ -141,6 +141,11 @@ export interface AgentEntry {
     agentMd?: AgentMdView;
     /** True when the user added this agent to the sidebar (install record). */
     added?: boolean;
+    /** True when pairing mode is enabled for this agent (Center routes by
+     *  session↔eye pairing). Default off; see Center config pairingEnabled. */
+    pairingEnabled?: boolean;
+    /** Whether this host supports pairing at all (chatgpt cannot pair). */
+    pairingSupported?: boolean;
 }
 
 /** Agent.MD fingerprint-block state (/api/state agent entry.agentMd). When
@@ -204,6 +209,10 @@ export interface AgentInfo {
     snapshot?: SheetNode[];
     /** True when the user added this agent to the sidebar (install record). */
     added?: boolean;
+    /** Pair-mode switch state. */
+    pairingEnabled?: boolean;
+    /** Whether this host can pair at all. */
+    pairingSupported?: boolean;
 }
 
 // Status helpers — derived state used across the UI.

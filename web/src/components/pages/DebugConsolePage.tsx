@@ -10,13 +10,6 @@ import {
 import { Button } from '@/components/Button';
 import './debugconsole.css';
 
-/**
- * Bounded render cap — matches the backend's in-memory ring
- * (debuglog.MaxEvents) and the client buffer, so the console shows the full
- * retained history.
- */
-const MAX_ROWS = 3000;
-
 const KIND_LABELS: Record<DebugEventKind, string> = {
     frame: '事件',
     command: '指令',
@@ -171,6 +164,8 @@ export function DebugConsolePage() {
     const [clearing, setClearing] = useState(false);
     const scrollRef = useRef<HTMLDivElement | null>(null);
     const stickRef = useRef(true);
+    /** scrollHeight captured when a lazy older-page load was triggered. */
+    const prevHeightRef = useRef(0);
     const stream = useDebugStream();
 
     // Filter options: the static closed set first, then any unknown type the
@@ -225,11 +220,22 @@ export function DebugConsolePage() {
         const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         stickRef.current = atBottom;
         if (atBottom !== autoScroll) setAutoScroll(atBottom);
+        // Lazy-load the next older page when the viewport nears the top.
+        if (el.scrollTop < 60 && stream.hasMore && !stream.loadingOlder) {
+            prevHeightRef.current = el.scrollHeight;
+            stream.loadOlder();
+        }
     };
 
     useEffect(() => {
         const el = scrollRef.current;
-        if (el && autoScroll && stickRef.current) {
+        if (!el) return;
+        if (prevHeightRef.current) {
+            // Older rows were prepended: anchor the viewport on the same
+            // content instead of jumping.
+            el.scrollTop += el.scrollHeight - prevHeightRef.current;
+            prevHeightRef.current = 0;
+        } else if (autoScroll && stickRef.current) {
             el.scrollTop = el.scrollHeight;
         }
     }, [stream.events, autoScroll]);
@@ -255,7 +261,7 @@ export function DebugConsolePage() {
             if (sessionQuery) {
                 rows = rows.filter((e) => (e.sessionID || '').toLowerCase().includes(sessionQuery));
             }
-            return rows.slice(-MAX_ROWS);
+            return rows;
         },
         [stream.events, typeFilter, agentFilter, sessionQuery],
     );
@@ -267,6 +273,11 @@ export function DebugConsolePage() {
                 <span className="wg-dc-title">Debug Console</span>
                 <span className="wg-dc-sub">
                     {stream.events.length} 条事件 · {statusText(stream.status)}
+                    {stream.loadingOlder
+                        ? ' · 正在加载更早日志…'
+                        : stream.events.length > 0 && !stream.hasMore
+                            ? ' · 已到最早'
+                            : ''}
                 </span>
                 <div className="wg-dc-filter">
                     <label className="wg-dc-filter-label" htmlFor="wg-dc-type-filter">

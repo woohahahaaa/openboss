@@ -88,6 +88,7 @@ export function SessionTree({
     reminderLimit = 10,
     nowSecs,
     readOnly,
+    pairingEnabled = true,
 }: {
     flat: FlatNode[];
     activeID?: string;
@@ -100,6 +101,9 @@ export function SessionTree({
     nowSecs?: number;
     /** Read-only mode: rows are view-only, no edit popup on click. */
     readOnly?: boolean;
+    /** Pair-mode switch state for the agent being displayed; when false the
+     *  session-detail modal omits the session↔EYE pairing fields. */
+    pairingEnabled?: boolean;
 }) {
     const [editing, setEditing] = useState<SheetNode | null>(null);
     const visible = flat;
@@ -194,6 +198,7 @@ export function SessionTree({
             {editing && (
                 <SessionEditModal
                     node={editing}
+                    pairingEnabled={pairingEnabled}
                     onClose={() => setEditing(null)}
                     onSave={(u) => {
                         onSaveSession?.(u);

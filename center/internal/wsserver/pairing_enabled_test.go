@@ -1,0 +1,95 @@
+package wsserver
+
+import (
+	"testing"
+	"time"
+
+	"github.com/woohahahaaa/wogo/center/internal/protocol"
+)
+
+// TestPairingDisabled_observationDoesNotPair asserts that with PairingEnabled
+// reporting false for an agent, observe() keeps the observation (so routing
+// can still fall back to the attributed agent) but never claims a pairing:
+// no sessionPairedEye entry and no pairedSessionIDs.
+func TestPairingDisabled_observationDoesNotPair(t *testing.T) {
+	now := time.Unix(100, 0)
+	active := make(chan string, 2)
+	s := New(Config{
+		SessionEyePairTimeoutSec: 60,
+		PairingEnabled:           func(agent string) bool { return agent != "opencode" },
+		OnActive:                 func(p protocol.ActivePayload, _ string) { active <- p.SessionID },
+	})
+	s.now = func() time.Time { return now }
+
+	eye := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "e1"})
+	s.dispatch(eye, activeFrame("S1"))
+
+	// Event must still be processed (routing keeps working).
+	select {
+	case got := <-active:
+		if got != "S1" {
+			t.Fatalf("OnActive session = %q, want S1", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("OnActive not fired for pairing-disabled agent")
+	}
+	// Pairing-disabled: no claimed pair.
+	if got := s.getPairedEye("S1"); got != nil {
+		t.Fatalf("paired eye = %v, want nil when pairing disabled", got)
+	}
+	// Observation is retained for fallback routing.
+	if state := s.recordedPairedEye("S1"); state != nil {
+		t.Fatalf("recorded paired eye = %v, want nil when pairing disabled", state)
+	}
+	if shot := summaryByEyeIDUnsafe(s.PairedSessionsForAgent("opencode")); shot {
+		t.Fatalf("PairedSessionsForAgent should expose no pairing when disabled")
+	}
+}
+
+// TestPairingDisabled_routeByAttributedAgent asserts that with pairing off,
+// SendToPairedEye still reaches a live eye of the session's attributed agent
+// (agent-attribution fallback), even for an agent that normally keeps the
+// strict pairing gate.
+func TestPairingDisabled_routeByAttributedAgent(t *testing.T) {
+	now := time.Unix(100, 0)
+	s := New(Config{
+		SessionEyePairTimeoutSec: 60,
+		PairingEnabled:           func(string) bool { return false },
+	})
+	s.now = func() time.Time { return now }
+
+	ws := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeInstanceID: "r1", EyeProcessId: 10})
+	s.SetSessionAgent("S1", "opencode")
+
+	if err := s.SendToPairedEye("S1", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", Type: "test", Content: "hi"}); err != nil {
+		t.Fatalf("SendToPairedEye with pairing disabled = %v, want nil (agent fallback)", err)
+	}
+	if got := readFrame(t, ws, "opencode eye"); got.Type != protocol.FrameSendMessage {
+		t.Fatalf("delivered frame type = %q, want send message", got.Type)
+	}
+}
+
+// TestPairingEnabled_defaultKeepsLegacyPairing asserts nil PairingEnabled keeps
+// the legacy claim-on-first-observation behaviour byte-for-byte.
+func TestPairingEnabled_defaultKeepsLegacyPairing(t *testing.T) {
+	now := time.Unix(100, 0)
+	s := New(Config{SessionEyePairTimeoutSec: 60})
+	s.now = func() time.Time { return now }
+
+	eye := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "e1"})
+	s.dispatch(eye, activeFrame("S1"))
+	if got := s.getPairedEye("S1"); got != eye {
+		t.Fatalf("paired eye = %v, want claimed eye when PairingEnabled nil", got)
+	}
+}
+
+// summaryByEyeIDUnsafe reports whether any eye session summary carries a
+// paired session id for the agent.
+func summaryByEyeIDUnsafe(summaries []EyeSessionSummary) bool {
+	for _, item := range summaries {
+		if len(item.PairedSessionIDs) > 0 {
+			return true
+		}
+	}
+	return false
+}

@@ -133,6 +133,14 @@ type Config struct {
 	SessionEyePairTimeoutSec int
 	EyeIdleEvictionSec       int
 	OnPairedEyeActivity      func(PairedEyeActivity)
+	// PairingEnabled reports whether session↔eye pairing is enabled for an
+	// agent. When nil, pairing is enabled for every agent (legacy behaviour).
+	// When it returns false for an agent, Center does not record/claim
+	// session↔eye pairings for that agent: dispatch still processes the event,
+	// routing falls back to the session's attributed agent, and the UI hides
+	// pairing details. Hosts that cannot pair at all (chatgpt, see
+	// eyeconnect.TypeForAgent) never pair regardless of this flag.
+	PairingEnabled func(agent string) bool
 
 	// DebugLog, when non-nil, receives opt-in debug observations (EYE/Debug.md):
 	// inbound EYE frames, outbound command routing, and command
@@ -1282,6 +1290,51 @@ func (s *Server) SendToAgent(agent, frameType string, payload any) error {
 	return firstErr
 }
 
+// sessionAgentFor returns the agent a session was attributed to (by HTTP
+// hooks or by the observe path). Empty when unknown.
+func (s *Server) sessionAgentFor(sessionID string) string {
+	s.pairedEyeMu.Lock()
+	defer s.pairedEyeMu.Unlock()
+	return s.sessionAgent[sessionID]
+}
+
+// agentAttributedTarget routes a session to any live eye of its attributed
+// agent. Used when pairing is disabled for the agent (or for hosts that can
+// never pair, see hookAttributedTarget): the sessionID rides in the frame
+// payload, so any connected eye of the agent can serve it.
+func (s *Server) agentAttributedTarget(agent string) *conn {
+	if agent == "" {
+		return nil
+	}
+	s.mu.RLock()
+	conns := make([]*conn, 0, len(s.active[agent]))
+	for _, c := range s.active[agent] {
+		if c.register != nil {
+			conns = append(conns, c)
+		}
+	}
+	s.mu.RUnlock()
+	candidates := make([]eyeconnect.EyeCandidate, 0, len(conns))
+	for _, c := range conns {
+		candidates = append(candidates, eyeconnect.EyeCandidate{
+			Agent:    c.agent,
+			EyeID:    summaryEyeID(c.register),
+			Selected: s.isSelectedConn(c),
+			Online:   s.isConnected(c),
+		})
+	}
+	picked := eyeconnect.PickHookAttributedTarget(agent, candidates)
+	if picked == nil {
+		return nil
+	}
+	for _, c := range conns {
+		if summaryEyeID(c.register) == picked.EyeID {
+			return c
+		}
+	}
+	return nil
+}
+
 // hookAttributedTarget implements the eyeconnect.TypeHookAttributed method
 // (see center/internal/eyeconnect/hook_attributed.go): routes a session that
 // can never pair to a connected eye of its hook-recorded agent. chatgpt's
@@ -1368,6 +1421,17 @@ func (s *Server) SendToPairedEye(sessionID, frameType string, payload any) error
 // cleared it) is migrated instead, so interactions keep flowing after a
 // switch.
 func (s *Server) resolveSendTarget(sessionID string) *conn {
+	sessionAgent := s.sessionAgentFor(sessionID)
+	// Pair-mode switch OFF for this agent: no pairing is in play, so route by
+	// the session's attributed agent to any live eye of that agent (same
+	// semantics as hook-attributed routing but applied to every agent). This
+	// keeps reminders/messages flowing when the user chose not to pair.
+	if sessionAgent != "" && !s.pairingEnabledFor(sessionAgent) {
+		if t := s.agentAttributedTarget(sessionAgent); t != nil {
+			return t
+		}
+		return nil
+	}
 	paired := s.getPairedEye(sessionID)
 	if paired != nil && s.isConnected(paired) && s.isSelectedConn(paired) {
 		return paired
@@ -1681,6 +1745,7 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 		return false
 	}
 	now := s.now()
+	paired := s.pairingEnabledFor(c.agent)
 	s.pairedEyeMu.Lock()
 	state := s.pairedEyeStates[sessionID]
 	if state == nil {
@@ -1694,6 +1759,14 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 	state.latestByEye[c] = event
 	if _, ok := state.firstSeenByEye[c]; !ok {
 		state.firstSeenByEye[c] = now
+	}
+	if !paired {
+		// Pairing is disabled for this agent: keep the observation (routing
+		// can still fall back to the session's attributed agent) but never
+		// claim a session↔eye pairing, so the UI has no pairing to show and
+		// delivery uses the agent-attribution fallback.
+		s.pairedEyeMu.Unlock()
+		return true
 	}
 	if state.pairedEye == nil {
 		state.pairedEye = c
@@ -1710,6 +1783,16 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 	}
 	s.pairedEyeMu.Unlock()
 	return isPairedEye
+}
+
+// pairingEnabledFor consults the configured per-agent pair-mode switch. Nil
+// config (legacy) and hosts whose connection method cannot pair at all always
+// fall back to "enabled" so existing behaviour is never broken.
+func (s *Server) pairingEnabledFor(agent string) bool {
+	if s.cfg.PairingEnabled == nil {
+		return true
+	}
+	return s.cfg.PairingEnabled(agent)
 }
 
 // setDir records the workspace directory a session belongs to (from the latest
@@ -1749,6 +1832,11 @@ func (s *Server) SetSessionAgent(sessionID, agent string) {
 // paired eye unset so callers may use their legacy metadata fallback.
 func (s *Server) BindSessionSource(sessionID, agent string, source protocol.HookSource) bool {
 	if sessionID == "" || agent == "" || !source.IsComplete() {
+		return false
+	}
+	// Pair-mode switch OFF: do not establish hook-source pairings for this
+	// agent either; the session keeps agent-attribution routing only.
+	if !s.pairingEnabledFor(agent) {
 		return false
 	}
 	if protocol.DeriveEyeID(protocol.EyeIdentity{

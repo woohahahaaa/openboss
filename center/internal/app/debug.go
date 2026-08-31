@@ -21,6 +21,7 @@ import (
 // server's mux:
 //
 //	GET  /api/debug/events?limit=N&class=...&agent=...&sessionID=... -> {"events":[...]}
+//	GET  /api/debug/history?before=N&limit=M                         -> {"events":[...],"hasMore":bool}
 //	DELETE /api/debug/events                                         -> {"ok":true}
 //	WS    /api/debug/stream                                          -> one DebugEvent JSON per message
 func registerDebugHandlers(ws *wsserver.Server, l *debuglog.Log) {
@@ -49,8 +50,41 @@ func registerDebugHandlers(ws *wsserver.Server, l *debuglog.Log) {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
 	})
+	// history pages the persisted JSONL file directly (newest first,
+	// id < before, exclusive) so the console can lazy-load beyond the
+	// in-memory ring's newest-3000 window.
+	ws.RegisterHandler("/api/debug/history", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		limit := 200
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		if limit > maxHistoryPage {
+			limit = maxHistoryPage
+		}
+		var before int64
+		if raw := r.URL.Query().Get("before"); raw != "" {
+			if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 {
+				before = n
+			}
+		}
+		events, hasMore := l.PageFromDisk(before, limit)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"events":  events,
+			"hasMore": hasMore,
+		})
+	})
 	ws.RegisterHandler("/api/debug/stream", debugStreamHandler(l))
 }
+
+// maxHistoryPage caps one /api/debug/history response.
+const maxHistoryPage = 1000
 
 // debugStreamHandler upgrades /api/debug/stream to a WebSocket that pushes
 // one DebugEvent JSON object per message. Capture is permanent, so the

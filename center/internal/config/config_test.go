@@ -167,11 +167,47 @@ func TestLoadFromMissingFileReturnsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	if cfg != Defaults() {
+	if !reflect.DeepEqual(cfg, Defaults()) {
 		t.Fatalf("LoadFrom returned %+v, want Defaults()", cfg)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("LoadFrom auto-created the config file at %q; want no file", path)
+	}
+}
+
+// TestPairingEnabledRoundTripPersistsPerAgent verifies the per-agent pair-mode
+// switch survives save→load and sits at off for unknown agents.
+func TestPairingEnabledRoundTripPersistsPerAgent(t *testing.T) {
+	path := t.TempDir() + "/config.json"
+	cfg := Defaults()
+	cfg.PairingEnabled = map[string]bool{"opencode": true, "workbuddy": false}
+	if err := SaveTo(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadFrom(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.PairingEnabledFor("opencode") {
+		t.Error("opencode pairing should be enabled after round-trip")
+	}
+	if got.PairingEnabledFor("workbuddy") {
+		t.Error("workbuddy pairing should stay disabled after round-trip")
+	}
+	if got.PairingEnabledFor("unknown") {
+		t.Error("unknown agent pairing must default to off")
+	}
+}
+
+// TestPairingEnabledDefaultOff verifies default config has pairing disabled
+// for every agent.
+func TestPairingEnabledDefaultOff(t *testing.T) {
+	d := Defaults()
+	if d.PairingEnabledFor("opencode") {
+		t.Error("default config must not enable pairing")
+	}
+	if len(d.PairingEnabled) != 0 {
+		t.Errorf("default config pairingEnabled = %v, want empty", d.PairingEnabled)
 	}
 }
 
@@ -218,11 +254,10 @@ func TestSaveDefaultsWritesEmptyOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	if got != Defaults() {
+	if !reflect.DeepEqual(got, Defaults()) {
 		t.Fatalf("round-trip = %+v, want Defaults()", got)
 	}
 }
-
 
 // countVerb returns the number of occurrences of sub in s.
 func countVerb(s, sub string) int {

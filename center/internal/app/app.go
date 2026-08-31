@@ -87,6 +87,7 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/codexhooks"
 	"github.com/woohahahaaa/wogo/center/internal/config"
 	"github.com/woohahahaaa/wogo/center/internal/debuglog"
+	"github.com/woohahahaaa/wogo/center/internal/eyeconnect"
 	"github.com/woohahahaaa/wogo/center/internal/installer"
 	"github.com/woohahahaaa/wogo/center/internal/lock"
 	"github.com/woohahahaaa/wogo/center/internal/monitor"
@@ -353,6 +354,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		Policy:                   pp,
 		SessionEyePairTimeoutSec: cfg.SessionEyePairTimeoutSec,
 		EyeIdleEvictionSec:       cfg.EyeDisplayRetentionSec,
+		PairingEnabled:           cfg.PairingEnabledFor,
 		DebugLog:                 dl,
 		Logger:                   logf,
 		OnRegister: func(p protocol.RegisterPayload) {
@@ -714,13 +716,15 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				"reminderText":       cfg.ReminderText,
 				"progressReportText": cfg.ProgressReportText,
 				"agentMdText":        cfg.AgentMdText,
+				"pairingEnabled":     pairMap(cfg.PairingEnabled),
 			})
 		case http.MethodPost:
 			var req struct {
-				Values             map[string]int `json:"values"`
-				ReminderText       *string        `json:"reminderText"`
-				ProgressReportText *string        `json:"progressReportText"`
-				AgentMdText        *string        `json:"agentMdText"`
+				Values             map[string]int  `json:"values"`
+				ReminderText       *string         `json:"reminderText"`
+				ProgressReportText *string         `json:"progressReportText"`
+				AgentMdText        *string         `json:"agentMdText"`
+				PairingEnabled     map[string]bool `json:"pairingEnabled"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				http.Error(w, "bad body", http.StatusBadRequest)
@@ -759,6 +763,18 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			if req.AgentMdText != nil {
 				cfg.AgentMdText = *req.AgentMdText
+			}
+			if req.PairingEnabled != nil {
+				if cfg.PairingEnabled == nil {
+					cfg.PairingEnabled = make(map[string]bool)
+				}
+				for agent, enabled := range req.PairingEnabled {
+					if eyeconnect.TypeForAgent(agent) == eyeconnect.TypeHookAttributed {
+						// Hosts that can never pair silently ignore the flag.
+						continue
+					}
+					cfg.PairingEnabled[agent] = enabled
+				}
 			}
 			if err := config.Save(cfg); err != nil {
 				http.Error(w, "save: "+err.Error(), http.StatusInternalServerError)
@@ -1612,13 +1628,20 @@ func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string
 	if cfg, err := config.Load(); err == nil {
 		expectedHash = expectedAgentMdHash(cfg.AgentMdText)
 	}
+	pairingEnabled := false
+	pairingSupported := eyeconnect.TypeForAgent(agent) != eyeconnect.TypeHookAttributed
+	if cfg, err := config.Load(); err == nil {
+		pairingEnabled = cfg.PairingEnabledFor(agent)
+	}
 	return map[string]any{
 		"agent": agent, "processes": ws.ActiveProcesses(agent), "selectedPID": selPID,
 		"selectedLocation": selectedLocation, "selectedEyes": selectedEyes,
 		"eyes": ws.ActiveEyesForAgent(agent), "eyeSessions": ws.PairedSessionsForAgent(agent), "groups": groups,
 		"versions": versions, "snapshot": sh.SnapshotForAgent(agent),
-		"agentMd": amd.get(agent).view(expectedHash),
-		"added":   reg.Has(agent),
+		"agentMd":          amd.get(agent).view(expectedHash),
+		"added":            reg.Has(agent),
+		"pairingEnabled":   pairingEnabled,
+		"pairingSupported": pairingSupported,
 	}
 }
 
@@ -1651,6 +1674,15 @@ func registerSelectHandler(ws *wsserver.Server) {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
+}
+
+// pairMap normalises a possibly-nil pairing-enabled map to an empty map so
+// the JSON response is always an object, never null.
+func pairMap(m map[string]bool) map[string]bool {
+	if m == nil {
+		return map[string]bool{}
+	}
+	return m
 }
 
 // errPump drains the errCh into a no-op loop; it keeps the writer side from

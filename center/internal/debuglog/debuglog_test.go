@@ -339,6 +339,78 @@ func TestDiskPersistence_reloadsAreTolerantToBadLines(t *testing.T) {
 	}
 }
 
+// TestPageFromDisk_pagesFileBackwards pins the lazy-load contract the debug
+// console UI depends on: pages are read straight from the backing JSONL file
+// (newest first, id < before, exclusive), hasMore reports whether older
+// events remain, and the final page reaches the first line of the file.
+func TestPageFromDisk_pagesFileBackwards(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "debug.log.jsonl")
+	l := New(path)
+	const n = 25
+	for i := 1; i <= n; i++ {
+		l.Append(DebugEvent{Event: fmt.Sprintf("e%02d", i)})
+	}
+	if err := l.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	page1, hasMore := l.PageFromDisk(0, 10)
+	if !hasMore || len(page1) != 10 {
+		t.Fatalf("page1 = %d events hasMore=%v, want 10/true", len(page1), hasMore)
+	}
+	if page1[0].ID != n || page1[9].ID != n-9 {
+		t.Fatalf("page1 ids = %d..%d, want %d..%d", page1[0].ID, page1[9].ID, n, n-9)
+	}
+
+	page2, hasMore2 := l.PageFromDisk(page1[9].ID, 10)
+	if !hasMore2 || len(page2) != 10 {
+		t.Fatalf("page2 = %d events hasMore=%v, want 10/true", len(page2), hasMore2)
+	}
+	if page2[0].ID != n-10 || page2[9].ID != n-19 {
+		t.Fatalf("page2 ids = %d..%d, want %d..%d", page2[0].ID, page2[9].ID, n-10, n-19)
+	}
+
+	page3, hasMore3 := l.PageFromDisk(page2[9].ID, 10)
+	if hasMore3 || len(page3) != 5 {
+		t.Fatalf("page3 = %d events hasMore=%v, want 5/false", len(page3), hasMore3)
+	}
+	if page3[0].ID != 5 || page3[4].ID != 1 {
+		t.Fatalf("page3 ids = %d..%d, want 5..1", page3[0].ID, page3[4].ID)
+	}
+}
+
+// TestPageFromDisk_inMemoryFallbackAndBadLines pins that an in-memory-only
+// log (no backing file) pages from the ring, and malformed lines in the file
+// are skipped instead of breaking the page.
+func TestPageFromDisk_inMemoryFallbackAndBadLines(t *testing.T) {
+	mem := New("")
+	mem.Append(DebugEvent{Event: "a"})
+	mem.Append(DebugEvent{Event: "b"})
+	mem.Append(DebugEvent{Event: "c"})
+	page, hasMore := mem.PageFromDisk(0, 2)
+	if !hasMore || len(page) != 2 || page[0].Event != "c" || page[1].Event != "b" {
+		t.Fatalf("in-memory page = %+v hasMore=%v, want [c b]/true", page, hasMore)
+	}
+	page2, hasMore2 := mem.PageFromDisk(page[1].ID, 2)
+	if hasMore2 || len(page2) != 1 || page2[0].Event != "a" {
+		t.Fatalf("in-memory page2 = %+v hasMore=%v, want [a]/false", page2, hasMore2)
+	}
+
+	path := filepath.Join(t.TempDir(), "debug.log.jsonl")
+	body := `{"id":1,"class":"protocol","event":"a"}` + "\n" +
+		"this is not json" + "\n" +
+		`{"id":2,"class":"protocol","event":"b"}` + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l := New(path)
+	defer l.Close()
+	filePage, fileHasMore := l.PageFromDisk(0, 10)
+	if fileHasMore || len(filePage) != 2 || filePage[0].ID != 2 || filePage[1].ID != 1 {
+		t.Fatalf("file page = %+v hasMore=%v, want ids [2 1]/false", filePage, fileHasMore)
+	}
+}
+
 // TestClear_truncatesFileAndMemory pins that Clear wipes both the in-memory
 // ring and the on-disk file so a later List returns empty even across
 // restarts, and that persistence stays active afterwards.
