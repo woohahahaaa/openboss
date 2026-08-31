@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/woohahahaaa/wogo/center/internal/agentregistry"
+	"github.com/woohahahaaa/wogo/center/internal/eyeconnect"
 	"github.com/woohahahaaa/wogo/center/internal/installer"
 	"github.com/woohahahaaa/wogo/center/internal/wsserver"
 )

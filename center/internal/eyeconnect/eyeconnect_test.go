@@ -4,15 +4,31 @@ import "testing"
 
 func TestTypeForAgentClassifiesByHost(t *testing.T) {
 	cases := map[string]Type{
-		"opencode": TypePaired,
-		"openclaw": TypePaired,
+		"opencode":  TypePaired,
+		"openclaw":  TypePaired,
 		"workbuddy": TypePaired,
-		"chatgpt":  TypeHookAttributed,
-		"unknown":  TypePaired,
+		"chatgpt":   TypeHookAttributed,
+		"unknown":   TypePaired,
 	}
 	for agent, want := range cases {
 		if got := TypeForAgent(agent); got != want {
 			t.Errorf("TypeForAgent(%q) = %q, want %q", agent, got, want)
+		}
+	}
+}
+
+// TestSupportsPairingWhitelist pins the product-level pair-mode whitelist:
+// only opencode and openclaw may enable pairing; workbuddy and chatgpt are
+// always "not supported" in the UI regardless of their engineering roadmap.
+func TestSupportsPairingWhitelist(t *testing.T) {
+	for _, agent := range []string{"opencode", "openclaw"} {
+		if !SupportsPairing(agent) {
+			t.Errorf("SupportsPairing(%q) = false, want true", agent)
+		}
+	}
+	for _, agent := range []string{"workbuddy", "chatgpt", "unknown"} {
+		if SupportsPairing(agent) {
+			t.Errorf("SupportsPairing(%q) = true, want false", agent)
 		}
 	}
 }

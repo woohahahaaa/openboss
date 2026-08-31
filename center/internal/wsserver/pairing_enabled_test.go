@@ -44,6 +44,10 @@ func TestPairingDisabled_observationDoesNotPair(t *testing.T) {
 	if shot := summaryByEyeIDUnsafe(s.PairedSessionsForAgent("opencode")); shot {
 		t.Fatalf("PairedSessionsForAgent should expose no pairing when disabled")
 	}
+	// Minimal routing attribution is kept so delivery can still find an eye.
+	if got := s.sessionAgentFor("S1"); got != "opencode" {
+		t.Fatalf("sessionAgent = %q, want opencode (attribution kept)", got)
+	}
 }
 
 // TestPairingDisabled_routeByAttributedAgent asserts that with pairing off,

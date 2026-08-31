@@ -349,12 +349,27 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// (the server has not started), so the nil guard is purely defensive.
 	var evaluateSession func(sessionID string)
 	var ws *wsserver.Server
+	// pairModeActive reports whether pairing is BOTH requested in config AND
+	// actually ready at runtime (agent on the pairing whitelist + at least one
+	// compatible registered eye). An enable intent that cannot activate (e.g.
+	// the installed plugin is an older build that never registers) degrades to
+	// non-pairing operation — Center then routes by agent attribution and the
+	// UI shows "配对模式开启失败".
+	pairModeActive := func(agent string) bool {
+		if !eyeconnect.SupportsPairing(agent) {
+			return false
+		}
+		if !cfg.PairingEnabledFor(agent) {
+			return false
+		}
+		return ws != nil && ws.PairingReady(agent)
+	}
 	ws = wsserver.New(wsserver.Config{
 		Port:                     listenPort,
 		Policy:                   pp,
 		SessionEyePairTimeoutSec: cfg.SessionEyePairTimeoutSec,
 		EyeIdleEvictionSec:       cfg.EyeDisplayRetentionSec,
-		PairingEnabled:           cfg.PairingEnabledFor,
+		PairingEnabled:           pairModeActive,
 		DebugLog:                 dl,
 		Logger:                   logf,
 		OnRegister: func(p protocol.RegisterPayload) {
@@ -769,8 +784,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 					cfg.PairingEnabled = make(map[string]bool)
 				}
 				for agent, enabled := range req.PairingEnabled {
-					if eyeconnect.TypeForAgent(agent) == eyeconnect.TypeHookAttributed {
-						// Hosts that can never pair silently ignore the flag.
+					if !eyeconnect.SupportsPairing(agent) {
+						// Hosts whose pair-mode switch is not offered (workbuddy,
+						// chatgpt, …) silently ignore the flag.
 						continue
 					}
 					cfg.PairingEnabled[agent] = enabled
@@ -1628,11 +1644,16 @@ func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string
 	if cfg, err := config.Load(); err == nil {
 		expectedHash = expectedAgentMdHash(cfg.AgentMdText)
 	}
-	pairingEnabled := false
-	pairingSupported := eyeconnect.TypeForAgent(agent) != eyeconnect.TypeHookAttributed
+	pairingRequested := false
+	pairingSupported := eyeconnect.SupportsPairing(agent)
 	if cfg, err := config.Load(); err == nil {
-		pairingEnabled = cfg.PairingEnabledFor(agent)
+		pairingRequested = cfg.PairingEnabledFor(agent)
 	}
+	// Pairing is ACTIVE only when requested AND ready (whitelisted agent with
+	// at least one compatible registered eye). When requested but not ready the
+	// UI shows "配对模式开启失败" and Center runs the agent in non-pairing
+	// (agent-attribution) mode — see pairModeActive in run().
+	pairingEnabled := pairingRequested && pairingSupported && ws.PairingReady(agent)
 	return map[string]any{
 		"agent": agent, "processes": ws.ActiveProcesses(agent), "selectedPID": selPID,
 		"selectedLocation": selectedLocation, "selectedEyes": selectedEyes,
@@ -1640,6 +1661,7 @@ func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string
 		"versions": versions, "snapshot": sh.SnapshotForAgent(agent),
 		"agentMd":          amd.get(agent).view(expectedHash),
 		"added":            reg.Has(agent),
+		"pairingRequested": pairingRequested,
 		"pairingEnabled":   pairingEnabled,
 		"pairingSupported": pairingSupported,
 	}

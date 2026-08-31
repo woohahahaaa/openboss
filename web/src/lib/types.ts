@@ -144,6 +144,9 @@ export interface AgentEntry {
     /** True when pairing mode is enabled for this agent (Center routes by
      *  session↔eye pairing). Default off; see Center config pairingEnabled. */
     pairingEnabled?: boolean;
+    /** True when the user requested pairing (config switch on) but it failed
+     *  to activate at runtime — the UI shows "配对模式开启失败". */
+    pairingRequested?: boolean;
     /** Whether this host supports pairing at all (chatgpt cannot pair). */
     pairingSupported?: boolean;
 }
@@ -211,6 +214,8 @@ export interface AgentInfo {
     added?: boolean;
     /** Pair-mode switch state. */
     pairingEnabled?: boolean;
+    /** Whether the user requested pairing (may still be failing). */
+    pairingRequested?: boolean;
     /** Whether this host can pair at all. */
     pairingSupported?: boolean;
 }

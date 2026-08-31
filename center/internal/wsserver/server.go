@@ -694,6 +694,16 @@ func (s *Server) ActiveEyesForAgent(agent string) []EyeSummary {
 	return out
 }
 
+// PairingReady reports whether the agent currently has at least one
+// registered, connected eye that is eligible to pair. Registration already
+// enforces the plugin policy (name + min-compatible version), so a registered
+// eye is by definition compatible. When the agent is running an older plugin
+// that never registers, this returns false and the pair-mode switch's
+// "enable" intent degrades to non-pairing operation.
+func (s *Server) PairingReady(agent string) bool {
+	return len(s.ActiveEyesForAgent(agent)) > 0
+}
+
 // PairedEyeCount returns the number of currently connected eyes for agent
 // that are the recorded routing peer of at least one session. This is
 // deliberately different from the selected-process count: a selected eye may
@@ -1425,10 +1435,13 @@ func (s *Server) resolveSendTarget(sessionID string) *conn {
 	// Pair-mode switch OFF for this agent: no pairing is in play, so route by
 	// the session's attributed agent to any live eye of that agent (same
 	// semantics as hook-attributed routing but applied to every agent). This
-	// keeps reminders/messages flowing when the user chose not to pair.
-	if sessionAgent != "" && !s.pairingEnabledFor(sessionAgent) {
-		if t := s.agentAttributedTarget(sessionAgent); t != nil {
-			return t
+	// keeps reminders/messages flowing when the user chose not to pair, and
+	// never consults a remembered "last paired eye".
+	if !s.pairingEnabledFor(sessionAgent) {
+		if sessionAgent != "" {
+			if t := s.agentAttributedTarget(sessionAgent); t != nil {
+				return t
+			}
 		}
 		return nil
 	}
@@ -1744,8 +1757,18 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 	if sessionID == "" || c == nil {
 		return false
 	}
+	// Pairing is disabled for this agent: the session is treated as always
+	// freshly-unpaired. Only the minimal routing attribution (which agent
+	// reported the session) is recorded — never a paired eye, never a last
+	// pair, never an observation-history entry. The event is accepted so
+	// normal activity handling proceeds; delivery uses agent attribution.
+	if !s.pairingEnabledFor(c.agent) {
+		s.pairedEyeMu.Lock()
+		s.sessionAgent[sessionID] = c.agent
+		s.pairedEyeMu.Unlock()
+		return true
+	}
 	now := s.now()
-	paired := s.pairingEnabledFor(c.agent)
 	s.pairedEyeMu.Lock()
 	state := s.pairedEyeStates[sessionID]
 	if state == nil {
@@ -1759,14 +1782,6 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 	state.latestByEye[c] = event
 	if _, ok := state.firstSeenByEye[c]; !ok {
 		state.firstSeenByEye[c] = now
-	}
-	if !paired {
-		// Pairing is disabled for this agent: keep the observation (routing
-		// can still fall back to the session's attributed agent) but never
-		// claim a session↔eye pairing, so the UI has no pairing to show and
-		// delivery uses the agent-attribution fallback.
-		s.pairedEyeMu.Unlock()
-		return true
 	}
 	if state.pairedEye == nil {
 		state.pairedEye = c
