@@ -253,6 +253,17 @@ function userMessageID(event) {
     return;
   return stringOrUndefined(info.id);
 }
+function modelFromEvent(event) {
+  const info = asRecord(event.properties?.info);
+  const modelInfo = asRecord(info?.model);
+  if (modelInfo === undefined)
+    return;
+  if (typeof modelInfo.providerID !== "string" || modelInfo.providerID.length === 0)
+    return;
+  if (typeof modelInfo.modelID !== "string" || modelInfo.modelID.length === 0)
+    return;
+  return `${modelInfo.providerID}/${modelInfo.modelID}`;
+}
 function makeEventHook(deps) {
   const { send, suppressor, directory, getSession, reminderTracker } = deps;
   const withDir = (payload) => ({
@@ -262,6 +273,7 @@ function makeEventHook(deps) {
   const chainCache = new Map;
   const stopSourceBySession = new Map;
   const sessionNameCache = new Map;
+  const sessionModelCache = new Map;
   const attachName = async (p) => {
     const cached = sessionNameCache.get(p.sessionID);
     if (cached !== undefined) {
@@ -281,6 +293,32 @@ function makeEventHook(deps) {
     sessionNameCache.set(p.sessionID, name);
     if (name !== "")
       p.sessionName = name;
+    return p;
+  };
+  const attachModel = async (p, fromEvent) => {
+    if (fromEvent !== undefined && fromEvent !== "") {
+      sessionModelCache.set(p.sessionID, fromEvent);
+      p.model = fromEvent;
+      return p;
+    }
+    const cached = sessionModelCache.get(p.sessionID);
+    if (cached !== undefined) {
+      if (cached !== "")
+        p.model = cached;
+      return p;
+    }
+    let model = "";
+    if (getSession !== undefined) {
+      try {
+        const sess = await getSession(p.sessionID);
+        model = typeof sess?.model === "string" && sess.model.length > 0 ? sess.model : "";
+      } catch {
+        model = "";
+      }
+    }
+    sessionModelCache.set(p.sessionID, model);
+    if (model !== "")
+      p.model = model;
     return p;
   };
   return async ({ event }) => {
@@ -323,11 +361,9 @@ function makeEventHook(deps) {
           suppressor.suppress(payload.sessionID);
         }
         const ancestors = payload.ancestors;
-        send({
-          type: FRAME.EventActive,
-          ts,
-          payload: ancestors === undefined ? { sessionID: payload.sessionID, directory } : { sessionID: payload.sessionID, ancestors, directory }
-        });
+        const commandActive = ancestors === undefined ? { sessionID: payload.sessionID, directory } : { sessionID: payload.sessionID, ancestors, directory };
+        await attachModel(commandActive, modelFromEvent(rawEvent));
+        send({ type: FRAME.EventActive, ts, payload: commandActive });
         send({ type: FRAME.EventCommand, ts, payload });
         return;
       }
@@ -342,7 +378,9 @@ function makeEventHook(deps) {
       }
       let outPayload = payload;
       if (action.kind === "active") {
-        outPayload = await attachName(payload);
+        const active = payload;
+        outPayload = await attachName(active);
+        outPayload = await attachModel(active, modelFromEvent(rawEvent));
       } else if (action.kind === "sessionInfo") {
         const info = payload;
         if (info.title !== undefined)
@@ -2331,7 +2369,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.3";
+var EYE_VERSION = "0.1.4";
 
 // src/openboss-EYE.ts
 var DEFAULT_CENTER_PORT = 18799;
@@ -2393,34 +2431,7 @@ async function OpenBossEyePlugin(input) {
   const guideDir = entryDirOf(import.meta.url);
   const bossTool = {
     description: resolveToolGuide(guideDir),
-    args: {
-      type: "object",
-      properties: {
-        action: {
-          type: "string",
-          enum: ["stop", "progress", "quiet"],
-          description: 'What to do: "stop" (session finished/blocked on user input), ' + '"progress" (report your progress estimate), "quiet" (set the quiet threshold).'
-        },
-        minutes: {
-          type: "integer",
-          minimum: 1,
-          maximum: 1440,
-          description: 'Quiet threshold in minutes (action "quiet"; a bare {minutes} call is also accepted).'
-        },
-        progressPercent: {
-          type: "number",
-          minimum: 0,
-          maximum: 100,
-          description: 'Own completion estimate 0..100 (action "progress").'
-        },
-        remainingSeconds: {
-          type: "number",
-          minimum: 0,
-          description: 'Own remaining-time estimate in seconds (action "progress").'
-        }
-      },
-      required: []
-    },
+    args: {},
     async execute(rawArgs, ctx) {
       const result = await executeBossUnified(rawArgs, {
         send,

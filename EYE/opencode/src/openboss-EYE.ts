@@ -132,36 +132,11 @@ export default async function OpenBossEyePlugin(
   const guideDir = entryDirOf(import.meta.url);
   const bossTool = {
     description: resolveToolGuide(guideDir),
-    args: {
-      type: "object",
-      properties: {
-        action: {
-          type: "string",
-          enum: ["stop", "progress", "quiet"],
-          description:
-            'What to do: "stop" (session finished/blocked on user input), ' +
-            '"progress" (report your progress estimate), "quiet" (set the quiet threshold).',
-        },
-        minutes: {
-          type: "integer",
-          minimum: 1,
-          maximum: 1440,
-          description: 'Quiet threshold in minutes (action "quiet"; a bare {minutes} call is also accepted).',
-        },
-        progressPercent: {
-          type: "number",
-          minimum: 0,
-          maximum: 100,
-          description: 'Own completion estimate 0..100 (action "progress").',
-        },
-        remainingSeconds: {
-          type: "number",
-          minimum: 0,
-          description: 'Own remaining-time estimate in seconds (action "progress").',
-        },
-      },
-      required: [],
-    },
+    // NOTE: args must stay the empty pass-through (same as the pre-merge
+    // tools). A JSON-schema object here breaks opencode's arg plumbing and
+    // the tool receives {} — the runtime parse in executeBossUnified enforces
+    // the real contract anyway, and the description teaches it.
+    args: {},
     async execute(rawArgs: BossArgs, ctx: BossToolContext) {
       const result = await executeBossUnified(rawArgs, {
         send,

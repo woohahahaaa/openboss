@@ -349,10 +349,12 @@ const registration = createEyeRegistrationIdentity(pairByHost());
   }
 
   // Watch for new sessions started after the MCP child spawned: scan the
-  // same list every 20s and subscribe to anything we don't already track.
+  // same list every 3s and subscribe to anything we don't already track.
   // Cheap (a single listSessions call) and bounded by the disk scan
-  // already done inside get-session-info.
-  const pollIntervalMs = 20_000;
+  // already done inside get-session-info. 3s (was 20s) keeps the worst-case
+  // "new session invisible" window short; the replayed-history traffic of
+  // each reconnect is neutralized by the per-run event dedup in subscribeRun.
+  const pollIntervalMs = 3_000;
   const pollTimer = setInterval(() => {
     void discoverLatestActiveSession().then((candidate) => {
       if (candidate === undefined) return;
