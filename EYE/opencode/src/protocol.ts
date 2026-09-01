@@ -121,7 +121,7 @@ export interface ActivePayload {
   tool?: boolean;
   /** Invoked tool's name, when known, so Center can exempt the OpenBoss tools (boss/boss_stop/boss_progress) from reviving a stopped session. */
   toolName?: string;
-  /** Model of the session's most recent user message, so Center can refresh it from events instead of polling. Format "providerID/modelID". */
+  /** Model of the session's most recent user message, so Center can refresh it from events instead of polling. */
   model?: string;
 }
 

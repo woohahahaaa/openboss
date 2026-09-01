@@ -59,6 +59,11 @@ type Config struct {
 	// "host:port" address (e.g. "0.0.0.0:28003") instead of a loopback port.
 	// This lets the app expose the web front-end and /api beyond localhost.
 	ListenAddr string
+	// StateDir is the OpenBoss state directory (~/.openboss in production).
+	// When set, the session→agent attribution table is persisted here so
+	// agent-attribution routing survives a Center restart; empty disables
+	// persistence (tests and ephemeral servers).
+	StateDir string
 	// OnRegister fires after an eye completes registration.
 	OnRegister func(protocol.RegisterPayload)
 	// OnUnregister fires when an eye explicitly unregisters.
@@ -286,6 +291,11 @@ type Server struct {
 	// events or agent-native hooks), so frames can fall back to that agent's
 	// eyes when no paired eye or directory route exists.
 	sessionAgent    map[string]string
+	// sessionAgentPersisted mirrors sessionAgent up to what has been flushed
+	// to SessionAgentPath, so persistence only runs on new/changed attribution.
+	sessionAgentPersisted map[string]string
+	// stateDir is the persistence root ("" disables sessionAgent persistence).
+	stateDir string
 	pairedEyeStates map[string]*pairedEyeState
 	observationSeq  uint64
 	now             func() time.Time
@@ -335,10 +345,72 @@ func New(cfg Config) *Server {
 		sessionPairedEye: make(map[string]*conn),
 		sessionDir:       make(map[string]string),
 		sessionAgent:     make(map[string]string),
+		sessionAgentPersisted: make(map[string]string),
 		pairedEyeStates:  make(map[string]*pairedEyeState),
 		boundPrt:         cfg.Port,
 		now:              time.Now,
 	}
+}
+
+// sessionAgentsFile returns the persistence path under the state dir, or ""
+// when persistence is disabled.
+func (s *Server) sessionAgentsFile() string {
+	if s.stateDir == "" {
+		return ""
+	}
+	return filepath.Join(s.stateDir, "session-agents.json")
+}
+
+// loadSessionAgents restores the session→agent attribution table from disk
+// (if StateDir was configured). Called once during New.
+func loadSessionAgents(stateDir string) map[string]string {
+	out := make(map[string]string)
+	if stateDir == "" {
+		return out
+	}
+	raw, err := os.ReadFile(filepath.Join(stateDir, "session-agents.json"))
+	if err != nil {
+		return out
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return make(map[string]string)
+	}
+	return out
+}
+
+// persistSessionAgentsLocked flushes the attribution table to disk and marks
+// it persisted. Caller must hold pairedEyeMu. No-op when persistence is
+// disabled (StateDir empty) or the table is empty.
+func (s *Server) persistSessionAgentsLocked() {
+	path := s.sessionAgentsFile()
+	if path == "" || len(s.sessionAgent) == 0 {
+		return
+	}
+	data, err := json.MarshalIndent(s.sessionAgent, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err == nil {
+		_ = os.Rename(tmp, path)
+	}
+	for k, v := range s.sessionAgent {
+		s.sessionAgentPersisted[k] = v
+	}
+}
+
+// setSessionAgentLocked records agent attribution for a session, persisting
+// to disk only when the value is new or changed (avoids a write per activity
+// event). Caller must hold pairedEyeMu.
+func (s *Server) setSessionAgentLocked(sessionID, agent string) {
+	if sessionID == "" || agent == "" {
+		return
+	}
+	if s.sessionAgent[sessionID] == agent && s.sessionAgentPersisted[sessionID] == agent {
+		return
+	}
+	s.sessionAgent[sessionID] = agent
+	s.persistSessionAgentsLocked()
 }
 
 // RegisterHandler adds an HTTP handler (e.g. a TUI-client API route) to the
