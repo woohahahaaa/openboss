@@ -15,13 +15,14 @@ interface Row extends RawNode {
     depth: number;
 }
 
-// Presentation order for well-known sheet fields (mirrors
-// center/internal/sheet.Node field order, hostID beside agent). Any field
-// the backend adds later appears after these, in order of first occurrence.
+// Presentation order for well-known sheet fields: host → agent → sessionID
+// first, then the rest (mirrors center/internal/sheet.Node field order).
+// Any field the backend adds later appears after these, in order of first
+// occurrence.
 const BASE_ORDER = [
-    'sessionID',
-    'agent',
     'hostID',
+    'agent',
+    'sessionID',
     'sessionName',
     'model',
     'quietSeconds',
@@ -149,7 +150,7 @@ export function DebugTablePage() {
         document.title = 'Session Activity Sheet — OpenBoss';
     }, []);
 
-    const rows = useMemo(() => flattenAll(state), [state]);
+    const rows = useMemo(() => flattenAll(state ?? undefined), [state]);
     const columns = useMemo(() => deriveColumns(rows), [rows]);
     const sortKey = columns.includes(sort.key) ? sort.key : DEFAULT_SORT.key;
 
