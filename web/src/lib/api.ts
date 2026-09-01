@@ -17,6 +17,11 @@ export interface ConfigSnapshot {
     progressReportText: string;
     agentMdText?: string;
     pairingEnabled?: Record<string, boolean>;
+    toolGuideText?: string;
+    /** True when the guide text differs from the copy deployed at last install —
+     *  the installed plugins still teach the old tool description. */
+    toolGuideStale?: boolean;
+    toolGuideInstalledAt?: number;
 }
 
 export async function fetchConfig(): Promise<ConfigSnapshot | null> {
@@ -35,6 +40,7 @@ export async function saveConfig(
     progressReportText?: string,
     agentMdText?: string,
     pairingEnabled?: Record<string, boolean>,
+    toolGuideText?: string,
 ): Promise<string | null> {
     try {
         const body: Record<string, unknown> = {};
@@ -43,6 +49,7 @@ export async function saveConfig(
         if (progressReportText !== undefined) body.progressReportText = progressReportText;
         if (agentMdText !== undefined) body.agentMdText = agentMdText;
         if (pairingEnabled !== undefined) body.pairingEnabled = pairingEnabled;
+        if (toolGuideText !== undefined) body.toolGuideText = toolGuideText;
         const res = await fetch('/api/config', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -61,7 +68,7 @@ export async function saveConfig(
  * failure, so callers never need to throw.
  */
 export async function resetConfig(
-    scope: 'fields' | 'prompt' | 'progress' | 'agentmd' | 'all' = 'all',
+    scope: 'fields' | 'prompt' | 'progress' | 'agentmd' | 'toolguide' | 'all' = 'all',
 ): Promise<{ ok: boolean; message?: string }> {
     try {
         const res = await fetch('/api/config/reset', {

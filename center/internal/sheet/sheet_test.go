@@ -897,6 +897,50 @@ func TestUpsertActiveForRecordsAgent(t *testing.T) {
 	}
 }
 
+func TestUpsertActiveForHostRecordsHostAndKeepsFirst(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActiveForHost("opencode", "host-a", "s1", nil, 1000)
+	n, _ := s.Find("s1")
+	if n == nil || n.HostID != "host-a" {
+		t.Fatalf("host not recorded: %+v", n)
+	}
+	// A second report from another host must not overwrite the first host.
+	s.UpsertActiveForHost("opencode", "host-b", "s1", nil, 2000)
+	n, _ = s.Find("s1")
+	if n.HostID != "host-a" {
+		t.Fatalf("host overwritten: %+v", n)
+	}
+	// Ancestors created along the way also get the host.
+	s.UpsertActiveForHost("opencode", "host-a", "child", []string{"root"}, 3000)
+	r, _ := s.Find("root")
+	if r == nil || r.HostID != "host-a" {
+		t.Fatalf("ancestor host not recorded: %+v", r)
+	}
+	// The plain variant never stamps a host.
+	s.UpsertActiveFor("opencode", "s2", nil, 1000)
+	n2, _ := s.Find("s2")
+	if n2.HostID != "" {
+		t.Fatalf("plain upsert stamped host: %+v", n2)
+	}
+}
+
+func TestHostSurvivesSaveLoad(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActiveForHost("opencode", "host-a", "s1", nil, 1000)
+	path := t.TempDir() + "/sheet.json"
+	if err := s.Save(path); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	s2 := New(5, nil)
+	if err := s2.LoadInto(path); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	n, _ := s2.Find("s1")
+	if n == nil || n.HostID != "host-a" {
+		t.Fatalf("host lost across persist: %+v", n)
+	}
+}
+
 func TestUpsertActiveRevivesDeletedSession(t *testing.T) {
 	// Given — a session previously marked deleted (e.g. by another eye's
 	// reconcile) that the user is now actively using again.

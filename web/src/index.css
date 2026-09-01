@@ -3147,3 +3147,12 @@
 .wg-pairing-cell .wg-switch {
     margin: 0;
 }
+.wg-toolguide-stale {
+    margin: 0 0 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--destructive, #e5484d);
+    border-radius: 8px;
+    color: var(--destructive, #e5484d);
+    font-size: 13px;
+    line-height: 1.5;
+}

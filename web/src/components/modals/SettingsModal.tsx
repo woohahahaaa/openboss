@@ -368,14 +368,14 @@ function CenterPanel({
                             size="md"
                             variant="default"
                             width="full"
-                            title="Session Sheet：会话活动总表（新窗口）"
-                            ariaLabel="打开 Session Sheet"
+                            title="Session Activity Sheet：会话活动总表（新窗口）"
+                            ariaLabel="打开 Session Activity Sheet"
                             onClick={() => {
                                 window.open('/debug', '_blank', 'width=1400,height=900');
                             }}
                             icon={<Table2 size={16} strokeWidth={1.5} aria-hidden="true" />}
                         >
-                            Session Sheet
+                            Session Activity Sheet
                         </Button>
                         <span className="wg-center-hint">会话活动总表（新窗口）</span>
                     </div>
@@ -664,12 +664,13 @@ function HighlightedTextarea({
     );
 }
 
-type PromptTab = 'monitor' | 'progress' | 'agentmd';
+type PromptTab = 'monitor' | 'progress' | 'agentmd' | 'toolguide';
 
 const PROMPT_TABS: Array<{ id: PromptTab; label: string }> = [
     { id: 'monitor', label: '监工提示语' },
     { id: 'progress', label: '进度汇报提示语' },
     { id: 'agentmd', label: 'Agent.md 全局提示' },
+    { id: 'toolguide', label: 'Agent 侧 Tool 说明' },
 ];
 
 function PromptPanel({ state }: { state: CenterState | null }) {
@@ -678,6 +679,8 @@ function PromptPanel({ state }: { state: CenterState | null }) {
     const [text, setText] = useState<string | null>(null);
     const [progressText, setProgressText] = useState<string | null>(null);
     const [agentMdText, setAgentMdText] = useState<string | null>(null);
+    const [toolGuideText, setToolGuideText] = useState<string | null>(null);
+    const [toolGuideStale, setToolGuideStale] = useState(false);
     const [msg, setMsg] = useState('');
     const textLoadRequestRef = useRef(0);
     const commands = useMemo(
@@ -694,11 +697,14 @@ function PromptPanel({ state }: { state: CenterState | null }) {
             setText('');
             setProgressText('');
             setAgentMdText('');
+            setToolGuideText('');
             return;
         }
         setText(snap.reminderText ?? '');
         setProgressText(snap.progressReportText ?? '');
         setAgentMdText(snap.agentMdText ?? '');
+        setToolGuideText(snap.toolGuideText ?? '');
+        setToolGuideStale(snap.toolGuideStale ?? false);
     }, []);
 
     useEffect(() => {
@@ -706,7 +712,7 @@ function PromptPanel({ state }: { state: CenterState | null }) {
     }, [loadText]);
 
     const handleReset = async () => {
-        const scope = promptTab === 'monitor' ? 'prompt' : promptTab === 'progress' ? 'progress' : 'agentmd';
+        const scope = promptTab === 'monitor' ? 'prompt' : promptTab === 'progress' ? 'progress' : promptTab === 'agentmd' ? 'agentmd' : 'toolguide';
         const res = await resetConfig(scope);
         if (!res.ok) {
             push({ text: res.message ?? '恢复默认失败', kind: 'error' });
@@ -718,8 +724,8 @@ function PromptPanel({ state }: { state: CenterState | null }) {
     };
 
     const handleSave = async () => {
-        if (text === null || progressText === null || agentMdText === null) return;
-        const err = await saveConfig(undefined, text, progressText, agentMdText);
+        if (text === null || progressText === null || agentMdText === null || toolGuideText === null) return;
+        const err = await saveConfig(undefined, text, progressText, agentMdText, undefined, toolGuideText);
         setMsg(err ? `保存失败: ${err}` : '已保存（重启 center 后生效）');
         push({
             text: err ? `提示语保存失败：${err}` : '提示语已保存（重启 center 后生效）',
@@ -728,8 +734,15 @@ function PromptPanel({ state }: { state: CenterState | null }) {
     };
 
     const monitorTab = promptTab === 'monitor';
-    const value = monitorTab ? (text ?? '') : promptTab === 'progress' ? (progressText ?? '') : (agentMdText ?? '');
-    const ready = text !== null && progressText !== null && agentMdText !== null;
+    const toolGuideTab = promptTab === 'toolguide';
+    const value = monitorTab
+        ? (text ?? '')
+        : promptTab === 'progress'
+            ? (progressText ?? '')
+            : toolGuideTab
+                ? (toolGuideText ?? '')
+                : (agentMdText ?? '');
+    const ready = text !== null && progressText !== null && agentMdText !== null && toolGuideText !== null;
 
     const usedPlaceholders = PLACEHOLDERS.filter((p) => value.includes(p.code));
     // System commands are intentionally shown in full under every prompt tab
@@ -740,10 +753,16 @@ function PromptPanel({ state }: { state: CenterState | null }) {
     const systemCommands = commands;
 
     const progressTab = promptTab === 'progress';
-    const textareaId = monitorTab ? 'reminder-text' : progressTab ? 'progress-text' : 'agentmd-text';
+    const textareaId = monitorTab ? 'reminder-text' : progressTab ? 'progress-text' : toolGuideTab ? 'toolguide-text' : 'agentmd-text';
 
     return (
         <div>
+            {toolGuideTab && toolGuideStale && (
+                <div className="wg-toolguide-stale">
+                    Agent 侧 Tool 说明已修改，与已安装插件内的版本不一致——请重新安装各
+                    Agent 插件使新说明生效（安装完成后此提醒自动消失）。
+                </div>
+            )}
             <div className="wg-prompt-tabs">
                 {PROMPT_TABS.map((t) => (
                     <Button
@@ -761,7 +780,7 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                 <HighlightedTextarea
                     id={textareaId}
                     value={value}
-                    onChange={monitorTab ? setText : progressTab ? setProgressText : setAgentMdText}
+                    onChange={monitorTab ? setText : progressTab ? setProgressText : toolGuideTab ? setToolGuideText : setAgentMdText}
                     rows={12}
                     placeholder={ready ? '' : '加载中…'}
                     disabled={!ready}
@@ -772,6 +791,8 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                         '每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义。系统命令（如 boss_stop）会自动以标签样式高亮，便于检查拼写。'
                     ) : progressTab ? (
                         '主会话距上次 boss_progress 汇报超过设定间隔时，Center 按此文案向会话注入进度提醒。变量如 %min 会被替换为实际分钟数。系统命令会自动以标签样式高亮。'
+                    ) : toolGuideTab ? (
+                        '这份文案是 Agent 侧 boss 工具的说明（含参数契约）。保存后 Center 会在下次安装插件时把它写到各插件目录的 tool-guide.md，插件启动时读取作为工具说明——修改后需要重新安装 Agent 插件才会生效。'
                     ) : (
                         '这份文案会在插件安装时，以及点击侧边栏红色修复图标时，被写入各 Agent 的 AGENTS.md 文件顶部，位于 [openboss]:start / [openboss]:end 指纹之间，让会话一开始 Agent 就知道 OpenBoss 的作用。修改这里保存后，可在侧边栏重新推送。'
                     )}

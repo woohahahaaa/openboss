@@ -49,7 +49,7 @@ function writeAtomic(path, content) {
 }
 
 // src/openboss-EYE.ts
-import { readFileSync as readFileSync5 } from "node:fs";
+import { readFileSync as readFileSync6 } from "node:fs";
 
 // src/chatgpt.ts
 import { execFile } from "node:child_process";
@@ -197,9 +197,6 @@ function getChatGPTHostContext() {
   return current;
 }
 
-// src/chatgpt-mcp.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
-
 // src/protocol.ts
 var FRAME = {
   Register: "register",
@@ -238,6 +235,51 @@ var FRAME = {
   OCAbort: "oc.abort"
 };
 
+// src/tools/boss-stop.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+var BOSS_STOP_DESCRIPTION = "Tell OpenBoss Center that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Center removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
+` + "如无法调用本工具，请在会话中单独发送一行 `boss_stop`（单独一行，前后无其他文字，插件也识别为停止；大小写不敏感）。";
+function buildBossStopPayload(sessionID, directory, worktree) {
+  return {
+    sessionID: sessionID.length > 0 ? sessionID : worktree ?? directory ?? "",
+    ...nonEmpty(directory) ? { directory } : {},
+    ...nonEmpty(worktree) ? { worktree } : {}
+  };
+}
+async function executeBossStop(request, suppressor, sessionID, directory, worktree) {
+  const payload = buildBossStopPayload(sessionID, directory, worktree);
+  const requestID = randomUUID2();
+  await requestWithRetry(request, {
+    type: FRAME.ToolBossStop,
+    id: requestID,
+    ts: Math.floor(Date.now() / 1000),
+    payload
+  }, FRAME.BossStopAck);
+  suppressor.suppress(payload.sessionID);
+}
+var MAX_STOP_TRIES = 4;
+var RETRY_BASE_MS = 500;
+async function requestWithRetry(request, env, responseType) {
+  let lastError;
+  for (let attempt = 0;attempt < MAX_STOP_TRIES; attempt++) {
+    try {
+      const ack = await request(env, responseType);
+      if (ack.type === FRAME.BossStopAck)
+        return;
+      lastError = new Error("Center did not acknowledge stop");
+    } catch (err) {
+      lastError = err;
+    }
+    if (attempt < MAX_STOP_TRIES - 1) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_BASE_MS * 2 ** attempt));
+    }
+  }
+  throw lastError instanceof Error ? new Error(`boss: Center unreachable (${lastError.message}); retry later or send a standalone line "boss_stop"`) : new Error("boss: Center unreachable");
+}
+function nonEmpty(v) {
+  return v !== undefined && v.length > 0;
+}
+
 // src/tools/boss-progress.ts
 var BOSS_PROGRESS_DESCRIPTION = "Report your own estimate of the current task's progress to OpenBoss " + "Center. Call this proactively while a long-running task is in progress, " + "roughly every few minutes or whenever the estimate changes materially. " + "Arguments: progressPercent (0..100, how complete the task is) and " + "remainingSeconds (your estimate of how much time is left); Center shows " + "both next to the session so the user sees live progress. If you only know " + "one of the two, send just that field — Center will show whichever piece " + "you supplied (percent without the projected middle band and countdown, or " + "countdown alone without the bar). For quick or simple projects that need " + "no progress tracking, omit both fields: nothing is displayed, and Center " + "will simply ask you again later whether an update is needed.";
 function parseBossProgressArgs(args) {
@@ -269,69 +311,177 @@ function buildBossProgressPayload(sessionID, progressPercent, remainingSeconds, 
     sessionID: sessionID.length > 0 ? sessionID : worktree ?? directory ?? "",
     ...progressPercent !== null ? { progressPercent } : {},
     ...remainingSeconds !== null ? { remainingSeconds } : {},
-    ...nonEmpty(directory) ? { directory } : {},
-    ...nonEmpty(worktree) ? { worktree } : {}
+    ...nonEmpty2(directory) ? { directory } : {},
+    ...nonEmpty2(worktree) ? { worktree } : {}
   };
 }
-function nonEmpty(v) {
+function nonEmpty2(v) {
   return v !== undefined && v.length > 0;
+}
+
+// src/tools/boss-unified.ts
+import { readFileSync as readFileSync3 } from "node:fs";
+import path from "node:path";
+var MIN_MINUTES = 1;
+var MAX_MINUTES = 1440;
+var BOSS_UNIFIED_DESCRIPTION_FALLBACK = "Single OpenBoss monitoring tool. Choose what to do with the `action` argument:\n" + '- action "stop": tell OpenBoss Center that this session (and any child sessions it spawned) are finished or blocked on user input. Center removes the session from the activity sheet; the per-session threshold override is preserved so the next rebuild uses the same value. Takes no other arguments. If you cannot call tools, sending a standalone line `boss_stop` (alone on its line, case-insensitive) in the conversation works as a fallback.\n' + `- action "progress": report your own estimate of the current task's progress to OpenBoss Center. Call this proactively while a long-running task is in progress, roughly every few minutes or whenever the estimate changes materially. Optional numeric arguments: progressPercent (0..100, how complete the task is) and remainingSeconds (how much time is left); send whichever you know — if you only know one, send just that field. For quick or simple projects that need no progress tracking, pass the action with neither field.
+` + '- action "quiet": set the OpenBoss quiet threshold (in minutes) for the current session. Accepts an integer in [1, 1440] via `minutes`. The override is persisted by Center and applied to the next quiet-window poll.\n' + "Arguments that do not belong to the chosen action are rejected with an error.";
+function resolveToolGuide(guideDir) {
+  if (guideDir === undefined || guideDir.length === 0)
+    return BOSS_UNIFIED_DESCRIPTION_FALLBACK;
+  try {
+    const text = readFileSync3(path.join(guideDir, "tool-guide.md"), "utf8").trim();
+    return text.length > 0 ? text : BOSS_UNIFIED_DESCRIPTION_FALLBACK;
+  } catch {
+    return BOSS_UNIFIED_DESCRIPTION_FALLBACK;
+  }
+}
+function parseBossUnifiedArgs(args) {
+  const hasMinutes = args["minutes"] !== undefined && args["minutes"] !== null;
+  const hasPercent = args["progressPercent"] !== undefined && args["progressPercent"] !== null;
+  const hasSeconds = args["remainingSeconds"] !== undefined && args["remainingSeconds"] !== null;
+  const rawAction = args["action"];
+  const action = typeof rawAction === "string" ? rawAction.trim().toLowerCase() : "";
+  if (action === "" && hasMinutes) {
+    return quietResult(args["minutes"]);
+  }
+  if (action === "" || action === "stop" || action === "progress" || action === "quiet") {
+    if (action === "") {
+      return {
+        ok: false,
+        reason: 'boss: pass action="stop" | "progress" | "quiet" ' + '(a bare {minutes} call is also accepted as "quiet")'
+      };
+    }
+    if (action === "stop") {
+      if (hasMinutes || hasPercent || hasSeconds) {
+        return { ok: false, reason: 'boss: action "stop" takes no other arguments' };
+      }
+      return { ok: true, kind: "stop" };
+    }
+    if (action === "progress") {
+      if (hasMinutes) {
+        return { ok: false, reason: 'boss: action "progress" does not accept minutes (use action "quiet")' };
+      }
+      const parsed = parseBossProgressArgs(args);
+      if (!parsed.ok)
+        return { ok: false, reason: `boss: ${parsed.reason}` };
+      return { ok: true, kind: "progress", percent: parsed.progressPercent, seconds: parsed.remainingSeconds };
+    }
+    if (hasPercent || hasSeconds) {
+      return { ok: false, reason: 'boss: action "quiet" does not accept progress fields (use action "progress")' };
+    }
+    if (!hasMinutes) {
+      return { ok: false, reason: 'boss: action "quiet" requires minutes (integer 1..1440)' };
+    }
+    return quietResult(args["minutes"]);
+  }
+  return {
+    ok: false,
+    reason: `boss: unknown action ${JSON.stringify(rawAction)} — use "stop", "progress" or "quiet"`
+  };
+}
+function quietResult(rawMinutes) {
+  const n = typeof rawMinutes === "number" ? rawMinutes : Number(rawMinutes);
+  if (!Number.isFinite(n)) {
+    return { ok: false, reason: `boss: minutes must be a number, got ${String(rawMinutes)}` };
+  }
+  if (!Number.isInteger(n)) {
+    return { ok: false, reason: `boss: minutes must be an integer, got ${n}` };
+  }
+  if (n < MIN_MINUTES || n > MAX_MINUTES) {
+    return { ok: false, reason: `boss: minutes must be in [${MIN_MINUTES}, ${MAX_MINUTES}], got ${n}` };
+  }
+  return { ok: true, kind: "quiet", minutes: n };
+}
+var NOOP_SUPPRESSOR = {
+  suppress() {},
+  isSuppressed() {
+    return false;
+  },
+  clear() {}
+};
+function sessionKey(deps) {
+  const id = deps.sessionID();
+  return id.length > 0 ? id : deps.worktree?.() ?? deps.directory?.() ?? "";
+}
+async function executeBossUnified(args, deps) {
+  const parsed = parseBossUnifiedArgs(args);
+  if (!parsed.ok) {
+    return { ok: false, output: parsed.reason };
+  }
+  try {
+    if (parsed.kind === "stop") {
+      if (deps.request === undefined) {
+        return { ok: false, output: "boss: stop unavailable (no Center connection)" };
+      }
+      deps.anchor?.("boss");
+      await executeBossStop(deps.request, deps.suppressor ?? NOOP_SUPPRESSOR, deps.sessionID(), deps.directory?.(), deps.worktree?.());
+      return { ok: true, output: "boss: stopped" };
+    }
+    if (parsed.kind === "quiet") {
+      deps.anchor?.("boss");
+      const payload2 = { sessionID: sessionKey(deps), minutes: parsed.minutes };
+      deps.send({ type: FRAME.ToolBoss, ts: Math.floor(Date.now() / 1000), payload: payload2 });
+      return { ok: true, output: `boss: quiet threshold set to ${parsed.minutes}min` };
+    }
+    deps.anchor?.("boss");
+    const payload = buildBossProgressPayload(sessionKey(deps), parsed.percent, parsed.seconds, deps.directory?.(), deps.worktree?.());
+    deps.send({ type: FRAME.ToolBossProgress, ts: Math.floor(Date.now() / 1000), payload });
+    if (parsed.percent === null && parsed.seconds === null) {
+      return { ok: true, output: "boss: progress tracking skipped (quick project)" };
+    }
+    if (parsed.percent !== null && parsed.seconds !== null) {
+      return { ok: true, output: `boss: progress ${parsed.percent}%` };
+    }
+    return parsed.percent !== null ? { ok: true, output: `boss: progress ${parsed.percent}% (no time estimate)` } : { ok: true, output: `boss: remaining ${parsed.seconds}s (no percent)` };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, output: `boss: ${message}` };
+  }
 }
 
 // src/chatgpt-mcp.ts
 var PROTOCOL_VERSION = "2024-11-05";
 var SERVER_INFO = { name: "openboss-eye", version: "0.1.0" };
-var TOOL_BOSS = {
+var UNIFIED_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    action: {
+      type: "string",
+      enum: ["stop", "progress", "quiet"],
+      description: 'What to do: "stop" (session finished/blocked on user input), ' + '"progress" (report your progress estimate), "quiet" (set the quiet threshold).'
+    },
+    minutes: {
+      type: "integer",
+      minimum: 1,
+      maximum: 1440,
+      description: 'Quiet threshold in minutes (action "quiet"; a bare {minutes} call is also accepted).'
+    },
+    progressPercent: {
+      type: "number",
+      minimum: 0,
+      maximum: 100,
+      description: 'Own completion estimate 0..100 (action "progress").'
+    },
+    remainingSeconds: {
+      type: "number",
+      minimum: 0,
+      description: 'Own remaining-time estimate in seconds (action "progress").'
+    }
+  },
+  required: [],
+  additionalProperties: false
+};
+var TOOL_BOSS_UNIFIED = (description) => ({
   name: "boss",
-  description: "Set the OpenBoss quiet threshold (in minutes) for the current session. " + "Accepts an integer in [1, 1440]. The override is persisted by Center " + `and applied to the next quiet-window poll.
-` + "USER SHORTCUT: if the user types '/boss <N>' or 'boss <N>' (e.g. '/boss 30'), " + "interpret that as a request to call this tool with minutes=N.",
-  inputSchema: {
-    type: "object",
-    properties: {
-      minutes: {
-        type: "integer",
-        minimum: 1,
-        maximum: 1440,
-        description: "Quiet threshold in minutes."
-      }
-    },
-    required: ["minutes"],
-    additionalProperties: false
-  }
-};
-var TOOL_BOSS_STOP = {
-  name: "boss_stop",
-  description: "Tell OpenBoss Center that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Center removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
-` + "USER SHORTCUT: if the user types 'boss_stop' alone on a line, " + "interpret that as a request to call this tool with no arguments.",
-  inputSchema: {
-    type: "object",
-    properties: {},
-    additionalProperties: false
-  }
-};
-var TOOL_BOSS_PROGRESS = {
-  name: "boss_progress",
-  description: BOSS_PROGRESS_DESCRIPTION + `
-USER SHORTCUT: if the user asks about progress or remaining time, ` + "call this tool with your estimates.",
-  inputSchema: {
-    type: "object",
-    properties: {
-      progressPercent: {
-        type: "number",
-        description: "Your own estimate of completion, 0..100."
-      },
-      remainingSeconds: {
-        type: "number",
-        description: "Your own estimate of remaining time, in seconds."
-      }
-    },
-    required: [],
-    additionalProperties: false
-  }
-};
+  description,
+  inputSchema: UNIFIED_INPUT_SCHEMA
+});
 function startMcpServer(opts) {
   const send = opts.send;
   const request = opts.request;
   const stopAckTimeoutMs = opts.stopAckTimeoutMs ?? 1e4;
+  const unifiedTool = TOOL_BOSS_UNIFIED(resolveToolGuide(opts.guideDir));
   let buffer = "";
   let protocolReady = false;
   const write = (resp) => {
@@ -368,7 +518,7 @@ function startMcpServer(opts) {
         write({
           jsonrpc: "2.0",
           id,
-          result: { tools: [TOOL_BOSS, TOOL_BOSS_STOP, TOOL_BOSS_PROGRESS] }
+          result: { tools: [unifiedTool] }
         });
         return;
       }
@@ -378,18 +528,25 @@ function startMcpServer(opts) {
         const args = params?.arguments ?? {};
         try {
           if (name === "boss") {
-            const result = await handleBoss(args, send);
-            write({ jsonrpc: "2.0", id, result });
-            return;
-          }
-          if (name === "boss_stop") {
-            const result = await handleBossStop(send, request, stopAckTimeoutMs);
-            write({ jsonrpc: "2.0", id, result });
-            return;
-          }
-          if (name === "boss_progress") {
-            const result = handleBossProgress(args, send);
-            write({ jsonrpc: "2.0", id, result });
+            const result = await executeBossUnified(args, {
+              send,
+              request: (env, responseType, timeoutMs) => request(env, responseType, timeoutMs),
+              sessionID: () => resolveActiveSessionID(),
+              directory: () => process.env["OPENBOSS_EYE_DIRECTORY"],
+              stopAckTimeoutMs,
+              anchor: (toolName) => {
+                send({
+                  type: FRAME.EventActive,
+                  ts: Math.floor(Date.now() / 1000),
+                  payload: { sessionID: resolveActiveSessionID(), tool: true, toolName }
+                });
+              }
+            });
+            write({
+              jsonrpc: "2.0",
+              id,
+              result: { content: [{ type: "text", text: result.output }] }
+            });
             return;
           }
           replyError(id, -32601, `unknown tool: ${name}`);
@@ -438,81 +595,6 @@ function startMcpServer(opts) {
       });
     }
   };
-}
-async function handleBoss(args, send) {
-  const minutes = parseMinutes(args.minutes);
-  const sessionID = resolveActiveSessionID();
-  const ts = Math.floor(Date.now() / 1000);
-  send({
-    type: FRAME.EventActive,
-    ts,
-    payload: { sessionID, tool: true, toolName: "boss" }
-  });
-  send({
-    type: FRAME.ToolBoss,
-    ts,
-    payload: { sessionID, minutes }
-  });
-  return {
-    content: [{ type: "text", text: `boss: quiet threshold set to ${minutes}min` }]
-  };
-}
-async function handleBossStop(send, request, timeoutMs) {
-  const sessionID = resolveActiveSessionID();
-  const requestID = randomUUID2();
-  const ts = Math.floor(Date.now() / 1000);
-  send({
-    type: FRAME.EventActive,
-    ts,
-    payload: { sessionID, tool: true, toolName: "boss_stop" }
-  });
-  const ack = await request({
-    type: FRAME.ToolBossStop,
-    id: requestID,
-    ts,
-    payload: {
-      sessionID,
-      ...nonEmpty2(process.env["OPENBOSS_EYE_DIRECTORY"]) ? { directory: process.env["OPENBOSS_EYE_DIRECTORY"] } : {}
-    }
-  }, FRAME.BossStopAck, timeoutMs);
-  const acked = ack !== undefined && ack.type === FRAME.BossStopAck;
-  if (!acked) {
-    throw new Error("boss: Center did not acknowledge stop");
-  }
-  return { content: [{ type: "text", text: "boss: stopped" }] };
-}
-function handleBossProgress(args, send) {
-  const parsed = parseBossProgressArgs(args);
-  if (!parsed.ok) {
-    return { content: [{ type: "text", text: `boss: ${parsed.reason}` }] };
-  }
-  const sessionID = resolveActiveSessionID();
-  const ts = Math.floor(Date.now() / 1000);
-  send({
-    type: FRAME.EventActive,
-    ts,
-    payload: { sessionID, tool: true, toolName: "boss_progress" }
-  });
-  send({
-    type: FRAME.ToolBossProgress,
-    ts,
-    payload: buildBossProgressPayload(sessionID, parsed.progressPercent, parsed.remainingSeconds, process.env["OPENBOSS_EYE_DIRECTORY"], undefined)
-  });
-  const text = parsed.skipped ? "boss: progress tracking skipped (quick project)" : parsed.progressPercent !== null && parsed.remainingSeconds !== null ? `boss: progress ${parsed.progressPercent}%` : parsed.progressPercent !== null ? `boss: progress ${parsed.progressPercent}% (no time estimate)` : `boss: remaining ${parsed.remainingSeconds}s (no percent)`;
-  return { content: [{ type: "text", text }] };
-}
-function parseMinutes(value) {
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n))
-    throw new Error(`boss: minutes must be a number, got ${String(value)}`);
-  if (!Number.isInteger(n))
-    throw new Error(`boss: minutes must be an integer, got ${n}`);
-  if (n < 1 || n > 1440)
-    throw new Error(`boss: minutes must be in [1, 1440], got ${n}`);
-  return n;
-}
-function nonEmpty2(v) {
-  return v !== undefined && v.length > 0;
 }
 
 // src/disposable.ts
@@ -808,10 +890,10 @@ async function createEyeRegistrationIdentity(groupingMode) {
   };
 }
 async function readOrCreateHostID() {
-  const path = join4(homedir4(), ".openboss", "host-id");
-  const lockPath = `${path}.lock`;
+  const path2 = join4(homedir4(), ".openboss", "host-id");
+  const lockPath = `${path2}.lock`;
   for (;; ) {
-    await mkdir(dirname(path), { recursive: true });
+    await mkdir(dirname(path2), { recursive: true });
     let lockHandle;
     try {
       lockHandle = await open(lockPath, "wx", 384);
@@ -822,12 +904,12 @@ async function readOrCreateHostID() {
     }
     try {
       try {
-        const hostID2 = (await readFile2(path, "utf8")).trim();
+        const hostID2 = (await readFile2(path2, "utf8")).trim();
         if (hostID2.length > 0)
           return hostID2;
       } catch {}
       const hostID = randomUUID3();
-      await writeFile(path, `${hostID}
+      await writeFile(path2, `${hostID}
 `, { encoding: "utf8", mode: 384 });
       return hostID;
     } finally {
@@ -1037,7 +1119,7 @@ async function sendAbort(_ctx, _input) {
 }
 
 // src/sub-function/set-agent-md.ts
-import { mkdirSync as mkdirSync2, readFileSync as readFileSync3, writeFileSync as writeFileSync3 } from "node:fs";
+import { mkdirSync as mkdirSync2, readFileSync as readFileSync4, writeFileSync as writeFileSync3 } from "node:fs";
 import { dirname as dirname2 } from "node:path";
 
 // src/sub-function/agents-md.ts
@@ -1125,7 +1207,7 @@ async function setAgentMd(_ctx, input) {
     let current2 = "";
     let existed = false;
     try {
-      current2 = readFileSync3(target, "utf8");
+      current2 = readFileSync4(target, "utf8");
       existed = true;
     } catch (err) {
       if (err.code !== "ENOENT")
@@ -1145,7 +1227,7 @@ function errorMessage3(err) {
 }
 
 // src/sub-function/check-agent-md.ts
-import { readFileSync as readFileSync4 } from "node:fs";
+import { readFileSync as readFileSync5 } from "node:fs";
 var capability7 = {
   name: "check.agent_md",
   event: "check.agent_md",
@@ -1157,7 +1239,7 @@ async function checkAgentMd(_ctx, _input) {
     const target = agentMdPath();
     let text;
     try {
-      const raw = readFileSync4(target, "utf8");
+      const raw = readFileSync5(target, "utf8");
       text = raw.length > MAX_AGENT_MD_PREVIEW_BYTES ? undefined : raw;
     } catch (err) {
       if (err.code !== "ENOENT")
@@ -2031,7 +2113,7 @@ function defaultTimers() {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.7";
+var EYE_VERSION = "0.1.8";
 
 // src/openboss-EYE.ts
 var AGENT_NAME = "chatgpt";
@@ -2159,7 +2241,7 @@ async function runHookForwarder() {
     resolveSessionName: (id) => adapter.resolveSessionName(id)
   });
   try {
-    const raw = readFileSync5(0, { encoding: "utf8" });
+    const raw = readFileSync6(0, { encoding: "utf8" });
     await forwarder(JSON.parse(raw));
   } catch {}
 }

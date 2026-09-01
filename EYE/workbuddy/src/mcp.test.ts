@@ -73,13 +73,13 @@ describe("MCP handshake", () => {
     expect(result.result.capabilities.tools).toEqual({});
   });
 
-  test("tools/list exposes exactly boss, boss_stop and boss_progress", async () => {
+  test("tools/list exposes exactly the unified boss tool", async () => {
     const { harness } = makeHarness();
     harness.write({ jsonrpc: "2.0", id: 2, method: "tools/list" });
     harness.end();
     const lines = await harness.lines();
     const result = JSON.parse(lines[0] as string) as { result: { tools: Array<{ name: string }> } };
-    expect(result.result.tools.map((t) => t.name)).toEqual(["boss", "boss_stop", "boss_progress"]);
+    expect(result.result.tools.map((t) => t.name)).toEqual(["boss"]);
   });
 
   test("unknown methods are rejected", async () => {
@@ -106,17 +106,25 @@ describe("MCP tool calls", () => {
     expect(result.result.content[0].text).toContain("30min");
   });
 
-  test("boss rejects out-of-range minutes", async () => {
+  test("boss rejects out-of-range minutes (reported as tool output, not an RPC error)", async () => {
     const { harness } = makeHarness();
     harness.write({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "boss", arguments: { minutes: 9999 } } });
     harness.end();
     const lines = await harness.lines();
-    const result = JSON.parse(lines[0] as string) as { error: { code: number; message: string } };
-    expect(result.error.code).toBe(-32000);
-    expect(result.error.message).toContain("[1, 1440]");
+    const result = JSON.parse(lines[0] as string) as { result: { content: Array<{ text: string }> } };
+    expect(result.result.content[0].text).toContain("[1, 1440]");
   });
 
-  test("boss_stop requests an ack from Center, suppresses the session and returns stopped", async () => {
+  test("boss rejects progress fields under action quiet (mutual exclusion)", async () => {
+    const { harness } = makeHarness();
+    harness.write({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "boss", arguments: { action: "quiet", minutes: 30, progressPercent: 50 } } });
+    harness.end();
+    const lines = await harness.lines();
+    const result = JSON.parse(lines[0] as string) as { result: { content: Array<{ text: string }> } };
+    expect(result.result.content[0].text).toContain('does not accept progress fields');
+  });
+
+  test("action stop requests an ack from Center, suppresses the session and returns stopped", async () => {
     const request = async (env: Envelope, responseType: FrameType): Promise<Envelope> => ({
       type: FRAME.BossStopAck,
       id: env.id,
@@ -124,7 +132,7 @@ describe("MCP tool calls", () => {
       payload: { sessionID: "run-1" },
     });
     const { harness } = makeHarness({ request });
-    harness.write({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "boss_stop", arguments: {} } });
+    harness.write({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "boss", arguments: { action: "stop" } } });
     harness.end();
     const lines = await harness.lines();
     const result = JSON.parse(lines[0] as string) as { result: { content: Array<{ text: string }> } };
@@ -133,17 +141,16 @@ describe("MCP tool calls", () => {
     expect(JSON.stringify(lines)).toContain("boss: stopped");
   });
 
-  test("boss_stop surfaces Center's failure instead of faking success", async () => {
+  test("action stop surfaces Center's failure instead of faking success", async () => {
     const request = async (): Promise<Envelope> => {
       throw new Error("socket is not open");
     };
     const { harness } = makeHarness({ request });
-    harness.write({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "boss_stop", arguments: {} } });
+    harness.write({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "boss", arguments: { action: "stop" } } });
     harness.end();
     const lines = await harness.lines();
-    const result = JSON.parse(lines[0] as string) as { error: { code: number; message: string } };
-    expect(result.error.code).toBe(-32000);
-    expect(result.error.message).toContain("Center unreachable");
+    const result = JSON.parse(lines[0] as string) as { result: { content: Array<{ text: string }> } };
+    expect(result.result.content[0].text).toContain("socket is not open");
   });
 
   test("unknown tools are rejected", async () => {
