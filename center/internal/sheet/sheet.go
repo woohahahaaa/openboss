@@ -50,6 +50,12 @@ type Node struct {
 	// Agent is the agent software name (e.g. "opencode", "openclaw") whose
 	// eye reported this session's activity.
 	Agent string `json:"agent,omitempty"`
+	// HostID is the host the reporting eye registered from (the eye's
+	// register HostID). Stamped on the node (and its ancestors) at creation
+	// time from the first report; a session keeps its first host unless the
+	// reporting eye's host changes the next time it is (re)created empty.
+	// Empty for nodes created by callers that never learned a host.
+	HostID string `json:"hostID,omitempty"`
 	// SessionName is the human-readable session title, when known.
 	SessionName string `json:"sessionName,omitempty"`
 	// Model is the model ID (providerID/modelID) used by the session, when known.
@@ -493,23 +499,37 @@ func (s *Sheet) Find(id string) (*Node, bool) {
 // Self-references are ignored to keep a malformed eye payload from
 // corrupting the sheet.
 func (s *Sheet) UpsertActive(id string, ancestors []string, now int64) *Node {
-	return s.upsertActiveLocked("", id, ancestors, now, true)
+	return s.upsertActiveLocked("", "", id, ancestors, now, true)
 }
 
 // UpsertActiveFor is UpsertActive with the reporting agent recorded on the
 // node (and on any ancestors created along the way). Center uses it to
 // bucket sessions per agent so each agent's sheet view stays separate.
 func (s *Sheet) UpsertActiveFor(agent, id string, ancestors []string, now int64) *Node {
-	return s.upsertActiveLocked(agent, id, ancestors, now, true)
+	return s.upsertActiveLocked(agent, "", id, ancestors, now, true)
+}
+
+// UpsertActiveForHost is UpsertActiveFor with the reporting host recorded on
+// the node as well. hostID is the host the reporting eye registered from;
+// it is stamped only when the node (or ancestor) has none yet, so a session
+// keeps the host that first created it.
+func (s *Sheet) UpsertActiveForHost(agent, hostID, id string, ancestors []string, now int64) *Node {
+	return s.upsertActiveLocked(agent, hostID, id, ancestors, now, true)
 }
 
 // EnsureFor records eye ownership and tree topology without treating the
 // event as activity for an existing node.
 func (s *Sheet) EnsureFor(agent, id string, ancestors []string, now int64) *Node {
-	return s.upsertActiveLocked(agent, id, ancestors, now, false)
+	return s.upsertActiveLocked(agent, "", id, ancestors, now, false)
 }
 
-func (s *Sheet) upsertActiveLocked(agent, id string, ancestors []string, now int64, touch bool) *Node {
+// EnsureForHost is EnsureFor with the reporting host recorded (same
+// stamping semantics as UpsertActiveForHost).
+func (s *Sheet) EnsureForHost(agent, hostID, id string, ancestors []string, now int64) *Node {
+	return s.upsertActiveLocked(agent, hostID, id, ancestors, now, false)
+}
+
+func (s *Sheet) upsertActiveLocked(agent, hostID, id string, ancestors []string, now int64, touch bool) *Node {
 	if id == "" {
 		return nil
 	}
@@ -531,10 +551,16 @@ func (s *Sheet) upsertActiveLocked(agent, id string, ancestors []string, now int
 		if agent != "" && prev.Agent == "" {
 			prev.Agent = agent
 		}
+		if hostID != "" && prev.HostID == "" {
+			prev.HostID = hostID
+		}
 	}
 	n := s.ensureLocked(id, prev, now)
 	if agent != "" && n.Agent == "" {
 		n.Agent = agent
+	}
+	if hostID != "" && n.HostID == "" {
+		n.HostID = hostID
 	}
 
 	if !touch {
@@ -1095,6 +1121,7 @@ const FileName = "sheet.json"
 type diskNode struct {
 	SessionID          string      `json:"sessionID"`
 	Agent              string      `json:"agent,omitempty"`
+	HostID             string      `json:"hostID,omitempty"`
 	SessionName        string      `json:"sessionName,omitempty"`
 	Model              string      `json:"model,omitempty"`
 	QuietSeconds       int         `json:"quietSeconds"`
@@ -1165,6 +1192,7 @@ func toDiskNode(n *Node) *diskNode {
 	d := &diskNode{
 		SessionID:          n.SessionID,
 		Agent:              n.Agent,
+		HostID:             n.HostID,
 		SessionName:        n.SessionName,
 		Model:              n.Model,
 		QuietSeconds:       n.QuietSeconds,
@@ -1193,6 +1221,7 @@ func restoreNodeLocked(s *Sheet, d *diskNode, parent *Node) *Node {
 	n := &Node{
 		SessionID:          d.SessionID,
 		Agent:              d.Agent,
+		HostID:             d.HostID,
 		SessionName:        d.SessionName,
 		Model:              d.Model,
 		QuietSeconds:       d.QuietSeconds,

@@ -22,7 +22,8 @@ export type ManifestOp =
   | "append"
   | "blockReplace"
   | "blockRemove"
-  | "fetchAgentMd";
+  | "fetchAgentMd"
+  | "toolGuide";
 
 /** The supported operations, as a const tuple for runtime checks. */
 export const MANIFEST_OPS = [
@@ -35,6 +36,7 @@ export const MANIFEST_OPS = [
   "blockReplace",
   "blockRemove",
   "fetchAgentMd",
+  "toolGuide",
 ] as const;
 
 /** One install action (manifest.go Operation). Paths may contain $HOME,

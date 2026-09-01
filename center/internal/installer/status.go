@@ -27,7 +27,7 @@ func CheckOpsApplied(ops []OpExec) []bool {
 
 func checkOpApplied(op OpExec) bool {
 	switch op.Op {
-	case "copy", "copyDir":
+	case "copy", "copyDir", "toolGuide":
 		_, err := os.Stat(op.DstAbs)
 		return err == nil
 	case "remove":

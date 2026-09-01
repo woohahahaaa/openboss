@@ -43,6 +43,13 @@ export const agentManifestOverrides: ManifestSource = {
       src: OPENCODE_PLUGIN_NAME,
       dst: `<home>/plugins/${OPENCODE_PLUGIN_NAME}`,
     },
+    // toolGuide: deploy the current ToolGuideText next to the plugin entry
+    // (tool-guide.md) — the unified boss tool reads it at startup as its
+    // description. Body is sourced live from Center at install time.
+    {
+      op: "toolGuide",
+      dst: "<home>/plugins/tool-guide.md",
+    },
     // set-agentMd: write the [openboss] fingerprint block at the very top of
     // the opencode global AGENTS.md on every install (idempotent replace).
     // The block body is sourced live from Center at install time — no md

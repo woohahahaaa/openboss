@@ -52,6 +52,13 @@ export const agentManifestOverrides: ManifestSource = {
       src: ".",
       dst: `<home>/${OPENCLAW_PLUGIN_NAME}/`,
     },
+    // toolGuide: deploy the current ToolGuideText next to the plugin entry
+    // (tool-guide.md) — the unified boss tool reads it at startup as its
+    // description. Body is sourced live from Center at install time.
+    {
+      op: "toolGuide",
+      dst: `<home>/${OPENCLAW_PLUGIN_NAME}/dist/tool-guide.md`,
+    },
     // Register the plugin entry in openclaw.json exactly like the old install
     // did, so migration reuses the plugins.entries slot.
     {

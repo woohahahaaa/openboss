@@ -30,7 +30,7 @@ func reverseOps(ops []Operation) []Operation {
 	rev := make([]Operation, 0, len(ops))
 	for _, op := range ops {
 		switch op.Op {
-		case "copy", "copyDir":
+		case "copy", "copyDir", "toolGuide":
 			rev = append(rev, Operation{Op: "remove", Path: op.Dst})
 		case "modify":
 			rev = append(rev, Operation{Op: "modify", Path: op.Path, From: op.To, To: op.From})

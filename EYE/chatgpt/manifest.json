@@ -1,6 +1,6 @@
 {
   "agent": "chatgpt",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "pluginDir": "plugin",
   "homeCandidates": [
     "$HOME/.agents/plugins",
@@ -16,6 +16,10 @@
       "op": "copy",
       "src": "marketplace.json",
       "dst": "<home>/marketplace.json"
+    },
+    {
+      "op": "toolGuide",
+      "dst": "$HOME/plugins/openboss-eye/scripts/tool-guide.md"
     },
     {
       "op": "fetchAgentMd",

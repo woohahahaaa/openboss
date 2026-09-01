@@ -85,6 +85,7 @@ func customConfig() config.Config {
 		ProgressReportText:       "custom progress kept",
 		ProgressReportRemindMin:  d.ProgressReportRemindMin + 1,
 		AgentMdText:              "custom agentmd text",
+		ToolGuideText:            "custom tool guide text",
 		AgentMdCheckIntervalMin:  d.AgentMdCheckIntervalMin + 1,
 	}
 }
@@ -156,6 +157,7 @@ func TestConfigReset_fieldsRestoresNumericKeepsReminder(t *testing.T) {
 	want.ReminderText = cfg.ReminderText
 	want.ProgressReportText = cfg.ProgressReportText
 	want.AgentMdText = cfg.AgentMdText
+	want.ToolGuideText = cfg.ToolGuideText
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("after fields reset = %+v, want defaults with ReminderText %q kept", got, want.ReminderText)
 	}

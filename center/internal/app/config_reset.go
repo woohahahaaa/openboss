@@ -170,6 +170,20 @@ func resetConfigTo(scope, path string) (config.Config, error) {
 			return config.Config{}, err
 		}
 		return cfg, nil
+	case "toolguide":
+		cfg, err := load()
+		if err != nil {
+			return config.Config{}, err
+		}
+		d, err := defaults()
+		if err != nil {
+			return config.Config{}, err
+		}
+		cfg.ToolGuideText = d.ToolGuideText
+		if err := save(cfg); err != nil {
+			return config.Config{}, err
+		}
+		return cfg, nil
 	default:
 		return config.Config{}, fmt.Errorf("%w %q", errUnknownScope, scope)
 	}

@@ -55,7 +55,7 @@ type Manifest struct {
 // candidate; see Manifest.homeCandidates via DetectInput).
 type Operation struct {
 	// Op is one of: copy | copyDir | remove | modify | jsonSet | append |
-	// blockReplace | blockRemove | fetchAgentMd.
+	// blockReplace | blockRemove | fetchAgentMd | toolGuide.
 	Op string `json:"op"`
 	// Src is a file or directory relative to PluginDir (copy/copyDir).
 	Src string `json:"src,omitempty"`
@@ -130,6 +130,11 @@ type Plan struct {
 	// the body always matches the current config, not a stale bundled copy.
 	// Required when any op is fetchAgentMd.
 	Fetcher BodyFetcher
+	// GuideFetcher returns the live tool-guide body for toolGuide ops. The
+	// caller (Center's /api/plugin/install handler) sets it so the deployed
+	// tool-guide.md always matches the current ToolGuideText config.
+	// Required when any op is toolGuide.
+	GuideFetcher func() (string, error)
 }
 
 // BodyFetcher returns the agent-md body text for the named agent. It is
@@ -345,6 +350,15 @@ func BuildPlan(in DetectInput, agent string) (*Plan, error) {
 				src = "."
 			}
 			exec.SrcAbs = filepath.Join(pluginDir, filepath.FromSlash(src))
+			dst, err := expandPath(in, op.Dst, home)
+			if err != nil {
+				return nil, fmt.Errorf("installer: %s dst %q: %w", op.Op, op.Dst, err)
+			}
+			if strings.Contains(dst, "$XDG_CONFIG_HOME") {
+				continue // candidate not applicable (XDG unset); skip
+			}
+			exec.DstAbs = dst
+		case "toolGuide":
 			dst, err := expandPath(in, op.Dst, home)
 			if err != nil {
 				return nil, fmt.Errorf("installer: %s dst %q: %w", op.Op, op.Dst, err)

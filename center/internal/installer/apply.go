@@ -81,11 +81,32 @@ func ApplyManifest(plan *Plan) error {
 			if err := blockRemoveFile(op.PathAbs, op.StartMarker, op.EndMarker); err != nil {
 				return fmt.Errorf("installer: blockRemove %s: %w", op.PathAbs, err)
 			}
+		case "toolGuide":
+			if plan.GuideFetcher == nil {
+				return fmt.Errorf("installer: toolGuide %s: no GuideFetcher configured", op.DstAbs)
+			}
+			body, err := plan.GuideFetcher()
+			if err != nil {
+				return fmt.Errorf("installer: toolGuide %s: %w", op.DstAbs, err)
+			}
+			if err := writeFileCreatingDir(op.DstAbs, []byte(body), 0o644); err != nil {
+				return fmt.Errorf("installer: toolGuide %s: %w", op.DstAbs, err)
+			}
 		default:
 			return fmt.Errorf("installer: unhandled op %q", op.Op)
 		}
 	}
 	return nil
+}
+
+// writeFileCreatingDir writes body to path, creating parent directories as
+// needed (used by the toolGuide op, whose destination directory may not exist
+// yet on a fresh install).
+func writeFileCreatingDir(path string, body []byte, perm os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, body, perm)
 }
 
 // copyTree recursively copies src into dst, preserving relative structure.

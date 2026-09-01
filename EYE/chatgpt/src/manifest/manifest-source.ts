@@ -56,6 +56,13 @@ export const agentManifestOverrides: ManifestSource = {
       src: ".",
       dst: `$HOME/plugins/${PLUGIN_INSTALL_NAME}`,
     },
+    // toolGuide: deploy the current ToolGuideText next to the plugin entry
+    // (tool-guide.md) — the unified boss tool reads it at startup as its
+    // description. Body is sourced live from Center at install time.
+    {
+      op: "toolGuide",
+      dst: `$HOME/plugins/${PLUGIN_INSTALL_NAME}/scripts/tool-guide.md`,
+    },
     {
       op: "copy",
       src: "marketplace.json",

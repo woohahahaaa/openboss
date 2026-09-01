@@ -743,14 +743,21 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				fields = append(fields, fieldJSON{Key: f.Key, Label: f.Label, Help: f.Help, Min: f.Min, Max: f.Max, Value: f.Get(cfg)})
 			}
 			path, _ := config.Path()
+			toolGuideStale, toolGuideAt, staleErr := toolGuideStaleness()
+			if staleErr != nil {
+				toolGuideStale = false
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"fields":             fields,
-				"path":               path,
-				"version":            Version,
-				"reminderText":       cfg.ReminderText,
-				"progressReportText": cfg.ProgressReportText,
-				"agentMdText":        cfg.AgentMdText,
-				"pairingEnabled":     pairMap(cfg.PairingEnabled),
+				"fields":               fields,
+				"path":                 path,
+				"version":              Version,
+				"reminderText":         cfg.ReminderText,
+				"progressReportText":   cfg.ProgressReportText,
+				"agentMdText":          cfg.AgentMdText,
+				"pairingEnabled":       pairMap(cfg.PairingEnabled),
+				"toolGuideText":        cfg.ToolGuideText,
+				"toolGuideStale":       toolGuideStale,
+				"toolGuideInstalledAt": toolGuideAt,
 			})
 		case http.MethodPost:
 			var req struct {
@@ -758,6 +765,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				ReminderText       *string         `json:"reminderText"`
 				ProgressReportText *string         `json:"progressReportText"`
 				AgentMdText        *string         `json:"agentMdText"`
+				ToolGuideText      *string         `json:"toolGuideText"`
 				PairingEnabled     map[string]bool `json:"pairingEnabled"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -802,6 +810,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			if req.AgentMdText != nil {
 				loaded.AgentMdText = *req.AgentMdText
+			}
+			if req.ToolGuideText != nil {
+				loaded.ToolGuideText = *req.ToolGuideText
 			}
 			if req.PairingEnabled != nil {
 				if loaded.PairingEnabled == nil {
@@ -1118,9 +1129,37 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			return body, nil
 		}
+		// toolGuide ops deploy the current ToolGuideText next to the plugin
+		// entry (tool-guide.md) — the plugins read it at startup as their
+		// tool description. Same live-config rationale as plan.Fetcher.
+		plan.GuideFetcher = func() (string, error) {
+			cfg, err := config.Load()
+			if err != nil {
+				return "", err
+			}
+			body := cfg.ToolGuideText
+			if body == "" {
+				body = config.EmbeddedToolGuideText()
+			}
+			return body, nil
+		}
+		guideOpInPlan := false
+		for _, op := range plan.Ops {
+			if op.Op == "toolGuide" {
+				guideOpInPlan = true
+				break
+			}
+		}
 		if err := installer.ApplyManifest(plan); err != nil {
 			writeInstallError(w, pluginErrorText(err))
 			return
+		}
+		if guideOpInPlan {
+			// The deployed guide now matches the current text — refresh the
+			// global snapshot so the settings page stops flagging staleness.
+			if snapErr := writeToolGuideSnapshot(); snapErr != nil {
+				logf("toolguide: snapshot write failed: %v", snapErr)
+			}
 		}
 		if req.Agent == "chatgpt" {
 			client, clientErr := codexhooks.New()

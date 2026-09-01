@@ -64,8 +64,9 @@ type Config struct {
 	// OnUnregister fires when an eye explicitly unregisters.
 	OnUnregister func(protocol.UnregisterPayload)
 	// OnActive fires for every observed session activity event. The second
-	// argument is the agent software name of the reporting eye.
-	OnActive func(protocol.ActivePayload, string)
+	// argument is the agent software name of the reporting eye; the third is
+	// the host that eye registered from ("" when the eye never registered).
+	OnActive func(protocol.ActivePayload, string, protocol.HostID)
 	// OnStop fires when a session reports itself stopped.
 	OnStop func(protocol.StopPayload)
 	// OnAbort fires when Eye observes a native session interruption.
@@ -1972,7 +1973,7 @@ func (s *Server) applyObservedEvent(event observedEvent) {
 	switch event.kind {
 	case protocol.FrameEventActive:
 		if s.cfg.OnActive != nil {
-			s.cfg.OnActive(event.active, event.conn.agent)
+			s.cfg.OnActive(event.active, event.conn.agent, hostOf(event.conn))
 		}
 	case protocol.FrameEventStop:
 		if s.cfg.OnStop != nil {
@@ -2099,7 +2100,7 @@ func (s *Server) dispatch(c *conn, env protocol.Envelope) {
 			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventActive, active: p}) {
 				s.setDir(p.SessionID, p.Directory)
 				if s.cfg.OnActive != nil {
-					s.cfg.OnActive(p, c.agent)
+					s.cfg.OnActive(p, c.agent, hostOf(c))
 				}
 			}
 		}
@@ -2428,6 +2429,15 @@ func groupingMode(c *conn) protocol.GroupingMode {
 		return c.register.GroupingMode
 	}
 	return protocol.GroupingModeForAgent(c.agent)
+}
+
+// hostOf returns the host a connection registered from, or "" for a
+// connection that never completed registration.
+func hostOf(c *conn) protocol.HostID {
+	if c == nil || c.register == nil {
+		return ""
+	}
+	return c.register.HostID
 }
 
 func connectionGroupID(c *conn) string {

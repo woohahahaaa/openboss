@@ -26,9 +26,8 @@ import { EyeManager, type EyeIdentity, type EyeSocket } from "./manager.js";
 import { FRAME, type Envelope } from "./protocol.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
-import { makeBossStopTool } from "./tools/boss-stop-tool.js";
-import { makeBossProgressTool } from "./tools/boss-progress-tool.js";
-import { makeBossTool } from "./tools/boss.js";
+import { executeBossUnified, resolveToolGuide, entryDirOf } from "./tools/boss-unified.js";
+import type { BossToolContext, BossArgs } from "./tools/boss.js";
 import { EYE_VERSION } from "./version.js";
 
 const DEFAULT_CENTER_PORT = 18799;
@@ -44,8 +43,6 @@ const EYE_NAME = "EYE";
 const ABILITIES = [
   "events.active",
   "tools.boss",
-  "tools.boss_stop",
-  "tools.boss_progress",
   "oc.session.get",
   "oc.session.list",
   "oc.status.get",
@@ -129,12 +126,54 @@ export default async function OpenBossEyePlugin(
   setOpenCodeHostContext({ adapter: oc, reminderTracker });
 
   const send: SendFrame = <P>(env: Envelope<P>) => manager.send<P>(env);
-  const bossTool = makeBossTool(send);
-  const bossStopTool = makeBossStopTool(
-    (env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs),
-    suppressor,
-  );
-  const bossProgressTool = makeBossProgressTool(send);
+  // Unified `boss` tool (single tool, action-dispatched) — merged from the
+  // former boss / boss_stop / boss_progress trio so approval-gated hosts only
+  // need one user approval. Center frames are unchanged.
+  const guideDir = entryDirOf(import.meta.url);
+  const bossTool = {
+    description: resolveToolGuide(guideDir),
+    args: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["stop", "progress", "quiet"],
+          description:
+            'What to do: "stop" (session finished/blocked on user input), ' +
+            '"progress" (report your progress estimate), "quiet" (set the quiet threshold).',
+        },
+        minutes: {
+          type: "integer",
+          minimum: 1,
+          maximum: 1440,
+          description: 'Quiet threshold in minutes (action "quiet"; a bare {minutes} call is also accepted).',
+        },
+        progressPercent: {
+          type: "number",
+          minimum: 0,
+          maximum: 100,
+          description: 'Own completion estimate 0..100 (action "progress").',
+        },
+        remainingSeconds: {
+          type: "number",
+          minimum: 0,
+          description: 'Own remaining-time estimate in seconds (action "progress").',
+        },
+      },
+      required: [],
+    },
+    async execute(rawArgs: BossArgs, ctx: BossToolContext) {
+      const result = await executeBossUnified(rawArgs, {
+        send,
+        request: (env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs),
+        suppressor,
+        sessionID: () => ctx.sessionID,
+        directory: () => ctx.directory,
+        worktree: () => ctx.worktree,
+      });
+      return { output: result.output };
+    },
+  };
   const eventHook = makeEventHook({
     send,
     suppressor,
@@ -150,8 +189,6 @@ export default async function OpenBossEyePlugin(
     },
     tool: {
       boss: bossTool,
-      boss_stop: bossStopTool,
-      boss_progress: bossProgressTool,
     },
   };
 }

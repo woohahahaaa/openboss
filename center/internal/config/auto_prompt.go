@@ -27,6 +27,9 @@ var embeddedProgress string
 //go:embed auto-prompt/agentmd.md
 var embeddedAgentmd string
 
+//go:embed auto-prompt/toolguide.md
+var embeddedToolGuide string
+
 // autoPromptName maps the Config field to the on-disk filename. Keeping the
 // filename separate from the field name (no naming-coupling) means the disk
 // layout can change without touching the Config schema.
@@ -34,12 +37,14 @@ var autoPromptName = map[string]string{
 	"ReminderText":       "reminder.md",
 	"ProgressReportText": "progress.md",
 	"AgentMdText":        "agentmd.md",
+	"ToolGuideText":      "toolguide.md",
 }
 
 var embeddedByField = map[string]string{
 	"ReminderText":       embeddedReminder,
 	"ProgressReportText": embeddedProgress,
 	"AgentMdText":        embeddedAgentmd,
+	"ToolGuideText":      embeddedToolGuide,
 }
 
 // autoPromptDir returns the path of the on-disk auto-prompt directory under
@@ -102,6 +107,11 @@ func EmbeddedProgressReportText() string { return embeddedProgress }
 // binary, ignoring any on-disk overrides. The installer uses this as a
 // fallback when no user-customised block is available.
 func EmbeddedAgentMdText() string { return embeddedAgentmd }
+
+// EmbeddedToolGuideText returns the unified boss-tool description as compiled
+// into the binary. The installer deploys it next to each plugin entry
+// (tool-guide.md) and it is the default body for the ToolGuideText setting.
+func EmbeddedToolGuideText() string { return embeddedToolGuide }
 
 // loadAutoPrompt returns the three prompt bodies for stateDir, keyed by
 // Config field name. Each body is read from the on-disk file if present

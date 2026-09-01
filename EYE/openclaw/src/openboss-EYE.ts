@@ -38,9 +38,7 @@ import { EyeManager, type EyeIdentity, type EyeSocket } from "./manager.js";
 import { FRAME, type Envelope, type UnregisterPayload } from "./protocol.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
-import { makeBossStopTool, type RequestFrame } from "./tools/boss-stop-tool.js";
-import { makeBossProgressTool } from "./tools/boss-progress-tool.js";
-import { makeBossTool, type SendFrame } from "./tools/boss.js";
+import { executeBossUnified, resolveToolGuide, entryDirOf } from "./tools/boss-unified.js";
 import { EYE_VERSION } from "./version.js";
 
 const DEFAULT_CENTER_PORT = 18799;
@@ -56,8 +54,6 @@ const EYE_NAME = "EYE";
 const ABILITIES = [
   "events.active",
   "tools.boss",
-  "tools.boss_stop",
-  "tools.boss_progress",
   "oc.session.get",
   "oc.session.list",
   "oc.abort",
@@ -146,7 +142,8 @@ const entry: OpenClawPluginDefinition = definePluginEntry({
     });
 
     // Tools. Factories receive the per-run tool context, which carries the
-    // session key we need for Center routing.
+    // session key we need for Center routing. Single unified `boss` tool
+    // (action-dispatched) so approval-gated hosts need one approval only.
     api.registerTool((toolContext) => {
       const ctx = {
         sessionKey: toolContext.sessionKey,
@@ -155,9 +152,54 @@ const entry: OpenClawPluginDefinition = definePluginEntry({
         agentDir: toolContext.agentDir,
       };
       return [
-        makeBossTool(send, ctx),
-        makeBossStopTool(request, suppressor, ctx),
-        makeBossProgressTool(send, ctx),
+        {
+          name: "boss",
+          label: "OpenBoss monitor",
+          description: resolveToolGuide(entryDirOf(import.meta.url)),
+          parameters: {
+            type: "object",
+            properties: {
+              action: {
+                type: "string",
+                enum: ["stop", "progress", "quiet"],
+                description:
+                  'What to do: "stop" (session finished/blocked on user input), ' +
+                  '"progress" (report your progress estimate), "quiet" (set the quiet threshold).',
+              },
+              minutes: {
+                type: "integer",
+                minimum: 1,
+                maximum: 1440,
+                description: 'Quiet threshold in minutes (action "quiet"; a bare {minutes} call is also accepted).',
+              },
+              progressPercent: {
+                type: "number",
+                minimum: 0,
+                maximum: 100,
+                description: 'Own completion estimate 0..100 (action "progress").',
+              },
+              remainingSeconds: {
+                type: "number",
+                minimum: 0,
+                description: 'Own remaining-time estimate in seconds (action "progress").',
+              },
+            },
+            required: [],
+          },
+          async execute(
+            _toolCallId: string,
+            params: Record<string, unknown>,
+          ): Promise<{ content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> }> {
+            const result = await executeBossUnified(params, {
+              send,
+              request,
+              suppressor,
+              sessionID: () => ctx.sessionId ?? ctx.sessionKey ?? "",
+              directory: () => ctx.workspaceDir,
+            });
+            return { content: [{ type: "text", text: result.output }], details: { ok: result.ok } };
+          },
+        },
       ];
     });
 
@@ -184,24 +226,40 @@ const toolMetadata: ToolPluginMetadata = {
   tools: [
     {
       name: "boss",
-      label: "OpenBoss quiet threshold",
-      description: "Set the OpenBoss quiet threshold (in minutes) for the current session.",
+      label: "OpenBoss monitor",
+      description:
+        "Single OpenBoss monitoring tool. action \"stop\": session finished/blocked " +
+        "on user input; action \"progress\": report your progress estimate; " +
+        "action \"quiet\": set the per-session quiet threshold in minutes.",
       parameters: {
         type: "object",
         properties: {
-          minutes: { type: "integer", minimum: 1, maximum: 1440, description: "Quiet threshold in minutes." },
+          action: {
+            type: "string",
+            enum: ["stop", "progress", "quiet"],
+            description: "What to do.",
+          },
+          minutes: {
+            type: "integer",
+            minimum: 1,
+            maximum: 1440,
+            description: 'Quiet threshold in minutes (action "quiet"; a bare {minutes} call is also accepted).',
+          },
+          progressPercent: {
+            type: "number",
+            minimum: 0,
+            maximum: 100,
+            description: 'Own completion estimate 0..100 (action "progress").',
+          },
+          remainingSeconds: {
+            type: "number",
+            minimum: 0,
+            description: 'Own remaining-time estimate in seconds (action "progress").',
+          },
         },
-        required: ["minutes"],
+        required: [],
         additionalProperties: false,
       },
-    },
-    {
-      name: "boss_stop",
-      label: "OpenBoss stop",
-      description:
-        "Tell OpenBoss Center that this session (and any child sessions it spawned) " +
-        "are finished or blocked on user input.",
-      parameters: { type: "object", properties: {}, additionalProperties: false },
     },
   ],
 };

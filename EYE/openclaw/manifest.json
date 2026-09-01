@@ -1,6 +1,6 @@
 {
   "agent": "openclaw",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "pluginDir": "plugin",
   "homeCandidates": [
     "$HOME/.openclaw/extensions"
@@ -10,6 +10,10 @@
       "op": "copyDir",
       "src": ".",
       "dst": "<home>/openclaw-eye/"
+    },
+    {
+      "op": "toolGuide",
+      "dst": "<home>/openclaw-eye/dist/tool-guide.md"
     },
     {
       "op": "jsonSet",

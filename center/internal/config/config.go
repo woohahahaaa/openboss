@@ -98,6 +98,10 @@ type Config struct {
 	// AgentMdText is the body injected into each agent's AGENTS.md between the
 	// [openboss]:start / [openboss]:end fingerprints (set-agentMd).
 	AgentMdText string `json:"agentMdText"`
+	// ToolGuideText is the agent-facing description of the unified boss tool.
+	// Center deploys it next to each installed plugin (tool-guide.md) at
+	// install time; the plugins read it at startup for their tool description.
+	ToolGuideText string `json:"toolGuideText"`
 	// AgentMdCheckIntervalMin is how often Center asks connected eyes to
 	// verify their AGENTS.md fingerprint block.
 	AgentMdCheckIntervalMin int `json:"agentMdCheckIntervalMin"`
@@ -139,6 +143,7 @@ type Overrides struct {
 	ProgressReportText       string          `json:"progressReportText,omitempty"`
 	ProgressReportRemindMin  int             `json:"progressReportRemindMin,omitempty"`
 	AgentMdText              string          `json:"agentMdText,omitempty"`
+	ToolGuideText            string          `json:"toolGuideText,omitempty"`
 	AgentMdCheckIntervalMin  int             `json:"agentMdCheckIntervalMin,omitempty"`
 	PollConcurrency          int             `json:"pollConcurrency,omitempty"`
 	PollBatchIntervalMs      int             `json:"pollBatchIntervalMs,omitempty"`
@@ -175,6 +180,7 @@ func DefaultsFrom(stateDir string) (Config, error) {
 		ProgressReportText:       bodies["ProgressReportText"],
 		ProgressReportRemindMin:  DefaultProgressReportRemindMin,
 		AgentMdText:              bodies["AgentMdText"],
+		ToolGuideText:            bodies["ToolGuideText"],
 		AgentMdCheckIntervalMin:  DefaultAgentMdCheckIntervalMin,
 		PollConcurrency:          DefaultPollConcurrency,
 		PollBatchIntervalMs:      DefaultPollBatchIntervalMs,
@@ -268,6 +274,9 @@ func applyOverrides(o Overrides) (Config, error) {
 	}
 	if o.AgentMdText != "" {
 		c.AgentMdText = o.AgentMdText
+	}
+	if o.ToolGuideText != "" {
+		c.ToolGuideText = o.ToolGuideText
 	}
 	if o.AgentMdCheckIntervalMin != 0 {
 		c.AgentMdCheckIntervalMin = o.AgentMdCheckIntervalMin
@@ -379,6 +388,9 @@ func overridesOf(c Config) (Overrides, error) {
 	}
 	if c.AgentMdText != d.AgentMdText {
 		o.AgentMdText = c.AgentMdText
+	}
+	if c.ToolGuideText != d.ToolGuideText {
+		o.ToolGuideText = c.ToolGuideText
 	}
 	if c.AgentMdCheckIntervalMin != d.AgentMdCheckIntervalMin {
 		o.AgentMdCheckIntervalMin = c.AgentMdCheckIntervalMin

@@ -1,17 +1,17 @@
-// WorkBuddy MCP (Model Context Protocol) stdio server exposing three tools:
-//   - boss:          set the OpenBoss quiet threshold (in minutes) for a session.
-//   - boss_stop:     tell Center the session is done / blocked on user input.
-//   - boss_progress: report the agent's own progress estimate to Center.
+// WorkBuddy MCP (Model Context Protocol) stdio server exposing ONE unified
+// tool:
+//   - boss: action-dispatched monitor tool ("stop" | "progress" | "quiet") —
+//     merged from the former boss / boss_stop / boss_progress trio so
+//     approval-gated hosts need a single user approval.
 //
 // Ported from _legacy/workbuddy/src/codebuddy-mcp.ts. The protocol is
 // JSON-RPC 2.0 over stdio, implemented inline rather than via
-// @modelcontextprotocol/sdk because we only ship three tools. stdin/stdout are
+// @modelcontextprotocol/sdk because we only ship one tool. stdin/stdout are
 // injectable so the tests can drive the server through pipe streams.
 
 import type { Envelope, FrameType } from "./protocol.js";
-import { makeBossTool, type BossToolContext, type SendFrame } from "./tools/boss.js";
-import { makeBossStopTool, type RequestFrame } from "./tools/boss-stop-tool.js";
-import { makeBossProgressTool } from "./tools/boss-progress-tool.js";
+import { executeBossUnified, resolveToolGuide } from "./tools/boss-unified.js";
+import type { BossToolContext } from "./tools/boss.js";
 import type { StopSuppressor } from "./stop-suppressor.js";
 
 export interface McpServerOptions {
@@ -26,6 +26,9 @@ export interface McpServerOptions {
   suppressor: StopSuppressor;
   /** How long to wait for Center to ack a boss_stop before giving up. */
   stopAckTimeoutMs?: number;
+  /** Directory the deployed tool-guide.md lives in (the plugin entry's dir);
+   *  falls back to the embedded description when unset or unreadable. */
+  guideDir?: string;
 }
 
 export interface McpServer {
@@ -42,10 +45,51 @@ export function startMcpServer(opts: McpServerOptions): McpServer {
   const stopAckTimeoutMs = opts.stopAckTimeoutMs ?? 10_000;
   const toolCtx = (): BossToolContext => ({ sessionID: opts.sessionID ?? "workbuddy-session" });
 
-  const bossTool = makeBossTool(send);
-  const bossStopTool = makeBossStopTool(request, suppressor);
-  const bossProgressTool = makeBossProgressTool(send);
-  const tools = [bossTool, bossStopTool, bossProgressTool];
+  const bossTool = {
+    name: "boss",
+    description: resolveToolGuide(opts.guideDir),
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["stop", "progress", "quiet"],
+          description:
+            'What to do: "stop" (session finished/blocked on user input), ' +
+            '"progress" (report your progress estimate), "quiet" (set the quiet threshold).',
+        },
+        minutes: {
+          type: "integer",
+          minimum: 1,
+          maximum: 1440,
+          description: 'Quiet threshold in minutes (action "quiet"; a bare {minutes} call is also accepted).',
+        },
+        progressPercent: {
+          type: "number",
+          minimum: 0,
+          maximum: 100,
+          description: 'Own completion estimate 0..100 (action "progress").',
+        },
+        remainingSeconds: {
+          type: "number",
+          minimum: 0,
+          description: 'Own remaining-time estimate in seconds (action "progress").',
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    async execute(args: Record<string, unknown>, ctx: BossToolContext) {
+      const result = await executeBossUnified(args, {
+        send,
+        request,
+        suppressor,
+        sessionID: () => ctx.sessionID,
+      });
+      return { content: [{ type: "text", text: result.output }] };
+    },
+  };
+  const tools = [bossTool];
 
   const handle = async (req: McpRequest, write: (line: string) => void): Promise<void> => {
     const id = req.id ?? null;
@@ -97,11 +141,6 @@ export function startMcpServer(opts: McpServerOptions): McpServer {
         try {
           if (name === bossTool.name) {
             const result = await bossTool.execute(args, toolCtx());
-            write(JSON.stringify({ jsonrpc: "2.0", id, result }));
-            return;
-          }
-          if (name === bossStopTool.name) {
-            const result = await bossStopTool.execute(args, toolCtx());
             write(JSON.stringify({ jsonrpc: "2.0", id, result }));
             return;
           }
