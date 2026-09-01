@@ -170,7 +170,9 @@ func TestLoadFromMissingFileReturnsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	def, _ := DefaultsFrom(t.TempDir())
+	// LoadFrom's missing-file fallback is Defaults() (real state dir) — the
+	// expectation must come from the same source, not a temp dir.
+	def, _ := Defaults()
 	if !reflect.DeepEqual(cfg, def) {
 		t.Fatalf("LoadFrom returned %+v, want Defaults()", cfg)
 	}
@@ -270,9 +272,13 @@ func TestSaveDefaultsWritesEmptyOverrides(t *testing.T) {
 // inside Defaults()'s default call path — irrelevant here.
 func mustDefaults(t *testing.T) Config {
 	t.Helper()
-	d, err := DefaultsFrom(t.TempDir())
+	// Must use Defaults() (real state dir) — SaveTo/LoadFrom compare against
+	// the same source, so "untouched default" is defined by it. Using a temp
+	// dir here would drift from the real auto-prompt files and break the
+	// omit-on-save invariants.
+	d, err := Defaults()
 	if err != nil {
-		t.Fatalf("DefaultsFrom: %v", err)
+		t.Fatalf("Defaults: %v", err)
 	}
 	return d
 }

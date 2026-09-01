@@ -24,6 +24,7 @@
 import { randomUUID } from "node:crypto";
 import { loadOrCreateEyeInstanceID } from "./identity-instance.js";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import { resolveActiveSessionID, SdkChatGPTAdapter } from "./chatgpt.js";
 import { setChatGPTHostContext } from "./chatgpt-context.js";
@@ -114,6 +115,7 @@ async function runMcp(): Promise<void> {
   // client gates further work on those). Setup runs in parallel below.
   const ctx: { manager?: EyeManager } = {};
   const server = startMcpServer({
+    guideDir: fileURLToPath(import.meta.url).replace(/[\/][^\/]+$/, ""),
     send: (env: Envelope) => {
       const m = ctx.manager;
       return m !== undefined ? m.send(env) : false;

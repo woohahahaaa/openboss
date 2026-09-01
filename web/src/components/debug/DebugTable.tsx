@@ -1,104 +1,113 @@
 import { useMemo, useState } from 'react';
 import { useCenterState } from '@/lib/center';
-import type { AgentEntry, SheetNode } from '@/lib/types';
+import type { CenterState } from '@/lib/types';
 import './debugtable.css';
 
-// Every field on SheetNode (mirrors center/internal/sheet.Node) is exposed as
-// a sortable column here, so the Session Sheet / debug table shows the complete
-// data the system actually stores — not just the curated subset.
-type SortKey =
-    | 'agent'
-    | 'sessionName'
-    | 'sessionID'
-    | 'model'
-    | 'state'
-    | 'lastValidAt'
-    | 'lastActivityAgo'
-    | 'quietSeconds'
-    | 'reminderedCount'
-    | 'queryFailureCount'
-    | 'lastQueryStatus'
-    | 'lastRemindedAt'
-    | 'stoppedAt'
-    | 'sickAt'
-    | 'missingAt'
-    | 'progressReportedAt'
-    | 'progressPercent'
-    | 'remainingSeconds'
-    | 'progressSkipped'
-    | 'progressPaused'
-    | 'progressAnchorAt';
+// The Session Activity Sheet renders the RAW sheet node exactly as the
+// backend serialises it: columns are derived from the fields actually
+// present in /api/state's snapshot, never a hardcoded whitelist. When a new
+// field is added to center's sheet node (e.g. hostID), it shows up here
+// automatically. The `children` field is structural (tree indentation is
+// rendered on the sessionID column) and therefore not shown as a column.
+type RawNode = Record<string, unknown>;
 
-interface SortState {
-    key: SortKey;
-    desc: boolean;
-}
-
-interface Row extends SheetNode {
-    agent: string;
+interface Row extends RawNode {
     depth: number;
 }
 
-type ColKind = 'text' | 'num' | 'time' | 'dur' | 'pct' | 'bool';
-
-interface Column {
-    key: SortKey;
-    label: string;
-    kind: ColKind;
-}
-
-const COLUMNS: Column[] = [
-    { key: 'agent', label: 'agent', kind: 'text' },
-    { key: 'sessionName', label: 'session name', kind: 'text' },
-    { key: 'sessionID', label: 'sessionID', kind: 'text' },
-    { key: 'model', label: 'model', kind: 'text' },
-    { key: 'state', label: 'state', kind: 'text' },
-    { key: 'lastValidAt', label: 'lastValidAt', kind: 'time' },
-    { key: 'lastActivityAgo', label: 'age', kind: 'dur' },
-    { key: 'quietSeconds', label: 'quiet', kind: 'dur' },
-    { key: 'reminderedCount', label: 'remind', kind: 'num' },
-    { key: 'queryFailureCount', label: 'query fail', kind: 'num' },
-    { key: 'lastQueryStatus', label: 'query', kind: 'text' },
-    { key: 'lastRemindedAt', label: 'lastRemindedAt', kind: 'time' },
-    { key: 'stoppedAt', label: 'stoppedAt', kind: 'time' },
-    { key: 'sickAt', label: 'sickAt', kind: 'time' },
-    { key: 'missingAt', label: 'missingAt', kind: 'time' },
-    { key: 'progressReportedAt', label: 'progress reported', kind: 'time' },
-    { key: 'progressPercent', label: 'progress %', kind: 'pct' },
-    { key: 'remainingSeconds', label: 'remaining', kind: 'dur' },
-    { key: 'progressSkipped', label: 'skipped', kind: 'bool' },
-    { key: 'progressPaused', label: 'paused', kind: 'bool' },
-    { key: 'progressAnchorAt', label: 'anchorAt', kind: 'time' },
+// Presentation order for well-known sheet fields (mirrors
+// center/internal/sheet.Node field order, hostID beside agent). Any field
+// the backend adds later appears after these, in order of first occurrence.
+const BASE_ORDER = [
+    'sessionID',
+    'agent',
+    'hostID',
+    'sessionName',
+    'model',
+    'quietSeconds',
+    'lastActivityAgo',
+    'remindedCount',
+    'lastRemindedAt',
+    'lastQueryStatus',
+    'state',
+    'lastValidAt',
+    'stoppedAt',
+    'sickAt',
+    'missingAt',
+    'progressAnchorAt',
+    'progressReportedAt',
+    'progressPercent',
+    'remainingSeconds',
+    'progressSkipped',
+    'progressPaused',
 ];
+
+type SortState = { key: string; desc: boolean };
 
 const DEFAULT_SORT: SortState = { key: 'lastValidAt', desc: true };
 
-function flattenAll(agents: Record<string, AgentEntry> | undefined): Row[] {
-    if (!agents) return [];
+function flattenAll(state: CenterState | undefined): Row[] {
+    if (!state) return [];
     const out: Row[] = [];
-    const walk = (n: SheetNode, agent: string, depth: number): void => {
-        out.push({ ...n, agent, depth });
-        for (const child of n.children ?? []) {
-            walk(child, agent, depth + 1);
+    const walk = (n: RawNode, depth: number): void => {
+        out.push({ ...n, depth });
+        const children = n.children;
+        if (Array.isArray(children)) {
+            for (const child of children) {
+                if (child && typeof child === 'object') walk(child as RawNode, depth + 1);
+            }
         }
     };
-    for (const [agent, entry] of Object.entries(agents)) {
-        for (const root of entry.snapshot ?? []) {
-            walk(root, agent, 0);
+    for (const [agentKey, entry] of Object.entries(state.agents ?? {})) {
+        const snapshot = entry?.snapshot;
+        if (!Array.isArray(snapshot)) continue;
+        for (const root of snapshot) {
+            if (!root || typeof root !== 'object') continue;
+            const node = { ...(root as RawNode) };
+            node.agent = node.agent ?? agentKey;
+            walk(node, 0);
         }
     }
     return out;
 }
 
-function sortValue(row: Row, key: SortKey): number | string | null {
+function deriveColumns(rows: Row[]): string[] {
+    const seen = new Set<string>();
+    rows.forEach((r) => {
+        Object.keys(r).forEach((k) => {
+            if (k === 'children') return;
+            seen.add(k);
+        });
+    });
+    const ordered: string[] = [];
+    BASE_ORDER.forEach((k) => {
+        if (seen.has(k)) ordered.push(k);
+    });
+    Object.keys(rows[0] ?? {}).forEach((k) => {
+        if (k !== 'children' && !BASE_ORDER.includes(k)) ordered.push(k);
+    });
+    const extras = new Set(ordered);
+    rows.forEach((r) => {
+        Object.keys(r).forEach((k) => {
+            if (k !== 'children' && !extras.has(k)) {
+                extras.add(k);
+                ordered.push(k);
+            }
+        });
+    });
+    return ordered;
+}
+
+function sortValue(row: Row, key: string): number | string | null {
     const v = row[key];
     if (v === undefined || v === null) return null;
     if (typeof v === 'number') return v;
     if (typeof v === 'boolean') return v ? 1 : 0;
+    if (typeof v === 'object') return JSON.stringify(v);
     return String(v);
 }
 
-function compareRows(a: Row, b: Row, key: SortKey): number {
+function compareRows(a: Row, b: Row, key: string): number {
     const av = sortValue(a, key);
     const bv = sortValue(b, key);
     if (av === null && bv === null) return 0;
@@ -108,64 +117,60 @@ function compareRows(a: Row, b: Row, key: SortKey): number {
     return String(av).localeCompare(String(bv));
 }
 
-function formatTime(unix: number | undefined): string {
-    if (!unix || unix <= 0) return '—';
+function formatTime(unix: number): string {
+    if (unix <= 0) return '—';
     return new Date(unix * 1000).toLocaleTimeString('en-GB', { hour12: false });
 }
 
-function formatDuration(seconds: number | undefined): string {
-    if (seconds === undefined) return '—';
-    if (seconds < 60) return `${seconds}s`;
-    const m = Math.floor(seconds / 60);
-    if (m < 60) return `${m}min${seconds % 60 ? `${seconds % 60}s` : ''}`;
-    const h = Math.floor(m / 60);
-    return `${h}h${m % 60}min`;
+// Epoch-seconds fields end with "At" (lastValidAt, lastRemindedAt, stoppedAt,
+// sickAt, missingAt, progressAnchorAt, progressReportedAt, ...). Everything
+// else numeric is shown as the raw value the table stores.
+function isEpochKey(key: string): boolean {
+    return key.endsWith('At') || key === 'lastValidAt';
 }
 
-function formatCell(row: Row, col: Column): string {
-    const v = row[col.key];
-    switch (col.kind) {
-        case 'time':
-            return formatTime(v as number | undefined);
-        case 'dur':
-            return formatDuration(v as number | undefined);
-        case 'pct':
-            return v && (v as number) > 0 ? `${v}%` : '—';
-        case 'bool':
-            return v ? 'yes' : 'no';
-        case 'num':
-            return v === undefined || v === null ? '—' : String(v);
-        case 'text':
-        default:
-            return v === undefined || v === null || v === '' ? '—' : String(v);
+function formatCell(row: Row, key: string): string {
+    const v = row[key];
+    if (v === undefined || v === null || v === '') return '—';
+    if (typeof v === 'boolean') return v ? 'yes' : 'no';
+    if (typeof v === 'number') {
+        if (v <= 0 && !isEpochKey(key)) return String(v);
+        return isEpochKey(key) ? formatTime(v) : String(v);
     }
+    if (typeof v === 'object') return JSON.stringify(v);
+    return String(v);
 }
 
 export function DebugTablePage() {
     const { state, error, loading } = useCenterState(1000);
     const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
 
-    const rows = useMemo(() => {
-        const flat = flattenAll(state?.agents);
-        const sorted = [...flat].sort((a, b) => {
+    const rows = useMemo(() => flattenAll(state), [state]);
+    const columns = useMemo(() => {
+        const cols = deriveColumns(rows);
+        if (sort.key && !cols.includes(sort.key)) {
+            setSort(DEFAULT_SORT);
+        }
+        return cols;
+    }, [rows, sort.key]);
+
+    const sorted = useMemo(() => {
+        return [...rows].sort((a, b) => {
             const d = compareRows(a, b, sort.key);
             return sort.desc ? -d : d;
         });
-        return sorted;
-    }, [state, sort]);
+    }, [rows, sort]);
 
-    const toggleSort = (key: SortKey) => {
-        setSort((cur) =>
-            cur.key === key ? { key, desc: !cur.desc } : { key, desc: key === 'lastValidAt' },
-        );
+    const toggleSort = (key: string) => {
+        setSort((cur) => (cur.key === key ? { key, desc: !cur.desc } : { key, desc: key === 'lastValidAt' }));
     };
 
     return (
         <div className="wg-dbg">
             <div className="wg-dbg-head">
-        <span className="wg-dbg-title">OpenBoss session 状态表 · debug</span>
+                <span className="wg-dbg-title">OpenBoss session 状态表 · debug</span>
                 <span className="wg-dbg-sub">
-                    {loading ? '加载中…' : `${rows.length} session · ${error ? 'Center 不可达' : '1s 刷新'}`}
+                    {loading ? '加载中…' : `${rows.length} session · ${columns.length} 字段（后端原始字段动态列） · ${error ? 'Center 不可达' : '1s 刷新'}`}
                 </span>
                 <span className="wg-dbg-sort">
                     排序：{sort.key} {sort.desc ? '↓' : '↑'}
@@ -176,53 +181,58 @@ export function DebugTablePage() {
                 <table className="wg-dbg-table">
                     <thead>
                         <tr>
-                            {COLUMNS.map((col) => (
+                            {columns.map((col) => (
                                 <th
-                                    key={col.key}
+                                    key={col}
                                     className="wg-dbg-th"
-                                    onClick={() => toggleSort(col.key)}
-                                    title={col.kind === 'num' || col.kind === 'time' || col.kind === 'dur' || col.kind === 'pct' ? '数字排序' : '字典序排序'}
+                                    onClick={() => toggleSort(col)}
+                                    title="排序"
                                 >
-                                    <span className="wg-dbg-th-label">{col.label}</span>
+                                    <span className="wg-dbg-th-label">{col}</span>
                                     <span className="wg-dbg-th-sort">
-                                        {sort.key === col.key ? (sort.desc ? '↓' : '↑') : ''}
+                                        {sort.key === col ? (sort.desc ? '↓' : '↑') : ''}
                                     </span>
                                 </th>
                             ))}
                         </tr>
                     </thead>
                     <tbody>
-                        {rows.map((r, i) => (
-                            <tr key={`${r.agent}:${r.sessionID}`} className={i % 2 === 1 ? 'zed' : ''}>
-                                {COLUMNS.map((col) => {
+                        {sorted.map((r, i) => (
+                            <tr key={`${r.agent ?? r.sessionID}:${String(r.sessionID)}:${i}`} className={i % 2 === 1 ? 'zed' : ''}>
+                                {columns.map((col) => {
                                     const cell = formatCell(r, col);
+                                    const v = r[col];
                                     const cls =
-                                        col.kind === 'num' || col.kind === 'time' || col.kind === 'dur' || col.kind === 'pct'
+                                        typeof v === 'number'
                                             ? 'wg-dbg-cell wg-dbg-num'
-                                            : col.kind === 'bool'
+                                            : typeof v === 'boolean'
                                               ? 'wg-dbg-cell wg-dbg-centered'
                                               : 'wg-dbg-cell wg-dbg-txt';
-                                    if (col.key === 'agent') {
-                                        return <td key={col.key} className="wg-dbg-cell wg-dbg-agent">{cell}</td>;
+                                    if (col === 'agent') {
+                                        return <td key={col} className="wg-dbg-cell wg-dbg-agent">{cell}</td>;
                                     }
-                                    if (col.key === 'sessionID') {
+                                    if (col === 'sessionID') {
                                         return (
-                                            <td key={col.key} className="wg-dbg-cell wg-dbg-sid">
+                                            <td key={col} className="wg-dbg-cell wg-dbg-sid">
                                                 <span style={{ paddingLeft: r.depth * 14 }} />
                                                 {r.depth > 0 && '└ '}
                                                 {cell}
                                             </td>
                                         );
                                     }
-                                    if (col.key === 'state') {
+                                    if (col === 'state') {
                                         return (
-                                            <td key={col.key} className={cls}>
-                                                <span className={`wg-dbg-dot wg-dbg-dot-${r.state}`} />
+                                            <td key={col} className={cls}>
+                                                <span className={`wg-dbg-dot wg-dbg-dot-${String(r.state)}`} />
                                                 {cell}
                                             </td>
                                         );
                                     }
-                                    return <td key={col.key} className={cls}>{cell}</td>;
+                                    return (
+                                        <td key={col} className={cls} title={typeof v === 'number' && isEpochKey(col) ? formatTime(v) : undefined}>
+                                            {cell}
+                                        </td>
+                                    );
                                 })}
                             </tr>
                         ))}

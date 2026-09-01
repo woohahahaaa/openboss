@@ -119,7 +119,7 @@ func TestConfigReset_allScopeRestoresDefaults(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want, werr := config.Defaults(); werr != nil {
+			if want, werr := config.DefaultsFrom(filepath.Dir(filepath.Dir(path))); werr != nil {
 				t.Fatal(werr)
 			} else if !reflect.DeepEqual(got, want) {
 				t.Fatalf("after reset = %+v, want defaults %+v", got, want)
@@ -150,7 +150,7 @@ func TestConfigReset_fieldsRestoresNumericKeepsReminder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := config.Defaults()
+	want, err := config.DefaultsFrom(filepath.Dir(filepath.Dir(path)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestConfigReset_promptRestoresReminderKeepsNumeric(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := cfg
-	wdef, err := config.Defaults()
+	wdef, err := config.DefaultsFrom(filepath.Dir(filepath.Dir(path)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestConfigReset_progressRestoresProgressKeepsReminder(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := cfg
-	pdef, err := config.Defaults()
+	pdef, err := config.DefaultsFrom(filepath.Dir(filepath.Dir(path)))
 	if err != nil {
 		t.Fatal(err)
 	}

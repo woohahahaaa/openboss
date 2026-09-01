@@ -308,6 +308,7 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     request: (env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs),
     sessionID,
     suppressor,
+    guideDir: fileURLToPath(import.meta.url).replace(/[\/][^\/]+$/, ""),
   });
   bag.add(() => process.stdin.pause()); // Node stream API — method name must stay pause()
 
