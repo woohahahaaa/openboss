@@ -73,31 +73,38 @@ export interface ActiveSessionCandidate {
  * session archived, or adapter error) so the caller can keep trying via the
  * periodic poll.
  */
-export async function discoverLatestActiveSession(): Promise<ActiveSessionCandidate | undefined> {
+export async function discoverActiveSessionsSince(
+  sinceMs: number,
+  limit = 4,
+): Promise<ActiveSessionCandidate[]> {
   const { adapter } = getWorkBuddyHostContext();
   let sessions: OCSession[];
   try {
     sessions = await adapter.listSessions();
   } catch {
-    return undefined;
+    return [];
   }
 
-  let best: ActiveSessionCandidate | undefined;
+  const candidates: ActiveSessionCandidate[] = [];
   for (const s of sessions) {
     if (s.archived !== undefined && s.archived > 0) continue;
     const recorded = readRecordedTimestampMs(s.time);
     const fallback = await readTranscriptMTimeMs(s.id);
-    const recordedFirst = recorded ?? 0;
-    const fallbackFirst = fallback ?? 0;
-    const freshness = Math.max(recordedFirst, fallbackFirst);
-    if (!Number.isFinite(freshness)) continue;
+    const freshness = Math.max(recorded ?? 0, fallback ?? 0);
+    if (!Number.isFinite(freshness) || freshness < sinceMs) continue;
     const fromMtime =
       recorded === undefined || (fallback !== undefined && fallback <= recorded);
-    if (best === undefined || freshness > best.freshnessMs) {
-      best = { id: s.id, freshnessMs: freshness, fromMtime };
-    }
+    candidates.push({ id: s.id, freshnessMs: freshness, fromMtime });
   }
-  return best;
+  candidates.sort((a, b) => b.freshnessMs - a.freshnessMs);
+  return limit > 0 ? candidates.slice(0, limit) : candidates;
+}
+
+/** Backward-compatible single-candidate helper for callers that only need the
+ * freshest session. New discovery code should use discoverActiveSessionsSince. */
+export async function discoverLatestActiveSession(): Promise<ActiveSessionCandidate | undefined> {
+  const candidates = await discoverActiveSessionsSince(0, 1);
+  return candidates[0];
 }
 
 /** Pick the freshest of `created` / `finished` / `updated` from the session's

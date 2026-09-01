@@ -125,6 +125,7 @@ export function fakeTimers(): FakeTimers {
 export class MockAdapter implements WorkBuddyAdapter {
   sessions: OCSession[] = [];
   messages: MessageView[] = [];
+  eventTimes: Record<string, number> = {};
   status: OCStatus = {};
   readonly promptCalls: Array<{ id: string; parts: Part[]; opts?: unknown }> = [];
   readonly abortCalls: string[] = [];
@@ -139,6 +140,11 @@ export class MockAdapter implements WorkBuddyAdapter {
   async getSession(id: string): Promise<OCSession | undefined> {
     this.maybeFail();
     return this.sessions.find((s) => s.id === id);
+  }
+
+  async eventTimeIndex(_id: string): Promise<Record<string, number>> {
+    this.maybeFail();
+    return { ...this.eventTimes };
   }
 
   async getStatus(): Promise<OCStatus> {

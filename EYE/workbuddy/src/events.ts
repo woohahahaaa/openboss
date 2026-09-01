@@ -44,6 +44,8 @@ export interface RawRunEvent {
   part_type?: unknown;
   tool?: unknown;
   parent_id?: unknown;
+  /** Original WorkBuddy event time in unix milliseconds when available. */
+  timestamp?: unknown;
   [key: string]: unknown;
 }
 

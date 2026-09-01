@@ -66,6 +66,9 @@ export interface WorkBuddyAdapter {
   ): Promise<{ model: { providerID: string; modelID: string }; agent?: string } | undefined>;
   /** All message views from the session transcript, newest last. */
   listMessages(sessionID: string, limit?: number): Promise<MessageView[]>;
+  /** Stable event id → original transcript timestamp (unix ms). Used by the
+   *  EYE startup watermark and reconnect cursor; never exposed to Center. */
+  eventTimeIndex(sessionID: string): Promise<Record<string, number>>;
   /** The most recent message with the given role, newest last. */
   getLastMessage(sessionID: string, role: "user" | "assistant"): Promise<MessageView | undefined>;
   /** A specific message by id, when it exists. */
@@ -389,6 +392,29 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
     return sliced;
   }
 
+  async eventTimeIndex(sessionID: string): Promise<Record<string, number>> {
+    const lines = await this.readTranscriptLines(sessionID);
+    const out: Record<string, number> = {};
+    if (lines === undefined) return out;
+    for (const line of lines) {
+      if (typeof line.timestamp !== "number" || !Number.isFinite(line.timestamp) || line.timestamp <= 0) continue;
+      const timestamp = line.timestamp > 1e12 ? Math.floor(line.timestamp) : Math.floor(line.timestamp * 1000);
+      const provider = line.providerData !== null && typeof line.providerData === "object"
+        ? line.providerData as Record<string, unknown>
+        : undefined;
+      for (const id of [
+        stringOrUndefined(line.id),
+        stringOrUndefined(line.message_id),
+        stringOrUndefined(line.callId),
+        stringOrUndefined(provider?.messageId),
+        stringOrUndefined(provider?.callId),
+      ]) {
+        if (id !== undefined) out[id] = timestamp;
+      }
+    }
+    return out;
+  }
+
   async getLastMessage(
     sessionID: string,
     role: "user" | "assistant",
@@ -490,6 +516,9 @@ export interface RawTranscriptLine {
   title?: string;
   parent_id?: string;
   parentID?: string;
+  timestamp?: number;
+  callId?: string;
+  providerData?: unknown;
   [key: string]: unknown;
 }
 
@@ -592,7 +621,11 @@ async function readSessionFromTranscript(
   let title: string | undefined;
   let model: string | undefined;
   let parentID: string | undefined;
+  let updated: number | undefined;
   for (const parsed of lines) {
+    if (typeof parsed.timestamp === "number" && Number.isFinite(parsed.timestamp)) {
+      updated = updated === undefined ? parsed.timestamp : Math.max(updated, parsed.timestamp);
+    }
     if (title === undefined) {
       const t = stringOrUndefined(parsed.title);
       if (t !== undefined) title = t;
@@ -610,6 +643,6 @@ async function readSessionFromTranscript(
     title,
     parentID,
     model,
+    time: updated !== undefined ? { updated } : undefined,
   };
 }
-

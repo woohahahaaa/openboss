@@ -32,7 +32,7 @@ import { makeReminderCorrelationTracker, handleStreamLine, type StreamLineContex
 import { loadOrCreateEyeInstanceID } from "./identity-instance.js";
 import { HttpWorkBuddyAdapter } from "./workbuddy.js";
 import { setWorkBuddyHostContext } from "./workbuddy-context.js";
-import { discoverLatestActiveSession } from "./sub-function/get-session-info.js";
+import { discoverActiveSessionsSince } from "./sub-function/get-session-info.js";
 import { EyeManager, type EyeIdentity, type EyeSocket } from "./manager.js";
 import { FRAME, type Envelope, type FrameType } from "./protocol.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
@@ -213,6 +213,12 @@ const registration = createEyeRegistrationIdentity(pairByHost());
   // tool id for tool.completed); replay entries are swallowed, only genuinely
   // new events reach the stream handler.
   const seenRunEvents = new Map<string, Set<string>>();
+  const startupWatermarkMs = Date.now() - 60_000;
+  const maxConcurrentSubscriptions = 4;
+  const lastEventTimeByRun = new Map<string, number>();
+  const transcriptEventTimesByRun = new Map<string, Record<string, number>>();
+  let activeSubscriptions = 0;
+  const pendingSubscriptions = new Set<string>();
 
   // seenEventKey returns nil for events without a stable identity (they are
   // always treated as fresh) and the dedup key otherwise.
@@ -229,6 +235,7 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     const type = typeof e.type === "string" ? e.type : "";
     if (type === "message.user" || type === "message" || type === "message.assistant" || type === "tool.completed" || type === "tool.done") {
       const id = typeof e.message_id === "string" && e.message_id.length > 0 ? e.message_id
+        : typeof e.toolCallId === "string" && e.toolCallId.length > 0 ? e.toolCallId
         : (type.startsWith("tool.") && typeof e.tool === "object" && e.tool !== null
             ? (typeof (e.tool as Record<string, unknown>).id === "string" ? (e.tool as Record<string, unknown>).id as string : undefined)
             : undefined);
@@ -236,6 +243,38 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     }
     return undefined;
   };
+
+  const eventTimestampMs = (raw: string): number | undefined => {
+    try {
+      const e = JSON.parse(raw) as Record<string, unknown>;
+      const value = e.timestamp ?? e.timestampMs ?? e.createdAt;
+      if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined;
+      return value > 1e12 ? Math.floor(value) : Math.floor(value * 1000);
+    } catch {
+      return undefined;
+    }
+  };
+
+  // Per-session monotonic watermark. The initial value is the startup time
+  // minus one minute of tolerance; later events may only move this forward.
+  const passesEventWatermark = (runID: string, raw: string, key: string | undefined): boolean => {
+    const id = key?.slice(key.lastIndexOf("|") + 1);
+    const transcriptTimestamp = id === undefined ? undefined : transcriptEventTimesByRun.get(runID)?.[id];
+    const timestamp = eventTimestampMs(raw) ?? transcriptTimestamp;
+    // A live ACP notification can omit its timestamp and may not yet exist in
+    // the transcript index. It is still a new event; only known historical
+    // IDs are filtered by the startup/cursor rules.
+    if (timestamp === undefined) return true;
+    const last = lastEventTimeByRun.get(runID) ?? startupWatermarkMs;
+    if (timestamp < last) return false;
+    if (key !== undefined) {
+      const seen = seenRunEvents.get(runID);
+      if (timestamp === last && seen?.has(key)) return false;
+    }
+    lastEventTimeByRun.set(runID, timestamp);
+    return true;
+  };
+
   // Per-session title cache (undefined = known-no-title). WorkBuddy's title
   // lives in an on-disk transcript, so resolve once per session and reuse;
   // a later ai-title record is picked up by the next resolution slot unless
@@ -275,6 +314,24 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     resolveSessionName,
     resolveSessionModel,
   };
+  const scheduleSubscribe = (runID: string): void => {
+    if (subscribedRuns.has(runID) || pendingSubscriptions.has(runID)) return;
+    if (activeSubscriptions >= maxConcurrentSubscriptions) {
+      pendingSubscriptions.add(runID);
+      return;
+    }
+    activeSubscriptions += 1;
+    void subscribeRun(runID).finally(() => {
+      activeSubscriptions -= 1;
+      while (activeSubscriptions < maxConcurrentSubscriptions && pendingSubscriptions.size > 0) {
+        const next = pendingSubscriptions.values().next().value as string | undefined;
+        if (next === undefined) break;
+        pendingSubscriptions.delete(next);
+        scheduleSubscribe(next);
+      }
+    });
+  };
+
   const subscribeRun = async (runID: string): Promise<void> => {
     if (subscribedRuns.has(runID)) return;
     const ctrl = new AbortController();
@@ -288,6 +345,10 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     }
     diag(`subscribe start run=${runID} method=${discoverSessionID() === "workbuddy-session" || discoverSessionID() === "" ? "latest-active" : "cmdline"}`);
     try {
+      // Capture the persisted transcript's event times before session/load
+      // replays history. This makes the startup-minus-one-minute watermark a
+      // real event-time boundary, rather than relying on replay arrival time.
+      transcriptEventTimesByRun.set(runID, await adapter.eventTimeIndex(runID));
       const stream = await adapter.streamRun(runID, ctrl.signal);
       diag(`subscribe ok run=${runID} (stream attached)`);
       let lines = 0;
@@ -297,9 +358,10 @@ const registration = createEyeRegistrationIdentity(pairByHost());
         if (lines <= 3) diag(`subscribe event run=${runID} line#${lines}: ${line.slice(0, 160)}`);
         // Swallow the replayed history of a re-subscribed run: a WorkBuddy
         // `latest-active` reconnect re-serves the trailing fixed window, and
-        // without dedup every 20s poll would re-report the same old events as
+        // without dedup every poll would re-report the same old events as
         // fresh activity. New (unseen) events still flow through untouched.
         const key = eventDedupKey(line);
+        if (!passesEventWatermark(runID, line, key)) continue;
         if (key !== undefined) {
           let seen = seenRunEvents.get(runID);
           if (seen === undefined) {
@@ -337,28 +399,21 @@ const registration = createEyeRegistrationIdentity(pairByHost());
   if (sessionID !== "workbuddy-session" && sessionID.length > 0) {
     void subscribeRun(sessionID);
   } else {
-    // Newer WorkBuddy spawns `codebuddy --serve` without a `--session-id`
-    // flag, so the command-line probe falls back to the placeholder. Ask
-    // the get-session-info sub-function for the freshest on-disk session
-    // and subscribe to that, so user activity (text + tools) reaches
-    // Center from the very first message.
-    void discoverLatestActiveSession().then((candidate) => {
-      if (candidate === undefined) return;
-      void subscribeRun(candidate.id);
+    // The command line has no session id. Build the initial candidate set from
+    // the startup watermark (with one minute of tolerance), then subscribe all
+    // candidates subject to the concurrency cap.
+    void discoverActiveSessionsSince(startupWatermarkMs, 0).then((candidates) => {
+      for (const candidate of candidates) scheduleSubscribe(candidate.id);
     });
   }
 
-  // Watch for new sessions started after the MCP child spawned: scan the
-  // same list every 3s and subscribe to anything we don't already track.
-  // Cheap (a single listSessions call) and bounded by the disk scan
-  // already done inside get-session-info. 3s (was 20s) keeps the worst-case
-  // "new session invisible" window short; the replayed-history traffic of
-  // each reconnect is neutralized by the per-run event dedup in subscribeRun.
+  // Discover every session updated after the startup watermark. This is still
+  // a metadata scan, not a history/event fetch; only selected session IDs are
+  // sent to serve's event stream.
   const pollIntervalMs = 3_000;
   const pollTimer = setInterval(() => {
-    void discoverLatestActiveSession().then((candidate) => {
-      if (candidate === undefined) return;
-      void subscribeRun(candidate.id);
+    void discoverActiveSessionsSince(startupWatermarkMs, 0).then((candidates) => {
+      for (const candidate of candidates) scheduleSubscribe(candidate.id);
     });
   }, pollIntervalMs);
   bag.add(() => clearInterval(pollTimer));

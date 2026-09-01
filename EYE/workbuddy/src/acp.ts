@@ -341,6 +341,12 @@ export function notificationsToLegacyLines(
     return [];
 }
 
+function updateTimestampMs(params: Record<string, unknown>, update: Record<string, unknown>): number | undefined {
+    const raw = update["timestamp"] ?? update["createdAt"] ?? params["timestamp"] ?? params["timestampMs"];
+    if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return undefined;
+    return raw > 1e12 ? Math.floor(raw) : Math.floor(raw * 1000);
+}
+
 function mapSessionUpdate(obj: Record<string, unknown>, state: SubscribeState): string[] {
     const params = obj["params"];
     if (params === null || typeof params !== "object") return [];
@@ -349,6 +355,7 @@ function mapSessionUpdate(obj: Record<string, unknown>, state: SubscribeState): 
     const update = p["update"];
     if (update === null || typeof update !== "object") return [];
     const u = update as Record<string, unknown>;
+    const timestamp = updateTimestampMs(p, u);
     const sessionUpdate = typeof u["sessionUpdate"] === "string" ? (u["sessionUpdate"] as string) : "";
     switch (sessionUpdate) {
         case "user_message_chunk": {
@@ -362,6 +369,7 @@ function mapSessionUpdate(obj: Record<string, unknown>, state: SubscribeState): 
                 run_id: sessionId,
                 session_id: sessionId,
                 message_id: messageId,
+                ...(timestamp !== undefined ? { timestamp } : {}),
                 text,
             } satisfies RawRunEvent)];
         }
@@ -376,6 +384,7 @@ function mapSessionUpdate(obj: Record<string, unknown>, state: SubscribeState): 
                 run_id: sessionId,
                 session_id: sessionId,
                 message_id: messageId,
+                ...(timestamp !== undefined ? { timestamp } : {}),
                 text,
             } satisfies RawRunEvent)];
         }
@@ -408,6 +417,8 @@ function mapSessionUpdate(obj: Record<string, unknown>, state: SubscribeState): 
                 session_id: sessionId,
             };
             if (toolName !== undefined) event["tool"] = toolName;
+            event["toolCallId"] = toolCallId;
+            if (timestamp !== undefined) event["timestamp"] = timestamp;
             return [JSON.stringify(event)];
         }
         case "session_info_update": {
