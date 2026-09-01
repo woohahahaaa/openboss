@@ -39,6 +39,8 @@ import { FRAME, type Envelope, type UnregisterPayload } from "./protocol.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
 import { executeBossUnified, resolveToolGuide, entryDirOf } from "./tools/boss-unified.js";
+import type { RequestFrame } from "./tools/boss-stop.js";
+import type { SendFrame } from "./tools/boss.js";
 import { EYE_VERSION } from "./version.js";
 
 const DEFAULT_CENTER_PORT = 18799;

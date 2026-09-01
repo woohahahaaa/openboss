@@ -13,13 +13,13 @@
       "dst": "$HOME/plugins/openboss-eye"
     },
     {
+      "op": "toolGuide",
+      "dst": "$HOME/plugins/openboss-eye/scripts/tool-guide.md"
+    },
+    {
       "op": "copy",
       "src": "marketplace.json",
       "dst": "<home>/marketplace.json"
-    },
-    {
-      "op": "toolGuide",
-      "dst": "$HOME/plugins/openboss-eye/scripts/tool-guide.md"
     },
     {
       "op": "fetchAgentMd",

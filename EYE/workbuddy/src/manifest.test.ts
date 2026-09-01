@@ -43,21 +43,25 @@ describe("composeManifest", () => {
   test("overrides replace whole values (arrays are not concatenated)", () => {
     const composed = composeManifest(baseManifestSource, agentManifestOverrides);
     expect(composed.agent).toBe("workbuddy");
-    expect(composed.operations).toHaveLength(4);
-    expect(composed.operations[3]).toEqual({
+    expect(composed.operations).toHaveLength(5);
+    expect(composed.operations[4]).toEqual({
       op: "fetchAgentMd",
       dst: "$HOME/.workbuddy/AGENTS.md",
       startMarker: "<!-- [openboss]:start",
       endMarker: "<!-- [openboss]:end",
+    });
+    expect(composed.operations[1]).toEqual({
+      op: "toolGuide",
+      dst: "<home>/plugins/marketplaces/openboss-local/plugins/openboss-EYE/bin/tool-guide.md",
     });
     expect(composed.operations[0]).toEqual({
       op: "copyDir",
       src: ".",
       dst: "<home>/plugins/marketplaces/openboss-local/plugins/openboss-EYE",
     });
-    expect(composed.operations[1].op).toBe("jsonSet");
-    expect(composed.operations[1].key).toBe("openboss-local");
-    expect(composed.operations[2].key).toBe("enabledPlugins.openboss-EYE@openboss-local");
+    expect(composed.operations[2].op).toBe("jsonSet");
+    expect(composed.operations[2].key).toBe("openboss-local");
+    expect(composed.operations[3].key).toBe("enabledPlugins.openboss-EYE@openboss-local");
     expect(composed.detect.expectedName).toBe("openboss-EYE");
     expect(composed.detect.versionRegex).toContain("EYE_VERSION");
     expect(composed.restart).toEqual({ process: "workbuddy" });
@@ -68,7 +72,7 @@ describe("composeManifest", () => {
     composed.operations.push({ op: "remove", path: "/x" });
     composed.detect.installedFiles.push("/y");
     const again = composeManifest(baseManifestSource, agentManifestOverrides);
-    expect(again.operations).toHaveLength(4);
+    expect(again.operations).toHaveLength(5);
     expect(again.detect.installedFiles).toHaveLength(1);
   });
 });

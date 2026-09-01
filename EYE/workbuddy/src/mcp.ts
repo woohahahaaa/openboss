@@ -11,6 +11,8 @@
 
 import type { Envelope, FrameType } from "./protocol.js";
 import { executeBossUnified, resolveToolGuide } from "./tools/boss-unified.js";
+import type { SendFrame } from "./tools/boss.js";
+import type { RequestFrame } from "./tools/boss-stop.js";
 import type { BossToolContext } from "./tools/boss.js";
 import type { StopSuppressor } from "./stop-suppressor.js";
 

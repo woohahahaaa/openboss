@@ -17,7 +17,7 @@ func TestPairingDisabled_observationDoesNotPair(t *testing.T) {
 	s := New(Config{
 		SessionEyePairTimeoutSec: 60,
 		PairingEnabled:           func(agent string) bool { return agent != "opencode" },
-		OnActive:                 func(p protocol.ActivePayload, _ string) { active <- p.SessionID },
+		OnActive:                 func(p protocol.ActivePayload, _ string, _ protocol.HostID) { active <- p.SessionID },
 	})
 	s.now = func() time.Time { return now }
 

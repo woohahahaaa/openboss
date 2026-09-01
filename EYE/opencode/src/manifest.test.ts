@@ -46,13 +46,17 @@ describe("composeManifest", () => {
   test("overrides replace whole values (arrays are not concatenated)", () => {
     const composed = composeManifest(baseManifestSource, agentManifestOverrides);
     expect(composed.agent).toBe("opencode");
-    expect(composed.operations).toHaveLength(2);
+    expect(composed.operations).toHaveLength(3);
     expect(composed.operations[0]).toEqual({
       op: "copy",
       src: "openboss-EYE.js",
       dst: "<home>/plugins/openboss-EYE.js",
     });
     expect(composed.operations[1]).toEqual({
+      op: "toolGuide",
+      dst: "<home>/plugins/tool-guide.md",
+    });
+    expect(composed.operations[2]).toEqual({
       op: "fetchAgentMd",
       dst: "<home>/AGENTS.md",
       startMarker: "<!-- [openboss]:start",
@@ -68,7 +72,7 @@ describe("composeManifest", () => {
     composed.detect.installedFiles.push("/y");
     // Re-composing must not see the mutation.
     const again = composeManifest(baseManifestSource, agentManifestOverrides);
-    expect(again.operations).toHaveLength(2);
+    expect(again.operations).toHaveLength(3);
     expect(again.detect.installedFiles).toHaveLength(3);
   });
 });

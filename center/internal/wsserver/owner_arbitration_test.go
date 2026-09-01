@@ -22,7 +22,7 @@ func TestPairedEyeArbitrationFirstObservationIsAtomic(t *testing.T) {
 
 func TestPairedEyeArbitrationNonPairedEyeObservationDoesNotCallback(t *testing.T) {
 	active := make(chan string, 2)
-	s := New(Config{OnActive: func(p protocol.ActivePayload, _ string) { active <- p.SessionID }})
+	s := New(Config{OnActive: func(p protocol.ActivePayload, _ string, _ protocol.HostID) { active <- p.SessionID }})
 	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "paired-eye"})
 	candidate := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "candidate"})
 

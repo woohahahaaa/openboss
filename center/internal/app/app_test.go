@@ -329,8 +329,8 @@ func TestHandleActiveKeepsStoppedSessionStoppedForRepeatedAssistantEvents(t *tes
 	sh.Stop("S1", 2000)
 	log := NewEventLog()
 
-	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, log)
-	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, log)
+	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, log, "")
+	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, log, "")
 
 	n, ok := sh.Find("S1")
 	if !ok {
@@ -346,7 +346,7 @@ func TestHandleActiveRevivesStoppedSessionForUserActivity(t *testing.T) {
 	sh.UpsertActive("S1", nil, 1000)
 	sh.Stop("S1", 2000)
 
-	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog())
+	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog(), "")
 
 	n, ok := sh.Find("S1")
 	if !ok {
@@ -362,7 +362,7 @@ func TestHandleActiveUserMessageResetsReminderCount(t *testing.T) {
 	sh.UpsertActive("S1", nil, 1000)
 	sh.IncReminderedCount("S1")
 
-	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog())
+	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog(), "")
 
 	n, _ := sh.Find("S1")
 	if n.ReminderedCount != 0 {
@@ -385,7 +385,7 @@ func TestUserMessageWinsOverRestartReminderRestore(t *testing.T) {
 		}
 	})
 
-	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "openclaw", sh, NewEventLog())
+	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "openclaw", sh, NewEventLog(), "")
 	restoreReminderFromStore(sh, rs)("S1")
 
 	n, ok := sh.Find("S1")
@@ -403,7 +403,7 @@ func TestHandleActiveToolCallRevivesAndResetsReminder(t *testing.T) {
 	sh.Stop("S1", 2000)
 	sh.IncReminderedCount("S1")
 
-	handleActive(protocol.ActivePayload{SessionID: "S1", Tool: true, ToolName: "read_file"}, "opencode", sh, NewEventLog())
+	handleActive(protocol.ActivePayload{SessionID: "S1", Tool: true, ToolName: "read_file"}, "opencode", sh, NewEventLog(), "")
 
 	n, ok := sh.Find("S1")
 	if !ok {
@@ -426,7 +426,7 @@ func TestHandleActiveBossToolDoesNotRevive(t *testing.T) {
 		sh.Stop("S1", 2000)
 		sh.IncReminderedCount("S1")
 
-		handleActive(protocol.ActivePayload{SessionID: "S1", Tool: true, ToolName: name}, "opencode", sh, NewEventLog())
+		handleActive(protocol.ActivePayload{SessionID: "S1", Tool: true, ToolName: name}, "opencode", sh, NewEventLog(), "")
 
 		n, _ := sh.Find("S1")
 		// An OpenBoss tool reports on the monitoring itself, not on resumed
@@ -447,7 +447,7 @@ func TestHandleActivePlainTextTouchesNeither(t *testing.T) {
 	sh.Stop("S1", 2000)
 	sh.IncReminderedCount("S1")
 
-	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, NewEventLog())
+	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, NewEventLog(), "")
 
 	n, _ := sh.Find("S1")
 	if n.StoppedAt != 2000 || n.ReminderedCount != 1 {

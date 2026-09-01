@@ -45,19 +45,23 @@ describe("composeManifest", () => {
     expect(composed.agent).toBe("openclaw");
     expect(composed.pluginDir).toBe("plugin");
     expect(composed.homeCandidates).toEqual(["$HOME/.openclaw/extensions"]);
-    expect(composed.operations).toHaveLength(3);
-    expect(composed.operations[2]).toEqual({
+    expect(composed.operations).toHaveLength(4);
+    expect(composed.operations[3]).toEqual({
       op: "fetchAgentMd",
       dst: "$HOME/.openclaw/AGENTS.md",
       startMarker: "<!-- [openboss]:start",
       endMarker: "<!-- [openboss]:end",
+    });
+    expect(composed.operations[1]).toEqual({
+      op: "toolGuide",
+      dst: "<home>/openclaw-eye/dist/tool-guide.md",
     });
     expect(composed.operations[0]).toEqual({
       op: "copyDir",
       src: ".",
       dst: "<home>/openclaw-eye/",
     });
-    expect(composed.operations[1]).toMatchObject({
+    expect(composed.operations[2]).toMatchObject({
       op: "jsonSet",
       path: "$HOME/.openclaw/openclaw.json",
       key: "plugins.entries.openclaw-eye",
@@ -76,7 +80,7 @@ describe("composeManifest", () => {
     composed.detect.installedFiles.push("/y");
     // Re-composing must not see the mutation.
     const again = composeManifest(baseManifestSource, agentManifestOverrides);
-    expect(again.operations).toHaveLength(3);
+    expect(again.operations).toHaveLength(4);
     expect(again.detect.installedFiles).toHaveLength(1);
   });
 });

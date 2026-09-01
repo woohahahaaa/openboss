@@ -38,7 +38,7 @@
 //	wsserver.Server.Send(frameType string, payload any) error
 //	wsserver.Config.Port                   int
 //	wsserver.Config.Policy                 *pluginpolicy.Policy
-//	wsserver.Config.OnActive               func(protocol.ActivePayload)
+//	wsserver.Config.OnActive               func(protocol.ActivePayload, string, protocol.HostID)
 //	wsserver.Config.OnStop               func(protocol.StopPayload)
 //	wsserver.Config.OnCommand             func(protocol.CommandPayload)
 //	wsserver.Config.OnBoss                func(protocol.BossToolPayload)
@@ -405,8 +405,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			logf("wsserver: %s", msg)
 			pushErr(errCh, msg)
 		},
-		OnActive: func(p protocol.ActivePayload, agent string) {
-			handleActive(p, agent, sh, sessLog, cfg.ReminderLimit)
+		OnActive: func(p protocol.ActivePayload, agent string, host protocol.HostID) {
+			handleActive(p, agent, sh, sessLog, string(host), cfg.ReminderLimit)
 			// Seed the reminder cooldown from persisted state on first
 			// reappearance after a restart (no-op otherwise).
 			restoreReminder(p.SessionID)
@@ -602,6 +602,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			return
 		}
 		now := protocol.Now()
+		// The host the hook session belongs to: the hook source asserts it
+		// (HostID), Center does not guess. Stamped on the session node so a
+		// multi-host deployment keeps every session attributed to its host.
+		hookHost := string(payload.HookSource.HostID)
 		record := func(action, detail string) {
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, payload.SessionID, action, detail)
 		}
@@ -652,15 +656,15 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		// terminal-ish events keep the quiet clock ticking.
 		switch payload.EventName {
 		case "UserPromptSubmit":
-			handleActive(protocol.ActivePayload{SessionID: payload.SessionID, User: true}, agent, sh, sessLog, cfg.ReminderLimit)
+			handleActive(protocol.ActivePayload{SessionID: payload.SessionID, User: true}, agent, sh, sessLog, hookHost, cfg.ReminderLimit)
 		case "PreToolUse", "PostToolUse", "PostToolUseFailure":
-			handleActive(protocol.ActivePayload{SessionID: payload.SessionID, Tool: true, ToolName: payload.ToolName}, agent, sh, sessLog, cfg.ReminderLimit)
+			handleActive(protocol.ActivePayload{SessionID: payload.SessionID, Tool: true, ToolName: payload.ToolName}, agent, sh, sessLog, hookHost, cfg.ReminderLimit)
 		case "SessionStart", "Stop", "SubagentStop":
 			// All of these prove the session is alive: the session started,
 			// the agent finished a reply, or a subagent wrapped up. None is a
 			// user message or a tool call, so the stopped/quiet semantics are
 			// untouched.
-			sh.UpsertActiveFor(agent, payload.SessionID, nil, now)
+			sh.UpsertActiveForHost(agent, hookHost, payload.SessionID, nil, now)
 			switch payload.EventName {
 			case "SubagentStop":
 				record(activitylog.ActionAgentOutputText, "子代理完成")
@@ -1588,7 +1592,7 @@ var bossToolNames = map[string]bool{"boss": true, "boss_stop": true, "boss_progr
 
 func isBossTool(name string) bool { return name != "" && bossToolNames[name] }
 
-func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessLog *EventLog, reminderLimits ...int) {
+func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessLog *EventLog, hostID string, reminderLimits ...int) {
 	reminderLimit := 0
 	if len(reminderLimits) > 0 {
 		reminderLimit = reminderLimits[0]
@@ -1601,7 +1605,7 @@ func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessL
 		ancestors = []string{p.ParentID}
 	}
 	if p.User {
-		sh.UpsertActiveFor(agent, p.SessionID, ancestors, protocol.Now())
+		sh.UpsertActiveForHost(agent, hostID, p.SessionID, ancestors, protocol.Now())
 	}
 	// Two standalone actions, judged independently:
 	//  1. Resume monitoring (Revive)  — a user message or a non-OpenBoss tool
@@ -1627,7 +1631,7 @@ func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessL
 		}
 	}
 	if !p.User {
-		sh.EnsureFor(agent, p.SessionID, ancestors, protocol.Now())
+		sh.EnsureForHost(agent, hostID, p.SessionID, ancestors, protocol.Now())
 	}
 	recordSessionActivity(sessLog, sh, reminderLimit, p.SessionID, action, detail)
 }
