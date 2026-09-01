@@ -721,6 +721,18 @@ func (s *Sheet) UpdateSessionName(id, name string) {
 	}
 }
 
+// AgentForSession returns the agent that owns a session in the sheet (the
+// persisted index survives restarts). ok=false when the session is unknown.
+func (s *Sheet) AgentForSession(sessionID string) (agent string, ok bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n, ok := s.index[sessionID]
+	if !ok || n == nil || n.Agent == "" {
+		return "", false
+	}
+	return n.Agent, true
+}
+
 // UpdateSessionModel overwrites the model of a session.
 func (s *Sheet) UpdateSessionModel(id, model string) {
 	s.mu.Lock()

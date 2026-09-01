@@ -205,6 +205,37 @@ const registration = createEyeRegistrationIdentity(pairByHost());
   const suppressor = makeStopSuppressor();
   const reminderTracker = makeReminderCorrelationTracker();
   const subscribedRuns = new Map<string, AbortController>();
+  // WorkBuddy's `latest-active` SSE reconnect replays the last fixed history
+  // window (observed: ~20 user + 20 assistant + 20 tool events) on EVERY
+  // connection. The 20s re-subscribe loop therefore re-emits the same old
+  // events to Center forever unless we remember what we already saw. This map
+  // holds per-run keys of already-forwarded events (message id for messages,
+  // tool id for tool.completed); replay entries are swallowed, only genuinely
+  // new events reach the stream handler.
+  const seenRunEvents = new Map<string, Set<string>>();
+
+  // seenEventKey returns nil for events without a stable identity (they are
+  // always treated as fresh) and the dedup key otherwise.
+  const eventDedupKey = (raw: string): string | undefined => {
+    let e: Record<string, unknown>;
+    try {
+      e = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      return undefined;
+    }
+    const runID = typeof e.run_id === "string" && e.run_id.length > 0 ? e.run_id
+      : typeof e.session_id === "string" && e.session_id.length > 0 ? e.session_id : undefined;
+    if (runID === undefined) return undefined;
+    const type = typeof e.type === "string" ? e.type : "";
+    if (type === "message.user" || type === "message" || type === "message.assistant" || type === "tool.completed" || type === "tool.done") {
+      const id = typeof e.message_id === "string" && e.message_id.length > 0 ? e.message_id
+        : (type.startsWith("tool.") && typeof e.tool === "object" && e.tool !== null
+            ? (typeof (e.tool as Record<string, unknown>).id === "string" ? (e.tool as Record<string, unknown>).id as string : undefined)
+            : undefined);
+      if (id !== undefined && id.length > 0) return `${runID}|${type}|${id}`;
+    }
+    return undefined;
+  };
   // Per-session title cache (undefined = known-no-title). WorkBuddy's title
   // lives in an on-disk transcript, so resolve once per session and reuse;
   // a later ai-title record is picked up by the next resolution slot unless
@@ -264,6 +295,20 @@ const registration = createEyeRegistrationIdentity(pairByHost());
         if (ctrl.signal.aborted) break;
         lines += 1;
         if (lines <= 3) diag(`subscribe event run=${runID} line#${lines}: ${line.slice(0, 160)}`);
+        // Swallow the replayed history of a re-subscribed run: a WorkBuddy
+        // `latest-active` reconnect re-serves the trailing fixed window, and
+        // without dedup every 20s poll would re-report the same old events as
+        // fresh activity. New (unseen) events still flow through untouched.
+        const key = eventDedupKey(line);
+        if (key !== undefined) {
+          let seen = seenRunEvents.get(runID);
+          if (seen === undefined) {
+            seen = new Set();
+            seenRunEvents.set(runID, seen);
+          }
+          if (seen.has(key)) continue;
+          seen.add(key);
+        }
         await handleStreamLine(line, streamCtx);
       }
       diag(`subscribe closed run=${runID} events=${lines}`);

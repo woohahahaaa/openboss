@@ -186,8 +186,8 @@ export interface CenterState {
     eye?: EyeSummary;
     /** Epoch-ms of Center's last boot; changes on every restart. */
     bootedAtMs?: number;
-    /** Real "tools.*" names declared by connected eyes (e.g. boss_stop,
-     *  boss_progress) — drives the prompt-editor command tags without a
+    /** Real "tools.*" names declared by connected eyes (normally the single
+     *  unified `boss` tool) — drives the prompt-editor boss-tool tag without a
      *  hardcoded list, so a plugin-side tool rename propagates here. */
     bossTools?: string[];
 }

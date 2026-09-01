@@ -382,12 +382,19 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	}
 	ws = wsserver.New(wsserver.Config{
 		Port:                     listenPort,
+		StateDir:                 stateDir,
 		Policy:                   pp,
 		SessionEyePairTimeoutSec: cfg.SessionEyePairTimeoutSec,
 		EyeIdleEvictionSec:       cfg.EyeDisplayRetentionSec,
 		PairingEnabled:           pairModeActive,
-		DebugLog:                 dl,
-		Logger:                   logf,
+		// A session restored from the persisted sheet after a restart has no
+		// in-memory attribution until it reports again; recover it from the
+		// sheet so delivery (test messages, reminders, abort) keeps working.
+		Attribution: func(sessionID string) (string, bool) {
+			return sh.AgentForSession(sessionID)
+		},
+		DebugLog: dl,
+		Logger:   logf,
 		OnRegister: func(p protocol.RegisterPayload) {
 			logf("wsserver: eye registered agent=%s id=%s pid=%d parent=%d dir=%s",
 				agentLabel(p.Agent), p.EyeInstanceID, p.EyeProcessId, p.ParentProcessId, p.Directory)

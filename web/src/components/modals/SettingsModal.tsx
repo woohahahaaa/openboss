@@ -95,7 +95,14 @@ const PLACEHOLDERS: Placeholder[] = [
     },
 ];
 
-const DEFAULT_COMMANDS: string[] = ['boss_stop'];
+const DEFAULT_COMMANDS: string[] = ['boss'];
+
+// The tools were merged into exactly ONE `boss` tool (EYE/_source/tools/
+// boss-unified.ts): action stop | progress | quiet. The prompt texts only
+// reference a bare-line `boss_stop` as a text-only fallback when the agent
+// cannot call tools — that is NOT a tool, so it is only tagged in the editor
+// for spelling checks, never listed in the tool legend.
+const TEXT_ONLY_BOSS_FALLBACK = ['boss_stop'];
 
 // Visual grouping for the global-variables editor. The backend returns a flat
 // list; `keys` are the field keys that belong to each group, in the order
@@ -131,22 +138,33 @@ const CONFIG_FIELD_GROUPS: { title: string; description: string; keys: string[] 
     },
 ];
 
-// System commands are recognised purely for visual feedback in the editor;
-// the server does not substitute them. The canonical spelliings come from the
-// connected eyes' real tool names (state.bossTools), so a tool rename in the
-// plugin code propagates here without a hardcoded list; matching is
-// case-insensitive and the original casing is preserved. The generic "boss"
-// command (quiet threshold) is not tagged — only the specific commands
-// (boss_stop, boss_progress, …) highlight.
+// Boss-tool recognition is purely for visual feedback in the editor; the
+// server never substitutes these. The tool legend lists exactly one tool:
+// `boss`. The bare-line `boss_stop` fallback is additionally auto-tagged in
+// the text so spelling mistakes are caught, but it is not a tool.
 function commandTokens(names: string[] | undefined): CommandToken[] {
-    const list = (names && names.length > 0 ? names : DEFAULT_COMMANDS).filter((name) => name !== 'boss');
-    return list.map((name) => ({
-        code: name,
-        description:
-            name === 'boss_stop'
-                ? '停止本轮静默监控。Agent 调用此工具后，中央不再向此会话发送提醒；下次用户活动自动恢复。'
-                : `系统命令 ${name}。调用后由 OpenBoss Center 处理。`,
-    }));
+    const seen = new Set<string>();
+    const list: CommandToken[] = [];
+    const push = (code: string) => {
+        if (seen.has(code)) return;
+        seen.add(code);
+        list.push({ code, description: bossToolDescription(code) });
+    };
+    const eyeNames = names && names.length > 0 ? names : DEFAULT_COMMANDS;
+    for (const n of eyeNames) push(n);
+    for (const f of TEXT_ONLY_BOSS_FALLBACK) push(f);
+    return list.sort((a, b) => b.code.length - a.code.length);
+}
+
+function bossToolDescription(code: string): string {
+    switch (code) {
+        case 'boss':
+            return '统一 boss 工具：action="stop" 停止本轮静默监控 | "progress" 上报进度（progressPercent 0–100 / remainingSeconds 秒）| "quiet" 设置静默阈值（minutes 1–1440）';
+        case 'boss_stop':
+            return '文字版兜底（非工具）：在对话里单独发一行 boss_stop，等价于 action="stop"';
+        default:
+            return `系统命令 ${code}。调用后由 OpenBoss Center 处理。`;
+    }
 }
 
 function renderHighlighted(text: string, commands: CommandToken[]): React.ReactNode[] {
@@ -745,12 +763,10 @@ function PromptPanel({ state }: { state: CenterState | null }) {
     const ready = text !== null && progressText !== null && agentMdText !== null && toolGuideText !== null;
 
     const usedPlaceholders = PLACEHOLDERS.filter((p) => value.includes(p.code));
-    // System commands are intentionally shown in full under every prompt tab
-    // (unlike placeholders, which are filtered to those the current text
-    // actually uses). The command set is the same across prompts — sourced
-    // from `state.bossTools` — and the user may want to know what's
-    // available even if a command isn't yet used in this particular prompt.
-    const systemCommands = commands;
+    // The tool legend lists exactly one entry: the unified `boss` tool.
+    // `commands` additionally holds the bare-line `boss_stop` fallback, which
+    // is only auto-tagged in the editor, never shown as a tool here.
+    const bossToolTokens = commands.filter((c) => c.code === 'boss');
 
     const progressTab = promptTab === 'progress';
     const textareaId = monitorTab ? 'reminder-text' : progressTab ? 'progress-text' : toolGuideTab ? 'toolguide-text' : 'agentmd-text';
@@ -788,11 +804,11 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                 />
                 <div className="wg-help">
                     {monitorTab ? (
-                        '每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义。系统命令（如 boss_stop）会自动以标签样式高亮，便于检查拼写。'
+                        '每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义。统一的 boss 工具（以及文案里出现的旧别名）会自动以标签样式高亮，便于检查拼写。'
                     ) : progressTab ? (
-                        '主会话距上次 boss_progress 汇报超过设定间隔时，Center 按此文案向会话注入进度提醒。变量如 %min 会被替换为实际分钟数。系统命令会自动以标签样式高亮。'
+                        '主会话距上次 progress 汇报超过设定间隔时，Center 按此文案向会话注入进度提醒。变量如 %min 会被替换为实际分钟数。boss 工具会自动以标签样式高亮。'
                     ) : toolGuideTab ? (
-                        '这份文案是 Agent 侧 boss 工具的说明（含参数契约）。保存后 Center 会在下次安装插件时把它写到各插件目录的 tool-guide.md，插件启动时读取作为工具说明——修改后需要重新安装 Agent 插件才会生效。'
+                        '这份文案是 Agent 侧统一的 boss 工具说明（含 action 参数契约：stop | progress | quiet）。保存后 Center 会在下次安装插件时把它写到各插件目录的 tool-guide.md，插件启动时读取作为工具说明——修改后需要重新安装 Agent 插件才会生效。'
                     ) : (
                         '这份文案会在插件安装时，以及点击侧边栏红色修复图标时，被写入各 Agent 的 AGENTS.md 文件顶部，位于 [openboss]:start / [openboss]:end 指纹之间，让会话一开始 Agent 就知道 OpenBoss 的作用。修改这里保存后，可在侧边栏重新推送。'
                     )}
@@ -819,8 +835,8 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                             </tbody>
                         </table>
                     )}
-                    <div className="wg-ph-legend-section">系统命令</div>
-                    {systemCommands.length > 0 && (
+                    <div className="wg-ph-legend-section">boss 工具</div>
+                    {bossToolTokens.length > 0 && (
                         <table className="wg-ph-table">
                             <thead>
                                 <tr>
@@ -829,7 +845,7 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                                 </tr>
                             </thead>
                             <tbody>
-                                {systemCommands.map((c) => (
+                                {bossToolTokens.map((c) => (
                                     <tr key={c.code}>
                                         <td><span className="wg-tag-chip">{c.code}</span></td>
                                         <td className="wg-ph-desc">{c.description}</td>
@@ -838,6 +854,21 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                             </tbody>
                         </table>
                     )}
+                    <div className="wg-ph-legend-section">文字版调用（非工具）</div>
+                    <table className="wg-ph-table">
+                        <thead>
+                            <tr>
+                                <th>代号</th>
+                                <th>说明</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><span className="wg-tag-chip">boss_stop</span></td>
+                                <td className="wg-ph-desc">无法调用工具时的兜底：在对话里单独发一行 boss_stop（大小写不敏感），等价于 boss 的 action="stop"，停止本轮静默监控。</td>
+                            </tr>
+                        </tbody>
+                    </table>
                 </div>
             </div>
             {msg && <div className="wg-msg">{msg}</div>}

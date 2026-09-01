@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -147,6 +149,12 @@ type Config struct {
 	// pairing details. Hosts that cannot pair at all (chatgpt, see
 	// eyeconnect.TypeForAgent) never pair regardless of this flag.
 	PairingEnabled func(agent string) bool
+
+	// Attribution resolves a session's attributed agent, used when the in-memory
+	// attribution table has no entry (e.g. a session restored from the persisted
+	// sheet after a Center restart). It returns ok=false when the session is
+	// unknown. Nil skips the lookup.
+	Attribution func(sessionID string) (agent string, ok bool)
 
 	// DebugLog, when non-nil, receives opt-in debug observations (EYE/Debug.md):
 	// inbound EYE frames, outbound command routing, and command
@@ -290,12 +298,12 @@ type Server struct {
 	// sessionAgent records the agent that reported each session (from eye
 	// events or agent-native hooks), so frames can fall back to that agent's
 	// eyes when no paired eye or directory route exists.
-	sessionAgent    map[string]string
+	sessionAgent map[string]string
 	// sessionAgentPersisted mirrors sessionAgent up to what has been flushed
 	// to SessionAgentPath, so persistence only runs on new/changed attribution.
 	sessionAgentPersisted map[string]string
 	// stateDir is the persistence root ("" disables sessionAgent persistence).
-	stateDir string
+	stateDir        string
 	pairedEyeStates map[string]*pairedEyeState
 	observationSeq  uint64
 	now             func() time.Time
@@ -333,23 +341,34 @@ func New(cfg Config) *Server {
 	if cfg.EyeIdleEvictionSec == 0 {
 		cfg.EyeIdleEvictionSec = 60
 	}
+	loadedAgents := loadSessionAgents(cfg.StateDir)
 	return &Server{
-		cfg: cfg,
+		cfg:      cfg,
+		stateDir: cfg.StateDir,
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(*http.Request) bool { return true },
 		},
-		active:           make(map[string][]*conn),
-		selectedProcess:  make(map[string]int),
-		selectedIdentity: make(map[string]string),
-		pending:          make(map[string]pendingRequest),
-		sessionPairedEye: make(map[string]*conn),
-		sessionDir:       make(map[string]string),
-		sessionAgent:     make(map[string]string),
-		sessionAgentPersisted: make(map[string]string),
-		pairedEyeStates:  make(map[string]*pairedEyeState),
-		boundPrt:         cfg.Port,
-		now:              time.Now,
+		active:                make(map[string][]*conn),
+		selectedProcess:       make(map[string]int),
+		selectedIdentity:      make(map[string]string),
+		pending:               make(map[string]pendingRequest),
+		sessionPairedEye:      make(map[string]*conn),
+		sessionDir:            make(map[string]string),
+		sessionAgent:          loadedAgents,
+		sessionAgentPersisted: cloneStringMap(loadedAgents),
+		pairedEyeStates:       make(map[string]*pairedEyeState),
+		boundPrt:              cfg.Port,
+		now:                   time.Now,
 	}
+}
+
+// cloneStringMap returns a shallow copy of a string map (nil-safe).
+func cloneStringMap(m map[string]string) map[string]string {
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
 }
 
 // sessionAgentsFile returns the persistence path under the state dir, or ""
@@ -509,10 +528,10 @@ func (s *Server) Eyes() []string {
 
 // SystemToolNames returns the deduped "tools.*" names (without the "tools."
 // prefix) declared across all connected eyes' abilities — the real tool names
-// the agents can call (e.g. boss_stop, boss_progress). Used to render
-// %boss_stop% in reminder templates and to drive the UI's command-tag
-// recognition, so renaming a tool in the plugin code propagates everywhere
-// without a hardcoded string. Falls back to ["boss_stop"] when nothing is
+// the agents can call. Since the tools merged into one unified `boss` tool,
+// that is normally just "boss". Used to drive the UI's boss-tool tag
+// recognition, so renaming the tool in the plugin code propagates everywhere
+// without a hardcoded string. Falls back to ["boss"] when nothing is
 // connected yet.
 func (s *Server) SystemToolNames() []string {
 	s.mu.RLock()
@@ -535,7 +554,7 @@ func (s *Server) SystemToolNames() []string {
 		}
 	}
 	if len(out) == 0 {
-		return []string{"boss_stop"}
+		return []string{"boss"}
 	}
 	return out
 }
@@ -1505,6 +1524,18 @@ func (s *Server) SendToPairedEye(sessionID, frameType string, payload any) error
 // switch.
 func (s *Server) resolveSendTarget(sessionID string) *conn {
 	sessionAgent := s.sessionAgentFor(sessionID)
+	if sessionAgent == "" && s.cfg.Attribution != nil {
+		// Attribution lost across a restart (the in-memory table is rebuilt
+		// from activity, but sessions persisted in the sheet have no entry
+		// until they report again). Ask the resolver, then cache the answer
+		// so the table converges and persists.
+		if agent, ok := s.cfg.Attribution(sessionID); ok && agent != "" {
+			s.pairedEyeMu.Lock()
+			s.setSessionAgentLocked(sessionID, agent)
+			s.pairedEyeMu.Unlock()
+			sessionAgent = agent
+		}
+	}
 	// Pair-mode switch OFF for this agent: no pairing is in play, so route by
 	// the session's attributed agent to any live eye of that agent (same
 	// semantics as hook-attributed routing but applied to every agent). This
@@ -1837,7 +1868,7 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 	// normal activity handling proceeds; delivery uses agent attribution.
 	if !s.pairingEnabledFor(c.agent) {
 		s.pairedEyeMu.Lock()
-		s.sessionAgent[sessionID] = c.agent
+		s.setSessionAgentLocked(sessionID, c.agent)
 		s.pairedEyeMu.Unlock()
 		return true
 	}
@@ -1910,7 +1941,7 @@ func (s *Server) SetSessionAgent(sessionID, agent string) {
 		return
 	}
 	s.pairedEyeMu.Lock()
-	s.sessionAgent[sessionID] = agent
+	s.setSessionAgentLocked(sessionID, agent)
 	s.pairedEyeMu.Unlock()
 }
 
