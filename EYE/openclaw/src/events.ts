@@ -74,6 +74,11 @@ export interface EventHookDeps {
    *  carries the sessionName so Center refreshes the name continuously.
    *  Resolutions are expected to be cached by the caller. */
   resolveSessionName?: (sessionID: string) => Promise<string | undefined>;
+  /** Optional session-model source; when provided and the trigger event
+   *  carries no model of its own, every activity frame carries the session
+   *  model so Center stops polling for it. Resolutions are expected to be
+   *  cached per-session by the caller (never one store lookup per event). */
+  resolveSessionModel?: (sessionID: string) => Promise<string | undefined>;
 }
 
 export type HookOrigin =
@@ -99,10 +104,13 @@ function isUserMessage(origin: HookOrigin): boolean {
 }
 
 export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCtx | undefined, origin: HookOrigin) => Promise<void> {
-  const { send, suppressor, directory, reminderCorrelation, resolveSessionName } = deps;
+  const { send, suppressor, directory, reminderCorrelation, resolveSessionName, resolveSessionModel } = deps;
   // Per-session title cache (undefined = known-no-title); keeps the per-event
   // name attach O(1) after the first resolution per session.
   const sessionNameCache = new Map<string, string | undefined>();
+  // Per-session model cache (undefined = known-no-model); same O(1) hot-path
+  // guarantee as the title cache after the first resolution per session.
+  const sessionModelCache = new Map<string, string | undefined>();
   const withDir = <P extends { sessionID: string }>(payload: P): P => ({
     ...payload,
     directory,
@@ -123,6 +131,33 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
     }
     const name = sessionNameCache.get(payload.sessionID);
     if (name !== undefined && name !== "") payload.sessionName = name;
+    return payload;
+  };
+
+  /** Attach the session model to an active payload so Center refreshes it on
+   *  every event instead of polling. The trigger event's own metadata wins
+   *  (freshest, and it primes the cache); otherwise fall back to the cached
+   *  per-session resolver (getSession(id).model). Negatives are cached, so
+   *  the hot path never re-queries the session store. */
+  const attachModel = async (payload: ActivePayload, event: unknown): Promise<ActivePayload> => {
+    const fromEvent = modelFromEvent(event as RawHookEvent);
+    if (fromEvent !== undefined) {
+      sessionModelCache.set(payload.sessionID, fromEvent);
+      payload.model = fromEvent;
+      return payload;
+    }
+    if (resolveSessionModel === undefined) return payload;
+    if (!sessionModelCache.has(payload.sessionID)) {
+      let model: string | undefined;
+      try {
+        model = await resolveSessionModel(payload.sessionID);
+      } catch {
+        model = undefined;
+      }
+      sessionModelCache.set(payload.sessionID, model);
+    }
+    const model = sessionModelCache.get(payload.sessionID);
+    if (model !== undefined && model !== "") payload.model = model;
     return payload;
   };
 
@@ -155,10 +190,14 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
         if (action.payload.command === "boss") {
           suppressor.suppress(payload.sessionID);
         }
+        // Every event.active carries the known session model, this command
+        // frame included.
+        const commandActive: ActivePayload = { sessionID: payload.sessionID, directory };
+        await attachModel(commandActive, event);
         void send({
           type: FRAME.EventActive,
           ts,
-          payload: { sessionID: payload.sessionID, directory },
+          payload: commandActive,
         });
         void send({ type: FRAME.EventCommand, ts, payload });
         return;
@@ -174,7 +213,13 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
 
       let outPayload = payload;
       if (action.kind === "active") {
-        outPayload = await attachName(payload as ActivePayload);
+        // Every activity event carries the session title and, when known, the
+        // session model — Center refreshes both on every event instead of
+        // polling. The model comes from the trigger event's own metadata
+        // first (freshest), the session object as a fallback.
+        const active = payload as ActivePayload;
+        outPayload = await attachName(active);
+        outPayload = await attachModel(active, event);
       }
       void send({
         type: eventFrameType(action.kind),
@@ -266,6 +311,22 @@ async function eventActionFor(event: RawHookEvent, ctx: HookCtx | undefined, ori
 
 function str(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+
+/** Best-effort "provider/model" string from the trigger event's own
+ *  metadata, when the hook payload carried one. OpenClaw message hooks do not
+ *  always expose the model, so this is read defensively and the cached
+ *  session fallback covers the rest. An already combined model ref
+ *  (contains "/") is used as-is; otherwise provider + model are joined.
+ *  Unknown shapes yield undefined. */
+function modelFromEvent(event: RawHookEvent | undefined): string | undefined {
+  if (event === undefined) return undefined;
+  const provider = str(event.modelProvider) ?? str(event.provider) ?? str(event.providerID);
+  const model = str(event.model) ?? str(event.modelName) ?? str(event.modelId) ?? str(event.modelID);
+  if (model === undefined) return undefined;
+  if (model.includes("/")) return model;
+  if (provider !== undefined) return `${provider}/${model}`;
+  return undefined;
 }
 
 function containsStandaloneStopMarker(text: string): boolean {

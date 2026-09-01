@@ -129,6 +129,10 @@ const entry: OpenClawPluginDefinition = definePluginEntry({
       // Every activity frame carries the session title when the adapter knows
       // one (cached per session), so Center refreshes the name continuously.
       resolveSessionName: cachedSessionName(adapter),
+      // Every activity frame carries the session model (cached per session
+      // via getSession), so Center refreshes it from events instead of
+      // polling.
+      resolveSessionModel: cachedSessionModel(adapter),
     });
     api.on("message_received", (event, ctx) => handleEvent(event, ctx, "message_received"));
     api.on("message_sent", (event, ctx) => handleEvent(event, ctx, "message_sent"));
@@ -376,6 +380,24 @@ function cachedSessionName(adapter: OpenClawAdapter): (id: string) => Promise<st
     }
     cache.set(id, name);
     return name;
+  };
+}
+
+/** Cached session-model resolver for the event hook, mirroring the title
+ *  cache: one adapter lookup per session (negatives cached too), so every
+ *  activity event carries the model without re-querying the session store. */
+function cachedSessionModel(adapter: OpenClawAdapter): (id: string) => Promise<string | undefined> {
+  const cache = new Map<string, string | undefined>();
+  return async (id: string): Promise<string | undefined> => {
+    if (cache.has(id)) return cache.get(id);
+    let model: string | undefined;
+    try {
+      model = (await adapter.getSession(id))?.model;
+    } catch {
+      model = undefined;
+    }
+    cache.set(id, model);
+    return model;
   };
 }
 

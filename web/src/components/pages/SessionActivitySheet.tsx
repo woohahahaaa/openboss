@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useCenterState } from '@/lib/center';
 import type { CenterState } from '@/lib/types';
-import './debugtable.css';
+import './session-activity-sheet.css';
 
 // The Session Activity Sheet renders the RAW sheet node exactly as the
 // backend serialises it: columns are derived from the fields actually
@@ -64,7 +64,7 @@ function flattenAll(state: CenterState | undefined): Row[] {
         if (!Array.isArray(snapshot)) continue;
         for (const root of snapshot) {
             if (!root || typeof root !== 'object') continue;
-            const node = { ...(root as RawNode) };
+            const node = { ...(root as unknown as RawNode) };
             node.agent = node.agent ?? agentKey;
             walk(node, 0);
         }
@@ -142,7 +142,7 @@ function formatCell(row: Row, key: string): string {
     return String(v);
 }
 
-export function DebugTablePage() {
+export function SessionActivitySheetPage() {
     const { state, error, loading } = useCenterState(1000);
     const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
 

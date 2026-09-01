@@ -149,6 +149,10 @@ function notifyViaOsascript(title: string, body: string): Promise<void> {
 export interface SessionIndexRecord {
   id: string;
   title: string;
+  /** Per-session model when the record carries one. Codex's real
+   *  session_index.jsonl does not store this today — the reader only forwards
+   *  it when a record happens to include a non-empty `model` string. */
+  model?: string;
 }
 
 /** Parse ~/.codex/session_index.jsonl ({"id","thread_name",...} per line). */
@@ -167,7 +171,8 @@ export function readSessionIndex(path: string): SessionIndexRecord[] {
       const id = typeof rec.id === "string" && rec.id.length > 0 ? rec.id : undefined;
       if (id === undefined) continue;
       const title = typeof rec.thread_name === "string" ? rec.thread_name : "";
-      out.push({ id, title });
+      const model = typeof rec.model === "string" && rec.model.length > 0 ? rec.model : undefined;
+      out.push({ id, title, ...(model !== undefined ? { model } : {}) });
     } catch {
       // A corrupt line must not break the whole index — skip it.
     }
@@ -210,4 +215,28 @@ export function resolveActiveSessionID(filePath: string = DEFAULT_SESSION_FILE):
   const active = readActiveSession(filePath);
   if (active !== null) return active.sessionID;
   return PLACEHOLDER_SESSION_ID;
+}
+
+/** Per-session model cache. Keyed by session id; caches only sessions the
+ *  index actually reported a non-empty model for, so unknown sessions are
+ *  re-read (honoring index updates) until a model appears. */
+const sessionModelCache = new Map<string, string>();
+
+/** Resolve a session's model from the Codex conversation index, when the
+ *  record carries one. Codex's real session_index.jsonl stores no per-session
+ *  model today, so this is normally undefined — the reader stays honest rather
+ *  than fabricate a value. */
+export function resolveActiveSessionModel(
+  sessionID: string,
+  indexPath: string = DEFAULT_SESSION_INDEX,
+): string | undefined {
+  const cached = sessionModelCache.get(sessionID);
+  if (cached !== undefined) return cached;
+  for (const r of readSessionIndex(indexPath)) {
+    if (r.id === sessionID && r.model !== undefined) {
+      sessionModelCache.set(sessionID, r.model);
+      return r.model;
+    }
+  }
+  return undefined;
 }

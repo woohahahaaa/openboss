@@ -221,12 +221,28 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     sessionNameCache.set(sessionID, name);
     return name;
   };
+  // Per-session model cache (undefined = known-no-model), mirroring the title
+  // cache: resolve once per session via getSession, reuse for every activity
+  // event — never one HTTP round-trip per event.
+  const sessionModelCache = new Map<string, string | undefined>();
+  const resolveSessionModel = async (sessionID: string): Promise<string | undefined> => {
+    if (sessionModelCache.has(sessionID)) return sessionModelCache.get(sessionID);
+    let model: string | undefined;
+    try {
+      model = (await adapter.getSession(sessionID))?.model;
+    } catch {
+      model = undefined;
+    }
+    sessionModelCache.set(sessionID, model);
+    return model;
+  };
   const streamCtx: StreamLineContext = {
     emit: (env) => manager.emit(env.type, env.payload),
     suppressor,
     reminderTracker,
     directory,
     resolveSessionName,
+    resolveSessionModel,
   };
   const subscribeRun = async (runID: string): Promise<void> => {
     if (subscribedRuns.has(runID)) return;

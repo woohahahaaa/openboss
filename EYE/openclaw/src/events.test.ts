@@ -10,6 +10,7 @@ import { makeStopSuppressor, type StopSuppressor } from "./stop-suppressor.ts";
 import { makeReminderCorrelationTracker, type ReminderCorrelationTracker } from "./reminder-correlation.ts";
 import { FRAME } from "./protocol.ts";
 import type { SendFrame } from "./tools/boss.ts";
+import type { EventHookDeps } from "./events.ts";
 
 interface HookHarness {
   sent: Array<Record<string, unknown>>;
@@ -18,7 +19,7 @@ interface HookHarness {
   call(event: unknown, ctx?: HookCtx | undefined, origin?: "message_received" | "message_sent" | "subagent_spawned" | "session_start" | "agent_end"): Promise<void>;
 }
 
-function makeHook(): HookHarness {
+function makeHook(overrides?: Partial<EventHookDeps>): HookHarness {
   const sent: Array<Record<string, unknown>> = [];
   const send: SendFrame = (env) => {
     sent.push(env as unknown as Record<string, unknown>);
@@ -26,7 +27,7 @@ function makeHook(): HookHarness {
   };
   const suppressor = makeStopSuppressor();
   const reminderCorrelation = makeReminderCorrelationTracker();
-  const hook = makeEventHook({ send, suppressor, directory: "/d", reminderCorrelation });
+  const hook = makeEventHook({ send, suppressor, directory: "/d", reminderCorrelation, ...overrides });
   return {
     sent,
     suppressor,
@@ -81,6 +82,86 @@ describe("HookOrigin conversion", () => {
     const h = makeHook();
     await h.call({ sessionKey: "S1" }, undefined, "session_start");
     expect(ofType(h, FRAME.EventActive)).toHaveLength(1);
+  });
+});
+
+describe("session model attachment", () => {
+  test("a model on the event itself is combined into provider/model", async () => {
+    const h = makeHook();
+    await h.call({ sessionKey: "S1", text: "hello", modelProvider: "wooh-openai-c", model: "deepseek-v4-flash" }, undefined, "message_received");
+    const active = ofType(h, FRAME.EventActive);
+    expect(active).toHaveLength(1);
+    expect(active[0].payload).toEqual({
+      sessionID: "S1",
+      directory: "/d",
+      user: true,
+      model: "wooh-openai-c/deepseek-v4-flash",
+    });
+  });
+
+  test("an already-combined model ref is used as-is", async () => {
+    const h = makeHook();
+    await h.call({ sessionKey: "S1", model: "wooh-openai-c/deepseek-v4-flash" }, undefined, "session_start");
+    expect((ofType(h, FRAME.EventActive)[0].payload as { model?: string }).model).toBe("wooh-openai-c/deepseek-v4-flash");
+  });
+
+  test("empty or non-string model fields are ignored", async () => {
+    const h = makeHook();
+    await h.call({ sessionKey: "S1", model: "" }, undefined, "message_sent");
+    await h.call({ sessionKey: "S2", model: 42 }, undefined, "message_sent");
+    const active = ofType(h, FRAME.EventActive);
+    expect(active).toHaveLength(2);
+    for (const frame of active) expect((frame.payload as { model?: string }).model).toBeUndefined();
+  });
+
+  test("falls back to resolveSessionModel, cached per session", async () => {
+    const calls: string[] = [];
+    const h = makeHook({
+      resolveSessionModel: async (id) => {
+        calls.push(id);
+        return "wooh-openai-c/deepseek-v4-flash";
+      },
+    });
+    await h.call({ sessionKey: "S1" }, undefined, "message_sent");
+    await h.call({ sessionKey: "S1", text: "more" }, undefined, "message_received");
+    const active = ofType(h, FRAME.EventActive);
+    expect(active).toHaveLength(2);
+    for (const frame of active) expect((frame.payload as { model?: string }).model).toBe("wooh-openai-c/deepseek-v4-flash");
+    // Hot path: only one resolver invocation for both events on the session.
+    expect(calls).toEqual(["S1"]);
+  });
+
+  test("a model on the event itself wins over resolveSessionModel", async () => {
+    let called = false;
+    const h = makeHook({
+      resolveSessionModel: async () => {
+        called = true;
+        return "fallback/model";
+      },
+    });
+    await h.call({ sessionKey: "S1", text: "hi", model: "wooh-openai-c/deepseek-v4-flash" }, undefined, "message_received");
+    const active = ofType(h, FRAME.EventActive);
+    expect(active[0].payload).toEqual({
+      sessionID: "S1",
+      directory: "/d",
+      user: true,
+      model: "wooh-openai-c/deepseek-v4-flash",
+    });
+    expect(called).toBe(false);
+  });
+
+  test("the /boss command's event.active carries the resolved model too", async () => {
+    const h = makeHook({
+      resolveSessionModel: async () => "wooh-openai-c/deepseek-v4-flash",
+    });
+    await h.call({ sessionKey: "S1", text: "/boss 30" }, undefined, "message_received");
+    const actives = ofType(h, FRAME.EventActive);
+    expect(actives).toHaveLength(1);
+    expect(actives[0].payload).toEqual({
+      sessionID: "S1",
+      directory: "/d",
+      model: "wooh-openai-c/deepseek-v4-flash",
+    });
   });
 });
 

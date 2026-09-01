@@ -13,9 +13,9 @@
 // Center through the shared EYE manager; tool calls translate to frames
 // pushed through it. Ported from _legacy/chatgpt/src/chatgpt-mcp.ts.
 
-import { FRAME, type Envelope, type FrameType } from "./protocol.js";
+import { FRAME, type ActivePayload, type Envelope, type FrameType } from "./protocol.js";
 import { executeBossUnified, resolveToolGuide } from "./tools/boss-unified.js";
-import { resolveActiveSessionID } from "./chatgpt.js";
+import { resolveActiveSessionID, resolveActiveSessionModel } from "./chatgpt.js";
 
 /** Best-effort frame send returning whether the socket delivered it. */
 export type SendFrame = <P>(env: Envelope<P>) => boolean;
@@ -34,6 +34,9 @@ export interface McpServerOptions {
   /** Directory the deployed tool-guide.md lives in (the plugin entry's dir);
    *  falls back to the embedded description when unset or unreadable. */
   guideDir?: string;
+  /** Codex session index the active anchor's model lookup reads. Defaults to
+   *  the real ~/.codex/session_index.jsonl; tests inject a temp file. */
+  sessionIndexPath?: string;
 }
 
 export interface McpServer {
@@ -96,11 +99,45 @@ interface JsonRpcResponse {
   error?: { code: number; message: string; data?: unknown };
 }
 
+export interface UnifiedActiveAnchorDeps {
+  send: SendFrame;
+  /** Codex session index the model lookup reads; undefined → the real one. */
+  sessionIndexPath?: string;
+}
+
+/** Build the active-session anchor used by the unified boss tool from its ONE
+ *  proactive event (MCP tools/call, not an SSE stream):
+ *
+ *   event.active payload = { sessionID, tool: true, toolName, model? }
+ *
+ *  `model` is attached only when the active session's Codex index record
+ *  actually carries it. Codex's real session_index.jsonl stores NO per-session
+ *  model today, so in production this stays empty — the reader forwards the
+ *  field when a record happens to have it, rather than fabricate a name or
+ *  value. */
+export function createUnifiedActiveAnchor(deps: UnifiedActiveAnchorDeps): (toolName: string) => void {
+  return (toolName) => {
+    const sessionID = resolveActiveSessionID();
+    const model = resolveActiveSessionModel(sessionID, deps.sessionIndexPath);
+    const payload: ActivePayload = {
+      sessionID,
+      tool: true,
+      toolName,
+      ...(model !== undefined ? { model } : {}),
+    };
+    deps.send({ type: FRAME.EventActive, ts: Math.floor(Date.now() / 1000), payload });
+  };
+}
+
 export function startMcpServer(opts: McpServerOptions): McpServer {
   const send = opts.send;
   const request = opts.request;
   const stopAckTimeoutMs = opts.stopAckTimeoutMs ?? 10_000;
   const unifiedTool = TOOL_BOSS_UNIFIED(resolveToolGuide(opts.guideDir));
+  // ChatGPT exposes no SSE activity stream, so every op anchors the session in
+  // Center's activity sheet first (tool=true, OpenBoss tool name → never
+  // revives a stopped session).
+  const anchor = createUnifiedActiveAnchor({ send, sessionIndexPath: opts.sessionIndexPath });
 
   let buffer = "";
   let protocolReady = false;
@@ -158,16 +195,7 @@ export function startMcpServer(opts: McpServerOptions): McpServer {
               request: (env, responseType, timeoutMs) => request(env, responseType, timeoutMs),
               sessionID: () => resolveActiveSessionID(),
               directory: () => process.env["OPENBOSS_EYE_DIRECTORY"],
-              // ChatGPT exposes no SSE activity stream, so every op anchors
-              // the session in Center's activity sheet first (tool=true,
-              // OpenBoss tool name → never revives a stopped session).
-              anchor: (toolName) => {
-                send({
-                  type: FRAME.EventActive,
-                  ts: Math.floor(Date.now() / 1000),
-                  payload: { sessionID: resolveActiveSessionID(), tool: true, toolName },
-                });
-              },
+              anchor,
             });
             write({
               jsonrpc: "2.0",

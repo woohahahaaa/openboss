@@ -77,6 +77,24 @@ describe("classifyRunEvent", () => {
     expect(tool).toEqual({ kind: "active", payload: { sessionID: "run-1", tool: true } });
   });
 
+  test("an event carrying a model attaches it to every activity kind", () => {
+    const user = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "hi", model: "openai/gpt-4o" });
+    const agent = classifyRunEvent({ type: "message.assistant", run_id: "run-1", model: "openai/gpt-4o" });
+    const tool = classifyRunEvent({ type: "tool.completed", run_id: "run-1", model: "openai/gpt-4o" });
+    expect(user).toEqual({ kind: "active", payload: { sessionID: "run-1", user: true, model: "openai/gpt-4o" } });
+    expect(agent).toEqual({ kind: "active", payload: { sessionID: "run-1", model: "openai/gpt-4o" } });
+    expect(tool).toEqual({ kind: "active", payload: { sessionID: "run-1", tool: true, model: "openai/gpt-4o" } });
+  });
+
+  test("an empty or non-string model field is ignored", () => {
+    const plain = classifyRunEvent({ type: "message.assistant", run_id: "run-1" });
+    expect(plain).toEqual({ kind: "active", payload: { sessionID: "run-1" } });
+    const empty = classifyRunEvent({ type: "message.assistant", run_id: "run-1", model: "" });
+    expect(empty).toEqual({ kind: "active", payload: { sessionID: "run-1" } });
+    const bad = classifyRunEvent({ type: "message.assistant", run_id: "run-1", model: 42 });
+    expect(bad).toEqual({ kind: "active", payload: { sessionID: "run-1" } });
+  });
+
   test("a named tool completion carries the tool name", () => {
     const named = classifyRunEvent({ type: "tool.completed", run_id: "run-1", tool: { name: "read_file" } });
     expect(named).toEqual({ kind: "active", payload: { sessionID: "run-1", tool: true, toolName: "read_file" } });
@@ -179,6 +197,7 @@ describe("handleStreamLine", () => {
       suppressor,
       reminderTracker: tracker,
       directory: "/work",
+      resolveSessionModel: undefined,
     };
     return { ctx, emitted, tracker };
   }
@@ -253,5 +272,38 @@ describe("handleStreamLine", () => {
     expect(h.emitted).toEqual([
       { type: FRAME.EventCommand, payload: { sessionID: "run-1", command: "agents", directory: "/work" } },
     ]);
+  });
+
+  test("attaches the session model resolved via the context callback", async () => {
+    const h = harness();
+    const calls: string[] = [];
+    h.ctx.resolveSessionModel = async (sessionID: string) => {
+      calls.push(sessionID);
+      return "openai/gpt-4o";
+    };
+    await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "hi" }), h.ctx);
+    expect(h.emitted).toEqual([
+      { type: FRAME.EventActive, payload: { sessionID: "run-1", user: true, model: "openai/gpt-4o", directory: "/work" } },
+    ]);
+    // The callback fires per event; per-session caching lives in the caller.
+    await handleStreamLine(JSON.stringify({ type: "message.assistant", run_id: "run-1" }), h.ctx);
+    expect(calls).toEqual(["run-1", "run-1"]);
+  });
+
+  test("a model on the event itself wins over the context callback", async () => {
+    const h = harness();
+    let called = false;
+    h.ctx.resolveSessionModel = async () => {
+      called = true;
+      return "fallback/model";
+    };
+    await handleStreamLine(
+      JSON.stringify({ type: "message.user", run_id: "run-1", text: "hi", model: "openai/gpt-4o" }),
+      h.ctx,
+    );
+    expect(h.emitted).toEqual([
+      { type: FRAME.EventActive, payload: { sessionID: "run-1", user: true, model: "openai/gpt-4o", directory: "/work" } },
+    ]);
+    expect(called).toBe(false);
   });
 });

@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BUNDLED_CODEX_BIN, SdkChatGPTAdapter, readSessionIndex, resolveCodexBin } from "./chatgpt.ts";
+import { BUNDLED_CODEX_BIN, SdkChatGPTAdapter, readSessionIndex, resolveActiveSessionModel, resolveCodexBin } from "./chatgpt.ts";
 
 const INDEX_LINES = [
   JSON.stringify({ id: "S1", thread_name: "First Thread" }),
@@ -41,6 +41,51 @@ describe("readSessionIndex", () => {
 
   test("a missing index yields no records", () => {
     expect(readSessionIndex("/nonexistent/never/index.jsonl")).toEqual([]);
+  });
+
+  test("forwards a model field when a record carries one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "eye-adapter-"));
+    const path = join(dir, "index.jsonl");
+    writeFileSync(
+      path,
+      [
+        JSON.stringify({ id: "S1", thread_name: "First Thread" }),
+        JSON.stringify({ id: "S2", thread_name: "Second", model: "provider/model" }),
+        JSON.stringify({ id: "S3", thread_name: "Third", model: "" }), // empty → not a model
+      ].join("\n"),
+      "utf8",
+    );
+    const records = readSessionIndex(path);
+    expect(records[0]).toEqual({ id: "S1", title: "First Thread" });
+    expect(records[1]).toEqual({ id: "S2", title: "Second", model: "provider/model" });
+    expect(records[2]).toEqual({ id: "S3", title: "Third" });
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("resolveActiveSessionModel", () => {
+  test("returns the index record's model when present", () => {
+    const dir = mkdtempSync(join(tmpdir(), "eye-adapter-"));
+    const path = join(dir, "index.jsonl");
+    writeFileSync(path, JSON.stringify({ id: "MODEL-1", thread_name: "t", model: "deepseek-v4-flash" }), "utf8");
+    try {
+      expect(resolveActiveSessionModel("MODEL-1", path)).toBe("deepseek-v4-flash");
+      expect(resolveActiveSessionModel("MODEL-1", path)).toBe("deepseek-v4-flash"); // cached
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("is undefined when the index has no model data or the session is unknown", () => {
+    const dir = mkdtempSync(join(tmpdir(), "eye-adapter-"));
+    const path = join(dir, "index.jsonl");
+    writeFileSync(path, JSON.stringify({ id: "NO-MODEL", thread_name: "t" }), "utf8");
+    try {
+      expect(resolveActiveSessionModel("NO-MODEL", path)).toBeUndefined();
+      expect(resolveActiveSessionModel("MISSING", path)).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

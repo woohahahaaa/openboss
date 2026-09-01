@@ -251,6 +251,18 @@ function userMessageID(event: RawEvent): string | undefined {
   return stringOrUndefined(info.id);
 }
 
+/** The "providerID/modelID" model carried by the event's own message info,
+ *  when it has one — toMessageView's source of truth, so the freshest model
+ *  always wins over the cached session one. */
+function modelFromEvent(event: RawEvent): string | undefined {
+  const info = asRecord(event.properties?.info);
+  const modelInfo = asRecord(info?.model);
+  if (modelInfo === undefined) return undefined;
+  if (typeof modelInfo.providerID !== "string" || modelInfo.providerID.length === 0) return undefined;
+  if (typeof modelInfo.modelID !== "string" || modelInfo.modelID.length === 0) return undefined;
+  return `${modelInfo.providerID}/${modelInfo.modelID}`;
+}
+
 export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) => Promise<void> {
   const { send, suppressor, directory, getSession, reminderTracker } = deps;
   const withDir = <P extends { sessionID: string }>(payload: P): P => ({
@@ -266,6 +278,10 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
   // Per-session title cache ("" = known-no-title). Keeps the per-event name
   // attach an O(1) hot path after the first lookup per session.
   const sessionNameCache = new Map<string, string>();
+  // Per-session model cache ("" = known-no-model). Primed from the event's
+  // own message where one is present, otherwise from getSession. Same O(1)
+  // hot-path guarantee as the title cache.
+  const sessionModelCache = new Map<string, string>();
 
   /** Attach the session title to an active payload when the host knows one,
    *  so Center refreshes the displayed name on every event — not just at
@@ -287,6 +303,36 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
     }
     sessionNameCache.set(p.sessionID, name);
     if (name !== "") p.sessionName = name;
+    return p;
+  };
+
+  /** Attach the session model to an active payload when one is known, so
+   *  Center refreshes it on every event instead of polling. The event's own
+   *  message is the source of truth (freshest, and it updates the cache);
+   *  otherwise fall back to the session object. Negatives are cached so the
+   *  hot path stays cheap. */
+  const attachModel = async (p: ActivePayload, fromEvent?: string): Promise<ActivePayload> => {
+    if (fromEvent !== undefined && fromEvent !== "") {
+      sessionModelCache.set(p.sessionID, fromEvent);
+      p.model = fromEvent;
+      return p;
+    }
+    const cached = sessionModelCache.get(p.sessionID);
+    if (cached !== undefined) {
+      if (cached !== "") p.model = cached;
+      return p;
+    }
+    let model = "";
+    if (getSession !== undefined) {
+      try {
+        const sess = await getSession(p.sessionID);
+        model = typeof sess?.model === "string" && sess.model.length > 0 ? sess.model : "";
+      } catch {
+        model = "";
+      }
+    }
+    sessionModelCache.set(p.sessionID, model);
+    if (model !== "") p.model = model;
     return p;
   };
 
@@ -343,13 +389,13 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
           suppressor.suppress(payload.sessionID);
         }
         const ancestors = (payload as CommandPayload).ancestors;
-        void send({
-          type: FRAME.EventActive,
-          ts,
-          payload: ancestors === undefined
-            ? { sessionID: payload.sessionID, directory }
-            : { sessionID: payload.sessionID, ancestors, directory },
-        });
+        const commandActive: ActivePayload = ancestors === undefined
+          ? { sessionID: payload.sessionID, directory }
+          : { sessionID: payload.sessionID, ancestors, directory };
+        // Every event.active carries the known model, this command frame
+        // included.
+        await attachModel(commandActive, modelFromEvent(rawEvent));
+        void send({ type: FRAME.EventActive, ts, payload: commandActive });
         void send({ type: FRAME.EventCommand, ts, payload });
         return;
       }
@@ -373,10 +419,14 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       }
       let outPayload = payload;
       if (action.kind === "active") {
-        // Every activity event carries the session title when the host knows
-        // one, so Center refreshes the name instead of waiting for the next
-        // session.created.
-        outPayload = await attachName(payload as ActivePayload);
+        // Every activity event carries the session title and model when the
+        // host knows them, so Center refreshes both on every event instead of
+        // waiting for the next session.created. The model comes from the
+        // event's own message first (freshest), the session object as a
+        // fallback.
+        const active = payload as ActivePayload;
+        outPayload = await attachName(active);
+        outPayload = await attachModel(active, modelFromEvent(rawEvent));
       } else if (action.kind === "sessionInfo") {
         // Prime the cache from session.created/updated so the first activity
         // after creation is already named without a store lookup.

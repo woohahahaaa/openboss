@@ -121,6 +121,8 @@ export interface ActivePayload {
   tool?: boolean;
   /** Invoked tool's name, when known, so Center can exempt the OpenBoss tools (boss/boss_stop/boss_progress) from reviving a stopped session. */
   toolName?: string;
+  /** Session model, when known, so Center can refresh it from the active event instead of polling. */
+  model?: string;
 }
 
 /** Mirror of protocol.go StopPayload. */

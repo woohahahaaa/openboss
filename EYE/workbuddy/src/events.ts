@@ -60,6 +60,13 @@ function str(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
 }
 
+/** Best-effort model string (provider/model) attached to the event itself,
+ *  e.g. when the transport knows the run/message model. This is preferred
+ *  over the session-level fallback. Unknown shapes yield undefined. */
+function modelOf(event: RawRunEvent): string | undefined {
+  return str(event.model);
+}
+
 /** Best-effort tool name from an SSE event's `tool` field: a plain string, or
  *  an object carrying name/id/toolName. Unknown shapes yield undefined. */
 function toolNameOf(tool: unknown): string | undefined {
@@ -90,6 +97,9 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
   if (runID === undefined) return undefined;
 
   const type = str(event.type);
+  // Model attached to the trigger event itself, when the transport knew it
+  // (ACP/legacy lines). Preferred over the session-level fallback.
+  const model = modelOf(event);
 
   // Terminal events report facts to Center. They never mutate the run.
   if (type === "run.completed" || type === "run.finished" || type === "run.done") {
@@ -156,13 +166,13 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
     }
     return {
       kind: "active",
-      payload: { sessionID: runID, user: true },
+      payload: { sessionID: runID, user: true, ...(model !== undefined ? { model } : {}) },
     };
   }
 
   // Assistant text/tool parts are activity.
   if (type === "message.assistant" || (type === "message" && role === "assistant")) {
-    return { kind: "active", payload: { sessionID: runID } };
+    return { kind: "active", payload: { sessionID: runID, ...(model !== undefined ? { model } : {}) } };
   }
 
   // Tool call completed — activity, with the `tool` flag so Center can
@@ -176,7 +186,12 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
     if (toolName !== undefined && (toolName === "boss" || toolName === "boss_stop" || toolName === "boss_progress")) {
       return undefined;
     }
-    const payload: ActivePayload = { sessionID: runID, tool: true, ...(toolName !== undefined ? { toolName } : {}) };
+    const payload: ActivePayload = {
+      sessionID: runID,
+      tool: true,
+      ...(toolName !== undefined ? { toolName } : {}),
+      ...(model !== undefined ? { model } : {}),
+    };
     return { kind: "active", payload };
   }
 
@@ -371,6 +386,11 @@ export interface StreamLineContext {
    *  carries the sessionName so Center refreshes the displayed name without
    *  its own lookup. Resolutions are expected to be cached by the caller. */
   resolveSessionName?: (sessionID: string) => Promise<string | undefined>;
+  /** Optional session-model source; when provided and the transport did not
+   *  attach a model to the event itself, every activity frame carries the
+   *  session model so Center stops polling for it. Resolutions are expected
+   *  to be cached per-session by the caller (never one HTTP call per event). */
+  resolveSessionModel?: (sessionID: string) => Promise<string | undefined>;
 }
 
 /** Classify one raw SSE line and forward it as a standard event frame. The
@@ -402,11 +422,20 @@ export async function handleStreamLine(raw: string, ctx: StreamLineContext): Pro
   }
 
   const ts = Math.floor(Date.now() / 1000);
-  if (action.kind === "active" && ctx.resolveSessionName !== undefined) {
-    // Every activity event carries the session title when the host knows one
-    // (cached by the caller), so Center updates the name continuously.
-    const name = await ctx.resolveSessionName(action.payload.sessionID);
-    if (name !== undefined && name !== "") action.payload.sessionName = name;
+  if (action.kind === "active") {
+    if (ctx.resolveSessionName !== undefined) {
+      // Every activity event carries the session title when the host knows one
+      // (cached by the caller), so Center updates the name continuously.
+      const name = await ctx.resolveSessionName(action.payload.sessionID);
+      if (name !== undefined && name !== "") action.payload.sessionName = name;
+    }
+    // Model from the trigger event itself wins; otherwise fall back to the
+    // session model resolved by the caller (cached per session — never one
+    // HTTP round-trip per event).
+    if (action.payload.model === undefined && ctx.resolveSessionModel !== undefined) {
+      const model = await ctx.resolveSessionModel(action.payload.sessionID);
+      if (model !== undefined && model !== "") action.payload.model = model;
+    }
   }
   const env = envelopeFor(action, ctx.directory, ts);
   if (env !== undefined) ctx.emit(env);
