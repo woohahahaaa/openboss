@@ -21,13 +21,13 @@ export interface SheetNode {
     missingAt?: number;
     /** Unix seconds of the latest boss_progress report; absent = never reported. */
     progressReportedAt?: number;
-    /** Agent's own estimate of completion (0..100), from boss_progress. */
+    /** Agent's own estimate of completion (0..100), from boss_progress. Absent when the agent only reported remaining time, or when opting out entirely. */
     progressPercent?: number;
-    /** Agent's own estimate of remaining time in seconds, from boss_progress. */
+    /** Agent's own estimate of remaining time in seconds, from boss_progress. Absent when the agent only reported percent, or when opting out entirely. */
     remainingSeconds?: number;
-    /** True when the agent opted out of progress tracking (noProgress) for
-     *  quick/simple projects: no progress segment is rendered, but the
-     *  periodic reminder clock still restarts from this report. */
+    /** True when the agent omitted both fields on the latest report (a skip
+     *  / quick project): no progress segment is rendered, but the periodic
+     *  reminder clock still restarts from this report. */
     progressSkipped?: boolean;
     /** Reminder-clock anchor (unix s); freezes the paused growth/countdown. */
     progressAnchorAt?: number;
@@ -262,13 +262,18 @@ export function statusLabel(n: SheetNode): string {
 }
 
 export interface ProgressView {
-    /** Agent's reported progress (top layer; frozen until the next report). */
-    reportedPct: number;
+    /** Agent's reported progress (top layer; frozen until the next report).
+     *  Null when the agent only reported remaining time on this report. */
+    reportedPct: number | null;
     /** Time-projected progress (middle layer): grows linearly from
-     *  reportedPct toward 100 over the reported remaining duration. */
-    projectedPct: number;
-    /** Remaining seconds for the countdown. */
-    remaining: number;
+     *  reportedPct toward 100 over the reported remaining duration. Null
+     *  when the agent did not report a remaining time on this report (no
+     *  projection band, no countdown). */
+    projectedPct: number | null;
+    /** Remaining seconds for the countdown. Null when the agent did not
+     *  report a remaining time on this report (countdown-only sessions do
+     *  not exist: a session with no time has no countdown). */
+    remaining: number | null;
     /** True when the agent reported 100%: the task is really done and the
      *  countdown is ignored — the segment shows "任务完成". */
     completed: boolean;
@@ -306,26 +311,43 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
     }
     const idle = n.state === 'running' ? formatDuration(idleSecs) : '0s';
     const progressState = n.state === 'running' || n.state === 'subsession_running';
-    const reportedPctRaw = Math.max(0, Math.min(100, n.progressPercent ?? 0));
-    const completed = reportedPctRaw >= 100;
+    const completed = n.progressPercent !== undefined && n.progressPercent >= 100;
     let progress: ProgressView | null = null;
     // A completed (100%) report stays visible even while the session is
     // paused (center marks 100% reports as paused), so "任务完成" is shown.
+    // Three branches mirror the boss_progress field-combination semantics:
+    // skip → null; percent-only → bar without projection/countdown;
+    // time-only → countdown alone; full → bar + projection + countdown.
     if (progressState && n.progressReportedAt && !n.progressSkipped && (!(n.progressPaused ?? false) || completed)) {
         const now = nowSecs ?? Math.floor(Date.now() / 1000);
-        const pct = reportedPctRaw;
-        const reported = Math.max(0, n.remainingSeconds ?? 0);
         const elapsed = Math.max(0, now - n.progressReportedAt);
-        const remaining = Math.max(0, reported - elapsed);
-        const growth = reported > 0 ? Math.min(elapsed / reported, 1) : 1;
-        const projectedPct = Math.min(100, pct + (100 - pct) * growth);
-        progress = {
-            reportedPct: pct,
-            projectedPct,
-            remaining,
-            completed,
-            over: remaining <= 0 || projectedPct >= 100,
-        };
+        const pct = n.progressPercent;
+        const reportedTime = n.remainingSeconds;
+        let reportedPct: number | null = null;
+        let projectedPct: number | null = null;
+        let remaining: number | null = null;
+        if (pct !== undefined) {
+            const clamped = Math.max(0, Math.min(100, pct));
+            reportedPct = clamped;
+            if (reportedTime !== undefined) {
+                const growth = reportedTime > 0 ? Math.min(elapsed / reportedTime, 1) : 1;
+                projectedPct = Math.min(100, clamped + (100 - clamped) * growth);
+                remaining = Math.max(0, reportedTime - elapsed);
+            }
+        } else if (reportedTime !== undefined) {
+            remaining = Math.max(0, reportedTime - elapsed);
+        }
+        if (reportedPct !== null || remaining !== null) {
+            const overRemaining = remaining !== null && remaining <= 0;
+            const overProjected = projectedPct !== null && projectedPct >= 100;
+            progress = {
+                reportedPct,
+                projectedPct,
+                remaining,
+                completed,
+                over: overRemaining || overProjected,
+            };
+        }
     }
     let tail = `\u2004|\u2004已${idle}/${formatDuration(n.quietSeconds)}无输出`;
     if (n.model) {

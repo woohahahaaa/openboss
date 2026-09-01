@@ -18,6 +18,8 @@ func envWith(t testing.TB, frameType string, payload any) protocol.Envelope {
 	return protocol.Envelope{Type: frameType, Payload: raw}
 }
 
+func intPtr(v int) *int { return &v }
+
 // TestInboundActivityActionSemanticFrames asserts the known inbound frames map
 // to their stable semantic activitylog action with a human detail.
 func TestInboundActivityActionSemanticFrames(t *testing.T) {
@@ -58,12 +60,22 @@ func TestInboundActivityActionSemanticFrames(t *testing.T) {
 		},
 		{
 			name: "tool boss_progress",
-			env:  envWith(t, protocol.FrameToolBossProgress, protocol.BossProgressToolPayload{SessionID: "S1", ProgressPercent: 42, RemainingSeconds: 300}),
+			env:  envWith(t, protocol.FrameToolBossProgress, protocol.BossProgressToolPayload{SessionID: "S1", ProgressPercent: intPtr(42), RemainingSeconds: int64Ptr(300)}),
 			want: activitylog.ActionAgentToolCall,
 		},
 		{
-			name: "tool boss_progress skipped",
-			env:  envWith(t, protocol.FrameToolBossProgress, protocol.BossProgressToolPayload{SessionID: "S1", ProgressPercent: 0, RemainingSeconds: 0, NoProgress: true}),
+			name: "tool boss_progress skip",
+			env:  envWith(t, protocol.FrameToolBossProgress, protocol.BossProgressToolPayload{SessionID: "S1"}),
+			want: activitylog.ActionAgentToolCall,
+		},
+		{
+			name: "tool boss_progress percent only",
+			env:  envWith(t, protocol.FrameToolBossProgress, protocol.BossProgressToolPayload{SessionID: "S1", ProgressPercent: intPtr(42)}),
+			want: activitylog.ActionAgentToolCall,
+		},
+		{
+			name: "tool boss_progress remaining only",
+			env:  envWith(t, protocol.FrameToolBossProgress, protocol.BossProgressToolPayload{SessionID: "S1", RemainingSeconds: int64Ptr(300)}),
 			want: activitylog.ActionAgentToolCall,
 		},
 	}

@@ -26,6 +26,18 @@ func resetTestServer(t *testing.T, path string) *httptest.Server {
 	return srv
 }
 
+// resetTestPath returns a config path laid out like the real
+// `~/.openboss/config.json`, because resetConfigTo's defaults() only accepts
+// config paths that live under a `.openboss` directory (homeFromConfigPath).
+func resetTestPath(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".openboss"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(home, ".openboss", "config.json")
+}
+
 // postReset posts raw JSON to /api/config/reset and returns the response.
 func postReset(t *testing.T, srv *httptest.Server, body string) *http.Response {
 	t.Helper()
@@ -54,7 +66,10 @@ func decodeResetResponse(t *testing.T, res *http.Response) (ok bool, message str
 // every numeric field and whose reminder text is a distinctive custom string,
 // so tests can prove exactly which subset a reset scope touched.
 func customConfig() config.Config {
-	d := config.Defaults()
+	d, err := config.Defaults()
+	if err != nil {
+		panic(err)
+	}
 	return config.Config{
 		QuietDefaultMin:          d.QuietDefaultMin + 1,
 		ReminderLimit:            d.ReminderLimit + 3,
@@ -84,7 +99,7 @@ func TestConfigReset_allScopeRestoresDefaults(t *testing.T) {
 		body string
 	}{{"explicit", `{"scope":"all"}`}, {"missing scope defaults to all", `{}`}} {
 		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "config.json")
+			path := resetTestPath(t)
 			if err := config.SaveTo(path, customConfig()); err != nil {
 				t.Fatal(err)
 			}
@@ -103,7 +118,9 @@ func TestConfigReset_allScopeRestoresDefaults(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := config.Defaults(); !reflect.DeepEqual(got, want) {
+			if want, werr := config.Defaults(); werr != nil {
+				t.Fatal(werr)
+			} else if !reflect.DeepEqual(got, want) {
 				t.Fatalf("after reset = %+v, want defaults %+v", got, want)
 			}
 		})
@@ -112,7 +129,7 @@ func TestConfigReset_allScopeRestoresDefaults(t *testing.T) {
 
 func TestConfigReset_fieldsRestoresNumericKeepsReminder(t *testing.T) {
 	cfg := customConfig()
-	path := filepath.Join(t.TempDir(), "config.json")
+	path := resetTestPath(t)
 	if err := config.SaveTo(path, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +149,10 @@ func TestConfigReset_fieldsRestoresNumericKeepsReminder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := config.Defaults()
+	want, err := config.Defaults()
+	if err != nil {
+		t.Fatal(err)
+	}
 	want.ReminderText = cfg.ReminderText
 	want.ProgressReportText = cfg.ProgressReportText
 	want.AgentMdText = cfg.AgentMdText
@@ -143,7 +163,7 @@ func TestConfigReset_fieldsRestoresNumericKeepsReminder(t *testing.T) {
 
 func TestConfigReset_promptRestoresReminderKeepsNumeric(t *testing.T) {
 	cfg := customConfig()
-	path := filepath.Join(t.TempDir(), "config.json")
+	path := resetTestPath(t)
 	if err := config.SaveTo(path, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +184,11 @@ func TestConfigReset_promptRestoresReminderKeepsNumeric(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := cfg
-	want.ReminderText = config.Defaults().ReminderText
+	wdef, err := config.Defaults()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.ReminderText = wdef.ReminderText
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("after prompt reset = %+v, want custom with default ReminderText", got)
 	}
@@ -175,7 +199,14 @@ func TestConfigReset_promptRestoresReminderKeepsNumeric(t *testing.T) {
 // template and every numeric field keep their custom values.
 func TestConfigReset_progressRestoresProgressKeepsReminder(t *testing.T) {
 	cfg := customConfig()
-	path := filepath.Join(t.TempDir(), "config.json")
+	// resetConfigTo resolves the auto-prompt folder from the home derived of
+	// the config path, which must live under `~/.openboss/` for homeFromConfigPath
+	// to accept it — mirror the real layout in the temp dir.
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".openboss"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".openboss", "config.json")
 	if err := config.SaveTo(path, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -193,14 +224,18 @@ func TestConfigReset_progressRestoresProgressKeepsReminder(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := cfg
-	want.ProgressReportText = config.Defaults().ProgressReportText
+	pdef, err := config.Defaults()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.ProgressReportText = pdef.ProgressReportText
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("after progress reset = %+v, want custom with default ProgressReportText", got)
 	}
 }
 
 func TestConfigReset_unknownScopeRejected(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.json")
+	path := resetTestPath(t)
 	if err := config.SaveTo(path, customConfig()); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +278,7 @@ func TestConfigReset_saveFailureReturns500(t *testing.T) {
 }
 
 func TestConfigReset_methodAndBodyValidation(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.json")
+	path := resetTestPath(t)
 	if err := config.SaveTo(path, customConfig()); err != nil {
 		t.Fatal(err)
 	}

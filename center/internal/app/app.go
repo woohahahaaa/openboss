@@ -192,12 +192,25 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	if err := statepath.Migrate(home); err != nil {
 		return fmt.Errorf("migrate state: %w", err)
 	}
-	// 1. Load config.
+	stateDir := filepath.Join(home, ".openboss")
+	// 1. Seed {stateDir}/auto-prompt/ from the embedded Markdown so the
+	// user has editable defaults on disk before any config load. Existing
+	// files (user edits) are preserved; only missing files are written.
+	if dir, seedErr := config.EnsureAutoPromptOnDisk(stateDir); seedErr != nil {
+		return fmt.Errorf("seed auto-prompt: %w", seedErr)
+	} else {
+		logf("auto-prompt: %s", dir)
+	}
+	// 2. Load config.
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
 	logf("config: %+v", cfg)
+	// cfg is the live, hot-reloadable config. POST /api/config saves a new
+	// snapshot and replaces this variable; readers (pairModeActive) guard with
+	// cfgMu so a toggle takes effect without a Center restart.
+	var cfgMu sync.RWMutex
 
 	// 2. Pick a free loopback port, written to the handshake file so the
 	// eye and the Vite proxy can find the server.
@@ -359,7 +372,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if !eyeconnect.SupportsPairing(agent) {
 			return false
 		}
-		if !cfg.PairingEnabledFor(agent) {
+		cfgMu.RLock()
+		requested := cfg.PairingEnabledFor(agent)
+		cfgMu.RUnlock()
+		if !requested {
 			return false
 		}
 		return ws != nil && ws.PairingReady(agent)
@@ -748,14 +764,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				http.Error(w, "bad body", http.StatusBadRequest)
 				return
 			}
-			cfg, err := config.Load()
+			loaded, err := config.Load()
 			if err != nil {
 				def, defErr := config.Defaults()
 				if defErr != nil {
 					http.Error(w, defErr.Error(), http.StatusInternalServerError)
 					return
 				}
-				cfg = def
+				loaded = def
 			}
 			valid := true
 			for _, f := range config.Fields() {
@@ -773,23 +789,23 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 					valid = false
 					break
 				}
-				f.Set(&cfg, v)
+				f.Set(&loaded, v)
 			}
 			if !valid {
 				return
 			}
 			if req.ReminderText != nil {
-				cfg.ReminderText = *req.ReminderText
+				loaded.ReminderText = *req.ReminderText
 			}
 			if req.ProgressReportText != nil {
-				cfg.ProgressReportText = *req.ProgressReportText
+				loaded.ProgressReportText = *req.ProgressReportText
 			}
 			if req.AgentMdText != nil {
-				cfg.AgentMdText = *req.AgentMdText
+				loaded.AgentMdText = *req.AgentMdText
 			}
 			if req.PairingEnabled != nil {
-				if cfg.PairingEnabled == nil {
-					cfg.PairingEnabled = make(map[string]bool)
+				if loaded.PairingEnabled == nil {
+					loaded.PairingEnabled = make(map[string]bool)
 				}
 				for agent, enabled := range req.PairingEnabled {
 					if !eyeconnect.SupportsPairing(agent) {
@@ -797,15 +813,20 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 						// chatgpt, …) silently ignore the flag.
 						continue
 					}
-					cfg.PairingEnabled[agent] = enabled
+					loaded.PairingEnabled[agent] = enabled
 				}
 			}
-			if err := config.Save(cfg); err != nil {
+			if err := config.Save(loaded); err != nil {
 				http.Error(w, "save: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
+			// Hot-reload the live config so the toggle takes effect on the very
+			// next observe/send decision — no Center restart needed.
+			cfgMu.Lock()
+			cfg = loaded
+			cfgMu.Unlock()
 			if rmdq != nil {
-				rmdq.SetTemplate(cfg.ReminderText)
+				rmdq.SetTemplate(loaded.ReminderText)
 			}
 			w.WriteHeader(http.StatusOK)
 		default:
@@ -820,10 +841,15 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	if configPathErr != nil {
 		configPath = ""
 	}
-	registerConfigResetHandler(ws, configPath, func(cfg config.Config) {
+	registerConfigResetHandler(ws, configPath, func(c config.Config) {
 		if rmdq != nil {
-			rmdq.SetTemplate(cfg.ReminderText)
+			rmdq.SetTemplate(c.ReminderText)
 		}
+		// Hot-reload the live config after a reset too, so a pairing toggle
+		// turned off by "恢复默认" takes effect without a Center restart.
+		cfgMu.Lock()
+		cfg = c
+		cfgMu.Unlock()
 	})
 	// 5d. Plugin catalog for the settings plugin panel. Built by scanning
 	// eye/<agent>/ for manifests (the supported-agent list), then evaluating

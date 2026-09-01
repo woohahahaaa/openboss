@@ -417,7 +417,8 @@ func BuildPlan(in DetectInput, agent string) (*Plan, error) {
 			// the live Center config (the installer's BodyFetcher, set by
 			// the caller of ApplyManifest) instead of a local file in the
 			// plugin payload — there is no md file shipped per-agent anymore.
-			// The body comes from config.DefaultAgentMdText / cfg.AgentMdText
+			// The body comes from cfg.AgentMdText, or
+			// config.EmbeddedAgentMdText() when none.
 			// at apply time so the on-disk seed always matches the runtime.
 			target := op.Dst
 			if target == "" {

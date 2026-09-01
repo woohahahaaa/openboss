@@ -20,7 +20,7 @@ func TestRenderCustomReminderFromConfigTemplate(t *testing.T) {
 	}{
 		{
 			name: "default-from-disk",
-			tpl:  config.DefaultReminderText,
+			tpl:  config.EmbeddedReminderText(),
 			wantSubs: []string{
 				"made no real progress for 4 minutes",
 				"This is reminder 2/5",

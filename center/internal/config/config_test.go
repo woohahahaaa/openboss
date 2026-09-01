@@ -84,7 +84,10 @@ func TestFieldsGetSetRoundTrip(t *testing.T) {
 // TestDefaultsReminderText verifies the default reminder template is non-empty
 // and carries the placeholders the reminder renderer recognises.
 func TestDefaultsReminderText(t *testing.T) {
-	d := Defaults()
+	d, err := DefaultsFrom(t.TempDir())
+	if err != nil {
+		t.Fatalf("DefaultsFrom: %v", err)
+	}
 	if d.ReminderText == "" {
 		t.Fatal("Defaults().ReminderText is empty")
 	}
@@ -114,7 +117,7 @@ func TestLoadFromFillsReminderText(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	if cfg.ReminderText != DefaultReminderText {
+	if cfg.ReminderText != EmbeddedReminderText() {
 		t.Errorf("ReminderText = %q, want default", cfg.ReminderText)
 	}
 	if cfg.QuietDefaultMin != 1 {
@@ -167,7 +170,8 @@ func TestLoadFromMissingFileReturnsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	if !reflect.DeepEqual(cfg, Defaults()) {
+	def, _ := DefaultsFrom(t.TempDir())
+	if !reflect.DeepEqual(cfg, def) {
 		t.Fatalf("LoadFrom returned %+v, want Defaults()", cfg)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -179,7 +183,7 @@ func TestLoadFromMissingFileReturnsDefaults(t *testing.T) {
 // switch survives save→load and sits at off for unknown agents.
 func TestPairingEnabledRoundTripPersistsPerAgent(t *testing.T) {
 	path := t.TempDir() + "/config.json"
-	cfg := Defaults()
+	cfg := mustDefaults(t)
 	cfg.PairingEnabled = map[string]bool{"opencode": true, "workbuddy": false}
 	if err := SaveTo(path, cfg); err != nil {
 		t.Fatal(err)
@@ -202,7 +206,7 @@ func TestPairingEnabledRoundTripPersistsPerAgent(t *testing.T) {
 // TestPairingEnabledDefaultOff verifies default config has pairing disabled
 // for every agent.
 func TestPairingEnabledDefaultOff(t *testing.T) {
-	d := Defaults()
+	d := mustDefaults(t)
 	if d.PairingEnabledFor("opencode") {
 		t.Error("default config must not enable pairing")
 	}
@@ -215,7 +219,7 @@ func TestPairingEnabledDefaultOff(t *testing.T) {
 // that differ from Defaults(), not the entire resolved config.
 func TestSaveOnlyPersistsOverrides(t *testing.T) {
 	path := t.TempDir() + "/config.json"
-	custom := Defaults()
+	custom := mustDefaults(t)
 	custom.QuietDefaultMin = 7
 	custom.ReminderText = "custom template"
 	if err := SaveTo(path, custom); err != nil {
@@ -247,16 +251,30 @@ func TestSaveOnlyPersistsOverrides(t *testing.T) {
 // produces a file that round-trips back to Defaults().
 func TestSaveDefaultsWritesEmptyOverrides(t *testing.T) {
 	path := t.TempDir() + "/config.json"
-	if err := SaveTo(path, Defaults()); err != nil {
+	def := mustDefaults(t)
+	if err := SaveTo(path, def); err != nil {
 		t.Fatal(err)
 	}
 	got, err := LoadFrom(path)
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	if !reflect.DeepEqual(got, Defaults()) {
+	if !reflect.DeepEqual(got, def) {
 		t.Fatalf("round-trip = %+v, want Defaults()", got)
 	}
+}
+
+// mustDefaults is a test helper: DefaultsFrom with a fresh tempdir as home
+// (no MD files present, so the embedded fallback applies). It fails the
+// test on error since the only possible error is os.UserHomeDir failing
+// inside Defaults()'s default call path — irrelevant here.
+func mustDefaults(t *testing.T) Config {
+	t.Helper()
+	d, err := DefaultsFrom(t.TempDir())
+	if err != nil {
+		t.Fatalf("DefaultsFrom: %v", err)
+	}
+	return d
 }
 
 // countVerb returns the number of occurrences of sub in s.

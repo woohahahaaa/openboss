@@ -114,7 +114,7 @@ type Node struct {
 	// ProgressPaused is true between a progress-reminder send and the agent's
 	// next report: the on-screen progress growth and countdown freeze, the
 	// segment goes 50% transparent and shows "倒计时查询中" until the agent
-	// reports again (real or noProgress).
+	// reports again (real or skip).
 	ProgressPaused bool `json:"progressPaused,omitempty"`
 	// Parent is the owning node; nil for roots. Transient, never serialised.
 	Parent *Node `json:"-"`

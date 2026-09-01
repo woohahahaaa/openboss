@@ -149,21 +149,21 @@ type Overrides struct {
 
 // Defaults returns a Config populated with every documented default. The
 // prompt bodies (ReminderText, ProgressReportText, AgentMdText) are loaded
-// from ~/.openboss/auto-prompt/ and fall back to the embedded Markdown if
-// any file is missing — see auto_prompt.go.
+// from the state directory's auto-prompt/ folder and fall back to the
+// embedded Markdown if any file is missing — see auto_prompt.go.
 func Defaults() (Config, error) {
-	home, err := os.UserHomeDir()
+	stateDir, err := StateDir()
 	if err != nil {
-		return Config{}, fmt.Errorf("config: locate home dir: %w", err)
+		return Config{}, err
 	}
-	return DefaultsFrom(home)
+	return DefaultsFrom(stateDir)
 }
 
 // DefaultsFrom returns a Config populated with every documented default,
-// reading the three prompt bodies from home/.openboss/auto-prompt/.
-// Exposed for tests that need to point at a temp directory.
-func DefaultsFrom(home string) (Config, error) {
-	bodies := loadAutoPrompt(home)
+// reading the three prompt bodies from stateDir/auto-prompt/. Exposed for
+// tests that need to point at a temp directory.
+func DefaultsFrom(stateDir string) (Config, error) {
+	bodies := loadAutoPrompt(stateDir)
 	return Config{
 		QuietDefaultMin:          DefaultQuietMin,
 		ReminderLimit:            DefaultReminderLimit,
@@ -209,7 +209,11 @@ func LoadFrom(path string) (Config, error) {
 	raw, err := os.ReadFile(path) // #nosec G304 -- path is derived from the user home dir
 	if err != nil {
 		if os.IsNotExist(err) {
-			return Defaults(), nil
+			d, derr := Defaults()
+			if derr != nil {
+				return Config{}, derr
+			}
+			return d, nil
 		}
 		return Config{}, fmt.Errorf("config: read %q: %w", path, err)
 	}
@@ -219,15 +223,21 @@ func LoadFrom(path string) (Config, error) {
 		return Config{}, fmt.Errorf("config: parse %q: %w", path, err)
 	}
 
-	cfg := applyOverrides(o)
+	cfg, err := applyOverrides(o)
+	if err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
 }
 
 // applyOverrides merges user overrides on top of Defaults(). Only non-zero
 // override fields take effect; everything else falls through to the source
 // defaults.
-func applyOverrides(o Overrides) Config {
-	d := Defaults()
+func applyOverrides(o Overrides) (Config, error) {
+	d, err := Defaults()
+	if err != nil {
+		return Config{}, err
+	}
 	c := d
 	if o.QuietDefaultMin != 0 {
 		c.QuietDefaultMin = o.QuietDefaultMin
@@ -277,7 +287,7 @@ func applyOverrides(o Overrides) Config {
 	if o.PairingEnabled != nil {
 		c.PairingEnabled = o.PairingEnabled
 	}
-	return c
+	return c, nil
 }
 
 // Save writes the user-customized subset of c to ~/.openboss/config.json
@@ -297,7 +307,11 @@ func SaveTo(path string, c Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("config: create dir for %q: %w", path, err)
 	}
-	data, err := json.MarshalIndent(overridesOf(c), "", "  ")
+	ov, oerr := overridesOf(c)
+	if oerr != nil {
+		return oerr
+	}
+	data, err := json.MarshalIndent(ov, "", "  ")
 	if err != nil {
 		return fmt.Errorf("config: encode: %w", err)
 	}
@@ -330,8 +344,11 @@ func SaveTo(path string, c Config) error {
 // merged with Defaults(). Fields equal to the source default are left at
 // their zero value so json.MarshalIndent drops them via omitempty. The
 // schema version is always written so LoadFrom can recognise legacy files.
-func overridesOf(c Config) Overrides {
-	d := Defaults()
+func overridesOf(c Config) (Overrides, error) {
+	d, err := Defaults()
+	if err != nil {
+		return Overrides{}, err
+	}
 	o := Overrides{}
 	if c.QuietDefaultMin != d.QuietDefaultMin {
 		o.QuietDefaultMin = c.QuietDefaultMin
@@ -381,7 +398,7 @@ func overridesOf(c Config) Overrides {
 	if len(c.PairingEnabled) > 0 {
 		o.PairingEnabled = c.PairingEnabled
 	}
-	return o
+	return o, nil
 }
 
 // Field describes one editable global-config entry for the settings UI.

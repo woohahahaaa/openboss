@@ -7,7 +7,10 @@ import (
 
 func TestDefaultsEyeTimingSeconds(t *testing.T) {
 	// When
-	cfg := Defaults()
+	cfg, err := Defaults()
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Then
 	if cfg.SessionEyePairTimeoutSec != 60 {
@@ -81,7 +84,10 @@ func TestEyeTimingFieldsKeysMatchJSONTags(t *testing.T) {
 func TestEyeTimingSecondsSaveLoadRoundTrip(t *testing.T) {
 	// Given
 	path := t.TempDir() + "/config.json"
-	cfg := Defaults()
+	cfg, err := Defaults()
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfg.SessionEyePairTimeoutSec = 17
 	cfg.EyeDisplayRetentionSec = 601
 	if err := SaveTo(path, cfg); err != nil {

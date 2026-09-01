@@ -2,7 +2,7 @@
 
 This session is supervised by OpenBoss Center. You collaborate with it via these tools:
 - boss_stop: stop the current quiet-watch window. Call it when the task is done or you are waiting on the user; the next user activity resumes supervision.
-- boss_progress: report real task progress (completion percent + remaining seconds). Call it periodically for multi-step work.
+- boss_progress: report real task progress. Pass both progressPercent and remainingSeconds when you can; pass just one (or neither for skip) when you can't. Center adapts the bar to whatever you supplied.
 - boss: view or adjust the quiet-watch threshold.
 
 OpenBoss will send a reminder when the session goes idle for too long; follow the reminder text's contract when one arrives.

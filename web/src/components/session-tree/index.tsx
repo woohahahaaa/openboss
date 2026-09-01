@@ -25,22 +25,26 @@ const MATRIX_COLS = 15;
 const MATRIX_ROWS = 4;
 
 interface MatrixBarProps {
-    reported: number;
-    projected: number;
+    reported: number | null;
+    projected: number | null;
     dimmed?: boolean;
 }
 
 /**
  * Terminal-style dot-matrix progress: a 4×N block grid filled left-to-right,
- * column by column, proportionally to the percent. Three layers share the
- * cells: the filled-to-projection cells are the middle layer (50% theme
+ * column by column, proportionally to the percent. Up to three layers share
+ * the cells: filled-to-projection cells are the middle layer (50% theme
  * color), the reported cells on top use the full theme color, the rest is a
  * faint base. Each dot is a tiny block with 1px gaps like a terminal glyph.
+ *
+ * When projected is null (no time estimate was supplied), the middle layer
+ * collapses onto the top layer — the bar shows only the reported state with
+ * no projection band and no animation towards a target.
  */
 function MatrixBar({ reported, projected, dimmed }: MatrixBarProps) {
     const total = MATRIX_COLS * MATRIX_ROWS;
-    const topN = Math.round((total * reported) / 100);
-    const midN = Math.round((total * projected) / 100);
+    const topN = reported !== null ? Math.round((total * reported) / 100) : 0;
+    const midN = projected !== null ? Math.round((total * projected) / 100) : topN;
     const prevRef = useRef({ top: 0, mid: 0 });
     const prev = prevRef.current;
     prevRef.current = { top: topN, mid: midN };
@@ -174,15 +178,19 @@ export function SessionTree({
                                     >
                                         {meta.progress ? (
                                             <>
-                                                <MatrixBar
-                                                    reported={meta.progress.reportedPct}
-                                                    projected={meta.progress.projectedPct}
-                                                    dimmed={meta.progress.over}
-                                                />
+                                                {meta.progress.reportedPct !== null ? (
+                                                    <MatrixBar
+                                                        reported={meta.progress.reportedPct}
+                                                        projected={meta.progress.projectedPct}
+                                                        dimmed={meta.progress.over}
+                                                    />
+                                                ) : null}
                                                 <span className="wg-progress-caption">
                                                     {meta.progress.completed
                                                         ? '任务完成'
-                                                        : `预计完成 ${formatCountdown(meta.progress.remaining)}`}
+                                                        : meta.progress.remaining !== null
+                                                            ? `预计完成 ${formatCountdown(meta.progress.remaining)}`
+                                                            : '进度已更新'}
                                                 </span>
                                             </>
                                         ) : null}

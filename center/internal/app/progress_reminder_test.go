@@ -19,6 +19,8 @@ func (f *fakeRemindSender) SendRemind(_ context.Context, sessionID, _ string, _ 
 
 func (f *fakeRemindSender) SendAbort(context.Context, string) error { return nil }
 
+func int64Ptr(v int64) *int64 { return &v }
+
 func findState(t *testing.T, sh *sheet.Sheet, id string) *sheet.Node {
 	t.Helper()
 	n, ok := sh.Find(id)
@@ -153,7 +155,7 @@ func TestScanProgressRemindersOnceSkipsCompleted(t *testing.T) {
 		t.Fatalf("first scan sent = %d, want 1", sent)
 	}
 
-	sh.UpdateProgress("root", 100, 0)
+	sh.UpdateProgress("root", intPtr(100), int64Ptr(0))
 	if sent := scanProgressRemindersOnce(sh, sender, now+11*60, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 0 {
 		t.Fatalf("completed session still prompted: sent = %d, want 0", sent)
 	}
@@ -171,7 +173,7 @@ func TestScanProgressRemindersOnceUsesMinOfIntervalAndEstimate(t *testing.T) {
 	remindSec := int64(10 * 60)
 	sh.UpsertActiveFor("opencode", "root", nil, now-3600)
 	// Estimate 90s remaining: the prompt waits only 90s, not 10min.
-	sh.UpdateProgress("root", 30, 90)
+	sh.UpdateProgress("root", intPtr(30), int64Ptr(90))
 
 	sender := &fakeRemindSender{}
 	sh.SetProgressAnchorAt("root", now-60)
@@ -188,7 +190,7 @@ func TestScanProgressRemindersOnceClearsProgressForNonRunningState(t *testing.T)
 	sh := sheet.New(5, nil)
 	now := time.Now().Unix()
 	sh.UpsertActiveFor("opencode", "root", nil, now)
-	sh.UpdateProgress("root", 42, 900)
+	sh.UpdateProgress("root", intPtr(42), int64Ptr(900))
 	sh.TouchProgressAnchor("root", now)
 	findState(t, sh, "root").State = sheet.StateStopped
 
@@ -197,7 +199,7 @@ func TestScanProgressRemindersOnceClearsProgressForNonRunningState(t *testing.T)
 		t.Fatalf("non-running session sent = %d, want 0", sent)
 	}
 	node := findState(t, sh, "root")
-	if node.ProgressAnchorAt != 0 || node.ProgressReportedAt != 0 || node.ProgressPercent != 0 || node.RemainingSeconds != 0 || node.ProgressPaused || node.ProgressSkipped {
+	if node.ProgressAnchorAt != 0 || node.ProgressReportedAt != 0 || node.ProgressPercent != nil || node.RemainingSeconds != nil || node.ProgressPaused || node.ProgressSkipped {
 		t.Fatalf("non-running progress was not cleared: %+v", node)
 	}
 

@@ -43,19 +43,31 @@ var embeddedByField = map[string]string{
 }
 
 // autoPromptDir returns the path of the on-disk auto-prompt directory under
-// the user's openboss state dir. Uses ".openboss" directly so the package
-// stays free of statepath imports; if the state directory is ever renamed
-// this single call site is updated.
-func autoPromptDir(home string) string {
-	return filepath.Join(home, ".openboss", "auto-prompt")
+// the given state directory. The state directory is `~/.openboss/` in
+// production (see statepath.DirName) and a temp dir in tests; the auto-prompt
+// folder is always a sibling of config.json so a single argument — the state
+// directory — drives both reads and writes.
+func autoPromptDir(stateDir string) string {
+	return filepath.Join(stateDir, "auto-prompt")
 }
 
-// EnsureAutoPromptOnDisk writes any missing auto-prompt files under home,
+// StateDir returns the OpenBoss state directory for the current user
+// (~/.openboss). Exposed so Defaults() and EnsureAutoPromptOnDisk() can
+// resolve the same path without each pulling os.UserHomeDir().
+func StateDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("auto-prompt: locate home dir: %w", err)
+	}
+	return filepath.Join(home, ".openboss"), nil
+}
+
+// EnsureAutoPromptOnDisk writes any missing auto-prompt files under stateDir,
 // copying the embedded Markdown when the on-disk file is absent. Existing
 // files are never overwritten — the user's edits win. Returns the directory
 // path used so callers can log it.
-func EnsureAutoPromptOnDisk(home string) (string, error) {
-	dir := autoPromptDir(home)
+func EnsureAutoPromptOnDisk(stateDir string) (string, error) {
+	dir := autoPromptDir(stateDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("auto-prompt: create dir %q: %w", dir, err)
 	}
@@ -91,16 +103,16 @@ func EmbeddedProgressReportText() string { return embeddedProgress }
 // fallback when no user-customised block is available.
 func EmbeddedAgentMdText() string { return embeddedAgentmd }
 
-// loadAutoPrompt returns the three prompt bodies for home, keyed by Config
-// field name. Each body is read from the on-disk file if present and
-// non-empty; otherwise the embedded copy is used. A missing auto-prompt
+// loadAutoPrompt returns the three prompt bodies for stateDir, keyed by
+// Config field name. Each body is read from the on-disk file if present
+// and non-empty; otherwise the embedded copy is used. A missing auto-prompt
 // directory is treated like every file being missing.
-func loadAutoPrompt(home string) map[string]string {
+func loadAutoPrompt(stateDir string) map[string]string {
 	out := make(map[string]string, len(autoPromptName))
 	for field := range autoPromptName {
 		out[field] = embeddedByField[field]
 	}
-	dir := autoPromptDir(home)
+	dir := autoPromptDir(stateDir)
 	for field, name := range autoPromptName {
 		raw, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil || len(raw) == 0 {

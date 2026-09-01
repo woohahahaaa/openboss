@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNotifications } from '@/lib/notifications';
-import { fetchConfig, saveConfig, type AgentCatalogEntry } from '@/lib/api';
+import { saveConfig, type AgentCatalogEntry } from '@/lib/api';
 import type { AgentInfo } from '@/lib/types';
 
 interface PairingModePanelProps {
@@ -12,53 +12,69 @@ interface PairingModePanelProps {
 
 /**
  * Pair-mode switch panel. 一行一个 EYE 目录里扫描到的 Agent（与安装列表一致）：
- * 支持配对的白名单 Agent 显示开关（默认关），其余显示"不支持"。打开开关后若
- * 运行时激活失败（例如装的还是旧版插件、没有兼容 EYE 注册），行内显示"开启失败"，
- * 该 Agent 降级为非配对模式运行。
+ * 支持配对的白名单 Agent 显示开关（默认关），其余显示"不支持"。
+ *
+ * 开关状态以 state.pairingRequested（实时接管 state 轮询，后端每次读配置文件）
+ * 为准，本地只保留点击瞬间的乐观值用于防闪烁。这样设置面板与进程侧 eye 显示
+ * 永远一致，不会出现"面板显示已关闭、实际已开启"的脱节。
  */
 export function PairingModePanel({ catalog, stateAgents }: PairingModePanelProps) {
     const { push } = useNotifications();
-    // Only load the initial state once per agent-set; never reload on parent
-    // re-renders (state updates every second) or a toggled switch would reset.
-    const agentKey = useMemo(() => catalog.map((a) => a.agent).sort().join(','), [catalog]);
-    const [enabled, setEnabled] = useState<Record<string, boolean>>({});
+    const [optimistic, setOptimistic] = useState<Record<string, boolean>>({});
     const [busyAgent, setBusyAgent] = useState<string | null>(null);
-    const loadedRef = useRef<string | null>(null);
 
     const stateByAgent = useMemo(
         () => new Map(stateAgents.map((a) => [a.name, a])),
         [stateAgents],
     );
 
+    // 乐观值只在"点击后、state 轮询跟上之前"存在；一旦 state 与该值一致
+    // （保存已生效），立即清除，后续显示完全由实时 state 接管。
     useEffect(() => {
-        let cancelled = false;
-        if (loadedRef.current === agentKey) return;
-        loadedRef.current = agentKey;
-        const load = async () => {
-            const config = await fetchConfig();
-            if (cancelled) return;
-            const current = config?.pairingEnabled ?? {};
-            const next: Record<string, boolean> = {};
-            for (const agent of catalog) next[agent.agent] = current[agent.agent] ?? false;
-            setEnabled(next);
-        };
-        void load();
-        return () => {
-            cancelled = true;
-        };
-    }, [agentKey, catalog]);
+        setOptimistic((prev) => {
+            const next = { ...prev };
+            let changed = false;
+            for (const agent of Object.keys(next)) {
+                const st = stateByAgent.get(agent);
+                if (st && st.pairingRequested === next[agent]) {
+                    delete next[agent];
+                    changed = true;
+                }
+            }
+            return changed ? next : prev;
+        });
+    }, [stateByAgent]);
+
+    // Full pairing config map: live state first, optimistic clicks override,
+    // absent agents default to off. Sent to the backend as the complete map so
+    // a toggle never silently drops the other agents' settings.
+    const currentMap = (): Record<string, boolean> => {
+        const m: Record<string, boolean> = {};
+        for (const entry of catalog) {
+            const st = stateByAgent.get(entry.agent);
+            const live = st?.pairingRequested;
+            m[entry.agent] = live !== undefined ? live : (optimistic[entry.agent] ?? false);
+        }
+        return { ...m, ...optimistic };
+    };
+
+    const requested = (agent: string): boolean => {
+        if (optimistic[agent] !== undefined) return optimistic[agent];
+        const st = stateByAgent.get(agent);
+        return st?.pairingRequested ?? false;
+    };
 
     const toggle = async (agent: string, next: boolean) => {
         if (busyAgent !== null) return;
         setBusyAgent(agent);
-        setEnabled((prev) => ({ ...prev, [agent]: next }));
+        setOptimistic((prev) => ({ ...prev, [agent]: next }));
         const err = await saveConfig(undefined, undefined, undefined, undefined, {
-            ...enabled,
+            ...currentMap(),
             [agent]: next,
         });
         setBusyAgent(null);
         if (err) {
-            setEnabled((prev) => ({ ...prev, [agent]: !next }));
+            setOptimistic((prev) => ({ ...prev, [agent]: !next }));
             push({ text: `配对模式保存失败：${err}`, kind: 'error' });
             return;
         }
@@ -90,7 +106,7 @@ export function PairingModePanel({ catalog, stateAgents }: PairingModePanelProps
                     {catalog.map((entry) => {
                         const st = stateByAgent.get(entry.agent);
                         const supported = entry.pairingSupported ?? st?.pairingSupported ?? false;
-                        const requested = enabled[entry.agent] ?? false;
+                        const on = requested(entry.agent);
                         return (
                             <tr key={entry.agent}>
                                 <td className="wg-ig-path">{entry.agent}</td>
@@ -100,14 +116,14 @@ export function PairingModePanel({ catalog, stateAgents }: PairingModePanelProps
                                             <button
                                                 type="button"
                                                 role="switch"
-                                                aria-checked={requested}
-                                                className={`wg-switch ${requested ? 'on' : ''}`}
+                                                aria-checked={on}
+                                                className={`wg-switch ${on ? 'on' : ''}`}
                                                 disabled={busyAgent === entry.agent}
-                                                onClick={() => void toggle(entry.agent, !requested)}
+                                                onClick={() => void toggle(entry.agent, !on)}
                                             >
                                                 <span className="wg-switch-thumb" />
                                                 <span className="wg-switch-label">
-                                                    {requested ? '已开启' : '已关闭'}
+                                                    {on ? '已开启' : '已关闭'}
                                                 </span>
                                             </button>
                                         </div>

@@ -2175,28 +2175,36 @@ function makeBossStopTool(request, suppressor) {
 }
 
 // src/tools/boss-progress.ts
-var BOSS_PROGRESS_DESCRIPTION = "Report your own estimate of the current task's progress to OpenBoss " + "Center. Call this proactively while a long-running task is in progress, " + "roughly every few minutes or whenever the estimate changes materially. " + "Arguments: progressPercent (0..100, how complete the task is) and " + "remainingSeconds (your estimate of how much time is left); Center shows " + "both next to the session so the user sees live progress. For quick or " + "simple projects that need no progress tracking, call with noProgress: " + "true instead (progressPercent/remainingSeconds are then ignored): " + "nothing is displayed, and Center will simply ask you again later " + "whether an update is needed.";
+var BOSS_PROGRESS_DESCRIPTION = "Report your own estimate of the current task's progress to OpenBoss " + "Center. Call this proactively while a long-running task is in progress, " + "roughly every few minutes or whenever the estimate changes materially. " + "Arguments: progressPercent (0..100, how complete the task is) and " + "remainingSeconds (your estimate of how much time is left); Center shows " + "both next to the session so the user sees live progress. If you only know " + "one of the two, send just that field — Center will show whichever piece " + "you supplied (percent without the projected middle band and countdown, or " + "countdown alone without the bar). For quick or simple projects that need " + "no progress tracking, omit both fields: nothing is displayed, and Center " + "will simply ask you again later whether an update is needed.";
 function parseBossProgressArgs(args) {
-  const noProgress = args.noProgress === true || args.noProgress === "true";
-  if (noProgress) {
-    return { ok: true, progressPercent: 0, remainingSeconds: 0, noProgress: true };
+  let percent = null;
+  if (args.progressPercent !== undefined && args.progressPercent !== null) {
+    const raw = typeof args.progressPercent === "number" ? args.progressPercent : Number(args.progressPercent);
+    if (!Number.isFinite(raw) || raw < 0 || raw > 100) {
+      return { ok: false, reason: "progressPercent must be a number in [0, 100]" };
+    }
+    percent = Math.round(raw);
   }
-  const rawPercent = typeof args.progressPercent === "number" ? args.progressPercent : Number(args.progressPercent);
-  if (!Number.isFinite(rawPercent) || rawPercent < 0 || rawPercent > 100) {
-    return { ok: false, reason: "progressPercent must be a number in [0, 100]" };
+  let seconds = null;
+  if (args.remainingSeconds !== undefined && args.remainingSeconds !== null) {
+    const raw = typeof args.remainingSeconds === "number" ? args.remainingSeconds : Number(args.remainingSeconds);
+    if (!Number.isFinite(raw) || raw < 0) {
+      return { ok: false, reason: "remainingSeconds must be a non-negative number (seconds)" };
+    }
+    seconds = Math.round(raw);
   }
-  const rawSeconds = typeof args.remainingSeconds === "number" ? args.remainingSeconds : Number(args.remainingSeconds);
-  if (!Number.isFinite(rawSeconds) || rawSeconds < 0) {
-    return { ok: false, reason: "remainingSeconds must be a non-negative number (seconds)" };
-  }
-  return { ok: true, progressPercent: Math.round(rawPercent), remainingSeconds: Math.round(rawSeconds), noProgress: false };
+  return {
+    ok: true,
+    progressPercent: percent,
+    remainingSeconds: seconds,
+    skipped: percent === null && seconds === null
+  };
 }
-function buildBossProgressPayload(sessionID, progressPercent, remainingSeconds, directory, worktree, noProgress) {
+function buildBossProgressPayload(sessionID, progressPercent, remainingSeconds, directory, worktree) {
   return {
     sessionID: sessionID.length > 0 ? sessionID : worktree ?? directory ?? "",
-    progressPercent,
-    remainingSeconds,
-    ...noProgress ? { noProgress: true } : {},
+    ...progressPercent !== null ? { progressPercent } : {},
+    ...remainingSeconds !== null ? { remainingSeconds } : {},
     ...nonEmpty2(directory) ? { directory } : {},
     ...nonEmpty2(worktree) ? { worktree } : {}
   };
@@ -2211,21 +2219,21 @@ function makeBossProgressTool(send) {
     description: BOSS_PROGRESS_DESCRIPTION,
     args: {
       progressPercent: { type: "number" },
-      remainingSeconds: { type: "number" },
-      noProgress: { type: "boolean" }
+      remainingSeconds: { type: "number" }
     },
     async execute(rawArgs, ctx) {
       const parsed = parseBossProgressArgs(rawArgs);
       if (!parsed.ok) {
         return { output: `boss: ${parsed.reason}` };
       }
-      const payload = buildBossProgressPayload(ctx.sessionID, parsed.progressPercent, parsed.remainingSeconds, ctx.directory, ctx.worktree, parsed.noProgress);
+      const payload = buildBossProgressPayload(ctx.sessionID, parsed.progressPercent, parsed.remainingSeconds, ctx.directory, ctx.worktree);
       send({
         type: FRAME.ToolBossProgress,
         ts: Math.floor(Date.now() / 1000),
         payload
       });
-      return { output: parsed.noProgress ? "boss: progress tracking skipped (quick project)" : `boss: progress ${parsed.progressPercent}%` };
+      const output = parsed.skipped ? "boss: progress tracking skipped (quick project)" : parsed.progressPercent !== null && parsed.remainingSeconds !== null ? `boss: progress ${parsed.progressPercent}%` : parsed.progressPercent !== null ? `boss: progress ${parsed.progressPercent}% (no time estimate)` : `boss: remaining ${parsed.remainingSeconds}s (no percent)`;
+      return { output };
     }
   };
 }

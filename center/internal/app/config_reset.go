@@ -92,18 +92,15 @@ func resetConfigTo(scope, path string) (config.Config, error) {
 		return config.SaveTo(path, c)
 	}
 	// defaults returns the documented defaults: the three prompt bodies come
-	// from ~/.openboss/auto-prompt/ (or the embedded Markdown on disk-miss).
-	// A home-dir failure is treated as the same shape of error a caller
-	// already surfaces from Load/Save.
+	// from {stateDir}/auto-prompt/ (or the embedded Markdown on disk-miss).
+	// stateDir is the dir holding config.json — same dir in production
+	// (statepath.DirName) and in tests (a temp dir).
 	defaults := func() (config.Config, error) {
-		if path == "" {
-			return config.Defaults()
+		stateDir, stateErr := stateDirFromConfigPath(path)
+		if stateErr != nil {
+			return config.Config{}, stateErr
 		}
-		home, homeErr := homeFromConfigPath(path)
-		if homeErr != nil {
-			return config.Config{}, homeErr
-		}
-		return config.DefaultsFrom(home)
+		return config.DefaultsFrom(stateDir)
 	}
 	switch scope {
 	case "", "all":
@@ -178,19 +175,14 @@ func resetConfigTo(scope, path string) (config.Config, error) {
 	}
 }
 
-// homeFromConfigPath returns the home directory that contains path, used to
-// resolve the auto-prompt folder when resetConfigTo is pointed at an
-// explicit config path (tests). Returns an error if path can't be made
+// stateDirFromConfigPath returns the dir that holds the config file at path,
+// used to resolve the auto-prompt folder when resetConfigTo is pointed at
+// an explicit config path (tests). Returns an error if path can't be made
 // absolute.
-func homeFromConfigPath(path string) (string, error) {
+func stateDirFromConfigPath(path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", fmt.Errorf("config: resolve %q: %w", path, err)
 	}
-	// Walk up two levels: ~/.openboss/config.json -> home.
-	dir := filepath.Dir(abs)
-	if filepath.Base(dir) != ".openboss" {
-		return "", fmt.Errorf("config: %q does not live under ~/.openboss/", path)
-	}
-	return filepath.Dir(dir), nil
+	return filepath.Dir(abs), nil
 }
