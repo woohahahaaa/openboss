@@ -71,10 +71,6 @@ type SheetAPI interface {
 	// MarkArchived marks a node whose eye reports it as archived.
 	MarkArchived(id string)
 	MarkInactivityError(id string)
-	// UpdateSessionName overwrites the dynamic name on a node.
-	UpdateSessionName(id, name string)
-	// UpdateSessionModel overwrites the model on a node.
-	UpdateSessionModel(id, model string)
 	// Remove deletes a node and its residual subtree.
 	Remove(id string)
 	// RecomputeFrozen walks the tree and marks parents waiting on live children.
@@ -425,12 +421,6 @@ batchLoop:
 			if p.decisions != nil {
 				p.decisions.AppendDecision(agentByID[r.id], r.id, "poll", "archived")
 			}
-		}
-		if r.session.Title != "" {
-			p.sheet.UpdateSessionName(r.id, r.session.Title)
-		}
-		if r.session.Model != "" {
-			p.sheet.UpdateSessionModel(r.id, r.session.Model)
 		}
 	}
 

@@ -391,6 +391,8 @@ func TestPollOnceArchivedMarksArchivedAndRecovers(t *testing.T) {
 	s.SetNowFn(func() int64 { return 1000 })
 	s.UpsertActive("archived", nil, 1000)
 	s.UpsertActive("gone", nil, 1000)
+	s.UpdateSessionName("archived", "event-title")
+	s.UpdateSessionModel("archived", "event-model")
 	archivedFlag := int64(1)
 	eye := &fakeEye{connected: true, get: func(id string) (*protocol.OCSession, error) {
 		if id == "gone" {
@@ -406,10 +408,11 @@ func TestPollOnceArchivedMarksArchivedAndRecovers(t *testing.T) {
 	// When — first poll: the archived session reports Archived.
 	p.pollOnce(context.Background())
 
-	// Then — it is marked archived, keeping name/model updates.
+	// Then — it is marked archived; the poll is an existence check only and
+	// must not overwrite the name/model the eyes report via events.
 	archived, _ := s.Find("archived")
-	if archived.State != sheet.StateArchived || archived.SessionName != "updated" || archived.Model != "new-model" {
-		t.Fatalf("archived response = %+v, want state archived with updated name/model", archived)
+	if archived.State != sheet.StateArchived || archived.SessionName != "event-title" || archived.Model != "event-model" {
+		t.Fatalf("archived response = %+v, want state archived keeping event-reported name/model", archived)
 	}
 	deleted, _ := s.Find("gone")
 	if deleted.State != sheet.StateDeleted {

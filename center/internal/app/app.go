@@ -1633,6 +1633,11 @@ func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessL
 	if !p.User {
 		sh.EnsureForHost(agent, hostID, p.SessionID, ancestors, protocol.Now())
 	}
+	if p.Model != "" {
+		// Model is a session fact reported with activity; refresh it from
+		// the event so the sheet does not depend on the poller for it.
+		sh.UpdateSessionModel(p.SessionID, p.Model)
+	}
 	recordSessionActivity(sessLog, sh, reminderLimit, p.SessionID, action, detail)
 }
 

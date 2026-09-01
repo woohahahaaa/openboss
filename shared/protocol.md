@@ -20,7 +20,7 @@ All frames are JSON objects. Bidirectional, single WebSocket connection per Brid
 | `register`        | `{ bridgeInstanceID, hostID, groupingMode, bridgePID, bridgeStartedAtMs, bridgeID, agentProcessPID?, version, project, directory, worktree, serverUrl, opencodeVersion, abilities, nonce }` |
 | `heartbeat`       | `{}`                                                              |
 | `unregister`      | `{ reason }`                                                      |
-| `event.active`    | `{ sessionID, parentID?, ancestors?, sessionName?, directory?, user?, tool? }` |
+| `event.active`    | `{ sessionID, parentID?, ancestors?, sessionName?, directory?, user?, tool?, toolName?, model? }` |
 | `event.pause`     | `{ sessionID }`                                                   |
 | `event.abort`     | `{ sessionID, directory? }`                                      |
 | `event.idle`      | `{ sessionID, directory? }`                                      |

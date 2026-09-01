@@ -193,6 +193,10 @@ type ActivePayload struct {
 	// a stopped session — those report on the monitoring itself and must not
 	// count as resumed work.
 	ToolName string `json:"toolName,omitempty"`
+	// Model is the session's current model (providerID/modelID) reported by
+	// the eye alongside activity, so Center refreshes it from events instead
+	// of polling the eye for it.
+	Model string `json:"model,omitempty"`
 }
 
 // StopPayload is reported when the agent calls boss_stop.
