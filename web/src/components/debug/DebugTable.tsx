@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useCenterState } from '@/lib/center';
 import type { CenterState } from '@/lib/types';
 import './debugtable.css';

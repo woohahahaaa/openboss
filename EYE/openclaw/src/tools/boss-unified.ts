@@ -136,7 +136,6 @@ export interface BossUnifiedDeps {
   sessionID: () => string;
   directory?: () => string | undefined;
   worktree?: () => string | undefined;
-  stopAckTimeoutMs?: number;
 }
 
 const NOOP_SUPPRESSOR: StopSuppressor = {
