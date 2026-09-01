@@ -145,21 +145,20 @@ export function DebugTablePage() {
     const { state, error, loading } = useCenterState(1000);
     const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
 
+    useEffect(() => {
+        document.title = 'Session Activity Sheet — OpenBoss';
+    }, []);
+
     const rows = useMemo(() => flattenAll(state), [state]);
-    const columns = useMemo(() => {
-        const cols = deriveColumns(rows);
-        if (sort.key && !cols.includes(sort.key)) {
-            setSort(DEFAULT_SORT);
-        }
-        return cols;
-    }, [rows, sort.key]);
+    const columns = useMemo(() => deriveColumns(rows), [rows]);
+    const sortKey = columns.includes(sort.key) ? sort.key : DEFAULT_SORT.key;
 
     const sorted = useMemo(() => {
         return [...rows].sort((a, b) => {
-            const d = compareRows(a, b, sort.key);
+            const d = compareRows(a, b, sortKey);
             return sort.desc ? -d : d;
         });
-    }, [rows, sort]);
+    }, [rows, sortKey, sort.desc]);
 
     const toggleSort = (key: string) => {
         setSort((cur) => (cur.key === key ? { key, desc: !cur.desc } : { key, desc: key === 'lastValidAt' }));
@@ -168,12 +167,12 @@ export function DebugTablePage() {
     return (
         <div className="wg-dbg">
             <div className="wg-dbg-head">
-                <span className="wg-dbg-title">OpenBoss session 状态表 · debug</span>
+                <span className="wg-dbg-title">Session Activity Sheet · 会话活动总表</span>
                 <span className="wg-dbg-sub">
                     {loading ? '加载中…' : `${rows.length} session · ${columns.length} 字段（后端原始字段动态列） · ${error ? 'Center 不可达' : '1s 刷新'}`}
                 </span>
                 <span className="wg-dbg-sort">
-                    排序：{sort.key} {sort.desc ? '↓' : '↑'}
+                    排序：{sortKey} {sort.desc ? '↓' : '↑'}
                 </span>
             </div>
             {error && <div className="wg-dbg-banner">Center API 不可达 — 显示缓存或空数据</div>}

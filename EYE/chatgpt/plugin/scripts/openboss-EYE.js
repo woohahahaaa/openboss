@@ -50,6 +50,7 @@ function writeAtomic(path, content) {
 
 // src/openboss-EYE.ts
 import { readFileSync as readFileSync6 } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 // src/chatgpt.ts
 import { execFile } from "node:child_process";
@@ -533,7 +534,6 @@ function startMcpServer(opts) {
               request: (env, responseType, timeoutMs) => request(env, responseType, timeoutMs),
               sessionID: () => resolveActiveSessionID(),
               directory: () => process.env["OPENBOSS_EYE_DIRECTORY"],
-              stopAckTimeoutMs,
               anchor: (toolName) => {
                 send({
                   type: FRAME.EventActive,
@@ -2171,6 +2171,7 @@ async function runMcp() {
   const bag = new DisposeBag;
   const ctx = {};
   const server = startMcpServer({
+    guideDir: fileURLToPath(import.meta.url).replace(/[\/][^\/]+$/, ""),
     send: (env) => {
       const m = ctx.manager;
       return m !== undefined ? m.send(env) : false;

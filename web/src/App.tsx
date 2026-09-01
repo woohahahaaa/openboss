@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, Navigate } from 'react-router-dom';
 import { Menu } from 'lucide-react';
 import { DebugTablePage } from '@/components/debug/DebugTable';
 import { DebugConsolePage } from '@/components/pages/DebugConsolePage';
@@ -41,8 +41,12 @@ const INSTALL_FLAG_KEY = 'openboss.hasInstalledAgent';
 
 export function App() {
     const { pathname } = useLocation();
-    if (pathname === '/debug') {
+    if (pathname === '/session-activity-sheet') {
         return <DebugTablePage />;
+    }
+    if (pathname === '/debug') {
+        // Legacy alias: keep old bookmarks / the old window URL working.
+        return <Navigate to="/session-activity-sheet" replace />;
     }
     if (pathname === '/debug/console') {
         return <DebugConsolePage />;

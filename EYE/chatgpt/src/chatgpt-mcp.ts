@@ -158,7 +158,6 @@ export function startMcpServer(opts: McpServerOptions): McpServer {
               request: (env, responseType, timeoutMs) => request(env, responseType, timeoutMs),
               sessionID: () => resolveActiveSessionID(),
               directory: () => process.env["OPENBOSS_EYE_DIRECTORY"],
-              stopAckTimeoutMs,
               // ChatGPT exposes no SSE activity stream, so every op anchors
               // the session in Center's activity sheet first (tool=true,
               // OpenBoss tool name → never revives a stopped session).

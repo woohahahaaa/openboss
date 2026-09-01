@@ -371,7 +371,7 @@ function CenterPanel({
                             title="Session Activity Sheet：会话活动总表（新窗口）"
                             ariaLabel="打开 Session Activity Sheet"
                             onClick={() => {
-                                window.open('/debug', '_blank', 'width=1400,height=900');
+                                window.open('/session-activity-sheet', '_blank', 'width=1400,height=900');
                             }}
                             icon={<Table2 size={16} strokeWidth={1.5} aria-hidden="true" />}
                         >
