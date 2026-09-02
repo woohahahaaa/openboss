@@ -12,7 +12,7 @@ import {
 import type { PluginDetail } from '@/lib/api';
 import type { AgentMdView, ProcessSummary } from '@/lib/types';
 import { useNotifications } from '@/lib/notifications';
-import { InstallGuideModal } from './InstallGuideModal';
+import { InstallAgentModal } from './InstallAgentModal';
 import { AgentMdStatusRow } from './AgentMdStatusRow';
 
 export interface AgentSettingsModalProps {
@@ -299,6 +299,7 @@ export function AgentSettingsModal({
                     <Button
                         size="sm"
                         variant="primary"
+                        disabled={isRemote}
                         onClick={() => setShowWizard(true)}
                         ariaLabel={`重新安装 ${agent} 插件`}
                     >
@@ -463,10 +464,10 @@ export function AgentSettingsModal({
                 {body}
             </ModalOverlay>
             {showWizard && (
-                <InstallGuideModal
-                    agent={agent}
-                    title={`安装插件 — ${agent}`}
+                <InstallAgentModal
+                    initialAgent={agent}
                     onClose={() => setShowWizard(false)}
+                    onInstalled={() => setShowWizard(false)}
                 />
             )}
         </>

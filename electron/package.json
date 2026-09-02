@@ -1,0 +1,15 @@
+{
+  "name": "wogo-desktop",
+  "productName": "OpenBoss",
+  "version": "0.28.0",
+  "private": true,
+  "description": "OpenBoss desktop shell — packs the Go center backend and the built web UI into a single macOS app with a menu-bar tray.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "pack:tray-icons": "node scripts/make-tray-icon.mjs"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0"
+  }
+}

@@ -37,6 +37,11 @@ export interface InstallAgentModalProps {
     /** Fired when the user confirms an install succeeded (auto or manual). */
     onInstalled: (agent: string) => void;
     onClose: () => void;
+    /** When set, skip the agent list and open directly into that agent's
+     *  local (本机) takeover step view — used by the agent-detail "重新安装"
+     *  entry so reinstalls reuse the native takeover page instead of a
+     *  separate wizard. */
+    initialAgent?: string;
 }
 
 /**
@@ -72,6 +77,17 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
             cancelled = true;
         };
     }, []);
+
+    // Direct-entry support: "重新安装" from an agent's detail opens this
+    // wizard already pointed at that agent's local takeover step view.
+    const [enteredInitial, setEnteredInitial] = useState(false);
+    useEffect(() => {
+        if (initialAgent && !enteredInitial) {
+            setEnteredInitial(true);
+            void openSteps(initialAgent, false);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [initialAgent, enteredInitial]);
 
     // Both install paths first load the manifest step table so the user sees
     // what the install will do before anything is downloaded.
