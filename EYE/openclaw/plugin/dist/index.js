@@ -129,8 +129,9 @@ function isUserMessage(origin) {
   return origin === "message_received";
 }
 function makeEventHook(deps) {
-  const { send, suppressor, directory, reminderCorrelation, resolveSessionName } = deps;
+  const { send, suppressor, directory, reminderCorrelation, resolveSessionName, resolveSessionModel } = deps;
   const sessionNameCache = new Map;
+  const sessionModelCache = new Map;
   const withDir = (payload) => ({
     ...payload,
     directory
@@ -150,6 +151,29 @@ function makeEventHook(deps) {
     const name = sessionNameCache.get(payload.sessionID);
     if (name !== undefined && name !== "")
       payload.sessionName = name;
+    return payload;
+  };
+  const attachModel = async (payload, event) => {
+    const fromEvent = modelFromEvent(event);
+    if (fromEvent !== undefined) {
+      sessionModelCache.set(payload.sessionID, fromEvent);
+      payload.model = fromEvent;
+      return payload;
+    }
+    if (resolveSessionModel === undefined)
+      return payload;
+    if (!sessionModelCache.has(payload.sessionID)) {
+      let model2;
+      try {
+        model2 = await resolveSessionModel(payload.sessionID);
+      } catch {
+        model2 = undefined;
+      }
+      sessionModelCache.set(payload.sessionID, model2);
+    }
+    const model = sessionModelCache.get(payload.sessionID);
+    if (model !== undefined && model !== "")
+      payload.model = model;
     return payload;
   };
   return async (event, ctx, origin) => {
@@ -176,10 +200,12 @@ function makeEventHook(deps) {
         if (action.payload.command === "boss") {
           suppressor.suppress(payload.sessionID);
         }
+        const commandActive = { sessionID: payload.sessionID, directory };
+        await attachModel(commandActive, event);
         send({
           type: FRAME.EventActive,
           ts,
-          payload: { sessionID: payload.sessionID, directory }
+          payload: commandActive
         });
         send({ type: FRAME.EventCommand, ts, payload });
         return;
@@ -192,7 +218,9 @@ function makeEventHook(deps) {
       }
       let outPayload = payload;
       if (action.kind === "active") {
-        outPayload = await attachName(payload);
+        const active = payload;
+        outPayload = await attachName(active);
+        outPayload = await attachModel(active, event);
       }
       send({
         type: eventFrameType(action.kind),
@@ -268,6 +296,19 @@ async function eventActionFor(event, ctx, origin) {
 }
 function str(v) {
   return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+function modelFromEvent(event) {
+  if (event === undefined)
+    return;
+  const provider = str(event.modelProvider) ?? str(event.provider) ?? str(event.providerID);
+  const model = str(event.model) ?? str(event.modelName) ?? str(event.modelId) ?? str(event.modelID);
+  if (model === undefined)
+    return;
+  if (model.includes("/"))
+    return model;
+  if (provider !== undefined)
+    return `${provider}/${model}`;
+  return;
 }
 function containsStandaloneStopMarker(text) {
   for (const line of text.split(/\r?\n/)) {
@@ -1875,7 +1916,7 @@ import { fileURLToPath } from "node:url";
 var MIN_MINUTES = 1;
 var MAX_MINUTES = 1440;
 var BOSS_UNIFIED_DESCRIPTION_FALLBACK = "Single OpenBoss monitoring tool. Choose what to do with the `action` argument:\n" + '- action "stop": tell OpenBoss Center that this session (and any child sessions it spawned) are finished or blocked on user input. Center removes the session from the activity sheet; the per-session threshold override is preserved so the next rebuild uses the same value. Takes no other arguments. If you cannot call tools, sending a standalone line `boss_stop` (alone on its line, case-insensitive) in the conversation works as a fallback.\n' + `- action "progress": report your own estimate of the current task's progress to OpenBoss Center. Call this proactively while a long-running task is in progress, roughly every few minutes or whenever the estimate changes materially. Optional numeric arguments: progressPercent (0..100, how complete the task is) and remainingSeconds (how much time is left); send whichever you know — if you only know one, send just that field. For quick or simple projects that need no progress tracking, pass the action with neither field.
-` + '- action "quiet": set the OpenBoss quiet threshold (in minutes) for the current session. Accepts an integer in [1, 1440] via `minutes`. The override is persisted by Center and applied to the next quiet-window poll.\n' + "Arguments that do not belong to the chosen action are rejected with an error.";
+` + '- action "quiet": set the OpenBoss quiet threshold (in minutes) for the current session. Accepts an integer in [1, 1440] via `minutes`. The override is persisted by Center and applied to the next quiet-window poll.\n' + "Arguments that do not belong to the chosen action are ignored: sending all of progressPercent / remainingSeconds / minutes together is fine, only the fields relevant to your action are used.";
 function resolveToolGuide(guideDir) {
   if (guideDir === undefined || guideDir.length === 0)
     return BOSS_UNIFIED_DESCRIPTION_FALLBACK;
@@ -1888,38 +1929,27 @@ function resolveToolGuide(guideDir) {
 }
 function parseBossUnifiedArgs(args) {
   const hasMinutes = args["minutes"] !== undefined && args["minutes"] !== null;
-  const hasPercent = args["progressPercent"] !== undefined && args["progressPercent"] !== null;
-  const hasSeconds = args["remainingSeconds"] !== undefined && args["remainingSeconds"] !== null;
   const rawAction = args["action"];
   const action = typeof rawAction === "string" ? rawAction.trim().toLowerCase() : "";
   if (action === "" && hasMinutes) {
     return quietResult(args["minutes"]);
   }
-  if (action === "" || action === "stop" || action === "progress" || action === "quiet") {
-    if (action === "") {
-      return {
-        ok: false,
-        reason: 'boss: pass action="stop" | "progress" | "quiet" ' + '(a bare {minutes} call is also accepted as "quiet")'
-      };
-    }
-    if (action === "stop") {
-      if (hasMinutes || hasPercent || hasSeconds) {
-        return { ok: false, reason: 'boss: action "stop" takes no other arguments' };
-      }
-      return { ok: true, kind: "stop" };
-    }
-    if (action === "progress") {
-      if (hasMinutes) {
-        return { ok: false, reason: 'boss: action "progress" does not accept minutes (use action "quiet")' };
-      }
-      const parsed = parseBossProgressArgs(args);
-      if (!parsed.ok)
-        return { ok: false, reason: `boss: ${parsed.reason}` };
-      return { ok: true, kind: "progress", percent: parsed.progressPercent, seconds: parsed.remainingSeconds };
-    }
-    if (hasPercent || hasSeconds) {
-      return { ok: false, reason: 'boss: action "quiet" does not accept progress fields (use action "progress")' };
-    }
+  if (action === "") {
+    return {
+      ok: false,
+      reason: 'boss: pass action="stop" | "progress" | "quiet" ' + '(a bare {minutes} call is also accepted as "quiet")'
+    };
+  }
+  if (action === "stop") {
+    return { ok: true, kind: "stop" };
+  }
+  if (action === "progress") {
+    const parsed = parseBossProgressArgs(args);
+    if (!parsed.ok)
+      return { ok: false, reason: `boss: ${parsed.reason}` };
+    return { ok: true, kind: "progress", percent: parsed.progressPercent, seconds: parsed.remainingSeconds };
+  }
+  if (action === "quiet") {
     if (!hasMinutes) {
       return { ok: false, reason: 'boss: action "quiet" requires minutes (integer 1..1440)' };
     }
@@ -2055,7 +2085,8 @@ var entry2 = definePluginEntry({
       suppressor,
       directory: workspaceDir,
       reminderCorrelation: shared.reminderCorrelation,
-      resolveSessionName: cachedSessionName(adapter)
+      resolveSessionName: cachedSessionName(adapter),
+      resolveSessionModel: cachedSessionModel(adapter)
     });
     api.on("message_received", (event, ctx) => handleEvent(event, ctx, "message_received"));
     api.on("message_sent", (event, ctx) => handleEvent(event, ctx, "message_sent"));
@@ -2262,6 +2293,21 @@ function cachedSessionName(adapter) {
     }
     cache.set(id, name);
     return name;
+  };
+}
+function cachedSessionModel(adapter) {
+  const cache = new Map;
+  return async (id) => {
+    if (cache.has(id))
+      return cache.get(id);
+    let model;
+    try {
+      model = (await adapter.getSession(id))?.model;
+    } catch {
+      model = undefined;
+    }
+    cache.set(id, model);
+    return model;
   };
 }
 function defaultAgentId(api) {

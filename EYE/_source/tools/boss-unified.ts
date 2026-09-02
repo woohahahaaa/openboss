@@ -7,8 +7,12 @@
 //   boss({ action: "progress", progressPercent?, remainingSeconds? }) → boss_progress
 //   boss({ action: "quiet", minutes })                              → boss
 //
-// Argument contracts are enforced here (mutual exclusion): "stop" rejects any
-// other argument, "quiet" rejects progress fields, "progress" rejects minutes.
+// Argument handling is lenient by design: hosts like OpenCode present every
+// plugin-tool arg as REQUIRED in the model-facing schema (legacyJsonSchema
+// sets required = all args keys), so models routinely fill minutes +
+// progressPercent + remainingSeconds on every call. Fields that do not belong
+// to the chosen action are ignored; only genuinely broken calls (unknown
+// action, quiet without minutes, malformed numbers) are rejected.
 // Legacy calls without `action` but with `minutes` keep working as "quiet".
 //
 // Each host package wraps this core into its own tool-registration shape; the
@@ -33,7 +37,7 @@ export const BOSS_UNIFIED_DESCRIPTION_FALLBACK =
   '- action "stop": tell OpenBoss Center that this session (and any child sessions it spawned) are finished or blocked on user input. Center removes the session from the activity sheet; the per-session threshold override is preserved so the next rebuild uses the same value. Takes no other arguments. If you cannot call tools, sending a standalone line `boss_stop` (alone on its line, case-insensitive) in the conversation works as a fallback.\n' +
   '- action "progress": report your own estimate of the current task\'s progress to OpenBoss Center. Call this proactively while a long-running task is in progress, roughly every few minutes or whenever the estimate changes materially. Optional numeric arguments: progressPercent (0..100, how complete the task is) and remainingSeconds (how much time is left); send whichever you know — if you only know one, send just that field. For quick or simple projects that need no progress tracking, pass the action with neither field.\n' +
   '- action "quiet": set the OpenBoss quiet threshold (in minutes) for the current session. Accepts an integer in [1, 1440] via `minutes`. The override is persisted by Center and applied to the next quiet-window poll.\n' +
-  "Arguments that do not belong to the chosen action are rejected with an error.";
+  "Arguments that do not belong to the chosen action are ignored: sending all of progressPercent / remainingSeconds / minutes together is fine, only the fields relevant to your action are used.";
 
 /** Read the deployed tool guide (Center writes it next to the plugin entry at
  *  install time). Falls back to the embedded text when missing or empty. */
@@ -54,11 +58,12 @@ export type ParsedBossUnified =
   | { ok: true; kind: "progress"; percent: number | null; seconds: number | null }
   | { ok: false; reason: string };
 
-/** Strict per-action argument parsing (mutual exclusion enforced). */
+/** Lenient per-action argument parsing: fields that do not belong to the
+ *  chosen action are ignored rather than rejected (hosts present every arg as
+ *  required, so models routinely send all of them). Only genuinely broken
+ *  calls — unknown action, quiet without minutes, malformed numbers — fail. */
 export function parseBossUnifiedArgs(args: Record<string, unknown>): ParsedBossUnified {
   const hasMinutes = args["minutes"] !== undefined && args["minutes"] !== null;
-  const hasPercent = args["progressPercent"] !== undefined && args["progressPercent"] !== null;
-  const hasSeconds = args["remainingSeconds"] !== undefined && args["remainingSeconds"] !== null;
 
   const rawAction = args["action"];
   const action = typeof rawAction === "string" ? rawAction.trim().toLowerCase() : "";
@@ -67,33 +72,26 @@ export function parseBossUnifiedArgs(args: Record<string, unknown>): ParsedBossU
   if (action === "" && hasMinutes) {
     return quietResult(args["minutes"]);
   }
-  if (action === "" || action === "stop" || action === "progress" || action === "quiet") {
-    if (action === "") {
-      return {
-        ok: false,
-        reason:
-          'boss: pass action="stop" | "progress" | "quiet" ' +
-          '(a bare {minutes} call is also accepted as "quiet")',
-      };
-    }
-    if (action === "stop") {
-      if (hasMinutes || hasPercent || hasSeconds) {
-        return { ok: false, reason: 'boss: action "stop" takes no other arguments' };
-      }
-      return { ok: true, kind: "stop" };
-    }
-    if (action === "progress") {
-      if (hasMinutes) {
-        return { ok: false, reason: 'boss: action "progress" does not accept minutes (use action "quiet")' };
-      }
-      const parsed = parseBossProgressArgs(args as BossProgressArgs);
-      if (!parsed.ok) return { ok: false, reason: `boss: ${parsed.reason}` };
-      return { ok: true, kind: "progress", percent: parsed.progressPercent, seconds: parsed.remainingSeconds };
-    }
-    // action === "quiet"
-    if (hasPercent || hasSeconds) {
-      return { ok: false, reason: 'boss: action "quiet" does not accept progress fields (use action "progress")' };
-    }
+  if (action === "") {
+    return {
+      ok: false,
+      reason:
+        'boss: pass action="stop" | "progress" | "quiet" ' +
+        '(a bare {minutes} call is also accepted as "quiet")',
+    };
+  }
+  if (action === "stop") {
+    // minutes / progressPercent / remainingSeconds are ignored when present.
+    return { ok: true, kind: "stop" };
+  }
+  if (action === "progress") {
+    // minutes is ignored when present.
+    const parsed = parseBossProgressArgs(args as BossProgressArgs);
+    if (!parsed.ok) return { ok: false, reason: `boss: ${parsed.reason}` };
+    return { ok: true, kind: "progress", percent: parsed.progressPercent, seconds: parsed.remainingSeconds };
+  }
+  if (action === "quiet") {
+    // progressPercent / remainingSeconds are ignored when present.
     if (!hasMinutes) {
       return { ok: false, reason: 'boss: action "quiet" requires minutes (integer 1..1440)' };
     }

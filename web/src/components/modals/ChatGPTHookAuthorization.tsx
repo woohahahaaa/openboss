@@ -27,7 +27,6 @@ export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAut
         }
         setInspection(result.inspection);
         setMessage(result.inspection.allTrusted ? '当前已加载的 OpenBoss hooks 均已获信任。' : '请先审核下列命令，再单独授权执行。');
-        if (result.inspection.allTrusted) onAuthorized?.();
     };
 
     useEffect(() => {
@@ -85,7 +84,7 @@ export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAut
                 )}
             </div>
             {message && <div className={`wg-agp-msg ${inspection?.allTrusted ? 'ok' : 'err'}`}>{message}</div>}
-            {inspection?.allTrusted && <div className="wg-note">Hooks 已获信任。请完整退出 ChatGPT（Command+Q）并重新打开，然后发送一条普通消息验证 session 自动进入 Center。</div>}
+            {inspection?.allTrusted && <div className="wg-note">授权完成。请完整退出并重开 ChatGPT（Command+Q），再发一条消息验证。</div>}
         </div>
     );
 }

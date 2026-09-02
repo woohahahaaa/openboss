@@ -2246,7 +2246,7 @@ import { fileURLToPath } from "node:url";
 var MIN_MINUTES = 1;
 var MAX_MINUTES = 1440;
 var BOSS_UNIFIED_DESCRIPTION_FALLBACK = "Single OpenBoss monitoring tool. Choose what to do with the `action` argument:\n" + '- action "stop": tell OpenBoss Center that this session (and any child sessions it spawned) are finished or blocked on user input. Center removes the session from the activity sheet; the per-session threshold override is preserved so the next rebuild uses the same value. Takes no other arguments. If you cannot call tools, sending a standalone line `boss_stop` (alone on its line, case-insensitive) in the conversation works as a fallback.\n' + `- action "progress": report your own estimate of the current task's progress to OpenBoss Center. Call this proactively while a long-running task is in progress, roughly every few minutes or whenever the estimate changes materially. Optional numeric arguments: progressPercent (0..100, how complete the task is) and remainingSeconds (how much time is left); send whichever you know — if you only know one, send just that field. For quick or simple projects that need no progress tracking, pass the action with neither field.
-` + '- action "quiet": set the OpenBoss quiet threshold (in minutes) for the current session. Accepts an integer in [1, 1440] via `minutes`. The override is persisted by Center and applied to the next quiet-window poll.\n' + "Arguments that do not belong to the chosen action are rejected with an error.";
+` + '- action "quiet": set the OpenBoss quiet threshold (in minutes) for the current session. Accepts an integer in [1, 1440] via `minutes`. The override is persisted by Center and applied to the next quiet-window poll.\n' + "Arguments that do not belong to the chosen action are ignored: sending all of progressPercent / remainingSeconds / minutes together is fine, only the fields relevant to your action are used.";
 function resolveToolGuide(guideDir) {
   if (guideDir === undefined || guideDir.length === 0)
     return BOSS_UNIFIED_DESCRIPTION_FALLBACK;
@@ -2259,38 +2259,27 @@ function resolveToolGuide(guideDir) {
 }
 function parseBossUnifiedArgs(args) {
   const hasMinutes = args["minutes"] !== undefined && args["minutes"] !== null;
-  const hasPercent = args["progressPercent"] !== undefined && args["progressPercent"] !== null;
-  const hasSeconds = args["remainingSeconds"] !== undefined && args["remainingSeconds"] !== null;
   const rawAction = args["action"];
   const action = typeof rawAction === "string" ? rawAction.trim().toLowerCase() : "";
   if (action === "" && hasMinutes) {
     return quietResult(args["minutes"]);
   }
-  if (action === "" || action === "stop" || action === "progress" || action === "quiet") {
-    if (action === "") {
-      return {
-        ok: false,
-        reason: 'boss: pass action="stop" | "progress" | "quiet" ' + '(a bare {minutes} call is also accepted as "quiet")'
-      };
-    }
-    if (action === "stop") {
-      if (hasMinutes || hasPercent || hasSeconds) {
-        return { ok: false, reason: 'boss: action "stop" takes no other arguments' };
-      }
-      return { ok: true, kind: "stop" };
-    }
-    if (action === "progress") {
-      if (hasMinutes) {
-        return { ok: false, reason: 'boss: action "progress" does not accept minutes (use action "quiet")' };
-      }
-      const parsed = parseBossProgressArgs(args);
-      if (!parsed.ok)
-        return { ok: false, reason: `boss: ${parsed.reason}` };
-      return { ok: true, kind: "progress", percent: parsed.progressPercent, seconds: parsed.remainingSeconds };
-    }
-    if (hasPercent || hasSeconds) {
-      return { ok: false, reason: 'boss: action "quiet" does not accept progress fields (use action "progress")' };
-    }
+  if (action === "") {
+    return {
+      ok: false,
+      reason: 'boss: pass action="stop" | "progress" | "quiet" ' + '(a bare {minutes} call is also accepted as "quiet")'
+    };
+  }
+  if (action === "stop") {
+    return { ok: true, kind: "stop" };
+  }
+  if (action === "progress") {
+    const parsed = parseBossProgressArgs(args);
+    if (!parsed.ok)
+      return { ok: false, reason: `boss: ${parsed.reason}` };
+    return { ok: true, kind: "progress", percent: parsed.progressPercent, seconds: parsed.remainingSeconds };
+  }
+  if (action === "quiet") {
     if (!hasMinutes) {
       return { ok: false, reason: 'boss: action "quiet" requires minutes (integer 1..1440)' };
     }
