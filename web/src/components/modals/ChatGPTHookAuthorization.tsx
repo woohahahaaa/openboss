@@ -49,8 +49,7 @@ export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAut
         return (
             <div className="wg-chatgpt-hooks">
                 <div className="wg-chatgpt-hooks-title"><AlertTriangleIcon className="size-4" />ChatGPT Hook 授权必须在目标机器完成</div>
-                <p>插件文件复制成功不等于自动 session 上报已启用。请在目标 ChatGPT/Codex 机器上安装插件后，用 Codex app-server 的 <code>hooks/list</code> 查看 <code>openboss-eye@openboss-local</code> 的实际命令与 <code>currentHash</code>。</p>
-                <p>确认每条命令都是 OpenBoss 的 <code>node .../openboss-EYE.js --hook</code> 后，单独授权这些 hooks，并复查所有实际加载项为 <code>trusted</code>。最后完整退出并重新打开 ChatGPT，再发一条普通消息。</p>
+                <p>请在该目标机器上完成同样的授权：用 Codex 的 <code>hooks/list</code> 检查 openboss-eye 的 hook 命令并单独信任，随后完整重启 ChatGPT。</p>
             </div>
         );
     }
@@ -58,7 +57,7 @@ export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAut
     return (
         <div className="wg-chatgpt-hooks">
             <div className="wg-chatgpt-hooks-title"><ShieldCheckIcon className="size-4" />单独授权 ChatGPT 生命周期 Hooks</div>
-            <p>这些 hooks 会在会话开始、用户发送消息、工具调用和会话结束时运行本地命令，将当前 session 上报到 OpenBoss Center。安装插件本身不会自动授予此权限。</p>
+            <p>授权后，ChatGPT 每次开始对话、回复或调用工具时都会自动把动态告诉 Center，这样监控才能看到你的会话。仅复制插件不会自动开启，需要你点一下授权（技术上也就会往 <code>{inspection?.configPath ?? '~/.codex/config.toml'}</code> 写入 hook 信任配置）。</p>
             {inspection && (
                 <>
                     <div className="wg-chatgpt-hooks-path">配置将写入：<code>{inspection.configPath}</code></div>
