@@ -69,13 +69,14 @@ export interface ActiveSessionCandidate {
  * matches the "current session the MCP child belongs to" in the same
  * per-serve-process model.
  *
- * Returns `undefined` when no usable candidate exists (empty list, every
- * session archived, or adapter error) so the caller can keep trying via the
- * periodic poll.
+ * Returns every non-archived session whose freshness is at or after
+ * `sinceMs`, sorted newest first — no count cap: all satisfying candidates
+ * are returned and the caller decides the subscription pacing. Returns an
+ * empty list when nothing qualifies (empty list, every session archived, or
+ * adapter error) so the caller can keep trying via the periodic poll.
  */
 export async function discoverActiveSessionsSince(
   sinceMs: number,
-  limit = 4,
 ): Promise<ActiveSessionCandidate[]> {
   const { adapter } = getWorkBuddyHostContext();
   let sessions: OCSession[];
@@ -97,13 +98,13 @@ export async function discoverActiveSessionsSince(
     candidates.push({ id: s.id, freshnessMs: freshness, fromMtime });
   }
   candidates.sort((a, b) => b.freshnessMs - a.freshnessMs);
-  return limit > 0 ? candidates.slice(0, limit) : candidates;
+  return candidates;
 }
 
 /** Backward-compatible single-candidate helper for callers that only need the
- * freshest session. New discovery code should use discoverActiveSessionsSince. */
+ *  freshest session. New discovery code should use discoverActiveSessionsSince. */
 export async function discoverLatestActiveSession(): Promise<ActiveSessionCandidate | undefined> {
-  const candidates = await discoverActiveSessionsSince(0, 1);
+  const candidates = await discoverActiveSessionsSince(0);
   return candidates[0];
 }
 

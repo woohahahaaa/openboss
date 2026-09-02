@@ -92,14 +92,3 @@ func TestPairingEnabled_defaultKeepsLegacyPairing(t *testing.T) {
 		t.Fatalf("paired eye = %v, want claimed eye when PairingEnabled nil", got)
 	}
 }
-
-// summaryByEyeIDUnsafe reports whether any eye session summary carries a
-// paired session id for the agent.
-func summaryByEyeIDUnsafe(summaries []EyeSessionSummary) bool {
-	for _, item := range summaries {
-		if len(item.PairedSessionIDs) > 0 {
-			return true
-		}
-	}
-	return false
-}

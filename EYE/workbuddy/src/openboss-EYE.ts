@@ -402,7 +402,7 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     // The command line has no session id. Build the initial candidate set from
     // the startup watermark (with one minute of tolerance), then subscribe all
     // candidates subject to the concurrency cap.
-    void discoverActiveSessionsSince(startupWatermarkMs, 0).then((candidates) => {
+    void discoverActiveSessionsSince(startupWatermarkMs).then((candidates) => {
       for (const candidate of candidates) scheduleSubscribe(candidate.id);
     });
   }
@@ -412,7 +412,7 @@ const registration = createEyeRegistrationIdentity(pairByHost());
   // sent to serve's event stream.
   const pollIntervalMs = 3_000;
   const pollTimer = setInterval(() => {
-    void discoverActiveSessionsSince(startupWatermarkMs, 0).then((candidates) => {
+    void discoverActiveSessionsSince(startupWatermarkMs).then((candidates) => {
       for (const candidate of candidates) scheduleSubscribe(candidate.id);
     });
   }, pollIntervalMs);
