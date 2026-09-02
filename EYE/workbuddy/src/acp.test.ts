@@ -75,6 +75,8 @@ class FakeAcpServer {
         lines.push("event: message\n");
         lines.push(`data: ${JSON.stringify(n)}\n\n`);
       }
+      lines.push("event: message\n");
+      lines.push(`data: ${JSON.stringify({ jsonrpc: "2.0", id: "3", result: {} })}\n\n`);
       return new Response(lines.join(""), {
         status: 200,
         headers: { "content-type": "text/event-stream" },
@@ -427,7 +429,7 @@ describe("notificationsToLegacyLines", () => {
 });
 
 describe("acpPrompt", () => {
-  test("delivers the prompt and returns the terminal result", async () => {
+  test("delivers the prompt via session/prompt and returns immediately", async () => {
     const server = new FakeAcpServer([]);
     const conn = await acpConnect({
       baseUrl: "http://127.0.0.1:8321",
@@ -437,40 +439,23 @@ describe("acpPrompt", () => {
     });
     const result = await acpPrompt(conn, "sess-1", "hello", { timeoutMs: 2000 });
     expect(result.timedOut).toBe(false);
-    expect(result.stopReason).toBe("end_turn");
-    expect(result.errorMessage).toBeUndefined();
     const promptCall = server.calls.find((c) => c.body?.method === "session/prompt");
     expect(promptCall).toBeDefined();
+    expect(server.calls.filter((call) => call.url.endsWith("/api/v1/acp")).map((call) => call.body?.method)).toEqual([
+      "initialize",
+      "session/load",
+      "session/prompt",
+    ]);
     expect(promptCall!.body).toEqual({
       jsonrpc: "2.0",
-      id: "3",
+      id: "4",
       method: "session/prompt",
       params: { sessionId: "sess-1", prompt: [{ type: "text", text: "hello" }] },
     });
   });
 
-  test("surfaces a JSON-RPC error response", async () => {
-    const server = new FakeAcpServer([], [
-      { jsonrpc: "2.0", id: "3", error: { code: -32000, message: "Server not initialized" } },
-    ]);
-    const conn = await acpConnect({
-      baseUrl: "http://127.0.0.1:8321",
-      authToken: "tok-x",
-      fetchImpl: server.fetch,
-      timeoutMs: 5000,
-    });
-    await expect(
-      acpPrompt(conn, "sess-1", "hello", { timeoutMs: 2000 }),
-    ).rejects.toThrow(/session\/prompt error.*Server not initialized/);
-  });
-
-  test("resolves as delivered when the terminal result times out", async () => {
-    // A server whose body stays open (no terminal frame) so the read blocks
-    // until our short timeout fires. The synthetic stream wires the fetch
-    // signal's abort to controller.error so reader.read() unblocks — a real
-    // fetch body errors automatically on signal abort; the fake must do it
-    // manually.
-    const neverCloseFetch: typeof fetch = async (input, init) => {
+  test("rejects on a non-2xx HTTP status", async () => {
+    const failFetch: typeof fetch = async (input, init) => {
       const url = typeof input === "string" ? input : "";
       if (url.endsWith("/api/v1/acp/connect")) {
         return new Response(JSON.stringify({ connectionId: "cid-1", sessionToken: "tok-1" }), {
@@ -478,31 +463,32 @@ describe("acpPrompt", () => {
           headers: { "content-type": "application/json" },
         });
       }
-      const signal = init?.signal;
-      const stream = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode(":ok\n\n"));
-          if (signal) {
-            signal.addEventListener(
-              "abort",
-              () => controller.error(new DOMException("aborted", "AbortError")),
-              { once: true },
-            );
-          }
-        },
-      });
-      return new Response(stream, {
-        status: 200,
-        headers: { "content-type": "text/event-stream" },
-      });
+      if (url.endsWith("/api/v1/acp")) {
+        const parsed = JSON.parse(init?.body as string) as { method: string };
+        if (parsed.method === "initialize") {
+          return new Response(
+            ":ok\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"2\",\"result\":{\"protocolVersion\":1}}\n\n",
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        if (parsed.method === "session/load") {
+          return new Response(
+            ":ok\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"3\",\"result\":{}}\n\n",
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return new Response("session not found", { status: 404 });
+      }
+      return new Response("not found", { status: 404 });
     };
     const conn = await acpConnect({
       baseUrl: "http://127.0.0.1:8321",
       authToken: "tok-x",
-      fetchImpl: neverCloseFetch,
+      fetchImpl: failFetch,
       timeoutMs: 5000,
     });
-    const result = await acpPrompt(conn, "sess-1", "hello", { timeoutMs: 50 });
-    expect(result.timedOut).toBe(true);
+    await expect(
+      acpPrompt(conn, "sess-1", "hello", { timeoutMs: 2000 }),
+    ).rejects.toThrow(/session\/prompt → 404/);
   });
 });

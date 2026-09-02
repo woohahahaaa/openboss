@@ -324,19 +324,26 @@ export interface AcpPromptResult {
  *  GatewayAcpBridge routes every inbound message to its primarySession and
  *  ignores the requested conversation — session/prompt addresses the
  *  session by id, so the prompt lands in the exact conversation the caller
- *  named. Resolves when the terminal JSON-RPC result arrives (or the wait
- *  times out, with the prompt still executing server-side); rejects on
- *  transport failure, a non-2xx status, or a JSON-RPC error response. */
+ *  named.
+ *
+ *  Fire-and-forget: after confirming HTTP 2xx + open SSE stream (the prompt
+ *  was accepted), the body is drained in the background so the server does
+ *  not detect a client disconnect and cancel the agent run. The function
+ *  returns immediately so the ack reaches Center fast. Rejects on
+ *  transport failure or a non-2xx status. */
 export async function acpPrompt(
     conn: AcpConnection,
     sessionId: string,
     text: string,
     opts: AcpPromptOptions = {},
 ): Promise<AcpPromptResult> {
-    const timeoutMs = opts.timeoutMs ?? 20_000;
-    const reqID = "3";
+    // WorkBuddy's native ACP client loads the session before prompting on the
+    // same connection. Without this, prompt() can be accepted but never
+    // reaches the session's prompt iterator.
+    await loadSessionForPrompt(conn, sessionId);
+    const reqID = "4";
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? conn.timeoutMs);
     let resp: Response;
     try {
         resp = await conn.fetchImpl(`${conn.baseUrl}/api/v1/acp`, {
@@ -360,57 +367,83 @@ export async function acpPrompt(
             signal: ctrl.signal,
         });
     } catch (err) {
+        clearTimeout(timer);
         if (ctrl.signal.aborted) {
-            throw new Error(`acp session/prompt: connect timed out after ${timeoutMs}ms`);
+            throw new Error(`acp session/prompt: connect timed out after ${opts.timeoutMs ?? conn.timeoutMs}ms`);
         }
         const cause = err instanceof Error ? (err as Error & { cause?: unknown }).cause : undefined;
         const causeMsg = cause instanceof Error ? cause.message : cause;
         throw new Error(`acp session/prompt network error: ${err instanceof Error ? err.message : String(err)}${causeMsg !== undefined ? ` (cause: ${String(causeMsg)})` : ""}`);
     }
-    try {
-        if (!resp.ok) {
-            const t = await safeText(resp);
-            throw new Error(`acp session/prompt → ${resp.status}: ${t.slice(0, 500)}`);
-        }
-        if (resp.body === null) {
-            throw new Error("acp session/prompt: empty body");
-        }
-        for await (const rpc of sseRpcPayloads(resp.body)) {
-            if (rpc === null || typeof rpc !== "object") continue;
-            const rec = rpc as Record<string, unknown>;
-            if (String(rec["id"]) !== reqID) continue;
-            if (rec["error"] !== undefined) {
-                const e = rec["error"] as { message?: unknown };
-                throw new Error(`acp session/prompt error: ${typeof e.message === "string" ? e.message : JSON.stringify(rec["error"]).slice(0, 200)}`);
+    clearTimeout(timer);
+    if (!resp.ok) {
+        const t = await safeText(resp);
+        throw new Error(`acp session/prompt → ${resp.status}: ${t.slice(0, 500)}`);
+    }
+    if (resp.body === null) {
+        throw new Error("acp session/prompt: empty body");
+    }
+    // The prompt was accepted (2xx + open stream). Drain the body in the
+    // background so the server doesn't detect a client disconnect and
+    // cancel the agent run. We return immediately — the ack goes back to
+    // Center fast, and the agent processes the prompt while the background
+    // drain keeps the connection alive. The drain releases the connection
+    // when the terminal result arrives (or the stream ends/errors).
+    const body = resp.body;
+    void (async () => {
+        try {
+            for await (const _ of sseRpcPayloads(body)) {
+                // Drain until the stream ends.
             }
-            const result = rec["result"] as Record<string, unknown> | undefined;
-            const stopReason = typeof result?.["stopReason"] === "string" ? result["stopReason"] as string : undefined;
-            const errorMessage = typeof result?.["errorMessage"] === "string" ? result["errorMessage"] as string : undefined;
-            return {
-                ...(stopReason !== undefined ? { stopReason } : {}),
-                ...(errorMessage !== undefined && errorMessage.length > 0 ? { errorMessage } : {}),
-                timedOut: false,
-            };
+        } catch {
+            // Stream errored or closed — the run already started.
         }
-        // Stream ended without a terminal frame for our id. The request was
-        // accepted (2xx + open stream); treat as delivered without a result.
-        return { timedOut: false };
-    } catch (err) {
-        if (ctrl.signal.aborted) {
-            // The prompt was accepted (2xx + open SSE stream) and keeps
-            // executing server-side; only our wait for the terminal result
-            // timed out. Delivered, not failed.
-            return { timedOut: true };
-        }
-        throw err;
+    })();
+    return { timedOut: false };
+}
+
+async function loadSessionForPrompt(conn: AcpConnection, sessionId: string): Promise<void> {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), conn.timeoutMs);
+    let resp: Response;
+    try {
+        resp = await conn.fetchImpl(`${conn.baseUrl}/api/v1/acp`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CodeBuddy-Request": "1",
+                "Authorization": `Bearer ${conn.sessionToken}`,
+                "acp-connection-id": conn.connectionId,
+                "Accept": "application/json, text/event-stream",
+            },
+            body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: "3",
+                method: "session/load",
+                params: { sessionId, cwd: conn.cwd, mcpServers: [] },
+            }),
+            signal: ctrl.signal,
+        });
     } finally {
         clearTimeout(timer);
-        try {
-            await resp.body?.cancel();
-        } catch {
-            // Already ended.
-        }
     }
+    if (!resp.ok) {
+        const text = await safeText(resp);
+        throw new Error(`acp session/load → ${resp.status}: ${text.slice(0, 500)}`);
+    }
+    if (resp.body === null) throw new Error("acp session/load: empty body");
+    try {
+        for await (const rpc of sseRpcPayloads(resp.body)) {
+            if (rpc === null || typeof rpc !== "object") continue;
+            const obj = rpc as Record<string, unknown>;
+            if (typeof obj["id"] === "undefined" || !("result" in obj || "error" in obj)) continue;
+            if ("error" in obj) throw new Error(`acp session/load failed: ${JSON.stringify(obj["error"]).slice(0, 500)}`);
+            return;
+        }
+    } finally {
+        try { await resp.body.cancel(); } catch { /* already closed */ }
+    }
+    throw new Error("acp session/load: stream ended before the session was loaded");
 }
 
 /** State carried across the lifetime of one acpSubscribe call. Tracks the

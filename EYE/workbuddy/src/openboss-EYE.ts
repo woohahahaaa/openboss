@@ -664,12 +664,18 @@ function servicePort(port: number | undefined): number {
   return port !== undefined && Number.isInteger(port) && port > 0 && port <= 65535 ? port : DEFAULT_WORKBUDDY_PORT;
 }
 
-// discoverServePort walks the MCP child's ancestors for the WorkBuddy
-// `codebuddy --serve --port <N>` process. Newer WorkBuddy inserts sidecars
-// between the MCP child and codebuddy, so looking at only the direct parent
-// silently produced port 0 and made every SSE fetch fail.
+// discoverServePort finds the loopback port of the WorkBuddy gateway
+// (codebuddy --serve) that this MCP child should talk to. WorkBuddy's
+// prewarm-pool architecture may spawn the MCP child under a --prewarm
+// process rather than under the --serve directly, so the serve can be a
+// sibling, not an ancestor. Two strategies cover both layouts:
+//  1. Walk ancestors: lsof any codebuddy process (covers --serve parents
+//     and --prewarm-promoted hosts that bind their own listener).
+//  2. Scan all processes for `codebuddy --serve` and lsof the first match
+//     (the serve is a sibling of this MCP child under prewarm-pool).
 function discoverServePort(): number {
   if (process.platform !== "darwin" && process.platform !== "linux") return 0;
+  // 1. Walk ancestors: lsof any codebuddy process.
   let pid = discoverParentPid();
   for (let hop = 0; hop < 8 && pid > 0; hop++) {
     try {
@@ -679,14 +685,9 @@ function discoverServePort(): number {
       }).trim();
       const m = out.match(/^(\d+)\s+(.*)$/s);
       if (m === null) break;
-      const port = m[2].match(/codebuddy\s+--serve\b[\s\S]*?--port\s+(\d+)/);
-      if (port !== null) {
-        const n = Number.parseInt(port[1], 10);
-        if (Number.isInteger(n) && n > 0 && n <= 65535) return n;
-        // WorkBuddy now launches cbc with --port 0 and lets the OS pick an
-        // ephemeral loopback port. The process owns exactly that per-session
-        // listener, so resolve it from lsof instead of assuming the literal 0.
-        return discoverListeningPort(pid);
+      if (/\bcodebuddy\b/.test(m[2])) {
+        const port = discoverListeningPort(pid);
+        if (port > 0) return port;
       }
       const parent = Number.parseInt(m[1], 10);
       if (!Number.isFinite(parent) || parent <= 0 || parent === pid) break;
@@ -694,6 +695,25 @@ function discoverServePort(): number {
     } catch {
       break;
     }
+  }
+  // 2. Fallback: scan all processes for codebuddy --serve (the serve may
+  //    be a sibling under the prewarm-pool architecture, not an ancestor).
+  try {
+    const out = execFileSync("ps", ["-axo", "pid=,command="], {
+      encoding: "utf8",
+      timeout: 2000,
+    });
+    for (const line of out.split("\n")) {
+      if (/codebuddy\s+--serve\b/.test(line)) {
+        const servePid = Number.parseInt((line.match(/^\s*(\d+)/) ?? [])[1] ?? "", 10);
+        if (Number.isInteger(servePid) && servePid > 0) {
+          const port = discoverListeningPort(servePid);
+          if (port > 0) return port;
+        }
+      }
+    }
+  } catch {
+    // ps unavailable — caller falls back to the default port.
   }
   return 0;
 }

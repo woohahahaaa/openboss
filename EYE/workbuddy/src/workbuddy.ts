@@ -21,6 +21,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
+import { execFileSync } from "node:child_process";
 import type { OCStatus, OCSession, Part } from "./protocol.js";
 import type { MessageView } from "./sub-function/contract.js";
 import { acpConnect, acpPrompt, acpSubscribe } from "./acp.js";
@@ -296,7 +297,10 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
       if (typeof run.id !== "string" || run.id === "" || run.id !== id) {
         return this.findSessionOnDisk(id);
       }
-      return toOCSession(run);
+      const session = toOCSession(run);
+      if (session.title !== undefined) return session;
+      const transcript = await this.findSessionOnDisk(id);
+      return transcript === undefined ? session : { ...session, title: transcript.title };
     } catch (err) {
       if (isNotFound(err)) return undefined;
       // Fall through to disk lookup when the server doesn't know this id.
@@ -462,20 +466,14 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
     // in the exact conversation named here.
     const authToken = await this.ensureAuthToken();
     const conn = await acpConnect({
-      baseUrl: this.baseUrl,
+      baseUrl: await this.baseUrlForSession(id),
       authToken,
       fetchImpl: this.fetchImpl,
       timeoutMs: this.timeoutMs,
     });
-    const result = await acpPrompt(conn, id, text, { timeoutMs: 20_000 });
-    dumpPromptOutcome(
-      id,
-      `acp session/prompt ${result.timedOut ? "accepted (result wait timed out)" : `stopReason=${result.stopReason ?? "n/a"}`}` +
-        (result.errorMessage !== undefined ? ` error=${result.errorMessage.slice(0, 120)}` : ""),
-    );
-    if (result.errorMessage !== undefined) {
-      throw new Error(`workbuddy 会话执行提示失败：${result.errorMessage}`);
-    }
+    const result = await acpPrompt(conn, id, text);
+    dumpPromptOutcome(id, "acp session/prompt accepted");
+    void result;
     return true;
   }
 
@@ -487,7 +485,7 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
     // findings for the wire-format mapping.
     const authToken = await this.ensureAuthToken();
     const conn = await acpConnect({
-      baseUrl: this.baseUrl,
+      baseUrl: await this.baseUrlForSession(id),
       authToken,
       fetchImpl: this.fetchImpl,
       timeoutMs: this.timeoutMs,
@@ -511,6 +509,41 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
       throw new Error("WorkBuddy gateway token missing (set CODEBUDDY_GATEWAY_PASSWORD or write ~/.workbuddy/settings.json)");
     }
     return this.authToken;
+  }
+
+  /** The MCP child is often hosted by WorkBuddy's shared no-session gateway,
+   * while the actual conversation has its own prewarm listener. Match the
+   * listener by the session transcript's cwd instead of using the first
+   * codebuddy process found on the machine. */
+  private async baseUrlForSession(sessionID: string): Promise<string> {
+    const cwd = await transcriptCwd(this.projectsRoot, sessionID);
+    if (cwd === undefined) return this.baseUrl;
+    try {
+      const processes = execFileSync("ps", ["-axo", "pid=,command="], {
+        encoding: "utf8",
+        timeout: 2000,
+      });
+      for (const line of processes.split("\n")) {
+        const match = line.match(/^\s*(\d+)\s+(.*)$/s);
+        if (match === null || !/codebuddy\b/.test(match[2])) continue;
+        const pid = Number.parseInt(match[1], 10);
+        if (!Number.isInteger(pid) || pid <= 0) continue;
+        const cwdOut = execFileSync("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], {
+          encoding: "utf8",
+          timeout: 1000,
+        });
+        if (!cwdOut.split("\n").some((entry) => entry === `n${cwd}`)) continue;
+        const portOut = execFileSync("lsof", ["-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:LISTEN"], {
+          encoding: "utf8",
+          timeout: 1000,
+        });
+        const port = portOut.match(/127\.0\.0\.1:(\d+)\s+\(LISTEN\)/)?.[1];
+        if (port !== undefined) return `http://127.0.0.1:${port}`;
+      }
+    } catch {
+      // Fall back to the gateway selected at startup.
+    }
+    return this.baseUrl;
   }
 }
 
@@ -552,6 +585,23 @@ async function readTranscriptFile(path: string): Promise<RawTranscriptLine[] | u
     }
   }
   return lines;
+}
+
+async function transcriptCwd(projectsRoot: string, sessionID: string): Promise<string | undefined> {
+  let projects: string[];
+  try {
+    projects = await readdir(projectsRoot);
+  } catch {
+    return undefined;
+  }
+  for (const project of projects) {
+    const lines = await readTranscriptFile(join(projectsRoot, project, `${sessionID}.jsonl`));
+    if (lines === undefined) continue;
+    for (const line of lines) {
+      if (typeof line.cwd === "string" && line.cwd.length > 0) return line.cwd;
+    }
+  }
+  return undefined;
 }
 
 /** Normalize one transcript line into the contract's MessageView, or
@@ -638,7 +688,9 @@ async function readSessionFromTranscript(
     }
     if (title === undefined) {
       const t = stringOrUndefined(parsed.title);
+      const aiTitle = stringOrUndefined(parsed.aiTitle);
       if (t !== undefined) title = t;
+      else if (aiTitle !== undefined) title = aiTitle;
     }
     if (model === undefined) {
       if (typeof parsed.model === "string" && parsed.model.length > 0) model = parsed.model;

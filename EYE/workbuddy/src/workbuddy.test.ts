@@ -62,6 +62,14 @@ describe("listMessages / getLastMessage / getMessage", () => {
     expect(views[1]).toMatchObject({ role: "assistant", text: "hi there", model: "wooh/deepseek-v4-flash" });
   });
 
+  test("reads the WorkBuddy aiTitle session name", async () => {
+    const root = projectsRootWith("proj-a", "run-1", [
+      line({ type: "ai-title", aiTitle: "generated title" }),
+    ]);
+    const adapter = adapterFor(root);
+    expect((await adapter.listSessions())[0]?.title).toBe("generated title");
+  });
+
   test("getLastMessage returns the newest message of the given role", async () => {
     const adapter = adapterFor(root);
     const user = await adapter.getLastMessage("run-1", "user");
@@ -125,6 +133,17 @@ describe("HTTP surface", () => {
       model: "wooh/m",
       time: undefined,
     });
+  });
+
+  test("getSession fills a missing HTTP title from the transcript", async () => {
+    const root = projectsRootWith("proj-a", "run-1", [
+      line({ type: "ai-title", aiTitle: "transcript title" }),
+    ]);
+    const adapter = adapterFor(root, fakeFetch({
+      ok: true,
+      json: { run: { id: "run-1" } },
+    }));
+    expect((await adapter.getSession("run-1"))?.title).toBe("transcript title");
   });
 
   test("getSession surfaces a 404 as undefined", async () => {
