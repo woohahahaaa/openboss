@@ -5,6 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   acpConnect,
+  acpPrompt,
   acpSubscribe,
   notificationsToLegacyLines,
   type SubscribeState,
@@ -26,9 +27,13 @@ interface FakeRequest {
 class FakeAcpServer {
   readonly calls: FakeRequest[] = [];
   private readonly notifications: unknown[];
+  private readonly promptFrames: unknown[];
 
-  constructor(notifications: unknown[]) {
+  constructor(notifications: unknown[], promptFrames: unknown[] = [
+    { jsonrpc: "2.0", id: "3", result: { stopReason: "end_turn" } },
+  ]) {
     this.notifications = notifications;
+    this.promptFrames = promptFrames;
   }
 
   fetch: typeof fetch = async (input, init) => {
@@ -52,6 +57,17 @@ class FakeAcpServer {
         ":ok\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"2\",\"result\":{\"protocolVersion\":1}}\n\n",
         { status: 200, headers: { "content-type": "text/event-stream" } },
       );
+    }
+    if (url.endsWith("/api/v1/acp") && (body as { method?: string })?.method === "session/prompt") {
+      const lines = [":ok\n", "\n"];
+      for (const n of this.promptFrames) {
+        lines.push("event: message\n");
+        lines.push(`data: ${JSON.stringify(n)}\n\n`);
+      }
+      return new Response(lines.join(""), {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
     }
     if (url.endsWith("/api/v1/acp") && (body as { method?: string })?.method === "session/load") {
       const lines = [":ok\n", "\n"];
@@ -407,5 +423,86 @@ describe("notificationsToLegacyLines", () => {
     expect(
       notificationsToLegacyLines({ method: "wat" }, freshState()),
     ).toEqual([]);
+  });
+});
+
+describe("acpPrompt", () => {
+  test("delivers the prompt and returns the terminal result", async () => {
+    const server = new FakeAcpServer([]);
+    const conn = await acpConnect({
+      baseUrl: "http://127.0.0.1:8321",
+      authToken: "tok-x",
+      fetchImpl: server.fetch,
+      timeoutMs: 5000,
+    });
+    const result = await acpPrompt(conn, "sess-1", "hello", { timeoutMs: 2000 });
+    expect(result.timedOut).toBe(false);
+    expect(result.stopReason).toBe("end_turn");
+    expect(result.errorMessage).toBeUndefined();
+    const promptCall = server.calls.find((c) => c.body?.method === "session/prompt");
+    expect(promptCall).toBeDefined();
+    expect(promptCall!.body).toEqual({
+      jsonrpc: "2.0",
+      id: "3",
+      method: "session/prompt",
+      params: { sessionId: "sess-1", prompt: [{ type: "text", text: "hello" }] },
+    });
+  });
+
+  test("surfaces a JSON-RPC error response", async () => {
+    const server = new FakeAcpServer([], [
+      { jsonrpc: "2.0", id: "3", error: { code: -32000, message: "Server not initialized" } },
+    ]);
+    const conn = await acpConnect({
+      baseUrl: "http://127.0.0.1:8321",
+      authToken: "tok-x",
+      fetchImpl: server.fetch,
+      timeoutMs: 5000,
+    });
+    await expect(
+      acpPrompt(conn, "sess-1", "hello", { timeoutMs: 2000 }),
+    ).rejects.toThrow(/session\/prompt error.*Server not initialized/);
+  });
+
+  test("resolves as delivered when the terminal result times out", async () => {
+    // A server whose body stays open (no terminal frame) so the read blocks
+    // until our short timeout fires. The synthetic stream wires the fetch
+    // signal's abort to controller.error so reader.read() unblocks — a real
+    // fetch body errors automatically on signal abort; the fake must do it
+    // manually.
+    const neverCloseFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : "";
+      if (url.endsWith("/api/v1/acp/connect")) {
+        return new Response(JSON.stringify({ connectionId: "cid-1", sessionToken: "tok-1" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      const signal = init?.signal;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(":ok\n\n"));
+          if (signal) {
+            signal.addEventListener(
+              "abort",
+              () => controller.error(new DOMException("aborted", "AbortError")),
+              { once: true },
+            );
+          }
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    };
+    const conn = await acpConnect({
+      baseUrl: "http://127.0.0.1:8321",
+      authToken: "tok-x",
+      fetchImpl: neverCloseFetch,
+      timeoutMs: 5000,
+    });
+    const result = await acpPrompt(conn, "sess-1", "hello", { timeoutMs: 50 });
+    expect(result.timedOut).toBe(true);
   });
 });

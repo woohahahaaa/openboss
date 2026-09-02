@@ -124,13 +124,25 @@
   .pname[contenteditable="true"] { outline: 1px dashed var(--muted); background: oklch(0 0 0 / .3); }
   .emptyports { color: var(--muted-foreground); font-size: 11px; height: 22px; line-height: 22px; padding: 0 9px; }
   .port {
-    position: absolute; top: 50%; width: 7px; height: 7px; border-radius: 2px;
-    background: var(--muted-foreground); transform: translate(-50%, -50%);
-    cursor: crosshair; z-index: 3;
+    position: absolute; top: 50%; width: 13px; height: 13px; border-radius: 50%;
+    transform: translate(-50%, -50%);
+    cursor: crosshair; z-index: 5;
   }
-  .ncol.in .port { left: 0; }
-  .ncol.out .port { right: 0; left: auto; }
-  .node:hover .port, .node.sel .port { background: var(--foreground); }
+  .port.in {
+    left: 0; border: 2px solid var(--foreground); background: var(--background);
+  }
+  .port.out {
+    right: 0; left: auto; border: 2px solid var(--foreground); background: var(--foreground);
+  }
+  .port.disabled { opacity: .25; cursor: default; }
+  .node:hover .port.in, .node.sel .port.in { background: var(--background); }
+  .node:hover .port, .node.sel .port { border-color: var(--ring); }
+  .portlabel {
+    font-size: 10px; letter-spacing: .08em; color: var(--muted-foreground);
+    border: 1px solid transparent; padding: 0 3px; line-height: 1; user-select: none;
+  }
+  .ncol.in .portlabel { margin-left: 2px; }
+  .ncol.out .portlabel { margin-right: 2px; }
 
   .kv { display: flex; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
   .kv:last-child { border-bottom: 0; }
@@ -423,18 +435,18 @@
 
     var incol = document.createElement("div");
     incol.className = "ncol in";
-    if (!n.inputs.length) incol.appendChild(emptyLabel());
+    if (!n.inputs.length) incol.appendChild(emptyLabel("in"));
     n.inputs.forEach(function (p, i) { incol.appendChild(row(p, "in", n.id, i)); });
 
     var outcol = document.createElement("div");
     outcol.className = "ncol out";
-    if (!n.outputs.length) outcol.appendChild(emptyLabel());
+    if (!n.outputs.length) outcol.appendChild(emptyLabel("out"));
     n.outputs.forEach(function (p, i) { outcol.appendChild(row(p, "out", n.id, i)); });
 
-    function emptyLabel() {
+    function emptyLabel(side) {
       var d = document.createElement("div");
       d.className = "emptyports";
-      d.textContent = "—";
+      d.textContent = sideHint === "in" ? "无输入口" : "无输出口";
       return d;
     }
 
@@ -458,6 +470,7 @@
       port.dataset.node = nodeId;
       port.dataset.port = p.p;
       port.dataset.idx = idx;
+      port.title = side === "out" ? "输出口：从此拖到另一节点的输入口" : "输入口：接收连入的数据";
       if (side === "out") {
         port.addEventListener("pointerdown", function (e) {
           e.stopPropagation();
@@ -466,7 +479,16 @@
       } else {
         port.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
       }
-      r.appendChild(name);
+      var label = document.createElement("span");
+      label.className = "portlabel";
+      label.textContent = side === "in" ? "IN" : "OUT";
+      if (side === "in") {
+        r.appendChild(label);
+        r.appendChild(name);
+      } else {
+        r.appendChild(name);
+        r.appendChild(label);
+      }
       r.appendChild(port);
       return r;
     }

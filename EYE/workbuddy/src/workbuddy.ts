@@ -17,14 +17,13 @@
 // `text`/`content` and `message_id`, which is what the message capabilities
 // read.
 
-import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import type { OCStatus, OCSession, Part } from "./protocol.js";
 import type { MessageView } from "./sub-function/contract.js";
-import { acpConnect, acpSubscribe } from "./acp.js";
+import { acpConnect, acpPrompt, acpSubscribe } from "./acp.js";
 
 export interface HttpRun {
   id: string;
@@ -455,32 +454,27 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
     if (text.length === 0) {
       throw new Error("boss: promptAsync only supports text parts");
     }
-    // WorkBuddy's serve API has no per-run follow-up route; the documented
-    // way to inject a message is POST /api/v1/runs with the Gateway Protocol
-    // inbound envelope, tying the new run to the target conversation.
-    const messageID = randomUUID();
-    const result = await this.request<Record<string, unknown>>(
-      "POST",
-      `/api/v1/runs`,
-      {
-        id: messageID,
-        type: "message",
-        source: {
-          platform: "generic",
-          sender: { id: "boss", name: "OpenBoss" },
-          conversation: { id, type: "direct" },
-        },
-        payload: { text },
-      },
+    // The gateway's POST /api/v1/runs route ignores source.conversation.id
+    // whenever its GatewayAcpBridge holds a primarySession — every inbound
+    // message is executed inside that one session, which produced "accepted"
+    // phantom successes while the target conversation never saw the text.
+    // ACP session/prompt addresses the session by id, so the prompt lands
+    // in the exact conversation named here.
+    const authToken = await this.ensureAuthToken();
+    const conn = await acpConnect({
+      baseUrl: this.baseUrl,
+      authToken,
+      fetchImpl: this.fetchImpl,
+      timeoutMs: this.timeoutMs,
+    });
+    const result = await acpPrompt(conn, id, text, { timeoutMs: 20_000 });
+    dumpPromptOutcome(
+      id,
+      `acp session/prompt ${result.timedOut ? "accepted (result wait timed out)" : `stopReason=${result.stopReason ?? "n/a"}`}` +
+        (result.errorMessage !== undefined ? ` error=${result.errorMessage.slice(0, 120)}` : ""),
     );
-    // The gateway returns 2xx even when it silently drops the run (skipRun
-    // when the session is busy or its host has exited). Dump the body so the
-    // exact silent-drop marker can be confirmed, then reject the known ones
-    // so Center sees a real failure instead of a phantom "sent".
-    dumpRunsResponse(id, messageID, result);
-    const dropReason = detectSilentDrop(result);
-    if (dropReason !== undefined) {
-      throw new Error(`workbuddy 网关接受了请求但未投递运行：${dropReason}（会话可能忙或宿主已退出）`);
+    if (result.errorMessage !== undefined) {
+      throw new Error(`workbuddy 会话执行提示失败：${result.errorMessage}`);
     }
     return true;
   }
@@ -663,37 +657,16 @@ async function readSessionFromTranscript(
   };
 }
 
-// dumpRunsResponse writes the POST /api/v1/runs response body to the eye's
-// diag log so the exact silent-drop marker can be confirmed on a live host.
-function dumpRunsResponse(sessionID: string, messageID: string, result: unknown): void {
+// dumpPromptOutcome writes one line per injected prompt to the eye's diag
+// log (~/.openboss/workbuddy-eye-diag.log) so delivery through the ACP
+// session/prompt path can be confirmed on a live host.
+function dumpPromptOutcome(sessionID: string, outcome: string): void {
   try {
-    const line = `runs POST resp session=${sessionID.slice(0, 12)} msg=${messageID.slice(0, 8)} body=${JSON.stringify(result)}`;
-    const { appendFileSync } = require("node:fs");
-    const { join } = require("node:path");
-    const { homedir } = require("node:os");
-    appendFileSync(join(homedir(), ".openboss", "workbuddy-eye-diag.log"), `${new Date().toISOString()} ${line}\n`);
-  } catch {}
-}
-
-// detectSilentDrop inspects the POST /api/v1/runs response body for markers
-// indicating the gateway accepted but did NOT execute the run (skipRun when
-// the session is busy or its agent host has exited). Returns the reason or
-// undefined when the response looks like a genuine delivery.
-function detectSilentDrop(result: unknown): string | undefined {
-  if (result === null || typeof result !== "object") return undefined;
-  const r = result as Record<string, unknown>;
-  // Common envelope: { ok/run/task } wrapping a status field.
-  const inner = (r.run ?? r.task ?? r.data ?? r) as Record<string, unknown>;
-  for (const key of ["skipRun", "skipped", "dropped", "ignored"]) {
-    if (inner[key] === true || inner[key] === "true") return `${key}=true`;
+    appendFileSync(
+      join(homedir(), ".openboss", "workbuddy-eye-diag.log"),
+      `${new Date().toISOString()} prompt resp session=${sessionID.slice(0, 12)} ${outcome}\n`,
+    );
+  } catch {
+    // Diagnostics must never affect delivery.
   }
-  const status = typeof inner.status === "string" ? inner.status : "";
-  if (["skipped", "dropped", "ignored", "rejected", "not_found"].includes(status)) {
-    return `status=${status}`;
-  }
-  const err = (r.error ?? inner.error) as Record<string, unknown> | undefined;
-  if (err !== undefined && (err.code ?? err.message)) {
-    return `error=${JSON.stringify(err).slice(0, 80)}`;
-  }
-  return undefined;
 }

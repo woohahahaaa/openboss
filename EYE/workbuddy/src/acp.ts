@@ -302,6 +302,117 @@ async function* subscribeAsyncIterable(
     }
 }
 
+export interface AcpPromptOptions {
+    /** How long to wait for the prompt's terminal JSON-RPC result before
+     *  resolving as delivered. The prompt is already executing server-side
+     *  once the SSE stream opens; this only bounds the caller's block.
+     *  Default 20s. */
+    timeoutMs?: number;
+}
+
+/** Outcome of one injected prompt. `timedOut: true` means the wait for the
+ *  terminal result elapsed — the prompt itself was accepted and keeps
+ *  running server-side, so it is a delivered outcome, not a failure. */
+export interface AcpPromptResult {
+    stopReason?: string;
+    errorMessage?: string;
+    timedOut: boolean;
+}
+
+/** Inject one user prompt into an existing session over ACP
+ *  (`session/prompt`). Unlike the gateway's POST /api/v1/runs — whose
+ *  GatewayAcpBridge routes every inbound message to its primarySession and
+ *  ignores the requested conversation — session/prompt addresses the
+ *  session by id, so the prompt lands in the exact conversation the caller
+ *  named. Resolves when the terminal JSON-RPC result arrives (or the wait
+ *  times out, with the prompt still executing server-side); rejects on
+ *  transport failure, a non-2xx status, or a JSON-RPC error response. */
+export async function acpPrompt(
+    conn: AcpConnection,
+    sessionId: string,
+    text: string,
+    opts: AcpPromptOptions = {},
+): Promise<AcpPromptResult> {
+    const timeoutMs = opts.timeoutMs ?? 20_000;
+    const reqID = "3";
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    let resp: Response;
+    try {
+        resp = await conn.fetchImpl(`${conn.baseUrl}/api/v1/acp`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CodeBuddy-Request": "1",
+                "Authorization": `Bearer ${conn.sessionToken}`,
+                "acp-connection-id": conn.connectionId,
+                "Accept": "application/json, text/event-stream",
+            },
+            body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: reqID,
+                method: "session/prompt",
+                params: {
+                    sessionId,
+                    prompt: [{ type: "text", text }],
+                },
+            }),
+            signal: ctrl.signal,
+        });
+    } catch (err) {
+        if (ctrl.signal.aborted) {
+            throw new Error(`acp session/prompt: connect timed out after ${timeoutMs}ms`);
+        }
+        const cause = err instanceof Error ? (err as Error & { cause?: unknown }).cause : undefined;
+        const causeMsg = cause instanceof Error ? cause.message : cause;
+        throw new Error(`acp session/prompt network error: ${err instanceof Error ? err.message : String(err)}${causeMsg !== undefined ? ` (cause: ${String(causeMsg)})` : ""}`);
+    }
+    try {
+        if (!resp.ok) {
+            const t = await safeText(resp);
+            throw new Error(`acp session/prompt → ${resp.status}: ${t.slice(0, 500)}`);
+        }
+        if (resp.body === null) {
+            throw new Error("acp session/prompt: empty body");
+        }
+        for await (const rpc of sseRpcPayloads(resp.body)) {
+            if (rpc === null || typeof rpc !== "object") continue;
+            const rec = rpc as Record<string, unknown>;
+            if (String(rec["id"]) !== reqID) continue;
+            if (rec["error"] !== undefined) {
+                const e = rec["error"] as { message?: unknown };
+                throw new Error(`acp session/prompt error: ${typeof e.message === "string" ? e.message : JSON.stringify(rec["error"]).slice(0, 200)}`);
+            }
+            const result = rec["result"] as Record<string, unknown> | undefined;
+            const stopReason = typeof result?.["stopReason"] === "string" ? result["stopReason"] as string : undefined;
+            const errorMessage = typeof result?.["errorMessage"] === "string" ? result["errorMessage"] as string : undefined;
+            return {
+                ...(stopReason !== undefined ? { stopReason } : {}),
+                ...(errorMessage !== undefined && errorMessage.length > 0 ? { errorMessage } : {}),
+                timedOut: false,
+            };
+        }
+        // Stream ended without a terminal frame for our id. The request was
+        // accepted (2xx + open stream); treat as delivered without a result.
+        return { timedOut: false };
+    } catch (err) {
+        if (ctrl.signal.aborted) {
+            // The prompt was accepted (2xx + open SSE stream) and keeps
+            // executing server-side; only our wait for the terminal result
+            // timed out. Delivered, not failed.
+            return { timedOut: true };
+        }
+        throw err;
+    } finally {
+        clearTimeout(timer);
+        try {
+            await resp.body?.cancel();
+        } catch {
+            // Already ended.
+        }
+    }
+}
+
 /** State carried across the lifetime of one acpSubscribe call. Tracks the
  *  tool names per toolCallId (the completion event loses the title) and
  *  which messageIds we've already emitted, so chunked messages produce

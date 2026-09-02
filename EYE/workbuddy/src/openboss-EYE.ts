@@ -155,9 +155,11 @@ async function runPlugin(): Promise<void> {
   // WorkBuddy runs one `codebuddy --serve --port <N>` per session as the
   // parent of this MCP child; the port is dynamic per session, so discover it
   // from the parent command line rather than assuming the legacy fixed 8321.
+  // A discovery failure surfaces as 0 (not null), so only accept 1..65535 and
+  // fall back to the default instead of building a dead `127.0.0.1:0` URL.
   const servePort = process.env[ENV_WORKBUDDY_URL] ? undefined : discoverServePort();
   const workbuddyURL = process.env[ENV_WORKBUDDY_URL] ??
-    `http://${DEFAULT_WORKBUDDY_HOST}:${servePort ?? DEFAULT_WORKBUDDY_PORT}`;
+    `http://${DEFAULT_WORKBUDDY_HOST}:${servicePort(servePort)}`;
   const adapter = new HttpWorkBuddyAdapter({ baseUrl: workbuddyURL });
   const directory = process.env["OPENBOSS_EYE_DIRECTORY"] ?? process.cwd();
 
@@ -656,6 +658,12 @@ function discoverParentPid(): number {
 // --serve -> WorkBuddy sidecars) and returns the PID of the WorkBuddy main
 // process: the Electron binary invoked with no extra arguments. Falls back to
 // the direct parent when the chain does not look like WorkBuddy (dev runs).
+// servicePort validates a discovered port: discovery can legitimately
+// return 0 (unresolvable listener), and 0 must never reach the base URL.
+function servicePort(port: number | undefined): number {
+  return port !== undefined && Number.isInteger(port) && port > 0 && port <= 65535 ? port : DEFAULT_WORKBUDDY_PORT;
+}
+
 // discoverServePort walks the MCP child's ancestors for the WorkBuddy
 // `codebuddy --serve --port <N>` process. Newer WorkBuddy inserts sidecars
 // between the MCP child and codebuddy, so looking at only the direct parent
@@ -697,7 +705,7 @@ function discoverListeningPort(pid: number): number {
       ["-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:LISTEN"],
       { encoding: "utf8", timeout: 1000 },
     );
-    const match = out.match(/127\.0\.0\.1:(\d+)\s+\(LISTEN\)/);
+    const match = out.match(/127\.0\.0\.1:(\d+)\s+\(LISTEN\)/) ?? out.match(/\*\:(\d+)\s+\(LISTEN\)/) ?? out.match(/\[::1\]:(\d+)\s+\(LISTEN\)/);
     if (match !== null) {
       const port = Number.parseInt(match[1], 10);
       if (Number.isInteger(port) && port > 0 && port <= 65535) return port;

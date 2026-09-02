@@ -398,29 +398,48 @@ func TestUserMessageWinsOverRestartReminderRestore(t *testing.T) {
 }
 
 func TestHandleActiveToolCallRevivesAndResetsReminder(t *testing.T) {
-	sh, _, _ := newTestSheet(t)
-	sh.UpsertActive("S1", nil, 1000)
-	sh.Stop("S1", 2000)
-	sh.IncReminderedCount("S1")
+	for _, name := range []string{"read_file", "mcp__openboss_eyeshell", "mcp__other__boss"} {
+		sh, _, _ := newTestSheet(t)
+		sh.UpsertActive("S1", nil, 1000)
+		sh.Stop("S1", 2000)
+		sh.IncReminderedCount("S1")
 
-	handleActive(protocol.ActivePayload{SessionID: "S1", Tool: true, ToolName: "read_file"}, "opencode", sh, NewEventLog(), "")
+		handleActive(protocol.ActivePayload{SessionID: "S1", Tool: true, ToolName: name}, "opencode", sh, NewEventLog(), "")
 
-	n, ok := sh.Find("S1")
-	if !ok {
-		t.Fatal("session missing after tool call")
-	}
-	// A real tool call proves the agent resumed work: it resets the reminder
-	// episode and revives the stopped session.
-	if n.ReminderedCount != 0 {
-		t.Fatalf("ReminderedCount = %d, want 0 after tool call", n.ReminderedCount)
-	}
-	if n.StoppedAt != 0 || n.State != sheet.StateRunning {
-		t.Fatalf("tool call must revive stopped session, state=%q stoppedAt=%d", n.State, n.StoppedAt)
+		n, ok := sh.Find("S1")
+		if !ok {
+			t.Fatalf("%s: session missing after tool call", name)
+		}
+		// A real (non-boss) tool call proves the agent resumed work: it
+		// resets the reminder episode and revives the stopped session.
+		// `mcp__openboss_eyeshell` shares our namespace prefix but the bare
+		// tool name is not in the boss family, so it must still revive — this
+		// guards against over-stripping the prefix.
+		// `mcp__other__boss` is a foreign namespace; it must NOT be treated as
+		// our boss tool, so it also revives.
+		if n.ReminderedCount != 0 {
+			t.Fatalf("%s: ReminderedCount = %d, want 0 after tool call", name, n.ReminderedCount)
+		}
+		if n.StoppedAt != 0 || n.State != sheet.StateRunning {
+			t.Fatalf("%s: tool call must revive stopped session, state=%q stoppedAt=%d", name, n.State, n.StoppedAt)
+		}
 	}
 }
 
 func TestHandleActiveBossToolDoesNotRevive(t *testing.T) {
-	for _, name := range []string{"boss", "boss_stop", "boss_progress"} {
+	for _, name := range []string{
+		"boss", "boss_stop", "boss_progress",
+		// Codex/ChatGPT reports the unified boss tool as namespace + name
+		// concatenated ("mcp__openboss_eye" + "boss"); other MCP hosts may use
+		// the "__" separator form. Both must be recognized as the OpenBoss
+		// boss tool so its own Pre/PostToolUse hooks never revive the stop.
+		"mcp__openboss_eyeboss",
+		"mcp__openboss_eyeboss_stop",
+		"mcp__openboss_eyeboss_progress",
+		"mcp__openboss_eye__boss",
+		"mcp__openboss_eye__boss_stop",
+		"mcp__openboss_eye__boss_progress",
+	} {
 		sh, _, _ := newTestSheet(t)
 		sh.UpsertActive("S1", nil, 1000)
 		sh.Stop("S1", 2000)

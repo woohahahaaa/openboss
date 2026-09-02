@@ -1597,7 +1597,27 @@ func restoreReminderFromStore(sh *sheet.Sheet, rs *reminderstate.Store) func(id 
 // they must never revive a stopped session.
 var bossToolNames = map[string]bool{"boss": true, "boss_stop": true, "boss_progress": true}
 
-func isBossTool(name string) bool { return name != "" && bossToolNames[name] }
+// bossToolPrefixes are the MCP namespace qualifications hosts prepend to the
+// bare tool name when reporting tool calls. Codex/ChatGPT concatenates the
+// namespace with the tool name ("mcp__openboss_eyeboss" = "mcp__openboss_eye" +
+// "boss"); the "__" separator form covers other MCP hosts. Stripping them lets
+// isBossTool recognize the OpenBoss tools regardless of how the host spells
+// the name — including the Pre/PostToolUse hooks Codex fires around the very
+// boss_stop call that stopped the session, which must not revive it
+// (2026-09-02 ChatGPT incident, see EYE/_Design Doc/_Experience For Different
+// Agents/2026-09-02 ChatGPT boss_stop被自己的PostToolUse回声复活.md).
+// Longest prefix first, so the "__" form is not cut into "__boss".
+var bossToolPrefixes = []string{"mcp__openboss_eye__", "mcp__openboss_eye"}
+
+func isBossTool(name string) bool {
+	for _, p := range bossToolPrefixes {
+		if strings.HasPrefix(name, p) {
+			name = strings.TrimPrefix(name, p)
+			break
+		}
+	}
+	return name != "" && bossToolNames[name]
+}
 
 func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessLog *EventLog, hostID string, reminderLimits ...int) {
 	reminderLimit := 0

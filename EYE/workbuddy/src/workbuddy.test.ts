@@ -145,25 +145,52 @@ describe("HTTP surface", () => {
     expect(status.busy).toEqual({});
   });
 
-  test("promptAsync posts the gateway envelope and returns accepted", async () => {
-    const calls: Array<{ url: string; init: { method: string; body: string } }> = [];
+  test("promptAsync injects via ACP session/prompt to the named session", async () => {
+    const savedToken = process.env["CODEBUDDY_GATEWAY_PASSWORD"];
+    process.env["CODEBUDDY_GATEWAY_PASSWORD"] = "test-token";
+    const calls: Array<{ url: string; body: string }> = [];
     const fetchImpl = (async (url: unknown, init: unknown) => {
-      calls.push({ url: String(url), init: init as { method: string; body: string } });
-      return { ok: true, status: 200, json: async () => ({}), text: async () => "" } as unknown as Response;
+      const u = String(url);
+      const body = ((init as { body?: string }).body ?? "");
+      calls.push({ url: u, body });
+      if (u.endsWith("/api/v1/acp/connect")) {
+        return new Response(JSON.stringify({ connectionId: "cid-1", sessionToken: "tok-1" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (u.endsWith("/api/v1/acp")) {
+        const parsed = JSON.parse(body) as { method: string; id: string };
+        const frame =
+          parsed.method === "initialize"
+            ? { jsonrpc: "2.0", id: parsed.id, result: { protocolVersion: 1 } }
+            : { jsonrpc: "2.0", id: parsed.id, result: { stopReason: "end_turn" } };
+        return new Response(`:ok\n\nevent: message\ndata: ${JSON.stringify(frame)}\n\n`, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      }
+      throw new Error(`unexpected url ${u}`);
     }) as typeof fetch;
-    const adapter = adapterFor(mkdtempSync(join(tmpdir(), "eye-wb-prompt-")), fetchImpl);
-    const accepted = await adapter.promptAsync("run-1", [{ type: "text", text: "wake up" }]);
-    expect(accepted).toBe(true);
-    expect(calls).toHaveLength(1);
-    expect(calls[0].url).toBe("http://127.0.0.1:8321/api/v1/runs");
-    const body = JSON.parse(calls[0].init.body) as {
-      type: string;
-      source: { conversation: { id: string } };
-      payload: { text: string };
-    };
-    expect(body.type).toBe("message");
-    expect(body.source.conversation.id).toBe("run-1");
-    expect(body.payload.text).toBe("wake up");
+    try {
+      const adapter = adapterFor(mkdtempSync(join(tmpdir(), "eye-wb-prompt-")), fetchImpl);
+      const accepted = await adapter.promptAsync("run-1", [{ type: "text", text: "wake up" }]);
+      expect(accepted).toBe(true);
+      // The legacy runs route must not be used at all.
+      expect(calls.some((c) => c.url.endsWith("/api/v1/runs"))).toBe(false);
+      const promptCall = calls.find((c) => c.body.includes("session/prompt"));
+      expect(promptCall).toBeDefined();
+      const parsed = JSON.parse(promptCall!.body) as {
+        method: string;
+        params: { sessionId: string; prompt: Array<{ type: string; text: string }> };
+      };
+      expect(parsed.method).toBe("session/prompt");
+      expect(parsed.params.sessionId).toBe("run-1");
+      expect(parsed.params.prompt[0]?.text).toBe("wake up");
+    } finally {
+      if (savedToken === undefined) delete process.env["CODEBUDDY_GATEWAY_PASSWORD"];
+      else process.env["CODEBUDDY_GATEWAY_PASSWORD"] = savedToken;
+    }
   });
 
   test("promptAsync rejects empty text instead of faking success", async () => {
