@@ -111,26 +111,47 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 			}
 			return config.EmbeddedAgentMdText(), nil
 		}
+		// toolGuide ops deploy the current ToolGuideText next to the plugin
+		// entry (tool-guide.md) — the plugins read it at startup as their
+		// tool description. Same live-config rationale as plan.Fetcher;
+		// without it every install-eye run fails at the toolGuide step.
+		plan.GuideFetcher = func() (string, error) {
+			cfg, err := config.Load()
+			if err != nil {
+				return "", err
+			}
+			body := cfg.ToolGuideText
+			if body == "" {
+				body = config.EmbeddedToolGuideText()
+			}
+			return body, nil
+		}
 		if err := installer.ApplyManifest(plan); err != nil {
 			fmt.Fprintf(stderr, "%s: install failed: %v\n", agent, err)
 			allOK = false
 			continue
 		}
-		if agent == "chatgpt" {
+		// Hosts whose manifest declares RequireCodexHooks (ChatGPT/Codex):
+		// plugin files alone do not enable session reporting — the host's
+		// hook execution permission lives in its own config and must be
+		// re-authorized whenever the payload changes. Re-sync the host
+		// cache, inspect the actually-loaded hooks, and either authorize
+		// (--authorize-chatgpt-hooks) or report what remains untrusted.
+		if plan.Manifest.RequireCodexHooks {
 			client, clientErr := codexhooks.New()
 			if clientErr != nil {
-				fmt.Fprintf(stderr, "chatgpt: Codex cache was not refreshed: %v\n", clientErr)
+				fmt.Fprintf(stderr, "%s: Codex cache was not refreshed: %v\n", agent, clientErr)
 				allOK = false
 				continue
 			}
 			if err := client.SyncPlugin(ctx); err != nil {
-				fmt.Fprintf(stderr, "chatgpt: Codex cache refresh failed: %v\n", err)
+				fmt.Fprintf(stderr, "%s: Codex cache refresh failed: %v\n", agent, err)
 				allOK = false
 				continue
 			}
 			inspection, err := client.Inspect(ctx, "")
 			if err != nil {
-				fmt.Fprintf(stderr, "chatgpt: hook inspection failed: %v\n", err)
+				fmt.Fprintf(stderr, "%s: hook inspection failed: %v\n", agent, err)
 				allOK = false
 				continue
 			}
@@ -142,13 +163,13 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 				}
 				inspection, err = client.Authorize(ctx, "", keys)
 				if err != nil {
-					fmt.Fprintf(stderr, "chatgpt: hook authorization failed: %v\n", err)
+					fmt.Fprintf(stderr, "%s: hook authorization failed: %v\n", agent, err)
 					allOK = false
 					continue
 				}
 				printHookInspection(stdout, inspection)
 			} else if !inspection.AllTrusted {
-				fmt.Fprintln(stdout, "chatgpt: plugin is installed but hooks remain untrusted. Review commands in Center UI, or rerun with --authorize-chatgpt-hooks after reviewing this output.")
+				fmt.Fprintf(stdout, "%s: plugin is installed but hooks remain untrusted. Review commands in Center UI, or rerun with --authorize-chatgpt-hooks after reviewing this output.\n", agent)
 			}
 		}
 		fmt.Fprintf(stdout, "%s: installed (%d operation(s))\n", agent, len(plan.Ops))

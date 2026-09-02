@@ -62,7 +62,6 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
     // agent → "confirming" while the 安装成功/没有成功 dialog is up.
     const [confirmAgent, setConfirmAgent] = useState<string | null>(null);
     const [downloading, setDownloading] = useState(false);
-    const [chatgptFilesInstalled, setChatgptFilesInstalled] = useState(false);
 
     useEffect(() => {
         let cancelled = false;
@@ -85,7 +84,6 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
         setLocalState((prev) => ({ ...prev, [agent]: status }));
         setStepManual(manual);
         setStepAgent(agent);
-        if (agent !== 'chatgpt') setChatgptFilesInstalled(false);
         if (status.installed && !manual) {
             push({ text: `${agent} 已检测到历史安装`, kind: 'success' });
         }
@@ -99,7 +97,6 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
         setBusy(null);
         if (res.ok) {
             if (agent === 'chatgpt' && res.hookAuthorizationRequired) {
-                setChatgptFilesInstalled(true);
                 push({ text: 'ChatGPT 插件文件已安装，请单独审核并授权 hooks', kind: 'success' });
                 return;
             }
@@ -241,7 +238,7 @@ export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalPro
                     </div>
                     {stepAgent === 'chatgpt' && (
                         <ChatGPTHookAuthorization
-                            local={!stepManual && chatgptFilesInstalled}
+                            local={!stepManual}
                             onAuthorized={() => {
                                 void addAgentToRegistry('chatgpt');
                                 localStorage.setItem(INSTALL_FLAG_KEY, 'true');

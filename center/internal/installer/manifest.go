@@ -48,6 +48,13 @@ type Manifest struct {
 	Detect DetectSpec `json:"detect"`
 	// Restart optionally names a process to restart after install.
 	Restart *RestartSpec `json:"restart,omitempty"`
+	// RequireCodexHooks marks agents whose host (Codex/ChatGPT) keeps plugin
+	// hook execution permission separate from installation: after the file
+	// operations land, the installer must re-read the host's hook hashes and
+	// (with explicit user consent) write them into the host config before the
+	// plugin can report sessions. Declared per manifest so the install
+	// pipeline is driven by the EYE payload, not hard-coded agent names.
+	RequireCodexHooks bool `json:"requireCodexHooks,omitempty"`
 }
 
 // Operation is one install action. Paths support the expansions handled by

@@ -459,7 +459,7 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
     // way to inject a message is POST /api/v1/runs with the Gateway Protocol
     // inbound envelope, tying the new run to the target conversation.
     const messageID = randomUUID();
-    await this.request(
+    const result = await this.request<Record<string, unknown>>(
       "POST",
       `/api/v1/runs`,
       {
@@ -473,6 +473,15 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
         payload: { text },
       },
     );
+    // The gateway returns 2xx even when it silently drops the run (skipRun
+    // when the session is busy or its host has exited). Dump the body so the
+    // exact silent-drop marker can be confirmed, then reject the known ones
+    // so Center sees a real failure instead of a phantom "sent".
+    dumpRunsResponse(id, messageID, result);
+    const dropReason = detectSilentDrop(result);
+    if (dropReason !== undefined) {
+      throw new Error(`workbuddy 网关接受了请求但未投递运行：${dropReason}（会话可能忙或宿主已退出）`);
+    }
     return true;
   }
 
@@ -652,4 +661,39 @@ async function readSessionFromTranscript(
     model,
     time: updated !== undefined ? { updated } : undefined,
   };
+}
+
+// dumpRunsResponse writes the POST /api/v1/runs response body to the eye's
+// diag log so the exact silent-drop marker can be confirmed on a live host.
+function dumpRunsResponse(sessionID: string, messageID: string, result: unknown): void {
+  try {
+    const line = `runs POST resp session=${sessionID.slice(0, 12)} msg=${messageID.slice(0, 8)} body=${JSON.stringify(result)}`;
+    const { appendFileSync } = require("node:fs");
+    const { join } = require("node:path");
+    const { homedir } = require("node:os");
+    appendFileSync(join(homedir(), ".openboss", "workbuddy-eye-diag.log"), `${new Date().toISOString()} ${line}\n`);
+  } catch {}
+}
+
+// detectSilentDrop inspects the POST /api/v1/runs response body for markers
+// indicating the gateway accepted but did NOT execute the run (skipRun when
+// the session is busy or its agent host has exited). Returns the reason or
+// undefined when the response looks like a genuine delivery.
+function detectSilentDrop(result: unknown): string | undefined {
+  if (result === null || typeof result !== "object") return undefined;
+  const r = result as Record<string, unknown>;
+  // Common envelope: { ok/run/task } wrapping a status field.
+  const inner = (r.run ?? r.task ?? r.data ?? r) as Record<string, unknown>;
+  for (const key of ["skipRun", "skipped", "dropped", "ignored"]) {
+    if (inner[key] === true || inner[key] === "true") return `${key}=true`;
+  }
+  const status = typeof inner.status === "string" ? inner.status : "";
+  if (["skipped", "dropped", "ignored", "rejected", "not_found"].includes(status)) {
+    return `status=${status}`;
+  }
+  const err = (r.error ?? inner.error) as Record<string, unknown> | undefined;
+  if (err !== undefined && (err.code ?? err.message)) {
+    return `error=${JSON.stringify(err).slice(0, 80)}`;
+  }
+  return undefined;
 }
