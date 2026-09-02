@@ -1,5 +1,7 @@
 # 2026-09-02 ChatGPT：boss_stop 后会话被自己的 PostToolUse 回声复活
 
+> **已验证生效**：用户亲自在真机复现并确认——修复后 ChatGPT 会话调用 `boss(stop)`，会话状态保持 stop 不再被回声复活，不再出现 60~90 秒后的循环提醒，最终按 stop 宽限期正常 evict。
+
 **解决方法（一句话）**：Center 侧的 boss 工具识别 `isBossTool`（center/internal/app/app.go）做名字归一化——剥掉宿主加的 MCP 命名空间前缀（`mcp__openboss_eye` / `mcp__openboss_eye__`）后再匹配 `boss` / `boss_stop` / `boss_progress`。复活规则本身不变：**只有用户侧任何动作，或 Agent 调用非 boss 工具，才允许 Revive**；本次事故不是规则错了，是自己人没被认出来。
 
 ## 1. 现象
