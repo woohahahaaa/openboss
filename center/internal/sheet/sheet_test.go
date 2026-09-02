@@ -141,7 +141,7 @@ func TestReviveRecoversStoppedErrorAndSickButNotDeletedOrSubsession(t *testing.T
 	s.MarkInactivityError("error")
 	s.MarkSick("sick", 1100)
 	s.MarkDeleted("deleted")
-	s.MarkPollResult("subsession", "ok", true)
+	s.MarkPollResult("subsession", "ok", true, 100)
 	s.UpsertActive("child", []string{"subsession"}, 1000)
 	s.RecomputeFrozen()
 
@@ -206,7 +206,7 @@ func TestUpsertActiveUsesOverride(t *testing.T) {
 func TestUpsertActiveBuildsParentAndPreservesReminderCount(t *testing.T) {
 	s := New(5, nil)
 	root := s.UpsertActive("root", nil, 1000)
-	s.MarkPollResult("root", "error", false)
+	s.MarkPollResult("root", "error", false, 100)
 	root.ReminderedCount = 5
 
 	child := s.UpsertActive("child", []string{"root"}, 2000)
@@ -296,22 +296,73 @@ func TestMarkPollResult(t *testing.T) {
 	s.UpsertActive("a", nil, 1000)
 
 	// When
-	s.MarkPollResult("a", "error", false)
-	s.MarkPollResult("a", "error", false)
+	s.MarkPollResult("a", "error", false, 100)
+	s.MarkPollResult("a", "error", false, 100)
 	n, _ := s.Find("a")
 
-	// Then
-	if n.LastQueryStatus != StatusOK || n.State != StateRunning || n.LastValidAt != 1000 {
+	// Then — query failures (status="error") must NOT change lifecycle
+	// (State/LastValidAt); they may record LastQueryStatus for diagnostics.
+	if n.State != StateRunning || n.LastValidAt != 1000 {
 		t.Fatalf("query failures mutated node: %+v", n)
 	}
 
-	s.MarkPollResult("a", "ok", true)
+	s.MarkPollResult("a", "ok", true, 100)
 	if n.LastQueryStatus != "ok" {
 		t.Fatalf("after success: %+v", n)
 	}
 
 	// Unknown IDs must be a no-op, not a panic.
-	s.MarkPollResult("missing", "error", false)
+	s.MarkPollResult("missing", "error", false, 100)
+}
+
+func TestMarkPollResultNotFoundDebounce(t *testing.T) {
+	// A single bad query (transient serve blip, malformed response, plugin
+	// restart) must NOT delete a live session: the poller must see
+	// consecutive not_found polls AND the streak must span the configured
+	// window before the session is marked deleted.
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
+	n, _ := s.Find("a")
+
+	// Single not_found at t=100 — not enough on its own.
+	s.MarkPollResult("a", "not_found", false, 100)
+	if n.State == StateDeleted {
+		t.Fatalf("one not_found marked deleted: %+v", n)
+	}
+	if n.NotFoundStreak != 1 || n.NotFoundStreakAt != 100 {
+		t.Fatalf("streak not recorded: count=%d at=%d", n.NotFoundStreak, n.NotFoundStreakAt)
+	}
+
+	// Second not_found still inside the 3-second window — still not deleted.
+	s.MarkPollResult("a", "not_found", false, 101)
+	if n.State == StateDeleted {
+		t.Fatalf("two not_found within window marked deleted: %+v", n)
+	}
+	if n.NotFoundStreak != 2 {
+		t.Fatalf("streak not advanced: %d", n.NotFoundStreak)
+	}
+
+	// Third not_found crosses the 3-second window — now deleted.
+	s.MarkPollResult("a", "not_found", false, 103)
+	if n.State != StateDeleted {
+		t.Fatalf("three not_found crossing window: want deleted, got %q (%+v)", n.State, n)
+	}
+
+	// Successful poll clears the streak and revives a previously-deleted
+	// node only when it was in an error/sick/deleted/archived state (see
+	// MarkPollResult). Cover the streak-reset path on a fresh node.
+	s2 := New(5, nil)
+	s2.UpsertActive("b", nil, 2000)
+	n2, _ := s2.Find("b")
+	s2.MarkPollResult("b", "not_found", false, 300)
+	s2.MarkPollResult("b", "not_found", false, 301)
+	if n2.NotFoundStreak != 2 {
+		t.Fatalf("streak not 2 before ok: %d", n2.NotFoundStreak)
+	}
+	s2.MarkPollResult("b", "ok", true, 310)
+	if n2.NotFoundStreak != 0 || n2.NotFoundStreakAt != 0 {
+		t.Fatalf("ok did not reset streak: %+v", n2)
+	}
 }
 
 func TestUpdateSessionNameAndIncRemindered(t *testing.T) {
@@ -608,7 +659,7 @@ func TestConcurrentAccessIsRaceFree(t *testing.T) {
 			for j := 0; j < 100; j++ {
 				s.UpsertActive("a", nil, 1000)
 				s.UpsertActive("b", []string{"a"}, 1000)
-				s.MarkPollResult("b", "ok", true)
+				s.MarkPollResult("b", "ok", true, 100)
 				s.IncReminderedCount("b")
 				_ = s.Snapshot()
 				_ = s.All()
@@ -808,24 +859,27 @@ func TestSnapshotExposesStoppedAt(t *testing.T) {
 }
 
 func TestMarkPollResultDeletesOnlyConfirmedNotFound(t *testing.T) {
-	// Given
+	// A single not_found no longer deletes — it takes 3 consecutive
+	// not_found polls spanning at least 3 seconds. The defensive coverage
+	// lives in TestMarkPollResultNotFoundDebounce; this test now verifies
+	// the recovery path (deleted → ok revives, activity revives).
 	s := New(5, nil)
 	s.SetNowFn(func() int64 { return 2000 })
 	s.UpsertActive("a", nil, 1000)
 
-	// When
-	s.MarkPollResult("a", "not_found", false)
+	// First not_found alone must NOT delete the session.
+	s.MarkPollResult("a", "not_found", false, 100)
 	n, _ := s.Find("a")
-
-	// Then
-	if n.State != StateDeleted {
-		t.Fatalf("state = %q, want %q", n.State, StateDeleted)
+	if n.State == StateDeleted {
+		t.Fatalf("first not_found marked deleted: %+v", n)
 	}
 	if n.LastValidAt != 1000 {
 		t.Fatalf("lastValidAt = %d, want unchanged 1000", n.LastValidAt)
 	}
 
-	s.MarkPollResult("a", "ok", true)
+	// Force deletion via the explicit API, then verify the recovery paths.
+	s.MarkDeleted("a")
+	s.MarkPollResult("a", "ok", true, 100)
 	n, _ = s.Find("a")
 	if n.State != StateRunning || n.LastValidAt != 1000 {
 		t.Fatalf("successful poll did not recover deleted session: %+v", n)
@@ -851,7 +905,7 @@ func TestMarkPollResultRecoversErrorAndSickButPreservesStoppedAndSubsession(t *t
 	s.RecomputeFrozen()
 
 	for _, id := range []string{"error", "sick", "stopped", "subsession"} {
-		s.MarkPollResult(id, "ok", true)
+		s.MarkPollResult(id, "ok", true, 100)
 	}
 
 	for _, id := range []string{"error", "sick"} {
@@ -877,14 +931,18 @@ func TestMarkPollResultPreservesStateForArchivedAndQueryErrors(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("a", nil, 1000)
 
-	// When
-	s.MarkPollResult("a", "archived", false)
-	s.MarkPollResult("a", "error", false)
+	// When — non-"not_found" failures record diagnostic status only.
+	s.MarkPollResult("a", "archived", false, 100)
+	s.MarkPollResult("a", "error", false, 100)
 	n, _ := s.Find("a")
 
-	// Then
-	if n.State != StateRunning || n.LastValidAt != 1000 || n.LastQueryStatus != StatusOK {
+	// Then — lifecycle is preserved (dedicated calls own archived/deleted).
+	if n.State != StateRunning || n.LastValidAt != 1000 {
 		t.Fatalf("non-authoritative poll result mutated lifecycle: %+v", n)
+	}
+	// Diagnostic status is recorded so UI can show the last poll outcome.
+	if n.LastQueryStatus != "error" {
+		t.Fatalf("LastQueryStatus = %q, want %q", n.LastQueryStatus, "error")
 	}
 }
 

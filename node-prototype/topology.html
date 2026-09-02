@@ -1,0 +1,852 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>接管逻辑拓扑 · 原型</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: oklch(0.1 0 0);
+    color: oklch(0.92 0 0);
+    font-family: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, Menlo, monospace;
+    font-size: 15px; line-height: 1.5;
+  }
+  :root {
+    --background: oklch(0.13 0 0);
+    --foreground: oklch(0.92 0 0);
+    --card: oklch(0.17 0 0);
+    --muted: oklch(0.21 0 0);
+    --muted-foreground: oklch(0.62 0 0);
+    --secondary: oklch(0.24 0 0);
+    --border: oklch(0.3 0 0);
+    --input: oklch(0.28 0 0);
+    --ring: oklch(0.5 0 0);
+    --destructive: oklch(0.7 0.15 25);
+    --warning: oklch(0.78 0.15 80);
+  }
+
+  .backdrop {
+    position: fixed; inset: 0; z-index: 50;
+    background: oklch(0.3 0 0 / 0.75);
+    display: flex; align-items: center; justify-content: center; padding: 20px;
+  }
+  .backdrop.hidden { display: none; }
+
+  .modal {
+    width: 100%; height: 100%;
+    max-width: none; max-height: none;
+    background: var(--background); color: var(--foreground);
+    border: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .mhead {
+    display: flex; align-items: center; gap: 12px;
+    padding: 12px 16px; border-bottom: 1px solid var(--border); flex-shrink: 0;
+  }
+  .mtitle { font-size: 15px; font-weight: 600; white-space: nowrap; }
+  .msub { color: var(--muted-foreground); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mhead .spacer { flex: 1; }
+  .mbtn {
+    background: transparent; border: 1px solid var(--border); color: var(--foreground);
+    padding: 6px 14px; font-size: 12px; font-family: inherit; cursor: pointer;
+  }
+  .mbtn:hover { background: var(--muted); }
+  .mclose { background: transparent; border: 0; color: var(--muted-foreground); cursor: pointer; font-size: 16px; line-height: 1; padding: 4px 6px; }
+  .mclose:hover { color: var(--foreground); background: var(--muted); }
+
+  .mbody { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+
+  .panel {
+    background: var(--background); display: flex; flex-direction: column; min-height: 0;
+  }
+  .panel.left { width: 190px; border-right: 1px solid var(--border); padding: 12px; overflow-y: auto; flex-shrink: 0; }
+  .panel.right { width: 240px; border-left: 1px solid var(--border); padding: 12px; overflow-y: auto; flex-shrink: 0; }
+  .ptitle { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted-foreground); margin: 0 0 10px; }
+
+  .ginp {
+    width: 100%; background: var(--background); border: 1px solid var(--input); color: var(--foreground);
+    padding: 6px 8px; font-family: inherit; font-size: 12px; margin-bottom: 10px;
+  }
+  .ginp:focus { outline: none; border-color: var(--ring); }
+
+  .cat {
+    display: flex; align-items: center; gap: 8px; padding: 8px 9px;
+    border: 1px solid var(--border); margin-bottom: 6px; cursor: pointer;
+    font-size: 12px; color: var(--foreground); user-select: none;
+  }
+  .cat:hover { background: var(--muted); }
+  .sw { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+
+  #canvas {
+    flex: 1; min-width: 0; position: relative; overflow: hidden;
+    background-color: var(--background);
+    background-image: radial-gradient(circle, oklch(0.3 0 0 / 0.5) 1px, transparent 1px);
+    background-size: 26px 26px;
+  }
+  #world { position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0; }
+  #edges { position: absolute; top: 0; left: 0; width: 0; height: 0; pointer-events: none; overflow: visible; }
+  .edge { fill: none; stroke: var(--muted-foreground); stroke-width: 1.5; opacity: .75; pointer-events: stroke; cursor: pointer; }
+  .edge.sel { stroke: var(--foreground); stroke-width: 2; opacity: 1; }
+  .edge.temp { stroke-dasharray: 5 4; opacity: .55; pointer-events: none; }
+
+  .node {
+    position: absolute; width: 236px; background: var(--card); color: var(--foreground);
+    border: 1px solid var(--border); border-left: 3px solid var(--cat);
+    cursor: grab; user-select: none;
+  }
+  .node.sel { border-color: var(--foreground); box-shadow: 0 0 0 1px var(--ring); }
+  .nhead { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  .ncat {
+    font-size: 10px; letter-spacing: .06em; flex: none;
+    padding: 1px 6px; border: 1px solid var(--cat); color: var(--cat);
+  }
+  .ntitle { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ncat:empty, .ntitle:empty { display: none; }
+  .ndel { visibility: hidden; color: var(--muted-foreground); cursor: pointer; font-size: 12px; line-height: 1; flex: none; }
+  .node:hover .ndel { visibility: visible; }
+  .ndel:hover { color: var(--destructive); }
+  .ntitle[contenteditable="true"] { outline: 1px dashed var(--muted); background: oklch(0 0 0 / .3); }
+  .ndesc {
+    padding: 6px 8px; color: var(--muted-foreground); font-size: 11px; line-height: 1.5;
+    white-space: pre-wrap; word-break: break-word; border-bottom: 1px solid var(--border);
+  }
+  .ndesc:empty { display: none; }
+  .ndesc[contenteditable="true"] { outline: 1px dashed var(--muted); background: oklch(0 0 0 / .3); color: var(--foreground); }
+  .ncols { display: flex; justify-content: space-between; padding: 4px 0; gap: 8px; }
+  .ncol { display: flex; flex-direction: column; min-width: 0; }
+  .ncol.out { align-items: flex-end; }
+  .prow { position: relative; height: 22px; display: flex; align-items: center; padding: 0 9px; min-width: 0; }
+  .ncol.in .prow { justify-content: flex-start; }
+  .ncol.out .prow { justify-content: flex-end; }
+  .pname { font-size: 11px; color: var(--foreground); white-space: nowrap; cursor: text; }
+  .pname[contenteditable="true"] { outline: 1px dashed var(--muted); background: oklch(0 0 0 / .3); }
+  .emptyports { color: var(--muted-foreground); font-size: 11px; height: 22px; line-height: 22px; padding: 0 9px; }
+  .port {
+    position: absolute; top: 50%; width: 7px; height: 7px; border-radius: 2px;
+    background: var(--muted-foreground); transform: translate(-50%, -50%);
+    cursor: crosshair; z-index: 3;
+  }
+  .ncol.in .port { left: 0; }
+  .ncol.out .port { right: 0; left: auto; }
+  .node:hover .port, .node.sel .port { background: var(--foreground); }
+
+  .kv { display: flex; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+  .kv:last-child { border-bottom: 0; }
+  .kv .k { color: var(--muted-foreground); width: 64px; flex-shrink: 0; }
+  .kv .v { flex: 1; color: var(--foreground); overflow-wrap: anywhere; min-width: 0; }
+  .section { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted-foreground); margin: 14px 0 6px; }
+  .section:first-child { margin-top: 0; }
+  .fin {
+    width: 100%; background: var(--background); border: 1px solid var(--input); color: var(--foreground);
+    padding: 6px 8px; font-family: inherit; font-size: 12px;
+  }
+  .fin:focus { outline: none; border-color: var(--ring); }
+  .farea { resize: none; min-height: 70px; }
+  .empty { color: var(--muted-foreground); padding: 40px 10px; text-align: center; font-size: 13px; }
+  .tag { display: inline-block; padding: 1px 6px; border: 1px solid var(--border); color: var(--foreground); font-size: 11px; }
+
+  #reopen {
+    display: inline-block; margin: 40px auto; padding: 10px 18px;
+    background: transparent; border: 1px solid var(--border); color: var(--foreground);
+    font-family: inherit; font-size: 14px; cursor: pointer;
+  }
+  #reopen:hover { background: var(--muted); }
+  .centerwrap { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .hint { color: var(--muted-foreground); font-size: 12px; margin-top: 10px; }
+</style>
+</head>
+<body>
+
+<div class="backdrop" id="backdrop">
+  <div class="modal">
+    <div class="mhead">
+      <span class="mtitle">接管逻辑拓扑</span>
+      <span class="msub">插件上报 → 判断 → 更新表格 / 下发插件 · 静态原型</span>
+      <span class="spacer"></span>
+      <button class="mbtn" id="btn-reset">恢复示例</button>
+      <button class="mbtn" id="btn-clear">清空</button>
+      <button class="mclose" id="btn-close" title="关闭">✕</button>
+    </div>
+    <div class="mbody">
+      <div class="panel left">
+        <div class="ptitle">节点库</div>
+        <input class="ginp" id="search" placeholder="搜索节点…" />
+        <div id="palette"></div>
+      </div>
+      <div id="canvas">
+        <div id="world">
+          <svg id="edges" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+      </div>
+      <div class="panel right">
+        <div id="inspector"><div class="empty">选中一个节点或连线查看/编辑</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="centerwrap">
+  <button id="reopen">重新打开「接管逻辑拓扑」</button>
+  <div class="hint">关闭后点击此按钮可再次打开（静态原型演示）</div>
+</div>
+
+<script>
+(function () {
+  var SVGNS = "http://www.w3.org/2000/svg";
+  var STORE_KEY = "wogo-topology-v1";
+
+  var CATS = [
+    { id: "trigger",  label: "入口", color: "oklch(0.72 0.18 145)" },
+    { id: "judge",    label: "判断", color: "oklch(0.78 0.15 80)" },
+    { id: "action",   label: "动作", color: "oklch(0.92 0 0)" },
+    { id: "dispatch", label: "下发", color: "oklch(0.4 0.2 230)" },
+    { id: "support",  label: "支撑", color: "oklch(0.62 0 0)" },
+    { id: "terminal", label: "结束", color: "oklch(0.7 0.15 25)" }
+  ];
+  function cat(id) { for (var i = 0; i < CATS.length; i++) if (CATS[i].id === id) return CATS[i]; return CATS[0]; }
+
+  var nodes = [];
+  var edges = [];
+  var nextId = 1;
+  var view = { x: 0, y: 0, s: 1 };
+  var selNode = null;
+  var selEdge = null;
+  var tempEdge = null;
+  var drag = null;
+
+  var canvas = document.getElementById("canvas");
+  var world = document.getElementById("world");
+  var svg = document.getElementById("edges");
+
+  function defaultNodes() {
+    return [
+      { id: "n1", cat: "trigger",  title: "收到插件事件", desc: "event.active / event.stop / tool.* / /api/eye/hook", inputs: [], outputs: [{ p: "evt", name: "事件" }], x: 40, y: 90 },
+      { id: "n2", cat: "judge",    title: "归类·用户/Agent/系统", desc: "按事件类型归属到三类", inputs: [{ p: "evt", name: "事件" }], outputs: [{ p: "user", name: "用户" }, { p: "agent", name: "Agent" }, { p: "sys", name: "系统" }], x: 340, y: 90 },
+      { id: "n3", cat: "action",   title: "用户：复活·重置", desc: "刷新活跃、复活停止会话、重置提醒计数", inputs: [{ p: "sid", name: "会话ID" }], outputs: [], x: 660, y: 10 },
+      { id: "n4", cat: "action",   title: "Agent：查会话字段", desc: "状态 / 空闲时长 / 提醒次数 / 阈值", inputs: [{ p: "sid", name: "会话ID" }], outputs: [{ p: "node", name: "表节点" }], x: 660, y: 150 },
+      { id: "n5", cat: "support",  title: "系统：写日志", desc: "标题 / 通知 / 等待决策 → 记日志", inputs: [{ p: "msg", name: "记录" }], outputs: [{ p: "out", name: "输出" }], x: 660, y: 320 },
+      { id: "n6", cat: "judge",    title: "超时判断", desc: "空闲时长 ≥ 该会话静默阈值", inputs: [{ p: "node", name: "表节点" }, { p: "sec", name: "阈值" }], outputs: [{ p: "ok", name: "超时" }, { p: "no", name: "未超时" }], x: 960, y: 150 },
+      { id: "n7", cat: "action",   title: "写字段·重置计数", desc: "重置提醒计数 / 刷新活跃", inputs: [{ p: "sid", name: "会话ID" }], outputs: [], x: 1240, y: 40 },
+      { id: "n8", cat: "dispatch", title: "发提醒", desc: "send.message 注入提醒文本", inputs: [{ p: "sid", name: "会话ID" }], outputs: [{ p: "ref", name: "回执" }], x: 1240, y: 150 },
+      { id: "n9", cat: "dispatch", title: "发中止", desc: "abort 强制打断会话", inputs: [{ p: "sid", name: "会话ID" }], outputs: [], x: 1240, y: 260 },
+      { id: "n10", cat: "support", title: "记日志", desc: "每次判断与动作留痕", inputs: [{ p: "msg", name: "记录" }], outputs: [{ p: "out", name: "输出" }], x: 960, y: 340 }
+    ];
+  }
+
+  function defaultEdges() {
+    return [
+      { from: { node: "n1", p: "evt" }, to: { node: "n2", p: "evt" } },
+      { from: { node: "n2", p: "user" }, to: { node: "n3", p: "sid" } },
+      { from: { node: "n2", p: "agent" }, to: { node: "n4", p: "sid" } },
+      { from: { node: "n2", p: "sys" }, to: { node: "n5", p: "msg" } },
+      { from: { node: "n4", p: "node" }, to: { node: "n6", p: "node" } },
+      { from: { node: "n6", p: "ok" }, to: { node: "n7", p: "sid" } },
+      { from: { node: "n6", p: "no" }, to: { node: "n8", p: "sid" } },
+      { from: { node: "n6", p: "ok" }, to: { node: "n9", p: "sid" } },
+      { from: { node: "n5", p: "out" }, to: { node: "n10", p: "msg" } }
+    ];
+  }
+
+  function nodeEl(id) { return document.getElementById("node-" + id); }
+  function canvasRect() { return canvas.getBoundingClientRect(); }
+
+  function applyView() {
+    world.style.transform = "translate(" + view.x + "px," + view.y + "px) scale(" + view.s + ")";
+    drawEdges();
+  }
+  window.addEventListener("resize", drawEdges);
+
+  canvas.addEventListener("wheel", function (e) {
+    e.preventDefault();
+    var f = Math.pow(1.0018, -e.deltaY);
+    view.s = Math.max(0.3, Math.min(2.2, view.s * f));
+    applyView();
+  }, { passive: false });
+
+  canvas.addEventListener("pointerdown", function (e) {
+    if (e.target !== canvas) return;
+    drag = { kind: "pan", sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y };
+    canvas.setPointerCapture(e.pointerId);
+  });
+
+  canvas.addEventListener("pointermove", function (e) {
+    if (drag && drag.kind === "pan") {
+      view.x = drag.ox + (e.clientX - drag.sx);
+      view.y = drag.oy + (e.clientY - drag.sy);
+      applyView();
+    } else if (tempEdge) {
+      var r = canvasRect();
+      tempEdge.x = (e.clientX - r.left - view.x) / view.s;
+      tempEdge.y = (e.clientY - r.top - view.y) / view.s;
+      drawEdges();
+    }
+  });
+
+  canvas.addEventListener("pointerup", function (e) {
+    if (drag && drag.kind === "pan") { drag = null; return; }
+    if (tempEdge) {
+      commitEdge(e);
+      tempEdge = null;
+      drag = null;
+      drawEdges();
+    }
+  });
+
+  canvas.addEventListener("pointercancel", function () { drag = null; tempEdge = null; drawEdges(); });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Delete" && e.key !== "Backspace") return;
+    if (!selNode && !selEdge) return;
+    var t = e.target;
+    if (t && (t.isContentEditable || t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+    e.preventDefault();
+    if (selNode) { removeNode(selNode); }
+    else if (selEdge) { removeEdge(selEdge); }
+  });
+
+  function portEl(nodeId, side, p) {
+    var el = nodeEl(nodeId);
+    if (!el) return null;
+    var list = el.querySelectorAll(".port." + side);
+    return list[p] || null;
+  }
+
+  function portPos(el) {
+    var rect = el.getBoundingClientRect();
+    var r = canvasRect();
+    return {
+      x: (rect.left + rect.width / 2 - r.left - view.x) / view.s,
+      y: (rect.top + rect.height / 2 - r.top - view.y) / view.s
+    };
+  }
+
+  function drawEdges() {
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    var byId = {};
+    nodes.forEach(function (n) { byId[n.id] = n; });
+
+    edges.forEach(function (eg) {
+      var a = edgePoints(eg);
+      var path = document.createElementNS(SVGNS, "path");
+      path.setAttribute("class", "edge" + (selEdge === eg ? " sel" : ""));
+      path.setAttribute("d", pathD(a));
+      path.addEventListener("pointerdown", function (e) {
+        e.stopPropagation();
+        clearSelection();
+        selEdge = eg;
+        svg.appendChild(path);
+        refreshSelView();
+        drawEdges();
+      });
+      svg.appendChild(path);
+    });
+
+    if (tempEdge) {
+      var fn = byId[tempEdge.node];
+      if (fn) {
+        var src = portPos(tempEdge.portEl);
+        var path = document.createElementNS(SVGNS, "path");
+        path.setAttribute("class", "edge temp");
+        path.setAttribute("d", pathD({ x1: src.x, y1: src.y, x2: tempEdge.x, y2: tempEdge.y }));
+        svg.appendChild(path);
+      }
+    }
+  }
+
+  function edgePoints(eg) {
+    var from = portEl(eg.from.node, "out", indexOfPort(eg.from.node, "outputs", eg.from.p));
+    var to = portEl(eg.to.node, "in", indexOfPort(eg.to.node, "inputs", eg.to.p));
+    if (!from || !to) return null;
+    var a = portPos(from);
+    var b = portPos(to);
+    return { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
+  }
+
+  function indexOfPort(nodeId, side, p) {
+    var n = nodes.find(function (x) { return x.id === nodeId; });
+    if (!n) return 0;
+    var arr = side === "inputs" ? n.inputs : n.outputs;
+    for (var i = 0; i < arr.length; i++) if (arr[i].p === p) return i;
+    return 0;
+  }
+
+  function pathD(a) {
+    if (!a) return "";
+    var dx = Math.max(40, (a.x2 - a.x1) * 0.5);
+    return "M " + a.x1 + " " + a.y1 + " C " + (a.x1 + dx) + " " + a.y1 + ", " + (a.x2 - dx) + " " + a.y2 + ", " + a.x2 + " " + a.y2;
+  }
+
+  function findNode(id) { return nodes.find(function (n) { return n.id === id; }); }
+
+  function clearSelection() {
+    selNode = null; selEdge = null;
+    document.querySelectorAll(".node.sel").forEach(function (el) { el.classList.remove("sel"); });
+  }
+
+  function renderNode(n) {
+    var el = document.createElement("div");
+    el.className = "node";
+    el.id = "node-" + n.id;
+    el.style.setProperty("--cat", cat(n.cat).color);
+    el.style.left = n.x + "px";
+    el.style.top = n.y + "px";
+
+    var head = document.createElement("div");
+    head.className = "nhead";
+    var tag = document.createElement("span");
+    tag.className = "ncat";
+    tag.textContent = cat(n.cat).label;
+    var title = document.createElement("span");
+    title.className = "ntitle";
+    title.textContent = n.title;
+    title.addEventListener("dblclick", function (e) { e.stopPropagation(); makeEditable(title, function (v) { n.title = v; save(); }); });
+    var del = document.createElement("span");
+    del.className = "ndel";
+    del.textContent = "✕";
+    del.title = "删除节点";
+    del.addEventListener("click", function (e) { e.stopPropagation(); removeNode(n.id); });
+    head.appendChild(tag); head.appendChild(title); head.appendChild(del);
+    el.appendChild(head);
+
+    if (n.desc) {
+      var desc = document.createElement("div");
+      desc.className = "ndesc";
+      desc.textContent = n.desc;
+      desc.addEventListener("dblclick", function (e) { e.stopPropagation(); makeEditable(desc, function (v) { n.desc = v; save(); }); });
+      el.appendChild(desc);
+    }
+
+    var cols = document.createElement("div");
+    cols.className = "ncols";
+
+    var incol = document.createElement("div");
+    incol.className = "ncol in";
+    if (!n.inputs.length) incol.appendChild(emptyLabel());
+    n.inputs.forEach(function (p, i) { incol.appendChild(row(p, "in", n.id, i)); });
+
+    var outcol = document.createElement("div");
+    outcol.className = "ncol out";
+    if (!n.outputs.length) outcol.appendChild(emptyLabel());
+    n.outputs.forEach(function (p, i) { outcol.appendChild(row(p, "out", n.id, i)); });
+
+    function emptyLabel() {
+      var d = document.createElement("div");
+      d.className = "emptyports";
+      d.textContent = "—";
+      return d;
+    }
+
+    function row(p, side, nodeId, idx) {
+      var r = document.createElement("div");
+      r.className = "prow";
+      var name = document.createElement("span");
+      name.className = "pname";
+      name.textContent = p.name;
+      name.addEventListener("dblclick", function (e) {
+        e.stopPropagation();
+        makeEditable(name, function (v) {
+          p.name = v;
+          save();
+          if (selNode === nodeId) renderInspector();
+        });
+      });
+      var port = document.createElement("span");
+      port.className = "port " + side;
+      port.dataset.side = side;
+      port.dataset.node = nodeId;
+      port.dataset.port = p.p;
+      port.dataset.idx = idx;
+      if (side === "out") {
+        port.addEventListener("pointerdown", function (e) {
+          e.stopPropagation();
+          startEdge(e, nodeId, p.p);
+        });
+      } else {
+        port.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+      }
+      r.appendChild(name);
+      r.appendChild(port);
+      return r;
+    }
+
+    cols.appendChild(incol);
+    cols.appendChild(outcol);
+    el.appendChild(cols);
+
+    el.addEventListener("pointerdown", function (e) {
+      clearSelection();
+      selNode = n.id;
+      el.classList.add("sel");
+      renderInspector();
+      var r = canvasRect();
+      drag = {
+        kind: "node", id: n.id,
+        sx: e.clientX, sy: e.clientY,
+        wx: (e.clientX - r.left - view.x) / view.s - n.x,
+        wy: (e.clientY - r.top - view.y) / view.s - n.y
+      };
+      el.setPointerCapture(e.pointerId);
+    });
+    el.addEventListener("pointermove", function (e) {
+      if (!drag || drag.kind !== "node" || drag.id !== n.id) return;
+      var r = canvasRect();
+      n.x = (e.clientX - r.left - view.x) / view.s - drag.wx;
+      n.y = (e.clientY - r.top - view.y) / view.s - drag.wy;
+      el.style.left = n.x + "px";
+      el.style.top = n.y + "px";
+      drawEdges();
+    });
+    el.addEventListener("pointerup", function () {
+      if (drag && drag.kind === "node") { drag = null; save(); }
+    });
+
+    world.appendChild(el);
+  }
+
+  function makeEditable(el, onDone) {
+    el.contentEditable = "true";
+    el.focus();
+    document.execCommand("selectAll", false, null);
+    function done() {
+      el.contentEditable = "false";
+      var v = (el.textContent || "").trim();
+      el.textContent = v && v !== "—" ? v : "";
+      el.removeEventListener("blur", done);
+      el.removeEventListener("keydown", key);
+      onDone(v && v !== "—" ? v : "");
+    }
+    function key(e) {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); el.blur(); }
+      if (e.key === "Escape") { el.textContent = el.dataset.before || ""; el.blur(); }
+    }
+    el.dataset.before = el.textContent;
+    el.addEventListener("blur", done);
+    el.addEventListener("keydown", key);
+  }
+
+  function startEdge(e, nodeId, p) {
+    var port = portEl(nodeId, "out", indexOfPort(nodeId, "outputs", p));
+    var a = portPos(port);
+    tempEdge = { node: nodeId, p: p, portEl: port, x: a.x, y: a.y };
+    canvas.setPointerCapture(e.pointerId);
+    drawEdges();
+  }
+
+  function commitEdge(e) {
+    var target = document.elementFromPoint(e.clientX, e.clientY);
+    var port = target && target.closest ? target.closest(".port.in") : null;
+    if (!port) return;
+    var toNode = port.dataset.node;
+    var toPort = port.dataset.port;
+    if (!toNode || toNode === tempEdge.node) return;
+    if (edges.some(function (eg) { return eg.from.node === tempEdge.node && eg.from.p === tempEdge.p && eg.to.node === toNode && eg.to.p === toPort; })) return;
+    edges.push({ from: { node: tempEdge.node, p: tempEdge.p }, to: { node: toNode, p: toPort } });
+    save();
+  }
+
+  function removeNode(id) {
+    var idx = nodes.findIndex(function (n) { return n.id === id; });
+    if (idx < 0) return;
+    nodes.splice(idx, 1);
+    edges = edges.filter(function (eg) { return eg.from.node !== id && eg.to.node !== id; });
+    if (selNode === id) { selNode = null; renderInspector(); }
+    var el = nodeEl(id);
+    if (el) el.remove();
+    save();
+    drawEdges();
+  }
+
+  function removeEdge(eg) {
+    var idx = edges.indexOf(eg);
+    if (idx >= 0) edges.splice(idx, 1);
+    if (selEdge === eg) { selEdge = null; renderInspector(); }
+    save();
+    drawEdges();
+  }
+
+  function addNode(preset, x, y) {
+    var id = "n" + (nextId++);
+    var n = {
+      id: id,
+      cat: preset.cat,
+      title: preset.title,
+      desc: preset.desc || "",
+      inputs: preset.inputs.map(function (p, i) { return { p: "in" + (i + 1), name: p }; }),
+      outputs: preset.outputs.map(function (p, i) { return { p: "out" + (i + 1), name: p }; }),
+      x: x,
+      y: y
+    };
+    nodes.push(n);
+    renderNode(n);
+    save();
+    drawEdges();
+    return n;
+  }
+
+  var PRESETS = {
+    trigger:  { cat: "trigger",  title: "收到事件", desc: "触发器：插件上报 / 定时扫描", inputs: [], outputs: ["事件"] },
+    judge:    { cat: "judge",    title: "条件判断", desc: "命中条件走【是】，否则走【否】", inputs: ["输入"], outputs: ["是", "否"] },
+    action:   { cat: "action",   title: "写字段", desc: "更新活动表的一个或几个字段", inputs: ["会话ID"], outputs: [] },
+    dispatch: { cat: "dispatch", title: "发消息", desc: "下发提醒 / 中止给插件", inputs: ["会话ID"], outputs: ["回执"] },
+    support:  { cat: "support",  title: "记日志", desc: "记录判断与动作", inputs: ["记录"], outputs: ["输出"] },
+    terminal: { cat: "terminal", title: "结束", desc: "处理到此为止", inputs: ["输入"], outputs: [] }
+  };
+
+  function buildPalette() {
+    var wrap = document.getElementById("palette");
+    var box = document.createElement("div");
+    box.style.marginBottom = "4px";
+    box.style.color = "var(--muted-foreground)";
+    box.style.fontSize = "11px";
+    box.textContent = "点击添加节点";
+    wrap.appendChild(box);
+    CATS.forEach(function (c) {
+      var d = document.createElement("div");
+      d.className = "cat";
+      var s = document.createElement("span");
+      s.className = "sw";
+      s.style.background = c.color;
+      d.appendChild(s);
+      d.appendChild(document.createTextNode(c.label + " → " + PRESETS[c.id].title));
+      d.addEventListener("click", function () {
+        var r = canvasRect();
+        var cx = (r.width / 2 - view.x) / view.s + (Math.random() * 140 - 70);
+        var cy = (r.height / 2 - view.y) / view.s + (Math.random() * 140 - 70);
+        var n = addNode(PRESETS[c.id], cx, cy);
+        clearSelection();
+        selNode = n.id;
+        var el = nodeEl(n.id);
+        if (el) el.classList.add("sel");
+        renderInspector();
+      });
+      wrap.appendChild(d);
+    });
+  }
+
+  var searchBox = document.getElementById("search");
+  searchBox.addEventListener("input", function () {
+    var q = searchBox.value.trim().toLowerCase();
+    var items = paletteChildren();
+    items.forEach(function (it) {
+      var t = it.dataset.term || "";
+      it.style.display = t.indexOf(q) >= 0 ? "" : "none";
+    });
+  });
+  function paletteChildren() {
+    var wrap = document.getElementById("palette");
+    return Array.prototype.slice.call(wrap.querySelectorAll(".cat")).map(function (el, i) {
+      el.dataset.term = (el.textContent || "").toLowerCase();
+      return el;
+    });
+  }
+
+  function renderInspector() {
+    var box = document.getElementById("inspector");
+    box.innerHTML = "";
+    if (selNode) {
+      var n = findNode(selNode);
+      if (!n) { selNode = null; renderInspector(); return; }
+      var c = cat(n.cat);
+      appendSection(box, "节点");
+      appendKV(box, "类型", c.label);
+      appendField(box, "标题", n.title, function (v) { n.title = v; syncTitle(); save(); });
+      appendField(box, "说明", n.desc, function (v) { n.desc = v; syncDesc(); save(); }, true);
+      appendSection(box, "输入 (" + n.inputs.length + ")");
+      n.inputs.forEach(function (p, i) {
+        appendField(box, "in" + (i + 1), p.name, function (v) { p.name = v; syncPorts(); save(); });
+      });
+      appendSection(box, "输出 (" + n.outputs.length + ")");
+      n.outputs.forEach(function (p, i) {
+        appendField(box, "out" + (i + 1), p.name, function (v) { p.name = v; syncPorts(); save(); });
+      });
+      var delb = document.createElement("button");
+      delb.className = "mbtn";
+      delb.style.width = "100%";
+      delb.style.marginTop = "14px";
+      delb.textContent = "删除节点";
+      delb.addEventListener("click", function () { removeNode(selNode); });
+      box.appendChild(delb);
+      return;
+    }
+    if (selEdge) {
+      var from = edgeEndpointLabel(selEdge.from);
+      var to = edgeEndpointLabel(selEdge.to);
+      appendSection(box, "连线");
+      appendKV(box, "来源", from);
+      appendKV(box, "指向", to);
+      var delb2 = document.createElement("button");
+      delb2.className = "mbtn";
+      delb2.style.width = "100%";
+      delb2.style.marginTop = "14px";
+      delb2.textContent = "删除连线";
+      delb2.addEventListener("click", function () { removeEdge(selEdge); });
+      box.appendChild(delb2);
+      return;
+    }
+    var empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = "选中一个节点或连线查看/编辑";
+    box.appendChild(empty);
+  }
+
+  function edgeEndpointLabel(ep) {
+    var n = findNode(ep.node);
+    if (!n) return ep.node;
+    var arr = n.inputs.some(function (x) { return x.p === ep.p; }) ? n.inputs : n.outputs;
+    var port = arr.find(function (x) { return x.p === ep.p; });
+    return n.title + " · " + (port ? port.name : ep.p);
+  }
+
+  function appendSection(box, text) {
+    var d = document.createElement("div");
+    d.className = "section";
+    d.textContent = text;
+    box.appendChild(d);
+  }
+
+  function appendKV(box, k, v) {
+    var d = document.createElement("div");
+    d.className = "kv";
+    var kk = document.createElement("span");
+    kk.className = "k";
+    kk.textContent = k;
+    var vv = document.createElement("span");
+    vv.className = "v";
+    vv.textContent = v;
+    d.appendChild(kk);
+    d.appendChild(vv);
+    box.appendChild(d);
+  }
+
+  function appendField(box, label, value, onDone, area) {
+    var d = document.createElement("div");
+    d.className = "kv";
+    var kk = document.createElement("span");
+    kk.className = "k";
+    kk.textContent = label;
+    d.appendChild(kk);
+    var input = document.createElement(area ? "textarea" : "input");
+    input.className = "fin" + (area ? " farea" : "");
+    input.value = value || "";
+    input.addEventListener("change", function () { onDone(input.value.trim()); });
+    input.addEventListener("blur", function () { if (input.value !== (value || "")) onDone(input.value.trim()); });
+    kk.style.paddingTop = "5px";
+    d.appendChild(input);
+    box.appendChild(d);
+  }
+
+  function syncTitle() {
+    var el = nodeEl(selNode);
+    if (el) {
+      var t = el.querySelector(".ntitle");
+      if (t) t.textContent = findNode(selNode).title;
+    }
+  }
+  function syncDesc() {
+    var el = nodeEl(selNode);
+    var n = findNode(selNode);
+    if (!el || !n) return;
+    var old = el.querySelector(".ndesc");
+    if (old) old.remove();
+    if (n.desc) {
+      var desc = document.createElement("div");
+      desc.className = "ndesc";
+      desc.textContent = n.desc;
+      desc.addEventListener("dblclick", function (e) { e.stopPropagation(); makeEditable(desc, function (v) { n.desc = v; save(); }); });
+      el.insertBefore(desc, el.querySelector(".ncols"));
+    }
+    drawEdges();
+  }
+  function syncPorts() {
+    var el = nodeEl(selNode);
+    if (!el) return;
+    var n = findNode(selNode);
+    if (!n) return;
+    el.querySelectorAll(".pname").forEach(function (pn, i) {
+      var all = [];
+      n.inputs.forEach(function (p) { all.push(p); });
+      n.outputs.forEach(function (p) { all.push(p); });
+      var p = all[i];
+      if (p && pn.textContent !== p.name) pn.textContent = p.name;
+    });
+  }
+
+  function refreshSelView() {
+    document.querySelectorAll(".node.sel").forEach(function (el) { el.classList.remove("sel"); });
+    if (selNode) {
+      var el = nodeEl(selNode);
+      if (el) el.classList.add("sel");
+    }
+    renderInspector();
+  }
+
+  function save() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({
+        nodes: nodes, edges: edges, nextId: nextId, view: view
+      }));
+    } catch (err) {}
+  }
+
+  function restore() {
+    var data = null;
+    try { data = JSON.parse(localStorage.getItem(STORE_KEY)); } catch (err) { data = null; }
+    if (data && data.nodes && data.nodes.length) {
+      nodes = data.nodes;
+      edges = data.edges || [];
+      nextId = data.nextId || 1000;
+      if (data.view) view = data.view;
+      seed();
+    } else {
+      loadDefault();
+    }
+  }
+
+  function seed() {
+    world.querySelectorAll(".node").forEach(function (el) { el.remove(); });
+    nodes.forEach(renderNode);
+    drawEdges();
+  }
+
+  function loadDefault() {
+    nodes = defaultNodes();
+    edges = defaultEdges();
+    nextId = nodes.length + 1;
+    view = { x: 0, y: 0, s: 1 };
+    seed();
+    save();
+  }
+
+  document.getElementById("btn-reset").addEventListener("click", function () {
+    if (confirm("恢复为示例逻辑？会丢弃当前画布改动。")) loadDefault();
+  });
+  document.getElementById("btn-clear").addEventListener("click", function () {
+    if (!confirm("清空画布上所有节点？")) return;
+    nodes = [];
+    edges = [];
+    selNode = null; selEdge = null;
+    seed();
+    save();
+    renderInspector();
+  });
+
+  var backdrop = document.getElementById("backdrop");
+  document.getElementById("btn-close").addEventListener("click", function () {
+    backdrop.classList.add("hidden");
+    renderInspector();
+  });
+  document.getElementById("reopen").addEventListener("click", function () {
+    backdrop.classList.remove("hidden");
+    drawEdges();
+  });
+
+  buildPalette();
+  paletteChildren();
+  restore();
+  applyView();
+})();
+</script>
+</body>
+</html>

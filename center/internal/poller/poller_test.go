@@ -394,6 +394,7 @@ func TestPollOnceArchivedMarksArchivedAndRecovers(t *testing.T) {
 	s.UpdateSessionName("archived", "event-title")
 	s.UpdateSessionModel("archived", "event-model")
 	archivedFlag := int64(1)
+	clock := int64(1000)
 	eye := &fakeEye{connected: true, get: func(id string) (*protocol.OCSession, error) {
 		if id == "gone" {
 			return nil, nil
@@ -403,7 +404,7 @@ func TestPollOnceArchivedMarksArchivedAndRecovers(t *testing.T) {
 		}
 		return &protocol.OCSession{ID: id}, nil
 	}}
-	p := New(s, eye, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 1000000000}, nil, &fakeEnqueuer{}, nil)
+	p := New(s, eye, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 1000000000, NowSec: func() int64 { return clock }}, nil, &fakeEnqueuer{}, nil)
 
 	// When — first poll: the archived session reports Archived.
 	p.pollOnce(context.Background())
@@ -415,20 +416,34 @@ func TestPollOnceArchivedMarksArchivedAndRecovers(t *testing.T) {
 		t.Fatalf("archived response = %+v, want state archived keeping event-reported name/model", archived)
 	}
 	deleted, _ := s.Find("gone")
-	if deleted.State != sheet.StateDeleted {
-		t.Fatalf("not-found state = %q, want deleted", deleted.State)
+	// The not_found session must NOT be deleted by a single poll: the
+	// debounce requires 3 consecutive not_found polls spanning 3 seconds.
+	if deleted.State == sheet.StateDeleted {
+		t.Fatalf("single not_found marked deleted: %+v", deleted)
 	}
 
-	// When — second poll: the archive is lifted (no Archived flag).
+	// When — two more not_found polls crossing the 3-second debounce window.
+	clock = 1001
+	p.pollOnce(context.Background())
+	clock = 1003
+	p.pollOnce(context.Background())
+	deleted, _ = s.Find("gone")
+	if deleted.State != sheet.StateDeleted {
+		t.Fatalf("not-found state = %q, want deleted after 3 polls across 3s", deleted.State)
+	}
+
+	// When — archive is lifted (no Archived flag).
 	eye.get = func(id string) (*protocol.OCSession, error) {
 		if id == "gone" {
 			return nil, nil
 		}
 		return &protocol.OCSession{ID: id}, nil
 	}
+	clock = 1010
 	p.pollOnce(context.Background())
 
-	// Then — the session recovers to running.
+	// Then — the archived session recovers to running; the gone session does
+	// not (it still reports not_found and its streak simply keeps counting).
 	archived, _ = s.Find("archived")
 	if archived.State != sheet.StateRunning {
 		t.Fatalf("unarchived state = %q, want running", archived.State)

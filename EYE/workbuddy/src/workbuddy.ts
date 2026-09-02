@@ -290,6 +290,13 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
       );
       const run = result.run ?? result.data;
       if (run === undefined) return undefined;
+      // A malformed run (missing/inconsistent id) must never surface as a
+      // session without an id: Center rejects it and the watchdog treats an
+      // unanswerable query as not_found, marking a live session deleted.
+      // Fall back to the on-disk transcript instead.
+      if (typeof run.id !== "string" || run.id === "" || run.id !== id) {
+        return this.findSessionOnDisk(id);
+      }
       return toOCSession(run);
     } catch (err) {
       if (isNotFound(err)) return undefined;

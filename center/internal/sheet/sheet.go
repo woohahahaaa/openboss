@@ -73,6 +73,14 @@ type Node struct {
 	LastRemindedAt int64 `json:"lastRemindedAt,omitempty"`
 	// LastQueryStatus is the outcome of the most recent poll ("ok", "error", ...).
 	LastQueryStatus string `json:"lastQueryStatus,omitempty"`
+	// NotFoundStreak is the number of consecutive poll cycles that returned
+	// not_found / no-session. Resets to 0 on any successful poll. Used to
+	// debounce a single bad query before declaring a session deleted.
+	NotFoundStreak int `json:"notFoundStreak,omitempty"`
+	// NotFoundStreakAt is the unix-seconds timestamp of the first poll in
+	// the current not_found streak (0 when streak is empty). Combined with
+	// NotFoundStreak to require both count AND elapsed time before deletion.
+	NotFoundStreakAt int64 `json:"notFoundStreakAt,omitempty"`
 	// State is Center's authoritative lifecycle state.
 	State string `json:"state"`
 	// LastValidAt is the unix-seconds timestamp of the last confirmed activity.
@@ -654,7 +662,14 @@ func removeChild(list []*Node, target *Node) []*Node {
 }
 
 // MarkPollResult records authoritative poll results without treating a query as activity.
-func (s *Sheet) MarkPollResult(id, status string, ok bool) {
+// MarkPollResult records authoritative poll results. A not_found / no-session
+// poll never alone deletes the session — both the consecutive-miss count
+// (NotFoundStreak) AND the wall-clock span of the streak (NotFoundStreakAt)
+// must reach their debounce thresholds (3 polls, 3 seconds) before the
+// session is moved to StateDeleted. A single bad query or a transient
+// serve blip therefore cannot delete a live session; a successful poll at
+// any time clears the streak.
+func (s *Sheet) MarkPollResult(id, status string, ok bool, nowSec int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n, found := s.index[id]
@@ -663,6 +678,8 @@ func (s *Sheet) MarkPollResult(id, status string, ok bool) {
 	}
 	if ok {
 		n.LastQueryStatus = status
+		n.NotFoundStreak = 0
+		n.NotFoundStreakAt = 0
 		if n.State == StateError || n.State == StateSick || n.State == StateDeleted || n.State == StateArchived {
 			n.State = StateRunning
 			n.StoppedAt = 0
@@ -670,9 +687,22 @@ func (s *Sheet) MarkPollResult(id, status string, ok bool) {
 		}
 		return
 	}
-	if status == "not_found" {
-		n.State = StateDeleted
+	if status != "not_found" {
+		// Other non-ok statuses (e.g. "error", "archived") only update the
+		// last query status — they do NOT change lifecycle. The state is
+		// owned by dedicated calls (MarkArchived, MarkDeleted, etc.).
 		n.LastQueryStatus = status
+		return
+	}
+	if n.NotFoundStreakAt == 0 {
+		n.NotFoundStreakAt = nowSec
+	}
+	n.NotFoundStreak++
+	n.LastQueryStatus = status
+	const missingPollsToDelete = 3
+	const missingSecondsToDelete = 3
+	if n.NotFoundStreak >= missingPollsToDelete && nowSec-n.NotFoundStreakAt >= missingSecondsToDelete {
+		n.State = StateDeleted
 	}
 }
 
@@ -1145,6 +1175,8 @@ type diskNode struct {
 	StoppedAt          int64       `json:"stoppedAt,omitempty"`
 	SickAt             int64       `json:"sickAt,omitempty"`
 	MissingAt          int64       `json:"missingAt,omitempty"`
+	NotFoundStreak     int         `json:"notFoundStreak,omitempty"`
+	NotFoundStreakAt   int64       `json:"notFoundStreakAt,omitempty"`
 	ProgressAnchorAt   int64       `json:"progressAnchorAt,omitempty"`
 	ProgressReportedAt int64       `json:"progressReportedAt,omitempty"`
 	ProgressPercent    *int        `json:"progressPercent,omitempty"`
@@ -1216,6 +1248,8 @@ func toDiskNode(n *Node) *diskNode {
 		StoppedAt:          n.StoppedAt,
 		SickAt:             n.SickAt,
 		MissingAt:          n.MissingAt,
+		NotFoundStreak:     n.NotFoundStreak,
+		NotFoundStreakAt:   n.NotFoundStreakAt,
 		ProgressAnchorAt:   n.ProgressAnchorAt,
 		ProgressReportedAt: n.ProgressReportedAt,
 		ProgressPercent:    n.ProgressPercent,
@@ -1245,6 +1279,8 @@ func restoreNodeLocked(s *Sheet, d *diskNode, parent *Node) *Node {
 		StoppedAt:          d.StoppedAt,
 		SickAt:             d.SickAt,
 		MissingAt:          d.MissingAt,
+		NotFoundStreak:     d.NotFoundStreak,
+		NotFoundStreakAt:   d.NotFoundStreakAt,
 		ProgressAnchorAt:   d.ProgressAnchorAt,
 		ProgressReportedAt: d.ProgressReportedAt,
 		ProgressPercent:    d.ProgressPercent,

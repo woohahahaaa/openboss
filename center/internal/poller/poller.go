@@ -45,6 +45,9 @@ type PollerCfg struct {
 	// package): while it reports false the poller skips poll cycles and
 	// reminder evaluation entirely. nil means monitoring is always on.
 	MonitorEnabled func() bool
+	// NowSec returns the current time in unix seconds. Defaults to time.Now when
+	// nil; tests inject a fixed clock so not_found debounce is deterministic.
+	NowSec func() int64
 }
 
 // SheetAPI is the narrow view the Poller needs on the activity sheet.
@@ -67,7 +70,9 @@ type SheetAPI interface {
 	UpsertActive(id string, ancestors []string, now int64) *sheet.Node
 	// MarkPollResult records the outcome of the most recent poll for a node.
 	// ok=true clears the failure counter; ok=false increments it and stores status.
-	MarkPollResult(id, status string, ok bool)
+	// nowSec is the unix-seconds timestamp of the poll (used to debounce the
+	// not_found streak before marking a session deleted).
+	MarkPollResult(id, status string, ok bool, nowSec int64)
 	// MarkArchived marks a node whose eye reports it as archived.
 	MarkArchived(id string)
 	MarkInactivityError(id string)
@@ -112,6 +117,16 @@ type Enqueuer interface {
 // Pass nil to silence the poller.
 type Logger func(format string, args ...interface{})
 
+// NowSec returns the current wall-clock time in unix seconds. Default to
+// time.Now; tests inject a fixed clock via PollerCfg.NowSec. Tolerates an
+// uninitialized field (hand-constructed Poller literals in tests).
+func (p *Poller) NowSec() int64 {
+	if p.nowSec != nil {
+		return p.nowSec()
+	}
+	return time.Now().Unix()
+}
+
 // DecisionRecorder is the optional hook that records each system decision
 // into the unified debug log. agent is the caller label (e.g. "opencode"),
 // sessionID may be empty for global decisions. Implemented by the
@@ -136,6 +151,7 @@ type Poller struct {
 	overrides OverridesAPI
 	enqueuer  Enqueuer
 	cfg       PollerCfg
+	nowSec    func() int64
 	logf      Logger
 	decisions DecisionRecorder
 	activity  activitylog.Recorder
@@ -173,14 +189,17 @@ func New(s SheetAPI, b EyeAPI, cfg PollerCfg, ov OverridesAPI, eq Enqueuer, logf
 	if cfg.StopGraceMin <= 0 {
 		cfg.StopGraceMin = 5
 	}
+	if cfg.NowSec == nil {
+		cfg.NowSec = func() int64 { return time.Now().Unix() }
+	}
 	return &Poller{
-		sheet:      s,
-		eye:        b,
-		overrides:  ov,
-		enqueuer:   eq,
-		cfg:        cfg,
-		logf:       logf,
-		deadlineCh: make(chan struct{}, 1),
+		sheet:     s,
+		eye:       b,
+		overrides: ov,
+		enqueuer:  eq,
+		cfg:       cfg,
+		nowSec:    cfg.NowSec,
+		logf:      logf,
 	}
 }
 
@@ -404,14 +423,14 @@ batchLoop:
 			continue
 		}
 		if r.session == nil {
-			p.sheet.MarkPollResult(r.id, "not_found", false)
+			p.sheet.MarkPollResult(r.id, "not_found", false, p.NowSec())
 			p.recordActivity(r.id, activitylog.ActionQueryStatus, activitylog.ResultNotFound, "not found")
 			if p.decisions != nil {
 				p.decisions.AppendDecision(agentByID[r.id], r.id, "poll", "not_found")
 			}
 			continue
 		}
-		p.sheet.MarkPollResult(r.id, "ok", true)
+		p.sheet.MarkPollResult(r.id, "ok", true, p.NowSec())
 		p.recordActivity(r.id, activitylog.ActionQueryStatus, activitylog.ResultSuccess, "")
 		if p.decisions != nil {
 			p.decisions.AppendDecision(agentByID[r.id], r.id, "poll", "ok")
