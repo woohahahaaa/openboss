@@ -1861,17 +1861,15 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 	if sessionID == "" || c == nil {
 		return false
 	}
-	// Pairing is disabled for this agent: the session is treated as always
-	// freshly-unpaired. Only the minimal routing attribution (which agent
-	// reported the session) is recorded — never a paired eye, never a last
-	// pair, never an observation-history entry. The event is accepted so
-	// normal activity handling proceeds; delivery uses agent attribution.
-	if !s.pairingEnabledFor(c.agent) {
-		s.pairedEyeMu.Lock()
-		s.setSessionAgentLocked(sessionID, c.agent)
-		s.pairedEyeMu.Unlock()
-		return true
-	}
+	// The last-communication record IS the pairing: every observation
+	// refreshes which eye last served the session, for every agent — the
+	// UI's per-eye session lists and the paired status read exactly this.
+	// Pair-mode OFF (PairingEnabled) changes ROUTING only: resolveSendTarget
+	// routes by the attributed agent and never requires the record. It must
+	// not erase the records, or the UI loses its session lists entirely.
+	s.pairedEyeMu.Lock()
+	s.setSessionAgentLocked(sessionID, c.agent)
+	s.pairedEyeMu.Unlock()
 	now := s.now()
 	s.pairedEyeMu.Lock()
 	state := s.pairedEyeStates[sessionID]

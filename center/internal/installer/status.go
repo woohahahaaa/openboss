@@ -16,6 +16,7 @@ import (
 //	jsonSet        → target JSON holds the dotted key
 //	append         → target contains the marker
 //	blockReplace   → target contains the start marker
+//	fetchAgentMd   → target contains the start marker
 //	blockRemove    → target is missing or no longer contains the markers
 func CheckOpsApplied(ops []OpExec) []bool {
 	out := make([]bool, len(ops))
@@ -51,7 +52,7 @@ func checkOpApplied(op OpExec) bool {
 			return false
 		}
 		return strings.Contains(string(data), op.Marker)
-	case "blockReplace":
+	case "blockReplace", "fetchAgentMd":
 		data, err := os.ReadFile(op.PathAbs)
 		if err != nil {
 			return false

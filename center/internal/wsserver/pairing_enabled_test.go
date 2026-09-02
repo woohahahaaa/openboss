@@ -7,11 +7,11 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/protocol"
 )
 
-// TestPairingDisabled_observationDoesNotPair asserts that with PairingEnabled
-// reporting false for an agent, observe() keeps the observation (so routing
-// can still fall back to the attributed agent) but never claims a pairing:
-// no sessionPairedEye entry and no pairedSessionIDs.
-func TestPairingDisabled_observationDoesNotPair(t *testing.T) {
+// TestPairingDisabled_observationStillRecords asserts that with PairingEnabled
+// reporting false for an agent, observe() still records the last-communication
+// pairing (the UI's per-eye session lists read it) while ROUTING ignores the
+// record: sends go by the attributed agent, never gated on the pair.
+func TestPairingDisabled_observationStillRecords(t *testing.T) {
 	now := time.Unix(100, 0)
 	active := make(chan string, 2)
 	s := New(Config{
@@ -33,18 +33,24 @@ func TestPairingDisabled_observationDoesNotPair(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("OnActive not fired for pairing-disabled agent")
 	}
-	// Pairing-disabled: no claimed pair.
-	if got := s.getPairedEye("S1"); got != nil {
-		t.Fatalf("paired eye = %v, want nil when pairing disabled", got)
+	// The last-communication record IS the pairing: the observation claims.
+	if got := s.getPairedEye("S1"); got != eye {
+		t.Fatalf("paired eye = %v, want the observing eye (record kept)", got)
 	}
-	// Observation is retained for fallback routing.
-	if state := s.recordedPairedEye("S1"); state != nil {
-		t.Fatalf("recorded paired eye = %v, want nil when pairing disabled", state)
+	// The per-eye session list the UI reads must expose the session.
+	summaries := s.PairedSessionsForAgent("opencode")
+	found := false
+	for _, item := range summaries {
+		for _, id := range item.SessionIDs {
+			if id == "S1" {
+				found = true
+			}
+		}
 	}
-	if shot := summaryByEyeIDUnsafe(s.PairedSessionsForAgent("opencode")); shot {
-		t.Fatalf("PairedSessionsForAgent should expose no pairing when disabled")
+	if !found {
+		t.Fatalf("PairedSessionsForAgent lost S1 — UI session list would be empty")
 	}
-	// Minimal routing attribution is kept so delivery can still find an eye.
+	// Routing attribution is kept so delivery can always find an eye.
 	if got := s.sessionAgentFor("S1"); got != "opencode" {
 		t.Fatalf("sessionAgent = %q, want opencode (attribution kept)", got)
 	}

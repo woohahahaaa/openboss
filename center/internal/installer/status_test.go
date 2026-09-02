@@ -42,6 +42,8 @@ func TestCheckOpsApplied(t *testing.T) {
 		{Op: "blockReplace", PathAbs: existing, StartMarker: "<!-- s -->"},
 		{Op: "blockRemove", PathAbs: withBlock, StartMarker: "<!-- s -->", EndMarker: "<!-- e -->"},
 		{Op: "blockRemove", PathAbs: removed, StartMarker: "<!-- s -->", EndMarker: "<!-- e -->"},
+		{Op: "fetchAgentMd", PathAbs: withBlock, StartMarker: "<!-- s -->", EndMarker: "<!-- e -->"},
+		{Op: "fetchAgentMd", PathAbs: existing, StartMarker: "<!-- s -->", EndMarker: "<!-- e -->"},
 	}
 	got := CheckOpsApplied(ops)
 	want := []bool{
@@ -59,6 +61,8 @@ func TestCheckOpsApplied(t *testing.T) {
 		false, // blockReplace no marker
 		false, // blockRemove still contains markers → not done
 		true,  // blockRemove target missing → done
+		true,  // fetchAgentMd start marker present
+		false, // fetchAgentMd no marker
 	}
 	if len(got) != len(want) {
 		t.Fatalf("len=%d want %d", len(got), len(want))
