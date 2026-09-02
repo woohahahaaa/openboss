@@ -240,7 +240,15 @@ func Apply(plan InstallPlan) error {
 // be regular files. The mode is enforced via os.Chmod because
 // O_CREATE only applies the mode on file creation — pre-existing
 // destinations would otherwise keep their old mode.
+//
+// The source's own permission bits are OR-ed in when the source is
+// executable: plugin binaries (bin/openboss-EYE.js) are executed
+// DIRECTLY by host hook runners, so a redeploy that strips the exec
+// bit silently breaks every hook with "permission denied" (exit 126).
 func copyFile(src, dst string, mode os.FileMode) error {
+	if info, err := os.Stat(src); err == nil && info.Mode().Perm()&0o111 != 0 {
+		mode |= info.Mode().Perm() & 0o111
+	}
 	in, err := os.Open(src) // #nosec G304 -- paths are validated by the caller
 	if err != nil {
 		return err

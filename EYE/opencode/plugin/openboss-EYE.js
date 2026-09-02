@@ -52,6 +52,7 @@ import { readFileSync as readFileSync6 } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join as join4 } from "node:path";
 import { homedir as homedir4 } from "node:os";
+import { tool } from "@opencode-ai/plugin";
 
 // src/disposable.ts
 class DisposeBag {
@@ -2369,7 +2370,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.4";
+var EYE_VERSION = "0.1.5";
 
 // src/openboss-EYE.ts
 var DEFAULT_CENTER_PORT = 18799;
@@ -2431,7 +2432,12 @@ async function OpenBossEyePlugin(input) {
   const guideDir = entryDirOf(import.meta.url);
   const bossTool = {
     description: resolveToolGuide(guideDir),
-    args: {},
+    args: {
+      action: tool.schema.enum(["stop", "progress", "quiet"]).optional(),
+      minutes: tool.schema.number().int().min(1).max(1440).optional(),
+      progressPercent: tool.schema.number().min(0).max(100).optional(),
+      remainingSeconds: tool.schema.number().min(0).optional()
+    },
     async execute(rawArgs, ctx) {
       const result = await executeBossUnified(rawArgs, {
         send,

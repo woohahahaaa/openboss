@@ -1645,6 +1645,12 @@ func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessL
 		// the event so the sheet does not depend on the poller for it.
 		sh.UpdateSessionModel(p.SessionID, p.Model)
 	}
+	if p.SessionName != "" {
+		// Session title rides the same activity frames (eyes resolve and
+		// cache it per session); refresh here so the displayed name does
+		// not depend solely on the hook path.
+		sh.UpdateSessionName(p.SessionID, p.SessionName)
+	}
 	recordSessionActivity(sessLog, sh, reminderLimit, p.SessionID, action, detail)
 }
 

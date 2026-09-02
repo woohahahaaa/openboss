@@ -16,6 +16,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { createOpencodeClient, type OpencodeClient, type Project } from "@opencode-ai/sdk";
+import { tool } from "@opencode-ai/plugin";
 
 import { DisposeBag } from "./disposable.js";
 import { makeEventHook, makeReminderTracker } from "./events.js";
@@ -132,11 +133,20 @@ export default async function OpenBossEyePlugin(
   const guideDir = entryDirOf(import.meta.url);
   const bossTool = {
     description: resolveToolGuide(guideDir),
-    // NOTE: args must stay the empty pass-through (same as the pre-merge
-    // tools). A JSON-schema object here breaks opencode's arg plumbing and
-    // the tool receives {} — the runtime parse in executeBossUnified enforces
-    // the real contract anyway, and the description teaches it.
-    args: {},
+    // args must be a ZodRawShape (opencode's plugin contract): the host turns
+    // it into the tool schema shown to the model and drops anything the
+    // schema does not declare. The old empty pass-through made the host
+    // advertise a zero-argument tool, so every action/minutes argument was
+    // stripped before execute and the unified dispatcher only ever saw {}.
+    // Per-action mutual exclusion (stop takes no extra args, progress
+    // rejects minutes, quiet rejects progress fields) stays in
+    // executeBossUnified, which owns the contract and the error messages.
+    args: {
+      action: tool.schema.enum(["stop", "progress", "quiet"]).optional(),
+      minutes: tool.schema.number().int().min(1).max(1440).optional(),
+      progressPercent: tool.schema.number().min(0).max(100).optional(),
+      remainingSeconds: tool.schema.number().min(0).optional(),
+    },
     async execute(rawArgs: BossArgs, ctx: BossToolContext) {
       const result = await executeBossUnified(rawArgs, {
         send,
