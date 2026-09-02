@@ -54,7 +54,7 @@ export interface InstallAgentModalProps {
  * - 安装到远程: manual flow — the same step table, a bundle download, and a
  *   "安装成功 / 没有成功" confirmation that records the agent.
  */
-export function InstallAgentModal({ onInstalled, onClose }: InstallAgentModalProps) {
+export function InstallAgentModal({ onInstalled, onClose, initialAgent }: InstallAgentModalProps) {
     const { push } = useNotifications();
     const [catalog, setCatalog] = useState<AgentCatalogEntry[] | null>(null);
     // agent → status (fetched once per agent, cached across step views).

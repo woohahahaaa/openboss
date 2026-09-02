@@ -41,7 +41,6 @@ let backendChild = null;
 let backendOurs = false;
 let backendStartAttempted = false;
 let shuttingDown = false;
-let quitConfirmed = false;
 
 function log(prefix, msg) {
   try {
@@ -309,10 +308,15 @@ function proxyUpgrade(req, socket, head) {
   }
   // Rebuild the raw upgrade request verbatim (headers stay exactly as the
   // renderer sent them; the backend accepted the same Host when Vite proxied
-  // with changeOrigin:false) and tunnel the socket.
+  // with changeOrigin:false) and tunnel the socket. req.rawHeaders is a flat
+  // [name, value, name, value, ...] array, so pair entries up first.
+  const pairs = [];
+  for (let i = 0; i + 1 < req.rawHeaders.length; i += 2) {
+    pairs.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+  }
   const raw =
     `${req.method} ${req.url} HTTP/${req.httpVersion}\r\n` +
-    req.rawHeaders.map((h) => h).join('\r\n') +
+    pairs.join('\r\n') +
     '\r\n\r\n';
   const tun = net.connect(backendPort, '127.0.0.1', () => {
     tun.write(raw);
@@ -400,19 +404,22 @@ function createWindow() {
 function createTray() {
   let icon = null;
   if (fs.existsSync(TRAY_ICON)) {
-    icon = nativeImage.createFromPath(TRAY_ICON);
+    const base = nativeImage.createFromPath(TRAY_ICON);
     if (fs.existsSync(TRAY_ICON2X)) {
-      icon = nativeImage.createFromPath(TRAY_ICON).addRepresentation({
+      base.addRepresentation({
         scaleFactor: 2.0,
         dataURL: nativeImage.createFromPath(TRAY_ICON2X).toDataURL(),
       });
     }
+    icon = base;
   }
   if (!icon || icon.isEmpty()) {
     // fall back to the app icon in the tray so the app always has a
     // status-bar presence even if the template png is missing.
-    icon = nativeImage.createFromPath(path.join(APP_DIR, 'resources', 'appIcon.png')).resize({ width: 18, height: 18 });
+    const img = nativeImage.createFromPath(path.join(APP_DIR, 'resources', 'appIcon.png'));
+    if (!img.isEmpty()) icon = img.resize({ width: 18, height: 18 });
   }
+  if (!icon || icon.isEmpty()) return; // no icon at all: skip the tray
   tray = new Tray(icon);
   tray.setToolTip(APP_NAME);
   const menu = Menu.buildFromTemplate([
@@ -461,12 +468,7 @@ app.on('window-all-closed', () => {
   // Keep the app alive in the tray; quitting is explicit.
 });
 
-app.on('before-quit', (e) => {
-  if (!quitConfirmed && !shuttingDown) {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      // Cmd+Q: fully quit, do not just hide.
-    }
-  }
+app.on('before-quit', () => {
   shuttingDown = true;
   stopBackend();
 });

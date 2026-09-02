@@ -80,4 +80,53 @@ if (!outDir) {
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, 'trayTemplate.png'), png(16, drawCircle(16)));
 fs.writeFileSync(path.join(outDir, 'trayTemplate@2x.png'), png(32, drawCircle(32)));
+fs.writeFileSync(path.join(outDir, 'appIcon.png'), png(512, drawAppIcon(512)));
 console.log('tray icons written to ' + outDir);
+
+// Rounded-square app-icon fallback (used when no project logo is available):
+// dark blue rounded square with a lighter blue dot in the middle.
+function drawAppIcon(size) {
+  const rgba = Buffer.alloc(size * size * 4);
+  const radius = size * 0.22;
+  const pad = size * 0.08;
+  const cx = size / 2;
+  const cy = size / 2;
+  const d = size * 0.28;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = (y * size + x) * 4;
+      // inside rounded rect?
+      let inRect = true;
+      const rx = Math.min(Math.max(x, pad + radius), size - pad - radius);
+      const ry = Math.min(Math.max(y, pad + radius), size - pad - radius);
+      if (x < pad || x >= size - pad || y < pad || y >= size - pad) {
+        inRect = false;
+      } else if (x < pad + radius && y < pad + radius) {
+        inRect = Math.hypot(x - (pad + radius), y - (pad + radius)) <= radius;
+      } else if (x >= size - pad - radius && y < pad + radius) {
+        inRect = Math.hypot(x - (size - pad - radius), y - (pad + radius)) <= radius;
+      } else if (x < pad + radius && y >= size - pad - radius) {
+        inRect = Math.hypot(x - (pad + radius), y - (size - pad - radius)) <= radius;
+      } else if (x >= size - pad - radius && y >= size - pad - radius) {
+        inRect = Math.hypot(x - (size - pad - radius), y - (size - pad - radius)) <= radius;
+      }
+      if (inRect) {
+        // dot
+        const inDot = Math.hypot(x - cx, y - cy) <= d / 2;
+        if (inDot) {
+          rgba[i] = 96;
+          rgba[i + 1] = 165;
+          rgba[i + 2] = 250;
+        } else {
+          rgba[i] = 29;
+          rgba[i + 1] = 36;
+          rgba[i + 2] = 58;
+        }
+        rgba[i + 3] = 255;
+      } else {
+        rgba[i + 3] = 0;
+      }
+    }
+  }
+  return rgba;
+}

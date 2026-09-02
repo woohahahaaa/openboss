@@ -123,7 +123,7 @@ APPROOT="$APP/Contents/Resources/app"
 mkdir -p "$APPROOT/dist" "$APPROOT/bin" "$APPROOT/resources"
 
 cp "$ELEC_DIR/main.js" "$ELEC_DIR/package.json" "$APPROOT/"
-cp "$ROOT/web/dist/." "$APPROOT/dist/"
+cp -R "$ROOT/web/dist"/. "$APPROOT/dist/"
 cp "$ROOT/bin/boss" "$APPROOT/bin/boss"
 chmod +x "$APPROOT/bin/boss"
 
