@@ -52,7 +52,6 @@ import { readFileSync as readFileSync6 } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join as join4 } from "node:path";
 import { homedir as homedir4 } from "node:os";
-import { tool } from "@opencode-ai/plugin";
 
 // src/disposable.ts
 class DisposeBag {
@@ -2433,10 +2432,28 @@ async function OpenBossEyePlugin(input) {
   const bossTool = {
     description: resolveToolGuide(guideDir),
     args: {
-      action: tool.schema.enum(["stop", "progress", "quiet"]).optional(),
-      minutes: tool.schema.number().int().min(1).max(1440).optional(),
-      progressPercent: tool.schema.number().min(0).max(100).optional(),
-      remainingSeconds: tool.schema.number().min(0).optional()
+      action: {
+        type: "string",
+        enum: ["stop", "progress", "quiet"],
+        description: 'What to do: "stop" ends monitoring for this session, "progress" reports task progress, "quiet" changes the quiet threshold.'
+      },
+      minutes: {
+        type: "integer",
+        minimum: 1,
+        maximum: 1440,
+        description: 'quiet: minutes for the quiet threshold (required for action "quiet").'
+      },
+      progressPercent: {
+        type: "number",
+        minimum: 0,
+        maximum: 100,
+        description: "progress: completion estimate 0..100."
+      },
+      remainingSeconds: {
+        type: "number",
+        minimum: 0,
+        description: "progress: estimated seconds remaining."
+      }
     },
     async execute(rawArgs, ctx) {
       const result = await executeBossUnified(rawArgs, {

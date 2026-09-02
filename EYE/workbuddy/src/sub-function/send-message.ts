@@ -59,6 +59,17 @@ export async function sendMessage(
       if (!accepted && isReminder) reminderTracker.clear(input.sessionID, input.sessionID);
     } catch (err) {
       if (isReminder) reminderTracker.clear(input.sessionID, input.sessionID);
+      // The gateway answers 429 RATE_LIMITED when the conversation's agent
+      // host is gone (the app no longer has a live worker for it) as well as
+      // under burst throttling — surface the actionable reason, not the raw
+      // status line.
+      const raw = errorMessage(err);
+      if (raw.includes("RATE_LIMITED") || raw.includes("429")) {
+        return {
+          status: "error",
+          error: "WorkBuddy 网关拒绝投递（429）：该会话的运行宿主可能已退出，请在 WorkBuddy 里打开该会话随便发一条消息唤醒后重试",
+        };
+      }
       throw err;
     }
     return { status: "ok", value: { accepted: true } };

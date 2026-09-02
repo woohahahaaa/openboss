@@ -16,7 +16,6 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { createOpencodeClient, type OpencodeClient, type Project } from "@opencode-ai/sdk";
-import { tool } from "@opencode-ai/plugin";
 
 import { DisposeBag } from "./disposable.js";
 import { makeEventHook, makeReminderTracker } from "./events.js";
@@ -133,19 +132,40 @@ export default async function OpenBossEyePlugin(
   const guideDir = entryDirOf(import.meta.url);
   const bossTool = {
     description: resolveToolGuide(guideDir),
-    // args must be a ZodRawShape (opencode's plugin contract): the host turns
-    // it into the tool schema shown to the model and drops anything the
-    // schema does not declare. The old empty pass-through made the host
-    // advertise a zero-argument tool, so every action/minutes argument was
-    // stripped before execute and the unified dispatcher only ever saw {}.
-    // Per-action mutual exclusion (stop takes no extra args, progress
-    // rejects minutes, quiet rejects progress fields) stays in
-    // executeBossUnified, which owns the contract and the error messages.
+    // args must be PLAIN JSON-schema objects (like the proven-working
+    // worename plugin): the host reads this record to build the tool schema
+    // shown to the model and drops anything it cannot interpret. Zod objects
+    // built from the eye's BUNDLED @opencode-ai/plugin copy are a different
+    // zod instance than the host's — the host fails to introspect them,
+    // advertises a zero-argument tool, and every action/minutes argument was
+    // stripped before execute (the dispatcher only ever saw {}). Per-action
+    // mutual exclusion (stop takes no extra args, progress rejects minutes,
+    // quiet rejects progress fields) stays in executeBossUnified, which owns
+    // the contract and the error messages.
     args: {
-      action: tool.schema.enum(["stop", "progress", "quiet"]).optional(),
-      minutes: tool.schema.number().int().min(1).max(1440).optional(),
-      progressPercent: tool.schema.number().min(0).max(100).optional(),
-      remainingSeconds: tool.schema.number().min(0).optional(),
+      action: {
+        type: "string",
+        enum: ["stop", "progress", "quiet"],
+        description:
+          'What to do: "stop" ends monitoring for this session, "progress" reports task progress, "quiet" changes the quiet threshold.',
+      },
+      minutes: {
+        type: "integer",
+        minimum: 1,
+        maximum: 1440,
+        description: 'quiet: minutes for the quiet threshold (required for action "quiet").',
+      },
+      progressPercent: {
+        type: "number",
+        minimum: 0,
+        maximum: 100,
+        description: 'progress: completion estimate 0..100.',
+      },
+      remainingSeconds: {
+        type: "number",
+        minimum: 0,
+        description: "progress: estimated seconds remaining.",
+      },
     },
     async execute(rawArgs: BossArgs, ctx: BossToolContext) {
       const result = await executeBossUnified(rawArgs, {
