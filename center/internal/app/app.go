@@ -1010,7 +1010,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		var removed int
 		if req.All {
 			// all=true: evict the entire sheet, not just finished sessions.
-			removed = sh.RemoveAll()
+			// Scoped to the requested agent (empty agent = every agent).
+			removed = sh.RemoveAllFor(req.Agent)
 		} else {
 			removed = sh.RemoveFinished(req.Agent)
 		}

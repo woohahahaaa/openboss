@@ -476,6 +476,12 @@
     flex-shrink: 0;
     transition: background 120ms ease, color 120ms ease;
 }
+.wg-purge-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+}
 .wg-purge-btn:hover {
     background: var(--sidebar-accent);
     color: var(--foreground);
@@ -2213,6 +2219,16 @@
     display: flex;
     justify-content: flex-end;
     gap: 8px;
+    align-items: center;
+}
+/* Green success tip shown left of the install/uninstall button after a
+   successful run; the button stays clickable (re-run clears the tip). */
+.wg-ig-result-tip.ok {
+    color: oklch(0.65 0.15 150);
+    font-size: 13px;
+    font-weight: 600;
+    margin-right: 12px;
+    white-space: nowrap;
 }
 .wg-ig-none {
     color: var(--muted-foreground);
@@ -2264,11 +2280,60 @@
     gap: 10px;
     font-size: 13px;
 }
-.wg-chatgpt-hooks-summary {
-    margin-top: 4px;
+.wg-chatgpt-hooks-note {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--warning);
     font-size: 12px;
+    text-align: left;
+    padding: 8px 10px;
+    border: 1px solid var(--warning);
+    border-radius: 6px;
+    background: color-mix(in oklab, var(--warning) 8%, transparent);
+}
+.wg-chatgpt-hooks-note-mark {
+    flex-shrink: 0;
+    color: var(--warning);
+}
+.wg-chatgpt-hooks-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font-size: 12px;
+}
+.wg-chatgpt-hooks-status .ok {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: oklch(0.75 0.12 150);
+}
+.wg-chatgpt-hooks-status .warn {
+    color: var(--warning);
+}
+.wg-chatgpt-hooks-actions {
+    align-items: center;
+    gap: 12px;
+}
+.wg-chatgpt-hooks-actions-buttons {
+    display: flex;
+    gap: 8px;
+    margin-left: auto;
+}
+.wg-chatgpt-hooks-preview-toggle {
+    align-self: flex-end;
+    background: none;
+    border: 1px dashed var(--border);
     color: var(--muted-foreground);
-    text-align: right;
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: 11px;
+    cursor: pointer;
+}
+.wg-chatgpt-hooks-preview-toggle:hover {
+    color: var(--foreground);
+    border-color: var(--muted-foreground);
 }
 .wg-chatgpt-hooks p {
     margin: 0;

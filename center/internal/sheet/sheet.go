@@ -1109,8 +1109,11 @@ func (s *Sheet) removeLocked(n *Node) {
 }
 
 // RemoveFinished evicts every node belonging to the given agent whose state is
-// error, deleted, or archived, together with its subtree. Pass an empty agent
-// to purge across all agents. Returns how many nodes were removed.
+// error, deleted, or archived, together with its subtree. Stopped and
+// remind-failed sessions are never cleared: they are suspended pending
+// revival, not finished garbage, so they (and their subtrees) survive the
+// purge and are reattached at the removed node's former parent. Pass an empty
+// agent to purge across all agents. Returns how many nodes were removed.
 func (s *Sheet) RemoveFinished(agent string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1118,6 +1121,9 @@ func (s *Sheet) RemoveFinished(agent string) int {
 	var walk func(n *Node)
 	walk = func(n *Node) {
 		if n == nil {
+			return
+		}
+		if n.State == StateStopped || n.State == StateRemindFailed {
 			return
 		}
 		if (n.State == StateError || n.State == StateDeleted || n.State == StateArchived) &&
@@ -1137,10 +1143,41 @@ func (s *Sheet) RemoveFinished(agent string) int {
 		if !ok {
 			continue
 		}
+		s.hoistKeptLocked(n, n.Parent)
 		s.removeLocked(n)
 		removed++
 	}
 	return removed
+}
+
+// hoistKeptLocked detaches every stopped / remind-failed subtree found inside
+// n's subtree and reattaches it at restoreTo (nil = sheet roots) so dropping
+// n does not clear sessions the purge must keep. Caller holds s.mu.
+func (s *Sheet) hoistKeptLocked(n *Node, restoreTo *Node) {
+	var kept []*Node
+	var collect func(x *Node)
+	collect = func(x *Node) {
+		if x.State == StateStopped || x.State == StateRemindFailed {
+			kept = append(kept, x)
+			return
+		}
+		for _, c := range x.Children {
+			collect(c)
+		}
+	}
+	for _, c := range n.Children {
+		collect(c)
+	}
+	for _, k := range kept {
+		s.detachLocked(k)
+		if restoreTo != nil {
+			restoreTo.Children = append(restoreTo.Children, k)
+			k.Parent = restoreTo
+		} else {
+			s.roots = append(s.roots, k)
+			k.Parent = nil
+		}
+	}
 }
 
 // Len returns the total number of nodes on the sheet.
@@ -1304,4 +1341,53 @@ func (s *Sheet) RemoveAll() int {
 	s.roots = nil
 	s.index = make(map[string]*Node)
 	return n
+}
+
+// RemoveAllFor evicts every node belonging to the given agent from the sheet,
+// subtree and all — regardless of state. It only removes data, never touching
+// session lifecycle state. Pass an empty agent to evict the whole sheet.
+func (s *Sheet) RemoveAllFor(agent string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if agent == "" {
+		n := len(s.index)
+		s.roots = nil
+		s.index = make(map[string]*Node)
+		return n
+	}
+	var doomed []string
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		if n == nil {
+			return
+		}
+		if n.Agent == agent {
+			doomed = append(doomed, n.SessionID)
+			return
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	for _, r := range s.roots {
+		walk(r)
+	}
+	removed := 0
+	for _, id := range doomed {
+		n, ok := s.index[id]
+		if !ok {
+			continue
+		}
+		var countSub func(x *Node) int
+		countSub = func(x *Node) int {
+			n := 1
+			for _, c := range x.Children {
+				n += countSub(c)
+			}
+			return n
+		}
+		removed += countSub(n)
+		s.removeLocked(n)
+	}
+	return removed
 }

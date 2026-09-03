@@ -14,7 +14,7 @@ import { InstallAgentModal } from '@/components/modals/InstallAgentModal';
 import { NotificationsModal } from '@/components/modals/NotificationsModal';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import { ProcessSwitchConfirmModal } from '@/components/modals/ProcessSwitchConfirmModal';
-import { Broom } from 'lucide-react';
+import { Broom, Skull } from 'lucide-react';
 import { fetchConfig } from '@/lib/api';
 import {
     useFrozenCenterState,
@@ -246,6 +246,21 @@ const handleSelectAgent = (info: AgentInfo) => {
         refresh();
     };
 
+    const handleClearAllSessions = async () => {
+        const response = await fetch('/api/session/purge', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agent: selection?.agent ?? '', all: true }),
+        });
+        if (!response.ok) {
+            push({ text: '清空失败', kind: 'error' });
+            return;
+        }
+        const result = (await response.json()) as { removed: number };
+        push({ text: `已清空 ${result.removed} 个 session`, kind: 'success' });
+        refresh();
+    };
+
     // First-run empty state: the user has not added or connected any agent
     // AND has never completed an install on this device. The whole screen is
     // a plain background with a centered install wizard, and the sidebar's
@@ -406,15 +421,26 @@ const handleSelectAgent = (info: AgentInfo) => {
                             </span>
                         ) : null}
                     </span>
-                    <button
-                        type="button"
-                        className="wg-purge-btn wg-mobile-hidden"
-                        aria-label="清除 error / deleted / archived session"
-                        title="清除 error / deleted / archived session"
-                        onClick={() => void handlePurgeSessions()}
-                    >
-                        <Broom size={15} strokeWidth={2} />
-                    </button>
+                    <span className="wg-purge-group wg-mobile-hidden">
+                        <button
+                            type="button"
+                            className="wg-purge-btn"
+                            aria-label="清除 error / deleted / archived session"
+                            title="清除 error / deleted / archived session"
+                            onClick={() => void handlePurgeSessions()}
+                        >
+                            <Broom size={15} strokeWidth={2} />
+                        </button>
+                        <button
+                            type="button"
+                            className="wg-purge-btn"
+                            aria-label="清空该 Agent 的全部 session"
+                            title="清空该 Agent 的全部 session（仅清空数据，不改动状态）"
+                            onClick={() => void handleClearAllSessions()}
+                        >
+                            <Skull size={15} strokeWidth={2} />
+                        </button>
+                    </span>
                 </div>
                 <SessionTree
                     flat={flat}

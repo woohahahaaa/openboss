@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -537,5 +538,78 @@ func TestAppendDecision_wireShape(t *testing.T) {
 	}
 	if got["class"] != ClassWatchdog || got["kind"] != KindWatchdog || got["type"] != TypeWatchdogRemind {
 		t.Errorf("unexpected class/kind/type: %v", got)
+	}
+	ts, ok := got["ts"].(float64)
+	if !ok || ts <= 0 {
+		t.Errorf("watchdog ts = %v, want a real Unix-millisecond timestamp (regression: AppendDecision used to omit TS)", got["ts"])
+	}
+}
+
+// TestCommitFillsMissingTimestamp pins the zero-timestamp guard: an event
+// appended without a TS must be stamped with the current time so the UI never
+// renders a bogus 1970 epoch time (08:00 in UTC+8) for it.
+func TestCommitFillsMissingTimestamp(t *testing.T) {
+	l := New("")
+	l.AppendDecision("opencode", "S1", "poll", "ok")
+	l.Append(DebugEvent{Type: TypeSessionActiveUser, Event: "event.active"})
+	events := l.List(0)
+	if len(events) != 2 {
+		t.Fatalf("events = %+v, want 2", events)
+	}
+	for _, e := range events {
+		if e.TS <= 0 {
+			t.Errorf("event ts = %d, want filled by commit", e.TS)
+		}
+	}
+}
+
+// TestConcurrentCommitsKeepStrictIDOrder pins the commit ordering guarantee:
+// ID assignment, disk persistence, and the live broadcast all happen under
+// one lock, so concurrent commits can never surface out of order. A swapped
+// pair previously reached the UI stream and its "ids reset" guard wiped the
+// whole console buffer.
+func TestConcurrentCommitsKeepStrictIDOrder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "debug.log.jsonl")
+	l := New(path)
+	var wg sync.WaitGroup
+	for i := 0; i < 40; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			l.Append(DebugEvent{Type: TypeSessionActiveUser, Event: "event.active"})
+			l.AppendDecision("agent", "S1", "poll", fmt.Sprintf("t%d", i))
+		}(i)
+	}
+	wg.Wait()
+
+	events := l.List(0)
+	if len(events) != 80 {
+		t.Fatalf("events = %d, want 80", len(events))
+	}
+	// List is newest-first: ids must be strictly descending.
+	for i := 1; i < len(events); i++ {
+		if events[i-1].ID <= events[i].ID {
+			t.Fatalf("ring ids not strictly ordered at %d: %d then %d", i, events[i-1].ID, events[i].ID)
+		}
+	}
+
+	// The on-disk order must match the ID order too (strictly ascending).
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := int64(0)
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		var e DebugEvent
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatalf("bad line: %v", err)
+		}
+		if e.ID <= prev {
+			t.Fatalf("disk ids not strictly ascending: %d then %d", prev, e.ID)
+		}
+		prev = e.ID
 	}
 }

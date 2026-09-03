@@ -76,6 +76,10 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     const [stepAgent, setStepAgent] = useState<string | null>(null);
     // Agent currently shown in the uninstall residual view; null = list view.
     const [uninstallAgent, setUninstallAgent] = useState<string | null>(null);
+    // Set right after a successful install so the step view shows a green
+    // "安装成功" banner instead of the install button. Cleared when the user
+    // leaves the step view (back) or closes the modal.
+    const [installedAgent, setInstalledAgent] = useState<string | null>(null);
     // True while the step view is the remote/manual flow.
     const [stepManual, setStepManual] = useState(false);
     // agent → "confirming" while the 安装成功/没有成功 dialog is up.
@@ -109,9 +113,18 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     const openSteps = async (agent: string, manual: boolean) => {
         setStepManual(manual);
         setStepAgent(agent);
+        setInstalledAgent(null);
+        // Drop the cached scan so the table re-runs the per-row loading
+        // spinners before showing fresh status.
+        setLocalState((prev) => {
+            const next = { ...prev };
+            delete next[agent];
+            return next;
+        });
         const status = await fetchAgentStatus(agent);
         if (!status) {
             push({ text: `无法读取 ${agent} 的安装步骤`, kind: 'error' });
+            setStepAgent(null);
             return;
         }
         setLocalState((prev) => ({ ...prev, [agent]: status }));
@@ -120,21 +133,49 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
         }
     };
 
-    const closeSteps = () => setStepAgent(null);
+    const closeSteps = () => {
+        setStepAgent(null);
+        // An install that just finished in this session counts as done for
+        // the parent (sidebar refresh / first-run flag) only when the user
+        // actually leaves the step view; closing the whole modal also does.
+        if (installedAgent) {
+            onInstalled(installedAgent);
+            setInstalledAgent(null);
+        }
+    };
     const closeUninstall = () => setUninstallAgent(null);
 
     const runInstall = async (agent: string) => {
         setBusy(agent);
+        // 重新安装开始后隐藏上一次的成功提示（按钮仍可点击）。
+        setInstalledAgent(null);
         const res = await installPlugin(agent, 'auto');
         setBusy(null);
         if (res.ok) {
             if (agent === 'chatgpt' && res.hookAuthorizationRequired) {
                 push({ text: 'ChatGPT 插件文件已安装，请单独审核并授权 hooks', kind: 'success' });
+                // Hook 授权在 ChatGPT 里是独立步骤；不进入"安装成功"态。
+                setInstalledAgent(null);
                 return;
             }
             await addAgentToRegistry(agent);
             localStorage.setItem(INSTALL_FLAG_KEY, 'true');
-            onInstalled(agent);
+            // 不立即关闭弹窗：停留当前页显示绿色"安装成功"，并把每行状态
+            // 标为已安装（刚装完 = 全部步骤完成）。真正关闭或返回列表时
+            // closeSteps 会补发 onInstalled 通知父级刷新。
+            setInstalledAgent(agent);
+            setLocalState((prev) => {
+                const cur = prev[agent];
+                if (!cur) return prev;
+                return {
+                    ...prev,
+                    [agent]: {
+                        ...cur,
+                        installed: true,
+                        steps: cur.steps.map((s) => ({ ...s, done: true })),
+                    },
+                };
+            });
         }
         push({ text: res.ok ? `${agent} 插件安装成功` : `${agent} 安装失败：${res.message}`, kind: res.ok ? 'success' : 'error' });
     };
@@ -282,14 +323,19 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                                 </div>
                             </>
                         ) : (
-                            <Button
-                                size="sm"
-                                variant="primary"
-                                disabled={busy === stepAgent}
-                                onClick={() => void runInstall(stepAgent)}
-                            >
-                                {busy === stepAgent ? '安装中…' : agentButtonLabel(stepAgent)}
-                            </Button>
+                            <>
+                                {installedAgent === stepAgent && (
+                                    <span className="wg-ig-result-tip ok">安装成功</span>
+                                )}
+                                <Button
+                                    size="sm"
+                                    variant="primary"
+                                    disabled={busy === stepAgent}
+                                    onClick={() => void runInstall(stepAgent)}
+                                >
+                                    {busy === stepAgent ? '安装中…' : agentButtonLabel(stepAgent)}
+                                </Button>
+                            </>
                         )}
                     </div>
                     {stepAgent === 'chatgpt' && (
@@ -395,6 +441,10 @@ function UninstallAgentSteps({ agent }: { agent: string }) {
     const [plan, setPlan] = useState<AgentUninstallPlan | null>(null);
     const [loading, setLoading] = useState(true);
     const [uninstalling, setUninstalling] = useState(false);
+    // True right after a successful uninstall: the button stays clickable
+    // and the green "卸载成功" tip shows next to it until the user runs it
+    // again (which clears the tip and re-scans) or leaves the view.
+    const [uninstalled, setUninstalled] = useState(false);
 
     useEffect(() => {
         let cancelled = false;
@@ -413,6 +463,8 @@ function UninstallAgentSteps({ agent }: { agent: string }) {
         if (!window.confirm(`确定要卸载 ${agent} 的接管插件吗？此操作将删除已安装的文件并恢复配置。`)) {
             return;
         }
+        // 重新卸载开始后隐藏上一次的成功提示。
+        setUninstalled(false);
         setUninstalling(true);
         const res = await agentUninstall(agent);
         setUninstalling(false);
@@ -426,6 +478,7 @@ function UninstallAgentSteps({ agent }: { agent: string }) {
         const next = await fetchUninstallPlan(agent);
         setPlan(next);
         setLoading(false);
+        setUninstalled(res.ok);
     };
 
     const steps = plan?.steps ?? [];
@@ -491,6 +544,9 @@ function UninstallAgentSteps({ agent }: { agent: string }) {
                         </tbody>
                     </table>
                     <div className="wg-ig-actions-row">
+                        {uninstalled && (
+                            <span className="wg-ig-result-tip ok">卸载成功</span>
+                        )}
                         {hasResidual ? (
                             <Button
                                 size="sm"

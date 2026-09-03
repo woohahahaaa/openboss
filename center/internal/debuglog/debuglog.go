@@ -431,45 +431,43 @@ func watchdogTypeAndResult(kind string) (string, string) {
 }
 
 // commit assigns the next ID, writes the event to the in-memory ring, persists
-// to disk, and broadcasts to subscribers.
+// to disk, and broadcasts to subscribers — all under the same lock, so the
+// on-disk order and the live-stream order always match the ID order. A
+// missing/zero timestamp is filled with the current Unix-millisecond time so
+// no event can ever surface with a bogus 1970 epoch time (AppendDecision used
+// to omit TS, which the UI rendered as 08:00 in UTC+8).
 func (l *Log) commit(e DebugEvent) {
+	if e.TS <= 0 {
+		e.TS = time.Now().UnixMilli()
+	}
 	l.mu.Lock()
 	l.nextID++
 	e.ID = l.nextID
 	l.appendToRing(e)
-	persistLine := l.persistLocked(e)
-	l.mu.Unlock()
-
-	if persistLine != "" {
-		if err := l.writeLine(persistLine); err != nil {
-			l.compactOnError(err)
-		}
-	}
+	writeErr := l.persistAndFlushLocked(e)
+	// Non-blocking per subscriber; id order == broadcast order, so the live
+	// stream never delivers an event before an older-id one.
 	l.broadcast(e)
+	l.mu.Unlock()
+	if writeErr != nil {
+		l.compactOnError(writeErr)
+	}
 }
 
-// persistLocked returns the JSON line to write to disk for e. Caller holds
-// l.mu. Returns "" when no disk persistence is configured.
-func (l *Log) persistLocked(e DebugEvent) string {
-	if l.path == "" {
-		return ""
-	}
-	body, err := json.Marshal(e)
-	if err != nil {
-		return ""
-	}
-	return string(body) + "\n"
-}
-
-// writeLine appends one JSONL line, flushing the bufio writer. If the file
-// exceeds MaxDiskBytes after the write, compaction runs.
-func (l *Log) writeLine(line string) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.writer == nil || l.file == nil {
+// persistAndFlushLocked marshals, writes, flushes, and (over the disk cap)
+// compacts one event. Caller must hold l.mu — the persisted order must equal
+// the ID order, which is impossible when concurrent commits persist outside
+// the assignment lock (two events could land on disk / on the wire swapped).
+func (l *Log) persistAndFlushLocked(e DebugEvent) error {
+	if l.path == "" || l.writer == nil || l.file == nil {
 		return nil
 	}
-	if _, err := l.writer.WriteString(line); err != nil {
+	line, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	line = append(line, '\n')
+	if _, err := l.writer.Write(line); err != nil {
 		return err
 	}
 	if err := l.writer.Flush(); err != nil {

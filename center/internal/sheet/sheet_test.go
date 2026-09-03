@@ -548,6 +548,97 @@ func TestRemoveAll(t *testing.T) {
 	}
 }
 
+func TestRemoveFinishedKeepsStoppedAndRemindFailed(t *testing.T) {
+	s := New(5, nil)
+	// Dead agent tree whose children were stopped / remind-failed by the user.
+	s.UpsertActive("root", nil, 1000)
+	s.UpsertActive("stoppedChild", []string{"root"}, 1000)
+	s.UpsertActive("failedChild", []string{"root"}, 1000)
+	s.UpsertActive("plainChild", []string{"root"}, 1000)
+	// Standalone sessions: stopped root, remind-failed root, running root.
+	s.UpsertActive("stoppedRoot", nil, 1000)
+	s.UpsertActive("failedRoot", nil, 1000)
+	s.UpsertActive("runningRoot", nil, 1000)
+
+	s.MarkPollError("root", 2000)
+	s.Stop("stoppedChild", 2000)
+	s.MarkRemindFailed("failedChild", 2000)
+	s.Stop("stoppedRoot", 2000)
+	s.MarkRemindFailed("failedRoot", 2000)
+
+	removed := s.RemoveFinished("")
+	if removed != 1 { // only the doomed-matching root counts; subtree is dropped with it
+		t.Fatalf("removed = %d, want 1 (root)", removed)
+	}
+	// Stopped / remind-failed sessions survive, hoisted to the root level.
+	for _, id := range []string{"stoppedChild", "failedChild", "stoppedRoot", "failedRoot", "runningRoot"} {
+		if _, ok := s.Find(id); !ok {
+			t.Fatalf("%s was cleared by RemoveFinished", id)
+		}
+	}
+	// The hoisted children lost their dead parent and stand alone.
+	sc, _ := s.Find("stoppedChild")
+	if sc.Parent != nil {
+		t.Fatalf("stoppedChild still attached to removed parent: %+v", sc)
+	}
+	if _, ok := s.Find("root"); ok {
+		t.Fatal("root (error) survived RemoveFinished")
+	}
+	if _, ok := s.Find("plainChild"); ok {
+		t.Fatal("plainChild of an error parent survived RemoveFinished")
+	}
+}
+
+func TestRemoveFinishedAgentScopingKeepsStopped(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActiveFor("agentA", "aRoot", nil, 1000)
+	s.UpsertActiveFor("agentB", "bRoot", nil, 1000)
+	s.Stop("bRoot", 2000)
+	s.MarkDeleted("aRoot")
+
+	removed := s.RemoveFinished("agentA")
+	if removed != 1 {
+		t.Fatalf("removed = %d, want 1", removed)
+	}
+	if _, ok := s.Find("bRoot"); !ok {
+		t.Fatal("bRoot (stopped, other agent) was cleared")
+	}
+	if _, ok := s.Find("aRoot"); ok {
+		t.Fatal("aRoot (deleted) survived")
+	}
+}
+
+func TestRemoveAllForScopedToAgent(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActiveFor("agentA", "aRoot", nil, 1000)
+	s.UpsertActive("aChild", []string{"aRoot"}, 1000)
+	s.UpsertActiveFor("agentB", "bRoot", nil, 1000)
+	s.UpsertActive("bChild", []string{"bRoot"}, 1000)
+	// A stopped session is cleared too: RemoveAllFor drops data only.
+	s.Stop("bChild", 2000)
+
+	if got := s.RemoveAllFor("agentA"); got != 2 {
+		t.Fatalf("removed = %d, want 2 (aRoot + aChild)", got)
+	}
+	for _, id := range []string{"aRoot", "aChild"} {
+		if _, ok := s.Find(id); ok {
+			t.Fatalf("%s survived RemoveAllFor(agentA)", id)
+		}
+	}
+	for _, id := range []string{"bRoot", "bChild"} {
+		if _, ok := s.Find(id); !ok {
+			t.Fatalf("%s was cleared by RemoveAllFor(agentA)", id)
+		}
+	}
+
+	if got := s.RemoveAllFor(""); got != 2 {
+		t.Fatalf("removed(all) = %d, want 2", got)
+	}
+	if s.Len() != 0 {
+		t.Fatalf("Len = %d, want 0", s.Len())
+	}
+}
+
 func TestRemoveDropsSubtree(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("root", nil, 1000)
