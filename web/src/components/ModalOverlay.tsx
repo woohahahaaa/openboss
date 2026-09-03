@@ -10,6 +10,14 @@ export interface ModalAction {
     disabled?: boolean;
 }
 
+/** A small secondary button placed in the title bar, right side. */
+export interface HeaderAction {
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+    title?: string;
+}
+
 interface ModalOverlayProps {
     title: string;
     onClose: () => void;
@@ -19,6 +27,8 @@ interface ModalOverlayProps {
     status?: ReactNode;
     /** Persistent buttons shown in the footer (right-aligned). */
     actions?: ModalAction[];
+    /** Small buttons in the title bar, before the close button. */
+    headerActions?: HeaderAction[];
     children: ReactNode;
     closeLabel?: string;
     /** Optional back button shown at the left of the title (sub-navigation). */
@@ -39,6 +49,7 @@ export function ModalOverlay({
     size = 'default',
     status,
     actions = [],
+    headerActions = [],
     children,
     closeLabel = '关闭',
     onBack,
@@ -80,6 +91,20 @@ export function ModalOverlay({
                         </button>
                     )}
                     <h2 className="wg-modal-title">{title}</h2>
+                    <div className="wg-modal-head-actions">
+                        {headerActions.map((a, i) => (
+                            <Button
+                                key={i}
+                                size="sm"
+                                variant="default"
+                                onClick={a.onClick}
+                                disabled={a.disabled}
+                                title={a.title ?? a.label}
+                            >
+                                {a.label}
+                            </Button>
+                        ))}
+                    </div>
                     <button
                         type="button"
                         className="wg-modal-close"

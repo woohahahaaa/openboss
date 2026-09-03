@@ -814,6 +814,13 @@
     color: var(--foreground);
     background: var(--muted);
 }
+.wg-modal-head-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-right: 24px;
+    flex-shrink: 0;
+}
 .wg-modal-body {
     flex: 1;
     min-height: 0;
@@ -1946,6 +1953,10 @@
     display: flex;
     gap: 8px; /* spacing between action buttons */
 }
+/* 卸载按钮与「接管本机」拉开 3 倍间距（8px → 24px） */
+.wg-agp-uninstall {
+    margin-left: 16px;
+}
 .wg-agp-action {
     background: transparent;
     border: 1px solid var(--border);
@@ -2223,6 +2234,42 @@
     gap: 7px;
     font-weight: 650;
 }
+.wg-chatgpt-hooks-tip {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+.wg-chatgpt-hooks-toggle {
+    background: transparent;
+    border: 0;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    padding: 2px 0 0 0;
+    display: inline-flex;
+    flex-shrink: 0;
+    transition: transform 0.12s ease;
+}
+.wg-chatgpt-hooks-toggle svg {
+    transition: transform 0.12s ease;
+}
+.wg-chatgpt-hooks-toggle.open svg {
+    transform: rotate(90deg);
+}
+.wg-chatgpt-hooks-toggle:hover {
+    color: var(--foreground);
+}
+.wg-chatgpt-hooks-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    font-size: 13px;
+}
+.wg-chatgpt-hooks-summary {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--muted-foreground);
+    text-align: right;
+}
 .wg-chatgpt-hooks p {
     margin: 0;
 }
@@ -2478,6 +2525,18 @@
 }
 .wg-ig-stage.ok {
     color: oklch(0.65 0.15 150);
+}
+/* Per-row scan-in-progress state (install + uninstall step tables). */
+.wg-ig-stage.loading {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted-foreground);
+    animation: wg-pulse 1.4s ease-in-out infinite;
+}
+@keyframes wg-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
 }
 .wg-ig-detail {
     min-width: 0;

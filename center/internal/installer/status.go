@@ -26,6 +26,65 @@ func CheckOpsApplied(ops []OpExec) []bool {
 	return out
 }
 
+// CheckUninstallOpsApplied evaluates each expanded uninstall op against the
+// filesystem and reports whether the step is already done (no residue of the
+// install remains). It powers the uninstall-plan status scan. Per-op semantics:
+//
+//	remove          → target is gone (a missing target counts as clean)
+//	modify          → target is missing or no longer contains the installed
+//	                  `from` value (the residue the uninstall reverts)
+//	jsonSetDelete   → target is missing or the dotted key is absent
+//	appendRemove    → target is missing or no longer contains the marker
+//	blockRemove     → target is missing or no longer contains the markers
+func CheckUninstallOpsApplied(ops []OpExec) []bool {
+	out := make([]bool, len(ops))
+	for i, op := range ops {
+		out[i] = checkUninstallOpApplied(op)
+	}
+	return out
+}
+
+func checkUninstallOpApplied(op OpExec) bool {
+	switch op.Op {
+	case "remove":
+		_, err := os.Stat(op.PathAbs)
+		return err != nil
+	case "modify":
+		// In an uninstall plan `from` holds the value written at install time
+		// and `to` the original one restored over it (reverseOps swaps the
+		// pair), so residue means the file still contains `from`.
+		data, err := os.ReadFile(op.PathAbs)
+		if err != nil {
+			return os.IsNotExist(err)
+		}
+		return !strings.Contains(string(data), op.From)
+	case "jsonSetDelete":
+		data, err := os.ReadFile(op.PathAbs)
+		if err != nil {
+			return os.IsNotExist(err)
+		}
+		return !jsonKeyExists(data, op.Key)
+	case "appendRemove":
+		data, err := os.ReadFile(op.PathAbs)
+		if err != nil {
+			return os.IsNotExist(err)
+		}
+		return !strings.Contains(string(data), op.Marker)
+	case "blockRemove":
+		_, err := os.Stat(op.PathAbs)
+		if err != nil {
+			return true
+		}
+		data, readErr := os.ReadFile(op.PathAbs)
+		if readErr != nil {
+			return false
+		}
+		return !strings.Contains(string(data), op.StartMarker) && !strings.Contains(string(data), op.EndMarker)
+	default:
+		return false
+	}
+}
+
 func checkOpApplied(op OpExec) bool {
 	switch op.Op {
 	case "copy", "copyDir", "toolGuide":

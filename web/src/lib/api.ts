@@ -1066,6 +1066,35 @@ export async function agentOperate(
     }
 }
 
+/** One uninstall-step verification result from /api/agent/uninstall/plan. */
+export interface AgentUninstallStep {
+    op: string;
+    /** Absolute target path; files/dirs/config files that get mutated. */
+    path?: string;
+    /** jsonSetDelete / config ops: the config key removed. */
+    key?: string;
+    /** True when no residual of this step remains on the filesystem. */
+    done: boolean;
+}
+
+export interface AgentUninstallPlan {
+    steps: AgentUninstallStep[];
+}
+
+/** GET /api/agent/uninstall/plan?agent=... — residual scan before/after
+ *  uninstall; null on any failure. */
+export async function fetchUninstallPlan(agent: string): Promise<AgentUninstallPlan | null> {
+    try {
+        const res = await fetch(`/api/agent/uninstall/plan?agent=${encodeURIComponent(agent)}`, {
+            cache: 'no-store',
+        });
+        if (!res.ok) return null;
+        return (await res.json()) as AgentUninstallPlan;
+    } catch {
+        return null;
+    }
+}
+
 /** POST /api/agent/uninstall — uninstalls the plugin via the installed manifest. */
 export async function agentUninstall(agent: string): Promise<{ ok: boolean; message: string }> {
     try {

@@ -59,12 +59,11 @@ func (a *App) Startup(ctx context.Context) {
 	a.logf("startup; GOOS=%s GOARCH=%s", os.Getenv("GOOS"), osArch())
 
 	a.backend = backend.New(a.logf)
-	_ = a.backend.Start(ctx) // errors surface via StartupError() to the UI
+	_ = a.backend.Start(ctx) // errors surface via backend.Fault() to the UI
 	a.proxy.SetBackend(a.backend)
-	if errMsg := a.backend.StartupError(); errMsg != "" {
-		a.logf("startup error will block the UI")
-		a.proxy.SetStartupError(errMsg)
-	}
+	a.proxy.SetKickFunc(a.backend.KickOld)
+	a.proxy.SetFaultFunc(a.backend.Fault)
+	a.proxy.SetFault(a.backend.Fault())
 
 	// Loopback server: the same proxy powers the system-browser windows
 	// (DebugConsole / SessionActivitySheet). Runs even in error mode so

@@ -88,8 +88,18 @@ const STATIC_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
     { value: 'watchdog.error', label: 'Center 决策 · 错误' },
 ];
 
+/**
+ * 毫秒精度时间：HH:mm:ss.SSS。事件时间戳为 Unix 毫秒；早期持久化的
+ * Center 决策事件 ts 可能为 0（AppendDecision 曾漏写时间戳），统一显示为
+ * 「—」而不是把 1970-01-01 08:00:00（epoch 0 在 UTC+8 的本地时间）当成
+ * 真实时刻。
+ */
 function formatTime(ts: number): string {
-    return new Date(ts).toLocaleTimeString('zh-CN', { hour12: false });
+    if (ts <= 0) return '—';
+    const d = new Date(ts);
+    const p = (n: number): string => String(n).padStart(2, '0');
+    const ms = String(d.getMilliseconds()).padStart(3, '0');
+    return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${ms}`;
 }
 
 function directionLabel(e: DebugEvent): { text: string; cls: string } {

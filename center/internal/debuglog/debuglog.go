@@ -384,6 +384,7 @@ func (l *Log) Append(e DebugEvent) {
 func (l *Log) AppendDecision(agent, sessionID, kind, text string) {
 	typ, result := watchdogTypeAndResult(kind)
 	e := DebugEvent{
+		TS:        time.Now().UnixMilli(),
 		Class:     ClassWatchdog,
 		Kind:      KindWatchdog,
 		SessionID: truncateRunes(sessionID, 200),

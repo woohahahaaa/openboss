@@ -184,6 +184,59 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 		_ = json.NewEncoder(w).Encode(resp)
 	})
 
+	ws.RegisterHandler("/api/agent/uninstall/plan", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		agent := r.URL.Query().Get("agent")
+		if agent == "" {
+			writeJSONError(w, http.StatusBadRequest, "agent required")
+			return
+		}
+		in, inErr := gatherInstallInputs()
+		if inErr != nil {
+			writeJSONError(w, http.StatusInternalServerError, pluginErrorText(inErr))
+			return
+		}
+		plan, err := installer.BuildUninstallPlan(in, agent)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, pluginErrorText(err))
+			return
+		}
+		// Per-step residue status from the uninstall plan (无残留 / 有残留):
+		// done=true means the installed effect is already gone for that op.
+		steps := []map[string]any{}
+		done := installer.CheckUninstallOpsApplied(plan.Ops)
+		for i, op := range plan.Ops {
+			entry := map[string]any{
+				"op":   op.Op,
+				"path": op.PathAbs,
+				"done": done[i],
+			}
+			switch op.Op {
+			case "modify":
+				entry["from"] = op.From
+				entry["to"] = op.To
+			case "jsonSetDelete":
+				entry["key"] = op.Key
+			case "appendRemove":
+				entry["marker"] = op.Marker
+			case "blockRemove":
+				entry["startMarker"] = op.StartMarker
+				entry["endMarker"] = op.EndMarker
+			}
+			steps = append(steps, entry)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"agent":    plan.Agent,
+			"manifest": plan.Manifest.Version,
+			"steps":    steps,
+		})
+	})
+
 	ws.RegisterHandler("/api/agent/update", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)

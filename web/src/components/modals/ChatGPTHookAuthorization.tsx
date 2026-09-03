@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangleIcon, CheckIcon, RefreshCwIcon, ShieldCheckIcon } from 'lucide-react';
+import { AlertTriangleIcon, CheckIcon, ChevronRightIcon, RefreshCwIcon, ShieldCheckIcon } from 'lucide-react';
 import {
     authorizeChatGPTHooks,
     inspectChatGPTHooks,
@@ -16,6 +16,9 @@ export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAut
     const [inspection, setInspection] = useState<ChatGPTHookInspection | null>(null);
     const [message, setMessage] = useState('');
     const [busy, setBusy] = useState(false);
+    // The TOML/hook table is collapsed by default; the tip + actions stay
+    // visible so the user can re-check anytime without scrolling.
+    const [expanded, setExpanded] = useState(false);
 
     const inspect = async () => {
         setBusy(true);
@@ -54,12 +57,31 @@ export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAut
         );
     }
 
+    const hookCounts = inspection
+        ? {
+              total: inspection.hooks.length,
+              ok: inspection.hooks.filter((h) => h.trustStatus === 'trusted' || h.trustStatus === 'managed').length,
+          }
+        : null;
+
     return (
         <div className="wg-chatgpt-hooks">
             <div className="wg-chatgpt-hooks-title"><ShieldCheckIcon className="size-4" />单独授权 ChatGPT 生命周期 Hooks</div>
-            <p>授权后，ChatGPT 每次开始对话、回复或调用工具时都会自动把动态告诉 Center，这样监控才能看到你的会话。仅复制插件不会自动开启，需要你点一下授权（技术上也就会往 <code>{inspection?.configPath ?? '~/.codex/config.toml'}</code> 写入 hook 信任配置）。</p>
-            {inspection && (
-                <>
+            <div className="wg-chatgpt-hooks-tip">
+                <button
+                    type="button"
+                    className={`wg-chatgpt-hooks-toggle ${expanded ? 'open' : ''}`}
+                    aria-expanded={expanded}
+                    onClick={() => setExpanded((v) => !v)}
+                    title={expanded ? '折叠详情' : '展开详情'}
+                >
+                    <ChevronRightIcon className="size-3.5" />
+                </button>
+                <span>授权后，ChatGPT 每次开始对话、回复或调用工具时都会自动把动态告诉 Center，这样监控才能看到你的会话。仅复制插件不会自动开启，需要你点一下授权（技术上也就会往 <code>{inspection?.configPath ?? '~/.codex/config.toml'}</code> 写入 hook 信任配置）。</span>
+            </div>
+
+            {expanded && inspection && (
+                <div className="wg-chatgpt-hooks-detail">
                     <div className="wg-chatgpt-hooks-path">配置将写入：<code>{inspection.configPath}</code></div>
                     <table className="wg-ig-table wg-chatgpt-hooks-table">
                         <thead><tr><th>事件</th><th>实际命令</th><th>状态</th></tr></thead>
@@ -74,8 +96,9 @@ export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAut
                     {inspection.unloadedEvents.length > 0 && <p className="wg-chatgpt-hooks-warning">当前 Codex 未加载：{inspection.unloadedEvents.join('、')}。这些事件不会被授信。</p>}
                     {(inspection.warnings ?? []).map((warning) => <p className="wg-chatgpt-hooks-warning" key={warning}>{warning}</p>)}
                     {(inspection.errors ?? []).map((error) => <p className="wg-chatgpt-hooks-warning" key={error}>{error}</p>)}
-                </>
+                </div>
             )}
+
             <div className="wg-ig-actions-row">
                 <button type="button" className="wg-btn secondary" disabled={busy} onClick={() => void inspect()}><RefreshCwIcon className="size-3.5" />重新检查</button>
                 {!inspection?.allTrusted && inspection && (
@@ -84,6 +107,11 @@ export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAut
             </div>
             {message && <div className={`wg-agp-msg ${inspection?.allTrusted ? 'ok' : 'err'}`}>{message}</div>}
             {inspection?.allTrusted && <div className="wg-note">授权完成。请完整退出并重开 ChatGPT（Command+Q），再发一条消息验证。</div>}
+            {hookCounts && !expanded && (
+                <div className="wg-chatgpt-hooks-summary">
+                    共 {hookCounts.total} 项 · {hookCounts.ok} 项通过 · {hookCounts.total - hookCounts.ok} 项未通过
+                </div>
+            )}
         </div>
     );
 }

@@ -74,6 +74,75 @@ func TestCheckOpsApplied(t *testing.T) {
 	}
 }
 
+func TestCheckUninstallOpsApplied(t *testing.T) {
+	dir := t.TempDir()
+	present := filepath.Join(dir, "present.toml")
+	if err := os.WriteFile(present, []byte("a=old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	withNew := filepath.Join(dir, "not-uninstalled.toml")
+	if err := os.WriteFile(withNew, []byte("a=new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	withBlock := filepath.Join(dir, "AGENTS.md")
+	if err := os.WriteFile(withBlock, []byte("x\n<!-- s -->\n<!-- e -->\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(dir, "cfg.json")
+	if err := os.WriteFile(cfg, []byte(`{"a":{"b":1}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	appended := filepath.Join(dir, "app.toml")
+	if err := os.WriteFile(appended, []byte("k=v\nmarker-line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(dir, "gone.txt") // does not exist
+
+	ops := []OpExec{
+		{Op: "remove", PathAbs: gone},
+		{Op: "remove", PathAbs: present},
+		{Op: "modify", PathAbs: present, From: "new", To: "old"},
+		{Op: "modify", PathAbs: withNew, From: "new", To: "old"},
+		{Op: "modify", PathAbs: gone, From: "new", To: "old"},
+		{Op: "jsonSetDelete", PathAbs: cfg, Key: "a.b"},
+		{Op: "jsonSetDelete", PathAbs: cfg, Key: "a.x"},
+		{Op: "jsonSetDelete", PathAbs: gone, Key: "a.b"},
+		{Op: "appendRemove", PathAbs: appended, Marker: "marker-line"},
+		{Op: "appendRemove", PathAbs: appended, Marker: "absent"},
+		{Op: "appendRemove", PathAbs: gone, Marker: "marker-line"},
+		{Op: "blockRemove", PathAbs: withBlock, StartMarker: "<!-- s -->", EndMarker: "<!-- e -->"},
+		{Op: "blockRemove", PathAbs: present, StartMarker: "<!-- s -->", EndMarker: "<!-- e -->"},
+		{Op: "blockRemove", PathAbs: gone, StartMarker: "<!-- s -->", EndMarker: "<!-- e -->"},
+		{Op: "unknown", PathAbs: present},
+	}
+	got := CheckUninstallOpsApplied(ops)
+	want := []bool{
+true,  // remove target gone → no residue
+		false, // remove target exists → residue
+		true,  // modify restored (contains to, not from) → clean
+		false, // modify still contains from → residue
+		true,  // modify target missing → clean
+		false, // jsonSetDelete key still present → residue
+		true,  // jsonSetDelete key already gone → clean
+		true,  // jsonSetDelete target missing → clean
+		false, // appendRemove marker still present → residue
+		true,  // appendRemove marker absent → clean
+		true,  // appendRemove target missing → clean
+		false, // blockRemove still contains markers → residue
+		true,  // blockRemove no markers → clean
+		true,  // blockRemove target missing → clean
+		false, // unknown op → not clean
+	}
+	if len(got) != len(want) {
+		t.Fatalf("len=%d want %d", len(got), len(want))
+	}
+	for i, w := range want {
+		if got[i] != w {
+			t.Errorf("op[%d] %s: got %v want %v", i, ops[i].Op, got[i], w)
+		}
+	}
+}
+
 func TestJSONKeyExists(t *testing.T) {
 	if !jsonKeyExists([]byte(`{"a":{"b":1}}`), "a.b") {
 		t.Fatal("a.b should exist")

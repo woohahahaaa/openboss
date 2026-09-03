@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
-import { DownloadIcon } from 'lucide-react';
+import { DownloadIcon, Loader2Icon } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import { Button } from '@/components/Button';
 import {
     type AgentCatalogEntry,
     type AgentInstallStatus,
+    type AgentUninstallPlan,
     addAgentToRegistry,
+    agentUninstall,
     fetchAgentCatalog,
     fetchAgentStatus,
+    fetchUninstallPlan,
     installPlugin,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
@@ -32,6 +35,15 @@ const AGENT_LOGOS: Record<string, string> = {
 const INSTALL_FLAG_KEY = 'openboss.hasInstalledAgent';
 
 const OP_LABELS = OP_VERBS;
+
+/** 卸载视图里 op → 中文名（与安装步骤相反的操作语义）。 */
+const UNINSTALL_OP_LABELS: Record<string, string> = {
+    remove: '删除文件/目录',
+    jsonSetDelete: '删除配置项',
+    modify: '还原配置',
+    appendRemove: '移除追加块',
+    blockRemove: '移除标记块',
+};
 
 export interface InstallAgentModalProps {
     /** Fired when the user confirms an install succeeded (auto or manual). */
@@ -62,6 +74,8 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     const [busy, setBusy] = useState<string | null>(null);
     // Agent currently shown in the step view; null = list view.
     const [stepAgent, setStepAgent] = useState<string | null>(null);
+    // Agent currently shown in the uninstall residual view; null = list view.
+    const [uninstallAgent, setUninstallAgent] = useState<string | null>(null);
     // True while the step view is the remote/manual flow.
     const [stepManual, setStepManual] = useState(false);
     // agent → "confirming" while the 安装成功/没有成功 dialog is up.
@@ -90,22 +104,24 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     }, [initialAgent, enteredInitial]);
 
     // Both install paths first load the manifest step table so the user sees
-    // what the install will do before anything is downloaded.
+    // what the install will do before anything is downloaded. The status
+    // column renders a per-row spinner while the backend scans.
     const openSteps = async (agent: string, manual: boolean) => {
-        const status = localState[agent] ?? (await fetchAgentStatus(agent));
+        setStepManual(manual);
+        setStepAgent(agent);
+        const status = await fetchAgentStatus(agent);
         if (!status) {
             push({ text: `无法读取 ${agent} 的安装步骤`, kind: 'error' });
             return;
         }
         setLocalState((prev) => ({ ...prev, [agent]: status }));
-        setStepManual(manual);
-        setStepAgent(agent);
         if (status.installed && !manual) {
             push({ text: `${agent} 已检测到历史安装`, kind: 'success' });
         }
     };
 
     const closeSteps = () => setStepAgent(null);
+    const closeUninstall = () => setUninstallAgent(null);
 
     const runInstall = async (agent: string) => {
         setBusy(agent);
@@ -184,14 +200,23 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     const step = stepAgent != null ? localState[stepAgent] : undefined;
     // Prefer escaping the step view back to the list first; only a second
     // Escape closes the whole wizard.
-    const handleClose = stepAgent ? closeSteps : onClose;
+    const handleClose = stepAgent ? closeSteps : uninstallAgent ? closeUninstall : onClose;
 
     return (
         <ModalOverlay
-            title={stepAgent ? `${stepAgent} 安装 · ${stepManual ? '远程' : '本机'}` : '选择要接管的Agent'}
+            title={stepAgent ? `${stepAgent} 安装 · ${stepManual ? '远程' : '本机'}` : uninstallAgent ? `${uninstallAgent} 卸载` : '选择要接管的Agent'}
             onClose={handleClose}
-            onBack={stepAgent ? closeSteps : undefined}
+            onBack={stepAgent ? closeSteps : uninstallAgent ? closeUninstall : undefined}
             size="medium"
+            headerActions={[
+                {
+                    label: '接管远程 Agent',
+                    title: '接管远程电脑上的 Agent（暂未开放）',
+                    onClick: () => {
+                        push({ text: '接管远程 Agent 暂未开发，敬请期待', kind: 'error' });
+                    },
+                },
+            ]}
         >
             {stepAgent ? (
                 <div className="wg-ig">
@@ -205,7 +230,22 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                             </tr>
                         </thead>
                         <tbody>
-                            {!step || step.steps.length === 0 ? (
+                            {!step ? (
+                                // Manifest still being scanned: show the same
+                                // row count then a per-row spinner so the user
+                                // sees the detection working.
+                                [1, 2, 3, 4].map((i) => (
+                                    <tr key={i}>
+                                        <td className="wg-ig-step">{i}</td>
+                                        <td className="wg-ig-detail">—</td>
+                                        <td className="wg-ig-detail">—</td>
+                                        <td className="wg-ig-stage loading">
+                                            <Loader2Icon className="size-3 animate-spin" />
+                                            检测中…
+                                        </td>
+                                    </tr>
+                                ))
+                            ) : step.steps.length === 0 ? (
                                 <tr>
                                     <td colSpan={4} className="wg-ig-empty">
                                         没有可执行的安装步骤
@@ -263,6 +303,8 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                         />
                     )}
                 </div>
+            ) : uninstallAgent ? (
+                <UninstallAgentSteps agent={uninstallAgent} />
             ) : (
                 <div className="wg-ig">
                     {catalog.length === 0 && (
@@ -294,9 +336,10 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                                 <Button
                                     size="sm"
                                     variant="default"
-                                    onClick={() => void openSteps(entry.agent, true)}
+                                    onClick={() => setUninstallAgent(entry.agent)}
+                                    className="wg-agp-uninstall"
                                 >
-接管远程 Agent
+                                    卸载
                                 </Button>
                             </div>
                         </div>
@@ -336,5 +379,138 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                 </div>
             )}
         </ModalOverlay>
+    );
+}
+
+/**
+ * The uninstall residual view for one agent: fetches the uninstall plan
+ * (GET /api/agent/uninstall/plan) on mount, lists each step's op/target and
+ * whether any residual remains, and runs the uninstall (POST /api/agent/
+ * uninstall) after a confirm, then re-scans so the user sees the cleanup
+ * result. Kept as a standalone component so the future remote-messenger flow
+ * can reuse it directly.
+ */
+function UninstallAgentSteps({ agent }: { agent: string }) {
+    const { push } = useNotifications();
+    const [plan, setPlan] = useState<AgentUninstallPlan | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [uninstalling, setUninstalling] = useState(false);
+
+    useEffect(() => {
+        let cancelled = false;
+        void fetchUninstallPlan(agent).then((next) => {
+            if (!cancelled) {
+                setPlan(next);
+                setLoading(false);
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [agent]);
+
+    const runUninstall = async () => {
+        if (!window.confirm(`确定要卸载 ${agent} 的接管插件吗？此操作将删除已安装的文件并恢复配置。`)) {
+            return;
+        }
+        setUninstalling(true);
+        const res = await agentUninstall(agent);
+        setUninstalling(false);
+        push({ text: res.ok ? `${agent} 卸载成功` : `${agent} 卸载失败：${res.message}`, kind: res.ok ? 'success' : 'error' });
+        // Re-scan residuals after the uninstall; the table shows the per-row
+        // spinner again while the backend re-checks each item.
+        if (res.ok) {
+            setLoading(true);
+            setPlan(null);
+        }
+        const next = await fetchUninstallPlan(agent);
+        setPlan(next);
+        setLoading(false);
+    };
+
+    const steps = plan?.steps ?? [];
+    const hasResidual = steps.some((s) => !s.done);
+
+    return (
+        <div className="wg-ig">
+            {plan == null && loading ? (
+                // Residual scan in progress: per-row spinners.
+                <table className="wg-ig-table">
+                    <thead>
+                        <tr>
+                            <th>操作</th>
+                            <th>目标内容</th>
+                            <th>状态</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {[1, 2, 3, 4].map((i) => (
+                            <tr key={i}>
+                                <td className="wg-ig-detail">—</td>
+                                <td className="wg-ig-detail">—</td>
+                                <td className="wg-ig-stage loading">
+                                    <Loader2Icon className="size-3 animate-spin" />
+                                    扫描中…
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            ) : plan == null ? (
+                <div className="wg-ig-empty">无法读取卸载计划</div>
+            ) : (
+                <>
+                    <table className="wg-ig-table">
+                        <thead>
+                            <tr>
+                                <th>操作</th>
+                                <th>目标内容</th>
+                                <th>状态</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {steps.length === 0 ? (
+                                <tr>
+                                    <td colSpan={3} className="wg-ig-empty">
+                                        没有可卸载的步骤
+                                    </td>
+                                </tr>
+                            ) : (
+                                steps.map((s, i) => (
+                                    <tr key={i}>
+                                        <td>{UNINSTALL_OP_LABELS[s.op] ?? s.op}</td>
+                                        <td className="wg-ig-detail">
+                                            <div className="wg-ig-path">{s.path || s.key || '—'}</div>
+                                        </td>
+                                        <td className={`wg-ig-stage ${s.done ? 'ok' : ''}`}>
+                                            {s.done ? '无残留' : '未卸载'}
+                                        </td>
+                                    </tr>
+                                ))
+                            )}
+                        </tbody>
+                    </table>
+                    <div className="wg-ig-actions-row">
+                        {hasResidual ? (
+                            <Button
+                                size="sm"
+                                variant="primary"
+                                disabled={uninstalling}
+                                onClick={() => void runUninstall()}
+                            >
+                                {uninstalling ? '卸载中…' : '卸载'}
+                            </Button>
+                        ) : (
+                            <>
+                                <div className="wg-ig-none">已无残留，无需卸载</div>
+                                <Button size="sm" variant="default" disabled>
+                                    卸载
+                                </Button>
+                            </>
+                        )}
+                    </div>
+                </>
+            )}
+        </div>
     );
 }
