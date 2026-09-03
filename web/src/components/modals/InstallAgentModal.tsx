@@ -14,6 +14,7 @@ import {
     installPlugin,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
+import { fetchCourierStatus } from '@/lib/courier';
 import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
 import { CourierConnectStatusInline } from '@/components/modals/CourierConnectModal';
 import { CourierDownloadModal } from '@/components/modals/CourierDownloadModal';

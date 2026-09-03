@@ -26,6 +26,7 @@ export function OpSummary({ op, verb }: { op: OpSummarySource } & CommonProps): 
 
     if (op.op === 'jsonSet') {
         const key = op.key ?? '';
+        const value = 'value' in op ? op.value : undefined;
         return (
             <div className="wg-op">
                 {key && (
@@ -35,7 +36,7 @@ export function OpSummary({ op, verb }: { op: OpSummarySource } & CommonProps): 
                         <span className="wg-op-key-sep">=</span>
                     </div>
                 )}
-                <JsonCode value={op.value} />
+                <JsonCode value={value} />
                 {path && <div className="wg-op-foot">{path}</div>}
             </div>
         );

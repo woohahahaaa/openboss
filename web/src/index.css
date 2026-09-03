@@ -2236,6 +2236,36 @@
     margin-right: 12px;
     white-space: nowrap;
 }
+/* Courier 下载弹窗：两张系统卡片。 */
+.wg-courier-download {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.wg-courier-download-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+.wg-courier-download-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 18px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg, 8px);
+    background: var(--card);
+}
+.wg-courier-download-name {
+    font-size: 15px;
+    font-weight: 650;
+}
+.wg-courier-download-desc {
+    font-size: 12px;
+    color: var(--muted-foreground);
+    margin-bottom: 4px;
+}
 .wg-ig-none {
     color: var(--muted-foreground);
     font-size: 12px;
@@ -2525,12 +2555,15 @@
     white-space: nowrap;
 }
 /* Subtle row tint by action origin, so Session-side and Center-side rows are
-   scannable at a glance without overpowering the text. */
+   scannable at a glance without overpowering the text. Session keeps its
+   original blue; Center uses a theme-foreground gray at 16% over --card,
+   which clears the WCAG AA non-text minimum (3.25:1 vs --card) while keeping
+   row text ≥ 4.5:1. */
 .wg-test-log-table tr[data-origin='Session'] {
     background: rgba(64, 158, 255, 0.05);
 }
 .wg-test-log-table tr[data-origin='Center'] {
-    background: rgba(255, 160, 60, 0.05);
+    background: color-mix(in oklab, var(--foreground) 16%, transparent);
 }
 .wg-test-log-table tr[data-origin='Session']:hover,
 .wg-test-log-table tr[data-origin='Center']:hover {
