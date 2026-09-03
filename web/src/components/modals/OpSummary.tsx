@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
-import type { AgentStepStatus, PluginOperation } from '@/lib/api';
+import type { AgentStepStatus, AgentUninstallStep, PluginOperation } from '@/lib/api';
 import { JsonCode } from '@/components/modals/JsonCode';
 
-export type OpSummarySource = AgentStepStatus | PluginOperation;
+export type OpSummarySource = AgentStepStatus | PluginOperation | AgentUninstallStep;
 
 interface CommonProps {
     /** Operator label for the heading ("修改", "写入", "替换", "移除指文块"…). */
@@ -10,13 +10,16 @@ interface CommonProps {
 }
 
 /**
- * Render one install op's payload as a colored code block, matching the
- * per-op verb in the table. We never compute a real before/after diff —
- * the manifest declares exactly what is written, and that is what the user
- * needs to see. jsonSet shows the value as pretty JSON with keys tinted;
- * modify shows from→to with the removed/added tones; fetchAgentMd renders
- * the AGENTS.md path and the marker pair; everything else falls back to a
- * mono path string so existing copy/download buttons keep working.
+ * Render one op's payload as a colored code block, matching the per-op verb
+ * in the table. We never compute a real before/after diff — the manifest
+ * declares exactly what is written (or, on uninstall, what is removed), and
+ * that is what the user needs to see. jsonSet shows the value as pretty JSON
+ * with keys tinted; jsonSetDelete shows the config key being dropped; modify
+ * shows from→to with the removed/added tones (uninstall passes the reversed
+ * op, so the injected text reads as deleted and the restored original as
+ * added); fetchAgentMd renders the AGENTS.md path and the marker pair;
+ * everything else falls back to a mono path string so existing copy/download
+ * buttons keep working.
  */
 export function OpSummary({ op, verb }: { op: OpSummarySource } & CommonProps): ReactNode {
     const path = op.path;
@@ -33,6 +36,22 @@ export function OpSummary({ op, verb }: { op: OpSummarySource } & CommonProps): 
                     </div>
                 )}
                 <JsonCode value={op.value} />
+                {path && <div className="wg-op-foot">{path}</div>}
+            </div>
+        );
+    }
+
+    if (op.op === 'jsonSetDelete') {
+        const key = op.key ?? '';
+        return (
+            <div className="wg-op">
+                {key && (
+                    <div className="wg-op-key">
+                        <span className="wg-op-key-sep">−</span>
+                        {verb ?? '删除配置项'}
+                        <code className="wg-op-key-path">{key}</code>
+                    </div>
+                )}
                 {path && <div className="wg-op-foot">{path}</div>}
             </div>
         );

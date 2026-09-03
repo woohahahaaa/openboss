@@ -580,7 +580,7 @@ function UninstallAgentSteps({ agent }: { agent: string }) {
                                     <tr key={i}>
                                         <td>{UNINSTALL_OP_LABELS[s.op] ?? s.op}</td>
                                         <td className="wg-ig-detail">
-                                            <div className="wg-ig-path">{s.path || s.key || '—'}</div>
+                                            <OpSummary op={s} verb={UNINSTALL_OP_LABELS[s.op]} />
                                         </td>
                                         <td className={`wg-ig-stage ${s.done ? 'ok' : ''}`}>
                                             {s.done ? '无残留' : '未卸载'}

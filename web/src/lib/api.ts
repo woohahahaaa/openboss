@@ -1074,6 +1074,16 @@ export interface AgentUninstallStep {
     path?: string;
     /** jsonSetDelete / config ops: the config key removed. */
     key?: string;
+    /** modify: the injected substring currently in the file. */
+    from?: string;
+    /** modify: the original substring restored in its place. */
+    to?: string;
+    /** appendRemove: unique marker identifying the injected block. */
+    marker?: string;
+    /** blockRemove / fetchAgentMd: opening fingerprint line. */
+    startMarker?: string;
+    /** blockRemove / fetchAgentMd: closing fingerprint line. */
+    endMarker?: string;
     /** True when no residual of this step remains on the filesystem. */
     done: boolean;
 }
