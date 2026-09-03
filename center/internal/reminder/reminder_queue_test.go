@@ -159,3 +159,55 @@ func TestProcessSuccessfulSendIncrementsOnceBeforeLimitAbort(t *testing.T) {
 		t.Fatal("session should remain on sheet as sick after acknowledged limit delivery")
 	}
 }
+
+func TestProcessAbortFailureRecordsEyeReasonInActivity(t *testing.T) {
+	// Given — the eye answers the abort with a capability.unsupported error
+	// (chatgpt: no control-plane API). SendAbort surfaces that reply as the
+	// error, and the activity record must carry the eye's real reason so it
+	// shows up in the session's operation records.
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("a", nil, 1000)
+	sender := &fakeSender{
+		reminds: make(chan string, 4),
+		aborts:  make(chan string, 1),
+		abortErr: errors.New(
+			"capability.unsupported: chatgpt: no control-plane API to abort or stop a Codex session",
+		),
+	}
+	q := New(sender, sh, 1, nil)
+	activity := activitylog.New()
+	q.SetActivityRecorder(activity)
+	n, ok := sh.Find("a")
+	if !ok {
+		t.Fatal("node missing")
+	}
+
+	// When
+	q.Enqueue(n)
+	id, ok := q.dequeue(context.Background())
+	if !ok || id != "a" {
+		t.Fatalf("dequeued session = %q, want a", id)
+	}
+	q.process(context.Background(), id)
+
+	// Then
+	entries := activity.Entries("a")
+	if len(entries) == 0 {
+		t.Fatal("no activity recorded")
+	}
+	last := entries[len(entries)-1]
+	if last.Action != activitylog.ActionSendAbort {
+		t.Fatalf("last entry action = %q, want send_abort", last.Action)
+	}
+	if last.Result != activitylog.ResultFailure {
+		t.Fatalf("abort result = %q, want failure for an unsupported host", last.Result)
+	}
+	if !strings.Contains(last.Detail, "no control-plane API") {
+		t.Fatalf("abort detail = %q, want the eye's unsupported reason", last.Detail)
+	}
+	select {
+	case <-sender.aborts:
+	default:
+		t.Fatal("abort never sent")
+	}
+}

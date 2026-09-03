@@ -475,7 +475,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				// so stop it immediately; the resulting event.abort stops
 				// the session (Center's abort policy), which the next user
 				// message revives.
-				if err := ws.SendToPairedEye(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+				if err := abortWithCorrelation(ws, p.SessionID); err != nil && !isHostCapabilityReply(err) {
 					pushErr(errCh, fmt.Sprintf("send abort after /boss: %v", err))
 				}
 			}
@@ -506,7 +506,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		},
 		OnBossStop: func(p protocol.BossStopToolPayload) {
 			sh.Stop(p.SessionID, protocol.Now())
-			if err := ws.SendToPairedEye(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+			if err := abortWithCorrelation(ws, p.SessionID); err != nil && !isHostCapabilityReply(err) {
 				pushErr(errCh, fmt.Sprintf("send abort after boss_stop: %v", err))
 			}
 			if evaluateSession != nil {
@@ -526,7 +526,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			// is never 100% by definition.
 			if p.ProgressPercent != nil && *p.ProgressPercent >= 100 {
 				sh.Stop(p.SessionID, protocol.Now())
-				if err := ws.SendToPairedEye(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+				if err := abortWithCorrelation(ws, p.SessionID); err != nil && !isHostCapabilityReply(err) {
 					pushErr(errCh, fmt.Sprintf("send abort after 100%% progress: %v", err))
 				}
 				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionStopped,
@@ -2319,14 +2319,17 @@ func terminateWithGrace(runner installer.Runner, pid int) error {
 	return nil
 }
 
-// SendAbort dispatches a FrameAbort to the eye that serves the session.
-// Fire-and-forget (SendToPairedEye): the send activity entry is recorded by the
-// caller right after this returns, and the eye's AbortAck arrives later,
-// so the receipt entry always ends up AFTER the send entry in the activity
-// log — matching chronological order under the newest-first UI convention.
+// SendAbort delivers one correlated FrameAbort to the eye that serves the
+// session and waits for its reply. Correlation (requestOnConn's pending
+// entry) lets Center attribute the eye's answer — AbortAck, or an error
+// frame such as chatgpt's capability.unsupported — to this session in the
+// debug console and the activity log; fire-and-forget left the unsupported
+// reason recorded against a ghost session (OnError falls back to
+// ErrorPayload.Context, which is a capability description, not a sessionID).
+// The caller's context bounds the wait; a silent eye times out.
 func (s *wsSender) SendAbort(ctx context.Context, sessionID string) error {
 	reqID := uuid.NewString()
-	err := s.ws.SendToPairedEye(sessionID, protocol.FrameAbort, protocol.AbortPayload{
+	_, err := s.ws.SendToPairedEyeRequest(ctx, sessionID, reqID, protocol.FrameAbort, protocol.AbortPayload{
 		SessionID: sessionID,
 		RequestID: reqID,
 	})
@@ -2334,6 +2337,35 @@ func (s *wsSender) SendAbort(ctx context.Context, sessionID string) error {
 		s.logf("send abort %s: %v", sessionID, err)
 	}
 	return err
+}
+
+// abortReplyTimeout bounds the correlated abort sent from the event handlers
+// (/boss command, boss_stop, 100% progress) — a human-visible toast follows a
+// transport failure, so the wait must stay short.
+const abortReplyTimeout = 5 * time.Second
+
+// abortWithCorrelation sends one abort to the eye serving sessionID and waits
+// briefly for the reply, so a capability.unsupported answer is attributed to
+// the real session. The eye's capability reply is an error here but is ALSO
+// surfaced by the wsserver OnError path (system-info activity record + toast),
+// so callers surface only transport failures as toasts to avoid double noise.
+func abortWithCorrelation(ws *wsserver.Server, sessionID string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), abortReplyTimeout)
+	defer cancel()
+	reqID := uuid.NewString()
+	_, err := ws.SendToPairedEyeRequest(ctx, sessionID, reqID, protocol.FrameAbort, protocol.AbortPayload{
+		SessionID: sessionID,
+		RequestID: reqID,
+	})
+	return err
+}
+
+// isHostCapabilityReply reports whether err came from the eye replying with a
+// capability.ok/error/unsupported frame rather than from the transport itself
+// (no paired eye, send failure, timeout). OnError already records and toasts
+// those replies; callers must not duplicate them.
+func isHostCapabilityReply(err error) bool {
+	return err != nil && strings.HasPrefix(err.Error(), "capability.")
 }
 
 // clip truncates s to at most max runes, appending an ellipsis when cut.
