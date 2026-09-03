@@ -47,10 +47,10 @@ describe("HookOrigin conversion", () => {
     expect(active[0].payload).toEqual({ sessionID: "agent:main:direct:peer-1", directory: "/d", user: true });
   });
 
-  test("message_sent is activity", async () => {
+  test("message_sent (agent reply) is no longer reported", async () => {
     const h = makeHook();
     await h.call({ sessionKey: "agent:main:direct:peer-1" }, undefined, "message_sent");
-    expect(ofType(h, FRAME.EventActive)).toHaveLength(1);
+    expect(ofType(h, FRAME.EventActive)).toHaveLength(0);
   });
 
   test("agent_end with success is idle; with success=false is abort", async () => {
@@ -78,10 +78,10 @@ describe("HookOrigin conversion", () => {
     });
   });
 
-  test("session_start is activity", async () => {
+  test("session_start is no longer reported", async () => {
     const h = makeHook();
     await h.call({ sessionKey: "S1" }, undefined, "session_start");
-    expect(ofType(h, FRAME.EventActive)).toHaveLength(1);
+    expect(ofType(h, FRAME.EventActive)).toHaveLength(0);
   });
 });
 
@@ -101,14 +101,14 @@ describe("session model attachment", () => {
 
   test("an already-combined model ref is used as-is", async () => {
     const h = makeHook();
-    await h.call({ sessionKey: "S1", model: "wooh-openai-c/deepseek-v4-flash" }, undefined, "session_start");
+    await h.call({ sessionKey: "S1", text: "hi", model: "wooh-openai-c/deepseek-v4-flash" }, undefined, "message_received");
     expect((ofType(h, FRAME.EventActive)[0].payload as { model?: string }).model).toBe("wooh-openai-c/deepseek-v4-flash");
   });
 
   test("empty or non-string model fields are ignored", async () => {
     const h = makeHook();
-    await h.call({ sessionKey: "S1", model: "" }, undefined, "message_sent");
-    await h.call({ sessionKey: "S2", model: 42 }, undefined, "message_sent");
+    await h.call({ sessionKey: "S1", text: "a", model: "" }, undefined, "message_received");
+    await h.call({ sessionKey: "S2", text: "b", model: 42 }, undefined, "message_received");
     const active = ofType(h, FRAME.EventActive);
     expect(active).toHaveLength(2);
     for (const frame of active) expect((frame.payload as { model?: string }).model).toBeUndefined();
@@ -122,7 +122,7 @@ describe("session model attachment", () => {
         return "wooh-openai-c/deepseek-v4-flash";
       },
     });
-    await h.call({ sessionKey: "S1" }, undefined, "message_sent");
+    await h.call({ sessionKey: "S1", text: "hi" }, undefined, "message_received");
     await h.call({ sessionKey: "S1", text: "more" }, undefined, "message_received");
     const active = ofType(h, FRAME.EventActive);
     expect(active).toHaveLength(2);

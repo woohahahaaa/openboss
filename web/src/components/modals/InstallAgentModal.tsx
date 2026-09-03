@@ -15,7 +15,7 @@ import {
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
-import { CourierConnectStatusInline } from '@/components/modals/CourierConnectModal';
+import { CourierConnectModal } from '@/components/modals/CourierConnectModal';
 import { OpSummary } from '@/components/modals/OpSummary';
 import { OP_VERBS } from '@/lib/opVerbs';
 import chatgptLogo from '../../../../EYE/chatgpt/logo.svg';
@@ -82,6 +82,8 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     const [stepAgent, setStepAgent] = useState<string | null>(null);
     // Agent currently shown in the uninstall residual view; null = list view.
     const [uninstallAgent, setUninstallAgent] = useState<string | null>(null);
+    // True while the remote-takeover/connect view is open (Courier address form).
+    const [courierOpen, setCourierOpen] = useState(false);
     // Set right after a successful install so the step view shows a green
     // "安装成功" banner instead of the install button. Cleared when the user
     // leaves the step view (back) or closes the modal.
@@ -150,6 +152,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
         }
     };
     const closeUninstall = () => setUninstallAgent(null);
+    const closeCourier = () => setCourierOpen(false);
 
     const runInstall = async (agent: string) => {
         setBusy(agent);
@@ -244,7 +247,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     // Escape closes the whole wizard.
     const handleClose = stepAgent ? closeSteps : uninstallAgent ? closeUninstall : onClose;
 
-    const isList = !stepAgent && !uninstallAgent;
+    const isList = !stepAgent && !uninstallAgent && !courierOpen;
 
     return (
         <ModalOverlay
