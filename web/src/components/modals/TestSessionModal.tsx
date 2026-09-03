@@ -202,7 +202,7 @@ export function TestSessionPanel({ testLog }: { testLog: SessionTestLog }) {
                                         ? 'reminding'
                                         : e.state;
                                     return (
-                                        <tr key={e.id}>
+                                        <tr key={e.id} data-origin={e.origin === 'Center' ? 'Center' : 'Session'}>
                                             <td><span className="wg-test-log-timestamp">{formatTimestamp(e.ts)}</span></td>
                                             <td>{e.origin}</td>
                                             <td>{sessionActionLabel(e.action)}</td>

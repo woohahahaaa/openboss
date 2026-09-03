@@ -2524,6 +2524,18 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
+/* Subtle row tint by action origin, so Session-side and Center-side rows are
+   scannable at a glance without overpowering the text. */
+.wg-test-log-table tr[data-origin='Session'] {
+    background: rgba(64, 158, 255, 0.05);
+}
+.wg-test-log-table tr[data-origin='Center'] {
+    background: rgba(255, 160, 60, 0.05);
+}
+.wg-test-log-table tr[data-origin='Session']:hover,
+.wg-test-log-table tr[data-origin='Center']:hover {
+    filter: brightness(1.06);
+}
 
 /* First-run empty state: plain full-screen background, centered install
    wizard. The sidebar (incl. its system-settings entry) is not rendered. */
