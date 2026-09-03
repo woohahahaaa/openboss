@@ -29,20 +29,20 @@ func main() {
 	application := app.New(assetsFS)
 
 	err := wails.Run(&options.App{
-		Title:             "OpenBoss",
-		Width:             1280,
-		Height:            840,
-		MinWidth:          940,
-		MinHeight:         600,
-		BackgroundColour:  &options.RGBA{R: 11, G: 11, B: 15, A: 255},
+		Title:            "OpenBoss",
+		Width:            1280,
+		Height:           840,
+		MinWidth:         940,
+		MinHeight:        600,
+		BackgroundColour: &options.RGBA{R: 11, G: 11, B: 15, A: 255},
 		AssetServer: &assetserver.Options{
-			Assets:  assetsFS,
-			Handler: application.AssetHandler(),
+			Assets: assetsFS,
+			Middleware: application.AssetMiddleware(),
 		},
-		OnStartup:        application.Startup,
-		OnShutdown:       application.Shutdown,
-		OnBeforeClose:    application.BeforeClose,
-		OnDomReady:       application.DomReady,
+		OnStartup:     application.Startup,
+		OnShutdown:    application.Shutdown,
+		OnBeforeClose: application.BeforeClose,
+		OnDomReady:    application.DomReady,
 		Mac: &mac.Options{
 			TitleBar: mac.TitleBarHiddenInset(),
 			About: &mac.AboutInfo{

@@ -24,6 +24,26 @@ import { PairingModePanel } from '@/components/modals/PairingModePanel';
 import { listAgents } from '@/lib/center';
 import { fetchAgentCatalog, type AgentCatalogEntry } from '@/lib/api';
 
+// External pages (Session Activity Sheet / Debug Console) open in the
+// system browser. In the desktop shell the shell serves the same UI on
+// a loopback port and advertises it via /_openboss/loopback; in plain
+// browser/dev mode (no shell) we fall back to a same-origin new window.
+async function openExternalPage(pathname: string): Promise<void> {
+    try {
+        const res = await fetch('/_openboss/loopback', { cache: 'no-store' });
+        if (res.ok) {
+            const data: { base?: string } = await res.json();
+            if (data.base) {
+                window.open(data.base + pathname, '_blank', 'noopener');
+                return;
+            }
+        }
+    } catch {
+        // no shell — fall through
+    }
+    window.open(pathname, '_blank', 'width=1400,height=900');
+}
+
 type Tab = 'center' | 'config' | 'prompt' | 'pairing';
 
 const TABS: { id: Tab; label: string }[] = [
@@ -389,7 +409,7 @@ function CenterPanel({
                             title="Session Activity Sheet：会话活动总表（新窗口）"
                             ariaLabel="打开 Session Activity Sheet"
                             onClick={() => {
-                                window.open('/session-activity-sheet', '_blank', 'width=1400,height=900');
+                                void openExternalPage('/session-activity-sheet');
                             }}
                             icon={<Table2 size={16} strokeWidth={1.5} aria-hidden="true" />}
                         >
@@ -405,7 +425,7 @@ function CenterPanel({
                             title="Debug Console：Center ↔ EYE 调试事件实时查看（新窗口）"
                             ariaLabel="打开 Debug Console"
                             onClick={() => {
-                                window.open('/debug/console', '_blank', 'width=1400,height=900');
+                                void openExternalPage('/debug/console');
                             }}
                             icon={<Bug size={16} strokeWidth={1.5} aria-hidden="true" />}
                         >

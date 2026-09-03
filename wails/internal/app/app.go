@@ -1,6 +1,6 @@
 // Package app wires together the Wails window lifecycle, the embedded Go
-// backend subprocess, the menu-bar tray, and the HTTP proxy that bridges
-// the window's WKWebView / WebView2 to the backend's dynamic port.
+// backend subprocess, and the HTTP proxy that bridges the window's
+// WKWebView / WebView2 to the backend's fixed port.
 package app
 
 import (
@@ -8,6 +8,7 @@ import (
 	"embed"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,21 +16,20 @@ import (
 
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/woohahahaaa/wogo/wails/internal/backend"
 	"github.com/woohahahaaa/wogo/wails/internal/proxy"
-	"github.com/woohahahaaa/wogo/wails/internal/tray"
 )
 
 // App holds the runtime state for the OpenBoss desktop shell.
 type App struct {
-	ctx          context.Context
-	assetsFS     embed.FS
-	backend      *backend.Manager
-	proxy        *proxy.Proxy
-	trayCtrl     *tray.Controller
-	quitting     bool
-	quittingMu   sync.Mutex
-	logFile      *os.File
+	ctx        context.Context
+	assetsFS   embed.FS
+	backend    *backend.Manager
+	proxy      *proxy.Proxy
+	quitting   bool
+	quittingMu sync.Mutex
+	logFile    *os.File
 }
 
 // New constructs an App ready to be passed to wails.Run.
@@ -37,16 +37,17 @@ func New(assetsFS embed.FS) *App {
 	return &App{assetsFS: assetsFS}
 }
 
-// AssetHandler is the http.Handler that Wails uses for every request to
-// the asset server. It serves the embedded web/dist and proxies /api/*
-// (HTTP and WebSocket) to the running backend subprocess.
-func (a *App) AssetHandler() http.Handler {
+// AssetMiddleware is the Wails assetserver middleware. It intercepts
+// /api/* and /_openboss/loopback (plus WebSocket upgrades) and lets the
+// stock Wails asset handler serve the SPA and its injected runtime.
+func (a *App) AssetMiddleware() assetserver.Middleware {
 	a.proxy = proxy.New(a.assetsFS)
-	return a.proxy.Handler()
+	return a.proxy.WailsMiddleware()
 }
 
-// Startup is the Wails OnStartup hook. It opens a log file, spawns the
-// backend subprocess, and starts the system-tray.
+// Startup is the Wails OnStartup hook. It opens a log file, starts the
+// backend (fixed port, single instance), and launches the loopback
+// server the UI uses to open browser windows.
 func (a *App) Startup(ctx context.Context) {
 	a.ctx = ctx
 
@@ -58,15 +59,30 @@ func (a *App) Startup(ctx context.Context) {
 	a.logf("startup; GOOS=%s GOARCH=%s", os.Getenv("GOOS"), osArch())
 
 	a.backend = backend.New(a.logf)
-	if err := a.backend.Start(ctx); err != nil {
-		a.logf("backend start failed: %v", err)
-	}
+	_ = a.backend.Start(ctx) // errors surface via StartupError() to the UI
 	a.proxy.SetBackend(a.backend)
-
-	a.trayCtrl = tray.New(a, a.logf)
-	if err := a.trayCtrl.Start(); err != nil {
-		a.logf("tray start failed: %v", err)
+	if errMsg := a.backend.StartupError(); errMsg != "" {
+		a.logf("startup error will block the UI")
+		a.proxy.SetStartupError(errMsg)
 	}
+
+	// Loopback server: the same proxy powers the system-browser windows
+	// (DebugConsole / SessionActivitySheet). Runs even in error mode so
+	// the browser can show the same blocking message.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		a.logf("loopback listen failed: %v", err)
+		return
+	}
+	base := "http://" + ln.Addr().String()
+	a.logf("loopback server on %s", base)
+	a.proxy.SetLoopback(base)
+	go func() {
+		srv := &http.Server{Handler: a.proxy.LoopbackHandler()}
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			a.logf("loopback serve failed: %v", err)
+		}
+	}()
 }
 
 // DomReady is the Wails OnDomReady hook — currently a no-op.
@@ -81,9 +97,6 @@ func (a *App) Shutdown(ctx context.Context) {
 	a.logf("shutdown")
 	if a.backend != nil {
 		a.backend.Stop()
-	}
-	if a.trayCtrl != nil {
-		a.trayCtrl.Stop()
 	}
 	if a.logFile != nil {
 		_ = a.logFile.Close()
@@ -109,9 +122,6 @@ func (a *App) Quit() {
 	a.logf("quit requested")
 	if a.backend != nil {
 		a.backend.Stop()
-	}
-	if a.trayCtrl != nil {
-		a.trayCtrl.Stop()
 	}
 	wailsruntime.Quit(a.ctx)
 }
