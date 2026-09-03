@@ -43,7 +43,7 @@
   - `session.subsession.running` / `session.subsession.finished`（poller 子会话迁移）
   - `session.timeout_no_activity`（reminder 提醒回合首派发）
   - `session.auto_stopped`（进度 100% 自动 stop）
-  - `session.activity_reset`（**活动计时清零**：真实用户消息把静默计时器归零时，记录清零前的已静默时长——「活动计时从 2分13秒 清零（用户输入）」，秒级精度）
+  - `session.activity_reset`（**活动计时清零**：真实用户消息把静默计时器归零时，记录清零前的已静默时长——「无输出时间：2分13秒→0秒（用户输入文字）」，秒级精度）
   - `session.paired_eye`（配对生命周期：claimed/switched/unpaired/disconnect/grace/reconnect/stale/takeover/replayed/routed/route_failed/hook_claimed/hook_rejected）
 - `DebugEvent` 新增可选 `hostID` 字段：帧/命令/结果捕获点从 eye 注册信息填充；watchdog 类事件暂不填充（记为后续）。
 - 会话日志的 `state` 列改为实时读取活动表当前状态（v1 简化：不再保留每条的历史状态快照）；"清空"按钮不再逐会话清空（统一日志只有全局清空）。

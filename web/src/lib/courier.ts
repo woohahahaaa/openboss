@@ -85,3 +85,41 @@ export async function fetchCourierStatus(): Promise<CourierStatus | null> {
         return null;
     }
 }
+
+// --- Main-app side: Courier package download ---------------------------------
+// These endpoints exist on the full OpenBoss build (/api/courier/*), where the
+// "接管远程 Agent" button lives. The target machine runs the downloaded
+// package, and inside THAT package the /courier/* endpoints above take over.
+
+/**
+ * GET /api/courier/download?platform=mac|win — downloads the prebuilt
+ * OpenBoss Courier installer. Triggers the browser download with the server's
+ * Content-Disposition filename. ok:false carries a friendly message when the
+ * package wasn't built yet.
+ */
+export async function downloadCourierPackage(
+    platform: 'mac' | 'win',
+): Promise<{ ok: boolean; message?: string }> {
+    try {
+        const res = await fetch(`/api/courier/download?platform=${platform}`, { cache: 'no-store' });
+        if (!res.ok) {
+            const data = (await res.json().catch(() => null)) as { message?: string; ok?: boolean } | null;
+            return { ok: false, message: data?.message || `下载失败（HTTP ${res.status}）` };
+        }
+        const blob = await res.blob();
+        const disposition = res.headers.get('content-disposition') ?? '';
+        const match = /filename="?([^";]+)"?/.exec(disposition);
+        const filename = match?.[1] ?? (platform === 'mac' ? 'OpenBossCourier.dmg' : 'OpenBossCourier.exe');
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        return { ok: true };
+    } catch {
+        return { ok: false, message: '网络错误，请重试' };
+    }
+}

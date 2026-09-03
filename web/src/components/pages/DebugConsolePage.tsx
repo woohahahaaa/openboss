@@ -36,7 +36,7 @@ const WATCHDOG_OP_LABELS: Record<string, string> = {
     subsession_finished: '发现 sub session finished',
     auto_stopped: '进度 100% 自动停止',
     timeout_no_activity: '发现 Session 超时无动作',
-    activity_reset: '活动计时清零',
+    activity_reset: '无输出时间清零',
     paired_eye_claimed: 'Eye 认领会话',
     paired_eye_switched: 'Eye 切换会话',
     paired_eye_unpaired: 'Eye 解除配对',

@@ -15,7 +15,8 @@ import {
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
-import { CourierConnectModal, CourierConnectStatusInline } from '@/components/modals/CourierConnectModal';
+import { CourierConnectStatusInline } from '@/components/modals/CourierConnectModal';
+import { CourierDownloadModal } from '@/components/modals/CourierDownloadModal';
 import { OpSummary } from '@/components/modals/OpSummary';
 import { OP_VERBS } from '@/lib/opVerbs';
 import chatgptLogo from '../../../../EYE/chatgpt/logo.svg';
@@ -84,6 +85,10 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     const [uninstallAgent, setUninstallAgent] = useState<string | null>(null);
     // True while the remote-takeover/connect view is open (Courier address form).
     const [courierOpen, setCourierOpen] = useState(false);
+    // null = still probing; true = frontend served by the Courier shell
+    // (remote machine); false = full OpenBoss build. The "接管远程 Agent"
+    // download button exists only on the full build.
+    const [inCourier, setInCourier] = useState<boolean | null>(null);
     // Set right after a successful install so the step view shows a green
     // "安装成功" banner instead of the install button. Cleared when the user
     // leaves the step view (back) or closes the modal.
@@ -98,6 +103,20 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
         let cancelled = false;
         void fetchAgentCatalog().then((list) => {
             if (!cancelled) setCatalog(list);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    // Probe whether this frontend runs inside the Courier shell: /courier/*
+    // exists there but 404s on the full build. The full build offers the
+    // "接管远程 Agent" download button; Courier itself offers the connect form
+    // only (it IS the remote already), so no download button there.
+    useEffect(() => {
+        let cancelled = false;
+        void fetchCourierStatus().then((s) => {
+            if (!cancelled) setInCourier(s !== null);
         });
         return () => {
             cancelled = true;
@@ -264,11 +283,11 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
             onBack={stepAgent ? closeSteps : uninstallAgent ? closeUninstall : courierOpen ? closeCourier : undefined}
             size="medium"
             headerActions={
-                isList && !courierOpen
+                isList && !courierOpen && inCourier === false
                     ? [
                           {
                               label: '接管远程 Agent',
-                              title: '在远程电脑上安装并配置回连本机 Center',
+                              title: '下载 OpenBoss Courier 到远程电脑上进行接管',
                               onClick: () => setCourierOpen(true),
                           },
                       ]
@@ -396,7 +415,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                 <UninstallAgentSteps agent={uninstallAgent} />
             ) : courierOpen ? (
                 <div className="wg-ig">
-                    <CourierConnectModal />
+                    <CourierDownloadModal />
                 </div>
             ) : (
                 <div className="wg-ig">

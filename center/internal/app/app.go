@@ -1642,7 +1642,7 @@ func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessL
 	if p.User {
 		// A real user message resets the session's quiet/activity clock. Read
 		// how long the clock had been running BEFORE the reset and record it
-		// in the unified log, so "计时从 2分13秒 清零" shows up in the debug
+		// in the unified log, so "无输出时间：2分13秒→0秒" shows up in the debug
 		// console and the session log instead of an invisible counter drop.
 		elapsed := 0
 		if node, ok := sh.Find(p.SessionID); ok && node.LastValidAt > 0 {
@@ -1651,7 +1651,7 @@ func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessL
 		sh.UpsertActiveForHost(agent, hostID, p.SessionID, ancestors, protocol.Now())
 		if elapsed > 0 && decisions != nil {
 			decisions.AppendDecision(agent, p.SessionID, "activity_reset",
-				fmt.Sprintf("活动计时从 %s 清零（用户输入）", formatElapsed(elapsed)))
+				fmt.Sprintf("无输出时间：%s→0秒（用户输入文字）", formatElapsed(elapsed)))
 		}
 	}
 	// Two standalone actions, judged independently:
