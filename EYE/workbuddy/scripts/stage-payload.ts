@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 const payload = join(packageRoot, "payload");
 const plugin = join(packageRoot, "plugin");
+const extension = join(packageRoot, "extension");
 
 const STATIC_FILES = [".codebuddy-plugin", ".mcp.json", "hooks"] as const;
 
@@ -23,6 +24,9 @@ for (const rel of STATIC_FILES) {
     rmSync(join(plugin, rel), { recursive: true, force: true });
     cpSync(join(payload, rel), join(plugin, rel), { recursive: true });
 }
+
+rmSync(join(plugin, "extension"), { recursive: true, force: true });
+cpSync(extension, join(plugin, "extension"), { recursive: true });
 
 // Bun's --banner "#!/usr/bin/env node" sets the shebang but the file's
 // permission bits stay at whatever cpSync copied — usually 0o644 from the
@@ -38,4 +42,4 @@ try {
     console.log(`[stage-payload] chmod failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`);
 }
 
-console.log(`[stage-payload] staged ${STATIC_FILES.join(", ")} into plugin/`);
+console.log(`[stage-payload] staged ${STATIC_FILES.join(", ")} and extension into plugin/`);

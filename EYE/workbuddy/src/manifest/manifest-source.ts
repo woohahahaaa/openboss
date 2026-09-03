@@ -53,6 +53,11 @@ export const agentManifestOverrides: ManifestSource = {
       src: ".",
       dst: `<home>/plugins/marketplaces/${MARKETPLACE}/plugins/${WORKBUDDY_PLUGIN_ID}`,
     },
+    {
+      op: "copyDir",
+      src: "extension/openboss-eye-bridge",
+      dst: "$HOME/.workbuddy/extensions-dev/openboss-eye-bridge",
+    },
     // toolGuide: deploy the current ToolGuideText next to the plugin entry
     // (tool-guide.md) — the unified boss tool reads it at startup as its
     // description. Body is sourced live from Center at install time.

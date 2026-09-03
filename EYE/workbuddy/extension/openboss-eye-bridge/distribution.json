@@ -11,5 +11,6 @@
     "strategy": "full",
     "percentage": 100
   },
-  "status": "active"
+  "status": "active",
+  "resident": true
 }

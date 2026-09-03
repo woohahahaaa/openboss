@@ -32,7 +32,12 @@ function line(partial: RawTranscriptLine): RawTranscriptLine {
 }
 
 function adapterFor(root: string, fetchImpl: typeof fetch = fakeFetch({ ok: true, json: {} })): HttpWorkBuddyAdapter {
-  return new HttpWorkBuddyAdapter({ baseUrl: "http://127.0.0.1:8321", projectsRoot: root, fetchImpl });
+  return new HttpWorkBuddyAdapter({
+    baseUrl: "http://127.0.0.1:8321",
+    projectsRoot: root,
+    fetchImpl,
+    guiBridgeEndpoint: join(root, "missing-gui-bridge.json"),
+  });
 }
 
 function fakeFetch(response: { ok: boolean; json?: unknown; text?: string; status?: number }): typeof fetch {
@@ -245,6 +250,45 @@ describe("HTTP surface", () => {
       if (savedToken === undefined) delete process.env["CODEBUDDY_GATEWAY_PASSWORD"];
       else process.env["CODEBUDDY_GATEWAY_PASSWORD"] = savedToken;
     }
+  });
+
+  test("uses the native GUI bridge before falling back to ACP", async () => {
+    const root = projectsRootWith("target-project", "run-1", [line({ cwd: "/Users/Agent/WorkBuddy/target-project" })]);
+    const bridge = join(root, "bridge.json");
+    writeFileSync(bridge, JSON.stringify({ port: 54321, token: "bridge-token" }));
+    const calls: Array<{ url: string; body: string }> = [];
+    const fetchImpl = (async (url: unknown, init: unknown) => {
+      calls.push({ url: String(url), body: (init as { body?: string }).body ?? "" });
+      return new Response(JSON.stringify({ accepted: true }), {
+        status: 202,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    const adapter = new HttpWorkBuddyAdapter({
+      baseUrl: "http://127.0.0.1:8321",
+      projectsRoot: root,
+      fetchImpl,
+      guiBridgeEndpoint: bridge,
+    });
+    expect(await adapter.promptAsync("run-1", [{ type: "text", text: "show now" }])).toBe(true);
+    expect(calls).toEqual([{
+      url: "http://127.0.0.1:54321/prompt",
+      body: JSON.stringify({ sessionId: "run-1", text: "show now" }),
+    }]);
+  });
+
+  test("does not silently fall back to ACP when an installed GUI bridge fails", async () => {
+    const root = projectsRootWith("target-project", "run-1", [line({ cwd: "/Users/Agent/WorkBuddy/target-project" })]);
+    const bridge = join(root, "bridge.json");
+    writeFileSync(bridge, JSON.stringify({ port: 54321, token: "bridge-token" }));
+    const fetchImpl = (async () => new Response("bridge offline", { status: 503 })) as typeof fetch;
+    const adapter = new HttpWorkBuddyAdapter({
+      baseUrl: "http://127.0.0.1:8321",
+      projectsRoot: root,
+      fetchImpl,
+      guiBridgeEndpoint: bridge,
+    });
+    await expect(adapter.promptAsync("run-1", [{ type: "text", text: "show now" }])).rejects.toThrow("GUI bridge → 503");
   });
 
   test("promptAsync rejects empty text instead of faking success", async () => {

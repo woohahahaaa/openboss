@@ -26,6 +26,8 @@ import type { OCStatus, OCSession, Part } from "./protocol.js";
 import type { MessageView } from "./sub-function/contract.js";
 import { acpConnect, acpPrompt, acpSubscribe } from "./acp.js";
 
+const GUI_BRIDGE_ENDPOINT = join(homedir(), ".workbuddy", "openboss-eye-bridge.json");
+
 export interface HttpRun {
   id: string;
   status?: string;
@@ -51,6 +53,8 @@ export interface WorkBuddyAdapterOptions {
   timeoutMs?: number;
   /** Fetch implementation — injectable for tests. */
   fetchImpl?: typeof fetch;
+  /** Local WorkBuddy extension bridge endpoint file. */
+  guiBridgeEndpoint?: string;
 }
 
 export interface WorkBuddyAdapter {
@@ -181,6 +185,7 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
   private readonly projectsRoot: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly guiBridgeEndpoint: string;
   private authToken: string | undefined;
   private authTokenLoaded = false;
 
@@ -189,6 +194,7 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
     this.projectsRoot = opts.projectsRoot ?? discoverProjectsRoot();
     this.timeoutMs = opts.timeoutMs ?? 30_000;
     this.fetchImpl = opts.fetchImpl ?? fetch;
+    this.guiBridgeEndpoint = opts.guiBridgeEndpoint ?? GUI_BRIDGE_ENDPOINT;
     if (opts.authToken !== undefined && opts.authToken.length > 0) {
       this.authToken = opts.authToken;
       this.authTokenLoaded = true;
@@ -458,6 +464,7 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
     if (text.length === 0) {
       throw new Error("boss: promptAsync only supports text parts");
     }
+    if (await this.promptViaGuiBridge(id, text)) return true;
     // The gateway's POST /api/v1/runs route ignores source.conversation.id
     // whenever its GatewayAcpBridge holds a primarySession — every inbound
     // message is executed inside that one session, which produced "accepted"
@@ -476,6 +483,36 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
     const result = await acpPrompt(conn, id, text);
     dumpPromptOutcome(id, "acp session/prompt accepted");
     void result;
+    return true;
+  }
+
+  /** A direct ACP request persists the turn but cannot create the renderer's
+   * optimistic user message. The resident extension bridge owns that native
+   * GUI state through WorkBuddy's conversations.sendPrompt API. */
+  private async promptViaGuiBridge(sessionId: string, text: string): Promise<boolean> {
+    let bridge: { port?: unknown; token?: unknown };
+    try {
+      bridge = JSON.parse(await readFile(this.guiBridgeEndpoint, "utf8")) as { port?: unknown; token?: unknown };
+    } catch {
+      return false;
+    }
+    if (!Number.isInteger(bridge.port) || (bridge.port as number) < 1 || (bridge.port as number) > 65535 || typeof bridge.token !== "string" || bridge.token.length === 0) {
+      throw new Error("WorkBuddy GUI bridge endpoint is invalid");
+    }
+    const response = await this.fetchImpl(`http://127.0.0.1:${bridge.port}/prompt`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${bridge.token}`,
+      },
+      body: JSON.stringify({ sessionId, text }),
+    });
+    if (!response.ok) {
+      throw new Error(`WorkBuddy GUI bridge → ${response.status}: ${(await response.text()).slice(0, 500)}`);
+    }
+    const result = await response.json() as { accepted?: unknown };
+    if (result.accepted !== true) throw new Error("WorkBuddy GUI bridge rejected the prompt");
+    dumpPromptOutcome(sessionId, "native GUI bridge accepted");
     return true;
   }
 
