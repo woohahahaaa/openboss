@@ -15,7 +15,7 @@ import {
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
-import { CourierConnectModal } from '@/components/modals/CourierConnectModal';
+import { CourierConnectModal, CourierConnectStatusInline } from '@/components/modals/CourierConnectModal';
 import { OpSummary } from '@/components/modals/OpSummary';
 import { OP_VERBS } from '@/lib/opVerbs';
 import chatgptLogo from '../../../../EYE/chatgpt/logo.svg';
@@ -259,7 +259,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                       : '选择要接管的 Agent'
             }
             onClose={handleClose}
-            onBack={stepAgent ? closeSteps : uninstallAgent ? closeUninstall : undefined}
+            onBack={stepAgent ? closeSteps : uninstallAgent ? closeUninstall : courierOpen ? closeCourier : undefined}
             size="medium"
             headerActions={
                 isList
@@ -394,6 +394,10 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                 </div>
             ) : uninstallAgent ? (
                 <UninstallAgentSteps agent={uninstallAgent} />
+            ) : courierOpen ? (
+                <div className="wg-ig">
+                    <CourierConnectModal />
+                </div>
             ) : (
                 <div className="wg-ig">
                     {catalog.length === 0 && (
