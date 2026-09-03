@@ -91,6 +91,8 @@ func TestSessionLogAction_translate_table(t *testing.T) {
 		{"timeout no activity", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeTimeoutNoActivity, Event: "timeout_no_activity"}, "Center", "发现 Session 超时无动作", true},
 		{"paired claimed", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypePairedEye, Event: "paired_eye_claimed"}, "Center", "专属 Eye 认领会话", true},
 		{"paired route failed", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypePairedEye, Event: "paired_eye_command_route_failed"}, "Center", "专属 Eye 命令路由失败", true},
+		{"activity reset carries the pre-reset elapsed", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeActivityReset, Event: "activity_reset", Detail: "活动计时从 2分13秒 清零（用户输入）"}, "Center", "活动计时从 2分13秒 清零（用户输入）", true},
+		{"activity reset without detail", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeActivityReset, Event: "activity_reset"}, "Center", "活动计时清零", true},
 		{"heartbeat excluded", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeFrameHeartbeat, Event: "heartbeat"}, "", "", false},
 		{"register excluded", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeFrameRegister, Event: "register"}, "", "", false},
 		{"conn open excluded", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeConnOpen, Event: "conn.open"}, "", "", false},

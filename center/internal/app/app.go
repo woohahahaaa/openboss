@@ -413,7 +413,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			pushErr(errCh, msg)
 		},
 		OnActive: func(p protocol.ActivePayload, agent string, host protocol.HostID) {
-			handleActive(p, agent, sh, sessLog, string(host), cfg.ReminderLimit)
+			handleActive(p, agent, sh, sessLog, dl, string(host), cfg.ReminderLimit)
 			// Seed the reminder cooldown from persisted state on first
 			// reappearance after a restart (no-op otherwise).
 			restoreReminder(p.SessionID)
@@ -668,9 +668,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		// terminal-ish events keep the quiet clock ticking.
 		switch payload.EventName {
 		case "UserPromptSubmit":
-			handleActive(protocol.ActivePayload{SessionID: payload.SessionID, User: true}, agent, sh, sessLog, hookHost, cfg.ReminderLimit)
+			handleActive(protocol.ActivePayload{SessionID: payload.SessionID, User: true}, agent, sh, sessLog, dl, hookHost, cfg.ReminderLimit)
 		case "PreToolUse", "PostToolUse", "PostToolUseFailure":
-			handleActive(protocol.ActivePayload{SessionID: payload.SessionID, Tool: true, ToolName: payload.ToolName}, agent, sh, sessLog, hookHost, cfg.ReminderLimit)
+			handleActive(protocol.ActivePayload{SessionID: payload.SessionID, Tool: true, ToolName: payload.ToolName}, agent, sh, sessLog, dl, hookHost, cfg.ReminderLimit)
 		case "SessionStart", "Stop", "SubagentStop":
 			// All of these prove the session is alive: the session started,
 			// the agent finished a reply, or a subagent wrapped up. None is a
@@ -1627,7 +1627,7 @@ func isBossTool(name string) bool {
 	return name != "" && bossToolNames[name]
 }
 
-func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessLog *EventLog, hostID string, reminderLimits ...int) {
+func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessLog *EventLog, decisions debuglog.DecisionRecorder, hostID string, reminderLimits ...int) {
 	reminderLimit := 0
 	if len(reminderLimits) > 0 {
 		reminderLimit = reminderLimits[0]
@@ -1640,7 +1640,19 @@ func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessL
 		ancestors = []string{p.ParentID}
 	}
 	if p.User {
+		// A real user message resets the session's quiet/activity clock. Read
+		// how long the clock had been running BEFORE the reset and record it
+		// in the unified log, so "计时从 2分13秒 清零" shows up in the debug
+		// console and the session log instead of an invisible counter drop.
+		elapsed := 0
+		if node, ok := sh.Find(p.SessionID); ok && node.LastValidAt > 0 {
+			elapsed = node.LastActivityAgo
+		}
 		sh.UpsertActiveForHost(agent, hostID, p.SessionID, ancestors, protocol.Now())
+		if elapsed > 0 && decisions != nil {
+			decisions.AppendDecision(agent, p.SessionID, "activity_reset",
+				fmt.Sprintf("活动计时从 %s 清零（用户输入）", formatElapsed(elapsed)))
+		}
 	}
 	// Two standalone actions, judged independently:
 	//  1. Resume monitoring (Revive)  — a user message or a non-OpenBoss tool
@@ -2396,6 +2408,32 @@ func clipArgs(s string) string {
 	}
 	one := strings.ReplaceAll(s, "\n", " ")
 	return " " + clip(one, 120)
+}
+
+// formatElapsed renders a seconds count down to seconds ("2分13秒", "45秒"),
+// omitting zero leading units. Used for "计时从 X 清零" messages where the
+// sub-minute precision matters.
+func formatElapsed(seconds int) string {
+	if seconds < 1 {
+		return "0秒"
+	}
+	var parts []string
+	h := seconds / 3600
+	m := (seconds % 3600) / 60
+	s := seconds % 60
+	if h > 0 {
+		parts = append(parts, fmt.Sprintf("%d时", h))
+	}
+	if m > 0 {
+		parts = append(parts, fmt.Sprintf("%d分", m))
+	}
+	if s > 0 {
+		parts = append(parts, fmt.Sprintf("%d秒", s))
+	}
+	if len(parts) == 0 {
+		return "1秒"
+	}
+	return strings.Join(parts, "")
 }
 
 // formatRemaining renders a seconds count as 天时分 ("2天3时5分"), omitting

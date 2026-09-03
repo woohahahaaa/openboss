@@ -166,6 +166,7 @@ const (
 	TypeAutoStopped        = "session.auto_stopped"
 	TypeTimeoutNoActivity  = "session.timeout_no_activity"
 	TypePairedEye          = "session.paired_eye"
+	TypeActivityReset      = "session.activity_reset"
 )
 
 // redactPatterns are applied in order. Pattern 1 redacts the common
@@ -446,6 +447,10 @@ func watchdogTypeAndResult(kind string) (string, string) {
 		return TypeAutoStopped, ""
 	case "timeout_no_activity":
 		return TypeTimeoutNoActivity, ""
+	// The session's quiet/activity clock was reset by a real event (a user
+	// message); Detail carries how long the clock had been running.
+	case "activity_reset":
+		return TypeActivityReset, ResultSuccess
 	// Paired-eye lifecycle transitions (activitylog ActionPairedEye*).
 	case "paired_eye_claimed":
 		return TypePairedEye, ResultSuccess

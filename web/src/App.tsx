@@ -425,8 +425,8 @@ const handleSelectAgent = (info: AgentInfo) => {
                         <button
                             type="button"
                             className="wg-purge-btn"
-                            aria-label="清除 error / deleted / archived session"
-                            title="清除 error / deleted / archived session"
+                            aria-label="清除 finished（error / deleted / archived / stopped / remind_failed）session"
+                            title="清除 finished（error / deleted / archived / stopped / remind_failed）session"
                             onClick={() => void handlePurgeSessions()}
                         >
                             <Broom size={15} strokeWidth={2} />

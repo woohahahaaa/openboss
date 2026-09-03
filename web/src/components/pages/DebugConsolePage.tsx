@@ -36,6 +36,7 @@ const WATCHDOG_OP_LABELS: Record<string, string> = {
     subsession_finished: '发现 sub session finished',
     auto_stopped: '进度 100% 自动停止',
     timeout_no_activity: '发现 Session 超时无动作',
+    activity_reset: '活动计时清零',
     paired_eye_claimed: 'Eye 认领会话',
     paired_eye_switched: 'Eye 切换会话',
     paired_eye_unpaired: 'Eye 解除配对',
@@ -113,6 +114,7 @@ const STATIC_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
     { value: 'session.subsession.finished', label: 'Center 决策 · 发现 sub session finished' },
     { value: 'session.auto_stopped', label: 'Center 决策 · 进度 100% 自动停止' },
     { value: 'session.timeout_no_activity', label: 'Center 决策 · 发现 Session 超时无动作' },
+    { value: 'session.activity_reset', label: 'Center 决策 · 活动计时清零' },
     { value: 'session.paired_eye', label: 'Center 决策 · 配对 Eye 生命周期' },
 ];
 

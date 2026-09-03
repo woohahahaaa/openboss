@@ -13,6 +13,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/woohahahaaa/wogo/center/internal/agentregistry"
+	"github.com/woohahahaaa/wogo/center/internal/debuglog"
 	"github.com/woohahahaaa/wogo/center/internal/installer"
 	"github.com/woohahahaaa/wogo/center/internal/overrides"
 	"github.com/woohahahaaa/wogo/center/internal/protocol"
@@ -329,8 +330,8 @@ func TestHandleActiveKeepsStoppedSessionStoppedForRepeatedAssistantEvents(t *tes
 	sh.Stop("S1", 2000)
 	log := NewEventLog()
 
-	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, log, "")
-	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, log, "")
+	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, log, nil, "")
+	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, log, nil, "")
 
 	n, ok := sh.Find("S1")
 	if !ok {
@@ -346,7 +347,7 @@ func TestHandleActiveRevivesStoppedSessionForUserActivity(t *testing.T) {
 	sh.UpsertActive("S1", nil, 1000)
 	sh.Stop("S1", 2000)
 
-	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog(), "")
+	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog(), nil, "")
 
 	n, ok := sh.Find("S1")
 	if !ok {
@@ -362,7 +363,7 @@ func TestHandleActiveUserMessageResetsReminderCount(t *testing.T) {
 	sh.UpsertActive("S1", nil, 1000)
 	sh.IncReminderedCount("S1")
 
-	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog(), "")
+	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog(), nil, "")
 
 	n, _ := sh.Find("S1")
 	if n.ReminderedCount != 0 {
@@ -385,7 +386,7 @@ func TestUserMessageWinsOverRestartReminderRestore(t *testing.T) {
 		}
 	})
 
-	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "openclaw", sh, NewEventLog(), "")
+	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "openclaw", sh, NewEventLog(), nil, "")
 	restoreReminderFromStore(sh, rs)("S1")
 
 	n, ok := sh.Find("S1")
@@ -404,7 +405,7 @@ func TestHandleActiveToolCallRevivesAndResetsReminder(t *testing.T) {
 		sh.Stop("S1", 2000)
 		sh.IncReminderedCount("S1")
 
-		handleActive(protocol.ActivePayload{SessionID: "S1", Tool: true, ToolName: name}, "opencode", sh, NewEventLog(), "")
+		handleActive(protocol.ActivePayload{SessionID: "S1", Tool: true, ToolName: name}, "opencode", sh, NewEventLog(), nil, "")
 
 		n, ok := sh.Find("S1")
 		if !ok {
@@ -445,7 +446,7 @@ func TestHandleActiveBossToolDoesNotRevive(t *testing.T) {
 		sh.Stop("S1", 2000)
 		sh.IncReminderedCount("S1")
 
-		handleActive(protocol.ActivePayload{SessionID: "S1", Tool: true, ToolName: name}, "opencode", sh, NewEventLog(), "")
+		handleActive(protocol.ActivePayload{SessionID: "S1", Tool: true, ToolName: name}, "opencode", sh, NewEventLog(), nil, "")
 
 		n, _ := sh.Find("S1")
 		// An OpenBoss tool reports on the monitoring itself, not on resumed
@@ -466,7 +467,7 @@ func TestHandleActivePlainTextTouchesNeither(t *testing.T) {
 	sh.Stop("S1", 2000)
 	sh.IncReminderedCount("S1")
 
-	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, NewEventLog(), "")
+	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, NewEventLog(), nil, "")
 
 	n, _ := sh.Find("S1")
 	if n.StoppedAt != 2000 || n.ReminderedCount != 1 {
@@ -587,6 +588,47 @@ func TestControlProcessRestart(t *testing.T) {
 	for i := range want {
 		if f.spawned[0][i] != want[i] {
 			t.Fatalf("spawn args = %v, want %v", f.spawned[0], want)
+		}
+	}
+}
+
+func TestHandleActiveUserMessageRecordsActivityResetElapsed(t *testing.T) {
+	sh, _, _ := newTestSheet(t)
+	dl := debuglog.New("")
+	sh.UpsertActive("S1", nil, protocol.Now())
+	sh.SetLastActivityAt("S1", time.Now().Unix()-133)
+
+	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog(), dl, "")
+
+	var reset *debuglog.DebugEvent
+	for _, e := range dl.List(0) {
+		ee := e
+		if e.Type == debuglog.TypeActivityReset {
+			reset = &ee
+			break
+		}
+	}
+	if reset == nil {
+		t.Fatal("no activity_reset decision recorded")
+	}
+	if !strings.Contains(reset.Detail, "2分13秒") {
+		t.Fatalf("reset detail = %q, want the pre-reset elapsed 2分13秒", reset.Detail)
+	}
+	if reset.SessionID != "S1" || reset.Agent != "opencode" {
+		t.Fatalf("reset attribution = %+v, want S1/opencode", reset)
+	}
+}
+
+func TestHandleActiveFirstMessageSkipsActivityReset(t *testing.T) {
+	sh, _, _ := newTestSheet(t)
+	dl := debuglog.New("")
+
+	// First user message: no pre-existing clock to reset from.
+	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog(), dl, "")
+
+	for _, e := range dl.List(0) {
+		if e.Type == debuglog.TypeActivityReset {
+			t.Fatalf("unexpected activity_reset on first message: %+v", e)
 		}
 	}
 }

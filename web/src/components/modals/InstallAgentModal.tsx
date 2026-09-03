@@ -256,20 +256,20 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                     ? `接管 ${agentDisplayName(stepAgent)}`
                     : uninstallAgent
                       ? `卸载 ${agentDisplayName(uninstallAgent)}`
-                      : '选择要接管的 Agent'
+                      : courierOpen
+                        ? '接管远程 Agent'
+                        : '选择要接管的 Agent'
             }
             onClose={handleClose}
             onBack={stepAgent ? closeSteps : uninstallAgent ? closeUninstall : courierOpen ? closeCourier : undefined}
             size="medium"
             headerActions={
-                isList
+                isList && !courierOpen
                     ? [
                           {
                               label: '接管远程 Agent',
-                              title: '接管远程电脑上的 Agent（暂未开放）',
-                              onClick: () => {
-                                  push({ text: '接管远程 Agent 暂未开发，敬请期待', kind: 'error' });
-                              },
+                              title: '在远程电脑上安装并配置回连本机 Center',
+                              onClick: () => setCourierOpen(true),
                           },
                       ]
                     : []

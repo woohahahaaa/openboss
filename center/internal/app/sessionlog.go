@@ -176,6 +176,14 @@ func sessionLogAction(e debuglog.DebugEvent) (origin, action string, ok bool) {
 			return "Center", "任务进度 100%：自动停止会话", true
 		case debuglog.TypeTimeoutNoActivity:
 			return "Center", "发现 Session 超时无动作", true
+		case debuglog.TypeActivityReset:
+			// Detail carries the pre-reset elapsed time ("活动计时从 2分13秒
+			// 清零（用户输入）"); surface it verbatim in the action column so
+			// the session log states exactly what got reset.
+			if e.Detail != "" {
+				return "Center", e.Detail, true
+			}
+			return "Center", "活动计时清零", true
 		case debuglog.TypePairedEye:
 			return "Center", pairedEyeLabel(e.Event), true
 		}

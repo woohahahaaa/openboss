@@ -548,15 +548,17 @@ func TestRemoveAll(t *testing.T) {
 	}
 }
 
-func TestRemoveFinishedKeepsStoppedAndRemindFailed(t *testing.T) {
+func TestRemoveFinishedClearsStoppedAndRemindFailed(t *testing.T) {
 	s := New(5, nil)
-	// Dead agent tree whose children were stopped / remind-failed by the user.
+	// Dead agent tree whose running child must survive the purge.
 	s.UpsertActive("root", nil, 1000)
+	s.UpsertActive("runningChild", []string{"root"}, 1000)
 	s.UpsertActive("stoppedChild", []string{"root"}, 1000)
 	s.UpsertActive("failedChild", []string{"root"}, 1000)
-	s.UpsertActive("plainChild", []string{"root"}, 1000)
-	// Standalone sessions: stopped root, remind-failed root, running root.
+	// Standalone sessions: stopped root, remind-failed root, running root,
+	// and a stopped root hiding a running child.
 	s.UpsertActive("stoppedRoot", nil, 1000)
+	s.UpsertActive("stoppedNested", []string{"stoppedRoot"}, 1000)
 	s.UpsertActive("failedRoot", nil, 1000)
 	s.UpsertActive("runningRoot", nil, 1000)
 
@@ -567,29 +569,32 @@ func TestRemoveFinishedKeepsStoppedAndRemindFailed(t *testing.T) {
 	s.MarkRemindFailed("failedRoot", 2000)
 
 	removed := s.RemoveFinished("")
-	if removed != 1 { // only the doomed-matching root counts; subtree is dropped with it
-		t.Fatalf("removed = %d, want 1 (root)", removed)
+	if removed != 3 { // root, stoppedRoot, failedRoot; tree children are dropped with their parent
+		t.Fatalf("removed = %d, want 3", removed)
 	}
-	// Stopped / remind-failed sessions survive, hoisted to the root level.
-	for _, id := range []string{"stoppedChild", "failedChild", "stoppedRoot", "failedRoot", "runningRoot"} {
+	// Finished sessions are gone; live sessions survive, hoisted to the root level.
+	for _, id := range []string{"root", "stoppedChild", "failedChild", "stoppedRoot", "failedRoot"} {
+		if _, ok := s.Find(id); ok {
+			t.Fatalf("%s survived RemoveFinished", id)
+		}
+	}
+	for _, id := range []string{"runningChild", "stoppedNested", "runningRoot"} {
 		if _, ok := s.Find(id); !ok {
 			t.Fatalf("%s was cleared by RemoveFinished", id)
 		}
 	}
 	// The hoisted children lost their dead parent and stand alone.
-	sc, _ := s.Find("stoppedChild")
-	if sc.Parent != nil {
-		t.Fatalf("stoppedChild still attached to removed parent: %+v", sc)
+	rc, _ := s.Find("runningChild")
+	if rc.Parent != nil {
+		t.Fatalf("runningChild still attached to removed parent: %+v", rc)
 	}
-	if _, ok := s.Find("root"); ok {
-		t.Fatal("root (error) survived RemoveFinished")
-	}
-	if _, ok := s.Find("plainChild"); ok {
-		t.Fatal("plainChild of an error parent survived RemoveFinished")
+	sn, _ := s.Find("stoppedNested")
+	if sn.Parent != nil {
+		t.Fatalf("stoppedNested still attached to removed parent: %+v", sn)
 	}
 }
 
-func TestRemoveFinishedAgentScopingKeepsStopped(t *testing.T) {
+func TestRemoveFinishedAgentScopingKeepsOtherAgent(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActiveFor("agentA", "aRoot", nil, 1000)
 	s.UpsertActiveFor("agentB", "bRoot", nil, 1000)

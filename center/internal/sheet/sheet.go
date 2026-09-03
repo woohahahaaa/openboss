@@ -29,6 +29,16 @@ const (
 	StateArchived          = "archived"
 )
 
+// isFinishedState reports whether a lifecycle state counts as finished garbage
+// for the session purge: everything that is no longer actively running.
+func isFinishedState(state string) bool {
+	switch state {
+	case StateStopped, StateRemindFailed, StateError, StateDeleted, StateArchived:
+		return true
+	}
+	return false
+}
+
 // defaultStopHoldSec is how long a stopped session stays stopped despite
 // incoming active events, so trailing activity right after a stop cannot
 // instantly revive it. 0 disables the window: any active event revives.
@@ -1109,11 +1119,11 @@ func (s *Sheet) removeLocked(n *Node) {
 }
 
 // RemoveFinished evicts every node belonging to the given agent whose state is
-// error, deleted, or archived, together with its subtree. Stopped and
-// remind-failed sessions are never cleared: they are suspended pending
-// revival, not finished garbage, so they (and their subtrees) survive the
-// purge and are reattached at the removed node's former parent. Pass an empty
-// agent to purge across all agents. Returns how many nodes were removed.
+// finished (stopped, remind-failed, error, deleted, or archived), together
+// with its subtree. Live sessions (running / sick / subsession_running) are
+// never cleared: they survive the purge and are reattached at the removed
+// node's former parent. Pass an empty agent to purge across all agents.
+// Returns how many nodes were removed.
 func (s *Sheet) RemoveFinished(agent string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1123,11 +1133,7 @@ func (s *Sheet) RemoveFinished(agent string) int {
 		if n == nil {
 			return
 		}
-		if n.State == StateStopped || n.State == StateRemindFailed {
-			return
-		}
-		if (n.State == StateError || n.State == StateDeleted || n.State == StateArchived) &&
-			(agent == "" || n.Agent == agent) {
+		if isFinishedState(n.State) && (agent == "" || n.Agent == agent) {
 			doomed = append(doomed, n.SessionID)
 		}
 		for _, c := range n.Children {
@@ -1150,14 +1156,14 @@ func (s *Sheet) RemoveFinished(agent string) int {
 	return removed
 }
 
-// hoistKeptLocked detaches every stopped / remind-failed subtree found inside
-// n's subtree and reattaches it at restoreTo (nil = sheet roots) so dropping
-// n does not clear sessions the purge must keep. Caller holds s.mu.
+// hoistKeptLocked detaches every live (non-finished) subtree found inside n's
+// subtree and reattaches it at restoreTo (nil = sheet roots) so dropping n
+// does not clear sessions the purge must keep. Caller holds s.mu.
 func (s *Sheet) hoistKeptLocked(n *Node, restoreTo *Node) {
 	var kept []*Node
 	var collect func(x *Node)
 	collect = func(x *Node) {
-		if x.State == StateStopped || x.State == StateRemindFailed {
+		if !isFinishedState(x.State) {
 			kept = append(kept, x)
 			return
 		}

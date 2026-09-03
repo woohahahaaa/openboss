@@ -479,6 +479,8 @@ func TestTypeEnumeration_isClosedAndUnique(t *testing.T) {
 		TypeDebugInfo, TypeVersionGate, TypeToolBoss, TypeToolBossStop, TypeConnOpen, TypeConnClosed,
 		TypeGateDenial, TypeWatchdogPoll, TypeWatchdogEnqueue, TypeWatchdogEvict,
 		TypeWatchdogRemind, TypeWatchdogProgress, TypeWatchdogError,
+		TypeSubsessionRunning, TypeSubsessionFinished, TypeAutoStopped,
+		TypeTimeoutNoActivity, TypePairedEye, TypeActivityReset,
 	}
 	seen := make(map[string]bool, len(types))
 	for _, tt := range types {
