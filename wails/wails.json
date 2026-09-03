@@ -1,0 +1,20 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "OpenBoss",
+  "outputfilename": "OpenBoss",
+  "frontend:install": "echo skip",
+  "frontend:build": "echo using prebuilt dist",
+  "frontend:dev:watcher": "",
+  "frontend:dev:serverUrl": "",
+  "wailsjsdir": "./frontend",
+  "author": {
+    "name": "OpenBoss"
+  },
+  "info": {
+    "companyName": "OpenBoss",
+    "productName": "OpenBoss",
+    "productVersion": "0.28.0",
+    "copyright": "",
+    "comments": "Agent Session Watchdog"
+  }
+}

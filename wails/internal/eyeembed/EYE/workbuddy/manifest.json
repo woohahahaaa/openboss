@@ -1,0 +1,64 @@
+{
+  "agent": "workbuddy",
+  "version": "0.1.13",
+  "pluginDir": "plugin",
+  "homeCandidates": [
+    "$HOME/.workbuddy"
+  ],
+  "operations": [
+    {
+      "op": "copyDir",
+      "src": ".",
+      "dst": "<home>/plugins/marketplaces/openboss-local/plugins/openboss-EYE"
+    },
+    {
+      "op": "copyDir",
+      "src": "extension/openboss-eye-bridge",
+      "dst": "$HOME/.workbuddy/extensions-dev/openboss-eye-bridge"
+    },
+    {
+      "op": "toolGuide",
+      "dst": "<home>/plugins/marketplaces/openboss-local/plugins/openboss-EYE/bin/tool-guide.md"
+    },
+    {
+      "op": "jsonSet",
+      "path": "$HOME/.workbuddy/plugins/known_marketplaces.json",
+      "key": "openboss-local",
+      "value": {
+        "type": "directory",
+        "source": {
+          "source": "directory",
+          "path": "$HOME/.workbuddy/plugins/marketplaces/openboss-local"
+        },
+        "installLocation": "$HOME/.workbuddy/plugins/marketplaces/openboss-local",
+        "autoUpdate": false,
+        "description": "Local OpenBoss marketplace"
+      }
+    },
+    {
+      "op": "jsonSet",
+      "path": "$HOME/.workbuddy/settings.json",
+      "key": "enabledPlugins.openboss-EYE@openboss-local",
+      "value": true
+    },
+    {
+      "op": "fetchAgentMd",
+      "dst": "$HOME/.workbuddy/AGENTS.md",
+      "startMarker": "<!-- [openboss]:start",
+      "endMarker": "<!-- [openboss]:end"
+    }
+  ],
+  "detect": {
+    "installedFiles": [
+      "$HOME/.workbuddy/plugins/marketplaces/openboss-local/plugins/openboss-EYE/bin/openboss-EYE.js"
+    ],
+    "versionFiles": [
+      "$HOME/.workbuddy/plugins/marketplaces/openboss-local/plugins/openboss-EYE/bin/openboss-EYE.js"
+    ],
+    "versionRegex": "EYE_VERSION\\s*=\\s*\"([^\"]+)\"",
+    "expectedName": "openboss-EYE"
+  },
+  "restart": {
+    "process": "workbuddy"
+  }
+}

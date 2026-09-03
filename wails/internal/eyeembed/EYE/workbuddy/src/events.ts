@@ -1,0 +1,444 @@
+// WorkBuddy SSE event → Center frame translation. This file plays the
+// optional "translator" role from EYE/_Design Doc/Architecture.md §4.3: it converts the
+// raw SSE events WorkBuddy streams on /api/v1/runs/:runId/stream into the
+// standard EYE event frames the manager forwards to Center. It is imported
+// only by openboss-EYE.ts — never by the manager, and never by a sub-function.
+//
+// Ported from _legacy/workbuddy/src/events.ts plus its reminder-correlation
+// tracker. Run id maps 1:1 to the WOGO sessionID; Center treats it as an
+// opaque key. The reminder correlation stops the plugin from telling its own
+// injected reminder apart from genuine user input: a `send.message` typed
+// "reminder" registers its exact text for the run, and the matching echo event
+// on the stream is swallowed (_legacy/workbuddy/src/reminder-correlation.ts
+// design).
+
+import {
+  FRAME,
+  type AbortEventPayload,
+  type ActivePayload,
+  type CommandPayload,
+  type Envelope,
+  type IdleEventPayload,
+  type StopPayload,
+  type SystemNoticePayload,
+  type WaitingDecisionPayload,
+} from "./protocol.js";
+import type { StopSuppressor } from "./stop-suppressor.js";
+
+const BOSS_STOP_MARKER = "boss_stop";
+const BOSS_COMMAND_PREFIX = "/boss";
+/** Bound for the system-notice text (Debug.md §8-style bounded detail). */
+const NOTICE_MAX = 200;
+
+/** Minimal SSE event shape — read defensively because the upstream schema
+ *  is documented only on a best-effort basis. */
+export interface RawRunEvent {
+  type?: unknown;
+  session_id?: unknown;
+  run_id?: unknown;
+  message_id?: unknown;
+  text?: unknown;
+  content?: unknown;
+  role?: unknown;
+  status?: unknown;
+  part_type?: unknown;
+  tool?: unknown;
+  parent_id?: unknown;
+  /** Original WorkBuddy event time in unix milliseconds when available. */
+  timestamp?: unknown;
+  [key: string]: unknown;
+}
+
+export type RunEventAction =
+  | { kind: "active"; payload: ActivePayload }
+  | { kind: "stop"; payload: StopPayload; sourceMessageID?: string }
+  | { kind: "idle"; payload: IdleEventPayload }
+  | { kind: "abort"; payload: AbortEventPayload }
+  | { kind: "command"; payload: CommandPayload }
+  | { kind: "systemNotice"; payload: SystemNoticePayload }
+  | { kind: "waitingDecision"; payload: WaitingDecisionPayload };
+
+function str(v: unknown): string | undefined {
+  return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+
+/** Best-effort model string (provider/model) attached to the event itself,
+ *  e.g. when the transport knows the run/message model. This is preferred
+ *  over the session-level fallback. Unknown shapes yield undefined. */
+function modelOf(event: RawRunEvent): string | undefined {
+  return str(event.model);
+}
+
+/** Best-effort tool name from an SSE event's `tool` field: a plain string, or
+ *  an object carrying name/id/toolName. Unknown shapes yield undefined. */
+function toolNameOf(tool: unknown): string | undefined {
+  if (typeof tool === "string") return str(tool);
+  if (tool !== null && typeof tool === "object") {
+    const o = tool as Record<string, unknown>;
+    return str(o.name) ?? str(o.toolName) ?? str(o.id);
+  }
+  return undefined;
+}
+
+function resolveRunID(event: RawRunEvent): string | undefined {
+  return str(event.run_id) ?? str(event.session_id);
+}
+
+function containsStandaloneStopMarker(text: string): boolean {
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trim().toLowerCase() === BOSS_STOP_MARKER) return true;
+  }
+  return false;
+}
+
+/** Classify one SSE event. Returns undefined when the event is uninteresting. */
+export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
+  if (raw === null || typeof raw !== "object") return undefined;
+  const event = raw as RawRunEvent;
+  const runID = resolveRunID(event);
+  if (runID === undefined) return undefined;
+
+  const type = str(event.type);
+  // Model attached to the trigger event itself, when the transport knew it
+  // (ACP/legacy lines). Preferred over the session-level fallback.
+  const model = modelOf(event);
+
+  // Terminal events report facts to Center. They never mutate the run.
+  if (type === "run.completed" || type === "run.finished" || type === "run.done") {
+    return { kind: "idle", payload: { sessionID: runID } };
+  }
+  // A user-initiated abort surfaces as run.aborted / run.cancelled. Any other
+  // run failure (provider auth, output length, API…) is a system notice: it
+  // reports the error but the session itself is not marked aborted by the user
+  // (subfunctions.md 第三类 agent.system_notice).
+  if (type === "run.aborted" || type === "run.cancelled") {
+    return { kind: "abort", payload: { sessionID: runID } };
+  }
+  if (type === "run.error") {
+    return {
+      kind: "systemNotice",
+      payload: { sessionID: runID, notice: boundedNotice(errorDetailOf(event)) },
+    };
+  }
+
+  // User-submitted message — the only event that can revive a stopped run.
+  const role = str(event.role);
+  if (type === "message.user" || (type === "message" && role === "user")) {
+    const text = str(event.text) ?? str(event.content);
+    if (text !== undefined && containsStandaloneStopMarker(text)) {
+      return {
+        kind: "stop",
+        payload: { sessionID: runID },
+        sourceMessageID: str(event.message_id),
+      };
+    }
+    if (text !== undefined && text.startsWith(BOSS_COMMAND_PREFIX) && text.length > BOSS_COMMAND_PREFIX.length) {
+      const args = text.slice(BOSS_COMMAND_PREFIX.length).trim();
+      if (args.length > 0) {
+        if (args === "stop") {
+          return {
+            kind: "stop",
+            payload: { sessionID: runID },
+            sourceMessageID: str(event.message_id),
+          };
+        }
+        const parentID = str(event.parent_id);
+        return {
+          kind: "command",
+          payload: parentID !== undefined
+            ? { sessionID: runID, command: "boss", args, ancestors: [parentID] }
+            : { sessionID: runID, command: "boss", args },
+        };
+      }
+    }
+    // Non-boss slash command → user.command_call (subfunctions.md 第二类).
+    // WorkBuddy surfaces no command hook on the SSE stream, so the fuzzy
+    // slash fallback applies (the message itself is the command). The event is
+    // reported as the command only — never also as plain activity, so the raw
+    // text is not double-reported.
+    if (text !== undefined && text.startsWith("/") && !text.startsWith(BOSS_COMMAND_PREFIX) && text.length > 1) {
+      const [name, ...rest] = text.slice(1).split(/\s+/);
+      const args = rest.join(" ").trim();
+      const parentID = str(event.parent_id);
+      const base = { sessionID: runID, command: name ?? "command", args: args || undefined };
+      return {
+        kind: "command",
+        payload: parentID !== undefined ? { ...base, ancestors: [parentID] } : base,
+      };
+    }
+    return {
+      kind: "active",
+      payload: { sessionID: runID, user: true, ...(model !== undefined ? { model } : {}) },
+    };
+  }
+
+  // Assistant text/tool parts are activity.
+  if (type === "message.assistant" || (type === "message" && role === "assistant")) {
+    return { kind: "active", payload: { sessionID: runID, ...(model !== undefined ? { model } : {}) } };
+  }
+
+  // Tool call completed — activity, with the `tool` flag so Center can
+  // reset the reminder count. The tool name rides along so Center exempts
+  // the OpenBoss tools (boss/boss_stop/boss_progress): they report on the
+  // monitoring itself and must not revive a stopped session. When the tool is
+  // one of ours we stay silent (the tool's own frame already reported to
+  // Center), so a stopped session stays stopped.
+  if (type === "tool.completed" || type === "tool.done") {
+    const toolName = toolNameOf(event.tool);
+    if (toolName !== undefined && (toolName === "boss" || toolName === "boss_stop" || toolName === "boss_progress")) {
+      return undefined;
+    }
+    const payload: ActivePayload = {
+      sessionID: runID,
+      tool: true,
+      ...(toolName !== undefined ? { toolName } : {}),
+      ...(model !== undefined ? { model } : {}),
+    };
+    return { kind: "active", payload };
+  }
+
+  // A run waiting on the user (e.g. a permission-gated tool needs approval)
+  // surfaces as a session.status event carrying a waiting status. Status may
+  // be a plain string or an object with a type/name field; only waiting-ish
+  // statuses classify as waiting_decision (subfunctions.md 第三类, optional),
+  // everything else stays plain dropped steady state.
+  if (type === "session.status") {
+    return waitingStatusLabel(event) !== undefined
+      ? {
+          kind: "waitingDecision",
+          payload: { sessionID: runID, type: "authorization" as const, skippable: false },
+        }
+      : undefined;
+  }
+
+  // Idle / status events are not forwarded — Center only cares about
+  // transitions, not steady state.
+  if (
+    type === "session.idle" ||
+    type === "message.part.updated" ||
+    type === "message.part.delta" ||
+    type === "session.created" ||
+    type === "session.updated" ||
+    type === "session.compacted"
+  ) {
+    return undefined;
+  }
+
+  // Default: drop unrecognised events silently. Forwarding an unknown type
+  // would risk infinite stops being treated as activity.
+  return undefined;
+}
+
+/** Convenience: produce the FRAME.* envelope for one classified event. */
+export function envelopeFor(action: RunEventAction, directory: string, ts: number): Envelope | undefined {
+  if (action.kind === "command") {
+    return { type: FRAME.EventCommand, ts, payload: { ...action.payload, directory } };
+  }
+  if (action.kind === "systemNotice") {
+    return { type: FRAME.EventSystemNotice, ts, payload: { ...action.payload, directory } };
+  }
+  if (action.kind === "waitingDecision") {
+    return { type: FRAME.EventWaitingDecision, ts, payload: { ...action.payload, directory } };
+  }
+  if (action.kind === "stop") {
+    return { type: FRAME.EventStop, ts, payload: { ...action.payload, directory } };
+  }
+  if (action.kind === "idle") {
+    return { type: FRAME.EventIdle, ts, payload: { ...action.payload, directory } };
+  }
+  if (action.kind === "abort") {
+    return { type: FRAME.EventAbort, ts, payload: { ...action.payload, directory } };
+  }
+  return { type: FRAME.EventActive, ts, payload: { ...action.payload, directory } };
+}
+
+// ---------------------------------------------------------------------------
+// Reminder-echo correlation (_legacy/workbuddy/src/reminder-correlation.ts)
+// ---------------------------------------------------------------------------
+
+const CORRELATION_EXPIRY_MS = 5 * 60 * 1000;
+
+interface ReminderCorrelation {
+  readonly sessionID: string;
+  readonly text: string;
+  readonly expiresAt: number;
+  messageConsumed: boolean;
+}
+
+/**
+ * Tracks injected reminder texts per run so the stream handler can tell the
+ * plugin's own echo apart from genuine user input. A reminder-typed
+ * `send.message` registers one task per run; the exact matching user message
+ * on the stream frees the task and is swallowed. A run-completed event also
+ * frees the task (the reminder never got echoed).
+ */
+export interface ReminderCorrelationTracker {
+  register(sessionID: string, text: string, runId: string): void;
+  clear(sessionID: string, runId: string): void;
+  /** True when this stream event is the echo of an injected reminder. */
+  shouldSuppress(event: RawRunEvent): boolean;
+}
+
+export function makeReminderCorrelationTracker(
+  now: () => number = Date.now,
+): ReminderCorrelationTracker {
+  const outstanding = new Map<string, ReminderCorrelation>();
+  const prune = (): void => {
+    const cutoff = now();
+    for (const [runId, correlation] of outstanding) {
+      if (correlation.expiresAt <= cutoff) outstanding.delete(runId);
+    }
+  };
+  return {
+    register(sessionID, text, runId) {
+      prune();
+      outstanding.set(runId, {
+        sessionID,
+        text,
+        expiresAt: now() + CORRELATION_EXPIRY_MS,
+        messageConsumed: false,
+      });
+    },
+    clear(sessionID, runId) {
+      const correlation = outstanding.get(runId);
+      if (correlation?.sessionID === sessionID) outstanding.delete(runId);
+    },
+    shouldSuppress(event) {
+      prune();
+      const record = asRecord(event);
+      if (record === undefined) return false;
+      const runId = stringValue(record.run_id) ?? stringValue(record.session_id);
+      const sessionID = stringValue(record.session_id) ?? stringValue(record.run_id);
+      if (runId === undefined || sessionID === undefined) return false;
+      const correlation = outstanding.get(runId);
+      if (correlation === undefined) return false;
+      if (correlation.sessionID !== sessionID) return false;
+      const type = stringValue(record.type);
+      // The injected message kicks off a new run; a completed event for it
+      // means nothing more will come — free the task.
+      if (type === "run.completed" || type === "run.finished" || type === "run.done") {
+        outstanding.delete(runId);
+        return true;
+      }
+      const role = stringValue(record.role);
+      const text = stringValue(record.text) ?? stringValue(record.content);
+      if ((type === "message.user" || (type === "message" && role === "user")) && text !== undefined) {
+        if (correlation.messageConsumed) return false;
+        if (text === correlation.text) {
+          correlation.messageConsumed = true;
+          outstanding.delete(runId);
+          return true;
+        }
+      }
+      return false;
+    },
+  };
+}
+
+function asRecord(v: unknown): Record<string, unknown> | undefined {
+  return v !== null && typeof v === "object" ? (v as Record<string, unknown>) : undefined;
+}
+
+function stringValue(v: unknown): string | undefined {
+  return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+
+/** Best-effort bounded error text of a run.error event (system_notice). */
+function errorDetailOf(event: RawRunEvent): string | undefined {
+  return str(event.error) ?? str(event.message) ?? str(event.content);
+}
+
+function boundedNotice(v: string | undefined): string | undefined {
+  if (v === undefined) return undefined;
+  const trimmed = v.trim();
+  if (trimmed.length === 0) return undefined;
+  return trimmed.length <= NOTICE_MAX ? trimmed : `${trimmed.slice(0, NOTICE_MAX)}…`;
+}
+
+/** The status label of a session.status event, when it is a waiting one. */
+function waitingStatusLabel(event: RawRunEvent): string | undefined {
+  const status = event.status;
+  const label =
+    typeof status === "string"
+      ? status
+      : (() => {
+          const rec = asRecord(status);
+          if (rec === undefined) return undefined;
+          return stringValue(rec.type) ?? stringValue(rec.name);
+        })();
+  if (label === undefined) return undefined;
+  return /waiting|authoriz|approval|permission/i.test(label) ? label : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Stream line handler (the plugin's handleStreamLine from index.ts)
+// ---------------------------------------------------------------------------
+
+/** The manager's emit surface — envelopes flow to Center. */
+export type StreamEmit = <P>(env: Envelope<P>) => boolean;
+
+export interface StreamLineContext {
+  emit: StreamEmit;
+  suppressor: StopSuppressor;
+  reminderTracker: ReminderCorrelationTracker;
+  /** This plugin's workspace directory, attached to event payloads so
+   *  Center can route reminders to the plugin that owns each session. */
+  directory: string;
+  /** Optional session-title source; when provided, every activity frame
+   *  carries the sessionName so Center refreshes the displayed name without
+   *  its own lookup. Resolutions are expected to be cached by the caller. */
+  resolveSessionName?: (sessionID: string) => Promise<string | undefined>;
+  /** Optional session-model source; when provided and the transport did not
+   *  attach a model to the event itself, every activity frame carries the
+   *  session model so Center stops polling for it. Resolutions are expected
+   *  to be cached per-session by the caller (never one HTTP call per event). */
+  resolveSessionModel?: (sessionID: string) => Promise<string | undefined>;
+}
+
+/** Classify one raw SSE line and forward it as a standard event frame. The
+ *  reminder echo is swallowed before classification; stop/idle/abort and
+ *  /boss commands suppress the session so wrap-up events can't resurrect it. */
+export async function handleStreamLine(raw: string, ctx: StreamLineContext): Promise<void> {
+  let event: RawRunEvent;
+  try {
+    event = JSON.parse(raw) as RawRunEvent;
+  } catch {
+    return;
+  }
+  if (ctx.reminderTracker.shouldSuppress(event)) return;
+
+  const action = classifyRunEvent(event);
+  if (action === undefined) return;
+
+  if (
+    action.kind === "stop" ||
+    action.kind === "idle" ||
+    action.kind === "abort" ||
+    (action.kind === "command" && action.payload.command === "boss")
+  ) {
+    ctx.suppressor.suppress(action.payload.sessionID);
+  } else if (action.kind === "active" && ctx.suppressor.isSuppressed(action.payload.sessionID)) {
+    const role = (event as { role?: unknown }).role;
+    if (role !== "user") return;
+    ctx.suppressor.clear(action.payload.sessionID);
+  }
+
+  const ts = Math.floor(Date.now() / 1000);
+  if (action.kind === "active") {
+    if (ctx.resolveSessionName !== undefined) {
+      // Every activity event carries the session title when the host knows one
+      // (cached by the caller), so Center updates the name continuously.
+      const name = await ctx.resolveSessionName(action.payload.sessionID);
+      if (name !== undefined && name !== "") action.payload.sessionName = name;
+    }
+    // Model from the trigger event itself wins; otherwise fall back to the
+    // session model resolved by the caller (cached per session — never one
+    // HTTP round-trip per event).
+    if (action.payload.model === undefined && ctx.resolveSessionModel !== undefined) {
+      const model = await ctx.resolveSessionModel(action.payload.sessionID);
+      if (model !== undefined && model !== "") action.payload.model = model;
+    }
+  }
+  const env = envelopeFor(action, ctx.directory, ts);
+  if (env !== undefined) ctx.emit(env);
+}

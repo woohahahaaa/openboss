@@ -2,7 +2,10 @@
 
 package lock
 
-import "syscall"
+import (
+	"errors"
+	"syscall"
+)
 
 // isProcessAlive probes whether pid refers to a live process on this host.
 // Signal 0 never delivers: nil means exists, EPERM means exists but owned by

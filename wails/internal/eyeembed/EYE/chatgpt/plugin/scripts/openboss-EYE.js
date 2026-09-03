@@ -1,0 +1,2329 @@
+#!/usr/bin/env node
+
+// src/openboss-EYE.ts
+import { randomUUID as randomUUID4 } from "node:crypto";
+
+// src/identity-instance.ts
+import { randomUUID } from "node:crypto";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+function eyeInstanceIDPath(agent, baseDir) {
+  const parent = baseDir ?? join(homedir(), `.${agent}`);
+  return join(parent, agent, "eye-instance.id");
+}
+function loadOrCreateEyeInstanceID(agent, baseDir) {
+  const path = eyeInstanceIDPath(agent, baseDir);
+  const dir = join(path, "..");
+  mkdirSync(dir, { recursive: true });
+  const existing = readSafe(path);
+  if (existing !== null) {
+    return existing;
+  }
+  const fresh = randomUUID();
+  writeAtomic(path, fresh);
+  return fresh;
+}
+function readSafe(path) {
+  try {
+    const raw = readFileSync(path, "utf8").trim();
+    if (raw.length === 0)
+      return null;
+    if (!/^[0-9a-fA-F-]{8,}$/.test(raw))
+      return null;
+    return raw;
+  } catch {
+    return null;
+  }
+}
+function writeAtomic(path, content) {
+  const tmp = `${path}.tmp`;
+  const fd = openSync(tmp, "wx", 384);
+  try {
+    writeFileSync(fd, `${content}
+`, { encoding: "utf8", mode: 384 });
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(tmp, path);
+}
+
+// src/openboss-EYE.ts
+import { readFileSync as readFileSync6 } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+// src/chatgpt.ts
+import { execFile } from "node:child_process";
+import { existsSync, readFileSync as readFileSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { join as join2 } from "node:path";
+import { promisify } from "node:util";
+var execFileAsync = promisify(execFile);
+var DEFAULT_SESSION_INDEX = join2(homedir2(), ".codex", "session_index.jsonl");
+var DEFAULT_SESSION_FILE = join2(homedir2(), ".codex", "wogo-session.json");
+var PLACEHOLDER_SESSION_ID = "chatgpt-session";
+var BUNDLED_CODEX_BIN = "/Applications/ChatGPT.app/Contents/Resources/codex";
+var INJECT_TIMEOUT_MS = 15000;
+
+class SdkChatGPTAdapter {
+  sessionIndexPath;
+  injectImpl;
+  notifyImpl;
+  constructor(opts = {}) {
+    this.sessionIndexPath = opts.sessionIndexPath ?? DEFAULT_SESSION_INDEX;
+    this.injectImpl = opts.injectImpl;
+    this.notifyImpl = opts.notifyImpl ?? notifyViaOsascript;
+  }
+  async listSessions() {
+    const records = readSessionIndex(this.sessionIndexPath);
+    return records.map((r) => ({
+      id: r.id,
+      ...r.title !== "" ? { title: r.title } : {}
+    }));
+  }
+  async getSession(id) {
+    const records = readSessionIndex(this.sessionIndexPath);
+    for (const r of records) {
+      if (r.id === id) {
+        return { id, ...r.title !== "" ? { title: r.title } : {} };
+      }
+    }
+    return;
+  }
+  async resolveSessionName(id) {
+    for (const r of readSessionIndex(this.sessionIndexPath)) {
+      if (r.id === id && r.title !== "")
+        return r.title;
+    }
+    return;
+  }
+  async injectMessage(sessionID, content) {
+    if (this.injectImpl !== undefined) {
+      await this.injectImpl(sessionID, content);
+      return;
+    }
+    const bin = resolveCodexBin();
+    let out;
+    try {
+      out = await execFileAsync(bin, ["queue", "--thread", sessionID, "--message", content], {
+        timeout: INJECT_TIMEOUT_MS,
+        maxBuffer: 1 << 20
+      });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new Error(`codex queue 注入失败：${detail}`);
+    }
+    if (!/Queued message .* for thread/.test(out.stdout ?? "")) {
+      throw new Error(`codex queue 未确认注入（${(out.stderr ?? "").trim() || "无输出"}）`);
+    }
+  }
+  async notify(title, body) {
+    await this.notifyImpl(title, body);
+  }
+}
+function resolveCodexBin() {
+  const override = process.env["OPENBOSS_CODEX_BIN"];
+  if (override !== undefined && override.trim() !== "")
+    return override.trim();
+  if (existsSync(BUNDLED_CODEX_BIN))
+    return BUNDLED_CODEX_BIN;
+  return "codex";
+}
+function notifyViaOsascript(title, body) {
+  return new Promise((resolve) => {
+    const safeTitle = title.replace(/"/g, "'");
+    const safeBody = body.replace(/"/g, "'").slice(0, 400);
+    execFile("osascript", ["-e", `display notification "${safeBody}" with title "${safeTitle}"`], () => resolve());
+  });
+}
+function readSessionIndex(path) {
+  let raw;
+  try {
+    raw = readFileSync2(path, "utf8");
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (line.length === 0)
+      continue;
+    try {
+      const rec = JSON.parse(line);
+      const id = typeof rec.id === "string" && rec.id.length > 0 ? rec.id : undefined;
+      if (id === undefined)
+        continue;
+      const title = typeof rec.thread_name === "string" ? rec.thread_name : "";
+      out.push({ id, title });
+    } catch {}
+  }
+  return out;
+}
+function readActiveSession(filePath = DEFAULT_SESSION_FILE) {
+  try {
+    const raw = readFileSync2(filePath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (typeof parsed.sessionID !== "string" || parsed.sessionID === "")
+      return null;
+    return {
+      sessionID: parsed.sessionID,
+      cwd: typeof parsed.cwd === "string" ? parsed.cwd : "",
+      ts: typeof parsed.ts === "number" ? parsed.ts : 0
+    };
+  } catch {
+    return null;
+  }
+}
+function writeActiveSession(filePath, sessionID, cwd) {
+  writeFileSync2(filePath, JSON.stringify({ sessionID, cwd, ts: Date.now() }));
+}
+function resolveActiveSessionID(filePath = DEFAULT_SESSION_FILE) {
+  const fromEnv = process.env["OPENBOSS_EYE_SESSION_ID"];
+  if (fromEnv !== undefined && fromEnv.length > 0)
+    return fromEnv;
+  const active = readActiveSession(filePath);
+  if (active !== null)
+    return active.sessionID;
+  return PLACEHOLDER_SESSION_ID;
+}
+
+// src/chatgpt-context.ts
+var current;
+function setChatGPTHostContext(ctx) {
+  current = ctx;
+}
+function getChatGPTHostContext() {
+  if (current === undefined) {
+    throw new Error("EYE: chatgpt host context not initialized");
+  }
+  return current;
+}
+
+// src/protocol.ts
+var FRAME = {
+  Register: "register",
+  Heartbeat: "heartbeat",
+  Unregister: "unregister",
+  EventActive: "event.active",
+  EventStop: "event.stop",
+  EventAbort: "event.abort",
+  EventIdle: "event.idle",
+  EventDeleted: "event.deleted",
+  EventCommand: "event.command",
+  EventSessionInfo: "event.session_info",
+  EventSystemNotice: "event.system_notice",
+  EventWaitingDecision: "event.waiting_decision",
+  ToolBoss: "tool.boss",
+  ToolBossStop: "tool.boss_stop",
+  ToolBossProgress: "tool.boss_progress",
+  OCSession: "oc.session",
+  OCStatus: "oc.status",
+  OCAborted: "oc.aborted",
+  SendMessageAck: "send.message.ack",
+  AbortAck: "abort.ack",
+  BossStopAck: "tool.boss_stop.ack",
+  AgentMdSetAck: "agent.md.set.ack",
+  AgentMdCheckAck: "agent.md.check.ack",
+  Error: "error",
+  DebugInfo: "debug.info",
+  Welcome: "welcome",
+  SendMessage: "send.message",
+  Abort: "abort",
+  AgentMdSet: "agent.md.set",
+  AgentMdCheck: "agent.md.check",
+  OCSessionGet: "oc.session.get",
+  OCStatusGet: "oc.status.get",
+  OCSessionList: "oc.session.list",
+  OCAbort: "oc.abort"
+};
+
+// src/tools/boss-stop.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+var BOSS_STOP_DESCRIPTION = "Tell OpenBoss Center that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Center removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
+` + "如无法调用本工具，请在会话中单独发送一行 `boss_stop`（单独一行，前后无其他文字，插件也识别为停止；大小写不敏感）。";
+function buildBossStopPayload(sessionID, directory, worktree) {
+  return {
+    sessionID: sessionID.length > 0 ? sessionID : worktree ?? directory ?? "",
+    ...nonEmpty(directory) ? { directory } : {},
+    ...nonEmpty(worktree) ? { worktree } : {}
+  };
+}
+async function executeBossStop(request, suppressor, sessionID, directory, worktree) {
+  const payload = buildBossStopPayload(sessionID, directory, worktree);
+  const requestID = randomUUID2();
+  await requestWithRetry(request, {
+    type: FRAME.ToolBossStop,
+    id: requestID,
+    ts: Math.floor(Date.now() / 1000),
+    payload
+  }, FRAME.BossStopAck);
+  suppressor.suppress(payload.sessionID);
+}
+var MAX_STOP_TRIES = 4;
+var RETRY_BASE_MS = 500;
+async function requestWithRetry(request, env, responseType) {
+  let lastError;
+  for (let attempt = 0;attempt < MAX_STOP_TRIES; attempt++) {
+    try {
+      const ack = await request(env, responseType);
+      if (ack.type === FRAME.BossStopAck)
+        return;
+      lastError = new Error("Center did not acknowledge stop");
+    } catch (err) {
+      lastError = err;
+    }
+    if (attempt < MAX_STOP_TRIES - 1) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_BASE_MS * 2 ** attempt));
+    }
+  }
+  throw lastError instanceof Error ? new Error(`boss: Center unreachable (${lastError.message}); retry later or send a standalone line "boss_stop"`) : new Error("boss: Center unreachable");
+}
+function nonEmpty(v) {
+  return v !== undefined && v.length > 0;
+}
+
+// src/tools/boss-progress.ts
+var BOSS_PROGRESS_DESCRIPTION = "Report your own estimate of the current task's progress to OpenBoss " + "Center. Call this proactively while a long-running task is in progress, " + "roughly every few minutes or whenever the estimate changes materially. " + "Arguments: progressPercent (0..100, how complete the task is) and " + "remainingSeconds (your estimate of how much time is left); Center shows " + "both next to the session so the user sees live progress. If you only know " + "one of the two, send just that field — Center will show whichever piece " + "you supplied (percent without the projected middle band and countdown, or " + "countdown alone without the bar). For quick or simple projects that need " + "no progress tracking, omit both fields: nothing is displayed, and Center " + "will simply ask you again later whether an update is needed.";
+function parseBossProgressArgs(args) {
+  let percent = null;
+  if (args.progressPercent !== undefined && args.progressPercent !== null) {
+    const raw = typeof args.progressPercent === "number" ? args.progressPercent : Number(args.progressPercent);
+    if (!Number.isFinite(raw) || raw < 0 || raw > 100) {
+      return { ok: false, reason: "progressPercent must be a number in [0, 100]" };
+    }
+    percent = Math.round(raw);
+  }
+  let seconds = null;
+  if (args.remainingSeconds !== undefined && args.remainingSeconds !== null) {
+    const raw = typeof args.remainingSeconds === "number" ? args.remainingSeconds : Number(args.remainingSeconds);
+    if (!Number.isFinite(raw) || raw < 0) {
+      return { ok: false, reason: "remainingSeconds must be a non-negative number (seconds)" };
+    }
+    seconds = Math.round(raw);
+  }
+  return {
+    ok: true,
+    progressPercent: percent,
+    remainingSeconds: seconds,
+    skipped: percent === null && seconds === null
+  };
+}
+function buildBossProgressPayload(sessionID, progressPercent, remainingSeconds, directory, worktree) {
+  return {
+    sessionID: sessionID.length > 0 ? sessionID : worktree ?? directory ?? "",
+    ...progressPercent !== null ? { progressPercent } : {},
+    ...remainingSeconds !== null ? { remainingSeconds } : {},
+    ...nonEmpty2(directory) ? { directory } : {},
+    ...nonEmpty2(worktree) ? { worktree } : {}
+  };
+}
+function nonEmpty2(v) {
+  return v !== undefined && v.length > 0;
+}
+
+// src/tools/boss-unified.ts
+import { readFileSync as readFileSync3 } from "node:fs";
+import path from "node:path";
+var MIN_MINUTES = 1;
+var MAX_MINUTES = 1440;
+var BOSS_UNIFIED_DESCRIPTION_FALLBACK = "Single OpenBoss monitoring tool. Choose what to do with the `action` argument:\n" + '- action "stop": tell OpenBoss Center that this session (and any child sessions it spawned) are finished or blocked on user input. Center removes the session from the activity sheet; the per-session threshold override is preserved so the next rebuild uses the same value. Takes no other arguments. If you cannot call tools, sending a standalone line `boss_stop` (alone on its line, case-insensitive) in the conversation works as a fallback.\n' + `- action "progress": report your own estimate of the current task's progress to OpenBoss Center. Call this proactively while a long-running task is in progress, roughly every few minutes or whenever the estimate changes materially. Optional numeric arguments: progressPercent (0..100, how complete the task is) and remainingSeconds (how much time is left); send whichever you know — if you only know one, send just that field. For quick or simple projects that need no progress tracking, pass the action with neither field.
+` + '- action "quiet": set the OpenBoss quiet threshold (in minutes) for the current session. Accepts an integer in [1, 1440] via `minutes`. The override is persisted by Center and applied to the next quiet-window poll.\n' + "Arguments that do not belong to the chosen action are rejected with an error.";
+function resolveToolGuide(guideDir) {
+  if (guideDir === undefined || guideDir.length === 0)
+    return BOSS_UNIFIED_DESCRIPTION_FALLBACK;
+  try {
+    const text = readFileSync3(path.join(guideDir, "tool-guide.md"), "utf8").trim();
+    return text.length > 0 ? text : BOSS_UNIFIED_DESCRIPTION_FALLBACK;
+  } catch {
+    return BOSS_UNIFIED_DESCRIPTION_FALLBACK;
+  }
+}
+function parseBossUnifiedArgs(args) {
+  const hasMinutes = args["minutes"] !== undefined && args["minutes"] !== null;
+  const hasPercent = args["progressPercent"] !== undefined && args["progressPercent"] !== null;
+  const hasSeconds = args["remainingSeconds"] !== undefined && args["remainingSeconds"] !== null;
+  const rawAction = args["action"];
+  const action = typeof rawAction === "string" ? rawAction.trim().toLowerCase() : "";
+  if (action === "" && hasMinutes) {
+    return quietResult(args["minutes"]);
+  }
+  if (action === "" || action === "stop" || action === "progress" || action === "quiet") {
+    if (action === "") {
+      return {
+        ok: false,
+        reason: 'boss: pass action="stop" | "progress" | "quiet" ' + '(a bare {minutes} call is also accepted as "quiet")'
+      };
+    }
+    if (action === "stop") {
+      if (hasMinutes || hasPercent || hasSeconds) {
+        return { ok: false, reason: 'boss: action "stop" takes no other arguments' };
+      }
+      return { ok: true, kind: "stop" };
+    }
+    if (action === "progress") {
+      if (hasMinutes) {
+        return { ok: false, reason: 'boss: action "progress" does not accept minutes (use action "quiet")' };
+      }
+      const parsed = parseBossProgressArgs(args);
+      if (!parsed.ok)
+        return { ok: false, reason: `boss: ${parsed.reason}` };
+      return { ok: true, kind: "progress", percent: parsed.progressPercent, seconds: parsed.remainingSeconds };
+    }
+    if (hasPercent || hasSeconds) {
+      return { ok: false, reason: 'boss: action "quiet" does not accept progress fields (use action "progress")' };
+    }
+    if (!hasMinutes) {
+      return { ok: false, reason: 'boss: action "quiet" requires minutes (integer 1..1440)' };
+    }
+    return quietResult(args["minutes"]);
+  }
+  return {
+    ok: false,
+    reason: `boss: unknown action ${JSON.stringify(rawAction)} — use "stop", "progress" or "quiet"`
+  };
+}
+function quietResult(rawMinutes) {
+  const n = typeof rawMinutes === "number" ? rawMinutes : Number(rawMinutes);
+  if (!Number.isFinite(n)) {
+    return { ok: false, reason: `boss: minutes must be a number, got ${String(rawMinutes)}` };
+  }
+  if (!Number.isInteger(n)) {
+    return { ok: false, reason: `boss: minutes must be an integer, got ${n}` };
+  }
+  if (n < MIN_MINUTES || n > MAX_MINUTES) {
+    return { ok: false, reason: `boss: minutes must be in [${MIN_MINUTES}, ${MAX_MINUTES}], got ${n}` };
+  }
+  return { ok: true, kind: "quiet", minutes: n };
+}
+var NOOP_SUPPRESSOR = {
+  suppress() {},
+  isSuppressed() {
+    return false;
+  },
+  clear() {}
+};
+function sessionKey(deps) {
+  const id = deps.sessionID();
+  return id.length > 0 ? id : deps.worktree?.() ?? deps.directory?.() ?? "";
+}
+async function executeBossUnified(args, deps) {
+  const parsed = parseBossUnifiedArgs(args);
+  if (!parsed.ok) {
+    return { ok: false, output: parsed.reason };
+  }
+  try {
+    if (parsed.kind === "stop") {
+      if (deps.request === undefined) {
+        return { ok: false, output: "boss: stop unavailable (no Center connection)" };
+      }
+      deps.anchor?.("boss");
+      await executeBossStop(deps.request, deps.suppressor ?? NOOP_SUPPRESSOR, deps.sessionID(), deps.directory?.(), deps.worktree?.());
+      return { ok: true, output: "boss: stopped" };
+    }
+    if (parsed.kind === "quiet") {
+      deps.anchor?.("boss");
+      const payload2 = { sessionID: sessionKey(deps), minutes: parsed.minutes };
+      deps.send({ type: FRAME.ToolBoss, ts: Math.floor(Date.now() / 1000), payload: payload2 });
+      return { ok: true, output: `boss: quiet threshold set to ${parsed.minutes}min` };
+    }
+    deps.anchor?.("boss");
+    const payload = buildBossProgressPayload(sessionKey(deps), parsed.percent, parsed.seconds, deps.directory?.(), deps.worktree?.());
+    deps.send({ type: FRAME.ToolBossProgress, ts: Math.floor(Date.now() / 1000), payload });
+    if (parsed.percent === null && parsed.seconds === null) {
+      return { ok: true, output: "boss: progress tracking skipped (quick project)" };
+    }
+    if (parsed.percent !== null && parsed.seconds !== null) {
+      return { ok: true, output: `boss: progress ${parsed.percent}%` };
+    }
+    return parsed.percent !== null ? { ok: true, output: `boss: progress ${parsed.percent}% (no time estimate)` } : { ok: true, output: `boss: remaining ${parsed.seconds}s (no percent)` };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, output: `boss: ${message}` };
+  }
+}
+
+// src/chatgpt-mcp.ts
+var PROTOCOL_VERSION = "2024-11-05";
+var SERVER_INFO = { name: "openboss-eye", version: "0.1.0" };
+var UNIFIED_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    action: {
+      type: "string",
+      enum: ["stop", "progress", "quiet"],
+      description: 'What to do: "stop" (session finished/blocked on user input), ' + '"progress" (report your progress estimate), "quiet" (set the quiet threshold).'
+    },
+    minutes: {
+      type: "integer",
+      minimum: 1,
+      maximum: 1440,
+      description: 'Quiet threshold in minutes (action "quiet"; a bare {minutes} call is also accepted).'
+    },
+    progressPercent: {
+      type: "number",
+      minimum: 0,
+      maximum: 100,
+      description: 'Own completion estimate 0..100 (action "progress").'
+    },
+    remainingSeconds: {
+      type: "number",
+      minimum: 0,
+      description: 'Own remaining-time estimate in seconds (action "progress").'
+    }
+  },
+  required: [],
+  additionalProperties: false
+};
+var TOOL_BOSS_UNIFIED = (description) => ({
+  name: "boss",
+  description,
+  inputSchema: UNIFIED_INPUT_SCHEMA
+});
+function startMcpServer(opts) {
+  const send = opts.send;
+  const request = opts.request;
+  const stopAckTimeoutMs = opts.stopAckTimeoutMs ?? 1e4;
+  const unifiedTool = TOOL_BOSS_UNIFIED(resolveToolGuide(opts.guideDir));
+  let buffer = "";
+  let protocolReady = false;
+  const write = (resp) => {
+    process.stdout.write(`${JSON.stringify(resp)}
+`);
+  };
+  const replyError = (id, code, message) => {
+    write({ jsonrpc: "2.0", id, error: { code, message } });
+  };
+  const handle = async (req) => {
+    const id = req.id ?? null;
+    switch (req.method) {
+      case "initialize": {
+        write({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            protocolVersion: PROTOCOL_VERSION,
+            serverInfo: SERVER_INFO,
+            capabilities: { tools: {} }
+          }
+        });
+        return;
+      }
+      case "notifications/initialized": {
+        protocolReady = true;
+        return;
+      }
+      case "ping": {
+        write({ jsonrpc: "2.0", id, result: {} });
+        return;
+      }
+      case "tools/list": {
+        write({
+          jsonrpc: "2.0",
+          id,
+          result: { tools: [unifiedTool] }
+        });
+        return;
+      }
+      case "tools/call": {
+        const params = req.params;
+        const name = typeof params?.name === "string" ? params.name : "";
+        const args = params?.arguments ?? {};
+        try {
+          if (name === "boss") {
+            const result = await executeBossUnified(args, {
+              send,
+              request: (env, responseType, timeoutMs) => request(env, responseType, timeoutMs),
+              sessionID: () => resolveActiveSessionID(),
+              directory: () => process.env["OPENBOSS_EYE_DIRECTORY"],
+              anchor: (toolName) => {
+                send({
+                  type: FRAME.EventActive,
+                  ts: Math.floor(Date.now() / 1000),
+                  payload: { sessionID: resolveActiveSessionID(), tool: true, toolName }
+                });
+              }
+            });
+            write({
+              jsonrpc: "2.0",
+              id,
+              result: { content: [{ type: "text", text: result.output }] }
+            });
+            return;
+          }
+          replyError(id, -32601, `unknown tool: ${name}`);
+          return;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          replyError(id, -32000, message);
+          return;
+        }
+      }
+      default: {
+        if (id !== null)
+          replyError(id, -32601, `method not found: ${req.method}`);
+        return;
+      }
+    }
+  };
+  return {
+    async start() {
+      process.stdin.setEncoding("utf-8");
+      process.stdin.on("data", (chunk) => {
+        buffer += chunk;
+        let idx;
+        while ((idx = buffer.indexOf(`
+`)) !== -1) {
+          const line = buffer.slice(0, idx).trim();
+          buffer = buffer.slice(idx + 1);
+          if (line.length === 0)
+            continue;
+          let parsed;
+          try {
+            parsed = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (parsed.jsonrpc !== "2.0")
+            continue;
+          handle(parsed);
+        }
+      });
+      process.stdin.on("end", () => {
+        process.exit(0);
+      });
+      await new Promise((resolve) => {
+        process.stdin.on("close", () => resolve());
+      });
+    }
+  };
+}
+
+// src/disposable.ts
+class DisposeBag {
+  fns = [];
+  disposed = false;
+  add(fn) {
+    if (this.disposed) {
+      try {
+        fn();
+      } catch {}
+      return;
+    }
+    this.fns.push(fn);
+  }
+  dispose() {
+    if (this.disposed)
+      return;
+    this.disposed = true;
+    while (this.fns.length > 0) {
+      const fn = this.fns.pop();
+      if (fn === undefined)
+        break;
+      try {
+        fn();
+      } catch {}
+    }
+  }
+  get isDisposed() {
+    return this.disposed;
+  }
+}
+
+// src/events.ts
+function parseCodexHook(raw) {
+  const rec = asRecord(raw);
+  const hookSource = {};
+  const str = (v) => {
+    if (typeof v === "string")
+      return v;
+    if (v === undefined || v === null)
+      return "";
+    try {
+      return JSON.stringify(v);
+    } catch {
+      return "";
+    }
+  };
+  const num = (v) => typeof v === "number" && Number.isFinite(v) ? v : undefined;
+  const push = (key, v) => {
+    if (typeof v === "string" && v.length > 0)
+      hookSource[key] = v;
+    const n = num(v);
+    if (n !== undefined)
+      hookSource[key] = n;
+  };
+  push("hostID", rec?.hostID);
+  push("eyeID", rec?.eyeID);
+  push("sourceEyeID", rec?.sourceEyeID);
+  push("eyePID", rec?.eyePID);
+  push("eyeStartedAtMs", rec?.eyeStartedAtMs);
+  push("agentProcessPID", rec?.agentProcessPID);
+  return {
+    eventName: str(rec?.hook_event_name),
+    sessionID: str(rec?.session_id),
+    cwd: str(rec?.cwd),
+    model: str(rec?.model),
+    transcriptPath: str(rec?.transcript_path),
+    prompt: str(rec?.prompt),
+    toolName: str(rec?.tool_name),
+    toolInput: str(rec?.tool_input),
+    toolResponse: str(rec?.tool_response),
+    source: str(rec?.source),
+    reason: str(rec?.reason),
+    hookSource
+  };
+}
+function hookBody(hook) {
+  return {
+    hook_event_name: hook.eventName,
+    session_id: hook.sessionID,
+    cwd: hook.cwd,
+    model: hook.model,
+    transcript_path: hook.transcriptPath,
+    prompt: hook.prompt,
+    tool_name: hook.toolName,
+    tool_input: hook.toolInput,
+    tool_response: hook.toolResponse,
+    source: hook.source,
+    reason: hook.reason,
+    ...hook.hookSource
+  };
+}
+function parseBossShortcut(prompt) {
+  const trimmed = prompt.trim();
+  const bossMatch = /^\/?boss\s+(\d{1,4})\b/i.exec(trimmed);
+  if (bossMatch !== null) {
+    return { kind: "boss", minutes: Number.parseInt(bossMatch[1] ?? "0", 10) };
+  }
+  if (/^\/?boss_stop\b/i.test(trimmed)) {
+    return { kind: "stop" };
+  }
+  return;
+}
+var HOOK_TIMEOUT_MS = 3000;
+function makeHookForwarder(opts) {
+  const agent = opts.agent ?? "chatgpt";
+  const sessionFile = opts.sessionFile ?? DEFAULT_SESSION_FILE;
+  const token = opts.token ?? "";
+  const doFetch = opts.fetchImpl ?? ((...args) => fetch(...args));
+  const authHeaders = () => {
+    const headers = { "content-type": "application/json" };
+    if (token.length > 0)
+      headers["Authorization"] = `Bearer ${token}`;
+    return headers;
+  };
+  return async (raw) => {
+    try {
+      const hook = parseCodexHook(raw);
+      if (hook.sessionID === "")
+        return;
+      writeActiveSession(sessionFile, hook.sessionID, hook.cwd);
+      const shortcut = parseBossShortcut(hook.prompt);
+      if (shortcut !== undefined) {
+        await applyShortcut(doFetch, opts.port, hook.sessionID, shortcut, authHeaders());
+        return;
+      }
+      const name = opts.resolveSessionName === undefined ? undefined : await opts.resolveSessionName(hook.sessionID);
+      const body = hookBody(hook);
+      if (name !== undefined && name !== "")
+        body.session_name = name;
+      await doFetch(`http://127.0.0.1:${opts.port}/api/eye/hook?agent=${encodeURIComponent(agent)}`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(HOOK_TIMEOUT_MS)
+      });
+    } catch {}
+  };
+}
+async function applyShortcut(doFetch, port, sessionID, shortcut, headers) {
+  const body = shortcut.kind === "stop" ? { sessionID, stopped: true } : { sessionID, quietSeconds: shortcut.minutes * 60 };
+  try {
+    await doFetch(`http://127.0.0.1:${port}/api/session/update`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(HOOK_TIMEOUT_MS)
+    });
+  } catch {}
+}
+function asRecord(v) {
+  if (v === null || typeof v !== "object")
+    return;
+  return v;
+}
+
+// src/host.ts
+import { execFile as execFile2 } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { promisify as promisify2 } from "node:util";
+import { homedir as homedir3 } from "node:os";
+import { join as join3 } from "node:path";
+var DEFAULT_CENTER_PORT = 18799;
+var PORT_FILE = join3(homedir3(), ".openboss", "port");
+var TOKEN_FILE = join3(homedir3(), ".openboss", "center-token");
+var ENV_PORT = "OPENBOSS_PORT";
+var ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
+var execFileAsync2 = promisify2(execFile2);
+function toEyeSocket(ws) {
+  return {
+    get readyState() {
+      return ws.readyState;
+    },
+    send(data) {
+      ws.send(data);
+    },
+    close(code, reason) {
+      ws.close(code, reason);
+    },
+    addEventListener(type, listener) {
+      switch (type) {
+        case "message":
+          ws.addEventListener("message", (ev) => {
+            const e = ev;
+            listener({ type: "message", data: e.data });
+          });
+          break;
+        case "close":
+          ws.addEventListener("close", (ev) => {
+            const e = ev;
+            listener({ type: "close", code: e.code, reason: e.reason });
+          });
+          break;
+        case "open":
+          ws.addEventListener("open", () => {
+            listener({ type: "open" });
+          });
+          break;
+        case "error":
+          ws.addEventListener("error", () => {
+            listener({ type: "error" });
+          });
+          break;
+      }
+    }
+  };
+}
+function isDebugEnabled() {
+  return process.env[ENV_DEBUG] === "1";
+}
+async function readCenterToken() {
+  try {
+    return (await readFile(TOKEN_FILE, "utf8")).trim();
+  } catch (err) {
+    console.error(`[openboss] auth token missing: ${err instanceof Error ? err.message : String(err)}`);
+    return "";
+  }
+}
+async function discoverPort() {
+  const fromEnv = process.env[ENV_PORT];
+  if (fromEnv !== undefined && fromEnv.length > 0) {
+    const parsed = parsePort(fromEnv);
+    if (parsed !== undefined)
+      return parsed;
+  }
+  try {
+    const raw = await readFile(PORT_FILE, "utf8");
+    const parsed = parsePort(raw.trim());
+    if (parsed !== undefined)
+      return parsed;
+  } catch {}
+  return DEFAULT_CENTER_PORT;
+}
+function parsePort(s) {
+  const n = Number.parseInt(s, 10);
+  if (!Number.isInteger(n) || n < 1 || n > 65535)
+    return;
+  return n;
+}
+async function chatgptMainPid() {
+  const fromParents = await parentChainGuiPid();
+  if (fromParents > 0)
+    return fromParents;
+  try {
+    const { stdout } = await execFileAsync2("pgrep", ["-f", "^/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"], { encoding: "utf8" });
+    const pid = Number.parseInt(stdout.trim().split(/\s+/)[0] ?? "", 10);
+    if (Number.isFinite(pid) && pid > 0)
+      return pid;
+  } catch {}
+  return process.pid;
+}
+async function parentChainGuiPid() {
+  let pid = process.pid;
+  for (let i = 0;i < 8 && pid > 1; i++) {
+    let stdout;
+    try {
+      ({ stdout } = await execFileAsync2("ps", ["-o", "ppid=,command=", "-p", String(pid)], { encoding: "utf8" }));
+    } catch {
+      return 0;
+    }
+    const m = /^\s*(\d+)\s+(.*)$/m.exec(stdout.replace(/\n$/, ""));
+    if (m === null)
+      return 0;
+    const command = m[2] ?? "";
+    if (command.startsWith("/Applications/ChatGPT.app/Contents/MacOS/ChatGPT")) {
+      return pid;
+    }
+    const ppid = Number.parseInt(m[1] ?? "0", 10);
+    if (!Number.isFinite(ppid) || ppid <= 1)
+      return 0;
+    pid = ppid;
+  }
+  return 0;
+}
+
+// src/identity.ts
+import { randomUUID as randomUUID3 } from "node:crypto";
+import { mkdir, open, readFile as readFile2, unlink, writeFile } from "node:fs/promises";
+import { homedir as homedir4 } from "node:os";
+import { dirname, join as join4 } from "node:path";
+var NOT_PAIRABLE = -1;
+async function createEyeRegistrationIdentity(groupingMode) {
+  const hostID = await readOrCreateHostID();
+  const eyePID = NOT_PAIRABLE;
+  const eyeStartedAtMs = NOT_PAIRABLE;
+  return {
+    hostID,
+    groupingMode,
+    eyePID,
+    eyeStartedAtMs,
+    eyeID: `${hostID}_${eyePID}_${eyeStartedAtMs}`
+  };
+}
+async function readOrCreateHostID() {
+  const path2 = join4(homedir4(), ".openboss", "host-id");
+  const lockPath = `${path2}.lock`;
+  for (;; ) {
+    await mkdir(dirname(path2), { recursive: true });
+    let lockHandle;
+    try {
+      lockHandle = await open(lockPath, "wx", 384);
+    } catch (error) {
+      if (isErrnoCode(error, "EEXIST"))
+        continue;
+      throw error;
+    }
+    try {
+      try {
+        const hostID2 = (await readFile2(path2, "utf8")).trim();
+        if (hostID2.length > 0)
+          return hostID2;
+      } catch {}
+      const hostID = randomUUID3();
+      await writeFile(path2, `${hostID}
+`, { encoding: "utf8", mode: 384 });
+      return hostID;
+    } finally {
+      await lockHandle.close().catch(() => {});
+      await unlink(lockPath).catch(() => {});
+    }
+  }
+}
+function isErrnoCode(err, code) {
+  return err instanceof Error && "code" in err && err.code === code;
+}
+
+// src/pairing/by-host.ts
+function pairByHost() {
+  return "by_host";
+}
+
+// src/sub-function/contract.ts
+var SESSION_KEYS = ["id", "title", "parentID", "archived", "time", "rawStatus", "model"];
+function isRecord(v) {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+function onlyKeys(record, allowed) {
+  for (const key of Object.keys(record)) {
+    if (!allowed.includes(key)) {
+      return `unexpected field "${key}" (allowed: ${allowed.join(", ")})`;
+    }
+  }
+  return;
+}
+function validateOCSession(v) {
+  if (!isRecord(v))
+    return "session is not an object";
+  if (typeof v.id !== "string" || v.id.length === 0)
+    return "session.id is missing";
+  return onlyKeys(v, SESSION_KEYS);
+}
+function validateSessionInfoValue(v) {
+  if (!isRecord(v))
+    return "value is not an object";
+  const unexpected = onlyKeys(v, ["session", "sessions", "status"]);
+  if (unexpected !== undefined)
+    return unexpected;
+  if (v.session !== undefined) {
+    const reason = validateOCSession(v.session);
+    if (reason !== undefined)
+      return `session: ${reason}`;
+  }
+  if (v.sessions !== undefined) {
+    if (!Array.isArray(v.sessions))
+      return "sessions is not an array";
+    for (const s of v.sessions) {
+      const reason = validateOCSession(s);
+      if (reason !== undefined)
+        return `sessions[]: ${reason}`;
+    }
+  }
+  if (v.status !== undefined && !isRecord(v.status))
+    return "status is not an object";
+  return;
+}
+function validateSendMessageValue(v) {
+  if (!isRecord(v))
+    return "value is not an object";
+  const unexpected = onlyKeys(v, ["accepted"]);
+  if (unexpected !== undefined)
+    return unexpected;
+  if (typeof v.accepted !== "boolean")
+    return `accepted must be a boolean, got ${JSON.stringify(v.accepted)}`;
+  return;
+}
+function validateSetAgentMdValue(v) {
+  if (!isRecord(v))
+    return "value is not an object";
+  const unexpected = onlyKeys(v, ["path", "written", "replaced"]);
+  if (unexpected !== undefined)
+    return unexpected;
+  if (typeof v.path !== "string" || v.path.length === 0)
+    return "path is missing";
+  if (typeof v.written !== "boolean")
+    return `written must be a boolean, got ${JSON.stringify(v.written)}`;
+  if (typeof v.replaced !== "boolean")
+    return `replaced must be a boolean, got ${JSON.stringify(v.replaced)}`;
+  return;
+}
+function validateCheckAgentMdValue(v) {
+  if (!isRecord(v))
+    return "value is not an object";
+  const unexpected = onlyKeys(v, ["path", "missing", "hash", "content"]);
+  if (unexpected !== undefined)
+    return unexpected;
+  if (typeof v.path !== "string" || v.path.length === 0)
+    return "path is missing";
+  if (typeof v.missing !== "boolean")
+    return `missing must be a boolean, got ${JSON.stringify(v.missing)}`;
+  if (v.hash !== undefined && typeof v.hash !== "string")
+    return "hash must be a string";
+  if (v.content !== undefined && typeof v.content !== "string")
+    return "content must be a string";
+  return;
+}
+function validateSendAbortValue(v) {
+  if (!isRecord(v))
+    return "value is not an object";
+  const unexpected = onlyKeys(v, ["aborted"]);
+  if (unexpected !== undefined)
+    return unexpected;
+  if (typeof v.aborted !== "boolean")
+    return `aborted must be a boolean, got ${JSON.stringify(v.aborted)}`;
+  return;
+}
+
+// src/sub-function/get-session-info.ts
+var capability = {
+  name: "get.session_info",
+  event: "get.session_info",
+  file: "get-session-info.ts"
+};
+async function getSessionInfo(_ctx, input) {
+  const { adapter } = getChatGPTHostContext();
+  try {
+    if (input.status === true) {
+      return {
+        status: "unsupported",
+        reason: "chatgpt: no session status/busy map API (Codex exposes no status endpoint)"
+      };
+    }
+    if (input.sessionID !== undefined) {
+      const session = await adapter.getSession(input.sessionID);
+      return { status: "ok", value: { session } };
+    }
+    const sessions = await adapter.listSessions();
+    return { status: "ok", value: { sessions } };
+  } catch (err) {
+    return { status: "error", error: errorMessage(err) };
+  }
+}
+function errorMessage(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// src/sub-function/get-user-message.ts
+var capability2 = {
+  name: "get.user_message",
+  event: "get.user_message",
+  file: "get-user-message.ts"
+};
+async function getUserMessage(_ctx, _input) {
+  return {
+    status: "unsupported",
+    reason: "chatgpt: no message-reading API (transcripts live in app-private storage; only the conversation index is readable)"
+  };
+}
+
+// src/sub-function/get-agent-message.ts
+var capability3 = {
+  name: "get.agent_message",
+  event: "get.agent_message",
+  file: "get-agent-message.ts"
+};
+async function getAgentMessage(_ctx, _input) {
+  return {
+    status: "unsupported",
+    reason: "chatgpt: no message-reading API (transcripts live in app-private storage; only the conversation index is readable)"
+  };
+}
+
+// src/sub-function/send-message.ts
+var capability4 = {
+  name: "send.message",
+  event: "send.message",
+  file: "send-message.ts"
+};
+var REMINDER_TYPE = "reminder";
+async function sendMessage(_ctx, input) {
+  const { adapter } = getChatGPTHostContext();
+  try {
+    await adapter.injectMessage(input.sessionID, input.content);
+    return { status: "ok", value: { accepted: true } };
+  } catch (err) {
+    if (input.type === REMINDER_TYPE) {
+      try {
+        await adapter.notify("OpenBoss 提醒", input.content);
+        return { status: "ok", value: { accepted: true } };
+      } catch (notifyErr) {
+        return { status: "error", error: `${errorMessage2(err)}；通知投递也失败：${errorMessage2(notifyErr)}` };
+      }
+    }
+    return { status: "error", error: errorMessage2(err) };
+  }
+}
+function errorMessage2(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// src/sub-function/send-abort.ts
+var capability5 = {
+  name: "send.abort",
+  event: "send.abort",
+  file: "send-abort.ts"
+};
+async function sendAbort(_ctx, _input) {
+  return {
+    status: "unsupported",
+    reason: "chatgpt: no control-plane API to abort or stop a Codex session"
+  };
+}
+
+// src/sub-function/set-agent-md.ts
+import { mkdirSync as mkdirSync2, readFileSync as readFileSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { dirname as dirname2 } from "node:path";
+
+// src/sub-function/agents-md.ts
+import { createHash } from "node:crypto";
+var AGENT_MD_START_MARKER = "<!-- [openboss]:start";
+var AGENT_MD_END_MARKER = "<!-- [openboss]:end";
+function agentMdHash(content) {
+  return createHash("sha256").update(content, "utf8").digest("hex").slice(0, 16);
+}
+function wrapAgentMdBlock(content, startMarker, endMarker) {
+  return `${startMarker} -->
+
+${content}
+
+${endMarker} -->
+`;
+}
+function blockBounds(text, startMarker, endMarker) {
+  if (startMarker === "" || endMarker === "") {
+    return { start: 0, end: 0, ok: false };
+  }
+  const lines = text.split(`
+`);
+  for (let i = 0;i < lines.length; i++) {
+    if (lines[i].includes(startMarker)) {
+      for (let j = i + 1;j < lines.length; j++) {
+        if (lines[j].includes(endMarker)) {
+          const start = lines.slice(0, i).join(`
+`).length + (i > 0 ? 1 : 0);
+          const end = start + lines.slice(i, j + 1).join(`
+`).length;
+          return { start, end, ok: true };
+        }
+      }
+    }
+  }
+  return { start: 0, end: 0, ok: false };
+}
+function applyAgentMdBlock(current2, block, startMarker, endMarker) {
+  const normalized = normalizeBlock(block);
+  const bounds = blockBounds(current2, startMarker, endMarker);
+  if (bounds.ok) {
+    return current2.slice(0, bounds.start) + normalized + current2.slice(bounds.end).replace(/^\n+/, "");
+  }
+  return normalized + current2.replace(/^\n+/, "");
+}
+function extractAgentMdBody(text, startMarker, endMarker) {
+  const bounds = blockBounds(text, startMarker, endMarker);
+  if (!bounds.ok) {
+    return;
+  }
+  const lines = text.slice(bounds.start, bounds.end).split(`
+`);
+  const body = lines.slice(1, -1).join(`
+`).trim();
+  return body === "" ? undefined : body;
+}
+function normalizeBlock(block) {
+  return block.replace(/\n+$/, "") + `
+
+`;
+}
+
+// src/sub-function/agent-md-path.ts
+import { homedir as homedir5 } from "node:os";
+import { join as join5 } from "node:path";
+function agentMdPath() {
+  const override = process.env.OPENBOSS_AGENT_MD_PATH;
+  if (override !== undefined && override !== "") {
+    return override;
+  }
+  return join5(homedir5(), ".codex", "AGENTS.md");
+}
+
+// src/sub-function/set-agent-md.ts
+var capability6 = {
+  name: "set.agent_md",
+  event: "set.agent_md",
+  file: "set-agent-md.ts"
+};
+async function setAgentMd(_ctx, input) {
+  try {
+    const target = agentMdPath();
+    const block = wrapAgentMdBlock(input.content, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER);
+    let current2 = "";
+    let existed = false;
+    try {
+      current2 = readFileSync4(target, "utf8");
+      existed = true;
+    } catch (err) {
+      if (err.code !== "ENOENT")
+        throw err;
+    }
+    const replaced = existed && blockBounds(current2, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER).ok;
+    const out = applyAgentMdBlock(current2, block, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER);
+    mkdirSync2(dirname2(target), { recursive: true });
+    writeFileSync3(target, out, "utf8");
+    return { status: "ok", value: { path: target, written: true, replaced } };
+  } catch (err) {
+    return { status: "error", error: errorMessage3(err) };
+  }
+}
+function errorMessage3(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// src/sub-function/check-agent-md.ts
+import { readFileSync as readFileSync5 } from "node:fs";
+var capability7 = {
+  name: "check.agent_md",
+  event: "check.agent_md",
+  file: "check-agent-md.ts"
+};
+var MAX_AGENT_MD_PREVIEW_BYTES = 256 * 1024;
+async function checkAgentMd(_ctx, _input) {
+  try {
+    const target = agentMdPath();
+    let text;
+    try {
+      const raw = readFileSync5(target, "utf8");
+      text = raw.length > MAX_AGENT_MD_PREVIEW_BYTES ? undefined : raw;
+    } catch (err) {
+      if (err.code !== "ENOENT")
+        throw err;
+    }
+    if (text === undefined) {
+      return { status: "ok", value: { path: target, missing: true } };
+    }
+    if (!blockBounds(text, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER).ok) {
+      if (text.includes(AGENT_MD_START_MARKER)) {
+        return { status: "ok", value: { path: target, missing: false, hash: "", content: text } };
+      }
+      return { status: "ok", value: { path: target, missing: true, content: text } };
+    }
+    const body = extractAgentMdBody(text, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER);
+    if (body === undefined) {
+      if (text.includes(AGENT_MD_START_MARKER)) {
+        return { status: "ok", value: { path: target, missing: false, hash: "", content: text } };
+      }
+      return { status: "ok", value: { path: target, missing: true, content: text } };
+    }
+    return {
+      status: "ok",
+      value: { path: target, missing: false, hash: agentMdHash(body), content: text }
+    };
+  } catch (err) {
+    return { status: "error", error: errorMessage4(err) };
+  }
+}
+function errorMessage4(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// src/manager.ts
+var DEFAULT_HEARTBEAT_INTERVAL_MS = 12000;
+var DEFAULT_REQUEST_TIMEOUT_MS = 30000;
+var RECONNECT_INITIAL_MS = 500;
+var RECONNECT_MAX_MS = 30000;
+var EYE_SOCKET_OPEN = 1;
+var COMMAND_DEDUPE_TTL_MS = 5000;
+var COMMAND_DEDUPE_MAX = 256;
+var REMINDER_MAX_PER_SESSION = 10;
+var REMINDER_COUNTER_WINDOW_MS = 30 * 60000;
+var REMINDER_TYPE2 = "reminder";
+var SUPPRESS_MAP_MAX = 256;
+var DEBUG_DETAIL_MAX = 200;
+var DEBUG_ID_MAX = 16;
+function entry(descriptor, invoke) {
+  return {
+    name: descriptor.name,
+    file: descriptor.file,
+    invoke: (ctx, input) => invoke(ctx, input)
+  };
+}
+var CAPABILITIES = [
+  entry(capability, getSessionInfo),
+  entry(capability2, getUserMessage),
+  entry(capability3, getAgentMessage),
+  entry(capability4, sendMessage),
+  entry(capability5, sendAbort),
+  entry(capability6, setAgentMd),
+  entry(capability7, checkAgentMd)
+];
+function wireRoute(route) {
+  return {
+    frame: route.frame,
+    capabilityName: route.capabilityName,
+    toInput: (env) => route.toInput(env),
+    invoke: (ctx, input) => route.invoke(ctx, input),
+    ...route.validate !== undefined ? { validate: route.validate } : {},
+    toOk: (env, value) => route.toOk(env, value),
+    toUnsupported: (env, reason) => route.toUnsupported(env, reason),
+    toError: (env, message) => route.toError(env, message)
+  };
+}
+function buildWireRoutes(identity, nowSec) {
+  const reply = (env, type, payload) => ({
+    type,
+    ...env.id !== undefined ? { id: env.id } : {},
+    ts: nowSec(),
+    payload
+  });
+  const unsupportedFrame = (env, reason) => {
+    const p = {
+      code: "capability.unsupported",
+      message: reason,
+      context: `capability ${env.type} is not supported by this host`
+    };
+    return reply(env, FRAME.Error, p);
+  };
+  const errorFrame = (env, message) => {
+    const p = {
+      code: "capability.error",
+      message,
+      context: `capability ${env.type} failed`
+    };
+    return reply(env, FRAME.Error, p);
+  };
+  return [
+    wireRoute({
+      frame: FRAME.OCSessionGet,
+      capabilityName: capability.name,
+      toInput: (env) => {
+        const p = env.payload;
+        return { sessionID: p.sessionID };
+      },
+      invoke: (ctx, input) => getSessionInfo(ctx, input),
+      validate: validateSessionInfoValue,
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.OCSession, {
+          requestID: p.requestID,
+          session: value.session
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.OCSessionList,
+      capabilityName: capability.name,
+      toInput: () => ({ sessionID: undefined }),
+      invoke: (ctx, input) => getSessionInfo(ctx, input),
+      validate: validateSessionInfoValue,
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.OCSession, {
+          requestID: p.requestID,
+          sessions: value.sessions
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.OCStatusGet,
+      capabilityName: capability.name,
+      toInput: () => ({ status: true }),
+      invoke: (ctx, input) => getSessionInfo(ctx, input),
+      validate: validateSessionInfoValue,
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.OCStatus, {
+          requestID: p.requestID,
+          status: value.status
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.OCAbort,
+      capabilityName: capability5.name,
+      toInput: (env) => {
+        const p = env.payload;
+        return { sessionID: p.sessionID };
+      },
+      invoke: (ctx, input) => sendAbort(ctx, input),
+      validate: validateSendAbortValue,
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.OCAborted, {
+          sessionID: p.sessionID,
+          requestID: p.requestID
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.SendMessage,
+      capabilityName: capability4.name,
+      toInput: (env) => {
+        const p = env.payload;
+        return {
+          sessionID: p.sessionID,
+          taskID: p.taskID,
+          type: p.type,
+          content: p.content,
+          extend: p.extend
+        };
+      },
+      invoke: (ctx, input) => sendMessage(ctx, input),
+      validate: validateSendMessageValue,
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.SendMessageAck, {
+          sessionID: p.sessionID,
+          taskID: env.id ?? p.taskID,
+          type: p.type,
+          eyeInstanceID: identity.eyeInstanceID
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.Abort,
+      capabilityName: capability5.name,
+      toInput: (env) => {
+        const p = env.payload;
+        return { sessionID: p.sessionID };
+      },
+      invoke: (ctx, input) => sendAbort(ctx, input),
+      validate: validateSendAbortValue,
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.AbortAck, {
+          sessionID: p.sessionID,
+          requestID: env.id ?? p.requestID ?? "",
+          eyeInstanceID: identity.eyeInstanceID
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.AgentMdSet,
+      capabilityName: capability6.name,
+      toInput: (env) => {
+        const p = env.payload;
+        return { content: p.content, taskID: p.taskID };
+      },
+      invoke: (ctx, input) => setAgentMd(ctx, input),
+      validate: validateSetAgentMdValue,
+      toOk: (env, value) => {
+        const p = env.payload;
+        return reply(env, FRAME.AgentMdSetAck, {
+          eyeInstanceID: identity.eyeInstanceID,
+          path: value.path,
+          written: value.written,
+          replaced: value.replaced,
+          taskID: env.id ?? p.taskID
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    }),
+    wireRoute({
+      frame: FRAME.AgentMdCheck,
+      capabilityName: capability7.name,
+      toInput: (_env) => ({}),
+      invoke: (ctx, input) => checkAgentMd(ctx, input),
+      validate: validateCheckAgentMdValue,
+      toOk: (env, value) => {
+        return reply(env, FRAME.AgentMdCheckAck, {
+          eyeInstanceID: identity.eyeInstanceID,
+          path: value.path,
+          missing: value.missing,
+          ...value.hash !== undefined ? { hash: value.hash } : {},
+          ...value.content !== undefined ? { content: value.content } : {}
+        });
+      },
+      toUnsupported: unsupportedFrame,
+      toError: errorFrame
+    })
+  ];
+}
+
+class EyeTransport {
+  socket = null;
+  handlers = new Map;
+  pending = new Map;
+  retryDelay;
+  retryTimer = null;
+  closedByUs = false;
+  opts;
+  constructor(opts) {
+    this.opts = opts;
+    this.retryDelay = opts.reconnect.initialMs;
+  }
+  start() {
+    this.closedByUs = false;
+    this.connect();
+  }
+  on(type, handler) {
+    let set = this.handlers.get(type);
+    if (set === undefined) {
+      set = new Set;
+      this.handlers.set(type, set);
+    }
+    set.add(handler);
+  }
+  send(env) {
+    const ws = this.socket;
+    if (ws === null || ws.readyState !== EYE_SOCKET_OPEN)
+      return false;
+    try {
+      ws.send(JSON.stringify(env));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  request(env, responseType, timeoutMs = this.opts.requestTimeoutMs) {
+    const existing = this.pending.get(env.id);
+    if (existing !== undefined) {
+      return new Promise((resolve, reject) => {
+        const origResolve = existing.resolve;
+        const origReject = existing.reject;
+        existing.resolve = (e) => {
+          origResolve(e);
+          resolve(e);
+        };
+        existing.reject = (err) => {
+          origReject(err);
+          reject(err);
+        };
+      });
+    }
+    return new Promise((resolve, reject) => {
+      const timer = this.opts.timers.setTimeout(() => {
+        this.pending.delete(env.id);
+        reject(new EyeRequestError(`request ${env.id} timed out`));
+      }, timeoutMs);
+      this.pending.set(env.id, {
+        responseType,
+        resolve,
+        reject,
+        timer
+      });
+      if (!this.send(env)) {
+        this.opts.timers.clearTimeout(timer);
+        this.pending.delete(env.id);
+        reject(new EyeRequestError("socket is not open"));
+      }
+    });
+  }
+  disconnect() {
+    this.closedByUs = true;
+    if (this.retryTimer !== null) {
+      this.opts.timers.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    if (this.socket !== null) {
+      try {
+        this.socket.close(1000, "eye-dispose");
+      } catch {}
+      this.socket = null;
+    }
+    this.rejectPending(new EyeRequestError("socket disconnected"));
+    this.handlers.clear();
+  }
+  connect() {
+    if (this.closedByUs)
+      return;
+    let ws;
+    try {
+      ws = this.opts.createSocket();
+    } catch (err) {
+      this.opts.onClose(-1, err instanceof Error ? err.message : String(err));
+      this.scheduleRetry();
+      return;
+    }
+    this.socket = ws;
+    ws.addEventListener("open", () => {
+      this.retryDelay = this.opts.reconnect.initialMs;
+      try {
+        this.opts.onOpen();
+      } catch {}
+    });
+    ws.addEventListener("message", (ev) => {
+      if (ev.type !== "message")
+        return;
+      const data = ev.data;
+      if (typeof data !== "string")
+        return;
+      let env;
+      try {
+        env = JSON.parse(data);
+      } catch {
+        return;
+      }
+      if (typeof env?.type !== "string")
+        return;
+      const id = env.id;
+      const pending = typeof id === "string" ? this.pending.get(id) : undefined;
+      if (typeof id === "string" && pending !== undefined && env.type === pending.responseType) {
+        this.opts.timers.clearTimeout(pending.timer);
+        this.pending.delete(id);
+        pending.resolve(env);
+      } else if (typeof id === "string" && pending !== undefined && env.type === "error") {
+        this.opts.timers.clearTimeout(pending.timer);
+        this.pending.delete(id);
+        pending.reject(new EyeRequestError(errorMessageOf(env)));
+      }
+      this.opts.onMessage(env);
+      const set = this.handlers.get(env.type);
+      if (set === undefined)
+        return;
+      for (const h of set) {
+        try {
+          h(env);
+        } catch {}
+      }
+    });
+    ws.addEventListener("close", (ev) => {
+      if (ev.type !== "close" || this.socket !== ws)
+        return;
+      this.socket = null;
+      this.rejectPending(new EyeRequestError("socket closed"));
+      if (this.closedByUs)
+        return;
+      this.opts.onClose(ev.code ?? -1, ev.reason ?? "");
+      this.scheduleRetry();
+    });
+    ws.addEventListener("error", () => {
+      if (this.socket !== ws)
+        return;
+      this.socket = null;
+      this.rejectPending(new EyeRequestError("socket error"));
+      if (this.closedByUs)
+        return;
+      this.scheduleRetry();
+    });
+  }
+  rejectPending(error) {
+    const pending = [...this.pending.values()];
+    this.pending.clear();
+    for (const request of pending) {
+      this.opts.timers.clearTimeout(request.timer);
+      request.reject(error);
+    }
+  }
+  scheduleRetry() {
+    if (this.closedByUs)
+      return;
+    if (this.retryTimer !== null)
+      return;
+    const delay = this.retryDelay;
+    this.retryDelay = Math.min(this.retryDelay * 2, this.opts.reconnect.maxMs);
+    this.retryTimer = this.opts.timers.setTimeout(() => {
+      this.retryTimer = null;
+      this.connect();
+    }, delay);
+  }
+}
+
+class EyeRequestError extends Error {
+  name = "EyeRequestError";
+}
+
+class EyeManager {
+  opts;
+  transport;
+  timers;
+  nowSecFn;
+  heartbeatIntervalMs;
+  debugEnabled;
+  wireRoutes;
+  heartbeatTimer = null;
+  connectionStatus = "connecting";
+  suppressUntilBySession = new Map;
+  reminderCountBySession = new Map;
+  recentResponses = new Map;
+  lastPruneAt = 0;
+  constructor(opts) {
+    this.opts = opts;
+    this.timers = opts.timers ?? defaultTimers();
+    this.nowSecFn = opts.now ?? (() => Math.floor(Date.now() / 1000));
+    this.heartbeatIntervalMs = opts.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
+    this.debugEnabled = opts.debug ?? false;
+    const reconnect = {
+      initialMs: opts.reconnect?.initialMs ?? RECONNECT_INITIAL_MS,
+      maxMs: opts.reconnect?.maxMs ?? RECONNECT_MAX_MS
+    };
+    this.wireRoutes = buildWireRoutes(opts.identity, this.nowSecFn);
+    this.transport = new EyeTransport({
+      createSocket: opts.createSocket,
+      reconnect,
+      requestTimeoutMs: opts.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
+      timers: this.timers,
+      onOpen: () => this.onSocketOpen(),
+      onMessage: (env) => this.onFrame(env),
+      onClose: () => this.setStatus("offline")
+    });
+    this.transport.on(FRAME.Welcome, (env) => {
+      env.payload.token;
+      this.setStatus("online");
+    });
+  }
+  start() {
+    this.transport.start();
+    this.startHeartbeat();
+  }
+  stop(reason = "eye-dispose") {
+    this.transport.send({
+      type: FRAME.Unregister,
+      ts: this.nowSec(),
+      payload: { reason }
+    });
+    this.stopHeartbeat();
+    this.transport.disconnect();
+  }
+  send(env) {
+    return this.transport.send(env);
+  }
+  request(env, responseType, timeoutMs) {
+    return this.transport.request(env, responseType, timeoutMs);
+  }
+  emit(type, payload) {
+    if (type === FRAME.EventActive) {
+      const active = payload;
+      if (active.user === true)
+        this.noteUserActivity(active.sessionID);
+    }
+    return this.transport.send({ type, ts: this.nowSec(), payload });
+  }
+  async route(capabilityName, input) {
+    for (const cap of CAPABILITIES) {
+      if (cap.name === capabilityName) {
+        const started = this.nowMs();
+        let result;
+        try {
+          result = await cap.invoke(this.makeContext(capabilityName), input);
+        } catch (err) {
+          result = { status: "error", error: errorMessage5(err) };
+        }
+        this.debugEmit({
+          event: debugEventFor(result.status),
+          kind: capabilityName,
+          sessionID: payloadString(input, "sessionID"),
+          requestID: payloadString(input, "requestID"),
+          detail: `capability invoked (${cap.file})`,
+          durationMs: this.nowMs() - started
+        });
+        return result;
+      }
+    }
+    this.debugEmit({
+      event: "route.unsupported",
+      kind: capabilityName,
+      detail: "no such capability"
+    });
+    return { status: "unsupported", reason: `unknown capability: ${capabilityName}` };
+  }
+  debugInfo(info) {
+    if (!this.debugEnabled)
+      return;
+    this.transport.send({
+      type: FRAME.DebugInfo,
+      ts: info.ts ?? this.nowSec(),
+      payload: {
+        source: info.source,
+        event: info.event,
+        kind: info.kind,
+        sessionID: truncateId(info.sessionID),
+        requestID: truncateId(info.requestID),
+        detail: info.detail === undefined ? undefined : truncateDetail(info.detail),
+        durationMs: info.durationMs
+      }
+    });
+  }
+  get status() {
+    return this.connectionStatus;
+  }
+  get online() {
+    return this.connectionStatus === "online";
+  }
+  onSocketOpen() {
+    const identity = this.opts.identity;
+    const authToken = this.opts.authToken;
+    const payload = {
+      eyeInstanceID: identity.eyeInstanceID,
+      hostID: identity.hostID,
+      groupingMode: identity.groupingMode,
+      eyeStartedAtMs: identity.eyeStartedAtMs,
+      eyeID: identity.eyeID,
+      agent: identity.agent,
+      name: identity.name,
+      version: identity.version,
+      project: identity.project,
+      directory: identity.directory,
+      worktree: identity.worktree,
+      serverUrl: identity.serverUrl,
+      opencodeVersion: identity.opencodeVersion,
+      abilities: identity.abilities === undefined ? undefined : [...identity.abilities],
+      nonce: identity.nonce,
+      startedAtUnixMs: identity.startedAtUnixMs,
+      ...identity.groupingMode === "by_host" ? {} : {
+        eyePID: identity.eyePID,
+        eyeProcessId: identity.eyeProcessId,
+        parentProcessId: identity.parentProcessId,
+        agentProcessPID: identity.agentProcessPID
+      },
+      ...authToken !== undefined && authToken.length > 0 ? { token: authToken } : {}
+    };
+    const ok = this.transport.send({
+      type: FRAME.Register,
+      ts: this.nowSec(),
+      payload
+    });
+    if (!ok)
+      this.setStatus("offline");
+    this.debugEmit({
+      event: "transport.status",
+      kind: "register",
+      detail: ok ? "register sent" : "register send failed (offline)"
+    });
+  }
+  onFrame(env) {
+    if (env.type === FRAME.Welcome) {
+      return;
+    }
+    const id = env.id;
+    if (typeof id === "string") {
+      const cached = this.recentResponses.get(id);
+      if (cached !== undefined && cached.expiresAt > this.nowMs()) {
+        this.transport.send(cached.env);
+        return;
+      }
+      if (cached !== undefined)
+        this.recentResponses.delete(id);
+    }
+    this.pruneRecent();
+    this.dispatchCommand(env);
+  }
+  async dispatchCommand(env) {
+    if (env.type === FRAME.SendMessage) {
+      const p = env.payload;
+      if (p.type === REMINDER_TYPE2) {
+        const policy = this.reminderPolicy(env);
+        if (policy !== "execute") {
+          this.debugEmit({
+            event: "capability.skipped",
+            kind: capability4.name,
+            sessionID: p.sessionID,
+            requestID: env.id ?? p.taskID,
+            detail: `reminder dropped (${policy})`
+          });
+          return;
+        }
+      }
+    }
+    for (const route of this.wireRoutes) {
+      if (route.frame === env.type) {
+        const result = await this.runRoute(route, env);
+        if (env.type === FRAME.SendMessage && result?.status === "ok") {
+          const p = env.payload;
+          if (p.type === REMINDER_TYPE2) {
+            this.noteReminderExecuted(p.sessionID);
+            const deadline = p.extend?.suppressUntil ?? 0;
+            const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
+            if (deadline > stored) {
+              this.suppressUntilBySession.set(p.sessionID, deadline);
+            }
+          }
+        }
+        return;
+      }
+    }
+    this.debugEmit({
+      event: "route.unsupported",
+      kind: env.type,
+      sessionID: payloadString(env.payload, "sessionID"),
+      requestID: payloadString(env.payload, "requestID"),
+      detail: `no wire route for ${env.type}`
+    });
+  }
+  async runRoute(route, env) {
+    const started = this.nowMs();
+    const input = route.toInput(env);
+    this.debugEmit({
+      event: "cmd.received",
+      kind: route.capabilityName,
+      sessionID: payloadString(env.payload, "sessionID"),
+      requestID: payloadString(env.payload, "requestID"),
+      detail: `routing ${env.type} to ${route.capabilityName}`
+    });
+    let result;
+    try {
+      result = await route.invoke(this.makeContext(route.capabilityName), input);
+    } catch (err) {
+      result = { status: "error", error: errorMessage5(err) };
+    }
+    const durationMs = this.nowMs() - started;
+    let response;
+    switch (result.status) {
+      case "ok": {
+        if (route.validate !== undefined) {
+          const reason = route.validate(result.value);
+          if (reason !== undefined) {
+            response = route.toError(env, `out-of-scope value from ${route.capabilityName}: ${reason}`);
+            break;
+          }
+        }
+        response = route.toOk(env, result.value);
+        break;
+      }
+      case "unsupported":
+        response = route.toUnsupported(env, result.reason);
+        break;
+      case "error":
+        response = route.toError(env, result.error);
+        break;
+    }
+    if (response === undefined)
+      return result;
+    const sent = this.transport.send(response);
+    const id = env.id;
+    if (typeof id === "string" && sent) {
+      this.recentResponses.set(id, { env: response, expiresAt: this.nowMs() + COMMAND_DEDUPE_TTL_MS });
+      if (this.recentResponses.size > COMMAND_DEDUPE_MAX) {
+        const now = this.nowMs();
+        for (const [rid, rec] of this.recentResponses) {
+          if (rec.expiresAt <= now)
+            this.recentResponses.delete(rid);
+        }
+      }
+    }
+    this.debugEmit({
+      event: debugEventFor(result.status),
+      kind: route.capabilityName,
+      sessionID: payloadString(env.payload, "sessionID"),
+      requestID: payloadString(env.payload, "requestID"),
+      detail: result.status === "unsupported" ? result.reason : result.status === "error" ? result.error : `ok (sent=${sent ? "yes" : "no"})`,
+      durationMs
+    });
+    return result;
+  }
+  reminderPolicy(env) {
+    const p = env.payload;
+    const now = this.nowSec();
+    const suppressUntil = p.extend?.suppressUntil ?? 0;
+    const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
+    if (stored > now) {
+      if (suppressUntil > stored) {
+        this.suppressUntilBySession.set(p.sessionID, suppressUntil);
+      }
+      return "drop-duplicate";
+    }
+    const rec = this.reminderCountBySession.get(p.sessionID);
+    if (rec !== undefined && this.nowMs() - rec.windowStart < REMINDER_COUNTER_WINDOW_MS) {
+      if (rec.count >= REMINDER_MAX_PER_SESSION)
+        return "drop-counter";
+    }
+    return "execute";
+  }
+  noteReminderExecuted(sessionID) {
+    const now = this.nowMs();
+    const rec = this.reminderCountBySession.get(sessionID);
+    if (rec === undefined || now - rec.windowStart >= REMINDER_COUNTER_WINDOW_MS) {
+      this.reminderCountBySession.set(sessionID, { count: 1, windowStart: now });
+    } else {
+      rec.count += 1;
+    }
+    if (this.reminderCountBySession.size > SUPPRESS_MAP_MAX) {
+      for (const [sid, r] of this.reminderCountBySession) {
+        if (now - r.windowStart >= REMINDER_COUNTER_WINDOW_MS)
+          this.reminderCountBySession.delete(sid);
+      }
+    }
+  }
+  noteUserActivity(sessionID) {
+    this.reminderCountBySession.delete(sessionID);
+  }
+  makeContext(capabilityName) {
+    return {
+      debug: (info) => {
+        this.debugEmit({
+          event: info.event ?? "capability.debug",
+          kind: info.kind ?? capabilityName,
+          sessionID: info.sessionID,
+          requestID: info.requestID,
+          detail: info.detail
+        });
+      }
+    };
+  }
+  debugEmit(info) {
+    if (!this.debugEnabled)
+      return;
+    this.transport.send({
+      type: FRAME.DebugInfo,
+      ts: this.nowSec(),
+      payload: {
+        source: "manager",
+        event: info.event,
+        kind: info.kind,
+        sessionID: truncateId(info.sessionID),
+        requestID: truncateId(info.requestID),
+        detail: info.detail === undefined ? undefined : truncateDetail(info.detail),
+        durationMs: info.durationMs
+      }
+    });
+  }
+  setStatus(status) {
+    if (this.connectionStatus === status)
+      return;
+    this.connectionStatus = status;
+    try {
+      this.opts.onStatusChange?.(status);
+    } catch {}
+  }
+  startHeartbeat() {
+    this.heartbeatTimer = this.timers.setInterval(() => {
+      this.transport.send({
+        type: FRAME.Heartbeat,
+        ts: this.nowSec(),
+        payload: {}
+      });
+    }, this.heartbeatIntervalMs);
+  }
+  stopHeartbeat() {
+    if (this.heartbeatTimer !== null) {
+      this.timers.clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+  pruneRecent() {
+    const now = this.nowMs();
+    if (now - this.lastPruneAt < 1000 && this.recentResponses.size < COMMAND_DEDUPE_MAX)
+      return;
+    this.lastPruneAt = now;
+    for (const [rid, rec] of this.recentResponses) {
+      if (rec.expiresAt <= now)
+        this.recentResponses.delete(rid);
+    }
+  }
+  nowSec() {
+    return this.nowSecFn();
+  }
+  nowMs() {
+    return this.nowSecFn() * 1000;
+  }
+}
+function errorMessage5(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+function errorMessageOf(env) {
+  const payload = env.payload;
+  if (typeof payload === "object" && payload !== null && "message" in payload) {
+    return String(payload.message);
+  }
+  return "request failed";
+}
+function payloadString(payload, key) {
+  if (typeof payload !== "object" || payload === null)
+    return;
+  const rec = payload;
+  const v = rec[key];
+  return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+function debugEventFor(status) {
+  switch (status) {
+    case "ok":
+      return "capability.ok";
+    case "unsupported":
+      return "capability.unsupported";
+    case "error":
+      return "capability.error";
+  }
+}
+function truncateId(s) {
+  if (s === undefined)
+    return;
+  return s.length <= DEBUG_ID_MAX ? s : `${s.slice(0, DEBUG_ID_MAX)}…`;
+}
+function truncateDetail(s) {
+  if (s.length <= DEBUG_DETAIL_MAX)
+    return s;
+  return `${s.slice(0, DEBUG_DETAIL_MAX)}…`;
+}
+function defaultTimers() {
+  return {
+    setInterval: (fn, ms) => setInterval(fn, ms),
+    clearInterval: (t) => clearInterval(t),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (t) => clearTimeout(t)
+  };
+}
+
+// src/version.ts
+var EYE_VERSION = "0.1.8";
+
+// src/openboss-EYE.ts
+var AGENT_NAME = "chatgpt";
+var EYE_NAME = "EYE";
+var ENV_DIRECTORY = "OPENBOSS_EYE_DIRECTORY";
+var ABILITIES = [
+  "events.active",
+  "tools.boss",
+  "tools.boss_stop",
+  "tools.boss_progress",
+  "oc.session.get",
+  "oc.session.list",
+  "send.message"
+];
+async function main() {
+  const args = process.argv.slice(2);
+  if (args.includes("--mcp")) {
+    await runMcp();
+    return;
+  }
+  if (args.includes("--hook")) {
+    await runHookForwarder();
+    return;
+  }
+  if (args.includes("--command")) {
+    await runCommand(args);
+    return;
+  }
+  if (args.includes("--smoke")) {
+    await runSmoke();
+    return;
+  }
+  printUsage();
+}
+function printUsage() {
+  process.stdout.write([
+    "openboss-EYE — ChatGPT/Codex EYE plugin for OpenBoss Center",
+    "",
+    "Usage:",
+    "  openboss-EYE --mcp          Run as the ChatGPT MCP stdio child (production).",
+    "  openboss-EYE --hook          Read one lifecycle hook JSON from stdin, report it, exit.",
+    "  openboss-EYE --command boss <minutes|stop>   Set/stop the quiet threshold via HTTP.",
+    "  openboss-EYE --smoke         Standalone check: connect, register, exit after 2s.",
+    "",
+    `EYE version: ${EYE_VERSION}`,
+    "",
+    "Environment:",
+    `  OPENBOSS_PORT              Override the Center WebSocket port (default 18799).`,
+    `  OPENBOSS_EYE_DEBUG=1        Enable sanitized debug.info frames.`,
+    `  ${ENV_DIRECTORY}            Override the reported workspace directory.`
+  ].join(`
+`));
+}
+async function runMcp() {
+  const bag = new DisposeBag;
+  const ctx = {};
+  const server = startMcpServer({
+    guideDir: fileURLToPath(import.meta.url).replace(/[\/][^\/]+$/, ""),
+    send: (env) => {
+      const m = ctx.manager;
+      return m !== undefined ? m.send(env) : false;
+    },
+    request: (env, responseType, timeoutMs) => {
+      const m = ctx.manager;
+      if (m === undefined)
+        return Promise.reject(new Error("eye: manager not ready"));
+      return m.request(env, responseType, timeoutMs);
+    }
+  });
+  server.start();
+  const [port, registration, mainPid, authToken] = await Promise.all([
+    discoverPort(),
+    createEyeRegistrationIdentity(pairByHost()),
+    chatgptMainPid(),
+    readCenterToken()
+  ]);
+  const wsURL = `ws://127.0.0.1:${port}/eye`;
+  const identity = {
+    eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
+    hostID: registration.hostID,
+    groupingMode: registration.groupingMode,
+    eyePID: mainPid,
+    eyeStartedAtMs: registration.eyeStartedAtMs,
+    eyeID: registration.eyeID,
+    agent: AGENT_NAME,
+    name: EYE_NAME,
+    version: EYE_VERSION,
+    directory: process.env[ENV_DIRECTORY] ?? process.cwd(),
+    abilities: [...ABILITIES],
+    nonce: randomUUID4(),
+    agentProcessPID: mainPid,
+    eyeProcessId: mainPid,
+    parentProcessId: mainPid,
+    startedAtUnixMs: registration.eyeStartedAtMs
+  };
+  ctx.manager = new EyeManager({
+    createSocket: () => toEyeSocket(new WebSocket(wsURL)),
+    identity,
+    authToken,
+    debug: isDebugEnabled()
+  });
+  const mgr = ctx.manager;
+  bag.add(() => mgr.stop("eye-dispose"));
+  mgr.start();
+  setChatGPTHostContext({ adapter: new SdkChatGPTAdapter });
+  process.once("SIGINT", () => {
+    bag.dispose();
+    process.exit(0);
+  });
+  process.once("SIGTERM", () => {
+    bag.dispose();
+    process.exit(0);
+  });
+  await new Promise((resolve) => {
+    process.stdin.on("close", () => resolve());
+  });
+  bag.dispose();
+}
+async function runHookForwarder() {
+  const port = await discoverPort();
+  const adapter = new SdkChatGPTAdapter;
+  const forwarder = makeHookForwarder({
+    port,
+    agent: AGENT_NAME,
+    token: await readCenterToken(),
+    resolveSessionName: (id) => adapter.resolveSessionName(id)
+  });
+  try {
+    const raw = readFileSync6(0, { encoding: "utf8" });
+    await forwarder(JSON.parse(raw));
+  } catch {}
+}
+async function runCommand(args) {
+  const kind = args[1] ?? "";
+  const arg = args[2] ?? "";
+  if (kind !== "boss" || arg === "") {
+    process.exitCode = 2;
+    return;
+  }
+  const shortcut = parseBossShortcut(`boss ${arg}`);
+  if (shortcut === undefined) {
+    process.stderr.write(`boss: expected <minutes> (1..1440) or 'stop'
+`);
+    process.exitCode = 2;
+    return;
+  }
+  const port = await discoverPort();
+  const sessionID = resolveActiveSessionID();
+  const body = shortcut.kind === "stop" ? { sessionID, stopped: true } : { sessionID, quietSeconds: shortcut.minutes * 60 };
+  try {
+    await fetch(`http://127.0.0.1:${port}/api/session/update`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(3000)
+    });
+    process.stdout.write(shortcut.kind === "stop" ? `boss: stopped
+` : `boss: quiet threshold set to ${shortcut.minutes}min
+`);
+  } catch {
+    process.stderr.write(`boss: Center unreachable
+`);
+    process.exitCode = 1;
+  }
+}
+async function runSmoke() {
+  const port = await discoverPort();
+  const wsURL = `ws://127.0.0.1:${port}/eye`;
+  process.stderr.write(`[openboss-EYE] smoke: connecting to ${wsURL}
+`);
+  const registration = await createEyeRegistrationIdentity(pairByHost());
+  const identity = {
+    eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
+    hostID: registration.hostID,
+    groupingMode: registration.groupingMode,
+    eyePID: process.pid,
+    eyeStartedAtMs: registration.eyeStartedAtMs,
+    eyeID: registration.eyeID,
+    agent: AGENT_NAME,
+    name: EYE_NAME,
+    version: EYE_VERSION,
+    directory: process.cwd(),
+    abilities: [...ABILITIES],
+    nonce: randomUUID4(),
+    startedAtUnixMs: registration.eyeStartedAtMs
+  };
+  const manager = new EyeManager({
+    createSocket: () => toEyeSocket(new WebSocket(wsURL)),
+    identity,
+    authToken: await readCenterToken(),
+    debug: isDebugEnabled(),
+    onStatusChange: (status) => {
+      if (status === "online") {
+        process.stderr.write(`[openboss-EYE] smoke: registered; exiting after 2s
+`);
+        setTimeout(() => process.exit(0), 2000);
+      }
+    }
+  });
+  manager.start();
+  await new Promise((resolve) => {
+    process.once("SIGINT", () => resolve());
+    process.once("SIGTERM", () => resolve());
+  });
+  manager.stop("smoke-exit");
+}
+main().catch((err) => {
+  console.error(`[openboss-EYE] fatal: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+});
+export {
+  AGENT_NAME
+};

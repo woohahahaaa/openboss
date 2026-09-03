@@ -1,0 +1,11 @@
+{
+  "id": "openboss-eye-bridge",
+  "name": "OpenBoss EYE Bridge",
+  "version": "0.1.0",
+  "description": "Bridges OpenBoss message delivery into WorkBuddy's native conversation RPC.",
+  "service": {
+    "entry": "./server/index.cjs",
+    "process": "fork",
+    "activationEvents": ["onStartup"]
+  }
+}

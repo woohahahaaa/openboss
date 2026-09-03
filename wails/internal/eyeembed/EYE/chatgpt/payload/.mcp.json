@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "openboss-eye": {
+      "command": "node",
+      "args": ["./scripts/openboss-EYE.js", "--mcp"],
+      "cwd": ".",
+      "startup_timeout_sec": 15
+    }
+  }
+}
