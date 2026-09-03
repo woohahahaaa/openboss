@@ -531,6 +531,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				}
 				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionStopped,
 					"任务进度 100%：自动将任务状态置为 stop（等同收到 stop 工具，已发送中止）")
+				agent := ""
+				if n, ok := sh.Find(p.SessionID); ok {
+					agent = n.Agent
+				}
+				dl.AppendDecision(agent, p.SessionID, "auto_stopped", "任务进度 100%：自动置为 stop（已发送中止）")
 			}
 		},
 		OnError: func(sessionID string, p protocol.ErrorPayload) {
@@ -1304,10 +1309,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		}
 	})
 
-	// 5i. Session-test event log: the web UI reads the classified events the
-	// eye reported for a session so it can monitor which /WOGOSTOP frame
-	// kind arrives (user input, stop, command, tool call, error).
-	ws.RegisterHandler("/api/session/test/log", sessionTestLogHandler(sessLog))
+	// 5i. Session-test event log: the web UI reads the classified events a
+	// session produced. Since the debug-log unification (see
+	// _Design Doc/debug-console-and-session-log.md) this is a filtered,
+	// semantically translated read of the shared debug log — no per-session
+	// store anymore.
+	ws.RegisterHandler("/api/session/test/log", sessionTestLogHandler(dl, sh, cfg.ReminderLimit))
 	ws.RegisterHandler("/api/session/unpair", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
@@ -1707,20 +1714,23 @@ func writeJSONError(w http.ResponseWriter, status int, message string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "message": message})
 }
 
-func sessionTestLogHandler(log *EventLog) http.HandlerFunc {
+// sessionTestLogHandler serves the unified session log: a filtered, semantic
+// read of the debug log (see sessionlog.go). The session view no longer has
+// its own store; DELETE is accepted for API compatibility but per-session
+// clearing no longer applies to the shared log.
+func sessionTestLogHandler(dl *debuglog.Log, sh *sheet.Sheet, reminderLimit int) http.HandlerFunc {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		sessionID := r.URL.Query().Get("sessionID")
 		switch r.Method {
 		case http.MethodGet:
-			_ = json.NewEncoder(w).Encode(map[string]any{"entries": projectSessionTestLog(log.Entries(sessionID))})
+			_ = json.NewEncoder(w).Encode(map[string]any{"entries": sessionLogEntries(dl, sh, sessionID, reminderLimit)})
 		case http.MethodDelete:
 			if sessionID == "" {
 				writeJSONError(w, http.StatusBadRequest, "sessionID required")
 				return
 			}
-			log.Clear(sessionID)
-			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "统一日志不分会话清空，请使用 Debug Console 的全局清空"})
 		default:
 			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		}

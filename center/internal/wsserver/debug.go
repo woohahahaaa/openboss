@@ -48,6 +48,14 @@ func connEyeID(c *conn) string {
 	return summaryEyeID(c.register)
 }
 
+// connHostID returns the host the eye registered from, or "".
+func connHostID(c *conn) string {
+	if c == nil || c.register == nil {
+		return ""
+	}
+	return string(c.register.HostID)
+}
+
 // payloadSessionID probes a sessionID out of a raw payload without decoding
 // the full frame type. Empty when the frame carries no session identifier.
 func payloadSessionID(raw json.RawMessage) string {
@@ -123,6 +131,7 @@ func (s *Server) captureInbound(c *conn, env protocol.Envelope) {
 		Direction: debuglog.DirIn,
 		Agent:     connAgent(c),
 		EyeID:     connEyeID(c),
+		HostID:    connHostID(c),
 		Event:     env.Type,
 	}
 	if env.Type == protocol.FrameDebugInfo {
@@ -224,8 +233,11 @@ func inboundDetail(env protocol.Envelope) string {
 			if p.User {
 				return "会话活跃：用户正在输入"
 			}
-			return "会话活跃"
+			// Unclassified proactive report (assistant reply, session start…).
+			// Shown in the console only — the session log hides these rows.
+			return "插件主动汇报：会话活跃（未分类）"
 		}
+		return "插件主动汇报：会话活跃（未分类）"
 	case protocol.FrameEventStop:
 		return "收到停止信号，会话已停止"
 	case protocol.FrameEventAbort:
@@ -296,6 +308,7 @@ func (s *Server) captureCommandOut(c *conn, sessionID, frameType string) {
 		SessionID: sessionID,
 		EyeID:     connEyeID(c),
 		Agent:     connAgent(c),
+		HostID:    connHostID(c),
 		Event:     commandEventName(frameType),
 		Detail:    commandDetail(frameType, sessionID),
 	})
@@ -316,6 +329,7 @@ func (s *Server) captureResult(c *conn, sessionID, frameType, result, detail str
 		SessionID: sessionID,
 		EyeID:     connEyeID(c),
 		Agent:     connAgent(c),
+		HostID:    connHostID(c),
 		Event:     commandEventName(frameType),
 		Result:    result,
 		Detail:    detail,

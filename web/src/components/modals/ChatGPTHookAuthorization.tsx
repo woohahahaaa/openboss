@@ -12,42 +12,6 @@ interface ChatGPTHookAuthorizationProps {
     onAuthorized?: () => void;
 }
 
-const demoInspection: ChatGPTHookInspection = {
-    pluginId: 'openboss-eye',
-    configPath: '~/.codex/config.toml',
-    hooks: [
-        {
-            key: 'SessionStart',
-            eventName: 'SessionStart',
-            command: 'openboss-eye hooks session.start',
-            currentHash: '',
-            enabled: true,
-            source: '',
-            sourcePath: '',
-            pluginId: 'openboss-eye',
-            trustStatus: 'trusted',
-            timeoutSec: 15,
-        },
-        {
-            key: 'PreToolUse',
-            eventName: 'PreToolUse',
-            command: 'openboss-eye hooks pre_tool_use',
-            currentHash: '',
-            enabled: true,
-            source: '',
-            sourcePath: '',
-            pluginId: 'openboss-eye',
-            trustStatus: 'untrusted',
-            timeoutSec: 15,
-        },
-    ],
-    declaredEvents: [],
-    unloadedEvents: [],
-    warnings: [],
-    errors: [],
-    allTrusted: false,
-};
-
 export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAuthorizationProps) {
     const [inspection, setInspection] = useState<ChatGPTHookInspection | null>(null);
     const [message, setMessage] = useState('');
@@ -55,8 +19,6 @@ export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAut
     // The TOML/hook table is collapsed by default; the tip + actions stay
     // visible so the user can re-check anytime without scrolling.
     const [expanded, setExpanded] = useState(false);
-    // Temporary preview of the not-all-trusted state (removed after review).
-    const [previewDenied, setPreviewDenied] = useState(false);
 
     const inspect = async () => {
         setBusy(true);
@@ -94,19 +56,15 @@ export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAut
         );
     }
 
-    const shown = previewDenied ? demoInspection : inspection;
-    const counts = shown
+    const counts = inspection
         ? {
-              total: shown.hooks.length,
-              ok: shown.hooks.filter((h) => h.trustStatus === 'trusted' || h.trustStatus === 'managed').length,
+              total: inspection.hooks.length,
+              ok: inspection.hooks.filter((h) => h.trustStatus === 'trusted' || h.trustStatus === 'managed').length,
           }
         : null;
 
     return (
         <div className="wg-chatgpt-hooks">
-            <button type="button" className="wg-chatgpt-hooks-preview-toggle" onClick={() => setPreviewDenied((v) => !v)}>
-                {previewDenied ? '退出假状态（恢复实际已通过）' : '预览假状态（未通过）'}
-            </button>
             <div className="wg-chatgpt-hooks-title"><ShieldCheckIcon className="size-4" />单独授权 ChatGPT 生命周期 Hooks</div>
             <div className="wg-chatgpt-hooks-tip">
                 <button
@@ -140,12 +98,12 @@ export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAut
                 </div>
             )}
 
-            {shown?.allTrusted && (
+            {inspection?.allTrusted && (
                 <div className="wg-chatgpt-hooks-note"><AlertTriangleIcon className="size-4 wg-chatgpt-hooks-note-mark" />授权完成后，请完整退出并重新打开 ChatGPT（Command+Q）。</div>
             )}
             <div className="wg-ig-actions-row wg-chatgpt-hooks-actions">
                 <div className="wg-chatgpt-hooks-status">
-                    {shown?.allTrusted ? (
+                    {inspection?.allTrusted ? (
                         <span className="ok"><CheckCircle2Icon className="size-4" />当前 OpenBoss hooks 均已通过授权。</span>
                     ) : counts ? (
                         <span className="warn">共 {counts.total} 项，通过 {counts.ok} 项，未通过 {counts.total - counts.ok} 项</span>
@@ -155,8 +113,8 @@ export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAut
                 </div>
                 <div className="wg-chatgpt-hooks-actions-buttons">
                     <button type="button" className="wg-btn secondary" disabled={busy} onClick={() => void inspect()}><RefreshCwIcon className="size-3.5" />重新检查</button>
-                    {!shown?.allTrusted && shown && (
-                        <button type="button" className="wg-btn primary" disabled={busy || shown.hooks.length === 0} onClick={() => { if (previewDenied) return; void authorize(); }}><CheckIcon className="size-3.5" />我已审核，同意执行并授权</button>
+                    {!inspection?.allTrusted && inspection && (
+                        <button type="button" className="wg-btn primary" disabled={busy || inspection.hooks.length === 0} onClick={() => void authorize()}><CheckIcon className="size-3.5" />我已审核，同意执行并授权</button>
                     )}
                 </div>
             </div>

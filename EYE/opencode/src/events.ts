@@ -509,20 +509,21 @@ async function eventActionFor(
       if (sessionID === undefined) return undefined;
       const role = stringOrUndefined(info.role);
       if (role !== "user" && role !== "assistant") return undefined;
-      const isUser = role === "user";
-      const base = isUser
-        ? { sessionID, user: true }
-        : { sessionID };
       const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
       if (role === "assistant") {
         const err = asRecord(info.error);
         if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
            return { kind: "abort", payload: { sessionID } };
         }
+        // Assistant replies are unclassified plain activity — no longer
+        // reported. User inputs, tool calls and commands carry all the
+        // semantics Center needs.
+        return undefined;
       }
+      // Only genuine user messages are reported as activity (user:true).
       return ancestors.length === 0
-        ? { kind: "active", payload: base }
-        : { kind: "active", payload: { ...base, ancestors } };
+        ? { kind: "active", payload: { sessionID, user: true } }
+        : { kind: "active", payload: { sessionID, user: true, ancestors } };
     }
     case "message.part.updated": {
       const part = asRecord(event.properties?.part);
@@ -573,12 +574,10 @@ async function eventActionFor(
         }
         // Non-boss slash commands are classified as user command calls via
         // the tui.command.execute hook (the official one); the raw text
-        // keystroke states stay plain activity, so only the hook reports
-        // the command as a command.
-        const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-        return ancestors.length === 0
-          ? { kind: "active", payload: { sessionID } }
-          : { kind: "active", payload: { sessionID, ancestors } };
+        // keystroke states used to be forwarded as plain "会话活跃" frames —
+        // dropped, only the hook reports the command. Same rule as assistant
+        // replies: plain activity carries no semantics for Center.
+        return undefined;
       }
       return undefined;
     }

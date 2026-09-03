@@ -523,6 +523,7 @@ export interface DebugEvent {
     readonly sessionID: string;
     readonly eyeID: string;
     readonly agent: string;
+    readonly hostID?: string;
     readonly event: string;
     /** Stable machine-readable semantic event type, e.g. "session.active.user". */
     readonly type: string;

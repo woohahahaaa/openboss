@@ -109,6 +109,7 @@ type DebugEvent struct {
 	SessionID string `json:"sessionID"`
 	EyeID     string `json:"eyeID"`
 	Agent     string `json:"agent"`
+	HostID    string `json:"hostID,omitempty"` // the host the eye registered from (register HostID); Center-derived events may lack it
 	Event     string `json:"event"`
 	Type      string `json:"type"`   // stable machine-readable semantic event type
 	Result    string `json:"result"` // "" | success | failure | timeout | not_found | skipped
@@ -156,6 +157,15 @@ const (
 	TypeWatchdogRemind   = "watchdog.remind"
 	TypeWatchdogProgress = "watchdog.progress"
 	TypeWatchdogError    = "watchdog.error"
+
+	// Center-derived session events (watchdog class) — written by Center
+	// business logic so every session-related fact lives in the unified log
+	// even when no EYE frame produced it.
+	TypeSubsessionRunning  = "session.subsession.running"
+	TypeSubsessionFinished = "session.subsession.finished"
+	TypeAutoStopped        = "session.auto_stopped"
+	TypeTimeoutNoActivity  = "session.timeout_no_activity"
+	TypePairedEye          = "session.paired_eye"
 )
 
 // redactPatterns are applied in order. Pattern 1 redacts the common
@@ -425,6 +435,46 @@ func watchdogTypeAndResult(kind string) (string, string) {
 		return TypeWatchdogProgress, ResultSuccess
 	case "error":
 		return TypeWatchdogError, ResultFailure
+	// Center-derived session events (unified log): written by Center business
+	// logic where a reminder/poller decision or an app handler produces a
+	// session fact without any EYE frame.
+	case "subsession_running":
+		return TypeSubsessionRunning, ""
+	case "subsession_finished":
+		return TypeSubsessionFinished, ""
+	case "auto_stopped":
+		return TypeAutoStopped, ""
+	case "timeout_no_activity":
+		return TypeTimeoutNoActivity, ""
+	// Paired-eye lifecycle transitions (activitylog ActionPairedEye*).
+	case "paired_eye_claimed":
+		return TypePairedEye, ResultSuccess
+	case "paired_eye_switched":
+		return TypePairedEye, ResultSuccess
+	case "paired_eye_unpaired":
+		return TypePairedEye, ResultSuccess
+	case "paired_eye_disconnect":
+		return TypePairedEye, ResultSuccess
+	case "paired_eye_disconnect_grace_started":
+		return TypePairedEye, ""
+	case "paired_eye_reconnect":
+		return TypePairedEye, ResultSuccess
+	case "paired_eye_disconnect_grace_expired":
+		return TypePairedEye, ResultFailure
+	case "paired_eye_stale_detected":
+		return TypePairedEye, ResultFailure
+	case "paired_eye_stale_takeover":
+		return TypePairedEye, ResultSuccess
+	case "paired_eye_event_replayed":
+		return TypePairedEye, ResultSuccess
+	case "paired_eye_command_routed":
+		return TypePairedEye, ResultSuccess
+	case "paired_eye_command_route_failed":
+		return TypePairedEye, ResultFailure
+	case "paired_eye_hook_claimed":
+		return TypePairedEye, ResultSuccess
+	case "paired_eye_hook_claim_rejected":
+		return TypePairedEye, ResultFailure
 	default:
 		return TypeWatchdogError, ""
 	}

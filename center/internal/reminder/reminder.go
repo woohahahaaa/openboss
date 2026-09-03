@@ -287,6 +287,9 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	// always precedes the send_reminding success/failure record.
 	if node.ReminderedCount == 0 {
 		q.recordActivity(sessionID, activitylog.ActionTimeoutNoActivity, activitylog.ResultNone, "")
+		if q.decisions != nil {
+			q.decisions.AppendDecision(node.Agent, sessionID, "timeout_no_activity", "")
+		}
 	}
 
 	text := ReminderText(q.tpl, node.QuietSeconds, nextCount, q.limit, "none")

@@ -47,7 +47,7 @@ func TestDebugCapture_inboundFrameObservedBeforeSelectionGate(t *testing.T) {
 	var ev debuglog.DebugEvent
 	waitFor(t, func() bool {
 		for _, e := range s.cfg.DebugLog.List(20) {
-			if e.SessionID == "S2" {
+			if e.SessionID == "S2" && e.Kind == debuglog.KindFrame {
 				ev = e
 				return true
 			}

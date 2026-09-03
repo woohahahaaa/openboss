@@ -1,71 +1,129 @@
 package app
 
+// Tests for the unified session log: /api/session/test/log is now a filtered,
+// semantically translated read of the shared debug log (sessionlog.go), not a
+// per-session activity store.
+
 import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/woohahahaaa/wogo/center/internal/activitylog"
+	"github.com/woohahahaaa/wogo/center/internal/debuglog"
+	"github.com/woohahahaaa/wogo/center/internal/sheet"
 )
 
-func TestEventLogClear_removes_only_target_and_preserves_next_id(t *testing.T) {
-	// Given
-	log := NewEventLog()
-	log.Record(ActivityRecord{SessionID: "target", Origin: ActivityOriginSession, Action: ActivityActionUserInputText, Result: ActivityResultNone, Detail: "first", Snapshot: ActivitySnapshot{State: "running"}})
-	log.Record(ActivityRecord{SessionID: "other", Origin: ActivityOriginSession, Action: ActivityActionAgentOutputText, Result: ActivityResultNone, Detail: "second", Snapshot: ActivitySnapshot{State: "running"}})
+func newTestDebugLog() *debuglog.Log { return debuglog.New("") }
+
+func TestSessionLogEntries_filters_orders_and_translates(t *testing.T) {
+	// Given — flow of debug events for S1 (with S2 + no-session noise) in
+	// the order they land on the wire.
+	dl := newTestDebugLog()
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionActiveUser, Event: "event.active", SessionID: "S1"})
+	dl.AppendDecision("opencode", "S1", "poll", "ok")
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindCommand, Type: debuglog.TypeCmdAbort, Event: "send.abort", SessionID: "S1"})
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindResult, Type: debuglog.TypeResultOk, Event: "send.abort", Result: debuglog.ResultSuccess, SessionID: "S1"})
+	dl.AppendDecision("opencode", "S2", "poll", "ok")
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeFrameHeartbeat, Event: "heartbeat"})
+
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("S1", nil, 1000)
 
 	// When
-	log.Clear("target")
-	log.Record(ActivityRecord{SessionID: "target", Origin: ActivityOriginSession, Action: ActivityActionUserInputCommand, Result: ActivityResultNone, Detail: "third", Snapshot: ActivitySnapshot{State: "stopped"}})
+	entries := sessionLogEntries(dl, sh, "S1", 5)
 
-	// Then
-	target := log.Entries("target")
-	if len(target) != 1 || target[0].ID != 3 {
-		t.Fatalf("target entries = %#v; want one entry with global ID 3", target)
+	// Then — only S1 events, oldest first, translated, no connection noise.
+	want := []struct {
+		origin, action, result, state string
+	}{
+		{"Session", "用户输入文字", "--", "running"},
+		{"Center", "Center 查询 Session 状态", "成功", "running"},
+		{"Center", "Center 向 Session 发送终止请求", "--", "running"},
+		{"Center", "Center 收到 Eye 终止执行回执", "成功", "running"},
 	}
-	other := log.Entries("other")
-	if len(other) != 1 || other[0].ID != 2 {
-		t.Fatalf("other entries = %#v; want preserved entry with ID 2", other)
+	if len(entries) != len(want) {
+		t.Fatalf("entries = %#v; want %d", entries, len(want))
+	}
+	for i, e := range entries {
+		if e.Origin != want[i].origin || e.Action != want[i].action || e.Result != want[i].result || e.State != want[i].state {
+			t.Fatalf("entry %d = %+v; want %+v", i, e, want[i])
+		}
+	}
+	// IDs come from the debug log (restart-safe) and stay ascending.
+	for i := 1; i < len(entries); i++ {
+		if entries[i].ID <= entries[i-1].ID {
+			t.Fatalf("entry ids not ascending: %+v", entries)
+		}
 	}
 }
 
-func TestEventLogRecord_captures_contract_fields_and_snapshot(t *testing.T) {
-	// Given
-	log := NewEventLog()
-	record := ActivityRecord{
-		SessionID: "S1",
-		Origin:    ActivityOriginCenter,
-		Action:    ActivityActionSendReminding,
-		Result:    ActivityResultSuccess,
-		Detail:    "count=1 limit=5",
-		Snapshot:  ActivitySnapshot{State: "reminding", ReminderCount: 1, ReminderLimit: 5},
+func TestSessionLogAction_translate_table(t *testing.T) {
+	cases := []struct {
+		name     string
+		e        debuglog.DebugEvent
+		origin   string
+		action   string
+		okResult bool
+	}{
+		{"user input", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionActiveUser, Event: "event.active"}, "Session", "用户输入文字", true},
+		{"tool call", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionActiveTool, Event: "event.active"}, "Session", "Agent 调用工具", true},
+		{"stop", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionStop, Event: "session.stop"}, "Session", "Session 停止", true},
+		{"abort frame", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionAbort, Event: "event.abort"}, "Session", "Session 被中断", true},
+		{"idle", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionIdle, Event: "event.idle"}, "Session", "Session 等待输入", true},
+		{"deleted", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionDeleted, Event: "event.deleted"}, "Session", "Session 被删除", true},
+		{"command", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionCommand, Event: "event.command"}, "Session", "用户输入命令", true},
+		{"boss_stop", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeToolBossStop, Event: "tool.boss_stop"}, "Session", "调用工具 boss_stop", true},
+		{"send message cmd", debuglog.DebugEvent{Kind: debuglog.KindCommand, Type: debuglog.TypeCmdSendMessage, Event: "send.message", SessionID: "S"}, "Center", "Center 向 Session 发送消息", true},
+		{"abort cmd", debuglog.DebugEvent{Kind: debuglog.KindCommand, Type: debuglog.TypeCmdAbort, Event: "send.abort", SessionID: "S"}, "Center", "Center 向 Session 发送终止请求", true},
+		{"abort receipt", debuglog.DebugEvent{Kind: debuglog.KindResult, Type: debuglog.TypeResultOk, Event: "send.abort", Result: debuglog.ResultSuccess}, "Center", "Center 收到 Eye 终止执行回执", true},
+		{"message receipt", debuglog.DebugEvent{Kind: debuglog.KindResult, Type: debuglog.TypeResultOk, Event: "send.message", Result: debuglog.ResultSuccess}, "Center", "Center 收到 Eye 提醒执行回执", true},
+		{"delete msg", debuglog.DebugEvent{Kind: debuglog.KindResult, Type: debuglog.TypeResultError, Event: "send.message", Result: debuglog.ResultFailure}, "Center", "Center 命令执行失败", true},
+		{"poll", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogPoll, Event: "poll"}, "Center", "Center 查询 Session 状态", true},
+		{"enqueue", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogEnqueue, Event: "enqueue"}, "Center", "进入提醒队列", true},
+		{"evict", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogEvict, Event: "evict"}, "Center", "超时移除会话", true},
+		{"remind_sent", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogRemind, Event: "remind_sent"}, "Center", "Center 向 Session 发送提醒请求", true},
+		{"remind_aborted", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogRemind, Event: "remind_aborted"}, "Center", "Center 向 Session 发送终止请求", true},
+		{"progress", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogProgress, Event: "progress_remind_sent"}, "Center", "进度提醒已发送", true},
+		{"subsession running", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeSubsessionRunning, Event: "subsession_running"}, "Center", "发现 sub session running", true},
+		{"subsession finished", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeSubsessionFinished, Event: "subsession_finished"}, "Center", "发现 sub session finished", true},
+		{"auto stopped", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeAutoStopped, Event: "auto_stopped"}, "Center", "任务进度 100%：自动停止会话", true},
+		{"timeout no activity", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeTimeoutNoActivity, Event: "timeout_no_activity"}, "Center", "发现 Session 超时无动作", true},
+		{"paired claimed", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypePairedEye, Event: "paired_eye_claimed"}, "Center", "专属 Eye 认领会话", true},
+		{"paired route failed", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypePairedEye, Event: "paired_eye_command_route_failed"}, "Center", "专属 Eye 命令路由失败", true},
+		{"heartbeat excluded", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeFrameHeartbeat, Event: "heartbeat"}, "", "", false},
+		{"register excluded", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeFrameRegister, Event: "register"}, "", "", false},
+		{"conn open excluded", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeConnOpen, Event: "conn.open"}, "", "", false},
+		{"gate denial excluded", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeGateDenial, Event: "gate.denial"}, "", "", false},
+		{"unmarked active suppressed", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: "", Event: "event.active"}, "", "", false},
 	}
-
-	// When
-	log.Record(record)
-
-	// Then
-	entries := log.Entries("S1")
-	if len(entries) != 1 {
-		t.Fatalf("entries = %#v; want one entry", entries)
-	}
-	got := entries[0]
-	if got.Timestamp <= 0 || got.Origin != record.Origin || got.Action != record.Action || got.Result != record.Result || got.Detail != record.Detail || got.Snapshot != record.Snapshot {
-		t.Fatalf("entry = %#v; want contract record %#v", got, record)
+	for _, tc := range cases {
+		origin, action, ok := sessionLogAction(tc.e)
+		if ok != tc.okResult {
+			t.Errorf("%s: ok = %v, want %v", tc.name, ok, tc.okResult)
+			continue
+		}
+		if !ok {
+			continue
+		}
+		if origin != tc.origin || action != tc.action {
+			t.Errorf("%s: (%q, %q), want (%q, %q)", tc.name, origin, action, tc.origin, tc.action)
+		}
 	}
 }
 
 func TestSessionTestLogHandler_get_returns_entries(t *testing.T) {
 	// Given
-	log := NewEventLog()
-	log.Record(ActivityRecord{SessionID: "S1", Origin: ActivityOriginSession, Action: ActivityActionUserInputText, Result: ActivityResultNone, Detail: "hello", Snapshot: ActivitySnapshot{State: "running"}})
-	log.Record(ActivityRecord{SessionID: "S2", Origin: ActivityOriginCenter, Action: ActivityActionSendReminding, Result: ActivityResultSuccess, Detail: "private", Snapshot: ActivitySnapshot{State: "reminding", ReminderCount: 1, ReminderLimit: 5}})
+	dl := newTestDebugLog()
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionActiveUser, Event: "event.active", SessionID: "S1"})
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionActiveUser, Event: "event.active", SessionID: "S2"})
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("S1", nil, 1000)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/api/session/test/log?sessionID=S1", nil)
 
 	// When
-	sessionTestLogHandler(log).ServeHTTP(recorder, request)
+	sessionTestLogHandler(dl, sh, 5).ServeHTTP(recorder, request)
 
 	// Then
 	if recorder.Code != http.StatusOK {
@@ -81,76 +139,32 @@ func TestSessionTestLogHandler_get_returns_entries(t *testing.T) {
 		t.Fatalf("entries = %#v; want one S1 entry", response.Entries)
 	}
 	entry := response.Entries[0]
-	if len(entry) != 6 || entry["id"] != float64(1) || entry["origin"] != "Session" || entry["action"] != "用户输入文字" || entry["result"] != "--" || entry["state"] != "running" {
+	if len(entry) != 6 || entry["id"] == nil || entry["origin"] != "Session" || entry["action"] != "用户输入文字" || entry["result"] != "--" || entry["state"] != "running" {
 		t.Fatalf("entry = %#v; want public projection", entry)
 	}
 	if _, ok := entry["ts"].(float64); !ok {
 		t.Fatalf("entry ts = %#v; want JSON number", entry["ts"])
 	}
-	for _, forbidden := range []string{"timestamp", "detail", "snapshot", "kind", "text"} {
+	for _, forbidden := range []string{"sessionID", "agent", "eyeID", "hostID", "detail", "kind", "type", "event", "class", "direction"} {
 		if _, ok := entry[forbidden]; ok {
 			t.Fatalf("entry contains forbidden key %q: %#v", forbidden, entry)
 		}
 	}
 }
 
-func TestSessionTestLogHandler_get_returns_paired_eye_metadata(t *testing.T) {
-	log := NewEventLog()
-	log.Record(ActivityRecord{SessionID: "S1", Origin: ActivityOriginCenter, Action: activitylog.ActionPairedEyeClaimed, Result: ActivityResultSuccess, PairedEye: activitylog.PairedEyeSnapshot{Agent: "opencode", HostID: "h1", EyeID: "b1", PID: 42, Location: "lan:10.0.0.2", ConnectionState: "connected", LastTransition: activitylog.ActionPairedEyeClaimed}})
-	recorder := httptest.NewRecorder()
-	sessionTestLogHandler(log).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/session/test/log?sessionID=S1", nil))
-	var response struct {
-		Entries []struct {
-			PairedEye activitylog.PairedEyeSnapshot `json:"pairedEye"`
-		} `json:"entries"`
-	}
-	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-		t.Fatal(err)
-	}
-	if response.Entries[0].PairedEye.EyeID != "b1" || response.Entries[0].PairedEye.PID != 42 || response.Entries[0].PairedEye.Location != "lan:10.0.0.2" {
-		t.Fatalf("paired eye = %#v", response.Entries[0].PairedEye)
-	}
-}
-
-func TestSessionTestLogHandler_get_maps_every_public_constant(t *testing.T) {
+func TestSessionTestLogHandler_get_formats_reminding_state(t *testing.T) {
 	// Given
-	log := NewEventLog()
-	actions := []struct {
-		raw  string
-		want string
-	}{
-		{activitylog.ActionSystemInformation, "Session 系统信息"},
-		{activitylog.ActionUserInputText, "用户输入文字"},
-		{activitylog.ActionUserInputCommand, "用户输入命令"},
-		{activitylog.ActionAgentOutputText, "Agent 输出文字"},
-		{activitylog.ActionAgentToolCall, "Agent 调用工具"},
-		{activitylog.ActionQueryStatus, "Center 查询 Session 状态"},
-		{activitylog.ActionTimeoutNoActivity, "发现 Session 超时无动作"},
-		{activitylog.ActionSubsessionRunning, "发现 sub session running"},
-		{activitylog.ActionSubsessionFinished, "发现 sub session finished"},
-		{activitylog.ActionSendReminding, "Center 向 Session 发送提醒请求"},
-		{activitylog.ActionSendRemindingMax, "Center 向 Session 发送提醒请求（达到最大次数）"},
-		{activitylog.ActionSendAbort, "Center 向 Session 发送终止请求"},
-		{activitylog.ActionRemindReceipt, "Center 收到 Eye 提醒执行回执"},
-		{activitylog.ActionAbortReceipt, "Center 收到 Eye 终止执行回执"},
-	}
-	results := []struct {
-		raw  string
-		want string
-	}{
-		{activitylog.ResultNone, "--"},
-		{activitylog.ResultSuccess, "成功"},
-		{activitylog.ResultFailure, "失败"},
-		{activitylog.ResultTimeout, "超时"},
-		{activitylog.ResultNotFound, "找不到"},
-	}
-	for i, action := range actions {
-		log.Record(ActivityRecord{SessionID: "constants", Origin: activitylog.OriginSession, Action: action.raw, Result: results[i%len(results)].raw, Snapshot: ActivitySnapshot{State: "running"}})
-	}
+	dl := newTestDebugLog()
+	dl.AppendDecision("opencode", "S1", "remind_sent", "ok")
+	dl.AppendDecision("opencode", "S1", "remind_sent", "ok")
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("S1", nil, 1000)
+	sh.IncReminderedCount("S1")
+	sh.IncReminderedCount("S1")
 	recorder := httptest.NewRecorder()
 
 	// When
-	sessionTestLogHandler(log).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/session/test/log?sessionID=constants", nil))
+	sessionTestLogHandler(dl, sh, 5).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/session/test/log?sessionID=S1", nil))
 
 	// Then
 	var response struct {
@@ -159,79 +173,56 @@ func TestSessionTestLogHandler_get_maps_every_public_constant(t *testing.T) {
 	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if len(response.Entries) != len(actions) {
-		t.Fatalf("entries = %d; want %d", len(response.Entries), len(actions))
+	if len(response.Entries) != 2 {
+		t.Fatalf("entries = %d; want 2", len(response.Entries))
 	}
-	for i, entry := range response.Entries {
-		if entry["action"] != actions[i].want || entry["result"] != results[i%len(results)].want || entry["origin"] != "Session" {
-			t.Fatalf("entry %d = %#v; want mapped constants", i, entry)
+	for _, e := range response.Entries {
+		if e["state"] != "reminding 2/5" {
+			t.Fatalf("entry = %#v; want live reminding state 2/5", e)
+		}
+		if e["origin"] != "Center" || e["action"] != "Center 向 Session 发送提醒请求" {
+			t.Fatalf("entry = %#v; want translated remind row", e)
 		}
 	}
 }
 
-func TestSessionTestLogHandler_get_formats_reminding_state(t *testing.T) {
-	// Given
-	log := NewEventLog()
-	log.Record(ActivityRecord{SessionID: "reminding", Origin: activitylog.OriginCenter, Action: activitylog.ActionSendReminding, Result: activitylog.ResultSuccess, Snapshot: ActivitySnapshot{State: "reminding", ReminderCount: 2, ReminderLimit: 5}})
-	recorder := httptest.NewRecorder()
-
-	// When
-	sessionTestLogHandler(log).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/session/test/log?sessionID=reminding", nil))
-
-	// Then
-	var response struct {
-		Entries []map[string]any `json:"entries"`
-	}
-	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if len(response.Entries) != 1 || response.Entries[0]["state"] != "reminding 2/5" || response.Entries[0]["origin"] != "Center" {
-		t.Fatalf("entries = %#v; want public reminding state", response.Entries)
-	}
-}
-
-func TestSessionTestLogHandler_delete_clears_session(t *testing.T) {
-	// Given
-	log := NewEventLog()
-	log.Record(ActivityRecord{SessionID: "S1", Origin: ActivityOriginSession, Action: ActivityActionUserInputText, Result: ActivityResultNone, Detail: "hello", Snapshot: ActivitySnapshot{State: "running"}})
+func TestSessionTestLogHandler_delete_reports_no_per_session_clear(t *testing.T) {
+	// Given — the unified log is a filtered view of the shared debug log;
+	// DELETE stays for API compatibility but cannot clear a per-session slice.
+	dl := newTestDebugLog()
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionActiveUser, Event: "event.active", SessionID: "S1"})
+	sh := sheet.New(1, nil)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodDelete, "/api/session/test/log?sessionID=S1", nil)
 
 	// When
-	sessionTestLogHandler(log).ServeHTTP(recorder, request)
+	sessionTestLogHandler(dl, sh, 5).ServeHTTP(recorder, request)
 
 	// Then
-	if recorder.Code != http.StatusOK || recorder.Body.String() != "{\"ok\":true}\n" {
-		t.Fatalf("response = %d %q; want 200 ok JSON", recorder.Code, recorder.Body.String())
+	var response struct {
+		OK      bool   `json:"ok"`
+		Message string `json:"message"`
 	}
-	if entries := log.Entries("S1"); len(entries) != 0 {
-		t.Fatalf("entries = %#v; want empty", entries)
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !response.OK || response.Message == "" {
+		t.Fatalf("response = %#v; want ok with informational message", response)
+	}
+	if entries := sessionLogEntries(dl, sh, "S1", 5); len(entries) != 1 {
+		t.Fatalf("entries = %#v; want the shared log untouched", entries)
 	}
 }
 
 func TestSessionTestLogHandler_delete_rejects_missing_session_id(t *testing.T) {
-	// Given
-	log := NewEventLog()
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodDelete, "/api/session/test/log", nil)
-
-	// When
-	sessionTestLogHandler(log).ServeHTTP(recorder, request)
-
-	// Then
+	sessionTestLogHandler(newTestDebugLog(), sheet.New(1, nil), 5).ServeHTTP(recorder, httptest.NewRequest(http.MethodDelete, "/api/session/test/log", nil))
 	assertJSONError(t, recorder, http.StatusBadRequest, "sessionID required")
 }
 
 func TestSessionTestLogHandler_rejects_unsupported_method(t *testing.T) {
-	// Given
-	log := NewEventLog()
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/api/session/test/log?sessionID=S1", nil)
-
-	// When
-	sessionTestLogHandler(log).ServeHTTP(recorder, request)
-
-	// Then
+	sessionTestLogHandler(newTestDebugLog(), sheet.New(1, nil), 5).ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/session/test/log?sessionID=S1", nil))
 	assertJSONError(t, recorder, http.StatusMethodNotAllowed, "method not allowed")
 }
 

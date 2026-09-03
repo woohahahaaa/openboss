@@ -2,13 +2,17 @@
 # pack.sh — 一键打包 OpenBoss 桌面版（Wails 壳）
 #
 # 用法：
-#   ./pack.sh          # macOS universal（Intel + Apple Silicon 通用）
-#   ./pack.sh mac      # 同上
-#   ./pack.sh win      # Windows amd64（需 mingw 工具链）
+#   ./pack.sh            # macOS universal（Intel + Apple Silicon 通用）
+#   ./pack.sh mac        # 同上
+#   ./pack.sh win        # Windows amd64（需 mingw 工具链）
+#   ./pack.sh courier-mac  # OpenBoss Courier 远程连接器 macOS universal
+#   ./pack.sh courier-win  # OpenBoss Courier 远程连接器 Windows amd64
 #
 # 产物：
-#   macOS:   wails/build/bin/OpenBoss.app
+#   macOS:   wails/build/bin/OpenBoss.app（主程序）
+#            courier/build/bin/OpenBossCourier.app（远程连接器）
 #   Windows: wails/build/bin/OpenBoss.exe
+#            courier/build/bin/OpenBossCourier.exe
 
 set -euo pipefail
 
@@ -23,16 +27,14 @@ say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 
 need node; need go; need wails
 
-# ---------------------------------------------------------------------------
-# 1. 构建 web 前端
-# ---------------------------------------------------------------------------
+# 构建前端（主程序与 Courier 共用同一份 web/dist）
 say "构建 web 前端"
 (cd web && npm run build)
 rm -rf wails/frontend/dist
 cp -R web/dist wails/frontend/dist
 
 # ---------------------------------------------------------------------------
-# 2. 按目标平台构建嵌入式 center 二进制 + wails 打包
+# 2. 按目标平台打包
 # ---------------------------------------------------------------------------
 case "$TARGET" in
   mac|universal)
@@ -85,8 +87,49 @@ case "$TARGET" in
     echo "  ✅ Windows 版: wails/build/bin/OpenBoss.exe"
     ;;
 
+  courier-mac)
+    say "courrier：同步前端 dist"
+    rm -rf courier/frontend/dist
+    cp -R web/dist courier/frontend/dist
+
+    say "wails build courier: darwin/universal"
+    (cd courier && wails build -platform darwin/universal -skipbindings)
+
+    CAPP="courier/build/bin/OpenBoss Courier.app"
+    echo
+    echo "  ✅ Courier macOS 版: $CAPP"
+    if command -v hdiutil >/dev/null 2>&1; then
+      VERSION="$(grep -o 'Version = "[^"]*"' center/internal/app/app.go | head -1 | sed 's/Version = "//;s/"//')"
+      CDMG="courier/build/bin/OpenBossCourier-${VERSION}.dmg"
+      say "生成 courier dmg: $CDMG"
+      CDMGDIR="courier/build/bin/_dmg"
+      rm -rf "$CDMGDIR" && mkdir -p "$CDMGDIR"
+      cp -R "$CAPP" "$CDMGDIR/"
+      ln -s /Applications "$CDMGDIR/Applications"
+      CRAW="courier/build/bin/_raw.dmg"
+      rm -f "$CDMG" "$CRAW"
+      hdiutil create -volname "OpenBoss Courier" -srcfolder "$CDMGDIR" -ov -format UDRW "$CRAW" >/dev/null
+      hdiutil convert -format UDZO -o "$CDMG" "$CRAW" >/dev/null
+      rm -f "$CRAW"
+      rm -rf "$CDMGDIR"
+      echo "  ✅ Courier DMG: $CDMG"
+    fi
+    ;;
+
+  courier-win)
+    need x86_64-w64-mingw32-gcc
+    say "courrier：同步前端 dist"
+    rm -rf courier/frontend/dist
+    cp -R web/dist courier/frontend/dist
+
+    say "wails build courier: windows/amd64"
+    (cd courier && wails build -platform windows/amd64 -skipbindings)
+    echo
+    echo "  ✅ Courier Windows 版: courier/build/bin/OpenBossCourier.exe"
+    ;;
+
   *)
-    echo "用法: $0 [mac|win]" >&2
+    echo "用法: $0 [mac|win|courier-mac|courier-win]" >&2
     exit 2
     ;;
 esac

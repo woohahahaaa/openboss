@@ -1758,6 +1758,16 @@ func (s *Server) SendToSession(sessionID, frameType string, payload any) error {
 }
 
 func (s *Server) emitPairedEye(sessionID, action, result, detail string, c *conn) {
+	// The paired-eye lifecycle is a session fact and belongs in the unified
+	// debug log (kind=watchdog, type=session.paired_eye) even without the
+	// activity callback wired (tests).
+	if s.cfg.DebugLog != nil {
+		agent := ""
+		if c != nil {
+			agent = c.agent
+		}
+		s.cfg.DebugLog.AppendDecision(agent, sessionID, action, detail)
+	}
 	if s.cfg.OnPairedEyeActivity == nil {
 		return
 	}

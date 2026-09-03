@@ -32,16 +32,39 @@ const WATCHDOG_OP_LABELS: Record<string, string> = {
     remind_failed: '提醒多次失败，标记异常',
     progress_remind_sent: '进度提醒已发送',
     error: '错误',
+    subsession_running: '发现 sub session running',
+    subsession_finished: '发现 sub session finished',
+    auto_stopped: '进度 100% 自动停止',
+    timeout_no_activity: '发现 Session 超时无动作',
+    paired_eye_claimed: 'Eye 认领会话',
+    paired_eye_switched: 'Eye 切换会话',
+    paired_eye_unpaired: 'Eye 解除配对',
+    paired_eye_disconnect: 'Eye 断联',
+    paired_eye_disconnect_grace_started: 'Eye 断联防抖开始',
+    paired_eye_reconnect: 'Eye 重连',
+    paired_eye_disconnect_grace_expired: 'Eye 断联防抖过期',
+    paired_eye_stale_detected: 'Eye 观测失活',
+    paired_eye_stale_takeover: 'Eye 接管会话',
+    paired_eye_event_replayed: 'Eye 回放事件',
+    paired_eye_command_routed: 'Eye 命令路由',
+    paired_eye_command_route_failed: 'Eye 命令路由失败',
+    paired_eye_hook_claimed: 'Eye 钩子认领会话',
+    paired_eye_hook_claim_rejected: 'Eye 钩子认领被拒',
 };
 
 /**
  * 合并后的「类型」显示：大类（插件通信 / Center 决策）在前，具体操作在后，
  * 用「·」连接，避免「类别」和「类型」两个并列词。
+ * 无分类的 event.active（插件主动汇报的活跃信号）单独标注，便于和带语义的
+ * 用户输入/工具调用区分。
  */
 function typeLabel(e: DebugEvent): string {
     if (e.class === 'watchdog') {
         const op = WATCHDOG_OP_LABELS[e.event] ?? e.event;
         return op ? `Center 决策 · ${op}` : 'Center 决策';
+    }
+    if (e.kind === 'frame' && e.type === '' && e.event === 'event.active') {
+        return '插件通信 · 活跃汇报';
     }
     return `插件通信 · ${KIND_LABELS[e.kind]}`;
 }
@@ -86,6 +109,11 @@ const STATIC_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
     { value: 'watchdog.remind', label: 'Center 决策 · 提醒' },
     { value: 'watchdog.progress', label: 'Center 决策 · 进度提醒' },
     { value: 'watchdog.error', label: 'Center 决策 · 错误' },
+    { value: 'session.subsession.running', label: 'Center 决策 · 发现 sub session running' },
+    { value: 'session.subsession.finished', label: 'Center 决策 · 发现 sub session finished' },
+    { value: 'session.auto_stopped', label: 'Center 决策 · 进度 100% 自动停止' },
+    { value: 'session.timeout_no_activity', label: 'Center 决策 · 发现 Session 超时无动作' },
+    { value: 'session.paired_eye', label: 'Center 决策 · 配对 Eye 生命周期' },
 ];
 
 /**
@@ -158,6 +186,7 @@ function DebugRow({ event }: { event: DebugEvent }) {
             <Chip label="类型" value={type} />
             <Chip label="会话" value={event.sessionID} />
             <Chip label="eye" value={event.eyeID} />
+            <Chip label="host" value={event.hostID ?? '—'} />
             <Chip label="agent" value={event.agent} />
             <Chip label="状态" value={res ? res.text : '—'} cls={res ? res.cls : 'wg-dc-res-none'} />
             <Chip label="详情" value={event.detail} />

@@ -68,31 +68,29 @@ describe("classifyRunEvent", () => {
     expect(classifyRunEvent({ type: "session.status", run_id: "run-1", status: { type: "idle" } })).toBeUndefined();
   });
 
-  test("user / assistant / tool events map to activity", () => {
+  test("user and tool events map to activity; assistant events are dropped", () => {
     const user = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "continue" });
     const agent = classifyRunEvent({ type: "message.assistant", run_id: "run-1" });
     const tool = classifyRunEvent({ type: "tool.completed", run_id: "run-1" });
     expect(user).toEqual({ kind: "active", payload: { sessionID: "run-1", user: true } });
-    expect(agent).toEqual({ kind: "active", payload: { sessionID: "run-1" } });
+    expect(agent).toBeUndefined();
     expect(tool).toEqual({ kind: "active", payload: { sessionID: "run-1", tool: true } });
   });
 
-  test("an event carrying a model attaches it to every activity kind", () => {
+  test("an event carrying a model attaches it to user and tool activity; assistant stays dropped", () => {
     const user = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "hi", model: "openai/gpt-4o" });
     const agent = classifyRunEvent({ type: "message.assistant", run_id: "run-1", model: "openai/gpt-4o" });
     const tool = classifyRunEvent({ type: "tool.completed", run_id: "run-1", model: "openai/gpt-4o" });
     expect(user).toEqual({ kind: "active", payload: { sessionID: "run-1", user: true, model: "openai/gpt-4o" } });
-    expect(agent).toEqual({ kind: "active", payload: { sessionID: "run-1", model: "openai/gpt-4o" } });
+    expect(agent).toBeUndefined();
     expect(tool).toEqual({ kind: "active", payload: { sessionID: "run-1", tool: true, model: "openai/gpt-4o" } });
   });
 
-  test("an empty or non-string model field is ignored", () => {
-    const plain = classifyRunEvent({ type: "message.assistant", run_id: "run-1" });
-    expect(plain).toEqual({ kind: "active", payload: { sessionID: "run-1" } });
-    const empty = classifyRunEvent({ type: "message.assistant", run_id: "run-1", model: "" });
-    expect(empty).toEqual({ kind: "active", payload: { sessionID: "run-1" } });
-    const bad = classifyRunEvent({ type: "message.assistant", run_id: "run-1", model: 42 });
-    expect(bad).toEqual({ kind: "active", payload: { sessionID: "run-1" } });
+  test("an empty or non-string model field is ignored on remaining activity kinds", () => {
+    const empty = classifyRunEvent({ type: "tool.completed", run_id: "run-1", model: "" });
+    expect(empty).toEqual({ kind: "active", payload: { sessionID: "run-1", tool: true } });
+    const bad = classifyRunEvent({ type: "tool.completed", run_id: "run-1", model: 42 });
+    expect(bad).toEqual({ kind: "active", payload: { sessionID: "run-1", tool: true } });
   });
 
   test("a named tool completion carries the tool name", () => {
@@ -285,8 +283,9 @@ describe("handleStreamLine", () => {
     expect(h.emitted).toEqual([
       { type: FRAME.EventActive, payload: { sessionID: "run-1", user: true, model: "openai/gpt-4o", directory: "/work" } },
     ]);
-    // The callback fires per event; per-session caching lives in the caller.
-    await handleStreamLine(JSON.stringify({ type: "message.assistant", run_id: "run-1" }), h.ctx);
+    // The callback fires per reported activity; assistant events are dropped
+    // before the model-resolution path.
+    await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "again" }), h.ctx);
     expect(calls).toEqual(["run-1", "run-1"]);
   });
 

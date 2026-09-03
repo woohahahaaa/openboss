@@ -156,7 +156,7 @@ func sessionTestAction(action string) string {
 
 func sessionTestResult(result string) string {
 	switch result {
-	case activitylog.ResultNone:
+	case "", activitylog.ResultNone:
 		return "--"
 	case activitylog.ResultSuccess:
 		return "成功"

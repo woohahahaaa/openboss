@@ -30,6 +30,9 @@ function useSessionTestLog(node: SheetNode): SessionTestLog {
     const [clearBusy, setClearBusy] = useState(false);
     const [entries, setEntries] = useState<SessionTestEntry[]>([]);
     const [logFailed, setLogFailed] = useState(false);
+    /** 最后一次「清空」时的最大事件 id：此 id 之前的会话日志不再显示。 */
+    const cutoffRef = useRef(0);
+    const maxIdRef = useRef(0);
     const seenIds = useRef<Set<number>>(new Set());
     const pollGeneration = useRef(0);
 
@@ -45,8 +48,9 @@ function useSessionTestLog(node: SheetNode): SessionTestLog {
                     setEntries((prev) => {
                         const next = [...prev];
                         for (const entry of fresh) {
-                            if (!seenIds.current.has(entry.id)) {
+                            if (entry.id > cutoffRef.current && !seenIds.current.has(entry.id)) {
                                 seenIds.current.add(entry.id);
+                                if (entry.id > maxIdRef.current) maxIdRef.current = entry.id;
                                 next.push(entry);
                             }
                         }
@@ -71,10 +75,16 @@ function useSessionTestLog(node: SheetNode): SessionTestLog {
         if (clearBusy) return;
         setClearBusy(true);
         pollGeneration.current += 1;
-        const res = await clearSessionTestLog(node.sessionID);
-        if (!res.ok) {
+        // The unified log is shared (no per-session backend clear): hide
+        // everything logged up to this moment instead. Debug event ids are
+        // globally monotonic and survive Center restarts, so the cutoff stays
+        // correct across reconnects.
+        cutoffRef.current = maxIdRef.current;
+        const hidden = maxIdRef.current;
+        const res = await clearSessionTestLog(node.sessionID).catch(() => null);
+        if (res && !res.ok) {
             setClearBusy(false);
-            push({ text: `日志清空失败：${res.message}`, kind: 'error' });
+            push({ text: `清空失败：${res.message}`, kind: 'error' });
             return;
         }
         pollGeneration.current += 1;
@@ -82,6 +92,9 @@ function useSessionTestLog(node: SheetNode): SessionTestLog {
         setEntries([]);
         setLogFailed(false);
         setClearBusy(false);
+        if (hidden > 0) {
+            push({ text: `已隐藏 ${hidden}（含）之前的会话日志`, kind: 'success' });
+        }
     };
 
     return { entries, logFailed, clearBusy, handleClear };

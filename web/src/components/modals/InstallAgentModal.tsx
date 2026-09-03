@@ -15,6 +15,7 @@ import {
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
+import { CourierConnectStatusInline } from '@/components/modals/CourierConnectModal';
 import { OpSummary } from '@/components/modals/OpSummary';
 import { OP_VERBS } from '@/lib/opVerbs';
 import chatgptLogo from '../../../../EYE/chatgpt/logo.svg';
@@ -44,6 +45,11 @@ const UNINSTALL_OP_LABELS: Record<string, string> = {
     appendRemove: '移除追加块',
     blockRemove: '移除标记块',
 };
+
+/** Agent 显示名：首字母大写（chatgpt → ChatGPT）。 */
+function agentDisplayName(agent: string): string {
+    return agent.charAt(0).toUpperCase() + agent.slice(1);
+}
 
 export interface InstallAgentModalProps {
     /** Fired when the user confirms an install succeeded (auto or manual). */
@@ -221,15 +227,6 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
         closeSteps();
     };
 
-    const agentButtonLabel = (agent: string): string => {
-        const status = localState[agent];
-        if (!status || status.steps.length === 0) return '安装';
-        const done = status.steps.filter((s) => s.done).length;
-        if (done === status.steps.length && status.installed) return '重新安装';
-        if (done > 0) return '更新';
-        return '安装';
-    };
-
     if (!catalog) {
         return (
             <ModalOverlay title="选择要接管的Agent" onClose={onClose} size="medium">
@@ -239,28 +236,45 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     }
 
     const step = stepAgent != null ? localState[stepAgent] : undefined;
+    // 安装按钮的符合项判定：全部步骤已安装 → 没问题；部分 → 重新安装；全无 → 开始安装。
+    const stepDoneCount = step?.steps.filter((s) => s.done).length ?? 0;
+    const stepAllDone = !!step && step.steps.length > 0 && stepDoneCount === step.steps.length;
+    const stepInstalling = stepAgent != null && busy === stepAgent;
     // Prefer escaping the step view back to the list first; only a second
     // Escape closes the whole wizard.
     const handleClose = stepAgent ? closeSteps : uninstallAgent ? closeUninstall : onClose;
 
+    const isList = !stepAgent && !uninstallAgent;
+
     return (
         <ModalOverlay
-            title={stepAgent ? `${stepAgent} 安装 · ${stepManual ? '远程' : '本机'}` : uninstallAgent ? `${uninstallAgent} 卸载` : '选择要接管的Agent'}
+            title={
+                stepAgent
+                    ? `接管 ${agentDisplayName(stepAgent)}`
+                    : uninstallAgent
+                      ? `卸载 ${agentDisplayName(uninstallAgent)}`
+                      : '选择要接管的 Agent'
+            }
             onClose={handleClose}
             onBack={stepAgent ? closeSteps : uninstallAgent ? closeUninstall : undefined}
             size="medium"
-            headerActions={[
-                {
-                    label: '接管远程 Agent',
-                    title: '接管远程电脑上的 Agent（暂未开放）',
-                    onClick: () => {
-                        push({ text: '接管远程 Agent 暂未开发，敬请期待', kind: 'error' });
-                    },
-                },
-            ]}
+            headerActions={
+                isList
+                    ? [
+                          {
+                              label: '接管远程 Agent',
+                              title: '接管远程电脑上的 Agent（暂未开放）',
+                              onClick: () => {
+                                  push({ text: '接管远程 Agent 暂未开发，敬请期待', kind: 'error' });
+                              },
+                          },
+                      ]
+                    : []
+            }
         >
             {stepAgent ? (
                 <div className="wg-ig">
+                    <div className="wg-ig-subtitle">安装插件</div>
                     <table className="wg-ig-table">
                         <thead>
                             <tr>
@@ -298,8 +312,19 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                                         <td className="wg-ig-step">{i + 1}</td>
                                         <td>{OP_LABELS[s.op] ?? s.op}</td>
                                         <td className="wg-ig-detail"><OpSummary op={s} /></td>
-                                        <td className={`wg-ig-stage ${s.done ? 'ok' : ''}`}>
-                                            {s.done ? '已安装' : '未完成'}
+                                        <td
+                                            className={`wg-ig-stage ${s.done ? 'ok' : ''} ${stepInstalling ? 'loading' : ''}`}
+                                        >
+                                            {stepInstalling ? (
+                                                <>
+                                                    <Loader2Icon className="size-3 animate-spin" />
+                                                    安装中…
+                                                </>
+                                            ) : s.done ? (
+                                                '已安装'
+                                            ) : (
+                                                '未完成'
+                                            )}
                                         </td>
                                     </tr>
                                 ))
@@ -324,17 +349,31 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                             </>
                         ) : (
                             <>
-                                {installedAgent === stepAgent && (
-                                    <span className="wg-ig-result-tip ok">安装成功</span>
+                                {stepInstalling ? (
+                                    <Button size="sm" variant="primary" disabled>
+                                        安装中…
+                                    </Button>
+                                ) : stepAllDone ? (
+                                    <>
+                                        {/* 全部步骤已安装：状态提示，按钮仍可重新安装。 */}
+                                        <span className="wg-ig-result-tip ok">已全部安装</span>
+                                        <Button
+                                            size="sm"
+                                            variant="primary"
+                                            onClick={() => void runInstall(stepAgent)}
+                                        >
+                                            重新安装
+                                        </Button>
+                                    </>
+                                ) : (
+                                    <Button
+                                        size="sm"
+                                        variant="primary"
+                                        onClick={() => void runInstall(stepAgent)}
+                                    >
+                                        {stepDoneCount > 0 ? '重新安装' : '开始安装'}
+                                    </Button>
                                 )}
-                                <Button
-                                    size="sm"
-                                    variant="primary"
-                                    disabled={busy === stepAgent}
-                                    onClick={() => void runInstall(stepAgent)}
-                                >
-                                    {busy === stepAgent ? '安装中…' : agentButtonLabel(stepAgent)}
-                                </Button>
                             </>
                         )}
                     </div>
@@ -348,6 +387,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                             }}
                         />
                     )}
+                    <CourierConnectStatusInline />
                 </div>
             ) : uninstallAgent ? (
                 <UninstallAgentSteps agent={uninstallAgent} />
@@ -377,7 +417,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                                     disabled={busy === entry.agent}
                                     onClick={() => void openSteps(entry.agent, false)}
                                 >
-接管本机 Agent
+接管 Agent
                                 </Button>
                                 <Button
                                     size="sm"

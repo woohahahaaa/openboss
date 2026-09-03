@@ -610,10 +610,26 @@ func (p *Poller) recordSubsessionTransitions(before map[string]string, after []*
 		switch {
 		case state == sheet.StateSubsessionRunning && before[sessionID] != sheet.StateSubsessionRunning:
 			p.recordActivity(sessionID, activitylog.ActionSubsessionRunning, activitylog.ResultNone, "")
+			p.recordSubsessionDecision(sessionID, "subsession_running")
 		case state == sheet.StateRunning && before[sessionID] == sheet.StateSubsessionRunning:
 			p.recordActivity(sessionID, activitylog.ActionSubsessionFinished, activitylog.ResultNone, "")
+			p.recordSubsessionDecision(sessionID, "subsession_finished")
 		}
 	}
+}
+
+// recordSubsessionDecision writes the transition into the unified debug log
+// so the session log view (a filtered debug-log read) keeps these rows even
+// though no EYE frame produced them.
+func (p *Poller) recordSubsessionDecision(sessionID, kind string) {
+	if p.decisions == nil {
+		return
+	}
+	agent := ""
+	if n, ok := p.sheet.Find(sessionID); ok {
+		agent = n.Agent
+	}
+	p.decisions.AppendDecision(agent, sessionID, kind, "")
 }
 
 func (p *Poller) recordActivity(sessionID, action, result, detail string) {

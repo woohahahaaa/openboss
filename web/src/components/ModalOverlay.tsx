@@ -91,20 +91,22 @@ export function ModalOverlay({
                         </button>
                     )}
                     <h2 className="wg-modal-title">{title}</h2>
-                    <div className="wg-modal-head-actions">
-                        {headerActions.map((a, i) => (
-                            <Button
-                                key={i}
-                                size="sm"
-                                variant="default"
-                                onClick={a.onClick}
-                                disabled={a.disabled}
-                                title={a.title ?? a.label}
-                            >
-                                {a.label}
-                            </Button>
-                        ))}
-                    </div>
+                    {headerActions.length > 0 && (
+                        <div className="wg-modal-head-actions">
+                            {headerActions.map((a, i) => (
+                                <Button
+                                    key={i}
+                                    size="sm"
+                                    variant="default"
+                                    onClick={a.onClick}
+                                    disabled={a.disabled}
+                                    title={a.title ?? a.label}
+                                >
+                                    {a.label}
+                                </Button>
+                            ))}
+                        </div>
+                    )}
                     <button
                         type="button"
                         className="wg-modal-close"
