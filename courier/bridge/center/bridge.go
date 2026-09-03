@@ -31,3 +31,35 @@ func AgentDir(in DetectInput, agent string) (string, error) {
 func LoadManifest(dir string) (*Manifest, error) {
 	return installer.LoadManifest(dir)
 }
+
+// Plan mirrors installer.Plan (the resolved install plan).
+type Plan = installer.Plan
+
+// OpExec mirrors installer.OpExec.
+type OpExec = installer.OpExec
+
+// BuildPlan resolves an agent's install plan (steps + source/dest paths)
+// against the current machine, same as the Center's installer does.
+func BuildPlan(in DetectInput, agent string) (*Plan, error) {
+	return installer.BuildPlan(in, agent)
+}
+
+// CheckOpsApplied reports per-op whether the installed state is in place,
+// powering the install wizard's 已安装/未完成 status column.
+func CheckOpsApplied(ops []OpExec) []bool {
+	return installer.CheckOpsApplied(ops)
+}
+
+// ApplyManifest executes an install plan on this machine.
+func ApplyManifest(plan *Plan) error {
+	return installer.ApplyManifest(plan)
+}
+
+// CheckInstalled reports whether an agent already has any install artifact.
+func CheckInstalled(in DetectInput, agent string) (bool, string) {
+	inst, err := installer.CheckInstalled(in, agent)
+	if err != nil {
+		return false, ""
+	}
+	return inst.Found, inst.Version
+}

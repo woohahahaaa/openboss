@@ -208,6 +208,12 @@ func (a *App) serveCourier(w http.ResponseWriter, r *http.Request) {
 		a.serveCourierConnect(w, r)
 	case "/courier/agents":
 		a.serveCourierAgents(w, r)
+	case "/courier/catalog":
+		a.serveCourierCatalog(w, r)
+	case "/courier/agent-status":
+		a.serveCourierAgentStatus(w, r)
+	case "/courier/install":
+		a.serveCourierInstall(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -275,6 +281,67 @@ func (a *App) serveCourierAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeCourierJSON(w, http.StatusOK, map[string]any{"agents": agents})
+}
+
+// serveCourierCatalog lists the installable EYE agents (same shape as
+// /api/agent/catalog on the full build).
+func (a *App) serveCourierCatalog(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	catalog, err := connect.Catalog()
+	if err != nil {
+		a.logf("courier: catalog: %v", err)
+		writeCourierError(w, http.StatusInternalServerError, "catalog failed")
+		return
+	}
+	writeCourierJSON(w, http.StatusOK, map[string]any{"agents": catalog})
+}
+
+// serveCourierAgentStatus resolves one agent's install steps + applied state.
+func (a *App) serveCourierAgentStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	agent := r.URL.Query().Get("agent")
+	if agent == "" {
+		writeCourierError(w, http.StatusBadRequest, "agent required")
+		return
+	}
+	st, err := connect.Status(agent)
+	if err != nil {
+		a.logf("courier: agent status %s: %v", agent, err)
+		writeCourierError(w, http.StatusInternalServerError, "agent status failed")
+		return
+	}
+	writeCourierJSON(w, http.StatusOK, st)
+}
+
+// serveCourierInstall applies the manifest install plan for one agent.
+func (a *App) serveCourierInstall(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Agent string `json:"agent"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Agent == "" {
+		writeCourierError(w, http.StatusBadRequest, "agent required")
+		return
+	}
+	st, err := connect.Install(req.Agent)
+	if err != nil {
+		a.logf("courier: install %s: %v", req.Agent, err)
+		writeCourierError(w, http.StatusInternalServerError, "install failed: "+err.Error())
+		return
+	}
+	writeCourierJSON(w, http.StatusOK, map[string]any{"ok": true, "status": st})
 }
 
 func writeCourierJSON(w http.ResponseWriter, status int, v any) {

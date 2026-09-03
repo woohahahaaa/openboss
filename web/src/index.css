@@ -2291,25 +2291,6 @@
     align-items: flex-start;
     gap: 8px;
 }
-.wg-chatgpt-hooks-toggle {
-    background: transparent;
-    border: 0;
-    color: var(--muted-foreground);
-    cursor: pointer;
-    padding: 2px 0 0 0;
-    display: inline-flex;
-    flex-shrink: 0;
-    transition: transform 0.12s ease;
-}
-.wg-chatgpt-hooks-toggle svg {
-    transition: transform 0.12s ease;
-}
-.wg-chatgpt-hooks-toggle.open svg {
-    transform: rotate(90deg);
-}
-.wg-chatgpt-hooks-toggle:hover {
-    color: var(--foreground);
-}
 .wg-chatgpt-hooks-detail {
     display: flex;
     flex-direction: column;
@@ -2332,17 +2313,34 @@
     flex-shrink: 0;
     color: var(--warning);
 }
+/* 状态行本身即折叠开关：整行可点击，左侧箭头随展开旋转；箭头颜色继承
+   状态文字色（绿=通过，警告色=未通过），两种状态排版完全一致。 */
 .wg-chatgpt-hooks-status {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     gap: 6px;
     min-width: 0;
     font-size: 12px;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    text-align: left;
 }
-.wg-chatgpt-hooks-status .ok {
+.wg-chatgpt-hooks-status svg {
+    flex-shrink: 0;
+    transition: transform 0.12s ease;
+}
+.wg-chatgpt-hooks-status.open svg {
+    transform: rotate(90deg);
+}
+.wg-chatgpt-hooks-status .ok,
+.wg-chatgpt-hooks-status .warn {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+}
+.wg-chatgpt-hooks-status .ok {
     color: oklch(0.75 0.12 150);
 }
 .wg-chatgpt-hooks-status .warn {
@@ -2555,13 +2553,10 @@
     white-space: nowrap;
 }
 /* Subtle row tint by action origin, so Session-side and Center-side rows are
-   scannable at a glance without overpowering the text. Session keeps its
-   original blue; Center uses a theme-foreground gray at 16% over --card,
-   which clears the WCAG AA non-text minimum (3.25:1 vs --card) while keeping
-   row text ≥ 4.5:1. */
-.wg-test-log-table tr[data-origin='Session'] {
-    background: rgba(64, 158, 255, 0.05);
-}
+   scannable at a glance without overpowering the text. Session rows carry no
+   tint — they sit on the modal's own --card background; Center rows use a
+   theme-foreground gray at 16% over --card, which clears the WCAG AA
+   non-text minimum (3.25:1 vs --card) while keeping row text ≥ 4.5:1. */
 .wg-test-log-table tr[data-origin='Center'] {
     background: color-mix(in oklab, var(--foreground) 16%, transparent);
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangleIcon, CheckCircle2Icon, CheckIcon, ChevronRightIcon, RefreshCwIcon, ShieldCheckIcon } from 'lucide-react';
+import { AlertTriangleIcon, CheckIcon, ChevronRightIcon, RefreshCwIcon, ShieldCheckIcon } from 'lucide-react';
 import {
     authorizeChatGPTHooks,
     inspectChatGPTHooks,
@@ -16,8 +16,9 @@ export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAut
     const [inspection, setInspection] = useState<ChatGPTHookInspection | null>(null);
     const [message, setMessage] = useState('');
     const [busy, setBusy] = useState(false);
-    // The TOML/hook table is collapsed by default; the tip + actions stay
-    // visible so the user can re-check anytime without scrolling.
+    // The TOML/hook table is collapsed by default; the status line is the
+    // toggle (its leading arrow rotates), and the buttons stay visible so the
+    // user can re-check anytime without scrolling.
     const [expanded, setExpanded] = useState(false);
 
     const inspect = async () => {
@@ -67,16 +68,34 @@ export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAut
         <div className="wg-chatgpt-hooks">
             <div className="wg-chatgpt-hooks-title"><ShieldCheckIcon className="size-4" />单独授权 ChatGPT 生命周期 Hooks</div>
             <div className="wg-chatgpt-hooks-tip">
+                <span>授权后，ChatGPT 每次开始对话、回复或调用工具时都会自动把动态告诉 Center，这样监控才能看到你的会话。仅复制插件不会自动开启，需要你点一下授权（技术上也就会往 <code>{inspection?.configPath ?? '~/.codex/config.toml'}</code> 写入 hook 信任配置）。</span>
+            </div>
+
+            {inspection?.allTrusted && (
+                <div className="wg-chatgpt-hooks-note"><AlertTriangleIcon className="size-4 wg-chatgpt-hooks-note-mark" />授权完成后，请完整退出并重新打开 ChatGPT（Command+Q）。</div>
+            )}
+            <div className="wg-ig-actions-row wg-chatgpt-hooks-actions">
                 <button
                     type="button"
-                    className={`wg-chatgpt-hooks-toggle ${expanded ? 'open' : ''}`}
+                    className={`wg-chatgpt-hooks-status ${expanded ? 'open' : ''}`}
                     aria-expanded={expanded}
                     onClick={() => setExpanded((v) => !v)}
                     title={expanded ? '折叠详情' : '展开详情'}
                 >
-                    <ChevronRightIcon className="size-3.5" />
+                    {inspection?.allTrusted ? (
+                        <span className="ok"><ChevronRightIcon className="size-4" />当前 OpenBoss hooks 均已通过授权。</span>
+                    ) : counts ? (
+                        <span className="warn"><ChevronRightIcon className="size-4" />共 {counts.total} 项，通过 {counts.ok} 项，未通过 {counts.total - counts.ok} 项</span>
+                    ) : message ? (
+                        <span className="warn"><ChevronRightIcon className="size-4" />{message}</span>
+                    ) : null}
                 </button>
-                <span>授权后，ChatGPT 每次开始对话、回复或调用工具时都会自动把动态告诉 Center，这样监控才能看到你的会话。仅复制插件不会自动开启，需要你点一下授权（技术上也就会往 <code>{inspection?.configPath ?? '~/.codex/config.toml'}</code> 写入 hook 信任配置）。</span>
+                <div className="wg-chatgpt-hooks-actions-buttons">
+                    <button type="button" className="wg-btn secondary" disabled={busy} onClick={() => void inspect()}><RefreshCwIcon className="size-3.5" />重新检查</button>
+                    {!inspection?.allTrusted && inspection && (
+                        <button type="button" className="wg-btn primary" disabled={busy || inspection.hooks.length === 0} onClick={() => void authorize()}><CheckIcon className="size-3.5" />我已审核，同意执行并授权</button>
+                    )}
+                </div>
             </div>
 
             {expanded && inspection && (
@@ -97,27 +116,6 @@ export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAut
                     {(inspection.errors ?? []).map((error) => <p className="wg-chatgpt-hooks-warning" key={error}>{error}</p>)}
                 </div>
             )}
-
-            {inspection?.allTrusted && (
-                <div className="wg-chatgpt-hooks-note"><AlertTriangleIcon className="size-4 wg-chatgpt-hooks-note-mark" />授权完成后，请完整退出并重新打开 ChatGPT（Command+Q）。</div>
-            )}
-            <div className="wg-ig-actions-row wg-chatgpt-hooks-actions">
-                <div className="wg-chatgpt-hooks-status">
-                    {inspection?.allTrusted ? (
-                        <span className="ok"><CheckCircle2Icon className="size-4" />当前 OpenBoss hooks 均已通过授权。</span>
-                    ) : counts ? (
-                        <span className="warn">共 {counts.total} 项，通过 {counts.ok} 项，未通过 {counts.total - counts.ok} 项</span>
-                    ) : message ? (
-                        <span className="warn">{message}</span>
-                    ) : null}
-                </div>
-                <div className="wg-chatgpt-hooks-actions-buttons">
-                    <button type="button" className="wg-btn secondary" disabled={busy} onClick={() => void inspect()}><RefreshCwIcon className="size-3.5" />重新检查</button>
-                    {!inspection?.allTrusted && inspection && (
-                        <button type="button" className="wg-btn primary" disabled={busy || inspection.hooks.length === 0} onClick={() => void authorize()}><CheckIcon className="size-3.5" />我已审核，同意执行并授权</button>
-                    )}
-                </div>
-            </div>
         </div>
     );
 }
