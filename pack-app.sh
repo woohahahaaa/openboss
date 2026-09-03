@@ -127,24 +127,32 @@ cp -R "$ROOT/web/dist"/. "$APPROOT/dist/"
 cp "$ROOT/bin/boss" "$APPROOT/bin/boss"
 chmod +x "$APPROOT/bin/boss"
 
+# EYE directory: agent plugin manifests + bundles (node_modules are build-time
+# only and not needed at runtime — exclude to save ~524 MB).
+say "copying EYE directory"
+rsync -a --exclude='node_modules' "$ROOT/EYE/" "$APPROOT/EYE/"
+
 # ---- tray icons (generated, no runtime deps) ----
 say "generating tray icons"
 node "$ELEC_DIR/scripts/make-tray-icon.mjs" "$APPROOT/resources"
 
-# ---- dock / app icon from the project logo ----
+# ---- dock / app icon from the PWA icon ----
 ICON_TMP="$STAGE/_icon"
 ICONSET="$ICON_TMP/openboss.iconset"
 mkdir -p "$ICONSET"
-ICON_SRC="$ROOT/agent-logo-inset-frame.png"
+ICON_SRC="$ROOT/web/public/icon-512.png"
 if [ -f "$ICON_SRC" ]; then
-  say "generating app icon"
-  # center-crop the landscape logo to a square, then scale to every iconset size
-  sips -c 776 776 "$ICON_SRC" --out "$ICON_TMP/square.png" >/dev/null
-  sips -z 1024 1024 "$ICON_TMP/square.png" --out "$ICON_TMP/1024.png" >/dev/null
+  say "generating app icon from PWA logo"
+  # Generate every iconset size by downscaling the 512x512 source.
   for s in 16 32 128 256 512; do
-    sips -z $s $s "$ICON_TMP/1024.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null 2>&1 || true
-    sips -z $((s*2)) $((s*2)) "$ICON_TMP/1024.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null 2>&1 || true
+    sips -z $s $s "$ICON_SRC" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null 2>&1 || true
   done
+  # @2x variants (double the point size)
+  for s in 16 32 128 256; do
+    sips -z $((s*2)) $((s*2)) "$ICON_SRC" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null 2>&1 || true
+  done
+  # 512@2x needs 1024 — upscale the 512 source
+  sips -z 1024 1024 "$ICON_SRC" --out "$ICONSET/icon_512x512@2x.png" >/dev/null 2>&1 || true
   cat > "$ICONSET/Contents.json" <<JSON
 {
   "images": [
@@ -163,9 +171,10 @@ if [ -f "$ICON_SRC" ]; then
 }
 JSON
   iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/openboss.icns"
-  cp "$ICONSET/icon_512x512.png" "$APPROOT/resources/appIcon.png"
+  # Also copy as the dock icon used by Electron at runtime
+  cp "$ICON_SRC" "$APPROOT/resources/appIcon.png"
 else
-  echo "[pack] warning: agent-logo-inset-frame.png not found; app keeps the default Electron icon"
+  echo "[pack] warning: web/public/icon-512.png not found; app keeps the default Electron icon"
 fi
 
 # ---------------------------------------------------------------------------

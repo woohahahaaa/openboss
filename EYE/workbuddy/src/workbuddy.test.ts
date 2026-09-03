@@ -212,6 +212,41 @@ describe("HTTP surface", () => {
     }
   });
 
+  test("passes the target transcript cwd to session/load", async () => {
+    const savedToken = process.env["CODEBUDDY_GATEWAY_PASSWORD"];
+    process.env["CODEBUDDY_GATEWAY_PASSWORD"] = "test-token";
+    const cwd = "/Users/Agent/WorkBuddy/target-project";
+    const root = projectsRootWith("target-project", "run-1", [line({ cwd })]);
+    const calls: Array<{ body: string }> = [];
+    const fetchImpl = (async (url: unknown, init: unknown) => {
+      if (String(url).endsWith("/api/v1/acp/connect")) {
+        return new Response(JSON.stringify({ connectionId: "cid-1", sessionToken: "tok-1" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      calls.push({ body: (init as { body?: string }).body ?? "" });
+      const parsed = JSON.parse(calls[calls.length - 1]!.body) as { method: string; id: string };
+      const result = parsed.method === "initialize"
+        ? { protocolVersion: 1 }
+        : {};
+      return new Response(`:ok\n\nevent: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: parsed.id, result })}\n\n`, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    }) as typeof fetch;
+    try {
+      const adapter = adapterFor(root, fetchImpl);
+      await adapter.promptAsync("run-1", [{ type: "text", text: "wake up" }]);
+      const load = calls.map((c) => JSON.parse(c.body) as { method: string; params?: { cwd?: string } })
+        .find((c) => c.method === "session/load");
+      expect(load?.params?.cwd).toBe(cwd);
+    } finally {
+      if (savedToken === undefined) delete process.env["CODEBUDDY_GATEWAY_PASSWORD"];
+      else process.env["CODEBUDDY_GATEWAY_PASSWORD"] = savedToken;
+    }
+  });
+
   test("promptAsync rejects empty text instead of faking success", async () => {
     const adapter = adapterFor(mkdtempSync(join(tmpdir(), "eye-wb-promptfail-")));
     await expect(

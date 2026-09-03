@@ -465,11 +465,13 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
     // ACP session/prompt addresses the session by id, so the prompt lands
     // in the exact conversation named here.
     const authToken = await this.ensureAuthToken();
+    const sessionCwd = await transcriptCwd(this.projectsRoot, id);
     const conn = await acpConnect({
       baseUrl: await this.baseUrlForSession(id),
       authToken,
       fetchImpl: this.fetchImpl,
       timeoutMs: this.timeoutMs,
+      ...(sessionCwd !== undefined ? { cwd: sessionCwd } : {}),
     });
     const result = await acpPrompt(conn, id, text);
     dumpPromptOutcome(id, "acp session/prompt accepted");

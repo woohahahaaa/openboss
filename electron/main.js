@@ -109,7 +109,7 @@ async function spawnCenter() {
   backendStartAttempted = true;
 
   const child = spawn(BOSS_BIN, ['serve'], {
-    cwd: path.dirname(BOSS_BIN),
+    cwd: path.dirname(path.dirname(BOSS_BIN)),
     env: { ...process.env },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: false,
