@@ -10,13 +10,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/woohahahaaa/wogo/center/internal/statepath"
-	"syscall"
 	"time"
 )
 
@@ -190,16 +188,10 @@ func write(path string, lk *Lock) error {
 	return nil
 }
 
-// isAlive checks whether a process with the given PID is running, using
-// signal 0 (a pure liveness probe on Unix). os.Signal(nil) must not be used —
-// the nil interface converts to an unusable signal and the probe always
-// fails, making every lock look stale.
+// isAlive checks whether a process with the given PID is running. The actual
+// probe is platform-specific (see proc_unix.go / proc_windows.go).
 func isAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	return isProcessAlive(pid)
 }
 
 // IsRunning reports whether a Center instance currently holds the lock (the

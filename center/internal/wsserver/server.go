@@ -624,14 +624,12 @@ type RuntimeGroupSummary struct {
 }
 
 // isLocalProcess probes whether pid belongs to a live process on this host.
-// Signal 0 never delivers a signal: nil means the process exists, EPERM means
-// it exists but belongs to another user, ESRCH means no such process.
+// The actual probe is platform-specific (see proc_unix.go / proc_windows.go).
 func isLocalProcess(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	return isLocalProcessPlatform(pid)
 }
 
 // ActiveProcesses returns the distinct agent processes (eye PIDs) for the
