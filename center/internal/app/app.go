@@ -588,17 +588,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			pushErr(errCh, fmt.Sprintf("[eye] %s: %s", p.Code, p.Message))
 			msg := fmt.Sprintf("%s: %s", p.Code, p.Message)
 			// Attribute the failure to the session the command was scoped to
-			// (passed in by wsserver). Fall back to p.Context only when the
-			// error wasn't correlated to any pending request — p.Context is a
-			// capability description, not a sessionID, so it must never be
-			// trusted on its own.
-			target := sessionID
-			if target == "" {
-				target = p.Context
-			}
-			if target != "" {
-				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, target, activitylog.ActionSystemInformation, msg)
-				dl.AppendDecision("", target, "error", msg)
+			// (passed in by wsserver as the pending request's real session).
+			// p.Context is only a free-form capability description, never a
+			// sessionID — using it would record a bogus session row (and, for
+			// decisions, corrupt the sessionID column with text like
+			// "capability oc.session.get failed").
+			if sessionID != "" {
+				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, sessionID, activitylog.ActionSystemInformation, msg)
+				dl.AppendDecision("", sessionID, "error", msg)
 			}
 		},
 		OnPairedEyeActivity: func(event wsserver.PairedEyeActivity) {

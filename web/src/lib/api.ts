@@ -526,6 +526,8 @@ export interface DebugEvent {
     readonly direction: DebugDirection;
     readonly kind: DebugEventKind;
     readonly sessionID: string;
+    /** Session display name, when the backend captured one (optional). */
+    readonly sessionName?: string;
     readonly eyeID: string;
     readonly agent: string;
     readonly hostID?: string;
