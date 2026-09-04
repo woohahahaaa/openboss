@@ -1934,8 +1934,16 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 		state.firstSeenByEye[c] = now
 	}
 	if !canPair {
+		// Session observed and recorded. The return value tells the caller
+		// whether this event should be processed as a live session action
+		// (sheet upsert + activity). Hook-attributed hosts (chatgpt) build
+		// their sheet entries server-side from the HTTP hook, never from the
+		// observation stream, so they keep the historical "not handled via
+		// eyes" answer; event-driven non-pairing hosts (workbuddy) still need
+		// the event processed (their sessions are only visible in Center
+		// through this stream) — just without any pairing claim.
 		s.pairedEyeMu.Unlock()
-		return false
+		return eyeconnect.TypeForAgent(c.agent) != eyeconnect.TypeHookAttributed
 	}
 	if state.pairedEye == nil {
 		state.pairedEye = c

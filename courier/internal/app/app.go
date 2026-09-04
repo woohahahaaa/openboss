@@ -1,9 +1,9 @@
 // Package app wires together the Wails window lifecycle for OpenBoss
 // Courier, the lightweight remote-machine connector. Unlike the full
 // OpenBoss shell it does NOT start the embedded center backend: it
-// serves the bundled UI, exposes /courier/* endpoints for pointing the
-// remote machine at a Center (via ~/.openboss/center-url), and keeps
-// running in the tray when the window is hidden.
+// serves the bundled UI and exposes /courier/* endpoints for pointing the
+// remote machine at a Center (via ~/.openboss/center-url). Closing the
+// window hides it (stays alive in the Dock) instead of quitting.
 package app
 
 import (
@@ -32,7 +32,6 @@ type App struct {
 	ctx        context.Context
 	assetsFS   embed.FS
 	proxy      *wbridge.Proxy
-	tray       *wbridge.TrayController
 	quitting   bool
 	quittingMu sync.Mutex
 	logFile    *os.File
@@ -64,7 +63,7 @@ func (a *App) AssetMiddleware() assetserver.Middleware {
 // Startup is the Wails OnStartup hook. It opens a log file, extracts the
 // embedded EYE tree (so the UI can list/install agents on this machine),
 // points OPENBOSS_EYE_DIR at it, launches the loopback server the UI uses
-// for browser windows, and starts the tray.
+// for browser windows.
 func (a *App) Startup(ctx context.Context) {
 	a.ctx = ctx
 
@@ -94,11 +93,6 @@ func (a *App) Startup(ctx context.Context) {
 			}
 		}()
 	}
-
-	a.tray = wbridge.NewTray(a, a.logf)
-	if err := a.tray.Start(); err != nil {
-		a.logf("tray start: %v", err)
-	}
 }
 
 // DomReady is the Wails OnDomReady hook — currently a no-op.
@@ -110,28 +104,25 @@ func (a *App) DomReady(ctx context.Context) {
 func (a *App) Shutdown(ctx context.Context) {
 	a.setQuitting(true)
 	a.logf("shutdown")
-	if a.tray != nil {
-		a.tray.Stop()
-	}
 	if a.logFile != nil {
 		_ = a.logFile.Close()
 	}
 }
 
 // BeforeClose is the Wails OnBeforeClose hook. Returning true cancels the
-// close: the traffic-light button hides the window to the tray instead of
-// killing the app; only an explicit Quit() tears it down.
+// close: the traffic-light button hides the window (the app stays alive in
+// the Dock) instead of killing the app; only an explicit Quit() tears it
+// down.
 func (a *App) BeforeClose(ctx context.Context) bool {
 	if a.IsQuitting() {
 		return false
 	}
 	wailsruntime.WindowHide(ctx)
-	a.logf("window close → hide to tray")
+	a.logf("window close → hide; app stays running")
 	return true
 }
 
-// Quit is called from the tray menu. It marks the app as quitting and
-// asks Wails to shut the window down.
+// Quit marks the app as quitting and asks Wails to shut the window down.
 func (a *App) Quit() {
 	a.setQuitting(true)
 	a.logf("quit requested")
