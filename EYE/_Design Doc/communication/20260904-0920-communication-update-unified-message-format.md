@@ -70,12 +70,20 @@
 
 | type | sessionID | status | detail 字段 |
 |---|---|---|---|
-| `ack` | 可 | **必带** | `taskType`(必)、`requestID`(必,与请求一致)、任务返回数据:`session`/`sessions`/`status`(oc.* 系列)等。taskType 枚举:`send.message` `abort` `boss_stop` `oc.session.get` `oc.session.list` `oc.status.get` `oc.abort` `agent.md.set` `agent.md.check` |
+| `ack` | 可 | **必带** | `taskType`(必)、`requestID`(必,与请求一致)、任务返回数据:`session`/`sessions`/`status`(oc.* 系列)等。其中 `oc.session.get`/`oc.session.list` 返回的 `session` 对象含 `project` 字段,`project` = 该 agent 的项目/工作区/空间 ID,无该概念的 agent 填 `-1`。taskType 枚举:`send.message` `abort` `boss_stop` `oc.session.get` `oc.session.list` `oc.status.get` `oc.abort` `agent.md.set` `agent.md.check` |
 | `debug` | 可 | 不带 | `source`(必)、`event`(必)、`kind`(必)、`detail`(自由文本≤500字,脱敏)、`durationMs`(可)。诊断通道,不带业务状态 |
 | `error` | 可 | **必带(failure)** | `reason`(必,机器可读)、`message`(可,人类可读) |
 
 **19 种完整枚举**:
 `register, heartbeat, unregister, user_text_input, user_command, agent_text_output, agent_tool_call, session_stop, session_idle, session_abort, session_deleted, system_notice, waiting_decision, boss_quiet, boss_stop, boss_progress, ack, debug, error`
+
+### project 与 NO_PROJECT(会话归属维)
+
+`project` 是会话的归属键,代表该 agent 当前的项目/工作区/空间 ID(opencode 为 workspace 目录、openclaw 为 workspace、workbuddy 为空间/project)。语义:
+
+- 哨兵值 `NO_PROJECT = "-1"`:agent 对该会话没有"项目/工作区"概念(如默认聊天、全局工具类会话)时,`register` 与 ack 返回的 session 一律填 `-1`;Center 解读为"该会话无项目归属,不得被外部 workspace 抢占";
+- **所有 agent 的 sub-function(session 查询:`oc.session.get` / `oc.session.list` / `oc.status.get`)都应把结果 session 的 `project` 字段回传**;无项目的 agent 填 `-1`;
+- **Center 用它精确路由 `oc.session.get`**,把 poll 打到会话归属的那个 EYE,避免同一 host 多 workspace 并发时先到先得的广播把 live 会话误判为 `not_found` 并最终被标 `deleted`(见经验文档 `_Experience/20260904-1448-多workspace并发导致的误删会话-排查复盘与经验.md`)。
 
 ## 四、Center → EYE 命令(本轮保持不变)
 

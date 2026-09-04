@@ -115,6 +115,12 @@ type DebugEvent struct {
 	Type      string `json:"type"`   // stable machine-readable semantic event type
 	Result    string `json:"result"` // "" | success | failure | timeout | not_found | skipped
 	Detail    string `json:"detail"` // semantic description (sanitized for protocol, raw for watchdog)
+	// State snapshot of the session at the moment the event was captured
+	// ("running" / "stopped" / "deleted" / …), stamped by SetStateResolver.
+	// The session log renders this per entry so the "状态变化" column reflects
+	// the state at event time, not the live state at read time. Empty when no
+	// resolver is installed → readers fall back to the live sheet state.
+	State string `json:"state,omitempty"`
 }
 
 // Type values for DebugEvent.Type. Each is a stable, machine-readable
@@ -291,6 +297,11 @@ type Log struct {
 	subsMu  sync.Mutex
 	subs    map[int]*subscriber
 	nextSub int
+
+	// stateFor resolves the session's sheet-state snapshot at append time so
+	// every entry carries the state that was live when the event happened.
+	// Installed by SetStateResolver; nil disables state stamping.
+	stateFor func(sessionID string) string
 }
 
 // New returns a debug log ready to accept events. If path is non-empty and
@@ -408,6 +419,27 @@ func (l *Log) appendToRing(e DebugEvent) {
 	}
 }
 
+// SetStateResolver installs the session-state snapshot resolver used to
+// stamp DebugEvent.State on every captured event. The resolver is called at
+// capture time so each entry carries the state that was live when the event
+// happened (the session log's "状态变化" column). Nil-safe and idempotent.
+func (l *Log) SetStateResolver(stateFor func(sessionID string) string) {
+	l.mu.Lock()
+	l.stateFor = stateFor
+	l.mu.Unlock()
+}
+
+// resolveState returns the state snapshot for a session, or "" when no
+// resolver is installed.
+func (l *Log) resolveState(sessionID string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.stateFor == nil || sessionID == "" {
+		return ""
+	}
+	return l.stateFor(sessionID)
+}
+
 // Append records one protocol-class event. Sanitization is enforced at this
 // boundary: every payload-derived field is truncated and Detail is
 // redacted+truncated, so a raw secret can never be retained even if the
@@ -423,6 +455,9 @@ func (l *Log) Append(e DebugEvent) {
 	e.Type = truncateRunes(e.Type, 64)
 	e.Result = truncateRunes(e.Result, 32)
 	e.Detail = Sanitize(e.Detail)
+	if e.State == "" {
+		e.State = l.resolveState(e.SessionID)
+	}
 
 	l.commit(e)
 }
@@ -443,6 +478,7 @@ func (l *Log) AppendDecision(agent, sessionID, kind, text string) {
 		Type:      typ,
 		Result:    result,
 		Detail:    truncateRunes(text, MaxDetailLen),
+		State:     l.resolveState(sessionID),
 	}
 	l.commit(e)
 }

@@ -22,14 +22,14 @@ const sessionLogLimit = 200
 // and translate each into the semantic entry shape (oldest first, matching
 // the UI poll contract).
 func sessionLogEntries(dl *debuglog.Log, sh *sheet.Sheet, sessionID string, reminderLimit int) []sessionTestLogEntry {
-	state := sessionLogState(sh, sessionID, reminderLimit)
+	liveState := sessionLogState(sh, sessionID, reminderLimit)
 	newest := dl.ListFiltered(debuglog.Filter{SessionID: sessionID}, 0)
 	if len(newest) > sessionLogLimit {
 		newest = newest[:sessionLogLimit]
 	}
 	entries := make([]sessionTestLogEntry, 0, len(newest))
 	for i := len(newest) - 1; i >= 0; i-- {
-		if entry, ok := sessionLogEntryFromDebug(newest[i], state); ok {
+		if entry, ok := sessionLogEntryFromDebug(newest[i], liveState); ok {
 			entries = append(entries, entry)
 		}
 	}
@@ -49,11 +49,17 @@ func sessionLogState(sh *sheet.Sheet, sessionID string, reminderLimit int) strin
 
 // sessionLogEntryFromDebug translates one debug event into the semantic
 // session-log row via the translate tables. ok=false when the event belongs
-// to no session view.
-func sessionLogEntryFromDebug(e debuglog.DebugEvent, state string) (sessionTestLogEntry, bool) {
+// to no session view. The entry's state column prefers the state snapshot
+// captured with the event; events recorded without one (older records, or
+// capture sites with no sheet access) fall back to liveState.
+func sessionLogEntryFromDebug(e debuglog.DebugEvent, liveState string) (sessionTestLogEntry, bool) {
 	origin, action, ok := sessionLogAction(e)
 	if !ok {
 		return sessionTestLogEntry{}, false
+	}
+	state := e.State
+	if state == "" {
+		state = liveState
 	}
 	return sessionTestLogEntry{
 		ID:     e.ID,

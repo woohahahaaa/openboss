@@ -121,6 +121,28 @@ var FRAME = {
   OCSessionList: "oc.session.list",
   OCAbort: "oc.abort"
 };
+var NO_PROJECT = "-1";
+var EVENT = {
+  Register: "register",
+  Heartbeat: "heartbeat",
+  Unregister: "unregister",
+  UserTextInput: "user_text_input",
+  UserCommand: "user_command",
+  AgentTextOutput: "agent_text_output",
+  AgentToolCall: "agent_tool_call",
+  SessionStop: "session_stop",
+  SessionIdle: "session_idle",
+  SessionAbort: "session_abort",
+  SessionDeleted: "session_deleted",
+  SystemNotice: "system_notice",
+  WaitingDecision: "waiting_decision",
+  BossQuiet: "boss_quiet",
+  BossStop: "boss_stop",
+  BossProgress: "boss_progress",
+  Ack: "ack",
+  Debug: "debug",
+  Error: "error"
+};
 
 // src/events.ts
 var BOSS_STOP_MARKER = "boss_stop";
@@ -136,45 +158,45 @@ function makeEventHook(deps) {
     ...payload,
     directory
   });
-  const attachName = async (payload) => {
-    if (resolveSessionName === undefined)
-      return payload;
-    if (!sessionNameCache.has(payload.sessionID)) {
+  const attachName = async (env) => {
+    if (resolveSessionName === undefined || env.sessionID === undefined)
+      return;
+    if (!sessionNameCache.has(env.sessionID)) {
       let name2;
       try {
-        name2 = await resolveSessionName(payload.sessionID);
+        name2 = await resolveSessionName(env.sessionID);
       } catch {
         name2 = undefined;
       }
-      sessionNameCache.set(payload.sessionID, name2);
+      sessionNameCache.set(env.sessionID, name2);
     }
-    const name = sessionNameCache.get(payload.sessionID);
+    const name = sessionNameCache.get(env.sessionID);
     if (name !== undefined && name !== "")
-      payload.sessionName = name;
-    return payload;
+      env.sessionName = name;
   };
-  const attachModel = async (payload, event) => {
+  const attachModel = async (env, event) => {
+    if (env.sessionID === undefined)
+      return;
     const fromEvent = modelFromEvent(event);
     if (fromEvent !== undefined) {
-      sessionModelCache.set(payload.sessionID, fromEvent);
-      payload.model = fromEvent;
-      return payload;
+      sessionModelCache.set(env.sessionID, fromEvent);
+      env.event.detail.model = fromEvent;
+      return;
     }
     if (resolveSessionModel === undefined)
-      return payload;
-    if (!sessionModelCache.has(payload.sessionID)) {
+      return;
+    if (!sessionModelCache.has(env.sessionID)) {
       let model2;
       try {
-        model2 = await resolveSessionModel(payload.sessionID);
+        model2 = await resolveSessionModel(env.sessionID);
       } catch {
         model2 = undefined;
       }
-      sessionModelCache.set(payload.sessionID, model2);
+      sessionModelCache.set(env.sessionID, model2);
     }
-    const model = sessionModelCache.get(payload.sessionID);
+    const model = sessionModelCache.get(env.sessionID);
     if (model !== undefined && model !== "")
-      payload.model = model;
-    return payload;
+      env.event.detail.model = model;
   };
   return async (event, ctx, origin) => {
     try {
@@ -187,66 +209,100 @@ function makeEventHook(deps) {
         console.log(`[openboss-EYE] event: no action keys=[${keys.join(",")}] event=${JSON.stringify(event ?? null).slice(0, 2000)}`);
         return;
       }
-      const payload = withDir(action.payload);
-      const ts = Math.floor(Date.now() / 1000);
-      if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
+      const sessionID = action.payload.sessionID;
+      if (action.kind === "active" && suppressor.isSuppressed(sessionID)) {
         if (isUserMessage(origin)) {
-          suppressor.clear(payload.sessionID);
+          suppressor.clear(sessionID);
         } else {
           return;
         }
       }
       if (action.kind === "command") {
         if (action.payload.command === "boss") {
-          suppressor.suppress(payload.sessionID);
+          suppressor.suppress(sessionID);
         }
-        const commandActive = { sessionID: payload.sessionID, directory };
-        await attachModel(commandActive, event);
-        send({
-          type: FRAME.EventActive,
-          ts,
-          payload: commandActive
-        });
-        send({ type: FRAME.EventCommand, ts, payload });
+        const activeEnv = envelopeInputFor("active", { sessionID, directory });
+        await attachModel(activeEnv, event);
+        await attachName(activeEnv);
+        send(activeEnv);
+        send(envelopeInputFor("command", withDir(action.payload)));
         return;
       }
-      if (action.kind === "idle" || action.kind === "abort") {
-        suppressor.suppress(payload.sessionID);
+      if (action.kind === "idle" || action.kind === "abort" || action.kind === "stop") {
+        suppressor.suppress(sessionID);
       }
-      if (action.kind === "stop") {
-        suppressor.suppress(payload.sessionID);
-      }
-      let outPayload = payload;
+      const env = envelopeInputFor(action.kind, withDir(action.payload));
       if (action.kind === "active") {
-        const active = payload;
-        outPayload = await attachName(active);
-        outPayload = await attachModel(active, event);
+        await attachName(env);
+        await attachModel(env, event);
       }
-      send({
-        type: eventFrameType(action.kind),
-        ts,
-        payload: outPayload
-      });
+      send(env);
     } catch (err) {
       console.log(`[openboss-EYE] event hook error: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 }
-function eventFrameType(kind) {
+function envelopeInputFor(kind, payload) {
+  const sessionID = payload.sessionID;
+  const directory = payload.directory !== undefined && payload.directory !== "" ? payload.directory : undefined;
+  const ancestorsField = payload.ancestors;
+  const parentID = payload.parentID;
+  const ancestors = ancestorsField !== undefined ? ancestorsField : parentID !== undefined ? [parentID] : undefined;
   switch (kind) {
-    case "active":
-      return FRAME.EventActive;
+    case "command": {
+      const p = payload;
+      return {
+        sessionID,
+        event: {
+          type: EVENT.UserCommand,
+          detail: {
+            command: p.command,
+            ...p.args !== undefined ? { args: p.args } : {},
+            ...directory !== undefined ? { directory } : {},
+            ...ancestors !== undefined ? { ancestors } : {}
+          }
+        }
+      };
+    }
     case "stop":
-      return FRAME.EventStop;
+      return terminal(EVENT.SessionStop, sessionID, directory);
     case "idle":
-      return FRAME.EventIdle;
+      return terminal(EVENT.SessionIdle, sessionID, directory);
     case "abort":
-      return FRAME.EventAbort;
-    case "systemNotice":
-      return FRAME.EventSystemNotice;
-    case "waitingDecision":
-      return FRAME.EventWaitingDecision;
+      return terminal(EVENT.SessionAbort, sessionID, directory);
+    case "active": {
+      const p = payload;
+      if (p.user === true) {
+        return {
+          sessionID,
+          event: { type: EVENT.UserTextInput, detail: activeDetail(p, directory, ancestors) }
+        };
+      }
+      if (p.tool === true) {
+        return {
+          sessionID,
+          event: {
+            type: EVENT.AgentToolCall,
+            detail: { ...activeDetail(p, directory, ancestors), ...p.toolName !== undefined ? { toolName: p.toolName } : {} }
+          }
+        };
+      }
+      return { sessionID, event: { type: EVENT.AgentTextOutput, detail: activeDetail(p, directory, ancestors) } };
+    }
   }
+}
+function activeDetail(p, directory, ancestors) {
+  return {
+    ...p.model !== undefined ? { model: p.model } : {},
+    ...directory !== undefined ? { directory } : {},
+    ...ancestors !== undefined ? { ancestors } : {}
+  };
+}
+function terminal(type, sessionID, directory) {
+  return {
+    sessionID,
+    event: { type, detail: { ...directory !== undefined ? { directory } : {} } }
+  };
 }
 async function eventActionFor(event, ctx, origin) {
   const sessionKey = str(event.sessionKey) ?? str(ctx?.sessionKey) ?? str(event.sessionId) ?? str(ctx?.sessionId) ?? str(event.childSessionKey) ?? str(ctx?.childSessionKey);
@@ -281,7 +337,7 @@ async function eventActionFor(event, ctx, origin) {
     if (parentKey !== undefined) {
       return {
         kind: "active",
-        payload: { sessionID: childKey, parentID: parentKey }
+        payload: { sessionID: childKey, ancestors: [parentKey] }
       };
     }
     return { kind: "active", payload: { sessionID: childKey } };
@@ -292,7 +348,7 @@ async function eventActionFor(event, ctx, origin) {
     }
     return { kind: "idle", payload: { sessionID: sessionKey } };
   }
-  return { kind: "active", payload: { sessionID: sessionKey } };
+  return;
 }
 function str(v) {
   return typeof v === "string" && v.length > 0 ? v : undefined;
@@ -380,7 +436,8 @@ class OpenClawRuntimeAdapter {
       out.push({
         id,
         title: titleFrom(entry),
-        parentID: parentFrom(entry)
+        parentID: parentFrom(entry),
+        project: this.workspaceDir || NO_PROJECT
       });
     }
     return out;
@@ -407,7 +464,8 @@ class OpenClawRuntimeAdapter {
       id,
       title: titleFrom(entry),
       parentID: parentFrom(entry),
-      model: provider !== undefined && model !== undefined ? `${provider}/${model}` : undefined
+      model: provider !== undefined && model !== undefined ? `${provider}/${model}` : undefined,
+      project: this.workspaceDir || NO_PROJECT
     };
   }
   async getStatus() {
@@ -974,28 +1032,33 @@ function wireRoute(route) {
   };
 }
 function buildWireRoutes(identity, nowSec) {
-  const reply = (env, type, payload) => ({
-    type,
-    ...env.id !== undefined ? { id: env.id } : {},
-    ts: nowSec(),
-    payload
+  const nowMs = () => nowSec() * 1000;
+  const ack = (env, taskType, detail) => ({
+    time: nowMs(),
+    host: identity.hostID,
+    agentType: identity.agent,
+    event: {
+      type: EVENT.Ack,
+      status: "success",
+      detail: { taskType, requestID: env.id ?? "", ...detail }
+    }
   });
-  const unsupportedFrame = (env, reason) => {
-    const p = {
-      code: "capability.unsupported",
-      message: reason,
-      context: `capability ${env.type} is not supported by this host`
-    };
-    return reply(env, FRAME.Error, p);
-  };
-  const errorFrame = (env, message) => {
-    const p = {
-      code: "capability.error",
-      message,
-      context: `capability ${env.type} failed`
-    };
-    return reply(env, FRAME.Error, p);
-  };
+  const reply = (env, type, status, detail) => ({
+    time: nowMs(),
+    host: identity.hostID,
+    agentType: identity.agent,
+    event: { type, status, detail }
+  });
+  const unsupportedFrame = (env, reason) => reply(env, EVENT.Error, "failure", {
+    reason: "capability.unsupported",
+    message: reason,
+    context: `capability ${env.type} is not supported by this host`
+  });
+  const errorFrame = (env, message) => reply(env, EVENT.Error, "failure", {
+    reason: "capability.error",
+    message,
+    context: `capability ${env.type} failed`
+  });
   return [
     wireRoute({
       frame: FRAME.OCSessionGet,
@@ -1006,13 +1069,9 @@ function buildWireRoutes(identity, nowSec) {
       },
       invoke: (ctx, input) => getSessionInfo(ctx, input),
       validate: validateSessionInfoValue,
-      toOk: (env, value) => {
-        const p = env.payload;
-        return reply(env, FRAME.OCSession, {
-          requestID: p.requestID,
-          session: value.session
-        });
-      },
+      toOk: (env, value) => ack(env, "oc.session.get", {
+        session: value.session
+      }),
       toUnsupported: unsupportedFrame,
       toError: errorFrame
     }),
@@ -1022,13 +1081,9 @@ function buildWireRoutes(identity, nowSec) {
       toInput: () => ({ sessionID: undefined }),
       invoke: (ctx, input) => getSessionInfo(ctx, input),
       validate: validateSessionInfoValue,
-      toOk: (env, value) => {
-        const p = env.payload;
-        return reply(env, FRAME.OCSession, {
-          requestID: p.requestID,
-          sessions: value.sessions
-        });
-      },
+      toOk: (env, value) => ack(env, "oc.session.list", {
+        sessions: value.sessions
+      }),
       toUnsupported: unsupportedFrame,
       toError: errorFrame
     }),
@@ -1038,13 +1093,9 @@ function buildWireRoutes(identity, nowSec) {
       toInput: () => ({ status: true }),
       invoke: (ctx, input) => getSessionInfo(ctx, input),
       validate: validateSessionInfoValue,
-      toOk: (env, value) => {
-        const p = env.payload;
-        return reply(env, FRAME.OCStatus, {
-          requestID: p.requestID,
-          status: value.status
-        });
-      },
+      toOk: (env, value) => ack(env, "oc.status.get", {
+        status: value.status
+      }),
       toUnsupported: unsupportedFrame,
       toError: errorFrame
     }),
@@ -1059,9 +1110,8 @@ function buildWireRoutes(identity, nowSec) {
       validate: validateSendAbortValue,
       toOk: (env, value) => {
         const p = env.payload;
-        return reply(env, FRAME.OCAborted, {
-          sessionID: p.sessionID,
-          requestID: p.requestID
+        return ack(env, "oc.abort", {
+          sessionID: p.sessionID
         });
       },
       toUnsupported: unsupportedFrame,
@@ -1084,7 +1134,7 @@ function buildWireRoutes(identity, nowSec) {
       validate: validateSendMessageValue,
       toOk: (env, value) => {
         const p = env.payload;
-        return reply(env, FRAME.SendMessageAck, {
+        return ack(env, "send.message", {
           sessionID: p.sessionID,
           taskID: env.id ?? p.taskID,
           type: p.type,
@@ -1105,9 +1155,8 @@ function buildWireRoutes(identity, nowSec) {
       validate: validateSendAbortValue,
       toOk: (env, value) => {
         const p = env.payload;
-        return reply(env, FRAME.AbortAck, {
+        return ack(env, "abort", {
           sessionID: p.sessionID,
-          requestID: env.id ?? p.requestID ?? "",
           eyeInstanceID: identity.eyeInstanceID
         });
       },
@@ -1125,7 +1174,7 @@ function buildWireRoutes(identity, nowSec) {
       validate: validateSetAgentMdValue,
       toOk: (env, value) => {
         const p = env.payload;
-        return reply(env, FRAME.AgentMdSetAck, {
+        return ack(env, "agent.md.set", {
           eyeInstanceID: identity.eyeInstanceID,
           path: value.path,
           written: value.written,
@@ -1142,15 +1191,13 @@ function buildWireRoutes(identity, nowSec) {
       toInput: (_env) => ({}),
       invoke: (ctx, input) => checkAgentMd(ctx, input),
       validate: validateCheckAgentMdValue,
-      toOk: (env, value) => {
-        return reply(env, FRAME.AgentMdCheckAck, {
-          eyeInstanceID: identity.eyeInstanceID,
-          path: value.path,
-          missing: value.missing,
-          ...value.hash !== undefined ? { hash: value.hash } : {},
-          ...value.content !== undefined ? { content: value.content } : {}
-        });
-      },
+      toOk: (env, value) => ack(env, "agent.md.check", {
+        eyeInstanceID: identity.eyeInstanceID,
+        path: value.path,
+        missing: value.missing,
+        ...value.hash !== undefined ? { hash: value.hash } : {},
+        ...value.content !== undefined ? { content: value.content } : {}
+      }),
       toUnsupported: unsupportedFrame,
       toError: errorFrame
     })
@@ -1192,8 +1239,11 @@ class EyeTransport {
       return false;
     }
   }
-  request(env, responseType, timeoutMs = this.opts.requestTimeoutMs) {
-    const existing = this.pending.get(env.id);
+  request(env, options) {
+    const id = env.event.detail.requestID;
+    const taskType = options?.taskType;
+    const timeoutMs = options?.timeoutMs ?? this.opts.requestTimeoutMs;
+    const existing = this.pending.get(id);
     if (existing !== undefined) {
       return new Promise((resolve, reject) => {
         const origResolve = existing.resolve;
@@ -1210,18 +1260,18 @@ class EyeTransport {
     }
     return new Promise((resolve, reject) => {
       const timer = this.opts.timers.setTimeout(() => {
-        this.pending.delete(env.id);
-        reject(new EyeRequestError(`request ${env.id} timed out`));
+        this.pending.delete(id);
+        reject(new EyeRequestError(`request ${id} timed out`));
       }, timeoutMs);
-      this.pending.set(env.id, {
-        responseType,
+      this.pending.set(id, {
+        taskType,
         resolve,
         reject,
         timer
       });
       if (!this.send(env)) {
         this.opts.timers.clearTimeout(timer);
-        this.pending.delete(env.id);
+        this.pending.delete(id);
         reject(new EyeRequestError("socket is not open"));
       }
     });
@@ -1265,25 +1315,37 @@ class EyeTransport {
       const data = ev.data;
       if (typeof data !== "string")
         return;
-      let env;
+      let parsed;
       try {
-        env = JSON.parse(data);
+        parsed = JSON.parse(data);
       } catch {
         return;
       }
+      if (parsed === null || typeof parsed !== "object")
+        return;
+      const rec = parsed;
+      const event = rec["event"];
+      if (event !== null && typeof event === "object") {
+        const evt = event;
+        if (evt["type"] !== EVENT.Ack)
+          return;
+        const detail = typeof evt["detail"] === "object" && evt["detail"] !== null ? evt["detail"] : {};
+        const requestID = detail["requestID"];
+        if (typeof requestID !== "string")
+          return;
+        const pending = this.pending.get(requestID);
+        if (pending === undefined)
+          return;
+        if (pending.taskType !== undefined && detail["taskType"] !== pending.taskType)
+          return;
+        this.opts.timers.clearTimeout(pending.timer);
+        this.pending.delete(requestID);
+        pending.resolve(parsed);
+        return;
+      }
+      const env = parsed;
       if (typeof env?.type !== "string")
         return;
-      const id = env.id;
-      const pending = typeof id === "string" ? this.pending.get(id) : undefined;
-      if (typeof id === "string" && pending !== undefined && env.type === pending.responseType) {
-        this.opts.timers.clearTimeout(pending.timer);
-        this.pending.delete(id);
-        pending.resolve(env);
-      } else if (typeof id === "string" && pending !== undefined && env.type === "error") {
-        this.opts.timers.clearTimeout(pending.timer);
-        this.pending.delete(id);
-        pending.reject(new EyeRequestError(errorMessageOf(env)));
-      }
       this.opts.onMessage(env);
       const set = this.handlers.get(env.type);
       if (set === undefined)
@@ -1385,26 +1447,23 @@ class EyeManager {
   }
   stop(reason = "eye-dispose") {
     this.transport.send({
-      type: FRAME.Unregister,
-      ts: this.nowSec(),
-      payload: { reason }
+      time: this.nowMs(),
+      host: this.hostID(),
+      agentType: this.agentType(),
+      event: { type: EVENT.Unregister, detail: { reason } }
     });
     this.stopHeartbeat();
     this.transport.disconnect();
   }
   send(env) {
-    return this.transport.send(env);
-  }
-  request(env, responseType, timeoutMs) {
-    return this.transport.request(env, responseType, timeoutMs);
-  }
-  emit(type, payload) {
-    if (type === FRAME.EventActive) {
-      const active = payload;
-      if (active.user === true)
-        this.noteUserActivity(active.sessionID);
+    const stamped = this.stamp(env, this.nowMs());
+    if (env.event.type === EVENT.UserTextInput && env.sessionID !== undefined) {
+      this.noteUserActivity(env.sessionID);
     }
-    return this.transport.send({ type, ts: this.nowSec(), payload });
+    return this.transport.send(stamped);
+  }
+  request(env, options) {
+    return this.transport.request(this.stamp(env, this.nowMs()), options);
   }
   async route(capabilityName, input) {
     for (const cap of CAPABILITIES) {
@@ -1438,16 +1497,20 @@ class EyeManager {
     if (!this.debugEnabled)
       return;
     this.transport.send({
-      type: FRAME.DebugInfo,
-      ts: info.ts ?? this.nowSec(),
-      payload: {
-        source: info.source,
-        event: info.event,
-        kind: info.kind,
-        sessionID: truncateId(info.sessionID),
-        requestID: truncateId(info.requestID),
-        detail: info.detail === undefined ? undefined : truncateDetail(info.detail),
-        durationMs: info.durationMs
+      time: info.ts !== undefined ? info.ts * 1000 : this.nowMs(),
+      host: this.hostID(),
+      agentType: this.agentType(),
+      event: {
+        type: EVENT.Debug,
+        detail: {
+          source: info.source,
+          event: info.event,
+          kind: info.kind,
+          sessionID: truncateId(info.sessionID),
+          requestID: truncateId(info.requestID),
+          detail: info.detail === undefined ? undefined : truncateDetail(info.detail),
+          durationMs: info.durationMs
+        }
       }
     });
   }
@@ -1457,17 +1520,29 @@ class EyeManager {
   get online() {
     return this.connectionStatus === "online";
   }
+  stamp(env, time) {
+    return {
+      ...env,
+      time,
+      host: this.hostID(),
+      agentType: this.agentType()
+    };
+  }
+  hostID() {
+    return this.opts.identity.hostID;
+  }
+  agentType() {
+    return this.opts.identity.agent;
+  }
   onSocketOpen() {
     const identity = this.opts.identity;
     const authToken = this.opts.authToken;
-    const payload = {
+    const detail = {
+      name: identity.name,
       eyeInstanceID: identity.eyeInstanceID,
-      hostID: identity.hostID,
+      eyeID: identity.eyeID,
       groupingMode: identity.groupingMode,
       eyeStartedAtMs: identity.eyeStartedAtMs,
-      eyeID: identity.eyeID,
-      agent: identity.agent,
-      name: identity.name,
       version: identity.version,
       project: identity.project,
       directory: identity.directory,
@@ -1486,9 +1561,10 @@ class EyeManager {
       ...authToken !== undefined && authToken.length > 0 ? { token: authToken } : {}
     };
     const ok = this.transport.send({
-      type: FRAME.Register,
-      ts: this.nowSec(),
-      payload
+      time: this.nowMs(),
+      host: this.hostID(),
+      agentType: this.agentType(),
+      event: { type: EVENT.Register, detail }
     });
     if (!ok)
       this.setStatus("offline");
@@ -1671,16 +1747,20 @@ class EyeManager {
     if (!this.debugEnabled)
       return;
     this.transport.send({
-      type: FRAME.DebugInfo,
-      ts: this.nowSec(),
-      payload: {
-        source: "manager",
-        event: info.event,
-        kind: info.kind,
-        sessionID: truncateId(info.sessionID),
-        requestID: truncateId(info.requestID),
-        detail: info.detail === undefined ? undefined : truncateDetail(info.detail),
-        durationMs: info.durationMs
+      time: this.nowMs(),
+      host: this.hostID(),
+      agentType: this.agentType(),
+      event: {
+        type: EVENT.Debug,
+        detail: {
+          source: "manager",
+          event: info.event,
+          kind: info.kind,
+          sessionID: truncateId(info.sessionID),
+          requestID: truncateId(info.requestID),
+          detail: info.detail === undefined ? undefined : truncateDetail(info.detail),
+          durationMs: info.durationMs
+        }
       }
     });
   }
@@ -1695,9 +1775,10 @@ class EyeManager {
   startHeartbeat() {
     this.heartbeatTimer = this.timers.setInterval(() => {
       this.transport.send({
-        type: FRAME.Heartbeat,
-        ts: this.nowSec(),
-        payload: {}
+        time: this.nowMs(),
+        host: this.hostID(),
+        agentType: this.agentType(),
+        event: { type: EVENT.Heartbeat, detail: {} }
       });
     }, this.heartbeatIntervalMs);
   }
@@ -1726,13 +1807,6 @@ class EyeManager {
 }
 function errorMessage6(err) {
   return err instanceof Error ? err.message : String(err);
-}
-function errorMessageOf(env) {
-  const payload = env.payload;
-  if (typeof payload === "object" && payload !== null && "message" in payload) {
-    return String(payload.message);
-  }
-  return "request failed";
 }
 function payloadString(payload, key) {
   if (typeof payload !== "object" || payload === null)
@@ -1829,32 +1903,34 @@ function pairByHost() {
 import { randomUUID as randomUUID5 } from "node:crypto";
 var BOSS_STOP_DESCRIPTION = "Tell OpenBoss Center that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Center removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
 ` + "如无法调用本工具，请在会话中单独发送一行 `boss_stop`（单独一行，前后无其他文字，插件也识别为停止；大小写不敏感）。";
-function buildBossStopPayload(sessionID, directory, worktree) {
+function buildBossStopDetail(requestID, directory, worktree) {
   return {
-    sessionID: sessionID.length > 0 ? sessionID : worktree ?? directory ?? "",
+    requestID,
     ...nonEmpty(directory) ? { directory } : {},
     ...nonEmpty(worktree) ? { worktree } : {}
   };
 }
+function bossStopSessionKey(sessionID, directory, worktree) {
+  return sessionID.length > 0 ? sessionID : worktree ?? directory ?? "";
+}
 async function executeBossStop(request, suppressor, sessionID, directory, worktree) {
-  const payload = buildBossStopPayload(sessionID, directory, worktree);
+  const sessionKey = bossStopSessionKey(sessionID, directory, worktree);
   const requestID = randomUUID5();
+  const detail = buildBossStopDetail(requestID, directory, worktree);
   await requestWithRetry(request, {
-    type: FRAME.ToolBossStop,
-    id: requestID,
-    ts: Math.floor(Date.now() / 1000),
-    payload
-  }, FRAME.BossStopAck);
-  suppressor.suppress(payload.sessionID);
+    sessionID: sessionKey,
+    event: { type: EVENT.BossStop, detail }
+  }, EVENT.BossStop, requestID);
+  suppressor.suppress(sessionKey);
 }
 var MAX_STOP_TRIES = 4;
 var RETRY_BASE_MS = 500;
-async function requestWithRetry(request, env, responseType) {
+async function requestWithRetry(request, env, taskType, requestID) {
   let lastError;
   for (let attempt = 0;attempt < MAX_STOP_TRIES; attempt++) {
     try {
-      const ack = await request(env, responseType);
-      if (ack.type === FRAME.BossStopAck)
+      const ack = await request(env, { taskType });
+      if (isStopAck(ack, taskType, requestID))
         return;
       lastError = new Error("Center did not acknowledge stop");
     } catch (err) {
@@ -1865,6 +1941,9 @@ async function requestWithRetry(request, env, responseType) {
     }
   }
   throw lastError instanceof Error ? new Error(`boss: Center unreachable (${lastError.message}); retry later or send a standalone line "boss_stop"`) : new Error("boss: Center unreachable");
+}
+function isStopAck(ack, taskType, requestID) {
+  return ack.event.type === EVENT.Ack && ack.event.detail?.taskType === taskType && ack.event.detail?.requestID === requestID;
 }
 function nonEmpty(v) {
   return v !== undefined && v.length > 0;
@@ -1896,13 +1975,11 @@ function parseBossProgressArgs(args) {
     skipped: percent === null && seconds === null
   };
 }
-function buildBossProgressPayload(sessionID, progressPercent, remainingSeconds, directory, worktree) {
+function buildBossProgressDetail(progressPercent, remainingSeconds, directory) {
   return {
-    sessionID: sessionID.length > 0 ? sessionID : worktree ?? directory ?? "",
     ...progressPercent !== null ? { progressPercent } : {},
     ...remainingSeconds !== null ? { remainingSeconds } : {},
-    ...nonEmpty2(directory) ? { directory } : {},
-    ...nonEmpty2(worktree) ? { worktree } : {}
+    ...nonEmpty2(directory) ? { directory } : {}
   };
 }
 function nonEmpty2(v) {
@@ -1980,6 +2057,9 @@ var NOOP_SUPPRESSOR = {
   },
   clear() {}
 };
+function nonEmpty3(v) {
+  return v !== undefined && v.length > 0;
+}
 function sessionKey(deps) {
   const id = deps.sessionID();
   return id.length > 0 ? id : deps.worktree?.() ?? deps.directory?.() ?? "";
@@ -2000,13 +2080,17 @@ async function executeBossUnified(args, deps) {
     }
     if (parsed.kind === "quiet") {
       deps.anchor?.("boss");
-      const payload2 = { sessionID: sessionKey(deps), minutes: parsed.minutes };
-      deps.send({ type: FRAME.ToolBoss, ts: Math.floor(Date.now() / 1000), payload: payload2 });
+      const dir = deps.directory?.();
+      const detail2 = {
+        minutes: parsed.minutes,
+        ...nonEmpty3(dir) ? { directory: dir } : {}
+      };
+      deps.send({ sessionID: sessionKey(deps), event: { type: EVENT.BossQuiet, detail: detail2 } });
       return { ok: true, output: `boss: quiet threshold set to ${parsed.minutes}min` };
     }
     deps.anchor?.("boss");
-    const payload = buildBossProgressPayload(sessionKey(deps), parsed.percent, parsed.seconds, deps.directory?.(), deps.worktree?.());
-    deps.send({ type: FRAME.ToolBossProgress, ts: Math.floor(Date.now() / 1000), payload });
+    const detail = buildBossProgressDetail(parsed.percent, parsed.seconds, deps.directory?.());
+    deps.send({ sessionID: sessionKey(deps), event: { type: EVENT.BossProgress, detail } });
     if (parsed.percent === null && parsed.seconds === null) {
       return { ok: true, output: "boss: progress tracking skipped (quick project)" };
     }
@@ -2072,7 +2156,7 @@ var entry2 = definePluginEntry({
     }
     const workspaceDir = api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api));
     const send = (env) => manager.send(env);
-    const request = (env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs);
+    const request = (env, options) => manager.request(env, options);
     const suppressor = makeStopSuppressor();
     const adapter = new OpenClawRuntimeAdapter(api, workspaceDir);
     setOpenClawHostContext({

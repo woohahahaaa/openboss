@@ -336,6 +336,17 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	dl := debuglog.NewWithErrorSink(debugPath, func(err error) {
 		logf("debuglog: %v", err)
 	})
+	// Every captured event is stamped with the session's sheet state at
+	// capture time, so the session log's "状态变化" column shows the state
+	// that was live when the event happened instead of the current state at
+	// read time.
+	dl.SetStateResolver(func(sessionID string) string {
+		node, ok := sh.Find(sessionID)
+		if !ok {
+			return ""
+		}
+		return sessionTestState(activitylog.SnapshotFromNode(node, cfg.ReminderLimit))
+	})
 
 	// 4c. System notification history. Backed by ~/.wogo/notifications.json so
 	// the rolling history survives center restarts and is shared across every

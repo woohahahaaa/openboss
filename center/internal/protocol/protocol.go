@@ -619,6 +619,13 @@ type OCSession struct {
 	Time      map[string]interface{} `json:"time,omitempty"`
 	RawStatus string                 `json:"rawStatus,omitempty"`
 	Model     string                 `json:"model,omitempty"`
+	// Project is the session's owning project identity as reported by the
+	// eye. The concept's name differs per agent (opencode "project",
+	// workbuddy "空间"/project, openclaw workspace) but the value is the
+	// agent's own project key. "-1" (or empty) means the host has no project
+	// concept for this session (a plain default chat); Center then never
+	// pins the session to a foreign workspace when routing poll queries.
+	Project string `json:"project,omitempty"`
 }
 
 // OCSessionPayload is the response to oc.session.get / oc.session.list,

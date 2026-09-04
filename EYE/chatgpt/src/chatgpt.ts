@@ -26,7 +26,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { OCSession } from "./protocol.js";
+import { NO_PROJECT, type OCSession } from "./protocol.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -79,6 +79,9 @@ export class SdkChatGPTAdapter implements ChatGPTAdapter {
     return records.map((r) => ({
       id: r.id,
       ...(r.title !== "" ? { title: r.title } : {}),
+      // Codex threads have no project concept; -1 keeps the session
+      // unpinned so a foreign workspace can never claim it.
+      project: NO_PROJECT,
     }));
   }
 
@@ -86,7 +89,7 @@ export class SdkChatGPTAdapter implements ChatGPTAdapter {
     const records = readSessionIndex(this.sessionIndexPath);
     for (const r of records) {
       if (r.id === id) {
-        return { id, ...(r.title !== "" ? { title: r.title } : {}) };
+        return { id, ...(r.title !== "" ? { title: r.title } : {}), project: NO_PROJECT };
       }
     }
     return undefined;

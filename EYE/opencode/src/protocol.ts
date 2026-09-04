@@ -229,7 +229,19 @@ export interface OCSession {
   time?: Record<string, unknown>;
   rawStatus?: string;
   model?: string;
+  /**
+   * The project/workspace the session belongs to, in the agent's own naming
+   * (opencode "project", workbuddy "空间"/project, openclaw workspace, …).
+   * NO_PROJECT ("-1") means the host has no project concept for this session
+   * (plain default chat); Center uses it to route oc.session.get polls to
+   * the exact eye of that project instead of broadcasting to every same-name
+   * eye on the host.
+   */
+  project?: string;
 }
+
+/** Sentinel for hosts/sessions without a project concept. */
+export const NO_PROJECT = "-1";
 
 /** Mirror of protocol.go OCSessionPayload. */
 export interface OCSessionPayload {

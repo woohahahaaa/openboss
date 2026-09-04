@@ -9,6 +9,7 @@
 // thrown Error the sub-functions convert into an error ActionResult.
 
 import type { OpencodeClient } from "@opencode-ai/sdk/client";
+import { NO_PROJECT } from "./protocol.js";
 import type {
   OCStatus,
   OCSession,
@@ -63,7 +64,7 @@ export class SdkOpenCodeAdapter implements OpenCodeAdapter {
     });
     const sessions = unwrap(result);
     if (!Array.isArray(sessions)) return [];
-    return sessions.map(toOCSession);
+    return sessions.map((s) => withProject(toOCSession(s), this.directory));
   }
 
   async getSession(id: string): Promise<OCSession | undefined> {
@@ -85,7 +86,7 @@ export class SdkOpenCodeAdapter implements OpenCodeAdapter {
       });
       const session = unwrap(result);
       if (session === undefined || session === null) return undefined;
-      return toOCSession(session);
+      return withProject(toOCSession(session), this.directory);
     } catch (err) {
       // 404 → undefined; any other error bubbles so callers can decide.
       if (isNotFound(err)) return undefined;
@@ -239,6 +240,13 @@ function toOCSession(s: unknown): OCSession {
         : undefined,
     model: typeof obj.model === "string" ? obj.model : undefined,
   };
+}
+
+/** Pin a session to its host project/workspace so Center routes oc.session.get
+ *  polls to this exact eye; a session with no project stays NO_PROJECT ("-1")
+ *  and can never be claimed by a foreign workspace. */
+function withProject(session: OCSession, project: string | undefined): OCSession {
+  return { ...session, project: project || NO_PROJECT };
 }
 
 /** Normalize one SDK message into the contract's MessageView. */

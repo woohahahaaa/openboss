@@ -121,6 +121,7 @@ var FRAME = {
   OCSessionList: "oc.session.list",
   OCAbort: "oc.abort"
 };
+var NO_PROJECT = "-1";
 var EVENT = {
   Register: "register",
   Heartbeat: "heartbeat",
@@ -808,7 +809,7 @@ class SdkOpenCodeAdapter {
     const sessions = unwrap(result);
     if (!Array.isArray(sessions))
       return [];
-    return sessions.map(toOCSession);
+    return sessions.map((s) => withProject(toOCSession(s), this.directory));
   }
   async getSession(id) {
     const session = await this.getSessionRaw(id);
@@ -829,7 +830,7 @@ class SdkOpenCodeAdapter {
       const session = unwrap(result);
       if (session === undefined || session === null)
         return;
-      return toOCSession(session);
+      return withProject(toOCSession(session), this.directory);
     } catch (err) {
       if (isNotFound(err))
         return;
@@ -960,6 +961,9 @@ function toOCSession(s) {
     model: typeof obj.model === "string" ? obj.model : undefined
   };
 }
+function withProject(session, project) {
+  return { ...session, project: project || NO_PROJECT };
+}
 function toMessageView(m) {
   const obj = asRecord2(m);
   const info = obj === undefined ? undefined : asRecord2(obj.info);
@@ -1028,7 +1032,7 @@ function getOpenCodeHostContext() {
 }
 
 // src/sub-function/contract.ts
-var SESSION_KEYS = ["id", "title", "parentID", "archived", "time", "rawStatus", "model"];
+var SESSION_KEYS = ["id", "title", "parentID", "archived", "time", "rawStatus", "model", "project"];
 function isRecord(v) {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }

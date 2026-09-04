@@ -243,3 +243,71 @@ func assertJSONError(t *testing.T, recorder *httptest.ResponseRecorder, status i
 		t.Fatalf("response = %#v; want ok=false message=%q", response, message)
 	}
 }
+
+// TestSessionLogStateReflectsEventSnapshot asserts each row's state column
+// comes from the state captured with the event (via SetStateResolver), not the
+// live sheet state at read time. The bug being pinned: the session log used to
+// stamp every row with the live state (usually "deleted" once the session had
+// left the sheet), so historical rows showed the wrong state.
+func TestSessionLogStateReflectsEventSnapshot(t *testing.T) {
+	dl := newTestDebugLog()
+	// Events carry their own state snapshot (as stamped by SetStateResolver
+	// at capture time).
+	dl.SetStateResolver(func(sessionID string) string { return "frozen" })
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeUserTextInput, Event: "user_text_input", SessionID: "S1", State: "running"})
+	dl.AppendDecision("opencode", "S1", "poll", "ok")
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionStop, Event: "session_stop", SessionID: "S1", State: "stopped"})
+
+	sh := sheet.New(1, nil)
+	// Live sheet: the session is gone (evicted) → live state would be "deleted"
+	// for every row under the old behaviour.
+	sh.UpsertActive("S1", nil, 1000)
+	sh.Remove("S1")
+
+	entries := sessionLogEntries(dl, sh, "S1", 5)
+	got := []string{}
+	for _, e := range entries {
+		got = append(got, e.State)
+	}
+	want := []string{"running", "frozen", "stopped"}
+	if len(got) != len(want) {
+		t.Fatalf("states = %v; want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("entry %d state = %q; want %q (historical snapshot, not live)", i, got[i], want[i])
+		}
+	}
+}
+
+// TestDebugLogStateResolverStampsAppend asserts SetStateResolver stamps the
+// live session state onto both protocol and watchdog events at capture time.
+func TestDebugLogStateResolverStampsAppend(t *testing.T) {
+	dl := newTestDebugLog()
+	call := 0
+	dl.SetStateResolver(func(sessionID string) string {
+		call++
+		if sessionID != "S1" {
+			return ""
+		}
+		return "running"
+	})
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeUserTextInput, Event: "user_text_input", SessionID: "S1"})
+	dl.AppendDecision("opencode", "S1", "poll", "ok")
+	// Events without a session are not stamped.
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeConnOpen, Event: "conn.open"})
+
+	all := dl.List(0)
+	var withState int
+	for _, e := range all {
+		if e.SessionID == "S1" && e.State != "running" {
+			t.Fatalf("event %+v: state = %q, want running", e, e.State)
+		}
+		if e.State != "" {
+			withState++
+		}
+	}
+	if withState != 2 {
+		t.Fatalf("stamped events = %d; want 2 (S1 protocol + watchdog), all=%v", withState, all)
+	}
+}

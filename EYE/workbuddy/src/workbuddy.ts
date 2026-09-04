@@ -22,7 +22,7 @@ import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
-import type { OCStatus, OCSession, Part } from "./protocol.js";
+import { NO_PROJECT, type OCStatus, type OCSession, type Part } from "./protocol.js";
 import type { MessageView } from "./sub-function/contract.js";
 import { acpConnect, acpPrompt, acpSubscribe } from "./acp.js";
 
@@ -280,8 +280,8 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
       }
       for (const file of files) {
         if (!file.endsWith(".jsonl")) continue;
-        const id = file.slice(0, -".jsonl".length);
-        const session = await readSessionFromTranscript(join(dir, file), id);
+const id = file.slice(0, -".jsonl".length);
+        const session = await readSessionFromTranscript(join(dir, file), id, project);
         if (session !== undefined) out.push(session);
       }
     }
@@ -322,8 +322,8 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
       return undefined;
     }
     for (const project of projects) {
-      const candidate = join(this.projectsRoot, project, `${id}.jsonl`);
-      const session = await readSessionFromTranscript(candidate, id);
+const candidate = join(this.projectsRoot, project, `${id}.jsonl`);
+      const session = await readSessionFromTranscript(candidate, id, project);
       if (session !== undefined) return session;
     }
     return undefined;
@@ -694,7 +694,7 @@ function isNotFound(err: unknown): boolean {
   return false;
 }
 
-function toOCSession(run: HttpRun): OCSession {
+function toOCSession(run: HttpRun, project?: string): OCSession {
   return {
     id: run.id,
     title: run.title,
@@ -707,6 +707,10 @@ function toOCSession(run: HttpRun): OCSession {
           }
         : undefined,
     model: run.model,
+    // WorkBuddy stores sessions per-project (磁盘 ~/.workbuddy/projects/<p>/);
+    // the HTTP API does not surface the project on a run, so the disk walk
+    // supplies it. A session with no known project stays NO_PROJECT.
+    project: project ?? NO_PROJECT,
   };
 }
 
@@ -714,6 +718,7 @@ function toOCSession(run: HttpRun): OCSession {
 async function readSessionFromTranscript(
   path: string,
   id: string,
+  project?: string,
 ): Promise<OCSession | undefined> {
   const lines = await readTranscriptFile(path);
   if (lines === undefined) return undefined;
@@ -745,6 +750,7 @@ async function readSessionFromTranscript(
     parentID,
     model,
     time: updated !== undefined ? { updated } : undefined,
+    project: project ?? NO_PROJECT,
   };
 }
 
