@@ -83,9 +83,10 @@ type Config struct {
 	OnDeleted func(protocol.DeletedEventPayload)
 	// OnCommand fires for user-typed slash-command invocations.
 	OnCommand func(protocol.CommandPayload)
-	// OnSessionInfo fires when the eye reports a session's title. Unlike
-	// stateful events it is accepted from any connected eye: a name is a
-	// fact about the session, not about the process being monitored.
+	// OnSessionInfo fires when the eye reports a session's title (the unified
+	// envelope's sessionName). Unlike stateful events it is accepted from any
+	// connected eye: a name is a fact about the session, not about the process
+	// being monitored.
 	OnSessionInfo func(protocol.SessionInfoPayload)
 	// OnSystemNotice fires when the eye reports a system-level notice
 	// surfaced in the session (e.g. an error).
@@ -100,12 +101,12 @@ type Config struct {
 	// OnBossProgress fires when the boss_progress custom tool reports the
 	// agent's own progress estimate (percent + remaining seconds).
 	OnBossProgress func(protocol.BossProgressToolPayload)
-	// OnInboundFrame fires for EVERY inbound frame at the very top of
-	// dispatch, before any selection gate or business handling — the same
-	// vantage point as debug capture. It lets the app record "Center
-	// received this event" for the activity log even when a later gate
+	// OnInboundFrame fires for EVERY inbound unified envelope at the very top
+	// of dispatch, before any selection gate or business handling — the same
+	// vantage point as debug capture. It lets the app record "Center received
+	// this event" for the activity log even when a later gate
 	// (e.g. isSelectedConn) drops the frame's business handling.
-	OnInboundFrame func(env protocol.Envelope)
+	OnInboundFrame func(env protocol.EventEnvelope)
 	// Logger receives structured operational messages (selection-gate
 	// denials, pair arbitrations, etc.). Optional; a no-op default is used
 	// when nil so tests and embedded callers don't need to wire one.
@@ -246,6 +247,25 @@ func (c *conn) send(env protocol.Envelope) error {
 	}
 	if err := c.ws.WriteJSON(env); err != nil {
 		return fmt.Errorf("wsserver: write frame %s: %w", env.Type, err)
+	}
+	return nil
+}
+
+// sendUnified writes one unified EYE → Center envelope back to the eye. The
+// EYE's transport accepts the new format only for `ack` responses to its own
+// requests (matching detail.requestID); Center itself never sends commands in
+// this shape — only receipts like the boss_stop ack.
+func (c *conn) sendUnified(env protocol.EventEnvelope) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return ErrNoPairedEye
+	}
+	if err := c.ws.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
+		return fmt.Errorf("wsserver: set write deadline: %w", err)
+	}
+	if err := c.ws.WriteJSON(env); err != nil {
+		return fmt.Errorf("wsserver: write unified event %s: %w", env.Event.Type, err)
 	}
 	return nil
 }
@@ -1783,21 +1803,19 @@ func pairedEyeSnapshot(c *conn, transition string) activitylog.PairedEyeSnapshot
 
 func observedSessionID(event observedEvent) string {
 	switch event.kind {
-	case protocol.FrameEventActive:
+	case protocol.EventUserTextInput, protocol.EventUserCommand, protocol.EventAgentTextOutput, protocol.EventAgentToolCall:
 		return event.active.SessionID
-	case protocol.FrameEventStop:
+	case protocol.EventSessionStop:
 		return event.stop.SessionID
-	case protocol.FrameEventAbort:
+	case protocol.EventSessionAbort:
 		return event.abort.SessionID
-	case protocol.FrameEventIdle:
+	case protocol.EventSessionIdle:
 		return event.idle.SessionID
-	case protocol.FrameEventDeleted:
+	case protocol.EventSessionDeleted:
 		return event.deleted.SessionID
-	case protocol.FrameEventCommand:
-		return event.command.SessionID
-	case protocol.FrameToolBoss:
+	case protocol.EventBossQuiet:
 		return event.boss.SessionID
-	case protocol.FrameToolBossStop:
+	case protocol.EventBossStop:
 		return event.bossStop.SessionID
 	default:
 		return ""
@@ -2079,45 +2097,41 @@ func (s *Server) isConnected(c *conn) bool {
 
 func (s *Server) applyObservedEvent(event observedEvent) {
 	switch event.kind {
-	case protocol.FrameEventActive:
+	case protocol.EventUserTextInput, protocol.EventUserCommand, protocol.EventAgentTextOutput, protocol.EventAgentToolCall:
 		if s.cfg.OnActive != nil {
 			s.cfg.OnActive(event.active, event.conn.agent, hostOf(event.conn))
 		}
-	case protocol.FrameEventStop:
+	case protocol.EventSessionStop:
 		if s.cfg.OnStop != nil {
 			s.cfg.OnStop(event.stop)
 		}
-	case protocol.FrameEventAbort:
+	case protocol.EventSessionAbort:
 		if s.cfg.OnAbort != nil {
 			s.cfg.OnAbort(event.abort)
 		}
-	case protocol.FrameEventIdle:
+	case protocol.EventSessionIdle:
 		if s.cfg.OnIdle != nil {
 			s.cfg.OnIdle(event.idle)
 		}
-	case protocol.FrameEventDeleted:
+	case protocol.EventSessionDeleted:
 		if s.cfg.OnDeleted != nil {
 			s.cfg.OnDeleted(event.deleted)
 		}
-	case protocol.FrameEventCommand:
-		if s.cfg.OnCommand != nil {
-			s.cfg.OnCommand(event.command)
-		}
-	case protocol.FrameToolBoss:
-		if s.cfg.OnBoss != nil {
-			s.cfg.OnBoss(event.boss)
-		}
-	case protocol.FrameToolBossStop:
-		if s.cfg.OnBossStop != nil {
-			s.cfg.OnBossStop(event.bossStop)
-		}
-	case protocol.FrameEventSystemNotice:
+	case protocol.EventSystemNotice:
 		if s.cfg.OnSystemNotice != nil {
 			s.cfg.OnSystemNotice(event.systemNotice)
 		}
-	case protocol.FrameEventWaitingDecision:
+	case protocol.EventWaitingDecision:
 		if s.cfg.OnWaitingDecision != nil {
 			s.cfg.OnWaitingDecision(event.waitingDecision)
+		}
+	case protocol.EventBossQuiet:
+		if s.cfg.OnBoss != nil {
+			s.cfg.OnBoss(event.boss)
+		}
+	case protocol.EventBossStop:
+		if s.cfg.OnBossStop != nil {
+			s.cfg.OnBossStop(event.bossStop)
 		}
 	}
 }
@@ -2145,7 +2159,13 @@ func (s *Server) handleEye(w http.ResponseWriter, r *http.Request) {
 	s.readLoop(c)
 }
 
-// readLoop consumes frames until the connection fails or is closed.
+// readLoop consumes messages until the connection fails or is closed. Every
+// inbound message must be the unified EYE → Center envelope
+// {time, host, agentType, sessionID, sessionName, event{type, detail, status}}.
+// A message that fails the required-field contract — including a pre-migration
+// {type, id, ts, payload} frame — is rejected and recorded in the debug log,
+// never silently dropped (no dual-format compatibility layer, per the
+// migration doc).
 func (s *Server) readLoop(c *conn) {
 	defer func() {
 		s.captureConnClosed(c)
@@ -2166,9 +2186,13 @@ func (s *Server) readLoop(c *conn) {
 		if err != nil {
 			return
 		}
-		var env protocol.Envelope
+		var env protocol.EventEnvelope
 		if err := json.Unmarshal(data, &env); err != nil {
 			_ = c.send(errorEnvelope("bad_frame", err.Error()))
+			continue
+		}
+		if !env.Valid() || !protocol.AcceptedEventType(env.Event.Type) {
+			s.rejectInboundFrame(c, env, data)
 			continue
 		}
 		c.touch()
@@ -2176,252 +2200,436 @@ func (s *Server) readLoop(c *conn) {
 	}
 }
 
-// dispatch routes a decoded frame to its handler. Each gate-checked branch
-// first establishes the eye↔session pairing via observe() (so a freshly
-// connected eye can build pairings before any selection state exists),
-// then evaluates the selection gate. When the gate denies, the reason
-// is recorded on the inbound debug event and logged once per denial so
+// rejectInboundFrame handles a message that is not a valid unified envelope:
+// required fields time/host/agentType/event.type/event.detail are missing, an
+// unknown event type was used, or the message uses a legacy {type,id,ts,payload}
+// frame (which shares the "type" and "host" keys but has no "event"). The
+// rejection is written to the debug log (when capture is enabled) so a
+// leftover old-format sender is exposed instead of silently dropped.
+func (s *Server) rejectInboundFrame(c *conn, env protocol.EventEnvelope, raw []byte) {
+	var legacy struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(raw, &legacy)
+	reason := "missing required fields (time/host/agentType/event.type/event.detail)"
+	if legacy.Type != "" && env.Event.Type == "" {
+		reason = fmt.Sprintf("旧信封帧 type=%q 已被新版统一信封替代，直接拒绝", legacy.Type)
+	} else if !protocol.AcceptedEventType(env.Event.Type) {
+		reason = fmt.Sprintf("未知事件类型 %q，直接拒绝", env.Event.Type)
+	}
+	s.captureRejectedInbound(c, env, reason)
+}
+
+// dispatch routes a decoded unified envelope to its handler. Each
+// gate-checked branch first establishes the eye↔session pairing via observe()
+// (so a freshly connected eye can build pairings before any selection state
+// exists), then evaluates the selection gate. When the gate denies, the
+// reason is recorded on the inbound debug event and logged once per denial so
 // the runtime log captures why an eye was rejected.
-func (s *Server) dispatch(c *conn, env protocol.Envelope) {
+func (s *Server) dispatch(c *conn, env protocol.EventEnvelope) {
 	s.captureInbound(c, env)
 	if s.cfg.OnInboundFrame != nil {
 		s.cfg.OnInboundFrame(env)
 	}
-	switch env.Type {
-	case protocol.FrameHeartbeat:
+	detail, err := env.Event.DetailObject()
+	if err != nil {
+		_ = c.send(errorEnvelope("bad_detail", err.Error()))
+		return
+	}
+	// The unified envelope's sessionName replaces the removed event.session_info
+	// type: refresh the sheet name from any envelope that carries one.
+	if env.SessionName != "" && env.SessionID != "" && s.cfg.OnSessionInfo != nil {
+		s.cfg.OnSessionInfo(protocol.SessionInfoPayload{SessionID: env.SessionID, Title: env.SessionName, Directory: detail.Str("directory")})
+	}
+
+	switch env.Event.Type {
+	case protocol.EventHeartbeat:
 		// Lease already refreshed by touch().
-	case protocol.FrameRegister:
-		s.handleRegister(c, env)
-	case protocol.FrameUnregister:
-		var p protocol.UnregisterPayload
-		if decode(env, &p) == nil && s.cfg.OnUnregister != nil {
-			s.cfg.OnUnregister(p)
+	case protocol.EventRegister:
+		var p protocol.RegisterDetail
+		if detail.Parse(&p) != nil {
+			_ = c.send(errorEnvelope("bad_register", "register detail decode failed"))
+			return
+		}
+		s.handleRegister(c, registerPayloadFromDetail(env.AgentType, env.Host, p))
+	case protocol.EventUnregister:
+		var p protocol.UnregisterDetail
+		if detail.Parse(&p) == nil && s.cfg.OnUnregister != nil {
+			s.cfg.OnUnregister(protocol.UnregisterPayload{Reason: p.Reason})
 		}
 		_ = c.close()
-	case protocol.FrameEventActive:
+	case protocol.EventUserTextInput:
 		if ok, reason := s.evaluateSelectedConn(c); !ok {
 			s.recordGateDenial(c, env, reason)
 			return
 		}
-		var p protocol.ActivePayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventActive, active: p}) {
-				s.setDir(p.SessionID, p.Directory)
+		var p protocol.UserTextInputDetail
+		if detail.Parse(&p) == nil {
+			active := protocol.ActivePayload{SessionID: env.SessionID, SessionName: env.SessionName, Model: p.Model, Directory: p.Directory, Ancestors: p.Ancestors, User: true}
+			if s.observe(active.SessionID, c, observedEvent{kind: protocol.EventUserTextInput, active: active}) {
+				s.setDir(active.SessionID, p.Directory)
 				if s.cfg.OnActive != nil {
-					s.cfg.OnActive(p, c.agent, hostOf(c))
+					s.cfg.OnActive(active, c.agent, hostOf(c))
 				}
 			}
 		}
-	case protocol.FrameEventStop:
+	case protocol.EventAgentToolCall:
 		if ok, reason := s.evaluateSelectedConn(c); !ok {
 			s.recordGateDenial(c, env, reason)
 			return
 		}
-		var p protocol.StopPayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventStop, stop: p}) {
-				s.setDir(p.SessionID, p.Directory)
+		var p protocol.ActiveToolDetail
+		if detail.Parse(&p) == nil {
+			active := protocol.ActivePayload{SessionID: env.SessionID, SessionName: env.SessionName, ToolName: p.ToolName, Model: p.Model, Directory: p.Directory, Tool: true}
+			if s.observe(active.SessionID, c, observedEvent{kind: protocol.EventAgentToolCall, active: active}) {
+				s.setDir(active.SessionID, p.Directory)
+				if s.cfg.OnActive != nil {
+					s.cfg.OnActive(active, c.agent, hostOf(c))
+				}
+			}
+		}
+	case protocol.EventAgentTextOutput:
+		if ok, reason := s.evaluateSelectedConn(c); !ok {
+			s.recordGateDenial(c, env, reason)
+			return
+		}
+		var p protocol.ActiveTextDetail
+		if detail.Parse(&p) == nil {
+			active := protocol.ActivePayload{SessionID: env.SessionID, SessionName: env.SessionName, Model: p.Model, Directory: p.Directory}
+			if s.observe(active.SessionID, c, observedEvent{kind: protocol.EventAgentTextOutput, active: active}) {
+				s.setDir(active.SessionID, p.Directory)
+				if s.cfg.OnActive != nil {
+					s.cfg.OnActive(active, c.agent, hostOf(c))
+				}
+			}
+		}
+	case protocol.EventSessionStop:
+		if ok, reason := s.evaluateSelectedConn(c); !ok {
+			s.recordGateDenial(c, env, reason)
+			return
+		}
+		var p protocol.SessionStopDetail
+		if detail.Parse(&p) == nil {
+			stop := protocol.StopPayload{SessionID: env.SessionID, Directory: p.Directory}
+			if s.observe(stop.SessionID, c, observedEvent{kind: protocol.EventSessionStop, stop: stop}) {
+				s.setDir(stop.SessionID, p.Directory)
 				if s.cfg.OnStop != nil {
-					s.cfg.OnStop(p)
+					s.cfg.OnStop(stop)
 				}
 			}
 		}
-	case protocol.FrameEventAbort:
+	case protocol.EventSessionAbort:
 		if ok, reason := s.evaluateSelectedConn(c); !ok {
 			s.recordGateDenial(c, env, reason)
 			return
 		}
-		var p protocol.AbortEventPayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventAbort, abort: p}) {
-				s.setDir(p.SessionID, p.Directory)
+		var p protocol.AbortDetail
+		if detail.Parse(&p) == nil {
+			abort := protocol.AbortEventPayload{SessionID: env.SessionID, Directory: p.Directory}
+			if s.observe(abort.SessionID, c, observedEvent{kind: protocol.EventSessionAbort, abort: abort}) {
+				s.setDir(abort.SessionID, p.Directory)
 				if s.cfg.OnAbort != nil {
-					s.cfg.OnAbort(p)
+					s.cfg.OnAbort(abort)
 				}
 			}
 		}
-	case protocol.FrameEventIdle:
+	case protocol.EventSessionIdle:
 		if ok, reason := s.evaluateSelectedConn(c); !ok {
 			s.recordGateDenial(c, env, reason)
 			return
 		}
-		var p protocol.IdleEventPayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventIdle, idle: p}) {
-				s.setDir(p.SessionID, p.Directory)
+		var p protocol.IdleDetail
+		if detail.Parse(&p) == nil {
+			idle := protocol.IdleEventPayload{SessionID: env.SessionID, Directory: p.Directory}
+			if s.observe(idle.SessionID, c, observedEvent{kind: protocol.EventSessionIdle, idle: idle}) {
+				s.setDir(idle.SessionID, p.Directory)
 				if s.cfg.OnIdle != nil {
-					s.cfg.OnIdle(p)
+					s.cfg.OnIdle(idle)
 				}
 			}
 		}
-	case protocol.FrameEventDeleted:
+	case protocol.EventSessionDeleted:
 		if ok, reason := s.evaluateSelectedConn(c); !ok {
 			s.recordGateDenial(c, env, reason)
 			return
 		}
-		var p protocol.DeletedEventPayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventDeleted, deleted: p}) {
-				s.setDir(p.SessionID, p.Directory)
+		var p protocol.DeletedDetail
+		if detail.Parse(&p) == nil {
+			deleted := protocol.DeletedEventPayload{SessionID: env.SessionID, Directory: p.Directory}
+			if s.observe(deleted.SessionID, c, observedEvent{kind: protocol.EventSessionDeleted, deleted: deleted}) {
+				s.setDir(deleted.SessionID, p.Directory)
 				if s.cfg.OnDeleted != nil {
-					s.cfg.OnDeleted(p)
+					s.cfg.OnDeleted(deleted)
 				}
 			}
 		}
-	case protocol.FrameEventSessionInfo:
-		var p protocol.SessionInfoPayload
-		if decode(env, &p) == nil && s.isPairedEyeEvent(c, p.SessionID) && s.cfg.OnSessionInfo != nil {
-			s.cfg.OnSessionInfo(p)
-		}
-	case protocol.FrameEventCommand:
+	case protocol.EventUserCommand:
 		if ok, reason := s.evaluateSelectedConn(c); !ok {
 			s.recordGateDenial(c, env, reason)
 			return
 		}
-		var p protocol.CommandPayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventCommand, command: p}) {
-				s.setDir(p.SessionID, p.Directory)
+		var p protocol.CommandDetail
+		if detail.Parse(&p) == nil {
+			command := protocol.CommandPayload{SessionID: env.SessionID, Command: p.Command, Args: strings.Join(p.Args, " "), Directory: p.Directory, Ancestors: p.Ancestors}
+			if s.observe(command.SessionID, c, observedEvent{kind: protocol.EventUserCommand, command: command}) {
+				s.setDir(command.SessionID, p.Directory)
 				if s.cfg.OnCommand != nil {
-					s.cfg.OnCommand(p)
+					s.cfg.OnCommand(command)
 				}
 			}
 		}
-	case protocol.FrameEventSystemNotice:
+	case protocol.EventSystemNotice:
 		if ok, reason := s.evaluateSelectedConn(c); !ok {
 			s.recordGateDenial(c, env, reason)
 			return
 		}
-		var p protocol.SystemNoticePayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventSystemNotice, systemNotice: p}) {
-				s.setDir(p.SessionID, p.Directory)
+		var p protocol.SystemNoticeDetail
+		if detail.Parse(&p) == nil {
+			notice := protocol.SystemNoticePayload{SessionID: env.SessionID, Notice: p.Notice, Directory: p.Directory}
+			if s.observe(notice.SessionID, c, observedEvent{kind: protocol.EventSystemNotice, systemNotice: notice}) {
+				s.setDir(notice.SessionID, p.Directory)
 				if s.cfg.OnSystemNotice != nil {
-					s.cfg.OnSystemNotice(p)
+					s.cfg.OnSystemNotice(notice)
 				}
 			}
 		}
-	case protocol.FrameEventWaitingDecision:
+	case protocol.EventWaitingDecision:
 		if ok, reason := s.evaluateSelectedConn(c); !ok {
 			s.recordGateDenial(c, env, reason)
 			return
 		}
-		var p protocol.WaitingDecisionPayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameEventWaitingDecision, waitingDecision: p}) {
-				s.setDir(p.SessionID, p.Directory)
+		var p protocol.WaitingDecisionDetail
+		if detail.Parse(&p) == nil {
+			wd := protocol.WaitingDecisionPayload{SessionID: env.SessionID, Type: protocol.WaitingDecisionType(p.Type), Skippable: p.Skippable, Directory: p.Directory}
+			if s.observe(wd.SessionID, c, observedEvent{kind: protocol.EventWaitingDecision, waitingDecision: wd}) {
+				s.setDir(wd.SessionID, p.Directory)
 				if s.cfg.OnWaitingDecision != nil {
-					s.cfg.OnWaitingDecision(p)
+					s.cfg.OnWaitingDecision(wd)
 				}
 			}
 		}
-	case protocol.FrameToolBoss:
+	case protocol.EventBossQuiet:
 		if ok, reason := s.evaluateSelectedConn(c); !ok {
 			s.recordGateDenial(c, env, reason)
 			return
 		}
-		var p protocol.BossToolPayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameToolBoss, boss: p}) {
+		var p protocol.BossQuietDetail
+		if detail.Parse(&p) == nil {
+			boss := protocol.BossToolPayload{SessionID: env.SessionID, Minutes: p.Minutes}
+			if s.observe(boss.SessionID, c, observedEvent{kind: protocol.EventBossQuiet, boss: boss}) {
+				s.setDir(boss.SessionID, p.Directory)
 				if s.cfg.OnBoss != nil {
-					s.cfg.OnBoss(p)
+					s.cfg.OnBoss(boss)
 				}
 			}
 		}
-	case protocol.FrameToolBossStop:
+	case protocol.EventBossStop:
 		if ok, reason := s.evaluateSelectedConn(c); !ok {
 			s.recordGateDenial(c, env, reason)
 			return
 		}
-		var p protocol.BossStopToolPayload
-		if decode(env, &p) == nil {
-			if s.observe(p.SessionID, c, observedEvent{kind: protocol.FrameToolBossStop, bossStop: p}) {
-				s.setDir(p.SessionID, p.Directory)
+		var p protocol.BossStopDetail
+		if detail.Parse(&p) == nil {
+			bossStop := protocol.BossStopToolPayload{SessionID: env.SessionID, Directory: p.Directory, Worktree: p.Worktree}
+			if s.observe(bossStop.SessionID, c, observedEvent{kind: protocol.EventBossStop, bossStop: bossStop}) {
+				s.setDir(bossStop.SessionID, p.Directory)
 				if s.cfg.OnBossStop != nil {
-					s.cfg.OnBossStop(p)
+					s.cfg.OnBossStop(bossStop)
 				}
-				_ = c.send(protocol.Envelope{
-					Type:    protocol.FrameBossStopAck,
-					ID:      env.ID,
-					TS:      protocol.Now(),
-					Payload: mustMarshal(protocol.BossStopAckPayload{SessionID: p.SessionID, RequestID: env.ID}),
-				})
+			}
+			// boss_stop 必须回 ack：统一信封 ack（taskType=boss_stop，requestID 回填原值）。
+			if p.RequestID != "" {
+				s.sendAck(c, protocol.EventBossStop, p.RequestID, env.SessionID, nil)
 			}
 		}
-	case protocol.FrameToolBossProgress:
+	case protocol.EventBossProgress:
 		// Progress frames are per-session by nature and never change which
 		// connection is selected, so they are accepted from ANY connected
 		// eye: an unselected process/host reporting 100% must still stop its
 		// session instead of being silently dropped at the selection gate.
-		var p protocol.BossProgressToolPayload
-		if decode(env, &p) == nil {
-			s.setDir(p.SessionID, p.Directory)
+		var p protocol.BossProgressDetail
+		if detail.Parse(&p) == nil {
+			s.setDir(env.SessionID, p.Directory)
 			if s.cfg.OnBossProgress != nil {
-				s.cfg.OnBossProgress(p)
+				s.cfg.OnBossProgress(protocol.BossProgressToolPayload{SessionID: env.SessionID, ProgressPercent: p.ProgressPercent, RemainingSeconds: p.RemainingSeconds, Directory: p.Directory, Worktree: p.Worktree})
 			}
 		}
-	case protocol.FrameError:
-		var p protocol.ErrorPayload
-		if decode(env, &p) == nil {
+	case protocol.EventAck:
+		var p protocol.AckDetail
+		if detail.Parse(&p) == nil {
+			s.handleAck(c, env, p)
+		} else {
+			_ = c.send(errorEnvelope("bad_ack", "ack detail decode failed"))
+		}
+	case protocol.EventDebug:
+		// Diagnostic channel, no business state: debug capture (captureInbound
+		// above) already recorded it. A debug frame may still carry a
+		// requestID, in which case resolve any matching pending request.
+		var p protocol.DebugInfoPayload
+		if detail.Parse(&p) == nil && p.RequestID != "" {
+			s.resolve(c, protocol.Envelope{Type: protocol.EventDebug, ID: p.RequestID})
+		}
+	case protocol.EventError:
+		var p protocol.ErrorDetail
+		if err := detail.Parse(&p); err == nil {
+			errPayload := protocol.ErrorPayload{Code: p.Reason, Message: p.Message, Context: detail.Str("context")}
 			// Resolve the pending request id so we can attribute the error to
 			// the correct session in the activity log. ErrorPayload.Context is
 			// the eye-supplied capability description ("capability send.message
 			// is not supported by this host"), not a sessionID — using it as a
 			// sessionID would record the entry against a non-existent session
 			// and silently drop it from the UI.
-			errSessionID := s.pendingSessionID(env.ID)
-			s.captureResult(c, errSessionID, env.Type, debuglog.ResultFailure, fmt.Sprintf("命令执行失败：%s（%s）", p.Message, p.Code))
+			errSessionID := s.pendingSessionID(requestIDFromDetail(detail))
+			s.captureResult(c, errSessionID, protocol.EventError, debuglog.ResultFailure, fmt.Sprintf("命令执行失败：%s（%s）", errPayload.Message, errPayload.Code))
 			if s.cfg.OnError != nil {
-				s.cfg.OnError(errSessionID, p)
+				s.cfg.OnError(errSessionID, errPayload)
+			}
+			if reqID := requestIDFromDetail(detail); reqID != "" {
+				// Correlate the pending request with the error reply. The
+				// payload is carried so requestOnConn can decode the error
+				// code/message for the caller.
+				raw, _ := json.Marshal(errPayload)
+				s.resolve(c, protocol.Envelope{Type: protocol.EventError, ID: reqID, Payload: raw})
 			}
 		}
-		s.resolve(c, env)
-	case protocol.FrameSendMessageAck:
-		var p protocol.SendMessageAckPayload
-		if decode(env, &p) == nil {
-			s.captureResult(c, p.SessionID, protocol.FrameSendMessage, debuglog.ResultSuccess, fmt.Sprintf("配对插件 %s 已确认消息（类型 %s，任务 %s）", p.EyeInstanceID, p.Type, p.TaskID))
-			if s.cfg.OnMessageReceipt != nil {
-				s.cfg.OnMessageReceipt(p.SessionID, p.TaskID, p.Type, p.EyeInstanceID)
-			}
-		}
-		s.resolve(c, env)
-	case protocol.FrameAbortAck:
-		var p protocol.AbortAckPayload
-		if decode(env, &p) == nil {
-			s.captureResult(c, p.SessionID, protocol.FrameAbort, debuglog.ResultSuccess, fmt.Sprintf("配对插件 %s 已确认中止（请求 %s）", p.EyeInstanceID, p.RequestID))
-			if s.cfg.OnAbortReceipt != nil {
-				s.cfg.OnAbortReceipt(p.SessionID, p.RequestID, p.EyeInstanceID)
-			}
-		}
-		s.resolve(c, env)
-	case protocol.FrameAgentMdSetAck:
-		var p protocol.AgentMdSetAckPayload
-		if decode(env, &p) == nil {
-			s.captureResult(c, p.Path, protocol.FrameAgentMdSet, debuglog.ResultSuccess, fmt.Sprintf("插件 %s 已写入 Agent.MD（replaced=%v）", p.EyeInstanceID, p.Replaced))
-			if s.cfg.OnAgentMdSetAck != nil {
-				s.cfg.OnAgentMdSetAck(c.agent, p)
-			}
-		}
-		s.resolve(c, env)
-	case protocol.FrameAgentMdCheckAck:
-		var p protocol.AgentMdCheckAckPayload
-		if decode(env, &p) == nil {
-			s.captureResult(c, p.Path, protocol.FrameAgentMdCheck, debuglog.ResultSuccess, fmt.Sprintf("插件 %s 上报 Agent.MD 状态（missing=%v）", p.EyeInstanceID, p.Missing))
-			if s.cfg.OnAgentMdCheckAck != nil {
-				s.cfg.OnAgentMdCheckAck(c.agent, p)
-			}
-		}
-		s.resolve(c, env)
-	case protocol.FrameDebugInfo:
-		// Diagnostic-only frame (Debug.md §4): consumed for debug capture in
-		// captureInbound above; there is no business handling for it.
-	case protocol.FrameOCSession, protocol.FrameOCStatus,
-		protocol.FrameOCAborted,
-		protocol.FrameBossStopAck:
-		s.resolve(c, env)
 	default:
-		_ = c.send(errorEnvelope("unknown_frame", env.Type))
+		_ = c.send(errorEnvelope("unknown_frame", env.Event.Type))
 	}
+}
+
+// handleAck dispatches a unified `ack` event by its taskType: each ack pairs
+// with the Center → Eye command whose type equals taskType and whose request
+// id equals detail.requestID.
+func (s *Server) handleAck(c *conn, env protocol.EventEnvelope, p protocol.AckDetail) {
+	sessionID := p.SessionID()
+	switch p.TaskType {
+	case protocol.AckTaskSendMessage:
+		if sessionID != "" || env.SessionID != "" {
+			raw, _ := json.Marshal(p.Raw)
+			var a protocol.SendMessageAckPayload
+			_ = json.Unmarshal(raw, &a)
+			if a.SessionID == "" {
+				a.SessionID = env.SessionID
+			}
+			if a.TaskID == "" {
+				a.TaskID = p.RequestID
+			}
+			s.captureResult(c, a.SessionID, protocol.FrameSendMessage, debuglog.ResultSuccess, fmt.Sprintf("配对插件 %s 已确认消息（类型 %s，任务 %s）", a.EyeInstanceID, a.Type, a.TaskID))
+			if s.cfg.OnMessageReceipt != nil {
+				s.cfg.OnMessageReceipt(a.SessionID, a.TaskID, a.Type, a.EyeInstanceID)
+			}
+		}
+	case protocol.AckTaskAbort:
+		raw, _ := json.Marshal(p.Raw)
+		var a protocol.AbortAckPayload
+		_ = json.Unmarshal(raw, &a)
+		if a.SessionID == "" {
+			a.SessionID = env.SessionID
+		}
+		s.captureResult(c, a.SessionID, protocol.FrameAbort, debuglog.ResultSuccess, fmt.Sprintf("配对插件 %s 已确认中止（请求 %s）", a.EyeInstanceID, a.RequestID))
+		if s.cfg.OnAbortReceipt != nil {
+			s.cfg.OnAbortReceipt(a.SessionID, a.RequestID, a.EyeInstanceID)
+		}
+	case protocol.AckTaskAgentMdSet:
+		raw, _ := json.Marshal(p.Raw)
+		var a protocol.AgentMdSetAckPayload
+		_ = json.Unmarshal(raw, &a)
+		s.captureResult(c, a.Path, protocol.FrameAgentMdSet, debuglog.ResultSuccess, fmt.Sprintf("插件 %s 已写入 Agent.MD（replaced=%v）", a.EyeInstanceID, a.Replaced))
+		if s.cfg.OnAgentMdSetAck != nil {
+			s.cfg.OnAgentMdSetAck(c.agent, a)
+		}
+	case protocol.AckTaskAgentMdCheck:
+		raw, _ := json.Marshal(p.Raw)
+		var a protocol.AgentMdCheckAckPayload
+		_ = json.Unmarshal(raw, &a)
+		s.captureResult(c, a.Path, protocol.FrameAgentMdCheck, debuglog.ResultSuccess, fmt.Sprintf("插件 %s 上报 Agent.MD 状态（missing=%v）", a.EyeInstanceID, a.Missing))
+		if s.cfg.OnAgentMdCheckAck != nil {
+			s.cfg.OnAgentMdCheckAck(c.agent, a)
+		}
+	case protocol.AckTaskOCSessionGet, protocol.AckTaskOCSessionList,
+		protocol.AckTaskOCStatusGet, protocol.AckTaskOCAbort,
+		protocol.AckTaskBossStop:
+		// Query/diagnostic results resolve the pending request untouched; the
+		// requester decodes the ack detail itself.
+	}
+	if p.RequestID != "" {
+		s.resolve(c, protocol.Envelope{Type: protocol.EventAck, ID: p.RequestID})
+	}
+}
+
+// sendAck writes the unified `ack` envelope back to the eye for an EYE-initiated
+// task (boss_stop): event.type=ack, event.status=success, and
+// detail{taskType, requestID} echoing the values the eye sent. It must use the
+// new envelope, not the old Center → Eye command envelope, because the EYE's
+// transport only resolves its pending requests from new-format acks.
+func (s *Server) sendAck(c *conn, taskType, requestID, sessionID string, extra map[string]any) {
+	detail := map[string]any{"taskType": taskType, "requestID": requestID}
+	if sessionID != "" {
+		detail["sessionID"] = sessionID
+	}
+	for k, v := range extra {
+		detail[k] = v
+	}
+	raw, _ := json.Marshal(detail)
+	_ = c.sendUnified(protocol.EventEnvelope{
+		Time:      time.Now().UnixMilli(),
+		Host:      string(hostOf(c)),
+		AgentType: c.agent,
+		SessionID: sessionID,
+		Event: protocol.Event{
+			Type:   protocol.EventAck,
+			Detail: raw,
+			Status: protocol.StatusSuccess,
+		},
+	})
+}
+
+// registerPayloadFromDetail converts a unified `register` EventEnvelope into
+// the internal RegisterPayload the app consumes. The envelope's host and
+// agentType are authoritative; the detail carries the rest of the identity.
+func registerPayloadFromDetail(agentType, host string, d protocol.RegisterDetail) protocol.RegisterPayload {
+	return protocol.RegisterPayload{
+		Token:           d.Token,
+		Name:            d.Name,
+		EyeInstanceID:   d.EyeInstanceID,
+		HostID:          protocol.HostID(host),
+		GroupingMode:    d.GroupingMode,
+		EyePID:          d.EyePID,
+		EyeStartedAtMs:  d.EyeStartedAtMs,
+		EyeID:           d.EyeID,
+		Agent:           agentType,
+		Version:         d.Version,
+		Project:         d.Project,
+		Directory:       d.Directory,
+		Worktree:        d.Worktree,
+		ServerURL:       d.ServerURL,
+		OpenCodeVersion: d.OpenCodeVersion,
+		Abilities:       d.Abilities,
+		Nonce:           d.Nonce,
+		EyeProcessId:    d.EyeProcessId,
+		ParentProcessId: d.ParentProcessId,
+		StartedAtUnixMs: d.StartedAtUnixMs,
+		AgentProcessPID: d.AgentProcessPID,
+	}
+}
+
+// captureRejectedInbound records an envelope rejected by the read loop (missing
+// required fields, or a legacy pre-migration frame) into the debug log.
+func (s *Server) captureRejectedInbound(c *conn, env protocol.EventEnvelope, reason string) {
+	s.logf("unified-envelope reject agent=%s eye=%s type=%s reason=%s",
+		connAgent(c), connEyeID(c), env.Event.Type, reason)
+	if s.cfg.DebugLog == nil {
+		return
+	}
+	s.cfg.DebugLog.Append(debuglog.DebugEvent{
+		TS:        time.Now().UnixMilli(),
+		Direction: debuglog.DirIn,
+		Agent:     connAgent(c),
+		EyeID:     connEyeID(c),
+		Event:     env.Event.Type,
+		Kind:      debuglog.KindFrame,
+		Detail:    reason,
+	})
 }
 
 func (s *Server) isSelectedConn(c *conn) bool {
@@ -2492,19 +2700,19 @@ func (s *Server) evaluateSelectedConn(c *conn) (bool, string) {
 // both the terminal log and the debug console show why a frame was
 // rejected. Idempotent enough for the call site: the caller always
 // returns immediately after, so a duplicate log per second is fine.
-func (s *Server) recordGateDenial(c *conn, env protocol.Envelope, reason string) {
+func (s *Server) recordGateDenial(c *conn, env protocol.EventEnvelope, reason string) {
 	if c == nil || c.register == nil {
 		return
 	}
 	s.logf("gate-reject agent=%s eye=%s type=%s reason=%s",
-		c.agent, string(c.register.EyeInstanceID), env.Type, reason)
+		c.agent, string(c.register.EyeInstanceID), env.Event.Type, reason)
 	if s.cfg.DebugLog != nil {
 		s.cfg.DebugLog.Append(debuglog.DebugEvent{
 			TS:        time.Now().UnixMilli(),
 			Direction: debuglog.DirIn,
 			Agent:     c.agent,
 			EyeID:     connEyeID(c),
-			Event:     env.Type,
+			Event:     env.Event.Type,
 			Kind:      debuglog.KindFrame,
 			Detail:    "selection-gate denied: " + reason,
 		})
@@ -2606,13 +2814,14 @@ func locationFromRemoteAddr(remoteAddr string) string {
 	return "lan:" + host
 }
 
-// handleRegister validates a register frame, replies with welcome, and notifies.
-func (s *Server) handleRegister(c *conn, env protocol.Envelope) {
-	var p protocol.RegisterPayload
-	if err := decode(env, &p); err != nil {
-		_ = c.send(errorEnvelope("bad_register", err.Error()))
-		return
-	}
+// requestIDFromDetail reads the requestID field from an event detail map (used
+// by error/debug details, which carry correlation without a top-level id).
+func requestIDFromDetail(d protocol.Detail) string {
+	return d.Str("requestID")
+}
+
+// handleRegister validates a register payload, replies with welcome, and notifies.
+func (s *Server) handleRegister(c *conn, p protocol.RegisterPayload) {
 	// (Auth gate removed: the shared token only filtered same-host
 	// processes that could read ~/.openboss/central-token anyway, so the
 	// "no cross-talk" guarantee it promised was illusory. Identity is now

@@ -26,19 +26,21 @@ func TestTerminalEventsReachConfiguredCallbacks(t *testing.T) {
 		t.Fatal("selection failed")
 	}
 
-	writeTerminalEvent(t, ws, protocol.FrameEventAbort, protocol.AbortEventPayload{SessionID: "abort"})
-	writeTerminalEvent(t, ws, protocol.FrameEventIdle, protocol.IdleEventPayload{SessionID: "idle"})
-	writeTerminalEvent(t, ws, protocol.FrameEventDeleted, protocol.DeletedEventPayload{SessionID: "deleted"})
+	writeEvent(t, ws, protocol.EventSessionAbort, "abort", protocol.AbortDetail{})
+	writeEvent(t, ws, protocol.EventSessionIdle, "idle", protocol.IdleDetail{})
+	writeEvent(t, ws, protocol.EventSessionDeleted, "deleted", protocol.DeletedDetail{})
 
 	assertSessionID(t, abortIDs, "abort")
 	assertSessionID(t, idleIDs, "idle")
 	assertSessionID(t, deletedIDs, "deleted")
 }
 
-func writeTerminalEvent(t *testing.T, ws interface{ WriteJSON(any) error }, frameType string, payload any) {
+func writeEvent(t *testing.T, ws interface{ WriteJSON(any) error }, eventType, sessionID string, detail any) {
 	t.Helper()
-	if err := ws.WriteJSON(protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: mustMarshal(payload)}); err != nil {
-		t.Fatalf("write %s: %v", frameType, err)
+	env := eventEnvelope("opencode", "test-host", eventType, detail)
+	env.SessionID = sessionID
+	if err := ws.WriteJSON(env); err != nil {
+		t.Fatalf("write %s: %v", eventType, err)
 	}
 }
 

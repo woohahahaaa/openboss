@@ -5,54 +5,91 @@ import (
 	"testing"
 )
 
-// TestDebugInfo_FrameConstant pins the wire frame type defined by EYE/Debug.md
-// §4 (and EYE/_source/protocol.ts).
-func TestDebugInfo_FrameConstant(t *testing.T) {
-	if FrameDebugInfo != "debug.info" {
-		t.Fatalf("FrameDebugInfo = %q, want %q", FrameDebugInfo, "debug.info")
+// TestEventTypeEnumeration pins all 19 unified EYE → Center event types
+// (unified-message-format doc §3).
+func TestEventTypeEnumeration(t *testing.T) {
+	types := []string{
+		EventRegister, EventHeartbeat, EventUnregister,
+		EventUserTextInput, EventUserCommand, EventAgentTextOutput, EventAgentToolCall,
+		EventSessionStop, EventSessionIdle, EventSessionAbort, EventSessionDeleted,
+		EventSystemNotice, EventWaitingDecision, EventBossQuiet, EventBossStop,
+		EventBossProgress, EventAck, EventDebug, EventError,
+	}
+	if len(types) != 19 {
+		t.Fatalf("event types = %d, want 19", len(types))
+	}
+	seen := make(map[string]bool, len(types))
+	for _, tt := range types {
+		if tt == "" {
+			t.Fatal("empty event type constant")
+		}
+		if seen[tt] {
+			t.Fatalf("duplicate event type %q", tt)
+		}
+		seen[tt] = true
 	}
 }
 
-// TestDebugInfo_Decode pins the DebugInfoPayload wire shape against the TS
-// interface in EYE/_source/protocol.ts: source/event/kind plus the optional
-// sessionID/requestID/detail/durationMs fields.
-func TestDebugInfo_Decode(t *testing.T) {
-	raw := `{"type":"debug.info","ts":1720000000,"payload":{` +
-		`"source":"manager","event":"capability.ok","kind":"send.prompt",` +
-		`"sessionID":"S1","requestID":"req-1","detail":"prompt routed","durationMs":42}}`
+// TestEventEnvelope_Decode pins the unified envelope wire shape in §2 of the
+// unified-message-format doc: {time, host, agentType, sessionID, sessionName,
+// event{type, detail, status}}.
+func TestEventEnvelope_Decode(t *testing.T) {
+	raw := `{"time":1720000000000,"host":"host-uuid","agentType":"opencode",` +
+		`"sessionID":"sess-abc","sessionName":"标题",` +
+		`"event":{"type":"agent_tool_call","detail":{"toolName":"boss_stop","directory":"/a"},"status":"success"}}`
+	var env EventEnvelope
+	if err := json.Unmarshal([]byte(raw), &env); err != nil {
+		t.Fatalf("unmarshal event envelope: %v", err)
+	}
+	if env.Time != 1720000000000 || env.Host != "host-uuid" || env.AgentType != "opencode" ||
+		env.SessionID != "sess-abc" || env.SessionName != "标题" {
+		t.Fatalf("envelope = %+v", env)
+	}
+	if env.Event.Type != EventAgentToolCall || env.Event.Status != StatusSuccess {
+		t.Fatalf("event = %+v", env.Event)
+	}
+	var detail ActiveToolDetail
+	if err := json.Unmarshal(env.Event.Detail, &detail); err != nil {
+		t.Fatalf("unmarshal detail: %v", err)
+	}
+	if detail.ToolName != "boss_stop" || detail.Directory != "/a" {
+		t.Fatalf("detail = %+v", detail)
+	}
+}
+
+// TestAckDetail_Decode pins the ack detail shape (§3): taskType + requestID
+// pair a reply with its originating command; the response data lives in
+// session/sessions/status.
+func TestAckDetail_Decode(t *testing.T) {
+	raw := `{"taskType":"oc.session.get","requestID":"req-1","status":"success","session":{"id":"s1","title":"t"}}`
+	var d AckDetail
+	if err := json.Unmarshal([]byte(raw), &d); err != nil {
+		t.Fatalf("unmarshal ack detail: %v", err)
+	}
+	if d.TaskType != AckTaskOCSessionGet || d.RequestID != "req-1" {
+		t.Fatalf("ack = %+v", d)
+	}
+	if d.Session == nil || d.Session.ID != "s1" || d.Session.Title != "t" {
+		t.Fatalf("ack session = %+v", d.Session)
+	}
+}
+
+// TestCommandEnvelope_unchanged pins that the Center → Eye command envelope
+// {type, id, ts, payload} (old record) is unchanged by the migration.
+func TestCommandEnvelope_unchanged(t *testing.T) {
+	raw := `{"type":"send.message","id":"task-1","ts":1720000000,"payload":{"sessionID":"S1","content":"hi"}}`
 	var env Envelope
 	if err := json.Unmarshal([]byte(raw), &env); err != nil {
 		t.Fatalf("unmarshal envelope: %v", err)
 	}
-	if env.Type != FrameDebugInfo {
-		t.Fatalf("envelope type = %q, want %q", env.Type, FrameDebugInfo)
+	if env.Type != FrameSendMessage || env.ID != "task-1" {
+		t.Fatalf("envelope = %+v", env)
 	}
-	var p DebugInfoPayload
+	var p SendMessagePayload
 	if err := json.Unmarshal(env.Payload, &p); err != nil {
 		t.Fatalf("unmarshal payload: %v", err)
 	}
-	if p.Source != "manager" || p.Event != "capability.ok" || p.Kind != "send.prompt" ||
-		p.SessionID != "S1" || p.RequestID != "req-1" || p.Detail != "prompt routed" || p.DurationMs != 42 {
+	if p.SessionID != "S1" || p.Content != "hi" {
 		t.Fatalf("payload = %+v", p)
-	}
-}
-
-// TestDebugInfo_DecodePartial pins that the optional fields are omitted when
-// absent (the TS interface marks them optional).
-func TestDebugInfo_DecodePartial(t *testing.T) {
-	raw := `{"type":"debug.info","ts":1720000000,"payload":{"source":"tool:boss","event":"transport.status","kind":"send.abort"}}`
-	var env Envelope
-	if err := json.Unmarshal([]byte(raw), &env); err != nil {
-		t.Fatalf("unmarshal envelope: %v", err)
-	}
-	var p DebugInfoPayload
-	if err := json.Unmarshal(env.Payload, &p); err != nil {
-		t.Fatalf("unmarshal payload: %v", err)
-	}
-	if p.Source != "tool:boss" || p.Event != "transport.status" || p.Kind != "send.abort" {
-		t.Fatalf("payload = %+v", p)
-	}
-	if p.SessionID != "" || p.RequestID != "" || p.Detail != "" || p.DurationMs != 0 {
-		t.Fatalf("optional fields must be zero when absent: %+v", p)
 	}
 }

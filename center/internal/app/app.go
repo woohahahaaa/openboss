@@ -107,20 +107,51 @@ import (
 // Version is the WOGO Center version, reported by `wogo version` and the menu.
 const Version = "0.28.0"
 
-type eyeHookPayload struct {
-	EventName      string `json:"hook_event_name"`
-	SessionID      string `json:"session_id"`
-	Cwd            string `json:"cwd"`
-	Model          string `json:"model"`
-	Name           string `json:"session_name"`
-	TranscriptPath string `json:"transcript_path"`
-	Prompt         string `json:"prompt"`
-	ToolName       string `json:"tool_name"`
-	ToolInput      string `json:"tool_input"`
-	ToolResponse   string `json:"tool_response"`
-	Source         string `json:"source"`
-	Reason         string `json:"reason"`
-	protocol.HookSource
+// eyeHookEnvelope is the decoded lifecycle-hook POST: the unified
+// EYE → Center envelope (20260904-0920-communication-update-unified-message-format
+// is the only schema the hook body may use). The URL ?agent= is authoritative
+// for routing; body agentType is only cross-checked, never trusted.
+//
+// The hook body is the SAME new envelope the sockets use; it is parsed into an
+// eyeHookEnvelope here so the handler reads one uniform shape. The old
+// hook_event_name field is gone — the new event.type drives semantics (§5).
+type eyeHookEnvelope struct {
+	env    protocol.EventEnvelope
+	detail protocol.Detail
+	// agent is the URL-validated agent (opencode | chatgpt | workbuddy | …).
+	agent string
+	// sessionID/sessionName live on the envelope; directory/model/identity
+	// fields are read from detail.
+	source protocol.HookSource
+}
+
+// hookSourceFromEnvelope recovers the hook attribution identity from the new
+// envelope. The envelope's `host` is the authoritative hostID; the eye/process
+// identity fields (eyeID, eyePID, eyeStartedAtMs, agentProcessPID) ride inside
+// detail exactly as the old hook body carried them, so hook-attributed routing
+// (which decides which machine receives reminders) keeps working.
+func hookSourceFromEnvelope(env protocol.EventEnvelope, d protocol.Detail) protocol.HookSource {
+	s := protocol.HookSource{HostID: protocol.HostID(env.Host)}
+	if d == nil {
+		return s
+	}
+	if v := d.Str("hostID"); v != "" {
+		// A detail-level hostID wins over the envelope host when both are
+		// present; the EYE may forward on behalf of another process on the
+		// same host. Otherwise envelope.host stays authoritative.
+		s.HostID = protocol.HostID(v)
+	}
+	s.EyeID = protocol.EyeID(d.Str("eyeID"))
+	s.SourceEyeID = protocol.EyeID(d.Str("sourceEyeID"))
+	s.EyePID = d.Int("eyePID")
+	s.EyeStartedAtMs = d.Int64("eyeStartedAtMs")
+	if raw, ok := d["agentProcessPID"]; ok {
+		var n int
+		if json.Unmarshal(raw, &n) == nil {
+			s.AgentProcessPID = &n
+		}
+	}
+	return s
 }
 
 type hookSourceBinder interface {
@@ -558,7 +589,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		OnPairedEyeActivity: func(event wsserver.PairedEyeActivity) {
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, event.SessionID, event.Action, event.Detail)
 		},
-		OnInboundFrame: func(env protocol.Envelope) {
+		OnInboundFrame: func(env protocol.EventEnvelope) {
 			inboundActivityRecord(sessLog, sh, cfg.ReminderLimit, env)
 		},
 	})
@@ -584,9 +615,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	registerMonitorHandlers(ws, mon, sh)
 	// POST /api/eye/hook?agent=<name> — lifecycle events pushed by
 	// agent-native hooks (CodeBuddy/Codex SessionStart, UserPromptSubmit,
-	// Stop, StopFailure, SessionEnd). The hook payload already carries
-	// session_id/cwd, so Center can build the sheet without any SSE
-	// subscription on the eye side.
+	// Stop, StopFailure, SessionEnd). The body is the SAME unified
+	// EYE → Center envelope the sockets use (20260904 unified-message-format
+	// §5); only the transport differs (one-shot HTTP instead of a long-lived
+	// WS), so Center can build the sheet without any SSE subscription on the
+	// eye side. The URL ?agent= is the authoritative routing identity — the
+	// body's agentType is cross-checked, never trusted.
 	ws.RegisterHandler("/api/eye/hook", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
@@ -604,50 +638,72 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if err := agentReg.Add(agent); err != nil {
 			logf("agentregistry: auto-add %s: %v", agent, err)
 		}
-		var payload eyeHookPayload
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		var env protocol.EventEnvelope
+		if err := json.NewDecoder(r.Body).Decode(&env); err != nil {
 			http.Error(w, "bad body", http.StatusBadRequest)
 			return
 		}
-		if payload.EventName == "" || payload.SessionID == "" {
-			http.Error(w, "hook_event_name and session_id required", http.StatusBadRequest)
+		if !env.Valid() || !protocol.AcceptedEventType(env.Event.Type) {
+			http.Error(w, "invalid unified envelope", http.StatusBadRequest)
+			return
+		}
+		if env.AgentType != "" && env.AgentType != agent {
+			http.Error(w, "agentType mismatch (URL ?agent= is authoritative)", http.StatusBadRequest)
+			return
+		}
+		if env.SessionID == "" {
+			http.Error(w, "sessionID required", http.StatusBadRequest)
+			return
+		}
+		detail, err := env.Event.DetailObject()
+		if err != nil {
+			http.Error(w, "bad event detail", http.StatusBadRequest)
 			return
 		}
 		now := protocol.Now()
 		// The host the hook session belongs to: the hook source asserts it
-		// (HostID), Center does not guess. Stamped on the session node so a
+		// (hostID), Center does not guess. Stamped on the session node so a
 		// multi-host deployment keeps every session attributed to its host.
-		hookHost := string(payload.HookSource.HostID)
-		record := func(action, detail string) {
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, payload.SessionID, action, detail)
+		hookHost := string(hookSourceFromEnvelope(env, detail).HostID)
+		cwd := detail.Str("directory")
+		if cwd == "" {
+			cwd = detail.Str("cwd")
+		}
+		transcriptPath := detail.Str("transcript_path")
+		name := env.SessionName
+		if name == "" {
+			name = detail.Str("session_name")
+		}
+		model := detail.Str("model")
+		record := func(action, d string) {
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, env.SessionID, action, d)
 		}
 		// A complete source identity binds only to its exact WebSocket eye.
 		// Legacy and unverified hooks retain directory/agent fallback behavior.
-		bindHookSource(ws, payload.SessionID, agent, payload.Cwd, payload.HookSource)
+		bindHookSource(ws, env.SessionID, agent, cwd, hookSourceFromEnvelope(env, detail))
 		// The session name is resolved here, not in the eye: WorkBuddy
 		// writes the ai-title record asynchronously after the turn starts, so
 		// the hook that fired before the title existed must pick it up on a
 		// later event. Re-resolving on every event makes that eventual.
 		resolveName := func() string {
-			name := payload.Name
-			if name == "" && payload.TranscriptPath != "" {
-				name = readTranscriptTitle(payload.TranscriptPath)
+			if name == "" && transcriptPath != "" {
+				name = readTranscriptTitle(transcriptPath)
 			}
 			if name == "" && agent == "workbuddy" {
-				name = findWorkBuddyTranscriptTitle(payload.SessionID)
+				name = findWorkBuddyTranscriptTitle(env.SessionID)
 			}
 			if name != "" {
-				sh.UpdateSessionName(payload.SessionID, name)
+				sh.UpdateSessionName(env.SessionID, name)
 			}
 			return name
 		}
-		name := resolveName()
-		if name == "" && payload.TranscriptPath != "" {
+		name = resolveName()
+		if name == "" && transcriptPath != "" {
 			// The title may land a few seconds after the event that created
 			// the session (WorkBuddy generates it asynchronously); a short
 			// retry chain covers the delay without holding the hook.
-			tp := payload.TranscriptPath
-			id := payload.SessionID
+			tp := transcriptPath
+			id := env.SessionID
 			go func() {
 				for _, delay := range []time.Duration{5 * time.Second, 20 * time.Second, 60 * time.Second} {
 					time.Sleep(delay)
@@ -658,35 +714,37 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				}
 			}()
 		}
-		if payload.Model != "" {
-			sh.UpdateSessionModel(payload.SessionID, payload.Model)
+		if model != "" {
+			sh.UpdateSessionModel(env.SessionID, model)
 		}
 		// Lifecycle events carry the same activity semantics as the live-eye
 		// stream, so they go through handleActive: a user message revives a
 		// stopped session and resets the reminder episode, a tool call resets
 		// it too (and a non-OpenBoss tool also revives), while plain
-		// terminal-ish events keep the quiet clock ticking.
-		switch payload.EventName {
-		case "UserPromptSubmit":
-			handleActive(protocol.ActivePayload{SessionID: payload.SessionID, User: true}, agent, sh, sessLog, dl, hookHost, cfg.ReminderLimit)
-		case "PreToolUse", "PostToolUse", "PostToolUseFailure":
-			handleActive(protocol.ActivePayload{SessionID: payload.SessionID, Tool: true, ToolName: payload.ToolName}, agent, sh, sessLog, dl, hookHost, cfg.ReminderLimit)
-		case "SessionStart", "Stop", "SubagentStop":
-			// All of these prove the session is alive: the session started,
-			// the agent finished a reply, or a subagent wrapped up. None is a
-			// user message or a tool call, so the stopped/quiet semantics are
+		// terminal-ish events keep the quiet clock ticking (hook type mapping
+		// per unified-message-format §5: UserPromptSubmit → user_text_input,
+		// Pre/PostToolUse → agent_tool_call, SessionStart/Stop/SubagentStop →
+		// agent_text_output, StopFailure → error, SessionEnd → session_deleted).
+		toolName := detail.Str("toolName")
+		if toolName == "" {
+			toolName = detail.Str("tool_name")
+		}
+		switch env.Event.Type {
+		case protocol.EventUserTextInput:
+			handleActive(protocol.ActivePayload{SessionID: env.SessionID, User: true, Model: model}, agent, sh, sessLog, dl, hookHost, cfg.ReminderLimit)
+		case protocol.EventAgentToolCall:
+			handleActive(protocol.ActivePayload{SessionID: env.SessionID, Tool: true, ToolName: toolName}, agent, sh, sessLog, dl, hookHost, cfg.ReminderLimit)
+		case protocol.EventAgentTextOutput:
+			// Proves the session is alive: the session started, the agent
+			// finished a reply, or a subagent wrapped up. None is a user
+			// message or a tool call, so the stopped/quiet semantics are
 			// untouched.
-			sh.UpsertActiveForHost(agent, hookHost, payload.SessionID, nil, now)
-			switch payload.EventName {
-			case "SubagentStop":
-				record(activitylog.ActionAgentOutputText, "子代理完成")
-			case "Stop":
-				record(activitylog.ActionAgentOutputText, "Agent 回复完成")
-			}
-		case "StopFailure":
-			sh.MarkInactivityError(payload.SessionID)
-		case "SessionEnd":
-			sh.MarkArchived(payload.SessionID)
+			sh.UpsertActiveForHost(agent, hookHost, env.SessionID, nil, now)
+			record(activitylog.ActionAgentOutputText, "Agent 输出文字")
+		case protocol.EventError:
+			sh.MarkInactivityError(env.SessionID)
+		case protocol.EventSessionDeleted:
+			sh.MarkArchived(env.SessionID)
 		default:
 			// Unknown lifecycle event: accept and ignore so eye scripts
 			// never block on a 4xx from a newly added hook event.
@@ -696,7 +754,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		// waiting for the next poll cycle. The queue's pending set dedupes
 		// against the periodic walk, so this cannot double-send.
 		if evaluateSession != nil {
-			evaluateSession(payload.SessionID)
+			evaluateSession(env.SessionID)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))

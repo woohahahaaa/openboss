@@ -4,7 +4,7 @@
 // the persistent overrides file. Mirrors EYE/opencode/src/tools/boss.ts,
 // adapted to the WorkBuddy MCP stdio surface.
 
-import { FRAME, type BossToolPayload, type Envelope } from "../protocol.js";
+import { EVENT, type QuietDetail, type UnifiedEnvelopeInput } from "../protocol.js";
 
 /** Narrow context the MCP server hands us. WorkBuddy tool calls are bound to
  *  the plugin's discovered run; fall back to a placeholder when unknown. */
@@ -15,7 +15,7 @@ export interface BossToolContext {
 /** Loose type for the tool body, matching what the MCP client passes through. */
 export type BossArgs = Record<string, unknown>;
 
-export type SendFrame = <P>(env: Envelope<P>) => boolean;
+export type SendFrame = <P extends Record<string, unknown>>(env: UnifiedEnvelopeInput<P>) => boolean;
 
 export interface McpToolResult {
   content: Array<{ type: "text"; text: string }>;
@@ -53,14 +53,10 @@ export function makeBossTool(send: SendFrame): BossToolDefinition {
     },
     async execute(rawArgs, ctx) {
       const minutes = parseMinutes(rawArgs.minutes);
-      const payload: BossToolPayload = {
+      const detail: QuietDetail = { minutes };
+      const sent = send<QuietDetail>({
         sessionID: ctx.sessionID,
-        minutes,
-      };
-      const sent = send<BossToolPayload>({
-        type: FRAME.ToolBoss,
-        ts: Math.floor(Date.now() / 1000),
-        payload,
+        event: { type: EVENT.BossQuiet, detail },
       });
       if (!sent) {
         // Center is offline; still return ok so the agent's loop isn't

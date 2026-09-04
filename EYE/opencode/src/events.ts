@@ -1,32 +1,31 @@
 // OpenCode event hook → Center forwarding. This file plays the optional
 // "translator" role from EYE/_Design Doc/Architecture.md §4.3: it converts OpenCode's raw
-// hook events into the standard EYE event frames the manager forwards to
-// Center. It is imported only by openboss-EYE.ts — never by the manager, and
-// never by a sub-function.
+// hook events into the standard EYE event envelopes the manager forwards to
+// Center (20260904-0920-communication-update-unified-message-format.md §二/§三).
+// It is imported only by openboss-EYE.ts — never by the manager, and never by
+// a sub-function.
 //
 // Ported from _legacy/opencode/src/events.ts. We decide which events represent
-// "active" session activity and forward them as FRAME.EventActive, and which
-// represent the session going idle/stopped and forward them as
-// FRAME.EventStop. Tool parts whose `tool === "boss_stop"` are skipped —
-// that tool's own FRAME.ToolBossStop is the authoritative stop signal, and
-// we don't want to double-count it as activity.
+// session activity and forward them as EYE→Center events, and which represent
+// the session going idle/stopped. Tool parts whose `tool === "boss_stop"` are
+// skipped — that tool's own boss_stop event is the authoritative stop signal,
+// and we don't want to double-count it as activity.
 
 import {
-  FRAME,
+  EVENT,
   type AbortEventPayload,
   type ActivePayload,
   type CommandPayload,
   type DeletedEventPayload,
-  type Envelope,
   type IdleEventPayload,
   type OCSession,
-  type StopPayload,
   type SessionInfoPayload,
+  type StopPayload,
   type SystemNoticePayload,
+  type UnifiedEnvelopeInput,
   type WaitingDecisionPayload,
 } from "./protocol.js";
 import type { StopSuppressor } from "./stop-suppressor.js";
-import type { SendFrame } from "./tools/boss.js";
 
 /** Field name for the session parent in Session; keeps it a single source. */
 const BOSS_COMMAND_PREFIX = "/boss";
@@ -43,7 +42,7 @@ interface RawEvent {
 }
 
 export interface EventHookDeps {
-  send: SendFrame;
+  send: SendEventFrame;
   suppressor: StopSuppressor;
   /** This plugin's workspace directory, attached to event payloads so Center
    *  can route reminders to the plugin that owns each session. */
@@ -54,6 +53,10 @@ export interface EventHookDeps {
   getSession?: (id: string) => Promise<OCSession | undefined>;
   reminderTracker?: ReminderTracker;
 }
+
+/** The send surface the event hook needs: one unified EYE→Center envelope
+ *  (protocol.ts UnifiedEnvelopeInput); the manager stamps time/host/agentType. */
+export type SendEventFrame = <D>(env: UnifiedEnvelopeInput<D>) => boolean;
 
 // Reminder-echo correlation, single verification slot per session.
 //
@@ -282,6 +285,16 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
   // own message where one is present, otherwise from getSession. Same O(1)
   // hot-path guarantee as the title cache.
   const sessionModelCache = new Map<string, string>();
+  // （铁律，勿动）openCode 的 message.updated 是"快照变化就广播"，同一条
+  // 消息（同一 sessionID:messageID）会被 agent 反复改动而重放多次。按
+  // (sessionID, messageID) 去重，只报第一次，LRU 上限 2000（2026-09-03
+  // opencode重复上报同一条消息快照.md §5）。只作用在 active 帧。
+  const reportedMessageIDs = new Map<string, boolean>();
+  const REPORTED_MESSAGE_CAP = 2000;
+
+  /** Cached title attach — the hook reads the envelope's sessionName from the
+   *  cache ("" when unknown). sessionNameCache 照旧，标题挂在信封 sessionName。 */
+  const cachedName = (sessionID: string): string => sessionNameCache.get(sessionID) ?? "";
 
   /** Attach the session title to an active payload when the host knows one,
    *  so Center refreshes the displayed name on every event — not just at
@@ -378,33 +391,36 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
           return;
         }
       }
-      const ts = Math.floor(Date.now() / 1000);
+      // （铁律，勿动）同一条消息的快照刷新直接吞掉，只报第一次。
+      // 仅 active 帧做去重：abort / idle / stop / deleted / command 不受影响。
+      if (action.kind === "active") {
+        const mid = messageIDFromEvent(rawEvent);
+        if (mid !== undefined) {
+          const key = payload.sessionID + ":" + mid;
+          if (reportedMessageIDs.has(key)) return;
+          reportedMessageIDs.set(key, true);
+          if (reportedMessageIDs.size > REPORTED_MESSAGE_CAP) {
+            const oldest = reportedMessageIDs.keys().next().value;
+            if (oldest !== undefined) reportedMessageIDs.delete(oldest);
+          }
+        }
+      }
       if (action.kind === "command") {
-        // A slash command is both activity (the user is using the session)
-        // and a directive: forward both frames.
+        // A slash command is a directive: forward it as user_command. It is
+        // itself a session event (spec §三), so no separate activity frame.
         // A numeric /boss command stops the session via Center; suppressing
         // the wrap-up here silences OpenCode's room-abort toast exactly like
         // /boss stop does, so both command families read the same.
         if (action.payload.command === "boss") {
           suppressor.suppress(payload.sessionID);
         }
-        const ancestors = (payload as CommandPayload).ancestors;
-        const commandActive: ActivePayload = ancestors === undefined
-          ? { sessionID: payload.sessionID, directory }
-          : { sessionID: payload.sessionID, ancestors, directory };
-        // Every event.active carries the known model, this command frame
-        // included.
-        await attachModel(commandActive, modelFromEvent(rawEvent));
-        void send({ type: FRAME.EventActive, ts, payload: commandActive });
-        void send({ type: FRAME.EventCommand, ts, payload });
-        return;
       }
       if (action.kind === "idle") {
         // The model finished replying / the user stopped. This is NOT a stop:
         // stop is an explicit user action (boss_stop tool, /boss stop, or
         // the stop marker). It only means the reply is over — suppress the
         // agent's wrap-up so it can't count as new activity, but do not send
-        // EventStop, so Center never marks the session stopped on its own.
+        // session_stop, so Center never marks the session stopped on its own.
         suppressor.suppress(payload.sessionID);
       }
       if (action.kind === "stop") {
@@ -417,7 +433,14 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
           stopSourceBySession.set(payload.sessionID, action.sourceMessageID);
         }
       }
-      let outPayload = payload;
+      if (action.kind === "sessionInfo") {
+        // Prime the cache from session.created/updated so the first activity
+        // after creation is already named without a store lookup. No frame is
+        // sent anymore — the title rides the envelope's sessionName.
+        const info = payload as SessionInfoPayload;
+        if (info.title !== undefined) sessionNameCache.set(info.sessionID, info.title);
+        return;
+      }
       if (action.kind === "active") {
         // Every activity event carries the session title and model when the
         // host knows them, so Center refreshes both on every event instead of
@@ -425,19 +448,11 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
         // event's own message first (freshest), the session object as a
         // fallback.
         const active = payload as ActivePayload;
-        outPayload = await attachName(active);
-        outPayload = await attachModel(active, modelFromEvent(rawEvent));
-      } else if (action.kind === "sessionInfo") {
-        // Prime the cache from session.created/updated so the first activity
-        // after creation is already named without a store lookup.
-        const info = payload as SessionInfoPayload;
-        if (info.title !== undefined) sessionNameCache.set(info.sessionID, info.title);
+        await attachName(active);
+        await attachModel(active, modelFromEvent(rawEvent));
       }
-      const sent = send({
-        type: frameTypeFor(action),
-        ts,
-        payload: outPayload,
-      });
+      const env = toEnvelope(action, payload, cachedName(payload.sessionID));
+      const sent = send(env);
       // Best-effort. If the socket is offline the reconnect loop will
       // resync the activity stream via the welcome → re-register cycle
       // (Center treats reconnecting plugins as a full reset per design).
@@ -691,17 +706,151 @@ async function eventActionFor(
   }
 }
 
-function frameTypeFor(action: EventAction): typeof FRAME.EventActive | typeof FRAME.EventStop | typeof FRAME.EventAbort | typeof FRAME.EventIdle | typeof FRAME.EventDeleted | typeof FRAME.EventSessionInfo | typeof FRAME.EventCommand | typeof FRAME.EventSystemNotice | typeof FRAME.EventWaitingDecision {
+/** The message ID of a `message.updated` snapshot event, if it is one. Only
+ *  message.updated carries info.id; tool parts / terminal events don't. Used
+ *  by the (sessionID, messageID) dedup gate (复盘文档 §5), which must never
+ *  swallow abort/idle/stop/deleted/command frames. */
+function messageIDFromEvent(event: RawEvent): string | undefined {
+  if (event.type !== "message.updated") return undefined;
+  const info = asRecord(event.properties?.info);
+  return stringOrUndefined(info?.id);
+}
+
+/** Build the unified EYE→Center envelope for an action. sessionInfo never
+ *  reaches here (it only primes the cache). `payload` is the withDir'd
+ *  event payload (directory attached); the session title comes from the
+ *  hook's cache and rides the envelope's sessionName (spec §二). */
+function toEnvelope(
+  action: EventAction,
+  payload: ActivePayload,
+  sessionName: string,
+): UnifiedEnvelopeInput {
+  const sessionID = action.payload.sessionID;
+  const name = sessionName !== "" ? sessionName : undefined;
+  const common = { sessionID, sessionName: name };
   switch (action.kind) {
-    case "active": return FRAME.EventActive;
-    case "sessionInfo": return FRAME.EventSessionInfo;
-    case "stop": return FRAME.EventStop;
-    case "abort": return FRAME.EventAbort;
-    case "idle": return FRAME.EventIdle;
-    case "deleted": return FRAME.EventDeleted;
-    case "command": return FRAME.EventCommand;
-    case "systemNotice": return FRAME.EventSystemNotice;
-    case "waitingDecision": return FRAME.EventWaitingDecision;
+    case "active": {
+      const p = payload as ActivePayload;
+      if (p.user === true) {
+        return {
+          ...common,
+          event: {
+            type: EVENT.UserTextInput,
+            detail: {
+              ...(p.model !== undefined ? { model: p.model } : {}),
+              ...(p.directory !== undefined ? { directory: p.directory } : {}),
+              ...(p.ancestors !== undefined ? { ancestors: p.ancestors } : {}),
+            },
+          },
+        };
+      }
+      if (p.tool === true) {
+        return {
+          ...common,
+          event: {
+            type: EVENT.AgentToolCall,
+            detail: {
+              ...(p.toolName !== undefined ? { toolName: p.toolName } : {}),
+              ...(p.model !== undefined ? { model: p.model } : {}),
+              ...(p.directory !== undefined ? { directory: p.directory } : {}),
+            },
+          },
+        };
+      }
+      return {
+        ...common,
+        event: {
+          type: EVENT.AgentTextOutput,
+          detail: {
+            ...(p.model !== undefined ? { model: p.model } : {}),
+            ...(p.directory !== undefined ? { directory: p.directory } : {}),
+          },
+        },
+      };
+    }
+    case "sessionInfo":
+      return {
+        ...common,
+        event: { type: EVENT.AgentTextOutput, detail: {} },
+      };
+    case "stop":
+      return {
+        ...common,
+        event: {
+          type: EVENT.SessionStop,
+          detail: { ...(payload.directory !== undefined ? { directory: payload.directory } : {}) },
+        },
+      };
+    case "abort":
+      return {
+        ...common,
+        event: {
+          type: EVENT.SessionAbort,
+          detail: { ...(payload.directory !== undefined ? { directory: payload.directory } : {}) },
+        },
+      };
+    case "idle":
+      return {
+        ...common,
+        event: {
+          type: EVENT.SessionIdle,
+          detail: { ...(payload.directory !== undefined ? { directory: payload.directory } : {}) },
+        },
+      };
+    case "deleted":
+      return {
+        ...common,
+        event: {
+          type: EVENT.SessionDeleted,
+          detail: { ...(payload.directory !== undefined ? { directory: payload.directory } : {}) },
+        },
+      };
+    case "command": {
+      const p = payload as CommandPayload;
+      return {
+        ...common,
+        event: {
+          type: EVENT.UserCommand,
+          detail: {
+            command: p.command,
+            ...(p.args !== undefined ? { args: p.args } : {}),
+            ...(p.directory !== undefined ? { directory: p.directory } : {}),
+            ...(p.ancestors !== undefined ? { ancestors: p.ancestors } : {}),
+          },
+        },
+      };
+    }
+    case "systemNotice": {
+      const p = payload as SystemNoticePayload;
+      return {
+        ...common,
+        event: {
+          type: EVENT.SystemNotice,
+          detail: {
+            ...(p.notice !== undefined ? { notice: p.notice } : {}),
+            ...(p.directory !== undefined ? { directory: p.directory } : {}),
+          },
+        },
+      };
+    }
+    case "waitingDecision": {
+      const p = payload as WaitingDecisionPayload;
+      return {
+        ...common,
+        event: {
+          type: EVENT.WaitingDecision,
+          detail: {
+            // 旧 WaitingDecisionPayload.type (authorization|question) → 规范
+            // detail.decisionType (authorize|question)。
+            ...(p.type === "authorization" || p.type === "question"
+              ? { decisionType: p.type === "authorization" ? ("authorize" as const) : ("question" as const) }
+              : {}),
+            ...(p.skippable !== undefined ? { skippable: p.skippable } : {}),
+            ...(p.directory !== undefined ? { directory: p.directory } : {}),
+          },
+        },
+      };
+    }
   }
 }
 
@@ -728,4 +877,4 @@ function boundDetail(s: string | undefined, max = 200): string | undefined {
 }
 
 /** Re-export for callers that want to mint their own envelopes. */
-export type { Envelope };
+export type { Envelope, UnifiedEnvelope, UnifiedEnvelopeInput } from "./protocol.js";

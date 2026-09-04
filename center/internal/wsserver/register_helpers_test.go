@@ -5,10 +5,12 @@ package wsserver
 // home for policy_test to keep working. Kept deliberately small.
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/woohahahaaa/wogo/center/internal/protocol"
@@ -30,15 +32,34 @@ func dialEye(t *testing.T, s *Server) *websocket.Conn {
 	return ws
 }
 
-// sendRegister writes one register frame and returns the first frame Center
+// eventEnvelope builds a valid unified EYE → Center envelope for tests. The
+// required-field contract (time/host/agentType/event.type/event.detail) is
+// satisfied with stable defaults for the connection-level fields when the
+// caller omits them.
+func eventEnvelope(agentType, host, eventType string, detail any) protocol.EventEnvelope {
+	if agentType == "" {
+		agentType = "opencode"
+	}
+	if host == "" {
+		host = "test-host"
+	}
+	raw, err := json.Marshal(detail)
+	if err != nil {
+		panic(err)
+	}
+	return protocol.EventEnvelope{
+		Time:      time.Now().UnixMilli(),
+		Host:      host,
+		AgentType: agentType,
+		Event: protocol.Event{Type: eventType, Detail: raw},
+	}
+}
+
+// sendRegister writes one register event and returns the first frame Center
 // replies with.
 func sendRegister(t *testing.T, ws *websocket.Conn, reg protocol.RegisterPayload) protocol.Envelope {
 	t.Helper()
-	if err := ws.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameRegister,
-		TS:      protocol.Now(),
-		Payload: mustMarshal(reg),
-	}); err != nil {
+	if err := ws.WriteJSON(eventEnvelope(reg.Agent, string(reg.HostID), protocol.EventRegister, reg)); err != nil {
 		t.Fatalf("write register: %v", err)
 	}
 	return readFrame(t, ws, "register reply")

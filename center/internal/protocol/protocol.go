@@ -1,5 +1,15 @@
-// Package protocol defines the WebSocket frame types shared between Center
-// and Eye. The protocol is documented in shared/protocol.md.
+// Package protocol defines the wire types shared between Center and Eye.
+// The protocol is documented in
+// EYE/_Design Doc/communication/20260904-0920-communication-update-unified-message-format.md.
+//
+// There are two envelope shapes:
+//   - EventEnvelope: the unified EYE → Center envelope
+//     {time, host, agentType, sessionID, sessionName, event{type, detail, status}}.
+//   - Envelope: the Center → Eye command envelope {type, id, ts, payload}
+//     (unchanged by the migration).
+//
+// EYE replies to Center commands via the unified `ack` event whose detail
+// carries taskType = the command frame type and requestID = the command's id.
 package protocol
 
 import (
@@ -18,8 +28,6 @@ const (
 
 // GroupingModeForAgent returns Center's grouping policy for an agent. It is
 // the default used when an eye registers without declaring its own mode.
-// Every modern EYE bundle declares by_host (single host-aggregated process),
-// so opencode follows the same policy as the other agents.
 func GroupingModeForAgent(agent string) GroupingMode {
 	switch agent {
 	case "chatgpt", "workbuddy", "openclaw", "opencode":
@@ -77,38 +85,58 @@ func DeriveEyeID(identity EyeIdentity) EyeID {
 	return EyeID(fmt.Sprintf("%s_%d_%d", identity.HostID, identity.EyePID, identity.EyeStartedAtMs))
 }
 
-// Direction constants are used as the "type" field of every frame envelope.
+// EYE → Center unified event types (19; see the unified-message-format doc §3).
 const (
-	// Eye → Center
-	FrameRegister             = "register"
-	FrameHeartbeat            = "heartbeat"
-	FrameUnregister           = "unregister"
-	FrameEventActive          = "event.active"
-	FrameEventStop            = "event.stop"
-	FrameEventAbort           = "event.abort"
-	FrameEventIdle            = "event.idle"
-	FrameEventDeleted         = "event.deleted"
-	FrameEventCommand         = "event.command"
-	FrameEventSessionInfo     = "event.session_info"
-	FrameEventSystemNotice    = "event.system_notice"
-	FrameEventWaitingDecision = "event.waiting_decision"
-	FrameToolBoss             = "tool.boss"
-	FrameToolBossStop         = "tool.boss_stop"
-	FrameToolBossProgress     = "tool.boss_progress"
-	FrameOCSession            = "oc.session"
-	FrameOCStatus             = "oc.status"
-	FrameOCAborted            = "oc.aborted"
-	FrameSendMessageAck       = "send.message.ack"
-	FrameAbortAck             = "abort.ack"
-	FrameBossStopAck          = "tool.boss_stop.ack"
-	FrameAgentMdSetAck        = "agent.md.set.ack"
-	FrameAgentMdCheckAck      = "agent.md.check.ack"
-	FrameError                = "error"
-	// FrameDebugInfo is the EYE → Center diagnostic frame (EYE/Debug.md §4):
-	// additive, opt-in, and carrying no business state.
-	FrameDebugInfo = "debug.info"
+	// Connection layer (sessionID empty, no status).
+	EventRegister   = "register"
+	EventHeartbeat  = "heartbeat"
+	EventUnregister = "unregister"
 
-	// Center → Eye
+	// Session & tool events (sessionID required, no status).
+	EventUserTextInput   = "user_text_input"
+	EventUserCommand     = "user_command"
+	EventAgentTextOutput = "agent_text_output"
+	EventAgentToolCall   = "agent_tool_call"
+	EventSessionStop     = "session_stop"
+	EventSessionIdle     = "session_idle"
+	EventSessionAbort    = "session_abort"
+	EventSessionDeleted  = "session_deleted"
+	EventSystemNotice    = "system_notice"
+	EventWaitingDecision = "waiting_decision"
+	EventBossQuiet       = "boss_quiet"
+	EventBossStop        = "boss_stop"
+	EventBossProgress    = "boss_progress"
+
+	// Results & diagnostics.
+	EventAck   = "ack"
+	EventDebug = "debug"
+	EventError = "error"
+)
+
+// EventStatus values for EventEnvelope.Event.Status.
+const (
+	StatusSuccess = "success"
+	StatusFailure = "failure"
+	StatusTimeout = "timeout"
+)
+
+// AckTaskType is the taskType value carried inside an `ack` detail: it mirrors
+// the Center → Eye command frame type being acknowledged, so an ack pairs with
+// its originating command through requestID.
+const (
+	AckTaskSendMessage   = "send.message"
+	AckTaskAbort         = "abort"
+	AckTaskBossStop      = "boss_stop"
+	AckTaskOCSessionGet  = "oc.session.get"
+	AckTaskOCSessionList = "oc.session.list"
+	AckTaskOCStatusGet   = "oc.status.get"
+	AckTaskOCAbort       = "oc.abort"
+	AckTaskAgentMdSet    = "agent.md.set"
+	AckTaskAgentMdCheck  = "agent.md.check"
+)
+
+// Center → Eye command frame types (unchanged by the migration).
+const (
 	FrameWelcome      = "welcome"
 	FrameSendMessage  = "send.message"
 	FrameAbort        = "abort"
@@ -118,9 +146,332 @@ const (
 	FrameOCStatusGet  = "oc.status.get"
 	FrameOCSessionLst = "oc.session.list"
 	FrameOCAbort      = "oc.abort"
+	// FrameError is the Center → Eye error command payload type (also used as
+	// the fallback error reply for malformed inbound messages).
+	FrameError = "error"
 )
 
-// Envelope is the outer JSON object for every frame.
+// Old EYE → Center frame types that the unified envelope superseded are gone;
+// Center rejects any frame that still uses them (see wsserver.readLoop).
+
+// EventEnvelope is the unified EYE → Center message
+// {time, host, agentType, sessionID, sessionName, event{type, detail, status}}.
+// time/host/agentType/event.type/event.detail are required; Center rejects a
+// frame missing any of them.
+type EventEnvelope struct {
+	Time        int64  `json:"time"`
+	Host        string `json:"host"`
+	AgentType   string `json:"agentType"`
+	SessionID   string `json:"sessionID,omitempty"`
+	SessionName string `json:"sessionName,omitempty"`
+	Event       Event  `json:"event"`
+}
+
+// Event is the inner {type, detail, status} of the unified envelope.
+type Event struct {
+	Type   string          `json:"type"`
+	Detail json.RawMessage `json:"detail"`
+	Status string          `json:"status,omitempty"`
+}
+
+// Valid reports whether the envelope satisfies the required-field contract:
+// time/host/agentType/event.type/event.detail all non-empty (see §2). Event
+// type must be one of the 19 known types.
+func (env EventEnvelope) Valid() bool {
+	if env.Time <= 0 || env.Host == "" || env.AgentType == "" {
+		return false
+	}
+	if env.Event.Type == "" {
+		return false
+	}
+	if len(env.Event.Detail) == 0 || string(env.Event.Detail) == "null" {
+		return false
+	}
+	return true
+}
+
+// AcceptedEventType reports whether t is one of the 19 unified event types.
+func AcceptedEventType(t string) bool {
+	switch t {
+	case EventRegister, EventHeartbeat, EventUnregister,
+		EventUserTextInput, EventUserCommand, EventAgentTextOutput, EventAgentToolCall,
+		EventSessionStop, EventSessionIdle, EventSessionAbort, EventSessionDeleted,
+		EventSystemNotice, EventWaitingDecision, EventBossQuiet, EventBossStop,
+		EventBossProgress, EventAck, EventDebug, EventError:
+		return true
+	default:
+		return false
+	}
+}
+
+// DetailObject decodes event.detail into the structured Detail map.
+func (e Event) DetailObject() (Detail, error) {
+	out := make(Detail)
+	if len(e.Detail) == 0 {
+		return out, nil
+	}
+	if err := json.Unmarshal(e.Detail, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Detail carries the per-type structured payload. See the unification doc for
+// the exact field contract; fields not modeled here still ride along inside
+// event.detail as raw JSON.
+type Detail map[string]json.RawMessage
+
+// Parse unmarshals detail into out (json.Unmarshal semantics; nil-safe).
+func (d Detail) Parse(out any) error {
+	if len(d) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, out)
+}
+
+// Str returns the string value of a detail field ("" when absent).
+func (d Detail) Str(key string) string {
+	raw, ok := d[key]
+	if !ok {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	return ""
+}
+
+// Int returns the int value of a detail field (0 when absent).
+func (d Detail) Int(key string) int {
+	raw, ok := d[key]
+	if !ok {
+		return 0
+	}
+	var n int
+	if json.Unmarshal(raw, &n) == nil {
+		return n
+	}
+	return 0
+}
+
+// Int64 returns the int64 value of a detail field (0 when absent).
+func (d Detail) Int64(key string) int64 {
+	raw, ok := d[key]
+	if !ok {
+		return 0
+	}
+	var n int64
+	if json.Unmarshal(raw, &n) == nil {
+		return n
+	}
+	return 0
+}
+
+// Bool returns the bool value of a detail field (false when absent).
+func (d Detail) Bool(key string) bool {
+	raw, ok := d[key]
+	if !ok {
+		return false
+	}
+	var b bool
+	if json.Unmarshal(raw, &b) == nil {
+		return b
+	}
+	return false
+}
+
+// RegisterDetail is the `register` event detail (connection layer).
+type RegisterDetail struct {
+	Name            string       `json:"name"`
+	EyeInstanceID   string       `json:"eyeInstanceID"`
+	EyeID           EyeID        `json:"eyeID"`
+	GroupingMode    GroupingMode `json:"groupingMode"`
+	EyeStartedAtMs  int64        `json:"eyeStartedAtMs"`
+	Version         string       `json:"version"`
+	Abilities       []string     `json:"abilities,omitempty"`
+	Token           string       `json:"token,omitempty"`
+	Directory       string       `json:"directory,omitempty"`
+	Project         string       `json:"project,omitempty"`
+	Worktree        string       `json:"worktree,omitempty"`
+	ServerURL       string       `json:"serverUrl,omitempty"`
+	EyePID          int          `json:"eyePID,omitempty"`
+	OpenCodeVersion string       `json:"opencodeVersion,omitempty"`
+	Nonce           string       `json:"nonce,omitempty"`
+	EyeProcessId    int          `json:"eyeProcessId,omitempty"`
+	ParentProcessId int          `json:"parentProcessId,omitempty"`
+	StartedAtUnixMs int64        `json:"startedAtUnixMs,omitempty"`
+	AgentProcessPID *int         `json:"agentProcessPID,omitempty"`
+}
+
+// HeartbeatDetail is the empty `heartbeat` event detail.
+type HeartbeatDetail struct{}
+
+// UnregisterDetail is the `unregister` event detail.
+type UnregisterDetail struct {
+	Reason string `json:"reason,omitempty"`
+}
+
+// ActiveTextDetail is the `agent_text_output` event detail.
+type ActiveTextDetail struct {
+	Model     string `json:"model,omitempty"`
+	Directory string `json:"directory,omitempty"`
+}
+
+// ActiveToolDetail is the `agent_tool_call` event detail.
+type ActiveToolDetail struct {
+	ToolName  string `json:"toolName,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Directory string `json:"directory,omitempty"`
+}
+
+// UserTextInputDetail is the `user_text_input` event detail.
+type UserTextInputDetail struct {
+	Model     string   `json:"model,omitempty"`
+	Directory string   `json:"directory,omitempty"`
+	Ancestors []string `json:"ancestors,omitempty"`
+}
+
+// CommandDetail is the `user_command` event detail.
+type CommandDetail struct {
+	Command   string   `json:"command"`
+	Args      []string `json:"args,omitempty"`
+	Directory string   `json:"directory,omitempty"`
+	Ancestors []string `json:"ancestors,omitempty"`
+}
+
+// SessionStopDetail is the `session_stop` event detail (the other lifecycle
+// events share the same shape). The sessionID lives on the envelope.
+type SessionStopDetail struct {
+	Directory string `json:"directory,omitempty"`
+}
+
+// AbortDetail is the `session_abort` event detail.
+type AbortDetail struct {
+	Directory string `json:"directory,omitempty"`
+}
+
+// IdleDetail is the `session_idle` event detail.
+type IdleDetail struct {
+	Directory string `json:"directory,omitempty"`
+}
+
+// DeletedDetail is the `session_deleted` event detail.
+type DeletedDetail struct {
+	Directory string `json:"directory,omitempty"`
+}
+
+// SystemNoticeDetail is the `system_notice` event detail. Notice is a bounded
+// free-text summary; other free-form fields may ride along in detail.
+type SystemNoticeDetail struct {
+	Notice    string `json:"notice,omitempty"`
+	Directory string `json:"directory,omitempty"`
+}
+
+// WaitingDecisionDetail is the `waiting_decision` event detail.
+type WaitingDecisionDetail struct {
+	Type      string `json:"decisionType,omitempty"`
+	Skippable bool   `json:"skippable,omitempty"`
+	Directory string `json:"directory,omitempty"`
+}
+
+// BossQuietDetail is the `boss_quiet` event detail (minutes 1–1440).
+type BossQuietDetail struct {
+	Minutes   int    `json:"minutes"`
+	Directory string `json:"directory,omitempty"`
+}
+
+// BossStopDetail is the `boss_stop` event detail. requestID is the UUID the
+// EYE generated for this stop request; Center echoes it back in the ack.
+type BossStopDetail struct {
+	RequestID string `json:"requestID"`
+	Directory string `json:"directory,omitempty"`
+	Worktree  string `json:"worktree,omitempty"`
+}
+
+// BossProgressDetail is the `boss_progress` event detail. Both estimate fields
+// omitted = a skip report; see BossProgressToolPayload.
+type BossProgressDetail struct {
+	ProgressPercent  *int   `json:"progressPercent,omitempty"`
+	RemainingSeconds *int64 `json:"remainingSeconds,omitempty"`
+	Directory        string `json:"directory,omitempty"`
+	Worktree         string `json:"worktree,omitempty"`
+}
+
+// AckDetail is the `ack` event detail (status is required and carried on the
+// envelope event). TaskType mirrors the Center → Eye command type being
+// acknowledged; RequestID mirrors the command's request id.
+type AckDetail struct {
+	TaskType  string `json:"taskType"`
+	RequestID string `json:"requestID"`
+	// Status is the envelope's event.status value (always set for ack).
+	Status    string      `json:"status,omitempty"`
+	Session   *OCSession  `json:"session,omitempty"`
+	Sessions  []OCSession `json:"sessions,omitempty"`
+	StatusObj *OCStatus   `json:"statusObj,omitempty"`
+	// Raw carries task-specific response data (e.g. the agent.md.set/check
+	// written/missing report, or a status value) as unmodeled detail fields.
+	Raw json.RawMessage `json:"-"`
+}
+
+// UnmarshalJSON decodes the ack detail, keeping every unrecognized field in
+// Raw so a response payload that is not part of the ack model still round-trips
+// to the pending-request consumer.
+func (d *AckDetail) UnmarshalJSON(data []byte) error {
+	type ackAlias AckDetail
+	var alias ackAlias
+	if err := json.Unmarshal(data, &alias); err != nil {
+		return err
+	}
+	*d = AckDetail(alias)
+	var rest map[string]json.RawMessage
+	if err := json.Unmarshal(data, &rest); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(rest)
+	if err != nil {
+		return err
+	}
+	d.Raw = raw
+	return nil
+}
+
+// SessionID returns the ack's session id from the response payload (the
+// send.message / abort / agent.md acks echo it), when present.
+func (d AckDetail) SessionID() string {
+	var probe struct {
+		SessionID string `json:"sessionID"`
+	}
+	if len(d.Raw) > 0 && json.Unmarshal(d.Raw, &probe) == nil && probe.SessionID != "" {
+		return probe.SessionID
+	}
+	return ""
+}
+
+// DebugDetail is the `debug` event detail (diagnostic channel, no business
+// status). Detail is the bounded free-text summary (≤500 chars, sanitized).
+type DebugDetail struct {
+	Source     string `json:"source"`
+	Event      string `json:"event"`
+	Kind       string `json:"kind"`
+	Detail     string `json:"detail"`
+	DurationMs int64  `json:"durationMs,omitempty"`
+}
+
+// ErrorDetail is the `error` event detail (status required, failure).
+type ErrorDetail struct {
+	Reason  string `json:"reason"`
+	Message string `json:"message,omitempty"`
+}
+
+// Envelope is the Center → Eye command envelope {type, id, ts, payload} —
+// unchanged by this migration. Commands are welcome, send.message, abort,
+// agent.md.set, agent.md.check, oc.session.get, oc.status.get,
+// oc.session.list, oc.abort.
 type Envelope struct {
 	Type    string          `json:"type"`
 	ID      string          `json:"id,omitempty"`
@@ -128,11 +479,12 @@ type Envelope struct {
 	Payload json.RawMessage `json:"payload"`
 }
 
-// RegisterPayload is sent by Eye on connect.
+// RegisterPayload is built by the eyeregister path from the unified
+// `register` EventEnvelope. Kept as the internal RegistrationPayload / the
+// value stored on the conn (the app's OnRegister contract).
 type RegisterPayload struct {
 	// Token is the shared OpenBoss auth token read from
-	// ~/.openboss/center-token. New-style plugins carry it so Center can
-	// reject old plugins (which never learned the token) at the door.
+	// ~/.openboss/center-token.
 	Token string `json:"token,omitempty"`
 	// Name is the plugin identity the register frame claims. Center's sealed
 	// compatibility policy (pluginpolicy) requires it to exactly equal the
@@ -159,22 +511,20 @@ type RegisterPayload struct {
 	AgentProcessPID *int         `json:"agentProcessPID,omitempty"`
 }
 
-// WelcomePayload is sent by Center in response to register. Reserved
-// for future handshake fields; the legacy Token field was removed when
-// the shared-token auth gate was dropped (the token was only readable
-// by same-host processes anyway, so the gate was decorative).
+// WelcomePayload is sent by Center in response to register. Reserved for
+// future handshake fields.
 type WelcomePayload struct {
 }
-
-// HeartbeatPayload is empty.
-type HeartbeatPayload struct{}
 
 // UnregisterPayload carries an optional reason.
 type UnregisterPayload struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// ActivePayload reports a non-stop message observed by Eye.
+// ActivePayload reports a non-stop message observed by Eye. In the unified
+// protocol it is the demand-side projection of the user_text_input /
+// agent_text_output / agent_tool_call events; kept as the payload type of the
+// app's handleActive path.
 type ActivePayload struct {
 	SessionID   string   `json:"sessionID"`
 	ParentID    string   `json:"parentID,omitempty"`
@@ -186,16 +536,12 @@ type ActivePayload struct {
 	User bool `json:"user,omitempty"`
 	// Tool is true when the AI message contained a tool call. It resets the
 	// reminder count and, unless the tool is an OpenBoss-provided one, revives
-	// a stopped session: a real tool call proves the agent resumed work.
+	// a stopped session.
 	Tool bool `json:"tool,omitempty"`
-	// ToolName is the invoked tool's name, when the eye can report it. Used to
-	// exempt the OpenBoss tools (boss, boss_stop, boss_progress) from reviving
-	// a stopped session — those report on the monitoring itself and must not
-	// count as resumed work.
+	// ToolName is the invoked tool's name, when the eye can report it.
 	ToolName string `json:"toolName,omitempty"`
 	// Model is the session's current model (providerID/modelID) reported by
-	// the eye alongside activity, so Center refreshes it from events instead
-	// of polling the eye for it.
+	// the eye alongside activity.
 	Model string `json:"model,omitempty"`
 }
 
@@ -205,16 +551,13 @@ type StopPayload struct {
 	Directory string `json:"directory,omitempty"`
 }
 
-// AbortEventPayload is reported when a session run is forcibly interrupted
-// (user abort, agent error). Eye only reports the fact; Center decides
-// whether/how to change the session state.
+// AbortEventPayload is reported when a session run is forcibly interrupted.
 type AbortEventPayload struct {
 	SessionID string `json:"sessionID"`
 	Directory string `json:"directory,omitempty"`
 }
 
 // IdleEventPayload is reported when an agent run finishes and waits for input.
-// Eye only reports the fact; Center decides the monitoring consequences.
 type IdleEventPayload struct {
 	SessionID string `json:"sessionID"`
 	Directory string `json:"directory,omitempty"`
@@ -228,14 +571,15 @@ type DeletedEventPayload struct {
 
 // CommandPayload carries user-typed slash-command invocations.
 type CommandPayload struct {
-	SessionID string `json:"sessionID"`
-	Command   string `json:"command"`
-	Args      string `json:"args,omitempty"`
-	Directory string `json:"directory,omitempty"`
+	SessionID string   `json:"sessionID"`
+	Command   string   `json:"command"`
+	Args      string   `json:"args,omitempty"`
+	Directory string   `json:"directory,omitempty"`
+	Ancestors []string `json:"ancestors,omitempty"`
 }
 
-// SessionInfoPayload is event.session_info: the agent-reported session title,
-// forwarded so Center is not forced into a slow per-session lookup.
+// SessionInfoPayload is the session title reported by the eye (unified
+// envelope's sessionName), forwarded so Center can update the sheet name.
 type SessionInfoPayload struct {
 	SessionID string `json:"sessionID"`
 	Title     string `json:"title"`
@@ -257,13 +601,7 @@ type BossStopToolPayload struct {
 
 // BossProgressToolPayload is sent when the boss_progress custom tool is
 // invoked: the agent's own estimate of completion (0..100) and/or of
-// remaining time (seconds). Either field may be omitted: a missing
-// progressPercent means "no percent known" (Center renders countdown-only,
-// no bar), a missing remainingSeconds means "no time estimate" (Center
-// renders the bar without the projected middle band and without a
-// countdown). Both fields omitted signals a "skip" report — Center stores
-// nothing to display but still restarts the periodic progress-reminder
-// anchor clock. Fire-and-forget; the latest values win.
+// remaining time (seconds). Either field may be omitted.
 type BossProgressToolPayload struct {
 	SessionID        string `json:"sessionID"`
 	ProgressPercent  *int   `json:"progressPercent,omitempty"`
@@ -283,7 +621,8 @@ type OCSession struct {
 	Model     string                 `json:"model,omitempty"`
 }
 
-// OCSessionPayload is the response to oc.session.get / oc.session.list.
+// OCSessionPayload is the response to oc.session.get / oc.session.list,
+// produced from the ack detail of those tasks.
 type OCSessionPayload struct {
 	RequestID string      `json:"requestID"`
 	Session   *OCSession  `json:"session,omitempty"`
@@ -293,18 +632,6 @@ type OCSessionPayload struct {
 // OCStatus mirrors GET /session/status.
 type OCStatus struct {
 	Busy map[string]interface{} `json:"busy,omitempty"`
-}
-
-// OCStatusPayload is the response to oc.status.get.
-type OCStatusPayload struct {
-	RequestID string    `json:"requestID"`
-	Status    *OCStatus `json:"status,omitempty"`
-}
-
-// OCAbortedPayload confirms that an abort was executed.
-type OCAbortedPayload struct {
-	SessionID string `json:"sessionID"`
-	RequestID string `json:"requestID"`
 }
 
 // OCRequestGetSession is Center → Eye.
@@ -329,23 +656,9 @@ type OCRequestAbort struct {
 	RequestID string `json:"requestID"`
 }
 
-// RemindPayload is Center → Eye (legacy; superseded by SendMessagePayload).
-type RemindPayload struct {
-	SessionID string `json:"sessionID"`
-	Text      string `json:"text"`
-	RequestID string `json:"requestID"`
-	// SuppressUntil is the unix-seconds cooldown deadline for this session:
-	// the eye must not execute another reminder for the session before this
-	// instant. The eye keeps the latest deadline seen per session and drops
-	// duplicate remind frames inside the window.
-	SuppressUntil int64 `json:"suppressUntil,omitempty"`
-}
-
 // SendMessagePayload is Center → Eye: inject one typed message into a
-// session. The eye only passes content through; it never records or generates
-// it. TaskID is unique per action and echoed back in the ack so Center knows
-// which task (and of which type) was executed. Extend carries type-specific
-// extra fields (e.g. suppressUntil for legacy reminder cooldown).
+// session. TaskID is unique per action and echoed back in the ack so Center
+// knows which task (and of which type) was executed.
 type SendMessagePayload struct {
 	SessionID string         `json:"sessionID"`
 	TaskID    string         `json:"taskID"`
@@ -355,7 +668,7 @@ type SendMessagePayload struct {
 }
 
 // SendMessageAckPayload confirms that Eye accepted and executed the message.
-// TaskID plus Type attribute the receipt to the originating task.
+// Arrives in the unified `ack` event (taskType=send.message).
 type SendMessageAckPayload struct {
 	SessionID     string `json:"sessionID"`
 	TaskID        string `json:"taskID"`
@@ -363,18 +676,14 @@ type SendMessageAckPayload struct {
 	EyeInstanceID string `json:"eyeInstanceID"`
 }
 
-// SystemNoticePayload is Eye → Center (event.system_notice): a system-level
-// notice surfaced in the session (e.g. an error). Notice is a bounded
-// free-text summary.
+// SystemNoticePayload is the `system_notice` event projection used by the app.
 type SystemNoticePayload struct {
 	SessionID string `json:"sessionID"`
 	Notice    string `json:"notice,omitempty"`
 	Directory string `json:"directory,omitempty"`
 }
 
-// AgentMdSetPayload is Center → Eye (agent.md.set): inject/replace the
-// [openboss]:start..end fingerprint block in the agent's AGENTS.md. Content is
-// the bare prompt body; the eye wraps it with the fingerprint markers.
+// AgentMdSetPayload is Center → Eye (agent.md.set).
 type AgentMdSetPayload struct {
 	// Content is the prompt body to place between the fingerprints.
 	Content string `json:"content"`
@@ -392,13 +701,8 @@ type AgentMdSetAckPayload struct {
 	TaskID        string `json:"taskID,omitempty"`
 }
 
-// AgentMdCheckAckPayload reports the state of the agent's AGENTS.md fingerprint
-// block back to Center (agent.md.check.ack). The eye reports facts only:
-// Missing=true when the file or the start fingerprint is absent, Hash is the
-// truncated SHA-256 of the block body on disk. Center decides whether the
-// block drifted from the configured text; the eye never judges mismatch.
-// Content carries the full AGENTS.md file text when the eye could read it,
-// used to render a read-only preview with the fingerprint block highlighted.
+// AgentMdCheckAckPayload reports the state of the agent's AGENTS.md
+// fingerprint block back to Center.
 type AgentMdCheckAckPayload struct {
 	EyeInstanceID string `json:"eyeInstanceID"`
 	Path          string `json:"path"`
@@ -415,9 +719,7 @@ const (
 	WaitingDecisionQuestion      WaitingDecisionType = "question"
 )
 
-// WaitingDecisionPayload is Eye → Center (event.waiting_decision): the
-// session is waiting on a user decision. Skippable is decided by the host
-// (whether the flow can continue without the user acting), not by the user.
+// WaitingDecisionPayload is the `waiting_decision` event projection.
 type WaitingDecisionPayload struct {
 	SessionID string              `json:"sessionID"`
 	Type      WaitingDecisionType `json:"type"`
@@ -425,52 +727,38 @@ type WaitingDecisionPayload struct {
 	Directory string              `json:"directory,omitempty"`
 }
 
-// AbortAckPayload confirms that Eye executed the abort. Same attribution
-// fields as SendMessageAckPayload so a duplicate receipt can be traced to a
-// concrete eye instance.
+// AbortAckPayload confirms that Eye executed the abort (taskType=abort).
 type AbortAckPayload struct {
 	SessionID     string `json:"sessionID"`
 	RequestID     string `json:"requestID"`
 	EyeInstanceID string `json:"eyeInstanceID"`
 }
 
-// BossStopAckPayload confirms that Center applied the stop.
-type BossStopAckPayload struct {
-	SessionID string `json:"sessionID"`
-	RequestID string `json:"requestID"`
-}
-
 // AbortPayload is Center → Eye.
 type AbortPayload struct {
 	SessionID string `json:"sessionID"`
-	// RequestID correlates the AbortAck that comes back with this specific
-	// dispatch. Empty when the sender doesn't expect a receipt.
+	// RequestID correlates the ack that comes back with this dispatch. Empty
+	// when the sender doesn't expect a receipt.
 	RequestID string `json:"requestID,omitempty"`
 }
 
-// ErrorPayload is bidirectional.
+// ErrorPayload is the `error` event projection (bidirectional in spirit; here
+// it is the EYE → Center `error` detail and the Center → EYE error command
+// payload both).
 type ErrorPayload struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Context string `json:"context,omitempty"`
 }
 
-// DebugInfoPayload is the payload of the EYE → Center "debug.info" frame
-// (EYE/Debug.md §4), mirroring the DebugInfoPayload interface in
-// EYE/_source/protocol.ts. Debug data is bounded and sanitized per Debug.md
-// §8: only allow-listed fields, truncated identifiers, bounded detail. Never
-// tokens, credentials, raw prompts/responses, or arbitrary object dumps.
+// DebugInfoPayload is the `debug` event detail projection: source/event/kind
+// plus optional sessionID/requestID/detail/durationMs. Debug data is bounded
+// and sanitized; never tokens, credentials, raw prompts/responses, or
+// arbitrary object dumps.
 type DebugInfoPayload struct {
-	// Source identifies the producer: "plugin" | "translator" | "manager" |
-	// "sub-function:<cap>" | "tool:<name>".
 	Source string `json:"source"`
-	// Event is the machine-readable event name, e.g. "cmd.received" |
-	// "capability.ok" | "capability.error" | "capability.unsupported" |
-	// "route.unsupported" | "transport.status".
-	Event string `json:"event"`
-	// Kind is the capability/event identifier per Debug.md §3, e.g.
-	// "send.prompt".
-	Kind string `json:"kind"`
+	Event  string `json:"event"`
+	Kind   string `json:"kind"`
 	// SessionID is a truncated session identifier (omitted when unknown).
 	SessionID string `json:"sessionID,omitempty"`
 	// RequestID is a truncated request identifier (omitted when unknown).
@@ -482,7 +770,7 @@ type DebugInfoPayload struct {
 	DurationMs int64 `json:"durationMs,omitempty"`
 }
 
-// Now returns the unix-seconds timestamp used in frame envelopes.
+// Now returns the unix-seconds timestamp used in command envelopes.
 func Now() int64 {
 	return time.Now().Unix()
 }

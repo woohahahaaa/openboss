@@ -1,10 +1,10 @@
 // WorkBuddy (MCP) host adapter shell for the shared `boss_progress` core
 // (_source/tools/boss-progress.ts, synced to ./boss-progress.js). The agent
-// proactively reports its own completion estimate; the report is
-// fire-and-forget (FRAME.ToolBossProgress, no ack).
+// proactively reports its own completion estimate; the report is fire-and-
+// forget (unified `boss_progress` event, no ack).
 
-import { FRAME } from "../protocol.js";
-import { BOSS_PROGRESS_DESCRIPTION, buildBossProgressPayload, parseBossProgressArgs, type BossProgressArgs } from "./boss-progress.js";
+import { EVENT, type ProgressDetail } from "../protocol.js";
+import { BOSS_PROGRESS_DESCRIPTION, buildBossProgressDetail, parseBossProgressArgs, type BossProgressArgs } from "./boss-progress.js";
 import type { BossToolContext, BossArgs, McpToolResult, SendFrame } from "./boss.js";
 
 export interface BossProgressToolDefinition {
@@ -38,17 +38,10 @@ export function makeBossProgressTool(send: SendFrame): BossProgressToolDefinitio
       if (!parsed.ok) {
         return { content: [{ type: "text", text: `boss: ${parsed.reason}` }] };
       }
-      const payload = buildBossProgressPayload(
-        ctx.sessionID,
-        parsed.progressPercent,
-        parsed.remainingSeconds,
-        directoryOf(),
-        undefined,
-      );
-      send({
-        type: FRAME.ToolBossProgress,
-        ts: Math.floor(Date.now() / 1000),
-        payload,
+      const detail = buildBossProgressDetail(parsed.progressPercent, parsed.remainingSeconds, directoryOf());
+      send<ProgressDetail>({
+        sessionID: ctx.sessionID,
+        event: { type: EVENT.BossProgress, detail },
       });
       const text = parsed.skipped
         ? "boss: progress tracking skipped (quick project)"

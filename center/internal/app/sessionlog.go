@@ -66,14 +66,19 @@ func sessionLogEntryFromDebug(e debuglog.DebugEvent, state string) (sessionTestL
 }
 
 // sessionLogAction is the 语义转发表: debug event (kind/type/event) → the
-// (origin, action label) pair shown in the session log.
+// (origin, action label) pair shown in the session log. 会话日志动作列文案
+// 保持原有中文语义；type → label 映射改用新的统一信封 type 名。
 func sessionLogAction(e debuglog.DebugEvent) (origin, action string, ok bool) {
 	switch e.Kind {
 	case debuglog.KindFrame:
 		switch e.Type {
-		case debuglog.TypeSessionActiveUser:
+		case debuglog.TypeUserTextInput:
 			return "Session", "用户输入文字", true
-		case debuglog.TypeSessionActiveTool:
+		case debuglog.TypeUserCommand:
+			return "Session", "用户输入命令", true
+		case debuglog.TypeAgentTextOutput:
+			return "Session", "Agent 输出文字", true
+		case debuglog.TypeAgentToolCall:
 			return "Session", "Agent 调用工具", true
 		case debuglog.TypeSessionStop:
 			return "Session", "Session 停止", true
@@ -83,10 +88,6 @@ func sessionLogAction(e debuglog.DebugEvent) (origin, action string, ok bool) {
 			return "Session", "Session 等待输入", true
 		case debuglog.TypeSessionDeleted:
 			return "Session", "Session 被删除", true
-		case debuglog.TypeSessionCommand:
-			return "Session", "用户输入命令", true
-		case debuglog.TypeSessionInfo:
-			return "Session", "Session 信息更新", true
 		case debuglog.TypeSessionNotice:
 			return "Session", "收到系统提示", true
 		case debuglog.TypeSessionWaitingDecision:
@@ -95,6 +96,12 @@ func sessionLogAction(e debuglog.DebugEvent) (origin, action string, ok bool) {
 			return "Session", "调用工具 boss", true
 		case debuglog.TypeToolBossStop:
 			return "Session", "调用工具 boss_stop", true
+		case debuglog.TypeToolBossProgress:
+			return "Session", "调用工具 boss_progress", true
+		case debuglog.TypeAck:
+			return "Session", "回执确认", true
+		case debuglog.TypeError:
+			return "Session", "错误上报", true
 		case debuglog.TypeDebugInfo:
 			return "Session", "调试说明", true
 		// Connection-level frames carry no session and never appear in the
@@ -102,14 +109,6 @@ func sessionLogAction(e debuglog.DebugEvent) (origin, action string, ok bool) {
 		// leak connection noise into the session view.
 		case debuglog.TypeFrameHeartbeat, debuglog.TypeFrameRegister, debuglog.TypeFrameUnregister,
 			debuglog.TypeConnOpen, debuglog.TypeConnClosed, debuglog.TypeVersionGate, debuglog.TypeGateDenial:
-			return "", "", false
-		}
-		// event.active frames without user/tool flags (e.g. the companion
-		// frame every slash command emits, events.ts) carry no distinct
-		// session fact — the command/user/tool rows already cover the real
-		// action. Suppress them in the session view so one action renders as
-		// one row; the debug console keeps them.
-		if e.Event == "event.active" {
 			return "", "", false
 		}
 		// Unmapped frames (e.g. capability error frames echoed by eyes) show

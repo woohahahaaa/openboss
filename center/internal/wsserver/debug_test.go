@@ -35,13 +35,11 @@ func TestDebugCapture_inboundFrameObservedBeforeSelectionGate(t *testing.T) {
 		t.Fatal("selection failed")
 	}
 
-	// b2 is NOT the selected process: business logic ignores this frame, but
+// b2 is NOT the selected process: business logic ignores this frame, but
 	// the capture at the top of dispatch must still observe it.
-	if err := wsB.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameEventActive,
-		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.ActivePayload{SessionID: "S2", Tool: true}),
-	}); err != nil {
+	env := eventEnvelope("opencode", "test-host", protocol.EventAgentToolCall, protocol.ActiveToolDetail{ToolName: "bash"})
+	env.SessionID = "S2"
+	if err := wsB.WriteJSON(env); err != nil {
 		t.Fatal(err)
 	}
 	var ev debuglog.DebugEvent
@@ -54,11 +52,11 @@ func TestDebugCapture_inboundFrameObservedBeforeSelectionGate(t *testing.T) {
 		}
 		return false
 	}, "inbound frame capture from unselected conn")
-	if ev.Kind != debuglog.KindFrame || ev.Direction != debuglog.DirIn || ev.Event != protocol.FrameEventActive {
+	if ev.Kind != debuglog.KindFrame || ev.Direction != debuglog.DirIn || ev.Event != protocol.EventAgentToolCall {
 		t.Fatalf("ev = %+v", ev)
 	}
-	if ev.Type != debuglog.TypeSessionActiveTool {
-		t.Fatalf("ev.Type = %q, want %q", ev.Type, debuglog.TypeSessionActiveTool)
+	if ev.Type != debuglog.TypeAgentToolCall {
+		t.Fatalf("ev.Type = %q, want %q", ev.Type, debuglog.TypeAgentToolCall)
 	}
 	if ev.EyeID != "b2" || ev.Agent != "opencode" {
 		t.Fatalf("conn identity = %+v, want b2/opencode", ev)
@@ -77,11 +75,9 @@ func TestDebugCapture_commandOutAndReceipt(t *testing.T) {
 		t.Fatal("selection failed")
 	}
 
-	if err := wsA.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameEventActive,
-		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.ActivePayload{SessionID: "S1"}),
-	}); err != nil {
+	env := eventEnvelope("opencode", "test-host", protocol.EventAgentTextOutput, protocol.ActiveTextDetail{})
+	env.SessionID = "S1"
+	if err := wsA.WriteJSON(env); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return s.getPairedEye("S1") != nil }, "paired eye established")
@@ -108,12 +104,14 @@ func TestDebugCapture_commandOutAndReceipt(t *testing.T) {
 		t.Fatalf("cmd = %+v, want type %q with semantic detail", cmd, debuglog.TypeCmdSendMessage)
 	}
 
-	if err := wsA.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameSendMessageAck,
-		TS:      protocol.Now(),
-		ID:      "req-1",
-		Payload: mustMarshal(protocol.SendMessageAckPayload{SessionID: "S1", TaskID: "req-1", Type: "reminder", EyeInstanceID: "b1"}),
-	}); err != nil {
+	if err := wsA.WriteJSON(eventEnvelope("opencode", "test-host", protocol.EventAck, map[string]any{
+		"taskType":     protocol.AckTaskSendMessage,
+		"requestID":    "req-1",
+		"sessionID":    "S1",
+		"taskID":       "req-1",
+		"type":         "reminder",
+		"eyeInstanceID": "b1",
+	})); err != nil {
 		t.Fatal(err)
 	}
 	var res debuglog.DebugEvent
@@ -164,11 +162,7 @@ func TestDebugCapture_routeNotFound(t *testing.T) {
 func TestDebugCapture_debugInfoFrame(t *testing.T) {
 	s := New(Config{DebugLog: debuglog.New("")})
 	wsA := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"})
-	if err := wsA.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameDebugInfo,
-		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.DebugInfoPayload{Source: "manager", Event: "capability.ok", Kind: "send.message", SessionID: "S9"}),
-	}); err != nil {
+	if err := wsA.WriteJSON(eventEnvelope("opencode", "test-host", protocol.EventDebug, protocol.DebugInfoPayload{Source: "manager", Event: "capability.ok", Kind: "send.message", SessionID: "S9"})); err != nil {
 		t.Fatal(err)
 	}
 	var ev debuglog.DebugEvent

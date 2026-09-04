@@ -1,9 +1,11 @@
 // MCP stdio server tests: the JSON-RPC handshake, tools/list, and the
-// boss / boss_stop tool calls wired to the manager's send/request surfaces.
+// boss tool calls wired to the manager's send/request surfaces. Every wire
+// send is a unified envelope input (event.type/detail); boss_stop correlates
+// through the unified ack envelope.
 
 import { describe, expect, test } from "bun:test";
 import { PassThrough } from "node:stream";
-import { FRAME, type Envelope, type FrameType } from "./protocol.ts";
+import { EVENT, type AckDetail, type UnifiedEnvelope, type UnifiedEnvelopeInput } from "./protocol.ts";
 import { startMcpServer } from "./mcp.ts";
 import { makeStopSuppressor } from "./stop-suppressor.ts";
 
@@ -13,22 +15,37 @@ interface McpHarness {
   lines(): Promise<string[]>;
 }
 
-function makeHarness(opts: { request?: (env: Envelope, responseType: FrameType) => Promise<Envelope> } = {}): {
+type RequestFn = (
+  env: UnifiedEnvelopeInput & { event: { detail: { requestID: string } } },
+  options?: { taskType?: string; timeoutMs?: number },
+) => Promise<UnifiedEnvelope<AckDetail>>;
+
+function ackFor(env: ResponseEnv, taskType: string): UnifiedEnvelope<AckDetail> {
+  return {
+    time: 0,
+    host: "host-test",
+    agentType: "workbuddy",
+    event: {
+      type: "ack",
+      status: "success",
+      detail: { taskType, requestID: env.event.detail.requestID },
+    },
+  };
+}
+
+type ResponseEnv = { event: { detail: { requestID: string } } };
+
+function makeHarness(opts: { request?: RequestFn } = {}): {
   harness: McpHarness;
-  sent: Array<{ type: string; payload: Record<string, unknown> }>;
+  sent: Array<Record<string, unknown>>;
 } {
-  const sent: Array<{ type: string; payload: Record<string, unknown> }> = [];
+  const sent: Array<Record<string, unknown>> = [];
   const stdin = new PassThrough();
   const stdout = new PassThrough();
-  const request = opts.request ?? (async (env: Envelope) => ({
-    type: FRAME.BossStopAck,
-    id: env.id,
-    ts: 0,
-    payload: {},
-  }));
+  const request = opts.request ?? (async (env: ResponseEnv) => ackFor(env, "boss_stop"));
   const server = startMcpServer({
-    send: (env: Envelope) => {
-      sent.push({ type: String(env.type), payload: env.payload as Record<string, unknown> });
+    send: (env) => {
+      sent.push(env as unknown as Record<string, unknown>);
       return true;
     },
     request: request as never,
@@ -94,13 +111,13 @@ describe("MCP handshake", () => {
 });
 
 describe("MCP tool calls", () => {
-  test("boss forwards FRAME.ToolBoss with the parsed minutes", async () => {
+  test("boss forwards boss_quiet with the parsed minutes", async () => {
     const { harness, sent } = makeHarness();
     harness.write({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "boss", arguments: { minutes: 30 } } });
     harness.end();
     const lines = await harness.lines();
     expect(sent).toEqual([
-      { type: FRAME.ToolBoss, payload: { sessionID: "run-1", minutes: 30 } },
+      { sessionID: "run-1", event: { type: EVENT.BossQuiet, detail: { minutes: 30 } } },
     ]);
     const result = JSON.parse(lines[0] as string) as { result: { content: Array<{ text: string }> } };
     expect(result.result.content[0].text).toContain("30min");
@@ -115,37 +132,33 @@ describe("MCP tool calls", () => {
     expect(result.result.content[0].text).toContain("[1, 1440]");
   });
 
-  test("boss rejects progress fields under action quiet (mutual exclusion)", async () => {
-    const { harness } = makeHarness();
+  test("boss ignores fields that do not belong to the chosen action (quiet ignores progress)", async () => {
+    const { harness, sent } = makeHarness();
     harness.write({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "boss", arguments: { action: "quiet", minutes: 30, progressPercent: 50 } } });
     harness.end();
     const lines = await harness.lines();
+    expect(sent).toEqual([
+      { sessionID: "run-1", event: { type: EVENT.BossQuiet, detail: { minutes: 30 } } },
+    ]);
     const result = JSON.parse(lines[0] as string) as { result: { content: Array<{ text: string }> } };
-    expect(result.result.content[0].text).toContain('does not accept progress fields');
+    expect(result.result.content[0].text).toContain("30min");
   });
 
-  test("action stop requests an ack from Center, suppresses the session and returns stopped", async () => {
-    const request = async (env: Envelope, responseType: FrameType): Promise<Envelope> => ({
-      type: FRAME.BossStopAck,
-      id: env.id,
-      ts: 0,
-      payload: { sessionID: "run-1" },
-    });
+  test("action stop requests a boss_stop ack, suppresses the session and returns stopped", async () => {
+    const request = async (env: ResponseEnv) => ackFor(env, "boss_stop");
     const { harness } = makeHarness({ request });
     harness.write({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "boss", arguments: { action: "stop" } } });
     harness.end();
     const lines = await harness.lines();
     const result = JSON.parse(lines[0] as string) as { result: { content: Array<{ text: string }> } };
     expect(result.result.content[0].text).toBe("boss: stopped");
-    // The request frame must carry the ToolBossStop type.
-    expect(JSON.stringify(lines)).toContain("boss: stopped");
   });
 
   test("action stop surfaces Center's failure instead of faking success", async () => {
-    const request = async (): Promise<Envelope> => {
+    const request = async (): Promise<UnifiedEnvelope<AckDetail>> => {
       throw new Error("socket is not open");
     };
-    const { harness } = makeHarness({ request });
+    const { harness } = makeHarness({ request: request as RequestFn });
     harness.write({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "boss", arguments: { action: "stop" } } });
     harness.end();
     const lines = await harness.lines();

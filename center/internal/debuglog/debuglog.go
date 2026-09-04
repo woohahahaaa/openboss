@@ -118,37 +118,44 @@ type DebugEvent struct {
 
 // Type values for DebugEvent.Type. Each is a stable, machine-readable
 // semantic event type assigned at the capture site (never parsed from a
-// payload). The debug console filter consumes this closed set.
+// payload). For inbound EYE frames the value IS the unified EYE → Center
+// event type string (register, user_text_input, agent_tool_call, …). The
+// debug console filter consumes this closed set.
 const (
-	// Protocol class
-	TypeSessionActiveUser      = "session.active.user"
-	TypeSessionActiveTool      = "session.active.tool"
-	TypeSessionStop            = "session.stop"
-	TypeSessionAbort           = "session.abort"
-	TypeSessionIdle            = "session.idle"
-	TypeSessionDeleted         = "session.deleted"
-	TypeSessionCommand         = "session.command"
-	TypeSessionInfo            = "session.info"
-	TypeSessionNotice          = "session.notice"
-	TypeSessionWaitingDecision = "session.waiting_decision"
-	TypeFrameHeartbeat         = "frame.heartbeat"
-	TypeFrameRegister          = "frame.register"
-	TypeFrameUnregister        = "frame.unregister"
-	TypeCmdSendMessage         = "cmd.send_message"
-	TypeCmdAbort               = "cmd.abort"
-	TypeCmdOCSessionGet        = "cmd.oc_session_get"
-	TypeResultOk               = "result.ok"
-	TypeResultError            = "result.error"
-	TypeResultTimeout          = "result.timeout"
-	TypeResultNotFound         = "result.not_found"
-	TypeResultSkipped          = "result.skipped"
-	TypeDebugInfo              = "debug.info"
-	TypeVersionGate            = "version_gate"
-	TypeToolBoss               = "tool.boss"
-	TypeToolBossStop           = "tool.boss_stop"
-	TypeConnOpen               = "conn.open"
-	TypeConnClosed             = "conn.closed"
-	TypeGateDenial             = "gate.denial"
+	// Inbound protocol frames — the unified EYE → Center event types (19).
+	TypeFrameRegister          = "register"
+	TypeFrameHeartbeat         = "heartbeat"
+	TypeFrameUnregister        = "unregister"
+	TypeUserTextInput          = "user_text_input"
+	TypeUserCommand            = "user_command"
+	TypeAgentTextOutput        = "agent_text_output"
+	TypeAgentToolCall          = "agent_tool_call"
+	TypeSessionStop            = "session_stop"
+	TypeSessionIdle            = "session_idle"
+	TypeSessionAbort           = "session_abort"
+	TypeSessionDeleted         = "session_deleted"
+	TypeSessionNotice          = "system_notice"
+	TypeSessionWaitingDecision = "waiting_decision"
+	TypeToolBoss               = "boss_quiet"
+	TypeToolBossStop           = "boss_stop"
+	TypeToolBossProgress       = "boss_progress"
+	TypeAck                    = "ack"
+	TypeDebugInfo              = "debug"
+	TypeError                  = "error"
+
+	// Outbound commands / results / diagnostics (Center-side semantics).
+	TypeCmdSendMessage  = "cmd.send_message"
+	TypeCmdAbort        = "cmd.abort"
+	TypeCmdOCSessionGet = "cmd.oc_session_get"
+	TypeResultOk        = "result.ok"
+	TypeResultError     = "result.error"
+	TypeResultTimeout   = "result.timeout"
+	TypeResultNotFound  = "result.not_found"
+	TypeResultSkipped   = "result.skipped"
+	TypeVersionGate     = "version_gate"
+	TypeConnOpen        = "conn.open"
+	TypeConnClosed      = "conn.closed"
+	TypeGateDenial      = "gate.denial"
 
 	// Watchdog class — see AppendDecision below.
 	TypeWatchdogPoll     = "watchdog.poll"

@@ -2,6 +2,7 @@ package wsserver
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -28,12 +29,13 @@ func TestSendToPairedEyeRequestWaitsForMessageAck(t *testing.T) {
 		t.Fatalf("reminder = %+v", remind)
 	}
 	expectSilence(t, other, "non-paired eye")
-	if err := pairedEye.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameSendMessageAck,
-		ID:      remind.ID,
-		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.SendMessageAckPayload{SessionID: "S1", TaskID: "req-1", Type: "reminder"}),
-	}); err != nil {
+	if err := pairedEye.WriteJSON(eventEnvelope("opencode", "test-host", protocol.EventAck, map[string]any{
+		"taskType":  protocol.AckTaskSendMessage,
+		"requestID": remind.ID,
+		"sessionID": "S1",
+		"taskID":    "req-1",
+		"type":      "reminder",
+	})); err != nil {
 		t.Fatalf("ack: %v", err)
 	}
 	if err := <-result; err != nil {
@@ -54,12 +56,11 @@ func TestSendToPairedEyeRequestReturnsCorrelatedEyeError(t *testing.T) {
 		result <- err
 	}()
 	remind := readFrame(t, pairedEye, "reminder")
-	if err := pairedEye.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameError,
-		ID:      remind.ID,
-		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.ErrorPayload{Code: "oc.prompt_async_failed", Message: "rejected"}),
-	}); err != nil {
+	if err := pairedEye.WriteJSON(eventEnvelope("opencode", "test-host", protocol.EventError, map[string]any{
+		"reason":    "oc.prompt_async_failed",
+		"message":   "rejected",
+		"requestID": remind.ID,
+	})); err != nil {
 		t.Fatalf("error: %v", err)
 	}
 	err := <-result
@@ -129,12 +130,12 @@ func TestErrorFrameOnSessionScopedRequestPassesSessionIDToOnError(t *testing.T) 
 		_, _ = s.SendToPairedEyeRequest(context.Background(), "S1", "req-err", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", TaskID: "req-err", Type: "test", Content: "hi"})
 	}()
 	remind := readFrame(t, pairedEye, "send.message")
-	if err := pairedEye.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameError,
-		ID:      remind.ID,
-		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.ErrorPayload{Code: "capability.unsupported", Message: "ChatGPT 不支持推送消息到session", Context: "capability send.message is not supported by this host"}),
-	}); err != nil {
+	if err := pairedEye.WriteJSON(eventEnvelope("opencode", "test-host", protocol.EventError, map[string]any{
+		"reason":    "capability.unsupported",
+		"message":   "ChatGPT 不支持推送消息到session",
+		"context":   "capability send.message is not supported by this host",
+		"requestID": remind.ID,
+	})); err != nil {
 		t.Fatalf("error frame: %v", err)
 	}
 
@@ -172,12 +173,11 @@ func TestErrorFrameWithoutPendingRequestFallsBackToContext(t *testing.T) {
 	if !s.SelectProcess("opencode", 10) {
 		t.Fatal("selection failed")
 	}
-	if err := eye.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameError,
-		ID:      "no-pending-id",
-		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.ErrorPayload{Code: "capability.error", Message: "boom", Context: "capability oc.session.get failed"}),
-	}); err != nil {
+	if err := eye.WriteJSON(eventEnvelope("opencode", "test-host", protocol.EventError, map[string]any{
+		"reason":  "capability.error",
+		"message": "boom",
+		"context": "capability oc.session.get failed",
+	})); err != nil {
 		t.Fatalf("error frame: %v", err)
 	}
 	select {
@@ -205,19 +205,25 @@ func TestBossStopSendsAckAfterCallback(t *testing.T) {
 	if !s.SelectProcess("opencode", 10) {
 		t.Fatal("selection failed")
 	}
-	if err := pairedEye.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameToolBossStop,
-		ID:      "stop-1",
-		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.BossStopToolPayload{SessionID: "S1"}),
-	}); err != nil {
+	env := eventEnvelope("opencode", "test-host", protocol.EventBossStop, map[string]any{"requestID": "stop-1"})
+	env.SessionID = "S1"
+	if err := pairedEye.WriteJSON(env); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
 	if got := <-called; got != "S1" {
 		t.Fatalf("callback session = %q", got)
 	}
-	ack := readFrame(t, pairedEye, "stop ack")
-	if ack.Type != protocol.FrameBossStopAck || ack.ID != "stop-1" {
+	// boss_stop must receive a unified ack (event.type=ack, status=success,
+	// detail{taskType:boss_stop, requestID echoed}).
+	ack := readEvent(t, pairedEye, "stop ack")
+	if ack.Event.Type != protocol.EventAck || ack.Event.Status != protocol.StatusSuccess {
 		t.Fatalf("ack = %+v", ack)
+	}
+	var d protocol.AckDetail
+	if err := json.Unmarshal(ack.Event.Detail, &d); err != nil {
+		t.Fatalf("decode ack detail: %v", err)
+	}
+	if d.TaskType != protocol.AckTaskBossStop || d.RequestID != "stop-1" {
+		t.Fatalf("ack detail = %+v, want taskType=boss_stop requestID=stop-1", d)
 	}
 }

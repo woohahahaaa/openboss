@@ -2,7 +2,7 @@
 // echo correlation, and the stream line handler's suppress/forward behavior.
 
 import { describe, expect, test } from "bun:test";
-import { FRAME, type Envelope } from "./protocol.ts";
+import { EVENT } from "./protocol.ts";
 import { classifyRunEvent, envelopeFor, handleStreamLine, makeReminderCorrelationTracker } from "./events.ts";
 import { makeStopSuppressor } from "./stop-suppressor.ts";
 
@@ -12,7 +12,7 @@ describe("classifyRunEvent", () => {
   test("a completed run reports idle", () => {
     const action = classifyRunEvent({ type: "run.completed", run_id: "run-1" });
     expect(action).toEqual({ kind: "idle", payload: { sessionID: "run-1" } });
-    expect(action === undefined ? undefined : envelopeFor(action, "/work", 10)?.type).toBe(FRAME.EventIdle);
+    expect(action === undefined ? undefined : envelopeFor(action, "/work")?.event.type).toBe(EVENT.SessionIdle);
   });
 
   test.each(["run.aborted", "run.cancelled"])(
@@ -20,6 +20,7 @@ describe("classifyRunEvent", () => {
     (type) => {
       const action = classifyRunEvent({ type, run_id: "run-1" });
       expect(action).toEqual({ kind: "abort", payload: { sessionID: "run-1" } });
+      expect(action === undefined ? undefined : envelopeFor(action, "/work")?.event.type).toBe(EVENT.SessionAbort);
     },
   );
 
@@ -29,7 +30,7 @@ describe("classifyRunEvent", () => {
       kind: "systemNotice",
       payload: { sessionID: "run-1", notice: "provider auth failed" },
     });
-    expect(action === undefined ? undefined : envelopeFor(action, "/work", 10)?.type).toBe(FRAME.EventSystemNotice);
+    expect(action === undefined ? undefined : envelopeFor(action, "/work")?.event.type).toBe(EVENT.SystemNotice);
   });
 
   test("a run.error without an error detail still reports a system notice", () => {
@@ -52,7 +53,7 @@ describe("classifyRunEvent", () => {
       kind: "waitingDecision",
       payload: { sessionID: "run-1", type: "authorization", skippable: false },
     });
-    expect(action === undefined ? undefined : envelopeFor(action, "/work", 10)?.type).toBe(FRAME.EventWaitingDecision);
+    expect(action === undefined ? undefined : envelopeFor(action, "/work")?.event.type).toBe(EVENT.WaitingDecision);
   });
 
   test("a session.status with a waiting status object reports waiting_decision", () => {
@@ -126,7 +127,7 @@ describe("classifyRunEvent", () => {
       kind: "command",
       payload: { sessionID: "run-1", command: "switch", args: "agent-x", ancestors: ["p1"] },
     });
-    expect(action === undefined ? undefined : envelopeFor(action, "/work", 10)?.type).toBe(FRAME.EventCommand);
+    expect(action === undefined ? undefined : envelopeFor(action, "/work")?.event.type).toBe(EVENT.UserCommand);
     // The same message is never also reported as plain activity.
     expect(action?.kind).not.toBe("active");
   });
@@ -147,6 +148,36 @@ describe("classifyRunEvent", () => {
   test("unknown types are dropped, never forwarded", () => {
     expect(classifyRunEvent({ type: "session.updated", run_id: "run-1" })).toBeUndefined();
     expect(classifyRunEvent({ type: "mystery.event", run_id: "run-1" })).toBeUndefined();
+  });
+});
+
+describe("envelopeFor new-frame mapping", () => {
+  test("maps each action kind to the unified event type and detail", () => {
+    const user = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "hi", model: "openai/gpt-4o" })!;
+    expect(envelopeFor(user, "/w")).toEqual({
+      sessionID: "run-1",
+      event: { type: EVENT.UserTextInput, detail: { model: "openai/gpt-4o", directory: "/w" } },
+    });
+    const tool = classifyRunEvent({ type: "tool.completed", run_id: "run-1", tool: { name: "read_file" } })!;
+    expect(envelopeFor(tool, "/w")).toEqual({
+      sessionID: "run-1",
+      event: { type: EVENT.AgentToolCall, detail: { toolName: "read_file", directory: "/w" } },
+    });
+    const cmd = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "/agents" })!;
+    expect(envelopeFor(cmd, "/w")).toEqual({
+      sessionID: "run-1",
+      event: { type: EVENT.UserCommand, detail: { command: "agents", directory: "/w" } },
+    });
+    const idle = classifyRunEvent({ type: "run.completed", run_id: "run-1" })!;
+    expect(envelopeFor(idle, "/w")).toEqual({
+      sessionID: "run-1",
+      event: { type: EVENT.SessionIdle, detail: { directory: "/w" } },
+    });
+    const wait = classifyRunEvent({ type: "session.status", run_id: "run-1", status: "waiting_for_authorization" })!;
+    expect(envelopeFor(wait, "/w")).toEqual({
+      sessionID: "run-1",
+      event: { type: EVENT.WaitingDecision, detail: { decisionType: "authorize", skippable: false, directory: "/w" } },
+    });
   });
 });
 
@@ -181,15 +212,14 @@ describe("reminder correlation", () => {
 });
 
 describe("handleStreamLine", () => {
+  type Emitted = { sessionID?: string; sessionName?: string; event: { type: string; detail: Record<string, unknown> } };
   function harness() {
-    const sent: Array<{ env: Envelope }> = [];
-    const emitted: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const emitted: Emitted[] = [];
     const suppressor = makeStopSuppressor();
     const tracker = makeReminderCorrelationTracker(() => 0);
     const ctx = {
-      emit: (env: Envelope) => {
-        emitted.push({ type: String(env.type), payload: env.payload as Record<string, unknown> });
-        sent.push({ env });
+      emit: (env: Emitted) => {
+        emitted.push(env);
         return true;
       },
       suppressor,
@@ -200,11 +230,11 @@ describe("handleStreamLine", () => {
     return { ctx, emitted, tracker };
   }
 
-  test("forwards a user message as event.active with user:true and directory", async () => {
+  test("forwards a user message as user_text_input with directory", async () => {
     const h = harness();
     await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "hi" }), h.ctx);
     expect(h.emitted).toEqual([
-      { type: FRAME.EventActive, payload: { sessionID: "run-1", user: true, directory: "/work" } },
+      { sessionID: "run-1", event: { type: EVENT.UserTextInput, detail: { directory: "/work" } } },
     ]);
   });
 
@@ -220,7 +250,7 @@ describe("handleStreamLine", () => {
     await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "boss_stop" }), h.ctx);
     await handleStreamLine(JSON.stringify({ type: "message.assistant", run_id: "run-1" }), h.ctx);
     expect(h.emitted).toHaveLength(1);
-    expect(h.emitted[0].type).toBe(FRAME.EventStop);
+    expect(h.emitted[0].event.type).toBe(EVENT.SessionStop);
   });
 
   test("a genuine new user message revives a stopped session", async () => {
@@ -230,8 +260,8 @@ describe("handleStreamLine", () => {
     await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", role: "user", text: "continue" }), h.ctx);
     expect(h.ctx.suppressor.isSuppressed("run-1")).toBe(false);
     expect(h.emitted[1]).toEqual({
-      type: FRAME.EventActive,
-      payload: { sessionID: "run-1", user: true, directory: "/work" },
+      sessionID: "run-1",
+      event: { type: EVENT.UserTextInput, detail: { directory: "/work" } },
     });
   });
 
@@ -241,16 +271,16 @@ describe("handleStreamLine", () => {
     expect(h.emitted).toEqual([]);
   });
 
-  test("a run.error is forwarded as event.system_notice without suppressing the session", async () => {
+  test("a run.error is forwarded as system_notice without suppressing the session", async () => {
     const h = harness();
     await handleStreamLine(JSON.stringify({ type: "run.error", run_id: "run-1", error: "api down" }), h.ctx);
     expect(h.emitted).toEqual([
-      { type: FRAME.EventSystemNotice, payload: { sessionID: "run-1", notice: "api down", directory: "/work" } },
+      { sessionID: "run-1", event: { type: EVENT.SystemNotice, detail: { notice: "api down", directory: "/work" } } },
     ]);
     expect(h.ctx.suppressor.isSuppressed("run-1")).toBe(false);
   });
 
-  test("a waiting session.status is forwarded as event.waiting_decision", async () => {
+  test("a waiting session.status is forwarded as waiting_decision", async () => {
     const h = harness();
     await handleStreamLine(
       JSON.stringify({ type: "session.status", run_id: "run-1", status: "waiting_for_authorization" }),
@@ -258,17 +288,17 @@ describe("handleStreamLine", () => {
     );
     expect(h.emitted).toEqual([
       {
-        type: FRAME.EventWaitingDecision,
-        payload: { sessionID: "run-1", type: "authorization", skippable: false, directory: "/work" },
+        sessionID: "run-1",
+        event: { type: EVENT.WaitingDecision, detail: { decisionType: "authorize", skippable: false, directory: "/work" } },
       },
     ]);
   });
 
-  test("a non-boss slash command is forwarded as event.command", async () => {
+  test("a non-boss slash command is forwarded as user_command", async () => {
     const h = harness();
     await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "/agents" }), h.ctx);
     expect(h.emitted).toEqual([
-      { type: FRAME.EventCommand, payload: { sessionID: "run-1", command: "agents", directory: "/work" } },
+      { sessionID: "run-1", event: { type: EVENT.UserCommand, detail: { command: "agents", directory: "/work" } } },
     ]);
   });
 
@@ -281,7 +311,7 @@ describe("handleStreamLine", () => {
     };
     await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "hi" }), h.ctx);
     expect(h.emitted).toEqual([
-      { type: FRAME.EventActive, payload: { sessionID: "run-1", user: true, model: "openai/gpt-4o", directory: "/work" } },
+      { sessionID: "run-1", event: { type: EVENT.UserTextInput, detail: { model: "openai/gpt-4o", directory: "/work" } } },
     ]);
     // The callback fires per reported activity; assistant events are dropped
     // before the model-resolution path.
@@ -301,7 +331,7 @@ describe("handleStreamLine", () => {
       h.ctx,
     );
     expect(h.emitted).toEqual([
-      { type: FRAME.EventActive, payload: { sessionID: "run-1", user: true, model: "openai/gpt-4o", directory: "/work" } },
+      { sessionID: "run-1", event: { type: EVENT.UserTextInput, detail: { model: "openai/gpt-4o", directory: "/work" } } },
     ]);
     expect(called).toBe(false);
   });

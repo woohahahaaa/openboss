@@ -11,6 +11,7 @@ package wsserver
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/woohahahaaa/wogo/center/internal/debuglog"
@@ -116,29 +117,31 @@ func resultType(result string) string {
 	}
 }
 
-// captureInbound records an inbound frame observation at the very top of
-// dispatch, before any selection gate or business handling, so unselected and
-// unmonitored connections are observable when capture is enabled (Debug.md
-// §4/§7). debug.info frames are recorded as kind "debug_info" with the
-// payload's own event name; every other frame is a kind "frame" event named
-// by its protocol type.
-func (s *Server) captureInbound(c *conn, env protocol.Envelope) {
+// captureInbound records an inbound unified envelope observation at the very
+// top of dispatch, before any selection gate or business handling, so
+// unselected and unmonitored connections are observable when capture is
+// enabled (Debug.md §4/§7). The `debug` event is recorded as kind
+// "debug_info" with the payload's own event name; every other event is a kind
+// "frame" event typed by its unified event.type. DebugEvent.Type is the new
+// 19-type string (user_text_input, agent_tool_call, …).
+func (s *Server) captureInbound(c *conn, env protocol.EventEnvelope) {
 	if s.cfg.DebugLog == nil {
 		return
 	}
 	e := debuglog.DebugEvent{
-		TS:        time.Now().UnixMilli(),
+		TS:        env.Time,
 		Direction: debuglog.DirIn,
 		Agent:     connAgent(c),
 		EyeID:     connEyeID(c),
-		HostID:    connHostID(c),
-		Event:     env.Type,
+		HostID:    env.Host,
+		Event:     env.Event.Type,
 	}
-	if env.Type == protocol.FrameDebugInfo {
+	if env.Event.Type == protocol.EventDebug {
 		e.Kind = debuglog.KindDebugInfo
 		e.Type = debuglog.TypeDebugInfo
 		var p protocol.DebugInfoPayload
-		if decode(env, &p) == nil {
+		if d, err := env.Event.DetailObject(); err == nil {
+			_ = d.Parse(&p)
 			if p.Event != "" {
 				e.Event = p.Event
 			}
@@ -148,145 +151,160 @@ func (s *Server) captureInbound(c *conn, env protocol.Envelope) {
 	} else {
 		e.Kind = debuglog.KindFrame
 		e.Type = inboundType(env)
-		e.SessionID = payloadSessionID(env.Payload)
+		e.SessionID = env.SessionID
 		e.Detail = inboundDetail(env)
 	}
 	s.cfg.DebugLog.Append(e)
 }
 
-// inboundType maps a raw inbound frame type to its stable semantic debug
-// event type. event.active is disambiguated by the payload's user/tool flags;
-// unmapped frames carry an empty type.
-func inboundType(env protocol.Envelope) string {
-	if env.Type == protocol.FrameEventActive {
-		var p protocol.ActivePayload
-		if decode(env, &p) == nil {
-			if p.Tool {
-				return debuglog.TypeSessionActiveTool
-			}
-			if p.User {
-				return debuglog.TypeSessionActiveUser
-			}
-		}
-		return ""
-	}
-	switch env.Type {
-	case protocol.FrameHeartbeat:
-		return debuglog.TypeFrameHeartbeat
-	case protocol.FrameRegister:
+// inboundType maps the unified event.type to its stable semantic debug event
+// type. The DebugEvent.Type values here are the new EYE → Center type strings
+// (debuglog mirrors them); unmapped events carry an empty type.
+func inboundType(env protocol.EventEnvelope) string {
+	switch env.Event.Type {
+	case protocol.EventRegister:
 		return debuglog.TypeFrameRegister
-	case protocol.FrameUnregister:
+	case protocol.EventHeartbeat:
+		return debuglog.TypeFrameHeartbeat
+	case protocol.EventUnregister:
 		return debuglog.TypeFrameUnregister
-	case protocol.FrameEventStop:
+	case protocol.EventUserTextInput:
+		return debuglog.TypeUserTextInput
+	case protocol.EventUserCommand:
+		return debuglog.TypeUserCommand
+	case protocol.EventAgentTextOutput:
+		return debuglog.TypeAgentTextOutput
+	case protocol.EventAgentToolCall:
+		return debuglog.TypeAgentToolCall
+	case protocol.EventSessionStop:
 		return debuglog.TypeSessionStop
-	case protocol.FrameEventAbort:
+	case protocol.EventSessionAbort:
 		return debuglog.TypeSessionAbort
-	case protocol.FrameEventIdle:
+	case protocol.EventSessionIdle:
 		return debuglog.TypeSessionIdle
-	case protocol.FrameEventDeleted:
+	case protocol.EventSessionDeleted:
 		return debuglog.TypeSessionDeleted
-	case protocol.FrameEventCommand:
-		return debuglog.TypeSessionCommand
-	case protocol.FrameEventSessionInfo:
-		return debuglog.TypeSessionInfo
-	case protocol.FrameEventSystemNotice:
+	case protocol.EventSystemNotice:
 		return debuglog.TypeSessionNotice
-	case protocol.FrameEventWaitingDecision:
+	case protocol.EventWaitingDecision:
 		return debuglog.TypeSessionWaitingDecision
-	case protocol.FrameToolBoss:
+	case protocol.EventBossQuiet:
 		return debuglog.TypeToolBoss
-	case protocol.FrameToolBossStop:
+	case protocol.EventBossStop:
 		return debuglog.TypeToolBossStop
+	case protocol.EventBossProgress:
+		return debuglog.TypeToolBossProgress
+	case protocol.EventAck:
+		return debuglog.TypeAck
+	case protocol.EventError:
+		return debuglog.TypeError
 	default:
 		return ""
 	}
 }
 
 // inboundDetail renders a short, bounded, semantic description of an inbound
-// frame, derived only from allow-listed payload fields interpolated into fixed
-// templates (Debug.md §8). Raw payloads are never dumped. Everything is
-// re-sanitized and truncated at the debuglog.Append boundary.
-func inboundDetail(env protocol.Envelope) string {
-	switch env.Type {
-	case protocol.FrameHeartbeat:
+// unified envelope, derived only from allow-listed detail fields interpolated
+// into fixed templates (Debug.md §8). Raw payloads are never dumped.
+// Everything is re-sanitized and truncated at the debuglog.Append boundary.
+func inboundDetail(env protocol.EventEnvelope) string {
+	d, err := env.Event.DetailObject()
+	if err != nil {
+		return ""
+	}
+	switch env.Event.Type {
+	case protocol.EventHeartbeat:
 		return "收到心跳，连接保持活跃"
-	case protocol.FrameRegister:
-		var p protocol.RegisterPayload
-		if decode(env, &p) == nil {
+	case protocol.EventRegister:
+		var p protocol.RegisterDetail
+		if d.Parse(&p) == nil {
 			if p.Directory != "" {
-				return fmt.Sprintf("插件 %s 注册成功（版本 %s，目录 %s）", p.Agent, p.Version, p.Directory)
+				return fmt.Sprintf("插件 %s 注册成功（版本 %s，目录 %s）", env.AgentType, p.Version, p.Directory)
 			}
-			return fmt.Sprintf("插件 %s 注册成功（版本 %s）", p.Agent, p.Version)
+			return fmt.Sprintf("插件 %s 注册成功（版本 %s）", env.AgentType, p.Version)
 		}
-	case protocol.FrameUnregister:
-		var p protocol.UnregisterPayload
-		if decode(env, &p) == nil && p.Reason != "" {
+	case protocol.EventUnregister:
+		var p protocol.UnregisterDetail
+		if d.Parse(&p) == nil && p.Reason != "" {
 			return fmt.Sprintf("插件注销连接：%s", p.Reason)
 		}
 		return "插件注销连接"
-	case protocol.FrameEventActive:
-		var p protocol.ActivePayload
-		if decode(env, &p) == nil {
-			if p.Tool {
-				return "会话活跃：正在调用工具"
-			}
-			if p.User {
-				return "会话活跃：用户正在输入"
-			}
-			// Unclassified proactive report (assistant reply, session start…).
-			// Shown in the console only — the session log hides these rows.
-			return "插件主动汇报：会话活跃（未分类）"
-		}
-		return "插件主动汇报：会话活跃（未分类）"
-	case protocol.FrameEventStop:
-		return "收到停止信号，会话已停止"
-	case protocol.FrameEventAbort:
-		return "收到中止信号，会话已中止"
-	case protocol.FrameEventIdle:
-		return "会话进入空闲，等待用户输入"
-	case protocol.FrameEventDeleted:
-		return "会话已删除"
-	case protocol.FrameEventCommand:
-		var p protocol.CommandPayload
-		if decode(env, &p) == nil {
-			if p.Args != "" {
-				return fmt.Sprintf("用户命令：%s %s", p.Command, p.Args)
+	case protocol.EventUserTextInput:
+		return "用户输入文字"
+	case protocol.EventUserCommand:
+		var p protocol.CommandDetail
+		if d.Parse(&p) == nil {
+			if len(p.Args) > 0 {
+				return fmt.Sprintf("用户命令：%s %s", p.Command, strings.Join(p.Args, " "))
 			}
 			return fmt.Sprintf("用户命令：%s", p.Command)
 		}
-	case protocol.FrameEventSessionInfo:
-		var p protocol.SessionInfoPayload
-		if decode(env, &p) == nil {
-			if p.Title != "" {
-				return fmt.Sprintf("会话信息：%s", p.Title)
+	case protocol.EventAgentTextOutput:
+		return "Agent 输出文字"
+	case protocol.EventAgentToolCall:
+		var p protocol.ActiveToolDetail
+		if d.Parse(&p) == nil {
+			if p.ToolName != "" {
+				return fmt.Sprintf("调用工具 %s", p.ToolName)
 			}
-			return "会话信息已更新"
+			return "Agent 调用工具"
 		}
-	case protocol.FrameEventSystemNotice:
-		var p protocol.SystemNoticePayload
-		if decode(env, &p) == nil {
+	case protocol.EventSessionStop:
+		return "收到停止信号，会话已停止"
+	case protocol.EventSessionAbort:
+		return "收到中止信号，会话已中止"
+	case protocol.EventSessionIdle:
+		return "会话进入空闲，等待用户输入"
+	case protocol.EventSessionDeleted:
+		return "会话已删除"
+	case protocol.EventSystemNotice:
+		var p protocol.SystemNoticeDetail
+		if d.Parse(&p) == nil {
 			if p.Notice != "" {
 				return fmt.Sprintf("系统提示：%s", p.Notice)
 			}
 			return "收到系统提示"
 		}
-	case protocol.FrameEventWaitingDecision:
-		var p protocol.WaitingDecisionPayload
-		if decode(env, &p) == nil && p.Skippable {
+	case protocol.EventWaitingDecision:
+		var p protocol.WaitingDecisionDetail
+		if d.Parse(&p) == nil && p.Skippable {
 			return "等待用户决策（可跳过）"
 		}
 		return "等待用户决策"
-	case protocol.FrameToolBoss:
-		var p protocol.BossToolPayload
-		if decode(env, &p) == nil {
+	case protocol.EventBossQuiet:
+		var p protocol.BossQuietDetail
+		if d.Parse(&p) == nil {
 			return fmt.Sprintf("调用 boss 工具：静默阈值 %d 分钟", p.Minutes)
 		}
-	case protocol.FrameToolBossStop:
-		return "调用 boss_stop 工具，停止当前会话"
-	case protocol.FrameError:
-		var p protocol.ErrorPayload
-		if decode(env, &p) == nil {
-			return fmt.Sprintf("%s：%s", p.Code, p.Message)
+	case protocol.EventBossStop:
+		return "调用工具 boss_stop"
+	case protocol.EventBossProgress:
+		var p protocol.BossProgressDetail
+		if d.Parse(&p) == nil {
+			switch {
+			case p.ProgressPercent == nil && p.RemainingSeconds == nil:
+				return "调用工具 boss_progress：skip"
+			case p.ProgressPercent == nil:
+				return fmt.Sprintf("调用工具 boss_progress：剩余 %d 秒", *p.RemainingSeconds)
+			case p.RemainingSeconds == nil:
+				return fmt.Sprintf("调用工具 boss_progress：%d%%", *p.ProgressPercent)
+			default:
+				return fmt.Sprintf("调用工具 boss_progress：%d%% 剩余 %d 秒", *p.ProgressPercent, *p.RemainingSeconds)
+			}
+		}
+	case protocol.EventAck:
+		var p protocol.AckDetail
+		if d.Parse(&p) == nil {
+			return fmt.Sprintf("回执确认：taskType=%s requestID=%s", p.TaskType, p.RequestID)
+		}
+		return "收到回执确认"
+	case protocol.EventError:
+		var p protocol.ErrorDetail
+		if d.Parse(&p) == nil {
+			if p.Message != "" {
+				return fmt.Sprintf("%s：%s", p.Reason, p.Message)
+			}
+			return p.Reason
 		}
 	}
 	return ""

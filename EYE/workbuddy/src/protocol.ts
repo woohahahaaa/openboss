@@ -397,3 +397,270 @@ export interface DebugInfoPayload {
   /** Wall-clock millis a routed operation took, when measured. */
   durationMs?: number;
 }
+
+// ---------------------------------------------------------------------------
+// Unified EYE → Center envelope (20260904-0920-communication-update-unified-
+// message-format.md). EVERY message EYE sends to Center uses this envelope.
+// The Center → EYE receive direction keeps the old {type,id,ts,payload}
+// envelope above ("Envelope"); only the ack it returns for EYE-initiated
+// boss_stop requests arrives as a new envelope here.
+// ---------------------------------------------------------------------------
+
+/** The four EYE plugin families. */
+export type AgentType = "opencode" | "chatgpt" | "openclaw" | "workbuddy";
+
+/** event.status — only results (ack / error) carry one; pure facts don't. */
+export type EventStatus = "success" | "failure" | "timeout";
+
+/** The 19 unified event types (spec §三). */
+export const EVENT = {
+  // 连接层
+  Register: "register",
+  Heartbeat: "heartbeat",
+  Unregister: "unregister",
+  // 会话与工具
+  UserTextInput: "user_text_input",
+  UserCommand: "user_command",
+  AgentTextOutput: "agent_text_output",
+  AgentToolCall: "agent_tool_call",
+  SessionStop: "session_stop",
+  SessionIdle: "session_idle",
+  SessionAbort: "session_abort",
+  SessionDeleted: "session_deleted",
+  SystemNotice: "system_notice",
+  WaitingDecision: "waiting_decision",
+  BossQuiet: "boss_quiet",
+  BossStop: "boss_stop",
+  BossProgress: "boss_progress",
+  // 结果与诊断
+  Ack: "ack",
+  Debug: "debug",
+  Error: "error",
+} as const;
+
+export type EventTypeUnion = typeof EVENT[keyof typeof EVENT];
+
+/** taskType of an ack: the Center command being acknowledged (spec §四, the
+ *  EYE-side counterpart to the old EYE→Center ack frame types). */
+export const ACK_TASK_TYPES = [
+  "send.message",
+  "abort",
+  "boss_stop",
+  "oc.session.get",
+  "oc.session.list",
+  "oc.status.get",
+  "oc.abort",
+  "agent.md.set",
+  "agent.md.check",
+] as const;
+
+export type AckTaskType = (typeof ACK_TASK_TYPES)[number];
+
+/**
+ * The unified wire envelope for every EYE → Center message (spec §二).
+ * time/host/agentType are mandatory; the manager stamps them from its identity
+ * when a host hands it only the session/event part (UnifiedEnvelopeInput).
+ */
+export interface UnifiedEnvelope<
+  D extends Record<string, unknown> = Record<string, unknown>,
+  T extends EventTypeUnion = EventTypeUnion,
+> {
+  /** Must: milliseconds timestamp. */
+  time: number;
+  /** Must: hostID (~/.openboss/host-id). */
+  host: string;
+  /** Must: opencode | chatgpt | openclaw | workbuddy. */
+  agentType: AgentType;
+  /** Optional: connection-level messages leave it empty. */
+  sessionID?: string;
+  /** Optional: display title — Center refreshes the session name from it. */
+  sessionName?: string;
+  event: {
+    type: T;
+    detail: D;
+    status?: EventStatus;
+  };
+}
+
+/** The parts of a unified envelope a host builds; time/host/agentType are
+ *  stamped by the manager before the write. */
+export type UnifiedEnvelopeInput<
+  D extends Record<string, unknown> = Record<string, unknown>,
+  T extends EventTypeUnion = EventTypeUnion,
+> = Omit<UnifiedEnvelope<D, T>, "time" | "host" | "agentType">;
+
+// --- detail per event type (spec §三) --------------------------------------
+
+/** register — the first frame on every connection. */
+export interface RegisterDetail {
+  /** "EYE" — the compatibility-gate key. */
+  name: string;
+  eyeInstanceID: string;
+  eyeID: string;
+  groupingMode: GroupingMode;
+  eyeStartedAtMs: number;
+  /** Version gate: Center accepts only >= minCompatible. */
+  version: string;
+  project?: string;
+  directory?: string;
+  worktree?: string;
+  serverUrl?: string;
+  opencodeVersion?: string;
+  abilities?: readonly string[];
+  nonce?: string;
+  /** Center auth token (~/.openboss/center-token). */
+  token?: string;
+  /** by_process-only process identity; never sent under by_host. */
+  eyePID?: number;
+  eyeProcessId?: number;
+  parentProcessId?: number;
+  agentProcessPID?: number;
+  startedAtUnixMs?: number;
+}
+
+/** heartbeat — detail is always the empty object. */
+export interface HeartbeatDetail {}
+
+/** unregister — departure message. */
+export interface UnregisterDetail {
+  reason?: string;
+}
+
+/** user_text_input — a genuine new user message (revives a stopped session
+ *  and resets the reminder policy). */
+export interface ActiveDetail {
+  model?: string;
+  directory?: string;
+  ancestors?: string[];
+}
+
+/** user_command — a user slash / system command. */
+export interface CommandDetail {
+  command: string;
+  args?: string;
+  directory?: string;
+  ancestors?: string[];
+}
+
+/** agent_text_output — the agent wrote text (no tool call). */
+export interface TextOutputDetail {
+  model?: string;
+  directory?: string;
+}
+
+/** agent_tool_call — the agent invoked a tool. toolName boss/boss_stop/
+ *  boss_progress are exempt from reviving a stopped session. */
+export interface ToolCallDetail {
+  toolName?: string;
+  model?: string;
+  directory?: string;
+}
+
+/** session_stop / session_idle / session_abort / session_deleted. */
+export interface TerminalDetail {
+  directory?: string;
+}
+
+/** system_notice — machine/system notice about a session. */
+export interface SystemNoticeDetail {
+  /** Bounded free-text summary; the full notice may go in detail extras. */
+  notice?: string;
+  directory?: string;
+}
+
+/** Waiting-decision kind for waiting_decision (spec §三). */
+export type WaitingDecisionType = "authorize" | "question";
+
+/** waiting_decision — the session is blocked on an authorization/question. */
+export interface WaitingDecisionDetail {
+  decisionType?: WaitingDecisionType;
+  skippable?: boolean;
+  directory?: string;
+}
+
+/** boss_quiet — set the quiet threshold. */
+export interface QuietDetail {
+  /** 1–1440 minutes. */
+  minutes: number;
+  directory?: string;
+}
+
+/** boss_stop — request Center to abort the agent; Center must ack with the
+ *  same requestID (spec §三). */
+export interface StopRequestDetail {
+  /** Random UUID; echoed back in the ack's detail.requestID. */
+  requestID: string;
+  directory?: string;
+  worktree?: string;
+}
+
+/** boss_progress — fire-and-forget progress report. */
+export interface ProgressDetail {
+  progressPercent?: number;
+  remainingSeconds?: number;
+  directory?: string;
+}
+
+/** ack — the result of a Center command or an EYE-initiated task. status is
+ *  mandatory on the event; task return data (session/sessions/status) rides
+ *  here. */
+export interface AckDetail {
+  taskType: AckTaskType;
+  requestID: string;
+  /** oc.session.get return data. */
+  session?: OCSession;
+  /** oc.session.list return data. */
+  sessions?: OCSession[];
+  /** oc.status.get return data. */
+  status?: OCStatus;
+  sessionID?: string;
+  eyeInstanceID?: string;
+  taskID?: string;
+  type?: string;
+  path?: string;
+  written?: boolean;
+  replaced?: boolean;
+  missing?: boolean;
+  hash?: string;
+  content?: string;
+}
+
+/** debug — sanitized diagnostic event (spec §三). */
+export interface DebugDetail {
+  source: string;
+  event: string;
+  kind: string;
+  sessionID?: string;
+  requestID?: string;
+  /** Bounded, sanitized free-text (≤500 chars). */
+  detail?: string;
+  durationMs?: number;
+}
+
+/** error — machine-readable failure result. */
+export interface ErrorDetail {
+  /** Machine-readable reason (e.g. "capability.unsupported"). */
+  reason: string;
+  /** Human-readable message. */
+  message?: string;
+  context?: string;
+}
+
+/** The full detail union for the 19 event types. */
+export type EventDetail =
+  | RegisterDetail
+  | HeartbeatDetail
+  | UnregisterDetail
+  | ActiveDetail
+  | CommandDetail
+  | TextOutputDetail
+  | ToolCallDetail
+  | TerminalDetail
+  | SystemNoticeDetail
+  | WaitingDecisionDetail
+  | QuietDetail
+  | StopRequestDetail
+  | ProgressDetail
+  | AckDetail
+  | DebugDetail
+  | ErrorDetail;

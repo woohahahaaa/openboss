@@ -471,12 +471,14 @@ func TestSubscribe_streamsLiveEvents(t *testing.T) {
 
 func TestTypeEnumeration_isClosedAndUnique(t *testing.T) {
 	types := []string{
-		TypeSessionActiveUser, TypeSessionActiveTool, TypeSessionStop, TypeSessionAbort,
-		TypeSessionIdle, TypeSessionDeleted, TypeSessionCommand, TypeSessionInfo,
-		TypeSessionNotice, TypeSessionWaitingDecision, TypeFrameHeartbeat, TypeFrameRegister,
-		TypeFrameUnregister, TypeCmdSendMessage, TypeCmdAbort, TypeCmdOCSessionGet,
+		TypeFrameRegister, TypeFrameHeartbeat, TypeFrameUnregister,
+		TypeUserTextInput, TypeUserCommand, TypeAgentTextOutput, TypeAgentToolCall,
+		TypeSessionStop, TypeSessionAbort, TypeSessionIdle, TypeSessionDeleted,
+		TypeSessionNotice, TypeSessionWaitingDecision, TypeToolBoss, TypeToolBossStop,
+		TypeToolBossProgress, TypeAck, TypeError, TypeDebugInfo,
+		TypeCmdSendMessage, TypeCmdAbort, TypeCmdOCSessionGet,
 		TypeResultOk, TypeResultError, TypeResultTimeout, TypeResultNotFound, TypeResultSkipped,
-		TypeDebugInfo, TypeVersionGate, TypeToolBoss, TypeToolBossStop, TypeConnOpen, TypeConnClosed,
+		TypeVersionGate, TypeConnOpen, TypeConnClosed,
 		TypeGateDenial, TypeWatchdogPoll, TypeWatchdogEnqueue, TypeWatchdogEvict,
 		TypeWatchdogRemind, TypeWatchdogProgress, TypeWatchdogError,
 		TypeSubsessionRunning, TypeSubsessionFinished, TypeAutoStopped,
@@ -498,14 +500,14 @@ func TestTypeEnumeration_isClosedAndUnique(t *testing.T) {
 // capture boundary and round-trips through List.
 func TestAppend_retainsType(t *testing.T) {
 	l := New("")
-	l.Append(DebugEvent{Type: TypeSessionActiveUser, Event: "event.active"})
+	l.Append(DebugEvent{Type: TypeUserTextInput, Event: "user_text_input"})
 	l.Append(DebugEvent{Type: TypeCmdSendMessage, Event: "send.message"})
 	l.Append(DebugEvent{})
 	events := l.List(0)
 	if len(events) != 3 {
 		t.Fatalf("events = %+v", events)
 	}
-	if events[2].Type != TypeSessionActiveUser || events[1].Type != TypeCmdSendMessage || events[0].Type != "" {
+	if events[2].Type != TypeUserTextInput || events[1].Type != TypeCmdSendMessage || events[0].Type != "" {
 		t.Fatalf("types = [%q %q %q], want [session.active.user cmd.send_message \"\"]",
 			events[2].Type, events[1].Type, events[0].Type)
 	}
@@ -553,7 +555,7 @@ func TestAppendDecision_wireShape(t *testing.T) {
 func TestCommitFillsMissingTimestamp(t *testing.T) {
 	l := New("")
 	l.AppendDecision("opencode", "S1", "poll", "ok")
-	l.Append(DebugEvent{Type: TypeSessionActiveUser, Event: "event.active"})
+	l.Append(DebugEvent{Type: TypeUserTextInput, Event: "user_text_input"})
 	events := l.List(0)
 	if len(events) != 2 {
 		t.Fatalf("events = %+v, want 2", events)
@@ -578,7 +580,7 @@ func TestConcurrentCommitsKeepStrictIDOrder(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			l.Append(DebugEvent{Type: TypeSessionActiveUser, Event: "event.active"})
+			l.Append(DebugEvent{Type: TypeUserTextInput, Event: "user_text_input"})
 			l.AppendDecision("agent", "S1", "poll", fmt.Sprintf("t%d", i))
 		}(i)
 	}

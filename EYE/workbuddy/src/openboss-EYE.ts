@@ -34,7 +34,7 @@ import { HttpWorkBuddyAdapter } from "./workbuddy.js";
 import { setWorkBuddyHostContext } from "./workbuddy-context.js";
 import { discoverActiveSessionsSince } from "./sub-function/get-session-info.js";
 import { EyeManager, type EyeIdentity, type EyeSocket } from "./manager.js";
-import { FRAME, type Envelope, type FrameType } from "./protocol.js";
+import { EVENT, type Envelope, type EventTypeUnion, type FrameType } from "./protocol.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
 import { startMcpServer } from "./mcp.js";
@@ -48,21 +48,20 @@ const EYE_NAME = "EYE";
 const DEFAULT_CENTER_PORT = 18799;
 const DEFAULT_WORKBUDDY_PORT = 8321;
 const DEFAULT_WORKBUDDY_HOST = "127.0.0.1";
-const HEARTBEAT_INTERVAL_MS = 12_000;
 const PORT_FILE = join(homedir(), ".openboss", "port");
 const TOKEN_FILE = join(homedir(), ".openboss", "center-token");
 const ENV_PORT = "OPENBOSS_PORT";
 const ENV_WORKBUDDY_URL = "OPENBOSS_WORKBUDDY_URL";
 /** Enable sanitized debug.info emission: OPENBOSS_EYE_DEBUG=1 */
 const ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
-
+/** Register detail routes the boss family through the single unified `boss`
+ *  tool (spec §三); the legacy tools.boss_stop / tools.boss_progress claims
+ *  are gone so Center no longer lists them as available capabilities. */
 const ABILITIES = [
   "events.active",
   "events.abort",
   "events.idle",
   "tools.boss",
-  "tools.boss_stop",
-  "tools.boss_progress",
   "oc.session.get",
   "oc.session.list",
   "oc.status.get",
@@ -309,7 +308,7 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     return model;
   };
   const streamCtx: StreamLineContext = {
-    emit: (env) => manager.emit(env.type, env.payload),
+    emit: (env) => manager.send(env),
     suppressor,
     reminderTracker,
     directory,
@@ -390,11 +389,6 @@ const registration = createEyeRegistrationIdentity(pairByHost());
   });
   setWorkBuddyHostContext({ adapter, subscribeRun, reminderTracker });
 
-  const heartbeat = setInterval(() => {
-    manager.send({ type: FRAME.Heartbeat, ts: nowSec(), payload: {} });
-  }, HEARTBEAT_INTERVAL_MS);
-  bag.add(() => clearInterval(heartbeat));
-
   // Subscribe to the plugin's own run so its activity (and reminder echoes)
   // flow to Center.
   const sessionID = discoverSessionID();
@@ -425,7 +419,7 @@ const registration = createEyeRegistrationIdentity(pairByHost());
   // envelopes the manager pushes to Center.
   const server = startMcpServer({
     send: (env) => manager.send(env),
-    request: (env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs),
+    request: (env, options) => manager.request(env, options),
     sessionID,
     suppressor,
     guideDir: fileURLToPath(import.meta.url).replace(/[\/][^\/]+$/, ""),
@@ -509,28 +503,67 @@ async function runHookForwarder(): Promise<void> {
         return "";
       }
     };
+    const eventName = typeof hook.hook_event_name === "string" ? hook.hook_event_name : "";
+    const cwd = typeof hook.cwd === "string" ? hook.cwd : "";
+    const model = typeof hook.model === "string" ? hook.model : "";
+    const transcriptPath = typeof hook.transcript_path === "string" ? hook.transcript_path : "";
+    const prompt = stringify(hook.prompt);
+    const toolName = typeof hook.tool_name === "string" ? hook.tool_name : "";
+    const toolInput = stringify(hook.tool_input);
+    const toolResponse = stringify(hook.tool_response);
+    const source = typeof hook.source === "string" ? hook.source : "";
+    const reason = typeof hook.reason === "string" ? hook.reason : "";
+    // The unified hook envelope (spec §五): agentType comes from the URL, all
+    // the raw detail fields ride along in detail untouched.
+    const detail: Record<string, unknown> = {
+      ...(cwd !== "" ? { directory: cwd } : {}),
+      ...(model !== "" ? { model } : {}),
+      ...(transcriptPath !== "" ? { transcript_path: transcriptPath } : {}),
+      ...(prompt !== "" ? { prompt } : {}),
+      ...(toolName !== "" ? { toolName } : {}),
+      ...(toolInput !== "" ? { tool_input: toolInput } : {}),
+      ...(toolResponse !== "" ? { tool_response: toolResponse } : {}),
+      ...(source !== "" ? { source } : {}),
+      ...(reason !== "" ? { reason } : {}),
+      ...hookSourceFields(hook),
+    };
     await fetch(`http://127.0.0.1:${port}/api/eye/hook?agent=${encodeURIComponent(AGENT_NAME)}`, {
       method: "POST",
       headers: authHeaders,
       body: JSON.stringify({
-        hook_event_name: hook.hook_event_name ?? "",
-        session_id: sessionID,
-        cwd: typeof hook.cwd === "string" ? hook.cwd : "",
-        model: typeof hook.model === "string" ? hook.model : "",
-        transcript_path: typeof hook.transcript_path === "string" ? hook.transcript_path : "",
-        prompt: stringify(hook.prompt),
-        tool_name: typeof hook.tool_name === "string" ? hook.tool_name : "",
-        tool_input: stringify(hook.tool_input),
-        tool_response: stringify(hook.tool_response),
-        source: typeof hook.source === "string" ? hook.source : "",
-        reason: typeof hook.reason === "string" ? hook.reason : "",
-        ...hookSourceFields(hook),
+        time: Date.now(),
+        host: typeof hook.hostID === "string" ? hook.hostID : "",
+        agentType: AGENT_NAME,
+        sessionID,
+        event: { type: hookEventTypeOf(eventName), detail },
       }),
       signal: AbortSignal.timeout(3_000),
     });
   } catch {
     // Center offline or unreachable: the agent must never be blocked by a
     // failed hook forward, so swallow everything and exit cleanly.
+  }
+}
+
+/** Spec §五 hook_event_name → unified event type mapping. */
+function hookEventTypeOf(name: string): EventTypeUnion {
+  switch (name) {
+    case "UserPromptSubmit":
+      return EVENT.UserTextInput;
+    case "PreToolUse":
+    case "PostToolUse":
+    case "PostToolUseFailure":
+      return EVENT.AgentToolCall;
+    case "SessionStart":
+    case "Stop":
+    case "SubagentStop":
+      return EVENT.AgentTextOutput;
+    case "StopFailure":
+      return EVENT.Error;
+    case "SessionEnd":
+      return EVENT.SessionDeleted;
+    default:
+      return EVENT.AgentTextOutput;
   }
 }
 
@@ -598,10 +631,6 @@ export function toEyeSocket(ws: WebSocket): EyeSocket {
 
 function isDebugEnabled(): boolean {
   return process.env[ENV_DEBUG] === "1";
-}
-
-function nowSec(): number {
-  return Math.floor(Date.now() / 1000);
 }
 
 async function discoverPort(): Promise<number> {

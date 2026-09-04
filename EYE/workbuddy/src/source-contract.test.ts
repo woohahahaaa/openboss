@@ -15,7 +15,7 @@ import { notImplementedSource } from "../../_source/sub-function/contract.ts";
 import type { CapabilityContext } from "../../_source/sub-function/contract.ts";
 import { EyeManager } from "../../_source/manager.ts";
 import type { EyeIdentity } from "../../_source/manager.ts";
-import { FRAME } from "../../_source/protocol.ts";
+import { EVENT, FRAME } from "../../_source/protocol.ts";
 import { FakeSocket, fakeTimers } from "./test-helpers.ts";
 
 const NOW = 1_731_302_400;
@@ -73,14 +73,14 @@ describe("canonical _source manager", () => {
       payload: { requestID: "r1", sessionID: "S1" },
     });
     await tick();
-    const errors = socket.ofType(FRAME.Error);
+    const errors = socket.allEnvelopes().filter((e) => (e.event as { type?: unknown } | undefined)?.type === EVENT.Error);
     expect(errors).toHaveLength(1);
-    const err = errors[0] as { id: string; payload: { code: string; message: string } };
-    expect(err.id).toBe("env-1");
-    expect(err.payload.code).toBe("capability.unsupported");
-    expect(err.payload.message).toBe("not implemented at source");
+    const err = errors[0] as unknown as { event: { detail: { reason: string; message: string; context: string } } };
+    expect(err.event.status).toBe("failure");
+    expect(err.event.detail.reason).toBe("capability.unsupported");
+    expect(err.event.detail.message).toBe("not implemented at source");
     // Never a fake success frame.
-    expect(socket.ofType(FRAME.OCSession)).toHaveLength(0);
+    expect(socket.allEnvelopes().filter((e) => (e.event as { type?: unknown } | undefined)?.type === EVENT.Ack)).toHaveLength(0);
   });
 
   test("a send.message routes to an unimplemented send.message and reports unsupported", async () => {
@@ -101,11 +101,11 @@ describe("canonical _source manager", () => {
       payload: { sessionID: "S1", taskID: "t2", type: "reminder", content: "wake up" },
     });
     await tick();
-    const errors = socket.ofType(FRAME.Error);
+    const errors = socket.allEnvelopes().filter((e) => (e.event as { type?: unknown } | undefined)?.type === EVENT.Error);
     expect(errors).toHaveLength(1);
-    const err = errors[0] as { payload: { code: string } };
-    expect(err.payload.code).toBe("capability.unsupported");
-    expect(socket.ofType(FRAME.SendMessageAck)).toHaveLength(0);
+    const err = errors[0] as unknown as { event: { detail: { reason: string } } };
+    expect(err.event.detail.reason).toBe("capability.unsupported");
+    expect(socket.allEnvelopes().filter((e) => (e.event as { type?: unknown } | undefined)?.type === EVENT.Ack)).toHaveLength(0);
   });
 });
 

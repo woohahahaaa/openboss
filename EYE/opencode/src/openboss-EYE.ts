@@ -23,7 +23,7 @@ import { makeStopSuppressor } from "./stop-suppressor.js";
 import { SdkOpenCodeAdapter, type OpenCodeAdapter } from "./opencode.js";
 import { setOpenCodeHostContext } from "./opencode-context.js";
 import { EyeManager, type EyeIdentity, type EyeSocket } from "./manager.js";
-import { FRAME, type Envelope } from "./protocol.js";
+import type { UnifiedEnvelopeInput } from "./protocol.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
 import { executeBossUnified, resolveToolGuide, entryDirOf } from "./tools/boss-unified.js";
@@ -78,8 +78,8 @@ interface OpenBossHooks {
   >;
 }
 
-/** Type for any envelope the plugin can send. Generic over payload shape. */
-type SendFrame = <P>(env: Envelope<P>) => boolean;
+/** Type for any envelope the plugin can send. Generic over detail shape. */
+type SendFrame = <D>(env: UnifiedEnvelopeInput<D>) => boolean;
 
 /** Default OpenCode plugin entry. OpenCode calls this once per workspace. */
 export default async function OpenBossEyePlugin(
@@ -129,10 +129,10 @@ export default async function OpenBossEyePlugin(
   const reminderTracker = makeReminderTracker();
   setOpenCodeHostContext({ adapter: oc, reminderTracker });
 
-  const send: SendFrame = <P>(env: Envelope<P>) => manager.send<P>(env);
+  const send: SendFrame = <D>(env: UnifiedEnvelopeInput<D>) => manager.send<D>(env);
   // Unified `boss` tool (single tool, action-dispatched) — merged from the
   // former boss / boss_stop / boss_progress trio so approval-gated hosts only
-  // need one user approval. Center frames are unchanged.
+  // need one user approval. Envelopes use the unified format.
   const guideDir = entryDirOf(import.meta.url);
   const bossTool = {
     description: resolveToolGuide(guideDir),
@@ -174,7 +174,7 @@ export default async function OpenBossEyePlugin(
     async execute(rawArgs: BossArgs, ctx: BossToolContext) {
       const result = await executeBossUnified(rawArgs, {
         send,
-        request: (env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs),
+        request: (env, options) => manager.request(env, options),
         suppressor,
         sessionID: () => ctx.sessionID,
         directory: () => ctx.directory,

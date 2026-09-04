@@ -25,13 +25,7 @@ func TestSendToPairedEyeDeliversOnlyToPairedEye(t *testing.T) {
 
 	// b1 reports activity for S1 → becomes paired eye. The server-side readLoop is
 	// async, so give it a moment to record the paired eye before sending.
-	if err := wsA.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameEventActive,
-		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.ActivePayload{SessionID: "S1"}),
-	}); err != nil {
-		t.Fatalf("write active: %v", err)
-	}
+	writeEvent(t, wsA, protocol.EventAgentTextOutput, "S1", protocol.ActiveTextDetail{})
 	time.Sleep(150 * time.Millisecond)
 
 	if err := s.SendToPairedEye("S1", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", Type: "reminder", Content: "hi"}); err != nil {
@@ -137,13 +131,7 @@ func TestSendToPairedEyeMigratesAfterPairedEyeDisconnects(t *testing.T) {
 		t.Fatal("selection failed")
 	}
 
-	if err := wsA.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameEventActive,
-		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.ActivePayload{SessionID: "S1"}),
-	}); err != nil {
-		t.Fatalf("write active: %v", err)
-	}
+	writeEvent(t, wsA, protocol.EventAgentTextOutput, "S1", protocol.ActiveTextDetail{})
 	paired := waitForPairedEye(t, s, "S1")
 
 	// Kill the paired eye's transport; the read loop drops it from the active
@@ -182,13 +170,7 @@ func TestSendToPairedEyeMigratesAfterSelectionMoves(t *testing.T) {
 	if !s.SelectProcess("opencode", 100) {
 		t.Fatal("selection 100 failed")
 	}
-	if err := wsA.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameEventActive,
-		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.ActivePayload{SessionID: "S1"}),
-	}); err != nil {
-		t.Fatalf("write active: %v", err)
-	}
+	writeEvent(t, wsA, protocol.EventAgentTextOutput, "S1", protocol.ActiveTextDetail{})
 	waitForPairedEye(t, s, "S1")
 
 	if !s.SelectProcess("opencode", 200) {

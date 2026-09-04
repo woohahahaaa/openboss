@@ -1,10 +1,36 @@
-import { useEffect, useState } from 'react';
+import { Component, useEffect, useState, type ReactNode } from 'react';
 import { AlertTriangleIcon, CheckIcon, ChevronRightIcon, RefreshCwIcon, ShieldCheckIcon } from 'lucide-react';
 import {
     authorizeChatGPTHooks,
     inspectChatGPTHooks,
     type ChatGPTHookInspection,
 } from '@/lib/api';
+
+/**
+ * 渲染上游的极端数据（超长命令、异常 trustStatus 等）不应让整个页面
+ * 白屏/黑屏：任何渲染异常都在这里拦截，降级为一条可读错误消息。
+ * （WKWebView 崩溃是引擎层问题无法用 JS 拦截，但 React 渲染崩溃可以。）
+ */
+class HookBlockBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+    state = { failed: false };
+    static getDerivedStateFromError() {
+        return { failed: true };
+    }
+    componentDidCatch(error: unknown) {
+        console.error('[openboss] ChatGPTHookAuthorization render failed:', error);
+    }
+    render() {
+        if (this.state.failed) {
+            return (
+                <div className="wg-chatgpt-hooks">
+                    <div className="wg-chatgpt-hooks-title"><AlertTriangleIcon className="size-4" />Hook 信息渲染失败</div>
+                    <p>无法显示 Hook 授权详情。请尝试重新打开接管窗口；若持续出现请升级应用。</p>
+                </div>
+            );
+        }
+        return this.props.children;
+    }
+}
 
 interface ChatGPTHookAuthorizationProps {
     /** Set after a successful file install, or false for the remote/manual guide. */
@@ -13,6 +39,14 @@ interface ChatGPTHookAuthorizationProps {
 }
 
 export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAuthorizationProps) {
+    return (
+        <HookBlockBoundary>
+            <HookBlock local={local} onAuthorized={onAuthorized} />
+        </HookBlockBoundary>
+    );
+}
+
+function HookBlock({ local, onAuthorized }: ChatGPTHookAuthorizationProps) {
     const [inspection, setInspection] = useState<ChatGPTHookInspection | null>(null);
     const [message, setMessage] = useState('');
     const [busy, setBusy] = useState(false);

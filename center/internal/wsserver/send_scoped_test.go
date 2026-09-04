@@ -25,11 +25,7 @@ func mustRegisterEye(t *testing.T, s *Server, reg protocol.RegisterPayload) *web
 		t.Fatalf("dial %s: %v", reg.Directory, err)
 	}
 	t.Cleanup(func() { _ = ws.Close() })
-	if err := ws.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameRegister,
-		TS:      protocol.Now(),
-		Payload: mustMarshal(reg),
-	}); err != nil {
+	if err := ws.WriteJSON(eventEnvelope(reg.Agent, string(reg.HostID), protocol.EventRegister, reg)); err != nil {
 		t.Fatalf("register %s: %v", reg.Directory, err)
 	}
 	var env protocol.Envelope
@@ -47,6 +43,18 @@ func readFrame(t *testing.T, ws *websocket.Conn, who string) protocol.Envelope {
 	t.Helper()
 	_ = ws.SetReadDeadline(time.Now().Add(2 * time.Second))
 	var env protocol.Envelope
+	if err := ws.ReadJSON(&env); err != nil {
+		t.Fatalf("read %s: %v", who, err)
+	}
+	return env
+}
+
+// readEvent reads one unified envelope (Center → Eye `ack` receipts use this
+// shape) with a deadline, or fails the test.
+func readEvent(t *testing.T, ws *websocket.Conn, who string) protocol.EventEnvelope {
+	t.Helper()
+	_ = ws.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var env protocol.EventEnvelope
 	if err := ws.ReadJSON(&env); err != nil {
 		t.Fatalf("read %s: %v", who, err)
 	}
@@ -162,15 +170,15 @@ func TestSendDeliversToEveryEyeInSelectedByHostRuntime(t *testing.T) {
 }
 
 func TestRemindPayloadRoundTrips(t *testing.T) {
-	raw, err := json.Marshal(protocol.RemindPayload{SessionID: "s-1", Text: "第 1/10 次提醒"})
+	raw, err := json.Marshal(protocol.SendMessagePayload{SessionID: "s-1", Content: "第 1/10 次提醒", Type: "reminder"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var p protocol.RemindPayload
+	var p protocol.SendMessagePayload
 	if err := json.Unmarshal(raw, &p); err != nil {
 		t.Fatal(err)
 	}
-	if p.SessionID != "s-1" || p.Text != "第 1/10 次提醒" {
+	if p.SessionID != "s-1" || p.Content != "第 1/10 次提醒" {
 		t.Fatalf("payload mismatch: %+v", p)
 	}
 }
