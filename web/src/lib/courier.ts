@@ -86,6 +86,84 @@ export async function fetchCourierStatus(): Promise<CourierStatus | null> {
     }
 }
 
+// --- Courier-local install flow (install steps run on this machine) ---------
+// The Center api.ts functions only exist on the full build (/api/*). When the
+// frontend runs inside Courier these /courier/* endpoints serve the same
+// shapes, so the installer UI works unchanged on the remote machine.
+
+/** Same shape as api.ts AgentCatalogEntry. */
+export interface CourierCatalogEntry {
+    agent: string;
+    version?: string;
+}
+
+export interface CourierStatusStep {
+    op: string;
+    path?: string;
+    key?: string;
+    done: boolean;
+    value?: unknown;
+}
+
+export interface CourierAgentStatus {
+    installed: boolean;
+    version?: string;
+    installPath?: string;
+    capabilities?: string[];
+    steps: CourierStatusStep[];
+}
+
+export function isCourierAvailable(cache?: { value: boolean }): Promise<boolean> {
+    if (cache && cache.value) return Promise.resolve(true);
+    return fetchCourierStatus().then((s) => {
+        const ok = s !== null;
+        if (cache) cache.value = ok;
+        return ok;
+    });
+}
+
+export async function courierCatalog(): Promise<CourierCatalogEntry[] | null> {
+    try {
+        const res = await fetch('/courier/catalog', { cache: 'no-store' });
+        if (!res.ok) return null;
+        const data = (await res.json()) as { agents?: CourierCatalogEntry[] };
+        return data.agents ?? [];
+    } catch {
+        return null;
+    }
+}
+
+export async function courierAgentStatus(agent: string): Promise<CourierAgentStatus | null> {
+    try {
+        const res = await fetch(`/courier/agent-status?agent=${encodeURIComponent(agent)}`, { cache: 'no-store' });
+        if (!res.ok) return null;
+        return (await res.json()) as CourierAgentStatus;
+    } catch {
+        return null;
+    }
+}
+
+export async function courierInstall(
+    agent: string,
+): Promise<{ ok: boolean; message: string; status?: CourierAgentStatus }> {
+    try {
+        const res = await fetch('/courier/install', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agent }),
+        });
+        const data = (await res.json().catch(() => null)) as
+            | { ok?: boolean; message?: string; status?: CourierAgentStatus }
+            | null;
+        if (res.ok && data?.ok !== false) {
+            return { ok: true, message: data?.message ?? '安装成功', status: data?.status };
+        }
+        return { ok: false, message: data?.message || '安装失败' };
+    } catch {
+        return { ok: false, message: '网络错误' };
+    }
+}
+
 // --- Main-app side: Courier package download ---------------------------------
 // These endpoints exist on the full OpenBoss build (/api/courier/*), where the
 // "接管远程 Agent" button lives. The target machine runs the downloaded

@@ -4,7 +4,7 @@
 # 用法：
 #   ./pack.sh            # macOS universal（Intel + Apple Silicon 通用）
 #   ./pack.sh mac        # 同上
-#   ./pack.sh win        # Windows amd64（需 mingw 工具链）
+#   ./pack.sh win        # Windows amd64（CGO_ENABLED=0，无需 mingw）
 #   ./pack.sh courier-mac  # OpenBoss Courier 远程连接器 macOS universal
 #   ./pack.sh courier-win  # OpenBoss Courier 远程连接器 Windows amd64
 #
@@ -24,6 +24,19 @@ export PATH="$PATH:$(go env GOPATH)/bin"
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "[pack] 缺少工具: $1" >&2; exit 1; }; }
 say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
+
+# NSIS 3.12 的部分 mac bottle 有写输出时崩溃（std::bad_alloc）的 bug。
+# 用一次最小构建探测它是否真的可用，避免让 wails build -nsis 一起挂。
+nsis_usable() {
+  command -v makensis >/dev/null 2>&1 || return 1
+  local t="/tmp/wails-nsis-probe.nsi"
+  printf 'Name "p"\nOutFile "%s"\nSection\nSectionEnd\n' "/tmp/wails-nsis-probe.exe" > "$t"
+  if makensis "$t" >/dev/null 2>&1; then
+    rm -f /tmp/wails-nsis-probe.exe
+    return 0
+  fi
+  return 1
+}
 
 need node; need go; need wails
 
@@ -77,14 +90,42 @@ case "$TARGET" in
     ;;
 
   win|windows)
-    need x86_64-w64-mingw32-gcc
     say "构建 center: windows amd64"
     (cd center && GOOS=windows GOARCH=amd64 go build -o ../wails/internal/backend/assets/boss-windows-amd64.exe .)
 
     say "wails build: windows/amd64"
-    (cd wails && wails build -platform windows/amd64 -skipbindings)
+    (cd wails && CGO_ENABLED=0 wails build -platform windows/amd64 -skipbindings)
+    EXE="wails/build/bin/OpenBoss.exe"
+    [ -f "$EXE" ] || { echo "[pack] Windows exe 未生成" >&2; exit 1; }
+
+    # NSIS 安装器（可选，能力探测）
+    if nsis_usable; then
+      say "尝试生成 NSIS 安装器"
+      rm -f wails/build/bin/OpenBoss-amd64-installer.exe
+      (cd wails && CGO_ENABLED=0 wails build -platform windows/amd64 -skipbindings -nsis >/tmp/nsis-main.log 2>&1) &
+      N_PID=$!
+      i=0
+      while [ $i -lt 180 ]; do
+        [ -f wails/build/bin/OpenBoss-amd64-installer.exe ] && break
+        kill -0 "$N_PID" 2>/dev/null || break
+        sleep 1; i=$((i+1))
+      done
+      kill "$N_PID" 2>/dev/null || true
+      wait "$N_PID" 2>/dev/null || true
+      [ -f wails/build/bin/OpenBoss-amd64-installer.exe ] && echo "  ✅ 安装器: wails/build/bin/OpenBoss-amd64-installer.exe"
+    else
+      say "makensis 不可用，跳过 NSIS，用 zip 便携版"
+    fi
+
+    say "生成 zip 便携包"
+    ZDIR="wails/build/bin/_ws"
+    rm -rf "$ZDIR" && mkdir -p "$ZDIR"
+    cp "$EXE" "$ZDIR/OpenBoss.exe"
+    (cd "$ZDIR" && zip -q -r "../OpenBoss-win-x64.zip" "OpenBoss.exe")
+    rm -rf "$ZDIR"
     echo
-    echo "  ✅ Windows 版: wails/build/bin/OpenBoss.exe"
+    echo "  ✅ Windows 版: $EXE"
+    echo "  ✅ 便携包: wails/build/bin/OpenBoss-win-x64.zip（解压即用）"
     ;;
 
   courier-mac)
@@ -117,15 +158,50 @@ case "$TARGET" in
     ;;
 
   courier-win)
-    need x86_64-w64-mingw32-gcc
-    say "courrier：同步前端 dist"
+    # 无需 mingw：CGO_ENABLED=0 交叉编译 Windows 目标。
+    say "同步前端 dist"
     rm -rf courier/frontend/dist
     cp -R web/dist courier/frontend/dist
 
     say "wails build courier: windows/amd64"
-    (cd courier && wails build -platform windows/amd64 -skipbindings)
+    (cd courier && CGO_ENABLED=0 wails build -platform windows/amd64 -skipbindings)
+    EXE="courier/build/bin/OpenBossCourier.exe"
+    [ -f "$EXE" ] || { echo "[pack] Windows exe 未生成" >&2; exit 1; }
+
+    # NSIS 安装器（可选）：仅当进程可用时尝试；检查崩溃型 bottle
+    # 用真实能力探测，失败则回退 zip 便携版。
+    if nsis_usable; then
+      say "尝试生成 NSIS 安装器"
+      rm -f courier/build/bin/OpenBossCourier-amd64-installer.exe
+      (cd courier && CGO_ENABLED=0 wails build -platform windows/amd64 -skipbindings -nsis >/tmp/nsis-err.log 2>&1) &
+      NSIS_PID=$!
+      i=0
+      while [ $i -lt 180 ]; do
+        [ -f courier/build/bin/OpenBossCourier-amd64-installer.exe ] && break
+        kill -0 "$NSIS_PID" 2>/dev/null || break
+        sleep 1; i=$((i+1))
+      done
+      kill "$NSIS_PID" 2>/dev/null || true
+      wait "$NSIS_PID" 2>/dev/null || true
+      if [ -f courier/build/bin/OpenBossCourier-amd64-installer.exe ]; then
+        echo "  ✅ 安装器: courier/build/bin/OpenBossCourier-amd64-installer.exe"
+      else
+        echo "  ⚠️ NSIS 未产出安装器，用 zip 便携版"
+      fi
+    else
+      say "makensis 不可用（或为崩溃型构建），跳过 NSIS，用 zip 便携版"
+    fi
+
+    # Zip 便携版：把 exe 打包成直接解压即用的发行包。
+    say "生成 zip 便携包"
+    ZDIR="courier/build/bin/_wc"
+    rm -rf "$ZDIR" && mkdir -p "$ZDIR"
+    cp "$EXE" "$ZDIR/OpenBossCourier.exe"
+    (cd "$ZDIR" && zip -q -r "../OpenBossCourier-win-x64.zip" "OpenBossCourier.exe")
+    rm -rf "$ZDIR"
     echo
-    echo "  ✅ Courier Windows 版: courier/build/bin/OpenBossCourier.exe"
+    echo "  ✅ Courier Windows: $EXE"
+    echo "  ✅ 便携包: courier/build/bin/OpenBossCourier-win-x64.zip（解压即用）"
     ;;
 
   *)

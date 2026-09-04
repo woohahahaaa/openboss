@@ -1880,16 +1880,13 @@
     max-height: calc(100dvh - 40px);
 }
 
-/* 3. Internal scrolling — flex column + scrollable body inside the cap. */
+/* 3. Internal scrolling — flex column + scrollable body inside the cap.
+      (.wg-modal-body 的 flex/overflow 与 padding 统一在上方唯一声明里，见
+      .wg-modal-body 主规则，此处不再重复，避免两个副本潜在分叉。) */
 .wg-modal {
     display: flex;
     flex-direction: column;
     min-height: 0;
-}
-.wg-modal-body {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
 }
 
 /* ---- openboss-EYE: per-process rows ---- */
