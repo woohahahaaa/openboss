@@ -10,9 +10,9 @@
 // Ported from _legacy/openclaw/src/tools/boss.ts; the send function is now
 // provided by the EYE manager (manager.send).
 
-import { FRAME, type BossToolPayload, type Envelope } from "../protocol.js";
+import { EVENT, type QuietDetail, type UnifiedEnvelopeInput } from "../protocol.js";
 
-export type SendFrame = <P>(env: Envelope<P>) => boolean;
+export type SendFrame = <P extends Record<string, unknown>>(env: UnifiedEnvelopeInput<P>) => boolean;
 
 /** Tool context OpenClaw supplies to tool factories. We only need the
  *  session correlation fields. */
@@ -68,14 +68,10 @@ export function makeBossTool(
     },
     async execute(_toolCallId, rawArgs) {
       const minutes = parseMinutes(rawArgs.minutes);
-      const payload: BossToolPayload = {
+      const detail: QuietDetail = { minutes };
+      const sent = send<QuietDetail>({
         sessionID: resolveSessionID(ctx),
-        minutes,
-      };
-      const sent = send<BossToolPayload>({
-        type: FRAME.ToolBoss,
-        ts: Math.floor(Date.now() / 1000),
-        payload,
+        event: { type: EVENT.BossQuiet, detail },
       });
       if (!sent) {
         // Center is offline; still return ok so the agent's loop isn't

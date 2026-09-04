@@ -1,12 +1,12 @@
 // Custom tool: `boss`. The agent (or user) invokes it with a minute count to
 // set the per-session quiet threshold override. We forward the call as a
-// FRAME.ToolBoss to Center so it can update both the in-memory sheet and
-// the persistent overrides file.
+// unified `boss_quiet` event to Center so it can update both the in-memory
+// sheet and the persistent overrides file.
 //
 // Ported from _legacy/opencode/src/tools/boss.ts; the send function is now
 // provided by the EYE manager.
 
-import { FRAME, type BossToolPayload, type Envelope } from "../protocol.js";
+import { EVENT, type QuietDetail, type UnifiedEnvelopeInput } from "../protocol.js";
 
 /** Narrow context the plugin runtime hands us. We only need sessionID, but
  *  keep the other runtime fields open so subagent tool calls can fall back to
@@ -21,7 +21,7 @@ export interface BossToolContext {
 /** Loose type for the tool body, matching what OpenCode passes through. */
 export type BossArgs = Record<string, unknown>;
 
-export type SendFrame = <P>(env: Envelope<P>) => boolean;
+export type SendFrame = <D>(env: UnifiedEnvelopeInput<D>) => boolean;
 
 export interface BossToolDefinition {
   description: string;
@@ -41,14 +41,13 @@ export function makeBossTool(send: SendFrame): BossToolDefinition {
     args: {},
     async execute(rawArgs, ctx) {
       const minutes = parseMinutes(rawArgs.minutes);
-      const payload: BossToolPayload = {
-        sessionID: ctx.sessionID,
+      const detail: QuietDetail = {
         minutes,
+        ...(ctx.directory !== undefined && ctx.directory.length > 0 ? { directory: ctx.directory } : {}),
       };
-      const sent = send<BossToolPayload>({
-        type: FRAME.ToolBoss,
-        ts: Math.floor(Date.now() / 1000),
-        payload,
+      const sent = send<QuietDetail>({
+        sessionID: ctx.sessionID.length > 0 ? ctx.sessionID : ctx.worktree ?? ctx.directory ?? "",
+        event: { type: EVENT.BossQuiet, detail },
       });
       if (!sent) {
         // Center is offline; still return ok so the agent's loop isn't

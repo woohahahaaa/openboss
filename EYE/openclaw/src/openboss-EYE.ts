@@ -35,7 +35,6 @@ import { OpenClawRuntimeAdapter, type OpenClawAdapter } from "./openclaw.js";
 import { setOpenClawHostContext } from "./openclaw-context.js";
 import { makeReminderCorrelationTracker, type ReminderCorrelationTracker } from "./reminder-correlation.js";
 import { EyeManager, type EyeIdentity, type EyeSocket } from "./manager.js";
-import { FRAME, type Envelope, type UnregisterPayload } from "./protocol.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
 import { executeBossUnified, resolveToolGuide, entryDirOf } from "./tools/boss-unified.js";
@@ -103,9 +102,9 @@ const entry: OpenClawPluginDefinition = definePluginEntry({
     }
 
     const workspaceDir = api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api));
-    const send: SendFrame = <P>(env: Envelope<P>) => manager.send(env);
-    const request: RequestFrame = (env, responseType, timeoutMs) =>
-      manager.request(env, responseType, timeoutMs);
+    const send: SendFrame = (env) => manager.send(env);
+    const request: RequestFrame = (env, options) =>
+      manager.request(env, options);
 
     // Host-side machinery is per-instance; the manager and the reminder-echo
     // correlation are shared so a hot reload never loses the connection or a

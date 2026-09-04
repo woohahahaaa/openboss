@@ -20,6 +20,7 @@ import {
   ACK_TASK_TYPES,
   EVENT,
   FRAME,
+  type AbortPayload,
   type AckDetail,
   type AckTaskType,
   type AgentType,
@@ -800,7 +801,7 @@ export class EyeManager {
    *  event translator). time/host/agentType are stamped from identity; the
    *  caller supplies sessionID/sessionName/event. A genuine user message
    *  (event.type === "user_text_input") resets the silent-reminder counter. */
-  send<P extends Record<string, unknown>>(env: UnifiedEnvelopeInput<P>): boolean {
+  send<P>(env: UnifiedEnvelopeInput<P>): boolean {
     const stamped = this.stamp(env, this.nowMs());
     if (env.event.type === EVENT.UserTextInput && env.sessionID !== undefined) {
       this.noteUserActivity(env.sessionID);
@@ -814,7 +815,7 @@ export class EyeManager {
    * event.detail.requestID (and, when options.taskType is given, whose
    * detail.taskType matches). The request is idempotent by requestID.
    */
-  request<P extends Record<string, unknown> & { requestID: string }>(
+  request<P extends { requestID: string }>(
     env: UnifiedEnvelopeInput<P>,
     options?: { taskType?: AckTaskType; timeoutMs?: number },
   ): Promise<UnifiedEnvelope<AckDetail>> {
@@ -891,7 +892,7 @@ export class EyeManager {
   // --- internal ------------------------------------------------------------
 
   /** Stamp the unified envelope's mandatory time/host/agentType from identity. */
-  private stamp<P extends Record<string, unknown>>(
+  private stamp<P>(
     env: UnifiedEnvelopeInput<P>,
     time: number,
   ): UnifiedEnvelope<P> {

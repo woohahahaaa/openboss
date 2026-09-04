@@ -1,13 +1,13 @@
 // OpenClaw host adapter shell for the shared `boss_progress` core
 // (_source/tools/boss-progress.ts, synced to ./boss-progress.js). The agent
-// proactively reports its own completion estimate; the report is
-// fire-and-forget (FRAME.ToolBossProgress, no ack).
+// proactively reports its own completion estimate; the report is fire-and-
+// forget (unified `boss_progress` event, no ack).
 
-import { FRAME, type Envelope } from "../protocol.js";
-import { BOSS_PROGRESS_DESCRIPTION, buildBossProgressPayload, parseBossProgressArgs, type BossProgressArgs } from "./boss-progress.js";
+import { EVENT, type ProgressDetail, type UnifiedEnvelopeInput } from "../protocol.js";
+import { BOSS_PROGRESS_DESCRIPTION, buildBossProgressDetail, parseBossProgressArgs, type BossProgressArgs } from "./boss-progress.js";
 import { resolveSessionID, type BossToolContext, type BossArgs } from "./boss.js";
 
-export type SendFrame = <P>(env: Envelope<P>) => boolean;
+export type SendFrame = <P extends Record<string, unknown>>(env: UnifiedEnvelopeInput<P>) => boolean;
 
 /** The tool shape `api.registerTool` expects from a factory. */
 export interface OpenClawBossProgressTool {
@@ -52,17 +52,10 @@ export function makeBossProgressTool(
           details: {},
         };
       }
-      const payload = buildBossProgressPayload(
-        resolveSessionID(ctx),
-        parsed.progressPercent,
-        parsed.remainingSeconds,
-        ctx.workspaceDir,
-        undefined,
-      );
-      send({
-        type: FRAME.ToolBossProgress,
-        ts: Math.floor(Date.now() / 1000),
-        payload,
+      const detail = buildBossProgressDetail(parsed.progressPercent, parsed.remainingSeconds, ctx.workspaceDir);
+      send<ProgressDetail>({
+        sessionID: resolveSessionID(ctx),
+        event: { type: EVENT.BossProgress, detail },
       });
       const text = parsed.skipped
         ? "boss: progress tracking skipped (quick project)"

@@ -1,30 +1,26 @@
 // OpenClaw plugin hooks → Center forwarding. This file plays the optional
 // "translator" role from EYE/_Design Doc/Architecture.md §4.3: it converts OpenClaw's raw
-// hook events into the standard EYE event frames the manager forwards to
-// Center. It is imported only by openboss-EYE.ts — never by the manager, and
-// never by a sub-function.
+// hook events into unified-envelope inputs the manager forwards to Center
+// (time/host/agentType are stamped by the manager). It is imported only by
+// openboss-EYE.ts — never by the manager, and never by a sub-function.
 //
 // Ported from _legacy/openclaw/src/events.ts, with the transport swapped from
-// the plugin's WsClient to the EYE manager: `send` is now `manager.send`.
-// FRAME and the envelope types come from EYE's ./protocol.js. Event
-// conversion, stop suppression and /boss command recognition are unchanged.
+// the plugin's WsClient to the EYE manager: `send` is now `manager.send` and
+// the wires are the unified envelope (spec §三). Event conversion, stop
+// suppression and /boss command recognition are unchanged.
 //
 // OpenClaw sessions are keyed by `sessionKey` (e.g. `agent:main:direct:
 // peer-xxx`); that key becomes the OpenBoss sessionID. Subagents carry a
-// parent session key, which maps to OpenBoss's parentID.
+// parent session key, which maps to detail.ancestors[0] (the ancestor chain).
 //
 // Event payloads are read defensively as records: hook event shapes evolve
 // across OpenClaw versions and we only need the session correlation fields.
 
 import {
-  FRAME,
-  type AbortEventPayload,
+  EVENT,
   type ActivePayload,
   type CommandPayload,
-  type IdleEventPayload,
-  type StopPayload,
-  type SystemNoticePayload,
-  type WaitingDecisionPayload,
+  type UnifiedEnvelopeInput,
 } from "./protocol.js";
 import type { StopSuppressor } from "./stop-suppressor.js";
 import type { SendFrame } from "./tools/boss.js";
@@ -66,16 +62,16 @@ export interface HookCtx {
 export interface EventHookDeps {
   send: SendFrame;
   suppressor: StopSuppressor;
-  /** Attached to event payloads so Center can route reminders to the
-   *  plugin that owns each session. */
+  /** Attached to event details so Center can route reminders to the plugin
+   *  that owns each session. */
   directory: string;
   reminderCorrelation: ReminderCorrelationTracker;
-  /** Optional session-title source; when provided, every activity frame
+  /** Optional session-title source; when provided, every activity envelope
    *  carries the sessionName so Center refreshes the name continuously.
    *  Resolutions are expected to be cached by the caller. */
   resolveSessionName?: (sessionID: string) => Promise<string | undefined>;
   /** Optional session-model source; when provided and the trigger event
-   *  carries no model of its own, every activity frame carries the session
+   *  carries no model of its own, every activity detail carries the session
    *  model so Center stops polling for it. Resolutions are expected to be
    *  cached per-session by the caller (never one store lookup per event). */
   resolveSessionModel?: (sessionID: string) => Promise<string | undefined>;
@@ -92,12 +88,10 @@ export type HookOrigin =
 /** Distinguishes whether a hook event means the session is active or stopped. */
 export type EventAction =
   | { kind: "active"; payload: ActivePayload }
-  | { kind: "stop"; payload: StopPayload; sourceMessageID?: string }
-  | { kind: "idle"; payload: IdleEventPayload }
-  | { kind: "abort"; payload: AbortEventPayload }
-  | { kind: "command"; payload: CommandPayload }
-  | { kind: "systemNotice"; payload: SystemNoticePayload }
-  | { kind: "waitingDecision"; payload: WaitingDecisionPayload };
+  | { kind: "stop"; payload: ActivePayload; sourceMessageID?: string }
+  | { kind: "idle"; payload: ActivePayload }
+  | { kind: "abort"; payload: ActivePayload }
+  | { kind: "command"; payload: CommandPayload };
 
 function isUserMessage(origin: HookOrigin): boolean {
   return origin === "message_received";
@@ -116,49 +110,48 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
     directory,
   });
 
-  /** Attach the session title to an active payload when the host knows one,
+  /** Attach the session title to an active envelope when the host knows one,
    *  so Center refreshes the displayed name on every event. */
-  const attachName = async (payload: ActivePayload): Promise<ActivePayload> => {
-    if (resolveSessionName === undefined) return payload;
-    if (!sessionNameCache.has(payload.sessionID)) {
+  const attachName = async (env: UnifiedEnvelopeInput): Promise<void> => {
+    if (resolveSessionName === undefined || env.sessionID === undefined) return;
+    if (!sessionNameCache.has(env.sessionID)) {
       let name: string | undefined;
       try {
-        name = await resolveSessionName(payload.sessionID);
+        name = await resolveSessionName(env.sessionID);
       } catch {
         name = undefined;
       }
-      sessionNameCache.set(payload.sessionID, name);
+      sessionNameCache.set(env.sessionID, name);
     }
-    const name = sessionNameCache.get(payload.sessionID);
-    if (name !== undefined && name !== "") payload.sessionName = name;
-    return payload;
+    const name = sessionNameCache.get(env.sessionID);
+    if (name !== undefined && name !== "") env.sessionName = name;
   };
 
-  /** Attach the session model to an active payload so Center refreshes it on
+  /** Attach the session model to an active detail so Center refreshes it on
    *  every event instead of polling. The trigger event's own metadata wins
    *  (freshest, and it primes the cache); otherwise fall back to the cached
    *  per-session resolver (getSession(id).model). Negatives are cached, so
    *  the hot path never re-queries the session store. */
-  const attachModel = async (payload: ActivePayload, event: unknown): Promise<ActivePayload> => {
+  const attachModel = async (env: UnifiedEnvelopeInput, event: unknown): Promise<void> => {
+    if (env.sessionID === undefined) return;
     const fromEvent = modelFromEvent(event as RawHookEvent);
     if (fromEvent !== undefined) {
-      sessionModelCache.set(payload.sessionID, fromEvent);
-      payload.model = fromEvent;
-      return payload;
+      sessionModelCache.set(env.sessionID, fromEvent);
+      (env.event.detail as { model?: string }).model = fromEvent;
+      return;
     }
-    if (resolveSessionModel === undefined) return payload;
-    if (!sessionModelCache.has(payload.sessionID)) {
+    if (resolveSessionModel === undefined) return;
+    if (!sessionModelCache.has(env.sessionID)) {
       let model: string | undefined;
       try {
-        model = await resolveSessionModel(payload.sessionID);
+        model = await resolveSessionModel(env.sessionID);
       } catch {
         model = undefined;
       }
-      sessionModelCache.set(payload.sessionID, model);
+      sessionModelCache.set(env.sessionID, model);
     }
-    const model = sessionModelCache.get(payload.sessionID);
-    if (model !== undefined && model !== "") payload.model = model;
-    return payload;
+    const model = sessionModelCache.get(env.sessionID);
+    if (model !== undefined && model !== "") (env.event.detail as { model?: string }).model = model;
   };
 
   return async (event, ctx, origin) => {
@@ -171,14 +164,13 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
         console.log(`[openboss-EYE] event: no action keys=[${keys.join(",")}] event=${JSON.stringify(event ?? null).slice(0, 2000)}`);
         return;
       }
-      const payload = withDir(action.payload);
-      const ts = Math.floor(Date.now() / 1000);
+      const sessionID = action.payload.sessionID;
 
-      if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
+      if (action.kind === "active" && suppressor.isSuppressed(sessionID)) {
         // Session is suppressed (stopped): only a genuine new user message
         // may revive it.
         if (isUserMessage(origin)) {
-          suppressor.clear(payload.sessionID);
+          suppressor.clear(sessionID);
         } else {
           return;
         }
@@ -188,65 +180,119 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
         // A numeric /boss command stops via Center; suppress the wrap-up so
         // its abort toast reads exactly like /boss stop.
         if (action.payload.command === "boss") {
-          suppressor.suppress(payload.sessionID);
+          suppressor.suppress(sessionID);
         }
-        // Every event.active carries the known session model, this command
-        // frame included.
-        const commandActive: ActivePayload = { sessionID: payload.sessionID, directory };
-        await attachModel(commandActive, event);
-        void send({
-          type: FRAME.EventActive,
-          ts,
-          payload: commandActive,
-        });
-        void send({ type: FRAME.EventCommand, ts, payload });
+        // Every activity event carries the known session model, this command
+        // companion included.
+        const activeEnv = envelopeInputFor("active", { sessionID, directory });
+        await attachModel(activeEnv, event);
+        await attachName(activeEnv);
+        void send(activeEnv);
+        void send(envelopeInputFor("command", withDir(action.payload)));
         return;
       }
 
-      if (action.kind === "idle" || action.kind === "abort") {
-        suppressor.suppress(payload.sessionID);
+      if (action.kind === "idle" || action.kind === "abort" || action.kind === "stop") {
+        suppressor.suppress(sessionID);
       }
 
-      if (action.kind === "stop") {
-        suppressor.suppress(payload.sessionID);
-      }
-
-      let outPayload = payload;
+      const env = envelopeInputFor(action.kind, withDir(action.payload));
       if (action.kind === "active") {
-        // Every activity event carries the session title and, when known, the
-        // session model — Center refreshes both on every event instead of
+        // Every activity envelope carries the session title and, when known,
+        // the session model — Center refreshes both on every event instead of
         // polling. The model comes from the trigger event's own metadata
         // first (freshest), the session object as a fallback.
-        const active = payload as ActivePayload;
-        outPayload = await attachName(active);
-        outPayload = await attachModel(active, event);
+        await attachName(env);
+        await attachModel(env, event);
       }
-      void send({
-        type: eventFrameType(action.kind),
-        ts,
-        payload: outPayload,
-      });
+      void send(env);
     } catch (err) {
       console.log(`[openboss-EYE] event hook error: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 }
 
-function eventFrameType(kind: Exclude<EventAction["kind"], "command">): typeof FRAME.EventActive | typeof FRAME.EventStop | typeof FRAME.EventIdle | typeof FRAME.EventAbort | typeof FRAME.EventSystemNotice | typeof FRAME.EventWaitingDecision {
+/** Build the unified-envelope input for one classified action (spec §三). The
+ *  parentID of a subagent becomes detail.ancestors[0] — the ancestor chain. */
+function envelopeInputFor(
+  kind: EventAction["kind"],
+  payload: ActivePayload | CommandPayload,
+): UnifiedEnvelopeInput {
+  const sessionID = payload.sessionID;
+  const directory = payload.directory !== undefined && payload.directory !== "" ? payload.directory : undefined;
+  const ancestorsField = (payload as ActivePayload).ancestors;
+  const parentID = (payload as ActivePayload).parentID;
+  const ancestors =
+    ancestorsField !== undefined
+      ? ancestorsField
+      : parentID !== undefined
+        ? [parentID]
+        : undefined;
   switch (kind) {
-    case "active":
-      return FRAME.EventActive;
+    case "command": {
+      const p = payload as CommandPayload;
+      return {
+        sessionID,
+        event: {
+          type: EVENT.UserCommand,
+          detail: {
+            command: p.command,
+            ...(p.args !== undefined ? { args: p.args } : {}),
+            ...(directory !== undefined ? { directory } : {}),
+            ...(ancestors !== undefined ? { ancestors } : {}),
+          },
+        },
+      };
+    }
     case "stop":
-      return FRAME.EventStop;
+      return terminal(EVENT.SessionStop, sessionID, directory);
     case "idle":
-      return FRAME.EventIdle;
+      return terminal(EVENT.SessionIdle, sessionID, directory);
     case "abort":
-      return FRAME.EventAbort;
-    case "systemNotice":
-      return FRAME.EventSystemNotice;
-    case "waitingDecision":
-      return FRAME.EventWaitingDecision;
+      return terminal(EVENT.SessionAbort, sessionID, directory);
+    case "active": {
+      const p = payload as ActivePayload;
+      if (p.user === true) {
+        return {
+          sessionID,
+          event: { type: EVENT.UserTextInput, detail: activeDetail(p, directory, ancestors) },
+        };
+      }
+      if (p.tool === true) {
+        return {
+          sessionID,
+          event: {
+            type: EVENT.AgentToolCall,
+            detail: { ...activeDetail(p, directory, ancestors), ...(p.toolName !== undefined ? { toolName: p.toolName } : {}) },
+          },
+        };
+      }
+      return { sessionID, event: { type: EVENT.AgentTextOutput, detail: activeDetail(p, directory, ancestors) } };
+    }
   }
+}
+
+function activeDetail(
+  p: ActivePayload,
+  directory: string | undefined,
+  ancestors: string[] | undefined,
+): Record<string, unknown> {
+  return {
+    ...(p.model !== undefined ? { model: p.model } : {}),
+    ...(directory !== undefined ? { directory } : {}),
+    ...(ancestors !== undefined ? { ancestors } : {}),
+  };
+}
+
+function terminal(
+  type: typeof EVENT.SessionStop | typeof EVENT.SessionIdle | typeof EVENT.SessionAbort,
+  sessionID: string,
+  directory: string | undefined,
+): UnifiedEnvelopeInput {
+  return {
+    sessionID,
+    event: { type, detail: { ...(directory !== undefined ? { directory } : {}) } },
+  };
 }
 
 async function eventActionFor(event: RawHookEvent, ctx: HookCtx | undefined, origin: HookOrigin): Promise<EventAction | undefined> {
@@ -292,7 +338,7 @@ async function eventActionFor(event: RawHookEvent, ctx: HookCtx | undefined, ori
     if (parentKey !== undefined) {
       return {
         kind: "active",
-        payload: { sessionID: childKey, parentID: parentKey },
+        payload: { sessionID: childKey, ancestors: [parentKey] },
       };
     }
     return { kind: "active", payload: { sessionID: childKey } };
@@ -338,6 +384,3 @@ function containsStandaloneStopMarker(text: string): boolean {
   }
   return false;
 }
-
-/** Re-export for callers that want to mint their own envelopes. */
-export type { Envelope } from "./protocol.js";

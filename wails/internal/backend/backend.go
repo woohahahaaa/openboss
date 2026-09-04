@@ -26,6 +26,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -231,7 +232,12 @@ func (m *Manager) Start(ctx context.Context) error {
 	cmd := exec.CommandContext(ctx, bin, "serve")
 	cmd.Stdout = m.tagWriter()
 	cmd.Stderr = m.tagWriter()
-	cmd.Env = append(os.Environ(), "OPENBOSS_EYE_DIR="+eyeDir)
+	// OPENBOSS_PARENT_PID lets the center watch this shell and exit if the
+	// shell is force-quit (kill -9) — the normal Shutdown hook never runs.
+	cmd.Env = append(os.Environ(),
+		"OPENBOSS_EYE_DIR="+eyeDir,
+		"OPENBOSS_PARENT_PID="+strconv.Itoa(os.Getpid()),
+	)
 
 	if err := cmd.Start(); err != nil {
 		m.setStartupError("启动后端失败：" + err.Error())
