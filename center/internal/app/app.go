@@ -664,6 +664,18 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			http.Error(w, "bad body", http.StatusBadRequest)
 			return
 		}
+		// Hook scripts (chatgpt/workbuddy) construct the envelope from agent
+		// native input that has no hostID, so env.Host is empty. The unified
+		// envelope requires a non-empty host, but the hook transport is
+		// one-shot HTTP from the same machine as Center — fill the server-side
+		// host-id (~/.openboss/host-id) as a fallback, mirroring what WS eyes
+		// do via readOrCreateHostID. Without this the hook is 400-rejected
+		// and the session never enters the sheet (chatgpt has no other path).
+		if env.Host == "" {
+			if raw, rErr := os.ReadFile(statepath.Path(home, "host-id")); rErr == nil {
+				env.Host = string(bytes.TrimSpace(raw))
+			}
+		}
 		if !env.Valid() || !protocol.AcceptedEventType(env.Event.Type) {
 			http.Error(w, "invalid unified envelope", http.StatusBadRequest)
 			return
