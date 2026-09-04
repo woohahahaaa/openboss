@@ -1,0 +1,154 @@
+// OpenBoss macOS 壳：确保后端在跑，然后开原生 WKWebView 窗口加载 PWA。
+// 后端常驻（跟随 ~/.openboss/port 握手文件），窗口关闭只退出壳本身。
+import AppKit
+import WebKit
+
+let defaultPort = "18799"
+
+func readPort() -> String {
+    let path = NSHomeDirectory() + "/.openboss/port"
+    guard let s = try? String(contentsOfFile: path, encoding: .utf8) else { return "" }
+    return s.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+func backendReady(_ port: String) -> Bool {
+    guard let url = URL(string: "http://127.0.0.1:\(port)/api/state") else { return false }
+    var req = URLRequest(url: url)
+    req.timeoutInterval = 2
+    let sem = DispatchSemaphore(value: 0)
+    nonisolated(unsafe) var ok = false
+    URLSession.shared.dataTask(with: req) { _, resp, _ in
+        if let http = resp as? HTTPURLResponse, http.statusCode < 500 { ok = true }
+        sem.signal()
+    }.resume()
+    sem.wait()
+    return ok
+}
+
+func startBackend() {
+    guard let res = Bundle.main.resourcePath else { return }
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: res + "/boss")
+    proc.arguments = ["serve"]
+    proc.standardOutput = FileHandle.nullDevice
+    proc.standardError = FileHandle.nullDevice
+    try? proc.run()
+}
+
+func ensureBackend() -> String {
+    var port = readPort()
+    if port.isEmpty { port = defaultPort }
+    if backendReady(port) { return port }
+    startBackend()
+    for _ in 0..<40 {
+        Thread.sleep(forTimeInterval: 0.5)
+        let p = readPort()
+        if !p.isEmpty { port = p }
+        if backendReady(port) { return port }
+    }
+    return port
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let port: String
+    init(port: String) { self.port = port }
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        buildMenu()
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered, defer: false)
+        win.title = "OpenBoss"
+        win.center()
+
+        let wv = WKWebView(frame: win.contentView!.bounds)
+        wv.autoresizingMask = [.width, .height]
+        wv.navigationDelegate = navDelegate
+        win.contentView?.addSubview(wv)
+        if let url = URL(string: "http://127.0.0.1:\(port)/") {
+            wv.load(URLRequest(url: url))
+        }
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+
+    private func buildMenu() {
+        let main = NSMenu()
+
+        let appItem = NSMenuItem()
+        main.addItem(appItem)
+        let appMenu = NSMenu()
+        appItem.submenu = appMenu
+        appMenu.addItem(NSMenuItem(title: "关于 OpenBoss", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: ""))
+        appMenu.addItem(.separator())
+        appMenu.addItem(NSMenuItem(title: "退出 OpenBoss", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+
+        let editItem = NSMenuItem()
+        main.addItem(editItem)
+        let editMenu = NSMenu(title: "编辑")
+        editItem.submenu = editMenu
+        editMenu.addItem(NSMenuItem(title: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+
+        let viewItem = NSMenuItem()
+        main.addItem(viewItem)
+        let viewMenu = NSMenu(title: "显示")
+        viewItem.submenu = viewMenu
+        viewMenu.addItem(NSMenuItem(title: "重新加载", action: #selector(WKWebView.reload(_:)), keyEquivalent: "r"))
+
+        NSApp.mainMenu = main
+    }
+}
+
+// 后端掉线时显示提示页，恢复后自动刷新。
+final class NavigationDelegate: NSObject, WKNavigationDelegate {
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        showOffline(webView)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        showOffline(webView)
+    }
+
+    private func showOffline(_ webView: WKWebView) {
+        webView.loadHTMLString(
+            """
+            <html><body style="font-family:-apple-system;display:flex;align-items:center;justify-content:center;height:100vh;color:#666">
+            <div style="text-align:center">
+            <h2>OpenBoss 后端未响应</h2>
+            <p>窗口保持打开，后端恢复后自动重连…</p>
+            </div>
+            <script>
+            setInterval(async () => {
+              try {
+                const r = await fetch('/api/state', {cache: 'no-store'});
+                if (r.ok) location.href = '/';
+              } catch (e) {}
+            }, 2000);
+            </script>
+            </body></html>
+            """,
+            baseURL: URL(string: "http://127.0.0.1:\(port)/"))
+    }
+
+    private var port: String {
+        var port = readPort()
+        if port.isEmpty { port = defaultPort }
+        return port
+    }
+}
+
+let port = ensureBackend()
+let appDelegate = AppDelegate(port: port)
+let navDelegate = NavigationDelegate()
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+app.delegate = appDelegate
+app.run()

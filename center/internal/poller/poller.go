@@ -83,6 +83,8 @@ type SheetAPI interface {
 	// running child as Frozen. The poller runs this once per cycle before
 	// advancing lastActivityAgo so frozen parents are skipped.
 	RecomputeFrozen()
+	// UpdateProject stores the agent-reported project/workspace identity.
+	UpdateProject(id, project string)
 }
 
 // EyeAPI is the narrow view the Poller needs on the connected eye.
@@ -432,6 +434,9 @@ batchLoop:
 		}
 		p.sheet.MarkPollResult(r.id, "ok", true, p.NowSec())
 		p.recordActivity(r.id, activitylog.ActionQueryStatus, activitylog.ResultSuccess, "")
+		if r.session.Project != "" {
+			p.sheet.UpdateProject(r.id, r.session.Project)
+		}
 		if p.decisions != nil {
 			p.decisions.AppendDecision(agentByID[r.id], r.id, "poll", "ok")
 		}

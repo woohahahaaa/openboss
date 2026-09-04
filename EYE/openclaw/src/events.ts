@@ -351,11 +351,10 @@ async function eventActionFor(event: RawHookEvent, ctx: HookCtx | undefined, ori
     return { kind: "idle", payload: { sessionID: sessionKey } };
   }
 
-  // Unclassified proactive activity (outbound replies, session_start, generic
-  // tool turns) is no longer reported — user inputs, subagent spawns,
-  // agent_end and the /boss command companion carry the semantics Center
-  // needs.
-  return undefined;
+  // Everything else on the session (outbound reply, tool turns, session
+  // start) is activity (agent_text_output): it proves the session is alive
+  // without the user/revive semantics.
+  return { kind: "active", payload: { sessionID: sessionKey } };
 }
 
 function str(v: unknown): string | undefined {

@@ -172,11 +172,9 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
     };
   }
 
-  // Assistant text/tool parts are unclassified plain activity — no longer
-  // reported. tool.completed and user messages carry the semantics Center
-  // needs.
+  // Assistant text/tool parts are activity (agent_text_output).
   if (type === "message.assistant" || (type === "message" && role === "assistant")) {
-    return undefined;
+    return { kind: "active", payload: { sessionID: runID, ...(model !== undefined ? { model } : {}) } };
   }
 
   // Tool call completed — activity, with the `tool` flag so Center can

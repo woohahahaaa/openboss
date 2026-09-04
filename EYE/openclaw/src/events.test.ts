@@ -53,10 +53,10 @@ describe("HookOrigin conversion", () => {
     expect(firstDetail(h, EVENT.UserTextInput)).toEqual({ directory: "/d" });
   });
 
-  test("message_sent (agent reply) is no longer reported", async () => {
+  test("message_sent (agent reply) is agent output activity", async () => {
     const h = makeHook();
     await h.call({ sessionKey: "agent:main:direct:peer-1" }, undefined, "message_sent");
-    expect(ofType(h, EVENT.AgentTextOutput)).toHaveLength(0);
+    expect(ofType(h, EVENT.AgentTextOutput)).toHaveLength(1);
     expect(ofType(h, EVENT.AgentToolCall)).toHaveLength(0);
   });
 
@@ -83,10 +83,10 @@ describe("HookOrigin conversion", () => {
     });
   });
 
-  test("session_start is no longer reported", async () => {
+  test("session_start is agent output activity", async () => {
     const h = makeHook();
     await h.call({ sessionKey: "S1" }, undefined, "session_start");
-    expect(ofType(h, EVENT.AgentTextOutput)).toHaveLength(0);
+    expect(ofType(h, EVENT.AgentTextOutput)).toHaveLength(1);
     expect(ofType(h, EVENT.UserTextInput)).toHaveLength(0);
   });
 });

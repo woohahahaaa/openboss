@@ -167,11 +167,16 @@ type Config struct {
 	// (pluginpolicy). When non-nil every register frame is checked after the
 	// auth gate: the payload name must exactly equal policy.Name and its
 	// version must not be below policy.MinCompatible; a mismatch is refused
-	// with an "identity.mismatch" or "version.incompatible" error frame and
+	// with an "identity.mismatch" or "version.gate" error frame and
 	// the connection is closed before it ever becomes active. Nil disables the
 	// check, keeping unconfigured servers and existing tests byte-for-byte
 	// compatible.
 	Policy *pluginpolicy.Policy
+
+	// StaticHandler, when non-nil, serves the built PWA frontend (the
+	// embedded web/dist) as a catch-all on the mux for any path not
+	// matched by /api/* or /eye. nil = no static serving (dev mode).
+	StaticHandler http.Handler
 }
 
 type PairedEyeActivity struct {
@@ -327,10 +332,20 @@ type Server struct {
 	observationSeq  uint64
 	now             func() time.Time
 
+	// projectResolver looks up the agent-reported project for a session
+	// (from the sheet), used to stamp DebugEvent.Project. nil falls back
+	// to sessionDir.
+	projectResolver func(sessionID string) string
+
 	// httpRoutes are extra HTTP handlers (e.g. the TUI-client /api routes)
 	// registered via RegisterHandler before Run. Served on the same listener
 	// as the eye WebSocket endpoint.
 	httpRoutes []httpRoute
+
+	// staticHandler, when non-nil, serves the built PWA frontend as a
+	// catch-all for any path not matched by /api/* or /eye. Set by
+	// runServer when the center binary embeds web/dist.
+	staticHandler http.Handler
 }
 
 type pendingRequest struct {
@@ -352,6 +367,12 @@ type httpRoute struct {
 	handler http.HandlerFunc
 }
 
+// StaticHandler, when set, serves non-API static assets (the PWA web UI)
+// as a catch-all on the mux. It lets the center binary serve the built
+// frontend directly without Vite or a separate web server. nil = no static
+// serving (dev mode, Vite handles the frontend).
+type StaticHandler http.Handler
+
 // New constructs a Server from cfg. Call Run to bind and serve.
 func New(cfg Config) *Server {
 	if cfg.SessionEyePairTimeoutSec == 0 {
@@ -362,8 +383,9 @@ func New(cfg Config) *Server {
 	}
 	loadedAgents := loadSessionAgents(cfg.StateDir)
 	return &Server{
-		cfg:      cfg,
-		stateDir: cfg.StateDir,
+		cfg:           cfg,
+		stateDir:      cfg.StateDir,
+		staticHandler: cfg.StaticHandler,
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(*http.Request) bool { return true },
 		},
@@ -464,6 +486,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc(eyePath, s.handleEye)
 	for _, route := range s.httpRoutes {
 		mux.HandleFunc(route.pattern, route.handler)
+	}
+	// Catch-all: serve the embedded PWA frontend for any non-API path.
+	if s.staticHandler != nil {
+		mux.Handle("/", s.staticHandler)
 	}
 	return withCORS(mux)
 }

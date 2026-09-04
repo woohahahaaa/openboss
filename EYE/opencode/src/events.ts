@@ -530,10 +530,13 @@ async function eventActionFor(
         if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
            return { kind: "abort", payload: { sessionID } };
         }
-        // Assistant replies are unclassified plain activity — no longer
-        // reported. User inputs, tool calls and commands carry all the
-        // semantics Center needs.
-        return undefined;
+        // Assistant replies are plain activity (agent_text_output): they prove
+        // the session is alive and keep the quiet clock honest, without the
+        // user/revive semantics. The (sessionID, messageID) dedup gate below
+        // swallows snapshot refreshes of the same message.
+        return ancestors.length === 0
+          ? { kind: "active", payload: { sessionID } }
+          : { kind: "active", payload: { sessionID, ancestors } };
       }
       // Only genuine user messages are reported as activity (user:true).
       return ancestors.length === 0

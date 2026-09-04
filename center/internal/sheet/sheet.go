@@ -70,6 +70,10 @@ type Node struct {
 	SessionName string `json:"sessionName,omitempty"`
 	// Model is the model ID (providerID/modelID) used by the session, when known.
 	Model string `json:"model,omitempty"`
+	// Project is the agent-reported project/workspace identity for this
+	// session (opencode directory, workbuddy project name, etc). "-1" (or
+	// empty) means the agent has no project concept for this session.
+	Project string `json:"project,omitempty"`
 	// QuietSeconds is the idle threshold after which a reminder is due.
 	QuietSeconds int `json:"quietSeconds"`
 	// LastActivityAgo is the seconds elapsed since the last observed activity.
@@ -782,6 +786,15 @@ func (s *Sheet) UpdateSessionModel(id, model string) {
 	}
 }
 
+// UpdateProject overwrites the project/workspace identity of a session.
+func (s *Sheet) UpdateProject(id, project string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.Project = project
+	}
+}
+
 // UpdateProgress stores the agent's latest boss_progress report on the
 // session node. Either argument may be nil: nil means the agent omitted that
 // field on this report. The three cases:
@@ -1209,6 +1222,7 @@ type diskNode struct {
 	HostID             string      `json:"hostID,omitempty"`
 	SessionName        string      `json:"sessionName,omitempty"`
 	Model              string      `json:"model,omitempty"`
+	Project            string      `json:"project,omitempty"`
 	QuietSeconds       int         `json:"quietSeconds"`
 	ReminderedCount    int         `json:"reminderedCount"`
 	LastRemindedAt     int64       `json:"lastRemindedAt,omitempty"`
@@ -1282,6 +1296,7 @@ func toDiskNode(n *Node) *diskNode {
 		HostID:             n.HostID,
 		SessionName:        n.SessionName,
 		Model:              n.Model,
+		Project:            n.Project,
 		QuietSeconds:       n.QuietSeconds,
 		ReminderedCount:    n.ReminderedCount,
 		LastRemindedAt:     n.LastRemindedAt,
@@ -1313,6 +1328,7 @@ func restoreNodeLocked(s *Sheet, d *diskNode, parent *Node) *Node {
 		HostID:             d.HostID,
 		SessionName:        d.SessionName,
 		Model:              d.Model,
+		Project:            d.Project,
 		QuietSeconds:       d.QuietSeconds,
 		ReminderedCount:    d.ReminderedCount,
 		LastRemindedAt:     d.LastRemindedAt,

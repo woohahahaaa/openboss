@@ -363,11 +363,17 @@ func (s *Server) captureResult(c *conn, sessionID, frameType, result, detail str
 	})
 }
 
-// projectFor returns the project/workspace key recorded for a session (from
-// the latest event's directory), or "" when unknown.
+// projectFor returns the project/workspace key recorded for a session,
+// preferring the agent-reported project (via projectResolver from the sheet)
+// and falling back to the session directory when no resolver is set.
 func (s *Server) projectFor(sessionID string) string {
 	if sessionID == "" {
 		return ""
+	}
+	if s.projectResolver != nil {
+		if p := s.projectResolver(sessionID); p != "" {
+			return p
+		}
 	}
 	s.pairedEyeMu.Lock()
 	defer s.pairedEyeMu.Unlock()
