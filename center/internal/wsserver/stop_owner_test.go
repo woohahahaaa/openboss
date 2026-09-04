@@ -25,22 +25,10 @@ func TestAnyEyeStopTriggersOnStop(t *testing.T) {
 	stopCh := make(chan string, 4)
 	s.cfg.OnStop = func(p protocol.StopPayload) { stopCh <- p.SessionID }
 
-	if err := wsA.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameEventActive,
-		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.ActivePayload{SessionID: "S1"}),
-	}); err != nil {
-		t.Fatalf("write active: %v", err)
-	}
+	writeEvent(t, wsA, protocol.EventAgentTextOutput, "S1", protocol.ActiveTextDetail{})
 	waitPairedEye(t, s, "S1", "b1")
 
-	if err := wsB.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameEventStop,
-		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.StopPayload{SessionID: "S1"}),
-	}); err != nil {
-		t.Fatalf("write stop (non-paired eye): %v", err)
-	}
+	writeEvent(t, wsB, protocol.EventSessionStop, "S1", protocol.SessionStopDetail{})
 	select {
 	case id := <-stopCh:
 		t.Fatalf("non-paired eye OnStop session = %q", id)
@@ -48,13 +36,7 @@ func TestAnyEyeStopTriggersOnStop(t *testing.T) {
 	}
 
 	// Serving eye b1 reports stop: OnStop must fire.
-	if err := wsA.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameEventStop,
-		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.StopPayload{SessionID: "S1"}),
-	}); err != nil {
-		t.Fatalf("write stop (paired eye): %v", err)
-	}
+	writeEvent(t, wsA, protocol.EventSessionStop, "S1", protocol.SessionStopDetail{})
 	select {
 	case id := <-stopCh:
 		if id != "S1" {
@@ -78,23 +60,11 @@ func TestActiveDoesNotStealPairedEye(t *testing.T) {
 		t.Fatal("selection failed")
 	}
 
-	if err := wsA.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameEventActive,
-		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.ActivePayload{SessionID: "S1"}),
-	}); err != nil {
-		t.Fatalf("write active b1: %v", err)
-	}
+	writeEvent(t, wsA, protocol.EventAgentTextOutput, "S1", protocol.ActiveTextDetail{})
 	waitPairedEye(t, s, "S1", "b1")
 
 	// b2 reports activity for the same session — paired eye must stay b1.
-	if err := wsB.WriteJSON(protocol.Envelope{
-		Type:    protocol.FrameEventActive,
-		TS:      protocol.Now(),
-		Payload: mustMarshal(protocol.ActivePayload{SessionID: "S1"}),
-	}); err != nil {
-		t.Fatalf("write active b2: %v", err)
-	}
+	writeEvent(t, wsB, protocol.EventAgentTextOutput, "S1", protocol.ActiveTextDetail{})
 	time.Sleep(150 * time.Millisecond)
 
 	if err := s.SendToPairedEye("S1", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", Type: "reminder", Content: "hi"}); err != nil {

@@ -1,15 +1,17 @@
 // Manager tests: register identity, welcome/online, wire-command routing to
 // the five sub-functions, id-correlated requests (timeout + idempotency),
-// reminder policy (cooldown + counter), debug.info frame shape, heartbeat,
-// and stop/unregister.
+// reminder policy (cooldown + counter), debug event shape, heartbeat,
+// and stop/unregister. All EYE → Center traffic uses the unified envelope
+// (protocol.ts UnifiedEnvelope); Center → EYE commands keep the old
+// {type,id,ts,payload} envelope.
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import {
   EyeManager,
   EyeRequestError,
   type EyeIdentity,
 } from "./manager.ts";
-import { FRAME, type Envelope } from "./protocol.ts";
+import { EVENT, FRAME, type AckDetail, type Envelope } from "./protocol.ts";
 import { setOpenCodeHostContext } from "./opencode-context.ts";
 import { makeReminderTracker } from "./events.ts";
 import { FakeSocket, MockAdapter, fakeTimers, type FakeTimers } from "./test-helpers.ts";
@@ -70,43 +72,57 @@ function envelope(type: string, payload: unknown, id?: string): Envelope {
   return { type: type as never, ts: NOW, payload, ...(id !== undefined ? { id } : {}) };
 }
 
+/** Build a unified ack envelope (what Center returns for a request). */
+function ackEnvelope(requestID: string, taskType: string): Record<string, unknown> {
+  return {
+    time: NOW * 1000,
+    host: IDENTITY.hostID,
+    agentType: "opencode",
+    event: { type: EVENT.Ack, status: "success", detail: { taskType, requestID } },
+  };
+}
+
 describe("EyeManager identity + lifecycle", () => {
   test("registers the full identity on socket open", () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
-    const register = h.socket.ofType(FRAME.Register)[0];
+    const register = h.socket.ofEvent(EVENT.Register)[0];
     expect(register).toBeDefined();
-    const p = register.payload as Record<string, unknown>;
-    expect(p.eyeInstanceID).toBe("inst-001");
-    expect(p.hostID).toBe("host-test-001");
-    expect(p.groupingMode).toBe("by_process");
-    expect(p.eyePID).toBe(4312);
-    expect(p.eyeStartedAtMs).toBe(1731302400123);
-    expect(p.eyeID).toBe("host-test-001_4312_1731302400123");
-    expect(p.agent).toBe("opencode");
-    expect(p.name).toBe("EYE");
-    expect(p.version).toBe("0.1.0");
-    expect(p.directory).toBe("/d");
-    expect(p.abilities).toEqual(IDENTITY.abilities);
+    expect(register).toMatchObject({
+      time: NOW * 1000,
+      host: IDENTITY.hostID,
+      agentType: "opencode",
+      event: { type: EVENT.Register },
+    });
+    const d = (register as { event: { detail: Record<string, unknown> } }).event.detail;
+    expect(d.eyeInstanceID).toBe("inst-001");
+    expect(d.eyeID).toBe("host-test-001_4312_1731302400123");
+    expect(d.groupingMode).toBe("by_process");
+    expect(d.eyePID).toBe(4312);
+    expect(d.eyeStartedAtMs).toBe(1731302400123);
+    expect(d.name).toBe("EYE");
+    expect(d.version).toBe("0.1.0");
+    expect(d.directory).toBe("/d");
+    expect(d.abilities).toEqual(IDENTITY.abilities);
   });
 
   test("registers with the auth token when configured", () => {
     const h = makeHarness({ authToken: "0123456789abcdef0123456789abcdef" });
     h.manager.start();
     h.socket.open();
-    const register = h.socket.ofType(FRAME.Register)[0];
-    const p = register.payload as Record<string, unknown>;
-    expect(p.token).toBe("0123456789abcdef0123456789abcdef");
+    const register = h.socket.ofEvent(EVENT.Register)[0];
+    const d = (register as { event: { detail: Record<string, unknown> } }).event.detail;
+    expect(d.token).toBe("0123456789abcdef0123456789abcdef");
   });
 
   test("omits the token from the register frame when none is configured", () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
-    const register = h.socket.ofType(FRAME.Register)[0];
-    const p = register.payload as Record<string, unknown>;
-    expect(p.token).toBeUndefined();
+    const register = h.socket.ofEvent(EVENT.Register)[0];
+    const d = (register as { event: { detail: Record<string, unknown> } }).event.detail;
+    expect(d.token).toBeUndefined();
   });
 
   test("welcome sets status online", () => {
@@ -119,15 +135,17 @@ describe("EyeManager identity + lifecycle", () => {
     expect(h.manager.online).toBe(true);
   });
 
-  test("heartbeat sends a heartbeat frame on the interval", () => {
+  test("heartbeat sends a heartbeat event on the interval", () => {
     const h = makeHarness({ heartbeatMs: 5_000 });
     h.manager.start();
     h.socket.open();
     expect(h.timers.intervals.length).toBe(1);
     h.timers.intervals[0]();
-    const beats = h.socket.ofType(FRAME.Heartbeat);
+    const beats = h.socket.ofEvent(EVENT.Heartbeat);
     expect(beats.length).toBe(1);
-    expect((beats[0] as { payload: unknown }).payload).toEqual({});
+    const beat = beats[0] as { time: number; event: { type: string; detail: unknown } };
+    expect(beat.time).toBe(NOW * 1000);
+    expect(beat.event).toEqual({ type: EVENT.Heartbeat, detail: {} });
   });
 
   test("stop sends unregister and closes the socket", () => {
@@ -135,9 +153,9 @@ describe("EyeManager identity + lifecycle", () => {
     h.manager.start();
     h.socket.open();
     h.manager.stop("plugin-dispose");
-    const unreg = h.socket.ofType(FRAME.Unregister)[0];
+    const unreg = h.socket.ofEvent(EVENT.Unregister)[0];
     expect(unreg).toBeDefined();
-    expect((unreg.payload as { reason: string }).reason).toBe("plugin-dispose");
+    expect((unreg as { event: { detail: { reason: string } } }).event.detail.reason).toBe("plugin-dispose");
     expect(h.socket.readyState).toBe(0);
     // No zombie reconnect: firing the queued retry must not reopen.
     expect(h.timers.timeouts.length).toBe(0);
@@ -145,31 +163,34 @@ describe("EyeManager identity + lifecycle", () => {
 });
 
 describe("EyeManager wire-command routing", () => {
-  test("oc.session.get routes to get.session_info and replies with the session", async () => {
+  test("oc.session.get routes to get.session_info and acks with the session", async () => {
     const h = makeHarness();
     h.adapter.sessions = [{ id: "S1", title: "T1" }];
     h.manager.start();
     h.socket.open();
     h.socket.receive(envelope(FRAME.OCSessionGet, { requestID: "r1", sessionID: "S1" }, "env-1"));
     await tick();
-    const replies = h.socket.ofType(FRAME.OCSession);
-    expect(replies.length).toBe(1);
-    const reply = replies[0] as { id: string; payload: { requestID: string; session: { id: string } } };
-    expect(reply.id).toBe("env-1");
-    expect(reply.payload.requestID).toBe("r1");
-    expect(reply.payload.session.id).toBe("S1");
+    const acks = h.socket.ofEvent(EVENT.Ack);
+    expect(acks.length).toBe(1);
+    const ack = acks[0] as { event: { detail: AckDetail } };
+    expect(ack.event.detail.taskType).toBe("oc.session.get");
+    expect(ack.event.detail.requestID).toBe("env-1");
+    expect(ack.event.status).toBe("success");
+    expect(ack.event.detail.session?.id).toBe("S1");
   });
 
-  test("oc.session.list routes to get.session_info and replies with all sessions", async () => {
+  test("oc.session.list routes to get.session_info and acks with all sessions", async () => {
     const h = makeHarness();
     h.adapter.sessions = [{ id: "S1" }, { id: "S2" }];
     h.manager.start();
     h.socket.open();
-    h.socket.receive(envelope(FRAME.OCSessionList, { requestID: "r2" }));
+    h.socket.receive(envelope(FRAME.OCSessionList, { requestID: "r2" }, "env-2"));
     await tick();
-    const reply = h.socket.ofType(FRAME.OCSession)[0] as { payload: { requestID: string; sessions: unknown[] } };
-    expect(reply.payload.requestID).toBe("r2");
-    expect(reply.payload.sessions).toHaveLength(2);
+    const acks = h.socket.ofEvent(EVENT.Ack);
+    const ack = acks[0] as { event: { detail: AckDetail } };
+    expect(ack.event.detail.taskType).toBe("oc.session.list");
+    expect(ack.event.detail.requestID).toBe("env-2");
+    expect(ack.event.detail.sessions).toHaveLength(2);
   });
 
   test("oc.status.get routes to get.session_info status view", async () => {
@@ -177,14 +198,15 @@ describe("EyeManager wire-command routing", () => {
     h.adapter.status = { busy: { S1: { running: true } } };
     h.manager.start();
     h.socket.open();
-    h.socket.receive(envelope(FRAME.OCStatusGet, { requestID: "r3" }));
+    h.socket.receive(envelope(FRAME.OCStatusGet, { requestID: "r3" }, "env-3"));
     await tick();
-    const reply = h.socket.ofType(FRAME.OCStatus)[0] as { payload: { requestID: string; status: unknown } };
-    expect(reply.payload.requestID).toBe("r3");
-    expect(reply.payload.status).toEqual({ busy: { S1: { running: true } } });
+    const acks = h.socket.ofEvent(EVENT.Ack);
+    const ack = acks[0] as { event: { detail: AckDetail } };
+    expect(ack.event.detail.taskType).toBe("oc.status.get");
+    expect(ack.event.detail.status).toEqual({ busy: { S1: { running: true } } });
   });
 
-  test("send.message routes to send.message and replies send.message.ack for a reminder input", async () => {
+  test("send.message routes to send.message and acks for a reminder input", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
@@ -201,34 +223,46 @@ describe("EyeManager wire-command routing", () => {
       id: "S1",
       parts: [{ type: "text", text: "wake up" }],
     });
-    const reply = h.socket.ofType(FRAME.SendMessageAck)[0] as {
-      payload: { sessionID: string; taskID: string; type: string; eyeInstanceID: string };
-    };
-    expect(reply.payload).toEqual({ sessionID: "S1", taskID: "env-4", type: "reminder", eyeInstanceID: "inst-001" });
+    const acks = h.socket.ofEvent(EVENT.Ack);
+    expect(acks.length).toBe(1);
+    const ack = acks[0] as { event: { detail: AckDetail } };
+    expect(ack.event.detail.taskType).toBe("send.message");
+    expect(ack.event.detail.requestID).toBe("env-4");
+    expect(ack.event.detail.sessionID).toBe("S1");
+    expect(ack.event.detail.taskID).toBe("env-4");
+    expect(ack.event.detail.type).toBe("reminder");
+    expect(ack.event.detail.eyeInstanceID).toBe("inst-001");
   });
 
-  test("oc.abort routes to send.abort and replies oc.aborted", async () => {
+  test("oc.abort routes to send.abort and acks oc.abort", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
     h.socket.receive(envelope(FRAME.OCAbort, { sessionID: "S1", requestID: "r5" }, "env-5"));
     await tick();
     expect(h.adapter.abortCalls).toEqual(["S1"]);
-    const reply = h.socket.ofType(FRAME.OCAborted)[0] as { payload: { sessionID: string; requestID: string } };
-    expect(reply.payload).toEqual({ sessionID: "S1", requestID: "r5" });
+    const acks = h.socket.ofEvent(EVENT.Ack);
+    const ack = acks[0] as { event: { detail: AckDetail } };
+    expect(ack.event.detail.taskType).toBe("oc.abort");
+    expect(ack.event.detail.requestID).toBe("env-5");
+    expect(ack.event.detail.sessionID).toBe("S1");
   });
 
-  test("abort routes to send.abort and replies abort.ack with eyeInstanceID", async () => {
+  test("abort routes to send.abort and acks abort with eyeInstanceID", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
     h.socket.receive(envelope(FRAME.Abort, { sessionID: "S1" }, "env-6"));
     await tick();
-    const reply = h.socket.ofType(FRAME.AbortAck)[0] as { payload: { sessionID: string; requestID: string; eyeInstanceID: string } };
-    expect(reply.payload).toEqual({ sessionID: "S1", requestID: "env-6", eyeInstanceID: "inst-001" });
+    const acks = h.socket.ofEvent(EVENT.Ack);
+    const ack = acks[0] as { event: { detail: AckDetail } };
+    expect(ack.event.detail.taskType).toBe("abort");
+    expect(ack.event.detail.requestID).toBe("env-6");
+    expect(ack.event.detail.sessionID).toBe("S1");
+    expect(ack.event.detail.eyeInstanceID).toBe("inst-001");
   });
 
-  test("send.message injects a non-reminder message and replies send.message.ack with eyeInstanceID", async () => {
+  test("send.message injects a non-reminder message and acks send.message with eyeInstanceID", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
@@ -241,23 +275,26 @@ describe("EyeManager wire-command routing", () => {
     );
     await tick();
     expect(h.adapter.promptCalls).toHaveLength(1);
-    const reply = h.socket.ofType(FRAME.SendMessageAck)[0] as {
-      payload: { sessionID: string; taskID: string; type: string; eyeInstanceID: string };
-    };
-    expect(reply.payload).toEqual({ sessionID: "S1", taskID: "env-7", type: "test", eyeInstanceID: "inst-001" });
+    const acks = h.socket.ofEvent(EVENT.Ack);
+    const ack = acks[0] as { event: { detail: AckDetail } };
+    expect(ack.event.detail.taskType).toBe("send.message");
+    expect(ack.event.detail.taskID).toBe("env-7");
+    expect(ack.event.detail.type).toBe("test");
+    expect(ack.event.detail.eyeInstanceID).toBe("inst-001");
   });
 
-  test("capability error becomes an error frame", async () => {
+  test("capability error becomes an error event", async () => {
     const h = makeHarness();
     h.adapter.failEverything = true;
     h.manager.start();
     h.socket.open();
     h.socket.receive(envelope(FRAME.OCSessionGet, { requestID: "r8", sessionID: "S1" }, "env-8"));
     await tick();
-    const err = h.socket.ofType(FRAME.Error)[0] as { id: string; payload: { code: string; message: string } };
-    expect(err.id).toBe("env-8");
-    expect(err.payload.code).toBe("capability.error");
-    expect(err.payload.message).toBe("mock adapter failure");
+    const errs = h.socket.ofEvent(EVENT.Error);
+    expect(errs.length).toBe(1);
+    const err = errs[0] as { event: { detail: { reason: string; message: string } } };
+    expect(err.event.detail.reason).toBe("capability.error");
+    expect(err.event.detail.message).toBe("mock adapter failure");
   });
 
   test("a duplicated command id replays the cached response instead of re-executing", async () => {
@@ -269,8 +306,8 @@ describe("EyeManager wire-command routing", () => {
     await tick();
     h.socket.receive(envelope(FRAME.OCSessionGet, { requestID: "r9", sessionID: "S1" }, "dup-1"));
     await tick();
-    const replies = h.socket.ofType(FRAME.OCSession);
-    expect(replies).toHaveLength(2); // executed once + replayed once
+    const acks = h.socket.ofEvent(EVENT.Ack);
+    expect(acks).toHaveLength(2); // executed once + replayed once
     // Only one SDK call happened.
     expect(h.adapter.sessions).toHaveLength(1);
   });
@@ -281,10 +318,10 @@ describe("EyeManager wire-command routing", () => {
     h.socket.open();
     h.socket.receive(envelope("oc.no.such.frame", { sessionID: "S1" }, "env-10"));
     await tick();
-    expect(h.socket.ofType(FRAME.Error).length).toBe(0);
-    const debug = debugInfoWith(h, "route.unsupported");
+    expect(h.socket.ofEvent(EVENT.Error).length).toBe(0);
+    const debug = debugWith(h, "route.unsupported");
     expect(debug).toBeDefined();
-    expect((debug.payload as { kind: string }).kind).toBe("oc.no.such.frame");
+    expect((debug as { event: { detail: { kind: string } } }).event.detail.kind).toBe("oc.no.such.frame");
   });
 });
 
@@ -309,7 +346,7 @@ describe("EyeManager reminder policy", () => {
       ),
     );
     await tick();
-    expect(h.socket.ofType(FRAME.SendMessageAck)).toHaveLength(1);
+    expect(h.socket.ofEvent(EVENT.Ack)).toHaveLength(1);
     expect(h.adapter.promptCalls).toHaveLength(1);
   });
 
@@ -334,7 +371,7 @@ describe("EyeManager reminder policy", () => {
       ),
     );
     await tick();
-    expect(h.socket.ofType(FRAME.SendMessageAck)).toHaveLength(2);
+    expect(h.socket.ofEvent(EVENT.Ack)).toHaveLength(2);
     expect(h.adapter.promptCalls).toHaveLength(2);
   });
 });
@@ -344,64 +381,77 @@ describe("EyeManager request correlation", () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
-    const req = h.manager.request(envelope(FRAME.ToolBossStop, { sessionID: "S1" }, "req-1") as never, FRAME.BossStopAck, 5_000);
+    const req = h.manager.request(
+      { sessionID: "S1", event: { type: EVENT.BossStop, detail: { requestID: "req-1" } } },
+      { taskType: "boss_stop", timeoutMs: 5_000 },
+    );
     h.timers.timeouts.forEach((fn) => fn());
     await expect(req).rejects.toBeInstanceOf(EyeRequestError);
   });
 
-  test("request resolves on the correlated response frame", async () => {
+  test("request resolves on the correlated ack event", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
-    const req = h.manager.request(envelope(FRAME.ToolBossStop, { sessionID: "S1" }, "req-2") as never, FRAME.BossStopAck, 5_000);
-    h.socket.receive(envelope(FRAME.BossStopAck, { sessionID: "S1", requestID: "req-2" }, "req-2"));
+    const requestID = "req-2";
+    const req = h.manager.request(
+      { sessionID: "S1", event: { type: EVENT.BossStop, detail: { requestID } } },
+      { taskType: "boss_stop", timeoutMs: 5_000 },
+    );
+    h.socket.receive(ackEnvelope(requestID, "boss_stop"));
     const ack = await req;
-    expect(ack.type).toBe(FRAME.BossStopAck);
+    expect(ack.event.type).toBe(EVENT.Ack);
+    expect(ack.event.detail.taskType).toBe("boss_stop");
+    expect(ack.event.detail.requestID).toBe(requestID);
   });
 
   test("a second request with the same pending id does not double-send", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
+    const requestID = "req-3";
     const before = h.socket.sent.length;
-    const p1 = h.manager.request(envelope(FRAME.ToolBossStop, { sessionID: "S1" }, "req-3") as never, FRAME.BossStopAck, 5_000);
-    const p2 = h.manager.request(envelope(FRAME.ToolBossStop, { sessionID: "S1" }, "req-3") as never, FRAME.BossStopAck, 5_000);
+    const body = { sessionID: "S1", event: { type: EVENT.BossStop, detail: { requestID } } };
+    const p1 = h.manager.request(body, { taskType: "boss_stop", timeoutMs: 5_000 });
+    const p2 = h.manager.request(body, { taskType: "boss_stop", timeoutMs: 5_000 });
     expect(h.socket.sent.length).toBe(before + 1);
-    h.socket.receive(envelope(FRAME.BossStopAck, { sessionID: "S1", requestID: "req-3" }, "req-3"));
+    h.socket.receive(ackEnvelope(requestID, "boss_stop"));
     const [a1, a2] = await Promise.all([p1, p2]);
-    expect(a1.type).toBe(FRAME.BossStopAck);
-    expect(a2.type).toBe(FRAME.BossStopAck);
+    expect(a1.event.type).toBe(EVENT.Ack);
+    expect(a2.event.type).toBe(EVENT.Ack);
   });
 });
 
-describe("EyeManager debug.info", () => {
-  test("emits sanitized debug.info frames when debug is enabled", async () => {
+describe("EyeManager debug", () => {
+  test("emits sanitized debug events when debug is enabled", async () => {
     const h = makeHarness({ debug: true });
     h.adapter.sessions = [{ id: "S1" }];
     h.manager.start();
     h.socket.open();
-    h.socket.receive(envelope(FRAME.OCSessionGet, { requestID: "very-long-request-id-12345", sessionID: "very-long-session-id-12345" }, "env-d1"));
+    h.socket.receive(
+      envelope(FRAME.OCSessionGet, { requestID: "very-long-request-id-12345", sessionID: "very-long-session-id-12345" }, "env-d1"),
+    );
     await tick();
-    // The first DebugInfo frame on a connection is transport.status (register);
+    // The first debug event on a connection is transport.status (register);
     // locate the command event instead of assuming frame order.
-    const received = debugInfoWith(h, "cmd.received");
+    const received = debugWith(h, "cmd.received");
     expect(received).toBeDefined();
-    expect((received.payload as { source: string }).source).toBe("manager");
-    expect((received.payload as { event: string }).event).toBe("cmd.received");
-    expect((received.payload as { kind: string }).kind).toBe("get.session_info");
+    const d = (received as { event: { detail: Record<string, unknown> } }).event.detail;
+    expect(d.source).toBe("manager");
+    expect(d.event).toBe("cmd.received");
+    expect(d.kind).toBe("get.session_info");
     // Truncated identifiers (Debug.md §8).
-    const p = received.payload as { sessionID: string; requestID: string };
-    expect(p.sessionID.length).toBeLessThan("very-long-session-id-12345".length);
-    expect(p.requestID.length).toBeLessThan("very-long-request-id-12345".length);
+    expect(String(d.sessionID).length).toBeLessThan("very-long-session-id-12345".length);
+    expect(String(d.requestID).length).toBeLessThan("very-long-request-id-12345".length);
   });
 
-  test("emits no debug.info frames when debug is disabled", async () => {
+  test("emits no debug events when debug is disabled", async () => {
     const h = makeHarness({ debug: false });
     h.manager.start();
     h.socket.open();
     h.socket.receive(envelope(FRAME.OCSessionGet, { requestID: "r1", sessionID: "S1" }, "env-x"));
     await tick();
-    expect(h.socket.ofType(FRAME.DebugInfo)).toHaveLength(0);
+    expect(h.socket.ofEvent(EVENT.Debug)).toHaveLength(0);
   });
 });
 
@@ -434,15 +484,15 @@ async function tick(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-/** First sent debug.info frame whose payload.event matches, or undefined. */
-function debugInfoWith(
+/** First sent debug event whose detail.event matches, or undefined. */
+function debugWith(
   h: Harness,
   event: string,
-): { payload: { event: string; kind?: string; source?: string; sessionID?: string; requestID?: string } } | undefined {
-  for (const env of h.socket.ofType(FRAME.DebugInfo)) {
-    const p = env.payload as { event?: string };
-    if (p.event === event) {
-      return env as { payload: { event: string; kind?: string; source?: string; sessionID?: string; requestID?: string } };
+): { event: { detail: Record<string, unknown> } } | undefined {
+  for (const env of h.socket.ofEvent(EVENT.Debug)) {
+    const d = (env as { event: { detail: Record<string, unknown> } }).event.detail;
+    if (d.event === event) {
+      return env as { event: { detail: Record<string, unknown> } };
     }
   }
   return undefined;

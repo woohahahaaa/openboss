@@ -545,7 +545,7 @@ async function eventActionFor(
       if (part === undefined) return undefined;
       const sessionID = stringOrUndefined(part.sessionID);
       if (sessionID === undefined) return undefined;
-      // Skip OpenBoss tool parts — stop is signaled via FRAME.ToolBossStop by
+      // Skip OpenBoss tool parts — stop is signaled via the boss_stop event by
       // the tool's own execute(), and the boss/boss_progress tools report on
       // the monitoring itself: none of them counts as resumed work, so they
       // never flip the activity timestamp or revive a stopped session.

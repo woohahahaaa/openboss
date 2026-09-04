@@ -91,7 +91,7 @@ func TestPairedEyeArbitration_concurrentReapBindAndSelectionCompletes(t *testing
 	s := New(Config{})
 	now := time.Unix(100, 0)
 	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-1", EyeID: "host-1_101_201", EyePID: 101, EyeStartedAtMs: 201, EyeProcessId: 10, EyeInstanceID: "paired-eye"})
-	s.observe("session-1", pairedEye, observedEvent{kind: protocol.FrameEventActive, active: protocol.ActivePayload{SessionID: "session-1"}})
+	s.observe("session-1", pairedEye, observedEvent{kind: protocol.EventAgentTextOutput, active: protocol.ActivePayload{SessionID: "session-1"}})
 	source := protocol.HookSource{HostID: "host-1", EyeID: "host-1_101_201", EyePID: 101, EyeStartedAtMs: 201}
 	start := make(chan struct{})
 	var workers sync.WaitGroup

@@ -1,42 +1,41 @@
 {
-    "agent": "chatgpt",
-    "version": "0.1.8",
-    "pluginDir": "plugin",
-    "homeCandidates": [
-        "$HOME/.agents/plugins",
-        "$HOME/.codex"
-    ],
-    "operations": [
-        {
-            "op": "copyDir",
-            "src": ".",
-            "dst": "$HOME/plugins/openboss-eye"
-        },
-        {
-            "op": "toolGuide",
-            "dst": "$HOME/plugins/openboss-eye/scripts/tool-guide.md"
-        },
-        {
-            "op": "copy",
-            "src": "marketplace.json",
-            "dst": "<home>/marketplace.json"
-        },
-        {
-            "op": "fetchAgentMd",
-            "dst": "$HOME/.codex/AGENTS.md",
-            "startMarker": "<!-- [openboss]:start",
-            "endMarker": "<!-- [openboss]:end"
-        }
-    ],
-    "detect": {
-        "installedFiles": [
-            "$HOME/plugins/openboss-eye/scripts/openboss-EYE.js"
-        ],
-        "versionFiles": [
-            "$HOME/plugins/openboss-eye/scripts/openboss-EYE.js"
-        ],
-        "versionRegex": "EYE_VERSION\\s*=\\s*\"([^\"]+)\"",
-        "expectedName": "openboss-eye"
+  "agent": "chatgpt",
+  "version": "0.1.8",
+  "pluginDir": "plugin",
+  "homeCandidates": [
+    "$HOME/.agents/plugins",
+    "$HOME/.codex"
+  ],
+  "operations": [
+    {
+      "op": "copyDir",
+      "src": ".",
+      "dst": "$HOME/plugins/openboss-eye"
     },
-    "requireCodexHooks": true
+    {
+      "op": "toolGuide",
+      "dst": "$HOME/plugins/openboss-eye/scripts/tool-guide.md"
+    },
+    {
+      "op": "copy",
+      "src": "marketplace.json",
+      "dst": "<home>/marketplace.json"
+    },
+    {
+      "op": "fetchAgentMd",
+      "dst": "$HOME/.codex/AGENTS.md",
+      "startMarker": "<!-- [openboss]:start",
+      "endMarker": "<!-- [openboss]:end"
+    }
+  ],
+  "detect": {
+    "installedFiles": [
+      "$HOME/plugins/openboss-eye/scripts/openboss-EYE.js"
+    ],
+    "versionFiles": [
+      "$HOME/plugins/openboss-eye/scripts/openboss-EYE.js"
+    ],
+    "versionRegex": "EYE_VERSION\\s*=\\s*\"([^\"]+)\"",
+    "expectedName": "openboss-eye"
+  }
 }

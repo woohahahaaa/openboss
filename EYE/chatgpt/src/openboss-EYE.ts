@@ -35,7 +35,6 @@ import { chatgptMainPid, discoverPort, isDebugEnabled, readCenterToken, toEyeSoc
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
 import { EyeManager, type EyeIdentity } from "./manager.js";
-import type { Envelope, FrameType } from "./protocol.js";
 import { EYE_VERSION } from "./version.js";
 
 export const AGENT_NAME = "chatgpt";
@@ -47,15 +46,15 @@ const EYE_NAME = "EYE";
 const ENV_DIRECTORY = "OPENBOSS_EYE_DIRECTORY";
 
 /** Declared capabilities (register.abilities). Only what this host really
- *  provides: activity comes from lifecycle hooks, boss/boss_stop are MCP
- *  tools, and oc.session.get/list read Codex's conversation index. Everything
- *  else (status, abort, prompt injection, message bodies) returns a stable
- *  "unsupported" answer from the sub-functions — never a fake success. */
+ *  provides: activity comes from lifecycle hooks, boss is the single unified
+ *  MCP tool (spec §三; the legacy tools.boss_stop / tools.boss_progress
+ *  claims are gone), and oc.session.get/list read Codex's conversation index.
+ *  Everything else (status, abort, prompt injection, message bodies) returns
+ *  a stable "unsupported" answer from the sub-functions — never a fake
+ *  success. */
 const ABILITIES = [
   "events.active",
   "tools.boss",
-  "tools.boss_stop",
-  "tools.boss_progress",
   "oc.session.get",
   "oc.session.list",
   "send.message",
@@ -116,18 +115,14 @@ async function runMcp(): Promise<void> {
   const ctx: { manager?: EyeManager } = {};
   const server = startMcpServer({
     guideDir: fileURLToPath(import.meta.url).replace(/[\/][^\/]+$/, ""),
-    send: (env: Envelope) => {
+    send: (env) => {
       const m = ctx.manager;
       return m !== undefined ? m.send(env) : false;
     },
-    request: <P>(
-      env: Envelope<P> & { id: string },
-      responseType: FrameType,
-      timeoutMs?: number,
-    ): Promise<Envelope> => {
+    request: (env, options) => {
       const m = ctx.manager;
       if (m === undefined) return Promise.reject(new Error("eye: manager not ready"));
-      return m.request(env, responseType, timeoutMs);
+      return m.request(env, options);
     },
   });
   // Fire-and-forget: registers stdin handlers synchronously (initialize can

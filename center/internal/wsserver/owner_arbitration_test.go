@@ -130,8 +130,10 @@ func TestPairedEyeArbitrationSessionSilenceExpiresPair(t *testing.T) {
 	}
 }
 
-func activeFrame(sessionID string) protocol.Envelope {
-	return protocol.Envelope{Type: protocol.FrameEventActive, Payload: mustMarshal(protocol.ActivePayload{SessionID: sessionID})}
+func activeFrame(sessionID string) protocol.EventEnvelope {
+	env := eventEnvelope("opencode", "test-host", protocol.EventAgentTextOutput, protocol.ActiveTextDetail{})
+	env.SessionID = sessionID
+	return env
 }
 
 func addTestEye(s *Server, p protocol.RegisterPayload) *conn {

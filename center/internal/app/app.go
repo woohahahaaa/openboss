@@ -216,6 +216,10 @@ func Run(args []string) error {
 // served separately by Vite (dev or preview) on the fixed web port; center
 // only exposes the JSON/WebSocket API for the eye and the web UI.
 func runServer(dev bool, logf func(string, ...interface{})) error {
+	// Force-quit protection: when the desktop shell spawned us, exit when
+	// the shell dies (even kill -9 bypasses the clean Shutdown path).
+	maybeWatchParent(logf)
+
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("locate home dir: %w", err)
