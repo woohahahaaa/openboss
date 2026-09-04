@@ -22,7 +22,7 @@ func TestTerminalEventsReachConfiguredCallbacks(t *testing.T) {
 		EyeInstanceID: "terminal-events",
 		Directory:     "/terminal-events",
 	})
-	if !s.SelectProcess("opencode", 100) {
+	if !selectTestEye(s, "opencode", 100) {
 		t.Fatal("selection failed")
 	}
 

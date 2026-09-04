@@ -129,12 +129,16 @@ func (s *Server) captureInbound(c *conn, env protocol.EventEnvelope) {
 		return
 	}
 	e := debuglog.DebugEvent{
-		TS:        env.Time,
-		Direction: debuglog.DirIn,
-		Agent:     connAgent(c),
-		EyeID:     connEyeID(c),
-		HostID:    env.Host,
-		Event:     env.Event.Type,
+		TS:          env.Time,
+		Direction:   debuglog.DirIn,
+		Agent:       connAgent(c),
+		EyeID:       connEyeID(c),
+		HostID:      env.Host,
+		SessionName: env.SessionName,
+		// The unified envelope's own status surfaces as the row's result so
+		// the console's 状态 column mirrors the upload format.
+		Result: env.Event.Status,
+		Event:  env.Event.Type,
 	}
 	if env.Event.Type == protocol.EventDebug {
 		e.Kind = debuglog.KindDebugInfo

@@ -77,7 +77,7 @@ func TestSendDeliversOnlyToSelectedProcess(t *testing.T) {
 	b2 := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", GroupingMode: protocol.GroupingModeByProcess, EyeProcessId: 100, ParentProcessId: 9000, Directory: "/b", EyeInstanceID: "b2"})
 	b3 := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", GroupingMode: protocol.GroupingModeByProcess, EyeProcessId: 300, ParentProcessId: 9001, Directory: "/c", EyeInstanceID: "b3"})
 
-	if !s.SelectProcess("opencode", 300) {
+	if !selectTestEye(s, "opencode", 300) {
 		t.Fatal("SelectProcess(300) failed")
 	}
 
@@ -109,8 +109,8 @@ func TestSameDirectoryEyesRemainConnected(t *testing.T) {
 
 func TestLocalAndLANSelectionsAreIsolated(t *testing.T) {
 	s := New(Config{})
-	local := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, EyeInstanceID: "local"})
-	lan := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 200, EyeInstanceID: "lan"})
+	local := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", HostID: "local-host", EyeProcessId: 100, EyeInstanceID: "local"})
+	lan := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", HostID: "lan-host", EyeProcessId: 200, EyeInstanceID: "lan"})
 	s.mu.Lock()
 	for _, c := range s.active["opencode"] {
 		if c.register.EyeInstanceID == "lan" {
@@ -118,7 +118,7 @@ func TestLocalAndLANSelectionsAreIsolated(t *testing.T) {
 		}
 	}
 	s.mu.Unlock()
-	if !s.SelectProcessInGroup("opencode", "local", 100) || !s.SelectProcessInGroup("opencode", "lan:10.0.0.2", 200) {
+	if !s.SelectProcessInGroup("opencode", "local-host", 100) || !s.SelectProcessInGroup("opencode", "lan-host", 200) {
 		t.Fatal("group selection failed")
 	}
 	if err := s.Send(protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "local", Type: "reminder"}); err != nil {

@@ -34,12 +34,15 @@ func TestStateAndSelectEndpointsExposeExactGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer eye.Close()
-	reg := protocol.RegisterPayload{Agent: "chatgpt", HostID: "host-a", EyeID: "eye-a", EyeInstanceID: "instance-a", EyeProcessId: 321}
+	reg := protocol.RegisterDetail{EyeID: "eye-a", EyeInstanceID: "instance-a", EyeProcessId: 321}
 	payload, err := json.Marshal(reg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := eye.WriteJSON(protocol.Envelope{Type: protocol.FrameRegister, TS: protocol.Now(), Payload: payload}); err != nil {
+	if err := eye.WriteJSON(protocol.EventEnvelope{
+		Time: time.Now().UnixMilli(), Host: "host-a", AgentType: "chatgpt",
+		Event: protocol.Event{Type: protocol.EventRegister, Detail: payload},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	var welcome protocol.Envelope
@@ -51,14 +54,17 @@ func TestStateAndSelectEndpointsExposeExactGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer localEye.Close()
-	localPayload, err := json.Marshal(protocol.RegisterPayload{
-		Agent: "opencode", GroupingMode: protocol.GroupingModeByProcess, HostID: "local", EyeID: "local-stable", EyeInstanceID: "local-connection",
+	localPayload, err := json.Marshal(protocol.RegisterDetail{
+		GroupingMode: protocol.GroupingModeByProcess, EyeID: "local-stable", EyeInstanceID: "local-connection",
 		EyeProcessId: 100,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := localEye.WriteJSON(protocol.Envelope{Type: protocol.FrameRegister, TS: protocol.Now(), Payload: localPayload}); err != nil {
+	if err := localEye.WriteJSON(protocol.EventEnvelope{
+		Time: time.Now().UnixMilli(), Host: "local", AgentType: "opencode",
+		Event: protocol.Event{Type: protocol.EventRegister, Detail: localPayload},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := localEye.ReadJSON(&welcome); err != nil {
@@ -69,14 +75,17 @@ func TestStateAndSelectEndpointsExposeExactGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer remoteEye.Close()
-	remotePayload, err := json.Marshal(protocol.RegisterPayload{
-		Agent: "opencode", GroupingMode: protocol.GroupingModeByProcess, HostID: "host-b", EyeID: "remote-stable", EyeInstanceID: "remote-connection",
+	remotePayload, err := json.Marshal(protocol.RegisterDetail{
+		GroupingMode: protocol.GroupingModeByProcess, EyeID: "remote-stable", EyeInstanceID: "remote-connection",
 		EyeProcessId: 200,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := remoteEye.WriteJSON(protocol.Envelope{Type: protocol.FrameRegister, TS: protocol.Now(), Payload: remotePayload}); err != nil {
+	if err := remoteEye.WriteJSON(protocol.EventEnvelope{
+		Time: time.Now().UnixMilli(), Host: "host-b", AgentType: "opencode",
+		Event: protocol.Event{Type: protocol.EventRegister, Detail: remotePayload},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := remoteEye.ReadJSON(&welcome); err != nil {

@@ -132,12 +132,6 @@ function formatTime(ts: number): string {
     return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${ms}`;
 }
 
-function directionLabel(e: DebugEvent): { text: string; cls: string } {
-    if (e.direction === 'in') return { text: '插件 → Center', cls: 'wg-dc-dir-in' };
-    if (e.direction === 'out') return { text: 'Center → 插件', cls: 'wg-dc-dir-out' };
-    return { text: 'Center 内部', cls: 'wg-dc-dir-center' };
-}
-
 function resultBadge(e: DebugEvent): { text: string; cls: string } | null {
     switch (e.result) {
         case 'success':
@@ -178,16 +172,16 @@ function Chip({ label, value, cls }: { label: string; value: string; cls?: strin
 }
 
 function DebugRow({ event }: { event: DebugEvent }) {
-    const dir = directionLabel(event);
     const res = resultBadge(event);
     const type = typeLabel(event);
+    // 显示字段与 EYE → Center 统一信封对齐：time / host / agentType /
+    // sessionID / sessionName / event{type, status, detail}。
     return (
         <div className="wg-dc-row" data-class={event.class}>
             <span className="wg-dc-time">{formatTime(event.ts)}</span>
-            <Chip label="方向" value={dir.text} cls={dir.cls} />
             <Chip label="类型" value={type} />
             <Chip label="会话" value={event.sessionID} />
-            <Chip label="eye" value={event.eyeID} />
+            <Chip label="会话名" value={event.sessionName ?? '—'} />
             <Chip label="host" value={event.hostID ?? '—'} />
             <Chip label="agent" value={event.agent} />
             <Chip label="状态" value={res ? res.text : '—'} cls={res ? res.cls : 'wg-dc-res-none'} />

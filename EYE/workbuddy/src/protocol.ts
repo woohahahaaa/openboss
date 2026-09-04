@@ -462,7 +462,7 @@ export type AckTaskType = (typeof ACK_TASK_TYPES)[number];
  * when a host hands it only the session/event part (UnifiedEnvelopeInput).
  */
 export interface UnifiedEnvelope<
-  D extends Record<string, unknown> = Record<string, unknown>,
+  D = unknown,
   T extends EventTypeUnion = EventTypeUnion,
 > {
   /** Must: milliseconds timestamp. */
@@ -485,7 +485,7 @@ export interface UnifiedEnvelope<
 /** The parts of a unified envelope a host builds; time/host/agentType are
  *  stamped by the manager before the write. */
 export type UnifiedEnvelopeInput<
-  D extends Record<string, unknown> = Record<string, unknown>,
+  D = unknown,
   T extends EventTypeUnion = EventTypeUnion,
 > = Omit<UnifiedEnvelope<D, T>, "time" | "host" | "agentType">;
 
@@ -569,11 +569,11 @@ export interface SystemNoticeDetail {
 }
 
 /** Waiting-decision kind for waiting_decision (spec §三). */
-export type WaitingDecisionType = "authorize" | "question";
+export type WaitingDecisionDetailType = "authorize" | "question";
 
 /** waiting_decision — the session is blocked on an authorization/question. */
 export interface WaitingDecisionDetail {
-  decisionType?: WaitingDecisionType;
+  decisionType?: WaitingDecisionDetailType;
   skippable?: boolean;
   directory?: string;
 }

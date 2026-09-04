@@ -12,7 +12,7 @@ import (
 func TestSendToPairedEyeRequestWaitsForMessageAck(t *testing.T) {
 	s := New(Config{})
 	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
-	if !s.SelectProcess("opencode", 10) {
+	if !selectTestEye(s, "opencode", 10) {
 		t.Fatal("selection failed")
 	}
 	other := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/b", EyeInstanceID: "other"})
@@ -46,7 +46,7 @@ func TestSendToPairedEyeRequestWaitsForMessageAck(t *testing.T) {
 func TestSendToPairedEyeRequestReturnsCorrelatedEyeError(t *testing.T) {
 	s := New(Config{})
 	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
-	if !s.SelectProcess("opencode", 10) {
+	if !selectTestEye(s, "opencode", 10) {
 		t.Fatal("selection failed")
 	}
 	s.setPairedEye("S1", s.active["opencode"][0])
@@ -72,7 +72,7 @@ func TestSendToPairedEyeRequestReturnsCorrelatedEyeError(t *testing.T) {
 func TestPendingPairedEyeRequestFailsWhenSocketDisconnects(t *testing.T) {
 	s := New(Config{})
 	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
-	if !s.SelectProcess("opencode", 10) {
+	if !selectTestEye(s, "opencode", 10) {
 		t.Fatal("selection failed")
 	}
 	s.setPairedEye("S1", s.active["opencode"][0])
@@ -121,7 +121,7 @@ func TestErrorFrameOnSessionScopedRequestPassesSessionIDToOnError(t *testing.T) 
 		},
 	})
 	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
-	if !s.SelectProcess("opencode", 10) {
+	if !selectTestEye(s, "opencode", 10) {
 		t.Fatal("selection failed")
 	}
 	s.setPairedEye("S1", s.active["opencode"][0])
@@ -170,7 +170,7 @@ func TestErrorFrameWithoutPendingRequestFallsBackToContext(t *testing.T) {
 		},
 	})
 	eye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "no-pending"})
-	if !s.SelectProcess("opencode", 10) {
+	if !selectTestEye(s, "opencode", 10) {
 		t.Fatal("selection failed")
 	}
 	if err := eye.WriteJSON(eventEnvelope("opencode", "test-host", protocol.EventError, map[string]any{
@@ -202,7 +202,7 @@ func TestBossStopSendsAckAfterCallback(t *testing.T) {
 	called := make(chan string, 1)
 	s := New(Config{OnBossStop: func(p protocol.BossStopToolPayload) { called <- p.SessionID }})
 	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
-	if !s.SelectProcess("opencode", 10) {
+	if !selectTestEye(s, "opencode", 10) {
 		t.Fatal("selection failed")
 	}
 	env := eventEnvelope("opencode", "test-host", protocol.EventBossStop, map[string]any{"requestID": "stop-1"})

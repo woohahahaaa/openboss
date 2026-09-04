@@ -31,7 +31,7 @@ func TestDebugCapture_inboundFrameObservedBeforeSelectionGate(t *testing.T) {
 	regB := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 200, ParentProcessId: 9001, Directory: "/b", EyeInstanceID: "b2"}
 	wsA := mustRegisterEye(t, s, regA)
 	wsB := mustRegisterEye(t, s, regB)
-	if !s.SelectProcess("opencode", 100) {
+	if !selectTestEye(s, "opencode", 100) {
 		t.Fatal("selection failed")
 	}
 
@@ -71,7 +71,7 @@ func TestDebugCapture_inboundFrameObservedBeforeSelectionGate(t *testing.T) {
 func TestDebugCapture_commandOutAndReceipt(t *testing.T) {
 	s := New(Config{DebugLog: debuglog.New("")})
 	wsA := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"})
-	if !s.SelectProcess("opencode", 100) {
+	if !selectTestEye(s, "opencode", 100) {
 		t.Fatal("selection failed")
 	}
 

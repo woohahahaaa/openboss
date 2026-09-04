@@ -3,79 +3,81 @@ package app
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/woohahahaaa/wogo/center/internal/activitylog"
 	"github.com/woohahahaaa/wogo/center/internal/protocol"
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
 )
 
-func envWith(t testing.TB, frameType string, payload any) protocol.Envelope {
+func envWith(t testing.TB, eventType string, detail any, sessionID string) protocol.EventEnvelope {
 	t.Helper()
-	raw, err := json.Marshal(payload)
+	raw, err := json.Marshal(detail)
 	if err != nil {
-		t.Fatalf("marshal payload: %v", err)
+		t.Fatalf("marshal detail: %v", err)
 	}
-	return protocol.Envelope{Type: frameType, Payload: raw}
+	return protocol.EventEnvelope{
+		Time:      time.Now().UnixMilli(),
+		Host:      "test-host",
+		AgentType: "opencode",
+		SessionID: sessionID,
+		Event:     protocol.Event{Type: eventType, Detail: raw},
+	}
 }
 
 func intPtr(v int) *int { return &v }
 
-// TestInboundActivityActionSemanticFrames asserts the known inbound frames map
+// TestInboundActivityActionSemanticFrames asserts the known inbound events map
 // to their stable semantic activitylog action with a human detail.
 func TestInboundActivityActionSemanticFrames(t *testing.T) {
 	cases := []struct {
 		name string
-		env  protocol.Envelope
+		env  protocol.EventEnvelope
 		want string
 	}{
 		{
-			name: "active user",
-			env:  envWith(t, protocol.FrameEventActive, protocol.ActivePayload{SessionID: "S1", User: true}),
+			name: "user text input",
+			env:  envWith(t, protocol.EventUserTextInput, protocol.UserTextInputDetail{}, "S1"),
 			want: activitylog.ActionSessionActive,
 		},
 		{
 			name: "stop",
-			env:  envWith(t, protocol.FrameEventStop, protocol.StopPayload{SessionID: "S1"}),
+			env:  envWith(t, protocol.EventSessionStop, protocol.SessionStopDetail{}, "S1"),
 			want: activitylog.ActionSessionStopped,
 		},
 		{
 			name: "command",
-			env:  envWith(t, protocol.FrameEventCommand, protocol.CommandPayload{SessionID: "S1", Command: "wcg", Args: "run"}),
+			env:  envWith(t, protocol.EventUserCommand, protocol.CommandDetail{Command: "wcg", Args: []string{"run"}}, "S1"),
 			want: activitylog.ActionUserInputCommand,
 		},
 		{
-			name: "session info",
-			env:  envWith(t, protocol.FrameEventSessionInfo, protocol.SessionInfoPayload{SessionID: "S1", Title: "Hmm"}),
-			want: activitylog.ActionSessionInfo,
-		},
-		{
-			name: "tool boss",
-			env:  envWith(t, protocol.FrameToolBoss, protocol.BossToolPayload{SessionID: "S1", Minutes: 30}),
+			name: "tool boss quiet",
+			env:  envWith(t, protocol.EventBossQuiet, protocol.BossQuietDetail{Minutes: 30}, "S1"),
 			want: activitylog.ActionUserInputCommand,
 		},
 		{
 			name: "tool boss_stop",
-			env:  envWith(t, protocol.FrameToolBossStop, protocol.BossStopToolPayload{SessionID: "S1"}),
+			env:  envWith(t, protocol.EventBossStop, protocol.BossStopDetail{RequestID: "req-1"}, "S1"),
 			want: activitylog.ActionAgentToolCall,
 		},
 		{
 			name: "tool boss_progress",
-			env:  envWith(t, protocol.FrameToolBossProgress, protocol.BossProgressToolPayload{SessionID: "S1", ProgressPercent: intPtr(42), RemainingSeconds: int64Ptr(300)}),
+			env:  envWith(t, protocol.EventBossProgress, protocol.BossProgressDetail{ProgressPercent: intPtr(42), RemainingSeconds: int64Ptr(300)}, "S1"),
 			want: activitylog.ActionAgentToolCall,
 		},
 		{
 			name: "tool boss_progress skip",
-			env:  envWith(t, protocol.FrameToolBossProgress, protocol.BossProgressToolPayload{SessionID: "S1"}),
+			env:  envWith(t, protocol.EventBossProgress, protocol.BossProgressDetail{}, "S1"),
 			want: activitylog.ActionAgentToolCall,
 		},
 		{
 			name: "tool boss_progress percent only",
-			env:  envWith(t, protocol.FrameToolBossProgress, protocol.BossProgressToolPayload{SessionID: "S1", ProgressPercent: intPtr(42)}),
+			env:  envWith(t, protocol.EventBossProgress, protocol.BossProgressDetail{ProgressPercent: intPtr(42)}, "S1"),
 			want: activitylog.ActionAgentToolCall,
 		},
 		{
 			name: "tool boss_progress remaining only",
-			env:  envWith(t, protocol.FrameToolBossProgress, protocol.BossProgressToolPayload{SessionID: "S1", RemainingSeconds: int64Ptr(300)}),
+			env:  envWith(t, protocol.EventBossProgress, protocol.BossProgressDetail{RemainingSeconds: int64Ptr(300)}, "S1"),
 			want: activitylog.ActionAgentToolCall,
 		},
 	}
@@ -90,28 +92,27 @@ func TestInboundActivityActionSemanticFrames(t *testing.T) {
 	}
 }
 
-// TestInboundActivityActionDecisionFramesSkipped asserts frames whose receipt
+// TestInboundActivityActionDecisionFramesSkipped asserts events whose receipt
 // is already covered by a dedicated decision record are skipped here.
 func TestInboundActivityActionDecisionFramesSkipped(t *testing.T) {
-	frames := []protocol.Envelope{
-		envWith(t, protocol.FrameSendMessageAck, protocol.SendMessageAckPayload{SessionID: "S1"}),
-		envWith(t, protocol.FrameAbortAck, protocol.AbortAckPayload{SessionID: "S1"}),
-		envWith(t, protocol.FrameError, protocol.ErrorPayload{Context: "S1", Code: "x"}),
+	frames := []protocol.EventEnvelope{
+		envWith(t, protocol.EventAck, protocol.AckDetail{TaskType: "send.message", RequestID: "req-1"}, "S1"),
+		envWith(t, protocol.EventError, protocol.ErrorDetail{Reason: "x"}, "S1"),
 	}
 	for _, env := range frames {
 		action, _ := inboundActivityAction(env)
 		if action != "" {
-			t.Errorf("%s: action = %q, want empty (covered by decision record)", env.Type, action)
+			t.Errorf("%s: action = %q, want empty (covered by decision record)", env.Event.Type, action)
 		}
 	}
 }
 
 // TestInboundActivityActionUnknownFrameFallsBack asserts an unmapped inbound
-// frame still produces an entry carrying the raw frame type.
+// event still produces an entry carrying the raw event type.
 func TestInboundActivityActionUnknownFrameFallsBack(t *testing.T) {
 	action, detail := inboundActivityAction(envWith(t, "oc.session", struct {
 		SessionID string `json:"sessionID"`
-	}{SessionID: "S1"}))
+	}{SessionID: "S1"}, "S1"))
 	if action != activitylog.ActionFrameReceived {
 		t.Fatalf("action = %q, want %q", action, activitylog.ActionFrameReceived)
 	}
@@ -121,21 +122,21 @@ func TestInboundActivityActionUnknownFrameFallsBack(t *testing.T) {
 }
 
 // TestInboundActivityRecordSkipsSidelessAndLogsSessioned asserts the record
-// helper drops frames without a sessionID (heartbeat) and records sessioned
+// helper drops events without a sessionID (heartbeat) and records sessioned
 // ones into the activity log.
 func TestInboundActivityRecordSkipsSidelessAndLogsSessioned(t *testing.T) {
 	log := NewEventLog()
 	sh := sheet.New(5, nil)
 	sh.UpsertActiveFor("opencode", "S1", nil, 1700000000)
 
-	inboundActivityRecord(log, sh, 10, envWith(t, protocol.FrameHeartbeat, struct{}{}))
+	inboundActivityRecord(log, sh, 10, envWith(t, protocol.EventHeartbeat, protocol.HeartbeatDetail{}, ""))
 	if got := log.Entries(""); len(got) != 0 {
 		t.Fatalf("heartbeat produced %d entries, want 0", len(got))
 	}
 
-	inboundActivityRecord(log, sh, 10, envWith(t, protocol.FrameEventActive, protocol.ActivePayload{SessionID: "S1", User: true}))
+	inboundActivityRecord(log, sh, 10, envWith(t, protocol.EventUserTextInput, protocol.UserTextInputDetail{}, "S1"))
 	entries := log.Entries("S1")
 	if len(entries) != 1 || entries[0].Action != activitylog.ActionSessionActive {
-		t.Fatalf("entries = %+v, want one session_active entry", entries)
+		t.Fatalf("entries = %+v, want one ActionSessionActive entry", entries)
 	}
 }

@@ -1203,10 +1203,6 @@ func hasProcessInGroupLocked(list []*conn, location string, pid int) bool {
 // pickAgentAndProcess returns the agent and selected process PID. Caller
 // holds s.mu.RLock.
 func (s *Server) pickAgentAndProcess() (string, string, int) {
-	if list, ok := s.active["opencode"]; ok && len(list) > 0 {
-		selPID := s.selectedProcess[selectionKey("opencode", "local")]
-		return "opencode", "local", selPID
-	}
 	for agent, list := range s.active {
 		if len(list) > 0 {
 			groupID := connectionGroupID(list[0])
@@ -1669,7 +1665,9 @@ func (s *Server) fallbackTarget(sessionID string) *conn {
 	agent, _, selPID := s.pickAgentAndProcess()
 	if sessionAgent != "" {
 		agent = sessionAgent
-		selPID = s.selectedProcess[selectionKey(agent, "local")]
+		if list, ok := s.active[agent]; ok && len(list) > 0 {
+			selPID = s.selectedProcess[selectionKey(agent, connectionGroupID(list[0]))]
+		}
 	}
 	hasSelected := agent != "" && selPID > 0
 	var target *conn

@@ -90,7 +90,7 @@ func TestLoad_parsesEmbeddedPolicy(t *testing.T) {
 	if p.Name != "EYE" {
 		t.Errorf("policy name = %q, want EYE", p.Name)
 	}
-	if p.MinCompatible != (Version{}) {
-		t.Errorf("minCompatible = %+v, want 0.0.0 (0.0.z normalized)", p.MinCompatible)
+	if p.MinCompatible != (Version{Major: 0, Minor: 1, Patch: 3}) {
+		t.Errorf("minCompatible = %+v, want 0.1.3 (EYE/_compatible/compatible.json)", p.MinCompatible)
 	}
 }

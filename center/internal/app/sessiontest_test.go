@@ -20,7 +20,7 @@ func TestSessionLogEntries_filters_orders_and_translates(t *testing.T) {
 	// Given — flow of debug events for S1 (with S2 + no-session noise) in
 	// the order they land on the wire.
 	dl := newTestDebugLog()
-	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionActiveUser, Event: "event.active", SessionID: "S1"})
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeUserTextInput, Event: "user_text_input", SessionID: "S1"})
 	dl.AppendDecision("opencode", "S1", "poll", "ok")
 	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindCommand, Type: debuglog.TypeCmdAbort, Event: "send.abort", SessionID: "S1"})
 	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindResult, Type: debuglog.TypeResultOk, Event: "send.abort", Result: debuglog.ResultSuccess, SessionID: "S1"})
@@ -66,14 +66,14 @@ func TestSessionLogAction_translate_table(t *testing.T) {
 		action   string
 		okResult bool
 	}{
-		{"user input", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionActiveUser, Event: "event.active"}, "Session", "用户输入文字", true},
-		{"tool call", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionActiveTool, Event: "event.active"}, "Session", "Agent 调用工具", true},
+		{"user input", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeUserTextInput, Event: "user_text_input"}, "Session", "用户输入文字", true},
+		{"tool call", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeAgentToolCall, Event: "agent_tool_call"}, "Session", "Agent 调用工具", true},
 		{"stop", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionStop, Event: "session.stop"}, "Session", "Session 停止", true},
 		{"abort frame", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionAbort, Event: "event.abort"}, "Session", "Session 被中断", true},
 		{"idle", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionIdle, Event: "event.idle"}, "Session", "Session 等待输入", true},
 		{"deleted", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionDeleted, Event: "event.deleted"}, "Session", "Session 被删除", true},
-		{"command", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionCommand, Event: "event.command"}, "Session", "用户输入命令", true},
-		{"boss_stop", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeToolBossStop, Event: "tool.boss_stop"}, "Session", "调用工具 boss_stop", true},
+		{"command", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeUserCommand, Event: "user_command"}, "Session", "用户输入命令", true},
+		{"boss_stop", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeToolBossStop, Event: "boss_stop"}, "Session", "调用工具 boss_stop", true},
 		{"send message cmd", debuglog.DebugEvent{Kind: debuglog.KindCommand, Type: debuglog.TypeCmdSendMessage, Event: "send.message", SessionID: "S"}, "Center", "Center 向 Session 发送消息", true},
 		{"abort cmd", debuglog.DebugEvent{Kind: debuglog.KindCommand, Type: debuglog.TypeCmdAbort, Event: "send.abort", SessionID: "S"}, "Center", "Center 向 Session 发送终止请求", true},
 		{"abort receipt", debuglog.DebugEvent{Kind: debuglog.KindResult, Type: debuglog.TypeResultOk, Event: "send.abort", Result: debuglog.ResultSuccess}, "Center", "Center 收到 Eye 终止执行回执", true},
@@ -97,7 +97,6 @@ func TestSessionLogAction_translate_table(t *testing.T) {
 		{"register excluded", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeFrameRegister, Event: "register"}, "", "", false},
 		{"conn open excluded", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeConnOpen, Event: "conn.open"}, "", "", false},
 		{"gate denial excluded", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeGateDenial, Event: "gate.denial"}, "", "", false},
-		{"unmarked active suppressed", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: "", Event: "event.active"}, "", "", false},
 	}
 	for _, tc := range cases {
 		origin, action, ok := sessionLogAction(tc.e)
@@ -117,8 +116,8 @@ func TestSessionLogAction_translate_table(t *testing.T) {
 func TestSessionTestLogHandler_get_returns_entries(t *testing.T) {
 	// Given
 	dl := newTestDebugLog()
-	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionActiveUser, Event: "event.active", SessionID: "S1"})
-	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionActiveUser, Event: "event.active", SessionID: "S2"})
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeUserTextInput, Event: "user_text_input", SessionID: "S1"})
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeUserTextInput, Event: "user_text_input", SessionID: "S2"})
 	sh := sheet.New(1, nil)
 	sh.UpsertActive("S1", nil, 1000)
 	recorder := httptest.NewRecorder()
@@ -192,7 +191,7 @@ func TestSessionTestLogHandler_delete_reports_no_per_session_clear(t *testing.T)
 	// Given — the unified log is a filtered view of the shared debug log;
 	// DELETE stays for API compatibility but cannot clear a per-session slice.
 	dl := newTestDebugLog()
-	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionActiveUser, Event: "event.active", SessionID: "S1"})
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeUserTextInput, Event: "user_text_input", SessionID: "S1"})
 	sh := sheet.New(1, nil)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodDelete, "/api/session/test/log?sessionID=S1", nil)

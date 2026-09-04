@@ -64,3 +64,13 @@ func sendRegister(t *testing.T, ws *websocket.Conn, reg protocol.RegisterPayload
 	}
 	return readFrame(t, ws, "register reply")
 }
+
+// testStampedHost is the host eventEnvelope stamps when the caller omits one;
+// production selects by the real hostID, tests by this stamped host.
+const testStampedHost = "test-host"
+
+// selectTestEye selects the eye group of the stamped test host, mirroring
+// production's SelectProcessInGroup(agent, hostID, pid).
+func selectTestEye(s *Server, agent string, pid int) bool {
+	return s.SelectProcessInGroup(agent, testStampedHost, pid)
+}

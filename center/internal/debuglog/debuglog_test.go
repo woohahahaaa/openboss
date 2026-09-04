@@ -251,7 +251,7 @@ func TestListFiltered_byClassAgentSession(t *testing.T) {
 func TestDiskPersistence_survivesRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "debug.log.jsonl")
 	l := New(path)
-	l.Append(DebugEvent{Event: "frame", Detail: "alpha"})
+	l.Append(DebugEvent{Type: TypeUserTextInput, Event: "frame", Detail: "alpha"})
 	l.AppendDecision("opencode", "S1", "remind_sent", "beta")
 	if err := l.Close(); err != nil {
 		t.Fatalf("close: %v", err)
@@ -292,6 +292,7 @@ func TestDiskPersistence_compactsWhenOverCap(t *testing.T) {
 	target := (MaxDiskBytes / 200) * 2
 	for i := 0; i < target; i++ {
 		l.Append(DebugEvent{
+			Type:   TypeAck,
 			Event:  fmt.Sprintf("e%05d", i),
 			Detail: strings.Repeat("x", 100),
 		})
@@ -324,7 +325,7 @@ func TestDiskPersistence_compactsWhenOverCap(t *testing.T) {
 // a single malformed line in the file must not poison the whole replay.
 func TestDiskPersistence_reloadsAreTolerantToBadLines(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "debug.log.jsonl")
-	if err := os.WriteFile(path, []byte(`{"id":1,"class":"protocol","event":"ok"}`+"\n"+`this is not json`+"\n"+`{"id":2,"class":"watchdog","event":"ok2"}`+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(`{ "id":1,"class":"protocol","type":"user_text_input","event":"ok" }`+"\n"+`this is not json`+"\n"+`{ "id":2,"class":"watchdog","type":"watchdog.poll","event":"ok2" }`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	l := New(path)
@@ -432,7 +433,7 @@ func TestClear_truncatesFileAndMemory(t *testing.T) {
 		t.Fatalf("file size after Clear = %d, want 0", info.Size())
 	}
 	// Persistence stays active: a fresh write lands on disk and survives reload.
-	l.Append(DebugEvent{Event: "after-clear"})
+	l.Append(DebugEvent{Type: TypeUserTextInput, Event: "after-clear"})
 	if err := l.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}

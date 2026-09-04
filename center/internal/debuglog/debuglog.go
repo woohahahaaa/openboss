@@ -107,6 +107,7 @@ type DebugEvent struct {
 	Direction string `json:"direction"` // in | out | center (protocol only)
 	Kind      string `json:"kind"`      // frame | command | result | debug_info | version_gate | watchdog
 	SessionID string `json:"sessionID"`
+	SessionName string `json:"sessionName,omitempty"` // envelope sessionName (inbound unified frames)
 	EyeID     string `json:"eyeID"`
 	Agent     string `json:"agent"`
 	HostID    string `json:"hostID,omitempty"` // the host the eye registered from (register HostID); Center-derived events may lack it
@@ -175,6 +176,29 @@ const (
 	TypePairedEye          = "session.paired_eye"
 	TypeActivityReset      = "session.activity_reset"
 )
+
+// KnownType reports whether t is a type this build emits. replayFromDisk
+// drops records whose type is not known, which cleans legacy pre-migration
+// history out of the persisted log on first load after an upgrade.
+func KnownType(t string) bool {
+	switch t {
+	case TypeFrameRegister, TypeFrameHeartbeat, TypeFrameUnregister,
+		TypeUserTextInput, TypeUserCommand, TypeAgentTextOutput, TypeAgentToolCall,
+		TypeSessionStop, TypeSessionIdle, TypeSessionAbort, TypeSessionDeleted,
+		TypeSessionNotice, TypeSessionWaitingDecision, TypeToolBoss, TypeToolBossStop,
+		TypeToolBossProgress, TypeAck, TypeDebugInfo, TypeError,
+		TypeCmdSendMessage, TypeCmdAbort, TypeCmdOCSessionGet,
+		TypeResultOk, TypeResultError, TypeResultTimeout, TypeResultNotFound, TypeResultSkipped,
+		TypeVersionGate, TypeConnOpen, TypeConnClosed, TypeGateDenial,
+		TypeWatchdogPoll, TypeWatchdogEnqueue, TypeWatchdogEvict, TypeWatchdogRemind,
+		TypeWatchdogProgress, TypeWatchdogError,
+		TypeSubsessionRunning, TypeSubsessionFinished, TypeAutoStopped,
+		TypeTimeoutNoActivity, TypePairedEye, TypeActivityReset:
+		return true
+	default:
+		return false
+	}
+}
 
 // redactPatterns are applied in order. Pattern 1 redacts the common
 // key=value / key: value credential pair (including quoted JSON values, which
@@ -345,6 +369,14 @@ func (l *Log) replayFromDisk() error {
 		}
 		var e DebugEvent
 		if json.Unmarshal(line, &e) != nil {
+			continue
+		}
+		// One-time legacy purge: pre-migration records carry wire types this
+		// build never emits (event.active, tool.boss_stop, oc.session, …);
+		// they are dropped instead of being migrated (communication-update
+		// doc). Records whose type string coincides with a current type
+		// (register/heartbeat) are harmless and kept.
+		if !KnownType(e.Type) {
 			continue
 		}
 		tmp = append(tmp, e)

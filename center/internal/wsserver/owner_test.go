@@ -16,10 +16,10 @@ func TestSendToPairedEyeDeliversOnlyToPairedEye(t *testing.T) {
 	regB := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/b", EyeInstanceID: "b2"}
 	wsA := mustRegisterEye(t, s, regA)
 	wsB := mustRegisterEye(t, s, regB)
-	if !s.SelectProcess("opencode", 100) {
+	if !selectTestEye(s, "opencode", 100) {
 		t.Fatal("selection failed")
 	}
-	if !s.SelectProcess("opencode", 100) {
+	if !selectTestEye(s, "opencode", 100) {
 		t.Fatal("selection failed")
 	}
 
@@ -47,7 +47,7 @@ func TestSendToPairedEyeFallsBackToOneEye(t *testing.T) {
 	regB := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/b", EyeInstanceID: "b2"}
 	wsA := mustRegisterEye(t, s, regA)
 	wsB := mustRegisterEye(t, s, regB)
-	if !s.SelectProcess("opencode", 100) {
+	if !selectTestEye(s, "opencode", 100) {
 		t.Fatal("selection failed")
 	}
 
@@ -67,7 +67,7 @@ func TestSendToPairedEyeFallsBackByDirectory(t *testing.T) {
 	regB := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/b", EyeInstanceID: "b2"}
 	wsA := mustRegisterEye(t, s, regA)
 	wsB := mustRegisterEye(t, s, regB)
-	if !s.SelectProcess("opencode", 100) {
+	if !selectTestEye(s, "opencode", 100) {
 		t.Fatal("selection failed")
 	}
 
@@ -127,7 +127,7 @@ func TestSendToPairedEyeMigratesAfterPairedEyeDisconnects(t *testing.T) {
 	s := New(Config{})
 	wsA := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"})
 	wsB := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/b", EyeInstanceID: "b2"})
-	if !s.SelectProcess("opencode", 100) {
+	if !selectTestEye(s, "opencode", 100) {
 		t.Fatal("selection failed")
 	}
 
@@ -167,13 +167,13 @@ func TestSendToPairedEyeMigratesAfterSelectionMoves(t *testing.T) {
 	s := New(Config{})
 	wsA := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", GroupingMode: protocol.GroupingModeByProcess, EyeProcessId: 100, Directory: "/a", EyeInstanceID: "b1"})
 	wsC := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", GroupingMode: protocol.GroupingModeByProcess, EyeProcessId: 200, Directory: "/c", EyeInstanceID: "b3"})
-	if !s.SelectProcess("opencode", 100) {
+	if !selectTestEye(s, "opencode", 100) {
 		t.Fatal("selection 100 failed")
 	}
 	writeEvent(t, wsA, protocol.EventAgentTextOutput, "S1", protocol.ActiveTextDetail{})
 	waitForPairedEye(t, s, "S1")
 
-	if !s.SelectProcess("opencode", 200) {
+	if !selectTestEye(s, "opencode", 200) {
 		t.Fatal("selection 200 failed")
 	}
 

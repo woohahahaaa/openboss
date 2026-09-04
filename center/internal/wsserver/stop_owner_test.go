@@ -18,7 +18,7 @@ func TestAnyEyeStopTriggersOnStop(t *testing.T) {
 	regB := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/b", EyeInstanceID: "b2"}
 	wsA := mustRegisterEye(t, s, regA)
 	wsB := mustRegisterEye(t, s, regB)
-	if !s.SelectProcess("opencode", 100) {
+	if !selectTestEye(s, "opencode", 100) {
 		t.Fatal("selection failed")
 	}
 
@@ -56,7 +56,7 @@ func TestActiveDoesNotStealPairedEye(t *testing.T) {
 	regB := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/b", EyeInstanceID: "b2"}
 	wsA := mustRegisterEye(t, s, regA)
 	wsB := mustRegisterEye(t, s, regB)
-	if !s.SelectProcess("opencode", 100) {
+	if !selectTestEye(s, "opencode", 100) {
 		t.Fatal("selection failed")
 	}
 
