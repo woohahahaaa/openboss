@@ -452,20 +452,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		},
 		DebugLog: dl,
 		Logger:   logf,
-	}
-	// DebugEvent.Project is stamped from the sheet's Node.Project — the
-	// agent-reported project identity saved by the poller — with the latest
-	// event directory as fallback when the sheet has nothing yet.
-	ws.SetProjectResolver(func(sessionID string) string {
-		node, ok := sh.Find(sessionID)
-		if !ok {
-			return ""
-		}
-		return node.Project
-	})
-	ws = func() *wsserver.Server {
-		return ws
-	}()
+		OnRegister: func(p protocol.RegisterPayload) {
 			logf("wsserver: eye registered agent=%s id=%s pid=%d parent=%d dir=%s",
 				agentLabel(p.Agent), p.EyeInstanceID, p.EyeProcessId, p.ParentProcessId, p.Directory)
 			// Selection is not persisted, so after a restart no eye would be
@@ -628,6 +615,17 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		OnInboundFrame: func(env protocol.EventEnvelope) {
 			inboundActivityRecord(sessLog, sh, cfg.ReminderLimit, env)
 		},
+	})
+	// DebugEvent.Project is stamped from the sheet's Node.Project — the
+	// agent-reported project identity saved by the poller on each successful
+	// poll — with the latest event directory as fallback when the sheet has
+	// nothing yet.
+	ws.SetProjectResolver(func(sessionID string) string {
+		node, ok := sh.Find(sessionID)
+		if !ok {
+			return ""
+		}
+		return node.Project
 	})
 
 	// 5b. Web/API endpoints consumed by the React front-end.

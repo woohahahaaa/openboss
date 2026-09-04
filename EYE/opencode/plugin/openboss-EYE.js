@@ -481,7 +481,7 @@ async function eventActionFor(event, getSession, chainCache) {
         if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
           return { kind: "abort", payload: { sessionID } };
         }
-        return;
+        return ancestors.length === 0 ? { kind: "active", payload: { sessionID } } : { kind: "active", payload: { sessionID, ancestors } };
       }
       return ancestors.length === 0 ? { kind: "active", payload: { sessionID, user: true } } : { kind: "active", payload: { sessionID, user: true, ancestors } };
     }

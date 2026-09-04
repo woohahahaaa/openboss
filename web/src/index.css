@@ -1489,12 +1489,15 @@
     white-space: nowrap;
 }
 
-/* Session detail: quiet threshold block — label row + full-width input row. */
+/* Session detail: quiet threshold block — label row + full-width input row.
+   Inside the top control row it takes the space left of the divider. */
 .wg-quiet-block {
     display: flex;
     flex-direction: column;
     gap: 6px;
     padding: 2px 0;
+    flex: 1;
+    min-width: 0;
 }
 .wg-quiet-label {
     font-size: 12px;
@@ -2424,13 +2427,20 @@
     margin-bottom: 12px;
 }
 
-/* Action row: test-send input + send / stop-monitor / terminate buttons.
-   The send group and the control group are separated by a vertical divider. */
+/* Action rows. Top row: quiet-threshold block + divider + stop-monitor /
+   terminate buttons (bottom-aligned with the quiet input row). Bottom row:
+   test-send input (stretches full width) + send button at the far right. */
 .wg-test-actions-row {
     display: flex;
     align-items: center;
     gap: 8px;
     margin-top: 12px;
+}
+.wg-test-actions-row.wg-test-top-row {
+    align-items: flex-end;
+}
+.wg-test-actions-row .wg-btn {
+    flex-shrink: 0;
 }
 .wg-test-actions-row .wg-test-send-input {
     flex: 1;

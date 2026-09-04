@@ -2010,6 +2010,13 @@ func (s *Server) setDir(sessionID, directory string) {
 	s.pairedEyeMu.Unlock()
 }
 
+// SetProjectResolver installs the session → project resolver used to stamp
+// DebugEvent.Project. The closure typically looks up the sheet's Node.Project
+// (the agent-reported value saved by the poller on each successful poll).
+func (s *Server) SetProjectResolver(f func(sessionID string) string) {
+	s.projectResolver = f
+}
+
 // SetSessionDir records the workspace directory a session belongs to so
 // SendToSession/SendToPairedEye can route frames to the eye whose registered
 // directory matches — used for sessions created by agent-native hooks that

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { type SheetNode } from '@/lib/types';
 import {
     abortSessionTest,
@@ -16,15 +16,19 @@ function isNotFound(res: SessionTestResult): boolean {
 type ResultNote = { ok: boolean; text: string } | null;
 
 /**
- * 会话详情弹窗的操作行：发送测试消息 + 停止监控 + 终止会话。
- * 三个动作共用一行；操作结果提示只保留最新一条，显示在行下方。
+ * 会话详情弹窗的操作区：上行是安静时长设置（children 插槽）+ 停止监控 + 终止会话，
+ * 下行是发送测试消息（输入框占满、按钮靠右）。
+ * 操作结果提示只保留最新一条，显示在两行之间。
  */
 export function TestActionsRow({
     node,
     onStop,
+    children,
 }: {
     node: SheetNode;
     onStop?: (sessionID: string) => void;
+    /** 上行左侧的安静时长设置块。 */
+    children?: ReactNode;
 }) {
     const label = node.sessionName || node.sessionID;
     const { push } = useNotifications();
@@ -80,25 +84,8 @@ export function TestActionsRow({
 
     return (
         <>
-            <div className="wg-test-actions-row">
-                <input
-                    className="wg-input wg-test-send-input"
-                    type="text"
-                    value={text}
-                    placeholder="输入要发送的消息"
-                    onChange={(e) => setText(e.target.value)}
-                    onKeyDown={(e) => {
-                        if (e.key === 'Enter') void handleSend();
-                    }}
-                />
-                <button
-                    type="button"
-                    className="wg-btn primary"
-                    disabled={busy !== null || !text.trim()}
-                    onClick={() => void handleSend()}
-                >
-                    {busy === 'send' ? '发送中…' : '发送测试消息'}
-                </button>
+            <div className="wg-test-actions-row wg-test-top-row">
+                {children}
                 <div className="wg-test-sep" />
                 <button
                     type="button"
@@ -120,6 +107,26 @@ export function TestActionsRow({
             {result && (
                 <div className={`wg-test-note ${result.ok ? 'ok' : 'err'}`}>{result.text}</div>
             )}
+            <div className="wg-test-actions-row">
+                <input
+                    className="wg-input wg-test-send-input"
+                    type="text"
+                    value={text}
+                    placeholder="输入要发送的消息"
+                    onChange={(e) => setText(e.target.value)}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter') void handleSend();
+                    }}
+                />
+                <button
+                    type="button"
+                    className="wg-btn primary"
+                    disabled={busy !== null || !text.trim()}
+                    onClick={() => void handleSend()}
+                >
+                    {busy === 'send' ? '发送中…' : '发送测试消息'}
+                </button>
+            </div>
         </>
     );
 }

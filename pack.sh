@@ -7,8 +7,8 @@
 #   ./pack.sh win      # Windows amd64
 #
 # 产物：
-#   macOS:   build/OpenBoss.app（双击启动后端 + 打开 PWA）
-#   Windows: build/OpenBoss-win-x64.zip（解压双击 OpenBoss.exe）
+#   macOS:   build/OpenBoss.app（双击启动后端 + 独立 WKWebView 窗口）
+#   Windows: build/OpenBoss-win-x64.zip（解压双击 OpenBoss.exe，WebView2 窗口）
 
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -52,49 +52,11 @@ case "$TARGET" in
     cp /tmp/_boss-universal "$APP/Contents/Resources/boss"
     chmod +x "$APP/Contents/Resources/boss"
 
-    # 启动脚本
-    cat > "$APP/Contents/MacOS/OpenBoss" << 'LAUNCHER'
-#!/bin/bash
-# OpenBoss 启动器：确保后端在跑，然后打开 PWA。
-DIR="$(cd "$(dirname "$0")/.." && pwd)/Resources"
-BOSS="$DIR/boss"
-PORT_FILE="$HOME/.openboss/port"
-DEFAULT_PORT=18799
-
-# 读取端口（优先 port 文件，回退默认）
-read_port() {
-  if [ -f "$PORT_FILE" ]; then
-    p=$(tr -d '[:space:]' < "$PORT_FILE")
-    [ -n "$p" ] && echo "$p" || echo "$DEFAULT_PORT"
-  else
-    echo "$DEFAULT_PORT"
-  fi
-}
-
-PORT=$(read_port)
-
-# 检查后端是否已在跑
-if curl -sf "http://127.0.0.1:$PORT/api/state" >/dev/null 2>&1; then
-  open "http://127.0.0.1:$PORT"
-  exit 0
-fi
-
-# 后端没跑，启动它
-"$BOSS" serve &
-BOSS_PID=$!
-sleep 4
-
-# 重新读端口（boss 启动后可能写入新端口）
-PORT=$(read_port)
-
-# 等端口就绪
-for i in $(seq 1 10); do
-  curl -sf "http://127.0.0.1:$PORT/api/state" >/dev/null 2>&1 && break
-  sleep 1
-done
-
-open "http://127.0.0.1:$PORT"
-LAUNCHER
+    say "编译 macOS 壳 (Swift WKWebView)"
+    swiftc shell/macos/OpenBoss.swift -O -target x86_64-apple-macos10.15 -o /tmp/_shell-x86
+    swiftc shell/macos/OpenBoss.swift -O -target arm64-apple-macos10.15 -o /tmp/_shell-arm64
+    lipo -create /tmp/_shell-x86 /tmp/_shell-arm64 -output "$APP/Contents/MacOS/OpenBoss"
+    rm -f /tmp/_shell-x86 /tmp/_shell-arm64
     chmod +x "$APP/Contents/MacOS/OpenBoss"
 
     # Info.plist
@@ -110,7 +72,7 @@ LAUNCHER
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>10.13</string>
+  <key>LSMinimumSystemVersion</key><string>10.15</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
@@ -133,8 +95,8 @@ PLIST
 
     echo
     echo "  ✅ macOS: $APP"
-    echo "     双击打开 → 自动启动后端 + 浏览器打开 PWA"
-    echo "     后端常驻，关浏览器不影响；再次双击直接打开 PWA"
+    echo "     双击打开 → 自动启动后端 + 独立 WKWebView 窗口（原生 App，非浏览器标签页）"
+    echo "     后端常驻，关窗口不影响；再次双击直接开窗"
 
     # DMG
     if command -v hdiutil >/dev/null 2>&1; then
@@ -165,102 +127,8 @@ PLIST
     # boss 二进制
     cp /tmp/_boss-win.exe "$WINDIR/OpenBossBackend.exe"
 
-    # 启动器（Go 编译的小 exe）
-    cat > /tmp/launcher.go << 'GOLAUNCH'
-package main
-
-import (
-	"fmt"
-	"net/http"
-	"os"
-	"os/exec"
-	"runtime"
-	"time"
-)
-
-func main() {
-	dir := getExeDir()
-	boss := dir + string(os.PathSeparator) + "OpenBossBackend.exe"
-	port := readPort()
-	if port == "" { port = "18799" }
-
-	// Check if backend already running
-	if pingBackend(port) {
-		openBrowser("http://127.0.0.1:" + port)
-		return
-	}
-
-	// Start backend
-	cmd := exec.Command(boss, "serve")
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	cmd.Dir = dir
-	if err := cmd.Start(); err != nil {
-		fmt.Println("启动后端失败:", err)
-		os.Exit(1)
-	}
-
-	// Wait for backend
-	for i := 0; i < 15; i++ {
-		time.Sleep(time.Second)
-		p := readPort()
-		if p != "" && p != port { port = p }
-		if pingBackend(port) {
-			openBrowser("http://127.0.0.1:" + port)
-			return
-		}
-	}
-	fmt.Println("后端启动超时")
-	os.Exit(1)
-}
-
-func readPort() string {
-	home, _ := os.UserHomeDir()
-	data, err := os.ReadFile(home + "/.openboss/port")
-	if err != nil { return "" }
-	s := string(data)
-	for len(s) > 0 && (s[len(s)-1] == '\n' || s[len(s)-1] == '\r' || s[len(s)-1] == ' ') {
-		s = s[:len(s)-1]
-	}
-	return s
-}
-
-func pingBackend(port string) bool {
-	resp, err := http.Get("http://127.0.0.1:" + port + "/api/state")
-	if err != nil { return false }
-	resp.Body.Close()
-	return resp.StatusCode < 500
-}
-
-func openBrowser(url string) {
-	switch runtime.GOOS {
-	case "darwin":
-		exec.Command("open", url).Start()
-	case "windows":
-		exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
-	default:
-		exec.Command("xdg-open", url).Start()
-	}
-}
-
-func getExeDir() string {
-	exe, _ := os.Executable()
-	dir, _ := filepathDir(exe)
-	return dir
-}
-
-func filepathDir(p string) (string, error) {
-	for i := len(p) - 1; i >= 0; i-- {
-		if p[i] == os.PathSeparator {
-			return p[:i], nil
-		}
-	}
-	return ".", nil
-}
-GOLAUNCH
-
-    # 编译启动器（windows amd64）
-    GOOS=windows GOARCH=amd64 go build -ldflags "-s -w" -o "$WINDIR/OpenBoss.exe" /tmp/launcher.go
+    say "编译 Windows 壳 (Go WebView2)"
+    (cd shell/win && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui" -o "$ROOT/$WINDIR/OpenBoss.exe" .)
 
     # zip
     (cd build && zip -q -r "OpenBoss-win-x64.zip" "OpenBoss-win")
@@ -268,7 +136,7 @@ GOLAUNCH
 
     echo
     echo "  ✅ Windows: build/OpenBoss-win-x64.zip"
-    echo "     解压后双击 OpenBoss.exe → 启动后端 + 打开浏览器 PWA"
+    echo "     解压后双击 OpenBoss.exe → 启动后端 + 独立 WebView2 窗口"
     ;;
 
   *)

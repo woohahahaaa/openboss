@@ -348,7 +348,7 @@ async function eventActionFor(event, ctx, origin) {
     }
     return { kind: "idle", payload: { sessionID: sessionKey } };
   }
-  return;
+  return { kind: "active", payload: { sessionID: sessionKey } };
 }
 function str(v) {
   return typeof v === "string" && v.length > 0 ? v : undefined;

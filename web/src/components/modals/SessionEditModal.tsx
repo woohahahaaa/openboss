@@ -149,26 +149,26 @@ export function SessionEditModal({
     return (
         <ModalOverlay title={`会话详情 · ${title}`} size="large" onClose={onClose}>
             <SessionIdentity node={node} entries={testLog.entries} pairingEnabled={pairingEnabled} />
-            <div className="wg-quiet-block">
-                <span className="wg-quiet-label" title="超过该时长无消息视为空闲">
-                    触发提醒的静默时长（分钟）
-                </span>
-                <div className="wg-quiet-row">
-                    <input
-                        className="wg-input wg-quiet-input"
-                        type="number"
-                        min={0}
-                        step={1}
-                        value={quietMinutes}
-                        onChange={(e) => setQuietMinutes(e.target.value)}
-                    />
-                    <Button size="sm" variant="primary" onClick={handleSave}>
-                        保存
-                    </Button>
+            <TestActionsRow node={node} onStop={handleStop}>
+                <div className="wg-quiet-block">
+                    <span className="wg-quiet-label" title="超过该时长无消息视为空闲">
+                        触发提醒的静默时长（分钟）
+                    </span>
+                    <div className="wg-quiet-row">
+                        <input
+                            className="wg-input wg-quiet-input"
+                            type="number"
+                            min={0}
+                            step={1}
+                            value={quietMinutes}
+                            onChange={(e) => setQuietMinutes(e.target.value)}
+                        />
+                        <Button size="sm" variant="primary" onClick={handleSave}>
+                            保存
+                        </Button>
+                    </div>
                 </div>
-            </div>
-
-            <TestActionsRow node={node} onStop={handleStop} />
+            </TestActionsRow>
             <div className="wg-session-log-zone">
                 <TestSessionPanel testLog={testLog} />
             </div>
