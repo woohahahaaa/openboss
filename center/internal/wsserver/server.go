@@ -1299,13 +1299,25 @@ func (s *Server) sendEnvelope(env protocol.Envelope) error {
 
 // sendEnvelopeTo writes env to the eyes of one named agent's selected
 // process. An empty agent falls back to sendEnvelope's legacy selection.
+// The process selection is resolved through the agent's connection group
+// (the same host/identity key the app uses when it selects), never a
+// hard-coded "local" key — a hard-coded key silently misses every selection
+// the UI makes and leaves request/query fans-out unable to reach any eye.
 func (s *Server) sendEnvelopeTo(agent string, env protocol.Envelope) error {
 	if agent == "" {
 		return s.sendEnvelope(env)
 	}
 	s.mu.RLock()
 	list, ok := s.active[agent]
-	selPID := s.selectedProcess[selectionKey(agent, "local")]
+	groupID := ""
+	for _, c := range list {
+		if c.register == nil {
+			continue
+		}
+		groupID = connectionGroupID(c)
+		break
+	}
+	selPID := s.selectedProcess[selectionKey(agent, groupID)]
 	if ok && (selPID <= 0 || !hasProcessLocked(list, selPID)) {
 		selPID = 0
 	}
@@ -1319,7 +1331,11 @@ func (s *Server) sendEnvelopeTo(agent string, env protocol.Envelope) error {
 			if pp <= 0 {
 				pp = int(c.register.ParentProcessId)
 			}
-			if pp == selPID {
+			// by_host aggregates the whole host group under one selection
+			// (SelectProcessInGroup stores 1, not a real PID), so a host
+			// grouped eye qualifies on group alone; by_process eyes must
+			// match the selected PID.
+			if connectionGroupID(c) == groupID && (groupingMode(c) == protocol.GroupingModeByHost || pp == selPID) {
 				conns = append(conns, c)
 			}
 		}
@@ -2547,8 +2563,15 @@ func (s *Server) handleAck(c *conn, env protocol.EventEnvelope, p protocol.AckDe
 	case protocol.AckTaskOCSessionGet, protocol.AckTaskOCSessionList,
 		protocol.AckTaskOCStatusGet, protocol.AckTaskOCAbort,
 		protocol.AckTaskBossStop:
-		// Query/diagnostic results resolve the pending request untouched; the
-		// requester decodes the ack detail itself.
+		// Query/diagnostic results resolve the pending request with the ack
+		// detail as payload — the requester (RequestSessionGet/requestOnConn)
+		// decodes the response data (session/statusObj) from it. Before the
+		// unified-envelope migration the eye replied in a dedicated frame
+		// type whose payload travelled untouched; after the migration the ack
+		// detail must be carried explicitly or the response data is lost and
+		// every query decodes to a null session.
+		s.resolve(c, protocol.Envelope{Type: protocol.EventAck, ID: p.RequestID, Payload: p.Raw})
+		return
 	}
 	if p.RequestID != "" {
 		s.resolve(c, protocol.Envelope{Type: protocol.EventAck, ID: p.RequestID})
@@ -2900,22 +2923,93 @@ func eyeName(p protocol.RegisterPayload) string {
 }
 
 // RequestSessionGet asks a specific agent's eye for a single session by ID.
-// The agent routes the request to the right eye; when empty it falls back
-// to the legacy single-eye selection.
+// When a workspace eye is known to serve the session (a pairing/observation
+// record exists, or the session's workspace directory matches a connected
+// eye's registered directory) the query is pinned to that exact eye, so a
+// same-host eye bound to a different workspace cannot answer out-of-turn
+// with a null session and fake a not_found (multi-workspace race). Without
+// any record the legacy broadcast selection is kept. The agent routes the
+// request to the right eye; when empty it falls back to the legacy
+// single-eye selection.
 func (s *Server) RequestSessionGet(ctx context.Context, agent, id string) (*protocol.OCSession, error) {
 	reqID := uuid.NewString()
-	env, err := s.requestTo(ctx, agent, reqID, protocol.FrameOCSessionGet, protocol.OCRequestGetSession{
+	payload := protocol.OCRequestGetSession{
 		RequestID: reqID,
 		SessionID: id,
-	})
+	}
+	if target := s.sessionQueryTarget(agent, id); target != nil {
+		env, err := s.requestOnConn(ctx, target, reqID, id, protocol.FrameOCSessionGet, payload)
+		if err == nil {
+			return decodeSessionGetEnv(env)
+		}
+		// The pinned eye is gone or not answering (disconnect race, eye
+		// restart): fall through to the broadcast path rather than rippling
+		// a transient poll error into the sheet.
+	}
+	env, err := s.requestTo(ctx, agent, reqID, protocol.FrameOCSessionGet, payload)
 	if err != nil {
 		return nil, err
 	}
+	return decodeSessionGetEnv(env)
+}
+
+func decodeSessionGetEnv(env protocol.Envelope) (*protocol.OCSession, error) {
 	var p protocol.OCSessionPayload
 	if err := decode(env, &p); err != nil {
 		return nil, err
 	}
 	return p.Session, nil
+}
+
+// sessionQueryTarget resolves the exact eye that should answer a session
+// query. Priority: the eye the session last communicated with (pairing
+// observation, which exists regardless of the pair-mode switch), then the
+// eye whose registered workspace directory matches the session's recorded
+// directory. Both scans are restricted to the session's agent — a foreign
+// agent's eye is never allowed to answer. Nil when no reliable target
+// exists (no record, no directory, nothing connected), in which case the
+// caller falls back to the legacy broadcast.
+func (s *Server) sessionQueryTarget(agent, sessionID string) *conn {
+	s.pairedEyeMu.Lock()
+	state := s.pairedEyeStates[sessionID]
+	sessionDir := s.sessionDir[sessionID]
+	s.pairedEyeMu.Unlock()
+
+	// 1) The eye the session last talked to, when it is still connected.
+	if state != nil && state.pairedEye != nil && s.isConnected(state.pairedEye) && state.pairedEye.agent == agent {
+		return state.pairedEye
+	}
+
+	// 2) An eye whose workspace directory matches the session's directory.
+	if sessionDir != "" {
+		if c := s.eyeByDirectory(agent, sessionDir); c != nil {
+			return c
+		}
+	}
+	return nil
+}
+
+// eyeByDirectory returns a connected selected eye of the agent whose
+// registered workspace directory equals dir. Callers fall back to broadcast
+// when no match exists. Candidates are collected under the read lock and the
+// selection check runs after release: evaluateSelectedConn takes the same
+// lock, which must never be nested.
+func (s *Server) eyeByDirectory(agent, dir string) *conn {
+	s.mu.RLock()
+	var candidates []*conn
+	for _, c := range s.active[agent] {
+		if c == nil || c.register == nil || c.register.Directory != dir {
+			continue
+		}
+		candidates = append(candidates, c)
+	}
+	s.mu.RUnlock()
+	for _, c := range candidates {
+		if s.isSelectedConn(c) {
+			return c
+		}
+	}
+	return nil
 }
 
 // request sends a correlated frame and waits for the matching response.
