@@ -92,6 +92,7 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/lock"
 	"github.com/woohahahaaa/wogo/center/internal/monitor"
 	"github.com/woohahahaaa/wogo/center/internal/notifications"
+	"github.com/woohahahaaa/wogo/center/internal/uiprefs"
 	"github.com/woohahahaaa/wogo/center/internal/overrides"
 	"github.com/woohahahaaa/wogo/center/internal/pluginpolicy"
 	"github.com/woohahahaaa/wogo/center/internal/poller"
@@ -355,6 +356,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	if err != nil {
 		logf("notifications: load: %v (continuing with empty history)", err)
 		notifStore, _ = notifications.LoadFrom(statepath.Path(home, "notifications.json"))
+	}
+
+	// 4d0. UI preferences (debug console column widths etc). File-backed so
+	// they survive restarts and are shared across browsers.
+	uiPrefs, uiPrefsErr := uiprefs.Load()
+	if uiPrefsErr != nil {
+		logf("uiprefs: load: %v (continuing with empty prefs)", uiPrefsErr)
+		uiPrefs, _ = uiprefs.LoadFrom(statepath.Path(home, "uiprefs.json"))
 	}
 
 	// 4d. Global monitoring switch. When off, Center stops the poll cycle and
@@ -1563,6 +1572,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
 	})
+
+	// 5n. UI preferences: GET/PUT /api/ui/prefs/{view} — resizable debug
+	// console column widths are persisted server-side.
+	ws.RegisterHandler("/api/ui/prefs/", uiprefs.Handler(uiPrefs).ServeHTTP)
 
 	// 6. Reminder queue, fed by the poller, sending through the eye.
 	sender := &wsSender{ws: ws, logf: logf}

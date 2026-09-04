@@ -1906,6 +1906,15 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 	// Pair-mode OFF (PairingEnabled) changes ROUTING only: resolveSendTarget
 	// routes by the attributed agent and never requires the record. It must
 	// not erase the records, or the UI loses its session lists entirely.
+	//
+	// Pairing only exists for agents whose connection method can actually
+	// pair (eyeconnect.SupportsPairing). Hosts outside that whitelist
+	// (workbuddy, chatgpt, …) still get their last-communication records
+	// (UI session lists need them) but never claim a "专属 Eye": no
+	// pairedEye state, no sessionPairedEye routing entry, no paired_eye_*
+	// lifecycle events — showing pairing events for a host that does not
+	// support pairing is misleading.
+	canPair := eyeconnect.SupportsPairing(c.agent)
 	s.pairedEyeMu.Lock()
 	s.setSessionAgentLocked(sessionID, c.agent)
 	s.pairedEyeMu.Unlock()
@@ -1923,6 +1932,10 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 	state.latestByEye[c] = event
 	if _, ok := state.firstSeenByEye[c]; !ok {
 		state.firstSeenByEye[c] = now
+	}
+	if !canPair {
+		s.pairedEyeMu.Unlock()
+		return false
 	}
 	if state.pairedEye == nil {
 		state.pairedEye = c

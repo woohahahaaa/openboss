@@ -1,12 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bug, RadioReceiver, Trash2 } from 'lucide-react';
-import {
-    clearDebugEvents,
-    useDebugStream,
-    type DebugEvent,
-    type DebugEventKind,
-    type DebugStreamStatus,
-} from '@/lib/api';
+import { clearDebugEvents, useDebugStream, type DebugEvent, type DebugEventKind } from '@/lib/api';
+import { fetchUiPrefs, putUiPrefs } from '@/lib/api';
 import { Button } from '@/components/Button';
 import './debugconsole.css';
 
@@ -148,45 +143,56 @@ function resultBadge(e: DebugEvent): { text: string; cls: string } | null {
     }
 }
 
-function statusText(status: DebugStreamStatus): string {
-    switch (status) {
-        case 'connecting':
-            return '连接中…';
-        case 'live':
-            return '实时推送';
-        case 'polling':
-            return '轮询回退';
+/** 方向：入站（插件→Center）/ 出站（Center→插件）/ Center 内部（无连接方向）。 */
+function directionText(direction: string): string {
+    switch (direction) {
+        case 'in':
+            return '入站';
+        case 'out':
+            return '出站';
+        case 'center':
+            return 'Center';
         default:
-            return '准备中…';
+            return '—';
     }
 }
 
-function Chip({ label, value, cls }: { label: string; value: string; cls?: string }) {
-    if (!value) return null;
-    return (
-        <span className={`wg-dc-chip${cls ? ` ${cls}` : ''}`} title={`${label}: ${value}`}>
-            <span className="wg-dc-chip-label">{label}:</span>
-            <span className="wg-dc-chip-value">{value}</span>
-        </span>
-    );
-}
+/** Debug 控制台列定义：key、表头文案、默认宽度。宽度存后端 uiprefs。 */
+const COLUMNS: Array<{ key: string; label: string; defaultWidth: string }> = [
+    { key: 'time', label: '时间', defaultWidth: '9em' },
+    { key: 'type', label: '类型', defaultWidth: '13em' },
+    { key: 'dir', label: '方向', defaultWidth: '4em' },
+    { key: 'host', label: 'host', defaultWidth: '16em' },
+    { key: 'agent', label: 'agent', defaultWidth: '8em' },
+    { key: 'project', label: 'project', defaultWidth: '12em' },
+    { key: 'session', label: '会话', defaultWidth: '16em' },
+    { key: 'sessionname', label: '会话名', defaultWidth: '10em' },
+    { key: 'res', label: '状态', defaultWidth: '5em' },
+    { key: 'detail', label: '详情', defaultWidth: '20em' },
+];
+
+const PREFS_VIEW = 'debug-console';
 
 function DebugRow({ event }: { event: DebugEvent }) {
     const res = resultBadge(event);
     const type = typeLabel(event);
     // 显示字段与 EYE → Center 统一信封对齐：time / host / agentType /
-    // sessionID / sessionName / event{type, status, detail}。
+    // project / sessionID / sessionName / event{type, status, detail}。
     return (
-        <div className="wg-dc-row" data-class={event.class}>
-            <span className="wg-dc-time">{formatTime(event.ts)}</span>
-            <Chip label="类型" value={type} />
-            <Chip label="会话" value={event.sessionID} />
-            <Chip label="会话名" value={event.sessionName ?? '—'} />
-            <Chip label="host" value={event.hostID ?? '—'} />
-            <Chip label="agent" value={event.agent} />
-            <Chip label="状态" value={res ? res.text : '—'} cls={res ? res.cls : 'wg-dc-res-none'} />
-            <Chip label="详情" value={event.detail} />
-        </div>
+        <tr data-class={event.class}>
+            <td className="wg-dc-time">{formatTime(event.ts)}</td>
+            <td className="wg-dc-type">{type}</td>
+            <td className="wg-dc-dir">{directionText(event.direction)}</td>
+            <td className="wg-dc-host">{event.hostID || '—'}</td>
+            <td className="wg-dc-agent">{event.agent || '—'}</td>
+            <td className="wg-dc-project">{event.project && event.project !== '-1' ? event.project : '—'}</td>
+            <td className="wg-dc-session">{event.sessionID || '—'}</td>
+            <td className="wg-dc-sessionname">{event.sessionName ?? '—'}</td>
+            <td className={`wg-dc-res${res ? ` ${res.cls}` : ''}`}>{res ? res.text : '—'}</td>
+            <td className="wg-dc-detail" title={event.detail}>
+                {event.detail}
+            </td>
+        </tr>
     );
 }
 
@@ -197,6 +203,12 @@ export function DebugConsolePage() {
     const [sessionFilter, setSessionFilter] = useState('');
     const [msg, setMsg] = useState('');
     const [clearing, setClearing] = useState(false);
+    // 列宽：从后端 uiprefs 加载并持久化。key = 列 key，value = CSS 宽度。
+    const [colWidths, setColWidths] = useState<Record<string, string>>(() =>
+        Object.fromEntries(COLUMNS.map((c) => [c.key, c.defaultWidth])),
+    );
+    // 拖拽状态：当前正在拖的列 key + 起始 x 与宽度。
+    const [drag, setDrag] = useState<{ key: string; startX: number; startW: number } | null>(null);
     const scrollRef = useRef<HTMLDivElement | null>(null);
     const stickRef = useRef(true);
     /** scrollHeight captured when a lazy older-page load was triggered. */
@@ -222,6 +234,58 @@ export function DebugConsolePage() {
     useEffect(() => {
         if (typeFilter && !typeOptions.some((o) => o.value === typeFilter)) setTypeFilter('');
     }, [typeFilter, typeOptions]);
+
+    // 列宽：挂载时从后端加载（缺失/非法值回退默认），拖拽结束时保存。
+    useEffect(() => {
+        let cancelled = false;
+        void fetchUiPrefs(PREFS_VIEW).then((prefs) => {
+            if (cancelled) return;
+            setColWidths((prev) => {
+                const next = { ...prev };
+                for (const c of COLUMNS) {
+                    const v = prefs[`col.${c.key}`];
+                    if (v && /^\d+(\.\d+)?(px|em)$/.test(v)) {
+                        next[c.key] = v;
+                    }
+                }
+                return next;
+            });
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    // 列宽拖拽：按下手柄开始，移动更新本地宽度，松开写回后端。
+    const startResize =
+        (key: string) =>
+        (e: React.MouseEvent): void => {
+            e.preventDefault();
+            const th = (e.currentTarget as HTMLElement).closest('th') as HTMLElement;
+            setDrag({ key, startX: e.clientX, startW: th.getBoundingClientRect().width });
+        };
+    useEffect(() => {
+        if (!drag) return;
+        const onMove = (e: MouseEvent): void => {
+            const dx = e.clientX - drag.startX;
+            const w = Math.max(40, drag.startW + dx);
+            setColWidths((prev) => ({ ...prev, [drag.key]: `${w}px` }));
+        };
+        const onUp = (): void => {
+            setColWidths((w) => {
+                void putUiPrefs(PREFS_VIEW, { [`col.${drag.key}`]: w[drag.key] });
+                return w;
+            });
+            setDrag(null);
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+        return () => {
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [drag]);
 
     // Agent filter shows every agent OpenBoss supports plus an explicit
     // empty bucket (Center-internal rows have no agent field). The list is
@@ -307,11 +371,10 @@ export function DebugConsolePage() {
             <div className="wg-dc-head">
                 <span className="wg-dc-title">Debug Console</span>
                 <span className="wg-dc-sub">
-                    {stream.events.length} 条事件 · {statusText(stream.status)}
                     {stream.loadingOlder
-                        ? ' · 正在加载更早日志…'
+                        ? '正在加载更早日志…'
                         : stream.events.length > 0 && !stream.hasMore
-                            ? ' · 已到最早'
+                            ? '已到最早'
                             : ''}
                 </span>
                 <div className="wg-dc-filter">
@@ -397,11 +460,31 @@ export function DebugConsolePage() {
                         </div>
                     </div>
                 ) : (
-                    <div className="wg-dc-list">
-                        {rows.map((e) => (
-                            <DebugRow key={e.id} event={e} />
-                        ))}
-                    </div>
+                    <table className="wg-dc-table" style={drag ? { cursor: 'col-resize', userSelect: 'none' } : undefined}>
+                        <thead>
+                            <tr>
+                                {COLUMNS.map((c) => (
+                                    <th
+                                        key={c.key}
+                                        className={`wg-dc-${c.key}`}
+                                        style={{ width: colWidths[c.key] }}
+                                    >
+                                        {c.label}
+                                        <span
+                                            className="wg-dc-resize"
+                                            title="拖拽调整列宽"
+                                            onMouseDown={startResize(c.key)}
+                                        />
+                                    </th>
+                                ))}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {rows.map((e) => (
+                                <DebugRow key={e.id} event={e} />
+                            ))}
+                        </tbody>
+                    </table>
                 )}
             </div>
         </div>

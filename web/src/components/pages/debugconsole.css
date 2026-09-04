@@ -88,27 +88,55 @@
     overflow: auto;
 }
 
-.wg-dc-list {
-    display: flex;
-    flex-direction: column;
+.wg-dc-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
 }
 
-.wg-dc-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    column-gap: 14px;
-    row-gap: 2px;
-    padding: 5px 12px;
+.wg-dc-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--card);
+    color: var(--muted-foreground);
+    font-weight: 600;
+    text-align: left;
+    padding: 6px 10px;
     border-bottom: 1px solid var(--border);
     white-space: nowrap;
+    overflow: visible;
+    position: relative;
 }
 
-.wg-dc-row:nth-child(even) {
+/* 可拖拽列宽手柄：贴在表头单元格右缘。 */
+.wg-dc-table .wg-dc-resize {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 5px;
+    cursor: col-resize;
+    user-select: none;
+}
+.wg-dc-table .wg-dc-resize:hover {
+    background: oklch(0.7 0.15 250 / 0.4);
+}
+
+.wg-dc-table tbody td {
+    padding: 5px 10px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: top;
+}
+
+.wg-dc-table tbody tr:nth-child(even) {
     background: var(--card);
 }
 
-.wg-dc-row[data-class='watchdog'] .wg-dc-time {
+.wg-dc-table tbody tr[data-class='watchdog'] .wg-dc-time {
     color: oklch(0.78 0.16 70);
 }
 

@@ -115,6 +115,11 @@ type DebugEvent struct {
 	Type      string `json:"type"`   // stable machine-readable semantic event type
 	Result    string `json:"result"` // "" | success | failure | timeout | not_found | skipped
 	Detail    string `json:"detail"` // semantic description (sanitized for protocol, raw for watchdog)
+	// Project is the session's project/workspace key as reported by the eye
+	// (the agent's own naming: "project"/"空间"/workspace). NO_PROJECT ("-1")
+	// means the host has no project concept for the session. Empty when the
+	// capture site could not determine it.
+	Project string `json:"project,omitempty"`
 	// State snapshot of the session at the moment the event was captured
 	// ("running" / "stopped" / "deleted" / …), stamped by SetStateResolver.
 	// The session log renders this per entry so the "状态变化" column reflects
@@ -302,6 +307,11 @@ type Log struct {
 	// every entry carries the state that was live when the event happened.
 	// Installed by SetStateResolver; nil disables state stamping.
 	stateFor func(sessionID string) string
+
+	// projectFor resolves the session's project/workspace key at append time
+	// (the agent's own project naming; "-1" = no project concept). Installed
+	// by SetProjectResolver; nil disables project stamping.
+	projectFor func(sessionID string) string
 }
 
 // New returns a debug log ready to accept events. If path is non-empty and
@@ -440,6 +450,26 @@ func (l *Log) resolveState(sessionID string) string {
 	return l.stateFor(sessionID)
 }
 
+// SetProjectResolver installs the session → project/workspace resolver used
+// to stamp DebugEvent.Project on every captured event. Nil-safe and
+// idempotent.
+func (l *Log) SetProjectResolver(projectFor func(sessionID string) string) {
+	l.mu.Lock()
+	l.projectFor = projectFor
+	l.mu.Unlock()
+}
+
+// resolveProject returns the project key for a session, or "" when no
+// resolver is installed.
+func (l *Log) resolveProject(sessionID string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.projectFor == nil || sessionID == "" {
+		return ""
+	}
+	return l.projectFor(sessionID)
+}
+
 // Append records one protocol-class event. Sanitization is enforced at this
 // boundary: every payload-derived field is truncated and Detail is
 // redacted+truncated, so a raw secret can never be retained even if the
@@ -457,6 +487,9 @@ func (l *Log) Append(e DebugEvent) {
 	e.Detail = Sanitize(e.Detail)
 	if e.State == "" {
 		e.State = l.resolveState(e.SessionID)
+	}
+	if e.Project == "" {
+		e.Project = l.resolveProject(e.SessionID)
 	}
 
 	l.commit(e)
@@ -479,6 +512,7 @@ func (l *Log) AppendDecision(agent, sessionID, kind, text string) {
 		Result:    result,
 		Detail:    truncateRunes(text, MaxDetailLen),
 		State:     l.resolveState(sessionID),
+		Project:   l.resolveProject(sessionID),
 	}
 	l.commit(e)
 }

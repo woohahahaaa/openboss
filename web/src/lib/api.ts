@@ -531,6 +531,8 @@ export interface DebugEvent {
     readonly eyeID: string;
     readonly agent: string;
     readonly hostID?: string;
+    /** Project/workspace the session belongs to as reported by the eye. */
+    readonly project?: string;
     readonly event: string;
     /** Stable machine-readable semantic event type, e.g. "session.active.user". */
     readonly type: string;
@@ -583,6 +585,35 @@ export async function clearDebugEvents(): Promise<{ ok: boolean; message: string
         return { ok: false, message: data?.message || '清空失败' };
     } catch {
         return { ok: false, message: '网络错误' };
+    }
+}
+
+// --- UI preferences (server-backed) -------------------------------------------
+// Persisted by center in ~/.openboss/uiprefs.json (uiprefs store). Used to
+// remember resizable debug-console column widths across restarts/browsers.
+
+/** GET /api/ui/prefs/{view} — the view's raw pref object. */
+export async function fetchUiPrefs(view: string): Promise<Record<string, string>> {
+    try {
+        const res = await fetch(`/api/ui/prefs/${view}`, { cache: 'no-store' });
+        if (!res.ok) return {};
+        const data = (await res.json().catch(() => null)) as Record<string, string> | null;
+        return data ?? {};
+    } catch {
+        return {};
+    }
+}
+
+/** PUT /api/ui/prefs/{view} — merge key/value prefs for a view, best-effort. */
+export async function putUiPrefs(view: string, prefs: Record<string, string>): Promise<void> {
+    try {
+        await fetch(`/api/ui/prefs/${view}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(prefs),
+        });
+    } catch {
+        // UI prefs are best-effort; never surface a network failure to the user.
     }
 }
 

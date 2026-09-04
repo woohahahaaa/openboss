@@ -135,6 +135,9 @@ func (s *Server) captureInbound(c *conn, env protocol.EventEnvelope) {
 		EyeID:       connEyeID(c),
 		HostID:      env.Host,
 		SessionName: env.SessionName,
+		// Record the session's known project/workspace so the console always
+		// shows which project a frame belongs to (multi-workspace hosts).
+		Project: s.projectFor(env.SessionID),
 		// The unified envelope's own status surfaces as the row's result so
 		// the console's 状态 column mirrors the upload format.
 		Result: env.Event.Status,
@@ -331,6 +334,7 @@ func (s *Server) captureCommandOut(c *conn, sessionID, frameType string) {
 		EyeID:     connEyeID(c),
 		Agent:     connAgent(c),
 		HostID:    connHostID(c),
+		Project:   s.projectFor(sessionID),
 		Event:     commandEventName(frameType),
 		Detail:    commandDetail(frameType, sessionID),
 	})
@@ -352,10 +356,22 @@ func (s *Server) captureResult(c *conn, sessionID, frameType, result, detail str
 		EyeID:     connEyeID(c),
 		Agent:     connAgent(c),
 		HostID:    connHostID(c),
+		Project:   s.projectFor(sessionID),
 		Event:     commandEventName(frameType),
 		Result:    result,
 		Detail:    detail,
 	})
+}
+
+// projectFor returns the project/workspace key recorded for a session (from
+// the latest event's directory), or "" when unknown.
+func (s *Server) projectFor(sessionID string) string {
+	if sessionID == "" {
+		return ""
+	}
+	s.pairedEyeMu.Lock()
+	defer s.pairedEyeMu.Unlock()
+	return s.sessionDir[sessionID]
 }
 
 // captureVersionGate records a register frame refused by the identity/version
