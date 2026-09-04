@@ -103,6 +103,8 @@ EYE 回复这些命令时,统一走新信封的 `ack`(taskType = 命令 type,req
 - 其余 detail 字段(transcript_path、prompt、tool_input 等)一律塞进 detail 保留原文,不单独建模。
 旧版 body 字段(`hook_event_name` 等)废弃。
 
+> **hook 路径 host 兜底**:hook 脚本(chatgpt/workbuddy)从 agent 原生输入取 `hostID`,但 Codex/CodeBuddy 不提供该字段 → `host` 恒为空 → `env.Valid()` 400 拒绝。Center 的 hook handler 在校验前对 `host==""` 做 server-side 兜底:读 `~/.openboss/host-id` 填入,与 WS eye 的 `readOrCreateHostID()` 对齐。**hook 脚本如果未来能自己注入 host,center 侧兜底不会覆盖非空值。**
+
 ## 六、旧 → 新 迁移对照表
 
 | 旧 type | 新 type | 变化要点 |
