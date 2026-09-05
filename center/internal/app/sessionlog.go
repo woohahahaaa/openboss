@@ -143,10 +143,12 @@ func sessionLogAction(e debuglog.DebugEvent) (origin, action string, ok bool) {
 		case e.Event == "send.message" && e.Result == debuglog.ResultSuccess:
 			return "Center", "Center 收到 Eye 提醒执行回执", true
 		case e.Type == debuglog.TypeResultError:
-			// 不支持类失败（capability.unsupported 等，detail 由错误帧写入
-			// 时带上 code）单独命名，用明确的 unsupported 一词标出"该 Agent
-			// 不支持此命令"，与普通执行失败区分。
-			if strings.Contains(e.Detail, "unsupported") {
+			// 不支持类失败单独命名，用明确的 unsupported 一词标出"该 Agent
+			// 不支持此命令"，与普通执行失败区分。判定用错误帧的 code 段
+			// （capability.unsupported），不能只看整条 detail 是否含
+			// unsupported——普通 capability.error 的 message 里也可能提到
+			// unsupported（试过但失败 ≠ 不支持）。
+			if strings.Contains(e.Detail, "capability.unsupported") {
 				return "Center", "Eye 不支持该命令（unsupported）", true
 			}
 			return "Center", "Center 命令执行失败", true

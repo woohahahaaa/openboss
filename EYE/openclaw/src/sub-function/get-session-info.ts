@@ -5,6 +5,7 @@
 // the OpenClaw session store.
 
 import { getOpenClawHostContext } from "../openclaw-context.js";
+import { capabilityError } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -36,7 +37,7 @@ export async function getSessionInfo(
     const sessions = await adapter.listSessions();
     return { status: "ok", value: { sessions } };
   } catch (err) {
-    return { status: "error", error: errorMessage(err) };
+    return capabilityError(errorMessage(err));
   }
 }
 

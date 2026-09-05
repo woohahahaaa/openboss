@@ -2556,7 +2556,7 @@ func (s *Server) dispatch(c *conn, env protocol.EventEnvelope) {
 			errSessionID := s.pendingSessionID(reqID)
 			detailText := fmt.Sprintf("命令执行失败：%s（%s）", errPayload.Message, errPayload.Code)
 			if taskType := s.pendingTaskType(reqID); taskType != "" {
-				detailText = fmt.Sprintf("%s，命令 %s", detailText, taskType)
+				detailText = fmt.Sprintf("命令执行失败：%s（%s，命令 %s）", errPayload.Message, errPayload.Code, taskType)
 			}
 			s.captureResult(c, errSessionID, protocol.EventError, debuglog.ResultFailure, detailText)
 			if s.cfg.OnError != nil {
@@ -2565,9 +2565,10 @@ func (s *Server) dispatch(c *conn, env protocol.EventEnvelope) {
 			if reqID != "" {
 				// Correlate the pending request with the error reply. The
 				// payload is carried so requestOnConn can decode the error
-				// code/message for the caller.
+				// code/message for the caller. resolveError (not resolve) —
+				// the selection gate must not swallow a direct answer.
 				raw, _ := json.Marshal(errPayload)
-				s.resolve(c, protocol.Envelope{Type: protocol.EventError, ID: reqID, Payload: raw})
+				s.resolveError(c, reqID, protocol.Envelope{Type: protocol.EventError, ID: reqID, Payload: raw})
 			}
 		}
 	default:
@@ -3140,6 +3141,29 @@ func (s *Server) resolve(c *conn, env protocol.Envelope) {
 	// check below is the real guard. A pinned conn (set by precise routing)
 	// must still match exactly.
 	if !ok || (pending.conn != nil && pending.conn != c) || !s.isSelectedConn(c) {
+		return
+	}
+	select {
+	case pending.ch <- env:
+	default:
+	}
+}
+
+// resolveError delivers an error reply to the waiting request, skipping the
+// selection gate. The EventError dispatch runs ungated (error frames are
+// diagnostic, not business state), so a reply from a live-but-unselected eye
+// must still reach its waiter — otherwise the dispatch's attributed failure
+// row is followed by a false "等待命令响应超时" row and the caller records a
+// timeout though the eye actually answered. The conn-pin check (a pinned
+// request may only be resolved by the conn it was sent on) is kept.
+func (s *Server) resolveError(c *conn, reqID string, env protocol.Envelope) {
+	if reqID == "" {
+		return
+	}
+	s.mu.RLock()
+	pending, ok := s.pending[reqID]
+	s.mu.RUnlock()
+	if !ok || (pending.conn != nil && pending.conn != c) {
 		return
 	}
 	select {

@@ -22,7 +22,7 @@
 会话详情的日志不再维护独立的 activitylog 存储，而是：
 
 1. **筛选**：按 `sessionID`（结合 hostID / agent / eyeID）从 debug 底账中筛出该会话的所有事件；
-2. **语义转述**：每类事件经一张「事件类型 → 中文语义说明」转发表呈现（如 `send_abort` → 「Center 向 Session 发送终止请求」、`capability.unsupported` → 「插件不支持该操作（原因见详情）」）；
+2. **语义转述**：每类事件经一张「事件类型 → 中文语义说明」转发表呈现（如 `send_abort` → 「Center 向 Session 发送终止请求」、`capability.unsupported` → 「Eye 不支持该命令（unsupported）」、普通 `capability.error` → 「Center 命令执行失败」）；
 3. **输出**：按时间正序/倒序渲染成会话日志视图。
 
 **上报标准（用户规则，2026-09-03 确认）**：插件只上传三类信息——
@@ -37,8 +37,8 @@
 
 转发表以后端静态映射表为准（如 `inbound_activity.go` 现有映射），前端只做展示不做语义推断。
 
-**实现状态（2026-09-03 已落地）**：
-- `/api/session/test/log` 已改为从 debug 底账按 `sessionID` 筛选（`sessionlog.go` 的 `sessionLogEntries`），每行经 `sessionLogAction` 转发表翻译，返回形状与旧接口一致（`id/ts/origin/action/result/state`），前端零改动。
+**实现状态（2026-09-03 已落地；2026-09-05 更新）**：
+- `/api/session/test/log` 已改为从 debug 底账按 `sessionID` 筛选（`sessionlog.go` 的 `sessionLogEntries`），每行经 `sessionLogAction` 转发表翻译，返回形状 `id/ts/origin/action/detail/result/state`（2026-09-05 起 action 含 unsupported 判定、新增 `detail` 字段透传），前端已同步（SessionTestEntry.detail）。
 - Center 派生业务事件已补写进底账（kind=watchdog，新类型）：
   - `session.subsession.running` / `session.subsession.finished`（poller 子会话迁移）
   - `session.timeout_no_activity`（reminder 提醒回合首派发）

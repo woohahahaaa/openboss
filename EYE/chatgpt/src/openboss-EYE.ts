@@ -35,6 +35,7 @@ import { observeSessionAbort, observeSessionIdle, observeUserCommand } from "./u
 import { chatgptMainPid, discoverPort, isDebugEnabled, readCenterToken, toEyeSocket } from "./host.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
+import { EVENT } from "./protocol.js";
 import { EyeManager, type EyeIdentity } from "./manager.js";
 import { EYE_VERSION } from "./version.js";
 
@@ -174,23 +175,44 @@ async function runMcp(): Promise<void> {
   setChatGPTHostContext({ adapter: new SdkChatGPTAdapter() });
 
   // Self-report the interception-shaped sub functions this host cannot
-  // support (sub-function/unsupported.ts): assume they will be called and
-  // surface each returned reason as one diagnostic, so an unsupported
-  // interception is visible in the debug console instead of silently missing.
-  const unsupportedIntercepts = [
-    ["observe.user_command", observeUserCommand()],
-    ["observe.session_idle", observeSessionIdle()],
-    ["observe.session_abort", observeSessionAbort()],
-  ] as const;
-  for (const [kind, result] of unsupportedIntercepts) {
-    if (result.status === "unsupported") {
-      mgr.debugInfo({
-        source: "sub-function:intercept",
-        event: "capability.unsupported",
-        kind,
-        detail: result.reason,
-      });
-    }
+  // support (unsupported-intercepts.ts): assume they will be called and
+  // surface each returned reason as one diagnostic. Sent DIRECTLY via
+  // mgr.send (not debugInfo, which no-ops when debug capture is off) so the
+  // unsupported fact is visible even in default installs; the socket may
+  // still be CONNECTING here, so retry until all reports are out (bounded).
+  const pendingReports = (
+    [
+      ["observe.user_command", observeUserCommand()],
+      ["observe.session_idle", observeSessionIdle()],
+      ["observe.session_abort", observeSessionAbort()],
+    ] as const
+  ).filter(([, result]) => result.status === "unsupported");
+  if (pendingReports.length > 0) {
+    let attempts = 0;
+    const reportTimer = setInterval(() => {
+      attempts += 1;
+      for (let i = pendingReports.length - 1; i >= 0; i -= 1) {
+        const [kind, result] = pendingReports[i]!;
+        if (result.status !== "unsupported") {
+          pendingReports.splice(i, 1);
+          continue;
+        }
+        const sent = mgr.send({
+          event: {
+            type: EVENT.Debug,
+            detail: {
+              source: "sub-function:intercept",
+              event: "capability.unsupported",
+              kind,
+              detail: result.reason,
+            },
+          },
+        });
+        if (sent) pendingReports.splice(i, 1);
+      }
+      if (pendingReports.length === 0 || attempts >= 120) clearInterval(reportTimer);
+    }, 500);
+    bag.add(() => clearInterval(reportTimer));
   }
 
   // What ChatGPT sends when it tears down the MCP child.

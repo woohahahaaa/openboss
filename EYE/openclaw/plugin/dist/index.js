@@ -633,6 +633,14 @@ function stringValue(value) {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
+// src/sub-function/errors.ts
+function capabilityUnsupported(reason) {
+  return { status: "unsupported", reason };
+}
+function capabilityError(message) {
+  return { status: "error", error: message };
+}
+
 // src/sub-function/contract.ts
 var SESSION_KEYS = ["id", "title", "parentID", "archived", "time", "rawStatus", "model", "project"];
 function isRecord(v) {
@@ -748,7 +756,7 @@ async function getSessionInfo(_ctx, input) {
     const sessions = await adapter.listSessions();
     return { status: "ok", value: { sessions } };
   } catch (err) {
-    return { status: "error", error: errorMessage(err) };
+    return capabilityError(errorMessage(err));
   }
 }
 function errorMessage(err) {
@@ -762,10 +770,7 @@ var capability2 = {
   file: "get-user-message.ts"
 };
 async function getUserMessage(_ctx, _input) {
-  return {
-    status: "unsupported",
-    reason: "openclaw host has no message-read API"
-  };
+  return capabilityUnsupported("openclaw host has no message-read API");
 }
 
 // src/sub-function/get-agent-message.ts
@@ -775,10 +780,7 @@ var capability3 = {
   file: "get-agent-message.ts"
 };
 async function getAgentMessage(_ctx, _input) {
-  return {
-    status: "unsupported",
-    reason: "openclaw host has no message-read API"
-  };
+  return capabilityUnsupported("openclaw host has no message-read API");
 }
 
 // src/sub-function/send-message.ts
@@ -808,7 +810,7 @@ async function sendMessage(_ctx, input) {
     }
     return { status: "ok", value: { accepted: true } };
   } catch (err) {
-    return { status: "error", error: errorMessage2(err) };
+    return capabilityError(errorMessage2(err));
   }
 }
 function errorMessage2(err) {
@@ -827,7 +829,7 @@ async function sendAbort(_ctx, input) {
     const aborted = await adapter.abortSession(input.sessionID);
     return { status: "ok", value: { aborted } };
   } catch (err) {
-    return { status: "error", error: errorMessage3(err) };
+    return capabilityError(errorMessage3(err));
   }
 }
 function errorMessage3(err) {
@@ -935,7 +937,7 @@ async function setAgentMd(_ctx, input) {
     writeFileSync2(target, out, "utf8");
     return { status: "ok", value: { path: target, written: true, replaced } };
   } catch (err) {
-    return { status: "error", error: errorMessage4(err) };
+    return capabilityError(errorMessage4(err));
   }
 }
 function errorMessage4(err) {
@@ -982,7 +984,7 @@ async function checkAgentMd(_ctx, _input) {
       value: { path: target, missing: false, hash: agentMdHash(body), content: text }
     };
   } catch (err) {
-    return { status: "error", error: errorMessage5(err) };
+    return capabilityError(errorMessage5(err));
   }
 }
 function errorMessage5(err) {
@@ -1049,16 +1051,30 @@ function buildWireRoutes(identity, nowSec) {
     agentType: identity.agent,
     event: { type, status, detail }
   });
-  const unsupportedFrame = (env, reason) => reply(env, EVENT.Error, "failure", {
-    reason: "capability.unsupported",
-    message: reason,
-    context: `capability ${env.type} is not supported by this host`
-  });
-  const errorFrame = (env, message) => reply(env, EVENT.Error, "failure", {
-    reason: "capability.error",
-    message,
-    context: `capability ${env.type} failed`
-  });
+  const payloadSessionID = (env) => {
+    const sid = env.payload?.sessionID;
+    return typeof sid === "string" && sid.length > 0 ? sid : undefined;
+  };
+  const unsupportedFrame = (env, reason) => {
+    const frame = reply(env, EVENT.Error, "failure", {
+      reason: "capability.unsupported",
+      message: reason,
+      context: `capability ${env.type} is not supported by this host`,
+      requestID: env.id ?? ""
+    });
+    const sessionID = payloadSessionID(env);
+    return sessionID === undefined ? frame : { ...frame, sessionID };
+  };
+  const errorFrame = (env, message) => {
+    const frame = reply(env, EVENT.Error, "failure", {
+      reason: "capability.error",
+      message,
+      context: `capability ${env.type} failed`,
+      requestID: env.id ?? ""
+    });
+    const sessionID = payloadSessionID(env);
+    return sessionID === undefined ? frame : { ...frame, sessionID };
+  };
   return [
     wireRoute({
       frame: FRAME.OCSessionGet,
@@ -1473,7 +1489,7 @@ class EyeManager {
         try {
           result = await cap.invoke(this.makeContext(capabilityName), input);
         } catch (err) {
-          result = { status: "error", error: errorMessage6(err) };
+          result = capabilityError(errorMessage6(err));
         }
         this.debugEmit({
           event: debugEventFor(result.status),
@@ -1491,7 +1507,7 @@ class EyeManager {
       kind: capabilityName,
       detail: "no such capability"
     });
-    return { status: "unsupported", reason: `unknown capability: ${capabilityName}` };
+    return capabilityUnsupported(`unknown capability: ${capabilityName}`);
   }
   debugInfo(info) {
     if (!this.debugEnabled)
@@ -1647,7 +1663,7 @@ class EyeManager {
     try {
       result = await route.invoke(this.makeContext(route.capabilityName), input);
     } catch (err) {
-      result = { status: "error", error: errorMessage6(err) };
+      result = capabilityError(errorMessage6(err));
     }
     const durationMs = this.nowMs() - started;
     let response;
@@ -1697,6 +1713,9 @@ class EyeManager {
   reminderPolicy(env) {
     const p = env.payload;
     const now = this.nowSec();
+    if (p.extend?.forceReminder === true) {
+      return "execute";
+    }
     const suppressUntil = p.extend?.suppressUntil ?? 0;
     const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
     if (stored > now) {
@@ -2112,7 +2131,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.3";
+var EYE_VERSION = "0.1.4";
 
 // src/openboss-EYE.ts
 var DEFAULT_CENTER_PORT = 18799;

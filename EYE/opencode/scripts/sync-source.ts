@@ -4,7 +4,8 @@
 // (each package.json script syncs first).
 //
 // Copied files (must never be hand-edited here):
-//   _source/manager.ts                → src/manager.ts
+//   _source/manager.ts                  → src/manager.ts
+//   _source/sub-function/errors.ts      → src/sub-function/errors.ts
 //   _source/protocol.ts               → src/protocol.ts
 //   _source/sub-function/contract.ts  → src/sub-function/contract.ts
 //   _source/manifest/manifest-schema.ts → src/manifest/manifest-schema.ts

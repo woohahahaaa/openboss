@@ -7,6 +7,7 @@
 // §5: unsupported is stable and specific, never conflated with a transient
 // disconnect).
 
+import { capabilityUnsupported } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -14,7 +15,6 @@ import type {
   GetUserMessageInput,
   GetUserMessageValue,
 } from "./contract.js";
-import { capabilityUnsupported } from "./errors.js";
 
 export const capability: CapabilityDescriptor = {
   name: "get.user_message",

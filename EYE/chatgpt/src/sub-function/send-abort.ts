@@ -3,6 +3,7 @@
 // API to abort or stop a running Codex session, so there is no real channel
 // to deliver the stop command (Architecture.md §5: never fake success).
 
+import { capabilityUnsupported } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -10,7 +11,6 @@ import type {
   SendAbortInput,
   SendAbortValue,
 } from "./contract.js";
-import { capabilityUnsupported } from "./errors.js";
 
 export const capability: CapabilityDescriptor = {
   name: "send.abort",

@@ -5,6 +5,7 @@
 
 import { stat } from "node:fs/promises";
 import { getWorkBuddyHostContext } from "../workbuddy-context.js";
+import { capabilityError } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -12,6 +13,7 @@ import type {
   GetSessionInfoInput,
   GetSessionInfoValue,
 } from "./contract.js";
+import { capabilityError } from "./errors.js";
 import type { OCSession } from "../protocol.js";
 
 export const capability: CapabilityDescriptor = {
@@ -37,7 +39,7 @@ export async function getSessionInfo(
     const sessions = await adapter.listSessions();
     return { status: "ok", value: { sessions } };
   } catch (err) {
-    return { status: "error", error: errorMessage(err) };
+    return capabilityError(errorMessage(err));
   }
 }
 

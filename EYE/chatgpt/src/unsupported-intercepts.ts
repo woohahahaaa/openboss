@@ -6,6 +6,7 @@
 // is visible in the debug console instead of silently missing (subFunction
 // monitoring: 用户调用其他工具 / session 主动停止 / session 被动停止).
 
+import type { ActionResult } from "./sub-function/contract.js";
 import { capabilityUnsupported } from "./sub-function/errors.js";
 
 /** Intercept non-boss slash commands typed by the user. */

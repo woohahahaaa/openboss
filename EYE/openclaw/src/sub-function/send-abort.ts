@@ -2,6 +2,7 @@
 // a stop command for a session.
 
 import { getOpenClawHostContext } from "../openclaw-context.js";
+import { capabilityError } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -25,7 +26,7 @@ export async function sendAbort(
     const aborted = await adapter.abortSession(input.sessionID);
     return { status: "ok", value: { aborted } };
   } catch (err) {
-    return { status: "error", error: errorMessage(err) };
+    return capabilityError(errorMessage(err));
   }
 }
 

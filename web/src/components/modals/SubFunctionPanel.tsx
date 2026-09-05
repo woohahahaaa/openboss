@@ -24,6 +24,8 @@ type SubFunctionDef = {
 };
 
 const USER_COMMAND_BOSS = /^用户命令：boss(\s|$)/;
+// detail "调用工具 <工具名>" 里的 boss 家族锚定（boss / boss_stop / boss_progress）。
+const TOOL_NAME_BOSS = /^调用工具 boss(_stop|_progress)?$/;
 
 /**
  * 列顺序：指定 6 列（用户侧 文字/boss/其他工具 → Agent 侧 文字/boss/其他
@@ -62,13 +64,17 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
         match: (e) =>
             e.action === '调用工具 boss' ||
             e.action === '调用工具 boss_stop' ||
-            e.action === '调用工具 boss_progress',
+            e.action === '调用工具 boss_progress' ||
+            // 统一 boss 工具的锚定路径（如 chatgpt）：agent_tool_call 帧
+            // toolName=boss/…，detail 为 "调用工具 <名>"。
+            (e.action === 'Agent 调用工具' && TOOL_NAME_BOSS.test(e.detail ?? '')),
     },
     {
         key: 'agent_tool',
         label: 'Agent调用其他工具',
         tooltip: '现有判断：收到 agent_tool_call 帧（event.active 且 tool=true，工具为 boss 系列以外）→ 判定为 Agent 调用其他工具。',
-        match: (e) => e.action === 'Agent 调用工具',
+        match: (e) =>
+            e.action === 'Agent 调用工具' && !TOOL_NAME_BOSS.test(e.detail ?? ''),
     },
     {
         key: 'session_idle',

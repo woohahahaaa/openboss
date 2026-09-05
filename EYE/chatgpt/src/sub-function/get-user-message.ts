@@ -5,6 +5,7 @@
 // (Architecture.md §5). Only the conversation INDEX is readable (session ids
 // + titles, via get.session_info); message content is not.
 
+import { capabilityUnsupported } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -12,7 +13,6 @@ import type {
   GetUserMessageInput,
   GetUserMessageValue,
 } from "./contract.js";
-import { capabilityUnsupported } from "./errors.js";
 
 export const capability: CapabilityDescriptor = {
   name: "get.user_message",

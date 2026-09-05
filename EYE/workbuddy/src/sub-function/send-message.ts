@@ -7,6 +7,7 @@
 // mistaken for genuine user input; every other type is injected as-is.
 
 import { getWorkBuddyHostContext } from "../workbuddy-context.js";
+import { capabilityError } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -65,16 +66,15 @@ export async function sendMessage(
       // status line.
       const raw = errorMessage(err);
       if (raw.includes("RATE_LIMITED") || raw.includes("429")) {
-        return {
-          status: "error",
-          error: "WorkBuddy 网关拒绝投递（429）：该会话的运行宿主可能已退出，请在 WorkBuddy 里打开该会话随便发一条消息唤醒后重试",
-        };
+        return capabilityError(
+          "WorkBuddy 网关拒绝投递（429）：该会话的运行宿主可能已退出，请在 WorkBuddy 里打开该会话随便发一条消息唤醒后重试",
+        );
       }
       throw err;
     }
     return { status: "ok", value: { accepted: true } };
   } catch (err) {
-    return { status: "error", error: errorMessage(err) };
+    return capabilityError(errorMessage(err));
   }
 }
 

@@ -3,11 +3,73 @@ package wsserver
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/woohahahaaa/wogo/center/internal/debuglog"
 	"github.com/woohahahaaa/wogo/center/internal/protocol"
 )
+
+// TestErrorReplyFromUnselectedPairedEyeResolvesAndNamesCommand pins two
+// properties of the error path: (a) an error reply from the paired eye must
+// reach its waiter even when that eye is not the "selected" conn (selection
+// gates business state, not diagnostic replies) — the caller sees the decoded
+// failure, never a false timeout; (b) the attributed activity row names the
+// failed command (taskType suffix) and carries the sessionID.
+func TestErrorReplyFromUnselectedPairedEyeResolvesAndNamesCommand(t *testing.T) {
+	dl := debuglog.New("")
+	s := New(Config{DebugLog: dl})
+	pairedEye := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, ParentProcessId: 20, Directory: "/a", EyeInstanceID: "paired-eye"})
+	// Deliberately NOT selecting this process: the pinned-request conn-pin
+	// check must be the only gate for the reply (resolveError).
+	s.setPairedEye("S1", s.active["opencode"][0])
+
+	result := make(chan error, 1)
+	go func() {
+		_, err := s.SendToPairedEyeRequest(context.Background(), "S1", "req-uns", protocol.FrameAbort, protocol.AbortPayload{SessionID: "S1"})
+		result <- err
+	}()
+	remind := readFrame(t, pairedEye, protocol.FrameAbort)
+	if err := pairedEye.WriteJSON(eventEnvelope("opencode", "test-host", protocol.EventError, map[string]any{
+		"reason":    "capability.unsupported",
+		"message":   "chatgpt: no control-plane API to abort or stop a Codex session",
+		"requestID": remind.ID,
+	})); err != nil {
+		t.Fatalf("error frame: %v", err)
+	}
+
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Fatal("SendToPairedEyeRequest returned nil error for capability.unsupported")
+		}
+		if !strings.Contains(err.Error(), "capability.unsupported") {
+			t.Fatalf("err = %v; want decoded capability.unsupported failure", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("request was not resolved by the error reply (selection gate swallowed it)")
+	}
+
+	var ev debuglog.DebugEvent
+	waitFor(t, func() bool {
+		for _, e := range dl.List(20) {
+			if e.SessionID == "S1" && e.Kind == debuglog.KindResult && e.Type == debuglog.TypeResultError {
+				ev = e
+				return true
+			}
+		}
+		return false
+	}, "attributed KindResult failure row")
+	if ev.Detail != "命令执行失败：chatgpt: no control-plane API to abort or stop a Codex session（capability.unsupported，命令 send.abort）" {
+		t.Fatalf("ev.Detail = %q; want command-named unsupported failure detail", ev.Detail)
+	}
+	for _, e := range dl.List(50) {
+		if e.Type == debuglog.TypeResultTimeout {
+			t.Fatalf("unexpected timeout row %+v — error reply must resolve, not time out", e)
+		}
+	}
+}
 
 func TestSendToPairedEyeRequestWaitsForMessageAck(t *testing.T) {
 	s := New(Config{})

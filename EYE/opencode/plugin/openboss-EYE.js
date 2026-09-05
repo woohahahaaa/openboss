@@ -1031,6 +1031,14 @@ function getOpenCodeHostContext() {
   return current;
 }
 
+// src/sub-function/errors.ts
+function capabilityUnsupported(reason) {
+  return { status: "unsupported", reason };
+}
+function capabilityError(message) {
+  return { status: "error", error: message };
+}
+
 // src/sub-function/contract.ts
 var SESSION_KEYS = ["id", "title", "parentID", "archived", "time", "rawStatus", "model", "project"];
 function isRecord(v) {
@@ -1146,7 +1154,7 @@ async function getSessionInfo(_ctx, input) {
     const sessions = await adapter.listSessions();
     return { status: "ok", value: { sessions } };
   } catch (err) {
-    return { status: "error", error: errorMessage(err) };
+    return capabilityError(errorMessage(err));
   }
 }
 function errorMessage(err) {
@@ -1165,7 +1173,7 @@ async function getUserMessage(_ctx, input) {
     const message = input.messageID !== undefined ? await adapter.getMessage(input.sessionID, input.messageID) : await adapter.getLastMessage(input.sessionID, "user");
     return { status: "ok", value: { message } };
   } catch (err) {
-    return { status: "error", error: errorMessage2(err) };
+    return capabilityError(errorMessage2(err));
   }
 }
 function errorMessage2(err) {
@@ -1184,7 +1192,7 @@ async function getAgentMessage(_ctx, input) {
     const message = input.messageID !== undefined ? await adapter.getMessage(input.sessionID, input.messageID) : await adapter.getLastMessage(input.sessionID, "assistant");
     return { status: "ok", value: { message } };
   } catch (err) {
-    return { status: "error", error: errorMessage3(err) };
+    return capabilityError(errorMessage3(err));
   }
 }
 function errorMessage3(err) {
@@ -1220,7 +1228,7 @@ async function sendMessage(_ctx, input) {
     }
     return { status: "ok", value: { accepted: true } };
   } catch (err) {
-    return { status: "error", error: errorMessage4(err) };
+    return capabilityError(errorMessage4(err));
   }
 }
 function errorMessage4(err) {
@@ -1239,7 +1247,7 @@ async function sendAbort(_ctx, input) {
     const aborted = await adapter.abortSession(input.sessionID);
     return { status: "ok", value: { aborted } };
   } catch (err) {
-    return { status: "error", error: errorMessage5(err) };
+    return capabilityError(errorMessage5(err));
   }
 }
 function errorMessage5(err) {
@@ -1347,7 +1355,7 @@ async function setAgentMd(_ctx, input) {
     writeFileSync2(target, out, "utf8");
     return { status: "ok", value: { path: target, written: true, replaced } };
   } catch (err) {
-    return { status: "error", error: errorMessage6(err) };
+    return capabilityError(errorMessage6(err));
   }
 }
 function errorMessage6(err) {
@@ -1394,7 +1402,7 @@ async function checkAgentMd(_ctx, _input) {
       value: { path: target, missing: false, hash: agentMdHash(body), content: text }
     };
   } catch (err) {
-    return { status: "error", error: errorMessage7(err) };
+    return capabilityError(errorMessage7(err));
   }
 }
 function errorMessage7(err) {
@@ -1461,16 +1469,30 @@ function buildWireRoutes(identity, nowSec) {
     agentType: identity.agent,
     event: { type, status, detail }
   });
-  const unsupportedFrame = (env, reason) => reply(env, EVENT.Error, "failure", {
-    reason: "capability.unsupported",
-    message: reason,
-    context: `capability ${env.type} is not supported by this host`
-  });
-  const errorFrame = (env, message) => reply(env, EVENT.Error, "failure", {
-    reason: "capability.error",
-    message,
-    context: `capability ${env.type} failed`
-  });
+  const payloadSessionID = (env) => {
+    const sid = env.payload?.sessionID;
+    return typeof sid === "string" && sid.length > 0 ? sid : undefined;
+  };
+  const unsupportedFrame = (env, reason) => {
+    const frame = reply(env, EVENT.Error, "failure", {
+      reason: "capability.unsupported",
+      message: reason,
+      context: `capability ${env.type} is not supported by this host`,
+      requestID: env.id ?? ""
+    });
+    const sessionID = payloadSessionID(env);
+    return sessionID === undefined ? frame : { ...frame, sessionID };
+  };
+  const errorFrame = (env, message) => {
+    const frame = reply(env, EVENT.Error, "failure", {
+      reason: "capability.error",
+      message,
+      context: `capability ${env.type} failed`,
+      requestID: env.id ?? ""
+    });
+    const sessionID = payloadSessionID(env);
+    return sessionID === undefined ? frame : { ...frame, sessionID };
+  };
   return [
     wireRoute({
       frame: FRAME.OCSessionGet,
@@ -1885,7 +1907,7 @@ class EyeManager {
         try {
           result = await cap.invoke(this.makeContext(capabilityName), input);
         } catch (err) {
-          result = { status: "error", error: errorMessage8(err) };
+          result = capabilityError(errorMessage8(err));
         }
         this.debugEmit({
           event: debugEventFor(result.status),
@@ -1903,7 +1925,7 @@ class EyeManager {
       kind: capabilityName,
       detail: "no such capability"
     });
-    return { status: "unsupported", reason: `unknown capability: ${capabilityName}` };
+    return capabilityUnsupported(`unknown capability: ${capabilityName}`);
   }
   debugInfo(info) {
     if (!this.debugEnabled)
@@ -2059,7 +2081,7 @@ class EyeManager {
     try {
       result = await route.invoke(this.makeContext(route.capabilityName), input);
     } catch (err) {
-      result = { status: "error", error: errorMessage8(err) };
+      result = capabilityError(errorMessage8(err));
     }
     const durationMs = this.nowMs() - started;
     let response;
@@ -2109,9 +2131,6 @@ class EyeManager {
   reminderPolicy(env) {
     const p = env.payload;
     const now = this.nowSec();
-    // Manual re-triggers (session-detail UI buttons) carry forceReminder: a
-    // human click is explicit intent and must reach the host even inside an
-    // already-open suppress window, so both drop gates are bypassed.
     if (p.extend?.forceReminder === true) {
       return "execute";
     }
@@ -2533,7 +2552,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.5";
+var EYE_VERSION = "0.1.6";
 
 // src/openboss-EYE.ts
 var DEFAULT_CENTER_PORT = 18799;

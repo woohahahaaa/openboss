@@ -72,7 +72,7 @@
 |---|---|---|---|
 | `ack` | 可 | **必带** | `taskType`(必)、`requestID`(必,与请求一致)、任务返回数据:`session`/`sessions`/`status`(oc.* 系列)等。其中 `oc.session.get`/`oc.session.list` 返回的 `session` 对象含 `project` 字段,`project` = 该 agent 的项目/工作区/空间 ID,无该概念的 agent 填 `-1`。taskType 枚举:`send.message` `abort` `boss_stop` `oc.session.get` `oc.session.list` `oc.status.get` `oc.abort` `agent.md.set` `agent.md.check` |
 | `debug` | 可 | 不带 | `source`(必)、`event`(必)、`kind`(必)、`detail`(自由文本≤500字,脱敏)、`durationMs`(可)。诊断通道,不带业务状态 |
-| `error` | 可 | **必带(failure)** | `reason`(必,机器可读)、`message`(可,人类可读) |
+| `error` | 可 | **必带(failure)** | `reason`(必,机器可读:`capability.unsupported`=能力不支持 / `capability.error`=执行失败)、`message`(可,人类可读)、`context`(可,能力描述)、`requestID`(可,命令信封 id 回传,Center 据此归因到会话)。错误/不支持回帧在信封层还会带 `sessionID`(取命令 payload 的 sessionID,如有) |
 
 **19 种完整枚举**:
 `register, heartbeat, unregister, user_text_input, user_command, agent_text_output, agent_tool_call, session_stop, session_idle, session_abort, session_deleted, system_notice, waiting_decision, boss_quiet, boss_stop, boss_progress, ack, debug, error`

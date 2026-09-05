@@ -141,13 +141,16 @@ func TestSessionTestLogHandler_get_returns_entries(t *testing.T) {
 		t.Fatalf("entries = %#v; want one S1 entry", response.Entries)
 	}
 	entry := response.Entries[0]
+	// detail 现在是公开投影的一部分（subFunction 面板按它区分 boss/其他命令
+	// 与 unsupported），不再属于禁传字段；该 fixture 的 detail 为空 → omitempty
+	// 下不出现，键数仍为 6。
 	if len(entry) != 6 || entry["id"] == nil || entry["origin"] != "Session" || entry["action"] != "用户输入文字" || entry["result"] != "--" || entry["state"] != "running" {
 		t.Fatalf("entry = %#v; want public projection", entry)
 	}
 	if _, ok := entry["ts"].(float64); !ok {
 		t.Fatalf("entry ts = %#v; want JSON number", entry["ts"])
 	}
-	for _, forbidden := range []string{"sessionID", "agent", "eyeID", "hostID", "detail", "kind", "type", "event", "class", "direction"} {
+	for _, forbidden := range []string{"sessionID", "agent", "eyeID", "hostID", "kind", "type", "event", "class", "direction"} {
 		if _, ok := entry[forbidden]; ok {
 			t.Fatalf("entry contains forbidden key %q: %#v", forbidden, entry)
 		}
