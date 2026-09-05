@@ -19,7 +19,7 @@
 // MCP tools, process discovery) lives here and in its sibling host modules.
 
 import { readFile } from "node:fs/promises";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
@@ -769,8 +769,13 @@ function discoverListeningPort(pid: number): number {
 // discoverSessionID returns the WorkBuddy run/session id this plugin belongs
 // to. WorkBuddy spawns one `codebuddy --serve --session-id <id>` per session
 // and the MCP child inherits no OPENBOSS_EYE_SESSION_ID env, so the session
-// id is read from the parent command line. Falls back to the env var and then
-// to the placeholder used by host plugins (whose tools are not session-scoped).
+// id is read from the parent command line. Under the prewarm-pool layout the
+// parent is a `--prewarm` serve whose command line carries no session id, so
+// the final fallback resolves the session from the parent's cwd: each
+// conversation gets a unique workspace directory, and its transcripts live at
+// ~/.workbuddy/projects/<workspace-slug>/<sessionId>.jsonl — the newest
+// transcript in the workspace is this conversation's session. Last resort is
+// the placeholder used by host plugins (whose tools are not session-scoped).
 function discoverSessionID(): string {
   const fromEnv = process.env["OPENBOSS_EYE_SESSION_ID"];
   if (typeof fromEnv === "string" && fromEnv.length > 0) return fromEnv;
@@ -785,9 +790,62 @@ function discoverSessionID(): string {
     const m = out.match(/--session-id\s+(\S+)/);
     if (m !== null && m[1].length > 0) return m[1];
   } catch {
-    // Fall through to the placeholder.
+    // Fall through to the workspace-transcript resolution.
   }
-  return "workbuddy-session";
+  const fromWorkspace = discoverSessionIDFromParentWorkspace();
+  return fromWorkspace ?? "workbuddy-session";
+}
+
+/** Resolve the session id from the parent serve's cwd. WorkBuddy gives every
+ *  conversation a unique workspace dir and stores its transcripts under
+ *  ~/.workbuddy/projects/<cwd-with-slashes-replaced-by-dashes>/<sessionId>.jsonl.
+ *  The newest transcript in that directory is the conversation this MCP child
+ *  was spawned for (earlier sessions in the same workspace are older files).
+ *  Returns undefined when the parent cwd is not a WorkBuddy workspace or no
+ *  transcript exists yet. */
+function discoverSessionIDFromParentWorkspace(): string | undefined {
+  try {
+    const cwdOut = execFileSync(
+      "lsof",
+      ["-a", "-p", String(discoverParentPid()), "-d", "cwd", "-Fn"],
+      { encoding: "utf8", timeout: 1000 },
+    );
+    const cwd = cwdOut.split("\n").find((line) => line.startsWith("n") && line.length > 1)?.slice(1);
+    if (cwd === undefined || cwd.length === 0) return undefined;
+    const workspacesRoot = join(homedir(), "WorkBuddy");
+    const workspace = resolve(cwd);
+    if (!workspace.startsWith(workspacesRoot + sep)) return undefined;
+    // WorkBuddy encodes the transcript directory by replacing every path
+    // separator with a dash ("/Users/Agent/WorkBuddy/x" → "Users-Agent-WorkBuddy-x").
+    const slug = workspace.split(sep).filter((part) => part.length > 0).join("-");
+    const home = homedir();
+    for (const projectsRoot of [join(home, ".workbuddy", "projects"), join(home, ".codebuddy", "projects")]) {
+      const dir = join(projectsRoot, slug);
+      let files: string[];
+      try {
+        files = readdirSync(dir);
+      } catch {
+        continue;
+      }
+      let best: { id: string; mtime: number } | undefined;
+      for (const file of files) {
+        if (!file.endsWith(".jsonl")) continue;
+        const full = join(dir, file);
+        try {
+          const mtime = statSync(full).mtimeMs;
+          if (best === undefined || mtime > best.mtime) {
+            best = { id: file.slice(0, -".jsonl".length), mtime };
+          }
+        } catch {
+          // Unreadable entry — skip it.
+        }
+      }
+      if (best !== undefined && best.id.length > 0) return best.id;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function discoverMainProcessPid(): number {
