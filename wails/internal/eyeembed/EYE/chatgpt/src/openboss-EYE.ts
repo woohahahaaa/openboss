@@ -31,11 +31,12 @@ import { setChatGPTHostContext } from "./chatgpt-context.js";
 import { startMcpServer } from "./chatgpt-mcp.js";
 import { DisposeBag } from "./disposable.js";
 import { makeHookForwarder, parseBossShortcut } from "./events.js";
+import { observeSessionAbort, observeSessionIdle, observeUserCommand } from "./unsupported-intercepts.js";
 import { chatgptMainPid, discoverPort, isDebugEnabled, readCenterToken, toEyeSocket } from "./host.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
+import { EVENT } from "./protocol.js";
 import { EyeManager, type EyeIdentity } from "./manager.js";
-import type { Envelope, FrameType } from "./protocol.js";
 import { EYE_VERSION } from "./version.js";
 
 export const AGENT_NAME = "chatgpt";
@@ -47,15 +48,15 @@ const EYE_NAME = "EYE";
 const ENV_DIRECTORY = "OPENBOSS_EYE_DIRECTORY";
 
 /** Declared capabilities (register.abilities). Only what this host really
- *  provides: activity comes from lifecycle hooks, boss/boss_stop are MCP
- *  tools, and oc.session.get/list read Codex's conversation index. Everything
- *  else (status, abort, prompt injection, message bodies) returns a stable
- *  "unsupported" answer from the sub-functions — never a fake success. */
+ *  provides: activity comes from lifecycle hooks, boss is the single unified
+ *  MCP tool (spec §三; the legacy tools.boss_stop / tools.boss_progress
+ *  claims are gone), and oc.session.get/list read Codex's conversation index.
+ *  Everything else (status, abort, prompt injection, message bodies) returns
+ *  a stable "unsupported" answer from the sub-functions — never a fake
+ *  success. */
 const ABILITIES = [
   "events.active",
   "tools.boss",
-  "tools.boss_stop",
-  "tools.boss_progress",
   "oc.session.get",
   "oc.session.list",
   "send.message",
@@ -116,18 +117,14 @@ async function runMcp(): Promise<void> {
   const ctx: { manager?: EyeManager } = {};
   const server = startMcpServer({
     guideDir: fileURLToPath(import.meta.url).replace(/[\/][^\/]+$/, ""),
-    send: (env: Envelope) => {
+    send: (env) => {
       const m = ctx.manager;
       return m !== undefined ? m.send(env) : false;
     },
-    request: <P>(
-      env: Envelope<P> & { id: string },
-      responseType: FrameType,
-      timeoutMs?: number,
-    ): Promise<Envelope> => {
+    request: (env, options) => {
       const m = ctx.manager;
       if (m === undefined) return Promise.reject(new Error("eye: manager not ready"));
-      return m.request(env, responseType, timeoutMs);
+      return m.request(env, options);
     },
   });
   // Fire-and-forget: registers stdin handlers synchronously (initialize can
@@ -176,6 +173,47 @@ async function runMcp(): Promise<void> {
   mgr.start();
 
   setChatGPTHostContext({ adapter: new SdkChatGPTAdapter() });
+
+  // Self-report the interception-shaped sub functions this host cannot
+  // support (unsupported-intercepts.ts): assume they will be called and
+  // surface each returned reason as one diagnostic. Sent DIRECTLY via
+  // mgr.send (not debugInfo, which no-ops when debug capture is off) so the
+  // unsupported fact is visible even in default installs; the socket may
+  // still be CONNECTING here, so retry until all reports are out (bounded).
+  const pendingReports = (
+    [
+      ["observe.user_command", observeUserCommand()],
+      ["observe.session_idle", observeSessionIdle()],
+      ["observe.session_abort", observeSessionAbort()],
+    ] as const
+  ).filter(([, result]) => result.status === "unsupported");
+  if (pendingReports.length > 0) {
+    let attempts = 0;
+    const reportTimer = setInterval(() => {
+      attempts += 1;
+      for (let i = pendingReports.length - 1; i >= 0; i -= 1) {
+        const [kind, result] = pendingReports[i]!;
+        if (result.status !== "unsupported") {
+          pendingReports.splice(i, 1);
+          continue;
+        }
+        const sent = mgr.send({
+          event: {
+            type: EVENT.Debug,
+            detail: {
+              source: "sub-function:intercept",
+              event: "capability.unsupported",
+              kind,
+              detail: result.reason,
+            },
+          },
+        });
+        if (sent) pendingReports.splice(i, 1);
+      }
+      if (pendingReports.length === 0 || attempts >= 120) clearInterval(reportTimer);
+    }, 500);
+    bag.add(() => clearInterval(reportTimer));
+  }
 
   // What ChatGPT sends when it tears down the MCP child.
   process.once("SIGINT", () => {

@@ -1031,6 +1031,49 @@ function getOpenCodeHostContext() {
   return current;
 }
 
+// src/session-lifecycle.ts
+var DEFAULT_CAP = 50;
+
+class SessionLifecycleTracker {
+  perSession = new Map;
+  cap;
+  constructor(cap = DEFAULT_CAP) {
+    this.cap = cap;
+  }
+  record(sessionID, type, ts) {
+    const list = this.perSession.get(sessionID) ?? [];
+    this.perSession.set(sessionID, [{ type, ts }, ...list].slice(0, this.cap));
+  }
+  snapshot(sessionID) {
+    return this.perSession.get(sessionID) ?? [];
+  }
+}
+var sessionLifecycle = new SessionLifecycleTracker;
+function recordSessionEnvelope(env) {
+  const type = env.event?.type;
+  const sessionID = env.sessionID;
+  if (sessionID === undefined)
+    return;
+  switch (type) {
+    case "session_stop":
+    case "session_idle":
+    case "session_abort":
+    case "session_deleted":
+      sessionLifecycle.record(sessionID, type, Date.now());
+      break;
+    default:
+      break;
+  }
+}
+
+// src/sub-function/errors.ts
+function capabilityUnsupported(reason) {
+  return { status: "unsupported", reason };
+}
+function capabilityError(message) {
+  return { status: "error", error: message };
+}
+
 // src/sub-function/contract.ts
 var SESSION_KEYS = ["id", "title", "parentID", "archived", "time", "rawStatus", "model", "project"];
 function isRecord(v) {
@@ -1146,15 +1189,28 @@ async function getSessionInfo(_ctx, input) {
     const sessions = await adapter.listSessions();
     return { status: "ok", value: { sessions } };
   } catch (err) {
-    return { status: "error", error: errorMessage(err) };
+    return capabilityError(errorMessage(err));
   }
 }
 function errorMessage(err) {
   return err instanceof Error ? err.message : String(err);
 }
 
-// src/sub-function/get-user-message.ts
+// src/sub-function/get-session-message.ts
 var capability2 = {
+  name: "get.session_message",
+  event: "get.session_message",
+  file: "get-session-message.ts"
+};
+async function getSessionMessage(_ctx, input) {
+  return {
+    status: "ok",
+    value: { sessionID: input.sessionID, lifecycle: sessionLifecycle.snapshot(input.sessionID) }
+  };
+}
+
+// src/sub-function/get-user-message.ts
+var capability3 = {
   name: "get.user_message",
   event: "get.user_message",
   file: "get-user-message.ts"
@@ -1165,7 +1221,7 @@ async function getUserMessage(_ctx, input) {
     const message = input.messageID !== undefined ? await adapter.getMessage(input.sessionID, input.messageID) : await adapter.getLastMessage(input.sessionID, "user");
     return { status: "ok", value: { message } };
   } catch (err) {
-    return { status: "error", error: errorMessage2(err) };
+    return capabilityError(errorMessage2(err));
   }
 }
 function errorMessage2(err) {
@@ -1173,7 +1229,7 @@ function errorMessage2(err) {
 }
 
 // src/sub-function/get-agent-message.ts
-var capability3 = {
+var capability4 = {
   name: "get.agent_message",
   event: "get.agent_message",
   file: "get-agent-message.ts"
@@ -1184,7 +1240,7 @@ async function getAgentMessage(_ctx, input) {
     const message = input.messageID !== undefined ? await adapter.getMessage(input.sessionID, input.messageID) : await adapter.getLastMessage(input.sessionID, "assistant");
     return { status: "ok", value: { message } };
   } catch (err) {
-    return { status: "error", error: errorMessage3(err) };
+    return capabilityError(errorMessage3(err));
   }
 }
 function errorMessage3(err) {
@@ -1192,7 +1248,7 @@ function errorMessage3(err) {
 }
 
 // src/sub-function/send-message.ts
-var capability4 = {
+var capability5 = {
   name: "send.message",
   event: "send.message",
   file: "send-message.ts"
@@ -1220,7 +1276,7 @@ async function sendMessage(_ctx, input) {
     }
     return { status: "ok", value: { accepted: true } };
   } catch (err) {
-    return { status: "error", error: errorMessage4(err) };
+    return capabilityError(errorMessage4(err));
   }
 }
 function errorMessage4(err) {
@@ -1228,7 +1284,7 @@ function errorMessage4(err) {
 }
 
 // src/sub-function/send-abort.ts
-var capability5 = {
+var capability6 = {
   name: "send.abort",
   event: "send.abort",
   file: "send-abort.ts"
@@ -1239,7 +1295,7 @@ async function sendAbort(_ctx, input) {
     const aborted = await adapter.abortSession(input.sessionID);
     return { status: "ok", value: { aborted } };
   } catch (err) {
-    return { status: "error", error: errorMessage5(err) };
+    return capabilityError(errorMessage5(err));
   }
 }
 function errorMessage5(err) {
@@ -1323,7 +1379,7 @@ function agentMdPath() {
 }
 
 // src/sub-function/set-agent-md.ts
-var capability6 = {
+var capability7 = {
   name: "set.agent_md",
   event: "set.agent_md",
   file: "set-agent-md.ts"
@@ -1347,7 +1403,7 @@ async function setAgentMd(_ctx, input) {
     writeFileSync2(target, out, "utf8");
     return { status: "ok", value: { path: target, written: true, replaced } };
   } catch (err) {
-    return { status: "error", error: errorMessage6(err) };
+    return capabilityError(errorMessage6(err));
   }
 }
 function errorMessage6(err) {
@@ -1356,7 +1412,7 @@ function errorMessage6(err) {
 
 // src/sub-function/check-agent-md.ts
 import { readFileSync as readFileSync3 } from "node:fs";
-var capability7 = {
+var capability8 = {
   name: "check.agent_md",
   event: "check.agent_md",
   file: "check-agent-md.ts"
@@ -1394,7 +1450,7 @@ async function checkAgentMd(_ctx, _input) {
       value: { path: target, missing: false, hash: agentMdHash(body), content: text }
     };
   } catch (err) {
-    return { status: "error", error: errorMessage7(err) };
+    return capabilityError(errorMessage7(err));
   }
 }
 function errorMessage7(err) {
@@ -1424,12 +1480,13 @@ function entry(descriptor, invoke) {
 }
 var CAPABILITIES = [
   entry(capability, getSessionInfo),
-  entry(capability2, getUserMessage),
-  entry(capability3, getAgentMessage),
-  entry(capability4, sendMessage),
-  entry(capability5, sendAbort),
-  entry(capability6, setAgentMd),
-  entry(capability7, checkAgentMd)
+  entry(capability2, getSessionMessage),
+  entry(capability3, getUserMessage),
+  entry(capability4, getAgentMessage),
+  entry(capability5, sendMessage),
+  entry(capability6, sendAbort),
+  entry(capability7, setAgentMd),
+  entry(capability8, checkAgentMd)
 ];
 function wireRoute(route) {
   return {
@@ -1461,16 +1518,30 @@ function buildWireRoutes(identity, nowSec) {
     agentType: identity.agent,
     event: { type, status, detail }
   });
-  const unsupportedFrame = (env, reason) => reply(env, EVENT.Error, "failure", {
-    reason: "capability.unsupported",
-    message: reason,
-    context: `capability ${env.type} is not supported by this host`
-  });
-  const errorFrame = (env, message) => reply(env, EVENT.Error, "failure", {
-    reason: "capability.error",
-    message,
-    context: `capability ${env.type} failed`
-  });
+  const payloadSessionID = (env) => {
+    const sid = env.payload?.sessionID;
+    return typeof sid === "string" && sid.length > 0 ? sid : undefined;
+  };
+  const unsupportedFrame = (env, reason) => {
+    const frame = reply(env, EVENT.Error, "failure", {
+      reason: "capability.unsupported",
+      message: reason,
+      context: `capability ${env.type} is not supported by this host`,
+      requestID: env.id ?? ""
+    });
+    const sessionID = payloadSessionID(env);
+    return sessionID === undefined ? frame : { ...frame, sessionID };
+  };
+  const errorFrame = (env, message) => {
+    const frame = reply(env, EVENT.Error, "failure", {
+      reason: "capability.error",
+      message,
+      context: `capability ${env.type} failed`,
+      requestID: env.id ?? ""
+    });
+    const sessionID = payloadSessionID(env);
+    return sessionID === undefined ? frame : { ...frame, sessionID };
+  };
   return [
     wireRoute({
       frame: FRAME.OCSessionGet,
@@ -1513,7 +1584,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.OCAbort,
-      capabilityName: capability5.name,
+      capabilityName: capability6.name,
       toInput: (env) => {
         const p = env.payload;
         return { sessionID: p.sessionID };
@@ -1531,7 +1602,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.SendMessage,
-      capabilityName: capability4.name,
+      capabilityName: capability5.name,
       toInput: (env) => {
         const p = env.payload;
         return {
@@ -1558,7 +1629,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.Abort,
-      capabilityName: capability5.name,
+      capabilityName: capability6.name,
       toInput: (env) => {
         const p = env.payload;
         return { sessionID: p.sessionID };
@@ -1577,7 +1648,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.AgentMdSet,
-      capabilityName: capability6.name,
+      capabilityName: capability7.name,
       toInput: (env) => {
         const p = env.payload;
         return { content: p.content, taskID: p.taskID };
@@ -1599,7 +1670,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.AgentMdCheck,
-      capabilityName: capability7.name,
+      capabilityName: capability8.name,
       toInput: (_env) => ({}),
       invoke: (ctx, input) => checkAgentMd(ctx, input),
       validate: validateCheckAgentMdValue,
@@ -1885,7 +1956,7 @@ class EyeManager {
         try {
           result = await cap.invoke(this.makeContext(capabilityName), input);
         } catch (err) {
-          result = { status: "error", error: errorMessage8(err) };
+          result = capabilityError(errorMessage8(err));
         }
         this.debugEmit({
           event: debugEventFor(result.status),
@@ -1903,7 +1974,7 @@ class EyeManager {
       kind: capabilityName,
       detail: "no such capability"
     });
-    return { status: "unsupported", reason: `unknown capability: ${capabilityName}` };
+    return capabilityUnsupported(`unknown capability: ${capabilityName}`);
   }
   debugInfo(info) {
     if (!this.debugEnabled)
@@ -2011,7 +2082,7 @@ class EyeManager {
         if (policy !== "execute") {
           this.debugEmit({
             event: "capability.skipped",
-            kind: capability4.name,
+            kind: capability5.name,
             sessionID: p.sessionID,
             requestID: env.id ?? p.taskID,
             detail: `reminder dropped (${policy})`
@@ -2059,7 +2130,7 @@ class EyeManager {
     try {
       result = await route.invoke(this.makeContext(route.capabilityName), input);
     } catch (err) {
-      result = { status: "error", error: errorMessage8(err) };
+      result = capabilityError(errorMessage8(err));
     }
     const durationMs = this.nowMs() - started;
     let response;
@@ -2109,9 +2180,6 @@ class EyeManager {
   reminderPolicy(env) {
     const p = env.payload;
     const now = this.nowSec();
-    // Manual re-triggers (session-detail UI buttons) carry forceReminder: a
-    // human click is explicit intent and must reach the host even inside an
-    // already-open suppress window, so both drop gates are bypassed.
     if (p.extend?.forceReminder === true) {
       return "execute";
     }
@@ -2533,7 +2601,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.5";
+var EYE_VERSION = "0.1.7";
 
 // src/openboss-EYE.ts
 var DEFAULT_CENTER_PORT = 18799;
@@ -2550,6 +2618,7 @@ var ABILITIES = [
   "tools.boss",
   "oc.session.get",
   "oc.session.list",
+  "get.session_message",
   "oc.status.get",
   "oc.abort",
   "send.message"
@@ -2592,7 +2661,11 @@ async function OpenBossEyePlugin(input) {
   const suppressor = makeStopSuppressor();
   const reminderTracker = makeReminderTracker();
   setOpenCodeHostContext({ adapter: oc, reminderTracker });
-  const send = (env) => manager.send(env);
+  const sendInternal = (env) => manager.send(env);
+  const send = (env) => {
+    recordSessionEnvelope(env);
+    return sendInternal(env);
+  };
   const guideDir = entryDirOf(import.meta.url);
   const bossTool = {
     description: resolveToolGuide(guideDir),

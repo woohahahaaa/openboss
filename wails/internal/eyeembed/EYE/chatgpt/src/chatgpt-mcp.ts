@@ -13,18 +13,15 @@
 // Center through the shared EYE manager; tool calls translate to frames
 // pushed through it. Ported from _legacy/chatgpt/src/chatgpt-mcp.ts.
 
-import { FRAME, type ActivePayload, type Envelope, type FrameType } from "./protocol.js";
+import { EVENT, type UnifiedEnvelopeInput } from "./protocol.js";
 import { executeBossUnified, resolveToolGuide } from "./tools/boss-unified.js";
+import type { RequestFrame } from "./tools/boss-stop.js";
 import { resolveActiveSessionID, resolveActiveSessionModel } from "./chatgpt.js";
 
-/** Best-effort frame send returning whether the socket delivered it. */
-export type SendFrame = <P>(env: Envelope<P>) => boolean;
+/** Best-effort unified-envelope send returning whether the socket delivered it. */
+export type SendFrame = <P extends Record<string, unknown>>(env: UnifiedEnvelopeInput<P>) => boolean;
 
-export type RequestFrame = <P>(
-  env: Envelope<P> & { id: string },
-  responseType: FrameType,
-  timeoutMs?: number,
-) => Promise<Envelope>;
+export type { RequestFrame } from "./tools/boss-stop.js";
 
 export interface McpServerOptions {
   send: SendFrame;
@@ -108,7 +105,7 @@ export interface UnifiedActiveAnchorDeps {
 /** Build the active-session anchor used by the unified boss tool from its ONE
  *  proactive event (MCP tools/call, not an SSE stream):
  *
- *   event.active payload = { sessionID, tool: true, toolName, model? }
+ *   agent_tool_call detail = { toolName, model? }
  *
  *  `model` is attached only when the active session's Codex index record
  *  actually carries it. Codex's real session_index.jsonl stores NO per-session
@@ -119,13 +116,13 @@ export function createUnifiedActiveAnchor(deps: UnifiedActiveAnchorDeps): (toolN
   return (toolName) => {
     const sessionID = resolveActiveSessionID();
     const model = resolveActiveSessionModel(sessionID, deps.sessionIndexPath);
-    const payload: ActivePayload = {
+    deps.send<{ toolName: string; model?: string }>({
       sessionID,
-      tool: true,
-      toolName,
-      ...(model !== undefined ? { model } : {}),
-    };
-    deps.send({ type: FRAME.EventActive, ts: Math.floor(Date.now() / 1000), payload });
+      event: {
+        type: EVENT.AgentToolCall,
+        detail: { toolName, ...(model !== undefined ? { model } : {}) },
+      },
+    });
   };
 }
 
@@ -192,7 +189,7 @@ export function startMcpServer(opts: McpServerOptions): McpServer {
           if (name === "boss") {
             const result = await executeBossUnified(args, {
               send,
-              request: (env, responseType, timeoutMs) => request(env, responseType, timeoutMs),
+              request,
               sessionID: () => resolveActiveSessionID(),
               directory: () => process.env["OPENBOSS_EYE_DIRECTORY"],
               anchor,

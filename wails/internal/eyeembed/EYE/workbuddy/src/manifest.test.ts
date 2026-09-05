@@ -43,14 +43,19 @@ describe("composeManifest", () => {
   test("overrides replace whole values (arrays are not concatenated)", () => {
     const composed = composeManifest(baseManifestSource, agentManifestOverrides);
     expect(composed.agent).toBe("workbuddy");
-    expect(composed.operations).toHaveLength(5);
-    expect(composed.operations[4]).toEqual({
+    expect(composed.operations).toHaveLength(6);
+    expect(composed.operations[5]).toEqual({
       op: "fetchAgentMd",
       dst: "$HOME/.workbuddy/AGENTS.md",
       startMarker: "<!-- [openboss]:start",
       endMarker: "<!-- [openboss]:end",
     });
     expect(composed.operations[1]).toEqual({
+      op: "copyDir",
+      src: "extension/openboss-eye-bridge",
+      dst: "$HOME/.workbuddy/extensions-dev/openboss-eye-bridge",
+    });
+    expect(composed.operations[2]).toEqual({
       op: "toolGuide",
       dst: "<home>/plugins/marketplaces/openboss-local/plugins/openboss-EYE/bin/tool-guide.md",
     });
@@ -59,9 +64,9 @@ describe("composeManifest", () => {
       src: ".",
       dst: "<home>/plugins/marketplaces/openboss-local/plugins/openboss-EYE",
     });
-    expect(composed.operations[2].op).toBe("jsonSet");
-    expect(composed.operations[2].key).toBe("openboss-local");
-    expect(composed.operations[3].key).toBe("enabledPlugins.openboss-EYE@openboss-local");
+    expect(composed.operations[3].op).toBe("jsonSet");
+    expect(composed.operations[3].key).toBe("openboss-local");
+    expect(composed.operations[4].key).toBe("enabledPlugins.openboss-EYE@openboss-local");
     expect(composed.detect.expectedName).toBe("openboss-EYE");
     expect(composed.detect.versionRegex).toContain("EYE_VERSION");
     expect(composed.restart).toEqual({ process: "workbuddy" });
@@ -72,7 +77,7 @@ describe("composeManifest", () => {
     composed.operations.push({ op: "remove", path: "/x" });
     composed.detect.installedFiles.push("/y");
     const again = composeManifest(baseManifestSource, agentManifestOverrides);
-    expect(again.operations).toHaveLength(5);
+    expect(again.operations).toHaveLength(6);
     expect(again.detect.installedFiles).toHaveLength(1);
   });
 });
@@ -83,6 +88,9 @@ describe("composeAndVerify", () => {
     // copyDir src "." resolves to <dir>/plugin — the bundled payload dir.
     mkdirSync(join(dir, "plugin", "bin"), { recursive: true });
     writeFileSync(join(dir, "plugin", "bin", "openboss-EYE.js"), 'const EYE_VERSION = "0.1.0";\n', "utf8");
+    // The resident GUI-bridge extension is part of the payload copyDir.
+    mkdirSync(join(dir, "plugin", "extension", "openboss-eye-bridge", "server"), { recursive: true });
+    writeFileSync(join(dir, "plugin", "extension", "openboss-eye-bridge", "server", "index.cjs"), "// bridge\n", "utf8");
     return dir;
   }
 

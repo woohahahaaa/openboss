@@ -136,6 +136,7 @@ describe("HTTP surface", () => {
       title: "T",
       parentID: "p1",
       model: "wooh/m",
+      project: "-1",
       time: undefined,
     });
   });
@@ -296,5 +297,105 @@ describe("HTTP surface", () => {
     await expect(
       adapter.promptAsync("run-1", [{ type: "text", text: "" }]),
     ).rejects.toThrow("only supports text parts");
+  });
+});
+
+describe("tailRunEvents (transcript fallback)", () => {
+  test("converts native message lines to legacy run events with matching identity", async () => {
+    const root = projectsRootWith("proj-a", "run-1", [
+      line({
+        id: "u1",
+        timestamp: 1788538225697,
+        type: "message",
+        role: "user",
+        sessionId: "run-1",
+        content: [{ type: "input_text", text: "你好" }],
+        providerData: { messageId: "u1" },
+      }),
+      line({
+        id: "a1",
+        timestamp: 1788538256712,
+        type: "message",
+        role: "assistant",
+        status: "completed",
+        sessionId: "run-1",
+        content: [{ type: "output_text", text: "在的" }],
+        providerData: { messageId: "a1", model: "deepseek-v4-flash" },
+      }),
+    ]);
+    const events = (await adapterFor(root).tailRunEvents("run-1")).map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(events).toHaveLength(2);
+    expect(events[0]).toMatchObject({
+      type: "message.user",
+      role: "user",
+      run_id: "run-1",
+      session_id: "run-1",
+      message_id: "u1",
+      timestamp: 1788538225697,
+      text: "你好",
+    });
+    expect(events[1]).toMatchObject({
+      type: "message.assistant",
+      role: "assistant",
+      run_id: "run-1",
+      session_id: "run-1",
+      message_id: "a1",
+      timestamp: 1788538256712,
+      text: "在的",
+    });
+  });
+
+  test("skips reasoning, snapshots, streaming assistant lines and non-terminal tool calls", async () => {
+    const root = projectsRootWith("proj-a", "run-1", [
+      line({ type: "reasoning", timestamp: 1 }),
+      line({ type: "file-history-snapshot", timestamp: 2 }),
+      line({ type: "ai-title", timestamp: 3 }),
+      line({ type: "message", role: "assistant", status: "streaming", id: "s1", content: [{ type: "output_text", text: "…" }] }),
+      line({ type: "function_call", id: "f1", timestamp: 4, providerData: { messageId: "f1" } }),
+      line({ type: "message", role: "user", status: "completed", id: "u2", content: [{ type: "input_text", text: "再来" }] }),
+    ]);
+    const events = (await adapterFor(root).tailRunEvents("run-1")).map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ type: "message.user", message_id: "u2", text: "再来" });
+  });
+
+  test("converts terminal function_call_result to tool.completed with callId identity", async () => {
+    const root = projectsRootWith("proj-a", "run-1", [
+      line({
+        type: "function_call_result",
+        id: "r1",
+        timestamp: 1788538699524,
+        name: "ToolSearch",
+        callId: "call_abc",
+        status: "completed",
+        providerData: { messageId: "f1" },
+      }),
+    ]);
+    const events = (await adapterFor(root).tailRunEvents("run-1")).map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: "tool.completed",
+      run_id: "run-1",
+      session_id: "run-1",
+      tool: "ToolSearch",
+      toolCallId: "call_abc",
+      timestamp: 1788538699524,
+    });
+  });
+
+  test("legacy-shaped transcript lines pass through unchanged", async () => {
+    const root = projectsRootWith("proj-a", "run-1", [
+      line({ type: "message.user", role: "user", message_id: "m1", timestamp: 1000, text: "hi" }),
+      line({ type: "message.assistant", role: "assistant", message_id: "m2", timestamp: 2000, text: "yo" }),
+    ]);
+    const events = (await adapterFor(root).tailRunEvents("run-1")).map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(events).toHaveLength(2);
+    expect(events[0]).toMatchObject({ type: "message.user", message_id: "m1", text: "hi" });
+    expect(events[1]).toMatchObject({ type: "message.assistant", message_id: "m2", text: "yo" });
+  });
+
+  test("a missing transcript yields no events", async () => {
+    const events = await adapterFor(mkdtempSync(join(tmpdir(), "eye-wb-tail-missing-"))).tailRunEvents("run-1");
+    expect(events).toEqual([]);
   });
 });

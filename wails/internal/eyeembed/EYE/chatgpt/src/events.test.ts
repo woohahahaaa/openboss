@@ -1,13 +1,15 @@
 // Translator (events.ts) tests: hook parsing, standard-kind mapping, /boss
-// shortcut parsing, the /api/eye/hook payload shape, and the forwarder's
-// wiring (session file + HTTP posts + error swallowing).
+// shortcut parsing, the unified /api/eye/hook envelope shape, and the
+// forwarder's wiring (session file + HTTP posts + error swallowing).
 
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { EVENT } from "./protocol.ts";
 import {
   hookBody,
+  hookEventTypeOf,
   hookKindOf,
   makeHookForwarder,
   parseBossShortcut,
@@ -60,16 +62,69 @@ describe("parseCodexHook", () => {
   });
 });
 
-describe("hookBody", () => {
-  test("produces the /api/eye/hook payload with the standard keys", () => {
+describe("hookBody unified envelope", () => {
+  test("produces the unified hook envelope for a Stop (agent_text_output)", () => {
     const hook = parseCodexHook({ hook_event_name: "Stop", session_id: "S1", cwd: "/w", model: "m" });
-    const body = hookBody(hook);
-    expect(body.hook_event_name).toBe("Stop");
-    expect(body.session_id).toBe("S1");
-    expect(body.cwd).toBe("/w");
-    expect(body.model).toBe("m");
-    expect(body.tool_name).toBe("");
+    const body = hookBody(hook, "chatgpt");
+    expect(body.sessionID).toBe("S1");
+    expect(body.agentType).toBe("chatgpt");
+    expect(body.event.type).toBe(EVENT.AgentTextOutput);
+    expect(body.event.detail).toEqual({ directory: "/w", model: "m" });
   });
+
+  test("maps each hook event to the unified type and preserves the raw detail", () => {
+    const hook = parseCodexHook({
+      hook_event_name: "PostToolUse",
+      session_id: "S1",
+      cwd: "/w",
+      transcript_path: "/t/1.jsonl",
+      prompt: "p",
+      tool_name: "read_file",
+      tool_input: '{"path":"/x"}',
+      tool_response: "ok",
+      source: "composer",
+      reason: "r",
+      hostID: "h",
+      eyeID: "e",
+      eyePID: 12,
+    });
+    const body = hookBody(hook, "chatgpt");
+    expect(body.event.type).toBe(EVENT.AgentToolCall);
+    expect(body.host).toBe("h");
+    expect(body.event.detail).toEqual({
+      directory: "/w",
+      transcript_path: "/t/1.jsonl",
+      prompt: "p",
+      toolName: "read_file",
+      tool_input: '{"path":"/x"}',
+      tool_response: "ok",
+      source: "composer",
+      reason: "r",
+      hostID: "h",
+      eyeID: "e",
+      eyePID: 12,
+    });
+  });
+});
+
+describe("hookEventTypeOf", () => {
+  const cases: Array<[string, string]> = [
+    ["UserPromptSubmit", EVENT.UserTextInput],
+    ["PreToolUse", EVENT.AgentToolCall],
+    ["PostToolUse", EVENT.AgentToolCall],
+    ["PostToolUseFailure", EVENT.AgentToolCall],
+    ["SessionStart", EVENT.AgentTextOutput],
+    ["Stop", EVENT.AgentTextOutput],
+    ["SubagentStop", EVENT.AgentTextOutput],
+    ["StopFailure", EVENT.Error],
+    ["SessionEnd", EVENT.SessionDeleted],
+    ["SomeNewEvent", EVENT.AgentTextOutput],
+  ];
+  for (const [event, type] of cases) {
+    test(`${event} -> ${type}`, () => {
+      expect(hookEventTypeOf(event)).toBe(type);
+    });
+  }
 });
 
 describe("hookKindOf", () => {
@@ -144,7 +199,7 @@ describe("makeHookForwarder", () => {
     expect(session.cwd).toBe("/work");
 
     // A boss shortcut is a monitoring instruction, not user activity: only the
-    // session/update call fires, and no hook report reaches Center (which
+    // session/update cal fires, and no hook report reaches Center (which
     // would otherwise revive a stopped session or tick the quiet clock).
     expect(posts).toHaveLength(1);
     expect(posts[0]!.url).toContain("/api/session/update");
@@ -161,7 +216,6 @@ describe("makeHookForwarder", () => {
         throw new Error("connection refused");
       }) as unknown as typeof fetch,
     });
-    // No reject: the hook forward swallows Center being unreachable.
     await expect(forwarder({ hook_event_name: "Stop", session_id: "S1" })).resolves.toBeUndefined();
   });
 
@@ -220,7 +274,7 @@ describe("makeHookForwarder", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  test("a session_name is attached when the resolver finds a title", async () => {
+  test("a sessionName is attached at the envelope level when the resolver finds a title", async () => {
     const dir = mkdtempSync(join(tmpdir(), "eye-events-"));
     const sessionFile = join(dir, "session.json");
     const posts: string[] = [];
@@ -236,7 +290,7 @@ describe("makeHookForwarder", () => {
     await forwarder({ hook_event_name: "Stop", session_id: "S2" });
     const last = posts[posts.length - 1];
     expect(last).toBeDefined();
-    expect((JSON.parse(last!) as Record<string, unknown>).session_name).toBe("My Thread");
+    expect((JSON.parse(last!) as Record<string, unknown>).sessionName).toBe("My Thread");
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -244,7 +298,6 @@ describe("makeHookForwarder", () => {
     const dir = mkdtempSync(join(tmpdir(), "eye-events-"));
     const sessionFile = join(dir, "session.json");
     writeFileSync(sessionFile, JSON.stringify({ sessionID: "S9", cwd: "/x", ts: 1 }));
-    // Import lazily to avoid touching homedir at import time.
     const { readActiveSession } = await import("./chatgpt.ts");
     const active = readActiveSession(sessionFile);
     expect(active?.sessionID).toBe("S9");

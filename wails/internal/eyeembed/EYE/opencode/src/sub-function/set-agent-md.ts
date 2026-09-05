@@ -6,6 +6,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { capabilityError } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -50,7 +51,7 @@ export async function setAgentMd(
     writeFileSync(target, out, "utf8");
     return { status: "ok", value: { path: target, written: true, replaced } };
   } catch (err) {
-    return { status: "error", error: errorMessage(err) };
+    return capabilityError(errorMessage(err));
   }
 }
 

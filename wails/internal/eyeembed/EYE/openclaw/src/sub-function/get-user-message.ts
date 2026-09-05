@@ -7,6 +7,7 @@
 // §5: unsupported is stable and specific, never conflated with a transient
 // disconnect).
 
+import { capabilityUnsupported } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -25,8 +26,5 @@ export async function getUserMessage(
   _ctx: CapabilityContext,
   _input: GetUserMessageInput,
 ): Promise<ActionResult<GetUserMessageValue>> {
-  return {
-    status: "unsupported",
-    reason: "openclaw host has no message-read API",
-  };
+  return capabilityUnsupported("openclaw host has no message-read API");
 }

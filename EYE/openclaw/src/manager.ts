@@ -269,7 +269,7 @@ function wireRoute<In, Out>(route: WireRoute<In, Out>): WireRoute<unknown, unkno
 }
 
 /**
- * Center → EYE wire commands, mapped onto the seven capabilities. Built per
+ * Center → EYE wire commands, mapped onto the fixed capabilities. Built per
  * instance: the replies are new-format ack/error envelopes carrying the
  * instance's identity (spec §四: ack.taskType = command type, ack.requestID =
  * the command envelope's id). `In` is the CAPABILITY input type (the wire

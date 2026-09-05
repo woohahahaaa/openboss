@@ -9,6 +9,7 @@
 
 import { randomUUID } from "node:crypto";
 import { getOpenClawHostContext } from "../openclaw-context.js";
+import { capabilityError } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -53,7 +54,7 @@ export async function sendMessage(
     }
     return { status: "ok", value: { accepted: true } };
   } catch (err) {
-    return { status: "error", error: errorMessage(err) };
+    return capabilityError(errorMessage(err));
   }
 }
 

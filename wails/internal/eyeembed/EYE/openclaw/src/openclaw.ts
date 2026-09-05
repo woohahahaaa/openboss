@@ -19,11 +19,7 @@
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry";
 import { randomUUID } from "node:crypto";
 import { abortAgentHarnessRun } from "openclaw/plugin-sdk/agent-harness-runtime";
-import type {
-  OCStatus,
-  OCSession,
-  Part,
-} from "./protocol.js";
+import { NO_PROJECT, type OCStatus, type OCSession, type Part } from "./protocol.js";
 
 export interface OpenClawAdapter {
   listSessions(): Promise<OCSession[]>;
@@ -92,6 +88,7 @@ export class OpenClawRuntimeAdapter implements OpenClawAdapter {
         id,
         title: titleFrom(entry),
         parentID: parentFrom(entry),
+        project: this.workspaceDir || NO_PROJECT,
       });
     }
     return out;
@@ -119,6 +116,7 @@ export class OpenClawRuntimeAdapter implements OpenClawAdapter {
       title: titleFrom(entry),
       parentID: parentFrom(entry),
       model: provider !== undefined && model !== undefined ? `${provider}/${model}` : undefined,
+      project: this.workspaceDir || NO_PROJECT,
     };
   }
 

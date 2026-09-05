@@ -4,6 +4,7 @@
 // _legacy/workbuddy already used for session listing.
 
 import { getWorkBuddyHostContext } from "../workbuddy-context.js";
+import { capabilityError } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -30,7 +31,7 @@ export async function getAgentMessage(
         : await adapter.getLastMessage(input.sessionID, "assistant");
     return { status: "ok", value: { message } };
   } catch (err) {
-    return { status: "error", error: errorMessage(err) };
+    return capabilityError(errorMessage(err));
   }
 }
 

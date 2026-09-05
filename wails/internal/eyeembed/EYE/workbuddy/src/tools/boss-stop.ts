@@ -4,21 +4,29 @@
 // semantics live here, in one place.
 //
 // The agent invokes it when the current task is done or blocked on user
-// input; we forward FRAME.ToolBossStop to Center (which evicts the session
-// and its subtree from the activity sheet) and then suppress the session so
-// the wrap-up event stream cannot resurrect it. The request is retried with
-// backoff so a stop issued while Center is mid-restart still lands once the
-// socket reopens, instead of failing immediately and forcing the text form.
+// input; we send a unified `boss_stop` event to Center (which evicts the
+// session and its subtree from the activity sheet, and aborts the Agent) and
+// then suppress the session so the wrap-up event stream cannot resurrect it.
+// The request is retried with backoff so a stop issued while Center is
+// mid-restart still lands once the socket reopens. Center must ack with
+// detail.requestID === ours; EYE times out and retries at most 4 times.
 
 import { randomUUID } from "node:crypto";
-import { FRAME, type BossStopToolPayload, type Envelope, type FrameType } from "../protocol.js";
+import {
+  EVENT,
+  type AckDetail,
+  type AckTaskType,
+  type StopRequestDetail,
+  type UnifiedEnvelope,
+  type UnifiedEnvelopeInput,
+} from "../protocol.js";
 
-/** Correlated request helper provided by the EYE manager. */
-export type RequestFrame = <P>(
-  env: Envelope<P> & { id: string },
-  responseType: FrameType,
-  timeoutMs?: number,
-) => Promise<Envelope>;
+/** Correlated request helper provided by the EYE manager: sends a unified
+ *  envelope awaiting a unified ack (event.type === "ack"). */
+export type RequestFrame = (
+  env: UnifiedEnvelopeInput<StopRequestDetail> & { event: { detail: StopRequestDetail } },
+  options?: { taskType?: AckTaskType; timeoutMs?: number },
+) => Promise<UnifiedEnvelope<AckDetail>>;
 
 /** Minimal suppression surface the stop core needs; host packages provide an
  *  implementation (stop-suppressor.ts) — kept local so hosts without one
@@ -36,21 +44,31 @@ export const BOSS_STOP_DESCRIPTION =
   "is preserved so the next rebuild uses the same value.\n" +
   "如无法调用本工具，请在会话中单独发送一行 `boss_stop`（单独一行，前后无其他文字，插件也识别为停止；大小写不敏感）。";
 
-/** Build the stop payload; sessionID may be empty on subagent tool contexts
- *  — fall back to the workspace/worktree key so Center still has a target. */
-export function buildBossStopPayload(
-  sessionID: string,
+/** Build the stop detail; the session key (sessionID fallback to the
+ *  workspace/worktree) is put on the envelope, not in the detail. */
+export function buildBossStopDetail(
+  requestID: string,
   directory: string | undefined,
   worktree: string | undefined,
-): BossStopToolPayload {
+): StopRequestDetail {
   return {
-    sessionID: sessionID.length > 0 ? sessionID : worktree ?? directory ?? "",
+    requestID,
     ...(nonEmpty(directory) ? { directory } : {}),
     ...(nonEmpty(worktree) ? { worktree } : {}),
   };
 }
 
-/** Send ToolBossStop with retry/backoff, then suppress the session so its
+/** Resolve the session key Center targets: an empty sessionID falls back to
+ *  the worktree/directory key. Shared with the progress builder's callers. */
+export function bossStopSessionKey(
+  sessionID: string,
+  directory: string | undefined,
+  worktree: string | undefined,
+): string {
+  return sessionID.length > 0 ? sessionID : worktree ?? directory ?? "";
+}
+
+/** Send boss_stop with retry/backoff, then suppress the session so its
  *  wrap-up events cannot resurrect it. Throws when Center stays unreachable. */
 export async function executeBossStop(
   request: RequestFrame,
@@ -59,15 +77,14 @@ export async function executeBossStop(
   directory: string | undefined,
   worktree: string | undefined,
 ): Promise<void> {
-  const payload = buildBossStopPayload(sessionID, directory, worktree);
+  const sessionKey = bossStopSessionKey(sessionID, directory, worktree);
   const requestID = randomUUID();
+  const detail = buildBossStopDetail(requestID, directory, worktree);
   await requestWithRetry(request, {
-    type: FRAME.ToolBossStop,
-    id: requestID,
-    ts: Math.floor(Date.now() / 1000),
-    payload,
-  }, FRAME.BossStopAck);
-  suppressor.suppress(payload.sessionID);
+    sessionID: sessionKey,
+    event: { type: EVENT.BossStop, detail },
+  }, EVENT.BossStop, requestID);
+  suppressor.suppress(sessionKey);
 }
 
 const MAX_STOP_TRIES = 4;
@@ -75,14 +92,15 @@ const RETRY_BASE_MS = 500;
 
 async function requestWithRetry(
   request: RequestFrame,
-  env: Envelope & { id: string },
-  responseType: FrameType,
+  env: UnifiedEnvelopeInput<StopRequestDetail> & { event: { detail: StopRequestDetail } },
+  taskType: AckTaskType,
+  requestID: string,
 ): Promise<void> {
   let lastError: unknown;
   for (let attempt = 0; attempt < MAX_STOP_TRIES; attempt++) {
     try {
-      const ack = await request(env, responseType);
-      if (ack.type === FRAME.BossStopAck) return;
+      const ack = await request(env, { taskType });
+      if (isStopAck(ack, taskType, requestID)) return;
       lastError = new Error("Center did not acknowledge stop");
     } catch (err) {
       lastError = err;
@@ -94,6 +112,15 @@ async function requestWithRetry(
   throw lastError instanceof Error
     ? new Error(`boss: Center unreachable (${lastError.message}); retry later or send a standalone line "boss_stop"`)
     : new Error("boss: Center unreachable");
+}
+
+/** True when the ack correlates with our stop request. */
+function isStopAck(ack: UnifiedEnvelope<AckDetail>, taskType: AckTaskType, requestID: string): boolean {
+  return (
+    ack.event.type === EVENT.Ack &&
+    ack.event.detail?.taskType === taskType &&
+    ack.event.detail?.requestID === requestID
+  );
 }
 
 function nonEmpty(v: string | undefined): v is string {

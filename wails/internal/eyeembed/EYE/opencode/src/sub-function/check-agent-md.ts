@@ -5,6 +5,7 @@
 // configured text is Center's judgement, never this plugin's.
 
 import { readFileSync } from "node:fs";
+import { capabilityError } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -70,7 +71,7 @@ export async function checkAgentMd(
       value: { path: target, missing: false, hash: agentMdHash(body), content: text },
     };
   } catch (err) {
-    return { status: "error", error: errorMessage(err) };
+    return capabilityError(errorMessage(err));
   }
 }
 

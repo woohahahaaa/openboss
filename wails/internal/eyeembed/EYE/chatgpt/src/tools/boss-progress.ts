@@ -1,12 +1,12 @@
 // Shared core of the `boss_progress` tool: the agent proactively reports its
 // own estimate of completion. Each host package wraps this core into its own
 // tool-registration shape (OpenCode custom tool / OpenClaw registerTool / MCP
-// tool). The report is fire-and-forget (FRAME.ToolBossProgress, no ack): a
-// dropped progress report costs nothing — the next one overwrites it. Center
-// stores the latest values on the session and the UI renders them next to the
-// session state (percent + remaining time as 天时分).
+// tool). The report is fire-and-forget (unified `boss_progress` event, no
+// ack): a dropped progress report costs nothing — the next one overwrites it.
+// Center stores the latest values on the session and the UI renders them next
+// to the session state (percent + remaining time as 天时分).
 
-import { FRAME, type BossProgressToolPayload } from "../protocol.js";
+import { type ProgressDetail } from "../protocol.js";
 
 export const BOSS_PROGRESS_DESCRIPTION =
   "Report your own estimate of the current task's progress to OpenBoss " +
@@ -71,22 +71,18 @@ export function parseBossProgressArgs(args: BossProgressArgs): ParsedBossProgres
   };
 }
 
-/** Build the report payload. sessionID fallback mirrors buildBossStopPayload.
- *  Pass null for either field to omit it from the wire (Center treats an
- *  omitted field as "no value supplied for this report"). */
-export function buildBossProgressPayload(
-  sessionID: string,
+/** Build the report detail. The sessionID goes on the envelope, not here.
+ *  Pass null for either numeric field to omit it from the wire (Center treats
+ *  an omitted field as "no value supplied for this report"). */
+export function buildBossProgressDetail(
   progressPercent: number | null,
   remainingSeconds: number | null,
   directory: string | undefined,
-  worktree: string | undefined,
-): BossProgressToolPayload {
+): ProgressDetail {
   return {
-    sessionID: sessionID.length > 0 ? sessionID : worktree ?? directory ?? "",
     ...(progressPercent !== null ? { progressPercent } : {}),
     ...(remainingSeconds !== null ? { remainingSeconds } : {}),
     ...(nonEmpty(directory) ? { directory } : {}),
-    ...(nonEmpty(worktree) ? { worktree } : {}),
   };
 }
 

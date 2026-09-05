@@ -29,12 +29,13 @@ import { fileURLToPath } from "node:url";
 import { DisposeBag } from "./disposable.js";
 import { makeStopSuppressor } from "./stop-suppressor.js";
 import { makeReminderCorrelationTracker, handleStreamLine, type StreamLineContext } from "./events.js";
+import { recordSessionEnvelope } from "./session-lifecycle.js";
 import { loadOrCreateEyeInstanceID } from "./identity-instance.js";
 import { HttpWorkBuddyAdapter } from "./workbuddy.js";
 import { setWorkBuddyHostContext } from "./workbuddy-context.js";
 import { discoverActiveSessionsSince } from "./sub-function/get-session-info.js";
 import { EyeManager, type EyeIdentity, type EyeSocket } from "./manager.js";
-import { FRAME, type Envelope, type FrameType } from "./protocol.js";
+import { EVENT, type Envelope, type EventTypeUnion, type FrameType } from "./protocol.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
 import { startMcpServer } from "./mcp.js";
@@ -48,23 +49,23 @@ const EYE_NAME = "EYE";
 const DEFAULT_CENTER_PORT = 18799;
 const DEFAULT_WORKBUDDY_PORT = 8321;
 const DEFAULT_WORKBUDDY_HOST = "127.0.0.1";
-const HEARTBEAT_INTERVAL_MS = 12_000;
 const PORT_FILE = join(homedir(), ".openboss", "port");
 const TOKEN_FILE = join(homedir(), ".openboss", "center-token");
 const ENV_PORT = "OPENBOSS_PORT";
 const ENV_WORKBUDDY_URL = "OPENBOSS_WORKBUDDY_URL";
 /** Enable sanitized debug.info emission: OPENBOSS_EYE_DEBUG=1 */
 const ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
-
+/** Register detail routes the boss family through the single unified `boss`
+ *  tool (spec §三); the legacy tools.boss_stop / tools.boss_progress claims
+ *  are gone so Center no longer lists them as available capabilities. */
 const ABILITIES = [
   "events.active",
   "events.abort",
   "events.idle",
   "tools.boss",
-  "tools.boss_stop",
-  "tools.boss_progress",
   "oc.session.get",
   "oc.session.list",
+  "get.session_message",
   "oc.status.get",
   "oc.abort",
   "send.message",
@@ -216,7 +217,10 @@ const registration = createEyeRegistrationIdentity(pairByHost());
   // new events reach the stream handler.
   const seenRunEvents = new Map<string, Set<string>>();
   const startupWatermarkMs = Date.now() - 60_000;
-  const maxConcurrentSubscriptions = 4;
+  // Raised with the transcript-tail fallback: each subscription is now a
+  // persistent 3s rescan (a timer, no open socket), so the cap must cover
+  // every session the eye may follow, not just the ones mid-stream.
+  const maxConcurrentSubscriptions = 16;
   const lastEventTimeByRun = new Map<string, number>();
   const transcriptEventTimesByRun = new Map<string, Record<string, number>>();
   let activeSubscriptions = 0;
@@ -309,7 +313,7 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     return model;
   };
   const streamCtx: StreamLineContext = {
-    emit: (env) => manager.emit(env.type, env.payload),
+    emit: (env) => { recordSessionEnvelope(env); return manager.send(env); },
     suppressor,
     reminderTracker,
     directory,
@@ -346,6 +350,25 @@ const registration = createEyeRegistrationIdentity(pairByHost());
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     diag(`subscribe start run=${runID} method=${discoverSessionID() === "workbuddy-session" || discoverSessionID() === "" ? "latest-active" : "cmdline"}`);
+    // One delivery pipeline for both transports (ACP stream + transcript
+    // tail): the watermark drops history before the startup boundary and the
+    // (runID|type|message_id) key makes a line seen through one path swallow
+    // the same line arriving through the other — a message is never
+    // reported twice. (铁律，勿动)
+    const consumeStreamLine = async (line: string): Promise<void> => {
+      const key = eventDedupKey(line);
+      if (!passesEventWatermark(runID, line, key)) return;
+      if (key !== undefined) {
+        let seen = seenRunEvents.get(runID);
+        if (seen === undefined) {
+          seen = new Set();
+          seenRunEvents.set(runID, seen);
+        }
+        if (seen.has(key)) return;
+        seen.add(key);
+      }
+      await handleStreamLine(line, streamCtx);
+    };
     try {
       // Capture the persisted transcript's event times before session/load
       // replays history. This makes the startup-minus-one-minute watermark a
@@ -362,20 +385,37 @@ const registration = createEyeRegistrationIdentity(pairByHost());
         // `latest-active` reconnect re-serves the trailing fixed window, and
         // without dedup every poll would re-report the same old events as
         // fresh activity. New (unseen) events still flow through untouched.
-        const key = eventDedupKey(line);
-        if (!passesEventWatermark(runID, line, key)) continue;
-        if (key !== undefined) {
-          let seen = seenRunEvents.get(runID);
-          if (seen === undefined) {
-            seen = new Set();
-            seenRunEvents.set(runID, seen);
-          }
-          if (seen.has(key)) continue;
-          seen.add(key);
-        }
-        await handleStreamLine(line, streamCtx);
+        await consumeStreamLine(line);
       }
-      diag(`subscribe closed run=${runID} events=${lines}`);
+      diag(`subscribe closed run=${runID} events=${lines} (entering transcript tail)`);
+      // (兜底) The ACP stream is a short burst: session/load replays the
+      // trailing window and the server closes the socket right after, so a
+      // live notification is only received if a stream happens to be
+      // attached at that instant. Worse, the replay only exists on the
+      // gateway process that OWNS the session; once that process exits the
+      // fallback gateway serves no message history at all. The on-disk
+      // transcript is the durable source of truth: rescan it on the same 3s
+      // cadence as the discovery poll and feed it through the same
+      // consumeStreamLine pipeline. Identity fields match the ACP path
+      // (message_id = providerData.messageId ?? id), so a line delivered by
+      // both paths is reported once.
+      let tailTicks = 0;
+      while (!ctrl.signal.aborted) {
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        if (ctrl.signal.aborted) break;
+        let tailEvents: string[] = [];
+        try {
+          tailEvents = await adapter.tailRunEvents(runID);
+        } catch {
+          continue;
+        }
+        tailTicks += 1;
+        if (tailTicks === 1) diag(`tail loop run=${runID} first scan ${tailEvents.length} events`);
+        for (const line of tailEvents) {
+          if (ctrl.signal.aborted) break;
+          await consumeStreamLine(line);
+        }
+      }
     } catch (err) {
       if (!ctrl.signal.aborted) {
         const message = err instanceof Error ? err.message : String(err);
@@ -389,11 +429,6 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     for (const ctrl of subscribedRuns.values()) ctrl.abort();
   });
   setWorkBuddyHostContext({ adapter, subscribeRun, reminderTracker });
-
-  const heartbeat = setInterval(() => {
-    manager.send({ type: FRAME.Heartbeat, ts: nowSec(), payload: {} });
-  }, HEARTBEAT_INTERVAL_MS);
-  bag.add(() => clearInterval(heartbeat));
 
   // Subscribe to the plugin's own run so its activity (and reminder echoes)
   // flow to Center.
@@ -424,8 +459,8 @@ const registration = createEyeRegistrationIdentity(pairByHost());
   // WebSocket and the MCP JSON-RPC channel; tool calls translate to
   // envelopes the manager pushes to Center.
   const server = startMcpServer({
-    send: (env) => manager.send(env),
-    request: (env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs),
+    send: (env) => { recordSessionEnvelope(env); return manager.send(env); },
+    request: (env, options) => manager.request(env, options),
     sessionID,
     suppressor,
     guideDir: fileURLToPath(import.meta.url).replace(/[\/][^\/]+$/, ""),
@@ -509,28 +544,67 @@ async function runHookForwarder(): Promise<void> {
         return "";
       }
     };
+    const eventName = typeof hook.hook_event_name === "string" ? hook.hook_event_name : "";
+    const cwd = typeof hook.cwd === "string" ? hook.cwd : "";
+    const model = typeof hook.model === "string" ? hook.model : "";
+    const transcriptPath = typeof hook.transcript_path === "string" ? hook.transcript_path : "";
+    const prompt = stringify(hook.prompt);
+    const toolName = typeof hook.tool_name === "string" ? hook.tool_name : "";
+    const toolInput = stringify(hook.tool_input);
+    const toolResponse = stringify(hook.tool_response);
+    const source = typeof hook.source === "string" ? hook.source : "";
+    const reason = typeof hook.reason === "string" ? hook.reason : "";
+    // The unified hook envelope (spec §五): agentType comes from the URL, all
+    // the raw detail fields ride along in detail untouched.
+    const detail: Record<string, unknown> = {
+      ...(cwd !== "" ? { directory: cwd } : {}),
+      ...(model !== "" ? { model } : {}),
+      ...(transcriptPath !== "" ? { transcript_path: transcriptPath } : {}),
+      ...(prompt !== "" ? { prompt } : {}),
+      ...(toolName !== "" ? { toolName } : {}),
+      ...(toolInput !== "" ? { tool_input: toolInput } : {}),
+      ...(toolResponse !== "" ? { tool_response: toolResponse } : {}),
+      ...(source !== "" ? { source } : {}),
+      ...(reason !== "" ? { reason } : {}),
+      ...hookSourceFields(hook),
+    };
     await fetch(`http://127.0.0.1:${port}/api/eye/hook?agent=${encodeURIComponent(AGENT_NAME)}`, {
       method: "POST",
       headers: authHeaders,
       body: JSON.stringify({
-        hook_event_name: hook.hook_event_name ?? "",
-        session_id: sessionID,
-        cwd: typeof hook.cwd === "string" ? hook.cwd : "",
-        model: typeof hook.model === "string" ? hook.model : "",
-        transcript_path: typeof hook.transcript_path === "string" ? hook.transcript_path : "",
-        prompt: stringify(hook.prompt),
-        tool_name: typeof hook.tool_name === "string" ? hook.tool_name : "",
-        tool_input: stringify(hook.tool_input),
-        tool_response: stringify(hook.tool_response),
-        source: typeof hook.source === "string" ? hook.source : "",
-        reason: typeof hook.reason === "string" ? hook.reason : "",
-        ...hookSourceFields(hook),
+        time: Date.now(),
+        host: typeof hook.hostID === "string" ? hook.hostID : "",
+        agentType: AGENT_NAME,
+        sessionID,
+        event: { type: hookEventTypeOf(eventName), detail },
       }),
       signal: AbortSignal.timeout(3_000),
     });
   } catch {
     // Center offline or unreachable: the agent must never be blocked by a
     // failed hook forward, so swallow everything and exit cleanly.
+  }
+}
+
+/** Spec §五 hook_event_name → unified event type mapping. */
+function hookEventTypeOf(name: string): EventTypeUnion {
+  switch (name) {
+    case "UserPromptSubmit":
+      return EVENT.UserTextInput;
+    case "PreToolUse":
+    case "PostToolUse":
+    case "PostToolUseFailure":
+      return EVENT.AgentToolCall;
+    case "SessionStart":
+    case "Stop":
+    case "SubagentStop":
+      return EVENT.AgentTextOutput;
+    case "StopFailure":
+      return EVENT.Error;
+    case "SessionEnd":
+      return EVENT.SessionDeleted;
+    default:
+      return EVENT.AgentTextOutput;
   }
 }
 
@@ -598,10 +672,6 @@ export function toEyeSocket(ws: WebSocket): EyeSocket {
 
 function isDebugEnabled(): boolean {
   return process.env[ENV_DEBUG] === "1";
-}
-
-function nowSec(): number {
-  return Math.floor(Date.now() / 1000);
 }
 
 async function discoverPort(): Promise<number> {

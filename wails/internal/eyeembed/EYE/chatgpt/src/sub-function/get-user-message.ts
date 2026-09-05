@@ -5,6 +5,7 @@
 // (Architecture.md §5). Only the conversation INDEX is readable (session ids
 // + titles, via get.session_info); message content is not.
 
+import { capabilityUnsupported } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -23,9 +24,7 @@ export async function getUserMessage(
   _ctx: CapabilityContext,
   _input: GetUserMessageInput,
 ): Promise<ActionResult<GetUserMessageValue>> {
-  return {
-    status: "unsupported",
-    reason:
-      "chatgpt: no message-reading API (transcripts live in app-private storage; only the conversation index is readable)",
-  };
+  return capabilityUnsupported(
+    "chatgpt: no message-reading API (transcripts live in app-private storage; only the conversation index is readable)",
+  );
 }

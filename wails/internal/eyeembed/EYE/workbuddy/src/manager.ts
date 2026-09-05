@@ -61,6 +61,7 @@ import type {
   CheckAgentMdValue,
   ReturnValidator,
 } from "./sub-function/contract.js";
+import { capabilityError, capabilityUnsupported } from "./sub-function/errors.js";
 import {
   validateSessionInfoValue,
   validateUserMessageValue,
@@ -71,6 +72,7 @@ import {
   validateCheckAgentMdValue,
 } from "./sub-function/contract.js";
 import { capability as sessionInfoCap, getSessionInfo } from "./sub-function/get-session-info.js";
+import { capability as sessionMessageCap, getSessionMessage } from "./sub-function/get-session-message.js";
 import { capability as userMessageCap, getUserMessage } from "./sub-function/get-user-message.js";
 import { capability as agentMessageCap, getAgentMessage } from "./sub-function/get-agent-message.js";
 import { capability as messageCap, sendMessage } from "./sub-function/send-message.js";
@@ -226,9 +228,10 @@ function entry<In, Out>(
   };
 }
 
-/** The SEVEN fixed capabilities, in fixed order (Debug.md §3 / Architecture.md §2). */
+/** The EIGHT fixed capabilities, in fixed order (Debug.md §3 / Architecture.md §2). */
 const CAPABILITIES: readonly CapabilityEntry[] = [
   entry(sessionInfoCap, getSessionInfo),
+  entry(sessionMessageCap, getSessionMessage),
   entry(userMessageCap, getUserMessage),
   entry(agentMessageCap, getAgentMessage),
   entry(messageCap, sendMessage),
@@ -266,7 +269,7 @@ function wireRoute<In, Out>(route: WireRoute<In, Out>): WireRoute<unknown, unkno
 }
 
 /**
- * Center → EYE wire commands, mapped onto the seven capabilities. Built per
+ * Center → EYE wire commands, mapped onto the fixed capabilities. Built per
  * instance: the replies are new-format ack/error envelopes carrying the
  * instance's identity (spec §四: ack.taskType = command type, ack.requestID =
  * the command envelope's id). `In` is the CAPABILITY input type (the wire
@@ -304,18 +307,36 @@ function buildWireRoutes(
     agentType: identity.agent as AgentType,
     event: { type, status, detail },
   });
-  const unsupportedFrame = (env: Envelope, reason: string): UnifiedEnvelope<ErrorDetail> =>
-    reply(env, EVENT.Error, "failure", {
+  const payloadSessionID = (env: Envelope): string | undefined => {
+    const sid = (env.payload as { sessionID?: string } | undefined)?.sessionID;
+    return typeof sid === "string" && sid.length > 0 ? sid : undefined;
+  };
+  // Error/unsupported replies carry the failed command's sessionID at the
+  // envelope level (same field the event stream uses) so Center's inbound
+  // capture attributes the frame row to the session view too — correlation
+  // with the pending request additionally rides in detail.requestID.
+  const unsupportedFrame = (env: Envelope, reason: string): UnifiedEnvelope<ErrorDetail> => {
+    const frame = reply(env, EVENT.Error, "failure", {
       reason: "capability.unsupported",
       message: reason,
       context: `capability ${env.type} is not supported by this host`,
+      // Echo the command id so Center can correlate this failure with its
+      // pending request and attribute it to the session (same contract as ack).
+      requestID: env.id ?? "",
     });
-  const errorFrame = (env: Envelope, message: string): UnifiedEnvelope<ErrorDetail> =>
-    reply(env, EVENT.Error, "failure", {
+    const sessionID = payloadSessionID(env);
+    return sessionID === undefined ? frame : { ...frame, sessionID };
+  };
+  const errorFrame = (env: Envelope, message: string): UnifiedEnvelope<ErrorDetail> => {
+    const frame = reply(env, EVENT.Error, "failure", {
       reason: "capability.error",
       message,
       context: `capability ${env.type} failed`,
+      requestID: env.id ?? "",
     });
+    const sessionID = payloadSessionID(env);
+    return sessionID === undefined ? frame : { ...frame, sessionID };
+  };
 
   return [
     // oc.session.get → get.session_info (single session)
@@ -837,7 +858,7 @@ export class EyeManager {
         try {
           result = await cap.invoke(this.makeContext(capabilityName), input);
         } catch (err) {
-          result = { status: "error", error: errorMessage(err) };
+          result = capabilityError(errorMessage(err));
         }
         this.debugEmit({
           event: debugEventFor(result.status),
@@ -855,7 +876,7 @@ export class EyeManager {
       kind: capabilityName,
       detail: "no such capability",
     });
-    return { status: "unsupported", reason: `unknown capability: ${capabilityName}` };
+    return capabilityUnsupported(`unknown capability: ${capabilityName}`);
   }
 
   /** Emit a sanitized debug event (spec §三 debug; Debug.md §4). Opt-in; no-op
@@ -1045,7 +1066,7 @@ export class EyeManager {
     try {
       result = await route.invoke(this.makeContext(route.capabilityName), input);
     } catch (err) {
-      result = { status: "error", error: errorMessage(err) };
+      result = capabilityError(errorMessage(err));
     }
     const durationMs = this.nowMs() - started;
 

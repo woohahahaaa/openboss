@@ -3,6 +3,7 @@
 // API to abort or stop a running Codex session, so there is no real channel
 // to deliver the stop command (Architecture.md §5: never fake success).
 
+import { capabilityUnsupported } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -21,8 +22,5 @@ export async function sendAbort(
   _ctx: CapabilityContext,
   _input: SendAbortInput,
 ): Promise<ActionResult<SendAbortValue>> {
-  return {
-    status: "unsupported",
-    reason: "chatgpt: no control-plane API to abort or stop a Codex session",
-  };
+  return capabilityUnsupported("chatgpt: no control-plane API to abort or stop a Codex session");
 }

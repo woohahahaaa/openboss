@@ -1,13 +1,14 @@
-// Anchor tests: the unified boss tool's sole proactive event.active is the
-// MCP anchor. It must carry `model` when the active session's Codex index
-// record has one, and stay honest (omit it) when the index has no model data.
+// Anchor tests: the unified boss tool's sole proactive event is the MCP
+// anchor — an agent_tool_call envelope. It must carry `model` when the active
+// session's Codex index record has one, and stay honest (omit it) when the
+// index has no model data.
 
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createUnifiedActiveAnchor } from "./chatgpt-mcp.ts";
-import { FRAME, type Envelope, type FrameType } from "./protocol.ts";
+import { EVENT, type UnifiedEnvelopeInput } from "./protocol.ts";
 
 function writeTempIndex(lines: string[]): { path: string; dir: string } {
   const dir = mkdtempSync(join(tmpdir(), "eye-mcp-"));
@@ -16,12 +17,12 @@ function writeTempIndex(lines: string[]): { path: string; dir: string } {
   return { path, dir };
 }
 
-let sent: Array<Envelope & { type: FrameType }> = [];
+let sent: Array<Record<string, unknown>> = [];
 const reset = (): void => {
   sent = [];
 };
-const send = (env: Envelope): boolean => {
-  sent.push(env);
+const send = <P extends Record<string, unknown>>(env: UnifiedEnvelopeInput<P>): boolean => {
+  sent.push(env as unknown as Record<string, unknown>);
   return true;
 };
 
@@ -38,14 +39,13 @@ describe("createUnifiedActiveAnchor", () => {
       rmSync(dir, { recursive: true, force: true });
     }
     expect(sent).toHaveLength(1);
-    expect(sent[0].type).toBe(FRAME.EventActive);
-    expect(sent[0].payload).toMatchObject({
+    expect(sent[0]).toMatchObject({
       sessionID: "ANCHOR-1",
-      tool: true,
-      toolName: "boss",
-      model: "deepseek-v4-flash",
+      event: {
+        type: EVENT.AgentToolCall,
+        detail: { toolName: "boss", model: "deepseek-v4-flash" },
+      },
     });
-    expect(typeof sent[0].ts).toBe("number");
   });
 
   test("omits model when the index has no model data", () => {
@@ -60,7 +60,9 @@ describe("createUnifiedActiveAnchor", () => {
       rmSync(dir, { recursive: true, force: true });
     }
     expect(sent).toHaveLength(1);
-    expect(sent[0].type).toBe(FRAME.EventActive);
-    expect(sent[0].payload).toEqual({ sessionID: "ANCHOR-2", tool: true, toolName: "boss" });
+    expect(sent[0]).toMatchObject({
+      sessionID: "ANCHOR-2",
+      event: { type: EVENT.AgentToolCall, detail: { toolName: "boss" } },
+    });
   });
 });

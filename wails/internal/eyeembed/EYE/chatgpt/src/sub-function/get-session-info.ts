@@ -6,6 +6,7 @@
 // (Architecture.md §5): never fake a busy map we cannot observe.
 
 import { getChatGPTHostContext } from "../chatgpt-context.js";
+import { capabilityError, capabilityUnsupported } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -27,10 +28,7 @@ export async function getSessionInfo(
   const { adapter } = getChatGPTHostContext();
   try {
     if (input.status === true) {
-      return {
-        status: "unsupported",
-        reason: "chatgpt: no session status/busy map API (Codex exposes no status endpoint)",
-      };
+      return capabilityUnsupported("chatgpt: no session status/busy map API (Codex exposes no status endpoint)");
     }
     if (input.sessionID !== undefined) {
       const session = await adapter.getSession(input.sessionID);
@@ -39,7 +37,7 @@ export async function getSessionInfo(
     const sessions = await adapter.listSessions();
     return { status: "ok", value: { sessions } };
   } catch (err) {
-    return { status: "error", error: errorMessage(err) };
+    return capabilityError(errorMessage(err));
   }
 }
 

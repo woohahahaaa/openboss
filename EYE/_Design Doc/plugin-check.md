@@ -16,8 +16,8 @@ plugincheck 是**检查器**，不是修复器。它发现漂移时不自动覆�
 
 | # | 不变量 | 含义 | 违反时的修复方式 |
 | --- | --- | --- | --- |
-| 1 | **sub-function 同名** | 包内 `sub-function/` 目录的文件集合必须恰好等于 `_source/sub-function/` 的固定清单（六个固定能力文件，外加共享的 `contract.ts`）。不允许缺文件、不允许额外文件、不允许改名 | 缺：按固定名补齐实现；多：删除或移走；改名：改回固定名 |
-| 2 | **共享模块一致** | 包内 `manager.ts`、`protocol.ts`、`sub-function/contract.ts`、`manifest/manifest-schema.ts`、`manifest/compose-manifest.ts` 必须与 `_source/` 对应文件**逐字节相同** | 在 `_source/` 修改后 `bun run scripts/sync-source.ts` 同步，绝不手改包内副本 |
+| 1 | **sub-function 同名** | 包内 `sub-function/` 目录的文件集合必须恰好等于 `_source/sub-function/` 的固定清单（八个固定能力文件，外加共享的 `contract.ts`、`errors.ts`、`agents-md.ts`、`agent-md-path.ts`）。不允许缺文件、不允许额外文件、不允许改名 | 缺：按固定名补齐实现；多：删除或移走；改名：改回固定名 |
+| 2 | **共享模块一致** | 包内 `manager.ts`、`protocol.ts`、`session-lifecycle.ts`、`identity-instance.ts`、`tools/boss-stop.ts`、`tools/boss-progress.ts`、`sub-function/contract.ts`、`sub-function/errors.ts`、`sub-function/agents-md.ts`、`manifest/manifest-schema.ts`、`manifest/compose-manifest.ts`、`pairing/by-host.ts`、`pairing/by-pid.ts` 必须与 `_source/` 对应文件**逐字节相同** | 在 `_source/` 修改后 `bun run scripts/sync-source.ts` 同步，绝不手改包内副本 |
 | 3 | **manifest 取自 source** | 包内 `manifest.json` 必须等于「共享 base + 该 Agent 覆盖」组合出的结果；且共享字段（`version`、`pluginDir`）只能由 `_source` 定义 | 增删改字段一律改 manifest 源（`_source/manifest/manifest-source.ts` 的共享部分，或宿主 manifest-source.ts 的 Agent 部分），重新 `bun run build` 生成 |
 
 ### 2.1 sub-function 固定清单（不变量 1）
@@ -26,14 +26,16 @@ plugincheck 是**检查器**，不是修复器。它发现漂移时不自动覆�
 
 ```text
 get-session-info.ts
+get-session-message.ts
 get-user-message.ts
 get-agent-message.ts
-send-prompt.ts
-send-reminder.ts
+send-message.ts
 send-abort.ts
+set-agent-md.ts
+check-agent-md.ts
 ```
 
-另允许 `contract.ts`（共享，由不变量 2 管）。宿主实现同名同形：导出 `capability`（含 `name`/`event`/`file`）与具名执行函数（ctx-first 签名），不支持的能力返回稳定的 `unsupported` 结果。
+另允许 `contract.ts`、`errors.ts`、`agents-md.ts`、`agent-md-path.ts`（共享/宿主配置文件，由不变量 2 管理的除外）。宿主实现同名同形：导出 `capability`（含 `name`/`event`/`file`）与具名执行函数（ctx-first 签名），不支持的能力返回稳定的 `unsupported` 结果。
 
 ### 2.2 共享模块清单（不变量 2）
 
@@ -42,9 +44,17 @@ send-abort.ts
 ```text
 manager.ts
 protocol.ts
+session-lifecycle.ts
+identity-instance.ts
+tools/boss-stop.ts
+tools/boss-progress.ts
 sub-function/contract.ts
+sub-function/errors.ts
+sub-function/agents-md.ts
 manifest/manifest-schema.ts
 manifest/compose-manifest.ts
+pairing/by-host.ts
+pairing/by-pid.ts
 ```
 
 注意 `manifest/manifest-source.ts` **不在**清单里——它是宿主文件，由每个 Agent 自己维护（见 §5）。
@@ -110,7 +120,7 @@ plugincheck 通过各包 `package.json` 的 scripts 统一接入，因此每次�
 | `manager.ts` / `protocol.ts` / `sub-function/contract.ts` / `manifest/manifest-schema.ts` / `manifest/compose-manifest.ts` | 共享 | `sync-source.ts` 从 `_source/` 拷贝，不得手改 |
 | `src/manifest/manifest-source.ts` | 宿主 | 手写：`baseManifestSource`（共享字段必须与 `_source` 一致 + 自身 `homeCandidates`）与 `agentManifestOverrides` |
 | `src/version.ts` | 宿主 | 手写：`EYE_VERSION`（manifest 版本 pin 与安装检测正则都指向它） |
-| `src/sub-function/` 六个实现文件 | 宿主 | 手写：固定名、固定形状；能力不支持时返回稳定 `unsupported` |
+| `src/sub-function/` 八个实现文件 | 宿主 | 手写：固定名、固定形状；能力不支持时返回稳定 `unsupported` |
 | `src/openboss-EYE.ts`、事件转换、适配器、tools | 宿主 | 手写：唯一的宿主差异位置 |
 
 ## 6. 新宿主接入步骤
@@ -129,12 +139,12 @@ plugincheck 通过各包 `package.json` 的 scripts 统一接入，因此每次�
 
 ## 7. 与 sync-source.ts 的维护约定
 
-`SYNCED_FILES`（plugincheck 内部清单）与各包 `scripts/sync-source.ts` 的拷贝清单必须保持一致，两者任一新增/移除共享文件时同步修改。`FIXED_SUB_FUNCTIONS` 与 `EYE/_Design Doc/Architecture.md` §2 的六个固定文件名一致，改名必须同步两处。
+`SYNCED_FILES`（plugincheck 内部清单）与各包 `scripts/sync-source.ts` 的拷贝清单必须保持一致，两者任一新增/移除共享文件时同步修改。`FIXED_SUB_FUNCTIONS` 与 `EYE/_Design Doc/Architecture.md` §2 的八个固定文件名一致，改名必须同步两处。
 
 ## 8. 判定输出示例
 
 ```text
-[ok]   sub-function parity: expected get-session-info.ts, ... (source has 7 files)
+[ok]   sub-function parity: expected get-session-info.ts, ... (source has 12 files)
 [FAIL] sync: manager.ts identical to _source — differs from _source (hand-edit? fix in _source, then re-sync)
 [FAIL] manifest: manifest.json matches the composed source manifest — diff: .detect.versionRegex "x" vs "y" — change fields in the manifest sources, never manifest.json
 [FAIL] manifest: shared fields match _source — host base has version=0.2.0 — change shared fields in _source/manifest/manifest-source.ts only

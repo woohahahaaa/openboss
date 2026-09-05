@@ -469,7 +469,7 @@ describe("EyeManager capability route()", () => {
   test("capabilities without a real backend return stable unsupported results", async () => {
     const h = makeHarness();
     h.manager.start();
-    for (const name of ["get.user_message", "get.agent_message", "send.abort"]) {
+    for (const name of ["get.user_message", "get.agent_message", "get.session_message", "send.abort"]) {
       const result = await h.manager.route(name, { sessionID: "S1" });
       expect(result.status).toBe("unsupported");
       expect(result).toEqual({ status: "unsupported", reason: expect.any(String) });

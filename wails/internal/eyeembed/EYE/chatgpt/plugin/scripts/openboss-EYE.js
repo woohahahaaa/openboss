@@ -827,6 +827,25 @@ function asRecord(v) {
   return v;
 }
 
+// src/sub-function/errors.ts
+function capabilityUnsupported(reason) {
+  return { status: "unsupported", reason };
+}
+function capabilityError(message) {
+  return { status: "error", error: message };
+}
+
+// src/unsupported-intercepts.ts
+function observeUserCommand() {
+  return capabilityUnsupported("chatgpt: hook only parses /boss shortcuts, no non-boss command interception");
+}
+function observeSessionIdle() {
+  return capabilityUnsupported("chatgpt: no idle signal source");
+}
+function observeSessionAbort() {
+  return capabilityUnsupported("chatgpt: no abort channel");
+}
+
 // src/host.ts
 import { execFile as execFile2 } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -1107,10 +1126,7 @@ async function getSessionInfo(_ctx, input) {
   const { adapter } = getChatGPTHostContext();
   try {
     if (input.status === true) {
-      return {
-        status: "unsupported",
-        reason: "chatgpt: no session status/busy map API (Codex exposes no status endpoint)"
-      };
+      return capabilityUnsupported("chatgpt: no session status/busy map API (Codex exposes no status endpoint)");
     }
     if (input.sessionID !== undefined) {
       const session = await adapter.getSession(input.sessionID);
@@ -1119,41 +1135,45 @@ async function getSessionInfo(_ctx, input) {
     const sessions = await adapter.listSessions();
     return { status: "ok", value: { sessions } };
   } catch (err) {
-    return { status: "error", error: errorMessage(err) };
+    return capabilityError(errorMessage(err));
   }
 }
 function errorMessage(err) {
   return err instanceof Error ? err.message : String(err);
 }
 
-// src/sub-function/get-user-message.ts
+// src/sub-function/get-session-message.ts
 var capability2 = {
+  name: "get.session_message",
+  event: "get.session_message",
+  file: "get-session-message.ts"
+};
+async function getSessionMessage(_ctx, _input) {
+  return capabilityUnsupported("chatgpt: session lifecycle events arrive via the separate hook-forwarder process, not the MCP eye — no in-process interception to archive");
+}
+
+// src/sub-function/get-user-message.ts
+var capability3 = {
   name: "get.user_message",
   event: "get.user_message",
   file: "get-user-message.ts"
 };
 async function getUserMessage(_ctx, _input) {
-  return {
-    status: "unsupported",
-    reason: "chatgpt: no message-reading API (transcripts live in app-private storage; only the conversation index is readable)"
-  };
+  return capabilityUnsupported("chatgpt: no message-reading API (transcripts live in app-private storage; only the conversation index is readable)");
 }
 
 // src/sub-function/get-agent-message.ts
-var capability3 = {
+var capability4 = {
   name: "get.agent_message",
   event: "get.agent_message",
   file: "get-agent-message.ts"
 };
 async function getAgentMessage(_ctx, _input) {
-  return {
-    status: "unsupported",
-    reason: "chatgpt: no message-reading API (transcripts live in app-private storage; only the conversation index is readable)"
-  };
+  return capabilityUnsupported("chatgpt: no message-reading API (transcripts live in app-private storage; only the conversation index is readable)");
 }
 
 // src/sub-function/send-message.ts
-var capability4 = {
+var capability5 = {
   name: "send.message",
   event: "send.message",
   file: "send-message.ts"
@@ -1170,10 +1190,10 @@ async function sendMessage(_ctx, input) {
         await adapter.notify("OpenBoss 提醒", input.content);
         return { status: "ok", value: { accepted: true } };
       } catch (notifyErr) {
-        return { status: "error", error: `${errorMessage2(err)}；通知投递也失败：${errorMessage2(notifyErr)}` };
+        return capabilityError(`${errorMessage2(err)}；通知投递也失败：${errorMessage2(notifyErr)}`);
       }
     }
-    return { status: "error", error: errorMessage2(err) };
+    return capabilityError(errorMessage2(err));
   }
 }
 function errorMessage2(err) {
@@ -1181,16 +1201,13 @@ function errorMessage2(err) {
 }
 
 // src/sub-function/send-abort.ts
-var capability5 = {
+var capability6 = {
   name: "send.abort",
   event: "send.abort",
   file: "send-abort.ts"
 };
 async function sendAbort(_ctx, _input) {
-  return {
-    status: "unsupported",
-    reason: "chatgpt: no control-plane API to abort or stop a Codex session"
-  };
+  return capabilityUnsupported("chatgpt: no control-plane API to abort or stop a Codex session");
 }
 
 // src/sub-function/set-agent-md.ts
@@ -1270,7 +1287,7 @@ function agentMdPath() {
 }
 
 // src/sub-function/set-agent-md.ts
-var capability6 = {
+var capability7 = {
   name: "set.agent_md",
   event: "set.agent_md",
   file: "set-agent-md.ts"
@@ -1294,7 +1311,7 @@ async function setAgentMd(_ctx, input) {
     writeFileSync3(target, out, "utf8");
     return { status: "ok", value: { path: target, written: true, replaced } };
   } catch (err) {
-    return { status: "error", error: errorMessage3(err) };
+    return capabilityError(errorMessage3(err));
   }
 }
 function errorMessage3(err) {
@@ -1303,7 +1320,7 @@ function errorMessage3(err) {
 
 // src/sub-function/check-agent-md.ts
 import { readFileSync as readFileSync5 } from "node:fs";
-var capability7 = {
+var capability8 = {
   name: "check.agent_md",
   event: "check.agent_md",
   file: "check-agent-md.ts"
@@ -1341,7 +1358,7 @@ async function checkAgentMd(_ctx, _input) {
       value: { path: target, missing: false, hash: agentMdHash(body), content: text }
     };
   } catch (err) {
-    return { status: "error", error: errorMessage4(err) };
+    return capabilityError(errorMessage4(err));
   }
 }
 function errorMessage4(err) {
@@ -1371,12 +1388,13 @@ function entry(descriptor, invoke) {
 }
 var CAPABILITIES = [
   entry(capability, getSessionInfo),
-  entry(capability2, getUserMessage),
-  entry(capability3, getAgentMessage),
-  entry(capability4, sendMessage),
-  entry(capability5, sendAbort),
-  entry(capability6, setAgentMd),
-  entry(capability7, checkAgentMd)
+  entry(capability2, getSessionMessage),
+  entry(capability3, getUserMessage),
+  entry(capability4, getAgentMessage),
+  entry(capability5, sendMessage),
+  entry(capability6, sendAbort),
+  entry(capability7, setAgentMd),
+  entry(capability8, checkAgentMd)
 ];
 function wireRoute(route) {
   return {
@@ -1408,16 +1426,30 @@ function buildWireRoutes(identity, nowSec) {
     agentType: identity.agent,
     event: { type, status, detail }
   });
-  const unsupportedFrame = (env, reason) => reply(env, EVENT.Error, "failure", {
-    reason: "capability.unsupported",
-    message: reason,
-    context: `capability ${env.type} is not supported by this host`
-  });
-  const errorFrame = (env, message) => reply(env, EVENT.Error, "failure", {
-    reason: "capability.error",
-    message,
-    context: `capability ${env.type} failed`
-  });
+  const payloadSessionID = (env) => {
+    const sid = env.payload?.sessionID;
+    return typeof sid === "string" && sid.length > 0 ? sid : undefined;
+  };
+  const unsupportedFrame = (env, reason) => {
+    const frame = reply(env, EVENT.Error, "failure", {
+      reason: "capability.unsupported",
+      message: reason,
+      context: `capability ${env.type} is not supported by this host`,
+      requestID: env.id ?? ""
+    });
+    const sessionID = payloadSessionID(env);
+    return sessionID === undefined ? frame : { ...frame, sessionID };
+  };
+  const errorFrame = (env, message) => {
+    const frame = reply(env, EVENT.Error, "failure", {
+      reason: "capability.error",
+      message,
+      context: `capability ${env.type} failed`,
+      requestID: env.id ?? ""
+    });
+    const sessionID = payloadSessionID(env);
+    return sessionID === undefined ? frame : { ...frame, sessionID };
+  };
   return [
     wireRoute({
       frame: FRAME.OCSessionGet,
@@ -1460,7 +1492,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.OCAbort,
-      capabilityName: capability5.name,
+      capabilityName: capability6.name,
       toInput: (env) => {
         const p = env.payload;
         return { sessionID: p.sessionID };
@@ -1478,7 +1510,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.SendMessage,
-      capabilityName: capability4.name,
+      capabilityName: capability5.name,
       toInput: (env) => {
         const p = env.payload;
         return {
@@ -1505,7 +1537,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.Abort,
-      capabilityName: capability5.name,
+      capabilityName: capability6.name,
       toInput: (env) => {
         const p = env.payload;
         return { sessionID: p.sessionID };
@@ -1524,7 +1556,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.AgentMdSet,
-      capabilityName: capability6.name,
+      capabilityName: capability7.name,
       toInput: (env) => {
         const p = env.payload;
         return { content: p.content, taskID: p.taskID };
@@ -1546,7 +1578,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.AgentMdCheck,
-      capabilityName: capability7.name,
+      capabilityName: capability8.name,
       toInput: (_env) => ({}),
       invoke: (ctx, input) => checkAgentMd(ctx, input),
       validate: validateCheckAgentMdValue,
@@ -1832,7 +1864,7 @@ class EyeManager {
         try {
           result = await cap.invoke(this.makeContext(capabilityName), input);
         } catch (err) {
-          result = { status: "error", error: errorMessage5(err) };
+          result = capabilityError(errorMessage5(err));
         }
         this.debugEmit({
           event: debugEventFor(result.status),
@@ -1850,7 +1882,7 @@ class EyeManager {
       kind: capabilityName,
       detail: "no such capability"
     });
-    return { status: "unsupported", reason: `unknown capability: ${capabilityName}` };
+    return capabilityUnsupported(`unknown capability: ${capabilityName}`);
   }
   debugInfo(info) {
     if (!this.debugEnabled)
@@ -1958,7 +1990,7 @@ class EyeManager {
         if (policy !== "execute") {
           this.debugEmit({
             event: "capability.skipped",
-            kind: capability4.name,
+            kind: capability5.name,
             sessionID: p.sessionID,
             requestID: env.id ?? p.taskID,
             detail: `reminder dropped (${policy})`
@@ -2006,7 +2038,7 @@ class EyeManager {
     try {
       result = await route.invoke(this.makeContext(route.capabilityName), input);
     } catch (err) {
-      result = { status: "error", error: errorMessage5(err) };
+      result = capabilityError(errorMessage5(err));
     }
     const durationMs = this.nowMs() - started;
     let response;
@@ -2056,9 +2088,6 @@ class EyeManager {
   reminderPolicy(env) {
     const p = env.payload;
     const now = this.nowSec();
-    // Manual re-triggers (session-detail UI buttons) carry forceReminder: a
-    // human click is explicit intent and must reach the host even inside an
-    // already-open suppress window, so both drop gates are bypassed.
     if (p.extend?.forceReminder === true) {
       return "execute";
     }
@@ -2210,7 +2239,7 @@ function defaultTimers() {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.8";
+var EYE_VERSION = "0.1.10";
 
 // src/openboss-EYE.ts
 var AGENT_NAME = "chatgpt";
@@ -2314,6 +2343,40 @@ async function runMcp() {
   bag.add(() => mgr.stop("eye-dispose"));
   mgr.start();
   setChatGPTHostContext({ adapter: new SdkChatGPTAdapter });
+  const pendingReports = [
+    ["observe.user_command", observeUserCommand()],
+    ["observe.session_idle", observeSessionIdle()],
+    ["observe.session_abort", observeSessionAbort()]
+  ].filter(([, result]) => result.status === "unsupported");
+  if (pendingReports.length > 0) {
+    let attempts = 0;
+    const reportTimer = setInterval(() => {
+      attempts += 1;
+      for (let i = pendingReports.length - 1;i >= 0; i -= 1) {
+        const [kind, result] = pendingReports[i];
+        if (result.status !== "unsupported") {
+          pendingReports.splice(i, 1);
+          continue;
+        }
+        const sent = mgr.send({
+          event: {
+            type: EVENT.Debug,
+            detail: {
+              source: "sub-function:intercept",
+              event: "capability.unsupported",
+              kind,
+              detail: result.reason
+            }
+          }
+        });
+        if (sent)
+          pendingReports.splice(i, 1);
+      }
+      if (pendingReports.length === 0 || attempts >= 120)
+        clearInterval(reportTimer);
+    }, 500);
+    bag.add(() => clearInterval(reportTimer));
+  }
   process.once("SIGINT", () => {
     bag.dispose();
     process.exit(0);

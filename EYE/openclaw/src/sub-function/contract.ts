@@ -1,9 +1,9 @@
 // EYE capability contract — canonical _source copy (EYE/_Design Doc/Architecture.md §5).
 //
-// The manager imports this contract plus the SIX fixed sub-function files
+// The manager imports this contract plus the EIGHT fixed sub-function files
 // (Architecture.md §2, filenames and relative paths are fixed). Each file
 // exports a `capability` descriptor (name + diagnostic event per Debug.md §3)
-// and a typed `execute`. The canonical _source implementations of the six
+// and a typed `execute`. The canonical _source implementations of the
 // capabilities return the stable "unsupported" result with reason
 // "not implemented at source", so a host that never wired an implementation
 // cannot fake success (Architecture.md §5).

@@ -5,7 +5,11 @@
 //
 //   boss({ action: "stop" })                                        → boss_stop
 //   boss({ action: "progress", progressPercent?, remainingSeconds? }) → boss_progress
-//   boss({ action: "quiet", minutes })                              → boss
+//   boss({ action: "quiet", minutes })                              → boss_quiet
+//
+// Every dispatch sends ONE unified envelope (protocol.ts UnifiedEnvelope);
+// the manager stamps time/host/agentType. quiet and progress are fire-and-
+// forget; stop correlates via detail.requestID and waits for the Center ack.
 //
 // Argument handling is lenient by design: hosts like OpenCode present every
 // plugin-tool arg as REQUIRED in the model-facing schema (legacyJsonSchema
@@ -18,9 +22,9 @@
 // Each host package wraps this core into its own tool-registration shape; the
 // dispatch semantics live here, in one place. Synced to ./boss-unified.js.
 
-import { FRAME, type Envelope, type FrameType, type BossToolPayload, type BossProgressToolPayload } from "../protocol.js";
-import { executeBossStop, type StopSuppressor } from "./boss-stop.js";
-import { parseBossProgressArgs, buildBossProgressPayload, type BossProgressArgs } from "./boss-progress.js";
+import { EVENT, type ProgressDetail, type QuietDetail, type UnifiedEnvelopeInput } from "../protocol.js";
+import { executeBossStop, type StopSuppressor, type RequestFrame } from "./boss-stop.js";
+import { parseBossProgressArgs, buildBossProgressDetail, type BossProgressArgs } from "./boss-progress.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -121,12 +125,8 @@ function quietResult(rawMinutes: unknown): ParsedBossUnified {
  *  optional so hosts without a stop-ack path (chatgpt: no suppressor) or
  *  without an SSE stream (no anchor needed) still compile. */
 export interface BossUnifiedDeps {
-  send: <P>(env: Envelope<P>) => boolean;
-  request?: <P>(
-    env: Envelope<P> & { id: string },
-    responseType: FrameType,
-    timeoutMs?: number,
-  ) => Promise<Envelope>;
+  send: <D>(env: UnifiedEnvelopeInput<D>) => boolean;
+  request?: RequestFrame;
   suppressor?: StopSuppressor;
   /** ChatGPT-only: anchor the session in the activity sheet before the op
    *  (hosts with a real event stream never need this). */
@@ -170,20 +170,24 @@ export async function executeBossUnified(
     }
     if (parsed.kind === "quiet") {
       deps.anchor?.("boss");
-      const payload: BossToolPayload = { sessionID: sessionKey(deps), minutes: parsed.minutes };
-      deps.send<BossToolPayload>({ type: FRAME.ToolBoss, ts: Math.floor(Date.now() / 1000), payload });
+      const directory = deps.directory?.();
+      const detail: QuietDetail = {
+        minutes: parsed.minutes,
+        ...(directory !== undefined && directory.length > 0 ? { directory } : {}),
+      };
+      deps.send<QuietDetail>({
+        sessionID: sessionKey(deps),
+        event: { type: EVENT.BossQuiet, detail },
+      });
       return { ok: true, output: `boss: quiet threshold set to ${parsed.minutes}min` };
     }
     // progress
     deps.anchor?.("boss");
-    const payload = buildBossProgressPayload(
-      sessionKey(deps),
-      parsed.percent,
-      parsed.seconds,
-      deps.directory?.(),
-      deps.worktree?.(),
-    );
-    deps.send<BossProgressToolPayload>({ type: FRAME.ToolBossProgress, ts: Math.floor(Date.now() / 1000), payload });
+    const detail = buildBossProgressDetail(parsed.percent, parsed.seconds, deps.directory?.());
+    deps.send<ProgressDetail>({
+      sessionID: sessionKey(deps),
+      event: { type: EVENT.BossProgress, detail },
+    });
     if (parsed.percent === null && parsed.seconds === null) {
       return { ok: true, output: "boss: progress tracking skipped (quick project)" };
     }

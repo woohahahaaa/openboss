@@ -13,6 +13,7 @@
 // console when "send test message" fails.
 
 import { getChatGPTHostContext } from "../chatgpt-context.js";
+import { capabilityError } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -43,10 +44,10 @@ export async function sendMessage(
         await adapter.notify("OpenBoss 提醒", input.content);
         return { status: "ok", value: { accepted: true } };
       } catch (notifyErr) {
-        return { status: "error", error: `${errorMessage(err)}；通知投递也失败：${errorMessage(notifyErr)}` };
+        return capabilityError(`${errorMessage(err)}；通知投递也失败：${errorMessage(notifyErr)}`);
       }
     }
-    return { status: "error", error: errorMessage(err) };
+    return capabilityError(errorMessage(err));
   }
 }
 

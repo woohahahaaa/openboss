@@ -6,6 +6,7 @@
 // message is not mistaken for genuine user input.
 
 import { getOpenCodeHostContext } from "../opencode-context.js";
+import { capabilityError } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -49,7 +50,7 @@ export async function sendMessage(
     }
     return { status: "ok", value: { accepted: true } };
   } catch (err) {
-    return { status: "error", error: errorMessage(err) };
+    return capabilityError(errorMessage(err));
   }
 }
 

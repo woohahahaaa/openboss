@@ -13,14 +13,14 @@
 // design).
 
 import {
-  FRAME,
+  EVENT,
   type AbortEventPayload,
   type ActivePayload,
   type CommandPayload,
-  type Envelope,
   type IdleEventPayload,
   type StopPayload,
   type SystemNoticePayload,
+  type UnifiedEnvelopeInput,
   type WaitingDecisionPayload,
 } from "./protocol.js";
 import type { StopSuppressor } from "./stop-suppressor.js";
@@ -172,7 +172,7 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
     };
   }
 
-  // Assistant text/tool parts are activity.
+  // Assistant text/tool parts are activity (agent_text_output).
   if (type === "message.assistant" || (type === "message" && role === "assistant")) {
     return { kind: "active", payload: { sessionID: runID, ...(model !== undefined ? { model } : {}) } };
   }
@@ -229,27 +229,87 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
   return undefined;
 }
 
-/** Convenience: produce the FRAME.* envelope for one classified event. */
-export function envelopeFor(action: RunEventAction, directory: string, ts: number): Envelope | undefined {
+/** Convenience: produce the unified-envelope input (sessionID + event) for one
+ *  classified action. time/host/agentType are stamped by the manager. */
+export function envelopeFor(action: RunEventAction, directory: string): UnifiedEnvelopeInput | undefined {
   if (action.kind === "command") {
-    return { type: FRAME.EventCommand, ts, payload: { ...action.payload, directory } };
+    const p = action.payload;
+    return {
+      sessionID: p.sessionID,
+      event: {
+        type: EVENT.UserCommand,
+        detail: {
+          command: p.command,
+          ...(p.args !== undefined ? { args: p.args } : {}),
+          ...(p.ancestors !== undefined ? { ancestors: p.ancestors } : {}),
+          ...(directory !== "" ? { directory } : {}),
+        },
+      },
+    };
   }
   if (action.kind === "systemNotice") {
-    return { type: FRAME.EventSystemNotice, ts, payload: { ...action.payload, directory } };
+    const p = action.payload;
+    return {
+      sessionID: p.sessionID,
+      event: {
+        type: EVENT.SystemNotice,
+        detail: {
+          ...(p.notice !== undefined ? { notice: p.notice } : {}),
+          ...(directory !== "" ? { directory } : {}),
+        },
+      },
+    };
   }
   if (action.kind === "waitingDecision") {
-    return { type: FRAME.EventWaitingDecision, ts, payload: { ...action.payload, directory } };
+    const p = action.payload;
+    return {
+      sessionID: p.sessionID,
+      event: {
+        type: EVENT.WaitingDecision,
+        detail: {
+          decisionType: p.type === "question" ? "question" : "authorize",
+          skippable: p.skippable,
+          ...(directory !== "" ? { directory } : {}),
+        },
+      },
+    };
   }
   if (action.kind === "stop") {
-    return { type: FRAME.EventStop, ts, payload: { ...action.payload, directory } };
+    return { sessionID: action.payload.sessionID, event: { type: EVENT.SessionStop, detail: dirDetail(directory) } };
   }
   if (action.kind === "idle") {
-    return { type: FRAME.EventIdle, ts, payload: { ...action.payload, directory } };
+    return { sessionID: action.payload.sessionID, event: { type: EVENT.SessionIdle, detail: dirDetail(directory) } };
   }
   if (action.kind === "abort") {
-    return { type: FRAME.EventAbort, ts, payload: { ...action.payload, directory } };
+    return { sessionID: action.payload.sessionID, event: { type: EVENT.SessionAbort, detail: dirDetail(directory) } };
   }
-  return { type: FRAME.EventActive, ts, payload: { ...action.payload, directory } };
+  // active: user message → user_text_input, tool call → agent_tool_call,
+  // otherwise plain agent output → agent_text_output.
+  const p = action.payload;
+  if (p.user === true) {
+    return { sessionID: p.sessionID, event: { type: EVENT.UserTextInput, detail: activeDetail(p, directory) } };
+  }
+  if (p.tool === true) {
+    return {
+      sessionID: p.sessionID,
+      event: {
+        type: EVENT.AgentToolCall,
+        detail: { ...activeDetail(p, directory), ...(p.toolName !== undefined ? { toolName: p.toolName } : {}) },
+      },
+    };
+  }
+  return { sessionID: p.sessionID, event: { type: EVENT.AgentTextOutput, detail: activeDetail(p, directory) } };
+}
+
+function activeDetail(p: ActivePayload, directory: string): Record<string, unknown> {
+  return {
+    ...(p.model !== undefined ? { model: p.model } : {}),
+    ...(directory !== "" ? { directory } : {}),
+  };
+}
+
+function dirDetail(directory: string): Record<string, unknown> {
+  return directory !== "" ? { directory } : {};
 }
 
 // ---------------------------------------------------------------------------
@@ -374,8 +434,9 @@ function waitingStatusLabel(event: RawRunEvent): string | undefined {
 // Stream line handler (the plugin's handleStreamLine from index.ts)
 // ---------------------------------------------------------------------------
 
-/** The manager's emit surface — envelopes flow to Center. */
-export type StreamEmit = <P>(env: Envelope<P>) => boolean;
+/** The manager's emit surface — unified envelopes flow to Center (time/host/
+ *  agentType stamped by the manager). */
+export type StreamEmit = <P extends Record<string, unknown>>(env: UnifiedEnvelopeInput<P>) => boolean;
 
 export interface StreamLineContext {
   emit: StreamEmit;
@@ -395,7 +456,7 @@ export interface StreamLineContext {
   resolveSessionModel?: (sessionID: string) => Promise<string | undefined>;
 }
 
-/** Classify one raw SSE line and forward it as a standard event frame. The
+/** Classify one raw SSE line and forward it as a unified envelope input. The
  *  reminder echo is swallowed before classification; stop/idle/abort and
  *  /boss commands suppress the session so wrap-up events can't resurrect it. */
 export async function handleStreamLine(raw: string, ctx: StreamLineContext): Promise<void> {
@@ -423,7 +484,6 @@ export async function handleStreamLine(raw: string, ctx: StreamLineContext): Pro
     ctx.suppressor.clear(action.payload.sessionID);
   }
 
-  const ts = Math.floor(Date.now() / 1000);
   if (action.kind === "active") {
     if (ctx.resolveSessionName !== undefined) {
       // Every activity event carries the session title when the host knows one
@@ -439,6 +499,10 @@ export async function handleStreamLine(raw: string, ctx: StreamLineContext): Pro
       if (model !== undefined && model !== "") action.payload.model = model;
     }
   }
-  const env = envelopeFor(action, ctx.directory, ts);
-  if (env !== undefined) ctx.emit(env);
+  const env = envelopeFor(action, ctx.directory);
+  if (env === undefined) return;
+  if (action.kind === "active" && action.payload.sessionName !== undefined && action.payload.sessionName !== "") {
+    env.sessionName = action.payload.sessionName;
+  }
+  ctx.emit(env);
 }

@@ -12,6 +12,7 @@
 // testable translator; makeHookForwarder wires them to I/O.
 
 import { DEFAULT_SESSION_FILE, writeActiveSession } from "./chatgpt.js";
+import { EVENT, type AgentType, type EventTypeUnion, type UnifiedEnvelope } from "./protocol.js";
 
 /** One raw lifecycle-hook JSON object (Codex hook schema). */
 export interface CodexHookRecord {
@@ -93,22 +94,62 @@ export function parseCodexHook(raw: unknown): NormalizedCodexHook {
   };
 }
 
-/** The HTTP body posted to Center's /api/eye/hook?agent=<name>. */
-export function hookBody(hook: NormalizedCodexHook): Record<string, unknown> {
+/** The HTTP body posted to Center's /api/eye/hook?agent=<name>. Now the same
+ *  unified envelope as every other EYE → Center message (spec §五): agentType
+ *  is validated from the URL, host comes from the hook identity, and every
+ *  raw detail field (transcript_path/prompt/tool_input/...) is preserved in
+ *  event.detail. */
+export function hookBody(hook: NormalizedCodexHook, agent: string, opts?: { sessionName?: string; time?: number }): UnifiedEnvelope {
   return {
-    hook_event_name: hook.eventName,
-    session_id: hook.sessionID,
-    cwd: hook.cwd,
-    model: hook.model,
-    transcript_path: hook.transcriptPath,
-    prompt: hook.prompt,
-    tool_name: hook.toolName,
-    tool_input: hook.toolInput,
-    tool_response: hook.toolResponse,
-    source: hook.source,
-    reason: hook.reason,
+    time: opts?.time ?? Date.now(),
+    host: typeof hook.hookSource["hostID"] === "string" ? hook.hookSource["hostID"] : "",
+    agentType: agent as AgentType,
+    sessionID: hook.sessionID,
+    ...(opts?.sessionName !== undefined && opts.sessionName !== "" ? { sessionName: opts.sessionName } : {}),
+    event: {
+      type: hookEventTypeOf(hook.eventName),
+      detail: hookDetail(hook),
+    },
+  };
+}
+
+/** The preserved detail fields of one hook event (spec §五: everything rides
+ *  in detail untouched; cwd becomes directory, tool_name becomes toolName). */
+function hookDetail(hook: NormalizedCodexHook): Record<string, unknown> {
+  return {
+    ...(hook.cwd !== "" ? { directory: hook.cwd } : {}),
+    ...(hook.model !== "" ? { model: hook.model } : {}),
+    ...(hook.transcriptPath !== "" ? { transcript_path: hook.transcriptPath } : {}),
+    ...(hook.prompt !== "" ? { prompt: hook.prompt } : {}),
+    ...(hook.toolName !== "" ? { toolName: hook.toolName } : {}),
+    ...(hook.toolInput !== "" ? { tool_input: hook.toolInput } : {}),
+    ...(hook.toolResponse !== "" ? { tool_response: hook.toolResponse } : {}),
+    ...(hook.source !== "" ? { source: hook.source } : {}),
+    ...(hook.reason !== "" ? { reason: hook.reason } : {}),
     ...hook.hookSource,
   };
+}
+
+/** Spec §五 hook_event_name → unified event type mapping. */
+export function hookEventTypeOf(eventName: string): EventTypeUnion {
+  switch (eventName) {
+    case "UserPromptSubmit":
+      return EVENT.UserTextInput;
+    case "PreToolUse":
+    case "PostToolUse":
+    case "PostToolUseFailure":
+      return EVENT.AgentToolCall;
+    case "SessionStart":
+    case "Stop":
+    case "SubagentStop":
+      return EVENT.AgentTextOutput;
+    case "StopFailure":
+      return EVENT.Error;
+    case "SessionEnd":
+      return EVENT.SessionDeleted;
+    default:
+      return EVENT.AgentTextOutput;
+  }
 }
 
 /** The sheet semantics Center applies per hook event (app.go's switch). */
@@ -208,8 +249,7 @@ export function makeHookForwarder(opts: HookForwarderOptions): HookForwarder {
       const name = opts.resolveSessionName === undefined
         ? undefined
         : await opts.resolveSessionName(hook.sessionID);
-      const body = hookBody(hook);
-      if (name !== undefined && name !== "") body.session_name = name;
+      const body = hookBody(hook, agent, { sessionName: name });
 
       await doFetch(
         `http://127.0.0.1:${opts.port}/api/eye/hook?agent=${encodeURIComponent(agent)}`,

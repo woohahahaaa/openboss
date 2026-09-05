@@ -31,11 +31,13 @@ EYE 是 OpenBoss Agent 集成插件的名称。每个 Agent 宿主通过一个�
 
 ```text
 get-session-info.ts
+get-session-message.ts
 get-user-message.ts
 get-agent-message.ts
-send-prompt.ts
-send-reminder.ts
+send-message.ts
 send-abort.ts
+set-agent-md.ts
+check-agent-md.ts
 ```
 
 能力不完整的 Agent 仍应提供 manager 需要的固定文件；不支持的动作由对应文件返回明确的 `unsupported` 结果。提供同一能力时，文件名和相对路径必须相同，只有具体实现不同。若未来确实要在构建时移除某个动作，必须同步修改该 Agent 的 manager 构建入口，不能依赖缺失的静态 import。
@@ -105,14 +107,16 @@ Agent 原始事件 → openboss-EYE.ts → 可选 translator.ts → manager.ts �
 
 | 文件 | 含义 |
 | --- | --- |
-| `get-session-info.ts` | 获取会话信息 |
-| `get-user-message.ts` | 获取用户消息 |
-| `get-agent-message.ts` | 获取 Agent 消息 |
-| `send-prompt.ts` | 发送明确的普通任务或消息命令 |
-| `send-reminder.ts` | 发送 Center 发出的静默会话提醒 |
+| `get-session-info.ts` | 获取会话常规数据（会话/列表/状态） |
+| `get-session-message.ts` | session 侧生命周期事件（stop/idle/abort/deleted）的截取归档（subFunction 监控表 session 列） |
+| `get-user-message.ts` | 用户侧消息（用户输入文字/命令）的截取归档（subFunction 监控表 user 列） |
+| `get-agent-message.ts` | Agent 侧消息（输出文字/工具调用）的截取归档（subFunction 监控表 agent 列） |
+| `send-message.ts` | 向 Agent 注入消息（提醒/测试消息等，Center 主动发起） |
 | `send-abort.ts` | 发送停止会话的命令 |
+| `set-agent-md.ts` | 写入 AGENTS.md 指纹块 |
+| `check-agent-md.ts` | 校验 AGENTS.md 指纹块 |
 
-`send-prompt.ts` 和 `send-reminder.ts` 都向 Agent 发送文本，但语义不同。普通的 `send-prompt` 是明确的任务或消息命令。`send-reminder` 是 Center 发出的静默会话提醒，必须遵循提醒策略，例如计数器和冷却时间。`send-abort` 发送停止会话的命令。
+`get-user-message` / `get-agent-message` / `get-session-message` 是截取/归档型：事件由插件事件钩子截获后写入共享归档，execute 从归档读取返回，Center 不主动拉取。`send-message` / `send-abort` 是命令型：Center 主动发起。
 
 发送成功只表示 Agent 已接受或确认该命令，不表示下游任务已经全部完成。
 
@@ -121,12 +125,14 @@ Agent 原始事件 → openboss-EYE.ts → 可选 translator.ts → manager.ts �
 不同 Agent 支持的动作不完全相同。未来的 manager 使用明确的能力契约，调用固定文件后根据结果识别能力是否支持。能力示例包括：
 
 ```text
-session.get
-message.user.get
-message.agent.get
-prompt.send
-reminder.send
-session.abort
+get.session_info
+get.session_message
+get.user_message
+get.agent_message
+send.message
+send.abort
+set.agent_md
+check.agent_md
 ```
 
 不支持的动作必须返回带原因的稳定 `unsupported` 结果，不得假装成功、伪造数据或静默跳过，也不得把永久不支持与暂时断连混淆。
@@ -146,11 +152,13 @@ EYE/
     translator.ts
     sub-function/
       get-session-info.ts
+      get-session-message.ts
       get-user-message.ts
       get-agent-message.ts
-      send-prompt.ts
-      send-reminder.ts
+      send-message.ts
       send-abort.ts
+      set-agent-md.ts
+      check-agent-md.ts
     manifest/
       manifest-source.ts
       compose-manifest.ts

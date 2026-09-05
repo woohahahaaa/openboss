@@ -22,8 +22,9 @@ import { makeEventHook, makeReminderTracker } from "./events.js";
 import { makeStopSuppressor } from "./stop-suppressor.js";
 import { SdkOpenCodeAdapter, type OpenCodeAdapter } from "./opencode.js";
 import { setOpenCodeHostContext } from "./opencode-context.js";
+import { recordSessionEnvelope } from "./session-lifecycle.js";
 import { EyeManager, type EyeIdentity, type EyeSocket } from "./manager.js";
-import { FRAME, type Envelope } from "./protocol.js";
+import type { UnifiedEnvelopeInput } from "./protocol.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
 import { executeBossUnified, resolveToolGuide, entryDirOf } from "./tools/boss-unified.js";
@@ -32,8 +33,13 @@ import { EYE_VERSION } from "./version.js";
 
 const DEFAULT_CENTER_PORT = 18799;
 const PORT_FILE = join(homedir(), ".openboss", "port");
+/** Full ws:// Center URL written by the Courier remote connector. Missing or
+ *  unreadable → fall back to local port resolution. */
+const CENTER_URL_FILE = join(homedir(), ".openboss", "center-url");
 const TOKEN_FILE = join(homedir(), ".openboss", "center-token");
 const ENV_PORT = "OPENBOSS_PORT";
+/** Full ws:// Center URL (e.g. ws://host:port). Overrides everything. */
+const ENV_CENTER_URL = "OPENBOSS_CENTER_URL";
 /** Enable sanitized debug.info emission: OPENBOSS_EYE_DEBUG=1 */
 const ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 const AGENT_NAME = "opencode";
@@ -45,6 +51,7 @@ const ABILITIES = [
   "tools.boss",
   "oc.session.get",
   "oc.session.list",
+  "get.session_message",
   "oc.status.get",
   "oc.abort",
   "send.message",
@@ -73,17 +80,16 @@ interface OpenBossHooks {
   >;
 }
 
-/** Type for any envelope the plugin can send. Generic over payload shape. */
-type SendFrame = <P>(env: Envelope<P>) => boolean;
+/** Type for any envelope the plugin can send. Generic over detail shape. */
+type SendFrame = <D>(env: UnifiedEnvelopeInput<D>) => boolean;
 
 /** Default OpenCode plugin entry. OpenCode calls this once per workspace. */
 export default async function OpenBossEyePlugin(
   input: OpenBossPluginInput,
 ): Promise<OpenBossHooks> {
   const bag = new DisposeBag();
-  const port = await discoverPort();
   const authToken = readCenterToken();
-  const wsURL = `ws://127.0.0.1:${port}/eye`;
+  const wsURL = await resolveCenterURL();
   const registration = createEyeRegistrationIdentity(pairByHost());
   const identity: EyeIdentity = {
     eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
@@ -125,10 +131,14 @@ export default async function OpenBossEyePlugin(
   const reminderTracker = makeReminderTracker();
   setOpenCodeHostContext({ adapter: oc, reminderTracker });
 
-  const send: SendFrame = <P>(env: Envelope<P>) => manager.send<P>(env);
+  const sendInternal: SendFrame = <D>(env: UnifiedEnvelopeInput<D>) => manager.send<D>(env);
+  const send: SendFrame = <D>(env: UnifiedEnvelopeInput<D>) => {
+    recordSessionEnvelope(env);
+    return sendInternal(env);
+  };
   // Unified `boss` tool (single tool, action-dispatched) — merged from the
   // former boss / boss_stop / boss_progress trio so approval-gated hosts only
-  // need one user approval. Center frames are unchanged.
+  // need one user approval. Envelopes use the unified format.
   const guideDir = entryDirOf(import.meta.url);
   const bossTool = {
     description: resolveToolGuide(guideDir),
@@ -170,7 +180,7 @@ export default async function OpenBossEyePlugin(
     async execute(rawArgs: BossArgs, ctx: BossToolContext) {
       const result = await executeBossUnified(rawArgs, {
         send,
-        request: (env, responseType, timeoutMs) => manager.request(env, responseType, timeoutMs),
+        request: (env, options) => manager.request(env, options),
         suppressor,
         sessionID: () => ctx.sessionID,
         directory: () => ctx.directory,
@@ -257,6 +267,27 @@ async function discoverPort(): Promise<number> {
     // File missing or unreadable — fall through.
   }
   return DEFAULT_CENTER_PORT;
+}
+
+/** Resolve the wss:// Center URL to connect to, highest priority first:
+ *  1. OPENBOSS_CENTER_URL env (full ws:// address, used verbatim)
+ *  2. ~/.openboss/center-url file (full ws:// address written by Courier)
+ *  3. Local fallback: port from OPENBOSS_PORT env → ~/.openboss/port file →
+ *     DEFAULT_CENTER_PORT, built as ws://127.0.0.1:${port}/eye */
+async function resolveCenterURL(): Promise<string> {
+  const fromEnv = process.env[ENV_CENTER_URL];
+  if (fromEnv !== undefined && fromEnv.length > 0) {
+    return fromEnv;
+  }
+  try {
+    const raw = await readFile(CENTER_URL_FILE, "utf8");
+    const url = raw.trim();
+    if (url.length > 0) return url;
+  } catch {
+    // File missing or unreadable — fall through to local resolution.
+  }
+  const port = await discoverPort();
+  return `ws://127.0.0.1:${port}/eye`;
 }
 
 function parsePort(s: string): number | undefined {

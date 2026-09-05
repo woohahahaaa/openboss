@@ -81,6 +81,14 @@ export class FakeSocket implements EyeSocket {
     return this.allEnvelopes().filter((e) => e.type === type);
   }
 
+  /** Sent unified envelopes of the given event.type. */
+  ofEvent(type: string): Array<Record<string, unknown>> {
+    return this.allEnvelopes().filter((e) => {
+      const evt = e["event"];
+      return typeof evt === "object" && evt !== null && (evt as Record<string, unknown>)["type"] === type;
+    });
+  }
+
   private emit(type: keyof EyeSocketEventMap, ev: EyeSocketEvent): void {
     for (const l of this.listeners[type]) l(ev);
   }
