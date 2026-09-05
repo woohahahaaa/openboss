@@ -107,7 +107,7 @@ import (
 )
 
 // Version is the WOGO Center version, reported by `wogo version` and the menu.
-const Version = "0.28.0"
+const Version = "0.29.0"
 
 // eyeHookEnvelope is the decoded lifecycle-hook POST: the unified
 // EYE → Center envelope (20260904-0920-communication-update-unified-message-format
@@ -728,8 +728,34 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			name = detail.Str("session_name")
 		}
 		model := detail.Str("model")
+		toolName := detail.Str("toolName")
+		if toolName == "" {
+			toolName = detail.Str("tool_name")
+		}
 		record := func(action, d string) {
 			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, env.SessionID, action, d)
+		}
+		// 统一日志捕获：hook 走的是统一信封（20260904 unified-message-format
+		// §5），和连接事件同源同语义。此前只登记进旧 activitylog，统一 debug
+		// 日志（会话详情实时日志 + subFunction 监控表的数据源）看不到
+		// chatgpt 的 hook 事件。这里与 wsserver 的 captureInbound 对齐：按
+		// event.type 归类成 KindFrame + 对应 debuglog type 写入底账。
+		captureHookFrame := func() {
+			t, ok := hookDebugType(env.Event.Type)
+			if !ok {
+				return
+			}
+			dl.Append(debuglog.DebugEvent{
+				TS:        protocol.Now(),
+				Direction: debuglog.DirIn,
+				Kind:      debuglog.KindFrame,
+				Type:      t,
+				SessionID: env.SessionID,
+				Agent:     agent,
+				HostID:    hookHost,
+				Event:     env.Event.Type,
+				Detail:    hookDebugDetail(env.Event.Type, detail, toolName),
+			})
 		}
 		// A complete source identity binds only to its exact WebSocket eye.
 		// Legacy and unverified hooks retain directory/agent fallback behavior.
@@ -778,16 +804,15 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		// per unified-message-format §5: UserPromptSubmit → user_text_input,
 		// Pre/PostToolUse → agent_tool_call, SessionStart/Stop/SubagentStop →
 		// agent_text_output, StopFailure → error, SessionEnd → session_deleted).
-		toolName := detail.Str("toolName")
-		if toolName == "" {
-			toolName = detail.Str("tool_name")
-		}
 		switch env.Event.Type {
 		case protocol.EventUserTextInput:
+			captureHookFrame()
 			handleActive(protocol.ActivePayload{SessionID: env.SessionID, User: true, Model: model}, agent, sh, sessLog, dl, hookHost, cfg.ReminderLimit)
 		case protocol.EventAgentToolCall:
+			captureHookFrame()
 			handleActive(protocol.ActivePayload{SessionID: env.SessionID, Tool: true, ToolName: toolName}, agent, sh, sessLog, dl, hookHost, cfg.ReminderLimit)
 		case protocol.EventAgentTextOutput:
+			captureHookFrame()
 			// Proves the session is alive: the session started, the agent
 			// finished a reply, or a subagent wrapped up. None is a user
 			// message or a tool call, so the stopped/quiet semantics are
@@ -795,8 +820,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			sh.UpsertActiveForHost(agent, hookHost, env.SessionID, nil, now)
 			record(activitylog.ActionAgentOutputText, "Agent 输出文字")
 		case protocol.EventError:
+			captureHookFrame()
 			sh.MarkInactivityError(env.SessionID)
 		case protocol.EventSessionDeleted:
+			captureHookFrame()
 			sh.MarkArchived(env.SessionID)
 		default:
 			// Unknown lifecycle event: accept and ignore so eye scripts
@@ -1855,6 +1882,70 @@ func isBossTool(name string) bool {
 		}
 	}
 	return name != "" && bossToolNames[name]
+}
+
+// hookDebugType maps a hook-delivered unified event type to its unified
+// debug-log type (debuglog.go enum), so the session-view translate table
+// renders the familiar labels. Mirrors wsserver.inboundType for the
+// hook-reachable set.
+func hookDebugType(eventType string) (string, bool) {
+	switch eventType {
+	case protocol.EventUserTextInput:
+		return debuglog.TypeUserTextInput, true
+	case protocol.EventUserCommand:
+		return debuglog.TypeUserCommand, true
+	case protocol.EventAgentTextOutput:
+		return debuglog.TypeAgentTextOutput, true
+	case protocol.EventAgentToolCall:
+		return debuglog.TypeAgentToolCall, true
+	case protocol.EventSessionStop:
+		return debuglog.TypeSessionStop, true
+	case protocol.EventSessionIdle:
+		return debuglog.TypeSessionIdle, true
+	case protocol.EventSessionAbort:
+		return debuglog.TypeSessionAbort, true
+	case protocol.EventSessionDeleted:
+		return debuglog.TypeSessionDeleted, true
+	case protocol.EventError:
+		return debuglog.TypeError, true
+	default:
+		return "", false
+	}
+}
+
+// hookDebugDetail renders a short, bounded, semantic detail for a hook event,
+// matching the wording the WS debug-capture path uses.
+func hookDebugDetail(eventType string, detail protocol.Detail, toolName string) string {
+	switch eventType {
+	case protocol.EventUserTextInput:
+		return "用户输入文字"
+	case protocol.EventAgentTextOutput:
+		return "Agent 输出文字"
+	case protocol.EventAgentToolCall:
+		if toolName != "" {
+			return "调用工具 " + toolName
+		}
+		return "Agent 调用工具"
+	case protocol.EventError:
+		reason := detail.Str("reason")
+		if reason == "" {
+			reason = "hook 报错"
+		}
+		if message := detail.Str("message"); message != "" {
+			return reason + "：" + message
+		}
+		return reason
+	case protocol.EventSessionStop:
+		return "收到停止信号，会话已停止"
+	case protocol.EventSessionIdle:
+		return "会话进入空闲，等待用户输入"
+	case protocol.EventSessionAbort:
+		return "收到中止信号，会话已中止"
+	case protocol.EventSessionDeleted:
+		return "会话已删除"
+	default:
+		return ""
+	}
 }
 
 func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessLog *EventLog, decisions debuglog.DecisionRecorder, hostID string, reminderLimits ...int) {
