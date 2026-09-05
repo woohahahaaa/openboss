@@ -45,6 +45,7 @@ const sourceRoot = here; // canonical modules live directly in _source/
 const SYNCED_FILES: readonly string[] = [
   "manager.ts",
   "protocol.ts",
+  "session-lifecycle.ts",
   "sub-function/contract.ts",
   "sub-function/errors.ts",
   "sub-function/agents-md.ts",
@@ -56,6 +57,7 @@ const SYNCED_FILES: readonly string[] = [
 
 const FIXED_SUB_FUNCTIONS = [
   "get-session-info.ts",
+  "get-session-message.ts",
   "get-user-message.ts",
   "get-agent-message.ts",
   "send-message.ts",

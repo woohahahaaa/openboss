@@ -1142,8 +1142,18 @@ function errorMessage(err) {
   return err instanceof Error ? err.message : String(err);
 }
 
-// src/sub-function/get-user-message.ts
+// src/sub-function/get-session-message.ts
 var capability2 = {
+  name: "get.session_message",
+  event: "get.session_message",
+  file: "get-session-message.ts"
+};
+async function getSessionMessage(_ctx, _input) {
+  return capabilityUnsupported("chatgpt: session lifecycle events arrive via the separate hook-forwarder process, not the MCP eye — no in-process interception to archive");
+}
+
+// src/sub-function/get-user-message.ts
+var capability3 = {
   name: "get.user_message",
   event: "get.user_message",
   file: "get-user-message.ts"
@@ -1153,7 +1163,7 @@ async function getUserMessage(_ctx, _input) {
 }
 
 // src/sub-function/get-agent-message.ts
-var capability3 = {
+var capability4 = {
   name: "get.agent_message",
   event: "get.agent_message",
   file: "get-agent-message.ts"
@@ -1163,7 +1173,7 @@ async function getAgentMessage(_ctx, _input) {
 }
 
 // src/sub-function/send-message.ts
-var capability4 = {
+var capability5 = {
   name: "send.message",
   event: "send.message",
   file: "send-message.ts"
@@ -1191,7 +1201,7 @@ function errorMessage2(err) {
 }
 
 // src/sub-function/send-abort.ts
-var capability5 = {
+var capability6 = {
   name: "send.abort",
   event: "send.abort",
   file: "send-abort.ts"
@@ -1277,7 +1287,7 @@ function agentMdPath() {
 }
 
 // src/sub-function/set-agent-md.ts
-var capability6 = {
+var capability7 = {
   name: "set.agent_md",
   event: "set.agent_md",
   file: "set-agent-md.ts"
@@ -1310,7 +1320,7 @@ function errorMessage3(err) {
 
 // src/sub-function/check-agent-md.ts
 import { readFileSync as readFileSync5 } from "node:fs";
-var capability7 = {
+var capability8 = {
   name: "check.agent_md",
   event: "check.agent_md",
   file: "check-agent-md.ts"
@@ -1378,12 +1388,13 @@ function entry(descriptor, invoke) {
 }
 var CAPABILITIES = [
   entry(capability, getSessionInfo),
-  entry(capability2, getUserMessage),
-  entry(capability3, getAgentMessage),
-  entry(capability4, sendMessage),
-  entry(capability5, sendAbort),
-  entry(capability6, setAgentMd),
-  entry(capability7, checkAgentMd)
+  entry(capability2, getSessionMessage),
+  entry(capability3, getUserMessage),
+  entry(capability4, getAgentMessage),
+  entry(capability5, sendMessage),
+  entry(capability6, sendAbort),
+  entry(capability7, setAgentMd),
+  entry(capability8, checkAgentMd)
 ];
 function wireRoute(route) {
   return {
@@ -1481,7 +1492,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.OCAbort,
-      capabilityName: capability5.name,
+      capabilityName: capability6.name,
       toInput: (env) => {
         const p = env.payload;
         return { sessionID: p.sessionID };
@@ -1499,7 +1510,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.SendMessage,
-      capabilityName: capability4.name,
+      capabilityName: capability5.name,
       toInput: (env) => {
         const p = env.payload;
         return {
@@ -1526,7 +1537,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.Abort,
-      capabilityName: capability5.name,
+      capabilityName: capability6.name,
       toInput: (env) => {
         const p = env.payload;
         return { sessionID: p.sessionID };
@@ -1545,7 +1556,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.AgentMdSet,
-      capabilityName: capability6.name,
+      capabilityName: capability7.name,
       toInput: (env) => {
         const p = env.payload;
         return { content: p.content, taskID: p.taskID };
@@ -1567,7 +1578,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.AgentMdCheck,
-      capabilityName: capability7.name,
+      capabilityName: capability8.name,
       toInput: (_env) => ({}),
       invoke: (ctx, input) => checkAgentMd(ctx, input),
       validate: validateCheckAgentMdValue,
@@ -1979,7 +1990,7 @@ class EyeManager {
         if (policy !== "execute") {
           this.debugEmit({
             event: "capability.skipped",
-            kind: capability4.name,
+            kind: capability5.name,
             sessionID: p.sessionID,
             requestID: env.id ?? p.taskID,
             detail: `reminder dropped (${policy})`
@@ -2228,7 +2239,7 @@ function defaultTimers() {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.9";
+var EYE_VERSION = "0.1.10";
 
 // src/openboss-EYE.ts
 var AGENT_NAME = "chatgpt";

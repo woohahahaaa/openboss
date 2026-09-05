@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import { DisposeBag } from "./disposable.js";
 import { makeStopSuppressor } from "./stop-suppressor.js";
 import { makeReminderCorrelationTracker, handleStreamLine, type StreamLineContext } from "./events.js";
+import { recordSessionEnvelope } from "./session-lifecycle.js";
 import { loadOrCreateEyeInstanceID } from "./identity-instance.js";
 import { HttpWorkBuddyAdapter } from "./workbuddy.js";
 import { setWorkBuddyHostContext } from "./workbuddy-context.js";
@@ -64,6 +65,7 @@ const ABILITIES = [
   "tools.boss",
   "oc.session.get",
   "oc.session.list",
+  "get.session_message",
   "oc.status.get",
   "oc.abort",
   "send.message",
@@ -311,7 +313,7 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     return model;
   };
   const streamCtx: StreamLineContext = {
-    emit: (env) => manager.send(env),
+    emit: (env) => { recordSessionEnvelope(env); return manager.send(env); },
     suppressor,
     reminderTracker,
     directory,
@@ -457,7 +459,7 @@ const registration = createEyeRegistrationIdentity(pairByHost());
   // WebSocket and the MCP JSON-RPC channel; tool calls translate to
   // envelopes the manager pushes to Center.
   const server = startMcpServer({
-    send: (env) => manager.send(env),
+    send: (env) => { recordSessionEnvelope(env); return manager.send(env); },
     request: (env, options) => manager.request(env, options),
     sessionID,
     suppressor,

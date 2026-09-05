@@ -390,6 +390,41 @@ function makeStopSuppressor(_now = Date.now) {
   };
 }
 
+// src/session-lifecycle.ts
+var DEFAULT_CAP = 50;
+
+class SessionLifecycleTracker {
+  perSession = new Map;
+  cap;
+  constructor(cap = DEFAULT_CAP) {
+    this.cap = cap;
+  }
+  record(sessionID, type, ts) {
+    const list = this.perSession.get(sessionID) ?? [];
+    this.perSession.set(sessionID, [{ type, ts }, ...list].slice(0, this.cap));
+  }
+  snapshot(sessionID) {
+    return this.perSession.get(sessionID) ?? [];
+  }
+}
+var sessionLifecycle = new SessionLifecycleTracker;
+function recordSessionEnvelope(env) {
+  const type = env.event?.type;
+  const sessionID = env.sessionID;
+  if (sessionID === undefined)
+    return;
+  switch (type) {
+    case "session_stop":
+    case "session_idle":
+    case "session_abort":
+    case "session_deleted":
+      sessionLifecycle.record(sessionID, type, Date.now());
+      break;
+    default:
+      break;
+  }
+}
+
 // src/openclaw.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
 import { abortAgentHarnessRun } from "openclaw/plugin-sdk/agent-harness-runtime";
@@ -763,8 +798,21 @@ function errorMessage(err) {
   return err instanceof Error ? err.message : String(err);
 }
 
-// src/sub-function/get-user-message.ts
+// src/sub-function/get-session-message.ts
 var capability2 = {
+  name: "get.session_message",
+  event: "get.session_message",
+  file: "get-session-message.ts"
+};
+async function getSessionMessage(_ctx, input) {
+  return {
+    status: "ok",
+    value: { sessionID: input.sessionID, lifecycle: sessionLifecycle.snapshot(input.sessionID) }
+  };
+}
+
+// src/sub-function/get-user-message.ts
+var capability3 = {
   name: "get.user_message",
   event: "get.user_message",
   file: "get-user-message.ts"
@@ -774,7 +822,7 @@ async function getUserMessage(_ctx, _input) {
 }
 
 // src/sub-function/get-agent-message.ts
-var capability3 = {
+var capability4 = {
   name: "get.agent_message",
   event: "get.agent_message",
   file: "get-agent-message.ts"
@@ -785,7 +833,7 @@ async function getAgentMessage(_ctx, _input) {
 
 // src/sub-function/send-message.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
-var capability4 = {
+var capability5 = {
   name: "send.message",
   event: "send.message",
   file: "send-message.ts"
@@ -818,7 +866,7 @@ function errorMessage2(err) {
 }
 
 // src/sub-function/send-abort.ts
-var capability5 = {
+var capability6 = {
   name: "send.abort",
   event: "send.abort",
   file: "send-abort.ts"
@@ -913,7 +961,7 @@ function agentMdPath() {
 }
 
 // src/sub-function/set-agent-md.ts
-var capability6 = {
+var capability7 = {
   name: "set.agent_md",
   event: "set.agent_md",
   file: "set-agent-md.ts"
@@ -946,7 +994,7 @@ function errorMessage4(err) {
 
 // src/sub-function/check-agent-md.ts
 import { readFileSync as readFileSync3 } from "node:fs";
-var capability7 = {
+var capability8 = {
   name: "check.agent_md",
   event: "check.agent_md",
   file: "check-agent-md.ts"
@@ -1014,12 +1062,13 @@ function entry(descriptor, invoke) {
 }
 var CAPABILITIES = [
   entry(capability, getSessionInfo),
-  entry(capability2, getUserMessage),
-  entry(capability3, getAgentMessage),
-  entry(capability4, sendMessage),
-  entry(capability5, sendAbort),
-  entry(capability6, setAgentMd),
-  entry(capability7, checkAgentMd)
+  entry(capability2, getSessionMessage),
+  entry(capability3, getUserMessage),
+  entry(capability4, getAgentMessage),
+  entry(capability5, sendMessage),
+  entry(capability6, sendAbort),
+  entry(capability7, setAgentMd),
+  entry(capability8, checkAgentMd)
 ];
 function wireRoute(route) {
   return {
@@ -1117,7 +1166,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.OCAbort,
-      capabilityName: capability5.name,
+      capabilityName: capability6.name,
       toInput: (env) => {
         const p = env.payload;
         return { sessionID: p.sessionID };
@@ -1135,7 +1184,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.SendMessage,
-      capabilityName: capability4.name,
+      capabilityName: capability5.name,
       toInput: (env) => {
         const p = env.payload;
         return {
@@ -1162,7 +1211,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.Abort,
-      capabilityName: capability5.name,
+      capabilityName: capability6.name,
       toInput: (env) => {
         const p = env.payload;
         return { sessionID: p.sessionID };
@@ -1181,7 +1230,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.AgentMdSet,
-      capabilityName: capability6.name,
+      capabilityName: capability7.name,
       toInput: (env) => {
         const p = env.payload;
         return { content: p.content, taskID: p.taskID };
@@ -1203,7 +1252,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.AgentMdCheck,
-      capabilityName: capability7.name,
+      capabilityName: capability8.name,
       toInput: (_env) => ({}),
       invoke: (ctx, input) => checkAgentMd(ctx, input),
       validate: validateCheckAgentMdValue,
@@ -1615,7 +1664,7 @@ class EyeManager {
         if (policy !== "execute") {
           this.debugEmit({
             event: "capability.skipped",
-            kind: capability4.name,
+            kind: capability5.name,
             sessionID: p.sessionID,
             requestID: env.id ?? p.taskID,
             detail: `reminder dropped (${policy})`
@@ -2131,7 +2180,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.4";
+var EYE_VERSION = "0.1.5";
 
 // src/openboss-EYE.ts
 var DEFAULT_CENTER_PORT = 18799;
@@ -2146,6 +2195,7 @@ var ABILITIES = [
   "tools.boss",
   "oc.session.get",
   "oc.session.list",
+  "get.session_message",
   "oc.abort",
   "send.message"
 ];
@@ -2174,7 +2224,10 @@ var entry2 = definePluginEntry({
       throw new Error("openclaw-eye: failed to establish shared EYE manager");
     }
     const workspaceDir = api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api));
-    const send = (env) => manager.send(env);
+    const send = (env) => {
+      recordSessionEnvelope(env);
+      return manager.send(env);
+    };
     const request = (env, options) => manager.request(env, options);
     const suppressor = makeStopSuppressor();
     const adapter = new OpenClawRuntimeAdapter(api, workspaceDir);

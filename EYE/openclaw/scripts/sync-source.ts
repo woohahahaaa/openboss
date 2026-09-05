@@ -26,6 +26,7 @@ const target = join(packageRoot, "src");
 
 const FILES: ReadonlyArray<{ from: string; to: string }> = [
   { from: join(source, "manager.ts"), to: join(target, "manager.ts") },
+  { from: join(source, "session-lifecycle.ts"), to: join(target, "session-lifecycle.ts") },
   { from: join(source, "protocol.ts"), to: join(target, "protocol.ts") },
   { from: join(source, "sub-function", "contract.ts"), to: join(target, "sub-function", "contract.ts") },
   { from: join(source, "sub-function", "errors.ts"), to: join(target, "sub-function", "errors.ts") },

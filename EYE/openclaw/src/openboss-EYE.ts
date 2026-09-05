@@ -31,6 +31,7 @@ import { toolPluginMetadataSymbol, type ToolPluginMetadata } from "openclaw/plug
 import { DisposeBag } from "./disposable.js";
 import { makeEventHook, type HookCtx, type HookOrigin } from "./events.js";
 import { makeStopSuppressor } from "./stop-suppressor.js";
+import { recordSessionEnvelope } from "./session-lifecycle.js";
 import { OpenClawRuntimeAdapter, type OpenClawAdapter } from "./openclaw.js";
 import { setOpenClawHostContext } from "./openclaw-context.js";
 import { makeReminderCorrelationTracker, type ReminderCorrelationTracker } from "./reminder-correlation.js";
@@ -57,6 +58,7 @@ const ABILITIES = [
   "tools.boss",
   "oc.session.get",
   "oc.session.list",
+  "get.session_message",
   "oc.abort",
   "send.message",
 ] as const;
@@ -102,7 +104,7 @@ const entry: OpenClawPluginDefinition = definePluginEntry({
     }
 
     const workspaceDir = api.runtime.agent.resolveAgentWorkspaceDir(api.config, defaultAgentId(api));
-    const send: SendFrame = (env) => manager.send(env);
+    const send: SendFrame = (env) => { recordSessionEnvelope(env); return manager.send(env); };
     const request: RequestFrame = (env, options) =>
       manager.request(env, options);
 

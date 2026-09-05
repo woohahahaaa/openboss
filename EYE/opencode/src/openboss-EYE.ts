@@ -22,6 +22,7 @@ import { makeEventHook, makeReminderTracker } from "./events.js";
 import { makeStopSuppressor } from "./stop-suppressor.js";
 import { SdkOpenCodeAdapter, type OpenCodeAdapter } from "./opencode.js";
 import { setOpenCodeHostContext } from "./opencode-context.js";
+import { recordSessionEnvelope } from "./session-lifecycle.js";
 import { EyeManager, type EyeIdentity, type EyeSocket } from "./manager.js";
 import type { UnifiedEnvelopeInput } from "./protocol.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
@@ -50,6 +51,7 @@ const ABILITIES = [
   "tools.boss",
   "oc.session.get",
   "oc.session.list",
+  "get.session_message",
   "oc.status.get",
   "oc.abort",
   "send.message",
@@ -129,7 +131,11 @@ export default async function OpenBossEyePlugin(
   const reminderTracker = makeReminderTracker();
   setOpenCodeHostContext({ adapter: oc, reminderTracker });
 
-  const send: SendFrame = <D>(env: UnifiedEnvelopeInput<D>) => manager.send<D>(env);
+  const sendInternal: SendFrame = <D>(env: UnifiedEnvelopeInput<D>) => manager.send<D>(env);
+  const send: SendFrame = <D>(env: UnifiedEnvelopeInput<D>) => {
+    recordSessionEnvelope(env);
+    return sendInternal(env);
+  };
   // Unified `boss` tool (single tool, action-dispatched) — merged from the
   // former boss / boss_stop / boss_progress trio so approval-gated hosts only
   // need one user approval. Envelopes use the unified format.

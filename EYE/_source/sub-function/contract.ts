@@ -148,6 +148,33 @@ export interface SendMessageValue {
 }
 
 // ---------------------------------------------------------------------------
+// get-session-message.ts — capability "get.session_message" (session-side
+// interception archive)
+// ---------------------------------------------------------------------------
+
+/** Session-side lifecycle events this capability archives (the subFunction
+ *  监控表 session 列的事件来源): 主动停止(idle) / 被动停止(abort) / 停止(stop)
+ *  / 删除(deleted)。每个事件在插件进程内由事件钩子截取写入归档。 */
+export type SessionLifecycleType = "session_idle" | "session_abort" | "session_stop" | "session_deleted";
+
+export interface SessionLifecycleEvent {
+  /** One of SessionLifecycleType. */
+  type: SessionLifecycleType;
+  /** Epoch milliseconds when the event was intercepted. */
+  ts: number;
+}
+
+export interface GetSessionMessageInput {
+  sessionID: string;
+}
+
+export interface GetSessionMessageValue {
+  sessionID: string;
+  /** Most recent first. Never wired (see below) → empty. */
+  lifecycle: SessionLifecycleEvent[];
+}
+
+// ---------------------------------------------------------------------------
 // send-abort.ts — capability "send.abort" (stop command)
 // ---------------------------------------------------------------------------
 
@@ -325,5 +352,32 @@ export function validateSendAbortValue(v: SendAbortValue): string | undefined {
   const unexpected = onlyKeys(v, ["aborted"]);
   if (unexpected !== undefined) return unexpected;
   if (typeof v.aborted !== "boolean") return `aborted must be a boolean, got ${JSON.stringify(v.aborted)}`;
+  return undefined;
+}
+
+/** get.session_message owns sessionID + lifecycle — nothing else. */
+export function validateSessionMessageValue(v: GetSessionMessageValue): string | undefined {
+  if (!isRecord(v)) return "value is not an object";
+  const unexpected = onlyKeys(v, ["sessionID", "lifecycle"]);
+  if (unexpected !== undefined) return unexpected;
+  if (typeof v.sessionID !== "string" || v.sessionID.length === 0) return "sessionID is missing";
+  if (!Array.isArray(v.lifecycle)) return "lifecycle is not an array";
+  const ALLOWED: readonly SessionLifecycleType[] = [
+    "session_idle",
+    "session_abort",
+    "session_stop",
+    "session_deleted",
+  ];
+  for (const e of v.lifecycle) {
+    if (!isRecord(e)) return "lifecycle[] is not an object";
+    const keys = ["type", "ts"];
+    for (const k of Object.keys(e)) {
+      if (!keys.includes(k)) return `lifecycle[] unexpected field "${k}" (allowed: type, ts)`;
+    }
+    if (typeof e.ts !== "number") return "lifecycle[].ts must be a number";
+    if (!ALLOWED.includes(e.type as SessionLifecycleType)) {
+      return `lifecycle[].type must be one of ${ALLOWED.join(", ")}`;
+    }
+  }
   return undefined;
 }

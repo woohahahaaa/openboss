@@ -72,6 +72,7 @@ import {
   validateCheckAgentMdValue,
 } from "./sub-function/contract.js";
 import { capability as sessionInfoCap, getSessionInfo } from "./sub-function/get-session-info.js";
+import { capability as sessionMessageCap, getSessionMessage } from "./sub-function/get-session-message.js";
 import { capability as userMessageCap, getUserMessage } from "./sub-function/get-user-message.js";
 import { capability as agentMessageCap, getAgentMessage } from "./sub-function/get-agent-message.js";
 import { capability as messageCap, sendMessage } from "./sub-function/send-message.js";
@@ -227,9 +228,10 @@ function entry<In, Out>(
   };
 }
 
-/** The SEVEN fixed capabilities, in fixed order (Debug.md §3 / Architecture.md §2). */
+/** The EIGHT fixed capabilities, in fixed order (Debug.md §3 / Architecture.md §2). */
 const CAPABILITIES: readonly CapabilityEntry[] = [
   entry(sessionInfoCap, getSessionInfo),
+  entry(sessionMessageCap, getSessionMessage),
   entry(userMessageCap, getUserMessage),
   entry(agentMessageCap, getAgentMessage),
   entry(messageCap, sendMessage),
