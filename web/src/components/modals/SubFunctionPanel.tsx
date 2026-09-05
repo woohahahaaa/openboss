@@ -13,19 +13,20 @@ import { type SessionTestEntry } from '@/lib/api';
  * sessionLogAction）连同其现成的 detail 描述（如 "用户命令：boss 5"），
  * 前端只按现有 action/detail 标签归类展示。
  */
+
 type SubFunctionDef = {
     key: string;
     label: string;
     tooltip: string;
     match: (entry: SessionTestEntry) => boolean;
-    /** 新分组的第一个动作（除首个分组外）渲染组间分隔线。 */
-    groupStart?: boolean;
 };
 
 const USER_COMMAND_BOSS = /^用户命令：boss(\s|$)/;
 
 /**
- * 列顺序：用户侧（文字 / boss / 其他工具）→ Agent 侧（文字 / boss / 其他工具）。
+ * 列顺序：指定 6 列（用户侧 文字/boss/其他工具 → Agent 侧 文字/boss/其他
+ * 工具）排最前，其后按会话生命周期补齐：Agent 收尾（等待输入/中断/停止）
+ * → Center 监督闭环（超时检测 → 提醒/终止 → 回执）→ 链路健康（EYE 配对）。
  */
 const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
     {
@@ -36,7 +37,7 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
     },
     {
         key: 'user_boss',
-        label: '用户调用boss',
+        label: '用户调用boss工具',
         tooltip: '现有判断：收到 user_command 帧，命令为 /boss（设置静默阈值）→ 判定为用户调用 boss。',
         match: (e) => e.action === '用户输入命令' && USER_COMMAND_BOSS.test(e.detail ?? ''),
     },
@@ -49,13 +50,12 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
     {
         key: 'agent_text',
         label: 'Agent输出文字',
-        groupStart: true,
         tooltip: '现有判断：收到 agent_text_output 帧（event.active 纯活跃，非用户输入、非工具调用）→ 判定为 Agent 输出文字。',
         match: (e) => e.action === 'Agent 输出文字',
     },
     {
         key: 'agent_boss',
-        label: 'Agent调用boss',
+        label: 'Agent调用boss工具',
         tooltip: '现有判断：收到 boss / boss_stop / boss_progress 工具调用帧 → 判定为 Agent 调用 boss。',
         match: (e) =>
             e.action === '调用工具 boss' ||
@@ -68,6 +68,60 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
         tooltip: '现有判断：收到 agent_tool_call 帧（event.active 且 tool=true，工具为 boss 系列以外）→ 判定为 Agent 调用其他工具。',
         match: (e) => e.action === 'Agent 调用工具',
     },
+    {
+        key: 'session_idle',
+        label: 'session 主动停止',
+        tooltip: '现有判断：收到 event.idle 帧 —— Agent 本轮自己跑完、主动结束当前轮次并等待下一轮输入（不是被打断，也不是显式 stop）。',
+        match: (e) => e.action === 'Session 等待输入',
+    },
+    {
+        key: 'session_abort',
+        label: 'session 被动停止',
+        tooltip: '现有判断：收到 event.abort 帧 —— 原生中断，用户把 Agent 正在跑的一轮打断（会话本身未结束）。',
+        match: (e) => e.action === 'Session 被中断',
+    },
+    {
+        key: 'session_stop',
+        label: 'session 标记 boss stop',
+        tooltip: '现有判断：收到 session.stop 帧 —— 显式停止信号（单独的 "stop" 字样或 /boss stop），Center 把会话标记为停止。',
+        match: (e) => e.action === 'Session 停止',
+    },
+    {
+        key: 'timeout_no_activity',
+        label: '超时无动作检测',
+        tooltip: '现有判断：watchdog timeout_no_activity —— 发现 Session 超时无任何动作。',
+        match: (e) => e.action === '发现 Session 超时无动作',
+    },
+    {
+        key: 'send_remind',
+        label: 'Center 发送提醒',
+        tooltip: '现有判断：watchdog remind_sent —— Session 超过静默阈值后，Center 向 Eye 发送提醒。',
+        match: (e) => e.action === 'Center 向 Session 发送提醒请求',
+    },
+    {
+        key: 'remind_receipt',
+        label: 'Center收到提醒执行回执',
+        tooltip: '现有判断：send.message 成功回执 —— Eye 回报提醒已执行。',
+        match: (e) => e.action === 'Center 收到 Eye 提醒执行回执',
+    },
+    {
+        key: 'send_abort',
+        label: 'Center 发送终止',
+        tooltip: '现有判断：send.abort 命令或 watchdog remind_aborted —— Center 向 Eye 发送终止请求。',
+        match: (e) => e.action === 'Center 向 Session 发送终止请求',
+    },
+    {
+        key: 'abort_receipt',
+        label: 'Center收到终止执行回执',
+        tooltip: '现有判断：send.abort 成功回执 —— Eye 回报终止已执行。',
+        match: (e) => e.action === 'Center 收到 Eye 终止执行回执',
+    },
+    {
+        key: 'eye_pairing',
+        label: 'EYE 配对动态',
+        tooltip: '现有判断：paired_eye_* 事件 —— 专属 Eye 认领 / 切换 / 断联 / 防抖 / 重连 / 失活检测 / 接管 / 回放 / 命令路由 / 钩子认领。',
+        match: (e) => e.action.startsWith('专属 Eye'),
+    },
 ];
 
 /** Flash duration: the lit header/value fades back over 3 seconds. */
@@ -76,7 +130,7 @@ const FLASH_MS = 3000;
 function formatShortTime(ts: number): string {
     const d = new Date(ts);
     const pad = (n: number) => String(n).padStart(2, '0');
-    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}`;
 }
 
 export function SubFunctionPanel({ entries }: { entries: SessionTestEntry[] }) {
@@ -134,19 +188,18 @@ export function SubFunctionPanel({ entries }: { entries: SessionTestEntry[] }) {
         <div className="wg-subfunction">
             <div className="wg-subfunction-title">subFunction 动态</div>
             <div className="wg-subfunction-grid">
-                {SUB_FUNCTIONS.map((sub, idx) => {
+                {SUB_FUNCTIONS.map((sub) => {
                     const last = lastByAction.get(sub.key);
                     const nonce = flashes[sub.key];
                     const nonceKey = nonce ? `${sub.key}-${nonce}` : sub.key;
                     return (
                         <div
                             className="wg-subfunction-cell"
-                            key={sub.key}
-                            data-group-start={sub.groupStart && idx > 0 ? '' : undefined}
+                            key={nonceKey}
+                            data-flash={nonce !== undefined ? '' : undefined}
                         >
                             <div
                                 className="wg-subfunction-head"
-                                key={`head-${nonceKey}`}
                                 data-flash={nonce !== undefined ? '' : undefined}
                             >
                                 <span className="wg-subfunction-name">{sub.label}</span>
@@ -156,7 +209,6 @@ export function SubFunctionPanel({ entries }: { entries: SessionTestEntry[] }) {
                             </div>
                             <div
                                 className="wg-subfunction-value"
-                                key={`value-${nonceKey}`}
                                 data-flash={nonce !== undefined ? '' : undefined}
                             >
                                 {last ? formatShortTime(last.ts) : '—'}

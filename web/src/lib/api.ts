@@ -423,6 +423,20 @@ export async function abortSessionTest(sessionID: string): Promise<SessionTestRe
     return postSessionTestAction('/api/session/test/abort', { sessionID });
 }
 
+/** Which configured prompt a manual remind send carries. */
+export type SessionReminderKind = 'monitor' | 'progress';
+
+/**
+ * POST /api/session/test/remind — send the configured 监工提示语 / 进度汇报
+ * 提示语 (server-side rendered, like the automatic reminders) to the session.
+ */
+export async function sendSessionReminder(
+    sessionID: string,
+    kind: SessionReminderKind,
+): Promise<SessionTestResult> {
+    return postSessionTestAction('/api/session/test/remind', { sessionID, kind });
+}
+
 /** Shared POST for the session-test actions; 200 ⇒ ok, else surface the server message. */
 async function postSessionTestAction(
     url: string,

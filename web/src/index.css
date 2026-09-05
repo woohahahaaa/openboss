@@ -1489,16 +1489,24 @@
     white-space: nowrap;
 }
 
-/* Session detail: quiet threshold block — label row + full-width input row.
-   Inside the top control row it takes the space left of the divider.
+/* Session detail: field block — label row + full-width input row. Used by the
+   quiet-threshold block AND the test-message block so the two side-by-side
+   modules keep the same format (title on top, input+button row below).
+   Width split: quiet 2/5, test-message 3/5.
    No vertical padding here: the input's bottom edge must sit exactly on the
-   row bottom so the divider and buttons can align against it precisely. */
-.wg-quiet-block {
+   row bottom so the divider can align against it precisely. */
+.wg-quiet-block,
+.wg-test-send-block {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    flex: 1;
     min-width: 0;
+}
+.wg-quiet-block {
+    flex: 2;
+}
+.wg-test-send-block {
+    flex: 3;
 }
 .wg-quiet-label {
     font-size: 12px;
@@ -2428,9 +2436,10 @@
     margin-bottom: 12px;
 }
 
-/* Action rows. Top row: quiet-threshold block + divider + stop-monitor /
-   terminate buttons (bottom-aligned with the quiet input row). Bottom row:
-   test-send input (stretches full width) + send button at the far right. */
+/* Action rows. Top row: quiet-threshold block + divider + test-message block
+   (same field-block format on both sides). Second row: action buttons —
+   发送监工提醒 / 发送进度汇报提醒 / 终止会话 / 停止监控 — each an equal
+   quarter of the row width. */
 .wg-test-actions-row {
     display: flex;
     align-items: center;
@@ -2440,15 +2449,8 @@
 .wg-test-actions-row.wg-test-top-row {
     align-items: flex-end;
 }
-/* 上行右侧按钮（28px）相对 37px 高的输入框垂直居中：(37-28)/2 */
-.wg-test-top-row .wg-u-btn {
-    margin-bottom: 4.5px;
-}
-.wg-test-actions-row .wg-btn {
-    flex-shrink: 0;
-}
-.wg-test-actions-row .wg-test-send-input {
-    flex: 1;
+.wg-test-btn-row .wg-u-btn {
+    flex: 1 1 0;
     min-width: 0;
 }
 .wg-test-sep {
@@ -2599,30 +2601,33 @@
 }
 .wg-subfunction-cell {
     min-width: 0;
+    display: flex;
+    flex-direction: column;
     border-right: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
 }
-/* 组间分隔线：用户侧 / Agent 侧 / Center 闭环 / 链路健康 四段之间稍重。 */
-.wg-subfunction-cell[data-group-start] {
-    box-shadow: inset 2px 0 0 0 var(--border);
-}
 .wg-subfunction-head {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 4px;
+    flex: 1;
     min-height: 30px;
     padding: 4px 8px;
     font-size: 12px;
-    color: var(--muted-foreground);
-    white-space: nowrap;
-    overflow: hidden;
+    color: var(--foreground);
 }
 .wg-subfunction-name {
+    /* 标题最多两行，超出省略。 */
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
 }
 .wg-subfunction-q {
     margin-left: auto;
+    margin-top: 3px;
     display: inline-flex;
     flex-shrink: 0;
     color: var(--muted-foreground);
@@ -2638,34 +2643,47 @@
     font-size: 12px;
     font-family: var(--font-mono), ui-monospace, monospace;
     font-variant-numeric: tabular-nums;
-    color: var(--foreground);
+    color: var(--muted-foreground);
+    /* 时间一行，超出省略。 */
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
-/* 激活点亮：表头与内容一起亮起主题色，3 秒内渐淡回原样。 */
+/* 激活点亮：整个列出现淡淡的 running 绿背景 3 秒渐退，标题文字同时
+   亮起同款绿色后自然过渡回原色。 */
+.wg-subfunction-cell[data-flash] {
+    animation: wg-subf-cell-flash 3s ease-out forwards;
+}
 .wg-subfunction-head[data-flash] {
     animation: wg-subf-head-flash 3s ease-out forwards;
 }
 .wg-subfunction-value[data-flash] {
     animation: wg-subf-value-flash 3s ease-out forwards;
 }
-@keyframes wg-subf-head-flash {
+@keyframes wg-subf-cell-flash {
     0% {
-        background: var(--primary);
-        color: var(--primary-foreground);
+        background: color-mix(in oklab, oklch(0.72 0.18 145) 35%, transparent);
     }
     100% {
         background: transparent;
-        color: var(--muted-foreground);
+    }
+}
+@keyframes wg-subf-head-flash {
+    /* 激活时标题亮起 running 同款绿色，3 秒内自然过渡回原色。 */
+    0% {
+        color: oklch(0.72 0.18 145);
+    }
+    100% {
+        color: var(--foreground);
     }
 }
 @keyframes wg-subf-value-flash {
+    /* 激活时时间同步亮起同款绿色，随背景一起 3 秒过渡回原色。 */
     0% {
-        background: var(--primary);
-        color: var(--primary-foreground);
+        color: oklch(0.72 0.18 145);
     }
     100% {
-        background: transparent;
-        color: var(--foreground);
+        color: var(--muted-foreground);
     }
 }
 

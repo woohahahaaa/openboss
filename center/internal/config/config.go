@@ -429,7 +429,7 @@ func Fields() []Field {
 	return []Field{
 		{
 			Key:   "quietDefaultMin",
-			Label: "触发提醒的静默时长（分钟）",
+			Label: "超时无输出阈值（分钟）",
 			Help:  "Agent 静默这么久开始催",
 			Min:   1,
 			Max:   1440,

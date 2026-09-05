@@ -60,6 +60,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
         win.title = "OpenBoss"
+        // 深色标题栏：darkAqua 同时让 WKWebView 的 prefers-color-scheme
+        // 变为 dark，前端 system 主题会自动切深色 UI。
+        win.appearance = NSAppearance(named: .darkAqua)
         win.center()
 
         let wv = WKWebView(frame: win.contentView!.bounds)

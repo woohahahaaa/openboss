@@ -1551,6 +1551,97 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "已发送"})
 	})
 
+	// 5k2. Session-test remind: drive Center's REAL reminder paths from the
+	// UI. kind=monitor enqueues the session into the live reminder queue, so
+	// the send is exactly what the poller would produce (rendered prompt,
+	// eye duplicate-guard window, count increment, activity/decision records,
+	// cap→abort). kind=progress runs the same single-session logic the
+	// periodic progress scan uses (progressRemindNodeOnce), firing on demand
+	// with all of its sheet mutations.
+	ws.RegisterHandler("/api/session/test/remind", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		var req struct {
+			SessionID string `json:"sessionID"`
+			Kind      string `json:"kind"` // "monitor" | "progress"
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "bad body")
+			return
+		}
+		if req.SessionID == "" {
+			writeJSONError(w, http.StatusBadRequest, "sessionID required")
+			return
+		}
+		if !mon.Enabled() {
+			writeJSONError(w, http.StatusConflict, "全局监控已关闭，提醒不会发送")
+			return
+		}
+		now := time.Now().Unix()
+		switch req.Kind {
+		case "monitor":
+			node, ok := sh.Find(req.SessionID)
+			if !ok {
+				writeJSONError(w, http.StatusNotFound, "session 未找到或已删除")
+				return
+			}
+			if node.State != sheet.StateRunning {
+				writeJSONError(w, http.StatusConflict, "会话未在运行，监工提醒不适用")
+				return
+			}
+			if rmdq == nil {
+				writeJSONError(w, http.StatusServiceUnavailable, "提醒队列未就绪")
+				return
+			}
+			cfg, err := config.Load()
+			if err != nil {
+				writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("读取配置失败: %v", err))
+				return
+			}
+			if node.ReminderedCount >= cfg.ReminderLimit {
+				writeJSONError(w, http.StatusConflict, fmt.Sprintf("已达最大提醒次数（%d），Center 不再催促该会话", cfg.ReminderLimit))
+				return
+			}
+			// Same entry point the poller uses: the queue owns rendering,
+			// sending, counting and every sheet/activity side effect.
+			rmdq.Enqueue(node)
+			rmdq.Notify()
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "监工提醒已按 Center 自动路径入队"})
+		case "progress":
+			cfg, err := config.Load()
+			if err != nil {
+				writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("读取配置失败: %v", err))
+				return
+			}
+			remindSec := int64(cfg.ProgressReportRemindMin) * 60
+			if remindSec <= 0 {
+				writeJSONError(w, http.StatusConflict, "进度汇报提醒间隔未配置")
+				return
+			}
+			var target *sheet.Node
+			for _, root := range sh.SnapshotRoots() {
+				if root.SessionID == req.SessionID {
+					target = root
+					break
+				}
+			}
+			if target == nil {
+				writeJSONError(w, http.StatusConflict, "进度汇报提醒仅适用于主任务（根）会话")
+				return
+			}
+			if reason := progressRemindNodeOnce(sh, &wsSender{ws: ws, logf: logf}, target, now, remindSec, cfg.ProgressReportText, sessLog, cfg.ReminderLimit, dl, logf, false); reason != "" {
+				writeJSONError(w, http.StatusConflict, reason)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "进度汇报提醒已发送"})
+		default:
+			writeJSONError(w, http.StatusBadRequest, "kind 必须是 monitor 或 progress")
+		}
+	})
+
 	// 5l. Admin: restart the center process. Used by the "重启 center" button
 	// in the settings dialog; relies on the launcher scripts (start.sh /
 	// start-dev.sh) running a respawn loop so a fresh instance comes back up.

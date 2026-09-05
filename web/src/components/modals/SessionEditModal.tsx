@@ -22,7 +22,7 @@ const POLL_MS = 1000;
 export interface SessionEditUpdates {
     /** The session being edited. */
     sessionID: string;
-    /** 触发提醒的静默时长, in seconds. */
+    /** 超时无输出阈值 (quiet threshold), in seconds. */
     quietSeconds: number;
 }
 
@@ -105,7 +105,7 @@ function useSessionTestLog(node: SheetNode): SessionTestLog {
  * Modal to view and edit a single sheet node.
  *
  * Editable today:
- *  - `quietSeconds` (触发提醒的静默时长): how long a session may go quiet
+ *  - `quietSeconds` (超时无输出阈值): how long a session may go quiet
  *    before it is considered idle. The input is in MINUTES; on save we
  *    multiply by 60 so the wire value stays in seconds.
  *
@@ -153,7 +153,7 @@ export function SessionEditModal({
             <TestActionsRow node={node} onStop={handleStop}>
                 <div className="wg-quiet-block">
                     <span className="wg-quiet-label" title="超过该时长无消息视为空闲">
-                        触发提醒的静默时长（分钟）
+                        超时无输出阈值（分钟）
                     </span>
                     <div className="wg-quiet-row">
                         <input
