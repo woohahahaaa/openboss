@@ -2448,7 +2448,9 @@
 }
 .wg-test-sep {
     width: 1px;
-    align-self: stretch;
+    align-self: flex-end;
+    /* 与 .wg-input 等高：7px×2 内边距 + 14px×1.5 行高 + 2px 边框 */
+    height: 37px;
     background: var(--border);
     margin: 0 12px;
 }

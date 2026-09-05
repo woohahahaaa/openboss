@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { Button } from '@/components/Button';
 import { type SheetNode } from '@/lib/types';
 import {
     abortSessionTest,
@@ -87,22 +88,17 @@ export function TestActionsRow({
             <div className="wg-test-actions-row wg-test-top-row">
                 {children}
                 <div className="wg-test-sep" />
-                <button
-                    type="button"
-                    className="wg-btn"
-                    disabled={busy !== null}
-                    onClick={handleStop}
-                >
+                <Button size="sm" disabled={busy !== null} onClick={handleStop}>
                     停止监控
-                </button>
-                <button
-                    type="button"
-                    className="wg-btn danger"
+                </Button>
+                <Button
+                    size="sm"
+                    variant="danger"
                     disabled={busy !== null}
                     onClick={() => void handleTerminate()}
                 >
                     {busy === 'abort' ? '终止中…' : '终止会话'}
-                </button>
+                </Button>
             </div>
             {result && (
                 <div className={`wg-test-note ${result.ok ? 'ok' : 'err'}`}>{result.text}</div>

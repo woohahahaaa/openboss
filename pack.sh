@@ -52,6 +52,11 @@ case "$TARGET" in
     cp /tmp/_boss-universal "$APP/Contents/Resources/boss"
     chmod +x "$APP/Contents/Resources/boss"
 
+    # EYE 插件目录（boss 按 <exe目录>/EYE/<agent>/manifest.json 扫描安装源；
+    # 排除构建用 node_modules/src 与 _ 前缀的开发目录）
+    say "打包 EYE 插件目录"
+    rsync -a --exclude 'node_modules' --exclude 'src' --exclude '_*' EYE/ "$APP/Contents/Resources/EYE/"
+
     say "编译 macOS 壳 (Swift WKWebView)"
     swiftc shell/macos/OpenBoss.swift -O -target x86_64-apple-macos10.15 -o /tmp/_shell-x86
     swiftc shell/macos/OpenBoss.swift -O -target arm64-apple-macos10.15 -o /tmp/_shell-arm64
@@ -126,6 +131,10 @@ PLIST
 
     # boss 二进制
     cp /tmp/_boss-win.exe "$WINDIR/OpenBossBackend.exe"
+
+    # EYE 插件目录（OpenBossBackend.exe 按 <exe目录>/EYE/<agent>/manifest.json 扫描）
+    say "打包 EYE 插件目录"
+    rsync -a --exclude 'node_modules' --exclude 'src' --exclude '_*' EYE/ "$WINDIR/EYE/"
 
     say "编译 Windows 壳 (Go WebView2)"
     (cd shell/win && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui" -o "$ROOT/$WINDIR/OpenBoss.exe" .)
