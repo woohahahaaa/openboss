@@ -44,6 +44,14 @@ type Sender interface {
 	SendAbort(ctx context.Context, sessionID string) error
 }
 
+// forceRemindSender is an optional Sender upgrade used for forced dispatches
+// (manual re-triggers from the session UI): the frame carries the eye-side
+// duplicate-guard bypass flag so it reaches the host even inside an
+// already-open suppress window. Senders without it fall back to SendRemind.
+type forceRemindSender interface {
+	SendRemindForce(ctx context.Context, sessionID, text string, suppressUntil int64) error
+}
+
 // SheetAPI is the narrow view the Queue needs on the activity sheet.
 type SheetAPI interface {
 	// Find re-fetches a node by ID; lets the queue see fresh state at dispatch time.
@@ -90,6 +98,10 @@ type Queue struct {
 	mu      sync.Mutex
 	items   []string
 	pending map[string]bool
+	// forced marks sessions whose pending item must bypass the eye-side
+	// duplicate-guard window (manual re-trigger from the session UI). Set by
+	// EnqueueForced, consumed and cleared at dispatch time.
+	forced  map[string]bool
 	retries map[string]retryState
 	wakeCh  chan struct{}
 	now     func() time.Time
@@ -125,6 +137,7 @@ func NewWithTemplate(sender Sender, sh SheetAPI, limit int, tpl string, logf Log
 		tpl:           tpl,
 		logf:          logf,
 		pending:       make(map[string]bool),
+		forced:        make(map[string]bool),
 		retries:       make(map[string]retryState),
 		wakeCh:        make(chan struct{}, 1),
 		now:           time.Now,
@@ -193,6 +206,35 @@ func (q *Queue) Enqueue(n *sheet.Node) {
 	q.signal()
 }
 
+// EnqueueForced adds a node whose dispatch must bypass the eye-side
+// duplicate-guard window (extend.forceReminder): a manual re-trigger from the
+// session UI is explicit human intent, so it reaches the host even while a
+// suppress window from an earlier reminder is still open. Dedup rules match
+// Enqueue; an item already pending is upgraded to forced in place.
+func (q *Queue) EnqueueForced(n *sheet.Node) {
+	if n == nil {
+		return
+	}
+	q.mu.Lock()
+	if q.pending[n.SessionID] {
+		q.forced[n.SessionID] = true
+		q.mu.Unlock()
+		return
+	}
+	if retry, ok := q.retries[n.SessionID]; ok && q.now().Before(retry.retryAt) {
+		// Inside a send-retry window: mark the eventual dispatch forced and
+		// let the retry timer requeue it.
+		q.forced[n.SessionID] = true
+		q.mu.Unlock()
+		return
+	}
+	q.pending[n.SessionID] = true
+	q.forced[n.SessionID] = true
+	q.items = append(q.items, n.SessionID)
+	q.mu.Unlock()
+	q.signal()
+}
+
 // Notify wakes the dispatcher; idempotent if no item is waiting.
 func (q *Queue) Notify() {
 	q.signal()
@@ -248,11 +290,16 @@ func (q *Queue) dequeue(ctx context.Context) (string, bool) {
 }
 
 func (q *Queue) process(ctx context.Context, sessionID string) {
+	forced := false
 	defer func() {
 		q.mu.Lock()
 		delete(q.pending, sessionID)
+		delete(q.forced, sessionID)
 		q.mu.Unlock()
 	}()
+	q.mu.Lock()
+	forced = q.forced[sessionID]
+	q.mu.Unlock()
 	// Global monitoring gate: a reminder that was enqueued just before the
 	// switch flipped off is dropped here instead of dispatched. The poller
 	// stops enqueueing while the switch is off, so this only covers in-flight
@@ -300,20 +347,20 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	suppressUntil := q.now().Unix() + int64(node.QuietSeconds)
 
 	sendCtx, sendCancel := context.WithTimeout(ctx, 10*time.Second)
-	if err := q.sender.SendRemind(sendCtx, sessionID, text, suppressUntil); err != nil {
-		sendCancel()
-		terminal := q.recordFailure(sessionID, err)
-		q.recordActivity(sessionID, q.remindAction(nextCount), activitylog.ResultFailure, err.Error())
+	sendErr := q.dispatchRemind(sendCtx, sessionID, text, suppressUntil, forced)
+	sendCancel()
+	if sendErr != nil {
+		terminal := q.recordFailure(sessionID, sendErr)
+		q.recordActivity(sessionID, q.remindAction(nextCount), activitylog.ResultFailure, sendErr.Error())
 		if q.decisions != nil {
-			q.decisions.AppendDecision("", sessionID, "remind_send_failed", err.Error())
+			q.decisions.AppendDecision("", sessionID, "remind_send_failed", sendErr.Error())
 		}
-		q.logf("reminder: %s: send failed: %v", sessionID, err)
+		q.logf("reminder: %s: send failed: %v", sessionID, sendErr)
 		if !terminal {
 			q.scheduleSendRetry(ctx, sessionID)
 		}
 		return
 	}
-	sendCancel()
 	newCount := q.sheet.IncReminderedCount(sessionID)
 	q.sheet.SetLastRemindedAt(sessionID, q.now().Unix())
 	q.clearFailure(sessionID)
@@ -347,6 +394,18 @@ func (q *Queue) remindAction(count int) string {
 		return activitylog.ActionSendRemindingMax
 	}
 	return activitylog.ActionSendReminding
+}
+
+// dispatchRemind dispatches through the sender; a forced dispatch (manual
+// re-trigger from the session UI) prefers the sender's SendRemindForce
+// upgrade so the frame bypasses the eye-side duplicate-guard window.
+func (q *Queue) dispatchRemind(ctx context.Context, sessionID, text string, suppressUntil int64, forced bool) error {
+	if forced {
+		if fs, ok := q.sender.(forceRemindSender); ok {
+			return fs.SendRemindForce(ctx, sessionID, text, suppressUntil)
+		}
+	}
+	return q.sender.SendRemind(ctx, sessionID, text, suppressUntil)
 }
 
 func (q *Queue) recordActivity(sessionID, action, result, detail string) {

@@ -384,3 +384,56 @@ func TestRateLimitedFailuresDoNotCountTowardFailed(t *testing.T) {
 		t.Fatalf("rate-limited session state = %s stoppedAt=%d, want running", n.State, n.StoppedAt)
 	}
 }
+
+// fakeForceSender upgrades fakeSender with the forced-dispatch hook so tests
+// can observe which send path the queue picked.
+type fakeForceSender struct {
+	fakeSender
+	forced chan string
+}
+
+func (f *fakeForceSender) SendRemindForce(_ context.Context, sessionID, text string, _ int64) error {
+	f.forced <- sessionID + "|" + text
+	return nil
+}
+
+// TestEnqueueForcedDispatchesThroughForcePath asserts a manual re-trigger
+// (EnqueueForced) makes the queue use SendRemindForce — the frame must bypass
+// the eye-side duplicate-guard window — and that the flag is consumed after
+// one dispatch, so follow-up automatic dispatches stay unforced.
+func TestEnqueueForcedDispatchesThroughForcePath(t *testing.T) {
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("a", nil, 1000)
+	base := &fakeSender{reminds: make(chan string, 8), aborts: make(chan string, 8)}
+	sender := &fakeForceSender{fakeSender: *base, forced: make(chan string, 8)}
+	q := New(sender, sh, 3, nil)
+	n, ok := sh.Find("a")
+	if !ok {
+		t.Fatal("node missing")
+	}
+
+	q.EnqueueForced(n)
+	q.process(context.Background(), "a")
+
+	select {
+	case got := <-sender.forced:
+		if session, _, ok := strings.Cut(got, "|"); !ok || session != "a" {
+			t.Fatalf("forced dispatch = %q, want session a", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("forced dispatch did not use SendRemindForce")
+	}
+
+	q.Enqueue(n)
+	q.process(context.Background(), "a")
+	select {
+	case <-sender.reminds:
+	case <-time.After(2 * time.Second):
+		t.Fatal("plain dispatch missing")
+	}
+	select {
+	case extra := <-sender.forced:
+		t.Fatalf("plain dispatch wrongly forced: %q", extra)
+	case <-time.After(200 * time.Millisecond):
+	}
+}

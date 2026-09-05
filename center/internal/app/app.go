@@ -93,7 +93,6 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/lock"
 	"github.com/woohahahaaa/wogo/center/internal/monitor"
 	"github.com/woohahahaaa/wogo/center/internal/notifications"
-	"github.com/woohahahaaa/wogo/center/internal/uiprefs"
 	"github.com/woohahahaaa/wogo/center/internal/overrides"
 	"github.com/woohahahaaa/wogo/center/internal/pluginpolicy"
 	"github.com/woohahahaaa/wogo/center/internal/poller"
@@ -103,6 +102,7 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/reminderstate"
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
 	"github.com/woohahahaaa/wogo/center/internal/statepath"
+	"github.com/woohahahaaa/wogo/center/internal/uiprefs"
 	"github.com/woohahahaaa/wogo/center/internal/wsserver"
 )
 
@@ -1606,8 +1606,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				return
 			}
 			// Same entry point the poller uses: the queue owns rendering,
-			// sending, counting and every sheet/activity side effect.
-			rmdq.Enqueue(node)
+			// sending, counting and every sheet/activity side effect. The
+			// forced enqueue marks the frame so the eye's duplicate-guard
+			// window (an earlier reminder's suppressUntil) cannot silently
+			// drop an explicit manual nudge.
+			rmdq.EnqueueForced(node)
 			rmdq.Notify()
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "监工提醒已按 Center 自动路径入队"})
 		case "progress":
@@ -1632,7 +1635,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				writeJSONError(w, http.StatusConflict, "进度汇报提醒仅适用于主任务（根）会话")
 				return
 			}
-			if reason := progressRemindNodeOnce(sh, &wsSender{ws: ws, logf: logf}, target, now, remindSec, cfg.ProgressReportText, sessLog, cfg.ReminderLimit, dl, logf, false); reason != "" {
+			// Force=true: a manual click must inject even inside an open
+			// eye-side suppress window (an earlier reminder's suppressUntil).
+			if reason := progressRemindNodeOnce(sh, &wsSender{ws: ws, logf: logf, force: true}, target, now, remindSec, cfg.ProgressReportText, sessLog, cfg.ReminderLimit, dl, logf, false); reason != "" {
 				writeJSONError(w, http.StatusConflict, reason)
 				return
 			}
@@ -2455,15 +2460,36 @@ func handleCommand(p protocol.CommandPayload, sh *sheet.Sheet, ov *overrides.Sto
 type wsSender struct {
 	ws   *wsserver.Server
 	logf func(string, ...interface{})
+	// force marks a sender whose every reminder send bypasses the eye-side
+	// duplicate-guard window (manual re-trigger paths only).
+	force bool
 }
 
 // SendRemind dispatches a send.message frame (type reminder) to the eye that
 // serves the session so a multi-workspace process injects it exactly once.
+// The force field upgrades every send from this sender (used by the manual
+// progress-reminder path); the queue's forced dispatches go through
+// SendRemindForce regardless of the field.
 func (s *wsSender) SendRemind(ctx context.Context, sessionID, text string, suppressUntil int64) error {
+	return s.sendRemind(ctx, sessionID, text, suppressUntil, s.force)
+}
+
+// SendRemindForce is SendRemind with the eye-side duplicate guard bypassed
+// (extend.forceReminder): manual re-triggers from the session UI are explicit
+// human intent and must reach the host even inside an open suppress window.
+// Implements reminder.forceRemindSender so forced queue dispatches use it.
+func (s *wsSender) SendRemindForce(ctx context.Context, sessionID, text string, suppressUntil int64) error {
+	return s.sendRemind(ctx, sessionID, text, suppressUntil, true)
+}
+
+func (s *wsSender) sendRemind(ctx context.Context, sessionID, text string, suppressUntil int64, force bool) error {
 	taskID := uuid.NewString()
 	extend := map[string]any{}
 	if suppressUntil > 0 {
 		extend["suppressUntil"] = suppressUntil
+	}
+	if force {
+		extend["forceReminder"] = true
 	}
 	err := s.ws.SendToPairedEye(sessionID, protocol.FrameSendMessage, protocol.SendMessagePayload{
 		SessionID: sessionID,

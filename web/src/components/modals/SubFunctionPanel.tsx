@@ -88,8 +88,8 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
     },
     {
         key: 'timeout_no_activity',
-        label: '超时无动作检测',
-        tooltip: '现有判断：watchdog timeout_no_activity —— 发现 Session 超时无任何动作。',
+        label: 'Center检测到超时无动静',
+        tooltip: '现有判断：Center 周期轮询各 Session，依据 Center 活动表记录的最后活动时间，发现 Session 超过静默阈值无任何动作（watchdog timeout_no_activity）→ 随后进入提醒流程。',
         match: (e) => e.action === '发现 Session 超时无动作',
     },
     {

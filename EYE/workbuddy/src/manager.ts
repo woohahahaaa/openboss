@@ -1107,6 +1107,12 @@ export class EyeManager {
   private reminderPolicy(env: Envelope): "execute" | "drop-duplicate" | "drop-counter" {
     const p = env.payload as SendMessagePayload;
     const now = this.nowSec();
+    // Manual re-triggers (session-detail UI buttons) carry forceReminder: a
+    // human click is explicit intent and must reach the host even inside an
+    // already-open suppress window, so both drop gates are bypassed.
+    if ((p.extend?.forceReminder as boolean | undefined) === true) {
+      return "execute";
+    }
     const suppressUntil = (p.extend?.suppressUntil as number | undefined) ?? 0;
     const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
     if (stored > now) {
