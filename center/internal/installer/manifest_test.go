@@ -232,6 +232,98 @@ func TestCheckInstalled_eyeManifest(t *testing.T) {
 	}
 }
 
+// TestCheckInstalled_contentComparison pins the user rule (2026-09-05): the
+// installed file must be compared against the EYE package archive, not merely
+// checked for existence. (a) same version but different bytes → stale
+// (ContentChecked && !ContentMatched); (b) byte-identical to the archive →
+// matched; (c) installed version != manifest version → stale.
+func TestCheckInstalled_contentComparison(t *testing.T) {
+	exe := t.TempDir()
+	// 自定义 manifest：copy 的 dst 与 detect.installedFiles 指向同一路径
+	// （writeManifest 的固定 fixture 两者不一致，不适合本测试）。
+	agent := "eyetest"
+	manifest := map[string]any{
+		"agent":     agent,
+		"version":   "1.0.0",
+		"pluginDir": "plugin",
+		"homeCandidates": []string{
+			"$HOME/.config/opencode",
+		},
+		"operations": []map[string]any{{
+			"op":  "copy",
+			"src": "bundle.js",
+			"dst": "$HOME/.config/opencode/plugins/eyetest-bundle.js",
+		}},
+		"detect": map[string]any{
+			"installedFiles": []string{"$HOME/.config/opencode/plugins/eyetest-bundle.js"},
+			"versionFiles":   []string{"$HOME/.config/opencode/plugins/eyetest-bundle.js"},
+			"versionRegex":   `EYE_VERSION\s*=\s*"([^"]+)"`,
+			"expectedName":   "eyetest-bundle.js",
+		},
+	}
+	dir := filepath.Join(exe, "EYE", agent)
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "plugin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	archive := []byte(`EYE_VERSION = "1.0.0"`)
+	if err := os.WriteFile(filepath.Join(dir, "plugin", "bundle.js"), archive, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ManifestFile), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	home := t.TempDir()
+	in := DetectInput{HomeDir: home, WorkingDir: t.TempDir(), ExeDir: exe, Env: nil}
+	installPath := filepath.Join(home, ".config", "opencode", "plugins", "eyetest-bundle.js")
+	if err := os.MkdirAll(filepath.Dir(installPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// (a) Same version string, different content → must NOT count as ok.
+	if err := os.WriteFile(installPath, []byte("EYE_VERSION = \"1.0.0\"\n// stale code"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := CheckInstalled(in, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !inst.ContentChecked || inst.ContentMatched {
+		t.Fatalf("inst = %+v; want content-checked and mismatched for stale install", inst)
+	}
+	if inst.ArchiveVersion != "1.0.0" {
+		t.Fatalf("ArchiveVersion = %q; want manifest version", inst.ArchiveVersion)
+	}
+
+	// (b) Exact archive bytes → matched.
+	if err := os.WriteFile(installPath, archive, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inst, err = CheckInstalled(in, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !inst.ContentChecked || !inst.ContentMatched {
+		t.Fatalf("inst = %+v; want content-identical install reported as matched", inst)
+	}
+
+	// (c) Version drift alone (bundle too old) → mismatch.
+	if err := os.WriteFile(installPath, []byte(`EYE_VERSION = "0.9.0"`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inst, err = CheckInstalled(in, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !inst.ContentChecked || inst.ContentMatched {
+		t.Fatalf("inst = %+v; want version drift reported as unmatched", inst)
+	}
+}
+
 // TestLoadManifest_eyeRejectsDirAgentMismatch pins that an EYE manifest gets
 // the same validation as any eye manifest: agent must equal the directory
 // name.

@@ -292,9 +292,14 @@ describe("EyeManager wire-command routing", () => {
     await tick();
     const errs = h.socket.ofEvent(EVENT.Error);
     expect(errs.length).toBe(1);
-    const err = errs[0] as { event: { detail: { reason: string; message: string } } };
+    const err = errs[0] as {
+      sessionID?: string;
+      event: { detail: { reason: string; message: string } };
+    };
     expect(err.event.detail.reason).toBe("capability.error");
     expect(err.event.detail.message).toBe("mock adapter failure");
+    // 信封层 sessionID 透传命令 payload，让 Center 入站捕获能归因（shared manager 行为）。
+    expect(err.sessionID).toBe("S1");
   });
 
   test("a duplicated command id replays the cached response instead of re-executing", async () => {

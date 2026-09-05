@@ -992,8 +992,16 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// 5d. Plugin catalog for the settings plugin panel. Built by scanning
 	// eye/<agent>/ for manifests (the supported-agent list), then evaluating
 	// each manifest's detect rules against the machine: every supported agent
-	// is reported with an explicit status — ok / not_installed /
+	// is reported with an explicit status — ok / not_installed / outdated /
 	// name_mismatch / invalid — instead of silently omitting missing plugins.
+
+	// versionOrDash renders a version string, or "—" when empty.
+	versionOrDash := func(version string) string {
+		if version == "" {
+			return "—"
+		}
+		return version
+	}
 	ws.RegisterHandler("/api/plugins", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		type pluginJSON struct {
@@ -1027,6 +1035,17 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 					Name:   agent,
 					Status: "not_installed",
 					Detail: "插件: " + agent + "\n安装状态: 未安装",
+				})
+			case inst.ContentChecked && !inst.ContentMatched:
+				// 文件存在但内容/版本与当前存档不一致（陈旧安装）：不能算
+				// "已安装"，必须提示重新安装，否则插件静默带着旧行为。
+				plugins = append(plugins, pluginJSON{
+					Name:        agent,
+					Status:      "outdated",
+					Version:     inst.Version,
+					InstallPath: inst.InstallPath,
+					Detail: "插件: " + agent + "\n安装状态: 已安装但与当前插件存档不一致（已安装 " +
+						versionOrDash(inst.Version) + "，当前存档 " + inst.ArchiveVersion + "）\n请重新安装插件",
 				})
 			case !inst.NameOK:
 				plugins = append(plugins, pluginJSON{

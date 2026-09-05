@@ -14,6 +14,7 @@
 package installer
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -187,6 +188,19 @@ type Installed struct {
 	// ExpectedName is the manifest's naming rule (detect.expectedName),
 	// e.g. "openboss-EYE.js" or "openclaw-EYE".
 	ExpectedName string
+	// ContentChecked reports whether the installed payload was compared
+	// against the archive copy shipped in the EYE package tree. False when
+	// no archive could be located (comparison impossible) or nothing was
+	// found to compare.
+	ContentChecked bool
+	// ContentMatched reports whether the compared content is byte-identical
+	// to the archive. Meaningful only when ContentChecked is true; it also
+	// goes false when the installed bundle version differs from the
+	// manifest's version (stale install).
+	ContentMatched bool
+	// ArchiveVersion is the manifest version of the archive payload the
+	// comparison was made against (EYE/<agent>/manifest.json version).
+	ArchiveVersion string
 }
 
 // Sentinel errors.
@@ -575,7 +589,71 @@ func CheckInstalled(in DetectInput, agent string) (Installed, error) {
 			break
 		}
 	}
+	// 内容一致性比对（用户规则，2026-09-05）：文件存在 ≠ 与存档一致。以安装
+	// 清单里的 copy/copyDir 为锚，把已安装文件与 EYE/<agent>/<pluginDir> 的
+	// 存档逐字节比对；再比安装 bundle 自报版本与 manifest 版本。比对不上
+	// （存档缺失、路径对不上）记 unknown，不武断判为过期。
+	contentChecked, contentMatched := compareInstalledWithArchive(in, dir, m, inst.InstallPath)
+	if inst.Version != "" && m.Version != "" && inst.Version != m.Version {
+		contentChecked = true
+		contentMatched = false
+	}
+	inst.ContentChecked = contentChecked
+	inst.ContentMatched = contentMatched
+	inst.ArchiveVersion = m.Version
 	return inst, nil
+}
+
+// compareInstalledWithArchive byte-compares the detected install against the
+// archive payload shipped in the EYE package tree (EYE/<agent>/<pluginDir>).
+// The anchor is the install manifest's copy/copyDir operations: the op whose
+// destination covers installPath decides which archive file(s) to compare.
+// Expansion mirrors BuildPlan exactly (resolveHome + <home>/$XDG guards), so
+// a manifest whose dst uses "<home>" compares correctly. checked=false means
+// no comparable archive was found (missing files, expansions failing) —
+// callers must treat the result as unknown.
+func compareInstalledWithArchive(in DetectInput, manifestDir string, m *Manifest, installPath string) (checked, matched bool) {
+	srcRoot := filepath.Join(manifestDir, m.PluginDir)
+	home := resolveHome(in, m.HomeCandidates)
+	for _, op := range m.Operations {
+		switch op.Op {
+		case "copy":
+			dstAbs, err := expandPath(in, op.Dst, home)
+			if err != nil || strings.Contains(dstAbs, "$XDG_CONFIG_HOME") || dstAbs != installPath {
+				continue
+			}
+			srcFile := filepath.Join(srcRoot, op.Src)
+			archived, err := os.ReadFile(srcFile)
+			if err != nil {
+				return false, false
+			}
+			installed, err := os.ReadFile(installPath)
+			if err != nil {
+				return false, false
+			}
+			return true, bytes.Equal(archived, installed)
+		case "copyDir":
+			dstAbs, err := expandPath(in, op.Dst, home)
+			if err != nil || strings.Contains(dstAbs, "$XDG_CONFIG_HOME") {
+				continue
+			}
+			rel, err := filepath.Rel(dstAbs, installPath)
+			if err != nil || strings.HasPrefix(rel, "..") {
+				continue
+			}
+			srcFile := filepath.Join(srcRoot, op.Src, rel)
+			archived, err := os.ReadFile(srcFile)
+			if err != nil {
+				return false, false
+			}
+			installed, err := os.ReadFile(installPath)
+			if err != nil {
+				return false, false
+			}
+			return true, bytes.Equal(archived, installed)
+		}
+	}
+	return false, false
 }
 
 // expandPath expands $HOME, $XDG_CONFIG_HOME, ~ and the "<home>" placeholder

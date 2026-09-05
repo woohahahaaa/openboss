@@ -51,6 +51,10 @@ Thumbs.db
 
 # Build artifacts
 bin/
+# workbuddy's install payload lives under plugin/bin/ (referenced by its
+# manifest.json) — must stay tracked despite the bin/ rule above.
+!EYE/workbuddy/plugin/bin/
+!EYE/workbuddy/plugin/bin/**
 
 # Added by opencode auto-gitignore
 desktop.ini

@@ -286,7 +286,11 @@ describe("EyeManager wire-command routing", () => {
     await tick();
     const errs = ofEvent(h, EVENT.Error);
     expect(errs).toHaveLength(1);
-    const err = errs[0] as unknown as { event: { detail: { reason: string; message: string } } };
+    const err = errs[0] as unknown as {
+      sessionID?: string;
+      event: { detail: { reason: string; message: string } };
+    };
+    expect(err.sessionID).toBe("S1");
     expect(err.event.status).toBe("failure");
     expect(err.event.detail.reason).toBe("capability.error");
     expect(err.event.detail.message).toBe("mock adapter failure");

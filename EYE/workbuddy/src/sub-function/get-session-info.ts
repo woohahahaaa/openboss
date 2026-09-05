@@ -13,7 +13,6 @@ import type {
   GetSessionInfoInput,
   GetSessionInfoValue,
 } from "./contract.js";
-import { capabilityError } from "./errors.js";
 import type { OCSession } from "../protocol.js";
 
 export const capability: CapabilityDescriptor = {

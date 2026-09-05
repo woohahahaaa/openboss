@@ -87,12 +87,15 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"installed":    inst.Found,
-			"nameOK":       inst.NameOK,
-			"version":      inst.Version,
-			"installPath":  inst.InstallPath,
-			"capabilities": capabilities,
-			"steps":        steps,
+			"installed":      inst.Found,
+			"nameOK":         inst.NameOK,
+			"version":        inst.Version,
+			"installPath":    inst.InstallPath,
+			"contentChecked": inst.ContentChecked,
+			"contentMatched": inst.ContentMatched,
+			"archiveVersion": inst.ArchiveVersion,
+			"capabilities":   capabilities,
+			"steps":          steps,
 		})
 	})
 
