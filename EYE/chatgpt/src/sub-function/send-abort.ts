@@ -10,6 +10,7 @@ import type {
   SendAbortInput,
   SendAbortValue,
 } from "./contract.js";
+import { capabilityUnsupported } from "./errors.js";
 
 export const capability: CapabilityDescriptor = {
   name: "send.abort",
@@ -21,8 +22,5 @@ export async function sendAbort(
   _ctx: CapabilityContext,
   _input: SendAbortInput,
 ): Promise<ActionResult<SendAbortValue>> {
-  return {
-    status: "unsupported",
-    reason: "chatgpt: no control-plane API to abort or stop a Codex session",
-  };
+  return capabilityUnsupported("chatgpt: no control-plane API to abort or stop a Codex session");
 }

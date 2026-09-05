@@ -46,6 +46,7 @@ const SYNCED_FILES: readonly string[] = [
   "manager.ts",
   "protocol.ts",
   "sub-function/contract.ts",
+  "sub-function/errors.ts",
   "sub-function/agents-md.ts",
   "manifest/manifest-schema.ts",
   "manifest/compose-manifest.ts",
@@ -70,6 +71,7 @@ const fixedSubFunctionNames: ReadonlySet<string> = new Set(FIXED_SUB_FUNCTIONS);
  *  (agent-md-path.ts, whose path constant legitimately differs per host). */
 const NON_CAPABILITY_SUB_FILES: ReadonlySet<string> = new Set([
   "contract.ts",
+  "errors.ts",
   "agents-md.ts",
   "agent-md-path.ts",
 ]);

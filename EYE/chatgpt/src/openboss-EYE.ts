@@ -31,6 +31,7 @@ import { setChatGPTHostContext } from "./chatgpt-context.js";
 import { startMcpServer } from "./chatgpt-mcp.js";
 import { DisposeBag } from "./disposable.js";
 import { makeHookForwarder, parseBossShortcut } from "./events.js";
+import { observeSessionAbort, observeSessionIdle, observeUserCommand } from "./unsupported-intercepts.js";
 import { chatgptMainPid, discoverPort, isDebugEnabled, readCenterToken, toEyeSocket } from "./host.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
@@ -171,6 +172,26 @@ async function runMcp(): Promise<void> {
   mgr.start();
 
   setChatGPTHostContext({ adapter: new SdkChatGPTAdapter() });
+
+  // Self-report the interception-shaped sub functions this host cannot
+  // support (sub-function/unsupported.ts): assume they will be called and
+  // surface each returned reason as one diagnostic, so an unsupported
+  // interception is visible in the debug console instead of silently missing.
+  const unsupportedIntercepts = [
+    ["observe.user_command", observeUserCommand()],
+    ["observe.session_idle", observeSessionIdle()],
+    ["observe.session_abort", observeSessionAbort()],
+  ] as const;
+  for (const [kind, result] of unsupportedIntercepts) {
+    if (result.status === "unsupported") {
+      mgr.debugInfo({
+        source: "sub-function:intercept",
+        event: "capability.unsupported",
+        kind,
+        detail: result.reason,
+      });
+    }
+  }
 
   // What ChatGPT sends when it tears down the MCP child.
   process.once("SIGINT", () => {

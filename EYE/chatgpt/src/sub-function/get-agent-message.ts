@@ -12,6 +12,7 @@ import type {
   GetAgentMessageInput,
   GetAgentMessageValue,
 } from "./contract.js";
+import { capabilityUnsupported } from "./errors.js";
 
 export const capability: CapabilityDescriptor = {
   name: "get.agent_message",
@@ -23,9 +24,7 @@ export async function getAgentMessage(
   _ctx: CapabilityContext,
   _input: GetAgentMessageInput,
 ): Promise<ActionResult<GetAgentMessageValue>> {
-  return {
-    status: "unsupported",
-    reason:
-      "chatgpt: no message-reading API (transcripts live in app-private storage; only the conversation index is readable)",
-  };
+  return capabilityUnsupported(
+    "chatgpt: no message-reading API (transcripts live in app-private storage; only the conversation index is readable)",
+  );
 }

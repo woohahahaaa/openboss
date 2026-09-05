@@ -14,6 +14,7 @@ import type {
   GetUserMessageInput,
   GetUserMessageValue,
 } from "./contract.js";
+import { capabilityUnsupported } from "./errors.js";
 
 export const capability: CapabilityDescriptor = {
   name: "get.user_message",
@@ -25,8 +26,5 @@ export async function getUserMessage(
   _ctx: CapabilityContext,
   _input: GetUserMessageInput,
 ): Promise<ActionResult<GetUserMessageValue>> {
-  return {
-    status: "unsupported",
-    reason: "openclaw host has no message-read API",
-  };
+  return capabilityUnsupported("openclaw host has no message-read API");
 }

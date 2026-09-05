@@ -22,6 +22,7 @@
 // capabilities.
 
 import type { DebugInfoPayload, FrameType, OCSession, OCStatus } from "../protocol.js";
+import { capabilityUnsupported } from "./errors.js";
 
 /** Result of one capability invocation, discriminated on `status`. */
 export type ActionResult<T> =
@@ -203,7 +204,7 @@ export interface CheckAgentMdValue {
 
 /** Shared helper: stable unsupported result for unimplemented source files. */
 export function notImplementedSource(): ActionResult<never> {
-  return { status: "unsupported", reason: "not implemented at source" };
+  return capabilityUnsupported("not implemented at source");
 }
 
 // ---------------------------------------------------------------------------

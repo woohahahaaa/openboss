@@ -14,6 +14,7 @@ import type {
   GetAgentMessageInput,
   GetAgentMessageValue,
 } from "./contract.js";
+import { capabilityUnsupported } from "./errors.js";
 
 export const capability: CapabilityDescriptor = {
   name: "get.agent_message",
@@ -25,8 +26,5 @@ export async function getAgentMessage(
   _ctx: CapabilityContext,
   _input: GetAgentMessageInput,
 ): Promise<ActionResult<GetAgentMessageValue>> {
-  return {
-    status: "unsupported",
-    reason: "openclaw host has no message-read API",
-  };
+  return capabilityUnsupported("openclaw host has no message-read API");
 }

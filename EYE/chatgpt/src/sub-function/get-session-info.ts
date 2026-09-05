@@ -13,6 +13,7 @@ import type {
   GetSessionInfoInput,
   GetSessionInfoValue,
 } from "./contract.js";
+import { capabilityUnsupported } from "./errors.js";
 
 export const capability: CapabilityDescriptor = {
   name: "get.session_info",
@@ -27,10 +28,7 @@ export async function getSessionInfo(
   const { adapter } = getChatGPTHostContext();
   try {
     if (input.status === true) {
-      return {
-        status: "unsupported",
-        reason: "chatgpt: no session status/busy map API (Codex exposes no status endpoint)",
-      };
+      return capabilityUnsupported("chatgpt: no session status/busy map API (Codex exposes no status endpoint)");
     }
     if (input.sessionID !== undefined) {
       const session = await adapter.getSession(input.sessionID);
