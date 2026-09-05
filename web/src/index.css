@@ -2579,6 +2579,92 @@
     filter: brightness(1.06);
 }
 
+/* subFunction 动态 — 会话日志上方的类表格速览。每个动作一列（表头行 +
+   时间行），放不下自动换行，视觉上呈"类型行 / 结果行"交替。 */
+.wg-subfunction {
+    margin-bottom: 10px;
+}
+.wg-subfunction-title {
+    font-size: 12px;
+    letter-spacing: 0.12em;
+    color: var(--muted-foreground);
+    margin-bottom: 6px;
+}
+.wg-subfunction-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+    border-top: 1px solid var(--border);
+    border-left: 1px solid var(--border);
+    background: var(--card);
+}
+.wg-subfunction-cell {
+    min-width: 0;
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+}
+.wg-subfunction-head {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 30px;
+    padding: 4px 8px;
+    font-size: 12px;
+    color: var(--muted-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+}
+.wg-subfunction-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.wg-subfunction-q {
+    margin-left: auto;
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--muted-foreground);
+    cursor: help;
+    transition: color 120ms ease;
+}
+.wg-subfunction-q:hover {
+    color: var(--foreground);
+}
+.wg-subfunction-value {
+    min-height: 28px;
+    padding: 4px 8px;
+    font-size: 12px;
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+    color: var(--foreground);
+    white-space: nowrap;
+}
+/* 激活点亮：表头与内容一起亮起主题色，3 秒内渐淡回原样。 */
+.wg-subfunction-head[data-flash] {
+    animation: wg-subf-head-flash 3s ease-out forwards;
+}
+.wg-subfunction-value[data-flash] {
+    animation: wg-subf-value-flash 3s ease-out forwards;
+}
+@keyframes wg-subf-head-flash {
+    0% {
+        background: var(--primary);
+        color: var(--primary-foreground);
+    }
+    100% {
+        background: transparent;
+        color: var(--muted-foreground);
+    }
+}
+@keyframes wg-subf-value-flash {
+    0% {
+        background: var(--primary);
+        color: var(--primary-foreground);
+    }
+    100% {
+        background: transparent;
+        color: var(--foreground);
+    }
+}
+
 /* First-run empty state: plain full-screen background, centered install
    wizard. The sidebar (incl. its system-settings entry) is not rendered. */
 .wg-firstrun {

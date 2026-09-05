@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import { TestActionsRow } from '@/components/modals/TestActionsRow';
+import { SubFunctionPanel } from '@/components/modals/SubFunctionPanel';
 import {
     SessionIdentity,
     TestSessionPanel,
@@ -170,6 +171,7 @@ export function SessionEditModal({
                 </div>
             </TestActionsRow>
             <div className="wg-session-log-zone">
+                <SubFunctionPanel entries={testLog.entries} />
                 <TestSessionPanel testLog={testLog} />
             </div>
         </ModalOverlay>
