@@ -2595,12 +2595,16 @@
     grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
     border-top: 1px solid var(--border);
     border-left: 1px solid var(--border);
-    background: var(--card);
+    background: color-mix(in oklab, var(--card) 40%, transparent);
 }
 .wg-subfunction-cell {
     min-width: 0;
     border-right: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
+}
+/* 组间分隔线：用户侧 / Agent 侧 / Center 闭环 / 链路健康 四段之间稍重。 */
+.wg-subfunction-cell[data-group-start] {
+    box-shadow: inset 2px 0 0 0 var(--border);
 }
 .wg-subfunction-head {
     display: flex;

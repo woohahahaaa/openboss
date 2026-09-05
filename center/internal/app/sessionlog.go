@@ -66,6 +66,9 @@ func sessionLogEntryFromDebug(e debuglog.DebugEvent, liveState string) (sessionT
 		TS:     e.TS,
 		Origin: origin,
 		Action: action,
+		// 现有 debug 事件已算好的语义描述（如 "用户命令：boss 5"），透传
+		// 给前端供 subFunction 面板区分 boss 与其他命令/工具。
+		Detail: e.Detail,
 		Result: sessionTestResult(e.Result),
 		State:  state,
 	}, true

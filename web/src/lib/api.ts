@@ -267,6 +267,8 @@ export interface SessionTestEntry {
     readonly ts: number;
     readonly origin: string;
     readonly action: string;
+    /** 现有 debug 事件的语义描述（如 "用户命令：boss 5"），可为空。 */
+    readonly detail?: string;
     readonly result: string;
     readonly state: string;
     readonly servingEye?: ServingEye;

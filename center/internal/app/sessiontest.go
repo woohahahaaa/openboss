@@ -17,6 +17,7 @@ type sessionTestLogEntry struct {
 	TS        int64                      `json:"ts"`
 	Origin    string                     `json:"origin"`
 	Action    string                     `json:"action"`
+	Detail    string                     `json:"detail,omitempty"`
 	Result    string                     `json:"result"`
 	State     string                     `json:"state"`
 	PairedEye map[string]json.RawMessage `json:"pairedEye,omitempty"`
