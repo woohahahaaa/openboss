@@ -2644,6 +2644,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
 }
+/* 该 Agent 不支持此命令：占位词用警告色标出。 */
+.wg-subfunction-value[data-unsupported] {
+    color: var(--warning);
+}
 /* 激活点亮：整个列出现淡淡的 running 绿背景 3 秒渐退，标题文字同时
    亮起同款绿色后自然过渡回原色。 */
 .wg-subfunction-cell[data-flash] {

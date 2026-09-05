@@ -5,15 +5,17 @@
 #   ./pack.sh          # macOS universal（Intel + Apple Silicon 通用）
 #   ./pack.sh mac      # 同上
 #   ./pack.sh win      # Windows amd64
+#   ./pack.sh all      # 两个平台一起打
 #
-# 产物：
-#   macOS:   build/OpenBoss.app（双击启动后端 + 独立 WKWebView 窗口）
-#   Windows: build/OpenBoss-win-x64.zip（解压双击 OpenBoss.exe，WebView2 窗口）
+# 产物（带时间戳后缀）：
+#   macOS:   build/OpenBoss.app + build/OpenBoss-<版本>-<时间戳>.dmg
+#   Windows: build/OpenBoss-win-x64-<时间戳>.zip（解压双击 OpenBoss.exe）
 
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 TARGET="${1:-mac}"
+STAMP="$(date +%Y%m%d-%H%M)"
 VERSION="$(grep -o 'Version = "[^"]*"' center/internal/app/app.go | head -1 | sed 's/Version = "//;s/"//')"
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "[pack] 缺少工具: $1" >&2; exit 1; }; }
@@ -36,6 +38,12 @@ cp -R web/dist center/internal/app/webui/dist
 # 2. 按 platform 打包
 # ---------------------------------------------------------------------------
 case "$TARGET" in
+  all|both)
+    say "打包全部平台 (mac + win)"
+    sh "$0" mac
+    sh "$0" win
+    ;;
+
   mac|universal)
     say "构建 boss: darwin universal (arm64 + amd64)"
     (cd center && GOOS=darwin GOARCH=amd64 go build -o /tmp/_boss-amd64 .)
@@ -105,7 +113,7 @@ PLIST
 
     # DMG
     if command -v hdiutil >/dev/null 2>&1; then
-      DMG="build/OpenBoss-${VERSION}.dmg"
+      DMG="build/OpenBoss-${VERSION}-${STAMP}.dmg"
       say "生成 dmg: $DMG"
       DMGDIR="build/_dmg"
       rm -rf "$DMGDIR" && mkdir -p "$DMGDIR"
@@ -131,13 +139,12 @@ PLIST
     say "打包 EYE 插件目录"
     rsync -a --exclude 'node_modules' --exclude 'src' --exclude '_*' EYE/ "$WINDIR/EYE/"
 
-    # zip（先删旧的，zip -r 是追加模式不会清除已移除的文件）
-    rm -f "build/OpenBoss-win-x64.zip"
-    (cd build && zip -q -r "OpenBoss-win-x64.zip" "OpenBoss-win")
+    # zip（文件名带时间戳，每次都是新文件，历史产物保留）
+    (cd build && zip -q -r "OpenBoss-win-x64-${STAMP}.zip" "OpenBoss-win")
     rm -rf "$WINDIR"
 
     echo
-    echo "  ✅ Windows: build/OpenBoss-win-x64.zip"
+    echo "  ✅ Windows: build/OpenBoss-win-x64-${STAMP}.zip"
     echo "     解压后双击 OpenBoss.exe → 内启后端 + 独立 WebView2 窗口（单文件、无黑框）"
     ;;
 

@@ -359,6 +359,11 @@ type pendingRequest struct {
 	// is not a valid sessionID and would otherwise attribute the failure to
 	// a non-existent session.
 	sessionID string
+	// taskType is the diagnostic command name (commandEventName of the
+	// outbound frame, e.g. "send.abort"). Error replies echo the request id,
+	// and the dispatch uses this to name the failed command in the
+	// activity-log detail so the session view can show what broke.
+	taskType string
 }
 
 // httpRoute is one extra HTTP handler registered on the server's mux.
@@ -1764,7 +1769,7 @@ func (s *Server) requestOnConn(ctx context.Context, c *conn, reqID, sessionID, f
 	}
 	ch := make(chan protocol.Envelope, 1)
 	s.mu.Lock()
-	s.pending[reqID] = pendingRequest{ch: ch, conn: c, sessionID: sessionID}
+	s.pending[reqID] = pendingRequest{ch: ch, conn: c, sessionID: sessionID, taskType: commandEventName(frameType)}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
@@ -2547,12 +2552,17 @@ func (s *Server) dispatch(c *conn, env protocol.EventEnvelope) {
 			// is not supported by this host"), not a sessionID — using it as a
 			// sessionID would record the entry against a non-existent session
 			// and silently drop it from the UI.
-			errSessionID := s.pendingSessionID(requestIDFromDetail(detail))
-			s.captureResult(c, errSessionID, protocol.EventError, debuglog.ResultFailure, fmt.Sprintf("命令执行失败：%s（%s）", errPayload.Message, errPayload.Code))
+			reqID := requestIDFromDetail(detail)
+			errSessionID := s.pendingSessionID(reqID)
+			detailText := fmt.Sprintf("命令执行失败：%s（%s）", errPayload.Message, errPayload.Code)
+			if taskType := s.pendingTaskType(reqID); taskType != "" {
+				detailText = fmt.Sprintf("%s，命令 %s", detailText, taskType)
+			}
+			s.captureResult(c, errSessionID, protocol.EventError, debuglog.ResultFailure, detailText)
 			if s.cfg.OnError != nil {
 				s.cfg.OnError(errSessionID, errPayload)
 			}
-			if reqID := requestIDFromDetail(detail); reqID != "" {
+			if reqID != "" {
 				// Correlate the pending request with the error reply. The
 				// payload is carried so requestOnConn can decode the error
 				// code/message for the caller.
@@ -3150,6 +3160,18 @@ func (s *Server) pendingSessionID(envID string) string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.pending[envID].sessionID
+}
+
+// pendingTaskType returns the diagnostic command name stored on the pending
+// request for the given envelope id, or "" when unknown. Used to name the
+// failed command in error-frame activity records.
+func (s *Server) pendingTaskType(envID string) string {
+	if envID == "" {
+		return ""
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.pending[envID].taskType
 }
 
 func (s *Server) failPending(c *conn, env protocol.Envelope) {

@@ -309,12 +309,16 @@ function buildWireRoutes(
       reason: "capability.unsupported",
       message: reason,
       context: `capability ${env.type} is not supported by this host`,
+      // Echo the command id so Center can correlate this failure with its
+      // pending request and attribute it to the session (same contract as ack).
+      requestID: env.id ?? "",
     });
   const errorFrame = (env: Envelope, message: string): UnifiedEnvelope<ErrorDetail> =>
     reply(env, EVENT.Error, "failure", {
       reason: "capability.error",
       message,
       context: `capability ${env.type} failed`,
+      requestID: env.id ?? "",
     });
 
   return [

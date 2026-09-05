@@ -656,6 +656,10 @@ export interface ErrorDetail {
   /** Human-readable message. */
   message?: string;
   context?: string;
+  /** Id of the Center command this reply answers (spec §四: the
+   *  command envelope id, echoed back so Center can correlate the failure
+   *  with the pending request and attribute it to the session). */
+  requestID?: string;
 }
 
 /** The full detail union for the 19 event types. */

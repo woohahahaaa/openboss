@@ -19,6 +19,8 @@ type SubFunctionDef = {
     label: string;
     tooltip: string;
     match: (entry: SessionTestEntry) => boolean;
+    /** 该动作的"Agent 不支持"报错（占位：命中时该列显示 unsupported）。 */
+    matchUnsupported?: (entry: SessionTestEntry) => boolean;
 };
 
 const USER_COMMAND_BOSS = /^用户命令：boss(\s|$)/;
@@ -97,6 +99,8 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
         label: 'Center发送提醒',
         tooltip: '现有判断：watchdog remind_sent —— Session 超过静默阈值后，Center 向 Eye 发送提醒。',
         match: (e) => e.action === 'Center 向 Session 发送提醒请求',
+        matchUnsupported: (e) =>
+            e.action === 'Eye 不支持该命令（unsupported）' && (e.detail ?? '').includes('send.message'),
     },
     {
         key: 'remind_receipt',
@@ -109,6 +113,8 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
         label: 'Center发送终止',
         tooltip: '现有判断：send.abort 命令或 watchdog remind_aborted —— Center 向 Eye 发送终止请求。',
         match: (e) => e.action === 'Center 向 Session 发送终止请求',
+        matchUnsupported: (e) =>
+            e.action === 'Eye 不支持该命令（unsupported）' && (e.detail ?? '').includes('send.abort'),
     },
     {
         key: 'abort_receipt',
@@ -139,15 +145,18 @@ export function SubFunctionPanel({ entries }: { entries: SessionTestEntry[] }) {
     const lastSeenIdRef = useRef(0);
     const seededRef = useRef(false);
 
-    // 每个动作最后一次活动的时间：直接取现有日志里匹配该动作的最新一条。
-    const lastByAction = useMemo(() => {
+    // 每个动作最后一次活动的时间 + 最后一次"不支持"报错：直接取现有日志
+    // 里匹配该动作的最新一条；报错比正常活动更新时该列显示 unsupported 占位。
+    const { lastByAction, lastUnsupported } = useMemo(() => {
         const map = new Map<string, SessionTestEntry>();
+        const errMap = new Map<string, SessionTestEntry>();
         for (const entry of entries) {
             for (const sub of SUB_FUNCTIONS) {
                 if (sub.match(entry)) map.set(sub.key, entry);
+                if (sub.matchUnsupported?.(entry)) errMap.set(sub.key, entry);
             }
         }
-        return map;
+        return { lastByAction: map, lastUnsupported: errMap };
     }, [entries]);
 
     // 激活检测：打开会话后新到达的日志条目若命中某动作，则点亮该列 3 秒。
@@ -159,7 +168,7 @@ export function SubFunctionPanel({ entries }: { entries: SessionTestEntry[] }) {
             if (entry.id > maxId) maxId = entry.id;
             if (!seededRef.current || entry.id <= lastSeenIdRef.current) continue;
             for (const sub of SUB_FUNCTIONS) {
-                if (sub.match(entry)) nextFlashes[sub.key] = entry.id;
+                if (sub.match(entry) || sub.matchUnsupported?.(entry)) nextFlashes[sub.key] = entry.id;
             }
         }
         if (!seededRef.current) {
@@ -193,6 +202,9 @@ export function SubFunctionPanel({ entries }: { entries: SessionTestEntry[] }) {
             <div className="wg-subfunction-grid">
                 {SUB_FUNCTIONS.map((sub) => {
                     const last = lastByAction.get(sub.key);
+                    const lastErr = lastUnsupported.get(sub.key);
+                    // 该 Agent 不支持此命令（报错比正常活动更新）→ 占位显示。
+                    const unsupported = lastErr !== undefined && (last === undefined || lastErr.ts >= last.ts);
                     const nonce = flashes[sub.key];
                     const nonceKey = nonce ? `${sub.key}-${nonce}` : sub.key;
                     return (
@@ -213,8 +225,13 @@ export function SubFunctionPanel({ entries }: { entries: SessionTestEntry[] }) {
                             <div
                                 className="wg-subfunction-value"
                                 data-flash={nonce !== undefined ? '' : undefined}
+                                data-unsupported={unsupported ? '' : undefined}
                             >
-                                {last ? formatShortTime(last.ts) : '—'}
+                                {unsupported
+                                    ? 'unsupported'
+                                    : last
+                                        ? formatShortTime(last.ts)
+                                        : '—'}
                             </div>
                         </div>
                     );

@@ -8,6 +8,8 @@ package app
 // session (heartbeat/register/connection lifecycle) are excluded here.
 
 import (
+	"strings"
+
 	"github.com/woohahahaaa/wogo/center/internal/activitylog"
 	"github.com/woohahahaaa/wogo/center/internal/debuglog"
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
@@ -141,6 +143,12 @@ func sessionLogAction(e debuglog.DebugEvent) (origin, action string, ok bool) {
 		case e.Event == "send.message" && e.Result == debuglog.ResultSuccess:
 			return "Center", "Center 收到 Eye 提醒执行回执", true
 		case e.Type == debuglog.TypeResultError:
+			// 不支持类失败（capability.unsupported 等，detail 由错误帧写入
+			// 时带上 code）单独命名，用明确的 unsupported 一词标出"该 Agent
+			// 不支持此命令"，与普通执行失败区分。
+			if strings.Contains(e.Detail, "unsupported") {
+				return "Center", "Eye 不支持该命令（unsupported）", true
+			}
 			return "Center", "Center 命令执行失败", true
 		case e.Type == debuglog.TypeResultTimeout:
 			return "Center", "Center 命令执行超时", true

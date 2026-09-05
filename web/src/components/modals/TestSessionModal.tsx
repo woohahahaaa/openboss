@@ -203,7 +203,14 @@ export function TestSessionPanel({ testLog }: { testLog: SessionTestLog }) {
                                         : e.state;
                                     return (
                                         <tr key={e.id} data-origin={e.origin === 'Center' ? 'Center' : 'Session'}>
-                                            <td><span className="wg-test-log-timestamp">{formatTimestamp(e.ts)}</span></td>
+                                            <td>
+                                                {e.action === '错误上报' ? (
+                                                    // 不支持事件等的报错帧：时间列显示 error。
+                                                    <span>error</span>
+                                                ) : (
+                                                    <span className="wg-test-log-timestamp">{formatTimestamp(e.ts)}</span>
+                                                )}
+                                            </td>
                                             <td>{e.origin}</td>
                                             <td>{sessionActionLabel(e.action)}</td>
                                             <td>{e.result}</td>
