@@ -73,6 +73,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -203,11 +204,17 @@ func Run(args []string) error {
 	switch subcommand {
 	case "serve":
 		return runServer(*dev, logf)
+	case "app":
+		return runApp(*dev, logf)
 	case "version":
 		fmt.Println(Version)
 		return nil
 	default:
-		return fmt.Errorf("boss: unknown command %q (expected: serve | version)", subcommand)
+		if runtime.GOOS == "windows" && subcommand == "" {
+			// Windows 上直接双击 exe 走桌面壳。
+			return runApp(*dev, logf)
+		}
+		return fmt.Errorf("boss: unknown command %q (expected: serve | app | version)", subcommand)
 	}
 }
 

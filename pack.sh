@@ -122,30 +122,23 @@ PLIST
     ;;
 
   win|windows)
-    say "构建 boss: windows amd64"
-    (cd center && GOOS=windows GOARCH=amd64 go build -o /tmp/_boss-win.exe .)
-
-    say "组装 Windows 启动器"
+    say "构建 boss: windows amd64 (单文件桌面版: 后端 + WebView2 壳)"
     WINDIR="build/OpenBoss-win"
     rm -rf "$WINDIR" && mkdir -p "$WINDIR"
+    (cd center && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui" -o "$ROOT/$WINDIR/OpenBoss.exe" .)
 
-    # boss 二进制
-    cp /tmp/_boss-win.exe "$WINDIR/OpenBossBackend.exe"
-
-    # EYE 插件目录（OpenBossBackend.exe 按 <exe目录>/EYE/<agent>/manifest.json 扫描）
+    # EYE 插件目录（OpenBoss.exe 按 <exe目录>/EYE/<agent>/manifest.json 扫描）
     say "打包 EYE 插件目录"
     rsync -a --exclude 'node_modules' --exclude 'src' --exclude '_*' EYE/ "$WINDIR/EYE/"
 
-    say "编译 Windows 壳 (Go WebView2)"
-    (cd shell/win && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui" -o "$ROOT/$WINDIR/OpenBoss.exe" .)
-
-    # zip
+    # zip（先删旧的，zip -r 是追加模式不会清除已移除的文件）
+    rm -f "build/OpenBoss-win-x64.zip"
     (cd build && zip -q -r "OpenBoss-win-x64.zip" "OpenBoss-win")
     rm -rf "$WINDIR"
 
     echo
     echo "  ✅ Windows: build/OpenBoss-win-x64.zip"
-    echo "     解压后双击 OpenBoss.exe → 启动后端 + 独立 WebView2 窗口"
+    echo "     解压后双击 OpenBoss.exe → 内启后端 + 独立 WebView2 窗口（单文件、无黑框）"
     ;;
 
   *)

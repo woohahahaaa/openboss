@@ -215,7 +215,10 @@ const registration = createEyeRegistrationIdentity(pairByHost());
   // new events reach the stream handler.
   const seenRunEvents = new Map<string, Set<string>>();
   const startupWatermarkMs = Date.now() - 60_000;
-  const maxConcurrentSubscriptions = 4;
+  // Raised with the transcript-tail fallback: each subscription is now a
+  // persistent 3s rescan (a timer, no open socket), so the cap must cover
+  // every session the eye may follow, not just the ones mid-stream.
+  const maxConcurrentSubscriptions = 16;
   const lastEventTimeByRun = new Map<string, number>();
   const transcriptEventTimesByRun = new Map<string, Record<string, number>>();
   let activeSubscriptions = 0;
@@ -345,6 +348,25 @@ const registration = createEyeRegistrationIdentity(pairByHost());
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     diag(`subscribe start run=${runID} method=${discoverSessionID() === "workbuddy-session" || discoverSessionID() === "" ? "latest-active" : "cmdline"}`);
+    // One delivery pipeline for both transports (ACP stream + transcript
+    // tail): the watermark drops history before the startup boundary and the
+    // (runID|type|message_id) key makes a line seen through one path swallow
+    // the same line arriving through the other — a message is never
+    // reported twice. (铁律，勿动)
+    const consumeStreamLine = async (line: string): Promise<void> => {
+      const key = eventDedupKey(line);
+      if (!passesEventWatermark(runID, line, key)) return;
+      if (key !== undefined) {
+        let seen = seenRunEvents.get(runID);
+        if (seen === undefined) {
+          seen = new Set();
+          seenRunEvents.set(runID, seen);
+        }
+        if (seen.has(key)) return;
+        seen.add(key);
+      }
+      await handleStreamLine(line, streamCtx);
+    };
     try {
       // Capture the persisted transcript's event times before session/load
       // replays history. This makes the startup-minus-one-minute watermark a
@@ -361,20 +383,37 @@ const registration = createEyeRegistrationIdentity(pairByHost());
         // `latest-active` reconnect re-serves the trailing fixed window, and
         // without dedup every poll would re-report the same old events as
         // fresh activity. New (unseen) events still flow through untouched.
-        const key = eventDedupKey(line);
-        if (!passesEventWatermark(runID, line, key)) continue;
-        if (key !== undefined) {
-          let seen = seenRunEvents.get(runID);
-          if (seen === undefined) {
-            seen = new Set();
-            seenRunEvents.set(runID, seen);
-          }
-          if (seen.has(key)) continue;
-          seen.add(key);
-        }
-        await handleStreamLine(line, streamCtx);
+        await consumeStreamLine(line);
       }
-      diag(`subscribe closed run=${runID} events=${lines}`);
+      diag(`subscribe closed run=${runID} events=${lines} (entering transcript tail)`);
+      // (兜底) The ACP stream is a short burst: session/load replays the
+      // trailing window and the server closes the socket right after, so a
+      // live notification is only received if a stream happens to be
+      // attached at that instant. Worse, the replay only exists on the
+      // gateway process that OWNS the session; once that process exits the
+      // fallback gateway serves no message history at all. The on-disk
+      // transcript is the durable source of truth: rescan it on the same 3s
+      // cadence as the discovery poll and feed it through the same
+      // consumeStreamLine pipeline. Identity fields match the ACP path
+      // (message_id = providerData.messageId ?? id), so a line delivered by
+      // both paths is reported once.
+      let tailTicks = 0;
+      while (!ctrl.signal.aborted) {
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        if (ctrl.signal.aborted) break;
+        let tailEvents: string[] = [];
+        try {
+          tailEvents = await adapter.tailRunEvents(runID);
+        } catch {
+          continue;
+        }
+        tailTicks += 1;
+        if (tailTicks === 1) diag(`tail loop run=${runID} first scan ${tailEvents.length} events`);
+        for (const line of tailEvents) {
+          if (ctrl.signal.aborted) break;
+          await consumeStreamLine(line);
+        }
+      }
     } catch (err) {
       if (!ctrl.signal.aborted) {
         const message = err instanceof Error ? err.message : String(err);

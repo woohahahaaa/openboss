@@ -24,6 +24,7 @@ import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { NO_PROJECT, type OCStatus, type OCSession, type Part } from "./protocol.js";
 import type { MessageView } from "./sub-function/contract.js";
+import type { RawRunEvent } from "./events.js";
 import { acpConnect, acpPrompt, acpSubscribe } from "./acp.js";
 
 const GUI_BRIDGE_ENDPOINT = join(homedir(), ".workbuddy", "openboss-eye-bridge.json");
@@ -431,6 +432,25 @@ const candidate = join(this.projectsRoot, project, `${id}.jsonl`);
     return out;
   }
 
+  /** Transcript tail fallback: rescan the session's on-disk transcript and
+   *  convert message/tool lines into the same legacy RawRunEvent JSON lines
+   *  the ACP stream emits. Identity fields match the ACP path (message_id =
+   *  providerData.messageId ?? id; toolCallId = callId), so both delivery
+   *  paths yield identical EYE-level dedup keys and seenRunEvents swallows
+   *  whichever arrives second — a message is never reported twice. Reasoning
+   *  traces, snapshots and still-streaming lines are skipped (the ACP path
+   *  drops them too). */
+  async tailRunEvents(sessionID: string): Promise<string[]> {
+    const lines = await this.readTranscriptLines(sessionID);
+    if (lines === undefined) return [];
+    const out: string[] = [];
+    for (const line of lines) {
+      const event = transcriptLineToRunEvent(line, sessionID);
+      if (event !== undefined) out.push(JSON.stringify(event));
+    }
+    return out;
+  }
+
   async getLastMessage(
     sessionID: string,
     role: "user" | "assistant",
@@ -676,6 +696,86 @@ function splitModel(model: string): [string | undefined, string | undefined] {
   const slash = model.indexOf("/");
   if (slash < 0) return [undefined, undefined];
   return [model.slice(0, slash), model.slice(slash + 1)];
+}
+
+/** Convert one native transcript line into the legacy run-event shape
+ *  handleStreamLine/classifyRunEvent consume, or undefined when the line
+ *  carries no reportable activity (reasoning traces, snapshots, streaming
+ *  messages, ai-title bookkeeping). Both the native shape (type "message" +
+ *  role, content part array) and the legacy SSE shape (message.user /
+ *  message.assistant / tool.completed) are accepted so older transcripts
+ *  keep working. */
+function transcriptLineToRunEvent(line: RawTranscriptLine, sessionID: string): RawRunEvent | undefined {
+  const timestamp = typeof line.timestamp === "number" && Number.isFinite(line.timestamp) && line.timestamp > 0
+    ? (line.timestamp > 1e12 ? Math.floor(line.timestamp) : Math.floor(line.timestamp * 1000))
+    : undefined;
+  const provider = line.providerData !== null && typeof line.providerData === "object"
+    ? line.providerData as Record<string, unknown>
+    : undefined;
+  const messageId = stringOrUndefined(provider?.messageId) ?? stringOrUndefined(line.id);
+  const type = stringOrUndefined(line.type);
+  if (type === "message") {
+    const role = messageRoleOf(line);
+    if (role === undefined) return undefined;
+    // A still-streaming assistant line is skipped; the completed one that
+    // replaces it (same id) is reported once the status lands.
+    if (role === "assistant" && stringOrUndefined(line.status) !== "completed") return undefined;
+    return {
+      type: role === "user" ? "message.user" : "message.assistant",
+      role,
+      run_id: sessionID,
+      session_id: sessionID,
+      ...(messageId !== undefined ? { message_id: messageId } : {}),
+      ...(timestamp !== undefined ? { timestamp } : {}),
+      text: transcriptTextOf(line.content),
+    };
+  }
+  if (type === "function_call_result") {
+    const status = stringOrUndefined(line.status);
+    if (status !== "completed" && status !== "failed" && status !== "cancelled") return undefined;
+    const toolCallId = stringOrUndefined(line.callId) ?? stringOrUndefined(line.id);
+    const event: RawRunEvent = {
+      type: "tool.completed",
+      run_id: sessionID,
+      session_id: sessionID,
+      ...(toolCallId !== undefined ? { toolCallId } : {}),
+      ...(timestamp !== undefined ? { timestamp } : {}),
+    };
+    const name = stringOrUndefined(line.name);
+    if (name !== undefined) event.tool = name;
+    return event;
+  }
+  // Already-legacy lines (older transcripts): pass through unchanged.
+  if (type === "message.user" || type === "message.assistant" || type === "tool.completed") {
+    const role = messageRoleOf(line);
+    return {
+      type,
+      ...(role !== undefined ? { role } : {}),
+      run_id: sessionID,
+      session_id: sessionID,
+      ...(stringOrUndefined(line.message_id) !== undefined ? { message_id: stringOrUndefined(line.message_id) } : {}),
+      ...(timestamp !== undefined ? { timestamp } : {}),
+      ...(stringOrUndefined(line.text) !== undefined ? { text: stringOrUndefined(line.text) } : {}),
+      ...(line.tool !== undefined ? { tool: line.tool } : {}),
+    };
+  }
+  return undefined;
+}
+
+/** Concatenate the text of a transcript content part array (input_text /
+ *  output_text parts) — or a bare string. Unknown shapes yield "". */
+function transcriptTextOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const part of content) {
+    if (part === null || typeof part !== "object") continue;
+    const p = part as Record<string, unknown>;
+    if ((p.type === "input_text" || p.type === "output_text" || p.type === "text") && typeof p.text === "string") {
+      parts.push(p.text);
+    }
+  }
+  return parts.join("\n");
 }
 
 async function safeText(resp: Response): Promise<string> {

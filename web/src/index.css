@@ -1490,12 +1490,13 @@
 }
 
 /* Session detail: quiet threshold block — label row + full-width input row.
-   Inside the top control row it takes the space left of the divider. */
+   Inside the top control row it takes the space left of the divider.
+   No vertical padding here: the input's bottom edge must sit exactly on the
+   row bottom so the divider and buttons can align against it precisely. */
 .wg-quiet-block {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 2px 0;
     flex: 1;
     min-width: 0;
 }
@@ -2438,6 +2439,10 @@
 }
 .wg-test-actions-row.wg-test-top-row {
     align-items: flex-end;
+}
+/* 上行右侧按钮（28px）相对 37px 高的输入框垂直居中：(37-28)/2 */
+.wg-test-top-row .wg-u-btn {
+    margin-bottom: 4.5px;
 }
 .wg-test-actions-row .wg-btn {
     flex-shrink: 0;
