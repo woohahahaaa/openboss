@@ -1513,12 +1513,7 @@
     color: var(--muted-foreground);
     font-weight: 500;
     letter-spacing: 0.02em;
-    cursor: help;
-    border-bottom: 1px dashed transparent;
     align-self: flex-start;
-}
-.wg-quiet-label:hover {
-    border-bottom-color: var(--muted-foreground);
 }
 .wg-quiet-row {
     display: flex;

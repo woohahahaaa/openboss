@@ -70,19 +70,19 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
     },
     {
         key: 'session_idle',
-        label: 'session 主动停止',
+        label: 'session主动停止',
         tooltip: '现有判断：收到 event.idle 帧 —— Agent 本轮自己跑完、主动结束当前轮次并等待下一轮输入（不是被打断，也不是显式 stop）。',
         match: (e) => e.action === 'Session 等待输入',
     },
     {
         key: 'session_abort',
-        label: 'session 被动停止',
+        label: 'session被动停止',
         tooltip: '现有判断：收到 event.abort 帧 —— 原生中断，用户把 Agent 正在跑的一轮打断（会话本身未结束）。',
         match: (e) => e.action === 'Session 被中断',
     },
     {
         key: 'session_stop',
-        label: 'session 标记 boss stop',
+        label: 'session标记boss stop',
         tooltip: '现有判断：收到 session.stop 帧 —— 显式停止信号（单独的 "stop" 字样或 /boss stop），Center 把会话标记为停止。',
         match: (e) => e.action === 'Session 停止',
     },
@@ -94,7 +94,7 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
     },
     {
         key: 'send_remind',
-        label: 'Center 发送提醒',
+        label: 'Center发送提醒',
         tooltip: '现有判断：watchdog remind_sent —— Session 超过静默阈值后，Center 向 Eye 发送提醒。',
         match: (e) => e.action === 'Center 向 Session 发送提醒请求',
     },
@@ -106,7 +106,7 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
     },
     {
         key: 'send_abort',
-        label: 'Center 发送终止',
+        label: 'Center发送终止',
         tooltip: '现有判断：send.abort 命令或 watchdog remind_aborted —— Center 向 Eye 发送终止请求。',
         match: (e) => e.action === 'Center 向 Session 发送终止请求',
     },
@@ -118,7 +118,7 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
     },
     {
         key: 'eye_pairing',
-        label: 'EYE 配对动态',
+        label: 'EYE配对动态',
         tooltip: '现有判断：paired_eye_* 事件 —— 专属 Eye 认领 / 切换 / 断联 / 防抖 / 重连 / 失活检测 / 接管 / 回放 / 命令路由 / 钩子认领。',
         match: (e) => e.action.startsWith('专属 Eye'),
     },
@@ -163,6 +163,9 @@ export function SubFunctionPanel({ entries }: { entries: SessionTestEntry[] }) {
             }
         }
         if (!seededRef.current) {
+            // 等到第一批真实数据再定基线：基线之内的时间只显示、不点亮，
+            // 避免"刚打开会话详情就有一批列闪绿"的假激活。
+            if (entries.length === 0) return;
             seededRef.current = true;
             lastSeenIdRef.current = maxId;
             return;

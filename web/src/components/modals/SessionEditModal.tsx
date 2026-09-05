@@ -152,7 +152,7 @@ export function SessionEditModal({
             <SessionIdentity node={node} entries={testLog.entries} pairingEnabled={pairingEnabled} />
             <TestActionsRow node={node} onStop={handleStop}>
                 <div className="wg-quiet-block">
-                    <span className="wg-quiet-label" title="超过该时长无消息视为空闲">
+                    <span className="wg-quiet-label">
                         超时无输出阈值（分钟）
                     </span>
                     <div className="wg-quiet-row">

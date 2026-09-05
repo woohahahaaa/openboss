@@ -17,28 +17,32 @@
 //   - Optional sanitized debug.info emission (gated by the `debug` option).
 
 import {
+  ACK_TASK_TYPES,
+  EVENT,
   FRAME,
   type AbortPayload,
-  type ActivePayload,
+  type AckDetail,
+  type AckTaskType,
+  type AgentType,
+  type DebugDetail,
   type DebugInfoPayload,
   type Envelope,
-  type ErrorPayload,
+  type ErrorDetail,
+  type EventStatus,
+  type EventTypeUnion,
   type FrameType,
   type GroupingMode,
-  type HeartbeatPayload,
-  type OCSessionPayload,
-  type OCStatusPayload,
-  type OCAbortedPayload,
+  type HeartbeatDetail,
   type OCRequestAbort,
   type OCRequestGetSession,
-  type OCRequestSessionList,
-  type OCRequestStatusGet,
-  type RegisterPayload,
+  type RegisterDetail,
   type SendMessagePayload,
   type AgentMdSetPayload,
   type AgentMdSetAckPayload,
   type AgentMdCheckAckPayload,
-  type UnregisterPayload,
+  type UnregisterDetail,
+  type UnifiedEnvelope,
+  type UnifiedEnvelopeInput,
   type WelcomePayload,
 } from "./protocol.js";
 import type {
@@ -242,9 +246,9 @@ interface WireRoute<In, Out> {
    *  kind of information THIS capability owns. A sub-function that returns
    *  fields outside its scope is rejected by the manager, never forwarded. */
   readonly validate?: ReturnValidator<Out>;
-  readonly toOk: (env: Envelope, value: Out) => Envelope | undefined;
-  readonly toUnsupported: (env: Envelope, reason: string) => Envelope;
-  readonly toError: (env: Envelope, message: string) => Envelope;
+  readonly toOk: (env: Envelope, value: Out) => UnifiedEnvelope;
+  readonly toUnsupported: (env: Envelope, reason: string) => UnifiedEnvelope;
+  readonly toError: (env: Envelope, message: string) => UnifiedEnvelope;
 }
 
 /** Erase a typed wire route to the registry's uniform shape. */
@@ -262,36 +266,56 @@ function wireRoute<In, Out>(route: WireRoute<In, Out>): WireRoute<unknown, unkno
 }
 
 /**
- * Center → EYE wire commands, mapped onto the five capabilities. Built per
- * instance because the ack frames carry the instance's eyeInstanceID.
- * `In` is the CAPABILITY input type (the wire payload is read inside toInput).
+ * Center → EYE wire commands, mapped onto the seven capabilities. Built per
+ * instance: the replies are new-format ack/error envelopes carrying the
+ * instance's identity (spec §四: ack.taskType = command type, ack.requestID =
+ * the command envelope's id). `In` is the CAPABILITY input type (the wire
+ * payload is read inside toInput); `env` is always the old Center → EYE
+ * command envelope that we still receive.
  */
 function buildWireRoutes(
   identity: EyeIdentity,
   nowSec: () => number,
 ): ReadonlyArray<WireRoute<unknown, unknown>> {
-  const reply = <P>(env: Envelope, type: FrameType, payload: P): Envelope<P> => ({
-    type,
-    ...(env.id !== undefined ? { id: env.id } : {}),
-    ts: nowSec(),
-    payload,
+  const nowMs = () => nowSec() * 1000;
+  /** Ack a received Center command via the unified envelope. */
+  const ack = (
+    env: Envelope,
+    taskType: AckTaskType,
+    detail: Omit<AckDetail, "taskType" | "requestID">,
+  ): UnifiedEnvelope<AckDetail> => ({
+    time: nowMs(),
+    host: identity.hostID,
+    agentType: identity.agent as AgentType,
+    event: {
+      type: EVENT.Ack,
+      status: "success",
+      detail: { taskType, requestID: env.id ?? "", ...detail },
+    },
   });
-  const unsupportedFrame = (env: Envelope, reason: string): Envelope => {
-    const p: ErrorPayload = {
-      code: "capability.unsupported",
+  const reply = <D extends Record<string, unknown>>(
+    env: Envelope,
+    type: EventTypeUnion,
+    status: EventStatus,
+    detail: D,
+  ): UnifiedEnvelope<D> => ({
+    time: nowMs(),
+    host: identity.hostID,
+    agentType: identity.agent as AgentType,
+    event: { type, status, detail },
+  });
+  const unsupportedFrame = (env: Envelope, reason: string): UnifiedEnvelope<ErrorDetail> =>
+    reply(env, EVENT.Error, "failure", {
+      reason: "capability.unsupported",
       message: reason,
       context: `capability ${env.type} is not supported by this host`,
-    };
-    return reply(env, FRAME.Error, p);
-  };
-  const errorFrame = (env: Envelope, message: string): Envelope => {
-    const p: ErrorPayload = {
-      code: "capability.error",
+    });
+  const errorFrame = (env: Envelope, message: string): UnifiedEnvelope<ErrorDetail> =>
+    reply(env, EVENT.Error, "failure", {
+      reason: "capability.error",
       message,
       context: `capability ${env.type} failed`,
-    };
-    return reply(env, FRAME.Error, p);
-  };
+    });
 
   return [
     // oc.session.get → get.session_info (single session)
@@ -304,13 +328,10 @@ function buildWireRoutes(
       },
       invoke: (ctx, input) => getSessionInfo(ctx, input),
       validate: validateSessionInfoValue,
-      toOk: (env, value) => {
-        const p = env.payload as OCRequestGetSession;
-        return reply(env, FRAME.OCSession, {
-          requestID: p.requestID,
+      toOk: (env, value) =>
+        ack(env, "oc.session.get", {
           session: value.session,
-        });
-      },
+        }),
       toUnsupported: unsupportedFrame,
       toError: errorFrame,
     }),
@@ -321,13 +342,10 @@ function buildWireRoutes(
       toInput: () => ({ sessionID: undefined }),
       invoke: (ctx, input) => getSessionInfo(ctx, input),
       validate: validateSessionInfoValue,
-      toOk: (env, value) => {
-        const p = env.payload as OCRequestSessionList;
-        return reply(env, FRAME.OCSession, {
-          requestID: p.requestID,
+      toOk: (env, value) =>
+        ack(env, "oc.session.list", {
           sessions: value.sessions,
-        });
-      },
+        }),
       toUnsupported: unsupportedFrame,
       toError: errorFrame,
     }),
@@ -338,13 +356,10 @@ function buildWireRoutes(
       toInput: () => ({ status: true }),
       invoke: (ctx, input) => getSessionInfo(ctx, input),
       validate: validateSessionInfoValue,
-      toOk: (env, value) => {
-        const p = env.payload as OCRequestStatusGet;
-        return reply(env, FRAME.OCStatus, {
-          requestID: p.requestID,
+      toOk: (env, value) =>
+        ack(env, "oc.status.get", {
           status: value.status,
-        });
-      },
+        }),
       toUnsupported: unsupportedFrame,
       toError: errorFrame,
     }),
@@ -360,9 +375,8 @@ function buildWireRoutes(
       validate: validateSendAbortValue,
       toOk: (env, value) => {
         const p = env.payload as OCRequestAbort;
-        return reply(env, FRAME.OCAborted, {
+        return ack(env, "oc.abort", {
           sessionID: p.sessionID,
-          requestID: p.requestID,
         });
       },
       toUnsupported: unsupportedFrame,
@@ -387,7 +401,7 @@ function buildWireRoutes(
       validate: validateSendMessageValue,
       toOk: (env, value) => {
         const p = env.payload as SendMessagePayload;
-        return reply(env, FRAME.SendMessageAck, {
+        return ack(env, "send.message", {
           sessionID: p.sessionID,
           taskID: env.id ?? p.taskID,
           type: p.type,
@@ -409,9 +423,8 @@ function buildWireRoutes(
       validate: validateSendAbortValue,
       toOk: (env, value) => {
         const p = env.payload as AbortPayload;
-        return reply(env, FRAME.AbortAck, {
+        return ack(env, "abort", {
           sessionID: p.sessionID,
-          requestID: env.id ?? p.requestID ?? "",
           eyeInstanceID: identity.eyeInstanceID,
         });
       },
@@ -430,7 +443,7 @@ function buildWireRoutes(
       validate: validateSetAgentMdValue,
       toOk: (env, value) => {
         const p = env.payload as AgentMdSetPayload;
-        return reply(env, FRAME.AgentMdSetAck, {
+        return ack(env, "agent.md.set", {
           eyeInstanceID: identity.eyeInstanceID,
           path: value.path,
           written: value.written,
@@ -448,15 +461,14 @@ function buildWireRoutes(
       toInput: (_env) => ({}),
       invoke: (ctx, input) => checkAgentMd(ctx, input),
       validate: validateCheckAgentMdValue,
-      toOk: (env, value) => {
-        return reply(env, FRAME.AgentMdCheckAck, {
+      toOk: (env, value) =>
+        ack(env, "agent.md.check", {
           eyeInstanceID: identity.eyeInstanceID,
           path: value.path,
           missing: value.missing,
           ...(value.hash !== undefined ? { hash: value.hash } : {}),
           ...(value.content !== undefined ? { content: value.content } : {}),
-        });
-      },
+        }),
       toUnsupported: unsupportedFrame,
       toError: errorFrame,
     }),
@@ -464,14 +476,15 @@ function buildWireRoutes(
 }
 
 // ---------------------------------------------------------------------------
-// Transport implementation (reconnect, id-correlated requests)
+// Transport implementation (reconnect, request-correlated ack matching)
 // ---------------------------------------------------------------------------
 
 type FrameHandler = (env: Envelope) => void;
 
 interface PendingRequest {
-  readonly responseType: FrameType;
-  resolve: (env: Envelope) => void;
+  /** Expected ack detail.taskType; undefined accepts any ack with the id. */
+  readonly taskType?: AckTaskType;
+  resolve: (env: UnifiedEnvelope<AckDetail>) => void;
   reject: (err: Error) => void;
   readonly timer: unknown;
 }
@@ -506,7 +519,9 @@ class EyeTransport {
     this.connect();
   }
 
-  /** Register a handler for a single frame type. Multiple handlers allowed. */
+  /** Register a handler for a single CENTER→EYE frame type. Multiple handlers
+   *  allowed. (Ack responses arrive as new unified envelopes and never reach
+   *  the frame handlers.) */
   on(type: FrameType, handler: FrameHandler): void {
     let set = this.handlers.get(type);
     if (set === undefined) {
@@ -517,7 +532,7 @@ class EyeTransport {
   }
 
   /** Best-effort JSON send. Returns false when the socket isn't open. */
-  send<P>(env: Envelope<P>): boolean {
+  send<P>(env: UnifiedEnvelope<P>): boolean {
     const ws = this.socket;
     if (ws === null || ws.readyState !== EYE_SOCKET_OPEN) return false;
     try {
@@ -529,20 +544,25 @@ class EyeTransport {
   }
 
   /**
-   * Correlated request/response. Idempotent by id: a second request with an
-   * already-pending id shares the first promise instead of double-sending.
+   * Correlated request/response against Center. Idempotent by
+   * event.detail.requestID: a second request with an already-pending id shares
+   * the first promise instead of double-sending. Resolves when a new unified
+   * envelope arrives with event.type === "ack" and detail.requestID === the
+   * request's detail.requestID (plus the expected detail.taskType when given).
    * Times out after requestTimeoutMs (or the per-call override).
    */
-  request<P>(
-    env: Envelope<P> & { id: string },
-    responseType: FrameType,
-    timeoutMs: number = this.opts.requestTimeoutMs,
-  ): Promise<Envelope> {
-    const existing = this.pending.get(env.id);
+  request(
+    env: UnifiedEnvelope & { event: { detail: { requestID: string } } },
+    options?: { taskType?: AckTaskType; timeoutMs?: number },
+  ): Promise<UnifiedEnvelope<AckDetail>> {
+    const id = env.event.detail.requestID;
+    const taskType = options?.taskType;
+    const timeoutMs = options?.timeoutMs ?? this.opts.requestTimeoutMs;
+    const existing = this.pending.get(id);
     if (existing !== undefined) {
       // Share the same pending slot: the first resolution settles every
       // listener. (resolve/reject are reassigned through the slot.)
-      return new Promise<Envelope>((resolve, reject) => {
+      return new Promise<UnifiedEnvelope<AckDetail>>((resolve, reject) => {
         const origResolve = existing.resolve;
         const origReject = existing.reject;
         existing.resolve = (e) => {
@@ -555,20 +575,20 @@ class EyeTransport {
         };
       });
     }
-    return new Promise<Envelope>((resolve, reject) => {
+    return new Promise<UnifiedEnvelope<AckDetail>>((resolve, reject) => {
       const timer = this.opts.timers.setTimeout(() => {
-        this.pending.delete(env.id);
-        reject(new EyeRequestError(`request ${env.id} timed out`));
+        this.pending.delete(id);
+        reject(new EyeRequestError(`request ${id} timed out`));
       }, timeoutMs);
-      this.pending.set(env.id, {
-        responseType,
+      this.pending.set(id, {
+        taskType,
         resolve,
         reject,
         timer,
       });
       if (!this.send(env)) {
         this.opts.timers.clearTimeout(timer);
-        this.pending.delete(env.id);
+        this.pending.delete(id);
         reject(new EyeRequestError("socket is not open"));
       }
     });
@@ -618,24 +638,37 @@ class EyeTransport {
       if (ev.type !== "message") return;
       const data = ev.data;
       if (typeof data !== "string") return;
-      let env: Envelope;
+      let parsed: unknown;
       try {
-        env = JSON.parse(data) as Envelope;
+        parsed = JSON.parse(data);
       } catch {
         return; // Malformed frame — drop silently.
       }
-      if (typeof env?.type !== "string") return;
-      const id = env.id;
-      const pending = typeof id === "string" ? this.pending.get(id) : undefined;
-      if (typeof id === "string" && pending !== undefined && env.type === pending.responseType) {
+      if (parsed === null || typeof parsed !== "object") return;
+      const rec = parsed as Record<string, unknown>;
+      // New unified envelope from Center. Only ack responses to EYE requests
+      // arrive in this format; they resolve pending requests by
+      // event.detail.requestID and never reach the command frame handlers.
+      const event = rec["event"];
+      if (event !== null && typeof event === "object") {
+        const evt = event as Record<string, unknown>;
+        if (evt["type"] !== EVENT.Ack) return;
+        const detail = (typeof evt["detail"] === "object" && evt["detail"] !== null
+          ? evt["detail"]
+          : {}) as Record<string, unknown>;
+        const requestID = detail["requestID"];
+        if (typeof requestID !== "string") return;
+        const pending = this.pending.get(requestID);
+        if (pending === undefined) return;
+        if (pending.taskType !== undefined && detail["taskType"] !== pending.taskType) return;
         this.opts.timers.clearTimeout(pending.timer);
-        this.pending.delete(id);
-        pending.resolve(env);
-      } else if (typeof id === "string" && pending !== undefined && env.type === "error") {
-        this.opts.timers.clearTimeout(pending.timer);
-        this.pending.delete(id);
-        pending.reject(new EyeRequestError(errorMessageOf(env)));
+        this.pending.delete(requestID);
+        pending.resolve(parsed as UnifiedEnvelope<AckDetail>);
+        return;
       }
+      // Old Center → EYE command envelope ({type,id,ts,payload}).
+      const env = parsed as Envelope;
+      if (typeof env?.type !== "string") return;
       this.opts.onMessage(env);
       const set = this.handlers.get(env.type as FrameType);
       if (set === undefined) return;
@@ -715,7 +748,7 @@ export class EyeManager {
   /** Session → consecutive reminder counter inside the window (policy). */
   private readonly reminderCountBySession = new Map<string, { count: number; windowStart: number }>();
   /** Envelope id → last response (idempotent replay of Center commands). */
-  private readonly recentResponses = new Map<string, { env: Envelope; expiresAt: number }>();
+  private readonly recentResponses = new Map<string, { env: UnifiedEnvelope; expiresAt: number }>();
   private lastPruneAt = 0;
 
   constructor(private readonly opts: EyeManagerOptions) {
@@ -754,38 +787,41 @@ export class EyeManager {
   /** Best-effort unregister, then tear down the socket, heartbeat and
    *  reconnect loop. Idempotent. */
   stop(reason = "eye-dispose"): void {
-    this.transport.send<UnregisterPayload>({
-      type: FRAME.Unregister,
-      ts: this.nowSec(),
-      payload: { reason },
+    this.transport.send<UnregisterDetail>({
+      time: this.nowMs(),
+      host: this.hostID(),
+      agentType: this.agentType(),
+      event: { type: EVENT.Unregister, detail: { reason } },
     });
     this.stopHeartbeat();
     this.transport.disconnect();
   }
 
-  /** Low-level envelope send to Center (used by host tools). */
-  send<P>(env: Envelope<P>): boolean {
-    return this.transport.send<P>(env);
-  }
-
-  /** Correlated request/response against Center. */
-  request<P>(
-    env: Envelope<P> & { id: string },
-    responseType: FrameType,
-    timeoutMs?: number,
-  ): Promise<Envelope> {
-    return this.transport.request<P>(env, responseType, timeoutMs);
-  }
-
-  /** Forward a host standard event frame to Center. */
-  emit<P>(type: FrameType, payload: P): boolean {
-    if (type === FRAME.EventActive) {
-      const active = payload as ActivePayload;
-      // A genuine new user message is the "counter reset" signal for the
-      // silent-reminder policy: real user activity ends the reminder streak.
-      if (active.user === true) this.noteUserActivity(active.sessionID);
+  /** Low-level unified-envelope send to Center (used by host tools and the
+   *  event translator). time/host/agentType are stamped from identity; the
+   *  caller supplies sessionID/sessionName/event. A genuine user message
+   *  (event.type === "user_text_input") resets the silent-reminder counter. */
+  send<P>(env: UnifiedEnvelopeInput<P>): boolean {
+    const stamped = this.stamp(env, this.nowMs());
+    if (env.event.type === EVENT.UserTextInput && env.sessionID !== undefined) {
+      this.noteUserActivity(env.sessionID);
     }
-    return this.transport.send<P>({ type, ts: this.nowSec(), payload });
+    return this.transport.send(stamped);
+  }
+
+  /**
+   * Correlated request/response against Center. Waits for a unified ack
+   * envelope whose event.detail.requestID equals this request's
+   * event.detail.requestID (and, when options.taskType is given, whose
+   * detail.taskType matches). The request is idempotent by requestID.
+   */
+  request<P extends { requestID: string }>(
+    env: UnifiedEnvelopeInput<P>,
+    options?: { taskType?: AckTaskType; timeoutMs?: number },
+  ): Promise<UnifiedEnvelope<AckDetail>> {
+    return this.transport.request(this.stamp(env, this.nowMs()) as UnifiedEnvelope & {
+      event: { detail: { requestID: string } };
+    }, options);
   }
 
   /**
@@ -822,21 +858,25 @@ export class EyeManager {
     return { status: "unsupported", reason: `unknown capability: ${capabilityName}` };
   }
 
-  /** Emit a sanitized debug.info frame (Debug.md §4). Opt-in; no-op when the
-   *  debug option is off. Callers must pass already-sanitized data. */
+  /** Emit a sanitized debug event (spec §三 debug; Debug.md §4). Opt-in; no-op
+   *  when the debug option is off. Callers must pass already-sanitized data. */
   debugInfo(info: Omit<DebugInfoPayload, "ts"> & { ts?: number }): void {
     if (!this.debugEnabled) return;
-    this.transport.send<DebugInfoPayload>({
-      type: FRAME.DebugInfo,
-      ts: info.ts ?? this.nowSec(),
-      payload: {
-        source: info.source,
-        event: info.event,
-        kind: info.kind,
-        sessionID: truncateId(info.sessionID),
-        requestID: truncateId(info.requestID),
-        detail: info.detail === undefined ? undefined : truncateDetail(info.detail),
-        durationMs: info.durationMs,
+    this.transport.send<DebugDetail>({
+      time: info.ts !== undefined ? info.ts * 1000 : this.nowMs(),
+      host: this.hostID(),
+      agentType: this.agentType(),
+      event: {
+        type: EVENT.Debug,
+        detail: {
+          source: info.source,
+          event: info.event,
+          kind: info.kind,
+          sessionID: truncateId(info.sessionID),
+          requestID: truncateId(info.requestID),
+          detail: info.detail === undefined ? undefined : truncateDetail(info.detail),
+          durationMs: info.durationMs,
+        },
       },
     });
   }
@@ -851,17 +891,36 @@ export class EyeManager {
 
   // --- internal ------------------------------------------------------------
 
+  /** Stamp the unified envelope's mandatory time/host/agentType from identity. */
+  private stamp<P>(
+    env: UnifiedEnvelopeInput<P>,
+    time: number,
+  ): UnifiedEnvelope<P> {
+    return {
+      ...env,
+      time,
+      host: this.hostID(),
+      agentType: this.agentType(),
+    };
+  }
+
+  private hostID(): string {
+    return this.opts.identity.hostID;
+  }
+
+  private agentType(): AgentType {
+    return this.opts.identity.agent as AgentType;
+  }
+
   private onSocketOpen(): void {
     const identity = this.opts.identity;
     const authToken = this.opts.authToken;
-    const payload: RegisterPayload = {
+    const detail: RegisterDetail = {
+      name: identity.name,
       eyeInstanceID: identity.eyeInstanceID,
-      hostID: identity.hostID,
+      eyeID: identity.eyeID,
       groupingMode: identity.groupingMode,
       eyeStartedAtMs: identity.eyeStartedAtMs,
-      eyeID: identity.eyeID,
-      agent: identity.agent,
-      name: identity.name,
       version: identity.version,
       project: identity.project,
       directory: identity.directory,
@@ -887,10 +946,11 @@ export class EyeManager {
       // retries with a real token).
       ...(authToken !== undefined && authToken.length > 0 ? { token: authToken } : {}),
     };
-    const ok = this.transport.send<RegisterPayload>({
-      type: FRAME.Register,
-      ts: this.nowSec(),
-      payload,
+    const ok = this.transport.send<RegisterDetail>({
+      time: this.nowMs(),
+      host: this.hostID(),
+      agentType: this.agentType(),
+      event: { type: EVENT.Register, detail },
     });
     if (!ok) this.setStatus("offline");
     this.debugEmit({
@@ -989,7 +1049,7 @@ export class EyeManager {
     }
     const durationMs = this.nowMs() - started;
 
-    let response: Envelope | undefined;
+    let response: UnifiedEnvelope | undefined;
     switch (result.status) {
       case "ok": {
         if (route.validate !== undefined) {
@@ -1047,6 +1107,12 @@ export class EyeManager {
   private reminderPolicy(env: Envelope): "execute" | "drop-duplicate" | "drop-counter" {
     const p = env.payload as SendMessagePayload;
     const now = this.nowSec();
+    // Manual re-triggers (session-detail UI buttons) carry forceReminder: a
+    // human click is explicit intent and must reach the host even inside an
+    // already-open suppress window, so both drop gates are bypassed.
+    if ((p.extend?.forceReminder as boolean | undefined) === true) {
+      return "execute";
+    }
     const suppressUntil = (p.extend?.suppressUntil as number | undefined) ?? 0;
     const stored = this.suppressUntilBySession.get(p.sessionID) ?? 0;
     if (stored > now) {
@@ -1107,17 +1173,21 @@ export class EyeManager {
     durationMs?: number;
   }): void {
     if (!this.debugEnabled) return;
-    this.transport.send<DebugInfoPayload>({
-      type: FRAME.DebugInfo,
-      ts: this.nowSec(),
-      payload: {
-        source: "manager",
-        event: info.event,
-        kind: info.kind,
-        sessionID: truncateId(info.sessionID),
-        requestID: truncateId(info.requestID),
-        detail: info.detail === undefined ? undefined : truncateDetail(info.detail),
-        durationMs: info.durationMs,
+    this.transport.send<DebugDetail>({
+      time: this.nowMs(),
+      host: this.hostID(),
+      agentType: this.agentType(),
+      event: {
+        type: EVENT.Debug,
+        detail: {
+          source: "manager",
+          event: info.event,
+          kind: info.kind,
+          sessionID: truncateId(info.sessionID),
+          requestID: truncateId(info.requestID),
+          detail: info.detail === undefined ? undefined : truncateDetail(info.detail),
+          durationMs: info.durationMs,
+        },
       },
     });
   }
@@ -1134,10 +1204,11 @@ export class EyeManager {
 
   private startHeartbeat(): void {
     this.heartbeatTimer = this.timers.setInterval(() => {
-      this.transport.send<HeartbeatPayload>({
-        type: FRAME.Heartbeat,
-        ts: this.nowSec(),
-        payload: {},
+      this.transport.send<HeartbeatDetail>({
+        time: this.nowMs(),
+        host: this.hostID(),
+        agentType: this.agentType(),
+        event: { type: EVENT.Heartbeat, detail: {} },
       });
     }, this.heartbeatIntervalMs);
   }
@@ -1173,14 +1244,6 @@ export class EyeManager {
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
-}
-
-function errorMessageOf(env: Envelope): string {
-  const payload = env.payload;
-  if (typeof payload === "object" && payload !== null && "message" in payload) {
-    return String((payload as { message: unknown }).message);
-  }
-  return "request failed";
 }
 
 function payloadString(payload: unknown, key: string): string | undefined {

@@ -303,27 +303,35 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	// Global monitoring gate: a reminder that was enqueued just before the
 	// switch flipped off is dropped here instead of dispatched. The poller
 	// stops enqueueing while the switch is off, so this only covers in-flight
-	// items; it is not a retry.
+	// items; it is not a retry. The skip reason is recorded so the session
+	// log shows WHY nothing was sent (safety net — normal operation never
+	// reaches this point).
 	if q.monitorEnabled != nil && !q.monitorEnabled() {
 		if q.decisions != nil {
-			q.decisions.AppendDecision("", sessionID, "remind_skip", "monitor off")
+			q.decisions.AppendDecision("", sessionID, "remind_skip", "全局监控已关闭")
 		}
 		return
 	}
 	node, ok := q.sheet.Find(sessionID)
 	if !ok {
 		// Node was removed between enqueue and dispatch (stopped, aborted, pruned).
+		if q.decisions != nil {
+			q.decisions.AppendDecision("", sessionID, "remind_skip", "会话已不在监控表")
+		}
 		return
 	}
 	if node.State != sheet.StateRunning {
 		// Stopped and sick sessions are exempt from reminders; the poller evicts them.
+		if q.decisions != nil {
+			q.decisions.AppendDecision("", sessionID, "remind_skip", fmt.Sprintf("会话未在运行（当前状态 %s）", node.State))
+		}
 		return
 	}
 
 	nextCount := node.ReminderedCount + 1
 	if nextCount > q.limit {
 		if q.decisions != nil {
-			q.decisions.AppendDecision("", sessionID, "remind_skip", fmt.Sprintf("count=%d limit=%d", nextCount, q.limit))
+			q.decisions.AppendDecision("", sessionID, "remind_skip", fmt.Sprintf("已达最大提醒次数（%d）", q.limit))
 		}
 		return
 	}

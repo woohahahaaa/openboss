@@ -112,7 +112,7 @@ export function TestActionsRow({
                 {children}
                 <div className="wg-test-sep" />
                 <div className="wg-test-send-block">
-                    <span className="wg-quiet-label" title="通过当前 Eye 向该 Session 注入一条消息">
+                    <span className="wg-quiet-label">
                         发送测试消息
                     </span>
                     <div className="wg-quiet-row">
