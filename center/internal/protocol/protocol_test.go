@@ -93,3 +93,18 @@ func TestCommandEnvelope_unchanged(t *testing.T) {
 		t.Fatalf("payload = %+v", p)
 	}
 }
+func TestCommandDetailArgsList_acceptsStringAndArray(t *testing.T) {
+	var scalar, arr CommandDetail
+	if err := json.Unmarshal([]byte(`{"command":"boss","args":"1"}`), &scalar); err != nil {
+		t.Fatalf("scalar: %v", err)
+	}
+	if scalar.Command != "boss" || len(scalar.Args) != 1 || scalar.Args[0] != "1" {
+		t.Fatalf("scalar parsed = %+v", scalar.Args)
+	}
+	if err := json.Unmarshal([]byte(`{"command":"compact","args":["a","b"]}`), &arr); err != nil {
+		t.Fatalf("array: %v", err)
+	}
+	if len(arr.Args) != 2 || arr.Args[0] != "a" || arr.Args[1] != "b" {
+		t.Fatalf("array parsed = %+v", arr.Args)
+	}
+}

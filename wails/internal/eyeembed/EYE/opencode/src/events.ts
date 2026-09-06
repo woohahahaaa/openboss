@@ -392,8 +392,10 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
         }
       }
       // （铁律，勿动）同一条消息的快照刷新直接吞掉，只报第一次。
-      // 仅 active 帧做去重：abort / idle / stop / deleted / command 不受影响。
-      if (action.kind === "active") {
+      // 仅 active 帧做去重：abort / idle / stop / deleted 不受影响。
+      // command 也做去重——文本分片路径可能对同一消息多次投递（/compact
+      // 的完成态与部分输入），按 (sessionID,messageID) 只报一次。
+      if (action.kind === "active" || action.kind === "command") {
         const mid = messageIDFromEvent(rawEvent);
         if (mid !== undefined) {
           const key = payload.sessionID + ":" + mid;
@@ -569,6 +571,23 @@ async function eventActionFor(
         return ancestors.length === 0 ? { kind: "active", payload: base } : { kind: "active", payload: { ...base, ancestors } };
       }
       if (stringOrUndefined(part.tool) !== undefined) return undefined;
+      // Assistant completed text parts → agent_text_output（与 message.updated
+      // 的 assistant 分支共用同一 (sessionID, messageID) 去重键，每条消息至多
+      // 一条）。兜底：当宿主 SDK 的 message.updated 不带可用 role 时，assistant
+      // 文本仍能被识别成 Agent 输出（subFunction 监控表「Agent输出文字」列）。
+      if (part.role === "assistant" && stringOrUndefined(part.type) === "text" && part.synthetic !== true) {
+        const st = asRecord(part.state);
+        if (st !== undefined && stringOrUndefined(st.status) === "completed") {
+          const text = stringOrUndefined(part.text);
+          if (text !== undefined && text.trim().length > 0) {
+            const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+            return ancestors.length === 0
+              ? { kind: "active", payload: { sessionID } }
+              : { kind: "active", payload: { sessionID, ancestors } };
+          }
+        }
+        return undefined;
+      }
       // A user-typed /boss quiet-threshold command arrives as a plain text
       // part when OpenCode does not know the slash command. Forward it as a
       // command directive (only when it carries an argument, so the partial
@@ -590,11 +609,20 @@ async function eventActionFor(
               : { kind: "command", payload: { sessionID, command: "boss", args, ancestors } };
           }
         }
-        // Non-boss slash commands are classified as user command calls via
-        // the tui.command.execute hook (the official one); the raw text
-        // keystroke states used to be forwarded as plain "会话活跃" frames —
-        // dropped, only the hook reports the command. Same rule as assistant
-        // replies: plain activity carries no semantics for Center.
+        // Non-boss slash commands (/compact…) 不再走 tui.command.execute 钩子（当前
+        // OpenCode 已不投递该类事件）；直接对完成态用户文本分片分类上报，
+        // 与 /boss 同一机制，靠下方 (sessionID,messageID) 去重避免重复上报。
+        if (text.startsWith("/") && text.length > 1) {
+          const [name, ...rest] = text.slice(1).split(/\s+/);
+          if (name !== "" && name !== "boss") {
+            const args = rest.join(" ").trim();
+            const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+            const payload = { sessionID, command: name, ...(args !== "" ? { args } : {}) };
+            return ancestors.length === 0
+              ? { kind: "command", payload }
+              : { kind: "command", payload: { ...payload, ancestors } };
+          }
+        }
         return undefined;
       }
       return undefined;
@@ -714,9 +742,15 @@ async function eventActionFor(
  *  by the (sessionID, messageID) dedup gate (复盘文档 §5), which must never
  *  swallow abort/idle/stop/deleted/command frames. */
 function messageIDFromEvent(event: RawEvent): string | undefined {
-  if (event.type !== "message.updated") return undefined;
-  const info = asRecord(event.properties?.info);
-  return stringOrUndefined(info?.id);
+  if (event.type === "message.updated") {
+    const info = asRecord(event.properties?.info);
+    return stringOrUndefined(info?.id);
+  }
+  if (event.type === "message.part.updated") {
+    const part = asRecord(event.properties?.part);
+    return stringOrUndefined(part?.messageID) ?? stringOrUndefined(part?.id);
+  }
+  return undefined;
 }
 
 /** Build the unified EYE→Center envelope for an action. sessionInfo never

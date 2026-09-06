@@ -380,7 +380,7 @@ function makeEventHook(deps) {
           return;
         }
       }
-      if (action.kind === "active") {
+      if (action.kind === "active" || action.kind === "command") {
         const mid = messageIDFromEvent(rawEvent);
         if (mid !== undefined) {
           const key = payload.sessionID + ":" + mid;
@@ -503,6 +503,17 @@ async function eventActionFor(event, getSession, chainCache) {
       }
       if (stringOrUndefined(part.tool) !== undefined)
         return;
+      if (part.role === "assistant" && stringOrUndefined(part.type) === "text" && part.synthetic !== true) {
+        const st = asRecord(part.state);
+        if (st !== undefined && stringOrUndefined(st.status) === "completed") {
+          const text = stringOrUndefined(part.text);
+          if (text !== undefined && text.trim().length > 0) {
+            const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+            return ancestors.length === 0 ? { kind: "active", payload: { sessionID } } : { kind: "active", payload: { sessionID, ancestors } };
+          }
+        }
+        return;
+      }
       if (stringOrUndefined(part.type) === "text" && part.synthetic !== true) {
         const text = stringOrUndefined(part.text);
         if (text !== undefined && containsStandaloneStopMarker(text)) {
@@ -516,6 +527,15 @@ async function eventActionFor(event, getSession, chainCache) {
             }
             const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
             return ancestors.length === 0 ? { kind: "command", payload: { sessionID, command: "boss", args } } : { kind: "command", payload: { sessionID, command: "boss", args, ancestors } };
+          }
+        }
+        if (text.startsWith("/") && text.length > 1) {
+          const [name, ...rest] = text.slice(1).split(/\s+/);
+          if (name !== "" && name !== "boss") {
+            const args = rest.join(" ").trim();
+            const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+            const payload = { sessionID, command: name, ...args !== "" ? { args } : {} };
+            return ancestors.length === 0 ? { kind: "command", payload } : { kind: "command", payload: { ...payload, ancestors } };
           }
         }
         return;
@@ -623,10 +643,15 @@ async function eventActionFor(event, getSession, chainCache) {
   }
 }
 function messageIDFromEvent(event) {
-  if (event.type !== "message.updated")
-    return;
-  const info = asRecord(event.properties?.info);
-  return stringOrUndefined(info?.id);
+  if (event.type === "message.updated") {
+    const info = asRecord(event.properties?.info);
+    return stringOrUndefined(info?.id);
+  }
+  if (event.type === "message.part.updated") {
+    const part = asRecord(event.properties?.part);
+    return stringOrUndefined(part?.messageID) ?? stringOrUndefined(part?.id);
+  }
+  return;
 }
 function toEnvelope(action, payload, sessionName) {
   const sessionID = action.payload.sessionID;
@@ -2601,7 +2626,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.7";
+var EYE_VERSION = "0.1.9";
 
 // src/openboss-EYE.ts
 var DEFAULT_CENTER_PORT = 18799;

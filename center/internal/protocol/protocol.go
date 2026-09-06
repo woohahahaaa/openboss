@@ -338,10 +338,36 @@ type UserTextInputDetail struct {
 
 // CommandDetail is the `user_command` event detail.
 type CommandDetail struct {
-	Command   string   `json:"command"`
-	Args      []string `json:"args,omitempty"`
+	Command string   `json:"command"`
+	Args    ArgsList `json:"args,omitempty"`
+	// Directory of the session the command targets.
 	Directory string   `json:"directory,omitempty"`
 	Ancestors []string `json:"ancestors,omitempty"`
+}
+
+// ArgsList decodes both "a" (single scalar) and ["a","b"] (array) so hosts
+// that serialize one command argument as a plain string stay parseable — with
+// a strictly-typed []string this would drop the whole detail and render a
+// user_command with an empty detail (e.g. the subFunction 监控表 cannot tell
+// /boss 1 from other commands).
+type ArgsList []string
+
+// UnmarshalJSON accepts a JSON string or an array of strings.
+func (a *ArgsList) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '"' {
+		var one string
+		if err := json.Unmarshal(b, &one); err != nil {
+			return err
+		}
+		*a = ArgsList{one}
+		return nil
+	}
+	var arr []string
+	if err := json.Unmarshal(b, &arr); err != nil {
+		return err
+	}
+	*a = ArgsList(arr)
+	return nil
 }
 
 // SessionStopDetail is the `session_stop` event detail (the other lifecycle
