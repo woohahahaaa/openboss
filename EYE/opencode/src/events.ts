@@ -290,6 +290,14 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
   // (sessionID, messageID) 去重，只报第一次，LRU 上限 2000（2026-09-03
   // opencode重复上报同一条消息快照.md §5）。只作用在 active 帧。
   const reportedMessageIDs = new Map<string, boolean>();
+  // 命令帧独立的去重集：同一条消息的 active（用户输入文字）与 command
+  // （用户输入命令）各报一次、互不占用，避免 /compact 的文本分片命令帧被
+  // active 占用的同一 (sessionID,messageID) 误吞；后续分片刷新按同样键过滤。
+  const reportedCommandIDs = new Map<string, boolean>();
+  // 工具分片与文本分片同属一条消息（同一 messageID）；若共用同一去重键，
+  // 先到的 assistant 文本会吞掉后到的工具行（Agent 调用其他工具）。按家族
+  // 拆分：文本 / 工具 / 命令各自独立计数，互不互斥。
+  const reportedToolIDs = new Map<string, boolean>();
   const REPORTED_MESSAGE_CAP = 2000;
 
   /** Cached title attach — the hook reads the envelope's sessionName from the
@@ -392,18 +400,24 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
         }
       }
       // （铁律，勿动）同一条消息的快照刷新直接吞掉，只报第一次。
-      // 仅 active 帧做去重：abort / idle / stop / deleted 不受影响。
-      // command 也做去重——文本分片路径可能对同一消息多次投递（/compact
-      // 的完成态与部分输入），按 (sessionID,messageID) 只报一次。
+      // abort / idle / stop / deleted 不受影响。active 与 command 按"家族"
+      // 各自去重：文本 / 工具 / 命令互不占用，避免同一消息的助手文本分片
+      // 吞掉后续工具行（Agent 调用其他工具）或命令行（用户调用其他工具）。
       if (action.kind === "active" || action.kind === "command") {
         const mid = messageIDFromEvent(rawEvent);
         if (mid !== undefined) {
           const key = payload.sessionID + ":" + mid;
-          if (reportedMessageIDs.has(key)) return;
-          reportedMessageIDs.set(key, true);
-          if (reportedMessageIDs.size > REPORTED_MESSAGE_CAP) {
-            const oldest = reportedMessageIDs.keys().next().value;
-            if (oldest !== undefined) reportedMessageIDs.delete(oldest);
+          const dedup =
+            action.kind === "command"
+              ? reportedCommandIDs
+              : (action.payload as { tool?: boolean }).tool === true
+                ? reportedToolIDs
+                : reportedMessageIDs;
+          if (dedup.has(key)) return;
+          dedup.set(key, true);
+          if (dedup.size > REPORTED_MESSAGE_CAP) {
+            const oldest = dedup.keys().next().value;
+            if (oldest !== undefined) dedup.delete(oldest);
           }
         }
       }
@@ -541,6 +555,33 @@ async function eventActionFor(
           : { kind: "active", payload: { sessionID, ancestors } };
       }
       // Only genuine user messages are reported as activity (user:true).
+      // OpenCode 已不投递 tui.command.execute，且用户消息（含斜杠命令）通常
+      // 不产生 message.part.updated 文本分片（瞬时完成、非流式）——因此这里
+      // 直接从 message.updated 的 info.parts/info.text 提取用户文本，对
+      // "/compact" 这类非 boss 斜杠命令分类为 command（用户调用其他工具）；
+      // 普通文本（包括首字符恰好为 / 的非命令内容）仍报用户输入文字。
+      const userText = userTextFromInfo(info);
+      if (userText.startsWith("/") && !userText.startsWith("//")) {
+        const [head, ...rest] = userText.slice(1).split(/\s+/);
+        if (head !== undefined && head !== "") {
+          const args = rest.join(" ").trim();
+          const sourceMessageID = messageIDFromEvent(event);
+          if (head === "boss") {
+            if (args.length > 0 && args !== "stop") {
+              // 与 part 路径的 /boss 语义一致：带参数才算命令，bare /boss 保持
+              // 普通用户输入（下方 user:true 分支）。
+              return ancestors.length === 0
+                ? { kind: "command", payload: { sessionID, command: "boss", args }, sourceMessageID }
+                : { kind: "command", payload: { sessionID, command: "boss", args, ancestors }, sourceMessageID };
+            }
+          } else if (head !== "stop") {
+            const payload = { sessionID, command: head, ...(args !== "" ? { args } : {}) };
+            return ancestors.length === 0
+              ? { kind: "command", payload, sourceMessageID }
+              : { kind: "command", payload: { ...payload, ancestors }, sourceMessageID };
+          }
+        }
+      }
       return ancestors.length === 0
         ? { kind: "active", payload: { sessionID, user: true } }
         : { kind: "active", payload: { sessionID, user: true, ancestors } };
@@ -894,6 +935,26 @@ function toEnvelope(
 function asRecord(v: unknown): Record<string, unknown> | undefined {
   if (v === null || typeof v !== "object") return undefined;
   return v as Record<string, unknown>;
+}
+
+/** 从 message.updated 的 info 里提取拼接后的用户文本：优先 parts 中的 text 分片，
+ *  兜底 info.text；供斜杠命令分类使用。 */
+function userTextFromInfo(info: unknown): string {
+  const rec = asRecord(info);
+  if (rec === undefined) return "";
+  const direct = stringOrUndefined(rec.text);
+  if (direct !== undefined && direct !== "") return direct;
+  const parts = rec.parts;
+  if (!Array.isArray(parts)) return "";
+  let acc = "";
+  for (const p of parts) {
+    const pr = asRecord(p);
+    if (pr === undefined) continue;
+    if (stringOrUndefined(pr.type) !== "text") continue;
+    const t = stringOrUndefined(pr.text);
+    if (t !== undefined) acc += t;
+  }
+  return acc;
 }
 
 function stringOrUndefined(v: unknown): string | undefined {

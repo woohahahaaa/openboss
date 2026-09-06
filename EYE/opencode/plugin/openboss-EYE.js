@@ -297,6 +297,8 @@ function makeEventHook(deps) {
   const sessionNameCache = new Map;
   const sessionModelCache = new Map;
   const reportedMessageIDs = new Map;
+  const reportedCommandIDs = new Map;
+  const reportedToolIDs = new Map;
   const REPORTED_MESSAGE_CAP = 2000;
   const cachedName = (sessionID) => sessionNameCache.get(sessionID) ?? "";
   const attachName = async (p) => {
@@ -384,13 +386,14 @@ function makeEventHook(deps) {
         const mid = messageIDFromEvent(rawEvent);
         if (mid !== undefined) {
           const key = payload.sessionID + ":" + mid;
-          if (reportedMessageIDs.has(key))
+          const dedup = action.kind === "command" ? reportedCommandIDs : action.payload.tool === true ? reportedToolIDs : reportedMessageIDs;
+          if (dedup.has(key))
             return;
-          reportedMessageIDs.set(key, true);
-          if (reportedMessageIDs.size > REPORTED_MESSAGE_CAP) {
-            const oldest = reportedMessageIDs.keys().next().value;
+          dedup.set(key, true);
+          if (dedup.size > REPORTED_MESSAGE_CAP) {
+            const oldest = dedup.keys().next().value;
             if (oldest !== undefined)
-              reportedMessageIDs.delete(oldest);
+              dedup.delete(oldest);
           }
         }
       }
@@ -482,6 +485,22 @@ async function eventActionFor(event, getSession, chainCache) {
           return { kind: "abort", payload: { sessionID } };
         }
         return ancestors.length === 0 ? { kind: "active", payload: { sessionID } } : { kind: "active", payload: { sessionID, ancestors } };
+      }
+      const userText = userTextFromInfo(info);
+      if (userText.startsWith("/") && !userText.startsWith("//")) {
+        const [head, ...rest] = userText.slice(1).split(/\s+/);
+        if (head !== undefined && head !== "") {
+          const args = rest.join(" ").trim();
+          const sourceMessageID = messageIDFromEvent(event);
+          if (head === "boss") {
+            if (args.length > 0 && args !== "stop") {
+              return ancestors.length === 0 ? { kind: "command", payload: { sessionID, command: "boss", args }, sourceMessageID } : { kind: "command", payload: { sessionID, command: "boss", args, ancestors }, sourceMessageID };
+            }
+          } else if (head !== "stop") {
+            const payload = { sessionID, command: head, ...args !== "" ? { args } : {} };
+            return ancestors.length === 0 ? { kind: "command", payload, sourceMessageID } : { kind: "command", payload: { ...payload, ancestors }, sourceMessageID };
+          }
+        }
       }
       return ancestors.length === 0 ? { kind: "active", payload: { sessionID, user: true } } : { kind: "active", payload: { sessionID, user: true, ancestors } };
     }
@@ -782,6 +801,29 @@ function asRecord(v) {
   if (v === null || typeof v !== "object")
     return;
   return v;
+}
+function userTextFromInfo(info) {
+  const rec = asRecord(info);
+  if (rec === undefined)
+    return "";
+  const direct = stringOrUndefined(rec.text);
+  if (direct !== undefined && direct !== "")
+    return direct;
+  const parts = rec.parts;
+  if (!Array.isArray(parts))
+    return "";
+  let acc = "";
+  for (const p of parts) {
+    const pr = asRecord(p);
+    if (pr === undefined)
+      continue;
+    if (stringOrUndefined(pr.type) !== "text")
+      continue;
+    const t = stringOrUndefined(pr.text);
+    if (t !== undefined)
+      acc += t;
+  }
+  return acc;
 }
 function stringOrUndefined(v) {
   return typeof v === "string" && v.length > 0 ? v : undefined;
@@ -2626,7 +2668,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.9";
+var EYE_VERSION = "0.1.11";
 
 // src/openboss-EYE.ts
 var DEFAULT_CENTER_PORT = 18799;
