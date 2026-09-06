@@ -59,7 +59,7 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
     {
         key: 'user_tool',
         label: '用户调用其他工具',
-        tooltip: '现有判断：收到 user_command 帧，命令为 /boss 以外的其他命令/工具。\n不支持原因：选定的宿主（OpenCode）自此不再向 Eye 投递 tui.command.execute 斜杠命令事件，用户消息也不产生文本分片，导致非 boss 命令序列无法被识别 → 该能力归为不支持（unsupported），有待宿主恢复命令事件后重新点亮。',
+        tooltip: '现有判断：收到 user_command 帧，命令为 /boss 以外的其他命令/工具。\n识别不了的原因：选定的宿主（OpenCode）自此不再向 Eye 投递 tui.command.execute 斜杠命令事件，用户消息也不产生文本分片，导致非 boss 命令序列无法被识别 → 该列显示 unrecognizable（不是工具不可用，只是 Eye 检测不到），有待宿主恢复命令事件后重新点亮。',
         match: (e) => e.action === '用户输入命令' && !USER_COMMAND_BOSS.test(e.detail ?? ''),
         unsupportedByDefault: true,
     },
@@ -257,9 +257,10 @@ export function SubFunctionPanel({ entries, agent }: { entries: SessionTestEntry
                 {SUB_FUNCTIONS.map((sub) => {
                     const last = lastByAction.get(sub.key);
                     const lastErr = lastUnsupported.get(sub.key);
-                    // 该 Agent 不支持此命令（报错比正常活动更新）→ 占位显示；
-                    // 能力缺失默认不支持：从未出现任何记录时也先按 unsupported 展示，
-                    // 一旦出现真实记录（含报错）则让位给日志时间。
+                    // 占位语义：子函数对该动作上报 unsupported（或能力缺失、宿主不投递
+                    // 事件导致检测不到）→ 该列用 "unrecognizable" 占位——表示该动作此时
+                    // 无法被识别/确认，而不是"工具不可用"。一旦出现真实记录（含报错）
+                    // 则让位给日志时间。
                     const unsupported =
                         (sub.unsupportedByDefault === true && last === undefined && lastErr === undefined) ||
                         (lastErr !== undefined && (last === undefined || lastErr.ts >= last.ts)) ||
@@ -292,7 +293,7 @@ export function SubFunctionPanel({ entries, agent }: { entries: SessionTestEntry
                                 data-unsupported={unsupported ? '' : undefined}
                             >
                                 {unsupported
-                                    ? 'unsupported'
+                                    ? 'unrecognizable'
                                     : last
                                         ? formatShortTime(last.ts)
                                         : '—'}
