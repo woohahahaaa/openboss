@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CircleAlertIcon } from 'lucide-react';
-import { type SessionTestEntry } from '@/lib/api';
+import { fetchAgentFunctions, type SessionTestEntry } from '@/lib/api';
 
 /**
- * subFunction 动态 — 会话详情日志上方的一个"类表格"速览区。
+ * 关键动作检测 — 会话详情日志上方的一个"类表格"速览区。
  *
  * 每个动作占一列：表头行是动作的语义化名字，下一行是该动作最后一次
  * 活动的时间。列数多到放不下时自动换行，视觉上就是"类型行 / 结果行"
@@ -12,6 +12,10 @@ import { type SessionTestEntry } from '@/lib/api';
  * 判断逻辑零新增：直接复用后端会话日志的语义转发表（sessionlog.go
  * sessionLogAction）连同其现成的 detail 描述（如 "用户命令：boss 5"），
  * 前端只按现有 action/detail 标签归类展示。
+ *
+ * 插件支持判定：打开详情时读取该 Agent 的插件能力（/api/agent/functions，
+ * 眼注册上报的 abilities）。声明了所需能力（如 send.message / oc.abort）的
+ * 列属于"支持"；能力缺失且从未有真实记录/报错 → 该列永久显示 unsupported。
  */
 
 type SubFunctionDef = {
@@ -21,6 +25,13 @@ type SubFunctionDef = {
     match: (entry: SessionTestEntry) => boolean;
     /** 该动作的"Agent 不支持"报错（占位：命中时该列显示 unsupported）。 */
     matchUnsupported?: (entry: SessionTestEntry) => boolean;
+    /** 平台能力缺失导致的默认不支持：从未出现过任何该动作样本时，该列直接
+     *  显示 unsupported 占位（例如宿主的斜杠命令事件不再投递）；一旦出现
+     *  真实记录则恢复正常显示，占位让位。 */
+    unsupportedByDefault?: boolean;
+    /** 该列依赖的插件能力（能力名来自眼上报的 abilities）。该 Agent 的插件
+     *  未声明其中任意一个、且无任何真实记录/报错时 → 一直显示 unsupported。 */
+    requiredAbilities?: readonly string[];
 };
 
 const USER_COMMAND_BOSS = /^用户命令：boss(\s|$)/;
@@ -48,8 +59,9 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
     {
         key: 'user_tool',
         label: '用户调用其他工具',
-        tooltip: '现有判断：收到 user_command 帧，命令为 /boss 以外的其他命令/工具（含缺少命令名描述的旧记录）。',
+        tooltip: '现有判断：收到 user_command 帧，命令为 /boss 以外的其他命令/工具。\n不支持原因：选定的宿主（OpenCode）自此不再向 Eye 投递 tui.command.execute 斜杠命令事件，用户消息也不产生文本分片，导致非 boss 命令序列无法被识别 → 该能力归为不支持（unsupported），有待宿主恢复命令事件后重新点亮。',
         match: (e) => e.action === '用户输入命令' && !USER_COMMAND_BOSS.test(e.detail ?? ''),
+        unsupportedByDefault: true,
     },
     {
         key: 'agent_text',
@@ -107,12 +119,14 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
         match: (e) => e.action === 'Center 向 Session 发送提醒请求',
         matchUnsupported: (e) =>
             e.action === 'Eye 不支持该命令（unsupported）' && (e.detail ?? '').includes('send.message'),
+        requiredAbilities: ['send.message'],
     },
     {
         key: 'remind_receipt',
         label: 'Center收到提醒执行回执',
         tooltip: '现有判断：send.message 成功回执 —— Eye 回报提醒已执行。',
         match: (e) => e.action === 'Center 收到 Eye 提醒执行回执',
+        requiredAbilities: ['send.message'],
     },
     {
         key: 'send_abort',
@@ -121,12 +135,14 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
         match: (e) => e.action === 'Center 向 Session 发送终止请求',
         matchUnsupported: (e) =>
             e.action === 'Eye 不支持该命令（unsupported）' && (e.detail ?? '').includes('send.abort'),
+        requiredAbilities: ['oc.abort', 'send.abort'],
     },
     {
         key: 'abort_receipt',
         label: 'Center收到终止执行回执',
         tooltip: '现有判断：send.abort 成功回执 —— Eye 回报终止已执行。',
         match: (e) => e.action === 'Center 收到 Eye 终止执行回执',
+        requiredAbilities: ['oc.abort', 'send.abort'],
     },
     {
         key: 'eye_pairing',
@@ -145,11 +161,43 @@ function formatShortTime(ts: number): string {
     return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}`;
 }
 
-export function SubFunctionPanel({ entries }: { entries: SessionTestEntry[] }) {
+export function SubFunctionPanel({ entries, agent }: { entries: SessionTestEntry[]; agent?: string }) {
     /** key → 触发闪烁的 entry id（同时用作动画重放的 nonce）。 */
     const [flashes, setFlashes] = useState<Record<string, number>>({});
+    /** 该 Agent 插件上报的能力（abilities）：
+     *  - "unknown"：已请求但（尚未）返回；
+     *  - []：该 Agent 无连接眼（无上报数据）——列按"未连接"处理，不据此判
+     *    unsupported，避免离线时整片变灰；有真实记录一样会亮。 */
+    const [abilities, setAbilities] = useState<string[] | null | 'unknown'>('unknown');
     const lastSeenIdRef = useRef(0);
     const seededRef = useRef(false);
+
+    // 每次打开详情时读取该 Agent 的插件能力：决定哪些列"插件不支持"。
+    useEffect(() => {
+        let cancelled = false;
+        setAbilities('unknown');
+        if (!agent) {
+            setAbilities(null);
+            return;
+        }
+        void fetchAgentFunctions(agent).then(
+            (res) => {
+                if (cancelled) return;
+                setAbilities(res?.connected === false ? [] : (res?.abilities ?? []));
+            },
+            () => {
+                if (!cancelled) setAbilities(null);
+            },
+        );
+        return () => {
+            cancelled = true;
+        };
+    }, [agent]);
+
+    const supportedAbilities = useMemo(() => {
+        if (Array.isArray(abilities) && abilities.length > 0) return new Set(abilities);
+        return null;
+    }, [abilities]);
 
     // 每个动作最后一次活动的时间 + 最后一次"不支持"报错：直接取现有日志
     // 里匹配该动作的最新一条；报错比正常活动更新时该列显示 unsupported 占位。
@@ -204,13 +252,23 @@ export function SubFunctionPanel({ entries }: { entries: SessionTestEntry[] }) {
 
     return (
         <div className="wg-subfunction">
-            <div className="wg-subfunction-title">subFunction 动态</div>
+            <div className="wg-subfunction-title">关键动作检测</div>
             <div className="wg-subfunction-grid">
                 {SUB_FUNCTIONS.map((sub) => {
                     const last = lastByAction.get(sub.key);
                     const lastErr = lastUnsupported.get(sub.key);
-                    // 该 Agent 不支持此命令（报错比正常活动更新）→ 占位显示。
-                    const unsupported = lastErr !== undefined && (last === undefined || lastErr.ts >= last.ts);
+                    // 该 Agent 不支持此命令（报错比正常活动更新）→ 占位显示；
+                    // 能力缺失默认不支持：从未出现任何记录时也先按 unsupported 展示，
+                    // 一旦出现真实记录（含报错）则让位给日志时间。
+                    const unsupported =
+                        (sub.unsupportedByDefault === true && last === undefined && lastErr === undefined) ||
+                        (lastErr !== undefined && (last === undefined || lastErr.ts >= last.ts)) ||
+                        (supportedAbilities !== null &&
+                            sub.requiredAbilities?.length !== undefined &&
+                            sub.requiredAbilities.length > 0 &&
+                            last === undefined &&
+                            lastErr === undefined &&
+                            !sub.requiredAbilities.some((a) => supportedAbilities.has(a)));
                     const nonce = flashes[sub.key];
                     const nonceKey = nonce ? `${sub.key}-${nonce}` : sub.key;
                     return (

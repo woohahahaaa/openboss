@@ -2180,7 +2180,17 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.5";
+var EYE_VERSION = "0.1.7";
+
+// src/generated/abilities.ts
+var SUPPORTED_CAPABILITIES = [
+  "get.session_info",
+  "get.session_message",
+  "send.message",
+  "send.abort",
+  "set.agent_md",
+  "check.agent_md"
+];
 
 // src/openboss-EYE.ts
 var DEFAULT_CENTER_PORT = 18799;
@@ -2197,7 +2207,7 @@ var ABILITIES = [
   "oc.session.list",
   "get.session_message",
   "oc.abort",
-  "send.message"
+  ...SUPPORTED_CAPABILITIES
 ];
 var SHARED_MANAGER_KEY = "__eye_shared_manager__";
 function sharedRef() {

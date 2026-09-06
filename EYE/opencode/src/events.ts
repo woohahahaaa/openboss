@@ -555,33 +555,9 @@ async function eventActionFor(
           : { kind: "active", payload: { sessionID, ancestors } };
       }
       // Only genuine user messages are reported as activity (user:true).
-      // OpenCode 已不投递 tui.command.execute，且用户消息（含斜杠命令）通常
-      // 不产生 message.part.updated 文本分片（瞬时完成、非流式）——因此这里
-      // 直接从 message.updated 的 info.parts/info.text 提取用户文本，对
-      // "/compact" 这类非 boss 斜杠命令分类为 command（用户调用其他工具）；
-      // 普通文本（包括首字符恰好为 / 的非命令内容）仍报用户输入文字。
-      const userText = userTextFromInfo(info);
-      if (userText.startsWith("/") && !userText.startsWith("//")) {
-        const [head, ...rest] = userText.slice(1).split(/\s+/);
-        if (head !== undefined && head !== "") {
-          const args = rest.join(" ").trim();
-          const sourceMessageID = messageIDFromEvent(event);
-          if (head === "boss") {
-            if (args.length > 0 && args !== "stop") {
-              // 与 part 路径的 /boss 语义一致：带参数才算命令，bare /boss 保持
-              // 普通用户输入（下方 user:true 分支）。
-              return ancestors.length === 0
-                ? { kind: "command", payload: { sessionID, command: "boss", args }, sourceMessageID }
-                : { kind: "command", payload: { sessionID, command: "boss", args, ancestors }, sourceMessageID };
-            }
-          } else if (head !== "stop") {
-            const payload = { sessionID, command: head, ...(args !== "" ? { args } : {}) };
-            return ancestors.length === 0
-              ? { kind: "command", payload, sourceMessageID }
-              : { kind: "command", payload: { ...payload, ancestors }, sourceMessageID };
-          }
-        }
-      }
+      // 注意：非 boss 的斜杠命令（/compact 等）已确认无法识别——宿主不再投递
+      // tui.command.execute，用户消息也不产生文本分片，识别非 boss 命令的能力
+      // 归为 unsupported（web 端 user_tool 列按默认不支持占位显示）。
       return ancestors.length === 0
         ? { kind: "active", payload: { sessionID, user: true } }
         : { kind: "active", payload: { sessionID, user: true, ancestors } };
@@ -650,20 +626,9 @@ async function eventActionFor(
               : { kind: "command", payload: { sessionID, command: "boss", args, ancestors } };
           }
         }
-        // Non-boss slash commands (/compact…) 不再走 tui.command.execute 钩子（当前
-        // OpenCode 已不投递该类事件）；直接对完成态用户文本分片分类上报，
-        // 与 /boss 同一机制，靠下方 (sessionID,messageID) 去重避免重复上报。
-        if (text.startsWith("/") && text.length > 1) {
-          const [name, ...rest] = text.slice(1).split(/\s+/);
-          if (name !== "" && name !== "boss") {
-            const args = rest.join(" ").trim();
-            const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-            const payload = { sessionID, command: name, ...(args !== "" ? { args } : {}) };
-            return ancestors.length === 0
-              ? { kind: "command", payload }
-              : { kind: "command", payload: { ...payload, ancestors } };
-          }
-        }
+        // 非 boss 斜杠命令（/compact 等）能力归为 unsupported：宿主不投递
+        // tui.command.execute 且用户消息无文本分片，无法识别，web 端 user_tool
+        // 列按默认不支持占位。不再做分类上报以免误判普通 / 开头文本。
         return undefined;
       }
       return undefined;
@@ -935,26 +900,6 @@ function toEnvelope(
 function asRecord(v: unknown): Record<string, unknown> | undefined {
   if (v === null || typeof v !== "object") return undefined;
   return v as Record<string, unknown>;
-}
-
-/** 从 message.updated 的 info 里提取拼接后的用户文本：优先 parts 中的 text 分片，
- *  兜底 info.text；供斜杠命令分类使用。 */
-function userTextFromInfo(info: unknown): string {
-  const rec = asRecord(info);
-  if (rec === undefined) return "";
-  const direct = stringOrUndefined(rec.text);
-  if (direct !== undefined && direct !== "") return direct;
-  const parts = rec.parts;
-  if (!Array.isArray(parts)) return "";
-  let acc = "";
-  for (const p of parts) {
-    const pr = asRecord(p);
-    if (pr === undefined) continue;
-    if (stringOrUndefined(pr.type) !== "text") continue;
-    const t = stringOrUndefined(pr.text);
-    if (t !== undefined) acc += t;
-  }
-  return acc;
 }
 
 function stringOrUndefined(v: unknown): string | undefined {

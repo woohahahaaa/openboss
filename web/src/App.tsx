@@ -447,6 +447,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                     reminderLimit={reminderLimit}
                     nowSecs={nowSecs}
                     pairingEnabled={activeAgent?.pairingEnabled}
+                    agent={agentLabel ?? ''}
                     onSaveSession={isMobile ? undefined : handleSaveSession}
                     onStopSession={isMobile ? undefined : handleStopSession}
                     readOnly={isMobile}

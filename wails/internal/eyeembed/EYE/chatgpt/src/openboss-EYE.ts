@@ -54,12 +54,13 @@ const ENV_DIRECTORY = "OPENBOSS_EYE_DIRECTORY";
  *  Everything else (status, abort, prompt injection, message bodies) returns
  *  a stable "unsupported" answer from the sub-functions — never a fake
  *  success. */
+import { SUPPORTED_CAPABILITIES } from "./generated/abilities.js";
 const ABILITIES = [
   "events.active",
   "tools.boss",
   "oc.session.get",
   "oc.session.list",
-  "send.message",
+  ...SUPPORTED_CAPABILITIES,
 ] as const;
 
 async function main(): Promise<void> {

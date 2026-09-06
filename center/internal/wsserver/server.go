@@ -576,6 +576,42 @@ func (s *Server) Eyes() []string {
 	return out
 }
 
+// AgentAbilities returns the deduped abilities announced by the connected
+// eyes of a single agent (the EYE plugin's `abilities` array, sent in the
+// register payload). The web panel reads it to decide which sub-functions the
+// agent's plugin genuinely supports: an announced "send.message" / "oc.abort"
+// marks the corresponding capability as available; absent means unsupported.
+func (s *Server) AgentAbilities(agent string) []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	seen := make(map[string]bool)
+	var out []string
+	for _, c := range s.active[agent] {
+		if c.register == nil {
+			continue
+		}
+		for _, a := range c.register.Abilities {
+			if a == "" || seen[a] {
+				continue
+			}
+			seen[a] = true
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// IsAgentConnected reports whether at least one eye of the given agent is
+// currently registered.
+func (s *Server) IsAgentConnected(agent string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for range s.active[agent] {
+		return true
+	}
+	return false
+}
+
 // SystemToolNames returns the deduped "tools.*" names (without the "tools."
 // prefix) declared across all connected eyes' abilities — the real tool names
 // the agents can call. Since the tools merged into one unified `boss` tool,

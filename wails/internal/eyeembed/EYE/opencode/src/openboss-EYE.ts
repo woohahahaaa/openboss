@@ -46,6 +46,7 @@ const AGENT_NAME = "opencode";
 /** Plugin family name — Center's compatibility gate keys on it (protocol.go
  *  RegisterPayload.Name, EYE/compatible/compatible.json). */
 const EYE_NAME = "EYE";
+import { SUPPORTED_CAPABILITIES } from "./generated/abilities.js";
 const ABILITIES = [
   "events.active",
   "tools.boss",
@@ -54,7 +55,7 @@ const ABILITIES = [
   "get.session_message",
   "oc.status.get",
   "oc.abort",
-  "send.message",
+  ...SUPPORTED_CAPABILITIES,
 ] as const;
 
 /** Narrow local view of OpenCode's PluginInput — only fields we touch. */

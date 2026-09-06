@@ -24,6 +24,23 @@ export interface ConfigSnapshot {
     toolGuideInstalledAt?: number;
 }
 
+export interface AgentFunctions {
+    agent: string;
+    abilities: string[];
+    version?: string;
+    connected?: boolean;
+}
+
+export async function fetchAgentFunctions(agent: string): Promise<AgentFunctions | null> {
+    try {
+        const res = await fetch(`/api/agent/functions?agent=${encodeURIComponent(agent)}`, { cache: 'no-store' });
+        if (!res.ok) return null;
+        return (await res.json()) as AgentFunctions;
+    } catch {
+        return null;
+    }
+}
+
 export async function fetchConfig(): Promise<ConfigSnapshot | null> {
     try {
         const res = await fetch('/api/config', { cache: 'no-store' });

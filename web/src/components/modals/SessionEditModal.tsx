@@ -125,12 +125,16 @@ export function SessionEditModal({
     onSave,
     onStop,
     pairingEnabled = true,
+    agent,
 }: {
     node: SheetNode;
     onClose: () => void;
     onSave: (updates: SessionEditUpdates) => void;
     onStop?: (sessionID: string) => void;
     pairingEnabled?: boolean;
+    /** The agent this session belongs to; used by the sub-function panel to
+     *  read the agent plugin's capabilities (关键动作检测 unsupported 判定). */
+    agent?: string;
 }) {
     const [quietMinutes, setQuietMinutes] = useState(
         String(Math.round((node.quietSeconds ?? 0) / 60)),
@@ -171,7 +175,7 @@ export function SessionEditModal({
                 </div>
             </TestActionsRow>
             <div className="wg-session-log-zone">
-                <SubFunctionPanel entries={testLog.entries} />
+                <SubFunctionPanel entries={testLog.entries} agent={agent} />
                 <TestSessionPanel testLog={testLog} />
             </div>
         </ModalOverlay>

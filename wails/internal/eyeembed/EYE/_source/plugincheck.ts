@@ -1,7 +1,10 @@
 // plugincheck.ts — canonical EYE invariants checker (Architecture.md §2/§6/§7,
-// Debug.md §3, PluginCheck.md). By default a pure check: reads files, never
-// writes or syncs anything. The explicit --bump flag is the single write
-// action (version bump + manifest regeneration).
+// Debug.md §3, PluginCheck.md). Two write actions: the explicit --bump flag
+// (version bump + manifest regeneration) and the capability-support derivation
+// (regenerates src/generated/abilities.ts from the real sub-function sources —
+// a capability is supported iff its implementation is not a pure
+// `capabilityUnsupported` stub, so the data source is the code, not a memory
+// list). Everything else is a pure read-only check.
 //
 //   bun run <eyeRoot>/_source/plugincheck.ts <packageRoot> <srcDir>
 //        [--strict-missing-manifest] [--bump]
@@ -33,7 +36,7 @@
 //
 // Exit code 1 on any violation, 2 on usage error.
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -212,6 +215,36 @@ async function main(): Promise<void> {
     }
   }
 
+  // --- 2b. capability support, derived from the real sub-function source.
+  // The EIGHT fixed capabilities may be genuinely implemented in a host, or be
+  // a permanent unsupported stub (a function whose only statement returns
+  // capabilityUnsupported). Rather than trust a hand-maintained "supported"
+  // list, probe each package's actual src/sub-function/*.ts text and classify
+  // it. Writes src/generated/abilities.ts (SUPPORTED_CAPABILITIES) and
+  // verifies the committed copy matches, so the data source is always the real
+  // functions and can never drift from the code.
+  const generatedDir = join(pkgSrc, "generated");
+  const generatedPath = join(generatedDir, "abilities.ts");
+  const supported: string[] = [];
+  for (const f of FIXED_SUB_FUNCTIONS) {
+    const code = readFileSync(join(pkgSub, f), "utf8");
+    const capName = /export const capability[\s\S]*?name:\s*"([^"]+)"/.exec(code)?.[1];
+    if (capName !== undefined && !isUnsupportedStub(code)) supported.push(capName);
+  }
+  const generatedText = generatedAbilitiesTs(supported);
+  const stale = !existsSync(generatedPath) || readFileSync(generatedPath, "utf8") !== generatedText;
+  if (stale) {
+    mkdirSync(generatedDir, { recursive: true });
+    writeFileSync(generatedPath, generatedText, "utf8");
+  }
+  if (!log(
+    FIXED_SUB_FUNCTIONS.length > 0,
+    `capabilities: supported=[${supported.join(", ")}] derived from ${FIXED_SUB_FUNCTIONS.length} fixed sub-function sources`,
+    stale ? "src/generated/abilities.ts regenerated from the real function sources" : "src/generated/abilities.ts identical to a fresh derivation",
+  )) {
+    failures += 1;
+  }
+
   // --- 3. manifest.json must be composed from the manifest sources
   const manifestPath = join(packageRoot, "manifest.json");
   if (!existsSync(manifestPath)) {
@@ -281,6 +314,75 @@ async function main(): Promise<void> {
 
   console.log(failures === 0 ? `plugincheck: ${agent}: all invariants hold` : `plugincheck: ${agent}: ${failures} violation(s)`);
   process.exit(failures === 0 ? 0 : 1);
+}
+
+/** True when a sub-function implementation is a permanent unsupported stub.
+ *  The unified unsupported signal is the `capabilityUnsupported` helper
+ *  (sub-function/errors.ts): every genuine "not supported in this host"
+ *  implementation is exactly a single `return capabilityUnsupported(...)`.
+ *  So the classifier reads the real function body (brace-matched, comments and
+ *  whitespace ignored) and checks it IS that one call — a conditional call
+ *  inside a working implementation (e.g. chatgpt get-session-info's
+ *  `status:true` branch) therefore still counts as supported. Never a memory
+ *  list: the data source is the code itself. */
+function isUnsupportedStub(code: string): boolean {
+  const body = extractImplBody(code);
+  if (body === undefined) return false;
+  const t = stripComments(body).replace(/\s+/g, " ").trim();
+  return t.startsWith("return capabilityUnsupported(") && t.endsWith(");");
+}
+
+/** Inner text of the first `export async function` body, braces balanced and
+ *  string-aware, so a `}` inside a string/value never ends it early. */
+function extractImplBody(code: string): string | undefined {
+  const start = code.indexOf("export async function");
+  if (start < 0) return undefined;
+  const brace = code.indexOf("{", start);
+  if (brace < 0) return undefined;
+  let depth = 0;
+  let inStr: "'" | '"' | "`" | undefined;
+  let escaped = false;
+  for (let i = brace; i < code.length; i++) {
+    const c = code[i];
+    if (inStr !== undefined) {
+      if (escaped) {
+        escaped = false;
+      } else if (c === "\\") {
+        escaped = true;
+      } else if (c === inStr) {
+        inStr = undefined;
+      }
+      continue;
+    }
+    if (c === '"' || c === "'" || c === "`") {
+      inStr = c as "'" | '"' | "`";
+    } else if (c === "{") {
+      depth += 1;
+    } else if (c === "}") {
+      depth -= 1;
+      if (depth === 0) return code.slice(brace + 1, i);
+    }
+  }
+  return undefined;
+}
+
+/** Remove // and /* *​/ comments so the stub check never misfires on prose. */
+function stripComments(code: string): string {
+  return code
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/[^\n]*/g, "");
+}
+
+function generatedAbilitiesTs(supported: readonly string[]): string {
+  const lines = supported.map((n) => `  "${n}",`).join("\n");
+  return `// GENERATED FILE — do not edit. Derived from the real sub-function
+// implementations in src/sub-function/ by plugincheck on every build/test/
+// typecheck: a capability is supported iff its implementation is not a pure
+// \`capabilityUnsupported\` stub.
+export const SUPPORTED_CAPABILITIES: readonly string[] = [
+${lines}
+];
+`;
 }
 
 function basenameOf(p: string): string {

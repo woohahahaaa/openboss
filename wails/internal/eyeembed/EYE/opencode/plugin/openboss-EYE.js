@@ -486,22 +486,6 @@ async function eventActionFor(event, getSession, chainCache) {
         }
         return ancestors.length === 0 ? { kind: "active", payload: { sessionID } } : { kind: "active", payload: { sessionID, ancestors } };
       }
-      const userText = userTextFromInfo(info);
-      if (userText.startsWith("/") && !userText.startsWith("//")) {
-        const [head, ...rest] = userText.slice(1).split(/\s+/);
-        if (head !== undefined && head !== "") {
-          const args = rest.join(" ").trim();
-          const sourceMessageID = messageIDFromEvent(event);
-          if (head === "boss") {
-            if (args.length > 0 && args !== "stop") {
-              return ancestors.length === 0 ? { kind: "command", payload: { sessionID, command: "boss", args }, sourceMessageID } : { kind: "command", payload: { sessionID, command: "boss", args, ancestors }, sourceMessageID };
-            }
-          } else if (head !== "stop") {
-            const payload = { sessionID, command: head, ...args !== "" ? { args } : {} };
-            return ancestors.length === 0 ? { kind: "command", payload, sourceMessageID } : { kind: "command", payload: { ...payload, ancestors }, sourceMessageID };
-          }
-        }
-      }
       return ancestors.length === 0 ? { kind: "active", payload: { sessionID, user: true } } : { kind: "active", payload: { sessionID, user: true, ancestors } };
     }
     case "message.part.updated": {
@@ -546,15 +530,6 @@ async function eventActionFor(event, getSession, chainCache) {
             }
             const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
             return ancestors.length === 0 ? { kind: "command", payload: { sessionID, command: "boss", args } } : { kind: "command", payload: { sessionID, command: "boss", args, ancestors } };
-          }
-        }
-        if (text.startsWith("/") && text.length > 1) {
-          const [name, ...rest] = text.slice(1).split(/\s+/);
-          if (name !== "" && name !== "boss") {
-            const args = rest.join(" ").trim();
-            const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-            const payload = { sessionID, command: name, ...args !== "" ? { args } : {} };
-            return ancestors.length === 0 ? { kind: "command", payload } : { kind: "command", payload: { ...payload, ancestors } };
           }
         }
         return;
@@ -801,29 +776,6 @@ function asRecord(v) {
   if (v === null || typeof v !== "object")
     return;
   return v;
-}
-function userTextFromInfo(info) {
-  const rec = asRecord(info);
-  if (rec === undefined)
-    return "";
-  const direct = stringOrUndefined(rec.text);
-  if (direct !== undefined && direct !== "")
-    return direct;
-  const parts = rec.parts;
-  if (!Array.isArray(parts))
-    return "";
-  let acc = "";
-  for (const p of parts) {
-    const pr = asRecord(p);
-    if (pr === undefined)
-      continue;
-    if (stringOrUndefined(pr.type) !== "text")
-      continue;
-    const t = stringOrUndefined(pr.text);
-    if (t !== undefined)
-      acc += t;
-  }
-  return acc;
 }
 function stringOrUndefined(v) {
   return typeof v === "string" && v.length > 0 ? v : undefined;
@@ -2668,7 +2620,19 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.11";
+var EYE_VERSION = "0.1.14";
+
+// src/generated/abilities.ts
+var SUPPORTED_CAPABILITIES = [
+  "get.session_info",
+  "get.session_message",
+  "get.user_message",
+  "get.agent_message",
+  "send.message",
+  "send.abort",
+  "set.agent_md",
+  "check.agent_md"
+];
 
 // src/openboss-EYE.ts
 var DEFAULT_CENTER_PORT = 18799;
@@ -2688,7 +2652,7 @@ var ABILITIES = [
   "get.session_message",
   "oc.status.get",
   "oc.abort",
-  "send.message"
+  ...SUPPORTED_CAPABILITIES
 ];
 async function OpenBossEyePlugin(input) {
   const bag = new DisposeBag;

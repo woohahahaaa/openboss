@@ -58,6 +58,7 @@ const ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 /** Register detail routes the boss family through the single unified `boss`
  *  tool (spec §三); the legacy tools.boss_stop / tools.boss_progress claims
  *  are gone so Center no longer lists them as available capabilities. */
+import { SUPPORTED_CAPABILITIES } from "./generated/abilities.js";
 const ABILITIES = [
   "events.active",
   "events.abort",
@@ -68,7 +69,7 @@ const ABILITIES = [
   "get.session_message",
   "oc.status.get",
   "oc.abort",
-  "send.message",
+  ...SUPPORTED_CAPABILITIES,
 ] as const;
 
 async function main(): Promise<void> {

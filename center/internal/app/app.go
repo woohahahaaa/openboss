@@ -648,6 +648,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	registerAgentRegistryHandlers(ws, agentReg)
 	registerAgentControlHandlers(ws, logf)
 	registerStateHandler(ws, sh, bootedAtMs, agentMd, agentReg)
+	ws.RegisterHandler("/api/agent/functions", agentFunctionsHandler(ws))
 	registerSelectHandler(ws)
 	// 5b2. Debug window endpoints (EYE/Debug.md): REST capture control/history
 	// plus the live WebSocket stream consumed by the debug window UI.
@@ -2089,6 +2090,27 @@ func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents, "bootedAtMs": bootedAtMs, "bossTools": ws.SystemToolNames()})
 	})
+}
+
+// /api/agent/functions — the connected EYE's announced abilities for one
+// agent. The session-detail "关键动作检测" panel reads it on every open to
+// decide which columns the agent's plugin genuinely supports; abilities the
+// plugin does not announce (no "send.message" / "oc.abort" / …) render as a
+// persistent unsupported placeholder instead of a time.
+var agentFunctionsHandler = func(ws *wsserver.Server) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		agent := r.URL.Query().Get("agent")
+		if agent == "" {
+			agent = "opencode"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"agent":     agent,
+			"abilities": ws.AgentAbilities(agent),
+			"version":   ws.EyeVersions()[agent],
+			"connected": ws.IsAgentConnected(agent),
+		})
+	}
 }
 
 func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string, agent string, amd *agentMdStore, reg *agentregistry.Registry) map[string]any {

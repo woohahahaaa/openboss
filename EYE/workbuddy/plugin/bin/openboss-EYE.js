@@ -3357,7 +3357,19 @@ function startMcpServer(opts) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.16";
+var EYE_VERSION = "0.1.18";
+
+// src/generated/abilities.ts
+var SUPPORTED_CAPABILITIES = [
+  "get.session_info",
+  "get.session_message",
+  "get.user_message",
+  "get.agent_message",
+  "send.message",
+  "send.abort",
+  "set.agent_md",
+  "check.agent_md"
+];
 
 // src/openboss-EYE.ts
 var AGENT_NAME = "workbuddy";
@@ -3380,7 +3392,7 @@ var ABILITIES = [
   "get.session_message",
   "oc.status.get",
   "oc.abort",
-  "send.message"
+  ...SUPPORTED_CAPABILITIES
 ];
 async function main() {
   const args = process.argv.slice(2);

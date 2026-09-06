@@ -93,6 +93,7 @@ export function SessionTree({
     nowSecs,
     readOnly,
     pairingEnabled = true,
+    agent,
 }: {
     flat: FlatNode[];
     activeID?: string;
@@ -108,6 +109,10 @@ export function SessionTree({
     /** Pair-mode switch state for the agent being displayed; when false the
      *  session-detail modal omits the session↔EYE pairing fields. */
     pairingEnabled?: boolean;
+    /** The agent (opencode/chatgpt/…) this tree shows; forwarded to the
+     *  session-detail modal so the sub-function panel can read that agent's
+     *  plugin capabilities. */
+    agent?: string;
 }) {
     const [editing, setEditing] = useState<SheetNode | null>(null);
     const visible = flat;
@@ -206,6 +211,7 @@ export function SessionTree({
             {editing && (
                 <SessionEditModal
                     node={editing}
+                    agent={agent}
                     pairingEnabled={pairingEnabled}
                     onClose={() => setEditing(null)}
                     onSave={(u) => {

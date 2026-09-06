@@ -2239,7 +2239,15 @@ function defaultTimers() {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.10";
+var EYE_VERSION = "0.1.12";
+
+// src/generated/abilities.ts
+var SUPPORTED_CAPABILITIES = [
+  "get.session_info",
+  "send.message",
+  "set.agent_md",
+  "check.agent_md"
+];
 
 // src/openboss-EYE.ts
 var AGENT_NAME = "chatgpt";
@@ -2250,7 +2258,7 @@ var ABILITIES = [
   "tools.boss",
   "oc.session.get",
   "oc.session.list",
-  "send.message"
+  ...SUPPORTED_CAPABILITIES
 ];
 async function main() {
   const args = process.argv.slice(2);
