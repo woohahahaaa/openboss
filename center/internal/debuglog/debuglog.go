@@ -505,7 +505,9 @@ func watchdogTypeAndResult(kind string) (string, string) {
 	case "remind_sent":
 		return TypeWatchdogRemind, ResultSuccess
 	case "remind_maxed":
-		return TypeWatchdogRemind, ResultFailure
+		// Reminder budget spent: a deliberate terminal outcome, not a send
+		// failure — the result column shows "—".
+		return TypeWatchdogRemind, ResultNone
 	case "remind_aborted":
 		// Historical decision kind (Center used to abort at the cap); kept so
 		// pre-change log entries still render as watchdog reminders.
