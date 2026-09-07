@@ -138,8 +138,8 @@ const CONFIG_FIELD_GROUPS: { title: string; description: string; keys: string[] 
     },
     {
         title: '主动轮询',
-        description: 'Center 多久去看一次所有 agent 在干嘛、一次看几个 — 越频繁越及时，电脑也越累。',
-        keys: ['pollIntervalSec', 'pollConcurrency', 'pollBatchIntervalMs'],
+        description: 'Center 多久去看一次所有 agent 在干嘛 — 越频繁越及时，电脑也越累。',
+        keys: ['pollIntervalSec'],
     },
     {
         title: '进度与 Agent 监控',

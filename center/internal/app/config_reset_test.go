@@ -77,8 +77,6 @@ func customConfig() config.Config {
 		PollIntervalSec:          d.PollIntervalSec + 5,
 		StopGraceMin:             d.StopGraceMin + 7,
 		Port:                     d.Port + 9,
-		PollConcurrency:          d.PollConcurrency + 11,
-		PollBatchIntervalMs:      d.PollBatchIntervalMs + 13,
 		SessionEyePairTimeoutSec: d.SessionEyePairTimeoutSec + 17,
 		EyeDisplayRetentionSec:   d.EyeDisplayRetentionSec + 19,
 		ReminderText:             "custom reminder kept",

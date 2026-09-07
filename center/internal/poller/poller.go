@@ -31,14 +31,6 @@ type PollerCfg struct {
 	// successful poll revives it. Stored as minutes; compared against
 	// deadlines tracked in seconds.
 	StopGraceMin int
-	// Concurrency is the number of session queries one batch fires at once.
-	// Batches are paced by BatchIntervalMs, so this is a batch size, not a
-	// hard cap on in-flight requests.
-	Concurrency int
-	// BatchIntervalMs is the wall-clock stop before launching the next batch
-	// once the current batch reached Concurrency, regardless of whether the
-	// earlier requests have completed.
-	BatchIntervalMs int
 	// RequestTimeoutSec bounds each eye request.
 	RequestTimeoutSec int
 	// MonitorEnabled, when non-nil, is the global monitoring gate (monitor
@@ -175,12 +167,6 @@ func New(s SheetAPI, b EyeAPI, cfg PollerCfg, ov OverridesAPI, eq Enqueuer, logf
 	}
 	if logf == nil {
 		logf = func(string, ...interface{}) {}
-	}
-	if cfg.Concurrency <= 0 {
-		cfg.Concurrency = 4
-	}
-	if cfg.BatchIntervalMs <= 0 {
-		cfg.BatchIntervalMs = 500
 	}
 	if cfg.PollIntervalSec <= 0 {
 		cfg.PollIntervalSec = 30
@@ -358,12 +344,10 @@ func (p *Poller) pollOnce(ctx context.Context) {
 		}
 	}
 
-	// 2) Dispatch polls in fixed-size batches paced by wall clock: each batch
-	// fires cfg.Concurrency requests at once, and once a batch is full the
-	// next one waits cfg.BatchIntervalMs before launching — without waiting
-	// for the earlier requests to complete. Throughput stays deterministic
-	// even when the agent answers slowly, at the cost of allowing in-flight
-	// requests to exceed the per-batch size.
+	// 2) Dispatch every poll in parallel and wait for all of them. The sheet
+	// is small on a personal machine, so no batching or concurrency cap is
+	// worth the complexity; each request is individually bounded by
+	// RequestTimeoutSec, so a hung session cannot stall the cycle.
 	type result struct {
 		id      string
 		session *protocol.OCSession
@@ -371,36 +355,16 @@ func (p *Poller) pollOnce(ctx context.Context) {
 	}
 	results := make(chan result, len(allIDs))
 	var wg sync.WaitGroup
-	batchSize := p.cfg.Concurrency
-	if batchSize < 1 {
-		batchSize = 1
-	}
-
-batchLoop:
-	for start := 0; start < len(allIDs); start += batchSize {
-		end := start + batchSize
-		if end > len(allIDs) {
-			end = len(allIDs)
-		}
-		wg.Add(end - start)
-		for _, id := range allIDs[start:end] {
-			id := id
-			go func() {
-				defer wg.Done()
-				reqCtx, cancel := context.WithTimeout(ctx, time.Duration(p.cfg.RequestTimeoutSec)*time.Second)
-				defer cancel()
-				sess, err := p.eye.RequestSessionGet(reqCtx, agentByID[id], id)
-				results <- result{id: id, session: sess, err: err}
-			}()
-		}
-		// Pace the next batch; the last batch has nothing after it.
-		if end < len(allIDs) {
-			select {
-			case <-time.After(time.Duration(p.cfg.BatchIntervalMs) * time.Millisecond):
-			case <-ctx.Done():
-				break batchLoop
-			}
-		}
+	wg.Add(len(allIDs))
+	for _, id := range allIDs {
+		id := id
+		go func() {
+			defer wg.Done()
+			reqCtx, cancel := context.WithTimeout(ctx, time.Duration(p.cfg.RequestTimeoutSec)*time.Second)
+			defer cancel()
+			sess, err := p.eye.RequestSessionGet(reqCtx, agentByID[id], id)
+			results <- result{id: id, session: sess, err: err}
+		}()
 	}
 
 	wg.Wait()

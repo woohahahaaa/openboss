@@ -36,15 +36,6 @@ const (
 	// seconds because the value is small and ticks too fast to be useful in
 	// minutes.
 	DefaultPollIntervalSec = 30
-	// DefaultPollConcurrency is how many session queries one poll batch fires
-	// at once. With the batch-pacing model it is a batch size, not a hard cap
-	// on in-flight requests.
-	DefaultPollConcurrency = 40
-	// DefaultPollBatchIntervalMs is the wall-clock stop between two poll
-	// batches once the previous batch reached the concurrency limit. Pacing by
-	// clock instead of by completion keeps throughput deterministic even when
-	// the agent answers slowly.
-	DefaultPollBatchIntervalMs = 500
 	// DefaultStopGraceMin is how long any non-running session (stopped,
 	// missing, archived) stays on the sheet before eviction, unless new
 	// activity revives it.
@@ -105,13 +96,6 @@ type Config struct {
 	// AgentMdCheckIntervalMin is how often Center asks connected eyes to
 	// verify their AGENTS.md fingerprint block.
 	AgentMdCheckIntervalMin int `json:"agentMdCheckIntervalMin"`
-	// PollConcurrency is how many session queries one poll batch fires at
-	// once. With the batch-pacing model it is a batch size, not a hard cap on
-	// in-flight requests.
-	PollConcurrency int `json:"pollConcurrency"`
-	// PollBatchIntervalMs is the wall-clock stop between two poll batches
-	// once the previous batch reached the concurrency limit.
-	PollBatchIntervalMs int `json:"pollBatchIntervalMs"`
 	// SessionEyePairTimeoutSec is the timeout for a session's paired eye.
 	SessionEyePairTimeoutSec int `json:"sessionEyePairTimeoutSec"`
 	// EyeDisplayRetentionSec is how long a disconnected eye remains visible.
@@ -145,8 +129,6 @@ type Overrides struct {
 	AgentMdText              string          `json:"agentMdText,omitempty"`
 	ToolGuideText            string          `json:"toolGuideText,omitempty"`
 	AgentMdCheckIntervalMin  int             `json:"agentMdCheckIntervalMin,omitempty"`
-	PollConcurrency          int             `json:"pollConcurrency,omitempty"`
-	PollBatchIntervalMs      int             `json:"pollBatchIntervalMs,omitempty"`
 	SessionEyePairTimeoutSec int             `json:"sessionEyePairTimeoutSec,omitempty"`
 	EyeDisplayRetentionSec   int             `json:"eyeDisplayRetentionSec,omitempty"`
 	PairingEnabled           map[string]bool `json:"pairingEnabled,omitempty"`
@@ -182,8 +164,6 @@ func DefaultsFrom(stateDir string) (Config, error) {
 		AgentMdText:              bodies["AgentMdText"],
 		ToolGuideText:            bodies["ToolGuideText"],
 		AgentMdCheckIntervalMin:  DefaultAgentMdCheckIntervalMin,
-		PollConcurrency:          DefaultPollConcurrency,
-		PollBatchIntervalMs:      DefaultPollBatchIntervalMs,
 		SessionEyePairTimeoutSec: DefaultSessionEyePairTimeoutSec,
 		EyeDisplayRetentionSec:   DefaultEyeDisplayRetentionSec,
 	}, nil
@@ -280,12 +260,6 @@ func applyOverrides(o Overrides) (Config, error) {
 	}
 	if o.AgentMdCheckIntervalMin != 0 {
 		c.AgentMdCheckIntervalMin = o.AgentMdCheckIntervalMin
-	}
-	if o.PollConcurrency != 0 {
-		c.PollConcurrency = o.PollConcurrency
-	}
-	if o.PollBatchIntervalMs != 0 {
-		c.PollBatchIntervalMs = o.PollBatchIntervalMs
 	}
 	if o.SessionEyePairTimeoutSec != 0 {
 		c.SessionEyePairTimeoutSec = o.SessionEyePairTimeoutSec
@@ -395,12 +369,6 @@ func overridesOf(c Config) (Overrides, error) {
 	if c.AgentMdCheckIntervalMin != d.AgentMdCheckIntervalMin {
 		o.AgentMdCheckIntervalMin = c.AgentMdCheckIntervalMin
 	}
-	if c.PollConcurrency != d.PollConcurrency {
-		o.PollConcurrency = c.PollConcurrency
-	}
-	if c.PollBatchIntervalMs != d.PollBatchIntervalMs {
-		o.PollBatchIntervalMs = c.PollBatchIntervalMs
-	}
 	if c.SessionEyePairTimeoutSec != d.SessionEyePairTimeoutSec {
 		o.SessionEyePairTimeoutSec = c.SessionEyePairTimeoutSec
 	}
@@ -462,24 +430,6 @@ func Fields() []Field {
 			Max:   3600,
 			Get:   func(c Config) int { return c.PollIntervalSec },
 			Set:   func(c *Config, v int) { c.PollIntervalSec = v },
-		},
-		{
-			Key:   "pollConcurrency",
-			Label: "主动轮询 session 状态并发数（每批）",
-			Help:  "每批同时轮询几个 agent",
-			Min:   1,
-			Max:   0,
-			Get:   func(c Config) int { return c.PollConcurrency },
-			Set:   func(c *Config, v int) { c.PollConcurrency = v },
-		},
-		{
-			Key:   "pollBatchIntervalMs",
-			Label: "主动轮询 session 状态批次间隔（毫秒）",
-			Help:  "批次之间的间隔，避免瞬时压力",
-			Min:   1,
-			Max:   0,
-			Get:   func(c Config) int { return c.PollBatchIntervalMs },
-			Set:   func(c *Config, v int) { c.PollBatchIntervalMs = v },
 		},
 		{
 			Key:   "sessionEyePairTimeoutSec",

@@ -1762,22 +1762,15 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// reminders are dropped instead of sent.
 	rmdq.SetMonitorEnabled(mon.Enabled)
 
-	// 7. Poller.
-	// Cap the poll batch so a slow eye/opencode (session.get can trigger
-	// LLM title metadata generation) is not flooded by 40 parallel in-flight
-	// requests; the queued tail would blow the request timeout every cycle.
-	pollConcurrency := cfg.PollConcurrency
-	if pollConcurrency > 10 {
-		pollConcurrency = 10
-	}
+	// 7. Poller. For a personal single-machine setup the tracked sessions are
+	// few, so each cycle queries them all at once; per-request timeouts bound
+	// a slow eye without the concurrency machinery.
 	pol := poller.New(sh, ws, poller.PollerCfg{
 		Agent:             "opencode",
 		Location:          "local",
 		PollIntervalSec:   cfg.PollIntervalSec,
 		ReminderLimit:     cfg.ReminderLimit,
 		StopGraceMin:      cfg.StopGraceMin,
-		Concurrency:       pollConcurrency,
-		BatchIntervalMs:   cfg.PollBatchIntervalMs,
 		RequestTimeoutSec: 20,
 		MonitorEnabled:    mon.Enabled,
 	}, ov, rmdq, logf)
