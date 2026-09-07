@@ -173,6 +173,8 @@ func sessionLogAction(e debuglog.DebugEvent) (origin, action string, ok bool) {
 			switch e.Event {
 			case "remind_sent":
 				return "Center", "Center 向 Session 发送提醒请求", true
+			case "remind_maxed":
+				return "Center", "提醒达上限，停止提醒", true
 			case "remind_aborted":
 				return "Center", "Center 向 Session 发送终止请求", true
 			case "remind_send_failed":

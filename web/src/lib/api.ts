@@ -29,6 +29,9 @@ export interface AgentFunctions {
     abilities: string[];
     version?: string;
     connected?: boolean;
+    /** True when the agent's connection method supports session↔EYE pairing
+     *  (eyeconnect whitelist). False for hosts like workbuddy / chatgpt. */
+    pairingSupported?: boolean;
 }
 
 export async function fetchAgentFunctions(agent: string): Promise<AgentFunctions | null> {

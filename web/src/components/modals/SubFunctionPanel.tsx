@@ -36,7 +36,9 @@ type SubFunctionDef = {
 
 const USER_COMMAND_BOSS = /^用户命令：boss(\s|$)/;
 // detail "调用工具 <工具名>" 里的 boss 家族锚定（boss / boss_stop / boss_progress）。
-const TOOL_NAME_BOSS = /^调用工具 boss(_stop|_progress)?$/;
+// MCP 宿主会带命名空间前缀：WorkBuddy 的 MCP 服务器名为 "openboss-EYE"（连字符
+// 大写），Codex/ChatGPT 用 "mcp__openboss_eye"（下划线小写），两种都认。
+const TOOL_NAME_BOSS = /^调用工具 (?:mcp__openboss-EYE__|mcp__openboss_eye__|mcp__openboss_eye)?boss(_stop|_progress)?$/;
 
 /**
  * 列顺序：指定 6 列（用户侧 文字/boss/其他工具 → Agent 侧 文字/boss/其他
@@ -169,6 +171,7 @@ export function SubFunctionPanel({ entries, agent }: { entries: SessionTestEntry
      *  - []：该 Agent 无连接眼（无上报数据）——列按"未连接"处理，不据此判
      *    unsupported，避免离线时整片变灰；有真实记录一样会亮。 */
     const [abilities, setAbilities] = useState<string[] | null | 'unknown'>('unknown');
+    const [pairingSupported, setPairingSupported] = useState<boolean | null>(null);
     const lastSeenIdRef = useRef(0);
     const seededRef = useRef(false);
 
@@ -176,6 +179,7 @@ export function SubFunctionPanel({ entries, agent }: { entries: SessionTestEntry
     useEffect(() => {
         let cancelled = false;
         setAbilities('unknown');
+        setPairingSupported(null);
         if (!agent) {
             setAbilities(null);
             return;
@@ -184,6 +188,7 @@ export function SubFunctionPanel({ entries, agent }: { entries: SessionTestEntry
             (res) => {
                 if (cancelled) return;
                 setAbilities(res?.connected === false ? [] : (res?.abilities ?? []));
+                setPairingSupported(res?.pairingSupported ?? false);
             },
             () => {
                 if (!cancelled) setAbilities(null);
@@ -255,6 +260,9 @@ export function SubFunctionPanel({ entries, agent }: { entries: SessionTestEntry
             <div className="wg-subfunction-title">关键动作检测</div>
             <div className="wg-subfunction-grid">
                 {SUB_FUNCTIONS.map((sub) => {
+                    // 配对模式仅对白名单 Agent（opencode / openclaw）有意义；
+                    // 不支持的 Agent 永远不会有配对事件，直接隐藏该列。
+                    if (sub.key === 'eye_pairing' && pairingSupported === false) return null;
                     const last = lastByAction.get(sub.key);
                     const lastErr = lastUnsupported.get(sub.key);
                     // 占位语义：子函数对该动作上报 unsupported（或能力缺失、宿主不投递

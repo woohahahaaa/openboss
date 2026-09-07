@@ -21,7 +21,7 @@ const WATCHDOG_OP_LABELS: Record<string, string> = {
     enqueue: '进入提醒队列',
     evict: '超时移除会话',
     remind_sent: '提醒已发送',
-    remind_aborted: '提醒终止',
+    remind_maxed: '提醒达上限，停止提醒',
     remind_send_failed: '提醒发送失败',
     remind_skip: '提醒跳过',
     remind_failed: '提醒多次失败，标记异常',

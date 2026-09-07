@@ -222,9 +222,10 @@ export interface AgentInfo {
 
 // Status helpers — derived state used across the UI.
 
-export type NodeStatus = NodeState | 'reminding';
+export type NodeStatus = NodeState | 'reminding' | 'remind_exhausted';
 
 export function nodeStatus(n: SheetNode): NodeStatus {
+    if (n.state === 'sick' && n.reminderedCount > 0) return 'remind_exhausted';
     return n.state === 'running' && n.reminderedCount > 0 ? 'reminding' : n.state;
 }
 
@@ -301,6 +302,11 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
     const reminding = n.state === 'running' && n.reminderedCount > 0;
     if (reminding) {
         status = `reminding ${n.reminderedCount}/${reminderLimit}`;
+    } else if (n.state === 'sick' && n.reminderedCount > 0) {
+        // Reminder cap reached: Center keeps the node as sick (no abort), and
+        // the label says why the reminding episode ended. The count stays
+        // visible so the terminal state reads "remind exhausted 10/10".
+        status = `remind exhausted ${n.reminderedCount}/${reminderLimit}`;
     }
     let idleSecs = n.lastActivityAgo;
     if (n.state === 'running' && n.lastRemindedAt) {

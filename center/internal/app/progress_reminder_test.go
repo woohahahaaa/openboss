@@ -17,8 +17,6 @@ func (f *fakeRemindSender) SendRemind(_ context.Context, sessionID, _ string, _ 
 	return nil
 }
 
-func (f *fakeRemindSender) SendAbort(context.Context, string) error { return nil }
-
 func int64Ptr(v int64) *int64 { return &v }
 
 func findState(t *testing.T, sh *sheet.Sheet, id string) *sheet.Node {

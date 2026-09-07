@@ -40,8 +40,6 @@ type Sender interface {
 	// suppressUntil is the unix-seconds cooldown deadline: the eye must not
 	// execute another reminder for the session before it (duplicate-guard).
 	SendRemind(ctx context.Context, sessionID, text string, suppressUntil int64) error
-	// SendAbort dispatches an abort frame to the eye for the session.
-	SendAbort(ctx context.Context, sessionID string) error
 }
 
 // forceRemindSender is an optional Sender upgrade used for forced dispatches
@@ -380,20 +378,15 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 		return
 	}
 
-	// Cap reached: send abort and retain the session as sick.
-	abCtx, abCancel := context.WithTimeout(ctx, 10*time.Second)
-	abortResult := activitylog.ResultSuccess
-	abortDetail := ""
-	if err := q.sender.SendAbort(abCtx, sessionID); err != nil {
-		q.logf("reminder: %s: abort failed: %v", sessionID, err)
-		abortResult = activitylog.ResultFailure
-		abortDetail = err.Error()
-	}
-	abCancel()
+	// Cap reached: stop reminding and retain the session as sick. No abort is
+	// sent — the agent's task keeps running; sick stops Center's reminder
+	// lifecycle, drops the node out of the parent's subsession_running
+	// reconciliation (a sick node is not a live child), and the node is
+	// evicted by the stop-grace window like before. The frontend labels this
+	// state "remind exhausted".
 	q.sheet.MarkSick(sessionID, q.now().Unix())
-	q.recordActivity(sessionID, activitylog.ActionSendAbort, abortResult, abortDetail)
 	if q.decisions != nil {
-		q.decisions.AppendDecision("", sessionID, "remind_aborted", "limit reached")
+		q.decisions.AppendDecision("", sessionID, "remind_maxed", "limit reached")
 	}
 }
 

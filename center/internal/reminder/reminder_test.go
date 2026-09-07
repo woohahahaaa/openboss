@@ -10,12 +10,10 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
 )
 
-// fakeSender records remind/abort calls on buffered channels.
+// fakeSender records remind calls on a buffered channel.
 type fakeSender struct {
 	reminds   chan string
-	aborts    chan string
 	remindErr error
-	abortErr  error
 }
 
 func (f *fakeSender) SendRemind(_ context.Context, sessionID, text string, _ int64) error {
@@ -23,15 +21,9 @@ func (f *fakeSender) SendRemind(_ context.Context, sessionID, text string, _ int
 	return f.remindErr
 }
 
-func (f *fakeSender) SendAbort(_ context.Context, sessionID string) error {
-	f.aborts <- sessionID
-	return f.abortErr
-}
-
 func newTestQueue(sh *sheet.Sheet, limit int) (*Queue, *fakeSender) {
 	sender := &fakeSender{
 		reminds: make(chan string, 16),
-		aborts:  make(chan string, 16),
 	}
 	return New(sender, sh, limit, nil), sender
 }
@@ -164,7 +156,7 @@ func TestProcessSkipsErrorAndDeletedSessions(t *testing.T) {
 	}
 }
 
-func TestReminderLimitTriggersAbortAndRemoval(t *testing.T) {
+func TestReminderLimitStopsRemindingAndMarksSickWithoutAbort(t *testing.T) {
 	sh := sheet.New(1, nil)
 	sh.UpsertActive("a", nil, 1000)
 	q, sender := newTestQueue(sh, 2)
@@ -183,16 +175,24 @@ func TestReminderLimitTriggersAbortAndRemoval(t *testing.T) {
 		<-sender.reminds
 	}
 
-	select {
-	case id := <-sender.aborts:
-		if id != "a" {
-			t.Fatalf("aborted %q, want a", id)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("abort never sent at limit")
+	// Cap reached: the session stays on the sheet as sick (no abort — the
+	// agent task keeps running) with the count at the limit.
+	if n, ok := sh.Find("a"); !ok || n.SickAt == 0 || n.ReminderedCount != 2 {
+		t.Fatal("session should stay on sheet as sick with count at the limit after cap")
 	}
-	if n, ok := sh.Find("a"); !ok || n.SickAt == 0 {
-		t.Fatal("session should remain on sheet as sick after abort")
+
+	// The reminder loop is over: a further enqueue must not dispatch anything.
+	n, _ := sh.Find("a")
+	q.Enqueue(n)
+	id, ok := q.dequeue(context.Background())
+	if !ok || id != "a" {
+		t.Fatalf("dequeued session = %q, want a", id)
+	}
+	q.process(context.Background(), id)
+	select {
+	case id := <-sender.reminds:
+		t.Fatalf("reminder sent after cap: %q", id)
+	default:
 	}
 }
 
@@ -404,7 +404,7 @@ func (f *fakeForceSender) SendRemindForce(_ context.Context, sessionID, text str
 func TestEnqueueForcedDispatchesThroughForcePath(t *testing.T) {
 	sh := sheet.New(1, nil)
 	sh.UpsertActive("a", nil, 1000)
-	base := &fakeSender{reminds: make(chan string, 8), aborts: make(chan string, 8)}
+	base := &fakeSender{reminds: make(chan string, 8)}
 	sender := &fakeForceSender{fakeSender: *base, forced: make(chan string, 8)}
 	q := New(sender, sh, 3, nil)
 	n, ok := sh.Find("a")

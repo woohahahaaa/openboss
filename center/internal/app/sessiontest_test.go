@@ -84,6 +84,7 @@ func TestSessionLogAction_translate_table(t *testing.T) {
 		{"enqueue", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogEnqueue, Event: "enqueue"}, "Center", "进入提醒队列", true},
 		{"evict", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogEvict, Event: "evict"}, "Center", "超时移除会话", true},
 		{"remind_sent", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogRemind, Event: "remind_sent"}, "Center", "Center 向 Session 发送提醒请求", true},
+		{"remind_maxed", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogRemind, Event: "remind_maxed"}, "Center", "提醒达上限，停止提醒", true},
 		{"remind_aborted", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogRemind, Event: "remind_aborted"}, "Center", "Center 向 Session 发送终止请求", true},
 		{"progress", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogProgress, Event: "progress_remind_sent"}, "Center", "进度提醒已发送", true},
 		{"subsession running", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeSubsessionRunning, Event: "subsession_running"}, "Center", "发现 sub session running", true},

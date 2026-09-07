@@ -17,7 +17,6 @@ func TestProcessFailedSendPreservesCountAndRetriesAfterCooldown(t *testing.T) {
 	sh.UpsertActive("a", nil, 1000)
 	sender := &fakeSender{
 		reminds:   make(chan string, 4),
-		aborts:    make(chan string, 1),
 		remindErr: errors.New("send failed"),
 	}
 	q := New(sender, sh, 3, nil)
@@ -120,17 +119,19 @@ func TestProcessRecordsTimeoutActivityOnFirstDispatchOnly(t *testing.T) {
 	}
 }
 
-func TestProcessSuccessfulSendIncrementsOnceBeforeLimitAbort(t *testing.T) {
+func TestProcessAtLimitMarksSickWithoutAbort(t *testing.T) {
 	// Given
 	sh := sheet.New(1, nil)
 	sh.UpsertActive("a", nil, 1000)
 	q, sender := newTestQueue(sh, 1)
+	activity := activitylog.New()
+	q.SetActivityRecorder(activity)
 	n, ok := sh.Find("a")
 	if !ok {
 		t.Fatal("node missing")
 	}
 
-	// When
+	// When — the single allowed reminder is delivered.
 	q.Enqueue(n)
 	id, ok := q.dequeue(context.Background())
 	if !ok || id != "a" {
@@ -138,7 +139,9 @@ func TestProcessSuccessfulSendIncrementsOnceBeforeLimitAbort(t *testing.T) {
 	}
 	q.process(context.Background(), id)
 
-	// Then
+	// Then — reminder delivered, max record written, no abort frame sent
+	// (the Sender interface has no abort call at all anymore), node retained
+	// as sick with the count at the limit.
 	select {
 	case got := <-sender.reminds:
 		if !strings.Contains(got, "[openboss]") {
@@ -147,67 +150,44 @@ func TestProcessSuccessfulSendIncrementsOnceBeforeLimitAbort(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("reminder never sent")
 	}
-	select {
-	case id := <-sender.aborts:
-		if id != "a" {
-			t.Fatalf("aborted %q, want a", id)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("abort never sent at limit")
+	if n, ok := sh.Find("a"); !ok || n.SickAt == 0 || n.ReminderedCount != 1 {
+		t.Fatal("session should stay on sheet as sick with count at the limit after cap")
 	}
-	if n, ok := sh.Find("a"); !ok || n.SickAt == 0 {
-		t.Fatal("session should remain on sheet as sick after acknowledged limit delivery")
-	}
-}
-
-func TestProcessAbortFailureRecordsEyeReasonInActivity(t *testing.T) {
-	// Given — the eye answers the abort with a capability.unsupported error
-	// (chatgpt: no control-plane API). SendAbort surfaces that reply as the
-	// error, and the activity record must carry the eye's real reason so it
-	// shows up in the session's operation records.
-	sh := sheet.New(1, nil)
-	sh.UpsertActive("a", nil, 1000)
-	sender := &fakeSender{
-		reminds: make(chan string, 4),
-		aborts:  make(chan string, 1),
-		abortErr: errors.New(
-			"capability.unsupported: chatgpt: no control-plane API to abort or stop a Codex session",
-		),
-	}
-	q := New(sender, sh, 1, nil)
-	activity := activitylog.New()
-	q.SetActivityRecorder(activity)
-	n, ok := sh.Find("a")
-	if !ok {
-		t.Fatal("node missing")
-	}
-
-	// When
-	q.Enqueue(n)
-	id, ok := q.dequeue(context.Background())
-	if !ok || id != "a" {
-		t.Fatalf("dequeued session = %q, want a", id)
-	}
-	q.process(context.Background(), id)
-
-	// Then
 	entries := activity.Entries("a")
 	if len(entries) == 0 {
 		t.Fatal("no activity recorded")
 	}
 	last := entries[len(entries)-1]
-	if last.Action != activitylog.ActionSendAbort {
-		t.Fatalf("last entry action = %q, want send_abort", last.Action)
+	if last.Action != activitylog.ActionSendRemindingMax {
+		t.Fatalf("last entry action = %q, want send_reminding_maximum", last.Action)
 	}
-	if last.Result != activitylog.ResultFailure {
-		t.Fatalf("abort result = %q, want failure for an unsupported host", last.Result)
+}
+
+// TestProcessAtLimitSkipsStaleEnqueue asserts a stale enqueue from the
+// poller (node snapshot taken before the cap) is dropped at dispatch time
+// instead of sending anything.
+func TestProcessAtLimitSkipsStaleEnqueue(t *testing.T) {
+	sh := sheet.New(1, nil)
+	sh.UpsertActive("a", nil, 1000)
+	q, sender := newTestQueue(sh, 2)
+	// Drive the node to the cap through the queue so Sheet state is
+	// authoritative (count=limit, then the queue marks it sick).
+	for i := 0; i < 2; i++ {
+		n, _ := sh.Find("a")
+		q.Enqueue(n)
+		id, _ := q.dequeue(context.Background())
+		q.process(context.Background(), id)
+		<-sender.reminds
 	}
-	if !strings.Contains(last.Detail, "no control-plane API") {
-		t.Fatalf("abort detail = %q, want the eye's unsupported reason", last.Detail)
-	}
+	// A stale enqueue from the poller (node snapshot taken before the cap)
+	// must be dropped at dispatch time.
+	n, _ := sh.Find("a")
+	q.Enqueue(n)
+	id, _ := q.dequeue(context.Background())
+	q.process(context.Background(), id)
 	select {
-	case <-sender.aborts:
+	case id := <-sender.reminds:
+		t.Fatalf("reminder sent after cap: %q", id)
 	default:
-		t.Fatal("abort never sent")
 	}
 }

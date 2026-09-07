@@ -512,7 +512,6 @@ func TestWalkAndEnqueueTimeoutEntersRemindingNotError(t *testing.T) {
 // dispatched remind on a buffered channel, mirroring reminder_test's fakeSender.
 type recordingSender struct {
 	reminds chan string
-	aborts  chan string
 }
 
 func (s *recordingSender) SendRemind(_ context.Context, sessionID, _ string, _ int64) error {
@@ -520,15 +519,9 @@ func (s *recordingSender) SendRemind(_ context.Context, sessionID, _ string, _ i
 	return nil
 }
 
-func (s *recordingSender) SendAbort(_ context.Context, sessionID string) error {
-	s.aborts <- sessionID
-	return nil
-}
-
 func newRecordingSender() *recordingSender {
 	return &recordingSender{
 		reminds: make(chan string, 16),
-		aborts:  make(chan string, 16),
 	}
 }
 

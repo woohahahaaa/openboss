@@ -449,6 +449,11 @@ func TestHandleActiveBossToolDoesNotRevive(t *testing.T) {
 		"mcp__openboss_eye__boss",
 		"mcp__openboss_eye__boss_stop",
 		"mcp__openboss_eye__boss_progress",
+		// WorkBuddy's MCP server is named "openboss-EYE" (SERVER_INFO.name),
+		// so its SDK qualifies tool calls as "mcp__openboss-EYE__boss".
+		"mcp__openboss-EYE__boss",
+		"mcp__openboss-EYE__boss_stop",
+		"mcp__openboss-EYE__boss_progress",
 	} {
 		sh, _, _ := newTestSheet(t)
 		sh.UpsertActive("S1", nil, 1000)

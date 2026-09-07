@@ -1872,8 +1872,11 @@ var bossToolNames = map[string]bool{"boss": true, "boss_stop": true, "boss_progr
 // boss_stop call that stopped the session, which must not revive it
 // (2026-09-02 ChatGPT incident, see EYE/_Design Doc/_Experience For Different
 // Agents/2026-09-02 ChatGPT boss_stop被自己的PostToolUse回声复活.md).
-// Longest prefix first, so the "__" form is not cut into "__boss".
-var bossToolPrefixes = []string{"mcp__openboss_eye__", "mcp__openboss_eye"}
+// Longest prefix first, so the "__" form is not cut into "__boss". The
+// "-EYE-" dash form is the real MCP server name WorkBuddy ships
+// (SERVER_INFO.name = "openboss-EYE"); its MCP SDK qualifies tool calls as
+// "mcp__openboss-EYE__boss".
+var bossToolPrefixes = []string{"mcp__openboss-EYE__", "mcp__openboss-EYE", "mcp__openboss_eye__", "mcp__openboss_eye"}
 
 func isBossTool(name string) bool {
 	for _, p := range bossToolPrefixes {
@@ -2105,10 +2108,11 @@ var agentFunctionsHandler = func(ws *wsserver.Server) func(http.ResponseWriter, 
 			agent = "opencode"
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"agent":     agent,
-			"abilities": ws.AgentAbilities(agent),
-			"version":   ws.EyeVersions()[agent],
-			"connected": ws.IsAgentConnected(agent),
+			"agent":             agent,
+			"abilities":         ws.AgentAbilities(agent),
+			"version":           ws.EyeVersions()[agent],
+			"connected":         ws.IsAgentConnected(agent),
+			"pairingSupported": eyeconnect.SupportsPairing(agent),
 		})
 	}
 }
@@ -2704,26 +2708,6 @@ func terminateWithGrace(runner installer.Runner, pid int) error {
 		return runner.Kill(pid)
 	}
 	return nil
-}
-
-// SendAbort delivers one correlated FrameAbort to the eye that serves the
-// session and waits for its reply. Correlation (requestOnConn's pending
-// entry) lets Center attribute the eye's answer — AbortAck, or an error
-// frame such as chatgpt's capability.unsupported — to this session in the
-// debug console and the activity log; fire-and-forget left the unsupported
-// reason recorded against a ghost session (OnError falls back to
-// ErrorPayload.Context, which is a capability description, not a sessionID).
-// The caller's context bounds the wait; a silent eye times out.
-func (s *wsSender) SendAbort(ctx context.Context, sessionID string) error {
-	reqID := uuid.NewString()
-	_, err := s.ws.SendToPairedEyeRequest(ctx, sessionID, reqID, protocol.FrameAbort, protocol.AbortPayload{
-		SessionID: sessionID,
-		RequestID: reqID,
-	})
-	if err != nil {
-		s.logf("send abort %s: %v", sessionID, err)
-	}
-	return err
 }
 
 // abortReplyTimeout bounds the correlated abort sent from the event handlers

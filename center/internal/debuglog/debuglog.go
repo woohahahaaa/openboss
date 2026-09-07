@@ -504,7 +504,11 @@ func watchdogTypeAndResult(kind string) (string, string) {
 		return TypeWatchdogEvict, ""
 	case "remind_sent":
 		return TypeWatchdogRemind, ResultSuccess
+	case "remind_maxed":
+		return TypeWatchdogRemind, ResultFailure
 	case "remind_aborted":
+		// Historical decision kind (Center used to abort at the cap); kept so
+		// pre-change log entries still render as watchdog reminders.
 		return TypeWatchdogRemind, ResultFailure
 	case "remind_send_failed":
 		return TypeWatchdogRemind, ResultFailure

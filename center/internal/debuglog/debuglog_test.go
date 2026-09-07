@@ -182,6 +182,7 @@ func TestAppendDecision_kindMapping(t *testing.T) {
 		{"enqueue", TypeWatchdogEnqueue, ""},
 		{"evict", TypeWatchdogEvict, ""},
 		{"remind_sent", TypeWatchdogRemind, ResultSuccess},
+		{"remind_maxed", TypeWatchdogRemind, ResultFailure},
 		{"remind_aborted", TypeWatchdogRemind, ResultFailure},
 		{"remind_send_failed", TypeWatchdogRemind, ResultFailure},
 		{"remind_skip", TypeWatchdogRemind, ResultSkipped},
