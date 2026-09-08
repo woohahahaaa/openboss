@@ -409,11 +409,11 @@ func TestPollOnceArchivedMarksArchivedAndRecovers(t *testing.T) {
 	// When — first poll: the archived session reports Archived.
 	p.pollOnce(context.Background())
 
-	// Then — it is marked archived; the poll is an existence check only and
-	// must not overwrite the name/model the eyes report via events.
+	// Then — it is marked archived; the poll is a fresh get.session_info fetch,
+	// so its title/model are written to the sheet like the event path does.
 	archived, _ := s.Find("archived")
-	if archived.State != sheet.StateArchived || archived.SessionName != "event-title" || archived.Model != "event-model" {
-		t.Fatalf("archived response = %+v, want state archived keeping event-reported name/model", archived)
+	if archived.State != sheet.StateArchived || archived.SessionName != "updated" || archived.Model != "new-model" {
+		t.Fatalf("archived response = %+v, want state archived with poll-reported name/model", archived)
 	}
 	deleted, _ := s.Find("gone")
 	// The not_found session must NOT be deleted by a single poll: the

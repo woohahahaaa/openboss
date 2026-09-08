@@ -14,6 +14,7 @@ import type {
   GetSessionInfoValue,
 } from "./contract.js";
 import type { OCSession } from "../protocol.js";
+import type { SessionRecord } from "../workbuddy.js";
 
 export const capability: CapabilityDescriptor = {
   name: "get.session_info",
@@ -33,13 +34,26 @@ export async function getSessionInfo(
     }
     if (input.sessionID !== undefined) {
       const session = await adapter.getSession(input.sessionID);
-      return { status: "ok", value: { session } };
+      return { status: "ok", value: { session: session === undefined ? undefined : toWireSession(session) } };
     }
     const sessions = await adapter.listSessions();
-    return { status: "ok", value: { sessions } };
+    return { status: "ok", value: { sessions: sessions.map(toWireSession) } };
   } catch (err) {
     return capabilityError(errorMessage(err));
   }
+}
+
+/** Strip EYE-internal fields (lastActiveTime) so the get.session_info reply
+ *  only carries the cross-wire OCSession fields Center knows. */
+function toWireSession(s: SessionRecord): OCSession {
+  return {
+    id: s.id,
+    ...(s.title !== undefined ? { title: s.title } : {}),
+    ...(s.parentID !== undefined ? { parentID: s.parentID } : {}),
+    ...(s.archived !== undefined ? { archived: s.archived } : {}),
+    ...(s.model !== undefined ? { model: s.model } : {}),
+    ...(s.project !== undefined ? { project: s.project } : {}),
+  };
 }
 
 function errorMessage(err: unknown): string {
@@ -80,7 +94,7 @@ export async function discoverActiveSessionsSince(
   sinceMs: number,
 ): Promise<ActiveSessionCandidate[]> {
   const { adapter } = getWorkBuddyHostContext();
-  let sessions: OCSession[];
+  let sessions: SessionRecord[];
   try {
     sessions = await adapter.listSessions();
   } catch {
@@ -90,7 +104,7 @@ export async function discoverActiveSessionsSince(
   const candidates: ActiveSessionCandidate[] = [];
   for (const s of sessions) {
     if (s.archived !== undefined && s.archived > 0) continue;
-    const recorded = readRecordedTimestampMs(s.time);
+    const recorded = readRecordedTimestampMs(s.lastActiveTime);
     const fallback = await readTranscriptMTimeMs(s.id);
     const freshness = Math.max(recorded ?? 0, fallback ?? 0);
     if (!Number.isFinite(freshness) || freshness < sinceMs) continue;
@@ -109,24 +123,17 @@ export async function discoverLatestActiveSession(): Promise<ActiveSessionCandid
   return candidates[0];
 }
 
-/** Pick the freshest of `created` / `finished` / `updated` from the session's
- *  `time` map, when the WorkBuddy side populated any of them. */
+/** Normalize the session record's lastActiveTime to unix milliseconds. */
 function readRecordedTimestampMs(
-  time: OCSession["time"],
+  lastActiveTime: number | undefined,
 ): number | undefined {
-  if (time === undefined) return undefined;
-  const pick = (v: unknown): number | undefined => {
-    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) return undefined;
-    // WorkBuddy uses unix-seconds in some fields and unix-millis in others;
-    // anything above 1e12 is treated as millis, otherwise seconds.
-    return v > 1e12 ? Math.floor(v) : Math.floor(v * 1000);
-  };
-  const order: ReadonlyArray<string> = ["updated", "finished", "created"];
-  for (const key of order) {
-    const ts = pick((time as Record<string, unknown>)[key]);
-    if (ts !== undefined) return ts;
+  if (lastActiveTime === undefined) return undefined;
+  if (typeof lastActiveTime !== "number" || !Number.isFinite(lastActiveTime) || lastActiveTime <= 0) {
+    return undefined;
   }
-  return undefined;
+  // WorkBuddy uses unix-seconds in some fields and unix-millis in others;
+  // anything above 1e12 is treated as millis, otherwise seconds.
+  return lastActiveTime > 1e12 ? Math.floor(lastActiveTime) : Math.floor(lastActiveTime * 1000);
 }
 
 /** Best-effort mtime of the session's on-disk transcript. The session info

@@ -43,9 +43,20 @@ const TOOL_NAME_BOSS = /^调用工具 (?:mcp__openboss-EYE__|mcp__openboss_eye__
 /**
  * 列顺序：指定 6 列（用户侧 文字/boss/其他工具 → Agent 侧 文字/boss/其他
  * 工具）排最前，其后按会话生命周期补齐：Agent 收尾（等待输入/中断/停止）
- * → Center 监督闭环（超时检测 → 提醒/终止 → 回执）→ 链路健康（EYE 配对）。
+ * → Center 监督闭环（轮询查询 → 超时检测 → 提醒/终止 → 回执）→ 链路健康（EYE 配对）。
+ * 「获取session基础信息」固定在第一个。
  */
 const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
+    {
+        key: 'session_query',
+        label: '获取session基础信息',
+        tooltip: '现有判断：中心主动查询（watchdog.poll 每轮查 Session 状态 / oc.session.get 手动读取会话信息）或插件主动上报（信封 sessionName 携带标题，每次上报都记一条「会话信息更新」）→ 判定为会话信息活动。',
+        match: (e) =>
+            e.action === 'Center 查询 Session 状态' ||
+            e.action === 'Center 读取会话信息' ||
+            e.action === '会话信息更新',
+        requiredAbilities: ['oc.session.get'],
+    },
     {
         key: 'user_text',
         label: '用户输入文字',

@@ -58,9 +58,20 @@ export interface WorkBuddyAdapterOptions {
   guiBridgeEndpoint?: string;
 }
 
+/**
+ * Internal WorkBuddy session record: the wire OCSession plus lastActiveTime.
+ * lastActiveTime (最后活跃/结束时间) is the session-discovery freshness score —
+ * it is ONLY used inside this EYE (discoverActiveSessionsSince) and NEVER
+ * crosses the wire to Center; opencode/chatgpt have no such field. Stripped in
+ * get-session-info before the get.session_info ack.
+ */
+export interface SessionRecord extends OCSession {
+  lastActiveTime?: number;
+}
+
 export interface WorkBuddyAdapter {
-  listSessions(): Promise<OCSession[]>;
-  getSession(id: string): Promise<OCSession | undefined>;
+  listSessions(): Promise<SessionRecord[]>;
+  getSession(id: string): Promise<SessionRecord | undefined>;
   getStatus(): Promise<OCStatus>;
   abortSession(id: string): Promise<boolean>;
   /** Find the model (provider/model) of the session's most recent user
@@ -260,11 +271,11 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
     }
   }
 
-  async listSessions(): Promise<OCSession[]> {
+  async listSessions(): Promise<SessionRecord[]> {
     // WorkBuddy's HTTP API has no documented global session list. We walk the
     // on-disk transcript tree under ~/.workbuddy/projects/<project>/ — every
     // session is a <sessionId>.jsonl file there.
-    const out: OCSession[] = [];
+    const out: SessionRecord[] = [];
     let projects: string[];
     try {
       projects = await readdir(this.projectsRoot);
@@ -289,7 +300,7 @@ const id = file.slice(0, -".jsonl".length);
     return out;
   }
 
-  async getSession(id: string): Promise<OCSession | undefined> {
+  async getSession(id: string): Promise<SessionRecord | undefined> {
     try {
       const result = await this.request<{ run?: HttpRun; data?: HttpRun }>(
         "GET",
@@ -315,7 +326,7 @@ const id = file.slice(0, -".jsonl".length);
     }
   }
 
-  private async findSessionOnDisk(id: string): Promise<OCSession | undefined> {
+  private async findSessionOnDisk(id: string): Promise<SessionRecord | undefined> {
     let projects: string[];
     try {
       projects = await readdir(this.projectsRoot);
@@ -794,18 +805,12 @@ function isNotFound(err: unknown): boolean {
   return false;
 }
 
-function toOCSession(run: HttpRun, project?: string): OCSession {
+function toOCSession(run: HttpRun, project?: string): SessionRecord {
   return {
     id: run.id,
     title: run.title,
     parentID: run.parent_id,
-    time:
-      run.created_at !== undefined || run.finished_at !== undefined
-        ? {
-            created: run.created_at,
-            updated: run.finished_at,
-          }
-        : undefined,
+    lastActiveTime: run.finished_at ?? run.created_at,
     model: run.model,
     // WorkBuddy stores sessions per-project (磁盘 ~/.workbuddy/projects/<p>/);
     // the HTTP API does not surface the project on a run, so the disk walk
@@ -819,7 +824,7 @@ async function readSessionFromTranscript(
   path: string,
   id: string,
   project?: string,
-): Promise<OCSession | undefined> {
+): Promise<SessionRecord | undefined> {
   const lines = await readTranscriptFile(path);
   if (lines === undefined) return undefined;
   let title: string | undefined;
@@ -849,7 +854,7 @@ async function readSessionFromTranscript(
     title,
     parentID,
     model,
-    time: updated !== undefined ? { updated } : undefined,
+    lastActiveTime: updated,
     project: project ?? NO_PROJECT,
   };
 }

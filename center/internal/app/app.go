@@ -525,6 +525,18 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		},
 		OnSessionInfo: func(p protocol.SessionInfoPayload) {
 			if p.Title != "" {
+				// Plugin passively reported the session title (rides the
+				// envelope's sessionName on every upload once known): record
+				// each report so the session log shows the info flowed in.
+				dl.Append(debuglog.DebugEvent{
+					TS:        time.Now().UnixMilli(),
+					Direction: debuglog.DirIn,
+					Kind:      debuglog.KindFrame,
+					Type:      debuglog.TypeSessionInfo,
+					Event:     "session_info",
+					SessionID: p.SessionID,
+					Detail:    fmt.Sprintf("Eye 上报会话标题：%s", p.Title),
+				})
 				sh.UpdateSessionName(p.SessionID, p.Title)
 			}
 		},

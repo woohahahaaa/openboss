@@ -638,13 +638,11 @@ type BossProgressToolPayload struct {
 
 // OCSession mirrors the relevant subset of an OpenCode session.
 type OCSession struct {
-	ID        string                 `json:"id"`
-	Title     string                 `json:"title,omitempty"`
-	ParentID  string                 `json:"parentID,omitempty"`
-	Archived  *int64                 `json:"archived,omitempty"`
-	Time      map[string]interface{} `json:"time,omitempty"`
-	RawStatus string                 `json:"rawStatus,omitempty"`
-	Model     string                 `json:"model,omitempty"`
+	ID        string `json:"id"`
+	Title     string `json:"title,omitempty"`
+	ParentID  string `json:"parentID,omitempty"`
+	Archived  *int64 `json:"archived,omitempty"`
+	Model     string `json:"model,omitempty"`
 	// Project is the session's owning project identity as reported by the
 	// eye. The concept's name differs per agent (opencode "project",
 	// workbuddy "空间"/project, openclaw workspace) but the value is the

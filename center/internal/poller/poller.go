@@ -77,6 +77,12 @@ type SheetAPI interface {
 	RecomputeFrozen()
 	// UpdateProject stores the agent-reported project/workspace identity.
 	UpdateProject(id, project string)
+	// UpdateSessionName refreshes the displayed session name from a poll
+	// result (the push path refreshes it from envelope sessionName already;
+	// the poll makes the fetch-a-is-a-fetch contract true for it too).
+	UpdateSessionName(id, name string)
+	// UpdateSessionModel refreshes the session model from a poll result.
+	UpdateSessionModel(id, model string)
 }
 
 // EyeAPI is the narrow view the Poller needs on the connected eye.
@@ -398,6 +404,12 @@ func (p *Poller) pollOnce(ctx context.Context) {
 		}
 		p.sheet.MarkPollResult(r.id, "ok", true, p.NowSec())
 		p.recordActivity(r.id, activitylog.ActionQueryStatus, activitylog.ResultSuccess, "")
+		if r.session.Title != "" {
+			p.sheet.UpdateSessionName(r.id, r.session.Title)
+		}
+		if r.session.Model != "" {
+			p.sheet.UpdateSessionModel(r.id, r.session.Model)
+		}
 		if r.session.Project != "" {
 			p.sheet.UpdateProject(r.id, r.session.Project)
 		}

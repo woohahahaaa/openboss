@@ -226,8 +226,6 @@ export interface OCSession {
   title?: string;
   parentID?: string;
   archived?: number;
-  time?: Record<string, unknown>;
-  rawStatus?: string;
   model?: string;
   /**
    * The project/workspace the session belongs to, in the agent's own naming

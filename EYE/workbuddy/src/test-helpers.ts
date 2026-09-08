@@ -9,7 +9,7 @@ import type {
   EyeTimers,
 } from "./manager.ts";
 import type { OCSession, OCStatus, Part } from "./protocol.ts";
-import type { WorkBuddyAdapter } from "./workbuddy.ts";
+import type { SessionRecord, WorkBuddyAdapter } from "./workbuddy.ts";
 import type { MessageView } from "./sub-function/contract.ts";
 
 type ListenerMap = {
@@ -123,7 +123,7 @@ export function fakeTimers(): FakeTimers {
 
 /** Mock WorkBuddy adapter for sub-function and manager routing tests. */
 export class MockAdapter implements WorkBuddyAdapter {
-  sessions: OCSession[] = [];
+  sessions: SessionRecord[] = [];
   messages: MessageView[] = [];
   eventTimes: Record<string, number> = {};
   status: OCStatus = {};
@@ -132,12 +132,12 @@ export class MockAdapter implements WorkBuddyAdapter {
   failEverything = false;
   readonly streamSubscribed: string[] = [];
 
-  async listSessions(): Promise<OCSession[]> {
+  async listSessions(): Promise<SessionRecord[]> {
     this.maybeFail();
     return [...this.sessions];
   }
 
-  async getSession(id: string): Promise<OCSession | undefined> {
+  async getSession(id: string): Promise<SessionRecord | undefined> {
     this.maybeFail();
     return this.sessions.find((s) => s.id === id);
   }

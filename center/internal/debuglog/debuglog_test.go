@@ -477,7 +477,7 @@ func TestTypeEnumeration_isClosedAndUnique(t *testing.T) {
 		TypeUserTextInput, TypeUserCommand, TypeAgentTextOutput, TypeAgentToolCall,
 		TypeSessionStop, TypeSessionAbort, TypeSessionIdle, TypeSessionDeleted,
 		TypeSessionNotice, TypeSessionWaitingDecision, TypeToolBoss, TypeToolBossStop,
-		TypeToolBossProgress, TypeAck, TypeError, TypeDebugInfo,
+		TypeToolBossProgress, TypeAck, TypeError, TypeDebugInfo, TypeSessionInfo,
 		TypeCmdSendMessage, TypeCmdAbort, TypeCmdOCSessionGet,
 		TypeResultOk, TypeResultError, TypeResultTimeout, TypeResultNotFound, TypeResultSkipped,
 		TypeVersionGate, TypeConnOpen, TypeConnClosed,

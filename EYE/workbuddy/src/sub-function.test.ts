@@ -290,17 +290,17 @@ describe("discoverLatestActiveSession", () => {
       {
         id: "old",
         title: "old",
-        time: { created: 1000 },
+        lastActiveTime: 1000,
       },
       {
         id: "newer",
         title: "newer",
-        time: { updated: 5000 },
+        lastActiveTime: 5000,
       },
       {
         id: "archived",
         title: "archived",
-        time: { created: 9999 },
+        lastActiveTime: 9999,
         archived: 1,
       },
     );
@@ -319,7 +319,7 @@ describe("discoverLatestActiveSession", () => {
     adapter.sessions.push({
       id: newerId,
       title: newerId,
-      time: { created: Math.floor(Date.now() / 1000) },
+      lastActiveTime: Math.floor(Date.now() / 1000),
     });
     setWorkBuddyHostContext({
       adapter,
@@ -334,8 +334,8 @@ describe("discoverLatestActiveSession", () => {
   test("returns undefined when every session is archived", async () => {
     const adapter = new MockAdapter();
     adapter.sessions.push(
-      { id: "a", time: { created: 1 }, archived: 1 },
-      { id: "b", time: { created: 2 }, archived: 1 },
+      { id: "a", lastActiveTime: 1, archived: 1 },
+      { id: "b", lastActiveTime: 2, archived: 1 },
     );
     setWorkBuddyHostContext({
       adapter,

@@ -137,7 +137,7 @@ describe("HTTP surface", () => {
       parentID: "p1",
       model: "wooh/m",
       project: "-1",
-      time: undefined,
+      lastActiveTime: undefined,
     });
   });
 

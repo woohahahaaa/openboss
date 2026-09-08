@@ -234,10 +234,6 @@ function toOCSession(s: unknown): OCSession {
       typeof obj.time === "object" && obj.time !== null && "archived" in (obj.time as Record<string, unknown>)
         ? ((obj.time as Record<string, unknown>).archived as number)
         : undefined,
-    time:
-      typeof obj.time === "object" && obj.time !== null
-        ? (obj.time as Record<string, unknown>)
-        : undefined,
     model: typeof obj.model === "string" ? obj.model : undefined,
   };
 }
