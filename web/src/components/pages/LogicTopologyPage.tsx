@@ -559,9 +559,9 @@ function NodeCard({
                             ))}
                         </section>
                     )}
-                    {/* 配置参数区：一行一个，行间分割线 */}
+                    {/* 配置参数区：一行一个，行间分割线；底色与其他区略作区分 */}
                     {configs.length > 0 && (
-                        <section className="border-t border-border py-2">
+                        <section className="border-y border-border bg-muted/40 py-2">
                             <div className="pb-1.5 px-3 text-[10px] uppercase tracking-wider text-muted-foreground">
                                 配置参数
                             </div>
