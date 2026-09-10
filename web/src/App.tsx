@@ -3,6 +3,7 @@ import { useLocation, Navigate } from 'react-router-dom';
 import { Menu } from 'lucide-react';
 import { SessionActivitySheetPage } from '@/components/pages/SessionActivitySheet';
 import { DebugConsolePage } from '@/components/pages/DebugConsolePage';
+import { LogicTopologyPage } from '@/components/pages/LogicTopologyPage';
 import { AppShell } from '@/components/AppShell';
 import { AgentSidebar } from '@/components/AgentSidebar';
 import { HelpBar } from '@/components/HelpBar';
@@ -50,6 +51,9 @@ export function App() {
     }
     if (pathname === '/debug/console') {
         return <DebugConsolePage />;
+    }
+    if (pathname === '/topology') {
+        return <LogicTopologyPage />;
     }
     return (
         <NotificationsProvider>

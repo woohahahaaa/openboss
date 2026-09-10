@@ -1,0 +1,210 @@
+package topology
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func write(t *testing.T, dir, name, content string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestScanGoAndTsInFlatDir(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "a.go", `package srv
+// LookupSession 查询某 host 下 session 是否存在。
+// 支持多行注释。
+func LookupSession(hostID string, project string, maxRetry int) (found bool, err error) {
+	return false, nil
+}
+
+func helper(x int) {}
+`)
+	write(t, dir, "b.ts", `export function fmtSession(name: string, quietSec = 300, mode: 'light' | 'dark' = 'light'): string {
+    return name
+}
+
+export const pick = (list: string[], limit: number = 10) => list.slice(0, limit)
+`)
+	res, err := Scan(dir)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if res.NodeCount != 4 {
+		t.Fatalf("want 4 nodes, got %d", res.NodeCount)
+	}
+	if res.RootName != filepath.Base(dir) {
+		t.Fatalf("rootName = %q", res.RootName)
+	}
+	var lookup, helper *Node
+	for i := range res.Nodes {
+		switch res.Nodes[i].Name {
+		case "LookupSession":
+			lookup = &res.Nodes[i]
+		case "helper":
+			helper = &res.Nodes[i]
+		}
+	}
+	if lookup == nil {
+		t.Fatal("LookupSession not found")
+	}
+	if len(lookup.Params) != 3 || lookup.Params[0].Name != "hostID" || lookup.Params[0].Type != "string" {
+		t.Fatalf("LookupSession params = %+v", lookup.Params)
+	}
+	if lookup.ReturnType != "(found bool, err error)" {
+		t.Fatalf("LookupSession return = %q", lookup.ReturnType)
+	}
+	if lookup.Description != "LookupSession 查询某 host 下 session 是否存在。 支持多行注释。" {
+		t.Fatalf("LookupSession description = %q", lookup.Description)
+	}
+	if helper == nil {
+		t.Fatal("helper not found")
+	}
+	if helper.ReturnType != "" {
+		t.Fatalf("helper return = %q", helper.ReturnType)
+	}
+}
+
+func TestScanSkipsMethodsVendorAndNodeModules(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "srv.go", `package srv
+
+// Method funcs (receivers) are not nodes.
+func (s *Server) Listen(addr string) error { return nil }
+`)
+	write(t, dir, "vendor/v.go", `func vendored(a int) int { return a }
+`)
+	write(t, dir, "node_modules/x.go", `func modded(a int) int { return a }
+`)
+	res, err := Scan(dir)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if res.NodeCount != 0 {
+		t.Fatalf("want 0 nodes (method + vendor + node_modules skipped), got %d: %+v", res.NodeCount, res.Nodes)
+	}
+}
+
+func TestScanIgnoresNonExportedTsHelpers(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "a.ts", `export function visible(a: number): number { return a }
+
+const hidden = (x: number) => x * 2
+
+function innerWalk(nodes: string[]) { return nodes }
+`)
+	res, err := Scan(dir)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if res.NodeCount != 1 {
+		t.Fatalf("want only the exported function, got %d", res.NodeCount)
+	}
+	if res.Nodes[0].Name != "visible" {
+		t.Fatalf("node = %q", res.Nodes[0].Name)
+	}
+}
+
+func TestScanDedupesSameNameNodesInOneFile(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "dup.ts", `export const walk = (a: string[]) => a
+export const walk = (b: number[]) => b
+`)
+	res, err := Scan(dir)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if res.NodeCount != 2 {
+		t.Fatalf("want 2 nodes, got %d", res.NodeCount)
+	}
+	if res.Nodes[0].ID == res.Nodes[1].ID {
+		t.Fatalf("node IDs must be unique: %q", res.Nodes[0].ID)
+	}
+}
+
+func TestScanTsDefaultsBecomeConfigParams(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "ui.ts", `// pick 取前 N 项
+export const pick = (list: string[], limit: number = 10) => list.slice(0, limit)
+`)
+	res, err := Scan(dir)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if res.NodeCount != 1 {
+		t.Fatalf("want 1 node, got %d", res.NodeCount)
+	}
+	n := res.Nodes[0]
+	if len(n.Params) != 2 {
+		t.Fatalf("params = %+v", n.Params)
+	}
+	if n.Params[0].HasDefault {
+		t.Fatalf("list should be an input port: %+v", n.Params[0])
+	}
+	if !n.Params[1].HasDefault || n.Params[1].DefaultText != "10" || n.Params[1].Type != "number" {
+		t.Fatalf("limit should be a config param: %+v", n.Params[1])
+	}
+	if n.Description != "pick 取前 N 项" {
+		t.Fatalf("description = %q", n.Description)
+	}
+}
+
+func TestResolveRootMissingDir(t *testing.T) {
+	if _, err := ResolveRoot(filepath.Join(t.TempDir(), "nope")); err == nil {
+		t.Fatal("want error for missing dir")
+	}
+}
+
+func TestScanAnnotatedGoFunction(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "demo.go", `package nodedemo
+
+// DemoNode 演示节点：验证 function → 节点识别，本身不做任何事。
+//
+// - @in sessionID：输入端口——从上游 JSON 取 sessionID 字段
+// - @config verbose=false：开关——是否打印细节
+// - @config label="默认标签"：文字框——结果的名字
+func DemoNode(sessionID string, verbose bool, label string) map[string]any {
+	return map[string]any{"node": "nodedemo.DemoNode"}
+}
+`)
+	res, err := Scan(dir)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if res.NodeCount != 1 {
+		t.Fatalf("want 1 node, got %d", res.NodeCount)
+	}
+	n := res.Nodes[0]
+	if n.ReturnType != "JSON" {
+		t.Fatalf("output type = %q, want JSON", n.ReturnType)
+	}
+	if n.Description != "DemoNode 演示节点：验证 function → 节点识别，本身不做任何事。" {
+		t.Fatalf("description = %q (directive lines must be dropped)", n.Description)
+	}
+	byName := map[string]Param{}
+	for _, p := range n.Params {
+		byName[p.Name] = p
+	}
+	in, ok := byName["sessionID"]
+	if !ok || in.Role != "in" || in.Help == "" {
+		t.Fatalf("sessionID should be an @in port: %+v", byName["sessionID"])
+	}
+	verbose, ok := byName["verbose"]
+	if !ok || verbose.Role != "config" || !verbose.HasDefault || verbose.DefaultText != "false" {
+		t.Fatalf("verbose should be @config with default false: %+v", byName["verbose"])
+	}
+	label, ok := byName["label"]
+	if !ok || label.Role != "config" || label.DefaultText != "默认标签" {
+		t.Fatalf("label should be @config with default text: %+v", byName["label"])
+	}
+}

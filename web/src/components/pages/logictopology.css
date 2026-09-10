@@ -1,0 +1,16 @@
+/* 逻辑拓扑：节点系统的前端原型。
+   大部分样式由 shadcn 组件 + Tailwind utility 渲染，
+   这份 CSS 只保留画布/拖拽的自定义视觉。 */
+
+.wg-lt-canvas {
+    position: relative;
+    overflow: auto;
+    background-color: var(--background);
+    background-image: radial-gradient(circle at 1px 1px, var(--border) 1px, transparent 0);
+    background-size: 24px 24px;
+}
+
+.wg-lt-card {
+    z-index: 1;
+    user-select: none;
+}

@@ -6,7 +6,7 @@ import {
     useRef,
     useState,
 } from 'react';
-import { Bug, Table2 } from 'lucide-react';
+import { Bug, Table2, Workflow } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import { Button } from '@/components/Button';
 import type { CenterState } from '@/lib/types';
@@ -432,6 +432,24 @@ function CenterPanel({
                             Debug Console
                         </Button>
                         <span className="wg-center-hint">Center ↔ EYE 调试事件实时查看（新窗口）</span>
+                    </div>
+                </div>
+                <div className="wg-center-row">
+                    <div className="wg-center-cell">
+                        <Button
+                            size="md"
+                            variant="default"
+                            width="full"
+                            title="逻辑拓扑：节点系统（扫描 function 文件生成节点，新窗口）"
+                            ariaLabel="打开逻辑拓扑"
+                            onClick={() => {
+                                void openExternalPage('/topology');
+                            }}
+                            icon={<Workflow size={16} strokeWidth={1.5} aria-hidden="true" />}
+                        >
+                            逻辑拓扑
+                        </Button>
+                        <span className="wg-center-hint">节点系统：扫描 function 生成节点（新窗口）</span>
                     </div>
                 </div>
             </div>

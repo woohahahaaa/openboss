@@ -102,6 +102,7 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/reminderstate"
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
 	"github.com/woohahahaaa/wogo/center/internal/statepath"
+	"github.com/woohahahaaa/wogo/center/internal/topology"
 	"github.com/woohahahaaa/wogo/center/internal/uiprefs"
 	"github.com/woohahahaaa/wogo/center/internal/wsserver"
 )
@@ -2097,6 +2098,25 @@ func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents, "bootedAtMs": bootedAtMs, "bossTools": ws.SystemToolNames()})
+	})
+	// GET /api/topology/nodes — node-system source scan. Returns every
+	// function node discovered in the system's own source trees (Center Go +
+	// web TypeScript) so the topology UI can render them automatically;
+	// scanning is the node system's behavior, never a browser folder picker.
+	// ?dir= overrides the auto-resolved project root.
+	ws.RegisterHandler("/api/topology/nodes", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		res, err := topology.Scan(r.URL.Query().Get("dir"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(res)
 	})
 }
 
