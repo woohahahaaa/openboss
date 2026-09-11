@@ -298,8 +298,8 @@ type paramAnnot struct {
 }
 
 var (
-	inAnnotRe     = regexp.MustCompile(`^[-*\s]*@in\s+([A-Za-z_]\w*)\s*(?:[:：]\s*(.*))?$`)
-	configAnnotRe = regexp.MustCompile(`^[-*\s]*@config\s+([A-Za-z_]\w*)(?:=\s*("[^"]*"|'[^']*'|[^\s:：]+))?\s*(?:[:：]\s*(.*))?$`)
+	inAnnotRe     = regexp.MustCompile(`^[-*\s]*@in\s+([\p{L}][\p{L}\p{N}_]*)\s*(?:[:：]\s*(.*))?$`)
+	configAnnotRe = regexp.MustCompile(`^[-*\s]*@config\s+([\p{L}][\p{L}\p{N}_]*)(?:=\s*("[^"]*"|'[^']*'|[^\s:：]+))?\s*(?:[:：]\s*(.*))?$`)
 )
 
 // docLines splits a function doc comment into the prose description lines

@@ -208,3 +208,44 @@ func DemoNode(sessionID string, verbose bool, label string) map[string]any {
 		t.Fatalf("label should be @config with default text: %+v", byName["label"])
 	}
 }
+
+func TestScanChineseAnnotations(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "chain.go", `package nodelogic
+
+// 恢复运行 把“状态”改为运行中。
+// - @in 会话ID：改哪个会话
+// - @config 字段名=状态：被改写的字段
+// - @config 新值=running：改写后的值
+func 恢复运行(会话ID string, 字段名 string, 新值 string) map[string]any {
+	return map[string]any{}
+}
+`)
+	res, err := Scan(dir)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if res.NodeCount != 1 {
+		t.Fatalf("want 1 node, got %d", res.NodeCount)
+	}
+	n := res.Nodes[0]
+	if n.Name != "恢复运行" {
+		t.Fatalf("name = %q", n.Name)
+	}
+	if n.Description != "恢复运行 把“状态”改为运行中。" {
+		t.Fatalf("description = %q", n.Description)
+	}
+	byName := map[string]Param{}
+	for _, p := range n.Params {
+		byName[p.Name] = p
+	}
+	if p := byName["会话ID"]; p.Role != "in" {
+		t.Fatalf("会话ID role = %q", p.Role)
+	}
+	if p := byName["字段名"]; p.Role != "config" || p.DefaultText != "状态" {
+		t.Fatalf("字段名 = %+v", byName["字段名"])
+	}
+	if p := byName["新值"]; p.Role != "config" || p.DefaultText != "running" {
+		t.Fatalf("新值 = %+v", byName["新值"])
+	}
+}
