@@ -1,23 +1,29 @@
-// IconPark 图标（与 hapiy 转发拓扑页同源：@icon-park/react + 按 ID 注册）。
-// 底部操作条使用与 hapiy 相同的图标 ID：add / fullscreen / auto_fix_high /
-// zoom_in / zoom_out。注册表保持最小集合，便于摇树优化。
+// IconPark 图标（与 hapiy 转发拓扑页同源）。
+// 底部操作条使用相同的图标 ID：add / fullscreen / auto_fix_high / zoom_in /
+// zoom_out。注意：走 es/icons 深度导入单个图标模块 —— 若从包根 @icon-park/react
+// 导入，vite 会把整套图标集打成 3.8MB 的 prebundle，硬刷新时浏览器要先
+// 下载解析这一大块才渲染页面（表现为 connected 后长等）。
 
-import { Add, FullScreen, Magic, ZoomIn, ZoomOut } from '@icon-park/react';
-import type { Theme as IconParkTheme } from '@icon-park/react/lib/runtime';
+import AddIcon from '@icon-park/react/es/icons/Add';
+import FullScreenIcon from '@icon-park/react/es/icons/FullScreen';
+import MagicIcon from '@icon-park/react/es/icons/Magic';
+import ZoomInIcon from '@icon-park/react/es/icons/ZoomIn';
+import ZoomOutIcon from '@icon-park/react/es/icons/ZoomOut';
 import { cn } from '@/lib/utils';
 
-type IconParkProps = {
+type IconComponent = (props: {
     size?: number | string;
-    theme?: IconParkTheme;
+    theme?: string;
     strokeWidth?: number;
-};
+    style?: React.CSSProperties;
+}) => React.ReactNode;
 
-const COMPONENTS: Record<string, (props: IconParkProps) => React.ReactNode> = {
-    add: (props) => <Add {...props} />,
-    auto_fix_high: (props) => <Magic {...props} />,
-    fullscreen: (props) => <FullScreen {...props} />,
-    zoom_in: (props) => <ZoomIn {...props} />,
-    zoom_out: (props) => <ZoomOut {...props} />,
+const COMPONENTS: Record<string, IconComponent> = {
+    add: (props) => <AddIcon {...props} />,
+    auto_fix_high: (props) => <MagicIcon {...props} />,
+    fullscreen: (props) => <FullScreenIcon {...props} />,
+    zoom_in: (props) => <ZoomInIcon {...props} />,
+    zoom_out: (props) => <ZoomOutIcon {...props} />,
 };
 
 export function AppIcon({

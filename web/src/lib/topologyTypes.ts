@@ -11,6 +11,7 @@ export interface ParamInfo {
     defaultText: string;
     role?: 'in' | 'config';
     help?: string;
+    enum?: string[];
 }
 
 export interface FunctionNode {
@@ -20,6 +21,7 @@ export interface FunctionNode {
     filePath: string;
     description: string;
     params: ParamInfo[];
+    outs?: Array<{ name: string; help?: string }>;
     returnType: string;
 }
 

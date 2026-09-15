@@ -26,14 +26,23 @@ import (
 // Role "in" (or, by fallback, a parameter without a default) becomes an input
 // port; Role "config" (or any parameter carrying a default) becomes an
 // auto-rendered user-setting control. Help carries the description written
-// next to the @in / @config annotation.
+// next to the @in / @config annotation. Enum lists the choices for a config
+// (from an "@options" directive) — the card renders those as a dropdown.
 type Param struct {
-	Name        string `json:"name"`
-	Type        string `json:"type"`
-	HasDefault  bool   `json:"hasDefault"`
-	DefaultText string `json:"defaultText"`
-	Role        string `json:"role,omitempty"` // "in" | "config"
-	Help        string `json:"help,omitempty"`
+	Name        string   `json:"name"`
+	Type        string   `json:"type"`
+	HasDefault  bool     `json:"hasDefault"`
+	DefaultText string   `json:"defaultText"`
+	Role        string   `json:"role,omitempty"` // "in" | "config"
+	Help        string   `json:"help,omitempty"`
+	Enum        []string `json:"enum,omitempty"`
+}
+
+// Out is one declared output branch ("@out"): the node card renders a source
+// handle per branch so a decision node can fan out into multiple paths.
+type Out struct {
+	Name string `json:"name"`
+	Help string `json:"help,omitempty"`
 }
 
 // Node is one scanned function rendered as a node card.
@@ -44,6 +53,7 @@ type Node struct {
 	FilePath    string  `json:"filePath"` // relative to the scan root
 	Description string  `json:"description"`
 	Params      []Param `json:"params"`
+	Outs        []Out   `json:"outs,omitempty"`
 	ReturnType  string  `json:"returnType"`
 }
 
@@ -132,15 +142,19 @@ func ResolveRoot(explicit string) (string, error) {
 	}
 }
 
-// Dir names never scanned: build output, vendored code and VCS metadata.
+// Dir names never scanned: build output, vendored code, VCS metadata and the
+// hidden "base" component folder. The base folder holds common engines (e.g.
+// the generic data-sheet editor) that subcomponents build on: it must compile
+// and be importable, but must never show up in the node panel.
 var skippedDirs = map[string]bool{
-	"node_modules": true,
-	"vendor":       true,
-	"dist":         true,
-	"build":        true,
-	".git":         true,
+	"node_modules":    true,
+	"vendor":          true,
+	"dist":            true,
+	"build":           true,
+	".git":            true,
 	".playwright-mcp": true,
-	".omo":         true,
+	".omo":            true,
+	"base":            true,
 }
 
 const maxFileBytes = 512 * 1024
@@ -154,6 +168,14 @@ func collectDir(res *Result, dir, root string, seen map[string]bool) {
 			if path != dir && skippedDirs[d.Name()] {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		// System rule: components named with a leading "_" or "." are hidden —
+		// read out of the panel, not scanned into it. (Go additionally ignores
+		// such files at compile time, which is fine: hidden-node logic lives in
+		// the base/ package instead and is reachable only from user code.)
+		name := d.Name()
+		if strings.HasPrefix(name, "_") || strings.HasPrefix(name, ".") {
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(d.Name()))
@@ -208,13 +230,14 @@ func parseGoFile(repoFile, path string) []Node {
 		if fd.Recv != nil {
 			continue
 		}
-		descLines, annots := docLines(fd.Doc)
+		descLines, annots, outs := docLines(fd.Doc)
 		n := Node{
 			ID:          repoFile + "#" + fd.Name.Name,
 			Name:        fd.Name.Name,
 			Language:    "go",
 			ReturnType:  formatResults(fd.Type.Results),
 			Description: strings.Join(descLines, " "),
+			Outs:        outs,
 		}
 		if fd.Type.Params != nil {
 			for _, fld := range fd.Type.Params.List {
@@ -228,6 +251,11 @@ func parseGoFile(repoFile, path string) []Node {
 			}
 		}
 		nodes = append(nodes, n)
+	}
+	for i := range nodes {
+		if nodes[i].Params == nil {
+			nodes[i].Params = []Param{}
+		}
 	}
 	return dedupeNodes(nodes)
 }
@@ -295,31 +323,61 @@ type paramAnnot struct {
 	role string // "in" | "config"
 	def  string // @config default literal (quotes stripped later)
 	help string
+	enum []string // @options choices, split on "|"
 }
 
 var (
-	inAnnotRe     = regexp.MustCompile(`^[-*\s]*@in\s+([\p{L}][\p{L}\p{N}_]*)\s*(?:[:：]\s*(.*))?$`)
-	configAnnotRe = regexp.MustCompile(`^[-*\s]*@config\s+([\p{L}][\p{L}\p{N}_]*)(?:=\s*("[^"]*"|'[^']*'|[^\s:：]+))?\s*(?:[:：]\s*(.*))?$`)
+	configAnchorRe = regexp.MustCompile(`^[-*\s]*@config\s+([\p{L}][\p{L}\p{N}_]*)\s*(.*)$`)
+	inAnnotRe      = regexp.MustCompile(`^[-*\s]*@in\s+([\p{L}][\p{L}\p{N}_]*)\s*(?:[:：]\s*(.*))?$`)
+	optionsAnnotRe = regexp.MustCompile(`^[-*\s]*@options\s+([\p{L}][\p{L}\p{N}_]*)\s*=\s*(.+)$`)
+	outAnnotRe     = regexp.MustCompile(`^[-*\s]*@out\s+([\p{L}\p{N}_.-]+)\s*(?:[:：]\s*(.*))?$`)
 )
 
+// splitConfigRest parses the tail of an "@config name=default：help" line into
+// (default, help). The default runs until the first colon and must not itself
+// contain one (matching the pre-RE2 behavior); it may be quoted and stays empty
+// when absent. When there is no '=', the whole tail is help.
+func splitConfigRest(rest string) (def, help string) {
+	rest = strings.TrimSpace(rest)
+	if strings.HasPrefix(rest, "=") {
+		tail := strings.TrimSpace(rest[1:])
+		idx := len(tail)
+		for _, c := range []rune{'：', ':'} {
+			if j := strings.IndexRune(tail, c); j >= 0 && j < idx {
+				idx = j
+			}
+		}
+		def = strings.Trim(strings.TrimSpace(tail[:idx]), `"'`)
+		help = strings.TrimSpace(strings.TrimLeft(tail[idx:], "：:"))
+		return def, help
+	}
+	help = strings.TrimSpace(strings.TrimLeft(rest, "：:"))
+	return "", help
+}
+
 // docLines splits a function doc comment into the prose description lines
-// (directive lines removed) and the per-parameter annotation map.
-func docLines(doc *ast.CommentGroup) ([]string, map[string]paramAnnot) {
+// (directive lines removed), the per-parameter annotation map and the
+// declared "@out" output branches.
+func docLines(doc *ast.CommentGroup) ([]string, map[string]paramAnnot, []Out) {
 	annots := map[string]paramAnnot{}
 	if doc == nil {
-		return nil, annots
+		return nil, annots, nil
 	}
 	var desc []string
+	var outs []Out
 	for _, raw := range strings.Split(doc.Text(), "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" {
 			continue
 		}
-		if m := configAnnotRe.FindStringSubmatch(line); m != nil {
+		if m := outAnnotRe.FindStringSubmatch(line); m != nil {
+			outs = append(outs, Out{Name: m[1], Help: strings.TrimSpace(strings.TrimLeft(m[2], "：:"))})
+			continue
+		}
+		if m := configAnchorRe.FindStringSubmatch(line); m != nil {
 			a := annots[m[1]]
 			a.role = "config"
-			a.def = strings.TrimSpace(m[2])
-			a.help = strings.TrimSpace(m[3])
+			a.def, a.help = splitConfigRest(m[2])
 			annots[m[1]] = a
 			continue
 		}
@@ -330,14 +388,37 @@ func docLines(doc *ast.CommentGroup) ([]string, map[string]paramAnnot) {
 			annots[m[1]] = a
 			continue
 		}
+		if m := optionsAnnotRe.FindStringSubmatch(line); m != nil {
+			a := annots[m[1]]
+			a.enum = splitEnum(m[2])
+			annots[m[1]] = a
+			continue
+		}
+		// "输出 JSON：…" 是输出契约说明，不进节点简介：简介只保留一句话，
+		// 卡片高度随文字自适应；输出键信息在源码注释里。
+		if strings.HasPrefix(line, "输出") {
+			continue
+		}
 		desc = append(desc, line)
 	}
-	return desc, annots
+	return desc, annots, outs
+}
+
+// splitEnum splits an "@options" value on "|" and drops empty entries.
+func splitEnum(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, "|") {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 // annotateParam merges a doc annotation onto a scanned signature parameter.
 func annotateParam(p Param, a paramAnnot) Param {
-	if a.role == "" {
+	if a.role == "" && len(a.enum) == 0 {
 		return p
 	}
 	p.Role = a.role
@@ -346,6 +427,7 @@ func annotateParam(p Param, a paramAnnot) Param {
 		p.HasDefault = true
 		p.DefaultText = strings.Trim(a.def, `"'`)
 	}
+	p.Enum = a.enum
 	return p
 }
 
@@ -378,6 +460,11 @@ func parseTsFile(repoFile, path string) []Node {
 				params = m[3]
 			}
 			nodes = append(nodes, tsNode(key, m[1], params, m[4], lines, i))
+		}
+	}
+	for i := range nodes {
+		if nodes[i].Params == nil {
+			nodes[i].Params = []Param{}
 		}
 	}
 	return dedupeNodes(nodes)

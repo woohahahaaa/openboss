@@ -3539,3 +3539,19 @@
     color: var(--muted-foreground);
     font-size: 12px;
 }
+
+/* 逻辑拓扑：编组节点的尺寸必须由内部卡片内容撑开，覆盖 @xyflow/react
+   自带的 .react-flow__node-group { width: 150px }（否则组卡片会被压成半宽）。 */
+.react-flow__node-group {
+    width: auto !important;
+    padding: 0 !important;
+    border-radius: 0;
+    border: none;
+    background: transparent;
+    text-align: left;
+    font-size: inherit;
+    color: inherit;
+}
+.react-flow__node-group.selectable:hover {
+    box-shadow: none;
+}

@@ -11,20 +11,28 @@ import {
     applyNodeChanges,
     useReactFlow,
 } from '@xyflow/react';
-import type { Connection, Edge, NodeChange } from '@xyflow/react';
+import type { Connection, Edge, Node, NodeChange } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { ChevronLeft, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { AppIcon } from '@/components/node/AppIcon';
 import { FunctionNode, type FunctionFlowNode } from '@/components/node/function-node';
+import type { FunctionNodeData } from '@/components/node/function-node';
+import { GroupNode, type GroupData, type GroupFlowNode } from '@/components/node/group';
+import { GroupInputNode, GroupOutputNode, type GroupBoundaryData } from '@/components/node/groupBoundary';
 import { AddNodeMenu } from '@/components/node/add-node-menu';
 import { buildDefaultGraph, layeredLayout } from '@/components/node/layout';
 import { cn } from '@/lib/utils';
 import type { FunctionNode as ScannedNode } from '@/lib/topologyTypes';
 import '@xyflow/react/dist/style.css';
 
-const nodeTypes = { function: FunctionNode };
+const nodeTypes = {
+    function: FunctionNode,
+    group: GroupNode,
+    'group-input': GroupInputNode,
+    'group-output': GroupOutputNode,
+};
 
 const defaultEdgeOptions = {
     type: 'smoothstep',
@@ -45,14 +53,137 @@ export interface FunctionFlowProps {
 
 function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
     const { fitView, zoomIn, zoomOut } = useReactFlow();
-    const [nodes, setNodes] = useState<FunctionFlowNode[]>([]);
+    const [nodes, setNodes] = useState<Node[]>([]);
     const [edges, setEdges] = useState<Edge[]>([]);
     const [zoom, setZoom] = useState(1);
     const [addMenu, setAddMenu] = useState<
         { mode: 'corner' | 'cursor'; x: number; y: number; right?: number; bottom?: number } | null
     >(null);
     const addButtonRef = useRef<HTMLButtonElement | null>(null);
-    const edgeSeq = useRef(0);
+const edgeSeq = useRef(0);
+    const groupSeq = useRef(0);
+    // 编组导航栈：双击编组进入（只显示该组内部）；「返回上级」出栈。
+    const [focusStack, setFocusStack] = useState<string[]>([]);
+    // 编组导航（Blender 式）：双击编组进入下一层——只显示该组内部内容；
+    // 「返回上级」回到上一层；顶层只显示不属于任何编组的节点。
+    const focusTop = focusStack[focusStack.length - 1] ?? null;
+
+    // 焦点编组的内部集合：它所有子孙节点，但不含编组壳本身。
+    const focusIds = useMemo(() => {
+        if (!focusTop) return null;
+        const map = new Map(nodes.map((n) => [n.id, n]));
+        const set = new Set<string>();
+        const walk = (id: string) => {
+            if (set.has(id)) return;
+            set.add(id);
+            const n = map.get(id);
+            if (n && n.type === 'group') {
+                for (const c of (n.data as unknown as GroupData).children) walk(c);
+            }
+        };
+        walk(focusTop);
+        set.delete(focusTop);
+        return set;
+    }, [focusTop, nodes]);
+
+    const memberParent = (n: Node): string | undefined => (n.data as { parent?: string }).parent;
+    const displayedNodes = useMemo<Node[]>(() => {
+        if (focusTop) return nodes.filter((n) => focusIds?.has(n.id));
+        return nodes.filter((n) => !memberParent(n));
+    }, [focusTop, focusIds, nodes]);
+    const displayedEdges = useMemo<Edge[]>(() => {
+        if (focusTop) return edges.filter((e) => focusIds?.has(e.source) && focusIds?.has(e.target));
+        return edges;
+    }, [focusTop, focusIds, edges]);
+
+    // 焦点编组内部视图（Blender/Houdini 式）：在成员两侧放「输入」「输出」边界
+    // 节点，成员外围放一个虚线框（编组框包住内部），并按插槽顺序接好内外边。
+    const syntheticNodes = useMemo<Node[]>(() => {
+        if (!focusTop || !focusIds) return [];
+        const g = nodes.find((n) => n.id === focusTop);
+        if (!g || g.type !== 'group') return [];
+        const gd = g.data as unknown as GroupData;
+        const members = nodes.filter((n) => focusIds.has(n.id));
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const n of members) {
+            const w = n.measured?.width ?? 300;
+            const h = n.measured?.height ?? 220;
+            minX = Math.min(minX, n.position.x);
+            minY = Math.min(minY, n.position.y);
+            maxX = Math.max(maxX, n.position.x + w);
+            maxY = Math.max(maxY, n.position.y + h);
+        }
+        if (!isFinite(minX)) return [];
+        const inputLabels = gd.inputs.map((_, i) => `input ${i}`);
+        const outputLabels = gd.outputs.map((_, i) => `output ${i}`);
+        const add: Node[] = [];
+        if (inputLabels.length) {
+            const ih = 36 + inputLabels.length * 30;
+            add.push({
+                id: 'bnd-input',
+                type: 'group-input',
+                zIndex: 1,
+                width: 168,
+                height: ih,
+                measured: { width: 168, height: ih },
+                position: { x: minX - 220, y: minY },
+                data: { items: inputLabels } satisfies GroupBoundaryData & Record<string, unknown>,
+            } as Node);
+        }
+        if (outputLabels.length) {
+            const oh = 36 + outputLabels.length * 30;
+            add.push({
+                id: 'bnd-output',
+                type: 'group-output',
+                zIndex: 1,
+                width: 168,
+                height: oh,
+                measured: { width: 168, height: oh },
+                position: { x: maxX + 40, y: minY },
+                data: { items: outputLabels } satisfies GroupBoundaryData & Record<string, unknown>,
+            } as Node);
+        }
+
+        return add;
+    }, [focusTop, focusIds, nodes]);
+
+    const syntheticEdges = useMemo<Edge[]>(() => {
+        if (!focusTop) return [];
+        const g = nodes.find((n) => n.id === focusTop);
+        if (!g || g.type !== 'group') return [];
+        const gd = g.data as unknown as GroupData;
+        const edges: Edge[] = [];
+        gd.inputs.forEach((x, i) => {
+            edges.push({
+                id: `syn-in-${i}`,
+                source: 'bnd-input',
+                sourceHandle: `o:${i}`,
+                target: x.childId,
+                targetHandle: `in:${x.param}`,
+                selectable: false,
+            });
+        });
+        gd.outputs.forEach((x, i) => {
+            edges.push({
+                id: `syn-out-${i}`,
+                source: x.childId,
+                sourceHandle: 'out',
+                target: 'bnd-output',
+                targetHandle: `i:${i}`,
+                selectable: false,
+            });
+        });
+        return edges;
+    }, [focusTop, nodes]);
+
+    const renderedNodes = focusTop ? [...displayedNodes, ...syntheticNodes] : displayedNodes;
+    const renderedEdges = focusTop ? [...displayedEdges, ...syntheticEdges] : displayedEdges;
+    const focusTitle = focusTop
+        ? (nodes.find((n) => n.id === focusTop)?.data as unknown as GroupData | undefined)?.title ?? ''
+        : '';
 
     const grouped = useMemo(() => {
         const groups = new Map<string, ScannedNode[]>();
@@ -72,11 +203,48 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
 
     const setConfig = useCallback((nodeId: string, param: string, value: string) => {
         setNodes((prev) =>
-            prev.map((n) =>
-                n.id === nodeId ? { ...n, data: { ...n.data, values: { ...n.data.values, [param]: value } } } : n,
-            ),
+            prev.map((n) => {
+                if (n.id !== nodeId) return n;
+                const node = (n.data as { node?: ScannedNode }).node;
+                const values = (n.data as { values?: Record<string, string> }).values ?? {};
+                const nextValues = { ...values, [param]: value };
+                // 条件分流：分路配置变化时同步刷新出口把手。
+                let routeHandles: string[] | undefined;
+                if (node?.name === '条件分流') {
+                    const raw = (nextValues['分路'] ?? '').trim();
+                    routeHandles = raw
+                        ? raw.split(/[|,，]/)
+                              .map((s) => s.split(':')[0].trim())
+                              .filter(Boolean)
+                        : undefined;
+                }
+                return { ...n, data: { ...n.data, values: nextValues, routeHandles } };
+            }),
         );
     }, []);
+
+    const makeDefaultData = useCallback(
+        (fn: ScannedNode, id: string, values: Record<string, string> = {}): FunctionNodeData & Record<string, unknown> => {
+            let routeHandles: string[] | undefined;
+            if (fn.name === '条件分流') {
+                const raw = (values['分路'] ?? '').trim();
+                routeHandles = raw
+                    ? raw
+                          .split(/[|,，]/)
+                          .map((s) => s.split(':')[0].trim())
+                          .filter(Boolean)
+                    : undefined;
+            }
+            return {
+                node: fn,
+                values,
+                routeHandles,
+                onConfigChange: (param: string, value: string) => setConfig(id, param, value),
+                onRemove: () => removeNode(id),
+            } as FunctionNodeData & Record<string, unknown>;
+        },
+        [setConfig, removeNode],
+    );
 
     const addNode = useCallback(
         (fn: ScannedNode) => {
@@ -92,6 +260,7 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
                     {
                         id: fn.id,
                         type: 'function' as const,
+                        zIndex: 2,
                         position: { x: 20 + col * 400, y: maxBottom + 340 },
                         data: {
                             node: fn,
@@ -109,7 +278,7 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
     const autoLayout = useCallback(() => {
         setNodes((prev) => {
             const { positions } = layeredLayout(
-                prev.map((n) => ({ id: n.id })),
+                prev.map((n) => ({ id: n.id, height: n.measured?.height })),
                 edges.map((e) => ({ id: e.id, from: { nodeId: e.source }, to: { nodeId: e.target } })),
             );
             return prev.map((n) => (positions[n.id] ? { ...n, position: positions[n.id] } : n));
@@ -120,7 +289,134 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
     const clearAll = useCallback(() => {
         setNodes([]);
         setEdges([]);
+        setFocusStack([]);
     }, []);
+
+    const ungroupById = (gid: string) => {
+        setNodes((prev) =>
+            prev
+                .filter((n) => n.id !== gid)
+                .map((n) => {
+                    const parent = (n.data as { parent?: string }).parent;
+                    if (parent === gid) return { ...n, data: { ...n.data, parent: undefined } };
+                    return n;
+                }),
+        );
+        setEdges((prev) =>
+            prev.map((e) => {
+                if (e.target === gid && e.targetHandle?.startsWith('gin:')) {
+                    const rest = e.targetHandle.slice(4);
+                    const at = rest.indexOf(':');
+                    if (at > 0) {
+                        return { ...e, target: rest.slice(0, at), targetHandle: `in:${rest.slice(at + 1)}` };
+                    }
+                }
+                if (e.source === gid && e.sourceHandle?.startsWith('gout:')) {
+                    return { ...e, source: e.sourceHandle.slice(5), sourceHandle: 'out' };
+                }
+                return e;
+            }),
+        );
+    };
+
+    // 从待编组的子节点推导：组输入端 = 子节点里还没有被组内边喂养的 in 参数；
+    // 组输出端 = 有边流到组外的子节点输出口。
+    const deriveGroupPorts = (children: Node[], curEdges: Edge[]) => {
+        const childIds = new Set(children.map((c) => c.id));
+        const fed = new Set(
+            curEdges.filter((e) => childIds.has(e.source) && childIds.has(e.target) && e.targetHandle).map((e) => `${e.target}:${e.targetHandle}`),
+        );
+        const inputs: Array<{ childId: string; param: string }> = [];
+        for (const child of children) {
+            const c = child as FunctionFlowNode;
+            for (const p of c.data.node.params) {
+                const isIn = p.role === 'in' || (p.role !== 'config' && !p.hasDefault);
+                if (isIn && !fed.has(`${c.id}:in:${p.name}`)) {
+                    inputs.push({ childId: c.id, param: p.name });
+                }
+            }
+        }
+        const outputs = curEdges
+            .filter((e) => childIds.has(e.source) && !childIds.has(e.target))
+            .map((e) => ({ childId: e.source }))
+            .filter((x, i, arr) => arr.findIndex((y) => y.childId === x.childId) === i);
+        return { inputs, outputs };
+    };
+
+    const buildGroupNode = (children: Node[], curEdges: Edge[]): GroupFlowNode => {
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const n of children) {
+            minX = Math.min(minX, n.position.x);
+            minY = Math.min(minY, n.position.y);
+            maxX = Math.max(maxX, n.position.x + (n.measured?.width ?? 300));
+            maxY = Math.max(maxY, n.position.y + (n.measured?.height ?? 220));
+        }
+        const { inputs, outputs } = deriveGroupPorts(children, curEdges);
+        const gid = `group-${++groupSeq.current}`;
+        return {
+            id: gid,
+            type: 'group' as const,
+            zIndex: 1,
+            position: { x: Math.round((minX + maxX) / 2 - 150), y: Math.max(0, minY - 40) },
+            data: {
+                title: `编组${groupSeq.current}`,
+                children: children.map((c) => c.id),
+                inputs,
+                outputs,
+                onUngroup: (gId) => ungroupById(gId),
+            },
+        };
+    };
+
+    const groupSelected = useCallback(() => {
+        const sel = nodes.filter((n) => n.selected && n.type === 'function');
+        if (sel.length < 2) return;
+        const childIds = new Set(sel.map((n) => n.id));
+        const gid = `group-${groupSeq.current + 1}`;
+        setNodes((prev) => {
+            const children = prev.filter((n) => childIds.has(n.id)) as FunctionFlowNode[];
+            const g = buildGroupNode(children, edges);
+            return prev
+                .map((n) =>
+                    childIds.has(n.id) ? { ...n, data: { ...n.data, parent: g.id } } : n,
+                )
+                .concat([g]);
+        });
+        setEdges((prev) =>
+            prev.map((e) => {
+                const tIn = childIds.has(e.target);
+                const sIn = childIds.has(e.source);
+                if (tIn && !sIn && e.targetHandle?.startsWith('in:')) {
+                    return { ...e, target: gid, targetHandle: `gin:${e.target}:${e.targetHandle.slice(3)}` };
+                }
+                if (sIn && !tIn) {
+                    return { ...e, source: gid, sourceHandle: `gout:${e.source}` };
+                }
+                return e;
+            }),
+        );
+    }, [nodes, edges]);
+
+    const ungroupSelected = () => {
+        const groups = nodes.filter((n) => n.selected && n.type === 'group');
+        for (const g of groups) ungroupById(g.id);
+    };
+
+    // 编组快捷键：Ctrl/⌘+G 编组，Ctrl/⌘+Shift+G 取消编组。
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
+                e.preventDefault();
+                if (e.shiftKey) ungroupSelected();
+                else groupSelected();
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [groupSelected, ungroupSelected]);
 
     // 全部添加：一键把扫描结果全铺到画布（网格排布，不预拉线）。
     const addAllNodes = useCallback(() => {
@@ -132,6 +428,7 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
                 next.push({
                     id: fn.id,
                     type: 'function' as const,
+                    zIndex: 2,
                     position: { x: 20 + (count % 3) * 400, y: 20 + Math.floor(count / 3) * 380 },
                     data: {
                         node: fn,
@@ -153,28 +450,44 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
         let cancelled = false;
         queueMicrotask(() => {
             if (cancelled) return;
+            setFocusStack([]);
             if (scanned.length === 0) {
                 setNodes([]);
                 setEdges([]);
                 return;
             }
-            const { positions, edges: defaultEdges } = buildDefaultGraph(scanned);
+            const { instances, edges: defaultEdges, group, groupData } = buildDefaultGraph(scanned);
             const nextNodes: FunctionFlowNode[] = [];
-            for (const fn of scanned) {
-                if (!positions[fn.id]) continue;
+            for (const inst of instances) {
+                const fn = scanned.find((s) => s.id === inst.fnId);
+                if (!fn) continue;
                 nextNodes.push({
-                    id: fn.id,
+                    id: inst.id,
                     type: 'function' as const,
-                    position: positions[fn.id],
+                    zIndex: 2,
+                    position: inst.position,
+                    data: makeDefaultData(fn, inst.id, inst.values ?? {}),
+                });
+            }
+            let allNodes: Node[] = nextNodes;
+            if (group && group.id && groupData) {
+                // 默认编组：成员挂上 parent，编组节点补在末尾（含取消编组回调）。
+                const kids = new Set(groupData.children);
+                allNodes = nextNodes.map((n) =>
+                    kids.has(n.id) ? { ...n, data: { ...n.data, parent: group.id } } : n,
+                );
+                allNodes.push({
+                    id: group.id,
+                    type: 'group' as const,
+                    zIndex: 1,
+                    position: group.position,
                     data: {
-                        node: fn,
-                        values: {},
-                        onConfigChange: (param: string, value: string) => setConfig(fn.id, param, value),
-                        onRemove: () => removeNode(fn.id),
+                        ...groupData,
+                        onUngroup: (gId: string) => ungroupById(gId),
                     },
                 });
             }
-            setNodes(nextNodes);
+            setNodes(allNodes);
             setEdges(
                 defaultEdges.map((e) => {
                     edgeSeq.current += 1;
@@ -182,7 +495,7 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
                         id: `d${edgeSeq.current}`,
                         source: e.source,
                         target: e.target,
-                        sourceHandle: 'out',
+                        sourceHandle: e.sourceHandle ?? 'out',
                         targetHandle: e.targetHandle,
                     } satisfies Edge;
                 }),
@@ -223,11 +536,49 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
     };
 
     const onNodesChange = useCallback(
-        (changes: NodeChange<FunctionFlowNode>[]) => {
-            setNodes((prev) => applyNodeChanges(changes, prev));
+        (changes: NodeChange<Node>[]) => {
+            setNodes((prev) => {
+                let next = applyNodeChanges(changes, prev);
+                // 整组拖动：给组下发 position 变化时，同步移动组内子节点。
+                for (const ch of changes) {
+                    if (ch.type !== 'position' || !ch.position) continue;
+                    const g = prev.find((n) => n.id === ch.id);
+                    if (!g || g.type !== 'group') continue;
+                    const children = (g.data as unknown as GroupData).children;
+                    if (children.length === 0) continue;
+                    const dx = ch.position.x - g.position.x;
+                    const dy = ch.position.y - g.position.y;
+                    if (dx === 0 && dy === 0) continue;
+                    next = next.map((np) =>
+                        np.id !== g.id && children.includes(np.id)
+                            ? { ...np, position: { x: np.position.x + dx, y: np.position.y + dy } }
+                            : np,
+                    );
+                }
+                return next;
+            });
         },
         [],
     );
+
+    const leaveGroup = useCallback(() => {
+        setFocusStack((prev) => prev.slice(0, -1));
+    }, []);
+
+    // 双击编组 → 进入编组（压栈）；进入/返回后适配到可见子图。
+    const onNodeDoubleClick = useCallback(
+        (_event: React.MouseEvent, node: Node) => {
+            if (node.type === 'group') setFocusStack((prev) => [...prev, node.id]);
+        },
+        [],
+    );
+    useEffect(() => {
+        const t = window.setTimeout(
+            () => void fitView({ padding: 0.15, duration: 300, maxZoom: 1 }),
+            60,
+        );
+        return () => window.clearTimeout(t);
+    }, [focusStack.length, fitView]);
 
     const onConnect = useCallback((c: Connection) => {
         if (!c.source || !c.target || c.source === c.target) return;
@@ -256,11 +607,12 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
         <>
             <ReactFlow
                 className="cursor-grab active:cursor-grabbing"
-                nodes={nodes}
-                edges={edges}
+                nodes={renderedNodes}
+                edges={renderedEdges}
                 nodeTypes={nodeTypes}
                 onNodesChange={onNodesChange}
                 onConnect={onConnect}
+                onNodeDoubleClick={onNodeDoubleClick}
                 onEdgeClick={(_, edge) => setEdges((prev) => prev.filter((e) => e.id !== edge.id))}
                 onMoveEnd={(_, vp) => setZoom(vp.zoom)}
                 defaultEdgeOptions={defaultEdgeOptions}
@@ -268,7 +620,9 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
                 minZoom={0.2}
                 maxZoom={2}
                 zoomOnPinch
-                panOnDrag
+                panOnDrag={[1, 2]}
+                selectionOnDrag
+                multiSelectionKeyCode={['Shift', 'Meta']}
                 nodesConnectable
                 deleteKeyCode={null}
                 onPaneContextMenu={(event) => { openAddMenuAtCursor(event as unknown as React.MouseEvent); }}
@@ -294,6 +648,22 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
                     </div>
                 )}
             </ReactFlow>
+            {/* 进入编组后左上角的「返回上级」面包屑 */}
+            {focusStack.length > 0 && (
+                <div className="absolute left-4 top-4 z-20 flex items-center gap-2 rounded-lg border border-border bg-card px-2 py-1 text-xs shadow-md">
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 gap-1 px-2"
+                        onClick={leaveGroup}
+                        title="返回上级 (双击空白处亦可?)"
+                    >
+                        <ChevronLeft className="size-3.5" />
+                        返回上级
+                    </Button>
+                    <span className="max-w-40 truncate text-muted-foreground">{focusTitle}</span>
+                </div>
+            )}
             {/* 右下角悬浮操作条（hapiy 拓扑页同款）：清空 / 全部显示 / 自动排布 / 缩放 / ＋ */}
             <div className="absolute bottom-4 right-4 z-20 flex flex-col items-end gap-2">
                 <div className="flex items-center gap-2">
@@ -378,23 +748,37 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
                         // 重放默认图：清掉当前,再按设计摆位并预拉线
                         clearAll();
                         window.setTimeout(() => {
-                            const { positions, edges: defaultEdges } = buildDefaultGraph(scanned);
+                            const { instances, edges: defaultEdges, group, groupData } = buildDefaultGraph(scanned);
                             const nextNodes: FunctionFlowNode[] = [];
-                            for (const fn of scanned) {
-                                if (!positions[fn.id]) continue;
+                            for (const inst of instances) {
+                                const fn = scanned.find((s) => s.id === inst.fnId);
+                                if (!fn) continue;
                                 nextNodes.push({
-                                    id: fn.id,
+                                    id: inst.id,
                                     type: 'function' as const,
-                                    position: positions[fn.id],
+                                    zIndex: 2,
+                                    position: inst.position,
+                                    data: makeDefaultData(fn, inst.id, inst.values ?? {}),
+                                });
+                            }
+                            let allNodes: Node[] = nextNodes;
+                            if (group && group.id && groupData) {
+                                const kids = new Set(groupData.children);
+                                allNodes = nextNodes.map((n) =>
+                                    kids.has(n.id) ? { ...n, data: { ...n.data, parent: group.id } } : n,
+                                );
+                                allNodes.push({
+                                    id: group.id,
+                                    type: 'group' as const,
+                                    zIndex: 1,
+                                    position: group.position,
                                     data: {
-                                        node: fn,
-                                        values: {},
-                                        onConfigChange: (param: string, value: string) => setConfig(fn.id, param, value),
-                                        onRemove: () => removeNode(fn.id),
+                                        ...groupData,
+                                        onUngroup: (gId: string) => ungroupById(gId),
                                     },
                                 });
                             }
-                            setNodes(nextNodes);
+                            setNodes(allNodes);
                             setEdges(
                                 defaultEdges.map((e) => {
                                     edgeSeq.current += 1;
@@ -402,7 +786,7 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
                                         id: `d${edgeSeq.current}`,
                                         source: e.source,
                                         target: e.target,
-                                        sourceHandle: 'out',
+                                        sourceHandle: e.sourceHandle ?? 'out',
                                         targetHandle: e.targetHandle,
                                     } satisfies Edge;
                                 }),
