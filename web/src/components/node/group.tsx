@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 export interface GroupData {
     title: string;
     children: string[];
-    inputs: Array<{ childId: string; param: string }>;
+    inputs: Array<{ childId: string; param: string; targets: string[] }>;
     outputs: Array<{ childId: string }>;
     onUngroup?: (gid: string) => void;
 }
@@ -69,10 +69,12 @@ export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
                     <section className="py-2">
                         <div className="pb-1.5 pl-6 pr-3 text-[10px] uppercase tracking-wider text-muted-foreground">输入</div>
                         {data.inputs.map((x, i) => (
-                            <div key={`in:${x.childId}:${x.param}`} className="relative flex h-6 items-center gap-2 px-3 text-xs">
-                                <GroupPort type="target" id={`gin:${x.childId}:${x.param}`} />
-                                <span className="shrink-0 font-mono">{`input ${i}`}</span>
-                                <span className="truncate text-[10px] text-muted-foreground/60">{x.param}</span>
+                            <div key={`in:${x.param}`} className="relative flex h-6 items-center gap-2 px-3 text-xs">
+                                <GroupPort type="target" id={`gin:${x.param}`} />
+                                <span className="shrink-0 font-mono">{x.param}</span>
+                                {data.inputs.length > 1 && (
+                                    <span className="truncate text-[10px] text-muted-foreground/60">input {i}</span>
+                                )}
                             </div>
                         ))}
                     </section>

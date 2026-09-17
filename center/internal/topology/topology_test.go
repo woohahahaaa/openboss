@@ -39,8 +39,9 @@ export const pick = (list: string[], limit: number = 10) => list.slice(0, limit)
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
-	if res.NodeCount != 4 {
-		t.Fatalf("want 4 nodes, got %d", res.NodeCount)
+	// helper is lowercase → skipped; LookupSession + fmtSession + pick = 3.
+	if res.NodeCount != 3 {
+		t.Fatalf("want 3 nodes, got %d", res.NodeCount)
 	}
 	if res.RootName != filepath.Base(dir) {
 		t.Fatalf("rootName = %q", res.RootName)
@@ -66,11 +67,8 @@ export const pick = (list: string[], limit: number = 10) => list.slice(0, limit)
 	if lookup.Description != "LookupSession 查询某 host 下 session 是否存在。 支持多行注释。" {
 		t.Fatalf("LookupSession description = %q", lookup.Description)
 	}
-	if helper == nil {
-		t.Fatal("helper not found")
-	}
-	if helper.ReturnType != "" {
-		t.Fatalf("helper return = %q", helper.ReturnType)
+	if helper != nil {
+		t.Fatal("lowercase helper should be skipped")
 	}
 }
 

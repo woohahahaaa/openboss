@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import type { FunctionNode, ParamInfo } from '@/lib/topologyTypes';
 import { X } from 'lucide-react';
+import { RouteEditor } from '@/components/node/route-editor';
 
 /** RF 节点数据：承载扫描节点本体 + 配置值 + 操作回调。 */
 export interface FunctionNodeData {
@@ -49,14 +50,12 @@ function PortHandle({ type, id }: { type: 'target' | 'source'; id: string }) {
 
 /** 参数行：一行内名字 + 类型 + 端口标题，输入 handle 嵌在行内（与文字同行）。 */
 function PortRow({ param }: { param: ParamInfo }) {
+    const typeLabel = param.type ? param.type.replace('map[string]any', 'JSON').replace('string', '') : '';
     return (
-        <div className="relative flex h-6 items-center gap-2 px-3 text-xs">
+        <div className="relative flex h-5 items-center gap-2 px-3 text-[11px]">
             <PortHandle type="target" id={`in:${param.name}`} />
             <span className="shrink-0 font-mono">{param.name}</span>
-            {param.type && <span className="truncate text-muted-foreground">{param.type}</span>}
-            {param.help && (
-                <div className="text-[10px] leading-snug text-muted-foreground">{param.help}</div>
-            )}
+            {typeLabel && <span className="truncate text-[10px] text-muted-foreground/60">{typeLabel}</span>}
         </div>
     );
 }
@@ -74,13 +73,17 @@ function ConfigControl({
     const t = param.type.toLowerCase();
     // 未编辑过时，配置控件用注释/默认值作为初始值（开关开合、输入框初始内容）。
     const v = value ?? (param.hasDefault ? param.defaultText : '');
+    // 分路参数 → 专用弹窗编辑器
+    if (param.name === '分路') {
+        return <RouteEditor value={v} onChange={onChange} />;
+    }
     // 后端 @options 声明的枚举 → 下拉框（如 操作符 / 动作类型 / 写入字段）。
     if (param.enum && param.enum.length > 0) {
         return (
             <select
                 value={v}
                 onChange={(e) => onChange(e.target.value)}
-                className="h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none nodrag"
+                className="h-6 w-full rounded border border-input bg-transparent px-1 text-[11px] outline-none nodrag"
             >
                 {param.enum.map((opt) => (
                     <option key={opt} value={opt}>
@@ -138,7 +141,7 @@ function ConfigControl({
     if (t.includes('int') || t.includes('float') || t.includes('number')) {
         return (
             <Input
-                className="h-7 text-xs nodrag"
+                className="h-6 text-[11px] nodrag"
                 type="number"
                 placeholder={param.defaultText}
                 value={v}
@@ -148,7 +151,7 @@ function ConfigControl({
     }
     return (
         <Input
-            className="h-7 text-xs nodrag"
+            className="h-6 text-[11px] nodrag"
             type="text"
             placeholder={param.defaultText || param.type}
             value={v}
@@ -201,23 +204,18 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                     </section>
                 )}
                 {configs.length > 0 && (
-                    <section className="border-y border-border bg-muted/40 py-2">
-                        <div className="pb-1.5 px-3 text-[10px] uppercase tracking-wider text-muted-foreground">
-                            配置参数
+                    <section className="border-y border-border bg-muted/40 py-1.5">
+                        <div className="px-3 pb-1 text-[10px] uppercase tracking-wider text-muted-foreground">
+                            配置
                         </div>
                         {configs.map((p) => (
                             <div
                                 key={p.name}
-                                className="border-t border-border/60 px-3 py-1.5 first:border-t-0 first:pt-0"
+                                className="flex items-center gap-1.5 px-2 py-px text-xs"
                             >
-                                <div className="mb-1 flex items-baseline justify-between gap-2">
-                                    <span className="truncate font-mono text-[11px]" title={p.help || p.name}>
-                                        {p.name}
-                                    </span>
-                                    {p.type && (
-                                        <span className="shrink-0 text-[10px] text-muted-foreground">{p.type}</span>
-                                    )}
-                                </div>
+                                <span className="w-14 shrink-0 truncate font-mono text-[10px] text-muted-foreground" title={p.help || p.name}>
+                                    {p.name}
+                                </span>
                                 <ConfigControl
                                     param={p}
                                     value={data.values[p.name]}
@@ -230,46 +228,41 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
 {node.returnType && (
                     <section className="border-t border-border py-2">
                         <div className="pb-1.5 pl-3 pr-6 text-right text-[10px] uppercase tracking-wider text-muted-foreground">
-                            输出
+                            {node.outs && node.outs.length > 0 || (data.routeHandles && data.routeHandles.length > 0) ? '分流' : '输出'}
                         </div>
                         {node.outs && node.outs.length > 0 ? (
                             node.outs.map((o) => (
-                                <div key={o.name} className="relative flex h-6 items-center justify-end gap-2 px-3 pr-6 text-xs">
+                                <div key={o.name} className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                     <PortHandle type="source" id={`out:${o.name}`} />
                                     <span className="shrink-0 font-mono">{o.name}</span>
-                                    {o.help && (
-                                        <span className="truncate text-[10px] text-muted-foreground/70">{o.help}</span>
-                                    )}
                                 </div>
                             ))
                         ) : data.routeHandles && data.routeHandles.length > 0 ? (
                             data.routeHandles.map((name) => (
-                                <div key={name} className="relative flex h-6 items-center justify-end gap-2 px-3 pr-6 text-xs">
+                                <div key={name} className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                     <PortHandle type="source" id={`out:${name}`} />
                                     <span className="shrink-0 font-mono">{name}</span>
                                 </div>
                             ))
                         ) : (
-                            <div className="relative flex h-6 items-center justify-end gap-2 px-3 pr-6 text-xs">
+                            <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                 <PortHandle type="source" id="out" />
                                 <span className="shrink-0 font-mono">result</span>
-                                <span className="truncate text-muted-foreground">{node.returnType}</span>
+                                <span className="truncate text-[10px] text-muted-foreground/60">{node.returnType}</span>
                             </div>
                         )}
                     </section>
                 )}
                 {node.description && (
                     <div
-                        className="border-t border-border px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+                        className="border-t border-border px-3 py-1.5 text-[10px] leading-snug text-muted-foreground"
                         title={node.description}
-                    >{node.description.length > 20 ? `${node.description.slice(0, 20)}…` : node.description}</div>
+                    >{node.description}</div>
                 )}
                 <div
-                    className="border-t border-border px-3 py-1.5 text-[10px] text-muted-foreground/70"
+                    className="truncate px-3 pb-1 text-[9px] text-muted-foreground/50"
                     title={node.filePath}
-                >
-                    <span className="block truncate">{node.filePath}</span>
-                </div>
+                >{node.filePath.split('/').pop()}</div>
             </CardContent>
         </Card>
     );

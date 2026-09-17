@@ -109,6 +109,14 @@ func isDir(p string) bool {
 	return err == nil && st.IsDir()
 }
 
+// firstRune returns the first rune of s (0 when empty).
+func firstRune(s string) rune {
+	for _, r := range s {
+		return r
+	}
+	return 0
+}
+
 // ResolveRoot answers "which folder should the scanner look in?". An explicit
 // path wins; otherwise Center's project root is found by walking up from the
 // working directory until a go.mod (or a <root>/center/go.mod — the wogo repo
@@ -223,6 +231,12 @@ func parseGoFile(repoFile, path string) []Node {
 	for _, decl := range f.Decls {
 		fd, ok := decl.(*ast.FuncDecl)
 		if !ok || fd.Name == nil || fd.Body == nil {
+			continue
+		}
+		// ASCII-lowercase helper functions (e.g. jsonField, parseRules) are
+		// implementation internals, not placeable nodes — skip them so the
+		// palette stays clean. Chinese-named node funcs have no ASCII case.
+		if r := firstRune(fd.Name.Name); r >= 'a' && r <= 'z' {
 			continue
 		}
 		// Methods (receiver funcs) are skipped: a node is a self-contained

@@ -117,7 +117,7 @@ const edgeSeq = useRef(0);
             maxY = Math.max(maxY, n.position.y + h);
         }
         if (!isFinite(minX)) return [];
-        const inputLabels = gd.inputs.map((_, i) => `input ${i}`);
+        const inputLabels = gd.inputs.map((x) => `input ${x.param}`);
         const outputLabels = gd.outputs.map((_, i) => `output ${i}`);
         const add: Node[] = [];
         if (inputLabels.length) {
@@ -157,13 +157,17 @@ const edgeSeq = useRef(0);
         const gd = g.data as unknown as GroupData;
         const edges: Edge[] = [];
         gd.inputs.forEach((x, i) => {
-            edges.push({
-                id: `syn-in-${i}`,
-                source: 'bnd-input',
-                sourceHandle: `o:${i}`,
-                target: x.childId,
-                targetHandle: `in:${x.param}`,
-                selectable: false,
+            // 同一 param（如 sessionID）合并为一个输入槽，按 targets 分发给
+            // 组内真正需要外部喂入的成员（不连内部已有上游的节点）。
+            x.targets.forEach((tId, j) => {
+                edges.push({
+                    id: `syn-in-${i}-${j}`,
+                    source: 'bnd-input',
+                    sourceHandle: `o:${i}`,
+                    target: tId,
+                    targetHandle: `in:${x.param}`,
+                    selectable: false,
+                });
             });
         });
         gd.outputs.forEach((x, i) => {
@@ -213,8 +217,11 @@ const edgeSeq = useRef(0);
                 if (node?.name === '条件分流') {
                     const raw = (nextValues['分路'] ?? '').trim();
                     routeHandles = raw
-                        ? raw.split(/[|,，]/)
-                              .map((s) => s.split(':')[0].trim())
+                        ? raw.split('|')
+                              .map((s) => {
+                                  const idx = s.indexOf('=');
+                                  return idx >= 0 ? s.slice(idx + 1).trim() : s.trim();
+                              })
                               .filter(Boolean)
                         : undefined;
                 }
@@ -230,8 +237,11 @@ const edgeSeq = useRef(0);
                 const raw = (values['分路'] ?? '').trim();
                 routeHandles = raw
                     ? raw
-                          .split(/[|,，]/)
-                          .map((s) => s.split(':')[0].trim())
+                          .split('|')
+                          .map((s) => {
+                              const idx = s.indexOf('=');
+                              return idx >= 0 ? s.slice(idx + 1).trim() : s.trim();
+                          })
                           .filter(Boolean)
                     : undefined;
             }
@@ -326,14 +336,23 @@ const edgeSeq = useRef(0);
         const fed = new Set(
             curEdges.filter((e) => childIds.has(e.source) && childIds.has(e.target) && e.targetHandle).map((e) => `${e.target}:${e.targetHandle}`),
         );
-        const inputs: Array<{ childId: string; param: string }> = [];
+        const inputs: Array<{ childId: string; param: string; targets: string[] }> = [];
+        const inputParams: Array<{ childId: string; param: string }> = [];
         for (const child of children) {
             const c = child as FunctionFlowNode;
             for (const p of c.data.node.params) {
                 const isIn = p.role === 'in' || (p.role !== 'config' && !p.hasDefault);
                 if (isIn && !fed.has(`${c.id}:in:${p.name}`)) {
-                    inputs.push({ childId: c.id, param: p.name });
+                    inputParams.push({ childId: c.id, param: p.name });
                 }
+            }
+        }
+        for (const x of inputParams) {
+            const hit = inputs.find((ins) => ins.param === x.param);
+            if (hit) {
+                hit.targets.push(x.childId);
+            } else {
+                inputs.push({ childId: x.childId, param: x.param, targets: [x.childId] });
             }
         }
         const outputs = curEdges
@@ -456,7 +475,7 @@ const edgeSeq = useRef(0);
                 setEdges([]);
                 return;
             }
-            const { instances, edges: defaultEdges, group, groupData } = buildDefaultGraph(scanned);
+            const { instances, edges: defaultEdges, groups } = buildDefaultGraph(scanned);
             const nextNodes: FunctionFlowNode[] = [];
             for (const inst of instances) {
                 const fn = scanned.find((s) => s.id === inst.fnId);
@@ -470,20 +489,22 @@ const edgeSeq = useRef(0);
                 });
             }
             let allNodes: Node[] = nextNodes;
-            if (group && group.id && groupData) {
-                // 默认编组：成员挂上 parent，编组节点补在末尾（含取消编组回调）。
-                const kids = new Set(groupData.children);
-                allNodes = nextNodes.map((n) =>
-                    kids.has(n.id) ? { ...n, data: { ...n.data, parent: group.id } } : n,
+            for (const g of groups ?? []) {
+                const kids = new Set(g.children);
+                allNodes = allNodes.map((n) =>
+                    kids.has(n.id) ? { ...n, data: { ...n.data, parent: g.id } } : n,
                 );
                 allNodes.push({
-                    id: group.id,
+                    id: g.id,
                     type: 'group' as const,
                     zIndex: 1,
-                    position: group.position,
+                    position: g.position,
                     data: {
-                        ...groupData,
-                        onUngroup: (gId: string) => ungroupById(gId),
+                        title: g.title,
+                        children: g.children,
+                        inputs: g.inputs,
+                        outputs: g.outputs,
+                        onUngroup: (gid: string) => ungroupById(gid),
                     },
                 });
             }
@@ -748,7 +769,7 @@ const edgeSeq = useRef(0);
                         // 重放默认图：清掉当前,再按设计摆位并预拉线
                         clearAll();
                         window.setTimeout(() => {
-                            const { instances, edges: defaultEdges, group, groupData } = buildDefaultGraph(scanned);
+                            const { instances, edges: defaultEdges, groups } = buildDefaultGraph(scanned);
                             const nextNodes: FunctionFlowNode[] = [];
                             for (const inst of instances) {
                                 const fn = scanned.find((s) => s.id === inst.fnId);
@@ -762,18 +783,21 @@ const edgeSeq = useRef(0);
                                 });
                             }
                             let allNodes: Node[] = nextNodes;
-                            if (group && group.id && groupData) {
-                                const kids = new Set(groupData.children);
-                                allNodes = nextNodes.map((n) =>
-                                    kids.has(n.id) ? { ...n, data: { ...n.data, parent: group.id } } : n,
+                            for (const gd of groups ?? []) {
+                                const kids = new Set(gd.children);
+                                allNodes = (allNodes as FunctionFlowNode[]).map((n) =>
+                                    kids.has(n.id) ? { ...n, data: { ...n.data, parent: gd.id } } : n,
                                 );
                                 allNodes.push({
-                                    id: group.id,
+                                    id: gd.id,
                                     type: 'group' as const,
                                     zIndex: 1,
-                                    position: group.position,
+                                    position: gd.position,
                                     data: {
-                                        ...groupData,
+                                        title: gd.title,
+                                        children: gd.children,
+                                        inputs: gd.inputs,
+                                        outputs: gd.outputs,
                                         onUngroup: (gId: string) => ungroupById(gId),
                                     },
                                 });

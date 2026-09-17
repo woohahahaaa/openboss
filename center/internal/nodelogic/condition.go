@@ -5,84 +5,126 @@ import (
 	"strings"
 )
 
-// 条件分流 是通用 switch-case 节点：读取「值」，与每一路分路的「对比值」比较，
-// 命中哪路哪路输出 true（可作为多路分支，也可只做是/否二路）。
-// - @in 值：待判断的字段值（如 事件类型 / 状态 / 任意字段）
-//   - @config 操作符=等于：比较方式
-//     @options 操作符=等于|不等于|包含|大于|小于|为空
-//   - @config 分路=：要分出去的路；用「路名:对比值」逐项写，竖线分隔；
-//     例：running:running|stopped:stopped|其他:；留空 = 默认是/否两路
-//   - @config 对比值=：单路模式的比较基准（与分路二选一）
+// 条件分流 按判断字段匹配分路，命中后把数据整包透传下去。
+// - @in 数据：上游 JSON（如会话活动表记录）
+//   - @config 判断字段=State：从数据取哪个字段做比较
+//   - @config 分路=是;否：分路规则，| 分隔多条，= 分隔原始值和显示名
 //
-// 输出 JSON：每路一个布尔键；无操作符/对比值的单路比较时给出 是/否
-func 条件分流(值 string, 操作符 string, 分路 string, 对比值 string) map[string]any {
-	if 操作符 == "" {
-		操作符 = "等于"
+// 输出 JSON：命中的路输出整包数据，其余路为空 / 命中路名
+func 条件分流(数据 map[string]any, 判断字段 string, 分路 string) map[string]any {
+	judgeVal := jsonField(数据, 判断字段)
+	out := map[string]any{"通过值": judgeVal, "命中": "其他"}
+	rules := parseRules(分路)
+	for _, r := range rules {
+		out[r.显示名] = nil
 	}
-	result := func(a, b string) bool {
-		switch 操作符 {
-		case "等于":
-			return a == b
-		case "不等于":
-			return a != b
-		case "包含":
-			return strings.Contains(a, b)
-		case "大于":
-			x, errX := strconv.ParseFloat(a, 64)
-			y, errY := strconv.ParseFloat(b, 64)
-			return errX == nil && errY == nil && x > y
-		case "小于":
-			x, errX := strconv.ParseFloat(a, 64)
-			y, errY := strconv.ParseFloat(b, 64)
-			return errX == nil && errY == nil && x < y
-		case "为空":
-			return strings.TrimSpace(a) == ""
-		default:
-			return a == b
-		}
-	}
-
-	out := map[string]any{"通过值": 值}
-	routes := parseRoutes(分路)
-	if len(routes) == 0 {
-		out["是"] = result(值, 对比值)
-		out["否"] = !result(值, 对比值)
+	out["其他"] = 数据
+	if strings.TrimSpace(judgeVal) == "" {
 		return out
 	}
-	hit := ""
-	for _, r := range routes {
-		matched := result(值, r.compare)
-		out[r.name] = matched
-		if matched && hit == "" {
-			hit = r.name
+	for _, r := range rules {
+		for _, raw := range r.原始值 {
+			if judgeVal == raw {
+				out[r.显示名] = 数据
+				out["其他"] = nil
+				out["命中"] = r.显示名
+				goto done
+			}
 		}
 	}
-	out["命中"] = hit
+done:
 	return out
 }
 
-type route struct {
-	name    string
-	compare string
+type routeRule struct {
+	原始值 []string
+	显示名 string
 }
 
-// parseRoutes 解析「路名:对比值|路名:对比值」。省略对比值时与路名同值。
-func parseRoutes(raw string) []route {
-	var out []route
+// parseRules 解析分路规则。
+// 格式：原始值;原始值=显示名|原始值=显示名
+// 无 = 时原始值即显示名；无 | 时按 ; 分隔每项一条规则（兼容旧格式）。
+func parseRules(raw string) []routeRule {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return []routeRule{{原始值: []string{"是"}, 显示名: "是"}, {原始值: []string{"否"}, 显示名: "否"}}
+	}
+	var rules []routeRule
+	seen := map[string]bool{}
 	for _, part := range strings.Split(raw, "|") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
-		if idx := strings.Index(part, ":"); idx >= 0 {
-			name := strings.TrimSpace(part[:idx])
-			cmp := strings.TrimSpace(part[idx+1:])
-			if name != "" {
-				out = append(out, route{name: name, compare: cmp})
-			}
+		var r routeRule
+		if idx := strings.Index(part, "="); idx >= 0 {
+			rawPart := strings.TrimSpace(part[:idx])
+			r.显示名 = strings.TrimSpace(part[idx+1:])
+			r.原始值 = parseList(rawPart)
 		} else {
-			out = append(out, route{name: part, compare: part})
+			r.显示名 = part
+			r.原始值 = []string{part}
+		}
+		if r.显示名 == "" || seen[r.显示名] {
+			continue
+		}
+		seen[r.显示名] = true
+		rules = append(rules, r)
+	}
+	return rules
+}
+
+func parseList(raw string) []string {
+	var out []string
+	for _, p := range strings.Split(raw, ";") {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
 		}
 	}
 	return out
+}
+
+// jsonField 从 map 里按 key 取字符串值，支持点路径。
+func jsonField(m map[string]any, key string) string {
+	if m == nil || key == "" {
+		return ""
+	}
+	parts := strings.Split(key, ".")
+	cur := m
+	for i, p := range parts {
+		v, ok := cur[p]
+		if !ok {
+			return ""
+		}
+		if i == len(parts)-1 {
+			return toStr(v)
+		}
+		next, ok := v.(map[string]any)
+		if !ok {
+			return ""
+		}
+		cur = next
+	}
+	return ""
+}
+
+func toStr(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case int:
+		return strconv.Itoa(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case bool:
+		if x {
+			return "true"
+		}
+		return "false"
+	default:
+		return ""
+	}
 }

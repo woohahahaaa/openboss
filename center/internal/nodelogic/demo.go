@@ -12,7 +12,7 @@
 // 函数输出统一是单个 JSON（可含多个键），下游节点按 key 读取 value。
 package nodelogic
 
-// DemoNode 演示节点：验证「function → 节点」的自动识别，本身不做任何事。
+// DemoNode 演示节点，测试识别
 //
 // 输出：单个 JSON，含 sessionID / label / verbose / node 四个键。
 //
