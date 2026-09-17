@@ -195,7 +195,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
             <CardContent className="flex flex-col p-0 pt-0">
                 {inputs.length > 0 && (
                     <section className="py-2">
-                        <div className="pb-1.5 pl-6 pr-3 text-[10px] uppercase tracking-wider text-muted-foreground">
+                        <div className="pb-1.5 px-3 text-[10px] uppercase tracking-wider text-muted-foreground">
                             输入
                         </div>
                         {inputs.map((p) => (
@@ -227,7 +227,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                 )}
 {node.returnType && (
                     <section className="border-t border-border py-2">
-                        <div className="pb-1.5 pl-3 pr-6 text-right text-[10px] uppercase tracking-wider text-muted-foreground">
+                        <div className="pb-1.5 px-3 text-[10px] uppercase tracking-wider text-muted-foreground">
                             {node.outs && node.outs.length > 0 || (data.routeHandles && data.routeHandles.length > 0) ? '分流' : '输出'}
                         </div>
                         {node.outs && node.outs.length > 0 ? (

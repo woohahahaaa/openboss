@@ -6,7 +6,6 @@
 
 import type { Node, NodeProps } from '@xyflow/react';
 import { Handle, Position } from '@xyflow/react';
-import { ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
 
 export interface GroupBoundaryData {
     items: string[]; // 插槽名，如 ['input 0','input 1']
@@ -21,13 +20,12 @@ const realCls =
 export function GroupInputNode({ data }: NodeProps<Node<GroupBoundaryData & Record<string, unknown>, 'group-input'>>) {
     return (
         <div className="relative w-[168px] rounded-xl border border-border bg-card shadow-md">
-            <div className="flex items-center gap-1.5 border-b border-border bg-muted/50 px-2.5 py-1.5 text-xs font-medium text-primary">
-                <ArrowDownToLine className="size-3.5" aria-hidden="true" />
+            <div className="px-2.5 py-1.5 text-[10px] uppercase tracking-wider text-muted-foreground border-b border-border bg-muted/50">
                 输入
             </div>
             <div className="flex flex-col py-1.5">
                 {data.items.map((label, i) => (
-                    <div key={label} className="relative flex h-7 items-center justify-between gap-2 px-2.5 text-xs">
+                    <div key={label} className="relative flex h-7 items-center gap-2 px-2.5 text-xs">
                         <Handle type="target" position={Position.Left} id={`ext:${i}`} className={stubCls} style={{ left: -7, top: '50%', transform: 'translateY(-50%)' }} />
                         <span className="font-mono text-muted-foreground">{label}</span>
                         <Handle type="source" position={Position.Right} id={`o:${i}`} className={realCls} style={{ right: -7, top: '50%', transform: 'translateY(-50%)' }} />
@@ -42,13 +40,12 @@ export function GroupInputNode({ data }: NodeProps<Node<GroupBoundaryData & Reco
 export function GroupOutputNode({ data }: NodeProps<Node<GroupBoundaryData & Record<string, unknown>, 'group-output'>>) {
     return (
         <div className="relative w-[168px] rounded-xl border border-border bg-card shadow-md">
-            <div className="flex items-center justify-end gap-1.5 border-b border-border bg-muted/50 px-2.5 py-1.5 text-xs font-medium text-primary">
-                <span>输出</span>
-                <ArrowUpFromLine className="size-3.5" aria-hidden="true" />
+            <div className="px-2.5 py-1.5 text-right text-[10px] uppercase tracking-wider text-muted-foreground border-b border-border bg-muted/50">
+                输出
             </div>
             <div className="flex flex-col py-1.5">
                 {data.items.map((label, i) => (
-                    <div key={label} className="relative flex h-7 items-center justify-between gap-2 px-2.5 text-xs">
+                    <div key={label} className="relative flex h-7 items-center gap-2 px-2.5 text-xs">
                         <Handle type="target" position={Position.Left} id={`i:${i}`} className={realCls} style={{ left: -7, top: '50%', transform: 'translateY(-50%)' }} />
                         <span className="font-mono text-muted-foreground">{label}</span>
                         <Handle type="source" position={Position.Right} id={`ext:${i}`} className={stubCls} style={{ right: -7, top: '50%', transform: 'translateY(-50%)' }} />

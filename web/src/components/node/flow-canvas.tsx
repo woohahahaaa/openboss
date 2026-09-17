@@ -22,7 +22,8 @@ import type { FunctionNodeData } from '@/components/node/function-node';
 import { GroupNode, type GroupData, type GroupFlowNode } from '@/components/node/group';
 import { GroupInputNode, GroupOutputNode, type GroupBoundaryData } from '@/components/node/groupBoundary';
 import { AddNodeMenu } from '@/components/node/add-node-menu';
-import { buildDefaultGraph, layeredLayout } from '@/components/node/layout';
+import { buildDefaultGraph } from '@/components/node/layout';
+import dagre from '@dagrejs/dagre';
 import { cn } from '@/lib/utils';
 import type { FunctionNode as ScannedNode } from '@/lib/topologyTypes';
 import '@xyflow/react/dist/style.css';
@@ -56,6 +57,7 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
     const [nodes, setNodes] = useState<Node[]>([]);
     const [edges, setEdges] = useState<Edge[]>([]);
     const [zoom, setZoom] = useState(1);
+    const [boundaryPos, setBoundaryPos] = useState<Record<string, { x: number; y: number }>>({});
     const [addMenu, setAddMenu] = useState<
         { mode: 'corner' | 'cursor'; x: number; y: number; right?: number; bottom?: number } | null
     >(null);
@@ -122,6 +124,7 @@ const edgeSeq = useRef(0);
         const add: Node[] = [];
         if (inputLabels.length) {
             const ih = 36 + inputLabels.length * 30;
+            const pos = boundaryPos['bnd-input'] ?? { x: minX - 220, y: minY };
             add.push({
                 id: 'bnd-input',
                 type: 'group-input',
@@ -129,12 +132,13 @@ const edgeSeq = useRef(0);
                 width: 168,
                 height: ih,
                 measured: { width: 168, height: ih },
-                position: { x: minX - 220, y: minY },
+                position: pos,
                 data: { items: inputLabels } satisfies GroupBoundaryData & Record<string, unknown>,
             } as Node);
         }
         if (outputLabels.length) {
             const oh = 36 + outputLabels.length * 30;
+            const pos = boundaryPos['bnd-output'] ?? { x: maxX + 40, y: minY };
             add.push({
                 id: 'bnd-output',
                 type: 'group-output',
@@ -142,13 +146,13 @@ const edgeSeq = useRef(0);
                 width: 168,
                 height: oh,
                 measured: { width: 168, height: oh },
-                position: { x: maxX + 40, y: minY },
+                position: pos,
                 data: { items: outputLabels } satisfies GroupBoundaryData & Record<string, unknown>,
             } as Node);
         }
 
         return add;
-    }, [focusTop, focusIds, nodes]);
+    }, [focusTop, focusIds, nodes, boundaryPos]);
 
     const syntheticEdges = useMemo<Edge[]>(() => {
         if (!focusTop) return [];
@@ -287,14 +291,47 @@ const edgeSeq = useRef(0);
 
     const autoLayout = useCallback(() => {
         setNodes((prev) => {
-            const { positions } = layeredLayout(
-                prev.map((n) => ({ id: n.id, height: n.measured?.height })),
-                edges.map((e) => ({ id: e.id, from: { nodeId: e.source }, to: { nodeId: e.target } })),
-            );
-            return prev.map((n) => (positions[n.id] ? { ...n, position: positions[n.id] } : n));
+            // Dagre 分层布局：专为有向图设计，支持动态节点尺寸，
+            // 内置交叉减少 + barycenter 优化，效果远好于手写分层。
+            const g = new dagre.graphlib.Graph();
+            g.setGraph({ rankdir: 'LR', nodesep: 40, ranksep: 80, marginx: 20, marginy: 20 });
+            g.setDefaultEdgeLabel(() => ({}));
+            for (const n of prev) {
+                g.setNode(n.id, { width: n.measured?.width ?? 300, height: n.measured?.height ?? 200 });
+            }
+            for (const e of edges) {
+                if (g.hasNode(e.source) && g.hasNode(e.target)) g.setEdge(e.source, e.target);
+            }
+            // 组内部的边界节点也参与布局（拖动但不删除）。
+            const bndNodes = syntheticNodes;
+            for (const bn of bndNodes) {
+                const w = bn.measured?.width ?? bn.width ?? 168;
+                const h = bn.measured?.height ?? bn.height ?? 100;
+                g.setNode(bn.id, { width: w, height: h });
+            }
+            // 边界节点和成员之间的连线也加入 dagre。
+            for (const se of syntheticEdges) {
+                if (g.hasNode(se.source) && g.hasNode(se.target)) g.setEdge(se.source, se.target);
+            }
+            dagre.layout(g);
+            // 更新边界节点位置
+            const newBndPos: Record<string, { x: number; y: number }> = {};
+            for (const bn of bndNodes) {
+                const d = g.node(bn.id);
+                if (d) {
+                    const w = bn.measured?.width ?? bn.width ?? 168;
+                    const h = bn.measured?.height ?? bn.height ?? 100;
+                    newBndPos[bn.id] = { x: d.x - w / 2, y: d.y - h / 2 };
+                }
+            }
+            if (Object.keys(newBndPos).length) setBoundaryPos(newBndPos);
+            return prev.map((n) => {
+                const d = g.node(n.id);
+                return d ? { ...n, position: { x: d.x - (n.measured?.width ?? 300) / 2, y: d.y - (n.measured?.height ?? 200) / 2 } } : n;
+            });
         });
         window.setTimeout(() => void fitView({ padding: 0.1, duration: 300, maxZoom: 1.1 }), 50);
-    }, [edges, fitView]);
+    }, [edges, fitView, syntheticNodes, syntheticEdges]);
 
     const clearAll = useCallback(() => {
         setNodes([]);
@@ -328,6 +365,10 @@ const edgeSeq = useRef(0);
             }),
         );
     };
+
+    const renameGroup = useCallback((gid: string, title: string) => {
+        setNodes((prev) => prev.map((n) => (n.id === gid ? { ...n, data: { ...n.data, title } } : n)));
+    }, []);
 
     // 从待编组的子节点推导：组输入端 = 子节点里还没有被组内边喂养的 in 参数；
     // 组输出端 = 有边流到组外的子节点输出口。
@@ -386,6 +427,7 @@ const edgeSeq = useRef(0);
                 inputs,
                 outputs,
                 onUngroup: (gId) => ungroupById(gId),
+                onRename: (gId, title) => renameGroup(gId, title),
             },
         };
     };
@@ -505,6 +547,7 @@ const edgeSeq = useRef(0);
                         inputs: g.inputs,
                         outputs: g.outputs,
                         onUngroup: (gid: string) => ungroupById(gid),
+                        onRename: (gid: string, title: string) => renameGroup(gid, title),
                     },
                 });
             }
@@ -558,10 +601,29 @@ const edgeSeq = useRef(0);
 
     const onNodesChange = useCallback(
         (changes: NodeChange<Node>[]) => {
+            // 边界节点（bnd-input/bnd-output）不在 nodes state 里，
+            // 拖动它们时更新 boundaryPos 而非 setNodes。
+            const isBndPos = (ch: NodeChange<Node>): ch is NodeChange<Node> & { type: 'position'; delta?: { x: number; y: number } } =>
+                ch.type === 'position' && (ch.id === 'bnd-input' || ch.id === 'bnd-output');
+            const bndChanges = changes.filter(isBndPos);
+            if (bndChanges.length) {
+                setBoundaryPos((prev) => {
+                    const next = { ...prev };
+                    for (const ch of bndChanges) {
+                        if (ch.position) {
+                            const cur = next[ch.id] ?? { x: 0, y: 0 };
+                            next[ch.id] = { x: cur.x + (ch.delta?.x ?? 0), y: cur.y + (ch.delta?.y ?? 0) };
+                        }
+                    }
+                    return next;
+                });
+            }
+            const realChanges = changes.filter((ch) => !('id' in ch) || (ch.id !== 'bnd-input' && ch.id !== 'bnd-output'));
+            if (!realChanges.length) return;
             setNodes((prev) => {
-                let next = applyNodeChanges(changes, prev);
+                let next = applyNodeChanges(realChanges, prev);
                 // 整组拖动：给组下发 position 变化时，同步移动组内子节点。
-                for (const ch of changes) {
+                for (const ch of realChanges) {
                     if (ch.type !== 'position' || !ch.position) continue;
                     const g = prev.find((n) => n.id === ch.id);
                     if (!g || g.type !== 'group') continue;
@@ -799,6 +861,7 @@ const edgeSeq = useRef(0);
                                         inputs: gd.inputs,
                                         outputs: gd.outputs,
                                         onUngroup: (gId: string) => ungroupById(gId),
+                                        onRename: (gId: string, title: string) => renameGroup(gId, title),
                                     },
                                 });
                             }
