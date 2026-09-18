@@ -64,6 +64,42 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
     const addButtonRef = useRef<HTMLButtonElement | null>(null);
 const edgeSeq = useRef(0);
     const groupSeq = useRef(0);
+    // 画布状态持久化：节点位置 / 配置 / 连线存到 localStorage，刷新后恢复。
+    const FLOW_KEY = 'wogo.topology.flow';
+    const persistTimer = useRef<number | null>(null);
+    const persistFlow = (ns: Node[], es: Edge[]) => {
+        if (persistTimer.current) window.clearTimeout(persistTimer.current);
+        persistTimer.current = window.setTimeout(() => {
+            try {
+                const data = JSON.stringify({
+                    nodes: ns.map((n) => ({ id: n.id, type: n.type, position: n.position, data: n.data })),
+                    edges: es.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle, targetHandle: e.targetHandle })),
+                });
+                localStorage.setItem(FLOW_KEY, data);
+            } catch {
+                /* storage 不可用时忽略 */
+            }
+        }, 300);
+    };
+    const restoreFlow = (): { nodes: Node[]; edges: Edge[] } | null => {
+        try {
+            const raw = localStorage.getItem(FLOW_KEY);
+            if (!raw) return null;
+            const data = JSON.parse(raw);
+            if (!Array.isArray(data.nodes) || !Array.isArray(data.edges)) return null;
+            return {
+                nodes: data.nodes.map((n: Record<string, unknown>) => ({
+                    id: n.id,
+                    type: n.type,
+                    position: n.position,
+                    data: n.data,
+                }) as Node),
+                edges: data.edges.map((e: Record<string, unknown>) => ({ ...e }) as Edge),
+            };
+        } catch {
+            return null;
+        }
+    };
     // 编组导航栈：双击编组进入（只显示该组内部）；「返回上级」出栈。
     const [focusStack, setFocusStack] = useState<string[]>([]);
     // 编组导航（Blender 式）：双击编组进入下一层——只显示该组内部内容；
@@ -189,6 +225,55 @@ const edgeSeq = useRef(0);
 
     const renderedNodes = focusTop ? [...displayedNodes, ...syntheticNodes] : displayedNodes;
     const renderedEdges = focusTop ? [...displayedEdges, ...syntheticEdges] : displayedEdges;
+    // 选中节点高亮：
+    //   · 选中节点本身保持亮度；
+    //   · 与它直接相连的边和一跳节点也保持亮度；
+    //   · 其余节点和边降到 60% 透明度；
+    //   · 点击空白取消选中后全部恢复（selectedIds 为空即恢复）。
+    // 一个节点属于某选中组（作为组内成员）时，按该组参与计算。
+    const selectedIds = useMemo(() => new Set(nodes.filter((n) => n.selected).map((n) => n.id)), [nodes]);
+    const groupChildrenOfSelected = useMemo(() => {
+        const out = new Set<string>();
+        for (const n of nodes) {
+            if (n.type === 'group' && selectedIds.has(n.id)) {
+                for (const c of (n.data as unknown as GroupData).children) out.add(c);
+            }
+        }
+        return out;
+    }, [nodes, selectedIds]);
+    // 与选中节点相连的一跳节点（含通过选中组的成员）。
+    const neighboringIds = useMemo(() => {
+        const out = new Set<string>();
+        if (selectedIds.size === 0) return out;
+        for (const e of renderedEdges) {
+            const sRelated = selectedIds.has(e.source) || groupChildrenOfSelected.has(e.source);
+            const tRelated = selectedIds.has(e.target) || groupChildrenOfSelected.has(e.target);
+            if (sRelated) out.add(e.target);
+            if (tRelated) out.add(e.source);
+        }
+        // 选中组时，组内成员也算相关（保持亮度）。
+        for (const c of groupChildrenOfSelected) out.add(c);
+        return out;
+    }, [renderedEdges, selectedIds, groupChildrenOfSelected]);
+    const highlightedNodes = useMemo<Node[]>(() => {
+        if (selectedIds.size === 0) return renderedNodes;
+        const dimStyle = { opacity: 0.6 };
+        return renderedNodes.map((n) => {
+            const keep = selectedIds.has(n.id) || neighboringIds.has(n.id);
+            if (keep) return n;
+            return { ...n, style: { ...(n.style ?? {}), ...dimStyle } };
+        });
+    }, [renderedNodes, selectedIds, neighboringIds]);
+    const highlightedEdges = useMemo<Edge[]>(() => {
+        if (selectedIds.size === 0) return renderedEdges;
+        const dimStyle = { opacity: 0.6 };
+        return renderedEdges.map((e) => {
+            const relatedSource = selectedIds.has(e.source) || groupChildrenOfSelected.has(e.source);
+            const relatedTarget = selectedIds.has(e.target) || groupChildrenOfSelected.has(e.target);
+            if (relatedSource || relatedTarget) return e;
+            return { ...e, style: { ...(e.style ?? {}), ...dimStyle } };
+        });
+    }, [renderedEdges, selectedIds, groupChildrenOfSelected]);
     const focusTitle = focusTop
         ? (nodes.find((n) => n.id === focusTop)?.data as unknown as GroupData | undefined)?.title ?? ''
         : '';
@@ -291,52 +376,123 @@ const edgeSeq = useRef(0);
 
     const autoLayout = useCallback(() => {
         setNodes((prev) => {
-            // Dagre 分层布局：专为有向图设计，支持动态节点尺寸，
-            // 内置交叉减少 + barycenter 优化，效果远好于手写分层。
+            // Dagre 分层布局：只对【顶层节点】（不属于任何编组的节点）布局，
+            // 编组内部子节点保持相对编组的绝对偏移，跟着编组整体平移。
+            // 之前把全部实例一起丢给 dagre，导致编组内部节点也被当成独立节点
+            // 参与排序，整个图被撑乱。
+            const isTop = (n: Node) => (n.data as { parent?: string }).parent === undefined;
+            const topNodes = prev.filter(isTop);
+            const topIds = new Set(topNodes.map((n) => n.id));
             const g = new dagre.graphlib.Graph();
             g.setGraph({ rankdir: 'LR', nodesep: 40, ranksep: 80, marginx: 20, marginy: 20 });
             g.setDefaultEdgeLabel(() => ({}));
-            for (const n of prev) {
+            for (const n of topNodes) {
                 g.setNode(n.id, { width: n.measured?.width ?? 300, height: n.measured?.height ?? 200 });
             }
             for (const e of edges) {
-                if (g.hasNode(e.source) && g.hasNode(e.target)) g.setEdge(e.source, e.target);
-            }
-            // 组内部的边界节点也参与布局（拖动但不删除）。
-            const bndNodes = syntheticNodes;
-            for (const bn of bndNodes) {
-                const w = bn.measured?.width ?? bn.width ?? 168;
-                const h = bn.measured?.height ?? bn.height ?? 100;
-                g.setNode(bn.id, { width: w, height: h });
-            }
-            // 边界节点和成员之间的连线也加入 dagre。
-            for (const se of syntheticEdges) {
-                if (g.hasNode(se.source) && g.hasNode(se.target)) g.setEdge(se.source, se.target);
+                if (topIds.has(e.source) && topIds.has(e.target)) g.setEdge(e.source, e.target);
             }
             dagre.layout(g);
-            // 更新边界节点位置
-            const newBndPos: Record<string, { x: number; y: number }> = {};
-            for (const bn of bndNodes) {
-                const d = g.node(bn.id);
-                if (d) {
-                    const w = bn.measured?.width ?? bn.width ?? 168;
-                    const h = bn.measured?.height ?? bn.height ?? 100;
-                    newBndPos[bn.id] = { x: d.x - w / 2, y: d.y - h / 2 };
+            // 边界节点（bnd-input/bnd-output）不参与 dagre；主图布局后按组成员边界摆放。
+            const bndNodes = syntheticNodes;
+            if (bndNodes.length) {
+                const newBndPos: Record<string, { x: number; y: number }> = {};
+                const members = prev.filter(isTop);
+                if (members.length) {
+                    let minX = Infinity;
+                    let minY = Infinity;
+                    let maxX = -Infinity;
+                    for (const n of members) {
+                        const w = n.measured?.width ?? 300;
+                        const h = n.measured?.height ?? 200;
+                        let px = n.position.x + w / 2;
+                        let py = n.position.y + h / 2;
+                        const d = g.node(n.id);
+                        if (d) { px = d.x; py = d.y; }
+                        minX = Math.min(minX, px - w / 2);
+                        minY = Math.min(minY, py - h / 2);
+                        maxX = Math.max(maxX, px + w / 2);
+                    }
+                    for (const bn of bndNodes) {
+                        if (bn.id === 'bnd-input') {
+                            newBndPos[bn.id] = { x: minX - 220, y: minY };
+                        } else if (bn.id === 'bnd-output') {
+                            newBndPos[bn.id] = { x: maxX + 40, y: minY };
+                        }
+                    }
                 }
+                if (Object.keys(newBndPos).length) setBoundaryPos(newBndPos);
             }
-            if (Object.keys(newBndPos).length) setBoundaryPos(newBndPos);
-            return prev.map((n) => {
+            // dagre 对同 rank 的排序不稳定，按节点名重排同纵列（相同 x）的 y，
+            // 让 Case1…Case6 从上到下，而不是随 dagre 乱序。
+            const byCol = new Map<number, Array<{ id: string; name: string; y: number }>>();
+            for (const n of topNodes) {
                 const d = g.node(n.id);
-                return d ? { ...n, position: { x: d.x - (n.measured?.width ?? 300) / 2, y: d.y - (n.measured?.height ?? 200) / 2 } } : n;
+                if (!d) continue;
+                const col = Math.round(d.x);
+                if (!byCol.has(col)) byCol.set(col, []);
+                byCol.get(col)!.push({
+                    id: n.id,
+                    name: (n.data as { node?: ScannedNode })?.node?.name ?? (n.data as { title?: string })?.title ?? n.id,
+                    y: d.y,
+                });
+            }
+            const caseNum = (name: string) => {
+                const m = name.match(/Case\s*(\d+)/);
+                return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+            };
+            for (const list of byCol.values()) {
+                list.sort((a, b) => caseNum(a.name) - caseNum(b.name) || a.name.localeCompare(b.name));
+                const ySorted = list.map((x) => x.y).sort((a, b) => a - b);
+                list.forEach((x, i) => {
+                    const d = g.node(x.id);
+                    if (d) d.y = ySorted[i];
+                });
+            }
+            // 顶层节点：闭 dagre 新位置；同时记录每个组节点移动量，用于平移组内子节点。
+            const topNew = new Map<string, { oldCx: number; oldCy: number; newCx: number; newCy: number; w: number; h: number }>();
+            const oldPos = new Map(prev.map((n) => [n.id, n.position]));
+            for (const n of topNodes) {
+                const d = g.node(n.id);
+                if (!d) continue;
+                const w = n.measured?.width ?? 300;
+                const h = n.measured?.height ?? 200;
+                const old = oldPos.get(n.id) ?? { x: 0, y: 0 };
+                topNew.set(n.id, {
+                    oldCx: old.x + w / 2,
+                    oldCy: old.y + h / 2,
+                    newCx: d.x,
+                    newCy: d.y,
+                    w,
+                    h,
+                });
+            }
+            return prev.map((n) => {
+                const parentId = (n.data as { parent?: string }).parent;
+                if (parentId && topNew.has(parentId)) {
+                    // 组内子节点：跟随组节点整体平移（绝对坐标）。
+                    const t = topNew.get(parentId)!;
+                    const dx = t.newCx - t.oldCx;
+                    const dy = t.newCy - t.oldCy;
+                    return { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } };
+                }
+                const t = topNew.get(n.id);
+                if (t) return { ...n, position: { x: t.newCx - t.w / 2, y: t.newCy - t.h / 2 } };
+                return n;
             });
         });
         window.setTimeout(() => void fitView({ padding: 0.1, duration: 300, maxZoom: 1.1 }), 50);
-    }, [edges, fitView, syntheticNodes, syntheticEdges]);
+    }, [focusIds, edges, fitView, syntheticNodes]);
 
     const clearAll = useCallback(() => {
         setNodes([]);
         setEdges([]);
         setFocusStack([]);
+        try {
+            localStorage.removeItem('wogo.topology.flow');
+        } catch {
+            /* ignore */
+        }
     }, []);
 
     const ungroupById = (gid: string) => {
@@ -517,6 +673,44 @@ const edgeSeq = useRef(0);
                 setEdges([]);
                 return;
             }
+            // 优先恢复上次保存的画布；没有则铺默认图。
+            const saved = restoreFlow();
+            if (saved && saved.nodes.length > 0) {
+                const rebuilt = saved.nodes.map((n) => {
+                    const d = n.data as Record<string, unknown>;
+                    if (n.type === 'function') {
+                        const node = d.node as ScannedNode | undefined;
+                        const fid = n.id as string;
+                        return {
+                            ...n,
+                            zIndex: 2,
+                            data: {
+                                ...d,
+                                node,
+                                values: (d.values ?? {}) as Record<string, string>,
+                                onConfigChange: (param: string, value: string) => setConfig(fid, param, value),
+                                onRemove: () => removeNode(fid),
+                            },
+                        };
+                    }
+                    if (n.type === 'group') {
+                        return {
+                            ...n,
+                            zIndex: 1,
+                            data: {
+                                ...d,
+                                onUngroup: (gId: string) => ungroupById(gId),
+                                onRename: (gId: string, title: string) => renameGroup(gId, title),
+                            },
+                        };
+                    }
+                    return n;
+                });
+                setNodes(rebuilt);
+                setEdges(saved.edges);
+                window.setTimeout(() => void fitView({ padding: 0.15, duration: 300, maxZoom: 1 }), 60);
+                return;
+            }
             const { instances, edges: defaultEdges, groups } = buildDefaultGraph(scanned);
             const nextNodes: FunctionFlowNode[] = [];
             for (const inst of instances) {
@@ -576,6 +770,15 @@ const edgeSeq = useRef(0);
         onFlowApi?.({ clearAll, fitAll: () => void fitView({ padding: 0.1, duration: 300, maxZoom: 1.1 }), autoLayout, });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [clearAll, autoLayout]);
+
+    // 节点 / 连线变化 → 持久化到 localStorage（自动布局、拖拽、连线、配置都走这里）。
+    useEffect(() => {
+        if (!nodes.length && !edges.length) return;
+        persistFlow(nodes, edges);
+        return () => {
+            if (persistTimer.current) window.clearTimeout(persistTimer.current);
+        };
+    }, [nodes, edges]);
 
     const openAddMenuCorner = () => {
         const btn = addButtonRef.current;
@@ -690,8 +893,8 @@ const edgeSeq = useRef(0);
         <>
             <ReactFlow
                 className="cursor-grab active:cursor-grabbing"
-                nodes={renderedNodes}
-                edges={renderedEdges}
+                nodes={highlightedNodes}
+                edges={highlightedEdges}
                 nodeTypes={nodeTypes}
                 onNodesChange={onNodesChange}
                 onConnect={onConnect}

@@ -1,0 +1,13 @@
+import dagre from '@dagrejs/dagre';
+const g = new dagre.graphlib.Graph();
+g.setGraph({ rankdir: 'LR', nodesep: 40, ranksep: 80, marginx: 20, marginy: 20 });
+g.setDefaultEdgeLabel(() => ({}));
+g.setNode('EYE活动', { width: 300, height: 200 });
+g.setNode('条件分流', { width: 300, height: 200 });
+for (let i=1;i<=6;i++) g.setNode('Case'+i, { width: 300, height: 200 });
+g.setEdge('EYE活动', '条件分流');
+for (let i=1;i<=6;i++) g.setEdge('条件分流', 'Case'+i);
+dagre.layout(g);
+const show = (id) => { const d = g.node(id); console.log(id, 'x='+d.x.toFixed(0), 'y='+d.y.toFixed(0)); };
+show('EYE活动'); show('条件分流');
+for (let i=1;i<=6;i++) show('Case'+i);
