@@ -6,12 +6,14 @@
 import {
     Background,
     BackgroundVariant,
+    BaseEdge,
     ReactFlow,
     ReactFlowProvider,
     applyNodeChanges,
+    getSmoothStepPath,
     useReactFlow,
 } from '@xyflow/react';
-import type { Connection, Edge, Node, NodeChange } from '@xyflow/react';
+import type { Connection, Edge, Node, NodeChange, EdgeProps } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -28,17 +30,80 @@ import { cn } from '@/lib/utils';
 import type { FunctionNode as ScannedNode } from '@/lib/topologyTypes';
 import '@xyflow/react/dist/style.css';
 
-const nodeTypes = {
-    function: FunctionNode,
-    group: GroupNode,
-    'group-input': GroupInputNode,
-    'group-output': GroupOutputNode,
+// 高亮用的红色覆盖层：给被标记 dimmed 的节点在顶层盖一层不透明红，
+// 替代旧的半透明淡出，观察时更容易区分。
+export function DimNode({ data, children }: { data: Record<string, unknown>; children?: React.ReactNode }) {
+    const dimmed = data?.dimmed === true;
+    return (
+        <div className="relative" style={{ width: '100%', height: '100%' }}>
+            {children}
+            {dimmed && <div className="pointer-events-none absolute inset-0 z-50 rounded-xl bg-black/50" />}
+        </div>
+    );
+}
+
+function withDim<C extends React.ComponentType<any>>(Comp: C): C {
+    const Wrapped = (props: any) => (
+        <DimNode data={props.data}>
+            <Comp {...props} />
+        </DimNode>
+    );
+    (Wrapped as any).displayName = `Dim(${Comp.displayName ?? 'Node'})`;
+    return Wrapped as C;
+}
+
+const wrappedNodeTypes = {
+    function: withDim(FunctionNode),
+    group: withDim(GroupNode),
+    'group-input': withDim(GroupInputNode),
+    'group-output': withDim(GroupOutputNode),
+};
+
+const edgeTypes = {
+    'overlay-dim': OverlayDimEdge,
 };
 
 const defaultEdgeOptions = {
     type: 'smoothstep',
     style: { strokeWidth: 1.5 },
 };
+
+// 叠加式高亮边：底层用原路径（白/默认色），上层再描一条不透明红，
+// 让「被遮盖」的连线变成红色*盖在白色上面*而不是把白线替换掉。
+export function OverlayDimEdge({
+    id,
+    sourceX,
+    sourceY,
+    targetX,
+    targetY,
+    sourcePosition,
+    targetPosition,
+    style,
+    markerEnd,
+}: EdgeProps) {
+    const [path] = getSmoothStepPath({
+        sourceX,
+        sourceY,
+        sourcePosition,
+        targetX,
+        targetY,
+        targetPosition,
+        borderRadius: 8,
+    });
+    const baseStyle = { strokeWidth: 1.5, fill: 'none', stroke: 'var(--border, #b1b1b7)', ...style };
+    return (
+        <>
+            <BaseEdge id={`${id}-base`} path={path} style={baseStyle} markerEnd={markerEnd} />
+            <BaseEdge
+                id={`${id}-red`}
+                path={path}
+                style={{ strokeWidth: 1.5, stroke: 'rgba(0, 0, 0, 0.5)', fill: 'none' }}
+                interactionWidth={20}
+                className="react-flow__edge-overlay"
+            />
+        </>
+    );
+}
 
 export interface FlowApi {
     clearAll: () => void;
@@ -257,21 +322,25 @@ const edgeSeq = useRef(0);
     }, [renderedEdges, selectedIds, groupChildrenOfSelected]);
     const highlightedNodes = useMemo<Node[]>(() => {
         if (selectedIds.size === 0) return renderedNodes;
-        const dimStyle = { opacity: 0.6 };
         return renderedNodes.map((n) => {
             const keep = selectedIds.has(n.id) || neighboringIds.has(n.id);
             if (keep) return n;
-            return { ...n, style: { ...(n.style ?? {}), ...dimStyle } };
+            // 用红色覆盖层标记非相关节点（替代透明度）。
+            return { ...n, data: { ...n.data, dimmed: true } };
         });
     }, [renderedNodes, selectedIds, neighboringIds]);
     const highlightedEdges = useMemo<Edge[]>(() => {
         if (selectedIds.size === 0) return renderedEdges;
-        const dimStyle = { opacity: 0.6 };
         return renderedEdges.map((e) => {
             const relatedSource = selectedIds.has(e.source) || groupChildrenOfSelected.has(e.source);
             const relatedTarget = selectedIds.has(e.target) || groupChildrenOfSelected.has(e.target);
-            if (relatedSource || relatedTarget) return e;
-            return { ...e, style: { ...(e.style ?? {}), ...dimStyle } };
+            if (relatedSource || relatedTarget) {
+                // 关联连线 z-index 提到最上层（edge.zIndex，RF 内部排序），
+                // 保持原 strokeWidth 不变细。
+                return { ...e, zIndex: 1000, style: { strokeWidth: 1.5, ...(e.style ?? {}) } };
+            }
+            // 未点亮边：换用「红覆盖白」叠加边，而不是替换描边。
+            return { ...e, type: 'overlay-dim', style: { strokeWidth: 1.5, ...(e.style ?? {}) } };
         });
     }, [renderedEdges, selectedIds, groupChildrenOfSelected]);
     const focusTitle = focusTop
@@ -376,57 +445,55 @@ const edgeSeq = useRef(0);
 
     const autoLayout = useCallback(() => {
         setNodes((prev) => {
-            // Dagre 分层布局：只对【顶层节点】（不属于任何编组的节点）布局，
-            // 编组内部子节点保持相对编组的绝对偏移，跟着编组整体平移。
-            // 之前把全部实例一起丢给 dagre，导致编组内部节点也被当成独立节点
-            // 参与排序，整个图被撑乱。
-            const isTop = (n: Node) => (n.data as { parent?: string }).parent === undefined;
-            const topNodes = prev.filter(isTop);
-            const topIds = new Set(topNodes.map((n) => n.id));
+            // Dagre 分层布局。参与布局的节点集合跟随当前所在层级：
+            //   · 未进入编组（顶层）→ 布局所有不属于任何编组的节点；
+            //     编组内部子节点保持绝对偏移，跟着所在编组整体平移。
+            //   · 已进入某编组（focusTop）→ 布局该编组的直属成员（嵌套组视为
+            //     整体），其内部更深的节点跟随嵌套组平移。
+            const focusTop = focusStack[focusStack.length - 1] ?? null;
+            const inFocus = (n: Node): boolean => {
+                if (!focusTop) return (n.data as { parent?: string }).parent === undefined;
+                return (n.data as { parent?: string }).parent === focusTop;
+            };
+            const layoutNodes = prev.filter(inFocus);
+            const layoutIds = new Set(layoutNodes.map((n) => n.id));
             const g = new dagre.graphlib.Graph();
             g.setGraph({ rankdir: 'LR', nodesep: 40, ranksep: 80, marginx: 20, marginy: 20 });
             g.setDefaultEdgeLabel(() => ({}));
-            for (const n of topNodes) {
+            for (const n of layoutNodes) {
                 g.setNode(n.id, { width: n.measured?.width ?? 300, height: n.measured?.height ?? 200 });
             }
             for (const e of edges) {
-                if (topIds.has(e.source) && topIds.has(e.target)) g.setEdge(e.source, e.target);
+                if (layoutIds.has(e.source) && layoutIds.has(e.target)) g.setEdge(e.source, e.target);
+            }
+            // 边界节点（bnd-input/bnd-output）也参与自动布局：连同它们的合成边
+            // 一起交给 dagre，位置随成员布局自然落在组的两侧。
+            const bndNodes = syntheticNodes;
+            for (const bn of bndNodes) {
+                const w = bn.measured?.width ?? bn.width ?? 168;
+                const h = bn.measured?.height ?? bn.height ?? (36 + (bn.data as { items?: string[] }).items?.length! * 30);
+                g.setNode(bn.id, { width: w, height: h });
+            }
+            for (const se of syntheticEdges) {
+                if (g.hasNode(se.source) && g.hasNode(se.target)) g.setEdge(se.source, se.target);
             }
             dagre.layout(g);
-            // 边界节点（bnd-input/bnd-output）不参与 dagre；主图布局后按组成员边界摆放。
-            const bndNodes = syntheticNodes;
             if (bndNodes.length) {
                 const newBndPos: Record<string, { x: number; y: number }> = {};
-                const members = prev.filter(isTop);
-                if (members.length) {
-                    let minX = Infinity;
-                    let minY = Infinity;
-                    let maxX = -Infinity;
-                    for (const n of members) {
-                        const w = n.measured?.width ?? 300;
-                        const h = n.measured?.height ?? 200;
-                        let px = n.position.x + w / 2;
-                        let py = n.position.y + h / 2;
-                        const d = g.node(n.id);
-                        if (d) { px = d.x; py = d.y; }
-                        minX = Math.min(minX, px - w / 2);
-                        minY = Math.min(minY, py - h / 2);
-                        maxX = Math.max(maxX, px + w / 2);
-                    }
-                    for (const bn of bndNodes) {
-                        if (bn.id === 'bnd-input') {
-                            newBndPos[bn.id] = { x: minX - 220, y: minY };
-                        } else if (bn.id === 'bnd-output') {
-                            newBndPos[bn.id] = { x: maxX + 40, y: minY };
-                        }
+                for (const bn of bndNodes) {
+                    const d = g.node(bn.id);
+                    if (d) {
+                        const w = bn.measured?.width ?? bn.width ?? 168;
+                        const h = bn.measured?.height ?? bn.height ?? 100;
+                        newBndPos[bn.id] = { x: d.x - w / 2, y: d.y - h / 2 };
                     }
                 }
                 if (Object.keys(newBndPos).length) setBoundaryPos(newBndPos);
             }
-            // dagre 对同 rank 的排序不稳定，按节点名重排同纵列（相同 x）的 y，
-            // 让 Case1…Case6 从上到下，而不是随 dagre 乱序。
+            // dagre 对同 rank 排序不稳定，按节点名重排同纵列（相同 x）的 y，
+            // 让 Case1…Case6 等从上到下，而不是随 dagre 乱序。
             const byCol = new Map<number, Array<{ id: string; name: string; y: number }>>();
-            for (const n of topNodes) {
+            for (const n of layoutNodes) {
                 const d = g.node(n.id);
                 if (!d) continue;
                 const col = Math.round(d.x);
@@ -449,16 +516,16 @@ const edgeSeq = useRef(0);
                     if (d) d.y = ySorted[i];
                 });
             }
-            // 顶层节点：闭 dagre 新位置；同时记录每个组节点移动量，用于平移组内子节点。
-            const topNew = new Map<string, { oldCx: number; oldCy: number; newCx: number; newCy: number; w: number; h: number }>();
+            // 记录每个布局节点的新位置与旧位置，用于平移更深的子节点。
+            const layoutNew = new Map<string, { oldCx: number; oldCy: number; newCx: number; newCy: number; w: number; h: number }>();
             const oldPos = new Map(prev.map((n) => [n.id, n.position]));
-            for (const n of topNodes) {
+            for (const n of layoutNodes) {
                 const d = g.node(n.id);
                 if (!d) continue;
                 const w = n.measured?.width ?? 300;
                 const h = n.measured?.height ?? 200;
                 const old = oldPos.get(n.id) ?? { x: 0, y: 0 };
-                topNew.set(n.id, {
+                layoutNew.set(n.id, {
                     oldCx: old.x + w / 2,
                     oldCy: old.y + h / 2,
                     newCx: d.x,
@@ -469,20 +536,19 @@ const edgeSeq = useRef(0);
             }
             return prev.map((n) => {
                 const parentId = (n.data as { parent?: string }).parent;
-                if (parentId && topNew.has(parentId)) {
-                    // 组内子节点：跟随组节点整体平移（绝对坐标）。
-                    const t = topNew.get(parentId)!;
+                if (parentId && layoutNew.has(parentId)) {
+                    const t = layoutNew.get(parentId)!;
                     const dx = t.newCx - t.oldCx;
                     const dy = t.newCy - t.oldCy;
                     return { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } };
                 }
-                const t = topNew.get(n.id);
+                const t = layoutNew.get(n.id);
                 if (t) return { ...n, position: { x: t.newCx - t.w / 2, y: t.newCy - t.h / 2 } };
                 return n;
             });
         });
         window.setTimeout(() => void fitView({ padding: 0.1, duration: 300, maxZoom: 1.1 }), 50);
-    }, [focusIds, edges, fitView, syntheticNodes]);
+    }, [focusStack, edges, fitView, syntheticNodes]);
 
     const clearAll = useCallback(() => {
         setNodes([]);
@@ -891,14 +957,28 @@ const edgeSeq = useRef(0);
 
     return (
         <>
+            <div
+                className="absolute inset-0"
+                onPointerDown={(e) => {
+                    // 触屏/鼠标点击空白（pane 或背景点阵，且不在节点上）→ 取消所有选中。
+                    const t = e.target as HTMLElement;
+                    const onNode = t.closest('.react-flow__node');
+                    const onPane = t.closest('.react-flow__pane');
+                    if (!onNode && onPane) {
+                        setNodes((prev) => prev.map((n) => (n.selected ? { ...n, selected: false } : n)));
+                    }
+                }}
+            >
             <ReactFlow
                 className="cursor-grab active:cursor-grabbing"
                 nodes={highlightedNodes}
                 edges={highlightedEdges}
-                nodeTypes={nodeTypes}
+                nodeTypes={wrappedNodeTypes}
+                edgeTypes={edgeTypes}
                 onNodesChange={onNodesChange}
                 onConnect={onConnect}
                 onNodeDoubleClick={onNodeDoubleClick}
+                onPaneClick={() => setNodes((prev) => prev.map((n) => (n.selected ? { ...n, selected: false } : n)))}
                 onEdgeClick={(_, edge) => setEdges((prev) => prev.filter((e) => e.id !== edge.id))}
                 onMoveEnd={(_, vp) => setZoom(vp.zoom)}
                 defaultEdgeOptions={defaultEdgeOptions}
@@ -934,6 +1014,7 @@ const edgeSeq = useRef(0);
                     </div>
                 )}
             </ReactFlow>
+            </div>
             {/* 进入编组后左上角的「返回上级」面包屑 */}
             {focusStack.length > 0 && (
                 <div className="absolute left-4 top-4 z-20 flex items-center gap-2 rounded-lg border border-border bg-card px-2 py-1 text-xs shadow-md">

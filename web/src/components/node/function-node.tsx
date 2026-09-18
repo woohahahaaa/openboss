@@ -173,7 +173,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
         <Card
             className={cn(
                 'w-[300px] overflow-visible gap-0 py-0',
-                selected ? 'ring-2 ring-ring/60' : 'ring-1 ring-border/60',
+                selected ? 'ring-4 ring-ring/70' : 'ring-1 ring-border/60',
             )}
         >
             <CardHeader className="gap-0 rounded-t-xl bg-muted/50 px-3 py-2">
