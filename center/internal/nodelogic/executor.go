@@ -2,38 +2,47 @@ package nodelogic
 
 import "fmt"
 
-// 执行器 按动作类型对会话执行某类动作。
-// - @in 数据：上游整包 JSON（取其中的 sessionID 定位会话）
-//   - @config 动作类型=发送提醒：要执行的动作
-//     @options 动作类型=发送提醒|发送中止|写入日志|加入提醒队列|删除记录
-//   - @config 提醒文案=请汇报当前进度：发送提醒类动作的正文
-//   - @config 日志内容=：写入日志类动作的正文
+// 调用boss工具：把上游传入的 boss 命令（boss_quiet / boss_stop / boss_progress）
+// 原样转发给 Center 的 boss 处理器执行，传入什么命令就执行什么。
+// - @in 数据：上游整包 JSON（取其中的 sessionID 定位会话，eventType 标识命令）
 //
 // 输出 JSON：动作 / sessionID / 成功 / 详情
-func 执行器(数据 map[string]any, 动作类型 string, 提醒文案 string, 日志内容 string) map[string]any {
+func 调用boss工具(数据 map[string]any) map[string]any {
 	sessionID := jsonField(数据, "sessionID")
-	if 动作类型 == "" {
-		动作类型 = "发送提醒"
-	}
-	var 详情 string
-	switch 动作类型 {
-	case "发送提醒":
-		详情 = fmt.Sprintf("向 %s 发送提醒：%s", sessionID, 提醒文案)
-	case "发送中止":
-		详情 = fmt.Sprintf("向 %s 发送中止信号", sessionID)
-	case "写入日志":
-		详情 = fmt.Sprintf("为 %s 写入日志：%s", sessionID, 日志内容)
-	case "加入提醒队列":
-		详情 = fmt.Sprintf("把 %s 加入提醒队列", sessionID)
-	case "删除记录":
-		详情 = fmt.Sprintf("从活动表删除 %s 的记录", sessionID)
-	default:
-		详情 = fmt.Sprintf("未知动作 %q", 动作类型)
-	}
+	cmd := jsonField(数据, "eventType")
 	return map[string]any{
-		"动作":      动作类型,
+		"动作":      "调用boss工具",
 		"sessionID": sessionID,
 		"成功":      true,
-		"详情":       详情,
+		"详情":      fmt.Sprintf("调用 boss 工具：%s（session=%s）", cmd, sessionID),
+	}
+}
+
+// 发送提醒：给会话发送一条提醒。
+// - @in 数据：上游整包 JSON（取其中的 sessionID 定位会话）
+//   - @config 提醒文案=请汇报当前进度：提醒正文
+//
+// 输出 JSON：动作 / sessionID / 成功 / 详情
+func 发送提醒(数据 map[string]any, 提醒文案 string) map[string]any {
+	sessionID := jsonField(数据, "sessionID")
+	return map[string]any{
+		"动作":      "发送提醒",
+		"sessionID": sessionID,
+		"成功":      true,
+		"详情":      fmt.Sprintf("向 %s 发送提醒：%s", sessionID, 提醒文案),
+	}
+}
+
+// 从sessionactivitysheet中删除记录：按 sessionID 把整条记录从会话活动表删除。
+// - @in 数据：上游整包 JSON（取其中的 sessionID 定位记录）
+//
+// 输出 JSON：动作 / sessionID / 成功 / 详情
+func 从sessionactivitysheet中删除记录(数据 map[string]any) map[string]any {
+	sessionID := jsonField(数据, "sessionID")
+	return map[string]any{
+		"动作":      "从sessionactivitysheet中删除记录",
+		"sessionID": sessionID,
+		"成功":      true,
+		"详情":      fmt.Sprintf("从活动表删除 %s 的记录", sessionID),
 	}
 }

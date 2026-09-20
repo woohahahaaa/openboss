@@ -9,7 +9,7 @@ import (
 // 会话活动表 按整包数据里的 sessionID 定位记录、可读可写。
 // - @in 数据：上游整包 JSON（取其中的 sessionID 定位记录）
 //   - @config 写入字段=：要改写的字段，分号可写多列；留空 = 只读查询
-//     @options 写入字段=State|LastValidAt|LastActivityAgo|StoppedAt|SickAt|ReminderedCount|LastRemindedAt|LastQueryStatus|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressAnchorAt|ProgressSkipped
+//     @options 写入字段=State|状态颜色|LastValidAt|LastActivityAgo|StoppedAt|SickAt|ReminderedCount|LastRemindedAt|LastQueryStatus|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressAnchorAt|ProgressSkipped
 //   - @config 新值=：写入后的值，与写入字段按位置成对；now = 当前时间
 //
 // 输出 JSON：sessionID / State / 状态颜色 / 写入字段 / 新值 / 记录

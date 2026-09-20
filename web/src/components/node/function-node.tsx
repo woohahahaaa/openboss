@@ -172,6 +172,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
         p.role === 'config' || (p.role !== 'in' && p.hasDefault);
     const inputs = (node.params ?? []).filter(isInput);
     const configs = (node.params ?? []).filter(isConfig);
+    const visibleConfigs = configs;
     // 会话活动表：显式读/写模式。未存的旧数据按「写入字段是否为空」推断。
     const isSheet = node.name === '会话活动表';
     const sheetMode: 'read' | 'write' | null =
@@ -191,14 +192,6 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
         const values = (data.values?.['新值'] ?? '').split(';').map((s) => s.trim());
         return fields.map((field, i) => ({ field, value: values[i] ?? '' }));
     }, [isSheet, sheetMode, data.values]);
-    // 状态色块预览：写模式用「新值」里 State 对应位置的状态名，读模式用首个读取字段。
-    // 与 datatable.go statusColor 语义一致（green/orange/red/gray），系统迁移前在前端映射。
-    const stateColorMap: Record<string, string> = {
-        green: '#27b46e',
-        orange: '#d9822b',
-        red: '#d64545',
-        gray: 'var(--muted-foreground)',
-    };
     // 字段名候选：来自后端 @options 声明的可写字段（写入字段 param 的 enum）。
     const sheetFieldOptions =
         configs.find((p) => p.name === '写入字段')?.enum ?? [];
@@ -228,26 +221,8 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
         if (m === sheetMode) return;
         data.onSetSheetMode?.(m);
     };
-// 状态色预览语义：写模式预览「写入后记录的状态色」；读模式预览「读取到的
-    // State 的状态色」。读模式只取「读取字段」里的 State。
-    const sheetState =
-        sheetMode === 'write' || sheetMode === null
-            ? sheetRows.find((r) => r.field === 'State')?.value ?? sheetRows[0]?.value ?? ''
-            : (sheetRows.find((r) => r.field === 'State')?.field ?? '');
-    const grayState = ['', 'error', 'deleted', 'archived', 'stuck', 'idle', 'error', 'deleted'];
-    // 读模式没选 State 字段、写模式没有 State 值时，色块行没有意义 → 隐藏。
-    const sheetColor =
-        sheetMode === null || sheetState === ''
-            ? null
-            : sheetState === 'running' || sheetState === 'subsession_running'
-              ? stateColorMap.green
-              : sheetState === 'stopped' || sheetState === 'remind_failed' || sheetState === 'remind_exhausted'
-                ? stateColorMap.orange
-                : sheetState === 'sick' || sheetState === 'reminding'
-                  ? stateColorMap.red
-                  : grayState.includes(sheetState)
-                    ? stateColorMap.gray
-                    : stateColorMap.gray;
+// 状态颜色不做特殊预览：它就是表里的普通字段（写入字段/读取字段的一行），
+    // 与 State、LastRemindedAt 等同等待遇，需要时作为「状态颜色」字段读写即可。
     // 输入端 handle 在「输入」区块里逐行内嵌；这里不再单独渲染，避免重复。
     return (
         <Card
@@ -316,18 +291,6 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                 {sheetMode === 'read' && (
                     <section className="border-y border-border bg-sky-500/5 px-3 py-1.5 text-[10px] text-muted-foreground">
                         读取模式：按选中的字段名查询该字段值，不写数据库。
-                    </section>
-                )}
-                {sheetColor && (
-                    <section className="flex items-center gap-1.5 border-y border-border bg-muted/30 px-3 py-1 text-[10px] text-muted-foreground">
-                        <span
-                            className="inline-block size-2.5 rounded-sm"
-                            style={{ background: sheetColor }}
-                            title={sheetState ? `状态：${sheetState}` : '状态：未知'}
-                        />
-                        <span className="truncate">
-                            {sheetMode === 'write' ? `写入为 ${sheetState || '(空)'} 的状态色` : `读取 ${sheetState || '(未选 State)'} 的字段`}
-                        </span>
                     </section>
                 )}
                 {isSheet && (
@@ -401,12 +364,12 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         )}
                     </section>
                 )}
-                {!isSheet && configs.length > 0 && (
+                {!isSheet && visibleConfigs.length > 0 && (
                     <section className="border-y border-border bg-muted/40 py-1.5">
                         <div className="px-3 pb-1 text-[10px] uppercase tracking-wider text-muted-foreground">
                             配置
                         </div>
-                        {configs.map((p) => (
+                        {visibleConfigs.map((p) => (
                             <div
                                 key={p.name}
                                 className="flex items-center gap-1.5 px-2 py-px text-xs"
