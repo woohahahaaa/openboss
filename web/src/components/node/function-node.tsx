@@ -5,6 +5,7 @@
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import type { Node } from '@xyflow/react';
+import { useMemo } from 'react';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
@@ -19,6 +20,9 @@ export interface FunctionNodeData {
     routeHandles?: string[];
     onConfigChange: (param: string, value: string) => void;
     onRemove: () => void;
+    /** 会话活动表专用：读取 / 写入 显式模式（写入字段留空 = 后端只读）。 */
+    sheetMode?: 'read' | 'write';
+    onSetSheetMode?: (mode: 'read' | 'write') => void;
 }
 
 // data 需要 RF 的 Record<string, unknown> 约束（v12 节点数据类型约束）。
@@ -54,8 +58,8 @@ function PortRow({ param }: { param: ParamInfo }) {
     return (
         <div className="relative flex h-5 items-center gap-2 px-3 text-[11px]">
             <PortHandle type="target" id={`in:${param.name}`} />
-            <span className="shrink-0 font-mono">{param.name}</span>
-            {typeLabel && <span className="truncate text-[10px] text-muted-foreground/60">{typeLabel}</span>}
+            <span className="min-w-0 shrink truncate font-mono" title={param.name}>{param.name}</span>
+            {typeLabel && <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{typeLabel}</span>}
         </div>
     );
 }
@@ -168,6 +172,82 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
         p.role === 'config' || (p.role !== 'in' && p.hasDefault);
     const inputs = (node.params ?? []).filter(isInput);
     const configs = (node.params ?? []).filter(isConfig);
+    // 会话活动表：显式读/写模式。未存的旧数据按「写入字段是否为空」推断。
+    const isSheet = node.name === '会话活动表';
+    const sheetMode: 'read' | 'write' | null =
+        isSheet ? (data.sheetMode ?? ((data.values?.['读取字段'] ?? '').trim() ? 'read' : (data.values?.['写入字段'] ?? '').trim() ? 'write' : 'read')) : null;
+    // 逐字段编辑：读模式用「读取字段」（分号），写模式用「写入字段+新值」（分号按位对应）。
+    const parseFieldList = (raw: string | undefined): string[] =>
+        (raw ?? '').split(';').map((s) => s.trim()).filter(Boolean);
+    const sheetRows = useMemo(() => {
+        if (!isSheet) return [];
+        // 读模式：字段行源为「读取字段」；写模式：字段行源为「写入字段」。
+        // 切换模式只改 UI 展示与读写目标键，字段行原样保留。
+        if (sheetMode === 'read') {
+            const fields = parseFieldList(data.values?.['读取字段']);
+            return fields.map((field) => ({ field, value: '' }));
+        }
+        const fields = parseFieldList(data.values?.['写入字段']);
+        const values = (data.values?.['新值'] ?? '').split(';').map((s) => s.trim());
+        return fields.map((field, i) => ({ field, value: values[i] ?? '' }));
+    }, [isSheet, sheetMode, data.values]);
+    // 状态色块预览：写模式用「新值」里 State 对应位置的状态名，读模式用首个读取字段。
+    // 与 datatable.go statusColor 语义一致（green/orange/red/gray），系统迁移前在前端映射。
+    const stateColorMap: Record<string, string> = {
+        green: '#27b46e',
+        orange: '#d9822b',
+        red: '#d64545',
+        gray: 'var(--muted-foreground)',
+    };
+    // 字段名候选：来自后端 @options 声明的可写字段（写入字段 param 的 enum）。
+    const sheetFieldOptions =
+        configs.find((p) => p.name === '写入字段')?.enum ?? [];
+    // 行编辑（写模式回写 写入字段/新值，读模式回写 读取字段）。
+    const persistSheetRows = (rows: Array<{ field: string; value: string }>) => {
+        if (sheetMode === 'read') {
+            data.onConfigChange('读取字段', rows.map((r) => r.field).join(';'));
+        } else {
+            data.onConfigChange('写入字段', rows.map((r) => r.field).join(';'));
+            data.onConfigChange('新值', rows.map((r) => r.value).join(';'));
+        }
+    };
+    const updateSheetRow = (i: number, patch: { field?: string; value?: string }) => {
+        const next = sheetRows.map((r, j) => (j === i ? { ...r, ...patch } : r));
+        persistSheetRows(next);
+    };
+    const addSheetRow = () => {
+        // 新增行预选第一个可用字段，避免空字段行被 parseFieldList 过滤后"点了没反应"。
+        const def = sheetFieldOptions[0] ?? 'State';
+        persistSheetRows([...sheetRows, { field: def, value: '' }]);
+    };
+    const removeSheetRow = (i: number) => {
+        persistSheetRows(sheetRows.filter((_, j) => j !== i));
+    };
+    // 切换读取/写入：读写共用同一份字段行，切换只改模式不改数据（行数、字段、值全保留）。
+    const switchSheetMode = (m: 'read' | 'write') => {
+        if (m === sheetMode) return;
+        data.onSetSheetMode?.(m);
+    };
+// 状态色预览语义：写模式预览「写入后记录的状态色」；读模式预览「读取到的
+    // State 的状态色」。读模式只取「读取字段」里的 State。
+    const sheetState =
+        sheetMode === 'write' || sheetMode === null
+            ? sheetRows.find((r) => r.field === 'State')?.value ?? sheetRows[0]?.value ?? ''
+            : (sheetRows.find((r) => r.field === 'State')?.field ?? '');
+    const grayState = ['', 'error', 'deleted', 'archived', 'stuck', 'idle', 'error', 'deleted'];
+    // 读模式没选 State 字段、写模式没有 State 值时，色块行没有意义 → 隐藏。
+    const sheetColor =
+        sheetMode === null || sheetState === ''
+            ? null
+            : sheetState === 'running' || sheetState === 'subsession_running'
+              ? stateColorMap.green
+              : sheetState === 'stopped' || sheetState === 'remind_failed' || sheetState === 'remind_exhausted'
+                ? stateColorMap.orange
+                : sheetState === 'sick' || sheetState === 'reminding'
+                  ? stateColorMap.red
+                  : grayState.includes(sheetState)
+                    ? stateColorMap.gray
+                    : stateColorMap.gray;
     // 输入端 handle 在「输入」区块里逐行内嵌；这里不再单独渲染，避免重复。
     return (
         <Card
@@ -176,21 +256,51 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                 selected ? 'ring-4 ring-ring/70' : 'ring-1 ring-border/60',
             )}
         >
-            <CardHeader className="gap-0 rounded-t-xl bg-muted/50 px-3 py-2">
-                <div className="flex items-center gap-2">
+            <CardHeader className="grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl bg-muted/50 px-3 py-2">
+                <div className="flex min-w-0 items-center gap-2">
                     <span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full bg-primary" />
-                    <CardTitle className="flex-1 truncate font-mono text-sm" title={node.description}>
+                    <CardTitle className="min-w-0 flex-1 truncate font-mono text-sm" title={node.description}>
                         {node.name}
                     </CardTitle>
                     <button
                         type="button"
                         onClick={data.onRemove}
-                        className="text-muted-foreground transition-colors hover:text-foreground nodrag"
+                        className="ml-auto shrink-0 text-muted-foreground transition-colors hover:text-foreground nodrag"
                         aria-label="移除节点"
                     >
                         <X className="size-3.5" />
                     </button>
                 </div>
+                {sheetMode && (
+                    <div className="mt-1.5 flex items-center gap-1.5">
+                        <div
+                            className="flex items-center overflow-hidden rounded-md border border-border text-[11px]"
+                            role="group"
+                            aria-label="会话活动表模式"
+                        >
+                            {(['read', 'write'] as const).map((m) => (
+                                <button
+                                    key={m}
+                                    type="button"
+                                    onClick={() => switchSheetMode(m)}
+                                    className={cn(
+                                        'px-2 py-0.5 font-mono transition-colors nodrag',
+                                        sheetMode === m
+                                            ? m === 'read'
+                                                ? 'bg-sky-500/25 text-sky-600'
+                                                : 'bg-amber-500/25 text-amber-600'
+                                            : 'text-muted-foreground hover:bg-muted',
+                                    )}
+                                >
+                                    {m === 'read' ? '读取' : '写入'}
+                                </button>
+                            ))}
+                        </div>
+                        <span className="truncate text-[10px] text-muted-foreground/70">
+                            {sheetMode === 'read' ? '逐字段读取' : '逐字段写入'}
+                        </span>
+                    </div>
+                )}
             </CardHeader>
             <CardContent className="flex flex-col p-0 pt-0">
                 {inputs.length > 0 && (
@@ -203,7 +313,95 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         ))}
                     </section>
                 )}
-                {configs.length > 0 && (
+                {sheetMode === 'read' && (
+                    <section className="border-y border-border bg-sky-500/5 px-3 py-1.5 text-[10px] text-muted-foreground">
+                        读取模式：按选中的字段名查询该字段值，不写数据库。
+                    </section>
+                )}
+                {sheetColor && (
+                    <section className="flex items-center gap-1.5 border-y border-border bg-muted/30 px-3 py-1 text-[10px] text-muted-foreground">
+                        <span
+                            className="inline-block size-2.5 rounded-sm"
+                            style={{ background: sheetColor }}
+                            title={sheetState ? `状态：${sheetState}` : '状态：未知'}
+                        />
+                        <span className="truncate">
+                            {sheetMode === 'write' ? `写入为 ${sheetState || '(空)'} 的状态色` : `读取 ${sheetState || '(未选 State)'} 的字段`}
+                        </span>
+                    </section>
+                )}
+                {isSheet && (
+                    <section className="border-y border-border bg-muted/40 py-1.5">
+                        <div className="flex items-center justify-between px-3 pb-1">
+                            <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                                {sheetMode === 'read' ? '读取字段' : '写入字段与值'}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={addSheetRow}
+                                className="rounded px-1 text-[11px] text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary nodrag"
+                                title="添加一行字段"
+                            >
+                                ＋ 添加
+                            </button>
+                        </div>
+                        {sheetRows.length === 0 ? (
+                            <div className="px-3 pb-1 text-[10px] text-muted-foreground/50">
+                                {sheetMode === 'read' ? '选择要读取的字段，每行一个输出' : '选择要写入的字段并填值'}
+                            </div>
+                        ) : (
+                            sheetRows.map((row, i) => (
+                                <div key={`${row.field}-${i}`} className="relative flex items-center gap-1.5 px-2 py-px text-xs">
+                                    <select
+                                        value={row.field}
+                                        onChange={(e) => updateSheetRow(i, { field: e.target.value })}
+                                        className="h-6 min-w-0 flex-1 rounded border border-input bg-transparent px-1 font-mono text-[10px] outline-none nodrag"
+                                    >
+                                        <option value="">(字段)</option>
+                                        {sheetFieldOptions.map((opt) => (
+                                            <option key={opt} value={opt}>
+                                                {opt}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    {/* 读取模式：行首输出 handle（对应这个字段的读取值）；写入模式：右侧值输入 */}
+                                    {sheetMode === 'read' ? (
+                                        <>
+                                            <span className="truncate text-[10px] text-muted-foreground/70">读取值</span>
+                                            <button
+                                                type="button"
+                                                onClick={() => removeSheetRow(i)}
+                                                className="shrink-0 rounded px-1 text-muted-foreground transition-colors hover:text-destructive"
+                                                aria-label="删除字段行"
+                                            >
+                                                ×
+                                            </button>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Input
+                                                className="h-6 min-w-0 flex-1 text-[10px] nodrag"
+                                                type="text"
+                                                placeholder="值"
+                                                value={row.value}
+                                                onChange={(e) => updateSheetRow(i, { value: e.target.value })}
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => removeSheetRow(i)}
+                                                className="shrink-0 rounded px-1 text-muted-foreground transition-colors hover:text-destructive"
+                                                aria-label="删除字段行"
+                                            >
+                                                ×
+                                            </button>
+                                        </>
+                                    )}
+                                </div>
+                            ))
+                        )}
+                    </section>
+                )}
+                {!isSheet && configs.length > 0 && (
                     <section className="border-y border-border bg-muted/40 py-1.5">
                         <div className="px-3 pb-1 text-[10px] uppercase tracking-wider text-muted-foreground">
                             配置
@@ -234,21 +432,42 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                             node.outs.map((o) => (
                                 <div key={o.name} className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                     <PortHandle type="source" id={`out:${o.name}`} />
-                                    <span className="shrink-0 font-mono">{o.name}</span>
+                                    <span className="min-w-0 truncate font-mono" title={o.name}>{o.name}</span>
                                 </div>
                             ))
                         ) : data.routeHandles && data.routeHandles.length > 0 ? (
                             data.routeHandles.map((name) => (
                                 <div key={name} className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                     <PortHandle type="source" id={`out:${name}`} />
-                                    <span className="shrink-0 font-mono">{name}</span>
+                                    <span className="min-w-0 truncate font-mono" title={name}>{name}</span>
                                 </div>
                             ))
+                        ) : sheetMode === 'read' ? (
+                            sheetRows.length > 0 ? (
+                                sheetRows.map((r) => (
+                                    <div key={`read-${r.field}`} className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
+                                        <PortHandle type="source" id={`out:${r.field || '_'}`} />
+                                        <span className="min-w-0 truncate font-mono" title={r.field || '(未选字段)'}>{r.field || '(未选字段)'}</span>
+                                        <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">读取值</span>
+                                    </div>
+                                ))
+                            ) : (
+                                <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
+                                    <PortHandle type="source" id="out" />
+                                    <span className="shrink-0 font-mono">读取值</span>
+                                </div>
+                            )
+                        ) : sheetMode === 'write' ? (
+                            <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
+                                <PortHandle type="source" id="out" />
+                                <span className="min-w-0 truncate font-mono" title="写入成功与否">写入成功与否</span>
+                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">success / fail</span>
+                            </div>
                         ) : (
                             <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                 <PortHandle type="source" id="out" />
-                                <span className="shrink-0 font-mono">result</span>
-                                <span className="truncate text-[10px] text-muted-foreground/60">{node.returnType}</span>
+                                <span className="min-w-0 truncate font-mono" title="result">result</span>
+                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{node.returnType}</span>
                             </div>
                         )}
                     </section>

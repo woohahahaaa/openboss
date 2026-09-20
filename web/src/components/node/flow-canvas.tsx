@@ -21,10 +21,10 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { AppIcon } from '@/components/node/AppIcon';
 import { FunctionNode, type FunctionFlowNode } from '@/components/node/function-node';
 import type { FunctionNodeData } from '@/components/node/function-node';
-import { GroupNode, type GroupData, type GroupFlowNode } from '@/components/node/group';
-import { GroupInputNode, GroupOutputNode, type GroupBoundaryData } from '@/components/node/groupBoundary';
+import { GroupNode, type GroupData, type GroupFlowNode, type GroupSlot } from '@/components/node/group';
+import { GroupInputNode, GroupOutputNode, type PortNodeData } from '@/components/node/groupBoundary';
 import { AddNodeMenu } from '@/components/node/add-node-menu';
-import { buildDefaultGraph } from '@/components/node/layout';
+import { buildDefaultGraph, LAYOUT_VERSION } from '@/components/node/layout';
 import dagre from '@dagrejs/dagre';
 import { cn } from '@/lib/utils';
 import type { FunctionNode as ScannedNode } from '@/lib/topologyTypes';
@@ -122,21 +122,149 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
     const [nodes, setNodes] = useState<Node[]>([]);
     const [edges, setEdges] = useState<Edge[]>([]);
     const [zoom, setZoom] = useState(1);
-    const [boundaryPos, setBoundaryPos] = useState<Record<string, { x: number; y: number }>>({});
     const [addMenu, setAddMenu] = useState<
         { mode: 'corner' | 'cursor'; x: number; y: number; right?: number; bottom?: number } | null
     >(null);
     const addButtonRef = useRef<HTMLButtonElement | null>(null);
 const edgeSeq = useRef(0);
     const groupSeq = useRef(0);
+    const portSeq = useRef(0);
     // 画布状态持久化：节点位置 / 配置 / 连线存到 localStorage，刷新后恢复。
-    const FLOW_KEY = 'wogo.topology.flow';
+    const FLOW_KEY = 'wogo.topology.flow.v4';
+    // 当前画布的布局版本：铺默认图时打戳；恢复存档时校验。
+    const layoutVRef = useRef(0);
+    // 撤回/重做（hapiy 拓扑同款）：双栈存纯数据快照（JSON 序列化后无函数回调）。
+    // 用 ref 始终指向最新 nodes/edges —— ReactFlow 节点组件被 memo 后会持有旧回调
+    // 闭包，若 snapshot 读 useCallback 闭包里的 state，会抓到旧值（改动前等内容）。
+    const nodesRef = useRef(nodes);
+    nodesRef.current = nodes;
+    const edgesRef = useRef(edges);
+    edgesRef.current = edges;
+    const MAX_HISTORY = 100;
+    const historyRef = useRef<Array<{ nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> }>>([]);
+    const redoRef = useRef<Array<{ nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> }>>([]);
+    const [historyState, setHistoryState] = useState({ undo: 0, redo: 0 });
+    const syncHistory = () => {
+        setHistoryState({ undo: historyRef.current.length, redo: redoRef.current.length });
+    };
+    // 纯数据快照：JSON 序列化天然剥离 data 里的函数回调（onConfigChange 等）。
+    // 读 ref 而非闭包 state，避免 memo 节点持旧回调导致快照内容是旧画布。
+    const snapshotNow = () => {
+        return JSON.parse(
+            JSON.stringify({
+                nodes: nodesRef.current.map((n) => ({ id: n.id, type: n.type, position: n.position, data: n.data })),
+                edges: edgesRef.current.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle, targetHandle: e.targetHandle })),
+            }),
+        ) as { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> };
+    };
+    const commitHistory = () => {
+        historyRef.current.push(snapshotNow());
+        if (historyRef.current.length > MAX_HISTORY) historyRef.current.shift();
+        redoRef.current = [];
+        syncHistory();
+    };
+    // 快照恢复：节点重建回调（与存档恢复同一套逻辑，集中成 hydrateNodes）。
+    // 注意：回调函数在运行时才被调用，闭包可引用后声明的操作函数，故用普通函数。
+    const hydrateNodes = (snap: { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> }) => {
+        layoutVRef.current = LAYOUT_VERSION;
+        const rebuilt = snap.nodes.map((n) => {
+            const d = (n.data ?? {}) as Record<string, unknown>;
+            if (n.type === 'function') {
+                const node = d.node as ScannedNode | undefined;
+                const fid = n.id as string;
+                return {
+                    ...n,
+                    zIndex: 2,
+                    data: {
+                        ...d,
+                        node,
+                        values: (d.values ?? {}) as Record<string, string>,
+                        onConfigChange: (param: string, value: string) => setConfig(fid, param, value),
+                        onRemove: () => removeNode(fid),
+                        onSetSheetMode: (mode: 'read' | 'write') => setSheetMode(fid, mode),
+                    },
+                };
+            }
+            if (n.type === 'group') {
+                return {
+                    ...n,
+                    zIndex: 1,
+                    data: {
+                        ...d,
+                        onUngroup: (gId: string) => ungroupById(gId),
+                        onRename: (gId: string, title: string) => renameGroup(gId, title),
+                    },
+                };
+            }
+            if (n.type === 'group-input' || n.type === 'group-output') {
+                const pd = d as unknown as PortNodeData;
+                const pid = n.id as string;
+                return {
+                    ...n,
+                    zIndex: 1,
+                    data: {
+                        ...pd,
+                        onRemove: () => removePort(pd.portOf, pd.dir, pid),
+                        onRename: (label: string) => renamePort(pd.portOf, pd.dir, pid, label),
+                    },
+                };
+            }
+            return n;
+        });
+        return rebuilt as Node[];
+    };
+    const handleUndo = () => {
+        const cur = snapshotNow();
+        const before = historyRef.current.pop();
+        if (!before) return;
+        redoRef.current.push(cur);
+        setFocusStack([]);
+        setNodes(hydrateNodes(before));
+        setEdges(before.edges as Edge[]);
+        syncHistory();
+    };
+    const handleRedo = () => {
+        const cur = snapshotNow();
+        const next = redoRef.current.pop();
+        if (!next) return;
+        historyRef.current.push(cur);
+        setFocusStack([]);
+        setNodes(hydrateNodes(next));
+        setEdges(next.edges as Edge[]);
+        syncHistory();
+    };
+    // Ctrl/⌘+Z 撤回，Ctrl/⌘+Shift+Z 或 Ctrl/⌘+Y 重做（输入框内不触发）。
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            const el = e.target as HTMLElement | null;
+            const inEditable = !!el && !!el.closest('input, textarea, select, [contenteditable="true"]');
+            const mod = e.ctrlKey || e.metaKey;
+            const key = e.key.toLowerCase();
+            if (!mod) return;
+            if (key === 'z') {
+                if (inEditable) return;
+                e.preventDefault();
+                if (e.shiftKey) handleRedo();
+                else handleUndo();
+                return;
+            }
+            if (key === 'y') {
+                if (inEditable) return;
+                e.preventDefault();
+                handleRedo();
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
     const persistTimer = useRef<number | null>(null);
     const persistFlow = (ns: Node[], es: Edge[]) => {
         if (persistTimer.current) window.clearTimeout(persistTimer.current);
         persistTimer.current = window.setTimeout(() => {
             try {
                 const data = JSON.stringify({
+                    layoutV: layoutVRef.current,
                     nodes: ns.map((n) => ({ id: n.id, type: n.type, position: n.position, data: n.data })),
                     edges: es.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle, targetHandle: e.targetHandle })),
                 });
@@ -152,6 +280,8 @@ const edgeSeq = useRef(0);
             if (!raw) return null;
             const data = JSON.parse(raw);
             if (!Array.isArray(data.nodes) || !Array.isArray(data.edges)) return null;
+            // 版本不匹配（含旧档无版本号）→ 视为过期画布，丢弃重铺默认图。
+            if (data.layoutV !== LAYOUT_VERSION) return null;
             return {
                 nodes: data.nodes.map((n: Record<string, unknown>) => ({
                     id: n.id,
@@ -190,106 +320,156 @@ const edgeSeq = useRef(0);
     }, [focusTop, nodes]);
 
     const memberParent = (n: Node): string | undefined => (n.data as { parent?: string }).parent;
-    const displayedNodes = useMemo<Node[]>(() => {
-        if (focusTop) return nodes.filter((n) => focusIds?.has(n.id));
-        return nodes.filter((n) => !memberParent(n));
+    const isPortNode = (n: Node): boolean => n.type === 'group-input' || n.type === 'group-output';
+    const portOf = (n: Node): string | undefined => (n.data as unknown as PortNodeData | undefined)?.portOf;
+
+    // 端口节点只在它的组内层可见：顶层隐藏，进入对应组才显示。
+    const visibleIds = useMemo<Set<string>>(() => {
+        if (!focusTop) return new Set();
+        const ids = new Set<string>(focusIds ?? []);
+        for (const n of nodes) if (portOf(n) === focusTop) ids.add(n.id);
+        return ids;
     }, [focusTop, focusIds, nodes]);
+    const displayedNodes = useMemo<Node[]>(() => {
+        if (focusTop) return nodes.filter((n) => visibleIds.has(n.id));
+        return nodes.filter((n) => !memberParent(n) && !portOf(n));
+    }, [focusTop, visibleIds, nodes]);
+
     const displayedEdges = useMemo<Edge[]>(() => {
-        if (focusTop) return edges.filter((e) => focusIds?.has(e.source) && focusIds?.has(e.target));
-        return edges;
-    }, [focusTop, focusIds, edges]);
+        if (focusTop) return edges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target));
+        return edges.filter(
+            (e) =>
+                !portOf(nodes.find((n) => n.id === e.source) as Node) &&
+                !portOf(nodes.find((n) => n.id === e.target) as Node),
+        );
+    }, [focusTop, visibleIds, edges, nodes]);
 
-    // 焦点编组内部视图（Blender/Houdini 式）：在成员两侧放「输入」「输出」边界
-    // 节点，成员外围放一个虚线框（编组框包住内部），并按插槽顺序接好内外边。
-    const syntheticNodes = useMemo<Node[]>(() => {
-        if (!focusTop || !focusIds) return [];
-        const g = nodes.find((n) => n.id === focusTop);
-        if (!g || g.type !== 'group') return [];
-        const gd = g.data as unknown as GroupData;
-        const members = nodes.filter((n) => focusIds.has(n.id));
-        let minX = Infinity;
-        let minY = Infinity;
-        let maxX = -Infinity;
-        let maxY = -Infinity;
-        for (const n of members) {
-            const w = n.measured?.width ?? 300;
-            const h = n.measured?.height ?? 220;
-            minX = Math.min(minX, n.position.x);
-            minY = Math.min(minY, n.position.y);
-            maxX = Math.max(maxX, n.position.x + w);
-            maxY = Math.max(maxY, n.position.y + h);
+    // 端口槽派生：每个组的外部卡片槽 = 属于它的输入/输出端口节点列表。
+    const groupSlots = useMemo(() => {
+        const map = new Map<string, { inputs: GroupSlot[]; outputs: GroupSlot[] }>();
+        for (const n of nodes) {
+            if (!isPortNode(n) || !portOf(n)) continue;
+            const gid = portOf(n)!;
+            const slot = { id: n.id, label: (n.data as unknown as PortNodeData).label };
+            const cur = map.get(gid) ?? { inputs: [], outputs: [] };
+            if (n.type === 'group-input') cur.inputs.push(slot);
+            else cur.outputs.push(slot);
+            map.set(gid, cur);
         }
-        if (!isFinite(minX)) return [];
-        const inputLabels = gd.inputs.map((x) => `input ${x.param}`);
-        const outputLabels = gd.outputs.map((_, i) => `output ${i}`);
-        const add: Node[] = [];
-        if (inputLabels.length) {
-            const ih = 36 + inputLabels.length * 30;
-            const pos = boundaryPos['bnd-input'] ?? { x: minX - 220, y: minY };
-            add.push({
-                id: 'bnd-input',
-                type: 'group-input',
+        return map;
+    }, [nodes]);
+
+    // ===== 端口增删改（方案 C）=====
+    // 端口是真实节点（type group-input/group-output），data.portOf 指向所属组。
+    // 创建时放在成员区左/右；对输入端口，同时自动接好 端口→目标成员 的分发边。
+    const addPort = (gid: string, dir: 'in' | 'out') => {
+        commitHistory();
+        setNodes((prev) => {
+            const g = prev.find((n) => n.id === gid);
+            if (!g) return prev;
+            const members = prev.filter((n) => (n.data as { parent?: string }).parent === gid);
+            let minX = Infinity;
+            let minY = Infinity;
+            let maxX = -Infinity;
+            let maxY = -Infinity;
+            for (const m of members) {
+                const w = m.measured?.width ?? 300;
+                const h = m.measured?.height ?? 220;
+                minX = Math.min(minX, m.position.x);
+                minY = Math.min(minY, m.position.y);
+                maxX = Math.max(maxX, m.position.x + w);
+                maxY = Math.max(maxY, m.position.y + h);
+            }
+            const idx = dir === 'in' ? groupSlots.get(gid)?.inputs.length ?? 0 : groupSlots.get(gid)?.outputs.length ?? 0;
+            portSeq.current += 1;
+            const pid = `${dir === 'in' ? 'port-in' : 'port-out'}-${portSeq.current}`;
+            const label = `${dir === 'in' ? 'input ' : 'output '}${idx}`;
+            const pos = dir === 'in'
+                ? { x: (isFinite(minX) ? minX : 0) - 220, y: (isFinite(minY) ? minY : 0) + idx * 40 }
+                : { x: (isFinite(maxX) ? maxX : 0) + 40, y: (isFinite(minY) ? minY : 0) + idx * 40 };
+            const portNode: Node = {
+                id: pid,
+                type: dir === 'in' ? 'group-input' : 'group-output',
                 zIndex: 1,
-                width: 168,
-                height: ih,
-                measured: { width: 168, height: ih },
                 position: pos,
-                data: { items: inputLabels } satisfies GroupBoundaryData & Record<string, unknown>,
-            } as Node);
-        }
-        if (outputLabels.length) {
-            const oh = 36 + outputLabels.length * 30;
-            const pos = boundaryPos['bnd-output'] ?? { x: maxX + 40, y: minY };
-            add.push({
-                id: 'bnd-output',
-                type: 'group-output',
-                zIndex: 1,
-                width: 168,
-                height: oh,
-                measured: { width: 168, height: oh },
-                position: pos,
-                data: { items: outputLabels } satisfies GroupBoundaryData & Record<string, unknown>,
-            } as Node);
-        }
+                data: {
+                    portOf: gid,
+                    dir,
+                    label,
+                    onRemove: () => removePort(gid, dir, pid),
+                    onRename: (label: string) => renamePort(gid, dir, pid, label),
+                } satisfies PortNodeData & Record<string, unknown>,
+            };
+            return [...prev, portNode];
+        });
+    };
 
-        return add;
-    }, [focusTop, focusIds, nodes, boundaryPos]);
+    const removePort = (gid: string, dir: 'in' | 'out', slotId: string) => {
+        void dir;
+        commitHistory();
+        // 删端口节点，并清掉与之相关的边：
+        //  · 端口节点本身上的内部连接（source/target === slotId）
+        //  · 组卡片的入口边（target === gid && gin:slotId）
+        //  · 组卡片的出口边（source === gid && gout:slotId）
+        setNodes((prev) => prev.filter((n) => n.id !== slotId));
+        setEdges((prev) =>
+            prev.filter(
+                (e) =>
+                    e.source !== slotId &&
+                    e.target !== slotId &&
+                    !(e.target === gid && e.targetHandle === `gin:${slotId}`) &&
+                    !(e.source === gid && e.sourceHandle === `gout:${slotId}`),
+            ),
+        );
+    };
 
-    const syntheticEdges = useMemo<Edge[]>(() => {
+    const renamePort = (_gid: string, _dir: 'in' | 'out', slotId: string, label: string) => {
+        setNodes((prev) => prev.map((n) => (n.id === slotId ? { ...n, data: { ...n.data, label } } : n)));
+    };
+
+    // 组内部视图：端口节点与成员一起显示；并投影「外部入边」→ 端口节点的 ext 口，
+    // 让组内一眼看到外部数据从哪根进线注入。
+    const portInjectionEdges = useMemo<Edge[]>(() => {
         if (!focusTop) return [];
-        const g = nodes.find((n) => n.id === focusTop);
-        if (!g || g.type !== 'group') return [];
-        const gd = g.data as unknown as GroupData;
-        const edges: Edge[] = [];
-        gd.inputs.forEach((x, i) => {
-            // 同一 param（如 sessionID）合并为一个输入槽，按 targets 分发给
-            // 组内真正需要外部喂入的成员（不连内部已有上游的节点）。
-            x.targets.forEach((tId, j) => {
-                edges.push({
-                    id: `syn-in-${i}-${j}`,
-                    source: 'bnd-input',
-                    sourceHandle: `o:${i}`,
-                    target: tId,
-                    targetHandle: `in:${x.param}`,
-                    selectable: false,
-                });
-            });
+        const out: Edge[] = [];
+        edges.forEach((e) => {
+            if (e.target === focusTop && e.targetHandle?.startsWith('gin:')) {
+                const portId = e.targetHandle.slice(4);
+                if (nodes.some((n) => n.id === portId)) {
+                    out.push({ ...e, id: `proj-${e.id}`, target: portId, targetHandle: 'ext', selectable: false });
+                }
+            }
+            if (e.source === focusTop && e.sourceHandle?.startsWith('gout:')) {
+                const portId = e.sourceHandle.slice(5);
+                if (nodes.some((n) => n.id === portId)) {
+                    out.push({ ...e, id: `proj-${e.id}`, source: portId, sourceHandle: 'ext', selectable: false });
+                }
+            }
         });
-        gd.outputs.forEach((x, i) => {
-            edges.push({
-                id: `syn-out-${i}`,
-                source: x.childId,
-                sourceHandle: 'out',
-                target: 'bnd-output',
-                targetHandle: `i:${i}`,
-                selectable: false,
-            });
-        });
-        return edges;
-    }, [focusTop, nodes]);
+        return out;
+    }, [focusTop, edges, nodes]);
 
-    const renderedNodes = focusTop ? [...displayedNodes, ...syntheticNodes] : displayedNodes;
-    const renderedEdges = focusTop ? [...displayedEdges, ...syntheticEdges] : displayedEdges;
+    // 给渲染层 group 节点注入 slots + 端口增删改回调（slots 实时派生，不入 state）。
+    const groupNodesWithSlots = useMemo<Node[]>(() => {
+        return displayedNodes.map((n) => {
+            if (n.type !== 'group') return n;
+            const gid = n.id;
+            return {
+                ...n,
+                data: {
+                    ...n.data,
+                    slots: groupSlots.get(gid) ?? { inputs: [], outputs: [] },
+                    onAddPort: (g: string, dir: 'in' | 'out') => addPort(g, dir),
+                    onRemovePort: (g: string, dir: 'in' | 'out', slotId: string) => removePort(g, dir, slotId),
+                    onRenamePort: (g: string, dir: 'in' | 'out', slotId: string, label: string) =>
+                        renamePort(g, dir, slotId, label),
+                },
+            };
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [displayedNodes, groupSlots]);
+
+    const renderedEdges = focusTop ? [...displayedEdges, ...portInjectionEdges] : displayedEdges;
     // 选中节点高亮：
     //   · 选中节点本身保持亮度；
     //   · 与它直接相连的边和一跳节点也保持亮度；
@@ -321,14 +501,14 @@ const edgeSeq = useRef(0);
         return out;
     }, [renderedEdges, selectedIds, groupChildrenOfSelected]);
     const highlightedNodes = useMemo<Node[]>(() => {
-        if (selectedIds.size === 0) return renderedNodes;
-        return renderedNodes.map((n) => {
+        if (selectedIds.size === 0) return groupNodesWithSlots;
+        return groupNodesWithSlots.map((n) => {
             const keep = selectedIds.has(n.id) || neighboringIds.has(n.id);
             if (keep) return n;
             // 用红色覆盖层标记非相关节点（替代透明度）。
             return { ...n, data: { ...n.data, dimmed: true } };
         });
-    }, [renderedNodes, selectedIds, neighboringIds]);
+    }, [groupNodesWithSlots, selectedIds, neighboringIds]);
     const highlightedEdges = useMemo<Edge[]>(() => {
         if (selectedIds.size === 0) return renderedEdges;
         return renderedEdges.map((e) => {
@@ -359,9 +539,10 @@ const edgeSeq = useRef(0);
     const scanKey = scanned.map((n) => n.id).join('|');
 
     const removeNode = useCallback((id: string) => {
+        commitHistory();
         setNodes((prev) => prev.filter((n) => n.id !== id));
         setEdges((prev) => prev.filter((e) => e.source !== id && e.target !== id));
-    }, []);
+    }, [commitHistory]);
 
     const setConfig = useCallback((nodeId: string, param: string, value: string) => {
         setNodes((prev) =>
@@ -388,6 +569,19 @@ const edgeSeq = useRef(0);
         );
     }, []);
 
+    // 会话活动表：显式切换 读取/写入。读取模式清空「新值」（后端留空新值只读查询）；
+    // 写入模式若此前留有字段名则保留。
+    // 切换读取/写入：只改模式，字段与值原样保留（读写共用同一份字段行）。
+    const setSheetMode = useCallback((nodeId: string, mode: 'read' | 'write') => {
+        setNodes((prev) =>
+            prev.map((n) => {
+                if (n.id !== nodeId) return n;
+                const d = n.data as Record<string, unknown>;
+                return { ...n, data: { ...d, sheetMode: mode } };
+            }),
+        );
+    }, []);
+
     const makeDefaultData = useCallback(
         (fn: ScannedNode, id: string, values: Record<string, string> = {}): FunctionNodeData & Record<string, unknown> => {
             let routeHandles: string[] | undefined;
@@ -407,8 +601,15 @@ const edgeSeq = useRef(0);
                 node: fn,
                 values,
                 routeHandles,
+                // 会话活动表：默认图里配了「读取字段」即只读查询节点 → 显式 read；
+                // 只插配置了「写入字段」→ write；什么都不配 → 推断。
+                sheetMode:
+                    fn.name === '会话活动表' && (values['读取字段'] ?? '').trim()
+                        ? ('read' as const)
+                        : undefined,
                 onConfigChange: (param: string, value: string) => setConfig(id, param, value),
                 onRemove: () => removeNode(id),
+                onSetSheetMode: (mode: 'read' | 'write') => setSheetMode(id, mode),
             } as FunctionNodeData & Record<string, unknown>;
         },
         [setConfig, removeNode],
@@ -416,8 +617,9 @@ const edgeSeq = useRef(0);
 
     const addNode = useCallback(
         (fn: ScannedNode) => {
+            if (nodes.some((n) => n.id === fn.id)) return;
+            commitHistory();
             setNodes((prev) => {
-                if (prev.some((n) => n.id === fn.id)) return prev;
                 const col = prev.length % 3;
                 let maxBottom = 0;
                 for (const n of prev) {
@@ -435,12 +637,13 @@ const edgeSeq = useRef(0);
                             values: {},
                             onConfigChange: (param: string, value: string) => setConfig(fn.id, param, value),
                             onRemove: () => removeNode(fn.id),
+                            onSetSheetMode: (mode: 'read' | 'write') => setSheetMode(fn.id, mode),
                         },
                     },
                 ];
             });
         },
-        [setConfig, removeNode],
+        [setConfig, removeNode, commitHistory, nodes],
     );
 
     const autoLayout = useCallback(() => {
@@ -452,8 +655,8 @@ const edgeSeq = useRef(0);
             //     整体），其内部更深的节点跟随嵌套组平移。
             const focusTop = focusStack[focusStack.length - 1] ?? null;
             const inFocus = (n: Node): boolean => {
-                if (!focusTop) return (n.data as { parent?: string }).parent === undefined;
-                return (n.data as { parent?: string }).parent === focusTop;
+                if (!focusTop) return (n.data as { parent?: string }).parent === undefined && !portOf(n);
+                return (n.data as { parent?: string }).parent === focusTop || portOf(n) === focusTop;
             };
             const layoutNodes = prev.filter(inFocus);
             const layoutIds = new Set(layoutNodes.map((n) => n.id));
@@ -466,33 +669,15 @@ const edgeSeq = useRef(0);
             for (const e of edges) {
                 if (layoutIds.has(e.source) && layoutIds.has(e.target)) g.setEdge(e.source, e.target);
             }
-            // 边界节点（bnd-input/bnd-output）也参与自动布局：连同它们的合成边
-            // 一起交给 dagre，位置随成员布局自然落在组的两侧。
-            const bndNodes = syntheticNodes;
-            for (const bn of bndNodes) {
-                const w = bn.measured?.width ?? bn.width ?? 168;
-                const h = bn.measured?.height ?? bn.height ?? (36 + (bn.data as { items?: string[] }).items?.length! * 30);
-                g.setNode(bn.id, { width: w, height: h });
-            }
-            for (const se of syntheticEdges) {
-                if (g.hasNode(se.source) && g.hasNode(se.target)) g.setEdge(se.source, se.target);
-            }
             dagre.layout(g);
-            if (bndNodes.length) {
-                const newBndPos: Record<string, { x: number; y: number }> = {};
-                for (const bn of bndNodes) {
-                    const d = g.node(bn.id);
-                    if (d) {
-                        const w = bn.measured?.width ?? bn.width ?? 168;
-                        const h = bn.measured?.height ?? bn.height ?? 100;
-                        newBndPos[bn.id] = { x: d.x - w / 2, y: d.y - h / 2 };
-                    }
-                }
-                if (Object.keys(newBndPos).length) setBoundaryPos(newBndPos);
-            }
-            // dagre 对同 rank 排序不稳定，按节点名重排同纵列（相同 x）的 y，
-            // 让 Case1…Case6 等从上到下，而不是随 dagre 乱序。
-            const byCol = new Map<number, Array<{ id: string; name: string; y: number }>>();
+            // dagre 对同 rank 内节点排序不稳定，且复用其 y 会因节点等高差异而重叠：
+            // 按 Case 号/名称重排同一纵列（相同 x），并按各节点真实高度自上而下
+            // 重新堆叠（间距 nodesep=40），保证 Case1…Case6 从上到下且绝不重叠。
+            const byCol = new Map<number, Array<{ id: string; name: string; h: number }>>();
+            const caseNum = (name: string) => {
+                const m = name.match(/Case\s*(\d+)/);
+                return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+            };
             for (const n of layoutNodes) {
                 const d = g.node(n.id);
                 if (!d) continue;
@@ -501,20 +686,20 @@ const edgeSeq = useRef(0);
                 byCol.get(col)!.push({
                     id: n.id,
                     name: (n.data as { node?: ScannedNode })?.node?.name ?? (n.data as { title?: string })?.title ?? n.id,
-                    y: d.y,
+                    h: n.measured?.height ?? 200,
                 });
             }
-            const caseNum = (name: string) => {
-                const m = name.match(/Case\s*(\d+)/);
-                return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
-            };
             for (const list of byCol.values()) {
                 list.sort((a, b) => caseNum(a.name) - caseNum(b.name) || a.name.localeCompare(b.name));
-                const ySorted = list.map((x) => x.y).sort((a, b) => a - b);
-                list.forEach((x, i) => {
+                if (list.length === 0) continue;
+                const totalH = list.reduce((s, x) => s + x.h, 0) + 40 * (list.length - 1);
+                const meanCy = list.reduce((s, x) => s + (g.node(x.id)?.y ?? 0), 0) / list.length;
+                let top = meanCy - totalH / 2;
+                for (const x of list) {
                     const d = g.node(x.id);
-                    if (d) d.y = ySorted[i];
-                });
+                    if (d) d.y = top + x.h / 2;
+                    top += x.h + 40;
+                }
             }
             // 记录每个布局节点的新位置与旧位置，用于平移更深的子节点。
             const layoutNew = new Map<string, { oldCx: number; oldCy: number; newCx: number; newCy: number; w: number; h: number }>();
@@ -548,44 +733,69 @@ const edgeSeq = useRef(0);
             });
         });
         window.setTimeout(() => void fitView({ padding: 0.1, duration: 300, maxZoom: 1.1 }), 50);
-    }, [focusStack, edges, fitView, syntheticNodes]);
+    }, [focusStack, edges, fitView]);
 
     const clearAll = useCallback(() => {
+        commitHistory();
         setNodes([]);
         setEdges([]);
         setFocusStack([]);
         try {
-            localStorage.removeItem('wogo.topology.flow');
+            localStorage.removeItem(FLOW_KEY);
         } catch {
             /* ignore */
         }
-    }, []);
+    }, [commitHistory]);
 
     const ungroupById = (gid: string) => {
+        commitHistory();
+        const portNodes = nodes.filter((n) => portOf(n) === gid);
+        const portIds = new Set(portNodes.map((n) => n.id));
         setNodes((prev) =>
             prev
-                .filter((n) => n.id !== gid)
+                .filter((n) => n.id !== gid && !portIds.has(n.id))
                 .map((n) => {
                     const parent = (n.data as { parent?: string }).parent;
                     if (parent === gid) return { ...n, data: { ...n.data, parent: undefined } };
                     return n;
                 }),
         );
-        setEdges((prev) =>
-            prev.map((e) => {
+        setEdges((prev) => {
+            const out: Edge[] = [];
+            // 每个输入端口：外部入边（gin:portId）→ 直接连到该端口的第一跳成员；端口→成员边删除。
+            const inPortToMember = new Map<string, string>();
+            const outPortToMember = new Map<string, string>();
+            for (const e of prev) {
+                if (portIds.has(e.source)) {
+                    if (e.sourceHandle === 'o') inPortToMember.set(e.source, e.target);
+                    continue;
+                }
+                if (portIds.has(e.target)) {
+                    if (e.targetHandle === 'i') outPortToMember.set(e.target, e.source);
+                    continue;
+                }
+                out.push(e);
+            }
+            return out.map((e) => {
                 if (e.target === gid && e.targetHandle?.startsWith('gin:')) {
-                    const rest = e.targetHandle.slice(4);
-                    const at = rest.indexOf(':');
-                    if (at > 0) {
-                        return { ...e, target: rest.slice(0, at), targetHandle: `in:${rest.slice(at + 1)}` };
-                    }
+                    const portId = e.targetHandle.slice(4);
+                    const member = inPortToMember.get(portId);
+                    if (member) return { ...e, target: member, targetHandle: `in:${portBoundChildIn(prev, portId) ?? '数据'}` };
                 }
                 if (e.source === gid && e.sourceHandle?.startsWith('gout:')) {
-                    return { ...e, source: e.sourceHandle.slice(5), sourceHandle: 'out' };
+                    const portId = e.sourceHandle.slice(5);
+                    const member = outPortToMember.get(portId);
+                    if (member) return { ...e, source: member, sourceHandle: 'out' };
                 }
                 return e;
-            }),
-        );
+            });
+        });
+    };
+
+    // 端口节点到成员的分发边记录它实际连的 in param，方便 ungroup 还原外部边。
+    const portBoundChildIn = (allEdges: Edge[], portId: string): string | undefined => {
+        const e = allEdges.find((x) => x.source === portId && x.sourceHandle === 'o');
+        return e?.targetHandle?.startsWith('in:') ? e.targetHandle.slice(3) : undefined;
     };
 
     const renameGroup = useCallback((gid: string, title: string) => {
@@ -625,7 +835,7 @@ const edgeSeq = useRef(0);
         return { inputs, outputs };
     };
 
-    const buildGroupNode = (children: Node[], curEdges: Edge[]): GroupFlowNode => {
+    const buildGroupNode = (children: Node[]): GroupFlowNode => {
         let minX = Infinity;
         let minY = Infinity;
         let maxX = -Infinity;
@@ -636,7 +846,6 @@ const edgeSeq = useRef(0);
             maxX = Math.max(maxX, n.position.x + (n.measured?.width ?? 300));
             maxY = Math.max(maxY, n.position.y + (n.measured?.height ?? 220));
         }
-        const { inputs, outputs } = deriveGroupPorts(children, curEdges);
         const gid = `group-${++groupSeq.current}`;
         return {
             id: gid,
@@ -646,42 +855,140 @@ const edgeSeq = useRef(0);
             data: {
                 title: `编组${groupSeq.current}`,
                 children: children.map((c) => c.id),
-                inputs,
-                outputs,
-                onUngroup: (gId) => ungroupById(gId),
-                onRename: (gId, title) => renameGroup(gId, title),
+                onUngroup: (gId: string) => ungroupById(gId),
+                onRename: (gId: string, title: string) => renameGroup(gId, title),
             },
+        } as unknown as GroupFlowNode;
+    };
+
+    // 建组后物化端口（方案 C）：把推导出的组内/组外不满足的输入、输出依赖，
+    // 落实为真实端口节点 + 内部连接边，并把外部跨组边重接到组卡片入口。
+    // 兼容旧存储的两种外部边：target=成员（新默认图原始边）和 target=gid 带
+    // gin:param / gin:childId:param 编码（旧版本导出），统一改成 gin:<portId>。
+    const materializePortsForGroup = (gid: string, children: Node[], inputs: Array<{ childId: string; param: string; targets: string[] }>, outputs: Array<{ childId: string }>, prevEdges: Edge[]) => {
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        for (const n of children) {
+            minX = Math.min(minX, n.position.x);
+            minY = Math.min(minY, n.position.y);
+            maxX = Math.max(maxX, n.position.x + (n.measured?.width ?? 300));
+        }
+        const ports: Node[] = [];
+        const extraEdges: Edge[] = [];
+        const paramToPortIn = new Map<string, string>();
+        const childToPortOut = new Map<string, string>();
+        inputs.forEach((x, i) => {
+            portSeq.current += 1;
+            const pid = `port-in-${gid}-${portSeq.current}`;
+            ports.push({
+                id: pid,
+                type: 'group-input' as const,
+                zIndex: 1,
+                position: { x: (isFinite(minX) ? minX : 0) - 220, y: (isFinite(minY) ? minY : 0) + i * 40 },
+                data: {
+                    portOf: gid,
+                    dir: 'in' as const,
+                    label: x.param,
+                    onRemove: () => removePort(gid, 'in', pid),
+                    onRename: (label: string) => renamePort(gid, 'in', pid, label),
+                } satisfies PortNodeData & Record<string, unknown>,
+            } as Node);
+            for (const tId of x.targets) {
+                edgeSeq.current += 1;
+                extraEdges.push({
+                    id: `pe${edgeSeq.current}`,
+                    source: pid,
+                    sourceHandle: 'o',
+                    target: tId,
+                    targetHandle: `in:${x.param}`,
+                });
+            }
+            if (!paramToPortIn.has(x.param)) paramToPortIn.set(x.param, pid);
+        });
+        // 输出端口：成员 out → 端口 i
+        outputs.forEach((x, i) => {
+            portSeq.current += 1;
+            const pid = `port-out-${gid}-${portSeq.current}`;
+            ports.push({
+                id: pid,
+                type: 'group-output' as const,
+                zIndex: 1,
+                position: { x: (isFinite(maxX) ? maxX : 0) + 40, y: (isFinite(minY) ? minY : 0) + i * 40 },
+                data: {
+                    portOf: gid,
+                    dir: 'out' as const,
+                    label: `output ${i}`,
+                    onRemove: () => removePort(gid, 'out', pid),
+                    onRename: (label: string) => renamePort(gid, 'out', pid, label),
+                } satisfies PortNodeData & Record<string, unknown>,
+            } as Node);
+            edgeSeq.current += 1;
+            extraEdges.push({
+                id: `pe${edgeSeq.current}`,
+                source: x.childId,
+                sourceHandle: 'out',
+                target: pid,
+                targetHandle: 'i',
+            });
+            if (!childToPortOut.has(x.childId)) childToPortOut.set(x.childId, pid);
+        });
+        // 重接外部跨组边到组卡片入口：
+        //   · 输入：旧格式 target=gid + targetHandle=gin:param / gin:childId:param → gin:<portId>
+        //   · 输入：新/原始格式 target=组内成员 + targetHandle=in:param → 契 gin:<portId>
+        //   · 输出：旧格式 source=gid + sourceHandle=gout:childId → gout:<portId>
+        //   · 输出：原始格式 source=组内成员 → gout:<portId>
+        const memberSet = new Set(children.map((c) => c.id));
+        const inMatch = (e: Edge): string | undefined => {
+            if (e.target === gid && e.targetHandle?.startsWith('gin:')) {
+                const rest = e.targetHandle.slice(4);
+                const at = rest.lastIndexOf(':');
+                const param = at >= 0 ? rest.slice(at + 1) : rest;
+                return paramToPortIn.get(param);
+            }
+            if (memberSet.has(e.target) && e.targetHandle?.startsWith('in:') && !memberSet.has(e.source)) {
+                return paramToPortIn.get(e.targetHandle.slice(3));
+            }
+            return undefined;
         };
+        const outMatch = (e: Edge): string | undefined => {
+            if (e.source === gid && e.sourceHandle?.startsWith('gout:')) {
+                return childToPortOut.get(e.sourceHandle.slice(5));
+            }
+            if (memberSet.has(e.source) && !memberSet.has(e.target)) {
+                return childToPortOut.get(e.source);
+            }
+            return undefined;
+        };
+        const reconnectedEdges = prevEdges.map((e) => {
+            const ip = inMatch(e);
+            if (ip) return { ...e, target: gid, targetHandle: `gin:${ip}` };
+            const op = outMatch(e);
+            if (op) return { ...e, source: gid, sourceHandle: `gout:${op}` };
+            return e;
+        });
+        return { ports, extraEdges, reconnectedEdges };
     };
 
     const groupSelected = useCallback(() => {
         const sel = nodes.filter((n) => n.selected && n.type === 'function');
         if (sel.length < 2) return;
+        commitHistory();
         const childIds = new Set(sel.map((n) => n.id));
-        const gid = `group-${groupSeq.current + 1}`;
-        setNodes((prev) => {
-            const children = prev.filter((n) => childIds.has(n.id)) as FunctionFlowNode[];
-            const g = buildGroupNode(children, edges);
-            return prev
-                .map((n) =>
-                    childIds.has(n.id) ? { ...n, data: { ...n.data, parent: g.id } } : n,
-                )
-                .concat([g]);
-        });
-        setEdges((prev) =>
-            prev.map((e) => {
-                const tIn = childIds.has(e.target);
-                const sIn = childIds.has(e.source);
-                if (tIn && !sIn && e.targetHandle?.startsWith('in:')) {
-                    return { ...e, target: gid, targetHandle: `gin:${e.target}:${e.targetHandle.slice(3)}` };
-                }
-                if (sIn && !tIn) {
-                    return { ...e, source: gid, sourceHandle: `gout:${e.source}` };
-                }
-                return e;
-            }),
+        const children = nodes.filter((n) => childIds.has(n.id)) as FunctionFlowNode[];
+        const g = buildGroupNode(children);
+        const { inputs, outputs } = deriveGroupPorts(children, edges);
+        const { ports, extraEdges, reconnectedEdges } = materializePortsForGroup(g.id, children, inputs, outputs, edges);
+        setNodes((prev) =>
+            prev
+                .map((n) => (childIds.has(n.id) ? { ...n, data: { ...n.data, parent: g.id } } : n))
+                .concat([g, ...ports]),
         );
-    }, [nodes, edges]);
+        const portEdges = extraEdges.filter(
+            (e) => e.source.startsWith('port-') || e.target.startsWith('port-'),
+        );
+        setEdges(() => [...reconnectedEdges, ...portEdges]);
+    }, [nodes, edges, commitHistory]);
 
     const ungroupSelected = () => {
         const groups = nodes.filter((n) => n.selected && n.type === 'group');
@@ -703,6 +1010,8 @@ const edgeSeq = useRef(0);
 
     // 全部添加：一键把扫描结果全铺到画布（网格排布，不预拉线）。
     const addAllNodes = useCallback(() => {
+        if (scanned.every((s) => nodes.some((n) => n.id === s.id))) return;
+        commitHistory();
         setNodes((prev) => {
             const next = [...prev];
             let count = next.length;
@@ -718,6 +1027,7 @@ const edgeSeq = useRef(0);
                         values: {},
                         onConfigChange: (param: string, value: string) => setConfig(fn.id, param, value),
                         onRemove: () => removeNode(fn.id),
+                        onSetSheetMode: (mode: 'read' | 'write') => setSheetMode(fn.id, mode),
                     },
                 });
                 count += 1;
@@ -725,7 +1035,7 @@ const edgeSeq = useRef(0);
             return next;
         });
         window.setTimeout(() => void fitView({ padding: 0.1, duration: 300, maxZoom: 1.1 }), 50);
-    }, [scanned, setConfig, removeNode, fitView]);
+    }, [scanned, setConfig, removeNode, fitView, commitHistory, nodes]);
 
     // 扫描结果变化（首次/重扫）→ 按默认图摆位并预拉线，然后适配窗口。
     // 通过 queueMicrotask 延迟 setState，避免 effect 内同步 setState 级联渲染。
@@ -742,6 +1052,8 @@ const edgeSeq = useRef(0);
             // 优先恢复上次保存的画布；没有则铺默认图。
             const saved = restoreFlow();
             if (saved && saved.nodes.length > 0) {
+                // 恢复成功 → 后续保存继续携带当前布局版本。
+                layoutVRef.current = LAYOUT_VERSION;
                 const rebuilt = saved.nodes.map((n) => {
                     const d = n.data as Record<string, unknown>;
                     if (n.type === 'function') {
@@ -756,6 +1068,7 @@ const edgeSeq = useRef(0);
                                 values: (d.values ?? {}) as Record<string, string>,
                                 onConfigChange: (param: string, value: string) => setConfig(fid, param, value),
                                 onRemove: () => removeNode(fid),
+                                onSetSheetMode: (mode: 'read' | 'write') => setSheetMode(fid, mode),
                             },
                         };
                     }
@@ -770,14 +1083,58 @@ const edgeSeq = useRef(0);
                             },
                         };
                     }
+                    if (n.type === 'group-input' || n.type === 'group-output') {
+                        const pd = d as unknown as PortNodeData;
+                        const pid = n.id as string;
+                        return {
+                            ...n,
+                            zIndex: 1,
+                            data: {
+                                ...pd,
+                                onRemove: () => removePort(pd.portOf, pd.dir, pid),
+                                onRename: (label: string) => renamePort(pd.portOf, pd.dir, pid, label),
+                            },
+                        };
+                    }
                     return n;
                 });
-                setNodes(rebuilt);
-                setEdges(saved.edges);
+                // 旧存储兼容（方案 C 迁移）：旧画布保存的是「推导 inputs/outputs」
+                // 的组（无端口节点），恢复后物化出真实端口节点并重接外部边。
+                let migratedNodes = rebuilt;
+                let migratedEdges = saved.edges;
+                const legacyGroups = rebuilt.filter((n) => {
+                    if (n.type !== 'group') return false;
+                    const gd = n.data as Record<string, unknown>;
+                    const hasIn = ((gd.inputs as unknown[] | undefined)?.length ?? 0) > 0;
+                    const hasOut = ((gd.outputs as unknown[] | undefined)?.length ?? 0) > 0;
+                    return hasIn || hasOut;
+                });
+                if (legacyGroups.length > 0) {
+                    for (const g of legacyGroups) {
+                        const gd = g.data as unknown as Record<string, unknown>;
+                        const inputs = (gd.inputs ?? []) as Array<{ childId: string; param: string; targets: string[] }>;
+                        const outputs = (gd.outputs ?? []) as Array<{ childId: string }>;
+                        const members = rebuilt.filter((n) => (gd.children as string[])?.includes(n.id)) as Node[];
+                        const { ports, extraEdges, reconnectedEdges } = materializePortsForGroup(g.id, members, inputs, outputs, migratedEdges);
+                        migratedNodes = [...migratedNodes, ...ports];
+                        migratedEdges = [...reconnectedEdges, ...extraEdges];
+                        // 物化后清掉旧推导字段，避免下次 persist/restore 重复迁移。
+                        const { inputs: _i, outputs: _o, ...restData } = gd;
+                        void _i;
+                        void _o;
+                        migratedNodes = migratedNodes.map((n) =>
+                            n.id === g.id ? { ...n, data: restData as Record<string, unknown> } : n,
+                        );
+                    }
+                }
+                setNodes(migratedNodes);
+                setEdges(migratedEdges);
                 window.setTimeout(() => void fitView({ padding: 0.15, duration: 300, maxZoom: 1 }), 60);
                 return;
             }
             const { instances, edges: defaultEdges, groups } = buildDefaultGraph(scanned);
+            // 铺默认图 → 画布版本 = 当前布局版本。
+            layoutVRef.current = LAYOUT_VERSION;
             const nextNodes: FunctionFlowNode[] = [];
             for (const inst of instances) {
                 const fn = scanned.find((s) => s.id === inst.fnId);
@@ -791,6 +1148,16 @@ const edgeSeq = useRef(0);
                 });
             }
             let allNodes: Node[] = nextNodes;
+            let allEdges: Edge[] = defaultEdges.map((e) => {
+                edgeSeq.current += 1;
+                return {
+                    id: `d${edgeSeq.current}`,
+                    source: e.source,
+                    target: e.target,
+                    sourceHandle: e.sourceHandle ?? 'out',
+                    targetHandle: e.targetHandle,
+                } satisfies Edge;
+            });
             for (const g of groups ?? []) {
                 const kids = new Set(g.children);
                 allNodes = allNodes.map((n) =>
@@ -804,26 +1171,18 @@ const edgeSeq = useRef(0);
                     data: {
                         title: g.title,
                         children: g.children,
-                        inputs: g.inputs,
-                        outputs: g.outputs,
                         onUngroup: (gid: string) => ungroupById(gid),
                         onRename: (gid: string, title: string) => renameGroup(gid, title),
                     },
                 });
+                // 物化端口：从默认推导的 inputs/outputs 生成端口节点 + 内部边，并重接外部边。
+                const members = allNodes.filter((n) => kids.has(n.id)) as Node[];
+                const { ports, extraEdges, reconnectedEdges } = materializePortsForGroup(g.id, members, g.inputs, g.outputs, allEdges);
+                allNodes = [...allNodes, ...ports];
+                allEdges = [...reconnectedEdges, ...extraEdges];
             }
             setNodes(allNodes);
-            setEdges(
-                defaultEdges.map((e) => {
-                    edgeSeq.current += 1;
-                    return {
-                        id: `d${edgeSeq.current}`,
-                        source: e.source,
-                        target: e.target,
-                        sourceHandle: e.sourceHandle ?? 'out',
-                        targetHandle: e.targetHandle,
-                    } satisfies Edge;
-                }),
-            );
+            setEdges(allEdges);
             window.setTimeout(() => void fitView({ padding: 0.15, duration: 300, maxZoom: 1 }), 60);
         });
         return () => {
@@ -870,29 +1229,11 @@ const edgeSeq = useRef(0);
 
     const onNodesChange = useCallback(
         (changes: NodeChange<Node>[]) => {
-            // 边界节点（bnd-input/bnd-output）不在 nodes state 里，
-            // 拖动它们时更新 boundaryPos 而非 setNodes。
-            const isBndPos = (ch: NodeChange<Node>): ch is NodeChange<Node> & { type: 'position'; delta?: { x: number; y: number } } =>
-                ch.type === 'position' && (ch.id === 'bnd-input' || ch.id === 'bnd-output');
-            const bndChanges = changes.filter(isBndPos);
-            if (bndChanges.length) {
-                setBoundaryPos((prev) => {
-                    const next = { ...prev };
-                    for (const ch of bndChanges) {
-                        if (ch.position) {
-                            const cur = next[ch.id] ?? { x: 0, y: 0 };
-                            next[ch.id] = { x: cur.x + (ch.delta?.x ?? 0), y: cur.y + (ch.delta?.y ?? 0) };
-                        }
-                    }
-                    return next;
-                });
-            }
-            const realChanges = changes.filter((ch) => !('id' in ch) || (ch.id !== 'bnd-input' && ch.id !== 'bnd-output'));
-            if (!realChanges.length) return;
+            if (!changes.length) return;
             setNodes((prev) => {
-                let next = applyNodeChanges(realChanges, prev);
-                // 整组拖动：给组下发 position 变化时，同步移动组内子节点。
-                for (const ch of realChanges) {
+                let next = applyNodeChanges(changes, prev);
+                // 整组拖动：给组下发 position 变化时，同步移动组内子节点（含端口节点）。
+                for (const ch of changes) {
                     if (ch.type !== 'position' || !ch.position) continue;
                     const g = prev.find((n) => n.id === ch.id);
                     if (!g || g.type !== 'group') continue;
@@ -925,20 +1266,23 @@ const edgeSeq = useRef(0);
         [],
     );
     useEffect(() => {
-        const t = window.setTimeout(
-            () => void fitView({ padding: 0.15, duration: 300, maxZoom: 1 }),
-            60,
-        );
+        // 进入/返回编组后：布局一次（默认图坐标是估算的，节点真实高度未知，
+        // 直接 fit 会重叠），再适配视图。用 transition 包裹让移动有动画。
+        const t = window.setTimeout(() => {
+            autoLayout();
+            void fitView({ padding: 0.15, duration: 300, maxZoom: 1 });
+        }, 80);
         return () => window.clearTimeout(t);
-    }, [focusStack.length, fitView]);
+    }, [focusStack.length, fitView, autoLayout]);
 
     const onConnect = useCallback((c: Connection) => {
         if (!c.source || !c.target || c.source === c.target) return;
+        const dup = edges.some(
+            (e) => e.source === c.source && e.target === c.target && e.targetHandle === c.targetHandle,
+        );
+        if (dup) return;
+        commitHistory();
         setEdges((prev) => {
-            const dup = prev.some(
-                (e) => e.source === c.source && e.target === c.target && e.targetHandle === c.targetHandle,
-            );
-            if (dup) return prev;
             edgeSeq.current += 1;
             return [
                 ...prev,
@@ -951,7 +1295,7 @@ const edgeSeq = useRef(0);
                 },
             ];
         });
-    }, []);
+    }, [edges, commitHistory]);
 
     const isEmpty = nodes.length === 0;
 
@@ -1038,6 +1382,28 @@ const edgeSeq = useRef(0);
                         variant="outline"
                         size="icon"
                         className="size-9 rounded-lg bg-card shadow-md"
+                        onClick={handleUndo}
+                        disabled={historyState.undo === 0}
+                        title="撤销 (Ctrl/Cmd+Z)"
+                        aria-label="撤销"
+                    >
+                        <AppIcon name="undo" />
+                    </Button>
+                    <Button
+                        variant="outline"
+                        size="icon"
+                        className="size-9 rounded-lg bg-card shadow-md"
+                        onClick={handleRedo}
+                        disabled={historyState.redo === 0}
+                        title="重做 (Ctrl/Cmd+Shift+Z)"
+                        aria-label="重做"
+                    >
+                        <AppIcon name="redo" />
+                    </Button>
+                    <Button
+                        variant="outline"
+                        size="icon"
+                        className="size-9 rounded-lg bg-card shadow-md"
                         onClick={() => void fitView({ padding: 0.1, duration: 300, maxZoom: 1.1 })}
                         title="全部显示（适配窗口）"
                         aria-label="全部显示"
@@ -1111,11 +1477,14 @@ const edgeSeq = useRef(0);
                     scanning={scanning}
                     onAdd={addNode}
                     onAddAll={addAllNodes}
+                    onAddPort={(dir: 'in' | 'out') => addPort(focusTop!, dir)}
                     onDefault={() => {
                         // 重放默认图：清掉当前,再按设计摆位并预拉线
                         clearAll();
                         window.setTimeout(() => {
                             const { instances, edges: defaultEdges, groups } = buildDefaultGraph(scanned);
+                            // 重放默认图 → 重新打上当前布局版本。
+                            layoutVRef.current = LAYOUT_VERSION;
                             const nextNodes: FunctionFlowNode[] = [];
                             for (const inst of instances) {
                                 const fn = scanned.find((s) => s.id === inst.fnId);
@@ -1129,6 +1498,16 @@ const edgeSeq = useRef(0);
                                 });
                             }
                             let allNodes: Node[] = nextNodes;
+                            let allEdges: Edge[] = defaultEdges.map((e) => {
+                                edgeSeq.current += 1;
+                                return {
+                                    id: `d${edgeSeq.current}`,
+                                    source: e.source,
+                                    target: e.target,
+                                    sourceHandle: e.sourceHandle ?? 'out',
+                                    targetHandle: e.targetHandle,
+                                } satisfies Edge;
+                            });
                             for (const gd of groups ?? []) {
                                 const kids = new Set(gd.children);
                                 allNodes = (allNodes as FunctionFlowNode[]).map((n) =>
@@ -1142,30 +1521,22 @@ const edgeSeq = useRef(0);
                                     data: {
                                         title: gd.title,
                                         children: gd.children,
-                                        inputs: gd.inputs,
-                                        outputs: gd.outputs,
                                         onUngroup: (gId: string) => ungroupById(gId),
                                         onRename: (gId: string, title: string) => renameGroup(gId, title),
                                     },
                                 });
+                                const members = allNodes.filter((n) => kids.has(n.id)) as Node[];
+                                const { ports, extraEdges, reconnectedEdges } = materializePortsForGroup(gd.id, members, gd.inputs, gd.outputs, allEdges);
+                                allNodes = [...allNodes, ...ports];
+                                allEdges = [...reconnectedEdges, ...extraEdges];
                             }
                             setNodes(allNodes);
-                            setEdges(
-                                defaultEdges.map((e) => {
-                                    edgeSeq.current += 1;
-                                    return {
-                                        id: `d${edgeSeq.current}`,
-                                        source: e.source,
-                                        target: e.target,
-                                        sourceHandle: e.sourceHandle ?? 'out',
-                                        targetHandle: e.targetHandle,
-                                    } satisfies Edge;
-                                }),
-                            );
+                            setEdges(allEdges);
                             void fitView({ padding: 0.15, duration: 300, maxZoom: 1 });
                         }, 0);
                     }}
                     hasDefault={grouped.length > 0}
+                    inGroup={Boolean(focusTop)}
                 />
             )}
         </>

@@ -12,7 +12,7 @@ import (
 //     @options 写入字段=State|LastValidAt|LastActivityAgo|StoppedAt|SickAt|ReminderedCount|LastRemindedAt|LastQueryStatus|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressAnchorAt|ProgressSkipped
 //   - @config 新值=：写入后的值，与写入字段按位置成对；now = 当前时间
 //
-// 输出 JSON：sessionID / State / 写入字段 / 新值 / 记录
+// 输出 JSON：sessionID / State / 状态颜色 / 写入字段 / 新值 / 记录
 func 会话活动表(数据 map[string]any, 写入字段 string, 新值 string) map[string]any {
 	sessionID := jsonField(数据, "sessionID")
 	fields := splitList(写入字段)
@@ -51,9 +51,12 @@ func 会话活动表(数据 map[string]any, 写入字段 string, 新值 string) 
 	if s, ok := record["State"]; ok {
 		state, _ = s.(string)
 	}
+	// 状态颜色：写入的记录 State 决定输出色块，跟随状态名一起作为节点输出变量，
+	// 语义命名（green/orange/red/gray）——系统 UI 迁移时从表读这套映射。
 	return map[string]any{
 		"sessionID":         sessionID,
 		"State":             state,
+		"状态颜色":             statusColor(state),
 		"LastValidAt":      0,
 		"LastActivityAgo":  0,
 		"StoppedAt":        0,
@@ -69,6 +72,22 @@ func 会话活动表(数据 map[string]any, 写入字段 string, 新值 string) 
 		"写入字段":            strings.Join(writtenFields, ";"),
 		"新值":              strings.Join(values, ";"),
 		"记录":              record,
+	}
+}
+
+// statusColor 把状态名映射为语义色（与前端节点色块约定一致）。
+func statusColor(state string) string {
+	switch state {
+	case "running", "subsession_running":
+		return "green"
+	case "stopped", "remind_failed", "remind_exhausted":
+		return "orange"
+	case "sick", "reminding":
+		return "red"
+	case "error", "deleted", "archived", "stuck", "idle", "":
+		return "gray"
+	default:
+		return "gray"
 	}
 }
 

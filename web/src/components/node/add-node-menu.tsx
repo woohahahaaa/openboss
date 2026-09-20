@@ -1,6 +1,8 @@
 // 添加节点菜单（hapiy 转发拓扑同款交互）：
 // 全屏透明遮罩点击关闭；菜单 fixed 定位——corner 模式锚在 ＋ 按钮旁，
 // cursor 模式锚在光标处；列表按扫描文件分组，底部「全部添加」「载入默认图」。
+// 进入编组后：顶部出现「输入端口 / 输出端口」两项（方案 C），
+// 在组内手动添加端口节点，外部组卡片自动投影出对应 slot。
 
 import type { FunctionNode } from '@/lib/topologyTypes';
 
@@ -12,7 +14,9 @@ function AddNodeMenu({
     onAdd,
     onAddAll,
     onDefault,
+    onAddPort,
     hasDefault,
+    inGroup,
 }: {
     addMenu: { mode: 'corner' | 'cursor'; x: number; y: number; right?: number; bottom?: number };
     onClose: () => void;
@@ -21,7 +25,9 @@ function AddNodeMenu({
     onAdd: (n: FunctionNode) => void;
     onAddAll: () => void;
     onDefault: () => void;
+    onAddPort: (dir: 'in' | 'out') => void;
     hasDefault: boolean;
+    inGroup: boolean;
 }) {
     const positionStyle =
         addMenu.mode === 'corner'
@@ -49,6 +55,35 @@ function AddNodeMenu({
                 <div className="border-b border-border px-3 py-2 text-xs text-muted-foreground">
                     {scanning ? '自动扫描中…' : total > 0 ? `扫描到 ${total} 个节点` : '未解析出函数'}
                 </div>
+                {inGroup && (
+                    <div className="border-b border-border p-1.5">
+                        <div className="px-2 py-1 text-[10px] text-muted-foreground">编组端口（外部自动生成 slot）</div>
+                        <div className="flex gap-1">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    onAddPort('in');
+                                    onClose();
+                                }}
+                                className="flex min-h-8 flex-1 items-center justify-center rounded-sm border border-dashed border-muted-foreground/40 px-2 text-sm transition-colors hover:bg-primary/10"
+                                title="组内添加输入端口节点"
+                            >
+                                输入端口
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    onAddPort('out');
+                                    onClose();
+                                }}
+                                className="flex min-h-8 flex-1 items-center justify-center rounded-sm border border-dashed border-muted-foreground/40 px-2 text-sm transition-colors hover:bg-primary/10"
+                                title="组内添加输出端口节点"
+                            >
+                                输出端口
+                            </button>
+                        </div>
+                    </div>
+                )}
                 <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
                     {scanning ? (
                         <div className="px-2 py-6 text-center text-sm text-muted-foreground">扫描中…</div>

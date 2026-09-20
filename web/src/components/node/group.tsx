@@ -3,22 +3,32 @@
 //
 // 渲染格式与 function-node.tsx 完全一致：同一组 Card/CardHeader/CardContent，
 // 输入 / 输出区块各自独立 section，端口 handle 嵌在行内。
+//
+// 方案 C：组的输入/输出槽不再由推导产出，而是由组内「端口节点」派生——
+// 用户在组内用 ＋ 添加「输入端口 / 输出端口」，外部卡片自动投影出对应的一行槽。
 
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import type { Node } from '@xyflow/react';
 import { useState } from 'react';
-import { Ungroup } from 'lucide-react';
+import { Plus, Ungroup } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
+
+export interface GroupSlot {
+    id: string; // 对应组内端口节点的 id
+    label: string;
+}
 
 export interface GroupData {
     title: string;
     children: string[];
-    inputs: Array<{ childId: string; param: string; targets: string[] }>;
-    outputs: Array<{ childId: string }>;
+    slots: { inputs: GroupSlot[]; outputs: GroupSlot[] };
     onUngroup?: (gid: string) => void;
     onRename?: (gid: string, title: string) => void;
+    onAddPort?: (gid: string, dir: 'in' | 'out') => void;
+    onRemovePort?: (gid: string, dir: 'in' | 'out', slotId: string) => void;
+    onRenamePort?: (gid: string, dir: 'in' | 'out', slotId: string, label: string) => void;
 }
 
 // data 需要 RF 的 Record<string, unknown> 约束（v12 节点数据类型约束）。
@@ -48,6 +58,8 @@ function GroupHandle({ type, id }: { type: 'target' | 'source'; id: string }) {
 
 export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
     const [editing, setEditing] = useState(false);
+    const inputs = data.slots?.inputs ?? [];
+    const outputs = data.slots?.outputs ?? [];
     return (
         <Card
             className={cn(
@@ -55,13 +67,13 @@ export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
                 selected ? 'ring-4 ring-ring/70' : 'ring-1 ring-border/60',
             )}
         >
-            <CardHeader className="gap-0 rounded-t-xl bg-primary/10 px-3 py-2">
-                <div className="flex items-center gap-2">
+            <CardHeader className="grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl bg-primary/10 px-3 py-2">
+                <div className="flex min-w-0 items-center gap-2">
                     <span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full bg-primary" />
                     {editing ? (
                         <input
                             ref={(el) => el?.focus()}
-                            className="flex-1 truncate rounded bg-primary/10 px-1 py-px font-mono text-sm outline-none nodrag"
+                            className="min-w-0 flex-1 truncate rounded bg-primary/10 px-1 py-px font-mono text-sm outline-none nodrag"
                             value={data.title}
                             onChange={(e) => data.onRename?.(id, e.target.value)}
                             onBlur={() => setEditing(false)}
@@ -72,14 +84,14 @@ export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
                         />
                     ) : (
                         <CardTitle
-                            className="flex-1 truncate px-1 text-left font-mono text-sm cursor-text nodrag"
+                            className="min-w-0 flex-1 truncate px-1 text-left font-mono text-sm cursor-text nodrag"
                             onDoubleClick={(e) => { e.stopPropagation(); setEditing(true); }}
                             title="双击重命名"
                         >
                             {data.title}
                         </CardTitle>
                     )}
-                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{data.children.length} 节点</span>
+                    <span className="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground">{data.children.length} 节点</span>
                     <button
                         type="button"
                         onClick={() => data.onUngroup?.(id)}
@@ -92,36 +104,70 @@ export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
                 </div>
             </CardHeader>
             <CardContent className="flex flex-col p-0 pt-0">
-                {data.inputs.length > 0 && (
-                    <section className="py-2">
-                        <div className="pb-1.5 px-3 text-left text-[10px] uppercase tracking-wider text-muted-foreground">
-                            输入
-                        </div>
-                        {data.inputs.map((x, i) => (
-                            <div key={`in:${x.param}`} className="relative flex h-5 items-center gap-2 px-3 text-[11px]">
-                                <GroupHandle type="target" id={`gin:${x.param}`} />
-                                <span className="shrink-0 font-mono">{x.param}</span>
-                                {data.inputs.length > 1 && (
-                                    <span className="truncate text-[10px] text-muted-foreground/60">input {i}</span>
-                                )}
+                <section className="border-b border-border py-2">
+                    <div className="flex items-center justify-between pr-2">
+                        <div className="pl-3 text-[10px] uppercase tracking-wider text-muted-foreground">输入</div>
+                        <button
+                            type="button"
+                            onClick={() => data.onAddPort?.(id, 'in')}
+                            className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary"
+                            aria-label="添加输入端口"
+                            title="添加输入端口"
+                        >
+                            <Plus className="size-3.5" />
+                        </button>
+                    </div>
+                    {inputs.length === 0 ? (
+                        <div className="px-3 py-1 text-[10px] text-muted-foreground/50">尚未添加输入端口</div>
+                    ) : (
+                        inputs.map((x) => (
+                            <div key={x.id} className="group relative flex h-5 items-center gap-2 px-3 text-[11px]">
+                                <GroupHandle type="target" id={`gin:${x.id}`} />
+                                <span className="min-w-0 truncate font-mono" title={x.label}>{x.label}</span>
+                                <button
+                                    type="button"
+                                    onClick={() => data.onRemovePort?.(id, 'in', x.id)}
+                                    className="ml-auto shrink-0 rounded px-1 text-muted-foreground/0 transition-colors group-hover:text-muted-foreground hover:text-destructive hover:opacity-100"
+                                    aria-label="删除输入端口"
+                                >
+                                    ×
+                                </button>
                             </div>
-                        ))}
-                    </section>
-                )}
-                {data.outputs.length > 0 && (
-                    <section className="border-t border-border py-2">
-                        <div className="pb-1.5 px-3 text-[10px] uppercase tracking-wider text-muted-foreground">
-                            输出
-                        </div>
-                        {data.outputs.map((x, i) => (
-                            <div key={`out:${x.childId}`} className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
-                                <GroupHandle type="source" id={`gout:${x.childId}`} />
-                                <span className="shrink-0 font-mono">{`output ${i}`}</span>
-                                <span className="truncate text-[10px] text-muted-foreground/60">result</span>
+                        ))
+                    )}
+                </section>
+                <section className="border-b border-border py-2">
+                    <div className="flex items-center justify-between pr-2">
+                        <div className="pl-3 text-[10px] uppercase tracking-wider text-muted-foreground">输出</div>
+                        <button
+                            type="button"
+                            onClick={() => data.onAddPort?.(id, 'out')}
+                            className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary"
+                            aria-label="添加输出端口"
+                            title="添加输出端口"
+                        >
+                            <Plus className="size-3.5" />
+                        </button>
+                    </div>
+                    {outputs.length === 0 ? (
+                        <div className="px-3 py-1 text-[10px] text-muted-foreground/50">尚未添加输出端口</div>
+                    ) : (
+                        outputs.map((x) => (
+                            <div key={x.id} className="group relative flex h-5 items-center gap-1 px-3 pr-5 text-[11px]">
+                                <span className="min-w-0 truncate font-mono" title={x.label}>{x.label}</span>
+                                <GroupHandle type="source" id={`gout:${x.id}`} />
+                                <button
+                                    type="button"
+                                    onClick={() => data.onRemovePort?.(id, 'out', x.id)}
+                                    className="ml-auto shrink-0 rounded px-1 text-muted-foreground/0 transition-colors group-hover:text-muted-foreground text-muted-foreground/0 group-hover:text-muted-foreground hover:text-destructive"
+                                    aria-label="删除输出端口"
+                                >
+                                    ×
+                                </button>
                             </div>
-                        ))}
-                    </section>
-                )}
+                        ))
+                    )}
+                </section>
                 <div className="flex items-center gap-1.5 border-t border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                     双击进入查看内部
                 </div>

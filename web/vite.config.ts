@@ -131,12 +131,19 @@ export default defineConfig(({ mode }) => {
       port: WEB_PORT,
       allowedHosts: true,
       proxy,
+      // 反代/浏览器零缓存：每次都拿最新代码，杜绝旧 bundle 卡死页面。
+      headers: {
+        'Cache-Control': 'no-store',
+      },
     },
     preview: {
       host: true,
       port: WEB_PORT,
       allowedHosts: true,
       proxy,
+      headers: {
+        'Cache-Control': 'no-store',
+      },
     },
   };
 });

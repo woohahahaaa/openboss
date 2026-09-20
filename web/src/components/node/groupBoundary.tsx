@@ -1,57 +1,100 @@
-// 编组内部视图的「边界节点」（Blender / Houdini 式）：
-//   输入节点 —— 在编组左侧，把组外接进来的信号以 input 0 / 1 / 2… 插槽放出
-//   输出节点 —— 在编组右侧，把组内结果以 output 0 / 1 / 2… 插槽送出去
-//   边框节点 —— 把组的内部内容包起来，作为「进入编组」的视觉边界
-// 这三个节点都是派生（display-only）的：只在本层焦点视图里出现，不落状态。
+// 编组端口节点（Blender/Houdini 式）——方案 C：端口是真实节点，用户在组内
+// 「＋」添加，一个端口 = 一个节点 = 一个插槽；外部 group 卡片的 slot 由它派生。
+//
+// 输入端口：左侧虚线槽（外部接入口，与 group 卡片的 gin:<portId> 对应），
+//           右侧实口连组内成员（in:<param>）。
+// 输出端口：左侧实口接收成员 out，右侧虚线槽送出外部（gout:<portId>）。
+// 支持双击改名、右上角删除。
 
 import type { Node, NodeProps } from '@xyflow/react';
 import { Handle, Position } from '@xyflow/react';
+import { useState } from 'react';
 
-export interface GroupBoundaryData {
-    items: string[]; // 插槽名，如 ['input 0','input 1']
+export interface PortNodeData {
+    portOf: string; // 所属编组 id
+    dir: 'in' | 'out';
+    label: string;
+    onRemove?: () => void;
+    onRename?: (label: string) => void;
 }
+
+export type PortFlowNode = Node<PortNodeData & Record<string, unknown>, 'group-input' | 'group-output'>;
 
 const stubCls =
     '!size-3 !rounded-full !border-2 !border-dashed !border-muted-foreground/50 !bg-background nodrag';
 const realCls =
     '!size-3 !rounded-full !border-2 !border-primary !bg-card transition-transform hover:!scale-125 hover:!bg-primary nodrag';
 
-// 输入节点：左侧是「来自外部」的虚槽（input 0/1/2…），右侧实口送往组内。
-export function GroupInputNode({ data }: NodeProps<Node<GroupBoundaryData & Record<string, unknown>, 'group-input'>>) {
+function PortShell({
+    dir,
+    data,
+    children,
+}: {
+    dir: 'in' | 'out';
+    data: PortNodeData;
+    children: React.ReactNode;
+}) {
+    const [editing, setEditing] = useState(false);
+    const isIn = dir === 'in';
     return (
         <div className="relative w-[168px] rounded-xl border border-border bg-card shadow-md">
-            <div className="px-2.5 py-1.5 text-[10px] uppercase tracking-wider text-muted-foreground border-b border-border bg-muted/50">
-                输入
+            <div className={`px-2.5 py-1.5 ${isIn ? 'text-left' : 'text-right'} text-[10px] uppercase tracking-wider text-muted-foreground border-b border-border bg-muted/50`}>
+                {isIn ? '输入' : '输出'}
             </div>
-            <div className="flex flex-col py-1.5">
-                {data.items.map((label, i) => (
-                    <div key={label} className="relative flex h-7 items-center gap-2 px-2.5 text-xs">
-                        <Handle type="target" position={Position.Left} id={`ext:${i}`} className={stubCls} style={{ left: -7, top: '50%', transform: 'translateY(-50%)' }} />
-                        <span className="font-mono text-muted-foreground">{label}</span>
-                        <Handle type="source" position={Position.Right} id={`o:${i}`} className={realCls} style={{ right: -7, top: '50%', transform: 'translateY(-50%)' }} />
-                    </div>
-                ))}
+            <div className="flex min-h-7 items-center gap-2 px-2.5 py-1 text-xs">
+                {editing ? (
+                    <input
+                        ref={(el) => el?.focus()}
+                        className="flex-1 rounded bg-primary/10 px-1 py-px font-mono text-xs outline-none nodrag"
+                        value={data.label}
+                        onChange={(e) => data.onRename?.(e.target.value)}
+                        onBlur={() => setEditing(false)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === 'Escape') (e.target as HTMLInputElement).blur();
+                        }}
+                        aria-label="端口名称"
+                    />
+                ) : (
+                    <span
+                        className="flex-1 cursor-text truncate font-mono nodrag"
+                        onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            setEditing(true);
+                        }}
+                        title="双击重命名"
+                    >
+                        {data.label}
+                    </span>
+                )}
+                <button
+                    type="button"
+                    onClick={() => data.onRemove?.()}
+                    className="shrink-0 rounded px-1 text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
+                    aria-label="删除端口"
+                    title="删除端口"
+                >
+                    ×
+                </button>
             </div>
+            {children}
         </div>
     );
 }
 
-// 输出节点：左侧实口接收组内结果，右侧是「送往外部」的虚槽（output 0/1/2…）。
-export function GroupOutputNode({ data }: NodeProps<Node<GroupBoundaryData & Record<string, unknown>, 'group-output'>>) {
+export function GroupInputNode({ data }: NodeProps<PortFlowNode>) {
     return (
-        <div className="relative w-[168px] rounded-xl border border-border bg-card shadow-md">
-            <div className="px-2.5 py-1.5 text-right text-[10px] uppercase tracking-wider text-muted-foreground border-b border-border bg-muted/50">
-                输出
-            </div>
-            <div className="flex flex-col py-1.5">
-                {data.items.map((label, i) => (
-                    <div key={label} className="relative flex h-7 items-center gap-2 px-2.5 text-xs">
-                        <Handle type="target" position={Position.Left} id={`i:${i}`} className={realCls} style={{ left: -7, top: '50%', transform: 'translateY(-50%)' }} />
-                        <span className="font-mono text-muted-foreground">{label}</span>
-                        <Handle type="source" position={Position.Right} id={`ext:${i}`} className={stubCls} style={{ right: -7, top: '50%', transform: 'translateY(-50%)' }} />
-                    </div>
-                ))}
-            </div>
-        </div>
+        <PortShell dir="in" data={data}>
+            <Handle type="target" position={Position.Left} id="ext" className={stubCls} style={{ left: -7, top: '50%', transform: 'translateY(-50%)' }} />
+            <Handle type="source" position={Position.Right} id="o" className={realCls} style={{ right: -7, top: '50%', transform: 'translateY(-50%)' }} />
+        </PortShell>
+    );
+}
+
+export function GroupOutputNode({ data }: NodeProps<PortFlowNode>) {
+    return (
+        <PortShell dir="out" data={data}>
+            <Handle type="target" position={Position.Left} id="i" className={realCls} style={{ left: -7, top: '50%', transform: 'translateY(-50%)' }} />
+            <Handle type="source" position={Position.Right} id="ext" className={stubCls} style={{ right: -7, top: '50%', transform: 'translateY(-50%)' }} />
+        </PortShell>
     );
 }

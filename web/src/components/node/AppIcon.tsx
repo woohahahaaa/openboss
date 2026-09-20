@@ -9,6 +9,8 @@ import FullScreenIcon from '@icon-park/react/es/icons/FullScreen';
 import MagicIcon from '@icon-park/react/es/icons/Magic';
 import ZoomInIcon from '@icon-park/react/es/icons/ZoomIn';
 import ZoomOutIcon from '@icon-park/react/es/icons/ZoomOut';
+import UndoIcon from '@icon-park/react/es/icons/Undo';
+import RedoIcon from '@icon-park/react/es/icons/Redo';
 import { cn } from '@/lib/utils';
 
 type IconComponent = (props: {
@@ -16,7 +18,7 @@ type IconComponent = (props: {
     theme?: string;
     strokeWidth?: number;
     style?: React.CSSProperties;
-}) => React.ReactNode;
+} & Record<string, unknown>) => React.ReactNode;
 
 const COMPONENTS: Record<string, IconComponent> = {
     add: (props) => <AddIcon {...props} />,
@@ -24,6 +26,8 @@ const COMPONENTS: Record<string, IconComponent> = {
     fullscreen: (props) => <FullScreenIcon {...props} />,
     zoom_in: (props) => <ZoomInIcon {...props} />,
     zoom_out: (props) => <ZoomOutIcon {...props} />,
+    undo: (props) => <UndoIcon {...(props as unknown as object)} />,
+    redo: (props) => <RedoIcon {...(props as unknown as object)} />,
 };
 
 export function AppIcon({

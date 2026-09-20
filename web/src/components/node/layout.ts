@@ -5,6 +5,14 @@
 
 import type { FunctionNode } from '@/lib/topologyTypes';
 
+/**
+ * 默认图布局版本：默认图定义（节点/配置/连线/编组）发生变化时 +1。
+ * 存档会携带构建时的版本号，恢复时版本不匹配 → 丢弃旧档重铺默认图。
+ * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
+ * 也能靠版本号彻底识别并作废旧状态。
+ */
+export const LAYOUT_VERSION = 1;
+
 export function layeredLayout(
     nodes: Array<{ id: string; height?: number }>,
     edges: Array<{ id: string; from: { nodeId: string }; to: { nodeId: string } }>,
@@ -96,6 +104,8 @@ export interface DefaultInstance {
     fnId: string;
     position: { x: number; y: number };
     values?: Record<string, string>;
+    /** 会话活动表显式模式：默认图里「只读查询」节点不写任何字段，必须显式 read。 */
+    sheetMode?: 'read' | 'write';
 }
 
 /** 每个实例的初始配置：key = name#序号（与 DEFAULT_NODES 出现顺序一致）。 */
@@ -103,9 +113,10 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     // ===== 一级 =====
     '条件分流#0': {
         判断字段: 'eventType',
-        分路: 'user_text_input=用户输入|agent_tool_call=工具调用|agent_text_output=输出文字|session_stop=停止|session_abort=中止|session_idle=空闲|session_deleted=已删除|boss_quiet=静默|boss_stop=停止会话|boss_progress=进度上报',
+        分路: 'user_text_input;user_command;agent_tool_call=用户输入&用户调用工具&Agent调用工具|agent_text_output=输出文字|session_stop;session_abort=停止&中止|session_idle=空闲|session_deleted=已删除|boss_quiet=静默|boss_stop=停止会话|boss_progress=进度上报',
     },
-    // ===== Case1 用户输入 =====
+    // ===== Case1 用户输入 / 用户命令 / Agent 工具调用（合并）=====
+    '会话活动表': { 读取字段: 'State' },
     '条件分流#1': {
         判断字段: 'State',
         分路: 'running=更新活动|stopped;remind_failed;sick;error;deleted=复活|archived=清计数|subsession_running=子运行',
@@ -122,35 +133,31 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     '条件分流#2': { 判断字段: 'ProgressPercent', 分路: '100=完成' },
     '会话活动表#8': { 写入字段: 'State;StoppedAt', 新值: 'stopped;now' },
     '执行器#1': { 动作类型: '发送中止' },
-    // ===== Case3 其他工具调用 =====
-    '条件分流#3': {
-        判断字段: 'State',
-        分路: 'running;archived;subsession_running=清计数|stopped;remind_failed;sick;error;deleted=复活',
-    },
-    '会话活动表#10': { 写入字段: 'ReminderedCount', 新值: '0' },
-    '会话活动表#11': { 写入字段: 'State;StoppedAt;SickAt;ReminderedCount;LastQueryStatus', 新值: 'running;0;0;0;ok' },
-    // ===== Case4 输出文字 =====
+    // ===== Case3 输出文字（原 Case4）=====
     '执行器#2': { 动作类型: '写入日志' },
-    // ===== Case5 stop/abort/idle/deleted =====
-    '条件分流#4': {
+    // ===== Case4 停止/删除/空闲（原 Case5）=====
+    '条件分流#3': {
         判断字段: 'State',
         分路: 'running=停止|stopped=已停止|sick=病愈|其他=其他终态',
     },
-    '会话活动表#13': { 写入字段: 'State;StoppedAt', 新值: 'stopped;now' },
+    '会话活动表#10': { 写入字段: 'State;StoppedAt', 新值: 'stopped;now' },
     '执行器#3': { 动作类型: '发送中止' },
-    '会话活动表#14': { 写入字段: 'StoppedAt', 新值: '0' },
-    '会话活动表#15': { 写入字段: 'State;StoppedAt', 新值: 'stopped;now' },
-    '会话活动表#16': { 写入字段: 'State', 新值: 'deleted' },
-    // ===== Case6 轮询 + 提醒评估 =====
-    '条件分流#5': {
+    '会话活动表#11': { 写入字段: 'StoppedAt', 新值: '0' },
+    '会话活动表#12': { 写入字段: 'State;StoppedAt', 新值: 'stopped;now' },
+    '会话活动表#13': { 写入字段: 'State', 新值: 'deleted' },
+    // Case4 入口查表 / Case5 轮询查表（只读查询节点，读取字段即下游条件分流判断字段）
+    '会话活动表#9': { 读取字段: 'State' },
+    '会话活动表#14': { 读取字段: 'LastQueryStatus' },
+    // ===== Case5 轮询 + 提醒评估（原 Case6）=====
+    '条件分流#4': {
         判断字段: 'LastQueryStatus',
         分路: 'ok=正常|error=错误|not_found=未找到|archived=已归档',
     },
-    '会话活动表#18': { 写入字段: 'LastQueryStatus;NotFoundStreak;NotFoundStreakAt', 新值: 'ok;0;0' },
-    '会话活动表#19': { 写入字段: 'State;LastQueryStatus', 新值: 'error;error' },
-    '条件分流#6': { 判断字段: 'NotFoundStreak', 分路: '3=可删除' },
-    '会话活动表#20': { 写入字段: 'State;LastQueryStatus', 新值: 'deleted;not_found' },
-    '会话活动表#21': { 写入字段: 'State;LastQueryStatus', 新值: 'archived;archived' },
+    '会话活动表#15': { 写入字段: 'LastQueryStatus;NotFoundStreak;NotFoundStreakAt', 新值: 'ok;0;0' },
+    '会话活动表#16': { 写入字段: 'State;LastQueryStatus', 新值: 'error;error' },
+    '条件分流#5': { 判断字段: 'NotFoundStreak', 分路: '3=可删除' },
+    '会话活动表#17': { 写入字段: 'State;LastQueryStatus', 新值: 'deleted;not_found' },
+    '会话活动表#18': { 写入字段: 'State;LastQueryStatus', 新值: 'archived;archived' },
     '执行器#4': { 动作类型: '加入提醒队列' },
 };
 
@@ -161,7 +168,7 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     // 一级
     { name: 'EYE活动', ...px(0, 2) },
     { name: '条件分流', ...px(1, 2) },
-    // Case1 用户输入（组1）
+    // Case1 用户输入 / 用户命令 / Agent 工具调用（组1）
     { name: '会话活动表', ...px(0, 0) },
     { name: '条件分流', ...px(1, 0) },
     { name: '会话活动表', ...px(2, -1) },
@@ -176,40 +183,35 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: '条件分流', ...px(1, 5) },
     { name: '会话活动表', ...px(2, 5) },
     { name: '执行器', ...px(3, 5) },
-    // Case3 工具调用（组3）
-    { name: '会话活动表', ...px(0, 7) },
-    { name: '条件分流', ...px(1, 7) },
-    { name: '会话活动表', ...px(2, 7) },
-    { name: '会话活动表', ...px(2, 8) },
-    // Case4 输出文字（组4）
-    { name: '执行器', ...px(0, 10) },
-    // Case5 stop/abort/idle/deleted（组5）
-    { name: '会话活动表', ...px(0, 12) },
-    { name: '条件分流', ...px(1, 12) },
-    { name: '会话活动表', ...px(2, 12) },
-    { name: '执行器', ...px(3, 12) },
-    { name: '会话活动表', ...px(2, 13) },
+    // Case3 输出文字（组3）
+    { name: '执行器', ...px(0, 7) },
+    // Case4 停止/删除/空闲（组4）
+    { name: '会话活动表', ...px(0, 9) },
+    { name: '条件分流', ...px(1, 9) },
+    { name: '会话活动表', ...px(2, 9) },
+    { name: '执行器', ...px(3, 9) },
+    { name: '会话活动表', ...px(2, 10) },
+    { name: '会话活动表', ...px(3, 10) },
+    { name: '会话活动表', ...px(1, 11) },
+    // Case5 轮询 + 提醒评估（组5）
+    { name: '定时器', ...px(0, 13) },
+    { name: '会话活动表', ...px(1, 13) },
+    { name: '条件分流', ...px(2, 13) },
     { name: '会话活动表', ...px(3, 13) },
-    { name: '会话活动表', ...px(1, 14) },
-    // Case6 轮询 + 提醒评估（组6）
-    { name: '定时器', ...px(0, 16) },
-    { name: '会话活动表', ...px(1, 16) },
-    { name: '条件分流', ...px(2, 16) },
-    { name: '会话活动表', ...px(3, 16) },
-    { name: '会话活动表', ...px(3, 17) },
-    { name: '条件分流', ...px(4, 17) },
-    { name: '会话活动表', ...px(5, 17) },
-    { name: '会话活动表', ...px(4, 18) },
-    { name: '执行器', ...px(5, 18) },
+    { name: '会话活动表', ...px(3, 14) },
+    { name: '条件分流', ...px(4, 14) },
+    { name: '会话活动表', ...px(5, 14) },
+    { name: '会话活动表', ...px(4, 15) },
+    { name: '执行器', ...px(5, 15) },
 ];
 
 /** 默认连线：sourceHandle=out 走 result；分路走 out:<名>；name#n 指第 n 实例。 */
 export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sourceHandle?: string }> = [
     // 一级
     { from: 'EYE活动', to: '条件分流', param: '数据' },
-    // Case1 用户输入
-    { from: '条件分流', to: '会话活动表', param: '数据', sourceHandle: 'out:用户输入' },
-    { from: '会话活动表', to: '条件分流#1', param: '数据' },
+    // Case1 用户输入 / 用户命令 / Agent 工具调用（合并）
+    { from: '条件分流', to: '会话活动表', param: '数据', sourceHandle: 'out:用户输入&用户调用工具&Agent调用工具' },
+    { from: '会话活动表', to: '条件分流#1', param: '数据', sourceHandle: 'out:State' },
     { from: '条件分流#1', to: '会话活动表#1', param: '数据', sourceHandle: 'out:更新活动' },
     { from: '条件分流#1', to: '会话活动表#2', param: '数据', sourceHandle: 'out:复活' },
     { from: '条件分流#1', to: '会话活动表#3', param: '数据', sourceHandle: 'out:清计数' },
@@ -222,45 +224,37 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: '会话活动表#7', to: '条件分流#2', param: '数据' },
     { from: '条件分流#2', to: '会话活动表#8', param: '数据', sourceHandle: 'out:完成' },
     { from: '会话活动表#8', to: '执行器#1', param: '数据' },
-    // Case3 agent_tool_call
-    { from: '条件分流', to: '会话活动表#9', param: '数据', sourceHandle: 'out:工具调用' },
-    { from: '会话活动表#9', to: '条件分流#3', param: '数据' },
-    { from: '条件分流#3', to: '会话活动表#10', param: '数据', sourceHandle: 'out:清计数' },
-    { from: '条件分流#3', to: '会话活动表#11', param: '数据', sourceHandle: 'out:复活' },
-    // Case4 agent_text_output
+    // Case3 输出文字
     { from: '条件分流', to: '执行器#2', param: '数据', sourceHandle: 'out:输出文字' },
-    // Case5 stop/abort
-    { from: '条件分流', to: '会话活动表#12', param: '数据', sourceHandle: 'out:停止' },
-    { from: '条件分流', to: '会话活动表#12', param: '数据', sourceHandle: 'out:中止' },
-    { from: '会话活动表#12', to: '条件分流#4', param: '数据' },
-    { from: '条件分流#4', to: '会话活动表#13', param: '数据', sourceHandle: 'out:停止' },
-    { from: '会话活动表#13', to: '执行器#3', param: '数据' },
-    { from: '条件分流#4', to: '执行器#3', param: '数据', sourceHandle: 'out:已停止' },
-    { from: '条件分流#4', to: '会话活动表#14', param: '数据', sourceHandle: 'out:病愈' },
-    { from: '会话活动表#14', to: '执行器#3', param: '数据' },
-    { from: '条件分流#4', to: '会话活动表#15', param: '数据', sourceHandle: 'out:其他终态' },
-    { from: '会话活动表#15', to: '执行器#3', param: '数据' },
-    // Case5 idle / deleted
+    // Case4 停止中止 / 已删除 / 空闲
+    { from: '条件分流', to: '会话活动表#9', param: '数据', sourceHandle: 'out:停止&中止' },
+    { from: '会话活动表#9', to: '条件分流#3', param: '数据', sourceHandle: 'out:State' },
+    { from: '条件分流#3', to: '会话活动表#10', param: '数据', sourceHandle: 'out:停止' },
+    { from: '会话活动表#10', to: '执行器#3', param: '数据' },
+    { from: '条件分流#3', to: '执行器#3', param: '数据', sourceHandle: 'out:已停止' },
+    { from: '条件分流#3', to: '会话活动表#11', param: '数据', sourceHandle: 'out:病愈' },
+    { from: '会话活动表#11', to: '执行器#3', param: '数据' },
+    { from: '条件分流#3', to: '会话活动表#12', param: '数据', sourceHandle: 'out:其他终态' },
+    { from: '会话活动表#12', to: '执行器#3', param: '数据' },
+    { from: '条件分流', to: '会话活动表#13', param: '数据', sourceHandle: 'out:已删除' },
     { from: '条件分流', to: '执行器#4', param: '数据', sourceHandle: 'out:空闲' },
-    { from: '条件分流', to: '会话活动表#16', param: '数据', sourceHandle: 'out:已删除' },
-    // Case6 轮询
-    { from: '定时器', to: '会话活动表#17', param: '数据' },
-    { from: '会话活动表#17', to: '条件分流#5', param: '数据' },
-    { from: '条件分流#5', to: '会话活动表#18', param: '数据', sourceHandle: 'out:正常' },
-    { from: '条件分流#5', to: '会话活动表#19', param: '数据', sourceHandle: 'out:错误' },
-    { from: '条件分流#5', to: '条件分流#6', param: '数据', sourceHandle: 'out:未找到' },
-    { from: '条件分流#6', to: '会话活动表#20', param: '数据', sourceHandle: 'out:可删除' },
-    { from: '条件分流#5', to: '会话活动表#21', param: '数据', sourceHandle: 'out:已归档' },
+    // Case5 轮询
+    { from: '定时器', to: '会话活动表#14', param: '数据' },
+    { from: '会话活动表#14', to: '条件分流#4', param: '数据', sourceHandle: 'out:LastQueryStatus' },
+    { from: '条件分流#4', to: '会话活动表#15', param: '数据', sourceHandle: 'out:正常' },
+    { from: '条件分流#4', to: '会话活动表#16', param: '数据', sourceHandle: 'out:错误' },
+    { from: '条件分流#4', to: '条件分流#5', param: '数据', sourceHandle: 'out:未找到' },
+    { from: '条件分流#5', to: '会话活动表#17', param: '数据', sourceHandle: 'out:可删除' },
+    { from: '条件分流#4', to: '会话活动表#18', param: '数据', sourceHandle: 'out:已归档' },
 ];
 
 /** 预置编组：每个 Case 一组，含各自子链。 */
 export const DEFAULT_GROUPS: Array<{ title: string; members: string[] }> = [
-    { title: 'Case1 用户输入', members: ['会话活动表', '条件分流#1', '会话活动表#1', '会话活动表#2', '会话活动表#3', '会话活动表#4'] },
+    { title: 'Case1 用户输入/用户命令/Agent调用工具', members: ['会话活动表', '条件分流#1', '会话活动表#1', '会话活动表#2', '会话活动表#3', '会话活动表#4'] },
     { title: 'Case2 boss 工具', members: ['会话活动表#5', '会话活动表#6', '执行器', '会话活动表#7', '条件分流#2', '会话活动表#8', '执行器#1'] },
-    { title: 'Case3 工具调用', members: ['会话活动表#9', '条件分流#3', '会话活动表#10', '会话活动表#11'] },
-    { title: 'Case4 输出文字', members: ['执行器#2'] },
-    { title: 'Case5 停止/删除/空闲', members: ['会话活动表#12', '条件分流#4', '会话活动表#13', '执行器#3', '会话活动表#14', '会话活动表#15', '会话活动表#16'] },
-    { title: 'Case6 轮询/提醒', members: ['定时器', '会话活动表#17', '条件分流#5', '会话活动表#18', '会话活动表#19', '条件分流#6', '会话活动表#20', '会话活动表#21', '执行器#4'] },
+    { title: 'Case3 输出文字', members: ['执行器#2'] },
+    { title: 'Case4 停止/删除/空闲', members: ['会话活动表#9', '条件分流#3', '会话活动表#10', '执行器#3', '会话活动表#11', '会话活动表#12', '会话活动表#13'] },
+    { title: 'Case5 轮询/提醒', members: ['定时器', '会话活动表#14', '条件分流#4', '会话活动表#15', '会话活动表#16', '条件分流#5', '会话活动表#17', '会话活动表#18', '执行器#4'] },
 ];
 
 // ---------------------------------------------------------------------------
@@ -355,20 +349,5 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
         return { id: groupId, title: g.title, children: memberIds, position, inputs, outputs: outs };
         });
 
-    // 重接跨组边：所有组统一改写。
-    const allMember = new Set<string>();
-    for (const g of groups) for (const c of g.children) allMember.add(c);
-    for (let i = 0; i < edges.length; i++) {
-        const e = edges[i];
-        const gIn = groups.find((g) => g.children.includes(e.target));
-        if (gIn && !gIn.children.includes(e.source) && e.targetHandle.startsWith('in:')) {
-            edges[i] = { ...e, target: gIn.id, targetHandle: `gin:${e.targetHandle.slice(3)}` };
-            continue;
-        }
-        const gOut = groups.find((g) => g.children.includes(e.source));
-        if (gOut && !gOut.children.includes(e.target)) {
-            edges[i] = { ...e, source: gOut.id, sourceHandle: `gout:${e.source}` };
-        }
-    }
     return { instances, edges, groups };
 }
