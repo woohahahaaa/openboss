@@ -33,14 +33,14 @@ func 发送提醒(数据 map[string]any, 提醒文案 string) map[string]any {
 	}
 }
 
-// 从sessionactivitysheet中删除记录：按 sessionID 把整条记录从会话活动表删除。
+// 从会话活动表中删除记录：按 sessionID 把整条记录从会话活动表删除。
 // - @in 数据：上游整包 JSON（取其中的 sessionID 定位记录）
 //
 // 输出 JSON：动作 / sessionID / 成功 / 详情
-func 从sessionactivitysheet中删除记录(数据 map[string]any) map[string]any {
+func 从会话活动表中删除记录(数据 map[string]any) map[string]any {
 	sessionID := jsonField(数据, "sessionID")
 	return map[string]any{
-		"动作":      "从sessionactivitysheet中删除记录",
+		"动作":      "从会话活动表中删除记录",
 		"sessionID": sessionID,
 		"成功":      true,
 		"详情":      fmt.Sprintf("从活动表删除 %s 的记录", sessionID),

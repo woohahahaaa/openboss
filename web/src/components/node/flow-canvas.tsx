@@ -671,26 +671,63 @@ const edgeSeq = useRef(0);
             }
             dagre.layout(g);
             // dagre 对同 rank 内节点排序不稳定，且复用其 y 会因节点等高差异而重叠：
-            // 按 Case 号/名称重排同一纵列（相同 x），并按各节点真实高度自上而下
-            // 重新堆叠（间距 nodesep=40），保证 Case1…Case6 从上到下且绝不重叠。
-            const byCol = new Map<number, Array<{ id: string; name: string; h: number }>>();
+            // 排序优先级：① 同一上游节点的不同 output（out:xxx 分路）→ 按上游
+            // 条件分流分路顺序（routeHandles）排；② Case 号；③ 名称。
+            // 然后按各节点真实高度自上而下重新堆叠（间距 nodesep=40），保证不重叠。
+            const byCol = new Map<number, Array<{ id: string; name: string; h: number; up: { id: string; handle: string | null } | null }>>();
             const caseNum = (name: string) => {
                 const m = name.match(/Case\s*(\d+)/);
                 return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+            };
+            // 收集每个节点的入边：(上游 id, sourceHandle)。同源多 handle 才能按分路序排。
+            const inEdge = new Map<string, { id: string; handle: string | null }>();
+            for (const e of edges) {
+                if (!layoutIds.has(e.source) || !layoutIds.has(e.target)) continue;
+                inEdge.set(e.target, { id: e.source, handle: e.sourceHandle ?? null });
+            }
+            // 上游节点输出 handle 顺序：条件分流/普通节点都取 data.routeHandles（分路显示名）
+            const handleOrder = (srcId: string) => {
+                const n = prev.find((x) => x.id === srcId);
+                const routes = (n?.data as { routeHandles?: string[] })?.routeHandles ?? [];
+                return new Map(routes.map((name, i) => [`out:${name}`, i]));
             };
             for (const n of layoutNodes) {
                 const d = g.node(n.id);
                 if (!d) continue;
                 const col = Math.round(d.x);
+                const up = inEdge.get(n.id) ?? null;
                 if (!byCol.has(col)) byCol.set(col, []);
                 byCol.get(col)!.push({
                     id: n.id,
                     name: (n.data as { node?: ScannedNode })?.node?.name ?? (n.data as { title?: string })?.title ?? n.id,
                     h: n.measured?.height ?? 200,
+                    up,
                 });
             }
+            // 排序键：优先 Case 号；其余按名称拼音字母表序（一yī/二èr/三sān → 二三一）。
+            const sortKeyOf = (name: string): number | string => {
+                const c = caseNum(name);
+                if (c !== Number.MAX_SAFE_INTEGER) return c;
+                return name;
+            };
+            const cmpKey = (a: number | string, b: number | string): number => {
+                if (typeof a === 'number' && typeof b === 'number') return a - b;
+                if (typeof a === 'number') return -1;
+                if (typeof b === 'number') return 1;
+                return a.localeCompare(b, 'zh-CN-u-co-pinyin');
+            };
             for (const list of byCol.values()) {
-                list.sort((a, b) => caseNum(a.name) - caseNum(b.name) || a.name.localeCompare(b.name));
+                list.sort((a, b) => {
+                    // ① 同一上游节点 → 按该上游的分路 handle 顺序（条件分流 out:A/B/C 自上而下）
+                    if (a.up && b.up && a.up.id === b.up.id) {
+                        const ho = handleOrder(a.up.id);
+                        const ia = ho.get(a.up.handle ?? '') ?? 1e6;
+                        const ib = ho.get(b.up.handle ?? '') ?? 1e6;
+                        return ia - ib;
+                    }
+                    // 无公共上游 → Case 号优先，其余按拼音字母表序
+                    return cmpKey(sortKeyOf(a.name), sortKeyOf(b.name)) || a.name.localeCompare(b.name, 'zh-CN-u-co-pinyin');
+                });
                 if (list.length === 0) continue;
                 const totalH = list.reduce((s, x) => s + x.h, 0) + 40 * (list.length - 1);
                 const meanCy = list.reduce((s, x) => s + (g.node(x.id)?.y ?? 0), 0) / list.length;
