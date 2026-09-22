@@ -156,11 +156,33 @@ type Poller struct {
 	decisions DecisionRecorder
 	activity  activitylog.Recorder
 
+	// canvasEval, when set, replaces evaluateNode's per-session decision
+	// (reminder gate + grace eviction) with the node-canvas engine: entry-3
+	// semantics executed as drawn. nil keeps the hardcoded decision.
+	canvasEval func(sessionID string) error
+
+	// pollResultEval, when set, runs the canvas entry-2 chain (poll-result
+	// handling) for one session after the outcome is recorded on the sheet.
+	pollResultEval func(sessionID string) error
+
 	// deadlineCh wakes the Run loop when the earliest quiet deadline passes.
 	// dlMu guards dlTimer (reset from event goroutines racing the Run loop).
 	dlMu       sync.Mutex
 	deadlineCh chan struct{}
 	dlTimer    *time.Timer
+}
+
+// SetCanvasEvaluator installs the canvas-driven per-session decision hook.
+// The hook receives the session to evaluate; a non-nil error means the
+// canvas could not decide and the hardcoded evaluation should run.
+func (p *Poller) SetCanvasEvaluator(fn func(sessionID string) error) {
+	p.canvasEval = fn
+}
+
+// SetPollResultEvaluator installs the canvas entry-2 (poll-result) hook,
+// invoked once per session after the poll outcome is recorded.
+func (p *Poller) SetPollResultEvaluator(fn func(sessionID string) error) {
+	p.pollResultEval = fn
 }
 
 // New builds a Poller with the given dependencies. logf may be nil.
@@ -377,7 +399,9 @@ func (p *Poller) pollOnce(ctx context.Context) {
 	close(results)
 
 	// 3) Record poll outcomes on the sheet.
+	polledIDs := make([]string, 0, len(results))
 	for r := range results {
+		polledIDs = append(polledIDs, r.id)
 		if r.err != nil {
 			result := activitylog.ResultFailure
 			if errors.Is(r.err, context.DeadlineExceeded) {
@@ -424,6 +448,17 @@ func (p *Poller) pollOnce(ctx context.Context) {
 		}
 	}
 
+	// 3b) Canvas entry-2 takeover: with a poll-result evaluator installed,
+	// each just-polled session runs its poll-result handling chain (ok →
+	// reset streaks / revive, error → classify, not_found → streak → delete,
+	// archived → mark) through the drawn topology. Errors fall back silently
+	// — the sheet was already updated by the hardcoded outcome recording.
+	if p.pollResultEval != nil {
+		for _, id := range polledIDs {
+			_ = p.pollResultEval(id)
+		}
+	}
+
 	// 4) Advance lastActivityAgo, self-heal overrides, and enqueue reminders.
 	//    Eviction is not a separate step: stopped/missing sessions are handled
 	//    in walkAndEnqueue, which removes them once the grace period elapses.
@@ -447,6 +482,13 @@ func (p *Poller) pollOnce(ctx context.Context) {
 // immediate re-evaluation after a Center state mutation) so the enqueue
 // rule lives in exactly one place.
 func (p *Poller) evaluateNode(n *sheet.Node) {
+	if p.canvasEval != nil {
+		// Canvas-first: entry-3 semantics executed as drawn; a nil error
+		// means the canvas decided this node (hardcoded path skipped).
+		if err := p.canvasEval(n.SessionID); err == nil {
+			return
+		}
+	}
 	if n.State == sheet.StateSubsessionRunning {
 		return
 	}

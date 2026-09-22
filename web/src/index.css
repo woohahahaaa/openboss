@@ -3555,3 +3555,21 @@
 .react-flow__node-group.selectable:hover {
     box-shadow: none;
 }
+
+/* 逻辑拓扑：连线高亮（edge-lit 点亮 / edge-dim 暗化），配合节点选中联动。 */
+.react-flow__edge.edge-lit .react-flow__edge-path {
+    stroke: var(--primary) !important;
+    stroke-width: 2 !important;
+    filter: drop-shadow(0 0 3px var(--primary));
+}
+.react-flow__edge.edge-dim .react-flow__edge-path {
+    opacity: 0.25 !important;
+}
+.react-flow__edge.edge-dim .react-flow__edge-interaction {
+    opacity: 0 !important;
+}
+
+/* 逻辑拓扑：非相关节点选中时变暗。 */
+.react-flow__node.node-dim {
+    opacity: 0.35 !important;
+}

@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { StrictMode } from 'react'; // TEMP-DISABLED
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { registerSW } from 'virtual:pwa-register';
@@ -26,6 +26,8 @@ void updateSW;
 
 createRoot(document.getElementById('root')!).render(
     <StrictMode>
+            {/* TEMP: StrictMode off test */}
+            <div style={{display:"none"}} aria-hidden="true"></div>
         <ThemeProvider>
             <BrowserRouter>
                 <App />

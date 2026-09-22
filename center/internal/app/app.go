@@ -92,6 +92,7 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/installer"
 	"github.com/woohahahaaa/wogo/center/internal/lock"
 	"github.com/woohahahaaa/wogo/center/internal/monitor"
+	"github.com/woohahahaaa/wogo/center/internal/nodelogic"
 	"github.com/woohahahaaa/wogo/center/internal/notifications"
 	"github.com/woohahahaaa/wogo/center/internal/overrides"
 	"github.com/woohahahaaa/wogo/center/internal/pluginpolicy"
@@ -103,6 +104,7 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
 	"github.com/woohahahaaa/wogo/center/internal/statepath"
 	"github.com/woohahahaaa/wogo/center/internal/topology"
+	"github.com/woohahahaaa/wogo/center/internal/topologystore"
 	"github.com/woohahahaaa/wogo/center/internal/uiprefs"
 	"github.com/woohahahaaa/wogo/center/internal/wsserver"
 )
@@ -374,6 +376,16 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		uiPrefs, _ = uiprefs.LoadFrom(statepath.Path(home, "uiprefs.json"))
 	}
 
+	// 4d0a. Node-system canvas: the hand-edited flow graph and its version
+	// snapshots persist server-side (not browser localStorage) so manual
+	// edits survive git syncs and every browser pointed at this center sees
+	// the same canvas.
+	topoStore, topoErr := topologystore.Load()
+	if topoErr != nil {
+		logf("topologystore: load: %v (continuing with empty store)", topoErr)
+		topoStore, _ = topologystore.LoadFrom(statepath.Path(home, "topology.json"))
+	}
+
 	// 4d. Global monitoring switch. When off, Center stops the poll cycle and
 	// quiet reminders (the poller and reminder queue are gated on
 	// mon.Enabled) while connections, event ingestion, the sheet and manual
@@ -443,6 +455,31 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		}
 		return ws != nil && ws.PairingReady(agent)
 	}
+	// 4d0b. Node-engine runtime + canvas gateway. The nodelogic runtime binds
+	// the real sheet and the action closures (send reminder / boss dispatch /
+	// remove). The gateway executes entry-1 activity events through the
+	// canvas when OPENBOSS_NODE_ENGINE=1, falling back to the hardcoded
+	// handleActive path on any canvas failure.
+	nodeGW := newNodeEngineGateway(topoStore)
+	nodelogic.SetRuntime(&nodelogic.Runtime{
+		Sheet: sh,
+		Log: func(sessionID, action, detail string) {
+			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, sessionID, action, detail)
+		},
+		SendReminder: func(sessionID, text string) bool {
+			if ws == nil {
+				return false
+			}
+			s := &wsSender{ws: ws, logf: logf}
+			return s.SendRemind(context.Background(), sessionID, text, 0) == nil
+		},
+		Boss: func(eventType, sessionID string, detail map[string]any) (bool, string) {
+			return bossDispatch(eventType, sessionID, detail, sh, ov, ws, cfg, errCh, logf)
+		},
+		RemoveSession: func(sessionID string) {
+			sh.Remove(sessionID)
+		},
+	})
 	staticHandler := makeStaticHandler()
 	ws = wsserver.New(wsserver.Config{
 		Port:                     listenPort,
@@ -478,7 +515,26 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			pushErr(errCh, msg)
 		},
 		OnActive: func(p protocol.ActivePayload, agent string, host protocol.HostID) {
-			handleActive(p, agent, sh, sessLog, dl, string(host), cfg.ReminderLimit)
+			// Canvas engine first (OPENBOSS_NODE_ENGINE=1): entry-1 business
+			// semantics run through the topology; any miss falls back to the
+			// hardcoded handleActive so the system never goes dark.
+			eventType := activeEventType(p)
+			handled := false
+			if nodeGW.enabled() && eventType != "" {
+				handled, _ = nodeGW.run(map[string]any{
+					"sessionID": p.SessionID,
+					"eventType": eventType,
+					"toolName":  p.ToolName,
+					"agent":     agent,
+					"host":      string(host),
+					"model":     p.Model,
+					"user":      p.User,
+					"tool":      p.Tool,
+				})
+			}
+			if !handled {
+				handleActive(p, agent, sh, sessLog, dl, string(host), cfg.ReminderLimit)
+			}
 			// Seed the reminder cooldown from persisted state on first
 			// reappearance after a restart (no-op otherwise).
 			restoreReminder(p.SessionID)
@@ -487,24 +543,43 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 		},
 		OnStop: func(p protocol.StopPayload) {
-			sh.Stop(p.SessionID, protocol.Now())
-			// event.stop only ever comes from an explicit user stop (the
-			// /boss stop command or the standalone stop marker), so record
-			// it as what it is: a boss stop. The abort sent below keeps the
-			// session from producing wrap-up activity after the stop.
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID,
-				activitylog.ActionSessionStopped, "boss stop（stop 事件：/boss stop 或 stop 标记）")
-			if err := ws.SendToPairedEye(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
-				pushErr(errCh, fmt.Sprintf("send abort after stop: %v", err))
+			handled := false
+			if nodeGW.enabled() && p.SessionID != "" {
+				handled, _ = nodeGW.run(map[string]any{
+					"sessionID": p.SessionID,
+					"eventType": "session_stop",
+				})
+			}
+			if !handled {
+				sh.Stop(p.SessionID, protocol.Now())
+				// event.stop only ever comes from an explicit user stop (the
+				// /boss stop command or the standalone stop marker), so record
+				// it as what it is: a boss stop. The abort sent below keeps the
+				// session from producing wrap-up activity after the stop.
+				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID,
+					activitylog.ActionSessionStopped, "boss stop（stop 事件：/boss stop 或 stop 标记）")
+				if err := ws.SendToPairedEye(p.SessionID, protocol.FrameAbort, protocol.AbortPayload{SessionID: p.SessionID}); err != nil {
+					pushErr(errCh, fmt.Sprintf("send abort after stop: %v", err))
+				}
 			}
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
 			}
 		},
 		OnAbort: func(p protocol.AbortEventPayload) {
-			// Any abort — user-requested or issued by Center right after a
-			// /boss command — stops the session until new activity revives it.
-			sh.Stop(p.SessionID, protocol.Now())
+			handled := false
+			if nodeGW.enabled() && p.SessionID != "" {
+				// Any abort — user-requested or issued by Center right after
+				// a /boss command — stops the session until new activity
+				// revives it.
+				handled, _ = nodeGW.run(map[string]any{
+					"sessionID": p.SessionID,
+					"eventType": "session_abort",
+				})
+			}
+			if !handled {
+				sh.Stop(p.SessionID, protocol.Now())
+			}
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
 			}
@@ -561,58 +636,95 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 		},
 		OnBoss: func(p protocol.BossToolPayload) {
-			if p.SessionID == "" {
-				return
+			handled := false
+			if nodeGW.enabled() && p.SessionID != "" {
+				handled, _ = nodeGW.run(map[string]any{
+					"sessionID": p.SessionID,
+					"eventType": "boss_quiet",
+					"minutes":   float64(p.Minutes),
+				})
 			}
-			secs := p.Minutes * 60
-			if secs == cfg.QuietDefaultMin*60 {
-				if err := ov.Delete(p.SessionID); err != nil {
-					pushErr(errCh, fmt.Sprintf("override delete: %v", err))
+			if !handled {
+				if p.SessionID == "" {
 					return
 				}
-			} else if err := ov.Set(p.SessionID, secs, protocol.Now()); err != nil {
-				pushErr(errCh, fmt.Sprintf("override write: %v", err))
-				return
-			}
-			if node, ok := sh.Find(p.SessionID); ok {
-				node.QuietSeconds = secs
+				secs := p.Minutes * 60
+				if secs == cfg.QuietDefaultMin*60 {
+					if err := ov.Delete(p.SessionID); err != nil {
+						pushErr(errCh, fmt.Sprintf("override delete: %v", err))
+						return
+					}
+				} else if err := ov.Set(p.SessionID, secs, protocol.Now()); err != nil {
+					pushErr(errCh, fmt.Sprintf("override write: %v", err))
+					return
+				}
+				if node, ok := sh.Find(p.SessionID); ok {
+					node.QuietSeconds = secs
+				}
 			}
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
 			}
 		},
 		OnBossStop: func(p protocol.BossStopToolPayload) {
-			sh.Stop(p.SessionID, protocol.Now())
-			if err := abortWithCorrelation(ws, p.SessionID); err != nil && !isHostCapabilityReply(err) {
-				pushErr(errCh, fmt.Sprintf("send abort after boss_stop: %v", err))
+			handled := false
+			if nodeGW.enabled() && p.SessionID != "" {
+				handled, _ = nodeGW.run(map[string]any{
+					"sessionID": p.SessionID,
+					"eventType": "boss_stop",
+				})
+			}
+			if !handled {
+				sh.Stop(p.SessionID, protocol.Now())
+				if err := abortWithCorrelation(ws, p.SessionID); err != nil && !isHostCapabilityReply(err) {
+					pushErr(errCh, fmt.Sprintf("send abort after boss_stop: %v", err))
+				}
 			}
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
 			}
 		},
 		OnBossProgress: func(p protocol.BossProgressToolPayload) {
-			if !sh.IsRoot(p.SessionID) {
-				return
+			handled := false
+			if nodeGW.enabled() && p.SessionID != "" {
+				detail := map[string]any{}
+				if p.ProgressPercent != nil {
+					detail["progressPercent"] = float64(*p.ProgressPercent)
+				}
+				if p.RemainingSeconds != nil {
+					detail["remainingSeconds"] = float64(*p.RemainingSeconds)
+				}
+				handled, _ = nodeGW.run(map[string]any{
+					"sessionID":        p.SessionID,
+					"eventType":        "boss_progress",
+					"progressPercent":  detail["progressPercent"],
+					"remainingSeconds": detail["remainingSeconds"],
+				})
 			}
-			sh.UpdateProgress(p.SessionID, p.ProgressPercent, p.RemainingSeconds)
-			// 100% means the task is really done: behave exactly like a
-			// boss_stop tool call — stop the session AND abort the agent so
-			// it stops producing follow-up activity (the reminder scan
-			// re-checks this and stops stragglers). Only triggers when the
-			// agent actually reported a percent; a skip or time-only report
-			// is never 100% by definition.
-			if p.ProgressPercent != nil && *p.ProgressPercent >= 100 {
-				sh.Stop(p.SessionID, protocol.Now())
-				if err := abortWithCorrelation(ws, p.SessionID); err != nil && !isHostCapabilityReply(err) {
-					pushErr(errCh, fmt.Sprintf("send abort after 100%% progress: %v", err))
+			if !handled {
+				if !sh.IsRoot(p.SessionID) {
+					return
 				}
-				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionStopped,
-					"任务进度 100%：自动将任务状态置为 stop（等同收到 stop 工具，已发送中止）")
-				agent := ""
-				if n, ok := sh.Find(p.SessionID); ok {
-					agent = n.Agent
+				sh.UpdateProgress(p.SessionID, p.ProgressPercent, p.RemainingSeconds)
+				// 100% means the task is really done: behave exactly like a
+				// boss_stop tool call — stop the session AND abort the agent so
+				// it stops producing follow-up activity (the reminder scan
+				// re-checks this and stops stragglers). Only triggers when the
+				// agent actually reported a percent; a skip or time-only report
+				// is never 100% by definition.
+				if p.ProgressPercent != nil && *p.ProgressPercent >= 100 {
+					sh.Stop(p.SessionID, protocol.Now())
+					if err := abortWithCorrelation(ws, p.SessionID); err != nil && !isHostCapabilityReply(err) {
+						pushErr(errCh, fmt.Sprintf("send abort after 100%% progress: %v", err))
+					}
+					recordSessionActivity(sessLog, sh, cfg.ReminderLimit, p.SessionID, activitylog.ActionSessionStopped,
+						"任务进度 100%：自动将任务状态置为 stop（等同收到 stop 工具，已发送中止）")
+					agent := ""
+					if n, ok := sh.Find(p.SessionID); ok {
+						agent = n.Agent
+					}
+					dl.AppendDecision(agent, p.SessionID, "auto_stopped", "任务进度 100%：自动置为 stop（已发送中止）")
 				}
-				dl.AppendDecision(agent, p.SessionID, "auto_stopped", "任务进度 100%：自动置为 stop（已发送中止）")
 			}
 		},
 		OnError: func(sessionID string, p protocol.ErrorPayload) {
@@ -821,17 +933,39 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		switch env.Event.Type {
 		case protocol.EventUserTextInput:
 			captureHookFrame()
-			handleActive(protocol.ActivePayload{SessionID: env.SessionID, User: true, Model: model}, agent, sh, sessLog, dl, hookHost, cfg.ReminderLimit)
+			handled := false
+			if nodeGW.enabled() {
+				handled, _ = nodeGW.run(map[string]any{"sessionID": env.SessionID, "eventType": "user_text_input", "agent": agent, "host": hookHost, "model": model, "user": true})
+			}
+			if !handled {
+				handleActive(protocol.ActivePayload{SessionID: env.SessionID, User: true, Model: model}, agent, sh, sessLog, dl, hookHost, cfg.ReminderLimit)
+			}
 		case protocol.EventAgentToolCall:
 			captureHookFrame()
-			handleActive(protocol.ActivePayload{SessionID: env.SessionID, Tool: true, ToolName: toolName}, agent, sh, sessLog, dl, hookHost, cfg.ReminderLimit)
+			handled := false
+			if nodeGW.enabled() {
+				handled, _ = nodeGW.run(map[string]any{"sessionID": env.SessionID, "eventType": "agent_tool_call", "toolName": toolName, "agent": agent, "host": hookHost, "tool": true})
+			}
+			if !handled {
+				handleActive(protocol.ActivePayload{SessionID: env.SessionID, Tool: true, ToolName: toolName}, agent, sh, sessLog, dl, hookHost, cfg.ReminderLimit)
+			}
 		case protocol.EventAgentTextOutput:
 			captureHookFrame()
 			// Proves the session is alive: the session started, the agent
-			// finished a reply, or a subagent wrapped up. None is a user
-			// message or a tool call, so the stopped/quiet semantics are
-			// untouched.
-			sh.UpsertActiveForHost(agent, hookHost, env.SessionID, nil, now)
+			// finished a reply, or a subagent wrapped up. On a boss-stopped
+			// session the frame is ignored so residual output after /boss stop
+			// cannot un-stop it; otherwise it counts as activity and revives
+			// (reset to running), matching the WS handleActive path.
+			handled := false
+			if nodeGW.enabled() {
+				handled, _ = nodeGW.run(map[string]any{"sessionID": env.SessionID, "eventType": "agent_text_output", "agent": agent, "host": hookHost})
+			}
+			if !handled {
+				if !isSessionStopped(sh, env.SessionID) {
+					sh.UpsertActiveForHost(agent, hookHost, env.SessionID, nil, now)
+					sh.Revive(env.SessionID)
+				}
+			}
 			record(activitylog.ActionAgentOutputText, "Agent 输出文字")
 		case protocol.EventError:
 			captureHookFrame()
@@ -1765,6 +1899,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// console column widths are persisted server-side.
 	ws.RegisterHandler("/api/ui/prefs/", uiprefs.Handler(uiPrefs).ServeHTTP)
 
+	// 5n1. Node-system canvas: GET/PUT /api/ui/topology/flow and
+	// /api/ui/topology/versions — the hand-edited flow graph and version
+	// snapshots, persisted server-side instead of browser localStorage.
+	ws.RegisterHandler("/api/ui/topology/", topologystore.Handler(topoStore).ServeHTTP)
+
 	// 6. Reminder queue, fed by the poller, sending through the eye.
 	sender := &wsSender{ws: ws, logf: logf}
 	rmdq = reminder.NewWithTemplate(sender, sh, cfg.ReminderLimit, cfg.ReminderText, logf)
@@ -1790,6 +1929,13 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	pol.SetDecisionRecorder(dl)
 	pol.SetActivityRecorder(sessLog)
 	evaluateSession = pol.EvaluateSession
+	// Entry-3 canvas takeover (OPENBOSS_NODE_ENGINE=1): the poller's
+	// per-session decision (reminder gate + grace eviction) runs through
+	// the topology; any canvas miss falls back to the hardcoded evaluation.
+	if nodeGW.enabled() {
+		pol.SetCanvasEvaluator(nodeGW.runPoll)
+		pol.SetPollResultEvaluator(nodeGW.runPollResult)
+	}
 
 	// Signal handling: cancel context on SIGINT/SIGTERM.
 	sigCh := make(chan os.Signal, 1)
@@ -1986,8 +2132,9 @@ func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessL
 		}
 	}
 	// Two standalone actions, judged independently:
-	//  1. Resume monitoring (Revive)  — a user message or a non-OpenBoss tool
-	//     call revives; OpenBoss tools and plain agent text do not.
+	//  1. Resume monitoring (Revive)  — a user message, a non-OpenBoss tool
+	//     call, or plain agent text revives; OpenBoss tools and agent text
+	//     on a boss-stopped session do not.
 	//  2. Reset reminding count       — user message OR any AI tool call.
 	// Plain AI text and everything else touch neither.
 	action := activitylog.ActionAgentOutputText
@@ -2007,6 +2154,12 @@ func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessL
 		if p.ToolName != "" {
 			detail += " " + p.ToolName
 		}
+	} else if !isSessionStopped(sh, p.SessionID) {
+		// Plain agent text: not boss-stopped → treat as activity and revive
+		// (reset to running), just like user input and non-boss tool calls.
+		// Boss-stopped sessions ignore agent text entirely so residual auto-
+		// output after /boss stop cannot silently un-stop the session.
+		sh.Revive(p.SessionID)
 	}
 	if !p.User {
 		sh.EnsureForHost(agent, hostID, p.SessionID, ancestors, protocol.Now())
@@ -2028,6 +2181,14 @@ func handleActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessL
 func recordSessionActivity(log *EventLog, sh *sheet.Sheet, reminderLimit int, sessionID, action, detail string) {
 	node, _ := sh.Find(sessionID)
 	log.Record(ActivityRecord{SessionID: sessionID, Origin: activitylog.OriginSession, Action: action, Result: activitylog.ResultNone, Detail: detail, Snapshot: activitylog.SnapshotFromNode(node, reminderLimit)})
+}
+
+// isSessionStopped reports whether the session's current lifecycle state is
+// the boss-stop suspension (StateStopped). Sessions in that state must not be
+// revived by residual agent text output.
+func isSessionStopped(sh *sheet.Sheet, id string) bool {
+	n, ok := sh.Find(id)
+	return ok && n.State == sheet.StateStopped
 }
 
 // makeLogger returns a structured-logging callback that prints to stderr when

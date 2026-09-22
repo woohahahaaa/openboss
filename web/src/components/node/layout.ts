@@ -12,7 +12,7 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 23;
+export const LAYOUT_VERSION = 27;
 
 export function layeredLayout(
     nodes: Array<{ id: string; height?: number }>,
@@ -122,58 +122,66 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
         分路: 'user_text_input=用户输入文字|user_command=用户调用非Boss工具|agent_tool_call=Agent调用非Boss工具|agent_text_output=Agent的输出文字|boss_quiet;boss_stop;boss_progress=调用boss工具',
     },
     // —— 活动链：非 subsession 一律恢复 running，subsession 只更新计时 ——
-    '会话活动表': { 读取字段: 'State' },
+    '会话活动表': { 匹配字段: 'sessionID;agentID;hostID',  读取字段: 'State'  },
     '条件分流#1': {
         判断字段: 'State',
         分路: 'running;stopped;remind_failed;sick;error;deleted;archived=恢复运行|subsession_running=子运行',
     },
-    '会话活动表#1': { 写入字段: 'State;StoppedAt;SickAt;LastValidAt;LastActivityAgo;ReminderedCount;LastQueryStatus', 新值: 'running;0;0;now;0;0;ok' },
-    '会话活动表#2': { 写入字段: 'LastValidAt;LastActivityAgo;ReminderedCount;LastQueryStatus', 新值: 'now;0;0;ok' },
+    '会话活动表#1': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'State;StoppedAt;SickAt;LastValidAt;LastActivityAgo;ReminderedCount;LastQueryStatus', 新值: 'running;0;0;now;0;0;ok'  },
+    '会话活动表#2': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'LastValidAt;LastActivityAgo;ReminderedCount;LastQueryStatus', 新值: 'now;0;0;ok'  },
+    // —— Agent 输出文字：boss stop 时忽略，其余状态恢复运行 ——
+    '会话活动表#18': { 匹配字段: 'sessionID;agentID;hostID',  读取字段: 'State'  },
+    '条件分流#12': {
+        判断字段: 'State',
+        分路: 'stopped=不操作|running;remind_failed;sick;error;deleted;archived=恢复运行|subsession_running=子运行',
+    },
     // —— 调用 boss 工具：上游传入 boss 命令整包，传入什么就执行什么 ——
     '调用boss工具': {},
     // ===== 入口2：30 秒轮询插件 =====
     '定时器': { 周期秒: '30' },
-    '会话活动表#3': { 读取字段: 'LastQueryStatus' },
+    '会话活动表#3': { 匹配字段: 'sessionID;agentID;hostID',  读取字段: 'LastQueryStatus'  },
     '条件分流#2': {
         判断字段: 'LastQueryStatus',
         分路: 'ok=正常|error=错误|not_found=未找到|archived=已归档',
     },
-    '会话活动表#4': { 写入字段: 'NotFoundStreak;NotFoundStreakAt', 新值: '0;0' },
-    '会话活动表#5': { 读取字段: 'State' },
+    '会话活动表#4': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'NotFoundStreak;NotFoundStreakAt', 新值: '0;0'  },
+    '会话活动表#5': { 匹配字段: 'sessionID;agentID;hostID',  读取字段: 'State'  },
     '条件分流#3': {
         判断字段: 'State',
         分路: 'error;sick;deleted;archived=复活',
     },
-    '会话活动表#6': { 写入字段: 'State;StoppedAt;SickAt', 新值: 'running;0;0' },
+    '会话活动表#6': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'State;StoppedAt;SickAt', 新值: 'running;0;0'  },
     // —— 超时守卫：仅 running 才转 error ——
-    '会话活动表#7': { 读取字段: 'State' },
+    '会话活动表#7': { 匹配字段: 'sessionID;agentID;hostID',  读取字段: 'State'  },
     '条件分流#4': { 判断字段: 'State', 分路: 'running=转错误' },
-    '会话活动表#8': { 写入字段: 'State', 新值: 'error' },
-    '会话活动表#9': { 写入字段: 'NotFoundStreak;LastQueryStatus', 新值: '+1;not_found' },
+    '会话活动表#8': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'State', 新值: 'error'  },
+    '会话活动表#9': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'NotFoundStreak;LastQueryStatus', 新值: '+1;not_found'  },
     '条件分流#5': { 判断字段: 'NotFoundStreak', 分路: '3=达阈值' },
-    '会话活动表#10': { 写入字段: 'State;LastQueryStatus', 新值: 'deleted;not_found' },
-    '会话活动表#11': { 写入字段: 'State;LastQueryStatus', 新值: 'archived;archived' },
+    '会话活动表#10': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'State;LastQueryStatus', 新值: 'deleted;not_found'  },
+    '会话活动表#11': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'State;LastQueryStatus', 新值: 'archived;archived'  },
     // ===== 入口3：1 秒扫表（提醒 / 进度汇报 / 清退）=====
     '定时器#1': { 周期秒: '1' },
     // —— 状态分派器：按 State 一次分三路（消除三链重复判 State）——
-    '会话活动表#12': { 读取字段: 'State;Frozen;LastActivityAgo;ProgressAnchorAt' },
+    '会话活动表#12': { 匹配字段: 'sessionID;agentID;hostID',  读取字段: 'State;Frozen;LastActivityAgo;ProgressAnchorAt'  },
     '条件分流#6': { 判断字段: 'State', 分路: 'running=运行|subsession_running=子运行|stopped;sick;remind_failed;deleted;archived=终态' },
     // —— 提醒链（仅 running 进）——
     '条件分流#7': { 判断字段: 'Frozen', 分路: 'false=未冻结' },
-    '条件分流#8': { 判断字段: 'LastActivityAgo', 分路: '300=安静达标' },
+    '条件分流#8': { 判断字段: 'LastActivityAgo', 分路: '>=300=安静达标' },
+    '条件分流#14': { 判断字段: '距上次提醒秒', 分路: '>=300=冷却已过' },
     '发送提醒': { 提醒文案: '请汇报当前进度' },
     '条件分流#9': { 判断字段: '成功', 分路: 'true=发送成功|false=发送失败' },
-    '会话活动表#13': { 写入字段: 'ReminderedCount;LastRemindedAt', 新值: '+1;now' },
-    '会话活动表#14': { 读取字段: 'ReminderedCount' },
-    '条件分流#10': { 判断字段: 'ReminderedCount', 分路: '10=达上限' },
-    '会话活动表#15': { 写入字段: 'State;SickAt', 新值: 'sick;now' },
-    '会话活动表#16': { 写入字段: 'State;StoppedAt', 新值: 'remind_failed;now' },
+    '会话活动表#13': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'ReminderedCount;LastRemindedAt', 新值: '+1;now'  },
+    '会话活动表#14': { 匹配字段: 'sessionID;agentID;hostID',  读取字段: 'ReminderedCount'  },
+    '条件分流#10': { 判断字段: 'ReminderedCount', 分路: '>=10=达上限' },
+    '会话活动表#15': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'State;SickAt', 新值: 'sick;now'  },
+    '会话活动表#16': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'State;StoppedAt', 新值: 'remind_failed;now'  },
     // —— 进度汇报链（running 与 subsession 都进）——
-    '条件分流#11': { 判断字段: 'ProgressAnchorAt', 分路: '600=已达间隔' },
+    '条件分流#11': { 判断字段: 'ProgressAnchorAt', 分路: '>=600=已达间隔' },
     '发送提醒#1': { 提醒文案: '请汇报当前进度（进度提醒）' },
-    '会话活动表#17': { 写入字段: 'ProgressAnchorAt;ProgressPaused', 新值: 'now;true' },
-    // —— 清退链（终态进）——
-    '从会话活动表中删除记录': {},
+    '会话活动表#17': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'ProgressAnchorAt;ProgressPaused', 新值: 'now;true'  },
+    // —— 清退链（终态 → 宽限期 → 删除记录）——
+    '条件分流#13': { 判断字段: '终态已过秒', 分路: '>=300=已过宽限' },
+    '从会话活动表中删除记录': { 匹配字段: 'sessionID;agentID;hostID' },
 };
 
 const px = (col: number, row: number) => ({ x: col * 420, y: row * 400 });
@@ -222,6 +230,12 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: '发送提醒', ...px(4, 14) },
     { name: '会话活动表', ...px(5, 14) },
     { name: '从会话活动表中删除记录', ...px(9, 15) },
+    // Agent 输出文字 → boss stop 忽略 / 恢复运行
+    { name: '会话活动表', ...px(3, 2) },
+    { name: '条件分流', ...px(4, 2) },
+    // 入口3：清退宽限门控 + 提醒冷却门控
+    { name: '条件分流', ...px(10, 13) },
+    { name: '条件分流', ...px(6, 12) },
 ];
 
 /** 默认连线：sourceHandle=out 走 result；分路走 out:<名>；name#n 指第 n 实例。 */
@@ -236,6 +250,11 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: '条件分流#1', to: '会话活动表#1', param: '数据', sourceHandle: 'out:恢复运行' },
     { from: '条件分流#1', to: '会话活动表#2', param: '数据', sourceHandle: 'out:子运行' },
     { from: '条件分流', to: '调用boss工具', param: '数据', sourceHandle: 'out:调用boss工具' },
+    // Agent 输出文字：boss stop 忽略，其余恢复运行
+    { from: '条件分流', to: '会话活动表#18', param: '数据', sourceHandle: 'out:Agent的输出文字' },
+    { from: '会话活动表#18', to: '条件分流#12', param: '数据', sourceHandle: 'out:State' },
+    { from: '条件分流#12', to: '会话活动表#1', param: '数据', sourceHandle: 'out:恢复运行' },
+    { from: '条件分流#12', to: '会话活动表#2', param: '数据', sourceHandle: 'out:子运行' },
     // 入口2：轮询
     { from: '定时器', to: '会话活动表#3', param: '数据' },
     { from: '会话活动表#3', to: '条件分流#2', param: '数据', sourceHandle: 'out:LastQueryStatus' },
@@ -253,10 +272,11 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     // 入口3：读表 → 状态分派器一次分三路
     { from: '定时器#1', to: '会话活动表#12', param: '数据' },
     { from: '会话活动表#12', to: '条件分流#6', param: '数据', sourceHandle: 'out:State' },
-    // 提醒链（运行 → Frozen → 安静 → 发提醒 → 成功/失败 → 上限sick）
+    // 提醒链（运行 → Frozen → 安静 → 冷却 → 发提醒 → 成功/失败 → 上限sick）
     { from: '条件分流#6', to: '条件分流#7', param: '数据', sourceHandle: 'out:运行' },
     { from: '条件分流#7', to: '条件分流#8', param: '数据', sourceHandle: 'out:未冻结' },
-    { from: '条件分流#8', to: '发送提醒', param: '数据', sourceHandle: 'out:安静达标' },
+    { from: '条件分流#8', to: '条件分流#14', param: '数据', sourceHandle: 'out:安静达标' },
+    { from: '条件分流#14', to: '发送提醒', param: '数据', sourceHandle: 'out:冷却已过' },
     { from: '发送提醒', to: '条件分流#9', param: '数据', sourceHandle: 'out' },
     { from: '条件分流#9', to: '会话活动表#13', param: '数据', sourceHandle: 'out:发送成功' },
     { from: '条件分流#9', to: '会话活动表#16', param: '数据', sourceHandle: 'out:发送失败' },
@@ -268,15 +288,16 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: '条件分流#6', to: '条件分流#11', param: '数据', sourceHandle: 'out:子运行' },
     { from: '条件分流#11', to: '发送提醒#1', param: '数据', sourceHandle: 'out:已达间隔' },
     { from: '发送提醒#1', to: '会话活动表#17', param: '数据', sourceHandle: 'out' },
-    // 清退链（终态 → 删除记录）
-    { from: '条件分流#6', to: '从会话活动表中删除记录', param: '数据', sourceHandle: 'out:终态' },
+    // 清退链（终态 → 宽限期 → 删除记录）
+    { from: '条件分流#6', to: '条件分流#13', param: '数据', sourceHandle: 'out:终态' },
+    { from: '条件分流#13', to: '从会话活动表中删除记录', param: '数据', sourceHandle: 'out:已过宽限' },
 ];
 
 /** 预置编组：三入口各自成组，跨组边自动改接组端口。 */
 export const DEFAULT_GROUPS: Array<{ title: string; members: string[] }> = [
-    { title: '入口1·EYE 消息（三类活动各自独立、调用 boss 工具）', members: ['EYE活动', '条件分流', '会话活动表', '条件分流#1', '会话活动表#1', '会话活动表#2', '调用boss工具'] },
+    { title: '入口1·EYE 消息（三类活动各自独立、调用 boss 工具）', members: ['EYE活动', '条件分流', '会话活动表', '条件分流#1', '会话活动表#1', '会话活动表#2', '调用boss工具', '会话活动表#18', '条件分流#12'] },
     { title: '入口2·轮询插件（30秒）', members: ['定时器', '会话活动表#3', '条件分流#2', '会话活动表#4', '会话活动表#5', '条件分流#3', '会话活动表#6', '会话活动表#7', '条件分流#4', '会话活动表#8', '会话活动表#9', '条件分流#5', '会话活动表#10', '会话活动表#11'] },
-    { title: '入口3·扫表（1秒：提醒/进度/清退）', members: ['定时器#1', '会话活动表#12', '条件分流#6', '条件分流#7', '条件分流#8', '发送提醒', '条件分流#9', '会话活动表#13', '会话活动表#14', '条件分流#10', '会话活动表#15', '会话活动表#16', '条件分流#11', '发送提醒#1', '会话活动表#17', '从会话活动表中删除记录'] },
+    { title: '入口3·扫表（1秒：提醒/进度/清退）', members: ['定时器#1', '会话活动表#12', '条件分流#6', '条件分流#7', '条件分流#8', '条件分流#14', '发送提醒', '条件分流#9', '会话活动表#13', '会话活动表#14', '条件分流#10', '会话活动表#15', '会话活动表#16', '条件分流#11', '发送提醒#1', '会话活动表#17', '条件分流#13', '从会话活动表中删除记录'] },
 ];
 
 // ---------------------------------------------------------------------------

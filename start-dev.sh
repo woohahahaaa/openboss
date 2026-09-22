@@ -110,11 +110,17 @@ do_start() {
   echo "[start-dev] center API on port $api_port"
 
   echo "[start-dev] launching Vite dev server (hot reload) on port $WEB_PORT..."
-  (
-    cd web
-    OPENBOSS_PORT="$api_port" nohup ./node_modules/.bin/vite >"$WEB_LOG" 2>&1 &
-    echo $! > "$WEB_PID_FILE"
-  )
+  # Vite supervisor loop, symmetric with the center supervisor above: if vite
+  # is ever killed (OOM / stray signal / leftover-cleanup), it respawns instead
+  # of silently leaving the UI (and the NAS 6060 proxy) dead.
+  nohup sh -c '
+    while :; do
+        ( cd "$1" && OPENBOSS_PORT="$2" "$3" ) >> "$4" 2>&1 || true
+        echo "[start-dev] vite exited; restarting in 1s" >> "$4"
+        sleep 1
+      done
+  ' sh "$ROOT_DIR/web" "$api_port" "$ROOT_DIR/web/node_modules/.bin/vite" "$WEB_LOG" >/dev/null 2>&1 &
+  echo $! > "$WEB_PID_FILE"
   sleep 1
 
   wait_port "$WEB_PORT" 30 || {

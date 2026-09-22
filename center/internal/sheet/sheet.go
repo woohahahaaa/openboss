@@ -515,6 +515,40 @@ func (s *Sheet) Find(id string) (*Node, bool) {
 	return n, true
 }
 
+// FindWhere takes a composite matcher and returns the live node whose
+// identity fields all match. Empty matcher fields are wildcards (not
+// constrained): FindWhere("", "", id) is exactly Find(id). Nodes are
+// matched by full equality on hostID / agentID / sessionID; when multiple
+// nodes match (e.g. a session id that appears under two agents because the
+// matcher leaves agent empty), the node with the lexicographically smallest
+// sessionID wins so the result is stable.
+func (s *Sheet) FindWhere(hostID, agentID, sessionID string) (*Node, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var best *Node
+	bestKey := ""
+	for _, n := range s.index {
+		if hostID != "" && n.HostID != hostID {
+			continue
+		}
+		if agentID != "" && n.Agent != agentID {
+			continue
+		}
+		if sessionID != "" && n.SessionID != sessionID {
+			continue
+		}
+		if best == nil || n.SessionID < bestKey {
+			best = n
+			bestKey = n.SessionID
+		}
+	}
+	if best == nil {
+		return nil, false
+	}
+	best.LastActivityAgo = ageOf(best, s.nowFn())
+	return best, true
+}
+
 // UpsertActive ensures the session and every ancestor in ancestors exist,
 // wires them into a single chain, and marks each node active at unix-seconds now.
 // ancestors is root-first; the last element is the immediate parent of id.

@@ -25,31 +25,14 @@ import { GroupNode, type GroupData, type GroupFlowNode, type GroupSlot } from '@
 import { GroupInputNode, GroupOutputNode, type PortNodeData } from '@/components/node/groupBoundary';
 import { AddNodeMenu } from '@/components/node/add-node-menu';
 import { buildDefaultGraph, LAYOUT_VERSION } from '@/components/node/layout';
+import { VersionsManager } from '@/components/node/VersionsManager';
 import dagre from '@dagrejs/dagre';
 import { cn } from '@/lib/utils';
 import type { FunctionNode as ScannedNode } from '@/lib/topologyTypes';
 import '@xyflow/react/dist/style.css';
 
-// 高亮用的红色覆盖层：给被标记 dimmed 的节点在顶层盖一层不透明红，
-// 替代旧的半透明淡出，观察时更容易区分。
-export function DimNode({ data, children }: { data: Record<string, unknown>; children?: React.ReactNode }) {
-    const dimmed = data?.dimmed === true;
-    return (
-        <div className="relative" style={{ width: '100%', height: '100%' }}>
-            {children}
-            {dimmed && <div className="pointer-events-none absolute inset-0 z-50 rounded-xl bg-black/50" />}
-        </div>
-    );
-}
-
 function withDim<C extends React.ComponentType<any>>(Comp: C): C {
-    const Wrapped = (props: any) => (
-        <DimNode data={props.data}>
-            <Comp {...props} />
-        </DimNode>
-    );
-    (Wrapped as any).displayName = `Dim(${Comp.displayName ?? 'Node'})`;
-    return Wrapped as C;
+    return Comp;
 }
 
 const wrappedNodeTypes = {
@@ -109,6 +92,19 @@ export interface FlowApi {
     clearAll: () => void;
     fitAll: () => void;
     autoLayout: () => void;
+    // 版本管理：后端是唯一存储，接口全部异步；返回操作后的最新列表。
+    versions: () => Promise<FlowVersion[]>;
+    saveVersion: (label: string) => Promise<FlowVersion[]>;
+    restoreVersion: (id: string) => Promise<boolean>;
+    deleteVersion: (id: string) => Promise<FlowVersion[]>;
+}
+
+/** 版本条目：纯数据快照（与 undo/redo 同格式，可被 hydrateNodes 复原）。 */
+export interface FlowVersion {
+    id: string;
+    label: string;
+    createdAt: number;
+    snapshot: { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> };
 }
 
 export interface FunctionFlowProps {
@@ -122,6 +118,9 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
     const [nodes, setNodes] = useState<Node[]>([]);
     const [edges, setEdges] = useState<Edge[]>([]);
     const [zoom, setZoom] = useState(1);
+    const [flowApi, setFlowApi] = useState<FlowApi | null>(null);
+    // 点选的连线 id（高亮用）：独立 state 避免回写 edges.selected 造成 RF 反馈循环。
+    const [focusedEdgeId, setFocusedEdgeId] = useState<string | null>(null);
     const [addMenu, setAddMenu] = useState<
         { mode: 'corner' | 'cursor'; x: number; y: number; right?: number; bottom?: number } | null
     >(null);
@@ -129,8 +128,9 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
 const edgeSeq = useRef(0);
     const groupSeq = useRef(0);
     const portSeq = useRef(0);
-    // 画布状态持久化：节点位置 / 配置 / 连线存到 localStorage，刷新后恢复。
-    const FLOW_KEY = 'wogo.topology.flow.v4';
+    // 画布持久化：后端是唯一存储（localStorage 不参与），所有浏览器/机器共享同一份。
+    const FLOW_URL = '/api/ui/topology/flow';
+    const VERSIONS_URL = '/api/ui/topology/versions';
     // 当前画布的布局版本：铺默认图时打戳；恢复存档时校验。
     const layoutVRef = useRef(0);
     // 撤回/重做（hapiy 拓扑同款）：双栈存纯数据快照（JSON 序列化后无函数回调）。
@@ -157,6 +157,11 @@ const edgeSeq = useRef(0);
             }),
         ) as { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> };
     };
+    // 实例 id 可能带 #1/#2 后缀（同函数多个实例）；匹配扫描定义时剥离后缀。
+    const findScanned = (nid: string): ScannedNode | undefined => {
+        const base = nid.replace(/#\d+$/, '');
+        return scanned.find((s) => s.id === base);
+    };
     const commitHistory = () => {
         historyRef.current.push(snapshotNow());
         if (historyRef.current.length > MAX_HISTORY) historyRef.current.shift();
@@ -170,8 +175,11 @@ const edgeSeq = useRef(0);
         const rebuilt = snap.nodes.map((n) => {
             const d = (n.data ?? {}) as Record<string, unknown>;
             if (n.type === 'function') {
-                const node = d.node as ScannedNode | undefined;
+                const savedNode = d.node as ScannedNode | undefined;
                 const fid = n.id as string;
+                // 与 applyRestored 一致：节点元数据始终跟随最新扫描定义。
+                const fresh = findScanned(fid);
+                const node = fresh ?? savedNode ?? ({ id: fid } as ScannedNode);
                 return {
                     ...n,
                     zIndex: 2,
@@ -259,42 +267,101 @@ const edgeSeq = useRef(0);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
     const persistTimer = useRef<number | null>(null);
+    // 保存前用最新扫描定义刷新每个节点的元数据（description/params/outs）：
+    // 节点实例不再携带历史快照，落盘的永远是最新源码注释 —— 避免不同实例
+    // 描述版本不一致（部分旧部分新）的缓存问题。
+    const freshenNodes = (ns: Node[]): Node[] =>
+        ns.map((n) => {
+            if (n.type !== 'function' || !n.id) return n;
+            const d = (n.data ?? {}) as { node?: ScannedNode } & Record<string, unknown>;
+            const fn = findScanned(n.id as string);
+            if (!fn || !d.node) return n;
+            return {
+                ...n,
+                data: {
+                    ...d,
+                    node: { ...d.node, description: fn.description, params: fn.params, outs: fn.outs },
+                },
+            };
+        });
     const persistFlow = (ns: Node[], es: Edge[]) => {
         if (persistTimer.current) window.clearTimeout(persistTimer.current);
         persistTimer.current = window.setTimeout(() => {
-            try {
-                const data = JSON.stringify({
-                    layoutV: layoutVRef.current,
-                    nodes: ns.map((n) => ({ id: n.id, type: n.type, position: n.position, data: n.data })),
-                    edges: es.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle, targetHandle: e.targetHandle })),
-                });
-                localStorage.setItem(FLOW_KEY, data);
-            } catch {
-                /* storage 不可用时忽略 */
-            }
+            const fresh = freshenNodes(ns);
+            const data = JSON.stringify({
+                layoutV: layoutVRef.current,
+                nodes: fresh.map((n) => ({ id: n.id, type: n.type, position: n.position, data: n.data })),
+                edges: es.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle, targetHandle: e.targetHandle })),
+            });
+            fetch(FLOW_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: data }).catch(() => {});
         }, 300);
     };
-    const restoreFlow = (): { nodes: Node[]; edges: Edge[] } | null => {
+    const normalizeFlow = (data: { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> }): { nodes: Node[]; edges: Edge[] } => ({
+        nodes: data.nodes.map((n: Record<string, unknown>) => ({
+            id: n.id,
+            type: n.type,
+            position: n.position,
+            data: n.data,
+        }) as Node),
+        edges: data.edges.map((e: Record<string, unknown>) => ({ ...e }) as Edge),
+    });
+
+    // ---------------------------------------------------------------------------
+    // 版本管理（后端唯一存储 /api/ui/topology/versions）：把当前画布快照存为
+    // 命名版本，可列出/恢复/删除。版本快照与 undo/redo 同格式，恢复走 hydrateNodes
+    // 重建回调。上限 20 条。接口全部异步，返回操作后的最新列表。
+    // ---------------------------------------------------------------------------
+    const MAX_VERSIONS = 20;
+    const fetchVersions = async (): Promise<FlowVersion[]> => {
+        const text = await fetch(VERSIONS_URL, { cache: 'no-store' })
+            .then((r) => (r.ok ? r.text() : ''))
+            .catch(() => '');
+        if (!text) return [];
         try {
-            const raw = localStorage.getItem(FLOW_KEY);
-            if (!raw) return null;
-            const data = JSON.parse(raw);
-            if (!Array.isArray(data.nodes) || !Array.isArray(data.edges)) return null;
-            // 版本不匹配（含旧档无版本号）→ 视为过期画布，丢弃重铺默认图。
-            if (data.layoutV !== LAYOUT_VERSION) return null;
-            return {
-                nodes: data.nodes.map((n: Record<string, unknown>) => ({
-                    id: n.id,
-                    type: n.type,
-                    position: n.position,
-                    data: n.data,
-                }) as Node),
-                edges: data.edges.map((e: Record<string, unknown>) => ({ ...e }) as Edge),
-            };
+            const data = JSON.parse(text);
+            return Array.isArray(data) ? (data as FlowVersion[]) : [];
         } catch {
-            return null;
+            return [];
         }
     };
+    const putVersions = (list: FlowVersion[]): Promise<FlowVersion[]> => {
+        const capped = list.slice(0, MAX_VERSIONS);
+        return fetch(VERSIONS_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(capped) })
+            .catch(() => {})
+            .then(() => capped);
+    };
+    const versionApi: FlowApi['saveVersion'] = async (label: string) => {
+        const v: FlowVersion = {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            label: label.trim() || `版本 ${new Date().toLocaleString('zh-CN')}`,
+            createdAt: Date.now(),
+            snapshot: snapshotNow(),
+        };
+        return putVersions([v, ...await fetchVersions()]);
+    };
+    const versions = () => fetchVersions();
+    const restoreVersion = async (id: string): Promise<boolean> => {
+        const list = await fetchVersions();
+        const v = list.find((x) => x.id === id);
+        if (!v) return false;
+        // 恢复前先把当前画布存档为「恢复前」版本，避免误覆盖（hapiy 同款）。
+        await putVersions([
+            {
+                id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                label: `恢复「${v.label}」前`,
+                createdAt: Date.now(),
+                snapshot: snapshotNow(),
+            },
+            ...list,
+        ]);
+        commitHistory();
+        layoutVRef.current = LAYOUT_VERSION;
+        setFocusStack([]);
+        setNodes(hydrateNodes(v.snapshot));
+        setEdges(v.snapshot.edges as Edge[]);
+        return true;
+    };
+    const deleteVersion = async (id: string): Promise<FlowVersion[]> => putVersions((await fetchVersions()).filter((x) => x.id !== id));
     // 编组导航栈：双击编组进入（只显示该组内部）；「返回上级」出栈。
     const [focusStack, setFocusStack] = useState<string[]>([]);
     // 编组导航（Blender 式）：双击编组进入下一层——只显示该组内部内容；
@@ -435,19 +502,15 @@ const edgeSeq = useRef(0);
         edges.forEach((e) => {
             if (e.target === focusTop && e.targetHandle?.startsWith('gin:')) {
                 const portId = e.targetHandle.slice(4);
-                if (nodes.some((n) => n.id === portId)) {
-                    out.push({ ...e, id: `proj-${e.id}`, target: portId, targetHandle: 'ext', selectable: false });
-                }
+                out.push({ ...e, id: `proj-${e.id}`, target: portId, targetHandle: 'ext', selectable: false });
             }
             if (e.source === focusTop && e.sourceHandle?.startsWith('gout:')) {
                 const portId = e.sourceHandle.slice(5);
-                if (nodes.some((n) => n.id === portId)) {
-                    out.push({ ...e, id: `proj-${e.id}`, source: portId, sourceHandle: 'ext', selectable: false });
-                }
+                out.push({ ...e, id: `proj-${e.id}`, source: portId, sourceHandle: 'ext', selectable: false });
             }
         });
         return out;
-    }, [focusTop, edges, nodes]);
+    }, [focusTop, edges]);
 
     // 给渲染层 group 节点注入 slots + 端口增删改回调（slots 实时派生，不入 state）。
     const groupNodesWithSlots = useMemo<Node[]>(() => {
@@ -469,14 +532,20 @@ const edgeSeq = useRef(0);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [displayedNodes, groupSlots]);
 
-    const renderedEdges = focusTop ? [...displayedEdges, ...portInjectionEdges] : displayedEdges;
+    const renderedEdges = useMemo<Edge[]>(
+        () => (focusTop ? [...displayedEdges, ...portInjectionEdges] : displayedEdges),
+        [focusTop, displayedEdges, portInjectionEdges],
+    );
     // 选中节点高亮：
     //   · 选中节点本身保持亮度；
     //   · 与它直接相连的边和一跳节点也保持亮度；
     //   · 其余节点和边降到 60% 透明度；
     //   · 点击空白取消选中后全部恢复（selectedIds 为空即恢复）。
     // 一个节点属于某选中组（作为组内成员）时，按该组参与计算。
+    // 选中节点 id 集合 / 聚焦连线 id：选中某条连线时，其两端节点也要点亮（其余变暗）。
     const selectedIds = useMemo(() => new Set(nodes.filter((n) => n.selected).map((n) => n.id)), [nodes]);
+    // 聚焦连线 id（点选高亮用）：不复写 edges.selected，避免 React Flow 反馈循环。
+    const selectedEdgeIds = useMemo(() => (focusedEdgeId ? new Set([focusedEdgeId]) : new Set<string>()), [focusedEdgeId]);
     const groupChildrenOfSelected = useMemo(() => {
         const out = new Set<string>();
         for (const n of nodes) {
@@ -489,40 +558,42 @@ const edgeSeq = useRef(0);
     // 与选中节点相连的一跳节点（含通过选中组的成员）。
     const neighboringIds = useMemo(() => {
         const out = new Set<string>();
-        if (selectedIds.size === 0) return out;
+        if (selectedIds.size === 0 && selectedEdgeIds.size === 0) return out;
         for (const e of renderedEdges) {
             const sRelated = selectedIds.has(e.source) || groupChildrenOfSelected.has(e.source);
             const tRelated = selectedIds.has(e.target) || groupChildrenOfSelected.has(e.target);
-            if (sRelated) out.add(e.target);
-            if (tRelated) out.add(e.source);
+            // 边自身被选中 → 两端都点亮
+            const edgeSel = selectedEdgeIds.has(e.id);
+            if (sRelated || edgeSel) out.add(e.target);
+            if (tRelated || edgeSel) out.add(e.source);
         }
         // 选中组时，组内成员也算相关（保持亮度）。
         for (const c of groupChildrenOfSelected) out.add(c);
         return out;
-    }, [renderedEdges, selectedIds, groupChildrenOfSelected]);
+    }, [renderedEdges, selectedIds, selectedEdgeIds, groupChildrenOfSelected]);
     const highlightedNodes = useMemo<Node[]>(() => {
-        if (selectedIds.size === 0) return groupNodesWithSlots;
+        if (selectedIds.size === 0 && selectedEdgeIds.size === 0) return groupNodesWithSlots;
         return groupNodesWithSlots.map((n) => {
             const keep = selectedIds.has(n.id) || neighboringIds.has(n.id);
-            if (keep) return n;
-            // 用红色覆盖层标记非相关节点（替代透明度）。
-            return { ...n, data: { ...n.data, dimmed: true } };
+            // 非相关节点用 className 变暗（不修改 data，避免 RF 视 nodes 变化而循环）。
+            return keep ? n : { ...n, className: 'node-dim' };
         });
-    }, [groupNodesWithSlots, selectedIds, neighboringIds]);
+    }, [groupNodesWithSlots, selectedIds, selectedEdgeIds, neighboringIds]);
+    const LIT_EDGE_CLASS = 'edge-lit';
+    const DIM_EDGE_CLASS = 'edge-dim';
     const highlightedEdges = useMemo<Edge[]>(() => {
-        if (selectedIds.size === 0) return renderedEdges;
+        if (selectedIds.size === 0 && selectedEdgeIds.size === 0) return renderedEdges;
         return renderedEdges.map((e) => {
             const relatedSource = selectedIds.has(e.source) || groupChildrenOfSelected.has(e.source);
             const relatedTarget = selectedIds.has(e.target) || groupChildrenOfSelected.has(e.target);
-            if (relatedSource || relatedTarget) {
-                // 关联连线 z-index 提到最上层（edge.zIndex，RF 内部排序），
-                // 保持原 strokeWidth 不变细。
-                return { ...e, zIndex: 1000, style: { strokeWidth: 1.5, ...(e.style ?? {}) } };
+            if (relatedSource || relatedTarget || selectedEdgeIds.has(e.id)) {
+                // 关联连线（含被选中的边）：只改 className/zIndex，不改 style 对象引用，
+                // 避免 React Flow 把每次渲染的新 style 判定为 edge 更新而 setEdges 循环。
+                return { ...e, selected: selectedEdgeIds.has(e.id), zIndex: 1000, className: LIT_EDGE_CLASS };
             }
-            // 未点亮边：换用「红覆盖白」叠加边，而不是替换描边。
-            return { ...e, type: 'overlay-dim', style: { strokeWidth: 1.5, ...(e.style ?? {}) } };
+            return { ...e, className: DIM_EDGE_CLASS };
         });
-    }, [renderedEdges, selectedIds, groupChildrenOfSelected]);
+    }, [renderedEdges, selectedIds, selectedEdgeIds, groupChildrenOfSelected]);
     const focusTitle = focusTop
         ? (nodes.find((n) => n.id === focusTop)?.data as unknown as GroupData | undefined)?.title ?? ''
         : '';
@@ -543,6 +614,22 @@ const edgeSeq = useRef(0);
         setNodes((prev) => prev.filter((n) => n.id !== id));
         setEdges((prev) => prev.filter((e) => e.source !== id && e.target !== id));
     }, [commitHistory]);
+
+    // 删除当前选中的节点/组/端口节点及其相关边。与右下角删除按钮、键盘删除共用。
+    const deleteSelected = useCallback(() => {
+        const sel = nodes.filter((n) => n.selected);
+        if (sel.length === 0) return;
+        commitHistory();
+        const ids = new Set(sel.map((n) => n.id));
+        // 选中组时连带把组内成员一起删除（整组删除）。
+        for (const n of sel) {
+            if (n.type === 'group') {
+                for (const c of (n.data as unknown as GroupData).children) ids.add(c);
+            }
+        }
+        setNodes((prev) => prev.filter((n) => !ids.has(n.id)));
+        setEdges((prev) => prev.filter((e) => !ids.has(e.source) && !ids.has(e.target)));
+    }, [nodes, commitHistory]);
 
     const setConfig = useCallback((nodeId: string, param: string, value: string) => {
         setNodes((prev) =>
@@ -777,11 +864,7 @@ const edgeSeq = useRef(0);
         setNodes([]);
         setEdges([]);
         setFocusStack([]);
-        try {
-            localStorage.removeItem(FLOW_KEY);
-        } catch {
-            /* ignore */
-        }
+        fetch(FLOW_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ layoutV: LAYOUT_VERSION, nodes: [], edges: [] }) }).catch(() => {});
     }, [commitHistory]);
 
     const ungroupById = (gid: string) => {
@@ -1074,100 +1157,113 @@ const edgeSeq = useRef(0);
         window.setTimeout(() => void fitView({ padding: 0.1, duration: 300, maxZoom: 1.1 }), 50);
     }, [scanned, setConfig, removeNode, fitView, commitHistory, nodes]);
 
-    // 扫描结果变化（首次/重扫）→ 按默认图摆位并预拉线，然后适配窗口。
-    // 通过 queueMicrotask 延迟 setState，避免 effect 内同步 setState 级联渲染。
+    // 恢复已保存画布：重建节点回调 + 旧组迁移 + setNodes/setEdges。
+    // 初始扫描与后端 GET 返回共用（先后两次调用会互相覆盖，以最后一次为准）。
+    const applyRestored = (saved: { nodes: Node[]; edges: Edge[] }) => {
+        layoutVRef.current = LAYOUT_VERSION;
+        const rebuilt = saved.nodes.map((n) => {
+            const d = n.data as Record<string, unknown>;
+            if (n.type === 'function') {
+                const savedNode = d.node as ScannedNode | undefined;
+                const fid = n.id as string;
+                // 用最新扫描定义覆盖保存的快照（描述/参数/输出始终跟随源码注释，
+                // 避免历史画布里的节点实例带着过期说明 → 部分新部分旧的缓存问题）。
+                const fresh = findScanned(fid);
+                const node = fresh ?? savedNode ?? ({ id: fid } as ScannedNode);
+                return {
+                    ...n,
+                    zIndex: 2,
+                    data: {
+                        ...d,
+                        node,
+                        values: (d.values ?? {}) as Record<string, string>,
+                        onConfigChange: (param: string, value: string) => setConfig(fid, param, value),
+                        onRemove: () => removeNode(fid),
+                        onSetSheetMode: (mode: 'read' | 'write') => setSheetMode(fid, mode),
+                    },
+                };
+            }
+            if (n.type === 'group') {
+                return {
+                    ...n,
+                    zIndex: 1,
+                    data: {
+                        ...d,
+                        onUngroup: (gId: string) => ungroupById(gId),
+                        onRename: (gId: string, title: string) => renameGroup(gId, title),
+                    },
+                };
+            }
+            if (n.type === 'group-input' || n.type === 'group-output') {
+                const pd = d as unknown as PortNodeData;
+                const pid = n.id as string;
+                return {
+                    ...n,
+                    zIndex: 1,
+                    data: {
+                        ...pd,
+                        onRemove: () => removePort(pd.portOf, pd.dir, pid),
+                        onRename: (label: string) => renamePort(pd.portOf, pd.dir, pid, label),
+                    },
+                };
+            }
+            return n;
+        });
+        // 旧存储兼容（方案 C 迁移）：旧画布保存的是「推导 inputs/outputs」
+        // 的组（无端口节点），恢复后物化出真实端口节点并重接外部边。
+        let migratedNodes = rebuilt;
+        let migratedEdges = saved.edges;
+        const legacyGroups = rebuilt.filter((n) => {
+            if (n.type !== 'group') return false;
+            const gd = n.data as Record<string, unknown>;
+            const hasIn = ((gd.inputs as unknown[] | undefined)?.length ?? 0) > 0;
+            const hasOut = ((gd.outputs as unknown[] | undefined)?.length ?? 0) > 0;
+            return hasIn || hasOut;
+        });
+        if (legacyGroups.length > 0) {
+            for (const g of legacyGroups) {
+                const gd = g.data as unknown as Record<string, unknown>;
+                const inputs = (gd.inputs ?? []) as Array<{ childId: string; param: string; targets: string[] }>;
+                const outputs = (gd.outputs ?? []) as Array<{ childId: string }>;
+                const members = rebuilt.filter((n) => (gd.children as string[])?.includes(n.id)) as Node[];
+                const { ports, extraEdges, reconnectedEdges } = materializePortsForGroup(g.id, members, inputs, outputs, migratedEdges);
+                migratedNodes = [...migratedNodes, ...ports];
+                migratedEdges = [...reconnectedEdges, ...extraEdges];
+                // 物化后清掉旧推导字段，避免下次 persist/restore 重复迁移。
+                const { inputs: _i, outputs: _o, ...restData } = gd;
+                void _i;
+                void _o;
+                migratedNodes = migratedNodes.map((n) =>
+                    n.id === g.id ? { ...n, data: restData as Record<string, unknown> } : n,
+                );
+            }
+        }
+        setNodes(migratedNodes);
+        setEdges(migratedEdges);
+        window.setTimeout(() => void fitView({ padding: 0.15, duration: 300, maxZoom: 1 }), 60);
+    };
+
+    // 扫描结果变化（首次/重扫）→ 先取后端画布：有则恢复，无则铺默认图并回写后端。
+    // 后端是唯一存储：加载即 GET，修改即 PUT，前端零缓存零兜底。
     useEffect(() => {
         let cancelled = false;
-        queueMicrotask(() => {
+        if (scanned.length === 0) return undefined;
+        (async () => {
+            const text = await fetch(FLOW_URL, { cache: 'no-store' })
+                .then((r) => (r.ok ? r.text() : ''))
+                .catch(() => '');
             if (cancelled) return;
             setFocusStack([]);
-            if (scanned.length === 0) {
-                setNodes([]);
-                setEdges([]);
-                return;
-            }
-            // 优先恢复上次保存的画布；没有则铺默认图。
-            const saved = restoreFlow();
-            if (saved && saved.nodes.length > 0) {
-                // 恢复成功 → 后续保存继续携带当前布局版本。
-                layoutVRef.current = LAYOUT_VERSION;
-                const rebuilt = saved.nodes.map((n) => {
-                    const d = n.data as Record<string, unknown>;
-                    if (n.type === 'function') {
-                        const node = d.node as ScannedNode | undefined;
-                        const fid = n.id as string;
-                        return {
-                            ...n,
-                            zIndex: 2,
-                            data: {
-                                ...d,
-                                node,
-                                values: (d.values ?? {}) as Record<string, string>,
-                                onConfigChange: (param: string, value: string) => setConfig(fid, param, value),
-                                onRemove: () => removeNode(fid),
-                                onSetSheetMode: (mode: 'read' | 'write') => setSheetMode(fid, mode),
-                            },
-                        };
+            if (text) {
+                try {
+                    const data = JSON.parse(text);
+                    if (Array.isArray(data.nodes) && Array.isArray(data.edges) && data.layoutV === LAYOUT_VERSION && data.nodes.length > 0) {
+                        applyRestored(normalizeFlow(data));
+                        return;
                     }
-                    if (n.type === 'group') {
-                        return {
-                            ...n,
-                            zIndex: 1,
-                            data: {
-                                ...d,
-                                onUngroup: (gId: string) => ungroupById(gId),
-                                onRename: (gId: string, title: string) => renameGroup(gId, title),
-                            },
-                        };
-                    }
-                    if (n.type === 'group-input' || n.type === 'group-output') {
-                        const pd = d as unknown as PortNodeData;
-                        const pid = n.id as string;
-                        return {
-                            ...n,
-                            zIndex: 1,
-                            data: {
-                                ...pd,
-                                onRemove: () => removePort(pd.portOf, pd.dir, pid),
-                                onRename: (label: string) => renamePort(pd.portOf, pd.dir, pid, label),
-                            },
-                        };
-                    }
-                    return n;
-                });
-                // 旧存储兼容（方案 C 迁移）：旧画布保存的是「推导 inputs/outputs」
-                // 的组（无端口节点），恢复后物化出真实端口节点并重接外部边。
-                let migratedNodes = rebuilt;
-                let migratedEdges = saved.edges;
-                const legacyGroups = rebuilt.filter((n) => {
-                    if (n.type !== 'group') return false;
-                    const gd = n.data as Record<string, unknown>;
-                    const hasIn = ((gd.inputs as unknown[] | undefined)?.length ?? 0) > 0;
-                    const hasOut = ((gd.outputs as unknown[] | undefined)?.length ?? 0) > 0;
-                    return hasIn || hasOut;
-                });
-                if (legacyGroups.length > 0) {
-                    for (const g of legacyGroups) {
-                        const gd = g.data as unknown as Record<string, unknown>;
-                        const inputs = (gd.inputs ?? []) as Array<{ childId: string; param: string; targets: string[] }>;
-                        const outputs = (gd.outputs ?? []) as Array<{ childId: string }>;
-                        const members = rebuilt.filter((n) => (gd.children as string[])?.includes(n.id)) as Node[];
-                        const { ports, extraEdges, reconnectedEdges } = materializePortsForGroup(g.id, members, inputs, outputs, migratedEdges);
-                        migratedNodes = [...migratedNodes, ...ports];
-                        migratedEdges = [...reconnectedEdges, ...extraEdges];
-                        // 物化后清掉旧推导字段，避免下次 persist/restore 重复迁移。
-                        const { inputs: _i, outputs: _o, ...restData } = gd;
-                        void _i;
-                        void _o;
-                        migratedNodes = migratedNodes.map((n) =>
-                            n.id === g.id ? { ...n, data: restData as Record<string, unknown> } : n,
-                        );
-                    }
+                } catch {
+                    /* 后端数据损坏 → 铺默认图 */
                 }
-                setNodes(migratedNodes);
-                setEdges(migratedEdges);
-                window.setTimeout(() => void fitView({ padding: 0.15, duration: 300, maxZoom: 1 }), 60);
-                return;
             }
             const { instances, edges: defaultEdges, groups } = buildDefaultGraph(scanned);
             // 铺默认图 → 画布版本 = 当前布局版本。
@@ -1221,26 +1317,49 @@ const edgeSeq = useRef(0);
             setNodes(allNodes);
             setEdges(allEdges);
             window.setTimeout(() => void fitView({ padding: 0.15, duration: 300, maxZoom: 1 }), 60);
-        });
+            // 后端成为唯一存储：默认图铺完立刻回写，后续各端打开都恢复这一份。
+            persistFlow(allNodes, allEdges);
+        })();
         return () => {
             cancelled = true;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [scanKey]);
+    }, [scanned]);
 
     useEffect(() => {
-        onFlowApi?.({ clearAll, fitAll: () => void fitView({ padding: 0.1, duration: 300, maxZoom: 1.1 }), autoLayout, });
-        // eslint-disable-next-line react-hooks/exhaustive-deps
+        const api: FlowApi = { clearAll, fitAll: () => void fitView({ padding: 0.1, duration: 300, maxZoom: 1.1 }), autoLayout, versions, saveVersion: versionApi, restoreVersion, deleteVersion };
+        setFlowApi(api);
+        onFlowApi?.(api);
     }, [clearAll, autoLayout]);
 
-    // 节点 / 连线变化 → 持久化到 localStorage（自动布局、拖拽、连线、配置都走这里）。
+    // 节点 / 连线变化 → 持久化到后端（自动布局、拖拽、连线、配置都走这里）。
+    // scanned 加入依赖：扫描就绪后强制再存一次，保证描述等元数据始终跟随
+    // 最新扫描（restore 先于 scanned 完成时也不会残留旧快照）。
     useEffect(() => {
         if (!nodes.length && !edges.length) return;
         persistFlow(nodes, edges);
         return () => {
             if (persistTimer.current) window.clearTimeout(persistTimer.current);
         };
-    }, [nodes, edges]);
+    }, [nodes, edges, scanned]);
+    // scanned 就绪时同步一次节点元数据（早期 restore 的快照定义可能过期）：
+    // 只刷新 data.node 的描述/参数/输出，布局与 values 不动。
+    useEffect(() => {
+        if (scanned.length === 0 || nodes.length === 0) return;
+        let changed = false;
+        const next = nodes.map((n) => {
+            if (n.type !== 'function' || !n.id) return n;
+            const d = (n.data ?? {}) as { node?: ScannedNode } & Record<string, unknown>;
+            const fn = findScanned(n.id as string);
+            if (!fn || !d.node) return n;
+            const nd = d.node;
+            if (nd.description === fn.description && nd.params === fn.params && nd.outs === fn.outs) return n;
+            changed = true;
+            return { ...n, data: { ...d, node: { ...nd, description: fn.description, params: fn.params, outs: fn.outs } } };
+        });
+        if (changed) setNodes(next);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [scanned]);
 
     const openAddMenuCorner = () => {
         const btn = addButtonRef.current;
@@ -1303,14 +1422,11 @@ const edgeSeq = useRef(0);
         [],
     );
     useEffect(() => {
-        // 进入/返回编组后：布局一次（默认图坐标是估算的，节点真实高度未知，
-        // 直接 fit 会重叠），再适配视图。用 transition 包裹让移动有动画。
         const t = window.setTimeout(() => {
-            autoLayout();
             void fitView({ padding: 0.15, duration: 300, maxZoom: 1 });
         }, 80);
         return () => window.clearTimeout(t);
-    }, [focusStack.length, fitView, autoLayout]);
+    }, [focusStack.length, fitView]);
 
     const onConnect = useCallback((c: Connection) => {
         if (!c.source || !c.target || c.source === c.target) return;
@@ -1357,10 +1473,23 @@ const edgeSeq = useRef(0);
                 nodeTypes={wrappedNodeTypes}
                 edgeTypes={edgeTypes}
                 onNodesChange={onNodesChange}
+                onNodesDelete={(deleted) => {
+                    if (!deleted.length) return;
+                    commitHistory();
+                    const ids = new Set(deleted.map((n) => n.id));
+                    setNodes((prev) => prev.filter((n) => !ids.has(n.id)));
+                    setEdges((prev) => prev.filter((e) => !ids.has(e.source) && !ids.has(e.target)));
+                }}
+                onEdgesDelete={(deleted) => {
+                    if (!deleted.length) return;
+                    commitHistory();
+                    const ids = new Set(deleted.map((e) => e.id));
+                    setEdges((prev) => prev.filter((e) => !ids.has(e.id)));
+                }}
                 onConnect={onConnect}
                 onNodeDoubleClick={onNodeDoubleClick}
-                onPaneClick={() => setNodes((prev) => prev.map((n) => (n.selected ? { ...n, selected: false } : n)))}
-                onEdgeClick={(_, edge) => setEdges((prev) => prev.filter((e) => e.id !== edge.id))}
+                onPaneClick={() => setFocusedEdgeId(null)}
+                onEdgeClick={(_, edge) => setFocusedEdgeId((cur) => (cur === edge.id ? null : edge.id))}
                 onMoveEnd={(_, vp) => setZoom(vp.zoom)}
                 defaultEdgeOptions={defaultEdgeOptions}
                 fitView
@@ -1371,7 +1500,7 @@ const edgeSeq = useRef(0);
                 selectionOnDrag
                 multiSelectionKeyCode={['Shift', 'Meta']}
                 nodesConnectable
-                deleteKeyCode={null}
+                deleteKeyCode={['Backspace', 'Delete']}
                 onPaneContextMenu={(event) => { openAddMenuAtCursor(event as unknown as React.MouseEvent); }}
                 proOptions={{ hideAttribution: true }}
             >
@@ -1415,6 +1544,7 @@ const edgeSeq = useRef(0);
             {/* 右下角悬浮操作条（hapiy 拓扑页同款）：清空 / 全部显示 / 自动排布 / 缩放 / ＋ */}
             <div className="absolute bottom-4 right-4 z-20 flex flex-col items-end gap-2">
                 <div className="flex items-center gap-2">
+                    {flowApi && <VersionsManager api={flowApi} />}
                     <Button
                         variant="outline"
                         size="icon"
@@ -1498,9 +1628,10 @@ const edgeSeq = useRef(0);
                         variant="outline"
                         size="icon"
                         className="size-9 rounded-lg bg-card shadow-md"
-                        onClick={clearAll}
-                        title="清空画布"
-                        aria-label="清空画布"
+                        onClick={deleteSelected}
+                        disabled={selectedIds.size === 0}
+                        title="删除选中节点（可键盘 Backspace/Delete）"
+                        aria-label="删除选中"
                     >
                         <Trash2 className="size-4" />
                     </Button>
