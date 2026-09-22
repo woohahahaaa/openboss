@@ -607,7 +607,6 @@ const edgeSeq = useRef(0);
         }
         return [...groups.entries()];
     }, [scanned]);
-    const scanKey = scanned.map((n) => n.id).join('|');
 
     const removeNode = useCallback((id: string) => {
         commitHistory();
@@ -1333,27 +1332,34 @@ const edgeSeq = useRef(0);
     }, [clearAll, autoLayout]);
 
     // 节点 / 连线变化 → 持久化到后端（自动布局、拖拽、连线、配置都走这里）。
-    // scanned 加入依赖：扫描就绪后强制再存一次，保证描述等元数据始终跟随
-    // 最新扫描（restore 先于 scanned 完成时也不会残留旧快照）。
+    // 旧快照在 scanned 就绪时由上面的同步 effect 更新后再落盘（无旧定义残留）。
     useEffect(() => {
         if (!nodes.length && !edges.length) return;
         persistFlow(nodes, edges);
         return () => {
             if (persistTimer.current) window.clearTimeout(persistTimer.current);
         };
-    }, [nodes, edges, scanned]);
+    }, [nodes, edges]);
     // scanned 就绪时同步一次节点元数据（早期 restore 的快照定义可能过期）：
-    // 只刷新 data.node 的描述/参数/输出，布局与 values 不动。
+    // 只刷新 data.node 的描述/参数/输出，布局与 values 不动。值比较（而非
+    // 引用比较）保证收敛：JSON 恢复的 params/outs 是新数组，引用永远不等，
+    // 引用比较会导致每轮都 setNodes → 无限渲染循环。
     useEffect(() => {
         if (scanned.length === 0 || nodes.length === 0) return;
         let changed = false;
+        // 预计算 JSON 形态，避免每节点重复序列化
+        const nodeParamKey = (n: ScannedNode | undefined) => (n ? JSON.stringify(n.params ?? []) + '|' + JSON.stringify(n.outs ?? []) : '');
+        const keyByNode = new Map<string, string>();
+        for (const s of scanned) keyByNode.set(s.id, nodeParamKey(s));
         const next = nodes.map((n) => {
             if (n.type !== 'function' || !n.id) return n;
             const d = (n.data ?? {}) as { node?: ScannedNode } & Record<string, unknown>;
-            const fn = findScanned(n.id as string);
-            if (!fn || !d.node) return n;
             const nd = d.node;
-            if (nd.description === fn.description && nd.params === fn.params && nd.outs === fn.outs) return n;
+            if (!nd) return n;
+            const base = n.id.replace(/#\d+$/, '');
+            const fn = scanned.find((s) => s.id === base);
+            if (!fn) return n;
+            if (nd.description === fn.description && keyByNode.get(base) === nodeParamKey(nd)) return n;
             changed = true;
             return { ...n, data: { ...d, node: { ...nd, description: fn.description, params: fn.params, outs: fn.outs } } };
         });

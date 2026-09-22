@@ -66,10 +66,10 @@ func 发送提醒(数据 map[string]any, 提醒文案 string) map[string]any {
 	}
 }
 
-// 从会话活动表中删除记录：按匹配字段（默认 sessionID;agentID;hostID）把
+// 从会话活动表中删除记录：按匹配字段（默认 sessionID;agent;host）把
 // 整条记录从会话活动表删除（真实 Remove）。
 // - @in 数据：上游整包 JSON（含匹配字段对应的键）
-//   - @config 匹配字段=sessionID;agentID;hostID：定位记录的字段名，分号分隔
+//   - @config 匹配字段=sessionID;agent;host：定位记录的字段名，分号分隔
 //     多个则 AND 全等匹配；留空字段 = 通配
 //
 // 输出 JSON：动作 / sessionID / 成功 / 详情

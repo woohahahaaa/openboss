@@ -57,7 +57,8 @@ type SheetOption struct {
 // config uses) onto the real sheet.Node fields. Values are plain strings
 // from the canvas; last value survives the "+1" delta and the "now" macro.
 var fieldSetters = map[string]func(n *sheet.Node, v string) bool{
-	"State":              strPtrSetter(func(n *sheet.Node) *string { return &n.State }),
+	"State":       strPtrSetter(func(n *sheet.Node) *string { return &n.State }),
+	"StateColor": strPtrSetter(func(n *sheet.Node) *string { return &n.StateColor }),
 	"LastValidAt":        i64Setter(func(n *sheet.Node) *int64 { return &n.LastValidAt }),
 	"LastActivityAgo":    intSetter(func(n *sheet.Node) *int { return &n.LastActivityAgo }),
 	"StoppedAt":          i64Setter(func(n *sheet.Node) *int64 { return &n.StoppedAt }),
@@ -185,8 +186,9 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 		return nil
 	}
 	out := map[string]any{
-		"sessionID":          n.SessionID,
-		"State":              n.State,
+		"sessionID":   n.SessionID,
+		"State":       n.State,
+		"StateColor": n.StateColor,
 		"LastValidAt":        n.LastValidAt,
 		"LastActivityAgo":    n.LastActivityAgo,
 		"StoppedAt":          n.StoppedAt,

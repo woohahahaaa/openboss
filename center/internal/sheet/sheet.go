@@ -97,6 +97,12 @@ type Node struct {
 	NotFoundStreakAt int64 `json:"notFoundStreakAt,omitempty"`
 	// State is Center's authoritative lifecycle state.
 	State string `json:"state"`
+	// StateColor is the display color of the state dot, as an independent
+	// editable field. The canvas node flow writes it explicitly; the web
+	// session sheet renders it as the state dot, falling back to deriving a
+	// color from State when it is empty. JSON key keeps the Chinese name the
+	// canvas / web use ("StateColor").
+	StateColor string `json:"stateColor"`
 	// LastValidAt is the unix-seconds timestamp of the last confirmed activity.
 	LastValidAt int64 `json:"lastValidAt"`
 	// StoppedAt is the unix-seconds timestamp when the session was stopped via
@@ -583,6 +589,46 @@ func (s *Sheet) EnsureFor(agent, id string, ancestors []string, now int64) *Node
 // stamping semantics as UpsertActiveForHost).
 func (s *Sheet) EnsureForHost(agent, hostID, id string, ancestors []string, now int64) *Node {
 	return s.upsertActiveLocked(agent, hostID, id, ancestors, now, false)
+}
+
+// EnsureNodeForHost is the state-neutral activity observer: it only ensures
+// the session (and ancestors) exist as sheet nodes and stamps the reporting
+// agent/host — it never touches State, LastValidAt, LastActivityAgo or any
+// other managed column. State and clock decisions belong to the canvas node
+// flow (entry-1), which runs afterwards and reads the true current state.
+// New nodes are born in the ensureLocked default (running, clock now), which
+// matches what the canvas entry-1 chains would write for any fresh activity.
+func (s *Sheet) EnsureNodeForHost(agent, hostID, id string, ancestors []string) *Node {
+	if id == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.nowFn()
+	var prev *Node
+	for _, a := range ancestors {
+		// Stop at the first self-reference or empty slot: ancestors are
+		// root-first, so anything after a self-reference can't be a real
+		// ancestor and is silently dropped.
+		if a == "" || a == id {
+			break
+		}
+		prev = s.ensureLocked(a, prev, now)
+		if agent != "" && prev.Agent == "" {
+			prev.Agent = agent
+		}
+		if hostID != "" && prev.HostID == "" {
+			prev.HostID = hostID
+		}
+	}
+	n := s.ensureLocked(id, prev, now)
+	if agent != "" && n.Agent == "" {
+		n.Agent = agent
+	}
+	if hostID != "" && n.HostID == "" {
+		n.HostID = hostID
+	}
+	return n
 }
 
 func (s *Sheet) upsertActiveLocked(agent, hostID, id string, ancestors []string, now int64, touch bool) *Node {

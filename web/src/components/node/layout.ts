@@ -12,7 +12,7 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 27;
+export const LAYOUT_VERSION = 30;
 
 export function layeredLayout(
     nodes: Array<{ id: string; height?: number }>,
@@ -122,15 +122,15 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
         分路: 'user_text_input=用户输入文字|user_command=用户调用非Boss工具|agent_tool_call=Agent调用非Boss工具|agent_text_output=Agent的输出文字|boss_quiet;boss_stop;boss_progress=调用boss工具',
     },
     // —— 活动链：非 subsession 一律恢复 running，subsession 只更新计时 ——
-    '会话活动表': { 匹配字段: 'sessionID;agentID;hostID',  读取字段: 'State'  },
+    '会话活动表': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State'  },
     '条件分流#1': {
         判断字段: 'State',
         分路: 'running;stopped;remind_failed;sick;error;deleted;archived=恢复运行|subsession_running=子运行',
     },
-    '会话活动表#1': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'State;StoppedAt;SickAt;LastValidAt;LastActivityAgo;ReminderedCount;LastQueryStatus', 新值: 'running;0;0;now;0;0;ok'  },
-    '会话活动表#2': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'LastValidAt;LastActivityAgo;ReminderedCount;LastQueryStatus', 新值: 'now;0;0;ok'  },
+    '会话活动表#1': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StoppedAt;SickAt;LastValidAt;LastActivityAgo;ReminderedCount;LastQueryStatus;StateColor', 新值: 'running;0;0;now;0;0;ok;green'  },
+    '会话活动表#2': { 匹配字段: 'sessionID;agent;host',  写入字段: 'LastValidAt;LastActivityAgo;ReminderedCount;LastQueryStatus', 新值: 'now;0;0;ok'  },
     // —— Agent 输出文字：boss stop 时忽略，其余状态恢复运行 ——
-    '会话活动表#18': { 匹配字段: 'sessionID;agentID;hostID',  读取字段: 'State'  },
+    '会话活动表#18': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State'  },
     '条件分流#12': {
         判断字段: 'State',
         分路: 'stopped=不操作|running;remind_failed;sick;error;deleted;archived=恢复运行|subsession_running=子运行',
@@ -139,30 +139,30 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     '调用boss工具': {},
     // ===== 入口2：30 秒轮询插件 =====
     '定时器': { 周期秒: '30' },
-    '会话活动表#3': { 匹配字段: 'sessionID;agentID;hostID',  读取字段: 'LastQueryStatus'  },
+    '会话活动表#3': { 匹配字段: 'sessionID;agent;host',  读取字段: 'LastQueryStatus'  },
     '条件分流#2': {
         判断字段: 'LastQueryStatus',
         分路: 'ok=正常|error=错误|not_found=未找到|archived=已归档',
     },
-    '会话活动表#4': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'NotFoundStreak;NotFoundStreakAt', 新值: '0;0'  },
-    '会话活动表#5': { 匹配字段: 'sessionID;agentID;hostID',  读取字段: 'State'  },
+    '会话活动表#4': { 匹配字段: 'sessionID;agent;host',  写入字段: 'NotFoundStreak;NotFoundStreakAt', 新值: '0;0'  },
+    '会话活动表#5': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State'  },
     '条件分流#3': {
         判断字段: 'State',
         分路: 'error;sick;deleted;archived=复活',
     },
-    '会话活动表#6': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'State;StoppedAt;SickAt', 新值: 'running;0;0'  },
+    '会话活动表#6': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StoppedAt;SickAt;StateColor', 新值: 'running;0;0;green'  },
     // —— 超时守卫：仅 running 才转 error ——
-    '会话活动表#7': { 匹配字段: 'sessionID;agentID;hostID',  读取字段: 'State'  },
+    '会话活动表#7': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State'  },
     '条件分流#4': { 判断字段: 'State', 分路: 'running=转错误' },
-    '会话活动表#8': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'State', 新值: 'error'  },
-    '会话活动表#9': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'NotFoundStreak;LastQueryStatus', 新值: '+1;not_found'  },
+    '会话活动表#8': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StateColor', 新值: 'error;gray'  },
+    '会话活动表#9': { 匹配字段: 'sessionID;agent;host',  写入字段: 'NotFoundStreak;LastQueryStatus', 新值: '+1;not_found'  },
     '条件分流#5': { 判断字段: 'NotFoundStreak', 分路: '3=达阈值' },
-    '会话活动表#10': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'State;LastQueryStatus', 新值: 'deleted;not_found'  },
-    '会话活动表#11': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'State;LastQueryStatus', 新值: 'archived;archived'  },
+    '会话活动表#10': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;LastQueryStatus;StateColor', 新值: 'deleted;not_found;gray'  },
+    '会话活动表#11': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;LastQueryStatus;StateColor', 新值: 'archived;archived;gray'  },
     // ===== 入口3：1 秒扫表（提醒 / 进度汇报 / 清退）=====
     '定时器#1': { 周期秒: '1' },
     // —— 状态分派器：按 State 一次分三路（消除三链重复判 State）——
-    '会话活动表#12': { 匹配字段: 'sessionID;agentID;hostID',  读取字段: 'State;Frozen;LastActivityAgo;ProgressAnchorAt'  },
+    '会话活动表#12': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State;Frozen;LastActivityAgo;ProgressAnchorAt'  },
     '条件分流#6': { 判断字段: 'State', 分路: 'running=运行|subsession_running=子运行|stopped;sick;remind_failed;deleted;archived=终态' },
     // —— 提醒链（仅 running 进）——
     '条件分流#7': { 判断字段: 'Frozen', 分路: 'false=未冻结' },
@@ -170,18 +170,18 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     '条件分流#14': { 判断字段: '距上次提醒秒', 分路: '>=300=冷却已过' },
     '发送提醒': { 提醒文案: '请汇报当前进度' },
     '条件分流#9': { 判断字段: '成功', 分路: 'true=发送成功|false=发送失败' },
-    '会话活动表#13': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'ReminderedCount;LastRemindedAt', 新值: '+1;now'  },
-    '会话活动表#14': { 匹配字段: 'sessionID;agentID;hostID',  读取字段: 'ReminderedCount'  },
+    '会话活动表#13': { 匹配字段: 'sessionID;agent;host',  写入字段: 'ReminderedCount;LastRemindedAt', 新值: '+1;now'  },
+    '会话活动表#14': { 匹配字段: 'sessionID;agent;host',  读取字段: 'ReminderedCount'  },
     '条件分流#10': { 判断字段: 'ReminderedCount', 分路: '>=10=达上限' },
-    '会话活动表#15': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'State;SickAt', 新值: 'sick;now'  },
-    '会话活动表#16': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'State;StoppedAt', 新值: 'remind_failed;now'  },
+    '会话活动表#15': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;SickAt;StateColor', 新值: 'sick;now;red'  },
+    '会话活动表#16': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StoppedAt;StateColor', 新值: 'remind_failed;now;orange'  },
     // —— 进度汇报链（running 与 subsession 都进）——
     '条件分流#11': { 判断字段: 'ProgressAnchorAt', 分路: '>=600=已达间隔' },
     '发送提醒#1': { 提醒文案: '请汇报当前进度（进度提醒）' },
-    '会话活动表#17': { 匹配字段: 'sessionID;agentID;hostID',  写入字段: 'ProgressAnchorAt;ProgressPaused', 新值: 'now;true'  },
+    '会话活动表#17': { 匹配字段: 'sessionID;agent;host',  写入字段: 'ProgressAnchorAt;ProgressPaused', 新值: 'now;true'  },
     // —— 清退链（终态 → 宽限期 → 删除记录）——
     '条件分流#13': { 判断字段: '终态已过秒', 分路: '>=300=已过宽限' },
-    '从会话活动表中删除记录': { 匹配字段: 'sessionID;agentID;hostID' },
+    '从会话活动表中删除记录': { 匹配字段: 'sessionID;agent;host' },
 };
 
 const px = (col: number, row: number) => ({ x: col * 420, y: row * 400 });

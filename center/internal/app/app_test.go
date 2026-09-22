@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/woohahahaaa/wogo/center/internal/activitylog"
 	"github.com/woohahahaaa/wogo/center/internal/agentregistry"
 	"github.com/woohahahaaa/wogo/center/internal/debuglog"
 	"github.com/woohahahaaa/wogo/center/internal/installer"
@@ -333,54 +334,130 @@ func TestHandleCommandReturnsAppliedFlag(t *testing.T) {
 	}
 }
 
-func TestHandleActiveKeepsStoppedSessionStoppedForRepeatedAssistantEvents(t *testing.T) {
+// observeActive 是老 handleActive 的被动观察者替代：只负责入表 + 记日志，
+// 状态决策（复活/停住/置错/清提醒）全部交给画布节点。下面的测试只断言
+// 观察者本身不改状态/时钟；复活等语义由 nodelogic 引擎测试覆盖。
+func TestObserveActiveDoesNotTouchStateOrClock(t *testing.T) {
 	sh, _, _ := newTestSheet(t)
 	sh.UpsertActive("S1", nil, 1000)
 	sh.Stop("S1", 2000)
-	log := NewEventLog()
-
-	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, log, nil, "")
-	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, log, nil, "")
-
-	n, ok := sh.Find("S1")
-	if !ok {
-		t.Fatal("session missing after assistant activity")
-	}
-	if n.StoppedAt != 2000 {
-		t.Fatalf("StoppedAt = %d, want 2000 after repeated assistant activity", n.StoppedAt)
-	}
-}
-
-func TestHandleActiveRevivesStoppedSessionForUserActivity(t *testing.T) {
-	sh, _, _ := newTestSheet(t)
-	sh.UpsertActive("S1", nil, 1000)
-	sh.Stop("S1", 2000)
-
-	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog(), nil, "")
-
-	n, ok := sh.Find("S1")
-	if !ok {
-		t.Fatal("session missing after user activity")
-	}
-	if n.StoppedAt != 0 {
-		t.Fatalf("StoppedAt = %d, want 0 after user activity", n.StoppedAt)
-	}
-}
-
-func TestHandleActiveUserMessageResetsReminderCount(t *testing.T) {
-	sh, _, _ := newTestSheet(t)
-	sh.UpsertActive("S1", nil, 1000)
 	sh.IncReminderedCount("S1")
 
-	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog(), nil, "")
+	for _, p := range []protocol.ActivePayload{
+		{SessionID: "S1"},                                  // agent 输出文字
+		{SessionID: "S1", User: true},                      // 用户输入
+		{SessionID: "S1", Tool: true, ToolName: "bash"},    // 普通工具
+		{SessionID: "S1", Tool: true, ToolName: "boss"},    // boss 工具
+	} {
+		observeActive(p, "opencode", sh, NewEventLog(), nil, "")
+	}
 
-	n, _ := sh.Find("S1")
-	if n.ReminderedCount != 0 {
-		t.Fatalf("ReminderedCount = %d, want 0 after user message", n.ReminderedCount)
+	n, ok := sh.Find("S1")
+	if !ok {
+		t.Fatal("session missing after observer")
+	}
+	if n.State != sheet.StateStopped || n.StoppedAt != 2000 {
+		t.Fatalf("observer must not touch state: %q stoppedAt=%d", n.State, n.StoppedAt)
+	}
+	if n.ReminderedCount != 1 {
+		t.Fatalf("ReminderedCount = %d, want 1 (canvas owns reminder reset)", n.ReminderedCount)
+	}
+	if n.LastValidAt != 1000 || n.LastActivityAgo != 0 {
+		t.Fatalf("observer must not touch clock: LastValidAt=%d", n.LastValidAt)
 	}
 }
 
-func TestUserMessageWinsOverRestartReminderRestore(t *testing.T) {
+func TestObserveActiveMaterializesMissingSession(t *testing.T) {
+	sh, _, _ := newTestSheet(t)
+	observeActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, NewEventLog(), nil, "host-a")
+
+	n, ok := sh.Find("S1")
+	if !ok {
+		t.Fatal("session must be materialized by the observer")
+	}
+	if n.Agent != "opencode" || n.HostID != "host-a" {
+		t.Fatalf("stamped identity = agent=%q host=%q, want opencode/host-a", n.Agent, n.HostID)
+	}
+	// 新节点出生默认 running（与画布入口1 链对任何新鲜活动会写入的状态一致）。
+	if n.State != sheet.StateRunning {
+		t.Fatalf("new node state = %q, want running", n.State)
+	}
+}
+
+func TestObserveActiveRecordsActivityLog(t *testing.T) {
+	cases := []struct {
+		p        protocol.ActivePayload
+		wantAct  string
+		wantPart string
+	}{
+		{protocol.ActivePayload{SessionID: "S1", User: true}, activitylog.ActionUserInputText, "用户输入"},
+		{protocol.ActivePayload{SessionID: "S1", Tool: true, ToolName: "grep"}, activitylog.ActionAgentToolCall, "grep"},
+		{protocol.ActivePayload{SessionID: "S1"}, activitylog.ActionAgentOutputText, "Agent 输出文字"},
+	}
+	for _, tc := range cases {
+		sh, _, _ := newTestSheet(t)
+		sh.UpsertActive("S1", nil, 1000)
+		log := NewEventLog()
+		observeActive(tc.p, "opencode", sh, log, nil, "")
+
+		recs := log.Entries("S1")
+		found := false
+		for _, r := range recs {
+			if r.Action == tc.wantAct && strings.Contains(r.Detail, tc.wantPart) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("p=%+v: no %q record (%s) in %+v", tc.p, tc.wantAct, tc.wantPart, recs)
+		}
+	}
+}
+
+func TestObserveActiveUserMessageRecordsActivityResetElapsed(t *testing.T) {
+	sh, _, _ := newTestSheet(t)
+	dl := debuglog.New("")
+	sh.UpsertActive("S1", nil, protocol.Now())
+	sh.SetLastActivityAt("S1", time.Now().Unix()-133)
+
+	observeActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog(), dl, "")
+
+	var reset *debuglog.DebugEvent
+	for _, e := range dl.List(0) {
+		ee := e
+		if e.Type == debuglog.TypeActivityReset {
+			reset = &ee
+			break
+		}
+	}
+	if reset == nil {
+		t.Fatal("no activity_reset decision recorded")
+	}
+	if !strings.Contains(reset.Detail, "2分13秒") {
+		t.Fatalf("reset detail = %q, want the pre-reset elapsed 2分13秒", reset.Detail)
+	}
+	if reset.SessionID != "S1" || reset.Agent != "opencode" {
+		t.Fatalf("reset attribution = %+v, want S1/opencode", reset)
+	}
+}
+
+func TestObserveActiveFirstMessageSkipsActivityReset(t *testing.T) {
+	sh, _, _ := newTestSheet(t)
+	dl := debuglog.New("")
+
+	// First user message: no pre-existing clock to reset from.
+	observeActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog(), dl, "")
+
+	for _, e := range dl.List(0) {
+		if e.Type == debuglog.TypeActivityReset {
+			t.Fatalf("unexpected activity_reset on first message: %+v", e)
+		}
+	}
+}
+
+// TestRestoreReminderOnlyWhenStoreNewer asserts the restart-guard contract:
+// a stale reminder file must not overwrite a fresher in-memory episode.
+func TestRestoreReminderOnlyWhenStoreNewer(t *testing.T) {
 	sh, _, _ := newTestSheet(t)
 	rs, err := reminderstate.New(filepath.Join(t.TempDir(), reminderstate.FileName))
 	if err != nil {
@@ -394,102 +471,15 @@ func TestUserMessageWinsOverRestartReminderRestore(t *testing.T) {
 			t.Fatalf("reminderstate.Set from sink: %v", err)
 		}
 	})
+	// 内存里已有更新的一轮（1000 之后）：文件旧值不得回写覆盖。
+	sh.UpsertActive("S1", nil, 1000)
+	sh.RestoreReminder("S1", 2000, 5)
 
-	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "openclaw", sh, NewEventLog(), nil, "")
 	restoreReminderFromStore(sh, rs)("S1")
 
-	n, ok := sh.Find("S1")
-	if !ok {
-		t.Fatal("session missing after user activity")
-	}
-	if n.State != sheet.StateRunning || n.ReminderedCount != 0 {
-		t.Fatalf("state=%q reminderCount=%d, want running/0", n.State, n.ReminderedCount)
-	}
-}
-
-func TestHandleActiveToolCallRevivesAndResetsReminder(t *testing.T) {
-	for _, name := range []string{"read_file", "mcp__openboss_eyeshell", "mcp__other__boss"} {
-		sh, _, _ := newTestSheet(t)
-		sh.UpsertActive("S1", nil, 1000)
-		sh.Stop("S1", 2000)
-		sh.IncReminderedCount("S1")
-
-		handleActive(protocol.ActivePayload{SessionID: "S1", Tool: true, ToolName: name}, "opencode", sh, NewEventLog(), nil, "")
-
-		n, ok := sh.Find("S1")
-		if !ok {
-			t.Fatalf("%s: session missing after tool call", name)
-		}
-		// A real (non-boss) tool call proves the agent resumed work: it
-		// resets the reminder episode and revives the stopped session.
-		// `mcp__openboss_eyeshell` shares our namespace prefix but the bare
-		// tool name is not in the boss family, so it must still revive — this
-		// guards against over-stripping the prefix.
-		// `mcp__other__boss` is a foreign namespace; it must NOT be treated as
-		// our boss tool, so it also revives.
-		if n.ReminderedCount != 0 {
-			t.Fatalf("%s: ReminderedCount = %d, want 0 after tool call", name, n.ReminderedCount)
-		}
-		if n.StoppedAt != 0 || n.State != sheet.StateRunning {
-			t.Fatalf("%s: tool call must revive stopped session, state=%q stoppedAt=%d", name, n.State, n.StoppedAt)
-		}
-	}
-}
-
-func TestHandleActiveBossToolDoesNotRevive(t *testing.T) {
-	for _, name := range []string{
-		"boss", "boss_stop", "boss_progress",
-		// Codex/ChatGPT reports the unified boss tool as namespace + name
-		// concatenated ("mcp__openboss_eye" + "boss"); other MCP hosts may use
-		// the "__" separator form. Both must be recognized as the OpenBoss
-		// boss tool so its own Pre/PostToolUse hooks never revive the stop.
-		"mcp__openboss_eyeboss",
-		"mcp__openboss_eyeboss_stop",
-		"mcp__openboss_eyeboss_progress",
-		"mcp__openboss_eye__boss",
-		"mcp__openboss_eye__boss_stop",
-		"mcp__openboss_eye__boss_progress",
-		// WorkBuddy's MCP server is named "openboss-EYE" (SERVER_INFO.name),
-		// so its SDK qualifies tool calls as "mcp__openboss-EYE__boss".
-		"mcp__openboss-EYE__boss",
-		"mcp__openboss-EYE__boss_stop",
-		"mcp__openboss-EYE__boss_progress",
-	} {
-		sh, _, _ := newTestSheet(t)
-		sh.UpsertActive("S1", nil, 1000)
-		sh.Stop("S1", 2000)
-		sh.IncReminderedCount("S1")
-
-		handleActive(protocol.ActivePayload{SessionID: "S1", Tool: true, ToolName: name}, "opencode", sh, NewEventLog(), nil, "")
-
-		n, _ := sh.Find("S1")
-		// An OpenBoss tool reports on the monitoring itself, not on resumed
-		// work: the stopped session stays stopped, only the reminder episode
-		// is reset.
-		if n.ReminderedCount != 0 {
-			t.Fatalf("%s: ReminderedCount = %d, want 0", name, n.ReminderedCount)
-		}
-		if n.StoppedAt == 0 || n.State == sheet.StateRunning {
-			t.Fatalf("%s: boss tool must not revive, state=%q stoppedAt=%d", name, n.State, n.StoppedAt)
-		}
-	}
-}
-
-func TestHandleActivePlainTextTouchesNeither(t *testing.T) {
-	sh, _, _ := newTestSheet(t)
-	sh.UpsertActive("S1", nil, 1000)
-	sh.Stop("S1", 2000)
-	sh.IncReminderedCount("S1")
-
-	handleActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, NewEventLog(), nil, "")
-
-	n, _ := sh.Find("S1")
-	if n.StoppedAt != 2000 || n.ReminderedCount != 1 {
-		t.Fatalf("plain text state = stopped:%d reminders:%d, want stopped:2000 reminders:1",
-			n.StoppedAt, n.ReminderedCount)
-	}
-	if n.LastValidAt != 1000 {
-		t.Fatalf("LastValidAt = %d, want 1000 (plain text must not reset inactivity)", n.LastValidAt)
+	lastAt, count := sh.ReminderState("S1")
+	if lastAt != 2000 || count != 5 {
+		t.Fatalf("ReminderState = %d/%d, want fresher in-memory 2000/5 kept", lastAt, count)
 	}
 }
 
@@ -602,47 +592,6 @@ func TestControlProcessRestart(t *testing.T) {
 	for i := range want {
 		if f.spawned[0][i] != want[i] {
 			t.Fatalf("spawn args = %v, want %v", f.spawned[0], want)
-		}
-	}
-}
-
-func TestHandleActiveUserMessageRecordsActivityResetElapsed(t *testing.T) {
-	sh, _, _ := newTestSheet(t)
-	dl := debuglog.New("")
-	sh.UpsertActive("S1", nil, protocol.Now())
-	sh.SetLastActivityAt("S1", time.Now().Unix()-133)
-
-	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog(), dl, "")
-
-	var reset *debuglog.DebugEvent
-	for _, e := range dl.List(0) {
-		ee := e
-		if e.Type == debuglog.TypeActivityReset {
-			reset = &ee
-			break
-		}
-	}
-	if reset == nil {
-		t.Fatal("no activity_reset decision recorded")
-	}
-	if !strings.Contains(reset.Detail, "2分13秒") {
-		t.Fatalf("reset detail = %q, want the pre-reset elapsed 2分13秒", reset.Detail)
-	}
-	if reset.SessionID != "S1" || reset.Agent != "opencode" {
-		t.Fatalf("reset attribution = %+v, want S1/opencode", reset)
-	}
-}
-
-func TestHandleActiveFirstMessageSkipsActivityReset(t *testing.T) {
-	sh, _, _ := newTestSheet(t)
-	dl := debuglog.New("")
-
-	// First user message: no pre-existing clock to reset from.
-	handleActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog(), dl, "")
-
-	for _, e := range dl.List(0) {
-		if e.Type == debuglog.TypeActivityReset {
-			t.Fatalf("unexpected activity_reset on first message: %+v", e)
 		}
 	}
 }

@@ -132,6 +132,28 @@
     background: var(--muted-foreground);
 }
 
-.wg-dbg-dot-reminding {
-    background: oklch(0.62 0.2 25);
+.wg-dbg-dot-gray {
+    background: var(--muted-foreground);
+}
+
+.wg-dbg-dot-green {
+    background: oklch(0.72 0.18 145);
+}
+
+.wg-dbg-dot-orange {
+    background: oklch(0.7 0.18 55);
+}
+
+.wg-dbg-dot-red {
+    background: oklch(0.66 0.2 25);
+}
+
+.wg-dbg-colorchip {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    margin-right: 6px;
+    border: 1px solid color-mix(in oklab, currentColor 25%, transparent);
+    border-radius: 2px;
+    vertical-align: middle;
 }

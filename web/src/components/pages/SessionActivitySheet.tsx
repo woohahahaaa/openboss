@@ -31,6 +31,7 @@ const BASE_ORDER = [
     'lastRemindedAt',
     'lastQueryStatus',
     'state',
+    'stateColor',
     'lastValidAt',
     'stoppedAt',
     'sickAt',
@@ -116,6 +117,17 @@ function compareRows(a: Row, b: Row, key: string): number {
     if (bv === null) return -1;
     if (typeof av === 'number' && typeof bv === 'number') return av - bv;
     return String(av).localeCompare(String(bv));
+}
+
+// stateColor：表里的独立颜色字段，色块直接按字段值取色（无值/未知一律白色）。
+const COLOR_CHIP: Record<string, string> = {
+    green: 'oklch(0.72 0.18 145)',
+    orange: 'oklch(0.7 0.18 55)',
+    red: 'oklch(0.66 0.2 25)',
+    gray: 'var(--muted-foreground)',
+};
+function colorChip(name: string): string {
+    return COLOR_CHIP[name] ?? '#ffffff';
 }
 
 function formatTime(unix: number): string {
@@ -220,11 +232,12 @@ export function SessionActivitySheetPage() {
                                             </td>
                                         );
                                     }
-                                    if (col === 'state') {
+                                    if (col === 'stateColor') {
+                                        const raw = String(v ?? '');
                                         return (
                                             <td key={col} className={cls}>
-                                                <span className={`wg-dbg-dot wg-dbg-dot-${String(r.state)}`} />
-                                                {cell}
+                                                <span className="wg-dbg-colorchip" style={{ background: colorChip(raw) }} />
+                                                {raw || ' '}
                                             </td>
                                         );
                                     }

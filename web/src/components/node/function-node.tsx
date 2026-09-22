@@ -216,13 +216,43 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     const removeSheetRow = (i: number) => {
         persistSheetRows(sheetRows.filter((_, j) => j !== i));
     };
-    // 切换读取/写入：读写共用同一份字段行，切换只改模式不改数据（行数、字段、值全保留）。
+    // 筛选字段：可编辑的定位键列表（默认 sessionID;agent;host），值从上游
+    // 数据包按键取；删到空行 = 该键不参与筛选（通配）。命中多条取第一条。
+    // 键名按数据包实际键（agent/host）；旧存档里的 agentID/hostID 拼法在
+    // 展示和回写时都归一化为 agent/host。
+    const FILTER_KEYS = ['sessionID', 'agent', 'host'];
+    const normalizeFilterKey = (k: string) => (k === 'agentID' ? 'agent' : k === 'hostID' ? 'host' : k);
+    const filterRows = useMemo(() => {
+        if (!isSheet) return [];
+        return parseFieldList(data.values?.['匹配字段']).map((key) => ({ key: normalizeFilterKey(key) }));
+    }, [isSheet, data.values]);
+    const persistFilterRows = (rows: Array<{ key: string }>) => {
+        data.onConfigChange('匹配字段', rows.map((r) => normalizeFilterKey(r.key)).join(';'));
+    };
+    const addFilterRow = () => {
+        // 新增行预选最靠近的定位键，保证行数只增不减必有键可选。
+        const used = new Set(filterRows.map((r) => r.key));
+        const def = FILTER_KEYS.find((k) => !used.has(k)) ?? 'sessionID';
+        persistFilterRows([...filterRows, { key: def }]);
+    };
+    const removeFilterRow = (i: number) => {
+        persistFilterRows(filterRows.filter((_, j) => j !== i));
+    };
+    // 切换读取/写入：把当前模式设定的字段行带到目标模式（行数、字段全保留；
+    // 值只有写模式有，切回写模式时新值从空开始）。「筛选字段」是独立的定位
+    // 配置，与读写模式无关，不参与切换。
     const switchSheetMode = (m: 'read' | 'write') => {
         if (m === sheetMode) return;
+        if (sheetMode === 'read' && m === 'write') {
+            data.onConfigChange('写入字段', sheetRows.map((r) => r.field).join(';'));
+            data.onConfigChange('新值', sheetRows.map((r) => r.value || '').join(';'));
+        } else if (sheetMode === 'write' && m === 'read') {
+            data.onConfigChange('读取字段', sheetRows.map((r) => r.field).join(';'));
+        }
         data.onSetSheetMode?.(m);
     };
-// 状态颜色不做特殊预览：它就是表里的普通字段（写入字段/读取字段的一行），
-    // 与 State、LastRemindedAt 等同等待遇，需要时作为「状态颜色」字段读写即可。
+// StateColor 不做特殊预览：它就是表里的普通字段（写入字段/读取字段的一行），
+    // 与 State、LastRemindedAt 等同等待遇，需要时作为「StateColor」字段读写即可。
     // 输入端 handle 在「输入」区块里逐行内嵌；这里不再单独渲染，避免重复。
     return (
         <Card
@@ -246,36 +276,6 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         <X className="size-3.5" />
                     </button>
                 </div>
-                {sheetMode && (
-                    <div className="mt-1.5 flex items-center gap-1.5">
-                        <div
-                            className="flex items-center overflow-hidden rounded-md border border-border text-[11px]"
-                            role="group"
-                            aria-label="会话活动表模式"
-                        >
-                            {(['read', 'write'] as const).map((m) => (
-                                <button
-                                    key={m}
-                                    type="button"
-                                    onClick={() => switchSheetMode(m)}
-                                    className={cn(
-                                        'px-2 py-0.5 font-mono transition-colors nodrag',
-                                        sheetMode === m
-                                            ? m === 'read'
-                                                ? 'bg-sky-500/25 text-sky-600'
-                                                : 'bg-amber-500/25 text-amber-600'
-                                            : 'text-muted-foreground hover:bg-muted',
-                                    )}
-                                >
-                                    {m === 'read' ? '读取' : '写入'}
-                                </button>
-                            ))}
-                        </div>
-                        <span className="truncate text-[10px] text-muted-foreground/70">
-                            {sheetMode === 'read' ? '逐字段读取' : '逐字段写入'}
-                        </span>
-                    </div>
-                )}
             </CardHeader>
             <CardContent className="flex flex-col p-0 pt-0">
                 {inputs.length > 0 && (
@@ -286,6 +286,91 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         {inputs.map((p) => (
                             <PortRow key={p.name} param={p} />
                         ))}
+                    </section>
+                )}
+                {isSheet && (
+                    <section className="border-y border-border bg-muted/40 py-1.5">
+                        <div className="flex items-center justify-between px-3 pb-1">
+                            <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                                筛选字段
+                            </span>
+                            <button
+                                type="button"
+                                onClick={addFilterRow}
+                                className="rounded px-1 text-[11px] text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary nodrag"
+                                title="添加一个定位条件（从上游数据包取值的键）"
+                            >
+                                ＋ 添加
+                            </button>
+                        </div>
+                        <div className="px-3 pb-1 text-[10px] text-muted-foreground/50">
+                            取值来自上游数据包，多条条件同时生效；命中多条取第一条。
+                        </div>
+                        {filterRows.length === 0 ? (
+                            <div className="px-3 pb-1 text-[10px] text-muted-foreground/50">
+                                暂无条件（= 不筛选，通配全部）
+                            </div>
+                        ) : (
+                            filterRows.map((row, i) => (
+                                <div key={`${row.key}-${i}`} className="relative flex items-center gap-1.5 px-2 py-px text-xs">
+                                    <select
+                                        value={row.key}
+                                        onChange={(e) =>
+                                            persistFilterRows(
+                                                filterRows.map((r, j) => (j === i ? { key: e.target.value } : r)),
+                                            )
+                                        }
+                                        className="h-6 min-w-0 flex-1 rounded border border-input bg-transparent px-1 font-mono text-[10px] outline-none nodrag"
+                                    >
+                                        {FILTER_KEYS.map((opt) => (
+                                            <option key={opt} value={opt}>
+                                                {opt}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <button
+                                        type="button"
+                                        onClick={() => removeFilterRow(i)}
+                                        className="shrink-0 rounded px-1 text-muted-foreground transition-colors hover:text-destructive"
+                                        aria-label="删除筛选条件"
+                                    >
+                                        ×
+                                    </button>
+                                </div>
+                            ))
+                        )}
+                    </section>
+                )}
+                {sheetMode && (
+                    <section className="border-y border-border bg-muted/40 py-1.5">
+                        <div className="flex items-center gap-1.5 px-3">
+                            <div
+                                className="flex items-center overflow-hidden rounded-md border border-border text-[11px]"
+                                role="group"
+                                aria-label="会话活动表模式"
+                            >
+                                {(['read', 'write'] as const).map((m) => (
+                                    <button
+                                        key={m}
+                                        type="button"
+                                        onClick={() => switchSheetMode(m)}
+                                        className={cn(
+                                            'px-2 py-0.5 font-mono transition-colors nodrag',
+                                            sheetMode === m
+                                                ? m === 'read'
+                                                    ? 'bg-sky-500/25 text-sky-600'
+                                                    : 'bg-amber-500/25 text-amber-600'
+                                                : 'text-muted-foreground hover:bg-muted',
+                                        )}
+                                    >
+                                        {m === 'read' ? '读取' : '写入'}
+                                    </button>
+                                ))}
+                            </div>
+                            <span className="truncate text-[10px] text-muted-foreground/70">
+                                {sheetMode === 'read' ? '逐字段读取' : '逐字段写入'}
+                            </span>
+                        </div>
                     </section>
                 )}
                 {sheetMode === 'read' && (

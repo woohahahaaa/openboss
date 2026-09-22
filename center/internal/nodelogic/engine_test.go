@@ -475,7 +475,9 @@ func TestEnginePollResultArchived(t *testing.T) {
 
 
 
-// 复合定位容错：数据包缺 host 时仍按 session+agent 命中断言；agent 不匹配不命中（不污染其他 agent）。
+// 复合定位容错：数据包缺 host 时仍按 session+agent 命中断言；agent 不匹配
+// 不命中（不污染其他 agent）。数据包键名按 EYE 活动帧（sessionID/agent/host）
+// 来，但配置同时兼容 agentID/hostID 旧拼写（locateFrom 别名兜底）。
 func TestEngineSessionSheetLocateByTripleID(t *testing.T) {
 	sh := newEngineSheet(t)
 	SetRuntime(&Runtime{Sheet: sh})
@@ -487,30 +489,116 @@ func TestEngineSessionSheetLocateByTripleID(t *testing.T) {
 		t.Fatal("S1 should exist")
 	}
 	n1.HostID = "host-a"
+	// 另一 agent 的 S2，防 agent 通配时写串。
+	sh.EnsureFor("openclaw", "S2", nil, 1_000_000)
 
-	flow := `
-{
+	run := func(config string, packet map[string]any) error {
+		flow := `{
   "layoutV": 26,
   "nodes": [
     {"id":"e","type":"function","data":{"node":{"id":"e","name":"EYE活动"},"values":{}}},
     {"id":"s0","type":"function","data":{"node":{"id":"s0","name":"会话活动表"},"values":{
-      "匹配字段":"sessionID;agentID;hostID","写入字段":"State","新值":"running"}}}
+      "匹配字段":"` + config + `","写入字段":"State","新值":"running"}}}
   ],
   "edges": [{"id":"e1","source":"e","target":"s0","sourceHandle":"out","targetHandle":"in:数据"}]
 }`
-	e, err := NewEngine([]byte(flow))
-	if err != nil {
+		e, err := NewEngine([]byte(flow))
+		if err != nil {
+			return err
+		}
+		return e.Run(packet)
+	}
+	stateOf := func(id string) string {
+		if n, ok := sh.Find(id); ok {
+			return n.State
+		}
+		return ""
+	}
+
+	// 1) 配置 agent/host + 数据包规范键（agent/host）→ 命中并写 running。
+	if err := run("sessionID;agent;host", map[string]any{"sessionID": "S1", "agent": "opencode", "host": "host-a"}); err != nil {
 		t.Fatal(err)
 	}
-	// 数据包带正确 host/agent → 命中并写入 running。
-	if err := e.Run(map[string]any{"sessionID": "S1", "agent": "opencode", "host": "host-a"}); err != nil {
+	if stateOf("S1") != sheet.StateRunning {
+		t.Fatalf("规范键命中后 S1.State=%v want running", stateOf("S1"))
+	}
+	// 2) 同一 session 但 agent 不匹配 → 不命中，State 不变。
+	sh.Stop("S1", 1_000_100)
+	if err := run("sessionID;agent;host", map[string]any{"sessionID": "S1", "agent": "openclaw", "host": "host-a"}); err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := sh.Find("S1"); n == nil || n.State != sheet.StateRunning {
-		t.Fatalf("命中后 State=%v want running", n.State)
+	if stateOf("S1") != sheet.StateStopped {
+		t.Fatalf("agent 不匹配不得写坏: S1.State=%v want stopped", stateOf("S1"))
 	}
-	// 数据包 agent 不匹配（openclaw）→ 不命中、State 也不被写坏（仍是 running 状态不变）。
-	if err := e.Run(map[string]any{"sessionID": "S1", "agent": "openclaw", "host": "host-a"}); err != nil {
+	// 3) host 不匹配 → 不命中。
+	sh.Stop("S2", 1_000_200)
+	if err := run("sessionID;agent;host", map[string]any{"sessionID": "S2", "agent": "openclaw", "host": "host-z"}); err != nil {
 		t.Fatal(err)
 	}
+	if stateOf("S2") != sheet.StateStopped {
+		t.Fatalf("host 不匹配不得写坏: S2.State=%v want stopped", stateOf("S2"))
+	}
+	// 4) 旧拼写兼容：配置 agentID/hostID，数据包键仍是 agent/host → 仍命中。
+	sh.Stop("S1", 1_000_300)
+	if err := run("sessionID;agentID;hostID", map[string]any{"sessionID": "S1", "agent": "opencode", "host": "host-a"}); err != nil {
+		t.Fatal(err)
+	}
+	if stateOf("S1") != sheet.StateRunning {
+		t.Fatalf("旧拼写命中后 S1.State=%v want running", stateOf("S1"))
+	}
+}
+
+// StateColor 是表里独立字段：画布写节点可显式写入。
+func TestEngineSessionSheetWritesStateColor(t *testing.T) {
+	sh := newEngineSheet(t)
+	SetRuntime(&Runtime{Sheet: sh})
+	defer SetRuntime(nil)
+	sh.EnsureFor("opencode", "S1", nil, 1_000_000)
+	if n, _ := sh.Find("S1"); n != nil {
+		n.HostID = "host-a"
+	}
+	run := func(写入字段, 新值, sessionID string) *Engine {
+		flow := `{
+  "layoutV": 26,
+  "nodes": [
+    {"id":"e","type":"function","data":{"node":{"id":"e","name":"EYE活动"},"values":{}}},
+    {"id":"s0","type":"function","data":{"node":{"id":"s0","name":"会话活动表"},"values":{
+      "匹配字段":"sessionID;agent;host","写入字段":"` + 写入字段 + `","新值":"` + 新值 + `"}}}
+  ],
+  "edges": [{"id":"e1","source":"e","target":"s0","sourceHandle":"out","targetHandle":"in:数据"}]
+}`
+		e, err := NewEngine([]byte(flow))
+		if err != nil {
+			t.Fatal(err)
+		}
+		packet := map[string]any{"sessionID": sessionID, "agent": "opencode", "host": "host-a"}
+		if err := e.Run(packet); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+
+	// 显式写颜色 → 落到表字段。
+	run("State;StateColor", "sick;red", "S1")
+	if n := mustNode(t, sh, "S1"); n.State != sheet.StateSick || n.StateColor != "red" {
+		t.Fatalf("显式写颜色后 State=%v StateColor=%q want sick/red", n.State, n.StateColor)
+	}
+	// 新会话只写 State 不写颜色 → 字段留空（读节点输出会按 State 兜底推导）。
+	sh.EnsureFor("opencode", "S2", nil, 1_000_000)
+	if n, _ := sh.Find("S2"); n != nil {
+		n.HostID = "host-a"
+	}
+	run("State", "sick", "S2")
+	if n := mustNode(t, sh, "S2"); n.StateColor != "" {
+		t.Fatalf("未写颜色时字段应留空，got %q", n.StateColor)
+	}
+}
+
+func mustNode(t *testing.T, sh *sheet.Sheet, id string) *sheet.Node {
+	t.Helper()
+	n, ok := sh.Find(id)
+	if !ok || n == nil {
+		t.Fatalf("node %s missing", id)
+	}
+	return n
 }

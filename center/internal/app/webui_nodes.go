@@ -1,13 +1,13 @@
 // Node-engine wiring: bridges the canvas (topologystore) to the nodelogic
-// execution engine. When OPENBOSS_NODE_ENGINE=1, entry-1 EYE activity events
-// run through the canvas instead of the hardcoded handleActive business
-// branches; inbound activity logging and reminder evaluation stay on their
-// existing paths (logs are observers, never node-gated).
+// execution engine. All entry business (entry-1 EYE activity, entry-2 poll
+// results, entry-3 sweep) runs through the canvas; there is no hardcoded
+// business fallback anymore. Inbound activity logging and reminder
+// evaluation stay on their existing paths (logs are observers, never
+// node-gated).
 package app
 
 import (
 	"fmt"
-	"os"
 	"sync"
 
 	"github.com/woohahahaaa/wogo/center/internal/activitylog"
@@ -31,16 +31,10 @@ func newNodeEngineGateway(store *topologystore.Store) *nodeEngineGateway {
 	return &nodeEngineGateway{store: store}
 }
 
-// enabled reports whether the canvas engine should take over entry-1
-// business semantics. Default off: the hardcoded path stays authoritative
-// until the switch is flipped after equivalence verification.
-func (g *nodeEngineGateway) enabled() bool {
-	return os.Getenv("OPENBOSS_NODE_ENGINE") == "1"
-}
-
 // run executes one EYE activity event through the canvas. Returns
-// (handled, nil) when the canvas processed it; (false, err) means the
-// caller must fall back to the hardcoded path.
+// (handled, nil) when the canvas processed it; (false, nil) means there is
+// no canvas yet (no flow saved) — the caller logs the gap, it is not
+// patched with hardcoded business.
 func (g *nodeEngineGateway) run(event map[string]any) (bool, error) {
 	return g.exec(func(eng *nodelogic.Engine) error { return eng.Run(event) })
 }
