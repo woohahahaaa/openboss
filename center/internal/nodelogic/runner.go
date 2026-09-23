@@ -20,11 +20,11 @@ func runNode(ctx base.NodeContext) (map[string]any, error) {
 		// 触发节点：把事件/周期数据包原样作为数据继续向下流动。
 		return ctx.Packet, nil
 	case "常量":
-		return 常量(values["数据类型"], values["常量值"]), nil
+		return 常量(values["值"]), nil
 	case "条件判断":
 		return 条件判断(ctx.Packet, values["规则"], auxValue(ctx.Aux, ctx.ID, "比较值")), nil
-	case "会话活动表":
-		return 会话活动表(ctx.Packet, values["匹配字段"], values["写入字段"], values["新值"], auxValue(ctx.Aux, ctx.ID, "常量值")), nil
+	case "Session Activity Sheet":
+		return SessionActivitySheet(ctx.Packet, values["匹配字段"], values["写入字段"], values["新值"], auxValue(ctx.Aux, ctx.ID, "常量值")), nil
 	case "提取字段":
 		return 提取字段(ctx.Packet, values["字段"], values["默认值"]), nil
 	case "调用boss工具":

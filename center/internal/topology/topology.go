@@ -245,10 +245,14 @@ func parseGoFile(repoFile, path string) []Node {
 		if fd.Recv != nil {
 			continue
 		}
-		descLines, annots, outs := docLines(fd.Doc)
+		descLines, annots, outs, displayName := docLines(fd.Doc)
+		name := fd.Name.Name
+		if displayName != "" {
+			name = displayName
+		}
 		n := Node{
 			ID:          repoFile + "#" + fd.Name.Name,
-			Name:        fd.Name.Name,
+			Name:        name,
 			Language:    "go",
 			ReturnType:  formatResults(fd.Type.Results),
 			Description: strings.Join(descLines, " "),
@@ -346,6 +350,8 @@ var (
 	inAnnotRe      = regexp.MustCompile(`^[-*\s]*@in\s+([\p{L}][\p{L}\p{N}_]*)\s*(?:[:：]\s*(.*))?$`)
 	optionsAnnotRe = regexp.MustCompile(`^[-*\s]*@options\s+([\p{L}][\p{L}\p{N}_]*)\s*=\s*(.+)$`)
 	outAnnotRe     = regexp.MustCompile(`^[-*\s]*@out\s+([\p{L}\p{N}_.-]+)\s*(?:[:：]\s*(.*))?$`)
+	// @name 覆盖面板显示名：函数名是代码标识符（不能带空格），节点标题可以。
+	nameAnnotRe = regexp.MustCompile(`^[-*\s]*@name\s+(.+)$`)
 )
 
 // splitConfigRest parses the tail of an "@config name=default：help" line into
@@ -371,18 +377,24 @@ func splitConfigRest(rest string) (def, help string) {
 }
 
 // docLines splits a function doc comment into the prose description lines
-// (directive lines removed), the per-parameter annotation map and the
-// declared "@out" output branches.
-func docLines(doc *ast.CommentGroup) ([]string, map[string]paramAnnot, []Out) {
+// (directive lines removed), the per-parameter annotation map, the declared
+// "@out" output branches and the "@name" display-name override (empty when
+// absent; the card shows it instead of the raw function identifier).
+func docLines(doc *ast.CommentGroup) ([]string, map[string]paramAnnot, []Out, string) {
 	annots := map[string]paramAnnot{}
 	if doc == nil {
-		return nil, annots, nil
+		return nil, annots, nil, ""
 	}
 	var desc []string
 	var outs []Out
+	var name string
 	for _, raw := range strings.Split(doc.Text(), "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" {
+			continue
+		}
+		if m := nameAnnotRe.FindStringSubmatch(line); m != nil {
+			name = strings.TrimSpace(m[1])
 			continue
 		}
 		if m := outAnnotRe.FindStringSubmatch(line); m != nil {
@@ -416,7 +428,7 @@ func docLines(doc *ast.CommentGroup) ([]string, map[string]paramAnnot, []Out) {
 		}
 		desc = append(desc, line)
 	}
-	return desc, annots, outs
+	return desc, annots, outs, name
 }
 
 // splitEnum splits an "@options" value on "|" and drops empty entries.

@@ -94,9 +94,6 @@ function AddNodeMenu({
                     ) : (
                         grouped.map(([file, nodes]) => (
                             <div key={file} className="mb-1">
-                                <div className="truncate px-2 py-1 text-[10px] text-muted-foreground" title={file}>
-                                    {file}
-                                </div>
                                 {nodes.map((n) => (
                                     <button
                                         key={n.id}

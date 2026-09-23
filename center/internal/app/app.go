@@ -543,7 +543,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 		},
 		OnStop: func(p protocol.StopPayload) {
-			// stop 语义完全由画布「会话活动表 / 调用 boss 工具」链执行：
+			// stop 语义完全由画布「Session Activity Sheet / 调用 boss 工具」链执行：
 			// session_stop 路由 → bossDispatch 置 stopped 并发送中止。
 			if p.SessionID != "" {
 				if handled, err := nodeGW.run(map[string]any{

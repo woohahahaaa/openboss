@@ -5,8 +5,8 @@
 // System rule: a base component (a file named "_..." or ".", or the base/
 // folder itself) is never scanned into the node panel — it exists only as
 // code for subcomponents to build on. The visible data-table nodes (e.g.
-// 会话活动表) wrap this engine and pass in just their own table name, ID
-// and the protected fields.
+// Session Activity Sheet) wrap this engine and pass in just their own table
+// name, ID and the protected fields.
 package base
 
 import (

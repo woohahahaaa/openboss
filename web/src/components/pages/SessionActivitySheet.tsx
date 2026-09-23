@@ -3,33 +3,34 @@ import { useCenterState } from '@/lib/center';
 import type { CenterState } from '@/lib/types';
 import './session-activity-sheet.css';
 
-// The Session Activity Sheet renders the RAW sheet node exactly as the
-// backend serialises it: columns are derived from the fields actually
-// present in /api/state's snapshot, never a hardcoded whitelist. When a new
-// field is added to center's sheet node (e.g. hostID), it shows up here
-// automatically. The `children` field is structural (tree indentation is
-// rendered on the sessionID column) and therefore not shown as a column.
+// The Session Activity Sheet renders the sheet node with NO omission: every
+// field of center's sheet.Node is always a column, even when its value is
+// zero/empty (the cell shows the zero value or "—"). Columns not yet seen in
+// the payload still render, so a value appearing later never shifts layout.
+// Only `children` (structural: rendered as tree indentation on the sessionID
+// column) and the internal `parent` pointer are not columns.
 type RawNode = Record<string, unknown>;
 
 interface Row extends RawNode {
     depth: number;
 }
 
-// Presentation order for well-known sheet fields: host → agent → sessionID
-// first, then the rest (mirrors center/internal/sheet.Node field order).
-// Any field the backend adds later appears after these, in order of first
-// occurrence.
+// Full column order, mirrors center/internal/sheet.Node field order.
 const BASE_ORDER = [
-    'hostID',
-    'agent',
     'sessionID',
+    'agent',
+    'hostID',
     'sessionName',
     'model',
+    'project',
     'quietSeconds',
     'lastActivityAgo',
-    'remindedCount',
+    'reminderedCount',
+    'remindFailedCount',
     'lastRemindedAt',
     'lastQueryStatus',
+    'notFoundStreak',
+    'notFoundStreakAt',
     'state',
     'stateColor',
     'lastValidAt',
@@ -42,6 +43,7 @@ const BASE_ORDER = [
     'remainingSeconds',
     'progressSkipped',
     'progressPaused',
+    'frozen',
 ];
 
 type SortState = { key: string; desc: boolean };
@@ -74,27 +76,16 @@ function flattenAll(state: CenterState | undefined): Row[] {
 }
 
 function deriveColumns(rows: Row[]): string[] {
-    const seen = new Set<string>();
+    // Every BASE_ORDER field is always a column, present in the payload or
+    // not — no omission. Unknown extra keys the backend sends later are
+    // appended after them.
+    const ordered = [...BASE_ORDER];
+    const known = new Set(ordered);
     rows.forEach((r) => {
         Object.keys(r).forEach((k) => {
-            if (k === 'children') return;
-            seen.add(k);
-        });
-    });
-    const ordered: string[] = [];
-    BASE_ORDER.forEach((k) => {
-        if (seen.has(k)) ordered.push(k);
-    });
-    Object.keys(rows[0] ?? {}).forEach((k) => {
-        if (k !== 'children' && !BASE_ORDER.includes(k)) ordered.push(k);
-    });
-    const extras = new Set(ordered);
-    rows.forEach((r) => {
-        Object.keys(r).forEach((k) => {
-            if (k !== 'children' && !extras.has(k)) {
-                extras.add(k);
-                ordered.push(k);
-            }
+            if (k === 'children' || k === 'depth' || known.has(k)) return;
+            known.add(k);
+            ordered.push(k);
         });
     });
     return ordered;
@@ -182,7 +173,7 @@ export function SessionActivitySheetPage() {
             <div className="wg-dbg-head">
                 <span className="wg-dbg-title">Session Activity Sheet · 会话活动总表</span>
                 <span className="wg-dbg-sub">
-                    {loading ? '加载中…' : `${rows.length} session · ${columns.length} 字段（后端原始字段动态列） · ${error ? 'Center 不可达' : '1s 刷新'}`}
+                    {loading ? '加载中…' : `${rows.length} session · ${columns.length} 字段（全字段，不省略） · ${error ? 'Center 不可达' : '1s 刷新'}`}
                 </span>
                 <span className="wg-dbg-sort">
                     排序：{sortKey} {sort.desc ? '↓' : '↑'}

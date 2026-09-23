@@ -20,7 +20,7 @@ export interface FunctionNodeData {
     routeHandles?: string[];
     onConfigChange: (param: string, value: string) => void;
     onRemove: () => void;
-    /** 会话活动表专用：读取 / 写入 显式模式（写入字段留空 = 后端只读）。 */
+    /** Session Activity Sheet 专用：读取 / 写入 显式模式（写入字段留空 = 后端只读）。 */
     sheetMode?: 'read' | 'write';
     onSetSheetMode?: (mode: 'read' | 'write') => void;
 }
@@ -173,8 +173,8 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     const inputs = (node.params ?? []).filter(isInput);
     const configs = (node.params ?? []).filter(isConfig);
     const visibleConfigs = configs;
-    // 会话活动表：显式读/写模式。未存的旧数据按「写入字段是否为空」推断。
-    const isSheet = node.name === '会话活动表';
+    // Session Activity Sheet：显式读/写模式。未存的旧数据按「写入字段是否为空」推断。
+    const isSheet = node.name === 'Session Activity Sheet';
     const sheetMode: 'read' | 'write' | null =
         isSheet ? (data.sheetMode ?? ((data.values?.['读取字段'] ?? '').trim() ? 'read' : (data.values?.['写入字段'] ?? '').trim() ? 'write' : 'read')) : null;
     // 逐字段编辑：读模式用「读取字段」（分号），写模式用「写入字段+新值」（分号按位对应）。
@@ -347,7 +347,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                             <div
                                 className="flex items-center overflow-hidden rounded-md border border-border text-[11px]"
                                 role="group"
-                                aria-label="会话活动表模式"
+                                aria-label="Session Activity Sheet 模式"
                             >
                                 {(['read', 'write'] as const).map((m) => (
                                     <button

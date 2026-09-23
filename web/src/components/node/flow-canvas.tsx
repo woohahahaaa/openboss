@@ -113,7 +113,7 @@ export interface FunctionFlowProps {
 }
 
 function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
-    const { fitView, zoomIn, zoomOut } = useReactFlow();
+    const { fitView, zoomIn, zoomOut, screenToFlowPosition } = useReactFlow();
     const [nodes, setNodes] = useState<Node[]>([]);
     const [edges, setEdges] = useState<Edge[]>([]);
     const [zoom, setZoom] = useState(1);
@@ -661,7 +661,7 @@ function condRuleNames(规则?: string): string[] | undefined {
         );
     }, []);
 
-    // 会话活动表：显式切换 读取/写入。读取模式清空「新值」（后端留空新值只读查询）；
+    // Session Activity Sheet：显式切换 读取/写入。读取模式清空「新值」（后端留空新值只读查询）；
     // 写入模式若此前留有字段名则保留。
     // 切换读取/写入：只改模式，字段与值原样保留（读写共用同一份字段行）。
     const setSheetMode = useCallback((nodeId: string, mode: 'read' | 'write') => {
@@ -681,10 +681,10 @@ function condRuleNames(规则?: string): string[] | undefined {
                 node: fn,
                 values,
                 routeHandles,
-                // 会话活动表：默认图里配了「读取字段」即只读查询节点 → 显式 read；
+                // Session Activity Sheet：默认图里配了「读取字段」即只读查询节点 → 显式 read；
                 // 只插配置了「写入字段」→ write；什么都不配 → 推断。
                 sheetMode:
-                    fn.name === '会话活动表' && (values['读取字段'] ?? '').trim()
+                    fn.name === 'Session Activity Sheet' && (values['读取字段'] ?? '').trim()
                         ? ('read' as const)
                         : undefined,
                 onConfigChange: (param: string, value: string) => setConfig(id, param, value),

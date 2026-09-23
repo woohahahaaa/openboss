@@ -12,7 +12,7 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 32;
+export const LAYOUT_VERSION = 34;
 
 export function layeredLayout(
     nodes: Array<{ id: string; height?: number }>,
@@ -110,7 +110,7 @@ export interface DefaultInstance {
     fnId: string;
     position: { x: number; y: number };
     values?: Record<string, string>;
-    /** 会话活动表显式模式：默认图里「只读查询」节点不写任何字段，必须显式 read。 */
+    /** Session Activity Sheet 显式模式：默认图里「只读查询」节点不写任何字段，必须显式 read。 */
     sheetMode?: 'read' | 'write';
 }
 
@@ -119,35 +119,35 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     // ===== 入口1：EYE 消息 =====
     '条件判断': { 规则: '"[{\"name\": \"用户输入文字\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"user_text_input\"}, {\"name\": \"用户调用非Boss工具\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"user_command\"}, {\"name\": \"Agent调用非Boss工具\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"agent_tool_call\"}, {\"name\": \"Agent的输出文字\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"agent_text_output\"}, {\"name\": \"调用boss工具\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"boss_quiet;boss_stop;boss_progress\"}]"' },
     // —— 活动链：非 subsession 一律恢复 running，subsession 只更新计时 ——
-    '会话活动表': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State'  },
+    'Session Activity Sheet': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State'  },
     '条件判断#1': { 规则: '"[{\"name\": \"恢复运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"running;stopped;remind_failed;sick;error;deleted;archived\"}, {\"name\": \"子运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"subsession_running\"}]"' },
-    '会话活动表#1': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StoppedAt;SickAt;LastValidAt;LastActivityAgo;ReminderedCount;LastQueryStatus;StateColor', 新值: 'running;0;0;now;0;0;ok;green'  },
-    '会话活动表#2': { 匹配字段: 'sessionID;agent;host',  写入字段: 'LastValidAt;LastActivityAgo;ReminderedCount;LastQueryStatus', 新值: 'now;0;0;ok'  },
+    'Session Activity Sheet#1': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StoppedAt;SickAt;LastValidAt;LastActivityAgo;ReminderedCount;LastQueryStatus;StateColor', 新值: 'running;0;0;now;0;0;ok;green'  },
+    'Session Activity Sheet#2': { 匹配字段: 'sessionID;agent;host',  写入字段: 'LastValidAt;LastActivityAgo;ReminderedCount;LastQueryStatus', 新值: 'now;0;0;ok'  },
     // —— Agent 输出文字：boss stop 时忽略，其余状态恢复运行 ——
-    '会话活动表#18': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State'  },
+    'Session Activity Sheet#18': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State'  },
     '条件判断#12': { 规则: '"[{\"name\": \"不操作\", \"field\": \"State\", \"op\": \"=\", \"value\": \"stopped\"}, {\"name\": \"恢复运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"running;remind_failed;sick;error;deleted;archived\"}, {\"name\": \"子运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"subsession_running\"}]"' },
     // —— 调用 boss 工具：上游传入 boss 命令整包，传入什么就执行什么 ——
     '调用boss工具': {},
     // ===== 入口2：30 秒轮询插件 =====
     '定时器': { 周期秒: '30' },
-    '会话活动表#3': { 匹配字段: 'sessionID;agent;host',  读取字段: 'LastQueryStatus'  },
+    'Session Activity Sheet#3': { 匹配字段: 'sessionID;agent;host',  读取字段: 'LastQueryStatus'  },
     '条件判断#2': { 规则: '"[{\"name\": \"正常\", \"field\": \"LastQueryStatus\", \"op\": \"=\", \"value\": \"ok\"}, {\"name\": \"错误\", \"field\": \"LastQueryStatus\", \"op\": \"=\", \"value\": \"error\"}, {\"name\": \"未找到\", \"field\": \"LastQueryStatus\", \"op\": \"=\", \"value\": \"not_found\"}, {\"name\": \"已归档\", \"field\": \"LastQueryStatus\", \"op\": \"=\", \"value\": \"archived\"}]"' },
-    '会话活动表#4': { 匹配字段: 'sessionID;agent;host',  写入字段: 'NotFoundStreak;NotFoundStreakAt', 新值: '0;0'  },
-    '会话活动表#5': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State'  },
+    'Session Activity Sheet#4': { 匹配字段: 'sessionID;agent;host',  写入字段: 'NotFoundStreak;NotFoundStreakAt', 新值: '0;0'  },
+    'Session Activity Sheet#5': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State'  },
     '条件判断#3': { 规则: '"[{\"name\": \"复活\", \"field\": \"State\", \"op\": \"=\", \"value\": \"error;sick;deleted;archived\"}]"' },
-    '会话活动表#6': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StoppedAt;SickAt;StateColor', 新值: 'running;0;0;green'  },
+    'Session Activity Sheet#6': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StoppedAt;SickAt;StateColor', 新值: 'running;0;0;green'  },
     // —— 超时守卫：仅 running 才转 error ——
-    '会话活动表#7': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State'  },
+    'Session Activity Sheet#7': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State'  },
     '条件判断#4': { 规则: '"[{\"name\": \"转错误\", \"field\": \"State\", \"op\": \"=\", \"value\": \"running\"}]"' },
-    '会话活动表#8': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StateColor', 新值: 'error;gray'  },
-    '会话活动表#9': { 匹配字段: 'sessionID;agent;host',  写入字段: 'NotFoundStreak;LastQueryStatus', 新值: '+1;not_found'  },
+    'Session Activity Sheet#8': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StateColor', 新值: 'error;gray'  },
+    'Session Activity Sheet#9': { 匹配字段: 'sessionID;agent;host',  写入字段: 'NotFoundStreak;LastQueryStatus', 新值: '+1;not_found'  },
     '条件判断#5': { 规则: '"\"[{\\\"name\\\": \\\"达阈值\\\", \\\"field\\\": \\\"NotFoundStreak\\\", \\\"op\\\": \\\">=\\\", \\\"value\\\": \\\"\\\"}]\""' },
-    '会话活动表#10': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;LastQueryStatus;StateColor', 新值: 'deleted;not_found;gray'  },
-    '会话活动表#11': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;LastQueryStatus;StateColor', 新值: 'archived;archived;gray'  },
+    'Session Activity Sheet#10': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;LastQueryStatus;StateColor', 新值: 'deleted;not_found;gray'  },
+    'Session Activity Sheet#11': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;LastQueryStatus;StateColor', 新值: 'archived;archived;gray'  },
     // ===== 入口3：1 秒扫表（提醒 / 进度汇报 / 清退）=====
     '定时器#1': { 周期秒: '1' },
     // —— 状态分派器：按 State 一次分三路（消除三链重复判 State）——
-    '会话活动表#12': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State;Frozen;LastActivityAgo;ProgressAnchorAt;QuietSeconds'  },
+    'Session Activity Sheet#12': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State;Frozen;LastActivityAgo;ProgressAnchorAt;QuietSeconds'  },
     '条件判断#6': { 规则: '"[{\"name\": \"运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"running\"}, {\"name\": \"子运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"subsession_running\"}, {\"name\": \"终态\", \"field\": \"State\", \"op\": \"=\", \"value\": \"stopped;sick;remind_failed;deleted;archived\"}]"' },
     // —— 提醒链（仅 running 进）——
     '条件判断#7': { 规则: '"[{\"name\": \"未冻结\", \"field\": \"Frozen\", \"op\": \"=\", \"value\": \"false\"}]"' },
@@ -155,27 +155,27 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     '条件判断#14': { 规则: '"\"[{\\\"name\\\": \\\"冷却已过\\\", \\\"field\\\": \\\"距上次提醒秒\\\", \\\"op\\\": \\\">=\\\", \\\"value\\\": \\\"\\\"}]\""' },
     '发送提醒': { 提醒文案: '请汇报当前进度' },
     '条件判断#9': { 规则: '"[{\"name\": \"发送成功\", \"field\": \"成功\", \"op\": \"=\", \"value\": \"true\"}, {\"name\": \"发送失败\", \"field\": \"成功\", \"op\": \"=\", \"value\": \"false\"}]"' },
-    '会话活动表#13': { 匹配字段: 'sessionID;agent;host',  写入字段: 'ReminderedCount;LastRemindedAt', 新值: '+1;now'  },
-    '会话活动表#14': { 匹配字段: 'sessionID;agent;host',  读取字段: 'ReminderedCount'  },
+    'Session Activity Sheet#13': { 匹配字段: 'sessionID;agent;host',  写入字段: 'ReminderedCount;LastRemindedAt', 新值: '+1;now'  },
+    'Session Activity Sheet#14': { 匹配字段: 'sessionID;agent;host',  读取字段: 'ReminderedCount'  },
     '条件判断#10': { 规则: '"\"[{\\\"name\\\": \\\"达上限\\\", \\\"field\\\": \\\"ReminderedCount\\\", \\\"op\\\": \\\">=\\\", \\\"value\\\": \\\"\\\"}]\""' },
-    '会话活动表#15': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;SickAt;StateColor', 新值: 'sick;now;red'  },
-    '会话活动表#16': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StoppedAt;StateColor', 新值: 'remind_failed;now;orange'  },
+    'Session Activity Sheet#15': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;SickAt;StateColor', 新值: 'sick;now;red'  },
+    'Session Activity Sheet#16': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StoppedAt;StateColor', 新值: 'remind_failed;now;orange'  },
     // —— 进度汇报链（running 与 subsession 都进）——
     '条件判断#11': { 规则: '"\"[{\\\"name\\\": \\\"已达间隔\\\", \\\"field\\\": \\\"ProgressAnchorAt\\\", \\\"op\\\": \\\">=\\\", \\\"value\\\": \\\"\\\"}]\""' },
     '发送提醒#1': { 提醒文案: '请汇报当前进度（进度提醒）' },
-    '会话活动表#17': { 匹配字段: 'sessionID;agent;host',  写入字段: 'ProgressAnchorAt;ProgressPaused', 新值: 'now;true'  },
+    'Session Activity Sheet#17': { 匹配字段: 'sessionID;agent;host',  写入字段: 'ProgressAnchorAt;ProgressPaused', 新值: 'now;true'  },
     // —— 清退链（终态 → 宽限期 → 删除记录）——
     '条件判断#13': { 规则: '"\"[{\\\"name\\\": \\\"已过宽限\\\", \\\"field\\\": \\\"终态已过秒\\\", \\\"op\\\": \\\">=\\\", \\\"value\\\": \\\"\\\"}]\""' },
     '从会话活动表中删除记录': { 匹配字段: 'sessionID;agent;host' },
     // —— 常量节点（原全局变量画布化）——
-    '常量': { 常量值: '300' },        // 静默阈值
-    '常量#1': { 常量值: '10' },       // 提醒上限
-    '常量#2': { 常量值: '300' },      // 清退宽限
-    '常量#3': { 常量值: '600' },      // 进度间隔
-    '常量#4': { 常量值: '3' },        // 未找到阈值
+    '常量': { 值: '300' },        // 静默阈值
+    '常量#1': { 值: '10' },       // 提醒上限
+    '常量#2': { 值: '300' },      // 清退宽限
+    '常量#3': { 值: '600' },      // 进度间隔
+    '常量#4': { 值: '3' },        // 未找到阈值
     // —— 静默阈值填充链 ——
     '条件判断#19': { 规则: '"[{\"name\": \"待填\", \"field\": \"QuietSeconds\", \"op\": \"为空\", \"value\": \"\"}]"' },
-    '会话活动表#19': { 匹配字段: 'sessionID;agent;host', 写入字段: 'QuietSeconds', 新值: '' },
+    'Session Activity Sheet#19': { 匹配字段: 'sessionID;agent;host', 写入字段: 'QuietSeconds', 新值: '' },
 };
 
 const px = (col: number, row: number) => ({ x: col * 420, y: row * 400 });
@@ -186,51 +186,51 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: 'EYE活动', ...px(0, 2) },
     { name: '条件判断', ...px(1, 2) },
     // 活动链
-    { name: '会话活动表', ...px(0, 0) },
+    { name: 'Session Activity Sheet', ...px(0, 0) },
     { name: '条件判断', ...px(1, 0) },
-    { name: '会话活动表', ...px(2, -1) },
-    { name: '会话活动表', ...px(2, 0) },
+    { name: 'Session Activity Sheet', ...px(2, -1) },
+    { name: 'Session Activity Sheet', ...px(2, 0) },
     // 调用 boss 工具
     { name: '调用boss工具', ...px(2, 1) },
     // 入口2：轮询
     { name: '定时器', ...px(0, 8) },
-    { name: '会话活动表', ...px(1, 8) },
+    { name: 'Session Activity Sheet', ...px(1, 8) },
     { name: '条件判断', ...px(2, 8) },
-    { name: '会话活动表', ...px(3, 8) },
-    { name: '会话活动表', ...px(4, 8) },
+    { name: 'Session Activity Sheet', ...px(3, 8) },
+    { name: 'Session Activity Sheet', ...px(4, 8) },
     { name: '条件判断', ...px(5, 8) },
-    { name: '会话活动表', ...px(6, 8) },
-    { name: '会话活动表', ...px(3, 9) },
+    { name: 'Session Activity Sheet', ...px(6, 8) },
+    { name: 'Session Activity Sheet', ...px(3, 9) },
     { name: '条件判断', ...px(4, 9) },
-    { name: '会话活动表', ...px(5, 9) },
-    { name: '会话活动表', ...px(3, 10) },
+    { name: 'Session Activity Sheet', ...px(5, 9) },
+    { name: 'Session Activity Sheet', ...px(3, 10) },
     { name: '条件判断', ...px(5, 10) },
-    { name: '会话活动表', ...px(6, 10) },
-    { name: '会话活动表', ...px(3, 11) },
+    { name: 'Session Activity Sheet', ...px(6, 10) },
+    { name: 'Session Activity Sheet', ...px(3, 11) },
     // 入口3：扫表（状态分派 → 提醒 / 进度 / 清退 三链）
     { name: '定时器', ...px(0, 13) },
-    { name: '会话活动表', ...px(1, 13) },
+    { name: 'Session Activity Sheet', ...px(1, 13) },
     { name: '条件判断', ...px(2, 13) },
     { name: '条件判断', ...px(3, 13) },
     { name: '条件判断', ...px(4, 13) },
     { name: '发送提醒', ...px(5, 13) },
     { name: '条件判断', ...px(6, 13) },
-    { name: '会话活动表', ...px(7, 13) },
-    { name: '会话活动表', ...px(8, 13) },
+    { name: 'Session Activity Sheet', ...px(7, 13) },
+    { name: 'Session Activity Sheet', ...px(8, 13) },
     { name: '条件判断', ...px(9, 13) },
-    { name: '会话活动表', ...px(10, 13) },
-    { name: '会话活动表', ...px(8, 14) },
+    { name: 'Session Activity Sheet', ...px(10, 13) },
+    { name: 'Session Activity Sheet', ...px(8, 14) },
     { name: '条件判断', ...px(2, 14) },
     { name: '发送提醒', ...px(4, 14) },
-    { name: '会话活动表', ...px(5, 14) },
+    { name: 'Session Activity Sheet', ...px(5, 14) },
     { name: '从会话活动表中删除记录', ...px(9, 15) },
     // Agent 输出文字 → boss stop 忽略 / 恢复运行
-    { name: '会话活动表', ...px(3, 2) },
+    { name: 'Session Activity Sheet', ...px(3, 2) },
     { name: '条件判断', ...px(4, 2) },
     // 入口3：清退宽限门控 + 提醒冷却门控
     { name: '条件判断', ...px(10, 13) },
     { name: '条件判断', ...px(6, 12) },
-    // 常量节点（全局阈值的画布化）：连线到 条件判断/会话活动表 即完成绑定
+    // 常量节点（全局阈值的画布化）：连线到 条件判断/Session Activity Sheet 即完成绑定
     { name: '常量', ...px(0, 5) },   // 静默阈值 300
     { name: '常量', ...px(2, 5) },   // 提醒上限 10
     { name: '常量', ...px(0, 6) },   // 清退宽限 300
@@ -238,7 +238,7 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: '常量', ...px(4, 6) },   // 未找到阈值 3
     // 静默阈值填充链（QuietSeconds 为空 → 用常量填入并跳过本轮判断）
     { name: '条件判断', ...px(4, 12) },
-    { name: '会话活动表', ...px(5, 12) },
+    { name: 'Session Activity Sheet', ...px(5, 12) },
 ];
 
 /** 默认连线：sourceHandle=out 走 result；分路走 out:<名>；name#n 指第 n 实例。 */
@@ -246,51 +246,51 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     // 入口1
     { from: 'EYE活动', to: '条件判断', param: '数据' },
     // 入口1：三类活动都汇入活动链查表（同一节点）
-    { from: '条件判断', to: '会话活动表', param: '数据', sourceHandle: 'out:用户输入文字' },
-    { from: '条件判断', to: '会话活动表', param: '数据', sourceHandle: 'out:用户调用非Boss工具' },
-    { from: '条件判断', to: '会话活动表', param: '数据', sourceHandle: 'out:Agent调用非Boss工具' },
-    { from: '会话活动表', to: '条件判断#1', param: '数据' },
-    { from: '条件判断#1', to: '会话活动表#1', param: '数据', sourceHandle: 'out:恢复运行' },
-    { from: '条件判断#1', to: '会话活动表#2', param: '数据', sourceHandle: 'out:子运行' },
+    { from: '条件判断', to: 'Session Activity Sheet', param: '数据', sourceHandle: 'out:用户输入文字' },
+    { from: '条件判断', to: 'Session Activity Sheet', param: '数据', sourceHandle: 'out:用户调用非Boss工具' },
+    { from: '条件判断', to: 'Session Activity Sheet', param: '数据', sourceHandle: 'out:Agent调用非Boss工具' },
+    { from: 'Session Activity Sheet', to: '条件判断#1', param: '数据' },
+    { from: '条件判断#1', to: 'Session Activity Sheet#1', param: '数据', sourceHandle: 'out:恢复运行' },
+    { from: '条件判断#1', to: 'Session Activity Sheet#2', param: '数据', sourceHandle: 'out:子运行' },
     { from: '条件判断', to: '调用boss工具', param: '数据', sourceHandle: 'out:调用boss工具' },
     // Agent 输出文字：boss stop 忽略，其余恢复运行
-    { from: '条件判断', to: '会话活动表#18', param: '数据', sourceHandle: 'out:Agent的输出文字' },
-    { from: '会话活动表#18', to: '条件判断#12', param: '数据' },
-    { from: '条件判断#12', to: '会话活动表#1', param: '数据', sourceHandle: 'out:恢复运行' },
-    { from: '条件判断#12', to: '会话活动表#2', param: '数据', sourceHandle: 'out:子运行' },
+    { from: '条件判断', to: 'Session Activity Sheet#18', param: '数据', sourceHandle: 'out:Agent的输出文字' },
+    { from: 'Session Activity Sheet#18', to: '条件判断#12', param: '数据' },
+    { from: '条件判断#12', to: 'Session Activity Sheet#1', param: '数据', sourceHandle: 'out:恢复运行' },
+    { from: '条件判断#12', to: 'Session Activity Sheet#2', param: '数据', sourceHandle: 'out:子运行' },
     // 入口2：轮询
-    { from: '定时器', to: '会话活动表#3', param: '数据' },
-    { from: '会话活动表#3', to: '条件判断#2', param: '数据' },
-    { from: '条件判断#2', to: '会话活动表#4', param: '数据', sourceHandle: 'out:正常' },
-    { from: '会话活动表#4', to: '会话活动表#5', param: '数据' },
-    { from: '会话活动表#5', to: '条件判断#3', param: '数据' },
-    { from: '条件判断#3', to: '会话活动表#6', param: '数据', sourceHandle: 'out:复活' },
-    { from: '条件判断#2', to: '会话活动表#7', param: '数据', sourceHandle: 'out:错误' },
-    { from: '会话活动表#7', to: '条件判断#4', param: '数据' },
-    { from: '条件判断#4', to: '会话活动表#8', param: '数据', sourceHandle: 'out:转错误' },
-    { from: '条件判断#2', to: '会话活动表#9', param: '数据', sourceHandle: 'out:未找到' },
-    { from: '会话活动表#9', to: '条件判断#5', param: '数据' },
-    { from: '条件判断#5', to: '会话活动表#10', param: '数据', sourceHandle: 'out:达阈值' },
-    { from: '条件判断#2', to: '会话活动表#11', param: '数据', sourceHandle: 'out:已归档' },
+    { from: '定时器', to: 'Session Activity Sheet#3', param: '数据' },
+    { from: 'Session Activity Sheet#3', to: '条件判断#2', param: '数据' },
+    { from: '条件判断#2', to: 'Session Activity Sheet#4', param: '数据', sourceHandle: 'out:正常' },
+    { from: 'Session Activity Sheet#4', to: 'Session Activity Sheet#5', param: '数据' },
+    { from: 'Session Activity Sheet#5', to: '条件判断#3', param: '数据' },
+    { from: '条件判断#3', to: 'Session Activity Sheet#6', param: '数据', sourceHandle: 'out:复活' },
+    { from: '条件判断#2', to: 'Session Activity Sheet#7', param: '数据', sourceHandle: 'out:错误' },
+    { from: 'Session Activity Sheet#7', to: '条件判断#4', param: '数据' },
+    { from: '条件判断#4', to: 'Session Activity Sheet#8', param: '数据', sourceHandle: 'out:转错误' },
+    { from: '条件判断#2', to: 'Session Activity Sheet#9', param: '数据', sourceHandle: 'out:未找到' },
+    { from: 'Session Activity Sheet#9', to: '条件判断#5', param: '数据' },
+    { from: '条件判断#5', to: 'Session Activity Sheet#10', param: '数据', sourceHandle: 'out:达阈值' },
+    { from: '条件判断#2', to: 'Session Activity Sheet#11', param: '数据', sourceHandle: 'out:已归档' },
     // 入口3：读表 → 状态分派器一次分三路
-    { from: '定时器#1', to: '会话活动表#12', param: '数据' },
-    { from: '会话活动表#12', to: '条件判断#6', param: '数据' },
+    { from: '定时器#1', to: 'Session Activity Sheet#12', param: '数据' },
+    { from: 'Session Activity Sheet#12', to: '条件判断#6', param: '数据' },
     // 提醒链（运行 → Frozen → 安静 → 冷却 → 发提醒 → 成功/失败 → 上限sick）
     { from: '条件判断#6', to: '条件判断#7', param: '数据', sourceHandle: 'out:运行' },
     { from: '条件判断#7', to: '条件判断#8', param: '数据', sourceHandle: 'out:未冻结' },
     { from: '条件判断#8', to: '条件判断#14', param: '数据', sourceHandle: 'out:安静达标' },
     { from: '条件判断#14', to: '发送提醒', param: '数据', sourceHandle: 'out:冷却已过' },
     { from: '发送提醒', to: '条件判断#9', param: '数据', sourceHandle: 'out' },
-    { from: '条件判断#9', to: '会话活动表#13', param: '数据', sourceHandle: 'out:发送成功' },
-    { from: '条件判断#9', to: '会话活动表#16', param: '数据', sourceHandle: 'out:发送失败' },
-    { from: '会话活动表#13', to: '会话活动表#14', param: '数据' },
-    { from: '会话活动表#14', to: '条件判断#10', param: '数据' },
-    { from: '条件判断#10', to: '会话活动表#15', param: '数据', sourceHandle: 'out:达上限' },
+    { from: '条件判断#9', to: 'Session Activity Sheet#13', param: '数据', sourceHandle: 'out:发送成功' },
+    { from: '条件判断#9', to: 'Session Activity Sheet#16', param: '数据', sourceHandle: 'out:发送失败' },
+    { from: 'Session Activity Sheet#13', to: 'Session Activity Sheet#14', param: '数据' },
+    { from: 'Session Activity Sheet#14', to: '条件判断#10', param: '数据' },
+    { from: '条件判断#10', to: 'Session Activity Sheet#15', param: '数据', sourceHandle: 'out:达上限' },
     // 进度汇报链（running 与 subsession 都进）
     { from: '条件判断#6', to: '条件判断#11', param: '数据', sourceHandle: 'out:运行' },
     { from: '条件判断#6', to: '条件判断#11', param: '数据', sourceHandle: 'out:子运行' },
     { from: '条件判断#11', to: '发送提醒#1', param: '数据', sourceHandle: 'out:已达间隔' },
-    { from: '发送提醒#1', to: '会话活动表#17', param: '数据', sourceHandle: 'out' },
+    { from: '发送提醒#1', to: 'Session Activity Sheet#17', param: '数据', sourceHandle: 'out' },
     // 清退链（终态 → 宽限期 → 删除记录）
     { from: '条件判断#6', to: '条件判断#13', param: '数据', sourceHandle: 'out:终态' },
     { from: '条件判断#13', to: '从会话活动表中删除记录', param: '数据', sourceHandle: 'out:已过宽限' },
@@ -298,21 +298,21 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: '常量', to: '条件判断#8', param: '比较值' },
     { from: '常量', to: '条件判断#14', param: '比较值' },
     { from: '常量', to: '条件判断#19', param: '比较值' },
-    { from: '常量', to: '会话活动表#19', param: '常量值' },
+    { from: '常量', to: 'Session Activity Sheet#19', param: '常量值' },
     { from: '常量#1', to: '条件判断#10', param: '比较值' },
     { from: '常量#2', to: '条件判断#13', param: '比较值' },
     { from: '常量#3', to: '条件判断#11', param: '比较值' },
     { from: '常量#4', to: '条件判断#5', param: '比较值' },
     // 静默阈值填充链：QuietSeconds 为空 → 填入常量并结束本轮（跳过超阈判断）
     { from: '条件判断#7', to: '条件判断#19', param: '数据', sourceHandle: 'out:未冻结' },
-    { from: '条件判断#19', to: '会话活动表#19', param: '数据', sourceHandle: 'out:待填' },
+    { from: '条件判断#19', to: 'Session Activity Sheet#19', param: '数据', sourceHandle: 'out:待填' },
 ];
 
 /** 预置编组：三入口各自成组，跨组边自动改接组端口。 */
 export const DEFAULT_GROUPS: Array<{ title: string; members: string[] }> = [
-    { title: '入口1·EYE 消息（三类活动各自独立、调用 boss 工具）', members: ['EYE活动', '条件判断', '会话活动表', '条件判断#1', '会话活动表#1', '会话活动表#2', '调用boss工具', '会话活动表#18', '条件判断#12'] },
-    { title: '入口2·轮询插件（30秒）', members: ['定时器', '会话活动表#3', '条件判断#2', '会话活动表#4', '会话活动表#5', '条件判断#3', '会话活动表#6', '会话活动表#7', '条件判断#4', '会话活动表#8', '会话活动表#9', '条件判断#5', '会话活动表#10', '会话活动表#11', '常量#4'] },
-    { title: '入口3·扫表（1秒：提醒/进度/清退）', members: ['定时器#1', '会话活动表#12', '条件判断#6', '条件判断#7', '条件判断#8', '条件判断#14', '发送提醒', '条件判断#9', '会话活动表#13', '会话活动表#14', '条件判断#10', '会话活动表#15', '会话活动表#16', '条件判断#11', '发送提醒#1', '会话活动表#17', '条件判断#13', '从会话活动表中删除记录', '常量', '常量#1', '常量#2', '常量#3', '条件判断#19', '会话活动表#19'] },
+    { title: '入口1·EYE 消息（三类活动各自独立、调用 boss 工具）', members: ['EYE活动', '条件判断', 'Session Activity Sheet', '条件判断#1', 'Session Activity Sheet#1', 'Session Activity Sheet#2', '调用boss工具', 'Session Activity Sheet#18', '条件判断#12'] },
+    { title: '入口2·轮询插件（30秒）', members: ['定时器', 'Session Activity Sheet#3', '条件判断#2', 'Session Activity Sheet#4', 'Session Activity Sheet#5', '条件判断#3', 'Session Activity Sheet#6', 'Session Activity Sheet#7', '条件判断#4', 'Session Activity Sheet#8', 'Session Activity Sheet#9', '条件判断#5', 'Session Activity Sheet#10', 'Session Activity Sheet#11', '常量#4'] },
+    { title: '入口3·扫表（1秒：提醒/进度/清退）', members: ['定时器#1', 'Session Activity Sheet#12', '条件判断#6', '条件判断#7', '条件判断#8', '条件判断#14', '发送提醒', '条件判断#9', 'Session Activity Sheet#13', 'Session Activity Sheet#14', '条件判断#10', 'Session Activity Sheet#15', 'Session Activity Sheet#16', '条件判断#11', '发送提醒#1', 'Session Activity Sheet#17', '条件判断#13', '从会话活动表中删除记录', '常量', '常量#1', '常量#2', '常量#3', '条件判断#19', 'Session Activity Sheet#19'] },
 ];
 
 // ---------------------------------------------------------------------------

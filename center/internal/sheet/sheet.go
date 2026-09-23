@@ -81,21 +81,21 @@ type Node struct {
 	SessionID string `json:"sessionID"`
 	// Agent is the agent software name (e.g. "opencode", "openclaw") whose
 	// eye reported this session's activity.
-	Agent string `json:"agent,omitempty"`
+	Agent string `json:"agent"`
 	// HostID is the host the reporting eye registered from (the eye's
 	// register HostID). Stamped on the node (and its ancestors) at creation
 	// time from the first report; a session keeps its first host unless the
 	// reporting eye's host changes the next time it is (re)created empty.
 	// Empty for nodes created by callers that never learned a host.
-	HostID string `json:"hostID,omitempty"`
+	HostID string `json:"hostID"`
 	// SessionName is the human-readable session title, when known.
-	SessionName string `json:"sessionName,omitempty"`
+	SessionName string `json:"sessionName"`
 	// Model is the model ID (providerID/modelID) used by the session, when known.
-	Model string `json:"model,omitempty"`
+	Model string `json:"model"`
 	// Project is the agent-reported project/workspace identity for this
 	// session (opencode directory, workbuddy project name, etc). "-1" (or
 	// empty) means the agent has no project concept for this session.
-	Project string `json:"project,omitempty"`
+	Project string `json:"project"`
 	// QuietSeconds is the idle threshold after which a reminder is due.
 	QuietSeconds int `json:"quietSeconds"`
 	// LastActivityAgo is the seconds elapsed since the last observed activity.
@@ -103,22 +103,22 @@ type Node struct {
 	// ReminderedCount is how many reminders have been sent for this session.
 	ReminderedCount int `json:"reminderedCount"`
 	// RemindFailedCount is how many reminder sends have failed for this session.
-	RemindFailedCount int `json:"remindFailedCount,omitempty"`
+	RemindFailedCount int `json:"remindFailedCount"`
 	// LastRemindedAt is the unix-seconds timestamp of the last successful
 	// reminder send. Cooldown for the reminder gate: a session is not
 	// re-enqueued until a full quiet window has elapsed since the last
 	// reminder, so a session that stays quiet is not reminded on every poll.
-	LastRemindedAt int64 `json:"lastRemindedAt,omitempty"`
+	LastRemindedAt int64 `json:"lastRemindedAt"`
 	// LastQueryStatus is the outcome of the most recent poll ("ok", "error", ...).
-	LastQueryStatus string `json:"lastQueryStatus,omitempty"`
+	LastQueryStatus string `json:"lastQueryStatus"`
 	// NotFoundStreak is the number of consecutive poll cycles that returned
 	// not_found / no-session. Resets to 0 on any successful poll. Used to
 	// debounce a single bad query before declaring a session deleted.
-	NotFoundStreak int `json:"notFoundStreak,omitempty"`
+	NotFoundStreak int `json:"notFoundStreak"`
 	// NotFoundStreakAt is the unix-seconds timestamp of the first poll in
 	// the current not_found streak (0 when streak is empty). Combined with
 	// NotFoundStreak to require both count AND elapsed time before deletion.
-	NotFoundStreakAt int64 `json:"notFoundStreakAt,omitempty"`
+	NotFoundStreakAt int64 `json:"notFoundStreakAt"`
 	// State is Center's authoritative lifecycle state.
 	State string `json:"state"`
 	// StateColor is the display color of the state dot, as an independent
@@ -135,56 +135,56 @@ type Node struct {
 	// activity revives it. Also set by MarkRemindFailed, whose
 	// failed-in-reminding state is a stopped substate: same lifecycle
 	// semantics, different label.
-	StoppedAt int64 `json:"stoppedAt,omitempty"`
+	StoppedAt int64 `json:"stoppedAt"`
 	// SickAt is the unix-seconds timestamp when the reminder cap was reached.
 	// Sick nodes share stopped lifecycle semantics but remain visible as an
 	// abnormal-stop reason.
-	SickAt int64 `json:"sickAt,omitempty"`
+	SickAt int64 `json:"sickAt"`
 	// MissingAt is the unix-seconds timestamp when the session first stopped
 	// being found by the poller ("not_found"/"archived"); 0 means currently
 	// reachable. Missing sessions stay on the sheet for the same grace period
 	// as stopped ones before eviction, and are revived by a successful poll.
-	MissingAt int64 `json:"missingAt,omitempty"`
+	MissingAt int64 `json:"missingAt"`
 	// ProgressAnchorAt is the reminder-clock anchor for progress tracking: the
 	// unix-seconds moment the 10-minute countdown is measured from. It is set
 	// when the session enters the sheet, refreshed on every boss_progress
 	// report (real or skip opt-out) and on every progress-reminder send
 	// decision, and drives the periodic "report progress" prompt.
-	ProgressAnchorAt int64 `json:"progressAnchorAt,omitempty"`
+	ProgressAnchorAt int64 `json:"progressAnchorAt"`
 	// ProgressReportedAt is the unix-seconds timestamp of the last REAL
 	// progress report (boss_progress with at least one numeric value). It
 	// controls the progress-bar display and is the start point of the
 	// on-screen countdown; a session that only ever sent skip reports keeps
 	// it zero and shows no progress segment.
-	ProgressReportedAt int64 `json:"progressReportedAt,omitempty"`
+	ProgressReportedAt int64 `json:"progressReportedAt"`
 	// ProgressPercent is the agent's own estimate of completion (0..100),
 	// nil when the agent did not supply it on the latest report (either a
 	// skip, or a time-only report that gave only remainingSeconds).
-	ProgressPercent *int `json:"progressPercent,omitempty"`
+	ProgressPercent *int `json:"progressPercent"`
 	// RemainingSeconds is the agent's own estimate of remaining time, nil
 	// when the agent did not supply it on the latest report (either a skip,
 	// or a percent-only report that gave only progressPercent).
-	RemainingSeconds *int64 `json:"remainingSeconds,omitempty"`
+	RemainingSeconds *int64 `json:"remainingSeconds"`
 	// ProgressSkipped is true when the agent omitted both fields on the
 	// latest report (a quick/simple project): the progress segment is hidden,
 	// but the reminder clock still restarts from that report.
-	ProgressSkipped bool `json:"progressSkipped,omitempty"`
+	ProgressSkipped bool `json:"progressSkipped"`
 	// ProgressPaused is true between a progress-reminder send and the agent's
 	// next report: the on-screen progress growth and countdown freeze, the
 	// segment goes 50% transparent and shows "倒计时查询中" until the agent
 	// reports again (real or skip).
-	ProgressPaused bool `json:"progressPaused,omitempty"`
+	ProgressPaused bool `json:"progressPaused"`
 	// Parent is the owning node; nil for roots. Transient, never serialised.
 	Parent *Node `json:"-"`
 	// Children are the sub-sessions spawned by this session.
-	Children []*Node `json:"children,omitempty"`
+	Children []*Node `json:"children"`
 
 	// Frozen marks a parent whose own clock is suspended: it has at least one
 	// child still in Normal state (running or recently active). Frozen
 	// parents are exempt from lastActivityAgo accumulation and reminder
 	// evaluation; their children are processed normally. Recomputed by the
-	// poller each cycle. Transient, never serialised.
-	Frozen bool `json:"-"`
+	// poller each cycle. Serialised so every field reaches the sheet page.
+	Frozen bool `json:"frozen"`
 }
 
 // Sheet is the thread-safe forest of session nodes.
