@@ -1,4 +1,6 @@
-// Package base is the hidden foundation of the "data sheet" node family.
+// Package base is the hidden foundation of the node system: the data-sheet
+// engine (this file), the canvas execution engine (engine.go) and the
+// process-wide runtime wiring (runtime.go).
 //
 // System rule: a base component (a file named "_..." or ".", or the base/
 // folder itself) is never scanned into the node panel — it exists only as

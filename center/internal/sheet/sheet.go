@@ -102,6 +102,8 @@ type Node struct {
 	LastActivityAgo int `json:"lastActivityAgo"`
 	// ReminderedCount is how many reminders have been sent for this session.
 	ReminderedCount int `json:"reminderedCount"`
+	// RemindFailedCount is how many reminder sends have failed for this session.
+	RemindFailedCount int `json:"remindFailedCount,omitempty"`
 	// LastRemindedAt is the unix-seconds timestamp of the last successful
 	// reminder send. Cooldown for the reminder gate: a session is not
 	// re-enqueued until a full quiet window has elapsed since the last
@@ -1336,6 +1338,7 @@ type diskNode struct {
 	Project            string      `json:"project,omitempty"`
 	QuietSeconds       int         `json:"quietSeconds"`
 	ReminderedCount    int         `json:"reminderedCount"`
+	RemindFailedCount  int         `json:"remindFailedCount,omitempty"`
 	LastRemindedAt     int64       `json:"lastRemindedAt,omitempty"`
 	LastQueryStatus    string      `json:"lastQueryStatus,omitempty"`
 	State              string      `json:"state"`
@@ -1444,6 +1447,7 @@ func toDiskNode(n *Node) *diskNode {
 		Project:            n.Project,
 		QuietSeconds:       n.QuietSeconds,
 		ReminderedCount:    n.ReminderedCount,
+		RemindFailedCount:  n.RemindFailedCount,
 		LastRemindedAt:     n.LastRemindedAt,
 		LastQueryStatus:    n.LastQueryStatus,
 		State:              n.State,
@@ -1477,6 +1481,7 @@ func restoreNodeLocked(s *Sheet, d *diskNode, parent *Node) *Node {
 		Project:            d.Project,
 		QuietSeconds:       d.QuietSeconds,
 		ReminderedCount:    d.ReminderedCount,
+		RemindFailedCount:  d.RemindFailedCount,
 		LastRemindedAt:     d.LastRemindedAt,
 		LastQueryStatus:    d.LastQueryStatus,
 		State:              d.State,

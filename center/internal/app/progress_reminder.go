@@ -44,7 +44,7 @@ func runProgressReminders(ctx context.Context, sh *sheet.Sheet, sender reminder.
 			logf("progress reminder: reload config: %v", err)
 			continue
 		}
-		scanProgressRemindersOnce(sh, sender, time.Now().Unix(), int64(cfg.ProgressReportRemindMin)*60, cfg.ProgressReportText, sessLog, cfg.ReminderLimit, rtStore, logf)
+		scanProgressRemindersOnce(sh, sender, time.Now().Unix(), int64(cfg.ProgressReportRemindMin)*60, cfg.ProgressReportText, sessLog, config.DefaultReminderLimit, rtStore, logf)
 	}
 }
 

@@ -1,9 +1,9 @@
-// Node-engine wiring: bridges the canvas (topologystore) to the nodelogic
-// execution engine. All entry business (entry-1 EYE activity, entry-2 poll
-// results, entry-3 sweep) runs through the canvas; there is no hardcoded
-// business fallback anymore. Inbound activity logging and reminder
-// evaluation stay on their existing paths (logs are observers, never
-// node-gated).
+// Node-engine wiring: bridges the canvas (topologystore) to the canvas
+// execution engine (nodelogic/base). All entry business (entry-1 EYE
+// activity, entry-2 poll results, entry-3 sweep) runs through the canvas;
+// there is no hardcoded business fallback anymore. Inbound activity logging
+// and reminder evaluation stay on their existing paths (logs are observers,
+// never node-gated).
 package app
 
 import (
@@ -13,6 +13,7 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/activitylog"
 	"github.com/woohahahaaa/wogo/center/internal/config"
 	"github.com/woohahahaaa/wogo/center/internal/nodelogic"
+	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
 	"github.com/woohahahaaa/wogo/center/internal/overrides"
 	"github.com/woohahahaaa/wogo/center/internal/protocol"
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
@@ -24,7 +25,7 @@ type nodeEngineGateway struct {
 	mu    sync.Mutex
 	store *topologystore.Store
 	gen   uint64
-	eng   *nodelogic.Engine
+	eng   *base.Engine
 }
 
 func newNodeEngineGateway(store *topologystore.Store) *nodeEngineGateway {
@@ -36,26 +37,26 @@ func newNodeEngineGateway(store *topologystore.Store) *nodeEngineGateway {
 // no canvas yet (no flow saved) — the caller logs the gap, it is not
 // patched with hardcoded business.
 func (g *nodeEngineGateway) run(event map[string]any) (bool, error) {
-	return g.exec(func(eng *nodelogic.Engine) error { return eng.Run(event) })
+	return g.exec(func(eng *base.Engine) error { return eng.Run(event) })
 }
 
 // runPoll executes one entry-3 sweep for a single session (the poller calls
 // this per node in its tree walk).
 func (g *nodeEngineGateway) runPoll(sessionID string) error {
-	return g.execErr(func(eng *nodelogic.Engine) error {
+	return g.execErr(func(eng *base.Engine) error {
 		return eng.RunPoll(map[string]any{"sessionID": sessionID})
 	})
 }
 
 // runPollResult executes one entry-2 (poll-result) chain for a session.
 func (g *nodeEngineGateway) runPollResult(sessionID string) error {
-	return g.execErr(func(eng *nodelogic.Engine) error {
+	return g.execErr(func(eng *base.Engine) error {
 		return eng.RunPollResult(map[string]any{"sessionID": sessionID})
 	})
 }
 
 // exec runs fn against the (lazily rebuilt, generation-checked) engine.
-func (g *nodeEngineGateway) exec(fn func(*nodelogic.Engine) error) (bool, error) {
+func (g *nodeEngineGateway) exec(fn func(*base.Engine) error) (bool, error) {
 	eng, err := g.engine()
 	if err != nil || eng == nil {
 		return false, err
@@ -67,14 +68,14 @@ func (g *nodeEngineGateway) exec(fn func(*nodelogic.Engine) error) (bool, error)
 }
 
 // execErr is exec with the handled-flag collapsed to "err == nil".
-func (g *nodeEngineGateway) execErr(fn func(*nodelogic.Engine) error) error {
+func (g *nodeEngineGateway) execErr(fn func(*base.Engine) error) error {
 	_, err := g.exec(fn)
 	return err
 }
 
 // engine returns the cached engine, rebuilt when the canvas generation
 // changed. nil (no error) means: no canvas yet — caller falls back.
-func (g *nodeEngineGateway) engine() (*nodelogic.Engine, error) {
+func (g *nodeEngineGateway) engine() (*base.Engine, error) {
 	if g == nil || g.store == nil {
 		return nil, nil
 	}
@@ -84,7 +85,7 @@ func (g *nodeEngineGateway) engine() (*nodelogic.Engine, error) {
 		g.eng = nil
 		flow := g.store.Flow()
 		if len(flow) > 0 {
-			if eng, err := nodelogic.NewEngine(flow); err == nil {
+			if eng, err := base.NewEngine(flow, nodelogic.NodeRunner); err == nil {
 				g.eng = eng
 			}
 		}

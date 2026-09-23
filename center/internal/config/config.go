@@ -23,7 +23,8 @@ const (
 	// advances its per-second counter and reminds once it reaches this many
 	// minutes of inactivity.
 	DefaultQuietMin = 5
-	// DefaultReminderLimit is the per-session reminder cap.
+	// DefaultReminderLimit is the internal per-session reminder cap when no
+	// other source provides one (no longer a configurable global).
 	DefaultReminderLimit = 10
 	// DefaultReminderFailSickCount is how many consecutive reminder-send
 	// failures (spaced 10 seconds apart) put the session into the
@@ -32,9 +33,9 @@ const (
 	// Failed sessions stop the reminder loop and are no longer counted as a
 	// live child by their parent.
 	DefaultReminderFailSickCount = 3
-	// DefaultPollIntervalSec is the seconds between two poll cycles. Kept in
-	// seconds because the value is small and ticks too fast to be useful in
-	// minutes.
+	// DefaultPollIntervalSec is the internal fallback seconds between two
+	// poll cycles when no node-provided interval is available (no longer a
+	// configurable global).
 	DefaultPollIntervalSec = 30
 	// DefaultStopGraceMin is how long any non-running session (stopped,
 	// missing, archived) stays on the sheet before eviction, unless new
@@ -63,14 +64,10 @@ type Config struct {
 	// without an override. Stored as minutes so the user input and the value
 	// on disk match; the poller compares against a per-second counter.
 	QuietDefaultMin int `json:"quietDefaultMin"`
-	// ReminderLimit is the maximum reminders per session before abort.
-	ReminderLimit int `json:"reminderLimit"`
 	// ReminderFailSickCount is how many consecutive reminder-send failures
 	// (spaced 10 seconds apart) put the session into the failed-in-reminding
 	// state. 0 uses the default.
 	ReminderFailSickCount int `json:"reminderFailSickCount"`
-	// PollIntervalSec is the wall-clock seconds between poll cycles.
-	PollIntervalSec int `json:"pollIntervalSec"`
 	// StopGraceMin is how long any non-running session (stopped, missing,
 	// archived) stays on the sheet before eviction, unless new activity
 	// revives it. Stored as minutes to match the user-facing unit.
@@ -118,9 +115,7 @@ type Config struct {
 // the /api/config/reset endpoint (or delete ~/.openboss/config.json).
 type Overrides struct {
 	QuietDefaultMin          int             `json:"quietDefaultMin,omitempty"`
-	ReminderLimit            int             `json:"reminderLimit,omitempty"`
 	ReminderFailSickCount    int             `json:"reminderFailSickCount,omitempty"`
-	PollIntervalSec          int             `json:"pollIntervalSec,omitempty"`
 	StopGraceMin             int             `json:"stopGraceMin,omitempty"`
 	Port                     int             `json:"port,omitempty"`
 	ReminderText             string          `json:"reminderText,omitempty"`
@@ -153,9 +148,7 @@ func DefaultsFrom(stateDir string) (Config, error) {
 	bodies := loadAutoPrompt(stateDir)
 	return Config{
 		QuietDefaultMin:          DefaultQuietMin,
-		ReminderLimit:            DefaultReminderLimit,
 		ReminderFailSickCount:    DefaultReminderFailSickCount,
-		PollIntervalSec:          DefaultPollIntervalSec,
 		StopGraceMin:             DefaultStopGraceMin,
 		Port:                     DefaultPort,
 		ReminderText:             bodies["ReminderText"],
@@ -228,14 +221,8 @@ func applyOverrides(o Overrides) (Config, error) {
 	if o.QuietDefaultMin != 0 {
 		c.QuietDefaultMin = o.QuietDefaultMin
 	}
-	if o.ReminderLimit != 0 {
-		c.ReminderLimit = o.ReminderLimit
-	}
 	if o.ReminderFailSickCount != 0 {
 		c.ReminderFailSickCount = o.ReminderFailSickCount
-	}
-	if o.PollIntervalSec != 0 {
-		c.PollIntervalSec = o.PollIntervalSec
 	}
 	if o.StopGraceMin != 0 {
 		c.StopGraceMin = o.StopGraceMin
@@ -336,14 +323,8 @@ func overridesOf(c Config) (Overrides, error) {
 	if c.QuietDefaultMin != d.QuietDefaultMin {
 		o.QuietDefaultMin = c.QuietDefaultMin
 	}
-	if c.ReminderLimit != d.ReminderLimit {
-		o.ReminderLimit = c.ReminderLimit
-	}
 	if c.ReminderFailSickCount != d.ReminderFailSickCount {
 		o.ReminderFailSickCount = c.ReminderFailSickCount
-	}
-	if c.PollIntervalSec != d.PollIntervalSec {
-		o.PollIntervalSec = c.PollIntervalSec
 	}
 	if c.StopGraceMin != d.StopGraceMin {
 		o.StopGraceMin = c.StopGraceMin
@@ -403,15 +384,6 @@ func Fields() []Field {
 			Max:   20,
 			Get:   func(c Config) int { return c.ReminderFailSickCount },
 			Set:   func(c *Config, v int) { c.ReminderFailSickCount = v },
-		},
-		{
-			Key:   "pollIntervalSec",
-			Label: "主动轮询 session 状态间隔（秒）",
-			Help:  "轮询所有 agent 状态的间隔",
-			Min:   1,
-			Max:   3600,
-			Get:   func(c Config) int { return c.PollIntervalSec },
-			Set:   func(c *Config, v int) { c.PollIntervalSec = v },
 		},
 		{
 			Key:   "sessionEyePairTimeoutSec",

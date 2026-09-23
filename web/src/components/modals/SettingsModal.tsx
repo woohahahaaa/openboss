@@ -133,13 +133,8 @@ const TEXT_ONLY_BOSS_FALLBACK = ['boss_stop'];
 const CONFIG_FIELD_GROUPS: { title: string; description: string; keys: string[] }[] = [
     {
         title: '提醒',
-        description: '决定 agent 多久没动静算偷懒、最多催几次就放弃 — 控制 Center 对 agent 的催促节奏。',
-        keys: ['quietDefaultMin', 'reminderLimit', 'reminderFailSickCount'],
-    },
-    {
-        title: '主动轮询',
-        description: 'Center 多久去看一次所有 agent 在干嘛 — 越频繁越及时，电脑也越累。',
-        keys: ['pollIntervalSec'],
+        description: '决定 agent 多久没动静算偷懒 — 控制 Center 对 agent 的催促节奏。',
+        keys: ['quietDefaultMin', 'reminderFailSickCount'],
     },
     {
         title: '进度与 Agent 监控',

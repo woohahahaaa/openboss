@@ -152,8 +152,9 @@ func ResolveRoot(explicit string) (string, error) {
 
 // Dir names never scanned: build output, vendored code, VCS metadata and the
 // hidden "base" component folder. The base folder holds common engines (e.g.
-// the generic data-sheet editor) that subcomponents build on: it must compile
-// and be importable, but must never show up in the node panel.
+// the generic data-sheet editor and the canvas execution engine) that
+// subcomponents build on: it must compile and be importable, but must never
+// show up in the node panel.
 var skippedDirs = map[string]bool{
 	"node_modules":    true,
 	"vendor":          true,

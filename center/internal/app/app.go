@@ -9,8 +9,6 @@
 //
 //	config.Load()                          -> (*config.Config, error)
 //	config.Config.QuietDefaultMin         int (minutes)
-//	config.Config.ReminderLimit            int
-//	config.Config.PollIntervalSec          int
 //	config.Config.StopGraceMin            int (minutes)
 //	config.Config.Port                     int
 //
@@ -92,7 +90,7 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/installer"
 	"github.com/woohahahaaa/wogo/center/internal/lock"
 	"github.com/woohahahaaa/wogo/center/internal/monitor"
-	"github.com/woohahahaaa/wogo/center/internal/nodelogic"
+	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
 	"github.com/woohahahaaa/wogo/center/internal/notifications"
 	"github.com/woohahahaaa/wogo/center/internal/overrides"
 	"github.com/woohahahaaa/wogo/center/internal/pluginpolicy"
@@ -356,7 +354,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if !ok {
 			return ""
 		}
-		return sessionTestState(activitylog.SnapshotFromNode(node, cfg.ReminderLimit))
+		return sessionTestState(activitylog.SnapshotFromNode(node, config.DefaultReminderLimit))
 	})
 
 	// 4c. System notification history. Backed by ~/.wogo/notifications.json so
@@ -460,10 +458,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// remove). The gateway executes all entry business (activity events, poll
 	// results, sweep) through the canvas — there is no hardcoded fallback.
 	nodeGW := newNodeEngineGateway(topoStore)
-	nodelogic.SetRuntime(&nodelogic.Runtime{
+	base.SetRuntime(&base.Runtime{
 		Sheet: sh,
 		Log: func(sessionID, action, detail string) {
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, sessionID, action, detail)
+			recordSessionActivity(sessLog, sh, config.DefaultReminderLimit, sessionID, action, detail)
 		},
 		SendReminder: func(sessionID, text string) bool {
 			if ws == nil {
@@ -518,7 +516,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			// through the drawn topology. observeActive is the passive side
 			// effect — materialize the sheet row and log the activity; it
 			// never decides state (that is the canvas's job).
-			observeActive(p, agent, sh, sessLog, dl, string(host), cfg.ReminderLimit)
+			observeActive(p, agent, sh, sessLog, dl, string(host), config.DefaultReminderLimit)
 			eventType := activeEventType(p)
 			if eventType == "" {
 				return
@@ -580,7 +578,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 		},
 		OnAbortReceipt: func(sessionID, requestID, eyeInstanceID string) {
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, sessionID, activitylog.ActionAbortReceipt,
+			recordSessionActivity(sessLog, sh, config.DefaultReminderLimit, sessionID, activitylog.ActionAbortReceipt,
 				fmt.Sprintf("eye %s 已确认终止执行成功 (requestID=%s)", eyeInstanceID, requestID))
 		},
 		OnIdle: func(p protocol.IdleEventPayload) {
@@ -612,7 +610,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 		},
 		OnMessageReceipt: func(sessionID, taskID, messageType, eyeInstanceID string) {
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, sessionID, activitylog.ActionMessageReceipt,
+			recordSessionActivity(sessLog, sh, config.DefaultReminderLimit, sessionID, activitylog.ActionMessageReceipt,
 				fmt.Sprintf("eye %s 已确认发送消息执行成功 type=%s (taskID=%s)", eyeInstanceID, messageType, taskID))
 		},
 		OnCommand: func(p protocol.CommandPayload) {
@@ -694,15 +692,15 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			// decisions, corrupt the sessionID column with text like
 			// "capability oc.session.get failed").
 			if sessionID != "" {
-				recordSessionActivity(sessLog, sh, cfg.ReminderLimit, sessionID, activitylog.ActionSystemInformation, msg)
+				recordSessionActivity(sessLog, sh, config.DefaultReminderLimit, sessionID, activitylog.ActionSystemInformation, msg)
 				dl.AppendDecision("", sessionID, "error", msg)
 			}
 		},
 		OnPairedEyeActivity: func(event wsserver.PairedEyeActivity) {
-			recordSessionActivity(sessLog, sh, cfg.ReminderLimit, event.SessionID, event.Action, event.Detail)
+			recordSessionActivity(sessLog, sh, config.DefaultReminderLimit, event.SessionID, event.Action, event.Detail)
 		},
 		OnInboundFrame: func(env protocol.EventEnvelope) {
-			inboundActivityRecord(sessLog, sh, cfg.ReminderLimit, env)
+			inboundActivityRecord(sessLog, sh, config.DefaultReminderLimit, env)
 		},
 	})
 	// DebugEvent.Project is stamped from the sheet's Node.Project — the
@@ -896,11 +894,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		switch env.Event.Type {
 		case protocol.EventUserTextInput:
 			captureHookFrame()
-			observeActive(protocol.ActivePayload{SessionID: env.SessionID, User: true, Model: model}, agent, sh, sessLog, dl, hookHost, cfg.ReminderLimit)
+			observeActive(protocol.ActivePayload{SessionID: env.SessionID, User: true, Model: model}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "user_text_input", "agent": agent, "host": hookHost, "model": model, "user": true})
 		case protocol.EventAgentToolCall:
 			captureHookFrame()
-			observeActive(protocol.ActivePayload{SessionID: env.SessionID, Tool: true, ToolName: toolName}, agent, sh, sessLog, dl, hookHost, cfg.ReminderLimit)
+			observeActive(protocol.ActivePayload{SessionID: env.SessionID, Tool: true, ToolName: toolName}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_tool_call", "toolName": toolName, "agent": agent, "host": hookHost, "tool": true})
 		case protocol.EventAgentTextOutput:
 			captureHookFrame()
@@ -908,7 +906,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			// finished a reply, or a subagent wrapped up. State handling
 			// (boss-stopped ignore vs revive) is decided by the canvas
 			// entry-1 chains, which read the true current state.
-			observeActive(protocol.ActivePayload{SessionID: env.SessionID}, agent, sh, sessLog, dl, hookHost, cfg.ReminderLimit)
+			observeActive(protocol.ActivePayload{SessionID: env.SessionID}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_text_output", "agent": agent, "host": hookHost})
 		case protocol.EventError:
 			// 错误/删除标记现在完全由画布链决定；hook 事件只把事实送进节点引擎。
@@ -1563,7 +1561,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// _Design Doc/debug-console-and-session-log.md) this is a filtered,
 	// semantically translated read of the shared debug log — no per-session
 	// store anymore.
-	ws.RegisterHandler("/api/session/test/log", sessionTestLogHandler(dl, sh, cfg.ReminderLimit))
+	ws.RegisterHandler("/api/session/test/log", sessionTestLogHandler(dl, sh, config.DefaultReminderLimit))
 	ws.RegisterHandler("/api/session/unpair", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
@@ -1734,13 +1732,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				writeJSONError(w, http.StatusServiceUnavailable, "提醒队列未就绪")
 				return
 			}
-			cfg, err := config.Load()
-			if err != nil {
-				writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("读取配置失败: %v", err))
-				return
-			}
-			if node.ReminderedCount >= cfg.ReminderLimit {
-				writeJSONError(w, http.StatusConflict, fmt.Sprintf("已达最大提醒次数（%d），Center 不再催促该会话", cfg.ReminderLimit))
+			if node.ReminderedCount >= config.DefaultReminderLimit {
+				writeJSONError(w, http.StatusConflict, fmt.Sprintf("已达最大提醒次数（%d），Center 不再催促该会话", config.DefaultReminderLimit))
 				return
 			}
 			// Same entry point the poller uses: the queue owns rendering,
@@ -1775,7 +1768,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			// Force=true: a manual click must inject even inside an open
 			// eye-side suppress window (an earlier reminder's suppressUntil).
-			if reason := progressRemindNodeOnce(sh, &wsSender{ws: ws, logf: logf, force: true}, target, now, remindSec, cfg.ProgressReportText, sessLog, cfg.ReminderLimit, dl, logf, false); reason != "" {
+			if reason := progressRemindNodeOnce(sh, &wsSender{ws: ws, logf: logf, force: true}, target, now, remindSec, cfg.ProgressReportText, sessLog, config.DefaultReminderLimit, dl, logf, false); reason != "" {
 				writeJSONError(w, http.StatusConflict, reason)
 				return
 			}
@@ -1850,7 +1843,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 
 	// 6. Reminder queue, fed by the poller, sending through the eye.
 	sender := &wsSender{ws: ws, logf: logf}
-	rmdq = reminder.NewWithTemplate(sender, sh, cfg.ReminderLimit, cfg.ReminderText, logf)
+	rmdq = reminder.NewWithTemplate(sender, sh, config.DefaultReminderLimit, cfg.ReminderText, logf)
 	rmdq.SetFailSickThreshold(cfg.ReminderFailSickCount)
 	rmdq.SetDecisionRecorder(dl)
 	rmdq.SetActivityRecorder(sessLog)
@@ -1864,8 +1857,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	pol := poller.New(sh, ws, poller.PollerCfg{
 		Agent:             "opencode",
 		Location:          "local",
-		PollIntervalSec:   cfg.PollIntervalSec,
-		ReminderLimit:     cfg.ReminderLimit,
+		PollIntervalSec:   config.DefaultPollIntervalSec,
+		ReminderLimit:     config.DefaultReminderLimit,
 		StopGraceMin:      cfg.StopGraceMin,
 		RequestTimeoutSec: 20,
 		MonitorEnabled:    mon.Enabled,

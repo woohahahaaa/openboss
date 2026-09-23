@@ -72,9 +72,7 @@ func customConfig() config.Config {
 	}
 	return config.Config{
 		QuietDefaultMin:          d.QuietDefaultMin + 1,
-		ReminderLimit:            d.ReminderLimit + 3,
 		ReminderFailSickCount:    d.ReminderFailSickCount,
-		PollIntervalSec:          d.PollIntervalSec + 5,
 		StopGraceMin:             d.StopGraceMin + 7,
 		Port:                     d.Port + 9,
 		SessionEyePairTimeoutSec: d.SessionEyePairTimeoutSec + 17,
@@ -156,10 +154,9 @@ func TestConfigReset_fieldsRestoresNumericKeepsReminder(t *testing.T) {
 	want.ProgressReportText = cfg.ProgressReportText
 	want.AgentMdText = cfg.AgentMdText
 	want.ToolGuideText = cfg.ToolGuideText
-	// 这 4 个已改成画布常量节点驱动（不再是可编辑全局变量）："fields" 重置
+	// 这 3 个已改成画布常量节点驱动（不再是可编辑全局变量）："fields" 重置
 	// 不再触碰它们，保留自定义值。
 	want.QuietDefaultMin = cfg.QuietDefaultMin
-	want.ReminderLimit = cfg.ReminderLimit
 	want.StopGraceMin = cfg.StopGraceMin
 	want.ProgressReportRemindMin = cfg.ProgressReportRemindMin
 	if !reflect.DeepEqual(got, want) {

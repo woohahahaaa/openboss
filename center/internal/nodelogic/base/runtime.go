@@ -1,0 +1,46 @@
+package base
+
+import (
+	"sync"
+
+	"github.com/woohahahaaa/wogo/center/internal/sheet"
+)
+
+// Runtime 把节点执行与 Center 真实能力接起来：会话活动表（SetSheet 绑定
+// 同实例）、动作日志、发送提醒、boss 工具处理。app 启动时装配一次；
+// 缺省为 nil 时节点退回 stub 行为（画布测试不怕空转）。
+type Runtime struct {
+	Sheet *sheet.Sheet
+	// Log 记录一次节点执行的业务日志（action/detail 与硬编码路径等价）；
+	// nil = 不记录（测试）。
+	Log func(sessionID, action, detail string)
+	// SendReminder 送一条提醒到会话的配对 eye；返回是否成功。
+	SendReminder func(sessionID, text string) bool
+	// Boss 处理一次 boss 工具调用：eventType= boss_quiet|boss_stop|boss_progress
+	// （与外部 eventType 分派一致），detail 携带调用参数（minutes/
+	// progressPercent/remainingSeconds），返回 (成功, 详情)。
+	Boss          func(eventType, sessionID string, detail map[string]any) (bool, string)
+	RemoveSession func(sessionID string)
+}
+
+var (
+	rtMu   sync.RWMutex
+	rtInst *Runtime
+)
+
+// SetRuntime binds the process-wide runtime. Called once by app at startup.
+func SetRuntime(r *Runtime) {
+	rtMu.Lock()
+	defer rtMu.Unlock()
+	rtInst = r
+	if r != nil {
+		SetSheet(r.Sheet)
+	}
+}
+
+// ActiveRuntime 返回已装配的运行时；未装配时为 nil。
+func ActiveRuntime() *Runtime {
+	rtMu.RLock()
+	defer rtMu.RUnlock()
+	return rtInst
+}

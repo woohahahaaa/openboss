@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/woohahahaaa/wogo/center/internal/activitylog"
+	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
 )
 
 // 调用boss工具：把上游传入的 boss 命令（boss_quiet / boss_stop / boss_progress）
@@ -16,7 +17,7 @@ func 调用boss工具(数据 map[string]any) map[string]any {
 	cmd := jsonField(数据, "eventType")
 	ok := true
 	detail := fmt.Sprintf("调用 boss 工具：%s（session=%s）", cmd, sessionID)
-	if r := activeRuntime(); r != nil && r.Boss != nil {
+	if r := base.ActiveRuntime(); r != nil && r.Boss != nil {
 		// 透传调用参数：quiet 的 minutes、progress 的 percent/seconds。
 		call := map[string]any{}
 		if m, present := 数据["minutes"]; present {
@@ -47,11 +48,11 @@ func 发送提醒(数据 map[string]any, 提醒文案 string) map[string]any {
 	sessionID := jsonField(数据, "sessionID")
 	ok := true
 	detail := fmt.Sprintf("向 %s 发送提醒：%s", sessionID, 提醒文案)
-	if r := activeRuntime(); r != nil && r.SendReminder != nil {
+	if r := base.ActiveRuntime(); r != nil && r.SendReminder != nil {
 		ok = r.SendReminder(sessionID, 提醒文案)
 		detail = fmt.Sprintf("向 %s 发送提醒：%s（成功=%v）", sessionID, 提醒文案, ok)
 	}
-	if r := activeRuntime(); r != nil && r.Log != nil {
+	if r := base.ActiveRuntime(); r != nil && r.Log != nil {
 		if ok {
 			r.Log(sessionID, activitylog.ActionSendReminding, detail)
 		} else {
@@ -76,7 +77,7 @@ func 发送提醒(数据 map[string]any, 提醒文案 string) map[string]any {
 func 从会话活动表中删除记录(数据 map[string]any, 匹配字段 string) map[string]any {
 	locate, sessionID := locateFrom(数据, 匹配字段)
 	target := sessionID
-	if r := activeRuntime(); r != nil && len(locate) > 0 && r.Sheet != nil {
+	if r := base.ActiveRuntime(); r != nil && len(locate) > 0 && r.Sheet != nil {
 		if n, found := r.Sheet.FindWhere(locate["hostID"], locate["agentID"], locate["sessionID"]); found {
 			target = n.SessionID
 		} else {
@@ -84,10 +85,10 @@ func 从会话活动表中删除记录(数据 map[string]any, 匹配字段 strin
 		}
 	}
 	detail := fmt.Sprintf("从活动表删除 %s 的记录", target)
-	if target == "" && activeRuntime() != nil {
+	if target == "" && base.ActiveRuntime() != nil {
 		detail = fmt.Sprintf("从活动表删除 %s 的记录（未命中，跳过）", sessionID)
 	}
-	if r := activeRuntime(); r != nil && target != "" {
+	if r := base.ActiveRuntime(); r != nil && target != "" {
 		if r.RemoveSession != nil {
 			r.RemoveSession(target)
 		}
