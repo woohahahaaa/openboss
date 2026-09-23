@@ -146,8 +146,8 @@ func TestSessionTestLogHandler_get_returns_entries(t *testing.T) {
 	entry := response.Entries[0]
 	// detail 现在是公开投影的一部分（subFunction 面板按它区分 boss/其他命令
 	// 与 unsupported），不再属于禁传字段；该 fixture 的 detail 为空 → omitempty
-	// 下不出现，键数仍为 6。
-	if len(entry) != 6 || entry["id"] == nil || entry["origin"] != "Session" || entry["action"] != "用户输入文字" || entry["result"] != "--" || entry["state"] != "running" {
+	// 下不出现。stateColor 也进投影，供前端色块按字段值取色。
+	if len(entry) != 7 || entry["id"] == nil || entry["origin"] != "Session" || entry["action"] != "用户输入文字" || entry["result"] != "--" || entry["state"] != "running" || entry["stateColor"] != "green" {
 		t.Fatalf("entry = %#v; want public projection", entry)
 	}
 	if _, ok := entry["ts"].(float64); !ok {

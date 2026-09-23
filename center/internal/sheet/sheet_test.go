@@ -82,7 +82,8 @@ func TestUpsertActiveCreatesRootWithDefaultQuiet(t *testing.T) {
 	if n == nil {
 		t.Fatal("UpsertActive returned nil")
 	}
-	if n.SessionID != "a" || n.QuietSeconds != 300 {
+	// 新设计：入表不再填默认静默阈值（空），由入口3 画布链用常量节点填写。
+	if n.SessionID != "a" || n.QuietSeconds != 0 {
 		t.Fatalf("unexpected node: %+v", n)
 	}
 	if n.LastQueryStatus != StatusOK {
@@ -729,16 +730,15 @@ func TestSnapshotComputesIdleAge(t *testing.T) {
 }
 
 func TestSetDefaultQuietAndSetLookupQuiet(t *testing.T) {
+	// 新设计：入表默认阈值为空；每会话显式覆盖仍生效。
 	s := New(5, nil)
-	s.SetDefaultQuiet(func() int { return 42 })
-	if n := s.UpsertActive("a", nil, 1000); n.QuietSeconds != 42 {
-		t.Fatalf("QuietSeconds = %d, want 42", n.QuietSeconds)
+	if n := s.UpsertActive("a", nil, 1000); n.QuietSeconds != 0 {
+		t.Fatalf("QuietSeconds = %d, want 0 (空，由画布常量填写)", n.QuietSeconds)
 	}
 	s.SetLookupQuiet(func(id string) (int, bool) { return 7, id == "b" })
 	if n := s.UpsertActive("b", nil, 1000); n.QuietSeconds != 7 {
 		t.Fatalf("QuietSeconds = %d, want 7", n.QuietSeconds)
 	}
-	s.SetDefaultQuiet(nil) // ignored
 	s.SetLookupQuiet(nil)
 	if _, ok := s.LookupQuiet("b"); ok {
 		t.Fatal("lookup should be cleared")

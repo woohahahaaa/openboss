@@ -81,9 +81,12 @@ type flowDoc struct {
 
 // Engine 是一套已解析画布的只读执行视图：由浏览器/后端保存的 flow 文档构建，
 // 对每个事件从触发节点起做广度优先执行。不可变构建 + 并发读安全。
+// constBindings：构建期解析的「常量 → 条件判断/会话活动表」绑定——凡是比较值
+// 或新值留空处，用连进来的常量节点值；常量的输出边不进 BFS（仅视觉连接）。
 type Engine struct {
-	nodes map[string]flowNode
-	outs  map[string][]flowEdge // source -> edges
+	nodes         map[string]flowNode
+	outs          map[string][]flowEdge // source -> edges
+	constBindings map[string]string     // nodeID -> 绑定的常量值
 }
 
 // NewEngine 解析 flow 文档 JSON；仅保留 type=function 的可执行节点。
@@ -92,28 +95,32 @@ func NewEngine(flowJSON []byte) (*Engine, error) {
 	if err := json.Unmarshal(flowJSON, &doc); err != nil {
 		return nil, fmt.Errorf("节点引擎解析画布: %w", err)
 	}
-	e := &Engine{nodes: map[string]flowNode{}, outs: map[string][]flowEdge{}}
-	order := []string{}
-	idx := map[string]int{}
+	e := &Engine{nodes: map[string]flowNode{}, outs: map[string][]flowEdge{}, constBindings: map[string]string{}}
 	for _, n := range doc.Nodes {
 		if n.Type != "function" || n.Data.Node.Name == "" {
 			continue
 		}
 		e.nodes[n.ID] = n
-		idx[n.ID] = len(order)
-		order = append(order, n.ID)
 	}
-	// 拓扑序做一次校验（防环/悬空）
+	// 拓扑序做一次校验（防环/悬空），并构建出边表。
 	for _, ed := range doc.Edges {
-		_, sok := e.nodes[ed.Source]
-		_, tok := e.nodes[ed.Target]
+		src, sok := e.nodes[ed.Source]
+		tgt, tok := e.nodes[ed.Target]
 		if !sok || !tok {
+			continue
+		}
+		// 常量节点：只作绑定边（源是常量 → 不进 BFS 出边表，改为绑定目标）。
+		if src.Data.Node.Name == "常量" {
+			tgtName := tgt.Data.Node.Name
+			if tgtName == "条件判断" || tgtName == "会话活动表" || tgtName == "从会话活动表中删除记录" {
+				if _, dup := e.constBindings[ed.Target]; !dup {
+					e.constBindings[ed.Target] = strings.TrimSpace(src.Data.Values["常量值"])
+				}
+			}
 			continue
 		}
 		e.outs[ed.Source] = append(e.outs[ed.Source], ed)
 	}
-	_ = idx
-	_ = order
 	return e, nil
 }
 
@@ -199,7 +206,7 @@ func (e *Engine) runFrom(start string, event map[string]any) error {
 		cur := queue[0]
 		queue = queue[1:]
 		n := e.nodes[cur.nodeID]
-		out, err := runNode(n, cur.packet)
+		out, err := runNodeBound(n, cur.packet, e.constBindings[cur.nodeID])
 		if err != nil {
 			return fmt.Errorf("节点 %s(%s) 执行: %w", n.ID, n.Data.Node.Name, err)
 		}
@@ -239,15 +246,21 @@ func nilSafe(v any) (any, bool) {
 
 // runNode 按节点名分发执行；values 来自画布配置。
 func runNode(n flowNode, packet map[string]any) (map[string]any, error) {
+	return runNodeBound(n, packet, "")
+}
+
+// runNodeBound 是 runNode 的绑定版：constBinding 是该节点连入的常量值
+//（条件判断 的比较值留空时、会话活动表 的新值留空时使用）。
+func runNodeBound(n flowNode, packet map[string]any, constBinding string) (map[string]any, error) {
 	values := n.Data.Values
 	switch n.Data.Node.Name {
-	case "EYE活动", "定时器":
-		// 触发节点：把事件/周期数据包原样作为数据继续向下流动。
+	case "EYE活动", "定时器", "常量":
+		// 触发/常量节点：把事件/周期数据包原样作为数据继续向下流动。
 		return packet, nil
-	case "条件分流":
-		return 条件分流(packet, values["判断字段"], values["分路"]), nil
+	case "条件判断":
+		return 条件判断(packet, values["规则"], constBinding), nil
 	case "会话活动表":
-		return 会话活动表(packet, values["匹配字段"], values["写入字段"], values["新值"]), nil
+		return 会话活动表(packet, values["匹配字段"], values["写入字段"], values["新值"], constBinding), nil
 	case "提取字段":
 		return 提取字段(packet, values["字段"], values["默认值"]), nil
 	case "调用boss工具":

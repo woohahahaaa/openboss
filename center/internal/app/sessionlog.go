@@ -25,17 +25,26 @@ const sessionLogLimit = 200
 // the UI poll contract).
 func sessionLogEntries(dl *debuglog.Log, sh *sheet.Sheet, sessionID string, reminderLimit int) []sessionTestLogEntry {
 	liveState := sessionLogState(sh, sessionID, reminderLimit)
+	liveColor := sessionLogColor(sh, sessionID)
 	newest := dl.ListFiltered(debuglog.Filter{SessionID: sessionID}, 0)
 	if len(newest) > sessionLogLimit {
 		newest = newest[:sessionLogLimit]
 	}
 	entries := make([]sessionTestLogEntry, 0, len(newest))
 	for i := len(newest) - 1; i >= 0; i-- {
-		if entry, ok := sessionLogEntryFromDebug(newest[i], liveState); ok {
+		if entry, ok := sessionLogEntryFromDebug(newest[i], liveState, liveColor); ok {
 			entries = append(entries, entry)
 		}
 	}
 	return entries
+}
+
+// sessionLogColor 从实时表节点取 stateColor 兜底值（无值默认空，前端渲成白色）。
+func sessionLogColor(sh *sheet.Sheet, sessionID string) string {
+	if node, ok := sh.Find(sessionID); ok {
+		return node.StateColor
+	}
+	return ""
 }
 
 // sessionLogState renders the entry-state column from the live sheet node —
@@ -54,7 +63,7 @@ func sessionLogState(sh *sheet.Sheet, sessionID string, reminderLimit int) strin
 // to no session view. The entry's state column prefers the state snapshot
 // captured with the event; events recorded without one (older records, or
 // capture sites with no sheet access) fall back to liveState.
-func sessionLogEntryFromDebug(e debuglog.DebugEvent, liveState string) (sessionTestLogEntry, bool) {
+func sessionLogEntryFromDebug(e debuglog.DebugEvent, liveState, liveColor string) (sessionTestLogEntry, bool) {
 	origin, action, ok := sessionLogAction(e)
 	if !ok {
 		return sessionTestLogEntry{}, false
@@ -64,15 +73,16 @@ func sessionLogEntryFromDebug(e debuglog.DebugEvent, liveState string) (sessionT
 		state = liveState
 	}
 	return sessionTestLogEntry{
-		ID:     e.ID,
-		TS:     e.TS,
-		Origin: origin,
-		Action: action,
+		ID:         e.ID,
+		TS:         e.TS,
+		Origin:     origin,
+		Action:     action,
 		// 现有 debug 事件已算好的语义描述（如 "用户命令：boss 5"），透传
 		// 给前端供 subFunction 面板区分 boss 与其他命令/工具。
-		Detail: e.Detail,
-		Result: sessionTestResult(e.Result),
-		State:  state,
+		Detail:     e.Detail,
+		Result:     sessionTestResult(e.Result),
+		State:      state,
+		StateColor: liveColor,
 	}, true
 }
 

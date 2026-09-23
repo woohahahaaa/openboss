@@ -1,10 +1,11 @@
-// 分路编辑弹窗：条件分流的「分路」config 用专用 UI 编辑。
-// 每条规则 = 运算符 + 原始值（多个 ; 分隔）→ 显示名（输出 handle 名）。
-// 序列化格式：<前缀>值;值=显示名|...（例：>=300=安静达标、包含消息=有新消息）。
-// 无运算符 = 精确匹配（值即原始值，显示名可省略）。
+// 条件判断的「规则」编辑器：每行一条可点击的条件（显示规则名），点开弹窗
+// 编辑 —— 第一行规则名，第二行 输入字段/操作符/比较值 三个 input。
+// 比较值可输入可留空：留空时该条件判断节点左侧出现「比较值」输入槽，支持
+// 连入常量节点（输入框 placeholder 与下方 hint 提示）。
+// 序列化格式（存储为字符串值）：JSON 数组 [{name,field,op,value}]。
 
 import { useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -17,11 +18,10 @@ import {
     DialogClose,
 } from '@/components/ui/dialog';
 
-// 运算符清单（前缀与后端 nodelogic/condition.go 的 knownOps 一致）。
-// value 为序列化前缀；'' = 精确匹配（无前缀）。
+// 运算符清单（与后端 nodelogic/condition.go 的 knownOps 一致；为空/非空
+// 不需要比较值）。
 const OPERATORS: { value: string; label: string }[] = [
-    { value: '', label: '精确匹配' },
-    { value: '==', label: '等于 =' },
+    { value: '=', label: '等于 =' },
     { value: '!=', label: '不等于 ≠' },
     { value: '>=', label: '大于等于 ≥' },
     { value: '<=', label: '小于等于 ≤' },
@@ -30,83 +30,56 @@ const OPERATORS: { value: string; label: string }[] = [
     { value: '包含', label: '包含' },
     { value: '不包含', label: '不包含' },
     { value: '介于', label: '介于(范围)' },
+    { value: '为空', label: '为空' },
+    { value: '非空', label: '非空' },
 ];
 
-interface RouteRule {
-    operator: string;
-    rawValues: string;
-    displayName: string;
+interface CondRule {
+    name: string;
+    field: string;
+    op: string;
+    value: string;
 }
 
-const OP_PREFIXES = ['<=', '>=', '==', '!=', '不包含', '包含', 'notcontains', 'contains', 'between', '介于', '=', '>', '<'];
-
-// 从原始值串剥离运算符前缀（兼容手输的老格式 >=300=安静达标）。
-function splitOperator(raw: string): { operator: string; rest: string } {
-    const s = raw.trim();
-    for (const op of OP_PREFIXES) {
-        if (s.startsWith(op)) {
-            return { operator: op === '=' ? '' : op, rest: s.slice(op.length).trim() };
-        }
+export function parseCondRules(value: string | undefined): CondRule[] {
+    if (!value || !value.trim()) return [];
+    try {
+        const arr = JSON.parse(value) as CondRule[];
+        return Array.isArray(arr) ? arr : [];
+    } catch {
+        return [];
     }
-    return { operator: '', rest: s };
 }
 
-function parseRoutes(raw: string): RouteRule[] {
-    if (!raw) return [];
-    return raw.split('|').map((part) => {
-        const p = part.trim();
-        const { operator, rest } = splitOperator(p);
-        let rawValues = rest;
-        let displayName = '';
-        if (operator) {
-            // 带运算符前缀：分隔 = 在 rest 里（如 >=300=安静达标）。
-            const eq = rest.indexOf('=');
-            if (eq >= 0) {
-                rawValues = rest.slice(0, eq).trim();
-                displayName = rest.slice(eq + 1).trim();
-            }
-        } else {
-            // 无前缀：第一个 = 即分隔符。
-            const eq = p.indexOf('=');
-            if (eq >= 0) {
-                rawValues = p.slice(0, eq).trim();
-                displayName = p.slice(eq + 1).trim();
-            }
-        }
-        if (!displayName) displayName = rawValues || p;
-        return { operator, rawValues, displayName };
-    }).filter((r) => r.displayName);
+function serializeRules(rules: CondRule[]): string {
+    return JSON.stringify(rules.filter((r) => r.name.trim()));
 }
 
-function serialize(routes: RouteRule[]): string {
-    return routes.map((r) => {
-        const rv = (r.operator || '') + r.rawValues.trim();
-        const dn = r.displayName.trim();
-        if (rv === dn || !rv) return dn;
-        return `${rv}=${dn}`;
-    }).join('|');
+// 比较值是否留空（留空 = 用左侧接入的常量节点值；为空/非空 操作符除外）。
+export function ruleUsesBoundValue(r: CondRule): boolean {
+    return r.op !== '为空' && r.op !== '非空' && !r.value.trim();
 }
 
-export function RouteEditor({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function RuleEditor({ value, onChange }: { value: string; onChange: (v: string) => void }) {
     const [open, setOpen] = useState(false);
-    const [routes, setRoutes] = useState<RouteRule[]>([]);
+    const [rules, setRules] = useState<CondRule[]>([]);
 
     const openEditor = () => {
-        setRoutes(parseRoutes(value));
+        setRules(parseCondRules(value));
         setOpen(true);
     };
 
     const save = () => {
-        onChange(serialize(routes));
+        onChange(serializeRules(rules));
         setOpen(false);
     };
 
-    const addRow = () => setRoutes([...routes, { operator: '', rawValues: '', displayName: '' }]);
-    const removeRow = (i: number) => setRoutes(routes.filter((_, idx) => idx !== i));
-    const updateRow = (i: number, field: keyof RouteRule, v: string) =>
-        setRoutes(routes.map((r, idx) => (idx === i ? { ...r, [field]: v } : r)));
+    const addRow = () => setRules([...rules, { name: '', field: '', op: '=', value: '' }]);
+    const removeRow = (i: number) => setRules(rules.filter((_, idx) => idx !== i));
+    const updateRow = (i: number, field: keyof CondRule, v: string) =>
+        setRules(rules.map((r, idx) => (idx === i ? { ...r, [field]: v } : r)));
 
-    const summary = parseRoutes(value).map((r) => r.displayName).join(';') || '(空)';
+    const ruleNames = parseCondRules(value).map((r) => r.name).filter(Boolean);
 
     return (
         <Dialog open={open} onOpenChange={setOpen}>
@@ -114,62 +87,79 @@ export function RouteEditor({ value, onChange }: { value: string; onChange: (v: 
                 <button
                     type="button"
                     onClick={openEditor}
-                    className="h-6 w-full rounded border border-input bg-transparent px-1 text-left text-[11px] text-muted-foreground nodrag truncate hover:bg-muted/50"
+                    className="min-h-6 w-full rounded border border-input bg-transparent px-1 py-0.5 text-left text-[11px] text-muted-foreground nodrag truncate hover:bg-muted/50"
+                    title="点击编辑条件规则"
                 >
-                    {summary}
+                    {ruleNames.length > 0 ? ruleNames.join(' / ') : '(未配置规则)'}
                 </button>
             </DialogTrigger>
             <DialogContent className="max-w-3xl!">
                 <DialogHeader>
-                    <DialogTitle>编辑分路</DialogTitle>
+                    <DialogTitle>编辑条件规则</DialogTitle>
                     <div className="text-[11px] text-muted-foreground">
-                        值顺序：字段值 → 运算符 → 显示名；多值用 ; 分隔
+                        每行一条规则，按序匹配、首条命中即走对应出口；比较值留空时用节点左侧
+                        「比较值」槽接入的常量节点值。
                     </div>
                 </DialogHeader>
                 <div className="flex flex-col gap-2 py-2">
-                    {routes.map((r, i) => (
-                        <div key={i} className="flex items-center gap-2">
-                            <Input
-                                className="h-8 w-36 shrink-0 text-xs"
-                                placeholder="字段值"
-                                value={r.rawValues}
-                                onChange={(e) => updateRow(i, 'rawValues', e.target.value)}
-                            />
-                            <select
-                                value={r.operator}
-                                onChange={(e) => updateRow(i, 'operator', e.target.value)}
-                                className="h-8 w-24 shrink-0 appearance-none rounded border border-input bg-background pl-2 pr-6 text-xs nodrag"
-                                style={{
-                                    backgroundImage:
-                                        "url(\"data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23666' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")",
-                                    backgroundRepeat: 'no-repeat',
-                                    backgroundPosition: 'right 6px center',
-                                }}
-                            >
-                                {OPERATORS.map((op) => (
-                                    <option key={op.value || '_eq'} value={op.value}>
-                                        {op.label}
-                                    </option>
-                                ))}
-                            </select>
-                            <span className="shrink-0 text-muted-foreground">→</span>
-                            <Input
-                                className="h-8 flex-1 text-xs"
-                                placeholder="显示名（结果）"
-                                value={r.displayName}
-                                onChange={(e) => updateRow(i, 'displayName', e.target.value)}
-                            />
-                            <button
-                                type="button"
-                                onClick={() => removeRow(i)}
-                                className="shrink-0 rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                            >
-                                <Trash2 className="size-4" />
-                            </button>
+                    {rules.map((r, i) => (
+                        <div key={i} className="flex flex-col gap-1 rounded border border-border p-2">
+                            <div className="flex items-center gap-2">
+                                <span className="w-12 shrink-0 text-[10px] text-muted-foreground">规则名</span>
+                                <Input
+                                    className="h-8 flex-1 text-xs"
+                                    placeholder="规则名（出口名，如 安静达标）"
+                                    value={r.name}
+                                    onChange={(e) => updateRow(i, 'name', e.target.value)}
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => removeRow(i)}
+                                    className="shrink-0 rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                                >
+                                    <Trash2 className="size-4" />
+                                </button>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <Input
+                                    className="h-8 w-40 shrink-0 text-xs"
+                                    placeholder="输入字段名称（如 State）"
+                                    value={r.field}
+                                    onChange={(e) => updateRow(i, 'field', e.target.value)}
+                                />
+                                <select
+                                    value={r.op}
+                                    onChange={(e) => updateRow(i, 'op', e.target.value)}
+                                    className="h-8 w-28 shrink-0 appearance-none rounded border border-input bg-background pl-2 pr-6 text-xs nodrag"
+                                    style={{
+                                        backgroundImage:
+                                            "url(\"data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23666' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")",
+                                        backgroundRepeat: 'no-repeat',
+                                        backgroundPosition: 'right 6px center',
+                                    }}
+                                >
+                                    {OPERATORS.map((op) => (
+                                        <option key={op.value} value={op.value}>
+                                            {op.label}
+                                        </option>
+                                    ))}
+                                </select>
+                                <Input
+                                    className="h-8 flex-1 text-xs"
+                                    placeholder="比较值（留空=接入常量节点）"
+                                    value={r.value}
+                                    onChange={(e) => updateRow(i, 'value', e.target.value)}
+                                />
+                            </div>
+                            {ruleUsesBoundValue(r) && (
+                                <div className="text-[10px] text-muted-foreground/70">
+                                    比较值留空：将使用节点左侧「比较值」槽连入的常量节点值；多候选用 ; 分隔
+                                </div>
+                            )}
                         </div>
                     ))}
                     <Button type="button" variant="outline" size="sm" onClick={addRow} className="mt-1 w-fit">
-                        <Plus className="size-4" /> 添加分路
+                        <Plus className="size-4" /> 添加规则
                     </Button>
                 </div>
                 <DialogFooter>

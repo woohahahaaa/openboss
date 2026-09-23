@@ -59,6 +59,7 @@ const (
 
 type Snapshot struct {
 	State         string `json:"state"`
+	StateColor    string `json:"stateColor"`
 	ReminderCount int    `json:"reminderCount,omitempty"`
 	ReminderLimit int    `json:"reminderLimit,omitempty"`
 }
@@ -104,9 +105,9 @@ func SnapshotFromNode(node *sheet.Node, reminderLimit int) Snapshot {
 		return Snapshot{State: sheet.StateDeleted}
 	}
 	if node.ReminderedCount > 0 && node.State == sheet.StateRunning {
-		return Snapshot{State: "reminding", ReminderCount: node.ReminderedCount, ReminderLimit: reminderLimit}
+		return Snapshot{State: "reminding", StateColor: node.StateColor, ReminderCount: node.ReminderedCount, ReminderLimit: reminderLimit}
 	}
-	return Snapshot{State: node.State}
+	return Snapshot{State: node.State, StateColor: node.StateColor}
 }
 
 type Log struct {

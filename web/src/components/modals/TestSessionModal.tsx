@@ -37,8 +37,18 @@ function sessionActionLabel(action: string): string {
     return `配对的 openboss-EYE ${SESSION_ACTION_LABELS[match[1]] ?? match[1]}`;
 }
 
-function formatTimestamp(ts: number): string {
-    const d = new Date(ts); // epoch milliseconds from the backend entry timestamp.
+// 状态灯取色：读数据里的 stateColor 字段值；无值/未知一律白色兜底。
+const STATUS_LIGHT_COLORS: Record<string, string> = {
+    green: 'oklch(0.72 0.18 145)',
+    orange: 'oklch(0.7 0.18 55)',
+    red: 'oklch(0.66 0.2 25)',
+    gray: 'var(--muted-foreground)',
+};
+function statusLightColor(color: string | undefined): string {
+    return (color && STATUS_LIGHT_COLORS[color]) || '#ffffff';
+}
+
+function formatTimestamp(ts: number): string {    const d = new Date(ts); // epoch milliseconds from the backend entry timestamp.
     const pad = (n: number) => String(n).padStart(2, '0');
     return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}`;
 }
@@ -198,9 +208,6 @@ export function TestSessionPanel({ testLog }: { testLog: SessionTestLog }) {
                                 }))
                                 .reverse()
                                 .map(({ entry: e, changed }) => {
-                                    const statusKey = e.state.startsWith('reminding ')
-                                        ? 'reminding'
-                                        : e.state;
                                     return (
                                         <tr key={e.id} data-origin={e.origin === 'Center' ? 'Center' : 'Session'}>
                                             <td>
@@ -216,7 +223,8 @@ export function TestSessionPanel({ testLog }: { testLog: SessionTestLog }) {
                                             <td>{e.result}</td>
                                             <td>
                                                 <span
-                                                    className={`wg-status-light wg-status-light-${statusKey}`}
+                                                    className="wg-status-light"
+                                                    style={{ background: statusLightColor(e.stateColor) }}
                                                     aria-hidden="true"
                                                 />
                                                 {changed ? `变为：${e.state}` : e.state}

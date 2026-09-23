@@ -232,6 +232,14 @@ export function SessionActivitySheetPage() {
                                             </td>
                                         );
                                     }
+                                    if (col === 'state') {
+                                        return (
+                                            <td key={col} className={cls}>
+                                                <span className="wg-dbg-colorchip" style={{ background: colorChip(String(r.stateColor ?? '')) }} />
+                                                {cell}
+                                            </td>
+                                        );
+                                    }
                                     if (col === 'stateColor') {
                                         const raw = String(v ?? '');
                                         return (

@@ -1,39 +1,68 @@
 package nodelogic
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 )
 
-// 条件分流：按判断字段匹配分路，命中后整包透传。
+type condRule struct {
+	Name  string `json:"name"`
+	Field string `json:"field"`
+	Op    string `json:"op"`
+	Value string `json:"value"`
+}
+
+// 条件判断：结构化规则逐条匹配，首条命中后整包透传（未命中走「其他」口）。
+// 由原「条件分流」升级：判断字段/分路字符串改为逐规则结构化配置，且操作符
+// 右边的比较值支持连一个「常量」节点——规则的比较值留空时用绑定常量。
 //   - @in 数据：上游 JSON（如会话活动表记录）
-//   - @config 判断字段=State：从数据取哪个字段做比较
-//   - @config 分路：值;值=显示名|值=显示名（| 多条、; 多个候选；值可带
-//     前缀运算符：>= <= > < = != 包含 不包含 介于a:b；例 >=300=安静达标）
+//   - @in 比较值：占位输入，连线「常量」节点用（引擎构建期绑定，不走数据包）
+//   - @config 规则=：JSON 数组 [{"name":"安静达标","field":"LastActivityAgo","op":">=","value":""}]，
+//     按序匹配、首条命中即止；value 可多候选（分号分隔），留空 = 用绑定常量；
+//     操作符支持 >= <= > < = != 包含 不包含 为空 非空
 //
-// 输出 JSON：命中的路输出整包数据，其余路为空 / 命中路名
-func 条件分流(数据 map[string]any, 判断字段 string, 分路 string) map[string]any {
-	judgeVal := jsonField(数据, 判断字段)
-	out := map[string]any{"通过值": judgeVal, "命中": "其他"}
-	rules := parseRules(分路)
-	for _, r := range rules {
-		out[r.显示名] = nil
-	}
-	out["其他"] = 数据
-	if strings.TrimSpace(judgeVal) == "" {
+// 输出 JSON：每条规则名 → 命中时整包 / 未命中 nil；其他 → 全部未命中时整包
+func 条件判断(数据 map[string]any, 规则 string, 比较值 string) map[string]any {
+	out := map[string]any{"其他": 数据, "命中": "其他"}
+	var rules []condRule
+	if err := json.Unmarshal([]byte(规则), &rules); err != nil {
 		return out
 	}
 	for _, r := range rules {
-		for _, raw := range r.原始值 {
-			if matchRule(judgeVal, raw) {
-				out[r.显示名] = 数据
-				out["其他"] = nil
-				out["命中"] = r.显示名
-				goto done
+		out[r.Name] = nil
+	}
+	bound := strings.TrimSpace(比较值)
+	for _, r := range rules {
+		judge := jsonField(数据, r.Field)
+		var matched bool
+		switch r.Op {
+		case "为空":
+			matched = strings.TrimSpace(judge) == ""
+		case "非空":
+			matched = strings.TrimSpace(judge) != ""
+		default:
+			rhs := strings.TrimSpace(r.Value)
+			if rhs == "" {
+				rhs = bound
+			}
+			if rhs == "" {
+				continue
+			}
+			for _, raw := range strings.Split(rhs, ";") {
+				if raw = strings.TrimSpace(raw); raw != "" && matchRule(judge, r.Op+raw) {
+					matched = true
+					break
+				}
 			}
 		}
+		if matched {
+			out[r.Name] = 数据
+			out["其他"] = nil
+			out["命中"] = r.Name
+			break
+		}
 	}
-done:
 	return out
 }
 
@@ -99,7 +128,7 @@ func matchRule(judgeVal, raw string) bool {
 			return j >= lo && j <= hi
 		}
 	}
-	// 无运算符前缀：精确匹配（= 作分隔符已在 splitRule 处理）。
+	// 无操作符前缀 = 全等
 	return judgeVal == raw
 }
 
@@ -125,72 +154,6 @@ func parseBetween(rest string) (lo, hi float64, ok bool) {
 		return 0, 0, false
 	}
 	return lo, hi, true
-}
-
-type routeRule struct {
-	原始值 []string
-	显示名 string
-}
-
-// parseRules 解析分路规则。
-// 格式：原始值;原始值=显示名|原始值=显示名
-// 无 = 时原始值即显示名；无 | 时按 ; 分隔每项一条规则（兼容旧格式）。
-// 原始值可带 >=、<=、>、< 数值比较前缀：切分时运算符里的 = 不是分隔符。
-func parseRules(raw string) []routeRule {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return []routeRule{{原始值: []string{"是"}, 显示名: "是"}, {原始值: []string{"否"}, 显示名: "否"}}
-	}
-	var rules []routeRule
-	seen := map[string]bool{}
-	for _, part := range strings.Split(raw, "|") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		var r routeRule
-		rawPart, name := splitRule(part)
-		r.显示名 = strings.TrimSpace(name)
-		r.原始值 = parseList(rawPart)
-		if r.显示名 == "" || seen[r.显示名] {
-			continue
-		}
-		seen[r.显示名] = true
-		rules = append(rules, r)
-	}
-	return rules
-}
-
-// splitRule 把一条规则切成 (原始值, 显示名)。带比较前缀时跳过运算符与
-// 数值再找分隔符，避免 ">=300=安静达标" 的运算符 = 被误当分隔符。
-// 对于 ==、!=、包含 等运算符，= 出现在运算符里时同样不算分隔符。
-func splitRule(part string) (raw, name string) {
-	for _, op := range knownOps {
-		if strings.HasPrefix(part, op.prefix) {
-			rest := part[len(op.prefix):]
-			// 数值 / 字符串参数可能含 =（如 包含a=b=c），只跳过真正属于
-			// 运算符的前缀部分，再找第一个 = 作分隔符。
-			if idx := strings.Index(rest, "="); idx >= 0 {
-				return part[:len(op.prefix)+idx], rest[idx+1:]
-			}
-			return part, ""
-		}
-	}
-	if idx := strings.Index(part, "="); idx >= 0 {
-		return part[:idx], part[idx+1:]
-	}
-	return part, ""
-}
-
-func parseList(raw string) []string {
-	var out []string
-	for _, p := range strings.Split(raw, ";") {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 // jsonField 从 map 里按 key 取字符串值，支持点路径。

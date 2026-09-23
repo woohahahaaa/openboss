@@ -156,6 +156,12 @@ func TestConfigReset_fieldsRestoresNumericKeepsReminder(t *testing.T) {
 	want.ProgressReportText = cfg.ProgressReportText
 	want.AgentMdText = cfg.AgentMdText
 	want.ToolGuideText = cfg.ToolGuideText
+	// 这 4 个已改成画布常量节点驱动（不再是可编辑全局变量）："fields" 重置
+	// 不再触碰它们，保留自定义值。
+	want.QuietDefaultMin = cfg.QuietDefaultMin
+	want.ReminderLimit = cfg.ReminderLimit
+	want.StopGraceMin = cfg.StopGraceMin
+	want.ProgressReportRemindMin = cfg.ProgressReportRemindMin
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("after fields reset = %+v, want defaults with ReminderText %q kept", got, want.ReminderText)
 	}

@@ -10,7 +10,7 @@ import {
     ReactFlow,
     ReactFlowProvider,
     applyNodeChanges,
-    getSmoothStepPath,
+    getBezierPath,
     useReactFlow,
 } from '@xyflow/react';
 import type { Connection, Edge, Node, NodeChange, EdgeProps } from '@xyflow/react';
@@ -47,7 +47,7 @@ const edgeTypes = {
 };
 
 const defaultEdgeOptions = {
-    type: 'smoothstep',
+    type: 'bezier',
     style: { strokeWidth: 1.5 },
 };
 
@@ -64,14 +64,13 @@ export function OverlayDimEdge({
     style,
     markerEnd,
 }: EdgeProps) {
-    const [path] = getSmoothStepPath({
+    const [path] = getBezierPath({
         sourceX,
         sourceY,
         sourcePosition,
         targetX,
         targetY,
         targetPosition,
-        borderRadius: 8,
     });
     const baseStyle = { strokeWidth: 1.5, fill: 'none', stroke: 'var(--border, #b1b1b7)', ...style };
     return (
@@ -126,6 +125,21 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
     >(null);
     const addButtonRef = useRef<HTMLButtonElement | null>(null);
 const edgeSeq = useRef(0);
+
+interface CondRuleShape { name?: string }
+
+// condRuleNames 从条件判断的「规则」JSON 字符串解析出口名列表（未配置 → undefined，
+// 保持无出口把手状态）。
+function condRuleNames(规则?: string): string[] | undefined {
+    if (!规则 || !规则.trim()) return undefined;
+    try {
+        const arr = JSON.parse(规则) as CondRuleShape[];
+        const names = (Array.isArray(arr) ? arr : []).map((r) => (r.name ?? '').trim()).filter(Boolean);
+        return names.length > 0 ? names : undefined;
+    } catch {
+        return undefined;
+    }
+}
     const groupSeq = useRef(0);
     const portSeq = useRef(0);
     // 画布持久化：后端是唯一存储（localStorage 不参与），所有浏览器/机器共享同一份。
@@ -637,18 +651,10 @@ const edgeSeq = useRef(0);
                 const node = (n.data as { node?: ScannedNode }).node;
                 const values = (n.data as { values?: Record<string, string> }).values ?? {};
                 const nextValues = { ...values, [param]: value };
-                // 条件分流：分路配置变化时同步刷新出口把手。
+                // 条件判断：规则配置变化时同步刷新出口把手（每条规则一个出口）。
                 let routeHandles: string[] | undefined;
-                if (node?.name === '条件分流') {
-                    const raw = (nextValues['分路'] ?? '').trim();
-                    routeHandles = raw
-                        ? raw.split('|')
-                              .map((s) => {
-                                  const idx = s.indexOf('=');
-                                  return idx >= 0 ? s.slice(idx + 1).trim() : s.trim();
-                              })
-                              .filter(Boolean)
-                        : undefined;
+                if (node?.name === '条件判断') {
+                    routeHandles = condRuleNames(nextValues['规则']);
                 }
                 return { ...n, data: { ...n.data, values: nextValues, routeHandles } };
             }),
@@ -670,19 +676,7 @@ const edgeSeq = useRef(0);
 
     const makeDefaultData = useCallback(
         (fn: ScannedNode, id: string, values: Record<string, string> = {}): FunctionNodeData & Record<string, unknown> => {
-            let routeHandles: string[] | undefined;
-            if (fn.name === '条件分流') {
-                const raw = (values['分路'] ?? '').trim();
-                routeHandles = raw
-                    ? raw
-                          .split('|')
-                          .map((s) => {
-                              const idx = s.indexOf('=');
-                              return idx >= 0 ? s.slice(idx + 1).trim() : s.trim();
-                          })
-                          .filter(Boolean)
-                    : undefined;
-            }
+            const routeHandles = fn.name === '条件判断' ? condRuleNames(values['规则']) : undefined;
             return {
                 node: fn,
                 values,

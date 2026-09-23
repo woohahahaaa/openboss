@@ -546,6 +546,12 @@ func (p *Poller) evaluateNode(n *sheet.Node) {
 		}
 	}
 
+	// 阈值未填（入表时不再给默认值，由入口3 画布链用常量节点填入）：
+	// 跳过本轮判断，绝不向静默阈值还是空的会话发提醒。
+	if n.QuietSeconds <= 0 {
+		return
+	}
+
 	// Reminder gate from the design: quiet AND not yet capped AND leaf. Hitting
 	// the quiet threshold starts the reminding episode — never an error state.
 	// The "发现 Session 超时无动作" activity record is written by the reminder

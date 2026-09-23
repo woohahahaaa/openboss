@@ -13,21 +13,23 @@ import (
 //     留空字段 = 通配
 //   - @config 写入字段=：要改写的字段，分号可写多列；留空 = 只读查询
 //     @options 写入字段=State|StateColor|LastValidAt|LastActivityAgo|StoppedAt|SickAt|ReminderedCount|LastRemindedAt|LastQueryStatus|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressAnchorAt|ProgressSkipped
-//   - @config 新值=：写入后的值，与写入字段按位置成对；now = 当前时间
+//   - @config 新值=：写入后的值，与写入字段按位置成对；now = 当前时间；
+//     留空 = 用连进来的常量节点值
 //
-// 输出 JSON：sessionID / State / StateColor / 写入字段 / 新值 / 记录
-func 会话活动表(数据 map[string]any, 匹配字段 string, 写入字段 string, 新值 string) map[string]any {
+// 输出 JSON：sessionID / State / statusColor / 写入字段 / 新值 / 记录
+func 会话活动表(数据 map[string]any, 匹配字段 string, 写入字段 string, 新值 string, constBinding string) map[string]any {
 	locate, sessionID := locateFrom(数据, 匹配字段)
 	res := base.EditSheet(base.SheetOption{
-		Sheet:      "会话活动表",
-		SheetID:    "sheet.session_activity",
-		Protects:   []string{"sessionID", "hostID", "创建时间"},
-		KeyField:   "sessionID",
-		KeyValue:   sessionID,
-		Locate:     locate,
-		WriteField: 写入字段,
-		NewValue:   新值,
-		Mode:       "先写后读",
+		Sheet:         "会话活动表",
+		SheetID:       "sheet.session_activity",
+		Protects:      []string{"sessionID", "hostID", "创建时间"},
+		KeyField:      "sessionID",
+		KeyValue:      sessionID,
+		Locate:        locate,
+		WriteField:    写入字段,
+		NewValue:      新值,
+		ConstantValue: constBinding,
+		Mode:          "先写后读",
 	})
 	record, _ := res["记录"].(map[string]any)
 	if record == nil {

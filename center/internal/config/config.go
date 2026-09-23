@@ -396,24 +396,6 @@ type Field struct {
 func Fields() []Field {
 	return []Field{
 		{
-			Key:   "quietDefaultMin",
-			Label: "超时无输出阈值（分钟）",
-			Help:  "Agent 静默这么久开始催",
-			Min:   1,
-			Max:   1440,
-			Get:   func(c Config) int { return c.QuietDefaultMin },
-			Set:   func(c *Config, v int) { c.QuietDefaultMin = v },
-		},
-		{
-			Key:   "reminderLimit",
-			Label: "每会话最大提醒次数",
-			Help:  "催这么多次还没动静就强制停下",
-			Min:   1,
-			Max:   100,
-			Get:   func(c Config) int { return c.ReminderLimit },
-			Set:   func(c *Config, v int) { c.ReminderLimit = v },
-		},
-		{
 			Key:   "reminderFailSickCount",
 			Label: "发送失败连续多少次标记病态",
 			Help:  "连续发不出去就停止提醒",
@@ -448,24 +430,6 @@ func Fields() []Field {
 			Max:   86400,
 			Get:   func(c Config) int { return c.EyeDisplayRetentionSec },
 			Set:   func(c *Config, v int) { c.EyeDisplayRetentionSec = v },
-		},
-		{
-			Key:   "stopGraceMin",
-			Label: "非运行会话保留时长（分钟）",
-			Help:  "停掉的会话保留多久；期间再有活动会复活",
-			Min:   0,
-			Max:   1440,
-			Get:   func(c Config) int { return c.StopGraceMin },
-			Set:   func(c *Config, v int) { c.StopGraceMin = v },
-		},
-		{
-			Key:   "progressReportRemindMin",
-			Label: "进度汇报提醒间隔（分钟）",
-			Help:  "主任务多久没汇报进度就催",
-			Min:   1,
-			Max:   1440,
-			Get:   func(c Config) int { return c.ProgressReportRemindMin },
-			Set:   func(c *Config, v int) { c.ProgressReportRemindMin = v },
 		},
 		{
 			Key:   "agentMdCheckIntervalMin",

@@ -11,7 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import type { FunctionNode, ParamInfo } from '@/lib/topologyTypes';
 import { X } from 'lucide-react';
-import { RouteEditor } from '@/components/node/route-editor';
+import { RuleEditor } from '@/components/node/route-editor';
 
 /** RF 节点数据：承载扫描节点本体 + 配置值 + 操作回调。 */
 export interface FunctionNodeData {
@@ -77,9 +77,9 @@ function ConfigControl({
     const t = param.type.toLowerCase();
     // 未编辑过时，配置控件用注释/默认值作为初始值（开关开合、输入框初始内容）。
     const v = value ?? (param.hasDefault ? param.defaultText : '');
-    // 分路参数 → 专用弹窗编辑器
-    if (param.name === '分路') {
-        return <RouteEditor value={v} onChange={onChange} />;
+    // 条件判断的 规则 参数 → 规则行 + 弹窗编辑器
+    if (param.name === '规则') {
+        return <RuleEditor value={v} onChange={onChange} />;
     }
     // 后端 @options 声明的枚举 → 下拉框（如 操作符 / 动作类型 / 写入字段）。
     if (param.enum && param.enum.length > 0) {
@@ -491,20 +491,20 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                 </div>
                             ))
                         ) : sheetMode === 'read' ? (
-                            sheetRows.length > 0 ? (
-                                sheetRows.map((r) => (
+                            <>
+                                <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
+                                    <PortHandle type="source" id="out" />
+                                    <span className="shrink-0 font-mono">整包记录</span>
+                                    <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">读取值</span>
+                                </div>
+                                {sheetRows.map((r) => (
                                     <div key={`read-${r.field}`} className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                         <PortHandle type="source" id={`out:${r.field || '_'}`} />
                                         <span className="min-w-0 truncate font-mono" title={r.field || '(未选字段)'}>{r.field || '(未选字段)'}</span>
                                         <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">读取值</span>
                                     </div>
-                                ))
-                            ) : (
-                                <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
-                                    <PortHandle type="source" id="out" />
-                                    <span className="shrink-0 font-mono">读取值</span>
-                                </div>
-                            )
+                                ))}
+                            </>
                         ) : sheetMode === 'write' ? (
                             <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                 <PortHandle type="source" id="out" />

@@ -20,6 +20,7 @@ type sessionTestLogEntry struct {
 	Detail    string                     `json:"detail,omitempty"`
 	Result    string                     `json:"result"`
 	State     string                     `json:"state"`
+	StateColor string                    `json:"stateColor,omitempty"`
 	PairedEye map[string]json.RawMessage `json:"pairedEye,omitempty"`
 }
 
@@ -45,8 +46,9 @@ func projectSessionTestLog(entries []activitylog.Entry) []sessionTestLogEntry {
 			Origin:    sessionTestOrigin(entry.Origin),
 			Action:    sessionTestAction(entry.Action),
 			Result:    sessionTestResult(entry.Result),
-			State:     sessionTestState(entry.Snapshot),
-			PairedEye: projectPairedEye(entry.PairedEye),
+			State:      sessionTestState(entry.Snapshot),
+			StateColor: entry.Snapshot.StateColor,
+			PairedEye:  projectPairedEye(entry.PairedEye),
 		})
 	}
 	return projected

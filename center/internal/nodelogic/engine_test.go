@@ -16,17 +16,16 @@ const pollFlow = `{
   "nodes": [
     {"id":"p-timer","type":"function","data":{"node":{"id":"x","name":"定时器"},"values":{"周期秒":"1"}}},
     {"id":"p-read","type":"function","data":{"node":{"id":"x","name":"会话活动表"},"values":{"写入字段":"","新值":""}}},
-    {"id":"p-dispatch","type":"function","data":{"node":{"id":"x","name":"条件分流"},"values":{
-      "判断字段":"State","分路":"running=运行|subsession_running=子运行|stopped;sick;remind_failed;error;deleted;archived=终态"}}},
-    {"id":"p-frozen","type":"function","data":{"node":{"id":"x","name":"条件分流"},"values":{"判断字段":"Frozen","分路":"false=未冻结"}}},
-    {"id":"p-quiet","type":"function","data":{"node":{"id":"x","name":"条件分流"},"values":{"判断字段":"LastActivityAgo","分路":">=300=安静达标"}}},
-    {"id":"p-cooldown","type":"function","data":{"node":{"id":"x","name":"条件分流"},"values":{"判断字段":"距上次提醒秒","分路":">=300=冷却已过"}}},
+    {"id":"p-dispatch","type":"function","data":{"node":{"id":"x","name":"条件判断"},"values":{"规则": "[{\"name\": \"\u8fd0\u884c\", \"field\": \"State\", \"op\": \"=\", \"value\": \"running\"}, {\"name\": \"\u5b50\u8fd0\u884c\", \"field\": \"State\", \"op\": \"=\", \"value\": \"subsession_running\"}, {\"name\": \"\u7ec8\u6001\", \"field\": \"State\", \"op\": \"=\", \"value\": \"stopped;sick;remind_failed;error;deleted;archived\"}]"}}},
+    {"id":"p-frozen","type":"function","data":{"node":{"id":"x","name":"条件判断"},"values":{"规则": "[{\"name\": \"\u672a\u51bb\u7ed3\", \"field\": \"Frozen\", \"op\": \"=\", \"value\": \"false\"}]"}}},
+    {"id":"p-quiet","type":"function","data":{"node":{"id":"x","name":"条件判断"},"values":{"规则": "[{\"name\": \"\u5b89\u9759\u8fbe\u6807\", \"field\": \"LastActivityAgo\", \"op\": \">=\", \"value\": \"300\"}]"}}},
+    {"id":"p-cooldown","type":"function","data":{"node":{"id":"x","name":"条件判断"},"values":{"规则": "[{\"name\": \"\u51b7\u5374\u5df2\u8fc7\", \"field\": \"\u8ddd\u4e0a\u6b21\u63d0\u9192\u79d2\", \"op\": \">=\", \"value\": \"300\"}]"}}},
     {"id":"p-remind","type":"function","data":{"node":{"id":"x","name":"发送提醒"},"values":{"提醒文案":"请汇报当前进度"}}},
-    {"id":"p-remind-result","type":"function","data":{"node":{"id":"x","name":"条件分流"},"values":{"判断字段":"成功","分路":"true=发送成功|false=发送失败"}}},
+    {"id":"p-remind-result","type":"function","data":{"node":{"id":"x","name":"条件判断"},"values":{"规则": "[{\"name\": \"\u53d1\u9001\u6210\u529f\", \"field\": \"\u6210\u529f\", \"op\": \"=\", \"value\": \"true\"}, {\"name\": \"\u53d1\u9001\u5931\u8d25\", \"field\": \"\u6210\u529f\", \"op\": \"=\", \"value\": \"false\"}]"}}},
     {"id":"p-count","type":"function","data":{"node":{"id":"x","name":"会话活动表"},"values":{"写入字段":"ReminderedCount;LastRemindedAt","新值":"+1;now"}}},
-    {"id":"p-limit","type":"function","data":{"node":{"id":"x","name":"条件分流"},"values":{"判断字段":"ReminderedCount","分路":">=10=达上限"}}},
+    {"id":"p-limit","type":"function","data":{"node":{"id":"x","name":"条件判断"},"values":{"规则": "[{\"name\": \"\u8fbe\u4e0a\u9650\", \"field\": \"ReminderedCount\", \"op\": \">=\", \"value\": \"10\"}]"}}},
     {"id":"p-sick","type":"function","data":{"node":{"id":"x","name":"会话活动表"},"values":{"写入字段":"State;SickAt","新值":"sick;now"}}},
-    {"id":"p-evict-gate","type":"function","data":{"node":{"id":"x","name":"条件分流"},"values":{"判断字段":"终态已过秒","分路":">=300=已过宽限"}}},
+    {"id":"p-evict-gate","type":"function","data":{"node":{"id":"x","name":"条件判断"},"values":{"规则": "[{\"name\": \"\u5df2\u8fc7\u5bbd\u9650\", \"field\": \"\u7ec8\u6001\u5df2\u8fc7\u79d2\", \"op\": \">=\", \"value\": \"300\"}]"}}},
     {"id":"p-remove","type":"function","data":{"node":{"id":"x","name":"从会话活动表中删除记录"},"values":{}}}
   ],
   "edges": [
@@ -62,13 +61,9 @@ const testFlow = `{
   "layoutV": 24,
   "nodes": [
     {"id":"n-eye","type":"function","data":{"node":{"id":"x","name":"EYE活动"},"values":{}}},
-    {"id":"n-split","type":"function","data":{"node":{"id":"x","name":"条件分流"},"values":{
-      "判断字段":"eventType",
-      "分路":"user_text_input=用户输入文字|user_command=用户调用非Boss工具|agent_tool_call=Agent调用非Boss工具|agent_text_output=Agent的输出文字|boss_quiet;boss_stop;boss_progress=调用boss工具"}}},
+    {"id":"n-split","type":"function","data":{"node":{"id":"x","name":"条件判断"},"values":{"规则": "[{\"name\": \"\u7528\u6237\u8f93\u5165\u6587\u5b57\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"user_text_input\"}, {\"name\": \"\u7528\u6237\u8c03\u7528\u975eBoss\u5de5\u5177\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"user_command\"}, {\"name\": \"Agent\u8c03\u7528\u975eBoss\u5de5\u5177\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"agent_tool_call\"}, {\"name\": \"Agent\u7684\u8f93\u51fa\u6587\u5b57\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"agent_text_output\"}, {\"name\": \"\u8c03\u7528boss\u5de5\u5177\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"boss_quiet;boss_stop;boss_progress\"}]"}}},
     {"id":"n-read","type":"function","data":{"node":{"id":"x","name":"会话活动表"},"values":{"写入字段":"","新值":""}}},
-    {"id":"n-split1","type":"function","data":{"node":{"id":"x","name":"条件分流"},"values":{
-      "判断字段":"State",
-      "分路":"running;stopped;remind_failed;sick;error;deleted;archived=恢复运行|subsession_running=子运行"}}},
+    {"id":"n-split1","type":"function","data":{"node":{"id":"x","name":"条件判断"},"values":{"规则": "[{\"name\": \"\u6062\u590d\u8fd0\u884c\", \"field\": \"State\", \"op\": \"=\", \"value\": \"running;stopped;remind_failed;sick;error;deleted;archived\"}, {\"name\": \"\u5b50\u8fd0\u884c\", \"field\": \"State\", \"op\": \"=\", \"value\": \"subsession_running\"}]"}}},
     {"id":"n-write-run","type":"function","data":{"node":{"id":"x","name":"会话活动表"},"values":{
       "写入字段":"State;StoppedAt;SickAt;LastValidAt;LastActivityAgo;ReminderedCount;LastQueryStatus",
       "新值":"running;0;0;now;0;0;ok"}}},
@@ -329,12 +324,10 @@ const pollResultFlow = `{
   "nodes": [
     {"id":"q-timer","type":"function","data":{"node":{"id":"x","name":"定时器"},"values":{"周期秒":"30"}}},
     {"id":"q-read","type":"function","data":{"node":{"id":"x","name":"会话活动表"},"values":{"写入字段":"","新值":""}}},
-    {"id":"q-status","type":"function","data":{"node":{"id":"x","name":"条件分流"},"values":{
-      "判断字段":"LastQueryStatus","分路":"ok=正常|error=错误|not_found=未找到|archived=已归档"}}},
+    {"id":"q-status","type":"function","data":{"node":{"id":"x","name":"条件判断"},"values":{"规则": "[{\"name\": \"\u6b63\u5e38\", \"field\": \"LastQueryStatus\", \"op\": \"=\", \"value\": \"ok\"}, {\"name\": \"\u9519\u8bef\", \"field\": \"LastQueryStatus\", \"op\": \"=\", \"value\": \"error\"}, {\"name\": \"\u672a\u627e\u5230\", \"field\": \"LastQueryStatus\", \"op\": \"=\", \"value\": \"not_found\"}, {\"name\": \"\u5df2\u5f52\u6863\", \"field\": \"LastQueryStatus\", \"op\": \"=\", \"value\": \"archived\"}]"}}},
     {"id":"q-streak","type":"function","data":{"node":{"id":"x","name":"会话活动表"},"values":{
       "写入字段":"NotFoundStreak;LastQueryStatus","新值":"+1;not_found"}}},
-    {"id":"q-threshold","type":"function","data":{"node":{"id":"x","name":"条件分流"},"values":{
-      "判断字段":"NotFoundStreak","分路":">=3=达阈值"}}},
+    {"id":"q-threshold","type":"function","data":{"node":{"id":"x","name":"条件判断"},"values":{"规则": "[{\"name\": \"\u8fbe\u9608\u503c\", \"field\": \"NotFoundStreak\", \"op\": \">=\", \"value\": \"3\"}]"}}},
     {"id":"q-delete","type":"function","data":{"node":{"id":"x","name":"从会话活动表中删除记录"},"values":{}}},
     {"id":"q-archived","type":"function","data":{"node":{"id":"x","name":"会话活动表"},"values":{
       "写入字段":"State;LastQueryStatus","新值":"archived;archived"}}}
@@ -392,8 +385,7 @@ const bossFlow = `{
   "layoutV": 26,
   "nodes": [
     {"id":"b-eye","type":"function","data":{"node":{"id":"x","name":"EYE活动"},"values":{}}},
-    {"id":"b-split","type":"function","data":{"node":{"id":"x","name":"条件分流"},"values":{
-      "判断字段":"eventType","分路":"user_text_input=用户输入文字|boss_quiet;boss_stop;boss_progress=调用boss工具"}}},
+    {"id":"b-split","type":"function","data":{"node":{"id":"x","name":"条件判断"},"values":{"规则": "[{\"name\": \"\u7528\u6237\u8f93\u5165\u6587\u5b57\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"user_text_input\"}, {\"name\": \"\u8c03\u7528boss\u5de5\u5177\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"boss_quiet;boss_stop;boss_progress\"}]"}}},
     {"id":"b-boss","type":"function","data":{"node":{"id":"x","name":"调用boss工具"},"values":{}}}
   ],
   "edges": [
@@ -583,14 +575,16 @@ func TestEngineSessionSheetWritesStateColor(t *testing.T) {
 	if n := mustNode(t, sh, "S1"); n.State != sheet.StateSick || n.StateColor != "red" {
 		t.Fatalf("显式写颜色后 State=%v StateColor=%q want sick/red", n.State, n.StateColor)
 	}
-	// 新会话只写 State 不写颜色 → 字段留空（读节点输出会按 State 兜底推导）。
+	// 新会话只写 State 不写颜色 → 颜色字段不动（新建默认 green，节点只写
+	// 它配置了的列；state 由 sheet 兜底同步仍为 green，这里只验证写链不
+	// 顺手改颜色）。
 	sh.EnsureFor("opencode", "S2", nil, 1_000_000)
 	if n, _ := sh.Find("S2"); n != nil {
 		n.HostID = "host-a"
 	}
 	run("State", "sick", "S2")
-	if n := mustNode(t, sh, "S2"); n.StateColor != "" {
-		t.Fatalf("未写颜色时字段应留空，got %q", n.StateColor)
+	if n := mustNode(t, sh, "S2"); n.StateColor != "green" {
+		t.Fatalf("只写 State 时颜色字段应保持创建默认 green，got %q", n.StateColor)
 	}
 }
 

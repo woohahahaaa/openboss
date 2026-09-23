@@ -29,6 +29,28 @@ const (
 	StateArchived          = "archived"
 )
 
+// stateColorFor 把生命周期状态映射为状态颜色字段（StatusColor）的取值，
+// 与画布默认图写节点里约定的一致：green/orange/red/gray。
+func stateColorFor(state string) string {
+	switch state {
+	case StateRunning, StateSubsessionRunning:
+		return "green"
+	case StateStopped, StateRemindFailed:
+		return "orange"
+	case StateSick:
+		return "red"
+	default:
+		return "gray"
+	}
+}
+
+// syncStatusColorLocked 让 StateColor 跟随状态。画布节点显式写入仍是主路径；
+// 这里的兜底保证那些不走画布写节点的状态转换（boss_stop / abort / poll 结果 /
+// error / archived 等）颜色也永远与状态一致。调用方须持有 s.mu。
+func syncStatusColorLocked(n *Node) {
+	n.StateColor = stateColorFor(n.State)
+}
+
 // isFinishedState reports whether a lifecycle state counts as finished garbage
 // for the session purge: everything that is no longer actively running.
 func isFinishedState(state string) bool {
@@ -301,18 +323,15 @@ func (s *Sheet) LookupQuiet(id string) (int, bool) {
 }
 
 // quietFor resolves the initial threshold for a new node. Caller holds s.mu.
+// 静默阈值不再在入表时给默认值：新节点 QuietSeconds=0（空），由入口3 扫表
+// 链发现为空时用画布常量节点填入（仅保留每会话显式覆盖）。
 func (s *Sheet) quietFor(id string) int {
 	if s.lookupQuiet != nil {
 		if q, ok := s.lookupQuiet(id); ok && q > 0 {
 			return q
 		}
 	}
-	if s.defaultQuiet != nil {
-		if q := s.defaultQuiet(); q > 0 {
-			return q
-		}
-	}
-	return 300
+	return 0
 }
 
 // Snapshot returns a deep clone of the forest, safe for the TUI to render
@@ -674,6 +693,7 @@ func (s *Sheet) upsertActiveLocked(agent, hostID, id string, ancestors []string,
 			n.State = StateRunning
 			n.StoppedAt = 0
 			n.SickAt = 0
+			syncStatusColorLocked(n)
 		}
 		return n
 	}
@@ -694,6 +714,7 @@ func (s *Sheet) upsertActiveLocked(agent, hostID, id string, ancestors []string,
 			cur.State = StateRunning
 			cur.StoppedAt = 0
 			cur.SickAt = 0
+			syncStatusColorLocked(cur)
 		}
 		cur.LastValidAt = now
 		cur.LastActivityAgo = 0
@@ -731,6 +752,7 @@ func (s *Sheet) ensureLocked(id string, parent *Node, now int64) *Node {
 		s.roots = append(s.roots, n)
 	}
 	s.index[id] = n
+	syncStatusColorLocked(n)
 	return n
 }
 
@@ -778,6 +800,7 @@ func (s *Sheet) MarkPollResult(id, status string, ok bool, nowSec int64) {
 			n.State = StateRunning
 			n.StoppedAt = 0
 			n.SickAt = 0
+			syncStatusColorLocked(n)
 		}
 		return
 	}
@@ -797,6 +820,7 @@ func (s *Sheet) MarkPollResult(id, status string, ok bool, nowSec int64) {
 	const missingSecondsToDelete = 3
 	if n.NotFoundStreak >= missingPollsToDelete && nowSec-n.NotFoundStreakAt >= missingSecondsToDelete {
 		n.State = StateDeleted
+		syncStatusColorLocked(n)
 	}
 }
 
@@ -807,6 +831,7 @@ func (s *Sheet) MarkPollError(id string, now int64) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok && n.State == StateRunning {
 		n.State = StateError
+		syncStatusColorLocked(n)
 	}
 }
 
@@ -821,6 +846,7 @@ func (s *Sheet) MarkDeleted(id string) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.State = StateDeleted
+		syncStatusColorLocked(n)
 	}
 }
 
@@ -833,6 +859,7 @@ func (s *Sheet) MarkArchived(id string) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.State = StateArchived
+		syncStatusColorLocked(n)
 	}
 }
 
@@ -1112,6 +1139,7 @@ func (s *Sheet) Stop(id string, now int64) {
 		}
 		n.StoppedAt = now
 		n.State = StateStopped
+		syncStatusColorLocked(n)
 	}
 }
 
@@ -1127,6 +1155,7 @@ func (s *Sheet) MarkSick(id string, now int64) {
 		n.StoppedAt = 0
 		n.SickAt = now
 		n.State = StateSick
+		syncStatusColorLocked(n)
 	}
 }
 
@@ -1145,6 +1174,7 @@ func (s *Sheet) MarkRemindFailed(id string, now int64) {
 		n.StoppedAt = now
 		n.SickAt = 0
 		n.State = StateRemindFailed
+		syncStatusColorLocked(n)
 	}
 }
 
@@ -1160,6 +1190,7 @@ func (s *Sheet) Revive(id string) {
 		n.StoppedAt = 0
 		n.SickAt = 0
 		n.State = StateRunning
+		syncStatusColorLocked(n)
 	}
 }
 
@@ -1314,6 +1345,7 @@ type diskNode struct {
 	MissingAt          int64       `json:"missingAt,omitempty"`
 	NotFoundStreak     int         `json:"notFoundStreak,omitempty"`
 	NotFoundStreakAt   int64       `json:"notFoundStreakAt,omitempty"`
+	StateColor         string      `json:"stateColor"`
 	ProgressAnchorAt   int64       `json:"progressAnchorAt,omitempty"`
 	ProgressReportedAt int64       `json:"progressReportedAt,omitempty"`
 	ProgressPercent    *int        `json:"progressPercent,omitempty"`
@@ -1366,7 +1398,40 @@ func (s *Sheet) LoadInto(path string) error {
 	for _, d := range roots {
 		s.roots = append(s.roots, restoreNodeLocked(s, d, nil))
 	}
+	// 历史数据兜底：空 State（曾被空新值写入擦掉）按终止标志推导，空颜色补上。
+	// 已有非空值不覆盖。
+	for _, n := range s.index {
+		if n.State == "" {
+			n.State = deriveStateFromFlags(n)
+		}
+		if n.StateColor == "" {
+			syncStatusColorLocked(n)
+		}
+	}
 	return nil
+}
+
+// deriveStateFromFlags 从终止性时间戳推导缺失的 State：SickAt>0=sick，
+// StoppedAt>0=stopped，MissingAt+archived=archived，MissingAt+not_found=deleted，
+// 否则 running。
+func deriveStateFromFlags(n *Node) string {
+	switch {
+	case n.SickAt > 0:
+		return StateSick
+	case n.StoppedAt > 0:
+		return StateStopped
+	case n.MissingAt > 0:
+		switch n.LastQueryStatus {
+		case "archived":
+			return StateArchived
+		case "not_found":
+			return StateDeleted
+		default:
+			return StateStopped
+		}
+	default:
+		return StateRunning
+	}
 }
 
 func toDiskNode(n *Node) *diskNode {
@@ -1388,6 +1453,7 @@ func toDiskNode(n *Node) *diskNode {
 		MissingAt:          n.MissingAt,
 		NotFoundStreak:     n.NotFoundStreak,
 		NotFoundStreakAt:   n.NotFoundStreakAt,
+		StateColor:         n.StateColor,
 		ProgressAnchorAt:   n.ProgressAnchorAt,
 		ProgressReportedAt: n.ProgressReportedAt,
 		ProgressPercent:    n.ProgressPercent,
@@ -1420,6 +1486,7 @@ func restoreNodeLocked(s *Sheet, d *diskNode, parent *Node) *Node {
 		MissingAt:          d.MissingAt,
 		NotFoundStreak:     d.NotFoundStreak,
 		NotFoundStreakAt:   d.NotFoundStreakAt,
+		StateColor:         d.StateColor,
 		ProgressAnchorAt:   d.ProgressAnchorAt,
 		ProgressReportedAt: d.ProgressReportedAt,
 		ProgressPercent:    d.ProgressPercent,

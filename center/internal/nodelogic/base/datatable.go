@@ -50,7 +50,10 @@ type SheetOption struct {
 	// 非空时优先于 KeyField/KeyValue，条件间 AND；值为空串的键 = 通配。
 	WriteField string   // 要改写的字段名；为空 = 只读查询
 	NewValue   string   // 改写后的新值
-	Mode       string   // 只读 / 先写后读（默认"先写后读"）
+	// ConstantValue 是该节点连入的常量值：新值某项留空时用它（如静默阈值
+	// 由常量节点给出），仍为空则跳过该字段不写。
+	ConstantValue string // 连入的常量节点值
+	Mode          string // 只读 / 先写后读（默认"先写后读"）
 }
 
 // fieldSetters maps the query/write field names (same keys the canvas
@@ -274,6 +277,14 @@ func EditSheet(o SheetOption) map[string]any {
 			}
 			if v == "now" {
 				v = strconv.FormatInt(time.Now().Unix(), 10)
+			}
+			// 空新值：优先用连入的常量节点值（如静默阈值由常量给出）；
+			// 仍为空 = "不写这个字段"，防止用空串擦掉 State 等关键字段。
+			if v == "" {
+				v = strings.TrimSpace(o.ConstantValue)
+				if v == "" {
+					continue
+				}
 			}
 			if setter, ok := fieldSetters[f]; ok && n != nil {
 				locked := false

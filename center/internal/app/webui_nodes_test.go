@@ -17,11 +17,9 @@ func TestNodeEngineGatewayRunsCanvas(t *testing.T) {
 	}
 	flow := `{"layoutV":24,"nodes":[
 		{"id":"eye","type":"function","data":{"node":{"id":"x","name":"EYE活动"},"values":{}}},
-		{"id":"split","type":"function","data":{"node":{"id":"x","name":"条件分流"},"values":{
-			"判断字段":"eventType","分路":"user_text_input=用户输入文字"}}},
+		{"id":"split","type":"function","data":{"node":{"id":"x","name":"条件判断"},"values":{"规则": "[{\"name\": \"用户输入文字\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"user_text_input\"}]"}}},
 		{"id":"read","type":"function","data":{"node":{"id":"x","name":"会话活动表"},"values":{}}},
-		{"id":"split1","type":"function","data":{"node":{"id":"x","name":"条件分流"},"values":{
-			"判断字段":"State","分路":"running;stopped;remind_failed;sick;error;deleted;archived=恢复运行|subsession_running=子运行"}}},
+		{"id":"split1","type":"function","data":{"node":{"id":"x","name":"条件判断"},"values":{"规则": "[{\"name\": \"恢复运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"running;stopped;remind_failed;sick;error;deleted;archived\"}, {\"name\": \"子运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"subsession_running\"}]"}}},
 		{"id":"write","type":"function","data":{"node":{"id":"x","name":"会话活动表"},"values":{
 			"写入字段":"State;StoppedAt;SickAt;LastValidAt;LastActivityAgo;ReminderedCount;LastQueryStatus",
 			"新值":"running;0;0;now;0;0;ok"}}}],
@@ -70,8 +68,7 @@ func TestNodeEngineGatewayHotReload(t *testing.T) {
 	mkFlow := func(routeValue string) []byte {
 		return []byte(`{"layoutV":24,"nodes":[
 		{"id":"eye","type":"function","data":{"node":{"id":"x","name":"EYE活动"},"values":{}}},
-		{"id":"split","type":"function","data":{"node":{"id":"x","name":"条件分流"},"values":{
-			"判断字段":"eventType","分路":"user_text_input=` + routeValue + `"}}},
+		{"id":"split","type":"function","data":{"node":{"id":"x","name":"条件判断"},"values":{"规则": "[{\"name\": \"` + routeValue + `\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"user_text_input\"}]"}}},
 		{"id":"noop","type":"function","data":{"node":{"id":"x","name":"EYE活动"},"values":{}}}],
 		"edges":[
 		{"id":"e1","source":"eye","target":"split","sourceHandle":"out","targetHandle":"in:数据"},
