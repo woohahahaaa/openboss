@@ -7,8 +7,7 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
 )
 
-// 调用boss工具：把上游传入的 boss 命令（boss_quiet / boss_stop / boss_progress）
-// 原样转给 Center 的真实处理（app 装配的 Runtime.Boss），传入什么命令就执行什么。
+// 调用boss工具：执行上游传入的 boss 命令。
 // - @in 数据：上游整包 JSON（取其中的 sessionID 定位会话，eventType 标识命令）
 //
 // 输出 JSON：动作 / sessionID / 成功 / 详情
@@ -39,7 +38,7 @@ func 调用boss工具(数据 map[string]any) map[string]any {
 	}
 }
 
-// 发送提醒：给会话发送一条提醒（真实路径 = 配对 eye 发送 + 活动日志记录）。
+// 发送提醒：给会话发送一条提醒。
 // - @in 数据：上游整包 JSON（取其中的 sessionID 定位会话）
 //   - @config 提醒文案=请汇报当前进度：提醒正文
 //
@@ -67,11 +66,9 @@ func 发送提醒(数据 map[string]any, 提醒文案 string) map[string]any {
 	}
 }
 
-// 从会话活动表中删除记录：按匹配字段（默认 sessionID;agent;host）把
-// 整条记录从会话活动表删除（真实 Remove）。
+// 从会话活动表中删除记录：按匹配字段删整条记录。
 // - @in 数据：上游整包 JSON（含匹配字段对应的键）
-//   - @config 匹配字段=sessionID;agent;host：定位记录的字段名，分号分隔
-//     多个则 AND 全等匹配；留空字段 = 通配
+//   - @config 匹配字段=sessionID;agent;host：定位字段，分号分隔多键 AND 全等，空 = 通配
 //
 // 输出 JSON：动作 / sessionID / 成功 / 详情
 func 从会话活动表中删除记录(数据 map[string]any, 匹配字段 string) map[string]any {

@@ -6,16 +6,13 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
 )
 
-// Session Activity Sheet 按整包数据里的匹配字段定位记录、可读可写。
+// Session Activity Sheet：读写记录。
 // @name Session Activity Sheet
 // - @in 数据：上游整包 JSON（含匹配字段对应的键）
-//   - @config 匹配字段=sessionID;agent;host：定位记录的字段名，分号分隔
-//     多个则 AND 全等匹配（值从数据包取，agent/host 兼容 agentID/hostID 拼法）；
-//     留空字段 = 通配
+//   - @config 匹配字段=sessionID;agent;host：定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法），空 = 通配
 //   - @config 写入字段=：要改写的字段，分号可写多列；留空 = 只读查询
 //     @options 写入字段=State|StateColor|LastValidAt|LastActivityAgo|StoppedAt|SickAt|ReminderedCount|LastRemindedAt|LastQueryStatus|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressAnchorAt|ProgressSkipped
-//   - @config 新值=：写入后的值，与写入字段按位置成对；now = 当前时间；
-//     留空 = 用「常量值」输入口连入的值
+//   - @config 新值=：写入后的值，与写入字段按位置成对；now = 当前时间；留空 = 用「常量值」输入口连入的值
 //
 // 输出 JSON：sessionID / State / statusColor / 写入字段 / 新值 / 记录
 func SessionActivitySheet(数据 map[string]any, 匹配字段 string, 写入字段 string, 新值 string, 常量值 string) map[string]any {

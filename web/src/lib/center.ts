@@ -10,7 +10,7 @@ interface UseCenterStateResult {
 }
 
 /**
- * Per-session snapshot of `lastActivityAgo` captured at the moment the user
+ * Per-session snapshot of `lastWorkingAgo` captured at the moment the user
  * disabled global monitoring, plus the unix-seconds stamp when capture began.
  * Sessions that appear after the freeze are appended to `ages` at their
  * first-seen value, so the freeze always covers the visible tree.
@@ -73,7 +73,7 @@ export function useCenterState(intervalMs = 1000): UseCenterStateResult {
 }
 
 /**
- * Like `useCenterState`, but freezes each session's `lastActivityAgo` to the
+ * Like `useCenterState`, but freezes each session's `lastWorkingAgo` to the
  * value it had at the moment global monitoring was disabled. Also exposes
  * `freezeAtSecs` so consumers that compute wall-clock deltas (e.g. `metaLine`
  * using `lastRemindedAt`) can use the same frozen timestamp.
@@ -100,7 +100,7 @@ export function useFrozenCenterState(): UseCenterStateResult & { freezeAtSecs: n
             const walk = (nodes?: SheetNode[]) => {
                 for (const n of nodes ?? []) {
                     if (!ages.has(n.sessionID)) {
-                        ages.set(n.sessionID, n.lastActivityAgo);
+                        ages.set(n.sessionID, n.lastWorkingAgo);
                         added = true;
                     }
                     walk(n.children);
@@ -134,12 +134,12 @@ function applyFreeze(state: CenterState, ages: Map<string, number>): CenterState
         const out = nodes.map((n) => {
             const children = replace(n.children);
             const frozen = ages.get(n.sessionID);
-            const usesFrozen = frozen !== undefined && frozen !== n.lastActivityAgo;
+            const usesFrozen = frozen !== undefined && frozen !== n.lastWorkingAgo;
             if (!usesFrozen && children === n.children) return n;
             changed = true;
             return {
                 ...n,
-                lastActivityAgo: usesFrozen ? (frozen as number) : n.lastActivityAgo,
+                lastWorkingAgo: usesFrozen ? (frozen as number) : n.lastWorkingAgo,
                 ...(children === n.children ? null : { children }),
             };
         });
@@ -172,7 +172,7 @@ function notifyQuietThresholds(state: CenterState, triggered: Set<string>): void
 
 function walkSnapshot(nodes: SheetNode[] | undefined, triggered: Set<string>): void {
     for (const node of nodes ?? []) {
-        const overdue = node.state === 'running' && node.quietSeconds > 0 && node.lastActivityAgo >= node.quietSeconds;
+        const overdue = node.state === 'running' && node.quietSeconds > 0 && node.lastWorkingAgo >= node.quietSeconds;
         if (overdue) {
             if (!triggered.has(node.sessionID)) {
                 triggered.add(node.sessionID);

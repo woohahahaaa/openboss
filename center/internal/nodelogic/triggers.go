@@ -11,7 +11,7 @@ import (
 // detail, status}}；定时链路见 intern/poller 的周期驱动。现阶段不接真实
 // 数据源（未迁移），函数体只保证接口形状，时间戳是真实时间。
 
-// 定时器 按周期触发轮询流程。
+// 定时器：按周期触发轮询流程。
 // - @config 周期秒=30：两次触发之间的间隔秒数
 // 输出 JSON：触发序号 / 时间戳
 func 定时器(周期秒 int) map[string]any {
@@ -27,7 +27,7 @@ func 定时器(周期秒 int) map[string]any {
 
 var timerSeq atomic.Int64
 
-// EYE活动 Agent 插件侧消息入口。
+// EYE活动：Agent 插件侧消息入口。
 func EYE活动() map[string]any {
 	return map[string]any{
 		"time":        time.Now().Unix(),

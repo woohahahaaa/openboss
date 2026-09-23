@@ -2,7 +2,7 @@ package nodelogic
 
 import "strings"
 
-// 提取字段 从 JSON 取指定字段值。
+// 提取字段：从 JSON 取指定字段值。
 // - @in 数据：上游输出的整包 JSON（如 EYE 活动的整包消息）
 //   - @config 字段=事件类型：要提取的字段，支持点路径
 //   - @config 默认值=：字段不存在时使用的值

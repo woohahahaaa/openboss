@@ -7,7 +7,7 @@ import { fetchMonitorState, setMonitorEnabled as setMonitorEnabledApi } from './
  *
  * The "global monitoring" toggle in SettingsModal gates Center's quiet-window
  * machinery (poll cycle + reminders). The rest of the UI reads this so it can
- * react — e.g. `useFrozenCenterState` freezes the per-session `lastActivityAgo`
+ * react — e.g. `useFrozenCenterState` freezes the per-session `lastWorkingAgo`
  * display while monitoring is off, matching the button's "关闭后 Center 停止
  * 静默监控；连接、表格、手动测试不受影响" promise.
  *

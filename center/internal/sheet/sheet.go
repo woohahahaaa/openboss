@@ -83,7 +83,7 @@ type Node struct {
 	SessionID string `json:"sessionID" group:"基础信息" desc:"会话唯一标识" kind:"tree"`
 	// Agent is the agent software name (e.g. "opencode", "openclaw") whose
 	// eye reported this session's activity.
-	Agent string `json:"agent" group:"基础信息" desc:"上报该会话的 agent（opencode/openclaw 等）" kind:"agent"`
+	Agent string `json:"agentName" group:"基础信息" desc:"上报该会话的 agent（opencode/openclaw 等）" kind:"agent"`
 	// HostID is the host the reporting eye registered from (the eye's
 	// register HostID). Stamped on the node (and its ancestors) at creation
 	// time from the first report; a session keeps its first host unless the
@@ -101,9 +101,9 @@ type Node struct {
 	// QuietSeconds is the idle threshold after which a reminder is due.
 	QuietSeconds int `json:"quietSeconds" group:"活动与静默" desc:"安静多久后触发提醒（秒）" kind:"num"`
 	// LastActivityAgo is the seconds elapsed since the last observed activity.
-	LastActivityAgo int `json:"lastActivityAgo" group:"活动与静默" desc:"距上次活动过去的秒数" kind:"num"`
+	LastActivityAgo int `json:"lastWorkingAgo" group:"活动与静默" desc:"距上次活动过去的秒数" kind:"num"`
 	// LastValidAt is the unix-seconds timestamp of the last confirmed activity.
-	LastValidAt int64 `json:"lastValidAt" group:"活动与静默" desc:"最后一次确认活动的时刻" kind:"epoch"`
+	LastValidAt int64 `json:"lastWorkingAt" group:"活动与静默" desc:"最后一次确认活动的时刻" kind:"epoch"`
 	// ReminderedCount is how many reminders have been sent for this session.
 	ReminderedCount int `json:"reminderedCount" group:"提醒" desc:"已发送的提醒次数" kind:"num"`
 	// RemindFailedCount is how many reminder sends have failed for this session.

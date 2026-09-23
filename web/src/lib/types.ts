@@ -17,11 +17,11 @@ export interface SheetNode {
     sessionName?: string;
     model?: string;
     quietSeconds: number;
-    lastActivityAgo: number;
+    lastWorkingAgo: number;
     reminderedCount: number;
     queryFailureCount: number;
     state: NodeState;
-    lastValidAt: number;
+    lastWorkingAt: number;
     lastQueryStatus?: string;
     /** Unix seconds of the last reminder send; the idle display restarts from it. */
     lastRemindedAt?: number;
@@ -320,7 +320,7 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
         // visible so the terminal state reads "remind exhausted 10/10".
         status = `remind exhausted ${n.reminderedCount}/${reminderLimit}`;
     }
-    let idleSecs = n.lastActivityAgo;
+    let idleSecs = n.lastWorkingAgo;
     if (n.state === 'running' && n.lastRemindedAt) {
         const now = nowSecs ?? Math.floor(Date.now() / 1000);
         // min 等价于从最近的锚点（活动或上次提醒）算起；max 会把陈旧的
