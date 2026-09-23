@@ -26,12 +26,13 @@ const (
 	// DefaultReminderLimit is the internal per-session reminder cap when no
 	// other source provides one (no longer a configurable global).
 	DefaultReminderLimit = 10
-	// DefaultReminderFailSickCount is how many consecutive reminder-send
-	// failures (spaced 10 seconds apart) put the session into the
-	// failed-in-reminding state (a stopped substate: exempt from reminders,
-	// evicted after the stop grace period, revived by a new user message).
-	// Failed sessions stop the reminder loop and are no longer counted as a
-	// live child by their parent.
+	// DefaultReminderFailSickCount is the internal threshold for how many
+	// consecutive reminder-send failures (spaced 10 seconds apart) put the
+	// session into the failed-in-reminding state (a stopped substate: exempt
+	// from reminders, evicted after the stop grace period, revived by a new
+	// user message). Failed sessions stop the reminder loop and are no
+	// longer counted as a live child by their parent (no longer a
+	// configurable global).
 	DefaultReminderFailSickCount = 3
 	// DefaultPollIntervalSec is the internal fallback seconds between two
 	// poll cycles when no node-provided interval is available (no longer a
@@ -47,8 +48,9 @@ const (
 	// DefaultEyeDisplayRetentionSec is how long a disconnected eye remains
 	// visible in the display.
 	DefaultEyeDisplayRetentionSec = 60
-	// DefaultAgentMdCheckIntervalMin is how often Center asks connected eyes
-	// to verify their AGENTS.md fingerprint block (set-agentMd monitoring).
+	// DefaultAgentMdCheckIntervalMin is the internal cadence for how often
+	// Center asks connected eyes to verify their AGENTS.md fingerprint block
+	// (set-agentMd monitoring) (no longer a configurable global).
 	DefaultAgentMdCheckIntervalMin = 30
 	// DefaultPort is the preferred WebSocket listen port.
 	DefaultPort = 18799
@@ -64,10 +66,6 @@ type Config struct {
 	// without an override. Stored as minutes so the user input and the value
 	// on disk match; the poller compares against a per-second counter.
 	QuietDefaultMin int `json:"quietDefaultMin"`
-	// ReminderFailSickCount is how many consecutive reminder-send failures
-	// (spaced 10 seconds apart) put the session into the failed-in-reminding
-	// state. 0 uses the default.
-	ReminderFailSickCount int `json:"reminderFailSickCount"`
 	// StopGraceMin is how long any non-running session (stopped, missing,
 	// archived) stays on the sheet before eviction, unless new activity
 	// revives it. Stored as minutes to match the user-facing unit.
@@ -90,9 +88,6 @@ type Config struct {
 	// Center deploys it next to each installed plugin (tool-guide.md) at
 	// install time; the plugins read it at startup for their tool description.
 	ToolGuideText string `json:"toolGuideText"`
-	// AgentMdCheckIntervalMin is how often Center asks connected eyes to
-	// verify their AGENTS.md fingerprint block.
-	AgentMdCheckIntervalMin int `json:"agentMdCheckIntervalMin"`
 	// SessionEyePairTimeoutSec is the timeout for a session's paired eye.
 	SessionEyePairTimeoutSec int `json:"sessionEyePairTimeoutSec"`
 	// EyeDisplayRetentionSec is how long a disconnected eye remains visible.
@@ -115,7 +110,6 @@ type Config struct {
 // the /api/config/reset endpoint (or delete ~/.openboss/config.json).
 type Overrides struct {
 	QuietDefaultMin          int             `json:"quietDefaultMin,omitempty"`
-	ReminderFailSickCount    int             `json:"reminderFailSickCount,omitempty"`
 	StopGraceMin             int             `json:"stopGraceMin,omitempty"`
 	Port                     int             `json:"port,omitempty"`
 	ReminderText             string          `json:"reminderText,omitempty"`
@@ -123,7 +117,6 @@ type Overrides struct {
 	ProgressReportRemindMin  int             `json:"progressReportRemindMin,omitempty"`
 	AgentMdText              string          `json:"agentMdText,omitempty"`
 	ToolGuideText            string          `json:"toolGuideText,omitempty"`
-	AgentMdCheckIntervalMin  int             `json:"agentMdCheckIntervalMin,omitempty"`
 	SessionEyePairTimeoutSec int             `json:"sessionEyePairTimeoutSec,omitempty"`
 	EyeDisplayRetentionSec   int             `json:"eyeDisplayRetentionSec,omitempty"`
 	PairingEnabled           map[string]bool `json:"pairingEnabled,omitempty"`
@@ -148,7 +141,6 @@ func DefaultsFrom(stateDir string) (Config, error) {
 	bodies := loadAutoPrompt(stateDir)
 	return Config{
 		QuietDefaultMin:          DefaultQuietMin,
-		ReminderFailSickCount:    DefaultReminderFailSickCount,
 		StopGraceMin:             DefaultStopGraceMin,
 		Port:                     DefaultPort,
 		ReminderText:             bodies["ReminderText"],
@@ -156,7 +148,6 @@ func DefaultsFrom(stateDir string) (Config, error) {
 		ProgressReportRemindMin:  DefaultProgressReportRemindMin,
 		AgentMdText:              bodies["AgentMdText"],
 		ToolGuideText:            bodies["ToolGuideText"],
-		AgentMdCheckIntervalMin:  DefaultAgentMdCheckIntervalMin,
 		SessionEyePairTimeoutSec: DefaultSessionEyePairTimeoutSec,
 		EyeDisplayRetentionSec:   DefaultEyeDisplayRetentionSec,
 	}, nil
@@ -221,9 +212,6 @@ func applyOverrides(o Overrides) (Config, error) {
 	if o.QuietDefaultMin != 0 {
 		c.QuietDefaultMin = o.QuietDefaultMin
 	}
-	if o.ReminderFailSickCount != 0 {
-		c.ReminderFailSickCount = o.ReminderFailSickCount
-	}
 	if o.StopGraceMin != 0 {
 		c.StopGraceMin = o.StopGraceMin
 	}
@@ -244,9 +232,6 @@ func applyOverrides(o Overrides) (Config, error) {
 	}
 	if o.ToolGuideText != "" {
 		c.ToolGuideText = o.ToolGuideText
-	}
-	if o.AgentMdCheckIntervalMin != 0 {
-		c.AgentMdCheckIntervalMin = o.AgentMdCheckIntervalMin
 	}
 	if o.SessionEyePairTimeoutSec != 0 {
 		c.SessionEyePairTimeoutSec = o.SessionEyePairTimeoutSec
@@ -323,9 +308,6 @@ func overridesOf(c Config) (Overrides, error) {
 	if c.QuietDefaultMin != d.QuietDefaultMin {
 		o.QuietDefaultMin = c.QuietDefaultMin
 	}
-	if c.ReminderFailSickCount != d.ReminderFailSickCount {
-		o.ReminderFailSickCount = c.ReminderFailSickCount
-	}
 	if c.StopGraceMin != d.StopGraceMin {
 		o.StopGraceMin = c.StopGraceMin
 	}
@@ -346,9 +328,6 @@ func overridesOf(c Config) (Overrides, error) {
 	}
 	if c.ToolGuideText != d.ToolGuideText {
 		o.ToolGuideText = c.ToolGuideText
-	}
-	if c.AgentMdCheckIntervalMin != d.AgentMdCheckIntervalMin {
-		o.AgentMdCheckIntervalMin = c.AgentMdCheckIntervalMin
 	}
 	if c.SessionEyePairTimeoutSec != d.SessionEyePairTimeoutSec {
 		o.SessionEyePairTimeoutSec = c.SessionEyePairTimeoutSec
@@ -377,15 +356,6 @@ type Field struct {
 func Fields() []Field {
 	return []Field{
 		{
-			Key:   "reminderFailSickCount",
-			Label: "发送失败连续多少次标记病态",
-			Help:  "连续发不出去就停止提醒",
-			Min:   1,
-			Max:   20,
-			Get:   func(c Config) int { return c.ReminderFailSickCount },
-			Set:   func(c *Config, v int) { c.ReminderFailSickCount = v },
-		},
-		{
 			Key:   "sessionEyePairTimeoutSec",
 			Label: "Session 专属 Eye 配对超时（秒）",
 			Help:  "Eye 配对超时；超过就视为未接上",
@@ -402,15 +372,6 @@ func Fields() []Field {
 			Max:   86400,
 			Get:   func(c Config) int { return c.EyeDisplayRetentionSec },
 			Set:   func(c *Config, v int) { c.EyeDisplayRetentionSec = v },
-		},
-		{
-			Key:   "agentMdCheckIntervalMin",
-			Label: "Agent 认知提示语检查间隔（分钟）",
-			Help:  "Agent 认知提示语的检查间隔",
-			Min:   1,
-			Max:   1440,
-			Get:   func(c Config) int { return c.AgentMdCheckIntervalMin },
-			Set:   func(c *Config, v int) { c.AgentMdCheckIntervalMin = v },
 		},
 		{
 			Key:   "port",

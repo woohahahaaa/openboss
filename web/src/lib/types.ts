@@ -3,6 +3,15 @@
 
 export type NodeState = 'running' | 'stopped' | 'sick' | 'remind_failed' | 'error' | 'deleted' | 'subsession_running' | 'archived';
 
+/** One raw sheet field with its display group, remark and render kind (from
+ *  Center, generated from the sheet.Node struct tags). */
+export interface SheetFieldMeta {
+    key: string;
+    group: string;
+    desc: string;
+    kind: string;
+}
+
 export interface SheetNode {
     sessionID: string;
     sessionName?: string;
@@ -190,6 +199,9 @@ export interface CenterState {
      *  unified `boss` tool) — drives the prompt-editor boss-tool tag without a
      *  hardcoded list, so a plugin-side tool rename propagates here. */
     bossTools?: string[];
+    /** Sheet node field metadata from Center: group (column order) + remark
+     *  (header tooltip) for every field of the raw session activity sheet. */
+    sheetFields?: SheetFieldMeta[];
 }
 
 // --- Derived UI model -------------------------------------------------------

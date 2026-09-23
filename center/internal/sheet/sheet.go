@@ -10,6 +10,8 @@ package sheet
 import (
 	"encoding/json"
 	"os"
+	"reflect"
+	"strings"
 	"sync"
 	"time"
 )
@@ -78,113 +80,146 @@ type QuietLookup interface {
 // Node is one session in the activity sheet.
 type Node struct {
 	// SessionID is the OpenCode session identifier; unique across the sheet.
-	SessionID string `json:"sessionID"`
+	SessionID string `json:"sessionID" group:"基础信息" desc:"会话唯一标识" kind:"tree"`
 	// Agent is the agent software name (e.g. "opencode", "openclaw") whose
 	// eye reported this session's activity.
-	Agent string `json:"agent"`
+	Agent string `json:"agent" group:"基础信息" desc:"上报该会话的 agent（opencode/openclaw 等）" kind:"agent"`
 	// HostID is the host the reporting eye registered from (the eye's
 	// register HostID). Stamped on the node (and its ancestors) at creation
 	// time from the first report; a session keeps its first host unless the
 	// reporting eye's host changes the next time it is (re)created empty.
 	// Empty for nodes created by callers that never learned a host.
-	HostID string `json:"hostID"`
+	HostID string `json:"hostID" group:"基础信息" desc:"上报 eye 所在主机标识" kind:"text"`
 	// SessionName is the human-readable session title, when known.
-	SessionName string `json:"sessionName"`
+	SessionName string `json:"sessionName" group:"基础信息" desc:"会话标题" kind:"text"`
 	// Model is the model ID (providerID/modelID) used by the session, when known.
-	Model string `json:"model"`
+	Model string `json:"model" group:"基础信息" desc:"会话使用的模型" kind:"text"`
 	// Project is the agent-reported project/workspace identity for this
 	// session (opencode directory, workbuddy project name, etc). "-1" (or
 	// empty) means the agent has no project concept for this session.
-	Project string `json:"project"`
+	Project string `json:"project" group:"基础信息" desc:"会话所属工作区/项目" kind:"text"`
 	// QuietSeconds is the idle threshold after which a reminder is due.
-	QuietSeconds int `json:"quietSeconds"`
+	QuietSeconds int `json:"quietSeconds" group:"活动与静默" desc:"安静多久后触发提醒（秒）" kind:"num"`
 	// LastActivityAgo is the seconds elapsed since the last observed activity.
-	LastActivityAgo int `json:"lastActivityAgo"`
+	LastActivityAgo int `json:"lastActivityAgo" group:"活动与静默" desc:"距上次活动过去的秒数" kind:"num"`
+	// LastValidAt is the unix-seconds timestamp of the last confirmed activity.
+	LastValidAt int64 `json:"lastValidAt" group:"活动与静默" desc:"最后一次确认活动的时刻" kind:"epoch"`
 	// ReminderedCount is how many reminders have been sent for this session.
-	ReminderedCount int `json:"reminderedCount"`
+	ReminderedCount int `json:"reminderedCount" group:"提醒" desc:"已发送的提醒次数" kind:"num"`
 	// RemindFailedCount is how many reminder sends have failed for this session.
-	RemindFailedCount int `json:"remindFailedCount"`
+	RemindFailedCount int `json:"remindFailedCount" group:"提醒" desc:"提醒发送失败的次数" kind:"num"`
 	// LastRemindedAt is the unix-seconds timestamp of the last successful
 	// reminder send. Cooldown for the reminder gate: a session is not
 	// re-enqueued until a full quiet window has elapsed since the last
 	// reminder, so a session that stays quiet is not reminded on every poll.
-	LastRemindedAt int64 `json:"lastRemindedAt"`
-	// LastQueryStatus is the outcome of the most recent poll ("ok", "error", ...).
-	LastQueryStatus string `json:"lastQueryStatus"`
-	// NotFoundStreak is the number of consecutive poll cycles that returned
-	// not_found / no-session. Resets to 0 on any successful poll. Used to
-	// debounce a single bad query before declaring a session deleted.
-	NotFoundStreak int `json:"notFoundStreak"`
-	// NotFoundStreakAt is the unix-seconds timestamp of the first poll in
-	// the current not_found streak (0 when streak is empty). Combined with
-	// NotFoundStreak to require both count AND elapsed time before deletion.
-	NotFoundStreakAt int64 `json:"notFoundStreakAt"`
+	LastRemindedAt int64 `json:"lastRemindedAt" group:"提醒" desc:"上次提醒发送的时刻" kind:"epoch"`
 	// State is Center's authoritative lifecycle state.
-	State string `json:"state"`
+	State string `json:"state" group:"生命周期" desc:"生命周期状态（running/stopped/sick/deleted/archived 等）" kind:"state"`
 	// StateColor is the display color of the state dot, as an independent
 	// editable field. The canvas node flow writes it explicitly; the web
 	// session sheet renders it as the state dot, falling back to deriving a
 	// color from State when it is empty. JSON key keeps the Chinese name the
 	// canvas / web use ("StateColor").
-	StateColor string `json:"stateColor"`
-	// LastValidAt is the unix-seconds timestamp of the last confirmed activity.
-	LastValidAt int64 `json:"lastValidAt"`
+	StateColor string `json:"stateColor" group:"生命周期" desc:"状态圆点颜色" kind:"color"`
 	// StoppedAt is the unix-seconds timestamp when the session was stopped via
 	// boss_stop; 0 means not stopped. While stopped the node is exempt from
 	// reminders and is removed after the stop grace period unless new
 	// activity revives it. Also set by MarkRemindFailed, whose
 	// failed-in-reminding state is a stopped substate: same lifecycle
 	// semantics, different label.
-	StoppedAt int64 `json:"stoppedAt"`
+	StoppedAt int64 `json:"stoppedAt" group:"生命周期" desc:"进入 stopped 的时刻" kind:"epoch"`
 	// SickAt is the unix-seconds timestamp when the reminder cap was reached.
 	// Sick nodes share stopped lifecycle semantics but remain visible as an
 	// abnormal-stop reason.
-	SickAt int64 `json:"sickAt"`
+	SickAt int64 `json:"sickAt" group:"生命周期" desc:"进入 sick（提醒用尽）的时刻" kind:"epoch"`
 	// MissingAt is the unix-seconds timestamp when the session first stopped
 	// being found by the poller ("not_found"/"archived"); 0 means currently
 	// reachable. Missing sessions stay on the sheet for the same grace period
 	// as stopped ones before eviction, and are revived by a successful poll.
-	MissingAt int64 `json:"missingAt"`
-	// ProgressAnchorAt is the reminder-clock anchor for progress tracking: the
-	// unix-seconds moment the 10-minute countdown is measured from. It is set
-	// when the session enters the sheet, refreshed on every boss_progress
-	// report (real or skip opt-out) and on every progress-reminder send
-	// decision, and drives the periodic "report progress" prompt.
-	ProgressAnchorAt int64 `json:"progressAnchorAt"`
-	// ProgressReportedAt is the unix-seconds timestamp of the last REAL
-	// progress report (boss_progress with at least one numeric value). It
-	// controls the progress-bar display and is the start point of the
-	// on-screen countdown; a session that only ever sent skip reports keeps
-	// it zero and shows no progress segment.
-	ProgressReportedAt int64 `json:"progressReportedAt"`
-	// ProgressPercent is the agent's own estimate of completion (0..100),
-	// nil when the agent did not supply it on the latest report (either a
-	// skip, or a time-only report that gave only remainingSeconds).
-	ProgressPercent *int `json:"progressPercent"`
-	// RemainingSeconds is the agent's own estimate of remaining time, nil
-	// when the agent did not supply it on the latest report (either a skip,
-	// or a percent-only report that gave only progressPercent).
-	RemainingSeconds *int64 `json:"remainingSeconds"`
-	// ProgressSkipped is true when the agent omitted both fields on the
-	// latest report (a quick/simple project): the progress segment is hidden,
-	// but the reminder clock still restarts from that report.
-	ProgressSkipped bool `json:"progressSkipped"`
-	// ProgressPaused is true between a progress-reminder send and the agent's
-	// next report: the on-screen progress growth and countdown freeze, the
-	// segment goes 50% transparent and shows "倒计时查询中" until the agent
-	// reports again (real or skip).
-	ProgressPaused bool `json:"progressPaused"`
-	// Parent is the owning node; nil for roots. Transient, never serialised.
-	Parent *Node `json:"-"`
-	// Children are the sub-sessions spawned by this session.
-	Children []*Node `json:"children"`
-
+	MissingAt int64 `json:"missingAt" group:"生命周期" desc:"轮询首次找不到会话的时刻" kind:"epoch"`
 	// Frozen marks a parent whose own clock is suspended: it has at least one
 	// child still in Normal state (running or recently active). Frozen
 	// parents are exempt from lastActivityAgo accumulation and reminder
 	// evaluation; their children are processed normally. Recomputed by the
 	// poller each cycle. Serialised so every field reaches the sheet page.
-	Frozen bool `json:"frozen"`
+	Frozen bool `json:"frozen" group:"生命周期" desc:"有运行中子会话时父节点被冻结" kind:"bool"`
+	// LastQueryStatus is the outcome of the most recent poll ("ok", "error", ...).
+	LastQueryStatus string `json:"lastQueryStatus" group:"轮询检测" desc:"最近一次轮询结果（ok/error/not_found/archived）" kind:"text"`
+	// NotFoundStreak is the number of consecutive poll cycles that returned
+	// not_found / no-session. Resets to 0 on any successful poll. Used to
+	// debounce a single bad query before declaring a session deleted.
+	NotFoundStreak int `json:"notFoundStreak" group:"轮询检测" desc:"连续轮询找不到的次数" kind:"num"`
+	// NotFoundStreakAt is the unix-seconds timestamp of the first poll in
+	// the current not_found streak (0 when streak is empty). Combined with
+	// NotFoundStreak to require both count AND elapsed time before deletion.
+	NotFoundStreakAt int64 `json:"notFoundStreakAt" group:"轮询检测" desc:"连续找不到计数的起始时刻" kind:"epoch"`
+	// ProgressAnchorAt is the reminder-clock anchor for progress tracking: the
+	// unix-seconds moment the 10-minute countdown is measured from. It is set
+	// when the session enters the sheet, refreshed on every boss_progress
+	// report (real or skip opt-out) and on every progress-reminder send
+	// decision, and drives the periodic "report progress" prompt.
+	ProgressAnchorAt int64 `json:"progressAnchorAt" group:"进度" desc:"进度提醒时钟锚点" kind:"epoch"`
+	// ProgressReportedAt is the unix-seconds timestamp of the last REAL
+	// progress report (boss_progress with at least one numeric value). It
+	// controls the progress-bar display and is the start point of the
+	// on-screen countdown; a session that only ever sent skip reports keeps
+	// it zero and shows no progress segment.
+	ProgressReportedAt int64 `json:"progressReportedAt" group:"进度" desc:"上次真实进度上报时刻" kind:"epoch"`
+	// ProgressPercent is the agent's own estimate of completion (0..100),
+	// nil when the agent did not supply it on the latest report (either a
+	// skip, or a time-only report that gave only remainingSeconds).
+	ProgressPercent *int `json:"progressPercent" group:"进度" desc:"Agent 自报进度百分比" kind:"num"`
+	// RemainingSeconds is the agent's own estimate of remaining time, nil
+	// when the agent did not supply it on the latest report (either a skip,
+	// or a percent-only report that gave only progressPercent).
+	RemainingSeconds *int64 `json:"remainingSeconds" group:"进度" desc:"Agent 自报预计剩余秒数" kind:"num"`
+	// ProgressSkipped is true when the agent omitted both fields on the
+	// latest report (a quick/simple project): the progress segment is hidden,
+	// but the reminder clock still restarts from that report.
+	ProgressSkipped bool `json:"progressSkipped" group:"进度" desc:"最近一次为跳过进度上报" kind:"bool"`
+	// ProgressPaused is true between a progress-reminder send and the agent's
+	// next report: the on-screen progress growth and countdown freeze, the
+	// segment goes 50% transparent and shows "倒计时查询中" until the agent
+	// reports again (real or skip).
+	ProgressPaused bool `json:"progressPaused" group:"进度" desc:"进度提醒后等待回复中" kind:"bool"`
+	// Parent is the owning node; nil for roots. Transient, never serialised.
+	Parent *Node `json:"-"`
+	// Children are the sub-sessions spawned by this session.
+	Children []*Node `json:"children" group:"树结构" desc:"子会话列表（按缩进行展示）" kind:"children"`
+}
+
+// SheetField describes one sheet node field for display: its group, a
+// one-line remark and the render kind the sheet page uses. Derived from the
+// Node struct tags, which are the single source of truth.
+type SheetField struct {
+	Key   string `json:"key"`
+	Group string `json:"group"`
+	Desc  string `json:"desc"`
+	Kind  string `json:"kind"`
+}
+
+// SheetFields returns every serialised sheet node field with its display
+// group, remark and render kind, in struct field order. Name, group, remark
+// and kind all come from the Node field declaration itself (json/group/desc/
+// kind tags): renaming a field or editing its metadata propagates to the
+// sheet page automatically, with no second list to keep in sync.
+func SheetFields() []SheetField {
+	t := reflect.TypeOf(Node{})
+	out := make([]SheetField, 0, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		name := strings.Split(f.Tag.Get("json"), ",")[0]
+		if name == "" || name == "-" {
+			continue
+		}
+		out = append(out, SheetField{
+			Key:   name,
+			Group: f.Tag.Get("group"),
+			Desc:  f.Tag.Get("desc"),
+			Kind:  f.Tag.Get("kind"),
+		})
+	}
+	return out
 }
 
 // Sheet is the thread-safe forest of session nodes.
@@ -1324,50 +1359,19 @@ const FileName = "sheet.json"
 
 // ---------------------------------------------------------------------------
 // Persistence (restart-survival): Save writes the node forest to a JSON file,
-// LoadInto replaces the current forest from it. Derived/transient state
-// (LastActivityAgo, Frozen, Parent pointers) is not stored — LoadInto callers
-// must run RecomputeFrozen afterwards. Atomic write via tmp+rename.
+// LoadInto replaces the current forest from it. The Node struct is the
+// persisted schema — Parent is skipped by its json:"-" tag, and derived state
+// (LastActivityAgo, Frozen) is recomputed by the snapshot and load paths.
+// LoadInto callers must run RecomputeFrozen afterwards. Atomic write via
+// tmp+rename.
 // ---------------------------------------------------------------------------
-
-type diskNode struct {
-	SessionID          string      `json:"sessionID"`
-	Agent              string      `json:"agent,omitempty"`
-	HostID             string      `json:"hostID,omitempty"`
-	SessionName        string      `json:"sessionName,omitempty"`
-	Model              string      `json:"model,omitempty"`
-	Project            string      `json:"project,omitempty"`
-	QuietSeconds       int         `json:"quietSeconds"`
-	ReminderedCount    int         `json:"reminderedCount"`
-	RemindFailedCount  int         `json:"remindFailedCount,omitempty"`
-	LastRemindedAt     int64       `json:"lastRemindedAt,omitempty"`
-	LastQueryStatus    string      `json:"lastQueryStatus,omitempty"`
-	State              string      `json:"state"`
-	LastValidAt        int64       `json:"lastValidAt"`
-	StoppedAt          int64       `json:"stoppedAt,omitempty"`
-	SickAt             int64       `json:"sickAt,omitempty"`
-	MissingAt          int64       `json:"missingAt,omitempty"`
-	NotFoundStreak     int         `json:"notFoundStreak,omitempty"`
-	NotFoundStreakAt   int64       `json:"notFoundStreakAt,omitempty"`
-	StateColor         string      `json:"stateColor"`
-	ProgressAnchorAt   int64       `json:"progressAnchorAt,omitempty"`
-	ProgressReportedAt int64       `json:"progressReportedAt,omitempty"`
-	ProgressPercent    *int        `json:"progressPercent,omitempty"`
-	RemainingSeconds   *int64      `json:"remainingSeconds,omitempty"`
-	ProgressSkipped    bool        `json:"progressSkipped,omitempty"`
-	ProgressPaused     bool        `json:"progressPaused,omitempty"`
-	Children           []*diskNode `json:"children,omitempty"`
-}
 
 // Save writes the whole forest (roots plus nested children) to path using an
 // atomic tmp+rename so a crash mid-write cannot corrupt the previous file.
 func (s *Sheet) Save(path string) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	roots := make([]*diskNode, 0, len(s.roots))
-	for _, r := range s.roots {
-		roots = append(roots, toDiskNode(r))
-	}
-	data, err := json.Marshal(roots)
+	data, err := json.Marshal(s.roots)
 	if err != nil {
 		return err
 	}
@@ -1390,7 +1394,7 @@ func (s *Sheet) LoadInto(path string) error {
 		}
 		return err
 	}
-	var roots []*diskNode
+	var roots []*Node
 	if err := json.Unmarshal(raw, &roots); err != nil {
 		return err
 	}
@@ -1398,8 +1402,11 @@ func (s *Sheet) LoadInto(path string) error {
 	defer s.mu.Unlock()
 	s.roots = nil
 	s.index = make(map[string]*Node, len(roots))
-	for _, d := range roots {
-		s.roots = append(s.roots, restoreNodeLocked(s, d, nil))
+	for _, n := range roots {
+		if n == nil || n.SessionID == "" {
+			continue
+		}
+		s.roots = append(s.roots, registerSubtreeLocked(s, n, nil))
 	}
 	// 历史数据兜底：空 State（曾被空新值写入擦掉）按终止标志推导，空颜色补上。
 	// 已有非空值不覆盖。
@@ -1437,72 +1444,15 @@ func deriveStateFromFlags(n *Node) string {
 	}
 }
 
-func toDiskNode(n *Node) *diskNode {
-	d := &diskNode{
-		SessionID:          n.SessionID,
-		Agent:              n.Agent,
-		HostID:             n.HostID,
-		SessionName:        n.SessionName,
-		Model:              n.Model,
-		Project:            n.Project,
-		QuietSeconds:       n.QuietSeconds,
-		ReminderedCount:    n.ReminderedCount,
-		RemindFailedCount:  n.RemindFailedCount,
-		LastRemindedAt:     n.LastRemindedAt,
-		LastQueryStatus:    n.LastQueryStatus,
-		State:              n.State,
-		LastValidAt:        n.LastValidAt,
-		StoppedAt:          n.StoppedAt,
-		SickAt:             n.SickAt,
-		MissingAt:          n.MissingAt,
-		NotFoundStreak:     n.NotFoundStreak,
-		NotFoundStreakAt:   n.NotFoundStreakAt,
-		StateColor:         n.StateColor,
-		ProgressAnchorAt:   n.ProgressAnchorAt,
-		ProgressReportedAt: n.ProgressReportedAt,
-		ProgressPercent:    n.ProgressPercent,
-		RemainingSeconds:   n.RemainingSeconds,
-		ProgressSkipped:    n.ProgressSkipped,
-		ProgressPaused:     n.ProgressPaused,
-	}
+// registerSubtreeLocked rebuilds Parent pointers and the id index for n and
+// its whole subtree after a JSON load. The caller must hold s.mu.
+func registerSubtreeLocked(s *Sheet, n *Node, parent *Node) *Node {
+	n.Parent = parent
+	s.index[n.SessionID] = n
 	for _, c := range n.Children {
-		d.Children = append(d.Children, toDiskNode(c))
-	}
-	return d
-}
-
-func restoreNodeLocked(s *Sheet, d *diskNode, parent *Node) *Node {
-	n := &Node{
-		SessionID:          d.SessionID,
-		Agent:              d.Agent,
-		HostID:             d.HostID,
-		SessionName:        d.SessionName,
-		Model:              d.Model,
-		Project:            d.Project,
-		QuietSeconds:       d.QuietSeconds,
-		ReminderedCount:    d.ReminderedCount,
-		RemindFailedCount:  d.RemindFailedCount,
-		LastRemindedAt:     d.LastRemindedAt,
-		LastQueryStatus:    d.LastQueryStatus,
-		State:              d.State,
-		LastValidAt:        d.LastValidAt,
-		StoppedAt:          d.StoppedAt,
-		SickAt:             d.SickAt,
-		MissingAt:          d.MissingAt,
-		NotFoundStreak:     d.NotFoundStreak,
-		NotFoundStreakAt:   d.NotFoundStreakAt,
-		StateColor:         d.StateColor,
-		ProgressAnchorAt:   d.ProgressAnchorAt,
-		ProgressReportedAt: d.ProgressReportedAt,
-		ProgressPercent:    d.ProgressPercent,
-		RemainingSeconds:   d.RemainingSeconds,
-		ProgressSkipped:    d.ProgressSkipped,
-		ProgressPaused:     d.ProgressPaused,
-		Parent:             parent,
-	}
-	s.index[d.SessionID] = n
-	for _, cd := range d.Children {
-		n.Children = append(n.Children, restoreNodeLocked(s, cd, n))
+		if c != nil && c.SessionID != "" {
+			registerSubtreeLocked(s, c, n)
+		}
 	}
 	return n
 }

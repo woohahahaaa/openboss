@@ -132,16 +132,6 @@ const TEXT_ONLY_BOSS_FALLBACK = ['boss_stop'];
 // disappear silently.
 const CONFIG_FIELD_GROUPS: { title: string; description: string; keys: string[] }[] = [
     {
-        title: '提醒',
-        description: '决定 agent 多久没动静算偷懒 — 控制 Center 对 agent 的催促节奏。',
-        keys: ['quietDefaultMin', 'reminderFailSickCount'],
-    },
-    {
-        title: '进度与 Agent 监控',
-        description: '主任务多久没报进度就催一次、多久检查一次 agent 是否还记得 OpenBoss 的规矩。',
-        keys: ['progressReportRemindMin', 'agentMdCheckIntervalMin'],
-    },
-    {
         title: '会话与 Eye',
         description: 'Eye 小助手没回话等多久算掉线、已经停掉的会话在列表里保留多久才彻底清掉。',
         keys: ['sessionEyePairTimeoutSec', 'eyeDisplayRetentionSec', 'stopGraceMin'],

@@ -72,7 +72,6 @@ func customConfig() config.Config {
 	}
 	return config.Config{
 		QuietDefaultMin:          d.QuietDefaultMin + 1,
-		ReminderFailSickCount:    d.ReminderFailSickCount,
 		StopGraceMin:             d.StopGraceMin + 7,
 		Port:                     d.Port + 9,
 		SessionEyePairTimeoutSec: d.SessionEyePairTimeoutSec + 17,
@@ -82,7 +81,6 @@ func customConfig() config.Config {
 		ProgressReportRemindMin:  d.ProgressReportRemindMin + 1,
 		AgentMdText:              "custom agentmd text",
 		ToolGuideText:            "custom tool guide text",
-		AgentMdCheckIntervalMin:  d.AgentMdCheckIntervalMin + 1,
 	}
 }
 

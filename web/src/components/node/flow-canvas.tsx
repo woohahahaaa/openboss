@@ -695,35 +695,49 @@ function condRuleNames(规则?: string): string[] | undefined {
         [setConfig, removeNode],
     );
 
+    // 添加一个节点实例：id 取第一个未占用的 #n 编号（同名节点可多次添加，
+    // 不再因画布上已有同类节点而静默拒绝）；右键菜单在光标处落点。
+    // （修补：旧实现在「已有同 id 节点」时直接 return，右键添加常量无反应。）
     const addNode = useCallback(
         (fn: ScannedNode) => {
-            if (nodes.some((n) => n.id === fn.id)) return;
             commitHistory();
             setNodes((prev) => {
-                const col = prev.length % 3;
-                let maxBottom = 0;
-                for (const n of prev) {
-                    maxBottom = Math.max(maxBottom, n.position.y);
+                const used = new Set(prev.map((n) => n.id));
+                let idx = 0;
+                let id = fn.id;
+                while (used.has(id)) {
+                    idx += 1;
+                    id = `${fn.id}#${idx}`;
                 }
+                const pos =
+                    addMenu?.mode === 'cursor'
+                        ? screenToFlowPosition({ x: addMenu.x, y: addMenu.y })
+                        : (() => {
+                              let maxBottom = 0;
+                              for (const n of prev) {
+                                  maxBottom = Math.max(maxBottom, n.position.y);
+                              }
+                              return { x: 20 + (prev.length % 3) * 400, y: maxBottom + 340 };
+                          })();
                 return [
                     ...prev,
                     {
-                        id: fn.id,
+                        id,
                         type: 'function' as const,
                         zIndex: 2,
-                        position: { x: 20 + col * 400, y: maxBottom + 340 },
+                        position: pos,
                         data: {
                             node: fn,
                             values: {},
-                            onConfigChange: (param: string, value: string) => setConfig(fn.id, param, value),
-                            onRemove: () => removeNode(fn.id),
-                            onSetSheetMode: (mode: 'read' | 'write') => setSheetMode(fn.id, mode),
+                            onConfigChange: (param: string, value: string) => setConfig(id, param, value),
+                            onRemove: () => removeNode(id),
+                            onSetSheetMode: (mode: 'read' | 'write') => setSheetMode(id, mode),
                         },
                     },
                 ];
             });
         },
-        [setConfig, removeNode, commitHistory, nodes],
+        [setConfig, removeNode, commitHistory, addMenu, screenToFlowPosition],
     );
 
     const autoLayout = useCallback(() => {

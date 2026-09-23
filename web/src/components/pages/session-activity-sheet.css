@@ -157,3 +157,51 @@
     border-radius: 2px;
     vertical-align: middle;
 }
+
+/* Circled "?" in each column header; hovering shows the field remark. */
+.wg-dbg-help {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 13px;
+    height: 13px;
+    margin-left: 5px;
+    border: 1px solid var(--muted-foreground);
+    border-radius: 50%;
+    color: var(--muted-foreground);
+    font-size: 9px;
+    line-height: 1;
+    cursor: help;
+    vertical-align: middle;
+}
+
+.wg-dbg-help:hover {
+    color: var(--foreground);
+    border-color: var(--foreground);
+}
+
+.wg-dbg-tip {
+    display: none;
+    position: absolute;
+    left: 50%;
+    top: calc(100% + 6px);
+    transform: translateX(-50%);
+    z-index: 5;
+    width: max-content;
+    max-width: 300px;
+    padding: 5px 9px;
+    background: var(--popover, var(--card));
+    color: var(--foreground);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    box-shadow: 0 4px 14px rgb(0 0 0 / 0.28);
+    font-weight: 400;
+    white-space: normal;
+    text-align: left;
+    pointer-events: none;
+}
+
+.wg-dbg-help:hover .wg-dbg-tip {
+    display: block;
+}

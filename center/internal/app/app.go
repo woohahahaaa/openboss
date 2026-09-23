@@ -717,7 +717,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 
 	// 5b. Web/API endpoints consumed by the React front-end.
 	agentMd := newAgentMdStore()
-	initAgentMdWiring(ws, agentMd, cfg.AgentMdCheckIntervalMin, logf)
+	initAgentMdWiring(ws, agentMd, config.DefaultAgentMdCheckIntervalMin, logf)
 	registerAgentMdHandlers(ws, agentMd, logf)
 	// 5b1. Added-agent registry: which agents are shown in the sidebar.
 	agentReg, regErr := agentregistry.Load(statepath.Path(home, agentregistry.FileName))
@@ -1844,7 +1844,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// 6. Reminder queue, fed by the poller, sending through the eye.
 	sender := &wsSender{ws: ws, logf: logf}
 	rmdq = reminder.NewWithTemplate(sender, sh, config.DefaultReminderLimit, cfg.ReminderText, logf)
-	rmdq.SetFailSickThreshold(cfg.ReminderFailSickCount)
+	rmdq.SetFailSickThreshold(config.DefaultReminderFailSickCount)
 	rmdq.SetDecisionRecorder(dl)
 	rmdq.SetActivityRecorder(sessLog)
 	// Global monitoring gate: while the switch is off, in-flight queued
@@ -2144,7 +2144,7 @@ func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64
 				agents[agent] = stateAgent(ws, sh, versions, agent, amd, reg)
 			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents, "bootedAtMs": bootedAtMs, "bossTools": ws.SystemToolNames()})
+		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents, "bootedAtMs": bootedAtMs, "bossTools": ws.SystemToolNames(), "sheetFields": sheet.SheetFields()})
 	})
 	// GET /api/topology/nodes — node-system source scan. Returns every
 	// function node discovered in the system's own source trees (Center Go +

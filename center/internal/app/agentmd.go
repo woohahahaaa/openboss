@@ -96,8 +96,8 @@ func expectedAgentMdHash(text string) string {
 
 // initAgentMdWiring attaches the agent.md ack callbacks to the server and
 // starts the periodic re-check loop. intervalMin comes from
-// config.AgentMdCheckIntervalMin; the loop is a slow ticker only, so a very
-// small value would hammer every eye — center caps minimum at 1 minute.
+// config.DefaultAgentMdCheckIntervalMin; the loop is a slow ticker only, so a
+// very small value would hammer every eye — center caps minimum at 1 minute.
 func initAgentMdWiring(ws *wsserver.Server, amd *agentMdStore, intervalMin int, logf func(format string, args ...any)) {
 	expected := func() string {
 		cfg, err := config.Load()
