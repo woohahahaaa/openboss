@@ -24,7 +24,7 @@ const (
 	ActionSessionDeleted         = "session_deleted"
 	ActionQueryStatus            = "query_status"
 	ActionTimeoutNoActivity      = "timeout_no_activity"
-	ActionSubsessionRunning      = "subsession_running"
+	ActionSubsessionWorking      = "subsession_working"
 	ActionSubsessionFinished     = "subsession_finished"
 	ActionSendReminding          = "send_reminding"
 	ActionSendRemindingMax       = "send_reminding_maximum"
@@ -104,7 +104,7 @@ func SnapshotFromNode(node *sheet.Node, reminderLimit int) Snapshot {
 	if node == nil {
 		return Snapshot{State: sheet.StateDeleted}
 	}
-	if node.ReminderedCount > 0 && node.State == sheet.StateRunning {
+	if node.ReminderedCount > 0 && node.State == sheet.StateWorking {
 		return Snapshot{State: "reminding", StateColor: node.StateColor, ReminderCount: node.ReminderedCount, ReminderLimit: reminderLimit}
 	}
 	return Snapshot{State: node.State, StateColor: node.StateColor}

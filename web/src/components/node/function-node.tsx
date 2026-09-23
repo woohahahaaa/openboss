@@ -157,7 +157,7 @@ function ConfigControl({
         <Input
             className="h-6 text-[11px] nodrag"
             type="text"
-            placeholder={param.defaultText}
+            placeholder={param.defaultText || '填入值'}
             value={v}
             onChange={(e) => onChange(e.target.value)}
         />

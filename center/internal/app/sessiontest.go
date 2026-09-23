@@ -108,8 +108,8 @@ func sessionTestAction(action string) string {
 		return "Center 查询 Session 状态"
 	case activitylog.ActionTimeoutNoActivity:
 		return "发现 Session 超时无动作"
-	case activitylog.ActionSubsessionRunning:
-		return "发现 sub session running"
+	case activitylog.ActionSubsessionWorking:
+		return "发现 sub session working"
 	case activitylog.ActionSubsessionFinished:
 		return "发现 sub session finished"
 	case activitylog.ActionSendReminding:

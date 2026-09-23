@@ -1724,7 +1724,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				writeJSONError(w, http.StatusNotFound, "session 未找到或已删除")
 				return
 			}
-			if node.State != sheet.StateRunning {
+			if node.State != sheet.StateWorking {
 				writeJSONError(w, http.StatusConflict, "会话未在运行，监工提醒不适用")
 				return
 			}

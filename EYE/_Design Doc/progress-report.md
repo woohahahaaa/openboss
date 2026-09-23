@@ -38,7 +38,7 @@
 
 每 30 秒扫描一次根会话，全部满足才发送提醒（`send.message`，type=`reminder`，内容=渲染后的进度汇报提示语）：
 
-1. 状态为 `running` **或** `subsession_running` —— 发送瞬间再查；
+1. 状态为 `working` **或** `subsession_working` —— 发送瞬间再查；
 2. `ProgressAnchorAt != 0` 且 `now - ProgressAnchorAt >= 间隔`。**锚点进表即初始化**，所以从未汇报的会话也会在被问之列；
 3. **发送成功**（SendRemind 无错）的同一刻刷新锚点并置 `ProgressPaused=true` —— "决定发送那一刻"重新计时 10 分钟，且界面进入「倒计时查询中」。
 

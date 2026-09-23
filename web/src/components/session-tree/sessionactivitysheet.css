@@ -107,8 +107,8 @@
     vertical-align: middle;
     margin-right: 6px;
 }
-.wg-status-light-running   { background: oklch(0.72 0.18 145); }
-.wg-status-light-subsession_running { background: oklch(0.72 0.18 145); }
+.wg-status-light-working   { background: oklch(0.72 0.18 145); }
+.wg-status-light-subsession_working { background: oklch(0.72 0.18 145); }
 .wg-status-light-stopped  { background: oklch(0.7 0.18 55); }
 .wg-status-light-sick      { background: oklch(0.66 0.2 25); }
 .wg-status-light-remind_exhausted { background: oklch(0.7 0.18 55); }
@@ -133,7 +133,7 @@
 }
 /* 进度模块：矩阵 + 文案同一 inline-flex 容器内对齐，矩阵在文字高度内真正
    居中；矩阵为整数 1px×1px 网格 + 1px 间距，设备像素对齐不产生模糊。 */
-/* 进度替换状态文字：进度模块恒渲染在 running 字段之后（占位稳定），平时
+/* 进度替换状态文字：进度模块恒渲染在 working 字段之后（占位稳定），平时
    display:none；需要出现时隐藏状态文字、显示进度模块，二者同占位不跳动。 */
 .wg-status-text {
     display: inline;

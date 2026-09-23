@@ -40,7 +40,7 @@
 **实现状态（2026-09-03 已落地；2026-09-05 更新）**：
 - `/api/session/test/log` 已改为从 debug 底账按 `sessionID` 筛选（`sessionlog.go` 的 `sessionLogEntries`），每行经 `sessionLogAction` 转发表翻译，返回形状 `id/ts/origin/action/detail/result/state`（2026-09-05 起 action 含 unsupported 判定、新增 `detail` 字段透传），前端已同步（SessionTestEntry.detail）。
 - Center 派生业务事件已补写进底账（kind=watchdog，新类型）：
-  - `session.subsession.running` / `session.subsession.finished`（poller 子会话迁移）
+  - `session.subsession.working` / `session.subsession.finished`（poller 子会话迁移）
   - `session.timeout_no_activity`（reminder 提醒回合首派发）
   - `session.auto_stopped`（进度 100% 自动 stop）
   - `session.activity_reset`（**活动计时清零**：真实用户消息把静默计时器归零时，记录清零前的已静默时长——「无输出时间：2分13秒→0秒（用户输入文字）」，秒级精度）

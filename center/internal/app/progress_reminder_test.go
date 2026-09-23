@@ -31,7 +31,7 @@ func findState(t *testing.T, sh *sheet.Sheet, id string) *sheet.Node {
 // TestScanProgressRemindersOnceCoversEligibleRoots asserts the eligibility
 // matrix of the progress-reminder scan under the anchor design: every root
 // session (reported or not) whose reminder-clock anchor is older than the
-// interval is reminded; fresh interactions and non-running or child sessions
+// interval is reminded; fresh interactions and non-working or child sessions
 // are not; a second scan never re-reminds.
 func TestScanProgressRemindersOnceCoversEligibleRoots(t *testing.T) {
 	sh := sheet.New(5, nil)
@@ -39,26 +39,26 @@ func TestScanProgressRemindersOnceCoversEligibleRoots(t *testing.T) {
 	remindSec := int64(10 * 60)
 
 	// Anchor set at creation (now-3600) → due.
-	sh.UpsertActiveFor("opencode", "root-due-running", nil, now-3600)
+	sh.UpsertActiveFor("opencode", "root-due-working", nil, now-3600)
 	sh.UpsertActiveFor("opencode", "root-due-subsession", nil, now-3600)
-	findState(t, sh, "root-due-subsession").State = sheet.StateSubsessionRunning
+	findState(t, sh, "root-due-subsession").State = sheet.StateSubsessionWorking
 	// Fresh interaction: reporting refreshes the anchor.
 	sh.UpsertActiveFor("opencode", "root-fresh", nil, now-3600)
 	sh.UpdateProgress("root-fresh", intPtr(10), int64Ptr(7200))
 	// Never reported but old anchor (entered the sheet long ago) → due.
 	sh.UpsertActiveFor("opencode", "root-never-reported", nil, now-3600)
-	// Non-running state → exempt.
+	// Non-working state → exempt.
 	sh.UpsertActiveFor("opencode", "root-stopped", nil, now-3600)
 	findState(t, sh, "root-stopped").State = sheet.StateStopped
 	// Child session is never scanned.
-	sh.UpsertActiveFor("opencode", "child-due", []string{"root-due-running"}, now-3600)
+	sh.UpsertActiveFor("opencode", "child-due", []string{"root-due-working"}, now-3600)
 
 	sender := &fakeRemindSender{}
 	sent := scanProgressRemindersOnce(sh, sender, now, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil)
 	if sent != 3 {
 		t.Fatalf("sent = %d, want 3 (got %v)", sent, sender.sent)
 	}
-	for _, want := range []string{"root-due-running", "root-due-subsession", "root-never-reported"} {
+	for _, want := range []string{"root-due-working", "root-due-subsession", "root-never-reported"} {
 		found := false
 		for _, id := range sender.sent {
 			if id == want {
@@ -83,7 +83,7 @@ func TestScanProgressRemindersOnceCoversEligibleRoots(t *testing.T) {
 	if again := scanProgressRemindersOnce(sh, sender, now, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); again != 0 || len(sender.sent) != 0 {
 		t.Fatalf("second scan sent=%v (count %d), want none", sender.sent, again)
 	}
-	if !findState(t, sh, "root-due-running").ProgressPaused {
+	if !findState(t, sh, "root-due-working").ProgressPaused {
 		t.Error("after a send the session must be marked paused (倒计时查询中)")
 	}
 }
@@ -184,7 +184,7 @@ func TestScanProgressRemindersOnceUsesMinOfIntervalAndEstimate(t *testing.T) {
 	}
 }
 
-func TestScanProgressRemindersOnceClearsProgressForNonRunningState(t *testing.T) {
+func TestScanProgressRemindersOnceClearsProgressForNonWorkingState(t *testing.T) {
 	sh := sheet.New(5, nil)
 	now := time.Now().Unix()
 	sh.UpsertActiveFor("opencode", "root", nil, now)
@@ -194,14 +194,14 @@ func TestScanProgressRemindersOnceClearsProgressForNonRunningState(t *testing.T)
 
 	sender := &fakeRemindSender{}
 	if sent := scanProgressRemindersOnce(sh, sender, now, 10*60, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 0 {
-		t.Fatalf("non-running session sent = %d, want 0", sent)
+		t.Fatalf("non-working session sent = %d, want 0", sent)
 	}
 	node := findState(t, sh, "root")
 	if node.ProgressAnchorAt != 0 || node.ProgressReportedAt != 0 || node.ProgressPercent != nil || node.RemainingSeconds != nil || node.ProgressPaused || node.ProgressSkipped {
-		t.Fatalf("non-running progress was not cleared: %+v", node)
+		t.Fatalf("non-working progress was not cleared: %+v", node)
 	}
 
-	node.State = sheet.StateRunning
+	node.State = sheet.StateWorking
 	if sent := scanProgressRemindersOnce(sh, sender, now, 10*60, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 0 {
 		t.Fatalf("freshly restored session sent = %d, want 0", sent)
 	}

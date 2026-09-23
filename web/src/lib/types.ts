@@ -1,7 +1,7 @@
 // Type shapes returned by the center /api/state endpoint.
 // These mirror center/internal/sheet.Node and wsserver.{ProcessSummary,EyeSummary}.
 
-export type NodeState = 'running' | 'stopped' | 'sick' | 'remind_failed' | 'error' | 'deleted' | 'subsession_running' | 'archived';
+export type NodeState = 'working' | 'stopped' | 'sick' | 'remind_failed' | 'error' | 'deleted' | 'subsession_working' | 'archived';
 
 /** One raw sheet field with its display group, remark and render kind (from
  *  Center, generated from the sheet.Node struct tags). */
@@ -238,7 +238,7 @@ export type NodeStatus = NodeState | 'reminding' | 'remind_exhausted';
 
 export function nodeStatus(n: SheetNode): NodeStatus {
     if (n.state === 'sick' && n.reminderedCount > 0) return 'remind_exhausted';
-    return n.state === 'running' && n.reminderedCount > 0 ? 'reminding' : n.state;
+    return n.state === 'working' && n.reminderedCount > 0 ? 'reminding' : n.state;
 }
 
 export function formatDuration(seconds: number): string {
@@ -303,15 +303,15 @@ export interface MetaLineParts {
 
 /**
  * Status line split for rendering. A progress segment (dot-matrix bar +
- * countdown) replaces the state word (running / subsession_running) while the
+ * countdown) replaces the state word (working / subsession_working) while the
  * agent reports progress; during a pending progress reminder the state word
  * is shown instead. The progress segment only ever appears for sessions in
- * the running or subsession_running state; any other state (stopped, sick,
+ * the working or subsession_working state; any other state (stopped, sick,
  * ...) falls back to the plain status line.
  */
 export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: number): MetaLineParts {
     let status = statusLabel(n);
-    const reminding = n.state === 'running' && n.reminderedCount > 0;
+    const reminding = n.state === 'working' && n.reminderedCount > 0;
     if (reminding) {
         status = `reminding ${n.reminderedCount}/${reminderLimit}`;
     } else if (n.state === 'sick' && n.reminderedCount > 0) {
@@ -321,14 +321,14 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
         status = `remind exhausted ${n.reminderedCount}/${reminderLimit}`;
     }
     let idleSecs = n.lastWorkingAgo;
-    if (n.state === 'running' && n.lastRemindedAt) {
+    if (n.state === 'working' && n.lastRemindedAt) {
         const now = nowSecs ?? Math.floor(Date.now() / 1000);
         // min 等价于从最近的锚点（活动或上次提醒）算起；max 会把陈旧的
         // lastRemindedAt 当主时钟，让"已 X 无输出"在提醒发送长期失败时永不归零。
         idleSecs = Math.min(idleSecs, now - n.lastRemindedAt);
     }
-    const idle = n.state === 'running' ? formatDuration(idleSecs) : '0s';
-    const progressState = n.state === 'running' || n.state === 'subsession_running';
+    const idle = n.state === 'working' ? formatDuration(idleSecs) : '0s';
+    const progressState = n.state === 'working' || n.state === 'subsession_working';
     const completed = n.progressPercent !== undefined && n.progressPercent >= 100;
     let progress: ProgressView | null = null;
     // A completed (100%) report stays visible even while the session is

@@ -382,7 +382,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                                             <span className="wg-mobile-nav-loc">{loc}</span>
                                             {census.total > 0 && (
                                                 <span className="wg-mobile-nav-census">
-                                                    {`${census.total}session·${census.running}running${census.sick > 0 ? `·${census.sick}sick` : ''}`}
+                                                    {`${census.total}session·${census.working}working${census.sick > 0 ? `·${census.sick}sick` : ''}`}
                                                 </span>
                                             )}
                                         </div>
@@ -612,31 +612,31 @@ function locationOf(info: AgentInfo): string {
     return hostLabel(p.location, p.groupID);
 }
 
-/** Total / running / sick counts for an agent's session snapshot. */
-function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; running: number; sick: number } {
-    const walk = (nodes: SheetNode[] | undefined, acc: { total: number; running: number; sick: number }) => {
+/** Total / working / sick counts for an agent's session snapshot. */
+function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; working: number; sick: number } {
+    const walk = (nodes: SheetNode[] | undefined, acc: { total: number; working: number; sick: number }) => {
         for (const n of nodes ?? []) {
             acc.total += 1;
-            if (n.state === 'running' || n.state === 'subsession_running') acc.running += 1;
+            if (n.state === 'working' || n.state === 'subsession_working') acc.working += 1;
             if (n.state === 'sick') acc.sick += 1;
             walk(n.children, acc);
         }
         return acc;
     };
-    return walk(snapshot, { total: 0, running: 0, sick: 0 });
+    return walk(snapshot, { total: 0, working: 0, sick: 0 });
 }
 
-/** One-line status dot for an agent: green when any session is running,
+/** One-line status dot for an agent: green when any session is working,
  *  red when any is sick, gray otherwise (no sessions or all idle). */
 function agentTone(snapshot: SheetNode[] | undefined): 'green' | 'red' | 'gray' {
-    let hasRunning = false;
+    let hasWorking = false;
     const walk = (nodes: SheetNode[] | undefined) => {
         for (const n of nodes ?? []) {
             if (n.state === 'sick') return true;
-            if (n.state === 'running' || n.state === 'subsession_running') hasRunning = true;
+            if (n.state === 'working' || n.state === 'subsession_working') hasWorking = true;
             walk(n.children);
         }
     };
     if (walk(snapshot)) return 'red';
-    return hasRunning ? 'green' : 'gray';
+    return hasWorking ? 'green' : 'gray';
 }

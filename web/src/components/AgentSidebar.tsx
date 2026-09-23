@@ -24,18 +24,18 @@ interface AgentSidebarProps {
     onMdChecked?: (agent: string) => void;
 }
 
-/** One-line session census for an agent's process row: total / running / sick. */
-function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; running: number; sick: number } {
-    const walk = (nodes: SheetNode[] | undefined, acc: { total: number; running: number; sick: number }) => {
+/** One-line session census for an agent's process row: total / working / sick. */
+function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; working: number; sick: number } {
+    const walk = (nodes: SheetNode[] | undefined, acc: { total: number; working: number; sick: number }) => {
         for (const n of nodes ?? []) {
             acc.total += 1;
-            if (n.state === 'running' || n.state === 'subsession_running') acc.running += 1;
+            if (n.state === 'working' || n.state === 'subsession_working') acc.working += 1;
             if (n.state === 'sick') acc.sick += 1;
             walk(n.children, acc);
         }
         return acc;
     };
-    return walk(snapshot, { total: 0, running: 0, sick: 0 });
+    return walk(snapshot, { total: 0, working: 0, sick: 0 });
 }
 
 /** Drives the brain-icon colour: ok → gold, anything else (missing,
@@ -208,7 +208,7 @@ export function AgentSidebar({
                                                                         const census = sessionCensus(agent.snapshot);
                                                                         return (
                                                                             <span className="wg-proc-meta">
-                                                                                {`${census.total}session·${census.running}running${census.sick > 0 ? `·${census.sick}sick` : ''}`}
+                                                                                {`${census.total}session·${census.working}working${census.sick > 0 ? `·${census.sick}sick` : ''}`}
                                                                             </span>
                                                                         );
                                                                     })()}

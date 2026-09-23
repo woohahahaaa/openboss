@@ -58,8 +58,8 @@ func TestPollOnceFrozenParentClockStopped(t *testing.T) {
 	if !parent.Frozen {
 		t.Fatal("precondition: parent should be frozen")
 	}
-	if parent.State != sheet.StateSubsessionRunning {
-		t.Fatalf("parent state = %q, want %q", parent.State, sheet.StateSubsessionRunning)
+	if parent.State != sheet.StateSubsessionWorking {
+		t.Fatalf("parent state = %q, want %q", parent.State, sheet.StateSubsessionWorking)
 	}
 	// lastActivityAt drives ageOf(n, now) inside the poller, so anchor it
 	// to fixedNow-300 to start the parent at the quiet threshold.
@@ -84,7 +84,7 @@ func TestPollOnceFrozenParentClockStopped(t *testing.T) {
 	}
 }
 
-func TestPollerRecordsSubsessionLifecycle_when_running_children_finish(t *testing.T) {
+func TestPollerRecordsSubsessionLifecycle_when_working_children_finish(t *testing.T) {
 	// Given
 	s := sheet.New(5, nil)
 	s.SetNowFn(func() int64 { return 1000 })
@@ -108,12 +108,12 @@ func TestPollerRecordsSubsessionLifecycle_when_running_children_finish(t *testin
 	// Then
 	var lifecycle []activitylog.Entry
 	for _, entry := range activity.Entries("parent") {
-		if entry.Action == activitylog.ActionSubsessionRunning || entry.Action == activitylog.ActionSubsessionFinished {
+		if entry.Action == activitylog.ActionSubsessionWorking || entry.Action == activitylog.ActionSubsessionFinished {
 			lifecycle = append(lifecycle, entry)
 		}
 	}
-	if len(lifecycle) != 2 || lifecycle[0].Action != activitylog.ActionSubsessionRunning || lifecycle[0].Snapshot.State != sheet.StateSubsessionRunning || lifecycle[1].Action != activitylog.ActionSubsessionFinished || lifecycle[1].Snapshot.State != sheet.StateRunning {
-		t.Fatalf("parent lifecycle = %#v; want running then finished lifecycle", lifecycle)
+	if len(lifecycle) != 2 || lifecycle[0].Action != activitylog.ActionSubsessionWorking || lifecycle[0].Snapshot.State != sheet.StateSubsessionWorking || lifecycle[1].Action != activitylog.ActionSubsessionFinished || lifecycle[1].Snapshot.State != sheet.StateWorking {
+		t.Fatalf("parent lifecycle = %#v; want working then finished lifecycle", lifecycle)
 	}
 }
 
@@ -292,16 +292,16 @@ func TestWalkAndEnqueueReenqueuesAfterCooldownElapses(t *testing.T) {
 	}
 }
 
-func TestPollOnceTimeoutMarksRunningErrorButPreservesData(t *testing.T) {
+func TestPollOnceTimeoutMarksWorkingErrorButPreservesData(t *testing.T) {
 	// Given
 	s := sheet.New(5, nil)
-	s.UpsertActive("running", nil, 1000)
-	if n, _ := s.Find("running"); n != nil { n.QuietSeconds = 300 }
+	s.UpsertActive("working", nil, 1000)
+	if n, _ := s.Find("working"); n != nil { n.QuietSeconds = 300 }
 	s.UpsertActive("stopped", nil, 1000)
 	if n, _ := s.Find("stopped"); n != nil { n.QuietSeconds = 300 }
 	s.Stop("stopped", 1100)
-	s.UpdateSessionName("running", "existing")
-	s.UpdateSessionModel("running", "model")
+	s.UpdateSessionName("working", "existing")
+	s.UpdateSessionModel("working", "model")
 	eye := &fakeEye{connected: true, get: func(string) (*protocol.OCSession, error) {
 		return nil, context.DeadlineExceeded
 	}}
@@ -312,11 +312,11 @@ func TestPollOnceTimeoutMarksRunningErrorButPreservesData(t *testing.T) {
 
 	// Then
 	if len(eye.calls) != 2 {
-		t.Fatalf("polled %v, want running and stopped", eye.calls)
+		t.Fatalf("polled %v, want working and stopped", eye.calls)
 	}
-	n, _ := s.Find("running")
+	n, _ := s.Find("working")
 	if n.State != sheet.StateError {
-		t.Fatalf("timed-out running state = %q, want %q", n.State, sheet.StateError)
+		t.Fatalf("timed-out working state = %q, want %q", n.State, sheet.StateError)
 	}
 	if n.LastQueryStatus != sheet.StatusOK || n.SessionName != "existing" || n.Model != "model" {
 		t.Fatalf("transient error mutated node data: %+v", n)
@@ -328,7 +328,7 @@ func TestPollOnceTimeoutMarksRunningErrorButPreservesData(t *testing.T) {
 }
 
 func TestPollOnceTimeoutMarksSessionError(t *testing.T) {
-	// Given — a running session whose status query times out.
+	// Given — a working session whose status query times out.
 	s := sheet.New(5, nil)
 	s.UpsertActive("slow", nil, 1000)
 	if n, _ := s.Find("slow"); n != nil { n.QuietSeconds = 300 }
@@ -340,7 +340,7 @@ func TestPollOnceTimeoutMarksSessionError(t *testing.T) {
 	// When
 	p.pollOnce(context.Background())
 
-	// Then — the timed-out session is classified as error, not running.
+	// Then — the timed-out session is classified as error, not working.
 	n, ok := s.Find("slow")
 	if !ok {
 		t.Fatal("session missing from sheet")
@@ -364,10 +364,10 @@ func TestPollOnceRecoversTimeoutErrorAfterSuccessfulPoll(t *testing.T) {
 	// When — the next poll succeeds.
 	p.pollOnce(context.Background())
 
-	// Then — the session recovers to running.
+	// Then — the session recovers to working.
 	n, _ := s.Find("slow")
-	if n.State != sheet.StateRunning {
-		t.Fatalf("recovered state = %q, want %q", n.State, sheet.StateRunning)
+	if n.State != sheet.StateWorking {
+		t.Fatalf("recovered state = %q, want %q", n.State, sheet.StateWorking)
 	}
 }
 
@@ -392,8 +392,8 @@ func TestPollOnceRecoversErrorSickAndDeletedOnlyAfterSuccessfulPoll(t *testing.T
 	p.pollOnce(context.Background())
 	for _, id := range []string{"error", "sick"} {
 		n, _ := s.Find(id)
-		if n.State != sheet.StateRunning {
-			t.Fatalf("%s state=%q, want running", id, n.State)
+		if n.State != sheet.StateWorking {
+			t.Fatalf("%s state=%q, want working", id, n.State)
 		}
 	}
 	if n, ok := s.Find("deleted"); !ok || n.State != sheet.StateDeleted {
@@ -460,11 +460,11 @@ func TestPollOnceArchivedMarksArchivedAndRecovers(t *testing.T) {
 	clock = 1010
 	p.pollOnce(context.Background())
 
-	// Then — the archived session recovers to running; the gone session does
+	// Then — the archived session recovers to working; the gone session does
 	// not (it still reports not_found and its streak simply keeps counting).
 	archived, _ = s.Find("archived")
-	if archived.State != sheet.StateRunning {
-		t.Fatalf("unarchived state = %q, want running", archived.State)
+	if archived.State != sheet.StateWorking {
+		t.Fatalf("unarchived state = %q, want working", archived.State)
 	}
 }
 
@@ -515,10 +515,10 @@ func TestWalkAndEnqueueTimeoutEntersRemindingNotError(t *testing.T) {
 	p.WalkAndEnqueue(n)
 
 	// Then — the node is handed to the reminder queue and the state stays
-	// running: timeout starts reminding, it must never produce error.
+	// working: timeout starts reminding, it must never produce error.
 	live, _ := s.Find("a")
-	if live.State != sheet.StateRunning {
-		t.Fatalf("state = %q, want running (timeout must not error)", live.State)
+	if live.State != sheet.StateWorking {
+		t.Fatalf("state = %q, want working (timeout must not error)", live.State)
 	}
 	if len(enq.ids) != 1 || enq.ids[0] != "a" {
 		t.Fatalf("enqueued %v, want [a]", enq.ids)
@@ -675,7 +675,7 @@ func TestEvaluateSessionDoesNotDuplicateEnqueue(t *testing.T) {
 }
 
 // TestEvaluateSessionSkipsFrozenSession asserts EvaluateSession applies the
-// frozen-parent exemption: a parent waiting on a running child is not reminded
+// frozen-parent exemption: a parent waiting on a working child is not reminded
 // even when the callback path evaluates it immediately.
 func TestEvaluateSessionSkipsFrozenSession(t *testing.T) {
 	const fixedNow int64 = 1_000_000
@@ -780,7 +780,7 @@ func TestDeadlineFiresWhenQuietThresholdReached(t *testing.T) {
 	}
 }
 
-func TestDeadlineSkipsFrozenAndNonRunningNodes(t *testing.T) {
+func TestDeadlineSkipsFrozenAndNonWorkingNodes(t *testing.T) {
 	const fixedNow int64 = 1_000_000
 	s := sheet.New(300, nil)
 	s.SetNowFn(func() int64 { return fixedNow })

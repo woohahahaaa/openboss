@@ -175,7 +175,7 @@ func (q *Queue) SetMonitorEnabled(f func() bool) {
 // SetTemplate installs the reminder body template used at dispatch time. An
 // empty tpl falls back to the canonical WOGO wording on the next dispatch.
 // Safe to call concurrently; takes effect on the next rendered reminder so
-// updates to the on-disk config reach running queues without a restart.
+// updates to the on-disk config reach working queues without a restart.
 func (q *Queue) SetTemplate(tpl string) {
 	q.mu.Lock()
 	q.tpl = tpl
@@ -318,7 +318,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 		}
 		return
 	}
-	if node.State != sheet.StateRunning {
+	if node.State != sheet.StateWorking {
 		// Stopped and sick sessions are exempt from reminders; the poller evicts them.
 		if q.decisions != nil {
 			q.decisions.AppendDecision("", sessionID, "remind_skip", fmt.Sprintf("会话未在运行（当前状态 %s）", node.State))
@@ -335,7 +335,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	}
 
 	// The first dispatch of a reminding episode records the transition from
-	// quiet-running into reminding. Written here (not by the poller) so the
+	// quiet-working into reminding. Written here (not by the poller) so the
 	// log gets exactly one record per actual send attempt and the entry
 	// always precedes the send_reminding success/failure record.
 	if node.ReminderedCount == 0 {
@@ -380,7 +380,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 
 	// Cap reached: stop reminding and retain the session as sick. No abort is
 	// sent — the agent's task keeps running; sick stops Center's reminder
-	// lifecycle, drops the node out of the parent's subsession_running
+	// lifecycle, drops the node out of the parent's subsession_working
 	// reconciliation (a sick node is not a live child), and the node is
 	// evicted by the stop-grace window like before. The frontend labels this
 	// state "remind exhausted".

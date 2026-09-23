@@ -159,7 +159,7 @@ function applyFreeze(state: CenterState, ages: Map<string, number>): CenterState
 }
 
 /**
- * The UI notices a running session cross its quiet threshold before the
+ * The UI notices a working session cross its quiet threshold before the
  * backend's 30s poll cycle would: ask Center to evaluate (and thus remind)
  * it right now. Fire-and-forget — the periodic poll is the fallback.
  */
@@ -172,7 +172,7 @@ function notifyQuietThresholds(state: CenterState, triggered: Set<string>): void
 
 function walkSnapshot(nodes: SheetNode[] | undefined, triggered: Set<string>): void {
     for (const node of nodes ?? []) {
-        const overdue = node.state === 'running' && node.quietSeconds > 0 && node.lastWorkingAgo >= node.quietSeconds;
+        const overdue = node.state === 'working' && node.quietSeconds > 0 && node.lastWorkingAgo >= node.quietSeconds;
         if (overdue) {
             if (!triggered.has(node.sessionID)) {
                 triggered.add(node.sessionID);

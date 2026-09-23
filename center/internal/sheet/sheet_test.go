@@ -10,7 +10,7 @@ func TestLifecycleStateAndValidActivity(t *testing.T) {
 	s := New(5, nil)
 	s.SetNowFn(func() int64 { return 2000 })
 	n := s.UpsertActive("a", nil, 1000)
-	if n.State != StateRunning || n.LastValidAt != 1000 {
+	if n.State != StateWorking || n.LastValidAt != 1000 {
 		t.Fatalf("initial lifecycle = (%q,%d)", n.State, n.LastValidAt)
 	}
 	s.MarkInactivityError("a")
@@ -19,7 +19,7 @@ func TestLifecycleStateAndValidActivity(t *testing.T) {
 	}
 	s.Revive("a")
 	s.UpsertActive("a", nil, 1800)
-	if n.State != StateRunning || n.LastValidAt != 1800 {
+	if n.State != StateWorking || n.LastValidAt != 1800 {
 		t.Fatalf("revived lifecycle = (%q,%d)", n.State, n.LastValidAt)
 	}
 	s.Stop("a", 1900)
@@ -33,7 +33,7 @@ func TestLifecycleStateAndValidActivity(t *testing.T) {
 	}
 }
 
-func TestNonRunningAgeFreezes(t *testing.T) {
+func TestNonWorkingAgeFreezes(t *testing.T) {
 	s := New(5, nil)
 	s.SetNowFn(func() int64 { return 2000 })
 	s.UpsertActive("a", nil, 1000)
@@ -54,8 +54,8 @@ func TestRecomputeFrozen_transitions_parent_through_subsession_lifecycle(t *test
 
 	// Then
 	parent, _ := s.Find("parent")
-	if parent.State != StateSubsessionRunning {
-		t.Fatalf("parent state = %q, want %q", parent.State, StateSubsessionRunning)
+	if parent.State != StateSubsessionWorking {
+		t.Fatalf("parent state = %q, want %q", parent.State, StateSubsessionWorking)
 	}
 
 	// When
@@ -63,8 +63,8 @@ func TestRecomputeFrozen_transitions_parent_through_subsession_lifecycle(t *test
 	s.RecomputeFrozen()
 
 	// Then
-	if parent.State != StateRunning {
-		t.Fatalf("parent state = %q, want %q after child finishes", parent.State, StateRunning)
+	if parent.State != StateWorking {
+		t.Fatalf("parent state = %q, want %q after child finishes", parent.State, StateWorking)
 	}
 }
 
@@ -89,8 +89,8 @@ func TestUpsertActiveCreatesRootWithDefaultQuiet(t *testing.T) {
 	if n.LastQueryStatus != StatusOK {
 		t.Fatalf("status = %q, want %q", n.LastQueryStatus, StatusOK)
 	}
-	if n.State != StateRunning || n.LastValidAt != 1000 {
-		t.Fatalf("lifecycle = state:%q lastValidAt:%d, want running:1000", n.State, n.LastValidAt)
+	if n.State != StateWorking || n.LastValidAt != 1000 {
+		t.Fatalf("lifecycle = state:%q lastValidAt:%d, want working:1000", n.State, n.LastValidAt)
 	}
 	if got := s.Len(); got != 1 {
 		t.Fatalf("Len = %d, want 1", got)
@@ -118,7 +118,7 @@ func TestUpsertActiveRevivesErrorDeletedButNotStoppedOrSick(t *testing.T) {
 	// the session again), while stopped/sick lifecycle states are preserved.
 	for _, id := range []string{"error", "deleted"} {
 		n, _ := s.Find(id)
-		if n.State != StateRunning {
+		if n.State != StateWorking {
 			t.Fatalf("%s not revived by activity: %+v", id, n)
 		}
 		if n.LastValidAt != 1200 {
@@ -127,7 +127,7 @@ func TestUpsertActiveRevivesErrorDeletedButNotStoppedOrSick(t *testing.T) {
 	}
 	for _, id := range []string{"stopped", "sick"} {
 		n, _ := s.Find(id)
-		if n.State == StateRunning {
+		if n.State == StateWorking {
 			t.Fatalf("%s was revived by ordinary activity", id)
 		}
 	}
@@ -152,15 +152,15 @@ func TestReviveRecoversStoppedErrorAndSickButNotDeletedOrSubsession(t *testing.T
 
 	for _, id := range []string{"stopped", "error", "sick"} {
 		n, _ := s.Find(id)
-		if n.State != StateRunning {
-			t.Fatalf("%s state=%q, want running", id, n.State)
+		if n.State != StateWorking {
+			t.Fatalf("%s state=%q, want working", id, n.State)
 		}
 	}
 	for _, id := range []string{"deleted", "subsession"} {
 		n, _ := s.Find(id)
 		want := StateDeleted
 		if id == "subsession" {
-			want = StateSubsessionRunning
+			want = StateSubsessionWorking
 		}
 		if n.State != want {
 			t.Fatalf("%s state=%q, want %q", id, n.State, want)
@@ -168,7 +168,7 @@ func TestReviveRecoversStoppedErrorAndSickButNotDeletedOrSubsession(t *testing.T
 	}
 }
 
-func TestNonRunningNodeAgeIsZeroAndDoesNotFreezeParent(t *testing.T) {
+func TestNonWorkingNodeAgeIsZeroAndDoesNotFreezeParent(t *testing.T) {
 	// Given
 	s := New(5, nil)
 	s.SetNowFn(func() int64 { return 2000 })
@@ -303,7 +303,7 @@ func TestMarkPollResult(t *testing.T) {
 
 	// Then — query failures (status="error") must NOT change lifecycle
 	// (State/LastValidAt); they may record LastQueryStatus for diagnostics.
-	if n.State != StateRunning || n.LastValidAt != 1000 {
+	if n.State != StateWorking || n.LastValidAt != 1000 {
 		t.Fatalf("query failures mutated node: %+v", n)
 	}
 
@@ -521,7 +521,7 @@ func TestSaveLoadIntoRoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatal("mid missing after load")
 	}
-	if mid.State != StateSubsessionRunning {
+	if mid.State != StateSubsessionWorking {
 		t.Fatalf("mid state not rescued by live child: %+v", mid)
 	}
 	if len(root.Children) != 1 || root.Children[0].SessionID != "mid" {
@@ -551,17 +551,17 @@ func TestRemoveAll(t *testing.T) {
 
 func TestRemoveFinishedClearsStoppedAndRemindFailed(t *testing.T) {
 	s := New(5, nil)
-	// Dead agent tree whose running child must survive the purge.
+	// Dead agent tree whose working child must survive the purge.
 	s.UpsertActive("root", nil, 1000)
-	s.UpsertActive("runningChild", []string{"root"}, 1000)
+	s.UpsertActive("workingChild", []string{"root"}, 1000)
 	s.UpsertActive("stoppedChild", []string{"root"}, 1000)
 	s.UpsertActive("failedChild", []string{"root"}, 1000)
-	// Standalone sessions: stopped root, remind-failed root, running root,
-	// and a stopped root hiding a running child.
+	// Standalone sessions: stopped root, remind-failed root, working root,
+	// and a stopped root hiding a working child.
 	s.UpsertActive("stoppedRoot", nil, 1000)
 	s.UpsertActive("stoppedNested", []string{"stoppedRoot"}, 1000)
 	s.UpsertActive("failedRoot", nil, 1000)
-	s.UpsertActive("runningRoot", nil, 1000)
+	s.UpsertActive("workingRoot", nil, 1000)
 
 	s.MarkPollError("root", 2000)
 	s.Stop("stoppedChild", 2000)
@@ -579,15 +579,15 @@ func TestRemoveFinishedClearsStoppedAndRemindFailed(t *testing.T) {
 			t.Fatalf("%s survived RemoveFinished", id)
 		}
 	}
-	for _, id := range []string{"runningChild", "stoppedNested", "runningRoot"} {
+	for _, id := range []string{"workingChild", "stoppedNested", "workingRoot"} {
 		if _, ok := s.Find(id); !ok {
 			t.Fatalf("%s was cleared by RemoveFinished", id)
 		}
 	}
 	// The hoisted children lost their dead parent and stand alone.
-	rc, _ := s.Find("runningChild")
+	rc, _ := s.Find("workingChild")
 	if rc.Parent != nil {
-		t.Fatalf("runningChild still attached to removed parent: %+v", rc)
+		t.Fatalf("workingChild still attached to removed parent: %+v", rc)
 	}
 	sn, _ := s.Find("stoppedNested")
 	if sn.Parent != nil {
@@ -938,8 +938,8 @@ func TestMarkRemindFailedIsStoppedSubstate(t *testing.T) {
 
 	s.Revive("S1")
 	n, _ = s.Find("S1")
-	if n.State != StateRunning || n.StoppedAt != 0 {
-		t.Fatalf("revive after remind-failed = state:%s stopped:%d, want running/0",
+	if n.State != StateWorking || n.StoppedAt != 0 {
+		t.Fatalf("revive after remind-failed = state:%s stopped:%d, want working/0",
 			n.State, n.StoppedAt)
 	}
 }
@@ -977,14 +977,14 @@ func TestMarkPollResultDeletesOnlyConfirmedNotFound(t *testing.T) {
 	s.MarkDeleted("a")
 	s.MarkPollResult("a", "ok", true, 100)
 	n, _ = s.Find("a")
-	if n.State != StateRunning || n.LastValidAt != 1000 {
+	if n.State != StateWorking || n.LastValidAt != 1000 {
 		t.Fatalf("successful poll did not recover deleted session: %+v", n)
 	}
 
 	s.MarkDeleted("a")
 	s.UpsertActive("a", nil, 3000)
 	n, _ = s.Find("a")
-	if n.State != StateRunning || n.LastValidAt != 3000 {
+	if n.State != StateWorking || n.LastValidAt != 3000 {
 		t.Fatalf("activity must revive deleted session: %+v", n)
 	}
 }
@@ -1006,15 +1006,15 @@ func TestMarkPollResultRecoversErrorAndSickButPreservesStoppedAndSubsession(t *t
 
 	for _, id := range []string{"error", "sick"} {
 		n, _ := s.Find(id)
-		if n.State != StateRunning {
-			t.Fatalf("%s state=%q, want running", id, n.State)
+		if n.State != StateWorking {
+			t.Fatalf("%s state=%q, want working", id, n.State)
 		}
 	}
 	for _, id := range []string{"stopped", "subsession"} {
 		n, _ := s.Find(id)
 		want := StateStopped
 		if id == "subsession" {
-			want = StateSubsessionRunning
+			want = StateSubsessionWorking
 		}
 		if n.State != want {
 			t.Fatalf("%s state=%q, want %q", id, n.State, want)
@@ -1033,7 +1033,7 @@ func TestMarkPollResultPreservesStateForArchivedAndQueryErrors(t *testing.T) {
 	n, _ := s.Find("a")
 
 	// Then — lifecycle is preserved (dedicated calls own archived/deleted).
-	if n.State != StateRunning || n.LastValidAt != 1000 {
+	if n.State != StateWorking || n.LastValidAt != 1000 {
 		t.Fatalf("non-authoritative poll result mutated lifecycle: %+v", n)
 	}
 	// Diagnostic status is recorded so UI can show the last poll outcome.
@@ -1107,8 +1107,8 @@ func TestUpsertActiveRevivesDeletedSession(t *testing.T) {
 
 	// Then — the activity revives the session instead of being ignored.
 	n, _ := s.Find("x")
-	if n.State != StateRunning || n.LastValidAt != 2000 {
-		t.Fatalf("revived session = state:%q lastValidAt:%d, want running:2000", n.State, n.LastValidAt)
+	if n.State != StateWorking || n.LastValidAt != 2000 {
+		t.Fatalf("revived session = state:%q lastValidAt:%d, want working:2000", n.State, n.LastValidAt)
 	}
 }
 
@@ -1132,12 +1132,12 @@ func TestEnsureForRevivesErrorAndDeletedWithoutTouchingClock(t *testing.T) {
 	// Then — terminal-looking states are cleared (the agent is clearly
 	// working) while the activity clock and stop survive.
 	err, _ := s.Find("err")
-	if err.State != StateRunning || err.LastValidAt != 1000 {
-		t.Fatalf("error session = state:%q lastValidAt:%d, want running:1000", err.State, err.LastValidAt)
+	if err.State != StateWorking || err.LastValidAt != 1000 {
+		t.Fatalf("error session = state:%q lastValidAt:%d, want working:1000", err.State, err.LastValidAt)
 	}
 	del, _ := s.Find("del")
-	if del.State != StateRunning {
-		t.Fatalf("deleted session state = %q, want running", del.State)
+	if del.State != StateWorking {
+		t.Fatalf("deleted session state = %q, want working", del.State)
 	}
 	stopped, _ := s.Find("stopped")
 	if stopped.State != StateStopped {
@@ -1169,10 +1169,10 @@ func TestSnapshotForAgentFiltersTrees(t *testing.T) {
 	}
 }
 
-// TestRecomputeFrozenMarksRunningParent asserts that a parent with a direct
+// TestRecomputeFrozenMarksWorkingParent asserts that a parent with a direct
 // Normal child is marked Frozen, and a root with no children is left
 // unfrozen so its idle clock keeps ticking.
-func TestRecomputeFrozenMarksRunningParent(t *testing.T) {
+func TestRecomputeFrozenMarksWorkingParent(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("parent", nil, 1000)
 	s.UpsertActive("child", []string{"parent"}, 1100)
@@ -1182,7 +1182,7 @@ func TestRecomputeFrozenMarksRunningParent(t *testing.T) {
 	parent, _ := s.Find("parent")
 	child, _ := s.Find("child")
 	if !parent.Frozen {
-		t.Fatalf("parent with running child must be frozen, got Frozen=%v", parent.Frozen)
+		t.Fatalf("parent with working child must be frozen, got Frozen=%v", parent.Frozen)
 	}
 	if child.Frozen {
 		t.Fatalf("child has no children and must not be frozen, got Frozen=%v", child.Frozen)
@@ -1250,8 +1250,8 @@ func TestRecomputeFrozenIgnoresSickChildren(t *testing.T) {
 	if parent.Frozen {
 		t.Fatalf("sick child must not freeze parent, got Frozen=%v", parent.Frozen)
 	}
-	if parent.State == StateSubsessionRunning {
-		t.Fatalf("parent state = %s, want back to %s after child went sick", parent.State, StateRunning)
+	if parent.State == StateSubsessionWorking {
+		t.Fatalf("parent state = %s, want back to %s after child went sick", parent.State, StateWorking)
 	}
 }
 
@@ -1286,13 +1286,13 @@ func TestUpsertActiveLeavesFrozenParentUntouched(t *testing.T) {
 	}
 }
 
-// TestRecomputeFrozenRescuesStoppedParentWithRunningChild asserts that a
-// parent which called boss_stop while delegating to a still-running child
-// is promoted back to subsession_running on the next cycle. RecomputeFrozen
+// TestRecomputeFrozenRescuesStoppedParentWithWorkingChild asserts that a
+// parent which called boss_stop while delegating to a still-working child
+// is promoted back to subsession_working on the next cycle. RecomputeFrozen
 // reads only the current state — the original StoppedAt is kept for when
-// the sub-tasks finish and the parent eventually reverts to running, at
+// the sub-tasks finish and the parent eventually reverts to working, at
 // which point the original eviction timer resumes.
-func TestRecomputeFrozenRescuesStoppedParentWithRunningChild(t *testing.T) {
+func TestRecomputeFrozenRescuesStoppedParentWithWorkingChild(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("parent", nil, 1000)
 	s.UpsertActive("child", []string{"parent"}, 1001)
@@ -1306,15 +1306,15 @@ func TestRecomputeFrozenRescuesStoppedParentWithRunningChild(t *testing.T) {
 	s.RecomputeFrozen()
 
 	parent, _ = s.Find("parent")
-	if parent.State != StateSubsessionRunning {
+	if parent.State != StateSubsessionWorking {
 		t.Fatalf("parent state = %q, want %q (rescued by live child)",
-			parent.State, StateSubsessionRunning)
+			parent.State, StateSubsessionWorking)
 	}
 }
 
-// TestRecomputeFrozenRescuesSickParentWithRunningChild mirrors the stopped
+// TestRecomputeFrozenRescuesSickParentWithWorkingChild mirrors the stopped
 // rescue for the abnormal-stop case (reminder cap reached).
-func TestRecomputeFrozenRescuesSickParentWithRunningChild(t *testing.T) {
+func TestRecomputeFrozenRescuesSickParentWithWorkingChild(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("parent", nil, 1000)
 	s.UpsertActive("child", []string{"parent"}, 1001)
@@ -1328,16 +1328,16 @@ func TestRecomputeFrozenRescuesSickParentWithRunningChild(t *testing.T) {
 	s.RecomputeFrozen()
 
 	parent, _ = s.Find("parent")
-	if parent.State != StateSubsessionRunning {
+	if parent.State != StateSubsessionWorking {
 		t.Fatalf("parent state = %q, want %q (rescued by live child)",
-			parent.State, StateSubsessionRunning)
+			parent.State, StateSubsessionWorking)
 	}
 }
 
-// TestRecomputeFrozenCountsSubsessionRunningChildAsLive asserts that a
-// child in subsession_running state keeps its parent alive too, so the
+// TestRecomputeFrozenCountsSubsessionWorkingChildAsLive asserts that a
+// child in subsession_working state keeps its parent alive too, so the
 // rescue cascades through a chain of sub-agents in a single cycle.
-func TestRecomputeFrozenCountsSubsessionRunningChildAsLive(t *testing.T) {
+func TestRecomputeFrozenCountsSubsessionWorkingChildAsLive(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("grandparent", nil, 1000)
 	s.UpsertActive("parent", []string{"grandparent"}, 1001)
@@ -1347,12 +1347,12 @@ func TestRecomputeFrozenCountsSubsessionRunningChildAsLive(t *testing.T) {
 
 	grandparent, _ := s.Find("grandparent")
 	parent, _ := s.Find("parent")
-	if grandparent.State != StateSubsessionRunning {
+	if grandparent.State != StateSubsessionWorking {
 		t.Fatalf("grandparent state = %q, want %q (cascade via parent)",
-			grandparent.State, StateSubsessionRunning)
+			grandparent.State, StateSubsessionWorking)
 	}
-	if parent.State != StateSubsessionRunning {
-		t.Fatalf("parent state = %q, want %q", parent.State, StateSubsessionRunning)
+	if parent.State != StateSubsessionWorking {
+		t.Fatalf("parent state = %q, want %q", parent.State, StateSubsessionWorking)
 	}
 }
 
@@ -1390,26 +1390,26 @@ func TestRecomputeFrozenDoesNotRescueTerminalParents(t *testing.T) {
 	}
 }
 
-// TestRecomputeFrozenDemotesSubsessionRunningWithNoLiveChild asserts the
-// inverse: once the last live child leaves, a subsession_running parent
-// reverts to running rather than staying frozen.
-func TestRecomputeFrozenDemotesSubsessionRunningWithNoLiveChild(t *testing.T) {
+// TestRecomputeFrozenDemotesSubsessionWorkingWithNoLiveChild asserts the
+// inverse: once the last live child leaves, a subsession_working parent
+// reverts to working rather than staying frozen.
+func TestRecomputeFrozenDemotesSubsessionWorkingWithNoLiveChild(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("parent", nil, 1000)
 	s.UpsertActive("child", []string{"parent"}, 1001)
 
 	s.RecomputeFrozen()
 	parent, _ := s.Find("parent")
-	if parent.State != StateSubsessionRunning {
-		t.Fatalf("precondition: parent state = %q, want %q", parent.State, StateSubsessionRunning)
+	if parent.State != StateSubsessionWorking {
+		t.Fatalf("precondition: parent state = %q, want %q", parent.State, StateSubsessionWorking)
 	}
 
 	s.Stop("child", 1100)
 	s.RecomputeFrozen()
 
 	parent, _ = s.Find("parent")
-	if parent.State != StateRunning {
+	if parent.State != StateWorking {
 		t.Fatalf("parent state = %q, want %q after child stopped",
-			parent.State, StateRunning)
+			parent.State, StateWorking)
 	}
 }

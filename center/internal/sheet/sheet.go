@@ -21,13 +21,13 @@ const StatusOK = "ok"
 
 // Lifecycle states describe Center's authoritative view of a session.
 const (
-	StateRunning           = "running"
+	StateWorking           = "working"
 	StateStopped           = "stopped"
 	StateSick              = "sick"
 	StateRemindFailed      = "remind_failed"
 	StateError             = "error"
 	StateDeleted           = "deleted"
-	StateSubsessionRunning = "subsession_running"
+	StateSubsessionWorking = "subsession_working"
 	StateArchived          = "archived"
 )
 
@@ -35,7 +35,7 @@ const (
 // 与画布默认图写节点里约定的一致：green/orange/red/gray。
 func stateColorFor(state string) string {
 	switch state {
-	case StateRunning, StateSubsessionRunning:
+	case StateWorking, StateSubsessionWorking:
 		return "green"
 	case StateStopped, StateRemindFailed:
 		return "orange"
@@ -54,7 +54,7 @@ func syncStatusColorLocked(n *Node) {
 }
 
 // isFinishedState reports whether a lifecycle state counts as finished garbage
-// for the session purge: everything that is no longer actively running.
+// for the session purge: everything that is no longer actively working.
 func isFinishedState(state string) bool {
 	switch state {
 	case StateStopped, StateRemindFailed, StateError, StateDeleted, StateArchived:
@@ -114,7 +114,7 @@ type Node struct {
 	// reminder, so a session that stays quiet is not reminded on every poll.
 	LastRemindedAt int64 `json:"lastRemindedAt" group:"提醒" desc:"上次提醒发送的时刻" kind:"epoch"`
 	// State is Center's authoritative lifecycle state.
-	State string `json:"state" group:"生命周期" desc:"生命周期状态（running/stopped/sick/deleted/archived 等）" kind:"state"`
+	State string `json:"state" group:"生命周期" desc:"生命周期状态（working/stopped/sick/deleted/archived 等）" kind:"state"`
 	// StateColor is the display color of the state dot, as an independent
 	// editable field. The canvas node flow writes it explicitly; the web
 	// session sheet renders it as the state dot, falling back to deriving a
@@ -138,7 +138,7 @@ type Node struct {
 	// as stopped ones before eviction, and are revived by a successful poll.
 	MissingAt int64 `json:"missingAt" group:"生命周期" desc:"轮询首次找不到会话的时刻" kind:"epoch"`
 	// Frozen marks a parent whose own clock is suspended: it has at least one
-	// child still in Normal state (running or recently active). Frozen
+	// child still in Normal state (working or recently active). Frozen
 	// parents are exempt from lastActivityAgo accumulation and reminder
 	// evaluation; their children are processed normally. Recomputed by the
 	// poller each cycle. Serialised so every field reaches the sheet page.
@@ -333,7 +333,7 @@ func (s *Sheet) SetLastActivityAt(id string, ts int64) bool {
 		return false
 	}
 	n.LastValidAt = ts
-	n.LastActivityAgo = ageOf(&Node{State: StateRunning, LastValidAt: ts}, s.nowFn())
+	n.LastActivityAgo = ageOf(&Node{State: StateWorking, LastValidAt: ts}, s.nowFn())
 	return true
 }
 
@@ -441,10 +441,10 @@ func cloneNode(n *Node, parent *Node, now int64) *Node {
 
 // ageOf returns the idle seconds of n relative to now.
 func ageOf(n *Node, now int64) int {
-	if n.State == StateSubsessionRunning {
+	if n.State == StateSubsessionWorking {
 		return n.LastActivityAgo
 	}
-	if n.State != "" && n.State != StateRunning {
+	if n.State != "" && n.State != StateWorking {
 		return 0
 	}
 	if n.LastValidAt <= 0 {
@@ -489,10 +489,10 @@ func (s *Sheet) All() []*Node {
 }
 
 // RecomputeFrozen reconciles every parent's visible state from its direct
-// children. A parent whose state is {running, subsession_running, stopped,
-// sick} and has at least one live direct child (state is running or
-// subsession_running) is promoted to subsession_running. A
-// subsession_running parent with no live direct child reverts to running.
+// children. A parent whose state is {working, subsession_working, stopped,
+// sick} and has at least one live direct child (state is working or
+// subsession_working) is promoted to subsession_working. A
+// subsession_working parent with no live direct child reverts to working.
 // {deleted, archived, error} are terminal and never rescued. Frozen still
 // cascades through descendants. Called by the poller at the start of every
 // poll cycle.
@@ -518,12 +518,12 @@ func (s *Sheet) RecomputeFrozen() {
 		switch {
 		case hasLiveDirectChild(n):
 			switch n.State {
-			case StateRunning, StateSubsessionRunning, StateStopped, StateSick, StateRemindFailed:
+			case StateWorking, StateSubsessionWorking, StateStopped, StateSick, StateRemindFailed:
 				n.LastActivityAgo = ageOf(n, s.nowFn())
-				n.State = StateSubsessionRunning
+				n.State = StateSubsessionWorking
 			}
-		case n.State == StateSubsessionRunning:
-			n.State = StateRunning
+		case n.State == StateSubsessionWorking:
+			n.State = StateWorking
 		}
 		return frozen
 	}
@@ -533,12 +533,12 @@ func (s *Sheet) RecomputeFrozen() {
 }
 
 // isLiveChild reports whether c counts as live for the parent's frozen /
-// subsession_running reconciliation based solely on its current state.
+// subsession_working reconciliation based solely on its current state.
 func isLiveChild(c *Node) bool {
 	if c == nil {
 		return false
 	}
-	return c.State == StateRunning || c.State == StateSubsessionRunning
+	return c.State == StateWorking || c.State == StateSubsessionWorking
 }
 
 // hasLiveDirectChild reports whether n has at least one direct child that
@@ -556,13 +556,13 @@ func hasLiveDirectChild(n *Node) bool {
 }
 
 // isDead reports whether the node is stopped or marked missing (i.e. has
-// left the activity stream) and therefore no longer counts as a running
+// left the activity stream) and therefore no longer counts as a working
 // child when deciding whether a parent should freeze its own clock.
 func (n *Node) isDead() bool {
 	if n == nil {
 		return true
 	}
-	return n.State != StateRunning || n.StoppedAt > 0 || n.SickAt > 0 || n.MissingAt > 0
+	return n.State != StateWorking || n.StoppedAt > 0 || n.SickAt > 0 || n.MissingAt > 0
 }
 
 // Find returns the live node for a session ID.
@@ -652,7 +652,7 @@ func (s *Sheet) EnsureForHost(agent, hostID, id string, ancestors []string, now 
 // agent/host — it never touches State, LastValidAt, LastActivityAgo or any
 // other managed column. State and clock decisions belong to the canvas node
 // flow (entry-1), which runs afterwards and reads the true current state.
-// New nodes are born in the ensureLocked default (running, clock now), which
+// New nodes are born in the ensureLocked default (working, clock now), which
 // matches what the canvas entry-1 chains would write for any fresh activity.
 func (s *Sheet) EnsureNodeForHost(agent, hostID, id string, ancestors []string) *Node {
 	if id == "" {
@@ -727,7 +727,7 @@ func (s *Sheet) upsertActiveLocked(agent, hostID, id string, ancestors []string,
 		// not stick while the agent is clearly working. The activity clock
 		// is untouched — only genuine user messages reset it.
 		if n.State == StateError || n.State == StateDeleted {
-			n.State = StateRunning
+			n.State = StateWorking
 			n.StoppedAt = 0
 			n.SickAt = 0
 			syncStatusColorLocked(n)
@@ -748,7 +748,7 @@ func (s *Sheet) upsertActiveLocked(agent, hostID, id string, ancestors []string,
 		// it again, so error/deleted marks from another eye or a timeout
 		// must not hide it.
 		if cur.State == StateError || cur.State == StateDeleted {
-			cur.State = StateRunning
+			cur.State = StateWorking
 			cur.StoppedAt = 0
 			cur.SickAt = 0
 			syncStatusColorLocked(cur)
@@ -778,7 +778,7 @@ func (s *Sheet) ensureLocked(id string, parent *Node, now int64) *Node {
 		SessionID:        id,
 		QuietSeconds:     s.quietFor(id),
 		LastQueryStatus:  StatusOK,
-		State:            StateRunning,
+		State:            StateWorking,
 		LastValidAt:      now,
 		ProgressAnchorAt: now, // entering the sheet starts the progress clock
 	}
@@ -834,7 +834,7 @@ func (s *Sheet) MarkPollResult(id, status string, ok bool, nowSec int64) {
 		n.NotFoundStreak = 0
 		n.NotFoundStreakAt = 0
 		if n.State == StateError || n.State == StateSick || n.State == StateDeleted || n.State == StateArchived {
-			n.State = StateRunning
+			n.State = StateWorking
 			n.StoppedAt = 0
 			n.SickAt = 0
 			syncStatusColorLocked(n)
@@ -861,18 +861,18 @@ func (s *Sheet) MarkPollResult(id, status string, ok bool, nowSec int64) {
 	}
 }
 
-// MarkPollError transitions a running session to error after its global idle
+// MarkPollError transitions a working session to error after its global idle
 // threshold elapses. It leaves poll diagnostics and valid activity untouched.
 func (s *Sheet) MarkPollError(id string, now int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if n, ok := s.index[id]; ok && n.State == StateRunning {
+	if n, ok := s.index[id]; ok && n.State == StateWorking {
 		n.State = StateError
 		syncStatusColorLocked(n)
 	}
 }
 
-// MarkInactivityError transitions a running session to the terminal error state.
+// MarkInactivityError transitions a working session to the terminal error state.
 func (s *Sheet) MarkInactivityError(id string) {
 	s.MarkPollError(id, 0)
 }
@@ -1226,7 +1226,7 @@ func (s *Sheet) Revive(id string) {
 	if n, ok := s.index[id]; ok && (n.State == StateStopped || n.State == StateError || n.State == StateSick || n.State == StateRemindFailed) {
 		n.StoppedAt = 0
 		n.SickAt = 0
-		n.State = StateRunning
+		n.State = StateWorking
 		syncStatusColorLocked(n)
 	}
 }
@@ -1281,7 +1281,7 @@ func (s *Sheet) removeLocked(n *Node) {
 
 // RemoveFinished evicts every node belonging to the given agent whose state is
 // finished (stopped, remind-failed, error, deleted, or archived), together
-// with its subtree. Live sessions (running / sick / subsession_running) are
+// with its subtree. Live sessions (working / sick / subsession_working) are
 // never cleared: they survive the purge and are reattached at the removed
 // node's former parent. Pass an empty agent to purge across all agents.
 // Returns how many nodes were removed.
@@ -1385,7 +1385,7 @@ func (s *Sheet) Save(path string) error {
 // LoadInto replaces the current forest with the one persisted at path. A
 // missing file is a no-op (first run). Parent pointers and the node index are
 // rebuilt; callers should run RecomputeFrozen afterwards to restore the
-// derived Frozen/SubsessionRunning states.
+// derived Frozen/SubsessionWorking states.
 func (s *Sheet) LoadInto(path string) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -1409,10 +1409,15 @@ func (s *Sheet) LoadInto(path string) error {
 		s.roots = append(s.roots, registerSubtreeLocked(s, n, nil))
 	}
 	// 历史数据兜底：空 State（曾被空新值写入擦掉）按终止标志推导，空颜色补上。
-	// 已有非空值不覆盖。
+	// 已有非空值不覆盖。旧持久化数据里的 running/subsession_running 迁移到新命名。
 	for _, n := range s.index {
-		if n.State == "" {
+		switch n.State {
+		case "":
 			n.State = deriveStateFromFlags(n)
+		case "running":
+			n.State = StateWorking
+		case "subsession_running":
+			n.State = StateSubsessionWorking
 		}
 		if n.StateColor == "" {
 			syncStatusColorLocked(n)
@@ -1423,7 +1428,7 @@ func (s *Sheet) LoadInto(path string) error {
 
 // deriveStateFromFlags 从终止性时间戳推导缺失的 State：SickAt>0=sick，
 // StoppedAt>0=stopped，MissingAt+archived=archived，MissingAt+not_found=deleted，
-// 否则 running。
+// 否则 working。
 func deriveStateFromFlags(n *Node) string {
 	switch {
 	case n.SickAt > 0:
@@ -1440,7 +1445,7 @@ func deriveStateFromFlags(n *Node) string {
 			return StateStopped
 		}
 	default:
-		return StateRunning
+		return StateWorking
 	}
 }
 

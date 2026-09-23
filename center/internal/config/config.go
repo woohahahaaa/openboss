@@ -38,7 +38,7 @@ const (
 	// poll cycles when no node-provided interval is available (no longer a
 	// configurable global).
 	DefaultPollIntervalSec = 30
-	// DefaultStopGraceMin is how long any non-running session (stopped,
+	// DefaultStopGraceMin is how long any non-working session (stopped,
 	// missing, archived) stays on the sheet before eviction, unless new
 	// activity revives it.
 	DefaultStopGraceMin = 5
@@ -55,7 +55,7 @@ const (
 	// DefaultPort is the preferred WebSocket listen port.
 	DefaultPort = 18799
 	// DefaultProgressReportRemindMin is the interval in minutes after which a
-	// running main session with no fresh progress report is reminded to
+	// working main session with no fresh progress report is reminded to
 	// report progress via boss_progress.
 	DefaultProgressReportRemindMin = 10
 )
@@ -66,7 +66,7 @@ type Config struct {
 	// without an override. Stored as minutes so the user input and the value
 	// on disk match; the poller compares against a per-second counter.
 	QuietDefaultMin int `json:"quietDefaultMin"`
-	// StopGraceMin is how long any non-running session (stopped, missing,
+	// StopGraceMin is how long any non-working session (stopped, missing,
 	// archived) stays on the sheet before eviction, unless new activity
 	// revives it. Stored as minutes to match the user-facing unit.
 	StopGraceMin int `json:"stopGraceMin"`
@@ -78,7 +78,7 @@ type Config struct {
 	// ProgressReportText is the progress-report prompt sent to the main
 	// session's eye when the remind interval elapses without a new report.
 	ProgressReportText string `json:"progressReportText"`
-	// ProgressReportRemindMin is the interval in minutes after which a running
+	// ProgressReportRemindMin is the interval in minutes after which a working
 	// main session with no fresh progress report is reminded.
 	ProgressReportRemindMin int `json:"progressReportRemindMin"`
 	// AgentMdText is the body injected into each agent's AGENTS.md between the

@@ -378,9 +378,9 @@ func TestObserveActiveMaterializesMissingSession(t *testing.T) {
 	if n.Agent != "opencode" || n.HostID != "host-a" {
 		t.Fatalf("stamped identity = agent=%q host=%q, want opencode/host-a", n.Agent, n.HostID)
 	}
-	// 新节点出生默认 running（与画布入口1 链对任何新鲜活动会写入的状态一致）。
-	if n.State != sheet.StateRunning {
-		t.Fatalf("new node state = %q, want running", n.State)
+	// 新节点出生默认 working（与画布入口1 链对任何新鲜活动会写入的状态一致）。
+	if n.State != sheet.StateWorking {
+		t.Fatalf("new node state = %q, want working", n.State)
 	}
 }
 

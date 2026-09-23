@@ -2648,7 +2648,7 @@
 .wg-subfunction-value[data-unsupported] {
     color: var(--warning);
 }
-/* 激活点亮：整个列出现淡淡的 running 绿背景 3 秒渐退，标题文字同时
+/* 激活点亮：整个列出现淡淡的 working 绿背景 3 秒渐退，标题文字同时
    亮起同款绿色后自然过渡回原色。 */
 .wg-subfunction-cell[data-flash] {
     animation: wg-subf-cell-flash 3s ease-out forwards;
@@ -2668,7 +2668,7 @@
     }
 }
 @keyframes wg-subf-head-flash {
-    /* 激活时标题亮起 running 同款绿色，3 秒内自然过渡回原色。 */
+    /* 激活时标题亮起 working 同款绿色，3 秒内自然过渡回原色。 */
     0% {
         color: oklch(0.72 0.18 145);
     }

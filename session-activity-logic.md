@@ -9,12 +9,12 @@
 ```
 用户输入文字
 └─ 查表 → 当前状态？
-   ├─ running
+   ├─ working
    │   ├─ LastValidAt ← now
    │   ├─ LastActivityAgo ← 0
    │   └─ ReminderedCount ← 0
    ├─ stopped / remind_failed / sick / error / deleted
-   │   ├─ State ← running
+   │   ├─ State ← working
    │   ├─ StoppedAt ← 0
    │   ├─ SickAt ← 0
    │   ├─ LastValidAt ← now
@@ -24,7 +24,7 @@
    ├─ archived
    │   ├─ ReminderedCount ← 0
    │   └─ 其余不改（只靠轮询恢复）
-   └─ subsession_running
+   └─ subsession_working
        ├─ LastValidAt ← now
        ├─ LastActivityAgo ← 0
        └─ ReminderedCount ← 0
@@ -73,10 +73,10 @@
 ```
 Agent 调用其他工具
 └─ 查表 → 当前状态？
-   ├─ running
+   ├─ working
    │   └─ ReminderedCount ← 0
    ├─ stopped / remind_failed / sick / error / deleted
-   │   ├─ State ← running
+   │   ├─ State ← working
    │   ├─ StoppedAt ← 0
    │   ├─ SickAt ← 0
    │   ├─ ReminderedCount ← 0
@@ -84,7 +84,7 @@ Agent 调用其他工具
    ├─ archived
    │   ├─ ReminderedCount ← 0
    │   └─ 其余不改
-   └─ subsession_running
+   └─ subsession_working
        └─ ReminderedCount ← 0
 ```
 
@@ -109,7 +109,7 @@ Agent 输出文字
 ```
 session 主动停止（stop / abort）
 └─ 查表 → 当前状态？
-   ├─ running
+   ├─ working
    │   ├─ State ← stopped
    │   ├─ StoppedAt ← now
    │   └─ 回发：abort 帧给插件
@@ -147,10 +147,10 @@ Center 轮询
 └─ 查表 → 每个 session 的当前状态？
    ├─ 查询成功（session 存在）
    │   ├─ error / sick / deleted / archived
-   │   │   ├─ State ← running
+   │   │   ├─ State ← working
    │   │   ├─ StoppedAt ← 0
    │   │   └─ SickAt ← 0
-   │   ├─ running
+   │   ├─ working
    │   │   ├─ LastQueryStatus ← "ok"
    │   │   ├─ NotFoundStreak ← 0
    │   │   ├─ NotFoundStreakAt ← 0
@@ -158,7 +158,7 @@ Center 轮询
    │   └─ stopped / remind_failed
    │      └─ LastQueryStatus ← "ok"（不复活）
    ├─ 查询超时
-   │   └─ running
+   │   └─ working
    │      ├─ State ← error
    │      └─ LastQueryStatus ← "error"
    ├─ not_found（连续）
@@ -178,7 +178,7 @@ Center 轮询
 ```
 评估提醒资格
 └─ 查表 → 当前状态？
-   ├─ running + LastActivityAgo ≥ QuietSeconds
+   ├─ working + LastActivityAgo ≥ QuietSeconds
    │         + 无 live 子节点 + Frozen = false
    │         + ReminderedCount < ReminderLimit
    │         + 距 LastRemindedAt 已过 QuietSeconds
@@ -189,7 +189,7 @@ Center 轮询
    │         ├─ State ← sick
    │         └─ SickAt ← now
    ├─ stopped / remind_failed / error / deleted / archived → 不入队
-   ├─ subsession_running → 不入队
+   ├─ subsession_working → 不入队
    └─ 终态 + LastValidAt 距今 ≥ StopGraceMin×60
       └─ 从表中删除该节点
 ```
@@ -200,7 +200,7 @@ Center 轮询
 
 | 字段 | 含义 |
 |---|---|
-| State | 生命周期状态：running / stopped / sick / remind_failed / error / deleted / subsession_running / archived |
+| State | 生命周期状态：working / stopped / sick / remind_failed / error / deleted / subsession_working / archived |
 | LastValidAt | 最后一次确认活动的 unix 时间戳 |
 | LastActivityAgo | 距上次活动的秒数 |
 | StoppedAt | 进入 stopped 的时间戳 |

@@ -72,7 +72,7 @@ type SheetAPI interface {
 	Remove(id string)
 	// RecomputeFrozen walks the tree and marks parents waiting on live children.
 	// RecomputeFrozen walks the tree and marks every parent that still has a
-	// running child as Frozen. The poller runs this once per cycle before
+	// working child as Frozen. The poller runs this once per cycle before
 	// advancing lastActivityAgo so frozen parents are skipped.
 	RecomputeFrozen()
 	// UpdateProject stores the agent-reported project/workspace identity.
@@ -139,7 +139,7 @@ type DecisionRecorder interface {
 // call Run in a dedicated goroutine; it returns when ctx is cancelled.
 //
 // Besides the poll cycle, the Poller also runs a quiet-deadline timer: each
-// running session has a next-reminder instant of max(LastValidAt,
+// working session has a next-reminder instant of max(LastValidAt,
 // LastRemindedAt) + QuietSeconds, and the earliest such instant fires
 // EvaluateSession immediately when it passes — so a session that reaches its
 // quiet threshold is reminded on time, not on the next poll cycle. The queue's
@@ -274,7 +274,7 @@ func (p *Poller) monitoring() bool {
 func (p *Poller) fireDeadlines(ctx context.Context) {
 	now := time.Now()
 	for _, n := range p.sheet.SnapshotAll() {
-		if n == nil || n.State != sheet.StateRunning || n.Frozen || n.LastValidAt <= 0 {
+		if n == nil || n.State != sheet.StateWorking || n.Frozen || n.LastValidAt <= 0 {
 			continue
 		}
 		next := reminderAt(n)
@@ -285,13 +285,13 @@ func (p *Poller) fireDeadlines(ctx context.Context) {
 	p.refreshDeadline(time.Now())
 }
 
-// refreshDeadline recomputes the earliest quiet deadline across all running
+// refreshDeadline recomputes the earliest quiet deadline across all working
 // sessions and re-arms the timer. Called after every event-driven
 // EvaluateSession and at the end of every poll cycle.
 func (p *Poller) refreshDeadline(now time.Time) {
 	var minNext time.Time
 	for _, n := range p.sheet.SnapshotAll() {
-		if n == nil || n.State != sheet.StateRunning || n.Frozen || n.LastValidAt <= 0 {
+		if n == nil || n.State != sheet.StateWorking || n.Frozen || n.LastValidAt <= 0 {
 			continue
 		}
 		next := reminderAt(n)
@@ -407,8 +407,8 @@ func (p *Poller) pollOnce(ctx context.Context) {
 			if errors.Is(r.err, context.DeadlineExceeded) {
 				result = activitylog.ResultTimeout
 				// A timed-out status query means the session is not actually
-				// running: classify it as error. The next successful poll
-				// restores running (MarkPollResult).
+				// working: classify it as error. The next successful poll
+				// restores working (MarkPollResult).
 				p.sheet.MarkInactivityError(r.id)
 			}
 			p.recordActivity(r.id, activitylog.ActionQueryStatus, result, r.err.Error())
@@ -462,7 +462,7 @@ func (p *Poller) pollOnce(ctx context.Context) {
 	// 4) Advance lastActivityAgo, self-heal overrides, and enqueue reminders.
 	//    Eviction is not a separate step: stopped/missing sessions are handled
 	//    in walkAndEnqueue, which removes them once the grace period elapses.
-	//    Parents with a still-running child are frozen: their clock is
+	//    Parents with a still-working child are frozen: their clock is
 	//    suspended so they do not accumulate quiet time or receive reminders
 	//    until their children settle.
 	snap := p.sheet.Snapshot()
@@ -489,7 +489,7 @@ func (p *Poller) evaluateNode(n *sheet.Node) {
 			return
 		}
 	}
-	if n.State == sheet.StateSubsessionRunning {
+	if n.State == sheet.StateSubsessionWorking {
 		return
 	}
 	// Terminal outcomes (error, deleted, archived) stay visible for the grace
@@ -599,7 +599,7 @@ func (p *Poller) EvaluateSession(sessionID string) {
 // and missing (not_found/archived) nodes are never reminded; they are evicted
 // once the grace period has elapsed, unless activity or a successful poll
 // revived them (which cleared StoppedAt/MissingAt). Nodes marked Frozen by
-// RecomputeFrozen — parents still waiting on a running child — are left
+// RecomputeFrozen — parents still waiting on a working child — are left
 // untouched: their children are processed below this call, so the only effect is
 // that the parent's idle clock is suspended.
 //
@@ -637,10 +637,10 @@ func statesByID(roots []*sheet.Node) map[string]string {
 func (p *Poller) recordSubsessionTransitions(before map[string]string, after []*sheet.Node) {
 	for sessionID, state := range statesByID(after) {
 		switch {
-		case state == sheet.StateSubsessionRunning && before[sessionID] != sheet.StateSubsessionRunning:
-			p.recordActivity(sessionID, activitylog.ActionSubsessionRunning, activitylog.ResultNone, "")
-			p.recordSubsessionDecision(sessionID, "subsession_running")
-		case state == sheet.StateRunning && before[sessionID] == sheet.StateSubsessionRunning:
+		case state == sheet.StateSubsessionWorking && before[sessionID] != sheet.StateSubsessionWorking:
+			p.recordActivity(sessionID, activitylog.ActionSubsessionWorking, activitylog.ResultNone, "")
+			p.recordSubsessionDecision(sessionID, "subsession_working")
+		case state == sheet.StateWorking && before[sessionID] == sheet.StateSubsessionWorking:
 			p.recordActivity(sessionID, activitylog.ActionSubsessionFinished, activitylog.ResultNone, "")
 			p.recordSubsessionDecision(sessionID, "subsession_finished")
 		}
@@ -678,21 +678,21 @@ func (p *Poller) recordActivityWithSnapshot(sessionID, action, result, detail st
 
 func hasLiveChildren(children []*sheet.Node) bool {
 	for _, child := range children {
-		if child != nil && (child.State == sheet.StateRunning || (child.State == "" && child.StoppedAt == 0 && child.SickAt == 0 && child.MissingAt == 0)) {
+		if child != nil && (child.State == sheet.StateWorking || (child.State == "" && child.StoppedAt == 0 && child.SickAt == 0 && child.MissingAt == 0)) {
 			return true
 		}
 	}
 	return false
 }
 
-func collectRunningIDs(roots []*sheet.Node) []string {
+func collectWorkingIDs(roots []*sheet.Node) []string {
 	var out []string
 	var walk func(*sheet.Node)
 	walk = func(n *sheet.Node) {
 		if n == nil {
 			return
 		}
-		if n.State == sheet.StateRunning {
+		if n.State == sheet.StateWorking {
 			out = append(out, n.SessionID)
 		}
 		for _, child := range n.Children {

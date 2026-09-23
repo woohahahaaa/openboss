@@ -380,8 +380,8 @@ func TestRateLimitedFailuresDoNotCountTowardFailed(t *testing.T) {
 	if !ok {
 		t.Fatal("node missing")
 	}
-	if n.State != sheet.StateRunning || n.StoppedAt != 0 {
-		t.Fatalf("rate-limited session state = %s stoppedAt=%d, want running", n.State, n.StoppedAt)
+	if n.State != sheet.StateWorking || n.StoppedAt != 0 {
+		t.Fatalf("rate-limited session state = %s stoppedAt=%d, want working", n.State, n.StoppedAt)
 	}
 }
 

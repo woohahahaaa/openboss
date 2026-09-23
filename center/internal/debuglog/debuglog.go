@@ -121,7 +121,7 @@ type DebugEvent struct {
 	// capture site could not determine it.
 	Project string `json:"project,omitempty"`
 	// State snapshot of the session at the moment the event was captured
-	// ("running" / "stopped" / "deleted" / …), stamped by SetStateResolver.
+	// ("working" / "stopped" / "deleted" / …), stamped by SetStateResolver.
 	// The session log renders this per entry so the "状态变化" column reflects
 	// the state at event time, not the live state at read time. Empty when no
 	// resolver is installed → readers fall back to the live sheet state.
@@ -183,7 +183,7 @@ const (
 	// Center-derived session events (watchdog class) — written by Center
 	// business logic so every session-related fact lives in the unified log
 	// even when no EYE frame produced it.
-	TypeSubsessionRunning  = "session.subsession.running"
+	TypeSubsessionWorking  = "session.subsession.working"
 	TypeSubsessionFinished = "session.subsession.finished"
 	TypeAutoStopped        = "session.auto_stopped"
 	TypeTimeoutNoActivity  = "session.timeout_no_activity"
@@ -206,7 +206,7 @@ func KnownType(t string) bool {
 		TypeVersionGate, TypeConnOpen, TypeConnClosed, TypeGateDenial,
 		TypeWatchdogPoll, TypeWatchdogEnqueue, TypeWatchdogEvict, TypeWatchdogRemind,
 		TypeWatchdogProgress, TypeWatchdogError,
-		TypeSubsessionRunning, TypeSubsessionFinished, TypeAutoStopped,
+		TypeSubsessionWorking, TypeSubsessionFinished, TypeAutoStopped,
 		TypeTimeoutNoActivity, TypePairedEye, TypeActivityReset:
 		return true
 	default:
@@ -528,8 +528,8 @@ func watchdogTypeAndResult(kind string) (string, string) {
 	// Center-derived session events (unified log): written by Center business
 	// logic where a reminder/poller decision or an app handler produces a
 	// session fact without any EYE frame.
-	case "subsession_running":
-		return TypeSubsessionRunning, ""
+	case "subsession_working":
+		return TypeSubsessionWorking, ""
 	case "subsession_finished":
 		return TypeSubsessionFinished, ""
 	case "auto_stopped":

@@ -207,8 +207,8 @@ func sessionLogAction(e debuglog.DebugEvent) (origin, action string, ok bool) {
 			return "Center", "进度提醒已发送", true
 		case debuglog.TypeWatchdogError:
 			return "Center", "错误", true
-		case debuglog.TypeSubsessionRunning:
-			return "Center", "发现 sub session running", true
+		case debuglog.TypeSubsessionWorking:
+			return "Center", "发现 sub session working", true
 		case debuglog.TypeSubsessionFinished:
 			return "Center", "发现 sub session finished", true
 		case debuglog.TypeAutoStopped:

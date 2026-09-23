@@ -10,7 +10,7 @@ func TestStateColorSyncsWithState(t *testing.T) {
 	mk := func() { s.EnsureFor("opencode", "S1", nil, 1000) }
 	get := func() *Node { return s.index["S1"] }
 
-	// 新建节点默认 running → green
+	// 新建节点默认 working → green
 	mk()
 	if get().StateColor != "green" {
 		t.Fatalf("new node color=%q want green", get().StateColor)
@@ -32,8 +32,8 @@ func TestStateColorSyncsWithState(t *testing.T) {
 	}
 	// Revive → green
 	s.Revive("S1")
-	if get().State != StateRunning || get().StateColor != "green" {
-		t.Fatalf("revive: state=%q color=%q want running/green", get().State, get().StateColor)
+	if get().State != StateWorking || get().StateColor != "green" {
+		t.Fatalf("revive: state=%q color=%q want working/green", get().State, get().StateColor)
 	}
 	// MarkArchived → gray
 	s.MarkArchived("S1")
@@ -46,15 +46,15 @@ func TestStateColorSyncsWithState(t *testing.T) {
 		t.Fatalf("deleted color=%q want gray", get().StateColor)
 	}
 	// MarkPollError → gray
-	s.index["S1"] = &Node{SessionID: "S1", State: StateRunning}
+	s.index["S1"] = &Node{SessionID: "S1", State: StateWorking}
 	s.MarkInactivityError("S1")
 	if get().State != StateError || get().StateColor != "gray" {
 		t.Fatalf("error: state=%q color=%q want error/gray", get().State, get().StateColor)
 	}
 	// 成功 poll 复活 error → green
 	s.MarkPollResult("S1", "ok", true, 5000)
-	if get().State != StateRunning || get().StateColor != "green" {
-		t.Fatalf("poll-ok revive: state=%q color=%q want running/green", get().State, get().StateColor)
+	if get().State != StateWorking || get().StateColor != "green" {
+		t.Fatalf("poll-ok revive: state=%q color=%q want working/green", get().State, get().StateColor)
 	}
 }
 
@@ -70,7 +70,7 @@ func TestDeriveStateFromFlags(t *testing.T) {
 		{"sick", &Node{SickAt: 10}, StateSick, "red"},
 		{"archived", &Node{MissingAt: 10, LastQueryStatus: "archived"}, StateArchived, "gray"},
 		{"deleted", &Node{MissingAt: 10, LastQueryStatus: "not_found"}, StateDeleted, "gray"},
-		{"running", &Node{}, StateRunning, "green"},
+		{"working", &Node{}, StateWorking, "green"},
 	}
 	for _, c := range cases {
 		node := c.n

@@ -37,10 +37,10 @@ func TestSessionLogEntries_filters_orders_and_translates(t *testing.T) {
 	want := []struct {
 		origin, action, result, state string
 	}{
-		{"Session", "用户输入文字", "--", "running"},
-		{"Center", "Center 查询 Session 状态", "成功", "running"},
-		{"Center", "Center 向 Session 发送终止请求", "--", "running"},
-		{"Center", "Center 收到 Eye 终止执行回执", "成功", "running"},
+		{"Session", "用户输入文字", "--", "working"},
+		{"Center", "Center 查询 Session 状态", "成功", "working"},
+		{"Center", "Center 向 Session 发送终止请求", "--", "working"},
+		{"Center", "Center 收到 Eye 终止执行回执", "成功", "working"},
 	}
 	if len(entries) != len(want) {
 		t.Fatalf("entries = %#v; want %d", entries, len(want))
@@ -89,7 +89,7 @@ func TestSessionLogAction_translate_table(t *testing.T) {
 		{"remind_maxed", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogRemind, Event: "remind_maxed"}, "Center", "提醒达上限，停止提醒", true},
 		{"remind_aborted", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogRemind, Event: "remind_aborted"}, "Center", "Center 向 Session 发送终止请求", true},
 		{"progress", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogProgress, Event: "progress_remind_sent"}, "Center", "进度提醒已发送", true},
-		{"subsession running", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeSubsessionRunning, Event: "subsession_running"}, "Center", "发现 sub session running", true},
+		{"subsession working", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeSubsessionWorking, Event: "subsession_working"}, "Center", "发现 sub session working", true},
 		{"subsession finished", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeSubsessionFinished, Event: "subsession_finished"}, "Center", "发现 sub session finished", true},
 		{"auto stopped", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeAutoStopped, Event: "auto_stopped"}, "Center", "任务进度 100%：自动停止会话", true},
 		{"timeout no activity", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeTimeoutNoActivity, Event: "timeout_no_activity"}, "Center", "发现 Session 超时无动作", true},
@@ -147,7 +147,7 @@ func TestSessionTestLogHandler_get_returns_entries(t *testing.T) {
 	// detail 现在是公开投影的一部分（subFunction 面板按它区分 boss/其他命令
 	// 与 unsupported），不再属于禁传字段；该 fixture 的 detail 为空 → omitempty
 	// 下不出现。stateColor 也进投影，供前端色块按字段值取色。
-	if len(entry) != 7 || entry["id"] == nil || entry["origin"] != "Session" || entry["action"] != "用户输入文字" || entry["result"] != "--" || entry["state"] != "running" || entry["stateColor"] != "green" {
+	if len(entry) != 7 || entry["id"] == nil || entry["origin"] != "Session" || entry["action"] != "用户输入文字" || entry["result"] != "--" || entry["state"] != "working" || entry["stateColor"] != "green" {
 		t.Fatalf("entry = %#v; want public projection", entry)
 	}
 	if _, ok := entry["ts"].(float64); !ok {
@@ -261,7 +261,7 @@ func TestSessionLogStateReflectsEventSnapshot(t *testing.T) {
 	// Events carry their own state snapshot (as stamped by SetStateResolver
 	// at capture time).
 	dl.SetStateResolver(func(sessionID string) string { return "frozen" })
-	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeUserTextInput, Event: "user_text_input", SessionID: "S1", State: "running"})
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeUserTextInput, Event: "user_text_input", SessionID: "S1", State: "working"})
 	dl.AppendDecision("opencode", "S1", "poll", "ok")
 	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionStop, Event: "session_stop", SessionID: "S1", State: "stopped"})
 
@@ -276,7 +276,7 @@ func TestSessionLogStateReflectsEventSnapshot(t *testing.T) {
 	for _, e := range entries {
 		got = append(got, e.State)
 	}
-	want := []string{"running", "frozen", "stopped"}
+	want := []string{"working", "frozen", "stopped"}
 	if len(got) != len(want) {
 		t.Fatalf("states = %v; want %v", got, want)
 	}
@@ -297,7 +297,7 @@ func TestDebugLogStateResolverStampsAppend(t *testing.T) {
 		if sessionID != "S1" {
 			return ""
 		}
-		return "running"
+		return "working"
 	})
 	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeUserTextInput, Event: "user_text_input", SessionID: "S1"})
 	dl.AppendDecision("opencode", "S1", "poll", "ok")
@@ -307,8 +307,8 @@ func TestDebugLogStateResolverStampsAppend(t *testing.T) {
 	all := dl.List(0)
 	var withState int
 	for _, e := range all {
-		if e.SessionID == "S1" && e.State != "running" {
-			t.Fatalf("event %+v: state = %q, want running", e, e.State)
+		if e.SessionID == "S1" && e.State != "working" {
+			t.Fatalf("event %+v: state = %q, want working", e, e.State)
 		}
 		if e.State != "" {
 			withState++

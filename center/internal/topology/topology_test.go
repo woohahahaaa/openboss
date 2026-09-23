@@ -214,7 +214,7 @@ func TestScanChineseAnnotations(t *testing.T) {
 // 恢复运行 把“状态”改为运行中。
 // - @in 会话ID：改哪个会话
 // - @config 字段名=状态：被改写的字段
-// - @config 新值=running：改写后的值
+// - @config 新值=working：改写后的值
 func 恢复运行(会话ID string, 字段名 string, 新值 string) map[string]any {
 	return map[string]any{}
 }
@@ -243,7 +243,7 @@ func 恢复运行(会话ID string, 字段名 string, 新值 string) map[string]a
 	if p := byName["字段名"]; p.Role != "config" || p.DefaultText != "状态" {
 		t.Fatalf("字段名 = %+v", byName["字段名"])
 	}
-	if p := byName["新值"]; p.Role != "config" || p.DefaultText != "running" {
+	if p := byName["新值"]; p.Role != "config" || p.DefaultText != "working" {
 		t.Fatalf("新值 = %+v", byName["新值"])
 	}
 }

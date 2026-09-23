@@ -118,14 +118,14 @@ export interface DefaultInstance {
 export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     // ===== 入口1：EYE 消息 =====
     '条件判断': { 规则: '"[{\"name\": \"用户输入文字\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"user_text_input\"}, {\"name\": \"用户调用非Boss工具\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"user_command\"}, {\"name\": \"Agent调用非Boss工具\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"agent_tool_call\"}, {\"name\": \"Agent的输出文字\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"agent_text_output\"}, {\"name\": \"调用boss工具\", \"field\": \"eventType\", \"op\": \"=\", \"value\": \"boss_quiet;boss_stop;boss_progress\"}]"' },
-    // —— 活动链：非 subsession 一律恢复 running，subsession 只更新计时 ——
+    // —— 活动链：非 subsession 一律恢复 working，subsession 只更新计时 ——
     'Session Activity Sheet': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State'  },
-    '条件判断#1': { 规则: '"[{\"name\": \"恢复运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"running;stopped;remind_failed;sick;error;deleted;archived\"}, {\"name\": \"子运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"subsession_running\"}]"' },
-    'Session Activity Sheet#1': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StoppedAt;SickAt;LastValidAt;LastActivityAgo;ReminderedCount;LastQueryStatus;StateColor', 新值: 'running;0;0;now;0;0;ok;green'  },
+    '条件判断#1': { 规则: '"[{\"name\": \"恢复运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"working;stopped;remind_failed;sick;error;deleted;archived\"}, {\"name\": \"子运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"subsession_working\"}]"' },
+    'Session Activity Sheet#1': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StoppedAt;SickAt;LastValidAt;LastActivityAgo;ReminderedCount;LastQueryStatus;StateColor', 新值: 'working;0;0;now;0;0;ok;green'  },
     'Session Activity Sheet#2': { 匹配字段: 'sessionID;agent;host',  写入字段: 'LastValidAt;LastActivityAgo;ReminderedCount;LastQueryStatus', 新值: 'now;0;0;ok'  },
     // —— Agent 输出文字：boss stop 时忽略，其余状态恢复运行 ——
     'Session Activity Sheet#18': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State'  },
-    '条件判断#12': { 规则: '"[{\"name\": \"不操作\", \"field\": \"State\", \"op\": \"=\", \"value\": \"stopped\"}, {\"name\": \"恢复运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"running;remind_failed;sick;error;deleted;archived\"}, {\"name\": \"子运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"subsession_running\"}]"' },
+    '条件判断#12': { 规则: '"[{\"name\": \"不操作\", \"field\": \"State\", \"op\": \"=\", \"value\": \"stopped\"}, {\"name\": \"恢复运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"working;remind_failed;sick;error;deleted;archived\"}, {\"name\": \"子运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"subsession_working\"}]"' },
     // —— 调用 boss 工具：上游传入 boss 命令整包，传入什么就执行什么 ——
     '调用boss工具': {},
     // ===== 入口2：30 秒轮询插件 =====
@@ -135,10 +135,10 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     'Session Activity Sheet#4': { 匹配字段: 'sessionID;agent;host',  写入字段: 'NotFoundStreak;NotFoundStreakAt', 新值: '0;0'  },
     'Session Activity Sheet#5': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State'  },
     '条件判断#3': { 规则: '"[{\"name\": \"复活\", \"field\": \"State\", \"op\": \"=\", \"value\": \"error;sick;deleted;archived\"}]"' },
-    'Session Activity Sheet#6': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StoppedAt;SickAt;StateColor', 新值: 'running;0;0;green'  },
-    // —— 超时守卫：仅 running 才转 error ——
+    'Session Activity Sheet#6': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StoppedAt;SickAt;StateColor', 新值: 'working;0;0;green'  },
+    // —— 超时守卫：仅 working 才转 error ——
     'Session Activity Sheet#7': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State'  },
-    '条件判断#4': { 规则: '"[{\"name\": \"转错误\", \"field\": \"State\", \"op\": \"=\", \"value\": \"running\"}]"' },
+    '条件判断#4': { 规则: '"[{\"name\": \"转错误\", \"field\": \"State\", \"op\": \"=\", \"value\": \"working\"}]"' },
     'Session Activity Sheet#8': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StateColor', 新值: 'error;gray'  },
     'Session Activity Sheet#9': { 匹配字段: 'sessionID;agent;host',  写入字段: 'NotFoundStreak;LastQueryStatus', 新值: '+1;not_found'  },
     '条件判断#5': { 规则: '"\"[{\\\"name\\\": \\\"达阈值\\\", \\\"field\\\": \\\"NotFoundStreak\\\", \\\"op\\\": \\\">=\\\", \\\"value\\\": \\\"\\\"}]\""' },
@@ -148,8 +148,8 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     '定时器#1': { 周期秒: '1' },
     // —— 状态分派器：按 State 一次分三路（消除三链重复判 State）——
     'Session Activity Sheet#12': { 匹配字段: 'sessionID;agent;host',  读取字段: 'State;Frozen;LastActivityAgo;ProgressAnchorAt;QuietSeconds'  },
-    '条件判断#6': { 规则: '"[{\"name\": \"运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"running\"}, {\"name\": \"子运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"subsession_running\"}, {\"name\": \"终态\", \"field\": \"State\", \"op\": \"=\", \"value\": \"stopped;sick;remind_failed;deleted;archived\"}]"' },
-    // —— 提醒链（仅 running 进）——
+    '条件判断#6': { 规则: '"[{\"name\": \"运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"working\"}, {\"name\": \"子运行\", \"field\": \"State\", \"op\": \"=\", \"value\": \"subsession_working\"}, {\"name\": \"终态\", \"field\": \"State\", \"op\": \"=\", \"value\": \"stopped;sick;remind_failed;deleted;archived\"}]"' },
+    // —— 提醒链（仅 working 进）——
     '条件判断#7': { 规则: '"[{\"name\": \"未冻结\", \"field\": \"Frozen\", \"op\": \"=\", \"value\": \"false\"}]"' },
     '条件判断#8': { 规则: '"\"[{\\\"name\\\": \\\"安静达标\\\", \\\"field\\\": \\\"LastActivityAgo\\\", \\\"op\\\": \\\">=\\\", \\\"value\\\": \\\"\\\"}]\""' },
     '条件判断#14': { 规则: '"\"[{\\\"name\\\": \\\"冷却已过\\\", \\\"field\\\": \\\"距上次提醒秒\\\", \\\"op\\\": \\\">=\\\", \\\"value\\\": \\\"\\\"}]\""' },
@@ -160,7 +160,7 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     '条件判断#10': { 规则: '"\"[{\\\"name\\\": \\\"达上限\\\", \\\"field\\\": \\\"ReminderedCount\\\", \\\"op\\\": \\\">=\\\", \\\"value\\\": \\\"\\\"}]\""' },
     'Session Activity Sheet#15': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;SickAt;StateColor', 新值: 'sick;now;red'  },
     'Session Activity Sheet#16': { 匹配字段: 'sessionID;agent;host',  写入字段: 'State;StoppedAt;StateColor', 新值: 'remind_failed;now;orange'  },
-    // —— 进度汇报链（running 与 subsession 都进）——
+    // —— 进度汇报链（working 与 subsession 都进）——
     '条件判断#11': { 规则: '"\"[{\\\"name\\\": \\\"已达间隔\\\", \\\"field\\\": \\\"ProgressAnchorAt\\\", \\\"op\\\": \\\">=\\\", \\\"value\\\": \\\"\\\"}]\""' },
     '发送提醒#1': { 提醒文案: '请汇报当前进度（进度提醒）' },
     'Session Activity Sheet#17': { 匹配字段: 'sessionID;agent;host',  写入字段: 'ProgressAnchorAt;ProgressPaused', 新值: 'now;true'  },
@@ -286,7 +286,7 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: 'Session Activity Sheet#13', to: 'Session Activity Sheet#14', param: '数据' },
     { from: 'Session Activity Sheet#14', to: '条件判断#10', param: '数据' },
     { from: '条件判断#10', to: 'Session Activity Sheet#15', param: '数据', sourceHandle: 'out:达上限' },
-    // 进度汇报链（running 与 subsession 都进）
+    // 进度汇报链（working 与 subsession 都进）
     { from: '条件判断#6', to: '条件判断#11', param: '数据', sourceHandle: 'out:运行' },
     { from: '条件判断#6', to: '条件判断#11', param: '数据', sourceHandle: 'out:子运行' },
     { from: '条件判断#11', to: '发送提醒#1', param: '数据', sourceHandle: 'out:已达间隔' },

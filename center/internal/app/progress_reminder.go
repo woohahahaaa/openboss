@@ -1,5 +1,5 @@
 // Progress-reminder subsystem (EYE/_design/progress-report.md §3): a periodic
-// scan that reminds running MAIN sessions (no parent) to report progress via
+// scan that reminds working MAIN sessions (no parent) to report progress via
 // boss_progress when they have been silent for the configured interval.
 // Reminders reuse the quiet-reminder send path (send.message type=reminder),
 // so the eye-side duplicate guard and echo suppression behave identically.
@@ -75,13 +75,13 @@ func progressRemindNodeOnce(sh *sheet.Sheet, sender reminder.Sender, root *sheet
 	// Eligibility, re-checked at scan time (progress-report.md §3):
 	//   - the session is a root (main) session — subagent sessions never
 	//     report, and child nodes are not scanned at all;
-	//   - the session is running or running subagents (sending to a stopped
+	//   - the session is working or working subagents (sending to a stopped
 	//     or sick session is pointless);
 	//   - the reminder-clock anchor exists (every session entering the sheet
 	//     gets one, so never-reported sessions are asked too);
 	//   - no progress interaction (report or reminder send) within the
 	//     interval (skipped for manual triggers).
-	if root.State != sheet.StateRunning && root.State != sheet.StateSubsessionRunning {
+	if root.State != sheet.StateWorking && root.State != sheet.StateSubsessionWorking {
 		sh.ClearProgress(root.SessionID)
 		return "会话未在运行"
 	}
