@@ -1130,35 +1130,6 @@ const edgeSeq = useRef(0);
         return () => window.removeEventListener('keydown', onKey);
     }, [groupSelected, ungroupSelected]);
 
-    // 全部添加：一键把扫描结果全铺到画布（网格排布，不预拉线）。
-    const addAllNodes = useCallback(() => {
-        if (scanned.every((s) => nodes.some((n) => n.id === s.id))) return;
-        commitHistory();
-        setNodes((prev) => {
-            const next = [...prev];
-            let count = next.length;
-            for (const fn of scanned) {
-                if (next.some((n) => n.id === fn.id)) continue;
-                next.push({
-                    id: fn.id,
-                    type: 'function' as const,
-                    zIndex: 2,
-                    position: { x: 20 + (count % 3) * 400, y: 20 + Math.floor(count / 3) * 380 },
-                    data: {
-                        node: fn,
-                        values: {},
-                        onConfigChange: (param: string, value: string) => setConfig(fn.id, param, value),
-                        onRemove: () => removeNode(fn.id),
-                        onSetSheetMode: (mode: 'read' | 'write' | 'delete') => setSheetMode(fn.id, mode),
-                    },
-                });
-                count += 1;
-            }
-            return next;
-        });
-        window.setTimeout(() => void fitView({ padding: 0.1, duration: 300, maxZoom: 1.1 }), 50);
-    }, [scanned, setConfig, removeNode, fitView, commitHistory, nodes]);
-
     // 恢复已保存画布：重建节点回调 + 旧组迁移 + setNodes/setEdges。
     // 初始扫描与后端 GET 返回共用（先后两次调用会互相覆盖，以最后一次为准）。
     const applyRestored = (saved: { nodes: Node[]; edges: Edge[] }) => {
@@ -1653,7 +1624,6 @@ const edgeSeq = useRef(0);
                     grouped={grouped}
                     scanning={scanning}
                     onAdd={addNode}
-                    onAddAll={addAllNodes}
                     onAddPort={(dir: 'in' | 'out') => addPort(focusTop!, dir)}
                     onDefault={() => {
                         // 重放默认图：清掉当前,再按设计摆位并预拉线

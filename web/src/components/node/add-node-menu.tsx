@@ -1,6 +1,6 @@
 // 添加节点菜单（hapiy 转发拓扑同款交互）：
 // 全屏透明遮罩点击关闭；菜单 fixed 定位——corner 模式锚在 ＋ 按钮旁，
-// cursor 模式锚在光标处；列表按扫描文件分组，底部「全部添加」「载入默认图」。
+// cursor 模式锚在光标处；列表按扫描文件分组，底部「载入默认图」。
 // 进入编组后：顶部出现「输入端口 / 输出端口」两项（方案 C），
 // 在组内手动添加端口节点，外部组卡片自动投影出对应 slot。
 
@@ -12,7 +12,6 @@ function AddNodeMenu({
     grouped,
     scanning,
     onAdd,
-    onAddAll,
     onDefault,
     onAddPort,
     hasDefault,
@@ -23,7 +22,6 @@ function AddNodeMenu({
     grouped: [string, FunctionNode[]][];
     scanning: boolean;
     onAdd: (n: FunctionNode) => void;
-    onAddAll: () => void;
     onDefault: () => void;
     onAddPort: (dir: 'in' | 'out') => void;
     hasDefault: boolean;
@@ -112,18 +110,6 @@ function AddNodeMenu({
                         ))
                     )}
                 </div>
-                {total > 0 && (
-                    <button
-                        type="button"
-                        onClick={() => {
-                            onAddAll();
-                            onClose();
-                        }}
-                        className="flex min-h-8 w-full items-center border-t border-border px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                    >
-                        全部添加
-                    </button>
-                )}
                 {hasDefault && (
                     <button
                         type="button"

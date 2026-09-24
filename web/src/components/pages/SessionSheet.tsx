@@ -11,8 +11,9 @@ import './session-sheet.css';
 //   - cell rendering follows each field's kind (tree/agent/state/color/epoch);
 //   - the snapshot is FLAT: the tree link column (kind "children" =
 //     childSessionID, semicolon-separated child ids) is used to derive the
-//     indentation depth of each row; agent fallback and state color keys are
-//     looked up by kind, never by a hardcoded field name.
+//     indentation depth of each row;
+//   - the state column renders plain text — the color lives only in the
+//     stateColor column (kind "color"), which chips its own value.
 type RawNode = Record<string, unknown>;
 
 interface Row extends RawNode {
@@ -29,7 +30,6 @@ interface MetaIndexes {
     childrenKey?: string;
     agentKey?: string;
     treeKey?: string;
-    colorKey?: string;
 }
 
 function indexMeta(meta: SheetFieldMeta[]): MetaIndexes {
@@ -40,7 +40,6 @@ function indexMeta(meta: SheetFieldMeta[]): MetaIndexes {
         if (f.kind === 'children') idx.childrenKey = f.key;
         if (f.kind === 'agent') idx.agentKey = f.key;
         if (f.kind === 'tree') idx.treeKey = f.key;
-        if (f.kind === 'color') idx.colorKey = f.key;
     }
     return idx;
 }

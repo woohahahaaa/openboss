@@ -31,7 +31,7 @@ export interface FunctionNodeData {
     onRemove: () => void;
     /** Session Sheet 专用：读取 / 写入 / 删除 显式模式（由「操作」配置驱动，引擎与卡片共用）。 */
     sheetMode?: 'read' | 'write' | 'delete';
-    onSetSheetMode?: (mode: 'read' | 'write') => void;
+    onSetSheetMode?: (mode: 'read' | 'write' | 'delete') => void;
 }
 
 // data 需要 RF 的 Record<string, unknown> 约束（v12 节点数据类型约束）。
