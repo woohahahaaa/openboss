@@ -94,11 +94,8 @@ func TestDefaultsReminderText(t *testing.T) {
 	if got := countVerb(d.ReminderText, "%reminderedCount"); got != 1 {
 		t.Errorf("default template has %d %%reminderedCount placeholders, want 1", got)
 	}
-	if got := countVerb(d.ReminderText, "%max"); got != 1 {
-		t.Errorf("default template has %d %%max placeholders, want 1", got)
-	}
-	if got := countVerb(d.ReminderText, "%abort"); got != 1 {
-		t.Errorf("default template has %d %%abort placeholders, want 1", got)
+	if got := countVerb(d.ReminderText, "%reminderLimit"); got != 1 {
+		t.Errorf("default template has %d %%reminderLimit placeholders, want 1", got)
 	}
 }
 

@@ -11,4 +11,4 @@ Inspect the current execution site first. The stall may be caused by the current
 
 Review existing messages, tool results, todos, error output, and workspace changes. Reuse valid prior work; only redo work after confirming it cannot be recovered.
 
-This is reminder %reminderedCount/%max. Sessions aborted in this round: %abort.
+This is reminder %reminderedCount/%reminderLimit.

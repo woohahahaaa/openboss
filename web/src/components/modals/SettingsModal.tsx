@@ -83,7 +83,8 @@ const PLACEHOLDERS: Placeholder[] = [
     {
         code: '%min',
         label: '静默分钟数（旧名）',
-        description: '旧变量名：等价 %quietSeconds，但按分钟显示，最小为 1',
+        description:
+            '旧变量名：监工文案里等价 %quietSeconds（按分钟），进度文案里等价 %progressReportRemindMin',
         colorClass: 'wg-ph-1',
     },
     {
@@ -100,16 +101,17 @@ const PLACEHOLDERS: Placeholder[] = [
         colorClass: 'wg-ph-2',
     },
     {
-        code: '%max',
+        code: '%reminderLimit',
         label: '最大提醒次数',
-        description: '每会话最多触发多少次提醒，达到后该会话中止',
+        description:
+            '每会话最多触发多少次提醒（活动日志里的 reminderLimit），达到后该会话中止',
         colorClass: 'wg-ph-3',
     },
     {
-        code: '%abort',
-        label: '已中止会话',
-        description: '本轮因达到上限被中止的会话 ID 列表',
-        colorClass: 'wg-ph-4',
+        code: '%max',
+        label: '最大提醒次数（旧名）',
+        description: '旧变量名：等价 %reminderLimit',
+        colorClass: 'wg-ph-3',
     },
     {
         code: '%progressPercent',
@@ -138,9 +140,22 @@ const PLACEHOLDERS: Placeholder[] = [
         colorClass: 'wg-ph-6',
     },
     {
-        code: '%now',
+        code: '%progressReportRemindMin',
+        label: '进度提醒间隔',
+        description:
+            '进度提醒的间隔分钟（配置 progressReportRemindMin），仅进度文案有意义',
+        colorClass: 'wg-ph-7',
+    },
+    {
+        code: '%currentTime',
         label: '当前时间',
         description: '当前时刻（HH:MM）',
+        colorClass: 'wg-ph-7',
+    },
+    {
+        code: '%now',
+        label: '当前时间（旧名）',
+        description: '旧变量名：等价 %currentTime',
         colorClass: 'wg-ph-7',
     },
 ];
@@ -857,9 +872,9 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                 />
                 <div className="wg-help">
                     {monitorTab ? (
-                        '每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义；带字段名的变量与 Session Activity Sheet 的字段同名。统一的 boss 工具（以及文案里出现的旧别名）会自动以标签样式高亮，便于检查拼写。'
+                        '每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义；变量命名沿用 Session Activity Sheet 的字段风格，能对上的与 sheet 字段同名。统一的 boss 工具（以及文案里出现的旧别名）会自动以标签样式高亮，便于检查拼写。'
                     ) : progressTab ? (
-                        '主会话距上次 progress 汇报超过设定间隔时，Center 按此文案向会话注入进度提醒。变量（如 %min、%progressPercent、%progressReportedAt）会被替换为实际值。boss 工具会自动以标签样式高亮。'
+                        '主会话距上次 progress 汇报超过设定间隔时，Center 按此文案向会话注入进度提醒。变量（如 %progressReportRemindMin、%progressPercent、%progressReportedAt、%currentTime）会被替换为实际值。boss 工具会自动以标签样式高亮。'
                     ) : toolGuideTab ? (
                         '这份文案是 Agent 侧统一的 boss 工具说明（含 action 参数契约：stop | progress | quiet）。保存后 Center 会在下次安装插件时把它写到各插件目录的 tool-guide.md，插件启动时读取作为工具说明——修改后需要重新安装 Agent 插件才会生效。'
                     ) : (

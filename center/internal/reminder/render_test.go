@@ -35,6 +35,13 @@ func TestRenderCustomReminderFromConfigTemplate(t *testing.T) {
 			},
 		},
 		{
+			name: "activity-vocabulary-placeholders",
+			tpl:  "[OpenBoss]\nReminder %reminderedCount/%reminderLimit of this episode.",
+			wantSubs: []string{
+				"Reminder 2/5 of this episode",
+			},
+		},
+		{
 			name: "user-edited-shorter",
 			tpl:  "[OpenBoss]\n会话 %min 分钟没动静了，快看第 %cnt/%max 次提醒。\n—— 任务完了就调 boss_stop。",
 			wantSubs: []string{
@@ -54,31 +61,18 @@ func TestRenderCustomReminderFromConfigTemplate(t *testing.T) {
 			},
 		},
 		{
-			name: "english-with-aborted-list",
-			tpl:  "[OpenBoss]\n\nThe current task has made no real progress for %min minutes.\nThis is reminder %cnt/%max. Sessions aborted in this round: %abort.",
+			name: "english-legacy-aliases",
+			tpl:  "[OpenBoss]\n\nThe current task has made no real progress for %min minutes.\nThis is reminder %cnt/%max.",
 			wantSubs: []string{
 				"[OpenBoss]",
 				"no real progress for 4 minutes",
 				"reminder 2/5",
-				"Sessions aborted in this round: ses_a, ses_b",
-			},
-		},
-		{
-			name: "english-empty-aborted-falls-back-to-none",
-			tpl:  "[OpenBoss]\nAborted: %abort.",
-			wantSubs: []string{
-				"[OpenBoss]",
-				"Aborted: none.",
 			},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			aborted := "ses_a, ses_b"
-			if tc.name == "english-empty-aborted-falls-back-to-none" {
-				aborted = ""
-			}
-			got := ReminderText(tc.tpl, 240, 2, 5, aborted)
+			got := ReminderText(tc.tpl, 240, 2, 5)
 			for _, w := range tc.wantSubs {
 				if !strings.Contains(got, w) {
 					t.Errorf("rendered text missing %q\n--- got ---\n%s\n-----------", w, got)

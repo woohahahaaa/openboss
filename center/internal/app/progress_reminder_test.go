@@ -236,6 +236,14 @@ func TestRenderProgressTextSubstitutesContext(t *testing.T) {
 		t.Fatalf("legacy alias render = %q", legacy)
 	}
 
+	vocab := renderProgressText(
+		"[openboss] every %progressReportRemindMin min; now %currentTime",
+		10*60, 0, 0, now.Unix(),
+	)
+	if vocab != "[openboss] every 10 min; now "+now.Format("15:04") {
+		t.Fatalf("activity-vocabulary render = %q", vocab)
+	}
+
 	never := renderProgressText(
 		"[openboss] last %progressPercent at %progressReportedAt",
 		10*60, 0, 0, now.Unix(),

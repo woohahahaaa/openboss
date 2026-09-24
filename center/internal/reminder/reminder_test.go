@@ -197,7 +197,7 @@ func TestReminderLimitStopsRemindingAndMarksSickWithoutAbort(t *testing.T) {
 }
 
 func TestReminderTextSubstitutesPlaceholders(t *testing.T) {
-	got := ReminderText("已安静 %min 分钟\n第 %cnt/%max 次提醒", 300, 2, 10, "none")
+	got := ReminderText("已安静 %min 分钟\n第 %cnt/%max 次提醒", 300, 2, 10)
 	if !strings.HasPrefix(got, "已安静 5 分钟\n第 2/10 次提醒") {
 		t.Errorf("ReminderText = %q, want rendered legacy prefix", got)
 	}
@@ -207,22 +207,29 @@ func TestReminderTextSubstitutesPlaceholders(t *testing.T) {
 }
 
 func TestReminderTextSubstitutesSheetKeyPlaceholders(t *testing.T) {
-	got := ReminderText("安静 %quietSeconds 秒\n第 %reminderedCount/%max 次", 300, 2, 10, "none")
+	got := ReminderText("安静 %quietSeconds 秒\n第 %reminderedCount/%max 次", 300, 2, 10)
 	if !strings.HasPrefix(got, "安静 300 秒\n第 2/10 次") {
 		t.Errorf("ReminderText = %q, want sheet-key placeholders rendered", got)
 	}
 }
 
+func TestReminderTextSubstitutesActivityVocabularyPlaceholders(t *testing.T) {
+	got := ReminderText("这是本轮的 %reminderedCount/%reminderLimit 次提醒", 300, 2, 10)
+	if !strings.HasPrefix(got, "这是本轮的 2/10 次提醒") {
+		t.Errorf("ReminderText = %q, want activity-vocabulary placeholders rendered", got)
+	}
+}
+
 func TestReminderTextPassesThroughWithoutPlaceholders(t *testing.T) {
 	text := "多行\n提示语\n无占位符"
-	got := ReminderText(text, 300, 2, 10, "none")
+	got := ReminderText(text, 300, 2, 10)
 	if !strings.HasPrefix(got, text) {
 		t.Errorf("ReminderText = %q, want custom text preserved", got)
 	}
 }
 
 func TestReminderTextEmptyFallsBackToDefault(t *testing.T) {
-	got := ReminderText("", 120, 1, 10, "none")
+	got := ReminderText("", 120, 1, 10)
 	if !strings.HasPrefix(got, "[openboss]") {
 		t.Errorf("ReminderText = %q, want default template", got)
 	}
@@ -230,7 +237,7 @@ func TestReminderTextEmptyFallsBackToDefault(t *testing.T) {
 
 func TestReminderTextKeepsExistingMetadataAsPlainText(t *testing.T) {
 	text := "custom\n" + `<!-- wogo-reminder-metadata {"currentCount":1,"limit":2} -->`
-	got := ReminderText(text, 300, 4, 10, "none")
+	got := ReminderText(text, 300, 4, 10)
 	// The marker in the user template is plain content now; it is not
 	// rewritten to the live count/limit.
 	if got != text {

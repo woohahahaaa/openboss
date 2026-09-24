@@ -345,7 +345,7 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 		}
 	}
 
-	text := ReminderText(q.tpl, node.QuietSeconds, nextCount, q.limit, "none")
+	text := ReminderText(q.tpl, node.QuietSeconds, nextCount, q.limit)
 
 	// The eye duplicate-guard window: no further reminder for this session
 	// may be executed before now + the session's own quiet threshold. The
@@ -520,16 +520,16 @@ func (q *Queue) clearFailure(sessionID string) {
 }
 
 // ReminderText renders the reminder body from tpl. Each placeholder is
-// substituted independently. The canonical names mirror the Session Activity
-// Sheet keys: %quietSeconds (the quiet duration that triggered this reminder,
-// in seconds) and %reminderedCount (current reminder count). The legacy names
-// %min (same duration in minutes, min 1) and %cnt stay supported as aliases so
-// templates saved before the rename keep working. %max (per-session limit) and
-// %abort (aborted-sessions list) are renderer-only values, not sheet fields. A
-// tpl with none of these is preserved verbatim. An empty tpl uses the
-// canonical wording. Exposed for tests and so other surfaces can reuse the
-// rendering.
-func ReminderText(tpl string, quietSec, remindedCount, limit int, aborted string) string {
+// substituted independently. The canonical names follow the session-activity
+// vocabulary: %quietSeconds (the quiet duration that triggered this reminder,
+// in seconds, a sheet field), %reminderedCount (current reminder count, a
+// sheet field) and %reminderLimit (per-session cap, the activity-log
+// "reminderLimit" value). The legacy names %min (the same duration in minutes,
+// min 1), %cnt and %max stay supported as aliases so templates saved before
+// the rename keep working. A tpl with none of these is preserved verbatim. An
+// empty tpl uses the canonical wording. Exposed for tests and so other
+// surfaces can reuse the rendering.
+func ReminderText(tpl string, quietSec, remindedCount, limit int) string {
 	minutes := quietSec / 60
 	if minutes < 1 {
 		minutes = 1
@@ -537,15 +537,12 @@ func ReminderText(tpl string, quietSec, remindedCount, limit int, aborted string
 	if tpl == "" {
 		tpl = config.EmbeddedReminderText()
 	}
-	if aborted == "" {
-		aborted = "none"
-	}
 	rendered := tpl
 	rendered = strings.ReplaceAll(rendered, "%quietSeconds", strconv.Itoa(quietSec))
 	rendered = strings.ReplaceAll(rendered, "%reminderedCount", strconv.Itoa(remindedCount))
+	rendered = strings.ReplaceAll(rendered, "%reminderLimit", strconv.Itoa(limit))
 	rendered = strings.ReplaceAll(rendered, "%min", strconv.Itoa(minutes))
 	rendered = strings.ReplaceAll(rendered, "%cnt", strconv.Itoa(remindedCount))
 	rendered = strings.ReplaceAll(rendered, "%max", strconv.Itoa(limit))
-	rendered = strings.ReplaceAll(rendered, "%abort", aborted)
 	return rendered
 }

@@ -73,10 +73,14 @@ type Config struct {
 	// Port is the preferred WebSocket listen port; 0 means allocate dynamically.
 	Port int `json:"port"`
 	// ReminderText is the reminder body template sent to quiet sessions.
-	// %d placeholders are minutes, current count and limit respectively.
+	// Placeholders: %quietSeconds (alias %min, minutes), %reminderedCount
+	// (alias %cnt) and %reminderLimit (alias %max).
 	ReminderText string `json:"reminderText"`
 	// ProgressReportText is the progress-report prompt sent to the main
 	// session's eye when the remind interval elapses without a new report.
+	// Placeholders: %progressReportRemindMin (alias %min), %progressPercent
+	// (alias %last_pct), %progressReportedAt (alias %last_at) and
+	// %currentTime (alias %now).
 	ProgressReportText string `json:"progressReportText"`
 	// ProgressReportRemindMin is the interval in minutes after which a working
 	// main session with no fresh progress report is reminded.

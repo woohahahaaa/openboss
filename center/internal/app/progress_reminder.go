@@ -137,15 +137,16 @@ func progressRemindNodeOnce(sh *sheet.Sheet, sender reminder.Sender, root *sheet
 
 // renderProgressText renders the progress-report prompt. %min goes through the
 // shared reminder renderer; the progress-context placeholders are then
-// substituted. The canonical names mirror the Session Activity Sheet keys:
-// %progressPercent (last reported percent, "--" if never reported) and
+// substituted. The canonical names follow the session-activity vocabulary:
+// %progressPercent (last reported percent, "--" if never reported),
 // %progressReportedAt (last report HH:MM, "not reported yet" if never
-// reported); the legacy names %last_pct / %last_at stay supported as aliases.
-// %now (current HH:MM) is a renderer-only value, not a sheet field — together
-// they let the agent estimate the delta since its last report before reporting
+// reported) and %progressReportRemindMin (the configured interval in minutes).
+// The legacy names %last_pct / %last_at stay supported as aliases; %now
+// (current HH:MM) has %currentTime as its canonical spelling. Together they
+// let the agent estimate the delta since its last report before reporting
 // again.
 func renderProgressText(tpl string, remindSec int64, lastPct int, lastAt, now int64) string {
-	text := reminder.ReminderText(tpl, int(remindSec), 0, 1, "")
+	text := reminder.ReminderText(tpl, int(remindSec), 0, 1)
 	clock := func(unix int64) string {
 		return time.Unix(unix, 0).Format("15:04")
 	}
@@ -155,8 +156,14 @@ func renderProgressText(tpl string, remindSec int64, lastPct int, lastAt, now in
 		pct = "--"
 		at = "not reported yet"
 	}
+	minutes := int(remindSec) / 60
+	if minutes < 1 {
+		minutes = 1
+	}
 	text = strings.ReplaceAll(text, "%progressPercent", pct)
 	text = strings.ReplaceAll(text, "%progressReportedAt", at)
+	text = strings.ReplaceAll(text, "%progressReportRemindMin", strconv.Itoa(minutes))
+	text = strings.ReplaceAll(text, "%currentTime", clock(now))
 	text = strings.ReplaceAll(text, "%last_pct", pct)
 	text = strings.ReplaceAll(text, "%last_at", at)
 	text = strings.ReplaceAll(text, "%now", clock(now))
