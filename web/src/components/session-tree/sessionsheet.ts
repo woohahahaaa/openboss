@@ -1,11 +1,12 @@
 // ============================================================================
-//  sessionactivitysheet —— 几何/结构（纯 TS，无 JSX）
+//  sessionsheet —— 几何/结构（纯 TS，无 JSX）
 // ----------------------------------------------------------------------------
 //  只负责"结构决定"（该 JS 算的）：行尺寸、层级规则、宽度、竖线几何、扁平化。
-//  观感（颜色 / hover / 字体）在 sessionactivitysheet.css。
+//  观感（颜色 / hover / 字体）在 sessionsheet.css。
 // ============================================================================
 
 import type { SheetNode } from '@/lib/types';
+import { childIdList, depthById, referencedChildIds } from '@/lib/sheetTree';
 
 // 行高 = title(14px × 1.4 = 19.6) + meta(12px × 1.5 = 18) + 上下 padding ≈ 52。
 // 每多一层，part-pre1 宽度 +24px（L0=24, L1=48, L2=72, L3=96）。
@@ -41,16 +42,21 @@ export interface FlatNode {
     isLast: boolean;
 }
 
+// 输入是平铺快照（顺序即后端 DFS 序：父在前，子树连着排）。
+// 层级由 childSessionID 索引重建，isLast = 在父级子列表里的最后一位。
 export function flattenTree(nodes: SheetNode[]): FlatNode[] {
-    const out: FlatNode[] = [];
-    const walk = (list: SheetNode[], d: number): void => {
-        list.forEach((n, i) => {
-            out.push({ node: n, depth: d, isLast: i === list.length - 1 });
-            if (n.children?.length) walk(n.children, d + 1);
-        });
-    };
-    walk(nodes, 0);
-    return out;
+    const depth = depthById(nodes);
+    const referenced = referencedChildIds(nodes);
+    const lastOfParent = new Set<string>();
+    for (const n of nodes) {
+        const kids = childIdList(n);
+        if (kids.length) lastOfParent.add(kids[kids.length - 1]);
+    }
+    return nodes.map((node) => ({
+        node,
+        depth: depth.get(node.sessionID) ?? 0,
+        isLast: !referenced.has(node.sessionID) || lastOfParent.has(node.sessionID),
+    }));
 }
 
 // --- 竖线（trunk）几何 ------------------------------------------------------

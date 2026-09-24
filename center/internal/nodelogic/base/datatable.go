@@ -5,7 +5,7 @@
 // System rule: a base component (a file named "_..." or ".", or the base/
 // folder itself) is never scanned into the node panel — it exists only as
 // code for subcomponents to build on. The visible data-table nodes (e.g.
-// Session Activity Sheet) wrap this engine and pass in just their own table
+// Session Sheet) wrap this engine and pass in just their own table
 // name, ID and the protected fields.
 package base
 
@@ -18,7 +18,7 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
 )
 
-// sheetRef is the real Session Activity Sheet the data-table family edits.
+// sheetRef is the real Session Sheet the data-table family edits.
 // app.go binds it once at startup (SetSheet); without a binding EditSheet
 // keeps the pre-migration stub shape so the node panel still renders.
 var sheetRef = struct {
@@ -236,7 +236,7 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 }
 
 // EditSheet is 编辑数据表：the real "locate → write (optional) → read back"
-// flow against the Session Activity Sheet. Macros now/+1 are resolved on
+// flow against the Session Sheet. Macros now/+1 are resolved on
 // write; a missing record still yields an empty snapshot (reads do not
 // create nodes — activity creation is the trigger nodes' job).
 func EditSheet(o SheetOption) map[string]any {

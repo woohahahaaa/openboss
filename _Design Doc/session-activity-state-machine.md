@@ -1,4 +1,4 @@
-# Session Activity Sheet 状态机与运行日志
+# Session Sheet 状态机与运行日志
 
 每条 Session 活动日志仅渲染一行，固定五列：时间、动作发起者、具体动作、动作结果、Session 状态变化。后端 `detail` 仅供内部诊断使用，不渲染为表格列；旧格式 `kind/text` 已废弃。
 
@@ -22,7 +22,7 @@
 | Center | Center 向 Session 发送 reminding（达到最大次数） | 成功 / 失败 |
 | Center | Center 向 Session 发送终止信号 | 成功 / 失败 |
 
-## Session Activity Sheet 状态表
+## Session Sheet 状态表
 
 | 状态名称 | 代码 | 补充信息 |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ Session 发起的动作只有在 Center 已收到后才会记录，因此结果�
 
 `✓` 表示该动作会触发此状态对应的处理或恢复；`—` 表示只写入运行日志，不改变状态。
 
-| Session Activity Sheet 状态 | Center 在此状态下做什么 | 用户输入文字 | 用户输入命令 | 用户调用 WOGO 命令 | Session 系统信息 | Agent 调用工具（非 WOGO） | Agent 输出文字（非 WOGO 暂停） | Agent 调用暂停（工具） | Agent 调用暂停（文字） |
+| Session Sheet 状态 | Center 在此状态下做什么 | 用户输入文字 | 用户输入命令 | 用户调用 WOGO 命令 | Session 系统信息 | Agent 调用工具（非 WOGO） | Agent 输出文字（非 WOGO 暂停） | Agent 调用暂停（工具） | Agent 调用暂停（文字） |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `working` | 计时、轮询；超时无动作后进入 reminding（不产生 error） | ✓ 重置计时 | ✓ 重置计时 | ✓ 按命令处理 | — | ✓ 重置提醒计数 | — | ✓ 进入 `paused` | ✓ 进入 `paused` |
 | `reminding N/M` | 继续计时、轮询；只要仍处于超时状态就继续发送下一次 reminding，达到最大次数后进入 `sick` | ✓ 恢复 `working`、重置计时和提醒计数 | ✓ 恢复 `working`、重置计时和提醒计数 | ✓ 按命令处理 | — | ✓ 重置提醒计数（不重置计时） | — | ✓ 进入 `paused` | ✓ 进入 `paused` |

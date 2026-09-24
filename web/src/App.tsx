@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, Navigate } from 'react-router-dom';
 import { Menu } from 'lucide-react';
-import { SessionActivitySheetPage } from '@/components/pages/SessionActivitySheet';
+import { SessionSheetPage } from '@/components/pages/SessionSheet';
 import { DebugConsolePage } from '@/components/pages/DebugConsolePage';
 import { LogicTopologyPage } from '@/components/pages/LogicTopologyPage';
 import { AppShell } from '@/components/AppShell';
@@ -42,12 +42,12 @@ const INSTALL_FLAG_KEY = 'openboss.hasInstalledAgent';
 
 export function App() {
     const { pathname } = useLocation();
-    if (pathname === '/session-activity-sheet') {
-        return <SessionActivitySheetPage />;
+    if (pathname === '/session-sheet') {
+        return <SessionSheetPage />;
     }
     if (pathname === '/debug') {
         // Legacy alias: keep old bookmarks / the old window URL working.
-        return <Navigate to="/session-activity-sheet" replace />;
+        return <Navigate to="/session-sheet" replace />;
     }
     if (pathname === '/debug/console') {
         return <DebugConsolePage />;
@@ -572,25 +572,17 @@ function adminSessionIDs(item: EyeSessionSummary): string[] {
 
 function sessionNames(snapshot: SheetNode[]): Map<string, string> {
     const names = new Map<string, string>();
-    const walk = (nodes: SheetNode[]) => {
-        for (const node of nodes) {
-            if (node.sessionName?.trim()) names.set(node.sessionID, node.sessionName.trim());
-            if (node.children) walk(node.children);
-        }
-    };
-    walk(snapshot);
+    for (const node of snapshot) {
+        if (node.sessionName?.trim()) names.set(node.sessionID, node.sessionName.trim());
+    }
     return names;
 }
 
 function sessionStatuses(snapshot: SheetNode[]): Map<string, ReturnType<typeof nodeStatus>> {
     const statuses = new Map<string, ReturnType<typeof nodeStatus>>();
-    const walk = (nodes: SheetNode[]) => {
-        for (const node of nodes) {
-            statuses.set(node.sessionID, nodeStatus(node));
-            if (node.children) walk(node.children);
-        }
-    };
-    walk(snapshot);
+    for (const node of snapshot) {
+        statuses.set(node.sessionID, nodeStatus(node));
+    }
     return statuses;
 }
 
@@ -614,16 +606,13 @@ function locationOf(info: AgentInfo): string {
 
 /** Total / working / sick counts for an agent's session snapshot. */
 function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; working: number; sick: number } {
-    const walk = (nodes: SheetNode[] | undefined, acc: { total: number; working: number; sick: number }) => {
-        for (const n of nodes ?? []) {
-            acc.total += 1;
-            if (n.state === 'working' || n.state === 'subsession_working') acc.working += 1;
-            if (n.state === 'sick') acc.sick += 1;
-            walk(n.children, acc);
-        }
-        return acc;
-    };
-    return walk(snapshot, { total: 0, working: 0, sick: 0 });
+    const acc = { total: 0, working: 0, sick: 0 };
+    for (const n of snapshot ?? []) {
+        acc.total += 1;
+        if (n.state === 'working' || n.state === 'subsession_working') acc.working += 1;
+        if (n.state === 'sick') acc.sick += 1;
+    }
+    return acc;
 }
 
 /** One-line status dot for an agent, aggregated from the sessions' own
@@ -632,13 +621,9 @@ function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; work
  *  color is derived from State here. */
 function agentTone(snapshot: SheetNode[] | undefined): 'green' | 'red' | 'gray' {
     const colors = new Set<string>();
-    const walk = (nodes: SheetNode[] | undefined) => {
-        for (const n of nodes ?? []) {
-            if (n.stateColor) colors.add(n.stateColor);
-            walk(n.children);
-        }
-    };
-    walk(snapshot);
+    for (const n of snapshot ?? []) {
+        if (n.stateColor) colors.add(n.stateColor);
+    }
     if (colors.has('red')) return 'red';
     if (colors.has('green')) return 'green';
     return 'gray';

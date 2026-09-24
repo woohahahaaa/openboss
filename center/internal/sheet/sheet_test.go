@@ -224,12 +224,28 @@ func TestUpsertActiveBuildsParentAndPreservesReminderCount(t *testing.T) {
 func TestUpsertActiveCreatesMissingParentAsRoot(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("child", []string{"ghost"}, 1000)
-	roots := s.Snapshot()
-	if len(roots) != 1 || roots[0].SessionID != "ghost" {
-		t.Fatalf("unexpected roots: %+v", roots)
+	snap := s.Snapshot()
+	// 平铺快照：两行独立节点，父子关系由 childSessionID 表达。
+	if len(snap) != 2 {
+		t.Fatalf("snapshot size = %d, want 2: %+v", len(snap), snap)
 	}
-	if len(roots[0].Children) != 1 || roots[0].Children[0].SessionID != "child" {
-		t.Fatalf("child not attached: %+v", roots[0].Children)
+	var ghost, child *Node
+	for _, n := range snap {
+		switch n.SessionID {
+		case "ghost":
+			ghost = n
+		case "child":
+			child = n
+		}
+	}
+	if ghost == nil || child == nil {
+		t.Fatal("missing nodes in flat snapshot")
+	}
+	if ghost.Children != nil || child.Children != nil || ghost.Parent != nil {
+		t.Fatal("flat snapshot must not carry nested children/parents")
+	}
+	if ghost.ChildSessionID != "child" {
+		t.Fatalf("ghost.childSessionID = %q, want %q", ghost.ChildSessionID, "child")
 	}
 }
 
@@ -698,8 +714,24 @@ func TestSnapshotIsDeepClone(t *testing.T) {
 	s.UpsertActive("child", []string{"root"}, 1000)
 
 	snap := s.Snapshot()
-	snap[0].SessionName = "mutated"
-	snap[0].Children[0].ReminderedCount = 99
+	// 平铺快照：按 ID 找到两行再改动，任何改动不得泄漏到活节点。
+	var rootSnap, childSnap *Node
+	for _, n := range snap {
+		switch n.SessionID {
+		case "root":
+			rootSnap = n
+		case "child":
+			childSnap = n
+		}
+	}
+	if rootSnap == nil || childSnap == nil {
+		t.Fatal("flat snapshot missing rows")
+	}
+	rootSnap.SessionName = "mutated"
+	childSnap.ReminderedCount = 99
+	if rootSnap.Parent != nil || rootSnap.Children != nil {
+		t.Fatal("clone rows must not carry parent/nested children")
+	}
 
 	live, _ := s.Find("root")
 	if live.SessionName == "mutated" {
@@ -708,9 +740,6 @@ func TestSnapshotIsDeepClone(t *testing.T) {
 	leaf, _ := s.Find("child")
 	if leaf.ReminderedCount != 0 {
 		t.Fatal("snapshot child mutation leaked into live node")
-	}
-	if snap[0].Children[0].Parent != snap[0] {
-		t.Fatal("cloned child parent should point at the cloned parent")
 	}
 }
 
@@ -1111,20 +1140,31 @@ func TestSnapshotForAgentFiltersTrees(t *testing.T) {
 	s.UpsertActiveFor("openclaw", "cl-root", nil, 1002)
 	s.UpsertActiveFor("openclaw", "cl-child", []string{"cl-root"}, 1003)
 
-	oc := s.SnapshotForAgent("opencode")
-	if len(oc) != 1 || oc[0].SessionID != "oc-root" {
-		t.Fatalf("opencode snapshot wrong: %+v", oc)
+	// 平铺快照：每个 agent 的快照里只有自己的节点，父子关系在 childSessionID。
+	ids := func(nodes []*Node) []string {
+		out := make([]string, 0, len(nodes))
+		for _, n := range nodes {
+			out = append(out, n.SessionID)
+		}
+		return out
 	}
-	if len(oc[0].Children) != 1 || oc[0].Children[0].SessionID != "oc-child" {
-		t.Fatalf("opencode subtree wrong: %+v", oc[0].Children)
+	ocIDs := ids(s.SnapshotForAgent("opencode"))
+	if len(ocIDs) != 2 {
+		t.Fatalf("opencode snapshot wrong: %v", ocIDs)
 	}
-
-	cl := s.SnapshotForAgent("openclaw")
-	if len(cl) != 1 || cl[0].SessionID != "cl-root" {
-		t.Fatalf("openclaw snapshot wrong: %+v", cl)
+	contains := func(list []string, id string) bool {
+		for _, x := range list {
+			if x == id {
+				return true
+			}
+		}
+		return false
 	}
-	if len(cl[0].Children) != 1 || cl[0].Children[0].SessionID != "cl-child" {
-		t.Fatalf("openclaw subtree wrong: %+v", cl[0].Children)
+	if !contains(ocIDs, "oc-root") || !contains(ocIDs, "oc-child") {
+		t.Fatalf("opencode snapshot missing members: %v", ocIDs)
+	}
+	if sn := s.SnapshotForAgent("openclaw"); len(sn) != 2 {
+		t.Fatalf("openclaw snapshot wrong: %v", ids(sn))
 	}
 }
 

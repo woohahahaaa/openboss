@@ -1,4 +1,4 @@
-# Session Activity Sheet 处理逻辑
+# Session Sheet 处理逻辑
 
 每次拿到一个 session 的信息（含 sessionID、host、project、名字等），先识别动作类型（switch），再去表里查当前状态，按"状态 × 动作"判断要改哪些字段、是否回发插件。
 

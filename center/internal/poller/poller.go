@@ -616,20 +616,15 @@ func (p *Poller) WalkAndEnqueue(n *sheet.Node) {
 	p.evaluateNode(n)
 }
 
-func statesByID(roots []*sheet.Node) map[string]string {
-	states := make(map[string]string)
-	var walk func(*sheet.Node)
-	walk = func(node *sheet.Node) {
-		if node == nil {
-			return
+// statesByID maps every node in a flat snapshot to its state. The flat
+// snapshot already contains every node exactly once, so no tree walk is
+// needed.
+func statesByID(nodes []*sheet.Node) map[string]string {
+	states := make(map[string]string, len(nodes))
+	for _, n := range nodes {
+		if n != nil {
+			states[n.SessionID] = n.State
 		}
-		states[node.SessionID] = node.State
-		for _, child := range node.Children {
-			walk(child)
-		}
-	}
-	for _, root := range roots {
-		walk(root)
 	}
 	return states
 }
@@ -706,20 +701,12 @@ func collectWorkingIDs(roots []*sheet.Node) []string {
 }
 
 // collectIDs walks the tree depth-first and returns every node's session ID.
-func collectIDs(roots []*sheet.Node) []string {
-	var out []string
-	var walk func(n *sheet.Node)
-	walk = func(n *sheet.Node) {
-		if n == nil {
-			return
+func collectIDs(nodes []*sheet.Node) []string {
+	out := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		if n != nil {
+			out = append(out, n.SessionID)
 		}
-		out = append(out, n.SessionID)
-		for _, c := range n.Children {
-			walk(c)
-		}
-	}
-	for _, r := range roots {
-		walk(r)
 	}
 	return out
 }

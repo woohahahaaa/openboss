@@ -1,7 +1,7 @@
 // ============================================================================
 //  session-tree / index —— 会话树列表（业务层 / 组件入口）
 // ----------------------------------------------------------------------------
-//  几何在 sessionactivitysheet.ts；观感在 sessionactivitysheet.css。
+//  几何在 sessionsheet.ts；观感在 sessionsheet.css。
 //  本文件负责拼 JSX、展开/折叠、编辑弹窗。
 // ============================================================================
 
@@ -15,11 +15,11 @@ import {
     levelWidth,
     computeTrunks,
     type FlatNode,
-} from './sessionactivitysheet';
-import './sessionactivitysheet.css';
+} from './sessionsheet';
+import './sessionsheet.css';
 
-export type { FlatNode } from './sessionactivitysheet';
-export { flattenTree } from './sessionactivitysheet';
+export type { FlatNode } from './sessionsheet';
+export { flattenTree } from './sessionsheet';
 
 const MATRIX_COLS = 15;
 const MATRIX_ROWS = 4;

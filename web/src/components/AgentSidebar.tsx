@@ -26,16 +26,13 @@ interface AgentSidebarProps {
 
 /** One-line session census for an agent's process row: total / working / sick. */
 function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; working: number; sick: number } {
-    const walk = (nodes: SheetNode[] | undefined, acc: { total: number; working: number; sick: number }) => {
-        for (const n of nodes ?? []) {
-            acc.total += 1;
-            if (n.state === 'working' || n.state === 'subsession_working') acc.working += 1;
-            if (n.state === 'sick') acc.sick += 1;
-            walk(n.children, acc);
-        }
-        return acc;
-    };
-    return walk(snapshot, { total: 0, working: 0, sick: 0 });
+    const acc = { total: 0, working: 0, sick: 0 };
+    for (const n of snapshot ?? []) {
+        acc.total += 1;
+        if (n.state === 'working' || n.state === 'subsession_working') acc.working += 1;
+        if (n.state === 'sick') acc.sick += 1;
+    }
+    return acc;
 }
 
 /** Drives the brain-icon colour: ok → gold, anything else (missing,

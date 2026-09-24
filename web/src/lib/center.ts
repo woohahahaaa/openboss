@@ -98,19 +98,19 @@ export function useFrozenCenterState(): UseCenterStateResult & { freezeAtSecs: n
             const ages = prev ? new Map(prev.ages) : new Map<string, number>();
             let added = !prev;
             const nowSecs = Math.floor(Date.now() / 1000);
-            const walk = (nodes?: SheetNode[]) => {
+            // 快照是平铺的：不需要递归，逐行采集即可。
+            const capture = (nodes?: SheetNode[]) => {
                 for (const n of nodes ?? []) {
                     if (!ages.has(n.sessionID)) {
                         ages.set(n.sessionID, n.lastWorkingAt > 0 ? Math.max(0, nowSecs - n.lastWorkingAt) : 0);
                         added = true;
                     }
-                    walk(n.children);
                 }
             };
             for (const entry of Object.values(snapshot.agents ?? {})) {
-                walk(entry.snapshot);
+                capture(entry.snapshot);
             }
-            walk(snapshot.snapshot);
+            capture(snapshot.snapshot);
             if (!added) return prev;
             return { ages, atSecs: prev?.atSecs ?? Math.floor(Date.now() / 1000) };
         });
@@ -129,22 +129,18 @@ export function useFrozenCenterState(): UseCenterStateResult & { freezeAtSecs: n
 }
 
 function applyFreeze(state: CenterState, ages: Map<string, number>): CenterState {
+    // 平铺快照：每行独立处理，无需递归。
     const replace = (nodes: SheetNode[] | undefined): SheetNode[] | undefined => {
         if (!nodes) return nodes;
         let changed = false;
         const out = nodes.map((n) => {
-            const children = replace(n.children);
             const frozen = ages.get(n.sessionID);
             const liveAge =
                 n.lastWorkingAt > 0 ? Math.max(0, Math.floor(Date.now() / 1000) - n.lastWorkingAt) : 0;
             const usesFrozen = frozen !== undefined && frozen !== liveAge;
-            if (!usesFrozen && children === n.children) return n;
+            if (!usesFrozen) return n;
             changed = true;
-            return {
-                ...n,
-                ...(usesFrozen ? { frozenAgeSecs: frozen as number } : null),
-                ...(children === n.children ? null : { children }),
-            };
+            return { ...n, frozenAgeSecs: frozen as number };
         });
         return changed ? out : nodes;
     };
@@ -174,6 +170,7 @@ function notifyQuietThresholds(state: CenterState, triggered: Set<string>): void
 }
 
 function walkSnapshot(nodes: SheetNode[] | undefined, triggered: Set<string>): void {
+    // 平铺快照：单层遍历即可覆盖全部会话。
     for (const node of nodes ?? []) {
         const age =
             node.lastWorkingAt > 0 ? Math.max(0, Math.floor(Date.now() / 1000) - node.lastWorkingAt) : 0;
@@ -186,7 +183,6 @@ function walkSnapshot(nodes: SheetNode[] | undefined, triggered: Set<string>): v
         } else {
             triggered.delete(node.sessionID);
         }
-        walkSnapshot(node.children, triggered);
     }
 }
 

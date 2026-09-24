@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useCenterState } from '@/lib/center';
 import type { CenterState, SheetFieldMeta } from '@/lib/types';
-import './session-activity-sheet.css';
+import './session-sheet.css';
 
-// The Session Activity Sheet is entirely driven by Center's `sheetFields`
+// The Session Sheet is entirely driven by Center's `sheetFields`
 // metadata, which is generated from the sheet.Node struct tags — the single
 // source of truth for field names, groups, remarks and render kinds:
 //   - column order follows the groups Center declares;
 //   - header tooltips show each field's remark;
 //   - cell rendering follows each field's kind (tree/agent/state/color/epoch);
-//   - the tree children key, agent fallback key and state color key are
+//   - the snapshot is FLAT: the tree link column (kind "children" =
+//     childSessionID, semicolon-separated child ids) is used to derive the
+//     indentation depth of each row; agent fallback and state color keys are
 //     looked up by kind, never by a hardcoded field name.
-// No second field list exists here: renaming a field backend-side propagates
-// automatically.
 type RawNode = Record<string, unknown>;
 
 interface Row extends RawNode {
@@ -20,10 +20,6 @@ interface Row extends RawNode {
 }
 
 type SortState = { key: string; desc: boolean };
-
-// Kinds that never become columns: the children field is rendered as tree
-// rows (indentation on the tree-kind column), not as a cell.
-const NON_COLUMN_KINDS = new Set(['children']);
 
 // metaIndexes resolves the well-known kinds to concrete field keys, so the
 // page never mentions a field name as a string.
@@ -51,16 +47,9 @@ function indexMeta(meta: SheetFieldMeta[]): MetaIndexes {
 
 function flattenAll(state: CenterState | undefined, idx: MetaIndexes): Row[] {
     if (!state) return [];
-    const out: Row[] = [];
-    const walk = (n: RawNode, depth: number): void => {
-        out.push({ ...n, depth });
-        const children = idx.childrenKey ? n[idx.childrenKey] : undefined;
-        if (Array.isArray(children)) {
-            for (const child of children) {
-                if (child && typeof child === 'object') walk(child as RawNode, depth + 1);
-            }
-        }
-    };
+    // 后端快照是平铺的：每行一个会话，缩进深度由 childSessionID 索引重建。
+    const idKey = idx.treeKey ?? 'sessionID';
+    const rows: Row[] = [];
     for (const [mapAgent, entry] of Object.entries(state.agents ?? {})) {
         const snapshot = entry?.snapshot;
         if (!Array.isArray(snapshot)) continue;
@@ -68,21 +57,43 @@ function flattenAll(state: CenterState | undefined, idx: MetaIndexes): Row[] {
             if (!root || typeof root !== 'object') continue;
             const node = { ...(root as unknown as RawNode) };
             if (idx.agentKey) node[idx.agentKey] = node[idx.agentKey] ?? mapAgent;
-            walk(node, 0);
+            rows.push({ ...node, depth: 0 });
         }
     }
-    return out;
+    if (rows.length === 0) return rows;
+    const parentOf = new Map<string, string>();
+    const present = new Set<string>();
+    for (const r of rows) present.add(String(r[idKey]));
+    for (const r of rows) {
+        const raw = idx.childrenKey ? r[idx.childrenKey] : undefined;
+        if (typeof raw !== 'string' || !raw) continue;
+        for (const cid of raw.split(';')) {
+            const t = cid.trim();
+            if (t) parentOf.set(t, String(r[idKey]));
+        }
+    }
+    const depthOf = new Map<string, number>();
+    const depth = (id: string): number => {
+        const cached = depthOf.get(id);
+        if (cached !== undefined) return cached;
+        const p = parentOf.get(id);
+        const d = p === undefined || !present.has(p) ? 0 : depth(p) + 1;
+        depthOf.set(id, d);
+        return d;
+    };
+    for (const r of rows) r.depth = depth(String(r[idKey]));
+    return rows;
 }
 
-function deriveColumns(rows: Row[], meta: SheetFieldMeta[], idx: MetaIndexes): string[] {
+function deriveColumns(rows: Row[], meta: SheetFieldMeta[]): string[] {
     const ordered: string[] = [];
     const known = new Set<string>();
     // 1. Backend meta wins the order: group by group, field order inside each
-    //    group as Center declares it.
+    //    group as Center declares it. (No hidden non-column kinds anymore:
+    //    childSessionID is a regular column and the tree link at once.)
     const groups: string[] = [];
     const byGroup = new Map<string, string[]>();
     for (const f of meta) {
-        if (NON_COLUMN_KINDS.has(f.kind)) continue;
         let list = byGroup.get(f.group);
         if (!list) {
             list = [];
@@ -102,7 +113,7 @@ function deriveColumns(rows: Row[], meta: SheetFieldMeta[], idx: MetaIndexes): s
     //    backend sends is ever dropped. `depth` is our own render key.
     rows.forEach((r) => {
         Object.keys(r).forEach((k) => {
-            if (k === 'depth' || k === idx.childrenKey || known.has(k)) return;
+            if (k === 'depth' || known.has(k)) return;
             known.add(k);
             ordered.push(k);
         });
@@ -154,18 +165,18 @@ function formatCell(v: unknown, kind: string): string {
     return String(v);
 }
 
-export function SessionActivitySheetPage() {
+export function SessionSheetPage() {
     const { state, error, loading } = useCenterState(1000);
     const [sort, setSort] = useState<SortState>({ key: '', desc: true });
 
     useEffect(() => {
-        document.title = 'Session Activity Sheet — OpenBoss';
+        document.title = 'Session Sheet — OpenBoss';
     }, []);
 
     const meta = useMemo(() => state?.sheetFields ?? [], [state]);
     const idx = useMemo(() => indexMeta(meta), [meta]);
     const rows = useMemo(() => flattenAll(state ?? undefined, idx), [state, idx]);
-    const columns = useMemo(() => deriveColumns(rows, meta, idx), [rows, meta, idx]);
+    const columns = useMemo(() => deriveColumns(rows, meta), [rows, meta]);
     const sortKey = useMemo(() => {
         if (columns.includes(sort.key)) return sort.key;
         // 默认按第一个时间戳字段排序（meta 决定，不写死字段名）。
@@ -188,7 +199,7 @@ export function SessionActivitySheetPage() {
     return (
         <div className="wg-dbg">
             <div className="wg-dbg-head">
-                <span className="wg-dbg-title">Session Activity Sheet · 会话活动总表</span>
+                <span className="wg-dbg-title">Session Sheet · 会话活动总表</span>
                 <span className="wg-dbg-sub">
                     {loading ? '加载中…' : `${rows.length} session · ${columns.length} 字段（全字段，不省略） · ${error ? 'Center 不可达' : '1s 刷新'}`}
                 </span>
@@ -249,15 +260,6 @@ export function SessionActivitySheetPage() {
                                             <td key={col} className="wg-dbg-cell wg-dbg-sid">
                                                 <span style={{ paddingLeft: r.depth * 14 }} />
                                                 {r.depth > 0 && '└ '}
-                                                {cell}
-                                            </td>
-                                        );
-                                    }
-                                    if (kind === 'state') {
-                                        const chip = idx.colorKey ? String(r[idx.colorKey] ?? '') : '';
-                                        return (
-                                            <td key={col} className={cls}>
-                                                <span className="wg-dbg-colorchip" style={{ background: colorChip(chip) }} />
                                                 {cell}
                                             </td>
                                         );

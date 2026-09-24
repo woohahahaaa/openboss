@@ -24,7 +24,7 @@ import { PairingModePanel } from '@/components/modals/PairingModePanel';
 import { listAgents } from '@/lib/center';
 import { fetchAgentCatalog, type AgentCatalogEntry } from '@/lib/api';
 
-// External pages (Session Activity Sheet / Debug Console) open in the
+// External pages (Session Sheet / Debug Console) open in the
 // system browser. In the desktop shell the shell serves the same UI on
 // a loopback port and advertises it via /_openboss/loopback; in plain
 // browser/dev mode (no shell) we fall back to a same-origin new window.
@@ -55,7 +55,7 @@ const TABS: { id: Tab; label: string }[] = [
 
 // Each placeholder is content-named; the server substitutes every occurrence
 // independently, so order in the template does not affect meaning. Canonical
-// names mirror the Session Activity Sheet field keys (sheet.go json tags); the
+// names mirror the Session Sheet field keys (sheet.go json tags); the
 // legacy short names stay supported as aliases for templates saved earlier.
 type Placeholder = {
     code: string;
@@ -436,14 +436,14 @@ function CenterPanel({
                             size="md"
                             variant="default"
                             width="full"
-                            title="Session Activity Sheet：会话活动总表（新窗口）"
-                            ariaLabel="打开 Session Activity Sheet"
+                            title="Session Sheet：会话活动总表（新窗口）"
+                            ariaLabel="打开 Session Sheet"
                             onClick={() => {
-                                void openExternalPage('/session-activity-sheet');
+                                void openExternalPage('/session-sheet');
                             }}
                             icon={<Table2 size={16} strokeWidth={1.5} aria-hidden="true" />}
                         >
-                            Session Activity Sheet
+                            Session Sheet
                         </Button>
                         <span className="wg-center-hint">会话活动总表（新窗口）</span>
                     </div>
@@ -872,7 +872,7 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                 />
                 <div className="wg-help">
                     {monitorTab ? (
-                        '每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义；变量命名沿用 Session Activity Sheet 的字段风格，能对上的与 sheet 字段同名。统一的 boss 工具（以及文案里出现的旧别名）会自动以标签样式高亮，便于检查拼写。'
+                        '每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义；变量命名沿用 Session Sheet 的字段风格，能对上的与 sheet 字段同名。统一的 boss 工具（以及文案里出现的旧别名）会自动以标签样式高亮，便于检查拼写。'
                     ) : progressTab ? (
                         '主会话距上次 progress 汇报超过设定间隔时，Center 按此文案向会话注入进度提醒。变量（如 %progressReportRemindMin、%progressPercent、%progressReportedAt、%currentTime）会被替换为实际值。boss 工具会自动以标签样式高亮。'
                     ) : toolGuideTab ? (

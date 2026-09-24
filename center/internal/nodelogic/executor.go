@@ -31,10 +31,10 @@ func 调用boss工具(数据 map[string]any) map[string]any {
 		ok, detail = r.Boss(cmd, sessionID, call)
 	}
 	return map[string]any{
-		"动作":      "调用boss工具",
+		"动作":        "调用boss工具",
 		"sessionID": sessionID,
-		"成功":      ok,
-		"详情":      detail,
+		"成功":        ok,
+		"详情":        detail,
 	}
 }
 
@@ -59,44 +59,9 @@ func 发送提醒(数据 map[string]any, 提醒文案 string) map[string]any {
 		}
 	}
 	return map[string]any{
-		"动作":      "发送提醒",
+		"动作":        "发送提醒",
 		"sessionID": sessionID,
-		"成功":      ok,
-		"详情":      detail,
-	}
-}
-
-// 从会话活动表中删除记录：按匹配字段删整条记录。
-// - @in 数据：上游整包 JSON（含匹配字段对应的键）
-//   - @config 匹配字段=sessionID;agent;host：定位字段，分号分隔多键 AND 全等，空 = 通配
-//
-// 输出 JSON：动作 / sessionID / 成功 / 详情
-func 从会话活动表中删除记录(数据 map[string]any, 匹配字段 string) map[string]any {
-	locate, sessionID := locateFrom(数据, 匹配字段)
-	target := sessionID
-	if r := base.ActiveRuntime(); r != nil && len(locate) > 0 && r.Sheet != nil {
-		if n, found := r.Sheet.FindWhere(locate["hostID"], locate["agentID"], locate["sessionID"]); found {
-			target = n.SessionID
-		} else {
-			target = ""
-		}
-	}
-	detail := fmt.Sprintf("从活动表删除 %s 的记录", target)
-	if target == "" && base.ActiveRuntime() != nil {
-		detail = fmt.Sprintf("从活动表删除 %s 的记录（未命中，跳过）", sessionID)
-	}
-	if r := base.ActiveRuntime(); r != nil && target != "" {
-		if r.RemoveSession != nil {
-			r.RemoveSession(target)
-		}
-		if r.Log != nil {
-			r.Log(target, activitylog.ActionSessionDeleted, detail)
-		}
-	}
-	return map[string]any{
-		"动作":      "从会话活动表中删除记录",
-		"sessionID": target,
-		"成功":      true,
-		"详情":      detail,
+		"成功":        ok,
+		"详情":        detail,
 	}
 }

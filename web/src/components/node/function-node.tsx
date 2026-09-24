@@ -29,8 +29,8 @@ export interface FunctionNodeData {
     routeHandles?: string[];
     onConfigChange: (param: string, value: string) => void;
     onRemove: () => void;
-    /** Session Activity Sheet 专用：读取 / 写入 显式模式（写入字段留空 = 后端只读）。 */
-    sheetMode?: 'read' | 'write';
+    /** Session Sheet 专用：读取 / 写入 / 删除 显式模式（由「操作」配置驱动，引擎与卡片共用）。 */
+    sheetMode?: 'read' | 'write' | 'delete';
     onSetSheetMode?: (mode: 'read' | 'write') => void;
 }
 
@@ -193,10 +193,25 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
         while (used.has(`规则 ${n}`)) n += 1;
         data.onConfigChange('规则', serializeCondRules([...condRules, { name: `规则 ${n}`, match: 'all', conds: [] }]));
     };
-    // Session Activity Sheet：显式读/写模式。未存的旧数据按「写入字段是否为空」推断。
-    const isSheet = node.name === 'Session Activity Sheet';
-    const sheetMode: 'read' | 'write' | null =
-        isSheet ? (data.sheetMode ?? ((data.values?.['读取字段'] ?? '').trim() ? 'read' : (data.values?.['写入字段'] ?? '').trim() ? 'write' : 'read')) : null;
+    // Session Sheet：显式 读取/写入/删除 模式。旧数据无「操作」键时按
+    // 「写入字段是否为空」推断（删除模式必须显式选中）。
+    const isSheet = node.name === 'Session Sheet';
+    const sheetOp = (data.values?.['操作'] ?? '').trim();
+    const sheetMode: 'read' | 'write' | 'delete' | null =
+        isSheet
+            ? (data.sheetMode ??
+                (sheetOp === '删除'
+                    ? 'delete'
+                    : sheetOp === '写入'
+                      ? 'write'
+                      : sheetOp === '读取'
+                        ? 'read'
+                        : (data.values?.['读取字段'] ?? '').trim()
+                          ? 'read'
+                          : (data.values?.['写入字段'] ?? '').trim()
+                            ? 'write'
+                            : 'read'))
+            : null;
     // 逐字段编辑：读模式用「读取字段」（分号），写模式用「写入字段+新值」（分号按位对应）。
     const parseFieldList = (raw: string | undefined): string[] =>
         (raw ?? '').split(';').map((s) => s.trim()).filter(Boolean);
@@ -258,10 +273,11 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     const removeFilterRow = (i: number) => {
         persistFilterRows(filterRows.filter((_, j) => j !== i));
     };
-    // 切换读取/写入：把当前模式设定的字段行带到目标模式（行数、字段全保留；
-    // 值只有写模式有，切回写模式时新值从空开始）。「筛选字段」是独立的定位
-    // 配置，与读写模式无关，不参与切换。
-    const switchSheetMode = (m: 'read' | 'write') => {
+    // 切换读取/写入/删除：把当前模式设定的字段行带到目标模式（行数、字段全
+    // 保留；值只有写模式有，切回写模式时新值从空开始）。「筛选字段」是独立
+    // 的定位配置，与模式无关，不参与切换；每次切换都把「操作」配置同步成
+    // 引擎读得到的三态值（删除模式不涉及字段行，行数据原样保留）。
+    const switchSheetMode = (m: 'read' | 'write' | 'delete') => {
         if (m === sheetMode) return;
         if (sheetMode === 'read' && m === 'write') {
             data.onConfigChange('写入字段', sheetRows.map((r) => r.field).join(';'));
@@ -269,6 +285,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
         } else if (sheetMode === 'write' && m === 'read') {
             data.onConfigChange('读取字段', sheetRows.map((r) => r.field).join(';'));
         }
+        data.onConfigChange('操作', m === 'read' ? '读取' : m === 'write' ? '写入' : '删除');
         data.onSetSheetMode?.(m);
     };
 // StateColor 不做特殊预览：它就是表里的普通字段（写入字段/读取字段的一行），
@@ -436,38 +453,45 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                             <div
                                 className="flex items-center overflow-hidden rounded-md border border-border text-[11px]"
                                 role="group"
-                                aria-label="Session Activity Sheet 模式"
+                                aria-label="Session Sheet 模式"
                             >
-                                {(['read', 'write'] as const).map((m) => (
-                                    <button
-                                        key={m}
-                                        type="button"
-                                        onClick={() => switchSheetMode(m)}
-                                        className={cn(
-                                            'px-2 py-0.5 font-mono transition-colors nodrag',
-                                            sheetMode === m
-                                                ? m === 'read'
-                                                    ? 'bg-sky-500/25 text-sky-600'
-                                                    : 'bg-amber-500/25 text-amber-600'
-                                                : 'text-muted-foreground hover:bg-muted',
-                                        )}
-                                    >
-                                        {m === 'read' ? '读取' : '写入'}
-                                    </button>
-                                ))}
-                            </div>
-                            <span className="truncate text-[10px] text-muted-foreground/70">
-                                {sheetMode === 'read' ? '逐字段读取' : '逐字段写入'}
-                            </span>
-                        </div>
-                    </section>
-                )}
-                {sheetMode === 'read' && (
-                    <section className="border-y border-border bg-sky-500/5 px-3 py-1.5 text-[10px] text-muted-foreground">
-                        读取模式：按选中的字段名查询该字段值，不写数据库。
-                    </section>
-                )}
-                {isSheet && (
+                {(['read', 'write', 'delete'] as const).map((m) => (
+                    <button
+                        key={m}
+                        type="button"
+                        onClick={() => switchSheetMode(m)}
+                        className={cn(
+                            'px-2 py-0.5 font-mono transition-colors nodrag',
+                            sheetMode === m
+                                ? m === 'read'
+                                    ? 'bg-sky-500/25 text-sky-600'
+                                    : m === 'write'
+                                      ? 'bg-amber-500/25 text-amber-600'
+                                      : 'bg-red-500/25 text-red-600'
+                                : 'text-muted-foreground hover:bg-muted',
+                        )}
+                    >
+                        {m === 'read' ? '读取' : m === 'write' ? '写入' : '删除'}
+                    </button>
+                ))}
+            </div>
+            <span className="truncate text-[10px] text-muted-foreground/70">
+                {sheetMode === 'read' ? '逐字段读取' : sheetMode === 'write' ? '逐字段写入' : '删整条记录'}
+            </span>
+        </div>
+    </section>
+)}
+{sheetMode === 'read' && (
+    <section className="border-y border-border bg-sky-500/5 px-3 py-1.5 text-[10px] text-muted-foreground">
+        读取模式：按选中的字段名查询该字段值，不写数据库。
+    </section>
+)}
+{sheetMode === 'delete' && (
+    <section className="border-y border-border bg-red-500/5 px-3 py-1.5 text-[10px] text-muted-foreground">
+        删除模式：按筛选字段定位，命中删整条记录，未命中跳过；不读写任何字段。
+    </section>
+)}
+                {isSheet && sheetMode !== 'delete' && (
                     <section className="border-y border-border bg-muted/40 py-1.5">
                         <div className="flex items-center justify-between px-3 pb-1">
                             <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
@@ -598,6 +622,12 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                             <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                 <PortHandle type="source" id="out" />
                                 <span className="min-w-0 truncate font-mono" title="写入成功与否">写入成功与否</span>
+                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">success / fail</span>
+                            </div>
+                        ) : sheetMode === 'delete' ? (
+                            <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
+                                <PortHandle type="source" id="out" />
+                                <span className="min-w-0 truncate font-mono" title="删除是否命中并执行">删除成功与否</span>
                                 <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">success / fail</span>
                             </div>
                         ) : (

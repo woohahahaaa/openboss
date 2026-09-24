@@ -43,7 +43,8 @@ export interface SheetNode {
     progressAnchorAt?: number;
     /** True between a progress-reminder send and the agent's next report. */
     progressPaused?: boolean;
-    children?: SheetNode[];
+    /** 直接子会话 ID，分号分隔。平铺快照的树索引：有它(re)建父子关系。 */
+    childSessionID?: string;
 }
 
 export interface ProcessSummary {
@@ -201,7 +202,7 @@ export interface CenterState {
      *  hardcoded list, so a plugin-side tool rename propagates here. */
     bossTools?: string[];
     /** Sheet node field metadata from Center: group (column order) + remark
-     *  (header tooltip) for every field of the raw session activity sheet. */
+     *  (header tooltip) for every field of the raw session sheet. */
     sheetFields?: SheetFieldMeta[];
 }
 

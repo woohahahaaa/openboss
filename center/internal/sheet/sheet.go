@@ -1,4 +1,4 @@
-// Package sheet implements the Session Activity Sheet: the in-memory forest of
+// Package sheet implements the Session Sheet: the in-memory forest of
 // session nodes that the Poller refreshes, the reminder queue reads, and the
 // TUI renders. All exported operations are safe for concurrent use.
 //
@@ -8,6 +8,7 @@
 package sheet
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -75,7 +76,7 @@ type Node struct {
 	Project string `json:"projectID" group:"基础信息" desc:"会话所属工作区/项目" kind:"text"`
 	// ChildSessionID lists the direct child session IDs, semicolon-separated;
 	// empty for a leaf session. Derived: recomputed at serialisation time.
-	ChildSessionID string `json:"childSessionID" group:"基础信息" desc:"子会话 ID（多个用分号分隔）" kind:"text"`
+	ChildSessionID string `json:"childSessionID" group:"基础信息" desc:"子会话 ID（多个用分号分隔，树的平铺索引）" kind:"children"`
 	// State is Center's authoritative lifecycle state.
 	State string `json:"state" group:"生命周期" desc:"生命周期状态（working/stopped/sick/deleted/archived 等）" kind:"state"`
 	// StateColor is the display color of the state dot. It is the single
@@ -146,8 +147,10 @@ type Node struct {
 	NotFoundStreakAt int64 `json:"notFoundStreakAt" group:"center主动轮查询 eye" desc:"连续找不到计数的起始时刻" kind:"epoch"`
 	// Parent is the owning node; nil for roots. Transient, never serialised.
 	Parent *Node `json:"-"`
-	// Children are the sub-sessions spawned by this session.
-	Children []*Node `json:"children" group:"-" desc:"子会话列表（结构字段，不显示为列）" kind:"children"`
+	// Children are the sub-sessions spawned by this session. In-memory tree
+	// only: never serialised. The flat wire format carries the links via
+	// childSessionID and rebuilds this pointer tree on load.
+	Children []*Node `json:"-"`
 }
 
 // SheetField describes one sheet node field for display: its group, a
@@ -332,72 +335,50 @@ func (s *Sheet) quietFor(id string) int {
 	return 0
 }
 
-// Snapshot returns a deep clone of the forest, safe for the TUI to render
-// concurrently with sheet mutation. Idle age is derived by readers from
-// LastValidAt and their own wall clock; it is never stored on the node.
+// Snapshot returns every node on the sheet as one FLAT, depth-first list —
+// no nesting. The tree shape is carried by each node's childSessionID: a
+// reader rebuilds parent/child relations by looking nodes up by ID. Idle age
+// is derived by readers from LastValidAt and their own wall clock.
 func (s *Sheet) Snapshot() []*Node {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]*Node, 0, len(s.roots))
-	for _, r := range s.roots {
-		out = append(out, cloneNode(r, nil))
-	}
-	return out
+	return snapshotFlatLocked(s.roots, "")
 }
 
-// SnapshotForAgent returns a snapshot restricted to the session trees
-// reported by one agent. Nodes belonging to other agents are excluded
-// entirely, so each agent's UI view shows only its own sessions.
+// SnapshotForAgent returns the flat snapshot restricted to the nodes reported
+// by one agent; nodes owned by other agents are excluded.
 func (s *Sheet) SnapshotForAgent(agent string) []*Node {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]*Node, 0, len(s.roots))
-	for _, r := range s.roots {
-		c := cloneNodeForAgent(r, nil, agent)
-		if c != nil {
-			out = append(out, c)
+	return snapshotFlatLocked(s.roots, agent)
+}
+
+// snapshotFlatLocked clones every reachable node into one flat list in
+// depth-first order. Each copy carries the derived ChildSessionID (computed
+// from the live tree) and no Parent pointer / no nested Children. Caller
+// holds s.mu.
+func snapshotFlatLocked(roots []*Node, agentFilter string) []*Node {
+	out := make([]*Node, 0, len(roots))
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		if n == nil {
+			return
 		}
+		if agentFilter == "" || n.Agent == agentFilter {
+			c := *n
+			c.Parent = nil
+			c.Children = nil
+			c.ChildSessionID = childSessionIDs(n.Children)
+			out = append(out, &c)
+		}
+		for _, ch := range n.Children {
+			walk(ch)
+		}
+	}
+	for _, r := range roots {
+		walk(r)
 	}
 	return out
-}
-
-// cloneNodeForAgent deep-copies n's subtree keeping only nodes owned by the
-// given agent; a subtree with no matching nodes yields nil. Caller holds s.mu.
-func cloneNodeForAgent(n *Node, parent *Node, agent string) *Node {
-	if n == nil {
-		return nil
-	}
-	c := *n
-	c.Parent = parent
-	c.Children = nil
-	for _, ch := range n.Children {
-		cc := cloneNodeForAgent(ch, &c, agent)
-		if cc != nil {
-			c.Children = append(c.Children, cc)
-		}
-	}
-	c.ChildSessionID = childSessionIDs(c.Children)
-	if n.Agent != agent && len(c.Children) == 0 {
-		return nil
-	}
-	return &c
-}
-
-// cloneNode deep-copies n (and its subtree). childSessionID is derived here —
-// the single serialisation point shared by the API snapshots and Save — so it
-// always describes the tree as it is, never stale state.
-func cloneNode(n *Node, parent *Node) *Node {
-	if n == nil {
-		return nil
-	}
-	c := *n
-	c.Parent = parent
-	c.Children = nil
-	for _, ch := range n.Children {
-		c.Children = append(c.Children, cloneNode(ch, &c))
-	}
-	c.ChildSessionID = childSessionIDs(c.Children)
-	return &c
 }
 
 // childSessionIDs joins the direct child session IDs with ';' (empty for a
@@ -1280,18 +1261,13 @@ const FileName = "sheet.json"
 // tmp+rename.
 // ---------------------------------------------------------------------------
 
-// Save writes the whole forest (roots plus nested children) to path using an
-// atomic tmp+rename so a crash mid-write cannot corrupt the previous file.
+// Save writes the flat forest (every node once, tree links in
+// childSessionID, no nesting) to path using an atomic tmp+rename so a crash
+// mid-write cannot corrupt the previous file.
 func (s *Sheet) Save(path string) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	// Marshal clones: they carry the derived tree-link fields (parent/child
-	// session IDs) that plain live nodes do not maintain.
-	roots := make([]*Node, 0, len(s.roots))
-	for _, r := range s.roots {
-		roots = append(roots, cloneNode(r, nil))
-	}
-	data, err := json.Marshal(roots)
+	data, err := json.Marshal(snapshotFlatLocked(s.roots, ""))
 	if err != nil {
 		return err
 	}
@@ -1314,20 +1290,21 @@ func (s *Sheet) LoadInto(path string) error {
 		}
 		return err
 	}
-	var roots []*Node
-	if err := json.Unmarshal(raw, &roots); err != nil {
+	nodes, err := decodeSheetNodes(raw)
+	if err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.roots = nil
-	s.index = make(map[string]*Node, len(roots))
-	for _, n := range roots {
+	s.index = make(map[string]*Node, len(nodes))
+	for _, n := range nodes {
 		if n == nil || n.SessionID == "" {
 			continue
 		}
-		s.roots = append(s.roots, registerSubtreeLocked(s, n, nil))
+		s.index[n.SessionID] = n
 	}
+	s.attachChildrenLocked(nodes)
 	// 历史数据兜底：空 State（曾被空新值写入擦掉）按终结标志推导。
 	// 已有非空值不覆盖。旧持久化数据里的 running/subsession_running 迁移到新命名。
 	for _, n := range s.index {
@@ -1343,6 +1320,53 @@ func (s *Sheet) LoadInto(path string) error {
 	return nil
 }
 
+// legacySheetNode mirrors the pre-flat nested format so old sheet.json files
+// (each node carrying a nested "children" array) keep loading transparently.
+type legacySheetNode struct {
+	*Node
+	Children []*legacySheetNode `json:"children,omitempty"`
+}
+
+// decodeSheetNodes parses the persisted sheet in either the legacy nested
+// format or the current flat format (every node once, tree links in
+// childSessionID). Legacy input is flattened here on the fly.
+func decodeSheetNodes(raw []byte) ([]*Node, error) {
+	if bytes.Contains(raw, []byte(`"children":`)) {
+		var legacy []*legacySheetNode
+		if err := json.Unmarshal(raw, &legacy); err != nil {
+			return nil, err
+		}
+		nodes := make([]*Node, 0, len(legacy))
+		var collect func(n *legacySheetNode) *Node
+		collect = func(n *legacySheetNode) *Node {
+			if n == nil || n.Node == nil {
+				return nil
+			}
+			flat := *n.Node
+			flat.Parent = nil
+			flat.Children = nil
+			ids := make([]string, 0, len(n.Children))
+			for _, c := range n.Children {
+				if child := collect(c); child != nil {
+					ids = append(ids, child.SessionID)
+				}
+			}
+			flat.ChildSessionID = strings.Join(ids, ";")
+			nodes = append(nodes, &flat)
+			return &flat
+		}
+		for _, r := range legacy {
+			collect(r)
+		}
+		return nodes, nil
+	}
+	var nodes []*Node
+	if err := json.Unmarshal(raw, &nodes); err != nil {
+		return nil, err
+	}
+	return nodes, nil
+}
+
 // deriveStateFromFlags 从终结标志推导缺失的 State：有终结时刻按 stopped 兜底，
 // 否则 working。仅用于历史数据兜底（State 曾被空写入擦掉）；正常数据 State
 // 总是非空。
@@ -1353,17 +1377,33 @@ func deriveStateFromFlags(n *Node) string {
 	return StateWorking
 }
 
-// registerSubtreeLocked rebuilds Parent pointers and the id index for n and
-// its whole subtree after a JSON load. The caller must hold s.mu.
-func registerSubtreeLocked(s *Sheet, n *Node, parent *Node) *Node {
-	n.Parent = parent
-	s.index[n.SessionID] = n
-	for _, c := range n.Children {
-		if c != nil && c.SessionID != "" {
-			registerSubtreeLocked(s, c, n)
+// attachChildrenLocked rebuilds the in-memory parent/child pointer tree from
+// each node's childSessionID and stamps the root list. Caller holds s.mu.
+func (s *Sheet) attachChildrenLocked(nodes []*Node) {
+	referenced := make(map[string]bool, len(nodes))
+	for _, n := range nodes {
+		if n == nil {
+			continue
+		}
+		for _, cid := range strings.Split(n.ChildSessionID, ";") {
+			cid = strings.TrimSpace(cid)
+			if cid == "" || cid == n.SessionID {
+				continue
+			}
+			child := s.index[cid]
+			if child == nil || child.Parent != nil {
+				continue
+			}
+			referenced[cid] = true
+			child.Parent = n
+			n.Children = append(n.Children, child)
 		}
 	}
-	return n
+	for _, n := range nodes {
+		if n != nil && n.SessionID != "" && !referenced[n.SessionID] {
+			s.roots = append(s.roots, n)
+		}
+	}
 }
 
 // RemoveAll evicts every node from the sheet.

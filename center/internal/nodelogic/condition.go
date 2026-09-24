@@ -23,7 +23,7 @@ type condRule struct {
 }
 
 // 条件判断：规则逐条匹配，命中即透传整包（否则走「其他」）。
-//   - @in 数据：上游 JSON（如 Session Activity Sheet 记录）
+//   - @in 数据：上游 JSON（如 Session Sheet 记录）
 //   - @config 规则=：JSON 数组 [{"name":"安静达标","match":"all","conds":[{"field":"LastActivityAgo","op":">=","value":""}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != 包含 不包含 为空 非空
 //
 // 输出 JSON：每条规则名 → 命中时整包 / 未命中 nil；其他 → 全部未命中时整包

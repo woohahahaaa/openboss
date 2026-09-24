@@ -190,7 +190,7 @@ const edgeSeq = useRef(0);
                         values: (d.values ?? {}) as Record<string, string>,
                         onConfigChange: (param: string, value: string) => setConfig(fid, param, value),
                         onRemove: () => removeNode(fid),
-                        onSetSheetMode: (mode: 'read' | 'write') => setSheetMode(fid, mode),
+                        onSetSheetMode: (mode: 'read' | 'write' | 'delete') => setSheetMode(fid, mode),
                     },
                 };
             }
@@ -657,10 +657,9 @@ const edgeSeq = useRef(0);
         );
     }, []);
 
-    // Session Activity Sheet：显式切换 读取/写入。读取模式清空「新值」（后端留空新值只读查询）；
-    // 写入模式若此前留有字段名则保留。
-    // 切换读取/写入：只改模式，字段与值原样保留（读写共用同一份字段行）。
-    const setSheetMode = useCallback((nodeId: string, mode: 'read' | 'write') => {
+    // Session Sheet：显式切换 读取/写入/删除。模式同步写进「操作」配置（引擎
+    // 读得到）；字段与值原样保留，切回读写模式时行数据仍在。
+    const setSheetMode = useCallback((nodeId: string, mode: 'read' | 'write' | 'delete') => {
         setNodes((prev) =>
             prev.map((n) => {
                 if (n.id !== nodeId) return n;
@@ -677,15 +676,15 @@ const edgeSeq = useRef(0);
                 node: fn,
                 values,
                 routeHandles,
-                // Session Activity Sheet：默认图里配了「读取字段」即只读查询节点 → 显式 read；
+                // Session Sheet：默认图里配了「读取字段」即只读查询节点 → 显式 read；
                 // 只插配置了「写入字段」→ write；什么都不配 → 推断。
                 sheetMode:
-                    fn.name === 'Session Activity Sheet' && (values['读取字段'] ?? '').trim()
+                    fn.name === 'Session Sheet' && (values['读取字段'] ?? '').trim()
                         ? ('read' as const)
                         : undefined,
                 onConfigChange: (param: string, value: string) => setConfig(id, param, value),
                 onRemove: () => removeNode(id),
-                onSetSheetMode: (mode: 'read' | 'write') => setSheetMode(id, mode),
+                onSetSheetMode: (mode: 'read' | 'write' | 'delete') => setSheetMode(id, mode),
             } as FunctionNodeData & Record<string, unknown>;
         },
         [setConfig, removeNode],
@@ -727,7 +726,7 @@ const edgeSeq = useRef(0);
                             values: {},
                             onConfigChange: (param: string, value: string) => setConfig(id, param, value),
                             onRemove: () => removeNode(id),
-                            onSetSheetMode: (mode: 'read' | 'write') => setSheetMode(id, mode),
+                onSetSheetMode: (mode: 'read' | 'write' | 'delete') => setSheetMode(id, mode),
                         },
                     },
                 ];
@@ -1150,7 +1149,7 @@ const edgeSeq = useRef(0);
                         values: {},
                         onConfigChange: (param: string, value: string) => setConfig(fn.id, param, value),
                         onRemove: () => removeNode(fn.id),
-                        onSetSheetMode: (mode: 'read' | 'write') => setSheetMode(fn.id, mode),
+                        onSetSheetMode: (mode: 'read' | 'write' | 'delete') => setSheetMode(fn.id, mode),
                     },
                 });
                 count += 1;
@@ -1182,7 +1181,7 @@ const edgeSeq = useRef(0);
                         values: (d.values ?? {}) as Record<string, string>,
                         onConfigChange: (param: string, value: string) => setConfig(fid, param, value),
                         onRemove: () => removeNode(fid),
-                        onSetSheetMode: (mode: 'read' | 'write') => setSheetMode(fid, mode),
+                        onSetSheetMode: (mode: 'read' | 'write' | 'delete') => setSheetMode(fid, mode),
                     },
                 };
             }

@@ -234,7 +234,17 @@ func TestPollOnceFrozenParentChildStillEnqueued(t *testing.T) {
 	for _, root := range snap {
 		p.WalkAndEnqueue(root)
 	}
-	if got := snap[0].Children[0].LastValidAt; got != fixedNow-300 {
+	var childSnap *sheet.Node
+	for _, n := range snap {
+		if n.SessionID == "child" {
+			childSnap = n
+			break
+		}
+	}
+	if childSnap == nil {
+		t.Fatal("flat snapshot missing child row")
+	}
+	if got := childSnap.LastValidAt; got != fixedNow-300 {
 		t.Fatalf("child clock = %d, want %d (subtree unaffected)", got, fixedNow-300)
 	}
 	if len(enq.ids) != 1 || enq.ids[0] != "child" {

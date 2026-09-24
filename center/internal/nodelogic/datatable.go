@@ -1,22 +1,35 @@
 package nodelogic
 
 import (
+	"fmt"
 	"strings"
 
+	"github.com/woohahahaaa/wogo/center/internal/activitylog"
 	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
 )
 
-// Session Activity Sheet：读写记录。
-// @name Session Activity Sheet
+// Session Sheet：读取 / 写入 / 删除记录，操作由「操作」配置显式选择；旧画布
+// 未配置「操作」（空串）时沿用「写入字段是否留空」判断读写。
+// @name Session Sheet
 // - @in 数据：上游整包 JSON（含匹配字段对应的键）
+//   - @config 操作=读取：读取=只读查询 / 写入=按「写入字段」逐列改写 / 删除=按定位条件删整条记录（未命中跳过）
+//     @options 操作=读取|写入|删除
 //   - @config 匹配字段=sessionID;agent;host：定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法），空 = 通配
 //   - @config 写入字段=：要改写的字段，分号可写多列；留空 = 只读查询
 //     @options 写入字段=State|StateColor|LastValidAt|EndAt|ReminderedCount|LastRemindedAt|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressAnchorAt|ProgressSkipped|ProgressPaused
 //   - @config 新值=：写入后的值，与写入字段按位置成对；now = 当前时间；留空 = 用「常量值」输入口连入的值
 //
-// 输出 JSON：sessionID / State / statusColor / 写入字段 / 新值 / 记录
-func SessionActivitySheet(数据 map[string]any, 匹配字段 string, 写入字段 string, 新值 string, 常量值 string) map[string]any {
+// 输出 JSON：读/写 = sessionID / State / statusColor / 写入字段 / 新值 / 记录；删除 = 动作 / sessionID / 成功 / 详情
+func SessionSheet(数据 map[string]any, 匹配字段 string, 操作 string, 写入字段 string, 新值 string, 常量值 string) map[string]any {
 	locate, sessionID := locateFrom(数据, 匹配字段)
+	if 操作 == "删除" {
+		return deleteSessionRecord(locate, sessionID)
+	}
+	if 操作 == "读取" {
+		// 显式只读：忽略遗留的写入字段，保证本节点不写库。
+		写入字段 = ""
+	}
+	// 操作=写入 或 旧画布未存「操作」（空串）：写入与否仍由「写入字段是否留空」决定。
 	res := base.EditSheet(base.SheetOption{
 		Sheet:         "会话活动表",
 		SheetID:       "sheet.session_activity",
@@ -109,4 +122,36 @@ func locateFrom(数据 map[string]any, 匹配字段 string) (map[string]string, 
 		}
 	}
 	return locate, sessionID
+}
+
+// deleteSessionRecord 是 Session Sheet 的删除分支：按定位条件找记录，命中
+// 才删（删除会话 + 动作日志），未命中跳过。函数名小写开头，扫描器不收录，
+// 删除不再是独立节点。
+func deleteSessionRecord(locate map[string]string, sessionID string) map[string]any {
+	target := sessionID
+	if r := base.ActiveRuntime(); r != nil && len(locate) > 0 && r.Sheet != nil {
+		if n, found := r.Sheet.FindWhere(locate["hostID"], locate["agentID"], locate["sessionID"]); found {
+			target = n.SessionID
+		} else {
+			target = ""
+		}
+	}
+	detail := fmt.Sprintf("从活动表删除 %s 的记录", target)
+	if target == "" && base.ActiveRuntime() != nil {
+		detail = fmt.Sprintf("从活动表删除 %s 的记录（未命中，跳过）", sessionID)
+	}
+	if r := base.ActiveRuntime(); r != nil && target != "" {
+		if r.RemoveSession != nil {
+			r.RemoveSession(target)
+		}
+		if r.Log != nil {
+			r.Log(target, activitylog.ActionSessionDeleted, detail)
+		}
+	}
+	return map[string]any{
+		"动作":        "从会话活动表中删除记录",
+		"sessionID": target,
+		"成功":        true,
+		"详情":        detail,
+	}
 }

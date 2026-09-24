@@ -1,5 +1,5 @@
 // Package app wires together the WOGO Center binary: config loading,
-// the fixed WebSocket port, the WebSocket server, the session activity sheet,
+// the fixed WebSocket port, the WebSocket server, the session sheet,
 // the polling engine, the reminder queue, and the web front-end static hosting.
 // The interactive entry point is a small stdin menu; the background `serve`
 // process runs the real center service.
@@ -543,7 +543,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 		},
 		OnStop: func(p protocol.StopPayload) {
-			// stop 语义完全由画布「Session Activity Sheet / 调用 boss 工具」链执行：
+			// stop 语义完全由画布「Session Sheet / 调用 boss 工具」链执行：
 			// session_stop 路由 → bossDispatch 置 stopped 并发送中止。
 			if p.SessionID != "" {
 				if handled, err := nodeGW.run(map[string]any{

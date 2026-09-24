@@ -104,8 +104,8 @@ export interface DefaultInstance {
     fnId: string;
     position: { x: number; y: number };
     values?: Record<string, string>;
-    /** Session Activity Sheet 显式模式：默认图里「只读查询」节点不写任何字段，必须显式 read。 */
-    sheetMode?: 'read' | 'write';
+    /** Session Sheet 显式模式：读取/写入/删除（引擎从「操作」配置读取）；遗留存档按写入字段推断。 */
+    sheetMode?: 'read' | 'write' | 'delete';
 }
 
 

@@ -24,16 +24,14 @@ func runNode(ctx base.NodeContext) (map[string]any, error) {
 		return 常量(values["值"]), nil
 	case "条件判断":
 		return 条件判断(ctx.Packet, injectCondValues(values["规则"], condExternal(ctx.Aux, ctx.ID))), nil
-	case "Session Activity Sheet":
-		return SessionActivitySheet(ctx.Packet, values["匹配字段"], values["写入字段"], values["新值"], auxValue(ctx.Aux, ctx.ID, "常量值")), nil
+	case "Session Sheet":
+		return SessionSheet(ctx.Packet, values["匹配字段"], values["操作"], values["写入字段"], values["新值"], auxValue(ctx.Aux, ctx.ID, "常量值")), nil
 	case "提取字段":
 		return 提取字段(ctx.Packet, values["字段"], values["默认值"]), nil
 	case "调用boss工具":
 		return 调用boss工具(ctx.Packet), nil
 	case "发送提醒":
 		return 发送提醒(ctx.Packet, values["提醒文案"]), nil
-	case "从会话活动表中删除记录":
-		return 从会话活动表中删除记录(ctx.Packet, values["匹配字段"]), nil
 	default:
 		return nil, fmt.Errorf("画布中的节点 %s 尚无引擎实现", ctx.Name)
 	}
