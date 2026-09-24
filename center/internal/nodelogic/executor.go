@@ -2,6 +2,7 @@ package nodelogic
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/woohahahaaa/wogo/center/internal/activitylog"
 	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
@@ -40,16 +41,28 @@ func 调用boss工具(数据 map[string]any) map[string]any {
 
 // 发送提醒：给会话发送一条提醒。
 // - @in 数据：上游整包 JSON（取其中的 sessionID 定位会话）
-//   - @config 提醒文案=请汇报当前进度：提醒正文
+//   - @config 提醒来源=手动输入：提醒正文来源：监工提示语 = 设置页的监工提示语文案（发送时按会话渲染变量）/ 进度汇报提示语 = 设置页的进度汇报提示语文案 / 手动输入 = 使用下方提醒文案
+//     @options 提醒来源=监工提示语|进度汇报提示语|手动输入
+//   - @config 提醒文案=请汇报当前进度：提醒正文（提醒来源=手动输入 时使用）
 //
 // 输出 JSON：动作 / sessionID / 成功 / 详情
-func 发送提醒(数据 map[string]any, 提醒文案 string) map[string]any {
+func 发送提醒(数据 map[string]any, 提醒来源 string, 提醒文案 string) map[string]any {
 	sessionID := jsonField(数据, "sessionID")
+	text := strings.TrimSpace(提醒文案)
+	// 选了内置文案来源时由 runtime 按会话渲染模板；来源为空（旧画布）或
+	// 手动输入时沿用手填的提醒文案。
+	if src := strings.TrimSpace(提醒来源); src != "" && src != "手动输入" {
+		if r := base.ActiveRuntime(); r != nil && r.RemindText != nil {
+			if rendered := r.RemindText(src, sessionID); rendered != "" {
+				text = rendered
+			}
+		}
+	}
 	ok := true
-	detail := fmt.Sprintf("向 %s 发送提醒：%s", sessionID, 提醒文案)
+	detail := fmt.Sprintf("向 %s 发送提醒：%s", sessionID, text)
 	if r := base.ActiveRuntime(); r != nil && r.SendReminder != nil {
-		ok = r.SendReminder(sessionID, 提醒文案)
-		detail = fmt.Sprintf("向 %s 发送提醒：%s（成功=%v）", sessionID, 提醒文案, ok)
+		ok = r.SendReminder(sessionID, text)
+		detail = fmt.Sprintf("向 %s 发送提醒：%s（成功=%v）", sessionID, text, ok)
 	}
 	if r := base.ActiveRuntime(); r != nil && r.Log != nil {
 		if ok {

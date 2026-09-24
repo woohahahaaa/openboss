@@ -12,17 +12,17 @@ func TestStateColorIsNotDerived(t *testing.T) {
 	if get().StateColor != "" {
 		t.Fatalf("new node color=%q want empty (canvas owns it)", get().StateColor)
 	}
-	get().StateColor = "green"
+	get().StateColor = "#4cc157"
 	s.Stop("S1", 2000)
-	if get().State != StateStopped || get().StateColor != "green" {
+	if get().State != StateStopped || get().StateColor != "#4cc157" {
 		t.Fatalf("stop must not touch color: state=%q color=%q", get().State, get().StateColor)
 	}
 	s.MarkSick("S1", 4000)
-	if get().StateColor != "green" {
+	if get().StateColor != "#4cc157" {
 		t.Fatalf("sick must not touch color: %q", get().StateColor)
 	}
 	s.Revive("S1")
-	if get().StateColor != "green" {
+	if get().StateColor != "#4cc157" {
 		t.Fatalf("revive must not touch color: %q", get().StateColor)
 	}
 }

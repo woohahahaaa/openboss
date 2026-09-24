@@ -5,11 +5,12 @@
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import type { Node } from '@xyflow/react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import type { FunctionNode, ParamInfo } from '@/lib/topologyTypes';
+import { fetchConfig } from '@/lib/api';
 import { X } from 'lucide-react';
 import {
     CondRuleDialog,
@@ -36,6 +37,24 @@ export interface FunctionNodeData {
 
 // data 需要 RF 的 Record<string, unknown> 约束（v12 节点数据类型约束）。
 export type FunctionFlowNode = Node<FunctionNodeData & Record<string, unknown>, 'function'>;
+
+/** 设置页两份全局提醒文案（监工/进度）：发送提醒节点的预览数据源。 */
+type RemindTemplates = { monitor: string; progress: string };
+
+let remindTemplatesCache: RemindTemplates | null = null;
+let remindTemplatesPromise: Promise<RemindTemplates | null> | null = null;
+
+// loadRemindTemplates 拉取 /api/config 里的两份全局提醒文案；多实例共享同
+// 一请求，失败不缓存（下次挂载重试）。
+function loadRemindTemplates(): Promise<RemindTemplates | null> {
+    if (!remindTemplatesPromise) {
+        remindTemplatesPromise = fetchConfig().then((snap) => {
+            remindTemplatesCache = snap ? { monitor: snap.reminderText, progress: snap.progressReportText } : null;
+            return remindTemplatesCache;
+        });
+    }
+    return remindTemplatesPromise;
+}
 
 /** 端口 handle：贴卡片左/右边框。放在「相对定位」的参数行/输出行内部，
  *  用 top:50% + translate 居中于该行 —— 位置始终和对应文字行对齐，
@@ -67,7 +86,7 @@ function PortRow({ param }: { param: ParamInfo }) {
     return (
         <div className="relative flex h-5 items-center gap-2 px-3 text-[11px]">
             <PortHandle type="target" id={`in:${param.name}`} />
-            <span className="min-w-0 shrink truncate font-mono" title={param.name}>{param.name}</span>
+            <span className="min-w-0 shrink truncate font-mono" title={param.help || param.name}>{param.name}</span>
             {typeLabel && <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{typeLabel}</span>}
         </div>
     );
@@ -180,7 +199,13 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     // 条件判断：规则区自己渲染（规则方块 = 规则名 + 条件行 + 出口），配置区
     // 不再出现「规则」这一行。
     const isCond = node.name === '条件判断';
-    const visibleConfigs = isCond ? configs.filter((p) => p.name !== '规则') : configs;
+    // 发送提醒：提醒来源三态切换（监工提示语 / 进度汇报提示语 / 手动输入），
+    // 配置区不再出现「提醒来源」「提醒文案」两行（各自由专属控件渲染）。
+    const isRemind = node.name === '发送提醒';    const visibleConfigs = isCond
+        ? configs.filter((p) => p.name !== '规则')
+        : isRemind
+          ? configs.filter((p) => p.name !== '提醒来源' && p.name !== '提醒文案')
+          : configs;
     const condRules = useMemo(() => (isCond ? parseCondRules(data.values?.['规则']) : []), [isCond, data.values]);
     const [editingRule, setEditingRule] = useState<number | null>(null);
     /** 单条规则改完写回整串规则（出口名 / 外接口跟着刷新）。 */
@@ -212,6 +237,24 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                             ? 'write'
                             : 'read'))
             : null;
+    // 发送提醒：来源三态，按钮用与设置页一致的全名。旧存档无「提醒来源」键
+    // → 手动输入（引擎同规则，空值沿用手填的提醒文案）。模块值与设置页文案
+    // 同名，引擎按名渲染模板。
+    const remindSources = ['监工提示语', '进度汇报提示语', '手动输入'] as const;
+    const remindMode = remindSources.find((s) => s === (data.values?.['提醒来源'] ?? '').trim()) ?? '手动输入';
+    const remindTextDefault = configs.find((p) => p.name === '提醒文案')?.defaultText ?? '';
+    // 预览用的两份全局提醒文案（与设置页同源）：多实例共享一次请求。
+    const [remindTemplates, setRemindTemplates] = useState(remindTemplatesCache);
+    useEffect(() => {
+        if (!isRemind) return;
+        let alive = true;
+        void loadRemindTemplates().then((t) => {
+            if (alive) setRemindTemplates(t);
+        });
+        return () => {
+            alive = false;
+        };
+    }, [isRemind]);
     // 逐字段编辑：读模式用「读取字段」（分号），写模式用「写入字段+新值」（分号按位对应）。
     const parseFieldList = (raw: string | undefined): string[] =>
         (raw ?? '').split(';').map((s) => s.trim()).filter(Boolean);
@@ -560,6 +603,59 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                 </div>
                             ))
                         )}
+                    </section>
+                )}
+                {isRemind && (
+                    <section className="border-y border-border bg-muted/40 py-1.5">
+                        <div className="flex items-center px-3">
+                            <div
+                                className="flex items-center overflow-hidden rounded-md border border-border text-[11px]"
+                                role="group"
+                                aria-label="提醒来源"
+                            >
+                                {remindSources.map((s) => (
+                                    <button
+                                        key={s}
+                                        type="button"
+                                        onClick={() => data.onConfigChange('提醒来源', s)}
+                                        className={cn(
+                                            'px-2 py-0.5 font-mono transition-colors nodrag',
+                                            remindMode === s
+                                                ? 'bg-primary/20 text-primary'
+                                                : 'text-muted-foreground hover:bg-muted',
+                                        )}
+                                    >
+                                        {s}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        {remindMode === '手动输入' ? (
+                            <textarea
+                                value={data.values?.['提醒文案'] ?? remindTextDefault}
+                                onChange={(e) => data.onConfigChange('提醒文案', e.target.value)}
+                                rows={4}
+                                placeholder={remindTextDefault || '提醒正文'}
+                                className="mx-2 mt-1.5 block w-[calc(100%-16px)] overflow-y-auto rounded-md border border-input bg-transparent px-2 py-1 text-[11px] leading-snug outline-none nodrag"
+                            />
+                        ) : (
+                            <textarea
+                                readOnly
+                                rows={4}
+                                value={
+                                    remindMode === '监工提示语'
+                                        ? (remindTemplates?.monitor ?? '')
+                                        : (remindTemplates?.progress ?? '')
+                                }
+                                placeholder="读取设置页文案失败，发送时用内置默认文案"
+                                className="mx-2 mt-1.5 block w-[calc(100%-16px)] cursor-default overflow-y-auto rounded-md border border-input bg-transparent px-2 py-1 text-[11px] leading-snug text-muted-foreground outline-none nodrag"
+                            />
+                        )}
+                        <div className="px-3 pt-1 text-[10px] text-muted-foreground/50">
+                            {remindMode === '手动输入'
+                                ? '按上面填写的正文原样发送。'
+                                : '发送设置页配置的同名文案，发送时按会话渲染变量。'}
+                        </div>
                     </section>
                 )}
                 {!isSheet && visibleConfigs.length > 0 && (

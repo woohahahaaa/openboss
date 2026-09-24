@@ -52,6 +52,14 @@ const defaultEdgeOptions = {
     style: { strokeWidth: 1.5 },
 };
 
+// Session Sheet 新节点预置默认筛选（与后端 locateFrom 缺省一致：三键定位）；
+// 已有「匹配字段」配置的（存档恢复/克隆）不覆盖。
+const DEFAULT_SHEET_FILTER = 'sessionID;agent;host';
+const presetSheetValues = (fn: ScannedNode, values: Record<string, string>): Record<string, string> =>
+    fn.name === 'Session Sheet' && !(values['匹配字段'] ?? '').trim()
+        ? { ...values, 匹配字段: DEFAULT_SHEET_FILTER }
+        : values;
+
 // 叠加式高亮边：底层用原路径（白/默认色），上层再描一条不透明红，
 // 让「被遮盖」的连线变成红色*盖在白色上面*而不是把白线替换掉。
 export function OverlayDimEdge({
@@ -671,6 +679,7 @@ const edgeSeq = useRef(0);
 
     const makeDefaultData = useCallback(
         (fn: ScannedNode, id: string, values: Record<string, string> = {}): FunctionNodeData & Record<string, unknown> => {
+            values = presetSheetValues(fn, values);
             const routeHandles = fn.name === '条件判断' ? condRuleNames(values['规则']) : undefined;
             return {
                 node: fn,
@@ -723,7 +732,7 @@ const edgeSeq = useRef(0);
                         position: pos,
                         data: {
                             node: fn,
-                            values: {},
+                            values: presetSheetValues(fn, {}),
                             onConfigChange: (param: string, value: string) => setConfig(id, param, value),
                             onRemove: () => removeNode(id),
                 onSetSheetMode: (mode: 'read' | 'write' | 'delete') => setSheetMode(id, mode),
@@ -1129,6 +1138,9 @@ const edgeSeq = useRef(0);
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
     }, [groupSelected, ungroupSelected]);
+
+    // 全部添加已移除：面板里逐个添加即可。
+
 
     // 恢复已保存画布：重建节点回调 + 旧组迁移 + setNodes/setEdges。
     // 初始扫描与后端 GET 返回共用（先后两次调用会互相覆盖，以最后一次为准）。

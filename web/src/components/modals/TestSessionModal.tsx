@@ -3,6 +3,7 @@ import { type SheetNode } from '@/lib/types';
 import { hostLabel } from '@/lib/types';
 import { type SessionEyeRelationship, type SessionTestEntry, type ServingEye, fetchSessionPairing, unpairSession } from '@/lib/api';
 import { Button } from '@/components/Button';
+import { chipColor } from '@/lib/colors';
 
 function servingEyeDisplay(eye: ServingEye | undefined): string {
     if (!eye) return '暂无和当前session配对的EYE';
@@ -35,17 +36,6 @@ function sessionActionLabel(action: string): string {
     const match = action.match(/^(?:owner|serving_eye)_(.+)$/);
     if (!match) return action;
     return `配对的 openboss-EYE ${SESSION_ACTION_LABELS[match[1]] ?? match[1]}`;
-}
-
-// 状态灯取色：读数据里的 stateColor 字段值；无值/未知一律白色兜底。
-const STATUS_LIGHT_COLORS: Record<string, string> = {
-    green: 'oklch(0.72 0.18 145)',
-    orange: 'oklch(0.7 0.18 55)',
-    red: 'oklch(0.66 0.2 25)',
-    gray: 'var(--muted-foreground)',
-};
-function statusLightColor(color: string | undefined): string {
-    return (color && STATUS_LIGHT_COLORS[color]) || '#ffffff';
 }
 
 function formatTimestamp(ts: number): string {    const d = new Date(ts); // epoch milliseconds from the backend entry timestamp.
@@ -224,7 +214,7 @@ export function TestSessionPanel({ testLog }: { testLog: SessionTestLog }) {
                                             <td>
                                                 <span
                                                     className="wg-status-light"
-                                                    style={{ background: statusLightColor(e.stateColor) }}
+                                                    style={{ background: chipColor(e.stateColor) }}
                                                     aria-hidden="true"
                                                 />
                                                 {changed ? `变为：${e.state}` : e.state}

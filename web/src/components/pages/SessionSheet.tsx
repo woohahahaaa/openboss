@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useCenterState } from '@/lib/center';
+import { chipColor } from '@/lib/colors';
 import type { CenterState, SheetFieldMeta } from '@/lib/types';
 import './session-sheet.css';
 
@@ -9,16 +10,14 @@ import './session-sheet.css';
 //   - column order follows the groups Center declares;
 //   - header tooltips show each field's remark;
 //   - cell rendering follows each field's kind (tree/agent/state/color/epoch);
-//   - the snapshot is FLAT: the tree link column (kind "children" =
-//     childSessionID, semicolon-separated child ids) is used to derive the
-//     indentation depth of each row;
+//   - the snapshot is FLAT: every row is one session, rendered identically —
+//     the tree relation is just the childSessionID column's value (no glyph,
+//     no indentation);
 //   - the state column renders plain text — the color lives only in the
 //     stateColor column (kind "color"), which chips its own value.
 type RawNode = Record<string, unknown>;
 
-interface Row extends RawNode {
-    depth: number;
-}
+type Row = RawNode;
 
 type SortState = { key: string; desc: boolean };
 
@@ -27,7 +26,6 @@ type SortState = { key: string; desc: boolean };
 interface MetaIndexes {
     kindOf: Map<string, string>;
     descOf: Map<string, string>;
-    childrenKey?: string;
     agentKey?: string;
     treeKey?: string;
 }
@@ -37,7 +35,6 @@ function indexMeta(meta: SheetFieldMeta[]): MetaIndexes {
     for (const f of meta) {
         idx.kindOf.set(f.key, f.kind);
         idx.descOf.set(f.key, f.desc);
-        if (f.kind === 'children') idx.childrenKey = f.key;
         if (f.kind === 'agent') idx.agentKey = f.key;
         if (f.kind === 'tree') idx.treeKey = f.key;
     }
@@ -46,8 +43,8 @@ function indexMeta(meta: SheetFieldMeta[]): MetaIndexes {
 
 function flattenAll(state: CenterState | undefined, idx: MetaIndexes): Row[] {
     if (!state) return [];
-    // 后端快照是平铺的：每行一个会话，缩进深度由 childSessionID 索引重建。
-    const idKey = idx.treeKey ?? 'sessionID';
+    // 后端快照是平铺的：每行一个会话，行与行渲染完全一致；
+    // 层级关系看 childSessionID 列的值，不做缩进/符号等树装饰。
     const rows: Row[] = [];
     for (const [mapAgent, entry] of Object.entries(state.agents ?? {})) {
         const snapshot = entry?.snapshot;
@@ -56,31 +53,9 @@ function flattenAll(state: CenterState | undefined, idx: MetaIndexes): Row[] {
             if (!root || typeof root !== 'object') continue;
             const node = { ...(root as unknown as RawNode) };
             if (idx.agentKey) node[idx.agentKey] = node[idx.agentKey] ?? mapAgent;
-            rows.push({ ...node, depth: 0 });
+            rows.push(node);
         }
     }
-    if (rows.length === 0) return rows;
-    const parentOf = new Map<string, string>();
-    const present = new Set<string>();
-    for (const r of rows) present.add(String(r[idKey]));
-    for (const r of rows) {
-        const raw = idx.childrenKey ? r[idx.childrenKey] : undefined;
-        if (typeof raw !== 'string' || !raw) continue;
-        for (const cid of raw.split(';')) {
-            const t = cid.trim();
-            if (t) parentOf.set(t, String(r[idKey]));
-        }
-    }
-    const depthOf = new Map<string, number>();
-    const depth = (id: string): number => {
-        const cached = depthOf.get(id);
-        if (cached !== undefined) return cached;
-        const p = parentOf.get(id);
-        const d = p === undefined || !present.has(p) ? 0 : depth(p) + 1;
-        depthOf.set(id, d);
-        return d;
-    };
-    for (const r of rows) r.depth = depth(String(r[idKey]));
     return rows;
 }
 
@@ -109,10 +84,10 @@ function deriveColumns(rows: Row[], meta: SheetFieldMeta[]): string[] {
         }
     }
     // 2. Payload keys the meta does not know yet are appended so nothing the
-    //    backend sends is ever dropped. `depth` is our own render key.
+    //    backend sends is ever dropped.
     rows.forEach((r) => {
         Object.keys(r).forEach((k) => {
-            if (k === 'depth' || known.has(k)) return;
+            if (known.has(k)) return;
             known.add(k);
             ordered.push(k);
         });
@@ -137,17 +112,6 @@ function compareRows(a: Row, b: Row, key: string): number {
     if (bv === null) return -1;
     if (typeof av === 'number' && typeof bv === 'number') return av - bv;
     return String(av).localeCompare(String(bv));
-}
-
-// 色块按状态色字段的值取色（无值/未知一律白色）。
-const COLOR_CHIP: Record<string, string> = {
-    green: 'oklch(0.72 0.18 145)',
-    orange: 'oklch(0.7 0.18 55)',
-    red: 'oklch(0.66 0.2 25)',
-    gray: 'var(--muted-foreground)',
-};
-function colorChip(name: string): string {
-    return COLOR_CHIP[name] ?? '#ffffff';
 }
 
 function formatTime(unix: number): string {
@@ -255,19 +219,13 @@ export function SessionSheetPage() {
                                         return <td key={col} className="wg-dbg-cell wg-dbg-agent">{cell}</td>;
                                     }
                                     if (kind === 'tree') {
-                                        return (
-                                            <td key={col} className="wg-dbg-cell wg-dbg-sid">
-                                                <span style={{ paddingLeft: r.depth * 14 }} />
-                                                {r.depth > 0 && '└ '}
-                                                {cell}
-                                            </td>
-                                        );
+                                        return <td key={col} className="wg-dbg-cell wg-dbg-sid">{cell}</td>;
                                     }
                                     if (kind === 'color') {
                                         const raw = String(v ?? '');
                                         return (
                                             <td key={col} className={cls}>
-                                                <span className="wg-dbg-colorchip" style={{ background: colorChip(raw) }} />
+                                                <span className="wg-dbg-colorchip" style={{ background: chipColor(raw) }} />
                                                 {raw || ' '}
                                             </td>
                                         );

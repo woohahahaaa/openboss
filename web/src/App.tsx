@@ -8,6 +8,7 @@ import { AppShell } from '@/components/AppShell';
 import { AgentSidebar } from '@/components/AgentSidebar';
 import { HelpBar } from '@/components/HelpBar';
 import { Button } from '@/components/Button';
+import { stateColorTone } from '@/lib/colors';
 import { SessionTree, flattenTree } from '@/components/session-tree';
 import type { SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import { SettingsModal } from '@/components/modals/SettingsModal';
@@ -616,15 +617,15 @@ function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; work
 }
 
 /** One-line status dot for an agent, aggregated from the sessions' own
- *  stateColor values (the canvas-written single color source): red when any
- *  session carries red, green when any carries green, gray otherwise. No
- *  color is derived from State here. */
+ *  stateColor values (hex palette, the canvas-written single color source):
+ *  red when any session carries the palette red, green when any carries the
+ *  palette green, gray otherwise. No color is derived from State here. */
 function agentTone(snapshot: SheetNode[] | undefined): 'green' | 'red' | 'gray' {
-    const colors = new Set<string>();
+    let sawGreen = false;
     for (const n of snapshot ?? []) {
-        if (n.stateColor) colors.add(n.stateColor);
+        const tone = stateColorTone(n.stateColor);
+        if (tone === 'red') return 'red';
+        if (tone === 'green') sawGreen = true;
     }
-    if (colors.has('red')) return 'red';
-    if (colors.has('green')) return 'green';
-    return 'gray';
+    return sawGreen ? 'green' : 'gray';
 }

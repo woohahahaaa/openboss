@@ -470,6 +470,32 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			s := &wsSender{ws: ws, logf: logf}
 			return s.SendRemind(context.Background(), sessionID, text, 0) == nil
 		},
+		// RemindText 渲染「发送提醒」节点的两份内置文案：监工提示语 / 进度
+		// 汇报提示语（与设置页全局文案同名、同模板渲染）。会话上下文取自
+		// 会话活动表；查不到记录时用零值（%min 走渲染器的下限 1）。
+		RemindText: func(source, sessionID string) string {
+			cfgMu.RLock()
+			c := cfg
+			cfgMu.RUnlock()
+			now := time.Now().Unix()
+			node, _ := sh.Find(sessionID)
+			if source == "进度汇报提示语" {
+				var lastPct int
+				var lastAt int64
+				if node != nil {
+					if node.ProgressPercent != nil {
+						lastPct = *node.ProgressPercent
+					}
+					lastAt = node.ProgressReportedAt
+				}
+				return renderProgressText(c.ProgressReportText, int64(c.ProgressReportRemindMin)*60, lastPct, lastAt, now)
+			}
+			quietSec, remindedCount := 0, 0
+			if node != nil {
+				quietSec, remindedCount = node.QuietSeconds, node.ReminderedCount
+			}
+			return reminder.ReminderText(c.ReminderText, quietSec, remindedCount, config.DefaultReminderLimit)
+		},
 		Boss: func(eventType, sessionID string, detail map[string]any) (bool, string) {
 			return bossDispatch(eventType, sessionID, detail, sh, ov, ws, cfg, errCh, logf)
 		},

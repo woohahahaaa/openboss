@@ -126,7 +126,7 @@ func TestSessionTestLogHandler_get_returns_entries(t *testing.T) {
 	sh.UpsertActive("S1", nil, 1000)
 	// stateColor 是画布写入的独立字段：fixture 显式写入，验证日志投影原样带出。
 	if n, ok := sh.Find("S1"); ok {
-		n.StateColor = "green"
+		n.StateColor = "#4cc157"
 	}
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/api/session/test/log?sessionID=S1", nil)
@@ -151,7 +151,7 @@ func TestSessionTestLogHandler_get_returns_entries(t *testing.T) {
 	// detail 现在是公开投影的一部分（subFunction 面板按它区分 boss/其他命令
 	// 与 unsupported），不再属于禁传字段；该 fixture 的 detail 为空 → omitempty
 	// 下不出现。stateColor 也进投影，供前端色块按字段值取色。
-	if len(entry) != 7 || entry["id"] == nil || entry["origin"] != "Session" || entry["action"] != "用户输入文字" || entry["result"] != "--" || entry["state"] != "working" || entry["stateColor"] != "green" {
+	if len(entry) != 7 || entry["id"] == nil || entry["origin"] != "Session" || entry["action"] != "用户输入文字" || entry["result"] != "--" || entry["state"] != "working" || entry["stateColor"] != "#4cc157" {
 		t.Fatalf("entry = %#v; want public projection", entry)
 	}
 	if _, ok := entry["ts"].(float64); !ok {

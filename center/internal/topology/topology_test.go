@@ -92,6 +92,24 @@ func (s *Server) Listen(addr string) error { return nil }
 	}
 }
 
+// TestScanSkipsTestFiles：测试文件里的 Test 函数不是可摆放的节点，
+// 即便首字母是大写 ASCII（如 Test发送提醒Xxx）也不进面板。
+func TestScanSkipsTestFiles(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "srv_test.go", `package srv
+
+// - @in 数据：测试注释不应让测试函数漏进面板
+func Test发送提醒NoRuntimeStub(数据 map[string]any) map[string]any { return 数据 }
+`)
+	res, err := Scan(dir)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if res.NodeCount != 0 {
+		t.Fatalf("want 0 nodes (_test.go skipped), got %d: %+v", res.NodeCount, res.Nodes)
+	}
+}
+
 func TestScanIgnoresNonExportedTsHelpers(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "a.ts", `export function visible(a: number): number { return a }

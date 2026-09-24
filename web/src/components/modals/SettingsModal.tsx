@@ -163,10 +163,10 @@ const PLACEHOLDERS: Placeholder[] = [
 const DEFAULT_COMMANDS: string[] = ['boss'];
 
 // The tools were merged into exactly ONE `boss` tool (EYE/_source/tools/
-// boss-unified.ts): action stop | progress | quiet. The prompt texts only
+// boss-unified.ts): action stop | progress | quiet. The prompt texts also
 // reference a bare-line `boss_stop` as a text-only fallback when the agent
-// cannot call tools — that is NOT a tool, so it is only tagged in the editor
-// for spelling checks, never listed in the tool legend.
+// cannot call tools — that is NOT a tool, so it is tagged in the editor for
+// spelling checks and listed in the tool legend marked as the fallback.
 const TEXT_ONLY_BOSS_FALLBACK = ['boss_stop'];
 
 // Visual grouping for the global-variables editor. The backend returns a flat
@@ -189,9 +189,8 @@ const CONFIG_FIELD_GROUPS: { title: string; description: string; keys: string[] 
 ];
 
 // Boss-tool recognition is purely for visual feedback in the editor; the
-// server never substitutes these. The tool legend lists exactly one tool:
-// `boss`. The bare-line `boss_stop` fallback is additionally auto-tagged in
-// the text so spelling mistakes are caught, but it is not a tool.
+// server never substitutes these. The tool legend lists the unified `boss`
+// tool plus the bare-line `boss_stop` fallback (text-only, not a tool).
 function commandTokens(names: string[] | undefined): CommandToken[] {
     const seen = new Set<string>();
     const list: CommandToken[] = [];
@@ -831,10 +830,6 @@ function PromptPanel({ state }: { state: CenterState | null }) {
     const ready = text !== null && progressText !== null && agentMdText !== null && toolGuideText !== null;
 
     const usedPlaceholders = PLACEHOLDERS.filter((p) => value.includes(p.code));
-    // The tool legend lists exactly one entry: the unified `boss` tool.
-    // `commands` additionally holds the bare-line `boss_stop` fallback, which
-    // is only auto-tagged in the editor, never shown as a tool here.
-    const bossToolTokens = commands.filter((c) => c.code === 'boss');
 
     const progressTab = promptTab === 'progress';
     const textareaId = monitorTab ? 'reminder-text' : progressTab ? 'progress-text' : toolGuideTab ? 'toolguide-text' : 'agentmd-text';
@@ -904,25 +899,6 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                         </table>
                     )}
                     <div className="wg-ph-legend-section">boss 工具</div>
-                    {bossToolTokens.length > 0 && (
-                        <table className="wg-ph-table">
-                            <thead>
-                                <tr>
-                                    <th>代号</th>
-                                    <th>说明</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {bossToolTokens.map((c) => (
-                                    <tr key={c.code}>
-                                        <td><span className="wg-tag-chip">{c.code}</span></td>
-                                        <td className="wg-ph-desc">{c.description}</td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    )}
-                    <div className="wg-ph-legend-section">文字版调用（非工具）</div>
                     <table className="wg-ph-table">
                         <thead>
                             <tr>
@@ -931,10 +907,12 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                             </tr>
                         </thead>
                         <tbody>
-                            <tr>
-                                <td><span className="wg-tag-chip">boss_stop</span></td>
-                                <td className="wg-ph-desc">无法调用工具时的兜底：在对话里单独发一行 boss_stop（大小写不敏感），等价于 boss 的 action="stop"，停止本轮静默监控。</td>
-                            </tr>
+                            {commands.map((c) => (
+                                <tr key={c.code}>
+                                    <td><span className="wg-tag-chip">{c.code}</span></td>
+                                    <td className="wg-ph-desc">{c.description}</td>
+                                </tr>
+                            ))}
                         </tbody>
                     </table>
                 </div>

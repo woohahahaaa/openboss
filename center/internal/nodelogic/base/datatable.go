@@ -63,7 +63,7 @@ type SheetOption struct {
 // from the canvas; last value survives the "+1" delta and the "now" macro.
 var fieldSetters = map[string]func(n *sheet.Node, v string) bool{
 	"State":              strPtrSetter(func(n *sheet.Node) *string { return &n.State }),
-	"StateColor":         strPtrSetter(func(n *sheet.Node) *string { return &n.StateColor }),
+	"StateColor":         hexColorSetter(func(n *sheet.Node) *string { return &n.StateColor }),
 	"LastValidAt":        i64Setter(func(n *sheet.Node) *int64 { return &n.LastValidAt }),
 	"EndAt":              i64Setter(func(n *sheet.Node) *int64 { return &n.EndAt }),
 	"ReminderedCount":    intSetter(func(n *sheet.Node) *int { return &n.ReminderedCount }),
@@ -116,6 +116,38 @@ func i64Setter(f func(*sheet.Node) *int64) func(*sheet.Node, string) bool {
 		*p = i
 		return true
 	}
+}
+
+// hexColorSetter accepts hex colour values only (#rgb/#rgba/#rrggbb/#rrggbbaa):
+// stateColor stores a hex value, never a colour name like "green". A non-hex
+// value is rejected, leaving the field untouched.
+func hexColorSetter(f func(*sheet.Node) *string) func(*sheet.Node, string) bool {
+	return func(n *sheet.Node, v string) bool {
+		p := f(n)
+		v = strings.TrimSpace(v)
+		if p == nil || !isHexColor(v) {
+			return false
+		}
+		*p = v
+		return true
+	}
+}
+
+func isHexColor(v string) bool {
+	if len(v) < 4 || len(v) > 9 || v[0] != '#' {
+		return false
+	}
+	switch len(v) {
+	case 4, 5, 7, 9:
+	default:
+		return false
+	}
+	for _, c := range v[1:] {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 func strPtrSetter(f func(*sheet.Node) *string) func(*sheet.Node, string) bool {

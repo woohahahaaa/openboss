@@ -25,28 +25,16 @@ func runNode(ctx base.NodeContext) (map[string]any, error) {
 	case "条件判断":
 		return 条件判断(ctx.Packet, injectCondValues(values["规则"], condExternal(ctx.Aux, ctx.ID))), nil
 	case "Session Sheet":
-		return SessionSheet(ctx.Packet, values["匹配字段"], values["操作"], values["写入字段"], values["新值"], auxValue(ctx.Aux, ctx.ID, "常量值")), nil
+		return SessionSheet(ctx.Packet, values["匹配字段"], values["操作"], values["写入字段"], values["新值"]), nil
 	case "提取字段":
 		return 提取字段(ctx.Packet, values["字段"], values["默认值"]), nil
 	case "调用boss工具":
 		return 调用boss工具(ctx.Packet), nil
 	case "发送提醒":
-		return 发送提醒(ctx.Packet, values["提醒文案"]), nil
+		return 发送提醒(ctx.Packet, values["提醒来源"], values["提醒文案"]), nil
 	default:
 		return nil, fmt.Errorf("画布中的节点 %s 尚无引擎实现", ctx.Name)
 	}
-}
-
-// auxValue 取辅助输入口收到的包里「值」键，转字符串（常量输出 {值:X}）。
-func auxValue(aux map[string]map[string]any, nodeID, port string) string {
-	if aux == nil {
-		return ""
-	}
-	pkt, ok := aux[nodeID][port].(map[string]any)
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(toStr(pkt["值"]))
 }
 
 // condExternal 收集条件判断各外接输入口收到的值：口名形如

@@ -187,6 +187,10 @@ func collectDir(res *Result, dir, root string, seen map[string]bool) {
 		if strings.HasPrefix(name, "_") || strings.HasPrefix(name, ".") {
 			return nil
 		}
+		// 测试文件只服务于 go test：里面的 Test 函数不是可摆放的节点。
+		if strings.HasSuffix(name, "_test.go") {
+			return nil
+		}
 		ext := strings.ToLower(filepath.Ext(d.Name()))
 		if ext != ".go" && ext != ".ts" && ext != ".tsx" {
 			return nil

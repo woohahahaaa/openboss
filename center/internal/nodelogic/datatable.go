@@ -17,10 +17,10 @@ import (
 //   - @config 匹配字段=sessionID;agent;host：定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法），空 = 通配
 //   - @config 写入字段=：要改写的字段，分号可写多列；留空 = 只读查询
 //     @options 写入字段=State|StateColor|LastValidAt|EndAt|ReminderedCount|LastRemindedAt|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressAnchorAt|ProgressSkipped|ProgressPaused
-//   - @config 新值=：写入后的值，与写入字段按位置成对；now = 当前时间；留空 = 用「常量值」输入口连入的值
+//   - @config 新值=：写入后的值，与写入字段按位置成对；now = 当前时间；留空 = 不写该字段
 //
 // 输出 JSON：读/写 = sessionID / State / statusColor / 写入字段 / 新值 / 记录；删除 = 动作 / sessionID / 成功 / 详情
-func SessionSheet(数据 map[string]any, 匹配字段 string, 操作 string, 写入字段 string, 新值 string, 常量值 string) map[string]any {
+func SessionSheet(数据 map[string]any, 匹配字段 string, 操作 string, 写入字段 string, 新值 string) map[string]any {
 	locate, sessionID := locateFrom(数据, 匹配字段)
 	if 操作 == "删除" {
 		return deleteSessionRecord(locate, sessionID)
@@ -31,16 +31,15 @@ func SessionSheet(数据 map[string]any, 匹配字段 string, 操作 string, 写
 	}
 	// 操作=写入 或 旧画布未存「操作」（空串）：写入与否仍由「写入字段是否留空」决定。
 	res := base.EditSheet(base.SheetOption{
-		Sheet:         "会话活动表",
-		SheetID:       "sheet.session_activity",
-		Protects:      []string{"sessionID", "hostID", "创建时间"},
-		KeyField:      "sessionID",
-		KeyValue:      sessionID,
-		Locate:        locate,
-		WriteField:    写入字段,
-		NewValue:      新值,
-		ConstantValue: 常量值,
-		Mode:          "先写后读",
+		Sheet:      "会话活动表",
+		SheetID:    "sheet.session_activity",
+		Protects:   []string{"sessionID", "hostID", "创建时间"},
+		KeyField:   "sessionID",
+		KeyValue:   sessionID,
+		Locate:     locate,
+		WriteField: 写入字段,
+		NewValue:   新值,
+		Mode:       "先写后读",
 	})
 	record, _ := res["记录"].(map[string]any)
 	if record == nil {
