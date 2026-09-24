@@ -137,10 +137,13 @@ func progressRemindNodeOnce(sh *sheet.Sheet, sender reminder.Sender, root *sheet
 
 // renderProgressText renders the progress-report prompt. %min goes through the
 // shared reminder renderer; the progress-context placeholders are then
-// substituted — %last_pct (last reported percent, "--" if never reported),
-// %last_at (last report HH:MM, "未汇报过" if never reported) and %now
-// (current HH:MM) — so the agent can estimate the delta since its last report
-// before reporting again.
+// substituted. The canonical names mirror the Session Activity Sheet keys:
+// %progressPercent (last reported percent, "--" if never reported) and
+// %progressReportedAt (last report HH:MM, "not reported yet" if never
+// reported); the legacy names %last_pct / %last_at stay supported as aliases.
+// %now (current HH:MM) is a renderer-only value, not a sheet field — together
+// they let the agent estimate the delta since its last report before reporting
+// again.
 func renderProgressText(tpl string, remindSec int64, lastPct int, lastAt, now int64) string {
 	text := reminder.ReminderText(tpl, int(remindSec), 0, 1, "")
 	clock := func(unix int64) string {
@@ -152,6 +155,8 @@ func renderProgressText(tpl string, remindSec int64, lastPct int, lastAt, now in
 		pct = "--"
 		at = "not reported yet"
 	}
+	text = strings.ReplaceAll(text, "%progressPercent", pct)
+	text = strings.ReplaceAll(text, "%progressReportedAt", at)
 	text = strings.ReplaceAll(text, "%last_pct", pct)
 	text = strings.ReplaceAll(text, "%last_at", at)
 	text = strings.ReplaceAll(text, "%now", clock(now))

@@ -5,7 +5,7 @@ working on your main task and simply report your progress as a side note.
 
 You have not reported progress for %min minutes.
 
-Last report: %last_pct% at %last_at. It is now %now.
+Last report: %progressPercent% at %progressReportedAt. It is now %now.
 
 After reporting, immediately resume your actual work in the very next turn
 — never stop, summarize, or wait just because you sent a progress update.

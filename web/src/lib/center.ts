@@ -10,7 +10,7 @@ interface UseCenterStateResult {
 }
 
 /**
- * Per-session snapshot of `lastWorkingAgo` captured at the moment the user
+ * Per-session snapshot of the derived idle age captured at the moment the user
  * disabled global monitoring, plus the unix-seconds stamp when capture began.
  * Sessions that appear after the freeze are appended to `ages` at their
  * first-seen value, so the freeze always covers the visible tree.
@@ -73,7 +73,7 @@ export function useCenterState(intervalMs = 1000): UseCenterStateResult {
 }
 
 /**
- * Like `useCenterState`, but freezes each session's `lastWorkingAgo` to the
+ * Like `useCenterState`, but freezes each session's derived idle age to the
  * value it had at the moment global monitoring was disabled. Also exposes
  * `freezeAtSecs` so consumers that compute wall-clock deltas (e.g. `metaLine`
  * using `lastRemindedAt`) can use the same frozen timestamp.
@@ -97,10 +97,11 @@ export function useFrozenCenterState(): UseCenterStateResult & { freezeAtSecs: n
         setFreezeInfo((prev) => {
             const ages = prev ? new Map(prev.ages) : new Map<string, number>();
             let added = !prev;
+            const nowSecs = Math.floor(Date.now() / 1000);
             const walk = (nodes?: SheetNode[]) => {
                 for (const n of nodes ?? []) {
                     if (!ages.has(n.sessionID)) {
-                        ages.set(n.sessionID, n.lastWorkingAgo);
+                        ages.set(n.sessionID, n.lastWorkingAt > 0 ? Math.max(0, nowSecs - n.lastWorkingAt) : 0);
                         added = true;
                     }
                     walk(n.children);
@@ -134,12 +135,14 @@ function applyFreeze(state: CenterState, ages: Map<string, number>): CenterState
         const out = nodes.map((n) => {
             const children = replace(n.children);
             const frozen = ages.get(n.sessionID);
-            const usesFrozen = frozen !== undefined && frozen !== n.lastWorkingAgo;
+            const liveAge =
+                n.lastWorkingAt > 0 ? Math.max(0, Math.floor(Date.now() / 1000) - n.lastWorkingAt) : 0;
+            const usesFrozen = frozen !== undefined && frozen !== liveAge;
             if (!usesFrozen && children === n.children) return n;
             changed = true;
             return {
                 ...n,
-                lastWorkingAgo: usesFrozen ? (frozen as number) : n.lastWorkingAgo,
+                ...(usesFrozen ? { frozenAgeSecs: frozen as number } : null),
                 ...(children === n.children ? null : { children }),
             };
         });
@@ -172,7 +175,9 @@ function notifyQuietThresholds(state: CenterState, triggered: Set<string>): void
 
 function walkSnapshot(nodes: SheetNode[] | undefined, triggered: Set<string>): void {
     for (const node of nodes ?? []) {
-        const overdue = node.state === 'working' && node.quietSeconds > 0 && node.lastWorkingAgo >= node.quietSeconds;
+        const age =
+            node.lastWorkingAt > 0 ? Math.max(0, Math.floor(Date.now() / 1000) - node.lastWorkingAt) : 0;
+        const overdue = node.state === 'working' && node.quietSeconds > 0 && age >= node.quietSeconds;
         if (overdue) {
             if (!triggered.has(node.sessionID)) {
                 triggered.add(node.sessionID);

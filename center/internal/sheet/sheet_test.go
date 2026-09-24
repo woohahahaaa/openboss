@@ -33,13 +33,14 @@ func TestLifecycleStateAndValidActivity(t *testing.T) {
 	}
 }
 
-func TestNonWorkingAgeFreezes(t *testing.T) {
+func TestStopDoesNotTouchActivityClock(t *testing.T) {
 	s := New(5, nil)
 	s.SetNowFn(func() int64 { return 2000 })
 	s.UpsertActive("a", nil, 1000)
 	s.Stop("a", 1500)
-	if got := s.Snapshot()[0].LastActivityAgo; got != 0 {
-		t.Fatalf("stopped age = %d, want 0", got)
+	n, _ := s.Find("a")
+	if n.LastValidAt != 1000 {
+		t.Fatalf("LastValidAt = %d, want 1000 (stop must not touch the clock)", n.LastValidAt)
 	}
 }
 
@@ -85,9 +86,6 @@ func TestUpsertActiveCreatesRootWithDefaultQuiet(t *testing.T) {
 	// 新设计：入表不再填默认静默阈值（空），由入口3 画布链用常量节点填写。
 	if n.SessionID != "a" || n.QuietSeconds != 0 {
 		t.Fatalf("unexpected node: %+v", n)
-	}
-	if n.LastQueryStatus != StatusOK {
-		t.Fatalf("status = %q, want %q", n.LastQueryStatus, StatusOK)
 	}
 	if n.State != StateWorking || n.LastValidAt != 1000 {
 		t.Fatalf("lifecycle = state:%q lastValidAt:%d, want working:1000", n.State, n.LastValidAt)
@@ -142,7 +140,7 @@ func TestReviveRecoversStoppedErrorAndSickButNotDeletedOrSubsession(t *testing.T
 	s.MarkInactivityError("error")
 	s.MarkSick("sick", 1100)
 	s.MarkDeleted("deleted")
-	s.MarkPollResult("subsession", "ok", true, 100)
+	s.MarkPollResult("subsession", true, 100)
 	s.UpsertActive("child", []string{"subsession"}, 1000)
 	s.RecomputeFrozen()
 
@@ -179,14 +177,13 @@ func TestNonWorkingNodeAgeIsZeroAndDoesNotFreezeParent(t *testing.T) {
 	// When
 	s.RecomputeFrozen()
 	parent, _ := s.Find("parent")
-	child, _ := s.Find("child")
+	if child, ok := s.Find("child"); !ok || child.State != StateDeleted {
+		t.Fatalf("deleted child must stay on the sheet: %+v", child)
+	}
 
 	// Then
 	if parent.Frozen {
 		t.Fatal("deleted child must not freeze parent")
-	}
-	if child.LastActivityAgo != 0 {
-		t.Fatalf("deleted child age = %d, want 0", child.LastActivityAgo)
 	}
 }
 
@@ -207,7 +204,7 @@ func TestUpsertActiveUsesOverride(t *testing.T) {
 func TestUpsertActiveBuildsParentAndPreservesReminderCount(t *testing.T) {
 	s := New(5, nil)
 	root := s.UpsertActive("root", nil, 1000)
-	s.MarkPollResult("root", "error", false, 100)
+	s.MarkPollResult("root", false, 100)
 	root.ReminderedCount = 5
 
 	child := s.UpsertActive("child", []string{"root"}, 2000)
@@ -221,9 +218,6 @@ func TestUpsertActiveBuildsParentAndPreservesReminderCount(t *testing.T) {
 	// ResetReminder is a separate action with its own trigger conditions.
 	if root.ReminderedCount != 5 {
 		t.Fatalf("ancestor ReminderedCount = %d, want preserved 5", root.ReminderedCount)
-	}
-	if root.LastQueryStatus != StatusOK {
-		t.Fatalf("ancestor LastQueryStatus = %q, want ok", root.LastQueryStatus)
 	}
 }
 
@@ -296,24 +290,27 @@ func TestMarkPollResult(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("a", nil, 1000)
 
-	// When
-	s.MarkPollResult("a", "error", false, 100)
-	s.MarkPollResult("a", "error", false, 100)
+	// When — a failed poll (ok=false) only advances the not_found debounce;
+	// it must NOT change lifecycle (State/LastValidAt).
+	s.MarkPollResult("a", false, 100)
+	s.MarkPollResult("a", false, 100)
 	n, _ := s.Find("a")
 
-	// Then — query failures (status="error") must NOT change lifecycle
-	// (State/LastValidAt); they may record LastQueryStatus for diagnostics.
+	// Then
 	if n.State != StateWorking || n.LastValidAt != 1000 {
-		t.Fatalf("query failures mutated node: %+v", n)
+		t.Fatalf("failed polls mutated node: %+v", n)
+	}
+	if n.NotFoundStreak != 2 || n.NotFoundStreakAt != 100 {
+		t.Fatalf("streak not recorded: count=%d at=%d", n.NotFoundStreak, n.NotFoundStreakAt)
 	}
 
-	s.MarkPollResult("a", "ok", true, 100)
-	if n.LastQueryStatus != "ok" {
-		t.Fatalf("after success: %+v", n)
+	s.MarkPollResult("a", true, 100)
+	if n.NotFoundStreak != 0 || n.NotFoundStreakAt != 0 {
+		t.Fatalf("success did not reset streak: %+v", n)
 	}
 
 	// Unknown IDs must be a no-op, not a panic.
-	s.MarkPollResult("missing", "error", false, 100)
+	s.MarkPollResult("missing", false, 100)
 }
 
 func TestMarkPollResultNotFoundDebounce(t *testing.T) {
@@ -326,7 +323,7 @@ func TestMarkPollResultNotFoundDebounce(t *testing.T) {
 	n, _ := s.Find("a")
 
 	// Single not_found at t=100 — not enough on its own.
-	s.MarkPollResult("a", "not_found", false, 100)
+	s.MarkPollResult("a", false, 100)
 	if n.State == StateDeleted {
 		t.Fatalf("one not_found marked deleted: %+v", n)
 	}
@@ -335,7 +332,7 @@ func TestMarkPollResultNotFoundDebounce(t *testing.T) {
 	}
 
 	// Second not_found still inside the 3-second window — still not deleted.
-	s.MarkPollResult("a", "not_found", false, 101)
+	s.MarkPollResult("a", false, 101)
 	if n.State == StateDeleted {
 		t.Fatalf("two not_found within window marked deleted: %+v", n)
 	}
@@ -344,7 +341,7 @@ func TestMarkPollResultNotFoundDebounce(t *testing.T) {
 	}
 
 	// Third not_found crosses the 3-second window — now deleted.
-	s.MarkPollResult("a", "not_found", false, 103)
+	s.MarkPollResult("a", false, 103)
 	if n.State != StateDeleted {
 		t.Fatalf("three not_found crossing window: want deleted, got %q (%+v)", n.State, n)
 	}
@@ -355,12 +352,12 @@ func TestMarkPollResultNotFoundDebounce(t *testing.T) {
 	s2 := New(5, nil)
 	s2.UpsertActive("b", nil, 2000)
 	n2, _ := s2.Find("b")
-	s2.MarkPollResult("b", "not_found", false, 300)
-	s2.MarkPollResult("b", "not_found", false, 301)
+	s2.MarkPollResult("b", false, 300)
+	s2.MarkPollResult("b", false, 301)
 	if n2.NotFoundStreak != 2 {
 		t.Fatalf("streak not 2 before ok: %d", n2.NotFoundStreak)
 	}
-	s2.MarkPollResult("b", "ok", true, 310)
+	s2.MarkPollResult("b", true, 310)
 	if n2.NotFoundStreak != 0 || n2.NotFoundStreakAt != 0 {
 		t.Fatalf("ok did not reset streak: %+v", n2)
 	}
@@ -485,7 +482,7 @@ func TestUpdateProgressSkip(t *testing.T) {
 	}
 }
 
-func intPtr(v int) *int    { return &v }
+func intPtr(v int) *int       { return &v }
 func int64Ptr(v int64) *int64 { return &v }
 
 func TestSaveLoadIntoRoundTrip(t *testing.T) {
@@ -717,18 +714,6 @@ func TestSnapshotIsDeepClone(t *testing.T) {
 	}
 }
 
-func TestSnapshotComputesIdleAge(t *testing.T) {
-	s := New(5, nil)
-	s.nowFn = func() int64 { return 1000 }
-	s.UpsertActive("a", nil, 1000)
-	s.nowFn = func() int64 { return 1120 }
-
-	snap := s.Snapshot()
-	if snap[0].LastActivityAgo != 120 {
-		t.Fatalf("LastActivityAgo = %d, want 120", snap[0].LastActivityAgo)
-	}
-}
-
 func TestSetDefaultQuietAndSetLookupQuiet(t *testing.T) {
 	// 新设计：入表默认阈值为空；每会话显式覆盖仍生效。
 	s := New(5, nil)
@@ -755,7 +740,7 @@ func TestConcurrentAccessIsRaceFree(t *testing.T) {
 			for j := 0; j < 100; j++ {
 				s.UpsertActive("a", nil, 1000)
 				s.UpsertActive("b", []string{"a"}, 1000)
-				s.MarkPollResult("b", "ok", true, 100)
+				s.MarkPollResult("b", true, 100)
 				s.IncReminderedCount("b")
 				_ = s.Snapshot()
 				_ = s.All()
@@ -775,8 +760,8 @@ func TestStopMarksNode(t *testing.T) {
 	if !ok {
 		t.Fatal("node missing after Stop")
 	}
-	if n.StoppedAt != 2000 {
-		t.Fatalf("StoppedAt = %d, want 2000", n.StoppedAt)
+	if n.EndAt != 2000 {
+		t.Fatalf("EndAt = %d, want 2000", n.EndAt)
 	}
 	s.Stop("ghost", 2000) // no-op, must not panic or create
 	if s.Len() != 1 {
@@ -793,8 +778,8 @@ func TestUpsertActivePreservesStopByDefault(t *testing.T) {
 	if !ok {
 		t.Fatal("node missing after activity")
 	}
-	if n.StoppedAt != 2000 {
-		t.Fatalf("StoppedAt = %d, want 2000", n.StoppedAt)
+	if n.EndAt != 2000 {
+		t.Fatalf("EndAt = %d, want 2000", n.EndAt)
 	}
 }
 
@@ -807,8 +792,8 @@ func TestUpsertActivePreservesStopAfterHoldWindow(t *testing.T) {
 	if !ok {
 		t.Fatal("node missing after activity")
 	}
-	if n.StoppedAt != 2000 {
-		t.Fatalf("StoppedAt = %d, want 2000", n.StoppedAt)
+	if n.EndAt != 2000 {
+		t.Fatalf("EndAt = %d, want 2000", n.EndAt)
 	}
 }
 
@@ -818,8 +803,8 @@ func TestUpsertActiveHoldsStopWithinWindow(t *testing.T) {
 	s.UpsertActive("a", nil, 1000)
 	s.Stop("a", 2000)
 	n := s.UpsertActive("a", nil, 2005) // 5s after stop, inside hold
-	if n.StoppedAt != 2000 {
-		t.Fatalf("StoppedAt = %d, want 2000 (held inside window)", n.StoppedAt)
+	if n.EndAt != 2000 {
+		t.Fatalf("EndAt = %d, want 2000 (held inside window)", n.EndAt)
 	}
 	// Activity time still refreshes so idle timing stays correct.
 	if n.LastValidAt != 2005 {
@@ -831,8 +816,8 @@ func TestUpsertActiveHoldsStopWithinWindow(t *testing.T) {
 	if got.ReminderedCount != 3 {
 		t.Fatalf("ReminderedCount = %d, want preserved 3 (activity no longer resets it)", got.ReminderedCount)
 	}
-	if got.StoppedAt != 2000 {
-		t.Fatalf("StoppedAt = %d, want 2000 (still held)", got.StoppedAt)
+	if got.EndAt != 2000 {
+		t.Fatalf("EndAt = %d, want 2000 (still held)", got.EndAt)
 	}
 }
 
@@ -846,8 +831,8 @@ func TestUpsertActiveRevivesAfterStopWindow(t *testing.T) {
 	if !ok {
 		t.Fatal("node missing after revive")
 	}
-	if n.StoppedAt != 2000 {
-		t.Fatalf("StoppedAt = %d, want 2000 (assistant activity must not revive)", n.StoppedAt)
+	if n.EndAt != 2000 {
+		t.Fatalf("EndAt = %d, want 2000 (assistant activity must not revive)", n.EndAt)
 	}
 }
 
@@ -862,9 +847,8 @@ func TestStopDoesNotOverwriteSickReason(t *testing.T) {
 	if !ok {
 		t.Fatal("sick node missing after stop")
 	}
-	if n.SickAt != 2000 || n.StoppedAt != 0 {
-		t.Fatalf("stop after sick = sick:%d stopped:%d, want sick:2000 stopped:0",
-			n.SickAt, n.StoppedAt)
+	if n.EndAt != 2000 {
+		t.Fatalf("stop after sick must keep the sick reason: endAt=%d, want 2000", n.EndAt)
 	}
 }
 
@@ -879,9 +863,8 @@ func TestStopBeforeSickThenMarkSickUpgradesReason(t *testing.T) {
 	if !ok {
 		t.Fatal("node missing after MarkSick")
 	}
-	if n.SickAt != 2000 || n.StoppedAt != 0 {
-		t.Fatalf("MarkSick after stop = sick:%d stopped:%d, want sick:2000 stopped:0",
-			n.SickAt, n.StoppedAt)
+	if n.EndAt != 2000 {
+		t.Fatalf("MarkSick after stop must upgrade the reason: endAt=%d, want 2000", n.EndAt)
 	}
 }
 
@@ -893,8 +876,8 @@ func TestMarkSickRetainsNodeAndReviveClearsState(t *testing.T) {
 
 	s.MarkSick("S1", 2000)
 	n, ok := s.Find("S1")
-	if !ok || n.SickAt != 2000 {
-		t.Fatalf("sick node missing or SickAt=%d, want 2000", n.SickAt)
+	if !ok || n.EndAt != 2000 {
+		t.Fatalf("sick node missing or EndAt=%d, want 2000", n.EndAt)
 	}
 	if n.ReminderedCount != 1 {
 		t.Fatalf("sick node reminderedCount=%d, want preserved 1", n.ReminderedCount)
@@ -902,8 +885,8 @@ func TestMarkSickRetainsNodeAndReviveClearsState(t *testing.T) {
 
 	s.Revive("S1")
 	n, _ = s.Find("S1")
-	if n.SickAt != 0 || n.StoppedAt != 0 {
-		t.Fatalf("revive must clear sick:%d stopped:%d", n.SickAt, n.StoppedAt)
+	if n.EndAt != 0 {
+		t.Fatalf("revive must clear the terminal timestamp: endAt=%d, want 0", n.EndAt)
 	}
 	// Revive does NOT reset the reminder count — ResetReminder does.
 	if n.ReminderedCount != 1 {
@@ -927,30 +910,26 @@ func TestMarkRemindFailedIsStoppedSubstate(t *testing.T) {
 	if !ok {
 		t.Fatal("remind-failed node missing")
 	}
-	if n.State != StateRemindFailed || n.StoppedAt != 2000 || n.SickAt != 0 {
-		t.Fatalf("remind-failed = state:%s stopped:%d sick:%d, want remind_failed/2000/0",
-			n.State, n.StoppedAt, n.SickAt)
-	}
-	// Failed-in-reminding is a stopped substate: age freezes like stopped.
-	if n.LastActivityAgo != 0 {
-		t.Fatalf("remind-failed age = %d, want frozen 0", n.LastActivityAgo)
+	if n.State != StateRemindFailed || n.EndAt != 2000 {
+		t.Fatalf("remind-failed = state:%s endAt:%d, want remind_failed/2000",
+			n.State, n.EndAt)
 	}
 
 	s.Revive("S1")
 	n, _ = s.Find("S1")
-	if n.State != StateWorking || n.StoppedAt != 0 {
-		t.Fatalf("revive after remind-failed = state:%s stopped:%d, want working/0",
-			n.State, n.StoppedAt)
+	if n.State != StateWorking || n.EndAt != 0 {
+		t.Fatalf("revive after remind-failed = state:%s endAt:%d, want working/0",
+			n.State, n.EndAt)
 	}
 }
 
-func TestSnapshotExposesStoppedAt(t *testing.T) {
+func TestSnapshotExposesEndAt(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("a", nil, 1000)
 	s.Stop("a", 2000)
 	roots := s.Snapshot()
-	if len(roots) != 1 || roots[0].StoppedAt != 2000 {
-		t.Fatalf("snapshot does not carry stopped state: %+v", roots)
+	if len(roots) != 1 || roots[0].EndAt != 2000 {
+		t.Fatalf("snapshot does not carry the terminal timestamp: %+v", roots)
 	}
 }
 
@@ -964,7 +943,7 @@ func TestMarkPollResultDeletesOnlyConfirmedNotFound(t *testing.T) {
 	s.UpsertActive("a", nil, 1000)
 
 	// First not_found alone must NOT delete the session.
-	s.MarkPollResult("a", "not_found", false, 100)
+	s.MarkPollResult("a", false, 100)
 	n, _ := s.Find("a")
 	if n.State == StateDeleted {
 		t.Fatalf("first not_found marked deleted: %+v", n)
@@ -975,7 +954,7 @@ func TestMarkPollResultDeletesOnlyConfirmedNotFound(t *testing.T) {
 
 	// Force deletion via the explicit API, then verify the recovery paths.
 	s.MarkDeleted("a")
-	s.MarkPollResult("a", "ok", true, 100)
+	s.MarkPollResult("a", true, 100)
 	n, _ = s.Find("a")
 	if n.State != StateWorking || n.LastValidAt != 1000 {
 		t.Fatalf("successful poll did not recover deleted session: %+v", n)
@@ -1001,7 +980,7 @@ func TestMarkPollResultRecoversErrorAndSickButPreservesStoppedAndSubsession(t *t
 	s.RecomputeFrozen()
 
 	for _, id := range []string{"error", "sick", "stopped", "subsession"} {
-		s.MarkPollResult(id, "ok", true, 100)
+		s.MarkPollResult(id, true, 100)
 	}
 
 	for _, id := range []string{"error", "sick"} {
@@ -1019,26 +998,6 @@ func TestMarkPollResultRecoversErrorAndSickButPreservesStoppedAndSubsession(t *t
 		if n.State != want {
 			t.Fatalf("%s state=%q, want %q", id, n.State, want)
 		}
-	}
-}
-
-func TestMarkPollResultPreservesStateForArchivedAndQueryErrors(t *testing.T) {
-	// Given
-	s := New(5, nil)
-	s.UpsertActive("a", nil, 1000)
-
-	// When — non-"not_found" failures record diagnostic status only.
-	s.MarkPollResult("a", "archived", false, 100)
-	s.MarkPollResult("a", "error", false, 100)
-	n, _ := s.Find("a")
-
-	// Then — lifecycle is preserved (dedicated calls own archived/deleted).
-	if n.State != StateWorking || n.LastValidAt != 1000 {
-		t.Fatalf("non-authoritative poll result mutated lifecycle: %+v", n)
-	}
-	// Diagnostic status is recorded so UI can show the last poll outcome.
-	if n.LastQueryStatus != "error" {
-		t.Fatalf("LastQueryStatus = %q, want %q", n.LastQueryStatus, "error")
 	}
 }
 
@@ -1270,16 +1229,14 @@ func TestUpsertActiveLeavesFrozenParentUntouched(t *testing.T) {
 		t.Fatal("precondition: parent must be frozen")
 	}
 	// Rewind the parent so we can detect that the active event would
-	// otherwise have reset its lastActivityAt.
+	// otherwise have reset its clock.
 	parent.LastValidAt = 500
-	parent.LastActivityAgo = 999
 	parent.ReminderedCount = 7
 
 	s.UpsertActive("grandchild", []string{"child"}, 2000)
 
-	if parent.LastActivityAgo != 999 {
-		t.Fatalf("frozen parent lastActivityAgo = %d, want 999 (untouched)",
-			parent.LastActivityAgo)
+	if parent.LastValidAt != 500 {
+		t.Fatalf("frozen parent LastValidAt = %d, want 500 (untouched)", parent.LastValidAt)
 	}
 	if parent.ReminderedCount != 7 {
 		t.Fatalf("frozen parent reminderedCount = %d, want preserved 7", parent.ReminderedCount)
@@ -1289,7 +1246,7 @@ func TestUpsertActiveLeavesFrozenParentUntouched(t *testing.T) {
 // TestRecomputeFrozenRescuesStoppedParentWithWorkingChild asserts that a
 // parent which called boss_stop while delegating to a still-working child
 // is promoted back to subsession_working on the next cycle. RecomputeFrozen
-// reads only the current state — the original StoppedAt is kept for when
+// reads only the current state — the original EndAt is kept for when
 // the sub-tasks finish and the parent eventually reverts to working, at
 // which point the original eviction timer resumes.
 func TestRecomputeFrozenRescuesStoppedParentWithWorkingChild(t *testing.T) {

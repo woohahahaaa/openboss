@@ -3556,6 +3556,14 @@
     box-shadow: none;
 }
 
+/* 逻辑拓扑：连线永远在节点下方。@xyflow/react 会给每条边算 z-index（两端节点在
+   编组内时会算出比普通节点更高的值，选中的边还有 z-index:1000），不关住就会浮到
+   卡片上方。把边层建成独立层（position:absolute + z-index:0）后，边内部再大的
+   z-index 也被限制在这一层里；节点层（z-index ≥ 1）始终压在上面。 */
+.react-flow__edges {
+    z-index: 0;
+}
+
 /* 逻辑拓扑：连线高亮（edge-lit 点亮 / edge-dim 暗化），配合节点选中联动。 */
 .react-flow__edge.edge-lit .react-flow__edge-path {
     stroke: var(--primary) !important;

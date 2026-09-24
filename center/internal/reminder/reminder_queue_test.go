@@ -150,7 +150,7 @@ func TestProcessAtLimitMarksSickWithoutAbort(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("reminder never sent")
 	}
-	if n, ok := sh.Find("a"); !ok || n.SickAt == 0 || n.ReminderedCount != 1 {
+	if n, ok := sh.Find("a"); !ok || n.EndAt == 0 || n.ReminderedCount != 1 {
 		t.Fatal("session should stay on sheet as sick with count at the limit after cap")
 	}
 	entries := activity.Entries("a")

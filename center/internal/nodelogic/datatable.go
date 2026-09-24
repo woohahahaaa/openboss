@@ -11,7 +11,7 @@ import (
 // - @in 数据：上游整包 JSON（含匹配字段对应的键）
 //   - @config 匹配字段=sessionID;agent;host：定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法），空 = 通配
 //   - @config 写入字段=：要改写的字段，分号可写多列；留空 = 只读查询
-//     @options 写入字段=State|StateColor|LastValidAt|LastActivityAgo|StoppedAt|SickAt|ReminderedCount|LastRemindedAt|LastQueryStatus|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressAnchorAt|ProgressSkipped
+//     @options 写入字段=State|StateColor|LastValidAt|EndAt|ReminderedCount|LastRemindedAt|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressAnchorAt|ProgressSkipped|ProgressPaused
 //   - @config 新值=：写入后的值，与写入字段按位置成对；now = 当前时间；留空 = 用「常量值」输入口连入的值
 //
 // 输出 JSON：sessionID / State / statusColor / 写入字段 / 新值 / 记录
@@ -46,12 +46,12 @@ func SessionActivitySheet(数据 map[string]any, 匹配字段 string, 写入字�
 	// 输出 = 真实记录快照（大写驼峰字段名，与画布配置/条件分流判断字段一致），
 	// 下游节点按字段名直接取值；不存在时字段值为零值，由条件分流走"其他"。
 	out := map[string]any{
-		"sessionID":   sessionID,
-		"State":       state,
+		"sessionID":  sessionID,
+		"State":      state,
 		"StateColor": color,
-		"写入字段":      写入字段,
-		"新值":        新值,
-		"记录":        record,
+		"写入字段":       写入字段,
+		"新值":         新值,
+		"记录":         record,
 	}
 	for k, v := range record {
 		if _, dup := out[k]; !dup {

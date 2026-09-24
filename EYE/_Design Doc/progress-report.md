@@ -76,7 +76,7 @@
 ## 5. 提示语
 
 - 进度汇报提示语（配置字段 `progressReportText`）沿用监工提示语的 `[openboss]` 风格，**开头必须先声明"这是进度汇报提醒、请继续主要工作、顺带汇报"**，防止 Agent 收到后停下主任务。
-- 占位符：`%min`（提醒间隔分钟）、`%last_pct`（上次真实进度；从未汇报显示 `--`）、`%last_at`（上次汇报时刻 HH:MM；从未汇报显示"未汇报过"）、`%now`（当前时刻 HH:MM）。
+- 占位符：`%min`（提醒间隔分钟）、`%progressPercent`（上次真实进度，对应 sheet 字段 `progressPercent`；从未汇报显示 `--`；旧名 `%last_pct`）、`%progressReportedAt`（上次汇报时刻 HH:MM，对应 sheet 字段 `progressReportedAt`；从未汇报显示 not reported yet；旧名 `%last_at`）、`%now`（当前时刻 HH:MM）。
 - 系统设置 → 提示语 → 「进度汇报提示语」tab 可编辑；「恢复默认」独立恢复该字段。
 
 ## 6. 待定 / 后续

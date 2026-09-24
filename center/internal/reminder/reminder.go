@@ -520,10 +520,15 @@ func (q *Queue) clearFailure(sessionID string) {
 }
 
 // ReminderText renders the reminder body from tpl. Each placeholder is
-// substituted independently: %min (quiet minutes), %cnt (current reminder
-// count), %max (per-session limit), %abort (aborted-sessions list). A tpl
-// with none of these is preserved verbatim. An empty tpl uses the canonical
-// wording. Exposed for tests and so other surfaces can reuse the rendering.
+// substituted independently. The canonical names mirror the Session Activity
+// Sheet keys: %quietSeconds (the quiet duration that triggered this reminder,
+// in seconds) and %reminderedCount (current reminder count). The legacy names
+// %min (same duration in minutes, min 1) and %cnt stay supported as aliases so
+// templates saved before the rename keep working. %max (per-session limit) and
+// %abort (aborted-sessions list) are renderer-only values, not sheet fields. A
+// tpl with none of these is preserved verbatim. An empty tpl uses the
+// canonical wording. Exposed for tests and so other surfaces can reuse the
+// rendering.
 func ReminderText(tpl string, quietSec, remindedCount, limit int, aborted string) string {
 	minutes := quietSec / 60
 	if minutes < 1 {
@@ -536,6 +541,8 @@ func ReminderText(tpl string, quietSec, remindedCount, limit int, aborted string
 		aborted = "none"
 	}
 	rendered := tpl
+	rendered = strings.ReplaceAll(rendered, "%quietSeconds", strconv.Itoa(quietSec))
+	rendered = strings.ReplaceAll(rendered, "%reminderedCount", strconv.Itoa(remindedCount))
 	rendered = strings.ReplaceAll(rendered, "%min", strconv.Itoa(minutes))
 	rendered = strings.ReplaceAll(rendered, "%cnt", strconv.Itoa(remindedCount))
 	rendered = strings.ReplaceAll(rendered, "%max", strconv.Itoa(limit))

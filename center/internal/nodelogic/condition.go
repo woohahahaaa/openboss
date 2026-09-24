@@ -6,20 +6,28 @@ import (
 	"strings"
 )
 
-type condRule struct {
-	Name  string `json:"name"`
+// condItem 是一条条件：字段 + 操作符 + 比较值（值留空时由引擎在运行前填入
+// 外接输入口拿到的值）。
+type condItem struct {
 	Field string `json:"field"`
 	Op    string `json:"op"`
 	Value string `json:"value"`
 }
 
+// condRule 是一条规则：名称（=出口名）+ 条件组合方式（all 全部满足 / any
+// 任意满足）+ 条件列表。
+type condRule struct {
+	Name  string     `json:"name"`
+	Match string     `json:"match"`
+	Conds []condItem `json:"conds"`
+}
+
 // 条件判断：规则逐条匹配，命中即透传整包（否则走「其他」）。
 //   - @in 数据：上游 JSON（如 Session Activity Sheet 记录）
-//   - @in 比较值：连「常量」节点的值或任何含「值」的数据包
-//   - @config 规则=：JSON 数组 [{"name":"安静达标","field":"LastActivityAgo","op":">=","value":""}]；按序匹配、首条命中即止；value 可多候选（分号分隔），留空 = 用「比较值」输入口的值；操作符支持 >= <= > < = != 包含 不包含 为空 非空
+//   - @config 规则=：JSON 数组 [{"name":"安静达标","match":"all","conds":[{"field":"LastActivityAgo","op":">=","value":""}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != 包含 不包含 为空 非空
 //
 // 输出 JSON：每条规则名 → 命中时整包 / 未命中 nil；其他 → 全部未命中时整包
-func 条件判断(数据 map[string]any, 规则 string, 比较值 string) map[string]any {
+func 条件判断(数据 map[string]any, 规则 string) map[string]any {
 	out := map[string]any{"其他": 数据, "命中": "其他"}
 	var rules []condRule
 	if err := json.Unmarshal([]byte(规则), &rules); err != nil {
@@ -28,31 +36,8 @@ func 条件判断(数据 map[string]any, 规则 string, 比较值 string) map[st
 	for _, r := range rules {
 		out[r.Name] = nil
 	}
-	bound := strings.TrimSpace(比较值)
 	for _, r := range rules {
-		judge := jsonField(数据, r.Field)
-		var matched bool
-		switch r.Op {
-		case "为空":
-			matched = strings.TrimSpace(judge) == ""
-		case "非空":
-			matched = strings.TrimSpace(judge) != ""
-		default:
-			rhs := strings.TrimSpace(r.Value)
-			if rhs == "" {
-				rhs = bound
-			}
-			if rhs == "" {
-				continue
-			}
-			for _, raw := range strings.Split(rhs, ";") {
-				if raw = strings.TrimSpace(raw); raw != "" && matchRule(judge, r.Op+raw) {
-					matched = true
-					break
-				}
-			}
-		}
-		if matched {
+		if ruleMatched(数据, r) {
 			out[r.Name] = 数据
 			out["其他"] = nil
 			out["命中"] = r.Name
@@ -60,6 +45,53 @@ func 条件判断(数据 map[string]any, 规则 string, 比较值 string) map[st
 		}
 	}
 	return out
+}
+
+// ruleMatched 组合规则内的各条件：match=all（默认）要求全部有效条件命中，
+// match=any 要求任一有效条件命中；没有任何可评估的条件时视为不命中。
+func ruleMatched(数据 map[string]any, r condRule) bool {
+	all := r.Match != "any"
+	evaluated := 0
+	for _, c := range r.Conds {
+		hit, ok := condMatched(数据, c)
+		if !ok {
+			continue // 条件没配全（无字段 / 无值）→ 不参与组合
+		}
+		evaluated++
+		if all && !hit {
+			return false
+		}
+		if !all && hit {
+			return true
+		}
+	}
+	return all && evaluated > 0
+}
+
+// condMatched 评估单条条件；ok=false 表示该条件当前不可评估（不算命中，
+// 也不阻塞其他条件）。
+func condMatched(数据 map[string]any, c condItem) (matched, ok bool) {
+	field := strings.TrimSpace(c.Field)
+	if field == "" {
+		return false, false
+	}
+	judge := jsonField(数据, field)
+	switch c.Op {
+	case "为空":
+		return strings.TrimSpace(judge) == "", true
+	case "非空":
+		return strings.TrimSpace(judge) != "", true
+	}
+	rhs := strings.TrimSpace(c.Value)
+	if rhs == "" {
+		return false, false
+	}
+	for _, raw := range strings.Split(rhs, ";") {
+		if raw = strings.TrimSpace(raw); raw != "" && matchRule(judge, c.Op+raw) {
+			return true, true
+		}
+	}
+	return false, true
 }
 
 // cmpOp 描述一条比较规则：原始值前缀 + 数值/字符串语义。

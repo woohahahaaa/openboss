@@ -17,17 +17,18 @@ export interface SheetNode {
     sessionName?: string;
     model?: string;
     quietSeconds: number;
-    lastWorkingAgo: number;
+    /** 状态圆点颜色（画布写入的独立字段，颜色唯一来源）。 */
+    stateColor?: string;
     reminderedCount: number;
     queryFailureCount: number;
     state: NodeState;
     lastWorkingAt: number;
-    lastQueryStatus?: string;
     /** Unix seconds of the last reminder send; the idle display restarts from it. */
     lastRemindedAt?: number;
-    stoppedAt?: number;
-    sickAt?: number;
-    missingAt?: number;
+    /** UI-only overlay: idle seconds captured when monitor-freeze turned on,
+     *  injected by useFrozenCenterState so the displayed idle stops ticking.
+     *  Never sent by Center — normal display derives idle from lastWorkingAt. */
+    frozenAgeSecs?: number;
     /** Unix seconds of the latest boss_progress report; absent = never reported. */
     progressReportedAt?: number;
     /** Agent's own estimate of completion (0..100), from boss_progress. Absent when the agent only reported remaining time, or when opting out entirely. */
@@ -320,9 +321,17 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
         // visible so the terminal state reads "remind exhausted 10/10".
         status = `remind exhausted ${n.reminderedCount}/${reminderLimit}`;
     }
-    let idleSecs = n.lastWorkingAgo;
+    const now = nowSecs ?? Math.floor(Date.now() / 1000);
+    // lastWorkingAgo 不再随数据下发：由 lastWorkingAt 现算，并封顶 quietSeconds
+    // （与后端显示口径一致）；monitor 冻结时用注入的 frozenAgeSecs 保持画面静止。
+    let idleSecs =
+        n.frozenAgeSecs !== undefined
+            ? n.frozenAgeSecs
+            : n.lastWorkingAt > 0
+              ? Math.max(0, now - n.lastWorkingAt)
+              : 0;
+    if (n.quietSeconds > 0 && idleSecs > n.quietSeconds) idleSecs = n.quietSeconds;
     if (n.state === 'working' && n.lastRemindedAt) {
-        const now = nowSecs ?? Math.floor(Date.now() / 1000);
         // min 等价于从最近的锚点（活动或上次提醒）算起；max 会把陈旧的
         // lastRemindedAt 当主时钟，让"已 X 无输出"在提醒发送长期失败时永不归零。
         idleSecs = Math.min(idleSecs, now - n.lastRemindedAt);

@@ -24,6 +24,7 @@ import type { FunctionNodeData } from '@/components/node/function-node';
 import { GroupNode, type GroupData, type GroupFlowNode, type GroupSlot } from '@/components/node/group';
 import { GroupInputNode, GroupOutputNode, type PortNodeData } from '@/components/node/groupBoundary';
 import { AddNodeMenu } from '@/components/node/add-node-menu';
+import { condExternalHandles, condRuleNames } from '@/components/node/route-editor';
 import { buildDefaultGraph, LAYOUT_VERSION } from '@/components/node/layout';
 import { VersionsManager } from '@/components/node/VersionsManager';
 import dagre from '@dagrejs/dagre';
@@ -126,20 +127,6 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
     const addButtonRef = useRef<HTMLButtonElement | null>(null);
 const edgeSeq = useRef(0);
 
-interface CondRuleShape { name?: string }
-
-// condRuleNames 从条件判断的「规则」JSON 字符串解析出口名列表（未配置 → undefined，
-// 保持无出口把手状态）。
-function condRuleNames(规则?: string): string[] | undefined {
-    if (!规则 || !规则.trim()) return undefined;
-    try {
-        const arr = JSON.parse(规则) as CondRuleShape[];
-        const names = (Array.isArray(arr) ? arr : []).map((r) => (r.name ?? '').trim()).filter(Boolean);
-        return names.length > 0 ? names : undefined;
-    } catch {
-        return undefined;
-    }
-}
     const groupSeq = useRef(0);
     const portSeq = useRef(0);
     // 画布持久化：后端是唯一存储（localStorage 不参与），所有浏览器/机器共享同一份。
@@ -651,10 +638,19 @@ function condRuleNames(规则?: string): string[] | undefined {
                 const node = (n.data as { node?: ScannedNode }).node;
                 const values = (n.data as { values?: Record<string, string> }).values ?? {};
                 const nextValues = { ...values, [param]: value };
-                // 条件判断：规则配置变化时同步刷新出口把手（每条规则一个出口）。
+                // 条件判断：规则配置变化时同步刷新出口把手（每条规则一个出口）；
+                // 值不再留空的条件行外接口会消失，顺手清掉指向失效口的连线。
                 let routeHandles: string[] | undefined;
                 if (node?.name === '条件判断') {
                     routeHandles = condRuleNames(nextValues['规则']);
+                    if (param === '规则') {
+                        const valid = condExternalHandles(nextValues['规则']);
+                        setEdges((prevEdges) =>
+                            prevEdges.filter(
+                                (e) => !(e.target === nodeId && e.targetHandle?.startsWith('in:值:') && !valid.has(e.targetHandle)),
+                            ),
+                        );
+                    }
                 }
                 return { ...n, data: { ...n.data, values: nextValues, routeHandles } };
             }),

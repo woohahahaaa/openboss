@@ -61,10 +61,10 @@ type SheetAPI interface {
 	// UpsertActive ensures a node exists and marks it active just now.
 	UpsertActive(id string, ancestors []string, now int64) *sheet.Node
 	// MarkPollResult records the outcome of the most recent poll for a node.
-	// ok=true clears the failure counter; ok=false increments it and stores status.
+	// ok=true clears the failure counter; ok=false increments it.
 	// nowSec is the unix-seconds timestamp of the poll (used to debounce the
 	// not_found streak before marking a session deleted).
-	MarkPollResult(id, status string, ok bool, nowSec int64)
+	MarkPollResult(id string, ok bool, nowSec int64)
 	// MarkArchived marks a node whose eye reports it as archived.
 	MarkArchived(id string)
 	MarkInactivityError(id string)
@@ -419,14 +419,14 @@ func (p *Poller) pollOnce(ctx context.Context) {
 			continue
 		}
 		if r.session == nil {
-			p.sheet.MarkPollResult(r.id, "not_found", false, p.NowSec())
+			p.sheet.MarkPollResult(r.id, false, p.NowSec())
 			p.recordActivity(r.id, activitylog.ActionQueryStatus, activitylog.ResultNotFound, "not found")
 			if p.decisions != nil {
 				p.decisions.AppendDecision(agentByID[r.id], r.id, "poll", "not_found")
 			}
 			continue
 		}
-		p.sheet.MarkPollResult(r.id, "ok", true, p.NowSec())
+		p.sheet.MarkPollResult(r.id, true, p.NowSec())
 		p.recordActivity(r.id, activitylog.ActionQueryStatus, activitylog.ResultSuccess, "")
 		if r.session.Title != "" {
 			p.sheet.UpdateSessionName(r.id, r.session.Title)
@@ -512,13 +512,7 @@ func (p *Poller) evaluateNode(n *sheet.Node) {
 		return
 	}
 
-	deadline := n.StoppedAt
-	if n.SickAt > deadline {
-		deadline = n.SickAt
-	}
-	if n.MissingAt > deadline {
-		deadline = n.MissingAt
-	}
+	deadline := n.EndAt
 	if deadline > 0 {
 		if time.Now().Unix()-deadline >= int64(p.cfg.StopGraceMin)*60 {
 			p.recordActivityWithSnapshot(n.SessionID, activitylog.ActionTimeoutNoActivity, activitylog.ResultNone, "grace elapsed", activitylog.Snapshot{State: sheet.StateDeleted})
@@ -556,14 +550,20 @@ func (p *Poller) evaluateNode(n *sheet.Node) {
 	// the quiet threshold starts the reminding episode — never an error state.
 	// The "发现 Session 超时无动作" activity record is written by the reminder
 	// queue when it dispatches the first reminder of an episode.
-	if n.LastActivityAgo >= n.QuietSeconds &&
+	quietAge := 0
+	if n.LastValidAt > 0 {
+		if d := p.NowSec() - n.LastValidAt; d > 0 {
+			quietAge = int(d)
+		}
+	}
+	if quietAge >= n.QuietSeconds &&
 		n.ReminderedCount < p.cfg.ReminderLimit &&
 		!hasLiveChildren(n.Children) &&
 		(n.LastRemindedAt == 0 || time.Now().Unix()-n.LastRemindedAt >= int64(n.QuietSeconds)) {
 		p.enqueuer.Enqueue(n)
 		if p.decisions != nil {
 			p.decisions.AppendDecision(n.Agent, n.SessionID, "enqueue",
-				fmt.Sprintf("quiet %ds>=%ds count=%d limit=%d", n.LastActivityAgo, n.QuietSeconds, n.ReminderedCount, p.cfg.ReminderLimit))
+				fmt.Sprintf("quiet %ds>=%ds count=%d limit=%d", quietAge, n.QuietSeconds, n.ReminderedCount, p.cfg.ReminderLimit))
 		}
 	}
 }
@@ -598,7 +598,7 @@ func (p *Poller) EvaluateSession(sessionID string) {
 // the node qualifies as a quiet leaf, hands it to the reminder queue. Stopped
 // and missing (not_found/archived) nodes are never reminded; they are evicted
 // once the grace period has elapsed, unless activity or a successful poll
-// revived them (which cleared StoppedAt/MissingAt). Nodes marked Frozen by
+// revived them (which cleared EndAt). Nodes marked Frozen by
 // RecomputeFrozen — parents still waiting on a working child — are left
 // untouched: their children are processed below this call, so the only effect is
 // that the parent's idle clock is suspended.
@@ -678,7 +678,7 @@ func (p *Poller) recordActivityWithSnapshot(sessionID, action, result, detail st
 
 func hasLiveChildren(children []*sheet.Node) bool {
 	for _, child := range children {
-		if child != nil && (child.State == sheet.StateWorking || (child.State == "" && child.StoppedAt == 0 && child.SickAt == 0 && child.MissingAt == 0)) {
+		if child != nil && (child.State == sheet.StateWorking || (child.State == "" && child.EndAt == 0)) {
 			return true
 		}
 	}

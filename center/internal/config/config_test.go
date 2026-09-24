@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -87,11 +88,11 @@ func TestDefaultsReminderText(t *testing.T) {
 	if d.ReminderText == "" {
 		t.Fatal("Defaults().ReminderText is empty")
 	}
-	if got := countVerb(d.ReminderText, "%min"); got != 1 {
-		t.Errorf("default template has %d %%min placeholders, want 1", got)
+	if got := countVerb(d.ReminderText, "%quietSeconds"); got != 1 {
+		t.Errorf("default template has %d %%quietSeconds placeholders, want 1", got)
 	}
-	if got := countVerb(d.ReminderText, "%cnt"); got != 1 {
-		t.Errorf("default template has %d %%cnt placeholders, want 1", got)
+	if got := countVerb(d.ReminderText, "%reminderedCount"); got != 1 {
+		t.Errorf("default template has %d %%reminderedCount placeholders, want 1", got)
 	}
 	if got := countVerb(d.ReminderText, "%max"); got != 1 {
 		t.Errorf("default template has %d %%max placeholders, want 1", got)
@@ -102,8 +103,22 @@ func TestDefaultsReminderText(t *testing.T) {
 }
 
 // TestLoadFromFillsReminderText verifies an on-disk config without the new
-// reminderText key is filled with the default on load.
+// reminderText key is filled with the default on load. HOME is redirected to a
+// temp dir with a seeded auto-prompt body so the expectation does not depend on
+// the developer's real ~/.openboss state (whose on-disk copy intentionally
+// outlives embedded-default updates).
 func TestLoadFromFillsReminderText(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	seed := filepath.Join(home, ".openboss", "auto-prompt", "reminder.md")
+	if err := os.MkdirAll(filepath.Dir(seed), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(seed, []byte("seeded default reminder"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	dir := t.TempDir()
 	path := dir + "/config.json"
 	if err := writeTestConfig(path, `{"quietDefaultMin": 1}`); err != nil {
@@ -113,8 +128,8 @@ func TestLoadFromFillsReminderText(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	if cfg.ReminderText != EmbeddedReminderText() {
-		t.Errorf("ReminderText = %q, want default", cfg.ReminderText)
+	if cfg.ReminderText != "seeded default reminder" {
+		t.Errorf("ReminderText = %q, want the default read from the state dir", cfg.ReminderText)
 	}
 	if cfg.QuietDefaultMin != 1 {
 		t.Errorf("QuietDefaultMin = %d, want 1 preserved", cfg.QuietDefaultMin)

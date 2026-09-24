@@ -124,6 +124,10 @@ func TestSessionTestLogHandler_get_returns_entries(t *testing.T) {
 	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeUserTextInput, Event: "user_text_input", SessionID: "S2"})
 	sh := sheet.New(1, nil)
 	sh.UpsertActive("S1", nil, 1000)
+	// stateColor 是画布写入的独立字段：fixture 显式写入，验证日志投影原样带出。
+	if n, ok := sh.Find("S1"); ok {
+		n.StateColor = "green"
+	}
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/api/session/test/log?sessionID=S1", nil)
 

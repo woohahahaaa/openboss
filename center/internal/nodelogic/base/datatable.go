@@ -43,15 +43,15 @@ func Sheet() *sheet.Sheet {
 // which table, how to locate the record, what to write, and what must stay
 // locked. Subcomponents fill these once; they never reimplement the flow.
 type SheetOption struct {
-	Sheet      string   // 表名（由子组件固定，如"会话活动表"）
-	SheetID    string   // 组件的唯一 ID（如 sheet.session_activity）
-	Protects   []string // 不可编辑字段：这些字段被锁定，节点流程改不动
-	KeyField   string   // 身份键字段：按哪个字段定位记录（如"会话ID"）
-	KeyValue   string   // 身份键的值：定位到哪一条记录
-	Locate     map[string]string // 复合定位条件：字段名 → 匹配值（如 hostID/agentID/sessionID）。
+	Sheet    string            // 表名（由子组件固定，如"会话活动表"）
+	SheetID  string            // 组件的唯一 ID（如 sheet.session_activity）
+	Protects []string          // 不可编辑字段：这些字段被锁定，节点流程改不动
+	KeyField string            // 身份键字段：按哪个字段定位记录（如"会话ID"）
+	KeyValue string            // 身份键的值：定位到哪一条记录
+	Locate   map[string]string // 复合定位条件：字段名 → 匹配值（如 hostID/agentID/sessionID）。
 	// 非空时优先于 KeyField/KeyValue，条件间 AND；值为空串的键 = 通配。
-	WriteField string   // 要改写的字段名；为空 = 只读查询
-	NewValue   string   // 改写后的新值
+	WriteField string // 要改写的字段名；为空 = 只读查询
+	NewValue   string // 改写后的新值
 	// ConstantValue 是该节点连入的常量值：新值某项留空时用它（如静默阈值
 	// 由常量节点给出），仍为空则跳过该字段不写。
 	ConstantValue string // 连入的常量节点值
@@ -62,15 +62,12 @@ type SheetOption struct {
 // config uses) onto the real sheet.Node fields. Values are plain strings
 // from the canvas; last value survives the "+1" delta and the "now" macro.
 var fieldSetters = map[string]func(n *sheet.Node, v string) bool{
-	"State":       strPtrSetter(func(n *sheet.Node) *string { return &n.State }),
-	"StateColor": strPtrSetter(func(n *sheet.Node) *string { return &n.StateColor }),
+	"State":              strPtrSetter(func(n *sheet.Node) *string { return &n.State }),
+	"StateColor":         strPtrSetter(func(n *sheet.Node) *string { return &n.StateColor }),
 	"LastValidAt":        i64Setter(func(n *sheet.Node) *int64 { return &n.LastValidAt }),
-	"LastActivityAgo":    intSetter(func(n *sheet.Node) *int { return &n.LastActivityAgo }),
-	"StoppedAt":          i64Setter(func(n *sheet.Node) *int64 { return &n.StoppedAt }),
-	"SickAt":             i64Setter(func(n *sheet.Node) *int64 { return &n.SickAt }),
+	"EndAt":              i64Setter(func(n *sheet.Node) *int64 { return &n.EndAt }),
 	"ReminderedCount":    intSetter(func(n *sheet.Node) *int { return &n.ReminderedCount }),
 	"LastRemindedAt":     i64Setter(func(n *sheet.Node) *int64 { return &n.LastRemindedAt }),
-	"LastQueryStatus":    strPtrSetter(func(n *sheet.Node) *string { return &n.LastQueryStatus }),
 	"NotFoundStreak":     intSetter(func(n *sheet.Node) *int { return &n.NotFoundStreak }),
 	"NotFoundStreakAt":   i64Setter(func(n *sheet.Node) *int64 { return &n.NotFoundStreakAt }),
 	"QuietSeconds":       intSetter(func(n *sheet.Node) *int { return &n.QuietSeconds }),
@@ -168,7 +165,7 @@ func pi64Setter(f func(*sheet.Node) **int64) func(*sheet.Node, string) bool {
 }
 
 // nowFn is overridable for tests so the derived elapsed fields
-//（距上次提醒秒/终态已过秒）are deterministic under a fake clock.
+// （距上次提醒秒/终态已过秒）are deterministic under a fake clock.
 var nowFn = time.Now
 
 // SetNowFn overrides the derived-field clock (engine tests route it to the
@@ -191,16 +188,13 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 		return nil
 	}
 	out := map[string]any{
-		"sessionID":   n.SessionID,
-		"State":       n.State,
-		"StateColor": n.StateColor,
+		"sessionID":          n.SessionID,
+		"State":              n.State,
+		"StateColor":         n.StateColor,
 		"LastValidAt":        n.LastValidAt,
-		"LastActivityAgo":    n.LastActivityAgo,
-		"StoppedAt":          n.StoppedAt,
-		"SickAt":             n.SickAt,
+		"EndAt":              n.EndAt,
 		"ReminderedCount":    n.ReminderedCount,
 		"LastRemindedAt":     n.LastRemindedAt,
-		"LastQueryStatus":    n.LastQueryStatus,
 		"NotFoundStreak":     n.NotFoundStreak,
 		"NotFoundStreakAt":   n.NotFoundStreakAt,
 		"QuietSeconds":       n.QuietSeconds,
@@ -220,24 +214,23 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 	} else {
 		out["RemainingSeconds"] = int64(0)
 	}
-	// 衍生字段：供画布条件分流做时间差门控（提醒冷却 / 终态宽限）。
-	// LastRemindedAt=0 表示从未提醒过 → 冷却视为早已过（输出极大值，
-	// 与硬编码 "LastRemindedAt == 0 || elapsed >= quiet" 的或语义一致）；
-	// 终态取 StoppedAt/SickAt/MissingAt 的最大者，0 表示非终态。
+	// 衍生字段：供画布条件分流做时间差门控（安静判定 / 提醒冷却 / 终态宽限）。
+	// LastActivityAgo 是只读计算值（读取时由 LastValidAt 现算），sheet 上
+	// 不再存储该字段。LastRemindedAt=0 表示从未提醒过 → 冷却视为早已过
+	// （输出极大值，与硬编码 "LastRemindedAt == 0 || elapsed >= quiet" 的
+	// 或语义一致）；终态宽限以 EndAt 为锚点，0 表示非终态。
+	nowUnix := nowFn().Unix()
+	out["LastActivityAgo"] = 0
+	if n.LastValidAt > 0 && nowUnix > n.LastValidAt {
+		out["LastActivityAgo"] = nowUnix - n.LastValidAt
+	}
 	out["距上次提醒秒"] = 1 << 30
 	if n.LastRemindedAt > 0 {
-		out["距上次提醒秒"] = nowFn().Unix() - n.LastRemindedAt
-	}
-	terminalAt := n.StoppedAt
-	if n.SickAt > terminalAt {
-		terminalAt = n.SickAt
-	}
-	if n.MissingAt > terminalAt {
-		terminalAt = n.MissingAt
+		out["距上次提醒秒"] = nowUnix - n.LastRemindedAt
 	}
 	out["终态已过秒"] = 0
-	if terminalAt > 0 {
-		out["终态已过秒"] = nowFn().Unix() - terminalAt
+	if n.EndAt > 0 {
+		out["终态已过秒"] = nowUnix - n.EndAt
 	}
 	return out
 }

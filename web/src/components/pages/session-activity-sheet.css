@@ -103,51 +103,6 @@
     font-variant-numeric: tabular-nums;
 }
 
-.wg-dbg-dot {
-    display: inline-block;
-    width: 7px;
-    height: 7px;
-    margin-right: 6px;
-    border-radius: 1px;
-    vertical-align: middle;
-}
-
-.wg-dbg-dot-working {
-    background: oklch(0.72 0.18 145);
-}
-
-.wg-dbg-dot-stopped {
-    background: oklch(0.7 0.18 55);
-}
-
-.wg-dbg-dot-sick {
-    background: oklch(0.66 0.2 25);
-}
-
-.wg-dbg-dot-error {
-    background: var(--muted-foreground);
-}
-
-.wg-dbg-dot-deleted {
-    background: var(--muted-foreground);
-}
-
-.wg-dbg-dot-gray {
-    background: var(--muted-foreground);
-}
-
-.wg-dbg-dot-green {
-    background: oklch(0.72 0.18 145);
-}
-
-.wg-dbg-dot-orange {
-    background: oklch(0.7 0.18 55);
-}
-
-.wg-dbg-dot-red {
-    background: oklch(0.66 0.2 25);
-}
-
 .wg-dbg-colorchip {
     display: inline-block;
     width: 9px;

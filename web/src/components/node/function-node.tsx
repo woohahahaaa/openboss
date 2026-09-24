@@ -5,13 +5,22 @@
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import type { Node } from '@xyflow/react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import type { FunctionNode, ParamInfo } from '@/lib/topologyTypes';
 import { X } from 'lucide-react';
-import { RuleEditor } from '@/components/node/route-editor';
+import {
+    CondRuleDialog,
+    condHandle,
+    condIndexLabel,
+    condOpLabel,
+    condUsesExternal,
+    parseCondRules,
+    serializeCondRules,
+    type CondRule,
+} from '@/components/node/route-editor';
 
 /** RF 节点数据：承载扫描节点本体 + 配置值 + 操作回调。 */
 export interface FunctionNodeData {
@@ -77,10 +86,6 @@ function ConfigControl({
     const t = param.type.toLowerCase();
     // 未编辑过时，配置控件用注释/默认值作为初始值（开关开合、输入框初始内容）。
     const v = value ?? (param.hasDefault ? param.defaultText : '');
-    // 条件判断的 规则 参数 → 规则行 + 弹窗编辑器
-    if (param.name === '规则') {
-        return <RuleEditor value={v} onChange={onChange} />;
-    }
     // 后端 @options 声明的枚举 → 下拉框（如 操作符 / 动作类型 / 写入字段）。
     if (param.enum && param.enum.length > 0) {
         return (
@@ -172,7 +177,22 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
         p.role === 'config' || (p.role !== 'in' && p.hasDefault);
     const inputs = (node.params ?? []).filter(isInput);
     const configs = (node.params ?? []).filter(isConfig);
-    const visibleConfigs = configs;
+    // 条件判断：规则区自己渲染（规则方块 = 规则名 + 条件行 + 出口），配置区
+    // 不再出现「规则」这一行。
+    const isCond = node.name === '条件判断';
+    const visibleConfigs = isCond ? configs.filter((p) => p.name !== '规则') : configs;
+    const condRules = useMemo(() => (isCond ? parseCondRules(data.values?.['规则']) : []), [isCond, data.values]);
+    const [editingRule, setEditingRule] = useState<number | null>(null);
+    /** 单条规则改完写回整串规则（出口名 / 外接口跟着刷新）。 */
+    const saveCondRule = (i: number, r: CondRule) => {
+        data.onConfigChange('规则', serializeCondRules(condRules.map((x, j) => (j === i ? r : x))));
+    };
+    const addCondRule = () => {
+        const used = new Set(condRules.map((r) => r.name));
+        let n = condRules.length + 1;
+        while (used.has(`规则 ${n}`)) n += 1;
+        data.onConfigChange('规则', serializeCondRules([...condRules, { name: `规则 ${n}`, match: 'all', conds: [] }]));
+    };
     // Session Activity Sheet：显式读/写模式。未存的旧数据按「写入字段是否为空」推断。
     const isSheet = node.name === 'Session Activity Sheet';
     const sheetMode: 'read' | 'write' | null =
@@ -286,6 +306,75 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         {inputs.map((p) => (
                             <PortRow key={p.name} param={p} />
                         ))}
+                    </section>
+                )}
+                {isCond && (
+                    <section className="border-y border-border bg-muted/40 py-1.5">
+                        <div className="px-3 pb-1 text-[10px] uppercase tracking-wider text-muted-foreground">规则</div>
+                        {condRules.length === 0 ? (
+                            <div className="px-3 pb-1 text-[10px] text-muted-foreground/50">
+                                暂无规则，点下面的「＋ 添加规则」
+                            </div>
+                        ) : (
+                            condRules.map((r, i) => (
+                                <div
+                                    key={`${r.name}-${i}`}
+                                    role="button"
+                                    tabIndex={0}
+                                    onClick={(e) => {
+                                        if ((e.target as HTMLElement).closest('.react-flow__handle')) return;
+                                        setEditingRule(i);
+                                    }}
+                                    className="relative mx-2 mb-1.5 cursor-pointer rounded-md border border-border bg-card py-0.5 transition-colors hover:border-primary/40 nodrag"
+                                >
+                                    <div className="relative flex items-center gap-1.5 px-2 pt-0.5">
+                                        <span className="min-w-0 truncate font-mono text-[11px] font-semibold">
+                                            {r.name || '(未命名)'}
+                                        </span>
+                                        {r.conds.length > 1 && (
+                                            <span className="shrink-0 text-[9.5px] text-muted-foreground/60">
+                                                {r.match === 'any' ? '任意满足' : '全部满足'}
+                                            </span>
+                                        )}
+                                        <PortHandle type="source" id={`out:${r.name}`} />
+                                    </div>
+                                    {r.conds.map((c, j) => (
+                                        <div
+                                            key={j}
+                                            className="relative flex items-center gap-1 px-2 pt-0.5 text-[10.5px] text-foreground/80"
+                                        >
+                                            {condUsesExternal(c) && <PortHandle type="target" id={condHandle(i, j)} />}
+                                            <span className="flex w-4 shrink-0 items-center justify-center rounded border border-border bg-muted/50 font-mono text-[9px] text-muted-foreground/80">
+                                                {condIndexLabel(j)}
+                                            </span>
+                                            <span className="min-w-0 truncate">{c.field || '(字段)'}</span>
+                                            <span className="shrink-0 text-muted-foreground">{condOpLabel(c.op)}</span>
+                                            {condUsesExternal(c) ? (
+                                                <span className="shrink-0 rounded border border-sky-300 bg-sky-50 px-1 text-[9px] text-sky-600">
+                                                    外接输入
+                                                </span>
+                                            ) : (
+                                                <span className="min-w-0 truncate">{c.value || '—'}</span>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            ))
+                        )}
+                        <button
+                            type="button"
+                            onClick={addCondRule}
+                            className="mx-2 w-[calc(100%-16px)] rounded-md border border-dashed border-border py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground nodrag"
+                        >
+                            ＋ 添加规则
+                        </button>
+                        {editingRule !== null && condRules[editingRule] && (
+                            <CondRuleDialog
+                                rule={condRules[editingRule]}
+                                onClose={() => setEditingRule(null)}
+                                onSave={(r) => saveCondRule(editingRule, r)}
+                            />
+                        )}
                     </section>
                 )}
                 {isSheet && (
@@ -471,7 +560,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         ))}
                     </section>
                 )}
-{node.returnType && (
+{!isCond && node.returnType && (
                     <section className="border-t border-border py-2">
                         <div className="pb-1.5 px-3 text-[10px] uppercase tracking-wider text-muted-foreground">
                             {node.outs && node.outs.length > 0 || (data.routeHandles && data.routeHandles.length > 0) ? '分流' : '输出'}

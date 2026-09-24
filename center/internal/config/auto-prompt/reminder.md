@@ -1,6 +1,6 @@
 [openboss]
 
-The current task has made no real progress for %min minutes.
+The current task has made no real progress for %quietSeconds seconds.
 
 First, immediately assess the current state and take the matching action:
 - Task is complete: verify the result, then call the `boss` tool with action "stop" to stop monitoring; it will automatically resume after the user's next instruction.
@@ -11,4 +11,4 @@ Inspect the current execution site first. The stall may be caused by the current
 
 Review existing messages, tool results, todos, error output, and workspace changes. Reuse valid prior work; only redo work after confirming it cannot be recovered.
 
-This is reminder %cnt/%max. Sessions aborted in this round: %abort.
+This is reminder %reminderedCount/%max. Sessions aborted in this round: %abort.

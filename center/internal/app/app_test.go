@@ -167,7 +167,7 @@ func TestHandleCommandStopAlias(t *testing.T) {
 		if !ok {
 			t.Fatalf("args %q: session missing from sheet", args)
 		}
-		if n.StoppedAt == 0 {
+		if n.EndAt == 0 {
 			t.Fatalf("args %q: session not stopped", args)
 		}
 		select {
@@ -194,7 +194,7 @@ func TestHandleCommandNumericMinutes(t *testing.T) {
 	if !ok || n.QuietSeconds != 1800 {
 		t.Fatalf("QuietSeconds = %d, ok=%v; want 1800, true", n.QuietSeconds, ok)
 	}
-	if n.StoppedAt == 0 {
+	if n.EndAt == 0 {
 		t.Fatal("numeric /wogo must stop (stop-style abort)")
 	}
 	select {
@@ -277,7 +277,7 @@ func TestHandleCommandInvalidMinutes(t *testing.T) {
 	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: "abc"}, sh, ov, 300, errCh)
 
 	n, ok := sh.Find("S1")
-	if !ok || n.StoppedAt != 0 {
+	if !ok || n.EndAt != 0 {
 		t.Fatal("invalid /wogo argument must not stop")
 	}
 	select {
@@ -296,7 +296,7 @@ func TestHandleCommandRejectsLegacyWogo(t *testing.T) {
 	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "stop"}, sh, ov, 300, errCh)
 
 	n, ok := sh.Find("S1")
-	if !ok || n.StoppedAt != 0 {
+	if !ok || n.EndAt != 0 {
 		t.Fatal("non-wogo command must not stop")
 	}
 	select {
@@ -344,10 +344,10 @@ func TestObserveActiveDoesNotTouchStateOrClock(t *testing.T) {
 	sh.IncReminderedCount("S1")
 
 	for _, p := range []protocol.ActivePayload{
-		{SessionID: "S1"},                                  // agent 输出文字
-		{SessionID: "S1", User: true},                      // 用户输入
-		{SessionID: "S1", Tool: true, ToolName: "bash"},    // 普通工具
-		{SessionID: "S1", Tool: true, ToolName: "boss"},    // boss 工具
+		{SessionID: "S1"},                               // agent 输出文字
+		{SessionID: "S1", User: true},                   // 用户输入
+		{SessionID: "S1", Tool: true, ToolName: "bash"}, // 普通工具
+		{SessionID: "S1", Tool: true, ToolName: "boss"}, // boss 工具
 	} {
 		observeActive(p, "opencode", sh, NewEventLog(), nil, "")
 	}
@@ -356,13 +356,13 @@ func TestObserveActiveDoesNotTouchStateOrClock(t *testing.T) {
 	if !ok {
 		t.Fatal("session missing after observer")
 	}
-	if n.State != sheet.StateStopped || n.StoppedAt != 2000 {
-		t.Fatalf("observer must not touch state: %q stoppedAt=%d", n.State, n.StoppedAt)
+	if n.State != sheet.StateStopped || n.EndAt != 2000 {
+		t.Fatalf("observer must not touch state: %q stoppedAt=%d", n.State, n.EndAt)
 	}
 	if n.ReminderedCount != 1 {
 		t.Fatalf("ReminderedCount = %d, want 1 (canvas owns reminder reset)", n.ReminderedCount)
 	}
-	if n.LastValidAt != 1000 || n.LastActivityAgo != 0 {
+	if n.LastValidAt != 1000 {
 		t.Fatalf("observer must not touch clock: LastValidAt=%d", n.LastValidAt)
 	}
 }

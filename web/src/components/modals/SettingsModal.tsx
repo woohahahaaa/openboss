@@ -54,7 +54,9 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 
 // Each placeholder is content-named; the server substitutes every occurrence
-// independently, so order in the template does not affect meaning.
+// independently, so order in the template does not affect meaning. Canonical
+// names mirror the Session Activity Sheet field keys (sheet.go json tags); the
+// legacy short names stay supported as aliases for templates saved earlier.
 type Placeholder = {
     code: string;
     label: string;
@@ -72,15 +74,29 @@ type CommandToken = {
 
 const PLACEHOLDERS: Placeholder[] = [
     {
-        code: '%min',
-        label: '静默分钟数',
-        description: '会话已静默的分钟数，最小为 1',
+        code: '%quietSeconds',
+        label: '静默秒数',
+        description:
+            '触发本次提醒的静默时长（秒），对应 sheet 字段 quietSeconds；在进度文案里是进度提醒间隔',
         colorClass: 'wg-ph-1',
     },
     {
-        code: '%cnt',
+        code: '%min',
+        label: '静默分钟数（旧名）',
+        description: '旧变量名：等价 %quietSeconds，但按分钟显示，最小为 1',
+        colorClass: 'wg-ph-1',
+    },
+    {
+        code: '%reminderedCount',
         label: '当前提醒次数',
-        description: '本会话已经触发过的提醒次数（从 1 开始）',
+        description:
+            '本会话已经触发过的提醒次数（从 1 开始），对应 sheet 字段 reminderedCount',
+        colorClass: 'wg-ph-2',
+    },
+    {
+        code: '%cnt',
+        label: '当前提醒次数（旧名）',
+        description: '旧变量名：等价 %reminderedCount',
         colorClass: 'wg-ph-2',
     },
     {
@@ -96,15 +112,29 @@ const PLACEHOLDERS: Placeholder[] = [
         colorClass: 'wg-ph-4',
     },
     {
-        code: '%last_pct',
+        code: '%progressPercent',
         label: '上次进度',
-        description: '上次上报的完成度百分比（0-100），用于估算本次应报的进度',
+        description:
+            '上次上报的完成度百分比（0-100），对应 sheet 字段 progressPercent；从未上报显示 --',
         colorClass: 'wg-ph-5',
     },
     {
-        code: '%last_at',
+        code: '%last_pct',
+        label: '上次进度（旧名）',
+        description: '旧变量名：等价 %progressPercent',
+        colorClass: 'wg-ph-5',
+    },
+    {
+        code: '%progressReportedAt',
         label: '上次汇报时间',
-        description: '上次上报进度的时刻（HH:MM），用于估算距上次汇报的时长',
+        description:
+            '上次上报进度的时刻（HH:MM），对应 sheet 字段 progressReportedAt；从未上报显示 not reported yet',
+        colorClass: 'wg-ph-6',
+    },
+    {
+        code: '%last_at',
+        label: '上次汇报时间（旧名）',
+        description: '旧变量名：等价 %progressReportedAt',
         colorClass: 'wg-ph-6',
     },
     {
@@ -827,9 +857,9 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                 />
                 <div className="wg-help">
                     {monitorTab ? (
-                        '每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义。统一的 boss 工具（以及文案里出现的旧别名）会自动以标签样式高亮，便于检查拼写。'
+                        '每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义；带字段名的变量与 Session Activity Sheet 的字段同名。统一的 boss 工具（以及文案里出现的旧别名）会自动以标签样式高亮，便于检查拼写。'
                     ) : progressTab ? (
-                        '主会话距上次 progress 汇报超过设定间隔时，Center 按此文案向会话注入进度提醒。变量如 %min 会被替换为实际分钟数。boss 工具会自动以标签样式高亮。'
+                        '主会话距上次 progress 汇报超过设定间隔时，Center 按此文案向会话注入进度提醒。变量（如 %min、%progressPercent、%progressReportedAt）会被替换为实际值。boss 工具会自动以标签样式高亮。'
                     ) : toolGuideTab ? (
                         '这份文案是 Agent 侧统一的 boss 工具说明（含 action 参数契约：stop | progress | quiet）。保存后 Center 会在下次安装插件时把它写到各插件目录的 tool-guide.md，插件启动时读取作为工具说明——修改后需要重新安装 Agent 插件才会生效。'
                     ) : (

@@ -1,6 +1,7 @@
 package nodelogic
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -22,7 +23,7 @@ func runNode(ctx base.NodeContext) (map[string]any, error) {
 	case "常量":
 		return 常量(values["值"]), nil
 	case "条件判断":
-		return 条件判断(ctx.Packet, values["规则"], auxValue(ctx.Aux, ctx.ID, "比较值")), nil
+		return 条件判断(ctx.Packet, injectCondValues(values["规则"], condExternal(ctx.Aux, ctx.ID))), nil
 	case "Session Activity Sheet":
 		return SessionActivitySheet(ctx.Packet, values["匹配字段"], values["写入字段"], values["新值"], auxValue(ctx.Aux, ctx.ID, "常量值")), nil
 	case "提取字段":
@@ -48,4 +49,57 @@ func auxValue(aux map[string]map[string]any, nodeID, port string) string {
 		return ""
 	}
 	return strings.TrimSpace(toStr(pkt["值"]))
+}
+
+// condExternal 收集条件判断各外接输入口收到的值：口名形如
+// 值:<规则号>:<条件号>（0 起，与卡片上的输入口一一对应）。
+func condExternal(aux map[string]map[string]any, nodeID string) map[string]string {
+	if aux == nil || len(aux[nodeID]) == 0 {
+		return nil
+	}
+	out := map[string]string{}
+	for name, pkt := range aux[nodeID] {
+		if !strings.HasPrefix(name, "值:") {
+			continue
+		}
+		m, ok := pkt.(map[string]any)
+		if !ok {
+			continue
+		}
+		out[name] = strings.TrimSpace(toStr(m["值"]))
+	}
+	return out
+}
+
+// injectCondValues 把外接输入口收到的值写回对应条件的 Value（值留空且操作符
+// 需要比较值的条件），让 条件判断 只面对一份完整配置。
+func injectCondValues(规则 string, 外接 map[string]string) string {
+	if len(外接) == 0 {
+		return 规则
+	}
+	var rules []condRule
+	if err := json.Unmarshal([]byte(规则), &rules); err != nil {
+		return 规则
+	}
+	changed := false
+	for i := range rules {
+		for j := range rules[i].Conds {
+			c := &rules[i].Conds[j]
+			if c.Op == "为空" || c.Op == "非空" || strings.TrimSpace(c.Value) != "" {
+				continue
+			}
+			if v, ok := 外接[fmt.Sprintf("值:%d:%d", i, j)]; ok && v != "" {
+				c.Value = v
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return 规则
+	}
+	b, err := json.Marshal(rules)
+	if err != nil {
+		return 规则
+	}
+	return string(b)
 }

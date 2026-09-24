@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>条件判断 · 样式预览</title>
+<style>
+  :root{
+    --border:#e4e4e7; --muted:#71717a; --muted2:#a1a1aa; --bg:#f4f4f5;
+    --primary:#2563eb; --chip:#eff6ff; --chip-b:#bfdbfe;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; padding:28px 32px 40px; background:var(--bg); color:#18181b;
+    font:13px/1.55 ui-sans-serif,system-ui,-apple-system,"PingFang SC",sans-serif;
+  }
+  h1{font-size:14px; margin:0 0 4px}
+  .lead{font-size:11px; color:var(--muted); margin-bottom:22px}
+  .stage{display:flex; gap:56px; align-items:flex-start; flex-wrap:wrap}
+  .caption{font-size:11px; color:var(--muted); margin:0 0 8px 2px}
+
+  /* ---------------- 节点卡片 ---------------- */
+  .node{
+    width:290px; background:#fff; border:1px solid var(--border); border-radius:10px;
+    box-shadow:0 1px 3px rgba(0,0,0,.07);
+  }
+  .node-head{padding:10px 12px 8px}
+  .node-title{font:600 13px ui-monospace,monospace}
+  .node-desc{font-size:10px; color:var(--muted); margin-top:2px}
+  .sec{border-top:1px solid var(--border); padding:6px 0}
+  .sec-gray{background:#fafafa}
+  .sec-label{font-size:9px; letter-spacing:.1em; color:var(--muted); padding:2px 12px 4px; text-transform:uppercase}
+  .row{position:relative; display:flex; align-items:center; gap:6px; font-size:11px; padding:3px 12px 3px 14px}
+  .row .tail{margin-left:auto; font-size:9px; color:var(--muted2)}
+  .port{
+    position:absolute; width:10px; height:10px; border-radius:50%;
+    background:#fff; border:1.5px solid var(--muted2);
+  }
+  .port.blue{border-color:var(--primary); background:#dbeafe}
+  .row .port{left:-6px; top:50%; transform:translateY(-50%)}
+
+  .rule{
+    position:relative;
+    margin:0 8px 8px; border:1px solid var(--border); border-radius:7px;
+    background:#fff; cursor:pointer; transition:border-color .12s, background .12s;
+  }
+  .rule:hover{border-color:#c7c7cc}
+  .rule.live{border-color:#c7d2fe}
+  .rule.live:hover{background:#f7f9ff}
+  .rule .out-port{position:absolute; right:-6px; top:13.5px; transform:translateY(-50%)}
+  .rule-head{display:flex; align-items:center; gap:5px; padding:5px 8px 3px}
+  .rule-name{font:600 11px ui-monospace,monospace}
+  .rule-join{font-size:9.5px; color:#a1a1aa}
+  /* 条件区：条件列表左贴；逻辑关系（and/or）显示在规则名后面，只显示不可切 */
+  .rule-body{padding-bottom:4px}
+  .conds{min-width:0}
+  .cond{
+    position:relative; display:flex; align-items:center; gap:4px;
+    padding:3px 8px 3px 10px; font-size:10.5px; color:#3f3f46;
+  }
+  .cond .port{left:-6px; top:50%; transform:translateY(-50%)}
+  .num{
+    flex:0 0 16px; text-align:center;
+    font:600 9px ui-monospace,monospace; color:#8b8b93;
+    background:#f4f4f5; border:1px solid #e9e9ec; border-radius:4px;
+  }
+  .fname{flex:0 1 auto; min-width:30px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .op{flex:0 0 auto; color:var(--muted)}
+  .val{flex:0 1 auto; min-width:24px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .val-ext{
+    flex:0 0 auto; font-size:9px; color:var(--primary);
+    background:var(--chip); border:1px solid var(--chip-b); border-radius:4px; padding:0 5px;
+  }
+  .add{
+    margin:0 8px; width:calc(100% - 16px); padding:4px 0; font-size:11px;
+    color:var(--muted); background:#fff; border:1px dashed #d4d4d8; border-radius:7px; cursor:pointer;
+  }
+  .add:hover{color:#18181b; border-color:#a1a1aa}
+
+  /* ---------------- 弹窗 ---------------- */
+  .dialog{
+    width:560px; background:#fff; border:1px solid var(--border); border-radius:12px;
+    box-shadow:0 12px 32px rgba(0,0,0,.12); overflow:hidden;
+  }
+  .dlg-head{padding:14px 16px 10px}
+  .dlg-title{font-size:14px; font-weight:600}
+  .dlg-desc{font-size:11px; color:var(--muted); margin-top:3px}
+  .dlg-body{padding:4px 16px 12px}
+  .fld-label{display:block; font-size:10px; color:var(--muted); margin:10px 0 4px}
+  .cond-head{display:flex; align-items:center; gap:8px; margin:10px 0 4px}
+  .cond-head .fld-label{margin:0}
+  .cond-head .mode-wrap{margin-left:auto; font-size:10px; color:var(--muted); display:flex; align-items:center; gap:5px}
+  .cond-head select{height:26px; border:1px solid var(--border); border-radius:6px; background:#fff; font-size:11px; color:#3f3f46; padding:0 4px}
+  .inp{
+    height:30px; border:1px solid var(--border); border-radius:6px; padding:0 8px;
+    font:12px ui-sans-serif,system-ui,"PingFang SC",sans-serif; color:#18181b; background:#fff; outline:none;
+  }
+  .inp:focus{border-color:#a1a1aa}
+  .inp.full{width:100%}
+  .cond-card{border:1px solid var(--border); border-radius:8px; padding:8px; margin-bottom:8px}
+  .cond-line{display:flex; align-items:center; gap:6px}
+  .cond-line .idx{
+    flex:0 0 26px; text-align:center; font:600 10px ui-monospace,monospace; color:#8b8b93;
+    background:#f4f4f5; border:1px solid var(--border); border-radius:4px; padding:1px 0;
+  }
+  .cond-line .f{flex:1 1 auto; min-width:120px}
+  .cond-line .op{flex:0 0 92px}
+  .cond-line .v{flex:1.15 1 auto; min-width:130px}
+  .cond-line .v.empty::placeholder{color:#2563eb; opacity:.85}
+  .cond-line .del{flex:0 0 auto; border:0; background:none; color:var(--muted2); font-size:13px; cursor:pointer; padding:2px 4px}
+  .cond-line .del:hover{color:#dc2626}
+  .cond-hint{font-size:10px; color:var(--primary); margin:6px 0 0 32px}
+  .dlg-foot{display:flex; justify-content:flex-end; gap:8px; padding:10px 16px 14px; border-top:1px solid var(--border); background:#fafafa}
+  .btn{border-radius:6px; font-size:12px; padding:6px 14px; cursor:pointer; border:1px solid transparent}
+  .btn.ghost{background:#fff; border-color:var(--border); color:#3f3f46}
+  .btn.primary{background:#18181b; color:#fff}
+
+  /* ---------------- 说明 ---------------- */
+  .notes{margin-top:26px; max-width:960px; font-size:11px; color:#3f3f46; background:#fff; border:1px solid var(--border); border-radius:10px; padding:12px 16px}
+  .notes b{color:#18181b}
+  .notes ul{margin:6px 0 0; padding-left:18px}
+  .notes li{margin:3px 0}
+</style>
+</head>
+<body>
+
+<h1>条件判断 · 样式预览（静态假界面，只谈布局）</h1>
+<div class="lead">左边是画布上的节点卡片，右边是点开「规则 2」后的设置弹窗；左下是超长字段的演示。</div>
+
+<div class="stage">
+
+  <!-- ================= 节点卡片 ================= -->
+  <div>
+    <div class="caption">节点卡片</div>
+    <div class="node">
+      <div class="node-head">
+        <div class="node-title">条件判断</div>
+        <div class="node-desc">规则逐条匹配，命中即透传整包（否则走「其他」）</div>
+      </div>
+
+      <div class="sec">
+        <div class="sec-label">输入</div>
+        <div class="row"><span class="port"></span>数据<span class="tail">总数据</span></div>
+      </div>
+
+      <div class="sec sec-gray">
+        <div class="sec-label">规则</div>
+
+        <div class="rule">
+          <span class="port out-port"></span>
+          <div class="rule-head"><span class="rule-name">规则 1</span></div>
+          <div class="rule-body">
+            <div class="conds">
+              <div class="cond"><span class="num">①</span><span class="fname">State</span><span class="op">=</span><span class="val">working</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="rule live">
+          <span class="port out-port"></span>
+          <div class="rule-head"><span class="rule-name">规则 2</span><span class="rule-join">全部满足</span></div>
+          <div class="rule-body">
+            <div class="conds">
+              <div class="cond"><span class="port blue"></span><span class="num">①</span><span class="fname">LastQueryStatus</span><span class="op">=</span><span class="val-ext">外接输入</span></div>
+              <div class="cond"><span class="num">②</span><span class="fname">Hint</span><span class="op">包含</span><span class="val">boss</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="rule">
+          <span class="port out-port"></span>
+          <div class="rule-head"><span class="rule-name">规则 3</span><span class="rule-join">全部满足</span></div>
+          <div class="rule-body">
+            <div class="conds">
+              <div class="cond"><span class="port blue"></span><span class="num">①</span><span class="fname">Hint</span><span class="op">包含</span><span class="val-ext">外接输入</span></div>
+              <div class="cond"><span class="port blue"></span><span class="num">②</span><span class="fname">LastActivityAgo</span><span class="op">≥</span><span class="val-ext">外接输入</span></div>
+            </div>
+          </div>
+        </div>
+
+        <button class="add">+ 添加规则</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 弹窗 ================= -->
+  <div>
+    <div class="caption">点开「规则 2」后的弹窗</div>
+    <div class="dialog">
+      <div class="dlg-head">
+        <div class="dlg-title">编辑「规则 2」</div>
+        <div class="dlg-desc">一个规则可写多个条件；多条条件怎么组合，在「条件」标题右侧选（全部满足 / 任意满足）。条件值留空时，卡片上这一行左边出现外接输入口，值的位置显示「外接输入」。</div>
+      </div>
+      <div class="dlg-body">
+        <label class="fld-label">规则名（= 右侧出口名）</label>
+        <input class="inp full" value="规则 2">
+
+        <div class="cond-head">
+          <label class="fld-label">条件（按顺序编号 ① ②）</label>
+          <span class="mode-wrap">
+            <select><option>全部满足</option><option>任意满足</option></select>
+          </span>
+        </div>
+
+        <div class="cond-card">
+          <div class="cond-line">
+            <span class="idx">①</span>
+            <input class="inp f" value="LastQueryStatus">
+            <select class="inp op"><option>等于 =</option><option>大于等于 ≥</option><option>包含</option></select>
+            <input class="inp v empty" placeholder="留空 = 用这一行左边的外接输入口">
+            <button class="del">🗑</button>
+          </div>
+          <div class="cond-hint">值为空 → 卡片上这一行左边出现外接输入口，值的位置显示「外接输入」</div>
+        </div>
+
+        <div class="cond-card">
+          <div class="cond-line">
+            <span class="idx">②</span>
+            <input class="inp f" value="Hint">
+            <select class="inp op"><option>包含</option><option>等于 =</option></select>
+            <input class="inp v" value="boss">
+            <button class="del">🗑</button>
+          </div>
+        </div>
+
+        <button class="add" style="margin:0; width:auto; padding:4px 10px">+ 添加条件</button>
+      </div>
+      <div class="dlg-foot">
+        <button class="btn ghost">取消</button>
+        <button class="btn primary">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 超长字段演示 ================= -->
+  <div>
+    <div class="caption">超长字段演示（标签永远完整；字段让位、显示省略号）</div>
+    <div class="node">
+      <div class="sec sec-gray" style="border-top:0; padding-bottom:8px">
+        <div class="rule" style="cursor:default; margin-top:8px">
+          <span class="port out-port"></span>
+          <div class="rule-head"><span class="rule-name">规则 4</span><span class="rule-join">任意满足</span></div>
+          <div class="rule-body">
+            <div class="conds">
+              <div class="cond"><span class="port blue"></span><span class="num">①</span><span class="fname">LastQueryStatusWithAnExtremelyLongFieldName</span><span class="op">=</span><span class="val-ext">外接输入</span></div>
+              <div class="cond"><span class="num">②</span><span class="fname">AnotherVeryLongFieldNameForComparison</span><span class="op">包含</span><span class="val">boss;quiet;stop</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<div class="notes">
+  <b>这版的处理</b>
+  <ul>
+    <li>规则名后面显示「全部满足 / 任意满足」（两个以上条件时才出现），卡片上只显示不可切换；要改就在弹窗里改。</li>
+    <li>弹窗里这个选择器放在「条件」标题右侧，选项就叫「全部满足 / 任意满足」，不加括号说明。</li>
+    <li>没有铅笔图标：点规则方块整行就进入编辑。</li>
+    <li>条件行里的元素全部向左贴：操作符紧跟在字段文字后面；最右侧的「外接输入」标签永远完整显示，字段太长时字段让位、用省略号截断（见「规则 4」）。</li>
+    <li>每条条件只占一行：值留空时，这一行左边（规则框边缘上）出现外接输入口，值的位置显示蓝色「外接输入」。</li>
+    <li>顶部「数据」= 总数据口；出口挂在规则框右边缘（对齐规则名），出口名 = 规则名。编号 ①② 只表示条件顺序。</li>
+  </ul>
+</div>
+
+</body>
+</html>

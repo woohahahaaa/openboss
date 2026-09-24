@@ -626,17 +626,20 @@ function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; work
     return walk(snapshot, { total: 0, working: 0, sick: 0 });
 }
 
-/** One-line status dot for an agent: green when any session is working,
- *  red when any is sick, gray otherwise (no sessions or all idle). */
+/** One-line status dot for an agent, aggregated from the sessions' own
+ *  stateColor values (the canvas-written single color source): red when any
+ *  session carries red, green when any carries green, gray otherwise. No
+ *  color is derived from State here. */
 function agentTone(snapshot: SheetNode[] | undefined): 'green' | 'red' | 'gray' {
-    let hasWorking = false;
+    const colors = new Set<string>();
     const walk = (nodes: SheetNode[] | undefined) => {
         for (const n of nodes ?? []) {
-            if (n.state === 'sick') return true;
-            if (n.state === 'working' || n.state === 'subsession_working') hasWorking = true;
+            if (n.stateColor) colors.add(n.stateColor);
             walk(n.children);
         }
     };
-    if (walk(snapshot)) return 'red';
-    return hasWorking ? 'green' : 'gray';
+    walk(snapshot);
+    if (colors.has('red')) return 'red';
+    if (colors.has('green')) return 'green';
+    return 'gray';
 }

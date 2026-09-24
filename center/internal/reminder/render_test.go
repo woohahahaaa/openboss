@@ -22,8 +22,16 @@ func TestRenderCustomReminderFromConfigTemplate(t *testing.T) {
 			name: "default-from-disk",
 			tpl:  config.EmbeddedReminderText(),
 			wantSubs: []string{
-				"made no real progress for 4 minutes",
+				"made no real progress for 240 seconds",
 				"This is reminder 2/5",
+			},
+		},
+		{
+			name: "sheet-key-placeholders",
+			tpl:  "[OpenBoss]\n会话已静默 %quietSeconds 秒，这是第 %reminderedCount/%max 次提醒。",
+			wantSubs: []string{
+				"会话已静默 240 秒",
+				"第 2/5 次提醒",
 			},
 		},
 		{

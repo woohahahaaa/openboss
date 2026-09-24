@@ -50,9 +50,13 @@ func TestPollOnceFrozenParentClockStopped(t *testing.T) {
 	s := sheet.New(5, nil) // 5 min default quiet → 300 s
 	s.SetNowFn(func() int64 { return fixedNow })
 	s.UpsertActive("parent", nil, fixedNow)
-	if n, _ := s.Find("parent"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("parent"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.UpsertActive("child", []string{"parent"}, fixedNow+10)
-	if n, _ := s.Find("child"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("child"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.RecomputeFrozen()
 	parent, _ := s.Find("parent")
 	if !parent.Frozen {
@@ -61,8 +65,8 @@ func TestPollOnceFrozenParentClockStopped(t *testing.T) {
 	if parent.State != sheet.StateSubsessionWorking {
 		t.Fatalf("parent state = %q, want %q", parent.State, sheet.StateSubsessionWorking)
 	}
-	// lastActivityAt drives ageOf(n, now) inside the poller, so anchor it
-	// to fixedNow-300 to start the parent at the quiet threshold.
+	// Anchor the activity clock at fixedNow-300 so the parent starts at
+	// the quiet threshold; the poller derives the idle age from it.
 	s.SetLastActivityAt("parent", fixedNow-300)
 
 	enq := &fakeEnqueuer{}
@@ -71,13 +75,14 @@ func TestPollOnceFrozenParentClockStopped(t *testing.T) {
 		eye:       &fakeEye{connected: true},
 		enqueuer:  enq,
 		overrides: nil,
+		nowSec:    func() int64 { return fixedNow },
 		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5},
 		logf:      func(string, ...interface{}) {},
 	}
 	p.pollOnce(context.Background())
 
-	if got := parent.LastActivityAgo; got != 300 {
-		t.Fatalf("frozen parent lastActivityAgo = %d, want unchanged (300)", got)
+	if got := parent.LastValidAt; got != fixedNow-300 {
+		t.Fatalf("frozen parent clock moved: LastValidAt=%d, want %d", got, fixedNow-300)
 	}
 	if got := len(enq.ids); got != 0 {
 		t.Fatalf("frozen parent must not be enqueued; got %v", enq.ids)
@@ -91,9 +96,13 @@ func TestPollerRecordsSubsessionLifecycle_when_working_children_finish(t *testin
 	s.SetNowFn(func() int64 { return 1000 })
 	s.SetNowFn(func() int64 { return 1_000_000 })
 	s.UpsertActive("parent", nil, 1_000_000)
-	if n, _ := s.Find("parent"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("parent"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.UpsertActive("child", []string{"parent"}, 1_000_000)
-	if n, _ := s.Find("child"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("child"); n != nil {
+		n.QuietSeconds = 300
+	}
 	activity := activitylog.New()
 	p := New(s, &fakeEye{connected: true, get: func(id string) (*protocol.OCSession, error) {
 		return &protocol.OCSession{ID: id}, nil
@@ -125,7 +134,9 @@ func TestPollOnceUnfrozenParentAccumulates(t *testing.T) {
 	s := sheet.New(5, nil)
 	s.SetNowFn(func() int64 { return fixedNow })
 	s.UpsertActive("parent", nil, fixedNow)
-	if n, _ := s.Find("parent"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("parent"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.RecomputeFrozen()
 	s.SetLastActivityAt("parent", fixedNow-300)
 
@@ -135,6 +146,7 @@ func TestPollOnceUnfrozenParentAccumulates(t *testing.T) {
 		eye:       &fakeEye{connected: true},
 		enqueuer:  enq,
 		overrides: nil,
+		nowSec:    func() int64 { return fixedNow },
 		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5},
 		logf:      func(string, ...interface{}) {},
 	}
@@ -145,8 +157,8 @@ func TestPollOnceUnfrozenParentAccumulates(t *testing.T) {
 		p.WalkAndEnqueue(root)
 	}
 
-	if got := snap[0].LastActivityAgo; got != 300 {
-		t.Fatalf("unfrozen parent lastActivityAgo = %d, want 300", got)
+	if got := snap[0].LastValidAt; got != fixedNow-300 {
+		t.Fatalf("unfrozen parent clock = %d, want %d", got, fixedNow-300)
 	}
 	if len(enq.ids) != 1 || enq.ids[0] != "parent" {
 		t.Fatalf("expected parent enqueued, got %v", enq.ids)
@@ -158,9 +170,13 @@ func TestWalkAndEnqueueRemindsParentWhenChildrenAreStopped(t *testing.T) {
 	s := sheet.New(5, nil)
 	s.SetNowFn(func() int64 { return fixedNow })
 	s.UpsertActive("parent", nil, fixedNow)
-	if n, _ := s.Find("parent"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("parent"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.UpsertActive("child", []string{"parent"}, fixedNow)
-	if n, _ := s.Find("child"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("child"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.Stop("child", fixedNow)
 	s.RecomputeFrozen()
 	s.SetLastActivityAt("parent", fixedNow-300)
@@ -170,6 +186,7 @@ func TestWalkAndEnqueueRemindsParentWhenChildrenAreStopped(t *testing.T) {
 		sheet:     s,
 		enqueuer:  enq,
 		overrides: nil,
+		nowSec:    func() int64 { return fixedNow },
 		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5},
 		logf:      func(string, ...interface{}) {},
 	}
@@ -191,9 +208,13 @@ func TestPollOnceFrozenParentChildStillEnqueued(t *testing.T) {
 	s := sheet.New(5, nil)
 	s.SetNowFn(func() int64 { return fixedNow })
 	s.UpsertActive("parent", nil, fixedNow)
-	if n, _ := s.Find("parent"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("parent"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.UpsertActive("child", []string{"parent"}, fixedNow+10)
-	if n, _ := s.Find("child"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("child"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.RecomputeFrozen()
 	s.SetLastActivityAt("child", fixedNow-300)
 
@@ -203,6 +224,7 @@ func TestPollOnceFrozenParentChildStillEnqueued(t *testing.T) {
 		eye:       &fakeEye{connected: true},
 		enqueuer:  enq,
 		overrides: nil,
+		nowSec:    func() int64 { return fixedNow },
 		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5},
 		logf:      func(string, ...interface{}) {},
 	}
@@ -212,8 +234,8 @@ func TestPollOnceFrozenParentChildStillEnqueued(t *testing.T) {
 	for _, root := range snap {
 		p.WalkAndEnqueue(root)
 	}
-	if got := snap[0].Children[0].LastActivityAgo; got != 300 {
-		t.Fatalf("child lastActivityAgo = %d, want 300 (subtree unaffected)", got)
+	if got := snap[0].Children[0].LastValidAt; got != fixedNow-300 {
+		t.Fatalf("child clock = %d, want %d (subtree unaffected)", got, fixedNow-300)
 	}
 	if len(enq.ids) != 1 || enq.ids[0] != "child" {
 		t.Fatalf("expected child enqueued, got %v", enq.ids)
@@ -223,10 +245,13 @@ func TestPollOnceFrozenParentChildStillEnqueued(t *testing.T) {
 func TestWalkAndEnqueueSkipsSickNode(t *testing.T) {
 	s := sheet.New(5, nil)
 	s.UpsertActive("sick", nil, 1000)
-	if n, _ := s.Find("sick"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("sick"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.MarkSick("sick", 2000)
 	n, _ := s.Find("sick")
-	n.LastActivityAgo = 300
+	anchor := time.Now().Unix() - 300
+	n.LastValidAt = anchor
 
 	enq := &fakeEnqueuer{}
 	p := &Poller{
@@ -237,8 +262,8 @@ func TestWalkAndEnqueueSkipsSickNode(t *testing.T) {
 	}
 	p.WalkAndEnqueue(n)
 
-	if n.LastActivityAgo != 300 {
-		t.Fatalf("sick node lastActivityAgo=%d, want unchanged 300", n.LastActivityAgo)
+	if n.LastValidAt != anchor {
+		t.Fatalf("sick node clock moved: %d, want %d", n.LastValidAt, anchor)
 	}
 	if len(enq.ids) != 0 {
 		t.Fatalf("sick node must not be enqueued, got %v", enq.ids)
@@ -248,9 +273,11 @@ func TestWalkAndEnqueueSkipsSickNode(t *testing.T) {
 func TestWalkAndEnqueueSkipsRecentlyRemindedNode(t *testing.T) {
 	s := sheet.New(5, nil)
 	s.UpsertActive("warm", nil, 1000)
-	if n, _ := s.Find("warm"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("warm"); n != nil {
+		n.QuietSeconds = 300
+	}
 	n, _ := s.Find("warm")
-	n.LastActivityAgo = 300
+	n.LastValidAt = time.Now().Unix() - 300
 	n.ReminderedCount = 1
 	s.SetLastRemindedAt("warm", time.Now().Unix())
 
@@ -271,9 +298,11 @@ func TestWalkAndEnqueueSkipsRecentlyRemindedNode(t *testing.T) {
 func TestWalkAndEnqueueReenqueuesAfterCooldownElapses(t *testing.T) {
 	s := sheet.New(5, nil)
 	s.UpsertActive("cooled", nil, 1000)
-	if n, _ := s.Find("cooled"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("cooled"); n != nil {
+		n.QuietSeconds = 300
+	}
 	n, _ := s.Find("cooled")
-	n.LastActivityAgo = 300
+	n.LastValidAt = time.Now().Unix() - 300
 	n.QuietSeconds = 300
 	n.ReminderedCount = 1
 	s.SetLastRemindedAt("cooled", time.Now().Unix()-300)
@@ -296,9 +325,13 @@ func TestPollOnceTimeoutMarksWorkingErrorButPreservesData(t *testing.T) {
 	// Given
 	s := sheet.New(5, nil)
 	s.UpsertActive("working", nil, 1000)
-	if n, _ := s.Find("working"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("working"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.UpsertActive("stopped", nil, 1000)
-	if n, _ := s.Find("stopped"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("stopped"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.Stop("stopped", 1100)
 	s.UpdateSessionName("working", "existing")
 	s.UpdateSessionModel("working", "model")
@@ -318,7 +351,7 @@ func TestPollOnceTimeoutMarksWorkingErrorButPreservesData(t *testing.T) {
 	if n.State != sheet.StateError {
 		t.Fatalf("timed-out working state = %q, want %q", n.State, sheet.StateError)
 	}
-	if n.LastQueryStatus != sheet.StatusOK || n.SessionName != "existing" || n.Model != "model" {
+	if n.SessionName != "existing" || n.Model != "model" {
 		t.Fatalf("transient error mutated node data: %+v", n)
 	}
 	stopped, _ := s.Find("stopped")
@@ -331,7 +364,9 @@ func TestPollOnceTimeoutMarksSessionError(t *testing.T) {
 	// Given — a working session whose status query times out.
 	s := sheet.New(5, nil)
 	s.UpsertActive("slow", nil, 1000)
-	if n, _ := s.Find("slow"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("slow"); n != nil {
+		n.QuietSeconds = 300
+	}
 	eye := &fakeEye{connected: true, get: func(string) (*protocol.OCSession, error) {
 		return nil, context.DeadlineExceeded
 	}}
@@ -354,7 +389,9 @@ func TestPollOnceRecoversTimeoutErrorAfterSuccessfulPoll(t *testing.T) {
 	// Given — a session marked error by a previous timeout.
 	s := sheet.New(5, nil)
 	s.UpsertActive("slow", nil, 1000)
-	if n, _ := s.Find("slow"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("slow"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.MarkInactivityError("slow")
 	eye := &fakeEye{connected: true, get: func(string) (*protocol.OCSession, error) {
 		return &protocol.OCSession{ID: "slow"}, nil
@@ -406,9 +443,13 @@ func TestPollOnceArchivedMarksArchivedAndRecovers(t *testing.T) {
 	s := sheet.New(5, nil)
 	s.SetNowFn(func() int64 { return 1000 })
 	s.UpsertActive("archived", nil, 1000)
-	if n, _ := s.Find("archived"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("archived"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.UpsertActive("gone", nil, 1000)
-	if n, _ := s.Find("gone"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("gone"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.UpdateSessionName("archived", "event-title")
 	s.UpdateSessionModel("archived", "event-model")
 	archivedFlag := int64(1)
@@ -474,13 +515,19 @@ func TestWalkAndEnqueueEvictsStaleErrorAndDeleted(t *testing.T) {
 	s := sheet.New(5, nil)
 	s.SetNowFn(func() int64 { return time.Now().Unix() - 600 })
 	s.UpsertActive("error", nil, 0)
-	if n, _ := s.Find("error"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("error"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.MarkInactivityError("error")
 	s.UpsertActive("deleted", nil, 0)
-	if n, _ := s.Find("deleted"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("deleted"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.MarkDeleted("deleted")
 	s.UpsertActive("archived", nil, 0)
-	if n, _ := s.Find("archived"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("archived"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.MarkArchived("archived")
 	p := New(s, &fakeEye{connected: true}, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5}, nil, &fakeEnqueuer{}, nil)
 
@@ -503,7 +550,9 @@ func TestWalkAndEnqueueTimeoutEntersRemindingNotError(t *testing.T) {
 	s := sheet.New(5, nil)
 	s.SetNowFn(func() int64 { return 2000 })
 	s.UpsertActive("a", nil, 1000)
-	if n, _ := s.Find("a"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("a"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.SetLastActivityAt("a", 1600)
 	activity := activitylog.New()
 	enq := &fakeEnqueuer{}
@@ -556,7 +605,9 @@ func TestEvaluateSessionEnqueuesQuietSessionImmediately(t *testing.T) {
 	s := sheet.New(5, nil) // 5 min default quiet -> 300 s
 	s.SetNowFn(func() int64 { return fixedNow })
 	s.UpsertActive("quiet", nil, fixedNow)
-	if n, _ := s.Find("quiet"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("quiet"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.SetLastActivityAt("quiet", fixedNow-400) // idle 400s >= 300s quiet
 
 	sender := newRecordingSender()
@@ -600,7 +651,9 @@ func TestEvaluateSessionGateWhenMonitoringOff(t *testing.T) {
 	s := sheet.New(5, nil) // 5 min default quiet -> 300 s
 	s.SetNowFn(func() int64 { return fixedNow })
 	s.UpsertActive("quiet", nil, fixedNow)
-	if n, _ := s.Find("quiet"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("quiet"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.SetLastActivityAt("quiet", fixedNow-400) // idle 400s >= 300s quiet
 
 	sender := newRecordingSender()
@@ -641,7 +694,9 @@ func TestEvaluateSessionDoesNotDuplicateEnqueue(t *testing.T) {
 	s := sheet.New(5, nil)
 	s.SetNowFn(func() int64 { return fixedNow })
 	s.UpsertActive("quiet", nil, fixedNow)
-	if n, _ := s.Find("quiet"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("quiet"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.SetLastActivityAt("quiet", fixedNow-400)
 
 	sender := newRecordingSender()
@@ -682,9 +737,13 @@ func TestEvaluateSessionSkipsFrozenSession(t *testing.T) {
 	s := sheet.New(5, nil)
 	s.SetNowFn(func() int64 { return fixedNow })
 	s.UpsertActive("parent", nil, fixedNow)
-	if n, _ := s.Find("parent"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("parent"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.UpsertActive("child", []string{"parent"}, fixedNow+10)
-	if n, _ := s.Find("child"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("child"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.RecomputeFrozen()
 	s.SetLastActivityAt("parent", fixedNow-400)
 
@@ -716,7 +775,9 @@ func TestWalkAndEnqueueClearsActivityOnlyWhenEvicting(t *testing.T) {
 		// Given
 		s := sheet.New(5, nil)
 		s.UpsertActive("evicted", nil, time.Now().Unix())
-		if n, _ := s.Find("evicted"); n != nil { n.QuietSeconds = 300 }
+		if n, _ := s.Find("evicted"); n != nil {
+			n.QuietSeconds = 300
+		}
 		s.Stop("evicted", time.Now().Add(-2*time.Minute).Unix())
 		activity := activitylog.New()
 		activity.Record(activitylog.Record{SessionID: "evicted", Action: activitylog.ActionUserInputText})
@@ -737,7 +798,9 @@ func TestWalkAndEnqueueClearsActivityOnlyWhenEvicting(t *testing.T) {
 		// Given
 		s := sheet.New(5, nil)
 		s.UpsertActive("deleted", nil, time.Now().Unix())
-		if n, _ := s.Find("deleted"); n != nil { n.QuietSeconds = 300 }
+		if n, _ := s.Find("deleted"); n != nil {
+			n.QuietSeconds = 300
+		}
 		s.MarkDeleted("deleted")
 		activity := activitylog.New()
 		activity.Record(activitylog.Record{SessionID: "deleted", Action: activitylog.ActionUserInputText})
@@ -760,7 +823,9 @@ func TestDeadlineFiresWhenQuietThresholdReached(t *testing.T) {
 	s := sheet.New(5, nil) // 5 min quiet -> 300s
 	s.SetNowFn(func() int64 { return fixedNow })
 	s.UpsertActive("quiet", nil, fixedNow)
-	if n, _ := s.Find("quiet"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("quiet"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.SetLastActivityAt("quiet", fixedNow-400) // idle 400s >= 300s quiet
 
 	enq := &fakeEnqueuer{}
@@ -785,9 +850,13 @@ func TestDeadlineSkipsFrozenAndNonWorkingNodes(t *testing.T) {
 	s := sheet.New(300, nil)
 	s.SetNowFn(func() int64 { return fixedNow })
 	s.UpsertActive("parent", nil, fixedNow)
-	if n, _ := s.Find("parent"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("parent"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.UpsertActive("child", []string{"parent"}, fixedNow)
-	if n, _ := s.Find("child"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("child"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.SetLastActivityAt("child", fixedNow-400)
 	s.RecomputeFrozen()
 	s.Stop("child2", 1000)
@@ -820,7 +889,9 @@ func TestPollOnceArmsQuietDeadlineTimer(t *testing.T) {
 	s := sheet.New(300, nil)
 	s.SetNowFn(func() int64 { return fixedNow })
 	s.UpsertActive("quiet", nil, fixedNow)
-	if n, _ := s.Find("quiet"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("quiet"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.SetLastActivityAt("quiet", fixedNow-400) // idle 400s >= 300s quiet
 
 	enq := &fakeEnqueuer{}
@@ -857,7 +928,9 @@ func TestRefreshDeadlineDoesNotBusyLoop(t *testing.T) {
 	s := sheet.New(300, nil) // quiet 300s
 	s.SetNowFn(func() int64 { return fixedNow })
 	s.UpsertActive("quiet", nil, fixedNow)
-	if n, _ := s.Find("quiet"); n != nil { n.QuietSeconds = 300 }
+	if n, _ := s.Find("quiet"); n != nil {
+		n.QuietSeconds = 300
+	}
 	s.SetLastActivityAt("quiet", fixedNow-400) // idle 400s >= 300s, LastRemindedAt == 0
 
 	p := &Poller{

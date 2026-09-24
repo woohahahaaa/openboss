@@ -177,7 +177,7 @@ func TestReminderLimitStopsRemindingAndMarksSickWithoutAbort(t *testing.T) {
 
 	// Cap reached: the session stays on the sheet as sick (no abort — the
 	// agent task keeps running) with the count at the limit.
-	if n, ok := sh.Find("a"); !ok || n.SickAt == 0 || n.ReminderedCount != 2 {
+	if n, ok := sh.Find("a"); !ok || n.EndAt == 0 || n.ReminderedCount != 2 {
 		t.Fatal("session should stay on sheet as sick with count at the limit after cap")
 	}
 
@@ -203,6 +203,13 @@ func TestReminderTextSubstitutesPlaceholders(t *testing.T) {
 	}
 	if strings.Contains(got, "wogo-reminder-metadata") {
 		t.Errorf("ReminderText = %q, want no metadata line", got)
+	}
+}
+
+func TestReminderTextSubstitutesSheetKeyPlaceholders(t *testing.T) {
+	got := ReminderText("安静 %quietSeconds 秒\n第 %reminderedCount/%max 次", 300, 2, 10, "none")
+	if !strings.HasPrefix(got, "安静 300 秒\n第 2/10 次") {
+		t.Errorf("ReminderText = %q, want sheet-key placeholders rendered", got)
 	}
 }
 
@@ -276,8 +283,8 @@ func TestSendFailuresMarkRemindFailedAfterThreshold(t *testing.T) {
 	if !ok {
 		t.Fatal("node missing")
 	}
-	if n.State != sheet.StateRemindFailed || n.StoppedAt == 0 {
-		t.Fatalf("state = %s stoppedAt=%d, want failed-in-reminding after consecutive failures", n.State, n.StoppedAt)
+	if n.State != sheet.StateRemindFailed || n.EndAt == 0 {
+		t.Fatalf("state = %s endAt=%d, want failed-in-reminding after consecutive failures", n.State, n.EndAt)
 	}
 	q.mu.Lock()
 	_, stillRetrying := q.retries["a"]
@@ -380,8 +387,8 @@ func TestRateLimitedFailuresDoNotCountTowardFailed(t *testing.T) {
 	if !ok {
 		t.Fatal("node missing")
 	}
-	if n.State != sheet.StateWorking || n.StoppedAt != 0 {
-		t.Fatalf("rate-limited session state = %s stoppedAt=%d, want working", n.State, n.StoppedAt)
+	if n.State != sheet.StateWorking || n.EndAt != 0 {
+		t.Fatalf("rate-limited session state = %s endAt=%d, want working", n.State, n.EndAt)
 	}
 }
 

@@ -16,9 +16,6 @@ import (
 	"time"
 )
 
-// StatusOK is the LastQueryStatus value for a node whose last poll succeeded.
-const StatusOK = "ok"
-
 // Lifecycle states describe Center's authoritative view of a session.
 const (
 	StateWorking           = "working"
@@ -30,28 +27,6 @@ const (
 	StateSubsessionWorking = "subsession_working"
 	StateArchived          = "archived"
 )
-
-// stateColorFor 把生命周期状态映射为状态颜色字段（StatusColor）的取值，
-// 与画布默认图写节点里约定的一致：green/orange/red/gray。
-func stateColorFor(state string) string {
-	switch state {
-	case StateWorking, StateSubsessionWorking:
-		return "green"
-	case StateStopped, StateRemindFailed:
-		return "orange"
-	case StateSick:
-		return "red"
-	default:
-		return "gray"
-	}
-}
-
-// syncStatusColorLocked 让 StateColor 跟随状态。画布节点显式写入仍是主路径；
-// 这里的兜底保证那些不走画布写节点的状态转换（boss_stop / abort / poll 结果 /
-// error / archived 等）颜色也永远与状态一致。调用方须持有 s.mu。
-func syncStatusColorLocked(n *Node) {
-	n.StateColor = stateColorFor(n.State)
-}
 
 // isFinishedState reports whether a lifecycle state counts as finished garbage
 // for the session purge: everything that is no longer actively working.
@@ -97,11 +72,9 @@ type Node struct {
 	// Project is the agent-reported project/workspace identity for this
 	// session (opencode directory, workbuddy project name, etc). "-1" (or
 	// empty) means the agent has no project concept for this session.
-	Project string `json:"project" group:"基础信息" desc:"会话所属工作区/项目" kind:"text"`
+	Project string `json:"projectID" group:"基础信息" desc:"会话所属工作区/项目" kind:"text"`
 	// QuietSeconds is the idle threshold after which a reminder is due.
 	QuietSeconds int `json:"quietSeconds" group:"活动与静默" desc:"安静多久后触发提醒（秒）" kind:"num"`
-	// LastActivityAgo is the seconds elapsed since the last observed activity.
-	LastActivityAgo int `json:"lastWorkingAgo" group:"活动与静默" desc:"距上次活动过去的秒数" kind:"num"`
 	// LastValidAt is the unix-seconds timestamp of the last confirmed activity.
 	LastValidAt int64 `json:"lastWorkingAt" group:"活动与静默" desc:"最后一次确认活动的时刻" kind:"epoch"`
 	// ReminderedCount is how many reminders have been sent for this session.
@@ -115,36 +88,22 @@ type Node struct {
 	LastRemindedAt int64 `json:"lastRemindedAt" group:"提醒" desc:"上次提醒发送的时刻" kind:"epoch"`
 	// State is Center's authoritative lifecycle state.
 	State string `json:"state" group:"生命周期" desc:"生命周期状态（working/stopped/sick/deleted/archived 等）" kind:"state"`
-	// StateColor is the display color of the state dot, as an independent
-	// editable field. The canvas node flow writes it explicitly; the web
-	// session sheet renders it as the state dot, falling back to deriving a
-	// color from State when it is empty. JSON key keeps the Chinese name the
-	// canvas / web use ("StateColor").
+	// StateColor is the display color of the state dot. It is the single
+	// source of truth for the color: the canvas node flow writes it and every
+	// reader (session sheet, logs) shows this value verbatim — nothing
+	// derives a color from State.
 	StateColor string `json:"stateColor" group:"生命周期" desc:"状态圆点颜色" kind:"color"`
-	// StoppedAt is the unix-seconds timestamp when the session was stopped via
-	// boss_stop; 0 means not stopped. While stopped the node is exempt from
-	// reminders and is removed after the stop grace period unless new
-	// activity revives it. Also set by MarkRemindFailed, whose
-	// failed-in-reminding state is a stopped substate: same lifecycle
-	// semantics, different label.
-	StoppedAt int64 `json:"stoppedAt" group:"生命周期" desc:"进入 stopped 的时刻" kind:"epoch"`
-	// SickAt is the unix-seconds timestamp when the reminder cap was reached.
-	// Sick nodes share stopped lifecycle semantics but remain visible as an
-	// abnormal-stop reason.
-	SickAt int64 `json:"sickAt" group:"生命周期" desc:"进入 sick（提醒用尽）的时刻" kind:"epoch"`
-	// MissingAt is the unix-seconds timestamp when the session first stopped
-	// being found by the poller ("not_found"/"archived"); 0 means currently
-	// reachable. Missing sessions stay on the sheet for the same grace period
-	// as stopped ones before eviction, and are revived by a successful poll.
-	MissingAt int64 `json:"missingAt" group:"生命周期" desc:"轮询首次找不到会话的时刻" kind:"epoch"`
+	// EndAt is the unix-seconds timestamp when the session entered an
+	// expiring terminal state (stopped / sick / remind_failed); 0 means not
+	// terminal. Terminal nodes are exempt from reminders and are removed
+	// after the stop grace period unless new activity revives them.
+	EndAt int64 `json:"endAt" group:"生命周期" desc:"终结时刻（stopped/sick/remind_failed）" kind:"epoch"`
 	// Frozen marks a parent whose own clock is suspended: it has at least one
 	// child still in Normal state (working or recently active). Frozen
-	// parents are exempt from lastActivityAgo accumulation and reminder
+	// parents are exempt from quiet-clock accumulation and reminder
 	// evaluation; their children are processed normally. Recomputed by the
 	// poller each cycle. Serialised so every field reaches the sheet page.
 	Frozen bool `json:"frozen" group:"生命周期" desc:"有运行中子会话时父节点被冻结" kind:"bool"`
-	// LastQueryStatus is the outcome of the most recent poll ("ok", "error", ...).
-	LastQueryStatus string `json:"lastQueryStatus" group:"轮询检测" desc:"最近一次轮询结果（ok/error/not_found/archived）" kind:"text"`
 	// NotFoundStreak is the number of consecutive poll cycles that returned
 	// not_found / no-session. Resets to 0 on any successful poll. Used to
 	// debounce a single bad query before declaring a session deleted.
@@ -333,7 +292,6 @@ func (s *Sheet) SetLastActivityAt(id string, ts int64) bool {
 		return false
 	}
 	n.LastValidAt = ts
-	n.LastActivityAgo = ageOf(&Node{State: StateWorking, LastValidAt: ts}, s.nowFn())
 	return true
 }
 
@@ -372,15 +330,14 @@ func (s *Sheet) quietFor(id string) int {
 }
 
 // Snapshot returns a deep clone of the forest, safe for the TUI to render
-// concurrently with sheet mutation. LastActivityAgo is recomputed from the
-// wall clock at snapshot time.
+// concurrently with sheet mutation. Idle age is derived by readers from
+// LastValidAt and their own wall clock; it is never stored on the node.
 func (s *Sheet) Snapshot() []*Node {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	now := s.nowFn()
 	out := make([]*Node, 0, len(s.roots))
 	for _, r := range s.roots {
-		out = append(out, cloneNode(r, nil, now))
+		out = append(out, cloneNode(r, nil))
 	}
 	return out
 }
@@ -391,10 +348,9 @@ func (s *Sheet) Snapshot() []*Node {
 func (s *Sheet) SnapshotForAgent(agent string) []*Node {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	now := s.nowFn()
 	out := make([]*Node, 0, len(s.roots))
 	for _, r := range s.roots {
-		c := cloneNodeForAgent(r, nil, now, agent)
+		c := cloneNodeForAgent(r, nil, agent)
 		if c != nil {
 			out = append(out, c)
 		}
@@ -404,16 +360,15 @@ func (s *Sheet) SnapshotForAgent(agent string) []*Node {
 
 // cloneNodeForAgent deep-copies n's subtree keeping only nodes owned by the
 // given agent; a subtree with no matching nodes yields nil. Caller holds s.mu.
-func cloneNodeForAgent(n *Node, parent *Node, now int64, agent string) *Node {
+func cloneNodeForAgent(n *Node, parent *Node, agent string) *Node {
 	if n == nil {
 		return nil
 	}
 	c := *n
 	c.Parent = parent
-	c.LastActivityAgo = ageOf(n, now)
 	c.Children = nil
 	for _, ch := range n.Children {
-		cc := cloneNodeForAgent(ch, &c, now, agent)
+		cc := cloneNodeForAgent(ch, &c, agent)
 		if cc != nil {
 			c.Children = append(c.Children, cc)
 		}
@@ -424,45 +379,18 @@ func cloneNodeForAgent(n *Node, parent *Node, now int64, agent string) *Node {
 	return &c
 }
 
-// cloneNode deep-copies n (and its subtree) with a refreshed idle age.
-func cloneNode(n *Node, parent *Node, now int64) *Node {
+// cloneNode deep-copies n (and its subtree).
+func cloneNode(n *Node, parent *Node) *Node {
 	if n == nil {
 		return nil
 	}
 	c := *n
 	c.Parent = parent
-	c.LastActivityAgo = ageOf(n, now)
 	c.Children = nil
 	for _, ch := range n.Children {
-		c.Children = append(c.Children, cloneNode(ch, &c, now))
+		c.Children = append(c.Children, cloneNode(ch, &c))
 	}
 	return &c
-}
-
-// ageOf returns the idle seconds of n relative to now.
-func ageOf(n *Node, now int64) int {
-	if n.State == StateSubsessionWorking {
-		return n.LastActivityAgo
-	}
-	if n.State != "" && n.State != StateWorking {
-		return 0
-	}
-	if n.LastValidAt <= 0 {
-		return n.LastActivityAgo
-	}
-	d := now - n.LastValidAt
-	if d < 0 {
-		return 0
-	}
-	// The display freezes once the session reaches its quiet threshold: the
-	// sheet shows the threshold value (not an ever-growing count) until real
-	// activity resets the clock. Whether the reminder send succeeded is a
-	// separate concern handled by the reminder queue — a failed send shows
-	// up in the activity log, not as unbounded quiet time.
-	if n.QuietSeconds > 0 && d > int64(n.QuietSeconds) {
-		return n.QuietSeconds
-	}
-	return int(d)
 }
 
 // All returns every live node in depth-first order, for bulk iteration.
@@ -476,7 +404,6 @@ func (s *Sheet) All() []*Node {
 		if n == nil {
 			return
 		}
-		n.LastActivityAgo = ageOf(n, s.nowFn())
 		out = append(out, n)
 		for _, c := range n.Children {
 			walk(c)
@@ -519,7 +446,6 @@ func (s *Sheet) RecomputeFrozen() {
 		case hasLiveDirectChild(n):
 			switch n.State {
 			case StateWorking, StateSubsessionWorking, StateStopped, StateSick, StateRemindFailed:
-				n.LastActivityAgo = ageOf(n, s.nowFn())
 				n.State = StateSubsessionWorking
 			}
 		case n.State == StateSubsessionWorking:
@@ -562,7 +488,7 @@ func (n *Node) isDead() bool {
 	if n == nil {
 		return true
 	}
-	return n.State != StateWorking || n.StoppedAt > 0 || n.SickAt > 0 || n.MissingAt > 0
+	return n.State != StateWorking || n.EndAt > 0
 }
 
 // Find returns the live node for a session ID.
@@ -573,7 +499,6 @@ func (s *Sheet) Find(id string) (*Node, bool) {
 	if !ok {
 		return nil, false
 	}
-	n.LastActivityAgo = ageOf(n, s.nowFn())
 	return n, true
 }
 
@@ -607,7 +532,6 @@ func (s *Sheet) FindWhere(hostID, agentID, sessionID string) (*Node, bool) {
 	if best == nil {
 		return nil, false
 	}
-	best.LastActivityAgo = ageOf(best, s.nowFn())
 	return best, true
 }
 
@@ -728,9 +652,7 @@ func (s *Sheet) upsertActiveLocked(agent, hostID, id string, ancestors []string,
 		// is untouched — only genuine user messages reset it.
 		if n.State == StateError || n.State == StateDeleted {
 			n.State = StateWorking
-			n.StoppedAt = 0
-			n.SickAt = 0
-			syncStatusColorLocked(n)
+			n.EndAt = 0
 		}
 		return n
 	}
@@ -749,13 +671,9 @@ func (s *Sheet) upsertActiveLocked(agent, hostID, id string, ancestors []string,
 		// must not hide it.
 		if cur.State == StateError || cur.State == StateDeleted {
 			cur.State = StateWorking
-			cur.StoppedAt = 0
-			cur.SickAt = 0
-			syncStatusColorLocked(cur)
+			cur.EndAt = 0
 		}
 		cur.LastValidAt = now
-		cur.LastActivityAgo = 0
-		cur.LastQueryStatus = StatusOK
 		// Reminder count is NOT cleared here: resetting the reminder episode
 		// is a separate action (ResetReminder) with its own trigger
 		// conditions, applied by the caller.
@@ -777,7 +695,6 @@ func (s *Sheet) ensureLocked(id string, parent *Node, now int64) *Node {
 	n := &Node{
 		SessionID:        id,
 		QuietSeconds:     s.quietFor(id),
-		LastQueryStatus:  StatusOK,
 		State:            StateWorking,
 		LastValidAt:      now,
 		ProgressAnchorAt: now, // entering the sheet starts the progress clock
@@ -789,7 +706,6 @@ func (s *Sheet) ensureLocked(id string, parent *Node, now int64) *Node {
 		s.roots = append(s.roots, n)
 	}
 	s.index[id] = n
-	syncStatusColorLocked(n)
 	return n
 }
 
@@ -814,7 +730,6 @@ func removeChild(list []*Node, target *Node) []*Node {
 	return out
 }
 
-// MarkPollResult records authoritative poll results without treating a query as activity.
 // MarkPollResult records authoritative poll results. A not_found / no-session
 // poll never alone deletes the session — both the consecutive-miss count
 // (NotFoundStreak) AND the wall-clock span of the streak (NotFoundStreakAt)
@@ -822,7 +737,7 @@ func removeChild(list []*Node, target *Node) []*Node {
 // session is moved to StateDeleted. A single bad query or a transient
 // serve blip therefore cannot delete a live session; a successful poll at
 // any time clears the streak.
-func (s *Sheet) MarkPollResult(id, status string, ok bool, nowSec int64) {
+func (s *Sheet) MarkPollResult(id string, ok bool, nowSec int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n, found := s.index[id]
@@ -830,34 +745,22 @@ func (s *Sheet) MarkPollResult(id, status string, ok bool, nowSec int64) {
 		return
 	}
 	if ok {
-		n.LastQueryStatus = status
 		n.NotFoundStreak = 0
 		n.NotFoundStreakAt = 0
 		if n.State == StateError || n.State == StateSick || n.State == StateDeleted || n.State == StateArchived {
 			n.State = StateWorking
-			n.StoppedAt = 0
-			n.SickAt = 0
-			syncStatusColorLocked(n)
+			n.EndAt = 0
 		}
-		return
-	}
-	if status != "not_found" {
-		// Other non-ok statuses (e.g. "error", "archived") only update the
-		// last query status — they do NOT change lifecycle. The state is
-		// owned by dedicated calls (MarkArchived, MarkDeleted, etc.).
-		n.LastQueryStatus = status
 		return
 	}
 	if n.NotFoundStreakAt == 0 {
 		n.NotFoundStreakAt = nowSec
 	}
 	n.NotFoundStreak++
-	n.LastQueryStatus = status
 	const missingPollsToDelete = 3
 	const missingSecondsToDelete = 3
 	if n.NotFoundStreak >= missingPollsToDelete && nowSec-n.NotFoundStreakAt >= missingSecondsToDelete {
 		n.State = StateDeleted
-		syncStatusColorLocked(n)
 	}
 }
 
@@ -868,7 +771,6 @@ func (s *Sheet) MarkPollError(id string, now int64) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok && n.State == StateWorking {
 		n.State = StateError
-		syncStatusColorLocked(n)
 	}
 }
 
@@ -883,7 +785,6 @@ func (s *Sheet) MarkDeleted(id string) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.State = StateDeleted
-		syncStatusColorLocked(n)
 	}
 }
 
@@ -896,7 +797,6 @@ func (s *Sheet) MarkArchived(id string) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.State = StateArchived
-		syncStatusColorLocked(n)
 	}
 }
 
@@ -1170,13 +1070,11 @@ func (s *Sheet) Stop(id string, now int64) {
 		now = s.nowFn()
 	}
 	if n, ok := s.index[id]; ok {
-		if n.SickAt > 0 {
-			n.StoppedAt = 0
+		if n.State == StateSick {
 			return
 		}
-		n.StoppedAt = now
+		n.EndAt = now
 		n.State = StateStopped
-		syncStatusColorLocked(n)
 	}
 }
 
@@ -1189,10 +1087,8 @@ func (s *Sheet) MarkSick(id string, now int64) {
 		now = s.nowFn()
 	}
 	if n, ok := s.index[id]; ok {
-		n.StoppedAt = 0
-		n.SickAt = now
+		n.EndAt = now
 		n.State = StateSick
-		syncStatusColorLocked(n)
 	}
 }
 
@@ -1208,10 +1104,8 @@ func (s *Sheet) MarkRemindFailed(id string, now int64) {
 		now = s.nowFn()
 	}
 	if n, ok := s.index[id]; ok {
-		n.StoppedAt = now
-		n.SickAt = 0
+		n.EndAt = now
 		n.State = StateRemindFailed
-		syncStatusColorLocked(n)
 	}
 }
 
@@ -1224,10 +1118,8 @@ func (s *Sheet) Revive(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok && (n.State == StateStopped || n.State == StateError || n.State == StateSick || n.State == StateRemindFailed) {
-		n.StoppedAt = 0
-		n.SickAt = 0
+		n.EndAt = 0
 		n.State = StateWorking
-		syncStatusColorLocked(n)
 	}
 }
 
@@ -1408,7 +1300,7 @@ func (s *Sheet) LoadInto(path string) error {
 		}
 		s.roots = append(s.roots, registerSubtreeLocked(s, n, nil))
 	}
-	// 历史数据兜底：空 State（曾被空新值写入擦掉）按终止标志推导，空颜色补上。
+	// 历史数据兜底：空 State（曾被空新值写入擦掉）按终结标志推导。
 	// 已有非空值不覆盖。旧持久化数据里的 running/subsession_running 迁移到新命名。
 	for _, n := range s.index {
 		switch n.State {
@@ -1419,34 +1311,18 @@ func (s *Sheet) LoadInto(path string) error {
 		case "subsession_running":
 			n.State = StateSubsessionWorking
 		}
-		if n.StateColor == "" {
-			syncStatusColorLocked(n)
-		}
 	}
 	return nil
 }
 
-// deriveStateFromFlags 从终止性时间戳推导缺失的 State：SickAt>0=sick，
-// StoppedAt>0=stopped，MissingAt+archived=archived，MissingAt+not_found=deleted，
-// 否则 working。
+// deriveStateFromFlags 从终结标志推导缺失的 State：有终结时刻按 stopped 兜底，
+// 否则 working。仅用于历史数据兜底（State 曾被空写入擦掉）；正常数据 State
+// 总是非空。
 func deriveStateFromFlags(n *Node) string {
-	switch {
-	case n.SickAt > 0:
-		return StateSick
-	case n.StoppedAt > 0:
+	if n.EndAt > 0 {
 		return StateStopped
-	case n.MissingAt > 0:
-		switch n.LastQueryStatus {
-		case "archived":
-			return StateArchived
-		case "not_found":
-			return StateDeleted
-		default:
-			return StateStopped
-		}
-	default:
-		return StateWorking
 	}
+	return StateWorking
 }
 
 // registerSubtreeLocked rebuilds Parent pointers and the id index for n and

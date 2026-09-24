@@ -23,7 +23,7 @@
 //	sheet.Sheet.All()                      -> []*sheet.Node
 //	sheet.Sheet.Find(id)                   -> (*sheet.Node, bool)
 //	sheet.Sheet.UpsertActive(id, parent, now int64) -> *sheet.Node
-//	sheet.Sheet.MarkPollResult(id, status string, ok bool)
+//	sheet.Sheet.MarkPollResult(id string, ok bool)
 //	sheet.Sheet.UpdateSessionName(id, name string)
 //	sheet.Sheet.Remove(id)
 //	sheet.Sheet.IncReminderedCount(id)     -> int
@@ -2035,7 +2035,9 @@ func observeActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sess
 		// session log instead of an invisible counter drop.
 		elapsed := 0
 		if node, ok := sh.Find(p.SessionID); ok && node.LastValidAt > 0 {
-			elapsed = node.LastActivityAgo
+			if d := time.Now().Unix() - node.LastValidAt; d > 0 {
+				elapsed = int(d)
+			}
 		}
 		if elapsed > 0 && decisions != nil {
 			decisions.AppendDecision(agent, p.SessionID, "activity_reset",
@@ -2180,10 +2182,10 @@ var agentFunctionsHandler = func(ws *wsserver.Server) func(http.ResponseWriter, 
 			agent = "opencode"
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"agent":             agent,
-			"abilities":         ws.AgentAbilities(agent),
-			"version":           ws.EyeVersions()[agent],
-			"connected":         ws.IsAgentConnected(agent),
+			"agent":            agent,
+			"abilities":        ws.AgentAbilities(agent),
+			"version":          ws.EyeVersions()[agent],
+			"connected":        ws.IsAgentConnected(agent),
 			"pairingSupported": eyeconnect.SupportsPairing(agent),
 		})
 	}
