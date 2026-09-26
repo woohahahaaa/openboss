@@ -221,6 +221,22 @@ func (e *Engine) deliver(n flowNode, out map[string]any, q *[]qEntry, aux map[st
 		var passAny any
 		if ed.SourceHandle == "out" || ed.SourceHandle == "" {
 			passAny = out
+		} else if route := strings.TrimPrefix(ed.SourceHandle, "out:"); route == "逐项" {
+			// 拆包分发（逐个处理节点）：把输出里的「数组」逐元素入队，
+			// 每个元素触发一次下游链。元素包 = {项, 序号, 上游原字段...}。
+			items := arrayItems(out["数组"])
+			for i, it := range items {
+				m := map[string]any{}
+				for k, v := range out {
+					m[k] = v
+				}
+				m["项"] = it
+				m["序号"] = i
+				if q != nil {
+					*q = append(*q, qEntry{nodeID: ed.Target, packet: m})
+				}
+			}
+			continue
 		} else if strings.HasPrefix(ed.SourceHandle, "out:") {
 			route := strings.TrimPrefix(ed.SourceHandle, "out:")
 			v, ok := nilSafe(out[route])
@@ -265,4 +281,21 @@ func nilSafe(v any) (any, bool) {
 		return nil, false
 	}
 	return v, true
+}
+
+// arrayItems 把任意形态的数组字段规整成 []any（nil 安全）：[]any 直接用，
+// []string 装箱，其他类型视为空数组。
+func arrayItems(v any) []any {
+	switch x := v.(type) {
+	case []any:
+		return x
+	case []string:
+		out := make([]any, 0, len(x))
+		for _, s := range x {
+			out = append(out, s)
+		}
+		return out
+	default:
+		return nil
+	}
 }

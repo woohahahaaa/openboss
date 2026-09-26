@@ -28,6 +28,8 @@ func runNode(ctx base.NodeContext) (map[string]any, error) {
 		return SessionSheet(ctx.Packet, values["匹配字段"], values["操作"], values["写入字段"], values["新值"]), nil
 	case "提取字段":
 		return 提取字段(ctx.Packet, values["字段"], values["默认值"]), nil
+	case "逐个处理":
+		return 逐个处理(ctx.Packet, values["数组字段"]), nil
 	case "调用boss工具":
 		return 调用boss工具(ctx.Packet), nil
 	case "发送提醒":

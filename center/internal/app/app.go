@@ -920,7 +920,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		switch env.Event.Type {
 		case protocol.EventUserTextInput:
 			captureHookFrame()
-			observeActive(protocol.ActivePayload{SessionID: env.SessionID, User: true, Model: model}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
+			// Ancestors 与 WS 路径同源（UserTextInputDetail.Ancestors）：
+			// 子会话事件靠它在活动表里挂到父节点，入口1 的 child 判断才有据可查。
+			observeActive(protocol.ActivePayload{SessionID: env.SessionID, User: true, Model: model, Ancestors: hookAncestors(detail)}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "user_text_input", "agent": agent, "host": hookHost, "model": model, "user": true})
 		case protocol.EventAgentToolCall:
 			captureHookFrame()
@@ -941,6 +943,34 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		case protocol.EventSessionDeleted:
 			captureHookFrame()
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "session_deleted", "agent": agent, "host": hookHost})
+		case protocol.EventSessionStop, protocol.EventSessionAbort:
+			// hook 的停止/中止与 WS OnStop/OnAbort 同语义：事件事实进画布，
+			// 由入口1 的 boss工具 路由（调用boss工具→bossDispatch）置 stopped。
+			captureHookFrame()
+			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": env.Event.Type, "agent": agent, "host": hookHost})
+		case protocol.EventBossQuiet, protocol.EventBossStop, protocol.EventBossProgress:
+			// hook 传输的 boss 工具调用与 WS OnBoss/OnBossStop/OnBossProgress
+			// 同语义：参数展开进事件包，入口1 的 boss工具 路由直连 调用boss工具。
+			captureHookFrame()
+			call := map[string]any{"sessionID": env.SessionID, "eventType": env.Event.Type, "agent": agent, "host": hookHost}
+			switch env.Event.Type {
+			case protocol.EventBossQuiet:
+				var p protocol.BossQuietDetail
+				if detail.Parse(&p) == nil && p.Minutes > 0 {
+					call["minutes"] = float64(p.Minutes)
+				}
+			case protocol.EventBossProgress:
+				var p protocol.BossProgressDetail
+				if detail.Parse(&p) == nil {
+					if p.ProgressPercent != nil {
+						call["progressPercent"] = float64(*p.ProgressPercent)
+					}
+					if p.RemainingSeconds != nil {
+						call["remainingSeconds"] = float64(*p.RemainingSeconds)
+					}
+				}
+			}
+			runCanvas(call)
 		default:
 			// Unknown lifecycle event: accept and ignore so eye scripts
 			// never block on a 4xx from a newly added hook event.
@@ -1968,6 +1998,24 @@ func restoreReminderFromStore(sh *sheet.Sheet, rs *reminderstate.Store) func(id 
 		}
 		sh.RestoreReminder(id, lastAt, count)
 	}
+}
+
+// hookAncestors 从 hook 事件 detail 里取子会话祖先链（UserTextInputDetail
+// 的 ancestors 字段）；缺失时回退 parentID 单元素链，均为空则无祖先。
+func hookAncestors(d protocol.Detail) []string {
+	var out []string
+	if raw, ok := d["ancestors"]; ok {
+		var list []string
+		if json.Unmarshal(raw, &list) == nil {
+			out = list
+		}
+	}
+	if len(out) == 0 {
+		if p := d.Str("parentID"); p != "" {
+			out = []string{p}
+		}
+	}
+	return out
 }
 
 // hookDebugType maps a hook-delivered unified event type to its unified

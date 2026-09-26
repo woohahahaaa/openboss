@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>入口 1 · EYE 活动：事件处理路径图（草案）</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f6f7f9; color: #1f2328; padding: 40px 24px; }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 22px; margin-bottom: 6px; }
+  .sub { color: #6b7280; font-size: 13px; margin-bottom: 24px; line-height: 1.6; }
+  .box { background: #fff; border: 1.5px solid #d0d7de; border-radius: 10px; padding: 12px 16px; font-size: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.04); line-height: 1.5; }
+  .box small { display: block; font-size: 12px; color: #57606a; margin-top: 2px; }
+  .start { background: #1f6feb; border-color: #1f6feb; color: #fff; font-weight: 600; display: inline-block; padding: 10px 26px; }
+  .decision { border-color: #f0930b; background: #fff8e6; font-weight: 600; }
+  .do { border-color: #2da44e; background: #e4f7ea; }
+  .subwork { border-color: #8250df; background: #f4ebff; }
+  .noop { border-color: #9aa4b2; background: #eef1f4; color: #57606a; }
+  .boss { border-color: #bf3989; background: #ffe4f1; }
+  .lane-title { font-size: 13px; color: #374151; font-weight: 700; margin-bottom: 10px; padding: 8px 10px; background: #eaeef2; border-radius: 8px; line-height: 1.5; }
+  .arrow { text-align: center; color: #6b7280; font-size: 13px; padding: 5px 0; }
+  .grid { display: grid; grid-template-columns: 1.35fr 1fr 0.75fr; gap: 18px; margin-top: 16px; align-items: start; }
+  .center { text-align: center; }
+  .branch { display: flex; gap: 10px; margin-top: 4px; }
+  .bcell { flex: 1; min-width: 0; }
+  .tag { font-size: 12px; font-weight: 700; text-align: center; padding: 1px 0; }
+  .yes { color: #2da44e; }
+  .no { color: #cf222e; }
+  .note { margin-top: 26px; background: #fff; border: 1.5px dashed #d0d7de; border-radius: 10px; padding: 14px 18px; font-size: 13px; color: #57606a; line-height: 1.9; }
+  .note b { color: #1f2328; }
+  .legend { margin-top: 14px; font-size: 12px; color: #6b7280; }
+  .legend span { display: inline-block; margin-right: 14px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>入口 1 · EYE 活动：事件处理路径图（草案）</h1>
+  <div class="sub">收到 EYE 的一个事件 → 第一步先分类 → 按类别走不同的路。<br>
+  <span class="dot" style="background:#f0930b"></span>黄色 = 判断（是/否分叉）　
+  <span class="dot" style="background:#2da44e"></span>绿色 = 改成 working　
+  <span class="dot" style="background:#8250df"></span>紫色 = 改成 subsession working　
+  <span class="dot" style="background:#eef1f4;border:1px solid #9aa4b2"></span>灰色 = 不动　
+  <span class="dot" style="background:#ffe4f1"></span>粉色 = boss 工具</div>
+
+  <div class="center">
+    <div class="box start">EYE 发来一个事件</div>
+    <div class="arrow">↓</div>
+    <div class="box decision">第一步：事件分类（五类）</div>
+  </div>
+
+  <div class="grid">
+    <!-- 主流程：①②④ -->
+    <div>
+      <div class="lane-title">① 用户输入文字　② 用户调用非 boss 工具<br>④ Agent 调用非 boss 工具　（+ ③ 检查通过后也汇入这里）</div>
+      <div class="box">去 Session Sheet 查这条会话</div>
+      <div class="arrow">↓</div>
+      <div class="box decision">它有 child session 吗？</div>
+      <div class="branch">
+        <div class="bcell">
+          <div class="tag yes">是</div>
+          <div class="box decision">child 里至少有一个<br>在干活吗？<small>（working / subsession working）</small></div>
+          <div class="branch">
+            <div class="bcell">
+              <div class="tag yes">是</div>
+              <div class="box subwork">状态改成<br>subsession working</div>
+            </div>
+            <div class="bcell">
+              <div class="tag no">否</div>
+              <div class="box do">状态改成 working</div>
+            </div>
+          </div>
+        </div>
+        <div class="bcell">
+          <div class="tag no">否</div>
+          <div class="box do">状态改成 working<small>计时器、提醒计数等相关字段跟着一起变（具体搭图时定）</small></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ③ Agent 输出文字 -->
+    <div>
+      <div class="lane-title">③ Agent 输出文字</div>
+      <div class="box">先去 Session Sheet<br>查当前这条会话的状态</div>
+      <div class="arrow">↓</div>
+      <div class="box decision">当前状态是 stopped 吗？</div>
+      <div class="branch">
+        <div class="bcell">
+          <div class="tag yes">是</div>
+          <div class="box noop">不做任何改变<small>保持 stopped，Agent 自己说话不算活跃</small></div>
+        </div>
+        <div class="bcell">
+          <div class="tag no">否</div>
+          <div class="box do">汇入左边主流程<small>跟 ①②④ 一样：查 child → 改状态</small></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ⑤ boss 工具 -->
+    <div>
+      <div class="lane-title">⑤ 调用 boss 工具</div>
+      <div class="box boss">直接连到<br>「执行 boss 工具」节点<small>原「调用boss工具」改名</small></div>
+      <div class="arrow">↓</div>
+      <div class="box">boss 工具执行<small>不查表、不改状态</small></div>
+    </div>
+  </div>
+
+  <div class="note">
+    <b>我拿不准、需要你确认的两点：</b><br>
+    1. 第②类（用户调用非 boss 工具）你没单独说怎么处理，我按「跟第①类同路」画的（都算活跃）。如果该忽略它，说一声。<br>
+    2. 第③类过了 stopped 检查后，我按你说的「跟其他一样」，让它汇入主流程（包含 child session 判断）。<br>
+    <b>字段说明：</b>「相关字段跟着变」= 重新计时、提醒过的次数清零这一类，具体改哪几列搭节点时我再抠，这张图只画关键逻辑。
+  </div>
+</div>
+</body>
+</html>

@@ -78,9 +78,11 @@ func condMatched(数据 map[string]any, c condItem) (matched, ok bool) {
 	judge := jsonField(数据, field)
 	switch c.Op {
 	case "为空":
-		return strings.TrimSpace(judge) == "", true
+		// 按原始值判断（数组/对象等非字符串字段也能判）：nil、空串、空
+		// 数组、空 map 都算空，其余非空。
+		return isEmptyValue(rawField(数据, field)), true
 	case "非空":
-		return strings.TrimSpace(judge) != "", true
+		return !isEmptyValue(rawField(数据, field)), true
 	}
 	rhs := strings.TrimSpace(c.Value)
 	if rhs == "" {
@@ -206,6 +208,49 @@ func jsonField(m map[string]any, key string) string {
 		cur = next
 	}
 	return ""
+}
+
+// rawField 从 map 里按 key 取原始值（不做字符串化），支持点路径。
+func rawField(m map[string]any, key string) any {
+	if m == nil || key == "" {
+		return nil
+	}
+	parts := strings.Split(key, ".")
+	var cur any = m
+	for i, p := range parts {
+		cm, ok := cur.(map[string]any)
+		if !ok {
+			return nil
+		}
+		v, ok := cm[p]
+		if !ok {
+			return nil
+		}
+		if i == len(parts)-1 {
+			return v
+		}
+		cur = v
+	}
+	return nil
+}
+
+// isEmptyValue 判断任意形态的字段值是否为「空」：nil、空串、空白串、空
+// 数组、空 map；其他类型（含 0/false）非空。
+func isEmptyValue(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case string:
+		return strings.TrimSpace(x) == ""
+	case []any:
+		return len(x) == 0
+	case []string:
+		return len(x) == 0
+	case map[string]any:
+		return len(x) == 0
+	default:
+		return false
+	}
 }
 
 func toStr(v any) string {

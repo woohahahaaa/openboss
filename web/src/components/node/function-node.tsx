@@ -62,6 +62,17 @@ function loadRemindTemplates(): Promise<RemindTemplates | null> {
 const handleCls =
     '!size-3 !rounded-full !border-2 !border-primary !bg-card transition-transform hover:!scale-125 hover:!bg-primary nodrag';
 
+/** 无 @out 声明节点的输出行显示名：中文、按节点语义命名。handle 仍是整包
+ *  `out` 口，仅改显示文字，不影响引擎路由（引擎按整包转发）。 */
+const OUTPUT_LABELS: Record<string, string> = {
+    EYE活动: '活动事件',
+    定时器: '触发',
+    常量: '常量值',
+    提取字段: '提取结果',
+    调用boss工具: '执行结果',
+    发送提醒: '发送结果',
+};
+
 function PortHandle({ type, id }: { type: 'target' | 'source'; id: string }) {
     const isIn = type === 'target';
     return (
@@ -428,6 +439,12 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         >
                             ＋ 添加规则
                         </button>
+                        {/* 「其他」出口：全部规则未命中时整包走这里（引擎 out:其他）。 */}
+                        <div className="relative mx-2 mb-1.5 flex items-center gap-1.5 rounded-md border border-dashed border-border bg-card py-0.5 pl-2 pr-3 text-[10.5px] text-muted-foreground">
+                            <span className="min-w-0 truncate font-mono">其他</span>
+                            <span className="shrink-0 text-[9.5px] text-muted-foreground/60">全部未命中</span>
+                            <PortHandle type="source" id="out:其他" />
+                        </div>
                         {editingRule !== null && condRules[editingRule] && (
                             <CondRuleDialog
                                 rule={condRules[editingRule]}
@@ -636,7 +653,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                 onChange={(e) => data.onConfigChange('提醒文案', e.target.value)}
                                 rows={4}
                                 placeholder={remindTextDefault || '提醒正文'}
-                                className="mx-2 mt-1.5 block w-[calc(100%-16px)] overflow-y-auto rounded-md border border-input bg-transparent px-2 py-1 text-[11px] leading-snug outline-none nodrag"
+                                className="mx-2 mt-1.5 block w-[calc(100%-16px)] overflow-y-auto rounded-md border border-input bg-transparent px-2 py-1 text-[11px] leading-snug outline-none nodrag nowheel"
                             />
                         ) : (
                             <textarea
@@ -648,7 +665,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                         : (remindTemplates?.progress ?? '')
                                 }
                                 placeholder="读取设置页文案失败，发送时用内置默认文案"
-                                className="mx-2 mt-1.5 block w-[calc(100%-16px)] cursor-default overflow-y-auto rounded-md border border-input bg-transparent px-2 py-1 text-[11px] leading-snug text-muted-foreground outline-none nodrag"
+                                className="mx-2 mt-1.5 block w-[calc(100%-16px)] cursor-default overflow-y-auto rounded-md border border-input bg-transparent px-2 py-1 text-[11px] leading-snug text-muted-foreground outline-none nodrag nowheel"
                             />
                         )}
                         <div className="px-3 pt-1 text-[10px] text-muted-foreground/50">
@@ -717,19 +734,21 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         ) : sheetMode === 'write' ? (
                             <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                 <PortHandle type="source" id="out" />
-                                <span className="min-w-0 truncate font-mono" title="写入成功与否">写入成功与否</span>
-                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">success / fail</span>
+                                <span className="min-w-0 truncate font-mono" title="整包记录（含写入字段与新值）">整包记录</span>
+                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">写入结果</span>
                             </div>
                         ) : sheetMode === 'delete' ? (
                             <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                 <PortHandle type="source" id="out" />
-                                <span className="min-w-0 truncate font-mono" title="删除是否命中并执行">删除成功与否</span>
-                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">success / fail</span>
+                                <span className="min-w-0 truncate font-mono" title="动作 / sessionID / 成功 / 详情">执行详情</span>
+                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">删除结果</span>
                             </div>
                         ) : (
                             <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                 <PortHandle type="source" id="out" />
-                                <span className="min-w-0 truncate font-mono" title="result">result</span>
+                                <span className="min-w-0 truncate font-mono" title="result">
+                                    {OUTPUT_LABELS[node.name] ?? 'result'}
+                                </span>
                                 <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{node.returnType}</span>
                             </div>
                         )}

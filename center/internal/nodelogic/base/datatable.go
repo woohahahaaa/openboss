@@ -264,6 +264,28 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 	if n.EndAt > 0 {
 		out["终态已过秒"] = nowUnix - n.EndAt
 	}
+	// 衍生字段：子会话 ID 数组（直接孩子）。活树指针是运行时事实源
+	// （ensureLocked/detach 维护），ChildSessionID 只在持久化/快照时回填，
+	// 运行中新建的关系上它还是空的——所以优先从 Children 派生，持久化
+	// 字段兜底。分号串转数组，供「逐个处理」节点遍历；空 = 无子会话。
+	var ids []string
+	for _, c := range n.Children {
+		if c != nil && c.SessionID != "" {
+			ids = append(ids, c.SessionID)
+		}
+	}
+	if len(ids) == 0 && n.ChildSessionID != "" {
+		for _, p := range strings.Split(n.ChildSessionID, ";") {
+			if p = strings.TrimSpace(p); p != "" {
+				ids = append(ids, p)
+			}
+		}
+	}
+	if ids == nil {
+		out["childSessionIDs"] = []string{}
+	} else {
+		out["childSessionIDs"] = ids
+	}
 	return out
 }
 

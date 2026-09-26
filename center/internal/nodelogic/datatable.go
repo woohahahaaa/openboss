@@ -14,7 +14,7 @@ import (
 // - @in 数据：上游整包 JSON（含匹配字段对应的键）
 //   - @config 操作=读取：读取=只读查询 / 写入=按「写入字段」逐列改写 / 删除=按定位条件删整条记录（未命中跳过）
 //     @options 操作=读取|写入|删除
-//   - @config 匹配字段=sessionID;agent;host：定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法），空 = 通配
+//   - @config 匹配字段=sessionID;agent;host：定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法；其他字段按「记录 sessionID == 包内该字段值」定位，支持点路径，如 项 / 上游.sessionID），空 = 通配
 //   - @config 写入字段=：要改写的字段，分号可写多列；留空 = 只读查询
 //     @options 写入字段=State|StateColor|LastValidAt|EndAt|ReminderedCount|LastRemindedAt|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressAnchorAt|ProgressSkipped|ProgressPaused
 //   - @config 新值=：写入后的值，与写入字段按位置成对；now = 当前时间；留空 = 不写该字段
@@ -57,14 +57,18 @@ func SessionSheet(数据 map[string]any, 匹配字段 string, 操作 string, 写
 	}
 	// 输出 = 真实记录快照（大写驼峰字段名，与画布配置/条件分流判断字段一致），
 	// 下游节点按字段名直接取值；不存在时字段值为零值，由条件分流走"其他"。
-	out := map[string]any{
-		"sessionID":  sessionID,
-		"State":      state,
-		"StateColor": color,
-		"写入字段":       写入字段,
-		"新值":         新值,
-		"记录":         record,
+	// 上游整包字段铺底保留（如逐项链里的 项 / 上游 / 事件字段）：节点自身键
+	// （sessionID/State/…）以本次读写结果为准覆盖，其余上游字段原样透传。
+	out := map[string]any{}
+	for k, v := range 数据 {
+		out[k] = v
 	}
+	out["sessionID"] = sessionID
+	out["State"] = state
+	out["StateColor"] = color
+	out["写入字段"] = 写入字段
+	out["新值"] = 新值
+	out["记录"] = record
 	for k, v := range record {
 		if _, dup := out[k]; !dup {
 			out[k] = v
@@ -117,7 +121,13 @@ func locateFrom(数据 map[string]any, 匹配字段 string) (map[string]string, 
 		case "hostID", "host":
 			locate["hostID"] = keyOf("host", "hostID")
 		default:
-			// 其他字段不参与三键定位（面板只暴露 sessionID/agent/host）。
+			// 其他字段：按「记录的 sessionID == 数据包该字段的值」定位，支持
+			// 点路径（如 项 / 上游.sessionID），供逐项链等非标准主键场景；
+			// 字段缺失或为空时不参与定位（避免退化成通配）。
+			if v := jsonField(数据, f); v != "" {
+				sessionID = v
+				locate["sessionID"] = v
+			}
 		}
 	}
 	return locate, sessionID
