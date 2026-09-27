@@ -65,14 +65,13 @@ const handleCls =
 /** 无 @out 声明节点的输出行显示名：中文、按节点语义命名。handle 仍是整包
  *  `out` 口，仅改显示文字，不影响引擎路由（引擎按整包转发）。 */
 const OUTPUT_LABELS: Record<string, string> = {
-    EYE活动: '活动事件',
-    定时器: '触发',
-    常量: '常量值',
-    提取字段: '提取结果',
-    调用boss工具: '执行结果',
-    '执行 boss 工具': '执行结果',
-    延迟执行: '延迟放行',
-    发送提醒: '发送结果',
+    EyeEvent: '活动事件',
+    Timer: '触发',
+    Constant: '常量值',
+    Extract: '提取结果',
+    BossTool: '执行结果',
+    Delay: '延迟放行',
+    SendReminder: '发送结果',
 };
 
 function PortHandle({ type, id }: { type: 'target' | 'source'; id: string }) {
@@ -211,54 +210,59 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     const configs = (node.params ?? []).filter(isConfig);
     // 条件判断：规则区自己渲染（规则方块 = 规则名 + 条件行 + 出口），配置区
     // 不再出现「规则」这一行。
-    const isCond = node.name === '条件判断';
+    const isCond = node.name === 'Condition';
     // 发送提醒：提醒来源三态切换（监工提示语 / 进度汇报提示语 / 手动输入），
     // 配置区不再出现「提醒来源」「提醒文案」两行（各自由专属控件渲染）。
-    const isRemind = node.name === '发送提醒';    const visibleConfigs = isCond
-        ? configs.filter((p) => p.name !== '规则')
+    const isRemind = node.name === 'SendReminder';    const visibleConfigs = isCond
+        ? configs.filter((p) => p.name !== 'rules')
         : isRemind
-          ? configs.filter((p) => p.name !== '提醒来源' && p.name !== '提醒文案')
+          ? configs.filter((p) => p.name !== 'remindSource' && p.name !== 'remindText')
           : configs;
-    const condRules = useMemo(() => (isCond ? parseCondRules(data.values?.['规则']) : []), [isCond, data.values]);
+    const condRules = useMemo(() => (isCond ? parseCondRules(data.values?.['rules']) : []), [isCond, data.values]);
     const [editingRule, setEditingRule] = useState<number | null>(null);
     /** 单条规则改完写回整串规则（出口名 / 外接口跟着刷新）。 */
     const saveCondRule = (i: number, r: CondRule) => {
-        data.onConfigChange('规则', serializeCondRules(condRules.map((x, j) => (j === i ? r : x))));
+        data.onConfigChange('rules', serializeCondRules(condRules.map((x, j) => (j === i ? r : x))));
     };
     const addCondRule = () => {
         const used = new Set(condRules.map((r) => r.name));
         let n = condRules.length + 1;
         while (used.has(`规则 ${n}`)) n += 1;
-        data.onConfigChange('规则', serializeCondRules([...condRules, { name: `规则 ${n}`, match: 'all', conds: [] }]));
+        data.onConfigChange('rules', serializeCondRules([...condRules, { name: `rule${n}`, match: 'all', conds: [] }]));
     };
     // Session Sheet：显式 读取/写入/删除 模式。旧数据无「操作」键时按
     // 「写入字段是否为空」推断（删除模式必须显式选中）。
     const isSheet = node.name === 'Session Sheet';
-    const sheetOp = (data.values?.['操作'] ?? '').trim();
+    const sheetOp = (data.values?.['op'] ?? '').trim();
     const sheetMode: 'read' | 'write' | 'delete' | null =
         isSheet
             ? (data.sheetMode ??
-                (sheetOp === '删除'
+                (sheetOp === 'delete'
                     ? 'delete'
-                    : sheetOp === '写入'
+                    : sheetOp === 'write'
                       ? 'write'
-                      : sheetOp === '读取'
+                      : sheetOp === 'read'
                         ? 'read'
-                        : (data.values?.['读取字段'] ?? '').trim()
+                        : (data.values?.['readFields'] ?? '').trim()
                           ? 'read'
-                          : (data.values?.['写入字段'] ?? '').trim()
+                          : (data.values?.['writeFields'] ?? '').trim()
                             ? 'write'
                             : 'read'))
             : null;
     // 读取的输出模式：命中第一条（逐列读值，旧行为）/ 命中所有（筛出一批，数组输出）。
     const sheetReadAll =
-        (data.values?.['输出模式'] ?? '').trim() === '命中所有' || sheetOp === '命中所有';
+        (data.values?.['outputMode'] ?? '').trim() === 'all' || sheetOp === 'all';
     // 发送提醒：来源三态，按钮用与设置页一致的全名。旧存档无「提醒来源」键
     // → 手动输入（引擎同规则，空值沿用手填的提醒文案）。模块值与设置页文案
     // 同名，引擎按名渲染模板。
-    const remindSources = ['监工提示语', '进度汇报提示语', '手动输入'] as const;
-    const remindMode = remindSources.find((s) => s === (data.values?.['提醒来源'] ?? '').trim()) ?? '手动输入';
-    const remindTextDefault = configs.find((p) => p.name === '提醒文案')?.defaultText ?? '';
+    const remindSources = ['supervisor', 'progress', 'manual'] as const;
+    const REMIND_LABELS: Record<string, string> = {
+        supervisor: '监工提示语',
+        progress: '进度汇报提示语',
+        manual: '手动输入',
+    };
+    const remindMode = remindSources.find((s) => s === (data.values?.['remindSource'] ?? '').trim()) ?? 'manual';
+    const remindTextDefault = configs.find((p) => p.name === 'remindText')?.defaultText ?? '';
     // 预览用的两份全局提醒文案（与设置页同源）：多实例共享一次请求。
     const [remindTemplates, setRemindTemplates] = useState(remindTemplatesCache);
     useEffect(() => {
@@ -279,23 +283,23 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
         // 读模式：字段行源为「读取字段」；写模式：字段行源为「写入字段」。
         // 切换模式只改 UI 展示与读写目标键，字段行原样保留。
         if (sheetMode === 'read') {
-            const fields = parseFieldList(data.values?.['读取字段']);
+            const fields = parseFieldList(data.values?.['readFields']);
             return fields.map((field) => ({ field, value: '' }));
         }
-        const fields = parseFieldList(data.values?.['写入字段']);
-        const values = (data.values?.['新值'] ?? '').split(';').map((s) => s.trim());
+        const fields = parseFieldList(data.values?.['writeFields']);
+        const values = (data.values?.['newValues'] ?? '').split(';').map((s) => s.trim());
         return fields.map((field, i) => ({ field, value: values[i] ?? '' }));
     }, [isSheet, sheetMode, data.values]);
     // 字段名候选：来自后端 @options 声明的可写字段（写入字段 param 的 enum）。
     const sheetFieldOptions =
-        configs.find((p) => p.name === '写入字段')?.enum ?? [];
+        configs.find((p) => p.name === 'writeFields')?.enum ?? [];
     // 行编辑（写模式回写 写入字段/新值，读模式回写 读取字段）。
     const persistSheetRows = (rows: Array<{ field: string; value: string }>) => {
         if (sheetMode === 'read') {
-            data.onConfigChange('读取字段', rows.map((r) => r.field).join(';'));
+            data.onConfigChange('readFields', rows.map((r) => r.field).join(';'));
         } else {
-            data.onConfigChange('写入字段', rows.map((r) => r.field).join(';'));
-            data.onConfigChange('新值', rows.map((r) => r.value).join(';'));
+            data.onConfigChange('writeFields', rows.map((r) => r.field).join(';'));
+            data.onConfigChange('newValues', rows.map((r) => r.value).join(';'));
         }
     };
     const updateSheetRow = (i: number, patch: { field?: string; value?: string }) => {
@@ -318,10 +322,10 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     const normalizeFilterKey = (k: string) => (k === 'agentID' ? 'agent' : k === 'hostID' ? 'host' : k);
     const filterRows = useMemo(() => {
         if (!isSheet) return [];
-        return parseFieldList(data.values?.['匹配字段']).map((key) => ({ key: normalizeFilterKey(key) }));
+        return parseFieldList(data.values?.['matchFields']).map((key) => ({ key: normalizeFilterKey(key) }));
     }, [isSheet, data.values]);
     const persistFilterRows = (rows: Array<{ key: string }>) => {
-        data.onConfigChange('匹配字段', rows.map((r) => normalizeFilterKey(r.key)).join(';'));
+        data.onConfigChange('matchFields', rows.map((r) => normalizeFilterKey(r.key)).join(';'));
     };
     const addFilterRow = () => {
         // 新增行预选最靠近的定位键，保证行数只增不减必有键可选。
@@ -339,17 +343,17 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     const switchSheetMode = (m: 'read' | 'write' | 'delete') => {
         if (m === sheetMode) return;
         if (sheetMode === 'read' && m === 'write') {
-            data.onConfigChange('写入字段', sheetRows.map((r) => r.field).join(';'));
-            data.onConfigChange('新值', sheetRows.map((r) => r.value || '').join(';'));
+            data.onConfigChange('writeFields', sheetRows.map((r) => r.field).join(';'));
+            data.onConfigChange('newValues', sheetRows.map((r) => r.value || '').join(';'));
         } else if (sheetMode === 'write' && m === 'read') {
-            data.onConfigChange('读取字段', sheetRows.map((r) => r.field).join(';'));
+            data.onConfigChange('readFields', sheetRows.map((r) => r.field).join(';'));
         }
-        data.onConfigChange('操作', m === 'read' ? '读取' : m === 'write' ? '写入' : '删除');
+        data.onConfigChange('op', m);
         data.onSetSheetMode?.(m);
     };
     // 读取输出模式切换：命中第一条 ↔ 命中所有（只写「输出模式」键，引擎按它分流）。
     const switchReadOutput = (all: boolean) => {
-        data.onConfigChange('输出模式', all ? '命中所有' : '命中第一条');
+        data.onConfigChange('outputMode', all ? 'all' : 'first');
     };
 // StateColor 不做特殊预览：它就是表里的普通字段（写入字段/读取字段的一行），
     // 与 State、LastRemindedAt 等同等待遇，需要时作为「StateColor」字段读写即可。
@@ -448,11 +452,11 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         >
                             ＋ 添加规则
                         </button>
-                        {/* 「其他」出口：全部规则未命中时整包走这里（引擎 out:其他）。 */}
+                        {/* 「其他」出口：全部规则未命中时整包走这里（引擎 out:other）。 */}
                         <div className="relative mx-2 mb-1.5 flex items-center gap-1.5 rounded-md border border-dashed border-border bg-card py-0.5 pl-2 pr-3 text-[10.5px] text-muted-foreground">
                             <span className="min-w-0 truncate font-mono">其他</span>
                             <span className="shrink-0 text-[9.5px] text-muted-foreground/60">全部未命中</span>
-                            <PortHandle type="source" id="out:其他" />
+                            <PortHandle type="source" id="out:other" />
                         </div>
                         {editingRule !== null && condRules[editingRule] && (
                             <CondRuleDialog
@@ -585,8 +589,8 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
             <>
                 <div className="flex items-center gap-1.5 px-2 py-px text-xs">
                     <select
-                        value={data.values?.['筛选字段'] ?? 'State'}
-                        onChange={(e) => data.onConfigChange('筛选字段', e.target.value)}
+                        value={data.values?.['filterField'] ?? 'State'}
+                        onChange={(e) => data.onConfigChange('filterField', e.target.value)}
                         className="h-6 min-w-0 flex-1 rounded border border-input bg-transparent px-1 font-mono text-[10px] outline-none nodrag"
                     >
                         {sheetFieldOptions.map((opt) => (
@@ -598,14 +602,14 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                     <span className="shrink-0 text-muted-foreground/60">中任一值</span>
                 </div>
                 <div className="relative flex items-center gap-1.5 px-2 py-px text-xs">
-                    <PortHandle type="target" id="in:筛选值" />
+                    <PortHandle type="target" id="in:filterValues" />
                     <span className="w-12 shrink-0 truncate font-mono text-[10px] text-muted-foreground" title="连常量节点给出筛选值（分号多选）">筛选值</span>
                     <Input
                         className="h-6 min-w-0 flex-1 text-[10px] nodrag"
                         type="text"
                         placeholder="如 working;subsession_working（或左侧连常量节点）"
-                        value={data.values?.['筛选值'] ?? ''}
-                        onChange={(e) => data.onConfigChange('筛选值', e.target.value)}
+                        value={data.values?.['filterValues'] ?? ''}
+                        onChange={(e) => data.onConfigChange('filterValues', e.target.value)}
                     />
                 </div>
                 <div className="px-3 pt-1 text-[10px] text-muted-foreground/70">
@@ -703,7 +707,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                     <button
                                         key={s}
                                         type="button"
-                                        onClick={() => data.onConfigChange('提醒来源', s)}
+                                        onClick={() => data.onConfigChange('remindSource', s)}
                                         className={cn(
                                             'px-2 py-0.5 font-mono transition-colors nodrag',
                                             remindMode === s
@@ -711,15 +715,15 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                                 : 'text-muted-foreground hover:bg-muted',
                                         )}
                                     >
-                                        {s}
+                                        {REMIND_LABELS[s] ?? s}
                                     </button>
                                 ))}
                             </div>
                         </div>
-                        {remindMode === '手动输入' ? (
+                        {remindMode === 'manual' ? (
                             <textarea
-                                value={data.values?.['提醒文案'] ?? remindTextDefault}
-                                onChange={(e) => data.onConfigChange('提醒文案', e.target.value)}
+                                value={data.values?.['remindText'] ?? remindTextDefault}
+                                onChange={(e) => data.onConfigChange('remindText', e.target.value)}
                                 rows={4}
                                 placeholder={remindTextDefault || '提醒正文'}
                                 className="mx-2 mt-1.5 block w-[calc(100%-16px)] overflow-y-auto rounded-md border border-input bg-transparent px-2 py-1 text-[11px] leading-snug outline-none nodrag nowheel"
@@ -729,7 +733,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                 readOnly
                                 rows={4}
                                 value={
-                                    remindMode === '监工提示语'
+                                    remindMode === 'supervisor'
                                         ? (remindTemplates?.monitor ?? '')
                                         : (remindTemplates?.progress ?? '')
                                 }
@@ -738,7 +742,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                             />
                         )}
                         <div className="px-3 pt-1 text-[10px] text-muted-foreground/50">
-                            {remindMode === '手动输入'
+                            {remindMode === 'manual'
                                 ? '按上面填写的正文原样发送。'
                                 : '发送设置页配置的同名文案，发送时按会话渲染变量。'}
                         </div>

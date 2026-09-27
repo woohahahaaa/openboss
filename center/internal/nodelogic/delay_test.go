@@ -9,7 +9,7 @@ import (
 
 // Test延迟执行PacketsWithMarker 输出透传上游字段并带延迟标记。
 func Test延迟执行PacketsWithMarker(t *testing.T) {
-	out := 延迟执行(map[string]any{"sessionID": "S1", "loopCount": 2}, "0.5")
+	out := Delay(map[string]any{"sessionID": "S1", "loopCount": 2}, "0.5")
 	if out["sessionID"] != "S1" || out["loopCount"] != 2 {
 		t.Fatalf("上游字段未透传: %v", out)
 	}
@@ -20,13 +20,13 @@ func Test延迟执行PacketsWithMarker(t *testing.T) {
 
 // Test延迟执行DefaultAndInvalid 延迟秒留空/非法回落默认 3。
 func Test延迟执行DefaultAndInvalid(t *testing.T) {
-	if out := 延迟执行(map[string]any{}, ""); out["delaySeconds"] != 3.0 {
+	if out := Delay(map[string]any{}, ""); out["delaySeconds"] != 3.0 {
 		t.Fatalf("留空应默认 3: %v", out["delaySeconds"])
 	}
-	if out := 延迟执行(map[string]any{}, "abc"); out["delaySeconds"] != 3.0 {
+	if out := Delay(map[string]any{}, "abc"); out["delaySeconds"] != 3.0 {
 		t.Fatalf("非法应默认 3: %v", out["delaySeconds"])
 	}
-	if out := 延迟执行(map[string]any{}, "-1"); out["delaySeconds"] != 3.0 {
+	if out := Delay(map[string]any{}, "-1"); out["delaySeconds"] != 3.0 {
 		t.Fatalf("负数应默认 3: %v", out["delaySeconds"])
 	}
 }
@@ -35,12 +35,12 @@ func Test延迟执行DefaultAndInvalid(t *testing.T) {
 func Test引擎延迟投递(t *testing.T) {
 	SetUpEngineRuntime(t)
 	flow := `{"nodes":[
-		{"id":"timer","type":"function","position":{"x":0,"y":0},"data":{"node":{"id":"timer","name":"定时器"},"values":{"周期秒":"30"}}},
-		{"id":"delay","type":"function","position":{"x":1,"y":0},"data":{"node":{"id":"delay","name":"延迟执行"},"values":{"延迟秒":"0.15"}}},
-		{"id":"sink","type":"function","position":{"x":2,"y":0},"data":{"node":{"id":"sink","name":"提取字段"},"values":{}}}
+		{"id":"timer","type":"function","position":{"x":0,"y":0},"data":{"node":{"id":"timer","name":"Timer"},"values":{"periodSeconds":"30"}}},
+		{"id":"delay","type":"function","position":{"x":1,"y":0},"data":{"node":{"id":"delay","name":"Delay"},"values":{"delaySeconds":"0.15"}}},
+		{"id":"sink","type":"function","position":{"x":2,"y":0},"data":{"node":{"id":"sink","name":"Extract"},"values":{}}}
 	],"edges":[
-		{"id":"e1","source":"timer","target":"delay","sourceHandle":"out","targetHandle":"in:数据"},
-		{"id":"e2","source":"delay","target":"sink","sourceHandle":"out","targetHandle":"in:数据"}
+		{"id":"e1","source":"timer","target":"delay","sourceHandle":"out","targetHandle":"in:data"},
+		{"id":"e2","source":"delay","target":"sink","sourceHandle":"out","targetHandle":"in:data"}
 	]}`
 	ran := make(chan time.Time, 1)
 	started := time.Now()

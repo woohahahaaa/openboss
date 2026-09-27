@@ -35,7 +35,7 @@ func TestEntry3ChainReminders(t *testing.T) {
 		sh.EnsureNodeForHost("opencode", "h1", id, nil)
 	}
 	edit := func(id, f, v string) {
-		base.EditSheet(base.SheetOption{Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id, WriteField: f, NewValue: v, Mode: "先写后读"})
+		base.EditSheet(base.SheetOption{Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id, WriteField: f, NewValue: v, Mode: "writeThenRead"})
 	}
 	mk := func(id, f, v string) { edit(id, f, v) }
 	state := func(id string) string { n, _ := sh.Find(id); return n.State }
@@ -89,22 +89,22 @@ func TestEntry3ChainReminders(t *testing.T) {
 // entry3TestFlow 入口3 链路（与部署画布同构）。
 func entry3TestFlow() string {
 	nodes := []map[string]any{
-		fnNode("t3", "定时器", 0, 0, map[string]string{"周期秒": "1"}),
+		fnNode("t3", "Timer", 0, 0, map[string]string{"periodSeconds": "1"}),
 		fnNode("rd", "Session Sheet", 1, 0, sheetRead()),
-		fnNode("exq", "提取字段", 1, 1, map[string]string{"字段": "QuietSeconds", "默认值": ""}),
-		fnNode("cevict", "条件判断", 2, 0, map[string]string{"规则": e3EvictRules()}),
-		fnNode("del", "Session Sheet", 3, 0, map[string]string{"操作": "删除", "匹配字段": "sessionID", "写入字段": "", "新值": ""}),
-		fnNode("cq", "条件判断", 2, 1, map[string]string{"规则": e3QuietRules()}),
-		fnNode("sndq", "发送提醒", 3, 1, map[string]string{"提醒来源": "监工提示语"}),
-		fnNode("cokq", "条件判断", 4, 1, map[string]string{"规则": e3OkRules()}),
-		fnNode("wq", "Session Sheet", 5, 1, sheetCfg("写入", "sessionID", "ReminderedCount;LastRemindedAt", "+1;now")),
-		fnNode("cmax", "条件判断", 6, 1, map[string]string{"规则": e3MaxRules()}),
-		fnNode("wsick", "Session Sheet", 7, 1, sheetCfg("写入", "sessionID", "State;EndAt", "sick;now")),
-		fnNode("cp", "条件判断", 2, 2, map[string]string{"规则": e3ProgRules()}),
-		fnNode("wstop", "Session Sheet", 3, 2, sheetCfg("写入", "sessionID", "State;EndAt", "stopped;now")),
-		fnNode("sndp", "发送提醒", 3, 3, map[string]string{"提醒来源": "进度汇报提示语"}),
-		fnNode("cokp", "条件判断", 4, 3, map[string]string{"规则": e3OkRules()}),
-		fnNode("wp", "Session Sheet", 5, 3, sheetCfg("写入", "sessionID", "ProgressAnchorAt", "now")),
+		fnNode("exq", "Extract", 1, 1, map[string]string{"field": "QuietSeconds", "defaultValue": ""}),
+		fnNode("cevict", "Condition", 2, 0, map[string]string{"rules": e3EvictRules()}),
+		fnNode("del", "Session Sheet", 3, 0, map[string]string{"op": "delete", "matchFields": "sessionID", "writeFields": "", "newValues": ""}),
+		fnNode("cq", "Condition", 2, 1, map[string]string{"rules": e3QuietRules()}),
+		fnNode("sndq", "SendReminder", 3, 1, map[string]string{"remindSource": "supervisor"}),
+		fnNode("cokq", "Condition", 4, 1, map[string]string{"rules": e3OkRules()}),
+		fnNode("wq", "Session Sheet", 5, 1, sheetCfg("write", "sessionID", "ReminderedCount;LastRemindedAt", "+1;now")),
+		fnNode("cmax", "Condition", 6, 1, map[string]string{"rules": e3MaxRules()}),
+		fnNode("wsick", "Session Sheet", 7, 1, sheetCfg("write", "sessionID", "State;EndAt", "sick;now")),
+		fnNode("cp", "Condition", 2, 2, map[string]string{"rules": e3ProgRules()}),
+		fnNode("wstop", "Session Sheet", 3, 2, sheetCfg("write", "sessionID", "State;EndAt", "stopped;now")),
+		fnNode("sndp", "SendReminder", 3, 3, map[string]string{"remindSource": "progress"}),
+		fnNode("cokp", "Condition", 4, 3, map[string]string{"rules": e3OkRules()}),
+		fnNode("wp", "Session Sheet", 5, 3, sheetCfg("write", "sessionID", "ProgressAnchorAt", "now")),
 	}
 	type edge struct {
 		ID           string `json:"id"`
@@ -114,44 +114,44 @@ func entry3TestFlow() string {
 		TargetHandle string `json:"targetHandle"`
 	}
 	edges := []edge{
-		{"y1", "t3", "rd", "out", "in:数据"},
-		{"y2", "rd", "exq", "out", "in:数据"},
-		{"y3", "exq", "cq", "out", "in:值:0:3"},
-		{"y4", "exq", "cq", "out", "in:值:0:5"},
-		{"y5", "rd", "cevict", "out", "in:数据"},
-		{"y6", "cevict", "del", "out:故障终态超宽限", "in:数据"},
-		{"y7", "cevict", "del", "out:停止超宽限", "in:数据"},
-		{"y8", "rd", "cq", "out", "in:数据"},
-		{"y9", "cq", "sndq", "out:安静达标", "in:数据"},
-		{"y10", "sndq", "cokq", "out", "in:数据"},
-		{"y11", "cokq", "wq", "out:成功", "in:数据"},
-		{"y12", "wq", "cmax", "out", "in:数据"},
-		{"y13", "cmax", "wsick", "out:达上限", "in:数据"},
-		{"y14", "rd", "cp", "out", "in:数据"},
-		{"y15", "cp", "wstop", "out:进度已满", "in:数据"},
-		{"y16", "cp", "sndp", "out:到间隔", "in:数据"},
-		{"y17", "sndp", "cokp", "out", "in:数据"},
-		{"y18", "cokp", "wp", "out:成功", "in:数据"},
+		{"y1", "t3", "rd", "out", "in:data"},
+		{"y2", "rd", "exq", "out", "in:data"},
+		{"y3", "exq", "cq", "out", "in:value:0:3"},
+		{"y4", "exq", "cq", "out", "in:value:0:5"},
+		{"y5", "rd", "cevict", "out", "in:data"},
+		{"y6", "cevict", "del", "out:terminalGraceExceeded", "in:data"},
+		{"y7", "cevict", "del", "out:stoppedGraceExceeded", "in:data"},
+		{"y8", "rd", "cq", "out", "in:data"},
+		{"y9", "cq", "sndq", "out:quietReached", "in:data"},
+		{"y10", "sndq", "cokq", "out", "in:data"},
+		{"y11", "cokq", "wq", "out:success", "in:data"},
+		{"y12", "wq", "cmax", "out", "in:data"},
+		{"y13", "cmax", "wsick", "out:maxReached", "in:data"},
+		{"y14", "rd", "cp", "out", "in:data"},
+		{"y15", "cp", "wstop", "out:progressFull", "in:data"},
+		{"y16", "cp", "sndp", "out:intervalDue", "in:data"},
+		{"y17", "sndp", "cokp", "out", "in:data"},
+		{"y18", "cokp", "wp", "out:success", "in:data"},
 	}
 	return flowJSON(nodes, edges)
 }
 
 func e3EvictRules() string {
-	return `[{"name":"故障终态超宽限","match":"all","conds":[{"field":"State","op":"=","value":"error;deleted;archived"},{"field":"LastActivityAgo","op":">=","value":"300"}]},{"name":"停止超宽限","match":"all","conds":[{"field":"State","op":"=","value":"stopped"},{"field":"sinceEndSec","op":">=","value":"300"}]}]`
+	return `[{"name":"terminalGraceExceeded","match":"all","conds":[{"field":"State","op":"=","value":"error;deleted;archived"},{"field":"LastActivityAgo","op":">=","value":"300"}]},{"name":"stoppedGraceExceeded","match":"all","conds":[{"field":"State","op":"=","value":"stopped"},{"field":"sinceEndSec","op":">=","value":"300"}]}]`
 }
 
 func e3QuietRules() string {
-	return `[{"name":"安静达标","match":"all","conds":[{"field":"State","op":"=","value":"working"},{"field":"Frozen","op":"=","value":"false"},{"field":"QuietSeconds","op":">","value":"0"},{"field":"LastActivityAgo","op":">=","value":""},{"field":"ReminderedCount","op":"<","value":"10"},{"field":"sinceLastRemindSec","op":">=","value":""}]}]`
+	return `[{"name":"quietReached","match":"all","conds":[{"field":"State","op":"=","value":"working"},{"field":"Frozen","op":"=","value":"false"},{"field":"QuietSeconds","op":">","value":"0"},{"field":"LastActivityAgo","op":">=","value":""},{"field":"ReminderedCount","op":"<","value":"10"},{"field":"sinceLastRemindSec","op":">=","value":""}]}]`
 }
 
 func e3OkRules() string {
-	return `[{"name":"成功","match":"all","conds":[{"field":"success","op":"=","value":"true"}]}]`
+	return `[{"name":"success","match":"all","conds":[{"field":"success","op":"=","value":"true"}]}]`
 }
 
 func e3MaxRules() string {
-	return `[{"name":"达上限","match":"all","conds":[{"field":"ReminderedCount","op":">=","value":"10"}]}]`
+	return `[{"name":"maxReached","match":"all","conds":[{"field":"ReminderedCount","op":">=","value":"10"}]}]`
 }
 
 func e3ProgRules() string {
-	return `[{"name":"进度已满","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"ProgressPercent","op":">=","value":"100"}]},{"name":"到间隔","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"sinceProgressAnchorSec","op":">=","value":"600"}]}]`
+	return `[{"name":"progressFull","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"ProgressPercent","op":">=","value":"100"}]},{"name":"intervalDue","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"sinceProgressAnchorSec","op":">=","value":"600"}]}]`
 }

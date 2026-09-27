@@ -22,24 +22,24 @@ type condRule struct {
 	Conds []condItem `json:"conds"`
 }
 
-// 条件判断：规则逐条匹配，命中即透传整包（否则走「其他」）。
-//   - @in 数据：上游 JSON（如 Session Sheet 记录）
-//   - @config 规则=：JSON 数组 [{"name":"安静达标","match":"all","conds":[{"field":"LastActivityAgo","op":">=","value":""}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != 包含 不包含 为空 非空
+// Condition：规则逐条匹配，命中即透传整包（否则走 other 出口）。
+//   - @in data：上游 JSON（如 Session Sheet 记录）
+//   - @config rules=：JSON 数组 [{"name":"quietReached","match":"all","conds":[{"field":"LastActivityAgo","op":">=","value":""}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty
 //
-// 输出 JSON：每条规则名 → 命中时整包 / 未命中 nil；matched → 命中的规则名；其他 → 全部未命中时整包
-func 条件判断(数据 map[string]any, 规则 string) map[string]any {
-	out := map[string]any{"其他": 数据, "matched": "其他"}
-	var rules []condRule
-	if err := json.Unmarshal([]byte(规则), &rules); err != nil {
+// 输出 JSON：<规则名> → 命中时整包 / 未命中 nil；matched → 命中的规则名；other → 全部未命中时整包
+func Condition(data map[string]any, rules string) map[string]any {
+	out := map[string]any{"other": data, "matched": "other"}
+	var parsed []condRule
+	if err := json.Unmarshal([]byte(rules), &parsed); err != nil {
 		return out
 	}
-	for _, r := range rules {
+	for _, r := range parsed {
 		out[r.Name] = nil
 	}
-	for _, r := range rules {
-		if ruleMatched(数据, r) {
-			out[r.Name] = 数据
-			out["其他"] = nil
+	for _, r := range parsed {
+		if ruleMatched(data, r) {
+			out[r.Name] = data
+			out["other"] = nil
 			out["matched"] = r.Name
 			break
 		}
@@ -49,11 +49,11 @@ func 条件判断(数据 map[string]any, 规则 string) map[string]any {
 
 // ruleMatched 组合规则内的各条件：match=all（默认）要求全部有效条件命中，
 // match=any 要求任一有效条件命中；没有任何可评估的条件时视为不命中。
-func ruleMatched(数据 map[string]any, r condRule) bool {
+func ruleMatched(data map[string]any, r condRule) bool {
 	all := r.Match != "any"
 	evaluated := 0
 	for _, c := range r.Conds {
-		hit, ok := condMatched(数据, c)
+		hit, ok := condMatched(data, c)
 		if !ok {
 			continue // 条件没配全（无字段 / 无值）→ 不参与组合
 		}
@@ -70,19 +70,19 @@ func ruleMatched(数据 map[string]any, r condRule) bool {
 
 // condMatched 评估单条条件；ok=false 表示该条件当前不可评估（不算命中，
 // 也不阻塞其他条件）。
-func condMatched(数据 map[string]any, c condItem) (matched, ok bool) {
+func condMatched(data map[string]any, c condItem) (matched, ok bool) {
 	field := strings.TrimSpace(c.Field)
 	if field == "" {
 		return false, false
 	}
-	judge := jsonField(数据, field)
+	judge := jsonField(data, field)
 	switch c.Op {
-	case "为空":
+	case "empty":
 		// 按原始值判断（数组/对象等非字符串字段也能判）：nil、空串、空
 		// 数组、空 map 都算空，其余非空。
-		return isEmptyValue(rawField(数据, field)), true
-	case "非空":
-		return !isEmptyValue(rawField(数据, field)), true
+		return isEmptyValue(rawField(data, field)), true
+	case "notEmpty":
+		return !isEmptyValue(rawField(data, field)), true
 	}
 	rhs := strings.TrimSpace(c.Value)
 	if rhs == "" {
@@ -98,7 +98,7 @@ func condMatched(数据 map[string]any, c condItem) (matched, ok bool) {
 
 // cmpOp 描述一条比较规则：原始值前缀 + 数值/字符串语义。
 type cmpOp struct {
-	prefix string // 原始值前缀，如 ">=" "==" "包含"
+	prefix string // 原始值前缀，如 ">=" "==" "contains"
 	kind   string // num | str | contains | notcontains | between | eq | ne
 }
 
@@ -106,9 +106,8 @@ type cmpOp struct {
 var knownOps = []cmpOp{
 	{">=", "num"}, {"<=", "num"}, {">", "num"}, {"<", "num"},
 	{"==", "eq"}, {"!=", "ne"}, {"=", "eq"},
-	{"不包含", "notcontains"}, {"包含", "contains"},
-	{"notcontains", "notcontains"}, {"contains", "contains"},
-	{"between", "between"}, {"介于", "between"},
+	{"notContains", "notcontains"}, {"contains", "contains"},
+	{"between", "between"},
 	{"!==", "ne"},
 }
 

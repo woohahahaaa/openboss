@@ -9,8 +9,8 @@ import (
 // runRemindNode 以「发送提醒」节点执行一次：values 为画布配置，返回引擎输出。
 func runRemindNode(values map[string]string) map[string]any {
 	out, err := runNode(base.NodeContext{
-		ID:     "test#发送提醒",
-		Name:   "发送提醒",
+		ID:     "test#SendReminder",
+		Name:   "SendReminder",
 		Values: values,
 		Packet: map[string]any{"sessionID": "s-1"},
 	})
@@ -34,8 +34,8 @@ func Test发送提醒ManualUsesConfiguredText(t *testing.T) {
 	})
 	defer base.SetRuntime(nil)
 
-	for _, source := range []string{"", "手动输入"} {
-		out := runRemindNode(map[string]string{"提醒来源": source, "提醒文案": "  请汇报进度  "})
+	for _, source := range []string{"", "manual"} {
+		out := runRemindNode(map[string]string{"remindSource": source, "remindText": "  请汇报进度  "})
 		if out["detail"] != "向 s-1 发送提醒：请汇报进度（成功=true）" {
 			t.Fatalf("提醒来源=%q 详情 = %v", source, out["detail"])
 		}
@@ -59,8 +59,8 @@ func Test发送提醒TemplateSourceRendersViaRuntime(t *testing.T) {
 	})
 	defer base.SetRuntime(nil)
 
-	for _, source := range []string{"监工提示语", "进度汇报提示语"} {
-		out := runRemindNode(map[string]string{"提醒来源": source, "提醒文案": "手填文案"})
+	for _, source := range []string{"supervisor", "progress"} {
+		out := runRemindNode(map[string]string{"remindSource": source, "remindText": "手填文案"})
 		want := "向 s-1 发送提醒：渲染[" + source + "@s-1]（成功=true）"
 		if out["detail"] != want {
 			t.Fatalf("提醒来源=%q 详情 = %v, want %q", source, out["detail"], want)
@@ -73,7 +73,7 @@ func Test发送提醒TemplateSourceRendersViaRuntime(t *testing.T) {
 func Test发送提醒NoRuntimeStub(t *testing.T) {
 	base.SetRuntime(nil)
 	defer base.SetRuntime(nil)
-	out := runRemindNode(map[string]string{"提醒来源": "监工提示语", "提醒文案": "hello"})
+	out := runRemindNode(map[string]string{"remindSource": "supervisor", "remindText": "hello"})
 	if out["success"] != true || out["detail"] != "向 s-1 发送提醒：hello" {
 		t.Fatalf("stub out = %+v", out)
 	}

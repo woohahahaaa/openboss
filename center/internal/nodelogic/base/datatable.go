@@ -43,10 +43,10 @@ func Sheet() *sheet.Sheet {
 // which table, how to locate the record, what to write, and what must stay
 // locked. Subcomponents fill these once; they never reimplement the flow.
 type SheetOption struct {
-	Sheet    string            // 表名（由子组件固定，如"会话活动表"）
+	Sheet    string            // 表名（由子组件固定，如"SessionSheet"）
 	SheetID  string            // 组件的唯一 ID（如 sheet.session_activity）
 	Protects []string          // 不可编辑字段：这些字段被锁定，节点流程改不动
-	KeyField string            // 身份键字段：按哪个字段定位记录（如"会话ID"）
+	KeyField string            // 身份键字段：按哪个字段定位记录（如"sessionID"）
 	KeyValue string            // 身份键的值：定位到哪一条记录
 	Locate   map[string]string // 复合定位条件：字段名 → 匹配值（如 hostID/agentID/sessionID）。
 	// 非空时优先于 KeyField/KeyValue，条件间 AND；值为空串的键 = 通配。
@@ -55,7 +55,7 @@ type SheetOption struct {
 	// ConstantValue 是该节点连入的常量值：新值某项留空时用它（如静默阈值
 	// 由常量节点给出），仍为空则跳过该字段不写。
 	ConstantValue string // 连入的常量节点值
-	Mode          string // 只读 / 先写后读（默认"先写后读"）
+	Mode          string // readOnly / writeThenRead（默认"writeThenRead"）
 }
 
 // fieldSetters maps the query/write field names (same keys the canvas
@@ -333,7 +333,7 @@ func QuerySheet(sheetName, sheetID, field, values string) map[string]any {
 	return map[string]any{
 		"sheet":        sheetName,
 		"sheetId":      sheetID,
-		"mode":         "筛选",
+		"mode":         "filter",
 		"filterField":  field,
 		"filterValues": values,
 		"items":        arr,
@@ -377,7 +377,7 @@ func anyToStr(v any) string {
 func EditSheet(o SheetOption) map[string]any {
 	mode := o.Mode
 	if mode == "" {
-		mode = "先写后读"
+		mode = "writeThenRead"
 	}
 	key := o.KeyValue
 	if key == "" {
@@ -438,14 +438,14 @@ func EditSheet(o SheetOption) map[string]any {
 		record = map[string]any{o.KeyField: key}
 	}
 	return map[string]any{
-		"sheet":   o.Sheet,
-		"sheetId": o.SheetID,
-		"mode":    mode,
-		"located":      key,
-		"protectedFields":   o.Protects,
-		"writtenFields":    o.WriteField,
-		"newValue":      o.NewValue,
-		"written":      written,
-		"record":      record,
+		"sheet":           o.Sheet,
+		"sheetId":         o.SheetID,
+		"mode":            mode,
+		"located":         key,
+		"protectedFields": o.Protects,
+		"writtenFields":   o.WriteField,
+		"newValue":        o.NewValue,
+		"written":         written,
+		"record":          record,
 	}
 }

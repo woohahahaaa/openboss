@@ -3,7 +3,7 @@
 //   [{name, match: "all"|"any", conds: [{field, op, value}]}]
 // 规则按序匹配、首条命中即走同名出口；match = 全部满足 / 任意满足。
 // 条件值留空（且操作符需要比较值时）→ 卡片上该条件行左边出现外接输入口
-// （口名 值:<规则序号>:<条件序号>，0 起，与卡片 / 引擎一一对应）。
+// （口名 value:<规则序号>:<条件序号>，0 起，与卡片 / 引擎一一对应）。
 
 import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
@@ -26,11 +26,11 @@ const OPERATORS: { value: string; label: string }[] = [
     { value: '<=', label: '小于等于 ≤' },
     { value: '>', label: '大于 >' },
     { value: '<', label: '小于 <' },
-    { value: '包含', label: '包含' },
-    { value: '不包含', label: '不包含' },
-    { value: '介于', label: '介于(范围)' },
-    { value: '为空', label: '为空' },
-    { value: '非空', label: '非空' },
+    { value: 'contains', label: '包含' },
+    { value: 'notContains', label: '不包含' },
+    { value: 'between', label: '介于(范围)' },
+    { value: 'empty', label: '为空' },
+    { value: 'notEmpty', label: '非空' },
 ];
 
 export interface CondItem {
@@ -59,12 +59,12 @@ export function condOpLabel(op: string): string {
 
 /** 该条件是否用外接输入口：操作符需要比较值、但值留空。 */
 export function condUsesExternal(c: CondItem): boolean {
-    return c.op !== '为空' && c.op !== '非空' && !c.value.trim();
+    return c.op !== 'empty' && c.op !== 'notEmpty' && !c.value.trim();
 }
 
 /** 外接输入口的 handle id（与后端 runner.go 的口名一致）。 */
 export function condHandle(ruleIdx: number, condIdx: number): string {
-    return `in:值:${ruleIdx}:${condIdx}`;
+    return `in:value:${ruleIdx}:${condIdx}`;
 }
 
 export function parseCondRules(value: string | undefined): CondRule[] {
@@ -181,7 +181,7 @@ export function CondRuleDialog({
                             </div>
                         )}
                         {draft.conds.map((c, i) => {
-                            const needsValue = c.op !== '为空' && c.op !== '非空';
+                            const needsValue = c.op !== 'empty' && c.op !== 'notEmpty';
                             return (
                                 <div key={i} className="flex flex-col gap-1 rounded border border-border p-2">
                                     <div className="flex items-center gap-2">

@@ -4,38 +4,38 @@ import (
 	"strings"
 )
 
-// 逐个处理：通用数组遍历节点——把上游数据包里的任一数组字段拆成逐项数据包。
+// Foreach：通用数组遍历节点——把上游数据包里的任一数组字段拆成逐项数据包。
 // 不限于 childSessionIDs：任何数组（或分号串）字段都能遍历；字段名手工输入。
-// - @in 数据：上游整包 JSON（须含要遍历的数组字段）
-// - @config 数组字段=childSessionIDs：要遍历的数组字段名（支持点路径取嵌套数组；分号串自动切分）
+// - @in data：上游整包 JSON（须含要遍历的数组字段）
+// - @config arrayField=childSessionIDs：要遍历的数组字段名（支持点路径取嵌套数组；分号串自动切分）
 //
-// - @out 逐项：数组每个元素发一包（{项, 序号, 上游原字段...}），下游链每项执行一次
-// - @out 整包：上游整包直接透传（含数组），供循环外路径使用
+// - @out items：数组每个元素发一包（{item, index, 上游原字段...}），下游链每项执行一次
+// - @out all：上游整包直接透传（含数组），供循环外路径使用
 //
 // 输出 JSON：items / count / 上游原字段
-func 逐个处理(数据 map[string]any, 数组字段 string) map[string]any {
-	if 数组字段 == "" {
-		数组字段 = "childSessionIDs"
+func Foreach(data map[string]any, arrayField string) map[string]any {
+	if arrayField == "" {
+		arrayField = "childSessionIDs"
 	}
-	items := arrayField(数据, 数组字段)
+	items := fieldItems(data, arrayField)
 	out := map[string]any{}
-	for k, v := range 数据 {
+	for k, v := range data {
 		out[k] = v
 	}
-	out["itemField"] = 数组字段
+	out["itemField"] = arrayField
 	out["items"] = items
 	out["count"] = len(items)
 	return out
 }
 
-// arrayField 从数据包取数组字段（支持点路径取嵌套数组）：[]any / []string
+// fieldItems 从数据包取数组字段（支持点路径取嵌套数组）：[]any / []string
 // 直接用；分号串自动切分；缺失或类型不符返回空数组（不报错，下游逐项口
 // 自然不触发）。
-func arrayField(数据 map[string]any, 字段 string) []any {
-	if 数据 == nil || 字段 == "" {
+func fieldItems(data map[string]any, field string) []any {
+	if data == nil || field == "" {
 		return nil
 	}
-	v, ok := jsonPath(数据, 字段)
+	v, ok := jsonPath(data, field)
 	if !ok {
 		return nil
 	}

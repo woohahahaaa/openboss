@@ -92,7 +92,7 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 	return e, nil
 }
 
-// 找到触发头节点（EYE活动）⇒ 该画布只承载一个事件入口（入口1）。
+// 找到触发头节点（EyeEvent）⇒ 该画布只承载一个事件入口（入口1）。
 func (e *Engine) trigger() (string, bool) {
 	ids := make([]string, 0, len(e.nodes))
 	for id := range e.nodes {
@@ -100,26 +100,26 @@ func (e *Engine) trigger() (string, bool) {
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		if e.nodes[id].Data.Node.Name == "EYE活动" {
+		if e.nodes[id].Data.Node.Name == "EyeEvent" {
 			return id, true
 		}
 	}
 	return "", false
 }
 
-// pollTrigger 找入口3 的扫表触发节点：名为 定时器 且 周期秒=1 的实例。
+// pollTrigger 找入口3 的扫表触发节点：名为 Timer 且 periodSeconds=1 的实例。
 func (e *Engine) pollTrigger() (string, bool) {
 	return e.timerTrigger("1")
 }
 
 // HasPollTrigger reports whether the canvas carries an entry-3 sweep trigger
-// (定时器 周期秒=1) — i.e. the drawn topology owns the reminder decision.
+// (Timer periodSeconds=1) — i.e. the drawn topology owns the reminder decision.
 func (e *Engine) HasPollTrigger() bool {
 	_, ok := e.pollTrigger()
 	return ok
 }
 
-// pollResultTrigger 找入口2 的轮询触发节点：名为 定时器 且 周期秒=30 的实例。
+// pollResultTrigger 找入口2 的轮询触发节点：名为 Timer 且 periodSeconds=30 的实例。
 func (e *Engine) pollResultTrigger() (string, bool) {
 	return e.timerTrigger("30")
 }
@@ -132,52 +132,52 @@ func (e *Engine) timerTrigger(sec string) (string, bool) {
 	sort.Strings(ids)
 	for _, id := range ids {
 		n := e.nodes[id]
-		if n.Data.Node.Name == "定时器" && n.Data.Values["周期秒"] == sec {
+		if n.Data.Node.Name == "Timer" && n.Data.Values["periodSeconds"] == sec {
 			return id, true
 		}
 	}
 	return "", false
 }
 
-// Run 执行一次 EYE 事件：从 EYE活动 节点开始按连线广播数据包。
+// Run 执行一次 EYE 事件：从 EyeEvent 节点开始按连线广播数据包。
 func (e *Engine) Run(event map[string]any) error {
 	start, ok := e.trigger()
 	if !ok {
-		return fmt.Errorf("画布缺少 EYE活动 入口")
+		return fmt.Errorf("画布缺少 EyeEvent 入口")
 	}
 	return e.runFrom(start, event)
 }
 
 // RunPoll 执行一次扫表周期（入口3）：对一个 session 的数据包从
-// 定时器(周期秒=1) 节点起跑（调用方逐 session 调用）。
+// Timer(periodSeconds=1) 节点起跑（调用方逐 session 调用）。
 func (e *Engine) RunPoll(packet map[string]any) error {
 	start, ok := e.pollTrigger()
 	if !ok {
-		return fmt.Errorf("画布缺少 定时器(周期秒=1) 扫表入口")
+		return fmt.Errorf("画布缺少 Timer(periodSeconds=1) 扫表入口")
 	}
 	return e.runFrom(start, packet)
 }
 
 // RunPollResult 执行一次轮询结果处理（入口2）：从一个空触发包（投递即执行
-// 信号）从 定时器(周期秒=30) 节点起跑。
+// 信号）从 Timer(periodSeconds=30) 节点起跑。
 func (e *Engine) RunPollResult(packet map[string]any) error {
 	start, ok := e.pollResultTrigger()
 	if !ok {
-		return fmt.Errorf("画布缺少 定时器(周期秒=30) 轮询入口")
+		return fmt.Errorf("画布缺少 Timer(periodSeconds=30) 轮询入口")
 	}
 	return e.runFrom(start, packet)
 }
 
 // runFrom 从指定节点开始执行整条链。「投递即执行信号」：引擎把数据包投到
 // 节点的输入口这个动作就是执行——包内容有没有业务字段由节点自己判，触发器
-// （定时器）输出的纯触发拍同样驱动下游。辅助输入口（in:比较值 / in:常量值 /
-// in:匹配值 等非「数据」口）收到的数据包不触发节点执行，只暂存在 aux 供节点取值。
+// （Timer）输出的纯触发拍同样驱动下游。辅助输入口（in:比较值 / in:常量值 /
+// in:匹配值 等非 data 口）收到的数据包不触发节点执行，只暂存在 aux 供节点取值。
 func (e *Engine) runFrom(start string, event map[string]any) error {
 	if ActiveRuntime() == nil {
 		return fmt.Errorf("节点引擎未装配 runtime")
 	}
 	aux := map[string]map[string]any{}
-	// 先求值所有「常量」节点：它们是数据源，不挂在主链上。
+	// 先求值所有 Constant 节点：它们是数据源，不挂在主链上。
 	ids := make([]string, 0, len(e.nodes))
 	for id := range e.nodes {
 		ids = append(ids, id)
@@ -185,7 +185,7 @@ func (e *Engine) runFrom(start string, event map[string]any) error {
 	sort.Strings(ids)
 	for _, id := range ids {
 		n := e.nodes[id]
-		if n.Data.Node.Name != "常量" {
+		if n.Data.Node.Name != "Constant" {
 			continue
 		}
 		out, err := e.runner(ctxOf(n, nil, aux))
@@ -198,7 +198,7 @@ func (e *Engine) runFrom(start string, event map[string]any) error {
 	return e.drain(queue, aux)
 }
 
-// drain 执行主队列直到排空。「延迟执行」节点的输出带延迟标记（延迟秒）时，
+// drain 执行主队列直到排空。Delay 节点的输出带延迟标记（delaySeconds）时，
 // 本包的下游投递被挂起指定秒数后异步续跑（独立队列），不阻塞本队列——
 // 循环支线靠它实现「睡 N 秒再查一次」的节奏，画布上的回环边由此不会死循环
 // 占用当前执行。
@@ -279,8 +279,8 @@ func ctxOf(n flowNode, packet map[string]any, aux map[string]map[string]any) Nod
 	}
 }
 
-// deliver 把节点输出按边分发：辅助输入口（in:X，X≠数据）存入 aux 并结束；
-// 其余追加进主队列。常量节点预求值时 queue 为 nil，仅填充 aux。
+// deliver 把节点输出按边分发：辅助输入口（in:X，X≠data）存入 aux 并结束；
+// 其余追加进主队列。Constant 节点预求值时 queue 为 nil，仅填充 aux。
 type qEntry struct {
 	nodeID string
 	packet map[string]any
@@ -291,9 +291,9 @@ func (e *Engine) deliver(n flowNode, out map[string]any, q *[]qEntry, aux map[st
 		var passAny any
 		if ed.SourceHandle == "out" || ed.SourceHandle == "" {
 			passAny = out
-		} else if route := strings.TrimPrefix(ed.SourceHandle, "out:"); route == "逐项" {
-			// 拆包分发（逐个处理节点）：把输出里的「数组」逐元素入队，
-			// 每个元素触发一次下游链。元素包 = {项, 序号, 上游原字段...}。
+		} else if route := strings.TrimPrefix(ed.SourceHandle, "out:"); route == "items" {
+			// 拆包分发（Foreach 节点）：把输出里的「数组」逐元素入队，
+			// 每个元素触发一次下游链。元素包 = {item, index, 上游原字段...}。
 			items := arrayItems(out["items"])
 			for i, it := range items {
 				m := map[string]any{}
@@ -321,7 +321,7 @@ func (e *Engine) deliver(n flowNode, out map[string]any, q *[]qEntry, aux map[st
 		if !okm {
 			continue
 		}
-		if port, ok := auxPort(ed.TargetHandle); ok && port != "数据" {
+		if port, ok := auxPort(ed.TargetHandle); ok && port != "data" {
 			if aux[ed.Target] == nil {
 				aux[ed.Target] = map[string]any{}
 			}

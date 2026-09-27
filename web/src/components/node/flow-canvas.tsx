@@ -56,8 +56,8 @@ const defaultEdgeOptions = {
 // 已有「匹配字段」配置的（存档恢复/克隆）不覆盖。
 const DEFAULT_SHEET_FILTER = 'sessionID;agent;host';
 const presetSheetValues = (fn: ScannedNode, values: Record<string, string>): Record<string, string> =>
-    fn.name === 'Session Sheet' && !(values['匹配字段'] ?? '').trim()
-        ? { ...values, 匹配字段: DEFAULT_SHEET_FILTER }
+    fn.name === 'Session Sheet' && !(values['matchFields'] ?? '').trim()
+        ? { ...values, matchFields: DEFAULT_SHEET_FILTER }
         : values;
 
 // 叠加式高亮边：底层用原路径（白/默认色），上层再描一条不透明红，
@@ -649,13 +649,13 @@ const edgeSeq = useRef(0);
                 // 条件判断：规则配置变化时同步刷新出口把手（每条规则一个出口）；
                 // 值不再留空的条件行外接口会消失，顺手清掉指向失效口的连线。
                 let routeHandles: string[] | undefined;
-                if (node?.name === '条件判断') {
-                    routeHandles = condRuleNames(nextValues['规则']);
-                    if (param === '规则') {
-                        const valid = condExternalHandles(nextValues['规则']);
+                if (node?.name === 'Condition') {
+                    routeHandles = condRuleNames(nextValues['rules']);
+                    if (param === 'rules') {
+                        const valid = condExternalHandles(nextValues['rules']);
                         setEdges((prevEdges) =>
                             prevEdges.filter(
-                                (e) => !(e.target === nodeId && e.targetHandle?.startsWith('in:值:') && !valid.has(e.targetHandle)),
+                                (e) => !(e.target === nodeId && e.targetHandle?.startsWith('in:value:') && !valid.has(e.targetHandle)),
                             ),
                         );
                     }
@@ -680,7 +680,7 @@ const edgeSeq = useRef(0);
     const makeDefaultData = useCallback(
         (fn: ScannedNode, id: string, values: Record<string, string> = {}): FunctionNodeData & Record<string, unknown> => {
             values = presetSheetValues(fn, values);
-            const routeHandles = fn.name === '条件判断' ? condRuleNames(values['规则']) : undefined;
+            const routeHandles = fn.name === 'Condition' ? condRuleNames(values['rules']) : undefined;
             return {
                 node: fn,
                 values,
@@ -688,7 +688,7 @@ const edgeSeq = useRef(0);
                 // Session Sheet：默认图里配了「读取字段」即只读查询节点 → 显式 read；
                 // 只插配置了「写入字段」→ write；什么都不配 → 推断。
                 sheetMode:
-                    fn.name === 'Session Sheet' && (values['读取字段'] ?? '').trim()
+                    fn.name === 'Session Sheet' && (values['readFields'] ?? '').trim()
                         ? ('read' as const)
                         : undefined,
                 onConfigChange: (param: string, value: string) => setConfig(id, param, value),

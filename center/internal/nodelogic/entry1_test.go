@@ -18,7 +18,7 @@ func newChainSheet(t *testing.T) *sheet.Sheet {
 	sh.EnsureNodeForHost("opencode", "h1", "C2", []string{"P"})
 	rec := base.EditSheet(base.SheetOption{
 		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "C2",
-		WriteField: "State", NewValue: "stopped", Mode: "先写后读",
+		WriteField: "State", NewValue: "stopped", Mode: "writeThenRead",
 	})
 	if r, _ := rec["record"].(map[string]any); r == nil || r["State"] != "stopped" {
 		t.Fatalf("C2 置 stopped 失败: %v", rec["record"])
@@ -30,7 +30,7 @@ func newChainSheet(t *testing.T) *sheet.Sheet {
 func Test子会话状态判断Count(t *testing.T) {
 	newChainSheet(t)
 	defer base.SetRuntime(nil)
-	out := 子会话状态判断(map[string]any{
+	out := ChildCheck(map[string]any{
 		"sessionID":       "P",
 		"childSessionIDs": []string{"C1", "C2"},
 	}, "working;subsession_working", "State")
@@ -53,14 +53,14 @@ func Test子会话状态判断Count(t *testing.T) {
 func Test子会话状态判断Zero(t *testing.T) {
 	newChainSheet(t)
 	defer base.SetRuntime(nil)
-	out := 子会话状态判断(map[string]any{
+	out := ChildCheck(map[string]any{
 		"sessionID":       "P",
 		"childSessionIDs": []string{"C1", "C2"},
 	}, "stopped;sick", "State")
 	if out["count"] != 1 {
 		t.Fatalf("数量 = %v, want 1（C2 停着）", out["count"])
 	}
-	out = 子会话状态判断(map[string]any{
+	out = ChildCheck(map[string]any{
 		"sessionID":       "P",
 		"childSessionIDs": []string{"C1", "C2"},
 	}, "sick", "State")
@@ -73,7 +73,7 @@ func Test子会话状态判断Zero(t *testing.T) {
 func Test子会话状态判断DefaultStates(t *testing.T) {
 	newChainSheet(t)
 	defer base.SetRuntime(nil)
-	out := 子会话状态判断(map[string]any{
+	out := ChildCheck(map[string]any{
 		"sessionID":       "P",
 		"childSessionIDs": []string{"C1", "C2"},
 	}, "", "")
@@ -86,7 +86,7 @@ func Test子会话状态判断DefaultStates(t *testing.T) {
 func Test子会话状态判断SheetFallback(t *testing.T) {
 	newChainSheet(t)
 	defer base.SetRuntime(nil)
-	out := 子会话状态判断(map[string]any{"sessionID": "P"}, "", "")
+	out := ChildCheck(map[string]any{"sessionID": "P"}, "", "")
 	if out["count"] != 1 || out["childCount"] != 2 {
 		t.Fatalf("表回退: 数量=%v 子会话数=%v", out["count"], out["childCount"])
 	}
@@ -96,7 +96,7 @@ func Test子会话状态判断SheetFallback(t *testing.T) {
 func Test子会话状态判断NoSheet(t *testing.T) {
 	base.SetRuntime(nil)
 	base.SetSheet(nil)
-	out := 子会话状态判断(map[string]any{"sessionID": "P"}, "", "")
+	out := ChildCheck(map[string]any{"sessionID": "P"}, "", "")
 	if out["count"] != 0 || out["childCount"] != 0 {
 		t.Fatalf("无表应 0: %v / %v", out["count"], out["childCount"])
 	}
@@ -107,12 +107,12 @@ func Test子会话状态判断RunnerDispatchAux(t *testing.T) {
 	newChainSheet(t)
 	defer base.SetRuntime(nil)
 	out, err := runNode(base.NodeContext{
-		ID:     "test#子会话状态判断",
-		Name:   "子会话状态判断",
-		Values: map[string]string{"字段": "State"},
+		ID:     "test#ChildCheck",
+		Name:   "ChildCheck",
+		Values: map[string]string{"field": "State"},
 		Packet: map[string]any{"sessionID": "P", "childSessionIDs": []string{"C1", "C2"}},
 		Aux: map[string]map[string]any{
-			"test#子会话状态判断": {"状态": map[string]any{"value": "stopped"}},
+			"test#ChildCheck": {"states": map[string]any{"value": "stopped"}},
 		},
 	})
 	if err != nil {
@@ -125,13 +125,13 @@ func Test子会话状态判断RunnerDispatchAux(t *testing.T) {
 
 // Test条件判断ArrayEmptiness 为空/非空 按原始值判断数组字段。
 func Test条件判断ArrayEmptiness(t *testing.T) {
-	规则 := `[{"name":"有child","match":"all","conds":[{"field":"childSessionIDs","op":"非空","value":""}]}]`
-	hit := 条件判断(map[string]any{"childSessionIDs": []string{"C1"}}, 规则)
-	if hit["matched"] != "有child" {
+	规则 := `[{"name":"hasChild","match":"all","conds":[{"field":"childSessionIDs","op":"notEmpty","value":""}]}]`
+	hit := Condition(map[string]any{"childSessionIDs": []string{"C1"}}, 规则)
+	if hit["matched"] != "hasChild" {
 		t.Fatalf("非空数组应命中 有child, got %v", hit["matched"])
 	}
-	miss := 条件判断(map[string]any{"childSessionIDs": []string{}}, 规则)
-	if miss["matched"] != "其他" {
+	miss := Condition(map[string]any{"childSessionIDs": []string{}}, 规则)
+	if miss["matched"] != "other" {
 		t.Fatalf("空数组应走 其他, got %v", miss["matched"])
 	}
 }
@@ -161,7 +161,7 @@ func TestEntry1ChainFullFlow(t *testing.T) {
 	// child 全停 → working。
 	base.EditSheet(base.SheetOption{
 		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "C1",
-		WriteField: "State", NewValue: "stopped", Mode: "先写后读",
+		WriteField: "State", NewValue: "stopped", Mode: "writeThenRead",
 	})
 	if err := eng.Run(ev); err != nil {
 		t.Fatalf("Run2: %v", err)
@@ -179,7 +179,7 @@ func TestEntry1ChainAgentTextStopped(t *testing.T) {
 	base.SetSheet(sh)
 	base.EditSheet(base.SheetOption{
 		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "P",
-		WriteField: "State", NewValue: "stopped", Mode: "先写后读",
+		WriteField: "State", NewValue: "stopped", Mode: "writeThenRead",
 	})
 	eng := entry1TestEngine(t)
 	if err := eng.Run(map[string]any{"sessionID": "P", "eventType": "agent_text_output", "agent": "opencode", "host": "h1"}); err != nil {
@@ -247,16 +247,16 @@ func entry1TestEngine(t *testing.T) *base.Engine {
 // entry1TestFlow 入口1 链路定义：与 web 画布保存的 flow 文档同构。
 func entry1TestFlow() string {
 	nodes := []map[string]any{
-		fnNode("eye", "EYE活动", 0, 0, map[string]string{}),
-		fnNode("cls", "条件判断", 1, 0, map[string]string{"规则": clsRules()}),
-		fnNode("boss", "执行 boss 工具", 2, 0, map[string]string{}),
+		fnNode("eye", "EyeEvent", 0, 0, map[string]string{}),
+		fnNode("cls", "Condition", 1, 0, map[string]string{"rules": clsRules()}),
+		fnNode("boss", "BossTool", 2, 0, map[string]string{}),
 		fnNode("rd3", "Session Sheet", 2, 1, sheetRead()),
-		fnNode("const", "常量", 2, 2, map[string]string{"值": "working;subsession_working"}),
-		fnNode("cstop", "条件判断", 3, 1, map[string]string{"规则": condJSON("是stopped", "State", "=", "stopped")}),
+		fnNode("const", "Constant", 2, 2, map[string]string{"value": "working;subsession_working"}),
+		fnNode("cstop", "Condition", 3, 1, map[string]string{"rules": condJSON("isStopped", "State", "=", "stopped")}),
 		fnNode("rdmain", "Session Sheet", 4, 0, sheetRead()),
-		fnNode("cchild", "条件判断", 5, 0, map[string]string{"规则": condJSON("有child", "childSessionIDs", "非空", "")}),
-		fnNode("cstate", "子会话状态判断", 6, 0, map[string]string{"字段": "State"}),
-		fnNode("ccount", "条件判断", 7, 0, map[string]string{"规则": condJSON("有活跃", "count", ">", "0")}),
+		fnNode("cchild", "Condition", 5, 0, map[string]string{"rules": condJSON("hasChild", "childSessionIDs", "notEmpty", "")}),
+		fnNode("cstate", "ChildCheck", 6, 0, map[string]string{"field": "State"}),
+		fnNode("ccount", "Condition", 7, 0, map[string]string{"rules": condJSON("hasActive", "count", ">", "0")}),
 		fnNode("wwork", "Session Sheet", 8, 1, sheetVals("State;LastValidAt;ReminderedCount", "working;now;0")),
 		fnNode("wsub", "Session Sheet", 8, -1, sheetVals("State;LastValidAt;ReminderedCount", "subsession_working;now;0")),
 	}
@@ -268,19 +268,19 @@ func entry1TestFlow() string {
 		TargetHandle string `json:"targetHandle"`
 	}
 	edges := []edge{
-		{"e1", "eye", "cls", "out", "in:数据"},
-		{"e2", "cls", "boss", "out:boss工具", "in:数据"},
-		{"e3", "cls", "rd3", "out:Agent输出文字", "in:数据"},
-		{"e4", "cls", "rdmain", "out:活跃事件", "in:数据"},
-		{"e5", "rd3", "cstop", "out", "in:数据"},
-		{"e6", "cstop", "rdmain", "out:其他", "in:数据"},
-		{"e7", "rdmain", "cchild", "out", "in:数据"},
-		{"e8", "cchild", "cstate", "out:有child", "in:数据"},
-		{"e9", "const", "cstate", "out", "in:状态"},
-		{"e10", "cchild", "wwork", "out:其他", "in:数据"},
-		{"e11", "cstate", "ccount", "out", "in:数据"},
-		{"e12", "ccount", "wsub", "out:有活跃", "in:数据"},
-		{"e13", "ccount", "wwork", "out:其他", "in:数据"},
+		{"e1", "eye", "cls", "out", "in:data"},
+		{"e2", "cls", "boss", "out:bossTool", "in:data"},
+		{"e3", "cls", "rd3", "out:agentTextOutput", "in:data"},
+		{"e4", "cls", "rdmain", "out:activeEvent", "in:data"},
+		{"e5", "rd3", "cstop", "out", "in:data"},
+		{"e6", "cstop", "rdmain", "out:other", "in:data"},
+		{"e7", "rdmain", "cchild", "out", "in:data"},
+		{"e8", "cchild", "cstate", "out:hasChild", "in:data"},
+		{"e9", "const", "cstate", "out", "in:states"},
+		{"e10", "cchild", "wwork", "out:other", "in:data"},
+		{"e11", "cstate", "ccount", "out", "in:data"},
+		{"e12", "ccount", "wsub", "out:hasActive", "in:data"},
+		{"e13", "ccount", "wwork", "out:other", "in:data"},
 	}
 	doc, err := json.Marshal(map[string]any{"layoutV": 37, "nodes": nodes, "edges": edges})
 	if err != nil {
@@ -312,11 +312,11 @@ func fnNode(id, name string, x, y int, values map[string]string) map[string]any 
 }
 
 func sheetRead() map[string]string {
-	return map[string]string{"操作": "读取", "匹配字段": "sessionID;agent;host", "写入字段": "", "新值": ""}
+	return map[string]string{"op": "read", "matchFields": "sessionID;agent;host", "writeFields": "", "newValues": ""}
 }
 
 func sheetVals(字段, 值 string) map[string]string {
-	return map[string]string{"操作": "写入", "匹配字段": "sessionID", "写入字段": 字段, "新值": 值}
+	return map[string]string{"op": "write", "matchFields": "sessionID", "writeFields": 字段, "newValues": 值}
 }
 
 func condJSON(name, field, op, value string) string {
@@ -328,6 +328,5 @@ func condJSON(name, field, op, value string) string {
 }
 
 func clsRules() string {
-	return `[{"name":"boss工具","match":"any","conds":[{"field":"eventType","op":"=","value":"boss_quiet;boss_stop;boss_progress"}]},{"name":"Agent输出文字","match":"all","conds":[{"field":"eventType","op":"=","value":"agent_text_output"}]},{"name":"活跃事件","match":"any","conds":[{"field":"eventType","op":"=","value":"user_text_input;agent_tool_call"}]}]`
+	return `[{"name":"bossTool","match":"any","conds":[{"field":"eventType","op":"=","value":"boss_quiet;boss_stop;boss_progress"}]},{"name":"agentTextOutput","match":"all","conds":[{"field":"eventType","op":"=","value":"agent_text_output"}]},{"name":"activeEvent","match":"any","conds":[{"field":"eventType","op":"=","value":"user_text_input;agent_tool_call"}]}]`
 }
-

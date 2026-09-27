@@ -8,42 +8,42 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
 )
 
-// Session Sheet：读取 / 写入 / 删除 记录，操作由「操作」配置显式选择；旧画布
+// SessionSheet：读取 / 写入 / 删除 记录，操作由 op 配置显式选择；旧画布
 // 未配置「操作」（空串）时沿用「写入字段是否留空」判断读写。
-// 读取有「输出模式」两选：命中第一条 = 按「读取字段」逐列输出单条字段值（旧行为）；
-// 命中所有 = 按「筛选字段+筛选值」筛出全部命中记录，输出固定为数组（每元素 =
+// 读取有 outputMode 两选：first = 按 readFields 逐列输出单条字段值（旧行为）；
+// all = 按 filterField+filterValues 筛出全部命中记录，输出固定为数组（每元素 =
 // 记录字段快照 JSON，形状不可自定义）。
 // @name Session Sheet
-// - @in 数据：上游整包 JSON（含匹配字段对应的键）
-//   - @config 操作=读取：读取=只读查询 / 写入=按「写入字段」逐列改写 / 删除=按定位条件删整条记录（未命中跳过）
-//     @options 操作=读取|写入|删除
-//   - @config 匹配字段=sessionID;agent;host：定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法；其他字段按「记录 sessionID == 包内该字段值」定位，支持点路径，如 项.sessionID），空 = 通配
-//   - @config 写入字段=：要改写的字段，分号可写多列；留空 = 只读查询
-//     @options 写入字段=State|StateColor|LastValidAt|EndAt|ReminderedCount|LastRemindedAt|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressAnchorAt|ProgressSkipped|ProgressPaused
-//   - @config 新值=：写入后的值，与写入字段按位置成对；now = 当前时间；留空 = 不写该字段
+// - @in data：上游整包 JSON（含 matchFields 对应的键）
+//   - @config op=read：read=只读查询 / write=按 writeFields 逐列改写 / delete=按定位条件删整条记录（未命中跳过）
+//     @options op=read|write|delete
+//   - @config matchFields=sessionID;agent;host：定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法；其他字段按「记录 sessionID == 包内该字段值」定位，支持点路径，如 item.sessionID），空 = 通配
+//   - @config writeFields=：要改写的字段，分号可写多列；留空 = 只读查询
+//     @options writeFields=State|StateColor|LastValidAt|EndAt|ReminderedCount|LastRemindedAt|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressAnchorAt|ProgressSkipped|ProgressPaused
+//   - @config newValues=：写入后的值，与 writeFields 按位置成对；now = 当前时间；留空 = 不写该字段
 //
 // 输出 JSON：读/写 = sessionID / State / StateColor / writtenFields / newValue / record；删除 = action / sessionID / success / detail；
-// 读取（命中所有）= items（每元素 = 命中记录的字段快照 JSON）/ count（形状固定，不可自定义）
-func SessionSheet(数据 map[string]any, 匹配字段 string, 操作 string, 写入字段 string, 新值 string) map[string]any {
-	locate, sessionID := locateFrom(数据, 匹配字段)
-	if 操作 == "删除" {
+// 读取（outputMode=all）= items（每元素 = 命中记录的字段快照 JSON）/ count（形状固定，不可自定义）
+func SessionSheet(data map[string]any, matchFields string, op string, writeFields string, newValues string) map[string]any {
+	locate, sessionID := locateFrom(data, matchFields)
+	if op == "delete" {
 		return deleteSessionRecord(locate, sessionID)
 	}
-	if 操作 == "读取" {
+	if op == "read" {
 		// 显式只读：忽略遗留的写入字段，保证本节点不写库。
-		写入字段 = ""
+		writeFields = ""
 	}
 	// 操作=写入 或 旧画布未存「操作」（空串）：写入与否仍由「写入字段是否留空」决定。
 	res := base.EditSheet(base.SheetOption{
-		Sheet:      "会话活动表",
+		Sheet:      "SessionSheet",
 		SheetID:    "sheet.session_activity",
-		Protects:   []string{"sessionID", "hostID", "创建时间"},
+		Protects:   []string{"sessionID", "hostID", "CreatedAt"},
 		KeyField:   "sessionID",
 		KeyValue:   sessionID,
 		Locate:     locate,
-		WriteField: 写入字段,
-		NewValue:   新值,
-		Mode:       "先写后读",
+		WriteField: writeFields,
+		NewValue:   newValues,
+		Mode:       "writeThenRead",
 	})
 	record, _ := res["record"].(map[string]any)
 	if record == nil {
@@ -62,12 +62,12 @@ func SessionSheet(数据 map[string]any, 匹配字段 string, 操作 string, 写
 	// 输出 = 真实记录快照（大写驼峰字段名，与画布配置/条件分流判断字段一致），
 	// 下游节点按字段名直接取值；不存在时字段值为零值，由条件分流走"其他"。
 	out := map[string]any{
-		"sessionID":  sessionID,
-		"State":      state,
-		"StateColor": color,
-		"writtenFields":       写入字段,
-		"newValue":         新值,
-		"record":         record,
+		"sessionID":     sessionID,
+		"State":         state,
+		"StateColor":    color,
+		"writtenFields": writeFields,
+		"newValue":      newValues,
+		"record":        record,
 	}
 	for k, v := range record {
 		if _, dup := out[k]; !dup {
@@ -77,18 +77,18 @@ func SessionSheet(数据 map[string]any, 匹配字段 string, 操作 string, 写
 	return out
 }
 
-// SessionSheet筛选：「读取（命中所有）」分支——按字段值筛出全部命中记录，输出
-// 形状固定（数组 + 计数，不可自定义）。筛选值优先取外接输入口（in:筛选值，连
+// sessionSheetQueryAll：「读取（outputMode=all）」分支——按字段值筛出全部命中记录，输出
+// 形状固定（items + count，不可自定义）。filterValues 优先取外接输入口（in:filterValues，连
 // 常量节点，分号多选），口上没有再用节点配置值；两者皆空 = 筛出全部记录。
-func sessionSheetQueryAll(外接值 string, 筛选字段 string, 筛选值 string) map[string]any {
-	if strings.TrimSpace(筛选字段) == "" {
-		筛选字段 = "State"
+func sessionSheetQueryAll(externalValue string, filterField string, filterValues string) map[string]any {
+	if strings.TrimSpace(filterField) == "" {
+		filterField = "State"
 	}
-	v := strings.TrimSpace(外接值)
+	v := strings.TrimSpace(externalValue)
 	if v == "" {
-		v = 筛选值
+		v = filterValues
 	}
-	return base.QuerySheet("会话活动表", "sheet.session_activity", 筛选字段, v)
+	return base.QuerySheet("SessionSheet", "sheet.session_activity", filterField, v)
 }
 
 // splitList 按分号切分，去空白、丢空项。
@@ -103,15 +103,15 @@ func splitList(raw string) []string {
 	return out
 }
 
-// locateFrom 从上游数据包按匹配字段配置构造复合定位条件。
-// 默认匹配字段 = sessionID;agent;host（三键全等定位一条记录）。
+// locateFrom 从上游数据包按 matchFields 配置构造复合定位条件。
+// 默认 matchFields = sessionID;agent;host（三键全等定位一条记录）。
 // 数据包键名以 EYE 活动帧为准：sessionID / agent / host；面板也可配置
 // agentID / hostID 等旧拼写。取值时按规范键优先、别名兜底（agent 与
 // agentID 同槽、host 与 hostID 同槽），避免配置拼法与数据包键名不一致时
 // 取到空值而退化成通配。仅当配置里包含某个 id 时才写入 Locate，避免把
 // "未配置的维度"锁死成空串匹配。
-func locateFrom(数据 map[string]any, 匹配字段 string) (map[string]string, string) {
-	fields := splitList(匹配字段)
+func locateFrom(data map[string]any, matchFields string) (map[string]string, string) {
+	fields := splitList(matchFields)
 	if len(fields) == 0 {
 		fields = []string{"sessionID", "agent", "host"}
 	}
@@ -119,15 +119,15 @@ func locateFrom(数据 map[string]any, 匹配字段 string) (map[string]string, 
 	var sessionID string
 	// keyOf 返回规范键取值：给定主键与别名，数据包可能只带其中一个。
 	keyOf := func(primary, alias string) string {
-		if v := jsonField(数据, primary); v != "" {
+		if v := jsonField(data, primary); v != "" {
 			return v
 		}
-		return jsonField(数据, alias)
+		return jsonField(data, alias)
 	}
 	for _, f := range fields {
 		switch f {
 		case "sessionID":
-			v := jsonField(数据, "sessionID")
+			v := jsonField(data, "sessionID")
 			sessionID = v
 			locate["sessionID"] = v
 		case "agentID", "agent":
@@ -138,7 +138,7 @@ func locateFrom(数据 map[string]any, 匹配字段 string) (map[string]string, 
 			// 其他字段：按「记录的 sessionID == 数据包该字段的值」定位，支持
 			// 点路径（如 项.sessionID：逐个处理逐项包里的会话 ID）。字段缺失
 			// 或为空时不参与定位，避免退化成通配。
-			if v := jsonField(数据, f); v != "" {
+			if v := jsonField(data, f); v != "" {
 				sessionID = v
 				locate["sessionID"] = v
 			}
@@ -172,9 +172,9 @@ func deleteSessionRecord(locate map[string]string, sessionID string) map[string]
 		}
 	}
 	return map[string]any{
-		"action":        "从会话活动表中删除记录",
+		"action":    "deleteRecord",
 		"sessionID": target,
-		"success":        true,
-		"detail":        detail,
+		"success":   true,
+		"detail":    detail,
 	}
 }

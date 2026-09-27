@@ -13,15 +13,15 @@ type ActivityRecord = activitylog.Record
 type ActivitySnapshot = activitylog.Snapshot
 
 type sessionTestLogEntry struct {
-	ID        int64                      `json:"id"`
-	TS        int64                      `json:"ts"`
-	Origin    string                     `json:"origin"`
-	Action    string                     `json:"action"`
-	Detail    string                     `json:"detail,omitempty"`
-	Result    string                     `json:"result"`
-	State     string                     `json:"state"`
-	StateColor string                    `json:"stateColor,omitempty"`
-	PairedEye map[string]json.RawMessage `json:"pairedEye,omitempty"`
+	ID         int64                      `json:"id"`
+	TS         int64                      `json:"ts"`
+	Origin     string                     `json:"origin"`
+	Action     string                     `json:"action"`
+	Detail     string                     `json:"detail,omitempty"`
+	Result     string                     `json:"result"`
+	State      string                     `json:"state"`
+	StateColor string                     `json:"stateColor,omitempty"`
+	PairedEye  map[string]json.RawMessage `json:"pairedEye,omitempty"`
 }
 
 const (
@@ -41,11 +41,11 @@ func projectSessionTestLog(entries []activitylog.Entry) []sessionTestLogEntry {
 	projected := make([]sessionTestLogEntry, 0, len(entries))
 	for _, entry := range entries {
 		projected = append(projected, sessionTestLogEntry{
-			ID:        entry.ID,
-			TS:        entry.Timestamp,
-			Origin:    sessionTestOrigin(entry.Origin),
-			Action:    sessionTestAction(entry.Action),
-			Result:    sessionTestResult(entry.Result),
+			ID:         entry.ID,
+			TS:         entry.Timestamp,
+			Origin:     sessionTestOrigin(entry.Origin),
+			Action:     sessionTestAction(entry.Action),
+			Result:     sessionTestResult(entry.Result),
 			State:      sessionTestState(entry.Snapshot),
 			StateColor: entry.Snapshot.StateColor,
 			PairedEye:  projectPairedEye(entry.PairedEye),

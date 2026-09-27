@@ -29,16 +29,16 @@ func (s *stubRunner) run(ctx NodeContext) (map[string]any, error) {
 // 每个元素独立触发一次下游；「整包」口整包透传只触发一次。
 func TestDeliverForeachFanOut(t *testing.T) {
 	flow := `{"nodes":[
-		{"id":"fe","type":"function","position":{"x":0,"y":0},"data":{"node":{"id":"fe","name":"逐个处理"},"values":{}}},
+		{"id":"fe","type":"function","position":{"x":0,"y":0},"data":{"node":{"id":"fe","name":"Foreach"},"values":{}}},
 		{"id":"each","type":"function","position":{"x":1,"y":0},"data":{"node":{"id":"each","name":"下游逐项"},"values":{}}},
 		{"id":"whole","type":"function","position":{"x":1,"y":1},"data":{"node":{"id":"whole","name":"下游整包"},"values":{}}}
 	],"edges":[
-		{"id":"e1","source":"fe","target":"each","sourceHandle":"out:逐项","targetHandle":"in:数据"},
-		{"id":"e2","source":"fe","target":"whole","sourceHandle":"out:整包","targetHandle":"in:数据"}
+		{"id":"e1","source":"fe","target":"each","sourceHandle":"out:items","targetHandle":"in:data"},
+		{"id":"e2","source":"fe","target":"whole","sourceHandle":"out:all","targetHandle":"in:data"}
 	]}`
 	st := &stubRunner{
 		outputs: map[string]map[string]any{
-			"逐个处理": {"items": []any{"a", "b", "c"}, "count": 3},
+			"Foreach": {"items": []any{"a", "b", "c"}, "count": 3},
 		},
 	}
 	// runFrom 要求进程级 runtime 已装配（测试给个空壳即可）。

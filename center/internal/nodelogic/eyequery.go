@@ -8,31 +8,30 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
 )
 
-// 查询EYE：向 EYE 查询待查会话的存在状态，作为入口2 轮询结果状态机的数据源。
-// @name 查询 EYE
+// QueryEye：向 EYE 查询待查会话的存在状态，作为入口2 轮询结果状态机的数据源。
 // 输入永远是一个「会话对象数组」：数组里每个对象用身份三键描述一条会话，
 // 有哪些就查哪些；显式空数组 = 零查询（筛选没命中就是查零个）；只有
 // 数组字段缺失时才兜底枚举活动表全部会话（画布单独拖本节点时的便利默认）。
 // 查询逐条并发发出（单条超时由 runtime 钩子控制），结果按原顺序汇总。
-// - @in 数据：上游整包 JSON（可带待查会话对象数组）
-//   - @config 数组字段=会话：包内「待查会话对象数组」字段名（支持点路径）；单个对象/单个 ID 字符串 = 只查那一条，显式空数组 = 零查询，字段缺失 = 查活动表里所有会话
-//   - @config 会话字段=sessionID;agent;host：数组对象内三个身份键的字段名，分号分隔（默认预置，可自定义）
+// - @in data：上游整包 JSON（可带待查会话对象数组）
+//   - @config arrayField=sessions：包内「待查会话对象数组」字段名（支持点路径）；单个对象/单个 ID 字符串 = 只查那一条，显式空数组 = 零查询，字段缺失 = 查活动表里所有会话
+//   - @config sessionFields=sessionID;agent;host：数组对象内三个身份键的字段名，分号分隔（默认预置，可自定义）
 //
 // 输出 JSON：items / count / 上游原字段
 //
 //	每元素 = {sessionID, agent, host, result, detail}
 //	result ∈ ok | archived | not_found | error
-func 查询EYE(数据 map[string]any, 数组字段 string, 会话字段 string) map[string]any {
-	if 数组字段 == "" {
-		数组字段 = "会话"
+func QueryEye(data map[string]any, arrayField string, sessionFields string) map[string]any {
+	if arrayField == "" {
+		arrayField = "sessions"
 	}
-	fields := splitList(会话字段)
+	fields := splitList(sessionFields)
 	// 默认预置三键：会话 ID / agent / host；用户可自定义名字，缺失槽位补默认名。
 	defaults := []string{"sessionID", "agent", "host"}
 	for len(fields) < 3 {
 		fields = append(fields, defaults[len(fields)])
 	}
-	targets := queryTargets(数据, 数组字段, fields)
+	targets := queryTargets(data, arrayField, fields)
 	results := make([]any, len(targets))
 	var wg sync.WaitGroup
 	for i := range targets {
@@ -45,7 +44,7 @@ func 查询EYE(数据 map[string]any, 数组字段 string, 会话字段 string) 
 	wg.Wait()
 
 	out := map[string]any{}
-	for k, v := range 数据 {
+	for k, v := range data {
 		out[k] = v
 	}
 	out["items"] = results
@@ -84,9 +83,9 @@ func toArrayItems(v any) []any {
 // sheet, so a node dragged onto a bare canvas still has a sensible default.
 // Elements carrying only a session ID get agent/host backfilled from the sheet
 // so the host-aware query can still pin the right eye.
-func queryTargets(数据 map[string]any, 数组字段 string, fields []string) []queryTarget {
+func queryTargets(data map[string]any, arrayField string, fields []string) []queryTarget {
 	var out []queryTarget
-	if v, ok := jsonPath(数据, 数组字段); ok {
+	if v, ok := jsonPath(data, arrayField); ok {
 		// 显式清单：给多少查多少，空清单 = 零查询（不退化成全表）；
 		// 给单个对象（如 {sessionID,...}）= 只查那一条；给单个 ID 字符串
 		// （如循环支线包里的 sessionID 键）= 也只查那一条。
@@ -138,7 +137,7 @@ func queryTargets(数据 map[string]any, 数组字段 string, fields []string) [
 	return out
 }
 
-// 表内会话 looks up one sheet node (nil, false when absent or unbound).
+// sheetNode looks up one sheet node (nil, false when absent or unbound).
 func sheetNode(sessionID string) (*sheet.Node, bool) {
 	r := base.ActiveRuntime()
 	if r == nil || r.Sheet == nil {
@@ -154,15 +153,15 @@ func sheetNode(sessionID string) (*sheet.Node, bool) {
 // 查询一条 queries one session through the runtime hook and shapes the result
 // packet. A missing hook (node-panel/test context) degrades to ok.
 func queryOne(t queryTarget) map[string]any {
-	结果, 详情 := "ok", ""
+	result, detail := "ok", ""
 	if r := base.ActiveRuntime(); r != nil && r.QuerySession != nil {
-		结果, 详情 = r.QuerySession(t.host, t.agent, t.sessionID)
+		result, detail = r.QuerySession(t.host, t.agent, t.sessionID)
 	}
 	return map[string]any{
 		"sessionID": t.sessionID,
 		"agent":     t.agent,
 		"host":      t.host,
-		"result":      结果,
-		"detail":        详情,
+		"result":    result,
+		"detail":    detail,
 	}
 }

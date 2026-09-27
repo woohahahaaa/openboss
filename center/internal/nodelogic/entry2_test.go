@@ -27,7 +27,7 @@ func editState(t *testing.T, sh *sheet.Sheet, id, state string) {
 	t.Helper()
 	base.EditSheet(base.SheetOption{
 		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id,
-		WriteField: "State", NewValue: state, Mode: "先写后读",
+		WriteField: "State", NewValue: state, Mode: "writeThenRead",
 	})
 }
 
@@ -45,7 +45,7 @@ func TestEntry2ChainFilteredLoopRetry(t *testing.T) {
 		"S1": "ok",        // error + ok → 退到 stopped
 		"S2": "ok",        // working + ok → 不动
 		"S3": "not_found", // 永远 not_found → 循环到 streak=3 → deleted
-		"S4": "error",   // working + error → error
+		"S4": "error",     // working + error → error
 		"S5": "archived",  // → archived
 	}
 	var qmu sync.Mutex
@@ -120,7 +120,7 @@ func TestEntry2ChainFilterSkipsTerminal(t *testing.T) {
 	editState(t, sh, "S2", "deleted") // S2 变终态
 	editState(t, sh, "S5", "archived")
 	base.SetRuntime(&base.Runtime{
-		Sheet: sh,
+		Sheet:        sh,
 		QuerySession: func(host, agent, sid string) (string, string) { return "ok", "" },
 	})
 	defer base.SetRuntime(nil)
@@ -145,31 +145,31 @@ func TestEntry2ChainFilterSkipsTerminal(t *testing.T) {
 // entry2TestFlow 入口2 v3 链路（与部署画布同构，延迟秒/循环间隔用小值便于测试）。
 func entry2TestFlow() string {
 	nodes := []map[string]any{
-		fnNode("timer", "定时器", 0, 0, map[string]string{"周期秒": "30"}),
-		fnNode("const", "常量", 1, 1, map[string]string{"值": "working;subsession_working;stopped;error;sick;remind_failed"}),
-		fnNode("qsheet", "Session Sheet", 2, 0, map[string]string{"操作": "读取", "输出模式": "命中所有", "筛选字段": "State", "筛选值": ""}),
-		fnNode("query", "查询 EYE", 3, 0, map[string]string{"数组字段": "items", "会话字段": "sessionID;agent;host"}),
-		fnNode("each", "逐个处理", 4, 0, map[string]string{"数组字段": "items"}),
-		fnNode("cls", "条件判断", 5, 0, map[string]string{"规则": e2ClsRules()}),
-		fnNode("okread", "Session Sheet", 6, 1, sheetCfg("读取", "item.sessionID", "", "")),
-		fnNode("okfault", "条件判断", 7, 1, map[string]string{"规则": e2FaultRules()}),
-		fnNode("okrevive", "Session Sheet", 8, 0, sheetCfg("写入", "sessionID", "State;NotFoundStreak;NotFoundStreakAt", "stopped;0;0")),
-		fnNode("okclear", "Session Sheet", 8, 2, sheetCfg("写入", "sessionID", "NotFoundStreak;NotFoundStreakAt", "0;0")),
-		fnNode("toread", "Session Sheet", 6, 3, sheetCfg("读取", "item.sessionID", "", "")),
-		fnNode("toworking", "条件判断", 7, 3, map[string]string{"规则": e2WorkingRules()}),
-		fnNode("toerr", "Session Sheet", 8, 3, sheetCfg("写入", "sessionID", "State", "error")),
-		fnNode("nfread", "Session Sheet", 6, 5, sheetCfg("读取", "item.sessionID", "", "")),
-		fnNode("nffirst", "条件判断", 7, 5, map[string]string{"规则": e2FirstRules()}),
-		fnNode("nfw1", "Session Sheet", 8, 4, sheetCfg("写入", "sessionID", "NotFoundStreak;NotFoundStreakAt", "+1;now")),
-		fnNode("nfw2", "Session Sheet", 8, 6, sheetCfg("写入", "sessionID", "NotFoundStreak", "+1")),
-		fnNode("loop", "循环", 9, 5, map[string]string{
-			"最大循环": "10",
-			"跳出条件": `{"field":"NotFoundStreak","op":">=","value":"3"}`,
+		fnNode("timer", "Timer", 0, 0, map[string]string{"periodSeconds": "30"}),
+		fnNode("const", "Constant", 1, 1, map[string]string{"value": "working;subsession_working;stopped;error;sick;remind_failed"}),
+		fnNode("qsheet", "Session Sheet", 2, 0, map[string]string{"op": "read", "outputMode": "all", "filterField": "State", "filterValues": ""}),
+		fnNode("query", "QueryEye", 3, 0, map[string]string{"arrayField": "items", "sessionFields": "sessionID;agent;host"}),
+		fnNode("each", "Foreach", 4, 0, map[string]string{"arrayField": "items"}),
+		fnNode("cls", "Condition", 5, 0, map[string]string{"rules": e2ClsRules()}),
+		fnNode("okread", "Session Sheet", 6, 1, sheetCfg("read", "item.sessionID", "", "")),
+		fnNode("okfault", "Condition", 7, 1, map[string]string{"rules": e2FaultRules()}),
+		fnNode("okrevive", "Session Sheet", 8, 0, sheetCfg("write", "sessionID", "State;NotFoundStreak;NotFoundStreakAt", "stopped;0;0")),
+		fnNode("okclear", "Session Sheet", 8, 2, sheetCfg("write", "sessionID", "NotFoundStreak;NotFoundStreakAt", "0;0")),
+		fnNode("toread", "Session Sheet", 6, 3, sheetCfg("read", "item.sessionID", "", "")),
+		fnNode("toworking", "Condition", 7, 3, map[string]string{"rules": e2WorkingRules()}),
+		fnNode("toerr", "Session Sheet", 8, 3, sheetCfg("write", "sessionID", "State", "error")),
+		fnNode("nfread", "Session Sheet", 6, 5, sheetCfg("read", "item.sessionID", "", "")),
+		fnNode("nffirst", "Condition", 7, 5, map[string]string{"rules": e2FirstRules()}),
+		fnNode("nfw1", "Session Sheet", 8, 4, sheetCfg("write", "sessionID", "NotFoundStreak;NotFoundStreakAt", "+1;now")),
+		fnNode("nfw2", "Session Sheet", 8, 6, sheetCfg("write", "sessionID", "NotFoundStreak", "+1")),
+		fnNode("loop", "Loop", 9, 5, map[string]string{
+			"maxLoops":       "10",
+			"breakCondition": `{"field":"NotFoundStreak","op":">=","value":"3"}`,
 		}),
-		fnNode("nfdel", "Session Sheet", 10, 5, sheetCfg("写入", "sessionID", "State", "deleted")),
-		fnNode("delay", "延迟执行", 9, 7, map[string]string{"延迟秒": "0.05"}),
-		fnNode("query2", "查询 EYE", 10, 7, map[string]string{"数组字段": "sessionID", "会话字段": "sessionID;agent;host"}),
-		fnNode("arch", "Session Sheet", 6, 8, sheetCfg("写入", "item.sessionID", "State", "archived")),
+		fnNode("nfdel", "Session Sheet", 10, 5, sheetCfg("write", "sessionID", "State", "deleted")),
+		fnNode("delay", "Delay", 9, 7, map[string]string{"delaySeconds": "0.05"}),
+		fnNode("query2", "QueryEye", 10, 7, map[string]string{"arrayField": "sessionID", "sessionFields": "sessionID;agent;host"}),
+		fnNode("arch", "Session Sheet", 6, 8, sheetCfg("write", "item.sessionID", "State", "archived")),
 	}
 	type edge struct {
 		ID           string `json:"id"`
@@ -179,29 +179,29 @@ func entry2TestFlow() string {
 		TargetHandle string `json:"targetHandle"`
 	}
 	edges := []edge{
-		{"e1", "timer", "qsheet", "out", "in:数据"},
-		{"e3", "const", "qsheet", "out", "in:筛选值"},
-		{"e4", "qsheet", "query", "out", "in:数据"},
-		{"e5", "query", "each", "out", "in:数据"},
-		{"e6", "each", "cls", "out:逐项", "in:数据"},
-		{"e7", "cls", "okread", "out:查询成功", "in:数据"},
-		{"e8", "cls", "toread", "out:查询错误", "in:数据"},
-		{"e9", "cls", "nfread", "out:未找到", "in:数据"},
-		{"e10", "cls", "arch", "out:已归档", "in:数据"},
-		{"e11", "okread", "okfault", "out", "in:数据"},
-		{"e12", "okfault", "okrevive", "out:故障态", "in:数据"},
-		{"e13", "okfault", "okclear", "out:其他", "in:数据"},
-		{"e14", "toread", "toworking", "out", "in:数据"},
-		{"e15", "toworking", "toerr", "out:是working", "in:数据"},
-		{"e16", "nfread", "nffirst", "out", "in:数据"},
-		{"e17", "nffirst", "nfw1", "out:首次", "in:数据"},
-		{"e18", "nffirst", "nfw2", "out:其他", "in:数据"},
-		{"e19", "nfw1", "loop", "out", "in:数据"},
-		{"e20", "nfw2", "loop", "out", "in:数据"},
-		{"e21", "loop", "nfdel", "out:跳出", "in:数据"},
-		{"e22", "loop", "delay", "out:继续", "in:数据"},
-		{"e23", "delay", "query2", "out", "in:数据"},
-		{"e24", "query2", "each", "out", "in:数据"}, // 回环：复查结果汇入共享分流
+		{"e1", "timer", "qsheet", "out", "in:data"},
+		{"e3", "const", "qsheet", "out", "in:filterValues"},
+		{"e4", "qsheet", "query", "out", "in:data"},
+		{"e5", "query", "each", "out", "in:data"},
+		{"e6", "each", "cls", "out:items", "in:data"},
+		{"e7", "cls", "okread", "out:queryOk", "in:data"},
+		{"e8", "cls", "toread", "out:queryError", "in:data"},
+		{"e9", "cls", "nfread", "out:notFound", "in:data"},
+		{"e10", "cls", "arch", "out:archived", "in:data"},
+		{"e11", "okread", "okfault", "out", "in:data"},
+		{"e12", "okfault", "okrevive", "out:faultState", "in:data"},
+		{"e13", "okfault", "okclear", "out:other", "in:data"},
+		{"e14", "toread", "toworking", "out", "in:data"},
+		{"e15", "toworking", "toerr", "out:isWorking", "in:data"},
+		{"e16", "nfread", "nffirst", "out", "in:data"},
+		{"e17", "nffirst", "nfw1", "out:firstTime", "in:data"},
+		{"e18", "nffirst", "nfw2", "out:other", "in:data"},
+		{"e19", "nfw1", "loop", "out", "in:data"},
+		{"e20", "nfw2", "loop", "out", "in:data"},
+		{"e21", "loop", "nfdel", "out:break", "in:data"},
+		{"e22", "loop", "delay", "out:continue", "in:data"},
+		{"e23", "delay", "query2", "out", "in:data"},
+		{"e24", "query2", "each", "out", "in:data"}, // 回环：复查结果汇入共享分流
 	}
 	doc, err := json.Marshal(map[string]any{"layoutV": 37, "nodes": nodes, "edges": edges})
 	if err != nil {
@@ -211,22 +211,21 @@ func entry2TestFlow() string {
 }
 
 func e2ClsRules() string {
-	return `[{"name":"查询成功","match":"all","conds":[{"field":"item.result","op":"=","value":"ok"}]},{"name":"查询错误","match":"all","conds":[{"field":"item.result","op":"=","value":"error"}]},{"name":"未找到","match":"all","conds":[{"field":"item.result","op":"=","value":"not_found"}]},{"name":"已归档","match":"all","conds":[{"field":"item.result","op":"=","value":"archived"}]}]`
+	return `[{"name":"queryOk","match":"all","conds":[{"field":"item.result","op":"=","value":"ok"}]},{"name":"queryError","match":"all","conds":[{"field":"item.result","op":"=","value":"error"}]},{"name":"notFound","match":"all","conds":[{"field":"item.result","op":"=","value":"not_found"}]},{"name":"archived","match":"all","conds":[{"field":"item.result","op":"=","value":"archived"}]}]`
 }
 
 func e2FaultRules() string {
-	return `[{"name":"故障态","match":"any","conds":[{"field":"State","op":"=","value":"error;sick;remind_failed;deleted;archived"}]}]`
+	return `[{"name":"faultState","match":"any","conds":[{"field":"State","op":"=","value":"error;sick;remind_failed;deleted;archived"}]}]`
 }
 
 func e2WorkingRules() string {
-	return `[{"name":"是working","match":"all","conds":[{"field":"State","op":"=","value":"working"}]}]`
+	return `[{"name":"isWorking","match":"all","conds":[{"field":"State","op":"=","value":"working"}]}]`
 }
 
 func e2FirstRules() string {
-	return `[{"name":"首次","match":"all","conds":[{"field":"NotFoundStreakAt","op":"=","value":"0"}]}]`
+	return `[{"name":"firstTime","match":"all","conds":[{"field":"NotFoundStreakAt","op":"=","value":"0"}]}]`
 }
 
 func sheetCfg(op, match, fields, vals string) map[string]string {
-	return map[string]string{"操作": op, "匹配字段": match, "写入字段": fields, "新值": vals}
+	return map[string]string{"op": op, "matchFields": match, "writeFields": fields, "newValues": vals}
 }
-

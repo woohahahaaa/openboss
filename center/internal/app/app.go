@@ -485,7 +485,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			cfgMu.RUnlock()
 			now := time.Now().Unix()
 			node, _ := sh.Find(sessionID)
-			if source == "进度汇报提示语" {
+			if source == "progress" {
 				var lastPct int
 				var lastAt int64
 				if node != nil {

@@ -16,8 +16,8 @@ func newQueryFilterSheet(t *testing.T) *sheet.Sheet {
 	sh.EnsureNodeForHost("opencode", "h1", "A", nil)
 	sh.EnsureNodeForHost("opencode", "h1", "B", nil)
 	sh.EnsureNodeForHost("opencode", "h1", "C", nil)
-	base.EditSheet(base.SheetOption{Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "B", WriteField: "State", NewValue: "stopped", Mode: "先写后读"})
-	base.EditSheet(base.SheetOption{Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "C", WriteField: "State", NewValue: "error", Mode: "先写后读"})
+	base.EditSheet(base.SheetOption{Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "B", WriteField: "State", NewValue: "stopped", Mode: "writeThenRead"})
+	base.EditSheet(base.SheetOption{Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "C", WriteField: "State", NewValue: "error", Mode: "writeThenRead"})
 	return sh
 }
 
@@ -43,7 +43,7 @@ func TestSessionSheet筛选MultiValue(t *testing.T) {
 		t.Fatalf("元素应为记录快照 JSON: %v", first)
 	}
 	// 固定输出键：数组 / 计数 / 筛选字段 / 筛选值 / mode=筛选。
-	if out["mode"] != "筛选" || out["filterField"] != "State" || out["filterValues"] != "working;error" {
+	if out["mode"] != "filter" || out["filterField"] != "State" || out["filterValues"] != "working;error" {
 		t.Fatalf("输出元数据 = %v", out)
 	}
 }
@@ -73,14 +73,14 @@ func TestSessionSheet筛选RunnerDispatchAux(t *testing.T) {
 		ID:   "test#筛选",
 		Name: "Session Sheet",
 		Values: map[string]string{
-			"操作":   "读取",
-			"输出模式": "命中所有",
-			"筛选字段": "State",
-			"筛选值":  "working",
+			"op":           "read",
+			"outputMode":   "all",
+			"filterField":  "State",
+			"filterValues": "working",
 		},
 		Packet: map[string]any{},
 		Aux: map[string]map[string]any{
-			"test#筛选": {"筛选值": map[string]any{"value": "stopped;error"}},
+			"test#筛选": {"filterValues": map[string]any{"value": "stopped;error"}},
 		},
 	})
 	if err != nil {

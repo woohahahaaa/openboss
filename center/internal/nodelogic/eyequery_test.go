@@ -41,8 +41,8 @@ func Test查询EYEArrayMode(t *testing.T) {
 	base.SetRuntime(&base.Runtime{Sheet: sh, QuerySession: rec.fn})
 	defer base.SetRuntime(nil)
 
-	out := 查询EYE(map[string]any{
-		"会话": []any{
+	out := QueryEye(map[string]any{
+		"sessions": []any{
 			map[string]any{"sessionID": "S1", "agent": "opencode", "host": "h1"},
 			map[string]any{"sessionID": "S2", "agent": "opencode", "host": "h2"},
 		},
@@ -83,8 +83,8 @@ func Test查询EYESingleMode(t *testing.T) {
 	base.SetRuntime(&base.Runtime{Sheet: sh, QuerySession: rec.fn})
 	defer base.SetRuntime(nil)
 
-	out := 查询EYE(map[string]any{
-		"会话": []any{map[string]any{"sessionID": "S1", "agent": "opencode", "host": "h1"}},
+	out := QueryEye(map[string]any{
+		"sessions": []any{map[string]any{"sessionID": "S1", "agent": "opencode", "host": "h1"}},
 	}, "", "")
 	if out["count"] != 1 {
 		t.Fatalf("计数 = %v, want 1", out["count"])
@@ -105,7 +105,7 @@ func Test查询EYEFallbackAllSessions(t *testing.T) {
 	base.SetRuntime(&base.Runtime{Sheet: sh, QuerySession: rec.fn})
 	defer base.SetRuntime(nil)
 
-	out := 查询EYE(map[string]any{}, "", "")
+	out := QueryEye(map[string]any{}, "", "")
 	if out["count"] != 2 {
 		t.Fatalf("应枚举两条会话, 计数 = %v", out["count"])
 	}
@@ -127,7 +127,7 @@ func Test查询EYEBackfillIdentity(t *testing.T) {
 	base.SetRuntime(&base.Runtime{Sheet: sh, QuerySession: rec.fn})
 	defer base.SetRuntime(nil)
 
-	查询EYE(map[string]any{"会话": []any{map[string]any{"sessionID": "S2"}}}, "", "")
+	QueryEye(map[string]any{"sessions": []any{map[string]any{"sessionID": "S2"}}}, "", "")
 	if len(rec.calls) != 1 || rec.calls[0] != "h2|opencode|S2" {
 		t.Fatalf("应从表补齐 host/agent: %v", rec.calls)
 	}
@@ -140,7 +140,7 @@ func Test查询EYECustomFields(t *testing.T) {
 	base.SetRuntime(&base.Runtime{Sheet: sh, QuerySession: rec.fn})
 	defer base.SetRuntime(nil)
 
-	查询EYE(map[string]any{
+	QueryEye(map[string]any{
 		"列表": []any{map[string]any{"编号": "S1", "归属": "opencode", "主机": "h1"}},
 	}, "列表", "编号;归属;主机")
 	if len(rec.calls) != 1 || rec.calls[0] != "h1|opencode|S1" {
@@ -155,7 +155,7 @@ func Test查询EYEStringElements(t *testing.T) {
 	base.SetRuntime(&base.Runtime{Sheet: sh, QuerySession: rec.fn})
 	defer base.SetRuntime(nil)
 
-	out := 查询EYE(map[string]any{"会话": []any{"S1"}}, "", "")
+	out := QueryEye(map[string]any{"sessions": []any{"S1"}}, "", "")
 	if out["count"] != 1 || len(rec.calls) != 1 || rec.calls[0] != "h1|opencode|S1" {
 		t.Fatalf("字符串元素应按会话 ID 处理: %v / %v", out["count"], rec.calls)
 	}
@@ -169,7 +169,7 @@ func Test查询EYEExplicitEmptyArray(t *testing.T) {
 	base.SetRuntime(&base.Runtime{Sheet: sh, QuerySession: rec.fn})
 	defer base.SetRuntime(nil)
 
-	out := 查询EYE(map[string]any{"会话": []any{}}, "", "")
+	out := QueryEye(map[string]any{"sessions": []any{}}, "", "")
 	if out["count"] != 0 {
 		t.Fatalf("显式空数组应查零个, 计数 = %v", out["count"])
 	}
@@ -188,10 +188,10 @@ func Test查询EYERunnerDispatch(t *testing.T) {
 
 	out, err := runNode(base.NodeContext{
 		ID:   "test#查询 EYE",
-		Name: "查询 EYE",
+		Name: "QueryEye",
 		Values: map[string]string{
-			"数组字段": "列表",
-			"会话字段": "编号;归属;主机",
+			"arrayField":    "列表",
+			"sessionFields": "编号;归属;主机",
 		},
 		Packet: map[string]any{
 			"列表": []any{map[string]any{"编号": "S1", "归属": "opencode", "主机": "h1"}},
@@ -208,7 +208,7 @@ func Test查询EYERunnerDispatch(t *testing.T) {
 // Test查询EYENoRuntime 无 runtime 时安全降级：结果 ok、不 panic。
 func Test查询EYENoRuntime(t *testing.T) {
 	base.SetRuntime(nil)
-	out := 查询EYE(map[string]any{"会话": []any{map[string]any{"sessionID": "S1"}}}, "", "")
+	out := QueryEye(map[string]any{"sessions": []any{map[string]any{"sessionID": "S1"}}}, "", "")
 	arr, _ := out["items"].([]any)
 	if len(arr) != 1 {
 		t.Fatalf("数组长度 = %d", len(arr))
