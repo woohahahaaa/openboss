@@ -256,13 +256,20 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 	if n.LastValidAt > 0 && nowUnix > n.LastValidAt {
 		out["LastActivityAgo"] = nowUnix - n.LastValidAt
 	}
-	out["距上次提醒秒"] = 1 << 30
+	out["sinceLastRemindSec"] = 1 << 30
 	if n.LastRemindedAt > 0 {
-		out["距上次提醒秒"] = nowUnix - n.LastRemindedAt
+		out["sinceLastRemindSec"] = nowUnix - n.LastRemindedAt
 	}
-	out["终态已过秒"] = 0
+	out["sinceEndSec"] = 0
 	if n.EndAt > 0 {
-		out["终态已过秒"] = nowUnix - n.EndAt
+		out["sinceEndSec"] = nowUnix - n.EndAt
+	}
+	// 是主会话：没有父节点的 root 会话（进度提醒只针对主会话）。
+	out["isRoot"] = n.Parent == nil
+	// 距进度锚点秒：上次进度交互（上报或提醒）至今的秒数，供进度提醒判定。
+	out["sinceProgressAnchorSec"] = 0
+	if n.ProgressAnchorAt > 0 && nowUnix > n.ProgressAnchorAt {
+		out["sinceProgressAnchorSec"] = nowUnix - n.ProgressAnchorAt
 	}
 	// 衍生字段：子会话 ID 数组（直接孩子）。活树指针是运行时事实源
 	// （ensureLocked/detach 维护），ChildSessionID 只在持久化/快照时回填，
@@ -287,6 +294,80 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 		out["childSessionIDs"] = ids
 	}
 	return out
+}
+
+// QuerySheet is 筛选数据表：filter every sheet record by one field's value
+// (semicolon-separated multi-select, any-hit keeps the record; empty value
+// keeps all). The output shape is fixed by design: items (each element = the
+// record's snapshot JSON) + count — never user-customizable, unlike the read
+// mode's per-field outputs.
+func QuerySheet(sheetName, sheetID, field, values string) map[string]any {
+	sh := Sheet()
+	var arr []any
+	wanted := splitSemi(values)
+	if sh != nil {
+		for _, n := range sh.All() {
+			if n == nil || n.SessionID == "" {
+				continue
+			}
+			snap := SnapshotNode(n)
+			if len(wanted) > 0 {
+				v := anyToStr(snap[field])
+				hit := false
+				for _, w := range wanted {
+					if v == w {
+						hit = true
+						break
+					}
+				}
+				if !hit {
+					continue
+				}
+			}
+			arr = append(arr, snap)
+		}
+	}
+	if arr == nil {
+		arr = []any{}
+	}
+	return map[string]any{
+		"sheet":        sheetName,
+		"sheetId":      sheetID,
+		"mode":         "筛选",
+		"filterField":  field,
+		"filterValues": values,
+		"items":        arr,
+		"count":        len(arr),
+	}
+}
+
+// splitSemi 按分号切分，去空白、丢空项。
+func splitSemi(raw string) []string {
+	var out []string
+	for _, p := range strings.Split(raw, ";") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// anyToStr 把快照字段值统一成字符串（int/float/bool 均容）。
+func anyToStr(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case int:
+		return strconv.Itoa(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(x)
+	default:
+		return ""
+	}
 }
 
 // EditSheet is 编辑数据表：the real "locate → write (optional) → read back"
@@ -360,11 +441,11 @@ func EditSheet(o SheetOption) map[string]any {
 		"sheet":   o.Sheet,
 		"sheetId": o.SheetID,
 		"mode":    mode,
-		"定位":      key,
-		"受保护字段":   o.Protects,
-		"写入字段":    o.WriteField,
-		"新值":      o.NewValue,
-		"已写":      written,
-		"记录":      record,
+		"located":      key,
+		"protectedFields":   o.Protects,
+		"writtenFields":    o.WriteField,
+		"newValue":      o.NewValue,
+		"written":      written,
+		"record":      record,
 	}
 }

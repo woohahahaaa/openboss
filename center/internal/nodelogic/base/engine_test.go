@@ -38,7 +38,7 @@ func TestDeliverForeachFanOut(t *testing.T) {
 	]}`
 	st := &stubRunner{
 		outputs: map[string]map[string]any{
-			"逐个处理": {"数组": []any{"a", "b", "c"}, "计数": 3},
+			"逐个处理": {"items": []any{"a", "b", "c"}, "count": 3},
 		},
 	}
 	// runFrom 要求进程级 runtime 已装配（测试给个空壳即可）。

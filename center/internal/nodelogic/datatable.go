@@ -8,18 +8,22 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
 )
 
-// Session Sheet：读取 / 写入 / 删除记录，操作由「操作」配置显式选择；旧画布
+// Session Sheet：读取 / 写入 / 删除 记录，操作由「操作」配置显式选择；旧画布
 // 未配置「操作」（空串）时沿用「写入字段是否留空」判断读写。
+// 读取有「输出模式」两选：命中第一条 = 按「读取字段」逐列输出单条字段值（旧行为）；
+// 命中所有 = 按「筛选字段+筛选值」筛出全部命中记录，输出固定为数组（每元素 =
+// 记录字段快照 JSON，形状不可自定义）。
 // @name Session Sheet
 // - @in 数据：上游整包 JSON（含匹配字段对应的键）
 //   - @config 操作=读取：读取=只读查询 / 写入=按「写入字段」逐列改写 / 删除=按定位条件删整条记录（未命中跳过）
 //     @options 操作=读取|写入|删除
-//   - @config 匹配字段=sessionID;agent;host：定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法；其他字段按「记录 sessionID == 包内该字段值」定位，支持点路径，如 项 / 上游.sessionID），空 = 通配
+//   - @config 匹配字段=sessionID;agent;host：定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法；其他字段按「记录 sessionID == 包内该字段值」定位，支持点路径，如 项.sessionID），空 = 通配
 //   - @config 写入字段=：要改写的字段，分号可写多列；留空 = 只读查询
 //     @options 写入字段=State|StateColor|LastValidAt|EndAt|ReminderedCount|LastRemindedAt|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressAnchorAt|ProgressSkipped|ProgressPaused
 //   - @config 新值=：写入后的值，与写入字段按位置成对；now = 当前时间；留空 = 不写该字段
 //
-// 输出 JSON：读/写 = sessionID / State / statusColor / 写入字段 / 新值 / 记录；删除 = 动作 / sessionID / 成功 / 详情
+// 输出 JSON：读/写 = sessionID / State / StateColor / writtenFields / newValue / record；删除 = action / sessionID / success / detail；
+// 读取（命中所有）= items（每元素 = 命中记录的字段快照 JSON）/ count（形状固定，不可自定义）
 func SessionSheet(数据 map[string]any, 匹配字段 string, 操作 string, 写入字段 string, 新值 string) map[string]any {
 	locate, sessionID := locateFrom(数据, 匹配字段)
 	if 操作 == "删除" {
@@ -41,7 +45,7 @@ func SessionSheet(数据 map[string]any, 匹配字段 string, 操作 string, 写
 		NewValue:   新值,
 		Mode:       "先写后读",
 	})
-	record, _ := res["记录"].(map[string]any)
+	record, _ := res["record"].(map[string]any)
 	if record == nil {
 		record = map[string]any{"sessionID": sessionID}
 	}
@@ -57,24 +61,34 @@ func SessionSheet(数据 map[string]any, 匹配字段 string, 操作 string, 写
 	}
 	// 输出 = 真实记录快照（大写驼峰字段名，与画布配置/条件分流判断字段一致），
 	// 下游节点按字段名直接取值；不存在时字段值为零值，由条件分流走"其他"。
-	// 上游整包字段铺底保留（如逐项链里的 项 / 上游 / 事件字段）：节点自身键
-	// （sessionID/State/…）以本次读写结果为准覆盖，其余上游字段原样透传。
-	out := map[string]any{}
-	for k, v := range 数据 {
-		out[k] = v
+	out := map[string]any{
+		"sessionID":  sessionID,
+		"State":      state,
+		"StateColor": color,
+		"writtenFields":       写入字段,
+		"newValue":         新值,
+		"record":         record,
 	}
-	out["sessionID"] = sessionID
-	out["State"] = state
-	out["StateColor"] = color
-	out["写入字段"] = 写入字段
-	out["新值"] = 新值
-	out["记录"] = record
 	for k, v := range record {
 		if _, dup := out[k]; !dup {
 			out[k] = v
 		}
 	}
 	return out
+}
+
+// SessionSheet筛选：「读取（命中所有）」分支——按字段值筛出全部命中记录，输出
+// 形状固定（数组 + 计数，不可自定义）。筛选值优先取外接输入口（in:筛选值，连
+// 常量节点，分号多选），口上没有再用节点配置值；两者皆空 = 筛出全部记录。
+func sessionSheetQueryAll(外接值 string, 筛选字段 string, 筛选值 string) map[string]any {
+	if strings.TrimSpace(筛选字段) == "" {
+		筛选字段 = "State"
+	}
+	v := strings.TrimSpace(外接值)
+	if v == "" {
+		v = 筛选值
+	}
+	return base.QuerySheet("会话活动表", "sheet.session_activity", 筛选字段, v)
 }
 
 // splitList 按分号切分，去空白、丢空项。
@@ -122,8 +136,8 @@ func locateFrom(数据 map[string]any, 匹配字段 string) (map[string]string, 
 			locate["hostID"] = keyOf("host", "hostID")
 		default:
 			// 其他字段：按「记录的 sessionID == 数据包该字段的值」定位，支持
-			// 点路径（如 项 / 上游.sessionID），供逐项链等非标准主键场景；
-			// 字段缺失或为空时不参与定位（避免退化成通配）。
+			// 点路径（如 项.sessionID：逐个处理逐项包里的会话 ID）。字段缺失
+			// 或为空时不参与定位，避免退化成通配。
 			if v := jsonField(数据, f); v != "" {
 				sessionID = v
 				locate["sessionID"] = v
@@ -158,9 +172,9 @@ func deleteSessionRecord(locate map[string]string, sessionID string) map[string]
 		}
 	}
 	return map[string]any{
-		"动作":        "从会话活动表中删除记录",
+		"action":        "从会话活动表中删除记录",
 		"sessionID": target,
-		"成功":        true,
-		"详情":        detail,
+		"success":        true,
+		"detail":        detail,
 	}
 }

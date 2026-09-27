@@ -468,7 +468,13 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				return false
 			}
 			s := &wsSender{ws: ws, logf: logf}
-			return s.SendRemind(context.Background(), sessionID, text, 0) == nil
+			// 回声抑制窗口：与该会话的静默阈值一致（提醒正文回显不该被当成
+			// 新活动），与原提醒队列的 suppressUntil 语义相同。
+			suppressUntil := int64(0)
+			if node, ok := sh.Find(sessionID); ok && node.QuietSeconds > 0 {
+				suppressUntil = time.Now().Unix() + int64(node.QuietSeconds)
+			}
+			return s.SendRemind(context.Background(), sessionID, text, suppressUntil) == nil
 		},
 		// RemindText 渲染「发送提醒」节点的两份内置文案：监工提示语 / 进度
 		// 汇报提示语（与设置页全局文案同名、同模板渲染）。会话上下文取自
@@ -501,6 +507,67 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		},
 		RemoveSession: func(sessionID string) {
 			sh.Remove(sessionID)
+		},
+		// QuerySession 接「查询 EYE」节点：host/agent/sessionID 三键定位，
+		// host 用于把查询钉到对应主机的 eye（多主机同 agent 同 ID 时消歧）。
+		// 超时/请求失败都归为 timeout（没答上），由入口2 状态机决定怎么处理。
+		QuerySession: func(host, agent, sessionID string) (string, string) {
+			if ws == nil {
+				return "timeout", "查询 EYE：Center 未就绪"
+			}
+			// 观察者职责（状态决定归画布）：查询结果照旧进活动日志与决策日志，
+			// 成功时顺带刷新名字/模型/项目——等价于原轮询器的落表旁路，这样
+			// 画布接管查询后这些旁路不丢。
+			logQuery := func(result, detail string) {
+				node, _ := sh.Find(sessionID)
+				sessLog.Record(ActivityRecord{
+					SessionID: sessionID,
+					Origin:    activitylog.OriginCenter,
+					Action:    activitylog.ActionQueryStatus,
+					Result:    result,
+					Detail:    detail,
+					Snapshot:  activitylog.SnapshotFromNode(node, config.DefaultReminderLimit),
+				})
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			sess, err := ws.RequestSessionGetForHost(ctx, host, agent, sessionID)
+			if err != nil {
+				// 请求没答上（网络错误/超时）统一归 error 类；「问过、不存在」
+				// 才是 not_found（走连续次数→deleted 路径）。
+				logQuery(activitylog.ResultTimeout, err.Error())
+				if dl != nil {
+					dl.AppendDecision(agent, sessionID, "poll_error", err.Error())
+				}
+				return "error", err.Error()
+			}
+			if sess == nil {
+				logQuery(activitylog.ResultNotFound, "not found")
+				if dl != nil {
+					dl.AppendDecision(agent, sessionID, "poll", "not_found")
+				}
+				return "not_found", ""
+			}
+			logQuery(activitylog.ResultSuccess, "")
+			if sess.Title != "" {
+				sh.UpdateSessionName(sessionID, sess.Title)
+			}
+			if sess.Model != "" {
+				sh.UpdateSessionModel(sessionID, sess.Model)
+			}
+			if sess.Project != "" {
+				sh.UpdateProject(sessionID, sess.Project)
+			}
+			if dl != nil {
+				dl.AppendDecision(agent, sessionID, "poll", "ok")
+			}
+			if sess.Archived != nil && *sess.Archived > 0 {
+				if dl != nil {
+					dl.AppendDecision(agent, sessionID, "poll", "archived")
+				}
+				return "archived", ""
+			}
+			return "ok", ""
 		},
 	})
 	staticHandler := makeStaticHandler()
@@ -1956,7 +2023,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	}()
 	go func() {
 		defer wg.Done()
-		runProgressReminders(ctx, sh, sender, config.Load, sessLog, dl, mon.Enabled, logf)
+		runProgressReminders(ctx, sh, sender, config.Load, sessLog, dl, mon.Enabled, nodeGW.entry3Active, logf)
 	}()
 	go func() {
 		defer wg.Done()

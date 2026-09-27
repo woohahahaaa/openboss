@@ -27,7 +27,12 @@ const progressReminderScanSec = 30
 // loadConfig is called once per scan so updates to the on-disk config (via
 // the /api/config or /api/config/reset endpoints) take effect on the next
 // scan without restarting Center.
-func runProgressReminders(ctx context.Context, sh *sheet.Sheet, sender reminder.Sender, loadConfig func() (config.Config, error), sessLog *EventLog, rtStore reminder.DecisionRecorder, monitorEnabled func() bool, logf func(string, ...any)) {
+//
+// canvasActive, when non-nil, reports whether the drawn entry-3 topology owns
+// the reminder decision (定时器(周期秒=1) present). While it does, this scan
+// stands down entirely so the canvas's progress branch is the only sender —
+// otherwise every prompt would be sent twice.
+func runProgressReminders(ctx context.Context, sh *sheet.Sheet, sender reminder.Sender, loadConfig func() (config.Config, error), sessLog *EventLog, rtStore reminder.DecisionRecorder, monitorEnabled func() bool, canvasActive func() bool, logf func(string, ...any)) {
 	ticker := time.NewTicker(progressReminderScanSec * time.Second)
 	defer ticker.Stop()
 	for {
@@ -37,6 +42,9 @@ func runProgressReminders(ctx context.Context, sh *sheet.Sheet, sender reminder.
 		case <-ticker.C:
 		}
 		if monitorEnabled != nil && !monitorEnabled() {
+			continue
+		}
+		if canvasActive != nil && canvasActive() {
 			continue
 		}
 		cfg, err := loadConfig()

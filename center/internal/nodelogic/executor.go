@@ -9,9 +9,10 @@ import (
 )
 
 // 调用boss工具：执行上游传入的 boss 命令。
+// @name 执行 boss 工具
 // - @in 数据：上游整包 JSON（取其中的 sessionID 定位会话，eventType 标识命令）
 //
-// 输出 JSON：动作 / sessionID / 成功 / 详情
+// 输出 JSON：action / sessionID / success / detail
 func 调用boss工具(数据 map[string]any) map[string]any {
 	sessionID := jsonField(数据, "sessionID")
 	cmd := jsonField(数据, "eventType")
@@ -32,10 +33,10 @@ func 调用boss工具(数据 map[string]any) map[string]any {
 		ok, detail = r.Boss(cmd, sessionID, call)
 	}
 	return map[string]any{
-		"动作":        "调用boss工具",
+		"action":        "调用boss工具",
 		"sessionID": sessionID,
-		"成功":        ok,
-		"详情":        detail,
+		"success":        ok,
+		"detail":        detail,
 	}
 }
 
@@ -45,7 +46,7 @@ func 调用boss工具(数据 map[string]any) map[string]any {
 //     @options 提醒来源=监工提示语|进度汇报提示语|手动输入
 //   - @config 提醒文案=请汇报当前进度：提醒正文（提醒来源=手动输入 时使用）
 //
-// 输出 JSON：动作 / sessionID / 成功 / 详情
+// 输出 JSON：action / sessionID / success / detail
 func 发送提醒(数据 map[string]any, 提醒来源 string, 提醒文案 string) map[string]any {
 	sessionID := jsonField(数据, "sessionID")
 	text := strings.TrimSpace(提醒文案)
@@ -72,9 +73,9 @@ func 发送提醒(数据 map[string]any, 提醒来源 string, 提醒文案 strin
 		}
 	}
 	return map[string]any{
-		"动作":        "发送提醒",
+		"action":        "发送提醒",
 		"sessionID": sessionID,
-		"成功":        ok,
-		"详情":        detail,
+		"success":        ok,
+		"detail":        detail,
 	}
 }

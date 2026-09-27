@@ -25,6 +25,11 @@ type Runtime struct {
 	// progressPercent/remainingSeconds），返回 (成功, 详情)。
 	Boss          func(eventType, sessionID string, detail map[string]any) (bool, string)
 	RemoveSession func(sessionID string)
+	// QuerySession 向 EYE 查询一条会话的存在状态：host/agent/sessionID 是活动
+	// 表的身份三键，host 用于把查询钉到对应主机的 eye（多主机同 agent 同
+	// sessionID 时消歧）。返回轮询结果（ok|archived|not_found|error）与详情。
+	// nil = 未装配（节点退回 stub：ok）。
+	QuerySession func(host, agent, sessionID string) (轮询结果, 详情 string)
 }
 
 var (

@@ -70,6 +70,8 @@ const OUTPUT_LABELS: Record<string, string> = {
     常量: '常量值',
     提取字段: '提取结果',
     调用boss工具: '执行结果',
+    '执行 boss 工具': '执行结果',
+    延迟执行: '延迟放行',
     发送提醒: '发送结果',
 };
 
@@ -248,6 +250,9 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                             ? 'write'
                             : 'read'))
             : null;
+    // 读取的输出模式：命中第一条（逐列读值，旧行为）/ 命中所有（筛出一批，数组输出）。
+    const sheetReadAll =
+        (data.values?.['输出模式'] ?? '').trim() === '命中所有' || sheetOp === '命中所有';
     // 发送提醒：来源三态，按钮用与设置页一致的全名。旧存档无「提醒来源」键
     // → 手动输入（引擎同规则，空值沿用手填的提醒文案）。模块值与设置页文案
     // 同名，引擎按名渲染模板。
@@ -328,9 +333,9 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
         persistFilterRows(filterRows.filter((_, j) => j !== i));
     };
     // 切换读取/写入/删除：把当前模式设定的字段行带到目标模式（行数、字段全
-    // 保留；值只有写模式有，切回写模式时新值从空开始）。「筛选字段」是独立
-    // 的定位配置，与模式无关，不参与切换；每次切换都把「操作」配置同步成
-    // 引擎读得到的三态值（删除模式不涉及字段行，行数据原样保留）。
+    // 保留；值只有写模式有，切回写模式时新值从空开始）。「读取输出模式」与
+    // 「筛选字段/筛选值」是读取分支专属配置，与读写行互不干扰；每次切换都把
+    // 「操作」配置同步成引擎读得到的三态值。
     const switchSheetMode = (m: 'read' | 'write' | 'delete') => {
         if (m === sheetMode) return;
         if (sheetMode === 'read' && m === 'write') {
@@ -341,6 +346,10 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
         }
         data.onConfigChange('操作', m === 'read' ? '读取' : m === 'write' ? '写入' : '删除');
         data.onSetSheetMode?.(m);
+    };
+    // 读取输出模式切换：命中第一条 ↔ 命中所有（只写「输出模式」键，引擎按它分流）。
+    const switchReadOutput = (all: boolean) => {
+        data.onConfigChange('输出模式', all ? '命中所有' : '命中第一条');
     };
 // StateColor 不做特殊预览：它就是表里的普通字段（写入字段/读取字段的一行），
     // 与 State、LastRemindedAt 等同等待遇，需要时作为「StateColor」字段读写即可。
@@ -536,14 +545,74 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                 ))}
             </div>
             <span className="truncate text-[10px] text-muted-foreground/70">
-                {sheetMode === 'read' ? '逐字段读取' : sheetMode === 'write' ? '逐字段写入' : '删整条记录'}
+                {sheetMode === 'read'
+                    ? sheetReadAll
+                        ? '读取：筛出一批（数组）'
+                        : '读取：命中第一条（逐字段）'
+                    : sheetMode === 'write'
+                      ? '逐字段写入'
+                      : '删整条记录'}
             </span>
         </div>
     </section>
 )}
-{sheetMode === 'read' && (
+{sheetMode === 'read' && !sheetReadAll && (
     <section className="border-y border-border bg-sky-500/5 px-3 py-1.5 text-[10px] text-muted-foreground">
-        读取模式：按选中的字段名查询该字段值，不写数据库。
+        读取模式：命中第一条——按选中的字段名查询该字段值，不写数据库。
+    </section>
+)}
+{sheetMode === 'read' && (
+    <section className="border-y border-border bg-muted/40 py-1.5">
+        <div className="flex items-center gap-1.5 px-3 pb-1">
+            <span className="text-[10px] uppercase tracking-wider text-muted-foreground">输出</span>
+            <div className="flex items-center overflow-hidden rounded-md border border-border text-[11px]">
+                {([false, true] as const).map((all) => (
+                    <button
+                        key={String(all)}
+                        type="button"
+                        onClick={() => switchReadOutput(all)}
+                        className={cn(
+                            'px-2 py-0.5 font-mono transition-colors nodrag',
+                            sheetReadAll === all ? 'bg-sky-500/25 text-sky-600' : 'text-muted-foreground hover:bg-muted',
+                        )}
+                    >
+                        {all ? '命中所有' : '命中第一条'}
+                    </button>
+                ))}
+            </div>
+        </div>
+        {sheetReadAll && (
+            <>
+                <div className="flex items-center gap-1.5 px-2 py-px text-xs">
+                    <select
+                        value={data.values?.['筛选字段'] ?? 'State'}
+                        onChange={(e) => data.onConfigChange('筛选字段', e.target.value)}
+                        className="h-6 min-w-0 flex-1 rounded border border-input bg-transparent px-1 font-mono text-[10px] outline-none nodrag"
+                    >
+                        {sheetFieldOptions.map((opt) => (
+                            <option key={opt} value={opt}>
+                                {opt}
+                            </option>
+                        ))}
+                    </select>
+                    <span className="shrink-0 text-muted-foreground/60">中任一值</span>
+                </div>
+                <div className="relative flex items-center gap-1.5 px-2 py-px text-xs">
+                    <PortHandle type="target" id="in:筛选值" />
+                    <span className="w-12 shrink-0 truncate font-mono text-[10px] text-muted-foreground" title="连常量节点给出筛选值（分号多选）">筛选值</span>
+                    <Input
+                        className="h-6 min-w-0 flex-1 text-[10px] nodrag"
+                        type="text"
+                        placeholder="如 working;subsession_working（或左侧连常量节点）"
+                        value={data.values?.['筛选值'] ?? ''}
+                        onChange={(e) => data.onConfigChange('筛选值', e.target.value)}
+                    />
+                </div>
+                <div className="px-3 pt-1 text-[10px] text-muted-foreground/70">
+                    命中所有：按字段值筛出全部命中记录；输出固定为「数组」（每元素 = 记录字段 JSON），不可自定义；值留空 = 全部记录。
+                </div>
+            </>
+        )}
     </section>
 )}
 {sheetMode === 'delete' && (
@@ -551,7 +620,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
         删除模式：按筛选字段定位，命中删整条记录，未命中跳过；不读写任何字段。
     </section>
 )}
-                {isSheet && sheetMode !== 'delete' && (
+                {isSheet && sheetMode !== 'delete' && !(sheetMode === 'read' && sheetReadAll) && (
                     <section className="border-y border-border bg-muted/40 py-1.5">
                         <div className="flex items-center justify-between px-3 pb-1">
                             <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
@@ -716,6 +785,12 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                     <span className="min-w-0 truncate font-mono" title={name}>{name}</span>
                                 </div>
                             ))
+                        ) : sheetMode === 'read' && sheetReadAll ? (
+                            <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
+                                <PortHandle type="source" id="out" />
+                                <span className="shrink-0 font-mono">数组</span>
+                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">命中记录（形状固定）</span>
+                            </div>
                         ) : sheetMode === 'read' ? (
                             <>
                                 <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">

@@ -7,9 +7,9 @@ import "strings"
 //   - @config 字段=事件类型：要提取的字段，支持点路径
 //   - @config 默认值=：字段不存在时使用的值
 //
-// 输出 JSON：提取值 / 字段
+// 输出 JSON：value / field
 func 提取字段(数据 map[string]any, 字段 string, 默认值 string) map[string]any {
-	out := map[string]any{"字段": 字段}
+	out := map[string]any{"field": 字段}
 	extract := func(node map[string]any, path string) (any, bool) {
 		parts := strings.Split(path, ".")
 		cur := node
@@ -31,9 +31,9 @@ func 提取字段(数据 map[string]any, 字段 string, 默认值 string) map[st
 	}
 	v, ok := extract(数据, 字段)
 	if !ok || v == nil {
-		out["提取值"] = 默认值
+		out["value"] = 默认值
 		return out
 	}
-	out["提取值"] = v
+	out["value"] = v
 	return out
 }

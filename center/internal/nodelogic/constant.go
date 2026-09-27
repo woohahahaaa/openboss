@@ -8,9 +8,9 @@ import (
 // 常量：直接填值，引号=字符串，裸数字=数值。
 //   - @config 值=：值字面量：20、1.5、"20"（引号=字符串）、true/false，其他原样字符串
 //
-// 输出 JSON：值
+// 输出 JSON：value
 func 常量(值 string) map[string]any {
-	return map[string]any{"值": parseConst(值)}
+	return map[string]any{"value": parseConst(值)}
 }
 
 // constQuotes 常量字符串的引号对：直引号 + 中文全角引号。

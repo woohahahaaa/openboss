@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 // ---------------------------------------------------------------------------
@@ -111,6 +112,13 @@ func (e *Engine) pollTrigger() (string, bool) {
 	return e.timerTrigger("1")
 }
 
+// HasPollTrigger reports whether the canvas carries an entry-3 sweep trigger
+// (定时器 周期秒=1) — i.e. the drawn topology owns the reminder decision.
+func (e *Engine) HasPollTrigger() bool {
+	_, ok := e.pollTrigger()
+	return ok
+}
+
 // pollResultTrigger 找入口2 的轮询触发节点：名为 定时器 且 周期秒=30 的实例。
 func (e *Engine) pollResultTrigger() (string, bool) {
 	return e.timerTrigger("30")
@@ -150,8 +158,8 @@ func (e *Engine) RunPoll(packet map[string]any) error {
 	return e.runFrom(start, packet)
 }
 
-// RunPollResult 执行一次轮询结果处理（入口2）：对一个 session 的数据包
-// 从 定时器(周期秒=30) 节点起跑（调用方在每个轮询结果落表后逐 session 调用）。
+// RunPollResult 执行一次轮询结果处理（入口2）：从一个空触发包（投递即执行
+// 信号）从 定时器(周期秒=30) 节点起跑。
 func (e *Engine) RunPollResult(packet map[string]any) error {
 	start, ok := e.pollResultTrigger()
 	if !ok {
@@ -160,8 +168,10 @@ func (e *Engine) RunPollResult(packet map[string]any) error {
 	return e.runFrom(start, packet)
 }
 
-// runFrom 从指定节点开始 BFS 执行整条链。辅助输入口（in:比较值 / in:常量值
-// 等非「数据」口）收到的数据包不触发节点执行，只暂存在 aux 供节点取值。
+// runFrom 从指定节点开始执行整条链。「投递即执行信号」：引擎把数据包投到
+// 节点的输入口这个动作就是执行——包内容有没有业务字段由节点自己判，触发器
+// （定时器）输出的纯触发拍同样驱动下游。辅助输入口（in:比较值 / in:常量值 /
+// in:匹配值 等非「数据」口）收到的数据包不触发节点执行，只暂存在 aux 供节点取值。
 func (e *Engine) runFrom(start string, event map[string]any) error {
 	if ActiveRuntime() == nil {
 		return fmt.Errorf("节点引擎未装配 runtime")
@@ -185,6 +195,14 @@ func (e *Engine) runFrom(start string, event map[string]any) error {
 		e.deliver(n, out, nil, aux)
 	}
 	queue := []qEntry{{nodeID: start, packet: event}}
+	return e.drain(queue, aux)
+}
+
+// drain 执行主队列直到排空。「延迟执行」节点的输出带延迟标记（延迟秒）时，
+// 本包的下游投递被挂起指定秒数后异步续跑（独立队列），不阻塞本队列——
+// 循环支线靠它实现「睡 N 秒再查一次」的节奏，画布上的回环边由此不会死循环
+// 占用当前执行。
+func (e *Engine) drain(queue []qEntry, aux map[string]map[string]any) error {
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
@@ -193,9 +211,61 @@ func (e *Engine) runFrom(start string, event map[string]any) error {
 		if err != nil {
 			return fmt.Errorf("节点 %s(%s) 执行: %w", n.ID, n.Data.Node.Name, err)
 		}
+		if d, ok := popDelay(out); ok {
+			e.scheduleDelayed(n, out, d, aux)
+			continue
+		}
 		e.deliver(n, out, &queue, aux)
 	}
 	return nil
+}
+
+// scheduleDelayed 在 d 之后把 out 异步投递给 n 的下游（独立队列续跑）。aux
+// 取快照：主队列与异步续跑可能并发，不共享可变 map。异步分支的错误不再向上
+// 冒（触发它的调用早已返回）。
+func (e *Engine) scheduleDelayed(n flowNode, out map[string]any, d time.Duration, aux map[string]map[string]any) {
+	if d < 0 {
+		d = 0
+	}
+	snap := snapshotAux(aux)
+	time.AfterFunc(d, func() {
+		queue := []qEntry{}
+		e.deliver(n, out, &queue, snap)
+		_ = e.drain(queue, snap)
+	})
+}
+
+// snapshotAux 深拷贝 aux（外层 + 每个内层 map），供异步续跑独立使用。
+func snapshotAux(aux map[string]map[string]any) map[string]map[string]any {
+	snap := make(map[string]map[string]any, len(aux))
+	for k, inner := range aux {
+		cp := make(map[string]any, len(inner))
+		for kk, vv := range inner {
+			cp[kk] = vv
+		}
+		snap[k] = cp
+	}
+	return snap
+}
+
+// popDelay 取出并摘除「延迟执行」的延迟标记（输出键 延迟秒）：返回等待时长。
+// 非法值视为 0（立即异步放行）。
+func popDelay(out map[string]any) (time.Duration, bool) {
+	v, ok := out["delaySeconds"]
+	if !ok {
+		return 0, false
+	}
+	delete(out, "delaySeconds")
+	switch x := v.(type) {
+	case float64:
+		return time.Duration(x * float64(time.Second)), true
+	case int:
+		return time.Duration(x) * time.Second, true
+	case int64:
+		return time.Duration(x) * time.Second, true
+	default:
+		return 0, true
+	}
 }
 
 // ctxOf 组装一次节点执行上下文。
@@ -224,14 +294,14 @@ func (e *Engine) deliver(n flowNode, out map[string]any, q *[]qEntry, aux map[st
 		} else if route := strings.TrimPrefix(ed.SourceHandle, "out:"); route == "逐项" {
 			// 拆包分发（逐个处理节点）：把输出里的「数组」逐元素入队，
 			// 每个元素触发一次下游链。元素包 = {项, 序号, 上游原字段...}。
-			items := arrayItems(out["数组"])
+			items := arrayItems(out["items"])
 			for i, it := range items {
 				m := map[string]any{}
 				for k, v := range out {
 					m[k] = v
 				}
-				m["项"] = it
-				m["序号"] = i
+				m["item"] = it
+				m["index"] = i
 				if q != nil {
 					*q = append(*q, qEntry{nodeID: ed.Target, packet: m})
 				}

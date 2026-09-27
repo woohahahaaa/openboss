@@ -36,8 +36,8 @@ func Test发送提醒ManualUsesConfiguredText(t *testing.T) {
 
 	for _, source := range []string{"", "手动输入"} {
 		out := runRemindNode(map[string]string{"提醒来源": source, "提醒文案": "  请汇报进度  "})
-		if out["详情"] != "向 s-1 发送提醒：请汇报进度（成功=true）" {
-			t.Fatalf("提醒来源=%q 详情 = %v", source, out["详情"])
+		if out["detail"] != "向 s-1 发送提醒：请汇报进度（成功=true）" {
+			t.Fatalf("提醒来源=%q 详情 = %v", source, out["detail"])
 		}
 	}
 	if remindCalled {
@@ -62,8 +62,8 @@ func Test发送提醒TemplateSourceRendersViaRuntime(t *testing.T) {
 	for _, source := range []string{"监工提示语", "进度汇报提示语"} {
 		out := runRemindNode(map[string]string{"提醒来源": source, "提醒文案": "手填文案"})
 		want := "向 s-1 发送提醒：渲染[" + source + "@s-1]（成功=true）"
-		if out["详情"] != want {
-			t.Fatalf("提醒来源=%q 详情 = %v, want %q", source, out["详情"], want)
+		if out["detail"] != want {
+			t.Fatalf("提醒来源=%q 详情 = %v, want %q", source, out["detail"], want)
 		}
 	}
 }
@@ -74,7 +74,7 @@ func Test发送提醒NoRuntimeStub(t *testing.T) {
 	base.SetRuntime(nil)
 	defer base.SetRuntime(nil)
 	out := runRemindNode(map[string]string{"提醒来源": "监工提示语", "提醒文案": "hello"})
-	if out["成功"] != true || out["详情"] != "向 s-1 发送提醒：hello" {
+	if out["success"] != true || out["detail"] != "向 s-1 发送提醒：hello" {
 		t.Fatalf("stub out = %+v", out)
 	}
 }

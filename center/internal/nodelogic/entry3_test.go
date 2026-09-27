@@ -1,0 +1,157 @@
+package nodelogic
+
+import (
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
+	"github.com/woohahahaaa/wogo/center/internal/sheet"
+)
+
+// TestEntry3ChainReminders 入口3 全链路（真实引擎 + 真实 sheet）：
+// 监工提醒（安静达标→发送→记账→达上限 sick）、进度提醒（到间隔→发送→推锚点、
+// 100%→停）、终态宽限驱逐。
+func TestEntry3ChainReminders(t *testing.T) {
+	sh := sheet.New(5, nil)
+	var mu sync.Mutex
+	sent := map[string]int{}
+	base.SetRuntime(&base.Runtime{
+		Sheet: sh,
+		SendReminder: func(sid, text string) bool {
+			mu.Lock()
+			sent[sid]++
+			mu.Unlock()
+			return true
+		},
+		RemindText:    func(source, sid string) string { return source + "@" + sid },
+		RemoveSession: func(sid string) { sh.Remove(sid) },
+	})
+	defer base.SetRuntime(nil)
+
+	now := time.Now().Unix()
+	for _, id := range []string{"A", "B", "C", "D", "E", "F", "G", "H"} {
+		sh.EnsureNodeForHost("opencode", "h1", id, nil)
+	}
+	edit := func(id, f, v string) {
+		base.EditSheet(base.SheetOption{Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id, WriteField: f, NewValue: v, Mode: "先写后读"})
+	}
+	mk := func(id, f, v string) { edit(id, f, v) }
+	state := func(id string) string { n, _ := sh.Find(id); return n.State }
+	exists := func(id string) bool { _, ok := sh.Find(id); return ok }
+	reminded := func(id string) int { n, _ := sh.Find(id); return n.ReminderedCount }
+	anchor := func(id string) int64 { n, _ := sh.Find(id); return n.ProgressAnchorAt }
+	sentTo := func(id string) int { mu.Lock(); defer mu.Unlock(); return sent[id] }
+
+	mk("A", "State;QuietSeconds;LastValidAt;ReminderedCount;LastRemindedAt", fmt.Sprintf("working;5;%d;0;0", now-100))
+	mk("B", "State;QuietSeconds;LastValidAt;ReminderedCount;LastRemindedAt", fmt.Sprintf("working;5;%d;9;0", now-100))
+	mk("C", "State;QuietSeconds;LastValidAt;ReminderedCount;LastRemindedAt", fmt.Sprintf("working;5;%d;0;0", now-1))
+	mk("D", "State;EndAt", fmt.Sprintf("stopped;%d", now-400))
+	mk("E", "State;LastValidAt", fmt.Sprintf("error;%d", now-400))
+	mk("F", "State;ProgressAnchorAt", fmt.Sprintf("working;%d", now-700))
+	mk("G", "State;ProgressPercent;ProgressAnchorAt", fmt.Sprintf("working;100;%d", now-700))
+	mk("H", "State;QuietSeconds;LastValidAt;ReminderedCount;LastRemindedAt;Frozen", fmt.Sprintf("working;5;%d;0;0;true", now-100))
+
+	eng, err := base.NewEngine([]byte(entry3TestFlow()), NodeRunner)
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	for _, id := range []string{"A", "B", "C", "D", "E", "F", "G", "H"} {
+		if err := eng.RunPoll(map[string]any{"sessionID": id}); err != nil {
+			t.Fatalf("RunPoll %s: %v", id, err)
+		}
+	}
+
+	if sentTo("A") != 1 || reminded("A") != 1 {
+		t.Fatalf("A 安静达标应发 1 次并记 1：发送=%d 计数=%d", sentTo("A"), reminded("A"))
+	}
+	if state("B") != sheet.StateSick {
+		t.Fatalf("B 第 10 次应置 sick，got %q（发送=%d 计数=%d）", state("B"), sentTo("B"), reminded("B"))
+	}
+	if sentTo("C") != 0 {
+		t.Fatalf("C 未到静默阈值不该发")
+	}
+	if exists("D") || exists("E") {
+		t.Fatalf("D/E 终态超宽限应删除：D=%v E=%v", exists("D"), exists("E"))
+	}
+	if sentTo("F") != 1 || anchor("F") < now-10 {
+		t.Fatalf("F 进度到间隔应发并推锚点：发送=%d 锚点=%d", sentTo("F"), anchor("F"))
+	}
+	if state("G") != sheet.StateStopped {
+		t.Fatalf("G 进度 100%% 应停，got %q", state("G"))
+	}
+	if sentTo("H") != 0 {
+		t.Fatalf("H 冻结不该发")
+	}
+}
+
+// entry3TestFlow 入口3 链路（与部署画布同构）。
+func entry3TestFlow() string {
+	nodes := []map[string]any{
+		fnNode("t3", "定时器", 0, 0, map[string]string{"周期秒": "1"}),
+		fnNode("rd", "Session Sheet", 1, 0, sheetRead()),
+		fnNode("exq", "提取字段", 1, 1, map[string]string{"字段": "QuietSeconds", "默认值": ""}),
+		fnNode("cevict", "条件判断", 2, 0, map[string]string{"规则": e3EvictRules()}),
+		fnNode("del", "Session Sheet", 3, 0, map[string]string{"操作": "删除", "匹配字段": "sessionID", "写入字段": "", "新值": ""}),
+		fnNode("cq", "条件判断", 2, 1, map[string]string{"规则": e3QuietRules()}),
+		fnNode("sndq", "发送提醒", 3, 1, map[string]string{"提醒来源": "监工提示语"}),
+		fnNode("cokq", "条件判断", 4, 1, map[string]string{"规则": e3OkRules()}),
+		fnNode("wq", "Session Sheet", 5, 1, sheetCfg("写入", "sessionID", "ReminderedCount;LastRemindedAt", "+1;now")),
+		fnNode("cmax", "条件判断", 6, 1, map[string]string{"规则": e3MaxRules()}),
+		fnNode("wsick", "Session Sheet", 7, 1, sheetCfg("写入", "sessionID", "State;EndAt", "sick;now")),
+		fnNode("cp", "条件判断", 2, 2, map[string]string{"规则": e3ProgRules()}),
+		fnNode("wstop", "Session Sheet", 3, 2, sheetCfg("写入", "sessionID", "State;EndAt", "stopped;now")),
+		fnNode("sndp", "发送提醒", 3, 3, map[string]string{"提醒来源": "进度汇报提示语"}),
+		fnNode("cokp", "条件判断", 4, 3, map[string]string{"规则": e3OkRules()}),
+		fnNode("wp", "Session Sheet", 5, 3, sheetCfg("写入", "sessionID", "ProgressAnchorAt", "now")),
+	}
+	type edge struct {
+		ID           string `json:"id"`
+		Source       string `json:"source"`
+		Target       string `json:"target"`
+		SourceHandle string `json:"sourceHandle"`
+		TargetHandle string `json:"targetHandle"`
+	}
+	edges := []edge{
+		{"y1", "t3", "rd", "out", "in:数据"},
+		{"y2", "rd", "exq", "out", "in:数据"},
+		{"y3", "exq", "cq", "out", "in:值:0:3"},
+		{"y4", "exq", "cq", "out", "in:值:0:5"},
+		{"y5", "rd", "cevict", "out", "in:数据"},
+		{"y6", "cevict", "del", "out:故障终态超宽限", "in:数据"},
+		{"y7", "cevict", "del", "out:停止超宽限", "in:数据"},
+		{"y8", "rd", "cq", "out", "in:数据"},
+		{"y9", "cq", "sndq", "out:安静达标", "in:数据"},
+		{"y10", "sndq", "cokq", "out", "in:数据"},
+		{"y11", "cokq", "wq", "out:成功", "in:数据"},
+		{"y12", "wq", "cmax", "out", "in:数据"},
+		{"y13", "cmax", "wsick", "out:达上限", "in:数据"},
+		{"y14", "rd", "cp", "out", "in:数据"},
+		{"y15", "cp", "wstop", "out:进度已满", "in:数据"},
+		{"y16", "cp", "sndp", "out:到间隔", "in:数据"},
+		{"y17", "sndp", "cokp", "out", "in:数据"},
+		{"y18", "cokp", "wp", "out:成功", "in:数据"},
+	}
+	return flowJSON(nodes, edges)
+}
+
+func e3EvictRules() string {
+	return `[{"name":"故障终态超宽限","match":"all","conds":[{"field":"State","op":"=","value":"error;deleted;archived"},{"field":"LastActivityAgo","op":">=","value":"300"}]},{"name":"停止超宽限","match":"all","conds":[{"field":"State","op":"=","value":"stopped"},{"field":"sinceEndSec","op":">=","value":"300"}]}]`
+}
+
+func e3QuietRules() string {
+	return `[{"name":"安静达标","match":"all","conds":[{"field":"State","op":"=","value":"working"},{"field":"Frozen","op":"=","value":"false"},{"field":"QuietSeconds","op":">","value":"0"},{"field":"LastActivityAgo","op":">=","value":""},{"field":"ReminderedCount","op":"<","value":"10"},{"field":"sinceLastRemindSec","op":">=","value":""}]}]`
+}
+
+func e3OkRules() string {
+	return `[{"name":"成功","match":"all","conds":[{"field":"success","op":"=","value":"true"}]}]`
+}
+
+func e3MaxRules() string {
+	return `[{"name":"达上限","match":"all","conds":[{"field":"ReminderedCount","op":">=","value":"10"}]}]`
+}
+
+func e3ProgRules() string {
+	return `[{"name":"进度已满","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"ProgressPercent","op":">=","value":"100"}]},{"name":"到间隔","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"sinceProgressAnchorSec","op":">=","value":"600"}]}]`
+}

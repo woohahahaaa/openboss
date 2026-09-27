@@ -12,9 +12,7 @@ import (
 // - @out 逐项：数组每个元素发一包（{项, 序号, 上游原字段...}），下游链每项执行一次
 // - @out 整包：上游整包直接透传（含数组），供循环外路径使用
 //
-// 输出 JSON：数组 / 计数 / 上游 / 上游原字段。「上游」是本节点输入包的快照
-// （嵌套保存）：逐项包 downstream 再经 Session Sheet 等覆写包字段后，仍能
-// 通过 上游.xxx 点路径回溯遍历前的字段值（如 上游.sessionID 取父会话 ID）。
+// 输出 JSON：items / count / 上游原字段
 func 逐个处理(数据 map[string]any, 数组字段 string) map[string]any {
 	if 数组字段 == "" {
 		数组字段 = "childSessionIDs"
@@ -24,16 +22,9 @@ func 逐个处理(数据 map[string]any, 数组字段 string) map[string]any {
 	for k, v := range 数据 {
 		out[k] = v
 	}
-	// 上游快照：嵌套保存输入包，供逐项链下游经「上游.字段」回溯遍历前的值
-	// （例如 上游.sessionID 仍是父会话 ID，包顶 sessionID 可能已被覆写）。
-	up := map[string]any{}
-	for k, v := range 数据 {
-		up[k] = v
-	}
-	out["上游"] = up
-	out["数组字段"] = 数组字段
-	out["数组"] = items
-	out["计数"] = len(items)
+	out["itemField"] = 数组字段
+	out["items"] = items
+	out["count"] = len(items)
 	return out
 }
 

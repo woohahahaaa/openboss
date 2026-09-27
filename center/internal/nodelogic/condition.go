@@ -26,9 +26,9 @@ type condRule struct {
 //   - @in 数据：上游 JSON（如 Session Sheet 记录）
 //   - @config 规则=：JSON 数组 [{"name":"安静达标","match":"all","conds":[{"field":"LastActivityAgo","op":">=","value":""}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != 包含 不包含 为空 非空
 //
-// 输出 JSON：每条规则名 → 命中时整包 / 未命中 nil；其他 → 全部未命中时整包
+// 输出 JSON：每条规则名 → 命中时整包 / 未命中 nil；matched → 命中的规则名；其他 → 全部未命中时整包
 func 条件判断(数据 map[string]any, 规则 string) map[string]any {
-	out := map[string]any{"其他": 数据, "命中": "其他"}
+	out := map[string]any{"其他": 数据, "matched": "其他"}
 	var rules []condRule
 	if err := json.Unmarshal([]byte(规则), &rules); err != nil {
 		return out
@@ -40,7 +40,7 @@ func 条件判断(数据 map[string]any, 规则 string) map[string]any {
 		if ruleMatched(数据, r) {
 			out[r.Name] = 数据
 			out["其他"] = nil
-			out["命中"] = r.Name
+			out["matched"] = r.Name
 			break
 		}
 	}

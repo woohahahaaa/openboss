@@ -3054,6 +3054,60 @@ func (s *Server) RequestSessionGet(ctx context.Context, agent, id string) (*prot
 	return decodeSessionGetEnv(env)
 }
 
+// RequestSessionGetForHost asks a session's eye for a single session by ID,
+// pinned to the eye registered on host. host/agent/sessionID are the sheet's
+// identity triple: two hosts running the same agent can legitimately carry
+// the same session ID, and without the host the query can be answered by the
+// wrong machine's eye (or faked as not_found). An empty host, or no connected
+// eye on that host, falls back to RequestSessionGet's agent-scoped resolution.
+func (s *Server) RequestSessionGetForHost(ctx context.Context, host, agent, id string) (*protocol.OCSession, error) {
+	if host != "" {
+		if target := s.hostPinnedTarget(host, agent); target != nil {
+			reqID := uuid.NewString()
+			payload := protocol.OCRequestGetSession{
+				RequestID: reqID,
+				SessionID: id,
+			}
+			env, err := s.requestOnConn(ctx, target, reqID, id, protocol.FrameOCSessionGet, payload)
+			if err == nil {
+				return decodeSessionGetEnv(env)
+			}
+			// The pinned eye is gone or not answering (disconnect race, eye
+			// restart): fall through to the agent-scoped path rather than
+			// rippling a transient query error into the sheet.
+		}
+	}
+	return s.RequestSessionGet(ctx, agent, id)
+}
+
+// hostPinnedTarget returns a connected eye of agent registered on host,
+// preferring the process the UI selected for that agent/host group. The
+// candidate scan runs under the server lock; isConnected/isSelectedConn take
+// the lock themselves, so they are evaluated after it is released.
+func (s *Server) hostPinnedTarget(host, agent string) *conn {
+	s.mu.RLock()
+	candidates := make([]*conn, 0, len(s.active[agent]))
+	for _, c := range s.active[agent] {
+		if c != nil && c.register != nil && string(c.register.HostID) == host {
+			candidates = append(candidates, c)
+		}
+	}
+	s.mu.RUnlock()
+	var fallback *conn
+	for _, c := range candidates {
+		if !s.isConnected(c) {
+			continue
+		}
+		if s.isSelectedConn(c) {
+			return c
+		}
+		if fallback == nil {
+			fallback = c
+		}
+	}
+	return fallback
+}
+
 func decodeSessionGetEnv(env protocol.Envelope) (*protocol.OCSession, error) {
 	var p protocol.OCSessionPayload
 	if err := decode(env, &p); err != nil {

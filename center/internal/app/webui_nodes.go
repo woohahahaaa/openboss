@@ -48,11 +48,23 @@ func (g *nodeEngineGateway) runPoll(sessionID string) error {
 	})
 }
 
-// runPollResult executes one entry-2 (poll-result) chain for a session.
-func (g *nodeEngineGateway) runPollResult(sessionID string) error {
+// runPollResult executes the entry-2 chain once per poll cycle. The chain
+// queries every session itself (查询 EYE node), so no session is handed in.
+func (g *nodeEngineGateway) runPollResult() error {
 	return g.execErr(func(eng *base.Engine) error {
-		return eng.RunPollResult(map[string]any{"sessionID": sessionID})
+		return eng.RunPollResult(map[string]any{})
 	})
+}
+
+// entry3Active reports whether the drawn topology owns entry-3 (carries a
+// 定时器(周期秒=1) sweep trigger). Used to stand down the hardcoded
+// progress-reminder scan so prompts are never sent twice.
+func (g *nodeEngineGateway) entry3Active() bool {
+	eng, err := g.engine()
+	if err != nil || eng == nil {
+		return false
+	}
+	return eng.HasPollTrigger()
 }
 
 // exec runs fn against the (lazily rebuilt, generation-checked) engine.

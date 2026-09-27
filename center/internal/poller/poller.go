@@ -161,9 +161,13 @@ type Poller struct {
 	// semantics executed as drawn. nil keeps the hardcoded decision.
 	canvasEval func(sessionID string) error
 
-	// pollResultEval, when set, runs the canvas entry-2 chain (poll-result
-	// handling) for one session after the outcome is recorded on the sheet.
-	pollResultEval func(sessionID string) error
+	// pollResultEval, when set, runs the canvas entry-2 chain once per poll
+	// cycle: the chain enumerates + filters + queries every session itself
+	// (Session Sheet 读取·命中所有 / 查询 EYE nodes) and decides state through the
+	// drawn topology, including the not_found re-check loop (延迟执行 + 循环).
+	// The poller then skips its own query + outcome loop entirely, so no
+	// session is queried twice.
+	pollResultEval func() error
 
 	// deadlineCh wakes the Run loop when the earliest quiet deadline passes.
 	// dlMu guards dlTimer (reset from event goroutines racing the Run loop).
@@ -179,9 +183,10 @@ func (p *Poller) SetCanvasEvaluator(fn func(sessionID string) error) {
 	p.canvasEval = fn
 }
 
-// SetPollResultEvaluator installs the canvas entry-2 (poll-result) hook,
-// invoked once per session after the poll outcome is recorded.
-func (p *Poller) SetPollResultEvaluator(fn func(sessionID string) error) {
+// SetPollResultEvaluator installs the canvas entry-2 (poll-result) hook. It is
+// invoked once per poll cycle; the chain enumerates + filters + queries every
+// session itself and decides state, replacing the poller's hardcoded loop.
+func (p *Poller) SetPollResultEvaluator(fn func() error) {
 	p.pollResultEval = fn
 }
 
@@ -337,26 +342,12 @@ func reminderAt(n *sheet.Node) time.Time {
 	return time.Unix(base+int64(n.QuietSeconds), 0)
 }
 
-// pollOnce runs a single poll cycle. It is safe to call from a single goroutine
-// only; Run is the canonical caller.
-func (p *Poller) pollOnce(ctx context.Context) {
-	// Skip when no eye is connected so we do not mass-prune the sheet
-	// during the design-mandated 1h eye outage grace period.
-	if !p.eye.IsConnected() {
-		return
-	}
-
-	beforeStates := statesByID(p.sheet.Snapshot())
-	p.sheet.RecomputeFrozen()
-	snapshot := p.sheet.Snapshot()
-	p.recordSubsessionTransitions(beforeStates, snapshot)
-	if len(snapshot) == 0 {
-		// Nothing to poll; make sure a stale quiet-deadline timer cannot fire
-		// for sessions that have since been removed.
-		p.refreshDeadline(time.Now())
-		return
-	}
-
+// pollOnceHardcoded is the legacy entry-2 path: query every session in
+// parallel, record the outcome (hardcoded state machine), refresh metadata
+// and log. It runs only while no poll-result evaluator is installed — i.e.
+// before a canvas entry-2 chain exists — so the drawn topology always wins
+// when present.
+func (p *Poller) pollOnceHardcoded(ctx context.Context, snapshot []*sheet.Node) {
 	// 1) Collect every session ID via DFS so we can issue parallel polls.
 	allIDs := collectIDs(snapshot)
 	if len(allIDs) == 0 {
@@ -399,9 +390,7 @@ func (p *Poller) pollOnce(ctx context.Context) {
 	close(results)
 
 	// 3) Record poll outcomes on the sheet.
-	polledIDs := make([]string, 0, len(results))
 	for r := range results {
-		polledIDs = append(polledIDs, r.id)
 		if r.err != nil {
 			result := activitylog.ResultFailure
 			if errors.Is(r.err, context.DeadlineExceeded) {
@@ -447,16 +436,37 @@ func (p *Poller) pollOnce(ctx context.Context) {
 			}
 		}
 	}
+}
 
-	// 3b) Canvas entry-2 takeover: with a poll-result evaluator installed,
-	// each just-polled session runs its poll-result handling chain (ok →
-	// reset streaks / revive, error → classify, not_found → streak → delete,
-	// archived → mark) through the drawn topology. Errors fall back silently
-	// — the sheet was already updated by the hardcoded outcome recording.
+// pollOnce runs a single poll cycle. It is safe to call from a single goroutine
+// only; Run is the canonical caller.
+func (p *Poller) pollOnce(ctx context.Context) {
+	// Skip when no eye is connected so we do not mass-prune the sheet
+	// during the design-mandated 1h eye outage grace period.
+	if !p.eye.IsConnected() {
+		return
+	}
+
+	beforeStates := statesByID(p.sheet.Snapshot())
+	p.sheet.RecomputeFrozen()
+	snapshot := p.sheet.Snapshot()
+	p.recordSubsessionTransitions(beforeStates, snapshot)
+	if len(snapshot) == 0 {
+		// Nothing to poll; make sure a stale quiet-deadline timer cannot fire
+		// for sessions that have since been removed.
+		p.refreshDeadline(time.Now())
+		return
+	}
+
+	// Entry-2 canvas takeover: with a poll-result evaluator installed the chain
+	// queries every session itself (查询 EYE) and decides state as drawn — the
+	// poller must NOT also query, or each session is polled twice per cycle and
+	// the hardcoded state machine would fight the canvas. Without an evaluator
+	// the legacy query + outcome loop below runs unchanged.
 	if p.pollResultEval != nil {
-		for _, id := range polledIDs {
-			_ = p.pollResultEval(id)
-		}
+		_ = p.pollResultEval()
+	} else {
+		p.pollOnceHardcoded(ctx, snapshot)
 	}
 
 	// 4) Advance lastActivityAgo, self-heal overrides, and enqueue reminders.

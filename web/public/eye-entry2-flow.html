@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>入口 2 · Center 轮询 EYE：结果处理路径图（终版）</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f6f7f9; color: #1f2328; padding: 40px 24px; }
+  .wrap { max-width: 1250px; margin: 0 auto; }
+  h1 { font-size: 22px; margin-bottom: 6px; }
+  .sub { color: #6b7280; font-size: 13px; margin-bottom: 24px; line-height: 1.6; }
+  .box { background: #fff; border: 1.5px solid #d0d7de; border-radius: 10px; padding: 12px 16px; font-size: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.04); line-height: 1.5; }
+  .box small { display: block; font-size: 12px; color: #57606a; margin-top: 2px; }
+  .start { background: #1f6feb; border-color: #1f6feb; color: #fff; font-weight: 600; display: inline-block; padding: 10px 26px; }
+  .decision { border-color: #f0930b; background: #fff8e6; font-weight: 600; }
+  .do { border-color: #2da44e; background: #e4f7ea; }
+  .write { border-color: #8250df; background: #f4ebff; }
+  .count { border-color: #0989a3; background: #e3f6fa; }
+  .noop { border-color: #9aa4b2; background: #eef1f4; color: #57606a; }
+  .delay { border-color: #bf3989; background: #ffe4f1; }
+  .lane-title { font-size: 13px; color: #374151; font-weight: 700; margin-bottom: 10px; padding: 8px 10px; background: #eaeef2; border-radius: 8px; line-height: 1.5; }
+  .arrow { text-align: center; color: #6b7280; font-size: 13px; padding: 5px 0; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr 1.35fr 1fr; gap: 18px; margin-top: 16px; align-items: start; }
+  .center { text-align: center; }
+  .branch { display: flex; gap: 10px; margin-top: 4px; }
+  .bcell { flex: 1; min-width: 0; }
+  .tag { font-size: 12px; font-weight: 700; text-align: center; padding: 1px 0; }
+  .yes { color: #2da44e; }
+  .no { color: #cf222e; }
+  .note { margin-top: 26px; background: #fff; border: 1.5px dashed #d0d7de; border-radius: 10px; padding: 14px 18px; font-size: 13px; color: #57606a; line-height: 1.9; }
+  .note b { color: #1f2328; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>入口 2 · Center 轮询 EYE：结果处理路径图（终版）</h1>
+  <div class="sub">Center 每 30 秒触发一次 → 从会话表筛出在管的会话 → 逐条向 EYE 查存在状态 → 按结果走四条路。<br>
+  <span class="dot" style="background:#f0930b"></span>黄色 = 判断　
+  <span class="dot" style="background:#2da44e"></span>绿色 = 改成 working/stopped　
+  <span class="dot" style="background:#8250df"></span>紫色 = 改成其他状态　
+  <span class="dot" style="background:#0989a3"></span>青色 = 只改计数　
+  <span class="dot" style="background:#bf3989"></span>粉色 = 延迟执行　
+  <span class="dot" style="background:#eef1f4;border:1px solid #9aa4b2"></span>灰色 = 不动</div>
+
+  <div class="center">
+    <div class="box start">定时器（周期秒=30）触发</div>
+    <div class="arrow">↓（投递即执行信号：定时器只发触发拍）</div>
+    <div class="box">Session Sheet · 读取（命中所有）<small>筛选字段=State，筛选值由「常量」节点连入（分号多选，如 working;subsession_working;stopped;error;sick;remind_failed）。输出固定为数组，每元素 = 记录 JSON。终态（deleted/archived）不在值内 → 不查</small></div>
+    <div class="arrow">↓</div>
+    <div class="box">查询 EYE<small>对数组逐条查存在状态（host 定向）</small></div>
+    <div class="arrow">↓</div>
+    <div class="box decision">第一步：轮询结果分类（四类）</div>
+  </div>
+
+  <div class="grid">
+    <!-- 查询成功 -->
+    <div>
+      <div class="lane-title">查询成功</div>
+      <div class="box">去 Session Sheet 查这条会话</div>
+      <div class="arrow">↓</div>
+      <div class="box decision">当前状态是故障态吗？<small>（error / sick / remind_failed / deleted / archived）</small></div>
+      <div class="branch">
+        <div class="bcell">
+          <div class="tag yes">是</div>
+          <div class="box do">退到 stopped<small>轮询只证明存在、不证明在干活；等它自己活动再由入口1 升 working。同时清 not_found 计数</small></div>
+        </div>
+        <div class="bcell">
+          <div class="tag no">否</div>
+          <div class="box count">只清 not_found 计数<small>working / stopped / subsession working 不动状态</small></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 查询超时 -->
+    <div>
+      <div class="lane-title">查询超时</div>
+      <div class="box">去 Session Sheet 查这条会话</div>
+      <div class="arrow">↓</div>
+      <div class="box decision">当前状态是 working 吗？</div>
+      <div class="branch">
+        <div class="bcell">
+          <div class="tag yes">是</div>
+          <div class="box write">状态改成 error</div>
+        </div>
+        <div class="bcell">
+          <div class="tag no">否</div>
+          <div class="box noop">不做任何改变</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 未找到：循环复查 -->
+    <div>
+      <div class="lane-title">未找到（延迟复查循环）</div>
+      <div class="box">去 Session Sheet 查这条会话</div>
+      <div class="arrow">↓</div>
+      <div class="box count">NotFoundStreak +1<small>首次同时记起始时刻</small></div>
+      <div class="arrow">↓</div>
+      <div class="box decision">循环：跳出条件满足吗？<small>跳出条件 = {"field":"NotFoundStreak","op":">=","value":"3"}（灵活条件：也可按状态判，如 State=working）</small></div>
+      <div class="branch">
+        <div class="bcell">
+          <div class="tag yes">是</div>
+          <div class="box write">状态改成 deleted<small>循环结束</small></div>
+        </div>
+        <div class="bcell">
+          <div class="tag no">否</div>
+          <div class="box delay">延迟执行（秒数可填）<small>默认 3 秒；只延迟不重发</small></div>
+          <div class="arrow">↓</div>
+          <div class="box">查询 EYE（单条）<small>只复查这一条，结果汇回同一个分流（回环）</small></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- archived -->
+    <div>
+      <div class="lane-title">archived</div>
+      <div class="box write">状态改成 archived<small>不查表，直接改</small></div>
+    </div>
+  </div>
+
+  <div class="note">
+    <b>关键设计：</b><br>
+    1. 「查哪些会话」不是定时器隐式决定的——由 <b>Session Sheet 读取（命中所有）</b> 显式筛出清单（筛选值可由常量节点连入），查询 EYE 只消费这份清单。<br>
+    2. 未找到的复查不是另一条定时支线，而是<b>这条路径的数据驱动循环</b>：循环节点自带跳出条件（可按次数、可按状态）与次数保险丝（默认 10），未跳出就进「延迟执行」睡 N 秒再查一次。<br>
+    3. 「延迟执行」与「定时器」的区别：定时器是无征兆的周期拍；延迟执行是被数据驱动后「睡 N 秒再继续」。<br>
+    4. 读取的另一种输出模式是「命中第一条」（按字段逐列读单条值，旧行为）；只有「命中所有」输出数组。
+  </div>
+</div>
+</body>
+</html>
