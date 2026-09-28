@@ -458,6 +458,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// remove). The gateway executes all entry business (activity events, poll
 	// results, sweep) through the canvas — there is no hardcoded fallback.
 	nodeGW := newNodeEngineGateway(topoStore)
+	// 节点直报装配：SessionSheet 写/删、BossTool boss_quiet 调
+	// base.ReportDecision 把画布自己的动作记进统一 debug 日志（console 的
+	// 「节点 · …」行）。没这行注入，上报是空转。
+	base.SetReporter(dl)
 	base.SetRuntime(&base.Runtime{
 		Sheet: sh,
 		Log: func(sessionID, action, detail string) {

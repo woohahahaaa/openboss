@@ -37,6 +37,10 @@ export const baseManifestSource: ManifestSource = {
  *  and reference real payload files. */
 export const agentManifestOverrides: ManifestSource = {
   agent: "opencode",
+  // Agent-version gate: empty means "no constraint". Fill in a "[min,max]"
+  // bracket range (either side optional) to make Center block installs when
+  // the installed OpenCode version falls outside it.
+  agentCompatible: "",
   operations: [
     {
       op: "copy",

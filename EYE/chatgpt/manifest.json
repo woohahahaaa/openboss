@@ -6,6 +6,7 @@
     "$HOME/.agents/plugins",
     "$HOME/.codex"
   ],
+  "agentCompatible": "",
   "operations": [
     {
       "op": "copyDir",

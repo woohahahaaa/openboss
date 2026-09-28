@@ -102,6 +102,12 @@ export interface Manifest {
   /** Ordered candidate install roots for the "<home>" placeholder; the first
    *  existing one is substituted. */
   homeCandidates?: string[];
+  /** Agent-version compatibility range this plugin supports, in bracket form
+   *  "[min,max]" with either side optional (e.g. "[,0.2.2]", "[2.0.1,]",
+   *  "[1.2.3,1.3.1.3]"). Empty string means no version gate. Center refuses
+   *  to install when the installed agent's version falls outside the range.
+   *  Uninstall ignores it — residual scan always runs. */
+  agentCompatible?: string;
   /** Ordered install action list. */
   operations: Operation[];
   /** Install-state detection rules. */
@@ -125,6 +131,7 @@ export type ManifestOverrides = Partial<{
   version: string;
   pluginDir: string;
   homeCandidates: string[];
+  agentCompatible: string;
   operations: Operation[];
   detect: Partial<DetectSpec>;
   restart: RestartSpec;

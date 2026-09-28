@@ -5,6 +5,7 @@
   "homeCandidates": [
     "$HOME/.openclaw/extensions"
   ],
+  "agentCompatible": "",
   "operations": [
     {
       "op": "copyDir",

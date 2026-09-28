@@ -5,6 +5,7 @@
   "homeCandidates": [
     "$HOME/.workbuddy"
   ],
+  "agentCompatible": "",
   "operations": [
     {
       "op": "copyDir",

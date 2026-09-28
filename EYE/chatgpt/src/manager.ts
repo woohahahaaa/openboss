@@ -951,17 +951,15 @@ export class EyeManager {
       abilities: identity.abilities === undefined ? undefined : [...identity.abilities],
       nonce: identity.nonce,
       startedAtUnixMs: identity.startedAtUnixMs,
-      // by_host pairing needs no process identity: every openboss-EYE of a
-      // host shares one hostID and Center collapses them into one group, so
-      // PID-bearing fields are omitted entirely (by_host never reports them).
-      ...(identity.groupingMode === "by_host"
-        ? {}
-        : {
-            eyePID: identity.eyePID,
-            eyeProcessId: identity.eyeProcessId,
-            parentProcessId: identity.parentProcessId,
-            agentProcessPID: identity.agentProcessPID,
-          }),
+      // by_host pairing still aggregates eyes per host, but the process
+      // identity rides along so Center can (a) collapse instances of one
+      // agent process in the UI, (b) warn when a second agent process
+      // connects, and (c) offer per-process restart. Sending the PID costs
+      // nothing and unblocks all three; older Center builds ignore it.
+      eyePID: identity.eyePID,
+      eyeProcessId: identity.eyeProcessId,
+      parentProcessId: identity.parentProcessId,
+      agentProcessPID: identity.agentProcessPID,
       // Only carry the token when the host actually read one; a missing file
       // must NOT fabricate a value (Center rejects mismatches and the plugin
       // retries with a real token).

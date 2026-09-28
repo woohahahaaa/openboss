@@ -40,6 +40,12 @@ type Manifest struct {
 	// first existing one is substituted for the "<home>" placeholder in
 	// operation paths. When none exist, the first candidate is used.
 	HomeCandidates []string `json:"homeCandidates,omitempty"`
+	// AgentCompatible is the bracket "[min,max]" version range of the agent
+	// software this plugin supports (either bound optional: "[,0.2.2]",
+	// "[2.0.1,]", "[1.2.3,1.3.1.3]"). Empty means no version gate. Center
+	// refuses to install when the installed agent's version falls outside
+	// the range; uninstall ignores it entirely (residual scan always runs).
+	AgentCompatible string `json:"agentCompatible,omitempty"`
 	// Operations is the ordered install action list.
 	Operations []Operation `json:"operations"`
 	// Uninstall is the optional explicit uninstall action list. When
@@ -334,6 +340,9 @@ func LoadManifest(dir string) (*Manifest, error) {
 	}
 	if m.PluginDir == "" {
 		m.PluginDir = "plugin"
+	}
+	if _, err := ParseAgentCompatible(m.AgentCompatible); err != nil {
+		return nil, fmt.Errorf("installer: %s: %w", path, err)
 	}
 	return &m, nil
 }

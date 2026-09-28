@@ -44,6 +44,7 @@ export function composeManifest(base: ManifestSource, overrides: ManifestOverrid
     version: pickReq(overrides.version, base.version, (v) => v),
     pluginDir: pickReq(overrides.pluginDir, base.pluginDir, (v) => v),
     homeCandidates: pickOpt(overrides.homeCandidates, base.homeCandidates, (v) => [...v]),
+    agentCompatible: pickOpt(overrides.agentCompatible, base.agentCompatible, (v) => v),
     operations: pickReq(overrides.operations, base.operations, (v) => v.map(cloneOperation)),
     detect,
     restart: pickOpt(overrides.restart, base.restart, (v) => ({ ...v })),

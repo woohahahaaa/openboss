@@ -88,7 +88,16 @@ type DetectInput struct {
 	ExeDir string
 	// Env is the raw process environment, scanned for OPENBOSS_EYE_DIR.
 	Env []string
+	// VersionProber probes an agent's installed software version for the
+	// install-time compatibility gate (see CheckAgentCompatible). Nil means
+	// DefaultVersionProber. Injected for tests so the gate can be exercised
+	// without spawning real agent binaries.
+	VersionProber VersionProber
 }
+
+// VersionProber returns the detected agent-software version for an agent.
+// Found=false means the software is not installed on this machine at all.
+type VersionProber func(agent string) (AgentVersion, error)
 
 // SourceError carries the list of paths Detect tried when it could not
 // locate an eye bundle. It satisfies errors.Is(ErrEyeSourceNotFound).

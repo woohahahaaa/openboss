@@ -68,6 +68,13 @@ var reporter struct {
 	r  Reporter
 }
 
+// SetReporter binds the process-wide reporter. Called once by app at startup.
+func SetReporter(r Reporter) {
+	reporter.mu.Lock()
+	defer reporter.mu.Unlock()
+	reporter.r = r
+}
+
 // ReportDecision 让节点直接向 debug console 上报一条决策。未装配 reporter
 // 时是 no-op——画布在无 Center runtime 的上下文（面板预览/测试）仍可执行。
 func ReportDecision(agent, sessionID, kind, text string) {

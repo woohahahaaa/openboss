@@ -7,6 +7,7 @@
     "$HOME/.config/opencode",
     "$HOME/.opencode"
   ],
+  "agentCompatible": "",
   "operations": [
     {
       "op": "copy",
