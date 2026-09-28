@@ -74,6 +74,17 @@ const OUTPUT_LABELS: Record<string, string> = {
     SendReminder: '发送结果',
 };
 
+/** DEBUG_REPORT_NODES：会上报 debug console 的节点（nodelogic 里调用
+ *  base.ReportDecision / reportEyeEvent 的入口与动作节点）。卡片标题渲染
+ *  小虫 icon（与 DebugConsolePage 的 Bug 同源），一眼认出「这个节点会记账」。 */
+const DEBUG_REPORT_NODES: ReadonlySet<string> = new Set([
+    'EyeEvent',
+    'BossTool',
+    'SendReminder',
+    'QueryEye',
+    'Session Sheet',
+]);
+
 function PortHandle({ type, id }: { type: 'target' | 'source'; id: string }) {
     const isIn = type === 'target';
     return (
@@ -368,6 +379,12 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
             <CardHeader className="grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl bg-muted/50 px-3 py-2">
                 <div className="flex min-w-0 items-center gap-2">
                     <span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full bg-primary" />
+                    {DEBUG_REPORT_NODES.has(node.name) && (
+                        <Bug
+                            aria-label="该节点会上报 debug console"
+                            className="size-3.5 shrink-0 text-muted-foreground"
+                        />
+                    )}
                     <CardTitle className="min-w-0 flex-1 truncate font-mono text-sm" title={node.description}>
                         {node.name}
                     </CardTitle>
