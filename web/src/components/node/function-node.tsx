@@ -69,11 +69,11 @@ const OUTPUT_LABELS: Record<string, string> = {
     Timer: '触发',
     Constant: '常量值',
     Extract: '提取结果',
-    BossQuiet: '静默结果',
-    BossProgress: '进度结果',
-    SendAbort: '中止结果',
+    BossQuiet: '动作执行结果',
+    BossProgress: '动作执行结果',
+    SendAbort: '动作执行结果',
     Delay: '延迟放行',
-    SendReminder: '发送结果',
+    SendReminder: '动作执行结果',
 };
 
 /** 卡片标题的虫子 icon 由后端扫描器驱动：node.reportsDebug = 源文件里有
@@ -804,15 +804,15 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         ) : sheetMode === 'read' && sheetReadAll ? (
                             <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                 <PortHandle type="source" id="out" />
-                                <span className="shrink-0 font-mono">数组</span>
-                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">命中记录（形状固定）</span>
+                                <span className="shrink-0 font-mono">动作执行结果</span>
+                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">数组</span>
                             </div>
                         ) : sheetMode === 'read' ? (
                             <>
                                 <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                     <PortHandle type="source" id="out" />
-                                    <span className="shrink-0 font-mono">整包记录</span>
-                                    <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">读取值</span>
+                                    <span className="min-w-0 truncate font-mono">动作执行结果</span>
+                                    <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">整包记录</span>
                                 </div>
                                 {sheetRows.map((r) => (
                                     <div key={`read-${r.field}`} className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
@@ -825,14 +825,14 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         ) : sheetMode === 'write' ? (
                             <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                 <PortHandle type="source" id="out" />
-                                <span className="min-w-0 truncate font-mono" title="整包记录（含写入字段与新值）">整包记录</span>
-                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">写入结果</span>
+                                <span className="min-w-0 truncate font-mono">动作执行结果</span>
+                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">整包记录</span>
                             </div>
                         ) : sheetMode === 'delete' ? (
                             <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                 <PortHandle type="source" id="out" />
-                                <span className="min-w-0 truncate font-mono" title="动作 / sessionID / 成功 / 详情">执行详情</span>
-                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">删除结果</span>
+                                <span className="min-w-0 truncate font-mono">动作执行结果</span>
+                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">执行详情</span>
                             </div>
                         ) : (
                             <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
