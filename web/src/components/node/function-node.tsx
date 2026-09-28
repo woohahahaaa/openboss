@@ -11,7 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import type { FunctionNode, ParamInfo } from '@/lib/topologyTypes';
 import { fetchConfig } from '@/lib/api';
-import { X } from 'lucide-react';
+import { X, Bug } from 'lucide-react';
 import {
     CondRuleDialog,
     condHandle,
@@ -61,6 +61,17 @@ function loadRemindTemplates(): Promise<RemindTemplates | null> {
  *  不再依赖手算的数字偏移。 */
 const handleCls =
     '!size-3 !rounded-full !border-2 !border-primary !bg-card transition-transform hover:!scale-125 hover:!bg-primary nodrag';
+
+/** DEBUG_REPORT_NODES：会上报 debug console 的节点（nodelogic 里调用
+ *  base.ReportDecision / reportEyeEvent 的入口与动作节点）。卡片标题前渲染
+ *  小虫 icon，与 DebugConsolePage 的 Bug 同源，一眼认出「这个节点会记账」。 */
+const DEBUG_REPORT_NODES: ReadonlySet<string> = new Set([
+    'EyeEvent',
+    'BossTool',
+    'SendReminder',
+    'QueryEye',
+    'Session Sheet',
+]);
 
 /** 无 @out 声明节点的输出行显示名：中文、按节点语义命名。handle 仍是整包
  *  `out` 口，仅改显示文字，不影响引擎路由（引擎按整包转发）。 */
@@ -368,6 +379,13 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
             <CardHeader className="grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl bg-muted/50 px-3 py-2">
                 <div className="flex min-w-0 items-center gap-2">
                     <span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full bg-primary" />
+                    {DEBUG_REPORT_NODES.has(node.name) && (
+                        <Bug
+                            aria-label="该节点会上报 debug console"
+                            data-title="该节点会上报 debug console"
+                            className="size-3.5 shrink-0 text-muted-foreground"
+                        />
+                    )}
                     <CardTitle className="min-w-0 flex-1 truncate font-mono text-sm" title={node.description}>
                         {node.name}
                     </CardTitle>

@@ -1,6 +1,3 @@
-import { createRequire } from "node:module";
-var __require = /* @__PURE__ */ createRequire(import.meta.url);
-
 // src/openboss-EYE.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
 
@@ -2723,17 +2720,17 @@ function parseBossUnifiedArgs(args) {
   };
 }
 function quietResult(rawMinutes) {
-  const n = typeof rawMinutes === "number" ? rawMinutes : Number(rawMinutes);
-  if (!Number.isFinite(n)) {
+  const n2 = typeof rawMinutes === "number" ? rawMinutes : Number(rawMinutes);
+  if (!Number.isFinite(n2)) {
     return { ok: false, reason: `boss: minutes must be a number, got ${String(rawMinutes)}` };
   }
-  if (!Number.isInteger(n)) {
-    return { ok: false, reason: `boss: minutes must be an integer, got ${n}` };
+  if (!Number.isInteger(n2)) {
+    return { ok: false, reason: `boss: minutes must be an integer, got ${n2}` };
   }
-  if (n < MIN_MINUTES || n > MAX_MINUTES) {
-    return { ok: false, reason: `boss: minutes must be in [${MIN_MINUTES}, ${MAX_MINUTES}], got ${n}` };
+  if (n2 < MIN_MINUTES || n2 > MAX_MINUTES) {
+    return { ok: false, reason: `boss: minutes must be in [${MIN_MINUTES}, ${MAX_MINUTES}], got ${n2}` };
   }
-  return { ok: true, kind: "quiet", minutes: n };
+  return { ok: true, kind: "quiet", minutes: n2 };
 }
 var NOOP_SUPPRESSOR = {
   suppress() {},
@@ -2800,7 +2797,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.15";
+var EYE_VERSION = "0.1.16";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
@@ -2947,19 +2944,9 @@ var openboss_EYE_default = {
           return;
         }
         console.error(`[openboss] event stream subscribed (dir=${location.directory ?? ""})`);
-        let n = 0;
         for await (const raw of stream) {
-          n += 1;
           if (!firstSighting(raw?.id))
             continue;
-          try {
-            const rec = raw;
-            const t = typeof rec?.type === "string" ? rec.type : JSON.stringify(raw).slice(0, 80);
-            if (n <= 400) {
-              (await import("node:fs")).appendFileSync(`/tmp/eye-events.log`, `${new Date().toISOString()} ${t} ${JSON.stringify(raw).slice(0, 300)}
-`);
-            }
-          } catch {}
           noteAdapterEvent(oc, raw);
           await eventHook({ event: toV1Event(raw) });
         }
@@ -3111,10 +3098,10 @@ async function resolveCenterURL() {
   return `ws://127.0.0.1:${port}/eye`;
 }
 function parsePort(s) {
-  const n = Number.parseInt(s, 10);
-  if (!Number.isInteger(n) || n < 1 || n > 65535)
+  const n2 = Number.parseInt(s, 10);
+  if (!Number.isInteger(n2) || n2 < 1 || n2 > 65535)
     return;
-  return n;
+  return n2;
 }
 function readCenterToken() {
   try {

@@ -217,25 +217,10 @@ export default {
         return;
       }
       console.error(`[openboss] event stream subscribed (dir=${location.directory ?? ""})`);
-      let n = 0;
       for await (const raw of stream) {
-        n += 1;
         // V2 broadcasts each event to every instance; handle it once per
         // process (the event id is unique per emission).
         if (!firstSighting((raw as { id?: unknown } | null)?.id)) continue;
-        try {
-          const rec = raw as { type?: unknown };
-          const t = typeof rec?.type === "string" ? rec.type : JSON.stringify(raw).slice(0, 80);
-          // TEMP DIAGNOSTIC — remove once the V2 event path is verified.
-          if (n <= 400) {
-            (await import("node:fs")).appendFileSync(
-              `/tmp/eye-events.log`,
-              `${new Date().toISOString()} ${t} ${JSON.stringify(raw).slice(0, 300)}\n`,
-            );
-          }
-        } catch {
-          /* dump must never break the loop */
-        }
         noteAdapterEvent(oc, raw);
         await eventHook({ event: toV1Event(raw) });
       }
