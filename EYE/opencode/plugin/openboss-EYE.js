@@ -546,15 +546,15 @@ async function eventActionFor(event, getSession, chainCache) {
       const props = asRecord(event.properties);
       if (props === undefined)
         return;
-      const sessionID = stringOrUndefined(props.sessionID);
+      const sessionID = stringOrUndefined(props.sessionID) ?? v2SessionID(event);
       if (sessionID === undefined)
         return;
-      const err = asRecord(props.error);
+      const err = asRecord(props.error) ?? asRecord(props.data?.error);
       const errName = err === undefined ? undefined : stringOrUndefined(err.name);
       if (errName === "MessageAbortedError") {
         return { kind: "abort", payload: { sessionID } };
       }
-      const detail = errName ?? stringOrUndefined(props.errorMessage);
+      const detail = errName ?? stringOrUndefined(props.errorMessage) ?? stringOrUndefined(props.data?.message);
       return { kind: "systemNotice", payload: { sessionID, notice: boundDetail(detail) } };
     }
     case "tui.command.execute": {
@@ -591,10 +591,10 @@ async function eventActionFor(event, getSession, chainCache) {
       const props = asRecord(event.properties);
       if (props === undefined)
         return;
-      const sessionID = stringOrUndefined(props.sessionID);
+      const sessionID = stringOrUndefined(props.sessionID) ?? v2SessionID(event);
       if (sessionID === undefined)
         return;
-      const status = asRecord(props.status);
+      const status = asRecord(props.status) ?? asRecord(props.data?.status);
       const statusType = status === undefined ? undefined : stringOrUndefined(status.type);
       return statusType === "idle" ? { kind: "idle", payload: { sessionID } } : undefined;
     }
@@ -602,17 +602,70 @@ async function eventActionFor(event, getSession, chainCache) {
       const props = asRecord(event.properties);
       if (props === undefined)
         return;
-      const sessionID = stringOrUndefined(props.sessionID);
+      const sessionID = stringOrUndefined(props.sessionID) ?? v2SessionID(event);
       if (sessionID === undefined)
         return;
       return { kind: "idle", payload: { sessionID } };
     }
     case "session.deleted": {
       const props = asRecord(event.properties);
-      const info = asRecord(props?.info);
-      const sessionID = stringOrUndefined(info?.id);
+      const info = asRecord(props?.info) ?? asRecord(props?.data?.info);
+      const sessionID = stringOrUndefined(props?.sessionID) ?? stringOrUndefined(info?.id) ?? stringOrUndefined(props?.data?.sessionID);
       return sessionID === undefined ? undefined : { kind: "deleted", payload: { sessionID } };
     }
+    case "session.step.started":
+    case "session.step.ended":
+    case "session.text.started":
+    case "session.text.ended":
+    case "session.reasoning.started":
+    case "session.reasoning.ended":
+    case "session.execution.started": {
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined)
+        return;
+      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      return ancestors.length === 0 ? { kind: "active", payload: { sessionID } } : { kind: "active", payload: { sessionID, ancestors } };
+    }
+    case "session.execution.failed": {
+      const data = v2Data(event);
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined)
+        return;
+      const err = asRecord(data?.error) ?? asRecord(data?.result);
+      const errName = err === undefined ? undefined : stringOrUndefined(err.name);
+      const detail = errName ?? stringOrUndefined(data?.message) ?? "execution failed";
+      return { kind: "systemNotice", payload: { sessionID, notice: boundDetail(detail) } };
+    }
+    case "session.tool.called":
+    case "session.tool.success":
+    case "session.tool.failed": {
+      const data = v2Data(event);
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined)
+        return;
+      const toolName = stringOrUndefined(data?.tool) ?? stringOrUndefined(data?.name);
+      if (toolName !== undefined && (toolName === "boss" || toolName === "boss_stop" || toolName === "boss_progress"))
+        return;
+      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      const base = { sessionID, tool: true, toolName };
+      return ancestors.length === 0 ? { kind: "active", payload: base } : { kind: "active", payload: { ...base, ancestors } };
+    }
+    case "session.renamed": {
+      const data = v2Data(event);
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined)
+        return;
+      const title = typeof data?.title === "string" && data.title.length > 0 ? data.title : undefined;
+      if (title === undefined)
+        return;
+      return { kind: "sessionInfo", payload: { sessionID, title } };
+    }
+    case "session.usage.updated":
+    case "session.metadata.updated":
+    case "session.instructions.updated":
+    case "session.inbox.enqueued":
+    case "session.inbox.delivered":
+      return;
     case "message.removed":
     case "message.part.removed":
     case "session.diff":
@@ -647,7 +700,23 @@ function messageIDFromEvent(event) {
     const part = asRecord(event.properties?.part);
     return stringOrUndefined(part?.messageID) ?? stringOrUndefined(part?.id);
   }
+  const data = v2Data(event);
+  if (data !== undefined) {
+    return stringOrUndefined(data?.callID) ?? stringOrUndefined(data?.assistantMessageID) ?? stringOrUndefined(data?.messageID);
+  }
   return;
+}
+function v2Data(event) {
+  const data = asRecord(event.properties?.data);
+  if (data !== undefined)
+    return data;
+  return asRecord(event.properties);
+}
+function v2SessionID(event) {
+  const data = v2Data(event);
+  if (data === undefined)
+    return;
+  return stringOrUndefined(data?.sessionID) ?? stringOrUndefined(data?.sessionId);
 }
 function toEnvelope(action, payload, sessionName) {
   const sessionID = action.payload.sessionID;
@@ -2645,7 +2714,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.17";
+var EYE_VERSION = "0.2.18";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

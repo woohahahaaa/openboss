@@ -646,14 +646,14 @@ async function eventActionFor(
       // is still running (it stays plain activity, no abort).
       const props = asRecord(event.properties);
       if (props === undefined) return undefined;
-      const sessionID = stringOrUndefined(props.sessionID);
+      const sessionID = stringOrUndefined(props.sessionID) ?? v2SessionID(event);
       if (sessionID === undefined) return undefined;
-      const err = asRecord(props.error);
+      const err = asRecord(props.error) ?? asRecord(props.data?.error);
       const errName = err === undefined ? undefined : stringOrUndefined(err.name);
       if (errName === "MessageAbortedError") {
         return { kind: "abort", payload: { sessionID } };
       }
-      const detail = errName ?? stringOrUndefined(props.errorMessage);
+      const detail = errName ?? stringOrUndefined(props.errorMessage) ?? stringOrUndefined(props.data?.message);
       return { kind: "systemNotice", payload: { sessionID, notice: boundDetail(detail) } };
     }
     case "tui.command.execute": {
@@ -696,25 +696,86 @@ async function eventActionFor(
       // speech — so don't count as activity either.
       const props = asRecord(event.properties);
       if (props === undefined) return undefined;
-      const sessionID = stringOrUndefined(props.sessionID);
+      const sessionID = stringOrUndefined(props.sessionID) ?? v2SessionID(event);
       if (sessionID === undefined) return undefined;
-      const status = asRecord(props.status);
+      const status = asRecord(props.status) ?? asRecord(props.data?.status);
       const statusType = status === undefined ? undefined : stringOrUndefined(status.type);
       return statusType === "idle" ? { kind: "idle", payload: { sessionID } } : undefined;
     }
     case "session.idle": {
       const props = asRecord(event.properties);
       if (props === undefined) return undefined;
-      const sessionID = stringOrUndefined(props.sessionID);
+      const sessionID = stringOrUndefined(props.sessionID) ?? v2SessionID(event);
       if (sessionID === undefined) return undefined;
       return { kind: "idle", payload: { sessionID } };
     }
     case "session.deleted": {
       const props = asRecord(event.properties);
-      const info = asRecord(props?.info);
-      const sessionID = stringOrUndefined(info?.id);
+      const info = asRecord(props?.info) ?? asRecord(props?.data?.info);
+      const sessionID =
+        stringOrUndefined(props?.sessionID)
+        ?? stringOrUndefined(info?.id)
+        ?? stringOrUndefined(props?.data?.sessionID);
       return sessionID === undefined ? undefined : { kind: "deleted", payload: { sessionID } };
     }
+    // ---- OpenCode 2.x V2 事件（opencode ≥ 2.0 事件流，扁平 `data` 结构，
+    //      sessionID / tool / title 挂在 data 下；SDK 类型里带 `.next.` 前缀，
+    //      实际运行时不带）。这些是 V2 的活动/信息事件，V1 的 message.* 在
+    //      V2 宿主上不再投递，缺了它们 session 永远进不了 sheet。
+    case "session.step.started":
+    case "session.step.ended":
+    case "session.text.started":
+    case "session.text.ended":
+    case "session.reasoning.started":
+    case "session.reasoning.ended":
+    case "session.execution.started": {
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined) return undefined;
+      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      return ancestors.length === 0
+        ? { kind: "active", payload: { sessionID } }
+        : { kind: "active", payload: { sessionID, ancestors } };
+    }
+    case "session.execution.failed": {
+      const data = v2Data(event);
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined) return undefined;
+      const err = asRecord(data?.error) ?? asRecord(data?.result);
+      const errName = err === undefined ? undefined : stringOrUndefined(err.name);
+      const detail = errName ?? stringOrUndefined(data?.message) ?? "execution failed";
+      return { kind: "systemNotice", payload: { sessionID, notice: boundDetail(detail) } };
+    }
+    case "session.tool.called":
+    case "session.tool.success":
+    case "session.tool.failed": {
+      const data = v2Data(event);
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined) return undefined;
+      // 与 V1 的 boss 工具规则一致：OpenBoss 自己的工具不计为 resumed work。
+      const toolName = stringOrUndefined(data?.tool) ?? stringOrUndefined(data?.name);
+      if (toolName !== undefined && (toolName === "boss" || toolName === "boss_stop" || toolName === "boss_progress"))
+        return undefined;
+      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      const base = { sessionID, tool: true, toolName };
+      return ancestors.length === 0
+        ? { kind: "active", payload: base }
+        : { kind: "active", payload: { ...base, ancestors } };
+    }
+    case "session.renamed": {
+      const data = v2Data(event);
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined) return undefined;
+      const title = typeof data?.title === "string" && data.title.length > 0 ? data.title : undefined;
+      if (title === undefined) return undefined;
+      return { kind: "sessionInfo", payload: { sessionID, title } };
+    }
+    case "session.usage.updated":
+    case "session.metadata.updated":
+    case "session.instructions.updated":
+    case "session.inbox.enqueued":
+    case "session.inbox.delivered":
+      // 用量/元数据/收件箱噪音——不是活动。
+      return undefined;
     case "message.removed":
     case "message.part.removed":
     case "session.diff":
@@ -747,7 +808,10 @@ async function eventActionFor(
 /** The message ID of a `message.updated` snapshot event, if it is one. Only
  *  message.updated carries info.id; tool parts / terminal events don't. Used
  *  by the (sessionID, messageID) dedup gate (复盘文档 §5), which must never
- *  swallow abort/idle/stop/deleted/command frames. */
+ *  swallow abort/idle/stop/deleted/command frames. Also handles the V2
+ *  (opencode ≥ 2.0) event vocabulary: those events are flat `{ id, data }`
+ *  records whose dedup key is `data.assistantMessageID` (or `data.callID` for
+ *  tool events) — the V1 messageID equivalent. */
 function messageIDFromEvent(event: RawEvent): string | undefined {
   if (event.type === "message.updated") {
     const info = asRecord(event.properties?.info);
@@ -757,7 +821,30 @@ function messageIDFromEvent(event: RawEvent): string | undefined {
     const part = asRecord(event.properties?.part);
     return stringOrUndefined(part?.messageID) ?? stringOrUndefined(part?.id);
   }
+  const data = v2Data(event);
+  if (data !== undefined) {
+    return stringOrUndefined(data?.callID) ?? stringOrUndefined(data?.assistantMessageID) ?? stringOrUndefined(data?.messageID);
+  }
   return undefined;
+}
+
+/** The `data` record of a V2 (opencode ≥ 2.0) event. V2 events are emitted
+ *  flat as `{ type, id, data, … }` and the openboss-EYE.ts `toV1Event`
+ *  normalizer wraps the trailing fields under `properties`, so the sessionID
+ *  / tool / title live at `properties.data.*`. */
+function v2Data(event: RawEvent): Record<string, unknown> | undefined {
+  const data = asRecord(event.properties?.data);
+  if (data !== undefined) return data;
+  // SDK 类型描写的形态：`{ type, properties: { sessionID, … } }`，sessionID
+  // 直接挂在 properties 上。两种都认，避免宿主版本差异。
+  return asRecord(event.properties);
+}
+
+/** The sessionID of a V2 event, read from its `data.sessionID`. */
+function v2SessionID(event: RawEvent): string | undefined {
+  const data = v2Data(event);
+  if (data === undefined) return undefined;
+  return stringOrUndefined(data?.sessionID) ?? stringOrUndefined(data?.sessionId);
 }
 
 /** Build the unified EYE→Center envelope for an action. sessionInfo never

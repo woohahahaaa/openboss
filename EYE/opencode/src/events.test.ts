@@ -119,3 +119,65 @@ test("an unknown title stays empty and does not invent a name", async () => {
   expect(actives[0]?.sessionName).toBeUndefined();
   expect(actives[0]?.event.detail.model).toBeUndefined();
 });
+
+// ---- OpenCode 2.x V2 事件（opencode ≥ 2.0 事件流：扁平 `data` 结构，
+//      sessionID 在 data.sessionID；openboss-EYE.ts toV1Event 归一化后
+//      位于 properties.data）。这些是 V2 宿主实际投递的事件，V1 的
+//      message.* 在 V2 上不再出现，缺了它们 session 永远进不了 sheet。
+
+/** V2 扁平事件 → 经 toV1Event 归一化后的 RawEvent 形态。 */
+function v2Event(type: string, data: Record<string, unknown>): Record<string, unknown> {
+  return { type, properties: { data } };
+}
+
+test("V2 session.step.started is activity", async () => {
+  const { sent, fire } = harness(async (id) => (id === "S1" ? { title: "V2 会话" } : undefined));
+  await fire(v2Event("session.step.started", { sessionID: "S1", assistantMessageID: "m1" }));
+  const actives = ofEvent(sent, EVENT.AgentTextOutput);
+  expect(actives.length).toBe(1);
+  expect(actives[0]?.sessionID).toBe("S1");
+  expect(actives[0]?.sessionName).toBe("V2 会话");
+});
+
+test("V2 tool.success is a tool-call activity and carries the tool name", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.tool.success", { sessionID: "S1", assistantMessageID: "m1", callID: "c1", tool: "bash" }));
+  const tools = ofEvent(sent, EVENT.AgentToolCall);
+  expect(tools.length).toBe(1);
+  expect(tools[0]?.sessionID).toBe("S1");
+  expect(tools[0]?.event.detail.toolName).toBe("bash");
+});
+
+test("V2 boss tools are skipped like the V1 path", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.tool.called", { sessionID: "S1", assistantMessageID: "m1", callID: "c1", tool: "boss" }));
+  const tools = ofEvent(sent, EVENT.AgentToolCall);
+  expect(tools.length).toBe(0);
+});
+
+test("V2 session.renamed primes the title cache", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.renamed", { sessionID: "S1", title: "改后的标题" }));
+  // sessionInfo 只更新缓存、不发帧。
+  expect(sent.length).toBe(0);
+  await fire(v2Event("session.step.started", { sessionID: "S1", assistantMessageID: "m1" }));
+  const actives = ofEvent(sent, EVENT.AgentTextOutput);
+  expect(actives.length).toBe(1);
+  expect(actives[0]?.sessionName).toBe("改后的标题");
+});
+
+test("V2 usage/metadata/inbox events are not activity", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.usage.updated", { sessionID: "S1" }));
+  await fire(v2Event("session.metadata.updated", { sessionID: "S1" }));
+  await fire(v2Event("session.inbox.enqueued", { sessionID: "S1" }));
+  expect(sent.length).toBe(0);
+});
+
+test("V2 session.idle is an idle frame", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.idle", { sessionID: "S1" }));
+  const idles = ofEvent(sent, EVENT.SessionIdle);
+  expect(idles.length).toBe(1);
+  expect(idles[0]?.sessionID).toBe("S1");
+});
