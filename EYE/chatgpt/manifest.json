@@ -1,6 +1,6 @@
 {
   "agent": "chatgpt",
-  "version": "0.1.12.dev",
+  "version": "0.1.12",
   "pluginDir": "plugin",
   "homeCandidates": [
     "$HOME/.agents/plugins",

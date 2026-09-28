@@ -76,20 +76,9 @@ type debuglogGlobal interface {
 	Append(e DebugEvent)
 }
 
-// DebugEvent mirrors the debuglog.DebugEvent fields the EyeEvent entry node
-// fills. A struct (not an alias of debuglog.DebugEvent) keeps base free of a
-// debuglog import; app's adapter converts before the real Append.
-type DebugEvent struct {
-	TS        int64
-	Direction string
-	Kind      string
-	Type      string
-	SessionID string
-	Agent     string
-	HostID    string
-	Event     string
-	Detail    string
-}
+// DebugEvent 是 base.DebugLog 消费的最小事件形状（与 debuglog.DebugEvent
+// 字段对齐的本地拷贝）：nodelogic 构造它，适配层转成真正的 debuglog 事件。
+type DebugEvent = debugEventAlias
 
 // DebugLog returns the bound debug log (nil in test / panel contexts). The
 // canvas entry node EyeEvent uses it to record inbound frame facts itself.
@@ -97,22 +86,6 @@ func DebugLog() debuglogGlobal {
 	reporter.mu.RLock()
 	defer reporter.mu.RUnlock()
 	return reporter.dl
-}
-
-// SetReporter binds the process-wide reporter. Called once by app at startup.
-func SetReporter(r Reporter) {
-	reporter.mu.Lock()
-	defer reporter.mu.Unlock()
-	reporter.r = r
-}
-
-// SetDebugLog binds the process-wide debug-log sink for the canvas entry
-// (EyeEvent) inbound-frame reporting. The adapter converts base.DebugEvent to
-// the real debuglog event; nil = no reporting (tests / panel preview).
-func SetDebugLog(l debuglogGlobal) {
-	reporter.mu.Lock()
-	defer reporter.mu.Unlock()
-	reporter.dl = l
 }
 
 // ReportDecision 让节点直接向 debug console 上报一条决策。未装配 reporter

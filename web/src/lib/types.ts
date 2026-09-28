@@ -160,13 +160,6 @@ export interface AgentEntry {
     pairingRequested?: boolean;
     /** Whether this host supports pairing at all (chatgpt cannot pair). */
     pairingSupported?: boolean;
-    /** True when the agent's eye plugin version carries a ".dev" suffix (a
-     *  dev build). Listed in 系统设置 → Dev 版本插件管理. */
-    devVersion?: boolean;
-    /** Dev-build switch from the settings page: on = shown in the sidebar
-     *  with a "[dev]" prefix and monitored; off (default) = hidden and
-     *  exempt from quiet-watch monitoring. */
-    devMode?: boolean;
 }
 
 /** Agent.MD fingerprint-block state (/api/state agent entry.agentMd). When
@@ -239,13 +232,6 @@ export interface AgentInfo {
     pairingRequested?: boolean;
     /** Whether this host can pair at all. */
     pairingSupported?: boolean;
-    /** True when the agent's eye plugin version carries a ".dev" suffix (a
-     *  dev build). Listed in 系统设置 → Dev 版本插件管理. */
-    devVersion?: boolean;
-    /** Dev-build switch from the settings page: on = shown in the sidebar
-     *  with a "[dev]" prefix and monitored; off (default) = hidden and
-     *  exempt from quiet-watch monitoring. */
-    devMode?: boolean;
 }
 
 // Status helpers — derived state used across the UI.

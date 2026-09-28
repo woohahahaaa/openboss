@@ -1538,7 +1538,10 @@ function toOCSession(run, project) {
     id: run.id,
     title: run.title,
     parentID: run.parent_id,
-    lastActiveTime: run.finished_at ?? run.created_at,
+    time: run.created_at !== undefined || run.finished_at !== undefined ? {
+      created: run.created_at,
+      updated: run.finished_at
+    } : undefined,
     model: run.model,
     project: project ?? NO_PROJECT
   };
@@ -1578,7 +1581,7 @@ async function readSessionFromTranscript(path, id, project) {
     title,
     parentID,
     model,
-    lastActiveTime: updated,
+    time: updated !== undefined ? { updated } : undefined,
     project: project ?? NO_PROJECT
   };
 }
@@ -1627,23 +1630,13 @@ async function getSessionInfo(_ctx, input) {
     }
     if (input.sessionID !== undefined) {
       const session = await adapter.getSession(input.sessionID);
-      return { status: "ok", value: { session: session === undefined ? undefined : toWireSession(session) } };
+      return { status: "ok", value: { session } };
     }
     const sessions = await adapter.listSessions();
-    return { status: "ok", value: { sessions: sessions.map(toWireSession) } };
+    return { status: "ok", value: { sessions } };
   } catch (err) {
     return capabilityError(errorMessage(err));
   }
-}
-function toWireSession(s) {
-  return {
-    id: s.id,
-    ...s.title !== undefined ? { title: s.title } : {},
-    ...s.parentID !== undefined ? { parentID: s.parentID } : {},
-    ...s.archived !== undefined ? { archived: s.archived } : {},
-    ...s.model !== undefined ? { model: s.model } : {},
-    ...s.project !== undefined ? { project: s.project } : {}
-  };
 }
 function errorMessage(err) {
   return err instanceof Error ? err.message : String(err);
@@ -1660,7 +1653,7 @@ async function discoverActiveSessionsSince(sinceMs) {
   for (const s of sessions) {
     if (s.archived !== undefined && s.archived > 0)
       continue;
-    const recorded = readRecordedTimestampMs(s.lastActiveTime);
+    const recorded = readRecordedTimestampMs(s.time);
     const fallback = await readTranscriptMTimeMs(s.id);
     const freshness = Math.max(recorded ?? 0, fallback ?? 0);
     if (!Number.isFinite(freshness) || freshness < sinceMs)
@@ -1671,13 +1664,21 @@ async function discoverActiveSessionsSince(sinceMs) {
   candidates.sort((a, b) => b.freshnessMs - a.freshnessMs);
   return candidates;
 }
-function readRecordedTimestampMs(lastActiveTime) {
-  if (lastActiveTime === undefined)
+function readRecordedTimestampMs(time) {
+  if (time === undefined)
     return;
-  if (typeof lastActiveTime !== "number" || !Number.isFinite(lastActiveTime) || lastActiveTime <= 0) {
-    return;
+  const pick = (v) => {
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0)
+      return;
+    return v > 1000000000000 ? Math.floor(v) : Math.floor(v * 1000);
+  };
+  const order = ["updated", "finished", "created"];
+  for (const key of order) {
+    const ts = pick(time[key]);
+    if (ts !== undefined)
+      return ts;
   }
-  return lastActiveTime > 1000000000000 ? Math.floor(lastActiveTime) : Math.floor(lastActiveTime * 1000);
+  return;
 }
 async function readTranscriptMTimeMs(sessionID) {
   const home = process.env["HOME"];
@@ -1702,7 +1703,7 @@ async function readTranscriptMTimeMs(sessionID) {
 }
 
 // src/sub-function/contract.ts
-var SESSION_KEYS = ["id", "title", "parentID", "archived", "model", "project"];
+var SESSION_KEYS = ["id", "title", "parentID", "archived", "time", "rawStatus", "model", "project"];
 function isRecord(v) {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
@@ -3356,7 +3357,7 @@ function startMcpServer(opts) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.18.dev";
+var EYE_VERSION = "0.1.18";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

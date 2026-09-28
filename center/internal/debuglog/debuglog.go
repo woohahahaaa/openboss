@@ -101,20 +101,20 @@ const (
 // DebugEvent is one captured observation. The JSON wire shape is the exact
 // contract the debug console web UI consumes; do not rename fields.
 type DebugEvent struct {
-	ID          int64  `json:"id"`
-	TS          int64  `json:"ts"`
-	Class       string `json:"class"`     // protocol | watchdog
-	Direction   string `json:"direction"` // in | out | center (protocol only)
-	Kind        string `json:"kind"`      // frame | command | result | debug_info | version_gate | watchdog
-	SessionID   string `json:"sessionID"`
+	ID        int64  `json:"id"`
+	TS        int64  `json:"ts"`
+	Class     string `json:"class"`     // protocol | watchdog
+	Direction string `json:"direction"` // in | out | center (protocol only)
+	Kind      string `json:"kind"`      // frame | command | result | debug_info | version_gate | watchdog
+	SessionID string `json:"sessionID"`
 	SessionName string `json:"sessionName,omitempty"` // envelope sessionName (inbound unified frames)
-	EyeID       string `json:"eyeID"`
-	Agent       string `json:"agent"`
-	HostID      string `json:"hostID,omitempty"` // the host the eye registered from (register HostID); Center-derived events may lack it
-	Event       string `json:"event"`
-	Type        string `json:"type"`   // stable machine-readable semantic event type
-	Result      string `json:"result"` // "" | success | failure | timeout | not_found | skipped
-	Detail      string `json:"detail"` // semantic description (sanitized for protocol, raw for watchdog)
+	EyeID     string `json:"eyeID"`
+	Agent     string `json:"agent"`
+	HostID    string `json:"hostID,omitempty"` // the host the eye registered from (register HostID); Center-derived events may lack it
+	Event     string `json:"event"`
+	Type      string `json:"type"`   // stable machine-readable semantic event type
+	Result    string `json:"result"` // "" | success | failure | timeout | not_found | skipped
+	Detail    string `json:"detail"` // semantic description (sanitized for protocol, raw for watchdog)
 	// Project is the session's project/workspace key as reported by the eye
 	// (the agent's own naming: "project"/"空间"/workspace). NO_PROJECT ("-1")
 	// means the host has no project concept for the session. Empty when the
@@ -150,13 +150,13 @@ const (
 	TypeSessionWaitingDecision = "waiting_decision"
 	// TypeSessionInfo is the plugin's passive session-info report (title rides
 	// the envelope's sessionName on every upload once known).
-	TypeSessionInfo      = "session.info"
-	TypeToolBoss         = "boss_quiet"
-	TypeToolBossStop     = "boss_stop"
-	TypeToolBossProgress = "boss_progress"
-	TypeAck              = "ack"
-	TypeDebugInfo        = "debug"
-	TypeError            = "error"
+	TypeSessionInfo = "session.info"
+	TypeToolBoss               = "boss_quiet"
+	TypeToolBossStop           = "boss_stop"
+	TypeToolBossProgress       = "boss_progress"
+	TypeAck                    = "ack"
+	TypeDebugInfo              = "debug"
+	TypeError                  = "error"
 
 	// Outbound commands / results / diagnostics (Center-side semantics).
 	TypeCmdSendMessage  = "cmd.send_message"

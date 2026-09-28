@@ -455,10 +455,7 @@ function rewriteVersionFile(path: string, next: string): boolean {
 
 /** Parse "x.y.z" into its x.y and numeric patch z. */
 function parseVersion(v: string): { majorMinor: string; patch: number } | undefined {
-  // A trailing ".dev" marks a dev build (unstable, in-progress plugin): the
-  // suffix is accepted and the numeric x.y.z base is compared, so 0.1.7.dev
-  // counts as 0.1 for the source x.y discipline and shares the patch digit z.
-  const m = /^(\d+)\.(\d+)\.(\d+)(?:\.dev)?$/.exec(v.trim());
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v.trim());
   if (m === null) return undefined;
   return { majorMinor: `${m[1]}.${m[2]}`, patch: Number(m[3]) };
 }

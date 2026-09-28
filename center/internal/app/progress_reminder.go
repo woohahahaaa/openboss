@@ -32,7 +32,7 @@ const progressReminderScanSec = 30
 // the reminder decision (定时器(周期秒=1) present). While it does, this scan
 // stands down entirely so the canvas's progress branch is the only sender —
 // otherwise every prompt would be sent twice.
-func runProgressReminders(ctx context.Context, sh *sheet.Sheet, sender reminder.Sender, loadConfig func() (config.Config, error), sessLog *EventLog, rtStore reminder.DecisionRecorder, monitorEnabled func() bool, canvasActive func() bool, logf func(string, ...any), devEnabled ...func(agent string) bool) {
+func runProgressReminders(ctx context.Context, sh *sheet.Sheet, sender reminder.Sender, loadConfig func() (config.Config, error), sessLog *EventLog, rtStore reminder.DecisionRecorder, monitorEnabled func() bool, canvasActive func() bool, logf func(string, ...any)) {
 	ticker := time.NewTicker(progressReminderScanSec * time.Second)
 	defer ticker.Stop()
 	for {
@@ -52,23 +52,18 @@ func runProgressReminders(ctx context.Context, sh *sheet.Sheet, sender reminder.
 			logf("progress reminder: reload config: %v", err)
 			continue
 		}
-		scanProgressRemindersOnce(sh, sender, time.Now().Unix(), int64(cfg.ProgressReportRemindMin)*60, cfg.ProgressReportText, sessLog, config.DefaultReminderLimit, rtStore, logf, devEnabled...)
+		scanProgressRemindersOnce(sh, sender, time.Now().Unix(), int64(cfg.ProgressReportRemindMin)*60, cfg.ProgressReportText, sessLog, config.DefaultReminderLimit, rtStore, logf)
 	}
 }
 
 // scanProgressRemindersOnce performs one full evaluation pass and returns how
-// many progress reminders were sent. Exposed for tests. devEnabled (optional)
-// is the dev-build agent gate: while it reports false for a root's agent, the
-// root is skipped.
-func scanProgressRemindersOnce(sh *sheet.Sheet, sender reminder.Sender, now, remindSec int64, tpl string, sessLog *EventLog, reminderLimit int, rtStore reminder.DecisionRecorder, logf func(string, ...any), devEnabled ...func(agent string) bool) int {
+// many progress reminders were sent. Exposed for tests.
+func scanProgressRemindersOnce(sh *sheet.Sheet, sender reminder.Sender, now, remindSec int64, tpl string, sessLog *EventLog, reminderLimit int, rtStore reminder.DecisionRecorder, logf func(string, ...any)) int {
 	if remindSec <= 0 {
 		return 0
 	}
 	sent := 0
 	for _, root := range sh.SnapshotRoots() {
-		if len(devEnabled) > 0 && devEnabled[0] != nil && !devEnabled[0](root.Agent) {
-			continue
-		}
 		if progressRemindNodeOnce(sh, sender, root, now, remindSec, tpl, sessLog, reminderLimit, rtStore, logf, true) == "" {
 			sent++
 		}

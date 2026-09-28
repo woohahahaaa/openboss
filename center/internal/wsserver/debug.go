@@ -117,45 +117,15 @@ func resultType(result string) string {
 	}
 }
 
-// sessionEventSet is the closed set of unified inbound event types whose
-// debug-console reporting is owned by the canvas entry node (EyeEvent via
-// nodelogic.reportEyeEvent). These frames reach the canvas through the
-// OnActive/OnStop/... handlers, so wsserver no longer captures them here —
-// capturing both sides would double-log every row. Connection-level frames
-// (heartbeat/register/unregister/conn lifecycle/gate denials/debug info)
-// never reach the canvas and stay captured in dispatch below.
-var sessionEventSet = map[string]bool{
-	protocol.EventUserTextInput:   true,
-	protocol.EventUserCommand:     true,
-	protocol.EventAgentTextOutput: true,
-	protocol.EventAgentToolCall:   true,
-	protocol.EventSessionStop:     true,
-	protocol.EventSessionIdle:     true,
-	protocol.EventSessionAbort:    true,
-	protocol.EventSessionDeleted:  true,
-	protocol.EventSystemNotice:    true,
-	protocol.EventWaitingDecision: true,
-	protocol.EventBossQuiet:       true,
-	protocol.EventBossStop:        true,
-	protocol.EventBossProgress:    true,
-	protocol.EventAck:             true,
-	protocol.EventError:           true,
-}
-
 // captureInbound records an inbound unified envelope observation at the very
 // top of dispatch, before any selection gate or business handling, so
 // unselected and unmonitored connections are observable when capture is
-// enabled (Debug.md §4/§7). Session-level event types are skipped: their
-// reporting authority moved to the canvas entry node (EyeEvent), which sees
-// exactly the frames that pass pairing. The `debug` event is recorded as kind
-// "debug_info" with the payload's own event name; every other captured event
-// is a kind "frame" event typed by its unified event.type.
+// enabled (Debug.md §4/§7). The `debug` event is recorded as kind
+// "debug_info" with the payload's own event name; every other event is a kind
+// "frame" event typed by its unified event.type. DebugEvent.Type is the new
+// 19-type string (user_text_input, agent_tool_call, …).
 func (s *Server) captureInbound(c *conn, env protocol.EventEnvelope) {
 	if s.cfg.DebugLog == nil {
-		return
-	}
-	if sessionEventSet[env.Event.Type] {
-		// Canvas-owned reporting (EyeEvent node); do not double-log here.
 		return
 	}
 	e := debuglog.DebugEvent{

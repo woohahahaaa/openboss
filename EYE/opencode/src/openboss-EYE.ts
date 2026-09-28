@@ -212,38 +212,17 @@ export default {
   void (async () => {
     try {
       const stream = ctx.event?.subscribe({ signal: controller.signal });
-      if (stream === undefined) {
-        console.error("[openboss] ctx.event.subscribe returned undefined — no event stream");
-        return;
-      }
-      console.error(`[openboss] event stream subscribed (dir=${location.directory ?? ""})`);
-      let n = 0;
+      if (stream === undefined) return;
       for await (const raw of stream) {
-        n += 1;
-        // V2 broadcasts each event to every instance; handle it once per
-        // process (the event id is unique per emission).
-        if (!firstSighting((raw as { id?: unknown } | null)?.id)) continue;
-        try {
-          const rec = raw as { type?: unknown };
-          const t = typeof rec?.type === "string" ? rec.type : JSON.stringify(raw).slice(0, 80);
-          // TEMP DIAGNOSTIC — remove once the V2 event path is verified.
-          if (n <= 400) {
-            (await import("node:fs")).appendFileSync(
-              `/tmp/eye-events.log`,
-              `${new Date().toISOString()} ${t} ${JSON.stringify(raw).slice(0, 300)}\n`,
-            );
-          }
-        } catch {
-          /* dump must never break the loop */
-        }
         noteAdapterEvent(oc, raw);
         await eventHook({ event: toV1Event(raw) });
       }
-      console.error(`[openboss] event stream ENDED after ${n} events (dir=${location.directory ?? ""})`);
     } catch (err) {
-      console.error(
-        `[openboss] event stream stopped: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      if (isDebugEnabled()) {
+        console.error(
+          `[openboss] event stream stopped: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
   })();
 
@@ -264,50 +243,14 @@ function noteAdapterEvent(adapter: OpenCodeAdapter, raw: unknown): void {
   if (typeof note === "function") note.call(adapter, raw);
 }
 
-/** Normalize a V2 event into the `{ type, properties }` shape events.ts reads.
- *  V2 delivers `{ id, created, type, location, data }` — the payload lives in
- *  `data`, and `location.directory` says which location owns the event (so the
- *  envelope's directory is the event's, never the instance's). The V1 shape
- *  ({ type, properties }) passes through untouched. */
+/** Normalize one V2 event into the `{ type, properties }` shape events.ts reads. */
 function toV1Event(raw: unknown): unknown {
   const rec = raw as Record<string, unknown> | null;
   if (rec === null || typeof rec !== "object") return raw;
   if ("properties" in rec) return rec;
   if (typeof rec.type !== "string") return raw;
-  const data = rec.data;
-  if (data !== null && typeof data === "object") {
-    const location = rec.location as { directory?: unknown } | undefined;
-    const dir = typeof location?.directory === "string" ? location.directory : undefined;
-    return {
-      type: rec.type,
-      properties: {
-        ...(data as Record<string, unknown>),
-        ...(dir !== undefined ? { __dir: dir } : {}),
-      },
-    };
-  }
   const { type, ...rest } = rec;
   return { type, properties: rest };
-}
-
-/** Process-wide seen-event set: V2 broadcasts every event to every plugin
- *  instance of a location, so without this each event is handled N times.
- *  The event id is unique per emission — first instance wins, others skip. */
-const eyeGlobal = globalThis as typeof globalThis & {
-  __wogoEyeSeenEventIds?: Map<string, number>;
-};
-const seenEventIds =
-  eyeGlobal.__wogoEyeSeenEventIds ?? (eyeGlobal.__wogoEyeSeenEventIds = new Map<string, number>());
-const SEEN_EVENT_ID_CAP = 5000;
-function firstSighting(id: unknown): boolean {
-  if (typeof id !== "string" || id.length === 0) return true;
-  if (seenEventIds.has(id)) return false;
-  seenEventIds.set(id, Date.now());
-  if (seenEventIds.size > SEEN_EVENT_ID_CAP) {
-    const oldest = seenEventIds.keys().next().value;
-    if (oldest !== undefined) seenEventIds.delete(oldest);
-  }
-  return true;
 }
 
 /** Map the V2 tool-execution context onto the shape the boss tool expects.

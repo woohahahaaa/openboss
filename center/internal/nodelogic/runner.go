@@ -18,12 +18,7 @@ func runNode(ctx base.NodeContext) (map[string]any, error) {
 	values := ctx.Values
 	switch ctx.Name {
 	case "EyeEvent", "Timer":
-		// 触发节点：把事件/周期数据包原样作为数据继续向下流动。EyeEvent 是
-		// 入口1 事件事实的上报点：事件进画布即写统一 debug 日志（连接层帧
-		// 不进画布，仍由 wsserver 记账）。
-		if ctx.Name == "EyeEvent" {
-			reportEyeEvent(ctx.Packet)
-		}
+		// 触发节点：把事件/周期数据包原样作为数据继续向下流动。
 		return ctx.Packet, nil
 	case "Constant":
 		return Constant(values["value"]), nil

@@ -26,7 +26,7 @@ import (
 func TestStateAndSelectEndpointsExposeExactGroups(t *testing.T) {
 	sh, _, _ := newTestSheet(t)
 	ws := wsserver.New(wsserver.Config{})
-	registerStateHandler(ws, sh, 1_700_000_000_000, newAgentMdStore(), agentregistry.New(filepath.Join(t.TempDir(), "agents.json")), nil)
+	registerStateHandler(ws, sh, 1_700_000_000_000, newAgentMdStore(), agentregistry.New(filepath.Join(t.TempDir(), "agents.json")))
 	registerSelectHandler(ws)
 	httpServer := httptest.NewServer(ws.Handler())
 	defer httpServer.Close()

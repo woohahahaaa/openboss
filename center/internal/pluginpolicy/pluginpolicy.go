@@ -46,14 +46,7 @@ type Policy struct {
 // segment is unbounded and normalized to 0). The string must have exactly
 // three non-empty segments; anything else (1.a.r, a.b.c, 1.2, 1.2.3.4, empty
 // segments) is rejected.
-//
-// A trailing ".dev" suffix marks a dev build (an unstable, in-progress
-// plugin): the suffix is accepted and ignored for the numeric comparison —
-// 0.1.7.dev compares as 0.1.7 — so the compatibility gate keys on the
-// numeric base. The suffix is deliberately parsed here (the core version
-// parser), not stripped by callers.
 func ParseVersion(s string) (Version, bool) {
-	s = strings.TrimSuffix(s, ".dev")
 	segments := strings.Split(s, ".")
 	if len(segments) != 3 {
 		return Version{}, false

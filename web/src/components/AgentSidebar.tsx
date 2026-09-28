@@ -111,10 +111,7 @@ export function AgentSidebar({
                                         <span className={`wg-agent-caret ${isOpen ? 'open' : ''}`}>
                                             <ChevronRightIcon className="size-3.5" />
                                         </span>
-                                        <span className="wg-agent-name">
-                                            {agent.devMode ? '[dev] ' : ''}
-                                            {agent.name}
-                                        </span>
+                                        <span className="wg-agent-name">{agent.name}</span>
                                         <span className="wg-agent-count">
                                             {agent.groups.length || agent.processes.length}
                                         </span>
@@ -166,7 +163,7 @@ export function AgentSidebar({
                                                             />
                                                             <div className="wg-proc-body">
                                                                 <span className="wg-proc-name">
-                                                                    {agent.devMode ? '[dev] ' : ''}{agent.name}{p.pid > 0 ? ` (PID ${p.pid})` : ''}
+                                                                    {agent.name}{p.pid > 0 ? ` (PID ${p.pid})` : ''}
                                                                     {(() => {
                                                                         const tone = agentMdTone(agent.agentMd);
                                                                         return (

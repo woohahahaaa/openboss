@@ -458,12 +458,6 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// remove). The gateway executes all entry business (activity events, poll
 	// results, sweep) through the canvas — there is no hardcoded fallback.
 	nodeGW := newNodeEngineGateway(topoStore)
-	// 节点直接上报：nodelogic 节点经 base.ReportDecision 写统一 debug 日志
-	// （watchdog 类，node_* 类型），画布自身的动作在 console 可观察。
-	base.SetReporter(dl)
-	// 入口1（EyeEvent 节点）事件事实的上报权威在画布：节点构造 base.DebugEvent，
-	// 这里转成 debuglog.DebugEvent 落账（sanitization 在 Append 边界统一做）。
-	base.SetDebugLog(baseDebugLogAdapter{dl})
 	base.SetRuntime(&base.Runtime{
 		Sheet: sh,
 		Log: func(sessionID, action, detail string) {
@@ -826,7 +820,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	}
 	registerAgentRegistryHandlers(ws, agentReg)
 	registerAgentControlHandlers(ws, logf)
-	registerStateHandler(ws, sh, bootedAtMs, agentMd, agentReg, uiPrefs)
+	registerStateHandler(ws, sh, bootedAtMs, agentMd, agentReg)
 	ws.RegisterHandler("/api/agent/functions", agentFunctionsHandler(ws))
 	registerSelectHandler(ws)
 	// 5b2. Debug window endpoints (EYE/Debug.md): REST capture control/history
@@ -921,9 +915,27 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 		}
 		// 统一日志捕获：hook 走的是统一信封（20260904 unified-message-format
-		// §5）。上报权威与 WS 路径一致：会话事件由画布入口（EyeEvent 节点的
-		// reportEyeEvent）在 runCanvas 内落账，这里不再重复记，否则每条 hook
-		// 事件在 console 出现两行。
+		// §5），和连接事件同源同语义。此前只登记进旧 activitylog，统一 debug
+		// 日志（会话详情实时日志 + subFunction 监控表的数据源）看不到
+		// chatgpt 的 hook 事件。这里与 wsserver 的 captureInbound 对齐：按
+		// event.type 归类成 KindFrame + 对应 debuglog type 写入底账。
+		captureHookFrame := func() {
+			t, ok := hookDebugType(env.Event.Type)
+			if !ok {
+				return
+			}
+			dl.Append(debuglog.DebugEvent{
+				TS:        protocol.Now(),
+				Direction: debuglog.DirIn,
+				Kind:      debuglog.KindFrame,
+				Type:      t,
+				SessionID: env.SessionID,
+				Agent:     agent,
+				HostID:    hookHost,
+				Event:     env.Event.Type,
+				Detail:    hookDebugDetail(env.Event.Type, detail, toolName),
+			})
+		}
 		// A complete source identity binds only to its exact WebSocket eye.
 		// Legacy and unverified hooks retain directory/agent fallback behavior.
 		bindHookSource(ws, env.SessionID, agent, cwd, hookSourceFromEnvelope(env, detail))
@@ -974,14 +986,17 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		// SessionEnd → session_deleted).
 		switch env.Event.Type {
 		case protocol.EventUserTextInput:
+			captureHookFrame()
 			// Ancestors 与 WS 路径同源（UserTextInputDetail.Ancestors）：
 			// 子会话事件靠它在活动表里挂到父节点，入口1 的 child 判断才有据可查。
 			observeActive(protocol.ActivePayload{SessionID: env.SessionID, User: true, Model: model, Ancestors: hookAncestors(detail)}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "user_text_input", "agent": agent, "host": hookHost, "model": model, "user": true})
 		case protocol.EventAgentToolCall:
+			captureHookFrame()
 			observeActive(protocol.ActivePayload{SessionID: env.SessionID, Tool: true, ToolName: toolName}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_tool_call", "toolName": toolName, "agent": agent, "host": hookHost, "tool": true})
 		case protocol.EventAgentTextOutput:
+			captureHookFrame()
 			// Proves the session is alive: the session started, the agent
 			// finished a reply, or a subagent wrapped up. State handling
 			// (boss-stopped ignore vs revive) is decided by the canvas
@@ -990,16 +1005,20 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_text_output", "agent": agent, "host": hookHost})
 		case protocol.EventError:
 			// 错误/删除标记现在完全由画布链决定；hook 事件只把事实送进节点引擎。
+			captureHookFrame()
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "error", "agent": agent, "host": hookHost})
 		case protocol.EventSessionDeleted:
+			captureHookFrame()
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "session_deleted", "agent": agent, "host": hookHost})
 		case protocol.EventSessionStop, protocol.EventSessionAbort:
 			// hook 的停止/中止与 WS OnStop/OnAbort 同语义：事件事实进画布，
 			// 由入口1 的 boss工具 路由（调用boss工具→bossDispatch）置 stopped。
+			captureHookFrame()
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": env.Event.Type, "agent": agent, "host": hookHost})
 		case protocol.EventBossQuiet, protocol.EventBossStop, protocol.EventBossProgress:
 			// hook 传输的 boss 工具调用与 WS OnBoss/OnBossStop/OnBossProgress
 			// 同语义：参数展开进事件包，入口1 的 boss工具 路由直连 调用boss工具。
+			captureHookFrame()
 			call := map[string]any{"sessionID": env.SessionID, "eventType": env.Event.Type, "agent": agent, "host": hookHost}
 			switch env.Event.Type {
 			case protocol.EventBossQuiet:
@@ -1940,16 +1959,6 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// console column widths are persisted server-side.
 	ws.RegisterHandler("/api/ui/prefs/", uiprefs.Handler(uiPrefs).ServeHTTP)
 
-	// 4d1. Dev-build plugin gate: an agent whose eye plugin version carries a
-	// ".dev" suffix is hidden from the UI and exempt from the quiet-watch
-	// machinery unless the user enables it in 系统设置 → Dev 版本插件管理.
-	// The per-agent switch lives in the uiprefs "devmode" view (writable via
-	// the /api/ui/prefs/ endpoint above), so toggles apply live without a
-	// restart. Non-dev agents are always enabled.
-	devEnabled := func(agent string) bool {
-		return devEnabledFor(uiPrefs, ws.EyeVersions(), agent)
-	}
-
 	// 5n1. Node-system canvas: GET/PUT /api/ui/topology/flow and
 	// /api/ui/topology/versions — the hand-edited flow graph and version
 	// snapshots, persisted server-side instead of browser localStorage.
@@ -1964,9 +1973,6 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// Global monitoring gate: while the switch is off, in-flight queued
 	// reminders are dropped instead of sent.
 	rmdq.SetMonitorEnabled(mon.Enabled)
-	// Dev-build gate: reminders for a disabled dev agent are dropped at
-	// dispatch (backstop for items enqueued before the toggle flipped).
-	rmdq.SetDevEnabled(devEnabled)
 
 	// 7. Poller. For a personal single-machine setup the tracked sessions are
 	// few, so each cycle queries them all at once; per-request timeouts bound
@@ -1979,7 +1985,6 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		StopGraceMin:      cfg.StopGraceMin,
 		RequestTimeoutSec: 20,
 		MonitorEnabled:    mon.Enabled,
-		DevEnabled:        devEnabled,
 	}, ov, rmdq, logf)
 	pol.SetDecisionRecorder(dl)
 	pol.SetActivityRecorder(sessLog)
@@ -2018,7 +2023,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	}()
 	go func() {
 		defer wg.Done()
-		runProgressReminders(ctx, sh, sender, config.Load, sessLog, dl, mon.Enabled, nodeGW.entry3Active, logf, devEnabled)
+		runProgressReminders(ctx, sh, sender, config.Load, sessLog, dl, mon.Enabled, nodeGW.entry3Active, logf)
 	}()
 	go func() {
 		defer wg.Done()
@@ -2210,25 +2215,6 @@ func observeActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sess
 	recordSessionActivity(sessLog, sh, reminderLimit, p.SessionID, action, detail)
 }
 
-// baseDebugLogAdapter converts base.DebugEvent (the minimal struct the canvas
-// entry node fills) into the real debuglog event and appends it. Sanitization
-// and state stamping happen at the debuglog.Append boundary as usual.
-type baseDebugLogAdapter struct{ dl *debuglog.Log }
-
-func (a baseDebugLogAdapter) Append(e base.DebugEvent) {
-	a.dl.Append(debuglog.DebugEvent{
-		TS:        e.TS,
-		Direction: e.Direction,
-		Kind:      e.Kind,
-		Type:      e.Type,
-		SessionID: e.SessionID,
-		Agent:     e.Agent,
-		HostID:    e.HostID,
-		Event:     e.Event,
-		Detail:    e.Detail,
-	})
-}
-
 func recordSessionActivity(log *EventLog, sh *sheet.Sheet, reminderLimit int, sessionID, action, detail string) {
 	node, _ := sh.Find(sessionID)
 	log.Record(ActivityRecord{SessionID: sessionID, Origin: activitylog.OriginSession, Action: action, Result: activitylog.ResultNone, Detail: detail, Snapshot: activitylog.SnapshotFromNode(node, reminderLimit)})
@@ -2284,7 +2270,7 @@ func sessionTestLogHandler(dl *debuglog.Log, sh *sheet.Sheet, reminderLimit int)
 	})
 }
 
-func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64, amd *agentMdStore, reg *agentregistry.Registry, prefs *uiprefs.Store) {
+func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64, amd *agentMdStore, reg *agentregistry.Registry) {
 	ws.RegisterHandler("/api/state", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		versions := ws.EyeVersions()
@@ -2294,11 +2280,11 @@ func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64
 		// (not added, never active) stay hidden until the user installs
 		// them or they first report activity.
 		for _, agent := range reg.List() {
-			agents[agent] = stateAgent(ws, sh, versions, agent, amd, reg, prefs)
+			agents[agent] = stateAgent(ws, sh, versions, agent, amd, reg)
 		}
 		for _, agent := range ws.Eyes() {
 			if _, ok := agents[agent]; !ok {
-				agents[agent] = stateAgent(ws, sh, versions, agent, amd, reg, prefs)
+				agents[agent] = stateAgent(ws, sh, versions, agent, amd, reg)
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents, "bootedAtMs": bootedAtMs, "bossTools": ws.SystemToolNames(), "sheetFields": sheet.SheetFields()})
@@ -2346,7 +2332,7 @@ var agentFunctionsHandler = func(ws *wsserver.Server) func(http.ResponseWriter, 
 	}
 }
 
-func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string, agent string, amd *agentMdStore, reg *agentregistry.Registry, prefs *uiprefs.Store) map[string]any {
+func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string, agent string, amd *agentMdStore, reg *agentregistry.Registry) map[string]any {
 	selPID, selectedEyes := ws.SelectedProcess(agent)
 	selectedLocation := "local"
 	groups := ws.ActiveRuntimeGroups(agent)
@@ -2378,12 +2364,6 @@ func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string
 		"pairingRequested": pairingRequested,
 		"pairingEnabled":   pairingEnabled,
 		"pairingSupported": pairingSupported,
-		// Dev-build plugin management: devVersion marks a plugin whose
-		// version carries the ".dev" suffix; devMode is the user's switch
-		// from 系统设置 → Dev 版本插件管理 (off by default → hidden from the
-		// sidebar and exempt from quiet-watch monitoring).
-		"devVersion": isDevVersion(versions[agent]),
-		"devMode":    devSwitchOn(prefs, agent),
 	}
 }
 

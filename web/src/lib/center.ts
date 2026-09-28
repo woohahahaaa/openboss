@@ -241,8 +241,7 @@ export async function selectProcess(
 export function listAgents(state: CenterState | null): AgentInfo[] {
     if (!state) return [];
     if (state.agents && Object.keys(state.agents).length > 0) {
-        return Object.values(state.agents)
-            .map((a: AgentEntry) => {
+        return Object.values(state.agents).map((a: AgentEntry) => {
             const selectedGroup = a.groups?.find((group) => (group.selectedPID ?? 0) > 0) ?? a.groups?.[0];
             return {
             name: a.agent,
@@ -267,13 +266,8 @@ export function listAgents(state: CenterState | null): AgentInfo[] {
             pairingEnabled: a.pairingEnabled ?? false,
             pairingRequested: a.pairingRequested ?? false,
             pairingSupported: a.pairingSupported ?? false,
-            devVersion: a.devVersion ?? false,
-            devMode: a.devMode ?? false,
             };
-        })
-            // A dev-build agent whose switch is off is hidden from the
-            // sidebar entirely (the server also exempts it from monitoring).
-            .filter((info) => !(info.devVersion && !info.devMode));
+        });
     }
     // Legacy fallback: group the flat process list by agent name.
     const procs = state.processes ?? [];

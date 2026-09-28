@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/woohahahaaa/wogo/center/internal/debuglog"
-	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
 )
 
 // 本文件是节点系统新的 Trigger（触发器）节点。
@@ -126,11 +125,11 @@ func reportEyeEvent(event map[string]any) {
 	if !ok {
 		return
 	}
-	dl := base.DebugLog()
+	dl := debuglog.Global()
 	if dl == nil {
 		return
 	}
-	dl.Append(base.DebugEvent{
+	dl.Append(debuglog.DebugEvent{
 		TS:        time.Now().UnixMilli(),
 		Direction: debuglog.DirIn,
 		Kind:      debuglog.KindFrame,
