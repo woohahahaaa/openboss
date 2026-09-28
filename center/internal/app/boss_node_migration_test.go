@@ -181,3 +181,39 @@ func TestMigrateBossNodesPersists(t *testing.T) {
 		t.Fatalf("落盘后仍含 BossTool: %s", got)
 	}
 }
+
+// TestFixEntry2Values pins the entry-2 value migration: the poll filter gains
+// deleted;archived, the ok-revive write switches to working;0;0, the entry-1
+// constant is untouched, and a second run is a no-op.
+func TestFixEntry2Values(t *testing.T) {
+	flow := []byte(`{"layoutV":37,"nodes":[
+		{"id":"c1","type":"function","data":{"node":{"name":"Constant"},"values":{"value":"` + legacyPollFilter + `"}}},
+		{"id":"r","type":"function","data":{"node":{"name":"Session Sheet"},"values":{"writeFields":"` + reviveWriteFields + `","newValues":"` + legacyReviveValues + `"}}},
+		{"id":"c0","type":"function","data":{"node":{"name":"Constant"},"values":{"value":"working;subsession_working"}}}
+	]}`)
+	out, changed := fixEntry2Values(flow)
+	if !changed {
+		t.Fatal("expected a change")
+	}
+	if _, again := fixEntry2Values(out); again {
+		t.Fatal("second run must be a no-op (idempotent)")
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(out, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	values := map[string]map[string]any{}
+	for _, raw := range doc["nodes"].([]any) {
+		n := raw.(map[string]any)
+		values[n["id"].(string)] = n["data"].(map[string]any)["values"].(map[string]any)
+	}
+	if got := values["c1"]["value"]; got != pollFilterWithTerm {
+		t.Fatalf("poll filter = %v, want %q", got, pollFilterWithTerm)
+	}
+	if got := values["c0"]["value"]; got != "working;subsession_working" {
+		t.Fatalf("entry-1 constant must stay untouched, got %v", got)
+	}
+	if got := values["r"]["newValues"]; got != reviveValues {
+		t.Fatalf("revive newValues = %v, want %q", got, reviveValues)
+	}
+}

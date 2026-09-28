@@ -56,7 +56,6 @@
 | `user_command` | `command`(必)、`args`(可)、`directory`(可)、`ancestors`(可) | 用户斜杠/系统命令(旧 event.command) |
 | `agent_text_output` | `model`(可)、`directory`(可) | Agent 输出文字(不含工具调用) |
 | `agent_tool_call` | `toolName`(可)、`model`(可)、`directory`(可) | Agent 调用工具 → 重置提醒;toolName 为 boss/boss_stop/boss_progress 时豁免复活(旧 tool:true 语义) |
-| `session_stop` | `directory`(可) | 旧 event.stop |
 | `session_idle` | `directory`(可) | 旧 event.idle |
 | `session_abort` | `directory`(可) | 旧 event.abort |
 | `session_deleted` | `directory`(可) | 旧 event.deleted |
@@ -74,8 +73,8 @@
 | `debug` | 可 | 不带 | `source`(必)、`event`(必)、`kind`(必)、`detail`(自由文本≤500字,脱敏)、`durationMs`(可)。诊断通道,不带业务状态 |
 | `error` | 可 | **必带(failure)** | `reason`(必,机器可读:`capability.unsupported`=能力不支持 / `capability.error`=执行失败)、`message`(可,人类可读)、`context`(可,能力描述)、`requestID`(可,命令信封 id 回传,Center 据此归因到会话)。错误/不支持回帧在信封层还会带 `sessionID`(取命令 payload 的 sessionID,如有) |
 
-**19 种完整枚举**:
-`register, heartbeat, unregister, user_text_input, user_command, agent_text_output, agent_tool_call, session_stop, session_idle, session_abort, session_deleted, system_notice, waiting_decision, boss_quiet, boss_stop, boss_progress, ack, debug, error`
+**18 种完整枚举**:
+`register, heartbeat, unregister, user_text_input, user_command, agent_text_output, agent_tool_call, session_idle, session_abort, session_deleted, system_notice, waiting_decision, boss_quiet, boss_stop, boss_progress, ack, debug, error`
 
 ### project 与 NO_PROJECT(会话归属维)
 
@@ -113,7 +112,7 @@ EYE 回复这些命令时,统一走新信封的 `ack`(taskType = 命令 type,req
 | event.active(user) | user_text_input | user 布尔 → type 判别 |
 | event.active(tool) | agent_tool_call | tool 布尔 → type 判别 + detail.toolName |
 | event.active(纯活跃) | agent_text_output | — |
-| event.stop / idle / abort / deleted | session_stop / session_idle / session_abort / session_deleted | payload 一致,搬 detail |
+| event.idle / abort / deleted | session_idle / session_abort / session_deleted | payload 一致,搬 detail |
 | event.command | user_command | — |
 | event.session_info | （删除） | title → 信封 sessionName |
 | event.system_notice | system_notice | — |

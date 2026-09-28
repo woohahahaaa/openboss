@@ -385,6 +385,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// The single legacy BossTool node is split into typed boss nodes; rewrite
 	// the stored canvas so both the engine and the browser see the new graph.
 	migrateBossNodes(topoStore, logf)
+	// Entry-2 canvas value fixes (poll filter / ok-revive) are re-applied so a
+	// canvas reset cannot silently revert them.
+	migrateCanvasValues(topoStore, logf)
 
 	// 4d. Global monitoring switch. When off, Center stops the poll cycle and
 	// quiet reminders (the poller and reminder queue are gated on
@@ -1006,12 +1009,17 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			observeActive(protocol.ActivePayload{SessionID: env.SessionID}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_text_output", "agent": agent, "host": hookHost})
 		case protocol.EventError:
-			// 错误/删除标记现在完全由画布链决定；hook 事件只把事实送进节点引擎。
+			// 入口一目前没有 error 出口：这里只记帧，会话状态由轮询（查询失败→error）决定。
 			captureHookFrame()
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "error", "agent": agent, "host": hookHost})
 		case protocol.EventSessionDeleted:
+			// 与 WS 路径 OnDeleted 同语义：直接标记已删除（画布入口一没有
+			// session_deleted 出口，之前这一路会被丢弃）。
 			captureHookFrame()
-			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "session_deleted", "agent": agent, "host": hookHost})
+			sh.MarkDeleted(env.SessionID)
+			if evaluateSession != nil {
+				evaluateSession(env.SessionID)
+			}
 		case protocol.EventSessionAbort:
 			// hook 的中止与 WS OnAbort 同语义：接到 boss stop 执行。
 			captureHookFrame()

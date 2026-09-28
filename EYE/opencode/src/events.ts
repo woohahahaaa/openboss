@@ -436,8 +436,8 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
         // The model finished replying / the user stopped. This is NOT a stop:
         // stop is an explicit user action (boss_stop tool, /boss stop, or
         // the stop marker). It only means the reply is over — suppress the
-        // agent's wrap-up so it can't count as new activity, but do not send
-        // session_stop, so Center never marks the session stopped on its own.
+        // agent's wrap-up so it can't count as new activity, and do not mark
+        // the session stopped on its own.
         suppressor.suppress(payload.sessionID);
       }
       if (action.kind === "stop") {

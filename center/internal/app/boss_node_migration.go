@@ -57,6 +57,80 @@ func migrateBossNodes(store *topologystore.Store, logf func(string, ...interface
 	logf("topology: split legacy boss node into BossQuiet/BossProgress + Session Sheet + SendAbort")
 }
 
+// migrateCanvasValues re-applies two entry-2 canvas value fixes that were
+// originally made on the live canvas by hand, so a reset/redraw does not
+// silently revert them. Both are matched by their exact legacy value, so the
+// rewrite is idempotent and never fights a deliberate later change:
+//
+//	entry-2 poll filter:     append deleted;archived to the state list
+//	entry-2 ok-revive write: stopped;0;0 -> working;0;0
+func migrateCanvasValues(store *topologystore.Store, logf func(string, ...interface{})) {
+	if store == nil {
+		return
+	}
+	flow := store.Flow()
+	if len(flow) == 0 {
+		return
+	}
+	out, changed := fixEntry2Values(flow)
+	if !changed {
+		return
+	}
+	store.SetFlow(out)
+	logf("topology: normalized entry-2 poll filter and ok-revive values")
+}
+
+const (
+	legacyPollFilter   = "working;subsession_working;stopped;error;sick;remind_failed"
+	pollFilterWithTerm = legacyPollFilter + ";deleted;archived"
+	legacyReviveValues = "stopped;0;0"
+	reviveValues       = "working;0;0"
+	reviveWriteFields  = "State;NotFoundStreak;NotFoundStreakAt"
+)
+
+// fixEntry2Values performs the in-memory rewrite. Returns (flow, false) when
+// neither legacy value is present or the document cannot be understood.
+func fixEntry2Values(flow []byte) ([]byte, bool) {
+	var doc map[string]any
+	if err := json.Unmarshal(flow, &doc); err != nil {
+		return flow, false
+	}
+	rawNodes, _ := doc["nodes"].([]any)
+	if len(rawNodes) == 0 {
+		return flow, false
+	}
+	changed := false
+	for _, raw := range rawNodes {
+		n, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		data, _ := n["data"].(map[string]any)
+		values, _ := data["values"].(map[string]any)
+		if values == nil {
+			continue
+		}
+		if v, _ := values["value"].(string); v == legacyPollFilter {
+			values["value"] = pollFilterWithTerm
+			changed = true
+		}
+		wf, _ := values["writeFields"].(string)
+		nv, _ := values["newValues"].(string)
+		if wf == reviveWriteFields && nv == legacyReviveValues {
+			values["newValues"] = reviveValues
+			changed = true
+		}
+	}
+	if !changed {
+		return flow, false
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return flow, false
+	}
+	return out, true
+}
+
 // splitBossNodes performs the in-memory rewrite. Returns (flow, false) unchanged
 // when there is nothing to migrate, the classifier rule cannot be found, or the
 // document cannot be understood.
