@@ -15,6 +15,7 @@ import {
     resetConfig,
     saveConfig,
     restartCenter,
+    putUiPrefs,
     type ConfigField,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
@@ -44,13 +45,14 @@ async function openExternalPage(pathname: string): Promise<void> {
     window.open(pathname, '_blank', 'width=1400,height=900');
 }
 
-type Tab = 'center' | 'config' | 'prompt' | 'pairing';
+type Tab = 'center' | 'config' | 'prompt' | 'pairing' | 'dev';
 
 const TABS: { id: Tab; label: string }[] = [
     { id: 'center', label: 'OpenBoss Center' },
     { id: 'config', label: '全局变量' },
     { id: 'prompt', label: '提示语' },
     { id: 'pairing', label: '配对模式' },
+    { id: 'dev', label: 'Dev 版本插件管理' },
 ];
 
 // Each placeholder is content-named; the server substitutes every occurrence
@@ -344,6 +346,7 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
                         {tab === 'pairing' && (
                             <PairingModePanel catalog={catalog} stateAgents={listAgents(state)} />
                         )}
+                        {tab === 'dev' && <DevModePanel state={state} />}
                     </div>
                 </div>
             </div>
@@ -682,6 +685,88 @@ function ConfigPanel() {
                     </div>
                 </>
             )}
+        </div>
+    );
+}
+
+/**
+ * Dev 版本插件管理: agents whose eye plugin version carries a ".dev" suffix.
+ * Each row's switch is the user's choice for that agent — off (default)
+ * hides it from the sidebar and exempts it from quiet-watch monitoring; on
+ * shows it with a "[dev]" prefix. The switch lives server-side in the uiprefs
+ * "devmode" view, so the sidebar (listAgents) and the monitor gate read the
+ * same source.
+ */
+function DevModePanel({ state }: { state: CenterState | null }) {
+    // Dev agents come straight from the raw state so hidden ones (switch
+    // off) still appear in the table.
+    const devAgents = useMemo(() => {
+        if (!state?.agents) return [];
+        return Object.values(state.agents)
+            .filter((a) => a.devVersion)
+            .sort((a, b) => a.agent.localeCompare(b.agent));
+    }, [state]);
+    // Local mirror for instant switch feedback; the server value (a.devMode,
+    // refreshed by the state poll) converges right after.
+    const [local, setLocal] = useState<Record<string, boolean>>({});
+    const on = (agent: string, serverVal: boolean) => local[agent] ?? serverVal;
+    const toggle = async (agent: string, next: boolean) => {
+        setLocal((prev) => ({ ...prev, [agent]: next }));
+        // Best-effort (like all UI prefs); a failure leaves the switch on the
+        // server value and the next poll flips it back.
+        await putUiPrefs('devmode', { [agent]: next ? '1' : '0' });
+    };
+
+    return (
+        <div>
+            <div className="wg-cfg-group-desc">
+                这里列出 Eye 插件版本号带 <span className="wg-tag-chip">.dev</span> 的开发版 Agent。
+                默认关闭：不在侧边栏显示，也不参与静默监控（静默提醒 / 进度提醒）。开启后在侧边栏以
+                <span className="wg-tag-chip">[dev]</span> 前缀展示并正常监控。
+            </div>
+            {devAgents.length === 0 ? (
+                <div className="wg-empty">当前没有版本号带 .dev 的开发版 Agent</div>
+            ) : (
+                <table className="wg-ig-table">
+                    <thead>
+                        <tr>
+                            <th>Agent</th>
+                            <th>Eye 插件版本</th>
+                            <th>侧边栏展示</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {devAgents.map((a) => {
+                            const enabled = on(a.agent, a.devMode ?? false);
+                            return (
+                                <tr key={a.agent}>
+                                    <td className="wg-ig-path">{a.agent}</td>
+                                    <td className="wg-ig-path">{a.versions?.[a.agent] ?? '—'}</td>
+                                    <td>
+                                        <div className="wg-pairing-cell">
+                                            <button
+                                                type="button"
+                                                role="switch"
+                                                aria-checked={enabled}
+                                                className={`wg-switch ${enabled ? 'on' : ''}`}
+                                                onClick={() => void toggle(a.agent, !enabled)}
+                                            >
+                                                <span className="wg-switch-thumb" />
+                                                <span className="wg-switch-label">
+                                                    {enabled ? '展示 [dev]' : '已隐藏'}
+                                                </span>
+                                            </button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            );
+                        })}
+                    </tbody>
+                </table>
+            )}
+            <div className="wg-help">
+                开关保存在本机 Center（~/.openboss/uiprefs.json）并即时生效：关闭的 Agent 从侧边栏消失，其会话的存在性轮询继续，但不再触发任何静默或进度提醒。
+            </div>
         </div>
     );
 }

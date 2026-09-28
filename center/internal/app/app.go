@@ -820,7 +820,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	}
 	registerAgentRegistryHandlers(ws, agentReg)
 	registerAgentControlHandlers(ws, logf)
-	registerStateHandler(ws, sh, bootedAtMs, agentMd, agentReg)
+	registerStateHandler(ws, sh, bootedAtMs, agentMd, agentReg, uiPrefs)
 	ws.RegisterHandler("/api/agent/functions", agentFunctionsHandler(ws))
 	registerSelectHandler(ws)
 	// 5b2. Debug window endpoints (EYE/Debug.md): REST capture control/history
@@ -1959,6 +1959,16 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// console column widths are persisted server-side.
 	ws.RegisterHandler("/api/ui/prefs/", uiprefs.Handler(uiPrefs).ServeHTTP)
 
+	// 4d1. Dev-build plugin gate: an agent whose eye plugin version carries a
+	// ".dev" suffix is hidden from the UI and exempt from the quiet-watch
+	// machinery unless the user enables it in 系统设置 → Dev 版本插件管理.
+	// The per-agent switch lives in the uiprefs "devmode" view (writable via
+	// the /api/ui/prefs/ endpoint above), so toggles apply live without a
+	// restart. Non-dev agents are always enabled.
+	devEnabled := func(agent string) bool {
+		return devEnabledFor(uiPrefs, ws.EyeVersions(), agent)
+	}
+
 	// 5n1. Node-system canvas: GET/PUT /api/ui/topology/flow and
 	// /api/ui/topology/versions — the hand-edited flow graph and version
 	// snapshots, persisted server-side instead of browser localStorage.
@@ -1973,6 +1983,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// Global monitoring gate: while the switch is off, in-flight queued
 	// reminders are dropped instead of sent.
 	rmdq.SetMonitorEnabled(mon.Enabled)
+	// Dev-build gate: reminders for a disabled dev agent are dropped at
+	// dispatch (backstop for items enqueued before the toggle flipped).
+	rmdq.SetDevEnabled(devEnabled)
 
 	// 7. Poller. For a personal single-machine setup the tracked sessions are
 	// few, so each cycle queries them all at once; per-request timeouts bound
@@ -1985,6 +1998,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		StopGraceMin:      cfg.StopGraceMin,
 		RequestTimeoutSec: 20,
 		MonitorEnabled:    mon.Enabled,
+		DevEnabled:        devEnabled,
 	}, ov, rmdq, logf)
 	pol.SetDecisionRecorder(dl)
 	pol.SetActivityRecorder(sessLog)
@@ -2023,7 +2037,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	}()
 	go func() {
 		defer wg.Done()
-		runProgressReminders(ctx, sh, sender, config.Load, sessLog, dl, mon.Enabled, nodeGW.entry3Active, logf)
+		runProgressReminders(ctx, sh, sender, config.Load, sessLog, dl, mon.Enabled, nodeGW.entry3Active, logf, devEnabled)
 	}()
 	go func() {
 		defer wg.Done()
@@ -2270,7 +2284,7 @@ func sessionTestLogHandler(dl *debuglog.Log, sh *sheet.Sheet, reminderLimit int)
 	})
 }
 
-func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64, amd *agentMdStore, reg *agentregistry.Registry) {
+func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64, amd *agentMdStore, reg *agentregistry.Registry, prefs *uiprefs.Store) {
 	ws.RegisterHandler("/api/state", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		versions := ws.EyeVersions()
@@ -2280,11 +2294,11 @@ func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64
 		// (not added, never active) stay hidden until the user installs
 		// them or they first report activity.
 		for _, agent := range reg.List() {
-			agents[agent] = stateAgent(ws, sh, versions, agent, amd, reg)
+			agents[agent] = stateAgent(ws, sh, versions, agent, amd, reg, prefs)
 		}
 		for _, agent := range ws.Eyes() {
 			if _, ok := agents[agent]; !ok {
-				agents[agent] = stateAgent(ws, sh, versions, agent, amd, reg)
+				agents[agent] = stateAgent(ws, sh, versions, agent, amd, reg, prefs)
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents, "bootedAtMs": bootedAtMs, "bossTools": ws.SystemToolNames(), "sheetFields": sheet.SheetFields()})
@@ -2332,7 +2346,7 @@ var agentFunctionsHandler = func(ws *wsserver.Server) func(http.ResponseWriter, 
 	}
 }
 
-func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string, agent string, amd *agentMdStore, reg *agentregistry.Registry) map[string]any {
+func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string, agent string, amd *agentMdStore, reg *agentregistry.Registry, prefs *uiprefs.Store) map[string]any {
 	selPID, selectedEyes := ws.SelectedProcess(agent)
 	selectedLocation := "local"
 	groups := ws.ActiveRuntimeGroups(agent)
@@ -2364,6 +2378,12 @@ func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string
 		"pairingRequested": pairingRequested,
 		"pairingEnabled":   pairingEnabled,
 		"pairingSupported": pairingSupported,
+		// Dev-build plugin management: devVersion marks a plugin whose
+		// version carries the ".dev" suffix; devMode is the user's switch
+		// from 系统设置 → Dev 版本插件管理 (off by default → hidden from the
+		// sidebar and exempt from quiet-watch monitoring).
+		"devVersion": isDevVersion(versions[agent]),
+		"devMode":    devSwitchOn(prefs, agent),
 	}
 }
 

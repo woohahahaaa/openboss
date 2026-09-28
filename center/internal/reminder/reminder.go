@@ -92,6 +92,12 @@ type Queue struct {
 	// package): while it reports false, dequeued reminders are dropped instead
 	// of dispatched. nil means monitoring is always on.
 	monitorEnabled func() bool
+	// devEnabled, when non-nil, reports whether the session's agent (a dev
+	// build) is enabled for monitoring. While it returns false, queued
+	// reminders for that agent are dropped at dispatch — the same backstop
+	// role as monitorEnabled for items enqueued before the switch flipped.
+	// nil means every agent is monitored.
+	devEnabled func(agent string) bool
 
 	mu      sync.Mutex
 	items   []string
@@ -170,6 +176,14 @@ func (q *Queue) SetActivityRecorder(recorder activitylog.Recorder) {
 // Nil-safe: without one the queue dispatches normally.
 func (q *Queue) SetMonitorEnabled(f func() bool) {
 	q.monitorEnabled = f
+}
+
+// SetDevEnabled installs the dev-build agent gate: when it reports false for
+// a session's agent, queued reminders for that agent are dropped at dispatch
+// time instead of being sent. Nil-safe: without one the queue dispatches
+// normally.
+func (q *Queue) SetDevEnabled(f func(agent string) bool) {
+	q.devEnabled = f
 }
 
 // SetTemplate installs the reminder body template used at dispatch time. An
@@ -315,6 +329,16 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 		// Node was removed between enqueue and dispatch (stopped, aborted, pruned).
 		if q.decisions != nil {
 			q.decisions.AppendDecision("", sessionID, "remind_skip", "会话已不在监控表")
+		}
+		return
+	}
+	// Dev-build gate: a dev agent disabled in the settings page must not be
+	// reminded. Like the monitorEnabled gate this only covers in-flight
+	// items — the poller stops enqueueing for disabled agents — but it keeps
+	// a toggle flip from leaking one last reminder.
+	if q.devEnabled != nil && !q.devEnabled(node.Agent) {
+		if q.decisions != nil {
+			q.decisions.AppendDecision(node.Agent, sessionID, "remind_skip", "开发版插件已停用监控")
 		}
 		return
 	}

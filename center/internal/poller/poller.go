@@ -37,6 +37,13 @@ type PollerCfg struct {
 	// package): while it reports false the poller skips poll cycles and
 	// reminder evaluation entirely. nil means monitoring is always on.
 	MonitorEnabled func() bool
+	// DevEnabled, when non-nil, reports whether the session's agent (a dev
+	// build, version suffix .dev) is enabled for quiet-watch monitoring.
+	// While it returns false, the poller skips reminder evaluation, grace
+	// eviction and quiet-deadline handling for that agent's sessions;
+	// existence polling continues unchanged. nil means every agent is
+	// enabled.
+	DevEnabled func(agent string) bool
 	// NowSec returns the current time in unix seconds. Defaults to time.Now when
 	// nil; tests inject a fixed clock so not_found debounce is deterministic.
 	NowSec func() int64
@@ -272,6 +279,12 @@ func (p *Poller) monitoring() bool {
 	return p.cfg.MonitorEnabled == nil || p.cfg.MonitorEnabled()
 }
 
+// agentEnabled reports whether the session's agent may be quiet-evaluated.
+// A nil DevEnabled gate (no dev-mode wiring) means every agent is enabled.
+func (p *Poller) agentEnabled(agent string) bool {
+	return p.cfg.DevEnabled == nil || p.cfg.DevEnabled(agent)
+}
+
 // fireDeadlines evaluates every session whose quiet deadline has passed. The
 // enqueue cooldown gate (LastRemindedAt + QuietSeconds) prevents deadline
 // fires from fanning out into repeated reminders. Each EvaluateSession
@@ -279,7 +292,7 @@ func (p *Poller) monitoring() bool {
 func (p *Poller) fireDeadlines(ctx context.Context) {
 	now := time.Now()
 	for _, n := range p.sheet.SnapshotAll() {
-		if n == nil || n.State != sheet.StateWorking || n.Frozen || n.LastValidAt <= 0 {
+		if n == nil || n.State != sheet.StateWorking || n.Frozen || n.LastValidAt <= 0 || !p.agentEnabled(n.Agent) {
 			continue
 		}
 		next := reminderAt(n)
@@ -296,7 +309,7 @@ func (p *Poller) fireDeadlines(ctx context.Context) {
 func (p *Poller) refreshDeadline(now time.Time) {
 	var minNext time.Time
 	for _, n := range p.sheet.SnapshotAll() {
-		if n == nil || n.State != sheet.StateWorking || n.Frozen || n.LastValidAt <= 0 {
+		if n == nil || n.State != sheet.StateWorking || n.Frozen || n.LastValidAt <= 0 || !p.agentEnabled(n.Agent) {
 			continue
 		}
 		next := reminderAt(n)
@@ -492,6 +505,13 @@ func (p *Poller) pollOnce(ctx context.Context) {
 // immediate re-evaluation after a Center state mutation) so the enqueue
 // rule lives in exactly one place.
 func (p *Poller) evaluateNode(n *sheet.Node) {
+	// Dev-build gate: a dev agent that is not enabled in the settings page is
+	// exempt from the quiet-watch decisions (reminder enqueue, grace
+	// eviction). Its sessions are still polled and kept on the sheet; they
+	// are just never reminded nor evicted.
+	if n == nil || !p.agentEnabled(n.Agent) {
+		return
+	}
 	if p.canvasEval != nil {
 		// Canvas-first: entry-3 semantics executed as drawn; a nil error
 		// means the canvas decided this node (hardcoded path skipped).
