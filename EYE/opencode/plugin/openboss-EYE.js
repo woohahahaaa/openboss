@@ -810,164 +810,10 @@ function makeStopSuppressor(_now = Date.now) {
 }
 
 // src/opencode.ts
-class SdkOpenCodeAdapter {
-  client;
-  directory;
-  constructor(client, directory) {
-    this.client = client;
-    this.directory = directory;
-  }
-  queryDir() {
-    return { directory: this.directory };
-  }
-  async listSessions() {
-    const result = await this.client.session.list({
-      throwOnError: true,
-      query: this.queryDir()
-    });
-    const sessions = unwrap(result);
-    if (!Array.isArray(sessions))
-      return [];
-    return sessions.map((s) => withProject(toOCSession(s), this.directory));
-  }
-  async getSession(id) {
-    const session = await this.getSessionRaw(id);
-    if (session === undefined)
-      return;
-    const target = await this.resolveSessionTarget(id);
-    if (target === undefined)
-      return session;
-    return { ...session, model: `${target.model.providerID}/${target.model.modelID}` };
-  }
-  async getSessionRaw(id) {
-    try {
-      const result = await this.client.session.get({
-        throwOnError: true,
-        path: { id },
-        query: this.queryDir()
-      });
-      const session = unwrap(result);
-      if (session === undefined || session === null)
-        return;
-      return withProject(toOCSession(session), this.directory);
-    } catch (err) {
-      if (isNotFound(err))
-        return;
-      throw err;
-    }
-  }
-  async getStatus() {
-    const result = await this.client.session.status({
-      throwOnError: true,
-      query: this.queryDir()
-    });
-    const busy = unwrap(result);
-    if (busy === null || busy === undefined)
-      return {};
-    return { busy };
-  }
-  async abortSession(id) {
-    try {
-      const result = await this.client.session.abort({
-        throwOnError: true,
-        path: { id },
-        query: this.queryDir()
-      });
-      const ok = unwrap(result);
-      return ok === true;
-    } catch (err) {
-      if (isNotFound(err))
-        return false;
-      throw err;
-    }
-  }
-  async resolveSessionTarget(id) {
-    const messages = await this.listMessages(id, 100);
-    for (let i = messages.length - 1;i >= 0; i--) {
-      const message = messages[i];
-      if (message === undefined || message.role !== "user")
-        continue;
-      if (message.model === undefined || message.model === "")
-        continue;
-      const [providerID, modelID] = splitModel(message.model);
-      if (providerID === undefined || modelID === undefined)
-        continue;
-      return {
-        model: { providerID, modelID },
-        ...message.agent !== undefined ? { agent: message.agent } : {}
-      };
-    }
-    return;
-  }
-  async listMessages(sessionID, limit = 100) {
-    const result = await this.client.session.messages({
-      throwOnError: true,
-      path: { id: sessionID },
-      query: { ...this.queryDir(), limit }
-    });
-    const messages = unwrap(result);
-    if (!Array.isArray(messages))
-      return [];
-    const views = [];
-    for (const m of messages) {
-      const view = toMessageView(m);
-      if (view !== undefined)
-        views.push(view);
-    }
-    return views;
-  }
-  async getLastMessage(sessionID, role) {
-    const views = await this.listMessages(sessionID, 100);
-    for (let i = views.length - 1;i >= 0; i--) {
-      const view = views[i];
-      if (view !== undefined && view.role === role)
-        return view;
-    }
-    return;
-  }
-  async getMessage(sessionID, messageID) {
-    const views = await this.listMessages(sessionID, 100);
-    for (let i = views.length - 1;i >= 0; i--) {
-      const view = views[i];
-      if (view !== undefined && view.id === messageID)
-        return view;
-    }
-    return;
-  }
-  async promptAsync(id, parts, opts) {
-    const textParts = [];
-    for (const p of parts) {
-      if (p.type !== "text") {
-        throw new Error(`boss: promptAsync only supports text parts, got ${p.type}`);
-      }
-      textParts.push({ type: "text", text: p.text ?? "" });
-    }
-    const body = {
-      parts: textParts,
-      noReply: opts?.noReply ?? false,
-      ...opts?.model !== undefined ? { model: opts.model } : {},
-      ...opts?.agent !== undefined ? { agent: opts.agent } : {}
-    };
-    const result = await this.client.session.promptAsync({
-      throwOnError: true,
-      path: { id },
-      body,
-      query: this.queryDir()
-    });
-    unwrap(result);
-    return true;
-  }
-}
 function asRecord2(v) {
   if (v === null || typeof v !== "object")
     return;
   return v;
-}
-function unwrap(result) {
-  if (result === null || typeof result !== "object")
-    return result;
-  const rec = result;
-  return rec.data;
 }
 function toOCSession(s) {
   const obj = asRecord2(s) ?? {};
@@ -976,7 +822,6 @@ function toOCSession(s) {
     title: typeof obj.title === "string" ? obj.title : undefined,
     parentID: typeof obj.parentID === "string" ? obj.parentID : undefined,
     archived: typeof obj.time === "object" && obj.time !== null && "archived" in obj.time ? obj.time.archived : undefined,
-    time: typeof obj.time === "object" && obj.time !== null ? obj.time : undefined,
     model: typeof obj.model === "string" ? obj.model : undefined
   };
 }
@@ -1037,6 +882,187 @@ function isNotFound(err) {
     return true;
   return false;
 }
+function unwrapData(v) {
+  if (v !== null && typeof v === "object" && "data" in v) {
+    return v.data;
+  }
+  return v;
+}
+
+class CtxOpenCodeAdapter {
+  ctx;
+  directory;
+  sessions = new Map;
+  busy = new Set;
+  constructor(ctx, directory) {
+    this.ctx = ctx;
+    this.directory = directory;
+  }
+  noteEvent(raw) {
+    const rec = asRecord2(raw);
+    if (rec === undefined)
+      return;
+    const type = typeof rec.type === "string" ? rec.type : "";
+    const props = asRecord2(rec.properties) ?? rec;
+    const info = asRecord2(props.info);
+    const sessionID = stringOf(props.sessionID) ?? stringOf(info?.id);
+    if (sessionID === undefined)
+      return;
+    switch (type) {
+      case "session.deleted":
+        this.sessions.delete(sessionID);
+        this.busy.delete(sessionID);
+        return;
+      case "session.created":
+      case "session.updated": {
+        const mapped = withProject(toOCSession(info ?? props), this.directory);
+        if (mapped.id !== "")
+          this.sessions.set(mapped.id, mapped);
+        return;
+      }
+      case "session.idle":
+        this.busy.delete(sessionID);
+        return;
+      case "session.status": {
+        const kind = stringOf(asRecord2(props.status)?.type);
+        if (kind === undefined || kind === "idle")
+          this.busy.delete(sessionID);
+        else
+          this.busy.add(sessionID);
+        return;
+      }
+      default:
+        return;
+    }
+  }
+  async listSessions() {
+    const list = this.ctx.session?.list;
+    if (typeof list === "function") {
+      try {
+        const res = unwrapData(await list.call(this.ctx.session, { directory: this.directory }));
+        if (Array.isArray(res) && res.length > 0) {
+          return res.map((s) => withProject(toOCSession(s), this.directory));
+        }
+      } catch {}
+    }
+    return [...this.sessions.values()];
+  }
+  async getSession(id) {
+    let session;
+    try {
+      const res = unwrapData(await this.ctx.session?.get?.({ sessionID: id }));
+      if (res !== undefined && res !== null)
+        session = withProject(toOCSession(res), this.directory);
+    } catch (err) {
+      if (!isNotFound(err))
+        throw err;
+    }
+    if (session === undefined)
+      session = this.sessions.get(id);
+    if (session === undefined)
+      return;
+    const target = await this.resolveSessionTarget(id);
+    if (target === undefined)
+      return session;
+    return { ...session, model: `${target.model.providerID}/${target.model.modelID}` };
+  }
+  async getStatus() {
+    const busy = {};
+    for (const id of this.busy)
+      busy[id] = true;
+    return { busy };
+  }
+  async abortSession(id) {
+    const interrupt = this.ctx.session?.interrupt;
+    if (typeof interrupt !== "function")
+      return false;
+    try {
+      await interrupt.call(this.ctx.session, { sessionID: id, continue: false });
+      return true;
+    } catch (err) {
+      if (isNotFound(err))
+        return false;
+      throw err;
+    }
+  }
+  async resolveSessionTarget(id) {
+    const messages = await this.listMessages(id, 100);
+    for (let i = messages.length - 1;i >= 0; i--) {
+      const message = messages[i];
+      if (message === undefined || message.role !== "user")
+        continue;
+      if (message.model === undefined || message.model === "")
+        continue;
+      const [providerID, modelID] = splitModel(message.model);
+      if (providerID === undefined || modelID === undefined)
+        continue;
+      return {
+        model: { providerID, modelID },
+        ...message.agent !== undefined ? { agent: message.agent } : {}
+      };
+    }
+    return;
+  }
+  async listMessages(sessionID, limit = 100) {
+    let raw;
+    try {
+      raw = unwrapData(await this.ctx.session?.context?.({ sessionID }));
+    } catch (err) {
+      if (isNotFound(err))
+        return [];
+      throw err;
+    }
+    if (!Array.isArray(raw))
+      return [];
+    const views = [];
+    for (const m of raw) {
+      const view = toMessageView(m);
+      if (view !== undefined)
+        views.push(view);
+    }
+    return views.slice(-limit);
+  }
+  async getLastMessage(sessionID, role) {
+    const views = await this.listMessages(sessionID, 100);
+    for (let i = views.length - 1;i >= 0; i--) {
+      const view = views[i];
+      if (view !== undefined && view.role === role)
+        return view;
+    }
+    return;
+  }
+  async getMessage(sessionID, messageID) {
+    const views = await this.listMessages(sessionID, 100);
+    for (let i = views.length - 1;i >= 0; i--) {
+      const view = views[i];
+      if (view !== undefined && view.id === messageID)
+        return view;
+    }
+    return;
+  }
+  async promptAsync(id, parts, opts) {
+    const texts = [];
+    for (const p of parts) {
+      if (p.type !== "text") {
+        throw new Error(`boss: promptAsync only supports text parts, got ${p.type}`);
+      }
+      texts.push(p.text ?? "");
+    }
+    const input = {
+      sessionID: id,
+      text: texts.join(`
+`),
+      delivery: "queue"
+    };
+    if (opts?.model !== undefined) {
+      input.model = { providerID: opts.model.providerID, id: opts.model.modelID };
+    }
+    if (opts?.agent !== undefined)
+      input.agent = opts.agent;
+    await this.ctx.session?.prompt?.(input);
+    return true;
+  }
+}
 
 // src/opencode-context.ts
 var current;
@@ -1094,7 +1120,7 @@ function capabilityError(message) {
 }
 
 // src/sub-function/contract.ts
-var SESSION_KEYS = ["id", "title", "parentID", "archived", "time", "rawStatus", "model", "project"];
+var SESSION_KEYS = ["id", "title", "parentID", "archived", "model", "project"];
 function isRecord(v) {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
@@ -2620,7 +2646,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.14";
+var EYE_VERSION = "0.1.15";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
@@ -2654,103 +2680,167 @@ var ABILITIES = [
   "oc.abort",
   ...SUPPORTED_CAPABILITIES
 ];
-async function OpenBossEyePlugin(input) {
-  const bag = new DisposeBag;
-  const authToken = readCenterToken();
-  const wsURL = await resolveCenterURL();
-  const registration = createEyeRegistrationIdentity(pairByHost());
-  const identity = {
-    eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
-    hostID: registration.hostID,
-    groupingMode: registration.groupingMode,
-    eyePID: registration.eyePID,
-    eyeStartedAtMs: registration.eyeStartedAtMs,
-    eyeID: registration.eyeID,
-    agent: AGENT_NAME,
-    name: EYE_NAME,
-    version: EYE_VERSION,
-    project: input.project.id,
-    directory: input.directory,
-    worktree: input.worktree,
-    serverUrl: input.serverUrl.toString(),
-    abilities: [...ABILITIES],
-    nonce: randomUUID4(),
-    agentProcessPID: process.pid,
-    eyeProcessId: process.pid,
-    parentProcessId: discoverParentPid(),
-    startedAtUnixMs: registration.eyeStartedAtMs
-  };
-  const oc = new SdkOpenCodeAdapter(input.client, input.directory);
-  const manager = new EyeManager({
-    createSocket: () => toEyeSocket(new WebSocket(wsURL)),
-    identity,
-    authToken,
-    debug: isDebugEnabled()
-  });
-  bag.add(() => manager.stop("plugin-dispose"));
-  manager.start();
-  const suppressor = makeStopSuppressor();
-  const reminderTracker = makeReminderTracker();
-  setOpenCodeHostContext({ adapter: oc, reminderTracker });
-  const sendInternal = (env) => manager.send(env);
-  const send = (env) => {
-    recordSessionEnvelope(env);
-    return sendInternal(env);
-  };
-  const guideDir = entryDirOf(import.meta.url);
-  const bossTool = {
-    description: resolveToolGuide(guideDir),
-    args: {
-      action: {
-        type: "string",
-        enum: ["stop", "progress", "quiet"],
-        description: 'What to do: "stop" ends monitoring for this session, "progress" reports task progress, "quiet" changes the quiet threshold.'
+var PLUGIN_ID = "openboss-eye";
+var openboss_EYE_default = {
+  id: PLUGIN_ID,
+  async setup(ctx) {
+    const location = ctx.location ?? {};
+    const bag = new DisposeBag;
+    const authToken = readCenterToken();
+    const wsURL = await resolveCenterURL();
+    const registration = createEyeRegistrationIdentity(pairByHost());
+    const identity = {
+      eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
+      hostID: registration.hostID,
+      groupingMode: registration.groupingMode,
+      eyePID: registration.eyePID,
+      eyeStartedAtMs: registration.eyeStartedAtMs,
+      eyeID: registration.eyeID,
+      agent: AGENT_NAME,
+      name: EYE_NAME,
+      version: EYE_VERSION,
+      project: location.project?.id ?? "",
+      directory: location.directory ?? "",
+      worktree: location.directory ?? "",
+      serverUrl: "",
+      abilities: [...ABILITIES],
+      nonce: randomUUID4(),
+      agentProcessPID: process.pid,
+      eyeProcessId: process.pid,
+      parentProcessId: discoverParentPid(),
+      startedAtUnixMs: registration.eyeStartedAtMs
+    };
+    const oc = new CtxOpenCodeAdapter(ctx, location.directory ?? "");
+    const manager = new EyeManager({
+      createSocket: () => toEyeSocket(new WebSocket(wsURL)),
+      identity,
+      authToken,
+      debug: isDebugEnabled()
+    });
+    bag.add(() => manager.stop("plugin-dispose"));
+    manager.start();
+    const suppressor = makeStopSuppressor();
+    const reminderTracker = makeReminderTracker();
+    setOpenCodeHostContext({ adapter: oc, reminderTracker });
+    const sendInternal = (env) => manager.send(env);
+    const send = (env) => {
+      recordSessionEnvelope(env);
+      return sendInternal(env);
+    };
+    const guideDir = entryDirOf(import.meta.url);
+    const bossTool = {
+      description: resolveToolGuide(guideDir),
+      args: {
+        action: {
+          type: "string",
+          enum: ["stop", "progress", "quiet"],
+          description: 'What to do: "stop" ends monitoring for this session, "progress" reports task progress, "quiet" changes the quiet threshold.'
+        },
+        minutes: {
+          type: "integer",
+          minimum: 1,
+          maximum: 1440,
+          description: 'quiet: minutes for the quiet threshold (required for action "quiet").'
+        },
+        progressPercent: {
+          type: "number",
+          minimum: 0,
+          maximum: 100,
+          description: "progress: completion estimate 0..100."
+        },
+        remainingSeconds: {
+          type: "number",
+          minimum: 0,
+          description: "progress: estimated seconds remaining."
+        }
       },
-      minutes: {
-        type: "integer",
-        minimum: 1,
-        maximum: 1440,
-        description: 'quiet: minutes for the quiet threshold (required for action "quiet").'
-      },
-      progressPercent: {
-        type: "number",
-        minimum: 0,
-        maximum: 100,
-        description: "progress: completion estimate 0..100."
-      },
-      remainingSeconds: {
-        type: "number",
-        minimum: 0,
-        description: "progress: estimated seconds remaining."
+      async execute(rawArgs, ctx2) {
+        const result = await executeBossUnified(rawArgs, {
+          send,
+          request: (env, options) => manager.request(env, options),
+          suppressor,
+          sessionID: () => ctx2.sessionID,
+          directory: () => ctx2.directory,
+          worktree: () => ctx2.worktree
+        });
+        return { output: result.output };
       }
-    },
-    async execute(rawArgs, ctx) {
-      const result = await executeBossUnified(rawArgs, {
-        send,
-        request: (env, options) => manager.request(env, options),
-        suppressor,
-        sessionID: () => ctx.sessionID,
-        directory: () => ctx.directory,
-        worktree: () => ctx.worktree
+    };
+    const eventHook = makeEventHook({
+      send,
+      suppressor,
+      directory: location.directory ?? "",
+      getSession: (id) => oc.getSession(id),
+      reminderTracker
+    });
+    await ctx.tool?.transform((editor) => {
+      editor.add({
+        name: "boss",
+        description: bossTool.description,
+        input: { type: "object", properties: bossTool.args, additionalProperties: true },
+        async execute(rawArgs, toolCtx) {
+          const result = await bossTool.execute(rawArgs ?? {}, normalizeToolContext(toolCtx, location.directory ?? ""));
+          return { content: result.output };
+        }
       });
-      return { output: result.output };
+    });
+    const controller = new AbortController;
+    (async () => {
+      try {
+        const stream = ctx.event?.subscribe({ signal: controller.signal });
+        if (stream === undefined)
+          return;
+        for await (const raw of stream) {
+          noteAdapterEvent(oc, raw);
+          await eventHook({ event: toV1Event(raw) });
+        }
+      } catch (err) {
+        if (isDebugEnabled()) {
+          console.error(`[openboss] event stream stopped: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    })();
+    if (isDebugEnabled()) {
+      console.log(`[openboss] plugin ready (id=${PLUGIN_ID}, dir=${location.directory ?? ""})`);
     }
-  };
-  const eventHook = makeEventHook({
-    send,
-    suppressor,
-    directory: input.directory,
-    getSession: (id) => oc.getSession(id),
-    reminderTracker
-  });
-  return {
-    event: async ({ event }) => eventHook({ event }),
-    dispose: async () => {
+    return () => {
+      controller.abort();
       bag.dispose();
-    },
-    tool: {
-      boss: bossTool
+    };
+  }
+};
+function noteAdapterEvent(adapter, raw) {
+  const note = adapter.noteEvent;
+  if (typeof note === "function")
+    note.call(adapter, raw);
+}
+function toV1Event(raw) {
+  const rec = raw;
+  if (rec === null || typeof rec !== "object")
+    return raw;
+  if ("properties" in rec)
+    return rec;
+  if (typeof rec.type !== "string")
+    return raw;
+  const { type, ...rest } = rec;
+  return { type, properties: rest };
+}
+function normalizeToolContext(raw, directory) {
+  const rec = raw ?? {};
+  const session = rec.session ?? {};
+  const pick = (...keys) => {
+    for (const key of keys) {
+      const v = rec[key] ?? session[key];
+      if (typeof v === "string" && v !== "")
+        return v;
     }
+    return "";
+  };
+  return {
+    sessionID: pick("sessionID", "sessionId", "id"),
+    directory: pick("directory") || directory,
+    worktree: pick("worktree") || directory,
+    serverUrl: pick("serverUrl")
   };
 }
 function toEyeSocket(ws) {
@@ -2866,5 +2956,5 @@ function discoverParentPid() {
 }
 export {
   toEyeSocket,
-  OpenBossEyePlugin as default
+  openboss_EYE_default as default
 };

@@ -303,3 +303,225 @@ function isNotFound(err: unknown): boolean {
   if (typeof rec.status === "number" && rec.status === 404) return true;
   return false;
 }
+
+// ---------------------------------------------------------------------------
+// OpenCode V2 host adapter.
+//
+// OpenCode 2 replaced the V1 plugin API: a plugin no longer receives a
+// separate `client`; the plugin context (`ctx`) is both the OpenCode client
+// and the extension API (EYE/_Design Doc/Architecture.md §4.1). This adapter
+// wraps the ctx calls the EYE's sub-functions need and keeps the same
+// OpenCodeAdapter surface, so nothing above this boundary changes.
+//
+// V2's session domain is thinner than V1's HTTP client (it exposes no session
+// list/messages/status methods), so the adapter also keeps a registry fed by
+// the public event stream: session.* upserts entries, session.status tracks
+// the busy set. listSessions prefers a real ctx method when the host has one
+// and otherwise serves that registry.
+// ---------------------------------------------------------------------------
+
+/** Narrow local view of the V2 plugin context — only the pieces the EYE uses. */
+export interface V2CtxLike {
+  session?: {
+    get?(input: { sessionID: string }): Promise<unknown>;
+    context?(input: { sessionID: string }): Promise<unknown>;
+    prompt?(input: Record<string, unknown>): Promise<unknown>;
+    interrupt?(input: { sessionID: string; continue?: boolean }): Promise<unknown>;
+    /** Present on some hosts; not part of the documented V2 session domain. */
+    list?(input?: Record<string, unknown>): Promise<unknown>;
+  };
+  location?: {
+    directory?: string;
+    workspaceID?: string;
+    project?: { id?: string; directory?: string; canonical?: string };
+  };
+}
+
+/** Unwrap either a bare payload or the `{ data }` client-response wrapper. */
+function unwrapData(v: unknown): unknown {
+  if (v !== null && typeof v === "object" && "data" in (v as Record<string, unknown>)) {
+    return (v as Record<string, unknown>).data;
+  }
+  return v;
+}
+
+/** V2 plugin-context-backed adapter. */
+export class CtxOpenCodeAdapter implements OpenCodeAdapter {
+  private readonly ctx: V2CtxLike;
+  private readonly directory: string;
+  private readonly sessions = new Map<string, OCSession>();
+  private readonly busy = new Set<string>();
+
+  constructor(ctx: V2CtxLike, directory: string) {
+    this.ctx = ctx;
+    this.directory = directory;
+  }
+
+  /** Feed one raw event from `ctx.event.subscribe()` so the registry stays
+   *  current on hosts whose session domain has no list method. */
+  noteEvent(raw: unknown): void {
+    const rec = asRecord(raw);
+    if (rec === undefined) return;
+    const type = typeof rec.type === "string" ? rec.type : "";
+    const props = (asRecord(rec.properties) ?? rec) as Record<string, unknown>;
+    const info = asRecord(props.info);
+    const sessionID = stringOf(props.sessionID) ?? stringOf(info?.id);
+    if (sessionID === undefined) return;
+    switch (type) {
+      case "session.deleted":
+        this.sessions.delete(sessionID);
+        this.busy.delete(sessionID);
+        return;
+      case "session.created":
+      case "session.updated": {
+        const mapped = withProject(toOCSession(info ?? props), this.directory);
+        if (mapped.id !== "") this.sessions.set(mapped.id, mapped);
+        return;
+      }
+      case "session.idle":
+        this.busy.delete(sessionID);
+        return;
+      case "session.status": {
+        const kind = stringOf(asRecord(props.status)?.type);
+        if (kind === undefined || kind === "idle") this.busy.delete(sessionID);
+        else this.busy.add(sessionID);
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  async listSessions(): Promise<OCSession[]> {
+    const list = this.ctx.session?.list;
+    if (typeof list === "function") {
+      try {
+        const res = unwrapData(await list.call(this.ctx.session, { directory: this.directory }));
+        if (Array.isArray(res) && res.length > 0) {
+          return res.map((s) => withProject(toOCSession(s), this.directory));
+        }
+      } catch {
+        // Fall through to the registry: a host without a list method, or one
+        // that rejects the query, must not break Center's session poll.
+      }
+    }
+    return [...this.sessions.values()];
+  }
+
+  async getSession(id: string): Promise<OCSession | undefined> {
+    let session: OCSession | undefined;
+    try {
+      const res = unwrapData(await this.ctx.session?.get?.({ sessionID: id }));
+      if (res !== undefined && res !== null) session = withProject(toOCSession(res), this.directory);
+    } catch (err) {
+      if (!isNotFound(err)) throw err;
+    }
+    if (session === undefined) session = this.sessions.get(id);
+    if (session === undefined) return undefined;
+    // Enrich the model from the most recent user message, like the V1 adapter.
+    const target = await this.resolveSessionTarget(id);
+    if (target === undefined) return session;
+    return { ...session, model: `${target.model.providerID}/${target.model.modelID}` };
+  }
+
+  async getStatus(): Promise<OCStatus> {
+    const busy: Record<string, unknown> = {};
+    for (const id of this.busy) busy[id] = true;
+    return { busy };
+  }
+
+  async abortSession(id: string): Promise<boolean> {
+    const interrupt = this.ctx.session?.interrupt;
+    if (typeof interrupt !== "function") return false;
+    try {
+      await interrupt.call(this.ctx.session, { sessionID: id, continue: false });
+      return true;
+    } catch (err) {
+      if (isNotFound(err)) return false;
+      throw err;
+    }
+  }
+
+  async resolveSessionTarget(
+    id: string,
+  ): Promise<{ model: { providerID: string; modelID: string }; agent?: string } | undefined> {
+    const messages = await this.listMessages(id, 100);
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i];
+      if (message === undefined || message.role !== "user") continue;
+      if (message.model === undefined || message.model === "") continue;
+      const [providerID, modelID] = splitModel(message.model);
+      if (providerID === undefined || modelID === undefined) continue;
+      return {
+        model: { providerID, modelID },
+        ...(message.agent !== undefined ? { agent: message.agent } : {}),
+      };
+    }
+    return undefined;
+  }
+
+  async listMessages(sessionID: string, limit = 100): Promise<MessageView[]> {
+    let raw: unknown;
+    try {
+      raw = unwrapData(await this.ctx.session?.context?.({ sessionID }));
+    } catch (err) {
+      if (isNotFound(err)) return [];
+      throw err;
+    }
+    if (!Array.isArray(raw)) return [];
+    const views: MessageView[] = [];
+    for (const m of raw) {
+      const view = toMessageView(m);
+      if (view !== undefined) views.push(view);
+    }
+    return views.slice(-limit);
+  }
+
+  async getLastMessage(
+    sessionID: string,
+    role: "user" | "assistant",
+  ): Promise<MessageView | undefined> {
+    const views = await this.listMessages(sessionID, 100);
+    for (let i = views.length - 1; i >= 0; i--) {
+      const view = views[i];
+      if (view !== undefined && view.role === role) return view;
+    }
+    return undefined;
+  }
+
+  async getMessage(sessionID: string, messageID: string): Promise<MessageView | undefined> {
+    const views = await this.listMessages(sessionID, 100);
+    for (let i = views.length - 1; i >= 0; i--) {
+      const view = views[i];
+      if (view !== undefined && view.id === messageID) return view;
+    }
+    return undefined;
+  }
+
+  async promptAsync(
+    id: string,
+    parts: Part[],
+    opts?: { noReply?: boolean; model?: { providerID: string; modelID: string }; agent?: string },
+  ): Promise<boolean> {
+    const texts: string[] = [];
+    for (const p of parts) {
+      if (p.type !== "text") {
+        throw new Error(`boss: promptAsync only supports text parts, got ${p.type}`);
+      }
+      texts.push(p.text ?? "");
+    }
+    const input: Record<string, unknown> = {
+      sessionID: id,
+      text: texts.join("\n"),
+      // Queue instead of steering: a reminder must not interrupt an in-flight
+      // answer, matching the V1 adapter's fire-and-forget promptAsync.
+      delivery: "queue",
+    };
+    if (opts?.model !== undefined) {
+      input.model = { providerID: opts.model.providerID, id: opts.model.modelID };
+    }
+    if (opts?.agent !== undefined) input.agent = opts.agent;
+    await this.ctx.session?.prompt?.(input);
+    return true;
+  }
+}
