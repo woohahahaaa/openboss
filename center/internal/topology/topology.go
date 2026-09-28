@@ -56,7 +56,7 @@ type Node struct {
 	Outs        []Out   `json:"outs,omitempty"`
 	ReturnType  string  `json:"returnType"`
 	// ReportsDebug marks nodes that report into the unified debug console:
-	// the scanner detects the reporting calls (base.ReportDecision,
+	// the scanner detects the reporting calls (base.reportToDebugConsole,
 	// reportEyeEvent, debuglog Append/AppendDecision) in the node's source
 	// file via AST — never a hand-maintained name list. The card renders the
 	// debug-console bug icon from this flag.
@@ -230,13 +230,13 @@ func collectDir(res *Result, dir, root string, seen map[string]bool) {
 
 // debugCallMarkers are the reporting entry points the AST detector looks
 // for. Two shapes cover both call styles nodelogic uses:
-//   - qualified calls: base.ReportDecision / debuglog.Append /
+//   - qualified calls: base.reportToDebugConsole / debuglog.Append /
 //     debuglog.AppendDecision (pkg.Func)
 //   - bare package-local calls: reportEyeEvent (Func) — the EyeEvent entry's
 //     reporting lives in runner.go's dispatch, so detection is per FILE: any
 //     reporting call in the file marks every node scanned from that file.
 var debugCallMarkers = map[string]bool{
-	"ReportDecision": true,
+	"reportToDebugConsole": true,
 	"AppendDecision": true,
 	"Append":         true,
 	"reportEyeEvent": true,

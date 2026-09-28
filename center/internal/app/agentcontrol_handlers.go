@@ -375,6 +375,13 @@ func fileExists(p string) bool {
 // updateAgentToLatest uninstalls the agent's currently installed plugin using
 // its on-disk manifest and then applies the latest manifest from the repo.
 func updateAgentToLatest(in installer.DetectInput, agent string) (string, error) {
+	// Version gate first, against the NEW manifest: never uninstall the
+	// working install and then discover the latest manifest cannot be
+	// installed because the installed agent version is outside its
+	// agentCompatible range.
+	if err := installer.CheckAgentCompatible(in, agent); err != nil {
+		return "", err
+	}
 	// Uninstall from the current (installed) manifest first so old-version
 	// operations that the latest manifest no longer carries are still undone.
 	plan, err := installer.BuildUninstallPlan(in, agent)

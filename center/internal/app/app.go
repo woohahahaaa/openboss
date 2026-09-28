@@ -459,7 +459,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// results, sweep) through the canvas — there is no hardcoded fallback.
 	nodeGW := newNodeEngineGateway(topoStore)
 	// 节点直报装配：SessionSheet 写/删、BossTool boss_quiet 调
-	// base.ReportDecision 把画布自己的动作记进统一 debug 日志（console 的
+	// base.reportToDebugConsole 把画布自己的动作记进统一 debug 日志（console 的
 	// 「节点 · …」行）。没这行注入，上报是空转。
 	base.SetReporter(dl)
 	base.SetRuntime(&base.Runtime{
@@ -1498,6 +1498,15 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		in, inErr := gatherInstallInputs()
 		if inErr != nil {
 			writeInstallError(w, pluginErrorText(inErr))
+			return
+		}
+		// Version gate: refuse the install (with a user-facing message) when
+		// the agent software is missing or its installed version falls
+		// outside the plugin's declared agentCompatible range. Only auto
+		// mode installs, so the check lives after the manual-mode early
+		// return.
+		if err := installer.CheckAgentCompatible(in, req.Agent); err != nil {
+			writeInstallError(w, pluginErrorText(err))
 			return
 		}
 		plan, err := installer.BuildPlan(in, req.Agent)

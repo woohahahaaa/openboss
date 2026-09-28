@@ -191,7 +191,7 @@ const (
 	TypeActivityReset      = "session.activity_reset"
 
 	// Node canvas actions (watchdog class) — written by nodelogic nodes via
-	// the base.ReportDecision hook so a drawn topology's own decisions are
+	// the base.reportToDebugConsole hook so a drawn topology's own decisions are
 	// observable in the debug console without going through the wire layer.
 	TypeNodeSheetDelete = "node.sheet_delete"
 	TypeNodeSheetWrite  = "node.sheet_write"
@@ -578,7 +578,7 @@ func watchdogTypeAndResult(kind string) (string, string) {
 	case "paired_eye_hook_claim_rejected":
 		return TypePairedEye, ResultFailure
 	// Node canvas actions (nodelogic nodes reporting their own decisions via
-	// base.ReportDecision; result carries the node's success/failure).
+	// base.reportToDebugConsole; result carries the node's success/failure).
 	case "node_sheet_delete":
 		return TypeNodeSheetDelete, ""
 	case "node_sheet_write":

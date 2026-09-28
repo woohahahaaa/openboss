@@ -91,6 +91,14 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 
 	allOK := true
 	for _, agent := range agents {
+		// Version gate: refuse the install when the agent software is missing
+		// or its installed version falls outside the manifest's declared
+		// agentCompatible range.
+		if err := installer.CheckAgentCompatible(in, agent); err != nil {
+			fmt.Fprintf(stderr, "%s: %v\n", agent, err)
+			allOK = false
+			continue
+		}
 		plan, err := installer.BuildPlan(in, agent)
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", agent, err)

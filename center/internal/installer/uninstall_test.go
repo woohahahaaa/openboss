@@ -100,6 +100,39 @@ func TestApplyUninstall_noChange_noBackup(t *testing.T) {
 	}
 }
 
+// TestUninstall_ignoresAgentPresence locks the rule that uninstall always
+// scans for and removes residual files regardless of whether the agent
+// software is installed: the manifest declares a version gate and the prober
+// reports the agent as not installed, yet the residual file is still removed.
+func TestUninstall_ignoresAgentPresence(t *testing.T) {
+	exe := t.TempDir()
+	writeManifestWithCompat(t, exe, "chatgpt", "[2.0.1,]")
+	in := testInput(t, exe)
+	// Simulate the agent software being entirely absent — uninstall must not
+	// consult the version gate.
+	in.VersionProber = fakeProber(AgentVersion{})
+
+	home := in.HomeDir
+	residual := filepath.Join(home, ".config", "opencode", "plugins", "chatgpt-bundle.js")
+	if err := os.MkdirAll(filepath.Dir(residual), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(residual, []byte("residual eye file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := BuildUninstallPlan(in, "chatgpt")
+	if err != nil {
+		t.Fatalf("BuildUninstallPlan: %v", err)
+	}
+	if _, err := ApplyUninstall(plan); err != nil {
+		t.Fatalf("ApplyUninstall: %v", err)
+	}
+	if _, err := os.Stat(residual); !os.IsNotExist(err) {
+		t.Fatalf("residual file should be removed even though the agent is not installed, stat err = %v", err)
+	}
+}
+
 func TestJsonKeyDelete(t *testing.T) {
 	in := []byte(`{"a": {"b": 1, "c": 2}}`)
 	out, err := jsonKeyDelete(in, "a.b")

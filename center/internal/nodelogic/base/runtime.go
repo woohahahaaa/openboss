@@ -56,7 +56,7 @@ func ActiveRuntime() *Runtime {
 
 // Reporter 是节点向 debug console（统一 debug 日志）上报自身动作的出口。
 // app 启动时注入 *debuglog.Log（满足 AppendDecision 签名）；nil = 不上报
-// （测试 / 面板预览）。ReportDecision 是节点侧唯一入口：agent/sessionID/
+// （测试 / 面板预览）。reportToDebugConsole 是节点侧唯一入口：agent/sessionID/
 // kind/text 语义与 debuglog.AppendDecision 完全一致，kind 走其封闭集
 // （节点动作用 node_* 前缀类型）。
 type Reporter interface {
@@ -75,9 +75,9 @@ func SetReporter(r Reporter) {
 	reporter.r = r
 }
 
-// ReportDecision 让节点直接向 debug console 上报一条决策。未装配 reporter
+// ReportToDebugConsole 让节点直接向 debug console 上报一条决策。未装配 reporter
 // 时是 no-op——画布在无 Center runtime 的上下文（面板预览/测试）仍可执行。
-func ReportDecision(agent, sessionID, kind, text string) {
+func ReportToDebugConsole(agent, sessionID, kind, text string) {
 	reporter.mu.RLock()
 	r := reporter.r
 	reporter.mu.RUnlock()

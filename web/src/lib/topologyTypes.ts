@@ -24,7 +24,7 @@ export interface FunctionNode {
     outs?: Array<{ name: string; help?: string }>;
     returnType: string;
     /** 后端扫描器检测到节点源文件里有 debug console 上报调用（AST 级，
-     *  base.ReportDecision / reportEyeEvent / debuglog.Append 等）。 */
+     *  base.reportToDebugConsole / reportEyeEvent / debuglog.Append 等）。 */
     reportsDebug?: boolean;
 }
 
