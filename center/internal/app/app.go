@@ -482,6 +482,19 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			return s.SendRemind(context.Background(), sessionID, text, suppressUntil) == nil
 		},
+		// SendAbort 接「发送中止」节点：向该会话的配对 eye 发 send.abort。
+		// capability 回复（eye 声明不支持）交给 OnError 单独上报，这里不重复推错。
+		SendAbort: func(sessionID string) bool {
+			if ws == nil || sessionID == "" {
+				return false
+			}
+			err := abortWithCorrelation(ws, sessionID)
+			if err != nil && !isHostCapabilityReply(err) {
+				pushErr(errCh, fmt.Sprintf("send abort: %v", err))
+				return false
+			}
+			return true
+		},
 		// RemindText 渲染「发送提醒」节点的两份内置文案：监工提示语 / 进度
 		// 汇报提示语（与设置页全局文案同名、同模板渲染）。会话上下文取自
 		// 会话活动表；查不到记录时用零值（%min 走渲染器的下限 1）。
@@ -642,13 +655,13 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 		},
 		OnAbort: func(p protocol.AbortEventPayload) {
-			// Any abort — user-requested or issued by Center right after
-			// a /boss command — stops the session until new activity
-			// revives it; handled by the canvas session_abort route.
+			// A native abort is wired into the boss-stop execution: it enters
+			// the canvas as a boss_stop event, so entry-1's bossTool route runs
+			// BossStop (置 stopped + 回发中止帧), exactly like an explicit stop.
 			if p.SessionID != "" {
 				if handled, err := nodeGW.run(map[string]any{
 					"sessionID": p.SessionID,
-					"eventType": "session_abort",
+					"eventType": "boss_stop",
 				}); err != nil {
 					pushErr(errCh, fmt.Sprintf("节点引擎执行 abort 失败: %v", err))
 				} else if !handled {
@@ -1000,9 +1013,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			captureHookFrame()
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "session_deleted", "agent": agent, "host": hookHost})
 		case protocol.EventSessionAbort:
-			// hook 的中止与 WS OnAbort 同语义：事件事实进画布。
+			// hook 的中止与 WS OnAbort 同语义：接到 boss stop 执行。
 			captureHookFrame()
-			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": env.Event.Type, "agent": agent, "host": hookHost})
+			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "boss_stop", "agent": agent, "host": hookHost})
 		case protocol.EventBossQuiet, protocol.EventBossStop, protocol.EventBossProgress:
 			// hook 传输的 boss 工具调用与 WS OnBoss/OnBossStop/OnBossProgress
 			// 同语义：参数展开进事件包，入口1 的 boss工具 路由直连 调用boss工具。

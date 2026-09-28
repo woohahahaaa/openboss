@@ -16,14 +16,6 @@ func BossQuiet(data map[string]any) map[string]any {
 	return bossTool("boss_quiet", data)
 }
 
-// BossStop：执行上游传入的 boss_stop 事件（Agent 调用 boss_stop 或用户 /boss stop）。
-// - @in data：上游整包 JSON（取其中的 sessionID 定位会话）
-//
-// 输出 JSON：action / sessionID / success / detail
-func BossStop(data map[string]any) map[string]any {
-	return bossTool("boss_stop", data)
-}
-
 // BossProgress：执行上游传入的 boss_progress 事件（Agent 上报进度）。
 // - @in data：上游整包 JSON（sessionID 定位会话；progressPercent 0–100、remainingSeconds 秒）
 //
@@ -103,6 +95,28 @@ func SendReminder(data map[string]any, remindSource string, remindText string) m
 	}
 	return map[string]any{
 		"action":    "sendReminder",
+		"sessionID": sessionID,
+		"success":   ok,
+		"detail":    detail,
+	}
+}
+
+// SendAbort：向会话的配对 eye 发一次中止请求（send.abort），让 Agent 当前一轮
+// 停止执行。只负责发帧，不改活动表——需要落状态时在画布上另接一个「Session Sheet」。
+// 「结束会话」因此由画布组合而成：Session Sheet（写 State=stopped;EndAt=now）→ SendAbort。
+// - @in data：上游整包 JSON（取其中的 sessionID 定位会话）
+//
+// 输出 JSON：action / sessionID / success / detail
+func SendAbort(data map[string]any) map[string]any {
+	sessionID := jsonField(data, "sessionID")
+	ok := true
+	detail := fmt.Sprintf("向 %s 发送中止请求", sessionID)
+	if r := base.ActiveRuntime(); r != nil && r.SendAbort != nil {
+		ok = r.SendAbort(sessionID)
+		detail = fmt.Sprintf("向 %s 发送中止请求（成功=%v）", sessionID, ok)
+	}
+	return map[string]any{
+		"action":    "sendAbort",
 		"sessionID": sessionID,
 		"success":   ok,
 		"detail":    detail,

@@ -191,27 +191,35 @@ func TestEntry1ChainAgentTextStopped(t *testing.T) {
 	}
 }
 
-// TestEntry1ChainBossTool 入口1 ⑤：boss 工具事件扇出到三个 boss 节点，各认各的
-// 类型——一次事件只触发一个 boss 回调，且不改会话状态。
+// TestEntry1ChainBossTool 入口1 ⑤：条件分流的三个 boss 出口各走各的节点——
+// quiet/progress 调 boss 工具回调、不改状态；stop 走「Session Sheet 写 stopped
+// → SendAbort」，只发中止、不调 boss 回调。
 func TestEntry1ChainBossTool(t *testing.T) {
 	cases := []struct {
 		eventType string
 		extra     map[string]any
+		wantBoss  bool
+		wantAbort bool
+		wantState string
 	}{
-		{"boss_quiet", map[string]any{"minutes": float64(10)}},
-		{"boss_stop", nil},
-		{"boss_progress", map[string]any{"progressPercent": float64(50)}},
+		{"boss_quiet", map[string]any{"minutes": float64(10)}, true, false, sheet.StateWorking},
+		{"boss_stop", nil, false, true, sheet.StateStopped},
+		{"boss_progress", map[string]any{"progressPercent": float64(50)}, true, false, sheet.StateWorking},
 	}
 	for _, tc := range cases {
 		t.Run(tc.eventType, func(t *testing.T) {
 			sh := newChainSheet(t)
 			defer base.SetRuntime(nil)
-			var calls []string
+			bossCalls, abortCalls := 0, 0
 			base.SetRuntime(&base.Runtime{
 				Sheet: sh,
 				Boss: func(eventType, sessionID string, detail map[string]any) (bool, string) {
-					calls = append(calls, eventType)
+					bossCalls++
 					return true, "ok"
+				},
+				SendAbort: func(sessionID string) bool {
+					abortCalls++
+					return true
 				},
 			})
 			base.SetSheet(sh)
@@ -223,12 +231,15 @@ func TestEntry1ChainBossTool(t *testing.T) {
 			if err := eng.Run(ev); err != nil {
 				t.Fatalf("Run: %v", err)
 			}
-			if len(calls) != 1 || calls[0] != tc.eventType {
-				t.Fatalf("boss 回调 = %v, want 只 [%s]", calls, tc.eventType)
+			if (bossCalls == 1) != tc.wantBoss {
+				t.Fatalf("boss 回调 = %d, wantBoss=%v", bossCalls, tc.wantBoss)
+			}
+			if (abortCalls == 1) != tc.wantAbort {
+				t.Fatalf("SendAbort 回调 = %d, wantAbort=%v", abortCalls, tc.wantAbort)
 			}
 			pn, _ := sh.Find("P")
-			if pn.State != sheet.StateWorking {
-				t.Fatalf("boss 工具路径不应改状态: P.State = %q, want working", pn.State)
+			if pn.State != tc.wantState {
+				t.Fatalf("P.State = %q, want %q", pn.State, tc.wantState)
 			}
 		})
 	}
@@ -267,8 +278,9 @@ func entry1TestFlow() string {
 		fnNode("eye", "EyeEvent", 0, 0, map[string]string{}),
 		fnNode("cls", "Condition", 1, 0, map[string]string{"rules": clsRules()}),
 		fnNode("bossq", "BossQuiet", 2, -3, map[string]string{}),
-		fnNode("bosss", "BossStop", 2, -2, map[string]string{}),
-		fnNode("bossp", "BossProgress", 2, -1, map[string]string{}),
+		fnNode("bossp", "BossProgress", 2, -2, map[string]string{}),
+		fnNode("wstop", "Session Sheet", 2, -1, sheetVals("State;EndAt", "stopped;now")),
+		fnNode("abort", "SendAbort", 3, -1, map[string]string{}),
 		fnNode("rd3", "Session Sheet", 2, 1, sheetRead()),
 		fnNode("const", "Constant", 2, 2, map[string]string{"value": "working;subsession_working"}),
 		fnNode("cstop", "Condition", 3, 1, map[string]string{"rules": condJSON("isStopped", "State", "=", "stopped")}),
@@ -288,9 +300,10 @@ func entry1TestFlow() string {
 	}
 	edges := []edge{
 		{"e1", "eye", "cls", "out", "in:data"},
-		{"e2a", "cls", "bossq", "out:bossTool", "in:data"},
-		{"e2b", "cls", "bosss", "out:bossTool", "in:data"},
-		{"e2c", "cls", "bossp", "out:bossTool", "in:data"},
+		{"e2a", "cls", "bossq", "out:bossQuiet", "in:data"},
+		{"e2b", "cls", "bossp", "out:bossProgress", "in:data"},
+		{"e2c", "cls", "wstop", "out:bossStop", "in:data"},
+		{"e2d", "wstop", "abort", "out", "in:data"},
 		{"e3", "cls", "rd3", "out:agentTextOutput", "in:data"},
 		{"e4", "cls", "rdmain", "out:activeEvent", "in:data"},
 		{"e5", "rd3", "cstop", "out", "in:data"},
@@ -349,5 +362,5 @@ func condJSON(name, field, op, value string) string {
 }
 
 func clsRules() string {
-	return `[{"name":"bossTool","match":"any","conds":[{"field":"eventType","op":"=","value":"boss_quiet;boss_stop;boss_progress"}]},{"name":"agentTextOutput","match":"all","conds":[{"field":"eventType","op":"=","value":"agent_text_output"}]},{"name":"activeEvent","match":"any","conds":[{"field":"eventType","op":"=","value":"user_text_input;agent_tool_call"}]}]`
+	return `[{"name":"bossQuiet","match":"any","conds":[{"field":"eventType","op":"=","value":"boss_quiet"}]},{"name":"bossProgress","match":"any","conds":[{"field":"eventType","op":"=","value":"boss_progress"}]},{"name":"bossStop","match":"any","conds":[{"field":"eventType","op":"=","value":"boss_stop"}]},{"name":"agentTextOutput","match":"all","conds":[{"field":"eventType","op":"=","value":"agent_text_output"}]},{"name":"activeEvent","match":"any","conds":[{"field":"eventType","op":"=","value":"user_text_input;agent_tool_call"}]}]`
 }

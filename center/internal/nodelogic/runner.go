@@ -36,13 +36,14 @@ func runNode(ctx base.NodeContext) (map[string]any, error) {
 		return Foreach(ctx.Packet, values["arrayField"]), nil
 	case "BossQuiet":
 		return bossTool("boss_quiet", ctx.Packet), nil
-	case "BossStop":
-		return bossTool("boss_stop", ctx.Packet), nil
 	case "BossProgress":
 		return bossTool("boss_progress", ctx.Packet), nil
-	case "BossTool":
-		// 旧画布兼容：迁移前的单节点按上游 eventType 自行认领；新画布已拆成
-		// BossQuiet / BossStop / BossProgress 三个节点（见 app 的 boss 节点迁移）。
+	case "SendAbort":
+		return SendAbort(ctx.Packet), nil
+	case "BossTool", "BossStop":
+		// 旧画布兼容：迁移前的 BossTool（全类型）与 BossStop（只停止）节点按
+		// 上游 eventType 自行认领；新画布已拆成 BossQuiet / BossProgress +
+		// 「Session Sheet + SendAbort」的结束会话组合（见 app 的 boss 节点迁移）。
 		return bossTool(jsonField(ctx.Packet, "eventType"), ctx.Packet), nil
 	case "ChildCheck":
 		return ChildCheck(ctx.Packet, auxStr(ctx.Aux, ctx.ID, "states"), values["field"]), nil

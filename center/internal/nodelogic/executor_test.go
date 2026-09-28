@@ -42,7 +42,6 @@ func TestBossSplitNodesClaimOwnType(t *testing.T) {
 	}
 	split := []struct{ node, eventType string }{
 		{"BossQuiet", "boss_quiet"},
-		{"BossStop", "boss_stop"},
 		{"BossProgress", "boss_progress"},
 	}
 	for _, own := range split {
@@ -59,11 +58,43 @@ func TestBossSplitNodesClaimOwnType(t *testing.T) {
 		}
 	}
 
-	// 旧画布兼容：BossTool 别名按上游 eventType 自行认领。
+	// 旧画布兼容：BossTool / BossStop 别名按上游 eventType 自行认领。
 	calls = nil
 	out := run("BossTool", map[string]any{"sessionID": "P", "eventType": "boss_stop"})
 	if out == nil || len(calls) != 1 || calls[0] != "boss_stop/P" {
 		t.Fatalf("BossTool 兼容分发: out=%v calls=%v", out, calls)
+	}
+	calls = nil
+	out = run("BossStop", map[string]any{"sessionID": "P", "eventType": "boss_stop"})
+	if out == nil || len(calls) != 1 || calls[0] != "boss_stop/P" {
+		t.Fatalf("BossStop 兼容分发: out=%v calls=%v", out, calls)
+	}
+}
+
+// TestSendAbortNode 发送中止节点：发一次 send.abort，不改活动表。
+func TestSendAbortNode(t *testing.T) {
+	got := ""
+	base.SetRuntime(&base.Runtime{
+		SendAbort: func(sessionID string) bool { got = sessionID; return true },
+	})
+	defer base.SetRuntime(nil)
+	out, err := runNode(base.NodeContext{
+		ID:     "t#SendAbort",
+		Name:   "SendAbort",
+		Packet: map[string]any{"sessionID": "s-1"},
+	})
+	if err != nil {
+		t.Fatalf("runNode: %v", err)
+	}
+	if got != "s-1" || out["action"] != "sendAbort" || out["success"] != true {
+		t.Fatalf("SendAbort out=%v got=%q", out, got)
+	}
+
+	// 未装配 runtime（面板预览）退回 stub，不 panic。
+	base.SetRuntime(nil)
+	out, _ = runNode(base.NodeContext{ID: "t#SendAbort", Name: "SendAbort", Packet: map[string]any{"sessionID": "s-2"}})
+	if out["success"] != true || out["sessionID"] != "s-2" {
+		t.Fatalf("SendAbort stub out=%v", out)
 	}
 }
 

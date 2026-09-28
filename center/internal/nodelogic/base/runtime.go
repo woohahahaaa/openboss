@@ -16,6 +16,10 @@ type Runtime struct {
 	Log func(sessionID, action, detail string)
 	// SendReminder 送一条提醒到会话的配对 eye；返回是否成功。
 	SendReminder func(sessionID, text string) bool
+	// SendAbort 向会话的配对 eye 发一次中止请求（send.abort），让 Agent 当前
+	// 一轮停止执行；返回是否送达。capability 回复（eye 声明不支持）不算传输
+	// 失败——OnError 已单独上报。
+	SendAbort func(sessionID string) bool
 	// RemindText 按提醒来源渲染提醒正文：source = supervisor / progress
 	// 提示语（与设置页的两份全局文案同名）；sessionID 用于取该会话的
 	// 静默/进度上下文做变量替换。返回渲染后的正文。

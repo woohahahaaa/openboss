@@ -10,95 +10,137 @@ import (
 )
 
 // legacyBossFlow mirrors the production canvas shape: one Condition node whose
-// `bossTool` rule feeds a single legacy BossTool node inside a group.
+// combined `bossTool` rule feeds a single legacy BossTool node inside a group.
 const legacyBossFlow = `{
   "layoutV": 37,
   "nodes": [
     {"id": "f#EyeEvent", "type": "function", "position": {"x": 0, "y": 0},
      "data": {"node": {"id": "f#EyeEvent", "name": "EyeEvent", "filePath": "f"}, "values": {}}},
-    {"id": "f#Condition", "type": "function", "position": {"x": 1, "y": 0},
-     "data": {"node": {"id": "f#Condition", "name": "Condition", "filePath": "f"}, "values": {"rules": "[]"}}},
+    {"id": "center/internal/nodelogic/condition.go#Condition", "type": "function", "position": {"x": 1, "y": 0},
+     "data": {"node": {"id": "center/internal/nodelogic/condition.go#Condition", "name": "Condition", "filePath": "center/internal/nodelogic/condition.go"},
+              "values": {"rules": "[{\"name\":\"bossTool\",\"match\":\"any\",\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"boss_quiet;boss_stop;boss_progress\"}]},{\"name\":\"agentTextOutput\",\"match\":\"all\",\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"agent_text_output\"}]}]"}}},
     {"id": "center/internal/nodelogic/executor.go#BossTool", "type": "function", "position": {"x": 2, "y": 100},
      "data": {"node": {"id": "center/internal/nodelogic/executor.go#BossTool", "name": "BossTool", "filePath": "center/internal/nodelogic/executor.go"}, "values": {}, "parent": "group-e1"}},
     {"id": "group-e1", "type": "group", "position": {"x": 0, "y": 0},
-     "data": {"title": "入口 1", "children": ["f#EyeEvent", "center/internal/nodelogic/executor.go#BossTool"]}}
+     "data": {"title": "入口 1", "children": ["center/internal/nodelogic/executor.go#BossTool", "center/internal/nodelogic/condition.go#Condition"]}}
   ],
   "edges": [
-    {"id": "e1", "source": "f#EyeEvent", "target": "f#Condition", "sourceHandle": "out", "targetHandle": "in:data"},
-    {"id": "e2", "source": "f#Condition", "target": "center/internal/nodelogic/executor.go#BossTool", "sourceHandle": "out:bossTool", "targetHandle": "in:data"}
+    {"id": "e1", "source": "f#EyeEvent", "target": "center/internal/nodelogic/condition.go#Condition", "sourceHandle": "out", "targetHandle": "in:data"},
+    {"id": "e2", "source": "center/internal/nodelogic/condition.go#Condition", "target": "center/internal/nodelogic/executor.go#BossTool", "sourceHandle": "out:bossTool", "targetHandle": "in:data"}
   ]
 }`
 
-// TestSplitBossNodesRewritesGraph 迁移把单个 BossTool 节点拆成三个、入边扇出
-// 三条、组 children 同步改名，幂等。
+type migratedNode struct {
+	ID   string `json:"id"`
+	Data struct {
+		Node struct {
+			Name string `json:"name"`
+		} `json:"node"`
+		Values   map[string]string `json:"values"`
+		Children []string          `json:"children"`
+	} `json:"data"`
+}
+
+type migratedEdge struct {
+	Source       string `json:"source"`
+	Target       string `json:"target"`
+	SourceHandle string `json:"sourceHandle"`
+	TargetHandle string `json:"targetHandle"`
+}
+
+type migratedDoc struct {
+	Nodes []migratedNode `json:"nodes"`
+	Edges []migratedEdge `json:"edges"`
+}
+
+func (d migratedDoc) idByName(name string) string {
+	for _, n := range d.Nodes {
+		if n.Data.Node.Name == name {
+			return n.ID
+		}
+	}
+	return ""
+}
+
+// TestSplitBossNodesRewritesGraph 迁移拆出三个条件出口，并接好 quiet/progress/
+// stop 三条路；组 children 同步改名；幂等。
 func TestSplitBossNodesRewritesGraph(t *testing.T) {
 	out, changed := splitBossNodes([]byte(legacyBossFlow))
 	if !changed {
 		t.Fatal("有 BossTool 节点应触发迁移")
 	}
-
-	var doc struct {
-		Nodes []struct {
-			ID   string `json:"id"`
-			Data struct {
-				Node struct {
-					Name string `json:"name"`
-				} `json:"node"`
-				Children []string `json:"children"`
-			} `json:"data"`
-		} `json:"nodes"`
-		Edges []struct {
-			Source, Target string
-		} `json:"edges"`
-	}
+	var doc migratedDoc
 	if err := json.Unmarshal(out, &doc); err != nil {
 		t.Fatalf("迁移结果非法 JSON: %v", err)
 	}
 
-	names := map[string]string{}
+	if doc.idByName("BossTool") != "" || doc.idByName("BossStop") != "" {
+		t.Fatal("迁移后不应再有 BossTool / BossStop")
+	}
+	quiet := doc.idByName("BossQuiet")
+	progress := doc.idByName("BossProgress")
+	sheet := doc.idByName("Session Sheet")
+	abort := doc.idByName("SendAbort")
+	if quiet == "" || progress == "" || sheet == "" || abort == "" {
+		t.Fatalf("缺少新节点 quiet=%q progress=%q sheet=%q abort=%q", quiet, progress, sheet, abort)
+	}
+
+	// 上游条件规则拆成三条出口。
+	condID := doc.idByName("Condition")
+	var condRules string
 	for _, n := range doc.Nodes {
-		names[n.Data.Node.Name] = n.ID
-	}
-	if _, ok := names["BossTool"]; ok {
-		t.Fatal("迁移后不应再有 BossTool")
-	}
-	for _, want := range bossSplitNodeNames {
-		if names[want] == "" {
-			t.Fatalf("缺少拆分节点 %s，nodes=%v", want, names)
+		if n.ID == condID {
+			condRules = n.Data.Values["rules"]
 		}
+	}
+	for _, want := range []string{"bossQuiet", "bossStop", "bossProgress", "agentTextOutput"} {
+		if !strings.Contains(condRules, want) {
+			t.Fatalf("条件规则缺少 %s: %s", want, condRules)
+		}
+	}
+	if strings.Contains(condRules, "bossTool") {
+		t.Fatalf("条件规则仍含合并的 bossTool: %s", condRules)
 	}
 
-	// 一条入边 → 三条，sourceHandle 不变。
-	bossEdges := 0
+	// 三条出口各接各的节点，stop 再串到 SendAbort。
+	edgeTo := func(handle string) string {
+		for _, e := range doc.Edges {
+			if e.Source == condID && e.SourceHandle == handle {
+				return e.Target
+			}
+		}
+		return ""
+	}
+	if got := edgeTo("out:bossQuiet"); got != quiet {
+		t.Fatalf("out:bossQuiet → %q, want %q", got, quiet)
+	}
+	if got := edgeTo("out:bossProgress"); got != progress {
+		t.Fatalf("out:bossProgress → %q, want %q", got, progress)
+	}
+	if got := edgeTo("out:bossStop"); got != sheet {
+		t.Fatalf("out:bossStop → %q, want %q", got, sheet)
+	}
+	abortFed := ""
 	for _, e := range doc.Edges {
-		if e.Source == "f#Condition" && e.Target == names["BossQuiet"] {
-			bossEdges++
+		if e.Source == sheet {
+			abortFed = e.Target
 		}
 	}
-	if bossEdges != 1 {
-		t.Fatalf("BossQuiet 入边 = %d, want 1", bossEdges)
-	}
-	fanout := 0
-	for _, e := range doc.Edges {
-		if e.Source == "f#Condition" {
-			fanout++
-		}
-	}
-	if fanout != 3 {
-		t.Fatalf("boss 扇出边 = %d, want 3", fanout)
+	if abortFed != abort {
+		t.Fatalf("Session Sheet → %q, want SendAbort %q", abortFed, abort)
 	}
 
-	// 组 children 改指新节点。
+	// 组 children：旧 BossTool 出、新节点进。
 	var children []string
 	for _, n := range doc.Nodes {
 		if len(n.Data.Children) > 0 {
 			children = n.Data.Children
 		}
 	}
-	for _, want := range bossSplitNodeNames {
+	for _, want := range []string{quiet, progress, sheet, abort} {
 		found := false
 		for _, c := range children {
-			if c == names[want] {
+			if c == want {
 				found = true
 			}
 		}
@@ -112,11 +154,12 @@ func TestSplitBossNodesRewritesGraph(t *testing.T) {
 	}
 }
 
-// TestMigrateBossNodesNoopWithoutLegacy 没有 BossTool 节点时迁移是 no-op。
-func TestMigrateBossNodesNoopWithoutLegacy(t *testing.T) {
-	plain := `{"layoutV":37,"nodes":[{"id":"f#EyeEvent","type":"function","data":{"node":{"name":"EyeEvent"}}}],"edges":[]}`
-	if _, changed := splitBossNodes([]byte(plain)); changed {
-		t.Fatal("无 BossTool 不应改动")
+// TestSplitBossNodesNoRuleNoop 没有可拆分的 boss 条件规则时不动画布（节点保留，
+// 引擎侧的 BossTool/BossStop 兼容分派仍能执行）。
+func TestSplitBossNodesNoRuleNoop(t *testing.T) {
+	flow := `{"layoutV":37,"nodes":[{"id":"e#BossTool","type":"function","data":{"node":{"name":"BossTool"}}}],"edges":[]}`
+	if _, changed := splitBossNodes([]byte(flow)); changed {
+		t.Fatal("无条件规则不应改动")
 	}
 }
 
