@@ -723,25 +723,35 @@ const edgeSeq = useRef(0);
                               }
                               return { x: 20 + (prev.length % 3) * 400, y: maxBottom + 340 };
                           })();
-                return [
-                    ...prev,
-                    {
-                        id,
-                        type: 'function' as const,
-                        zIndex: 2,
-                        position: pos,
-                        data: {
-                            node: fn,
-                            values: presetSheetValues(fn, {}),
-                            onConfigChange: (param: string, value: string) => setConfig(id, param, value),
-                            onRemove: () => removeNode(id),
-                onSetSheetMode: (mode: 'read' | 'write' | 'delete') => setSheetMode(id, mode),
-                        },
+                const gid = focusTop ?? undefined;
+                const newNode: Node = {
+                    id,
+                    type: 'function' as const,
+                    zIndex: 2,
+                    position: pos,
+                    data: {
+                        node: fn,
+                        values: presetSheetValues(fn, {}),
+                        // 组内添加：标记父组，顶层过滤/自动排布才认它是成员。
+                        ...(gid ? { parent: gid } : {}),
+                        onConfigChange: (param: string, value: string) => setConfig(id, param, value),
+                        onRemove: () => removeNode(id),
+                        onSetSheetMode: (mode: 'read' | 'write' | 'delete') => setSheetMode(id, mode),
                     },
-                ];
+                };
+                if (!gid) return [...prev, newNode];
+                // 组内添加：把新节点 id 追加进组的 children，进组视图立即可见、
+                // 整组拖动/删除时随之联动（否则只在顶层冒出）。
+                return prev
+                    .map((n) =>
+                        n.id === gid && n.type === 'group'
+                            ? { ...n, data: { ...n.data, children: [...(n.data as unknown as GroupData).children, id] } }
+                            : n,
+                    )
+                    .concat([newNode]);
             });
         },
-        [setConfig, removeNode, commitHistory, addMenu, screenToFlowPosition],
+        [setConfig, removeNode, commitHistory, addMenu, screenToFlowPosition, focusTop],
     );
 
     const autoLayout = useCallback(() => {

@@ -74,7 +74,40 @@ const OUTPUT_LABELS: Record<string, string> = {
     SendAbort: '动作执行结果',
     Delay: '延迟放行',
     SendReminder: '动作执行结果',
+    QueryEye: '查询结果',
+    ChildCheck: '判断结果',
 };
+
+/** 输入参数的语义名（扫描器只给英文名 + help，这里补中文显示名）。 */
+const INPUT_LABELS: Record<string, string> = {
+    data: '数据包',
+    matchFields: '定位字段',
+    op: '操作',
+    writeFields: '写入字段',
+    newValues: '新值',
+    rules: '规则',
+    value: '常量值',
+    field: '字段',
+    defaultValue: '默认值',
+    arrayField: '数组字段',
+    sessionFields: '会话字段',
+    maxLoops: '最大循环',
+    breakCondition: '跳出条件',
+    delaySeconds: '延迟秒',
+    states: '状态清单',
+    periodSeconds: '周期秒',
+    remindSource: '提醒来源',
+    remindText: '提醒文案',
+};
+
+/** 输入类型 → 中文显示（map[string]any=JSON / string=文本 / int=整数，其余原样）。 */
+function typeLabelOf(type: string | undefined): string {
+    if (!type) return '';
+    if (type === 'map[string]any') return 'JSON';
+    if (type === 'string') return '文本';
+    if (type === 'int') return '整数';
+    return type;
+}
 
 /** 卡片标题的虫子 icon 由后端扫描器驱动：node.reportsDebug = 源文件里有
  *  debug console 上报调用（AST 检测），无人工名单。 */
@@ -99,11 +132,11 @@ function PortHandle({ type, id }: { type: 'target' | 'source'; id: string }) {
 
 /** 参数行：一行内名字 + 类型 + 端口标题，输入 handle 嵌在行内（与文字同行）。 */
 function PortRow({ param }: { param: ParamInfo }) {
-    const typeLabel = param.type ? param.type.replace('map[string]any', 'JSON').replace('string', '') : '';
+    const typeLabel = typeLabelOf(param.type);
     return (
         <div className="relative flex h-5 items-center gap-2 px-3 text-[11px]">
             <PortHandle type="target" id={`in:${param.name}`} />
-            <span className="min-w-0 shrink truncate font-mono" title={param.help || param.name}>{param.name}</span>
+            <span className="min-w-0 shrink truncate font-mono" title={param.help || param.name}>{INPUT_LABELS[param.name] ?? param.name}</span>
             {typeLabel && <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{typeLabel}</span>}
         </div>
     );
@@ -422,14 +455,13 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                     className="relative mx-2 mb-1.5 cursor-pointer rounded-md border border-border bg-card py-0.5 transition-colors hover:border-primary/40 nodrag"
                                 >
                                     <div className="relative flex items-center gap-1.5 px-2 pt-0.5">
-                                        <span className="min-w-0 truncate font-mono text-[11px] font-semibold">
+                                        <span
+                                            className="min-w-0 truncate font-mono text-[11px] font-semibold"
+                                            title={r.conds.length > 1 ? (r.match === 'any' ? '任意满足' : '全部满足') : undefined}
+                                        >
                                             {r.name || '(未命名)'}
                                         </span>
-                                        {r.conds.length > 1 && (
-                                            <span className="shrink-0 text-[9.5px] text-muted-foreground/60">
-                                                {r.match === 'any' ? '任意满足' : '全部满足'}
-                                            </span>
-                                        )}
+                                        <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{node.returnType}</span>
                                         <PortHandle type="source" id={`out:${r.name}`} />
                                     </div>
                                     {r.conds.map((c, j) => (
@@ -464,8 +496,8 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         </button>
                         {/* 「其他」出口：全部规则未命中时整包走这里（引擎 out:other）。 */}
                         <div className="relative mx-2 mb-1.5 flex items-center gap-1.5 rounded-md border border-dashed border-border bg-card py-0.5 pl-2 pr-3 text-[10.5px] text-muted-foreground">
-                            <span className="min-w-0 truncate font-mono">其他</span>
-                            <span className="shrink-0 text-[9.5px] text-muted-foreground/60">全部未命中</span>
+                            <span className="min-w-0 truncate font-mono" title="全部未命中">其他</span>
+                            <span className="shrink-0 text-[9.5px] text-muted-foreground/60">{node.returnType}</span>
                             <PortHandle type="source" id="out:other" />
                         </div>
                         {editingRule !== null && condRules[editingRule] && (
@@ -769,7 +801,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                 className="flex items-center gap-1.5 px-2 py-px text-xs"
                             >
                                 <span className="min-w-14 shrink-0 whitespace-nowrap font-mono text-[10px] text-muted-foreground" title={p.help || p.name}>
-                                    {p.name}
+                                    {INPUT_LABELS[p.name] ?? p.name}
                                 </span>
                                 <div className="min-w-0 flex-1">
                                     <ConfigControl
@@ -792,6 +824,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                 <div key={o.name} className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                     <PortHandle type="source" id={`out:${o.name}`} />
                                     <span className="min-w-0 truncate font-mono" title={o.name}>{o.name}</span>
+                                    <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{node.returnType}</span>
                                 </div>
                             ))
                         ) : data.routeHandles && data.routeHandles.length > 0 ? (
@@ -799,26 +832,27 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                 <div key={name} className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                     <PortHandle type="source" id={`out:${name}`} />
                                     <span className="min-w-0 truncate font-mono" title={name}>{name}</span>
+                                    <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{node.returnType}</span>
                                 </div>
                             ))
                         ) : sheetMode === 'read' && sheetReadAll ? (
                             <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                 <PortHandle type="source" id="out" />
-                                <span className="shrink-0 font-mono">动作执行结果</span>
-                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">数组</span>
+                                <span className="shrink-0 font-mono">数组</span>
+                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{node.returnType}</span>
                             </div>
                         ) : sheetMode === 'read' ? (
                             <>
                                 <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                     <PortHandle type="source" id="out" />
-                                    <span className="min-w-0 truncate font-mono">动作执行结果</span>
-                                    <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">整包记录</span>
+                                    <span className="shrink-0 font-mono">整包记录</span>
+                                    <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{node.returnType}</span>
                                 </div>
                                 {sheetRows.map((r) => (
                                     <div key={`read-${r.field}`} className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                         <PortHandle type="source" id={`out:${r.field || '_'}`} />
                                         <span className="min-w-0 truncate font-mono" title={r.field || '(未选字段)'}>{r.field || '(未选字段)'}</span>
-                                        <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">读取值</span>
+                                        <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{node.returnType}</span>
                                     </div>
                                 ))}
                             </>
@@ -826,13 +860,13 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                             <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                 <PortHandle type="source" id="out" />
                                 <span className="min-w-0 truncate font-mono">动作执行结果</span>
-                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">整包记录</span>
+                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{node.returnType}</span>
                             </div>
                         ) : sheetMode === 'delete' ? (
                             <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                 <PortHandle type="source" id="out" />
                                 <span className="min-w-0 truncate font-mono">动作执行结果</span>
-                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">执行详情</span>
+                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{node.returnType}</span>
                             </div>
                         ) : (
                             <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">

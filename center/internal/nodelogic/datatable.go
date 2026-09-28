@@ -55,32 +55,55 @@ func SessionSheet(data map[string]any, matchFields string, op string, writeField
 	if record == nil {
 		record = map[string]any{"sessionID": sessionID}
 	}
-	state := ""
-	if s, ok := record["State"]; ok {
-		state, _ = s.(string)
-	}
-	// StateColor 是表里的独立字段：画布写节点显式写入，UI 色块直接读它。
-	// 输出直接用字段值，不做 State 推导（字段是否被写入完全由画布决定）。
-	color := ""
-	if c, ok := record["StateColor"]; ok {
-		color, _ = c.(string)
-	}
-	// 输出 = 真实记录快照（大写驼峰字段名，与画布配置/条件分流判断字段一致），
+	// 只读：输出真实记录快照（大写驼峰字段名，与画布配置/条件分流判断字段一致），
 	// 下游节点按字段名直接取值；不存在时字段值为零值，由条件分流走"其他"。
-	out := map[string]any{
-		"sessionID":     sessionID,
-		"State":         state,
-		"StateColor":    color,
-		"writtenFields": writeFields,
-		"newValue":      newValues,
-		"record":        record,
-	}
-	for k, v := range record {
-		if _, dup := out[k]; !dup {
-			out[k] = v
+	if op == "read" {
+		out := map[string]any{
+			"sessionID":     sessionID,
+			"State":         record["State"],
+			"StateColor":    record["StateColor"],
+			"writtenFields": writeFields,
+			"newValue":      newValues,
+			"record":        record,
 		}
+		for k, v := range record {
+			if _, dup := out[k]; !dup {
+				out[k] = v
+			}
+		}
+		return out
 	}
-	return out
+	// 写入分支：输出统一为「动作执行结果」= 布尔成败 + 会话身份。
+	// 需要拿到写入后的字段值时，画布上再补一个「读取」节点（如入口二 Loop 的
+	// NotFoundStreak、入口三 maxReached 的 ReminderedCount）。
+	written, _ := res["written"].(bool)
+	return map[string]any{
+		"success":   written,
+		"sessionID": sessionID,
+		"agent":     sheetRecordAgent(data, record),
+		"hostID":    sheetRecordHost(data, record),
+	}
+}
+
+// sheetRecordAgent/Host 取写入/删除节点的身份字段：优先数据包，其次记录快照。
+func sheetRecordAgent(data map[string]any, record map[string]any) string {
+	if v := pktAgent(data); v != "" {
+		return v
+	}
+	if v := jsonField(record, "agentName"); v != "" {
+		return v
+	}
+	return jsonField(record, "agent")
+}
+
+func sheetRecordHost(data map[string]any, record map[string]any) string {
+	if v := pktHost(data); v != "" {
+		return v
+	}
+	if v := jsonField(record, "hostID"); v != "" {
+		return v
+	}
+	return jsonField(record, "host")
 }
 
 // sessionSheetQueryAll：「读取（outputMode=all）」分支——按字段值筛出全部命中记录，输出
@@ -181,9 +204,9 @@ func deleteSessionRecord(locate map[string]string, sessionID string) map[string]
 		base.ReportToDebugConsole("", target, "node_sheet_delete", detail)
 	}
 	return map[string]any{
-		"action":    "deleteRecord",
+		"success":   target != "",
 		"sessionID": target,
-		"success":   true,
-		"detail":    detail,
+		"agent":     locate["agentID"],
+		"hostID":    locate["hostID"],
 	}
 }

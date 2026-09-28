@@ -54,11 +54,30 @@ func bossTool(cmd string, data map[string]any) map[string]any {
 		}
 	}
 	return map[string]any{
-		"action":    "bossTool",
-		"sessionID": sessionID,
 		"success":   ok,
-		"detail":    detail,
+		"sessionID": sessionID,
+		"agent":     pktAgent(data),
+		"hostID":    pktHost(data),
 	}
+}
+
+// pktAgent / pktHost 从数据包里取身份字段（兼容 agent/agentName/agentID、
+// host/hostID 两种拼法；取不到返回空串）。
+func pktAgent(data map[string]any) string {
+	if v := jsonField(data, "agent"); v != "" {
+		return v
+	}
+	if v := jsonField(data, "agentName"); v != "" {
+		return v
+	}
+	return jsonField(data, "agentID")
+}
+
+func pktHost(data map[string]any) string {
+	if v := jsonField(data, "host"); v != "" {
+		return v
+	}
+	return jsonField(data, "hostID")
 }
 
 // SendReminder：给会话发送一条提醒。
@@ -94,10 +113,10 @@ func SendReminder(data map[string]any, remindSource string, remindText string) m
 		}
 	}
 	return map[string]any{
-		"action":    "sendReminder",
-		"sessionID": sessionID,
 		"success":   ok,
-		"detail":    detail,
+		"sessionID": sessionID,
+		"agent":     pktAgent(data),
+		"hostID":    pktHost(data),
 	}
 }
 
@@ -106,19 +125,17 @@ func SendReminder(data map[string]any, remindSource string, remindText string) m
 // 「结束会话」因此由画布组合而成：Session Sheet（写 State=stopped;EndAt=now）→ SendAbort。
 // - @in data：上游整包 JSON（取其中的 sessionID 定位会话）
 //
-// 输出 JSON：action / sessionID / success / detail
+// 输出 JSON：success / sessionID / agent / hostID
 func SendAbort(data map[string]any) map[string]any {
 	sessionID := jsonField(data, "sessionID")
 	ok := true
-	detail := fmt.Sprintf("向 %s 发送中止请求", sessionID)
 	if r := base.ActiveRuntime(); r != nil && r.SendAbort != nil {
 		ok = r.SendAbort(sessionID)
-		detail = fmt.Sprintf("向 %s 发送中止请求（成功=%v）", sessionID, ok)
 	}
 	return map[string]any{
-		"action":    "sendAbort",
-		"sessionID": sessionID,
 		"success":   ok,
-		"detail":    detail,
+		"sessionID": sessionID,
+		"agent":     pktAgent(data),
+		"hostID":    pktHost(data),
 	}
 }
