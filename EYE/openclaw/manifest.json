@@ -1,6 +1,6 @@
 {
   "agent": "openclaw",
-  "version": "0.1.7",
+  "version": "0.1.7.dev",
   "pluginDir": "plugin",
   "homeCandidates": [
     "$HOME/.openclaw/extensions"

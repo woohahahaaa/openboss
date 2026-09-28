@@ -32,6 +32,30 @@ const BOSS_COMMAND_PREFIX = "/boss";
 /** Single-line text marker that also signals a stop (tool-free fallback). */
 const BOSS_STOP_MARKER = "boss_stop";
 
+/** OpenCode V2 renamed the streaming family to `session.next.*`; some builds
+ *  deliver it without the `next.` segment. Normalize both to one spelling so a
+ *  single case arm matches either. Everything else passes through unchanged. */
+function baseEventType(type: string): string {
+  return type.startsWith("session.next.") ? `session.${type.slice("session.next.".length)}` : type;
+}
+
+/** Tool name by callID: V2's `session.tool.success` carries no tool name, so
+ *  remember it from the call's input-start event. Bounded like the other
+ *  streaming state. */
+const toolNameByCallID = new Map<string, string>();
+const TOOL_NAME_CAP = 500;
+function rememberToolName(callID: string | undefined, name: string | undefined): void {
+  if (callID === undefined || name === undefined) return;
+  toolNameByCallID.set(callID, name);
+  if (toolNameByCallID.size > TOOL_NAME_CAP) {
+    const oldest = toolNameByCallID.keys().next().value;
+    if (oldest !== undefined) toolNameByCallID.delete(oldest);
+  }
+}
+function recallToolName(callID: string | undefined): string | undefined {
+  return callID === undefined ? undefined : toolNameByCallID.get(callID);
+}
+
 /** Minimal shape of an Event we need — narrowed locally because
  *  @opencode-ai/plugin isn't a runtime dep, so we can't import the SDK's
  *  union by name from a public path. The runtime inspects the live
@@ -160,22 +184,46 @@ export function makeReminderTracker(
     },
     matches(event) {
       prune();
+      const type = baseEventType(event.type);
+      const props = asRecord(event.properties);
       const info = asRecord(event.properties?.info);
       const part = asRecord(event.properties?.part);
-      const sessionID = stringOrUndefined(info?.sessionID) ?? stringOrUndefined(part?.sessionID);
+      const sessionID =
+        stringOrUndefined(info?.sessionID) ??
+        stringOrUndefined(part?.sessionID) ??
+        stringOrUndefined(props?.sessionID);
       if (sessionID === undefined) return false;
-      const messageID = stringOrUndefined(info?.id) ?? stringOrUndefined(part?.messageID);
+      const messageID =
+        stringOrUndefined(info?.id) ??
+        stringOrUndefined(part?.messageID) ??
+        stringOrUndefined(props?.messageID);
 
       // 已分类为回声的消息：其所有事件（updated/text part/tool part）一律吞掉。
       if (messageID !== undefined && state.classifiedByMessage.get(messageID)?.kind === "echo") {
         return true;
       }
 
-      const isTextPart = event.type === "message.part.updated"
+      // V2: the injected reminder comes back as an admitted user prompt whose
+      // text equals the slot verbatim — classify it here, no waiting needed
+      // (the text rides the event itself).
+      if (type === "session.prompt.admitted" || type === "session.prompted") {
+        const prompt = asRecord(props?.prompt);
+        const text = stringOrUndefined(prompt?.text);
+        const expected = text !== undefined ? state.slotBySession.get(sessionID) : undefined;
+        if (expected !== undefined && text === expected) {
+          if (messageID !== undefined) classify(messageID, "echo");
+          state.slotBySession.delete(sessionID);
+          return true;
+        }
+        if (messageID !== undefined) classify(messageID, "real");
+        return false;
+      }
+
+      const isTextPart = type === "message.part.updated"
         && stringOrUndefined(part?.type) === "text";
-      const isUser = event.type === "message.updated" && stringOrUndefined(info?.role) === "user";
+      const isUser = type === "message.updated" && stringOrUndefined(info?.role) === "user";
       const toolState = asRecord(part?.state);
-      const isTool = event.type === "message.part.updated" && stringOrUndefined(part?.tool) !== undefined && stringOrUndefined(toolState?.status) === "completed";
+      const isTool = type === "message.part.updated" && stringOrUndefined(part?.tool) !== undefined && stringOrUndefined(toolState?.status) === "completed";
 
       if (isTextPart) {
         const text = stringOrUndefined(part?.text);
@@ -239,25 +287,44 @@ export type EventAction =
 
 /** True when the event is a genuine user message (revives a stopped session). */
 function isUserMessage(event: RawEvent): boolean {
-  if (event.type !== "message.updated") return false;
+  const type = baseEventType(event.type);
+  /**
+   * V2 admits a user prompt as `session.prompt.admitted` / `session.prompted`
+   * with the prompt text on the event itself — that is the user speaking.
+   */
+  if (type === "session.prompt.admitted" || type === "session.prompted") return true;
+  if (type !== "message.updated") return false;
   const info = asRecord(event.properties?.info);
   if (info === undefined) return false;
   return stringOrUndefined(info.role) === "user";
 }
 
-/** The message ID of a user message.updated event, if it is one. */
+/** The message ID of a user message event, if it is one. */
 function userMessageID(event: RawEvent): string | undefined {
-  if (event.type !== "message.updated") return undefined;
+  const type = baseEventType(event.type);
+  if (type === "session.prompt.admitted" || type === "session.prompted") {
+    return stringOrUndefined(asRecord(event.properties)?.messageID);
+  }
+  if (type !== "message.updated") return undefined;
   const info = asRecord(event.properties?.info);
   if (info === undefined) return undefined;
   if (stringOrUndefined(info.role) !== "user") return undefined;
   return stringOrUndefined(info.id);
 }
 
-/** The "providerID/modelID" model carried by the event's own message info,
- *  when it has one — toMessageView's source of truth, so the freshest model
- *  always wins over the cached session one. */
+/** The "providerID/modelID" model carried by the event, when it has one — the
+ *  freshest model always wins over the cached session one. */
 function modelFromEvent(event: RawEvent): string | undefined {
+  const type = baseEventType(event.type);
+  // V2 announces model switches on their own event (ModelRef = {id, providerID}).
+  if (type === "session.model.switched") {
+    const modelInfo = asRecord(asRecord(event.properties)?.model);
+    if (modelInfo === undefined) return undefined;
+    const providerID = stringOrUndefined(modelInfo.providerID);
+    const modelID = stringOrUndefined(modelInfo.id) ?? stringOrUndefined(modelInfo.modelID);
+    if (providerID === undefined || modelID === undefined) return undefined;
+    return `${providerID}/${modelID}`;
+  }
   const info = asRecord(event.properties?.info);
   const modelInfo = asRecord(info?.model);
   if (modelInfo === undefined) return undefined;
@@ -268,9 +335,9 @@ function modelFromEvent(event: RawEvent): string | undefined {
 
 export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) => Promise<void> {
   const { send, suppressor, directory, getSession, reminderTracker } = deps;
-  const withDir = <P extends { sessionID: string }>(payload: P): P => ({
+  const withDir = <P extends { sessionID: string }>(payload: P, dir?: string): P => ({
     ...payload,
-    directory,
+    directory: dir ?? directory,
   });
   // Per-session cache of resolved parent chains (root → … → immediate parent).
   const chainCache = new Map<string, string[]>();
@@ -363,7 +430,12 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       const reminderEvent = reminderTracker?.matches(rawEvent) ?? false;
       const action = await eventActionFor(event as RawEvent, getSession, chainCache);
       if (action === undefined) return;
-      const payload = withDir(action.payload);
+      // Prefer the event's own location: V2 broadcasts every event to every
+      // plugin instance, so the owning directory is the event's, not ours.
+      const payload = withDir(
+        action.payload,
+        stringOrUndefined(asRecord((event as RawEvent).properties)?.__dir),
+      );
       if (reminderEvent) {
         if (reminderTracker !== undefined && isUserMessage(rawEvent)) {
           const mid = userMessageID(rawEvent);
@@ -532,7 +604,7 @@ async function eventActionFor(
   getSession: ((id: string) => Promise<OCSession | undefined>) | undefined,
   chainCache: Map<string, string[]>,
 ): Promise<EventAction | undefined> {
-  switch (event.type) {
+  switch (baseEventType(event.type)) {
     case "message.updated": {
       const info = asRecord(event.properties?.info);
       if (info === undefined) return undefined;
@@ -633,6 +705,115 @@ async function eventActionFor(
       }
       return undefined;
     }
+    // ---- OpenCode V2 streaming family -------------------------------------
+    // V2 replaces message.updated / message.part.updated with a session.* family
+    // (delivered with or without the `next.` segment). These arms restore the
+    // same EYE actions the V1 arms produced: user input, agent text output and
+    // completed tool calls each count as activity; reasoning deltas do not.
+    case "session.prompt.admitted":
+    case "session.prompted": {
+      const props = asRecord(event.properties);
+      if (props === undefined) return undefined;
+      const sessionID = stringOrUndefined(props.sessionID);
+      if (sessionID === undefined) return undefined;
+      const prompt = asRecord(props.prompt);
+      const text = stringOrUndefined(prompt?.text) ?? "";
+      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      // Parity with the V1 text-part path: the stop marker stops the session,
+      // and a `/boss <args>` line is a command directive (not plain activity).
+      if (containsStandaloneStopMarker(text)) {
+        return {
+          kind: "stop",
+          payload: { sessionID },
+          sourceMessageID: stringOrUndefined(props.messageID),
+        };
+      }
+      if (text.startsWith(BOSS_COMMAND_PREFIX) && text.length > BOSS_COMMAND_PREFIX.length) {
+        const args = text.slice(BOSS_COMMAND_PREFIX.length).trim();
+        if (args === "stop") {
+          return {
+            kind: "stop",
+            payload: { sessionID },
+            sourceMessageID: stringOrUndefined(props.messageID),
+          };
+        }
+        if (args.length > 0) {
+          return ancestors.length === 0
+            ? { kind: "command", payload: { sessionID, command: "boss", args } }
+            : { kind: "command", payload: { sessionID, command: "boss", args, ancestors } };
+        }
+      }
+      // Only genuine user prompts are user:true activity (revives a stopped
+      // session); system/synthetic prompts never reach this arm.
+      const base = { sessionID, user: true };
+      return ancestors.length === 0
+        ? { kind: "active", payload: base }
+        : { kind: "active", payload: { ...base, ancestors } };
+    }
+    case "session.text.ended": {
+      // A finished assistant text block = agent_text_output (the V1
+      // message.part.updated assistant-text arm).
+      const props = asRecord(event.properties);
+      if (props === undefined) return undefined;
+      const sessionID = stringOrUndefined(props.sessionID);
+      if (sessionID === undefined) return undefined;
+      const text = stringOrUndefined(props.text);
+      if (text === undefined || text.trim().length === 0) return undefined;
+      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      return ancestors.length === 0
+        ? { kind: "active", payload: { sessionID } }
+        : { kind: "active", payload: { sessionID, ancestors } };
+    }
+    case "session.tool.input.started":
+    case "session.tool.called": {
+      // Remember the call's tool name: `session.tool.success` does not carry it.
+      const props = asRecord(event.properties);
+      rememberToolName(
+        stringOrUndefined(props?.callID),
+        stringOrUndefined(props?.name) ?? stringOrUndefined(props?.tool),
+      );
+      return undefined;
+    }
+    case "session.tool.success": {
+      // A completed tool call is real progress (V1's completed tool part).
+      // OpenBoss's own tool calls never count as resumed work.
+      const props = asRecord(event.properties);
+      if (props === undefined) return undefined;
+      const sessionID = stringOrUndefined(props.sessionID);
+      if (sessionID === undefined) return undefined;
+      const toolName = stringOrUndefined(props.tool) ?? recallToolName(stringOrUndefined(props.callID));
+      if (
+        toolName !== undefined &&
+        (toolName === "boss" || toolName === "boss_stop" || toolName === "boss_progress")
+      ) {
+        return undefined;
+      }
+      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      const base = { sessionID, tool: true, ...(toolName !== undefined ? { toolName } : {}) };
+      return ancestors.length === 0
+        ? { kind: "active", payload: base }
+        : { kind: "active", payload: { ...base, ancestors } };
+    }
+    case "session.step.failed":
+    case "session.execution.failed": {
+      // V2's failure event replaces V1's session.error/MessageAbortedError:
+      // a user abort is still an abort, any other failure is a system notice.
+      const props = asRecord(event.properties);
+      if (props === undefined) return undefined;
+      const sessionID = stringOrUndefined(props.sessionID);
+      if (sessionID === undefined) return undefined;
+      const err = asRecord(props.error);
+      const errName = err === undefined ? undefined : stringOrUndefined(err.name);
+      if (errName === "MessageAbortedError") {
+        return { kind: "abort", payload: { sessionID } };
+      }
+      return { kind: "systemNotice", payload: { sessionID, notice: boundDetail(errName) } };
+    }
+    case "session.model.switched":
+    case "session.agent.switched":
+      // Bookkeeping only: the model rides the next active frame via
+      // modelFromEvent; no frame of its own.
+      return undefined;
     case "session.created":
       return sessionInfoAction(event);
     case "session.updated":
@@ -677,6 +858,7 @@ async function eventActionFor(
         ? { kind: "command", payload: { sessionID, command, args: args || undefined } }
         : { kind: "command", payload: { sessionID, command, args: args || undefined, ancestors } };
     }
+    case "permission.asked":
     case "permission.updated": {
       // A waiting user decision (authorization). Optional capability: only
       // the hosts that surface permission events report it. Skippability is
@@ -748,13 +930,27 @@ async function eventActionFor(
  *  by the (sessionID, messageID) dedup gate (复盘文档 §5), which must never
  *  swallow abort/idle/stop/deleted/command frames. */
 function messageIDFromEvent(event: RawEvent): string | undefined {
-  if (event.type === "message.updated") {
+  const type = baseEventType(event.type);
+  if (type === "message.updated") {
     const info = asRecord(event.properties?.info);
     return stringOrUndefined(info?.id);
   }
-  if (event.type === "message.part.updated") {
+  if (type === "message.part.updated") {
     const part = asRecord(event.properties?.part);
     return stringOrUndefined(part?.messageID) ?? stringOrUndefined(part?.id);
+  }
+  // V2 streaming family: dedup per family, like the V1 arms (text / tool /
+  // command each keep their own key so one never swallows another).
+  if (type === "session.prompt.admitted" || type === "session.prompted") {
+    return stringOrUndefined(asRecord(event.properties)?.messageID);
+  }
+  if (type === "session.text.ended") {
+    const props = asRecord(event.properties);
+    return stringOrUndefined(props?.assistantMessageID) ?? stringOrUndefined(props?.textID);
+  }
+  if (type === "session.tool.success") {
+    const props = asRecord(event.properties);
+    return stringOrUndefined(props?.callID) ?? stringOrUndefined(props?.assistantMessageID);
   }
   return undefined;
 }

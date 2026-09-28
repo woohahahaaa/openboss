@@ -15,6 +15,9 @@ func TestParseVersion_acceptsValid(t *testing.T) {
 		{"1.2.3", Version{1, 2, 3}},
 		{"10.20.30", Version{10, 20, 30}},
 		{"0.0.0", Version{0, 0, 0}},
+		// Dev-build suffix: ".dev" is accepted and ignored for comparison.
+		{"1.2.3.dev", Version{1, 2, 3}},
+		{"0.1.7.dev", Version{0, 1, 7}},
 	}
 	for _, tc := range cases {
 		got, ok := ParseVersion(tc.in)

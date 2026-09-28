@@ -53,3 +53,76 @@ func ActiveRuntime() *Runtime {
 	defer rtMu.RUnlock()
 	return rtInst
 }
+
+// Reporter 是节点向 debug console（统一 debug 日志）上报自身动作的出口。
+// app 启动时注入 *debuglog.Log（满足 AppendDecision 签名）；nil = 不上报
+// （测试 / 面板预览）。ReportDecision 是节点侧唯一入口：agent/sessionID/
+// kind/text 语义与 debuglog.AppendDecision 完全一致，kind 走其封闭集
+// （节点动作用 node_* 前缀类型）。
+type Reporter interface {
+	AppendDecision(agent, sessionID, kind, text string)
+}
+
+var reporter struct {
+	mu sync.RWMutex
+	r  Reporter
+	dl debuglogGlobal
+}
+
+// debuglogGlobal is the minimal Append contract nodelogic needs to record
+// inbound frame facts (EyeEvent entry). Satisfied by *debuglog.Log; kept as
+// an interface so base never imports debuglog.
+type debuglogGlobal interface {
+	Append(e DebugEvent)
+}
+
+// DebugEvent mirrors the debuglog.DebugEvent fields the EyeEvent entry node
+// fills. A struct (not an alias of debuglog.DebugEvent) keeps base free of a
+// debuglog import; app's adapter converts before the real Append.
+type DebugEvent struct {
+	TS        int64
+	Direction string
+	Kind      string
+	Type      string
+	SessionID string
+	Agent     string
+	HostID    string
+	Event     string
+	Detail    string
+}
+
+// DebugLog returns the bound debug log (nil in test / panel contexts). The
+// canvas entry node EyeEvent uses it to record inbound frame facts itself.
+func DebugLog() debuglogGlobal {
+	reporter.mu.RLock()
+	defer reporter.mu.RUnlock()
+	return reporter.dl
+}
+
+// SetReporter binds the process-wide reporter. Called once by app at startup.
+func SetReporter(r Reporter) {
+	reporter.mu.Lock()
+	defer reporter.mu.Unlock()
+	reporter.r = r
+}
+
+// SetDebugLog binds the process-wide debug-log sink for the canvas entry
+// (EyeEvent) inbound-frame reporting. The adapter converts base.DebugEvent to
+// the real debuglog event; nil = no reporting (tests / panel preview).
+func SetDebugLog(l debuglogGlobal) {
+	reporter.mu.Lock()
+	defer reporter.mu.Unlock()
+	reporter.dl = l
+}
+
+// ReportDecision 让节点直接向 debug console 上报一条决策。未装配 reporter
+// 时是 no-op——画布在无 Center runtime 的上下文（面板预览/测试）仍可执行。
+func ReportDecision(agent, sessionID, kind, text string) {
+	reporter.mu.RLock()
+	r := reporter.r
+	reporter.mu.RUnlock()
+	if r == nil {
+		return
+	}
+	r.AppendDecision(agent, sessionID, kind, text)
+}

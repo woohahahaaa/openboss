@@ -30,6 +30,11 @@ func BossTool(data map[string]any) map[string]any {
 			call["remainingSeconds"] = s
 		}
 		ok, detail = r.Boss(cmd, sessionID, call)
+		// boss_quiet 只改静默阈值（写 overrides + 活动表），不发任何 wire 帧，
+		// wire 层 capture 看不到——节点在这里直接上报，console 才有这一行。
+		if cmd == "boss_quiet" {
+			base.ReportDecision("", sessionID, "node_boss_quiet", detail)
+		}
 	}
 	return map[string]any{
 		"action":    "bossTool",

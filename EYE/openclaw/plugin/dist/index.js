@@ -677,7 +677,7 @@ function capabilityError(message) {
 }
 
 // src/sub-function/contract.ts
-var SESSION_KEYS = ["id", "title", "parentID", "archived", "time", "rawStatus", "model", "project"];
+var SESSION_KEYS = ["id", "title", "parentID", "archived", "model", "project"];
 function isRecord(v) {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
@@ -2180,7 +2180,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.7";
+var EYE_VERSION = "0.1.7.dev";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

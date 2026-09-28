@@ -24,7 +24,9 @@ func waitFor(t *testing.T, cond func() bool, what string) {
 // TestDebugCapture_inboundFrameObservedBeforeSelectionGate pins the Debug.md
 // §4/§7 property: with capture enabled, a frame from an unselected connection
 // (whose business handling is ignored) is still observable in the debug log,
-// and it is attributed to the right connection.
+// and it is attributed to the right connection. Event frames whose reporting
+// authority moved to the canvas entry node (user_text_input, agent_tool_call,
+// …) are excluded — this test uses a heartbeat, which stays wire-captured.
 func TestDebugCapture_inboundFrameObservedBeforeSelectionGate(t *testing.T) {
 	s := New(Config{DebugLog: debuglog.New("")})
 	regA := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"}
@@ -35,9 +37,9 @@ func TestDebugCapture_inboundFrameObservedBeforeSelectionGate(t *testing.T) {
 		t.Fatal("selection failed")
 	}
 
-// b2 is NOT the selected process: business logic ignores this frame, but
+	// b2 is NOT the selected process: business logic ignores this frame, but
 	// the capture at the top of dispatch must still observe it.
-	env := eventEnvelope("opencode", "test-host", protocol.EventAgentToolCall, protocol.ActiveToolDetail{ToolName: "bash"})
+	env := eventEnvelope("opencode", "test-host", protocol.EventHeartbeat, protocol.HeartbeatDetail{})
 	env.SessionID = "S2"
 	if err := wsB.WriteJSON(env); err != nil {
 		t.Fatal(err)
@@ -52,10 +54,10 @@ func TestDebugCapture_inboundFrameObservedBeforeSelectionGate(t *testing.T) {
 		}
 		return false
 	}, "inbound frame capture from unselected conn")
-	if ev.Kind != debuglog.KindFrame || ev.Direction != debuglog.DirIn || ev.Event != protocol.EventAgentToolCall {
+	if ev.Kind != debuglog.KindFrame || ev.Direction != debuglog.DirIn || ev.Event != protocol.EventHeartbeat {
 		t.Fatalf("ev = %+v", ev)
 	}
-	if ev.Type != debuglog.TypeAgentToolCall {
+	if ev.Type != debuglog.TypeFrameHeartbeat {
 		t.Fatalf("ev.Type = %q, want %q", ev.Type, debuglog.TypeAgentToolCall)
 	}
 	if ev.EyeID != "b2" || ev.Agent != "opencode" {
@@ -105,11 +107,11 @@ func TestDebugCapture_commandOutAndReceipt(t *testing.T) {
 	}
 
 	if err := wsA.WriteJSON(eventEnvelope("opencode", "test-host", protocol.EventAck, map[string]any{
-		"taskType":     protocol.AckTaskSendMessage,
-		"requestID":    "req-1",
-		"sessionID":    "S1",
-		"taskID":       "req-1",
-		"type":         "reminder",
+		"taskType":      protocol.AckTaskSendMessage,
+		"requestID":     "req-1",
+		"sessionID":     "S1",
+		"taskID":        "req-1",
+		"type":          "reminder",
 		"eyeInstanceID": "b1",
 	})); err != nil {
 		t.Fatal(err)

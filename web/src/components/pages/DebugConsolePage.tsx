@@ -46,6 +46,9 @@ const WATCHDOG_OP_LABELS: Record<string, string> = {
     paired_eye_command_route_failed: 'Eye 命令路由失败',
     paired_eye_hook_claimed: 'Eye 钩子认领会话',
     paired_eye_hook_claim_rejected: 'Eye 钩子认领被拒',
+    node_sheet_delete: '会话表删除记录',
+    node_sheet_write: '会话表写入',
+    node_boss_quiet: 'boss_quiet 静默设置',
 };
 
 /**
@@ -111,6 +114,9 @@ const STATIC_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
     { value: 'session.timeout_no_activity', label: 'Center 决策 · 发现 Session 超时无动作' },
     { value: 'session.activity_reset', label: 'Center 决策 · 活动计时清零' },
     { value: 'session.paired_eye', label: 'Center 决策 · 配对 Eye 生命周期' },
+    { value: 'node.sheet_delete', label: '节点 · 会话表删除记录' },
+    { value: 'node.sheet_write', label: '节点 · 会话表写入' },
+    { value: 'node.boss_quiet', label: '节点 · boss_quiet 静默设置' },
 ];
 
 /**

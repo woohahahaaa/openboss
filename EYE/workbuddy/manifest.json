@@ -1,6 +1,6 @@
 {
   "agent": "workbuddy",
-  "version": "0.1.18",
+  "version": "0.1.18.dev",
   "pluginDir": "plugin",
   "homeCandidates": [
     "$HOME/.workbuddy"

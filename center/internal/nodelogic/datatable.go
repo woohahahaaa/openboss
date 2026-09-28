@@ -45,6 +45,12 @@ func SessionSheet(data map[string]any, matchFields string, op string, writeField
 		NewValue:   newValues,
 		Mode:       "writeThenRead",
 	})
+	// 写表是画布自己的决策（不发 wire 帧）：命中且真写了列才上报，console
+	// 才能观察「哪个画布把哪条记录改成了什么」。
+	if written, _ := res["written"].(bool); written {
+		base.ReportDecision("", sessionID, "node_sheet_write",
+			fmt.Sprintf("写入 %s = %s", writeFields, newValues))
+	}
 	record, _ := res["record"].(map[string]any)
 	if record == nil {
 		record = map[string]any{"sessionID": sessionID}
@@ -170,6 +176,9 @@ func deleteSessionRecord(locate map[string]string, sessionID string) map[string]
 		if r.Log != nil {
 			r.Log(target, activitylog.ActionSessionDeleted, detail)
 		}
+		// 删除记录是画布自己的决策（activitylog 不进 debug console）——节点
+		// 直接上报，console 才有这一行。
+		base.ReportDecision("", target, "node_sheet_delete", detail)
 	}
 	return map[string]any{
 		"action":    "deleteRecord",

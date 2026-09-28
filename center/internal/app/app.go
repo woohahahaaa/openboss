@@ -458,6 +458,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// remove). The gateway executes all entry business (activity events, poll
 	// results, sweep) through the canvas — there is no hardcoded fallback.
 	nodeGW := newNodeEngineGateway(topoStore)
+	// 节点直接上报：nodelogic 节点经 base.ReportDecision 写统一 debug 日志
+	// （watchdog 类，node_* 类型），画布自身的动作在 console 可观察。
+	base.SetReporter(dl)
+	// 入口1（EyeEvent 节点）事件事实的上报权威在画布：节点构造 base.DebugEvent，
+	// 这里转成 debuglog.DebugEvent 落账（sanitization 在 Append 边界统一做）。
+	base.SetDebugLog(baseDebugLogAdapter{dl})
 	base.SetRuntime(&base.Runtime{
 		Sheet: sh,
 		Log: func(sessionID, action, detail string) {
@@ -915,27 +921,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 		}
 		// 统一日志捕获：hook 走的是统一信封（20260904 unified-message-format
-		// §5），和连接事件同源同语义。此前只登记进旧 activitylog，统一 debug
-		// 日志（会话详情实时日志 + subFunction 监控表的数据源）看不到
-		// chatgpt 的 hook 事件。这里与 wsserver 的 captureInbound 对齐：按
-		// event.type 归类成 KindFrame + 对应 debuglog type 写入底账。
-		captureHookFrame := func() {
-			t, ok := hookDebugType(env.Event.Type)
-			if !ok {
-				return
-			}
-			dl.Append(debuglog.DebugEvent{
-				TS:        protocol.Now(),
-				Direction: debuglog.DirIn,
-				Kind:      debuglog.KindFrame,
-				Type:      t,
-				SessionID: env.SessionID,
-				Agent:     agent,
-				HostID:    hookHost,
-				Event:     env.Event.Type,
-				Detail:    hookDebugDetail(env.Event.Type, detail, toolName),
-			})
-		}
+		// §5）。上报权威与 WS 路径一致：会话事件由画布入口（EyeEvent 节点的
+		// reportEyeEvent）在 runCanvas 内落账，这里不再重复记，否则每条 hook
+		// 事件在 console 出现两行。
 		// A complete source identity binds only to its exact WebSocket eye.
 		// Legacy and unverified hooks retain directory/agent fallback behavior.
 		bindHookSource(ws, env.SessionID, agent, cwd, hookSourceFromEnvelope(env, detail))
@@ -986,17 +974,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		// SessionEnd → session_deleted).
 		switch env.Event.Type {
 		case protocol.EventUserTextInput:
-			captureHookFrame()
 			// Ancestors 与 WS 路径同源（UserTextInputDetail.Ancestors）：
 			// 子会话事件靠它在活动表里挂到父节点，入口1 的 child 判断才有据可查。
 			observeActive(protocol.ActivePayload{SessionID: env.SessionID, User: true, Model: model, Ancestors: hookAncestors(detail)}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "user_text_input", "agent": agent, "host": hookHost, "model": model, "user": true})
 		case protocol.EventAgentToolCall:
-			captureHookFrame()
 			observeActive(protocol.ActivePayload{SessionID: env.SessionID, Tool: true, ToolName: toolName}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_tool_call", "toolName": toolName, "agent": agent, "host": hookHost, "tool": true})
 		case protocol.EventAgentTextOutput:
-			captureHookFrame()
 			// Proves the session is alive: the session started, the agent
 			// finished a reply, or a subagent wrapped up. State handling
 			// (boss-stopped ignore vs revive) is decided by the canvas
@@ -1005,20 +990,16 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_text_output", "agent": agent, "host": hookHost})
 		case protocol.EventError:
 			// 错误/删除标记现在完全由画布链决定；hook 事件只把事实送进节点引擎。
-			captureHookFrame()
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "error", "agent": agent, "host": hookHost})
 		case protocol.EventSessionDeleted:
-			captureHookFrame()
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "session_deleted", "agent": agent, "host": hookHost})
 		case protocol.EventSessionStop, protocol.EventSessionAbort:
 			// hook 的停止/中止与 WS OnStop/OnAbort 同语义：事件事实进画布，
 			// 由入口1 的 boss工具 路由（调用boss工具→bossDispatch）置 stopped。
-			captureHookFrame()
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": env.Event.Type, "agent": agent, "host": hookHost})
 		case protocol.EventBossQuiet, protocol.EventBossStop, protocol.EventBossProgress:
 			// hook 传输的 boss 工具调用与 WS OnBoss/OnBossStop/OnBossProgress
 			// 同语义：参数展开进事件包，入口1 的 boss工具 路由直连 调用boss工具。
-			captureHookFrame()
 			call := map[string]any{"sessionID": env.SessionID, "eventType": env.Event.Type, "agent": agent, "host": hookHost}
 			switch env.Event.Type {
 			case protocol.EventBossQuiet:
@@ -2227,6 +2208,25 @@ func observeActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sess
 		sh.UpdateSessionName(p.SessionID, p.SessionName)
 	}
 	recordSessionActivity(sessLog, sh, reminderLimit, p.SessionID, action, detail)
+}
+
+// baseDebugLogAdapter converts base.DebugEvent (the minimal struct the canvas
+// entry node fills) into the real debuglog event and appends it. Sanitization
+// and state stamping happen at the debuglog.Append boundary as usual.
+type baseDebugLogAdapter struct{ dl *debuglog.Log }
+
+func (a baseDebugLogAdapter) Append(e base.DebugEvent) {
+	a.dl.Append(debuglog.DebugEvent{
+		TS:        e.TS,
+		Direction: e.Direction,
+		Kind:      e.Kind,
+		Type:      e.Type,
+		SessionID: e.SessionID,
+		Agent:     e.Agent,
+		HostID:    e.HostID,
+		Event:     e.Event,
+		Detail:    e.Detail,
+	})
 }
 
 func recordSessionActivity(log *EventLog, sh *sheet.Sheet, reminderLimit int, sessionID, action, detail string) {

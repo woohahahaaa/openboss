@@ -101,20 +101,20 @@ const (
 // DebugEvent is one captured observation. The JSON wire shape is the exact
 // contract the debug console web UI consumes; do not rename fields.
 type DebugEvent struct {
-	ID        int64  `json:"id"`
-	TS        int64  `json:"ts"`
-	Class     string `json:"class"`     // protocol | watchdog
-	Direction string `json:"direction"` // in | out | center (protocol only)
-	Kind      string `json:"kind"`      // frame | command | result | debug_info | version_gate | watchdog
-	SessionID string `json:"sessionID"`
+	ID          int64  `json:"id"`
+	TS          int64  `json:"ts"`
+	Class       string `json:"class"`     // protocol | watchdog
+	Direction   string `json:"direction"` // in | out | center (protocol only)
+	Kind        string `json:"kind"`      // frame | command | result | debug_info | version_gate | watchdog
+	SessionID   string `json:"sessionID"`
 	SessionName string `json:"sessionName,omitempty"` // envelope sessionName (inbound unified frames)
-	EyeID     string `json:"eyeID"`
-	Agent     string `json:"agent"`
-	HostID    string `json:"hostID,omitempty"` // the host the eye registered from (register HostID); Center-derived events may lack it
-	Event     string `json:"event"`
-	Type      string `json:"type"`   // stable machine-readable semantic event type
-	Result    string `json:"result"` // "" | success | failure | timeout | not_found | skipped
-	Detail    string `json:"detail"` // semantic description (sanitized for protocol, raw for watchdog)
+	EyeID       string `json:"eyeID"`
+	Agent       string `json:"agent"`
+	HostID      string `json:"hostID,omitempty"` // the host the eye registered from (register HostID); Center-derived events may lack it
+	Event       string `json:"event"`
+	Type        string `json:"type"`   // stable machine-readable semantic event type
+	Result      string `json:"result"` // "" | success | failure | timeout | not_found | skipped
+	Detail      string `json:"detail"` // semantic description (sanitized for protocol, raw for watchdog)
 	// Project is the session's project/workspace key as reported by the eye
 	// (the agent's own naming: "project"/"空间"/workspace). NO_PROJECT ("-1")
 	// means the host has no project concept for the session. Empty when the
@@ -150,13 +150,13 @@ const (
 	TypeSessionWaitingDecision = "waiting_decision"
 	// TypeSessionInfo is the plugin's passive session-info report (title rides
 	// the envelope's sessionName on every upload once known).
-	TypeSessionInfo = "session.info"
-	TypeToolBoss               = "boss_quiet"
-	TypeToolBossStop           = "boss_stop"
-	TypeToolBossProgress       = "boss_progress"
-	TypeAck                    = "ack"
-	TypeDebugInfo              = "debug"
-	TypeError                  = "error"
+	TypeSessionInfo      = "session.info"
+	TypeToolBoss         = "boss_quiet"
+	TypeToolBossStop     = "boss_stop"
+	TypeToolBossProgress = "boss_progress"
+	TypeAck              = "ack"
+	TypeDebugInfo        = "debug"
+	TypeError            = "error"
 
 	// Outbound commands / results / diagnostics (Center-side semantics).
 	TypeCmdSendMessage  = "cmd.send_message"
@@ -189,6 +189,13 @@ const (
 	TypeTimeoutNoActivity  = "session.timeout_no_activity"
 	TypePairedEye          = "session.paired_eye"
 	TypeActivityReset      = "session.activity_reset"
+
+	// Node canvas actions (watchdog class) — written by nodelogic nodes via
+	// the base.ReportDecision hook so a drawn topology's own decisions are
+	// observable in the debug console without going through the wire layer.
+	TypeNodeSheetDelete = "node.sheet_delete"
+	TypeNodeSheetWrite  = "node.sheet_write"
+	TypeNodeBossQuiet   = "node.boss_quiet"
 )
 
 // KnownType reports whether t is a type this build emits. replayFromDisk
@@ -207,7 +214,8 @@ func KnownType(t string) bool {
 		TypeWatchdogPoll, TypeWatchdogEnqueue, TypeWatchdogEvict, TypeWatchdogRemind,
 		TypeWatchdogProgress, TypeWatchdogError,
 		TypeSubsessionWorking, TypeSubsessionFinished, TypeAutoStopped,
-		TypeTimeoutNoActivity, TypePairedEye, TypeActivityReset:
+		TypeTimeoutNoActivity, TypePairedEye, TypeActivityReset,
+		TypeNodeSheetDelete, TypeNodeSheetWrite, TypeNodeBossQuiet:
 		return true
 	default:
 		return false
@@ -569,6 +577,14 @@ func watchdogTypeAndResult(kind string) (string, string) {
 		return TypePairedEye, ResultSuccess
 	case "paired_eye_hook_claim_rejected":
 		return TypePairedEye, ResultFailure
+	// Node canvas actions (nodelogic nodes reporting their own decisions via
+	// base.ReportDecision; result carries the node's success/failure).
+	case "node_sheet_delete":
+		return TypeNodeSheetDelete, ""
+	case "node_sheet_write":
+		return TypeNodeSheetWrite, ""
+	case "node_boss_quiet":
+		return TypeNodeBossQuiet, ""
 	default:
 		return TypeWatchdogError, ""
 	}

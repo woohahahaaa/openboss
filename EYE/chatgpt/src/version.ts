@@ -7,4 +7,4 @@
 // (scripts/build-manifest.ts + scripts/emit-plugin-files.ts) so the three can
 // never drift apart.
 
-export const EYE_VERSION = "0.1.12";
+export const EYE_VERSION = "0.1.12.dev";

@@ -1722,11 +1722,17 @@ func (s *Server) liveSendCandidate(sessionID string, stale *conn) *conn {
 }
 
 // SendToPairedEyeRequest delivers one correlated request to the session paired eye and
-// waits for its response. A failed stale paired eye is replaced once using the
-// remembered workspace or selected process. Target resolution is shared with
-// SendToPairedEye (resolveSendTarget), so hook-attributed sessions of
-// NOT_PAIRABLE hosts (chatgpt/workbuddy) reach their single connected eye even
-// without a pairing record.
+// waits for its response. Target resolution is shared with SendToPairedEye
+// (resolveSendTarget), so hook-attributed sessions of NOT_PAIRABLE hosts
+// (chatgpt/workbuddy) reach their single connected eye even without a
+// pairing record.
+//
+// Re-routing policy (at-least-once guard): only a frame that never left
+// Center (write failure) may be retried on another live eye — the eye cannot
+// have executed it. A timeout or disconnect means the frame WAS written and
+// may already have executed on the first eye; re-sending it to a second eye
+// would duplicate a user-visible side effect (e.g. two identical reminder
+// texts in one session), so those failures return as-is without a retry.
 func (s *Server) SendToPairedEyeRequest(ctx context.Context, sessionID, reqID, frameType string, payload any) (protocol.Envelope, error) {
 	target := s.resolveSendTarget(sessionID)
 	if target == nil {
@@ -1735,6 +1741,15 @@ func (s *Server) SendToPairedEyeRequest(ctx context.Context, sessionID, reqID, f
 	env, err := s.requestOnConn(ctx, target, reqID, sessionID, frameType, payload)
 	if err == nil {
 		return env, nil
+	}
+	if errors.Is(err, errRequestSend) && ctx.Err() == nil {
+		// The write failed, so the frame never reached any eye: retry once
+		// on another live eye of the same group (the takeover policy of
+		// migrateSendTarget). No fallback beyond that: a second failure is
+		// reported to the caller.
+		if alt := s.liveSendCandidate(sessionID, target); alt != nil {
+			return s.requestOnConn(ctx, alt, reqID, sessionID, frameType, payload)
+		}
 	}
 	return protocol.Envelope{}, err
 }
@@ -2962,6 +2977,11 @@ func (s *Server) handleRegister(c *conn, p protocol.RegisterPayload) {
 			_ = c.close()
 			return
 		}
+		// The version gate keys on the numeric x.y.z base; ParseVersion
+		// itself accepts a ".dev" suffix (dev build — see 系统设置 → Dev
+		// 版本插件管理), so the full version including the suffix registers
+		// and the UI can show it as a dev build. The dev-mode switch decides
+		// whether it is displayed and quiet-monitored.
 		version, ok := pluginpolicy.ParseVersion(p.Version)
 		if !ok {
 			detail := fmt.Sprintf("plugin version %s is not a valid x.y.z version", p.Version)
