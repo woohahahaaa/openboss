@@ -1,5 +1,5 @@
 // src/openboss-EYE.ts
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { randomUUID as randomUUID5 } from "node:crypto";
 
 // src/identity-instance.ts
 import { randomUUID } from "node:crypto";
@@ -84,6 +84,9 @@ class DisposeBag {
   }
 }
 
+// src/events.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+
 // src/protocol.ts
 var FRAME = {
   Register: "register",
@@ -130,7 +133,6 @@ var EVENT = {
   UserCommand: "user_command",
   AgentTextOutput: "agent_text_output",
   AgentToolCall: "agent_tool_call",
-  SessionStop: "session_stop",
   SessionIdle: "session_idle",
   SessionAbort: "session_abort",
   SessionDeleted: "session_deleted",
@@ -700,8 +702,11 @@ function toEnvelope(action, payload, sessionName) {
       return {
         ...common,
         event: {
-          type: EVENT.SessionStop,
-          detail: { ...payload.directory !== undefined ? { directory: payload.directory } : {} }
+          type: EVENT.BossStop,
+          detail: {
+            requestID: randomUUID2(),
+            ...payload.directory !== undefined ? { directory: payload.directory } : {}
+          }
         }
       };
     case "abort":
@@ -1100,7 +1105,6 @@ function recordSessionEnvelope(env) {
   if (sessionID === undefined)
     return;
   switch (type) {
-    case "session_stop":
     case "session_idle":
     case "session_abort":
     case "session_deleted":
@@ -2374,7 +2378,7 @@ function defaultTimers() {
 }
 
 // src/identity.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 import { closeSync as closeSync2, mkdirSync as mkdirSync3, openSync as openSync2, readFileSync as readFileSync4, unlinkSync, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { dirname as dirname2, join as join3 } from "node:path";
@@ -2412,7 +2416,7 @@ function readOrCreateHostID() {
         if (!(error instanceof Error))
           throw error;
       }
-      const hostID = randomUUID2();
+      const hostID = randomUUID3();
       writeFileSync3(path, `${hostID}
 `, { encoding: "utf8", mode: 384 });
       return hostID;
@@ -2429,7 +2433,7 @@ function pairByHost() {
 }
 
 // src/tools/boss-stop.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID4 } from "node:crypto";
 var BOSS_STOP_DESCRIPTION = "Tell OpenBoss Center that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Center removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
 ` + "如无法调用本工具，请在会话中单独发送一行 `boss_stop`（单独一行，前后无其他文字，插件也识别为停止；大小写不敏感）。";
 function buildBossStopDetail(requestID, directory, worktree) {
@@ -2444,7 +2448,7 @@ function bossStopSessionKey(sessionID, directory, worktree) {
 }
 async function executeBossStop(request, suppressor, sessionID, directory, worktree) {
   const sessionKey = bossStopSessionKey(sessionID, directory, worktree);
-  const requestID = randomUUID3();
+  const requestID = randomUUID4();
   const detail = buildBossStopDetail(requestID, directory, worktree);
   await requestWithRetry(request, {
     sessionID: sessionKey,
@@ -2702,7 +2706,7 @@ var openboss_EYE_default = {
       worktree: location.directory ?? "",
       serverUrl: "",
       abilities: [...ABILITIES],
-      nonce: randomUUID4(),
+      nonce: randomUUID5(),
       agentProcessPID: process.pid,
       eyeProcessId: process.pid,
       parentProcessId: discoverParentPid(),

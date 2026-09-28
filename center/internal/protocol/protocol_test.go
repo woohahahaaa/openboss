@@ -5,18 +5,18 @@ import (
 	"testing"
 )
 
-// TestEventTypeEnumeration pins all 19 unified EYE → Center event types
+// TestEventTypeEnumeration pins all 18 unified EYE → Center event types
 // (unified-message-format doc §3).
 func TestEventTypeEnumeration(t *testing.T) {
 	types := []string{
 		EventRegister, EventHeartbeat, EventUnregister,
 		EventUserTextInput, EventUserCommand, EventAgentTextOutput, EventAgentToolCall,
-		EventSessionStop, EventSessionIdle, EventSessionAbort, EventSessionDeleted,
+		EventSessionIdle, EventSessionAbort, EventSessionDeleted,
 		EventSystemNotice, EventWaitingDecision, EventBossQuiet, EventBossStop,
 		EventBossProgress, EventAck, EventDebug, EventError,
 	}
-	if len(types) != 19 {
-		t.Fatalf("event types = %d, want 19", len(types))
+	if len(types) != 18 {
+		t.Fatalf("event types = %d, want 18", len(types))
 	}
 	seen := make(map[string]bool, len(types))
 	for _, tt := range types {

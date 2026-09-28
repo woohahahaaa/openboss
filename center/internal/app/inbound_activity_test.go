@@ -41,11 +41,6 @@ func TestInboundActivityActionSemanticFrames(t *testing.T) {
 			want: activitylog.ActionSessionActive,
 		},
 		{
-			name: "stop",
-			env:  envWith(t, protocol.EventSessionStop, protocol.SessionStopDetail{}, "S1"),
-			want: activitylog.ActionSessionStopped,
-		},
-		{
 			name: "command",
 			env:  envWith(t, protocol.EventUserCommand, protocol.CommandDetail{Command: "wcg", Args: []string{"run"}}, "S1"),
 			want: activitylog.ActionUserInputCommand,

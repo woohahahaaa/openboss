@@ -16,6 +16,8 @@
 // Event payloads are read defensively as records: hook event shapes evolve
 // across OpenClaw versions and we only need the session correlation fields.
 
+import { randomUUID } from "node:crypto";
+
 import {
   EVENT,
   type ActivePayload,
@@ -245,7 +247,15 @@ function envelopeInputFor(
       };
     }
     case "stop":
-      return terminal(EVENT.SessionStop, sessionID, directory);
+      // Explicit stop (boss_stop tool, /boss stop, or the stop marker) is the
+      // boss_stop event: Center treats it as a boss tool call.
+      return {
+        sessionID,
+        event: {
+          type: EVENT.BossStop,
+          detail: { requestID: randomUUID(), ...(directory !== undefined ? { directory } : {}) },
+        },
+      };
     case "idle":
       return terminal(EVENT.SessionIdle, sessionID, directory);
     case "abort":
@@ -285,7 +295,7 @@ function activeDetail(
 }
 
 function terminal(
-  type: typeof EVENT.SessionStop | typeof EVENT.SessionIdle | typeof EVENT.SessionAbort,
+  type: typeof EVENT.SessionIdle | typeof EVENT.SessionAbort,
   sessionID: string,
   directory: string | undefined,
 ): UnifiedEnvelopeInput {

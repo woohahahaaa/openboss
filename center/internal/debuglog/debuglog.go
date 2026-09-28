@@ -142,7 +142,6 @@ const (
 	TypeUserCommand            = "user_command"
 	TypeAgentTextOutput        = "agent_text_output"
 	TypeAgentToolCall          = "agent_tool_call"
-	TypeSessionStop            = "session_stop"
 	TypeSessionIdle            = "session_idle"
 	TypeSessionAbort           = "session_abort"
 	TypeSessionDeleted         = "session_deleted"
@@ -205,7 +204,7 @@ func KnownType(t string) bool {
 	switch t {
 	case TypeFrameRegister, TypeFrameHeartbeat, TypeFrameUnregister,
 		TypeUserTextInput, TypeUserCommand, TypeAgentTextOutput, TypeAgentToolCall,
-		TypeSessionStop, TypeSessionIdle, TypeSessionAbort, TypeSessionDeleted,
+		TypeSessionIdle, TypeSessionAbort, TypeSessionDeleted,
 		TypeSessionNotice, TypeSessionWaitingDecision, TypeToolBoss, TypeToolBossStop,
 		TypeToolBossProgress, TypeAck, TypeDebugInfo, TypeError, TypeSessionInfo,
 		TypeCmdSendMessage, TypeCmdAbort, TypeCmdOCSessionGet,

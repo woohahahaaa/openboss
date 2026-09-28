@@ -153,9 +153,9 @@ export interface SendMessageValue {
 // ---------------------------------------------------------------------------
 
 /** Session-side lifecycle events this capability archives (the subFunction
- *  监控表 session 列的事件来源): 主动停止(idle) / 被动停止(abort) / 停止(stop)
+ *  监控表 session 列的事件来源): 主动停止(idle) / 被动停止(abort)
  *  / 删除(deleted)。每个事件在插件进程内由事件钩子截取写入归档。 */
-export type SessionLifecycleType = "session_idle" | "session_abort" | "session_stop" | "session_deleted";
+export type SessionLifecycleType = "session_idle" | "session_abort" | "session_deleted";
 
 export interface SessionLifecycleEvent {
   /** One of SessionLifecycleType. */
@@ -365,7 +365,6 @@ export function validateSessionMessageValue(v: GetSessionMessageValue): string |
   const ALLOWED: readonly SessionLifecycleType[] = [
     "session_idle",
     "session_abort",
-    "session_stop",
     "session_deleted",
   ];
   for (const e of v.lifecycle) {

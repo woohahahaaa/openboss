@@ -5,7 +5,7 @@ var __require = /* @__PURE__ */ createRequire(import.meta.url);
 // src/openboss-EYE.ts
 import { readFile as readFile2 } from "node:fs/promises";
 import { appendFileSync as appendFileSync2, readFileSync as readFileSync6 } from "node:fs";
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { randomUUID as randomUUID5 } from "node:crypto";
 import { homedir as homedir5 } from "node:os";
 import { join as join5, resolve, sep } from "node:path";
 import { execFileSync as execFileSync2 } from "node:child_process";
@@ -58,6 +58,9 @@ function makeStopSuppressor(_now = Date.now) {
   };
 }
 
+// src/events.ts
+import { randomUUID } from "node:crypto";
+
 // src/protocol.ts
 var FRAME = {
   Register: "register",
@@ -104,7 +107,6 @@ var EVENT = {
   UserCommand: "user_command",
   AgentTextOutput: "agent_text_output",
   AgentToolCall: "agent_tool_call",
-  SessionStop: "session_stop",
   SessionIdle: "session_idle",
   SessionAbort: "session_abort",
   SessionDeleted: "session_deleted",
@@ -281,7 +283,10 @@ function envelopeFor(action, directory) {
     };
   }
   if (action.kind === "stop") {
-    return { sessionID: action.payload.sessionID, event: { type: EVENT.SessionStop, detail: dirDetail(directory) } };
+    return {
+      sessionID: action.payload.sessionID,
+      event: { type: EVENT.BossStop, detail: { requestID: randomUUID(), ...dirDetail(directory) } }
+    };
   }
   if (action.kind === "idle") {
     return { sessionID: action.payload.sessionID, event: { type: EVENT.SessionIdle, detail: dirDetail(directory) } };
@@ -466,7 +471,6 @@ function recordSessionEnvelope(env) {
   if (sessionID === undefined)
     return;
   switch (type) {
-    case "session_stop":
     case "session_idle":
     case "session_abort":
     case "session_deleted":
@@ -478,7 +482,7 @@ function recordSessionEnvelope(env) {
 }
 
 // src/identity-instance.ts
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -494,7 +498,7 @@ function loadOrCreateEyeInstanceID(agent, baseDir) {
   if (existing !== null) {
     return existing;
   }
-  const fresh = randomUUID();
+  const fresh = randomUUID2();
   writeAtomic(path, fresh);
   return fresh;
 }
@@ -2938,7 +2942,7 @@ function defaultTimers() {
 }
 
 // src/identity.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 import { closeSync as closeSync2, mkdirSync as mkdirSync3, openSync as openSync2, readFileSync as readFileSync4, unlinkSync, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import { dirname as dirname2, join as join4 } from "node:path";
@@ -2977,7 +2981,7 @@ function readOrCreateHostID() {
         if (!(error instanceof Error))
           throw error;
       }
-      const hostID = randomUUID2();
+      const hostID = randomUUID3();
       writeFileSync3(path, `${hostID}
 `, { encoding: "utf8", mode: 384 });
       return hostID;
@@ -2994,7 +2998,7 @@ function pairByHost() {
 }
 
 // src/tools/boss-stop.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID4 } from "node:crypto";
 var BOSS_STOP_DESCRIPTION = "Tell OpenBoss Center that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Center removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
 ` + "如无法调用本工具，请在会话中单独发送一行 `boss_stop`（单独一行，前后无其他文字，插件也识别为停止；大小写不敏感）。";
 function buildBossStopDetail(requestID, directory, worktree) {
@@ -3009,7 +3013,7 @@ function bossStopSessionKey(sessionID, directory, worktree) {
 }
 async function executeBossStop(request, suppressor, sessionID, directory, worktree) {
   const sessionKey = bossStopSessionKey(sessionID, directory, worktree);
-  const requestID = randomUUID3();
+  const requestID = randomUUID4();
   const detail = buildBossStopDetail(requestID, directory, worktree);
   await requestWithRetry(request, {
     sessionID: sessionKey,
@@ -3472,7 +3476,7 @@ async function runPlugin() {
     worktree: "",
     serverUrl: workbuddyURL,
     abilities: [...ABILITIES],
-    nonce: randomUUID4(),
+    nonce: randomUUID5(),
     agentProcessPID: mainPid,
     eyeProcessId: mainPid,
     parentProcessId: mainPid,
@@ -3725,7 +3729,7 @@ async function runStandalone() {
     directory: process.cwd(),
     serverUrl: "http://127.0.0.1:8321",
     abilities: [...ABILITIES],
-    nonce: randomUUID4()
+    nonce: randomUUID5()
   };
   const manager = new EyeManager({
     createSocket: () => toEyeSocket(new WebSocket(wsURL)),

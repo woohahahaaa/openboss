@@ -47,7 +47,6 @@ export function recordSessionEnvelope(env: { sessionID?: string; event?: { type?
   const sessionID = env.sessionID;
   if (sessionID === undefined) return;
   switch (type) {
-    case "session_stop":
     case "session_idle":
     case "session_abort":
     case "session_deleted":

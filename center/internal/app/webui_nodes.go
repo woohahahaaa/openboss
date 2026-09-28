@@ -141,15 +141,10 @@ func bossDispatch(eventType, sessionID string, detail map[string]any, sh *sheet.
 			pushErr(errCh, fmt.Sprintf("send abort after boss_stop: %v", err))
 		}
 		return true, fmt.Sprintf("调用 boss 工具：boss_stop（session=%s，已置 stopped 并发送中止）", sessionID)
-	case "session_stop", "session_abort":
-		// Stop/abort lifecycle events are boss-stop semantics: an explicit
-		// stop suspends the session until new activity revives it.
+	case "session_abort":
+		// A native interruption suspends the session until new activity
+		// revives it; the abort already happened, so no abort frame is sent.
 		sh.Stop(sessionID, protocol.Now())
-		if eventType == "session_stop" {
-			if err := abortWithCorrelation(ws, sessionID); err != nil && !isHostCapabilityReply(err) {
-				pushErr(errCh, fmt.Sprintf("send abort after stop: %v", err))
-			}
-		}
 		return true, fmt.Sprintf("停止生命周期：%s（session=%s，已置 stopped）", eventType, sessionID)
 	case "boss_progress":
 		if sessionID == "" || !sh.IsRoot(sessionID) {

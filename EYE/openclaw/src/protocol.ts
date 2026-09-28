@@ -125,12 +125,6 @@ export interface ActivePayload {
   model?: string;
 }
 
-/** Mirror of protocol.go StopPayload. */
-export interface StopPayload {
-  sessionID: string;
-  directory?: string;
-}
-
 /** Mirror of protocol.go AbortEventPayload. */
 export interface AbortEventPayload {
   sessionID: string;
@@ -433,7 +427,6 @@ export const EVENT = {
   UserCommand: "user_command",
   AgentTextOutput: "agent_text_output",
   AgentToolCall: "agent_tool_call",
-  SessionStop: "session_stop",
   SessionIdle: "session_idle",
   SessionAbort: "session_abort",
   SessionDeleted: "session_deleted",
@@ -566,7 +559,7 @@ export interface ToolCallDetail {
   directory?: string;
 }
 
-/** session_stop / session_idle / session_abort / session_deleted. */
+/** session_idle / session_abort / session_deleted. */
 export interface TerminalDetail {
   directory?: string;
 }

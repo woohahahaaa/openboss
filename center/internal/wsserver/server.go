@@ -73,8 +73,6 @@ type Config struct {
 	// argument is the agent software name of the reporting eye; the third is
 	// the host that eye registered from ("" when the eye never registered).
 	OnActive func(protocol.ActivePayload, string, protocol.HostID)
-	// OnStop fires when a session reports itself stopped.
-	OnStop func(protocol.StopPayload)
 	// OnAbort fires when Eye observes a native session interruption.
 	OnAbort func(protocol.AbortEventPayload)
 	// OnIdle fires when Eye observes a completed session run waiting for input.
@@ -207,7 +205,6 @@ type observedEvent struct {
 	observedAt      time.Time
 	kind            string
 	active          protocol.ActivePayload
-	stop            protocol.StopPayload
 	abort           protocol.AbortEventPayload
 	idle            protocol.IdleEventPayload
 	deleted         protocol.DeletedEventPayload
@@ -1900,8 +1897,6 @@ func observedSessionID(event observedEvent) string {
 	switch event.kind {
 	case protocol.EventUserTextInput, protocol.EventUserCommand, protocol.EventAgentTextOutput, protocol.EventAgentToolCall:
 		return event.active.SessionID
-	case protocol.EventSessionStop:
-		return event.stop.SessionID
 	case protocol.EventSessionAbort:
 		return event.abort.SessionID
 	case protocol.EventSessionIdle:
@@ -2224,10 +2219,6 @@ func (s *Server) applyObservedEvent(event observedEvent) {
 		if s.cfg.OnActive != nil {
 			s.cfg.OnActive(event.active, event.conn.agent, hostOf(event.conn))
 		}
-	case protocol.EventSessionStop:
-		if s.cfg.OnStop != nil {
-			s.cfg.OnStop(event.stop)
-		}
 	case protocol.EventSessionAbort:
 		if s.cfg.OnAbort != nil {
 			s.cfg.OnAbort(event.abort)
@@ -2423,21 +2414,6 @@ func (s *Server) dispatch(c *conn, env protocol.EventEnvelope) {
 				s.setDir(active.SessionID, p.Directory)
 				if s.cfg.OnActive != nil {
 					s.cfg.OnActive(active, c.agent, hostOf(c))
-				}
-			}
-		}
-	case protocol.EventSessionStop:
-		if ok, reason := s.evaluateSelectedConn(c); !ok {
-			s.recordGateDenial(c, env, reason)
-			return
-		}
-		var p protocol.SessionStopDetail
-		if detail.Parse(&p) == nil {
-			stop := protocol.StopPayload{SessionID: env.SessionID, Directory: p.Directory}
-			if s.observe(stop.SessionID, c, observedEvent{kind: protocol.EventSessionStop, stop: stop}) {
-				s.setDir(stop.SessionID, p.Directory)
-				if s.cfg.OnStop != nil {
-					s.cfg.OnStop(stop)
 				}
 			}
 		}

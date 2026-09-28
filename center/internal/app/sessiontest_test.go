@@ -68,7 +68,6 @@ func TestSessionLogAction_translate_table(t *testing.T) {
 	}{
 		{"user input", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeUserTextInput, Event: "user_text_input"}, "Session", "用户输入文字", true},
 		{"tool call", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeAgentToolCall, Event: "agent_tool_call"}, "Session", "Agent 调用工具", true},
-		{"stop", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionStop, Event: "session.stop"}, "Session", "Session 停止", true},
 		{"abort frame", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionAbort, Event: "event.abort"}, "Session", "Session 被中断", true},
 		{"idle", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionIdle, Event: "event.idle"}, "Session", "Session 等待输入", true},
 		{"deleted", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionDeleted, Event: "event.deleted"}, "Session", "Session 被删除", true},
@@ -267,7 +266,7 @@ func TestSessionLogStateReflectsEventSnapshot(t *testing.T) {
 	dl.SetStateResolver(func(sessionID string) string { return "frozen" })
 	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeUserTextInput, Event: "user_text_input", SessionID: "S1", State: "working"})
 	dl.AppendDecision("opencode", "S1", "poll", "ok")
-	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionStop, Event: "session_stop", SessionID: "S1", State: "stopped"})
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionAbort, Event: "session_abort", SessionID: "S1", State: "stopped"})
 
 	sh := sheet.New(1, nil)
 	// Live sheet: the session is gone (evicted) → live state would be "deleted"

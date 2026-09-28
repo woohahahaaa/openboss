@@ -1,5 +1,5 @@
 // src/openboss-EYE.ts
-import { randomUUID as randomUUID6 } from "node:crypto";
+import { randomUUID as randomUUID7 } from "node:crypto";
 
 // src/identity-instance.ts
 import { randomUUID } from "node:crypto";
@@ -84,6 +84,9 @@ class DisposeBag {
   }
 }
 
+// src/events.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+
 // src/protocol.ts
 var FRAME = {
   Register: "register",
@@ -130,7 +133,6 @@ var EVENT = {
   UserCommand: "user_command",
   AgentTextOutput: "agent_text_output",
   AgentToolCall: "agent_tool_call",
-  SessionStop: "session_stop",
   SessionIdle: "session_idle",
   SessionAbort: "session_abort",
   SessionDeleted: "session_deleted",
@@ -265,7 +267,13 @@ function envelopeInputFor(kind, payload) {
       };
     }
     case "stop":
-      return terminal(EVENT.SessionStop, sessionID, directory);
+      return {
+        sessionID,
+        event: {
+          type: EVENT.BossStop,
+          detail: { requestID: randomUUID2(), ...directory !== undefined ? { directory } : {} }
+        }
+      };
     case "idle":
       return terminal(EVENT.SessionIdle, sessionID, directory);
     case "abort":
@@ -414,7 +422,6 @@ function recordSessionEnvelope(env) {
   if (sessionID === undefined)
     return;
   switch (type) {
-    case "session_stop":
     case "session_idle":
     case "session_abort":
     case "session_deleted":
@@ -426,7 +433,7 @@ function recordSessionEnvelope(env) {
 }
 
 // src/openclaw.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 import { abortAgentHarnessRun } from "openclaw/plugin-sdk/agent-harness-runtime";
 var DEFAULT_AGENT_ID = "main";
 
@@ -535,7 +542,7 @@ class OpenClawRuntimeAdapter {
       timeoutMs: this.api.runtime.agent.resolveAgentTimeoutMs({
         cfg: this.api.config
       }),
-      runId: opts?.runId ?? randomUUID2()
+      runId: opts?.runId ?? randomUUID3()
     });
     return result !== undefined && result !== null;
   }
@@ -832,7 +839,7 @@ async function getAgentMessage(_ctx, _input) {
 }
 
 // src/sub-function/send-message.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID4 } from "node:crypto";
 var capability5 = {
   name: "send.message",
   event: "send.message",
@@ -842,7 +849,7 @@ var REMINDER_TYPE = "reminder";
 async function sendMessage(_ctx, input) {
   const { adapter, reminderCorrelation } = getOpenClawHostContext();
   const isReminder = input.type === REMINDER_TYPE;
-  const runId = isReminder ? randomUUID3() : undefined;
+  const runId = isReminder ? randomUUID4() : undefined;
   try {
     if (runId !== undefined) {
       reminderCorrelation.register(input.sessionID, input.content, runId);
@@ -1911,7 +1918,7 @@ function defaultTimers() {
 }
 
 // src/identity.ts
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { randomUUID as randomUUID5 } from "node:crypto";
 import { closeSync as closeSync2, mkdirSync as mkdirSync3, openSync as openSync2, readFileSync as readFileSync4, unlinkSync, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { dirname as dirname2, join as join3 } from "node:path";
@@ -1949,7 +1956,7 @@ function readOrCreateHostID() {
         if (!(error instanceof Error))
           throw error;
       }
-      const hostID = randomUUID4();
+      const hostID = randomUUID5();
       writeFileSync3(path, `${hostID}
 `, { encoding: "utf8", mode: 384 });
       return hostID;
@@ -1966,7 +1973,7 @@ function pairByHost() {
 }
 
 // src/tools/boss-stop.ts
-import { randomUUID as randomUUID5 } from "node:crypto";
+import { randomUUID as randomUUID6 } from "node:crypto";
 var BOSS_STOP_DESCRIPTION = "Tell OpenBoss Center that this session (and any child sessions it " + "spawned) are finished or blocked on user input. Center removes the " + "session from the activity sheet; the per-session threshold override " + `is preserved so the next rebuild uses the same value.
 ` + "如无法调用本工具，请在会话中单独发送一行 `boss_stop`（单独一行，前后无其他文字，插件也识别为停止；大小写不敏感）。";
 function buildBossStopDetail(requestID, directory, worktree) {
@@ -1981,7 +1988,7 @@ function bossStopSessionKey(sessionID, directory, worktree) {
 }
 async function executeBossStop(request, suppressor, sessionID, directory, worktree) {
   const sessionKey = bossStopSessionKey(sessionID, directory, worktree);
-  const requestID = randomUUID5();
+  const requestID = randomUUID6();
   const detail = buildBossStopDetail(requestID, directory, worktree);
   await requestWithRetry(request, {
     sessionID: sessionKey,
@@ -2387,7 +2394,7 @@ function wireManager(api, _bag) {
     version: EYE_VERSION,
     directory: workspaceDir,
     abilities: [...ABILITIES],
-    nonce: randomUUID6(),
+    nonce: randomUUID7(),
     agentProcessPID: process.pid,
     eyeProcessId: process.pid,
     parentProcessId: process.ppid,

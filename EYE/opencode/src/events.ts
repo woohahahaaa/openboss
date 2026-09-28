@@ -11,6 +11,8 @@
 // skipped — that tool's own boss_stop event is the authoritative stop signal,
 // and we don't want to double-count it as activity.
 
+import { randomUUID } from "node:crypto";
+
 import {
   EVENT,
   type AbortEventPayload,
@@ -20,7 +22,6 @@ import {
   type IdleEventPayload,
   type OCSession,
   type SessionInfoPayload,
-  type StopPayload,
   type SystemNoticePayload,
   type UnifiedEnvelopeInput,
   type WaitingDecisionPayload,
@@ -229,7 +230,7 @@ export type EventAction =
   // stop marker. It lets the event hook avoid treating that same message's
   // message.updated (role=user) as a genuine new user message that revives the
   // stop — it is semantically the stop itself, not a resume.
-  | { kind: "stop"; payload: StopPayload; sourceMessageID?: string }
+  | { kind: "stop"; payload: ActivePayload; sourceMessageID?: string }
   | { kind: "abort"; payload: AbortEventPayload }
   | { kind: "idle"; payload: IdleEventPayload }
   | { kind: "deleted"; payload: DeletedEventPayload }
@@ -817,11 +818,16 @@ function toEnvelope(
         event: { type: EVENT.AgentTextOutput, detail: {} },
       };
     case "stop":
+      // Explicit stop (boss_stop tool, /boss stop, or the stop marker) is the
+      // boss_stop event: Center treats it as a boss tool call.
       return {
         ...common,
         event: {
-          type: EVENT.SessionStop,
-          detail: { ...(payload.directory !== undefined ? { directory: payload.directory } : {}) },
+          type: EVENT.BossStop,
+          detail: {
+            requestID: randomUUID(),
+            ...(payload.directory !== undefined ? { directory: payload.directory } : {}),
+          },
         },
       };
     case "abort":

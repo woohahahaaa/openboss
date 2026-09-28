@@ -475,7 +475,7 @@ func TestTypeEnumeration_isClosedAndUnique(t *testing.T) {
 	types := []string{
 		TypeFrameRegister, TypeFrameHeartbeat, TypeFrameUnregister,
 		TypeUserTextInput, TypeUserCommand, TypeAgentTextOutput, TypeAgentToolCall,
-		TypeSessionStop, TypeSessionAbort, TypeSessionIdle, TypeSessionDeleted,
+		TypeSessionAbort, TypeSessionIdle, TypeSessionDeleted,
 		TypeSessionNotice, TypeSessionWaitingDecision, TypeToolBoss, TypeToolBossStop,
 		TypeToolBossProgress, TypeAck, TypeError, TypeDebugInfo, TypeSessionInfo,
 		TypeCmdSendMessage, TypeCmdAbort, TypeCmdOCSessionGet,

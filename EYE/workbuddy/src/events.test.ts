@@ -252,7 +252,7 @@ describe("handleStreamLine", () => {
     await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "boss_stop" }), h.ctx);
     await handleStreamLine(JSON.stringify({ type: "message.assistant", run_id: "run-1" }), h.ctx);
     expect(h.emitted).toHaveLength(1);
-    expect(h.emitted[0].event.type).toBe(EVENT.SessionStop);
+    expect(h.emitted[0].event.type).toBe(EVENT.BossStop);
   });
 
   test("a genuine new user message revives a stopped session", async () => {

@@ -223,7 +223,7 @@ func TestEntry1ChainUnroutedEvents(t *testing.T) {
 	defer base.SetRuntime(nil)
 	base.SetSheet(sh)
 	eng := entry1TestEngine(t)
-	for _, et := range []string{"session_stop", "error", "session_deleted"} {
+	for _, et := range []string{"error", "session_deleted"} {
 		if err := eng.Run(map[string]any{"sessionID": "C1", "eventType": et, "agent": "opencode", "host": "h1"}); err != nil {
 			t.Fatalf("%s: %v", et, err)
 		}

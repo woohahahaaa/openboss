@@ -65,8 +65,6 @@ func inboundActivityAction(env protocol.EventEnvelope) (action, detail string) {
 			return activitylog.ActionAgentToolCall, fmt.Sprintf("调用工具 %s", p.ToolName)
 		}
 		return activitylog.ActionAgentToolCall, "Agent 调用工具"
-	case protocol.EventSessionStop:
-		return activitylog.ActionSessionStopped, "会话停止"
 	case protocol.EventSessionAbort:
 		return activitylog.ActionSessionAborted, "会话中止（原生中断）"
 	case protocol.EventSessionIdle:

@@ -12,13 +12,14 @@
 // on the stream is swallowed (_legacy/workbuddy/src/reminder-correlation.ts
 // design).
 
+import { randomUUID } from "node:crypto";
+
 import {
   EVENT,
   type AbortEventPayload,
   type ActivePayload,
   type CommandPayload,
   type IdleEventPayload,
-  type StopPayload,
   type SystemNoticePayload,
   type UnifiedEnvelopeInput,
   type WaitingDecisionPayload,
@@ -51,7 +52,7 @@ export interface RawRunEvent {
 
 export type RunEventAction =
   | { kind: "active"; payload: ActivePayload }
-  | { kind: "stop"; payload: StopPayload; sourceMessageID?: string }
+  | { kind: "stop"; payload: ActivePayload; sourceMessageID?: string }
   | { kind: "idle"; payload: IdleEventPayload }
   | { kind: "abort"; payload: AbortEventPayload }
   | { kind: "command"; payload: CommandPayload }
@@ -275,7 +276,12 @@ export function envelopeFor(action: RunEventAction, directory: string): UnifiedE
     };
   }
   if (action.kind === "stop") {
-    return { sessionID: action.payload.sessionID, event: { type: EVENT.SessionStop, detail: dirDetail(directory) } };
+    // Explicit stop (boss_stop tool, /boss stop, or the stop marker) is the
+    // boss_stop event: Center treats it as a boss tool call.
+    return {
+      sessionID: action.payload.sessionID,
+      event: { type: EVENT.BossStop, detail: { requestID: randomUUID(), ...dirDetail(directory) } },
+    };
   }
   if (action.kind === "idle") {
     return { sessionID: action.payload.sessionID, event: { type: EVENT.SessionIdle, detail: dirDetail(directory) } };

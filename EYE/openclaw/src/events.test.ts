@@ -165,14 +165,14 @@ describe("stop + /boss command recognition", () => {
   test("a standalone boss_stop text line on message_received is a stop", async () => {
     const h = makeHook();
     await h.call({ sessionKey: "S1", messageId: "m1", text: "boss_stop" }, undefined, "message_received");
-    expect(ofType(h, EVENT.SessionStop)).toHaveLength(1);
+    expect(ofType(h, EVENT.BossStop)).toHaveLength(1);
     expect(ofType(h, EVENT.UserTextInput)).toHaveLength(0);
   });
 
   test("a multi-line message containing a boss_stop line is a stop", async () => {
     const h = makeHook();
     await h.call({ sessionKey: "S1", text: "done now\nboss_stop" }, undefined, "message_received");
-    expect(ofType(h, EVENT.SessionStop)).toHaveLength(1);
+    expect(ofType(h, EVENT.BossStop)).toHaveLength(1);
   });
 
   test("a numeric /boss command forwards user_command plus agent_text_output", async () => {
@@ -187,7 +187,7 @@ describe("stop + /boss command recognition", () => {
   test("a /boss stop command is a stop, not a command", async () => {
     const h = makeHook();
     await h.call({ sessionKey: "S1", text: "/boss stop" }, undefined, "message_received");
-    expect(ofType(h, EVENT.SessionStop)).toHaveLength(1);
+    expect(ofType(h, EVENT.BossStop)).toHaveLength(1);
     expect(ofType(h, EVENT.UserCommand)).toHaveLength(0);
   });
 });

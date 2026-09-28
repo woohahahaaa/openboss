@@ -7,17 +7,17 @@ import { recordSessionEnvelope, sessionLifecycle } from "./session-lifecycle.js"
 import { getSessionMessage } from "./sub-function/get-session-message.js";
 
 describe("session-lifecycle archive + get.session_message", () => {
-  test("records session-stop and session-idle envelopes, ignores others", () => {
+  test("records session-lifecycle envelopes, ignores others", () => {
     const sid = "hop-s1";
-    sessionLifecycle.record(sid, "session_stop", 1000);
+    sessionLifecycle.record(sid, "session_abort", 1000);
     recordSessionEnvelope({ sessionID: sid, event: { type: "session_idle" } });
     // Non-session frames are not archived.
     recordSessionEnvelope({ sessionID: sid, event: { type: "agent_text_output" } });
-    recordSessionEnvelope({ event: { type: "session_stop" } }); // no sessionID
+    recordSessionEnvelope({ event: { type: "session_idle" } }); // no sessionID
 
     const snap = sessionLifecycle.snapshot(sid);
     expect(snap[0]).toMatchObject({ type: "session_idle" });
-    expect(snap[1]).toMatchObject({ type: "session_stop" });
+    expect(snap[1]).toMatchObject({ type: "session_abort" });
     expect(snap).toHaveLength(2);
   });
 

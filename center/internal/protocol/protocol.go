@@ -85,7 +85,7 @@ func DeriveEyeID(identity EyeIdentity) EyeID {
 	return EyeID(fmt.Sprintf("%s_%d_%d", identity.HostID, identity.EyePID, identity.EyeStartedAtMs))
 }
 
-// EYE → Center unified event types (19; see the unified-message-format doc §3).
+// EYE → Center unified event types (18; see the unified-message-format doc §3).
 const (
 	// Connection layer (sessionID empty, no status).
 	EventRegister   = "register"
@@ -97,7 +97,6 @@ const (
 	EventUserCommand     = "user_command"
 	EventAgentTextOutput = "agent_text_output"
 	EventAgentToolCall   = "agent_tool_call"
-	EventSessionStop     = "session_stop"
 	EventSessionIdle     = "session_idle"
 	EventSessionAbort    = "session_abort"
 	EventSessionDeleted  = "session_deleted"
@@ -190,12 +189,12 @@ func (env EventEnvelope) Valid() bool {
 	return true
 }
 
-// AcceptedEventType reports whether t is one of the 19 unified event types.
+// AcceptedEventType reports whether t is one of the 18 unified event types.
 func AcceptedEventType(t string) bool {
 	switch t {
 	case EventRegister, EventHeartbeat, EventUnregister,
 		EventUserTextInput, EventUserCommand, EventAgentTextOutput, EventAgentToolCall,
-		EventSessionStop, EventSessionIdle, EventSessionAbort, EventSessionDeleted,
+		EventSessionIdle, EventSessionAbort, EventSessionDeleted,
 		EventSystemNotice, EventWaitingDecision, EventBossQuiet, EventBossStop,
 		EventBossProgress, EventAck, EventDebug, EventError:
 		return true
@@ -368,12 +367,6 @@ func (a *ArgsList) UnmarshalJSON(b []byte) error {
 	}
 	*a = ArgsList(arr)
 	return nil
-}
-
-// SessionStopDetail is the `session_stop` event detail (the other lifecycle
-// events share the same shape). The sessionID lives on the envelope.
-type SessionStopDetail struct {
-	Directory string `json:"directory,omitempty"`
 }
 
 // AbortDetail is the `session_abort` event detail.
@@ -569,12 +562,6 @@ type ActivePayload struct {
 	// Model is the session's current model (providerID/modelID) reported by
 	// the eye alongside activity.
 	Model string `json:"model,omitempty"`
-}
-
-// StopPayload is reported when the agent calls boss_stop.
-type StopPayload struct {
-	SessionID string `json:"sessionID"`
-	Directory string `json:"directory,omitempty"`
 }
 
 // AbortEventPayload is reported when a session run is forcibly interrupted.

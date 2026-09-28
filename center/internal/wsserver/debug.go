@@ -183,8 +183,6 @@ func inboundType(env protocol.EventEnvelope) string {
 		return debuglog.TypeAgentTextOutput
 	case protocol.EventAgentToolCall:
 		return debuglog.TypeAgentToolCall
-	case protocol.EventSessionStop:
-		return debuglog.TypeSessionStop
 	case protocol.EventSessionAbort:
 		return debuglog.TypeSessionAbort
 	case protocol.EventSessionIdle:
@@ -256,8 +254,6 @@ func inboundDetail(env protocol.EventEnvelope) string {
 			}
 			return "Agent 调用工具"
 		}
-	case protocol.EventSessionStop:
-		return "收到停止信号，会话已停止"
 	case protocol.EventSessionAbort:
 		return "收到中止信号，会话已中止"
 	case protocol.EventSessionIdle:

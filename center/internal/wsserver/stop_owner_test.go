@@ -7,12 +7,11 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/protocol"
 )
 
-// TestAnyEyeStopTriggersOnStop registers two workspace eyes of the
-// same OpenCode process, makes b1 the session paired eye via an active frame, and
-// asserts a stop from either eye — paired eye or not — fires OnStop. A stop
-// is a global fact about the session, so it must never be dropped just because
-// it arrived from a non-paired eye.
-func TestAnyEyeStopTriggersOnStop(t *testing.T) {
+// TestStopOwnerGate registers two workspace eyes of the same OpenCode
+// process, makes b1 the session paired eye via an active frame, and asserts a
+// boss_stop from the serving eye fires OnBossStop while one from a non-serving
+// eye is dropped by the selection gate.
+func TestStopOwnerGate(t *testing.T) {
 	s := New(Config{})
 	regA := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "b1"}
 	regB := protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 100, ParentProcessId: 9000, Directory: "/b", EyeInstanceID: "b2"}
@@ -23,27 +22,27 @@ func TestAnyEyeStopTriggersOnStop(t *testing.T) {
 	}
 
 	stopCh := make(chan string, 4)
-	s.cfg.OnStop = func(p protocol.StopPayload) { stopCh <- p.SessionID }
+	s.cfg.OnBossStop = func(p protocol.BossStopToolPayload) { stopCh <- p.SessionID }
 
 	writeEvent(t, wsA, protocol.EventAgentTextOutput, "S1", protocol.ActiveTextDetail{})
 	waitPairedEye(t, s, "S1", "b1")
 
-	writeEvent(t, wsB, protocol.EventSessionStop, "S1", protocol.SessionStopDetail{})
+	writeEvent(t, wsB, protocol.EventBossStop, "S1", protocol.BossStopDetail{RequestID: "r1"})
 	select {
 	case id := <-stopCh:
-		t.Fatalf("non-paired eye OnStop session = %q", id)
+		t.Fatalf("non-serving eye OnBossStop session = %q", id)
 	case <-time.After(150 * time.Millisecond):
 	}
 
-	// Serving eye b1 reports stop: OnStop must fire.
-	writeEvent(t, wsA, protocol.EventSessionStop, "S1", protocol.SessionStopDetail{})
+	// Serving eye b1 reports boss_stop: OnBossStop must fire.
+	writeEvent(t, wsA, protocol.EventBossStop, "S1", protocol.BossStopDetail{RequestID: "r2"})
 	select {
 	case id := <-stopCh:
 		if id != "S1" {
-			t.Fatalf("paired eye OnStop session = %q, want S1", id)
+			t.Fatalf("serving eye OnBossStop session = %q, want S1", id)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("paired eye stop did not trigger OnStop")
+		t.Fatal("serving eye boss_stop did not trigger OnBossStop")
 	}
 }
 

@@ -17,7 +17,6 @@ func TestHookDebugType_mapsUnifiedEvents(t *testing.T) {
 		{protocol.EventUserTextInput, debuglog.TypeUserTextInput, true},
 		{protocol.EventAgentTextOutput, debuglog.TypeAgentTextOutput, true},
 		{protocol.EventAgentToolCall, debuglog.TypeAgentToolCall, true},
-		{protocol.EventSessionStop, debuglog.TypeSessionStop, true},
 		{protocol.EventSessionIdle, debuglog.TypeSessionIdle, true},
 		{protocol.EventSessionAbort, debuglog.TypeSessionAbort, true},
 		{protocol.EventSessionDeleted, debuglog.TypeSessionDeleted, true},

@@ -37,7 +37,6 @@
 //	wsserver.Config.Port                   int
 //	wsserver.Config.Policy                 *pluginpolicy.Policy
 //	wsserver.Config.OnActive               func(protocol.ActivePayload, string, protocol.HostID)
-//	wsserver.Config.OnStop               func(protocol.StopPayload)
 //	wsserver.Config.OnCommand             func(protocol.CommandPayload)
 //	wsserver.Config.OnBoss                func(protocol.BossToolPayload)
 //	wsserver.Config.OnBossStop           func(protocol.BossStopToolPayload)
@@ -639,23 +638,6 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				evaluateSession(p.SessionID)
 			}
 		},
-		OnStop: func(p protocol.StopPayload) {
-			// stop 语义完全由画布「Session Sheet / 调用 boss 工具」链执行：
-			// session_stop 路由 → bossDispatch 置 stopped 并发送中止。
-			if p.SessionID != "" {
-				if handled, err := nodeGW.run(map[string]any{
-					"sessionID": p.SessionID,
-					"eventType": "session_stop",
-				}); err != nil {
-					pushErr(errCh, fmt.Sprintf("节点引擎执行 stop 失败: %v", err))
-				} else if !handled {
-					logf("nodelogic: stop 未处理（画布未保存 flow）：session=%s", p.SessionID)
-				}
-			}
-			if evaluateSession != nil {
-				evaluateSession(p.SessionID)
-			}
-		},
 		OnAbort: func(p protocol.AbortEventPayload) {
 			// Any abort — user-requested or issued by Center right after
 			// a /boss command — stops the session until new activity
@@ -1014,9 +996,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		case protocol.EventSessionDeleted:
 			captureHookFrame()
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "session_deleted", "agent": agent, "host": hookHost})
-		case protocol.EventSessionStop, protocol.EventSessionAbort:
-			// hook 的停止/中止与 WS OnStop/OnAbort 同语义：事件事实进画布，
-			// 由入口1 的 boss工具 路由（调用boss工具→bossDispatch）置 stopped。
+		case protocol.EventSessionAbort:
+			// hook 的中止与 WS OnAbort 同语义：事件事实进画布。
 			captureHookFrame()
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": env.Event.Type, "agent": agent, "host": hookHost})
 		case protocol.EventBossQuiet, protocol.EventBossStop, protocol.EventBossProgress:
@@ -2112,8 +2093,6 @@ func hookDebugType(eventType string) (string, bool) {
 		return debuglog.TypeAgentTextOutput, true
 	case protocol.EventAgentToolCall:
 		return debuglog.TypeAgentToolCall, true
-	case protocol.EventSessionStop:
-		return debuglog.TypeSessionStop, true
 	case protocol.EventSessionIdle:
 		return debuglog.TypeSessionIdle, true
 	case protocol.EventSessionAbort:
@@ -2149,8 +2128,6 @@ func hookDebugDetail(eventType string, detail protocol.Detail, toolName string) 
 			return reason + "：" + message
 		}
 		return reason
-	case protocol.EventSessionStop:
-		return "收到停止信号，会话已停止"
 	case protocol.EventSessionIdle:
 		return "会话进入空闲，等待用户输入"
 	case protocol.EventSessionAbort:
