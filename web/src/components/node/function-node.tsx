@@ -378,7 +378,6 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
         >
             <CardHeader className="grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl bg-muted/50 px-3 py-2">
                 <div className="flex min-w-0 items-center gap-2">
-                    <span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full bg-primary" />
                     {DEBUG_REPORT_NODES.has(node.name) && (
                         <Bug
                             aria-label="该节点会上报 debug console"
