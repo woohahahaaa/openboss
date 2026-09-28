@@ -1,10 +1,9 @@
-// OpenClaw host implementation of capability "get.session_message": the
-// session-side lifecycle interception archive (subFunction 监控表 session 列).
-// Session events (stop/idle/abort/deleted) are intercepted in-process by
-// openboss-EYE.ts (wrapped send) and written to the shared sessionLifecycle
-// archive; this capability answers from it — never actively fetched.
+// 暂未启用：capability "get.session_message"（会话生命周期归档查询）目前没有任何
+// 消费方——Center 不主动拉取它，用途待定，故先返回 unsupported（等价于下线）。
+// 说明见 EYE/_Design Doc/get-session-message-disabled.md；原实现（读
+// session-lifecycle 归档）保留在 git 历史里，需要时恢复。
 
-import { sessionLifecycle } from "../session-lifecycle.js";
+import { capabilityUnsupported } from "./errors.js";
 import type {
   ActionResult,
   CapabilityContext,
@@ -21,10 +20,7 @@ export const capability: CapabilityDescriptor = {
 
 export async function getSessionMessage(
   _ctx: CapabilityContext,
-  input: GetSessionMessageInput,
+  _input: GetSessionMessageInput,
 ): Promise<ActionResult<GetSessionMessageValue>> {
-  return {
-    status: "ok",
-    value: { sessionID: input.sessionID, lifecycle: sessionLifecycle.snapshot(input.sessionID) },
-  };
+  return capabilityUnsupported("get.session_message 暂未启用（无消费方）");
 }

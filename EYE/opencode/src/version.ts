@@ -6,4 +6,4 @@
 // manifest.json is generated from this same constant (scripts/build-manifest.ts)
 // so the two can never drift apart.
 
-export const EYE_VERSION = "0.1.16";
+export const EYE_VERSION = "0.2.17";

@@ -4,7 +4,6 @@
 // `capabilityUnsupported` stub.
 export const SUPPORTED_CAPABILITIES: readonly string[] = [
   "get.session_info",
-  "get.session_message",
   "send.message",
   "send.abort",
   "set.agent_md",

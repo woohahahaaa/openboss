@@ -1,5 +1,6 @@
-// get.session_message: session-lifecycle interception archive records frames
-// at the send boundary and the sub function answers from the archive.
+// session-lifecycle archive + get.session_message.
+// get.session_message 已暂时下线（返回 unsupported）；会话生命周期归档仍在记录，
+// 但暂无消费方。见 EYE/_Design Doc/get-session-message-disabled.md。
 
 import { describe, expect, test } from "bun:test";
 
@@ -21,18 +22,8 @@ describe("session-lifecycle archive + get.session_message", () => {
     expect(snap).toHaveLength(2);
   });
 
-  test("getSessionMessage returns the archived lifecycle ok", async () => {
-    const sid = "hop-s2";
-    sessionLifecycle.record(sid, "session_abort", 2000);
-    const result = await getSessionMessage({ frameType: "get.session_message" }, { sessionID: sid });
-    if (result.status !== "ok") throw new Error("expected ok");
-    expect(result.value.sessionID).toBe(sid);
-    expect(result.value.lifecycle).toEqual([{ type: "session_abort", ts: 2000 }]);
-  });
-
-  test("getSessionMessage returns empty lifecycle for a session never intercepted", async () => {
-    const result = await getSessionMessage({ frameType: "get.session_message" }, { sessionID: "hop-none" });
-    if (result.status !== "ok") throw new Error("expected ok");
-    expect(result.value.lifecycle).toEqual([]);
+  test("getSessionMessage is disabled and returns unsupported", async () => {
+    const result = await getSessionMessage({ frameType: "get.session_message" }, { sessionID: "hop-s2" });
+    expect(result.status).toBe("unsupported");
   });
 });

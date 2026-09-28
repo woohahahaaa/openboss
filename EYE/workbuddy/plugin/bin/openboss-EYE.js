@@ -1806,11 +1806,8 @@ var capability2 = {
   event: "get.session_message",
   file: "get-session-message.ts"
 };
-async function getSessionMessage(_ctx, input) {
-  return {
-    status: "ok",
-    value: { sessionID: input.sessionID, lifecycle: sessionLifecycle.snapshot(input.sessionID) }
-  };
+async function getSessionMessage(_ctx, _input) {
+  return capabilityUnsupported("get.session_message 暂未启用（无消费方）");
 }
 
 // src/sub-function/get-user-message.ts
@@ -3358,12 +3355,11 @@ function startMcpServer(opts) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.18";
+var EYE_VERSION = "0.2.19";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
   "get.session_info",
-  "get.session_message",
   "get.user_message",
   "get.agent_message",
   "send.message",
