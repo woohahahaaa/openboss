@@ -382,6 +382,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		logf("topologystore: load: %v (continuing with empty store)", topoErr)
 		topoStore, _ = topologystore.LoadFrom(statepath.Path(home, "topology.json"))
 	}
+	// The single legacy BossTool node is split into typed boss nodes; rewrite
+	// the stored canvas so both the engine and the browser see the new graph.
+	migrateBossNodes(topoStore, logf)
 
 	// 4d. Global monitoring switch. When off, Center stops the poll cycle and
 	// quiet reminders (the poller and reminder queue are gated on
@@ -457,7 +460,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// remove). The gateway executes all entry business (activity events, poll
 	// results, sweep) through the canvas — there is no hardcoded fallback.
 	nodeGW := newNodeEngineGateway(topoStore)
-	// 节点直报装配：SessionSheet 写/删、BossTool boss_quiet 调
+	// 节点直报装配：SessionSheet 写/删、BossQuiet 调
 	// base.reportToDebugConsole 把画布自己的动作记进统一 debug 日志（console 的
 	// 「节点 · …」行）。没这行注入，上报是空转。
 	base.SetReporter(dl)

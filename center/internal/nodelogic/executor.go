@@ -8,13 +8,38 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
 )
 
-// BossTool：执行上游传入的 boss 命令。
-// - @in data：上游整包 JSON（取其中的 sessionID 定位会话，eventType 标识命令）
+// BossQuiet：执行上游传入的 boss_quiet 事件（用户 /boss <分钟> 或 Agent 设置静默阈值）。
+// - @in data：上游整包 JSON（取其中的 sessionID 定位会话；minutes 为静默分钟数）
 //
 // 输出 JSON：action / sessionID / success / detail
-func BossTool(data map[string]any) map[string]any {
+func BossQuiet(data map[string]any) map[string]any {
+	return bossTool("boss_quiet", data)
+}
+
+// BossStop：执行上游传入的 boss_stop 事件（Agent 调用 boss_stop 或用户 /boss stop）。
+// - @in data：上游整包 JSON（取其中的 sessionID 定位会话）
+//
+// 输出 JSON：action / sessionID / success / detail
+func BossStop(data map[string]any) map[string]any {
+	return bossTool("boss_stop", data)
+}
+
+// BossProgress：执行上游传入的 boss_progress 事件（Agent 上报进度）。
+// - @in data：上游整包 JSON（sessionID 定位会话；progressPercent 0–100、remainingSeconds 秒）
+//
+// 输出 JSON：action / sessionID / success / detail
+func BossProgress(data map[string]any) map[string]any {
+	return bossTool("boss_progress", data)
+}
+
+// bossTool 是三个 boss 工具节点的共享实现（小写开头，扫描器不收录）。cmd 是
+// 节点固定认领的工具类型：上游包 eventType 与之不符时返回 nil（不透传），这样
+// 画布把一个 boss 事件扇出给三个节点时，只有对应类型的那一个真正执行。
+func bossTool(cmd string, data map[string]any) map[string]any {
+	if et := jsonField(data, "eventType"); et != "" && et != cmd {
+		return nil
+	}
 	sessionID := jsonField(data, "sessionID")
-	cmd := jsonField(data, "eventType")
 	ok := true
 	detail := fmt.Sprintf("调用 boss 工具：%s（session=%s）", cmd, sessionID)
 	if r := base.ActiveRuntime(); r != nil && r.Boss != nil {

@@ -42,7 +42,7 @@ func sheetState(sh *sheet.Sheet, id string) string {
 func TestEntry2ChainFilteredLoopRetry(t *testing.T) {
 	sh := entry2Sheet(t)
 	res := map[string]string{ // 轮询结果剧本
-		"S1": "ok",        // error + ok → 退到 stopped
+		"S1": "ok",        // error + ok → 恢复 working
 		"S2": "ok",        // working + ok → 不动
 		"S3": "not_found", // 永远 not_found → 循环到 streak=3 → deleted
 		"S4": "error",     // working + error → error
@@ -70,8 +70,8 @@ func TestEntry2ChainFilteredLoopRetry(t *testing.T) {
 	}
 
 	// 同步支路立即可断言。
-	if s := sheetState(sh, "S1"); s != sheet.StateStopped {
-		t.Fatalf("S1 ok+故障态 → %q, want stopped", s)
+	if s := sheetState(sh, "S1"); s != sheet.StateWorking {
+		t.Fatalf("S1 ok+故障态 → %q, want working", s)
 	}
 	if s := sheetState(sh, "S2"); s != sheet.StateWorking {
 		t.Fatalf("S2 ok+working → %q, want working", s)
@@ -114,10 +114,10 @@ func TestEntry2ChainFilteredLoopRetry(t *testing.T) {
 	}
 }
 
-// TestEntry2ChainFilterSkipsTerminal 状态筛掉终态：deleted 的会话不在查询清单。
-func TestEntry2ChainFilterSkipsTerminal(t *testing.T) {
+// TestEntry2ChainPollsTerminal 终态（deleted/archived）也在查询清单里：查到还在就恢复 working。
+func TestEntry2ChainPollsTerminal(t *testing.T) {
 	sh := entry2Sheet(t)
-	editState(t, sh, "S2", "deleted") // S2 变终态
+	editState(t, sh, "S2", "deleted")
 	editState(t, sh, "S5", "archived")
 	base.SetRuntime(&base.Runtime{
 		Sheet:        sh,
@@ -132,13 +132,9 @@ func TestEntry2ChainFilterSkipsTerminal(t *testing.T) {
 		t.Fatalf("RunPollResult: %v", err)
 	}
 	for _, id := range []string{"S2", "S5"} {
-		if n, _ := sh.Find(id); n == nil {
-			continue
+		if s := sheetState(sh, id); s != sheet.StateWorking {
+			t.Fatalf("%s 应被查询并恢复 working: %q", id, s)
 		}
-	}
-	// S1/S3/S4 仍在（error/working/working 在筛选值内），S2/S5 被跳过。
-	if s := sheetState(sh, "S1"); s != sheet.StateStopped {
-		t.Fatalf("S1 应被查询并复活到 stopped: %q", s)
 	}
 }
 
@@ -146,14 +142,14 @@ func TestEntry2ChainFilterSkipsTerminal(t *testing.T) {
 func entry2TestFlow() string {
 	nodes := []map[string]any{
 		fnNode("timer", "Timer", 0, 0, map[string]string{"periodSeconds": "30"}),
-		fnNode("const", "Constant", 1, 1, map[string]string{"value": "working;subsession_working;stopped;error;sick;remind_failed"}),
+		fnNode("const", "Constant", 1, 1, map[string]string{"value": "working;subsession_working;stopped;error;sick;remind_failed;deleted;archived"}),
 		fnNode("qsheet", "Session Sheet", 2, 0, map[string]string{"op": "read", "outputMode": "all", "filterField": "State", "filterValues": ""}),
 		fnNode("query", "QueryEye", 3, 0, map[string]string{"arrayField": "items", "sessionFields": "sessionID;agent;host"}),
 		fnNode("each", "Foreach", 4, 0, map[string]string{"arrayField": "items"}),
 		fnNode("cls", "Condition", 5, 0, map[string]string{"rules": e2ClsRules()}),
 		fnNode("okread", "Session Sheet", 6, 1, sheetCfg("read", "item.sessionID", "", "")),
 		fnNode("okfault", "Condition", 7, 1, map[string]string{"rules": e2FaultRules()}),
-		fnNode("okrevive", "Session Sheet", 8, 0, sheetCfg("write", "sessionID", "State;NotFoundStreak;NotFoundStreakAt", "stopped;0;0")),
+		fnNode("okrevive", "Session Sheet", 8, 0, sheetCfg("write", "sessionID", "State;NotFoundStreak;NotFoundStreakAt", "working;0;0")),
 		fnNode("okclear", "Session Sheet", 8, 2, sheetCfg("write", "sessionID", "NotFoundStreak;NotFoundStreakAt", "0;0")),
 		fnNode("toread", "Session Sheet", 6, 3, sheetCfg("read", "item.sessionID", "", "")),
 		fnNode("toworking", "Condition", 7, 3, map[string]string{"rules": e2WorkingRules()}),

@@ -20,6 +20,53 @@ func runRemindNode(values map[string]string) map[string]any {
 	return out
 }
 
+// TestBossSplitNodesClaimOwnType 三个拆分后的 boss 节点各只认自己的 eventType：
+// 匹配的节点执行一次回调；不匹配的返回 nil（不透传），所以画布把一个 boss 事件
+// 扇出给三个节点时不会重复执行。
+func TestBossSplitNodesClaimOwnType(t *testing.T) {
+	var calls []string
+	base.SetRuntime(&base.Runtime{
+		Boss: func(eventType, sessionID string, detail map[string]any) (bool, string) {
+			calls = append(calls, eventType+"/"+sessionID)
+			return true, "ok"
+		},
+	})
+	defer base.SetRuntime(nil)
+
+	run := func(name string, packet map[string]any) map[string]any {
+		out, err := runNode(base.NodeContext{ID: "t#" + name, Name: name, Packet: packet})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return out
+	}
+	split := []struct{ node, eventType string }{
+		{"BossQuiet", "boss_quiet"},
+		{"BossStop", "boss_stop"},
+		{"BossProgress", "boss_progress"},
+	}
+	for _, own := range split {
+		for _, got := range split {
+			calls = nil
+			out := run(own.node, map[string]any{"sessionID": "P", "eventType": got.eventType})
+			if got.eventType == own.eventType {
+				if out == nil || out["success"] != true || len(calls) != 1 || calls[0] != own.eventType+"/P" {
+					t.Fatalf("%s 收到 %s：应执行一次，out=%v calls=%v", own.node, got.eventType, out, calls)
+				}
+			} else if out != nil || len(calls) != 0 {
+				t.Fatalf("%s 收到 %s：应跳过返回 nil，out=%v calls=%v", own.node, got.eventType, out, calls)
+			}
+		}
+	}
+
+	// 旧画布兼容：BossTool 别名按上游 eventType 自行认领。
+	calls = nil
+	out := run("BossTool", map[string]any{"sessionID": "P", "eventType": "boss_stop"})
+	if out == nil || len(calls) != 1 || calls[0] != "boss_stop/P" {
+		t.Fatalf("BossTool 兼容分发: out=%v calls=%v", out, calls)
+	}
+}
+
 // Test发送提醒ManualUsesConfiguredText 旧画布（无「提醒来源」）与手动输入
 // 都沿用手填的提醒文案，不走模板渲染。
 func Test发送提醒ManualUsesConfiguredText(t *testing.T) {

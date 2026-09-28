@@ -191,29 +191,46 @@ func TestEntry1ChainAgentTextStopped(t *testing.T) {
 	}
 }
 
-// TestEntry1ChainBossTool 入口1 ⑤：boss 工具事件直连「执行 boss 工具」，不改状态。
+// TestEntry1ChainBossTool 入口1 ⑤：boss 工具事件扇出到三个 boss 节点，各认各的
+// 类型——一次事件只触发一个 boss 回调，且不改会话状态。
 func TestEntry1ChainBossTool(t *testing.T) {
-	sh := newChainSheet(t)
-	var gotEventType, gotSessionID string
-	base.SetRuntime(&base.Runtime{
-		Sheet: sh,
-		Boss: func(eventType, sessionID string, detail map[string]any) (bool, string) {
-			gotEventType, gotSessionID = eventType, sessionID
-			return true, "ok"
-		},
-	})
-	defer base.SetRuntime(nil)
-	base.SetSheet(sh)
-	eng := entry1TestEngine(t)
-	if err := eng.Run(map[string]any{"sessionID": "P", "eventType": "boss_quiet", "minutes": float64(10)}); err != nil {
-		t.Fatalf("Run: %v", err)
+	cases := []struct {
+		eventType string
+		extra     map[string]any
+	}{
+		{"boss_quiet", map[string]any{"minutes": float64(10)}},
+		{"boss_stop", nil},
+		{"boss_progress", map[string]any{"progressPercent": float64(50)}},
 	}
-	if gotEventType != "boss_quiet" || gotSessionID != "P" {
-		t.Fatalf("boss 回调参数 = %s/%s, want boss_quiet/P", gotEventType, gotSessionID)
-	}
-	pn, _ := sh.Find("P")
-	if pn.State != sheet.StateWorking {
-		t.Fatalf("boss 工具路径不应改状态: P.State = %q, want working", pn.State)
+	for _, tc := range cases {
+		t.Run(tc.eventType, func(t *testing.T) {
+			sh := newChainSheet(t)
+			defer base.SetRuntime(nil)
+			var calls []string
+			base.SetRuntime(&base.Runtime{
+				Sheet: sh,
+				Boss: func(eventType, sessionID string, detail map[string]any) (bool, string) {
+					calls = append(calls, eventType)
+					return true, "ok"
+				},
+			})
+			base.SetSheet(sh)
+			eng := entry1TestEngine(t)
+			ev := map[string]any{"sessionID": "P", "eventType": tc.eventType}
+			for k, v := range tc.extra {
+				ev[k] = v
+			}
+			if err := eng.Run(ev); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if len(calls) != 1 || calls[0] != tc.eventType {
+				t.Fatalf("boss 回调 = %v, want 只 [%s]", calls, tc.eventType)
+			}
+			pn, _ := sh.Find("P")
+			if pn.State != sheet.StateWorking {
+				t.Fatalf("boss 工具路径不应改状态: P.State = %q, want working", pn.State)
+			}
+		})
 	}
 }
 
@@ -249,7 +266,9 @@ func entry1TestFlow() string {
 	nodes := []map[string]any{
 		fnNode("eye", "EyeEvent", 0, 0, map[string]string{}),
 		fnNode("cls", "Condition", 1, 0, map[string]string{"rules": clsRules()}),
-		fnNode("boss", "BossTool", 2, 0, map[string]string{}),
+		fnNode("bossq", "BossQuiet", 2, -3, map[string]string{}),
+		fnNode("bosss", "BossStop", 2, -2, map[string]string{}),
+		fnNode("bossp", "BossProgress", 2, -1, map[string]string{}),
 		fnNode("rd3", "Session Sheet", 2, 1, sheetRead()),
 		fnNode("const", "Constant", 2, 2, map[string]string{"value": "working;subsession_working"}),
 		fnNode("cstop", "Condition", 3, 1, map[string]string{"rules": condJSON("isStopped", "State", "=", "stopped")}),
@@ -269,7 +288,9 @@ func entry1TestFlow() string {
 	}
 	edges := []edge{
 		{"e1", "eye", "cls", "out", "in:data"},
-		{"e2", "cls", "boss", "out:bossTool", "in:data"},
+		{"e2a", "cls", "bossq", "out:bossTool", "in:data"},
+		{"e2b", "cls", "bosss", "out:bossTool", "in:data"},
+		{"e2c", "cls", "bossp", "out:bossTool", "in:data"},
 		{"e3", "cls", "rd3", "out:agentTextOutput", "in:data"},
 		{"e4", "cls", "rdmain", "out:activeEvent", "in:data"},
 		{"e5", "rd3", "cstop", "out", "in:data"},

@@ -69,7 +69,9 @@ const OUTPUT_LABELS: Record<string, string> = {
     Timer: '触发',
     Constant: '常量值',
     Extract: '提取结果',
-    BossTool: '执行结果',
+    BossQuiet: '静默结果',
+    BossStop: '停止结果',
+    BossProgress: '进度结果',
     Delay: '延迟放行',
     SendReminder: '发送结果',
 };
