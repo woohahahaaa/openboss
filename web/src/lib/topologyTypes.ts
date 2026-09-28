@@ -1,6 +1,6 @@
-// 逻辑拓扑节点定义：与 center/internal/topology 返回的 JSON 对齐。
-// 字段命名必须与后端 struct tag 一致（id/name/language/filePath/
-// description/params/{name,type,hasDefault,defaultText}/returnType/…）。
+/** 节点定义：与 center/internal/topology 返回的 JSON 对齐。字段命名必须
+ *  与后端 struct tag 一致（id/name/language/filePath/description/params/
+ *  {name,type,hasDefault,defaultText}/returnType/reportsDebug/…）。 */
 
 export type NodeLanguage = 'go' | 'typescript';
 
@@ -23,6 +23,9 @@ export interface FunctionNode {
     params: ParamInfo[];
     outs?: Array<{ name: string; help?: string }>;
     returnType: string;
+    /** 后端扫描器检测到节点源文件里有 debug console 上报调用（AST 级，
+     *  base.ReportDecision / reportEyeEvent / debuglog.Append 等）。 */
+    reportsDebug?: boolean;
 }
 
 export interface ScanResult {

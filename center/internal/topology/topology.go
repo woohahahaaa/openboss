@@ -55,6 +55,12 @@ type Node struct {
 	Params      []Param `json:"params"`
 	Outs        []Out   `json:"outs,omitempty"`
 	ReturnType  string  `json:"returnType"`
+	// ReportsDebug marks nodes that report into the unified debug console:
+	// the scanner detects the reporting calls (base.ReportDecision,
+	// reportEyeEvent, debuglog Append/AppendDecision) in the node's source
+	// file via AST — never a hand-maintained name list. The card renders the
+	// debug-console bug icon from this flag.
+	ReportsDebug bool `json:"reportsDebug"`
 }
 
 // Result is the full scan outcome for one root directory.
@@ -222,6 +228,45 @@ func collectDir(res *Result, dir, root string, seen map[string]bool) {
 // Go: real AST parsing.
 // ---------------------------------------------------------------------------
 
+// debugCallMarkers are the reporting entry points the AST detector looks
+// for. Two shapes cover both call styles nodelogic uses:
+//   - qualified calls: base.ReportDecision / debuglog.Append /
+//     debuglog.AppendDecision (pkg.Func)
+//   - bare package-local calls: reportEyeEvent (Func) — the EyeEvent entry's
+//     reporting lives in runner.go's dispatch, so detection is per FILE: any
+//     reporting call in the file marks every node scanned from that file.
+var debugCallMarkers = map[string]bool{
+	"ReportDecision": true,
+	"AppendDecision": true,
+	"Append":         true,
+	"reportEyeEvent": true,
+	"SetDebugLog":    true,
+}
+
+// fileReportsDebug walks the file AST looking for a call whose function name
+// matches a reporting marker (bare or pkg-qualified). Full-body walk of one
+// file per scan is cheap relative to parsing.
+func fileReportsDebug(f *ast.File) bool {
+	found := false
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if ok {
+			switch fn := call.Fun.(type) {
+			case *ast.Ident:
+				if debugCallMarkers[fn.Name] {
+					found = true
+				}
+			case *ast.SelectorExpr:
+				if debugCallMarkers[fn.Sel.Name] {
+					found = true
+				}
+			}
+		}
+		return !found
+	})
+	return found
+}
+
 func parseGoFile(repoFile, path string) []Node {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -233,6 +278,10 @@ func parseGoFile(repoFile, path string) []Node {
 		return nil
 	}
 	var nodes []Node
+	// One detection pass per file: EyeEvent's reporting happens in the same
+	// file's dispatch (runner.go), so file-level granularity is the contract
+	// (see debugCallMarkers).
+	reportsDebug := fileReportsDebug(f)
 	for _, decl := range f.Decls {
 		fd, ok := decl.(*ast.FuncDecl)
 		if !ok || fd.Name == nil || fd.Body == nil {
@@ -255,12 +304,13 @@ func parseGoFile(repoFile, path string) []Node {
 			name = displayName
 		}
 		n := Node{
-			ID:          repoFile + "#" + fd.Name.Name,
-			Name:        name,
-			Language:    "go",
-			ReturnType:  formatResults(fd.Type.Results),
-			Description: strings.Join(descLines, " "),
-			Outs:        outs,
+			ID:           repoFile + "#" + fd.Name.Name,
+			Name:         name,
+			Language:     "go",
+			ReturnType:   formatResults(fd.Type.Results),
+			Description:  strings.Join(descLines, " "),
+			Outs:         outs,
+			ReportsDebug: reportsDebug,
 		}
 		if fd.Type.Params != nil {
 			for _, fld := range fd.Type.Params.List {
