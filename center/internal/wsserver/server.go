@@ -1452,10 +1452,14 @@ func (s *Server) SetAgentMdAcks(
 	s.cfg.OnAgentMdCheckAck = onCheck
 }
 
-// SendToAgent marshals payload into an envelope and writes it to EVERY
-// registered eye of the named agent. Used by agent.md.set / agent.md.check:
-// each eye of the agent independently applies the command to its own
-// AGENTS.md, so every workspace eye must receive it.
+// SendToAgent marshals payload into an envelope and writes it to ONE eye per
+// host among the named agent's registered eyes. agent.md.set / agent.md.check
+// act on the agent-software-global AGENTS.md (one file per host — every
+// workspace eye resolves the same agentMdPath), so fanning out to every
+// workspace eye rewrites the same file N times concurrently and floods the
+// fingerprint state with N identical acks. One representative eye per host
+// executes the command: same file written once, one ack. Eyes without a
+// HostID (legacy) each receive the frame as before.
 func (s *Server) SendToAgent(agent, frameType string, payload any) error {
 	if agent == "" {
 		return s.SendAll(frameType, payload)
@@ -1468,11 +1472,19 @@ func (s *Server) SendToAgent(agent, frameType string, payload any) error {
 	s.mu.RLock()
 	list, ok := s.active[agent]
 	var conns []*conn
+	seenHost := make(map[protocol.HostID]bool)
 	if ok {
 		for _, c := range list {
-			if c.register != nil {
-				conns = append(conns, c)
+			if c.register == nil {
+				continue
 			}
+			if c.register.HostID != "" {
+				if seenHost[c.register.HostID] {
+					continue
+				}
+				seenHost[c.register.HostID] = true
+			}
+			conns = append(conns, c)
 		}
 	}
 	s.mu.RUnlock()
