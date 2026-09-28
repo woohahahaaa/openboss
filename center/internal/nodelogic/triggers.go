@@ -114,30 +114,3 @@ func eyeEventDebugDetail(eventType, toolName string) string {
 		return ""
 	}
 }
-
-// reportEyeEvent 由 runner 在分发入口1 事件时调用：把事件事实直接写进统一
-// debug 日志（KindFrame + 语义 type）。上报权威从 wsserver.captureInbound
-// 迁到画布入口——console 的入站行即「画布收到并处理的事件」；连接层帧
-// （register/heartbeat/conn/门禁）不进画布，仍由 wsserver 原地记账。
-func reportEyeEvent(event map[string]any) {
-	eventType := jsonField(event, "eventType")
-	typ, ok := eyeEventDebugType(eventType)
-	if !ok {
-		return
-	}
-	dl := debuglog.Global()
-	if dl == nil {
-		return
-	}
-	dl.Append(debuglog.DebugEvent{
-		TS:        time.Now().UnixMilli(),
-		Direction: debuglog.DirIn,
-		Kind:      debuglog.KindFrame,
-		Type:      typ,
-		SessionID: jsonField(event, "sessionID"),
-		Agent:     jsonField(event, "agent"),
-		HostID:    jsonField(event, "host"),
-		Event:     eventType,
-		Detail:    eyeEventDebugDetail(eventType, jsonField(event, "toolName")),
-	})
-}

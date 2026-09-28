@@ -687,6 +687,7 @@ type EyeSessionSummary struct {
 type ProcessSummary struct {
 	Agent        string                `json:"agent"`
 	PID          int                   `json:"pid"`
+	ParentPID    int                   `json:"parentPID,omitempty"`
 	HostID       string                `json:"hostID"`
 	GroupID      string                `json:"groupID"`
 	GroupingMode protocol.GroupingMode `json:"groupingMode"`
@@ -782,12 +783,25 @@ func processListLocked(list []*conn, agent string) []ProcessSummary {
 		ps.Agent = agent
 		if mode == protocol.GroupingModeByProcess {
 			ps.PID = pp
+		} else if mode == protocol.GroupingModeByHost {
+			// by_host eyes now report their process identity too: expose it
+			// so the UI can show real PIDs and per-process actions instead
+			// of a meaningless 0. Selection stays group-scoped (by_host
+			// semantics unchanged) — this is display/observability only.
+			if ps.PID == 0 {
+				ps.PID = pp
+			}
+			if ps.ParentPID == 0 {
+				ps.ParentPID = int(c.register.ParentProcessId)
+			}
+			ps.Local = isLocalProcess(pp)
 		}
 		ps.HostID = string(c.register.HostID)
 		ps.GroupID = groupID
 		ps.GroupingMode = mode
 		ps.EyeCount++
-		ps.Local = mode == protocol.GroupingModeByProcess && isLocalProcess(pp)
+		ps.Local = mode == protocol.GroupingModeByProcess && isLocalProcess(pp) ||
+			mode == protocol.GroupingModeByHost && ps.Local
 		ps.Location = location
 		ps.LocationLabel = locationLabel(c.location)
 		if c.register.StartedAtUnixMs > ps.StartedAtMs {

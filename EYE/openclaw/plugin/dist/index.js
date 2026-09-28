@@ -677,7 +677,7 @@ function capabilityError(message) {
 }
 
 // src/sub-function/contract.ts
-var SESSION_KEYS = ["id", "title", "parentID", "archived", "time", "rawStatus", "model", "project"];
+var SESSION_KEYS = ["id", "title", "parentID", "archived", "model", "project"];
 function isRecord(v) {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
@@ -1617,12 +1617,10 @@ class EyeManager {
       abilities: identity.abilities === undefined ? undefined : [...identity.abilities],
       nonce: identity.nonce,
       startedAtUnixMs: identity.startedAtUnixMs,
-      ...identity.groupingMode === "by_host" ? {} : {
-        eyePID: identity.eyePID,
-        eyeProcessId: identity.eyeProcessId,
-        parentProcessId: identity.parentProcessId,
-        agentProcessPID: identity.agentProcessPID
-      },
+      eyePID: identity.eyePID,
+      eyeProcessId: identity.eyeProcessId,
+      parentProcessId: identity.parentProcessId,
+      agentProcessPID: identity.agentProcessPID,
       ...authToken !== undefined && authToken.length > 0 ? { token: authToken } : {}
     };
     const ok = this.transport.send({

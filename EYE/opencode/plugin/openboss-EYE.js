@@ -2080,12 +2080,10 @@ class EyeManager {
       abilities: identity.abilities === undefined ? undefined : [...identity.abilities],
       nonce: identity.nonce,
       startedAtUnixMs: identity.startedAtUnixMs,
-      ...identity.groupingMode === "by_host" ? {} : {
-        eyePID: identity.eyePID,
-        eyeProcessId: identity.eyeProcessId,
-        parentProcessId: identity.parentProcessId,
-        agentProcessPID: identity.agentProcessPID
-      },
+      eyePID: identity.eyePID,
+      eyeProcessId: identity.eyeProcessId,
+      parentProcessId: identity.parentProcessId,
+      agentProcessPID: identity.agentProcessPID,
       ...authToken !== undefined && authToken.length > 0 ? { token: authToken } : {}
     };
     const ok = this.transport.send({
@@ -2646,7 +2644,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.1.15";
+var EYE_VERSION = "0.1.16";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

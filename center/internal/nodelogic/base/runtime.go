@@ -66,26 +66,6 @@ type Reporter interface {
 var reporter struct {
 	mu sync.RWMutex
 	r  Reporter
-	dl debuglogGlobal
-}
-
-// debuglogGlobal is the minimal Append contract nodelogic needs to record
-// inbound frame facts (EyeEvent entry). Satisfied by *debuglog.Log; kept as
-// an interface so base never imports debuglog.
-type debuglogGlobal interface {
-	Append(e DebugEvent)
-}
-
-// DebugEvent 是 base.DebugLog 消费的最小事件形状（与 debuglog.DebugEvent
-// 字段对齐的本地拷贝）：nodelogic 构造它，适配层转成真正的 debuglog 事件。
-type DebugEvent = debugEventAlias
-
-// DebugLog returns the bound debug log (nil in test / panel contexts). The
-// canvas entry node EyeEvent uses it to record inbound frame facts itself.
-func DebugLog() debuglogGlobal {
-	reporter.mu.RLock()
-	defer reporter.mu.RUnlock()
-	return reporter.dl
 }
 
 // ReportDecision 让节点直接向 debug console 上报一条决策。未装配 reporter
