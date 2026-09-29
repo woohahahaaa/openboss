@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -107,15 +108,57 @@ func (e *Engine) trigger() (string, bool) {
 	return "", false
 }
 
+// TimerSpec 描述画布上一个可自计时的 Timer 节点：节点 ID + 周期秒。
+type TimerSpec struct {
+	ID        string
+	PeriodSec int
+}
+
+// Timers 列出画布上全部 Timer 节点及其周期，供外部 ticker 按周期驱动
+//（Timer 自计时：引擎本身无定时器，由宿主以 RunTimer 周期调用实现）。
+func (e *Engine) Timers() []TimerSpec {
+	ids := make([]string, 0, len(e.nodes))
+	for id := range e.nodes {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := make([]TimerSpec, 0, 2)
+	for _, id := range ids {
+		n := e.nodes[id]
+		if n.Data.Node.Name != "Timer" {
+			continue
+		}
+		sec, err := strconv.Atoi(strings.TrimSpace(n.Data.Values["periodSeconds"]))
+		if err != nil || sec <= 0 {
+			continue
+		}
+		out = append(out, TimerSpec{ID: id, PeriodSec: sec})
+	}
+	return out
+}
+
+// RunTimer 从指定 Timer 节点起跑一次整链（自计时的触发入口：宿主 ticker
+// 到期调用）。packet 通常是空触发拍；链上节点按自己的配置读表/取包。
+func (e *Engine) RunTimer(id string, packet map[string]any) error {
+	n, ok := e.nodes[id]
+	if !ok || n.Data.Node.Name != "Timer" {
+		return fmt.Errorf("节点 %s 不是 Timer", id)
+	}
+	if packet == nil {
+		packet = map[string]any{}
+	}
+	return e.runFrom(id, packet)
+}
+
 // pollTrigger 找入口3 的扫表触发节点：名为 Timer 且 periodSeconds=1 的实例。
 func (e *Engine) pollTrigger() (string, bool) {
 	return e.timerTrigger("1")
 }
 
-// HasPollTrigger reports whether the canvas carries an entry-3 sweep trigger
-// (Timer periodSeconds=1) — i.e. the drawn topology owns the reminder decision.
-func (e *Engine) HasPollTrigger() bool {
-	_, ok := e.pollTrigger()
+// HasTimerPeriod 报告画布是否携带指定周期（秒）的 Timer 节点（timerTrigger
+// 的公开只读视图，供 app 层装配判断）。
+func (e *Engine) HasTimerPeriod(sec string) bool {
+	_, ok := e.timerTrigger(sec)
 	return ok
 }
 
@@ -287,28 +330,54 @@ type qEntry struct {
 }
 
 func (e *Engine) deliver(n flowNode, out map[string]any, q *[]qEntry, aux map[string]map[string]any) {
+	// 拆包分发（Foreach 节点）：把输出里的「数组」逐元素投递给走 out:items
+	// 的出边。按「元素成组」排序——同一个元素的各下游边连续入队，而不是
+	// 「先投完所有元素的某条边、再投下一条边」：外接比较值/常量值按目标
+	// 节点记账（aux[target][port]），逐元素成组能保证每条记录的外接绑定在
+	// 被下一条记录覆盖前就用掉，不会串值。
+	// 元素包 = {item, index, 上游原字段...}；元素是 map（如会话活动表记录
+	// 快照）时其字段同时平铺到包顶层（不覆盖上游已有键），下游的条件判断/
+	// 写表/发提醒按未加前缀的字段名直接取值；item 键保留，前缀取法照旧可用。
+	var itemEdges []flowEdge
 	for _, ed := range e.outs[n.ID] {
-		var passAny any
-		if ed.SourceHandle == "out" || ed.SourceHandle == "" {
-			passAny = out
-		} else if route := strings.TrimPrefix(ed.SourceHandle, "out:"); route == "items" {
-			// 拆包分发（Foreach 节点）：把输出里的「数组」逐元素入队，
-			// 每个元素触发一次下游链。元素包 = {item, index, 上游原字段...}。
-			items := arrayItems(out["items"])
-			for i, it := range items {
-				m := map[string]any{}
+		if strings.HasPrefix(ed.SourceHandle, "out:") && strings.TrimPrefix(ed.SourceHandle, "out:") == "items" {
+			itemEdges = append(itemEdges, ed)
+		}
+	}
+	if len(itemEdges) > 0 {
+		items := arrayItems(out["items"])
+		for i, it := range items {
+			rec, _ := it.(map[string]any)
+			for _, ed := range itemEdges {
+				m := make(map[string]any, len(out)+len(rec)+2)
 				for k, v := range out {
 					m[k] = v
 				}
 				m["item"] = it
 				m["index"] = i
+				for k, v := range rec {
+					if k == "item" || k == "index" {
+						continue
+					}
+					if _, exists := m[k]; !exists {
+						m[k] = v
+					}
+				}
 				if q != nil {
 					*q = append(*q, qEntry{nodeID: ed.Target, packet: m})
 				}
 			}
-			continue
+		}
+	}
+	for _, ed := range e.outs[n.ID] {
+		var passAny any
+		if ed.SourceHandle == "out" || ed.SourceHandle == "" {
+			passAny = out
 		} else if strings.HasPrefix(ed.SourceHandle, "out:") {
 			route := strings.TrimPrefix(ed.SourceHandle, "out:")
+			if route == "items" {
+				continue // 已在上面按元素成组投递
+			}
 			v, ok := nilSafe(out[route])
 			if !ok {
 				continue // 条件判断未命中该路由

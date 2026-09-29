@@ -2010,8 +2010,20 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// Entry-3 canvas: the poller's per-session decision (reminder gate +
 	// grace eviction) runs through the topology; entry-2 poll-result chains
 	// run through the topology too.
-	pol.SetCanvasEvaluator(nodeGW.runPoll)
-	pol.SetPollResultEvaluator(nodeGW.runPollResult)
+	// Timer 自计时接管：画布携带对应周期的 Timer 节点时，该链由下面的
+	// ticker 按节点周期自驱（SweepTimers），poller 不再逐 session/逐周期
+	// 驱动同一画布——否则每条链会跑两遍（提醒双发、查询翻倍）。poller 的
+	// 求值器退位成 no-op（返回 nil = 画布已处理），硬编码兜底同样不再执行。
+	if nodeGW.hasTimer("1") {
+		pol.SetCanvasEvaluator(func(string) error { return nil })
+	} else {
+		pol.SetCanvasEvaluator(nodeGW.runPoll)
+	}
+	if nodeGW.hasTimer("30") {
+		pol.SetPollResultEvaluator(func() error { return nil })
+	} else {
+		pol.SetPollResultEvaluator(nodeGW.runPollResult)
+	}
 
 	// Signal handling: cancel context on SIGINT/SIGTERM.
 	sigCh := make(chan os.Signal, 1)
@@ -2022,7 +2034,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 
 	// 8-9. Start all subsystems.
 	var wg sync.WaitGroup
-	wg.Add(5)
+	wg.Add(6)
 	go func() {
 		defer wg.Done()
 		defer cancel()
@@ -2034,6 +2046,26 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	go func() {
 		defer wg.Done()
 		pol.Run(ctx)
+	}()
+	// Timer 自计时：每秒醒一次，把画布上到期（周期已满）的 Timer 节点各
+	// 触发一轮整链。闸门与 poller 一致：全局监控关闭时不扫；没有任何
+	// eye 连接时也不扫——避免 eye 断连期间入口2 把全部会话判成 error、
+	// 入口3 再把它们清退（设计规定的 1 小时断连宽限）。
+	go func() {
+		defer wg.Done()
+		tick := time.NewTicker(1 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				if !mon.Enabled() || !ws.IsConnected() {
+					continue
+				}
+				nodeGW.SweepTimers(time.Now().Unix())
+			}
+		}
 	}()
 	go func() {
 		defer wg.Done()

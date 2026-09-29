@@ -57,10 +57,10 @@ func TestEntry3ChainReminders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}
-	for _, id := range []string{"A", "B", "C", "D", "E", "F", "G", "H"} {
-		if err := eng.RunPoll(map[string]any{"sessionID": id}); err != nil {
-			t.Fatalf("RunPoll %s: %v", id, err)
-		}
+	// 全量扫表：一次 Timer 触发读全表 → Foreach 逐条下发，所有会话在同一轮
+	// 里各自判定，不需要（也不应该）逐个 session 调用。
+	if err := eng.RunPoll(map[string]any{}); err != nil {
+		t.Fatalf("RunPoll: %v", err)
 	}
 
 	if sentTo("A") != 1 || reminded("A") != 1 {
@@ -86,26 +86,82 @@ func TestEntry3ChainReminders(t *testing.T) {
 	}
 }
 
-// entry3TestFlow 入口3 链路（与部署画布同构）。
+// TestEntry3ChainSendFailRetry 发送失败走重试链：最多发 3 次（首次+2 补发），
+// 成功后只记 1 次；全失败则放弃、不记数。
+func TestEntry3ChainSendFailRetry(t *testing.T) {
+	sh := sheet.New(2, nil)
+	var mu sync.Mutex
+	calls := map[string]int{}
+	base.SetRuntime(&base.Runtime{
+		Sheet: sh,
+		SendReminder: func(sid, text string) bool {
+			mu.Lock()
+			calls[sid]++
+			mu.Unlock()
+			return false
+		},
+		RemindText: func(source, sid string) string { return source + "@" + sid },
+	})
+	defer base.SetRuntime(nil)
+
+	for _, id := range []string{"A", "B"} {
+		sh.EnsureNodeForHost("opencode", "h1", id, nil)
+	}
+	now := time.Now().Unix()
+	mk := func(id, f, v string) {
+		base.EditSheet(base.SheetOption{Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id, WriteField: f, NewValue: v, Mode: "writeThenRead"})
+	}
+	mk("A", "State;QuietSeconds;LastValidAt;ReminderedCount;LastRemindedAt", fmt.Sprintf("working;5;%d;0;0", now-100))
+
+	eng, err := base.NewEngine([]byte(entry3TestFlow()), NodeRunner)
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	// 全失败：最多 3 次尝试（首次 + 2 补发）后放弃，计数保持 0。
+	if err := eng.RunPoll(map[string]any{}); err != nil {
+		t.Fatalf("RunPoll: %v", err)
+	}
+	// Delay(0.05s) 由引擎异步投递，等重试链跑完再断言。
+	time.Sleep(300 * time.Millisecond)
+	mu.Lock()
+	a := calls["A"]
+	mu.Unlock()
+	if a != 3 {
+		t.Fatalf("全失败应尝试 3 次，got %d", a)
+	}
+	if n, _ := sh.Find("A"); n.ReminderedCount != 0 {
+		t.Fatalf("全失败不应记数：ReminderedCount=%d", n.ReminderedCount)
+	}
+}
+
 func entry3TestFlow() string {
+	readAll := map[string]string{
+		"op": "read", "outputMode": "all", "filterField": "State", "filterValues": "",
+		"matchFields": "sessionID;agent;host", "writeFields": "", "newValues": "",
+	}
 	nodes := []map[string]any{
 		fnNode("t3", "Timer", 0, 0, map[string]string{"periodSeconds": "1"}),
-		fnNode("rd", "Session Sheet", 1, 0, sheetRead()),
-		fnNode("exq", "Extract", 1, 1, map[string]string{"field": "QuietSeconds", "defaultValue": ""}),
-		fnNode("cevict", "Condition", 2, 0, map[string]string{"rules": e3EvictRules()}),
-		fnNode("del", "Session Sheet", 3, 0, map[string]string{"op": "delete", "matchFields": "sessionID", "writeFields": "", "newValues": ""}),
-		fnNode("cq", "Condition", 2, 1, map[string]string{"rules": e3QuietRules()}),
-		fnNode("sndq", "SendReminder", 3, 1, map[string]string{"remindSource": "supervisor"}),
-		fnNode("cokq", "Condition", 4, 1, map[string]string{"rules": e3OkRules()}),
-		fnNode("wq", "Session Sheet", 5, 1, sheetCfg("write", "sessionID", "ReminderedCount;LastRemindedAt", "+1;now")),
-		fnNode("cmax", "Condition", 6, 1, map[string]string{"rules": e3MaxRules()}),
-		fnNode("rq", "Session Sheet", 6, 2, sheetCfg("read", "sessionID", "", "")),
-		fnNode("wsick", "Session Sheet", 7, 1, sheetCfg("write", "sessionID", "State;EndAt", "sick;now")),
-		fnNode("cp", "Condition", 2, 2, map[string]string{"rules": e3ProgRules()}),
-		fnNode("wstop", "Session Sheet", 3, 2, sheetCfg("write", "sessionID", "State;EndAt", "stopped;now")),
-		fnNode("sndp", "SendReminder", 3, 3, map[string]string{"remindSource": "progress"}),
-		fnNode("cokp", "Condition", 4, 3, map[string]string{"rules": e3OkRules()}),
-		fnNode("wp", "Session Sheet", 5, 3, sheetCfg("write", "sessionID", "ProgressAnchorAt", "now")),
+		fnNode("rd", "Session Sheet", 1, 0, readAll),
+		fnNode("fe", "Foreach", 2, 0, map[string]string{"arrayField": "items"}),
+		fnNode("exq", "Extract", 2, 1, map[string]string{"field": "QuietSeconds", "defaultValue": ""}),
+		fnNode("cevict", "Condition", 3, 0, map[string]string{"rules": e3EvictRules()}),
+		fnNode("del", "Session Sheet", 4, 0, map[string]string{"op": "delete", "matchFields": "sessionID", "writeFields": "", "newValues": ""}),
+		fnNode("cq", "Condition", 3, 1, map[string]string{"rules": e3QuietRules()}),
+		fnNode("cfill", "Condition", 3, 4, map[string]string{"rules": e3FillRules()}),
+		fnNode("wfill", "Session Sheet", 4, 4, sheetCfg("write", "sessionID", "QuietSeconds", "300")),
+		fnNode("sndq", "SendReminder", 4, 1, map[string]string{"remindSource": "supervisor"}),
+		fnNode("cokq", "Condition", 5, 1, map[string]string{"rules": e3OkRules()}),
+		fnNode("wq", "Session Sheet", 6, 1, sheetCfg("write", "sessionID", "ReminderedCount;LastRemindedAt", "+1;now")),
+		fnNode("retry", "Loop", 5, 2, map[string]string{"maxLoops": "2", "breakCondition": ""}),
+		fnNode("rdelay", "Delay", 6, 2, map[string]string{"delaySeconds": "0.05"}),
+		fnNode("cmax", "Condition", 7, 1, map[string]string{"rules": e3MaxRules()}),
+		fnNode("rq", "Session Sheet", 7, 2, sheetCfg("read", "sessionID", "", "")),
+		fnNode("wsick", "Session Sheet", 8, 1, sheetCfg("write", "sessionID", "State;EndAt", "sick;now")),
+		fnNode("cp", "Condition", 3, 2, map[string]string{"rules": e3ProgRules()}),
+		fnNode("wstop", "Session Sheet", 4, 2, sheetCfg("write", "sessionID", "State;EndAt", "stopped;now")),
+		fnNode("sndp", "SendReminder", 4, 3, map[string]string{"remindSource": "progress"}),
+		fnNode("cokp", "Condition", 5, 3, map[string]string{"rules": e3OkRules()}),
+		fnNode("wp", "Session Sheet", 6, 3, sheetCfg("write", "sessionID", "ProgressAnchorAt", "now")),
 	}
 	type edge struct {
 		ID           string `json:"id"`
@@ -116,26 +172,36 @@ func entry3TestFlow() string {
 	}
 	edges := []edge{
 		{"y1", "t3", "rd", "out", "in:data"},
-		{"y2", "rd", "exq", "out", "in:data"},
+		{"y2", "rd", "fe", "out", "in:data"},
+		{"y2a", "fe", "exq", "out:items", "in:data"},
 		{"y3", "exq", "cq", "out", "in:value:0:3"},
 		{"y4", "exq", "cq", "out", "in:value:0:5"},
-		{"y5", "rd", "cevict", "out", "in:data"},
+		{"y5", "fe", "cevict", "out:items", "in:data"},
 		{"y6", "cevict", "del", "out:terminalGraceExceeded", "in:data"},
 		{"y7", "cevict", "del", "out:stoppedGraceExceeded", "in:data"},
-		{"y8", "rd", "cq", "out", "in:data"},
+		{"y8", "fe", "cq", "out:items", "in:data"},
 		{"y9", "cq", "sndq", "out:quietReached", "in:data"},
+		{"y9a", "fe", "cfill", "out:items", "in:data"},
+		{"y9b", "cfill", "wfill", "out:quietUnset", "in:data"},
 		{"y10", "sndq", "cokq", "out", "in:data"},
 		{"y11", "cokq", "wq", "out:success", "in:data"},
+		{"y11b", "cokq", "retry", "out:other", "in:data"},
+		{"y11c", "retry", "rdelay", "out:continue", "in:data"},
+		{"y11d", "rdelay", "sndq", "out", "in:data"},
 		{"y12", "wq", "rq", "out", "in:data"},
 		{"y12b", "rq", "cmax", "out", "in:data"},
 		{"y13", "cmax", "wsick", "out:maxReached", "in:data"},
-		{"y14", "rd", "cp", "out", "in:data"},
+		{"y14", "fe", "cp", "out:items", "in:data"},
 		{"y15", "cp", "wstop", "out:progressFull", "in:data"},
 		{"y16", "cp", "sndp", "out:intervalDue", "in:data"},
 		{"y17", "sndp", "cokp", "out", "in:data"},
 		{"y18", "cokp", "wp", "out:success", "in:data"},
 	}
 	return flowJSON(nodes, edges)
+}
+
+func e3FillRules() string {
+	return `[{"name":"quietUnset","match":"all","conds":[{"field":"QuietSeconds","op":"=","value":"0"}]}]`
 }
 
 func e3EvictRules() string {

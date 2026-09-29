@@ -9,6 +9,7 @@ package app
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/woohahahaaa/wogo/center/internal/activitylog"
 	"github.com/woohahahaaa/wogo/center/internal/config"
@@ -26,6 +27,10 @@ type nodeEngineGateway struct {
 	store *topologystore.Store
 	gen   uint64
 	eng   *base.Engine
+	// Timer 自计时记账：lastSweep 记每个 Timer 节点上次触发时刻（unix 秒）；
+	// sweeping 防重入——上一轮扫表未结束时跳过本轮 tick。
+	lastSweep map[string]int64
+	sweeping  atomic.Bool
 }
 
 func newNodeEngineGateway(store *topologystore.Store) *nodeEngineGateway {
@@ -56,15 +61,57 @@ func (g *nodeEngineGateway) runPollResult() error {
 	})
 }
 
-// entry3Active reports whether the drawn topology owns entry-3 (carries a
-// 定时器(周期秒=1) sweep trigger). Used to stand down the hardcoded
-// progress-reminder scan so prompts are never sent twice.
-func (g *nodeEngineGateway) entry3Active() bool {
+// SweepTimers 是 Timer 自计时的执行面：宿主 ticker 每秒调用一次，网关对
+// 画布上每个 Timer 节点检查「距上次触发是否已满周期」，到期即从该 Timer
+// 起跑整链。上一轮扫表还在跑（链上有网络/延迟节点）时本轮直接跳过，绝不
+// 重入——宁可晚一拍，不可并发写活动表。lastSweep 按 Timer 节点 ID 记账，
+// 画布重建（同 ID）后周期衔接不重置；节点被删则连同记录一起失效。
+func (g *nodeEngineGateway) SweepTimers(nowSec int64) {
+	if !g.sweeping.CompareAndSwap(false, true) {
+		return
+	}
+	defer g.sweeping.Store(false)
+	g.mu.Lock()
+	last := g.lastSweep
+	g.mu.Unlock()
+	var fired []string
+	_, _ = g.exec(func(eng *base.Engine) error {
+		for _, t := range eng.Timers() {
+			if nowSec-last[t.ID] < int64(t.PeriodSec) {
+				continue
+			}
+			if err := eng.RunTimer(t.ID, nil); err != nil {
+				return err
+			}
+			fired = append(fired, t.ID)
+		}
+		return nil
+	})
+	g.mu.Lock()
+	if g.lastSweep == nil {
+		g.lastSweep = map[string]int64{}
+	}
+	for _, id := range fired {
+		g.lastSweep[id] = nowSec
+	}
+	g.mu.Unlock()
+}
+
+// hasTimer 报告当前画布是否携带指定周期（秒）的 Timer 节点。app 启动装配
+// 用它决定 poller 的画布接管方式：Timer 自计时的链不再由 poller 驱动。
+func (g *nodeEngineGateway) hasTimer(periodSec string) bool {
 	eng, err := g.engine()
 	if err != nil || eng == nil {
 		return false
 	}
-	return eng.HasPollTrigger()
+	return eng.HasTimerPeriod(periodSec)
+}
+
+// entry3Active reports whether the drawn topology owns entry-3 (carries a
+// 定时器(周期秒=1) sweep trigger). Used to stand down the hardcoded
+// progress-reminder scan so prompts are never sent twice.
+func (g *nodeEngineGateway) entry3Active() bool {
+	return g.hasTimer("1")
 }
 
 // exec runs fn against the (lazily rebuilt, generation-checked) engine.

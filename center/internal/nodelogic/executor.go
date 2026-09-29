@@ -112,12 +112,18 @@ func SendReminder(data map[string]any, remindSource string, remindText string) m
 			r.Log(sessionID, activitylog.ActionTimeoutNoActivity, detail)
 		}
 	}
-	return map[string]any{
+	// 输出统一为「动作执行结果」= 布尔成败 + 会话身份；loopCount 原样透传
+	//（供发送失败的重试 Loop 计数，包里没有时不影响输出形状）。
+	out := map[string]any{
 		"success":   ok,
 		"sessionID": sessionID,
 		"agent":     pktAgent(data),
 		"hostID":    pktHost(data),
 	}
+	if lc, present := data["loopCount"]; present {
+		out["loopCount"] = lc
+	}
+	return out
 }
 
 // SendAbort：向会话的配对 eye 发一次中止请求（send.abort），让 Agent 当前一轮
