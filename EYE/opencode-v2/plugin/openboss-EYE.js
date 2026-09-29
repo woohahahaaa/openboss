@@ -153,6 +153,7 @@ var HOLD_RESOLVE_MS = 2000;
 var CLASSIFIED_TTL_MS = 60000;
 var SLOT_TTL_MS = 30 * 60000;
 var PRUNE_THROTTLE_MS = 1000;
+var TOOL_NAME_CAP = 500;
 var reminderGlobal = globalThis;
 var newState = () => ({
   slotBySession: new Map,
@@ -200,6 +201,21 @@ function makeReminderTracker(now = Date.now, state = sharedState) {
     },
     matches(event) {
       prune();
+      if (event.type === "session.inbox.enqueued") {
+        const data = asRecord(event.properties?.data);
+        const item = asRecord(data?.item);
+        const inboxSessionID = stringOrUndefined(data?.sessionID);
+        if (inboxSessionID === undefined || stringOrUndefined(item?.type) !== "user")
+          return false;
+        const expected = state.slotBySession.get(inboxSessionID);
+        if (expected === undefined)
+          return false;
+        const text = stringOrUndefined(asRecord(item?.payload)?.text);
+        if (text !== expected)
+          return false;
+        state.slotBySession.delete(inboxSessionID);
+        return true;
+      }
       const info = asRecord(event.properties?.info);
       const part = asRecord(event.properties?.part);
       const sessionID = stringOrUndefined(info?.sessionID) ?? stringOrUndefined(part?.sessionID);
@@ -277,16 +293,32 @@ function userMessageID(event) {
     return;
   return stringOrUndefined(info.id);
 }
+function isUserInput(event) {
+  if (isUserMessage(event))
+    return true;
+  if (event.type === "session.inbox.enqueued") {
+    const item = asRecord(v2Data(event)?.item);
+    return stringOrUndefined(item?.type) === "user";
+  }
+  return false;
+}
 function modelFromEvent(event) {
   const info = asRecord(event.properties?.info);
-  const modelInfo = asRecord(info?.model);
-  if (modelInfo === undefined)
-    return;
-  if (typeof modelInfo.providerID !== "string" || modelInfo.providerID.length === 0)
-    return;
-  if (typeof modelInfo.modelID !== "string" || modelInfo.modelID.length === 0)
-    return;
-  return `${modelInfo.providerID}/${modelInfo.modelID}`;
+  const infoModel = asRecord(info?.model);
+  if (infoModel !== undefined) {
+    const provider = stringOrUndefined(infoModel.providerID);
+    const modelID = stringOrUndefined(infoModel.modelID) ?? stringOrUndefined(infoModel.id);
+    if (provider !== undefined && modelID !== undefined)
+      return `${provider}/${modelID}`;
+  }
+  const v2Model = asRecord(v2Data(event)?.model);
+  if (v2Model !== undefined) {
+    const provider = stringOrUndefined(v2Model.providerID);
+    const modelID = stringOrUndefined(v2Model.id) ?? stringOrUndefined(v2Model.modelID);
+    if (provider !== undefined && modelID !== undefined)
+      return `${provider}/${modelID}`;
+  }
+  return;
 }
 function makeEventHook(deps) {
   const { send, suppressor, directory, getSession, reminderTracker } = deps;
@@ -301,6 +333,7 @@ function makeEventHook(deps) {
   const reportedMessageIDs = new Map;
   const reportedCommandIDs = new Map;
   const reportedToolIDs = new Map;
+  const toolNameByCall = new Map;
   const REPORTED_MESSAGE_CAP = 2000;
   const cachedName = (sessionID) => sessionNameCache.get(sessionID) ?? "";
   const attachName = async (p) => {
@@ -354,7 +387,7 @@ function makeEventHook(deps) {
     try {
       const rawEvent = event;
       const reminderEvent = reminderTracker?.matches(rawEvent) ?? false;
-      const action = await eventActionFor(event, getSession, chainCache);
+      const action = await eventActionFor(event, getSession, chainCache, toolNameByCall);
       if (action === undefined)
         return;
       const payload = withDir(action.payload);
@@ -372,7 +405,7 @@ function makeEventHook(deps) {
         reminderTracker.clearTerminal(payload.sessionID);
       }
       if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
-        if (isUserMessage(event)) {
+        if (isUserInput(event)) {
           const src = stopSourceBySession.get(payload.sessionID);
           const mid = userMessageID(event);
           if (src !== undefined && mid !== undefined && src === mid) {
@@ -457,10 +490,10 @@ async function resolveAncestors(startID, getSession, cache) {
   return rootFirst;
 }
 function sessionInfoAction(event) {
-  const info = asRecord(event.properties?.info);
+  const info = asRecord(event.properties?.info) ?? v2Data(event);
   if (info === undefined)
     return;
-  const sessionID = stringOrUndefined(info.id);
+  const sessionID = stringOrUndefined(info.id) ?? stringOrUndefined(info.sessionID);
   if (sessionID === undefined)
     return;
   const title = typeof info.title === "string" && info.title.length > 0 ? info.title : undefined;
@@ -468,7 +501,7 @@ function sessionInfoAction(event) {
     return;
   return { kind: "sessionInfo", payload: { sessionID, title } };
 }
-async function eventActionFor(event, getSession, chainCache) {
+async function eventActionFor(event, getSession, chainCache, toolNameByCall) {
   switch (event.type) {
     case "message.updated": {
       const info = asRecord(event.properties?.info);
@@ -549,12 +582,12 @@ async function eventActionFor(event, getSession, chainCache) {
       const sessionID = stringOrUndefined(props.sessionID) ?? v2SessionID(event);
       if (sessionID === undefined)
         return;
-      const err = asRecord(props.error) ?? asRecord(props.data?.error);
+      const err = asRecord(props.error) ?? asRecord(asRecord(props.data)?.error);
       const errName = err === undefined ? undefined : stringOrUndefined(err.name);
       if (errName === "MessageAbortedError") {
         return { kind: "abort", payload: { sessionID } };
       }
-      const detail = errName ?? stringOrUndefined(props.errorMessage) ?? stringOrUndefined(props.data?.message);
+      const detail = errName ?? stringOrUndefined(props.errorMessage) ?? stringOrUndefined(asRecord(props.data)?.message);
       return { kind: "systemNotice", payload: { sessionID, notice: boundDetail(detail) } };
     }
     case "tui.command.execute": {
@@ -578,6 +611,12 @@ async function eventActionFor(event, getSession, chainCache) {
       const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
       return ancestors.length === 0 ? { kind: "command", payload: { sessionID, command, args: args || undefined } } : { kind: "command", payload: { sessionID, command, args: args || undefined, ancestors } };
     }
+    case "permission.asked": {
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined)
+        return;
+      return { kind: "waitingDecision", payload: { sessionID, type: "authorization", skippable: false } };
+    }
     case "permission.updated": {
       const props = asRecord(event.properties);
       if (props === undefined)
@@ -594,7 +633,7 @@ async function eventActionFor(event, getSession, chainCache) {
       const sessionID = stringOrUndefined(props.sessionID) ?? v2SessionID(event);
       if (sessionID === undefined)
         return;
-      const status = asRecord(props.status) ?? asRecord(props.data?.status);
+      const status = asRecord(props.status) ?? asRecord(asRecord(props.data)?.status);
       const statusType = status === undefined ? undefined : stringOrUndefined(status.type);
       return statusType === "idle" ? { kind: "idle", payload: { sessionID } } : undefined;
     }
@@ -609,8 +648,8 @@ async function eventActionFor(event, getSession, chainCache) {
     }
     case "session.deleted": {
       const props = asRecord(event.properties);
-      const info = asRecord(props?.info) ?? asRecord(props?.data?.info);
-      const sessionID = stringOrUndefined(props?.sessionID) ?? stringOrUndefined(info?.id) ?? stringOrUndefined(props?.data?.sessionID);
+      const info = asRecord(props?.info) ?? asRecord(asRecord(props?.data)?.info);
+      const sessionID = stringOrUndefined(props?.sessionID) ?? stringOrUndefined(info?.id) ?? stringOrUndefined(asRecord(props?.data)?.sessionID);
       return sessionID === undefined ? undefined : { kind: "deleted", payload: { sessionID } };
     }
     case "session.step.started":
@@ -626,6 +665,19 @@ async function eventActionFor(event, getSession, chainCache) {
       const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
       return ancestors.length === 0 ? { kind: "active", payload: { sessionID } } : { kind: "active", payload: { sessionID, ancestors } };
     }
+    case "session.execution.succeeded": {
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined)
+        return;
+      return { kind: "idle", payload: { sessionID } };
+    }
+    case "session.execution.interrupted": {
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined)
+        return;
+      const reason = stringOrUndefined(v2Data(event)?.reason);
+      return reason === "user" ? { kind: "abort", payload: { sessionID } } : { kind: "idle", payload: { sessionID } };
+    }
     case "session.execution.failed": {
       const data = v2Data(event);
       const sessionID = v2SessionID(event);
@@ -636,6 +688,24 @@ async function eventActionFor(event, getSession, chainCache) {
       const detail = errName ?? stringOrUndefined(data?.message) ?? "execution failed";
       return { kind: "systemNotice", payload: { sessionID, notice: boundDetail(detail) } };
     }
+    case "session.tool.input.started": {
+      const data = v2Data(event);
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined)
+        return;
+      const callID = stringOrUndefined(data?.id) ?? stringOrUndefined(data?.callID);
+      const name = stringOrUndefined(data?.name);
+      if (callID !== undefined && name !== undefined) {
+        const key = sessionID + ":" + callID;
+        toolNameByCall.set(key, name);
+        if (toolNameByCall.size > TOOL_NAME_CAP) {
+          const oldest = toolNameByCall.keys().next().value;
+          if (oldest !== undefined)
+            toolNameByCall.delete(oldest);
+        }
+      }
+      return;
+    }
     case "session.tool.called":
     case "session.tool.success":
     case "session.tool.failed": {
@@ -643,7 +713,13 @@ async function eventActionFor(event, getSession, chainCache) {
       const sessionID = v2SessionID(event);
       if (sessionID === undefined)
         return;
-      const toolName = stringOrUndefined(data?.tool) ?? stringOrUndefined(data?.name);
+      const callID = stringOrUndefined(data?.id) ?? stringOrUndefined(data?.callID);
+      const memoKey = callID !== undefined ? sessionID + ":" + callID : undefined;
+      const remembered = memoKey !== undefined ? toolNameByCall.get(memoKey) : undefined;
+      const toolName = stringOrUndefined(data?.tool) ?? stringOrUndefined(data?.name) ?? remembered;
+      if (memoKey !== undefined && (event.type === "session.tool.success" || event.type === "session.tool.failed")) {
+        toolNameByCall.delete(memoKey);
+      }
       if (toolName !== undefined && (toolName === "boss" || toolName === "boss_stop" || toolName === "boss_progress"))
         return;
       const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
@@ -660,10 +736,23 @@ async function eventActionFor(event, getSession, chainCache) {
         return;
       return { kind: "sessionInfo", payload: { sessionID, title } };
     }
+    case "session.inbox.enqueued": {
+      const item = asRecord(v2Data(event)?.item);
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined || stringOrUndefined(item?.type) !== "user")
+        return;
+      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      return ancestors.length === 0 ? { kind: "active", payload: { sessionID, user: true } } : { kind: "active", payload: { sessionID, user: true, ancestors } };
+    }
+    case "session.forked": {
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined)
+        return;
+      return { kind: "active", payload: { sessionID } };
+    }
     case "session.usage.updated":
     case "session.metadata.updated":
     case "session.instructions.updated":
-    case "session.inbox.enqueued":
     case "session.inbox.delivered":
       return;
     case "message.removed":
@@ -702,7 +791,10 @@ function messageIDFromEvent(event) {
   }
   const data = v2Data(event);
   if (data !== undefined) {
-    return stringOrUndefined(data?.callID) ?? stringOrUndefined(data?.assistantMessageID) ?? stringOrUndefined(data?.messageID);
+    if (event.type.startsWith("session.tool.")) {
+      return stringOrUndefined(data?.id) ?? stringOrUndefined(data?.callID);
+    }
+    return stringOrUndefined(data?.inboxID) ?? stringOrUndefined(data?.callID) ?? stringOrUndefined(data?.assistantMessageID) ?? stringOrUndefined(data?.messageID);
   }
   return;
 }
@@ -892,48 +984,81 @@ function asRecord2(v) {
 function toOCSession(s) {
   const obj = asRecord2(s) ?? {};
   return {
-    id: String(obj.id ?? ""),
+    id: String(obj.id ?? obj.sessionID ?? ""),
     title: typeof obj.title === "string" ? obj.title : undefined,
     parentID: typeof obj.parentID === "string" ? obj.parentID : undefined,
     archived: typeof obj.time === "object" && obj.time !== null && "archived" in obj.time ? obj.time.archived : undefined,
-    model: typeof obj.model === "string" ? obj.model : undefined
+    model: sessionModel(obj.model)
   };
+}
+function sessionModel(model) {
+  if (typeof model === "string")
+    return model;
+  const obj = asRecord2(model);
+  if (obj === undefined)
+    return;
+  const providerID = stringOf(obj.providerID);
+  const modelID = stringOf(obj.modelID) ?? stringOf(obj.id);
+  if (providerID === undefined || modelID === undefined)
+    return;
+  return `${providerID}/${modelID}`;
 }
 function withProject(session, project) {
   return { ...session, project: project || NO_PROJECT };
 }
 function toMessageView(m) {
   const obj = asRecord2(m);
-  const info = obj === undefined ? undefined : asRecord2(obj.info);
-  if (info === undefined)
+  if (obj === undefined)
     return;
-  const id = stringOf(info.id);
+  const info = asRecord2(obj.info);
+  const id = stringOf(info?.id) ?? stringOf(obj.id);
   if (id === undefined)
     return;
-  const role = info.role === "user" ? "user" : info.role === "assistant" ? "assistant" : undefined;
+  const rawRole = info?.role ?? obj.type;
+  const role = rawRole === "user" ? "user" : rawRole === "assistant" ? "assistant" : undefined;
   if (role === undefined)
     return;
-  let text = "";
-  const rawParts = obj === undefined ? undefined : obj.parts;
-  if (Array.isArray(rawParts)) {
-    for (const p of rawParts) {
-      const pr = asRecord2(p);
-      if (pr?.type === "text" && typeof pr.text === "string") {
-        text = pr.text;
-        break;
-      }
-    }
-  }
-  const modelInfo = asRecord2(info.model);
-  const model = modelInfo !== undefined && typeof modelInfo.providerID === "string" && typeof modelInfo.modelID === "string" ? `${modelInfo.providerID}/${modelInfo.modelID}` : undefined;
-  const agent = stringOf(info.agent);
+  const texts = messageParts(obj);
+  const model = messageModel(info, obj);
+  const agent = stringOf(info?.agent) ?? stringOf(obj.agent);
   return {
     id,
     role,
-    text,
+    text: texts,
     ...model !== undefined ? { model } : {},
     ...agent !== undefined ? { agent } : {}
   };
+}
+function messageParts(obj) {
+  const rawParts = Array.isArray(obj.parts) ? obj.parts : Array.isArray(obj.content) ? obj.content : undefined;
+  if (rawParts !== undefined) {
+    for (const p of rawParts) {
+      const pr = asRecord2(p);
+      if (pr?.type === "text" && typeof pr.text === "string")
+        return pr.text;
+    }
+  }
+  return typeof obj.text === "string" ? obj.text : "";
+}
+function messageModel(info, obj) {
+  const infoModel = info?.model;
+  if (typeof infoModel === "string" && infoModel.length > 0)
+    return infoModel;
+  const infoModelObj = asRecord2(infoModel);
+  if (infoModelObj !== undefined) {
+    const providerID = stringOf(infoModelObj.providerID);
+    const modelID = stringOf(infoModelObj.modelID);
+    if (providerID !== undefined && modelID !== undefined)
+      return `${providerID}/${modelID}`;
+  }
+  const modelObj = asRecord2(obj.model);
+  if (modelObj !== undefined) {
+    const providerID = stringOf(modelObj.providerID);
+    const modelID = stringOf(modelObj.modelID) ?? stringOf(modelObj.id);
+    if (providerID !== undefined && modelID !== undefined)
+      return `${providerID}/${modelID}`;
+  }
+  return;
 }
 function splitModel(model) {
   const slash = model.indexOf("/");
@@ -977,7 +1102,7 @@ class CtxOpenCodeAdapter {
     if (rec === undefined)
       return;
     const type = typeof rec.type === "string" ? rec.type : "";
-    const props = asRecord2(rec.properties) ?? rec;
+    const props = asRecord2(rec.properties) ?? asRecord2(rec.data) ?? rec;
     const info = asRecord2(props.info);
     const sessionID = stringOf(props.sessionID) ?? stringOf(info?.id);
     if (sessionID === undefined)
@@ -1035,6 +1160,8 @@ class CtxOpenCodeAdapter {
       session = this.sessions.get(id);
     if (session === undefined)
       return;
+    if (session.model !== undefined && session.model !== "")
+      return session;
     const target = await this.resolveSessionTarget(id);
     if (target === undefined)
       return session;
@@ -1075,7 +1202,22 @@ class CtxOpenCodeAdapter {
         ...message.agent !== undefined ? { agent: message.agent } : {}
       };
     }
-    return;
+    try {
+      const res = unwrapData(await this.ctx.session?.get?.({ sessionID: id }));
+      const rec = asRecord2(res);
+      const model = rec === undefined ? undefined : sessionModel(rec.model);
+      if (model === undefined)
+        return;
+      const [providerID, modelID] = splitModel(model);
+      if (providerID === undefined || modelID === undefined)
+        return;
+      const agent = stringOf(rec?.agent);
+      return { model: { providerID, modelID }, ...agent !== undefined ? { agent } : {} };
+    } catch (err) {
+      if (!isNotFound(err))
+        throw err;
+      return;
+    }
   }
   async listMessages(sessionID, limit = 100) {
     let raw;
@@ -1126,7 +1268,7 @@ class CtxOpenCodeAdapter {
       sessionID: id,
       text: texts.join(`
 `),
-      delivery: "queue"
+      delivery: "steer"
     };
     if (opts?.model !== undefined) {
       input.model = { providerID: opts.model.providerID, id: opts.model.modelID };
@@ -2714,7 +2856,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.18";
+var EYE_VERSION = "0.2.19";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

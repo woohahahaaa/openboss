@@ -106,6 +106,8 @@ const CLASSIFIED_TTL_MS = 60_000;
 const SLOT_TTL_MS = 30 * 60_000;
 /** Prune the transient maps at most this often. */
 const PRUNE_THROTTLE_MS = 1_000;
+/** Memory guard for the V2 tool-name memo (one entry per in-flight tool call). */
+const TOOL_NAME_CAP = 500;
 
 type ReminderGlobal = typeof globalThis & {
   __wogoReminderState?: ReminderState;
@@ -161,6 +163,22 @@ export function makeReminderTracker(
     },
     matches(event) {
       prune();
+      // V2 (opencode ≥ 2.0)：提醒注入经 session.prompt 落成一条真实的
+      // session.inbox.enqueued（item.type=user），宿主把完整正文放在同一个
+      // 事件里（item.payload.text），没有后续的正文分片事件。因此对 V2 直接
+      // 精确比对正文：命中即回声（吞掉并清任务），不命中即真实用户输入。
+      if (event.type === "session.inbox.enqueued") {
+        const data = asRecord(event.properties?.data);
+        const item = asRecord(data?.item);
+        const inboxSessionID = stringOrUndefined(data?.sessionID);
+        if (inboxSessionID === undefined || stringOrUndefined(item?.type) !== "user") return false;
+        const expected = state.slotBySession.get(inboxSessionID);
+        if (expected === undefined) return false;
+        const text = stringOrUndefined(asRecord(item?.payload)?.text);
+        if (text !== expected) return false;
+        state.slotBySession.delete(inboxSessionID);
+        return true;
+      }
       const info = asRecord(event.properties?.info);
       const part = asRecord(event.properties?.part);
       const sessionID = stringOrUndefined(info?.sessionID) ?? stringOrUndefined(part?.sessionID);
@@ -255,16 +273,39 @@ function userMessageID(event: RawEvent): string | undefined {
   return stringOrUndefined(info.id);
 }
 
-/** The "providerID/modelID" model carried by the event's own message info,
- *  when it has one — toMessageView's source of truth, so the freshest model
- *  always wins over the cached session one. */
+/** True when the event is a genuine user input on either vocabulary: V1
+ *  message.updated (role=user) or V2 session.inbox.enqueued whose item is a
+ *  user turn. Both must be able to revive a suppressed (stopped) session. */
+function isUserInput(event: RawEvent): boolean {
+  if (isUserMessage(event)) return true;
+  if (event.type === "session.inbox.enqueued") {
+    const item = asRecord(v2Data(event)?.item);
+    return stringOrUndefined(item?.type) === "user";
+  }
+  return false;
+}
+
+/** The "providerID/modelID" model carried by the event's own message info
+ *  (V1) or data (V2), when it has one — the source of truth, so the freshest
+ *  model always wins over the cached session one. V1 message.model is
+ *  `{providerID, modelID}`; V2 session.step.started is `{providerID, id}`. */
 function modelFromEvent(event: RawEvent): string | undefined {
   const info = asRecord(event.properties?.info);
-  const modelInfo = asRecord(info?.model);
-  if (modelInfo === undefined) return undefined;
-  if (typeof modelInfo.providerID !== "string" || modelInfo.providerID.length === 0) return undefined;
-  if (typeof modelInfo.modelID !== "string" || modelInfo.modelID.length === 0) return undefined;
-  return `${modelInfo.providerID}/${modelInfo.modelID}`;
+  const infoModel = asRecord(info?.model);
+  if (infoModel !== undefined) {
+    const provider = stringOrUndefined(infoModel.providerID);
+    const modelID = stringOrUndefined(infoModel.modelID) ?? stringOrUndefined(infoModel.id);
+    if (provider !== undefined && modelID !== undefined) return `${provider}/${modelID}`;
+  }
+  // V2 (opencode ≥ 2.0): `session.step.started` carries the model under
+  // properties.data.model as { id, providerID }.
+  const v2Model = asRecord(v2Data(event)?.model);
+  if (v2Model !== undefined) {
+    const provider = stringOrUndefined(v2Model.providerID);
+    const modelID = stringOrUndefined(v2Model.id) ?? stringOrUndefined(v2Model.modelID);
+    if (provider !== undefined && modelID !== undefined) return `${provider}/${modelID}`;
+  }
+  return undefined;
 }
 
 export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) => Promise<void> {
@@ -299,6 +340,11 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
   // 先到的 assistant 文本会吞掉后到的工具行（Agent 调用其他工具）。按家族
   // 拆分：文本 / 工具 / 命令各自独立计数，互不互斥。
   const reportedToolIDs = new Map<string, boolean>();
+  // V2 (opencode ≥ 2.0) tool events carry no tool name: only
+  // session.tool.input.started does. Remember it keyed by (sessionID, callID)
+  // so the called/success/failed frame can name the tool; bounded so it cannot
+  // grow without limit. Entries are dropped once the call succeeds/fails.
+  const toolNameByCall = new Map<string, string>();
   const REPORTED_MESSAGE_CAP = 2000;
 
   /** Cached title attach — the hook reads the envelope's sessionName from the
@@ -362,7 +408,7 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
     try {
       const rawEvent = event as RawEvent;
       const reminderEvent = reminderTracker?.matches(rawEvent) ?? false;
-      const action = await eventActionFor(event as RawEvent, getSession, chainCache);
+      const action = await eventActionFor(event as RawEvent, getSession, chainCache, toolNameByCall);
       if (action === undefined) return;
       const payload = withDir(action.payload);
       if (reminderEvent) {
@@ -385,10 +431,12 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
         // session.status busy, session.compacted, command.executed…) is the
         // agent's own wrap-up and is dropped — indefinitely, until the user
         // speaks again.
-        if (isUserMessage(event as RawEvent)) {
+        if (isUserInput(event as RawEvent)) {
           // A user message whose own text part carried the stop marker is the
           // stop, not a resume — keep it suppressed. Any other user message
           // (a new message ID) is a genuine new input and revives the session.
+          // V2's session.inbox.enqueued(user) has no messageID, so it always
+          // counts as fresh input.
           const src = stopSourceBySession.get(payload.sessionID);
           const mid = userMessageID(event as RawEvent);
           if (src !== undefined && mid !== undefined && src === mid) {
@@ -513,13 +561,14 @@ async function resolveAncestors(
 }
 
 /** Sessions carry their title in the Session object attached to
- *  session.created/session.updated. Forward it so Center can show the name
- *  without a slow per-session lookup. Deliberately synchronous: no extra SDK
- *  calls on this hot path. */
+ *  session.created/session.updated (V1, `properties.info`) or flat under
+ *  `properties.data` (V2, `{ sessionID, title, parentID? }`). Forward it so
+ *  Center can show the name without a slow per-session lookup. Deliberately
+ *  synchronous: no extra SDK calls on this hot path. */
 function sessionInfoAction(event: RawEvent): EventAction | undefined {
-  const info = asRecord(event.properties?.info);
+  const info = asRecord(event.properties?.info) ?? v2Data(event);
   if (info === undefined) return undefined;
-  const sessionID = stringOrUndefined(info.id);
+  const sessionID = stringOrUndefined(info.id) ?? stringOrUndefined(info.sessionID);
   if (sessionID === undefined) return undefined;
   const title = typeof info.title === "string" && info.title.length > 0 ? info.title : undefined;
   if (title === undefined) return undefined;
@@ -532,6 +581,7 @@ async function eventActionFor(
   event: RawEvent,
   getSession: ((id: string) => Promise<OCSession | undefined>) | undefined,
   chainCache: Map<string, string[]>,
+  toolNameByCall: Map<string, string>,
 ): Promise<EventAction | undefined> {
   switch (event.type) {
     case "message.updated": {
@@ -648,12 +698,12 @@ async function eventActionFor(
       if (props === undefined) return undefined;
       const sessionID = stringOrUndefined(props.sessionID) ?? v2SessionID(event);
       if (sessionID === undefined) return undefined;
-      const err = asRecord(props.error) ?? asRecord(props.data?.error);
+      const err = asRecord(props.error) ?? asRecord(asRecord(props.data)?.error);
       const errName = err === undefined ? undefined : stringOrUndefined(err.name);
       if (errName === "MessageAbortedError") {
         return { kind: "abort", payload: { sessionID } };
       }
-      const detail = errName ?? stringOrUndefined(props.errorMessage) ?? stringOrUndefined(props.data?.message);
+      const detail = errName ?? stringOrUndefined(props.errorMessage) ?? stringOrUndefined(asRecord(props.data)?.message);
       return { kind: "systemNotice", payload: { sessionID, notice: boundDetail(detail) } };
     }
     case "tui.command.execute": {
@@ -678,6 +728,14 @@ async function eventActionFor(
         ? { kind: "command", payload: { sessionID, command, args: args || undefined } }
         : { kind: "command", payload: { sessionID, command, args: args || undefined, ancestors } };
     }
+    case "permission.asked": {
+      // V2 (opencode ≥ 2.0) name for a waiting user decision; the V1 host
+      // vocabulary used permission.updated, which 2.0.18 never emits. Same
+      // conservative semantics: authorization, not skippable.
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined) return undefined;
+      return { kind: "waitingDecision", payload: { sessionID, type: "authorization", skippable: false } };
+    }
     case "permission.updated": {
       // A waiting user decision (authorization). Optional capability: only
       // the hosts that surface permission events report it. Skippability is
@@ -698,7 +756,7 @@ async function eventActionFor(
       if (props === undefined) return undefined;
       const sessionID = stringOrUndefined(props.sessionID) ?? v2SessionID(event);
       if (sessionID === undefined) return undefined;
-      const status = asRecord(props.status) ?? asRecord(props.data?.status);
+      const status = asRecord(props.status) ?? asRecord(asRecord(props.data)?.status);
       const statusType = status === undefined ? undefined : stringOrUndefined(status.type);
       return statusType === "idle" ? { kind: "idle", payload: { sessionID } } : undefined;
     }
@@ -711,11 +769,11 @@ async function eventActionFor(
     }
     case "session.deleted": {
       const props = asRecord(event.properties);
-      const info = asRecord(props?.info) ?? asRecord(props?.data?.info);
+      const info = asRecord(props?.info) ?? asRecord(asRecord(props?.data)?.info);
       const sessionID =
         stringOrUndefined(props?.sessionID)
         ?? stringOrUndefined(info?.id)
-        ?? stringOrUndefined(props?.data?.sessionID);
+        ?? stringOrUndefined(asRecord(props?.data)?.sessionID);
       return sessionID === undefined ? undefined : { kind: "deleted", payload: { sessionID } };
     }
     // ---- OpenCode 2.x V2 事件（opencode ≥ 2.0 事件流，扁平 `data` 结构，
@@ -736,6 +794,23 @@ async function eventActionFor(
         ? { kind: "active", payload: { sessionID } }
         : { kind: "active", payload: { sessionID, ancestors } };
     }
+    case "session.execution.succeeded": {
+      // V2 回合结束信号（opencode ≥ 2.0）：模型答复完毕 / 用户停下。语义等同
+      // V1 的 session.idle——安静（idle）但**不是** stop（stop 是显式动作）。
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined) return undefined;
+      return { kind: "idle", payload: { sessionID } };
+    }
+    case "session.execution.interrupted": {
+      // 用户主动打断 → abort；其余原因（系统/超时/工具失败等）按正常回合结束
+      // 处理为 idle，避免把非用户打断误报成 abort。
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined) return undefined;
+      const reason = stringOrUndefined(v2Data(event)?.reason);
+      return reason === "user"
+        ? { kind: "abort", payload: { sessionID } }
+        : { kind: "idle", payload: { sessionID } };
+    }
     case "session.execution.failed": {
       const data = v2Data(event);
       const sessionID = v2SessionID(event);
@@ -745,14 +820,40 @@ async function eventActionFor(
       const detail = errName ?? stringOrUndefined(data?.message) ?? "execution failed";
       return { kind: "systemNotice", payload: { sessionID, notice: boundDetail(detail) } };
     }
+    case "session.tool.input.started": {
+      // V2（opencode ≥ 2.0）里**唯一**带工具名的事件：data.name。called /
+      // success / failed 只有 call id，没有名字。记下 (sessionID, callID) →
+      // name 供后续帧取用；本事件本身不发帧。
+      const data = v2Data(event);
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined) return undefined;
+      const callID = stringOrUndefined(data?.id) ?? stringOrUndefined(data?.callID);
+      const name = stringOrUndefined(data?.name);
+      if (callID !== undefined && name !== undefined) {
+        const key = sessionID + ":" + callID;
+        toolNameByCall.set(key, name);
+        if (toolNameByCall.size > TOOL_NAME_CAP) {
+          const oldest = toolNameByCall.keys().next().value;
+          if (oldest !== undefined) toolNameByCall.delete(oldest);
+        }
+      }
+      return undefined;
+    }
     case "session.tool.called":
     case "session.tool.success":
     case "session.tool.failed": {
       const data = v2Data(event);
       const sessionID = v2SessionID(event);
       if (sessionID === undefined) return undefined;
+      const callID = stringOrUndefined(data?.id) ?? stringOrUndefined(data?.callID);
+      const memoKey = callID !== undefined ? sessionID + ":" + callID : undefined;
+      const remembered = memoKey !== undefined ? toolNameByCall.get(memoKey) : undefined;
       // 与 V1 的 boss 工具规则一致：OpenBoss 自己的工具不计为 resumed work。
-      const toolName = stringOrUndefined(data?.tool) ?? stringOrUndefined(data?.name);
+      const toolName = stringOrUndefined(data?.tool) ?? stringOrUndefined(data?.name) ?? remembered;
+      // 调用落定时释放记忆，避免 map 无界增长。
+      if (memoKey !== undefined && (event.type === "session.tool.success" || event.type === "session.tool.failed")) {
+        toolNameByCall.delete(memoKey);
+      }
       if (toolName !== undefined && (toolName === "boss" || toolName === "boss_stop" || toolName === "boss_progress"))
         return undefined;
       const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
@@ -769,10 +870,30 @@ async function eventActionFor(
       if (title === undefined) return undefined;
       return { kind: "sessionInfo", payload: { sessionID, title } };
     }
+    case "session.inbox.enqueued": {
+      // V2 真实用户消息：data.item = {type:"user", payload:{text}, delivery}。
+      // 这是 2.x 上真正的用户输入事件，必须以 user:true 上报（恢复 revive /
+      // reset 语义）；非 user 的 enqueue（steer/系统项）仍是噪音。
+      const item = asRecord(v2Data(event)?.item);
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined || stringOrUndefined(item?.type) !== "user") return undefined;
+      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
+      return ancestors.length === 0
+        ? { kind: "active", payload: { sessionID, user: true } }
+        : { kind: "active", payload: { sessionID, user: true, ancestors } };
+    }
+    case "session.forked": {
+      // 分叉出子会话：Center 只有从活动帧才认识一个新会话存在（"进 sheet"），
+      // 因此把子会话 id 作为活动上报，其后续事件照常流转。注：agent_text_output
+      // 信封的 detail 不含 parentID/ancestors，data.parentID 无法随帧送出，故
+      // 不在此处做祖先解析（子会话自己的后续活动会照常带 ancestors）。
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined) return undefined;
+      return { kind: "active", payload: { sessionID } };
+    }
     case "session.usage.updated":
     case "session.metadata.updated":
     case "session.instructions.updated":
-    case "session.inbox.enqueued":
     case "session.inbox.delivered":
       // 用量/元数据/收件箱噪音——不是活动。
       return undefined;
@@ -823,7 +944,19 @@ function messageIDFromEvent(event: RawEvent): string | undefined {
   }
   const data = v2Data(event);
   if (data !== undefined) {
-    return stringOrUndefined(data?.callID) ?? stringOrUndefined(data?.assistantMessageID) ?? stringOrUndefined(data?.messageID);
+    // 工具家族按"调用 id"（data.id）去重，而不是 assistantMessageID：一条
+    // assistant 消息可以发起多个工具调用，若共用 assistantMessageID，后到的
+    // 工具行会被先到的吞掉（2.x 实测 bug）。文本 / step 家族仍按
+    // assistantMessageID 去重。
+    if (event.type.startsWith("session.tool.")) {
+      return stringOrUndefined(data?.id) ?? stringOrUndefined(data?.callID);
+    }
+    return (
+      stringOrUndefined(data?.inboxID)
+      ?? stringOrUndefined(data?.callID)
+      ?? stringOrUndefined(data?.assistantMessageID)
+      ?? stringOrUndefined(data?.messageID)
+    );
   }
   return undefined;
 }

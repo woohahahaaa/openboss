@@ -4,7 +4,7 @@
 // (protocol.ts EVENT types).
 
 import { describe, expect, test } from "bun:test";
-import { makeEventHook } from "./events.ts";
+import { makeEventHook, makeReminderTracker } from "./events.ts";
 import { makeStopSuppressor } from "./stop-suppressor.ts";
 import { EVENT, type UnifiedEnvelopeInput } from "./protocol.ts";
 
@@ -180,4 +180,211 @@ test("V2 session.idle is an idle frame", async () => {
   const idles = ofEvent(sent, EVENT.SessionIdle);
   expect(idles.length).toBe(1);
   expect(idles[0]?.sessionID).toBe("S1");
+});
+
+// ---- 实测 2.0.18 事件形态（真实抓包），覆盖本次修复的翻译路径。
+
+test("V2 session.inbox.enqueued(user) is a genuine user_text_input", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.inbox.enqueued", {
+    inboxID: "msg_1",
+    sessionID: "S1",
+    item: { type: "user", payload: { text: "帮我改代码" }, delivery: "steer" },
+  }));
+  const users = ofEvent(sent, EVENT.UserTextInput);
+  expect(users.length).toBe(1);
+  expect(users[0]?.sessionID).toBe("S1");
+});
+
+test("V2 session.inbox.enqueued(non-user) stays noise", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.inbox.enqueued", {
+    inboxID: "msg_2",
+    sessionID: "S1",
+    item: { type: "system", payload: {} },
+  }));
+  expect(sent.length).toBe(0);
+});
+
+test("V2 session.inbox.enqueued(user) revives a stopped session", async () => {
+  const { sent, fire } = harness();
+  // 先用 stop 标记把会话压住。
+  await fire({
+    type: "message.part.updated",
+    properties: {
+      part: { sessionID: "S1", messageID: "m0", type: "text", text: "boss_stop", synthetic: false },
+    },
+  });
+  const stopsBefore = ofEvent(sent, EVENT.BossStop).length;
+  await fire(v2Event("session.inbox.enqueued", {
+    inboxID: "msg_3",
+    sessionID: "S1",
+    item: { type: "user", payload: { text: "继续" } },
+  }));
+  const users = ofEvent(sent, EVENT.UserTextInput);
+  expect(users.length).toBe(1);
+  expect(ofEvent(sent, EVENT.BossStop).length).toBe(stopsBefore);
+});
+
+test("V2 session.execution.succeeded is an idle frame", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.execution.succeeded", { sessionID: "S1" }));
+  const idles = ofEvent(sent, EVENT.SessionIdle);
+  expect(idles.length).toBe(1);
+  expect(idles[0]?.sessionID).toBe("S1");
+});
+
+test("V2 session.execution.interrupted reason=user is an abort frame", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.execution.interrupted", { sessionID: "S1", reason: "user" }));
+  const aborts = ofEvent(sent, EVENT.SessionAbort);
+  expect(aborts.length).toBe(1);
+  expect(aborts[0]?.sessionID).toBe("S1");
+});
+
+test("V2 session.execution.interrupted (non-user) is treated as idle", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.execution.interrupted", { sessionID: "S1", reason: "timeout" }));
+  expect(ofEvent(sent, EVENT.SessionAbort).length).toBe(0);
+  expect(ofEvent(sent, EVENT.SessionIdle).length).toBe(1);
+});
+
+test("V2 tool.called learns the tool name from a preceding tool.input.started", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.tool.input.started", {
+    sessionID: "S1", assistantMessageID: "m1", id: "call_1", name: "shell",
+  }));
+  // input.started 只记名字，不发帧。
+  expect(sent.length).toBe(0);
+  await fire(v2Event("session.tool.called", {
+    sessionID: "S1", assistantMessageID: "m1", id: "call_1", input: {}, executed: false,
+  }));
+  const tools = ofEvent(sent, EVENT.AgentToolCall);
+  expect(tools.length).toBe(1);
+  expect(tools[0]?.event.detail.toolName).toBe("shell");
+});
+
+test("V2 two tool calls in one assistant message are both reported", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.tool.input.started", {
+    sessionID: "S1", assistantMessageID: "m1", id: "call_1", name: "shell",
+  }));
+  await fire(v2Event("session.tool.input.started", {
+    sessionID: "S1", assistantMessageID: "m1", id: "call_2", name: "read",
+  }));
+  await fire(v2Event("session.tool.called", {
+    sessionID: "S1", assistantMessageID: "m1", id: "call_1", input: {}, executed: false,
+  }));
+  await fire(v2Event("session.tool.called", {
+    sessionID: "S1", assistantMessageID: "m1", id: "call_2", input: {}, executed: false,
+  }));
+  const tools = ofEvent(sent, EVENT.AgentToolCall);
+  expect(tools.length).toBe(2);
+  expect(tools.map((t) => t.event.detail.toolName).sort()).toEqual(["read", "shell"]);
+});
+
+test("V2 tool.success releases the memoized name", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.tool.input.started", {
+    sessionID: "S1", assistantMessageID: "m1", id: "call_1", name: "boss",
+  }));
+  await fire(v2Event("session.tool.success", {
+    sessionID: "S1", assistantMessageID: "m1", id: "call_1", content: [], metadata: {}, executed: false,
+  }));
+  // boss 工具被豁免，不产生工具帧。
+  expect(ofEvent(sent, EVENT.AgentToolCall).length).toBe(0);
+});
+
+test("V2 step.started attaches the model from data.model", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.step.started", {
+    sessionID: "S1",
+    assistantMessageID: "m1",
+    model: { id: "deepseek-v4-flash", providerID: "wooh" },
+  }));
+  const actives = ofEvent(sent, EVENT.AgentTextOutput);
+  expect(actives.length).toBe(1);
+  expect(actives[0]?.event.detail.model).toBe("wooh/deepseek-v4-flash");
+});
+
+test("V2 session.created primes the title cache from flat data", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.created", {
+    sessionID: "S1", title: "新会话", version: "2.0.18", parentID: "S0",
+  }));
+  // sessionInfo 只更新缓存、不发帧。
+  expect(sent.length).toBe(0);
+  await fire(v2Event("session.step.started", { sessionID: "S1", assistantMessageID: "m1" }));
+  const actives = ofEvent(sent, EVENT.AgentTextOutput);
+  expect(actives[0]?.sessionName).toBe("新会话");
+});
+
+test("V2 session.forked reports the child session as activity", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.forked", {
+    sessionID: "ses_child", parentID: "ses_parent", boundary: {},
+  }));
+  const actives = ofEvent(sent, EVENT.AgentTextOutput);
+  expect(actives.length).toBe(1);
+  expect(actives[0]?.sessionID).toBe("ses_child");
+});
+
+test("V2 permission.asked is a waiting_decision", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("permission.asked", {
+    id: "per_1",
+    sessionID: "S1",
+    action: "bash",
+    resources: [],
+    save: [],
+    metadata: {},
+    message: "allow?",
+  }));
+  const waits = ofEvent(sent, EVENT.WaitingDecision);
+  expect(waits.length).toBe(1);
+  expect(waits[0]?.sessionID).toBe("S1");
+  expect(waits[0]?.event.detail.decisionType).toBe("authorize");
+  expect(waits[0]?.event.detail.skippable).toBe(false);
+});
+// V2 echo correlation: the reminder is injected via session.prompt, which
+// surfaces as session.inbox.enqueued(item.type=user) carrying the FULL text in
+// the same event. An exact text match is the echo (swallowed); anything else is
+// a genuine user input.
+function echoHarness() {
+  const sent: UnifiedEnvelopeInput[] = [];
+  const tracker = makeReminderTracker();
+  const hook = makeEventHook({
+    send: (env) => { sent.push(env); return true; },
+    suppressor: makeStopSuppressor(),
+    directory: "/ws",
+    getSession: (async () => undefined) as never,
+    reminderTracker: tracker,
+  });
+  let n = 0;
+  const inbox = (text: string, sessionID = "S1"): Record<string, unknown> =>
+    v2Event("session.inbox.enqueued", {
+      inboxID: `msg_${++n}`,
+      sessionID,
+      item: { type: "user", payload: { text }, delivery: "steer" },
+    });
+  return { sent, tracker, fire: (e: unknown) => hook({ event: e }), inbox };
+}
+
+test("V2 reminder echo (exact text) is swallowed, genuine input is not", async () => {
+  const { sent, tracker, fire, inbox } = echoHarness();
+  const text = "【OpenBoss 提醒】该汇报进度了";
+  tracker.register("S1", text);
+  await fire(inbox(text));
+  expect(ofEvent(sent, EVENT.UserTextInput).length).toBe(0); // echo swallowed
+
+  await fire(inbox("你好，真实输入"));
+  const real = ofEvent(sent, EVENT.UserTextInput);
+  expect(real.length).toBe(1); // genuine input reported
+  expect(real[0]?.sessionID).toBe("S1");
+
+  // After the echo clears the slot, the same text later is genuine input.
+  tracker.register("S1", text);
+  await fire(inbox(text));
+  await fire(inbox(text));
+  expect(ofEvent(sent, EVENT.UserTextInput).length).toBe(2);
 });

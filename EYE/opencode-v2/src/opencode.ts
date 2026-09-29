@@ -223,19 +223,33 @@ function unwrap(result: unknown): unknown {
   return rec.data;
 }
 
-/** Narrow the SDK Session type to the small subset our protocol exposes. */
+/** Narrow the SDK Session type to the small subset our protocol exposes.
+ *  V2 session payloads carry the id as `sessionID` and the model as an object
+ *  `{ providerID, id }`; V1 uses `id`/`model` (string). */
 function toOCSession(s: unknown): OCSession {
   const obj = asRecord(s) ?? {};
   return {
-    id: String(obj.id ?? ""),
+    id: String(obj.id ?? obj.sessionID ?? ""),
     title: typeof obj.title === "string" ? obj.title : undefined,
     parentID: typeof obj.parentID === "string" ? obj.parentID : undefined,
     archived:
       typeof obj.time === "object" && obj.time !== null && "archived" in (obj.time as Record<string, unknown>)
         ? ((obj.time as Record<string, unknown>).archived as number)
         : undefined,
-    model: typeof obj.model === "string" ? obj.model : undefined,
+    model: sessionModel(obj.model),
   };
+}
+
+/** Normalize a session's model to "providerID/modelID". V1 sends a string;
+ *  V2 sends an object `{ providerID, id }`. */
+function sessionModel(model: unknown): string | undefined {
+  if (typeof model === "string") return model;
+  const obj = asRecord(model);
+  if (obj === undefined) return undefined;
+  const providerID = stringOf(obj.providerID);
+  const modelID = stringOf(obj.modelID) ?? stringOf(obj.id);
+  if (providerID === undefined || modelID === undefined) return undefined;
+  return `${providerID}/${modelID}`;
 }
 
 /** Pin a session to its host project/workspace so Center routes oc.session.get
@@ -245,42 +259,72 @@ function withProject(session: OCSession, project: string | undefined): OCSession
   return { ...session, project: project || NO_PROJECT };
 }
 
-/** Normalize one SDK message into the contract's MessageView. */
+/** Normalize one SDK message into the contract's MessageView.
+ *
+ *  Two wire shapes reach here:
+ *   - V1: `{ info: { id, role, model?, agent? }, parts?: [...] }`.
+ *   - V2: flat `{ id, type, text?, content?, model?, agent? }` where the role
+ *     lives in `type`, user text is at the top level, assistant text is the
+ *     first `content[]` entry of type "text", and the model is an object
+ *     `{ providerID, id }`. V2 also emits system/idle records; those decode to
+ *     no role and are dropped. */
 function toMessageView(m: unknown): MessageView | undefined {
   const obj = asRecord(m);
-  const info = obj === undefined ? undefined : asRecord(obj.info);
-  if (info === undefined) return undefined;
-  const id = stringOf(info.id);
+  if (obj === undefined) return undefined;
+  const info = asRecord(obj.info);
+  const id = stringOf(info?.id) ?? stringOf(obj.id);
   if (id === undefined) return undefined;
+  const rawRole = info?.role ?? obj.type;
   const role =
-    info.role === "user" ? ("user" as const) : info.role === "assistant" ? ("assistant" as const) : undefined;
+    rawRole === "user" ? ("user" as const) : rawRole === "assistant" ? ("assistant" as const) : undefined;
   if (role === undefined) return undefined;
-  let text = "";
-  const rawParts = obj === undefined ? undefined : obj.parts;
-  if (Array.isArray(rawParts)) {
-    for (const p of rawParts) {
-      const pr = asRecord(p);
-      if (pr?.type === "text" && typeof pr.text === "string") {
-        text = pr.text;
-        break;
-      }
-    }
-  }
-  const modelInfo = asRecord(info.model);
-  const model =
-    modelInfo !== undefined &&
-    typeof modelInfo.providerID === "string" &&
-    typeof modelInfo.modelID === "string"
-      ? `${modelInfo.providerID}/${modelInfo.modelID}`
-      : undefined;
-  const agent = stringOf(info.agent);
+  const texts = messageParts(obj);
+  const model = messageModel(info, obj);
+  const agent = stringOf(info?.agent) ?? stringOf(obj.agent);
   return {
     id,
     role,
-    text,
+    text: texts,
     ...(model !== undefined ? { model } : {}),
     ...(agent !== undefined ? { agent } : {}),
   };
+}
+
+/** First text part of a message. V1 keeps text parts in `parts`; V2 puts user
+ *  text at the top level and assistant text in `content[]`. */
+function messageParts(obj: Record<string, unknown>): string {
+  const rawParts = Array.isArray(obj.parts) ? obj.parts : Array.isArray(obj.content) ? obj.content : undefined;
+  if (rawParts !== undefined) {
+    for (const p of rawParts) {
+      const pr = asRecord(p);
+      if (pr?.type === "text" && typeof pr.text === "string") return pr.text;
+    }
+  }
+  return typeof obj.text === "string" ? obj.text : "";
+}
+
+/** Normalize a message's model to "providerID/modelID". V1's `info.model` is
+ *  a string or `{ providerID, modelID }`; V2's top-level `model` is
+ *  `{ providerID, id }`. */
+function messageModel(
+  info: Record<string, unknown> | undefined,
+  obj: Record<string, unknown>,
+): string | undefined {
+  const infoModel = info?.model;
+  if (typeof infoModel === "string" && infoModel.length > 0) return infoModel;
+  const infoModelObj = asRecord(infoModel);
+  if (infoModelObj !== undefined) {
+    const providerID = stringOf(infoModelObj.providerID);
+    const modelID = stringOf(infoModelObj.modelID);
+    if (providerID !== undefined && modelID !== undefined) return `${providerID}/${modelID}`;
+  }
+  const modelObj = asRecord(obj.model);
+  if (modelObj !== undefined) {
+    const providerID = stringOf(modelObj.providerID);
+    const modelID = stringOf(modelObj.modelID) ?? stringOf(modelObj.id);
+    if (providerID !== undefined && modelID !== undefined) return `${providerID}/${modelID}`;
+  }
+  return undefined;
 }
 
 function splitModel(model: string): [string | undefined, string | undefined] {
@@ -363,7 +407,9 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
     const rec = asRecord(raw);
     if (rec === undefined) return;
     const type = typeof rec.type === "string" ? rec.type : "";
-    const props = (asRecord(rec.properties) ?? rec) as Record<string, unknown>;
+    // V1 events wrap their payload in `properties` (sometimes nested under
+    // `info`); V2 public events carry it raw under `data`.
+    const props = (asRecord(rec.properties) ?? asRecord(rec.data) ?? rec) as Record<string, unknown>;
     const info = asRecord(props.info);
     const sessionID = stringOf(props.sessionID) ?? stringOf(info?.id);
     if (sessionID === undefined) return;
@@ -418,7 +464,10 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
     }
     if (session === undefined) session = this.sessions.get(id);
     if (session === undefined) return undefined;
-    // Enrich the model from the most recent user message, like the V1 adapter.
+    // V2 sessions already carry their own model; skip the message scan then.
+    // V1 sessions have no model on the session object, so enrich from the most
+    // recent user message like the SdkOpenCodeAdapter does.
+    if (session.model !== undefined && session.model !== "") return session;
     const target = await this.resolveSessionTarget(id);
     if (target === undefined) return session;
     return { ...session, model: `${target.model.providerID}/${target.model.modelID}` };
@@ -457,7 +506,22 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
         ...(message.agent !== undefined ? { agent: message.agent } : {}),
       };
     }
-    return undefined;
+    // V2 fallback: opencode ≥ 2.0 user messages carry no model, but the
+    // session object does (plus its active agent). Read it directly so a
+    // reminder is still answered by the user's model/agent.
+    try {
+      const res = unwrapData(await this.ctx.session?.get?.({ sessionID: id }));
+      const rec = asRecord(res);
+      const model = rec === undefined ? undefined : sessionModel(rec.model);
+      if (model === undefined) return undefined;
+      const [providerID, modelID] = splitModel(model);
+      if (providerID === undefined || modelID === undefined) return undefined;
+      const agent = stringOf(rec?.agent);
+      return { model: { providerID, modelID }, ...(agent !== undefined ? { agent } : {}) };
+    } catch (err) {
+      if (!isNotFound(err)) throw err;
+      return undefined;
+    }
   }
 
   async listMessages(sessionID: string, limit = 100): Promise<MessageView[]> {

@@ -1,6 +1,0 @@
-- dialog "选择 Agent" [ref=f6e2]:
-  - generic [ref=f6e3]:
-    - generic [ref=f6e4]:
-      - heading "选择 Agent" [level=2] [ref=f6e5]
-      - button "关闭" [ref=f6e6] [cursor=pointer]
-    - generic [ref=f6e10]: 扫描 EYE 目录…
