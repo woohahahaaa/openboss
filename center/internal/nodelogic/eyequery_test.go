@@ -41,16 +41,12 @@ func Test查询EYEArrayMode(t *testing.T) {
 	base.SetRuntime(&base.Runtime{Sheet: sh, QuerySession: rec.fn})
 	defer base.SetRuntime(nil)
 
-	out := QueryEye(map[string]any{
+	arr := QueryEye(map[string]any{
 		"sessions": []any{
 			map[string]any{"sessionID": "S1", "agent": "opencode", "host": "h1"},
 			map[string]any{"sessionID": "S2", "agent": "opencode", "host": "h2"},
 		},
 	}, "", "")
-	if out["count"] != 2 {
-		t.Fatalf("计数 = %v, want 2", out["count"])
-	}
-	arr, _ := out["items"].([]any)
 	if len(arr) != 2 {
 		t.Fatalf("数组长度 = %d, want 2", len(arr))
 	}
@@ -76,6 +72,26 @@ func Test查询EYEArrayMode(t *testing.T) {
 	}
 }
 
+// Test查询EYEArrayDirectInput 数组直接作为数据包进来（读取「命中所有」直接输出
+// 数组）：整包就是待查清单，不依赖 arrayField 字段名。
+func Test查询EYEArrayDirectInput(t *testing.T) {
+	sh := newQuerySheet(t)
+	rec := &queryRecorder{out: map[string]string{"S1": "ok", "S2": "error"}}
+	base.SetRuntime(&base.Runtime{Sheet: sh, QuerySession: rec.fn})
+	defer base.SetRuntime(nil)
+
+	arr := QueryEye([]any{
+		map[string]any{"sessionID": "S1", "agent": "opencode", "host": "h1"},
+		map[string]any{"sessionID": "S2", "agent": "opencode", "host": "h2"},
+	}, "", "")
+	if len(arr) != 2 {
+		t.Fatalf("数组长度 = %d, want 2", len(arr))
+	}
+	if m, _ := arr[1].(map[string]any); m["result"] != "error" {
+		t.Fatalf("第二条 = %v", m)
+	}
+}
+
 // Test查询EYESingleMode 单元素数组：只查那一条。
 func Test查询EYESingleMode(t *testing.T) {
 	sh := newQuerySheet(t)
@@ -83,13 +99,12 @@ func Test查询EYESingleMode(t *testing.T) {
 	base.SetRuntime(&base.Runtime{Sheet: sh, QuerySession: rec.fn})
 	defer base.SetRuntime(nil)
 
-	out := QueryEye(map[string]any{
+	arr := QueryEye(map[string]any{
 		"sessions": []any{map[string]any{"sessionID": "S1", "agent": "opencode", "host": "h1"}},
 	}, "", "")
-	if out["count"] != 1 {
-		t.Fatalf("计数 = %v, want 1", out["count"])
+	if len(arr) != 1 {
+		t.Fatalf("数组长度 = %v, want 1", len(arr))
 	}
-	arr, _ := out["items"].([]any)
 	if first, _ := arr[0].(map[string]any); first["result"] != "timeout" {
 		t.Fatalf("单条结果 = %v", first)
 	}
@@ -105,11 +120,10 @@ func Test查询EYEFallbackAllSessions(t *testing.T) {
 	base.SetRuntime(&base.Runtime{Sheet: sh, QuerySession: rec.fn})
 	defer base.SetRuntime(nil)
 
-	out := QueryEye(map[string]any{}, "", "")
-	if out["count"] != 2 {
-		t.Fatalf("应枚举两条会话, 计数 = %v", out["count"])
+	arr := QueryEye(map[string]any{}, "", "")
+	if len(arr) != 2 {
+		t.Fatalf("应枚举两条会话, 数组长度 = %v", len(arr))
 	}
-	arr, _ := out["items"].([]any)
 	seen := map[string]bool{}
 	for _, it := range arr {
 		m, _ := it.(map[string]any)
@@ -155,9 +169,9 @@ func Test查询EYEStringElements(t *testing.T) {
 	base.SetRuntime(&base.Runtime{Sheet: sh, QuerySession: rec.fn})
 	defer base.SetRuntime(nil)
 
-	out := QueryEye(map[string]any{"sessions": []any{"S1"}}, "", "")
-	if out["count"] != 1 || len(rec.calls) != 1 || rec.calls[0] != "h1|opencode|S1" {
-		t.Fatalf("字符串元素应按会话 ID 处理: %v / %v", out["count"], rec.calls)
+	arr := QueryEye(map[string]any{"sessions": []any{"S1"}}, "", "")
+	if len(arr) != 1 || len(rec.calls) != 1 || rec.calls[0] != "h1|opencode|S1" {
+		t.Fatalf("字符串元素应按会话 ID 处理: %v / %v", len(arr), rec.calls)
 	}
 }
 
@@ -169,9 +183,9 @@ func Test查询EYEExplicitEmptyArray(t *testing.T) {
 	base.SetRuntime(&base.Runtime{Sheet: sh, QuerySession: rec.fn})
 	defer base.SetRuntime(nil)
 
-	out := QueryEye(map[string]any{"sessions": []any{}}, "", "")
-	if out["count"] != 0 {
-		t.Fatalf("显式空数组应查零个, 计数 = %v", out["count"])
+	arr := QueryEye(map[string]any{"sessions": []any{}}, "", "")
+	if len(arr) != 0 {
+		t.Fatalf("显式空数组应查零个, 数组长度 = %v", len(arr))
 	}
 	if len(rec.calls) != 0 {
 		t.Fatalf("显式空数组不应发起查询: %v", rec.calls)
@@ -200,16 +214,16 @@ func Test查询EYERunnerDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runNode: %v", err)
 	}
-	if out["count"] != 1 || len(rec.calls) != 1 || rec.calls[0] != "h1|opencode|S1" {
-		t.Fatalf("分发/配置接线失败: 计数=%v calls=%v", out["count"], rec.calls)
+	arr, _ := out.([]any)
+	if len(arr) != 1 || len(rec.calls) != 1 || rec.calls[0] != "h1|opencode|S1" {
+		t.Fatalf("分发/配置接线失败: 数组长度=%v calls=%v", len(arr), rec.calls)
 	}
 }
 
 // Test查询EYENoRuntime 无 runtime 时安全降级：结果 ok、不 panic。
 func Test查询EYENoRuntime(t *testing.T) {
 	base.SetRuntime(nil)
-	out := QueryEye(map[string]any{"sessions": []any{map[string]any{"sessionID": "S1"}}}, "", "")
-	arr, _ := out["items"].([]any)
+	arr := QueryEye(map[string]any{"sessions": []any{map[string]any{"sessionID": "S1"}}}, "", "")
 	if len(arr) != 1 {
 		t.Fatalf("数组长度 = %d", len(arr))
 	}

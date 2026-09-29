@@ -118,8 +118,9 @@ func Test子会话状态判断RunnerDispatchAux(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runNode: %v", err)
 	}
-	if out["count"] != 1 {
-		t.Fatalf("常量外接 stopped 应命中 C2: %v", out["count"])
+	outMap, _ := out.(map[string]any)
+	if outMap["count"] != 1 {
+		t.Fatalf("常量外接 stopped 应命中 C2: %v", outMap["count"])
 	}
 }
 

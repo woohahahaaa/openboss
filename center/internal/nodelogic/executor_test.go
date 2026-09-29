@@ -17,7 +17,8 @@ func runRemindNode(values map[string]string) map[string]any {
 	if err != nil {
 		panic(err)
 	}
-	return out
+	m, _ := out.(map[string]any)
+	return m
 }
 
 // TestBossSplitNodesClaimOwnType 三个拆分后的 boss 节点各只认自己的 eventType：
@@ -33,7 +34,7 @@ func TestBossSplitNodesClaimOwnType(t *testing.T) {
 	})
 	defer base.SetRuntime(nil)
 
-	run := func(name string, packet map[string]any) map[string]any {
+	run := func(name string, packet map[string]any) any {
 		out, err := runNode(base.NodeContext{ID: "t#" + name, Name: name, Packet: packet})
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -48,8 +49,9 @@ func TestBossSplitNodesClaimOwnType(t *testing.T) {
 		for _, got := range split {
 			calls = nil
 			out := run(own.node, map[string]any{"sessionID": "P", "eventType": got.eventType})
+			m, _ := out.(map[string]any)
 			if got.eventType == own.eventType {
-				if out == nil || out["success"] != true || len(calls) != 1 || calls[0] != own.eventType+"/P" {
+				if out == nil || m["success"] != true || len(calls) != 1 || calls[0] != own.eventType+"/P" {
 					t.Fatalf("%s 收到 %s：应执行一次，out=%v calls=%v", own.node, got.eventType, out, calls)
 				}
 			} else if out != nil || len(calls) != 0 {
@@ -86,14 +88,16 @@ func TestSendAbortNode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runNode: %v", err)
 	}
-	if got != "s-1" || out["success"] != true || out["sessionID"] != "s-1" {
+	m, _ := out.(map[string]any)
+	if got != "s-1" || m["success"] != true || m["sessionID"] != "s-1" {
 		t.Fatalf("SendAbort out=%v got=%q", out, got)
 	}
 
 	// 未装配 runtime（面板预览）退回 stub，不 panic。
 	base.SetRuntime(nil)
 	out, _ = runNode(base.NodeContext{ID: "t#SendAbort", Name: "SendAbort", Packet: map[string]any{"sessionID": "s-2"}})
-	if out["success"] != true || out["sessionID"] != "s-2" {
+	m, _ = out.(map[string]any)
+	if m["success"] != true || m["sessionID"] != "s-2" {
 		t.Fatalf("SendAbort stub out=%v", out)
 	}
 }

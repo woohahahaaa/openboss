@@ -9,11 +9,11 @@ import (
 type stubRunner struct {
 	mu      sync.Mutex
 	calls   []string
-	packet  map[string]any
+	packet  any
 	outputs map[string]map[string]any
 }
 
-func (s *stubRunner) run(ctx NodeContext) (map[string]any, error) {
+func (s *stubRunner) run(ctx NodeContext) (any, error) {
 	s.mu.Lock()
 	s.calls = append(s.calls, ctx.Name)
 	s.packet = ctx.Packet

@@ -44,7 +44,7 @@ func Test引擎延迟投递(t *testing.T) {
 	]}`
 	ran := make(chan time.Time, 1)
 	started := time.Now()
-	runner := func(ctx base.NodeContext) (map[string]any, error) {
+	runner := func(ctx base.NodeContext) (any, error) {
 		if ctx.ID == "sink" {
 			ran <- time.Now()
 		}
