@@ -99,7 +99,7 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
                         />
                     </div>
                     <div className="px-3 pt-1 text-[10px] text-muted-foreground/70">
-                        数组字段：从这个字段取出数组，内部成员逐条执行。
+                        数组直接进来时忽略字段名；整包时按字段名取数组，内部成员逐条执行。
                     </div>
                 </section>
                 <div className="relative flex items-center gap-1.5 border-t border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">

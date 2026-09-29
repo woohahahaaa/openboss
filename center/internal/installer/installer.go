@@ -186,8 +186,8 @@ func openCodeHomeCandidates(in DetectInput) []string {
 
 // resolveEyeFiles locates the eye source bundle. The order is:
 //  1. OPENBOSS_EYE_DIR (when set, must be valid; we do not silently fall back).
-//  2. <ExeDir>/EYE/opencode/plugin.
-//  3. <WorkingDir>/EYE/opencode/plugin.
+//  2. <ExeDir>/EYE/opencode-v2/plugin.
+//  3. <WorkingDir>/EYE/opencode-v2/plugin.
 func resolveEyeFiles(in DetectInput) ([]SourceFile, error) {
 	tried := make([]string, 0, 3)
 	if override := envLookup(in.Env, "OPENBOSS_EYE_DIR"); override != "" {
@@ -199,13 +199,13 @@ func resolveEyeFiles(in DetectInput) ([]SourceFile, error) {
 		return files, nil
 	}
 
-	exeDir := filepath.Join(in.ExeDir, "EYE", "opencode", "plugin")
+	exeDir := filepath.Join(in.ExeDir, "EYE", "opencode-v2", "plugin")
 	tried = append(tried, exeDir)
 	if files, err := collectEyeFiles(exeDir); err == nil {
 		return files, nil
 	}
 
-	cwdDir := filepath.Join(in.WorkingDir, "EYE", "opencode", "plugin")
+	cwdDir := filepath.Join(in.WorkingDir, "EYE", "opencode-v2", "plugin")
 	tried = append(tried, cwdDir)
 	if files, err := collectEyeFiles(cwdDir); err == nil {
 		return files, nil

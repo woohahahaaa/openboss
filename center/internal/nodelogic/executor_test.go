@@ -34,12 +34,13 @@ func TestBossSplitNodesClaimOwnType(t *testing.T) {
 	})
 	defer base.SetRuntime(nil)
 
-	run := func(name string, packet map[string]any) any {
+	run := func(name string, packet map[string]any) map[string]any {
 		out, err := runNode(base.NodeContext{ID: "t#" + name, Name: name, Packet: packet})
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		return out
+		m, _ := out.(map[string]any) // boss 未命中返回的是 nil map（typed nil）
+		return m
 	}
 	split := []struct{ node, eventType string }{
 		{"BossQuiet", "boss_quiet"},
@@ -49,9 +50,8 @@ func TestBossSplitNodesClaimOwnType(t *testing.T) {
 		for _, got := range split {
 			calls = nil
 			out := run(own.node, map[string]any{"sessionID": "P", "eventType": got.eventType})
-			m, _ := out.(map[string]any)
 			if got.eventType == own.eventType {
-				if out == nil || m["success"] != true || len(calls) != 1 || calls[0] != own.eventType+"/P" {
+				if out == nil || out["success"] != true || len(calls) != 1 || calls[0] != own.eventType+"/P" {
 					t.Fatalf("%s 收到 %s：应执行一次，out=%v calls=%v", own.node, got.eventType, out, calls)
 				}
 			} else if out != nil || len(calls) != 0 {

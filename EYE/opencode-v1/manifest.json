@@ -1,0 +1,15 @@
+{
+  "agent": "opencode-v1",
+  "version": "0.0.0",
+  "pluginDir": "plugin",
+  "homeCandidates": [
+    "$XDG_CONFIG_HOME/opencode",
+    "$HOME/.config/opencode",
+    "$HOME/.opencode"
+  ],
+  "agentCompatible": "[1.0.0,1.999.999]",
+  "operations": [],
+  "restart": {
+    "process": "opencode"
+  }
+}

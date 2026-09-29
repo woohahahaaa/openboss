@@ -110,7 +110,7 @@ func TestDetect_picksXDGHomeWhenItExists(t *testing.T) {
 	xdgHome := filepath.Join(root, "xdg")
 	mustMkdir(t, filepath.Join(xdgHome, "opencode"))
 	exeDir := t.TempDir()
-	mustWrite(t, filepath.Join(exeDir, "EYE", "opencode", "plugin", "openboss-EYE.js"), "src")
+	mustWrite(t, filepath.Join(exeDir, "EYE", "opencode-v2", "plugin", "openboss-EYE.js"), "src")
 
 	in := DetectInput{
 		XDGConfigHome: xdgHome,
@@ -143,7 +143,7 @@ func TestDetect_fallsThroughToHomeConfigWhenXDGMissing(t *testing.T) {
 	homeConfig := filepath.Join(homeDir, ".config", "opencode")
 	mustMkdir(t, homeConfig)
 	exeDir := t.TempDir()
-	mustWrite(t, filepath.Join(exeDir, "EYE", "opencode", "plugin", "openboss-EYE.js"), "src")
+	mustWrite(t, filepath.Join(exeDir, "EYE", "opencode-v2", "plugin", "openboss-EYE.js"), "src")
 
 	in := DetectInput{
 		XDGConfigHome: filepath.Join(root, "xdg-missing"),
@@ -169,7 +169,7 @@ func TestDetect_fallsThroughToLegacyHome(t *testing.T) {
 	legacy := filepath.Join(homeDir, ".opencode")
 	mustMkdir(t, legacy)
 	exeDir := t.TempDir()
-	mustWrite(t, filepath.Join(exeDir, "EYE", "opencode", "plugin", "openboss-EYE.js"), "src")
+	mustWrite(t, filepath.Join(exeDir, "EYE", "opencode-v2", "plugin", "openboss-EYE.js"), "src")
 
 	in := DetectInput{
 		XDGConfigHome: "",
@@ -194,7 +194,7 @@ func TestDetect_returnsCreateWhenNoneExist(t *testing.T) {
 	homeDir := filepath.Join(root, "home")
 	xdgHome := filepath.Join(root, "xdg")
 	exeDir := t.TempDir()
-	mustWrite(t, filepath.Join(exeDir, "EYE", "opencode", "plugin", "openboss-EYE.js"), "src")
+	mustWrite(t, filepath.Join(exeDir, "EYE", "opencode-v2", "plugin", "openboss-EYE.js"), "src")
 
 	in := DetectInput{
 		XDGConfigHome: xdgHome,
@@ -256,7 +256,7 @@ func TestDetect_usesOpenBossEyeDirOverride(t *testing.T) {
 	mustWrite(t, filepath.Join(eyeDir, "openboss-EYE.js.map"), "{}")
 
 	exeDir := t.TempDir()
-	mustWrite(t, filepath.Join(exeDir, "EYE", "opencode", "plugin", "openboss-EYE.js"), "WRONG")
+	mustWrite(t, filepath.Join(exeDir, "EYE", "opencode-v2", "plugin", "openboss-EYE.js"), "WRONG")
 
 	in := DetectInput{
 		XDGConfigHome: "",
@@ -280,12 +280,12 @@ func TestDetect_usesOpenBossEyeDirOverride(t *testing.T) {
 // When OPENBOSS_EYE_DIR is unset, Detect must use the exe-relative path.
 func TestDetect_usesExeRelativeEyeDir(t *testing.T) {
 	exeDir := t.TempDir()
-	eyeDir := filepath.Join(exeDir, "EYE", "opencode", "plugin")
+	eyeDir := filepath.Join(exeDir, "EYE", "opencode-v2", "plugin")
 	mustWrite(t, filepath.Join(eyeDir, "openboss-EYE.js"), "exe-relative")
 
 	// Put a decoy in cwd to confirm the exe-relative path wins.
 	wd := t.TempDir()
-	mustWrite(t, filepath.Join(wd, "EYE", "opencode", "plugin", "openboss-EYE.js"), "cwd-relative")
+	mustWrite(t, filepath.Join(wd, "EYE", "opencode-v2", "plugin", "openboss-EYE.js"), "cwd-relative")
 
 	in := DetectInput{
 		XDGConfigHome: "",
@@ -310,7 +310,7 @@ func TestDetect_usesExeRelativeEyeDir(t *testing.T) {
 func TestDetect_fallsBackToCwdRelativeEyeDir(t *testing.T) {
 	exeDir := t.TempDir()
 	wd := t.TempDir()
-	eyeDir := filepath.Join(wd, "EYE", "opencode", "plugin")
+	eyeDir := filepath.Join(wd, "EYE", "opencode-v2", "plugin")
 	mustWrite(t, filepath.Join(eyeDir, "openboss-EYE.js"), "cwd")
 
 	in := DetectInput{

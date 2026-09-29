@@ -45,7 +45,7 @@ describe("composeManifest", () => {
 
   test("overrides replace whole values (arrays are not concatenated)", () => {
     const composed = composeManifest(baseManifestSource, agentManifestOverrides);
-    expect(composed.agent).toBe("opencode");
+    expect(composed.agent).toBe("opencode-v2");
     expect(composed.operations).toHaveLength(3);
     expect(composed.operations[0]).toEqual({
       op: "copy",
@@ -92,7 +92,7 @@ describe("composeAndVerify", () => {
       { ...agentManifestOverrides, version: EYE_VERSION },
       dir,
     );
-    expect(composed.agent).toBe("opencode");
+    expect(composed.agent).toBe("opencode-v2");
     expect(composed.version).toBe(EYE_VERSION);
   });
 
@@ -122,8 +122,8 @@ describe("composeAndVerify", () => {
 describe("agentMatchesDirectory", () => {
   test("agent must equal the directory base", () => {
     const composed = composeManifest(baseManifestSource, agentManifestOverrides);
-    expect(composed.agent).toBe("opencode");
-    expect(agentMatchesDirectory(composed, "opencode")).toBe(true);
+    expect(composed.agent).toBe("opencode-v2");
+    expect(agentMatchesDirectory(composed, "opencode-v2")).toBe(true);
     expect(agentMatchesDirectory(composed, "openclaw")).toBe(false);
   });
 });

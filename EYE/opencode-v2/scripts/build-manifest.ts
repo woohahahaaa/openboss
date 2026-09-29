@@ -1,4 +1,4 @@
-// build-manifest.ts — composes and writes the static EYE/opencode/manifest.json
+// build-manifest.ts — composes and writes the static EYE/opencode-v2/manifest.json
 // from the canonical manifest sources (EYE/_Design Doc/Architecture.md §7). Run after a
 // successful build so composeAndVerify can check that the plugin payload
 // (`plugin/openboss-EYE.js`) actually exists.

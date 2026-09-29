@@ -22,11 +22,13 @@ import { OpSummary } from '@/components/modals/OpSummary';
 import { OP_VERBS } from '@/lib/opVerbs';
 import chatgptLogo from '../../../../EYE/chatgpt/logo.svg';
 import openclawLogo from '../../../../EYE/openclaw/logo.svg';
-import opencodeLogo from '../../../../EYE/opencode/logo.svg';
+import opencodeLogo from '../../../../EYE/opencode-v2/logo.svg';
 import workbuddyLogo from '../../../../EYE/workbuddy/logo.svg';
 
 const AGENT_LOGOS: Record<string, string> = {
     opencode: opencodeLogo,
+    'opencode-v1': opencodeLogo,
+    'opencode-v2': opencodeLogo,
     openclaw: openclawLogo,
     workbuddy: workbuddyLogo,
     chatgpt: chatgptLogo,

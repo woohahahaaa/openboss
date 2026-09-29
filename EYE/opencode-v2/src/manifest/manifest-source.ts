@@ -36,7 +36,7 @@ export const baseManifestSource: ManifestSource = {
  *  with baseManifestSource via compose-manifest.ts; the result must validate
  *  and reference real payload files. */
 export const agentManifestOverrides: ManifestSource = {
-  agent: "opencode",
+  agent: "opencode-v2",
   // Agent-version gate: empty means "no constraint". Fill in a "[min,max]"
   // bracket range (either side optional) to make Center block installs when
   // the installed OpenCode version falls outside it.

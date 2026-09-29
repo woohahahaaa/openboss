@@ -2735,7 +2735,7 @@ var TOKEN_FILE = join4(homedir4(), ".openboss", "center-token");
 var ENV_PORT = "OPENBOSS_PORT";
 var ENV_CENTER_URL = "OPENBOSS_CENTER_URL";
 var ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
-var AGENT_NAME = "opencode";
+var AGENT_NAME = "opencode-v2";
 var EYE_NAME = "EYE";
 var ABILITIES = [
   "events.active",

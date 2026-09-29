@@ -96,7 +96,8 @@ func Test循环RunnerDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runNode: %v", err)
 	}
-	if out["break"] == nil {
+	m, _ := out.(map[string]any)
+	if m["break"] == nil {
 		t.Fatal("NotFoundStreak>=3 应跳出")
 	}
 }

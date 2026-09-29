@@ -1,5 +1,5 @@
 {
-  "agent": "opencode",
+  "agent": "opencode-v2",
   "version": "0.2.18",
   "pluginDir": "plugin",
   "homeCandidates": [

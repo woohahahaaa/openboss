@@ -64,7 +64,9 @@ var probeTimeout = 10 * time.Second
 func DefaultVersionProber() VersionProber {
 	return func(agent string) (AgentVersion, error) {
 		switch agent {
-		case "opencode":
+		case "opencode", "opencode-v1", "opencode-v2":
+			// opencode-v1/v2 are distinct EYE plugin packages for the same
+			// OpenCode software: both gate on the installed `opencode --version`.
 			return probeCommand("opencode", []string{"--version"})
 		case "chatgpt":
 			bin := codexBin()

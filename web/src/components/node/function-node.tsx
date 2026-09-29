@@ -845,7 +845,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                             <>
                                 <div className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                     <PortHandle type="source" id="out" />
-                                    <span className="shrink-0 font-mono">整包记录</span>
+                                    <span className="shrink-0 font-mono">命中的第一条 session 数据</span>
                                     <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{node.returnType}</span>
                                 </div>
                                 {sheetRows.map((r) => (

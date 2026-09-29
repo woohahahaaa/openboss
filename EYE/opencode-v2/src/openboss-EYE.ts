@@ -41,7 +41,7 @@ const ENV_PORT = "OPENBOSS_PORT";
 const ENV_CENTER_URL = "OPENBOSS_CENTER_URL";
 /** Enable sanitized debug.info emission: OPENBOSS_EYE_DEBUG=1 */
 const ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
-const AGENT_NAME = "opencode";
+const AGENT_NAME = "opencode-v2";
 /** Plugin family name — Center's compatibility gate keys on it (protocol.go
  *  RegisterPayload.Name, EYE/compatible/compatible.json). */
 const EYE_NAME = "EYE";

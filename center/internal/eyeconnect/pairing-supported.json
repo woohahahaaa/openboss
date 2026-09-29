@@ -1,6 +1,8 @@
 {
   "pairingSupportedAgents": [
     "opencode",
+    "opencode-v1",
+    "opencode-v2",
     "openclaw"
   ]
 }
