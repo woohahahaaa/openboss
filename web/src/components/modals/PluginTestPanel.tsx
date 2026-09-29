@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { Button } from '@/components/Button';
 import { openExternalPage } from '@/lib/externalPage';
 import {
@@ -143,7 +143,6 @@ export function PluginTestPanel() {
                                                 void removeRecord(rec);
                                             }}
                                         >
-                                            <Trash2 size={14} />
                                             删除
                                         </button>
                                     </td>
