@@ -195,6 +195,9 @@ const (
 	TypeNodeSheetDelete = "node.sheet_delete"
 	TypeNodeSheetWrite  = "node.sheet_write"
 	TypeNodeBossQuiet   = "node.boss_quiet"
+	// A map-reading node received an array packet (mis-wired canvas): it would
+	// silently no-op, so the engine surfaces the mismatch instead.
+	TypeNodeTypeMismatch = "node.type_mismatch"
 )
 
 // KnownType reports whether t is a type this build emits. replayFromDisk
@@ -584,6 +587,8 @@ func watchdogTypeAndResult(kind string) (string, string) {
 		return TypeNodeSheetWrite, ""
 	case "node_boss_quiet":
 		return TypeNodeBossQuiet, ""
+	case "node_type_mismatch":
+		return TypeNodeTypeMismatch, ResultFailure
 	default:
 		return TypeWatchdogError, ""
 	}

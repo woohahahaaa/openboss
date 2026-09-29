@@ -65,9 +65,18 @@ func runNode(ctx base.NodeContext) (any, error) {
 // packetMap 取上游数据包为 map 形态。数据包是数组（数组直传节点的输出）时
 // 返回空 map——map 类节点按"没有字段"处理（条件走 other、写表跳过），数组
 // 只能被 Foreach 容器 / 查询 EYE / Foreach 节点这类数组消费者消费。
+// 收到数组时向 debug console 上报一条类型不匹配（这种接错线原本是静默无效果，
+// 现在画布自己把问题暴露出来）。
 func packetMap(ctx base.NodeContext) map[string]any {
-	m, _ := ctx.Packet.(map[string]any)
-	return m
+	switch ctx.Packet.(type) {
+	case []any, []string:
+		base.ReportToDebugConsole("", "", "node_type_mismatch",
+			fmt.Sprintf("节点 %s 收到的是数组，但它按整包字段读取——已按空包处理；数组请连给 Foreach 容器/节点或查询 EYE", ctx.Name))
+		return nil
+	default:
+		m, _ := ctx.Packet.(map[string]any)
+		return m
+	}
 }
 
 // auxStr 读取节点外接输入口（in:<名>）收到的常量值（Constant 节点输出的 value 键）；
