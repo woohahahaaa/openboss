@@ -290,6 +290,12 @@ func SupportedAgents(in DetectInput) ([]string, error) {
 			if strings.HasPrefix(e.Name(), "_") {
 				continue
 			}
+			// Directories whose name ends in "disabled" (e.g.
+			// opencode-v1.disabled) are deactivated eye packages: never listed
+			// in the catalog and never installable.
+			if strings.HasSuffix(e.Name(), "disabled") {
+				continue
+			}
 			if info, err := os.Stat(filepath.Join(root, e.Name(), ManifestFile)); err == nil && !info.IsDir() {
 				if !seen[e.Name()] {
 					seen[e.Name()] = true

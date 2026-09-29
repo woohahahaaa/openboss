@@ -22,13 +22,12 @@ hdr "Repository layout"
 for d in center EYE shared; do
   [[ -d "$d" ]] && ok "$d/" || fail "$d missing"
 done
-for d in EYE/opencode-v1 EYE/opencode-v2 EYE/openclaw; do
+for d in EYE/opencode-v2 EYE/openclaw; do
   [[ -d "$d" ]] && ok "$d/" || fail "$d missing"
 done
-for d in EYE/opencode-v1/plugin EYE/opencode-v2/plugin EYE/openclaw/plugin; do
+for d in EYE/opencode-v2/plugin EYE/openclaw/plugin; do
   [[ -d "$d" ]] && ok "$d/" || fail "$d missing"
 done
-[[ -f EYE/opencode-v1/manifest.json ]] && ok "EYE/opencode-v1/manifest.json" || fail "opencode-v1 manifest missing"
 [[ -f EYE/opencode-v2/manifest.json ]] && ok "EYE/opencode-v2/manifest.json" || fail "opencode-v2 manifest missing"
 [[ -f EYE/openclaw/manifest.json ]] && ok "EYE/openclaw/manifest.json" || fail "openclaw manifest missing"
 

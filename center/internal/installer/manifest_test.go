@@ -113,6 +113,22 @@ func TestSupportedAgents_skipsUnderscoreDirs(t *testing.T) {
 	}
 }
 
+// TestSupportedAgents_skipsDisabledDirs pins that directories whose name ends
+// in "disabled" (e.g. opencode-v1.disabled) are deactivated eye packages and
+// never surface as supported agents, even when they contain a manifest.json.
+func TestSupportedAgents_skipsDisabledDirs(t *testing.T) {
+	exe := t.TempDir()
+	writeManifest(t, filepath.Join(exe, "EYE", "opencode-v1.disabled"), "opencode-v1.disabled")
+	writeManifest(t, filepath.Join(exe, "EYE", "opencode-v2"), "opencode-v2")
+	agents, err := SupportedAgents(testInput(t, exe))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(agents, []string{"opencode-v2"}) {
+		t.Fatalf("agents = %v, want [opencode-v2] (disabled dirs must be skipped)", agents)
+	}
+}
+
 // TestSupportedAgents_errorsWhenNoRoots pins that a repo with neither root
 // keeps the original ErrEyeRootNotFound behavior.
 func TestSupportedAgents_errorsWhenNoRoots(t *testing.T) {
