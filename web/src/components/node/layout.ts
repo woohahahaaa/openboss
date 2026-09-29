@@ -30,7 +30,6 @@ export interface DefaultInstance {
 
 
 /** 每个实例的初始配置：key = name#序号（与 DEFAULT_NODES 出现顺序一致）。 */
-/** 每个实例的初始配置：key = name#序号（与 DEFAULT_NODES 出现顺序一致）。 */
 export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Condition": { "rules": "[{\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"boss_quiet\"}],\"match\":\"any\",\"name\":\"bossQuiet\"},{\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"boss_stop\"}],\"match\":\"any\",\"name\":\"bossStop\"},{\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"boss_progress\"}],\"match\":\"any\",\"name\":\"bossProgress\"},{\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"agent_text_output\"}],\"match\":\"all\",\"name\":\"agentTextOutput\"},{\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"user_text_input;agent_tool_call\"}],\"match\":\"any\",\"name\":\"activeEvent\"}]" },
     "Condition#1": { "rules": "[{\"name\":\"isStopped\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"stopped\"}]}]" },
@@ -88,7 +87,6 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Send Reminder#1": { "remindSource": "progress" },
 };
 
-/** 预置节点（顺序即 #n）；name#0 无后缀，同名可多次出现（克隆实例）。 */
 /** 预置节点（顺序即 #n）；name#0 无后缀，同名可多次出现（克隆实例）。 */
 export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Eye Event", x: -1449, y: 25.799999999999955 },
@@ -152,7 +150,6 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
 ];
 
 /** 预置可执行容器（foreach）：像编组一样的盒子，成员在内部逐条执行。 */
-/** 预置可执行容器（foreach）：像编组一样的盒子，成员在内部逐条执行。 */
 export const DEFAULT_CONTAINERS: Array<{
     key: string;
     title: string;
@@ -179,35 +176,6 @@ export const DEFAULT_CONTAINERS: Array<{
         x: 891, y: 386.8,
     },
 ];
-    x: number;
-    y: number;
-}> = [
-    {
-        key: "容器#0",
-        title: "Foreach 逐条处理",
-        arrayField: "",
-        parentGroup: "group-default-2",
-        members: ["Extract", "Condition#8", "Session Sheet#16", "Condition#9", "Condition#14", "Session Sheet#24", "Send Reminder", "Condition#10", "Session Sheet#17", "Condition#11", "Session Sheet#18", "Condition#12", "Session Sheet#19", "Send Reminder#1", "Condition#13", "Session Sheet#20", "Session Sheet#23", "Loop#1", "Delay#1"],
-        x: 780, y: 241,
-    },
-    {
-        key: "容器#1",
-        title: "Foreach 逐条分流",
-        arrayField: "",
-        parentGroup: "group-default-1",
-        members: ["Condition#4", "Session Sheet#5", "Condition#5", "Session Sheet#6", "Session Sheet#7", "Session Sheet#8", "Condition#6", "Session Sheet#9", "Session Sheet#10", "Condition#7", "Session Sheet#11", "Session Sheet#12", "Loop", "Session Sheet#13", "Delay", "Query Eye#1", "Session Sheet#14", "Session Sheet#22"],
-        x: 936, y: 399.8,
-    },
-    {
-        key: "容器#2",
-        title: "foreach",
-        arrayField: "",
-        parentGroup: "group-default-2",
-        members: [],
-        x: 20, y: 216.5,
-    },
-];
-/** 预置连线：sourceHandle=out 走 result；分路走 out:<名>；name#n 指第 n 实例，容器用 容器#N。 */
 /** 预置连线：sourceHandle=out 走 result；分路走 out:<名>；name#n 指第 n 实例，容器用 容器#N。 */
 export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sourceHandle?: string }> = [
     { from: "Eye Event", to: "Condition", param: "data" },
@@ -272,7 +240,6 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
 ];
 
 /** 预置编组：跨组边自动改接组端口。 */
-/** 预置编组：members 里可用 容器#N 引用容器。 */
 /** 预置编组：members 里可用 容器#N 引用容器。 */
 export const DEFAULT_GROUPS: Array<{ title: string; members: string[] }> = [
     { title: "入口 1：EYE 活动", members: ["Eye Event", "Condition", "Boss Quiet", "Boss Progress", "Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "Child Check", "Constant", "Condition#3", "Session Sheet#2", "Session Sheet#3", "Session Sheet#21", "Send Abort"] },
