@@ -11,10 +11,10 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 44;
+export const LAYOUT_VERSION = 45;
 
 // ---------------------------------------------------------------------------
-// 预置节点图 = 当前部署画布的快照（58 节点/59 连线/3 编组/3 容器，layoutV 44）：
+// 预置节点图 = 当前部署画布的快照（58 节点/59 连线/3 编组/2 容器，layoutV 45）：
 // 由 web/scripts/gen-default-graph.py 从画布导出，改画布后重新生成即可同步默认图。
 // ---------------------------------------------------------------------------
 
@@ -29,6 +29,7 @@ export interface DefaultInstance {
 }
 
 
+/** 每个实例的初始配置：key = name#序号（与 DEFAULT_NODES 出现顺序一致）。 */
 /** 每个实例的初始配置：key = name#序号（与 DEFAULT_NODES 出现顺序一致）。 */
 export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Condition": { "rules": "[{\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"boss_quiet\"}],\"match\":\"any\",\"name\":\"bossQuiet\"},{\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"boss_stop\"}],\"match\":\"any\",\"name\":\"bossStop\"},{\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"boss_progress\"}],\"match\":\"any\",\"name\":\"bossProgress\"},{\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"agent_text_output\"}],\"match\":\"all\",\"name\":\"agentTextOutput\"},{\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"user_text_input;agent_tool_call\"}],\"match\":\"any\",\"name\":\"activeEvent\"}]" },
@@ -88,6 +89,7 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
 };
 
 /** 预置节点（顺序即 #n）；name#0 无后缀，同名可多次出现（克隆实例）。 */
+/** 预置节点（顺序即 #n）；name#0 无后缀，同名可多次出现（克隆实例）。 */
 export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Eye Event", x: -1449, y: 25.799999999999955 },
     { name: "Condition", x: -1069, y: -108.20000000000005 },
@@ -98,20 +100,20 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Condition", x: 2300, y: 1055.4666666666667 },
     { name: "Condition", x: 2300, y: 1376.4666666666667 },
     { name: "Condition", x: 2300, y: 1697.466666666667 },
-    { name: "Condition", x: 268, y: 421.6875 },
-    { name: "Condition", x: 648, y: 95.79999999999995 },
-    { name: "Condition", x: 1408, y: 611 },
-    { name: "Condition", x: 2548, y: 155.5 },
-    { name: "Condition", x: 268, y: 823.6875 },
-    { name: "Condition", x: 1028, y: 687.5 },
-    { name: "Condition", x: 268, y: 1576.6875 },
+    { name: "Condition", x: 268, y: 253.125 },
+    { name: "Condition", x: 648, y: 69.45000000000005 },
+    { name: "Condition", x: 1408, y: 547.375 },
+    { name: "Condition", x: 2548, y: 798.75 },
+    { name: "Condition", x: 268, y: 618.125 },
+    { name: "Condition", x: 1028, y: 606.875 },
+    { name: "Condition", x: 268, y: 1014.125 },
     { name: "Boss Quiet", x: -689, y: -752.075 },
     { name: "Boss Progress", x: -689, y: -515.075 },
     { name: "Session Sheet", x: -689, y: -278.07500000000005 },
     { name: "Session Sheet", x: 71, y: 111.04999999999995 },
     { name: "Session Sheet", x: 1591, y: -36.200000000000045 },
     { name: "Session Sheet", x: 1591, y: 531.8 },
-    { name: "Session Sheet", x: 176, y: 275.29999999999995 },
+    { name: "Session Sheet", x: 131, y: 262.29999999999995 },
     { name: "Session Sheet", x: 1920, y: 44.799999999999955 },
     { name: "Session Sheet", x: 2680, y: 193.04999999999995 },
     { name: "Session Sheet", x: 2680, y: 762.05 },
@@ -123,32 +125,33 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Session Sheet", x: 3440, y: 221.67499999999995 },
     { name: "Session Sheet", x: 1920, y: 1820.8 },
     { name: "Session Sheet", x: 400, y: 20 },
-    { name: "Session Sheet", x: 648, y: 865.8 },
-    { name: "Session Sheet", x: 1788, y: 782.5 },
-    { name: "Session Sheet", x: 2928, y: 44.5 },
-    { name: "Session Sheet", x: 648, y: 1365.8 },
-    { name: "Session Sheet", x: 1408, y: 932 },
+    { name: "Session Sheet", x: 648, y: 438.45000000000005 },
+    { name: "Session Sheet", x: 1788, y: 257.25 },
+    { name: "Session Sheet", x: 2928, y: 699.25 },
+    { name: "Session Sheet", x: 648, y: 884.45 },
+    { name: "Session Sheet", x: 1408, y: 838.375 },
     { name: "Session Sheet", x: -689, y: 304.92499999999995 },
     { name: "Session Sheet", x: 1680, y: 2100 },
-    { name: "Session Sheet", x: 2168, y: 1048.25 },
-    { name: "Session Sheet", x: 648, y: 1908.8000000000002 },
+    { name: "Session Sheet", x: 2168, y: 559.5 },
+    { name: "Session Sheet", x: 648, y: 1719.45 },
     { name: "Child Check", x: 831, y: 469.54999999999995 },
     { name: "Constant", x: 451, y: 564.3 },
-    { name: "Constant", x: -204, y: 299.79999999999995 },
-    { name: "Timer", x: -204, y: 534.8 },
-    { name: "Timer", x: 20, y: 422.5 },
-    { name: "Query Eye", x: 556, y: 362.29999999999995 },
+    { name: "Constant", x: -249, y: 286.79999999999995 },
+    { name: "Timer", x: -249, y: 521.8 },
+    { name: "Timer", x: 20, y: 438.25 },
+    { name: "Query Eye", x: 511, y: 349.29999999999995 },
     { name: "Query Eye", x: 3820, y: -226.20000000000005 },
     { name: "Loop", x: 3060, y: 478.29999999999995 },
-    { name: "Loop", x: 1788, y: 1325.5 },
+    { name: "Loop", x: 1788, y: 747.25 },
     { name: "Delay", x: 3440, y: 738.675 },
-    { name: "Delay", x: 2168, y: 688.25 },
-    { name: "Extract", x: 268, y: 1259.6875 },
-    { name: "Send Reminder", x: 1028, y: 1008.5 },
-    { name: "Send Reminder", x: 648, y: 501.79999999999995 },
+    { name: "Delay", x: 2168, y: 228.5 },
+    { name: "Extract", x: 268, y: 1305.125 },
+    { name: "Send Reminder", x: 1028, y: 897.875 },
+    { name: "Send Reminder", x: 648, y: 1374.45 },
     { name: "Send Abort", x: -309, y: 46.049999999999955 },
 ];
 
+/** 预置可执行容器（foreach）：像编组一样的盒子，成员在内部逐条执行。 */
 /** 预置可执行容器（foreach）：像编组一样的盒子，成员在内部逐条执行。 */
 export const DEFAULT_CONTAINERS: Array<{
     key: string;
@@ -156,6 +159,26 @@ export const DEFAULT_CONTAINERS: Array<{
     arrayField: string;
     parentGroup: string;
     members: string[];
+    x: number;
+    y: number;
+}> = [
+    {
+        key: "容器#0",
+        title: "Foreach 逐条处理",
+        arrayField: "",
+        parentGroup: "group-default-2",
+        members: ["Extract", "Condition#8", "Session Sheet#16", "Condition#9", "Condition#14", "Session Sheet#24", "Send Reminder", "Condition#10", "Session Sheet#17", "Condition#11", "Session Sheet#18", "Condition#12", "Session Sheet#19", "Send Reminder#1", "Condition#13", "Session Sheet#20", "Session Sheet#23", "Loop#1", "Delay#1"],
+        x: 780, y: 176,
+    },
+    {
+        key: "容器#1",
+        title: "Foreach 逐条分流",
+        arrayField: "",
+        parentGroup: "group-default-1",
+        members: ["Condition#4", "Session Sheet#5", "Condition#5", "Session Sheet#6", "Session Sheet#7", "Session Sheet#8", "Condition#6", "Session Sheet#9", "Session Sheet#10", "Condition#7", "Session Sheet#11", "Session Sheet#12", "Loop", "Session Sheet#13", "Delay", "Query Eye#1", "Session Sheet#14", "Session Sheet#22"],
+        x: 891, y: 386.8,
+    },
+];
     x: number;
     y: number;
 }> = [
@@ -184,6 +207,7 @@ export const DEFAULT_CONTAINERS: Array<{
         x: 20, y: 216.5,
     },
 ];
+/** 预置连线：sourceHandle=out 走 result；分路走 out:<名>；name#n 指第 n 实例，容器用 容器#N。 */
 /** 预置连线：sourceHandle=out 走 result；分路走 out:<名>；name#n 指第 n 实例，容器用 容器#N。 */
 export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sourceHandle?: string }> = [
     { from: "Eye Event", to: "Condition", param: "data" },
@@ -249,10 +273,11 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
 
 /** 预置编组：跨组边自动改接组端口。 */
 /** 预置编组：members 里可用 容器#N 引用容器。 */
+/** 预置编组：members 里可用 容器#N 引用容器。 */
 export const DEFAULT_GROUPS: Array<{ title: string; members: string[] }> = [
     { title: "入口 1：EYE 活动", members: ["Eye Event", "Condition", "Boss Quiet", "Boss Progress", "Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "Child Check", "Constant", "Condition#3", "Session Sheet#2", "Session Sheet#3", "Session Sheet#21", "Send Abort"] },
     { title: "入口 2：Center轮询 EYE", members: ["Timer", "Constant#1", "Session Sheet#4", "Query Eye", "容器#1"] },
-    { title: "入口 3：Center轮询 Session Sheet", members: ["Timer#1", "Session Sheet#15", "容器#0", "容器#2"] },
+    { title: "入口 3：Center轮询 Session Sheet", members: ["Timer#1", "Session Sheet#15", "容器#0"] },
 ];
 
 // ---------------------------------------------------------------------------

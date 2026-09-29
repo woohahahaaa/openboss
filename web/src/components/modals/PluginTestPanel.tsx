@@ -3,7 +3,6 @@ import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/Button';
 import { openExternalPage } from '@/lib/externalPage';
 import {
-    createPluginTestRecord,
     deletePluginTestRecord,
     listPluginTestRecords,
     type PluginTestRecord,
@@ -35,15 +34,20 @@ function statusLabel(rec: PluginTestRecord): { text: string; counts: string } {
 export function PluginTestPanel() {
     const { push } = useNotifications();
     const [records, setRecords] = useState<PluginTestRecord[] | null>(null);
-    const [busy, setBusy] = useState(false);
 
     const refresh = useCallback(async () => {
         setRecords(await listPluginTestRecords());
     }, []);
 
     useEffect(() => {
-        void refresh();
-    }, [refresh]);
+        let alive = true;
+        void listPluginTestRecords().then((rows) => {
+            if (alive) setRecords(rows);
+        });
+        return () => {
+            alive = false;
+        };
+    }, []);
 
     // A detail window lives in a separate browser window/tab; refresh when
     // this one regains focus so a save there shows up without a manual reload.
@@ -53,17 +57,11 @@ export function PluginTestPanel() {
         return () => window.removeEventListener('focus', onFocus);
     }, [refresh]);
 
-    const addRecord = async () => {
-        if (busy) return;
-        setBusy(true);
-        const rec = await createPluginTestRecord();
-        setBusy(false);
-        if (!rec) {
-            push({ text: '新建测试记录失败', kind: 'error' });
-            return;
-        }
-        await refresh();
-        await openExternalPage(`/plugin-test?id=${encodeURIComponent(rec.id)}`);
+    // Open the window synchronously (before any await) so the browser popup
+    // blocker still sees the click; the detail page creates the record itself
+    // from its ?new=1 query.
+    const addRecord = () => {
+        void openExternalPage('/plugin-test?new=1');
     };
 
     const openRecord = (rec: PluginTestRecord) => {
@@ -88,8 +86,7 @@ export function PluginTestPanel() {
                     size="sm"
                     variant="primary"
                     icon={<Plus size={14} />}
-                    disabled={busy}
-                    onClick={() => void addRecord()}
+                    onClick={addRecord}
                 >
                     添加一条记录
                 </Button>

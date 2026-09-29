@@ -25,6 +25,7 @@ import { GroupInputNode, GroupOutputNode, type PortNodeData } from '@/components
 import { AddNodeMenu } from '@/components/node/add-node-menu';
 import { condExternalHandles, condRuleNames } from '@/components/node/route-editor';
 import { buildDefaultGraph, LAYOUT_VERSION } from '@/components/node/layout';
+import { edgeTypeMismatch } from '@/components/node/port-types';
 import { VersionsManager } from '@/components/node/VersionsManager';
 import dagre from '@dagrejs/dagre';
 import { cn } from '@/lib/utils';
@@ -555,6 +556,15 @@ const edgeSeq = useRef(0);
         () => (focusTop ? [...displayedEdges, ...portInjectionEdges] : displayedEdges),
         [focusTop, displayedEdges, portInjectionEdges],
     );
+    // 粗粒度类型校验：上下游线型不匹配（数组 ↔ 整包）的边标红。
+    const validatedEdges = useMemo<Edge[]>(() => {
+        const byId = new Map(nodes.map((n) => [n.id, n]));
+        return renderedEdges.map((e) =>
+            edgeTypeMismatch(nodes, byId.get(e.source), e.sourceHandle, byId.get(e.target), e.targetHandle)
+                ? { ...e, className: [e.className, 'edge-mismatch'].filter(Boolean).join(' ') }
+                : e,
+        );
+    }, [renderedEdges, nodes]);
     // 选中节点高亮：
     //   · 选中节点本身保持亮度；
     //   · 与它直接相连的边和一跳节点也保持亮度；
@@ -601,18 +611,19 @@ const edgeSeq = useRef(0);
     const LIT_EDGE_CLASS = 'edge-lit';
     const DIM_EDGE_CLASS = 'edge-dim';
     const highlightedEdges = useMemo<Edge[]>(() => {
-        if (selectedIds.size === 0 && selectedEdgeIds.size === 0) return renderedEdges;
-        return renderedEdges.map((e) => {
+        if (selectedIds.size === 0 && selectedEdgeIds.size === 0) return validatedEdges;
+        return validatedEdges.map((e) => {
             const relatedSource = selectedIds.has(e.source) || groupChildrenOfSelected.has(e.source);
             const relatedTarget = selectedIds.has(e.target) || groupChildrenOfSelected.has(e.target);
+            const base = e.className ?? '';
             if (relatedSource || relatedTarget || selectedEdgeIds.has(e.id)) {
                 // 关联连线（含被选中的边）：只改 className/zIndex，不改 style 对象引用，
                 // 避免 React Flow 把每次渲染的新 style 判定为 edge 更新而 setEdges 循环。
-                return { ...e, selected: selectedEdgeIds.has(e.id), zIndex: 1000, className: LIT_EDGE_CLASS };
+                return { ...e, selected: selectedEdgeIds.has(e.id), zIndex: 1000, className: `${base} ${LIT_EDGE_CLASS}`.trim() };
             }
-            return { ...e, className: DIM_EDGE_CLASS };
+            return { ...e, className: `${base} ${DIM_EDGE_CLASS}`.trim() };
         });
-    }, [renderedEdges, selectedIds, selectedEdgeIds, groupChildrenOfSelected]);
+    }, [validatedEdges, selectedIds, selectedEdgeIds, groupChildrenOfSelected]);
     const focusTitle = focusTop
         ? (nodes.find((n) => n.id === focusTop)?.data as unknown as GroupData | undefined)?.title ?? ''
         : '';

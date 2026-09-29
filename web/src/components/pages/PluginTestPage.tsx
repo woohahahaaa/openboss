@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/Button';
 import {
+    createPluginTestRecord,
     fetchAgentCatalog,
     fetchAgentSoftwareVersion,
     getPluginTestRecord,
@@ -26,13 +27,9 @@ interface Draft {
     savedAtMs: number;
 }
 
-function cacheKey(id: string): string {
-    return CACHE_PREFIX + id;
-}
-
 function readCache(id: string): Draft | null {
     try {
-        const raw = localStorage.getItem(cacheKey(id));
+        const raw = localStorage.getItem(CACHE_PREFIX + id);
         if (!raw) return null;
         const d = JSON.parse(raw) as Draft;
         if (!d || typeof d.savedAtMs !== 'number' || !Array.isArray(d.items)) return null;
@@ -44,7 +41,7 @@ function readCache(id: string): Draft | null {
 
 function writeCache(id: string, draft: Draft): void {
     try {
-        localStorage.setItem(cacheKey(id), JSON.stringify(draft));
+        localStorage.setItem(CACHE_PREFIX + id, JSON.stringify(draft));
     } catch {
         // storage unavailable (private mode) — unsaved edits just don't persist
     }
@@ -52,45 +49,41 @@ function writeCache(id: string, draft: Draft): void {
 
 function clearCache(id: string): void {
     try {
-        localStorage.removeItem(cacheKey(id));
+        localStorage.removeItem(CACHE_PREFIX + id);
     } catch {
         // ignore
     }
 }
 
-/** Apply cached per-item results onto the backend checklist, keeping the
- *  backend's canonical order and labels. */
-function mergeItems(
-    base: PluginTestItem[],
-    results: ReadonlyArray<{ key: string; result: PluginTestResult }>,
-): PluginTestItem[] {
-    const byKey = new Map(results.map((r) => [r.key, r.result]));
-    return base.map((item) => ({ ...item, result: byKey.get(item.key) ?? item.result }));
-}
-
-function fromRecord(rec: PluginTestRecord): Draft {
-    return {
-        agent: rec.agent,
-        eyeVersion: rec.eyeVersion,
-        agentVersion: rec.agentVersion,
-        items: rec.items,
-        savedAtMs: 0,
-    };
-}
-
 /**
- * 功能测试记录 detail window. Standalone route (?id=...) opened from the
- * settings list, like the Debug Console.
+ * 功能测试记录 detail window. Standalone route opened from the settings list,
+ * like the Debug Console.
+ *
+ * Opened either as `?id=...` (reopen an existing record) or `?new=1` (the
+ * 添加一条记录 button) — the `?new=1` form creates the record on load so the
+ * list button can call window.open synchronously, before any await, and thus
+ * avoid the browser popup blocker.
  *
  * Unsaved edits are cached in localStorage. On open the cache is only used
  * when it is both fresh (written within the last hour) and newer than the
- * backend's last save — otherwise the backend version wins and the stale
- * cache is dropped. That keeps a stale window from clobbering changes made
- * elsewhere.
+ * backend's last save; otherwise the backend version wins and the stale cache
+ * is dropped. That keeps a stale window from clobbering changes made elsewhere.
  */
 export function PluginTestPage() {
-    const id = new URLSearchParams(window.location.search).get('id') ?? '';
+    // The start parameters are read once from the URL. `?id=...` reopens an
+    // existing record; `?new=1` (the 添加一条记录 button) creates one on load,
+    // so the list button can call window.open synchronously and avoid the
+    // browser popup blocker.
+    const [start] = useState(() => {
+        const params = new URLSearchParams(window.location.search);
+        const existing = params.get('id');
+        return {
+            id: existing ?? '',
+            isNew: existing === null && params.has('new'),
+        };
+    });
 
+    const [id, setId] = useState(start.id);
     const [loading, setLoading] = useState(true);
     const [missing, setMissing] = useState(false);
     const [catalog, setCatalog] = useState<AgentCatalogEntry[]>([]);
@@ -102,29 +95,35 @@ export function PluginTestPage() {
     const [saving, setSaving] = useState(false);
     const [msg, setMsg] = useState('');
 
-    const recordRef = useRef<PluginTestRecord | null>(null);
     const loadedRef = useRef(false);
 
     useEffect(() => {
         let cancelled = false;
-        if (!id) {
-            setMissing(true);
-            setLoading(false);
-            return;
-        }
         void (async () => {
-            const [rec, cat] = await Promise.all([getPluginTestRecord(id), fetchAgentCatalog()]);
+            const [cat] = await Promise.all([fetchAgentCatalog()]);
             if (cancelled) return;
+            setCatalog(cat);
+
+            let rec: PluginTestRecord | null = start.id
+                ? await getPluginTestRecord(start.id)
+                : null;
+            if (cancelled) return;
+            if (!rec && start.isNew) {
+                rec = await createPluginTestRecord();
+                if (cancelled) return;
+                if (rec) {
+                    setId(rec.id);
+                    window.history.replaceState(null, '', `/plugin-test?id=${rec.id}`);
+                }
+            }
             if (!rec) {
                 setMissing(true);
                 setLoading(false);
                 return;
             }
-            recordRef.current = rec;
-            setCatalog(cat);
             setTestedAtMs(rec.testedAtMs);
 
-            const cached = readCache(id);
+            const cached = readCache(rec.id);
             const fresh = cached !== null && Date.now() - cached.savedAtMs <= CACHE_TTL_MS;
             const useCache = fresh && cached.savedAtMs > rec.updatedAtMs;
             if (useCache && cached) {
@@ -133,12 +132,11 @@ export function PluginTestPage() {
                 setAgentVersion(cached.agentVersion);
                 setItems(mergeItems(rec.items, cached.items));
             } else {
-                clearCache(id);
-                const base = fromRecord(rec);
-                setAgent(base.agent);
-                setEyeVersion(base.eyeVersion);
-                setAgentVersion(base.agentVersion);
-                setItems(base.items);
+                clearCache(rec.id);
+                setAgent(rec.agent);
+                setEyeVersion(rec.eyeVersion);
+                setAgentVersion(rec.agentVersion);
+                setItems(rec.items);
             }
             loadedRef.current = true;
             setLoading(false);
@@ -146,23 +144,21 @@ export function PluginTestPage() {
         return () => {
             cancelled = true;
         };
-    }, [id]);
+    }, [start]);
 
     /** Persist the current form as an unsaved browser draft. */
     const cacheNow = useCallback(
         (d: Omit<Draft, 'savedAtMs'>) => {
-            if (!loadedRef.current) return;
+            if (!loadedRef.current || !id) return;
             writeCache(id, { ...d, savedAtMs: Date.now() });
         },
         [id],
     );
 
     const setResult = (key: string, result: PluginTestResult) => {
-        setItems((prev) => {
-            const next = prev.map((it) => (it.key === key ? { ...it, result } : it));
-            cacheNow({ agent, eyeVersion, agentVersion, items: next });
-            return next;
-        });
+        const next = items.map((it) => (it.key === key ? { ...it, result } : it));
+        setItems(next);
+        cacheNow({ agent, eyeVersion, agentVersion, items: next });
         setMsg('');
     };
 
@@ -183,7 +179,7 @@ export function PluginTestPage() {
     };
 
     const onSave = async () => {
-        if (saving) return;
+        if (saving || !id) return;
         setSaving(true);
         setMsg('');
         const saved = await savePluginTestRecord({
@@ -198,7 +194,6 @@ export function PluginTestPage() {
             setMsg('保存失败');
             return;
         }
-        recordRef.current = saved;
         clearCache(id);
         setItems(saved.items);
         setTestedAtMs(saved.testedAtMs);
@@ -219,13 +214,12 @@ export function PluginTestPage() {
         return <div className="wg-pt-loading">加载中…</div>;
     }
     if (missing) {
-        return <div className="wg-pt-missing">找不到该记录（{id || '缺少 id'}）。</div>;
+        return <div className="wg-pt-missing">找不到该记录。</div>;
     }
 
     // Keep the stored agent selectable even if the catalog no longer lists it.
-    const agentOptions = catalog.some((c) => c.agent === agent) || !agent
-        ? catalog
-        : [{ agent }, ...catalog];
+    const agentOptions =
+        catalog.some((c) => c.agent === agent) || !agent ? catalog : [{ agent }, ...catalog];
 
     return (
         <div className="wg-pt-page">
@@ -331,4 +325,14 @@ export function PluginTestPage() {
             </div>
         </div>
     );
+}
+
+/** Apply cached per-item results onto the backend checklist, keeping the
+ *  backend's canonical order and labels. */
+function mergeItems(
+    base: PluginTestItem[],
+    results: ReadonlyArray<{ key: string; result: PluginTestResult }>,
+): PluginTestItem[] {
+    const byKey = new Map(results.map((r) => [r.key, r.result]));
+    return base.map((item) => ({ ...item, result: byKey.get(item.key) ?? item.result }));
 }

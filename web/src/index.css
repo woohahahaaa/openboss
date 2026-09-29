@@ -3577,6 +3577,17 @@
     opacity: 0 !important;
 }
 
+/* 逻辑拓扑：连线类型不匹配（数组 ↔ 整包）→ 标红告警。 */
+.react-flow__edge.edge-mismatch .react-flow__edge-path {
+    stroke: #ef4444 !important;
+    stroke-width: 2 !important;
+    stroke-dasharray: 6 3;
+}
+.react-flow__edge.edge-mismatch.edge-lit .react-flow__edge-path {
+    stroke: #ef4444 !important;
+    filter: drop-shadow(0 0 3px #ef4444);
+}
+
 /* 逻辑拓扑：非相关节点选中时变暗。 */
 .react-flow__node.node-dim {
     opacity: 0.35 !important;
