@@ -4,17 +4,12 @@ import (
 	"strings"
 )
 
-// Foreach：通用数组遍历节点——把上游数据直接当作数组逐项分发（数组直传；
-// 也可从整包 map 的 arrayField 字段取数组）。输出就是数组本身，由引擎按
-// out:items 逐元素投递、out:all 整体透传。
-// - @in data：上游整包 JSON 或数组（数组直传；map 时读 arrayField 字段）
-// - @config arrayField=childSessionIDs：要遍历的数组字段名（支持点路径取嵌套数组；分号串自动切分）
-//
-// - @out items：数组每个元素发一包（{item, index, 上游原字段...}），下游链每项执行一次
-// - @out all：整个数组透传，供循环外路径使用
-//
-// 输出数组：数组本身（引擎按 out:items 逐元素拆包）
-func Foreach(data any, arrayField string) []any {
+// foreachLegacy 是旧「Foreach 函数节点」的引擎兼容路径：面板已退役（只接受
+// Foreach 容器），但 topologystore 里可能还存着带该节点的旧画布，引擎照旧
+// 分发执行。小写开头，扫描器不收录进面板。
+// 语义：上游数据是数组就直接当作待遍历数组；是整包 map 则按 arrayField 取
+// 数组字段。返回数组本身，由引擎按 out:items 逐元素投递、out:all 整体透传。
+func foreachLegacy(data any, arrayField string) []any {
 	// 数组输入：整包就是数组，直接遍历。
 	if arr, ok := data.([]any); ok {
 		return arr

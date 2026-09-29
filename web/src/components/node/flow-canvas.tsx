@@ -1389,7 +1389,7 @@ const edgeSeq = useRef(0);
             }
         }
         const OFFSET = 40;
-        const remappedNodes: Array<Record<string, unknown>> = clip.nodes.map((raw) => {
+        const remappedNodes: Array<Record<string, unknown>> = clip.nodes.flatMap((raw): Array<Record<string, unknown>> => {
             const d = { ...(raw.data as Record<string, unknown>) };
             // 成员身份：父容器也在本次粘贴集合里 → 挂到新容器；否则贴到顶层。
             const oldParent = d.parent as string | undefined;
@@ -1402,26 +1402,28 @@ const edgeSeq = useRef(0);
             // 端口节点：portOf 指向新容器 id；容器不在粘贴集合里则丢弃端口。
             if (raw.type === 'group-input' || raw.type === 'group-output') {
                 const oldPortOf = d.portOf as string | undefined;
-                if (!oldPortOf || !idMap.has(oldPortOf)) return null;
+                if (!oldPortOf || !idMap.has(oldPortOf)) return [];
                 d.portOf = idMap.get(oldPortOf);
             }
             const pos = raw.position as { x: number; y: number };
-            return {
-                id: idMap.get(raw.id as string),
-                type: raw.type,
-                position: { x: pos.x + OFFSET, y: pos.y + OFFSET },
-                data: d,
-            };
-        }).filter((n): n is Record<string, unknown> => n !== null);
+            return [
+                {
+                    id: idMap.get(raw.id as string) as string,
+                    type: raw.type,
+                    position: { x: pos.x + OFFSET, y: pos.y + OFFSET },
+                    data: d,
+                },
+            ];
+        });
         const remappedEdges = clip.edges
             .map((e) => ({
                 id: `paste-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-                source: idMap.get(e.source as string),
-                target: idMap.get(e.target as string),
+                source: idMap.get(e.source as string) as string,
+                target: idMap.get(e.target as string) as string,
                 sourceHandle: e.sourceHandle,
                 targetHandle: e.targetHandle,
             }))
-            .filter((e) => e.source && e.target);
+            .filter((e) => Boolean(e.source) && Boolean(e.target));
         const rebuilt = hydrateNodes({ nodes: remappedNodes, edges: remappedEdges }).map((n) => ({
             ...n,
             selected: true,
