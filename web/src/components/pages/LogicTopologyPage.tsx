@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Network } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { FunctionFlow, type FlowApi } from '@/components/node/flow-canvas';
+import { FunctionFlow } from '@/components/node/flow-canvas';
+import { useNotifications, type NotificationHistoryItem } from '@/lib/notifications';
 import type { ScanResult } from '@/lib/topologyTypes';
 
 /**
@@ -13,13 +14,42 @@ import type { ScanResult } from '@/lib/topologyTypes';
  *
  * 画布部分已组件化（components/node/）：React Flow 提供 pan/zoom/连线/拖拽
  * （hapiy 同款方案），本页只负责扫描请求与页面级信息展示。
+ *
+ * 节点引擎错误双显示：顶部横幅（active 系统通知）+ 右下角 toast（新增的
+ * error 通知逐条弹出）。两者同源于 /api/notifications 的轮询。
  */
+
+/** 右下角 toast 停留时长。 */
+const TOAST_MS = 6000;
+/** 同屏最多保留的 toast 条数（更早的先挤掉）。 */
+const TOAST_MAX = 4;
 
 export function LogicTopologyPage() {
     const [result, setResult] = useState<ScanResult | null>(null);
     const [scanning, setScanning] = useState(true);
     const [error, setError] = useState('');
-    const flowApiRef = useRef<FlowApi | null>(null);
+    const { active, history } = useNotifications();
+    // 已见过的通知 id：null = 还没初始化（首次 history 到达时全量标记，
+    // 不回放旧通知）；之后新增的 error 弹 toast。
+    const seenRef = useRef<Set<string> | null>(null);
+    const [toasts, setToasts] = useState<NotificationHistoryItem[]>([]);
+
+    // 新增 error 通知 → 右下角 toast（自动消失）。
+    useEffect(() => {
+        if (seenRef.current === null) {
+            seenRef.current = new Set(history.map((h) => h.id));
+            return;
+        }
+        const fresh = history.filter((h) => h.kind === 'error' && !seenRef.current!.has(h.id));
+        if (fresh.length === 0) return;
+        fresh.forEach((f) => seenRef.current!.add(f.id));
+        setToasts((prev) => [...prev, ...fresh].slice(-TOAST_MAX));
+        for (const f of fresh) {
+            window.setTimeout(() => {
+                setToasts((prev) => prev.filter((t) => t.id !== f.id));
+            }, TOAST_MS);
+        }
+    }, [history]);
 
     const scan = async () => {
         setScanning(true);
@@ -67,14 +97,35 @@ export function LogicTopologyPage() {
                     <AlertDescription>{error}</AlertDescription>
                 </Alert>
             )}
+            {/* 节点引擎错误横幅（系统通知，双显示之一；与右下角 toast 同源）。 */}
+            {active && (
+                <div
+                    role="alert"
+                    className="border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive"
+                >
+                    {active.text}
+                </div>
+            )}
             <div className="wg-lt-body relative flex min-h-0 flex-1">
                 <FunctionFlow
                     scanned={scanned}
                     scanning={scanning || (!result && !error)}
-                    onFlowApi={(api) => {
-                        flowApiRef.current = api;
-                    }}
                 />
+                {/* 右下角 toast 堆栈（错开画布工具条，bottom-16 起叠）。 */}
+                {toasts.length > 0 && (
+                    <div className="pointer-events-none absolute bottom-16 right-4 z-30 flex w-80 flex-col gap-2">
+                        {toasts.map((t) => (
+                            <div
+                                key={t.id}
+                                role="alert"
+                                className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive shadow-md"
+                            >
+                                <span className="mr-1 font-mono">{t.time}</span>
+                                {t.text}
+                            </div>
+                        ))}
+                    </div>
+                )}
             </div>
         </div>
     );

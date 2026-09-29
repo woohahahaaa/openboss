@@ -462,7 +462,25 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// the real sheet and the action closures (send reminder / boss dispatch /
 	// remove). The gateway executes all entry business (activity events, poll
 	// results, sweep) through the canvas — there is no hardcoded fallback.
-	nodeGW := newNodeEngineGateway(topoStore)
+	// 节点引擎错误出口：引擎构建失败、Timer 链执行失败、延迟分支失败、画布
+	// 落盘失败都汇总到这里——限频（同文案 1 分钟最多 1 条）后推系统通知 +
+	// 日志，双显示（前端拓扑页 toast 同源消费 /api/notifications）。
+	nodeErrMu := new(sync.Mutex)
+	nodeErrLast := map[string]time.Time{}
+	pushNodeError := func(text string) {
+		logf("node engine: %s", text)
+		nodeErrMu.Lock()
+		if time.Since(nodeErrLast[text]) < time.Minute {
+			nodeErrMu.Unlock()
+			return
+		}
+		nodeErrLast[text] = time.Now()
+		nodeErrMu.Unlock()
+		notifStore.Add(fmt.Sprintf("节点引擎：%s", text), "error")
+	}
+	nodeGW := newNodeEngineGateway(topoStore, pushNodeError)
+	base.SetErrorReporter(pushNodeError)
+	topoStore.OnPersistError = func(err error) { pushNodeError(fmt.Sprintf("画布落盘失败：%v", err)) }
 	// 节点直报装配：SessionSheet 写/删、BossQuiet 调
 	// base.reportToDebugConsole 把画布自己的动作记进统一 debug 日志（console 的
 	// 「节点 · …」行）。没这行注入，上报是空转。

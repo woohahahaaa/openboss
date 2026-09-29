@@ -79,6 +79,31 @@ func SetReporter(r Reporter) {
 	reporter.r = r
 }
 
+// errReporter 是引擎错误的出口：执行链里无处向上冒泡的错误（如 Delay 异步
+// 续跑失败）经它上报。app 启动时注入（接系统通知 + 日志）；nil = 不上报。
+var errReporter struct {
+	mu sync.RWMutex
+	r  func(string)
+}
+
+// SetErrorReporter binds the process-wide engine-error reporter.
+func SetErrorReporter(r func(string)) {
+	errReporter.mu.Lock()
+	defer errReporter.mu.Unlock()
+	errReporter.r = r
+}
+
+// ReportEngineError 上报一条引擎执行错误。未装配时是 no-op（测试/面板预览）。
+func ReportEngineError(text string) {
+	errReporter.mu.RLock()
+	r := errReporter.r
+	errReporter.mu.RUnlock()
+	if r == nil {
+		return
+	}
+	r(text)
+}
+
 // ReportToDebugConsole 让节点直接向 debug console 上报一条决策。未装配 reporter
 // 时是 no-op——画布在无 Center runtime 的上下文（面板预览/测试）仍可执行。
 func ReportToDebugConsole(agent, sessionID, kind, text string) {

@@ -234,13 +234,17 @@ function ConfigControl({
         );
     }
     if (t.includes('int') || t.includes('float') || t.includes('number')) {
+        // Timer 的周期秒只许纯数字：带空格/字母的值会让「入口仲裁」与「实际
+        // 触发」各说各话（后端已兼容 TrimSpace，前端直接从输入挡掉）。
+        const digitsOnly = param.name === 'periodSeconds';
         return (
             <Input
                 className="h-6 text-[11px] nodrag"
-                type="number"
+                type={digitsOnly ? 'text' : 'number'}
+                inputMode={digitsOnly ? 'numeric' : undefined}
                 placeholder={param.defaultText}
                 value={v}
-                onChange={(e) => onChange(e.target.value)}
+                onChange={(e) => onChange(digitsOnly ? e.target.value.replace(/\D+/g, '') : e.target.value)}
             />
         );
     }
@@ -257,6 +261,8 @@ function ConfigControl({
 
 export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     const node = data.node;
+    // 废弃节点（对应函数已删除）：data.deprecated 由画布按最新扫描结果维护。
+    const deprecated = Boolean((data as { deprecated?: boolean }).deprecated);
     const isInput = (p: ParamInfo): boolean =>
         p.role === 'in' || (p.role !== 'config' && !p.hasDefault);
     const isConfig = (p: ParamInfo): boolean =>
@@ -419,9 +425,11 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     // 与 State、LastRemindedAt 等同等待遇，需要时作为「StateColor」字段读写即可。
     // 输入端 handle 在「输入」区块里逐行内嵌；这里不再单独渲染，避免重复。
     return (
+        <div className="relative">
         <Card
             className={cn(
                 'w-[300px] overflow-visible gap-0 py-0',
+                deprecated && 'opacity-50',
                 selected ? 'ring-4 ring-ring/70' : 'ring-1 ring-border/60',
             )}
         >
@@ -918,5 +926,21 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                 >{node.filePath.split('/').pop()}</div>
             </CardContent>
         </Card>
+        {/* 废弃节点：对应函数已从源码删除（历史画布残留）。整卡右上→左下斜线
+            + 角标；引擎构建时跳过该节点（data.deprecated 已落盘）。 */}
+        {deprecated && (
+            <div
+                className="pointer-events-none absolute inset-0 z-10"
+                title="已废弃：对应的节点函数已删除，执行时跳过。可手动删除该节点。"
+            >
+                <svg className="h-full w-full text-destructive" preserveAspectRatio="none" viewBox="0 0 100 100">
+                    <line x1="100" y1="0" x2="0" y2="100" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+                </svg>
+                <span className="absolute right-1.5 top-1.5 rounded bg-destructive/15 px-1 py-px text-[9px] font-semibold text-destructive">
+                    已废弃
+                </span>
+            </div>
+        )}
+        </div>
     );
 }

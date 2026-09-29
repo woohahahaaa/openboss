@@ -159,7 +159,7 @@ export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
                                 <button
                                     type="button"
                                     onClick={() => data.onRemovePort?.(id, 'out', x.id)}
-                                    className="ml-auto shrink-0 rounded px-1 text-muted-foreground/0 transition-colors group-hover:text-muted-foreground text-muted-foreground/0 group-hover:text-muted-foreground hover:text-destructive"
+                                    className="ml-auto shrink-0 rounded px-1 text-muted-foreground/0 transition-colors group-hover:text-muted-foreground hover:text-destructive"
                                     aria-label="删除输出端口"
                                 >
                                     ×

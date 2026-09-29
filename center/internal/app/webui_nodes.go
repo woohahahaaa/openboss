@@ -11,7 +11,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/woohahahaaa/wogo/center/internal/activitylog"
 	"github.com/woohahahaaa/wogo/center/internal/config"
 	"github.com/woohahahaaa/wogo/center/internal/nodelogic"
 	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
@@ -27,14 +26,24 @@ type nodeEngineGateway struct {
 	store *topologystore.Store
 	gen   uint64
 	eng   *base.Engine
+	// onError 上报画布/引擎侧错误（解析失败、链执行失败）。app 注入的实现
+	// 负责限频并推系统通知；nil = 只静默（测试）。
+	onError func(string)
 	// Timer 自计时记账：lastSweep 记每个 Timer 节点上次触发时刻（unix 秒）；
 	// sweeping 防重入——上一轮扫表未结束时跳过本轮 tick。
 	lastSweep map[string]int64
 	sweeping  atomic.Bool
 }
 
-func newNodeEngineGateway(store *topologystore.Store) *nodeEngineGateway {
-	return &nodeEngineGateway{store: store}
+func newNodeEngineGateway(store *topologystore.Store, onError func(string)) *nodeEngineGateway {
+	return &nodeEngineGateway{store: store, onError: onError}
+}
+
+func (g *nodeEngineGateway) reportError(format string, args ...any) {
+	if g.onError == nil {
+		return
+	}
+	g.onError(fmt.Sprintf(format, args...))
 }
 
 // run executes one EYE activity event through the canvas. Returns
@@ -74,24 +83,28 @@ func (g *nodeEngineGateway) SweepTimers(nowSec int64) {
 	g.mu.Lock()
 	last := g.lastSweep
 	g.mu.Unlock()
-	var fired []string
-	_, _ = g.exec(func(eng *base.Engine) error {
+	var attempted []string
+	if _, err := g.exec(func(eng *base.Engine) error {
 		for _, t := range eng.Timers() {
 			if nowSec-last[t.ID] < int64(t.PeriodSec) {
 				continue
 			}
+			attempted = append(attempted, t.ID)
 			if err := eng.RunTimer(t.ID, nil); err != nil {
-				return err
+				return fmt.Errorf("Timer 节点 %s 执行失败：%w", t.ID, err)
 			}
-			fired = append(fired, t.ID)
 		}
 		return nil
-	})
+	}); err != nil {
+		// 上报一次错误。失败节点照常记入 lastSweep（attempted）：下轮重试
+		// 排在完整周期之后，不会每秒热重试。
+		g.reportError("%v", err)
+	}
 	g.mu.Lock()
 	if g.lastSweep == nil {
 		g.lastSweep = map[string]int64{}
 	}
-	for _, id := range fired {
+	for _, id := range attempted {
 		g.lastSweep[id] = nowSec
 	}
 	g.mu.Unlock()
@@ -134,6 +147,8 @@ func (g *nodeEngineGateway) execErr(fn func(*base.Engine) error) error {
 
 // engine returns the cached engine, rebuilt when the canvas generation
 // changed. nil (no error) means: no canvas yet — caller falls back.
+// 解析失败（画布 JSON 损坏）经 onError 上报，不再静默吞掉——「画布坏了」
+// 与「还没画布」必须能区分开。
 func (g *nodeEngineGateway) engine() (*base.Engine, error) {
 	if g == nil || g.store == nil {
 		return nil, nil
@@ -144,8 +159,14 @@ func (g *nodeEngineGateway) engine() (*base.Engine, error) {
 		g.eng = nil
 		flow := g.store.Flow()
 		if len(flow) > 0 {
-			if eng, err := base.NewEngine(flow, nodelogic.NodeRunner); err == nil {
+			eng, err := base.NewEngine(flow, nodelogic.NodeRunner)
+			if err != nil {
+				g.reportError("画布解析失败，全部事件暂不处理：%v", err)
+			} else {
 				g.eng = eng
+				for _, label := range eng.Deprecated() {
+					g.reportError("节点 %s 已废弃（对应函数已删除），执行时跳过", label)
+				}
 			}
 		}
 		g.gen = gen
@@ -214,8 +235,6 @@ func bossDispatch(eventType, sessionID string, detail map[string]any, sh *sheet.
 		return false, fmt.Sprintf("调用 boss 工具：未知命令 %s（session=%s）", eventType, sessionID)
 	}
 }
-
-var _ = activitylog.ActionSessionStopped
 
 // activeEventType maps an ActivePayload onto the canvas event types the
 // entry-1 条件分流 routes on. Empty means "not an entry-1 event".

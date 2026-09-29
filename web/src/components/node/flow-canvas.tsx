@@ -6,14 +6,12 @@
 import {
     Background,
     BackgroundVariant,
-    BaseEdge,
     ReactFlow,
     ReactFlowProvider,
     applyNodeChanges,
-    getBezierPath,
     useReactFlow,
 } from '@xyflow/react';
-import type { Connection, Edge, Node, NodeChange, EdgeProps } from '@xyflow/react';
+import type { Connection, Edge, Node, NodeChange } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -31,22 +29,15 @@ import { VersionsManager } from '@/components/node/VersionsManager';
 import dagre from '@dagrejs/dagre';
 import { cn } from '@/lib/utils';
 import type { FunctionNode as ScannedNode } from '@/lib/topologyTypes';
+import { useNotifications } from '@/lib/notifications';
 import '@xyflow/react/dist/style.css';
 
-function withDim<C extends React.ComponentType<any>>(Comp: C): C {
-    return Comp;
-}
-
-const wrappedNodeTypes = {
-    function: withDim(FunctionNode),
-    group: withDim(GroupNode),
-    foreach: withDim(ForeachNode),
-    'group-input': withDim(GroupInputNode),
-    'group-output': withDim(GroupOutputNode),
-};
-
-const edgeTypes = {
-    'overlay-dim': OverlayDimEdge,
+const nodeTypes = {
+    function: FunctionNode,
+    group: GroupNode,
+    foreach: ForeachNode,
+    'group-input': GroupInputNode,
+    'group-output': GroupOutputNode,
 };
 
 const defaultEdgeOptions = {
@@ -61,42 +52,6 @@ const presetSheetValues = (fn: ScannedNode, values: Record<string, string>): Rec
     fn.name === 'Session Sheet' && !(values['matchFields'] ?? '').trim()
         ? { ...values, matchFields: DEFAULT_SHEET_FILTER }
         : values;
-
-// 叠加式高亮边：底层用原路径（白/默认色），上层再描一条不透明红，
-// 让「被遮盖」的连线变成红色*盖在白色上面*而不是把白线替换掉。
-export function OverlayDimEdge({
-    id,
-    sourceX,
-    sourceY,
-    targetX,
-    targetY,
-    sourcePosition,
-    targetPosition,
-    style,
-    markerEnd,
-}: EdgeProps) {
-    const [path] = getBezierPath({
-        sourceX,
-        sourceY,
-        sourcePosition,
-        targetX,
-        targetY,
-        targetPosition,
-    });
-    const baseStyle = { strokeWidth: 1.5, fill: 'none', stroke: 'var(--border, #b1b1b7)', ...style };
-    return (
-        <>
-            <BaseEdge id={`${id}-base`} path={path} style={baseStyle} markerEnd={markerEnd} />
-            <BaseEdge
-                id={`${id}-red`}
-                path={path}
-                style={{ strokeWidth: 1.5, stroke: 'rgba(0, 0, 0, 0.5)', fill: 'none' }}
-                interactionWidth={20}
-                className="react-flow__edge-overlay"
-            />
-        </>
-    );
-}
 
 export interface FlowApi {
     clearAll: () => void;
@@ -125,6 +80,7 @@ export interface FunctionFlowProps {
 
 function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
     const { fitView, zoomIn, zoomOut, screenToFlowPosition } = useReactFlow();
+    const { push: pushNotification } = useNotifications();
     const [nodes, setNodes] = useState<Node[]>([]);
     const [edges, setEdges] = useState<Edge[]>([]);
     const [zoom, setZoom] = useState(1);
@@ -180,6 +136,22 @@ const edgeSeq = useRef(0);
         redoRef.current = [];
         syncHistory();
     };
+    // 配置编辑/重命名的撤销记账：文本框每敲一键就是一次 setConfig，逐次
+    // commitHistory 会把 100 条历史塞满中间态。改用「编辑突发」记账：突发里
+    // 第一次修改前先存快照（= 改动前状态），1.2s 无后续修改即结束突发——
+    // 一段连续编辑 = 一步撤销。
+    const configCommitPending = useRef(false);
+    const configCommitTimer = useRef<number | null>(null);
+    const commitEditHistory = () => {
+        if (!configCommitPending.current) {
+            configCommitPending.current = true;
+            commitHistory();
+        }
+        if (configCommitTimer.current) window.clearTimeout(configCommitTimer.current);
+        configCommitTimer.current = window.setTimeout(() => {
+            configCommitPending.current = false;
+        }, 1200);
+    };
     // 快照恢复：节点重建回调（与存档恢复同一套逻辑，集中成 hydrateNodes）。
     // 注意：回调函数在运行时才被调用，闭包可引用后声明的操作函数，故用普通函数。
     const hydrateNodes = (snap: { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> }) => {
@@ -189,7 +161,8 @@ const edgeSeq = useRef(0);
             if (n.type === 'function') {
                 const savedNode = d.node as ScannedNode | undefined;
                 const fid = n.id as string;
-                // 与 applyRestored 一致：节点元数据始终跟随最新扫描定义。
+                // 与 applyRestored 一致：节点元数据始终跟随最新扫描定义；
+                // 扫描里已无该定义（函数被删）→ 标记废弃（斜线显示，引擎跳过）。
                 const fresh = findScanned(fid);
                 const node = fresh ?? savedNode ?? ({ id: fid } as ScannedNode);
                 return {
@@ -198,6 +171,7 @@ const edgeSeq = useRef(0);
                     data: {
                         ...d,
                         node,
+                        deprecated: !fresh,
                         values: (d.values ?? {}) as Record<string, string>,
                         onConfigChange: (param: string, value: string) => setConfig(fid, param, value),
                         onRemove: () => removeNode(fid),
@@ -294,6 +268,14 @@ const edgeSeq = useRef(0);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
     const persistTimer = useRef<number | null>(null);
+    // 保存失败限频上报（1 分钟最多 1 条，避免后端离线时每 300ms 弹一条）。
+    const persistErrAtRef = useRef(0);
+    const notifyPersistError = () => {
+        const now = Date.now();
+        if (now - persistErrAtRef.current < 60_000) return;
+        persistErrAtRef.current = now;
+        pushNotification({ text: '画布保存失败：无法连接 Center 后端，本次修改可能丢失', kind: 'error' });
+    };
     // 保存前用最新扫描定义刷新每个节点的元数据（description/params/outs）：
     // 节点实例不再携带历史快照，落盘的永远是最新源码注释 —— 避免不同实例
     // 描述版本不一致（部分旧部分新）的缓存问题。
@@ -320,7 +302,10 @@ const edgeSeq = useRef(0);
                 nodes: fresh.map((n) => ({ id: n.id, type: n.type, position: n.position, data: n.data })),
                 edges: es.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle, targetHandle: e.targetHandle })),
             });
-            fetch(FLOW_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: data }).catch(() => {});
+            fetch(FLOW_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: data }).catch(() => {
+                // 保存失败不再静默：弹系统通知（拓扑页横幅 + toast 同源）。
+                notifyPersistError();
+            });
         }, 300);
     };
     const normalizeFlow = (data: { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> }): { nodes: Node[]; edges: Edge[] } => ({
@@ -457,7 +442,7 @@ const edgeSeq = useRef(0);
 
     // ===== 端口增删改（方案 C）=====
     // 端口是真实节点（type group-input/group-output），data.portOf 指向所属组。
-    // 创建时放在成员区左/右；对输入端口，同时自动接好 端口→目标成员 的分发边。
+    // 创建时放在成员区左/右；端口→成员的连线需要用户自己从端口拖到成员。
     const addPort = (gid: string, dir: 'in' | 'out') => {
         commitHistory();
         setNodes((prev) => {
@@ -520,6 +505,7 @@ const edgeSeq = useRef(0);
     };
 
     const renamePort = (_gid: string, _dir: 'in' | 'out', slotId: string, label: string) => {
+        commitEditHistory();
         setNodes((prev) => prev.map((n) => (n.id === slotId ? { ...n, data: { ...n.data, label } } : n)));
     };
 
@@ -528,6 +514,12 @@ const edgeSeq = useRef(0);
     const portInjectionEdges = useMemo<Edge[]>(() => {
         if (!focusTop) return [];
         const out: Edge[] = [];
+        // Foreach 容器：把外部 in:data（数组输入）/ out（透传）边投影到容器
+        // 内部端口节点上，组内视图一眼看到数组从哪根进线进来、透传去哪。
+        const focusNode = nodes.find((n) => n.id === focusTop);
+        const isForeachFocus = focusNode?.type === 'foreach';
+        const inPort = isForeachFocus ? nodes.find((n) => n.type === 'group-input' && portOf(n) === focusTop) : undefined;
+        const outPort = isForeachFocus ? nodes.find((n) => n.type === 'group-output' && portOf(n) === focusTop) : undefined;
         edges.forEach((e) => {
             if (e.target === focusTop && e.targetHandle?.startsWith('gin:')) {
                 const portId = e.targetHandle.slice(4);
@@ -537,9 +529,15 @@ const edgeSeq = useRef(0);
                 const portId = e.sourceHandle.slice(5);
                 out.push({ ...e, id: `proj-${e.id}`, source: portId, sourceHandle: 'ext', selectable: false });
             }
+            if (inPort && e.target === focusTop && (e.targetHandle ?? 'in:data') === 'in:data') {
+                out.push({ ...e, id: `proj-${e.id}`, target: inPort.id, targetHandle: 'ext', selectable: false });
+            }
+            if (outPort && e.source === focusTop && (e.sourceHandle ?? 'out') === 'out') {
+                out.push({ ...e, id: `proj-${e.id}`, source: outPort.id, sourceHandle: 'ext', selectable: false });
+            }
         });
         return out;
-    }, [focusTop, edges]);
+    }, [focusTop, edges, nodes]);
 
     // 给渲染层 group 节点注入 slots + 端口增删改回调（slots 实时派生，不入 state）。
     const groupNodesWithSlots = useMemo<Node[]>(() => {
@@ -660,6 +658,7 @@ const edgeSeq = useRef(0);
     }, [nodes, commitHistory]);
 
     const setConfig = useCallback((nodeId: string, param: string, value: string) => {
+        commitEditHistory();
         setNodes((prev) =>
             prev.map((n) => {
                 if (n.id !== nodeId) return n;
@@ -688,6 +687,7 @@ const edgeSeq = useRef(0);
     // Session Sheet：显式切换 读取/写入/删除。模式同步写进「操作」配置（引擎
     // 读得到）；字段与值原样保留，切回读写模式时行数据仍在。
     const setSheetMode = useCallback((nodeId: string, mode: 'read' | 'write' | 'delete') => {
+        commitEditHistory();
         setNodes((prev) =>
             prev.map((n) => {
                 if (n.id !== nodeId) return n;
@@ -700,6 +700,7 @@ const edgeSeq = useRef(0);
     // Foreach 容器的配置项（如 arrayField）直接写在节点 data 上（它没有节点函数的
     // values 结构）。
     const setForeachField = useCallback((nodeId: string, param: string, value: string) => {
+        commitEditHistory();
         setNodes((prev) =>
             prev.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, [param]: value } } : n)),
         );
@@ -821,13 +822,15 @@ const edgeSeq = useRef(0);
                 },
             };
             if (!gid) return [...prev, node];
+            // 内部端口：数组输入 + 透传输出（空容器按容器位置摆，进组视图即可见）。
+            const { ports } = materializeContainerPorts(id, pos, [], []);
             return prev
                 .map((n) =>
                     n.id === gid && (n.type === 'group' || n.type === 'foreach')
                         ? { ...n, data: { ...n.data, children: [...(n.data as unknown as GroupData).children, id] } }
                         : n,
                 )
-                .concat([node]);
+                .concat([node, ...ports]);
         });
     };
 
@@ -1017,6 +1020,7 @@ const edgeSeq = useRef(0);
     };
 
     const renameGroup = useCallback((gid: string, title: string) => {
+        commitEditHistory();
         setNodes((prev) => prev.map((n) => (n.id === gid ? { ...n, data: { ...n.data, title } } : n)));
     }, []);
 
@@ -1188,6 +1192,79 @@ const edgeSeq = useRef(0);
         return { ports, extraEdges, reconnectedEdges };
     };
 
+    // Foreach 容器物化内部端口（与编组同一条规则：内部有 input，外部才有
+    // input slot）——容器的固定 in:data / out 在内部各有一个对应的端口节点：
+    //   · 输入端口「数组输入」= 数组进容器的内部锚点，连线到根成员。根成员
+    //     与引擎 runContainer 的判定一致（没有成员→成员数据入边）；端口→成员
+    //     边引擎不认（端口不是引擎节点），纯视觉流向，投递仍按根判定自动做。
+    //   · 输出端口「透传输出」= 容器固定 out（进来的原样出去）的内部锚点，
+    //     透传由引擎完成，端口不接受成员连线。
+    // anchor：空容器时按容器自身位置摆端口。
+    const materializeContainerPorts = (cid: string, anchor: { x: number; y: number }, members: Node[], prevEdges: Edge[]) => {
+        const kidSet = new Set(members.map((m) => m.id));
+        const fed = new Set<string>();
+        for (const e of prevEdges) {
+            if (kidSet.has(e.source) && kidSet.has(e.target) && (e.targetHandle ?? 'in:data') === 'in:data') {
+                fed.add(e.target);
+            }
+        }
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        for (const m of members) {
+            minX = Math.min(minX, m.position.x);
+            minY = Math.min(minY, m.position.y);
+            maxX = Math.max(maxX, m.position.x + (m.measured?.width ?? 300));
+        }
+        const baseX = isFinite(minX) ? minX : anchor.x;
+        const baseY = isFinite(minY) ? minY : anchor.y;
+        portSeq.current += 1;
+        const inPid = `port-in-${cid}-${portSeq.current}`;
+        portSeq.current += 1;
+        const outPid = `port-out-${cid}-${portSeq.current}`;
+        const ports: Node[] = [
+            {
+                id: inPid,
+                type: 'group-input' as const,
+                zIndex: 1,
+                position: { x: baseX - 220, y: baseY },
+                data: {
+                    portOf: cid,
+                    dir: 'in' as const,
+                    label: '数组输入',
+                    onRemove: () => removePort(cid, 'in', inPid),
+                    onRename: (label: string) => renamePort(cid, 'in', inPid, label),
+                } satisfies PortNodeData & Record<string, unknown>,
+            } as Node,
+            {
+                id: outPid,
+                type: 'group-output' as const,
+                zIndex: 1,
+                position: { x: (isFinite(maxX) ? maxX : baseX + 340) + 40, y: baseY },
+                data: {
+                    portOf: cid,
+                    dir: 'out' as const,
+                    label: '透传输出',
+                    onRemove: () => removePort(cid, 'out', outPid),
+                    onRename: (label: string) => renamePort(cid, 'out', outPid, label),
+                } satisfies PortNodeData & Record<string, unknown>,
+            } as Node,
+        ];
+        const extraEdges: Edge[] = [];
+        for (const m of members) {
+            if (fed.has(m.id)) continue;
+            edgeSeq.current += 1;
+            extraEdges.push({
+                id: `pe${edgeSeq.current}`,
+                source: inPid,
+                sourceHandle: 'o',
+                target: m.id,
+                targetHandle: 'in:data',
+            });
+        }
+        return { ports, extraEdges };
+    };
+
     const groupSelected = useCallback(() => {
         const sel = nodes.filter((n) => n.selected && n.type === 'function');
         if (sel.length < 2) return;
@@ -1226,8 +1303,154 @@ const edgeSeq = useRef(0);
         return () => window.removeEventListener('keydown', onKey);
     }, [groupSelected, ungroupSelected]);
 
-    // 全部添加已移除：面板里逐个添加即可。
-
+    // ---------------------------------------------------------------------------
+    // 复制/粘贴（Ctrl/⌘+C / V）：复制选中的 function/foreach 节点（选中容器
+    // 时连带其内部成员、内部端口与内部边），粘贴时分配新 id、整体偏移落点、
+    // 保留全部配置值，并选中粘贴结果。编组不参与复制（组端口只对特定编组
+    // 有意义）；foreach 容器的内部端口（数组输入/透传输出）随容器一起复制；
+    // 编组内成员被复制后粘贴到顶层。
+    // ---------------------------------------------------------------------------
+    const clipboardRef = useRef<{ nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> } | null>(null);
+    const copySelected = (): boolean => {
+        const all = nodesRef.current;
+        const sel = all.filter((n) => n.selected && (n.type === 'function' || n.type === 'foreach'));
+        if (sel.length === 0) return false;
+        const ids = new Set(sel.map((n) => n.id));
+        // 选中容器 → 连带没被单独选中的内部成员与内部端口（嵌套容器递归收集）。
+        const extra: Node[] = [];
+        const collect = (containerId: string) => {
+            const c = all.find((n) => n.id === containerId);
+            if (!c) return;
+            for (const cid of ((c.data as unknown as GroupData).children ?? []) as string[]) {
+                if (ids.has(cid)) continue;
+                const m = all.find((n) => n.id === cid);
+                if (!m) continue;
+                ids.add(cid);
+                extra.push(m);
+                if (m.type === 'foreach') collect(cid);
+            }
+            // 容器的内部端口（数组输入/透传输出）随容器一起复制。
+            for (const p of all) {
+                if (ids.has(p.id)) continue;
+                if ((p.data as unknown as PortNodeData | undefined)?.portOf === containerId) {
+                    ids.add(p.id);
+                    extra.push(p);
+                }
+            }
+        };
+        for (const n of sel) if (n.type === 'foreach') collect(n.id);
+        clipboardRef.current = {
+            nodes: [...sel, ...extra].map((n) => ({
+                id: n.id,
+                type: n.type,
+                position: n.position,
+                data: JSON.parse(JSON.stringify(n.data)) as Record<string, unknown>,
+            })),
+            edges: edgesRef.current
+                .filter((e) => ids.has(e.source) && ids.has(e.target))
+                .map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle, targetHandle: e.targetHandle })),
+        };
+        return true;
+    };
+    const pasteClipboard = (): boolean => {
+        const clip = clipboardRef.current;
+        if (!clip || clip.nodes.length === 0) return false;
+        commitHistory();
+        // 新 id 分配：function 复用「扫描定义 base id + #n 实例号」（与
+        // addNode 同规则，保证 findScanned 仍能对上）；foreach 走序列号。
+        const used = new Set(nodesRef.current.map((n) => n.id));
+        const idMap = new Map<string, string>();
+        for (const raw of clip.nodes) {
+            const oldId = raw.id as string;
+            if (raw.type === 'foreach') {
+                let id = '';
+                do {
+                    foreachSeq.current += 1;
+                    id = `foreach-${foreachSeq.current}`;
+                } while (used.has(id));
+                used.add(id);
+                idMap.set(oldId, id);
+            } else if (raw.type === 'group-input' || raw.type === 'group-output') {
+                // 端口节点：新序列号 id（portOf 在重映射阶段指向新容器）。
+                portSeq.current += 1;
+                const id = `${raw.type}-${portSeq.current}`;
+                used.add(id);
+                idMap.set(oldId, id);
+            } else {
+                const base = oldId.replace(/#\d+$/, '');
+                let id = base;
+                let idx = 0;
+                while (used.has(id)) {
+                    idx += 1;
+                    id = `${base}#${idx}`;
+                }
+                used.add(id);
+                idMap.set(oldId, id);
+            }
+        }
+        const OFFSET = 40;
+        const remappedNodes: Array<Record<string, unknown>> = clip.nodes.map((raw) => {
+            const d = { ...(raw.data as Record<string, unknown>) };
+            // 成员身份：父容器也在本次粘贴集合里 → 挂到新容器；否则贴到顶层。
+            const oldParent = d.parent as string | undefined;
+            if (oldParent && idMap.has(oldParent)) d.parent = idMap.get(oldParent);
+            else delete d.parent;
+            // foreach 容器的 children 重挂到新成员 id。
+            if (raw.type === 'foreach' && Array.isArray(d.children)) {
+                d.children = (d.children as string[]).map((c) => idMap.get(c) ?? c);
+            }
+            // 端口节点：portOf 指向新容器 id；容器不在粘贴集合里则丢弃端口。
+            if (raw.type === 'group-input' || raw.type === 'group-output') {
+                const oldPortOf = d.portOf as string | undefined;
+                if (!oldPortOf || !idMap.has(oldPortOf)) return null;
+                d.portOf = idMap.get(oldPortOf);
+            }
+            const pos = raw.position as { x: number; y: number };
+            return {
+                id: idMap.get(raw.id as string),
+                type: raw.type,
+                position: { x: pos.x + OFFSET, y: pos.y + OFFSET },
+                data: d,
+            };
+        }).filter((n): n is Record<string, unknown> => n !== null);
+        const remappedEdges = clip.edges
+            .map((e) => ({
+                id: `paste-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                source: idMap.get(e.source as string),
+                target: idMap.get(e.target as string),
+                sourceHandle: e.sourceHandle,
+                targetHandle: e.targetHandle,
+            }))
+            .filter((e) => e.source && e.target);
+        const rebuilt = hydrateNodes({ nodes: remappedNodes, edges: remappedEdges }).map((n) => ({
+            ...n,
+            selected: true,
+        }));
+        setNodes((prev) => prev.map((n) => (n.selected ? { ...n, selected: false } : n)).concat(rebuilt));
+        setEdges((prev) => [...prev, ...(remappedEdges as Edge[])]);
+        return true;
+    };
+    // 快捷键：handler 用 ref 转发到最新渲染（copy/paste 读实时画布状态）。
+    const copyRef = useRef(copySelected);
+    copyRef.current = copySelected;
+    const pasteRef = useRef(pasteClipboard);
+    pasteRef.current = pasteClipboard;
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            const el = e.target as HTMLElement | null;
+            const inEditable = !!el && !!el.closest('input, textarea, select, [contenteditable="true"]');
+            if (inEditable) return;
+            if (!(e.ctrlKey || e.metaKey)) return;
+            const key = e.key.toLowerCase();
+            if (key === 'c') {
+                if (copyRef.current()) e.preventDefault();
+            } else if (key === 'v') {
+                if (pasteRef.current()) e.preventDefault();
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, []);
 
     // 恢复已保存画布：重建节点回调 + 旧组迁移 + setNodes/setEdges。
     // 初始扫描与后端 GET 返回共用（先后两次调用会互相覆盖，以最后一次为准）。
@@ -1240,6 +1463,7 @@ const edgeSeq = useRef(0);
                 const fid = n.id as string;
                 // 用最新扫描定义覆盖保存的快照（描述/参数/输出始终跟随源码注释，
                 // 避免历史画布里的节点实例带着过期说明 → 部分新部分旧的缓存问题）。
+                // 扫描里已无该定义（函数被删）→ 标记废弃（斜线显示，引擎跳过）。
                 const fresh = findScanned(fid);
                 const node = fresh ?? savedNode ?? ({ id: fid } as ScannedNode);
                 return {
@@ -1248,6 +1472,7 @@ const edgeSeq = useRef(0);
                     data: {
                         ...d,
                         node,
+                        deprecated: !fresh,
                         values: (d.values ?? {}) as Record<string, string>,
                         onConfigChange: (param: string, value: string) => setConfig(fid, param, value),
                         onRemove: () => removeNode(fid),
@@ -1419,6 +1644,11 @@ const edgeSeq = useRef(0);
                         onConfigChange: (param: string, value: string) => setForeachField(cd.id, param, value),
                     },
                 });
+                // 内部端口：数组输入（连根成员）+ 透传输出。
+                const memberNodes = allNodes.filter((n) => kids.has(n.id));
+                const { ports: cPorts, extraEdges: cEdges } = materializeContainerPorts(cd.id, cd.position, memberNodes, allEdges);
+                allNodes = [...allNodes, ...cPorts];
+                allEdges = [...allEdges, ...cEdges];
             }
             setNodes(allNodes);
             setEdges(allEdges);
@@ -1460,15 +1690,20 @@ const edgeSeq = useRef(0);
         for (const s of scanned) keyByNode.set(s.id, nodeParamKey(s));
         const next = nodes.map((n) => {
             if (n.type !== 'function' || !n.id) return n;
-            const d = (n.data ?? {}) as { node?: ScannedNode } & Record<string, unknown>;
-            const nd = d.node;
-            if (!nd) return n;
+            const d = (n.data ?? {}) as { node?: ScannedNode; deprecated?: boolean } & Record<string, unknown>;
             const base = n.id.replace(/#\d+$/, '');
             const fn = scanned.find((s) => s.id === base);
-            if (!fn) return n;
-            if (nd.description === fn.description && keyByNode.get(base) === nodeParamKey(nd)) return n;
+            if (!fn) {
+                // 函数已被删除 → 标记废弃（斜线显示，引擎跳过）。已标记则不动。
+                if (d.deprecated) return n;
+                changed = true;
+                return { ...n, data: { ...d, deprecated: true } };
+            }
+            const nd = d.node;
+            if (!nd) return n;
+            if (nd.description === fn.description && keyByNode.get(base) === nodeParamKey(nd) && !d.deprecated) return n;
             changed = true;
-            return { ...n, data: { ...d, node: { ...nd, description: fn.description, params: fn.params, outs: fn.outs } } };
+            return { ...n, data: { ...d, deprecated: false, node: { ...nd, description: fn.description, params: fn.params, outs: fn.outs } } };
         });
         if (changed) setNodes(next);
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1507,12 +1742,12 @@ const edgeSeq = useRef(0);
                     const g = prev.find((n) => n.id === ch.id);
                     if (!g || (g.type !== 'group' && g.type !== 'foreach')) continue;
                     const children = (g.data as unknown as GroupData).children;
-                    if (children.length === 0) continue;
+                    if (children.length === 0 && !prev.some((n) => portOf(n) === g.id)) continue;
                     const dx = ch.position.x - g.position.x;
                     const dy = ch.position.y - g.position.y;
                     if (dx === 0 && dy === 0) continue;
                     next = next.map((np) =>
-                        np.id !== g.id && children.includes(np.id)
+                        np.id !== g.id && (children.includes(np.id) || portOf(np) === g.id)
                             ? { ...np, position: { x: np.position.x + dx, y: np.position.y + dy } }
                             : np,
                     );
@@ -1583,9 +1818,12 @@ const edgeSeq = useRef(0);
                 className="cursor-grab active:cursor-grabbing"
                 nodes={highlightedNodes}
                 edges={highlightedEdges}
-                nodeTypes={wrappedNodeTypes}
-                edgeTypes={edgeTypes}
+                nodeTypes={nodeTypes}
                 onNodesChange={onNodesChange}
+                onNodeDragStart={() => {
+                    // 拖动一次 = 一步撤销：起手时（位置未变）存快照。
+                    commitHistory();
+                }}
                 onNodesDelete={(deleted) => {
                     if (!deleted.length) return;
                     commitHistory();
@@ -1829,6 +2067,11 @@ const edgeSeq = useRef(0);
                                         onConfigChange: (param: string, value: string) => setForeachField(cd.id, param, value),
                                     },
                                 });
+                                // 内部端口：数组输入（连根成员）+ 透传输出。
+                                const memberNodes = allNodes.filter((n) => kids.has(n.id));
+                                const { ports: cPorts, extraEdges: cEdges } = materializeContainerPorts(cd.id, cd.position, memberNodes, allEdges);
+                                allNodes = [...allNodes, ...cPorts];
+                                allEdges = [...allEdges, ...cEdges];
                             }
                             setNodes(allNodes);
                             setEdges(allEdges);

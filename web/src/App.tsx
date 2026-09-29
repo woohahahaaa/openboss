@@ -54,7 +54,13 @@ export function App() {
         return <DebugConsolePage />;
     }
     if (pathname === '/topology') {
-        return <LogicTopologyPage />;
+        // 拓扑页独立于主界面骨架，但仍接系统通知（后端推送的节点引擎错误
+        // 需要在拓扑页横幅 + toast 双显示）。
+        return (
+            <NotificationsProvider>
+                <LogicTopologyPage />
+            </NotificationsProvider>
+        );
     }
     return (
         <NotificationsProvider>

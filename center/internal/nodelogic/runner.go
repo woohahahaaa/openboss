@@ -111,11 +111,8 @@ func condExternal(aux map[string]map[string]any, nodeID string) map[string]strin
 		if !ok {
 			continue
 		}
-		// 外部值来源：常量节点输出「值」；提取字段节点输出「提取值」。
+		// 外部值来源：常量节点与提取字段节点输出的键都是「值」（value）。
 		v := toStr(m["value"])
-		if strings.TrimSpace(v) == "" {
-			v = toStr(m["value"])
-		}
 		out[name] = strings.TrimSpace(v)
 	}
 	return out

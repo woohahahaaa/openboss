@@ -21,12 +21,15 @@ import (
 // (the exact JSON shape the browser writes); versions is the version-manager
 // snapshot list. Both are kept as raw JSON so this package needs no schema —
 // the browser defines the meaning.
+// OnPersistError（app 注入）接收落盘失败：磁盘写失败不再静默吞掉。
 type Store struct {
 	mu         sync.RWMutex
 	flow       string
 	versions   string
 	path       string
 	generation uint64
+
+	OnPersistError func(error)
 }
 
 // Generation returns a counter that increments on every write. Callers can
@@ -95,7 +98,7 @@ func (s *Store) SetFlow(data []byte) {
 	defer s.mu.Unlock()
 	s.flow = string(data)
 	s.generation++
-	_ = s.persistLocked()
+	s.reportPersistError(s.persistLocked())
 }
 
 // Versions returns the raw version-manager snapshot list (empty when none).
@@ -111,7 +114,15 @@ func (s *Store) SetVersions(data []byte) {
 	defer s.mu.Unlock()
 	s.versions = string(data)
 	s.generation++
-	_ = s.persistLocked()
+	s.reportPersistError(s.persistLocked())
+}
+
+// reportPersistError 把落盘失败交给注入的回调（调用方持有 s.mu 也无妨：
+// 回调只做通知，不再回到 Store）。
+func (s *Store) reportPersistError(err error) {
+	if err != nil && s.OnPersistError != nil {
+		s.OnPersistError(err)
+	}
 }
 
 func (s *Store) persistLocked() error {

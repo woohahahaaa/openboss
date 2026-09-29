@@ -29,6 +29,9 @@ type flowNode struct {
 		Children   []string          `json:"children"`
 		ArrayField string            `json:"arrayField"`
 		Values     map[string]string `json:"values"`
+		// Deprecated：前端扫描发现该节点对应的函数已被删除（历史画布残留）。
+		// 引擎构建时跳过该节点（连同它的边），链路其余部分照常执行。
+		Deprecated bool `json:"deprecated"`
 	} `json:"data"`
 }
 
@@ -85,9 +88,19 @@ type Engine struct {
 	nodes  map[string]flowNode
 	outs   map[string][]flowEdge // source -> edges
 	runner NodeRunner
+	// skipped 构建时被跳过的节点（已废弃：对应函数已被删除）的标签，
+	// 供宿主上报「画布里有残留节点」。
+	skipped []string
 }
 
+// Deprecated 列出构建时被跳过的已废弃节点（人类可读标签）。
+func (e *Engine) Deprecated() []string { return e.skipped }
+
 // NewEngine 解析 flow 文档 JSON；仅保留 type=function 的可执行节点。
+// 编组（group）与端口（group-input/group-output）节点本身不可执行，但跨组
+// 边（组卡片上的 gin:<portId> / gout:<portId> 口）在这里解析成「外部节点 ↔
+// 组内成员」的直达边——编组在引擎眼里等价于把线直接连到成员上。
+// Deprecated 标记的节点（对应函数已被删除的历史残留）连同它的边一起跳过。
 func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 	if runner == nil {
 		return nil, fmt.Errorf("节点引擎缺少节点分派表")
@@ -95,6 +108,11 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 	var doc flowDoc
 	if err := json.Unmarshal(flowJSON, &doc); err != nil {
 		return nil, fmt.Errorf("节点引擎解析画布: %w", err)
+	}
+	// 全量节点表（含 group 与端口节点）：解析跨组边时需要查端口节点的归属。
+	all := make(map[string]flowNode, len(doc.Nodes))
+	for _, n := range doc.Nodes {
+		all[n.ID] = n
 	}
 	e := &Engine{nodes: map[string]flowNode{}, outs: map[string][]flowEdge{}, runner: runner}
 	for _, n := range doc.Nodes {
@@ -106,34 +124,78 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 		if n.Type != "function" || n.Data.Node.Name == "" {
 			continue
 		}
+		if n.Data.Deprecated {
+			e.skipped = append(e.skipped, n.label())
+			continue
+		}
 		e.nodes[n.ID] = n
 	}
-	// 构建出边表。
-	for _, ed := range doc.Edges {
+	// 构建出边表。跨组边（source/target 是组卡片 + gin:/gout: 口）先解析成
+	// 直达成员的边，再走与普通边相同的「两端都可执行才保留」判定。
+	addEdge := func(ed flowEdge) {
 		if _, sok := e.nodes[ed.Source]; !sok {
-			continue
+			return
 		}
 		if _, tok := e.nodes[ed.Target]; !tok {
-			continue
+			return
 		}
 		e.outs[ed.Source] = append(e.outs[ed.Source], ed)
+	}
+	for _, ed := range doc.Edges {
+		src, sok := all[ed.Source]
+		tgt, tok := all[ed.Target]
+		switch {
+		case sok && src.Type == "group" && strings.HasPrefix(ed.SourceHandle, "gout:"):
+			// 组出口：外部边挂在组卡片的 gout:<portId> 口上。找到「成员 → 该
+			// 输出端口」的内部边，把外部边改写成从成员直接出发。
+			portID := strings.TrimPrefix(ed.SourceHandle, "gout:")
+			for _, inner := range doc.Edges {
+				if inner.Target != portID {
+					continue
+				}
+				addEdge(flowEdge{Source: inner.Source, SourceHandle: inner.SourceHandle, Target: ed.Target, TargetHandle: ed.TargetHandle})
+			}
+		case tok && tgt.Type == "group" && strings.HasPrefix(ed.TargetHandle, "gin:"):
+			// 组入口：外部边打进组卡片的 gin:<portId> 口。找到「该输入端口 →
+			// 成员」的内部边，把外部边改写成直达成员。
+			portID := strings.TrimPrefix(ed.TargetHandle, "gin:")
+			for _, inner := range doc.Edges {
+				if inner.Source != portID {
+					continue
+				}
+				addEdge(flowEdge{Source: ed.Source, SourceHandle: ed.SourceHandle, Target: inner.Target, TargetHandle: inner.TargetHandle})
+			}
+		default:
+			addEdge(ed)
+		}
 	}
 	return e, nil
 }
 
-// 找到触发头节点（EyeEvent）⇒ 该画布只承载一个事件入口（入口1）。
-func (e *Engine) trigger() (string, bool) {
+// triggers 列出画布上全部触发头节点（按名字），排序稳定。多个同类触发头
+// （如两个 EyeEvent / 两个 Timer(30)）互不冲突：每个都各自起跑整链。
+func (e *Engine) triggers(name string) []string {
 	ids := make([]string, 0, len(e.nodes))
 	for id := range e.nodes {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	out := []string{}
 	for _, id := range ids {
-		if e.nodes[id].Data.Node.Name == "EyeEvent" {
-			return id, true
+		if e.nodes[id].Data.Node.Name == name {
+			out = append(out, id)
 		}
 	}
-	return "", false
+	return out
+}
+
+// trigger 找到首个触发头节点（EyeEvent）。保留给只关心「有没有」的调用方。
+func (e *Engine) trigger() (string, bool) {
+	t := e.triggers("EyeEvent")
+	if len(t) == 0 {
+		return "", false
+	}
+	return t[0], true
 }
 
 // TimerSpec 描述画布上一个可自计时的 Timer 节点：节点 ID + 周期秒。
@@ -178,65 +240,72 @@ func (e *Engine) RunTimer(id string, packet map[string]any) error {
 	return e.runFrom(id, packet)
 }
 
-// pollTrigger 找入口3 的扫表触发节点：名为 Timer 且 periodSeconds=1 的实例。
-func (e *Engine) pollTrigger() (string, bool) {
-	return e.timerTrigger("1")
-}
-
-// HasTimerPeriod 报告画布是否携带指定周期（秒）的 Timer 节点（timerTrigger
-// 的公开只读视图，供 app 层装配判断）。
+// HasTimerPeriod 报告画布是否携带指定周期（秒）的 Timer 节点，供 app 层
+// 装配判断（timerTriggers 的存在性视图）。
 func (e *Engine) HasTimerPeriod(sec string) bool {
-	_, ok := e.timerTrigger(sec)
-	return ok
+	return len(e.timerTriggers(sec)) > 0
 }
 
-// pollResultTrigger 找入口2 的轮询触发节点：名为 Timer 且 periodSeconds=30 的实例。
-func (e *Engine) pollResultTrigger() (string, bool) {
-	return e.timerTrigger("30")
-}
-
-func (e *Engine) timerTrigger(sec string) (string, bool) {
+// timerTriggers 列出名为 Timer 且 periodSeconds=sec 的全部节点实例（值做
+// TrimSpace，" 30 " 与 "30" 视为同周期——与 Timers() 的解析一致）。
+func (e *Engine) timerTriggers(sec string) []string {
 	ids := make([]string, 0, len(e.nodes))
 	for id := range e.nodes {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	out := []string{}
 	for _, id := range ids {
 		n := e.nodes[id]
-		if n.Data.Node.Name == "Timer" && n.Data.Values["periodSeconds"] == sec {
-			return id, true
+		if n.Data.Node.Name == "Timer" && strings.TrimSpace(n.Data.Values["periodSeconds"]) == sec {
+			out = append(out, id)
 		}
 	}
-	return "", false
+	return out
 }
 
-// Run 执行一次 EYE 事件：从 EyeEvent 节点开始按连线广播数据包。
+// Run 执行一次 EYE 事件：从每个 EyeEvent 节点开始按连线广播数据包（画布上
+// 放多个事件入口时，各自独立起跑整链，互不冲突；一个失败不影响其余）。
 func (e *Engine) Run(event map[string]any) error {
-	start, ok := e.trigger()
-	if !ok {
+	starts := e.triggers("EyeEvent")
+	if len(starts) == 0 {
 		return fmt.Errorf("画布缺少 EyeEvent 入口")
 	}
-	return e.runFrom(start, event)
+	return e.runAll(starts, event)
 }
 
-// RunPoll 执行一次扫表周期（入口3）：对一个 session 的数据包从
+// runAll 从多个起点各跑一遍整链，汇总错误（单链失败不中断其它链）。
+func (e *Engine) runAll(starts []string, event map[string]any) error {
+	var errs []string
+	for _, s := range starts {
+		if err := e.runFrom(s, event); err != nil {
+			errs = append(errs, err.Error())
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("%s", strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// RunPoll 执行一次扫表周期（入口3）：对一个 session 的数据包从每个
 // Timer(periodSeconds=1) 节点起跑（调用方逐 session 调用）。
 func (e *Engine) RunPoll(packet map[string]any) error {
-	start, ok := e.pollTrigger()
-	if !ok {
+	starts := e.timerTriggers("1")
+	if len(starts) == 0 {
 		return fmt.Errorf("画布缺少 Timer(periodSeconds=1) 扫表入口")
 	}
-	return e.runFrom(start, packet)
+	return e.runAll(starts, packet)
 }
 
 // RunPollResult 执行一次轮询结果处理（入口2）：从一个空触发包（投递即执行
-// 信号）从 Timer(periodSeconds=30) 节点起跑。
+// 信号）从每个 Timer(periodSeconds=30) 节点起跑。
 func (e *Engine) RunPollResult(packet map[string]any) error {
-	start, ok := e.pollResultTrigger()
-	if !ok {
+	starts := e.timerTriggers("30")
+	if len(starts) == 0 {
 		return fmt.Errorf("画布缺少 Timer(periodSeconds=30) 轮询入口")
 	}
-	return e.runFrom(start, packet)
+	return e.runAll(starts, packet)
 }
 
 // runFrom 从指定节点开始执行整条链。「投递即执行信号」：引擎把数据包投到
@@ -426,7 +495,11 @@ func (e *Engine) scheduleDelayed(n flowNode, out any, upstream any, d time.Durat
 	time.AfterFunc(d, func() {
 		queue := []qEntry{}
 		e.deliver(n, out, upstream, &queue, snap)
-		_ = e.drain(queue, snap)
+		if err := e.drain(queue, snap); err != nil {
+			// 异步续跑的错误无处向上冒（触发它的调用早已返回），经全局
+			// 错误上报出口暴露出来，而不是无声吞掉。
+			ReportEngineError(fmt.Sprintf("延迟分支执行失败（%s）：%v", n.label(), err))
+		}
 	})
 }
 
