@@ -77,10 +77,10 @@ func TestSplitBossNodesRewritesGraph(t *testing.T) {
 	if doc.idByName("BossTool") != "" || doc.idByName("BossStop") != "" {
 		t.Fatal("迁移后不应再有 BossTool / BossStop")
 	}
-	quiet := doc.idByName("BossQuiet")
-	progress := doc.idByName("BossProgress")
+	quiet := doc.idByName("Boss Quiet")
+	progress := doc.idByName("Boss Progress")
 	sheet := doc.idByName("Session Sheet")
-	abort := doc.idByName("SendAbort")
+	abort := doc.idByName("Send Abort")
 	if quiet == "" || progress == "" || sheet == "" || abort == "" {
 		t.Fatalf("缺少新节点 quiet=%q progress=%q sheet=%q abort=%q", quiet, progress, sheet, abort)
 	}

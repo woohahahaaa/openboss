@@ -1256,3 +1256,134 @@ export async function agentUpdate(agent: string): Promise<{ ok: boolean; message
         return { ok: false, message: '网络错误' };
     }
 }
+
+// --- 功能测试记录 (feature test records) -------------------------------------
+
+export type PluginTestResult = 'untested' | 'ok' | 'fail';
+export type PluginTestStatus = 'testing' | 'done';
+
+/** One checklist entry of a feature-test record. */
+export interface PluginTestItem {
+    key: string;
+    label: string;
+    result: PluginTestResult;
+}
+
+/** One 功能测试记录 row, as stored by Center. */
+export interface PluginTestRecord {
+    id: string;
+    agent: string;
+    eyeVersion: string;
+    agentVersion: string;
+    status: PluginTestStatus;
+    /** 测试时间 — only moves when the user saves. */
+    testedAtMs: number;
+    /** Backend's last write — used to arbitrate against a stale browser cache. */
+    updatedAtMs: number;
+    createdAtMs: number;
+    /** Whether the record has been persisted to disk at least once. */
+    saved: boolean;
+    items: PluginTestItem[];
+}
+
+/** The editable fields POSTed on 保存记录. */
+export interface PluginTestSaveInput {
+    id: string;
+    agent: string;
+    eyeVersion: string;
+    agentVersion: string;
+    items: Array<{ key: string; result: PluginTestResult }>;
+}
+
+/** GET /api/plugin-test/records — every record, newest first. */
+export async function listPluginTestRecords(): Promise<PluginTestRecord[]> {
+    try {
+        const res = await fetch('/api/plugin-test/records', { cache: 'no-store' });
+        if (!res.ok) return [];
+        const data = (await res.json()) as { records?: PluginTestRecord[] };
+        return data.records ?? [];
+    } catch {
+        return [];
+    }
+}
+
+/** POST /api/plugin-test/records/create — a new unsaved draft. */
+export async function createPluginTestRecord(): Promise<PluginTestRecord | null> {
+    try {
+        const res = await fetch('/api/plugin-test/records/create', { method: 'POST' });
+        if (!res.ok) return null;
+        const data = (await res.json()) as { record?: PluginTestRecord };
+        return data.record ?? null;
+    } catch {
+        return null;
+    }
+}
+
+/** GET /api/plugin-test/records/get?id=... */
+export async function getPluginTestRecord(id: string): Promise<PluginTestRecord | null> {
+    try {
+        const res = await fetch(`/api/plugin-test/records/get?id=${encodeURIComponent(id)}`, {
+            cache: 'no-store',
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as { record?: PluginTestRecord };
+        return data.record ?? null;
+    } catch {
+        return null;
+    }
+}
+
+/** POST /api/plugin-test/records/save — persists and stamps 测试时间. */
+export async function savePluginTestRecord(
+    input: PluginTestSaveInput,
+): Promise<PluginTestRecord | null> {
+    try {
+        const res = await fetch('/api/plugin-test/records/save', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(input),
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as { record?: PluginTestRecord };
+        return data.record ?? null;
+    } catch {
+        return null;
+    }
+}
+
+/** POST /api/plugin-test/records/delete */
+export async function deletePluginTestRecord(id: string): Promise<boolean> {
+    try {
+        const res = await fetch('/api/plugin-test/records/delete', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ id }),
+        });
+        return res.ok;
+    } catch {
+        return false;
+    }
+}
+
+/** Agent software version probed on this machine (see installer.versionProber). */
+export interface AgentSoftwareVersion {
+    found: boolean;
+    version: string;
+    raw: string;
+}
+
+/** GET /api/agent/software-version?agent=... */
+export async function fetchAgentSoftwareVersion(
+    agent: string,
+): Promise<AgentSoftwareVersion | null> {
+    if (!agent) return null;
+    try {
+        const res = await fetch(`/api/agent/software-version?agent=${encodeURIComponent(agent)}`, {
+            cache: 'no-store',
+        });
+        if (!res.ok) return null;
+        return (await res.json()) as AgentSoftwareVersion;
+    } catch {
+        return null;
+    }
+}

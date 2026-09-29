@@ -9,6 +9,7 @@ import (
 )
 
 // BossQuiet：执行上游传入的 boss_quiet 事件（用户 /boss <分钟> 或 Agent 设置静默阈值）。
+// @name Boss Quiet
 // - @in data：上游整包 JSON（取其中的 sessionID 定位会话；minutes 为静默分钟数）
 //
 // 输出 JSON：action / sessionID / success / detail
@@ -17,6 +18,7 @@ func BossQuiet(data map[string]any) map[string]any {
 }
 
 // BossProgress：执行上游传入的 boss_progress 事件（Agent 上报进度）。
+// @name Boss Progress
 // - @in data：上游整包 JSON（sessionID 定位会话；progressPercent 0–100、remainingSeconds 秒）
 //
 // 输出 JSON：action / sessionID / success / detail
@@ -81,6 +83,7 @@ func pktHost(data map[string]any) string {
 }
 
 // SendReminder：给会话发送一条提醒。
+// @name Send Reminder
 // - @in data：上游整包 JSON（取其中的 sessionID 定位会话）
 //   - @config remindSource=manual：提醒正文来源：supervisor = 设置页的监工提示语文案（发送时按会话渲染变量）/ progress = 设置页的进度汇报提示语文案 / manual = 使用下方提醒文案
 //     @options remindSource=supervisor|progress|manual
@@ -129,6 +132,7 @@ func SendReminder(data map[string]any, remindSource string, remindText string) m
 // SendAbort：向会话的配对 eye 发一次中止请求（send.abort），让 Agent 当前一轮
 // 停止执行。只负责发帧，不改活动表——需要落状态时在画布上另接一个「Session Sheet」。
 // 「结束会话」因此由画布组合而成：Session Sheet（写 State=stopped;EndAt=now）→ SendAbort。
+// @name Send Abort
 // - @in data：上游整包 JSON（取其中的 sessionID 定位会话）
 //
 // 输出 JSON：success / sessionID / agent / hostID

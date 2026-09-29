@@ -159,7 +159,7 @@ func entry3TestFlow() string {
 		fnNode("cq", "Condition", 4, 1, map[string]string{"rules": e3QuietRules()}),
 		fnNode("cfill", "Condition", 4, 4, map[string]string{"rules": e3FillRules()}),
 		fnNode("wfill", "Session Sheet", 5, 4, sheetCfg("write", "sessionID", "QuietSeconds", "300")),
-		fnNode("sndq", "SendReminder", 5, 1, map[string]string{"remindSource": "supervisor"}),
+		fnNode("sndq", "Send Reminder", 5, 1, map[string]string{"remindSource": "supervisor"}),
 		fnNode("cokq", "Condition", 6, 1, map[string]string{"rules": e3OkRules()}),
 		fnNode("wq", "Session Sheet", 7, 1, sheetCfg("write", "sessionID", "ReminderedCount;LastRemindedAt", "+1;now")),
 		fnNode("retry", "Loop", 6, 2, map[string]string{"maxLoops": "2", "breakCondition": ""}),
@@ -169,7 +169,7 @@ func entry3TestFlow() string {
 		fnNode("wsick", "Session Sheet", 9, 1, sheetCfg("write", "sessionID", "State;EndAt", "sick;now")),
 		fnNode("cp", "Condition", 4, 2, map[string]string{"rules": e3ProgRules()}),
 		fnNode("wstop", "Session Sheet", 5, 2, sheetCfg("write", "sessionID", "State;EndAt", "stopped;now")),
-		fnNode("sndp", "SendReminder", 5, 3, map[string]string{"remindSource": "progress"}),
+		fnNode("sndp", "Send Reminder", 5, 3, map[string]string{"remindSource": "progress"}),
 		fnNode("cokp", "Condition", 6, 3, map[string]string{"rules": e3OkRules()}),
 		fnNode("wp", "Session Sheet", 7, 3, sheetCfg("write", "sessionID", "ProgressAnchorAt", "now")),
 	}

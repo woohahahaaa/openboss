@@ -202,7 +202,7 @@ func Test查询EYERunnerDispatch(t *testing.T) {
 
 	out, err := runNode(base.NodeContext{
 		ID:   "test#查询 EYE",
-		Name: "QueryEye",
+		Name: "Query Eye",
 		Values: map[string]string{
 			"arrayField":    "列表",
 			"sessionFields": "编号;归属;主机",

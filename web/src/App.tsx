@@ -3,6 +3,7 @@ import { useLocation, Navigate } from 'react-router-dom';
 import { Menu } from 'lucide-react';
 import { SessionSheetPage } from '@/components/pages/SessionSheet';
 import { DebugConsolePage } from '@/components/pages/DebugConsolePage';
+import { PluginTestPage } from '@/components/pages/PluginTestPage';
 import { LogicTopologyPage } from '@/components/pages/LogicTopologyPage';
 import { AppShell } from '@/components/AppShell';
 import { AgentSidebar } from '@/components/AgentSidebar';
@@ -52,6 +53,10 @@ export function App() {
     }
     if (pathname === '/debug/console') {
         return <DebugConsolePage />;
+    }
+    if (pathname === '/plugin-test') {
+        // 功能测试记录 detail window (opened from the settings list).
+        return <PluginTestPage />;
     }
     if (pathname === '/topology') {
         // 拓扑页独立于主界面骨架，但仍接系统通知（后端推送的节点引擎错误

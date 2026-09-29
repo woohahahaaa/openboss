@@ -34,6 +34,7 @@ var timerSeq atomic.Int64
 
 // EyeEvent：Agent 插件侧消息入口。函数体是面板占位（引擎不调用它——
 // runner 把到达的事件包原样传下去）；事件包由 app 的入口分发构造。
+// @name Eye Event
 func EyeEvent() map[string]any {
 	return map[string]any{
 		"time":        time.Now().Unix(),

@@ -108,7 +108,7 @@ func Test子会话状态判断RunnerDispatchAux(t *testing.T) {
 	defer base.SetRuntime(nil)
 	out, err := runNode(base.NodeContext{
 		ID:     "test#ChildCheck",
-		Name:   "ChildCheck",
+		Name:   "Child Check",
 		Values: map[string]string{"field": "State"},
 		Packet: map[string]any{"sessionID": "P", "childSessionIDs": []string{"C1", "C2"}},
 		Aux: map[string]map[string]any{
@@ -276,18 +276,18 @@ func entry1TestEngine(t *testing.T) *base.Engine {
 // entry1TestFlow 入口1 链路定义：与 web 画布保存的 flow 文档同构。
 func entry1TestFlow() string {
 	nodes := []map[string]any{
-		fnNode("eye", "EyeEvent", 0, 0, map[string]string{}),
+		fnNode("eye", "Eye Event", 0, 0, map[string]string{}),
 		fnNode("cls", "Condition", 1, 0, map[string]string{"rules": clsRules()}),
-		fnNode("bossq", "BossQuiet", 2, -3, map[string]string{}),
-		fnNode("bossp", "BossProgress", 2, -2, map[string]string{}),
+		fnNode("bossq", "Boss Quiet", 2, -3, map[string]string{}),
+		fnNode("bossp", "Boss Progress", 2, -2, map[string]string{}),
 		fnNode("wstop", "Session Sheet", 2, -1, sheetVals("State;EndAt", "stopped;now")),
-		fnNode("abort", "SendAbort", 3, -1, map[string]string{}),
+		fnNode("abort", "Send Abort", 3, -1, map[string]string{}),
 		fnNode("rd3", "Session Sheet", 2, 1, sheetRead()),
 		fnNode("const", "Constant", 2, 2, map[string]string{"value": "working;subsession_working"}),
 		fnNode("cstop", "Condition", 3, 1, map[string]string{"rules": condJSON("isStopped", "State", "=", "stopped")}),
 		fnNode("rdmain", "Session Sheet", 4, 0, sheetRead()),
 		fnNode("cchild", "Condition", 5, 0, map[string]string{"rules": condJSON("hasChild", "childSessionIDs", "notEmpty", "")}),
-		fnNode("cstate", "ChildCheck", 6, 0, map[string]string{"field": "State"}),
+		fnNode("cstate", "Child Check", 6, 0, map[string]string{"field": "State"}),
 		fnNode("ccount", "Condition", 7, 0, map[string]string{"rules": condJSON("hasActive", "count", ">", "0")}),
 		fnNode("wwork", "Session Sheet", 8, 1, sheetVals("State;LastValidAt;ReminderedCount", "working;now;0")),
 		fnNode("wsub", "Session Sheet", 8, -1, sheetVals("State;LastValidAt;ReminderedCount", "subsession_working;now;0")),

@@ -513,9 +513,12 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
     const input: Record<string, unknown> = {
       sessionID: id,
       text: texts.join("\n"),
-      // Queue instead of steering: a reminder must not interrupt an in-flight
-      // answer, matching the V1 adapter's fire-and-forget promptAsync.
-      delivery: "queue",
+      // Steer instead of queue: inject into the in-flight turn so the
+      // reminder is seen immediately. Queue made reminders wait for the
+      // current (possibly hours-long) turn to finish — by the time they
+      // landed the nudge was stale (2026-09-29 incident: 2~3h-late
+      // deliveries).
+      delivery: "steer",
     };
     if (opts?.model !== undefined) {
       input.model = { providerID: opts.model.providerID, id: opts.model.modelID };

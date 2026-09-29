@@ -19,7 +19,7 @@ var NodeRunner base.NodeRunner = runNode
 func runNode(ctx base.NodeContext) (any, error) {
 	values := ctx.Values
 	switch ctx.Name {
-	case "EyeEvent", "Timer":
+	case "EyeEvent", "Eye Event", "Timer":
 		// 触发节点：把事件/周期数据包原样作为数据继续向下流动。
 		return ctx.Packet, nil
 	case "Constant":
@@ -36,26 +36,26 @@ func runNode(ctx base.NodeContext) (any, error) {
 		return Extract(packetMap(ctx), values["field"], values["defaultValue"]), nil
 	case "Foreach":
 		return foreachLegacy(ctx.Packet, values["arrayField"]), nil
-	case "BossQuiet":
+	case "BossQuiet", "Boss Quiet":
 		return bossTool("boss_quiet", packetMap(ctx)), nil
-	case "BossProgress":
+	case "BossProgress", "Boss Progress":
 		return bossTool("boss_progress", packetMap(ctx)), nil
-	case "SendAbort":
+	case "SendAbort", "Send Abort":
 		return SendAbort(packetMap(ctx)), nil
 	case "BossTool", "BossStop":
 		// 旧画布兼容：迁移前的 BossTool（全类型）与 BossStop（只停止）节点按
 		// 上游 eventType 自行认领；新画布已拆成 BossQuiet / BossProgress +
 		// 「Session Sheet + SendAbort」的结束会话组合（见 app 的 boss 节点迁移）。
 		return bossTool(jsonField(packetMap(ctx), "eventType"), packetMap(ctx)), nil
-	case "ChildCheck":
+	case "ChildCheck", "Child Check":
 		return ChildCheck(packetMap(ctx), auxStr(ctx.Aux, ctx.ID, "states"), values["field"]), nil
-	case "QueryEye":
+	case "QueryEye", "Query Eye":
 		return QueryEye(ctx.Packet, values["arrayField"], values["sessionFields"]), nil
 	case "Delay":
 		return Delay(packetMap(ctx), values["delaySeconds"]), nil
 	case "Loop":
 		return Loop(packetMap(ctx), values["maxLoops"], values["breakCondition"]), nil
-	case "SendReminder":
+	case "SendReminder", "Send Reminder":
 		return SendReminder(packetMap(ctx), values["remindSource"], values["remindText"]), nil
 	default:
 		return nil, fmt.Errorf("画布中的节点 %s 尚无引擎实现", ctx.Name)

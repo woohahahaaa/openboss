@@ -144,7 +144,7 @@ func entry2TestFlow() string {
 		fnNode("timer", "Timer", 0, 0, map[string]string{"periodSeconds": "30"}),
 		fnNode("const", "Constant", 1, 1, map[string]string{"value": "working;subsession_working;stopped;error;sick;remind_failed;deleted;archived"}),
 		fnNode("qsheet", "Session Sheet", 2, 0, map[string]string{"op": "read", "outputMode": "all", "filterField": "State", "filterValues": ""}),
-		fnNode("query", "QueryEye", 3, 0, map[string]string{"sessionFields": "sessionID;agent;host"}),
+		fnNode("query", "Query Eye", 3, 0, map[string]string{"sessionFields": "sessionID;agent;host"}),
 		{
 			"id":       "box",
 			"type":     "foreach",
@@ -173,7 +173,7 @@ func entry2TestFlow() string {
 		fnNode("rback", "Session Sheet", 8, 5, sheetCfg("read", "sessionID", "", "")),
 		fnNode("nfdel", "Session Sheet", 10, 5, sheetCfg("write", "sessionID", "State", "deleted")),
 		fnNode("delay", "Delay", 9, 7, map[string]string{"delaySeconds": "0.05"}),
-		fnNode("query2", "QueryEye", 10, 7, map[string]string{"arrayField": "sessionID", "sessionFields": "sessionID;agent;host"}),
+		fnNode("query2", "Query Eye", 10, 7, map[string]string{"arrayField": "sessionID", "sessionFields": "sessionID;agent;host"}),
 		fnNode("arch", "Session Sheet", 6, 8, sheetCfg("write", "item.sessionID", "State", "archived")),
 	}
 	type edge struct {

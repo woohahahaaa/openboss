@@ -65,16 +65,23 @@ const handleCls =
 /** 无 @out 声明节点的输出行显示名：中文、按节点语义命名。handle 仍是整包
  *  `out` 口，仅改显示文字，不影响引擎路由（引擎按整包转发）。 */
 const OUTPUT_LABELS: Record<string, string> = {
+    'Eye Event': '活动事件',
     EyeEvent: '活动事件',
     Timer: '触发',
     Constant: '常量值',
     Extract: '提取结果',
+    'Boss Quiet': '动作执行结果',
     BossQuiet: '动作执行结果',
+    'Boss Progress': '动作执行结果',
     BossProgress: '动作执行结果',
+    'Send Abort': '动作执行结果',
     SendAbort: '动作执行结果',
     Delay: '延迟放行',
+    'Send Reminder': '动作执行结果',
     SendReminder: '动作执行结果',
+    'Query Eye': '查询结果',
     QueryEye: '查询结果',
+    'Child Check': '判断结果',
     ChildCheck: '判断结果',
 };
 
@@ -274,7 +281,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     const isCond = node.name === 'Condition';
     // 发送提醒：提醒来源三态切换（监工提示语 / 进度汇报提示语 / 手动输入），
     // 配置区不再出现「提醒来源」「提醒文案」两行（各自由专属控件渲染）。
-    const isRemind = node.name === 'SendReminder';    const isForeachFn = node.name === 'Foreach';
+    const isRemind = node.name === 'Send Reminder' || node.name === 'SendReminder';    const isForeachFn = node.name === 'Foreach';
     const visibleConfigs = isCond
         ? configs.filter((p) => p.name !== 'rules')
         : isRemind

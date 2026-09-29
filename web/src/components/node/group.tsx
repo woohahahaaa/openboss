@@ -18,6 +18,8 @@ import { cn } from '@/lib/utils';
 export interface GroupSlot {
     id: string; // 对应组内端口节点的 id
     label: string;
+    /** foreach 内置的「等待遍历的数组」口：绿色、唯一、不可删。 */
+    builtinArray?: boolean;
 }
 
 export interface GroupData {

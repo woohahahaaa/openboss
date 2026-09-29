@@ -223,20 +223,20 @@ func splitBossNodes(flow []byte) ([]byte, bool) {
 	if quietID == "" {
 		quietID = uniqueNodeID(filePath+"#BossQuiet", existing)
 		existing[quietID] = true
-		add(mkCanvasNode(quietID, "BossQuiet", filePath, baseX, baseY-160, parentGroup, nil))
+		add(mkCanvasNode(quietID, "Boss Quiet", filePath, baseX, baseY-160, parentGroup, nil))
 	}
 	progressID := keep["BossProgress"]
 	if progressID == "" {
 		progressID = uniqueNodeID(filePath+"#BossProgress", existing)
 		existing[progressID] = true
-		add(mkCanvasNode(progressID, "BossProgress", filePath, baseX, baseY+160, parentGroup, nil))
+		add(mkCanvasNode(progressID, "Boss Progress", filePath, baseX, baseY+160, parentGroup, nil))
 	}
 	sheetID := uniqueNodeID(datatableFile+"#SessionSheet", existing)
 	existing[sheetID] = true
 	add(mkCanvasNode(sheetID, "Session Sheet", datatableFile, baseX+220, baseY, parentGroup, sessionSheetStopValues))
 	abortID := uniqueNodeID(filePath+"#SendAbort", existing)
 	existing[abortID] = true
-	add(mkCanvasNode(abortID, "SendAbort", filePath, baseX+440, baseY, parentGroup, nil))
+	add(mkCanvasNode(abortID, "Send Abort", filePath, baseX+440, baseY, parentGroup, nil))
 
 	// Rebuild edges: drop every family edge, then wire the three split rule
 	// outputs. Conditional/other edges (not touching the family) are kept.

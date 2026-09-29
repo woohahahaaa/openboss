@@ -425,13 +425,14 @@ const edgeSeq = useRef(0);
         );
     }, [focusTop, visibleIds, edges, nodes]);
 
-    // 端口槽派生：每个组的外部卡片槽 = 属于它的输入/输出端口节点列表。
+    // 端口槽派生：每个组/容器的外部卡片槽 = 属于它的输入/输出端口节点列表。
     const groupSlots = useMemo(() => {
         const map = new Map<string, { inputs: GroupSlot[]; outputs: GroupSlot[] }>();
         for (const n of nodes) {
             if (!isPortNode(n) || !portOf(n)) continue;
             const gid = portOf(n)!;
-            const slot = { id: n.id, label: (n.data as unknown as PortNodeData).label };
+            const pd = n.data as unknown as PortNodeData;
+            const slot = { id: n.id, label: pd.label, builtinArray: pd.builtinArray };
             const cur = map.get(gid) ?? { inputs: [], outputs: [] };
             if (n.type === 'group-input') cur.inputs.push(slot);
             else cur.outputs.push(slot);
@@ -514,12 +515,6 @@ const edgeSeq = useRef(0);
     const portInjectionEdges = useMemo<Edge[]>(() => {
         if (!focusTop) return [];
         const out: Edge[] = [];
-        // Foreach 容器：把外部 in:data（数组输入）/ out（透传）边投影到容器
-        // 内部端口节点上，组内视图一眼看到数组从哪根进线进来、透传去哪。
-        const focusNode = nodes.find((n) => n.id === focusTop);
-        const isForeachFocus = focusNode?.type === 'foreach';
-        const inPort = isForeachFocus ? nodes.find((n) => n.type === 'group-input' && portOf(n) === focusTop) : undefined;
-        const outPort = isForeachFocus ? nodes.find((n) => n.type === 'group-output' && portOf(n) === focusTop) : undefined;
         edges.forEach((e) => {
             if (e.target === focusTop && e.targetHandle?.startsWith('gin:')) {
                 const portId = e.targetHandle.slice(4);
@@ -529,20 +524,17 @@ const edgeSeq = useRef(0);
                 const portId = e.sourceHandle.slice(5);
                 out.push({ ...e, id: `proj-${e.id}`, source: portId, sourceHandle: 'ext', selectable: false });
             }
-            if (inPort && e.target === focusTop && (e.targetHandle ?? 'in:data') === 'in:data') {
-                out.push({ ...e, id: `proj-${e.id}`, target: inPort.id, targetHandle: 'ext', selectable: false });
-            }
-            if (outPort && e.source === focusTop && (e.sourceHandle ?? 'out') === 'out') {
-                out.push({ ...e, id: `proj-${e.id}`, source: outPort.id, sourceHandle: 'ext', selectable: false });
-            }
         });
         return out;
-    }, [focusTop, edges, nodes]);
+    }, [focusTop, edges]);
 
-    // 给渲染层 group 节点注入 slots + 端口增删改回调（slots 实时派生，不入 state）。
+    // 给渲染层 group / foreach 节点注入 slots + 端口增删改回调（slots 实时派生，
+    // 不入 state）。foreach 是「编组的一个特殊分支」：端口 slot 与编组同一套，
+    // 内置的数组输入/透传输出端口本身就是端口节点，因此也作为首行 slot 出现；
+    // 组内再加输入/输出端口 → 卡片自动多出对应 slot。
     const groupNodesWithSlots = useMemo<Node[]>(() => {
         return displayedNodes.map((n) => {
-            if (n.type !== 'group') return n;
+            if (n.type !== 'group' && n.type !== 'foreach') return n;
             const gid = n.id;
             return {
                 ...n,
@@ -666,10 +658,11 @@ const edgeSeq = useRef(0);
         if (sel.length === 0) return;
         commitHistory();
         const ids = new Set(sel.map((n) => n.id));
-        // 选中组时连带把组内成员一起删除（整组删除）。
+        // 选中组/容器时连带把组内成员与端口节点一起删除（整组删除）。
         for (const n of sel) {
             if (n.type === 'group' || n.type === 'foreach') {
                 for (const c of (n.data as unknown as GroupData).children) ids.add(c);
+                for (const p of nodes) if (portOf(p) === n.id) ids.add(p.id);
             }
         }
         setNodes((prev) => prev.filter((n) => !ids.has(n.id)));
@@ -1211,13 +1204,14 @@ const edgeSeq = useRef(0);
         return { ports, extraEdges, reconnectedEdges };
     };
 
-    // Foreach 容器物化内部端口（与编组同一条规则：内部有 input，外部才有
-    // input slot）——容器的固定 in:data / out 在内部各有一个对应的端口节点：
-    //   · 输入端口「数组输入」= 数组进容器的内部锚点，连线到根成员。根成员
-    //     与引擎 runContainer 的判定一致（没有成员→成员数据入边）；端口→成员
-    //     边引擎不认（端口不是引擎节点），纯视觉流向，投递仍按根判定自动做。
-    //   · 输出端口「透传输出」= 容器固定 out（进来的原样出去）的内部锚点，
-    //     透传由引擎完成，端口不接受成员连线。
+    // Foreach 容器物化内置端口（与编组同一套 slot 体系，但语义特殊）：
+    //   · 只建一个「等待遍历的数组」输入端口（builtinArray 标记：绿色、唯一、
+    //     不可加不可删），连线到根成员。根成员与引擎 runContainer 的判定一致
+    //     （没有成员→成员数据入边）；端口→成员边引擎不认（端口不是引擎节点），
+    //     纯视觉流向，投递仍按根判定自动做。
+    //   · 输出侧不建默认口：输出全部手动添加（每轮结果聚合成的数组）。
+    // 容器自身的 in:data 入边改接到该端口的 gin: 槽位（卡片才显示得出来）；
+    // 引擎侧按端口标记识别这是「数组入口」，照旧收包逐元素执行。
     // anchor：空容器时按容器自身位置摆端口。
     const materializeContainerPorts = (cid: string, anchor: { x: number; y: number }, members: Node[], prevEdges: Edge[]) => {
         const kidSet = new Set(members.map((m) => m.id));
@@ -1229,18 +1223,14 @@ const edgeSeq = useRef(0);
         }
         let minX = Infinity;
         let minY = Infinity;
-        let maxX = -Infinity;
         for (const m of members) {
             minX = Math.min(minX, m.position.x);
             minY = Math.min(minY, m.position.y);
-            maxX = Math.max(maxX, m.position.x + (m.measured?.width ?? 300));
         }
         const baseX = isFinite(minX) ? minX : anchor.x;
         const baseY = isFinite(minY) ? minY : anchor.y;
         portSeq.current += 1;
         const inPid = `port-in-${cid}-${portSeq.current}`;
-        portSeq.current += 1;
-        const outPid = `port-out-${cid}-${portSeq.current}`;
         const ports: Node[] = [
             {
                 id: inPid,
@@ -1250,22 +1240,10 @@ const edgeSeq = useRef(0);
                 data: {
                     portOf: cid,
                     dir: 'in' as const,
-                    label: '数组输入',
+                    label: '等待遍历的数组',
+                    builtinArray: true,
                     onRemove: () => removePort(cid, 'in', inPid),
                     onRename: (label: string) => renamePort(cid, 'in', inPid, label),
-                } satisfies PortNodeData & Record<string, unknown>,
-            } as Node,
-            {
-                id: outPid,
-                type: 'group-output' as const,
-                zIndex: 1,
-                position: { x: (isFinite(maxX) ? maxX : baseX + 340) + 40, y: baseY },
-                data: {
-                    portOf: cid,
-                    dir: 'out' as const,
-                    label: '透传输出',
-                    onRemove: () => removePort(cid, 'out', outPid),
-                    onRename: (label: string) => renamePort(cid, 'out', outPid, label),
                 } satisfies PortNodeData & Record<string, unknown>,
             } as Node,
         ];
@@ -1281,7 +1259,14 @@ const edgeSeq = useRef(0);
                 targetHandle: 'in:data',
             });
         }
-        return { ports, extraEdges };
+        // 容器自身的入边改接到内置数组口 slot（in:data → gin:<数组口>）。
+        // 引擎侧 target 仍是容器节点，照旧收包并逐元素执行。
+        const reconnectedEdges = prevEdges.map((e) =>
+            e.target === cid && (!e.targetHandle || e.targetHandle === 'in:data')
+                ? { ...e, targetHandle: `gin:${inPid}` }
+                : e,
+        );
+        return { ports, extraEdges, reconnectedEdges };
     };
 
     const groupSelected = useCallback(() => {
@@ -1665,11 +1650,11 @@ const edgeSeq = useRef(0);
                         onConfigChange: (param: string, value: string) => setForeachField(cd.id, param, value),
                     },
                 });
-                // 内部端口：数组输入（连根成员）+ 透传输出。
+                // 内部端口：数组输入（连根成员）+ 透传输出；容器自身入/出边改接到 slot。
                 const memberNodes = allNodes.filter((n) => kids.has(n.id));
-                const { ports: cPorts, extraEdges: cEdges } = materializeContainerPorts(cd.id, cd.position, memberNodes, allEdges);
+                const { ports: cPorts, extraEdges: cEdges, reconnectedEdges: cReEdges } = materializeContainerPorts(cd.id, cd.position, memberNodes, allEdges);
                 allNodes = [...allNodes, ...cPorts];
-                allEdges = [...allEdges, ...cEdges];
+                allEdges = [...cReEdges, ...cEdges];
             }
             setNodes(allNodes);
             setEdges(allEdges);
@@ -2088,11 +2073,11 @@ const edgeSeq = useRef(0);
                                         onConfigChange: (param: string, value: string) => setForeachField(cd.id, param, value),
                                     },
                                 });
-                                // 内部端口：数组输入（连根成员）+ 透传输出。
+                                // 内部端口：数组输入（连根成员）+ 透传输出；容器自身入/出边改接到 slot。
                                 const memberNodes = allNodes.filter((n) => kids.has(n.id));
-                                const { ports: cPorts, extraEdges: cEdges } = materializeContainerPorts(cd.id, cd.position, memberNodes, allEdges);
+                                const { ports: cPorts, extraEdges: cEdges, reconnectedEdges: cReEdges } = materializeContainerPorts(cd.id, cd.position, memberNodes, allEdges);
                                 allNodes = [...allNodes, ...cPorts];
-                                allEdges = [...allEdges, ...cEdges];
+                                allEdges = [...cReEdges, ...cEdges];
                             }
                             setNodes(allNodes);
                             setEdges(allEdges);

@@ -93,6 +93,7 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/notifications"
 	"github.com/woohahahaaa/wogo/center/internal/overrides"
 	"github.com/woohahahaaa/wogo/center/internal/pluginpolicy"
+	"github.com/woohahahaaa/wogo/center/internal/plugintest"
 	"github.com/woohahahaaa/wogo/center/internal/poller"
 	"github.com/woohahahaaa/wogo/center/internal/port"
 	"github.com/woohahahaaa/wogo/center/internal/protocol"
@@ -843,6 +844,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	}
 	registerAgentRegistryHandlers(ws, agentReg)
 	registerAgentControlHandlers(ws, logf)
+	// 5b1a. 功能测试记录: manual feature-test bookkeeping from the settings
+	// dialog. Drafts live in memory; 保存记录 persists them.
+	pluginTestStore, ptErr := plugintest.Load(statepath.Path(home, plugintest.FileName))
+	if ptErr != nil {
+		logf("plugintest: load: %v (starting empty)", ptErr)
+		pluginTestStore = plugintest.New(statepath.Path(home, plugintest.FileName))
+	}
+	registerPluginTestHandlers(ws, pluginTestStore, logf)
 	registerStateHandler(ws, sh, bootedAtMs, agentMd, agentReg)
 	ws.RegisterHandler("/api/agent/functions", agentFunctionsHandler(ws))
 	registerSelectHandler(ws)

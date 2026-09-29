@@ -1,57 +1,99 @@
-// Foreach 容器节点：基于编组节点（group.tsx）二次开发的可执行容器。
-// 外观与交互沿用编组（虚线卡片、双击进入、children 计数、重命名），区别是：
-//   · 固定入口口 in:data（数组直接进来）/ 出口口 out（透传）；
-//   · 引擎把它当「逐条执行」容器——数组从入口进来，内部成员按每个元素各跑
-//     一遍（成员 = 进入容器后添加的节点，即 data.children）。
+// foreach 容器节点：本质上是「编组节点的一个特殊分支」——外观与交互沿用编组
+// （虚线卡片、双击进入、children 计数、重命名、端口 slot），区别是：
+//   · 输入侧内置且唯一一个特殊端口「等待遍历的数组」（绿色、不可加不可删）：
+//     遍历的对象就是这个口进来的数组；内部成员每个元素各跑一遍。
+//   · 输出侧没有默认口，全部手动添加（可多个、可删），同为绿色：语义是把
+//     「每轮各自产生的值」收集起来，遍历结束后按口输出成数组。
+//   · 其它手动添加的常规输入口 = 变量/常量，供内部成员在每轮操作时取用。
+// 端口与 slot 与编组同一套：组内右键「输入端口 / 输出端口」加端口 → 卡片上
+// 自动多出对应的一行 slot（gin:<portId> / gout:<portId>）。
 // 内部成员在容器外不可见（顶层按 data.parent 过滤，与编组一致）。
 
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import type { Node } from '@xyflow/react';
 import { useState } from 'react';
-import { Ungroup } from 'lucide-react';
+import { Plus, Ungroup } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
+import type { GroupSlot } from '@/components/node/group';
 
 export interface ForeachData {
     title: string;
     children: string[];
-    /** 旧画布兼容：整包（map）输入时按这个字段名取数组（引擎默认 items）；
-     * 数组直接进来时忽略。卡片上已不再展示编辑入口。 */
+    /** 端口 slot（与编组同源，由组内端口节点实时派生；内置数组口也在这里，
+     *  用 builtinArray 标记）。 */
+    slots?: { inputs: GroupSlot[]; outputs: GroupSlot[] };
+    /** 旧画布兼容：整包（map）输入时按这个字段名取数组（引擎默认 items）； */
     arrayField?: string;
     onUngroup?: (gid: string) => void;
     onRename?: (gid: string, title: string) => void;
+    onAddPort?: (gid: string, dir: 'in' | 'out') => void;
+    onRemovePort?: (gid: string, dir: 'in' | 'out', slotId: string) => void;
+    onRenamePort?: (gid: string, dir: 'in' | 'out', slotId: string, label: string) => void;
     onConfigChange?: (param: string, value: string) => void;
 }
 
 export type ForeachFlowNode = Node<ForeachData & Record<string, unknown>, 'foreach'>;
 
+// foreach 专用色（淡绿）：卡片与「数组」端口（遍历输入 / 聚合输出）共用。
+const accentRing = 'border-emerald-400/70';
+const accentHead = 'bg-emerald-400/15';
+const accentDot = 'bg-emerald-400';
+const accentHandle = '!border-emerald-400';
+const accentText = 'text-emerald-600';
+// 常规端口 handle：与 function-node 同样的实心口。
 const handleCls = '!size-3 !rounded-full !border-2 !border-primary !bg-card';
+const arrayHandleCls = `!size-3 !rounded-full !border-2 !bg-card ${accentHandle}`;
+
+function ForeachHandle({ type, id, array }: { type: 'target' | 'source'; id: string; array?: boolean }) {
+    const isIn = type === 'target';
+    return (
+        <Handle
+            type={type}
+            position={isIn ? Position.Left : Position.Right}
+            id={id}
+            className={array ? arrayHandleCls : handleCls}
+            style={{
+                left: isIn ? -7 : undefined,
+                right: isIn ? undefined : -7,
+                top: '50%',
+                transform: 'translateY(-50%)',
+            }}
+        />
+    );
+}
 
 export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) {
     const [editing, setEditing] = useState(false);
     const count = data.children?.length ?? 0;
+    const inputs = data.slots?.inputs ?? [];
+    const outputs = data.slots?.outputs ?? [];
+    // 内置数组口固定排第一行；其余为手动常规口。
+    const arrayInput = inputs.find((x) => x.builtinArray);
+    const regularInputs = inputs.filter((x) => !x.builtinArray);
     return (
         <Card
             className={cn(
-                'w-[300px] overflow-visible gap-0 border-2 border-dashed border-sky-500/60 py-0',
+                'w-[300px] overflow-visible gap-0 border-2 border-dashed py-0',
+                accentRing,
                 selected ? 'ring-4 ring-ring/70' : 'ring-1 ring-border/60',
             )}
         >
-            <CardHeader className="grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl bg-sky-500/10 px-3 py-2">
+            <CardHeader className={cn('grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl px-3 py-2', accentHead)}>
                 <div className="flex min-w-0 items-center gap-2">
-                    <span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full bg-sky-500" />
+                    <span aria-hidden="true" className={cn('inline-block size-2 shrink-0 rounded-full', accentDot)} />
                     {editing ? (
                         <input
                             ref={(el) => el?.focus()}
-                            className="min-w-0 flex-1 truncate rounded bg-sky-500/10 px-1 py-px font-mono text-sm outline-none nodrag"
+                            className="min-w-0 flex-1 truncate rounded bg-emerald-400/15 px-1 py-px font-mono text-sm outline-none nodrag"
                             value={data.title}
                             onChange={(e) => data.onRename?.(id, e.target.value)}
                             onBlur={() => setEditing(false)}
                             onKeyDown={(e) => {
                                 if (e.key === 'Enter' || e.key === 'Escape') (e.target as HTMLInputElement).blur();
                             }}
-                            aria-label="Foreach 容器名称"
+                            aria-label="foreach 名称"
                         />
                     ) : (
                         <CardTitle
@@ -79,38 +121,80 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
             </CardHeader>
             <CardContent className="flex flex-col p-0 pt-0">
                 <section className="border-b border-border py-2">
-                    <div className="relative flex items-center gap-1.5 px-3 text-xs">
-                        <Handle
-                            type="target"
-                            position={Position.Left}
-                            id="in:data"
-                            className={handleCls}
-                            style={{ left: -7, top: '50%', transform: 'translateY(-50%)' }}
-                        />
-                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground" title="数组从这个口进来">
-                            数组输入
-                        </span>
-                        <span className="shrink-0 text-[10px] text-muted-foreground/60">数组</span>
+                    <div className="flex items-center justify-between pr-2">
+                        <div className="pl-3 text-[10px] uppercase tracking-wider text-muted-foreground">输入</div>
+                        <button
+                            type="button"
+                            onClick={() => data.onAddPort?.(id, 'in')}
+                            className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary"
+                            aria-label="添加输入端口"
+                            title="添加输入端口（变量/常量）"
+                        >
+                            <Plus className="size-3.5" />
+                        </button>
                     </div>
+                    {/* 内置数组口：唯一、不可删、绿色。 */}
+                    <div className="relative flex h-5 items-center gap-2 px-3 text-[11px]">
+                        <ForeachHandle type="target" id={arrayInput ? `gin:${arrayInput.id}` : 'gin:__array__'} array />
+                        <span className={cn('min-w-0 truncate font-mono', accentText)} title="遍历的对象：这个口进来的数组">
+                            {arrayInput?.label ?? '等待遍历的数组'}
+                        </span>
+                    </div>
+                    {regularInputs.map((x) => (
+                        <div key={x.id} className="group relative flex h-5 items-center gap-2 px-3 text-[11px]">
+                            <ForeachHandle type="target" id={`gin:${x.id}`} />
+                            <span className="min-w-0 truncate font-mono" title={x.label}>{x.label}</span>
+                            <button
+                                type="button"
+                                onClick={() => data.onRemovePort?.(id, 'in', x.id)}
+                                className="ml-auto shrink-0 rounded px-1 text-muted-foreground/0 transition-colors group-hover:text-muted-foreground hover:text-destructive hover:opacity-100"
+                                aria-label="删除输入端口"
+                            >
+                                ×
+                            </button>
+                        </div>
+                    ))}
                     <div className="px-3 pt-1 text-[10px] text-muted-foreground/70">
-                        数组直接进来，内部成员每个元素各跑一遍；双击进入内部编辑。
+                        绿口进的是要遍历的数组；其余输入是变量/常量，每轮操作都能用。
+                    </div>
+                </section>
+                <section className="border-b border-border py-2">
+                    <div className="flex items-center justify-between pr-2">
+                        <div className="pl-3 text-[10px] uppercase tracking-wider text-muted-foreground">输出</div>
+                        <button
+                            type="button"
+                            onClick={() => data.onAddPort?.(id, 'out')}
+                            className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary"
+                            aria-label="添加输出端口"
+                            title="添加输出端口（每轮结果聚合成数组）"
+                        >
+                            <Plus className="size-3.5" />
+                        </button>
+                    </div>
+                    {outputs.length === 0 ? (
+                        <div className="px-3 py-1 text-[10px] text-muted-foreground/50">尚未添加输出端口</div>
+                    ) : (
+                        outputs.map((x) => (
+                            <div key={x.id} className="group relative flex h-5 items-center gap-1 px-3 pr-5 text-[11px]">
+                                <span className={cn('min-w-0 truncate font-mono', accentText)} title={x.label}>{x.label}</span>
+                                <ForeachHandle type="source" id={`gout:${x.id}`} array />
+                                <button
+                                    type="button"
+                                    onClick={() => data.onRemovePort?.(id, 'out', x.id)}
+                                    className="ml-auto shrink-0 rounded px-1 text-muted-foreground/0 transition-colors group-hover:text-muted-foreground hover:text-destructive"
+                                    aria-label="删除输出端口"
+                                >
+                                    ×
+                                </button>
+                            </div>
+                        ))
+                    )}
+                    <div className="px-3 pt-1 text-[10px] text-muted-foreground/70">
+                        每个输出口 = 每轮该口产出的值收集成的数组，遍历结束后输出。
                     </div>
                 </section>
                 <div className="relative flex items-center gap-1.5 border-t border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                     双击进入内部编辑
-                </div>
-                <div className="relative flex items-center justify-end gap-1 border-t border-border px-3 py-2 pr-5 text-xs">
-                    <Handle
-                        type="source"
-                        position={Position.Right}
-                        id="out"
-                        className={handleCls}
-                        style={{ right: -7, top: '50%', transform: 'translateY(-50%)' }}
-                    />
-                    <span className="font-mono text-[10px] text-muted-foreground" title="进来的原样出去（透传）">
-                        透传
-                    </span>
-                    <span className="shrink-0 text-[10px] text-muted-foreground/60">同输入</span>
                 </div>
             </CardContent>
         </Card>

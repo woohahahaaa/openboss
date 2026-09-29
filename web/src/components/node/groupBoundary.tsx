@@ -9,11 +9,14 @@
 import type { Node, NodeProps } from '@xyflow/react';
 import { Handle, Position } from '@xyflow/react';
 import { useState } from 'react';
+import { cn } from '@/lib/utils';
 
 export interface PortNodeData {
     portOf: string; // 所属编组 id
     dir: 'in' | 'out';
     label: string;
+    /** foreach 内置的「等待遍历的数组」口：绿色、唯一、不可删。 */
+    builtinArray?: boolean;
     onRemove?: () => void;
     onRename?: (label: string) => void;
 }
@@ -36,9 +39,10 @@ function PortShell({
 }) {
     const [editing, setEditing] = useState(false);
     const isIn = dir === 'in';
+    const arrayPort = Boolean(data.builtinArray);
     return (
-        <div className="relative w-[168px] rounded-xl border border-border bg-card shadow-md">
-            <div className={`px-2.5 py-1.5 ${isIn ? 'text-left' : 'text-right'} text-[10px] uppercase tracking-wider text-muted-foreground border-b border-border bg-muted/50`}>
+        <div className={cn('relative w-[168px] rounded-xl border bg-card shadow-md', arrayPort ? 'border-emerald-400/70' : 'border-border')}>
+            <div className={cn('px-2.5 py-1.5 text-[10px] uppercase tracking-wider border-b', isIn ? 'text-left' : 'text-right', arrayPort ? 'border-emerald-400/40 bg-emerald-400/10 text-emerald-600' : 'border-border bg-muted/50 text-muted-foreground')}>
                 {isIn ? '输入' : '输出'}
             </div>
             <div className="flex min-h-7 items-center gap-2 px-2.5 py-1 text-xs">
@@ -56,7 +60,7 @@ function PortShell({
                     />
                 ) : (
                     <span
-                        className="flex-1 cursor-text truncate font-mono nodrag"
+                        className={cn('flex-1 cursor-text truncate font-mono nodrag', arrayPort && 'text-emerald-600')}
                         onDoubleClick={(e) => {
                             e.stopPropagation();
                             setEditing(true);
@@ -66,10 +70,14 @@ function PortShell({
                         {data.label}
                     </span>
                 )}
+                {/* 内置数组口：唯一、不可删，隐藏删除按钮。 */}
                 <button
                     type="button"
                     onClick={() => data.onRemove?.()}
-                    className="shrink-0 rounded px-1 text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
+                    className={cn(
+                        'shrink-0 rounded px-1 text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive',
+                        arrayPort && 'hidden',
+                    )}
                     aria-label="删除端口"
                     title="删除端口"
                 >

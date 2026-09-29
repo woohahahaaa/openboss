@@ -10,7 +10,7 @@ import (
 func runRemindNode(values map[string]string) map[string]any {
 	out, err := runNode(base.NodeContext{
 		ID:     "test#SendReminder",
-		Name:   "SendReminder",
+		Name:   "Send Reminder",
 		Values: values,
 		Packet: map[string]any{"sessionID": "s-1"},
 	})
@@ -43,8 +43,8 @@ func TestBossSplitNodesClaimOwnType(t *testing.T) {
 		return m
 	}
 	split := []struct{ node, eventType string }{
-		{"BossQuiet", "boss_quiet"},
-		{"BossProgress", "boss_progress"},
+		{"Boss Quiet", "boss_quiet"},
+		{"Boss Progress", "boss_progress"},
 	}
 	for _, own := range split {
 		for _, got := range split {
@@ -82,7 +82,7 @@ func TestSendAbortNode(t *testing.T) {
 	defer base.SetRuntime(nil)
 	out, err := runNode(base.NodeContext{
 		ID:     "t#SendAbort",
-		Name:   "SendAbort",
+		Name:   "Send Abort",
 		Packet: map[string]any{"sessionID": "s-1"},
 	})
 	if err != nil {
@@ -95,7 +95,7 @@ func TestSendAbortNode(t *testing.T) {
 
 	// 未装配 runtime（面板预览）退回 stub，不 panic。
 	base.SetRuntime(nil)
-	out, _ = runNode(base.NodeContext{ID: "t#SendAbort", Name: "SendAbort", Packet: map[string]any{"sessionID": "s-2"}})
+	out, _ = runNode(base.NodeContext{ID: "t#SendAbort", Name: "Send Abort", Packet: map[string]any{"sessionID": "s-2"}})
 	m, _ = out.(map[string]any)
 	if m["success"] != true || m["sessionID"] != "s-2" {
 		t.Fatalf("SendAbort stub out=%v", out)

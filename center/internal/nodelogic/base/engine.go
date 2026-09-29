@@ -28,7 +28,12 @@ type flowNode struct {
 		Title      string            `json:"title"`
 		Children   []string          `json:"children"`
 		ArrayField string            `json:"arrayField"`
-		Values     map[string]string `json:"values"`
+		// BuiltinArray：端口节点专用——foreach 内置的「等待遍历的数组」输入口
+		// （绿色、唯一、不可删）。引擎靠它区分「数组入口」（保持指向容器触发
+		// 逐元素执行）与「常规输入口」（改写成直达成员，当变量/常量用）。
+		BuiltinArray bool              `json:"builtinArray"`
+		PortOf       string            `json:"portOf"`
+		Values       map[string]string `json:"values"`
 		// Deprecated：前端扫描发现该节点对应的函数已被删除（历史画布残留）。
 		// 引擎构建时跳过该节点（连同它的边），链路其余部分照常执行。
 		Deprecated bool `json:"deprecated"`
@@ -88,6 +93,12 @@ type Engine struct {
 	nodes  map[string]flowNode
 	outs   map[string][]flowEdge // source -> edges
 	runner NodeRunner
+	// collectEdges：成员 → foreach 输出端口的内边（源为成员节点）。运行期成员
+	// 产出到达输出端口时，按「容器 + 端口」把值收集起来，遍历结束后聚合成数组
+	// 一次性发往下游（gout:<portId>）。
+	collectEdges map[string][]flowEdge
+	// collectAt：输出端口 id → 所属容器 id。
+	collectAt map[string]string
 	// skipped 构建时被跳过的节点（已废弃：对应函数已被删除）的标签，
 	// 供宿主上报「画布里有残留节点」。
 	skipped []string
@@ -114,7 +125,13 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 	for _, n := range doc.Nodes {
 		all[n.ID] = n
 	}
-	e := &Engine{nodes: map[string]flowNode{}, outs: map[string][]flowEdge{}, runner: runner}
+	e := &Engine{
+		nodes:        map[string]flowNode{},
+		outs:         map[string][]flowEdge{},
+		collectEdges: map[string][]flowEdge{},
+		collectAt:    map[string]string{},
+		runner:       runner,
+	}
 	for _, n := range doc.Nodes {
 		if n.Type == "foreach" {
 			// 可执行容器：参与执行，但没有节点函数（由引擎展开逐条执行）。
@@ -132,6 +149,19 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 	}
 	// 构建出边表。跨组边（source/target 是组卡片 + gin:/gout: 口）先解析成
 	// 直达成员的边，再走与普通边相同的「两端都可执行才保留」判定。
+	// 先标记 foreach 的输出端口：成员 → 输出端口 的内边是「聚合收集点」。
+	for id, n := range all {
+		if n.Type != "group-output" {
+			continue
+		}
+		containerID := n.Data.PortOf
+		if containerID == "" {
+			continue
+		}
+		if c, ok := all[containerID]; ok && c.Type == "foreach" {
+			e.collectAt[id] = containerID
+		}
+	}
 	addEdge := func(ed flowEdge) {
 		if _, sok := e.nodes[ed.Source]; !sok {
 			return
@@ -144,6 +174,12 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 	for _, ed := range doc.Edges {
 		src, sok := all[ed.Source]
 		tgt, tok := all[ed.Target]
+		// foreach 输出端口：成员 → 输出端口的内边 = 聚合收集点（运行期按轮把
+		// 值收起来，遍历结束后以数组一次性发出），不当作普通边下发。
+		if _, isOutPort := e.collectAt[ed.Target]; isOutPort {
+			e.collectEdges[ed.Source] = append(e.collectEdges[ed.Source], ed)
+			continue
+		}
 		switch {
 		case sok && src.Type == "group" && strings.HasPrefix(ed.SourceHandle, "gout:"):
 			// 组出口：外部边挂在组卡片的 gout:<portId> 口上。找到「成员 → 该
@@ -155,6 +191,10 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 				}
 				addEdge(flowEdge{Source: inner.Source, SourceHandle: inner.SourceHandle, Target: ed.Target, TargetHandle: ed.TargetHandle})
 			}
+		case sok && src.Type == "foreach" && strings.HasPrefix(ed.SourceHandle, "gout:"):
+			// 容器输出口：聚合口。保持 source=容器（flush 时按端口把聚合数组
+			// 发出），此处不做成员直连。
+			addEdge(ed)
 		case tok && tgt.Type == "group" && strings.HasPrefix(ed.TargetHandle, "gin:"):
 			// 组入口：外部边打进组卡片的 gin:<portId> 口。找到「该输入端口 →
 			// 成员」的内部边，把外部边改写成直达成员。
@@ -164,6 +204,20 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 					continue
 				}
 				addEdge(flowEdge{Source: ed.Source, SourceHandle: ed.SourceHandle, Target: inner.Target, TargetHandle: inner.TargetHandle})
+			}
+		case tok && tgt.Type == "foreach" && strings.HasPrefix(ed.TargetHandle, "gin:"):
+			portID := strings.TrimPrefix(ed.TargetHandle, "gin:")
+			if all[portID].Data.BuiltinArray {
+				// 内置「等待遍历的数组」口：保持指向容器 —— 收包即按元素逐条执行。
+				addEdge(ed)
+			} else {
+				// 常规输入口（变量/常量）：改写成直达成员（与组入口同规则）。
+				for _, inner := range doc.Edges {
+					if inner.Source != portID {
+						continue
+					}
+					addEdge(flowEdge{Source: ed.Source, SourceHandle: ed.SourceHandle, Target: inner.Target, TargetHandle: inner.TargetHandle})
+				}
 			}
 		default:
 			addEdge(ed)
@@ -190,8 +244,12 @@ func (e *Engine) triggers(name string) []string {
 }
 
 // trigger 找到首个触发头节点（EyeEvent）。保留给只关心「有没有」的调用方。
+// 兼容新旧命名：新版面板显示「Eye Event」，旧画布还是「EyeEvent」。
 func (e *Engine) trigger() (string, bool) {
 	t := e.triggers("EyeEvent")
+	if len(t) == 0 {
+		t = e.triggers("Eye Event")
+	}
 	if len(t) == 0 {
 		return "", false
 	}
@@ -269,6 +327,9 @@ func (e *Engine) timerTriggers(sec string) []string {
 func (e *Engine) Run(event map[string]any) error {
 	starts := e.triggers("EyeEvent")
 	if len(starts) == 0 {
+		starts = e.triggers("Eye Event")
+	}
+	if len(starts) == 0 {
 		return fmt.Errorf("画布缺少 EyeEvent 入口")
 	}
 	return e.runAll(starts, event)
@@ -317,6 +378,7 @@ func (e *Engine) runFrom(start string, event map[string]any) error {
 		return fmt.Errorf("节点引擎未装配 runtime")
 	}
 	aux := map[string]map[string]any{}
+	rs := newRunState()
 	// 先求值所有 Constant 节点：它们是数据源，不挂在主链上。
 	ids := make([]string, 0, len(e.nodes))
 	for id := range e.nodes {
@@ -332,24 +394,74 @@ func (e *Engine) runFrom(start string, event map[string]any) error {
 		if err != nil {
 			return fmt.Errorf("节点 %s(%s) 执行: %w", n.ID, n.Data.Node.Name, err)
 		}
-		e.deliver(n, out, nil, nil, aux)
+		e.deliver(n, out, nil, nil, aux, rs)
 	}
 	queue := []qEntry{{nodeID: start, packet: event}}
-	return e.drain(queue, aux)
+	if err := e.drain(queue, aux, rs); err != nil {
+		return err
+	}
+	// 遍历结束后把 foreach 输出口收集的每轮值聚合成数组，发往下游。
+	return e.flush(aux, rs)
+}
+
+// runState 是一次整链执行的运行期状态：foreach 输出口的聚合收集
+//（容器 id → 输出端口 id → 每轮收集到的值，按到达顺序）。
+type runState struct {
+	collected map[string]map[string][]any
+}
+
+func newRunState() *runState {
+	return &runState{collected: map[string]map[string][]any{}}
+}
+
+// flush 把 foreach 输出口收集到的每轮值聚合成数组，一次性发往下游（gout:<portId>）。
+// 聚合数组可能再驱动下游的 foreach 容器，循环到没有新的收集为止。
+func (e *Engine) flush(aux map[string]map[string]any, rs *runState) error {
+	for len(rs.collected) > 0 {
+		pending := rs.collected
+		rs.collected = map[string]map[string][]any{}
+		cids := make([]string, 0, len(pending))
+		for cid := range pending {
+			cids = append(cids, cid)
+		}
+		sort.Strings(cids)
+		for _, cid := range cids {
+			c, ok := e.nodes[cid]
+			if !ok || !c.isContainer() {
+				continue
+			}
+			portIDs := make([]string, 0, len(pending[cid]))
+			for pid := range pending[cid] {
+				portIDs = append(portIDs, pid)
+			}
+			sort.Strings(portIDs)
+			for _, pid := range portIDs {
+				vals := pending[cid][pid]
+				arr := make([]any, 0, len(vals))
+				arr = append(arr, vals...)
+				q := []qEntry{}
+				e.deliverHandle(c, arr, "gout:"+pid, &q, aux, rs)
+				if err := e.drain(q, aux, rs); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // drain 执行主队列直到排空。Delay 节点的输出带延迟标记（delaySeconds）时，
 // 本包的下游投递被挂起指定秒数后异步续跑（独立队列），不阻塞本队列——
 // 循环支线靠它实现「睡 N 秒再查一次」的节奏，画布上的回环边由此不会死循环
 // 占用当前执行。
-func (e *Engine) drain(queue []qEntry, aux map[string]map[string]any) error {
+func (e *Engine) drain(queue []qEntry, aux map[string]map[string]any, rs *runState) error {
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
 		n := e.nodes[cur.nodeID]
 		if n.isContainer() {
 			// 可执行容器：数组从容器进入，内部成员按元素各跑一遍。
-			if err := e.runContainer(n, cur.packet, &queue, aux); err != nil {
+			if err := e.runContainer(n, cur.packet, &queue, aux, rs); err != nil {
 				return err
 			}
 			continue
@@ -362,7 +474,7 @@ func (e *Engine) drain(queue []qEntry, aux map[string]map[string]any) error {
 			e.scheduleDelayed(n, out, cur.packet, d, aux)
 			continue
 		}
-		e.deliver(n, out, cur.packet, &queue, aux)
+		e.deliver(n, out, cur.packet, &queue, aux, rs)
 	}
 	return nil
 }
@@ -375,9 +487,10 @@ func (e *Engine) drain(queue []qEntry, aux map[string]map[string]any) error {
 // 掉，不串值。元素包与 Foreach 节点一致 = {item, index, 上游原字段...}，且
 // 元素是 map（记录快照）时其字段平铺到包顶层。
 //
-// 容器本身只是「分发口」，不产出数据：内部节点各跑各的（该写表写表、该发
-// 提醒发提醒）。若容器有出边，出边在展开前先按原包投递一次（透传语义）。
-func (e *Engine) runContainer(c flowNode, packet any, q *[]qEntry, aux map[string]map[string]any) error {
+// 容器本身只是「分发口」：把每个元素投给内部根成员（该写表写表、该发提醒
+// 发提醒）。输出侧没有默认口——成员产出到手动输出端口的值按轮聚合，遍历
+// 结束后由 flush 以数组形式发往下游。
+func (e *Engine) runContainer(c flowNode, packet any, q *[]qEntry, aux map[string]map[string]any, rs *runState) error {
 	inner := map[string]bool{}
 	for _, id := range c.Data.Children {
 		if id == "" || id == c.ID {
@@ -390,8 +503,6 @@ func (e *Engine) runContainer(c flowNode, packet any, q *[]qEntry, aux map[strin
 	if len(inner) == 0 {
 		return nil
 	}
-	// 容器出边透传：先把原包投给容器自身的出边，支持「容器后接后续链」。
-	e.deliver(c, packet, packet, q, aux)
 
 	// 内部根：没有被同容器其它成员「数据边」指向的成员。外接值边（in:比较值 等
 	// 非 data 口）只是取值，不构成数据流入口——被外接值喂养的成员照样是根，
@@ -494,11 +605,16 @@ func (e *Engine) scheduleDelayed(n flowNode, out any, upstream any, d time.Durat
 	snap := snapshotAux(aux)
 	time.AfterFunc(d, func() {
 		queue := []qEntry{}
-		e.deliver(n, out, upstream, &queue, snap)
-		if err := e.drain(queue, snap); err != nil {
+		rs := newRunState()
+		e.deliver(n, out, upstream, &queue, snap, rs)
+		if err := e.drain(queue, snap, rs); err != nil {
 			// 异步续跑的错误无处向上冒（触发它的调用早已返回），经全局
 			// 错误上报出口暴露出来，而不是无声吞掉。
 			ReportEngineError(fmt.Sprintf("延迟分支执行失败（%s）：%v", n.label(), err))
+			return
+		}
+		if err := e.flush(snap, rs); err != nil {
+			ReportEngineError(fmt.Sprintf("延迟分支输出聚合失败（%s）：%v", n.label(), err))
 		}
 	})
 }
@@ -560,10 +676,13 @@ type qEntry struct {
 	packet any
 }
 
-func (e *Engine) deliver(n flowNode, out any, upstream any, q *[]qEntry, aux map[string]map[string]any) {
+func (e *Engine) deliver(n flowNode, out any, upstream any, q *[]qEntry, aux map[string]map[string]any, rs *runState) {
+	// foreach 输出口聚合：把本节点产出按「容器 + 端口」收集起来（每轮一份），
+	// 遍历结束后由 flush 聚合成数组一次性下发。
+	e.collect(n, out, rs)
 	// 数组输出：数组就是数据流本身（读取「命中所有」/ 查询 EYE 的输出）。
 	if arr, ok := out.([]any); ok {
-		e.deliverArray(n, arr, upstream, q, aux)
+		e.deliverArray(n, arr, upstream, q, aux, rs)
 		return
 	}
 	m, ok := out.(map[string]any)
@@ -596,6 +715,8 @@ func (e *Engine) deliver(n flowNode, out any, upstream any, q *[]qEntry, aux map
 	}
 	for _, ed := range e.outs[n.ID] {
 		var passAny any
+		// out / out:all 整包透传；out:items 已在上面按元素拆包。gout:<portId>
+		// 是容器聚合输出口的句柄——只由 flush 发数组，这里不参与透传。
 		if ed.SourceHandle == "out" || ed.SourceHandle == "" {
 			passAny = m
 		} else if strings.HasPrefix(ed.SourceHandle, "out:") {
@@ -632,7 +753,7 @@ func (e *Engine) deliver(n flowNode, out any, upstream any, q *[]qEntry, aux map
 // out:items 口逐元素拆包（元素包 = {item, index} + 元素字段平铺 + 上游 map
 // 原字段）；out:all 与普通 out 口把整个数组原样传给下游（Foreach 容器 /
 // 查询节点直接消费数组）。
-func (e *Engine) deliverArray(n flowNode, arr []any, upstream any, q *[]qEntry, aux map[string]map[string]any) {
+func (e *Engine) deliverArray(n flowNode, arr []any, upstream any, q *[]qEntry, aux map[string]map[string]any, rs *runState) {
 	var itemEdges []flowEdge
 	for _, ed := range e.outs[n.ID] {
 		if strings.HasPrefix(ed.SourceHandle, "out:") && strings.TrimPrefix(ed.SourceHandle, "out:") == "items" {
@@ -679,6 +800,65 @@ func boxStrings(arr []string) []any {
 		out = append(out, s)
 	}
 	return out
+}
+
+// collect 把节点产出收集到 foreach 输出口：collectEdges 记录「成员 → 容器
+// 输出端口」的内边，按边上的分路句柄取对应值（out / out:xxx）。
+func (e *Engine) collect(n flowNode, out any, rs *runState) {
+	if rs == nil {
+		return
+	}
+	for _, ed := range e.collectEdges[n.ID] {
+		cid := e.collectAt[ed.Target]
+		if cid == "" {
+			continue
+		}
+		val, ok := collectValue(out, ed.SourceHandle)
+		if !ok {
+			continue
+		}
+		if rs.collected[cid] == nil {
+			rs.collected[cid] = map[string][]any{}
+		}
+		rs.collected[cid][ed.Target] = append(rs.collected[cid][ed.Target], val)
+	}
+}
+
+// collectValue 按分路句柄取本次要收集的值：out / 空 = 整包；out:<route> =
+// 具名路由值（条件未命中则没有值可收）。
+func collectValue(out any, handle string) (any, bool) {
+	if handle == "" || handle == "out" {
+		return out, true
+	}
+	if !strings.HasPrefix(handle, "out:") {
+		return nil, false
+	}
+	route := strings.TrimPrefix(handle, "out:")
+	m, ok := out.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	return nilSafe(m[route])
+}
+
+// deliverHandle 只把 out 发到 n 的指定句柄出边（如容器聚合口的 gout:<portId>）。
+// 数组包直接作为数据流下发（下游容器/查询节点消费；aux 口存值）。
+func (e *Engine) deliverHandle(n flowNode, out any, handle string, q *[]qEntry, aux map[string]map[string]any, rs *runState) {
+	for _, ed := range e.outs[n.ID] {
+		if ed.SourceHandle != handle {
+			continue
+		}
+		if port, ok := auxPort(ed.TargetHandle); ok && port != "data" {
+			if aux[ed.Target] == nil {
+				aux[ed.Target] = map[string]any{}
+			}
+			aux[ed.Target][port] = out
+			continue
+		}
+		if q != nil {
+			*q = append(*q, qEntry{nodeID: ed.Target, packet: out})
+		}
+	}
 }
 
 // auxPort 从 targetHandle 提取辅助输入口名：in:X → (X, true)。

@@ -21,28 +21,10 @@ import { useNotifications } from '@/lib/notifications';
 import { useMonitor } from '@/lib/monitor';
 import { LongPressButton } from '@/components/LongPressButton';
 import { PairingModePanel } from '@/components/modals/PairingModePanel';
+import { PluginTestPanel } from '@/components/modals/PluginTestPanel';
 import { listAgents } from '@/lib/center';
 import { fetchAgentCatalog, type AgentCatalogEntry } from '@/lib/api';
-
-// External pages (Session Sheet / Debug Console) open in the
-// system browser. In the desktop shell the shell serves the same UI on
-// a loopback port and advertises it via /_openboss/loopback; in plain
-// browser/dev mode (no shell) we fall back to a same-origin new window.
-async function openExternalPage(pathname: string): Promise<void> {
-    try {
-        const res = await fetch('/_openboss/loopback', { cache: 'no-store' });
-        if (res.ok) {
-            const data: { base?: string } = await res.json();
-            if (data.base) {
-                window.open(data.base + pathname, '_blank', 'noopener');
-                return;
-            }
-        }
-    } catch {
-        // no shell — fall through
-    }
-    window.open(pathname, '_blank', 'width=1400,height=900');
-}
+import { openExternalPage } from '@/lib/externalPage';
 
 type Tab = 'center' | 'config' | 'prompt' | 'pairing' | 'pluginTest';
 
@@ -51,7 +33,7 @@ const TABS: { id: Tab; label: string }[] = [
     { id: 'config', label: '全局变量' },
     { id: 'prompt', label: '提示语' },
     { id: 'pairing', label: '配对模式' },
-    { id: 'pluginTest', label: '插件功能测试记录' },
+    { id: 'pluginTest', label: '功能测试记录' },
 ];
 
 // Each placeholder is content-named; the server substitutes every occurrence
@@ -345,9 +327,7 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
                         {tab === 'pairing' && (
                             <PairingModePanel catalog={catalog} stateAgents={listAgents(state)} />
                         )}
-                        {tab === 'pluginTest' && (
-                            <div className="wg-empty">暂无内容</div>
-                        )}
+                        {tab === 'pluginTest' && <PluginTestPanel />}
                     </div>
                 </div>
             </div>
