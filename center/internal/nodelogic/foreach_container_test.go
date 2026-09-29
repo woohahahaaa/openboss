@@ -28,9 +28,8 @@ func TestForeachContainerRunsInteriorPerItem(t *testing.T) {
 		"type":     "foreach",
 		"position": map[string]any{"x": 720, "y": 0},
 		"data": map[string]any{
-			"title":      "Foreach 容器",
-			"children":   []string{"w"},
-			"arrayField": "items",
+			"title":    "Foreach 容器",
+			"children": []string{"w"},
 		},
 	}
 	nodes := []map[string]any{

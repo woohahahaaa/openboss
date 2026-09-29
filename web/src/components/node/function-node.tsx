@@ -824,7 +824,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                 <div key={o.name} className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                     <PortHandle type="source" id={`out:${o.name}`} />
                                     <span className="min-w-0 truncate font-mono" title={o.name}>{o.name}</span>
-                                    <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{node.returnType}</span>
+                                    <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{node.name === 'Foreach' ? '数组' : node.returnType}</span>
                                 </div>
                             ))
                         ) : data.routeHandles && data.routeHandles.length > 0 ? (
@@ -874,7 +874,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                 <span className="min-w-0 truncate font-mono" title="result">
                                     {OUTPUT_LABELS[node.name] ?? 'result'}
                                 </span>
-                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{node.returnType}</span>
+                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{node.name === 'QueryEye' ? '数组' : node.returnType}</span>
                             </div>
                         )}
                     </section>

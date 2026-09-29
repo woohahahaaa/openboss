@@ -224,7 +224,7 @@ const edgeSeq = useRef(0);
                     data: {
                         ...d,
                         children: (Array.isArray(d.children) ? d.children : []) as string[],
-                        arrayField: (typeof d.arrayField === 'string' && d.arrayField ? d.arrayField : 'items') as string,
+                        arrayField: (typeof d.arrayField === 'string' ? d.arrayField : 'items') as string,
                         onUngroup: (gId: string) => ungroupById(gId),
                         onRename: (gId: string, title: string) => renameGroup(gId, title),
                         onConfigChange: (param: string, value: string) => setForeachField(fid, param, value),
@@ -811,7 +811,7 @@ const edgeSeq = useRef(0);
                 data: {
                     title: `Foreach 容器${foreachSeq.current}`,
                     children: [],
-                    arrayField: 'items',
+                    arrayField: '',
                     ...(gid ? { parent: gid } : {}),
                     onUngroup: (gId: string) => ungroupById(gId),
                     onRename: (gId: string, title: string) => renameGroup(gId, title),
@@ -1272,7 +1272,7 @@ const edgeSeq = useRef(0);
                     data: {
                         ...d,
                         children: (Array.isArray(d.children) ? d.children : []) as string[],
-                        arrayField: (typeof d.arrayField === 'string' && d.arrayField ? d.arrayField : 'items') as string,
+                        arrayField: (typeof d.arrayField === 'string' ? d.arrayField : 'items') as string,
                         onUngroup: (gId: string) => ungroupById(gId),
                         onRename: (gId: string, title: string) => renameGroup(gId, title),
                         onConfigChange: (param: string, value: string) => setForeachField(fid, param, value),

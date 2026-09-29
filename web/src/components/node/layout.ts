@@ -11,7 +11,7 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 38;
+export const LAYOUT_VERSION = 39;
 
 export function layeredLayout(
     nodes: Array<{ id: string; height?: number }>,
@@ -157,9 +157,9 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Constant#1": { "value": "working;subsession_working;stopped;error;sick;remind_failed;deleted;archived" },
     "Timer": { "periodSeconds": "30" },
     "Timer#1": { "periodSeconds": "1" },
-    "QueryEye": { "arrayField": "items", "sessionFields": "sessionID;agent;host" },
+    "QueryEye": { "sessionFields": "sessionID;agent;host" },
     "QueryEye#1": { "arrayField": "sessionID", "sessionFields": "sessionID;agent;host" },
-    "Foreach": { "arrayField": "items" },
+    "Foreach": {},
     "Loop": { "breakCondition": "{\"field\":\"NotFoundStreak\",\"op\":\">=\",\"value\":\"3\"}", "maxLoops": "10" },
     "Loop#1": { "maxLoops": "2", "breakCondition": "" },
     "Delay": { "delaySeconds": "3" },
@@ -247,7 +247,7 @@ export const DEFAULT_CONTAINERS: Array<{
     {
         key: '容器#0',
         title: 'Foreach 逐条处理',
-        arrayField: 'items',
+        arrayField: '',
         parentGroup: 'group-default-2',
         members: [
             'Extract', 'Condition#8', 'Session Sheet#16', 'Condition#9', 'Condition#14', 'Session Sheet#24',

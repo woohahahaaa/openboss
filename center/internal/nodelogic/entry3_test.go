@@ -151,7 +151,7 @@ func entry3TestFlow() string {
 			"id":       "box",
 			"type":     "foreach",
 			"position": map[string]any{"x": 720, "y": 0},
-			"data":     map[string]any{"title": "Foreach 逐条", "children": boxChildren, "arrayField": "items"},
+			"data":     map[string]any{"title": "Foreach 逐条", "children": boxChildren},
 		},
 		fnNode("exq", "Extract", 3, 1, map[string]string{"field": "QuietSeconds", "defaultValue": ""}),
 		fnNode("cevict", "Condition", 4, 0, map[string]string{"rules": e3EvictRules()}),
