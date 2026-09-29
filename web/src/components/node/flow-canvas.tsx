@@ -395,7 +395,9 @@ const edgeSeq = useRef(0);
     // 「返回上级」回到上一层；顶层只显示不属于任何编组的节点。
     const focusTop = focusStack[focusStack.length - 1] ?? null;
 
-    // 焦点编组的内部集合：它所有子孙节点，但不含编组壳本身。
+    // 焦点编组的内部集合：焦点壳的直接成员，但不含编组壳本身。只下钻焦点
+    // 容器自身——子容器（编组/Foreach）的成员仍收在子容器壳里，双击子容器
+    // 才进入；否则进入编组时 Foreach 成员会泄漏到编组层级平铺显示。
     const focusIds = useMemo(() => {
         if (!focusTop) return null;
         const map = new Map(nodes.map((n) => [n.id, n]));
@@ -404,7 +406,7 @@ const edgeSeq = useRef(0);
             if (set.has(id)) return;
             set.add(id);
             const n = map.get(id);
-            if (n && (n.type === 'group' || n.type === 'foreach')) {
+            if (n && (n.type === 'group' || n.type === 'foreach') && id === focusTop) {
                 for (const c of (n.data as unknown as GroupData).children) walk(c);
             }
         };

@@ -49,12 +49,26 @@ const WATCHDOG_OP_LABELS: Record<string, string> = {
 };
 
 /**
- * 合并后的「类型」显示：大类（插件通信 / Center 决策）在前，具体操作在后，
- * 用「·」连接，避免「类别」和「类型」两个并列词。
+ * 节点（nodelogic）画布动作 → 中文。这些事件经 base.reportToDebugConsole →
+ * AppendDecision 落进同一份底账，所以 class 也是 watchdog，但主体不是 Center
+ * 而是画布上自己定义的 function 节点（写/删 SessionSheet、调 BossQuiet），
+ * 必须单独归类，否则会被误读成 Center 决策。
+ */
+const NODE_OP_LABELS: Record<string, string> = {
+    node_sheet_write: '表格写入',
+    node_sheet_delete: '表格删除',
+    node_boss_quiet: 'Boss 静默调用',
+};
+
+/**
+ * 合并后的「类型」显示：大类（插件通信 / Center 决策 / 节点动作）在前，具体操作
+ * 在后，用「·」连接，避免「类别」和「类型」两个并列词。
  * 无分类的 event.active（插件主动汇报的活跃信号）单独标注，便于和带语义的
  * 用户输入/工具调用区分。
  */
 function typeLabel(e: DebugEvent): string {
+    const nodeOp = NODE_OP_LABELS[e.event];
+    if (nodeOp) return `节点动作 · ${nodeOp}`;
     if (e.class === 'watchdog') {
         const op = WATCHDOG_OP_LABELS[e.event] ?? e.event;
         return op ? `Center 决策 · ${op}` : 'Center 决策';
@@ -111,6 +125,10 @@ const STATIC_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
     { value: 'session.timeout_no_activity', label: 'Center 决策 · 发现 Session 超时无动作' },
     { value: 'session.activity_reset', label: 'Center 决策 · 活动计时清零' },
     { value: 'session.paired_eye', label: 'Center 决策 · 配对 Eye 生命周期' },
+    { value: 'node.sheet_write', label: '节点动作 · 表格写入' },
+    { value: 'node.sheet_delete', label: '节点动作 · 表格删除' },
+    { value: 'node.boss_quiet', label: '节点动作 · Boss 静默调用' },
+    { value: 'node.type_mismatch', label: '节点动作 · 连线类型不匹配' },
 ];
 
 /**
@@ -456,7 +474,7 @@ export function DebugConsolePage() {
                         <div className="wg-dc-empty-hint">
                             {stream.status === 'polling'
                                 ? '正在通过轮询等待调试事件…'
-                                : '正在等待 Center ↔ EYE 调试事件…'}
+                                : '正在等待插件通信、Center 决策、节点动作事件…'}
                         </div>
                     </div>
                 ) : (

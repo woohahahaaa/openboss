@@ -78,6 +78,20 @@ const OUTPUT_LABELS: Record<string, string> = {
     ChildCheck: '判断结果',
 };
 
+/** @out 出口的显示名覆盖（handle id 不变，仅改显示文字）：Foreach 的两个
+ * 出口给中文语义名——items 出去的是逐元素包（map），all 出去的是整个数组。 */
+const OUT_NAME_LABELS: Record<string, string> = {
+    'Foreach:items': '逐项',
+    'Foreach:all': '整个数组',
+};
+
+/** @out 出口的类型覆盖（默认走 typeLabelOf(returnType)）：逐项口投递的是
+ * 元素包（JSON），整包口投递的是数组本身。 */
+const OUT_TYPE_LABELS: Record<string, string> = {
+    'Foreach:items': 'JSON',
+    'Foreach:all': '数组',
+};
+
 /** 输入参数的语义名（扫描器只给英文名 + help，这里补中文显示名）。 */
 const INPUT_LABELS: Record<string, string> = {
     data: '数据包',
@@ -100,12 +114,15 @@ const INPUT_LABELS: Record<string, string> = {
     remindText: '提醒文案',
 };
 
-/** 输入类型 → 中文显示（map[string]any=JSON / string=文本 / int=整数，其余原样）。 */
+/** 输入类型 → 中文显示（map[string]any=JSON / string=文本 / int=整数，其余原样）。
+ * any = 数组直传节点的输入（数组或整包二选一）；[]any = 数组输出。 */
 function typeLabelOf(type: string | undefined): string {
     if (!type) return '';
     if (type === 'map[string]any') return 'JSON';
     if (type === 'string') return '文本';
     if (type === 'int') return '整数';
+    if (type === 'any') return '数组/JSON';
+    if (type === '[]any') return '数组';
     return type;
 }
 
@@ -251,11 +268,16 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     const isCond = node.name === 'Condition';
     // 发送提醒：提醒来源三态切换（监工提示语 / 进度汇报提示语 / 手动输入），
     // 配置区不再出现「提醒来源」「提醒文案」两行（各自由专属控件渲染）。
-    const isRemind = node.name === 'SendReminder';    const visibleConfigs = isCond
+    const isRemind = node.name === 'SendReminder';    const isForeachFn = node.name === 'Foreach';
+    const visibleConfigs = isCond
         ? configs.filter((p) => p.name !== 'rules')
         : isRemind
           ? configs.filter((p) => p.name !== 'remindSource' && p.name !== 'remindText')
-          : configs;
+          : isForeachFn
+            // Foreach 数组直传：数组字段只对旧画布的整包输入有意义，卡片上
+            // 不再显示（引擎仍读已存的配置值）。
+            ? configs.filter((p) => p.name !== 'arrayField')
+            : configs;
     const condRules = useMemo(() => (isCond ? parseCondRules(data.values?.['rules']) : []), [isCond, data.values]);
     const [editingRule, setEditingRule] = useState<number | null>(null);
     /** 单条规则改完写回整串规则（出口名 / 外接口跟着刷新）。 */
@@ -817,14 +839,19 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
 {!isCond && node.returnType && (
                     <section className="border-t border-border py-2">
                         <div className="pb-1.5 px-3 text-[10px] uppercase tracking-wider text-muted-foreground">
-                            {node.outs && node.outs.length > 0 || (data.routeHandles && data.routeHandles.length > 0) ? '分流' : '输出'}
+                            {/* Foreach 不是决策分流，出口区叫「输出」；条件/循环保留「分流」。 */}
+                            {node.name === 'Foreach'
+                                ? '输出'
+                                : node.outs && node.outs.length > 0 || (data.routeHandles && data.routeHandles.length > 0)
+                                  ? '分流'
+                                  : '输出'}
                         </div>
                         {node.outs && node.outs.length > 0 ? (
                             node.outs.map((o) => (
                                 <div key={o.name} className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
                                     <PortHandle type="source" id={`out:${o.name}`} />
-                                    <span className="min-w-0 truncate font-mono" title={o.name}>{o.name}</span>
-                                    <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{node.name === 'Foreach' ? '数组' : node.returnType}</span>
+                                    <span className="min-w-0 truncate font-mono" title={o.name}>{OUT_NAME_LABELS[`${node.name}:${o.name}`] ?? o.name}</span>
+                                    <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{OUT_TYPE_LABELS[`${node.name}:${o.name}`] ?? typeLabelOf(node.returnType)}</span>
                                 </div>
                             ))
                         ) : data.routeHandles && data.routeHandles.length > 0 ? (
@@ -874,7 +901,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                 <span className="min-w-0 truncate font-mono" title="result">
                                     {OUTPUT_LABELS[node.name] ?? 'result'}
                                 </span>
-                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{node.name === 'QueryEye' ? '数组' : node.returnType}</span>
+                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{typeLabelOf(node.returnType)}</span>
                             </div>
                         )}
                     </section>

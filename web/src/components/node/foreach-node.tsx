@@ -1,6 +1,6 @@
 // Foreach 容器节点：基于编组节点（group.tsx）二次开发的可执行容器。
 // 外观与交互沿用编组（虚线卡片、双击进入、children 计数、重命名），区别是：
-//   · 自带一个「数组字段」配置 + 固定入口口 in:data / 出口口 out；
+//   · 固定入口口 in:data（数组直接进来）/ 出口口 out（透传）；
 //   · 引擎把它当「逐条执行」容器——数组从入口进来，内部成员按每个元素各跑
 //     一遍（成员 = 进入容器后添加的节点，即 data.children）。
 // 内部成员在容器外不可见（顶层按 data.parent 过滤，与编组一致）。
@@ -11,13 +11,13 @@ import type { Node } from '@xyflow/react';
 import { useState } from 'react';
 import { Ungroup } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
 export interface ForeachData {
     title: string;
     children: string[];
-    /** 数据包里承载「要逐条遍历的数组」的字段名，默认 items。 */
+    /** 旧画布兼容：整包（map）输入时按这个字段名取数组（引擎默认 items）；
+     * 数组直接进来时忽略。卡片上已不再展示编辑入口。 */
     arrayField?: string;
     onUngroup?: (gid: string) => void;
     onRename?: (gid: string, title: string) => void;
@@ -87,31 +87,31 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
                             className={handleCls}
                             style={{ left: -7, top: '50%', transform: 'translateY(-50%)' }}
                         />
-                        <span className="w-14 shrink-0 font-mono text-[10px] text-muted-foreground" title="数组从这个口进来">
+                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground" title="数组从这个口进来">
                             数组输入
                         </span>
-                        <Input
-                            className="h-6 min-w-0 flex-1 text-[10px] nodrag"
-                            type="text"
-                            placeholder="items"
-                            value={data.arrayField ?? ''}
-                            onChange={(e) => data.onConfigChange?.('arrayField', e.target.value)}
-                        />
+                        <span className="shrink-0 text-[10px] text-muted-foreground/60">数组</span>
                     </div>
                     <div className="px-3 pt-1 text-[10px] text-muted-foreground/70">
-                        数组直接进来时忽略字段名；整包时按字段名取数组，内部成员逐条执行。
+                        数组直接进来，内部成员每个元素各跑一遍；双击进入内部编辑。
                     </div>
                 </section>
                 <div className="relative flex items-center gap-1.5 border-t border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                     双击进入内部编辑
                 </div>
-                <Handle
-                    type="source"
-                    position={Position.Right}
-                    id="out"
-                    className={handleCls}
-                    style={{ right: -7, top: '50%', transform: 'translateY(-50%)' }}
-                />
+                <div className="relative flex items-center justify-end gap-1 border-t border-border px-3 py-2 pr-5 text-xs">
+                    <Handle
+                        type="source"
+                        position={Position.Right}
+                        id="out"
+                        className={handleCls}
+                        style={{ right: -7, top: '50%', transform: 'translateY(-50%)' }}
+                    />
+                    <span className="font-mono text-[10px] text-muted-foreground" title="进来的原样出去（透传）">
+                        透传
+                    </span>
+                    <span className="shrink-0 text-[10px] text-muted-foreground/60">同输入</span>
+                </div>
             </CardContent>
         </Card>
     );

@@ -44,13 +44,14 @@ async function openExternalPage(pathname: string): Promise<void> {
     window.open(pathname, '_blank', 'width=1400,height=900');
 }
 
-type Tab = 'center' | 'config' | 'prompt' | 'pairing';
+type Tab = 'center' | 'config' | 'prompt' | 'pairing' | 'pluginTest';
 
 const TABS: { id: Tab; label: string }[] = [
     { id: 'center', label: 'OpenBoss Center' },
     { id: 'config', label: '全局变量' },
     { id: 'prompt', label: '提示语' },
     { id: 'pairing', label: '配对模式' },
+    { id: 'pluginTest', label: '插件功能测试记录' },
 ];
 
 // Each placeholder is content-named; the server substitutes every occurrence
@@ -344,6 +345,9 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
                         {tab === 'pairing' && (
                             <PairingModePanel catalog={catalog} stateAgents={listAgents(state)} />
                         )}
+                        {tab === 'pluginTest' && (
+                            <div className="wg-empty">暂无内容</div>
+                        )}
                     </div>
                 </div>
             </div>
@@ -435,7 +439,7 @@ function CenterPanel({
                             size="md"
                             variant="default"
                             width="full"
-                            title="Session Sheet：会话活动总表（新窗口）"
+                            title="Session Sheet：会话活动总表"
                             ariaLabel="打开 Session Sheet"
                             onClick={() => {
                                 void openExternalPage('/session-sheet');
@@ -444,14 +448,14 @@ function CenterPanel({
                         >
                             Session Sheet
                         </Button>
-                        <span className="wg-center-hint">会话活动总表（新窗口）</span>
+                        <span className="wg-center-hint">会话活动总表</span>
                     </div>
                     <div className="wg-center-cell">
                         <Button
                             size="md"
                             variant="default"
                             width="full"
-                            title="Debug Console：Center ↔ EYE 调试事件实时查看（新窗口）"
+                            title="Debug Console：插件通信、Center 决策、节点动作全量事件流"
                             ariaLabel="打开 Debug Console"
                             onClick={() => {
                                 void openExternalPage('/debug/console');
@@ -460,7 +464,7 @@ function CenterPanel({
                         >
                             Debug Console
                         </Button>
-                        <span className="wg-center-hint">Center ↔ EYE 调试事件实时查看（新窗口）</span>
+                        <span className="wg-center-hint">插件通信、Center 决策、节点动作全量事件流</span>
                     </div>
                 </div>
                 <div className="wg-center-row">
@@ -469,7 +473,7 @@ function CenterPanel({
                             size="md"
                             variant="default"
                             width="full"
-                            title="逻辑拓扑：节点系统（扫描 function 文件生成节点，新窗口）"
+                            title="逻辑拓扑：节点系统（扫描 function 文件生成节点）"
                             ariaLabel="打开逻辑拓扑"
                             onClick={() => {
                                 void openExternalPage('/topology');
@@ -478,7 +482,7 @@ function CenterPanel({
                         >
                             逻辑拓扑
                         </Button>
-                        <span className="wg-center-hint">节点系统：扫描 function 生成节点（新窗口）</span>
+                        <span className="wg-center-hint">节点系统：扫描 function 生成节点</span>
                     </div>
                 </div>
             </div>
