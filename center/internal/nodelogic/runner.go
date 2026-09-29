@@ -35,7 +35,7 @@ func runNode(ctx base.NodeContext) (any, error) {
 	case "Extract":
 		return Extract(packetMap(ctx), values["field"], values["defaultValue"]), nil
 	case "Foreach":
-		return Foreach(ctx.Packet, values["arrayField"]), nil
+		return foreachLegacy(ctx.Packet, values["arrayField"]), nil
 	case "BossQuiet":
 		return bossTool("boss_quiet", packetMap(ctx)), nil
 	case "BossProgress":

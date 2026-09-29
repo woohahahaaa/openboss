@@ -632,7 +632,26 @@ const edgeSeq = useRef(0);
             list.push(n);
             groups.set(n.filePath, list);
         }
-        return [...groups.entries()];
+        // foreach 容器以普通节点的身份出现在添加菜单里（不特殊处理、不单列
+        // 一节）：伪扫描定义挂在 foreach.go 分区，和别的节点同排。点它走
+        // onAddForeach（菜单里按伪 id 分支）。
+        const pseudo: ScannedNode = {
+            id: '__foreach__',
+            name: 'foreach',
+            language: 'go',
+            filePath: 'center/internal/nodelogic/foreach.go',
+            description: '数组进来，容器内部成员每个元素各跑一遍',
+            params: [],
+            returnType: '',
+        };
+        const list = groups.get(pseudo.filePath) ?? [];
+        list.push(pseudo);
+        groups.set(pseudo.filePath, list);
+        // 右键目录按字母表排：文件分区按路径、文件内节点按名字（拼音序）。
+        const cmp = (a: string, b: string) => a.localeCompare(b, 'zh-CN-u-co-pinyin');
+        const sorted = [...groups.entries()].sort(([fa], [fb]) => cmp(fa, fb));
+        for (const [, nodes] of sorted) nodes.sort((a, b) => cmp(a.name, b.name));
+        return sorted;
     }, [scanned]);
 
     const removeNode = useCallback((id: string) => {
@@ -812,7 +831,7 @@ const edgeSeq = useRef(0);
                 zIndex: 1,
                 position: pos,
                 data: {
-                    title: `Foreach 容器${foreachSeq.current}`,
+                    title: 'foreach',
                     children: [],
                     arrayField: '',
                     ...(gid ? { parent: gid } : {}),

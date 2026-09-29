@@ -18,6 +18,8 @@ interface NotificationsAPI {
     clear: () => void;
     active: SystemNotification | null;
     history: NotificationHistoryItem[];
+    /** 首次历史加载已完成：true 之后才认为新出现的 error 是「刚发生的」。 */
+    hydrated: boolean;
 }
 
 const Ctx = createContext<NotificationsAPI | null>(null);
@@ -59,6 +61,8 @@ async function postNotification(
 export function NotificationsProvider({ children }: { children: ReactNode }) {
     const [active, setActive] = useState<SystemNotification | null>(null);
     const [history, setHistory] = useState<NotificationHistoryItem[]>([]);
+    // 首次历史加载是否完成：完成前不会把历史里的旧通知当新通知弹横幅/toast。
+    const [hydrated, setHydrated] = useState(false);
     // Auto-dismiss timer for the bottom-bar banner: the timer is reset on
     // every push and only fires when the pushed notification is still the
     // one being shown (a newer notification restarts the countdown).
@@ -102,7 +106,10 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     useEffect(() => {
         let cancelled = false;
         void fetchHistory().then((items) => {
-            if (!cancelled) ingest(items, false);
+            if (!cancelled) {
+                ingest(items, false);
+                setHydrated(true);
+            }
         });
         const timer = window.setInterval(() => {
             void fetchHistory().then((items) => {
@@ -156,7 +163,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         setHistory([]);
     }, []);
 
-    return <Ctx.Provider value={{ push, clear, active, history }}>{children}</Ctx.Provider>;
+    return <Ctx.Provider value={{ push, clear, active, history, hydrated }}>{children}</Ctx.Provider>;
 }
 
 export function useNotifications(): NotificationsAPI {

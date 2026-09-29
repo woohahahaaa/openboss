@@ -11,7 +11,7 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 40;
+export const LAYOUT_VERSION = 41;
 
 // ---------------------------------------------------------------------------
 // 预置节点图 = 当前部署画布的快照（60 节点/62 连线/3 编组，layoutV 38）：
@@ -78,7 +78,6 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Timer#1": { "periodSeconds": "1" },
     "QueryEye": { "sessionFields": "sessionID;agent;host" },
     "QueryEye#1": { "arrayField": "sessionID", "sessionFields": "sessionID;agent;host" },
-    "Foreach": {},
     "Loop": { "breakCondition": "{\"field\":\"NotFoundStreak\",\"op\":\">=\",\"value\":\"3\"}", "maxLoops": "10" },
     "Loop#1": { "maxLoops": "2", "breakCondition": "" },
     "Delay": { "delaySeconds": "3" },
@@ -138,7 +137,6 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Timer", x: 20, y: 295.79999999999995 },
     { name: "QueryEye", x: 780, y: 386.29999999999995 },
     { name: "QueryEye", x: 3820, y: -226.20000000000005 },
-    { name: "Foreach", x: 1160, y: 423.79999999999995 },
     { name: "Loop", x: 3060, y: 478.29999999999995 },
     { name: "Loop", x: 1800, y: 900 },
     { name: "Delay", x: 3440, y: 738.675 },
@@ -153,7 +151,7 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Session Sheet", x: 780, y: 1450 },
 ];
 
-/** 预置可执行容器（Foreach）：像编组一样的盒子，成员在内部逐条执行。 */
+/** 预置可执行容器（foreach）：像编组一样的盒子，成员在内部逐条执行。 */
 export const DEFAULT_CONTAINERS: Array<{
     key: string;
     title: string;
@@ -177,6 +175,23 @@ export const DEFAULT_CONTAINERS: Array<{
         x: 580,
         y: 1049.75,
     },
+    {
+        // 入口2：查询结果数组进容器，Condition#4 起的分流与四支路在内部逐条跑；
+        // 回环支路（loop→delay→query2）也在容器内，query2 的输出重新进容器
+        // in:data（引擎把数组再逐元素投给根成员 Condition#4）。
+        key: '容器#1',
+        title: 'Foreach 逐条分流',
+        arrayField: '',
+        parentGroup: 'group-default-1',
+        members: [
+            'Condition#4', 'Session Sheet#5', 'Condition#5', 'Session Sheet#6', 'Session Sheet#7',
+            'Session Sheet#8', 'Condition#6', 'Session Sheet#9', 'Session Sheet#10', 'Condition#7',
+            'Session Sheet#11', 'Session Sheet#12', 'Loop', 'Session Sheet#13', 'Delay', 'QueryEye#1',
+            'Session Sheet#14', 'Session Sheet#22',
+        ],
+        x: 1160,
+        y: 423.8,
+    },
 ];
 
 /** 预置连线：sourceHandle=out 走 result；分路走 out:<名>；name#n 指第 n 实例。 */
@@ -196,8 +211,7 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: "Timer", to: "Session Sheet#4", param: "data" },
     { from: "Constant#1", to: "Session Sheet#4", param: "filterValues" },
     { from: "Session Sheet#4", to: "QueryEye", param: "data" },
-    { from: "QueryEye", to: "Foreach", param: "data" },
-    { from: "Foreach", to: "Condition#4", param: "data", sourceHandle: "out:items" },
+    { from: "QueryEye", to: "容器#1", param: "data" },
     { from: "Condition#4", to: "Session Sheet#5", param: "data", sourceHandle: "out:queryOk" },
     { from: "Condition#4", to: "Session Sheet#8", param: "data", sourceHandle: "out:queryError" },
     { from: "Condition#4", to: "Session Sheet#10", param: "data", sourceHandle: "out:notFound" },
@@ -215,7 +229,7 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: "Loop", to: "Session Sheet#13", param: "data", sourceHandle: "out:break" },
     { from: "Loop", to: "Delay", param: "data", sourceHandle: "out:continue" },
     { from: "Delay", to: "QueryEye#1", param: "data" },
-    { from: "QueryEye#1", to: "Foreach", param: "data" },
+    { from: "QueryEye#1", to: "容器#1", param: "data" },
     { from: "Timer#1", to: "Session Sheet#15", param: "data" },
     { from: "Session Sheet#15", to: "容器#0", param: "data" },
     { from: "Extract", to: "Condition#9", param: "value:0:3" },
@@ -246,7 +260,7 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
 /** 预置编组：跨组边自动改接组端口。 */
 export const DEFAULT_GROUPS: Array<{ title: string; members: string[] }> = [
     { title: "入口 1：EYE 活动", members: ["EyeEvent", "Condition", "BossQuiet", "BossProgress", "Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "ChildCheck", "Constant", "Condition#3", "Session Sheet#2", "Session Sheet#3", "Session Sheet#21", "SendAbort"] },
-    { title: "入口 2：Center轮询 EYE", members: ["Timer", "Constant#1", "Session Sheet#4", "QueryEye", "Foreach", "Condition#4", "Session Sheet#5", "Condition#5", "Session Sheet#6", "Session Sheet#7", "Session Sheet#8", "Condition#6", "Session Sheet#9", "Session Sheet#10", "Condition#7", "Session Sheet#11", "Session Sheet#12", "Loop", "Session Sheet#13", "Delay", "QueryEye#1", "Session Sheet#14", "Session Sheet#22"] },
+    { title: "入口 2：Center轮询 EYE", members: ["Timer", "Constant#1", "Session Sheet#4", "QueryEye", "容器#1"] },
     { title: "入口 3：Center轮询 Session Sheet", members: ["Timer#1", "Session Sheet#15", "容器#0"] },
 ];
 

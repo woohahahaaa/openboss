@@ -49,25 +49,38 @@ func (g *nodeEngineGateway) reportError(format string, args ...any) {
 // run executes one EYE activity event through the canvas. Returns
 // (handled, nil) when the canvas processed it; (false, nil) means there is
 // no canvas yet (no flow saved) — the caller logs the gap, it is not
-// patched with hardcoded business.
+// patched with hardcoded business. 链上执行失败经 onError 上报（系统通知），
+// 调用方原有的日志照旧。
 func (g *nodeEngineGateway) run(event map[string]any) (bool, error) {
-	return g.exec(func(eng *base.Engine) error { return eng.Run(event) })
+	handled, err := g.exec(func(eng *base.Engine) error { return eng.Run(event) })
+	if err != nil {
+		g.reportError("事件链执行失败：%v", err)
+	}
+	return handled, err
 }
 
 // runPoll executes one entry-3 sweep for a single session (the poller calls
 // this per node in its tree walk).
 func (g *nodeEngineGateway) runPoll(sessionID string) error {
-	return g.execErr(func(eng *base.Engine) error {
-		return eng.RunPoll(map[string]any{"sessionID": sessionID})
+	err := g.execErr(func(eng *base.Engine) error {
+        return eng.RunPoll(map[string]any{"sessionID": sessionID})
 	})
+	if err != nil {
+		g.reportError("扫表链执行失败：%v", err)
+	}
+	return err
 }
 
 // runPollResult executes the entry-2 chain once per poll cycle. The chain
 // queries every session itself (查询 EYE node), so no session is handed in.
 func (g *nodeEngineGateway) runPollResult() error {
-	return g.execErr(func(eng *base.Engine) error {
+	err := g.execErr(func(eng *base.Engine) error {
 		return eng.RunPollResult(map[string]any{})
 	})
+	if err != nil {
+		g.reportError("轮询链执行失败：%v", err)
+	}
+	return err
 }
 
 // SweepTimers 是 Timer 自计时的执行面：宿主 ticker 每秒调用一次，网关对

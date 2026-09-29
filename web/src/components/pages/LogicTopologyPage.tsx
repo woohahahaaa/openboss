@@ -28,14 +28,16 @@ export function LogicTopologyPage() {
     const [result, setResult] = useState<ScanResult | null>(null);
     const [scanning, setScanning] = useState(true);
     const [error, setError] = useState('');
-    const { active, history } = useNotifications();
+    const { active, history, hydrated } = useNotifications();
     // 已见过的通知 id：null = 还没初始化（首次 history 到达时全量标记，
     // 不回放旧通知）；之后新增的 error 弹 toast。
     const seenRef = useRef<Set<string> | null>(null);
     const [toasts, setToasts] = useState<NotificationHistoryItem[]>([]);
 
-    // 新增 error 通知 → 右下角 toast（自动消失）。
+    // 新增 error 通知 → 右下角 toast（自动消失）。等通知首次加载完成后再
+    // 开始盯梢：页面刚打开时的历史存量不算「新到」，不回放。
     useEffect(() => {
+        if (!hydrated) return;
         if (seenRef.current === null) {
             seenRef.current = new Set(history.map((h) => h.id));
             return;
@@ -49,7 +51,7 @@ export function LogicTopologyPage() {
                 setToasts((prev) => prev.filter((t) => t.id !== f.id));
             }, TOAST_MS);
         }
-    }, [history]);
+    }, [history, hydrated]);
 
     const scan = async () => {
         setScanning(true);

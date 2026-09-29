@@ -145,7 +145,15 @@ func entry2TestFlow() string {
 		fnNode("const", "Constant", 1, 1, map[string]string{"value": "working;subsession_working;stopped;error;sick;remind_failed;deleted;archived"}),
 		fnNode("qsheet", "Session Sheet", 2, 0, map[string]string{"op": "read", "outputMode": "all", "filterField": "State", "filterValues": ""}),
 		fnNode("query", "QueryEye", 3, 0, map[string]string{"sessionFields": "sessionID;agent;host"}),
-		fnNode("each", "Foreach", 4, 0, map[string]string{}),
+		{
+			"id":       "box",
+			"type":     "foreach",
+			"position": map[string]any{"x": 4 * 360, "y": 0},
+			"data": map[string]any{
+				"title":    "foreach 逐条分流",
+				"children": []string{"cls", "okread", "okfault", "okrevive", "okclear", "toread", "toworking", "toerr", "nfread", "nffirst", "nfw1", "nfw2", "rback", "loop", "nfdel", "delay", "query2", "arch"},
+			},
+		},
 		fnNode("cls", "Condition", 5, 0, map[string]string{"rules": e2ClsRules()}),
 		fnNode("okread", "Session Sheet", 6, 1, sheetCfg("read", "item.sessionID", "", "")),
 		fnNode("okfault", "Condition", 7, 1, map[string]string{"rules": e2FaultRules()}),
@@ -179,8 +187,7 @@ func entry2TestFlow() string {
 		{"e1", "timer", "qsheet", "out", "in:data"},
 		{"e3", "const", "qsheet", "out", "in:filterValues"},
 		{"e4", "qsheet", "query", "out", "in:data"},
-		{"e5", "query", "each", "out", "in:data"},
-		{"e6", "each", "cls", "out:items", "in:data"},
+		{"e5", "query", "box", "out", "in:data"},
 		{"e7", "cls", "okread", "out:queryOk", "in:data"},
 		{"e8", "cls", "toread", "out:queryError", "in:data"},
 		{"e9", "cls", "nfread", "out:notFound", "in:data"},
@@ -199,7 +206,7 @@ func entry2TestFlow() string {
 		{"e21", "loop", "nfdel", "out:break", "in:data"},
 		{"e22", "loop", "delay", "out:continue", "in:data"},
 		{"e23", "delay", "query2", "out", "in:data"},
-		{"e24", "query2", "each", "out", "in:data"}, // 回环：复查结果汇入共享分流
+		{"e24", "query2", "box", "out", "in:data"}, // 回环：复查结果重新进容器逐条分流
 	}
 	doc, err := json.Marshal(map[string]any{"layoutV": 37, "nodes": nodes, "edges": edges})
 	if err != nil {
