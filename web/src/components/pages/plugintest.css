@@ -194,38 +194,57 @@
     font-size: 13px;
 }
 
-.wg-pt-item-select {
-    flex: 0 0 128px;
-    background: var(--input);
-    color: var(--foreground);
+.wg-pt-item-tabs {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 0;
     border: 1px solid var(--border);
-    padding: 5px 8px;
+}
+
+.wg-pt-tab {
+    background: var(--input);
+    color: var(--muted-foreground);
+    border: 0;
+    border-right: 1px solid var(--border);
+    padding: 5px 12px;
     font-size: 13px;
     font-family: inherit;
+    cursor: pointer;
 }
 
-.wg-pt-item-select[data-result='ok'] {
+.wg-pt-tab:last-child {
+    border-right: 0;
+}
+
+.wg-pt-tab:hover {
+    background: var(--muted);
+    color: var(--foreground);
+}
+
+.wg-pt-tab[data-active] {
+    background: var(--accent);
+    color: var(--foreground);
+    font-weight: 600;
+}
+
+.wg-pt-tab[data-value='ok'][data-active] {
+    background: color-mix(in oklab, oklch(0.78 0.15 150) 28%, var(--accent));
     color: oklch(0.78 0.15 150);
-    border-color: color-mix(in oklab, oklch(0.78 0.15 150) 55%, var(--border));
 }
 
-.wg-pt-item-select[data-result='fail'] {
+.wg-pt-tab[data-value='fail'][data-active] {
+    background: color-mix(in oklab, var(--destructive, oklch(0.7 0.15 25)) 28%, var(--accent));
     color: var(--destructive, oklch(0.7 0.15 25));
-    border-color: color-mix(in oklab, var(--destructive, oklch(0.7 0.15 25)) 55%, var(--border));
 }
 
 .wg-pt-foot {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 12px;
     padding: 12px 18px;
     border-top: 1px solid var(--border);
     flex-shrink: 0;
-}
-
-.wg-pt-foot-msg {
-    font-size: 12px;
-    color: var(--muted-foreground);
 }
 
 .wg-pt-loading,

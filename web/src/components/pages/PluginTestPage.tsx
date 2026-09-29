@@ -18,6 +18,13 @@ const CACHE_PREFIX = 'openboss.pluginTest.';
 /** A cached draft older than this is discarded outright (stale). */
 const CACHE_TTL_MS = 60 * 60 * 1000;
 
+/** Item-result tab options: label + value. */
+const RESULT_TABS: ReadonlyArray<{ value: PluginTestResult; label: string }> = [
+    { value: 'untested', label: '未测试' },
+    { value: 'ok', label: '功能正常' },
+    { value: 'fail', label: '功能异常' },
+];
+
 interface Draft {
     agent: string;
     eyeVersion: string;
@@ -68,6 +75,9 @@ function clearCache(id: string): void {
  * when it is both fresh (written within the last hour) and newer than the
  * backend's last save; otherwise the backend version wins and the stale cache
  * is dropped. That keeps a stale window from clobbering changes made elsewhere.
+ *
+ * The 保存 button is disabled whenever the form equals the last-saved state
+ * (nothing new to write) and enabled the moment an edit diverges from it.
  */
 export function PluginTestPage() {
     // The start parameters are read once from the URL. `?id=...` reopens an
@@ -91,9 +101,10 @@ export function PluginTestPage() {
     const [eyeVersion, setEyeVersion] = useState('');
     const [agentVersion, setAgentVersion] = useState('');
     const [items, setItems] = useState<PluginTestItem[]>([]);
-    const [testedAtMs, setTestedAtMs] = useState(0);
+    /** Snapshot of the fields as of the last backend load/save. The form is
+     *  "dirty" when it diverges from this snapshot. */
+    const [saved, setSaved] = useState<{ agent: string; eyeVersion: string; agentVersion: string; items: PluginTestItem[] } | null>(null);
     const [saving, setSaving] = useState(false);
-    const [msg, setMsg] = useState('');
 
     const loadedRef = useRef(false);
 
@@ -121,7 +132,6 @@ export function PluginTestPage() {
                 setLoading(false);
                 return;
             }
-            setTestedAtMs(rec.testedAtMs);
 
             const cached = readCache(rec.id);
             const fresh = cached !== null && Date.now() - cached.savedAtMs <= CACHE_TTL_MS;
@@ -138,6 +148,14 @@ export function PluginTestPage() {
                 setAgentVersion(rec.agentVersion);
                 setItems(rec.items);
             }
+            // The saved snapshot is always the backend's version: when the
+            // cache won, the restored edits are unsaved → dirty.
+            setSaved({
+                agent: rec.agent,
+                eyeVersion: rec.eyeVersion,
+                agentVersion: rec.agentVersion,
+                items: rec.items,
+            });
             loadedRef.current = true;
             setLoading(false);
         })();
@@ -145,6 +163,11 @@ export function PluginTestPage() {
             cancelled = true;
         };
     }, [start]);
+
+    /** The form diverges from the last-saved state → 保存 becomes clickable. */
+    const dirty =
+        saved !== null &&
+        JSON.stringify({ agent, eyeVersion, agentVersion, items }) !== JSON.stringify(saved);
 
     /** Persist the current form as an unsaved browser draft. */
     const cacheNow = useCallback(
@@ -159,7 +182,6 @@ export function PluginTestPage() {
         const next = items.map((it) => (it.key === key ? { ...it, result } : it));
         setItems(next);
         cacheNow({ agent, eyeVersion, agentVersion, items: next });
-        setMsg('');
     };
 
     const changeAgent = async (next: string) => {
@@ -181,8 +203,7 @@ export function PluginTestPage() {
     const onSave = async () => {
         if (saving || !id) return;
         setSaving(true);
-        setMsg('');
-        const saved = await savePluginTestRecord({
+        const savedRec = await savePluginTestRecord({
             id,
             agent,
             eyeVersion,
@@ -190,20 +211,15 @@ export function PluginTestPage() {
             items: items.map((it) => ({ key: it.key, result: it.result })),
         });
         setSaving(false);
-        if (!saved) {
-            setMsg('保存失败');
-            return;
-        }
+        if (!savedRec) return;
         clearCache(id);
-        setItems(saved.items);
-        setTestedAtMs(saved.testedAtMs);
-        const ok = saved.items.filter((i) => i.result === 'ok').length;
-        const fail = saved.items.filter((i) => i.result === 'fail').length;
-        setMsg(
-            saved.status === 'done'
-                ? `已保存 · 测试完成（正常 ${ok} / 异常 ${fail}）`
-                : '已保存 · 测试中',
-        );
+        setItems(savedRec.items);
+        setSaved({
+            agent: savedRec.agent,
+            eyeVersion: savedRec.eyeVersion,
+            agentVersion: savedRec.agentVersion,
+            items: savedRec.items,
+        });
     };
 
     const onClose = () => {
@@ -294,18 +310,20 @@ export function PluginTestPage() {
                         {items.map((it) => (
                             <div className="wg-pt-item" key={it.key}>
                                 <span className="wg-pt-item-label">{it.label}</span>
-                                <select
-                                    className="wg-pt-item-select"
-                                    data-result={it.result}
-                                    value={it.result}
-                                    onChange={(e) =>
-                                        setResult(it.key, e.target.value as PluginTestResult)
-                                    }
-                                >
-                                    <option value="untested">未测试</option>
-                                    <option value="ok">功能正常</option>
-                                    <option value="fail">功能异常</option>
-                                </select>
+                                <div className="wg-pt-item-tabs">
+                                    {RESULT_TABS.map((tab) => (
+                                        <button
+                                            type="button"
+                                            key={tab.value}
+                                            className="wg-pt-tab"
+                                            data-value={tab.value}
+                                            data-active={it.result === tab.value ? '' : undefined}
+                                            onClick={() => setResult(it.key, tab.value)}
+                                        >
+                                            {tab.label}
+                                        </button>
+                                    ))}
+                                </div>
                             </div>
                         ))}
                     </div>
@@ -313,15 +331,14 @@ export function PluginTestPage() {
             </div>
 
             <div className="wg-pt-foot">
-                <Button size="sm" variant="primary" disabled={saving} onClick={() => void onSave()}>
-                    保存记录
+                <Button
+                    size="md"
+                    variant="primary"
+                    disabled={!dirty || saving}
+                    onClick={() => void onSave()}
+                >
+                    保存
                 </Button>
-                <span className="wg-pt-foot-msg">
-                    {msg ||
-                        (testedAtMs
-                            ? '未保存的修改会暂存在本浏览器，1 小时内重开可恢复。'
-                            : '尚未保存。')}
-                </span>
             </div>
         </div>
     );
