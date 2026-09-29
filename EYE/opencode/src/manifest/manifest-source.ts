@@ -40,7 +40,7 @@ export const agentManifestOverrides: ManifestSource = {
   // Agent-version gate: empty means "no constraint". Fill in a "[min,max]"
   // bracket range (either side optional) to make Center block installs when
   // the installed OpenCode version falls outside it.
-  agentCompatible: "",
+  agentCompatible: "[2.0.0,]",
   operations: [
     {
       op: "copy",

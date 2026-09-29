@@ -152,7 +152,6 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Session Sheet#22": { "op": "read", "matchFields": "sessionID", "writeFields": "", "newValues": "" },
     "Session Sheet#23": { "op": "read", "matchFields": "sessionID", "writeFields": "", "newValues": "" },
     "Session Sheet#24": { "matchFields": "sessionID", "newValues": "300", "op": "write", "writeFields": "QuietSeconds" },
-    "Foreach#1": { "arrayField": "items" },
     "ChildCheck": { "field": "State" },
     "Constant": { "value": "working;subsession_working" },
     "Constant#1": { "value": "working;subsession_working;stopped;error;sick;remind_failed;deleted;archived" },
@@ -229,11 +228,36 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "SendReminder", x: 1540, y: 907.925 },
     { name: "SendReminder", x: 1160, y: 202.29999999999995 },
     { name: "SendAbort", x: 1160, y: 571.05 },
-    // 入口3 全量扫表架构：Foreach#1 拆「命中所有」的结果逐条下发；
-    // Condition#14 + Session Sheet#24 是「静默阈值未填(0)→写默认300」分支。
-    { name: "Foreach", x: 580, y: 1049.75 },
+    // 入口3 逐条成员（Condition#14 / Session Sheet#24 是「静默阈值未填→写默认」分支）
+    // 都放进 Foreach 容器（见 DEFAULT_CONTAINERS），故这里只追加这两个函数实例。
     { name: "Condition", x: 580, y: 1450 },
     { name: "Session Sheet", x: 780, y: 1450 },
+];
+
+/** 预置可执行容器（Foreach）：像编组一样的盒子，成员在内部逐条执行。 */
+export const DEFAULT_CONTAINERS: Array<{
+    key: string;
+    title: string;
+    arrayField: string;
+    parentGroup: string;
+    members: string[];
+    x: number;
+    y: number;
+}> = [
+    {
+        key: '容器#0',
+        title: 'Foreach 逐条处理',
+        arrayField: 'items',
+        parentGroup: 'group-default-2',
+        members: [
+            'Extract', 'Condition#8', 'Session Sheet#16', 'Condition#9', 'Condition#14', 'Session Sheet#24',
+            'SendReminder', 'Condition#10', 'Session Sheet#17', 'Condition#11', 'Session Sheet#18',
+            'Condition#12', 'Session Sheet#19', 'SendReminder#1', 'Condition#13', 'Session Sheet#20',
+            'Session Sheet#23', 'Loop#1', 'Delay#1',
+        ],
+        x: 580,
+        y: 1049.75,
+    },
 ];
 
 /** 预置连线：sourceHandle=out 走 result；分路走 out:<名>；name#n 指第 n 实例。 */
@@ -274,22 +298,17 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: "Delay", to: "QueryEye#1", param: "data" },
     { from: "QueryEye#1", to: "Foreach", param: "data" },
     { from: "Timer#1", to: "Session Sheet#15", param: "data" },
-    { from: "Session Sheet#15", to: "Foreach#1", param: "data" },
-    { from: "Foreach#1", to: "Extract", param: "data", sourceHandle: "out:items" },
+    { from: "Session Sheet#15", to: "容器#0", param: "data" },
     { from: "Extract", to: "Condition#9", param: "value:0:3" },
     { from: "Extract", to: "Condition#9", param: "value:0:5" },
-    { from: "Foreach#1", to: "Condition#8", param: "data", sourceHandle: "out:items" },
     { from: "Condition#8", to: "Session Sheet#16", param: "data", sourceHandle: "out:terminalGraceExceeded" },
     { from: "Condition#8", to: "Session Sheet#16", param: "data", sourceHandle: "out:stoppedGraceExceeded" },
-    { from: "Foreach#1", to: "Condition#9", param: "data", sourceHandle: "out:items" },
-    { from: "Foreach#1", to: "Condition#14", param: "data", sourceHandle: "out:items" },
     { from: "Condition#14", to: "Session Sheet#24", param: "data", sourceHandle: "out:quietUnset" },
     { from: "Condition#9", to: "SendReminder", param: "data", sourceHandle: "out:quietReached" },
     { from: "SendReminder", to: "Condition#10", param: "data" },
     { from: "Condition#10", to: "Session Sheet#17", param: "data", sourceHandle: "out:success" },
     { from: "Session Sheet#17", to: "Session Sheet#23", param: "data" },
     { from: "Condition#11", to: "Session Sheet#18", param: "data", sourceHandle: "out:maxReached" },
-    { from: "Foreach#1", to: "Condition#12", param: "data", sourceHandle: "out:items" },
     { from: "Condition#12", to: "Session Sheet#19", param: "data", sourceHandle: "out:progressFull" },
     { from: "Condition#12", to: "SendReminder#1", param: "data", sourceHandle: "out:intervalDue" },
     { from: "SendReminder#1", to: "Condition#13", param: "data" },
@@ -309,7 +328,7 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
 export const DEFAULT_GROUPS: Array<{ title: string; members: string[] }> = [
     { title: "入口 1：EYE 活动", members: ["EyeEvent", "Condition", "BossQuiet", "BossProgress", "Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "ChildCheck", "Constant", "Condition#3", "Session Sheet#2", "Session Sheet#3", "Session Sheet#21", "SendAbort"] },
     { title: "入口 2：Center轮询 EYE", members: ["Timer", "Constant#1", "Session Sheet#4", "QueryEye", "Foreach", "Condition#4", "Session Sheet#5", "Condition#5", "Session Sheet#6", "Session Sheet#7", "Session Sheet#8", "Condition#6", "Session Sheet#9", "Session Sheet#10", "Condition#7", "Session Sheet#11", "Session Sheet#12", "Loop", "Session Sheet#13", "Delay", "QueryEye#1", "Session Sheet#14", "Session Sheet#22"] },
-    { title: "入口 3：Center轮询 Session Sheet", members: ["Timer#1", "Session Sheet#15", "Foreach#1", "Extract", "Condition#8", "Session Sheet#16", "Condition#9", "Condition#14", "Session Sheet#24", "SendReminder", "Condition#10", "Session Sheet#17", "Condition#11", "Session Sheet#18", "Condition#12", "Session Sheet#19", "SendReminder#1", "Condition#13", "Session Sheet#20", "Session Sheet#23", "Loop#1", "Delay#1"] },
+    { title: "入口 3：Center轮询 Session Sheet", members: ["Timer#1", "Session Sheet#15", "容器#0"] },
 ];
 
 // ---------------------------------------------------------------------------
@@ -320,6 +339,7 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
     instances: DefaultInstance[];
     edges: Array<{ source: string; target: string; sourceHandle?: string; targetHandle: string }>;
     groups: Array<{ id: string; title: string; children: string[]; position: { x: number; y: number }; inputs: Array<{ childId: string; param: string; targets: string[] }>; outputs: Array<{ childId: string }> }>;
+    containers: Array<{ id: string; title: string; arrayField: string; parentGroup: string; children: string[]; position: { x: number; y: number } }>;
 } {
     const byName = new Map<string, FunctionNode[]>();
     for (const n of nodes) {
@@ -351,17 +371,30 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
         const n = at > 0 && /^\d+$/.test(ref.slice(at + 1)) ? Number(ref.slice(at + 1)) : 0;
         return idOfInstance.get(`${name}#${n}`) ?? '';
     };
+    // 可执行容器（Foreach）：key → 容器节点 id（DEFAULT_EDGES 里可把容器当连边对象）。
+    const containerIds = DEFAULT_CONTAINERS.map((c, ci) => ({ ...c, id: `foreach-${ci + 1}` }));
+    const containerIdOf = new Map(containerIds.map((c) => [c.key, c.id]));
+    const resolveRef = (ref: string): string => resolveKey(ref) || containerIdOf.get(ref) || '';
     const edges: Array<{ source: string; target: string; sourceHandle?: string; targetHandle: string }> = [];
     for (const e of DEFAULT_EDGES) {
-        const source = resolveKey(e.from);
-        const target = resolveKey(e.to);
+        const source = resolveRef(e.from);
+        const target = resolveRef(e.to);
         if (!source || !target) continue;
         edges.push({ source, target, sourceHandle: e.sourceHandle ?? 'out', targetHandle: `in:${e.param}` });
     }
+    // 可执行容器：members 解析成真实成员 id；容器本身归属 parentGroup（入口3 组）。
+    const containers = containerIds.map((c) => ({
+        id: c.id,
+        title: c.title,
+        arrayField: c.arrayField,
+        parentGroup: c.parentGroup,
+        children: c.members.map(resolveKey).filter(Boolean),
+        position: { x: c.x, y: c.y },
+    }));
 
     // 建组：把成员归属入组，跨组边改接组端口。
     const groups = DEFAULT_GROUPS.map((g, gi) => {
-        const memberIds = g.members.map(resolveKey).filter(Boolean);
+        const memberIds = g.members.map(resolveRef).filter(Boolean);
         const childSet = new Set(memberIds);
         const fed = new Set(edges.filter((e) => childSet.has(e.source) && childSet.has(e.target)).map((e) => `${e.target}${e.targetHandle}`));
         // 组公开输入按参数名合并：多个成员从外部接同一个 param（如 sessionID）
@@ -404,5 +437,5 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
         return { id: groupId, title: g.title, children: memberIds, position, inputs, outputs: outs };
         });
 
-    return { instances, edges, groups };
+    return { instances, edges, groups, containers };
 }

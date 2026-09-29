@@ -22,6 +22,7 @@ import { AppIcon } from '@/components/node/AppIcon';
 import { FunctionNode, type FunctionFlowNode } from '@/components/node/function-node';
 import type { FunctionNodeData } from '@/components/node/function-node';
 import { GroupNode, type GroupData, type GroupFlowNode, type GroupSlot } from '@/components/node/group';
+import { ForeachNode } from '@/components/node/foreach-node';
 import { GroupInputNode, GroupOutputNode, type PortNodeData } from '@/components/node/groupBoundary';
 import { AddNodeMenu } from '@/components/node/add-node-menu';
 import { condExternalHandles, condRuleNames } from '@/components/node/route-editor';
@@ -39,6 +40,7 @@ function withDim<C extends React.ComponentType<any>>(Comp: C): C {
 const wrappedNodeTypes = {
     function: withDim(FunctionNode),
     group: withDim(GroupNode),
+    foreach: withDim(ForeachNode),
     'group-input': withDim(GroupInputNode),
     'group-output': withDim(GroupOutputNode),
 };
@@ -137,6 +139,7 @@ const edgeSeq = useRef(0);
 
     const groupSeq = useRef(0);
     const portSeq = useRef(0);
+    const foreachSeq = useRef(0);
     // 画布持久化：后端是唯一存储（localStorage 不参与），所有浏览器/机器共享同一份。
     const FLOW_URL = '/api/ui/topology/flow';
     const VERSIONS_URL = '/api/ui/topology/versions';
@@ -210,6 +213,21 @@ const edgeSeq = useRef(0);
                         ...d,
                         onUngroup: (gId: string) => ungroupById(gId),
                         onRename: (gId: string, title: string) => renameGroup(gId, title),
+                    },
+                };
+            }
+            if (n.type === 'foreach') {
+                const fid = n.id as string;
+                return {
+                    ...n,
+                    zIndex: 1,
+                    data: {
+                        ...d,
+                        children: (Array.isArray(d.children) ? d.children : []) as string[],
+                        arrayField: (typeof d.arrayField === 'string' && d.arrayField ? d.arrayField : 'items') as string,
+                        onUngroup: (gId: string) => ungroupById(gId),
+                        onRename: (gId: string, title: string) => renameGroup(gId, title),
+                        onConfigChange: (param: string, value: string) => setForeachField(fid, param, value),
                     },
                 };
             }
@@ -386,7 +404,7 @@ const edgeSeq = useRef(0);
             if (set.has(id)) return;
             set.add(id);
             const n = map.get(id);
-            if (n && n.type === 'group') {
+            if (n && (n.type === 'group' || n.type === 'foreach')) {
                 for (const c of (n.data as unknown as GroupData).children) walk(c);
             }
         };
@@ -558,7 +576,7 @@ const edgeSeq = useRef(0);
     const groupChildrenOfSelected = useMemo(() => {
         const out = new Set<string>();
         for (const n of nodes) {
-            if (n.type === 'group' && selectedIds.has(n.id)) {
+            if ((n.type === 'group' || n.type === 'foreach') && selectedIds.has(n.id)) {
                 for (const c of (n.data as unknown as GroupData).children) out.add(c);
             }
         }
@@ -631,7 +649,7 @@ const edgeSeq = useRef(0);
         const ids = new Set(sel.map((n) => n.id));
         // 选中组时连带把组内成员一起删除（整组删除）。
         for (const n of sel) {
-            if (n.type === 'group') {
+            if (n.type === 'group' || n.type === 'foreach') {
                 for (const c of (n.data as unknown as GroupData).children) ids.add(c);
             }
         }
@@ -674,6 +692,14 @@ const edgeSeq = useRef(0);
                 const d = n.data as Record<string, unknown>;
                 return { ...n, data: { ...d, sheetMode: mode } };
             }),
+        );
+    }, []);
+
+    // Foreach 容器的配置项（如 arrayField）直接写在节点 data 上（它没有节点函数的
+    // values 结构）。
+    const setForeachField = useCallback((nodeId: string, param: string, value: string) => {
+        setNodes((prev) =>
+            prev.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, [param]: value } } : n)),
         );
     }, []);
 
@@ -744,7 +770,7 @@ const edgeSeq = useRef(0);
                 // 整组拖动/删除时随之联动（否则只在顶层冒出）。
                 return prev
                     .map((n) =>
-                        n.id === gid && n.type === 'group'
+                        n.id === gid && (n.type === 'group' || n.type === 'foreach')
                             ? { ...n, data: { ...n.data, children: [...(n.data as unknown as GroupData).children, id] } }
                             : n,
                     )
@@ -753,6 +779,55 @@ const edgeSeq = useRef(0);
         },
         [setConfig, removeNode, commitHistory, addMenu, screenToFlowPosition, focusTop],
     );
+
+    // 新建一个 Foreach 容器（可执行容器：数组进、内部成员逐条跑）。位置与
+    // addNode 同规则；若当前在某编组内部，容器本身作为该编组成员落进去。
+    // 普通函数（非 useCallback）：闭包引用后声明的 ungroupById/renameGroup，
+    // 只在点击时求值，不受声明顺序影响。
+    const addForeach = () => {
+        commitHistory();
+        setNodes((prev) => {
+            const used = new Set(prev.map((n) => n.id));
+            foreachSeq.current += 1;
+            let id = `foreach-${foreachSeq.current}`;
+            while (used.has(id)) {
+                foreachSeq.current += 1;
+                id = `foreach-${foreachSeq.current}`;
+            }
+            const pos =
+                addMenu?.mode === 'cursor'
+                    ? screenToFlowPosition({ x: addMenu.x, y: addMenu.y })
+                    : (() => {
+                          let maxBottom = 0;
+                          for (const n of prev) maxBottom = Math.max(maxBottom, n.position.y);
+                          return { x: 20 + (prev.length % 3) * 400, y: maxBottom + 340 };
+                      })();
+            const gid = focusTop ?? undefined;
+            const node: Node = {
+                id,
+                type: 'foreach' as const,
+                zIndex: 1,
+                position: pos,
+                data: {
+                    title: `Foreach 容器${foreachSeq.current}`,
+                    children: [],
+                    arrayField: 'items',
+                    ...(gid ? { parent: gid } : {}),
+                    onUngroup: (gId: string) => ungroupById(gId),
+                    onRename: (gId: string, title: string) => renameGroup(gId, title),
+                    onConfigChange: (param: string, value: string) => setForeachField(id, param, value),
+                },
+            };
+            if (!gid) return [...prev, node];
+            return prev
+                .map((n) =>
+                    n.id === gid && (n.type === 'group' || n.type === 'foreach')
+                        ? { ...n, data: { ...n.data, children: [...(n.data as unknown as GroupData).children, id] } }
+                        : n,
+                )
+                .concat([node]);
+        });
+    };
 
     const autoLayout = useCallback(() => {
         setNodes((prev) => {
@@ -1189,6 +1264,21 @@ const edgeSeq = useRef(0);
                     },
                 };
             }
+            if (n.type === 'foreach') {
+                const fid = n.id as string;
+                return {
+                    ...n,
+                    zIndex: 1,
+                    data: {
+                        ...d,
+                        children: (Array.isArray(d.children) ? d.children : []) as string[],
+                        arrayField: (typeof d.arrayField === 'string' && d.arrayField ? d.arrayField : 'items') as string,
+                        onUngroup: (gId: string) => ungroupById(gId),
+                        onRename: (gId: string, title: string) => renameGroup(gId, title),
+                        onConfigChange: (param: string, value: string) => setForeachField(fid, param, value),
+                    },
+                };
+            }
             if (n.type === 'group-input' || n.type === 'group-output') {
                 const pd = d as unknown as PortNodeData;
                 const pid = n.id as string;
@@ -1260,7 +1350,7 @@ const edgeSeq = useRef(0);
                     /* 后端数据损坏 → 铺默认图 */
                 }
             }
-            const { instances, edges: defaultEdges, groups } = buildDefaultGraph(scanned);
+            const { instances, edges: defaultEdges, groups, containers } = buildDefaultGraph(scanned);
             // 铺默认图 → 画布版本 = 当前布局版本。
             layoutVRef.current = LAYOUT_VERSION;
             const nextNodes: FunctionFlowNode[] = [];
@@ -1308,6 +1398,25 @@ const edgeSeq = useRef(0);
                 const { ports, extraEdges, reconnectedEdges } = materializePortsForGroup(g.id, members, g.inputs, g.outputs, allEdges);
                 allNodes = [...allNodes, ...ports];
                 allEdges = [...reconnectedEdges, ...extraEdges];
+            }
+            for (const cd of containers ?? []) {
+                const kids = new Set(cd.children);
+                allNodes = allNodes.map((n) => (kids.has(n.id) ? { ...n, data: { ...n.data, parent: cd.id } } : n));
+                allNodes.push({
+                    id: cd.id,
+                    type: 'foreach' as const,
+                    zIndex: 1,
+                    position: cd.position,
+                    data: {
+                        title: cd.title,
+                        children: cd.children,
+                        arrayField: cd.arrayField,
+                        parent: cd.parentGroup,
+                        onUngroup: (gid: string) => ungroupById(gid),
+                        onRename: (gid: string, title: string) => renameGroup(gid, title),
+                        onConfigChange: (param: string, value: string) => setForeachField(cd.id, param, value),
+                    },
+                });
             }
             setNodes(allNodes);
             setEdges(allEdges);
@@ -1394,7 +1503,7 @@ const edgeSeq = useRef(0);
                 for (const ch of changes) {
                     if (ch.type !== 'position' || !ch.position) continue;
                     const g = prev.find((n) => n.id === ch.id);
-                    if (!g || g.type !== 'group') continue;
+                    if (!g || (g.type !== 'group' && g.type !== 'foreach')) continue;
                     const children = (g.data as unknown as GroupData).children;
                     if (children.length === 0) continue;
                     const dx = ch.position.x - g.position.x;
@@ -1419,7 +1528,7 @@ const edgeSeq = useRef(0);
     // 双击编组 → 进入编组（压栈）；进入/返回后适配到可见子图。
     const onNodeDoubleClick = useCallback(
         (_event: React.MouseEvent, node: Node) => {
-            if (node.type === 'group') setFocusStack((prev) => [...prev, node.id]);
+            if (node.type === 'group' || node.type === 'foreach') setFocusStack((prev) => [...prev, node.id]);
         },
         [],
     );
@@ -1646,12 +1755,13 @@ const edgeSeq = useRef(0);
                     grouped={grouped}
                     scanning={scanning}
                     onAdd={addNode}
+                    onAddForeach={addForeach}
                     onAddPort={(dir: 'in' | 'out') => addPort(focusTop!, dir)}
                     onDefault={() => {
                         // 重放默认图：清掉当前,再按设计摆位并预拉线
                         clearAll();
                         window.setTimeout(() => {
-                            const { instances, edges: defaultEdges, groups } = buildDefaultGraph(scanned);
+                            const { instances, edges: defaultEdges, groups, containers } = buildDefaultGraph(scanned);
                             // 重放默认图 → 重新打上当前布局版本。
                             layoutVRef.current = LAYOUT_VERSION;
                             const nextNodes: FunctionFlowNode[] = [];
@@ -1698,6 +1808,25 @@ const edgeSeq = useRef(0);
                                 const { ports, extraEdges, reconnectedEdges } = materializePortsForGroup(gd.id, members, gd.inputs, gd.outputs, allEdges);
                                 allNodes = [...allNodes, ...ports];
                                 allEdges = [...reconnectedEdges, ...extraEdges];
+                            }
+                            for (const cd of containers ?? []) {
+                                const kids = new Set(cd.children);
+                                allNodes = allNodes.map((n) => (kids.has(n.id) ? { ...n, data: { ...n.data, parent: cd.id } } : n));
+                                allNodes.push({
+                                    id: cd.id,
+                                    type: 'foreach' as const,
+                                    zIndex: 1,
+                                    position: cd.position,
+                                    data: {
+                                        title: cd.title,
+                                        children: cd.children,
+                                        arrayField: cd.arrayField,
+                                        parent: cd.parentGroup,
+                                        onUngroup: (gid: string) => ungroupById(gid),
+                                        onRename: (gid: string, title: string) => renameGroup(gid, title),
+                                        onConfigChange: (param: string, value: string) => setForeachField(cd.id, param, value),
+                                    },
+                                });
                             }
                             setNodes(allNodes);
                             setEdges(allEdges);

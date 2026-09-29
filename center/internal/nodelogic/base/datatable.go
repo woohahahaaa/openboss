@@ -298,10 +298,9 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 
 // QuerySheet is 筛选数据表：filter every sheet record by one field's value
 // (semicolon-separated multi-select, any-hit keeps the record; empty value
-// keeps all). The output shape is fixed by design: items (each element = the
-// record's snapshot JSON) + count — never user-customizable, unlike the read
-// mode's per-field outputs.
-func QuerySheet(sheetName, sheetID, field, values string) map[string]any {
+// keeps all). The output is the array of matched record snapshots itself —
+// arrays flow as arrays, never wrapped in an items/count map.
+func QuerySheet(field, values string) []any {
 	sh := Sheet()
 	var arr []any
 	wanted := splitSemi(values)
@@ -330,15 +329,7 @@ func QuerySheet(sheetName, sheetID, field, values string) map[string]any {
 	if arr == nil {
 		arr = []any{}
 	}
-	return map[string]any{
-		"sheet":        sheetName,
-		"sheetId":      sheetID,
-		"mode":         "filter",
-		"filterField":  field,
-		"filterValues": values,
-		"items":        arr,
-		"count":        len(arr),
-	}
+	return arr
 }
 
 // splitSemi 按分号切分，去空白、丢空项。

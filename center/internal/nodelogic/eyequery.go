@@ -9,19 +9,20 @@ import (
 )
 
 // QueryEye：向 EYE 查询待查会话的存在状态，作为入口2 轮询结果状态机的数据源。
-// 输入永远是一个「会话对象数组」：数组里每个对象用身份三键描述一条会话，
-// 有哪些就查哪些；显式空数组 = 零查询（筛选没命中就是查零个）；只有
+// 输入是一个「会话对象数组」（读取「命中所有」直接输出数组，整包就是数组；
+// 也可从整包 map 的 arrayField 字段取）。数组里每个对象用身份三键描述一条
+// 会话，有哪些就查哪些；显式空数组 = 零查询（筛选没命中就是查零个）；只有
 // 数组字段缺失时才兜底枚举活动表全部会话（画布单独拖本节点时的便利默认）。
 // 查询逐条并发发出（单条超时由 runtime 钩子控制），结果按原顺序汇总。
-// - @in data：上游整包 JSON（可带待查会话对象数组）
+// 输出就是查询结果数组本身：每元素 = {sessionID, agent, host, result, detail}。
+// - @in data：上游整包 JSON 或数组（数组直传；map 时读 arrayField 字段）
 //   - @config arrayField=sessions：包内「待查会话对象数组」字段名（支持点路径）；单个对象/单个 ID 字符串 = 只查那一条，显式空数组 = 零查询，字段缺失 = 查活动表里所有会话
 //   - @config sessionFields=sessionID;agent;host：数组对象内三个身份键的字段名，分号分隔（默认预置，可自定义）
 //
-// 输出 JSON：items / count / 上游原字段
+// 输出数组：每元素 = {sessionID, agent, host, result, detail}
 //
-//	每元素 = {sessionID, agent, host, result, detail}
 //	result ∈ ok | archived | not_found | error
-func QueryEye(data map[string]any, arrayField string, sessionFields string) map[string]any {
+func QueryEye(data any, arrayField string, sessionFields string) []any {
 	if arrayField == "" {
 		arrayField = "sessions"
 	}
@@ -42,14 +43,7 @@ func QueryEye(data map[string]any, arrayField string, sessionFields string) map[
 		}(i)
 	}
 	wg.Wait()
-
-	out := map[string]any{}
-	for k, v := range data {
-		out[k] = v
-	}
-	out["items"] = results
-	out["count"] = len(results)
-	return out
+	return results
 }
 
 // queryTarget is one session to query, resolved to the sheet's identity triple.
@@ -76,16 +70,28 @@ func toArrayItems(v any) []any {
 	}
 }
 
-// queryTargets resolves the query list: the packet's session-object array
-// first (each element read through the configured field names). An explicit
-// EMPTY array means exactly that — query nothing (筛选 found no
-// suspects); only a MISSING key falls back to every session in the activity
-// sheet, so a node dragged onto a bare canvas still has a sensible default.
-// Elements carrying only a session ID get agent/host backfilled from the sheet
-// so the host-aware query can still pin the right eye.
-func queryTargets(data map[string]any, arrayField string, fields []string) []queryTarget {
+// queryTargets resolves the query list: an array packet (读取「命中所有」直接
+// 输出数组) is the list itself; a map packet reads its arrayField (default
+// sessions). An explicit EMPTY array means exactly that — query nothing
+// (筛选 found no suspects); only a MISSING key falls back to every session in
+// the activity sheet, so a node dragged onto a bare canvas still has a
+// sensible default. Elements carrying only a session ID get agent/host
+// backfilled from the sheet so the host-aware query can still pin the right eye.
+func queryTargets(data any, arrayField string, fields []string) []queryTarget {
+	// 数组输入：整包就是待查清单（读取「命中所有」/ 查询 EYE 输出的数组）。
+	if arr, ok := data.([]any); ok {
+		out := resolveTargets(arr, fields)
+		backfillTargets(out)
+		return out
+	}
+	if arr, ok := data.([]string); ok {
+		out := resolveTargets(boxArray(arr), fields)
+		backfillTargets(out)
+		return out
+	}
+	m, _ := data.(map[string]any)
 	var out []queryTarget
-	if v, ok := jsonPath(data, arrayField); ok {
+	if v, ok := jsonPath(m, arrayField); ok {
 		// 显式清单：给多少查多少，空清单 = 零查询（不退化成全表）；
 		// 给单个对象（如 {sessionID,...}）= 只查那一条；给单个 ID 字符串
 		// （如循环支线包里的 sessionID 键）= 也只查那一条。
@@ -99,31 +105,9 @@ func queryTargets(data map[string]any, arrayField string, fields []string) []que
 		case string:
 			out = append(out, queryTarget{sessionID: strings.TrimSpace(x)})
 		default:
-			for _, it := range toArrayItems(v) {
-				switch y := it.(type) {
-				case map[string]any:
-					out = append(out, queryTarget{
-						sessionID: strings.TrimSpace(jsonField(y, fields[0])),
-						agent:     strings.TrimSpace(jsonField(y, fields[1])),
-						host:      strings.TrimSpace(jsonField(y, fields[2])),
-					})
-				case string:
-					out = append(out, queryTarget{sessionID: strings.TrimSpace(y)})
-				}
-			}
+			out = resolveTargets(toArrayItems(v), fields)
 		}
-		for i := range out {
-			if out[i].sessionID != "" && (out[i].agent == "" || out[i].host == "") {
-				if n, ok := sheetNode(out[i].sessionID); ok {
-					if out[i].agent == "" {
-						out[i].agent = n.Agent
-					}
-					if out[i].host == "" {
-						out[i].host = n.HostID
-					}
-				}
-			}
-		}
+		backfillTargets(out)
 		return out
 	}
 	if r := base.ActiveRuntime(); r != nil && r.Sheet != nil {
@@ -133,6 +117,51 @@ func queryTargets(data map[string]any, arrayField string, fields []string) []que
 			}
 			out = append(out, queryTarget{sessionID: n.SessionID, agent: n.Agent, host: n.HostID})
 		}
+	}
+	return out
+}
+
+// resolveTargets 把数组元素解析成查询目标：map 元素按三键字段名取值，纯字符串
+// 元素按会话 ID 处理。
+func resolveTargets(items []any, fields []string) []queryTarget {
+	var out []queryTarget
+	for _, it := range items {
+		switch y := it.(type) {
+		case map[string]any:
+			out = append(out, queryTarget{
+				sessionID: strings.TrimSpace(jsonField(y, fields[0])),
+				agent:     strings.TrimSpace(jsonField(y, fields[1])),
+				host:      strings.TrimSpace(jsonField(y, fields[2])),
+			})
+		case string:
+			out = append(out, queryTarget{sessionID: strings.TrimSpace(y)})
+		}
+	}
+	return out
+}
+
+// backfillTargets 为只带 sessionID 的目标从活动表补齐 agent/host，保证
+// host-aware 查询能锁定正确的 eye。
+func backfillTargets(out []queryTarget) {
+	for i := range out {
+		if out[i].sessionID != "" && (out[i].agent == "" || out[i].host == "") {
+			if n, ok := sheetNode(out[i].sessionID); ok {
+				if out[i].agent == "" {
+					out[i].agent = n.Agent
+				}
+				if out[i].host == "" {
+					out[i].host = n.HostID
+				}
+			}
+		}
+	}
+}
+
+// boxArray 把 []string 装箱成 []any（nil 安全）。
+func boxArray(arr []string) []any {
+	out := make([]any, 0, len(arr))
+	for _, s := range arr {
+		out = append(out, s)
 	}
 	return out
 }

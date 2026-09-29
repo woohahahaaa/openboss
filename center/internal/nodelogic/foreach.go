@@ -4,28 +4,33 @@ import (
 	"strings"
 )
 
-// Foreach：通用数组遍历节点——把上游数据包里的任一数组字段拆成逐项数据包。
-// 不限于 childSessionIDs：任何数组（或分号串）字段都能遍历；字段名手工输入。
-// - @in data：上游整包 JSON（须含要遍历的数组字段）
+// Foreach：通用数组遍历节点——把上游数据直接当作数组逐项分发（数组直传；
+// 也可从整包 map 的 arrayField 字段取数组）。输出就是数组本身，由引擎按
+// out:items 逐元素投递、out:all 整体透传。
+// - @in data：上游整包 JSON 或数组（数组直传；map 时读 arrayField 字段）
 // - @config arrayField=childSessionIDs：要遍历的数组字段名（支持点路径取嵌套数组；分号串自动切分）
 //
 // - @out items：数组每个元素发一包（{item, index, 上游原字段...}），下游链每项执行一次
-// - @out all：上游整包直接透传（含数组），供循环外路径使用
+// - @out all：整个数组透传，供循环外路径使用
 //
-// 输出 JSON：items / count / 上游原字段
-func Foreach(data map[string]any, arrayField string) map[string]any {
+// 输出数组：数组本身（引擎按 out:items 逐元素拆包）
+func Foreach(data any, arrayField string) []any {
+	// 数组输入：整包就是数组，直接遍历。
+	if arr, ok := data.([]any); ok {
+		return arr
+	}
+	if arr, ok := data.([]string); ok {
+		out := make([]any, 0, len(arr))
+		for _, s := range arr {
+			out = append(out, s)
+		}
+		return out
+	}
+	m, _ := data.(map[string]any)
 	if arrayField == "" {
 		arrayField = "childSessionIDs"
 	}
-	items := fieldItems(data, arrayField)
-	out := map[string]any{}
-	for k, v := range data {
-		out[k] = v
-	}
-	out["itemField"] = arrayField
-	out["items"] = items
-	out["count"] = len(items)
-	return out
+	return fieldItems(m, arrayField)
 }
 
 // fieldItems 从数据包取数组字段（支持点路径取嵌套数组）：[]any / []string

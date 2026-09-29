@@ -106,10 +106,10 @@ func sheetRecordHost(data map[string]any, record map[string]any) string {
 	return jsonField(record, "host")
 }
 
-// sessionSheetQueryAll：「读取（outputMode=all）」分支——按字段值筛出全部命中记录，输出
-// 形状固定（items + count，不可自定义）。filterValues 优先取外接输入口（in:filterValues，连
-// 常量节点，分号多选），口上没有再用节点配置值；两者皆空 = 筛出全部记录。
-func sessionSheetQueryAll(externalValue string, filterField string, filterValues string) map[string]any {
+// sessionSheetQueryAll：「读取（outputMode=all）」分支——按字段值筛出全部命中记录，
+// 输出就是记录快照数组本身（形状固定，不可自定义）。filterValues 优先取外接输入口
+// （in:filterValues，连常量节点，分号多选），口上没有再用节点配置值；两者皆空 = 筛出全部记录。
+func sessionSheetQueryAll(externalValue string, filterField string, filterValues string) []any {
 	if strings.TrimSpace(filterField) == "" {
 		filterField = "State"
 	}
@@ -117,7 +117,7 @@ func sessionSheetQueryAll(externalValue string, filterField string, filterValues
 	if v == "" {
 		v = filterValues
 	}
-	return base.QuerySheet("SessionSheet", "sheet.session_activity", filterField, v)
+	return base.QuerySheet(filterField, v)
 }
 
 // splitList 按分号切分，去空白、丢空项。

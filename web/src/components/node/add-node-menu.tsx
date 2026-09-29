@@ -12,6 +12,7 @@ function AddNodeMenu({
     grouped,
     scanning,
     onAdd,
+    onAddForeach,
     onDefault,
     onAddPort,
     hasDefault,
@@ -22,6 +23,7 @@ function AddNodeMenu({
     grouped: [string, FunctionNode[]][];
     scanning: boolean;
     onAdd: (n: FunctionNode) => void;
+    onAddForeach: () => void;
     onDefault: () => void;
     onAddPort: (dir: 'in' | 'out') => void;
     hasDefault: boolean;
@@ -52,6 +54,20 @@ function AddNodeMenu({
             >
                 <div className="border-b border-border px-3 py-2 text-xs text-muted-foreground">
                     {scanning ? '自动扫描中…' : total > 0 ? `扫描到 ${total} 个节点` : '未解析出函数'}
+                </div>
+                <div className="border-b border-border p-1.5">
+                    <div className="px-2 py-1 text-[10px] text-muted-foreground">可执行容器（数组进，内部逐条跑）</div>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            onAddForeach();
+                            onClose();
+                        }}
+                        className="flex min-h-8 w-full items-center rounded-sm border border-dashed border-sky-500/50 px-2 text-sm transition-colors hover:bg-sky-500/10"
+                        title="新增 Foreach 容器：双击进入，往里放逐条执行的节点"
+                    >
+                        Foreach 容器
+                    </button>
                 </div>
                 {inGroup && (
                     <div className="border-b border-border p-1.5">

@@ -14,7 +14,9 @@ import (
 var NodeRunner base.NodeRunner = runNode
 
 // runNode 按节点名分发执行；values 来自画布配置，aux 是辅助输入口收到的包。
-func runNode(ctx base.NodeContext) (map[string]any, error) {
+// 输出可以是整包 map（大多数节点），也可以是数组（读取「命中所有」/ 查询
+// EYE / Foreach：数组直接作为数据流内容）。
+func runNode(ctx base.NodeContext) (any, error) {
 	values := ctx.Values
 	switch ctx.Name {
 	case "EyeEvent", "Timer":
@@ -23,41 +25,49 @@ func runNode(ctx base.NodeContext) (map[string]any, error) {
 	case "Constant":
 		return Constant(values["value"]), nil
 	case "Condition":
-		return Condition(ctx.Packet, injectCondValues(values["rules"], condExternal(ctx.Aux, ctx.ID))), nil
+		return Condition(packetMap(ctx), injectCondValues(values["rules"], condExternal(ctx.Aux, ctx.ID))), nil
 	case "Session Sheet":
-		// 读取的「命中所有」输出模式：筛出全部命中记录，输出固定数组。
+		// 读取的「命中所有」输出模式：筛出全部命中记录，输出就是数组本身。
 		if values["op"] == "read" && values["outputMode"] == "all" {
 			return sessionSheetQueryAll(auxStr(ctx.Aux, ctx.ID, "filterValues"), values["filterField"], values["filterValues"]), nil
 		}
-		return SessionSheet(ctx.Packet, values["matchFields"], values["op"], values["writeFields"], values["newValues"]), nil
+		return SessionSheet(packetMap(ctx), values["matchFields"], values["op"], values["writeFields"], values["newValues"]), nil
 	case "Extract":
-		return Extract(ctx.Packet, values["field"], values["defaultValue"]), nil
+		return Extract(packetMap(ctx), values["field"], values["defaultValue"]), nil
 	case "Foreach":
 		return Foreach(ctx.Packet, values["arrayField"]), nil
 	case "BossQuiet":
-		return bossTool("boss_quiet", ctx.Packet), nil
+		return bossTool("boss_quiet", packetMap(ctx)), nil
 	case "BossProgress":
-		return bossTool("boss_progress", ctx.Packet), nil
+		return bossTool("boss_progress", packetMap(ctx)), nil
 	case "SendAbort":
-		return SendAbort(ctx.Packet), nil
+		return SendAbort(packetMap(ctx)), nil
 	case "BossTool", "BossStop":
 		// 旧画布兼容：迁移前的 BossTool（全类型）与 BossStop（只停止）节点按
 		// 上游 eventType 自行认领；新画布已拆成 BossQuiet / BossProgress +
 		// 「Session Sheet + SendAbort」的结束会话组合（见 app 的 boss 节点迁移）。
-		return bossTool(jsonField(ctx.Packet, "eventType"), ctx.Packet), nil
+		return bossTool(jsonField(packetMap(ctx), "eventType"), packetMap(ctx)), nil
 	case "ChildCheck":
-		return ChildCheck(ctx.Packet, auxStr(ctx.Aux, ctx.ID, "states"), values["field"]), nil
+		return ChildCheck(packetMap(ctx), auxStr(ctx.Aux, ctx.ID, "states"), values["field"]), nil
 	case "QueryEye":
 		return QueryEye(ctx.Packet, values["arrayField"], values["sessionFields"]), nil
 	case "Delay":
-		return Delay(ctx.Packet, values["delaySeconds"]), nil
+		return Delay(packetMap(ctx), values["delaySeconds"]), nil
 	case "Loop":
-		return Loop(ctx.Packet, values["maxLoops"], values["breakCondition"]), nil
+		return Loop(packetMap(ctx), values["maxLoops"], values["breakCondition"]), nil
 	case "SendReminder":
-		return SendReminder(ctx.Packet, values["remindSource"], values["remindText"]), nil
+		return SendReminder(packetMap(ctx), values["remindSource"], values["remindText"]), nil
 	default:
 		return nil, fmt.Errorf("画布中的节点 %s 尚无引擎实现", ctx.Name)
 	}
+}
+
+// packetMap 取上游数据包为 map 形态。数据包是数组（数组直传节点的输出）时
+// 返回空 map——map 类节点按"没有字段"处理（条件走 other、写表跳过），数组
+// 只能被 Foreach 容器 / 查询 EYE / Foreach 节点这类数组消费者消费。
+func packetMap(ctx base.NodeContext) map[string]any {
+	m, _ := ctx.Packet.(map[string]any)
+	return m
 }
 
 // auxStr 读取节点外接输入口（in:<名>）收到的常量值（Constant 节点输出的 value 键）；
