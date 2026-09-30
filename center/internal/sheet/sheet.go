@@ -77,6 +77,12 @@ type Node struct {
 	// ChildSessionID lists the direct child session IDs, semicolon-separated;
 	// empty for a leaf session. Derived: recomputed at serialisation time.
 	ChildSessionID string `json:"childSessionID" group:"基础信息" desc:"子会话 ID（多个用分号分隔，树的平铺索引）" kind:"children"`
+	// ParentSessionID is the direct parent session ID as reported by the
+	// host (the upward link). It is the primary hierarchy input: Center
+	// attaches this node under ParentSessionID. Empty for root sessions or
+	// hosts that cannot report a parent. When both this upward link and a
+	// parent's downward ChildSessionID claim an edge, UpdatedAt arbitrates.
+	ParentSessionID string `json:"parentSessionID" group:"基础信息" desc:"父会话 ID（EYE 直接上报的向上关系）" kind:"text"`
 	// State is Center's authoritative lifecycle state.
 	State string `json:"state" group:"生命周期" desc:"生命周期状态（working/stopped/sick/deleted/archived 等）" kind:"state"`
 	// StateColor is the display color of the state dot. It is the single
@@ -145,6 +151,13 @@ type Node struct {
 	// the current not_found streak (0 when streak is empty). Combined with
 	// NotFoundStreak to require both count AND elapsed time before deletion.
 	NotFoundStreakAt int64 `json:"notFoundStreakAt" group:"center主动轮查询 eye" desc:"连续找不到计数的起始时刻" kind:"epoch"`
+	// UpdatedAt is the unix-seconds timestamp of the host's most recent update
+	// to this session's own record (e.g. opencode session.time.updated),
+	// reported by the EYE. It is the arbitration key for hierarchy conflicts:
+	// when an upward claim (this node's ParentSessionID) and a downward claim
+	// (a parent's ChildSessionID) disagree, the claim carrying the newer
+	// UpdatedAt wins.
+	UpdatedAt int64 `json:"updatedAt" group:"基础信息" desc:"主机最近更新该会话数据的时刻（层级冲突时新者为准）" kind:"epoch"`
 	// Parent is the owning node; nil for roots. Transient, never serialised.
 	Parent *Node `json:"-"`
 	// Children are the sub-sessions spawned by this session. In-memory tree
@@ -733,6 +746,61 @@ func removeChild(list []*Node, target *Node) []*Node {
 	return out
 }
 
+// SetHierarchy records a session's host-reported hierarchy facts: the direct
+// parent session ID (upward link) and the host's own record-update timestamp.
+// updatedAt is monotonic per the host, so a stale claim (older than the one
+// already stored) is ignored. When parentID is non-empty and its node is
+// known (or creatable), the node is (re)attached under it with a cycle guard.
+func (s *Sheet) SetHierarchy(id, parentID string, updatedAt int64) {
+	if id == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok || n == nil {
+		return
+	}
+	if updatedAt > 0 {
+		if n.UpdatedAt > updatedAt {
+			// Stale claim: the host already reported a newer record update.
+			return
+		}
+		n.UpdatedAt = updatedAt
+	}
+	parentID = strings.TrimSpace(parentID)
+	if parentID == "" || parentID == id {
+		return
+	}
+	n.ParentSessionID = parentID
+	parent, ok := s.index[parentID]
+	if !ok || parent == nil {
+		// The parent has not reported yet: materialize a placeholder root so
+		// the edge survives, and let the parent's own first report fill it.
+		parent = s.ensureLocked(parentID, nil, s.nowFn())
+	}
+	s.applyHierarchyLocked(n, parent)
+}
+
+// applyHierarchyLocked moves n under parent unless that would create a cycle.
+// Caller holds s.mu.
+func (s *Sheet) applyHierarchyLocked(n, parent *Node) {
+	if n == nil || parent == nil || n == parent {
+		return
+	}
+	for cur := parent; cur != nil; cur = cur.Parent {
+		if cur == n {
+			return // would create a cycle
+		}
+	}
+	if n.Parent == parent {
+		return
+	}
+	s.detachLocked(n)
+	n.Parent = parent
+	parent.Children = append(parent.Children, n)
+}
+
 // MarkPollResult records authoritative poll results. A not_found / no-session
 // poll never alone deletes the session — both the consecutive-miss count
 // (NotFoundStreak) AND the wall-clock span of the streak (NotFoundStreakAt)
@@ -840,6 +908,13 @@ func (s *Sheet) UpdateProject(id, project string) {
 	if n, ok := s.index[id]; ok {
 		n.Project = project
 	}
+}
+
+// UpdateHierarchy records the host-reported parent link and record-update time
+// for a session (a thin wrapper over SetHierarchy, exposed on the narrow view
+// the poller depends on).
+func (s *Sheet) UpdateHierarchy(id, parentID string, updatedAt int64) {
+	s.SetHierarchy(id, parentID, updatedAt)
 }
 
 // UpdateProgress stores the agent's latest boss_progress report on the
@@ -1378,11 +1453,41 @@ func deriveStateFromFlags(n *Node) string {
 }
 
 // attachChildrenLocked rebuilds the in-memory parent/child pointer tree from
-// each node's childSessionID and stamps the root list. Caller holds s.mu.
+// the stored hierarchy inputs and stamps the root list. The upward link
+// (ParentSessionID) and the downward link (a parent's ChildSessionID) are both
+// candidate edges; UpdatedAt arbitrates a conflict — the claim with the newer
+// stamp wins, ties go to the upward (self) claim. Cycles are dropped. Caller
+// holds s.mu.
 func (s *Sheet) attachChildrenLocked(nodes []*Node) {
-	referenced := make(map[string]bool, len(nodes))
+	type claim struct {
+		parent *Node
+		stamp  int64
+		upward bool
+	}
+	chosen := make(map[string]claim, len(nodes))
+	consider := func(child, parent *Node, stamp int64, upward bool) {
+		if child == nil || parent == nil || child == parent || child.SessionID == "" {
+			return
+		}
+		if cur, ok := chosen[child.SessionID]; ok {
+			if cur.stamp > stamp || (cur.stamp == stamp && cur.upward) {
+				return
+			}
+		}
+		chosen[child.SessionID] = claim{parent: parent, stamp: stamp, upward: upward}
+	}
+	// Pass 1: upward claims (each node naming its own parent).
 	for _, n := range nodes {
-		if n == nil {
+		if n == nil || n.SessionID == "" {
+			continue
+		}
+		if p := strings.TrimSpace(n.ParentSessionID); p != "" && p != n.SessionID {
+			consider(n, s.index[p], n.UpdatedAt, true)
+		}
+	}
+	// Pass 2: downward claims (a parent listing its children).
+	for _, n := range nodes {
+		if n == nil || n.SessionID == "" {
 			continue
 		}
 		for _, cid := range strings.Split(n.ChildSessionID, ";") {
@@ -1390,13 +1495,23 @@ func (s *Sheet) attachChildrenLocked(nodes []*Node) {
 			if cid == "" || cid == n.SessionID {
 				continue
 			}
-			child := s.index[cid]
-			if child == nil || child.Parent != nil {
-				continue
-			}
-			referenced[cid] = true
-			child.Parent = n
-			n.Children = append(n.Children, child)
+			consider(s.index[cid], n, n.UpdatedAt, false)
+		}
+	}
+	referenced := make(map[string]bool, len(chosen))
+	for _, n := range nodes {
+		if n == nil || n.SessionID == "" {
+			continue
+		}
+		cl, ok := chosen[n.SessionID]
+		if !ok {
+			continue
+		}
+		if s.attachChildLocked(cl.parent, n) {
+			referenced[n.SessionID] = true
+			// Keep the stored upward link consistent with the effective
+			// (winning) parent so a reader sees one coherent hierarchy.
+			n.ParentSessionID = cl.parent.SessionID
 		}
 	}
 	for _, n := range nodes {
@@ -1404,6 +1519,22 @@ func (s *Sheet) attachChildrenLocked(nodes []*Node) {
 			s.roots = append(s.roots, n)
 		}
 	}
+}
+
+// attachChildLocked links child under parent unless that would create a cycle.
+// Caller holds s.mu.
+func (s *Sheet) attachChildLocked(parent, child *Node) bool {
+	if parent == nil || child == nil || parent == child {
+		return false
+	}
+	for cur := parent; cur != nil; cur = cur.Parent {
+		if cur == child {
+			return false
+		}
+	}
+	child.Parent = parent
+	parent.Children = append(parent.Children, child)
+	return true
 }
 
 // RemoveAll evicts every node from the sheet.

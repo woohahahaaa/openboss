@@ -2262,6 +2262,14 @@ func observeActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sess
 	// hostID/agentID/sessionID always has a record to find; existing nodes
 	// are left exactly as they are.
 	sh.EnsureNodeForHost(agent, hostID, p.SessionID, ancestors)
+	// Record the host-reported hierarchy facts: the direct parent (prefer the
+	// explicit parentID, fall back to the last ancestor) and the host's own
+	// record-update time, which arbitrates parent/child conflicts.
+	parentID := strings.TrimSpace(p.ParentID)
+	if parentID == "" && len(ancestors) > 0 {
+		parentID = strings.TrimSpace(ancestors[len(ancestors)-1])
+	}
+	sh.SetHierarchy(p.SessionID, parentID, p.UpdatedAt)
 	action := activitylog.ActionAgentOutputText
 	detail := "Agent 输出文字"
 	if p.User {

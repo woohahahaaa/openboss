@@ -319,6 +319,8 @@ type UnregisterDetail struct {
 type ActiveTextDetail struct {
 	Model     string `json:"model,omitempty"`
 	Directory string `json:"directory,omitempty"`
+	ParentID  string `json:"parentID,omitempty"`
+	UpdatedAt int64  `json:"updatedAt,omitempty"`
 }
 
 // ActiveToolDetail is the `agent_tool_call` event detail.
@@ -326,6 +328,8 @@ type ActiveToolDetail struct {
 	ToolName  string `json:"toolName,omitempty"`
 	Model     string `json:"model,omitempty"`
 	Directory string `json:"directory,omitempty"`
+	ParentID  string `json:"parentID,omitempty"`
+	UpdatedAt int64  `json:"updatedAt,omitempty"`
 }
 
 // UserTextInputDetail is the `user_text_input` event detail.
@@ -333,6 +337,8 @@ type UserTextInputDetail struct {
 	Model     string   `json:"model,omitempty"`
 	Directory string   `json:"directory,omitempty"`
 	Ancestors []string `json:"ancestors,omitempty"`
+	ParentID  string   `json:"parentID,omitempty"`
+	UpdatedAt int64    `json:"updatedAt,omitempty"`
 }
 
 // CommandDetail is the `user_command` event detail.
@@ -342,6 +348,8 @@ type CommandDetail struct {
 	// Directory of the session the command targets.
 	Directory string   `json:"directory,omitempty"`
 	Ancestors []string `json:"ancestors,omitempty"`
+	ParentID  string   `json:"parentID,omitempty"`
+	UpdatedAt int64    `json:"updatedAt,omitempty"`
 }
 
 // ArgsList decodes both "a" (single scalar) and ["a","b"] (array) so hosts
@@ -548,6 +556,10 @@ type ActivePayload struct {
 	SessionID   string   `json:"sessionID"`
 	ParentID    string   `json:"parentID,omitempty"`
 	Ancestors   []string `json:"ancestors,omitempty"`
+	// UpdatedAt is the host's own record-update time (unix seconds) for this
+	// session, carried so Center can stamp the sheet row and arbitrate
+	// hierarchy conflicts. 0 when the host does not report it.
+	UpdatedAt   int64    `json:"updatedAt,omitempty"`
 	SessionName string   `json:"sessionName,omitempty"`
 	Directory   string   `json:"directory,omitempty"`
 	// User is true when the activity is a genuine new user message, which is
@@ -630,6 +642,9 @@ type OCSession struct {
 	ParentID  string `json:"parentID,omitempty"`
 	Archived  *int64 `json:"archived,omitempty"`
 	Model     string `json:"model,omitempty"`
+	// UpdatedAt is the host's record-update time (unix seconds) for this
+	// session, when the host reports one.
+	UpdatedAt int64 `json:"updatedAt,omitempty"`
 	// Project is the session's owning project identity as reported by the
 	// eye. The concept's name differs per agent (opencode "project",
 	// workbuddy "空间"/project, openclaw workspace) but the value is the

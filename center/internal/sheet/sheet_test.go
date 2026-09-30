@@ -1410,3 +1410,100 @@ func TestRecomputeFrozenDemotesSubsessionWorkingWithNoLiveChild(t *testing.T) {
 			parent.State, StateWorking)
 	}
 }
+
+// TestSetHierarchyAttachesParentAndArbitratesByUpdatedAt covers the upward
+// hierarchy input: it attaches the child, records UpdatedAt, ignores a stale
+// claim and lets a newer one win.
+func TestSetHierarchyAttachesParentAndArbitratesByUpdatedAt(t *testing.T) {
+	s := New(5, nil)
+	s.SetNowFn(func() int64 { return 9000 })
+	s.UpsertActive("child", nil, 1000)
+	s.UpsertActive("p1", nil, 1000)
+	s.UpsertActive("p2", nil, 1000)
+
+	s.SetHierarchy("child", "p1", 2000)
+	child, _ := s.Find("child")
+	if child.ParentSessionID != "p1" || child.Parent == nil || child.Parent.SessionID != "p1" {
+		t.Fatalf("child not attached to p1: %+v", child)
+	}
+	if child.UpdatedAt != 2000 {
+		t.Fatalf("UpdatedAt = %d, want 2000", child.UpdatedAt)
+	}
+	// A stale claim (older UpdatedAt) must not re-parent.
+	s.SetHierarchy("child", "p2", 1500)
+	if child.Parent == nil || child.Parent.SessionID != "p1" {
+		t.Fatalf("stale claim re-parented child: %+v", child.Parent)
+	}
+	// A newer claim wins.
+	s.SetHierarchy("child", "p2", 3000)
+	if child.Parent == nil || child.Parent.SessionID != "p2" {
+		t.Fatalf("newer claim did not re-parent: %+v", child.Parent)
+	}
+	if child.UpdatedAt != 3000 {
+		t.Fatalf("UpdatedAt = %d, want 3000", child.UpdatedAt)
+	}
+	// Parent materialized on demand when the parent has not reported yet.
+	s.UpsertActive("orphan", nil, 1000)
+	s.SetHierarchy("orphan", "ghost", 100)
+	ghost, ok := s.Find("ghost")
+	if !ok {
+		t.Fatal("ghost parent not materialized")
+	}
+	orphan, _ := s.Find("orphan")
+	if orphan.Parent != ghost {
+		t.Fatalf("orphan not attached to materialized parent")
+	}
+}
+
+// TestSetHierarchyGuardsCycles ensures a parent/child claim pair that would
+// form a cycle is refused.
+func TestSetHierarchyGuardsCycles(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
+	s.UpsertActive("b", nil, 1000)
+	s.SetHierarchy("b", "a", 2000)
+	s.SetHierarchy("a", "b", 3000) // would close a cycle
+	a, _ := s.Find("a")
+	steps := 0
+	for cur := a; cur != nil; cur = cur.Parent {
+		steps++
+		if steps > 5 {
+			t.Fatal("cycle detected via Parent pointers")
+		}
+	}
+}
+
+// TestSaveLoadPersistsParentSessionID asserts the upward link and its
+// UpdatedAt survive a save/load round trip and rebuild the pointer tree.
+func TestSaveLoadPersistsParentSessionID(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/sheet.json"
+	s := New(5, nil)
+	s.SetNowFn(func() int64 { return 9000 })
+	s.UpsertActive("parent", nil, 1000)
+	s.UpsertActive("child", nil, 1000)
+	s.SetHierarchy("child", "parent", 7777)
+	if err := s.Save(path); err != nil {
+		t.Fatal(err)
+	}
+
+	s2 := New(5, nil)
+	if err := s2.LoadInto(path); err != nil {
+		t.Fatal(err)
+	}
+	child, ok := s2.Find("child")
+	if !ok {
+		t.Fatal("child missing after load")
+	}
+	if child.Parent == nil || child.Parent.SessionID != "parent" {
+		t.Fatalf("child parent not rebuilt from parentSessionID: %+v", child.Parent)
+	}
+	if child.ParentSessionID != "parent" || child.UpdatedAt != 7777 {
+		t.Fatalf("hierarchy inputs not restored: parentSessionID=%q updatedAt=%d",
+			child.ParentSessionID, child.UpdatedAt)
+	}
+	parent, _ := s2.Find("parent")
+	if parent.ChildSessionID != "child" {
+		t.Fatalf("parent childSessionID = %q, want child", parent.ChildSessionID)
+	}
+}

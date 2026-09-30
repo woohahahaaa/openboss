@@ -45,6 +45,10 @@ export interface SheetNode {
     progressPaused?: boolean;
     /** 直接子会话 ID，分号分隔。平铺快照的树索引：有它(re)建父子关系。 */
     childSessionID?: string;
+    /** 直接父会话 ID，由 EYE 直接上报的向上关系（可空）。 */
+    parentSessionID?: string;
+    /** 主机最近更新该会话数据的时刻（unix s），层级冲突时新者为准。 */
+    updatedAt?: number;
 }
 
 export interface ProcessSummary {

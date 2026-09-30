@@ -327,6 +327,7 @@ function makeEventHook(deps) {
     directory
   });
   const chainCache = new Map;
+  const selfMetaCache = new Map;
   const stopSourceBySession = new Map;
   const sessionNameCache = new Map;
   const sessionModelCache = new Map;
@@ -390,6 +391,13 @@ function makeEventHook(deps) {
       const action = await eventActionFor(event, getSession, chainCache, toolNameByCall);
       if (action === undefined)
         return;
+      if (action.kind === "active" || action.kind === "command") {
+        const meta = await resolveSelfMeta(action.payload.sessionID, getSession, selfMetaCache);
+        if (meta.parentID !== undefined)
+          action.payload.parentID = meta.parentID;
+        if (meta.updatedAt !== undefined)
+          action.payload.updatedAt = meta.updatedAt;
+      }
       const payload = withDir(action.payload);
       if (reminderEvent) {
         if (reminderTracker !== undefined && isUserMessage(rawEvent)) {
@@ -461,6 +469,27 @@ function makeEventHook(deps) {
       const sent = send(env);
     } catch (err) {}
   };
+}
+async function resolveSelfMeta(startID, getSession, cache) {
+  if (getSession === undefined)
+    return {};
+  const cached = cache.get(startID);
+  if (cached !== undefined)
+    return cached;
+  let meta = {};
+  try {
+    const sess = await getSession(startID);
+    if (sess !== undefined) {
+      if (typeof sess.parentID === "string" && sess.parentID !== "")
+        meta.parentID = sess.parentID;
+      if (typeof sess.updatedAt === "number")
+        meta.updatedAt = sess.updatedAt;
+    }
+  } catch {
+    meta = {};
+  }
+  cache.set(startID, meta);
+  return meta;
 }
 async function resolveAncestors(startID, getSession, cache) {
   if (getSession === undefined)
@@ -825,7 +854,9 @@ function toEnvelope(action, payload, sessionName) {
             detail: {
               ...p.model !== undefined ? { model: p.model } : {},
               ...p.directory !== undefined ? { directory: p.directory } : {},
-              ...p.ancestors !== undefined ? { ancestors: p.ancestors } : {}
+              ...p.ancestors !== undefined ? { ancestors: p.ancestors } : {},
+              ...p.parentID !== undefined ? { parentID: p.parentID } : {},
+              ...p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}
             }
           }
         };
@@ -838,7 +869,9 @@ function toEnvelope(action, payload, sessionName) {
             detail: {
               ...p.toolName !== undefined ? { toolName: p.toolName } : {},
               ...p.model !== undefined ? { model: p.model } : {},
-              ...p.directory !== undefined ? { directory: p.directory } : {}
+              ...p.directory !== undefined ? { directory: p.directory } : {},
+              ...p.parentID !== undefined ? { parentID: p.parentID } : {},
+              ...p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}
             }
           }
         };
@@ -849,7 +882,9 @@ function toEnvelope(action, payload, sessionName) {
           type: EVENT.AgentTextOutput,
           detail: {
             ...p.model !== undefined ? { model: p.model } : {},
-            ...p.directory !== undefined ? { directory: p.directory } : {}
+            ...p.directory !== undefined ? { directory: p.directory } : {},
+            ...p.parentID !== undefined ? { parentID: p.parentID } : {},
+            ...p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}
           }
         }
       };
@@ -904,7 +939,9 @@ function toEnvelope(action, payload, sessionName) {
             command: p.command,
             ...p.args !== undefined ? { args: p.args } : {},
             ...p.directory !== undefined ? { directory: p.directory } : {},
-            ...p.ancestors !== undefined ? { ancestors: p.ancestors } : {}
+            ...p.ancestors !== undefined ? { ancestors: p.ancestors } : {},
+            ...p.parentID !== undefined ? { parentID: p.parentID } : {},
+            ...p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}
           }
         }
       };
@@ -983,11 +1020,13 @@ function asRecord2(v) {
 }
 function toOCSession(s) {
   const obj = asRecord2(s) ?? {};
+  const time = asRecord2(obj.time);
   return {
     id: String(obj.id ?? obj.sessionID ?? ""),
     title: typeof obj.title === "string" ? obj.title : undefined,
     parentID: typeof obj.parentID === "string" ? obj.parentID : undefined,
-    archived: typeof obj.time === "object" && obj.time !== null && "archived" in obj.time ? obj.time.archived : undefined,
+    archived: time !== undefined && "archived" in time ? time.archived : undefined,
+    updatedAt: typeof time?.updated === "number" ? time.updated : undefined,
     model: sessionModel(obj.model)
   };
 }
@@ -2848,7 +2887,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.20";
+var EYE_VERSION = "0.2.21";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

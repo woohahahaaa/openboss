@@ -223,14 +223,16 @@ function unwrap(result: unknown): unknown {
  *  `{ providerID, id }`; V1 uses `id`/`model` (string). */
 function toOCSession(s: unknown): OCSession {
   const obj = asRecord(s) ?? {};
+  const time = asRecord(obj.time);
   return {
     id: String(obj.id ?? obj.sessionID ?? ""),
     title: typeof obj.title === "string" ? obj.title : undefined,
     parentID: typeof obj.parentID === "string" ? obj.parentID : undefined,
     archived:
-      typeof obj.time === "object" && obj.time !== null && "archived" in (obj.time as Record<string, unknown>)
-        ? ((obj.time as Record<string, unknown>).archived as number)
+      time !== undefined && "archived" in time
+        ? (time.archived as number)
         : undefined,
+    updatedAt: typeof time?.updated === "number" ? time.updated : undefined,
     model: sessionModel(obj.model),
   };
 }

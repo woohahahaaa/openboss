@@ -23,7 +23,11 @@ const userMsgWithModel = (
   },
 });
 
-function harness(getSession?: (id: string) => Promise<{ title?: string; model?: string } | undefined>) {
+function harness(
+  getSession?: (
+    id: string,
+  ) => Promise<{ title?: string; model?: string; parentID?: string; updatedAt?: number } | undefined>,
+) {
   const sent: UnifiedEnvelopeInput[] = [];
   const hook = makeEventHook({
     send: (env) => {
@@ -387,4 +391,61 @@ test("V2 reminder echo (exact text) is swallowed, genuine input is not", async (
   await fire(inbox(text));
   await fire(inbox(text));
   expect(ofEvent(sent, EVENT.UserTextInput).length).toBe(2);
+});
+
+test("active frames carry the host parent ID and record-update time", async () => {
+  const { sent, fire } = harness(async (id) =>
+    id === "C" ? { title: "子会话", parentID: "P", updatedAt: 1700000000 } : undefined,
+  );
+  await fire(userMsg("C"));
+  const actives = ofEvent(sent, EVENT.UserTextInput);
+  expect(actives.length).toBe(1);
+  expect(actives[0]?.event.detail.parentID).toBe("P");
+  expect(actives[0]?.event.detail.updatedAt).toBe(1700000000);
+  // The ancestor chain resolves through the same host lookup.
+  expect(actives[0]?.event.detail.ancestors).toEqual(["P"]);
+});
+
+test("tool and text frames also carry parentID and updatedAt", async () => {
+  const { sent, fire } = harness(async () => ({ title: "T", parentID: "P", updatedAt: 42 }));
+  await fire({
+    type: "message.part.updated",
+    properties: {
+      part: {
+        sessionID: "C",
+        messageID: "m1",
+        type: "tool",
+        tool: "bash",
+        state: { status: "completed" },
+      },
+    },
+  });
+  await fire({
+    type: "message.part.updated",
+    properties: {
+      part: {
+        sessionID: "C",
+        messageID: "m2",
+        role: "assistant",
+        type: "text",
+        text: "done",
+        synthetic: false,
+        state: { status: "completed" },
+      },
+    },
+  });
+  const tools = ofEvent(sent, EVENT.AgentToolCall);
+  const texts = ofEvent(sent, EVENT.AgentTextOutput);
+  expect(tools[0]?.event.detail.parentID).toBe("P");
+  expect(tools[0]?.event.detail.updatedAt).toBe(42);
+  expect(texts[0]?.event.detail.parentID).toBe("P");
+  expect(texts[0]?.event.detail.updatedAt).toBe(42);
+});
+
+test("a root session carries updatedAt but no parentID", async () => {
+  const { sent, fire } = harness(async () => ({ title: "T", updatedAt: 7 }));
+  await fire(userMsg("R"));
+  const actives = ofEvent(sent, EVENT.UserTextInput);
+  expect(actives[0]?.event.detail.parentID).toBeUndefined();
+  expect(actives[0]?.event.detail.updatedAt).toBe(7);
 });

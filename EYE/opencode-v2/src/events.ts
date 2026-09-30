@@ -316,6 +316,10 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
   });
   // Per-session cache of resolved parent chains (root → … → immediate parent).
   const chainCache = new Map<string, string[]>();
+  // Per-session cache of the host's own hierarchy facts (immediate parent ID
+  // and record-update time), resolved once per session for the active/command
+  // frames. Bounded like the other per-session caches (personal-machine scale).
+  const selfMetaCache = new Map<string, SessionMeta>();
   // Per-session ID of the message whose text part carried the stop marker.
   // When a later message.updated for that exact message arrives (role=user),
   // it is the stop message itself — it must not revive the stopped session.
@@ -410,6 +414,14 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       const reminderEvent = reminderTracker?.matches(rawEvent) ?? false;
       const action = await eventActionFor(event as RawEvent, getSession, chainCache, toolNameByCall);
       if (action === undefined) return;
+      // Attach the host's own hierarchy facts (immediate parent + record-update
+      // time) to active/command frames so Center can rebuild the session tree
+      // from the upward link and arbitrate conflicts by updatedAt.
+      if (action.kind === "active" || action.kind === "command") {
+        const meta = await resolveSelfMeta(action.payload.sessionID, getSession, selfMetaCache);
+        if (meta.parentID !== undefined) action.payload.parentID = meta.parentID;
+        if (meta.updatedAt !== undefined) action.payload.updatedAt = meta.updatedAt;
+      }
       const payload = withDir(action.payload);
       if (reminderEvent) {
         if (reminderTracker !== undefined && isUserMessage(rawEvent)) {
@@ -528,6 +540,39 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       void err;
     }
   };
+}
+
+/** The host's own hierarchy facts for one session: its immediate parent (the
+ *  upward link) and the host's record-update time, used by Center to rebuild
+ *  the session tree and arbitrate parent/child conflicts. */
+interface SessionMeta {
+  parentID?: string;
+  updatedAt?: number;
+}
+
+/** Resolve (and cache) a session's own parent ID and record-update time via
+ *  one host lookup. A session without a parent caches an empty meta so the
+ *  class of roots costs one lookup total, not one per event. */
+async function resolveSelfMeta(
+  startID: string,
+  getSession: ((id: string) => Promise<OCSession | undefined>) | undefined,
+  cache: Map<string, SessionMeta>,
+): Promise<SessionMeta> {
+  if (getSession === undefined) return {};
+  const cached = cache.get(startID);
+  if (cached !== undefined) return cached;
+  let meta: SessionMeta = {};
+  try {
+    const sess = await getSession(startID);
+    if (sess !== undefined) {
+      if (typeof sess.parentID === "string" && sess.parentID !== "") meta.parentID = sess.parentID;
+      if (typeof sess.updatedAt === "number") meta.updatedAt = sess.updatedAt;
+    }
+  } catch {
+    meta = {};
+  }
+  cache.set(startID, meta);
+  return meta;
 }
 
 /** Walk the parent chain from `startID` up to a session with no parent.
@@ -1004,6 +1049,8 @@ function toEnvelope(
               ...(p.model !== undefined ? { model: p.model } : {}),
               ...(p.directory !== undefined ? { directory: p.directory } : {}),
               ...(p.ancestors !== undefined ? { ancestors: p.ancestors } : {}),
+              ...(p.parentID !== undefined ? { parentID: p.parentID } : {}),
+              ...(p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}),
             },
           },
         };
@@ -1017,6 +1064,8 @@ function toEnvelope(
               ...(p.toolName !== undefined ? { toolName: p.toolName } : {}),
               ...(p.model !== undefined ? { model: p.model } : {}),
               ...(p.directory !== undefined ? { directory: p.directory } : {}),
+              ...(p.parentID !== undefined ? { parentID: p.parentID } : {}),
+              ...(p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}),
             },
           },
         };
@@ -1028,6 +1077,8 @@ function toEnvelope(
           detail: {
             ...(p.model !== undefined ? { model: p.model } : {}),
             ...(p.directory !== undefined ? { directory: p.directory } : {}),
+            ...(p.parentID !== undefined ? { parentID: p.parentID } : {}),
+            ...(p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}),
           },
         },
       };
@@ -1085,6 +1136,8 @@ function toEnvelope(
             ...(p.args !== undefined ? { args: p.args } : {}),
             ...(p.directory !== undefined ? { directory: p.directory } : {}),
             ...(p.ancestors !== undefined ? { ancestors: p.ancestors } : {}),
+            ...(p.parentID !== undefined ? { parentID: p.parentID } : {}),
+            ...(p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}),
           },
         },
       };

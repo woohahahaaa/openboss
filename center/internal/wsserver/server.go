@@ -2379,7 +2379,7 @@ func (s *Server) dispatch(c *conn, env protocol.EventEnvelope) {
 		}
 		var p protocol.UserTextInputDetail
 		if detail.Parse(&p) == nil {
-			active := protocol.ActivePayload{SessionID: env.SessionID, SessionName: env.SessionName, Model: p.Model, Directory: p.Directory, Ancestors: p.Ancestors, User: true}
+			active := protocol.ActivePayload{SessionID: env.SessionID, SessionName: env.SessionName, Model: p.Model, Directory: p.Directory, Ancestors: p.Ancestors, ParentID: p.ParentID, UpdatedAt: p.UpdatedAt, User: true}
 			if s.observe(active.SessionID, c, observedEvent{kind: protocol.EventUserTextInput, active: active}) {
 				s.setDir(active.SessionID, p.Directory)
 				if s.cfg.OnActive != nil {
@@ -2394,7 +2394,7 @@ func (s *Server) dispatch(c *conn, env protocol.EventEnvelope) {
 		}
 		var p protocol.ActiveToolDetail
 		if detail.Parse(&p) == nil {
-			active := protocol.ActivePayload{SessionID: env.SessionID, SessionName: env.SessionName, ToolName: p.ToolName, Model: p.Model, Directory: p.Directory, Tool: true}
+			active := protocol.ActivePayload{SessionID: env.SessionID, SessionName: env.SessionName, ToolName: p.ToolName, Model: p.Model, Directory: p.Directory, ParentID: p.ParentID, UpdatedAt: p.UpdatedAt, Tool: true}
 			if s.observe(active.SessionID, c, observedEvent{kind: protocol.EventAgentToolCall, active: active}) {
 				s.setDir(active.SessionID, p.Directory)
 				if s.cfg.OnActive != nil {
@@ -2409,7 +2409,7 @@ func (s *Server) dispatch(c *conn, env protocol.EventEnvelope) {
 		}
 		var p protocol.ActiveTextDetail
 		if detail.Parse(&p) == nil {
-			active := protocol.ActivePayload{SessionID: env.SessionID, SessionName: env.SessionName, Model: p.Model, Directory: p.Directory}
+			active := protocol.ActivePayload{SessionID: env.SessionID, SessionName: env.SessionName, Model: p.Model, Directory: p.Directory, ParentID: p.ParentID, UpdatedAt: p.UpdatedAt}
 			if s.observe(active.SessionID, c, observedEvent{kind: protocol.EventAgentTextOutput, active: active}) {
 				s.setDir(active.SessionID, p.Directory)
 				if s.cfg.OnActive != nil {

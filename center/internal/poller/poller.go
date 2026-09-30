@@ -83,6 +83,10 @@ type SheetAPI interface {
 	UpdateSessionName(id, name string)
 	// UpdateSessionModel refreshes the session model from a poll result.
 	UpdateSessionModel(id, model string)
+	// UpdateHierarchy records the host-reported parent session ID and the
+	// host's record-update time, used to rebuild the sheet tree and to
+	// arbitrate parent/child conflicts.
+	UpdateHierarchy(id, parentID string, updatedAt int64)
 }
 
 // EyeAPI is the narrow view the Poller needs on the connected eye.
@@ -425,6 +429,9 @@ func (p *Poller) pollOnceHardcoded(ctx context.Context, snapshot []*sheet.Node) 
 		}
 		if r.session.Project != "" {
 			p.sheet.UpdateProject(r.id, r.session.Project)
+		}
+		if r.session.ParentID != "" || r.session.UpdatedAt > 0 {
+			p.sheet.UpdateHierarchy(r.id, r.session.ParentID, r.session.UpdatedAt)
 		}
 		if p.decisions != nil {
 			p.decisions.AppendDecision(agentByID[r.id], r.id, "poll", "ok")

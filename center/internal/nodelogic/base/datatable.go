@@ -221,6 +221,8 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 	}
 	out := map[string]any{
 		"sessionID":          n.SessionID,
+		"parentSessionID":    n.ParentSessionID,
+		"updatedAt":          n.UpdatedAt,
 		"State":              n.State,
 		"StateColor":         n.StateColor,
 		"LastValidAt":        n.LastValidAt,

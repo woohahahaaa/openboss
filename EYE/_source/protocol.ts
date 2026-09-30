@@ -113,6 +113,11 @@ export interface ActivePayload {
   parentID?: string;
   /** Ancestor chain root-first; last element is the immediate parent. */
   ancestors?: string[];
+  /**
+   * Host's own record-update time (unix seconds) for this session. Carried so
+   * Center can stamp the sheet row and arbitrate parent/child conflicts.
+   */
+  updatedAt?: number;
   sessionName?: string;
   directory?: string;
   /** True when the activity is a genuine new user message; only these may revive a stopped session. */
@@ -150,6 +155,8 @@ export interface CommandPayload {
   args?: string;
   ancestors?: string[];
   directory?: string;
+  parentID?: string;
+  updatedAt?: number;
 }
 
 /** Mirror of protocol.go SessionInfoPayload (event.session_info). */
@@ -221,6 +228,12 @@ export interface OCSession {
   parentID?: string;
   archived?: number;
   model?: string;
+  /**
+   * Host's own record-update time (unix seconds), when the host reports one.
+   * Forwarded so Center can stamp the sheet row and arbitrate hierarchy
+   * conflicts.
+   */
+  updatedAt?: number;
   /**
    * The project/workspace the session belongs to, in the agent's own naming
    * (opencode "project", workbuddy "空间"/project, openclaw workspace, …).
