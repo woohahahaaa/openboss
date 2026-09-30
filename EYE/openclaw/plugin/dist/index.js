@@ -208,7 +208,7 @@ function makeEventHook(deps) {
     if (meta === undefined)
       return;
     if (meta.parentID !== undefined && meta.parentID !== "")
-      p.parentID = meta.parentID;
+      p.parentSessionID = meta.parentID;
     if (meta.updatedAt !== undefined)
       p.updatedAt = meta.updatedAt;
   };
@@ -264,9 +264,6 @@ function makeEventHook(deps) {
 function envelopeInputFor(kind, payload) {
   const sessionID = payload.sessionID;
   const directory = payload.directory !== undefined && payload.directory !== "" ? payload.directory : undefined;
-  const ancestorsField = payload.ancestors;
-  const parentID = payload.parentID;
-  const ancestors = ancestorsField !== undefined ? ancestorsField : parentID !== undefined ? [parentID] : undefined;
   switch (kind) {
     case "command": {
       const p = payload;
@@ -278,8 +275,7 @@ function envelopeInputFor(kind, payload) {
             command: p.command,
             ...p.args !== undefined ? { args: p.args } : {},
             ...directory !== undefined ? { directory } : {},
-            ...ancestors !== undefined ? { ancestors } : {},
-            ...p.parentID !== undefined ? { parentID: p.parentID } : {},
+            ...p.parentSessionID !== undefined ? { parentSessionID: p.parentSessionID } : {},
             ...p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}
           }
         }
@@ -302,7 +298,7 @@ function envelopeInputFor(kind, payload) {
       if (p.user === true) {
         return {
           sessionID,
-          event: { type: EVENT.UserTextInput, detail: activeDetail(p, directory, ancestors) }
+          event: { type: EVENT.UserTextInput, detail: activeDetail(p, directory) }
         };
       }
       if (p.tool === true) {
@@ -310,20 +306,19 @@ function envelopeInputFor(kind, payload) {
           sessionID,
           event: {
             type: EVENT.AgentToolCall,
-            detail: { ...activeDetail(p, directory, ancestors), ...p.toolName !== undefined ? { toolName: p.toolName } : {} }
+            detail: { ...activeDetail(p, directory), ...p.toolName !== undefined ? { toolName: p.toolName } : {} }
           }
         };
       }
-      return { sessionID, event: { type: EVENT.AgentTextOutput, detail: activeDetail(p, directory, ancestors) } };
+      return { sessionID, event: { type: EVENT.AgentTextOutput, detail: activeDetail(p, directory) } };
     }
   }
 }
-function activeDetail(p, directory, ancestors) {
+function activeDetail(p, directory) {
   return {
     ...p.model !== undefined ? { model: p.model } : {},
     ...directory !== undefined ? { directory } : {},
-    ...ancestors !== undefined ? { ancestors } : {},
-    ...p.parentID !== undefined ? { parentID: p.parentID } : {},
+    ...p.parentSessionID !== undefined ? { parentSessionID: p.parentSessionID } : {},
     ...p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}
   };
 }
@@ -366,7 +361,7 @@ async function eventActionFor(event, ctx, origin) {
     if (parentKey !== undefined) {
       return {
         kind: "active",
-        payload: { sessionID: childKey, ancestors: [parentKey] }
+        payload: { sessionID: childKey, parentSessionID: parentKey }
       };
     }
     return { kind: "active", payload: { sessionID: childKey } };
@@ -2212,7 +2207,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.10";
+var EYE_VERSION = "0.2.11";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

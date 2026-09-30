@@ -322,7 +322,6 @@ function makeEventHook(deps) {
     ...payload,
     directory
   });
-  const chainCache = new Map;
   const selfMetaCache = new Map;
   const stopSourceBySession = new Map;
   const sessionNameCache = new Map;
@@ -384,13 +383,13 @@ function makeEventHook(deps) {
     try {
       const rawEvent = event;
       const reminderEvent = reminderTracker?.matches(rawEvent) ?? false;
-      const action = await eventActionFor(event, getSession, chainCache, toolNameByCall);
+      const action = eventActionFor(event, toolNameByCall);
       if (action === undefined)
         return;
       if (action.kind === "active" || action.kind === "command") {
         const meta = await resolveSelfMeta(action.payload.sessionID, getSession, selfMetaCache);
         if (meta.parentID !== undefined)
-          action.payload.parentID = meta.parentID;
+          action.payload.parentSessionID = meta.parentID;
         if (meta.updatedAt !== undefined)
           action.payload.updatedAt = meta.updatedAt;
       }
@@ -487,33 +486,6 @@ async function resolveSelfMeta(startID, getSession, cache) {
   cache.set(startID, meta);
   return meta;
 }
-async function resolveAncestors(startID, getSession, cache) {
-  if (getSession === undefined)
-    return [];
-  const cached = cache.get(startID);
-  if (cached !== undefined)
-    return cached;
-  const chain = [];
-  const visited = new Set([startID]);
-  let cursor = startID;
-  while (cursor !== undefined) {
-    const sess = await getSession(cursor);
-    if (sess === undefined)
-      break;
-    const parentID = sess.parentID;
-    if (parentID === undefined || parentID === "" || parentID === cursor)
-      break;
-    if (visited.has(parentID))
-      break;
-    visited.add(parentID);
-    chain.push(parentID);
-    cursor = parentID;
-  }
-  const rootFirst = chain.reverse();
-  if (rootFirst.length > 0)
-    cache.set(startID, rootFirst);
-  return rootFirst;
-}
 function sessionInfoAction(event) {
   const info = asRecord(event.properties?.info) ?? v2Data(event);
   if (info === undefined)
@@ -526,7 +498,7 @@ function sessionInfoAction(event) {
     return;
   return { kind: "sessionInfo", payload: { sessionID, title } };
 }
-async function eventActionFor(event, getSession, chainCache, toolNameByCall) {
+function eventActionFor(event, toolNameByCall) {
   switch (event.type) {
     case "message.updated": {
       const info = asRecord(event.properties?.info);
@@ -538,15 +510,14 @@ async function eventActionFor(event, getSession, chainCache, toolNameByCall) {
       const role = stringOrUndefined(info.role);
       if (role !== "user" && role !== "assistant")
         return;
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
       if (role === "assistant") {
         const err = asRecord(info.error);
         if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
           return { kind: "abort", payload: { sessionID } };
         }
-        return ancestors.length === 0 ? { kind: "active", payload: { sessionID } } : { kind: "active", payload: { sessionID, ancestors } };
+        return { kind: "active", payload: { sessionID } };
       }
-      return ancestors.length === 0 ? { kind: "active", payload: { sessionID, user: true } } : { kind: "active", payload: { sessionID, user: true, ancestors } };
+      return { kind: "active", payload: { sessionID, user: true } };
     }
     case "message.part.updated": {
       const part = asRecord(event.properties?.part);
@@ -560,9 +531,8 @@ async function eventActionFor(event, getSession, chainCache, toolNameByCall) {
         return;
       const toolState = asRecord(part.state);
       if (stringOrUndefined(part.tool) !== undefined && stringOrUndefined(toolState?.status) === "completed") {
-        const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
         const base = { sessionID, tool: true, toolName: stringOrUndefined(part.tool) };
-        return ancestors.length === 0 ? { kind: "active", payload: base } : { kind: "active", payload: { ...base, ancestors } };
+        return { kind: "active", payload: base };
       }
       if (stringOrUndefined(part.tool) !== undefined)
         return;
@@ -571,8 +541,7 @@ async function eventActionFor(event, getSession, chainCache, toolNameByCall) {
         if (st !== undefined && stringOrUndefined(st.status) === "completed") {
           const text = stringOrUndefined(part.text);
           if (text !== undefined && text.trim().length > 0) {
-            const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-            return ancestors.length === 0 ? { kind: "active", payload: { sessionID } } : { kind: "active", payload: { sessionID, ancestors } };
+            return { kind: "active", payload: { sessionID } };
           }
         }
         return;
@@ -588,8 +557,7 @@ async function eventActionFor(event, getSession, chainCache, toolNameByCall) {
             if (args === "stop") {
               return { kind: "stop", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
             }
-            const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-            return ancestors.length === 0 ? { kind: "command", payload: { sessionID, command: "boss", args } } : { kind: "command", payload: { sessionID, command: "boss", args, ancestors } };
+            return { kind: "command", payload: { sessionID, command: "boss", args } };
           }
         }
         return;
@@ -629,8 +597,7 @@ async function eventActionFor(event, getSession, chainCache, toolNameByCall) {
         return;
       if (!input.startsWith("/"))
         return;
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-      return ancestors.length === 0 ? { kind: "active", payload: { sessionID, user: true } } : { kind: "active", payload: { sessionID, user: true, ancestors } };
+      return { kind: "active", payload: { sessionID, user: true } };
     }
     case "permission.asked": {
       const sessionID = v2SessionID(event);
@@ -683,8 +650,7 @@ async function eventActionFor(event, getSession, chainCache, toolNameByCall) {
       const sessionID = v2SessionID(event);
       if (sessionID === undefined)
         return;
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-      return ancestors.length === 0 ? { kind: "active", payload: { sessionID } } : { kind: "active", payload: { sessionID, ancestors } };
+      return { kind: "active", payload: { sessionID } };
     }
     case "session.execution.succeeded": {
       const sessionID = v2SessionID(event);
@@ -739,9 +705,8 @@ async function eventActionFor(event, getSession, chainCache, toolNameByCall) {
       }
       if (toolName !== undefined && (toolName === "boss" || toolName === "boss_stop" || toolName === "boss_progress"))
         return;
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
       const base = { sessionID, tool: true, toolName };
-      return ancestors.length === 0 ? { kind: "active", payload: base } : { kind: "active", payload: { ...base, ancestors } };
+      return { kind: "active", payload: base };
     }
     case "session.renamed": {
       const data = v2Data(event);
@@ -758,8 +723,7 @@ async function eventActionFor(event, getSession, chainCache, toolNameByCall) {
       const sessionID = v2SessionID(event);
       if (sessionID === undefined || stringOrUndefined(item?.type) !== "user")
         return;
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-      return ancestors.length === 0 ? { kind: "active", payload: { sessionID, user: true } } : { kind: "active", payload: { sessionID, user: true, ancestors } };
+      return { kind: "active", payload: { sessionID, user: true } };
     }
     case "session.forked": {
       const sessionID = v2SessionID(event);
@@ -842,8 +806,7 @@ function toEnvelope(action, payload, sessionName) {
             detail: {
               ...p.model !== undefined ? { model: p.model } : {},
               ...p.directory !== undefined ? { directory: p.directory } : {},
-              ...p.ancestors !== undefined ? { ancestors: p.ancestors } : {},
-              ...p.parentID !== undefined ? { parentID: p.parentID } : {},
+              ...p.parentSessionID !== undefined ? { parentSessionID: p.parentSessionID } : {},
               ...p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}
             }
           }
@@ -858,7 +821,7 @@ function toEnvelope(action, payload, sessionName) {
               ...p.toolName !== undefined ? { toolName: p.toolName } : {},
               ...p.model !== undefined ? { model: p.model } : {},
               ...p.directory !== undefined ? { directory: p.directory } : {},
-              ...p.parentID !== undefined ? { parentID: p.parentID } : {},
+              ...p.parentSessionID !== undefined ? { parentSessionID: p.parentSessionID } : {},
               ...p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}
             }
           }
@@ -871,7 +834,7 @@ function toEnvelope(action, payload, sessionName) {
           detail: {
             ...p.model !== undefined ? { model: p.model } : {},
             ...p.directory !== undefined ? { directory: p.directory } : {},
-            ...p.parentID !== undefined ? { parentID: p.parentID } : {},
+            ...p.parentSessionID !== undefined ? { parentSessionID: p.parentSessionID } : {},
             ...p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}
           }
         }
@@ -927,8 +890,7 @@ function toEnvelope(action, payload, sessionName) {
             command: p.command,
             ...p.args !== undefined ? { args: p.args } : {},
             ...p.directory !== undefined ? { directory: p.directory } : {},
-            ...p.ancestors !== undefined ? { ancestors: p.ancestors } : {},
-            ...p.parentID !== undefined ? { parentID: p.parentID } : {},
+            ...p.parentSessionID !== undefined ? { parentSessionID: p.parentSessionID } : {},
             ...p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}
           }
         }
@@ -2843,7 +2805,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.22";
+var EYE_VERSION = "0.2.23";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

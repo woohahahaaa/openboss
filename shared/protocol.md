@@ -20,7 +20,7 @@ All frames are JSON objects. Bidirectional, single WebSocket connection per Brid
 | `register`        | `{ bridgeInstanceID, hostID, groupingMode, bridgePID, bridgeStartedAtMs, bridgeID, agentProcessPID?, version, project, directory, worktree, serverUrl, opencodeVersion, abilities, nonce }` |
 | `heartbeat`       | `{}`                                                              |
 | `unregister`      | `{ reason }`                                                      |
-| `event.active`    | `{ sessionID, parentID?, ancestors?, sessionName?, directory?, user?, tool?, toolName?, model? }` |
+| `event.active`    | `{ sessionID, parentSessionID?, sessionName?, directory?, user?, tool?, toolName?, model? }` |
 | `event.pause`     | `{ sessionID }`                                                   |
 | `event.abort`     | `{ sessionID, directory? }`                                      |
 | `event.idle`      | `{ sessionID, directory? }`                                      |
@@ -59,7 +59,7 @@ All frames are JSON objects. Bidirectional, single WebSocket connection per Brid
 - All `oc.*` frames use `requestID` for correlation. Bridge responds with the matching `oc.*` result.
 - Heartbeat interval: 10–15s. Center lease timeout: 30s without heartbeat.
 - `bridgeInstanceID` must change across restarts; nonce adds entropy.
-- `event.active.ancestors`, when present, lists the full ancestor chain root-first; the last element is the session's immediate parent. Center uses this to walk the chain in one shot, falling back to `parentID` when absent.
+- `event.active.parentSessionID`, when present, is the session's immediate parent (the same field name the Session Sheet column uses). Only this single fact is reported; Center and the UI derive the full ancestor chain by walking these parent links. Legacy bridges may still send `parentID` or a root-first `ancestors` chain — Center resolves the direct parent with the precedence parentSessionID → parentID → last ancestor.
 - Bridges translate Agent-native signals into these public facts. Center alone decides monitoring state and sends any Session-changing command back to the owning Bridge.
 - `event.abort` reports an observed native interruption; `event.idle` reports a completed run waiting for input; `event.deleted` reports a native session deletion.
 

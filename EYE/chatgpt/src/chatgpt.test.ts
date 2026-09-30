@@ -97,9 +97,9 @@ describe("SdkChatGPTAdapter sessions", () => {
     const { adapter } = adapterWith(path);
     const sessions = await adapter.listSessions();
     expect(sessions).toHaveLength(3);
-    expect(sessions[0]).toEqual({ id: "S1", title: "First Thread" });
+    expect(sessions[0]).toEqual({ id: "S1", project: "-1", title: "First Thread" });
     // No title on disk → omitted from the wire shape.
-    expect(sessions[1]).toEqual({ id: "S2" });
+    expect(sessions[1]).toEqual({ id: "S2", project: "-1" });
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -109,7 +109,7 @@ describe("SdkChatGPTAdapter sessions", () => {
     writeFileSync(path, INDEX_LINES, "utf8");
     const { adapter } = adapterWith(path);
     const found = await adapter.getSession("S3");
-    expect(found).toEqual({ id: "S3", title: "Third" });
+    expect(found).toEqual({ id: "S3", project: "-1", title: "Third" });
     expect(await adapter.getSession("missing")).toBeUndefined();
     rmSync(dir, { recursive: true, force: true });
   });

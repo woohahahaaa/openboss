@@ -418,8 +418,7 @@ test("active frames carry parentSessionID and record-update time", async () => {
   expect(actives.length).toBe(1);
   expect(actives[0]?.event.detail.parentSessionID).toBe("P");
   expect(actives[0]?.event.detail.updatedAt).toBe(1700000000);
-  // Only the direct parent is on the wire: no ancestor chain, no legacy name.
-  expect(actives[0]?.event.detail.ancestors).toBeUndefined();
+  // Only the direct parent is on the wire, under the unified name.
   expect(actives[0]?.event.detail.parentID).toBeUndefined();
 });
 

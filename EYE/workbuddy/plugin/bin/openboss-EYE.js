@@ -188,7 +188,7 @@ function classifyRunEvent(raw) {
         const parentID = str(event.parent_id);
         return {
           kind: "command",
-          payload: parentID !== undefined ? { sessionID: runID, command: "boss", args, ancestors: [parentID] } : { sessionID: runID, command: "boss", args }
+          payload: parentID !== undefined ? { sessionID: runID, command: "boss", args, parentSessionID: parentID } : { sessionID: runID, command: "boss", args }
         };
       }
     }
@@ -234,8 +234,7 @@ function envelopeFor(action, directory) {
         detail: {
           command: p2.command,
           ...p2.args !== undefined ? { args: p2.args } : {},
-          ...p2.ancestors !== undefined ? { ancestors: p2.ancestors } : {},
-          ...p2.parentID !== undefined ? { parentID: p2.parentID } : {},
+          ...p2.parentSessionID !== undefined ? { parentSessionID: p2.parentSessionID } : {},
           ...p2.updatedAt !== undefined ? { updatedAt: p2.updatedAt } : {},
           ...directory !== "" ? { directory } : {}
         }
@@ -272,7 +271,7 @@ function envelopeFor(action, directory) {
 function activeDetail(p, directory) {
   return {
     ...p.model !== undefined ? { model: p.model } : {},
-    ...p.parentID !== undefined ? { parentID: p.parentID } : {},
+    ...p.parentSessionID !== undefined ? { parentSessionID: p.parentSessionID } : {},
     ...p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {},
     ...directory !== "" ? { directory } : {}
   };
@@ -375,7 +374,7 @@ async function handleStreamLine(raw, ctx) {
         const meta = await ctx.resolveSessionMeta(action.payload.sessionID);
         if (meta !== undefined) {
           if (meta.parentID !== undefined && meta.parentID !== "")
-            action.payload.parentID = meta.parentID;
+            action.payload.parentSessionID = meta.parentID;
           if (meta.updatedAt !== undefined)
             action.payload.updatedAt = meta.updatedAt;
         }
@@ -3322,7 +3321,7 @@ function startMcpServer(opts) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.21";
+var EYE_VERSION = "0.2.22";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
