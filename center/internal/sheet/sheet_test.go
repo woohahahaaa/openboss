@@ -225,7 +225,8 @@ func TestUpsertActiveCreatesMissingParentAsRoot(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActive("child", []string{"ghost"}, 1000)
 	snap := s.Snapshot()
-	// 平铺快照：两行独立节点，父子关系由 childSessionID 表达。
+	// 平铺快照：两行独立节点，父子关系由子节点自己的 parentSessionID
+	// （主机直报的向上关系）表达；父节点不会被反算出 childSessionID。
 	if len(snap) != 2 {
 		t.Fatalf("snapshot size = %d, want 2: %+v", len(snap), snap)
 	}
@@ -244,8 +245,11 @@ func TestUpsertActiveCreatesMissingParentAsRoot(t *testing.T) {
 	if ghost.Children != nil || child.Children != nil || ghost.Parent != nil {
 		t.Fatal("flat snapshot must not carry nested children/parents")
 	}
-	if ghost.ChildSessionID != "child" {
-		t.Fatalf("ghost.childSessionID = %q, want %q", ghost.ChildSessionID, "child")
+	if child.ParentSessionID != "ghost" {
+		t.Fatalf("child.parentSessionID = %q, want %q", child.ParentSessionID, "ghost")
+	}
+	if ghost.ChildSessionID != "" {
+		t.Fatalf("ghost.childSessionID = %q, want empty (never synthesized)", ghost.ChildSessionID)
 	}
 }
 
@@ -1503,7 +1507,7 @@ func TestSaveLoadPersistsParentSessionID(t *testing.T) {
 			child.ParentSessionID, child.UpdatedAt)
 	}
 	parent, _ := s2.Find("parent")
-	if parent.ChildSessionID != "child" {
-		t.Fatalf("parent childSessionID = %q, want child", parent.ChildSessionID)
+	if parent.ChildSessionID != "" {
+		t.Fatalf("parent childSessionID = %q, want empty (never synthesized from the child's link)", parent.ChildSessionID)
 	}
 }

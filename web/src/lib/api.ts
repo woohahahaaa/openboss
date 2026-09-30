@@ -291,7 +291,7 @@ export interface SessionTestEntry {
     readonly detail?: string;
     readonly result: string;
     readonly state: string;
-    /** 状态颜色字段值（green/orange/red/gray/…），空则前端兜底白色。 */
+    /** 状态颜色字段值（center 派生的十六进制色值，如 "#4cc157"），空则前端兜底白色。 */
     readonly stateColor?: string;
     readonly servingEye?: ServingEye;
 }
@@ -1144,6 +1144,10 @@ export async function removeAgentFromRegistry(agent: string): Promise<{ ok: bool
             body: JSON.stringify({ agent }),
         });
         if (res.ok) return { ok: true };
+        // 404 = the agent was never in the sidebar registry (activity-only).
+        // Removing it is a no-op success, so the always-visible remove button
+        // does not surface a spurious error.
+        if (res.status === 404) return { ok: true };
         const data = (await res.json().catch(() => null)) as { message?: string } | null;
         return { ok: false, message: data?.message || `移除失败（HTTP ${res.status}）` };
     } catch {

@@ -74,6 +74,78 @@ func TestCheckOpsApplied(t *testing.T) {
 	}
 }
 
+// TestCheckOpsAppliedCopyContentVerifiesArchive asserts that a copy/copyDir
+// step is only 已安装 when the destination matches the archive byte-for-byte —
+// a stale file of a different build must read as 未完成.
+func TestCheckOpsAppliedCopyContentVerifiesArchive(t *testing.T) {
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "archive")
+	if err := os.MkdirAll(archive, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(archive, "plugin.js")
+	if err := os.WriteFile(src, []byte("console.log('v2')\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	same := filepath.Join(dir, "same.js")
+	if err := os.WriteFile(same, []byte("console.log('v2')\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(dir, "stale.js")
+	if err := os.WriteFile(stale, []byte("console.log('v1')\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// copyDir tree: archive/with two files, dst matching one and differing one.
+	srcTree := filepath.Join(archive, "tree")
+	if err := os.MkdirAll(srcTree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcTree, "a.js"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcTree, "b.js"), []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	goodTree := filepath.Join(dir, "goodtree")
+	if err := os.MkdirAll(goodTree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(goodTree, "a.js"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(goodTree, "b.js"), []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	badTree := filepath.Join(dir, "badtree")
+	if err := os.MkdirAll(badTree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badTree, "a.js"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badTree, "b.js"), []byte("CHANGED"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ops := []OpExec{
+		{Op: "copy", SrcAbs: src, DstAbs: same},
+		{Op: "copy", SrcAbs: src, DstAbs: stale},
+		{Op: "copy", SrcAbs: src, DstAbs: filepath.Join(dir, "missing.js")},
+		{Op: "copy", SrcAbs: filepath.Join(dir, "no-archive.js"), DstAbs: stale}, // unverifiable → existence
+		{Op: "copyDir", SrcAbs: srcTree, DstAbs: goodTree},
+		{Op: "copyDir", SrcAbs: srcTree, DstAbs: badTree},
+		{Op: "copyDir", SrcAbs: srcTree, DstAbs: filepath.Join(dir, "nodir")},
+	}
+	got := CheckOpsApplied(ops)
+	want := []bool{true, false, false, true, true, false, false}
+	for i, w := range want {
+		if got[i] != w {
+			t.Errorf("op[%d] %s: got %v want %v", i, ops[i].Op, got[i], w)
+		}
+	}
+}
+
 func TestCheckUninstallOpsApplied(t *testing.T) {
 	dir := t.TempDir()
 	present := filepath.Join(dir, "present.toml")

@@ -107,18 +107,8 @@
     vertical-align: middle;
     margin-right: 6px;
 }
-.wg-status-light-working   { background: oklch(0.72 0.18 145); }
-.wg-status-light-subsession_working { background: oklch(0.72 0.18 145); }
-.wg-status-light-stopped  { background: oklch(0.7 0.18 55); }
-.wg-status-light-sick      { background: oklch(0.66 0.2 25); }
-.wg-status-light-remind_exhausted { background: oklch(0.7 0.18 55); }
-.wg-status-light-remind_failed { background: oklch(0.7 0.18 55); }
-.wg-status-light-reminding { background: oklch(0.62 0.2 25); }
-.wg-status-light-error     { background: var(--muted-foreground); }
-.wg-status-light-deleted   { background: var(--muted-foreground); }
-.wg-status-light-archived  { background: var(--muted-foreground); }
-.wg-status-light-stuck     { background: var(--muted-foreground); }
-.wg-status-light-idle      { background: var(--muted-foreground); }
+/* 颜色不再来自 State 的类名，改由 center 下发的 stateColor 字段（行内
+   background）决定，见 colors.ts chipColor。 */
 
 /* 第二行：dimmed meta */
 .part-meta {

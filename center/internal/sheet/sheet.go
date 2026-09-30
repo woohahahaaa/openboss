@@ -39,6 +39,52 @@ func isFinishedState(state string) bool {
 	return false
 }
 
+// 状态圆点调色板：十六进制色值，是 UI、会话日志、agent 状态点读取的唯一颜色
+// 来源（stateColor 字段）。颜色只由 State 决定——reminding 这一子态再叠加
+// ReminderedCount（working 且有提醒次数 = reminding 红）——单点计算，状态一变
+// 就重算，字段永远有值。
+const (
+	colorGreen  = "#4cc157"
+	colorOrange = "#f07900"
+	colorRed    = "#f4514f"
+	colorGray   = "#868686"
+)
+
+// StateColorFor returns the state-dot colour for a node's current lifecycle
+// status. The caller-facing colour always matches the state the UI shows.
+func StateColorFor(n *Node) string {
+	if n == nil {
+		return ""
+	}
+	switch n.State {
+	case StateWorking, StateSubsessionWorking:
+		if n.ReminderedCount > 0 {
+			return colorRed // reminding
+		}
+		return colorGreen
+	case StateStopped, StateRemindFailed:
+		return colorOrange
+	case StateSick:
+		if n.ReminderedCount > 0 {
+			return colorOrange // remind exhausted
+		}
+		return colorRed
+	case StateError, StateDeleted, StateArchived:
+		return colorGray
+	}
+	return ""
+}
+
+// RefreshStateColor recomputes n.StateColor from its current state. Every place
+// that changes State or ReminderedCount must call it so the stored colour never
+// drifts from the state.
+func RefreshStateColor(n *Node) {
+	if n == nil {
+		return
+	}
+	n.StateColor = StateColorFor(n)
+}
+
 // defaultStopHoldSec is how long a stopped session stays stopped despite
 // incoming active events, so trailing activity right after a stop cannot
 // instantly revive it. 0 disables the window: any active event revives.
@@ -74,9 +120,12 @@ type Node struct {
 	// session (opencode directory, workbuddy project name, etc). "-1" (or
 	// empty) means the agent has no project concept for this session.
 	Project string `json:"projectID" group:"基础信息" desc:"会话所属工作区/项目" kind:"text"`
-	// ChildSessionID lists the direct child session IDs, semicolon-separated;
-	// empty for a leaf session. Derived: recomputed at serialisation time.
-	ChildSessionID string `json:"childSessionID" group:"基础信息" desc:"子会话 ID（多个用分号分隔，树的平铺索引）" kind:"children"`
+	// ChildSessionID lists the direct child session IDs, semicolon-separated,
+	// as directly reported by the host (the downward link). Left empty when
+	// the host cannot enumerate its children — Center never fills it in by
+	// reversing the parent links. The tree is rebuilt from this and
+	// ParentSessionID together, with UpdatedAt arbitrating a conflict.
+	ChildSessionID string `json:"childSessionID" group:"基础信息" desc:"子会话 ID（EYE 直接上报的向下关系，多个用分号分隔）" kind:"children"`
 	// ParentSessionID is the direct parent session ID as reported by the
 	// host (the upward link). It is the primary hierarchy input: Center
 	// attaches this node under ParentSessionID. Empty for root sessions or
@@ -85,10 +134,11 @@ type Node struct {
 	ParentSessionID string `json:"parentSessionID" group:"基础信息" desc:"父会话 ID（EYE 直接上报的向上关系）" kind:"text"`
 	// State is Center's authoritative lifecycle state.
 	State string `json:"state" group:"生命周期" desc:"生命周期状态（working/stopped/sick/deleted/archived 等）" kind:"state"`
-	// StateColor is the display color of the state dot. It is the single
-	// source of truth for the color: the canvas node flow writes it and every
-	// reader (session sheet, logs) shows this value verbatim — nothing
-	// derives a color from State.
+	// StateColor is the display color of the state dot and the single source
+	// of truth every reader (session sheet, logs, agent status dot) renders.
+	// It is derived from State (plus ReminderedCount for the reminding
+	// sub-state) via RefreshStateColor, so it is always populated; nothing
+	// reads State to pick a colour.
 	StateColor string `json:"stateColor" group:"生命周期" desc:"状态圆点颜色" kind:"color"`
 	// EndAt is the unix-seconds timestamp when the session entered an
 	// expiring terminal state (stopped / sick / remind_failed); 0 means not
@@ -297,6 +347,7 @@ func (s *Sheet) RestoreReminder(id string, lastRemindedAt int64, count int) {
 	if n, ok := s.index[id]; ok {
 		n.LastRemindedAt = lastRemindedAt
 		n.ReminderedCount = count
+		RefreshStateColor(n)
 	}
 }
 
@@ -349,7 +400,8 @@ func (s *Sheet) quietFor(id string) int {
 }
 
 // Snapshot returns every node on the sheet as one FLAT, depth-first list —
-// no nesting. The tree shape is carried by each node's childSessionID: a
+// no nesting. The tree shape is carried by each node's parentSessionID /
+// childSessionID (the host-reported links, either of which may be empty): a
 // reader rebuilds parent/child relations by looking nodes up by ID. Idle age
 // is derived by readers from LastValidAt and their own wall clock.
 func (s *Sheet) Snapshot() []*Node {
@@ -367,9 +419,9 @@ func (s *Sheet) SnapshotForAgent(agent string) []*Node {
 }
 
 // snapshotFlatLocked clones every reachable node into one flat list in
-// depth-first order. Each copy carries the derived ChildSessionID (computed
-// from the live tree) and no Parent pointer / no nested Children. Caller
-// holds s.mu.
+// depth-first order. Each copy carries only the stored (EYE-reported)
+// hierarchy fields — ParentSessionID/ChildSessionID are never synthesized
+// here — and no Parent pointer / no nested Children. Caller holds s.mu.
 func snapshotFlatLocked(roots []*Node, agentFilter string) []*Node {
 	out := make([]*Node, 0, len(roots))
 	var walk func(n *Node)
@@ -381,7 +433,6 @@ func snapshotFlatLocked(roots []*Node, agentFilter string) []*Node {
 			c := *n
 			c.Parent = nil
 			c.Children = nil
-			c.ChildSessionID = childSessionIDs(n.Children)
 			out = append(out, &c)
 		}
 		for _, ch := range n.Children {
@@ -395,20 +446,6 @@ func snapshotFlatLocked(roots []*Node, agentFilter string) []*Node {
 }
 
 // childSessionIDs joins the direct child session IDs with ';' (empty for a
-// leaf). Purely derived — recomputed at serialisation time, never stored.
-func childSessionIDs(children []*Node) string {
-	if len(children) == 0 {
-		return ""
-	}
-	ids := make([]string, 0, len(children))
-	for _, c := range children {
-		if c != nil && c.SessionID != "" {
-			ids = append(ids, c.SessionID)
-		}
-	}
-	return strings.Join(ids, ";")
-}
-
 // All returns every live node in depth-first order, for bulk iteration.
 // The returned pointers alias sheet state; treat reads as advisory.
 func (s *Sheet) All() []*Node {
@@ -463,9 +500,11 @@ func (s *Sheet) RecomputeFrozen() {
 			switch n.State {
 			case StateWorking, StateSubsessionWorking, StateStopped, StateSick, StateRemindFailed:
 				n.State = StateSubsessionWorking
+				RefreshStateColor(n)
 			}
 		case n.State == StateSubsessionWorking:
 			n.State = StateWorking
+			RefreshStateColor(n)
 		}
 		return frozen
 	}
@@ -669,6 +708,7 @@ func (s *Sheet) upsertActiveLocked(agent, hostID, id string, ancestors []string,
 		if n.State == StateError || n.State == StateDeleted {
 			n.State = StateWorking
 			n.EndAt = 0
+			RefreshStateColor(n)
 		}
 		return n
 	}
@@ -688,6 +728,7 @@ func (s *Sheet) upsertActiveLocked(agent, hostID, id string, ancestors []string,
 		if cur.State == StateError || cur.State == StateDeleted {
 			cur.State = StateWorking
 			cur.EndAt = 0
+			RefreshStateColor(cur)
 		}
 		cur.LastValidAt = now
 		// Reminder count is NOT cleared here: resetting the reminder episode
@@ -705,6 +746,10 @@ func (s *Sheet) ensureLocked(id string, parent *Node, now int64) *Node {
 			s.detachLocked(n)
 			n.Parent = parent
 			parent.Children = append(parent.Children, n)
+			// Record the reported upward link so the relation survives
+			// persistence (the field is the host's own claim, never
+			// synthesized later).
+			n.ParentSessionID = parent.SessionID
 		}
 		return n
 	}
@@ -718,10 +763,12 @@ func (s *Sheet) ensureLocked(id string, parent *Node, now int64) *Node {
 	if parent != nil {
 		n.Parent = parent
 		parent.Children = append(parent.Children, n)
+		n.ParentSessionID = parent.SessionID
 	} else {
 		s.roots = append(s.roots, n)
 	}
 	s.index[id] = n
+	RefreshStateColor(n)
 	return n
 }
 
@@ -821,6 +868,7 @@ func (s *Sheet) MarkPollResult(id string, ok bool, nowSec int64) {
 		if n.State == StateError || n.State == StateSick || n.State == StateDeleted || n.State == StateArchived {
 			n.State = StateWorking
 			n.EndAt = 0
+			RefreshStateColor(n)
 		}
 		return
 	}
@@ -832,6 +880,7 @@ func (s *Sheet) MarkPollResult(id string, ok bool, nowSec int64) {
 	const missingSecondsToDelete = 3
 	if n.NotFoundStreak >= missingPollsToDelete && nowSec-n.NotFoundStreakAt >= missingSecondsToDelete {
 		n.State = StateDeleted
+		RefreshStateColor(n)
 	}
 }
 
@@ -842,6 +891,7 @@ func (s *Sheet) MarkPollError(id string, now int64) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok && n.State == StateWorking {
 		n.State = StateError
+		RefreshStateColor(n)
 	}
 }
 
@@ -856,6 +906,7 @@ func (s *Sheet) MarkDeleted(id string) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.State = StateDeleted
+		RefreshStateColor(n)
 	}
 }
 
@@ -868,6 +919,7 @@ func (s *Sheet) MarkArchived(id string) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.State = StateArchived
+		RefreshStateColor(n)
 	}
 }
 
@@ -1065,6 +1117,7 @@ func (s *Sheet) IncReminderedCount(id string) int {
 		return 0
 	}
 	n.ReminderedCount++
+	RefreshStateColor(n)
 	return n.ReminderedCount
 }
 
@@ -1153,6 +1206,7 @@ func (s *Sheet) Stop(id string, now int64) {
 		}
 		n.EndAt = now
 		n.State = StateStopped
+		RefreshStateColor(n)
 	}
 }
 
@@ -1167,6 +1221,7 @@ func (s *Sheet) MarkSick(id string, now int64) {
 	if n, ok := s.index[id]; ok {
 		n.EndAt = now
 		n.State = StateSick
+		RefreshStateColor(n)
 	}
 }
 
@@ -1184,6 +1239,7 @@ func (s *Sheet) MarkRemindFailed(id string, now int64) {
 	if n, ok := s.index[id]; ok {
 		n.EndAt = now
 		n.State = StateRemindFailed
+		RefreshStateColor(n)
 	}
 }
 
@@ -1198,6 +1254,7 @@ func (s *Sheet) Revive(id string) {
 	if n, ok := s.index[id]; ok && (n.State == StateStopped || n.State == StateError || n.State == StateSick || n.State == StateRemindFailed) {
 		n.EndAt = 0
 		n.State = StateWorking
+		RefreshStateColor(n)
 	}
 }
 
@@ -1213,6 +1270,7 @@ func (s *Sheet) ResetReminder(id string) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.ReminderedCount = 0
+		RefreshStateColor(n)
 		s.fireReminderSinkLocked(id, n)
 	}
 }
@@ -1391,6 +1449,7 @@ func (s *Sheet) LoadInto(path string) error {
 		case "subsession_running":
 			n.State = StateSubsessionWorking
 		}
+		RefreshStateColor(n)
 	}
 	return nil
 }
@@ -1509,9 +1568,6 @@ func (s *Sheet) attachChildrenLocked(nodes []*Node) {
 		}
 		if s.attachChildLocked(cl.parent, n) {
 			referenced[n.SessionID] = true
-			// Keep the stored upward link consistent with the effective
-			// (winning) parent so a reader sees one coherent hierarchy.
-			n.ParentSessionID = cl.parent.SessionID
 		}
 	}
 	for _, n := range nodes {

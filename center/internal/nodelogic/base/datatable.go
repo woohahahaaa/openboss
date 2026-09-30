@@ -61,12 +61,26 @@ type SheetOption struct {
 // fieldSetters maps the query/write field names (same keys the canvas
 // config uses) onto the real sheet.Node fields. Values are plain strings
 // from the canvas; last value survives the "+1" delta and the "now" macro.
+// refreshAfter runs set and, on success, recomputes the node's derived
+// stateColor so a canvas write of State / ReminderedCount keeps the colour in
+// sync with the state it changed. Writes that target StateColor directly are
+// left untouched (no refreshAfter): an explicit colour wins for that write.
+func refreshAfter(set func(*sheet.Node, string) bool) func(*sheet.Node, string) bool {
+	return func(n *sheet.Node, v string) bool {
+		if !set(n, v) {
+			return false
+		}
+		sheet.RefreshStateColor(n)
+		return true
+	}
+}
+
 var fieldSetters = map[string]func(n *sheet.Node, v string) bool{
-	"State":              strPtrSetter(func(n *sheet.Node) *string { return &n.State }),
+	"State":              refreshAfter(strPtrSetter(func(n *sheet.Node) *string { return &n.State })),
 	"StateColor":         hexColorSetter(func(n *sheet.Node) *string { return &n.StateColor }),
 	"LastValidAt":        i64Setter(func(n *sheet.Node) *int64 { return &n.LastValidAt }),
 	"EndAt":              i64Setter(func(n *sheet.Node) *int64 { return &n.EndAt }),
-	"ReminderedCount":    intSetter(func(n *sheet.Node) *int { return &n.ReminderedCount }),
+	"ReminderedCount":    refreshAfter(intSetter(func(n *sheet.Node) *int { return &n.ReminderedCount })),
 	"LastRemindedAt":     i64Setter(func(n *sheet.Node) *int64 { return &n.LastRemindedAt }),
 	"NotFoundStreak":     intSetter(func(n *sheet.Node) *int { return &n.NotFoundStreak }),
 	"NotFoundStreakAt":   i64Setter(func(n *sheet.Node) *int64 { return &n.NotFoundStreakAt }),

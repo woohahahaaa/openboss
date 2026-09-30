@@ -7,7 +7,8 @@
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SheetNode } from '@/lib/types';
-import { formatCountdown, metaLineParts, nodeStatus } from '@/lib/types';
+import { formatCountdown, metaLineParts } from '@/lib/types';
+import { chipColor } from '@/lib/colors';
 import { SessionEditModal, type SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import {
     ROW,
@@ -151,7 +152,6 @@ export function SessionTree({
                 </svg>
                 {visible.map((fn) => {
                     const n = fn.node;
-                    const status = nodeStatus(n);
                     const cls = levelClass(fn.depth);
                     const pre1W = levelWidth(fn.depth);
                     const isActive = activeID === n.sessionID;
@@ -167,7 +167,8 @@ export function SessionTree({
                             <div className="part-main">
                                 <span className="part-main-title-row">
                                     <span
-                                        className={`wg-status-light wg-status-light-${status}`}
+                                        className="wg-status-light"
+                                        style={{ background: chipColor(n.stateColor) }}
                                         aria-hidden="true"
                                     />
                                     <span className="part-title">

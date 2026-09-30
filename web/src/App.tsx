@@ -9,7 +9,7 @@ import { AppShell } from '@/components/AppShell';
 import { AgentSidebar } from '@/components/AgentSidebar';
 import { HelpBar } from '@/components/HelpBar';
 import { Button } from '@/components/Button';
-import { stateColorTone } from '@/lib/colors';
+import { chipColor, stateColorTone } from '@/lib/colors';
 import { SessionTree, flattenTree } from '@/components/session-tree';
 import type { SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import { SettingsModal } from '@/components/modals/SettingsModal';
@@ -31,7 +31,7 @@ import { NotificationsProvider, useNotifications } from '@/lib/notifications';
 import { MonitorProvider } from '@/lib/monitor';
 import { useIsMobile } from '@/lib/mobile';
 import type { ProcessSummary, AgentInfo, EyeSessionSummary, SheetNode } from '@/lib/types';
-import { hostLabel, nodeStatus } from '@/lib/types';
+import { hostLabel } from '@/lib/types';
 
 type ModalKind = 'settings' | 'notifications' | null;
 
@@ -481,7 +481,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                     agent={agentLabel ?? 'Agent'}
                     eyes={activeAgent?.eyeSessions ?? []}
                     sessionNames={sessionNames(snapshot)}
-                    sessionStatuses={sessionStatuses(snapshot)}
+                    sessionColors={sessionColors(snapshot)}
                     onClose={() => setEyePanelOpen(false)}
                 />
             )}
@@ -506,13 +506,13 @@ function EyeSessionsModal({
     agent,
     eyes,
     sessionNames,
-    sessionStatuses,
+    sessionColors,
     onClose,
 }: {
     agent: string;
     eyes: EyeSessionSummary[];
     sessionNames: Map<string, string>;
-    sessionStatuses: Map<string, ReturnType<typeof nodeStatus>>;
+    sessionColors: Map<string, string>;
     onClose: () => void;
 }) {
     const active = eyes.filter((item) => pairedSessionIDs(item).length > 0);
@@ -545,7 +545,7 @@ function EyeSessionsModal({
                                     <>
                                         {pairedIDs.map((id) => (
                                             <code key={`paired-${id}`} className="wg-eye-session" title={sessionNames.get(id) ?? id}>
-                                                <span className={`wg-status-light wg-status-light-${sessionStatuses.get(id) ?? 'idle'}`} aria-hidden="true" />
+                                                <span className="wg-status-light" style={{ background: sessionColors.get(id) ?? '#868686' }} aria-hidden="true" />
                                                 <span>{sessionNames.get(id) ?? id}</span>
                                             </code>
                                         ))}
@@ -590,12 +590,12 @@ function sessionNames(snapshot: SheetNode[]): Map<string, string> {
     return names;
 }
 
-function sessionStatuses(snapshot: SheetNode[]): Map<string, ReturnType<typeof nodeStatus>> {
-    const statuses = new Map<string, ReturnType<typeof nodeStatus>>();
+function sessionColors(snapshot: SheetNode[]): Map<string, string> {
+    const colors = new Map<string, string>();
     for (const node of snapshot) {
-        statuses.set(node.sessionID, nodeStatus(node));
+        colors.set(node.sessionID, chipColor(node.stateColor));
     }
-    return statuses;
+    return colors;
 }
 
 /** Current unix-seconds, refreshed every second via setInterval. */

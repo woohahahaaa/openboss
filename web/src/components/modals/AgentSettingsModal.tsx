@@ -33,8 +33,6 @@ export interface AgentSettingsModalProps {
     initialView?: View;
     /** Agent.MD fingerprint-block state, shown as the top status row. */
     agentMd?: AgentMdView;
-    /** Whether this agent is registered in the sidebar (install record). */
-    added?: boolean;
     /** Fired after the agent is removed from the sidebar registry. */
     onRemoved?: (agent: string) => void;
 }
@@ -64,7 +62,6 @@ export function AgentSettingsModal({
     standalone = false,
     initialView = 'list',
     agentMd,
-    added = true,
     onRemoved,
 }: AgentSettingsModalProps) {
     const { push } = useNotifications();
@@ -437,17 +434,15 @@ export function AgentSettingsModal({
                     ))
                 )}
                 <div className="wg-agp-list-footer">
-                    {added && (
-                        <button
-                            type="button"
-                            className="wg-btn"
-                            disabled={removing}
-                            onClick={() => void handleRemove()}
-                            aria-label={`从侧边栏移除 ${agent}`}
-                        >
-                            {removing ? '移除中…' : `从侧边栏移除 ${agent}`}
-                        </button>
-                    )}
+                    <button
+                        type="button"
+                        className="wg-btn"
+                        disabled={removing}
+                        onClick={() => void handleRemove()}
+                        aria-label={`从侧边栏移除 ${agent}`}
+                    >
+                        {removing ? '移除中…' : `从侧边栏移除 ${agent}`}
+                    </button>
                 </div>
             </div>
         );

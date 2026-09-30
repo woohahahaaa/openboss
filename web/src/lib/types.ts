@@ -240,13 +240,6 @@ export interface AgentInfo {
 
 // Status helpers — derived state used across the UI.
 
-export type NodeStatus = NodeState | 'reminding' | 'remind_exhausted';
-
-export function nodeStatus(n: SheetNode): NodeStatus {
-    if (n.state === 'sick' && n.reminderedCount > 0) return 'remind_exhausted';
-    return n.state === 'working' && n.reminderedCount > 0 ? 'reminding' : n.state;
-}
-
 export function formatDuration(seconds: number): string {
     if (seconds < 60) return `${seconds}s`;
     const m = Math.floor(seconds / 60);

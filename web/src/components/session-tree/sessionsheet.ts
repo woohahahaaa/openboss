@@ -6,7 +6,7 @@
 // ============================================================================
 
 import type { SheetNode } from '@/lib/types';
-import { childIdList, depthById, referencedChildIds } from '@/lib/sheetTree';
+import { childrenOfMap, depthById, referencedChildIds } from '@/lib/sheetTree';
 
 // 行高 = title(14px × 1.4 = 19.6) + meta(12px × 1.5 = 18) + 上下 padding ≈ 52。
 // 每多一层，part-pre1 宽度 +24px（L0=24, L1=48, L2=72, L3=96）。
@@ -43,13 +43,14 @@ export interface FlatNode {
 }
 
 // 输入是平铺快照（顺序即后端 DFS 序：父在前，子树连着排）。
-// 层级由 childSessionID 索引重建，isLast = 在父级子列表里的最后一位。
+// 层级由 parentSessionID / childSessionID 两个方向索引重建，
+// isLast = 在父级子列表里的最后一位。
 export function flattenTree(nodes: SheetNode[]): FlatNode[] {
     const depth = depthById(nodes);
     const referenced = referencedChildIds(nodes);
+    const kidsOf = childrenOfMap(nodes);
     const lastOfParent = new Set<string>();
-    for (const n of nodes) {
-        const kids = childIdList(n);
+    for (const kids of kidsOf.values()) {
         if (kids.length) lastOfParent.add(kids[kids.length - 1]);
     }
     return nodes.map((node) => ({
