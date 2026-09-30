@@ -17,6 +17,9 @@ export interface PortNodeData {
     label: string;
     /** foreach 内置的「等待遍历的数组」口：绿色、唯一、不可删。 */
     builtinArray?: boolean;
+    /** 数组口外观（绿色）：foreach 的手动输出口——每轮结果聚合成的数组。
+     *  与 builtinArray 的区别是它可删、可多个。 */
+    arrayPort?: boolean;
     onRemove?: () => void;
     onRename?: (label: string) => void;
 }
@@ -39,7 +42,7 @@ function PortShell({
 }) {
     const [editing, setEditing] = useState(false);
     const isIn = dir === 'in';
-    const arrayPort = Boolean(data.builtinArray);
+    const arrayPort = Boolean(data.builtinArray || data.arrayPort);
     return (
         <div className={cn('relative w-[168px] rounded-xl border bg-card shadow-md', arrayPort ? 'border-emerald-400/70' : 'border-border')}>
             <div className={cn('px-2.5 py-1.5 text-[10px] uppercase tracking-wider border-b', isIn ? 'text-left' : 'text-right', arrayPort ? 'border-emerald-400/40 bg-emerald-400/10 text-emerald-600' : 'border-border bg-muted/50 text-muted-foreground')}>

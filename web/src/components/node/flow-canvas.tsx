@@ -535,6 +535,16 @@ const edgeSeq = useRef(0);
     // 组内再加输入/输出端口 → 卡片自动多出对应 slot。
     const groupNodesWithSlots = useMemo<Node[]>(() => {
         return displayedNodes.map((n) => {
+            // foreach 的手动输出口 = 每轮结果聚合成的数组 → 渲染成绿色，与内置
+            // 数组入口一致（旧的已保存拓扑没有该标记，这里按归属实时补上）。
+            if (isPortNode(n)) {
+                const pd = n.data as unknown as PortNodeData;
+                const ownerForeach = nodes.find((x) => x.id === pd.portOf)?.type === 'foreach';
+                if (pd.dir === 'out' && ownerForeach) {
+                    return { ...n, data: { ...n.data, arrayPort: true } };
+                }
+                return n;
+            }
             if (n.type !== 'group' && n.type !== 'foreach') return n;
             const gid = n.id;
             return {
@@ -550,7 +560,7 @@ const edgeSeq = useRef(0);
             };
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [displayedNodes, groupSlots]);
+    }, [displayedNodes, groupSlots, nodes]);
 
     const renderedEdges = useMemo<Edge[]>(
         () => (focusTop ? [...displayedEdges, ...portInjectionEdges] : displayedEdges),
