@@ -496,6 +496,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		notifStore.Add(fmt.Sprintf("节点引擎：%s", text), "error")
 	}
 	nodeGW := newNodeEngineGateway(topoStore, pushNodeError)
+	// 全局监控闸门：关闭时整个节点系统停机（入口1 事件链、入口2/3 的定时链
+	// 与轮询链都不执行）；打开时全部照常。
+	nodeGW.SetEnabled(mon.Enabled)
 	base.SetErrorReporter(pushNodeError)
 	topoStore.OnPersistError = func(err error) { pushNodeError(fmt.Sprintf("画布落盘失败：%v", err)) }
 	// 节点直报装配：SessionSheet 写/删、BossQuiet 调

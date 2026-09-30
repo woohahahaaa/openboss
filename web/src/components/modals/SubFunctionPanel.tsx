@@ -42,8 +42,9 @@ const TOOL_NAME_BOSS = /^调用工具 (?:mcp__openboss-EYE__|mcp__openboss_eye__
 
 /**
  * 列顺序：指定 5 列（用户侧 输入/boss → Agent 侧 文字/boss/其他
- * 工具）排最前，其后按会话生命周期补齐：Agent 收尾（等待输入/中断/停止）
- * → Center 监督闭环（轮询查询 → 超时检测 → 提醒/终止 → 回执）→ 链路健康（EYE 配对）。
+ * 工具）排最前，其后按会话生命周期补齐：Agent 收尾（等待输入/中断/删除）
+ * → 子会话状态（working/finished）→ Center 监督闭环（轮询查询 → 超时检测
+ * → 提醒/终止 → 回执 → 进度提醒）→ 链路健康（EYE 配对）。
  * 「获取session基础信息」固定在第一个。
  */
 const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
@@ -109,6 +110,24 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
         match: (e) => e.action === 'Session 被中断',
     },
     {
+        key: 'session_deleted',
+        label: '会话被删除',
+        tooltip: '现有判断：收到 event.deleted 帧（插件主动上报会话已删除）→ 判定为会话被删除。当前 opencode-v2（session.deleted）和 chatgpt（SessionEnd）会发；Center 轮询推断出的删除不写这一行。',
+        match: (e) => e.action === 'Session 被删除',
+    },
+    {
+        key: 'subsession_working',
+        label: '发现子会话 working',
+        tooltip: '现有判断：watchdog session.subsession.working —— Center 轮询发现子会话进入 working（主会话派生了子会话）。',
+        match: (e) => e.action === '发现 sub session working',
+    },
+    {
+        key: 'subsession_finished',
+        label: '发现子会话 finished',
+        tooltip: '现有判断：watchdog session.subsession.finished —— 子会话结束、原会话恢复 working。',
+        match: (e) => e.action === '发现 sub session finished',
+    },
+    {
         key: 'timeout_no_activity',
         label: 'Center检测到超时无动静',
         tooltip: '现有判断：Center 周期轮询各 Session，依据 Center 活动表记录的最后活动时间，发现 Session 超过静默阈值无任何动作（watchdog timeout_no_activity）→ 随后进入提醒流程。',
@@ -128,6 +147,13 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
         label: 'Center收到提醒执行回执',
         tooltip: '现有判断：send.message 成功回执 —— Eye 回报提醒已执行。',
         match: (e) => e.action === 'Center 收到 Eye 提醒执行回执',
+        requiredAbilities: ['send.message'],
+    },
+    {
+        key: 'progress_remind',
+        label: '进度提醒已发送',
+        tooltip: '现有判断：watchdog progress_remind_sent —— 主会话静默超过「进度提醒间隔」后，Center 发送进度汇报提醒。走的是与静默提醒同一条 send.message 通道，回执见「Center收到提醒执行回执」那一格，没有独立的进度回执动作。',
+        match: (e) => e.action === '进度提醒已发送',
         requiredAbilities: ['send.message'],
     },
     {

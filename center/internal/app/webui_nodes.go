@@ -33,10 +33,22 @@ type nodeEngineGateway struct {
 	// sweeping 防重入——上一轮扫表未结束时跳过本轮 tick。
 	lastSweep map[string]int64
 	sweeping  atomic.Bool
+	// enabled 是全局监控闸门：报告 false 时整个节点系统停机——入口1 事件链、
+	// 入口2/3 的定时链与轮询链一律不执行。nil = 永远执行。
+	enabled func() bool
 }
 
 func newNodeEngineGateway(store *topologystore.Store, onError func(string)) *nodeEngineGateway {
 	return &nodeEngineGateway{store: store, onError: onError}
+}
+
+// SetEnabled installs the global monitoring gate. While it reports false the
+// gateway skips every chain execution (entry-1 events, entry-2 poll result,
+// entry-3 sweep, timer chains). Pass nil to disable the gate.
+func (g *nodeEngineGateway) SetEnabled(fn func() bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.enabled = fn
 }
 
 func (g *nodeEngineGateway) reportError(format string, args ...any) {
@@ -63,7 +75,7 @@ func (g *nodeEngineGateway) run(event map[string]any) (bool, error) {
 // this per node in its tree walk).
 func (g *nodeEngineGateway) runPoll(sessionID string) error {
 	err := g.execErr(func(eng *base.Engine) error {
-        return eng.RunPoll(map[string]any{"sessionID": sessionID})
+		return eng.RunPoll(map[string]any{"sessionID": sessionID})
 	})
 	if err != nil {
 		g.reportError("扫表链执行失败：%v", err)
@@ -142,6 +154,14 @@ func (g *nodeEngineGateway) entry3Active() bool {
 
 // exec runs fn against the (lazily rebuilt, generation-checked) engine.
 func (g *nodeEngineGateway) exec(fn func(*base.Engine) error) (bool, error) {
+	g.mu.Lock()
+	enabled := g.enabled
+	g.mu.Unlock()
+	if enabled != nil && !enabled() {
+		// 全局监控关闭：整个节点系统停机。handled=true 表示「由系统策略
+		// 处理」，调用方不会误报「画布未保存 flow」。
+		return true, nil
+	}
 	eng, err := g.engine()
 	if err != nil || eng == nil {
 		return false, err
