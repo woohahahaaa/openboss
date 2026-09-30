@@ -49,6 +49,8 @@ func SessionSheet(data map[string]any, matchFields string, op string, writeField
 		CreateIfMissing: createIfMissing,
 		CreateValues:    createValues,
 		ParentSessionID: jsonField(data, "parentSessionID"),
+		Agent:           pktAgent(data),
+		HostID:          pktHost(data),
 	})
 	// 写表是画布自己的决策（不发 wire 帧）：命中且真写了列才上报，console
 	// 才能观察「哪个画布把哪条记录改成了什么」。
@@ -67,33 +69,68 @@ func SessionSheet(data map[string]any, matchFields string, op string, writeField
 	}
 	// 只读：输出真实记录快照（大写驼峰字段名，与画布配置/条件分流判断字段一致），
 	// 下游节点按字段名直接取值；不存在时字段值为零值，由条件分流走"其他"。
+	// 上游整包先透传（parentSessionID / eventType 等事件字段要能穿过多级读节点
+	// 到达后面的写/建行节点）；记录里的非空字段再覆盖同名键——空记录不擦掉
+	// 上游才有值的事件字段（如 parentSessionID）。
 	if op == "read" {
-		out := map[string]any{
-			"sessionID":     sessionID,
-			"State":         record["State"],
-			"StateColor":    record["StateColor"],
-			"writtenFields": writeFields,
-			"newValue":      newValues,
-			"record":        record,
+		out := map[string]any{}
+		for k, v := range data {
+			out[k] = v
 		}
 		for k, v := range record {
-			if _, dup := out[k]; !dup {
-				out[k] = v
+			if isEmptySheetValue(v) {
+				continue
 			}
+			out[k] = v
+		}
+		out["sessionID"] = sessionID
+		out["writtenFields"] = writeFields
+		out["newValue"] = newValues
+		out["record"] = record
+		// State/StateColor 是分流的主字段：记录没有值时必须为空，不能留上游旧值。
+		if v, ok := record["State"]; ok && !isEmptySheetValue(v) {
+			out["State"] = v
+		} else {
+			delete(out, "State")
+		}
+		if v, ok := record["StateColor"]; ok && !isEmptySheetValue(v) {
+			out["StateColor"] = v
+		} else {
+			delete(out, "StateColor")
 		}
 		return out
 	}
-	// 写入分支：输出统一为「动作执行结果」= 布尔成败 + 会话身份 + 是否新建。
-	// 需要拿到写入后的字段值时，画布上再补一个「读取」节点（如入口二 Loop 的
-	// NotFoundStreak、入口三 maxReached 的 ReminderedCount）。
+	// 写入分支：输出 = 上游整包 + 动作执行结果（success/created/sessionID 等）。
+	// 透传上游字段让链路上的后续节点（如 boss 工具）继续取得到 eventType/minutes；
+	// 结果键覆盖同名上游键。需要写入后的字段值时，画布上再补一个「读取」节点。
 	created, _ := res["created"].(bool)
-	return map[string]any{
-		"success":   written,
-		"created":   created,
-		"sessionID": sessionID,
-		"agent":     sheetRecordAgent(data, record),
-		"hostID":    sheetRecordHost(data, record),
+	out := map[string]any{}
+	for k, v := range data {
+		out[k] = v
 	}
+	out["success"] = written
+	out["created"] = created
+	out["sessionID"] = sessionID
+	out["agent"] = sheetRecordAgent(data, record)
+	out["hostID"] = sheetRecordHost(data, record)
+	return out
+}
+
+// isEmptySheetValue 报告快照字段是否为空值（nil/空串/空数组）：读节点透传
+// 上游时，记录里的空值不覆盖上游同名键——否则 parentSessionID/agentType 这类
+// 「上游才有值」的事件字段会被空记录擦掉。
+func isEmptySheetValue(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case string:
+		return x == ""
+	case []string:
+		return len(x) == 0
+	case []any:
+		return len(x) == 0
+	}
+	return false
 }
 
 // sheetRecordAgent/Host 取写入/删除节点的身份字段：优先数据包，其次记录快照。

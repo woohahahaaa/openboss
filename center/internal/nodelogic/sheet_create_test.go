@@ -83,6 +83,55 @@ func TestSessionSheetCreateOnlyWhenMissing(t *testing.T) {
 	}
 }
 
+// TestSessionSheetCreateCarriesIdentityWhenMatchIsSessionIDOnly：matchFields
+// 只配 sessionID 时（例如 boss 前置的只建不改节点），建行仍从事件包取
+// agent/host 一起写入——否则建出来的行进不了 agent 分组、列表里看不到。
+func TestSessionSheetCreateCarriesIdentityWhenMatchIsSessionIDOnly(t *testing.T) {
+	sh := newCreateSheet(t)
+	SessionSheet(map[string]any{"sessionID": "B1", "agent": "opencode", "host": "h1"},
+		"sessionID", "write", "", "", true, "")
+	n, ok := sh.Find("B1")
+	if !ok {
+		t.Fatal("B1 not created")
+	}
+	if n.Agent != "opencode" || n.HostID != "h1" {
+		t.Fatalf("identity = %q/%q, want opencode/h1", n.Agent, n.HostID)
+	}
+}
+
+// TestSessionSheetReadPassesUpstreamPacket：读节点输出透传上游包（事件字段
+// 穿过多级读节点），记录里的非空字段覆盖同名键。
+func TestSessionSheetReadPassesUpstreamPacket(t *testing.T) {
+	sh := newCreateSheet(t)
+	sh.UpsertActive("S1", nil, 1000)
+
+	out := SessionSheet(map[string]any{
+		"sessionID": "S1", "agent": "opencode", "host": "h1",
+		"eventType": "agent_text_output", "parentSessionID": "P1",
+	}, "sessionID", "read", "", "", false, "")
+	if out["eventType"] != "agent_text_output" || out["parentSessionID"] != "P1" {
+		t.Fatalf("upstream fields lost: %v", out)
+	}
+	if out["State"] != sheet.StateWorking {
+		t.Fatalf("record field missing: State=%v", out["State"])
+	}
+}
+
+// TestSessionSheetReadOverridesStaleUpstreamFields 记录字段覆盖上游同名键：
+// 读后写循环里，旧包里的 NotFoundStreak 不能盖住刚读到的值。
+func TestSessionSheetReadOverridesStaleUpstreamFields(t *testing.T) {
+	sh := newCreateSheet(t)
+	sh.UpsertActive("S1", nil, 1000)
+	for i := 0; i < 5; i++ {
+		sh.IncReminderedCount("S1")
+	}
+	out := SessionSheet(map[string]any{"sessionID": "S1", "ReminderedCount": float64(0)},
+		"sessionID", "read", "", "", false, "")
+	if out["ReminderedCount"] != 5 {
+		t.Fatalf("stale upstream value won: ReminderedCount=%v", out["ReminderedCount"])
+	}
+}
+
 // TestJSONNode：JSON 节点输出原文 value + 解析后的 values；坏 JSON 只有 value。
 func TestJSONNode(t *testing.T) {
 	out := JSONNode(`{"State":"working","QuietSeconds":"120"}`)

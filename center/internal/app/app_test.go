@@ -367,26 +367,19 @@ func TestObserveActiveDoesNotTouchStateOrClock(t *testing.T) {
 	}
 }
 
-func TestObserveActiveMaterializesMissingSession(t *testing.T) {
+func TestObserveActiveDoesNotCreateRows(t *testing.T) {
 	sh, _, _ := newTestSheet(t)
 	observeActive(protocol.ActivePayload{SessionID: "S1"}, "opencode", sh, NewEventLog(), nil, "host-a")
 
-	n, ok := sh.Find("S1")
-	if !ok {
-		t.Fatal("session must be materialized by the observer")
-	}
-	if n.Agent != "opencode" || n.HostID != "host-a" {
-		t.Fatalf("stamped identity = agent=%q host=%q, want opencode/host-a", n.Agent, n.HostID)
-	}
-	// 新节点出生默认 working（与画布入口1 链对任何新鲜活动会写入的状态一致）。
-	if n.State != sheet.StateWorking {
-		t.Fatalf("new node state = %q, want working", n.State)
+	if _, ok := sh.Find("S1"); ok {
+		t.Fatal("observer must not create a sheet row — row creation belongs to the canvas node flow")
 	}
 }
 
-// TestObserveActiveResolvesDirectParent 只认直接父：统一字段 parentSessionID
-// 优先，旧字段 parentID / ancestors 兼容（链取最后一个），不再需要整条链。
-func TestObserveActiveResolvesDirectParent(t *testing.T) {
+// TestObserveActiveRefreshesHierarchyOnExistingRow 只认直接父：统一字段
+// parentSessionID 优先，旧字段 parentID / ancestors 兼容（链取最后一个）；
+// 记录不存在时不做任何事（建行由画布节点负责）。
+func TestObserveActiveRefreshesHierarchyOnExistingRow(t *testing.T) {
 	cases := []struct {
 		name string
 		p    protocol.ActivePayload
@@ -400,11 +393,12 @@ func TestObserveActiveResolvesDirectParent(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			sh, _, _ := newTestSheet(t)
+			sh.UpsertActive("C", nil, 1000)
 			observeActive(tc.p, "opencode", sh, NewEventLog(), nil, "host-a")
 
 			child, ok := sh.Find("C")
 			if !ok {
-				t.Fatal("child not materialized")
+				t.Fatal("child row missing")
 			}
 			if child.Parent == nil || child.Parent.SessionID != tc.want {
 				t.Fatalf("child parent = %+v, want %s", child.Parent, tc.want)

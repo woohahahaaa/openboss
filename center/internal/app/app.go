@@ -2249,12 +2249,13 @@ func hookDebugDetail(eventType string, detail protocol.Detail, toolName string) 
 }
 
 // observeActive is the passive activity observer that replaces the old
-// hardcoded handleActive business path. It only materializes the sheet row
-// (EnsureNodeForHost — create-if-missing, no state/clock side effects),
-// refreshes session facts (model/name), records the activity log, and notes
-// the activity-clock reset for user messages. Every state decision
-// (revive / stop / error / reminder reset / delete) belongs to the canvas
-// node flow, which runs after this observer and reads the true state.
+// hardcoded handleActive business path. It refreshes session facts
+// (hierarchy/model/name) on already-existing rows, records the activity log,
+// and notes the activity-clock reset for user messages — it never creates a
+// sheet row (row creation belongs to the canvas node flow, Session Sheet's
+// 「无记录则新建」). Every state decision (revive / stop / error / reminder
+// reset / delete) also belongs to the canvas, which runs after this observer
+// and reads the true state.
 func observeActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessLog *EventLog, decisions debuglog.DecisionRecorder, hostID string, reminderLimits ...int) {
 	reminderLimit := 0
 	if len(reminderLimits) > 0 {
@@ -2263,13 +2264,11 @@ func observeActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sess
 	// Hierarchy is a single fact: the direct parent. parentSessionID is the
 	// unified field name; legacy parentID / ancestor chains resolve through
 	// DirectParent. The full chain is derived by readers walking these links.
+	// 建行由画布节点完成（Session Sheet 的「无记录则新建」）——这里不再直写
+	// 建行；只对已存在的记录刷新层级事实（SetHierarchy 找不到记录时是空操作，
+	// 新记录的父链由画布建行时按事件包的 parentSessionID 一起挂好）。
 	parentID := protocol.DirectParent(p.ParentSessionID, p.ParentID, p.Ancestors)
-	var ancestors []string
-	if parentID != "" {
-		// Carry the direct parent so EnsureNodeForHost materializes the
-		// parent placeholder when the parent has not reported yet.
-		ancestors = []string{parentID}
-	}
+	sh.SetHierarchy(p.SessionID, parentID, p.UpdatedAt)
 	if p.User {
 		// A real user message resets the session's quiet/activity clock (the
 		// canvas chain writes LastValidAt=now). Read how long the clock had
@@ -2287,13 +2286,9 @@ func observeActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sess
 				fmt.Sprintf("无输出时间：%s→0秒（用户输入文字）", formatElapsed(elapsed)))
 		}
 	}
-	// Materialize the sheet row if missing so the canvas matching by
-	// hostID/agentID/sessionID always has a record to find; existing nodes
-	// are left exactly as they are.
-	sh.EnsureNodeForHost(agent, hostID, p.SessionID, ancestors)
-	// Record the host-reported hierarchy facts: the direct parent and the
-	// host's own record-update time, which arbitrates parent/child conflicts.
-	sh.SetHierarchy(p.SessionID, parentID, p.UpdatedAt)
+	// 建行已退役：由画布节点（Session Sheet「无记录则新建」）完成，Go 侧不再
+	// 直写建行——「eye 活动必须经节点写表」。名称/模型只对已存在的记录刷新，
+	// 未命中时各自是空操作。
 	action := activitylog.ActionAgentOutputText
 	detail := "Agent 输出文字"
 	if p.User {

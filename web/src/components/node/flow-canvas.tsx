@@ -1070,7 +1070,9 @@ const edgeSeq = useRef(0);
             const c = child as FunctionFlowNode;
             for (const p of c.data.node.params) {
                 const isIn = p.role === 'in' || (p.role !== 'config' && !p.hasDefault);
-                if (isIn && !fed.has(`${c.id}:in:${p.name}`)) {
+                // 条件性输入口：Session Sheet 的「新建字段」只在勾选「无记录则新建」时存在。
+                const gatedOff = p.name === 'createValues' && (c.data.values?.['createIfMissing'] ?? '') !== 'true';
+                if (isIn && !gatedOff && !fed.has(`${c.id}:in:${p.name}`)) {
                     inputParams.push({ childId: c.id, param: p.name });
                 }
             }

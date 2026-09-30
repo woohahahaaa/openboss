@@ -59,12 +59,15 @@ type SheetOption struct {
 	ConstantValue string // 连入的常量节点值
 	Mode          string // readOnly / writeThenRead（默认"writeThenRead"）
 	// CreateIfMissing：定位不到记录时新建一条。身份取 Locate 的
-	// sessionID/agentID/hostID；ParentSessionID 非空时按直接父挂链；
+	// sessionID/agentID/hostID（Agent/HostID 非空时优先，供 matchFields 只配
+	// sessionID 的节点也带上完整身份）；ParentSessionID 非空时按直接父挂链；
 	// CreateValues 是新建时额外写入的字段（JSON 对象，列名 → 值）。
 	// 只建不改：WriteField 留空时，命中的已有记录一个字段都不动。
 	CreateIfMissing bool
 	CreateValues    string
 	ParentSessionID string
+	Agent           string
+	HostID          string
 }
 
 // fieldSetters maps the query/write field names (same keys the canvas
@@ -405,7 +408,14 @@ func EditSheet(o SheetOption) map[string]any {
 		if p := strings.TrimSpace(o.ParentSessionID); p != "" && p != key {
 			ancestors = []string{p}
 		}
-		n = sh.EnsureNodeForHost(o.Locate["agentID"], o.Locate["hostID"], key, ancestors)
+		agent, hostID := strings.TrimSpace(o.Agent), strings.TrimSpace(o.HostID)
+		if agent == "" {
+			agent = o.Locate["agentID"]
+		}
+		if hostID == "" {
+			hostID = o.Locate["hostID"]
+		}
+		n = sh.EnsureNodeForHost(agent, hostID, key, ancestors)
 		if n != nil {
 			created = true
 			applyCreateValues(n, o.CreateValues)
