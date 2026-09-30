@@ -2,55 +2,28 @@ package sheet
 
 import "testing"
 
-// stateColor 由 State 单点派生：状态一变就重算，字段永远有值，读侧只认这个
-// 字段，不再各自按 State 上色。
-func TestStateColorDerivedFromState(t *testing.T) {
+// StateColor 是独立字段：内置状态转换不再推导颜色，画布写入什么就是什么。
+func TestStateColorIsNotDerived(t *testing.T) {
 	s := &Sheet{index: map[string]*Node{}}
 	s.nowFn = func() int64 { return 1000 }
 	s.EnsureFor("opencode", "S1", nil, 1000)
 	get := func() *Node { return s.index["S1"] }
 
-	if got := get().StateColor; got != colorGreen {
-		t.Fatalf("new working node color=%q want %q", got, colorGreen)
+	if get().StateColor != "" {
+		t.Fatalf("new node color=%q want empty (canvas owns it)", get().StateColor)
 	}
+	get().StateColor = "#4cc157"
 	s.Stop("S1", 2000)
-	if get().State != StateStopped || get().StateColor != colorOrange {
-		t.Fatalf("stop: state=%q color=%q want %q", get().State, get().StateColor, colorOrange)
+	if get().State != StateStopped || get().StateColor != "#4cc157" {
+		t.Fatalf("stop must not touch color: state=%q color=%q", get().State, get().StateColor)
 	}
 	s.MarkSick("S1", 4000)
-	if get().StateColor != colorRed {
-		t.Fatalf("sick (no reminders) color=%q want %q", get().StateColor, colorRed)
+	if get().StateColor != "#4cc157" {
+		t.Fatalf("sick must not touch color: %q", get().StateColor)
 	}
 	s.Revive("S1")
-	if get().StateColor != colorGreen {
-		t.Fatalf("revive color=%q want %q", get().StateColor, colorGreen)
-	}
-	s.MarkRemindFailed("S1", 5000)
-	if get().StateColor != colorOrange {
-		t.Fatalf("remind_failed color=%q want %q", get().StateColor, colorOrange)
-	}
-}
-
-// reminding 子态：working 且有提醒次数 → 红；清零后回绿。达上限的 sick
-// （remind exhausted）→ 橙。
-func TestStateColorRemindingSubstate(t *testing.T) {
-	s := &Sheet{index: map[string]*Node{}}
-	s.nowFn = func() int64 { return 1000 }
-	s.EnsureFor("opencode", "S1", nil, 1000)
-	get := func() *Node { return s.index["S1"] }
-
-	s.IncReminderedCount("S1")
-	if got := get().StateColor; got != colorRed {
-		t.Fatalf("reminding color=%q want %q", got, colorRed)
-	}
-	s.ResetReminder("S1")
-	if got := get().StateColor; got != colorGreen {
-		t.Fatalf("after reset color=%q want %q", got, colorGreen)
-	}
-	get().ReminderedCount = 10
-	s.MarkSick("S1", 2000)
-	if got := get().StateColor; got != colorOrange {
-		t.Fatalf("remind exhausted color=%q want %q", got, colorOrange)
+	if get().StateColor != "#4cc157" {
+		t.Fatalf("revive must not touch color: %q", get().StateColor)
 	}
 }
 

@@ -39,52 +39,6 @@ func isFinishedState(state string) bool {
 	return false
 }
 
-// 状态圆点调色板：十六进制色值，是 UI、会话日志、agent 状态点读取的唯一颜色
-// 来源（stateColor 字段）。颜色只由 State 决定——reminding 这一子态再叠加
-// ReminderedCount（working 且有提醒次数 = reminding 红）——单点计算，状态一变
-// 就重算，字段永远有值。
-const (
-	colorGreen  = "#4cc157"
-	colorOrange = "#f07900"
-	colorRed    = "#f4514f"
-	colorGray   = "#868686"
-)
-
-// StateColorFor returns the state-dot colour for a node's current lifecycle
-// status. The caller-facing colour always matches the state the UI shows.
-func StateColorFor(n *Node) string {
-	if n == nil {
-		return ""
-	}
-	switch n.State {
-	case StateWorking, StateSubsessionWorking:
-		if n.ReminderedCount > 0 {
-			return colorRed // reminding
-		}
-		return colorGreen
-	case StateStopped, StateRemindFailed:
-		return colorOrange
-	case StateSick:
-		if n.ReminderedCount > 0 {
-			return colorOrange // remind exhausted
-		}
-		return colorRed
-	case StateError, StateDeleted, StateArchived:
-		return colorGray
-	}
-	return ""
-}
-
-// RefreshStateColor recomputes n.StateColor from its current state. Every place
-// that changes State or ReminderedCount must call it so the stored colour never
-// drifts from the state.
-func RefreshStateColor(n *Node) {
-	if n == nil {
-		return
-	}
-	n.StateColor = StateColorFor(n)
-}
-
 // defaultStopHoldSec is how long a stopped session stays stopped despite
 // incoming active events, so trailing activity right after a stop cannot
 // instantly revive it. 0 disables the window: any active event revives.
@@ -134,11 +88,10 @@ type Node struct {
 	ParentSessionID string `json:"parentSessionID" group:"基础信息" desc:"父会话 ID（EYE 直接上报的向上关系）" kind:"text"`
 	// State is Center's authoritative lifecycle state.
 	State string `json:"state" group:"生命周期" desc:"生命周期状态（working/stopped/sick/deleted/archived 等）" kind:"state"`
-	// StateColor is the display color of the state dot and the single source
-	// of truth every reader (session sheet, logs, agent status dot) renders.
-	// It is derived from State (plus ReminderedCount for the reminding
-	// sub-state) via RefreshStateColor, so it is always populated; nothing
-	// reads State to pick a colour.
+	// StateColor is the display color of the state dot. It is the single
+	// source of truth for the color: the canvas node flow writes it and every
+	// reader (session sheet, logs) shows this value verbatim — nothing
+	// derives a color from State.
 	StateColor string `json:"stateColor" group:"生命周期" desc:"状态圆点颜色" kind:"color"`
 	// EndAt is the unix-seconds timestamp when the session entered an
 	// expiring terminal state (stopped / sick / remind_failed); 0 means not
@@ -347,7 +300,6 @@ func (s *Sheet) RestoreReminder(id string, lastRemindedAt int64, count int) {
 	if n, ok := s.index[id]; ok {
 		n.LastRemindedAt = lastRemindedAt
 		n.ReminderedCount = count
-		RefreshStateColor(n)
 	}
 }
 
@@ -500,11 +452,9 @@ func (s *Sheet) RecomputeFrozen() {
 			switch n.State {
 			case StateWorking, StateSubsessionWorking, StateStopped, StateSick, StateRemindFailed:
 				n.State = StateSubsessionWorking
-				RefreshStateColor(n)
 			}
 		case n.State == StateSubsessionWorking:
 			n.State = StateWorking
-			RefreshStateColor(n)
 		}
 		return frozen
 	}
@@ -708,7 +658,6 @@ func (s *Sheet) upsertActiveLocked(agent, hostID, id string, ancestors []string,
 		if n.State == StateError || n.State == StateDeleted {
 			n.State = StateWorking
 			n.EndAt = 0
-			RefreshStateColor(n)
 		}
 		return n
 	}
@@ -728,7 +677,6 @@ func (s *Sheet) upsertActiveLocked(agent, hostID, id string, ancestors []string,
 		if cur.State == StateError || cur.State == StateDeleted {
 			cur.State = StateWorking
 			cur.EndAt = 0
-			RefreshStateColor(cur)
 		}
 		cur.LastValidAt = now
 		// Reminder count is NOT cleared here: resetting the reminder episode
@@ -768,7 +716,6 @@ func (s *Sheet) ensureLocked(id string, parent *Node, now int64) *Node {
 		s.roots = append(s.roots, n)
 	}
 	s.index[id] = n
-	RefreshStateColor(n)
 	return n
 }
 
@@ -868,7 +815,6 @@ func (s *Sheet) MarkPollResult(id string, ok bool, nowSec int64) {
 		if n.State == StateError || n.State == StateSick || n.State == StateDeleted || n.State == StateArchived {
 			n.State = StateWorking
 			n.EndAt = 0
-			RefreshStateColor(n)
 		}
 		return
 	}
@@ -880,7 +826,6 @@ func (s *Sheet) MarkPollResult(id string, ok bool, nowSec int64) {
 	const missingSecondsToDelete = 3
 	if n.NotFoundStreak >= missingPollsToDelete && nowSec-n.NotFoundStreakAt >= missingSecondsToDelete {
 		n.State = StateDeleted
-		RefreshStateColor(n)
 	}
 }
 
@@ -891,7 +836,6 @@ func (s *Sheet) MarkPollError(id string, now int64) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok && n.State == StateWorking {
 		n.State = StateError
-		RefreshStateColor(n)
 	}
 }
 
@@ -906,7 +850,6 @@ func (s *Sheet) MarkDeleted(id string) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.State = StateDeleted
-		RefreshStateColor(n)
 	}
 }
 
@@ -919,7 +862,6 @@ func (s *Sheet) MarkArchived(id string) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.State = StateArchived
-		RefreshStateColor(n)
 	}
 }
 
@@ -1117,7 +1059,6 @@ func (s *Sheet) IncReminderedCount(id string) int {
 		return 0
 	}
 	n.ReminderedCount++
-	RefreshStateColor(n)
 	return n.ReminderedCount
 }
 
@@ -1206,7 +1147,6 @@ func (s *Sheet) Stop(id string, now int64) {
 		}
 		n.EndAt = now
 		n.State = StateStopped
-		RefreshStateColor(n)
 	}
 }
 
@@ -1221,7 +1161,6 @@ func (s *Sheet) MarkSick(id string, now int64) {
 	if n, ok := s.index[id]; ok {
 		n.EndAt = now
 		n.State = StateSick
-		RefreshStateColor(n)
 	}
 }
 
@@ -1239,7 +1178,6 @@ func (s *Sheet) MarkRemindFailed(id string, now int64) {
 	if n, ok := s.index[id]; ok {
 		n.EndAt = now
 		n.State = StateRemindFailed
-		RefreshStateColor(n)
 	}
 }
 
@@ -1254,7 +1192,6 @@ func (s *Sheet) Revive(id string) {
 	if n, ok := s.index[id]; ok && (n.State == StateStopped || n.State == StateError || n.State == StateSick || n.State == StateRemindFailed) {
 		n.EndAt = 0
 		n.State = StateWorking
-		RefreshStateColor(n)
 	}
 }
 
@@ -1270,7 +1207,6 @@ func (s *Sheet) ResetReminder(id string) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.ReminderedCount = 0
-		RefreshStateColor(n)
 		s.fireReminderSinkLocked(id, n)
 	}
 }
@@ -1449,7 +1385,6 @@ func (s *Sheet) LoadInto(path string) error {
 		case "subsession_running":
 			n.State = StateSubsessionWorking
 		}
-		RefreshStateColor(n)
 	}
 	return nil
 }

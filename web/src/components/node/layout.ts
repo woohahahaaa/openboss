@@ -11,7 +11,7 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 45;
+export const LAYOUT_VERSION = 46;
 
 // ---------------------------------------------------------------------------
 // 预置节点图 = 当前部署画布的快照（58 节点/59 连线/3 编组/2 容器，layoutV 45）：
@@ -48,26 +48,26 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Condition#14": { "rules": "[{\"name\":\"quietUnset\",\"match\":\"all\",\"conds\":[{\"field\":\"QuietSeconds\",\"op\":\"=\",\"value\":\"0\"}]}]" },
     "Session Sheet": { "matchFields": "sessionID;agent;host", "newValues": "", "op": "read", "writeFields": "" },
     "Session Sheet#1": { "matchFields": "sessionID;agent;host", "newValues": "", "op": "read", "writeFields": "" },
-    "Session Sheet#2": { "matchFields": "sessionID;agent;host", "newValues": "working;now;0", "op": "write", "writeFields": "State;LastValidAt;ReminderedCount" },
-    "Session Sheet#3": { "matchFields": "sessionID;agent;host", "newValues": "subsession_working;now;0", "op": "write", "writeFields": "State;LastValidAt;ReminderedCount" },
+    "Session Sheet#2": { "matchFields": "sessionID;agent;host", "newValues": "working;now;0;#4cc157", "op": "write", "writeFields": "State;LastValidAt;ReminderedCount;StateColor" },
+    "Session Sheet#3": { "matchFields": "sessionID;agent;host", "newValues": "subsession_working;now;0;#4cc157", "op": "write", "writeFields": "State;LastValidAt;ReminderedCount;StateColor" },
     "Session Sheet#4": { "filterField": "State", "filterValues": "", "op": "read", "outputMode": "all", "matchFields": "sessionID;agent;host" },
     "Session Sheet#5": { "matchFields": "item.sessionID", "newValues": "", "op": "read", "writeFields": "" },
-    "Session Sheet#6": { "matchFields": "sessionID", "newValues": "working;0;0", "op": "write", "writeFields": "State;NotFoundStreak;NotFoundStreakAt" },
+    "Session Sheet#6": { "matchFields": "sessionID", "newValues": "working;0;0;#4cc157", "op": "write", "writeFields": "State;NotFoundStreak;NotFoundStreakAt;StateColor" },
     "Session Sheet#7": { "matchFields": "sessionID", "newValues": "0;0", "op": "write", "writeFields": "NotFoundStreak;NotFoundStreakAt" },
     "Session Sheet#8": { "matchFields": "item.sessionID", "newValues": "", "op": "read", "writeFields": "" },
-    "Session Sheet#9": { "matchFields": "sessionID", "newValues": "error", "op": "write", "writeFields": "State" },
+    "Session Sheet#9": { "matchFields": "sessionID", "newValues": "error;#868686", "op": "write", "writeFields": "State;StateColor" },
     "Session Sheet#10": { "matchFields": "item.sessionID", "newValues": "", "op": "read", "writeFields": "" },
     "Session Sheet#11": { "matchFields": "sessionID", "newValues": "+1;now", "op": "write", "writeFields": "NotFoundStreak;NotFoundStreakAt" },
     "Session Sheet#12": { "matchFields": "sessionID", "newValues": "+1", "op": "write", "writeFields": "NotFoundStreak" },
-    "Session Sheet#13": { "matchFields": "sessionID", "newValues": "deleted", "op": "write", "writeFields": "State" },
-    "Session Sheet#14": { "matchFields": "item.sessionID", "newValues": "archived", "op": "write", "writeFields": "State" },
+    "Session Sheet#13": { "matchFields": "sessionID", "newValues": "deleted;#868686", "op": "write", "writeFields": "State;StateColor" },
+    "Session Sheet#14": { "matchFields": "item.sessionID", "newValues": "archived;#868686", "op": "write", "writeFields": "State;StateColor" },
     "Session Sheet#15": { "filterField": "State", "filterValues": "", "matchFields": "sessionID;agent;host", "newValues": "", "op": "read", "outputMode": "all", "writeFields": "" },
     "Session Sheet#16": { "matchFields": "sessionID", "newValues": "", "op": "delete", "writeFields": "" },
-    "Session Sheet#17": { "matchFields": "sessionID", "newValues": "+1;now", "op": "write", "writeFields": "ReminderedCount;LastRemindedAt" },
-    "Session Sheet#18": { "matchFields": "sessionID", "newValues": "sick;now", "op": "write", "writeFields": "State;EndAt" },
-    "Session Sheet#19": { "matchFields": "sessionID", "newValues": "stopped;now", "op": "write", "writeFields": "State;EndAt" },
+    "Session Sheet#17": { "matchFields": "sessionID", "newValues": "+1;now;#f4514f", "op": "write", "writeFields": "ReminderedCount;LastRemindedAt;StateColor" },
+    "Session Sheet#18": { "matchFields": "sessionID", "newValues": "sick;now;#f07900", "op": "write", "writeFields": "State;EndAt;StateColor" },
+    "Session Sheet#19": { "matchFields": "sessionID", "newValues": "stopped;now;#f07900", "op": "write", "writeFields": "State;EndAt;StateColor" },
     "Session Sheet#20": { "matchFields": "sessionID", "newValues": "now", "op": "write", "writeFields": "ProgressAnchorAt" },
-    "Session Sheet#21": { "matchFields": "sessionID", "newValues": "stopped;now", "op": "write", "writeFields": "State;EndAt" },
+    "Session Sheet#21": { "matchFields": "sessionID", "newValues": "stopped;now;#f07900", "op": "write", "writeFields": "State;EndAt;StateColor" },
     "Session Sheet#22": { "op": "read", "matchFields": "sessionID", "writeFields": "", "newValues": "" },
     "Session Sheet#23": { "op": "read", "matchFields": "sessionID", "writeFields": "", "newValues": "" },
     "Session Sheet#24": { "matchFields": "sessionID", "newValues": "300", "op": "write", "writeFields": "QuietSeconds" },

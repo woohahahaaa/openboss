@@ -291,7 +291,7 @@ export interface SessionTestEntry {
     readonly detail?: string;
     readonly result: string;
     readonly state: string;
-    /** 状态颜色字段值（center 派生的十六进制色值，如 "#4cc157"），空则前端兜底白色。 */
+    /** 状态颜色字段值（画布节点写入的十六进制色值，如 "#4cc157"），空则前端兜底白色。 */
     readonly stateColor?: string;
     readonly servingEye?: ServingEye;
 }
