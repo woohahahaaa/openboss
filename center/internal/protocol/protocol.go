@@ -85,7 +85,7 @@ func DeriveEyeID(identity EyeIdentity) EyeID {
 	return EyeID(fmt.Sprintf("%s_%d_%d", identity.HostID, identity.EyePID, identity.EyeStartedAtMs))
 }
 
-// EYE → Center unified event types (18; see the unified-message-format doc §3).
+// EYE → Center unified event types (16; see the unified-message-format doc §3).
 const (
 	// Connection layer (sessionID empty, no status).
 	EventRegister   = "register"
@@ -100,8 +100,6 @@ const (
 	EventSessionIdle     = "session_idle"
 	EventSessionAbort    = "session_abort"
 	EventSessionDeleted  = "session_deleted"
-	EventSystemNotice    = "system_notice"
-	EventWaitingDecision = "waiting_decision"
 	EventBossQuiet       = "boss_quiet"
 	EventBossStop        = "boss_stop"
 	EventBossProgress    = "boss_progress"
@@ -175,7 +173,7 @@ type Event struct {
 
 // Valid reports whether the envelope satisfies the required-field contract:
 // time/host/agentType/event.type/event.detail all non-empty (see §2). Event
-// type must be one of the 19 known types.
+// type must be one of the 16 known types.
 func (env EventEnvelope) Valid() bool {
 	if env.Time <= 0 || env.Host == "" || env.AgentType == "" {
 		return false
@@ -189,13 +187,13 @@ func (env EventEnvelope) Valid() bool {
 	return true
 }
 
-// AcceptedEventType reports whether t is one of the 18 unified event types.
+// AcceptedEventType reports whether t is one of the 16 unified event types.
 func AcceptedEventType(t string) bool {
 	switch t {
 	case EventRegister, EventHeartbeat, EventUnregister,
 		EventUserTextInput, EventUserCommand, EventAgentTextOutput, EventAgentToolCall,
 		EventSessionIdle, EventSessionAbort, EventSessionDeleted,
-		EventSystemNotice, EventWaitingDecision, EventBossQuiet, EventBossStop,
+		EventBossQuiet, EventBossStop,
 		EventBossProgress, EventAck, EventDebug, EventError:
 		return true
 	default:
@@ -389,20 +387,6 @@ type IdleDetail struct {
 
 // DeletedDetail is the `session_deleted` event detail.
 type DeletedDetail struct {
-	Directory string `json:"directory,omitempty"`
-}
-
-// SystemNoticeDetail is the `system_notice` event detail. Notice is a bounded
-// free-text summary; other free-form fields may ride along in detail.
-type SystemNoticeDetail struct {
-	Notice    string `json:"notice,omitempty"`
-	Directory string `json:"directory,omitempty"`
-}
-
-// WaitingDecisionDetail is the `waiting_decision` event detail.
-type WaitingDecisionDetail struct {
-	Type      string `json:"decisionType,omitempty"`
-	Skippable bool   `json:"skippable,omitempty"`
 	Directory string `json:"directory,omitempty"`
 }
 
@@ -709,13 +693,6 @@ type SendMessageAckPayload struct {
 	EyeInstanceID string `json:"eyeInstanceID"`
 }
 
-// SystemNoticePayload is the `system_notice` event projection used by the app.
-type SystemNoticePayload struct {
-	SessionID string `json:"sessionID"`
-	Notice    string `json:"notice,omitempty"`
-	Directory string `json:"directory,omitempty"`
-}
-
 // AgentMdSetPayload is Center → Eye (agent.md.set).
 type AgentMdSetPayload struct {
 	// Content is the prompt body to place between the fingerprints.
@@ -742,22 +719,6 @@ type AgentMdCheckAckPayload struct {
 	Missing       bool   `json:"missing"`
 	Hash          string `json:"hash,omitempty"`
 	Content       string `json:"content,omitempty"`
-}
-
-// WaitingDecisionType is the kind of user decision a session is waiting on.
-type WaitingDecisionType string
-
-const (
-	WaitingDecisionAuthorization WaitingDecisionType = "authorization"
-	WaitingDecisionQuestion      WaitingDecisionType = "question"
-)
-
-// WaitingDecisionPayload is the `waiting_decision` event projection.
-type WaitingDecisionPayload struct {
-	SessionID string              `json:"sessionID"`
-	Type      WaitingDecisionType `json:"type"`
-	Skippable bool                `json:"skippable"`
-	Directory string              `json:"directory,omitempty"`
 }
 
 // AbortAckPayload confirms that Eye executed the abort (taskType=abort).

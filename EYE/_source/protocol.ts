@@ -22,8 +22,6 @@ export const FRAME = {
   EventDeleted: "event.deleted",
   EventCommand: "event.command",
   EventSessionInfo: "event.session_info",
-  EventSystemNotice: "event.system_notice",
-  EventWaitingDecision: "event.waiting_decision",
   ToolBoss: "tool.boss",
   ToolBossStop: "tool.boss_stop",
   ToolBossProgress: "tool.boss_progress",
@@ -165,28 +163,6 @@ export interface SessionInfoPayload {
   title?: string;
   /** Session model, when the host attached one to the session object. */
   model?: string;
-  directory?: string;
-}
-
-/** Mirror of protocol.go SystemNoticePayload (event.system_notice). */
-export interface SystemNoticePayload {
-  sessionID: string;
-  /** Bounded free-text summary of the notice (e.g. the error message). */
-  notice?: string;
-  directory?: string;
-}
-
-/** Waiting-decision kind (protocol.go WaitingDecisionType). */
-export type WaitingDecisionType = "authorization" | "question";
-
-/** Mirror of protocol.go WaitingDecisionPayload (event.waiting_decision). */
-export interface WaitingDecisionPayload {
-  sessionID: string;
-  /** What the session is waiting on: an authorization or a question. */
-  type: WaitingDecisionType;
-  /** Whether the flow can continue without the user acting: decided by the
-   *  host system, not by the user. */
-  skippable: boolean;
   directory?: string;
 }
 
@@ -429,7 +405,7 @@ export type AgentType = "opencode" | "chatgpt" | "openclaw" | "workbuddy";
 /** event.status — only results (ack / error) carry one; pure facts don't. */
 export type EventStatus = "success" | "failure" | "timeout";
 
-/** The 19 unified event types (spec §三). */
+/** The 16 unified event types (spec §三). */
 export const EVENT = {
   // 连接层
   Register: "register",
@@ -443,8 +419,6 @@ export const EVENT = {
   SessionIdle: "session_idle",
   SessionAbort: "session_abort",
   SessionDeleted: "session_deleted",
-  SystemNotice: "system_notice",
-  WaitingDecision: "waiting_decision",
   BossQuiet: "boss_quiet",
   BossStop: "boss_stop",
   BossProgress: "boss_progress",
@@ -577,23 +551,6 @@ export interface TerminalDetail {
   directory?: string;
 }
 
-/** system_notice — machine/system notice about a session. */
-export interface SystemNoticeDetail {
-  /** Bounded free-text summary; the full notice may go in detail extras. */
-  notice?: string;
-  directory?: string;
-}
-
-/** Waiting-decision kind for waiting_decision (spec §三). */
-export type WaitingDecisionDetailType = "authorize" | "question";
-
-/** waiting_decision — the session is blocked on an authorization/question. */
-export interface WaitingDecisionDetail {
-  decisionType?: WaitingDecisionDetailType;
-  skippable?: boolean;
-  directory?: string;
-}
-
 /** boss_quiet — set the quiet threshold. */
 export interface QuietDetail {
   /** 1–1440 minutes. */
@@ -666,7 +623,7 @@ export interface ErrorDetail {
   requestID?: string;
 }
 
-/** The full detail union for the 19 event types. */
+/** The full detail union for the 16 event types. */
 export type EventDetail =
   | RegisterDetail
   | HeartbeatDetail
@@ -676,8 +633,6 @@ export type EventDetail =
   | TextOutputDetail
   | ToolCallDetail
   | TerminalDetail
-  | SystemNoticeDetail
-  | WaitingDecisionDetail
   | QuietDetail
   | StopRequestDetail
   | ProgressDetail

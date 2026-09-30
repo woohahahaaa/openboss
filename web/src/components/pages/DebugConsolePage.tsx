@@ -93,8 +93,6 @@ const STATIC_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
     { value: 'session.deleted', label: '插件通信 · 会话删除' },
     { value: 'session.command', label: '插件通信 · 用户命令' },
     { value: 'session.info', label: '插件通信 · 会话信息' },
-    { value: 'session.notice', label: '插件通信 · 系统提示' },
-    { value: 'session.waiting_decision', label: '插件通信 · 等待决策' },
     { value: 'frame.heartbeat', label: '插件通信 · 心跳' },
     { value: 'frame.register', label: '插件通信 · 插件注册' },
     { value: 'frame.unregister', label: '插件通信 · 插件注销' },

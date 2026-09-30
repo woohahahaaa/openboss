@@ -24,43 +24,26 @@ describe("classifyRunEvent", () => {
     },
   );
 
-  test("a run.error reports a system notice with a bounded notice", () => {
+  test("a run.error is forwarded as plain agent activity", () => {
     const action = classifyRunEvent({ type: "run.error", run_id: "run-1", error: "provider auth failed" });
-    expect(action).toEqual({
-      kind: "systemNotice",
-      payload: { sessionID: "run-1", notice: "provider auth failed" },
-    });
-    expect(action === undefined ? undefined : envelopeFor(action, "/work")?.event.type).toBe(EVENT.SystemNotice);
+    expect(action).toEqual({ kind: "active", payload: { sessionID: "run-1" } });
+    expect(action === undefined ? undefined : envelopeFor(action, "/work")?.event.type).toBe(EVENT.AgentTextOutput);
   });
 
-  test("a run.error without an error detail still reports a system notice", () => {
-    const action = classifyRunEvent({ type: "run.error", run_id: "run-1" });
-    expect(action).toEqual({ kind: "systemNotice", payload: { sessionID: "run-1" } });
-  });
-
-  test("a long run.error detail is bounded", () => {
-    const long = "x".repeat(500);
-    const action = classifyRunEvent({ type: "run.error", run_id: "run-1", message: long });
-    expect(action).toEqual({
-      kind: "systemNotice",
-      payload: { sessionID: "run-1", notice: `${"x".repeat(200)}…` },
-    });
-  });
-
-  test("a session.status waiting for authorization reports waiting_decision", () => {
+  test("a session.status waiting for authorization reports activity", () => {
     const action = classifyRunEvent({ type: "session.status", run_id: "run-1", status: "waiting_for_authorization" });
     expect(action).toEqual({
-      kind: "waitingDecision",
-      payload: { sessionID: "run-1", type: "authorization", skippable: false },
+      kind: "active",
+      payload: { sessionID: "run-1" },
     });
-    expect(action === undefined ? undefined : envelopeFor(action, "/work")?.event.type).toBe(EVENT.WaitingDecision);
+    expect(action === undefined ? undefined : envelopeFor(action, "/work")?.event.type).toBe(EVENT.AgentTextOutput);
   });
 
-  test("a session.status with a waiting status object reports waiting_decision", () => {
+  test("a session.status with a waiting status object reports activity", () => {
     const action = classifyRunEvent({ type: "session.status", run_id: "run-1", status: { type: "awaiting_approval" } });
     expect(action).toEqual({
-      kind: "waitingDecision",
-      payload: { sessionID: "run-1", type: "authorization", skippable: false },
+      kind: "active",
+      payload: { sessionID: "run-1" },
     });
   });
 
@@ -170,7 +153,7 @@ describe("envelopeFor new-frame mapping", () => {
     const wait = classifyRunEvent({ type: "session.status", run_id: "run-1", status: "waiting_for_authorization" })!;
     expect(envelopeFor(wait, "/w")).toEqual({
       sessionID: "run-1",
-      event: { type: EVENT.WaitingDecision, detail: { decisionType: "authorize", skippable: false, directory: "/w" } },
+      event: { type: EVENT.AgentTextOutput, detail: { directory: "/w" } },
     });
   });
 });
@@ -266,16 +249,16 @@ describe("handleStreamLine", () => {
     expect(h.emitted).toEqual([]);
   });
 
-  test("a run.error is forwarded as system_notice without suppressing the session", async () => {
+  test("a run.error is forwarded as agent activity without suppressing the session", async () => {
     const h = harness();
     await handleStreamLine(JSON.stringify({ type: "run.error", run_id: "run-1", error: "api down" }), h.ctx);
     expect(h.emitted).toEqual([
-      { sessionID: "run-1", event: { type: EVENT.SystemNotice, detail: { notice: "api down", directory: "/work" } } },
+      { sessionID: "run-1", event: { type: EVENT.AgentTextOutput, detail: { directory: "/work" } } },
     ]);
     expect(h.ctx.suppressor.isSuppressed("run-1")).toBe(false);
   });
 
-  test("a waiting session.status is forwarded as waiting_decision", async () => {
+  test("a waiting session.status is forwarded as activity", async () => {
     const h = harness();
     await handleStreamLine(
       JSON.stringify({ type: "session.status", run_id: "run-1", status: "waiting_for_authorization" }),
@@ -284,7 +267,7 @@ describe("handleStreamLine", () => {
     expect(h.emitted).toEqual([
       {
         sessionID: "run-1",
-        event: { type: EVENT.WaitingDecision, detail: { decisionType: "authorize", skippable: false, directory: "/work" } },
+        event: { type: EVENT.AgentTextOutput, detail: { directory: "/work" } },
       },
     ]);
   });

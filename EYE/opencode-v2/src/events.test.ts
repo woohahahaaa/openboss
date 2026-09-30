@@ -253,6 +253,24 @@ test("V2 session.execution.interrupted (non-user) is treated as idle", async () 
   expect(ofEvent(sent, EVENT.SessionIdle).length).toBe(1);
 });
 
+test("V2 session.error (non-abort) is plain agent activity", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.error", { sessionID: "S1", error: { name: "ProviderAuthError", message: "bad key" } }));
+  expect(ofEvent(sent, EVENT.SessionAbort).length).toBe(0);
+  const actives = ofEvent(sent, EVENT.AgentTextOutput);
+  expect(actives.length).toBe(1);
+  expect(actives[0]?.sessionID).toBe("S1");
+});
+
+test("V2 session.execution.failed is plain agent activity", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.execution.failed", { sessionID: "S1", error: { name: "ProviderAuthError" } }));
+  expect(ofEvent(sent, EVENT.SessionAbort).length).toBe(0);
+  const actives = ofEvent(sent, EVENT.AgentTextOutput);
+  expect(actives.length).toBe(1);
+  expect(actives[0]?.sessionID).toBe("S1");
+});
+
 test("V2 tool.called learns the tool name from a preceding tool.input.started", async () => {
   const { sent, fire } = harness();
   await fire(v2Event("session.tool.input.started", {
@@ -333,7 +351,7 @@ test("V2 session.forked reports the child session as activity", async () => {
   expect(actives[0]?.sessionID).toBe("ses_child");
 });
 
-test("V2 permission.asked is a waiting_decision", async () => {
+test("V2 permission.asked is plain agent activity", async () => {
   const { sent, fire } = harness();
   await fire(v2Event("permission.asked", {
     id: "per_1",
@@ -344,11 +362,9 @@ test("V2 permission.asked is a waiting_decision", async () => {
     metadata: {},
     message: "allow?",
   }));
-  const waits = ofEvent(sent, EVENT.WaitingDecision);
-  expect(waits.length).toBe(1);
-  expect(waits[0]?.sessionID).toBe("S1");
-  expect(waits[0]?.event.detail.decisionType).toBe("authorize");
-  expect(waits[0]?.event.detail.skippable).toBe(false);
+  const actives = ofEvent(sent, EVENT.AgentTextOutput);
+  expect(actives.length).toBe(1);
+  expect(actives[0]?.sessionID).toBe("S1");
 });
 // V2 echo correlation: the reminder is injected via session.prompt, which
 // surfaces as session.inbox.enqueued(item.type=user) carrying the FULL text in

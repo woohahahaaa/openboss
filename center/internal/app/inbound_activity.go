@@ -71,22 +71,6 @@ func inboundActivityAction(env protocol.EventEnvelope) (action, detail string) {
 		return activitylog.ActionSessionIdle, "会话空闲（本轮完成，等待输入）"
 	case protocol.EventSessionDeleted:
 		return activitylog.ActionSessionDeleted, "会话已删除"
-	case protocol.EventSystemNotice:
-		var p protocol.SystemNoticeDetail
-		if d.Parse(&p) == nil && p.Notice != "" {
-			return activitylog.ActionSystemNotice, fmt.Sprintf("系统提示：%s", clip(p.Notice, 120))
-		}
-		return activitylog.ActionSystemNotice, "收到系统提示"
-	case protocol.EventWaitingDecision:
-		var p protocol.WaitingDecisionDetail
-		if d.Parse(&p) == nil {
-			sk := "可跳过"
-			if !p.Skippable {
-				sk = "不可跳过"
-			}
-			return activitylog.ActionWaitingDecision, fmt.Sprintf("等待用户决策 type=%s（%s）", p.Type, sk)
-		}
-		return activitylog.ActionWaitingDecision, "等待用户决策"
 	case protocol.EventBossQuiet:
 		var p protocol.BossQuietDetail
 		if d.Parse(&p) == nil {

@@ -107,12 +107,8 @@ func sessionLogAction(e debuglog.DebugEvent) (origin, action string, ok bool) {
 			return "Session", "Session 等待输入", true
 		case debuglog.TypeSessionDeleted:
 			return "Session", "Session 被删除", true
-		case debuglog.TypeSessionNotice:
-			return "Session", "收到系统提示", true
 		case debuglog.TypeSessionInfo:
 			return "Session", "会话信息更新", true
-		case debuglog.TypeSessionWaitingDecision:
-			return "Session", "等待用户决策", true
 		case debuglog.TypeToolBoss:
 			return "Session", "调用工具 boss", true
 		case debuglog.TypeToolBossStop:

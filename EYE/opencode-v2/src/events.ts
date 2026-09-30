@@ -22,9 +22,7 @@ import {
   type IdleEventPayload,
   type OCSession,
   type SessionInfoPayload,
-  type SystemNoticePayload,
   type UnifiedEnvelopeInput,
-  type WaitingDecisionPayload,
 } from "./protocol.js";
 import type { StopSuppressor } from "./stop-suppressor.js";
 
@@ -252,9 +250,7 @@ export type EventAction =
   | { kind: "abort"; payload: AbortEventPayload }
   | { kind: "idle"; payload: IdleEventPayload }
   | { kind: "deleted"; payload: DeletedEventPayload }
-  | { kind: "command"; payload: CommandPayload }
-  | { kind: "systemNotice"; payload: SystemNoticePayload }
-  | { kind: "waitingDecision"; payload: WaitingDecisionPayload };
+  | { kind: "command"; payload: CommandPayload };
 
 /** True when the event is a genuine user message (revives a stopped session). */
 function isUserMessage(event: RawEvent): boolean {
@@ -735,9 +731,9 @@ async function eventActionFor(
     case "session.error": {
       // A user-initiated abort surfaces as session.error with
       // error.name === "MessageAbortedError" (e.g. OpenCode's abort button /
-      // Esc). Any other error (provider auth, output length, API…) is a
-      // system notice: report it so Center can surface it, but the session
-      // is still running (it stays plain activity, no abort).
+      // Esc). Any other error (provider auth, output length, API…) is
+      // ordinary agent activity: report it so Center sees the session, but
+      // the session is still running (no abort).
       const props = asRecord(event.properties);
       if (props === undefined) return undefined;
       const sessionID = stringOrUndefined(props.sessionID) ?? v2SessionID(event);
@@ -747,8 +743,7 @@ async function eventActionFor(
       if (errName === "MessageAbortedError") {
         return { kind: "abort", payload: { sessionID } };
       }
-      const detail = errName ?? stringOrUndefined(props.errorMessage) ?? stringOrUndefined(asRecord(props.data)?.message);
-      return { kind: "systemNotice", payload: { sessionID, notice: boundDetail(detail) } };
+      return { kind: "active", payload: { sessionID } };
     }
     case "tui.command.execute": {
       // Official hook for a user slash command. /boss has its own semantics
@@ -771,23 +766,22 @@ async function eventActionFor(
         : { kind: "active", payload: { sessionID, user: true, ancestors } };
     }
     case "permission.asked": {
-      // V2 (opencode ≥ 2.0) name for a waiting user decision; the V1 host
-      // vocabulary used permission.updated, which 2.0.18 never emits. Same
-      // conservative semantics: authorization, not skippable.
+      // V2 (opencode ≥ 2.0) name that used to be treated as a waiting user
+      // decision; the V1 host vocabulary used permission.updated, which 2.0.18
+      // never emits. A permission wait is now ordinary agent activity, not a
+      // distinct state, so it is reported as plain activity.
       const sessionID = v2SessionID(event);
       if (sessionID === undefined) return undefined;
-      return { kind: "waitingDecision", payload: { sessionID, type: "authorization", skippable: false } };
+      return { kind: "active", payload: { sessionID } };
     }
     case "permission.updated": {
-      // A waiting user decision (authorization). Optional capability: only
-      // the hosts that surface permission events report it. Skippability is
-      // decided by the host system; when the event does not say, default to
-      // not skippable (conservative — tells the user to act on it).
+      // A permission wait (authorization) is ordinary agent activity now: no
+      // distinct waiting state exists, so it is reported as plain activity.
       const props = asRecord(event.properties);
       if (props === undefined) return undefined;
       const sessionID = stringOrUndefined(props.sessionID);
       if (sessionID === undefined) return undefined;
-      return { kind: "waitingDecision", payload: { sessionID, type: "authorization", skippable: false } };
+      return { kind: "active", payload: { sessionID } };
     }
     case "session.status": {
       // status.type "idle" means the user stopped / the reply finished: the
@@ -854,13 +848,9 @@ async function eventActionFor(
         : { kind: "idle", payload: { sessionID } };
     }
     case "session.execution.failed": {
-      const data = v2Data(event);
       const sessionID = v2SessionID(event);
       if (sessionID === undefined) return undefined;
-      const err = asRecord(data?.error) ?? asRecord(data?.result);
-      const errName = err === undefined ? undefined : stringOrUndefined(err.name);
-      const detail = errName ?? stringOrUndefined(data?.message) ?? "execution failed";
-      return { kind: "systemNotice", payload: { sessionID, notice: boundDetail(detail) } };
+      return { kind: "active", payload: { sessionID } };
     }
     case "session.tool.input.started": {
       // V2（opencode ≥ 2.0）里**唯一**带工具名的事件：data.name。called /
@@ -1139,37 +1129,6 @@ function toEnvelope(
         },
       };
     }
-    case "systemNotice": {
-      const p = payload as SystemNoticePayload;
-      return {
-        ...common,
-        event: {
-          type: EVENT.SystemNotice,
-          detail: {
-            ...(p.notice !== undefined ? { notice: p.notice } : {}),
-            ...(p.directory !== undefined ? { directory: p.directory } : {}),
-          },
-        },
-      };
-    }
-    case "waitingDecision": {
-      const p = payload as WaitingDecisionPayload;
-      return {
-        ...common,
-        event: {
-          type: EVENT.WaitingDecision,
-          detail: {
-            // 旧 WaitingDecisionPayload.type (authorization|question) → 规范
-            // detail.decisionType (authorize|question)。
-            ...(p.type === "authorization" || p.type === "question"
-              ? { decisionType: p.type === "authorization" ? ("authorize" as const) : ("question" as const) }
-              : {}),
-            ...(p.skippable !== undefined ? { skippable: p.skippable } : {}),
-            ...(p.directory !== undefined ? { directory: p.directory } : {}),
-          },
-        },
-      };
-    }
   }
 }
 
@@ -1187,12 +1146,6 @@ function containsStandaloneStopMarker(text: string): boolean {
   if (line.trim().toLowerCase() === BOSS_STOP_MARKER) return true;
   }
   return false;
-}
-
-/** Bounded, redaction-safe summary for system notices (kept short). */
-function boundDetail(s: string | undefined, max = 200): string | undefined {
-  if (s === undefined) return undefined;
-  return s.length > max ? s.slice(0, max) + "…" : s;
 }
 
 /** Re-export for callers that want to mint their own envelopes. */

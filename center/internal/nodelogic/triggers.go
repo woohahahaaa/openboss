@@ -67,10 +67,6 @@ func eyeEventDebugType(eventType string) (string, bool) {
 		return debuglog.TypeSessionAbort, true
 	case "session_deleted":
 		return debuglog.TypeSessionDeleted, true
-	case "system_notice":
-		return debuglog.TypeSessionNotice, true
-	case "waiting_decision":
-		return debuglog.TypeSessionWaitingDecision, true
 	case "boss_quiet":
 		return debuglog.TypeToolBoss, true
 	case "boss_stop":

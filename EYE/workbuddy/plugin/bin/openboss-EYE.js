@@ -73,8 +73,6 @@ var FRAME = {
   EventDeleted: "event.deleted",
   EventCommand: "event.command",
   EventSessionInfo: "event.session_info",
-  EventSystemNotice: "event.system_notice",
-  EventWaitingDecision: "event.waiting_decision",
   ToolBoss: "tool.boss",
   ToolBossStop: "tool.boss_stop",
   ToolBossProgress: "tool.boss_progress",
@@ -110,8 +108,6 @@ var EVENT = {
   SessionIdle: "session_idle",
   SessionAbort: "session_abort",
   SessionDeleted: "session_deleted",
-  SystemNotice: "system_notice",
-  WaitingDecision: "waiting_decision",
   BossQuiet: "boss_quiet",
   BossStop: "boss_stop",
   BossProgress: "boss_progress",
@@ -123,7 +119,6 @@ var EVENT = {
 // src/events.ts
 var BOSS_STOP_MARKER = "boss_stop";
 var BOSS_COMMAND_PREFIX = "/boss";
-var NOTICE_MAX = 200;
 function str(v) {
   return typeof v === "string" && v.length > 0 ? v : undefined;
 }
@@ -166,8 +161,8 @@ function classifyRunEvent(raw) {
   }
   if (type === "run.error") {
     return {
-      kind: "systemNotice",
-      payload: { sessionID: runID, notice: boundedNotice(errorDetailOf(event)) }
+      kind: "active",
+      payload: { sessionID: runID, ...model !== undefined ? { model } : {} }
     };
   }
   const role = str(event.role);
@@ -220,8 +215,8 @@ function classifyRunEvent(raw) {
   }
   if (type === "session.status") {
     return waitingStatusLabel(event) !== undefined ? {
-      kind: "waitingDecision",
-      payload: { sessionID: runID, type: "authorization", skippable: false }
+      kind: "active",
+      payload: { sessionID: runID, ...model !== undefined ? { model } : {} }
     } : undefined;
   }
   if (type === "session.idle" || type === "message.part.updated" || type === "message.part.delta" || type === "session.created" || type === "session.updated" || type === "session.compacted") {
@@ -242,33 +237,6 @@ function envelopeFor(action, directory) {
           ...p2.ancestors !== undefined ? { ancestors: p2.ancestors } : {},
           ...p2.parentID !== undefined ? { parentID: p2.parentID } : {},
           ...p2.updatedAt !== undefined ? { updatedAt: p2.updatedAt } : {},
-          ...directory !== "" ? { directory } : {}
-        }
-      }
-    };
-  }
-  if (action.kind === "systemNotice") {
-    const p2 = action.payload;
-    return {
-      sessionID: p2.sessionID,
-      event: {
-        type: EVENT.SystemNotice,
-        detail: {
-          ...p2.notice !== undefined ? { notice: p2.notice } : {},
-          ...directory !== "" ? { directory } : {}
-        }
-      }
-    };
-  }
-  if (action.kind === "waitingDecision") {
-    const p2 = action.payload;
-    return {
-      sessionID: p2.sessionID,
-      event: {
-        type: EVENT.WaitingDecision,
-        detail: {
-          decisionType: p2.type === "question" ? "question" : "authorize",
-          skippable: p2.skippable,
           ...directory !== "" ? { directory } : {}
         }
       }
@@ -376,17 +344,6 @@ function asRecord(v) {
 }
 function stringValue(v) {
   return typeof v === "string" && v.length > 0 ? v : undefined;
-}
-function errorDetailOf(event) {
-  return str(event.error) ?? str(event.message) ?? str(event.content);
-}
-function boundedNotice(v) {
-  if (v === undefined)
-    return;
-  const trimmed = v.trim();
-  if (trimmed.length === 0)
-    return;
-  return trimmed.length <= NOTICE_MAX ? trimmed : `${trimmed.slice(0, NOTICE_MAX)}…`;
 }
 function waitingStatusLabel(event) {
   const status = event.status;

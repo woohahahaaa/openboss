@@ -134,7 +134,7 @@ type DebugEvent struct {
 // event type string (register, user_text_input, agent_tool_call, …). The
 // debug console filter consumes this closed set.
 const (
-	// Inbound protocol frames — the unified EYE → Center event types (19).
+	// Inbound protocol frames — the unified EYE → Center event types (17).
 	TypeFrameRegister          = "register"
 	TypeFrameHeartbeat         = "heartbeat"
 	TypeFrameUnregister        = "unregister"
@@ -145,8 +145,6 @@ const (
 	TypeSessionIdle            = "session_idle"
 	TypeSessionAbort           = "session_abort"
 	TypeSessionDeleted         = "session_deleted"
-	TypeSessionNotice          = "system_notice"
-	TypeSessionWaitingDecision = "waiting_decision"
 	// TypeSessionInfo is the plugin's passive session-info report (title rides
 	// the envelope's sessionName on every upload once known).
 	TypeSessionInfo = "session.info"
@@ -208,7 +206,7 @@ func KnownType(t string) bool {
 	case TypeFrameRegister, TypeFrameHeartbeat, TypeFrameUnregister,
 		TypeUserTextInput, TypeUserCommand, TypeAgentTextOutput, TypeAgentToolCall,
 		TypeSessionIdle, TypeSessionAbort, TypeSessionDeleted,
-		TypeSessionNotice, TypeSessionWaitingDecision, TypeToolBoss, TypeToolBossStop,
+		TypeToolBoss, TypeToolBossStop,
 		TypeToolBossProgress, TypeAck, TypeDebugInfo, TypeError, TypeSessionInfo,
 		TypeCmdSendMessage, TypeCmdAbort, TypeCmdOCSessionGet,
 		TypeResultOk, TypeResultError, TypeResultTimeout, TypeResultNotFound, TypeResultSkipped,

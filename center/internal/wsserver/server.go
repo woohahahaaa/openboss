@@ -90,12 +90,6 @@ type Config struct {
 	// connected eye: a name is a fact about the session, not about the process
 	// being monitored.
 	OnSessionInfo func(protocol.SessionInfoPayload)
-	// OnSystemNotice fires when the eye reports a system-level notice
-	// surfaced in the session (e.g. an error).
-	OnSystemNotice func(protocol.SystemNoticePayload)
-	// OnWaitingDecision fires when the eye reports the session is waiting on
-	// a user decision (authorization / question).
-	OnWaitingDecision func(protocol.WaitingDecisionPayload)
 	// OnBoss fires when the boss custom tool sets a quiet threshold.
 	OnBoss func(protocol.BossToolPayload)
 	// OnBossStop fires when the boss_stop custom tool is invoked.
@@ -204,19 +198,17 @@ type conn struct {
 }
 
 type observedEvent struct {
-	conn            *conn
-	sequence        uint64
-	observedAt      time.Time
-	kind            string
-	active          protocol.ActivePayload
-	abort           protocol.AbortEventPayload
-	idle            protocol.IdleEventPayload
-	deleted         protocol.DeletedEventPayload
-	command         protocol.CommandPayload
-	boss            protocol.BossToolPayload
-	bossStop        protocol.BossStopToolPayload
-	systemNotice    protocol.SystemNoticePayload
-	waitingDecision protocol.WaitingDecisionPayload
+	conn       *conn
+	sequence   uint64
+	observedAt time.Time
+	kind       string
+	active     protocol.ActivePayload
+	abort      protocol.AbortEventPayload
+	idle       protocol.IdleEventPayload
+	deleted    protocol.DeletedEventPayload
+	command    protocol.CommandPayload
+	boss       protocol.BossToolPayload
+	bossStop   protocol.BossStopToolPayload
 }
 
 type pairedEyeState struct {
@@ -2235,14 +2227,6 @@ func (s *Server) applyObservedEvent(event observedEvent) {
 		if s.cfg.OnDeleted != nil {
 			s.cfg.OnDeleted(event.deleted)
 		}
-	case protocol.EventSystemNotice:
-		if s.cfg.OnSystemNotice != nil {
-			s.cfg.OnSystemNotice(event.systemNotice)
-		}
-	case protocol.EventWaitingDecision:
-		if s.cfg.OnWaitingDecision != nil {
-			s.cfg.OnWaitingDecision(event.waitingDecision)
-		}
 	case protocol.EventBossQuiet:
 		if s.cfg.OnBoss != nil {
 			s.cfg.OnBoss(event.boss)
@@ -2478,36 +2462,6 @@ func (s *Server) dispatch(c *conn, env protocol.EventEnvelope) {
 				s.setDir(command.SessionID, p.Directory)
 				if s.cfg.OnCommand != nil {
 					s.cfg.OnCommand(command)
-				}
-			}
-		}
-	case protocol.EventSystemNotice:
-		if ok, reason := s.evaluateSelectedConn(c); !ok {
-			s.recordGateDenial(c, env, reason)
-			return
-		}
-		var p protocol.SystemNoticeDetail
-		if detail.Parse(&p) == nil {
-			notice := protocol.SystemNoticePayload{SessionID: env.SessionID, Notice: p.Notice, Directory: p.Directory}
-			if s.observe(notice.SessionID, c, observedEvent{kind: protocol.EventSystemNotice, systemNotice: notice}) {
-				s.setDir(notice.SessionID, p.Directory)
-				if s.cfg.OnSystemNotice != nil {
-					s.cfg.OnSystemNotice(notice)
-				}
-			}
-		}
-	case protocol.EventWaitingDecision:
-		if ok, reason := s.evaluateSelectedConn(c); !ok {
-			s.recordGateDenial(c, env, reason)
-			return
-		}
-		var p protocol.WaitingDecisionDetail
-		if detail.Parse(&p) == nil {
-			wd := protocol.WaitingDecisionPayload{SessionID: env.SessionID, Type: protocol.WaitingDecisionType(p.Type), Skippable: p.Skippable, Directory: p.Directory}
-			if s.observe(wd.SessionID, c, observedEvent{kind: protocol.EventWaitingDecision, waitingDecision: wd}) {
-				s.setDir(wd.SessionID, p.Directory)
-				if s.cfg.OnWaitingDecision != nil {
-					s.cfg.OnWaitingDecision(wd)
 				}
 			}
 		}

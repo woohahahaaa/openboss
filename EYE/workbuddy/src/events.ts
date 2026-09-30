@@ -20,16 +20,12 @@ import {
   type ActivePayload,
   type CommandPayload,
   type IdleEventPayload,
-  type SystemNoticePayload,
   type UnifiedEnvelopeInput,
-  type WaitingDecisionPayload,
 } from "./protocol.js";
 import type { StopSuppressor } from "./stop-suppressor.js";
 
 const BOSS_STOP_MARKER = "boss_stop";
 const BOSS_COMMAND_PREFIX = "/boss";
-/** Bound for the system-notice text (Debug.md §8-style bounded detail). */
-const NOTICE_MAX = 200;
 
 /** Minimal SSE event shape — read defensively because the upstream schema
  *  is documented only on a best-effort basis. */
@@ -55,9 +51,7 @@ export type RunEventAction =
   | { kind: "stop"; payload: ActivePayload; sourceMessageID?: string }
   | { kind: "idle"; payload: IdleEventPayload }
   | { kind: "abort"; payload: AbortEventPayload }
-  | { kind: "command"; payload: CommandPayload }
-  | { kind: "systemNotice"; payload: SystemNoticePayload }
-  | { kind: "waitingDecision"; payload: WaitingDecisionPayload };
+  | { kind: "command"; payload: CommandPayload };
 
 function str(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
@@ -109,16 +103,16 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
     return { kind: "idle", payload: { sessionID: runID } };
   }
   // A user-initiated abort surfaces as run.aborted / run.cancelled. Any other
-  // run failure (provider auth, output length, API…) is a system notice: it
-  // reports the error but the session itself is not marked aborted by the user
-  // (subfunctions.md 第三类 agent.system_notice).
+  // run failure (provider auth, output length, API…) is ordinary agent
+  // activity: it reports the error but the session itself is not marked
+  // aborted by the user.
   if (type === "run.aborted" || type === "run.cancelled") {
     return { kind: "abort", payload: { sessionID: runID } };
   }
   if (type === "run.error") {
     return {
-      kind: "systemNotice",
-      payload: { sessionID: runID, notice: boundedNotice(errorDetailOf(event)) },
+      kind: "active",
+      payload: { sessionID: runID, ...(model !== undefined ? { model } : {}) },
     };
   }
 
@@ -189,14 +183,14 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
 
   // A run waiting on the user (e.g. a permission-gated tool needs approval)
   // surfaces as a session.status event carrying a waiting status. Status may
-  // be a plain string or an object with a type/name field; only waiting-ish
-  // statuses classify as waiting_decision (subfunctions.md 第三类, optional),
+  // be a plain string or an object with a type/name field; a waiting status is
+  // ordinary agent activity now (there is no distinct waiting state), and
   // everything else stays plain dropped steady state.
   if (type === "session.status") {
     return waitingStatusLabel(event) !== undefined
       ? {
-          kind: "waitingDecision",
-          payload: { sessionID: runID, type: "authorization" as const, skippable: false },
+          kind: "active",
+          payload: { sessionID: runID, ...(model !== undefined ? { model } : {}) },
         }
       : undefined;
   }
@@ -234,33 +228,6 @@ export function envelopeFor(action: RunEventAction, directory: string): UnifiedE
           ...(p.ancestors !== undefined ? { ancestors: p.ancestors } : {}),
           ...(p.parentID !== undefined ? { parentID: p.parentID } : {}),
           ...(p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}),
-          ...(directory !== "" ? { directory } : {}),
-        },
-      },
-    };
-  }
-  if (action.kind === "systemNotice") {
-    const p = action.payload;
-    return {
-      sessionID: p.sessionID,
-      event: {
-        type: EVENT.SystemNotice,
-        detail: {
-          ...(p.notice !== undefined ? { notice: p.notice } : {}),
-          ...(directory !== "" ? { directory } : {}),
-        },
-      },
-    };
-  }
-  if (action.kind === "waitingDecision") {
-    const p = action.payload;
-    return {
-      sessionID: p.sessionID,
-      event: {
-        type: EVENT.WaitingDecision,
-        detail: {
-          decisionType: p.type === "question" ? "question" : "authorize",
-          skippable: p.skippable,
           ...(directory !== "" ? { directory } : {}),
         },
       },
@@ -400,18 +367,6 @@ function asRecord(v: unknown): Record<string, unknown> | undefined {
 
 function stringValue(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
-}
-
-/** Best-effort bounded error text of a run.error event (system_notice). */
-function errorDetailOf(event: RawRunEvent): string | undefined {
-  return str(event.error) ?? str(event.message) ?? str(event.content);
-}
-
-function boundedNotice(v: string | undefined): string | undefined {
-  if (v === undefined) return undefined;
-  const trimmed = v.trim();
-  if (trimmed.length === 0) return undefined;
-  return trimmed.length <= NOTICE_MAX ? trimmed : `${trimmed.slice(0, NOTICE_MAX)}…`;
 }
 
 /** The status label of a session.status event, when it is a waiting one. */

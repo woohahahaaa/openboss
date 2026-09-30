@@ -189,10 +189,6 @@ func inboundType(env protocol.EventEnvelope) string {
 		return debuglog.TypeSessionIdle
 	case protocol.EventSessionDeleted:
 		return debuglog.TypeSessionDeleted
-	case protocol.EventSystemNotice:
-		return debuglog.TypeSessionNotice
-	case protocol.EventWaitingDecision:
-		return debuglog.TypeSessionWaitingDecision
 	case protocol.EventBossQuiet:
 		return debuglog.TypeToolBoss
 	case protocol.EventBossStop:
@@ -260,20 +256,6 @@ func inboundDetail(env protocol.EventEnvelope) string {
 		return "会话进入空闲，等待用户输入"
 	case protocol.EventSessionDeleted:
 		return "会话已删除"
-	case protocol.EventSystemNotice:
-		var p protocol.SystemNoticeDetail
-		if d.Parse(&p) == nil {
-			if p.Notice != "" {
-				return fmt.Sprintf("系统提示：%s", p.Notice)
-			}
-			return "收到系统提示"
-		}
-	case protocol.EventWaitingDecision:
-		var p protocol.WaitingDecisionDetail
-		if d.Parse(&p) == nil && p.Skippable {
-			return "等待用户决策（可跳过）"
-		}
-		return "等待用户决策"
 	case protocol.EventBossQuiet:
 		var p protocol.BossQuietDetail
 		if d.Parse(&p) == nil {

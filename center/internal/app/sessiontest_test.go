@@ -79,7 +79,6 @@ func TestSessionLogAction_translate_table(t *testing.T) {
 		{"message receipt", debuglog.DebugEvent{Kind: debuglog.KindResult, Type: debuglog.TypeResultOk, Event: "send.message", Result: debuglog.ResultSuccess}, "Center", "Center 收到 Eye 提醒执行回执", true},
 		{"delete msg", debuglog.DebugEvent{Kind: debuglog.KindResult, Type: debuglog.TypeResultError, Event: "send.message", Result: debuglog.ResultFailure}, "Center", "Center 命令执行失败", true},
 		{"unsupported abort", debuglog.DebugEvent{Kind: debuglog.KindResult, Type: debuglog.TypeResultError, Event: "error", Result: debuglog.ResultFailure, Detail: "命令执行失败：chatgpt: no control-plane API to abort or stop a Codex session（capability.unsupported，命令 send.abort）"}, "Center", "Eye 不支持该命令（unsupported）", true},
-		{"system notice", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionNotice, Event: "system_notice", SessionID: "S"}, "Session", "收到系统提示", true},
 		{"session info passive", debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeSessionInfo, Event: "session_info", SessionID: "S"}, "Session", "会话信息更新", true},
 		{"poll", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogPoll, Event: "poll"}, "Center", "Center 查询 Session 状态", true},
 		{"enqueue", debuglog.DebugEvent{Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogEnqueue, Event: "enqueue"}, "Center", "进入提醒队列", true},

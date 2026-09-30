@@ -99,8 +99,6 @@ var FRAME = {
   EventDeleted: "event.deleted",
   EventCommand: "event.command",
   EventSessionInfo: "event.session_info",
-  EventSystemNotice: "event.system_notice",
-  EventWaitingDecision: "event.waiting_decision",
   ToolBoss: "tool.boss",
   ToolBossStop: "tool.boss_stop",
   ToolBossProgress: "tool.boss_progress",
@@ -136,8 +134,6 @@ var EVENT = {
   SessionIdle: "session_idle",
   SessionAbort: "session_abort",
   SessionDeleted: "session_deleted",
-  SystemNotice: "system_notice",
-  WaitingDecision: "waiting_decision",
   BossQuiet: "boss_quiet",
   BossStop: "boss_stop",
   BossProgress: "boss_progress",
@@ -616,8 +612,7 @@ async function eventActionFor(event, getSession, chainCache, toolNameByCall) {
       if (errName === "MessageAbortedError") {
         return { kind: "abort", payload: { sessionID } };
       }
-      const detail = errName ?? stringOrUndefined(props.errorMessage) ?? stringOrUndefined(asRecord(props.data)?.message);
-      return { kind: "systemNotice", payload: { sessionID, notice: boundDetail(detail) } };
+      return { kind: "active", payload: { sessionID } };
     }
     case "tui.command.execute": {
       const info = asRecord(event.properties?.info) ?? asRecord(event.properties);
@@ -641,7 +636,7 @@ async function eventActionFor(event, getSession, chainCache, toolNameByCall) {
       const sessionID = v2SessionID(event);
       if (sessionID === undefined)
         return;
-      return { kind: "waitingDecision", payload: { sessionID, type: "authorization", skippable: false } };
+      return { kind: "active", payload: { sessionID } };
     }
     case "permission.updated": {
       const props = asRecord(event.properties);
@@ -650,7 +645,7 @@ async function eventActionFor(event, getSession, chainCache, toolNameByCall) {
       const sessionID = stringOrUndefined(props.sessionID);
       if (sessionID === undefined)
         return;
-      return { kind: "waitingDecision", payload: { sessionID, type: "authorization", skippable: false } };
+      return { kind: "active", payload: { sessionID } };
     }
     case "session.status": {
       const props = asRecord(event.properties);
@@ -705,14 +700,10 @@ async function eventActionFor(event, getSession, chainCache, toolNameByCall) {
       return reason === "user" ? { kind: "abort", payload: { sessionID } } : { kind: "idle", payload: { sessionID } };
     }
     case "session.execution.failed": {
-      const data = v2Data(event);
       const sessionID = v2SessionID(event);
       if (sessionID === undefined)
         return;
-      const err = asRecord(data?.error) ?? asRecord(data?.result);
-      const errName = err === undefined ? undefined : stringOrUndefined(err.name);
-      const detail = errName ?? stringOrUndefined(data?.message) ?? "execution failed";
-      return { kind: "systemNotice", payload: { sessionID, notice: boundDetail(detail) } };
+      return { kind: "active", payload: { sessionID } };
     }
     case "session.tool.input.started": {
       const data = v2Data(event);
@@ -943,33 +934,6 @@ function toEnvelope(action, payload, sessionName) {
         }
       };
     }
-    case "systemNotice": {
-      const p = payload;
-      return {
-        ...common,
-        event: {
-          type: EVENT.SystemNotice,
-          detail: {
-            ...p.notice !== undefined ? { notice: p.notice } : {},
-            ...p.directory !== undefined ? { directory: p.directory } : {}
-          }
-        }
-      };
-    }
-    case "waitingDecision": {
-      const p = payload;
-      return {
-        ...common,
-        event: {
-          type: EVENT.WaitingDecision,
-          detail: {
-            ...p.type === "authorization" || p.type === "question" ? { decisionType: p.type === "authorization" ? "authorize" : "question" } : {},
-            ...p.skippable !== undefined ? { skippable: p.skippable } : {},
-            ...p.directory !== undefined ? { directory: p.directory } : {}
-          }
-        }
-      };
-    }
   }
 }
 function asRecord(v) {
@@ -986,11 +950,6 @@ function containsStandaloneStopMarker(text) {
       return true;
   }
   return false;
-}
-function boundDetail(s, max = 200) {
-  if (s === undefined)
-    return;
-  return s.length > max ? s.slice(0, max) + "…" : s;
 }
 
 // src/stop-suppressor.ts

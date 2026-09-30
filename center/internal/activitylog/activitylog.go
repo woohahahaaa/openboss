@@ -31,8 +31,6 @@ const (
 	ActionSendAbort              = "send_abort"
 	ActionRemindReceipt          = "remind_receipt"
 	ActionAbortReceipt           = "abort_receipt"
-	ActionSystemNotice           = "system_notice"
-	ActionWaitingDecision        = "waiting_decision"
 	ActionMessageReceipt         = "message_receipt"
 	ActionPairedEyeClaimed       = "paired_eye_claimed"
 	ActionPairedEyeSwitched      = "paired_eye_switched"
