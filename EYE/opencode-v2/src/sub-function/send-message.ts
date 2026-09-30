@@ -40,7 +40,7 @@ export async function sendMessage(
         [{ type: "text", text: input.content }],
         {
           noReply: false,
-          ...(target !== undefined ? { model: target.model, agent: target.agent } : {}),
+          ...(target !== undefined ? { model: target.model } : {}),
         },
       );
       if (!accepted && isReminder) reminderTracker.clear(input.sessionID);

@@ -29,7 +29,7 @@ export interface OpenClawAdapter {
   /** OpenClaw resolves the reply model itself; always undefined. */
   resolveSessionTarget(
     _id: string,
-  ): Promise<{ model: { providerID: string; modelID: string }; agent?: string } | undefined>;
+  ): Promise<{ model: { providerID: string; modelID: string } } | undefined>;
   promptAsync(
     id: string,
     parts: Part[],
@@ -134,7 +134,7 @@ export class OpenClawRuntimeAdapter implements OpenClawAdapter {
 
   async resolveSessionTarget(
     _id: string,
-  ): Promise<{ model: { providerID: string; modelID: string }; agent?: string } | undefined> {
+  ): Promise<{ model: { providerID: string; modelID: string } } | undefined> {
     return undefined;
   }
 

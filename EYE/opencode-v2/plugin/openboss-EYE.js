@@ -1020,13 +1020,11 @@ function toMessageView(m) {
     return;
   const texts = messageParts(obj);
   const model = messageModel(info, obj);
-  const agent = stringOf(info?.agent) ?? stringOf(obj.agent);
   return {
     id,
     role,
     text: texts,
-    ...model !== undefined ? { model } : {},
-    ...agent !== undefined ? { agent } : {}
+    ...model !== undefined ? { model } : {}
   };
 }
 function messageParts(obj) {
@@ -1197,10 +1195,7 @@ class CtxOpenCodeAdapter {
       const [providerID, modelID] = splitModel(message.model);
       if (providerID === undefined || modelID === undefined)
         continue;
-      return {
-        model: { providerID, modelID },
-        ...message.agent !== undefined ? { agent: message.agent } : {}
-      };
+      return { model: { providerID, modelID } };
     }
     try {
       const res = unwrapData(await this.ctx.session?.get?.({ sessionID: id }));
@@ -1211,8 +1206,7 @@ class CtxOpenCodeAdapter {
       const [providerID, modelID] = splitModel(model);
       if (providerID === undefined || modelID === undefined)
         return;
-      const agent = stringOf(rec?.agent);
-      return { model: { providerID, modelID }, ...agent !== undefined ? { agent } : {} };
+      return { model: { providerID, modelID } };
     } catch (err) {
       if (!isNotFound(err))
         throw err;
@@ -1273,8 +1267,6 @@ class CtxOpenCodeAdapter {
     if (opts?.model !== undefined) {
       input.model = { providerID: opts.model.providerID, id: opts.model.modelID };
     }
-    if (opts?.agent !== undefined)
-      input.agent = opts.agent;
     await this.ctx.session?.prompt?.(input);
     return true;
   }
@@ -1522,7 +1514,7 @@ async function sendMessage(_ctx, input) {
     try {
       const accepted = await adapter.promptAsync(input.sessionID, [{ type: "text", text: input.content }], {
         noReply: false,
-        ...target !== undefined ? { model: target.model, agent: target.agent } : {}
+        ...target !== undefined ? { model: target.model } : {}
       });
       if (!accepted && isReminder)
         reminderTracker.clear(input.sessionID);
@@ -2856,7 +2848,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.19";
+var EYE_VERSION = "0.2.20";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

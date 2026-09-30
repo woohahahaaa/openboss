@@ -1200,10 +1200,7 @@ class HttpWorkBuddyAdapter {
       const [providerID, modelID] = splitModel(message.model);
       if (providerID === undefined || modelID === undefined)
         continue;
-      return {
-        model: { providerID, modelID },
-        ...message.agent !== undefined ? { agent: message.agent } : {}
-      };
+      return { model: { providerID, modelID } };
     }
     return;
   }
@@ -1867,10 +1864,7 @@ async function sendMessage(_ctx, input) {
     try {
       const accepted = await adapter.promptAsync(input.sessionID, [{ type: "text", text: input.content }], {
         noReply: false,
-        ...target !== undefined ? {
-          model: { provider: target.model.providerID, model: target.model.modelID },
-          ...target.agent !== undefined ? { agent: target.agent } : {}
-        } : {}
+        ...target !== undefined ? { model: { provider: target.model.providerID, model: target.model.modelID } } : {}
       });
       if (!accepted && isReminder)
         reminderTracker.clear(input.sessionID, input.sessionID);
@@ -3355,7 +3349,7 @@ function startMcpServer(opts) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.19";
+var EYE_VERSION = "0.2.20";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

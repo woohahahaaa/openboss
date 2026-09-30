@@ -79,7 +79,7 @@ export interface WorkBuddyAdapter {
    *  chatting with. Best-effort: undefined when the transcript cannot tell. */
   resolveSessionTarget(
     id: string,
-  ): Promise<{ model: { providerID: string; modelID: string }; agent?: string } | undefined>;
+  ): Promise<{ model: { providerID: string; modelID: string } } | undefined>;
   /** All message views from the session transcript, newest last. */
   listMessages(sessionID: string, limit?: number): Promise<MessageView[]>;
   /** Stable event id → original transcript timestamp (unix ms). Used by the
@@ -95,7 +95,6 @@ export interface WorkBuddyAdapter {
     opts?: {
       noReply?: boolean;
       model?: { provider: string; model: string };
-      agent?: string;
     },
   ): Promise<boolean>;
   /** EYE-only: read raw SSE events for a run (consumed once). */
@@ -392,7 +391,7 @@ const candidate = join(this.projectsRoot, project, `${id}.jsonl`);
    *  reminder falls back to the default model. */
   async resolveSessionTarget(
     id: string,
-  ): Promise<{ model: { providerID: string; modelID: string }; agent?: string } | undefined> {
+  ): Promise<{ model: { providerID: string; modelID: string } } | undefined> {
     const messages = await this.listMessages(id, 100);
     for (let i = messages.length - 1; i >= 0; i--) {
       const message = messages[i];
@@ -400,10 +399,7 @@ const candidate = join(this.projectsRoot, project, `${id}.jsonl`);
       if (message.model === undefined || message.model === "") continue;
       const [providerID, modelID] = splitModel(message.model);
       if (providerID === undefined || modelID === undefined) continue;
-      return {
-        model: { providerID, modelID },
-        ...(message.agent !== undefined ? { agent: message.agent } : {}),
-      };
+      return { model: { providerID, modelID } };
     }
     return undefined;
   }
@@ -486,7 +482,7 @@ const candidate = join(this.projectsRoot, project, `${id}.jsonl`);
   async promptAsync(
     id: string,
     parts: Part[],
-    opts?: { noReply?: boolean; model?: { provider: string; model: string }; agent?: string },
+    opts?: { noReply?: boolean; model?: { provider: string; model: string } },
   ): Promise<boolean> {
     const text = parts
       .filter((p) => p.type === "text")

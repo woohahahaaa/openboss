@@ -159,7 +159,7 @@ export class MockAdapter implements OpenCodeAdapter {
     return true;
   }
 
-  async resolveSessionTarget(): Promise<{ model: { providerID: string; modelID: string }; agent?: string } | undefined> {
+  async resolveSessionTarget(): Promise<{ model: { providerID: string; modelID: string } } | undefined> {
     this.maybeFail();
     return undefined;
   }

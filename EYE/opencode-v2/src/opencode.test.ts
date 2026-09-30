@@ -27,7 +27,7 @@ describe("resolveSessionTarget", () => {
       { info: { id: "m3", role: "user", model: { providerID: "wooh", modelID: "M3" }, agent: "build" } },
     ]);
     const target = await adapter.resolveSessionTarget("S1");
-    expect(target).toEqual({ model: { providerID: "wooh", modelID: "M3" }, agent: "build" });
+    expect(target).toEqual({ model: { providerID: "wooh", modelID: "M3" } });
   });
 
   test("skips user messages without a model", async () => {
@@ -137,7 +137,7 @@ describe("CtxOpenCodeAdapter V2 messages", () => {
     { id: "msg_i1", time: { created: 4 }, type: "idle" },
   ];
 
-  test("decodes flat V2 messages with role, text, model, and agent", async () => {
+  test("decodes flat V2 messages with role, text, and model", async () => {
     const adapter = adapterWithContext(v2Messages);
     const views = await adapter.listMessages("ses_1");
     // Only the two conversational messages survive.
@@ -147,15 +147,16 @@ describe("CtxOpenCodeAdapter V2 messages", () => {
       role: "user",
       text: "hello there",
       model: "wooh-openai-c/deepseek-v4-flash",
-      agent: "build",
     });
     expect(views[1]).toEqual({
       id: "msg_a1",
       role: "assistant",
       text: "hi, how can I help?",
       model: "wooh-openai-c/deepseek-v4-flash",
-      agent: "build",
     });
+    // The removed per-session agent is no longer part of the message view.
+    expect(views[0]).not.toHaveProperty("agent");
+    expect(views[1]).not.toHaveProperty("agent");
   });
 
   test("resolveSessionTarget reads the V2 user message's model", async () => {
@@ -163,7 +164,6 @@ describe("CtxOpenCodeAdapter V2 messages", () => {
     const target = await adapter.resolveSessionTarget("ses_1");
     expect(target).toEqual({
       model: { providerID: "wooh-openai-c", modelID: "deepseek-v4-flash" },
-      agent: "build",
     });
   });
 });
@@ -192,7 +192,7 @@ describe("CtxOpenCodeAdapter V2 session", () => {
     expect(oc?.model).toBe("wooh-openai-c/deepseek-v4-flash");
   });
 
-  test("resolveSessionTarget falls back to the session's own model+agent (V2 user messages carry no model)", async () => {
+  test("resolveSessionTarget falls back to the session's own model (V2 user messages carry no model)", async () => {
     const ctx = {
       session: {
         get: async () => ({
@@ -210,7 +210,6 @@ describe("CtxOpenCodeAdapter V2 session", () => {
     const adapter = new CtxOpenCodeAdapter(ctx, "/dir");
     expect(await adapter.resolveSessionTarget("ses_1")).toEqual({
       model: { providerID: "wooh-openai-c", modelID: "deepseek-v4-flash" },
-      agent: "build",
     });
   });
 });

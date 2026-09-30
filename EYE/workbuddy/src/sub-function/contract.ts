@@ -78,7 +78,6 @@ export interface MessageView {
   text: string;
   /** "providerID/modelID" when the message carried a model. */
   model?: string;
-  agent?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -247,7 +246,7 @@ export function notImplementedSource(): ActionResult<never> {
 export type ReturnValidator<V> = (value: V) => string | undefined;
 
 const SESSION_KEYS = ["id", "title", "parentID", "archived", "model", "project"];
-const MESSAGE_KEYS = ["id", "role", "text", "model", "agent"];
+const MESSAGE_KEYS = ["id", "role", "text", "model"];
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);

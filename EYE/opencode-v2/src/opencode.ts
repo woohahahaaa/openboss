@@ -22,7 +22,7 @@ export interface OpenCodeAdapter {
   getSession(id: string): Promise<OCSession | undefined>;
   getStatus(): Promise<OCStatus>;
   abortSession(id: string): Promise<boolean>;
-  resolveSessionTarget(id: string): Promise<{ model: { providerID: string; modelID: string }; agent?: string } | undefined>;
+  resolveSessionTarget(id: string): Promise<{ model: { providerID: string; modelID: string } } | undefined>;
   /** All message views, newest last. */
   listMessages(sessionID: string, limit?: number): Promise<MessageView[]>;
   /** The most recent message with the given role, newest last. */
@@ -35,7 +35,6 @@ export interface OpenCodeAdapter {
     opts?: {
       noReply?: boolean;
       model?: { providerID: string; modelID: string };
-      agent?: string;
     },
   ): Promise<boolean>;
 }
@@ -119,12 +118,12 @@ export class SdkOpenCodeAdapter implements OpenCodeAdapter {
     }
   }
 
-  /** Find the model (and agent) the session's most recent user message used,
-   *  so a reminder is answered by the same model the user was chatting with
+  /** Find the model the session's most recent user message used, so a
+   *  reminder is answered by the same model the user was chatting with
    *  instead of the server default. */
   async resolveSessionTarget(
     id: string,
-  ): Promise<{ model: { providerID: string; modelID: string }; agent?: string } | undefined> {
+  ): Promise<{ model: { providerID: string; modelID: string } } | undefined> {
     const messages = await this.listMessages(id, 100);
     for (let i = messages.length - 1; i >= 0; i--) {
       const message = messages[i];
@@ -132,10 +131,7 @@ export class SdkOpenCodeAdapter implements OpenCodeAdapter {
       if (message.model === undefined || message.model === "") continue;
       const [providerID, modelID] = splitModel(message.model);
       if (providerID === undefined || modelID === undefined) continue;
-      return {
-        model: { providerID, modelID },
-        ...(message.agent !== undefined ? { agent: message.agent } : {}),
-      };
+      return { model: { providerID, modelID } };
     }
     return undefined;
   }
@@ -180,7 +176,7 @@ export class SdkOpenCodeAdapter implements OpenCodeAdapter {
   async promptAsync(
     id: string,
     parts: Part[],
-    opts?: { noReply?: boolean; model?: { providerID: string; modelID: string }; agent?: string },
+    opts?: { noReply?: boolean; model?: { providerID: string; modelID: string } },
   ): Promise<boolean> {
     // The SDK expects richer part shapes for promptAsync; we only support
     // text parts here. Anything else would need explicit conversion.
@@ -195,7 +191,6 @@ export class SdkOpenCodeAdapter implements OpenCodeAdapter {
       parts: textParts,
       noReply: opts?.noReply ?? false,
       ...(opts?.model !== undefined ? { model: opts.model } : {}),
-      ...(opts?.agent !== undefined ? { agent: opts.agent } : {}),
     };
     const result = await this.client.session.promptAsync({
       throwOnError: true,
@@ -262,8 +257,8 @@ function withProject(session: OCSession, project: string | undefined): OCSession
 /** Normalize one SDK message into the contract's MessageView.
  *
  *  Two wire shapes reach here:
- *   - V1: `{ info: { id, role, model?, agent? }, parts?: [...] }`.
- *   - V2: flat `{ id, type, text?, content?, model?, agent? }` where the role
+ *   - V1: `{ info: { id, role, model? }, parts?: [...] }`.
+ *   - V2: flat `{ id, type, text?, content?, model? }` where the role
  *     lives in `type`, user text is at the top level, assistant text is the
  *     first `content[]` entry of type "text", and the model is an object
  *     `{ providerID, id }`. V2 also emits system/idle records; those decode to
@@ -280,13 +275,11 @@ function toMessageView(m: unknown): MessageView | undefined {
   if (role === undefined) return undefined;
   const texts = messageParts(obj);
   const model = messageModel(info, obj);
-  const agent = stringOf(info?.agent) ?? stringOf(obj.agent);
   return {
     id,
     role,
     text: texts,
     ...(model !== undefined ? { model } : {}),
-    ...(agent !== undefined ? { agent } : {}),
   };
 }
 
@@ -493,7 +486,7 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
 
   async resolveSessionTarget(
     id: string,
-  ): Promise<{ model: { providerID: string; modelID: string }; agent?: string } | undefined> {
+  ): Promise<{ model: { providerID: string; modelID: string } } | undefined> {
     const messages = await this.listMessages(id, 100);
     for (let i = messages.length - 1; i >= 0; i--) {
       const message = messages[i];
@@ -501,14 +494,11 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
       if (message.model === undefined || message.model === "") continue;
       const [providerID, modelID] = splitModel(message.model);
       if (providerID === undefined || modelID === undefined) continue;
-      return {
-        model: { providerID, modelID },
-        ...(message.agent !== undefined ? { agent: message.agent } : {}),
-      };
+      return { model: { providerID, modelID } };
     }
     // V2 fallback: opencode ≥ 2.0 user messages carry no model, but the
-    // session object does (plus its active agent). Read it directly so a
-    // reminder is still answered by the user's model/agent.
+    // session object does. Read it directly so a reminder is still answered
+    // by the user's model.
     try {
       const res = unwrapData(await this.ctx.session?.get?.({ sessionID: id }));
       const rec = asRecord(res);
@@ -516,8 +506,7 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
       if (model === undefined) return undefined;
       const [providerID, modelID] = splitModel(model);
       if (providerID === undefined || modelID === undefined) return undefined;
-      const agent = stringOf(rec?.agent);
-      return { model: { providerID, modelID }, ...(agent !== undefined ? { agent } : {}) };
+      return { model: { providerID, modelID } };
     } catch (err) {
       if (!isNotFound(err)) throw err;
       return undefined;
@@ -565,7 +554,7 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
   async promptAsync(
     id: string,
     parts: Part[],
-    opts?: { noReply?: boolean; model?: { providerID: string; modelID: string }; agent?: string },
+    opts?: { noReply?: boolean; model?: { providerID: string; modelID: string } },
   ): Promise<boolean> {
     const texts: string[] = [];
     for (const p of parts) {
@@ -587,7 +576,6 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
     if (opts?.model !== undefined) {
       input.model = { providerID: opts.model.providerID, id: opts.model.modelID };
     }
-    if (opts?.agent !== undefined) input.agent = opts.agent;
     await this.ctx.session?.prompt?.(input);
     return true;
   }

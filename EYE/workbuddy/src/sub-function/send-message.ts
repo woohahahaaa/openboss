@@ -50,10 +50,7 @@ export async function sendMessage(
         {
           noReply: false,
           ...(target !== undefined
-            ? {
-                model: { provider: target.model.providerID, model: target.model.modelID },
-                ...(target.agent !== undefined ? { agent: target.agent } : {}),
-              }
+            ? { model: { provider: target.model.providerID, model: target.model.modelID } }
             : {}),
         },
       );
