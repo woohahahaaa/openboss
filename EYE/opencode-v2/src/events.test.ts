@@ -65,8 +65,8 @@ test("session name is cached: later events reuse the first resolved title", asyn
   await fire(userMsg("S1"));
   await fire(userMsg("S1"));
   await fire(userMsg("S1"));
-  // getSession is also used for the (uncached-for-roots) ancestor walk, so it
-  // runs every event; the NAME attach must still reuse the very first title.
+  // getSession is also used for the per-session name/model/self-meta lookups;
+  // the NAME attach must still reuse the very first resolved title.
   expect(calls).toBeGreaterThanOrEqual(3);
   const actives = ofEvent(sent, EVENT.UserTextInput);
   expect(actives.length).toBe(3);
@@ -409,20 +409,21 @@ test("V2 reminder echo (exact text) is swallowed, genuine input is not", async (
   expect(ofEvent(sent, EVENT.UserTextInput).length).toBe(2);
 });
 
-test("active frames carry the host parent ID and record-update time", async () => {
+test("active frames carry parentSessionID and record-update time", async () => {
   const { sent, fire } = harness(async (id) =>
     id === "C" ? { title: "子会话", parentID: "P", updatedAt: 1700000000 } : undefined,
   );
   await fire(userMsg("C"));
   const actives = ofEvent(sent, EVENT.UserTextInput);
   expect(actives.length).toBe(1);
-  expect(actives[0]?.event.detail.parentID).toBe("P");
+  expect(actives[0]?.event.detail.parentSessionID).toBe("P");
   expect(actives[0]?.event.detail.updatedAt).toBe(1700000000);
-  // The ancestor chain resolves through the same host lookup.
-  expect(actives[0]?.event.detail.ancestors).toEqual(["P"]);
+  // Only the direct parent is on the wire: no ancestor chain, no legacy name.
+  expect(actives[0]?.event.detail.ancestors).toBeUndefined();
+  expect(actives[0]?.event.detail.parentID).toBeUndefined();
 });
 
-test("tool and text frames also carry parentID and updatedAt", async () => {
+test("tool and text frames also carry parentSessionID and updatedAt", async () => {
   const { sent, fire } = harness(async () => ({ title: "T", parentID: "P", updatedAt: 42 }));
   await fire({
     type: "message.part.updated",
@@ -452,16 +453,16 @@ test("tool and text frames also carry parentID and updatedAt", async () => {
   });
   const tools = ofEvent(sent, EVENT.AgentToolCall);
   const texts = ofEvent(sent, EVENT.AgentTextOutput);
-  expect(tools[0]?.event.detail.parentID).toBe("P");
+  expect(tools[0]?.event.detail.parentSessionID).toBe("P");
   expect(tools[0]?.event.detail.updatedAt).toBe(42);
-  expect(texts[0]?.event.detail.parentID).toBe("P");
+  expect(texts[0]?.event.detail.parentSessionID).toBe("P");
   expect(texts[0]?.event.detail.updatedAt).toBe(42);
 });
 
-test("a root session carries updatedAt but no parentID", async () => {
+test("a root session carries updatedAt but no parentSessionID", async () => {
   const { sent, fire } = harness(async () => ({ title: "T", updatedAt: 7 }));
   await fire(userMsg("R"));
   const actives = ofEvent(sent, EVENT.UserTextInput);
-  expect(actives[0]?.event.detail.parentID).toBeUndefined();
+  expect(actives[0]?.event.detail.parentSessionID).toBeUndefined();
   expect(actives[0]?.event.detail.updatedAt).toBe(7);
 });

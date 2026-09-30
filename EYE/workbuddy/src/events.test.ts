@@ -102,7 +102,7 @@ describe("classifyRunEvent", () => {
     const action = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "/boss 30", parent_id: "p1" });
     expect(action).toEqual({
       kind: "command",
-      payload: { sessionID: "run-1", command: "boss", args: "30", ancestors: ["p1"] },
+      payload: { sessionID: "run-1", command: "boss", args: "30", parentSessionID: "p1" },
     });
   });
 
@@ -145,6 +145,16 @@ describe("envelopeFor new-frame mapping", () => {
       sessionID: "run-1",
       event: { type: EVENT.UserCommand, detail: { command: "boss", args: "30", directory: "/w" } },
     });
+    // The direct parent travels as the unified parentSessionID field only —
+    // never as a legacy parentID / ancestor chain.
+    const parented = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "/boss 30", parent_id: "p1" })!;
+    const parentedEnv = envelopeFor(parented, "/w");
+    expect(parentedEnv).toEqual({
+      sessionID: "run-1",
+      event: { type: EVENT.UserCommand, detail: { command: "boss", args: "30", parentSessionID: "p1", directory: "/w" } },
+    });
+    expect(JSON.stringify(parentedEnv)).not.toContain("ancestors");
+    expect(JSON.stringify(parentedEnv)).not.toContain('"parentID"');
     const idle = classifyRunEvent({ type: "run.completed", run_id: "run-1" })!;
     expect(envelopeFor(idle, "/w")).toEqual({
       sessionID: "run-1",
@@ -314,7 +324,7 @@ describe("handleStreamLine", () => {
     expect(called).toBe(false);
   });
 
-  test("an active frame carries the resolved parentID and updatedAt", async () => {
+  test("an active frame carries the resolved parentSessionID and updatedAt", async () => {
     const h = harness();
     h.ctx.resolveSessionMeta = async (id: string) =>
       id === "run-1" ? { parentID: "run-parent", updatedAt: 1_700_000_000 } : undefined;
@@ -324,13 +334,13 @@ describe("handleStreamLine", () => {
         sessionID: "run-1",
         event: {
           type: EVENT.UserTextInput,
-          detail: { parentID: "run-parent", updatedAt: 1_700_000_000, directory: "/work" },
+          detail: { parentSessionID: "run-parent", updatedAt: 1_700_000_000, directory: "/work" },
         },
       },
     ]);
   });
 
-  test("a command frame carries the resolved parentID and updatedAt", async () => {
+  test("a command frame carries the resolved parentSessionID and updatedAt", async () => {
     const h = harness();
     h.ctx.resolveSessionMeta = async () => ({ parentID: "run-parent", updatedAt: 42 });
     await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "/boss 30" }), h.ctx);
@@ -339,13 +349,13 @@ describe("handleStreamLine", () => {
         sessionID: "run-1",
         event: {
           type: EVENT.UserCommand,
-          detail: { command: "boss", args: "30", parentID: "run-parent", updatedAt: 42, directory: "/work" },
+          detail: { command: "boss", args: "30", parentSessionID: "run-parent", updatedAt: 42, directory: "/work" },
         },
       },
     ]);
   });
 
-  test("no hierarchy facts resolve to no parentID/updatedAt keys", async () => {
+  test("no hierarchy facts resolve to no parentSessionID/updatedAt keys", async () => {
     const h = harness();
     h.ctx.resolveSessionMeta = async () => undefined;
     await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "hi" }), h.ctx);

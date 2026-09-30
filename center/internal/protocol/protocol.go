@@ -15,6 +15,7 @@ package protocol
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -317,6 +318,11 @@ type UnregisterDetail struct {
 type ActiveTextDetail struct {
 	Model     string `json:"model,omitempty"`
 	Directory string `json:"directory,omitempty"`
+	// ParentSessionID is the session's direct parent (unified field name,
+	// identical to the Session Sheet column). Empty for roots.
+	ParentSessionID string `json:"parentSessionID,omitempty"`
+	// ParentID is the legacy field name; old eyes still send it. Resolve with
+	// DirectParent instead of reading either field directly.
 	ParentID  string `json:"parentID,omitempty"`
 	UpdatedAt int64  `json:"updatedAt,omitempty"`
 }
@@ -326,17 +332,23 @@ type ActiveToolDetail struct {
 	ToolName  string `json:"toolName,omitempty"`
 	Model     string `json:"model,omitempty"`
 	Directory string `json:"directory,omitempty"`
-	ParentID  string `json:"parentID,omitempty"`
-	UpdatedAt int64  `json:"updatedAt,omitempty"`
+	// ParentSessionID / ParentID: see ActiveTextDetail.
+	ParentSessionID string `json:"parentSessionID,omitempty"`
+	ParentID        string `json:"parentID,omitempty"`
+	UpdatedAt       int64  `json:"updatedAt,omitempty"`
 }
 
 // UserTextInputDetail is the `user_text_input` event detail.
 type UserTextInputDetail struct {
-	Model     string   `json:"model,omitempty"`
-	Directory string   `json:"directory,omitempty"`
-	Ancestors []string `json:"ancestors,omitempty"`
-	ParentID  string   `json:"parentID,omitempty"`
-	UpdatedAt int64    `json:"updatedAt,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Directory string `json:"directory,omitempty"`
+	// ParentSessionID / ParentID / Ancestors: only the direct parent is a
+	// fact Center stores; the chain is derived from parentSessionID links.
+	// parentSessionID is the unified name; the other two are legacy.
+	ParentSessionID string   `json:"parentSessionID,omitempty"`
+	Ancestors       []string `json:"ancestors,omitempty"`
+	ParentID        string   `json:"parentID,omitempty"`
+	UpdatedAt       int64    `json:"updatedAt,omitempty"`
 }
 
 // CommandDetail is the `user_command` event detail.
@@ -344,10 +356,32 @@ type CommandDetail struct {
 	Command string   `json:"command"`
 	Args    ArgsList `json:"args,omitempty"`
 	// Directory of the session the command targets.
-	Directory string   `json:"directory,omitempty"`
-	Ancestors []string `json:"ancestors,omitempty"`
-	ParentID  string   `json:"parentID,omitempty"`
-	UpdatedAt int64    `json:"updatedAt,omitempty"`
+	Directory string `json:"directory,omitempty"`
+	// ParentSessionID / parentID / ancestors: see UserTextInputDetail.
+	ParentSessionID string   `json:"parentSessionID,omitempty"`
+	Ancestors       []string `json:"ancestors,omitempty"`
+	ParentID        string   `json:"parentID,omitempty"`
+	UpdatedAt       int64    `json:"updatedAt,omitempty"`
+}
+
+// DirectParent resolves a session's immediate parent across the field names
+// seen on the wire. The unified parentSessionID (same name as the Session
+// Sheet column) wins; the legacy parentID is next; a legacy ancestor chain
+// falls back to its last element, which is the immediate parent. Empty when
+// the session has no parent.
+func DirectParent(parentSessionID, parentID string, ancestors []string) string {
+	if p := strings.TrimSpace(parentSessionID); p != "" {
+		return p
+	}
+	if p := strings.TrimSpace(parentID); p != "" {
+		return p
+	}
+	for i := len(ancestors) - 1; i >= 0; i-- {
+		if p := strings.TrimSpace(ancestors[i]); p != "" {
+			return p
+		}
+	}
+	return ""
 }
 
 // ArgsList decodes both "a" (single scalar) and ["a","b"] (array) so hosts
@@ -537,15 +571,19 @@ type UnregisterPayload struct {
 // agent_text_output / agent_tool_call events; kept as the payload type of the
 // app's handleActive path.
 type ActivePayload struct {
-	SessionID   string   `json:"sessionID"`
-	ParentID    string   `json:"parentID,omitempty"`
-	Ancestors   []string `json:"ancestors,omitempty"`
+	SessionID string `json:"sessionID"`
+	// ParentSessionID is the session's direct parent (unified field name).
+	ParentSessionID string `json:"parentSessionID,omitempty"`
+	// ParentID / Ancestors are the legacy field names old eyes still send.
+	// Callers resolve the direct parent with DirectParent.
+	ParentID  string   `json:"parentID,omitempty"`
+	Ancestors []string `json:"ancestors,omitempty"`
 	// UpdatedAt is the host's own record-update time (unix seconds) for this
 	// session, carried so Center can stamp the sheet row and arbitrate
 	// hierarchy conflicts. 0 when the host does not report it.
-	UpdatedAt   int64    `json:"updatedAt,omitempty"`
-	SessionName string   `json:"sessionName,omitempty"`
-	Directory   string   `json:"directory,omitempty"`
+	UpdatedAt   int64  `json:"updatedAt,omitempty"`
+	SessionName string `json:"sessionName,omitempty"`
+	Directory   string `json:"directory,omitempty"`
 	// User is true when the activity is a genuine new user message, which is
 	// allowed to revive a stopped session; agent wrap-up activity is not.
 	User bool `json:"user,omitempty"`
@@ -580,11 +618,14 @@ type DeletedEventPayload struct {
 
 // CommandPayload carries user-typed slash-command invocations.
 type CommandPayload struct {
-	SessionID string   `json:"sessionID"`
-	Command   string   `json:"command"`
-	Args      string   `json:"args,omitempty"`
-	Directory string   `json:"directory,omitempty"`
-	Ancestors []string `json:"ancestors,omitempty"`
+	SessionID string `json:"sessionID"`
+	Command   string `json:"command"`
+	Args      string `json:"args,omitempty"`
+	Directory string `json:"directory,omitempty"`
+	// ParentSessionID is the direct parent (unified name); Ancestors is the
+	// legacy chain.
+	ParentSessionID string   `json:"parentSessionID,omitempty"`
+	Ancestors       []string `json:"ancestors,omitempty"`
 }
 
 // SessionInfoPayload is the session title reported by the eye (unified
@@ -621,11 +662,14 @@ type BossProgressToolPayload struct {
 
 // OCSession mirrors the relevant subset of an OpenCode session.
 type OCSession struct {
-	ID        string `json:"id"`
-	Title     string `json:"title,omitempty"`
-	ParentID  string `json:"parentID,omitempty"`
-	Archived  *int64 `json:"archived,omitempty"`
-	Model     string `json:"model,omitempty"`
+	ID string `json:"id"`
+	// ParentSessionID is the direct parent session ID (unified name).
+	ParentSessionID string `json:"parentSessionID,omitempty"`
+	// ParentID is the legacy name; resolve with DirectParent.
+	ParentID string `json:"parentID,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Archived *int64 `json:"archived,omitempty"`
+	Model    string `json:"model,omitempty"`
 	// UpdatedAt is the host's record-update time (unix seconds) for this
 	// session, when the host reports one.
 	UpdatedAt int64 `json:"updatedAt,omitempty"`

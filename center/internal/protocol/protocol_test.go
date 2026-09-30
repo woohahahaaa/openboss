@@ -108,3 +108,49 @@ func TestCommandDetailArgsList_acceptsStringAndArray(t *testing.T) {
 		t.Fatalf("array parsed = %+v", arr.Args)
 	}
 }
+
+// TestDirectParent pins the unified direct-parent resolution: parentSessionID
+// (the sheet column name) wins, legacy parentID follows, a legacy ancestor
+// chain falls back to its last element.
+func TestDirectParent(t *testing.T) {
+	cases := []struct {
+		name       string
+		parentSess string
+		parentID   string
+		ancestors  []string
+		want       string
+	}{
+		{"unified", "P", "", nil, "P"},
+		{"unified wins", "P2", "P", []string{"R", "P"}, "P2"},
+		{"legacy parentID", "", "P", []string{"R"}, "P"},
+		{"legacy chain last", "", "", []string{"R", "M", "P"}, "P"},
+		{"trims", " P ", "", nil, "P"},
+		{"none", "", "", []string{"", " "}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := DirectParent(tc.parentSess, tc.parentID, tc.ancestors); got != tc.want {
+				t.Fatalf("DirectParent = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestActiveDetailParsesParentSessionID pins the unified detail field name on
+// the wire: parentSessionID decodes into the unified field, the legacy
+// parentID/ancestors still parse.
+func TestActiveDetailParsesParentSessionID(t *testing.T) {
+	var d UserTextInputDetail
+	if err := json.Unmarshal([]byte(`{"parentSessionID":"P","parentID":"OLD","ancestors":["R","OLD"]}`), &d); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if d.ParentSessionID != "P" {
+		t.Fatalf("ParentSessionID = %q, want P", d.ParentSessionID)
+	}
+	if d.ParentID != "OLD" || len(d.Ancestors) != 2 {
+		t.Fatalf("legacy fields parsed = %q / %v", d.ParentID, d.Ancestors)
+	}
+	if got := DirectParent(d.ParentSessionID, d.ParentID, d.Ancestors); got != "P" {
+		t.Fatalf("DirectParent = %q, want P", got)
+	}
+}

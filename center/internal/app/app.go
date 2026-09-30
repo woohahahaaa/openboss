@@ -1039,13 +1039,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		switch env.Event.Type {
 		case protocol.EventUserTextInput:
 			captureHookFrame()
-			// Ancestors 与 WS 路径同源（UserTextInputDetail.Ancestors）：
-			// 子会话事件靠它在活动表里挂到父节点，入口1 的 child 判断才有据可查。
-			observeActive(protocol.ActivePayload{SessionID: env.SessionID, User: true, Model: model, Ancestors: hookAncestors(detail)}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
+			// 直接父会话 ID 与 WS 路径同源（统一字段 parentSessionID，旧
+			// ancestors/parentID 兼容）：子会话事件靠它在活动表里挂到父节点，
+			// 入口1 的 child 判断才有据可查。
+			observeActive(protocol.ActivePayload{SessionID: env.SessionID, User: true, Model: model, ParentSessionID: hookParent(detail)}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "user_text_input", "agent": agent, "host": hookHost, "model": model, "user": true})
 		case protocol.EventAgentToolCall:
 			captureHookFrame()
-			observeActive(protocol.ActivePayload{SessionID: env.SessionID, Tool: true, ToolName: toolName}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
+			observeActive(protocol.ActivePayload{SessionID: env.SessionID, Tool: true, ToolName: toolName, ParentSessionID: hookParent(detail)}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_tool_call", "toolName": toolName, "agent": agent, "host": hookHost, "tool": true})
 		case protocol.EventAgentTextOutput:
 			captureHookFrame()
@@ -1053,7 +1054,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			// finished a reply, or a subagent wrapped up. State handling
 			// (boss-stopped ignore vs revive) is decided by the canvas
 			// entry-1 chains, which read the true current state.
-			observeActive(protocol.ActivePayload{SessionID: env.SessionID}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
+			observeActive(protocol.ActivePayload{SessionID: env.SessionID, ParentSessionID: hookParent(detail)}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_text_output", "agent": agent, "host": hookHost})
 		case protocol.EventError:
 			// 入口一目前没有 error 出口：这里只记帧，会话状态由轮询（查询失败→error）决定。
@@ -2164,22 +2165,18 @@ func restoreReminderFromStore(sh *sheet.Sheet, rs *reminderstate.Store) func(id 
 	}
 }
 
-// hookAncestors 从 hook 事件 detail 里取子会话祖先链（UserTextInputDetail
-// 的 ancestors 字段）；缺失时回退 parentID 单元素链，均为空则无祖先。
-func hookAncestors(d protocol.Detail) []string {
-	var out []string
+// hookParent 从 hook 事件 detail 里取直接父会话 ID：统一字段 parentSessionID
+// 优先，旧名 parentID 次之，旧祖先链退化为最后一个元素（直接父）。
+// 完整链由读者沿 parentSessionID 链接自行推导，不再上报。
+func hookParent(d protocol.Detail) string {
+	var ancestors []string
 	if raw, ok := d["ancestors"]; ok {
 		var list []string
 		if json.Unmarshal(raw, &list) == nil {
-			out = list
+			ancestors = list
 		}
 	}
-	if len(out) == 0 {
-		if p := d.Str("parentID"); p != "" {
-			out = []string{p}
-		}
-	}
-	return out
+	return protocol.DirectParent(d.Str("parentSessionID"), d.Str("parentID"), ancestors)
 }
 
 // hookDebugType maps a hook-delivered unified event type to its unified
@@ -2254,12 +2251,15 @@ func observeActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sess
 	if len(reminderLimits) > 0 {
 		reminderLimit = reminderLimits[0]
 	}
-	ancestors := p.Ancestors
-	if len(ancestors) == 0 && p.ParentID != "" {
-		// Legacy eyes that only carry the immediate parent: fall back
-		// to a single-element chain so the immediate parent at least
-		// gets stamped.
-		ancestors = []string{p.ParentID}
+	// Hierarchy is a single fact: the direct parent. parentSessionID is the
+	// unified field name; legacy parentID / ancestor chains resolve through
+	// DirectParent. The full chain is derived by readers walking these links.
+	parentID := protocol.DirectParent(p.ParentSessionID, p.ParentID, p.Ancestors)
+	var ancestors []string
+	if parentID != "" {
+		// Carry the direct parent so EnsureNodeForHost materializes the
+		// parent placeholder when the parent has not reported yet.
+		ancestors = []string{parentID}
 	}
 	if p.User {
 		// A real user message resets the session's quiet/activity clock (the
@@ -2282,13 +2282,8 @@ func observeActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sess
 	// hostID/agentID/sessionID always has a record to find; existing nodes
 	// are left exactly as they are.
 	sh.EnsureNodeForHost(agent, hostID, p.SessionID, ancestors)
-	// Record the host-reported hierarchy facts: the direct parent (prefer the
-	// explicit parentID, fall back to the last ancestor) and the host's own
-	// record-update time, which arbitrates parent/child conflicts.
-	parentID := strings.TrimSpace(p.ParentID)
-	if parentID == "" && len(ancestors) > 0 {
-		parentID = strings.TrimSpace(ancestors[len(ancestors)-1])
-	}
+	// Record the host-reported hierarchy facts: the direct parent and the
+	// host's own record-update time, which arbitrates parent/child conflicts.
 	sh.SetHierarchy(p.SessionID, parentID, p.UpdatedAt)
 	action := activitylog.ActionAgentOutputText
 	detail := "Agent 输出文字"

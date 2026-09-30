@@ -384,6 +384,41 @@ func TestObserveActiveMaterializesMissingSession(t *testing.T) {
 	}
 }
 
+// TestObserveActiveResolvesDirectParent 只认直接父：统一字段 parentSessionID
+// 优先，旧字段 parentID / ancestors 兼容（链取最后一个），不再需要整条链。
+func TestObserveActiveResolvesDirectParent(t *testing.T) {
+	cases := []struct {
+		name string
+		p    protocol.ActivePayload
+		want string
+	}{
+		{"unified field", protocol.ActivePayload{SessionID: "C", ParentSessionID: "P"}, "P"},
+		{"legacy parentID", protocol.ActivePayload{SessionID: "C", ParentID: "P"}, "P"},
+		{"legacy chain", protocol.ActivePayload{SessionID: "C", Ancestors: []string{"R", "P"}}, "P"},
+		{"unified wins", protocol.ActivePayload{SessionID: "C", ParentSessionID: "P2", Ancestors: []string{"R", "P"}}, "P2"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sh, _, _ := newTestSheet(t)
+			observeActive(tc.p, "opencode", sh, NewEventLog(), nil, "host-a")
+
+			child, ok := sh.Find("C")
+			if !ok {
+				t.Fatal("child not materialized")
+			}
+			if child.Parent == nil || child.Parent.SessionID != tc.want {
+				t.Fatalf("child parent = %+v, want %s", child.Parent, tc.want)
+			}
+			if child.ParentSessionID != tc.want {
+				t.Fatalf("ParentSessionID = %q, want %q", child.ParentSessionID, tc.want)
+			}
+			if _, ok := sh.Find(tc.want); !ok {
+				t.Fatalf("parent placeholder %s not materialized", tc.want)
+			}
+		})
+	}
+}
+
 func TestObserveActiveRecordsActivityLog(t *testing.T) {
 	cases := []struct {
 		p        protocol.ActivePayload

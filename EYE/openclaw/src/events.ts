@@ -11,7 +11,8 @@
 //
 // OpenClaw sessions are keyed by `sessionKey` (e.g. `agent:main:direct:
 // peer-xxx`); that key becomes the OpenBoss sessionID. Subagents carry a
-// parent session key, which maps to detail.ancestors[0] (the ancestor chain).
+// parent session key, which maps to the unified wire field
+// detail.parentSessionID (the direct parent only).
 //
 // Event payloads are read defensively as records: hook event shapes evolve
 // across OpenClaw versions and we only need the session correlation fields.
@@ -183,7 +184,7 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
       meta = undefined;
     }
     if (meta === undefined) return;
-    if (meta.parentID !== undefined && meta.parentID !== "") p.parentID = meta.parentID;
+    if (meta.parentID !== undefined && meta.parentID !== "") p.parentSessionID = meta.parentID;
     if (meta.updatedAt !== undefined) p.updatedAt = meta.updatedAt;
   };
 
@@ -254,21 +255,14 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
 }
 
 /** Build the unified-envelope input for one classified action (spec §三). The
- *  parentID of a subagent becomes detail.ancestors[0] — the ancestor chain. */
+ *  host-native parent of a session becomes detail.parentSessionID — only the
+ *  direct parent is reported; readers derive the chain by walking the links. */
 function envelopeInputFor(
   kind: EventAction["kind"],
   payload: ActivePayload | CommandPayload,
 ): UnifiedEnvelopeInput {
   const sessionID = payload.sessionID;
   const directory = payload.directory !== undefined && payload.directory !== "" ? payload.directory : undefined;
-  const ancestorsField = (payload as ActivePayload).ancestors;
-  const parentID = (payload as ActivePayload).parentID;
-  const ancestors =
-    ancestorsField !== undefined
-      ? ancestorsField
-      : parentID !== undefined
-        ? [parentID]
-        : undefined;
   switch (kind) {
     case "command": {
       const p = payload as CommandPayload;
@@ -280,8 +274,7 @@ function envelopeInputFor(
             command: p.command,
             ...(p.args !== undefined ? { args: p.args } : {}),
             ...(directory !== undefined ? { directory } : {}),
-            ...(ancestors !== undefined ? { ancestors } : {}),
-            ...(p.parentID !== undefined ? { parentID: p.parentID } : {}),
+            ...(p.parentSessionID !== undefined ? { parentSessionID: p.parentSessionID } : {}),
             ...(p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}),
           },
         },
@@ -306,7 +299,7 @@ function envelopeInputFor(
       if (p.user === true) {
         return {
           sessionID,
-          event: { type: EVENT.UserTextInput, detail: activeDetail(p, directory, ancestors) },
+          event: { type: EVENT.UserTextInput, detail: activeDetail(p, directory) },
         };
       }
       if (p.tool === true) {
@@ -314,11 +307,11 @@ function envelopeInputFor(
           sessionID,
           event: {
             type: EVENT.AgentToolCall,
-            detail: { ...activeDetail(p, directory, ancestors), ...(p.toolName !== undefined ? { toolName: p.toolName } : {}) },
+            detail: { ...activeDetail(p, directory), ...(p.toolName !== undefined ? { toolName: p.toolName } : {}) },
           },
         };
       }
-      return { sessionID, event: { type: EVENT.AgentTextOutput, detail: activeDetail(p, directory, ancestors) } };
+      return { sessionID, event: { type: EVENT.AgentTextOutput, detail: activeDetail(p, directory) } };
     }
   }
 }
@@ -326,13 +319,11 @@ function envelopeInputFor(
 function activeDetail(
   p: ActivePayload,
   directory: string | undefined,
-  ancestors: string[] | undefined,
 ): Record<string, unknown> {
   return {
     ...(p.model !== undefined ? { model: p.model } : {}),
     ...(directory !== undefined ? { directory } : {}),
-    ...(ancestors !== undefined ? { ancestors } : {}),
-    ...(p.parentID !== undefined ? { parentID: p.parentID } : {}),
+    ...(p.parentSessionID !== undefined ? { parentSessionID: p.parentSessionID } : {}),
     ...(p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}),
   };
 }
@@ -391,7 +382,7 @@ async function eventActionFor(event: RawHookEvent, ctx: HookCtx | undefined, ori
     if (parentKey !== undefined) {
       return {
         kind: "active",
-        payload: { sessionID: childKey, ancestors: [parentKey] },
+        payload: { sessionID: childKey, parentSessionID: parentKey },
       };
     }
     return { kind: "active", payload: { sessionID: childKey } };

@@ -1,50 +1,43 @@
 #!/usr/bin/env sh
-# alive.sh — ensure the OpenBoss (wogo) backend is running, idempotently.
-#
-# Backend startup and supervision (respawn 1s after a crash, every output
-# including panics into ~/.openboss/log/center.log) now live in `boss up`.
-# This script is a thin shim: it finds (or builds) bin/boss, delegates to
-# `boss up`, and keeps --status / --stop for inspection and teardown. The
-# keepalive loop that used to live here was retired with start.sh.
+# alive.sh — rebuild & restart the OpenBoss stack. Ports never change:
+#   web UI : 18006 (vite preview in prod / vite dev in dev; /api/* proxied)
+#   boss   : 18799 (pinned via ~/.openboss/config.json "port", loopback only)
 #
 # Usage:
-#   ./alive.sh              bring the PROD backend up via `boss up` (idempotent)
-#   ./alive.sh --status     show binary/handshake/supervisor/backend state
-#   ./alive.sh --stop       stop the supervisor, then the backend (no listener left)
+#   ./alive.sh          rebuild web (prod bundle) + boss, serve UI on :18006
+#   ./alive.sh dev      fresh vite dev server on :18006 + rebuilt boss
+#   ./alive.sh --status show state
+#   ./alive.sh --stop   stop everything (no listener left)
 #
-# Dev flow removed: start-dev.sh is gone. Run vite yourself and use
-# `bin/boss up --dev` when you need the dev backend.
+# Every run stops the previous stack first, so prod<->dev switching is just
+# re-running this script; the entry URL (http://<host>:18006/) never moves.
 
 set -eu
 
 ROOT_DIR=$(cd "$(dirname "$0")" && pwd)
 STATE_DIR="$HOME/.openboss"
 BIN="$ROOT_DIR/bin/boss"
+WEB_DIR="$ROOT_DIR/web"
+EMBED_DIR="$ROOT_DIR/center/internal/app/webui/dist"
 LOG_FILE="$STATE_DIR/log/center.log"
+WEB_DEV_LOG="/tmp/openboss-web-dev.log"
+WEB_PREVIEW_LOG="/tmp/openboss-web-preview.log"
+MODE_FILE="$STATE_DIR/web-mode"
+WEB_PORT=18006
+API_PORT=18799
 
 msg() { printf '[alive] %s\n' "$*"; }
+die() { printf '[alive] %s\n' "$*" >&2; exit 1; }
 
-read_port() {
-  if [ -f "$STATE_DIR/port" ]; then
-    tr -d '[:space:]' <"$STATE_DIR/port"
-  fi
-}
+web_ok() { curl -sf -m 5 "http://127.0.0.1:$WEB_PORT/api/state" >/dev/null 2>&1; }
+api_ok() { curl -sf -m 5 "http://127.0.0.1:$API_PORT/api/state" >/dev/null 2>&1; }
 
-# backend_up probes the same handshake `boss up` uses: port file + /api/state.
-backend_up() {
-  port=$(read_port)
-  [ -n "$port" ] || return 1
-  curl -sf -m 5 "http://127.0.0.1:$port/api/state" >/dev/null 2>&1
-}
-
-# read_pidfile <path> — first line, digits only (empty when absent/garbage).
 read_pidfile() {
   if [ -f "$1" ]; then
     head -n 1 "$1" | tr -dc '0-9'
   fi
 }
 
-# lock_pid — serve PID from ~/.openboss/center.lock ({"nonce":…,"pid":N,…}).
 lock_pid() {
   if [ -f "$STATE_DIR/center.lock" ]; then
     sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$STATE_DIR/center.lock" | head -n 1
@@ -58,13 +51,12 @@ pid_alive() {
   kill -0 "$1" 2>/dev/null
 }
 
-# stop_pid <pid> <label> — SIGTERM with a 10s grace (same window boss up
-# uses), then SIGKILL. A pid that is already gone counts as success.
+# stop_pid <pid> <label> — SIGTERM with a 10s grace, then SIGKILL.
 stop_pid() {
   pid="$1"
   label="$2"
   if ! pid_alive "$pid"; then
-    msg "$label pid $pid not running (stale record)"
+    msg "$label pid ${pid:-none} not running (stale record)"
     return 0
   fi
   kill "$pid" 2>/dev/null || true
@@ -79,78 +71,172 @@ stop_pid() {
   msg "stopped $label pid $pid"
 }
 
-# ensure_bin builds bin/boss on first use, mirroring the Makefile target.
-ensure_bin() {
-  if [ -x "$BIN" ]; then
-    return 0
+stop_stack() {
+  # 1) legacy zombie: pre-refactor `alive.sh supervise` loop (start.sh is gone).
+  old=$(read_pidfile /tmp/wogo-alive.pid)
+  if [ -n "$old" ]; then
+    stop_pid "$old" "legacy supervisor"
   fi
-  msg "bin/boss missing; building via 'make build'"
-  (cd "$ROOT_DIR" && make build)
+  pkill -f "$ROOT_DIR/alive.sh supervise" 2>/dev/null || true
+  rm -f /tmp/wogo-alive.pid /tmp/wogo-alive.mode
+  # 2) backend: supervisor first, else it would respawn the serve we kill.
+  sup=$(read_pidfile "$STATE_DIR/up.pid")
+  if [ -n "$sup" ]; then
+    stop_pid "$sup" "supervisor"
+    rm -f "$STATE_DIR/up.pid"
+  fi
+  center_pid=$(lock_pid)
+  if [ -n "$center_pid" ]; then
+    stop_pid "$center_pid" "backend"
+  fi
+  # 3) web tier: any vite (dev/preview) plus leftover start-dev revive loops.
+  pkill -f "$WEB_DIR/node_modules/.bin/vite" 2>/dev/null || true
+  pids=$(lsof -tnPiTCP:"$WEB_PORT" -sTCP:LISTEN 2>/dev/null || true)
+  if [ -n "$pids" ]; then
+    kill $pids 2>/dev/null || true
+  fi
+  n=0
+  while lsof -tnPiTCP:"$WEB_PORT" -sTCP:LISTEN >/dev/null 2>&1 && [ "$n" -lt 20 ]; do
+    sleep 0.5
+    n=$((n + 1))
+  done
 }
 
-do_up() {
-  ensure_bin
-  cd "$ROOT_DIR"
-  # `boss up` is idempotent and blocks until the backend is healthy (60s
-  # cap). A nonzero exit means it could not get there; it already printed
-  # the log path on stderr, so just propagate the failure.
+# pin_port — fix the boss API port at 18799 in config.json (keeps other keys).
+pin_port() {
+  python3 - "$STATE_DIR/config.json" "$API_PORT" <<'PY' || die "cannot pin port in config.json"
+import json, os, sys
+path, port = sys.argv[1], int(sys.argv[2])
+try:
+    with open(path) as f:
+        cfg = json.load(f)
+except Exception:
+    cfg = {}
+if cfg.get("port") != port:
+    cfg["port"] = port
+    with open(path, "w") as f:
+        json.dump(cfg, f, ensure_ascii=False)
+PY
+}
+
+build_web() {
+  msg "building web (prod bundle)…"
+  (cd "$WEB_DIR" && npm run build)
+}
+
+sync_embed() {
+  msg "syncing dist into boss embed…"
+  rm -rf "$EMBED_DIR"
+  cp -R "$WEB_DIR/dist" "$EMBED_DIR"
+}
+
+# build_boss — go build; embed the prod dist when we have one, else build the
+# pwa_dev variant so `alive.sh dev` also works before any prod build exists.
+build_boss() {
+  if [ ! -d "$EMBED_DIR" ] && [ -d "$WEB_DIR/dist" ]; then
+    rm -rf "$EMBED_DIR"
+    cp -R "$WEB_DIR/dist" "$EMBED_DIR"
+  fi
+  msg "building boss…"
+  if [ -d "$EMBED_DIR" ]; then
+    (cd "$ROOT_DIR/center" && go build -o "$BIN" .)
+  else
+    (cd "$ROOT_DIR/center" && go build -tags pwa_dev -o "$BIN" .)
+  fi
+}
+
+# start_web <preview|dev> <logfile>
+start_web() {
+  kind="$1"
+  log="$2"
+  if [ "$kind" = "preview" ]; then
+    (cd "$WEB_DIR" && WEB_PORT="$WEB_PORT" OPENBOSS_PORT="$API_PORT" \
+      nohup ./node_modules/.bin/vite preview --strictPort >"$log" 2>&1 &)
+  else
+    (cd "$WEB_DIR" && WEB_PORT="$WEB_PORT" OPENBOSS_PORT="$API_PORT" \
+      nohup ./node_modules/.bin/vite --strictPort >"$log" 2>&1 &)
+  fi
+  msg "web ($kind) starting on :$WEB_PORT (log: $log)"
+}
+
+wait_web() {
+  n=0
+  while [ "$n" -lt 30 ]; do
+    if web_ok; then
+      return 0
+    fi
+    sleep 1
+    n=$((n + 1))
+  done
+  die "web tier not healthy on :$WEB_PORT after 30s (log: $1)"
+}
+
+do_prod() {
+  build_web
+  sync_embed
+  build_boss
+  stop_stack
+  pin_port
+  msg "starting backend…"
   "$BIN" up
-  msg "backend is up; log: $LOG_FILE"
+  start_web preview "$WEB_PREVIEW_LOG"
+  wait_web "$WEB_PREVIEW_LOG"
+  printf 'prod\n' > "$MODE_FILE"
+  msg "prod ready: UI http://127.0.0.1:$WEB_PORT/ · api :$API_PORT · log: $LOG_FILE"
+}
+
+do_dev() {
+  build_boss
+  stop_stack
+  pin_port
+  msg "starting backend (dev)…"
+  "$BIN" up --dev
+  start_web dev "$WEB_DEV_LOG"
+  wait_web "$WEB_DEV_LOG"
+  printf 'dev\n' > "$MODE_FILE"
+  msg "dev ready: UI http://127.0.0.1:$WEB_PORT/ · api :$API_PORT · log: $LOG_FILE"
 }
 
 do_status() {
-  if [ -x "$BIN" ]; then
-    msg "binary: $BIN"
+  msg "mode: $(cat "$MODE_FILE" 2>/dev/null || echo unknown)"
+  msg "web  :$WEB_PORT listeners: $(lsof -tnPiTCP:"$WEB_PORT" -sTCP:LISTEN 2>/dev/null | tr '\n' ' ')"
+  msg "boss :$API_PORT listeners: $(lsof -tnPiTCP:"$API_PORT" -sTCP:LISTEN 2>/dev/null | tr '\n' ' ')"
+  if web_ok; then
+    msg "web: healthy on 127.0.0.1:$WEB_PORT"
   else
-    msg "binary: $BIN (missing; run ./alive.sh to build)"
+    msg "web: not answering on :$WEB_PORT"
   fi
-  port=$(read_port)
-  msg "handshake: ${port:-<none>} ($STATE_DIR/port)"
+  if api_ok; then
+    msg "backend: healthy on 127.0.0.1:$API_PORT"
+  else
+    msg "backend: not answering on :$API_PORT"
+  fi
   sup_pid=$(read_pidfile "$STATE_DIR/up.pid")
   if pid_alive "$sup_pid"; then
     msg "supervisor: pid $sup_pid (running)"
   else
     msg "supervisor: not running"
   fi
-  if backend_up; then
-    msg "backend: healthy on 127.0.0.1:$(read_port)"
-  else
-    msg "backend: not responding"
-  fi
   printf -- '---- last lines of %s ----\n' "$LOG_FILE"
-  tail -n 15 "$LOG_FILE" 2>/dev/null || echo "(no log yet)"
+  tail -n 10 "$LOG_FILE" 2>/dev/null || echo "(no log yet)"
 }
 
 do_stop() {
-  # Supervisor first, then serve: otherwise the supervisor would respawn the
-  # serve we are about to kill.
-  sup_pid=$(read_pidfile "$STATE_DIR/up.pid")
-  if [ -n "$sup_pid" ]; then
-    stop_pid "$sup_pid" "supervisor"
-    rm -f "$STATE_DIR/up.pid"
-  else
-    msg "supervisor not running (no $STATE_DIR/up.pid)"
-  fi
-  center_pid=$(lock_pid)
-  if [ -n "$center_pid" ]; then
-    stop_pid "$center_pid" "backend (center.lock pid)"
-  else
-    msg "backend not running (no pid in $STATE_DIR/center.lock)"
-  fi
-  if backend_up; then
-    msg "backend still answering on 127.0.0.1:$(read_port); something else is respawning it" >&2
+  stop_stack
+  rm -f "$MODE_FILE"
+  if lsof -tnPiTCP:"$WEB_PORT" -sTCP:LISTEN >/dev/null 2>&1 || lsof -tnPiTCP:"$API_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    msg "something still answers on :$WEB_PORT or :$API_PORT" >&2
     exit 1
   fi
-  msg "stopped; no listener answers on 127.0.0.1"
+  msg "stopped; no listener answers"
 }
 
 case "${1:-}" in
   ""|prod)
-    do_up
+    do_prod
     ;;
   dev|--dev)
-    msg "dev flow was removed with start-dev.sh; run vite directly and use 'bin/boss up --dev' for the backend" >&2
-    exit 2
+    do_dev
     ;;
   --status|status)
     do_status
@@ -159,7 +245,7 @@ case "${1:-}" in
     do_stop
     ;;
   *)
-    echo "Usage: $0 [prod] | --status | --stop   (no arg = bring prod backend up)" >&2
+    echo "Usage: $0 [prod|dev] | --status | --stop   (no arg = rebuild & start prod)" >&2
     exit 2
     ;;
 esac

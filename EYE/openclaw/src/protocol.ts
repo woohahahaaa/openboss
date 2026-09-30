@@ -108,9 +108,10 @@ export interface UnregisterPayload {
 /** Mirror of protocol.go ActivePayload. */
 export interface ActivePayload {
   sessionID: string;
-  parentID?: string;
-  /** Ancestor chain root-first; last element is the immediate parent. */
-  ancestors?: string[];
+  /** Direct parent session ID (unified name, same as the Session Sheet
+   *  column). Only this fact is reported; the full chain is derived by
+   *  readers walking parent links. */
+  parentSessionID?: string;
   /**
    * Host's own record-update time (unix seconds) for this session. Carried so
    * Center can stamp the sheet row and arbitrate parent/child conflicts.
@@ -151,9 +152,9 @@ export interface CommandPayload {
   sessionID: string;
   command: string;
   args?: string;
-  ancestors?: string[];
+  /** Direct parent session ID (unified name). */
+  parentSessionID?: string;
   directory?: string;
-  parentID?: string;
   updatedAt?: number;
 }
 
@@ -201,7 +202,11 @@ export interface BossProgressToolPayload {
 export interface OCSession {
   id: string;
   title?: string;
+  /** Legacy host-native parent field (OpenCode calls it parentID); Center
+   *  resolves either this or parentSessionID. */
   parentID?: string;
+  /** Direct parent session ID under the unified field name. */
+  parentSessionID?: string;
   archived?: number;
   model?: string;
   /**
@@ -521,7 +526,10 @@ export interface UnregisterDetail {
 export interface ActiveDetail {
   model?: string;
   directory?: string;
-  ancestors?: string[];
+  /** Direct parent session ID (unified name). */
+  parentSessionID?: string;
+  /** Host's record-update time (unix seconds). */
+  updatedAt?: number;
 }
 
 /** user_command — a user slash / system command. */
@@ -529,13 +537,16 @@ export interface CommandDetail {
   command: string;
   args?: string;
   directory?: string;
-  ancestors?: string[];
+  parentSessionID?: string;
+  updatedAt?: number;
 }
 
 /** agent_text_output — the agent wrote text (no tool call). */
 export interface TextOutputDetail {
   model?: string;
   directory?: string;
+  parentSessionID?: string;
+  updatedAt?: number;
 }
 
 /** agent_tool_call — the agent invoked a tool. toolName boss/boss_stop/
@@ -544,6 +555,8 @@ export interface ToolCallDetail {
   toolName?: string;
   model?: string;
   directory?: string;
+  parentSessionID?: string;
+  updatedAt?: number;
 }
 
 /** session_idle / session_abort / session_deleted. */

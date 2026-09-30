@@ -88,7 +88,7 @@ describe("EyeManager identity + lifecycle", () => {
     const p = env.event.detail;
     expect(p.eyeInstanceID).toBe("inst-001");
     expect(p.groupingMode).toBe("by_host");
-    expect(p.eyePID).toBeUndefined();
+    expect(p.eyePID).toBe(4312);
     expect(p.eyeProcessId).toBeUndefined();
     expect(p.parentProcessId).toBeUndefined();
     expect(p.agentProcessPID).toBeUndefined();

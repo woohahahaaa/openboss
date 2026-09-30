@@ -43,8 +43,8 @@ const TOOL_NAME_BOSS = /^调用工具 (?:mcp__openboss-EYE__|mcp__openboss_eye__
 /**
  * 列顺序：指定 5 列（用户侧 输入/boss → Agent 侧 文字/boss/其他
  * 工具）排最前，其后按会话生命周期补齐：Agent 收尾（等待输入/中断/删除）
- * → 子会话状态（working/finished）→ Center 监督闭环（轮询查询 → 超时检测
- * → 提醒/终止 → 回执 → 进度提醒）→ 链路健康（EYE 配对）。
+ * → 子会话状态（working）→ Center 监督闭环（轮询查询 → 超时检测
+ * → 提醒（含进度提醒）/终止 → 回执）→ 链路健康（EYE 配对）。
  * 「获取session基础信息」固定在第一个。
  */
 const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
@@ -111,21 +111,15 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
     },
     {
         key: 'session_deleted',
-        label: '会话被删除',
+        label: 'session被删除',
         tooltip: '现有判断：收到 event.deleted 帧（插件主动上报会话已删除）→ 判定为会话被删除。当前 opencode-v2（session.deleted）和 chatgpt（SessionEnd）会发；Center 轮询推断出的删除不写这一行。',
         match: (e) => e.action === 'Session 被删除',
     },
     {
         key: 'subsession_working',
-        label: '发现子会话 working',
+        label: '发现子session working',
         tooltip: '现有判断：watchdog session.subsession.working —— Center 轮询发现子会话进入 working（主会话派生了子会话）。',
         match: (e) => e.action === '发现 sub session working',
-    },
-    {
-        key: 'subsession_finished',
-        label: '发现子会话 finished',
-        tooltip: '现有判断：watchdog session.subsession.finished —— 子会话结束、原会话恢复 working。',
-        match: (e) => e.action === '发现 sub session finished',
     },
     {
         key: 'timeout_no_activity',
@@ -136,8 +130,10 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
     {
         key: 'send_remind',
         label: 'Center发送提醒',
-        tooltip: '现有判断：watchdog remind_sent —— Session 超过静默阈值后，Center 向 Eye 发送提醒。',
-        match: (e) => e.action === 'Center 向 Session 发送提醒请求',
+        tooltip: '现有判断：静默提醒（watchdog remind_sent）或进度提醒（watchdog progress_remind_sent）—— Session 超过静默阈值后 Center 发提醒，或主会话静默超过「进度提醒间隔」后 Center 催进度汇报；两种提醒共用 send.message 通道。',
+        match: (e) =>
+            e.action === 'Center 向 Session 发送提醒请求' ||
+            e.action === '进度提醒已发送',
         matchUnsupported: (e) =>
             e.action === 'Eye 不支持该命令（unsupported）' && (e.detail ?? '').includes('send.message'),
         requiredAbilities: ['send.message'],
@@ -145,15 +141,8 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
     {
         key: 'remind_receipt',
         label: 'Center收到提醒执行回执',
-        tooltip: '现有判断：send.message 成功回执 —— Eye 回报提醒已执行。',
+        tooltip: '现有判断：send.message 成功回执 —— Eye 回报提醒已执行。静默提醒和进度提醒共用这一条回执。',
         match: (e) => e.action === 'Center 收到 Eye 提醒执行回执',
-        requiredAbilities: ['send.message'],
-    },
-    {
-        key: 'progress_remind',
-        label: '进度提醒已发送',
-        tooltip: '现有判断：watchdog progress_remind_sent —— 主会话静默超过「进度提醒间隔」后，Center 发送进度汇报提醒。走的是与静默提醒同一条 send.message 通道，回执见「Center收到提醒执行回执」那一格，没有独立的进度回执动作。',
-        match: (e) => e.action === '进度提醒已发送',
         requiredAbilities: ['send.message'],
     },
     {

@@ -141,7 +141,7 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
         return {
           kind: "command",
           payload: parentID !== undefined
-            ? { sessionID: runID, command: "boss", args, ancestors: [parentID] }
+            ? { sessionID: runID, command: "boss", args, parentSessionID: parentID }
             : { sessionID: runID, command: "boss", args },
         };
       }
@@ -225,8 +225,7 @@ export function envelopeFor(action: RunEventAction, directory: string): UnifiedE
         detail: {
           command: p.command,
           ...(p.args !== undefined ? { args: p.args } : {}),
-          ...(p.ancestors !== undefined ? { ancestors: p.ancestors } : {}),
-          ...(p.parentID !== undefined ? { parentID: p.parentID } : {}),
+          ...(p.parentSessionID !== undefined ? { parentSessionID: p.parentSessionID } : {}),
           ...(p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}),
           ...(directory !== "" ? { directory } : {}),
         },
@@ -268,7 +267,7 @@ export function envelopeFor(action: RunEventAction, directory: string): UnifiedE
 function activeDetail(p: ActivePayload, directory: string): Record<string, unknown> {
   return {
     ...(p.model !== undefined ? { model: p.model } : {}),
-    ...(p.parentID !== undefined ? { parentID: p.parentID } : {}),
+    ...(p.parentSessionID !== undefined ? { parentSessionID: p.parentSessionID } : {}),
     ...(p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}),
     ...(directory !== "" ? { directory } : {}),
   };
@@ -417,7 +416,8 @@ export interface StreamLineContext {
 }
 
 /** The host's own hierarchy facts for one session: its immediate parent (the
- *  upward link) and the host's record-update time. */
+ *  upward link, under the host-native name `parentID`; emitted on the wire as
+ *  the unified `parentSessionID` field) and the host's record-update time. */
 export interface SessionMeta {
   parentID?: string;
   updatedAt?: number;
@@ -447,7 +447,7 @@ export async function handleStreamLine(raw: string, ctx: StreamLineContext): Pro
       try {
         const meta = await ctx.resolveSessionMeta(action.payload.sessionID);
         if (meta !== undefined) {
-          if (meta.parentID !== undefined && meta.parentID !== "") action.payload.parentID = meta.parentID;
+          if (meta.parentID !== undefined && meta.parentID !== "") action.payload.parentSessionID = meta.parentID;
           if (meta.updatedAt !== undefined) action.payload.updatedAt = meta.updatedAt;
         }
       } catch {

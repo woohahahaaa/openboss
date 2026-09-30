@@ -1,7 +1,7 @@
 // Events translator tests: OpenClaw hook events → unified-envelope inputs.
 // Verifies the mapping of each HookOrigin, stop suppression, /boss command
-// recognition, the standalone boss_stop marker, subagent parenting (parent → 
-// detail.ancestors[0]), and reminder-echo suppression.
+// recognition, the standalone boss_stop marker, subagent parenting (parent →
+// detail.parentSessionID), and reminder-echo suppression.
 
 import { describe, expect, test } from "bun:test";
 import { makeEventHook, type HookCtx } from "./events.ts";
@@ -72,14 +72,14 @@ describe("HookOrigin conversion", () => {
     expect(ofType(h2, EVENT.SessionIdle)).toHaveLength(0);
   });
 
-  test("subagent_spawned is agent output on the child, parented via ancestors[0] (requesterSessionKey)", async () => {
+  test("subagent_spawned is agent output on the child, parented via parentSessionID (requesterSessionKey)", async () => {
     const h = makeHook();
     const ctx: HookCtx = { childSessionKey: "agent:main:direct:sub-1", requesterSessionKey: "agent:main:direct:peer-1" };
     await h.call({}, ctx, "subagent_spawned");
     expect(ofType(h, EVENT.AgentTextOutput)).toHaveLength(1);
     expect(firstDetail(h, EVENT.AgentTextOutput)).toEqual({
       directory: "/d",
-      ancestors: ["agent:main:direct:peer-1"],
+      parentSessionID: "agent:main:direct:peer-1",
     });
   });
 
@@ -223,7 +223,7 @@ describe("reminder-echo suppression", () => {
 });
 
 describe("host hierarchy facts attachment", () => {
-  test("an active frame carries the resolved parentID and updatedAt", async () => {
+  test("an active frame carries the resolved parentSessionID and updatedAt", async () => {
     const h = makeHook({
       resolveSessionMeta: async (id) =>
         id === "child-1" ? { parentID: "parent-1", updatedAt: 1_700_000_000 } : undefined,
@@ -231,9 +231,8 @@ describe("host hierarchy facts attachment", () => {
     await h.call({ sessionKey: "child-1", text: "hi" }, undefined, "message_received");
     expect(firstDetail(h, EVENT.UserTextInput)).toEqual({
       directory: "/d",
-      parentID: "parent-1",
+      parentSessionID: "parent-1",
       updatedAt: 1_700_000_000,
-      ancestors: ["parent-1"],
     });
   });
 
@@ -246,19 +245,17 @@ describe("host hierarchy facts attachment", () => {
       command: "boss",
       args: "30",
       directory: "/d",
-      parentID: "parent-1",
+      parentSessionID: "parent-1",
       updatedAt: 42,
-      ancestors: ["parent-1"],
     });
     expect(firstDetail(h, EVENT.AgentTextOutput)).toEqual({
       directory: "/d",
-      parentID: "parent-1",
+      parentSessionID: "parent-1",
       updatedAt: 42,
-      ancestors: ["parent-1"],
     });
   });
 
-  test("the subagent ancestor chain is kept alongside the resolved parentID", async () => {
+  test("the subagent parentSessionID is kept alongside the resolved host facts", async () => {
     const h = makeHook({
       resolveSessionMeta: async () => ({ parentID: "parent-1", updatedAt: 7 }),
     });
@@ -266,13 +263,12 @@ describe("host hierarchy facts attachment", () => {
     await h.call({}, ctx, "subagent_spawned");
     expect(firstDetail(h, EVENT.AgentTextOutput)).toEqual({
       directory: "/d",
-      ancestors: ["parent-1"],
-      parentID: "parent-1",
+      parentSessionID: "parent-1",
       updatedAt: 7,
     });
   });
 
-  test("no facts resolve to no parentID/updatedAt keys", async () => {
+  test("no facts resolve to no parentSessionID/updatedAt keys", async () => {
     const h = makeHook({ resolveSessionMeta: async () => undefined });
     await h.call({ sessionKey: "root-1", text: "hi" }, undefined, "message_received");
     expect(firstDetail(h, EVENT.UserTextInput)).toEqual({ directory: "/d" });

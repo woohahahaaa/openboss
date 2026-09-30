@@ -46,9 +46,9 @@ export interface EventHookDeps {
   /** This plugin's workspace directory, attached to event payloads so Center
    *  can route reminders to the plugin that owns each session. */
   directory: string;
-  /** SDK session lookup, used to walk the parent chain for active events.
-   *  Optional: when absent, no ancestors are attached (Center falls back
-   *  to parentID). */
+  /** SDK session lookup, used to resolve a session's direct parent for
+   *  active/command events. Optional: when absent, no parentSessionID is
+   *  attached (Center falls back to its session polling). */
   getSession?: (id: string) => Promise<OCSession | undefined>;
   reminderTracker?: ReminderTracker;
 }
@@ -310,11 +310,9 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
     ...payload,
     directory,
   });
-  // Per-session cache of resolved parent chains (root → … → immediate parent).
-  const chainCache = new Map<string, string[]>();
   // Per-session cache of the host's own hierarchy facts (immediate parent ID
-  // and record-update time), resolved once per session for the active/command
-  // frames. Bounded like the other per-session caches (personal-machine scale).
+   // and record-update time), resolved once per session for the active/command
+   // frames. Bounded like the other per-session caches (personal-machine scale).
   const selfMetaCache = new Map<string, SessionMeta>();
   // Per-session ID of the message whose text part carried the stop marker.
   // When a later message.updated for that exact message arrives (role=user),
@@ -408,14 +406,14 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
     try {
       const rawEvent = event as RawEvent;
       const reminderEvent = reminderTracker?.matches(rawEvent) ?? false;
-      const action = await eventActionFor(event as RawEvent, getSession, chainCache, toolNameByCall);
+      const action = eventActionFor(event as RawEvent, toolNameByCall);
       if (action === undefined) return;
-      // Attach the host's own hierarchy facts (immediate parent + record-update
+      // Attach the host's own hierarchy facts (direct parent + record-update
       // time) to active/command frames so Center can rebuild the session tree
       // from the upward link and arbitrate conflicts by updatedAt.
       if (action.kind === "active" || action.kind === "command") {
         const meta = await resolveSelfMeta(action.payload.sessionID, getSession, selfMetaCache);
-        if (meta.parentID !== undefined) action.payload.parentID = meta.parentID;
+        if (meta.parentID !== undefined) action.payload.parentSessionID = meta.parentID;
         if (meta.updatedAt !== undefined) action.payload.updatedAt = meta.updatedAt;
       }
       const payload = withDir(action.payload);
@@ -538,17 +536,18 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
   };
 }
 
-/** The host's own hierarchy facts for one session: its immediate parent (the
- *  upward link) and the host's record-update time, used by Center to rebuild
- *  the session tree and arbitrate parent/child conflicts. */
+/** The host's own hierarchy facts for one session: its direct parent (the
+ *  upward link, read from the host's `parentID` field and emitted as
+ *  `parentSessionID`) and the host's record-update time, used by Center to
+ *  rebuild the session tree and arbitrate parent/child conflicts. */
 interface SessionMeta {
   parentID?: string;
   updatedAt?: number;
 }
 
-/** Resolve (and cache) a session's own parent ID and record-update time via
- *  one host lookup. A session without a parent caches an empty meta so the
- *  class of roots costs one lookup total, not one per event. */
+/** Resolve (and cache) a session's own direct parent ID and record-update
+ *  time via one host lookup. A session without a parent caches an empty meta
+ *  so the class of roots costs one lookup total, not one per event. */
 async function resolveSelfMeta(
   startID: string,
   getSession: ((id: string) => Promise<OCSession | undefined>) | undefined,
@@ -571,36 +570,6 @@ async function resolveSelfMeta(
   return meta;
 }
 
-/** Walk the parent chain from `startID` up to a session with no parent.
- *  Returns IDs in root-first order; `startID` itself is excluded. */
-async function resolveAncestors(
-  startID: string,
-  getSession: ((id: string) => Promise<OCSession | undefined>) | undefined,
-  cache: Map<string, string[]>,
-): Promise<string[]> {
-  if (getSession === undefined) return [];
-  const cached = cache.get(startID);
-  if (cached !== undefined) return cached;
-
-  const chain: string[] = [];
-  const visited = new Set<string>([startID]);
-  let cursor: string | undefined = startID;
-  while (cursor !== undefined) {
-    const sess = await getSession(cursor);
-    if (sess === undefined) break;
-    const parentID = sess.parentID;
-    if (parentID === undefined || parentID === "" || parentID === cursor) break;
-    if (visited.has(parentID)) break;
-    visited.add(parentID);
-    chain.push(parentID);
-    cursor = parentID;
-  }
-  // chain was built immediate-parent-first; flip to root-first.
-  const rootFirst = chain.reverse();
-  if (rootFirst.length > 0) cache.set(startID, rootFirst);
-  return rootFirst;
-}
-
 /** Sessions carry their title in the Session object attached to
  *  session.created/session.updated (V1, `properties.info`) or flat under
  *  `properties.data` (V2, `{ sessionID, title, parentID? }`). Forward it so
@@ -616,14 +585,13 @@ function sessionInfoAction(event: RawEvent): EventAction | undefined {
   return { kind: "sessionInfo", payload: { sessionID, title } };
 }
 
-/** Classify an event as activity, a stop, or neither. Async because
- *  resolving the parent chain requires an SDK call. */
-async function eventActionFor(
+/** Classify an event as activity, a stop, or neither. The direct parent is
+ *  attached uniformly afterwards by resolveSelfMeta (one cached host lookup
+ *  per session), so classification itself makes no SDK calls. */
+function eventActionFor(
   event: RawEvent,
-  getSession: ((id: string) => Promise<OCSession | undefined>) | undefined,
-  chainCache: Map<string, string[]>,
   toolNameByCall: Map<string, string>,
-): Promise<EventAction | undefined> {
+): EventAction | undefined {
   switch (event.type) {
     case "message.updated": {
       const info = asRecord(event.properties?.info);
@@ -632,7 +600,6 @@ async function eventActionFor(
       if (sessionID === undefined) return undefined;
       const role = stringOrUndefined(info.role);
       if (role !== "user" && role !== "assistant") return undefined;
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
       if (role === "assistant") {
         const err = asRecord(info.error);
         if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
@@ -642,16 +609,12 @@ async function eventActionFor(
         // the session is alive and keep the quiet clock honest, without the
         // user/revive semantics. The (sessionID, messageID) dedup gate below
         // swallows snapshot refreshes of the same message.
-        return ancestors.length === 0
-          ? { kind: "active", payload: { sessionID } }
-          : { kind: "active", payload: { sessionID, ancestors } };
+        return { kind: "active", payload: { sessionID } };
       }
       // Only genuine user messages are reported as activity (user:true).
       // 注意：非 boss 的斜杠命令（/compact 等）不再单独分类，统归用户输入；
       // 能通过 tui.command.execute 识别就报成用户输入，识别不了就当普通文本。
-      return ancestors.length === 0
-        ? { kind: "active", payload: { sessionID, user: true } }
-        : { kind: "active", payload: { sessionID, user: true, ancestors } };
+      return { kind: "active", payload: { sessionID, user: true } };
     }
     case "message.part.updated": {
       const part = asRecord(event.properties?.part);
@@ -674,9 +637,8 @@ async function eventActionFor(
       // is still working.
       const toolState = asRecord(part.state);
       if (stringOrUndefined(part.tool) !== undefined && stringOrUndefined(toolState?.status) === "completed") {
-        const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
         const base = { sessionID, tool: true, toolName: stringOrUndefined(part.tool) };
-        return ancestors.length === 0 ? { kind: "active", payload: base } : { kind: "active", payload: { ...base, ancestors } };
+        return { kind: "active", payload: base };
       }
       if (stringOrUndefined(part.tool) !== undefined) return undefined;
       // Assistant completed text parts → agent_text_output（与 message.updated
@@ -688,10 +650,7 @@ async function eventActionFor(
         if (st !== undefined && stringOrUndefined(st.status) === "completed") {
           const text = stringOrUndefined(part.text);
           if (text !== undefined && text.trim().length > 0) {
-            const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-            return ancestors.length === 0
-              ? { kind: "active", payload: { sessionID } }
-              : { kind: "active", payload: { sessionID, ancestors } };
+            return { kind: "active", payload: { sessionID } };
           }
         }
         return undefined;
@@ -711,10 +670,7 @@ async function eventActionFor(
             if (args === "stop") {
               return { kind: "stop", payload: { sessionID }, sourceMessageID: stringOrUndefined(part.messageID) };
             }
-            const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-            return ancestors.length === 0
-              ? { kind: "command", payload: { sessionID, command: "boss", args } }
-              : { kind: "command", payload: { sessionID, command: "boss", args, ancestors } };
+            return { kind: "command", payload: { sessionID, command: "boss", args } };
           }
         }
         // 非 boss 斜杠命令（/compact 等）不再单独分类：宿主不投递
@@ -760,10 +716,7 @@ async function eventActionFor(
       const input = raw.trim();
       if (input.startsWith(BOSS_COMMAND_PREFIX)) return undefined;
       if (!input.startsWith("/")) return undefined;
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-      return ancestors.length === 0
-        ? { kind: "active", payload: { sessionID, user: true } }
-        : { kind: "active", payload: { sessionID, user: true, ancestors } };
+      return { kind: "active", payload: { sessionID, user: true } };
     }
     case "permission.asked": {
       // V2 (opencode ≥ 2.0) name that used to be treated as a waiting user
@@ -825,10 +778,7 @@ async function eventActionFor(
     case "session.execution.started": {
       const sessionID = v2SessionID(event);
       if (sessionID === undefined) return undefined;
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-      return ancestors.length === 0
-        ? { kind: "active", payload: { sessionID } }
-        : { kind: "active", payload: { sessionID, ancestors } };
+      return { kind: "active", payload: { sessionID } };
     }
     case "session.execution.succeeded": {
       // V2 回合结束信号（opencode ≥ 2.0）：模型答复完毕 / 用户停下。语义等同
@@ -888,11 +838,8 @@ async function eventActionFor(
       }
       if (toolName !== undefined && (toolName === "boss" || toolName === "boss_stop" || toolName === "boss_progress"))
         return undefined;
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
       const base = { sessionID, tool: true, toolName };
-      return ancestors.length === 0
-        ? { kind: "active", payload: base }
-        : { kind: "active", payload: { ...base, ancestors } };
+      return { kind: "active", payload: base };
     }
     case "session.renamed": {
       const data = v2Data(event);
@@ -909,16 +856,12 @@ async function eventActionFor(
       const item = asRecord(v2Data(event)?.item);
       const sessionID = v2SessionID(event);
       if (sessionID === undefined || stringOrUndefined(item?.type) !== "user") return undefined;
-      const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-      return ancestors.length === 0
-        ? { kind: "active", payload: { sessionID, user: true } }
-        : { kind: "active", payload: { sessionID, user: true, ancestors } };
+      return { kind: "active", payload: { sessionID, user: true } };
     }
     case "session.forked": {
       // 分叉出子会话：Center 只有从活动帧才认识一个新会话存在（"进 sheet"），
-      // 因此把子会话 id 作为活动上报，其后续事件照常流转。注：agent_text_output
-      // 信封的 detail 不含 parentID/ancestors，data.parentID 无法随帧送出，故
-      // 不在此处做祖先解析（子会话自己的后续活动会照常带 ancestors）。
+      // 因此把子会话 id 作为活动上报，其后续事件照常流转。帧的 detail 只带
+      // 直系父会话（parentSessionID），由通用的 self-meta 解析补齐；不再走祖先链。
       const sessionID = v2SessionID(event);
       if (sessionID === undefined) return undefined;
       return { kind: "active", payload: { sessionID } };
@@ -1035,8 +978,7 @@ function toEnvelope(
             detail: {
               ...(p.model !== undefined ? { model: p.model } : {}),
               ...(p.directory !== undefined ? { directory: p.directory } : {}),
-              ...(p.ancestors !== undefined ? { ancestors: p.ancestors } : {}),
-              ...(p.parentID !== undefined ? { parentID: p.parentID } : {}),
+              ...(p.parentSessionID !== undefined ? { parentSessionID: p.parentSessionID } : {}),
               ...(p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}),
             },
           },
@@ -1051,7 +993,7 @@ function toEnvelope(
               ...(p.toolName !== undefined ? { toolName: p.toolName } : {}),
               ...(p.model !== undefined ? { model: p.model } : {}),
               ...(p.directory !== undefined ? { directory: p.directory } : {}),
-              ...(p.parentID !== undefined ? { parentID: p.parentID } : {}),
+              ...(p.parentSessionID !== undefined ? { parentSessionID: p.parentSessionID } : {}),
               ...(p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}),
             },
           },
@@ -1064,7 +1006,7 @@ function toEnvelope(
           detail: {
             ...(p.model !== undefined ? { model: p.model } : {}),
             ...(p.directory !== undefined ? { directory: p.directory } : {}),
-            ...(p.parentID !== undefined ? { parentID: p.parentID } : {}),
+            ...(p.parentSessionID !== undefined ? { parentSessionID: p.parentSessionID } : {}),
             ...(p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}),
           },
         },
@@ -1122,8 +1064,7 @@ function toEnvelope(
             command: p.command,
             ...(p.args !== undefined ? { args: p.args } : {}),
             ...(p.directory !== undefined ? { directory: p.directory } : {}),
-            ...(p.ancestors !== undefined ? { ancestors: p.ancestors } : {}),
-            ...(p.parentID !== undefined ? { parentID: p.parentID } : {}),
+            ...(p.parentSessionID !== undefined ? { parentSessionID: p.parentSessionID } : {}),
             ...(p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}),
           },
         },
