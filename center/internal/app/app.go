@@ -99,6 +99,7 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/protocol"
 	"github.com/woohahahaaa/wogo/center/internal/reminder"
 	"github.com/woohahahaaa/wogo/center/internal/reminderstate"
+	"github.com/woohahahaaa/wogo/center/internal/runtimeenv"
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
 	"github.com/woohahahaaa/wogo/center/internal/statepath"
 	"github.com/woohahahaaa/wogo/center/internal/topology"
@@ -183,14 +184,20 @@ func bindHookSource(binder hookSourceBinder, sessionID, agent, directory string,
 // token file, so the gate only added ceremony without security.)
 
 // Run is the top-level entry point. It dispatches on the leading positional
-// subcommand: `serve` runs the background service, `start`/`restart`/`stop`
-// manage a running service, `version` prints the version, and the default form
-// opens the interactive stdin menu.
+// subcommand: `serve` runs the background service, `up` ensures (and
+// supervises) a running service, `app` opens the desktop shell, `version`
+// prints the version, and the default form opens the interactive stdin menu.
 func Run(args []string) error {
 	subcommand := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		subcommand = args[0]
 		args = args[1:]
+	}
+	// `boss up --supervise` 是 up 自己 re-exec 出来的内部形态；先把开关摘
+	// 掉再走共享解析器，它就不会出现在任何帮助文本里。
+	supervise := false
+	if subcommand == "up" {
+		args, supervise = stripSuperviseFlag(args)
 	}
 	fs := flag.NewFlagSet("boss", flag.ContinueOnError)
 	dev := fs.Bool("dev", false, "enable development logging")
@@ -207,6 +214,8 @@ func Run(args []string) error {
 		return runServer(*dev, logf)
 	case "app":
 		return runApp(*dev, logf)
+	case "up":
+		return runUp(*dev, supervise, logf)
 	case "version":
 		fmt.Println(Version)
 		return nil
@@ -215,7 +224,7 @@ func Run(args []string) error {
 			// Windows 上直接双击 exe 走桌面壳。
 			return runApp(*dev, logf)
 		}
-		return fmt.Errorf("boss: unknown command %q (expected: serve | app | version)", subcommand)
+		return fmt.Errorf("boss: unknown command %q (expected: serve | app | up | version)", subcommand)
 	}
 }
 
@@ -225,9 +234,9 @@ func Run(args []string) error {
 // served separately by Vite (dev or preview) on the fixed web port; center
 // only exposes the JSON/WebSocket API for the eye and the web UI.
 func runServer(dev bool, logf func(string, ...interface{})) error {
-	// Force-quit protection: when the desktop shell spawned us, exit when
-	// the shell dies (even kill -9 bypasses the clean Shutdown path).
-	maybeWatchParent(logf)
+	// GUI 启动（launchd/Finder/双击）继承的是极简 PATH，先补齐常见安装
+	// 目录，installer/codexhooks 里的 exec.LookPath 探测才不会失灵。
+	runtimeenv.EnsurePath()
 
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -1947,8 +1956,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	})
 
 	// 5l. Admin: restart the center process. Used by the "重启 center" button
-	// in the settings dialog; relies on the launcher scripts (start.sh /
-	// start-dev.sh) running a respawn loop so a fresh instance comes back up.
+	// in the settings dialog; the `boss up` supervisor respawns a fresh
+	// instance when this one exits.
 	ws.RegisterHandler("/api/admin/restart", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -2368,7 +2377,9 @@ func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64
 				agents[agent] = stateAgent(ws, sh, versions, agent, amd, reg)
 			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents, "bootedAtMs": bootedAtMs, "bossTools": ws.SystemToolNames(), "sheetFields": sheet.SheetFields()})
+		// version 供 `boss up` 做版本错位检查（后端与当前二进制不一致时
+		// 优雅重启）；对前端只是多一个键，不破坏现有消费方。
+		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents, "bootedAtMs": bootedAtMs, "bossTools": ws.SystemToolNames(), "sheetFields": sheet.SheetFields(), "version": Version})
 	})
 	// GET /api/topology/nodes — node-system source scan. Returns every
 	// function node discovered in the system's own source trees (Center Go +

@@ -25,33 +25,42 @@ func backendReady(_ port: String) -> Bool {
     return ok
 }
 
-func startBackend() {
-    guard let res = Bundle.main.resourcePath else { return }
+// startBackend 拉起后端：`boss up` 自己会阻塞到后端健康（或 60s 超时），
+// 所以这里 waitUntilExit 后拿到退出码即可；后台化与守护（崩了 1s 重拉）
+// 全部由 up 负责，壳不需要懂任何 detach 细节。
+func startBackend() -> Int32 {
+    guard let res = Bundle.main.resourcePath else { return -1 }
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: res + "/boss")
-    proc.arguments = ["serve"]
+    proc.arguments = ["up"]
     proc.standardOutput = FileHandle.nullDevice
     proc.standardError = FileHandle.nullDevice
-    try? proc.run()
+    do {
+        try proc.run()
+    } catch {
+        return -1
+    }
+    proc.waitUntilExit()
+    return proc.terminationStatus
 }
 
-func ensureBackend() -> String {
+func ensureBackend() -> (port: String, upFailed: Bool) {
     var port = readPort()
     if port.isEmpty { port = defaultPort }
-    if backendReady(port) { return port }
-    startBackend()
-    for _ in 0..<40 {
-        Thread.sleep(forTimeInterval: 0.5)
-        let p = readPort()
-        if !p.isEmpty { port = p }
-        if backendReady(port) { return port }
-    }
-    return port
+    if backendReady(port) { return (port, false) }
+    let status = startBackend()
+    let p = readPort()
+    if !p.isEmpty { port = p }
+    return (port, status != 0)
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let port: String
-    init(port: String) { self.port = port }
+    let upFailed: Bool
+    init(port: String, upFailed: Bool) {
+        self.port = port
+        self.upFailed = upFailed
+    }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         buildMenu()
@@ -74,6 +83,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        if upFailed {
+            // up 失败不能静默：日志路径是定位原因的唯一入口；窗口照旧打开，
+            // 离线页会在后端恢复后自动重连。
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "OpenBoss 后端启动失败"
+            alert.informativeText = "日志：\(NSHomeDirectory())/.openboss/log/center.log\n窗口保持打开，后端恢复后自动重连。"
+            alert.runModal()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -148,8 +166,8 @@ final class NavigationDelegate: NSObject, WKNavigationDelegate {
     }
 }
 
-let port = ensureBackend()
-let appDelegate = AppDelegate(port: port)
+let boot = ensureBackend()
+let appDelegate = AppDelegate(port: boot.port, upFailed: boot.upFailed)
 let navDelegate = NavigationDelegate()
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)

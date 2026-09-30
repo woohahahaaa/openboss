@@ -1,61 +1,79 @@
 // Windows 桌面单文件入口（boss app，以及 Windows 上无参数双击）：
-// 后端已在跑 → 只开窗口；否则本进程启动后端，就绪后开窗；
-// 窗口关闭后进程继续常驻后端（与旧的双 exe 方案行为一致）。
+// 后端拉起收口到 `boss up` 子进程——已健康就直通，否则由 up 负责拉起并
+// 等到就绪（必要时 re-exec 出 detached 守护）。就绪后开窗；窗口关闭即
+// 壳退出，后端由守护常驻，不受壳退出影响。
 package app
 
 import (
 	"fmt"
-	"net/http"
+	"os"
+	"os/exec"
 	"runtime"
-	"time"
 
 	"github.com/woohahahaaa/wogo/center/internal/appshell"
 	"github.com/woohahahaaa/wogo/center/internal/port"
 )
 
-// runApp runs the desktop shell: window first, backend resident.
+// runApp runs the desktop shell: delegate backend startup to `boss up`, then
+// open the window and block until the user closes it. The backend runs under
+// up's detached supervisor, so closing the window never kills it.
 func runApp(dev bool, logf func(string, ...interface{})) error {
 	portStr := readHandshakePort()
-	startedByUs := false
 	if portStr == "" || !backendReady(portStr) {
-		errCh := make(chan error, 1)
-		go func() { errCh <- runServer(dev, logf) }()
-		deadline := time.Now().Add(30 * time.Second)
-		for {
-			select {
-			case err := <-errCh:
-				if runtime.GOOS == "windows" {
-					appshell.MessageBox("OpenBoss", "后端启动失败: "+err.Error())
-					return err
-				}
-				return fmt.Errorf("backend exited: %w", err)
-			default:
+		if err := runUpChild(dev); err != nil {
+			logf("app: %v", err)
+			failure := fmt.Errorf("后端启动失败: %w (日志: %s)", err, upLogPathOrPlaceholder())
+			if runtime.GOOS == "windows" {
+				appshell.MessageBox("OpenBoss", failure.Error())
 			}
-			if p := readHandshakePort(); p != "" {
-				portStr = p
-			}
-			if portStr != "" && backendReady(portStr) {
-				break
-			}
-			if time.Now().After(deadline) {
-				if runtime.GOOS == "windows" {
-					appshell.MessageBox("OpenBoss", "后端启动超时，请重新双击 OpenBoss 再试")
-					return fmt.Errorf("backend startup timeout")
-				}
-				return fmt.Errorf("backend startup timeout")
-			}
-			time.Sleep(500 * time.Millisecond)
+			return failure
 		}
-		startedByUs = true
+		portStr = readHandshakePort()
+	}
+	if portStr == "" {
+		err := fmt.Errorf("appshell: backend port handshake missing after `boss up`")
+		if runtime.GOOS == "windows" {
+			appshell.MessageBox("OpenBoss", err.Error())
+		}
+		return err
 	}
 	if !appshell.ShowWindow(portStr) {
 		return fmt.Errorf("appshell: window unavailable")
 	}
-	if startedByUs {
-		// 窗口关闭后阻塞，让本进程继续扮演常驻后端。
-		select {}
+	return nil
+}
+
+// runUpChild executes `boss up [--dev]` as a child process and waits for it
+// to exit. up owns every platform detach detail and only exits 0 once the
+// backend is healthy. serve never runs inside this shell process, so a
+// version-mismatch restart (which terminates center.lock's PID) can no longer
+// kill the shell itself.
+func runUpChild(dev bool) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("app: locate executable: %w", err)
+	}
+	args := []string{"up"}
+	if dev {
+		args = append(args, "--dev")
+	}
+	cmd := exec.Command(exe, args...)
+	cmd.Env = os.Environ()
+	// stdout/stderr 留空即接空设备：windowsgui 壳没有可继承的控制台，up 的
+	// 输出本来也只进 ~/.openboss/log/center.log。
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("app: boss up: %w", err)
 	}
 	return nil
+}
+
+// upLogPathOrPlaceholder 取后端日志路径用于错误提示；定位失败时退回字面
+// 路径（它仍然是对用户最有用的信息）。
+func upLogPathOrPlaceholder() string {
+	if path, err := upLogPath(); err == nil {
+		return path
+	}
+	return "~/.openboss/log/center.log"
 }
 
 func readHandshakePort() string {
@@ -70,12 +88,10 @@ func readHandshakePort() string {
 	return fmt.Sprint(p)
 }
 
+// backendReady reports whether the backend at portStr answers /api/state with
+// a status below 500. The probe itself lives in up.go (probeBackend) so the
+// desktop shell and `boss up` can never drift on what "healthy" means.
 func backendReady(portStr string) bool {
-	client := &http.Client{Timeout: 2 * time.Second}
-	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%s/api/state", portStr))
-	if err != nil {
-		return false
-	}
-	resp.Body.Close()
-	return resp.StatusCode < 500
+	_, ok := probeBackend(portStr)
+	return ok
 }

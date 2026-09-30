@@ -1,197 +1,165 @@
 #!/usr/bin/env sh
-# alive.sh — keep the OpenBoss (wogo) stack alive, restarting the SAME mode
-# (production "start.sh" or dev "start-dev.sh") that was originally launched.
+# alive.sh — ensure the OpenBoss (wogo) backend is running, idempotently.
+#
+# Backend startup and supervision (respawn 1s after a crash, every output
+# including panics into ~/.openboss/log/center.log) now live in `boss up`.
+# This script is a thin shim: it finds (or builds) bin/boss, delegates to
+# `boss up`, and keeps --status / --stop for inspection and teardown. The
+# keepalive loop that used to live here was retired with start.sh.
 #
 # Usage:
-#   ./alive.sh                      supervise PROD stack (start.sh) — default
-#   ./alive.sh dev [--foreground]   supervise DEV stack (start-dev.sh)
-#   ./alive.sh --status             show supervisor state + last log
-#   ./alive.sh --stop               stop the supervisor (stack stays up)
+#   ./alive.sh              bring the PROD backend up via `boss up` (idempotent)
+#   ./alive.sh --status     show binary/handshake/supervisor/backend state
+#   ./alive.sh --stop       stop the supervisor, then the backend (no listener left)
 #
-# The chosen mode is recorded in /tmp/wogo-alive.mode. When the health check
-# fails repeatedly, it re-runs the same start script. Runs detached by default
-# (nohup + pidfile + disown). Health is probed through the single web origin
-# (vite proxies /api/* to center's dynamic port), same as start.sh does.
+# Dev flow removed: start-dev.sh is gone. Run vite yourself and use
+# `bin/boss up --dev` when you need the dev backend.
 
 set -eu
 
 ROOT_DIR=$(cd "$(dirname "$0")" && pwd)
-cd "$ROOT_DIR"
+STATE_DIR="$HOME/.openboss"
+BIN="$ROOT_DIR/bin/boss"
+LOG_FILE="$STATE_DIR/log/center.log"
 
-MODE_FILE="${WOGO_KEEPALIVE_MODE_FILE:-/tmp/wogo-alive.mode}"
-PID_FILE="${WOGO_KEEPALIVE_PID_FILE:-/tmp/wogo-alive.pid}"
-LOG_FILE="${WOGO_KEEPALIVE_LOG_FILE:-/tmp/wogo-alive.log}"
-INTERVAL="${WOGO_KEEPALIVE_INTERVAL:-10}"
-MAX_FAIL="${WOGO_KEEPALIVE_MAX_FAIL:-3}"
-BOOT_WAIT="${WOGO_KEEPALIVE_BOOT_WAIT:-15}"
-WEB_PORT="${WEB_PORT:-18006}"
+msg() { printf '[alive] %s\n' "$*"; }
 
-log() { printf '%s  %s\n' "$(date '+%F %T')" "$*" >>"$LOG_FILE"; }
-
-read_mode() {
-  if [ -f "$MODE_FILE" ]; then cat "$MODE_FILE"; fi
-}
-
-is_running() {
-  pid=$(cat "$PID_FILE" 2>/dev/null || true)
-  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
-}
-
-web_ok() {
-  lsof -nP -iTCP:"$WEB_PORT" -sTCP:LISTEN >/dev/null 2>&1
-}
-
-health() {
-  curl -sf -m 5 "http://127.0.0.1:$WEB_PORT/api/state" >/dev/null 2>&1
-}
-
-stack_up() {
-  web_ok && health
-}
-
-start_stack() {
-  log "mode=$1 not healthy after ${MAX_FAIL}x, restarting..."
-  if [ "$1" = "prod" ]; then
-    "$ROOT_DIR/start.sh" >>"$LOG_FILE" 2>&1
-  else
-    "$ROOT_DIR/start-dev.sh" >>"$LOG_FILE" 2>&1
+read_port() {
+  if [ -f "$STATE_DIR/port" ]; then
+    tr -d '[:space:]' <"$STATE_DIR/port"
   fi
 }
 
-supervise() {
-  mode="$1"
-  printf '%s' "$mode" >"$MODE_FILE"
-  log "supervise mode=$mode (interval=${INTERVAL}s max_fail=${MAX_FAIL})"
-  # Bring the stack up right away if it isn't already healthy (idempotent:
-  # a foreground start may have just brought it up), then monitor and
-  # auto-restart on failure.
-  if ! stack_up; then
-    start_stack "$mode" || log "initial start attempt failed (supervisor will retry)"
+# backend_up probes the same handshake `boss up` uses: port file + /api/state.
+backend_up() {
+  port=$(read_port)
+  [ -n "$port" ] || return 1
+  curl -sf -m 5 "http://127.0.0.1:$port/api/state" >/dev/null 2>&1
+}
+
+# read_pidfile <path> — first line, digits only (empty when absent/garbage).
+read_pidfile() {
+  if [ -f "$1" ]; then
+    head -n 1 "$1" | tr -dc '0-9'
   fi
-  fail=0
-  while :; do
-    if stack_up; then
-      [ "$fail" -ne 0 ] && log "recovered (fail streak cleared)"
-      fail=0
-    else
-      fail=$((fail + 1))
-      log "health fail ($fail/${MAX_FAIL}) mode=$mode"
-      if [ "$fail" -ge "$MAX_FAIL" ]; then
-        start_stack "$mode" || log "restart attempt failed (will retry)"
-        fail=0
-        sleep "$BOOT_WAIT"
-        continue
-      fi
-    fi
-    sleep "$INTERVAL"
+}
+
+# lock_pid — serve PID from ~/.openboss/center.lock ({"nonce":…,"pid":N,…}).
+lock_pid() {
+  if [ -f "$STATE_DIR/center.lock" ]; then
+    sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$STATE_DIR/center.lock" | head -n 1
+  fi
+}
+
+pid_alive() {
+  case "$1" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  kill -0 "$1" 2>/dev/null
+}
+
+# stop_pid <pid> <label> — SIGTERM with a 10s grace (same window boss up
+# uses), then SIGKILL. A pid that is already gone counts as success.
+stop_pid() {
+  pid="$1"
+  label="$2"
+  if ! pid_alive "$pid"; then
+    msg "$label pid $pid not running (stale record)"
+    return 0
+  fi
+  kill "$pid" 2>/dev/null || true
+  n=0
+  while pid_alive "$pid" && [ "$n" -lt 50 ]; do
+    sleep 0.2
+    n=$((n + 1))
   done
+  if pid_alive "$pid"; then
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+  msg "stopped $label pid $pid"
 }
 
-show_status() {
-  echo "[keepalive] pidfile: $PID_FILE  modemap: $MODE_FILE  log: $LOG_FILE"
-  if is_running; then
-    echo "[keepalive] pid: $(cat "$PID_FILE") (running, mode: $(read_mode))"
-  else
-    echo "[keepalive] supervisor not running (mode on record: $(read_mode))"
+# ensure_bin builds bin/boss on first use, mirroring the Makefile target.
+ensure_bin() {
+  if [ -x "$BIN" ]; then
+    return 0
   fi
-  echo "---- last keepalive log lines ----"
+  msg "bin/boss missing; building via 'make build'"
+  (cd "$ROOT_DIR" && make build)
+}
+
+do_up() {
+  ensure_bin
+  cd "$ROOT_DIR"
+  # `boss up` is idempotent and blocks until the backend is healthy (60s
+  # cap). A nonzero exit means it could not get there; it already printed
+  # the log path on stderr, so just propagate the failure.
+  "$BIN" up
+  msg "backend is up; log: $LOG_FILE"
+}
+
+do_status() {
+  if [ -x "$BIN" ]; then
+    msg "binary: $BIN"
+  else
+    msg "binary: $BIN (missing; run ./alive.sh to build)"
+  fi
+  port=$(read_port)
+  msg "handshake: ${port:-<none>} ($STATE_DIR/port)"
+  sup_pid=$(read_pidfile "$STATE_DIR/up.pid")
+  if pid_alive "$sup_pid"; then
+    msg "supervisor: pid $sup_pid (running)"
+  else
+    msg "supervisor: not running"
+  fi
+  if backend_up; then
+    msg "backend: healthy on 127.0.0.1:$(read_port)"
+  else
+    msg "backend: not responding"
+  fi
+  printf -- '---- last lines of %s ----\n' "$LOG_FILE"
   tail -n 15 "$LOG_FILE" 2>/dev/null || echo "(no log yet)"
 }
 
-stop_supervisor() {
-  if is_running; then
-    pid=$(cat "$PID_FILE")
-    kill "$pid" 2>/dev/null || true
-    rm -f "$PID_FILE"
-    echo "[keepalive] stopped supervisor pid $pid (openboss stack keeps running)"
+do_stop() {
+  # Supervisor first, then serve: otherwise the supervisor would respawn the
+  # serve we are about to kill.
+  sup_pid=$(read_pidfile "$STATE_DIR/up.pid")
+  if [ -n "$sup_pid" ]; then
+    stop_pid "$sup_pid" "supervisor"
+    rm -f "$STATE_DIR/up.pid"
   else
-    echo "[keepalive] supervisor not running"
+    msg "supervisor not running (no $STATE_DIR/up.pid)"
   fi
-}
-
-start_supervised() {
-  mode="$1"
-  self="$ROOT_DIR/$(basename "$0")"
-  if is_running; then
-    old_mode=$(read_mode)
-    echo "[keepalive] supervisor already running (mode=$old_mode); forcing restart in mode=$mode ..."
-    stop_supervisor >/dev/null 2>&1 || true
-    if [ "$old_mode" != "$mode" ]; then
-      echo "[keepalive] mode switch: stopping old stack ($old_mode)..."
-      if [ "$old_mode" = "dev" ]; then
-        "$ROOT_DIR/start-dev.sh" --stop >>"$LOG_FILE" 2>&1 || true
-      else
-        "$ROOT_DIR/start.sh" --stop >>"$LOG_FILE" 2>&1 || true
-      fi
-      sleep 2
-    fi
-  fi
-
-  # Fresh start: stop whatever is running in the target mode, then bring the
-  # stack up in the FOREGROUND so build/start output streams to the terminal
-  # and we only hand off to the background supervisor once health is good.
-  if [ "$mode" = "dev" ]; then
-    "$ROOT_DIR/start-dev.sh" --stop >>"$LOG_FILE" 2>&1 || true
+  center_pid=$(lock_pid)
+  if [ -n "$center_pid" ]; then
+    stop_pid "$center_pid" "backend (center.lock pid)"
   else
-    "$ROOT_DIR/start.sh" --stop >>"$LOG_FILE" 2>&1 || true
+    msg "backend not running (no pid in $STATE_DIR/center.lock)"
   fi
-  sleep 1
-
-  if [ "$mode" = "dev" ]; then
-    "$ROOT_DIR/start-dev.sh"
-  else
-    "$ROOT_DIR/start.sh"
+  if backend_up; then
+    msg "backend still answering on 127.0.0.1:$(read_port); something else is respawning it" >&2
+    exit 1
   fi
-
-  # Wait for the stack to actually pass health before handing off to the
-  # background supervisor, so the user sees it come up to ready.
-  printf '[keepalive] waiting for %s health' "$mode"
-  ok=0
-  i=0
-  while [ "$i" -lt 60 ]; do
-    if stack_up; then ok=1; break; fi
-    printf '.'
-    sleep 1
-    i=$((i + 1))
-  done
-  echo ""
-  if [ "$ok" != 1 ]; then
-    echo "[keepalive] warning: $mode did not become healthy within 60s; supervisor will keep trying" >&2
-  fi
-
-  rm -f "$PID_FILE"
-  nohup "$self" supervise "$mode" >>"$LOG_FILE" 2>&1 </dev/null &
-  echo $! >"$PID_FILE"
-  disown || true
-  sleep 1
-  echo "[keepalive] supervisor pid $(cat "$PID_FILE") monitoring mode=$mode; log: $LOG_FILE"
-  show_status
+  msg "stopped; no listener answers on 127.0.0.1"
 }
 
 case "${1:-}" in
-  supervise)
-    supervise "${2:?supervise requires a mode}"
+  ""|prod)
+    do_up
     ;;
-  dev|prod|"")
-    mode="${1:-prod}"
-    case "$mode" in prod|"") mode="prod" ;; esac
-    fg=0
-    [ "$#" -ge 2 ] && [ "${2:-}" = "--foreground" ] && fg=1
-    if [ "$fg" = 1 ]; then
-      printf '%s' "$mode" >"$MODE_FILE"
-      supervise "$mode"
-    else
-      start_supervised "$mode"
-    fi
+  dev|--dev)
+    msg "dev flow was removed with start-dev.sh; run vite directly and use 'bin/boss up --dev' for the backend" >&2
+    exit 2
     ;;
   --status|status)
-    show_status
+    do_status
     ;;
   --stop|stop)
-    stop_supervisor
+    do_stop
     ;;
   *)
-    echo "Usage: $0 [dev] [--foreground] | --status | --stop   (no arg = prod)" >&2
+    echo "Usage: $0 [prod] | --status | --stop   (no arg = bring prod backend up)" >&2
     exit 2
     ;;
 esac
