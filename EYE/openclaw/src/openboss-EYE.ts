@@ -29,7 +29,7 @@ import { definePluginEntry, type OpenClawPluginApi, type OpenClawPluginDefinitio
 import { toolPluginMetadataSymbol, type ToolPluginMetadata } from "openclaw/plugin-sdk/tool-plugin";
 
 import { DisposeBag } from "./disposable.js";
-import { makeEventHook, type HookCtx, type HookOrigin } from "./events.js";
+import { makeEventHook, type HookCtx, type HookOrigin, type SessionMeta } from "./events.js";
 import { makeStopSuppressor } from "./stop-suppressor.js";
 import { recordSessionEnvelope } from "./session-lifecycle.js";
 import { OpenClawRuntimeAdapter, type OpenClawAdapter } from "./openclaw.js";
@@ -135,6 +135,10 @@ const entry: OpenClawPluginDefinition = definePluginEntry({
       // via getSession), so Center refreshes it from events instead of
       // polling.
       resolveSessionModel: cachedSessionModel(adapter),
+      // Every active/command frame carries the host's parent link and
+      // record-update time (cached per session), so Center can rebuild the
+      // session tree and arbitrate hierarchy conflicts.
+      resolveSessionMeta: cachedSessionMeta(adapter),
     });
     api.on("message_received", (event, ctx) => handleEvent(event, ctx, "message_received"));
     api.on("message_sent", (event, ctx) => handleEvent(event, ctx, "message_sent"));
@@ -400,6 +404,32 @@ function cachedSessionModel(adapter: OpenClawAdapter): (id: string) => Promise<s
     }
     cache.set(id, model);
     return model;
+  };
+}
+
+/** Cached hierarchy-facts resolver for the event hook, mirroring the title and
+ *  model caches: one adapter lookup per session (negatives cached too), so
+ *  every active/command frame carries the host's parent link and
+ *  record-update time without re-querying the session store. */
+function cachedSessionMeta(adapter: OpenClawAdapter): (id: string) => Promise<SessionMeta | undefined> {
+  const cache = new Map<string, SessionMeta | undefined>();
+  return async (id: string): Promise<SessionMeta | undefined> => {
+    if (cache.has(id)) return cache.get(id);
+    let meta: SessionMeta | undefined;
+    try {
+      const sess = await adapter.getSession(id);
+      const parentID = sess?.parentID;
+      const updatedAt = sess?.updatedAt;
+      if ((parentID !== undefined && parentID !== "") || typeof updatedAt === "number") {
+        meta = {};
+        if (parentID !== undefined && parentID !== "") meta.parentID = parentID;
+        if (typeof updatedAt === "number") meta.updatedAt = updatedAt;
+      }
+    } catch {
+      meta = undefined;
+    }
+    cache.set(id, meta);
+    return meta;
   };
 }
 

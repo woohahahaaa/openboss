@@ -36,7 +36,12 @@ function ownerIsForeach(nodes: Node[], ownerId: string | undefined): boolean {
 /** 出口的线型（source 侧）。 */
 function sourceWire(nodes: Node[], n: Node, handle: string): WireType {
     if (n.type === 'group-input') {
-        return dataOf<PortNodeData>(n).builtinArray ? 'array' : 'json';
+        const pd = dataOf<PortNodeData>(n);
+        if (!pd.builtinArray) return 'json';
+        // foreach 的内置「等待遍历的数组」口：对外收的是数组，但对容器内成员是
+        // 逐元素投递（每轮一个），成员拿到的是单值 → 出边按 any 处理，避免与
+        // 成员的 json 入端口判成 array↔json 假红。仅 foreach 会设 builtinArray。
+        return ownerIsForeach(nodes, pd.portOf) ? 'any' : 'array';
     }
     if (n.type === 'group-output') {
         // foreach 的输出口 = 每轮结果聚合成的数组；组输出口 = 整包。

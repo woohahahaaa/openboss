@@ -802,17 +802,28 @@ function isNotFound(err: unknown): boolean {
 }
 
 function toOCSession(run: HttpRun, project?: string): SessionRecord {
+  const active = run.finished_at ?? run.created_at;
   return {
     id: run.id,
     title: run.title,
     parentID: run.parent_id,
-    lastActiveTime: run.finished_at ?? run.created_at,
+    updatedAt: toEpochMs(active),
+    lastActiveTime: active,
     model: run.model,
     // WorkBuddy stores sessions per-project (磁盘 ~/.workbuddy/projects/<p>/);
     // the HTTP API does not surface the project on a run, so the disk walk
     // supplies it. A session with no known project stays NO_PROJECT.
     project: project ?? NO_PROJECT,
   };
+}
+
+/** Normalize a host timestamp to epoch milliseconds for OCSession.updatedAt:
+ *  WorkBuddy mixes unix seconds and milliseconds across fields, so anything
+ *  above 1e12 is treated as ms and smaller values as seconds. Undefined for
+ *  non-finite or non-positive input. */
+function toEpochMs(v: number | undefined): number | undefined {
+  if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) return undefined;
+  return v > 1e12 ? Math.floor(v) : Math.floor(v * 1000);
 }
 
 /** Read the session-level metadata (title/model/parent) from a transcript. */
@@ -849,6 +860,7 @@ async function readSessionFromTranscript(
     id,
     title,
     parentID,
+    updatedAt: toEpochMs(updated),
     model,
     lastActiveTime: updated,
     project: project ?? NO_PROJECT,

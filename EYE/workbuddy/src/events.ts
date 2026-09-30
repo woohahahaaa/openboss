@@ -243,6 +243,8 @@ export function envelopeFor(action: RunEventAction, directory: string): UnifiedE
           command: p.command,
           ...(p.args !== undefined ? { args: p.args } : {}),
           ...(p.ancestors !== undefined ? { ancestors: p.ancestors } : {}),
+          ...(p.parentID !== undefined ? { parentID: p.parentID } : {}),
+          ...(p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}),
           ...(directory !== "" ? { directory } : {}),
         },
       },
@@ -310,6 +312,8 @@ export function envelopeFor(action: RunEventAction, directory: string): UnifiedE
 function activeDetail(p: ActivePayload, directory: string): Record<string, unknown> {
   return {
     ...(p.model !== undefined ? { model: p.model } : {}),
+    ...(p.parentID !== undefined ? { parentID: p.parentID } : {}),
+    ...(p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}),
     ...(directory !== "" ? { directory } : {}),
   };
 }
@@ -460,6 +464,19 @@ export interface StreamLineContext {
    *  session model so Center stops polling for it. Resolutions are expected
    *  to be cached per-session by the caller (never one HTTP call per event). */
   resolveSessionModel?: (sessionID: string) => Promise<string | undefined>;
+  /** Optional host-hierarchy source: the session's immediate parent and the
+   *  host's record-update time. Attached to every active/command detail so
+   *  Center can rebuild the session tree from the upward link and arbitrate
+   *  parent/child conflicts by updatedAt. Resolutions are expected to be
+   *  cached per-session by the caller. */
+  resolveSessionMeta?: (sessionID: string) => Promise<SessionMeta | undefined>;
+}
+
+/** The host's own hierarchy facts for one session: its immediate parent (the
+ *  upward link) and the host's record-update time. */
+export interface SessionMeta {
+  parentID?: string;
+  updatedAt?: number;
 }
 
 /** Classify one raw SSE line and forward it as a unified envelope input. The
@@ -476,6 +493,24 @@ export async function handleStreamLine(raw: string, ctx: StreamLineContext): Pro
 
   const action = classifyRunEvent(event);
   if (action === undefined) return;
+
+  // The host's own hierarchy facts (immediate parent + record-update time)
+  // ride on every active/command frame so Center can rebuild the tree from the
+  // upward link and arbitrate parent/child conflicts by updatedAt. Best-effort:
+  // a failed lookup never blocks the frame.
+  if (action.kind === "active" || action.kind === "command") {
+    if (ctx.resolveSessionMeta !== undefined) {
+      try {
+        const meta = await ctx.resolveSessionMeta(action.payload.sessionID);
+        if (meta !== undefined) {
+          if (meta.parentID !== undefined && meta.parentID !== "") action.payload.parentID = meta.parentID;
+          if (meta.updatedAt !== undefined) action.payload.updatedAt = meta.updatedAt;
+        }
+      } catch {
+        // best-effort
+      }
+    }
+  }
 
   if (
     action.kind === "stop" ||

@@ -52,6 +52,7 @@ function toWireSession(s: SessionRecord): OCSession {
     ...(s.parentID !== undefined ? { parentID: s.parentID } : {}),
     ...(s.archived !== undefined ? { archived: s.archived } : {}),
     ...(s.model !== undefined ? { model: s.model } : {}),
+    ...(s.updatedAt !== undefined ? { updatedAt: s.updatedAt } : {}),
     ...(s.project !== undefined ? { project: s.project } : {}),
   };
 }

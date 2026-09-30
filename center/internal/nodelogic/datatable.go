@@ -90,7 +90,7 @@ func sheetRecordAgent(data map[string]any, record map[string]any) string {
 	if v := pktAgent(data); v != "" {
 		return v
 	}
-	if v := jsonField(record, "agentName"); v != "" {
+	if v := jsonField(record, "agentType"); v != "" {
 		return v
 	}
 	return jsonField(record, "agent")

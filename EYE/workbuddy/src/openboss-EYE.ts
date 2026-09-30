@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 
 import { DisposeBag } from "./disposable.js";
 import { makeStopSuppressor } from "./stop-suppressor.js";
-import { makeReminderCorrelationTracker, handleStreamLine, type StreamLineContext } from "./events.js";
+import { makeReminderCorrelationTracker, handleStreamLine, type SessionMeta, type StreamLineContext } from "./events.js";
 import { recordSessionEnvelope } from "./session-lifecycle.js";
 import { loadOrCreateEyeInstanceID } from "./identity-instance.js";
 import { HttpWorkBuddyAdapter } from "./workbuddy.js";
@@ -313,6 +313,28 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     sessionModelCache.set(sessionID, model);
     return model;
   };
+  // Per-session hierarchy-facts cache (undefined = no parent and no timestamp),
+  // mirroring the title/model caches: resolve once per session via getSession,
+  // reuse for every active/command frame — never per-event HTTP round-trips.
+  const sessionMetaCache = new Map<string, SessionMeta | undefined>();
+  const resolveSessionMeta = async (sessionID: string): Promise<SessionMeta | undefined> => {
+    if (sessionMetaCache.has(sessionID)) return sessionMetaCache.get(sessionID);
+    let meta: SessionMeta | undefined;
+    try {
+      const s = await adapter.getSession(sessionID);
+      const parentID = s?.parentID;
+      const updatedAt = s?.updatedAt;
+      if ((parentID !== undefined && parentID !== "") || typeof updatedAt === "number") {
+        meta = {};
+        if (parentID !== undefined && parentID !== "") meta.parentID = parentID;
+        if (typeof updatedAt === "number") meta.updatedAt = updatedAt;
+      }
+    } catch {
+      meta = undefined;
+    }
+    sessionMetaCache.set(sessionID, meta);
+    return meta;
+  };
   const streamCtx: StreamLineContext = {
     emit: (env) => { recordSessionEnvelope(env); return manager.send(env); },
     suppressor,
@@ -320,6 +342,7 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     directory,
     resolveSessionName,
     resolveSessionModel,
+    resolveSessionMeta,
   };
   const scheduleSubscribe = (runID: string): void => {
     if (subscribedRuns.has(runID) || pendingSubscriptions.has(runID)) return;

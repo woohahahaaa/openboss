@@ -77,6 +77,19 @@ export interface EventHookDeps {
    *  model so Center stops polling for it. Resolutions are expected to be
    *  cached per-session by the caller (never one store lookup per event). */
   resolveSessionModel?: (sessionID: string) => Promise<string | undefined>;
+  /** Optional host-hierarchy source: the session's immediate parent and the
+   *  host's record-update time. Attached to every active/command detail so
+   *  Center can rebuild the session tree from the upward link and arbitrate
+   *  parent/child conflicts by updatedAt. Resolutions are expected to be
+   *  cached per-session by the caller. */
+  resolveSessionMeta?: (sessionID: string) => Promise<SessionMeta | undefined>;
+}
+
+/** The host's own hierarchy facts for one session: its immediate parent (the
+ *  upward link) and the host's record-update time. */
+export interface SessionMeta {
+  parentID?: string;
+  updatedAt?: number;
 }
 
 export type HookOrigin =
@@ -100,7 +113,7 @@ function isUserMessage(origin: HookOrigin): boolean {
 }
 
 export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCtx | undefined, origin: HookOrigin) => Promise<void> {
-  const { send, suppressor, directory, reminderCorrelation, resolveSessionName, resolveSessionModel } = deps;
+  const { send, suppressor, directory, reminderCorrelation, resolveSessionName, resolveSessionModel, resolveSessionMeta } = deps;
   // Per-session title cache (undefined = known-no-title); keeps the per-event
   // name attach O(1) after the first resolution per session.
   const sessionNameCache = new Map<string, string | undefined>();
@@ -156,6 +169,24 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
     if (model !== undefined && model !== "") (env.event.detail as { model?: string }).model = model;
   };
 
+  /** Attach the host's hierarchy facts (immediate parent + record-update time)
+   *  to an active/command payload so Center can rebuild the session tree from
+   *  the upward link and arbitrate parent/child conflicts by updatedAt. The
+   *  resolver is cached per-session by the caller, so this stays O(1) after
+   *  the first event for a session. */
+  const attachMeta = async (p: ActivePayload | CommandPayload): Promise<void> => {
+    if (resolveSessionMeta === undefined) return;
+    let meta: SessionMeta | undefined;
+    try {
+      meta = await resolveSessionMeta(p.sessionID);
+    } catch {
+      meta = undefined;
+    }
+    if (meta === undefined) return;
+    if (meta.parentID !== undefined && meta.parentID !== "") p.parentID = meta.parentID;
+    if (meta.updatedAt !== undefined) p.updatedAt = meta.updatedAt;
+  };
+
   return async (event, ctx, origin) => {
     try {
       if (reminderCorrelation.shouldSuppress(event, ctx, origin)) return;
@@ -167,6 +198,12 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
         return;
       }
       const sessionID = action.payload.sessionID;
+      // The host's own hierarchy facts (immediate parent + record-update time)
+      // ride on every active/command frame so Center can rebuild the tree from
+      // the upward link and arbitrate conflicts by updatedAt.
+      if (action.kind === "active" || action.kind === "command") {
+        await attachMeta(action.payload);
+      }
 
       if (action.kind === "active" && suppressor.isSuppressed(sessionID)) {
         // Session is suppressed (stopped): only a genuine new user message
@@ -186,7 +223,9 @@ export function makeEventHook(deps: EventHookDeps): (event: unknown, ctx: HookCt
         }
         // Every activity event carries the known session model, this command
         // companion included.
-        const activeEnv = envelopeInputFor("active", { sessionID, directory });
+        const anchor: ActivePayload = { sessionID, directory };
+        await attachMeta(anchor);
+        const activeEnv = envelopeInputFor("active", anchor);
         await attachModel(activeEnv, event);
         await attachName(activeEnv);
         void send(activeEnv);
@@ -242,6 +281,8 @@ function envelopeInputFor(
             ...(p.args !== undefined ? { args: p.args } : {}),
             ...(directory !== undefined ? { directory } : {}),
             ...(ancestors !== undefined ? { ancestors } : {}),
+            ...(p.parentID !== undefined ? { parentID: p.parentID } : {}),
+            ...(p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}),
           },
         },
       };
@@ -291,6 +332,8 @@ function activeDetail(
     ...(p.model !== undefined ? { model: p.model } : {}),
     ...(directory !== undefined ? { directory } : {}),
     ...(ancestors !== undefined ? { ancestors } : {}),
+    ...(p.parentID !== undefined ? { parentID: p.parentID } : {}),
+    ...(p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}),
   };
 }
 

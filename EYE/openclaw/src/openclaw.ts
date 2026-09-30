@@ -88,6 +88,7 @@ export class OpenClawRuntimeAdapter implements OpenClawAdapter {
         id,
         title: titleFrom(entry),
         parentID: parentFrom(entry),
+        updatedAt: updatedAtFrom(entry),
         project: this.workspaceDir || NO_PROJECT,
       });
     }
@@ -115,6 +116,7 @@ export class OpenClawRuntimeAdapter implements OpenClawAdapter {
       id,
       title: titleFrom(entry),
       parentID: parentFrom(entry),
+      updatedAt: updatedAtFrom(entry),
       model: provider !== undefined && model !== undefined ? `${provider}/${model}` : undefined,
       project: this.workspaceDir || NO_PROJECT,
     };
@@ -244,4 +246,13 @@ function parentFrom(entry: unknown): string | undefined {
   if (rec === undefined) return undefined;
   const parent = rec.parentSessionKey ?? rec.parentId ?? rec.parentID;
   return typeof parent === "string" && parent.length > 0 ? parent : undefined;
+}
+
+/** OpenClaw's own record-update time (epoch ms, SessionEntry.updatedAt), used
+ *  by Center to stamp the sheet row and arbitrate hierarchy conflicts. */
+function updatedAtFrom(entry: unknown): number | undefined {
+  const rec = asRecord(entry);
+  if (rec === undefined) return undefined;
+  const updated = rec.updatedAt;
+  return typeof updated === "number" && Number.isFinite(updated) && updated > 0 ? updated : undefined;
 }

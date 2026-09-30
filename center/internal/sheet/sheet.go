@@ -59,7 +59,7 @@ type Node struct {
 	SessionID string `json:"sessionID" group:"基础信息" desc:"会话唯一标识" kind:"tree"`
 	// Agent is the agent software name (e.g. "opencode", "openclaw") whose
 	// eye reported this session's activity.
-	Agent string `json:"agentName" group:"基础信息" desc:"上报该会话的 agent（opencode/openclaw 等）" kind:"agent"`
+	Agent string `json:"agentType" group:"基础信息" desc:"上报该会话的 agent（opencode/openclaw 等）" kind:"agent"`
 	// HostID is the host the reporting eye registered from (the eye's
 	// register HostID). Stamped on the node (and its ancestors) at creation
 	// time from the first report; a session keeps its first host unless the

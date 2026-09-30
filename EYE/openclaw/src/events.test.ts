@@ -221,3 +221,60 @@ describe("reminder-echo suppression", () => {
     expect(ofType(h, EVENT.UserTextInput)).toHaveLength(1);
   });
 });
+
+describe("host hierarchy facts attachment", () => {
+  test("an active frame carries the resolved parentID and updatedAt", async () => {
+    const h = makeHook({
+      resolveSessionMeta: async (id) =>
+        id === "child-1" ? { parentID: "parent-1", updatedAt: 1_700_000_000 } : undefined,
+    });
+    await h.call({ sessionKey: "child-1", text: "hi" }, undefined, "message_received");
+    expect(firstDetail(h, EVENT.UserTextInput)).toEqual({
+      directory: "/d",
+      parentID: "parent-1",
+      updatedAt: 1_700_000_000,
+      ancestors: ["parent-1"],
+    });
+  });
+
+  test("a command frame and its agent_text_output companion carry the facts", async () => {
+    const h = makeHook({
+      resolveSessionMeta: async () => ({ parentID: "parent-1", updatedAt: 42 }),
+    });
+    await h.call({ sessionKey: "child-1", text: "/boss 30" }, undefined, "message_received");
+    expect(firstDetail(h, EVENT.UserCommand)).toEqual({
+      command: "boss",
+      args: "30",
+      directory: "/d",
+      parentID: "parent-1",
+      updatedAt: 42,
+      ancestors: ["parent-1"],
+    });
+    expect(firstDetail(h, EVENT.AgentTextOutput)).toEqual({
+      directory: "/d",
+      parentID: "parent-1",
+      updatedAt: 42,
+      ancestors: ["parent-1"],
+    });
+  });
+
+  test("the subagent ancestor chain is kept alongside the resolved parentID", async () => {
+    const h = makeHook({
+      resolveSessionMeta: async () => ({ parentID: "parent-1", updatedAt: 7 }),
+    });
+    const ctx: HookCtx = { childSessionKey: "sub-1", requesterSessionKey: "parent-1" };
+    await h.call({}, ctx, "subagent_spawned");
+    expect(firstDetail(h, EVENT.AgentTextOutput)).toEqual({
+      directory: "/d",
+      ancestors: ["parent-1"],
+      parentID: "parent-1",
+      updatedAt: 7,
+    });
+  });
+
+  test("no facts resolve to no parentID/updatedAt keys", async () => {
+    const h = makeHook({ resolveSessionMeta: async () => undefined });
+    await h.call({ sessionKey: "root-1", text: "hi" }, undefined, "message_received");
+    expect(firstDetail(h, EVENT.UserTextInput)).toEqual({ directory: "/d" });
+  });
+});

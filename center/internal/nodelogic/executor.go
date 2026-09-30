@@ -63,13 +63,13 @@ func bossTool(cmd string, data map[string]any) map[string]any {
 	}
 }
 
-// pktAgent / pktHost 从数据包里取身份字段（兼容 agent/agentName/agentID、
+// pktAgent / pktHost 从数据包里取身份字段（兼容 agent/agentType/agentID、
 // host/hostID 两种拼法；取不到返回空串）。
 func pktAgent(data map[string]any) string {
 	if v := jsonField(data, "agent"); v != "" {
 		return v
 	}
-	if v := jsonField(data, "agentName"); v != "" {
+	if v := jsonField(data, "agentType"); v != "" {
 		return v
 	}
 	return jsonField(data, "agentID")

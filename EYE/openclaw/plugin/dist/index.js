@@ -153,7 +153,7 @@ function isUserMessage(origin) {
   return origin === "message_received";
 }
 function makeEventHook(deps) {
-  const { send, suppressor, directory, reminderCorrelation, resolveSessionName, resolveSessionModel } = deps;
+  const { send, suppressor, directory, reminderCorrelation, resolveSessionName, resolveSessionModel, resolveSessionMeta } = deps;
   const sessionNameCache = new Map;
   const sessionModelCache = new Map;
   const withDir = (payload) => ({
@@ -200,6 +200,22 @@ function makeEventHook(deps) {
     if (model !== undefined && model !== "")
       env.event.detail.model = model;
   };
+  const attachMeta = async (p) => {
+    if (resolveSessionMeta === undefined)
+      return;
+    let meta;
+    try {
+      meta = await resolveSessionMeta(p.sessionID);
+    } catch {
+      meta = undefined;
+    }
+    if (meta === undefined)
+      return;
+    if (meta.parentID !== undefined && meta.parentID !== "")
+      p.parentID = meta.parentID;
+    if (meta.updatedAt !== undefined)
+      p.updatedAt = meta.updatedAt;
+  };
   return async (event, ctx, origin) => {
     try {
       if (reminderCorrelation.shouldSuppress(event, ctx, origin))
@@ -212,6 +228,9 @@ function makeEventHook(deps) {
         return;
       }
       const sessionID = action.payload.sessionID;
+      if (action.kind === "active" || action.kind === "command") {
+        await attachMeta(action.payload);
+      }
       if (action.kind === "active" && suppressor.isSuppressed(sessionID)) {
         if (isUserMessage(origin)) {
           suppressor.clear(sessionID);
@@ -223,7 +242,9 @@ function makeEventHook(deps) {
         if (action.payload.command === "boss") {
           suppressor.suppress(sessionID);
         }
-        const activeEnv = envelopeInputFor("active", { sessionID, directory });
+        const anchor = { sessionID, directory };
+        await attachMeta(anchor);
+        const activeEnv = envelopeInputFor("active", anchor);
         await attachModel(activeEnv, event);
         await attachName(activeEnv);
         send(activeEnv);
@@ -261,7 +282,9 @@ function envelopeInputFor(kind, payload) {
             command: p.command,
             ...p.args !== undefined ? { args: p.args } : {},
             ...directory !== undefined ? { directory } : {},
-            ...ancestors !== undefined ? { ancestors } : {}
+            ...ancestors !== undefined ? { ancestors } : {},
+            ...p.parentID !== undefined ? { parentID: p.parentID } : {},
+            ...p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}
           }
         }
       };
@@ -303,7 +326,9 @@ function activeDetail(p, directory, ancestors) {
   return {
     ...p.model !== undefined ? { model: p.model } : {},
     ...directory !== undefined ? { directory } : {},
-    ...ancestors !== undefined ? { ancestors } : {}
+    ...ancestors !== undefined ? { ancestors } : {},
+    ...p.parentID !== undefined ? { parentID: p.parentID } : {},
+    ...p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {}
   };
 }
 function terminal(type, sessionID, directory) {
@@ -479,6 +504,7 @@ class OpenClawRuntimeAdapter {
         id,
         title: titleFrom(entry),
         parentID: parentFrom(entry),
+        updatedAt: updatedAtFrom(entry),
         project: this.workspaceDir || NO_PROJECT
       });
     }
@@ -506,6 +532,7 @@ class OpenClawRuntimeAdapter {
       id,
       title: titleFrom(entry),
       parentID: parentFrom(entry),
+      updatedAt: updatedAtFrom(entry),
       model: provider !== undefined && model !== undefined ? `${provider}/${model}` : undefined,
       project: this.workspaceDir || NO_PROJECT
     };
@@ -601,6 +628,13 @@ function parentFrom(entry) {
   const parent = rec.parentSessionKey ?? rec.parentId ?? rec.parentID;
   return typeof parent === "string" && parent.length > 0 ? parent : undefined;
 }
+function updatedAtFrom(entry) {
+  const rec = asRecord(entry);
+  if (rec === undefined)
+    return;
+  const updated = rec.updatedAt;
+  return typeof updated === "number" && Number.isFinite(updated) && updated > 0 ? updated : undefined;
+}
 
 // src/openclaw-context.ts
 var current;
@@ -684,7 +718,7 @@ function capabilityError(message) {
 }
 
 // src/sub-function/contract.ts
-var SESSION_KEYS = ["id", "title", "parentID", "archived", "model", "project"];
+var SESSION_KEYS = ["id", "title", "parentID", "archived", "model", "updatedAt", "project"];
 function isRecord(v) {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
@@ -2182,7 +2216,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.9";
+var EYE_VERSION = "0.2.10";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
@@ -2253,7 +2287,8 @@ var entry2 = definePluginEntry({
       directory: workspaceDir,
       reminderCorrelation: shared.reminderCorrelation,
       resolveSessionName: cachedSessionName(adapter),
-      resolveSessionModel: cachedSessionModel(adapter)
+      resolveSessionModel: cachedSessionModel(adapter),
+      resolveSessionMeta: cachedSessionMeta(adapter)
     });
     api.on("message_received", (event, ctx) => handleEvent(event, ctx, "message_received"));
     api.on("message_sent", (event, ctx) => handleEvent(event, ctx, "message_sent"));
@@ -2475,6 +2510,30 @@ function cachedSessionModel(adapter) {
     }
     cache.set(id, model);
     return model;
+  };
+}
+function cachedSessionMeta(adapter) {
+  const cache = new Map;
+  return async (id) => {
+    if (cache.has(id))
+      return cache.get(id);
+    let meta;
+    try {
+      const sess = await adapter.getSession(id);
+      const parentID = sess?.parentID;
+      const updatedAt = sess?.updatedAt;
+      if (parentID !== undefined && parentID !== "" || typeof updatedAt === "number") {
+        meta = {};
+        if (parentID !== undefined && parentID !== "")
+          meta.parentID = parentID;
+        if (typeof updatedAt === "number")
+          meta.updatedAt = updatedAt;
+      }
+    } catch {
+      meta = undefined;
+    }
+    cache.set(id, meta);
+    return meta;
   };
 }
 function defaultAgentId(api) {

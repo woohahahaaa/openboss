@@ -228,6 +228,7 @@ describe("handleStreamLine", () => {
       reminderTracker: tracker,
       directory: "/work",
       resolveSessionModel: undefined,
+      resolveSessionMeta: undefined,
     };
     return { ctx, emitted, tracker };
   }
@@ -336,5 +337,55 @@ describe("handleStreamLine", () => {
       { sessionID: "run-1", event: { type: EVENT.UserTextInput, detail: { model: "openai/gpt-4o", directory: "/work" } } },
     ]);
     expect(called).toBe(false);
+  });
+
+  test("an active frame carries the resolved parentID and updatedAt", async () => {
+    const h = harness();
+    h.ctx.resolveSessionMeta = async (id: string) =>
+      id === "run-1" ? { parentID: "run-parent", updatedAt: 1_700_000_000 } : undefined;
+    await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "hi" }), h.ctx);
+    expect(h.emitted).toEqual([
+      {
+        sessionID: "run-1",
+        event: {
+          type: EVENT.UserTextInput,
+          detail: { parentID: "run-parent", updatedAt: 1_700_000_000, directory: "/work" },
+        },
+      },
+    ]);
+  });
+
+  test("a command frame carries the resolved parentID and updatedAt", async () => {
+    const h = harness();
+    h.ctx.resolveSessionMeta = async () => ({ parentID: "run-parent", updatedAt: 42 });
+    await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "/agents" }), h.ctx);
+    expect(h.emitted).toEqual([
+      {
+        sessionID: "run-1",
+        event: {
+          type: EVENT.UserCommand,
+          detail: { command: "agents", parentID: "run-parent", updatedAt: 42, directory: "/work" },
+        },
+      },
+    ]);
+  });
+
+  test("no hierarchy facts resolve to no parentID/updatedAt keys", async () => {
+    const h = harness();
+    h.ctx.resolveSessionMeta = async () => undefined;
+    await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "hi" }), h.ctx);
+    expect(h.emitted).toEqual([
+      { sessionID: "run-1", event: { type: EVENT.UserTextInput, detail: { directory: "/work" } } },
+    ]);
+  });
+
+  test("a failing hierarchy lookup never blocks the frame", async () => {
+    const h = harness();
+    h.ctx.resolveSessionMeta = async () => {
+      throw new Error("store down");
+    };
+    await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "hi" }), h.ctx);
+    expect(h.emitted).toHaveLength(1);
+    expect(h.emitted[0].event.type).toBe(EVENT.UserTextInput);
   });
 });

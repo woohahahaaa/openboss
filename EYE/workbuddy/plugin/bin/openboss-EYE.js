@@ -250,6 +250,8 @@ function envelopeFor(action, directory) {
           command: p2.command,
           ...p2.args !== undefined ? { args: p2.args } : {},
           ...p2.ancestors !== undefined ? { ancestors: p2.ancestors } : {},
+          ...p2.parentID !== undefined ? { parentID: p2.parentID } : {},
+          ...p2.updatedAt !== undefined ? { updatedAt: p2.updatedAt } : {},
           ...directory !== "" ? { directory } : {}
         }
       }
@@ -312,6 +314,8 @@ function envelopeFor(action, directory) {
 function activeDetail(p, directory) {
   return {
     ...p.model !== undefined ? { model: p.model } : {},
+    ...p.parentID !== undefined ? { parentID: p.parentID } : {},
+    ...p.updatedAt !== undefined ? { updatedAt: p.updatedAt } : {},
     ...directory !== "" ? { directory } : {}
   };
 }
@@ -418,6 +422,19 @@ async function handleStreamLine(raw, ctx) {
   const action = classifyRunEvent(event);
   if (action === undefined)
     return;
+  if (action.kind === "active" || action.kind === "command") {
+    if (ctx.resolveSessionMeta !== undefined) {
+      try {
+        const meta = await ctx.resolveSessionMeta(action.payload.sessionID);
+        if (meta !== undefined) {
+          if (meta.parentID !== undefined && meta.parentID !== "")
+            action.payload.parentID = meta.parentID;
+          if (meta.updatedAt !== undefined)
+            action.payload.updatedAt = meta.updatedAt;
+        }
+      } catch {}
+    }
+  }
   if (action.kind === "stop" || action.kind === "idle" || action.kind === "abort" || action.kind === "command" && action.payload.command === "boss") {
     ctx.suppressor.suppress(action.payload.sessionID);
   } else if (action.kind === "active" && ctx.suppressor.isSuppressed(action.payload.sessionID)) {
@@ -1535,14 +1552,21 @@ function isNotFound(err) {
   return false;
 }
 function toOCSession(run, project) {
+  const active = run.finished_at ?? run.created_at;
   return {
     id: run.id,
     title: run.title,
     parentID: run.parent_id,
-    lastActiveTime: run.finished_at ?? run.created_at,
+    updatedAt: toEpochMs(active),
+    lastActiveTime: active,
     model: run.model,
     project: project ?? NO_PROJECT
   };
+}
+function toEpochMs(v) {
+  if (typeof v !== "number" || !Number.isFinite(v) || v <= 0)
+    return;
+  return v > 1000000000000 ? Math.floor(v) : Math.floor(v * 1000);
 }
 async function readSessionFromTranscript(path, id, project) {
   const lines = await readTranscriptFile(path);
@@ -1578,6 +1602,7 @@ async function readSessionFromTranscript(path, id, project) {
     id,
     title,
     parentID,
+    updatedAt: toEpochMs(updated),
     model,
     lastActiveTime: updated,
     project: project ?? NO_PROJECT
@@ -1643,6 +1668,7 @@ function toWireSession(s) {
     ...s.parentID !== undefined ? { parentID: s.parentID } : {},
     ...s.archived !== undefined ? { archived: s.archived } : {},
     ...s.model !== undefined ? { model: s.model } : {},
+    ...s.updatedAt !== undefined ? { updatedAt: s.updatedAt } : {},
     ...s.project !== undefined ? { project: s.project } : {}
   };
 }
@@ -1703,7 +1729,7 @@ async function readTranscriptMTimeMs(sessionID) {
 }
 
 // src/sub-function/contract.ts
-var SESSION_KEYS = ["id", "title", "parentID", "archived", "model", "project"];
+var SESSION_KEYS = ["id", "title", "parentID", "archived", "model", "updatedAt", "project"];
 function isRecord(v) {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
@@ -3349,7 +3375,7 @@ function startMcpServer(opts) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.20";
+var EYE_VERSION = "0.2.21";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
@@ -3563,6 +3589,28 @@ async function runPlugin() {
     sessionModelCache.set(sessionID2, model);
     return model;
   };
+  const sessionMetaCache = new Map;
+  const resolveSessionMeta = async (sessionID2) => {
+    if (sessionMetaCache.has(sessionID2))
+      return sessionMetaCache.get(sessionID2);
+    let meta;
+    try {
+      const s = await adapter.getSession(sessionID2);
+      const parentID = s?.parentID;
+      const updatedAt = s?.updatedAt;
+      if (parentID !== undefined && parentID !== "" || typeof updatedAt === "number") {
+        meta = {};
+        if (parentID !== undefined && parentID !== "")
+          meta.parentID = parentID;
+        if (typeof updatedAt === "number")
+          meta.updatedAt = updatedAt;
+      }
+    } catch {
+      meta = undefined;
+    }
+    sessionMetaCache.set(sessionID2, meta);
+    return meta;
+  };
   const streamCtx = {
     emit: (env) => {
       recordSessionEnvelope(env);
@@ -3572,7 +3620,8 @@ async function runPlugin() {
     reminderTracker,
     directory,
     resolveSessionName,
-    resolveSessionModel
+    resolveSessionModel,
+    resolveSessionMeta
   };
   const scheduleSubscribe = (runID) => {
     if (subscribedRuns.has(runID) || pendingSubscriptions.has(runID))
