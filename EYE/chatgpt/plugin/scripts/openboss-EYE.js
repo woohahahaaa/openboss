@@ -835,9 +835,6 @@ function capabilityError(message) {
 }
 
 // src/unsupported-intercepts.ts
-function observeUserCommand() {
-  return capabilityUnsupported("chatgpt: hook only parses /boss shortcuts, no non-boss command interception");
-}
 function observeSessionIdle() {
   return capabilityUnsupported("chatgpt: no idle signal source");
 }
@@ -2349,7 +2346,6 @@ async function runMcp() {
   mgr.start();
   setChatGPTHostContext({ adapter: new SdkChatGPTAdapter });
   const pendingReports = [
-    ["observe.user_command", observeUserCommand()],
     ["observe.session_idle", observeSessionIdle()],
     ["observe.session_abort", observeSessionAbort()]
   ].filter(([, result]) => result.status === "unsupported");

@@ -18,17 +18,22 @@ import (
 // open the window and block until the user closes it. The backend runs under
 // up's detached supervisor, so closing the window never kills it.
 func runApp(dev bool, logf func(string, ...interface{})) error {
+	// 无条件跑一次 `boss up`，不做「已健康就直通」的快路径：up 是幂等的，
+	// 后端健康且版本一致时毫秒级退出 0；而版本检查（后端与当前二进制版本
+	// 不一致就重启）只在 up 里做，跳过它会让升级后的用户一直连到旧后端。
+	upErr := runUpChild(dev)
+	if upErr != nil {
+		logf("app: %v", upErr)
+	}
 	portStr := readHandshakePort()
-	if portStr == "" || !backendReady(portStr) {
-		if err := runUpChild(dev); err != nil {
-			logf("app: %v", err)
-			failure := fmt.Errorf("后端启动失败: %w (日志: %s)", err, upLogPathOrPlaceholder())
-			if runtime.GOOS == "windows" {
-				appshell.MessageBox("OpenBoss", failure.Error())
-			}
-			return failure
+	// up 报错不立刻判定失败：边缘失败（如重启竞态）后后端可能已经就绪；
+	// 只有 up 报错且健康探测也失败时才告诉用户。
+	if upErr != nil && !backendReady(portStr) {
+		failure := fmt.Errorf("后端启动失败: %w (日志: %s)", upErr, upLogPathOrPlaceholder())
+		if runtime.GOOS == "windows" {
+			appshell.MessageBox("OpenBoss", failure.Error())
 		}
-		portStr = readHandshakePort()
+		return failure
 	}
 	if portStr == "" {
 		err := fmt.Errorf("appshell: backend port handshake missing after `boss up`")

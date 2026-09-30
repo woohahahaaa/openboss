@@ -15,7 +15,7 @@ func LookupSession(hostID string, project string, maxRetry int) (found bool, err
 func helper(x int) {}
 `)
 	write(t, dir, "b.ts", "export function fmtSession(name: string, quietSec = 300, mode: 'light' | 'dark' = 'light'): string {\n    return name\n}\n\nexport const pick = (list: string[], limit: number = 10) => list.slice(0, limit)\n")
-	res, err := Scan(dir)
+	res, err := Scan(dir, "")
 	t.Logf("err=%v nodes=%d files=%d", err, res.NodeCount, res.FileCount)
 	for _, n := range res.Nodes {
 		t.Logf("  %s :: %s [%s]", n.FilePath, n.Name, n.Language)

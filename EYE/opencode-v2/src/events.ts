@@ -463,7 +463,7 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       // （铁律，勿动）同一条消息的快照刷新直接吞掉，只报第一次。
       // abort / idle / stop / deleted 不受影响。active 与 command 按"家族"
       // 各自去重：文本 / 工具 / 命令互不占用，避免同一消息的助手文本分片
-      // 吞掉后续工具行（Agent 调用其他工具）或命令行（用户调用其他工具）。
+      // 吞掉后续工具行（Agent 调用其他工具）或用户活动行（用户输入）。
       if (action.kind === "active" || action.kind === "command") {
         const mid = messageIDFromEvent(rawEvent);
         if (mid !== undefined) {
@@ -651,9 +651,8 @@ async function eventActionFor(
           : { kind: "active", payload: { sessionID, ancestors } };
       }
       // Only genuine user messages are reported as activity (user:true).
-      // 注意：非 boss 的斜杠命令（/compact 等）已确认无法识别——宿主不再投递
-      // tui.command.execute，用户消息也不产生文本分片，识别非 boss 命令的能力
-      // 归为 unsupported（web 端 user_tool 列按默认不支持占位显示）。
+      // 注意：非 boss 的斜杠命令（/compact 等）不再单独分类，统归用户输入；
+      // 能通过 tui.command.execute 识别就报成用户输入，识别不了就当普通文本。
       return ancestors.length === 0
         ? { kind: "active", payload: { sessionID, user: true } }
         : { kind: "active", payload: { sessionID, user: true, ancestors } };
@@ -722,9 +721,9 @@ async function eventActionFor(
               : { kind: "command", payload: { sessionID, command: "boss", args, ancestors } };
           }
         }
-        // 非 boss 斜杠命令（/compact 等）能力归为 unsupported：宿主不投递
-        // tui.command.execute 且用户消息无文本分片，无法识别，web 端 user_tool
-        // 列按默认不支持占位。不再做分类上报以免误判普通 / 开头文本。
+        // 非 boss 斜杠命令（/compact 等）不再单独分类：宿主不投递
+        // tui.command.execute 时用户消息也没有文本分片，能识别就归用户输入，
+        // 识别不了就当普通 / 开头文本，不额外上报以免误判。
         return undefined;
       }
       return undefined;
@@ -753,9 +752,10 @@ async function eventActionFor(
     }
     case "tui.command.execute": {
       // Official hook for a user slash command. /boss has its own semantics
-      // handled by the text-part path; every other command is classified as
-      // user.command_call (subfunctions.md 第二类). The matching raw text
-      // part stays plain activity, so only this hook reports the command.
+      // handled by the text-part path; every other command is plain user
+      // input now: the user side distinguishes only boss calls from input
+      // (subfunctions.md 第二类 collapsed into 用户输入). The matching raw
+      // text part stays plain activity, so only this hook reports it.
       const info = asRecord(event.properties?.info) ?? asRecord(event.properties);
       if (info === undefined) return undefined;
       const sessionID = stringOrUndefined(info.sessionID) ?? stringOrUndefined(info.sessionId);
@@ -765,13 +765,10 @@ async function eventActionFor(
       const input = raw.trim();
       if (input.startsWith(BOSS_COMMAND_PREFIX)) return undefined;
       if (!input.startsWith("/")) return undefined;
-      const [name, ...rest] = input.slice(1).split(/\s+/);
-      const command = name ?? "command";
-      const args = rest.join(" ").trim();
       const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
       return ancestors.length === 0
-        ? { kind: "command", payload: { sessionID, command, args: args || undefined } }
-        : { kind: "command", payload: { sessionID, command, args: args || undefined, ancestors } };
+        ? { kind: "active", payload: { sessionID, user: true } }
+        : { kind: "active", payload: { sessionID, user: true, ancestors } };
     }
     case "permission.asked": {
       // V2 (opencode ≥ 2.0) name for a waiting user decision; the V1 host

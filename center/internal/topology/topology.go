@@ -74,11 +74,12 @@ type Result struct {
 
 // Scan returns every function node found in the node-logic sources. An
 // explicit dir is scanned as-is; with an empty dir the project root is
-// resolved and the single dedicated folder (<root>/center/internal/nodelogic)
-// is scanned — the folder where Center ↔ activity sheet ↔ bridge logic is
-// meant to live. Nothing outside that folder is auto-scanned.
-func Scan(dir string) (*Result, error) {
-	resolved, err := ResolveRoot(dir)
+// resolved (fallbackRoot backs up the cwd walk — see ResolveRoot) and the
+// single dedicated folder (<root>/center/internal/nodelogic) is scanned —
+// the folder where Center ↔ activity sheet ↔ bridge logic is meant to live.
+// Nothing outside that folder is auto-scanned.
+func Scan(dir, fallbackRoot string) (*Result, error) {
+	resolved, err := ResolveRoot(dir, fallbackRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -126,8 +127,11 @@ func firstRune(s string) rune {
 // ResolveRoot answers "which folder should the scanner look in?". An explicit
 // path wins; otherwise Center's project root is found by walking up from the
 // working directory until a go.mod (or a <root>/center/go.mod — the wogo repo
-// layout) appears.
-func ResolveRoot(explicit string) (string, error) {
+// layout) appears. GUI launches have cwd=/ (macOS) or the exe folder
+// (Windows), so when that walk fails the configured fallbackRoot takes over —
+// but only when it is an existing directory. With neither, the error tells
+// the user to set scanRoot (config.json) or pass ?dir= in the request.
+func ResolveRoot(explicit, fallbackRoot string) (string, error) {
 	if explicit != "" {
 		abs, err := filepath.Abs(explicit)
 		if err != nil {
@@ -138,21 +142,40 @@ func ResolveRoot(explicit string) (string, error) {
 		}
 		return abs, nil
 	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return "", err
+	cwd, cwdErr := os.Getwd()
+	if cwdErr == nil {
+		if root := projectRootAbove(cwd); root != "" {
+			return root, nil
+		}
 	}
-	for dir := cwd; ; dir = filepath.Dir(dir) {
+	if fallbackRoot != "" && isDir(fallbackRoot) {
+		abs, err := filepath.Abs(fallbackRoot)
+		if err != nil {
+			return "", fmt.Errorf("topology: bad scanRoot %q: %w", fallbackRoot, err)
+		}
+		return abs, nil
+	}
+	if cwdErr != nil {
+		return "", fmt.Errorf("topology: resolve project root: %w (set scanRoot in config.json or pass ?dir=)", cwdErr)
+	}
+	return "", fmt.Errorf("topology: no project root found above %s; set scanRoot in config.json or pass ?dir=", cwd)
+}
+
+// projectRootAbove 从 dir 往上找 go.mod 或 <dir>/center/go.mod（wogo 仓库
+// 布局），返回第一个命中的目录；到根都没有则返回空串。
+func projectRootAbove(dir string) string {
+	for {
 		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return dir, nil
+			return dir
 		}
 		if _, err := os.Stat(filepath.Join(dir, "center", "go.mod")); err == nil {
-			return dir, nil
+			return dir
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", fmt.Errorf("topology: no go.mod or center/go.mod found above %s", cwd)
+			return ""
 		}
+		dir = parent
 	}
 }
 

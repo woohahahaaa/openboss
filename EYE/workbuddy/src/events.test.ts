@@ -123,23 +123,15 @@ describe("classifyRunEvent", () => {
     });
   });
 
-  test("a non-boss slash command classifies as a user command call, not activity", () => {
+  test("a non-boss slash command classifies as plain user input", () => {
     const action = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "/switch agent-x", parent_id: "p1" });
-    expect(action).toEqual({
-      kind: "command",
-      payload: { sessionID: "run-1", command: "switch", args: "agent-x", ancestors: ["p1"] },
-    });
-    expect(action === undefined ? undefined : envelopeFor(action, "/work")?.event.type).toBe(EVENT.UserCommand);
-    // The same message is never also reported as plain activity.
-    expect(action?.kind).not.toBe("active");
+    expect(action).toEqual({ kind: "active", payload: { sessionID: "run-1", user: true } });
+    expect(action === undefined ? undefined : envelopeFor(action, "/work")?.event.type).toBe(EVENT.UserTextInput);
   });
 
-  test("a bare slash command without arguments still classifies as a command", () => {
+  test("a bare slash command without arguments is plain user input", () => {
     const action = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "/agents" });
-    expect(action).toEqual({
-      kind: "command",
-      payload: { sessionID: "run-1", command: "agents" },
-    });
+    expect(action).toEqual({ kind: "active", payload: { sessionID: "run-1", user: true } });
   });
 
   test("a bare /boss with no arguments stays plain activity", () => {
@@ -165,10 +157,10 @@ describe("envelopeFor new-frame mapping", () => {
       sessionID: "run-1",
       event: { type: EVENT.AgentToolCall, detail: { toolName: "read_file", directory: "/w" } },
     });
-    const cmd = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "/agents" })!;
+    const cmd = classifyRunEvent({ type: "message.user", run_id: "run-1", text: "/boss 30" })!;
     expect(envelopeFor(cmd, "/w")).toEqual({
       sessionID: "run-1",
-      event: { type: EVENT.UserCommand, detail: { command: "agents", directory: "/w" } },
+      event: { type: EVENT.UserCommand, detail: { command: "boss", args: "30", directory: "/w" } },
     });
     const idle = classifyRunEvent({ type: "run.completed", run_id: "run-1" })!;
     expect(envelopeFor(idle, "/w")).toEqual({
@@ -297,11 +289,11 @@ describe("handleStreamLine", () => {
     ]);
   });
 
-  test("a non-boss slash command is forwarded as user_command", async () => {
+  test("a non-boss slash command is forwarded as user input", async () => {
     const h = harness();
     await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "/agents" }), h.ctx);
     expect(h.emitted).toEqual([
-      { sessionID: "run-1", event: { type: EVENT.UserCommand, detail: { command: "agents", directory: "/work" } } },
+      { sessionID: "run-1", event: { type: EVENT.UserTextInput, detail: { directory: "/work" } } },
     ]);
   });
 
@@ -358,13 +350,13 @@ describe("handleStreamLine", () => {
   test("a command frame carries the resolved parentID and updatedAt", async () => {
     const h = harness();
     h.ctx.resolveSessionMeta = async () => ({ parentID: "run-parent", updatedAt: 42 });
-    await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "/agents" }), h.ctx);
+    await handleStreamLine(JSON.stringify({ type: "message.user", run_id: "run-1", text: "/boss 30" }), h.ctx);
     expect(h.emitted).toEqual([
       {
         sessionID: "run-1",
         event: {
           type: EVENT.UserCommand,
-          detail: { command: "agents", parentID: "run-parent", updatedAt: 42, directory: "/work" },
+          detail: { command: "boss", args: "30", parentID: "run-parent", updatedAt: 42, directory: "/work" },
         },
       },
     ]);

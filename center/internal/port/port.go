@@ -17,13 +17,15 @@ import (
 // ErrNotFound is returned by Read when the port file does not exist.
 var ErrNotFound = errors.New("port: port file not found")
 
-// Allocate returns a bindable TCP port on the loopback interface. A configured
+// Allocate returns a bindable TCP port on host. An empty host keeps the
+// loopback-only default (127.0.0.1); "0.0.0.0" or a concrete IP opens the port
+// on the LAN so a user-managed reverse proxy can reach Center. A configured
 // preferred port is authoritative: if it is occupied, the error is returned so
 // a supervisor can retry without moving the running UI proxy to a new port.
 // Passing zero requests a kernel-assigned free port.
-func Allocate(preferred int) (int, error) {
+func Allocate(host string, preferred int) (int, error) {
 	if preferred > 0 {
-		if ln, err := listen(preferred); err == nil {
+		if ln, err := listen(host, preferred); err == nil {
 			p := ln.Addr().(*net.TCPAddr).Port
 			if err := ln.Close(); err != nil {
 				return 0, fmt.Errorf("port: close probe listener: %w", err)
@@ -33,7 +35,7 @@ func Allocate(preferred int) (int, error) {
 			return 0, fmt.Errorf("port: preferred port %d unavailable: %w", preferred, err)
 		}
 	}
-	ln, err := listen(0)
+	ln, err := listen(host, 0)
 	if err != nil {
 		return 0, fmt.Errorf("port: allocate dynamic port: %w", err)
 	}
@@ -44,28 +46,52 @@ func Allocate(preferred int) (int, error) {
 	return p, nil
 }
 
-// AllocateListener binds a free loopback port and returns the live listener,
-// avoiding the bind/close/rebind race that Allocate accepts.
-func AllocateListener() (net.Listener, error) {
-	ln, err := listen(0)
+// AllocateListener binds a free port on host and returns the live listener,
+// avoiding the bind/close/rebind race that Allocate accepts. An empty host
+// keeps the loopback-only default.
+func AllocateListener(host string) (net.Listener, error) {
+	ln, err := listen(host, 0)
 	if err != nil {
 		return nil, fmt.Errorf("port: allocate listener: %w", err)
 	}
 	return ln, nil
 }
 
-// Listen binds the given loopback port and returns the listener.
-func Listen(p int) (net.Listener, error) {
-	ln, err := listen(p)
+// Listen binds the given port on host and returns the listener. An empty host
+// keeps the loopback-only default.
+func Listen(host string, p int) (net.Listener, error) {
+	ln, err := listen(host, p)
 	if err != nil {
 		return nil, fmt.Errorf("port: listen on %d: %w", p, err)
 	}
 	return ln, nil
 }
 
-// listen is the shared loopback bind helper.
-func listen(p int) (net.Listener, error) {
-	return net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)))
+// loopbackHost is the bind address used when no host is configured: Center is
+// reachable from this machine only unless the user opts into LAN exposure.
+const loopbackHost = "127.0.0.1"
+
+// listen is the shared bind helper.
+func listen(host string, p int) (net.Listener, error) {
+	addr, err := bindAddr(host, p)
+	if err != nil {
+		return nil, err
+	}
+	return net.Listen("tcp", addr)
+}
+
+// bindAddr is the single place that normalizes and validates the bind host:
+// an empty host means loopback, and a non-empty host must be a literal IP so a
+// typo in config fails fast with a clear error instead of a DNS lookup at
+// bind time.
+func bindAddr(host string, p int) (string, error) {
+	if host == "" {
+		host = loopbackHost
+	}
+	if net.ParseIP(host) == nil {
+		return "", fmt.Errorf("port: invalid bind host %q (want an IP such as 127.0.0.1 or 0.0.0.0)", host)
+	}
+	return net.JoinHostPort(host, strconv.Itoa(p)), nil
 }
 
 // DefaultPath returns the handshake file path (~/.openboss/port).

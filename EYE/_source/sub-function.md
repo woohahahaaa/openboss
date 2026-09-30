@@ -4,9 +4,8 @@
 
 | 监控表事件类型 | 对应 sub function | 说明 |
 |---|---|---|
-| 用户输入文字 | get-user-message | user_text_input 帧 |
+| 用户输入 | get-user-message | user_text_input 帧（含非 boss 斜杠命令） |
 | 用户调用boss工具 | get-user-message | user_command（/boss，按 detail 识别） |
-| 用户调用其他工具 | get-user-message | user_command（非 boss） |
 | Agent输出文字 | get-agent-message | agent_text_output 帧 |
 | Agent调用boss工具 | get-agent-message | boss / boss_stop / boss_progress（插件自身 MCP 工具） |
 | Agent调用其他工具 | get-agent-message | agent_tool_call 帧 |

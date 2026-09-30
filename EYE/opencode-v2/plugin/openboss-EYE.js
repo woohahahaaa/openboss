@@ -634,11 +634,8 @@ async function eventActionFor(event, getSession, chainCache, toolNameByCall) {
         return;
       if (!input.startsWith("/"))
         return;
-      const [name, ...rest] = input.slice(1).split(/\s+/);
-      const command = name ?? "command";
-      const args = rest.join(" ").trim();
       const ancestors = await resolveAncestors(sessionID, getSession, chainCache);
-      return ancestors.length === 0 ? { kind: "command", payload: { sessionID, command, args: args || undefined } } : { kind: "command", payload: { sessionID, command, args: args || undefined, ancestors } };
+      return ancestors.length === 0 ? { kind: "active", payload: { sessionID, user: true } } : { kind: "active", payload: { sessionID, user: true, ancestors } };
     }
     case "permission.asked": {
       const sessionID = v2SessionID(event);

@@ -41,7 +41,7 @@ const USER_COMMAND_BOSS = /^用户命令：boss(\s|$)/;
 const TOOL_NAME_BOSS = /^调用工具 (?:mcp__openboss-EYE__|mcp__openboss_eye__|mcp__openboss_eye)?boss(_stop|_progress)?$/;
 
 /**
- * 列顺序：指定 6 列（用户侧 文字/boss/其他工具 → Agent 侧 文字/boss/其他
+ * 列顺序：指定 5 列（用户侧 输入/boss → Agent 侧 文字/boss/其他
  * 工具）排最前，其后按会话生命周期补齐：Agent 收尾（等待输入/中断/停止）
  * → Center 监督闭环（轮询查询 → 超时检测 → 提醒/终止 → 回执）→ 链路健康（EYE 配对）。
  * 「获取session基础信息」固定在第一个。
@@ -59,22 +59,17 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
     },
     {
         key: 'user_text',
-        label: '用户输入文字',
-        tooltip: '现有判断：收到 user_text_input 帧（event.active 且 user=true）→ 判定为用户输入文字。',
-        match: (e) => e.action === '用户输入文字',
+        label: '用户输入',
+        tooltip: '现有判断：收到 user_text_input 帧（event.active 且 user=true），或非 /boss 的用户命令（user_command，非 boss）→ 判定为用户输入。用户侧只区分 boss 与输入两类。',
+        match: (e) =>
+            e.action === '用户输入文字' ||
+            (e.action === '用户输入命令' && !USER_COMMAND_BOSS.test(e.detail ?? '')),
     },
     {
         key: 'user_boss',
         label: '用户调用boss工具',
         tooltip: '现有判断：收到 user_command 帧，命令为 /boss（设置静默阈值）→ 判定为用户调用 boss。',
         match: (e) => e.action === '用户输入命令' && USER_COMMAND_BOSS.test(e.detail ?? ''),
-    },
-    {
-        key: 'user_tool',
-        label: '用户调用其他工具',
-        tooltip: '现有判断：收到 user_command 帧，命令为 /boss 以外的其他命令/工具。\n识别不了的原因：选定的宿主（OpenCode）自此不再向 Eye 投递 tui.command.execute 斜杠命令事件，用户消息也不产生文本分片，导致非 boss 命令序列无法被识别 → 该列显示 unrecognizable（不是工具不可用，只是 Eye 检测不到），有待宿主恢复命令事件后重新点亮。',
-        match: (e) => e.action === '用户输入命令' && !USER_COMMAND_BOSS.test(e.detail ?? ''),
-        unsupportedByDefault: true,
     },
     {
         key: 'agent_text',

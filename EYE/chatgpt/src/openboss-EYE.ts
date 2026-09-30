@@ -31,7 +31,7 @@ import { setChatGPTHostContext } from "./chatgpt-context.js";
 import { startMcpServer } from "./chatgpt-mcp.js";
 import { DisposeBag } from "./disposable.js";
 import { makeHookForwarder, parseBossShortcut } from "./events.js";
-import { observeSessionAbort, observeSessionIdle, observeUserCommand } from "./unsupported-intercepts.js";
+import { observeSessionAbort, observeSessionIdle } from "./unsupported-intercepts.js";
 import { chatgptMainPid, discoverPort, isDebugEnabled, readCenterToken, toEyeSocket } from "./host.js";
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
@@ -183,7 +183,6 @@ async function runMcp(): Promise<void> {
   // still be CONNECTING here, so retry until all reports are out (bounded).
   const pendingReports = (
     [
-      ["observe.user_command", observeUserCommand()],
       ["observe.session_idle", observeSessionIdle()],
       ["observe.session_abort", observeSessionAbort()],
     ] as const

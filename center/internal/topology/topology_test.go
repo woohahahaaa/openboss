@@ -3,6 +3,7 @@ package topology
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -35,7 +36,7 @@ func helper(x int) {}
 
 export const pick = (list: string[], limit: number = 10) => list.slice(0, limit)
 `)
-	res, err := Scan(dir)
+	res, err := Scan(dir, "")
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
@@ -83,7 +84,7 @@ func (s *Server) Listen(addr string) error { return nil }
 `)
 	write(t, dir, "node_modules/x.go", `func modded(a int) int { return a }
 `)
-	res, err := Scan(dir)
+	res, err := Scan(dir, "")
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
@@ -101,7 +102,7 @@ func TestScanSkipsTestFiles(t *testing.T) {
 // - @in 数据：测试注释不应让测试函数漏进面板
 func Test发送提醒NoRuntimeStub(数据 map[string]any) map[string]any { return 数据 }
 `)
-	res, err := Scan(dir)
+	res, err := Scan(dir, "")
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
@@ -118,7 +119,7 @@ const hidden = (x: number) => x * 2
 
 function innerWalk(nodes: string[]) { return nodes }
 `)
-	res, err := Scan(dir)
+	res, err := Scan(dir, "")
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
@@ -135,7 +136,7 @@ func TestScanDedupesSameNameNodesInOneFile(t *testing.T) {
 	write(t, dir, "dup.ts", `export const walk = (a: string[]) => a
 export const walk = (b: number[]) => b
 `)
-	res, err := Scan(dir)
+	res, err := Scan(dir, "")
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
@@ -152,7 +153,7 @@ func TestScanTsDefaultsBecomeConfigParams(t *testing.T) {
 	write(t, dir, "ui.ts", `// pick 取前 N 项
 export const pick = (list: string[], limit: number = 10) => list.slice(0, limit)
 `)
-	res, err := Scan(dir)
+	res, err := Scan(dir, "")
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
@@ -175,8 +176,90 @@ export const pick = (list: string[], limit: number = 10) => list.slice(0, limit)
 }
 
 func TestResolveRootMissingDir(t *testing.T) {
-	if _, err := ResolveRoot(filepath.Join(t.TempDir(), "nope")); err == nil {
+	if _, err := ResolveRoot(filepath.Join(t.TempDir(), "nope"), ""); err == nil {
 		t.Fatal("want error for missing dir")
+	}
+}
+
+// evalSymlinks 归一化 macOS /var → /private/var 这类软链差异，路径比较才稳。
+func evalSymlinks(t *testing.T, path string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%q): %v", path, err)
+	}
+	return resolved
+}
+
+// TestResolveRootPrefersCwdOverFallback 断言 cwd 向上能找到项目根时优先于
+// 配置的 scanRoot：fallback 只兜底，不抢跑（从仓库里跑必须和以前一样）。
+func TestResolveRootPrefersCwdOverFallback(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "go.mod", "module repo\n")
+	fallback := t.TempDir()
+	t.Chdir(repo)
+	got, err := ResolveRoot("", fallback)
+	if err != nil {
+		t.Fatalf("ResolveRoot: %v", err)
+	}
+	if got != evalSymlinks(t, repo) && got != repo {
+		t.Fatalf("ResolveRoot = %q, want the cwd-found repo %q", got, repo)
+	}
+}
+
+// TestResolveRootFallsBackToScanRoot 断言 cwd 找不到项目根时（GUI 启动的
+// cwd=/ 或 exe 目录）用配置的 scanRoot 兜底。
+func TestResolveRootFallsBackToScanRoot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := t.TempDir()
+	write(t, root, "go.mod", "module repo\n")
+	got, err := ResolveRoot("", root)
+	if err != nil {
+		t.Fatalf("ResolveRoot: %v", err)
+	}
+	if got != evalSymlinks(t, root) && got != root {
+		t.Fatalf("ResolveRoot = %q, want scanRoot %q", got, root)
+	}
+}
+
+// TestResolveRootErrorsWithoutCwdOrFallback 断言 cwd 与 fallback 都给不出根时
+// 错误可读（提示设置 scanRoot 或带 ?dir=），而不是空路径。
+func TestResolveRootErrorsWithoutCwdOrFallback(t *testing.T) {
+	t.Chdir(t.TempDir())
+	_, err := ResolveRoot("", "")
+	if err == nil {
+		t.Fatal("want error when neither cwd nor scanRoot yields a root")
+	}
+	if !strings.Contains(err.Error(), "scanRoot") {
+		t.Fatalf("error should tell the user about scanRoot: %v", err)
+	}
+	if _, err := ResolveRoot("", filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Fatal("want error when scanRoot does not exist")
+	}
+}
+
+// TestScanWithFallbackScansNodeLogicOnly 断言 auto 模式命中 scanRoot 后行为
+// 不变：只扫 <root>/center/internal/nodelogic，其他目录不进面板。
+func TestScanWithFallbackScansNodeLogicOnly(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module repo\n")
+	write(t, root, "center/go.mod", "module repo/center\n")
+	write(t, root, "center/internal/nodelogic/n1.go", `package nodelogic
+
+// 节点一 演示节点：auto 模式只扫 nodelogic。
+func 节点一() map[string]any { return map[string]any{} }
+`)
+	write(t, root, "elsewhere/x.go", `package elsewhere
+
+func Outside() {}
+`)
+	t.Chdir(t.TempDir())
+	res, err := Scan("", root)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if res.NodeCount != 1 || res.Nodes[0].Name != "节点一" {
+		t.Fatalf("want only the nodelogic node, got %+v", res.Nodes)
 	}
 }
 
@@ -193,7 +276,7 @@ func DemoNode(sessionID string, verbose bool, label string) map[string]any {
 	return map[string]any{"node": "nodedemo.DemoNode"}
 }
 `)
-	res, err := Scan(dir)
+	res, err := Scan(dir, "")
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
@@ -237,7 +320,7 @@ func 恢复运行(会话ID string, 字段名 string, 新值 string) map[string]a
 	return map[string]any{}
 }
 `)
-	res, err := Scan(dir)
+	res, err := Scan(dir, "")
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}

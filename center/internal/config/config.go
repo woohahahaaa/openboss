@@ -72,6 +72,17 @@ type Config struct {
 	StopGraceMin int `json:"stopGraceMin"`
 	// Port is the preferred WebSocket listen port; 0 means allocate dynamically.
 	Port int `json:"port"`
+	// BindHost is the local address Center listens on. Empty means "127.0.0.1"
+	// (the default: reachable from this machine only); "0.0.0.0" binds every
+	// interface and a concrete IP binds just that address, both for users who
+	// put their own reverse proxy in front of Center.
+	BindHost string `json:"bindHost,omitempty"`
+	// ScanRoot is the project root used by the topology scanner's automatic
+	// mode (a scan request without ?dir=): the cwd walk fails when Center was
+	// launched from the GUI (macOS cwd=/, Windows cwd=the exe folder), so a
+	// packaged build points this at the repo checkout to keep auto-scanning.
+	// Empty keeps the historical cwd behavior.
+	ScanRoot string `json:"scanRoot,omitempty"`
 	// ReminderText is the reminder body template sent to quiet sessions.
 	// Placeholders: %quietSeconds (alias %min, minutes), %reminderedCount
 	// (alias %cnt) and %reminderLimit (alias %max).
@@ -116,6 +127,8 @@ type Overrides struct {
 	QuietDefaultMin          int             `json:"quietDefaultMin,omitempty"`
 	StopGraceMin             int             `json:"stopGraceMin,omitempty"`
 	Port                     int             `json:"port,omitempty"`
+	BindHost                 string          `json:"bindHost,omitempty"`
+	ScanRoot                 string          `json:"scanRoot,omitempty"`
 	ReminderText             string          `json:"reminderText,omitempty"`
 	ProgressReportText       string          `json:"progressReportText,omitempty"`
 	ProgressReportRemindMin  int             `json:"progressReportRemindMin,omitempty"`
@@ -222,6 +235,12 @@ func applyOverrides(o Overrides) (Config, error) {
 	if o.Port != 0 {
 		c.Port = o.Port
 	}
+	if o.BindHost != "" {
+		c.BindHost = o.BindHost
+	}
+	if o.ScanRoot != "" {
+		c.ScanRoot = o.ScanRoot
+	}
 	if o.ReminderText != "" {
 		c.ReminderText = o.ReminderText
 	}
@@ -318,6 +337,12 @@ func overridesOf(c Config) (Overrides, error) {
 	if c.Port != d.Port {
 		o.Port = c.Port
 	}
+	if c.BindHost != d.BindHost {
+		o.BindHost = c.BindHost
+	}
+	if c.ScanRoot != d.ScanRoot {
+		o.ScanRoot = c.ScanRoot
+	}
 	if c.ReminderText != d.ReminderText {
 		o.ReminderText = c.ReminderText
 	}
@@ -393,7 +418,7 @@ func Fields() []Field {
 // preferred; if it is zero or already taken, a free port is allocated and the
 // new value is persisted back into the config file.
 func ResolvePort(cfg Config) (int, error) {
-	chosen, err := port.Allocate(cfg.Port)
+	chosen, err := port.Allocate(cfg.BindHost, cfg.Port)
 	if err != nil {
 		return 0, err
 	}

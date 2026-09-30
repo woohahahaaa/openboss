@@ -152,21 +152,10 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
         };
       }
     }
-    // Non-boss slash command → user.command_call (subfunctions.md 第二类).
-    // WorkBuddy surfaces no command hook on the SSE stream, so the fuzzy
-    // slash fallback applies (the message itself is the command). The event is
-    // reported as the command only — never also as plain activity, so the raw
-    // text is not double-reported.
-    if (text !== undefined && text.startsWith("/") && !text.startsWith(BOSS_COMMAND_PREFIX) && text.length > 1) {
-      const [name, ...rest] = text.slice(1).split(/\s+/);
-      const args = rest.join(" ").trim();
-      const parentID = str(event.parent_id);
-      const base = { sessionID: runID, command: name ?? "command", args: args || undefined };
-      return {
-        kind: "command",
-        payload: parentID !== undefined ? { ...base, ancestors: [parentID] } : base,
-      };
-    }
+    // Non-boss slash commands merge into plain user input: the user side
+    // distinguishes only boss calls from everything else, so a non-boss
+    // command falls through to the user-active payload below (subfunctions.md
+    // 第二类 was collapsed into 用户输入).
     return {
       kind: "active",
       payload: { sessionID: runID, user: true, ...(model !== undefined ? { model } : {}) },

@@ -11,8 +11,9 @@
 //	config.Config.QuietDefaultMin         int (minutes)
 //	config.Config.StopGraceMin            int (minutes)
 //	config.Config.Port                     int
+//	config.Config.BindHost                 string
 //
-//	port.Allocate(preferred int)           -> (int, error)
+//	port.Allocate(host string, preferred int) -> (int, error)
 //
 //	overrides.New(path string)             -> (*overrides.Store, error)
 //	overrides.Store.Lookup(id)             -> (int, bool)
@@ -234,8 +235,13 @@ func Run(args []string) error {
 // served separately by Vite (dev or preview) on the fixed web port; center
 // only exposes the JSON/WebSocket API for the eye and the web UI.
 func runServer(dev bool, logf func(string, ...interface{})) error {
-	// GUI 启动（launchd/Finder/双击）继承的是极简 PATH，先补齐常见安装
-	// 目录，installer/codexhooks 里的 exec.LookPath 探测才不会失灵。
+	// GUI 启动（launchd/Finder/双击）拿不到 .zshrc 里 export 的密钥，也拿不
+	// 到 nvm/volta 拼出的 PATH：先从登录 shell 导入（仅 macOS，终端启动自
+	// 跳过），再补齐常见安装目录，installer/codexhooks 里的 LookPath 探测
+	// 才不会失灵。探测失败静默降级，EnsurePath 仍是兜底。
+	if imported, probed := runtimeenv.ImportLoginShell(); probed {
+		logf("login shell env: imported %d vars", imported)
+	}
 	runtimeenv.EnsurePath()
 
 	home, err := os.UserHomeDir()
@@ -265,9 +271,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// cfgMu so a toggle takes effect without a Center restart.
 	var cfgMu sync.RWMutex
 
-	// 2. Pick a free loopback port, written to the handshake file so the
-	// eye and the Vite proxy can find the server.
-	listenPort, err := port.Allocate(cfg.Port)
+	// 2. Pick a free port on the configured bind host, written to the handshake
+	// file so the eye and the Vite proxy can find the server. An empty
+	// BindHost keeps the loopback-only default.
+	listenPort, err := port.Allocate(cfg.BindHost, cfg.Port)
 	if err != nil {
 		return fmt.Errorf("allocate port: %w", err)
 	}
@@ -623,6 +630,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	staticHandler := makeStaticHandler()
 	ws = wsserver.New(wsserver.Config{
 		Port:                     listenPort,
+		BindHost:                 cfg.BindHost,
 		StateDir:                 stateDir,
 		Policy:                   pp,
 		StaticHandler:            staticHandler,
@@ -861,7 +869,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		pluginTestStore = plugintest.New(statepath.Path(home, plugintest.FileName))
 	}
 	registerPluginTestHandlers(ws, pluginTestStore, logf)
-	registerStateHandler(ws, sh, bootedAtMs, agentMd, agentReg)
+	registerStateHandler(ws, sh, bootedAtMs, agentMd, agentReg, cfg.ScanRoot)
 	ws.RegisterHandler("/api/agent/functions", agentFunctionsHandler(ws))
 	registerSelectHandler(ws)
 	// 5b2. Debug window endpoints (EYE/Debug.md): REST capture control/history
@@ -2360,7 +2368,7 @@ func sessionTestLogHandler(dl *debuglog.Log, sh *sheet.Sheet, reminderLimit int)
 	})
 }
 
-func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64, amd *agentMdStore, reg *agentregistry.Registry) {
+func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64, amd *agentMdStore, reg *agentregistry.Registry, scanRoot string) {
 	ws.RegisterHandler("/api/state", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		versions := ws.EyeVersions()
@@ -2385,7 +2393,8 @@ func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64
 	// function node discovered in the system's own source trees (Center Go +
 	// web TypeScript) so the topology UI can render them automatically;
 	// scanning is the node system's behavior, never a browser folder picker.
-	// ?dir= overrides the auto-resolved project root.
+	// ?dir= overrides the auto-resolved project root; without it the cwd walk
+	// runs first and the config's scanRoot (GUI 启动时 cwd 不是仓库) backs it.
 	ws.RegisterHandler("/api/topology/nodes", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method != http.MethodGet {
@@ -2393,7 +2402,7 @@ func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		res, err := topology.Scan(r.URL.Query().Get("dir"))
+		res, err := topology.Scan(r.URL.Query().Get("dir"), scanRoot)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

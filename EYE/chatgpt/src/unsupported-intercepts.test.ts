@@ -3,20 +3,20 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { observeSessionAbort, observeSessionIdle, observeUserCommand } from "./unsupported-intercepts.js";
+import { observeSessionAbort, observeSessionIdle } from "./unsupported-intercepts.js";
 
 describe("unsupported interception sub functions", () => {
-  test("all three return the stable unsupported result with a reason", () => {
-    for (const result of [observeUserCommand(), observeSessionIdle(), observeSessionAbort()]) {
+  test("both return the stable unsupported result with a reason", () => {
+    for (const result of [observeSessionIdle(), observeSessionAbort()]) {
       expect(result.status).toBe("unsupported");
       if (result.status === "unsupported") expect(result.reason.length).toBeGreaterThan(0);
     }
   });
 
   test("each carries its own specific reason", () => {
-    const reasons = [observeUserCommand(), observeSessionIdle(), observeSessionAbort()].map(
+    const reasons = [observeSessionIdle(), observeSessionAbort()].map(
       (r) => (r.status === "unsupported" ? r.reason : ""),
     );
-    expect(new Set(reasons).size).toBe(3);
+    expect(new Set(reasons).size).toBe(2);
   });
 });

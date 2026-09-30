@@ -44,14 +44,19 @@ func startBackend() -> Int32 {
     return proc.terminationStatus
 }
 
+// ensureBackend 每次都调 `boss up`，不做「已健康就直通」的快路径：up 是幂等
+// 的，后端健康且版本一致时几十毫秒就退出 0，代价可以忽略；而版本检查
+// （后端版本与当前二进制不一致就重启）只有 up 会做，跳过快路径会让升级后
+// 的用户一直连到旧后端。
 func ensureBackend() -> (port: String, upFailed: Bool) {
     var port = readPort()
     if port.isEmpty { port = defaultPort }
-    if backendReady(port) { return (port, false) }
     let status = startBackend()
     let p = readPort()
     if !p.isEmpty { port = p }
-    return (port, status != 0)
+    // up 退出码非 0 不立刻判定失败：边缘失败（如重启竞态、探测抖动）时后端
+    // 可能其实健康可用；只有「up 失败且确实不健康」才返回失败去弹窗。
+    return (port, status != 0 && !backendReady(port))
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {

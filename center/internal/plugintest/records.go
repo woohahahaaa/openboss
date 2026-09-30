@@ -76,9 +76,8 @@ type Record struct {
 // sync when the grid gains items.
 var checklist = []Item{
 	{Key: "session_query", Label: "获取session基础信息"},
-	{Key: "user_text", Label: "用户输入文字"},
+	{Key: "user_text", Label: "用户输入"},
 	{Key: "user_boss", Label: "用户调用boss工具"},
-	{Key: "user_tool", Label: "用户调用其他工具"},
 	{Key: "agent_text", Label: "Agent输出文字"},
 	{Key: "agent_boss", Label: "Agent调用boss工具"},
 	{Key: "agent_tool", Label: "Agent调用其他工具"},

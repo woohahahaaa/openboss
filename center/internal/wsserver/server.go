@@ -56,6 +56,10 @@ var errRequestSend = errors.New("wsserver: request send failed")
 type Config struct {
 	// Port is the TCP port to listen on; 0 allocates a free loopback port.
 	Port int
+	// BindHost is the host to bind. Empty keeps the loopback-only default
+	// (127.0.0.1); "0.0.0.0" or a concrete IP exposes the server on the LAN
+	// for a user-managed reverse proxy. Ignored when ListenAddr is set.
+	BindHost string
 	// ListenAddr, when non-empty, overrides Port: the server binds this full
 	// "host:port" address (e.g. "0.0.0.0:28003") instead of a loopback port.
 	// This lets the app expose the web front-end and /api beyond localhost.
@@ -536,16 +540,16 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 }
 
-// listen binds cfg.Port, or cfg.ListenAddr when set, or a dynamic loopback
-// port when Port is zero.
+// listen binds cfg.Port on cfg.BindHost, or cfg.ListenAddr when set, or a
+// dynamic free port on cfg.BindHost when Port is zero.
 func (s *Server) listen() (net.Listener, error) {
 	if s.cfg.ListenAddr != "" {
 		return net.Listen("tcp", s.cfg.ListenAddr)
 	}
 	if s.cfg.Port > 0 {
-		return port.Listen(s.cfg.Port)
+		return port.Listen(s.cfg.BindHost, s.cfg.Port)
 	}
-	return port.AllocateListener()
+	return port.AllocateListener(s.cfg.BindHost)
 }
 
 // Addr returns the bound TCP port, or the configured port before Run.

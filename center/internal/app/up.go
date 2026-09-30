@@ -1,7 +1,6 @@
-// `boss up` 的实现：把 shell 脚本（alive.sh、scripts/openboss-supervisor.sh）
-// 里那套「确保后端在跑 + 崩了重拉」的守护逻辑用 Go 收口到一处，所有入口
-// （shell 脚本、Mac 壳、Windows）只需要调这一个命令，不必各自实现平台相关
-// 的后台化细节。
+// `boss up` 的实现：把 shell 脚本（alive.sh）里那套「确保后端在跑 + 崩了
+// 重拉」的守护逻辑用 Go 收口到一处，所有入口（shell 脚本、Mac 壳、Windows）
+// 只需要调这一个命令，不必各自实现平台相关的后台化细节。
 //
 // 两种形态：
 //   - `boss up`（默认）：幂等的「确保后端在跑」——读 ~/.openboss/port 握手
@@ -220,8 +219,8 @@ func spawnSupervisor(dev bool) error {
 	return nil
 }
 
-// runSupervise 是长期驻留的守护循环（对齐 scripts/openboss-supervisor.sh 的
-// while :; do serve; done）。serve 的 stdout/stderr 直接指向日志文件句柄，
+// runSupervise 是长期驻留的守护循环（对齐旧的 sh 守护循环：while :; do
+// serve; done）。serve 的 stdout/stderr 直接指向日志文件句柄，
 // 连 Go panic 也进日志；不用 logger 代写，管道缓冲与 panic 丢失问题都不存在。
 func runSupervise(dev bool, logf func(string, ...interface{})) error {
 	// GUI 启动（launchd/Finder）给的是极简 PATH，serve 里所有 LookPath 探

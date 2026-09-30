@@ -197,16 +197,6 @@ function classifyRunEvent(raw) {
         };
       }
     }
-    if (text !== undefined && text.startsWith("/") && !text.startsWith(BOSS_COMMAND_PREFIX) && text.length > 1) {
-      const [name, ...rest] = text.slice(1).split(/\s+/);
-      const args = rest.join(" ").trim();
-      const parentID = str(event.parent_id);
-      const base = { sessionID: runID, command: name ?? "command", args: args || undefined };
-      return {
-        kind: "command",
-        payload: parentID !== undefined ? { ...base, ancestors: [parentID] } : base
-      };
-    }
     return {
       kind: "active",
       payload: { sessionID: runID, user: true, ...model !== undefined ? { model } : {} }

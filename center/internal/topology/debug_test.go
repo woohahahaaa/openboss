@@ -11,7 +11,7 @@ func TestDebugScanTS(t *testing.T) {
 	if err := os.WriteFile(dir+"/b.ts", []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res, err := Scan(dir)
+	res, err := Scan(dir, "")
 	t.Logf("dir=%s nodes=%d fileCount=%d err=%v", res.Dir, res.NodeCount, res.FileCount, err)
 	for _, n := range res.Nodes {
 		t.Logf("node %s %s", n.FilePath, n.Name)

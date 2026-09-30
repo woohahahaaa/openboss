@@ -8,8 +8,8 @@ import { defineConfig, loadEnv } from 'vite';
 
 // Read ~/.openboss/port (if it exists) to know which loopback port the running
 // `boss serve` instance is listening on. We then proxy every /api/* request
-// from the dev/preview server to it. OPENBOSS_PORT env (set by start.sh / the
-// scripts) takes precedence. If the file is missing we fall back to 28001 so
+// from the dev/preview server to it. OPENBOSS_PORT env (set by the dev proxy
+// launcher) takes precedence. If the file is missing we fall back to 28001 so
 // the server still starts; the UI shows a "center not reachable" banner.
 function readOpenBossPort(): number {
   const fallback = 28001;
