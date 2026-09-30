@@ -110,7 +110,7 @@ import (
 )
 
 // Version is the WOGO Center version, reported by `wogo version` and the menu.
-const Version = "0.33.0"
+const Version = "0.34.0"
 
 // eyeHookEnvelope is the decoded lifecycle-hook POST: the unified
 // EYE → Center envelope (20260904-0920-communication-update-unified-message-format
@@ -676,14 +676,15 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				return
 			}
 			if handled, err := nodeGW.run(map[string]any{
-				"sessionID": p.SessionID,
-				"eventType": eventType,
-				"toolName":  p.ToolName,
-				"agent":     agent,
-				"host":      string(host),
-				"model":     p.Model,
-				"user":      p.User,
-				"tool":      p.Tool,
+				"sessionID":       p.SessionID,
+				"eventType":       eventType,
+				"toolName":        p.ToolName,
+				"agent":           agent,
+				"host":            string(host),
+				"model":           p.Model,
+				"user":            p.User,
+				"tool":            p.Tool,
+				"parentSessionID": p.ParentSessionID,
 			}); err != nil {
 				pushErr(errCh, fmt.Sprintf("节点引擎执行 EYE 活动失败: %v", err))
 			} else if !handled {
@@ -704,6 +705,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				if handled, err := nodeGW.run(map[string]any{
 					"sessionID": p.SessionID,
 					"eventType": "boss_stop",
+					"agent":     p.Agent,
+					"host":      p.HostID,
 				}); err != nil {
 					pushErr(errCh, fmt.Sprintf("节点引擎执行 abort 失败: %v", err))
 				} else if !handled {
@@ -773,6 +776,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				"sessionID": p.SessionID,
 				"eventType": "boss_quiet",
 				"minutes":   float64(p.Minutes),
+				"agent":     p.Agent,
+				"host":      p.HostID,
 			}); err != nil {
 				pushErr(errCh, fmt.Sprintf("节点引擎执行 boss_quiet 失败: %v", err))
 			} else if !handled {
@@ -787,6 +792,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				if handled, err := nodeGW.run(map[string]any{
 					"sessionID": p.SessionID,
 					"eventType": "boss_stop",
+					"agent":     p.Agent,
+					"host":      p.HostID,
 				}); err != nil {
 					pushErr(errCh, fmt.Sprintf("节点引擎执行 boss_stop 失败: %v", err))
 				} else if !handled {
@@ -813,6 +820,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				"eventType":        "boss_progress",
 				"progressPercent":  detail["progressPercent"],
 				"remainingSeconds": detail["remainingSeconds"],
+				"agent":            p.Agent,
+				"host":             p.HostID,
 			}); err != nil {
 				pushErr(errCh, fmt.Sprintf("节点引擎执行 boss_progress 失败: %v", err))
 			} else if !handled {
@@ -1043,11 +1052,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			// ancestors/parentID 兼容）：子会话事件靠它在活动表里挂到父节点，
 			// 入口1 的 child 判断才有据可查。
 			observeActive(protocol.ActivePayload{SessionID: env.SessionID, User: true, Model: model, ParentSessionID: hookParent(detail)}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
-			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "user_text_input", "agent": agent, "host": hookHost, "model": model, "user": true})
+			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "user_text_input", "agent": agent, "host": hookHost, "model": model, "user": true, "parentSessionID": hookParent(detail)})
 		case protocol.EventAgentToolCall:
 			captureHookFrame()
 			observeActive(protocol.ActivePayload{SessionID: env.SessionID, Tool: true, ToolName: toolName, ParentSessionID: hookParent(detail)}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
-			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_tool_call", "toolName": toolName, "agent": agent, "host": hookHost, "tool": true})
+			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_tool_call", "toolName": toolName, "agent": agent, "host": hookHost, "tool": true, "parentSessionID": hookParent(detail)})
 		case protocol.EventAgentTextOutput:
 			captureHookFrame()
 			// Proves the session is alive: the session started, the agent
@@ -1055,7 +1064,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			// (boss-stopped ignore vs revive) is decided by the canvas
 			// entry-1 chains, which read the true current state.
 			observeActive(protocol.ActivePayload{SessionID: env.SessionID, ParentSessionID: hookParent(detail)}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
-			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_text_output", "agent": agent, "host": hookHost})
+			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_text_output", "agent": agent, "host": hookHost, "parentSessionID": hookParent(detail)})
 		case protocol.EventError:
 			// 入口一目前没有 error 出口：这里只记帧，会话状态由轮询（查询失败→error）决定。
 			captureHookFrame()

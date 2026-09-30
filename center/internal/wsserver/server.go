@@ -2412,7 +2412,7 @@ func (s *Server) dispatch(c *conn, env protocol.EventEnvelope) {
 		}
 		var p protocol.AbortDetail
 		if detail.Parse(&p) == nil {
-			abort := protocol.AbortEventPayload{SessionID: env.SessionID, Directory: p.Directory}
+			abort := protocol.AbortEventPayload{SessionID: env.SessionID, Directory: p.Directory, Agent: c.agent, HostID: string(hostOf(c))}
 			if s.observe(abort.SessionID, c, observedEvent{kind: protocol.EventSessionAbort, abort: abort}) {
 				s.setDir(abort.SessionID, p.Directory)
 				if s.cfg.OnAbort != nil {
@@ -2472,7 +2472,7 @@ func (s *Server) dispatch(c *conn, env protocol.EventEnvelope) {
 		}
 		var p protocol.BossQuietDetail
 		if detail.Parse(&p) == nil {
-			boss := protocol.BossToolPayload{SessionID: env.SessionID, Minutes: p.Minutes}
+			boss := protocol.BossToolPayload{SessionID: env.SessionID, Minutes: p.Minutes, Agent: c.agent, HostID: string(hostOf(c))}
 			if s.observe(boss.SessionID, c, observedEvent{kind: protocol.EventBossQuiet, boss: boss}) {
 				s.setDir(boss.SessionID, p.Directory)
 				if s.cfg.OnBoss != nil {
@@ -2487,7 +2487,7 @@ func (s *Server) dispatch(c *conn, env protocol.EventEnvelope) {
 		}
 		var p protocol.BossStopDetail
 		if detail.Parse(&p) == nil {
-			bossStop := protocol.BossStopToolPayload{SessionID: env.SessionID, Directory: p.Directory, Worktree: p.Worktree}
+			bossStop := protocol.BossStopToolPayload{SessionID: env.SessionID, Directory: p.Directory, Worktree: p.Worktree, Agent: c.agent, HostID: string(hostOf(c))}
 			if s.observe(bossStop.SessionID, c, observedEvent{kind: protocol.EventBossStop, bossStop: bossStop}) {
 				s.setDir(bossStop.SessionID, p.Directory)
 				if s.cfg.OnBossStop != nil {
@@ -2508,7 +2508,7 @@ func (s *Server) dispatch(c *conn, env protocol.EventEnvelope) {
 		if detail.Parse(&p) == nil {
 			s.setDir(env.SessionID, p.Directory)
 			if s.cfg.OnBossProgress != nil {
-				s.cfg.OnBossProgress(protocol.BossProgressToolPayload{SessionID: env.SessionID, ProgressPercent: p.ProgressPercent, RemainingSeconds: p.RemainingSeconds, Directory: p.Directory, Worktree: p.Worktree})
+				s.cfg.OnBossProgress(protocol.BossProgressToolPayload{SessionID: env.SessionID, ProgressPercent: p.ProgressPercent, RemainingSeconds: p.RemainingSeconds, Directory: p.Directory, Worktree: p.Worktree, Agent: c.agent, HostID: string(hostOf(c))})
 			}
 		}
 	case protocol.EventAck:

@@ -21,10 +21,12 @@ import (
 //   - @config writeFields=：要改写的字段，分号可写多列；留空 = 只读查询
 //     @options writeFields=State|StateColor|LastValidAt|EndAt|ReminderedCount|LastRemindedAt|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressAnchorAt|ProgressSkipped|ProgressPaused
 //   - @config newValues=：写入后的值，与 writeFields 按位置成对；now = 当前时间；留空 = 不写该字段
+//   - @config createIfMissing=false：定位不到记录时按 sessionID/agentType/hostID 新建一条；写入字段照常生效，留空 = 只建不改
+//   - @in createValues：新建时额外写入的字段（JSON 对象；now = 当前时间），由 JSON 节点连入
 //
 // 输出 JSON：读/写 = sessionID / State / StateColor / writtenFields / newValue / record；删除 = action / sessionID / success / detail；
 // 读取（outputMode=all）= items（每元素 = 命中记录的字段快照 JSON）/ count（形状固定，不可自定义）
-func SessionSheet(data map[string]any, matchFields string, op string, writeFields string, newValues string) map[string]any {
+func SessionSheet(data map[string]any, matchFields string, op string, writeFields string, newValues string, createIfMissing bool, createValues string) map[string]any {
 	locate, sessionID := locateFrom(data, matchFields)
 	if op == "delete" {
 		return deleteSessionRecord(locate, sessionID)
@@ -35,21 +37,29 @@ func SessionSheet(data map[string]any, matchFields string, op string, writeField
 	}
 	// 操作=写入 或 旧画布未存「操作」（空串）：写入与否仍由「写入字段是否留空」决定。
 	res := base.EditSheet(base.SheetOption{
-		Sheet:      "SessionSheet",
-		SheetID:    "sheet.session_activity",
-		Protects:   []string{"sessionID", "hostID", "CreatedAt"},
-		KeyField:   "sessionID",
-		KeyValue:   sessionID,
-		Locate:     locate,
-		WriteField: writeFields,
-		NewValue:   newValues,
-		Mode:       "writeThenRead",
+		Sheet:           "SessionSheet",
+		SheetID:         "sheet.session_activity",
+		Protects:        []string{"sessionID", "hostID", "CreatedAt"},
+		KeyField:        "sessionID",
+		KeyValue:        sessionID,
+		Locate:          locate,
+		WriteField:      writeFields,
+		NewValue:        newValues,
+		Mode:            "writeThenRead",
+		CreateIfMissing: createIfMissing,
+		CreateValues:    createValues,
+		ParentSessionID: jsonField(data, "parentSessionID"),
 	})
 	// 写表是画布自己的决策（不发 wire 帧）：命中且真写了列才上报，console
 	// 才能观察「哪个画布把哪条记录改成了什么」。
-	if written, _ := res["written"].(bool); written {
+	written, _ := res["written"].(bool)
+	if written {
 		base.ReportToDebugConsole("", sessionID, "node_sheet_write",
 			fmt.Sprintf("写入 %s = %s", writeFields, newValues))
+	}
+	if created, _ := res["created"].(bool); created {
+		base.ReportToDebugConsole("", sessionID, "node_sheet_create",
+			fmt.Sprintf("新建记录：sessionID=%s（写入字段 %s）", sessionID, writeFields))
 	}
 	record, _ := res["record"].(map[string]any)
 	if record == nil {
@@ -73,12 +83,13 @@ func SessionSheet(data map[string]any, matchFields string, op string, writeField
 		}
 		return out
 	}
-	// 写入分支：输出统一为「动作执行结果」= 布尔成败 + 会话身份。
+	// 写入分支：输出统一为「动作执行结果」= 布尔成败 + 会话身份 + 是否新建。
 	// 需要拿到写入后的字段值时，画布上再补一个「读取」节点（如入口二 Loop 的
 	// NotFoundStreak、入口三 maxReached 的 ReminderedCount）。
-	written, _ := res["written"].(bool)
+	created, _ := res["created"].(bool)
 	return map[string]any{
 		"success":   written,
+		"created":   created,
 		"sessionID": sessionID,
 		"agent":     sheetRecordAgent(data, record),
 		"hostID":    sheetRecordHost(data, record),

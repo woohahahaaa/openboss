@@ -24,6 +24,8 @@ func runNode(ctx base.NodeContext) (any, error) {
 		return ctx.Packet, nil
 	case "Constant":
 		return Constant(values["value"]), nil
+	case "JSON":
+		return JSONNode(values["value"]), nil
 	case "Condition":
 		return Condition(packetMap(ctx), injectCondValues(values["rules"], condExternal(ctx.Aux, ctx.ID))), nil
 	case "Session Sheet":
@@ -31,7 +33,8 @@ func runNode(ctx base.NodeContext) (any, error) {
 		if values["op"] == "read" && values["outputMode"] == "all" {
 			return sessionSheetQueryAll(auxStr(ctx.Aux, ctx.ID, "filterValues"), values["filterField"], values["filterValues"]), nil
 		}
-		return SessionSheet(packetMap(ctx), values["matchFields"], values["op"], values["writeFields"], values["newValues"]), nil
+		return SessionSheet(packetMap(ctx), values["matchFields"], values["op"], values["writeFields"], values["newValues"],
+			values["createIfMissing"] == "true", auxStr(ctx.Aux, ctx.ID, "createValues")), nil
 	case "Extract":
 		return Extract(packetMap(ctx), values["field"], values["defaultValue"]), nil
 	case "Foreach":

@@ -25,9 +25,9 @@ type flowNode struct {
 			ID   string `json:"id"`
 			Name string `json:"name"`
 		} `json:"node"`
-		Title      string            `json:"title"`
-		Children   []string          `json:"children"`
-		ArrayField string            `json:"arrayField"`
+		Title      string   `json:"title"`
+		Children   []string `json:"children"`
+		ArrayField string   `json:"arrayField"`
 		// BuiltinArray：端口节点专用——foreach 内置的「等待遍历的数组」输入口
 		// （绿色、唯一、不可删）。引擎靠它区分「数组入口」（保持指向容器触发
 		// 逐元素执行）与「常规输入口」（改写成直达成员，当变量/常量用）。
@@ -263,7 +263,7 @@ type TimerSpec struct {
 }
 
 // Timers 列出画布上全部 Timer 节点及其周期，供外部 ticker 按周期驱动
-//（Timer 自计时：引擎本身无定时器，由宿主以 RunTimer 周期调用实现）。
+// （Timer 自计时：引擎本身无定时器，由宿主以 RunTimer 周期调用实现）。
 func (e *Engine) Timers() []TimerSpec {
 	ids := make([]string, 0, len(e.nodes))
 	for id := range e.nodes {
@@ -379,7 +379,8 @@ func (e *Engine) runFrom(start string, event map[string]any) error {
 	}
 	aux := map[string]map[string]any{}
 	rs := newRunState()
-	// 先求值所有 Constant 节点：它们是数据源，不挂在主链上。
+	// 先求值所有数据源节点（Constant / JSON）：它们不挂在主链上，是外接输入口
+	// 的值来源，每次执行前先算好并沿连线送达。
 	ids := make([]string, 0, len(e.nodes))
 	for id := range e.nodes {
 		ids = append(ids, id)
@@ -387,7 +388,7 @@ func (e *Engine) runFrom(start string, event map[string]any) error {
 	sort.Strings(ids)
 	for _, id := range ids {
 		n := e.nodes[id]
-		if n.Data.Node.Name != "Constant" {
+		if n.Data.Node.Name != "Constant" && n.Data.Node.Name != "JSON" {
 			continue
 		}
 		out, err := e.runner(ctxOf(n, nil, aux))
@@ -405,7 +406,7 @@ func (e *Engine) runFrom(start string, event map[string]any) error {
 }
 
 // runState 是一次整链执行的运行期状态：foreach 输出口的聚合收集
-//（容器 id → 输出端口 id → 每轮收集到的值，按到达顺序）。
+// （容器 id → 输出端口 id → 每轮收集到的值，按到达顺序）。
 type runState struct {
 	collected map[string]map[string][]any
 }

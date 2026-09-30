@@ -602,6 +602,9 @@ type ActivePayload struct {
 type AbortEventPayload struct {
 	SessionID string `json:"sessionID"`
 	Directory string `json:"directory,omitempty"`
+	// Agent/HostID are stamped by Center from the reporting connection.
+	Agent  string `json:"-"`
+	HostID string `json:"-"`
 }
 
 // IdleEventPayload is reported when an agent run finishes and waits for input.
@@ -640,6 +643,10 @@ type SessionInfoPayload struct {
 type BossToolPayload struct {
 	SessionID string `json:"sessionID"`
 	Minutes   int    `json:"minutes"`
+	// Agent/HostID are stamped by Center from the reporting connection (not
+	// on the wire) so canvas writes can create a row with a full identity.
+	Agent  string `json:"-"`
+	HostID string `json:"-"`
 }
 
 // BossStopToolPayload is sent when boss_stop custom tool is invoked.
@@ -647,6 +654,8 @@ type BossStopToolPayload struct {
 	SessionID string `json:"sessionID"`
 	Directory string `json:"directory,omitempty"`
 	Worktree  string `json:"worktree,omitempty"`
+	Agent     string `json:"-"`
+	HostID    string `json:"-"`
 }
 
 // BossProgressToolPayload is sent when the boss_progress custom tool is
@@ -658,6 +667,8 @@ type BossProgressToolPayload struct {
 	RemainingSeconds *int64 `json:"remainingSeconds,omitempty"`
 	Directory        string `json:"directory,omitempty"`
 	Worktree         string `json:"worktree,omitempty"`
+	Agent            string `json:"-"`
+	HostID           string `json:"-"`
 }
 
 // OCSession mirrors the relevant subset of an OpenCode session.

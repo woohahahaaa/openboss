@@ -83,6 +83,7 @@ const OUTPUT_LABELS: Record<string, string> = {
     QueryEye: '查询结果',
     'Child Check': '判断结果',
     ChildCheck: '判断结果',
+    JSON: '字段值',
 };
 
 /** @out 出口的显示名覆盖（handle id 不变，仅改显示文字）：Foreach 的两个
@@ -119,6 +120,8 @@ const INPUT_LABELS: Record<string, string> = {
     periodSeconds: '周期秒',
     remindSource: '提醒来源',
     remindText: '提醒文案',
+    createIfMissing: '无记录则新建',
+    createValues: '新建字段',
 };
 
 /** 输入类型 → 中文显示（map[string]any=JSON / string=文本 / int=整数，其余原样）。
@@ -270,11 +273,16 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     const node = data.node;
     // 废弃节点（对应函数已删除）：data.deprecated 由画布按最新扫描结果维护。
     const deprecated = Boolean((data as { deprecated?: boolean }).deprecated);
+    const isSheetNode = node.name === 'Session Sheet';
+    // Session Sheet 的「无记录则新建」开关：关着时不出「新建字段」输入口。
+    const sheetCreateOn = (data.values?.['createIfMissing'] ?? 'false') === 'true';
     const isInput = (p: ParamInfo): boolean =>
         p.role === 'in' || (p.role !== 'config' && !p.hasDefault);
     const isConfig = (p: ParamInfo): boolean =>
         p.role === 'config' || (p.role !== 'in' && p.hasDefault);
-    const inputs = (node.params ?? []).filter(isInput);
+    const inputs = (node.params ?? []).filter(
+        (p) => isInput(p) && !(isSheetNode && p.name === 'createValues' && !sheetCreateOn),
+    );
     const configs = (node.params ?? []).filter(isConfig);
     // 条件判断：规则区自己渲染（规则方块 = 规则名 + 条件行 + 出口），配置区
     // 不再出现「规则」这一行。
@@ -305,7 +313,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     };
     // Session Sheet：显式 读取/写入/删除 模式。旧数据无「操作」键时按
     // 「写入字段是否为空」推断（删除模式必须显式选中）。
-    const isSheet = node.name === 'Session Sheet';
+    const isSheet = isSheetNode;
     const sheetOp = (data.values?.['op'] ?? '').trim();
     const sheetMode: 'read' | 'write' | 'delete' | null =
         isSheet
@@ -774,6 +782,40 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         )}
                     </section>
                 )}
+                {isSheet && sheetMode === 'write' && (
+                    <section className="border-y border-border bg-muted/40 px-3 py-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                            <span
+                                className="text-[11px] text-muted-foreground"
+                                title="定位不到记录时，按 sessionID / agentType / hostID 新建一条；写入字段与左侧「新建字段」输入口给的字段一起写入，留空的新值不写"
+                            >
+                                无记录则新建
+                            </span>
+                            <button
+                                type="button"
+                                role="switch"
+                                aria-checked={sheetCreateOn}
+                                onClick={() => data.onConfigChange('createIfMissing', String(!sheetCreateOn))}
+                                className={cn(
+                                    'relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors nodrag',
+                                    sheetCreateOn ? 'bg-primary' : 'bg-input',
+                                )}
+                            >
+                                <span
+                                    className={cn(
+                                        'inline-block size-3 rounded-full bg-background shadow transition-transform',
+                                        sheetCreateOn ? 'translate-x-3.5' : 'translate-x-0.5',
+                                    )}
+                                />
+                            </button>
+                        </div>
+                        <div className="pt-1 text-[10px] text-muted-foreground/60">
+                            {sheetCreateOn
+                                ? '新建时的额外字段：从左侧「新建字段」输入口连一个 JSON 节点给出。'
+                                : '定位不到记录时跳过本次写入。'}
+                        </div>
+                    </section>
+                )}
                 {isRemind && (
                     <section className="border-y border-border bg-muted/40 py-1.5">
                         <div className="flex items-center px-3">
@@ -841,11 +883,21 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                     {INPUT_LABELS[p.name] ?? p.name}
                                 </span>
                                 <div className="min-w-0 flex-1">
-                                    <ConfigControl
-                                        param={p}
-                                        value={data.values[p.name]}
-                                        onChange={(v) => data.onConfigChange(p.name, v)}
-                                    />
+                                    {node.name === 'JSON' && p.name === 'value' ? (
+                                        <textarea
+                                            rows={3}
+                                            value={data.values[p.name] ?? p.defaultText ?? ''}
+                                            placeholder='{"State":"working"}'
+                                            onChange={(e) => data.onConfigChange(p.name, e.target.value)}
+                                            className="block w-full resize-y rounded-md border border-input bg-transparent px-2 py-1 font-mono text-[10px] leading-snug outline-none nodrag nowheel"
+                                        />
+                                    ) : (
+                                        <ConfigControl
+                                            param={p}
+                                            value={data.values[p.name]}
+                                            onChange={(v) => data.onConfigChange(p.name, v)}
+                                        />
+                                    )}
                                 </div>
                             </div>
                         ))}

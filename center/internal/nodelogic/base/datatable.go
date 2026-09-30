@@ -10,6 +10,8 @@
 package base
 
 import (
+	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,6 +58,13 @@ type SheetOption struct {
 	// 由常量节点给出），仍为空则跳过该字段不写。
 	ConstantValue string // 连入的常量节点值
 	Mode          string // readOnly / writeThenRead（默认"writeThenRead"）
+	// CreateIfMissing：定位不到记录时新建一条。身份取 Locate 的
+	// sessionID/agentID/hostID；ParentSessionID 非空时按直接父挂链；
+	// CreateValues 是新建时额外写入的字段（JSON 对象，列名 → 值）。
+	// 只建不改：WriteField 留空时，命中的已有记录一个字段都不动。
+	CreateIfMissing bool
+	CreateValues    string
+	ParentSessionID string
 }
 
 // fieldSetters maps the query/write field names (same keys the canvas
@@ -366,7 +375,11 @@ func anyToStr(v any) string {
 // EditSheet is 编辑数据表：the real "locate → write (optional) → read back"
 // flow against the Session Sheet. Macros now/+1 are resolved on
 // write; a missing record still yields an empty snapshot (reads do not
-// create nodes — activity creation is the trigger nodes' job).
+// create nodes — activity creation is the trigger nodes' job). With
+// CreateIfMissing the write may materialize the row itself: the three
+// identity keys come from the locate conditions, the optional direct parent
+// is attached, CreateValues fills the extra columns, and the normal write
+// then proceeds on the new row.
 func EditSheet(o SheetOption) map[string]any {
 	mode := o.Mode
 	if mode == "" {
@@ -384,6 +397,18 @@ func EditSheet(o SheetOption) map[string]any {
 			n, _ = sh.FindWhere(o.Locate["hostID"], o.Locate["agentID"], o.Locate["sessionID"])
 		} else if o.KeyValue != "" {
 			n, _ = sh.Find(o.KeyValue)
+		}
+	}
+	created := false
+	if n == nil && o.CreateIfMissing && sh != nil && key != "" {
+		var ancestors []string
+		if p := strings.TrimSpace(o.ParentSessionID); p != "" && p != key {
+			ancestors = []string{p}
+		}
+		n = sh.EnsureNodeForHost(o.Locate["agentID"], o.Locate["hostID"], key, ancestors)
+		if n != nil {
+			created = true
+			applyCreateValues(n, o.CreateValues)
 		}
 	}
 	// Locate→write (macros resolved)→read-back as the possibly updated node.
@@ -439,6 +464,40 @@ func EditSheet(o SheetOption) map[string]any {
 		"writtenFields":   o.WriteField,
 		"newValue":        o.NewValue,
 		"written":         written,
+		"created":         created,
 		"record":          record,
+	}
+}
+
+// applyCreateValues applies the JSON field map of a create-if-missing write
+// (column → value; "now" resolves to the current unix seconds). Unknown
+// columns are reported to the debug console and skipped, so a typo cannot
+// silently write nothing.
+func applyCreateValues(n *sheet.Node, raw string) {
+	raw = strings.TrimSpace(raw)
+	if n == nil || raw == "" {
+		return
+	}
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+		ReportToDebugConsole("", n.SessionID, "node_sheet_create",
+			fmt.Sprintf("新建字段 JSON 解析失败：%v", err))
+		return
+	}
+	for name, val := range fields {
+		setter, ok := fieldSetters[name]
+		if !ok {
+			ReportToDebugConsole("", n.SessionID, "node_sheet_create",
+				fmt.Sprintf("新建字段 %s 不是可写列，已忽略", name))
+			continue
+		}
+		v := strings.TrimSpace(anyToStr(val))
+		if v == "now" {
+			v = strconv.FormatInt(time.Now().Unix(), 10)
+		}
+		if v == "" {
+			continue
+		}
+		setter(n, v)
 	}
 }
