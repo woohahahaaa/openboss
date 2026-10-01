@@ -427,10 +427,28 @@ func (s *Sheet) All() []*Node {
 // subsession_working parent with no live direct child reverts to working.
 // {deleted, archived, error} are terminal and never rescued. Frozen still
 // cascades through descendants. Called by the poller at the start of every
-// poll cycle.
+// poll cycle without a canvas evaluator; RecomputeFrozenAttrs is the
+// state-neutral variant used once the canvas owns state decisions.
 func (s *Sheet) RecomputeFrozen() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.recomputeFrozenLocked(true)
+}
+
+// RecomputeFrozenAttrs recomputes the derived Frozen flags exactly like
+// RecomputeFrozen but never rewrites Node.State. Use it when the canvas node
+// flow owns state decisions: the built-in promotion/demotion would otherwise
+// fight the canvas (and leave StateColor stale).
+func (s *Sheet) RecomputeFrozenAttrs() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.recomputeFrozenLocked(false)
+}
+
+// recomputeFrozenLocked is the shared walk behind RecomputeFrozen and
+// RecomputeFrozenAttrs. updateState additionally runs the built-in
+// subsession_working promotion/demotion.
+func (s *Sheet) recomputeFrozenLocked(updateState bool) {
 	var walk func(n *Node) bool
 	walk = func(n *Node) bool {
 		if n == nil {
@@ -446,6 +464,9 @@ func (s *Sheet) RecomputeFrozen() {
 			}
 		}
 		n.Frozen = frozen
+		if !updateState {
+			return frozen
+		}
 
 		switch {
 		case hasLiveDirectChild(n):

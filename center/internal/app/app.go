@@ -322,7 +322,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	if err := sh.LoadInto(sheetPath); err != nil {
 		logf("sheet restore: %v (starting empty)", err)
 	} else {
-		sh.RecomputeFrozen()
+		// Canvas takeover: the drawn flow owns State (and StateColor) once the
+		// poller is wired, so the restore only recomputes the derived Frozen
+		// flags instead of running the built-in promotion/demotion.
+		sh.RecomputeFrozenAttrs()
 		logf("sheet restored from %s (%d sessions)", sheetPath, sh.Len())
 	}
 	bootedAtMs := time.Now().UnixMilli()

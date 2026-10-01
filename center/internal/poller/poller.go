@@ -75,6 +75,10 @@ type SheetAPI interface {
 	// working child as Frozen. The poller runs this once per cycle before
 	// advancing lastActivityAgo so frozen parents are skipped.
 	RecomputeFrozen()
+	// RecomputeFrozenAttrs is RecomputeFrozen without the built-in State
+	// promotion/demotion: the poller uses it once a canvas evaluator owns
+	// state decisions.
+	RecomputeFrozenAttrs()
 	// UpdateProject stores the agent-reported project/workspace identity.
 	UpdateProject(id, project string)
 	// UpdateSessionName refreshes the displayed session name from a poll
@@ -456,7 +460,15 @@ func (p *Poller) pollOnce(ctx context.Context) {
 	}
 
 	beforeStates := statesByID(p.sheet.Snapshot())
-	p.sheet.RecomputeFrozen()
+	if p.canvasEval != nil {
+		// Canvas takeover: the drawn flow owns State (and StateColor), so the
+		// built-in path must only recompute the derived Frozen flags, never
+		// promote/demote State behind the canvas' back. Legacy (no evaluator)
+		// keeps the full built-in reconciliation.
+		p.sheet.RecomputeFrozenAttrs()
+	} else {
+		p.sheet.RecomputeFrozen()
+	}
 	snapshot := p.sheet.Snapshot()
 	p.recordSubsessionTransitions(beforeStates, snapshot)
 	if len(snapshot) == 0 {

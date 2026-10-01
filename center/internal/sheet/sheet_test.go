@@ -1415,6 +1415,97 @@ func TestRecomputeFrozenDemotesSubsessionWorkingWithNoLiveChild(t *testing.T) {
 	}
 }
 
+// TestRecomputeFrozenRescuesRemindFailedParentWithWorkingChild mirrors the
+// stopped/sick rescue for the remind-failed substate: a parent whose reminder
+// sends failed while a child is still working is still promoted.
+func TestRecomputeFrozenRescuesRemindFailedParentWithWorkingChild(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("parent", nil, 1000)
+	s.UpsertActive("child", []string{"parent"}, 1001)
+
+	s.MarkRemindFailed("parent", 1100)
+	parent, _ := s.Find("parent")
+	if parent.State != StateRemindFailed {
+		t.Fatalf("precondition: parent state = %q, want %q", parent.State, StateRemindFailed)
+	}
+
+	s.RecomputeFrozen()
+
+	parent, _ = s.Find("parent")
+	if parent.State != StateSubsessionWorking {
+		t.Fatalf("parent state = %q, want %q (rescued by live child)",
+			parent.State, StateSubsessionWorking)
+	}
+}
+
+// TestRecomputeFrozenKeepsParentWhileAnyDirectChildLives covers multiple
+// direct children: one stopped child must not revert the promotion while a
+// sibling is still live; only when the last live child stops does the parent
+// fall back to working.
+func TestRecomputeFrozenKeepsParentWhileAnyDirectChildLives(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("parent", nil, 1000)
+	s.UpsertActive("stoppedChild", []string{"parent"}, 1001)
+	s.UpsertActive("liveChild", []string{"parent"}, 1002)
+
+	s.Stop("stoppedChild", 1100)
+	s.RecomputeFrozen()
+	parent, _ := s.Find("parent")
+	if parent.State != StateSubsessionWorking {
+		t.Fatalf("parent state = %q, want %q while one child still lives",
+			parent.State, StateSubsessionWorking)
+	}
+	if !parent.Frozen {
+		t.Fatal("parent with a live direct child must be frozen")
+	}
+
+	s.Stop("liveChild", 1200)
+	s.RecomputeFrozen()
+	parent, _ = s.Find("parent")
+	if parent.State != StateWorking {
+		t.Fatalf("parent state = %q, want %q after the last live child stopped",
+			parent.State, StateWorking)
+	}
+	if parent.Frozen {
+		t.Fatal("parent with no live direct child must not be frozen")
+	}
+}
+
+// TestRecomputeFrozenAttrsLeavesStateToCanvas asserts the canvas-takeover
+// variant: Frozen is recomputed exactly like RecomputeFrozen, but State is
+// never promoted nor demoted — the canvas node flow owns that decision.
+func TestRecomputeFrozenAttrsLeavesStateToCanvas(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("parent", nil, 1000)
+	s.UpsertActive("child", []string{"parent"}, 1001)
+
+	// Promotion must not happen: a working parent with a live child keeps its
+	// canvas-decided state while still being marked Frozen.
+	s.RecomputeFrozenAttrs()
+	parent, _ := s.Find("parent")
+	if parent.State != StateWorking {
+		t.Fatalf("attrs-only promoted parent state to %q, want %q",
+			parent.State, StateWorking)
+	}
+	if !parent.Frozen {
+		t.Fatal("attrs-only must still mark a parent with a live child Frozen")
+	}
+
+	// Demotion must not happen either: a subsession_working parent whose child
+	// stopped keeps the canvas-decided state.
+	s.Stop("child", 1100)
+	parent.State = StateSubsessionWorking
+	s.RecomputeFrozenAttrs()
+	parent, _ = s.Find("parent")
+	if parent.State != StateSubsessionWorking {
+		t.Fatalf("attrs-only demoted parent state to %q, want %q",
+			parent.State, StateSubsessionWorking)
+	}
+	if parent.Frozen {
+		t.Fatal("attrs-only must clear Frozen once no live child remains")
+	}
+}
+
 // TestSetHierarchyAttachesParentAndArbitratesByUpdatedAt covers the upward
 // hierarchy input: it attaches the child, records UpdatedAt, ignores a stale
 // claim and lets a newer one win.

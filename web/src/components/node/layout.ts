@@ -11,10 +11,10 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 47;
+export const LAYOUT_VERSION = 48;
 
 // ---------------------------------------------------------------------------
-// 预置节点图 = 当前部署画布的快照（60 节点/62 连线/3 编组/2 容器，layoutV 47）：
+// 预置节点图 = 当前部署画布的快照（71 节点/73 连线/3 编组/2 容器，layoutV 48）：
 // 由 web/scripts/gen-default-graph.py 从画布导出，改画布后重新生成即可同步默认图。
 // ---------------------------------------------------------------------------
 
@@ -29,6 +29,7 @@ export interface DefaultInstance {
 }
 
 
+/** 每个实例的初始配置：key = name#序号（与 DEFAULT_NODES 出现顺序一致）。 */
 /** 每个实例的初始配置：key = name#序号（与 DEFAULT_NODES 出现顺序一致）。 */
 /** 每个实例的初始配置：key = name#序号（与 DEFAULT_NODES 出现顺序一致）。 */
 export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
@@ -47,6 +48,10 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Condition#12": { "rules": "[{\"name\":\"progressFull\",\"match\":\"all\",\"conds\":[{\"field\":\"isRoot\",\"op\":\"=\",\"value\":\"true\"},{\"field\":\"State\",\"op\":\"=\",\"value\":\"working;subsession_working\"},{\"field\":\"ProgressPercent\",\"op\":\">=\",\"value\":\"100\"}]},{\"name\":\"intervalDue\",\"match\":\"all\",\"conds\":[{\"field\":\"isRoot\",\"op\":\"=\",\"value\":\"true\"},{\"field\":\"State\",\"op\":\"=\",\"value\":\"working;subsession_working\"},{\"field\":\"sinceProgressAnchorSec\",\"op\":\">=\",\"value\":\"600\"}]}]" },
     "Condition#13": { "rules": "[{\"name\":\"success\",\"match\":\"all\",\"conds\":[{\"field\":\"success\",\"op\":\"=\",\"value\":\"true\"}]}]" },
     "Condition#14": { "rules": "[{\"name\":\"quietUnset\",\"match\":\"all\",\"conds\":[{\"field\":\"QuietSeconds\",\"op\":\"=\",\"value\":\"0\"}]}]" },
+    "Condition#15": { "rules": "[{\"name\": \"childDrivenPromote\", \"match\": \"all\", \"conds\": [{\"field\": \"State\", \"op\": \"=\", \"value\": \"working;subsession_working\"}, {\"field\": \"parentSessionID\", \"op\": \"notEmpty\", \"value\": \"\"}]}, {\"name\": \"childDrivenRelease\", \"match\": \"all\", \"conds\": [{\"field\": \"State\", \"op\": \"=\", \"value\": \"stopped;sick;remind_failed;error;deleted;archived\"}, {\"field\": \"parentSessionID\", \"op\": \"notEmpty\", \"value\": \"\"}]}]" },
+    "Condition#16": { "rules": "[{\"name\": \"parentPromotable\", \"match\": \"all\", \"conds\": [{\"field\": \"State\", \"op\": \"=\", \"value\": \"working;subsession_working;stopped;sick;remind_failed\"}]}]" },
+    "Condition#17": { "rules": "[{\"name\": \"lastChildLeft\", \"match\": \"all\", \"conds\": [{\"field\": \"State\", \"op\": \"=\", \"value\": \"subsession_working\"}, {\"field\": \"count\", \"op\": \"=\", \"value\": \"0\"}]}]" },
+    "Condition#18": { "rules": "[{\"name\": \"noActiveChild\", \"match\": \"all\", \"conds\": [{\"field\": \"count\", \"op\": \"=\", \"value\": \"0\"}]}]" },
     "Session Sheet": { "matchFields": "sessionID;agent;host", "newValues": "", "op": "read", "writeFields": "" },
     "Session Sheet#1": { "matchFields": "sessionID;agent;host", "newValues": "", "op": "read", "writeFields": "" },
     "Session Sheet#2": { "matchFields": "sessionID;agent;host", "newValues": "working;now;0;#4cc157", "op": "write", "writeFields": "State;LastValidAt;ReminderedCount;StateColor", "createIfMissing": "true" },
@@ -73,9 +78,16 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Session Sheet#23": { "op": "read", "matchFields": "sessionID", "writeFields": "", "newValues": "" },
     "Session Sheet#24": { "matchFields": "sessionID", "newValues": "300", "op": "write", "writeFields": "QuietSeconds" },
     "Session Sheet#25": { "op": "write", "matchFields": "sessionID", "writeFields": "", "newValues": "", "createIfMissing": "true" },
+    "Session Sheet#26": { "op": "read", "matchFields": "parentSessionID", "writeFields": "", "newValues": "" },
+    "Session Sheet#27": { "op": "write", "matchFields": "sessionID", "writeFields": "State;StateColor", "newValues": "subsession_working;#4cc157" },
+    "Session Sheet#28": { "op": "read", "matchFields": "parentSessionID", "writeFields": "", "newValues": "" },
+    "Session Sheet#29": { "op": "write", "matchFields": "sessionID", "writeFields": "State;StateColor", "newValues": "working;#4cc157" },
     "Child Check": { "field": "State" },
+    "Child Check#1": { "field": "State" },
+    "Child Check#2": { "field": "State" },
     "Constant": { "value": "working;subsession_working" },
     "Constant#1": { "value": "working;subsession_working;stopped;error;sick;remind_failed;deleted;archived" },
+    "Constant#2": { "value": "working;subsession_working" },
     "Timer": { "periodSeconds": "30" },
     "Timer#1": { "periodSeconds": "1" },
     "Query Eye": { "sessionFields": "sessionID;agent;host" },
@@ -90,6 +102,7 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "JSON": { "value": "{\"State\":\"working\"}" },
 };
 
+/** 预置节点（顺序即 #n）；name#0 无后缀，同名可多次出现（克隆实例）。 */
 /** 预置节点（顺序即 #n）；name#0 无后缀，同名可多次出现（克隆实例）。 */
 /** 预置节点（顺序即 #n）；name#0 无后缀，同名可多次出现（克隆实例）。 */
 export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
@@ -109,6 +122,10 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Condition", x: 268, y: 618.125 },
     { name: "Condition", x: 1028, y: 606.875 },
     { name: "Condition", x: 268, y: 1014.125 },
+    { name: "Condition", x: 1000, y: 700 },
+    { name: "Condition", x: 1640, y: 560 },
+    { name: "Condition", x: 1960, y: 900 },
+    { name: "Condition", x: 1320, y: 1440 },
     { name: "Boss Quiet", x: 1160, y: 120 },
     { name: "Boss Progress", x: 1160, y: 360 },
     { name: "Session Sheet", x: 780, y: 720 },
@@ -137,9 +154,16 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Session Sheet", x: 2168, y: 559.5 },
     { name: "Session Sheet", x: 648, y: 1719.45 },
     { name: "Session Sheet", x: 780, y: 240 },
+    { name: "Session Sheet", x: 1320, y: 560 },
+    { name: "Session Sheet", x: 1960, y: 560 },
+    { name: "Session Sheet", x: 1320, y: 900 },
+    { name: "Session Sheet", x: 2280, y: 900 },
     { name: "Child Check", x: 2300, y: 315 },
+    { name: "Child Check", x: 1640, y: 900 },
+    { name: "Child Check", x: 1000, y: 1180 },
     { name: "Constant", x: 1920, y: 545 },
     { name: "Constant", x: -258, y: 292.79999999999995 },
+    { name: "Constant", x: 1320, y: 1180 },
     { name: "Timer", x: -258, y: 527.8 },
     { name: "Timer", x: -100, y: 805.25 },
     { name: "Query Eye", x: 502, y: 355.29999999999995 },
@@ -157,6 +181,7 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
 
 /** 预置可执行容器（foreach）：像编组一样的盒子，成员在内部逐条执行。 */
 /** 预置可执行容器（foreach）：像编组一样的盒子，成员在内部逐条执行。 */
+/** 预置可执行容器（foreach）：像编组一样的盒子，成员在内部逐条执行。 */
 export const DEFAULT_CONTAINERS: Array<{
     key: string;
     title: string;
@@ -171,7 +196,7 @@ export const DEFAULT_CONTAINERS: Array<{
         title: "Foreach 逐条处理",
         arrayField: "",
         parentGroup: "group-default-2",
-        members: ["Extract", "Condition#8", "Session Sheet#16", "Condition#9", "Condition#14", "Session Sheet#24", "Send Reminder", "Condition#10", "Session Sheet#17", "Condition#11", "Session Sheet#18", "Condition#12", "Session Sheet#19", "Send Reminder#1", "Condition#13", "Session Sheet#20", "Session Sheet#23", "Loop#1", "Delay#1"],
+        members: ["Extract", "Condition#8", "Session Sheet#16", "Condition#9", "Condition#14", "Session Sheet#24", "Send Reminder", "Condition#10", "Session Sheet#17", "Condition#11", "Session Sheet#18", "Condition#12", "Session Sheet#19", "Send Reminder#1", "Condition#13", "Session Sheet#20", "Session Sheet#23", "Loop#1", "Delay#1", "Condition#15", "Session Sheet#26", "Condition#16", "Session Sheet#27", "Session Sheet#28", "Constant#2", "Child Check#1", "Condition#17", "Session Sheet#29", "Child Check#2", "Condition#18"],
         x: 660, y: 543,
     },
     {
@@ -183,6 +208,7 @@ export const DEFAULT_CONTAINERS: Array<{
         x: 882, y: 392.8,
     },
 ];
+/** 预置连线：sourceHandle=out 走 result；分路走 out:<名>；name#n 指第 n 实例，容器用 容器#N。 */
 /** 预置连线：sourceHandle=out 走 result；分路走 out:<名>；name#n 指第 n 实例，容器用 容器#N。 */
 /** 预置连线：sourceHandle=out 走 result；分路走 out:<名>；name#n 指第 n 实例，容器用 容器#N。 */
 export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sourceHandle?: string }> = [
@@ -232,7 +258,6 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: "Condition#10", to: "Session Sheet#17", param: "data", sourceHandle: "out:success" },
     { from: "Session Sheet#17", to: "Session Sheet#23", param: "data" },
     { from: "Condition#11", to: "Session Sheet#18", param: "data", sourceHandle: "out:maxReached" },
-    { from: "Condition#12", to: "Session Sheet#19", param: "data", sourceHandle: "out:progressFull" },
     { from: "Condition#12", to: "Send Reminder#1", param: "data", sourceHandle: "out:intervalDue" },
     { from: "Send Reminder#1", to: "Condition#13", param: "data" },
     { from: "Condition#13", to: "Session Sheet#20", param: "data", sourceHandle: "out:success" },
@@ -248,9 +273,22 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: "Session Sheet#25", to: "Boss Quiet", param: "data" },
     { from: "Session Sheet#25", to: "Boss Progress", param: "data" },
     { from: "JSON", to: "Session Sheet#25", param: "createValues" },
+    { from: "Condition#15", to: "Session Sheet#26", param: "data", sourceHandle: "out:childDrivenPromote" },
+    { from: "Session Sheet#26", to: "Condition#16", param: "data" },
+    { from: "Condition#16", to: "Session Sheet#27", param: "data", sourceHandle: "out:parentPromotable" },
+    { from: "Condition#15", to: "Session Sheet#28", param: "data", sourceHandle: "out:childDrivenRelease" },
+    { from: "Session Sheet#28", to: "Child Check#1", param: "data" },
+    { from: "Constant#2", to: "Child Check#1", param: "states" },
+    { from: "Child Check#1", to: "Condition#17", param: "data" },
+    { from: "Condition#17", to: "Session Sheet#29", param: "data", sourceHandle: "out:lastChildLeft" },
+    { from: "Constant#2", to: "Child Check#2", param: "states" },
+    { from: "Condition#12", to: "Child Check#2", param: "data", sourceHandle: "out:progressFull" },
+    { from: "Child Check#2", to: "Condition#18", param: "data" },
+    { from: "Condition#18", to: "Session Sheet#19", param: "data", sourceHandle: "out:noActiveChild" },
 ];
 
 /** 预置编组：跨组边自动改接组端口。 */
+/** 预置编组：members 里可用 容器#N 引用容器。 */
 /** 预置编组：members 里可用 容器#N 引用容器。 */
 /** 预置编组：members 里可用 容器#N 引用容器。 */
 export const DEFAULT_GROUPS: Array<{ title: string; members: string[] }> = [

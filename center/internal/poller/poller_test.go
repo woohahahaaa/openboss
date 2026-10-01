@@ -89,6 +89,72 @@ func TestPollOnceFrozenParentClockStopped(t *testing.T) {
 	}
 }
 
+// TestPollOnceCanvasTakeoverDoesNotPromoteParentState asserts that with a
+// canvas evaluator installed the poller only recomputes Frozen: the parent's
+// State stays exactly as the canvas wrote it, so the built-in promotion cannot
+// fight the drawn flow (and leave StateColor stale).
+func TestPollOnceCanvasTakeoverDoesNotPromoteParentState(t *testing.T) {
+	const fixedNow int64 = 1_000_000
+	s := sheet.New(5, nil)
+	s.SetNowFn(func() int64 { return fixedNow })
+	s.UpsertActive("parent", nil, fixedNow)
+	s.UpsertActive("child", []string{"parent"}, fixedNow+10)
+
+	enq := &fakeEnqueuer{}
+	p := &Poller{
+		sheet:     s,
+		eye:       &fakeEye{connected: true},
+		enqueuer:  enq,
+		overrides: nil,
+		nowSec:    func() int64 { return fixedNow },
+		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5},
+		logf:      func(string, ...interface{}) {},
+	}
+	p.SetCanvasEvaluator(func(string) error { return nil })
+
+	p.pollOnce(context.Background())
+
+	parent, _ := s.Find("parent")
+	if parent.State != sheet.StateWorking {
+		t.Fatalf("canvas takeover must leave parent state to the canvas, got %q", parent.State)
+	}
+	if !parent.Frozen {
+		t.Fatal("canvas takeover must still recompute Frozen for the parent")
+	}
+}
+
+// TestPollOnceLegacyPromotesParentState pins the no-canvas branch: without an
+// evaluator the built-in reconciliation still promotes a parent with a live
+// direct child to subsession_working.
+func TestPollOnceLegacyPromotesParentState(t *testing.T) {
+	const fixedNow int64 = 1_000_000
+	s := sheet.New(5, nil)
+	s.SetNowFn(func() int64 { return fixedNow })
+	s.UpsertActive("parent", nil, fixedNow)
+	s.UpsertActive("child", []string{"parent"}, fixedNow+10)
+
+	enq := &fakeEnqueuer{}
+	p := &Poller{
+		sheet:     s,
+		eye:       &fakeEye{connected: true},
+		enqueuer:  enq,
+		overrides: nil,
+		nowSec:    func() int64 { return fixedNow },
+		cfg:       PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5},
+		logf:      func(string, ...interface{}) {},
+	}
+
+	p.pollOnce(context.Background())
+
+	parent, _ := s.Find("parent")
+	if parent.State != sheet.StateSubsessionWorking {
+		t.Fatalf("legacy poller parent state = %q, want %q", parent.State, sheet.StateSubsessionWorking)
+	}
+	if !parent.Frozen {
+		t.Fatal("legacy poller must mark the parent with a live child Frozen")
+	}
+}
+
 func TestPollerRecordsSubsessionLifecycle_when_working_children_finish(t *testing.T) {
 	// Given
 	s := sheet.New(5, nil)
