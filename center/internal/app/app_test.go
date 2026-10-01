@@ -376,40 +376,31 @@ func TestObserveActiveDoesNotCreateRows(t *testing.T) {
 	}
 }
 
-// TestObserveActiveRefreshesHierarchyOnExistingRow 只认直接父：统一字段
-// parentSessionID 优先，旧字段 parentID / ancestors 兼容（链取最后一个）；
-// 记录不存在时不做任何事（建行由画布节点负责）。
-func TestObserveActiveRefreshesHierarchyOnExistingRow(t *testing.T) {
-	cases := []struct {
-		name string
-		p    protocol.ActivePayload
-		want string
-	}{
-		{"unified field", protocol.ActivePayload{SessionID: "C", ParentSessionID: "P"}, "P"},
-		{"legacy parentID", protocol.ActivePayload{SessionID: "C", ParentID: "P"}, "P"},
-		{"legacy chain", protocol.ActivePayload{SessionID: "C", Ancestors: []string{"R", "P"}}, "P"},
-		{"unified wins", protocol.ActivePayload{SessionID: "C", ParentSessionID: "P2", Ancestors: []string{"R", "P"}}, "P2"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			sh, _, _ := newTestSheet(t)
-			sh.UpsertActive("C", nil, 1000)
-			observeActive(tc.p, "opencode", sh, NewEventLog(), nil, "host-a")
+// TestObserveActiveDoesNotRefreshFacts 层级 / 名称 / 模型不再由观察者写表：
+// 事件包携带 parentSessionID / sessionName / model，画布节点链负责写回
+// （节点侧由 base 的字段 setter + Data 引用测试覆盖）。
+func TestObserveActiveDoesNotRefreshFacts(t *testing.T) {
+	sh, _, _ := newTestSheet(t)
+	sh.EnsureNodeForHost("opencode", "h1", "C", nil)
+	sh.UpdateSessionName("C", "旧标题")
+	sh.UpdateSessionModel("C", "旧模型")
 
-			child, ok := sh.Find("C")
-			if !ok {
-				t.Fatal("child row missing")
-			}
-			if child.Parent == nil || child.Parent.SessionID != tc.want {
-				t.Fatalf("child parent = %+v, want %s", child.Parent, tc.want)
-			}
-			if child.ParentSessionID != tc.want {
-				t.Fatalf("ParentSessionID = %q, want %q", child.ParentSessionID, tc.want)
-			}
-			if _, ok := sh.Find(tc.want); !ok {
-				t.Fatalf("parent placeholder %s not materialized", tc.want)
-			}
-		})
+	observeActive(protocol.ActivePayload{
+		SessionID:       "C",
+		ParentSessionID: "P",
+		SessionName:     "新标题",
+		Model:           "新模型",
+	}, "opencode", sh, NewEventLog(), nil, "host-a")
+
+	child, ok := sh.Find("C")
+	if !ok {
+		t.Fatal("child row missing")
+	}
+	if child.Parent != nil || child.ParentSessionID != "" {
+		t.Fatalf("observer must not write hierarchy: parent=%+v parentSessionID=%q", child.Parent, child.ParentSessionID)
+	}
+	if child.SessionName != "旧标题" || child.Model != "旧模型" {
+		t.Fatalf("observer must not write facts: name=%q model=%q", child.SessionName, child.Model)
 	}
 }
 

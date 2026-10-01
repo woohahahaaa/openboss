@@ -152,12 +152,29 @@ func (g *nodeEngineGateway) entry3Active() bool {
 	return g.hasTimer("1")
 }
 
-// exec runs fn against the (lazily rebuilt, generation-checked) engine.
+// exec runs fn against the (lazily rebuilt, generation-checked) engine with the
+// global monitoring gate honored.
 func (g *nodeEngineGateway) exec(fn func(*base.Engine) error) (bool, error) {
+	return g.execGate(fn, true)
+}
+
+// runUser executes a chain a human explicitly asked for (UI buttons such as
+// Boss Stop): same as run, but the global monitoring gate is bypassed — 手动
+// 操作在监控关闭时也要生效。
+func (g *nodeEngineGateway) runUser(event map[string]any) (bool, error) {
+	handled, err := g.execGate(func(eng *base.Engine) error { return eng.Run(event) }, false)
+	if err != nil {
+		g.reportError("手动操作链执行失败：%v", err)
+	}
+	return handled, err
+}
+
+// execGate is the shared body: honorGate=false skips the monitoring gate.
+func (g *nodeEngineGateway) execGate(fn func(*base.Engine) error, honorGate bool) (bool, error) {
 	g.mu.Lock()
 	enabled := g.enabled
 	g.mu.Unlock()
-	if enabled != nil && !enabled() {
+	if honorGate && enabled != nil && !enabled() {
 		// 全局监控关闭：整个节点系统停机。handled=true 表示「由系统策略
 		// 处理」，调用方不会误报「画布未保存 flow」。
 		return true, nil

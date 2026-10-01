@@ -54,6 +54,10 @@ type SheetOption struct {
 	// 非空时优先于 KeyField/KeyValue，条件间 AND；值为空串的键 = 通配。
 	WriteField string // 要改写的字段名；为空 = 只读查询
 	NewValue   string // 改写后的新值
+	// Data 是上游数据包：NewValue 里 {字段} 形式的引用从这里取值（支持点
+	// 路径，如 {item.title}）。引用在按分号拆列之后逐个解析，所以取到的值
+	// 里含分号也不会串列。字段缺失 = 空串 → 该列跳过不写。
+	Data map[string]any
 	// ConstantValue 是该节点连入的常量值：新值某项留空时用它（如静默阈值
 	// 由常量节点给出），仍为空则跳过该字段不写。
 	ConstantValue string // 连入的常量节点值
@@ -74,16 +78,35 @@ type SheetOption struct {
 // config uses) onto the real sheet.Node fields. Values are plain strings
 // from the canvas; last value survives the "+1" delta and the "now" macro.
 var fieldSetters = map[string]func(n *sheet.Node, v string) bool{
-	"State":              strPtrSetter(func(n *sheet.Node) *string { return &n.State }),
-	"StateColor":         hexColorSetter(func(n *sheet.Node) *string { return &n.StateColor }),
-	"LastValidAt":        i64Setter(func(n *sheet.Node) *int64 { return &n.LastValidAt }),
-	"EndAt":              i64Setter(func(n *sheet.Node) *int64 { return &n.EndAt }),
-	"ReminderedCount":    intSetter(func(n *sheet.Node) *int { return &n.ReminderedCount }),
-	"LastRemindedAt":     i64Setter(func(n *sheet.Node) *int64 { return &n.LastRemindedAt }),
-	"NotFoundStreak":     intSetter(func(n *sheet.Node) *int { return &n.NotFoundStreak }),
-	"NotFoundStreakAt":   i64Setter(func(n *sheet.Node) *int64 { return &n.NotFoundStreakAt }),
-	"QuietSeconds":       intSetter(func(n *sheet.Node) *int { return &n.QuietSeconds }),
-	"Frozen":             boolSetter(func(n *sheet.Node) *bool { return &n.Frozen }),
+	"State":            strPtrSetter(func(n *sheet.Node) *string { return &n.State }),
+	"StateColor":       hexColorSetter(func(n *sheet.Node) *string { return &n.StateColor }),
+	"LastValidAt":      i64Setter(func(n *sheet.Node) *int64 { return &n.LastValidAt }),
+	"EndAt":            i64Setter(func(n *sheet.Node) *int64 { return &n.EndAt }),
+	"ReminderedCount":  intSetter(func(n *sheet.Node) *int { return &n.ReminderedCount }),
+	"LastRemindedAt":   i64Setter(func(n *sheet.Node) *int64 { return &n.LastRemindedAt }),
+	"NotFoundStreak":   intSetter(func(n *sheet.Node) *int { return &n.NotFoundStreak }),
+	"NotFoundStreakAt": i64Setter(func(n *sheet.Node) *int64 { return &n.NotFoundStreakAt }),
+	"QuietSeconds":     intSetter(func(n *sheet.Node) *int { return &n.QuietSeconds }),
+	"Frozen":           boolSetter(func(n *sheet.Node) *bool { return &n.Frozen }),
+	// 会话事实字段：标题 / 模型 / 项目由节点流程按事件或查询结果刷新。
+	"SessionName":       strPtrSetter(func(n *sheet.Node) *string { return &n.SessionName }),
+	"Model":             strPtrSetter(func(n *sheet.Node) *string { return &n.Model }),
+	"Project":           strPtrSetter(func(n *sheet.Node) *string { return &n.Project }),
+	"RemindFailedCount": intSetter(func(n *sheet.Node) *int { return &n.RemindFailedCount }),
+	// ParentSessionID 走 SetHierarchy：只改字段不重挂树会把 Children 写坏。
+	// Sheet 未绑定时退回直改字段（面板预览/单测）。
+	"ParentSessionID": func(n *sheet.Node, v string) bool {
+		if n == nil {
+			return false
+		}
+		v = strings.TrimSpace(v)
+		if sh := Sheet(); sh != nil {
+			sh.SetHierarchy(n.SessionID, v, 0)
+			return true
+		}
+		n.ParentSessionID = v
+		return true
+	},
 	"ProgressPercent":    piSetter(func(n *sheet.Node) **int { return &n.ProgressPercent }),
 	"RemainingSeconds":   pi64Setter(func(n *sheet.Node) **int64 { return &n.RemainingSeconds }),
 	"ProgressReportedAt": i64Setter(func(n *sheet.Node) *int64 { return &n.ProgressReportedAt }),
@@ -235,11 +258,15 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 		"sessionID":          n.SessionID,
 		"parentSessionID":    n.ParentSessionID,
 		"updatedAt":          n.UpdatedAt,
+		"SessionName":        n.SessionName,
+		"Model":              n.Model,
+		"Project":            n.Project,
 		"State":              n.State,
 		"StateColor":         n.StateColor,
 		"LastValidAt":        n.LastValidAt,
 		"EndAt":              n.EndAt,
 		"ReminderedCount":    n.ReminderedCount,
+		"RemindFailedCount":  n.RemindFailedCount,
 		"LastRemindedAt":     n.LastRemindedAt,
 		"NotFoundStreak":     n.NotFoundStreak,
 		"NotFoundStreakAt":   n.NotFoundStreakAt,
@@ -433,6 +460,9 @@ func EditSheet(o SheetOption) map[string]any {
 			if i < len(vals) {
 				v = strings.TrimSpace(vals[i])
 			}
+			if v != "" && strings.Contains(v, "{") {
+				v = expandValueRefs(v, o.Data)
+			}
 			if v == "now" {
 				v = strconv.FormatInt(time.Now().Unix(), 10)
 			}
@@ -477,6 +507,56 @@ func EditSheet(o SheetOption) map[string]any {
 		"created":         created,
 		"record":          record,
 	}
+}
+
+// expandValueRefs 把 one value 里的 {字段} 引用替换成上游数据包的字段值
+// （点路径如 {item.title} 由 jsonField 解析）。缺失字段 = 空串（上层按
+// 「空值不写」跳过）。替换结果原样写入，不再二次扫描，避免值里的花括号
+// 触发递归解析。
+func expandValueRefs(tpl string, data map[string]any) string {
+	if !strings.Contains(tpl, "{") {
+		return tpl
+	}
+	var b strings.Builder
+	rest := tpl
+	for {
+		start := strings.Index(rest, "{")
+		if start < 0 {
+			b.WriteString(rest)
+			break
+		}
+		end := strings.Index(rest[start:], "}")
+		if end < 0 {
+			b.WriteString(rest)
+			break
+		}
+		end += start
+		b.WriteString(rest[:start])
+		path := strings.TrimSpace(rest[start+1 : end])
+		b.WriteString(packetField(data, path))
+		rest = rest[end+1:]
+	}
+	return b.String()
+}
+
+// packetField 从上游数据包按点路径取字符串值（缺字段 = 空串）。
+func packetField(data map[string]any, key string) string {
+	if data == nil || key == "" {
+		return ""
+	}
+	var cur any = data
+	for _, p := range strings.Split(key, ".") {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return ""
+		}
+		v, ok := m[p]
+		if !ok {
+			return ""
+		}
+		cur = v
+	}
+	return anyToStr(cur)
 }
 
 // applyCreateValues applies the JSON field map of a create-if-missing write

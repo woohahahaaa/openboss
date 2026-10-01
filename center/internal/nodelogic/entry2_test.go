@@ -52,11 +52,11 @@ func TestEntry2ChainFilteredLoopRetry(t *testing.T) {
 	queried := map[string]int{}
 	base.SetRuntime(&base.Runtime{
 		Sheet: sh,
-		QuerySession: func(host, agent, sid string) (string, string) {
+		QuerySession: func(host, agent, sid string) (string, string, map[string]string) {
 			qmu.Lock()
 			queried[sid]++
 			qmu.Unlock()
-			return res[sid], "detail"
+			return res[sid], "detail", nil
 		},
 	})
 	defer base.SetRuntime(nil)
@@ -121,7 +121,7 @@ func TestEntry2ChainPollsTerminal(t *testing.T) {
 	editState(t, sh, "S5", "archived")
 	base.SetRuntime(&base.Runtime{
 		Sheet:        sh,
-		QuerySession: func(host, agent, sid string) (string, string) { return "ok", "" },
+		QuerySession: func(host, agent, sid string) (string, string, map[string]string) { return "ok", "", nil },
 	})
 	defer base.SetRuntime(nil)
 	eng, err := base.NewEngine([]byte(entry2TestFlow()), NodeRunner)

@@ -20,9 +20,11 @@ import (
 //   - @config arrayField=sessions：包内「待查会话对象数组」字段名（支持点路径）；单个对象/单个 ID 字符串 = 只查那一条，显式空数组 = 零查询，字段缺失 = 查活动表里所有会话
 //   - @config sessionFields=sessionID;agent;host：数组对象内三个身份键的字段名，分号分隔（默认预置，可自定义）
 //
-// 输出数组：每元素 = {sessionID, agent, host, result, detail}
+// 输出数组：每元素 = {sessionID, agent, host, result, detail, title, model, project}
 //
 //	result ∈ ok | archived | not_found | error
+//	title/model/project 是查询顺带拿到的会话事实（供画布写回活动表）；
+//	字段缺失 = 空值，画布上的写节点按「空值不写」跳过。
 func QueryEye(data any, arrayField string, sessionFields string) []any {
 	if arrayField == "" {
 		arrayField = "sessions"
@@ -184,14 +186,21 @@ func sheetNode(sessionID string) (*sheet.Node, bool) {
 // packet. A missing hook (node-panel/test context) degrades to ok.
 func queryOne(t queryTarget) map[string]any {
 	result, detail := "ok", ""
+	var facts map[string]string
 	if r := base.ActiveRuntime(); r != nil && r.QuerySession != nil {
-		result, detail = r.QuerySession(t.host, t.agent, t.sessionID)
+		result, detail, facts = r.QuerySession(t.host, t.agent, t.sessionID)
 	}
-	return map[string]any{
+	out := map[string]any{
 		"sessionID": t.sessionID,
 		"agent":     t.agent,
 		"host":      t.host,
 		"result":    result,
 		"detail":    detail,
 	}
+	for k, v := range facts {
+		if strings.TrimSpace(v) != "" {
+			out[k] = v
+		}
+	}
+	return out
 }

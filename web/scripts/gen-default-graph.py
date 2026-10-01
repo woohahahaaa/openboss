@@ -312,14 +312,18 @@ if "--write" in sys.argv and ok:
         i = src.index(anchor)
         j = src.index(end, i) + len(end)
         return src[:i] + body + src[j:]
-    src = replace_block(src, "export const DEFAULT_INSTANCE_VALUES", "};", "\n".join(lines[:lines.index("};") + 1]))
+    src = replace_block(src, "export const DEFAULT_INSTANCE_VALUES", "\n};", "\n".join(lines[:lines.index("};") + 1]))
     # 逐块替换（按生成块之间的边界切）
     n_start = lines.index("/** 预置节点（顺序即 #n）；name#0 无后缀，同名可多次出现（克隆实例）。 */")
     c_start = lines.index("/** 预置可执行容器（foreach）：像编组一样的盒子，成员在内部逐条执行。 */")
     e_start = lines.index("/** 预置连线：sourceHandle=out 走 result；分路走 out:<名>；name#n 指第 n 实例，容器用 容器#N。 */")
     g_start = lines.index("/** 预置编组：members 里可用 容器#N 引用容器。 */")
     src = replace_block(src, "export const DEFAULT_NODES", "];", "\n".join(lines[n_start:lines.index("];", n_start) + 1]))
-    src = replace_block(src, "export const DEFAULT_CONTAINERS", "];", "\n".join(lines[c_start:lines.index("];", c_start) + 1]))
+    _body = "\n".join(lines[c_start:lines.index("];", c_start) + 1])
+    _i = src.index("export const DEFAULT_CONTAINERS")
+    _j = src.index("}> = [", _i)
+    _j = src.index("];", _j) + 2
+    src = src[: _i] + _body + src[_j:]
     src = replace_block(src, "export const DEFAULT_EDGES", "];", "\n".join(lines[e_start:lines.index("];", e_start) + 1]))
     src = replace_block(src, "export const DEFAULT_GROUPS", "];", "\n".join(lines[g_start:]))
     m = re.search(r"export const LAYOUT_VERSION = (\d+);", src)

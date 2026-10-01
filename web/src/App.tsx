@@ -234,19 +234,6 @@ const handleSelectAgent = (info: AgentInfo) => {
         });
     };
 
-    const handleStopSession = async (sessionID: string) => {
-        const body = JSON.stringify({ sessionID, stopped: true });
-        const ok = await fetch('/api/session/update', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body,
-        }).then((r) => r.ok).catch(() => false);
-        push({
-            text: ok ? 'Session 已停止' : '停止失败',
-            kind: ok ? 'success' : 'error',
-        });
-    };
-
     const handlePurgeSessions = async () => {
         const response = await fetch('/api/session/purge', {
             method: 'POST',
@@ -465,7 +452,6 @@ const handleSelectAgent = (info: AgentInfo) => {
                     pairingEnabled={activeAgent?.pairingEnabled}
                     agent={agentLabel ?? ''}
                     onSaveSession={isMobile ? undefined : handleSaveSession}
-                    onStopSession={isMobile ? undefined : handleStopSession}
                     readOnly={isMobile}
                 />
             </div>

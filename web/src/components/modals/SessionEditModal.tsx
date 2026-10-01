@@ -117,20 +117,17 @@ function useSessionTestLog(node: SheetNode): SessionTestLog {
  *  - `onClose()`: dismiss without persisting (also triggered by Escape / overlay).
  *  - `onSave(updates)`: called with the edited `SessionEditUpdates`. Persistence
  *    is NOT handled here — App wires `updates` to center/backend elsewhere.
- *  - `onStop(sessionID)`: optional, fired when the 停止监控 button is clicked.
  */
 export function SessionEditModal({
     node,
     onClose,
     onSave,
-    onStop,
     pairingEnabled = true,
     agent,
 }: {
     node: SheetNode;
     onClose: () => void;
     onSave: (updates: SessionEditUpdates) => void;
-    onStop?: (sessionID: string) => void;
     pairingEnabled?: boolean;
     /** The agent this session belongs to; used by the sub-function panel to
      *  read the agent plugin's capabilities (关键动作检测 unsupported 判定). */
@@ -147,14 +144,10 @@ export function SessionEditModal({
         onSave({ sessionID: node.sessionID, quietSeconds: minutes * 60 });
     };
 
-    const handleStop = () => {
-        onStop?.(node.sessionID);
-    };
-
     return (
         <ModalOverlay title={`会话详情 · ${title}`} size="large" onClose={onClose}>
             <SessionIdentity node={node} entries={testLog.entries} pairingEnabled={pairingEnabled} />
-            <TestActionsRow node={node} onStop={handleStop}>
+            <TestActionsRow node={node}>
                 <div className="wg-quiet-block">
                     <span className="wg-quiet-label">
                         超时无输出阈值（分钟）

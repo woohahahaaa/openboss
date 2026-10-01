@@ -440,9 +440,9 @@ export async function sendSessionTestMessage(
     return postSessionTestAction('/api/session/test/send', { sessionID, text });
 }
 
-/** POST /api/session/test/abort — { ok, message } carries the server result. */
-export async function abortSessionTest(sessionID: string): Promise<SessionTestResult> {
-    return postSessionTestAction('/api/session/test/abort', { sessionID });
+/** POST /api/session/boss-stop — 交回画布执行 Boss Stop（写 stopped+橙、发中止）。 */
+export async function bossStopSession(sessionID: string): Promise<SessionTestResult> {
+    return postSessionTestAction('/api/session/boss-stop', { sessionID });
 }
 
 /** Which configured prompt a manual remind send carries. */

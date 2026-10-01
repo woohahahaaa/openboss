@@ -8,21 +8,22 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
 )
 
-// queryRecorder 记录每次查询的三键，并按 sessionID 返回预设结果。
+// queryRecorder 记录每次查询的三键，并按 sessionID 返回预设结果与事实。
 type queryRecorder struct {
 	mu    sync.Mutex
 	calls []string // "host|agent|sessionID"
 	out   map[string]string
+	facts map[string]map[string]string
 }
 
-func (q *queryRecorder) fn(host, agent, sessionID string) (string, string) {
+func (q *queryRecorder) fn(host, agent, sessionID string) (string, string, map[string]string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.calls = append(q.calls, host+"|"+agent+"|"+sessionID)
 	if r, ok := q.out[sessionID]; ok {
-		return r, "详情-" + sessionID
+		return r, "详情-" + sessionID, q.facts[sessionID]
 	}
-	return "ok", ""
+	return "ok", "", nil
 }
 
 // newQuerySheet 建一张两会话的活动表。

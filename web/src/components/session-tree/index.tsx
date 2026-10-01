@@ -89,7 +89,6 @@ export function SessionTree({
     activeID,
     onSelect,
     onSaveSession,
-    onStopSession,
     reminderLimit = 10,
     nowSecs,
     readOnly,
@@ -100,7 +99,6 @@ export function SessionTree({
     activeID?: string;
     onSelect?: (node: SheetNode) => void;
     onSaveSession?: (updates: SessionEditUpdates) => void;
-    onStopSession?: (sessionID: string) => void;
     reminderLimit?: number;
     /** Frozen wall-clock for `metaLine`; pass when global monitoring is off
      *  so reminded-session countdowns stop ticking too. */
@@ -219,7 +217,6 @@ export function SessionTree({
                         onSaveSession?.(u);
                         setEditing(null);
                     }}
-                    onStop={(sid) => onStopSession?.(sid)}
                 />
             )}
         </div>

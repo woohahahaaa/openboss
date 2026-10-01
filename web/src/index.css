@@ -2433,7 +2433,7 @@
 
 /* Action rows. Top row: quiet-threshold block + divider + test-message block
    (same field-block format on both sides). Second row: action buttons —
-   发送监工提醒 / 发送进度汇报提醒 / 终止会话 / 停止监控 — each an equal
+   发送监工提醒 / 发送进度汇报提醒 / Boss Stop — each an equal
    quarter of the row width. */
 .wg-test-actions-row {
     display: flex;

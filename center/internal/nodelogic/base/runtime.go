@@ -31,9 +31,11 @@ type Runtime struct {
 	RemoveSession func(sessionID string)
 	// QuerySession 向 EYE 查询一条会话的存在状态：host/agent/sessionID 是活动
 	// 表的身份三键，host 用于把查询钉到对应主机的 eye（多主机同 agent 同
-	// sessionID 时消歧）。返回轮询结果（ok|archived|not_found|error）与详情。
+	// sessionID 时消歧）。返回轮询结果（ok|archived|not_found|error）、详情，
+	// 以及查询顺带拿到的会话事实（title/model/project，键与画布读取字段
+	// 一致）；事实由画布写回活动表，空值表示不刷新该字段。
 	// nil = 未装配（节点退回 stub：ok）。
-	QuerySession func(host, agent, sessionID string) (轮询结果, 详情 string)
+	QuerySession func(host, agent, sessionID string) (轮询结果, 详情 string, 事实 map[string]string)
 }
 
 var (

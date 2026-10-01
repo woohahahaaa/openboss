@@ -574,13 +574,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		// QuerySession 接「查询 EYE」节点：host/agent/sessionID 三键定位，
 		// host 用于把查询钉到对应主机的 eye（多主机同 agent 同 ID 时消歧）。
 		// 超时/请求失败都归为 timeout（没答上），由入口2 状态机决定怎么处理。
-		QuerySession: func(host, agent, sessionID string) (string, string) {
+		// 查询顺带拿到的标题/模型/项目不作为 Go 副作用落表：它们随结果包
+		// 返回，由画布上的写节点刷新活动表。
+		QuerySession: func(host, agent, sessionID string) (string, string, map[string]string) {
 			if ws == nil {
-				return "timeout", "查询 EYE：Center 未就绪"
+				return "timeout", "查询 EYE：Center 未就绪", nil
 			}
-			// 观察者职责（状态决定归画布）：查询结果照旧进活动日志与决策日志，
-			// 成功时顺带刷新名字/模型/项目——等价于原轮询器的落表旁路，这样
-			// 画布接管查询后这些旁路不丢。
 			logQuery := func(result, detail string) {
 				node, _ := sh.Find(sessionID)
 				sessLog.Record(ActivityRecord{
@@ -602,25 +601,17 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				if dl != nil {
 					dl.AppendDecision(agent, sessionID, "poll_error", err.Error())
 				}
-				return "error", err.Error()
+				return "error", err.Error(), nil
 			}
 			if sess == nil {
 				logQuery(activitylog.ResultNotFound, "not found")
 				if dl != nil {
 					dl.AppendDecision(agent, sessionID, "poll", "not_found")
 				}
-				return "not_found", ""
+				return "not_found", "", nil
 			}
 			logQuery(activitylog.ResultSuccess, "")
-			if sess.Title != "" {
-				sh.UpdateSessionName(sessionID, sess.Title)
-			}
-			if sess.Model != "" {
-				sh.UpdateSessionModel(sessionID, sess.Model)
-			}
-			if sess.Project != "" {
-				sh.UpdateProject(sessionID, sess.Project)
-			}
+			facts := map[string]string{"title": sess.Title, "model": sess.Model, "project": sess.Project}
 			if dl != nil {
 				dl.AppendDecision(agent, sessionID, "poll", "ok")
 			}
@@ -628,9 +619,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				if dl != nil {
 					dl.AppendDecision(agent, sessionID, "poll", "archived")
 				}
-				return "archived", ""
+				return "archived", "", facts
 			}
-			return "ok", ""
+			return "ok", "", facts
 		},
 	})
 	staticHandler := makeStaticHandler()
@@ -678,6 +669,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			if eventType == "" {
 				return
 			}
+			// 统一字段优先，旧 parentID / ancestors 链在此解析成直接父，随
+			// 事件包下发给画布（层级写表由节点链完成）。
+			parentID := protocol.DirectParent(p.ParentSessionID, p.ParentID, p.Ancestors)
 			if handled, err := nodeGW.run(map[string]any{
 				"sessionID":       p.SessionID,
 				"eventType":       eventType,
@@ -685,9 +679,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				"agent":           agent,
 				"host":            string(host),
 				"model":           p.Model,
+				"sessionName":     p.SessionName,
 				"user":            p.User,
 				"tool":            p.Tool,
-				"parentSessionID": p.ParentSessionID,
+				"parentSessionID": parentID,
+				// reportedParentSessionID 单独保留一份：活动表读取节点会用
+				// 记录里的旧 parentSessionID 覆盖同名包字段，写回层级要用
+				// 事件上报的原值。
+				"reportedParentSessionID": parentID,
 			}); err != nil {
 				pushErr(errCh, fmt.Sprintf("节点引擎执行 EYE 活动失败: %v", err))
 			} else if !handled {
@@ -749,7 +748,17 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 					SessionID: p.SessionID,
 					Detail:    fmt.Sprintf("Eye 上报会话标题：%s", p.Title),
 				})
-				sh.UpdateSessionName(p.SessionID, p.Title)
+				// The title enters the canvas as a session_info event; the
+				// node chain writes it back instead of this observer.
+				if handled, err := nodeGW.run(map[string]any{
+					"sessionID":   p.SessionID,
+					"eventType":   "session_info",
+					"sessionName": p.Title,
+				}); err != nil {
+					pushErr(errCh, fmt.Sprintf("节点引擎执行 session_info 失败: %v", err))
+				} else if !handled {
+					logf("nodelogic: session_info 未处理（画布未保存 flow）：session=%s", p.SessionID)
+				}
 			}
 		},
 		OnMessageReceipt: func(sessionID, taskID, messageType, eyeInstanceID string) {
@@ -1006,7 +1015,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		// The session name is resolved here, not in the eye: WorkBuddy
 		// writes the ai-title record asynchronously after the turn starts, so
 		// the hook that fired before the title existed must pick it up on a
-		// later event. Re-resolving on every event makes that eventual.
+		// later event. Re-resolving on every event makes that eventual, and
+		// the resolved value rides the canvas event packet (the canvas node
+		// writes it back to the sheet).
 		resolveName := func() string {
 			if name == "" && transcriptPath != "" {
 				name = readTranscriptTitle(transcriptPath)
@@ -1014,31 +1025,28 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			if name == "" && agent == "workbuddy" {
 				name = findWorkBuddyTranscriptTitle(env.SessionID)
 			}
-			if name != "" {
-				sh.UpdateSessionName(env.SessionID, name)
-			}
 			return name
 		}
 		name = resolveName()
 		if name == "" && transcriptPath != "" {
 			// The title may land a few seconds after the event that created
 			// the session (WorkBuddy generates it asynchronously); a short
-			// retry chain covers the delay without holding the hook.
+			// retry chain covers the delay without holding the hook. The late
+			// title re-enters the canvas as a session_info event, so the sheet
+			// write still happens on the node flow.
 			tp := transcriptPath
 			id := env.SessionID
 			go func() {
 				for _, delay := range []time.Duration{5 * time.Second, 20 * time.Second, 60 * time.Second} {
 					time.Sleep(delay)
 					if n := readTranscriptTitle(tp); n != "" {
-						sh.UpdateSessionName(id, n)
+						runCanvas(map[string]any{"sessionID": id, "eventType": "session_info", "sessionName": n})
 						return
 					}
 				}
 			}()
 		}
-		if model != "" {
-			sh.UpdateSessionModel(env.SessionID, model)
-		}
+		// 名称/模型随画布事件包下发，由节点链写回活动表（observeActive 不再直写）。
 		// Lifecycle events carry the same activity semantics as the live-eye
 		// stream, so they run the same observe + canvas path: a user message
 		// revives a stopped session and resets the reminder episode, a tool
@@ -1055,11 +1063,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			// ancestors/parentID 兼容）：子会话事件靠它在活动表里挂到父节点，
 			// 入口1 的 child 判断才有据可查。
 			observeActive(protocol.ActivePayload{SessionID: env.SessionID, User: true, Model: model, ParentSessionID: hookParent(detail)}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
-			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "user_text_input", "agent": agent, "host": hookHost, "model": model, "user": true, "parentSessionID": hookParent(detail)})
+			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "user_text_input", "agent": agent, "host": hookHost, "model": model, "sessionName": name, "user": true, "parentSessionID": hookParent(detail), "reportedParentSessionID": hookParent(detail)})
 		case protocol.EventAgentToolCall:
 			captureHookFrame()
 			observeActive(protocol.ActivePayload{SessionID: env.SessionID, Tool: true, ToolName: toolName, ParentSessionID: hookParent(detail)}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
-			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_tool_call", "toolName": toolName, "agent": agent, "host": hookHost, "tool": true, "parentSessionID": hookParent(detail)})
+			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_tool_call", "toolName": toolName, "agent": agent, "host": hookHost, "model": model, "sessionName": name, "tool": true, "parentSessionID": hookParent(detail), "reportedParentSessionID": hookParent(detail)})
 		case protocol.EventAgentTextOutput:
 			captureHookFrame()
 			// Proves the session is alive: the session started, the agent
@@ -1067,7 +1075,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			// (boss-stopped ignore vs revive) is decided by the canvas
 			// entry-1 chains, which read the true current state.
 			observeActive(protocol.ActivePayload{SessionID: env.SessionID, ParentSessionID: hookParent(detail)}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
-			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_text_output", "agent": agent, "host": hookHost, "parentSessionID": hookParent(detail)})
+			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_text_output", "agent": agent, "host": hookHost, "model": model, "sessionName": name, "parentSessionID": hookParent(detail), "reportedParentSessionID": hookParent(detail)})
 		case protocol.EventError:
 			// 入口一目前没有 error 出口：这里只记帧，会话状态由轮询（查询失败→error）决定。
 			captureHookFrame()
@@ -1081,7 +1089,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				evaluateSession(env.SessionID)
 			}
 		case protocol.EventSessionAbort:
-			// hook 的中止与 WS OnAbort 同语义：接到 boss stop 执行。
+			// hook 的中止与 WS OnAbort 同语义：接到 Boss Stop 执行。
 			captureHookFrame()
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "boss_stop", "agent": agent, "host": hookHost})
 		case protocol.EventBossQuiet, protocol.EventBossStop, protocol.EventBossProgress:
@@ -1429,13 +1437,55 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 		}
 		if req.Stopped != nil {
-			if *req.Stopped {
-				sh.Stop(req.SessionID, protocol.Now())
-			} else {
-				sh.Revive(req.SessionID)
-			}
+			// 停止/恢复不再由 Go 直写：停止统一走画布 Boss Stop
+			//（POST /api/session/boss-stop），恢复由真实活动触发。
+			http.Error(w, "stopped 参数已停用，请调用 /api/session/boss-stop（画布 Boss Stop）", http.StatusGone)
+			return
 		}
 		w.WriteHeader(http.StatusOK)
+	})
+
+	// UI 的 Boss Stop 按钮：不另写逻辑，直接把 boss_stop 事件交给画布
+	//（入口1 的 boss工具 路由 → Session Sheet 写 stopped+#f07900 → 发中止）。
+	ws.RegisterHandler("/api/session/boss-stop", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		var req struct {
+			SessionID string `json:"sessionID"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "bad body")
+			return
+		}
+		if req.SessionID == "" {
+			writeJSONError(w, http.StatusBadRequest, "sessionID required")
+			return
+		}
+		agent, hostID := "", ""
+		if n, ok := sh.Find(req.SessionID); ok {
+			agent, hostID = n.Agent, n.HostID
+		}
+		handled, err := nodeGW.runUser(map[string]any{
+			"sessionID": req.SessionID,
+			"eventType": "boss_stop",
+			"agent":     agent,
+			"host":      hostID,
+		})
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("Boss Stop 执行失败: %v", err))
+			return
+		}
+		if !handled {
+			writeJSONError(w, http.StatusServiceUnavailable, "画布未保存 flow，无法执行 Boss Stop")
+			return
+		}
+		if evaluateSession != nil {
+			evaluateSession(req.SessionID)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "Boss Stop 已执行"})
 	})
 
 	ws.RegisterHandler("/api/session/purge", func(w http.ResponseWriter, r *http.Request) {
@@ -1854,40 +1904,6 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "已发送"})
 	})
 
-	// 5k. Session-test abort: terminate the session via the paired eye so
-	// the UI can verify termination reaches the session.
-	ws.RegisterHandler("/api/session/test/abort", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		var req struct {
-			SessionID string `json:"sessionID"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSONError(w, http.StatusBadRequest, "bad body")
-			return
-		}
-		if req.SessionID == "" {
-			writeJSONError(w, http.StatusBadRequest, "sessionID required")
-			return
-		}
-		err := ws.SendToSession(req.SessionID, protocol.FrameOCAbort, protocol.OCRequestAbort{
-			SessionID: req.SessionID,
-			RequestID: fmt.Sprintf("abort-%d", time.Now().UnixNano()),
-		})
-		if errors.Is(err, wsserver.ErrNoPairedEye) {
-			writeJSONError(w, http.StatusNotFound, "session 未找到或无 eye 连接")
-			return
-		}
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "已发送"})
-	})
-
 	// 5k2. Session-test remind: drive Center's REAL reminder paths from the
 	// UI. kind=monitor enqueues the session into the live reminder queue, so
 	// the send is exactly what the poller would produce (rendered prompt,
@@ -2252,26 +2268,19 @@ func hookDebugDetail(eventType string, detail protocol.Detail, toolName string) 
 }
 
 // observeActive is the passive activity observer that replaces the old
-// hardcoded handleActive business path. It refreshes session facts
-// (hierarchy/model/name) on already-existing rows, records the activity log,
-// and notes the activity-clock reset for user messages — it never creates a
-// sheet row (row creation belongs to the canvas node flow, Session Sheet's
-// 「无记录则新建」). Every state decision (revive / stop / error / reminder
-// reset / delete) also belongs to the canvas, which runs after this observer
-// and reads the true state.
+// hardcoded handleActive business path. It records the activity log and notes
+// the activity-clock reset for user messages — it never creates a sheet row
+// (row creation belongs to the canvas node flow, Session Sheet's
+// 「无记录则新建」) and never refreshes session facts: the event packet carries
+// name / model / parentSessionID and the canvas node chain writes them back.
+// Every state decision (revive / stop / error / reminder reset / delete) also
+// belongs to the canvas, which runs after this observer and reads the true
+// state.
 func observeActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sessLog *EventLog, decisions debuglog.DecisionRecorder, hostID string, reminderLimits ...int) {
 	reminderLimit := 0
 	if len(reminderLimits) > 0 {
 		reminderLimit = reminderLimits[0]
 	}
-	// Hierarchy is a single fact: the direct parent. parentSessionID is the
-	// unified field name; legacy parentID / ancestor chains resolve through
-	// DirectParent. The full chain is derived by readers walking these links.
-	// 建行由画布节点完成（Session Sheet 的「无记录则新建」）——这里不再直写
-	// 建行；只对已存在的记录刷新层级事实（SetHierarchy 找不到记录时是空操作，
-	// 新记录的父链由画布建行时按事件包的 parentSessionID 一起挂好）。
-	parentID := protocol.DirectParent(p.ParentSessionID, p.ParentID, p.Ancestors)
-	sh.SetHierarchy(p.SessionID, parentID, p.UpdatedAt)
 	if p.User {
 		// A real user message resets the session's quiet/activity clock (the
 		// canvas chain writes LastValidAt=now). Read how long the clock had
@@ -2290,8 +2299,8 @@ func observeActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sess
 		}
 	}
 	// 建行已退役：由画布节点（Session Sheet「无记录则新建」）完成，Go 侧不再
-	// 直写建行——「eye 活动必须经节点写表」。名称/模型只对已存在的记录刷新，
-	// 未命中时各自是空操作。
+	// 直写建行——「eye 活动必须经节点写表」。层级/名称/模型同样只由画布节点
+	// 从事件包写回。
 	action := activitylog.ActionAgentOutputText
 	detail := "Agent 输出文字"
 	if p.User {
@@ -2303,17 +2312,6 @@ func observeActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sess
 		if p.ToolName != "" {
 			detail += " " + p.ToolName
 		}
-	}
-	if p.Model != "" {
-		// Model is a session fact reported with activity; refresh it from
-		// the event so the sheet does not depend on the poller for it.
-		sh.UpdateSessionModel(p.SessionID, p.Model)
-	}
-	if p.SessionName != "" {
-		// Session title rides the same activity frames (eyes resolve and
-		// cache it per session); refresh here so the displayed name does
-		// not depend solely on the hook path.
-		sh.UpdateSessionName(p.SessionID, p.SessionName)
 	}
 	recordSessionActivity(sessLog, sh, reminderLimit, p.SessionID, action, detail)
 }
