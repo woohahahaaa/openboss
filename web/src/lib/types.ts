@@ -289,8 +289,9 @@ export interface ProgressView {
     /** True when the agent reported 100%: the task is really done and the
      *  countdown is ignored — the segment shows "任务完成". */
     completed: boolean;
-    /** True when the countdown hit zero or the projection reached 100:
-     *  the segment stops and dims. */
+    /** True when the countdown hit zero or the projection reached 100. Such
+     *  a segment is dropped entirely (progress = null) so the plain state
+     *  line returns; only a completed (100%) report keeps a dimmed segment. */
     over: boolean;
 }
 
@@ -343,6 +344,10 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
     // Three branches mirror the boss_progress field-combination semantics:
     // skip → null; percent-only → bar without projection/countdown;
     // time-only → countdown alone; full → bar + projection + countdown.
+    // A time report whose countdown has run out (over) is hidden again — the
+    // meta line falls back to the plain state word — until the agent reports
+    // a new estimate. A completed (100%) report is the only expired segment
+    // that stays visible ("任务完成").
     if (progressState && n.progressReportedAt && !n.progressSkipped && (!(n.progressPaused ?? false) || completed)) {
         const now = nowSecs ?? Math.floor(Date.now() / 1000);
         const elapsed = Math.max(0, now - n.progressReportedAt);
@@ -365,13 +370,19 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
         if (reportedPct !== null || remaining !== null) {
             const overRemaining = remaining !== null && remaining <= 0;
             const overProjected = projectedPct !== null && projectedPct >= 100;
-            progress = {
-                reportedPct,
-                projectedPct,
-                remaining,
-                completed,
-                over: overRemaining || overProjected,
-            };
+            const over = overRemaining || overProjected;
+            // Countdown expired with no newer report: drop the segment and let
+            // the state word (and its colored dot) show through. 100% reports
+            // keep showing "任务完成" even after the time has run out.
+            if (!over || completed) {
+                progress = {
+                    reportedPct,
+                    projectedPct,
+                    remaining,
+                    completed,
+                    over,
+                };
+            }
         }
     }
     let tail = `\u2004|\u2004已${idle}/${formatDuration(n.quietSeconds)}无输出`;

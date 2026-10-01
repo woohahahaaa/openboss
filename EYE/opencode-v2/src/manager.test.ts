@@ -32,7 +32,7 @@ const IDENTITY: EyeIdentity = {
   directory: "/d",
   worktree: "/w",
   serverUrl: "http://127.0.0.1:4096",
-  abilities: ["oc.session.get", "oc.session.list", "oc.status.get", "oc.abort", "send.message"],
+  abilities: ["oc.session.get", "oc.session.list", "oc.status.get", "send.message"],
   nonce: "nonce-001",
 };
 
@@ -234,32 +234,17 @@ describe("EyeManager wire-command routing", () => {
     expect(ack.event.detail.eyeInstanceID).toBe("inst-001");
   });
 
-  test("oc.abort routes to send.abort and acks oc.abort", async () => {
+  test("abort / oc.abort frames are ignored — the eye never aborts a session", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
     h.socket.receive(envelope(FRAME.OCAbort, { sessionID: "S1", requestID: "r5" }, "env-5"));
-    await tick();
-    expect(h.adapter.abortCalls).toEqual(["S1"]);
-    const acks = h.socket.ofEvent(EVENT.Ack);
-    const ack = acks[0] as { event: { detail: AckDetail } };
-    expect(ack.event.detail.taskType).toBe("oc.abort");
-    expect(ack.event.detail.requestID).toBe("env-5");
-    expect(ack.event.detail.sessionID).toBe("S1");
-  });
-
-  test("abort routes to send.abort and acks abort with eyeInstanceID", async () => {
-    const h = makeHarness();
-    h.manager.start();
-    h.socket.open();
     h.socket.receive(envelope(FRAME.Abort, { sessionID: "S1" }, "env-6"));
     await tick();
-    const acks = h.socket.ofEvent(EVENT.Ack);
-    const ack = acks[0] as { event: { detail: AckDetail } };
-    expect(ack.event.detail.taskType).toBe("abort");
-    expect(ack.event.detail.requestID).toBe("env-6");
-    expect(ack.event.detail.sessionID).toBe("S1");
-    expect(ack.event.detail.eyeInstanceID).toBe("inst-001");
+    // No route for the retired abort commands: nothing executes, no reply.
+    expect(h.adapter.abortCalls).toEqual([]);
+    expect(h.socket.ofEvent(EVENT.Ack)).toHaveLength(0);
+    expect(h.socket.ofEvent(EVENT.Error)).toHaveLength(0);
   });
 
   test("send.message injects a non-reminder message and acks send.message with eyeInstanceID", async () => {

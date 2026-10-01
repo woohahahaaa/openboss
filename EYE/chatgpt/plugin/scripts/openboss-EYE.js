@@ -1097,16 +1097,6 @@ function validateCheckAgentMdValue(v) {
     return "content must be a string";
   return;
 }
-function validateSendAbortValue(v) {
-  if (!isRecord(v))
-    return "value is not an object";
-  const unexpected = onlyKeys(v, ["aborted"]);
-  if (unexpected !== undefined)
-    return unexpected;
-  if (typeof v.aborted !== "boolean")
-    return `aborted must be a boolean, got ${JSON.stringify(v.aborted)}`;
-  return;
-}
 
 // src/sub-function/get-session-info.ts
 var capability = {
@@ -1192,16 +1182,6 @@ function errorMessage2(err) {
   return err instanceof Error ? err.message : String(err);
 }
 
-// src/sub-function/send-abort.ts
-var capability6 = {
-  name: "send.abort",
-  event: "send.abort",
-  file: "send-abort.ts"
-};
-async function sendAbort(_ctx, _input) {
-  return capabilityUnsupported("chatgpt: no control-plane API to abort or stop a Codex session");
-}
-
 // src/sub-function/set-agent-md.ts
 import { mkdirSync as mkdirSync2, readFileSync as readFileSync4, writeFileSync as writeFileSync3 } from "node:fs";
 import { dirname as dirname2 } from "node:path";
@@ -1279,7 +1259,7 @@ function agentMdPath() {
 }
 
 // src/sub-function/set-agent-md.ts
-var capability7 = {
+var capability6 = {
   name: "set.agent_md",
   event: "set.agent_md",
   file: "set-agent-md.ts"
@@ -1312,7 +1292,7 @@ function errorMessage3(err) {
 
 // src/sub-function/check-agent-md.ts
 import { readFileSync as readFileSync5 } from "node:fs";
-var capability8 = {
+var capability7 = {
   name: "check.agent_md",
   event: "check.agent_md",
   file: "check-agent-md.ts"
@@ -1384,9 +1364,8 @@ var CAPABILITIES = [
   entry(capability3, getUserMessage),
   entry(capability4, getAgentMessage),
   entry(capability5, sendMessage),
-  entry(capability6, sendAbort),
-  entry(capability7, setAgentMd),
-  entry(capability8, checkAgentMd)
+  entry(capability6, setAgentMd),
+  entry(capability7, checkAgentMd)
 ];
 function wireRoute(route) {
   return {
@@ -1483,24 +1462,6 @@ function buildWireRoutes(identity, nowSec) {
       toError: errorFrame
     }),
     wireRoute({
-      frame: FRAME.OCAbort,
-      capabilityName: capability6.name,
-      toInput: (env) => {
-        const p = env.payload;
-        return { sessionID: p.sessionID };
-      },
-      invoke: (ctx, input) => sendAbort(ctx, input),
-      validate: validateSendAbortValue,
-      toOk: (env, value) => {
-        const p = env.payload;
-        return ack(env, "oc.abort", {
-          sessionID: p.sessionID
-        });
-      },
-      toUnsupported: unsupportedFrame,
-      toError: errorFrame
-    }),
-    wireRoute({
       frame: FRAME.SendMessage,
       capabilityName: capability5.name,
       toInput: (env) => {
@@ -1528,27 +1489,8 @@ function buildWireRoutes(identity, nowSec) {
       toError: errorFrame
     }),
     wireRoute({
-      frame: FRAME.Abort,
-      capabilityName: capability6.name,
-      toInput: (env) => {
-        const p = env.payload;
-        return { sessionID: p.sessionID };
-      },
-      invoke: (ctx, input) => sendAbort(ctx, input),
-      validate: validateSendAbortValue,
-      toOk: (env, value) => {
-        const p = env.payload;
-        return ack(env, "abort", {
-          sessionID: p.sessionID,
-          eyeInstanceID: identity.eyeInstanceID
-        });
-      },
-      toUnsupported: unsupportedFrame,
-      toError: errorFrame
-    }),
-    wireRoute({
       frame: FRAME.AgentMdSet,
-      capabilityName: capability7.name,
+      capabilityName: capability6.name,
       toInput: (env) => {
         const p = env.payload;
         return { content: p.content, taskID: p.taskID };
@@ -1570,7 +1512,7 @@ function buildWireRoutes(identity, nowSec) {
     }),
     wireRoute({
       frame: FRAME.AgentMdCheck,
-      capabilityName: capability8.name,
+      capabilityName: capability7.name,
       toInput: (_env) => ({}),
       invoke: (ctx, input) => checkAgentMd(ctx, input),
       validate: validateCheckAgentMdValue,
@@ -2229,7 +2171,7 @@ function defaultTimers() {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.16";
+var EYE_VERSION = "0.2.17";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

@@ -72,7 +72,6 @@ ChatGPT 桌面 (Codex 宿主)
 | `get.agent_message` | get-agent-message.ts | ❌ `unsupported`（同上） |
 | `send.prompt` | send-prompt.ts | ❌ `unsupported`（无控制面 API 可注入会话消息） |
 | `send.reminder` | send-reminder.ts | ✅ macOS 通知投递（`accepted` = 通知已发出；冷却/计数由 manager 负责） |
-| `send.abort` | send-abort.ts | ❌ `unsupported`（无控制面 API 可中止会话） |
 
 未支持的能力返回带具体原因的稳定 `unsupported`，绝不伪造成功
 （Architecture.md §5）。

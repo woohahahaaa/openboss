@@ -222,38 +222,16 @@ describe("EyeManager wire-command routing", () => {
     });
   });
 
-  test("oc.abort answers a stable capability.unsupported error envelope", async () => {
+  test("abort / oc.abort frames are ignored — the eye never aborts a session", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
     h.socket.receive(envelope(FRAME.OCAbort, { sessionID: "S1", requestID: "r5" }, "env-5"));
-    await tick();
-    const errs = ofEvent(h, EVENT.Error);
-    expect(errs).toHaveLength(1);
-    const err = errs[0] as unknown as { event: { detail: { reason: string } } };
-    expect(err.event.detail.reason).toBe("capability.unsupported");
-    expect(ofEvent(h, EVENT.Ack)).toHaveLength(0);
-  });
-
-  test("abort answers a stable capability.unsupported error envelope (no abort channel)", async () => {
-    const h = makeHarness();
-    h.manager.start();
-    h.socket.open();
     h.socket.receive(envelope(FRAME.Abort, { sessionID: "S1" }, "env-6"));
     await tick();
-    const errs = ofEvent(h, EVENT.Error);
-    expect(errs).toHaveLength(1);
-    const err = errs[0] as unknown as {
-      sessionID?: string;
-      event: { detail: { reason: string; requestID?: string } };
-    };
-    expect(err.event.status).toBe("failure");
-    expect(err.event.detail.reason).toBe("capability.unsupported");
-    // requestID 回传命令信封 id（Center 据此归因到会话）。
-    expect(err.event.detail.requestID).toBe("env-6");
-    // 信封层 sessionID 透传命令 payload，让 Center 的入站捕获也能归因。
-    expect(err.sessionID).toBe("S1");
+    // No route for the retired abort commands: nothing executes, no reply.
     expect(ofEvent(h, EVENT.Ack)).toHaveLength(0);
+    expect(ofEvent(h, EVENT.Error)).toHaveLength(0);
   });
 
   test("send.message injects a non-reminder message and acks with eyeInstanceID", async () => {
@@ -469,7 +447,7 @@ describe("EyeManager capability route()", () => {
   test("capabilities without a real backend return stable unsupported results", async () => {
     const h = makeHarness();
     h.manager.start();
-    for (const name of ["get.user_message", "get.agent_message", "get.session_message", "send.abort"]) {
+    for (const name of ["get.user_message", "get.agent_message", "get.session_message"]) {
       const result = await h.manager.route(name, { sessionID: "S1" });
       expect(result.status).toBe("unsupported");
       expect(result).toEqual({ status: "unsupported", reason: expect.any(String) });

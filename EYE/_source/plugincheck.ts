@@ -67,7 +67,6 @@ const FIXED_SUB_FUNCTIONS = [
   "get-user-message.ts",
   "get-agent-message.ts",
   "send-message.ts",
-  "send-abort.ts",
   "set-agent-md.ts",
   "check-agent-md.ts",
 ] as const;
@@ -216,7 +215,7 @@ async function main(): Promise<void> {
   }
 
   // --- 2b. capability support, derived from the real sub-function source.
-  // The EIGHT fixed capabilities may be genuinely implemented in a host, or be
+  // The SEVEN fixed capabilities may be genuinely implemented in a host, or be
   // a permanent unsupported stub (a function whose only statement returns
   // capabilityUnsupported). Rather than trust a hand-maintained "supported"
   // list, probe each package's actual src/sub-function/*.ts text and classify

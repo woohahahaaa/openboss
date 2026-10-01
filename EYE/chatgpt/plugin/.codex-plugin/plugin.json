@@ -1,6 +1,6 @@
 {
   "name": "openboss-eye",
-  "version": "0.2.16",
+  "version": "0.2.17",
   "description": "OpenBoss EYE plugin for ChatGPT/Codex: reports session activity to the OpenBoss Center via lifecycle hooks, exposes the boss / boss_stop MCP tools, and surfaces Center reminders as desktop notifications.",
   "author": {
     "name": "WOGO",

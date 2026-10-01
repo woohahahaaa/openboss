@@ -5,7 +5,6 @@
 export const SUPPORTED_CAPABILITIES: readonly string[] = [
   "get.session_info",
   "send.message",
-  "send.abort",
   "set.agent_md",
   "check.agent_md",
 ];

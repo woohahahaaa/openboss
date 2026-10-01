@@ -273,10 +273,9 @@ func bossDispatch(eventType, sessionID string, detail map[string]any, sh *sheet.
 			remaining = &v
 		}
 		sh.UpdateProgress(sessionID, percent, remaining)
-		if percent != nil && *percent >= 100 {
-			// 同样只落状态，不发中止（见 boss_stop 分支）。
-			sh.Stop(sessionID, protocol.Now())
-		}
+		// 进度 100% 不再由这里直写状态：入口3 的 progressFull 分支
+		//（无活跃子会话 → Session Sheet#19 写 stopped+橙）负责收尾，
+		// 有子会话时等子会话跑完再停；这里写状态会绕过颜色。
 		return true, fmt.Sprintf("调用 boss 工具：boss_progress（session=%s）", sessionID)
 	default:
 		return false, fmt.Sprintf("调用 boss 工具：未知命令 %s（session=%s）", eventType, sessionID)

@@ -58,8 +58,8 @@ const pluginDescriptor = {
   id: PLUGIN_ID,
   name: "OpenBoss EYE",
   description:
-    "Connects OpenBoss Center to OpenClaw: reports session activity, " +
-    "injects quiet-session reminders, and aborts stale agent runs.",
+    "Connects OpenBoss Center to OpenClaw: reports session activity and " +
+    "injects quiet-session reminders.",
   version: PLUGIN_VERSION,
   activation: {
     onStartup: true,

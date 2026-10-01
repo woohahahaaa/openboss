@@ -68,7 +68,6 @@ const ABILITIES = [
   "oc.session.list",
   "get.session_message",
   "oc.status.get",
-  "oc.abort",
   ...SUPPORTED_CAPABILITIES,
 ] as const;
 

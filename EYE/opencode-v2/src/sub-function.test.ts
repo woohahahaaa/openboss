@@ -9,7 +9,6 @@ import { getSessionInfo, capability as sessionCap } from "./sub-function/get-ses
 import { getUserMessage, capability as userCap } from "./sub-function/get-user-message.ts";
 import { getAgentMessage, capability as agentCap } from "./sub-function/get-agent-message.ts";
 import { sendMessage, capability as messageCap } from "./sub-function/send-message.ts";
-import { sendAbort, capability as abortCap } from "./sub-function/send-abort.ts";
 import { setAgentMd, capability as setMdCap } from "./sub-function/set-agent-md.ts";
 import { checkAgentMd, capability as checkMdCap } from "./sub-function/check-agent-md.ts";
 import { AGENT_MD_START_MARKER, AGENT_MD_END_MARKER, agentMdHash } from "./sub-function/agents-md.ts";
@@ -40,7 +39,6 @@ describe("capability descriptors (Debug.md §3 names)", () => {
     expect(userCap).toEqual({ name: "get.user_message", event: "get.user_message", file: "get-user-message.ts" });
     expect(agentCap).toEqual({ name: "get.agent_message", event: "get.agent_message", file: "get-agent-message.ts" });
     expect(messageCap).toEqual({ name: "send.message", event: "send.message", file: "send-message.ts" });
-    expect(abortCap).toEqual({ name: "send.abort", event: "send.abort", file: "send-abort.ts" });
   });
 });
 
@@ -159,20 +157,6 @@ describe("send.message", () => {
   test("returns error when the adapter fails", async () => {
     adapter.failEverything = true;
     const result = await sendMessage(ctx, { sessionID: "S1", type: "reminder", content: "wake up" });
-    expect(result.status).toBe("error");
-  });
-});
-
-describe("send.abort", () => {
-  test("returns ok with aborted when the adapter aborts", async () => {
-    const result = await sendAbort(ctx, { sessionID: "S1" });
-    expect(result).toEqual({ status: "ok", value: { aborted: true } });
-    expect(adapter.abortCalls).toEqual(["S1"]);
-  });
-
-  test("returns error when the adapter fails", async () => {
-    adapter.failEverything = true;
-    const result = await sendAbort(ctx, { sessionID: "S1" });
     expect(result.status).toBe("error");
   });
 });

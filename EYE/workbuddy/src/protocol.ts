@@ -439,12 +439,10 @@ export type EventTypeUnion = typeof EVENT[keyof typeof EVENT];
  *  EYE-side counterpart to the old EYE→Center ack frame types). */
 export const ACK_TASK_TYPES = [
   "send.message",
-  "abort",
   "boss_stop",
   "oc.session.get",
   "oc.session.list",
   "oc.status.get",
-  "oc.abort",
   "agent.md.set",
   "agent.md.check",
 ] as const;

@@ -2,8 +2,8 @@
 
 OpenBoss EYE adapter package for the **WorkBuddy** / CodeBuddy host. It connects a
 running WorkBuddy session to OpenBoss Center over the same WebSocket protocol the
-`_legacy/` implementations use, forwards session activity, injects quiet-session
-reminders, and aborts stale runs.
+`_legacy/` implementations use, forwards session activity and injects quiet-session
+reminders.
 
 This package follows the EYE architecture (see `EYE/_Design Doc/Architecture.md`). The shared
 `manager`, `protocol`, manifest composition and the capability contract are
@@ -85,7 +85,6 @@ One spawned `--mcp` process does everything (single Node process):
 | `get.agent_message`  | disk transcript scan | newest assistant message (or by id) |
 | `send.prompt`        | serve API (`POST /runs`) | accepted = command acknowledged |
 | `send.reminder`      | serve API (`POST /runs`) + echo correlation | manager enforces cooldown/counters |
-| `send.abort`         | serve API (`DELETE /runs`) | |
 
 No capability is faked: adapter failures surface as `error` results; anything that
 cannot be read is a real empty/undefined result; unknown wire frames are never

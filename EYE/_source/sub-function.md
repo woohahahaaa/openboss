@@ -14,9 +14,9 @@
 | session标记boss stop | get-session-message | session.stop 帧 |
 | Center发送提醒 | send-message | Center → Eye 注入消息命令 |
 | Center收到提醒执行回执 | send-message | send.message 成功回执（共享 manager 回执） |
-| Center发送终止 | send-abort | Center → Eye 终止命令 |
-| Center收到终止执行回执 | send-abort | send.abort 成功回执（共享 manager 回执） |
 | 超时无动作检测 | — | Center 侧 watchdog（timeout_no_activity），无插件 sub function |
 | EYE配对动态 | — | 配对层（paired_eye_*），非 get/send |
+
+\* `send.abort`（Center 发送终止）已于 2026-10-01 移除：Center 只在活动表记 stopped，不向对端发终止命令，插件也不再实现该能力。
 
 \* `get-session-message` 已于 2026-09-05 实现：会话生命周期事件（stop / idle / abort / deleted）在插件进程内由事件钩子（send 包装 `recordSessionEnvelope`）写入共享归档 `session-lifecycle.ts`，`get.session_message` 从归档读取返回；chatgpt 因 session 事件走独立 hook-forwarder 进程，无进程内截取，返回 `unsupported`。

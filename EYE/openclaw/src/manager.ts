@@ -20,7 +20,6 @@ import {
   ACK_TASK_TYPES,
   EVENT,
   FRAME,
-  type AbortPayload,
   type AckDetail,
   type AckTaskType,
   type AgentType,
@@ -33,7 +32,6 @@ import {
   type FrameType,
   type GroupingMode,
   type HeartbeatDetail,
-  type OCRequestAbort,
   type OCRequestGetSession,
   type RegisterDetail,
   type SendMessagePayload,
@@ -51,8 +49,6 @@ import type {
   CapabilityDescriptor,
   GetSessionInfoInput,
   GetSessionInfoValue,
-  SendAbortInput,
-  SendAbortValue,
   SendMessageInput,
   SendMessageValue,
   SetAgentMdInput,
@@ -67,7 +63,6 @@ import {
   validateUserMessageValue,
   validateAgentMessageValue,
   validateSendMessageValue,
-  validateSendAbortValue,
   validateSetAgentMdValue,
   validateCheckAgentMdValue,
 } from "./sub-function/contract.js";
@@ -76,7 +71,6 @@ import { capability as sessionMessageCap, getSessionMessage } from "./sub-functi
 import { capability as userMessageCap, getUserMessage } from "./sub-function/get-user-message.js";
 import { capability as agentMessageCap, getAgentMessage } from "./sub-function/get-agent-message.js";
 import { capability as messageCap, sendMessage } from "./sub-function/send-message.js";
-import { capability as abortCap, sendAbort } from "./sub-function/send-abort.js";
 import { capability as setAgentMdCap, setAgentMd } from "./sub-function/set-agent-md.js";
 import { capability as checkAgentMdCap, checkAgentMd } from "./sub-function/check-agent-md.js";
 
@@ -228,14 +222,15 @@ function entry<In, Out>(
   };
 }
 
-/** The EIGHT fixed capabilities, in fixed order (Debug.md §3 / Architecture.md §2). */
+/** The SEVEN fixed capabilities, in fixed order (Debug.md §3 / Architecture.md §2).
+ *  The old "send.abort" capability is gone: Center only records a stop on its
+ *  own sheet and the EYE never terminates a remote session. */
 const CAPABILITIES: readonly CapabilityEntry[] = [
   entry(sessionInfoCap, getSessionInfo),
   entry(sessionMessageCap, getSessionMessage),
   entry(userMessageCap, getUserMessage),
   entry(agentMessageCap, getAgentMessage),
   entry(messageCap, sendMessage),
-  entry(abortCap, sendAbort),
   entry(setAgentMdCap, setAgentMd),
   entry(checkAgentMdCap, checkAgentMd),
 ];
@@ -384,25 +379,6 @@ function buildWireRoutes(
       toUnsupported: unsupportedFrame,
       toError: errorFrame,
     }),
-    // oc.abort → send.abort
-    wireRoute<SendAbortInput, SendAbortValue>({
-      frame: FRAME.OCAbort,
-      capabilityName: abortCap.name,
-      toInput: (env) => {
-        const p = env.payload as OCRequestAbort;
-        return { sessionID: p.sessionID };
-      },
-      invoke: (ctx, input) => sendAbort(ctx, input),
-      validate: validateSendAbortValue,
-      toOk: (env, value) => {
-        const p = env.payload as OCRequestAbort;
-        return ack(env, "oc.abort", {
-          sessionID: p.sessionID,
-        });
-      },
-      toUnsupported: unsupportedFrame,
-      toError: errorFrame,
-    }),
     // send.message → send.message (typed message injection; a reminder is
     // just one type, gated by the manager-side reminder policy)
     wireRoute<SendMessageInput, SendMessageValue>({
@@ -426,26 +402,6 @@ function buildWireRoutes(
           sessionID: p.sessionID,
           taskID: env.id ?? p.taskID,
           type: p.type,
-          eyeInstanceID: identity.eyeInstanceID,
-        });
-      },
-      toUnsupported: unsupportedFrame,
-      toError: errorFrame,
-    }),
-    // abort → send.abort
-    wireRoute<SendAbortInput, SendAbortValue>({
-      frame: FRAME.Abort,
-      capabilityName: abortCap.name,
-      toInput: (env) => {
-        const p = env.payload as AbortPayload;
-        return { sessionID: p.sessionID };
-      },
-      invoke: (ctx, input) => sendAbort(ctx, input),
-      validate: validateSendAbortValue,
-      toOk: (env, value) => {
-        const p = env.payload as AbortPayload;
-        return ack(env, "abort", {
-          sessionID: p.sessionID,
           eyeInstanceID: identity.eyeInstanceID,
         });
       },

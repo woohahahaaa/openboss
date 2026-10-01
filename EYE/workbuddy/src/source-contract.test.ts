@@ -1,6 +1,6 @@
-// Canonical _source contract tests: the five _source sub-functions must return
-// the stable "not implemented at source" unsupported result, and the _source
-// manager must route wire commands to them without ever faking success.
+// Canonical _source contract tests: the canonical _source sub-functions must
+// return the stable "not implemented at source" unsupported result, and the
+// _source manager must route wire commands to them without ever faking success.
 // Mirrors EYE/opencode/src/source-contract.test.ts.
 
 import { describe, expect, test } from "bun:test";
@@ -8,7 +8,6 @@ import { getSessionInfo } from "../../_source/sub-function/get-session-info.ts";
 import { getUserMessage } from "../../_source/sub-function/get-user-message.ts";
 import { getAgentMessage } from "../../_source/sub-function/get-agent-message.ts";
 import { sendMessage } from "../../_source/sub-function/send-message.ts";
-import { sendAbort } from "../../_source/sub-function/send-abort.ts";
 import { setAgentMd } from "../../_source/sub-function/set-agent-md.ts";
 import { checkAgentMd } from "../../_source/sub-function/check-agent-md.ts";
 import { notImplementedSource } from "../../_source/sub-function/contract.ts";
@@ -24,12 +23,11 @@ const ctx: CapabilityContext = {
 };
 
 describe("canonical _source sub-functions", () => {
-  test("all seven return the stable unsupported result", async () => {
+  test("every canonical _source sub-function returns the stable unsupported result", async () => {
     expect(await getSessionInfo(ctx, { sessionID: "S1" })).toEqual(notImplementedSource());
     expect(await getUserMessage(ctx, { sessionID: "S1" })).toEqual(notImplementedSource());
     expect(await getAgentMessage(ctx, { sessionID: "S1" })).toEqual(notImplementedSource());
     expect(await sendMessage(ctx, { sessionID: "S1", type: "reminder", content: "x" })).toEqual(notImplementedSource());
-    expect(await sendAbort(ctx, { sessionID: "S1" })).toEqual(notImplementedSource());
     expect(await setAgentMd(ctx, { content: "x" })).toEqual(notImplementedSource());
     expect(await checkAgentMd(ctx, {})).toEqual(notImplementedSource());
   });

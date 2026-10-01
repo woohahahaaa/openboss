@@ -33,7 +33,7 @@ const IDENTITY: EyeIdentity = {
   name: "EYE",
   version: "0.1.0",
   directory: "/d",
-  abilities: ["oc.session.get", "oc.session.list", "oc.status.get", "oc.abort", "send.message"],
+  abilities: ["oc.session.get", "oc.session.list", "oc.status.get", "send.message"],
   nonce: "nonce-001",
 };
 
@@ -233,27 +233,17 @@ describe("EyeManager wire-command routing", () => {
     });
   });
 
-  test("oc.abort routes to send.abort and acks as oc.abort", async () => {
+  test("abort / oc.abort frames are ignored — the eye never aborts a session", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
     h.socket.receive(envelope(FRAME.OCAbort, { sessionID: "S1", requestID: "r5" }, "env-5"));
-    await tick();
-    expect(h.adapter.abortCalls).toEqual(["S1"]);
-    const acks = ofEvent(h, EVENT.Ack);
-    const reply = acks[0] as unknown as { event: { detail: { taskType: string; requestID: string; sessionID: string } } };
-    expect(reply.event.detail).toEqual({ taskType: "oc.abort", requestID: "env-5", sessionID: "S1" });
-  });
-
-  test("abort routes to send.abort and acks as abort with eyeInstanceID", async () => {
-    const h = makeHarness();
-    h.manager.start();
-    h.socket.open();
     h.socket.receive(envelope(FRAME.Abort, { sessionID: "S1" }, "env-6"));
     await tick();
-    const acks = ofEvent(h, EVENT.Ack);
-    const reply = acks[0] as unknown as { event: { detail: { taskType: string; requestID: string; sessionID: string; eyeInstanceID: string } } };
-    expect(reply.event.detail).toEqual({ taskType: "abort", requestID: "env-6", sessionID: "S1", eyeInstanceID: "inst-001" });
+    // No route for the retired abort commands: nothing executes, no reply.
+    expect(h.adapter.abortCalls).toEqual([]);
+    expect(ofEvent(h, EVENT.Ack)).toHaveLength(0);
+    expect(ofEvent(h, EVENT.Error)).toHaveLength(0);
   });
 
   test("send.message injects a non-reminder message and acks with eyeInstanceID", async () => {

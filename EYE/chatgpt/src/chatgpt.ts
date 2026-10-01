@@ -18,8 +18,8 @@
 //     Kept as the degradation channel for reminders when the desktop app is
 //     not running — the reminder is visible, never faked.
 //
-// Capabilities with no real backend (message bodies, abort) are left
-// unsupported by their sub-functions — this adapter has no method for them.
+// Capabilities with no real backend (message bodies) are left unsupported by
+// their sub-functions — this adapter has no method for them.
 
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";

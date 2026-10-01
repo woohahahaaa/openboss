@@ -1,6 +1,6 @@
 // EYE capability contract — canonical _source copy (EYE/_Design Doc/Architecture.md §5).
 //
-// The manager imports this contract plus the EIGHT fixed sub-function files
+// The manager imports this contract plus the SEVEN fixed sub-function files
 // (Architecture.md §2, filenames and relative paths are fixed). Each file
 // exports a `capability` descriptor (name + diagnostic event per Debug.md §3)
 // and a typed `execute`. The canonical _source implementations of the
@@ -174,18 +174,6 @@ export interface GetSessionMessageValue {
 }
 
 // ---------------------------------------------------------------------------
-// send-abort.ts — capability "send.abort" (stop command)
-// ---------------------------------------------------------------------------
-
-export interface SendAbortInput {
-  sessionID: string;
-}
-
-export interface SendAbortValue {
-  aborted: boolean;
-}
-
-// ---------------------------------------------------------------------------
 // set-agent-md.ts — capability "set.agent_md" (inject the fingerprint block)
 // ---------------------------------------------------------------------------
 
@@ -342,15 +330,6 @@ export function validateCheckAgentMdValue(v: CheckAgentMdValue): string | undefi
   if (typeof v.missing !== "boolean") return `missing must be a boolean, got ${JSON.stringify(v.missing)}`;
   if (v.hash !== undefined && typeof v.hash !== "string") return "hash must be a string";
   if (v.content !== undefined && typeof v.content !== "string") return "content must be a string";
-  return undefined;
-}
-
-/** send.abort owns a single aborted boolean. */
-export function validateSendAbortValue(v: SendAbortValue): string | undefined {
-  if (!isRecord(v)) return "value is not an object";
-  const unexpected = onlyKeys(v, ["aborted"]);
-  if (unexpected !== undefined) return unexpected;
-  if (typeof v.aborted !== "boolean") return `aborted must be a boolean, got ${JSON.stringify(v.aborted)}`;
   return undefined;
 }
 
