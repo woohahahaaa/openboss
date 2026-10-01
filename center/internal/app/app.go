@@ -526,19 +526,6 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			return s.SendRemind(context.Background(), sessionID, text, suppressUntil) == nil
 		},
-		// SendAbort 接「发送中止」节点：向该会话的配对 eye 发 send.abort。
-		// capability 回复（eye 声明不支持）交给 OnError 单独上报，这里不重复推错。
-		SendAbort: func(sessionID string) bool {
-			if ws == nil || sessionID == "" {
-				return false
-			}
-			err := abortWithCorrelation(ws, sessionID)
-			if err != nil && !isHostCapabilityReply(err) {
-				pushErr(errCh, fmt.Sprintf("send abort: %v", err))
-				return false
-			}
-			return true
-		},
 		// RemindText 渲染「发送提醒」节点的两份内置文案：监工提示语 / 进度
 		// 汇报提示语（与设置页全局文案同名、同模板渲染）。会话上下文取自
 		// 会话活动表；查不到记录时用零值（%min 走渲染器的下限 1）。
@@ -566,7 +553,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			return reminder.ReminderText(c.ReminderText, quietSec, remindedCount, config.DefaultReminderLimit)
 		},
 		Boss: func(eventType, sessionID string, detail map[string]any) (bool, string) {
-			return bossDispatch(eventType, sessionID, detail, sh, ov, ws, cfg, errCh, logf)
+			return bossDispatch(eventType, sessionID, detail, sh, ov, cfg, errCh, logf)
 		},
 		RemoveSession: func(sessionID string) {
 			sh.Remove(sessionID)
@@ -636,7 +623,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		PairingEnabled:           pairModeActive,
 		// A session restored from the persisted sheet after a restart has no
 		// in-memory attribution until it reports again; recover it from the
-		// sheet so delivery (test messages, reminders, abort) keeps working.
+		// sheet so delivery (test messages, reminders) keeps working.
 		Attribution: func(sessionID string) (string, bool) {
 			return sh.AgentForSession(sessionID)
 		},
@@ -702,7 +689,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		OnAbort: func(p protocol.AbortEventPayload) {
 			// A native abort is wired into the boss-stop execution: it enters
 			// the canvas as a boss_stop event, so entry-1's bossTool route runs
-			// BossStop (置 stopped + 回发中止帧), exactly like an explicit stop.
+			// BossStop (置 stopped). Center never sends an abort frame back to
+			// the eye — the remote session is only recorded, not terminated.
 			if p.SessionID != "" {
 				if handled, err := nodeGW.run(map[string]any{
 					"sessionID": p.SessionID,
@@ -766,16 +754,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				fmt.Sprintf("eye %s 已确认发送消息执行成功 type=%s (taskID=%s)", eyeInstanceID, messageType, taskID))
 		},
 		OnCommand: func(p protocol.CommandPayload) {
-			applied := handleCommand(p, sh, ov, cfg.QuietDefaultMin*60, errCh)
-			if applied {
-				// /boss command applied: the model is about to echo it back,
-				// so stop it immediately; the resulting event.abort stops
-				// the session (Center's abort policy), which the next user
-				// message revives.
-				if err := abortWithCorrelation(ws, p.SessionID); err != nil && !isHostCapabilityReply(err) {
-					pushErr(errCh, fmt.Sprintf("send abort after /boss: %v", err))
-				}
-			}
+			// /boss applied: the sheet write (stopped + override) is the only
+			// action — the echoing model is left running; Center never aborts
+			// the remote session.
+			_ = handleCommand(p, sh, ov, cfg.QuietDefaultMin*60, errCh)
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
 			}
@@ -1415,6 +1397,38 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			http.Error(w, "session not found", http.StatusNotFound)
 			return
 		}
+		if req.Stopped != nil {
+			// 恢复不再由 Go 直写：真实活动（用户消息/工具调用）会走画布复活。
+			if !*req.Stopped {
+				http.Error(w, "stopped=false 已停用：会话恢复由真实活动触发", http.StatusGone)
+				return
+			}
+			// 旧客户端（EYE 插件）仍用 stopped=true 停止：转画布 Boss Stop，
+			// 保持「停止必须走节点」的约定。
+			agent, hostID := "", ""
+			if node, ok := sh.Find(req.SessionID); ok {
+				agent, hostID = node.Agent, node.HostID
+			}
+			handled, err := nodeGW.runUser(map[string]any{
+				"sessionID": req.SessionID,
+				"eventType": "boss_stop",
+				"agent":     agent,
+				"host":      hostID,
+			})
+			if err != nil {
+				http.Error(w, "Boss Stop 执行失败: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+			if !handled {
+				http.Error(w, "画布未保存 flow，无法执行 Boss Stop", http.StatusServiceUnavailable)
+				return
+			}
+			if evaluateSession != nil {
+				evaluateSession(req.SessionID)
+			}
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		if req.QuietSeconds != nil {
 			secs := *req.QuietSeconds
 			if secs < 0 {
@@ -1436,17 +1450,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				node.QuietSeconds = secs
 			}
 		}
-		if req.Stopped != nil {
-			// 停止/恢复不再由 Go 直写：停止统一走画布 Boss Stop
-			//（POST /api/session/boss-stop），恢复由真实活动触发。
-			http.Error(w, "stopped 参数已停用，请调用 /api/session/boss-stop（画布 Boss Stop）", http.StatusGone)
-			return
-		}
 		w.WriteHeader(http.StatusOK)
 	})
 
 	// UI 的 Boss Stop 按钮：不另写逻辑，直接把 boss_stop 事件交给画布
-	//（入口1 的 boss工具 路由 → Session Sheet 写 stopped+#f07900 → 发中止）。
+	//（入口1 的 boss工具 路由 → Session Sheet 写 stopped+#f07900）。
+	// 只落本侧状态，不向对端 eye 发中止。
 	ws.RegisterHandler("/api/session/boss-stop", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -1464,15 +1473,16 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			writeJSONError(w, http.StatusBadRequest, "sessionID required")
 			return
 		}
-		agent, hostID := "", ""
-		if n, ok := sh.Find(req.SessionID); ok {
-			agent, hostID = n.Agent, n.HostID
+		node, ok := sh.Find(req.SessionID)
+		if !ok || node == nil {
+			writeJSONError(w, http.StatusNotFound, "session 未找到或已删除")
+			return
 		}
 		handled, err := nodeGW.runUser(map[string]any{
 			"sessionID": req.SessionID,
 			"eventType": "boss_stop",
-			"agent":     agent,
-			"host":      hostID,
+			"agent":     node.Agent,
+			"host":      node.HostID,
 		})
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("Boss Stop 执行失败: %v", err))
@@ -2871,8 +2881,8 @@ func parseMinutes(arg string) (int, error) {
 // alias for boss_stop and stops the session directly; a numeric argument
 // sets the per-session quiet threshold override. Errors are pushed to errCh.
 // The boolean result reports whether the command was applied (true, both for
-// stop/p and numeric overrides), so the caller can abort the model that is
-// echoing the /boss input back. Failed parses return false and do not abort.
+// stop/p and numeric overrides). Failed parses return false. Center only
+// records the stop on its own sheet — it never aborts the remote session.
 func handleCommand(p protocol.CommandPayload, sh *sheet.Sheet, ov *overrides.Store, defaultQuietSec int, errCh chan<- string) bool {
 	if p.Command != "boss" || p.SessionID == "" {
 		return false
@@ -3027,35 +3037,6 @@ func terminateWithGrace(runner installer.Runner, pid int) error {
 		return runner.Kill(pid)
 	}
 	return nil
-}
-
-// abortReplyTimeout bounds the correlated abort sent from the event handlers
-// (/boss command, boss_stop, 100% progress) — a human-visible toast follows a
-// transport failure, so the wait must stay short.
-const abortReplyTimeout = 5 * time.Second
-
-// abortWithCorrelation sends one abort to the eye serving sessionID and waits
-// briefly for the reply, so a capability.unsupported answer is attributed to
-// the real session. The eye's capability reply is an error here but is ALSO
-// surfaced by the wsserver OnError path (system-info activity record + toast),
-// so callers surface only transport failures as toasts to avoid double noise.
-func abortWithCorrelation(ws *wsserver.Server, sessionID string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), abortReplyTimeout)
-	defer cancel()
-	reqID := uuid.NewString()
-	_, err := ws.SendToPairedEyeRequest(ctx, sessionID, reqID, protocol.FrameAbort, protocol.AbortPayload{
-		SessionID: sessionID,
-		RequestID: reqID,
-	})
-	return err
-}
-
-// isHostCapabilityReply reports whether err came from the eye replying with a
-// capability.ok/error/unsupported frame rather than from the transport itself
-// (no paired eye, send failure, timeout). OnError already records and toasts
-// those replies; callers must not duplicate them.
-func isHostCapabilityReply(err error) bool {
-	return err != nil && strings.HasPrefix(err.Error(), "capability.")
 }
 
 // clip truncates s to at most max runes, appending an ellipsis when cut.

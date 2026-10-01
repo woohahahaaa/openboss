@@ -440,7 +440,7 @@ export async function sendSessionTestMessage(
     return postSessionTestAction('/api/session/test/send', { sessionID, text });
 }
 
-/** POST /api/session/boss-stop — 交回画布执行 Boss Stop（写 stopped+橙、发中止）。 */
+/** POST /api/session/boss-stop — 交回画布执行 Boss Stop（写 stopped+橙；不向对端发中止）。 */
 export async function bossStopSession(sessionID: string): Promise<SessionTestResult> {
     return postSessionTestAction('/api/session/boss-stop', { sessionID });
 }

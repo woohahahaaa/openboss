@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
 # alive.sh — rebuild & restart the OpenBoss stack. Ports never change:
 #   web UI : 18006 (vite preview in prod / vite dev in dev; /api/* proxied)
+#            runs under a detached supervisor that restarts it if it dies
 #   boss   : 18799 (pinned via ~/.openboss/config.json "port", loopback only)
 #
 # Usage:
@@ -23,6 +24,8 @@ LOG_FILE="$STATE_DIR/log/center.log"
 WEB_DEV_LOG="/tmp/openboss-web-dev.log"
 WEB_PREVIEW_LOG="/tmp/openboss-web-preview.log"
 MODE_FILE="$STATE_DIR/web-mode"
+WEB_SUP_PID_FILE="$STATE_DIR/web-supervisor.pid"
+WEB_SUP_LOG="/tmp/openboss-web-supervisor.log"
 WEB_PORT=18006
 API_PORT=18799
 
@@ -89,7 +92,14 @@ stop_stack() {
   if [ -n "$center_pid" ]; then
     stop_pid "$center_pid" "backend"
   fi
-  # 3) web tier: any vite (dev/preview) plus leftover start-dev revive loops.
+  # 3) web supervisor first, else it would respawn the vite we kill next.
+  web_sup=$(read_pidfile "$WEB_SUP_PID_FILE")
+  if [ -n "$web_sup" ]; then
+    stop_pid "$web_sup" "web supervisor"
+  fi
+  rm -f "$WEB_SUP_PID_FILE"
+  pkill -f "$ROOT_DIR/alive.sh _web-supervise" 2>/dev/null || true
+  # 4) web tier: any vite (dev/preview) plus leftover start-dev revive loops.
   pkill -f "$WEB_DIR/node_modules/.bin/vite" 2>/dev/null || true
   pids=$(lsof -tnPiTCP:"$WEB_PORT" -sTCP:LISTEN 2>/dev/null || true)
   if [ -n "$pids" ]; then
@@ -145,18 +155,70 @@ build_boss() {
   fi
 }
 
-# start_web <preview|dev> <logfile>
+# run_web <preview|dev> — run the vite tier in the foreground. Deliberately
+# no `exec`: the caller is the supervisor loop and must survive vite exiting.
+run_web() {
+  kind="$1"
+  cd "$WEB_DIR" || return 1
+  if [ "$kind" = "preview" ]; then
+    WEB_PORT="$WEB_PORT" OPENBOSS_PORT="$API_PORT" \
+      ./node_modules/.bin/vite preview --strictPort
+  else
+    WEB_PORT="$WEB_PORT" OPENBOSS_PORT="$API_PORT" \
+      ./node_modules/.bin/vite --strictPort
+  fi
+}
+
+# web_supervise <kind> <logfile> — long-lived daemon that keeps the web tier
+# answering on :$WEB_PORT. This is the web-tier counterpart of `boss up
+# --supervise`: without it a vite that dies for any reason stays dead until the
+# next alive.sh run, and the browser keeps rendering the PWA-cached shell while
+# every /api/* call fails ("Center API 不可达").
+web_supervise() {
+  kind="$1"
+  log="$2"
+  while :; do
+    # `|| true` is load-bearing: alive.sh runs under `set -e`, and a crash
+    # (SIGTERM → 143) would otherwise abort the supervisor instead of looping.
+    run_web "$kind" >>"$log" 2>&1 || true
+    printf '%s  [supervisor] vite (%s) exited; restarting in 1s\n' \
+      "$(date '+%Y-%m-%d %H:%M:%S')" "$kind"
+    sleep 1
+  done
+}
+
+# detach CMD... — hand over to a new session leader (Setsid) so the daemon
+# outlives whoever started it: closing the terminal, Finder reclaiming the
+# process group, or the caller's process tree being torn down. Same guarantee
+# up_unix.go's applyDetach gives the backend supervisor. macOS ships no
+# setsid(1); python3 is already required by pin_port.
+detach() {
+  exec python3 -c 'import os, sys
+try:
+    os.setsid()
+except OSError:
+    pass
+os.execvp(sys.argv[1], sys.argv[1:])' "$@"
+}
+
+# start_web <preview|dev> <logfile> — spawn the detached web supervisor and
+# wait for the tier to answer. Idempotent: an already-running supervisor for
+# the same kind is reused instead of racing it for :$WEB_PORT (--strictPort
+# would make the loser crash-loop).
 start_web() {
   kind="$1"
   log="$2"
-  if [ "$kind" = "preview" ]; then
-    (cd "$WEB_DIR" && WEB_PORT="$WEB_PORT" OPENBOSS_PORT="$API_PORT" \
-      nohup ./node_modules/.bin/vite preview --strictPort >"$log" 2>&1 &)
-  else
-    (cd "$WEB_DIR" && WEB_PORT="$WEB_PORT" OPENBOSS_PORT="$API_PORT" \
-      nohup ./node_modules/.bin/vite --strictPort >"$log" 2>&1 &)
+  if pid_alive "$(read_pidfile "$WEB_SUP_PID_FILE")"; then
+    msg "web supervisor already running (pid $(read_pidfile "$WEB_SUP_PID_FILE")) — reusing"
+    return 0
   fi
+  rm -f "$WEB_SUP_PID_FILE"
   msg "web ($kind) starting on :$WEB_PORT (log: $log)"
+  (
+    detach /bin/sh "$ROOT_DIR/alive.sh" _web-supervise "$kind" "$log" \
+      >>"$WEB_SUP_LOG" 2>&1 </dev/null &
+    echo $! >"$WEB_SUP_PID_FILE"
+  )
 }
 
 wait_web() {
@@ -217,6 +279,12 @@ do_status() {
   else
     msg "supervisor: not running"
   fi
+  web_sup_pid=$(read_pidfile "$WEB_SUP_PID_FILE")
+  if pid_alive "$web_sup_pid"; then
+    msg "web supervisor: pid $web_sup_pid (running, log: $WEB_SUP_LOG)"
+  else
+    msg "web supervisor: not running (log: $WEB_SUP_LOG)"
+  fi
   printf -- '---- last lines of %s ----\n' "$LOG_FILE"
   tail -n 10 "$LOG_FILE" 2>/dev/null || echo "(no log yet)"
 }
@@ -243,6 +311,9 @@ case "${1:-}" in
     ;;
   --stop|stop)
     do_stop
+    ;;
+  _web-supervise)
+    web_supervise "${2:?_web-supervise requires a kind}" "${3:?_web-supervise requires a logfile}"
     ;;
   *)
     echo "Usage: $0 [prod|dev] | --status | --stop   (no arg = rebuild & start prod)" >&2

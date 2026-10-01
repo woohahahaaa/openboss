@@ -74,8 +74,6 @@ const OUTPUT_LABELS: Record<string, string> = {
     BossQuiet: '动作执行结果',
     'Boss Progress': '动作执行结果',
     BossProgress: '动作执行结果',
-    'Send Abort': '动作执行结果',
-    SendAbort: '动作执行结果',
     Delay: '延迟放行',
     'Send Reminder': '动作执行结果',
     SendReminder: '动作执行结果',

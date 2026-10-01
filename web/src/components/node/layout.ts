@@ -11,10 +11,10 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 50;
+export const LAYOUT_VERSION = 51;
 
 // ---------------------------------------------------------------------------
-// 预置节点图 = 当前部署画布的快照（77 节点/80 连线/3 编组/2 容器，layoutV 50）：
+// 预置节点图 = 当前部署画布的快照（76 节点/79 连线/3 编组/2 容器，layoutV 51）：
 // 由 web/scripts/gen-default-graph.py 从画布导出，改画布后重新生成即可同步默认图。
 // ---------------------------------------------------------------------------
 
@@ -191,7 +191,6 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Extract", x: 268, y: 1305.125 },
     { name: "Send Reminder", x: 1028, y: 897.875 },
     { name: "Send Reminder", x: 648, y: 1374.45 },
-    { name: "Send Abort", x: 1160, y: 840 },
     { name: "JSON", x: 400, y: 282.5 },
 ];
 
@@ -282,7 +281,6 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: "Send Reminder#1", to: "Condition#13", param: "data" },
     { from: "Condition#13", to: "Session Sheet#20", param: "data", sourceHandle: "out:success" },
     { from: "Condition", to: "Session Sheet#21", param: "data", sourceHandle: "out:bossStop" },
-    { from: "Session Sheet#21", to: "Send Abort", param: "data" },
     { from: "Session Sheet#22", to: "Loop", param: "data" },
     { from: "Session Sheet#23", to: "Condition#11", param: "data" },
     { from: "Condition#10", to: "Loop#1", param: "data", sourceHandle: "out:other" },
@@ -321,7 +319,7 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
 /** 预置编组：members 里可用 容器#N 引用容器。 */
 /** 预置编组：members 里可用 容器#N 引用容器。 */
 export const DEFAULT_GROUPS: Array<{ title: string; members: string[] }> = [
-    { title: "入口 1：EYE 活动", members: ["Eye Event", "Condition", "Boss Quiet", "Boss Progress", "Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "Child Check", "Constant", "Condition#3", "Session Sheet#2", "Session Sheet#3", "Session Sheet#21", "Send Abort", "Session Sheet#25", "JSON", "Session Sheet#33"] },
+    { title: "入口 1：EYE 活动", members: ["Eye Event", "Condition", "Boss Quiet", "Boss Progress", "Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "Child Check", "Constant", "Condition#3", "Session Sheet#2", "Session Sheet#3", "Session Sheet#21", "Session Sheet#25", "JSON", "Session Sheet#33"] },
     { title: "入口 2：Center轮询 EYE", members: ["Timer", "Constant#1", "Session Sheet#4", "Query Eye", "容器#1"] },
     { title: "入口 3：Center轮询 Session Sheet", members: ["Timer#1", "Session Sheet#15", "容器#0"] },
 ];

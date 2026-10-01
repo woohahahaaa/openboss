@@ -80,9 +80,11 @@ func TestSplitBossNodesRewritesGraph(t *testing.T) {
 	quiet := doc.idByName("Boss Quiet")
 	progress := doc.idByName("Boss Progress")
 	sheet := doc.idByName("Session Sheet")
-	abort := doc.idByName("Send Abort")
-	if quiet == "" || progress == "" || sheet == "" || abort == "" {
-		t.Fatalf("缺少新节点 quiet=%q progress=%q sheet=%q abort=%q", quiet, progress, sheet, abort)
+	if quiet == "" || progress == "" || sheet == "" {
+		t.Fatalf("缺少新节点 quiet=%q progress=%q sheet=%q", quiet, progress, sheet)
+	}
+	if abort := doc.idByName("Send Abort"); abort != "" {
+		t.Fatalf("Center 不再有发送中止节点，迁移不应重建: %q", abort)
 	}
 
 	// 上游条件规则拆成三条出口。
@@ -102,7 +104,7 @@ func TestSplitBossNodesRewritesGraph(t *testing.T) {
 		t.Fatalf("条件规则仍含合并的 bossTool: %s", condRules)
 	}
 
-	// 三条出口各接各的节点，stop 再串到 SendAbort。
+	// 三条出口各接各的节点；stop 只落 Session Sheet，没有下游中止。
 	edgeTo := func(handle string) string {
 		for _, e := range doc.Edges {
 			if e.Source == condID && e.SourceHandle == handle {
@@ -120,14 +122,10 @@ func TestSplitBossNodesRewritesGraph(t *testing.T) {
 	if got := edgeTo("out:bossStop"); got != sheet {
 		t.Fatalf("out:bossStop → %q, want %q", got, sheet)
 	}
-	abortFed := ""
 	for _, e := range doc.Edges {
 		if e.Source == sheet {
-			abortFed = e.Target
+			t.Fatalf("Session Sheet 不应再有下游（发送中止已移除）: → %q", e.Target)
 		}
-	}
-	if abortFed != abort {
-		t.Fatalf("Session Sheet → %q, want SendAbort %q", abortFed, abort)
 	}
 
 	// 组 children：旧 BossTool 出、新节点进。
@@ -137,7 +135,7 @@ func TestSplitBossNodesRewritesGraph(t *testing.T) {
 			children = n.Data.Children
 		}
 	}
-	for _, want := range []string{quiet, progress, sheet, abort} {
+	for _, want := range []string{quiet, progress, sheet} {
 		found := false
 		for _, c := range children {
 			if c == want {
@@ -160,6 +158,48 @@ func TestSplitBossNodesNoRuleNoop(t *testing.T) {
 	flow := `{"layoutV":37,"nodes":[{"id":"e#BossTool","type":"function","data":{"node":{"name":"BossTool"}}}],"edges":[]}`
 	if _, changed := splitBossNodes([]byte(flow)); changed {
 		t.Fatal("无条件规则不应改动")
+	}
+}
+
+// TestStripSendAbortNodes 已迁移过的画布（含历史「发送中止」节点）在启动时被
+// 摘掉：节点、相关边、编组 children 一并清理；幂等；其它节点/边不动。
+func TestStripSendAbortNodes(t *testing.T) {
+	flow := []byte(`{"layoutV":50,"nodes":[
+		{"id":"f#EyeEvent","type":"function","data":{"node":{"name":"Eye Event"},"values":{}}},
+		{"id":"center/internal/nodelogic/datatable.go#SessionSheet","type":"function","data":{"node":{"name":"Session Sheet"},"values":{}}},
+		{"id":"center/internal/nodelogic/executor.go#SendAbort","type":"function","data":{"node":{"name":"Send Abort"},"values":{}}},
+		{"id":"g1","type":"group","data":{"title":"入口 1","children":["center/internal/nodelogic/executor.go#SendAbort","f#EyeEvent"]}}
+	],"edges":[
+		{"id":"e1","source":"f#EyeEvent","target":"center/internal/nodelogic/datatable.go#SessionSheet","sourceHandle":"out","targetHandle":"in:data"},
+		{"id":"e2","source":"center/internal/nodelogic/datatable.go#SessionSheet","target":"center/internal/nodelogic/executor.go#SendAbort","sourceHandle":"out","targetHandle":"in:data"}
+	]}`)
+	out, changed := stripSendAbortNodes(flow)
+	if !changed {
+		t.Fatal("含 Send Abort 节点的画布应触发清理")
+	}
+	var doc migratedDoc
+	if err := json.Unmarshal(out, &doc); err != nil {
+		t.Fatalf("清理结果非法 JSON: %v", err)
+	}
+	if doc.idByName("Send Abort") != "" || doc.idByName("SendAbort") != "" {
+		t.Fatal("Send Abort 节点应被移除")
+	}
+	if len(doc.Edges) != 1 || doc.Edges[0].Source != "f#EyeEvent" {
+		t.Fatalf("只应保留无关边: %+v", doc.Edges)
+	}
+	var children []string
+	for _, n := range doc.Nodes {
+		if len(n.Data.Children) > 0 {
+			children = n.Data.Children
+		}
+	}
+	for _, c := range children {
+		if strings.Contains(c, "SendAbort") {
+			t.Fatalf("编组 children 仍含已删除节点: %v", children)
+		}
+	}
+	if _, again := stripSendAbortNodes(out); again {
+		t.Fatal("二次清理应幂等")
 	}
 }
 

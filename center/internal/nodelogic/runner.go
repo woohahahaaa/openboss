@@ -43,12 +43,11 @@ func runNode(ctx base.NodeContext) (any, error) {
 		return bossTool("boss_quiet", packetMap(ctx)), nil
 	case "BossProgress", "Boss Progress":
 		return bossTool("boss_progress", packetMap(ctx)), nil
-	case "SendAbort", "Send Abort":
-		return SendAbort(packetMap(ctx)), nil
 	case "BossTool", "BossStop":
 		// 旧画布兼容：迁移前的 BossTool（全类型）与 BossStop（只停止）节点按
 		// 上游 eventType 自行认领；新画布已拆成 BossQuiet / BossProgress +
-		// 「Session Sheet + SendAbort」的结束会话组合（见 app 的 boss 节点迁移）。
+		// 「Session Sheet 写 stopped」（见 app 的 boss 节点迁移）。Center 不再
+		// 提供「发送中止」节点。
 		return bossTool(jsonField(packetMap(ctx), "eventType"), packetMap(ctx)), nil
 	case "ChildCheck", "Child Check":
 		return ChildCheck(packetMap(ctx), auxStr(ctx.Aux, ctx.ID, "states"), values["field"]), nil

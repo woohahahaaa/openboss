@@ -128,24 +128,3 @@ func SendReminder(data map[string]any, remindSource string, remindText string) m
 	}
 	return out
 }
-
-// SendAbort：向会话的配对 eye 发一次中止请求（send.abort），让 Agent 当前一轮
-// 停止执行。只负责发帧，不改活动表——需要落状态时在画布上另接一个「Session Sheet」。
-// 「结束会话」因此由画布组合而成：Session Sheet（写 State=stopped;EndAt=now）→ SendAbort。
-// @name Send Abort
-// - @in data：上游整包 JSON（取其中的 sessionID 定位会话）
-//
-// 输出 JSON：success / sessionID / agent / hostID
-func SendAbort(data map[string]any) map[string]any {
-	sessionID := jsonField(data, "sessionID")
-	ok := true
-	if r := base.ActiveRuntime(); r != nil && r.SendAbort != nil {
-		ok = r.SendAbort(sessionID)
-	}
-	return map[string]any{
-		"success":   ok,
-		"sessionID": sessionID,
-		"agent":     pktAgent(data),
-		"hostID":    pktHost(data),
-	}
-}

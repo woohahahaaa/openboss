@@ -193,34 +193,29 @@ func TestEntry1ChainAgentTextStopped(t *testing.T) {
 }
 
 // TestEntry1ChainBossTool 入口1 ⑤：条件分流的三个 boss 出口各走各的节点——
-// quiet/progress 调 boss 工具回调、不改状态；stop 走「Session Sheet 写 stopped
-// → SendAbort」，只发中止、不调 boss 回调。
+// quiet/progress 调 boss 工具回调、不改状态；stop 走「Session Sheet 写 stopped」，
+// 只在本侧落状态、不调 boss 回调，也绝不向对端发中止。
 func TestEntry1ChainBossTool(t *testing.T) {
 	cases := []struct {
 		eventType string
 		extra     map[string]any
 		wantBoss  bool
-		wantAbort bool
 		wantState string
 	}{
-		{"boss_quiet", map[string]any{"minutes": float64(10)}, true, false, sheet.StateWorking},
-		{"boss_stop", nil, false, true, sheet.StateStopped},
-		{"boss_progress", map[string]any{"progressPercent": float64(50)}, true, false, sheet.StateWorking},
+		{"boss_quiet", map[string]any{"minutes": float64(10)}, true, sheet.StateWorking},
+		{"boss_stop", nil, false, sheet.StateStopped},
+		{"boss_progress", map[string]any{"progressPercent": float64(50)}, true, sheet.StateWorking},
 	}
 	for _, tc := range cases {
 		t.Run(tc.eventType, func(t *testing.T) {
 			sh := newChainSheet(t)
 			defer base.SetRuntime(nil)
-			bossCalls, abortCalls := 0, 0
+			bossCalls := 0
 			base.SetRuntime(&base.Runtime{
 				Sheet: sh,
 				Boss: func(eventType, sessionID string, detail map[string]any) (bool, string) {
 					bossCalls++
 					return true, "ok"
-				},
-				SendAbort: func(sessionID string) bool {
-					abortCalls++
-					return true
 				},
 			})
 			base.SetSheet(sh)
@@ -234,9 +229,6 @@ func TestEntry1ChainBossTool(t *testing.T) {
 			}
 			if (bossCalls == 1) != tc.wantBoss {
 				t.Fatalf("boss 回调 = %d, wantBoss=%v", bossCalls, tc.wantBoss)
-			}
-			if (abortCalls == 1) != tc.wantAbort {
-				t.Fatalf("SendAbort 回调 = %d, wantAbort=%v", abortCalls, tc.wantAbort)
 			}
 			pn, _ := sh.Find("P")
 			if pn.State != tc.wantState {
@@ -281,7 +273,6 @@ func entry1TestFlow() string {
 		fnNode("bossq", "Boss Quiet", 2, -3, map[string]string{}),
 		fnNode("bossp", "Boss Progress", 2, -2, map[string]string{}),
 		fnNode("wstop", "Session Sheet", 2, -1, sheetVals("State;EndAt", "stopped;now")),
-		fnNode("abort", "Send Abort", 3, -1, map[string]string{}),
 		fnNode("rd3", "Session Sheet", 2, 1, sheetRead()),
 		fnNode("const", "Constant", 2, 2, map[string]string{"value": "working;subsession_working"}),
 		fnNode("cstop", "Condition", 3, 1, map[string]string{"rules": condJSON("isStopped", "State", "=", "stopped")}),
@@ -304,7 +295,6 @@ func entry1TestFlow() string {
 		{"e2a", "cls", "bossq", "out:bossQuiet", "in:data"},
 		{"e2b", "cls", "bossp", "out:bossProgress", "in:data"},
 		{"e2c", "cls", "wstop", "out:bossStop", "in:data"},
-		{"e2d", "wstop", "abort", "out", "in:data"},
 		{"e3", "cls", "rd3", "out:agentTextOutput", "in:data"},
 		{"e4", "cls", "rdmain", "out:activeEvent", "in:data"},
 		{"e5", "rd3", "cstop", "out", "in:data"},

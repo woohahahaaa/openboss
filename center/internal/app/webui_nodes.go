@@ -18,7 +18,6 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/protocol"
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
 	"github.com/woohahahaaa/wogo/center/internal/topologystore"
-	"github.com/woohahahaaa/wogo/center/internal/wsserver"
 )
 
 type nodeEngineGateway struct {
@@ -226,8 +225,9 @@ func (g *nodeEngineGateway) engine() (*base.Engine, error) {
 
 // bossDispatch executes one boss tool call for the canvas's 调用boss工具
 // node. Semantics mirror the wsserver OnBoss/OnBossStop/OnBossProgress
-// callbacks exactly (same sheet writes, abort frames, evaluate hooks).
-func bossDispatch(eventType, sessionID string, detail map[string]any, sh *sheet.Sheet, ov *overrides.Store, ws *wsserver.Server, cfg config.Config, errCh chan<- string, logf func(string, ...interface{})) (bool, string) {
+// callbacks exactly (same sheet writes and evaluate hooks); no abort frame
+// is ever sent to the paired eye.
+func bossDispatch(eventType, sessionID string, detail map[string]any, sh *sheet.Sheet, ov *overrides.Store, cfg config.Config, errCh chan<- string, logf func(string, ...interface{})) (bool, string) {
 	switch eventType {
 	case "boss_quiet":
 		if sessionID == "" {
@@ -254,11 +254,10 @@ func bossDispatch(eventType, sessionID string, detail map[string]any, sh *sheet.
 		}
 		return true, fmt.Sprintf("调用 boss 工具：boss_quiet（session=%s，静默阈值 %ds）", sessionID, seconds)
 	case "boss_stop":
+		// 只在本侧落 stopped：绝不向对端 eye 发 send.abort，远端 agent 的
+		// session 由它自己继续/结束，Center 不主动终止。
 		sh.Stop(sessionID, protocol.Now())
-		if err := abortWithCorrelation(ws, sessionID); err != nil && !isHostCapabilityReply(err) {
-			pushErr(errCh, fmt.Sprintf("send abort after boss_stop: %v", err))
-		}
-		return true, fmt.Sprintf("调用 boss 工具：boss_stop（session=%s，已置 stopped 并发送中止）", sessionID)
+		return true, fmt.Sprintf("调用 boss 工具：boss_stop（session=%s，已置 stopped）", sessionID)
 	case "boss_progress":
 		if sessionID == "" || !sh.IsRoot(sessionID) {
 			return true, fmt.Sprintf("调用 boss 工具：boss_progress（session=%s，非 root，忽略）", sessionID)
@@ -275,10 +274,8 @@ func bossDispatch(eventType, sessionID string, detail map[string]any, sh *sheet.
 		}
 		sh.UpdateProgress(sessionID, percent, remaining)
 		if percent != nil && *percent >= 100 {
+			// 同样只落状态，不发中止（见 boss_stop 分支）。
 			sh.Stop(sessionID, protocol.Now())
-			if err := abortWithCorrelation(ws, sessionID); err != nil && !isHostCapabilityReply(err) {
-				pushErr(errCh, fmt.Sprintf("send abort after 100%% progress: %v", err))
-			}
 		}
 		return true, fmt.Sprintf("调用 boss 工具：boss_progress（session=%s）", sessionID)
 	default:

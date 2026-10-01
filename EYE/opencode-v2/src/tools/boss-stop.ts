@@ -4,9 +4,10 @@
 // semantics live here, in one place.
 //
 // The agent invokes it when the current task is done or blocked on user
-// input; we send a unified `boss_stop` event to Center (which evicts the
-// session and its subtree from the activity sheet, and aborts the Agent) and
-// then suppress the session so the wrap-up event stream cannot resurrect it.
+// input; we send a unified `boss_stop` event to Center (which records the
+// session as stopped on its activity sheet — Center never terminates the
+// remote session) and then suppress the session so the wrap-up event stream
+// cannot resurrect it.
 // The request is retried with backoff so a stop issued while Center is
 // mid-restart still lands once the socket reopens. Center must ack with
 // detail.requestID === ours; EYE times out and retries at most 4 times.

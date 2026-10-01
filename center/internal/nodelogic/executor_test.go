@@ -73,35 +73,6 @@ func TestBossSplitNodesClaimOwnType(t *testing.T) {
 	}
 }
 
-// TestSendAbortNode 发送中止节点：发一次 send.abort，不改活动表。
-func TestSendAbortNode(t *testing.T) {
-	got := ""
-	base.SetRuntime(&base.Runtime{
-		SendAbort: func(sessionID string) bool { got = sessionID; return true },
-	})
-	defer base.SetRuntime(nil)
-	out, err := runNode(base.NodeContext{
-		ID:     "t#SendAbort",
-		Name:   "Send Abort",
-		Packet: map[string]any{"sessionID": "s-1"},
-	})
-	if err != nil {
-		t.Fatalf("runNode: %v", err)
-	}
-	m, _ := out.(map[string]any)
-	if got != "s-1" || m["success"] != true || m["sessionID"] != "s-1" {
-		t.Fatalf("SendAbort out=%v got=%q", out, got)
-	}
-
-	// 未装配 runtime（面板预览）退回 stub，不 panic。
-	base.SetRuntime(nil)
-	out, _ = runNode(base.NodeContext{ID: "t#SendAbort", Name: "Send Abort", Packet: map[string]any{"sessionID": "s-2"}})
-	m, _ = out.(map[string]any)
-	if m["success"] != true || m["sessionID"] != "s-2" {
-		t.Fatalf("SendAbort stub out=%v", out)
-	}
-}
-
 // Test发送提醒ManualUsesConfiguredText 旧画布（无「提醒来源」）与手动输入
 // 都沿用手填的提醒文案，不走模板渲染。
 func Test发送提醒ManualUsesConfiguredText(t *testing.T) {

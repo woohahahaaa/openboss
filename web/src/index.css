@@ -2444,9 +2444,16 @@
 .wg-test-actions-row.wg-test-top-row {
     align-items: flex-end;
 }
+/* 按钮行用 grid 等分：不依赖 flex 剩余空间分配，N 个按钮各占等宽 1 份。 */
+.wg-test-btn-row {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+}
 .wg-test-btn-row .wg-u-btn {
     flex: 1 1 0;
     min-width: 0;
+    width: 100%;
 }
 .wg-test-sep {
     width: 1px;

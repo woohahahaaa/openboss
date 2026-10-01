@@ -6,14 +6,16 @@
 //
 //	bossQuiet    → BossQuiet
 //	bossProgress → BossProgress
-//	bossStop     → Session Sheet(State=stopped;EndAt=now) → SendAbort
+//	bossStop     → Session Sheet(State=stopped;EndAt=now)
 //
 // So the migration splits the one classifier rule into three named rules and
 // wires each output to its target. BossStop is gone: stopping a session is a
-// plain composite (mark the sheet stopped, then send the abort frame).
+// plain sheet write — Center only records the stop and never aborts the
+// remote agent session, so every historical 「Send Abort」 node is stripped
+// from stored canvases too.
 //
-// The rewrite is idempotent: it triggers only while a BossTool or BossStop node
-// remains, and the target graph contains neither.
+// The rewrite is idempotent: it triggers only while a BossTool/BossStop or a
+// SendAbort node remains, and the target graph contains none.
 package app
 
 import (
@@ -38,9 +40,9 @@ const (
 	executorFile  = "center/internal/nodelogic/executor.go"
 )
 
-// migrateBossNodes rewrites the stored canvas if it still carries a BossTool or
-// BossStop node. It is the only load-time canvas migration and is safe to call
-// on every startup.
+// migrateBossNodes rewrites the stored canvas if it still carries a BossTool /
+// BossStop node or a historical SendAbort node. It is the only load-time
+// canvas migration and is safe to call on every startup.
 func migrateBossNodes(store *topologystore.Store, logf func(string, ...interface{})) {
 	if store == nil {
 		return
@@ -50,11 +52,14 @@ func migrateBossNodes(store *topologystore.Store, logf func(string, ...interface
 		return
 	}
 	out, changed := splitBossNodes(flow)
+	if stripped, c := stripSendAbortNodes(out); c {
+		out, changed = stripped, true
+	}
 	if !changed {
 		return
 	}
 	store.SetFlow(out)
-	logf("topology: split legacy boss node into BossQuiet/BossProgress + Session Sheet + SendAbort")
+	logf("topology: boss node migration (sheet stop only; SendAbort stripped)")
 }
 
 // migrateCanvasValues re-applies two entry-2 canvas value fixes that were
@@ -234,9 +239,6 @@ func splitBossNodes(flow []byte) ([]byte, bool) {
 	sheetID := uniqueNodeID(datatableFile+"#SessionSheet", existing)
 	existing[sheetID] = true
 	add(mkCanvasNode(sheetID, "Session Sheet", datatableFile, baseX+220, baseY, parentGroup, sessionSheetStopValues))
-	abortID := uniqueNodeID(filePath+"#SendAbort", existing)
-	existing[abortID] = true
-	add(mkCanvasNode(abortID, "Send Abort", filePath, baseX+440, baseY, parentGroup, nil))
 
 	// Rebuild edges: drop every family edge, then wire the three split rule
 	// outputs. Conditional/other edges (not touching the family) are kept.
@@ -268,7 +270,6 @@ func splitBossNodes(flow []byte) ([]byte, bool) {
 	link(condID, quietID, "out:bossQuiet")
 	link(condID, progressID, "out:bossProgress")
 	link(condID, sheetID, "out:bossStop")
-	link(sheetID, abortID, "out")
 
 	// Group membership: drop removed ids, append the new nodes to the group that
 	// hosted the removed node.
@@ -313,6 +314,87 @@ func splitBossNodes(flow []byte) ([]byte, bool) {
 		return flow, false
 	}
 	return out, true
+}
+
+// stripSendAbortNodes removes every historical 「发送中止」(SendAbort) node,
+// the edges touching it and its id from group children. Center only records a
+// stop on its own sheet and never aborts the remote agent session, so canvases
+// migrated before that decision must not keep the node alive. Idempotent.
+func stripSendAbortNodes(flow []byte) ([]byte, bool) {
+	var doc map[string]any
+	if err := json.Unmarshal(flow, &doc); err != nil {
+		return flow, false
+	}
+	rawNodes, _ := doc["nodes"].([]any)
+	if len(rawNodes) == 0 {
+		return flow, false
+	}
+	removed := map[string]bool{}
+	nodes := make([]any, 0, len(rawNodes))
+	for _, raw := range rawNodes {
+		n, _ := raw.(map[string]any)
+		if n != nil && sendAbortNodeName(canvasNodeName(n)) {
+			if id, _ := n["id"].(string); id != "" {
+				removed[id] = true
+			}
+			continue
+		}
+		nodes = append(nodes, raw)
+	}
+	if len(removed) == 0 {
+		return flow, false
+	}
+
+	rawEdges, _ := doc["edges"].([]any)
+	edges := make([]any, 0, len(rawEdges))
+	for _, raw := range rawEdges {
+		e, _ := raw.(map[string]any)
+		if e != nil {
+			src, _ := e["source"].(string)
+			tgt, _ := e["target"].(string)
+			if removed[src] || removed[tgt] {
+				continue
+			}
+		}
+		edges = append(edges, raw)
+	}
+	// Drop removed ids from group / container children lists.
+	for _, raw := range nodes {
+		n, _ := raw.(map[string]any)
+		if n == nil {
+			continue
+		}
+		data, _ := n["data"].(map[string]any)
+		if data == nil {
+			continue
+		}
+		children, ok := data["children"].([]any)
+		if !ok {
+			continue
+		}
+		out := make([]any, 0, len(children))
+		for _, c := range children {
+			id, _ := c.(string)
+			if !removed[id] {
+				out = append(out, c)
+			}
+		}
+		data["children"] = out
+	}
+
+	doc["nodes"] = nodes
+	doc["edges"] = edges
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return flow, false
+	}
+	return out, true
+}
+
+// sendAbortNodeName matches the retired 「发送中止」 function by its display
+// name, including the pre-rename spelling seen in old canvases.
+func sendAbortNodeName(name string) bool {
+	return name == "Send Abort" || name == "SendAbort"
 }
 
 // splitBossRule finds the combined boss rule in a Condition node's `rules` and
