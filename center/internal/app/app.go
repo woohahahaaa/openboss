@@ -110,7 +110,7 @@ import (
 )
 
 // Version is the WOGO Center version, reported by `wogo version` and the menu.
-const Version = "0.34.0"
+const Version = "0.35.0"
 
 // eyeHookEnvelope is the decoded lifecycle-hook POST: the unified
 // EYE → Center envelope (20260904-0920-communication-update-unified-message-format
@@ -659,7 +659,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			// 统一字段优先，旧 parentID / ancestors 链在此解析成直接父，随
 			// 事件包下发给画布（层级写表由节点链完成）。
 			parentID := protocol.DirectParent(p.ParentSessionID, p.ParentID, p.Ancestors)
-			if handled, err := nodeGW.run(map[string]any{
+			if handled, err := dispatchActiveEvent(nodeGW, sh, map[string]any{
 				"sessionID":       p.SessionID,
 				"eventType":       eventType,
 				"toolName":        p.ToolName,
@@ -963,7 +963,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		// 画布是唯一业务路径：hook 生命周期事件也走节点引擎；任何未处理
 		// （无 flow）都显式告警，不再回退到硬编码业务。
 		runCanvas := func(event map[string]any) {
-			if handled, err := nodeGW.run(event); err != nil {
+			if handled, err := dispatchActiveEvent(nodeGW, sh, event); err != nil {
 				pushErr(errCh, fmt.Sprintf("节点引擎执行 hook 活动失败: %v", err))
 			} else if !handled {
 				logf("nodelogic: hook 活动未处理（画布未保存 flow）：session=%s", env.SessionID)

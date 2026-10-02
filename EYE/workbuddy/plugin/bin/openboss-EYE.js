@@ -2045,10 +2045,9 @@ function wireRoute(route) {
     toError: (env, message) => route.toError(env, message)
   };
 }
-function buildWireRoutes(identity, nowSec) {
-  const nowMs = () => nowSec() * 1000;
+function buildWireRoutes(identity, frameNowMs) {
   const ack = (env, taskType, detail) => ({
-    time: nowMs(),
+    time: frameNowMs(),
     host: identity.hostID,
     agentType: identity.agent,
     event: {
@@ -2058,7 +2057,7 @@ function buildWireRoutes(identity, nowSec) {
     }
   });
   const reply = (env, type, status, detail) => ({
-    time: nowMs(),
+    time: frameNowMs(),
     host: identity.hostID,
     agentType: identity.agent,
     event: { type, status, detail }
@@ -2398,6 +2397,7 @@ class EyeManager {
   transport;
   timers;
   nowSecFn;
+  frameNowMs;
   heartbeatIntervalMs;
   debugEnabled;
   wireRoutes;
@@ -2411,13 +2411,14 @@ class EyeManager {
     this.opts = opts;
     this.timers = opts.timers ?? defaultTimers();
     this.nowSecFn = opts.now ?? (() => Math.floor(Date.now() / 1000));
+    this.frameNowMs = opts.nowMs ?? (() => Date.now());
     this.heartbeatIntervalMs = opts.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
     this.debugEnabled = opts.debug ?? false;
     const reconnect = {
       initialMs: opts.reconnect?.initialMs ?? RECONNECT_INITIAL_MS,
       maxMs: opts.reconnect?.maxMs ?? RECONNECT_MAX_MS
     };
-    this.wireRoutes = buildWireRoutes(opts.identity, this.nowSecFn);
+    this.wireRoutes = buildWireRoutes(opts.identity, this.frameNowMs);
     this.transport = new EyeTransport({
       createSocket: opts.createSocket,
       reconnect,
@@ -2438,7 +2439,7 @@ class EyeManager {
   }
   stop(reason = "eye-dispose") {
     this.transport.send({
-      time: this.nowMs(),
+      time: this.frameNowMs(),
       host: this.hostID(),
       agentType: this.agentType(),
       event: { type: EVENT.Unregister, detail: { reason } }
@@ -2447,14 +2448,14 @@ class EyeManager {
     this.transport.disconnect();
   }
   send(env) {
-    const stamped = this.stamp(env, this.nowMs());
+    const stamped = this.stamp(env, this.frameNowMs());
     if (env.event.type === EVENT.UserTextInput && env.sessionID !== undefined) {
       this.noteUserActivity(env.sessionID);
     }
     return this.transport.send(stamped);
   }
   request(env, options) {
-    return this.transport.request(this.stamp(env, this.nowMs()), options);
+    return this.transport.request(this.stamp(env, this.frameNowMs()), options);
   }
   async route(capabilityName, input) {
     for (const cap of CAPABILITIES) {
@@ -2488,7 +2489,7 @@ class EyeManager {
     if (!this.debugEnabled)
       return;
     this.transport.send({
-      time: info.ts !== undefined ? info.ts * 1000 : this.nowMs(),
+      time: info.ts !== undefined ? info.ts * 1000 : this.frameNowMs(),
       host: this.hostID(),
       agentType: this.agentType(),
       event: {
@@ -2550,7 +2551,7 @@ class EyeManager {
       ...authToken !== undefined && authToken.length > 0 ? { token: authToken } : {}
     };
     const ok = this.transport.send({
-      time: this.nowMs(),
+      time: this.frameNowMs(),
       host: this.hostID(),
       agentType: this.agentType(),
       event: { type: EVENT.Register, detail }
@@ -2739,7 +2740,7 @@ class EyeManager {
     if (!this.debugEnabled)
       return;
     this.transport.send({
-      time: this.nowMs(),
+      time: this.frameNowMs(),
       host: this.hostID(),
       agentType: this.agentType(),
       event: {
@@ -2767,7 +2768,7 @@ class EyeManager {
   startHeartbeat() {
     this.heartbeatTimer = this.timers.setInterval(() => {
       this.transport.send({
-        time: this.nowMs(),
+        time: this.frameNowMs(),
         host: this.hostID(),
         agentType: this.agentType(),
         event: { type: EVENT.Heartbeat, detail: {} }
@@ -2910,11 +2911,16 @@ async function executeBossStop(request, suppressor, sessionID, directory, worktr
   const sessionKey = bossStopSessionKey(sessionID, directory, worktree);
   const requestID = randomUUID4();
   const detail = buildBossStopDetail(requestID, directory, worktree);
-  await requestWithRetry(request, {
-    sessionID: sessionKey,
-    event: { type: EVENT.BossStop, detail }
-  }, EVENT.BossStop, requestID);
   suppressor.suppress(sessionKey);
+  try {
+    await requestWithRetry(request, {
+      sessionID: sessionKey,
+      event: { type: EVENT.BossStop, detail }
+    }, EVENT.BossStop, requestID);
+  } catch (err) {
+    suppressor.clear(sessionKey);
+    throw err;
+  }
 }
 var MAX_STOP_TRIES = 4;
 var RETRY_BASE_MS = 500;

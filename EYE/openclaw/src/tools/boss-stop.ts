@@ -81,11 +81,21 @@ export async function executeBossStop(
   const sessionKey = bossStopSessionKey(sessionID, directory, worktree);
   const requestID = randomUUID();
   const detail = buildBossStopDetail(requestID, directory, worktree);
-  await requestWithRetry(request, {
-    sessionID: sessionKey,
-    event: { type: EVENT.BossStop, detail },
-  }, EVENT.BossStop, requestID);
+  // Suppress before the ack round-trip: wrap-up events from the same batch can
+  // arrive while Center is being told to stop, and they must not resurrect the
+  // already-stopped session. A failed stop rolls this back below.
   suppressor.suppress(sessionKey);
+  try {
+    await requestWithRetry(request, {
+      sessionID: sessionKey,
+      event: { type: EVENT.BossStop, detail },
+    }, EVENT.BossStop, requestID);
+  } catch (err) {
+    // Center unreachable: undo the optimistic suppression so one failed stop
+    // does not keep the session suppressed indefinitely.
+    suppressor.clear(sessionKey);
+    throw err;
+  }
 }
 
 const MAX_STOP_TRIES = 4;

@@ -196,8 +196,13 @@ export interface EyeManagerOptions {
   debug?: boolean;
   /** Fired on connection status transitions. */
   onStatusChange?: (status: EyeConnectionStatus) => void;
-  /** Wall-clock now in unix SECONDS for frame envelopes. Default floor(Date.now()/1000). */
+  /** Wall-clock now in unix SECONDS, used by the reminder cooldown policy.
+   *  Default floor(Date.now()/1000). Outgoing frame envelopes use `nowMs`. */
   now?: () => number;
+  /** Wall-clock now in unix MILLISECONDS for outgoing frame envelopes.
+   *  Default Date.now (real sub-second precision, so frame ordering is
+   *  inspectable). Tests inject a fixed clock to stay deterministic. */
+  nowMs?: () => number;
   timers?: EyeTimers;
 }
 
@@ -273,16 +278,15 @@ function wireRoute<In, Out>(route: WireRoute<In, Out>): WireRoute<unknown, unkno
  */
 function buildWireRoutes(
   identity: EyeIdentity,
-  nowSec: () => number,
+  frameNowMs: () => number,
 ): ReadonlyArray<WireRoute<unknown, unknown>> {
-  const nowMs = () => nowSec() * 1000;
   /** Ack a received Center command via the unified envelope. */
   const ack = (
     env: Envelope,
     taskType: AckTaskType,
     detail: Omit<AckDetail, "taskType" | "requestID">,
   ): UnifiedEnvelope<AckDetail> => ({
-    time: nowMs(),
+    time: frameNowMs(),
     host: identity.hostID,
     agentType: identity.agent as AgentType,
     event: {
@@ -297,7 +301,7 @@ function buildWireRoutes(
     status: EventStatus,
     detail: D,
   ): UnifiedEnvelope<D> => ({
-    time: nowMs(),
+    time: frameNowMs(),
     host: identity.hostID,
     agentType: identity.agent as AgentType,
     event: { type, status, detail },
@@ -714,6 +718,8 @@ export class EyeManager {
   private readonly transport: EyeTransport;
   private readonly timers: EyeTimers;
   private readonly nowSecFn: () => number;
+  /** Wall-clock unix ms used to stamp outgoing frame envelopes. */
+  private readonly frameNowMs: () => number;
   private readonly heartbeatIntervalMs: number;
   private readonly debugEnabled: boolean;
   private readonly wireRoutes: ReadonlyArray<WireRoute<unknown, unknown>>;
@@ -731,13 +737,14 @@ export class EyeManager {
   constructor(private readonly opts: EyeManagerOptions) {
     this.timers = opts.timers ?? defaultTimers();
     this.nowSecFn = opts.now ?? (() => Math.floor(Date.now() / 1000));
+    this.frameNowMs = opts.nowMs ?? (() => Date.now());
     this.heartbeatIntervalMs = opts.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
     this.debugEnabled = opts.debug ?? false;
     const reconnect: Required<EyeReconnectOptions> = {
       initialMs: opts.reconnect?.initialMs ?? RECONNECT_INITIAL_MS,
       maxMs: opts.reconnect?.maxMs ?? RECONNECT_MAX_MS,
     };
-    this.wireRoutes = buildWireRoutes(opts.identity, this.nowSecFn);
+    this.wireRoutes = buildWireRoutes(opts.identity, this.frameNowMs);
     this.transport = new EyeTransport({
       createSocket: opts.createSocket,
       reconnect,
@@ -765,7 +772,7 @@ export class EyeManager {
    *  reconnect loop. Idempotent. */
   stop(reason = "eye-dispose"): void {
     this.transport.send<UnregisterDetail>({
-      time: this.nowMs(),
+      time: this.frameNowMs(),
       host: this.hostID(),
       agentType: this.agentType(),
       event: { type: EVENT.Unregister, detail: { reason } },
@@ -779,7 +786,7 @@ export class EyeManager {
    *  caller supplies sessionID/sessionName/event. A genuine user message
    *  (event.type === "user_text_input") resets the silent-reminder counter. */
   send<P>(env: UnifiedEnvelopeInput<P>): boolean {
-    const stamped = this.stamp(env, this.nowMs());
+    const stamped = this.stamp(env, this.frameNowMs());
     if (env.event.type === EVENT.UserTextInput && env.sessionID !== undefined) {
       this.noteUserActivity(env.sessionID);
     }
@@ -796,7 +803,7 @@ export class EyeManager {
     env: UnifiedEnvelopeInput<P>,
     options?: { taskType?: AckTaskType; timeoutMs?: number },
   ): Promise<UnifiedEnvelope<AckDetail>> {
-    return this.transport.request(this.stamp(env, this.nowMs()) as UnifiedEnvelope & {
+    return this.transport.request(this.stamp(env, this.frameNowMs()) as UnifiedEnvelope & {
       event: { detail: { requestID: string } };
     }, options);
   }
@@ -840,7 +847,7 @@ export class EyeManager {
   debugInfo(info: Omit<DebugInfoPayload, "ts"> & { ts?: number }): void {
     if (!this.debugEnabled) return;
     this.transport.send<DebugDetail>({
-      time: info.ts !== undefined ? info.ts * 1000 : this.nowMs(),
+      time: info.ts !== undefined ? info.ts * 1000 : this.frameNowMs(),
       host: this.hostID(),
       agentType: this.agentType(),
       event: {
@@ -922,7 +929,7 @@ export class EyeManager {
       ...(authToken !== undefined && authToken.length > 0 ? { token: authToken } : {}),
     };
     const ok = this.transport.send<RegisterDetail>({
-      time: this.nowMs(),
+      time: this.frameNowMs(),
       host: this.hostID(),
       agentType: this.agentType(),
       event: { type: EVENT.Register, detail },
@@ -1149,7 +1156,7 @@ export class EyeManager {
   }): void {
     if (!this.debugEnabled) return;
     this.transport.send<DebugDetail>({
-      time: this.nowMs(),
+      time: this.frameNowMs(),
       host: this.hostID(),
       agentType: this.agentType(),
       event: {
@@ -1180,7 +1187,7 @@ export class EyeManager {
   private startHeartbeat(): void {
     this.heartbeatTimer = this.timers.setInterval(() => {
       this.transport.send<HeartbeatDetail>({
-        time: this.nowMs(),
+        time: this.frameNowMs(),
         host: this.hostID(),
         agentType: this.agentType(),
         event: { type: EVENT.Heartbeat, detail: {} },

@@ -294,3 +294,36 @@ func activeEventType(p protocol.ActivePayload) string {
 		return "agent_text_output"
 	}
 }
+
+// activeEventSuppressed 是「反复活」闸门：当 inbound 事件是 agent_tool_call 且
+// 该会话当前处于 stopped / sick / remind_failed 时返回 true，调用方跳过本次画布
+// 执行。背景：boss stop 与同一秒到达的工具调用事件竞争，入口1 的复活链
+// （Condition activeEvent → Session Sheet 写 State=working）会无条件把刚停的
+// 会话复活成 working，最终状态错成 working。user_text_input 是真实用户消息，
+// 永不被拦——它必须仍能复活。
+func activeEventSuppressed(sh *sheet.Sheet, eventType, sessionID string) bool {
+	if eventType != "agent_tool_call" || sessionID == "" || sh == nil {
+		return false
+	}
+	n, ok := sh.Find(sessionID)
+	if !ok {
+		return false
+	}
+	switch n.State {
+	case sheet.StateStopped, sheet.StateSick, sheet.StateRemindFailed:
+		return true
+	}
+	return false
+}
+
+// dispatchActiveEvent 是 WS OnActive 与 hook 活动路径共用的画布派发口：先过
+// 反复活闸门，再交给 nodeGW.run。被闸门拦下时返回 (true, nil)——表示「已按
+// 策略处理」，调用方不再按「画布未保存 flow」告警。
+func dispatchActiveEvent(g *nodeEngineGateway, sh *sheet.Sheet, event map[string]any) (bool, error) {
+	eventType, _ := event["eventType"].(string)
+	sessionID, _ := event["sessionID"].(string)
+	if activeEventSuppressed(sh, eventType, sessionID) {
+		return true, nil
+	}
+	return g.run(event)
+}

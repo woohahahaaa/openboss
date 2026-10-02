@@ -64,6 +64,8 @@ function makeHarness(opts: { debug?: boolean; heartbeatMs?: number; authToken?: 
     heartbeatIntervalMs: opts.heartbeatMs ?? 12_000,
     timers: timers.timers,
     now: () => NOW,
+    // Frame envelopes carry real-ms wall clock; pin it for determinism.
+    nowMs: () => NOW * 1000,
   });
   return { socket, timers, manager, adapter };
 }
