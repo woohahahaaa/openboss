@@ -902,7 +902,10 @@ const edgeSeq = useRef(0);
         });
     };
 
-    const autoLayout = useCallback(() => {
+    // 单层自动布局：对 levelId（null=顶层，否则组/容器 id）的直属成员跑
+    // dagre 分层 + 按真实高度重排。工具条按钮与「全层级规范化」共用。
+    // edges 走 ref，保证延迟/连续调用时拿到的是最新连线。
+    const layoutLevel = useCallback((levelId: string | null) => {
         if (lockedFocusRef.current) return;
         setNodes((prev) => {
             // Dagre 分层布局。参与布局的节点集合跟随当前所在层级：
@@ -910,7 +913,7 @@ const edgeSeq = useRef(0);
             //     编组内部子节点保持绝对偏移，跟着所在编组整体平移。
             //   · 已进入某编组（focusTop）→ 布局该编组的直属成员（嵌套组视为
             //     整体），其内部更深的节点跟随嵌套组平移。
-            const focusTop = focusStack[focusStack.length - 1] ?? null;
+            const focusTop = levelId;
             const inFocus = (n: Node): boolean => {
                 if (!focusTop) return (n.data as { parent?: string }).parent === undefined && !portOf(n);
                 return (n.data as { parent?: string }).parent === focusTop || portOf(n) === focusTop;
@@ -923,7 +926,7 @@ const edgeSeq = useRef(0);
             for (const n of layoutNodes) {
                 g.setNode(n.id, { width: n.measured?.width ?? 300, height: n.measured?.height ?? 200 });
             }
-            for (const e of edges) {
+            for (const e of edgesRef.current) {
                 if (layoutIds.has(e.source) && layoutIds.has(e.target)) g.setEdge(e.source, e.target);
             }
             dagre.layout(g);
@@ -1026,8 +1029,13 @@ const edgeSeq = useRef(0);
                 return n;
             });
         });
+    }, []);
+
+    const autoLayout = useCallback(() => {
+        if (lockedFocusRef.current) return;
+        layoutLevel(focusStack[focusStack.length - 1] ?? null);
         window.setTimeout(() => void fitView({ padding: 0.1, duration: 300, maxZoom: 1.1 }), 50);
-    }, [focusStack, edges, fitView]);
+    }, [focusStack, layoutLevel, fitView]);
 
     const clearAll = useCallback(() => {
         commitHistory();

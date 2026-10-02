@@ -612,6 +612,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		},
 	})
 	staticHandler := makeStaticHandler()
+	if dev {
+		if proxy := devViteProxy(); proxy != nil {
+			logf("dev: proxying frontend to %s", os.Getenv(devViteProxyEnv))
+			staticHandler = proxy
+		}
+	}
 	ws = wsserver.New(wsserver.Config{
 		Port:                     listenPort,
 		BindHost:                 cfg.BindHost,

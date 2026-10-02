@@ -11,7 +11,7 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 52;
+export const LAYOUT_VERSION = 53;
 
 // ---------------------------------------------------------------------------
 // 预置节点图 = 当前部署画布的快照（76 节点/79 连线/3 编组/2 容器，layoutV 51）：
@@ -112,82 +112,82 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
 /** 预置节点（顺序即 #n）；name#0 无后缀，同名可多次出现（克隆实例）。 */
 /** 预置节点（顺序即 #n）；name#0 无后缀，同名可多次出现（克隆实例）。 */
 export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
-    { name: "Eye Event", x: 20, y: 785 },
-    { name: "Condition", x: 400, y: 522.5 },
-    { name: "Condition", x: 1160, y: 600 },
-    { name: "Condition", x: 1920, y: 305 },
-    { name: "Condition", x: 2680, y: 315 },
-    { name: "Condition", x: 1540, y: 774.3 },
-    { name: "Condition", x: 2300, y: 1055.4666666666667 },
-    { name: "Condition", x: 2300, y: 1376.4666666666667 },
-    { name: "Condition", x: 2300, y: 1697.466666666667 },
-    { name: "Condition", x: 268, y: 253.125 },
-    { name: "Condition", x: 648, y: 69.45000000000005 },
-    { name: "Condition", x: 1408, y: 547.375 },
-    { name: "Condition", x: 2548, y: 798.75 },
-    { name: "Condition", x: 268, y: 618.125 },
-    { name: "Condition", x: 1028, y: 606.875 },
-    { name: "Condition", x: 268, y: 1014.125 },
-    { name: "Condition", x: 1000, y: 700 },
-    { name: "Condition", x: 1640, y: 560 },
-    { name: "Condition", x: 1960, y: 900 },
-    { name: "Condition", x: 1320, y: 1440 },
-    { name: "Condition", x: 3148, y: -42.75 },
-    { name: "Boss Quiet", x: 1160, y: 120 },
-    { name: "Boss Progress", x: 1160, y: 360 },
-    { name: "Session Sheet", x: 780, y: 720 },
-    { name: "Session Sheet", x: 1540, y: 545 },
-    { name: "Session Sheet", x: 3060, y: 545 },
-    { name: "Session Sheet", x: 3060, y: 305 },
-    { name: "Session Sheet", x: 122, y: 268.29999999999995 },
-    { name: "Session Sheet", x: 1920, y: 44.799999999999955 },
-    { name: "Session Sheet", x: 2680, y: 193.04999999999995 },
-    { name: "Session Sheet", x: 2680, y: 762.05 },
-    { name: "Session Sheet", x: 1920, y: 636.8 },
-    { name: "Session Sheet", x: 2680, y: 1305.05 },
-    { name: "Session Sheet", x: 1920, y: 1228.8 },
-    { name: "Session Sheet", x: 2680, y: 1822.05 },
-    { name: "Session Sheet", x: 2680, y: 2365.05 },
-    { name: "Session Sheet", x: 3440, y: 221.67499999999995 },
-    { name: "Session Sheet", x: 1920, y: 1820.8 },
-    { name: "Session Sheet", x: 280, y: 387 },
-    { name: "Session Sheet", x: 648, y: 438.45000000000005 },
-    { name: "Session Sheet", x: 1788, y: 257.25 },
-    { name: "Session Sheet", x: 2928, y: 699.25 },
-    { name: "Session Sheet", x: 648, y: 884.45 },
-    { name: "Session Sheet", x: 1408, y: 838.375 },
-    { name: "Session Sheet", x: 780, y: 480 },
-    { name: "Session Sheet", x: 1680, y: 2100 },
-    { name: "Session Sheet", x: 2168, y: 559.5 },
-    { name: "Session Sheet", x: 648, y: 1719.45 },
-    { name: "Session Sheet", x: 780, y: 240 },
-    { name: "Session Sheet", x: 1320, y: 560 },
-    { name: "Session Sheet", x: 1960, y: 560 },
-    { name: "Session Sheet", x: 1320, y: 900 },
-    { name: "Session Sheet", x: 2280, y: 900 },
-    { name: "Session Sheet", x: 2508, y: -42.75 },
-    { name: "Session Sheet", x: 2828, y: -42.75 },
-    { name: "Session Sheet", x: 3468, y: -42.75 },
-    { name: "Session Sheet", x: 400, y: 762.5 },
-    { name: "Session Sheet", x: 2240, y: 204.79999999999995 },
-    { name: "Subsession Check", x: 3300, y: 650 },
-    { name: "Subsession Check", x: 3300, y: 305 },
-    { name: "Subsession Check", x: 1000, y: 1180 },
-    { name: "Constant", x: 1920, y: 545 },
-    { name: "Constant", x: -258, y: 292.79999999999995 },
-    { name: "Clear Progress", x: 2820, y: 650 },
-    { name: "Timer", x: -258, y: 527.8 },
-    { name: "Timer", x: -100, y: 805.25 },
-    { name: "Query Eye", x: 502, y: 355.29999999999995 },
-    { name: "Query Eye", x: 3820, y: -226.20000000000005 },
-    { name: "Loop", x: 3060, y: 478.29999999999995 },
-    { name: "Loop", x: 1788, y: 747.25 },
-    { name: "Delay", x: 3440, y: 738.675 },
-    { name: "Delay", x: 2168, y: 228.5 },
-    { name: "Extract", x: 268, y: 1305.125 },
-    { name: "Send Reminder", x: 1028, y: 897.875 },
-    { name: "Send Reminder", x: 648, y: 1374.45 },
-    { name: "JSON", x: 400, y: 282.5 },
+    { name: "Eye Event", x: -738, y: 687.75 },
+    { name: "Condition", x: -358, y: 687.75 },
+    { name: "Condition", x: 402, y: 789.42 },
+    { name: "Condition", x: 1162, y: 932.75 },
+    { name: "Condition", x: 22, y: 222.75 },
+    { name: "Condition", x: 678, y: 247.2 },
+    { name: "Condition", x: 1438, y: 22.2 },
+    { name: "Condition", x: 1438, y: 262.2 },
+    { name: "Condition", x: 1438, y: 502.2 },
+    { name: "Condition", x: 1660, y: -387 },
+    { name: "Condition", x: 2040, y: -368 },
+    { name: "Condition", x: 2800, y: -313 },
+    { name: "Condition", x: 3940, y: -183 },
+    { name: "Condition", x: 1660, y: -147 },
+    { name: "Condition", x: 2420, y: -128 },
+    { name: "Condition", x: 1660, y: 93 },
+    { name: "Condition", x: 900, y: 357 },
+    { name: "Condition", x: 1280, y: 237 },
+    { name: "Condition", x: 21, y: 1038.85 },
+    { name: "Condition", x: 1164, y: 366.25 },
+    { name: "Condition", x: 3940, y: 57 },
+    { name: "Boss Quiet", x: 782, y: 1091.08 },
+    { name: "Boss Progress", x: 782, y: 851.08 },
+    { name: "Session Sheet", x: 22, y: 942.75 },
+    { name: "Session Sheet", x: 782, y: 1331.08 },
+    { name: "Session Sheet", x: 1542, y: 1287.75 },
+    { name: "Session Sheet", x: 21, y: 1527.85 },
+    { name: "Session Sheet", x: 398, y: 469.85 },
+    { name: "Session Sheet", x: 1058, y: -50.3 },
+    { name: "Session Sheet", x: 1818, y: -52.8 },
+    { name: "Session Sheet", x: 1818, y: 187.2 },
+    { name: "Session Sheet", x: 1058, y: 189.7 },
+    { name: "Session Sheet", x: 1818, y: 427.2 },
+    { name: "Session Sheet", x: 1058, y: 429.7 },
+    { name: "Session Sheet", x: 1818, y: 667.2 },
+    { name: "Session Sheet", x: 1818, y: 907.2 },
+    { name: "Session Sheet", x: 2958, y: 7.2 },
+    { name: "Session Sheet", x: 1058, y: 669.7 },
+    { name: "Session Sheet", x: 360, y: 471.85 },
+    { name: "Session Sheet", x: 2040, y: 112 },
+    { name: "Session Sheet", x: 3180, y: 77 },
+    { name: "Session Sheet", x: 4320, y: -183 },
+    { name: "Session Sheet", x: 1280, y: 477 },
+    { name: "Session Sheet", x: 2800, y: -73 },
+    { name: "Session Sheet", x: 1542, y: 1527.75 },
+    { name: "Session Sheet", x: 2198, y: -102.8 },
+    { name: "Session Sheet", x: 3560, y: 77 },
+    { name: "Session Sheet", x: 2040, y: 352 },
+    { name: "Session Sheet", x: 402, y: 1269.42 },
+    { name: "Session Sheet", x: 403, y: 782.75 },
+    { name: "Session Sheet", x: 1660, y: 573 },
+    { name: "Session Sheet", x: 1544, y: 20 },
+    { name: "Session Sheet", x: 1544, y: 488 },
+    { name: "Session Sheet", x: 3180, y: 317 },
+    { name: "Session Sheet", x: 3560, y: 317 },
+    { name: "Session Sheet", x: 4320, y: 57 },
+    { name: "Session Sheet", x: 22, y: 1182.75 },
+    { name: "Session Sheet", x: 1438, y: 742.2 },
+    { name: "Subsession Check", x: 1164, y: 647.25 },
+    { name: "Subsession Check", x: 784, y: 686 },
+    { name: "Subsession Check", x: 520, y: 357 },
+    { name: "Constant", x: 21, y: 1319.85 },
+    { name: "Constant", x: 18, y: 349.85 },
+    { name: "Clear Progress", x: 784, y: 480 },
+    { name: "Timer", x: 18, y: 589.85 },
+    { name: "Timer", x: -20, y: 471.85 },
+    { name: "Query Eye", x: 778, y: 469.85 },
+    { name: "Query Eye", x: 3338, y: -232.8 },
+    { name: "Loop", x: 2578, y: -102.8 },
+    { name: "Loop", x: 3180, y: -163 },
+    { name: "Delay", x: 2958, y: -232.8 },
+    { name: "Delay", x: 3560, y: -163 },
+    { name: "Extract", x: 1660, y: 333 },
+    { name: "Send Reminder", x: 2420, y: 112 },
+    { name: "Send Reminder", x: 2040, y: -128 },
+    { name: "JSON", x: 22, y: 462.75 },
 ];
 
 /** 预置可执行容器（foreach）：像编组一样的盒子，成员在内部逐条执行。 */
@@ -210,7 +210,7 @@ export const DEFAULT_CONTAINERS: Array<{
         arrayField: "",
         parentGroup: "group-default-2",
         members: ["Subsession Check#2", "Condition#15", "Condition#16", "Session Sheet#19", "Session Sheet#27", "Extract", "Condition#8", "Session Sheet#16", "Condition#9", "Condition#14", "Session Sheet#24", "Send Reminder", "Condition#10", "Session Sheet#17", "Condition#11", "Session Sheet#18", "Condition#12", "Send Reminder#1", "Condition#13", "Session Sheet#20", "Session Sheet#23", "Loop#1", "Delay#1", "Session Sheet#30", "Session Sheet#31", "Condition#19", "Session Sheet#32"],
-        x: 660, y: 543,
+        x: 740, y: 471.85,
     },
     {
         key: "容器#1",
@@ -218,7 +218,7 @@ export const DEFAULT_CONTAINERS: Array<{
         arrayField: "",
         parentGroup: "group-default-1",
         members: ["Condition#4", "Session Sheet#5", "Condition#5", "Session Sheet#6", "Session Sheet#7", "Session Sheet#8", "Condition#6", "Session Sheet#9", "Session Sheet#10", "Condition#7", "Session Sheet#11", "Session Sheet#12", "Loop", "Session Sheet#13", "Delay", "Query Eye#1", "Session Sheet#14", "Session Sheet#22", "Session Sheet#34"],
-        x: 882, y: 392.8,
+        x: 1158, y: 469.85,
     },
 ];
 /** 预置连线：sourceHandle=out 走 result；分路走 out:<名>；name#n 指第 n 实例，容器用 容器#N。 */
@@ -325,10 +325,10 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
 /** 预置编组：members 里可用 容器#N 引用容器。 */
 /** 预置编组：members 里可用 容器#N 引用容器。 */
 /** 预置编组：members 里可用 容器#N 引用容器。 */
-export const DEFAULT_GROUPS: Array<{ title: string; members: string[] }> = [
-    { title: "入口 1：EYE 活动", members: ["Eye Event", "Condition", "Boss Quiet", "Boss Progress", "Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "Condition#3", "Session Sheet#2", "Session Sheet#21", "Session Sheet#25", "JSON", "Session Sheet#33"] },
-    { title: "入口 2：Center轮询 EYE", members: ["Timer", "Constant#1", "Session Sheet#4", "Query Eye", "容器#1"] },
-    { title: "入口 3：Center轮询 Session Sheet", members: ["Timer#1", "Session Sheet#15", "容器#0"] },
+export const DEFAULT_GROUPS: Array<{ title: string; members: string[]; x?: number; y?: number }> = [
+    { title: "入口 1：EYE 活动", members: ["Eye Event", "Condition", "Boss Quiet", "Boss Progress", "Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "Condition#3", "Session Sheet#2", "Session Sheet#21", "Session Sheet#25", "JSON", "Session Sheet#33"] , x: 402, y: 497.75 },
+    { title: "入口 2：Center轮询 EYE", members: ["Timer", "Constant#1", "Session Sheet#4", "Query Eye", "容器#1"] , x: 20, y: 578.85 },
+    { title: "入口 3：Center轮询 Session Sheet", members: ["Timer#1", "Session Sheet#15", "容器#0"] , x: 20, y: 808.85 },
 ];
 
 // ---------------------------------------------------------------------------
@@ -435,9 +435,13 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
             cx += (inst?.position.x ?? 0) + 150;
             cy += inst?.position.y ?? 0;
         }
-        const position = memberIds.length
-            ? { x: Math.round(cx / memberIds.length - 150), y: Math.max(0, Math.round(cy / memberIds.length) - 40) }
-            : { x: 0, y: 0 };
+        // 显式坐标（规范化默认图时固化）优先；否则按成员重心推导。
+        const position =
+            typeof g.x === 'number' && typeof g.y === 'number'
+                ? { x: g.x, y: g.y }
+                : memberIds.length
+                  ? { x: Math.round(cx / memberIds.length - 150), y: Math.max(0, Math.round(cy / memberIds.length) - 40) }
+                  : { x: 0, y: 0 };
         return { id: groupId, title: g.title, children: memberIds, position, inputs, outputs: outs };
         });
 

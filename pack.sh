@@ -2,10 +2,15 @@
 # pack.sh — 打包 OpenBoss（纯 PWA 方案）
 #
 # 用法：
-#   ./pack.sh          # macOS universal（Intel + Apple Silicon 通用）
-#   ./pack.sh mac      # 同上
-#   ./pack.sh win      # Windows amd64
-#   ./pack.sh all      # 两个平台一起打
+#   ./pack.sh              # macOS universal（Intel + Apple Silicon 通用）
+#   ./pack.sh mac          # 同上
+#   ./pack.sh win          # Windows amd64
+#   ./pack.sh all          # 两个平台一起打
+#   ./pack.sh mac --port 19000   # 打包默认端口改成 19000（默认 18799）
+#
+# 端口说明：Center 前后端共用一个端口，默认 18799。`--port N` 会把 N 编译进
+# 产物的默认值；目标机器首次运行时 Center 绑定 N 并把 N 写进 ~/.openboss/port，
+# 每个 EYE 插件启动时读该文件，所以换端口只需重启 Agent，不用重装插件。
 #
 # 产物（带时间戳后缀）：
 #   macOS:   build/OpenBoss.app + build/OpenBoss-<版本>-<时间戳>.dmg
@@ -14,7 +19,41 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
-TARGET="${1:-mac}"
+. "$ROOT/scripts/port.sh"
+
+TARGET=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --port|-p)
+      [ $# -ge 2 ] || { echo "[pack] $1 needs a value" >&2; exit 2; }
+      set_port_value "$2"
+      OPENBOSS_PORT_GIVEN=1
+      shift 2
+      ;;
+    --port=*)
+      set_port_value "${1#--port=}"
+      OPENBOSS_PORT_GIVEN=1
+      shift
+      ;;
+    mac|universal|win|windows|all|both)
+      TARGET="$1"
+      shift
+      ;;
+    *)
+      echo "用法: $0 [mac|win|all] [--port N]" >&2
+      exit 2
+      ;;
+  esac
+done
+[ -n "$TARGET" ] || TARGET="mac"
+
+# Only bake a port into the binary when the user asked for one; the normal
+# build keeps the source default (config.DefaultPort).
+BUILD_PORT_LDFLAG=""
+if [ "$OPENBOSS_PORT_GIVEN" -eq 1 ]; then
+  BUILD_PORT_LDFLAG="-X github.com/woohahahaaa/wogo/center/internal/config.BuildPort=$OPENBOSS_PORT"
+fi
+
 STAMP="$(date +%Y%m%d-%H%M)"
 VERSION="$(grep -o 'Version = "[^"]*"' center/internal/app/app.go | head -1 | sed 's/Version = "//;s/"//')"
 
@@ -40,14 +79,19 @@ cp -R web/dist center/internal/app/webui/dist
 case "$TARGET" in
   all|both)
     say "打包全部平台 (mac + win)"
-    sh "$0" mac
-    sh "$0" win
+    if [ "$OPENBOSS_PORT_GIVEN" -eq 1 ]; then
+      "$0" mac --port "$OPENBOSS_PORT"
+      "$0" win --port "$OPENBOSS_PORT"
+    else
+      "$0" mac
+      "$0" win
+    fi
     ;;
 
   mac|universal)
     say "构建 boss: darwin universal (arm64 + amd64)"
-    (cd center && GOOS=darwin GOARCH=amd64 go build -o /tmp/_boss-amd64 .)
-    (cd center && GOOS=darwin GOARCH=arm64 go build -o /tmp/_boss-arm64 .)
+    (cd center && GOOS=darwin GOARCH=amd64 go build -ldflags "$BUILD_PORT_LDFLAG" -o /tmp/_boss-amd64 .)
+    (cd center && GOOS=darwin GOARCH=arm64 go build -ldflags "$BUILD_PORT_LDFLAG" -o /tmp/_boss-arm64 .)
     lipo -create /tmp/_boss-amd64 /tmp/_boss-arm64 -output /tmp/_boss-universal
     rm -f /tmp/_boss-amd64 /tmp/_boss-arm64
 
@@ -133,7 +177,11 @@ PLIST
     say "构建 boss: windows amd64 (单文件桌面版: 后端 + WebView2 壳)"
     WINDIR="build/OpenBoss-win"
     rm -rf "$WINDIR" && mkdir -p "$WINDIR"
-    (cd center && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui" -o "$ROOT/$WINDIR/OpenBoss.exe" .)
+    WIN_LDFLAGS="-s -w -H windowsgui"
+    if [ -n "$BUILD_PORT_LDFLAG" ]; then
+      WIN_LDFLAGS="$WIN_LDFLAGS $BUILD_PORT_LDFLAG"
+    fi
+    (cd center && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "$WIN_LDFLAGS" -o "$ROOT/$WINDIR/OpenBoss.exe" .)
 
     # EYE 插件目录（OpenBoss.exe 按 <exe目录>/EYE/<agent>/manifest.json 扫描）
     say "打包 EYE 插件目录"
@@ -149,7 +197,7 @@ PLIST
     ;;
 
   *)
-    echo "用法: $0 [mac|win]" >&2
+    echo "用法: $0 [mac|win|all] [--port N]" >&2
     exit 2
     ;;
 esac

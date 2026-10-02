@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/woohahahaaa/wogo/center/internal/port"
 	"github.com/woohahahaaa/wogo/center/internal/statepath"
@@ -59,6 +60,23 @@ const (
 	// report progress via boss_progress.
 	DefaultProgressReportRemindMin = 10
 )
+
+// BuildPort, when non-empty and valid, overrides DefaultPort. pack.sh sets it
+// for a custom-port build via -ldflags "-X .../config.BuildPort=NNNNN" so a
+// packaged app ships the requested default without a config file. Empty keeps
+// DefaultPort — the source-of-truth default for every normal build.
+var BuildPort = ""
+
+// defaultPort resolves the effective compiled-in default: BuildPort when the
+// build set a valid one, otherwise the DefaultPort constant.
+func defaultPort() int {
+	if BuildPort != "" {
+		if n, err := strconv.Atoi(BuildPort); err == nil && n >= 1024 && n <= 65535 {
+			return n
+		}
+	}
+	return DefaultPort
+}
 
 // Config is the on-disk WOGO Center configuration.
 type Config struct {
@@ -159,7 +177,7 @@ func DefaultsFrom(stateDir string) (Config, error) {
 	return Config{
 		QuietDefaultMin:          DefaultQuietMin,
 		StopGraceMin:             DefaultStopGraceMin,
-		Port:                     DefaultPort,
+		Port:                     defaultPort(),
 		ReminderText:             bodies["ReminderText"],
 		ProgressReportText:       bodies["ProgressReportText"],
 		ProgressReportRemindMin:  DefaultProgressReportRemindMin,

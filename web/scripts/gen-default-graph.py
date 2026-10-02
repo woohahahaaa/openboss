@@ -4,7 +4,7 @@ import json, urllib.request, re, sys
 # EDGES / GROUPS / CONTAINERS）。用法：
 #   python3 web/scripts/gen-default-graph.py            # 干跑：校验 + 写 /tmp/generated_layout_block.ts
 #   python3 web/scripts/gen-default-graph.py --write    # 同时替换 layout.ts 各块并 +1 LAYOUT_VERSION
-# 运行前需中心在跑（http://127.0.0.1:18006）。
+# 运行前需中心在跑（http://127.0.0.1:18799）。
 #
 # 画布 → 默认图的表达力约定：
 #   · 编组端口节点（group-input/output）不导出：buildDefaultGraph 会按
@@ -15,7 +15,7 @@ import json, urllib.request, re, sys
 #   · Foreach 容器导出为 CONTAINERS 块（key = 容器#N，按 live id 数字序），
 #     可作为组成员出现在 GROUPS 里（parentGroup = group-default-N）。
 
-BASE = "http://127.0.0.1:18006"
+BASE = "http://127.0.0.1:18799"
 LAYOUT_TS = "src/components/node/layout.ts"
 
 def get(url):

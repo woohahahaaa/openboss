@@ -1,39 +1,46 @@
 #!/usr/bin/env sh
-# alive.sh — rebuild & restart the OpenBoss stack. Ports never change:
-#   web UI : 18006 (vite preview in prod / vite dev in dev; /api/* proxied)
-#            runs under a detached supervisor that restarts it if it dies
-#   boss   : 18799 (pinned via ~/.openboss/config.json "port", loopback only)
+# alive.sh — rebuild & restart the OpenBoss stack on ONE port.
+#
+# Center serves BOTH the PWA frontend and the /api + /eye backend on a single
+# port (default 18799). In prod `boss serve` serves the embedded bundle; in dev
+# it reverse-proxies the frontend to a Vite dev server (for HMR) that stays on
+# an internal loopback port. Either way the browser and the EYE plugins talk to
+# the same Center port, which Center writes to ~/.openboss/port.
 #
 # Usage:
-#   ./alive.sh          rebuild web (prod bundle) + boss, serve UI on :18006
-#   ./alive.sh dev      fresh vite dev server on :18006 + rebuilt boss
-#   ./alive.sh --status show state
-#   ./alive.sh --stop   stop everything (no listener left)
+#   ./alive.sh            rebuild web (prod bundle) + boss, serve UI on :18799
+#   ./alive.sh dev        rebuilt boss + Vite dev server (HMR)
+#   ./alive.sh --status   show state
+#   ./alive.sh --stop     stop everything (no listener left)
+#   ./alive.sh --port N   use N for everything and persist it to config.json
 #
 # Every run stops the previous stack first, so prod<->dev switching is just
-# re-running this script; the entry URL (http://<host>:18006/) never moves.
+# re-running this script; the entry URL (http://<host>:<port>/) never moves.
 
 set -eu
 
 ROOT_DIR=$(cd "$(dirname "$0")" && pwd)
+. "$ROOT_DIR/scripts/port.sh"
+
 STATE_DIR="$HOME/.openboss"
 BIN="$ROOT_DIR/bin/boss"
 WEB_DIR="$ROOT_DIR/web"
 EMBED_DIR="$ROOT_DIR/center/internal/app/webui/dist"
 LOG_FILE="$STATE_DIR/log/center.log"
 WEB_DEV_LOG="/tmp/openboss-web-dev.log"
-WEB_PREVIEW_LOG="/tmp/openboss-web-preview.log"
 MODE_FILE="$STATE_DIR/web-mode"
 WEB_SUP_PID_FILE="$STATE_DIR/web-supervisor.pid"
 WEB_SUP_LOG="/tmp/openboss-web-supervisor.log"
-WEB_PORT=18006
-API_PORT=18799
+# Vite only exists in dev, on an internal loopback port; the public port is
+# always the Center port (API_PORT).
+VITE_PORT=18006
+API_PORT="$OPENBOSS_DEFAULT_PORT"
 
 msg() { printf '[alive] %s\n' "$*"; }
 die() { printf '[alive] %s\n' "$*" >&2; exit 1; }
 
-web_ok() { curl -sf -m 5 "http://127.0.0.1:$WEB_PORT/api/state" >/dev/null 2>&1; }
-api_ok() { curl -sf -m 5 "http://127.0.0.1:$API_PORT/api/state" >/dev/null 2>&1; }
+center_ok() { curl -sf -m 5 "http://127.0.0.1:$API_PORT/api/state" >/dev/null 2>&1; }
+vite_ok() { curl -sf -m 5 "http://127.0.0.1:$VITE_PORT/" >/dev/null 2>&1; }
 
 read_pidfile() {
   if [ -f "$1" ]; then
@@ -99,20 +106,26 @@ stop_stack() {
   fi
   rm -f "$WEB_SUP_PID_FILE"
   pkill -f "$ROOT_DIR/alive.sh _web-supervise" 2>/dev/null || true
-  # 4) web tier: any vite (dev/preview) plus leftover start-dev revive loops.
+  # 4) web tier: any vite (dev) plus leftover start-dev revive loops.
   pkill -f "$WEB_DIR/node_modules/.bin/vite" 2>/dev/null || true
-  pids=$(lsof -tnPiTCP:"$WEB_PORT" -sTCP:LISTEN 2>/dev/null || true)
+  pids=$(lsof -tnPiTCP:"$VITE_PORT" -sTCP:LISTEN 2>/dev/null || true)
+  if [ -n "$pids" ]; then
+    kill $pids 2>/dev/null || true
+  fi
+  pids=$(lsof -tnPiTCP:"$API_PORT" -sTCP:LISTEN 2>/dev/null || true)
   if [ -n "$pids" ]; then
     kill $pids 2>/dev/null || true
   fi
   n=0
-  while lsof -tnPiTCP:"$WEB_PORT" -sTCP:LISTEN >/dev/null 2>&1 && [ "$n" -lt 20 ]; do
+  while lsof -tnPiTCP:"$VITE_PORT" -sTCP:LISTEN >/dev/null 2>&1 && [ "$n" -lt 20 ]; do
     sleep 0.5
     n=$((n + 1))
   done
 }
 
-# pin_port — fix the boss API port at 18799 in config.json (keeps other keys).
+# pin_port — fix the Center port in config.json (keeps other keys). This is the
+# single write that makes the port authoritative for the next `boss serve`,
+# which in turn writes the ~/.openboss/port handshake every EYE plugin reads.
 pin_port() {
   python3 - "$STATE_DIR/config.json" "$API_PORT" <<'PY' || die "cannot pin port in config.json"
 import json, os, sys
@@ -155,34 +168,26 @@ build_boss() {
   fi
 }
 
-# run_web <preview|dev> — run the vite tier in the foreground. Deliberately
-# no `exec`: the caller is the supervisor loop and must survive vite exiting.
+# run_web dev — run the Vite dev server in the foreground. Deliberately no
+# `exec`: the caller is the supervisor loop and must survive vite exiting.
+# OPENBOSS_PORT is still exported so a direct :$VITE_PORT hit can proxy /api.
 run_web() {
-  kind="$1"
   cd "$WEB_DIR" || return 1
-  if [ "$kind" = "preview" ]; then
-    WEB_PORT="$WEB_PORT" OPENBOSS_PORT="$API_PORT" \
-      ./node_modules/.bin/vite preview --strictPort
-  else
-    WEB_PORT="$WEB_PORT" OPENBOSS_PORT="$API_PORT" \
-      ./node_modules/.bin/vite --strictPort
-  fi
+  WEB_PORT="$VITE_PORT" OPENBOSS_PORT="$API_PORT" \
+    ./node_modules/.bin/vite --strictPort
 }
 
-# web_supervise <kind> <logfile> — long-lived daemon that keeps the web tier
-# answering on :$WEB_PORT. This is the web-tier counterpart of `boss up
-# --supervise`: without it a vite that dies for any reason stays dead until the
-# next alive.sh run, and the browser keeps rendering the PWA-cached shell while
-# every /api/* call fails ("Center API 不可达").
+# web_supervise <logfile> — long-lived daemon that keeps the Vite dev server
+# answering on :$VITE_PORT. Without it a vite that dies for any reason stays
+# dead until the next alive.sh run.
 web_supervise() {
-  kind="$1"
-  log="$2"
+  log="$1"
   while :; do
     # `|| true` is load-bearing: alive.sh runs under `set -e`, and a crash
     # (SIGTERM → 143) would otherwise abort the supervisor instead of looping.
-    run_web "$kind" >>"$log" 2>&1 || true
-    printf '%s  [supervisor] vite (%s) exited; restarting in 1s\n' \
-      "$(date '+%Y-%m-%d %H:%M:%S')" "$kind"
+    run_web >>"$log" 2>&1 || true
+    printf '%s  [supervisor] vite (dev) exited; restarting in 1s\n' \
+      "$(date '+%Y-%m-%d %H:%M:%S')"
     sleep 1
   done
 }
@@ -201,36 +206,44 @@ except OSError:
 os.execvp(sys.argv[1], sys.argv[1:])' "$@"
 }
 
-# start_web <preview|dev> <logfile> — spawn the detached web supervisor and
-# wait for the tier to answer. Idempotent: an already-running supervisor for
-# the same kind is reused instead of racing it for :$WEB_PORT (--strictPort
-# would make the loser crash-loop).
+# start_web <logfile> — spawn the detached Vite supervisor and wait for it.
 start_web() {
-  kind="$1"
-  log="$2"
+  log="$1"
   if pid_alive "$(read_pidfile "$WEB_SUP_PID_FILE")"; then
     msg "web supervisor already running (pid $(read_pidfile "$WEB_SUP_PID_FILE")) — reusing"
     return 0
   fi
   rm -f "$WEB_SUP_PID_FILE"
-  msg "web ($kind) starting on :$WEB_PORT (log: $log)"
+  msg "vite dev starting on :$VITE_PORT (log: $log)"
   (
-    detach /bin/sh "$ROOT_DIR/alive.sh" _web-supervise "$kind" "$log" \
+    detach /bin/sh "$ROOT_DIR/alive.sh" _web-supervise "$log" \
       >>"$WEB_SUP_LOG" 2>&1 </dev/null &
     echo $! >"$WEB_SUP_PID_FILE"
   )
 }
 
-wait_web() {
+wait_vite() {
   n=0
   while [ "$n" -lt 30 ]; do
-    if web_ok; then
+    if vite_ok; then
       return 0
     fi
     sleep 1
     n=$((n + 1))
   done
-  die "web tier not healthy on :$WEB_PORT after 30s (log: $1)"
+  die "vite dev server not healthy on :$VITE_PORT after 30s (log: $1)"
+}
+
+wait_center() {
+  n=0
+  while [ "$n" -lt 60 ]; do
+    if center_ok; then
+      return 0
+    fi
+    sleep 1
+    n=$((n + 1))
+  done
+  die "center not healthy on :$API_PORT after 60s (log: $LOG_FILE)"
 }
 
 do_prod() {
@@ -241,37 +254,38 @@ do_prod() {
   pin_port
   msg "starting backend…"
   "$BIN" up
-  start_web preview "$WEB_PREVIEW_LOG"
-  wait_web "$WEB_PREVIEW_LOG"
+  wait_center
   printf 'prod\n' > "$MODE_FILE"
-  msg "prod ready: UI http://127.0.0.1:$WEB_PORT/ · api :$API_PORT · log: $LOG_FILE"
+  msg "prod ready: UI http://127.0.0.1:$API_PORT/ · api :$API_PORT · log: $LOG_FILE"
 }
 
 do_dev() {
   build_boss
   stop_stack
   pin_port
-  msg "starting backend (dev)…"
-  "$BIN" up --dev
-  start_web dev "$WEB_DEV_LOG"
-  wait_web "$WEB_DEV_LOG"
+  # Vite must be up before Center starts proxying to it.
+  start_web "$WEB_DEV_LOG"
+  wait_vite "$WEB_DEV_LOG"
+  msg "starting backend (dev, frontend proxied to :$VITE_PORT)…"
+  OPENBOSS_VITE_URL="http://127.0.0.1:$VITE_PORT" "$BIN" up --dev
+  wait_center
   printf 'dev\n' > "$MODE_FILE"
-  msg "dev ready: UI http://127.0.0.1:$WEB_PORT/ · api :$API_PORT · log: $LOG_FILE"
+  msg "dev ready: UI http://127.0.0.1:$API_PORT/ · api :$API_PORT · vite :$VITE_PORT · log: $LOG_FILE"
 }
 
 do_status() {
   msg "mode: $(cat "$MODE_FILE" 2>/dev/null || echo unknown)"
-  msg "web  :$WEB_PORT listeners: $(lsof -tnPiTCP:"$WEB_PORT" -sTCP:LISTEN 2>/dev/null | tr '\n' ' ')"
-  msg "boss :$API_PORT listeners: $(lsof -tnPiTCP:"$API_PORT" -sTCP:LISTEN 2>/dev/null | tr '\n' ' ')"
-  if web_ok; then
-    msg "web: healthy on 127.0.0.1:$WEB_PORT"
+  msg "center :$API_PORT listeners: $(lsof -tnPiTCP:"$API_PORT" -sTCP:LISTEN 2>/dev/null | tr '\n' ' ')"
+  msg "vite   :$VITE_PORT listeners: $(lsof -tnPiTCP:"$VITE_PORT" -sTCP:LISTEN 2>/dev/null | tr '\n' ' ')"
+  if center_ok; then
+    msg "center: healthy on 127.0.0.1:$API_PORT"
   else
-    msg "web: not answering on :$WEB_PORT"
+    msg "center: not answering on :$API_PORT"
   fi
-  if api_ok; then
-    msg "backend: healthy on 127.0.0.1:$API_PORT"
+  if vite_ok; then
+    msg "vite: healthy on 127.0.0.1:$VITE_PORT"
   else
-    msg "backend: not answering on :$API_PORT"
+    msg "vite: not answering on :$VITE_PORT (expected in prod)"
   fi
   sup_pid=$(read_pidfile "$STATE_DIR/up.pid")
   if pid_alive "$sup_pid"; then
@@ -292,14 +306,58 @@ do_status() {
 do_stop() {
   stop_stack
   rm -f "$MODE_FILE"
-  if lsof -tnPiTCP:"$WEB_PORT" -sTCP:LISTEN >/dev/null 2>&1 || lsof -tnPiTCP:"$API_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-    msg "something still answers on :$WEB_PORT or :$API_PORT" >&2
+  if lsof -tnPiTCP:"$API_PORT" -sTCP:LISTEN >/dev/null 2>&1 || lsof -tnPiTCP:"$VITE_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    msg "something still answers on :$API_PORT or :$VITE_PORT" >&2
     exit 1
   fi
   msg "stopped; no listener answers"
 }
 
-case "${1:-}" in
+# Internal daemon re-entry: `alive.sh _web-supervise <logfile>`.
+if [ "${1:-}" = "_web-supervise" ]; then
+  web_supervise "${2:?_web-supervise requires a logfile}"
+  exit 0
+fi
+
+# Parse `--port/-p` out of the args, then dispatch on the action.
+ACTION=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --port|-p)
+      [ $# -ge 2 ] || die "--port needs a value"
+      set_port_value "$2"
+      OPENBOSS_PORT_GIVEN=1
+      shift 2
+      ;;
+    --port=*)
+      set_port_value "${1#--port=}"
+      OPENBOSS_PORT_GIVEN=1
+      shift
+      ;;
+    "")
+      shift
+      ;;
+    *)
+      if [ -z "$ACTION" ]; then
+        ACTION="$1"
+      fi
+      shift
+      ;;
+  esac
+done
+if [ "$OPENBOSS_PORT_GIVEN" -eq 0 ]; then
+  existing="$(read_config_port "$STATE_DIR/config.json")"
+  if [ -n "$existing" ]; then
+    OPENBOSS_PORT="$existing"
+  fi
+fi
+API_PORT="$OPENBOSS_PORT"
+# Keep the internal Vite port off the public Center port.
+if [ "$API_PORT" = "$VITE_PORT" ]; then
+  VITE_PORT=$((VITE_PORT + 1))
+fi
+
+case "$ACTION" in
   ""|prod)
     do_prod
     ;;
@@ -312,11 +370,8 @@ case "${1:-}" in
   --stop|stop)
     do_stop
     ;;
-  _web-supervise)
-    web_supervise "${2:?_web-supervise requires a kind}" "${3:?_web-supervise requires a logfile}"
-    ;;
   *)
-    echo "Usage: $0 [prod|dev] | --status | --stop   (no arg = rebuild & start prod)" >&2
+    echo "Usage: $0 [prod|dev] [--port N] | --status | --stop   (no arg = rebuild & start prod)" >&2
     exit 2
     ;;
 esac
