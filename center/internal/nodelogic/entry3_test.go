@@ -98,6 +98,66 @@ func TestEntry3ChainReminders(t *testing.T) {
 	}
 }
 
+// TestEntry3ProgressFullWithLiveChild 100% 停止让位于活跃子会话：前置检查先
+// 提升 subsession_working（进度字段保留、不落 stopped）；子会话结束后退回
+// working，再下一轮才真正走 100% 停止并清空进度字段。
+func TestEntry3ProgressFullWithLiveChild(t *testing.T) {
+	sh := sheet.New(5, nil)
+	base.SetRuntime(&base.Runtime{
+		Sheet:        sh,
+		SendReminder: func(sid, text string) bool { return true },
+		RemindText:   func(source, sid string) string { return source + "@" + sid },
+	})
+	defer base.SetRuntime(nil)
+	sh.EnsureNodeForHost("opencode", "h1", "P", nil)
+	sh.EnsureNodeForHost("opencode", "h1", "PC", []string{"P"})
+	now := time.Now().Unix()
+	base.EditSheet(base.SheetOption{
+		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "P",
+		WriteField: "State;ProgressPercent;ProgressReportedAt;ProgressRemindedAt",
+		NewValue:   fmt.Sprintf("working;100;%d;%d", now-100, now-700), Mode: "writeThenRead",
+	})
+	eng, err := base.NewEngine([]byte(entry3TestFlow()), NodeRunner)
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+
+	// 第 1 轮：有活跃子 → 前置检查提升 subsession_working，100% 停止顺延。
+	if err := eng.RunPoll(map[string]any{}); err != nil {
+		t.Fatalf("RunPoll1: %v", err)
+	}
+	pn, _ := sh.Find("P")
+	if pn.State != sheet.StateSubsessionWorking {
+		t.Fatalf("有活跃子应先提升 subsession_working，got %q", pn.State)
+	}
+	if pn.ProgressPercent == nil || *pn.ProgressPercent != 100 {
+		t.Fatalf("提升不应清进度：%+v", pn)
+	}
+
+	// 子会话停止：先退回 working，下一轮才 stopped + 清空。
+	base.EditSheet(base.SheetOption{
+		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "PC",
+		WriteField: "State", NewValue: "stopped", Mode: "writeThenRead",
+	})
+	if err := eng.RunPoll(map[string]any{}); err != nil {
+		t.Fatalf("RunPoll2: %v", err)
+	}
+	pn, _ = sh.Find("P")
+	if pn.State != sheet.StateWorking {
+		t.Fatalf("子会话结束后应退回 working，got %q", pn.State)
+	}
+	if err := eng.RunPoll(map[string]any{}); err != nil {
+		t.Fatalf("RunPoll3: %v", err)
+	}
+	pn, _ = sh.Find("P")
+	if pn.State != sheet.StateStopped {
+		t.Fatalf("第 3 轮应 stopped，got %q", pn.State)
+	}
+	if pn.ProgressReportedAt != 0 || pn.ProgressPercent != nil || pn.RemainingSeconds != nil || pn.ProgressRemindedAt != 0 {
+		t.Fatalf("停止后应清空进度字段：%+v", pn)
+	}
+}
+
 // TestEntry3ChainSendFailRetry 发送失败走重试链：最多发 3 次（首次+2 补发），
 // 成功后只记 1 次；全失败则放弃、不记数。
 func TestEntry3ChainSendFailRetry(t *testing.T) {
@@ -155,7 +215,7 @@ func entry3TestFlow() string {
 	boxChildren := []string{
 		"scpre", "csubany", "wsubany", "cissub", "wdemote",
 		"exq", "cevict", "cq", "cfill", "wfill", "sndq", "cokq", "wq", "retry", "rdelay",
-		"cmax", "rq", "wsick", "cp", "clrstop", "scstop", "cstopchild", "wstopsub", "wstopstop",
+		"cmax", "rq", "wsick", "cp", "clrstop", "wstopstop",
 		"sndp", "cokp", "wp", "del",
 	}
 	nodes := []map[string]any{
@@ -189,11 +249,9 @@ func entry3TestFlow() string {
 		fnNode("rq", "Session Sheet", 8, 3, sheetCfg("read", "sessionID", "", "")),
 		fnNode("wsick", "Session Sheet", 9, 2, sheetCfg("write", "sessionID", "State;EndAt", "sick;now")),
 		fnNode("cp", "Condition", 4, 3, map[string]string{"rules": e3ProgRules()}),
-		// 100%（轮询兜底）与 boss stop 同一条停止链：清进度 → 子会话判断 → 停/等待。
+		// 100%（轮询兜底）与 boss stop 同一条停止链：清进度 → stopped；
+		// 有活跃子会话时前置检查已先提升 subsession_working，停止顺延到子会话结束。
 		fnNode("clrstop", "Clear Progress", 5, 3, map[string]string{}),
-		fnNode("scstop", "Subsession Check", 6, 3, map[string]string{}),
-		fnNode("cstopchild", "Condition", 7, 3, map[string]string{"rules": e3SubAnyRules()}),
-		fnNode("wstopsub", "Session Sheet", 8, 3, sheetCfg("write", "sessionID", "State;StateColor", "subsession_working;#4cc157")),
 		fnNode("wstopstop", "Session Sheet", 8, 4, sheetCfg("write", "sessionID", "State;EndAt;StateColor", "stopped;now;#f07900")),
 		fnNode("sndp", "Send Reminder", 5, 5, map[string]string{"remindSource": "progress"}),
 		fnNode("cokp", "Condition", 6, 5, map[string]string{"rules": e3OkRules()}),
@@ -233,10 +291,7 @@ func entry3TestFlow() string {
 		{"y12b", "rq", "cmax", "out", "in:data"},
 		{"y13", "cmax", "wsick", "out:maxReached", "in:data"},
 		{"y15", "cp", "clrstop", "out:progressFull", "in:data"},
-		{"y15b", "clrstop", "scstop", "out", "in:data"},
-		{"y15c", "scstop", "cstopchild", "out", "in:data"},
-		{"y15d", "cstopchild", "wstopsub", "out:hasChild", "in:data"},
-		{"y15e", "cstopchild", "wstopstop", "out:other", "in:data"},
+		{"y15b", "clrstop", "wstopstop", "out", "in:data"},
 		{"y16", "cp", "sndp", "out:estimateDue", "in:data"},
 		{"y16b", "cp", "sndp", "out:intervalDue", "in:data"},
 		{"y16c", "cp", "wp", "out:remindUnset", "in:data"},

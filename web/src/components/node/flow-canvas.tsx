@@ -49,6 +49,9 @@ const defaultEdgeOptions = {
 // Session Sheet 新节点预置默认筛选（与后端 locateFrom 缺省一致：三键定位）；
 // 已有「匹配字段」配置的（存档恢复/克隆）不覆盖。
 const DEFAULT_SHEET_FILTER = 'sessionID;agent;host';
+// 端口卡片（groupBoundary）实测高度约 56px：同一组多个人工端口堆叠时按这个
+// 间距摆放，默认图/新建组里端口卡片不会互相压叠。
+const PORT_STACK_GAP = 68;
 const presetSheetValues = (fn: ScannedNode, values: Record<string, string>): Record<string, string> =>
     fn.name === 'Session Sheet' && !(values['matchFields'] ?? '').trim()
         ? { ...values, matchFields: DEFAULT_SHEET_FILTER }
@@ -97,6 +100,7 @@ const edgeSeq = useRef(0);
     const groupSeq = useRef(0);
     const portSeq = useRef(0);
     const foreachSeq = useRef(0);
+    const loopSeq = useRef(0);
     // 画布持久化：后端是唯一存储（localStorage 不参与），所有浏览器/机器共享同一份。
     const FLOW_URL = '/api/ui/topology/flow';
     const VERSIONS_URL = '/api/ui/topology/versions';
@@ -194,6 +198,7 @@ const edgeSeq = useRef(0);
             }
             if (n.type === 'foreach') {
                 const fid = n.id as string;
+                const loop = Boolean((d as { loopKind?: boolean }).loopKind);
                 return {
                     ...n,
                     zIndex: 1,
@@ -201,9 +206,13 @@ const edgeSeq = useRef(0);
                         ...d,
                         children: (Array.isArray(d.children) ? d.children : []) as string[],
                         arrayField: (typeof d.arrayField === 'string' ? d.arrayField : 'items') as string,
+                        // 旧默认标题 loop → Loop（大写；用户自定义过的不动）。
+                        ...(loop && d.title === 'loop' ? { title: 'Loop' } : {}),
                         onUngroup: (gId: string) => ungroupById(gId),
                         onRename: (gId: string, title: string) => renameGroup(gId, title),
-                        onConfigChange: (param: string, value: string) => setForeachField(fid, param, value),
+                        onConfigChange: loop
+                            ? (param: string, value: string) => setLoopValue(fid, param, value)
+                            : (param: string, value: string) => setForeachField(fid, param, value),
                     },
                 };
             }
@@ -457,7 +466,7 @@ const edgeSeq = useRef(0);
             if (!isPortNode(n) || !portOf(n)) continue;
             const gid = portOf(n)!;
             const pd = n.data as unknown as PortNodeData;
-            const slot = { id: n.id, label: pd.label, builtinArray: pd.builtinArray };
+            const slot = { id: n.id, label: pd.label, builtinArray: pd.builtinArray, dataPort: pd.dataPort, breakPort: pd.breakPort };
             const cur = map.get(gid) ?? { inputs: [], outputs: [] };
             if (n.type === 'group-input') cur.inputs.push(slot);
             else cur.outputs.push(slot);
@@ -493,8 +502,8 @@ const edgeSeq = useRef(0);
             const pid = `${dir === 'in' ? 'port-in' : 'port-out'}-${portSeq.current}`;
             const label = `${dir === 'in' ? 'input ' : 'output '}${idx}`;
             const pos = dir === 'in'
-                ? { x: (isFinite(minX) ? minX : 0) - 220, y: (isFinite(minY) ? minY : 0) + idx * 40 }
-                : { x: (isFinite(maxX) ? maxX : 0) + 40, y: (isFinite(minY) ? minY : 0) + idx * 40 };
+                ? { x: (isFinite(minX) ? minX : 0) - 220, y: (isFinite(minY) ? minY : 0) + idx * PORT_STACK_GAP }
+                : { x: (isFinite(maxX) ? maxX : 0) + 40, y: (isFinite(minY) ? minY : 0) + idx * PORT_STACK_GAP };
             const portNode: Node = {
                 id: pid,
                 type: dir === 'in' ? 'group-input' : 'group-output',
@@ -566,7 +575,9 @@ const edgeSeq = useRef(0);
             // 数组入口一致（旧的已保存拓扑没有该标记，这里按归属实时补上）。
             if (isPortNode(n)) {
                 const pd = n.data as unknown as PortNodeData;
-                const ownerForeach = nodes.find((x) => x.id === pd.portOf)?.type === 'foreach';
+                const owner = nodes.find((x) => x.id === pd.portOf);
+                const ownerForeach =
+                    owner?.type === 'foreach' && !(owner.data as { loopKind?: boolean }).loopKind;
                 if (pd.dir === 'out' && ownerForeach) {
                     return { ...n, data: { ...n.data, arrayPort: true } };
                 }
@@ -688,6 +699,20 @@ const edgeSeq = useRef(0);
         const list = groups.get(pseudo.filePath) ?? [];
         list.push(pseudo);
         groups.set(pseudo.filePath, list);
+        // 循环容器同样是「以普通节点身份出现在菜单里」的伪定义（长得像 foreach
+        // 的可执行容器：数据进 = 跑一轮循环体，连回 = 下一轮）。
+        const loopPseudo: ScannedNode = {
+            id: '__loop__',
+            name: 'Loop 容器',
+            language: 'go',
+            filePath: 'center/internal/nodelogic/loop.go',
+            description: '数据进容器跑一轮循环体，连回容器 = 下一轮；跳出条件/最大循环在入口判定',
+            params: [],
+            returnType: '',
+        };
+        const loopList = groups.get(loopPseudo.filePath) ?? [];
+        loopList.push(loopPseudo);
+        groups.set(loopPseudo.filePath, loopList);
         // 右键目录按字母表排：文件分区按路径、文件内节点按名字（拼音序）。
         const cmp = (a: string, b: string) => a.localeCompare(b, 'zh-CN-u-co-pinyin');
         const sorted = [...groups.entries()].sort(([fa], [fb]) => cmp(fa, fb));
@@ -771,6 +796,29 @@ const edgeSeq = useRef(0);
             prev.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, [param]: value } } : n)),
         );
     }, []);
+
+    // 循环容器的配置值（maxLoops / breakCondition）挂在 data.values 上，与
+    // function 节点的 values 同形（引擎按 Loop 节点实现读这两个键）。
+    const setLoopValue = useCallback((nodeId: string, param: string, value: string) => {
+        if (lockedFocusRef.current) return;
+        commitEditHistory();
+        setNodes((prev) =>
+            prev.map((n) =>
+                n.id === nodeId
+                    ? {
+                          ...n,
+                          data: {
+                              ...n.data,
+                              values: {
+                                  ...((n.data as { values?: Record<string, string> }).values ?? {}),
+                                  [param]: value,
+                              },
+                          },
+                      }
+                    : n,
+            ),
+        );
+    }, [commitEditHistory]);
 
     const makeDefaultData = useCallback(
         (fn: ScannedNode, id: string, values: Record<string, string> = {}): FunctionNodeData & Record<string, unknown> => {
@@ -892,6 +940,58 @@ const edgeSeq = useRef(0);
             if (!gid) return [...prev, node];
             // 内部端口：数组输入 + 透传输出（空容器按容器位置摆，进组视图即可见）。
             const { ports } = materializeContainerPorts(id, pos, [], []);
+            return prev
+                .map((n) =>
+                    n.id === gid && (n.type === 'group' || n.type === 'foreach')
+                        ? { ...n, data: { ...n.data, children: [...(n.data as unknown as GroupData).children, id] } }
+                        : n,
+                )
+                .concat([node, ...ports]);
+        });
+    };
+
+    // 新建一个循环容器（可执行容器：数据进 = 跑一轮循环体，连回 = 下一轮；
+    // 跳出条件 / 最大循环在容器入口判定，满足即从内置「跳出」口出去）。位置
+    // 与 addForeach 同规则；若当前在某编组/容器内部，容器本身作为其成员落进去。
+    const addLoop = () => {
+        if (lockedFocusRef.current) return;
+        commitHistory();
+        setNodes((prev) => {
+            const used = new Set(prev.map((n) => n.id));
+            loopSeq.current += 1;
+            let id = `loop-${loopSeq.current}`;
+            while (used.has(id)) {
+                loopSeq.current += 1;
+                id = `loop-${loopSeq.current}`;
+            }
+            const pos =
+                addMenu?.mode === 'cursor'
+                    ? screenToFlowPosition({ x: addMenu.x, y: addMenu.y })
+                    : (() => {
+                          let maxBottom = 0;
+                          for (const n of prev) maxBottom = Math.max(maxBottom, n.position.y);
+                          return { x: 20 + (prev.length % 3) * 400, y: maxBottom + 340 };
+                      })();
+            const gid = focusTop ?? undefined;
+            const node: Node = {
+                id,
+                type: 'foreach' as const,
+                zIndex: 1,
+                position: pos,
+                data: {
+                    title: 'Loop',
+                    children: [],
+                    loopKind: true,
+                    values: { maxLoops: '10', breakCondition: '' },
+                    ...(gid ? { parent: gid } : {}),
+                    onUngroup: (gId: string) => ungroupById(gId),
+                    onRename: (gId: string, title: string) => renameGroup(gId, title),
+                    onConfigChange: (param: string, value: string) => setLoopValue(id, param, value),
+                },
+            };
+            // 内置数据口 + 跳出口（空容器也先摆好）。
+            const { ports } = materializeContainerPorts(id, pos, [], [], true);
+            if (!gid) return [...prev, node, ...ports];
             return prev
                 .map((n) =>
                     n.id === gid && (n.type === 'group' || n.type === 'foreach')
@@ -1110,6 +1210,13 @@ const edgeSeq = useRef(0);
         const fed = new Set(
             curEdges.filter((e) => childIds.has(e.source) && childIds.has(e.target) && e.targetHandle).map((e) => `${e.target}:${e.targetHandle}`),
         );
+        // 外部入边（组外 → 组内成员）：即使该 param 也被组内边喂养，也要暴露一个
+        // 组输入槽，否则共享子链的跨组触发边在顶层会指向隐藏成员而消失。
+        const externalIn = new Set(
+            curEdges
+                .filter((e) => !childIds.has(e.source) && childIds.has(e.target) && e.targetHandle?.startsWith('in:'))
+                .map((e) => `${e.target}:${e.targetHandle}`),
+        );
         const inputs: Array<{ childId: string; param: string; targets: string[] }> = [];
         const inputParams: Array<{ childId: string; param: string }> = [];
         for (const child of children) {
@@ -1118,7 +1225,8 @@ const edgeSeq = useRef(0);
                 const isIn = p.role === 'in' || (p.role !== 'config' && !p.hasDefault);
                 // 条件性输入口：Session Sheet 的「新建字段」只在勾选「无记录则新建」时存在。
                 const gatedOff = p.name === 'createValues' && (c.data.values?.['createIfMissing'] ?? '') !== 'true';
-                if (isIn && !gatedOff && !fed.has(`${c.id}:in:${p.name}`)) {
+                const key = `${c.id}:in:${p.name}`;
+                if (isIn && !gatedOff && (!fed.has(key) || externalIn.has(key))) {
                     inputParams.push({ childId: c.id, param: p.name });
                 }
             }
@@ -1188,7 +1296,7 @@ const edgeSeq = useRef(0);
                 id: pid,
                 type: 'group-input' as const,
                 zIndex: 1,
-                position: { x: (isFinite(minX) ? minX : 0) - 220, y: (isFinite(minY) ? minY : 0) + i * 40 },
+                position: { x: (isFinite(minX) ? minX : 0) - 220, y: (isFinite(minY) ? minY : 0) + i * PORT_STACK_GAP },
                 data: {
                     portOf: gid,
                     dir: 'in' as const,
@@ -1217,7 +1325,7 @@ const edgeSeq = useRef(0);
                 id: pid,
                 type: 'group-output' as const,
                 zIndex: 1,
-                position: { x: (isFinite(maxX) ? maxX : 0) + 40, y: (isFinite(minY) ? minY : 0) + i * 40 },
+                position: { x: (isFinite(maxX) ? maxX : 0) + 40, y: (isFinite(minY) ? minY : 0) + i * PORT_STACK_GAP },
                 data: {
                     portOf: gid,
                     dir: 'out' as const,
@@ -1273,20 +1381,24 @@ const edgeSeq = useRef(0);
         return { ports, extraEdges, reconnectedEdges };
     };
 
-    // Foreach 容器物化内置端口（与编组同一套 slot 体系，但语义特殊）：
-    //   · 只建一个「等待遍历的数组」输入端口（builtinArray 标记：绿色、唯一、
-    //     不可加不可删），连线到根成员。根成员与引擎 runContainer 的判定一致
-    //     （没有成员→成员数据入边）；端口→成员边引擎不认（端口不是引擎节点），
-    //     纯视觉流向，投递仍按根判定自动做。
-    //   · 输出侧不建默认口：输出全部手动添加（每轮结果聚合成的数组）。
-    // 容器自身的 in:data 入边改接到该端口的 gin: 槽位（卡片才显示得出来）；
-    // 引擎侧按端口标记识别这是「数组入口」，照旧收包逐元素执行。
+    // 容器内置端口物化（与编组同一套 slot 体系，但语义特殊）：
+    //   · foreach（loop=false）：只建一个「等待遍历的数组」输入端口（builtinArray
+    //     标记：绿色、唯一、不可加不可删），连线到根成员。根成员与引擎 runContainer
+    //     的判定一致（没有成员→成员数据入边）；输出侧不建默认口（手动添加聚合口）。
+    //   · 循环容器（loop=true）：内置「数据」输入口 + 内置「跳出」输出口；循环体
+    //     成员到容器外的线自动物化成普通输出口（逐轮透传），容器外进到成员的线
+    //     物化成普通输入口（变量/值）。
+    // 容器自身的 in:data 入边改接到内置数据口的 gin: 槽位（卡片才显示得出来）；
+    // 引擎侧按端口标记识别「数组入口 / 数据入口」，照旧收包执行。
     // anchor：空容器时按容器自身位置摆端口。
-    const materializeContainerPorts = (cid: string, anchor: { x: number; y: number }, members: Node[], prevEdges: Edge[]) => {
+    const materializeContainerPorts = (cid: string, anchor: { x: number; y: number }, members: Node[], prevEdges: Edge[], loop = false) => {
         const kidSet = new Set(members.map((m) => m.id));
         const fed = new Set<string>();
         for (const e of prevEdges) {
-            if (kidSet.has(e.source) && kidSet.has(e.target) && (e.targetHandle ?? 'in:data') === 'in:data') {
+            const th = e.targetHandle ?? 'in:data';
+            // 数据入边与容器入口（gin:）都算「已被喂养」：循环容器接在成员链尾上时，
+            // 不该再被当成根成员额外接一条数组口视觉线。
+            if (kidSet.has(e.source) && kidSet.has(e.target) && (th === 'in:data' || th.startsWith('gin:'))) {
                 fed.add(e.target);
             }
         }
@@ -1309,8 +1421,8 @@ const edgeSeq = useRef(0);
                 data: {
                     portOf: cid,
                     dir: 'in' as const,
-                    label: '等待遍历的数组',
-                    builtinArray: true,
+                    label: loop ? '数据' : '等待遍历的数组',
+                    ...(loop ? { dataPort: true } : { builtinArray: true }),
                     onRemove: () => removePort(cid, 'in', inPid),
                     onRename: (label: string) => renamePort(cid, 'in', inPid, label),
                 } satisfies PortNodeData & Record<string, unknown>,
@@ -1328,13 +1440,106 @@ const edgeSeq = useRef(0);
                 targetHandle: 'in:data',
             });
         }
-        // 容器自身的入边改接到内置数组口 slot（in:data → gin:<数组口>）。
-        // 引擎侧 target 仍是容器节点，照旧收包并逐元素执行。
-        const reconnectedEdges = prevEdges.map((e) =>
+        // 容器自身的入边改接到内置数据口 slot（in:data → gin:<数据口>）。
+        let reconnectedEdges = prevEdges.map((e) =>
             e.target === cid && (!e.targetHandle || e.targetHandle === 'in:data')
                 ? { ...e, targetHandle: `gin:${inPid}` }
                 : e,
         );
+        if (loop) {
+            // 内置「跳出」输出口：满足跳出条件 / 超过最大循环时发一次。
+            portSeq.current += 1;
+            const breakPid = `port-out-${cid}-${portSeq.current}`;
+            ports.push({
+                id: breakPid,
+                type: 'group-output' as const,
+                zIndex: 1,
+                position: { x: baseX + 400, y: baseY },
+                data: {
+                    portOf: cid,
+                    dir: 'out' as const,
+                    label: '跳出',
+                    breakPort: true,
+                    onRemove: () => removePort(cid, 'out', breakPid),
+                    onRename: (label: string) => renamePort(cid, 'out', breakPid, label),
+                } satisfies PortNodeData & Record<string, unknown>,
+            } as Node);
+            // 容器外 → 循环体成员：物化普通输入口（变量/值，逐轮可用）。
+            const inPortOf = new Map<string, string>();
+            const nameOf = (nid: string) =>
+                (members.find((m) => m.id === nid)?.data as { node?: { name?: string } } | undefined)?.node?.name ?? '输入';
+            reconnectedEdges = reconnectedEdges.map((e) => {
+                if (e.target === cid || !kidSet.has(e.target) || kidSet.has(e.source)) return e;
+                const key = `${e.target}|${e.targetHandle ?? 'in:data'}`;
+                let pid = inPortOf.get(key);
+                if (!pid) {
+                    portSeq.current += 1;
+                    pid = `port-in-${cid}-${portSeq.current}`;
+                    ports.push({
+                        id: pid,
+                        type: 'group-input' as const,
+                        zIndex: 1,
+                        position: { x: baseX - 220, y: baseY + (inPortOf.size + 1) * 60 },
+                        data: {
+                            portOf: cid,
+                            dir: 'in' as const,
+                            label: `${nameOf(e.target)} 输入`,
+                            onRemove: () => removePort(cid, 'in', pid as string),
+                            onRename: (label: string) => renamePort(cid, 'in', pid as string, label),
+                        } satisfies PortNodeData & Record<string, unknown>,
+                    } as Node);
+                    edgeSeq.current += 1;
+                    extraEdges.push({
+                        id: `pe${edgeSeq.current}`,
+                        source: pid,
+                        sourceHandle: 'o',
+                        target: e.target,
+                        targetHandle: e.targetHandle ?? 'in:data',
+                    });
+                    inPortOf.set(key, pid);
+                }
+                return { ...e, target: cid, targetHandle: `gin:${pid}` };
+            });
+            // 循环体 → 容器外：物化普通输出口（逐轮透传），容器外的线源改为容器。
+            const outPortOf = new Map<string, string>();
+            reconnectedEdges = reconnectedEdges.map((e) => {
+                if (!kidSet.has(e.source) || kidSet.has(e.target) || e.target === cid) return e;
+                let pid = outPortOf.get(e.source);
+                if (!pid) {
+                    portSeq.current += 1;
+                    pid = `port-out-${cid}-${portSeq.current}`;
+                    ports.push({
+                        id: pid,
+                        type: 'group-output' as const,
+                        zIndex: 1,
+                        position: { x: baseX + 400, y: baseY + (outPortOf.size + 1) * 60 },
+                        data: {
+                            portOf: cid,
+                            dir: 'out' as const,
+                            label: `${nameOf(e.source)} 透传`,
+                            onRemove: () => removePort(cid, 'out', pid as string),
+                            onRename: (label: string) => renamePort(cid, 'out', pid as string, label),
+                        } satisfies PortNodeData & Record<string, unknown>,
+                    } as Node);
+                    edgeSeq.current += 1;
+                    extraEdges.push({
+                        id: `pe${edgeSeq.current}`,
+                        source: e.source,
+                        sourceHandle: e.sourceHandle ?? 'out',
+                        target: pid,
+                        targetHandle: 'i',
+                    });
+                    outPortOf.set(e.source, pid);
+                }
+                return { ...e, source: cid, sourceHandle: `gout:${pid}` };
+            });
+            // 旧 Loop 门槛的「跳出」线（容器 out:break）改接内置跳出口。
+            reconnectedEdges = reconnectedEdges.map((e) =>
+                e.source === cid && (e.sourceHandle === 'out:break' || e.sourceHandle === 'out')
+                    ? { ...e, sourceHandle: `gout:${breakPid}` }
+                    : e,
+            );
+        }
         return { ports, extraEdges, reconnectedEdges };
     };
 
@@ -1572,6 +1777,7 @@ const edgeSeq = useRef(0);
             }
             if (n.type === 'foreach') {
                 const fid = n.id as string;
+                const loop = Boolean((d as { loopKind?: boolean }).loopKind);
                 return {
                     ...n,
                     zIndex: 1,
@@ -1579,9 +1785,13 @@ const edgeSeq = useRef(0);
                         ...d,
                         children: (Array.isArray(d.children) ? d.children : []) as string[],
                         arrayField: (typeof d.arrayField === 'string' ? d.arrayField : 'items') as string,
+                        // 旧默认标题 loop → Loop（大写；用户自定义过的不动）。
+                        ...(loop && d.title === 'loop' ? { title: 'Loop' } : {}),
                         onUngroup: (gId: string) => ungroupById(gId),
                         onRename: (gId: string, title: string) => renameGroup(gId, title),
-                        onConfigChange: (param: string, value: string) => setForeachField(fid, param, value),
+                        onConfigChange: loop
+                            ? (param: string, value: string) => setLoopValue(fid, param, value)
+                            : (param: string, value: string) => setForeachField(fid, param, value),
                     },
                 };
             }
@@ -1656,7 +1866,7 @@ const edgeSeq = useRef(0);
                     /* 后端数据损坏 → 铺默认图 */
                 }
             }
-            const { instances, edges: defaultEdges, groups, containers } = buildDefaultGraph(scanned);
+            const { instances, edges: defaultEdges, groups, containers, loops } = buildDefaultGraph(scanned);
             // 铺默认图 → 画布版本 = 当前布局版本。
             layoutVRef.current = LAYOUT_VERSION;
             const nextNodes: FunctionFlowNode[] = [];
@@ -1704,6 +1914,31 @@ const edgeSeq = useRef(0);
                 const { ports, extraEdges, reconnectedEdges } = materializePortsForGroup(g.id, members, g.inputs, g.outputs, allEdges);
                 allNodes = [...allNodes, ...ports];
                 allEdges = [...reconnectedEdges, ...extraEdges];
+            }
+            for (const ld of loops ?? []) {
+                const kids = new Set(ld.children);
+                allNodes = allNodes.map((n) => (kids.has(n.id) ? { ...n, data: { ...n.data, parent: ld.id } } : n));
+                allNodes.push({
+                    id: ld.id,
+                    type: 'foreach' as const,
+                    zIndex: 1,
+                    position: ld.position,
+                    data: {
+                        title: ld.title,
+                        children: ld.children,
+                        loopKind: true,
+                        values: ld.values,
+                        parent: ld.parent,
+                        onUngroup: (gid: string) => ungroupById(gid),
+                        onRename: (gid: string, title: string) => renameGroup(gid, title),
+                        onConfigChange: (param: string, value: string) => setLoopValue(ld.id, param, value),
+                    },
+                });
+                // 内置数据口 + 跳出口；循环体到容器外的线自动物化成透传口。
+                const memberNodes = allNodes.filter((n) => kids.has(n.id));
+                const { ports: lPorts, extraEdges: lEdges, reconnectedEdges: lReEdges } = materializeContainerPorts(ld.id, ld.position, memberNodes, allEdges, true);
+                allNodes = [...allNodes, ...lPorts];
+                allEdges = [...lReEdges, ...lEdges];
             }
             for (const cd of containers ?? []) {
                 const kids = new Set(cd.children);
@@ -2096,12 +2331,13 @@ const edgeSeq = useRef(0);
                     scanning={scanning}
                     onAdd={addNode}
                     onAddForeach={addForeach}
+                    onAddLoop={addLoop}
                     onAddPort={(dir: 'in' | 'out') => addPort(focusTop!, dir)}
                     onDefault={() => {
                         // 重放默认图：清掉当前,再按设计摆位并预拉线
                         clearAll();
                         window.setTimeout(() => {
-                            const { instances, edges: defaultEdges, groups, containers } = buildDefaultGraph(scanned);
+                            const { instances, edges: defaultEdges, groups, containers, loops } = buildDefaultGraph(scanned);
                             // 重放默认图 → 重新打上当前布局版本。
                             layoutVRef.current = LAYOUT_VERSION;
                             const nextNodes: FunctionFlowNode[] = [];
@@ -2148,6 +2384,31 @@ const edgeSeq = useRef(0);
                                 const { ports, extraEdges, reconnectedEdges } = materializePortsForGroup(gd.id, members, gd.inputs, gd.outputs, allEdges);
                                 allNodes = [...allNodes, ...ports];
                                 allEdges = [...reconnectedEdges, ...extraEdges];
+                            }
+                            for (const ld of loops ?? []) {
+                                const kids = new Set(ld.children);
+                                allNodes = allNodes.map((n) => (kids.has(n.id) ? { ...n, data: { ...n.data, parent: ld.id } } : n));
+                                allNodes.push({
+                                    id: ld.id,
+                                    type: 'foreach' as const,
+                                    zIndex: 1,
+                                    position: ld.position,
+                                    data: {
+                                        title: ld.title,
+                                        children: ld.children,
+                                        loopKind: true,
+                                        values: ld.values,
+                                        parent: ld.parent,
+                                        onUngroup: (gid: string) => ungroupById(gid),
+                                        onRename: (gid: string, title: string) => renameGroup(gid, title),
+                                        onConfigChange: (param: string, value: string) => setLoopValue(ld.id, param, value),
+                                    },
+                                });
+                                // 内置数据口 + 跳出口；循环体到容器外的线自动物化成透传口。
+                                const memberNodes = allNodes.filter((n) => kids.has(n.id));
+                                const { ports: lPorts, extraEdges: lEdges, reconnectedEdges: lReEdges } = materializeContainerPorts(ld.id, ld.position, memberNodes, allEdges, true);
+                                allNodes = [...allNodes, ...lPorts];
+                                allEdges = [...lReEdges, ...lEdges];
                             }
                             for (const cd of containers ?? []) {
                                 const kids = new Set(cd.children);

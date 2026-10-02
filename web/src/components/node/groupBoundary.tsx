@@ -20,6 +20,10 @@ export interface PortNodeData {
     /** 数组口外观（绿色）：foreach 的手动输出口——每轮结果聚合成的数组。
      *  与 builtinArray 的区别是它可删、可多个。 */
     arrayPort?: boolean;
+    /** 循环容器的内置「数据」输入口：绿色、唯一、不可删（收包跑一轮循环体）。 */
+    dataPort?: boolean;
+    /** 循环容器的内置「跳出」输出口：绿色、唯一、不可删（跳出时发一次）。 */
+    breakPort?: boolean;
     onRemove?: () => void;
     onRename?: (label: string) => void;
 }
@@ -42,10 +46,12 @@ function PortShell({
 }) {
     const [editing, setEditing] = useState(false);
     const isIn = dir === 'in';
-    const arrayPort = Boolean(data.builtinArray || data.arrayPort);
+    // 绿色强调口：数组口 + 循环容器的数据/跳出口。内置口不可删。
+    const accentPort = Boolean(data.builtinArray || data.arrayPort || data.dataPort || data.breakPort);
+    const builtinPort = Boolean(data.builtinArray || data.dataPort || data.breakPort);
     return (
-        <div className={cn('relative w-[168px] rounded-xl border bg-card shadow-md', arrayPort ? 'border-emerald-400/70' : 'border-border')}>
-            <div className={cn('px-2.5 py-1.5 text-[10px] uppercase tracking-wider border-b', isIn ? 'text-left' : 'text-right', arrayPort ? 'border-emerald-400/40 bg-emerald-400/10 text-emerald-600' : 'border-border bg-muted/50 text-muted-foreground')}>
+        <div className={cn('relative w-[168px] rounded-xl border bg-card shadow-md', accentPort ? 'border-emerald-400/70' : 'border-border')}>
+            <div className={cn('px-2.5 py-1.5 text-[10px] uppercase tracking-wider border-b', isIn ? 'text-left' : 'text-right', accentPort ? 'border-emerald-400/40 bg-emerald-400/10 text-emerald-600' : 'border-border bg-muted/50 text-muted-foreground')}>
                 {isIn ? '输入' : '输出'}
             </div>
             <div className="flex min-h-7 items-center gap-2 px-2.5 py-1 text-xs">
@@ -63,7 +69,7 @@ function PortShell({
                     />
                 ) : (
                     <span
-                        className={cn('flex-1 cursor-text truncate font-mono nodrag', arrayPort && 'text-emerald-600')}
+                        className={cn('flex-1 cursor-text truncate font-mono nodrag', accentPort && 'text-emerald-600')}
                         onDoubleClick={(e) => {
                             e.stopPropagation();
                             setEditing(true);
@@ -73,13 +79,13 @@ function PortShell({
                         {data.label}
                     </span>
                 )}
-                {/* 内置数组口：唯一、不可删，隐藏删除按钮。 */}
+                {/* 内置口（数组/数据/跳出）：唯一、不可删，隐藏删除按钮。 */}
                 <button
                     type="button"
                     onClick={() => data.onRemove?.()}
                     className={cn(
                         'shrink-0 rounded px-1 text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive',
-                        arrayPort && 'hidden',
+                        builtinPort && 'hidden',
                     )}
                     aria-label="删除端口"
                     title="删除端口"

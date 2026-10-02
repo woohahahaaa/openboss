@@ -197,8 +197,8 @@ func TestEntry1ChainAgentTextStopped(t *testing.T) {
 }
 
 // TestEntry1ChainBossTool 入口1 ⑤：boss stop 与 progress 100%/0 秒共用停止链
-// （清进度 → 子会话判断 → stopped / subsession_working），都不调 boss 回调；
-// boss quiet 与有效进度调 boss 回调，有效进度再走子会话判断落状态。
+// （清进度 → stopped）；子会话的 subsession_working 提升/退回由入口3 轮询统一
+// 裁决，入口1 不再即时提升；boss quiet 与有效进度调 boss 回调，有效进度落 working。
 func TestEntry1ChainBossTool(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -210,11 +210,11 @@ func TestEntry1ChainBossTool(t *testing.T) {
 		wantClear bool
 	}{
 		{"boss quiet", "boss_quiet", map[string]any{"minutes": float64(10)}, false, true, sheet.StateWorking, false},
-		{"boss stop, live child", "boss_stop", nil, false, false, sheet.StateSubsessionWorking, true},
+		{"boss stop, live child", "boss_stop", nil, false, false, sheet.StateStopped, true},
 		{"boss stop, no child", "boss_stop", nil, true, false, sheet.StateStopped, true},
-		{"progress 50%, live child", "boss_progress", map[string]any{"progressPercent": float64(50), "remainingSeconds": float64(600)}, false, true, sheet.StateSubsessionWorking, false},
+		{"progress 50%, live child", "boss_progress", map[string]any{"progressPercent": float64(50), "remainingSeconds": float64(600)}, false, true, sheet.StateWorking, false},
 		{"progress 50%, no child", "boss_progress", map[string]any{"progressPercent": float64(50), "remainingSeconds": float64(600)}, true, true, sheet.StateWorking, false},
-		{"progress 100%, live child", "boss_progress", map[string]any{"progressPercent": float64(100)}, false, false, sheet.StateSubsessionWorking, true},
+		{"progress 100%, live child", "boss_progress", map[string]any{"progressPercent": float64(100)}, false, false, sheet.StateStopped, true},
 		{"progress 100%, no child", "boss_progress", map[string]any{"progressPercent": float64(100)}, true, false, sheet.StateStopped, true},
 		{"progress 0s, no child", "boss_progress", map[string]any{"remainingSeconds": float64(0)}, true, false, sheet.StateStopped, true},
 	}
@@ -307,24 +307,19 @@ func entry1TestEngine(t *testing.T) *base.Engine {
 }
 
 // entry1TestFlow 入口1 链路定义：与新版默认画布同构——boss stop 与
-// 100%/0 秒共用「清进度 → 子会话判断 → stop/等待」链；有效进度存字段后同样
-// 走子会话判断；活跃事件只负责复活成 working（提升/退回统一交给入口3）。
+// 100%/0 秒共用「清进度 → stopped」链；有效进度存字段后落 working；
+// 子会话的 subsession_working 提升/退回由入口3 轮询统一裁决，入口1 不再判断；
+// 活跃事件只负责复活成 working。
 func entry1TestFlow() string {
 	nodes := []map[string]any{
 		fnNode("eye", "Eye Event", 0, 0, map[string]string{}),
 		fnNode("cls", "Condition", 1, 0, map[string]string{"rules": clsRules()}),
 		fnNode("bossq", "Boss Quiet", 2, -3, map[string]string{}),
 		fnNode("clr", "Clear Progress", 2, -2, map[string]string{}),
-		fnNode("scstop", "Subsession Check", 3, -2, map[string]string{}),
-		fnNode("cstopchild", "Condition", 4, -2, map[string]string{"rules": condJSON("hasChild", "count", ">", "0")}),
-		fnNode("wstopsub", "Session Sheet", 5, -3, sheetVals("State;StateColor", "subsession_working;#4cc157")),
 		fnNode("wstop", "Session Sheet", 5, -1, sheetVals("State;EndAt;StateColor", "stopped;now;#f07900")),
 		fnNode("cprog", "Condition", 2, -1, map[string]string{"rules": progStopRules()}),
 		fnNode("stub", "Session Sheet", 3, -1, map[string]string{"op": "write", "matchFields": "sessionID", "writeFields": "", "newValues": "", "createIfMissing": "true"}),
 		fnNode("bossp", "Boss Progress", 4, -1, map[string]string{}),
-		fnNode("scvalid", "Subsession Check", 5, -1, map[string]string{}),
-		fnNode("cvalid", "Condition", 6, -1, map[string]string{"rules": condJSON("hasChild", "count", ">", "0")}),
-		fnNode("wvsub", "Session Sheet", 7, -2, sheetVals("State;StateColor", "subsession_working;#4cc157")),
 		fnNode("wvwork", "Session Sheet", 7, 0, sheetVals("State;StateColor", "working;#4cc157")),
 		fnNode("rd3", "Session Sheet", 2, 1, sheetRead()),
 		fnNode("cstop", "Condition", 3, 1, map[string]string{"rules": condJSON("isStopped", "State", "=", "stopped")}),
@@ -344,17 +339,11 @@ func entry1TestFlow() string {
 		{"e2a", "cls", "bossq", "out:bossQuiet", "in:data"},
 		{"e2c", "cls", "clr", "out:bossStop", "in:data"},
 		{"e2b", "cls", "cprog", "out:bossProgress", "in:data"},
-		{"e2d", "clr", "scstop", "out", "in:data"},
-		{"e2e", "scstop", "cstopchild", "out", "in:data"},
-		{"e2f", "cstopchild", "wstopsub", "out:hasChild", "in:data"},
-		{"e2g", "cstopchild", "wstop", "out:other", "in:data"},
+		{"e2d", "clr", "wstop", "out", "in:data"},
 		{"e2h", "cprog", "clr", "out:stop", "in:data"},
 		{"e2i", "cprog", "stub", "out:other", "in:data"},
 		{"e2j", "stub", "bossp", "out", "in:data"},
-		{"e2k", "bossp", "scvalid", "out", "in:data"},
-		{"e2l", "scvalid", "cvalid", "out", "in:data"},
-		{"e2m", "cvalid", "wvsub", "out:hasChild", "in:data"},
-		{"e2n", "cvalid", "wvwork", "out:other", "in:data"},
+		{"e2n", "bossp", "wvwork", "out", "in:data"},
 		{"e3", "cls", "rd3", "out:agentTextOutput", "in:data"},
 		{"e4", "cls", "rdmain", "out:activeEvent", "in:data"},
 		{"e5", "rd3", "cstop", "out", "in:data"},

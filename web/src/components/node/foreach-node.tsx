@@ -26,6 +26,11 @@ export interface ForeachData {
     slots?: { inputs: GroupSlot[]; outputs: GroupSlot[] };
     /** 旧画布兼容：整包（map）输入时按这个字段名取数组（引擎默认 items）； */
     arrayField?: string;
+    /** 循环容器（长得像 foreach 的可执行容器）：数据进容器 = 跑一轮循环体，
+     *  体内连回容器 = 下一轮；maxLoops / breakCondition 在容器入口判定。 */
+    loopKind?: boolean;
+    /** 循环容器的配置值（maxLoops / breakCondition），与 function 节点的 values 同形。 */
+    values?: Record<string, string>;
     onUngroup?: (gid: string) => void;
     onRename?: (gid: string, title: string) => void;
     onAddPort?: (gid: string, dir: 'in' | 'out') => void;
@@ -66,12 +71,18 @@ function ForeachHandle({ type, id, array }: { type: 'target' | 'source'; id: str
 
 export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) {
     const [editing, setEditing] = useState(false);
+    const loop = Boolean(data.loopKind);
     const count = data.children?.length ?? 0;
     const inputs = data.slots?.inputs ?? [];
     const outputs = data.slots?.outputs ?? [];
-    // 内置数组口固定排第一行；其余为手动常规口。
-    const arrayInput = inputs.find((x) => x.builtinArray);
-    const regularInputs = inputs.filter((x) => !x.builtinArray);
+    // 内置数据口固定排第一行；其余为手动常规口。foreach 是「等待遍历的数组」，
+    // 循环容器是「数据」（进容器跑一轮）。
+    const builtinInput = inputs.find((x) => x.builtinArray || x.dataPort);
+    const regularInputs = inputs.filter((x) => !x.builtinArray && !x.dataPort);
+    // 循环容器的内置「跳出」口（满足跳出条件 / 超过最大循环时出去）。
+    const breakOutput = outputs.find((x) => x.breakPort);
+    const regularOutputs = outputs.filter((x) => !x.breakPort);
+    const cfg = data.values ?? {};
     return (
         <Card
             className={cn(
@@ -133,11 +144,18 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
                             <Plus className="size-3.5" />
                         </button>
                     </div>
-                    {/* 内置数组口：唯一、不可删、绿色。 */}
+                    {/* 内置数据口：唯一、不可删、绿色。 */}
                     <div className="relative flex h-5 items-center gap-2 px-3 text-[11px]">
-                        <ForeachHandle type="target" id={arrayInput ? `gin:${arrayInput.id}` : 'gin:__array__'} array />
-                        <span className={cn('min-w-0 truncate font-mono', accentText)} title="遍历的对象：这个口进来的数组">
-                            {arrayInput?.label ?? '等待遍历的数组'}
+                        <ForeachHandle
+                            type="target"
+                            id={builtinInput ? `gin:${builtinInput.id}` : loop ? 'gin:__data__' : 'gin:__array__'}
+                            array
+                        />
+                        <span
+                            className={cn('min-w-0 truncate font-mono', accentText)}
+                            title={loop ? '数据：进容器即跑一轮循环体' : '遍历的对象：这个口进来的数组'}
+                        >
+                            {builtinInput?.label ?? (loop ? '数据' : '等待遍历的数组')}
                         </span>
                     </div>
                     {regularInputs.map((x) => (
@@ -155,7 +173,9 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
                         </div>
                     ))}
                     <div className="px-3 pt-1 text-[10px] text-muted-foreground/70">
-                        绿口进的是要遍历的数组；其余输入是变量/常量，每轮操作都能用。
+                        {loop
+                            ? '数据进容器 = 跑一轮循环体；循环体连回容器 = 下一轮。'
+                            : '绿口进的是要遍历的数组；其余输入是变量/常量，每轮操作都能用。'}
                     </div>
                 </section>
                 <section className="border-b border-border py-2">
@@ -171,10 +191,24 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
                             <Plus className="size-3.5" />
                         </button>
                     </div>
-                    {outputs.length === 0 ? (
-                        <div className="px-3 py-1 text-[10px] text-muted-foreground/50">尚未添加输出端口</div>
+                    {/* 循环容器的内置「跳出」口：满足跳出条件 / 超过最大循环时出去。 */}
+                    {loop && (
+                        <div className="relative flex h-5 items-center gap-1 px-3 pr-5 text-[11px]">
+                            <span
+                                className={cn('min-w-0 truncate font-mono', accentText)}
+                                title="满足跳出条件 / 超过最大循环时从这个口出去"
+                            >
+                                {breakOutput?.label ?? '跳出'}
+                            </span>
+                            <ForeachHandle type="source" id={breakOutput ? `gout:${breakOutput.id}` : 'gout:__break__'} array />
+                        </div>
+                    )}
+                    {regularOutputs.length === 0 ? (
+                        <div className="px-3 py-1 text-[10px] text-muted-foreground/50">
+                            {loop ? '循环体路由到容器外的线会自动成口' : '尚未添加输出端口'}
+                        </div>
                     ) : (
-                        outputs.map((x) => (
+                        regularOutputs.map((x) => (
                             <div key={x.id} className="group relative flex h-5 items-center gap-1 px-3 pr-5 text-[11px]">
                                 <span className={cn('min-w-0 truncate font-mono', accentText)} title={x.label}>{x.label}</span>
                                 <ForeachHandle type="source" id={`gout:${x.id}`} array />
@@ -190,9 +224,37 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
                         ))
                     )}
                     <div className="px-3 pt-1 text-[10px] text-muted-foreground/70">
-                        每个输出口 = 每轮该口产出的值收集成的数组，遍历结束后输出。
+                        {loop
+                            ? '循环体连到容器外的线逐轮透传；「跳出」口只在跳出时发一次。'
+                            : '每个输出口 = 每轮该口产出的值收集成的数组，遍历结束后输出。'}
                     </div>
                 </section>
+                {loop && (
+                    <section className="border-b border-border px-3 py-2">
+                        <div className="pb-1 text-[10px] uppercase tracking-wider text-muted-foreground">循环配置</div>
+                        <label className="flex items-center gap-2 pb-1 text-[11px]">
+                            <span className="w-14 shrink-0 text-muted-foreground">最大循环</span>
+                            <input
+                                className="nodrag h-6 min-w-0 flex-1 rounded border border-input bg-transparent px-1 font-mono text-[11px] outline-none"
+                                value={cfg.maxLoops ?? ''}
+                                placeholder="10"
+                                onChange={(e) => data.onConfigChange?.('maxLoops', e.target.value)}
+                            />
+                        </label>
+                        <label className="flex items-center gap-2 text-[11px]">
+                            <span className="w-14 shrink-0 text-muted-foreground">跳出条件</span>
+                            <input
+                                className="nodrag h-6 min-w-0 flex-1 rounded border border-input bg-transparent px-1 font-mono text-[11px] outline-none"
+                                value={cfg.breakCondition ?? ''}
+                                placeholder='例如 {"field":"loopCount","op":">=","value":"3"}'
+                                onChange={(e) => data.onConfigChange?.('breakCondition', e.target.value)}
+                            />
+                        </label>
+                        <div className="pt-1 text-[10px] text-muted-foreground/70">
+                            留空 = 只靠次数保险丝；满足即从「跳出」口出去。
+                        </div>
+                    </section>
+                )}
                 <div className="relative flex items-center gap-1.5 border-t border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                     双击进入内部编辑
                 </div>

@@ -27,10 +27,16 @@ function valuesOf(n: Node): Record<string, string> {
     return dataOf<{ values?: Record<string, string> }>(n).values ?? {};
 }
 
-/** 所有者（组/容器）是不是 foreach 容器。 */
+/** 所有者（组/容器）是不是「真」foreach 容器（循环容器不是：它的口是整包）。 */
 function ownerIsForeach(nodes: Node[], ownerId: string | undefined): boolean {
     if (!ownerId) return false;
-    return nodes.find((x) => x.id === ownerId)?.type === 'foreach';
+    const o = nodes.find((x) => x.id === ownerId);
+    if (!o || o.type !== 'foreach') return false;
+    return !(o.data as { loopKind?: boolean }).loopKind;
+}
+
+function isLoopContainer(n: Node): boolean {
+    return n.type === 'foreach' && Boolean((n.data as { loopKind?: boolean }).loopKind);
 }
 
 /** 出口的线型（source 侧）。 */
@@ -48,8 +54,9 @@ function sourceWire(nodes: Node[], n: Node, handle: string): WireType {
         return ownerIsForeach(nodes, dataOf<PortNodeData>(n).portOf) ? 'array' : 'json';
     }
     if (n.type === 'foreach') {
-        // gout:<portId> 聚合输出口 → 数组。
-        return 'array';
+        // gout:<portId> 聚合输出口 → 数组；循环容器逐轮透传，内容可能是数组
+        // （查询结果）也可能是整包 → 按 any 处理，避免误标红。
+        return isLoopContainer(n) ? 'any' : 'array';
     }
     if (n.type === 'group') return 'json';
     const fn = fnOf(n);

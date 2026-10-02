@@ -13,6 +13,7 @@ function AddNodeMenu({
     scanning,
     onAdd,
     onAddForeach,
+    onAddLoop,
     onDefault,
     onAddPort,
     hasDefault,
@@ -24,6 +25,7 @@ function AddNodeMenu({
     scanning: boolean;
     onAdd: (n: FunctionNode) => void;
     onAddForeach: () => void;
+    onAddLoop: () => void;
     onDefault: () => void;
     onAddPort: (dir: 'in' | 'out') => void;
     hasDefault: boolean;
@@ -99,8 +101,9 @@ function AddNodeMenu({
                                         key={n.id}
                                         type="button"
                                         onClick={() => {
-                                            // foreach 容器按普通节点展示；伪 id 走容器创建。
+                                            // foreach / loop 容器按普通节点展示；伪 id 走容器创建。
                                             if (n.id === '__foreach__') onAddForeach();
+                                            else if (n.id === '__loop__') onAddLoop();
                                             else onAdd(n);
                                             onClose();
                                         }}

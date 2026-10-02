@@ -275,6 +275,8 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     const node = data.node;
     // 废弃节点（对应函数已删除）：data.deprecated 由画布按最新扫描结果维护。
     const deprecated = Boolean((data as { deprecated?: boolean }).deprecated);
+    // 与 foreach / 编组同色的节点：Loop（循环）与 Subsession Check（找子会话）。
+    const accentNode = node.name === 'Loop' || node.name === 'Subsession Check';
     const isSheetNode = node.name === 'Session Sheet';
     // Session Sheet 的「无记录则新建」开关：关着时不出「新建字段」输入口。
     const sheetCreateOn = (data.values?.['createIfMissing'] ?? 'false') === 'true';
@@ -448,12 +450,21 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
         <Card
             className={cn(
                 'w-[300px] overflow-visible gap-0 py-0',
+                accentNode && 'border-2 border-emerald-400/70',
                 deprecated && 'opacity-50',
                 selected ? 'ring-4 ring-ring/70' : 'ring-1 ring-border/60',
             )}
         >
-            <CardHeader className="grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl bg-muted/50 px-3 py-2">
+            <CardHeader
+                className={cn(
+                    'grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl px-3 py-2',
+                    accentNode ? 'bg-emerald-400/15' : 'bg-muted/50',
+                )}
+            >
                 <div className="flex min-w-0 items-center gap-2">
+                    {accentNode && (
+                        <span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full bg-emerald-400" />
+                    )}
                     {node.reportsDebug && (
                         <Bug
                             aria-label="该节点会上报 debug console"

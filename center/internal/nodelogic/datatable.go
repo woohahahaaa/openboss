@@ -155,18 +155,71 @@ func sheetRecordHost(data map[string]any, record map[string]any) string {
 	return jsonField(record, "host")
 }
 
-// sessionSheetQueryAll：「读取（outputMode=all）」分支——按字段值筛出全部命中记录，
-// 输出就是记录快照数组本身（形状固定，不可自定义）。filterValues 优先取外接输入口
-// （in:filterValues，连常量节点，分号多选），口上没有再用节点配置值；两者皆空 = 筛出全部记录。
-func sessionSheetQueryAll(externalValue string, filterField string, filterValues string) []any {
-	if strings.TrimSpace(filterField) == "" {
-		filterField = "State"
+// sessionSheetQueryAll：「读取（outputMode=all）」分支——按筛选字段行（matchFields）
+// 用数据包里的字段值筛出全部命中记录，输出就是记录快照数组本身（形状固定）。
+// 每行语义：数据包里该字段的值（分号多选任一命中）与记录同名字段全等；包内该
+// 字段为空/缺失 = 该行通配；多行 AND。旧画布兼容：filterField/filterValues
+// （外接口 in:filterValues 优先，其次节点配置值）非空时再按旧规则追加一层筛选。
+func sessionSheetQueryAll(packet map[string]any, matchFields string, externalValue string, filterField string, filterValues string) []any {
+	fields := splitList(matchFields)
+	legacyField := strings.TrimSpace(filterField)
+	legacyVals := splitList(externalValue)
+	if len(legacyVals) == 0 {
+		legacyVals = splitList(filterValues)
 	}
-	v := strings.TrimSpace(externalValue)
-	if v == "" {
-		v = filterValues
+	// 旧画布默认：只给值不给字段 = 按 State 筛。
+	if legacyField == "" && len(legacyVals) > 0 {
+		legacyField = "State"
 	}
-	return base.QuerySheet(filterField, v)
+	all := base.QuerySheet("", "")
+	out := []any{}
+	for _, it := range all {
+		snap, _ := it.(map[string]any)
+		if snap == nil {
+			continue
+		}
+		if !matchPacketFields(snap, packet, fields) {
+			continue
+		}
+		if legacyField != "" && len(legacyVals) > 0 {
+			hit := false
+			got := jsonField(snap, legacyField)
+			for _, w := range legacyVals {
+				if got == w {
+					hit = true
+					break
+				}
+			}
+			if !hit {
+				continue
+			}
+		}
+		out = append(out, snap)
+	}
+	return out
+}
+
+// matchPacketFields 逐字段比对数据包与记录快照：包内该字段的值（分号多选任一
+// 命中）须与记录同名字段全等；包内空/缺 = 该行通配。支持点路径。
+func matchPacketFields(snap, packet map[string]any, fields []string) bool {
+	for _, f := range fields {
+		want := splitList(jsonField(packet, f))
+		if len(want) == 0 {
+			continue
+		}
+		got := jsonField(snap, f)
+		hit := false
+		for _, w := range want {
+			if got == w {
+				hit = true
+				break
+			}
+		}
+		if !hit {
+			return false
+		}
+	}
+	return true
 }
 
 // splitList 按分号切分，去空白、丢空项。

@@ -26,12 +26,16 @@ func runNode(ctx base.NodeContext) (any, error) {
 		return Constant(values["value"]), nil
 	case "JSON":
 		return JSONNode(values["value"]), nil
+	case "JsonMerge", "Json Merge":
+		// 外接值并进数据包的一个字段（常量卡 → in:value；配置 field）。
+		return JsonMerge(packetMap(ctx), values["field"], auxStr(ctx.Aux, ctx.ID, "value")), nil
 	case "Condition":
 		return Condition(packetMap(ctx), injectCondValues(values["rules"], condExternal(ctx.Aux, ctx.ID))), nil
 	case "Session Sheet":
-		// 读取的「命中所有」输出模式：筛出全部命中记录，输出就是数组本身。
+		// 读取的「命中所有」输出模式：按筛选字段行（值取自数据包）筛出全部命中
+		// 记录，输出就是数组本身。旧画布的 filterField/filterValues 继续兼容。
 		if values["op"] == "read" && values["outputMode"] == "all" {
-			return sessionSheetQueryAll(auxStr(ctx.Aux, ctx.ID, "filterValues"), values["filterField"], values["filterValues"]), nil
+			return sessionSheetQueryAll(packetMap(ctx), values["matchFields"], auxStr(ctx.Aux, ctx.ID, "filterValues"), values["filterField"], values["filterValues"]), nil
 		}
 		return SessionSheet(packetMap(ctx), values["matchFields"], values["op"], values["writeFields"], values["newValues"],
 			values["createIfMissing"] == "true", auxStr(ctx.Aux, ctx.ID, "createValues")), nil

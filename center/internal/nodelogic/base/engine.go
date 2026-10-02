@@ -37,11 +37,22 @@ type flowNode struct {
 		// Deprecated：前端扫描发现该节点对应的函数已被删除（历史画布残留）。
 		// 引擎构建时跳过该节点（连同它的边），链路其余部分照常执行。
 		Deprecated bool `json:"deprecated"`
+		// LoopKind：循环容器（仍是 foreach 家族的可执行容器盒）——数据进容器
+		// 即跑一轮「循环体」；内部连回容器 = 下一轮；跳出条件/最大循环在容器
+		// 入口判定（复用 Loop 节点实现），跳出时从内置「跳出」口下发。
+		LoopKind bool `json:"loopKind"`
+		// DataPort / BreakPort：端口节点专用标记——循环容器的内置「数据」输入口
+		// 与「跳出」输出口。
+		DataPort  bool `json:"dataPort"`
+		BreakPort bool `json:"breakPort"`
 	} `json:"data"`
 }
 
-// isContainer 报告该节点是否为可执行容器（Foreach 容器）。
+// isContainer 报告该节点是否为可执行容器（Foreach 容器；循环容器是它的分支）。
 func (n flowNode) isContainer() bool { return n.Type == "foreach" }
+
+// isLoop 报告该容器是否为「循环容器」（数据进 = 跑一轮，连回 = 下一轮）。
+func (n flowNode) isLoop() bool { return n.Type == "foreach" && n.Data.LoopKind }
 
 // label 是节点在错误信息里的人类可读名。
 func (n flowNode) label() string {
@@ -99,6 +110,8 @@ type Engine struct {
 	collectEdges map[string][]flowEdge
 	// collectAt：输出端口 id → 所属容器 id。
 	collectAt map[string]string
+	// loopBreakEdges：循环容器 id → 「跳出」口的出边（门槛判定跳出时直接下发）。
+	loopBreakEdges map[string][]flowEdge
 	// skipped 构建时被跳过的节点（已废弃：对应函数已被删除）的标签，
 	// 供宿主上报「画布里有残留节点」。
 	skipped []string
@@ -126,11 +139,12 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 		all[n.ID] = n
 	}
 	e := &Engine{
-		nodes:        map[string]flowNode{},
-		outs:         map[string][]flowEdge{},
-		collectEdges: map[string][]flowEdge{},
-		collectAt:    map[string]string{},
-		runner:       runner,
+		nodes:          map[string]flowNode{},
+		outs:           map[string][]flowEdge{},
+		collectEdges:   map[string][]flowEdge{},
+		collectAt:      map[string]string{},
+		loopBreakEdges: map[string][]flowEdge{},
+		runner:         runner,
 	}
 	for _, n := range doc.Nodes {
 		if n.Type == "foreach" {
@@ -150,6 +164,7 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 	// 构建出边表。跨组边（source/target 是组卡片 + gin:/gout: 口）先解析成
 	// 直达成员的边，再走与普通边相同的「两端都可执行才保留」判定。
 	// 先标记 foreach 的输出端口：成员 → 输出端口 的内边是「聚合收集点」。
+	// 循环容器的输出是逐轮透传（不是聚合成数组），端口由下面的出边解析改写。
 	for id, n := range all {
 		if n.Type != "group-output" {
 			continue
@@ -158,7 +173,7 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 		if containerID == "" {
 			continue
 		}
-		if c, ok := all[containerID]; ok && c.Type == "foreach" {
+		if c, ok := all[containerID]; ok && c.Type == "foreach" && !c.Data.LoopKind {
 			e.collectAt[id] = containerID
 		}
 	}
@@ -192,9 +207,27 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 				addEdge(flowEdge{Source: inner.Source, SourceHandle: inner.SourceHandle, Target: ed.Target, TargetHandle: ed.TargetHandle})
 			}
 		case sok && src.Type == "foreach" && strings.HasPrefix(ed.SourceHandle, "gout:"):
-			// 容器输出口：聚合口。保持 source=容器（flush 时按端口把聚合数组
-			// 发出），此处不做成员直连。
-			addEdge(ed)
+			portID := strings.TrimPrefix(ed.SourceHandle, "gout:")
+			if src.Data.LoopKind {
+				if all[portID].Data.BreakPort {
+					// 内置「跳出」口：保持 source=容器，门槛判定跳出时由
+					// runLoopContainer 下发（没有成员内边可改写）。
+					addEdge(ed)
+					e.loopBreakEdges[src.ID] = append(e.loopBreakEdges[src.ID], ed)
+				} else {
+					// 普通输出口：逐轮透传——改写成「成员 → 外部」直达边。
+					for _, inner := range doc.Edges {
+						if inner.Target != portID {
+							continue
+						}
+						addEdge(flowEdge{Source: inner.Source, SourceHandle: inner.SourceHandle, Target: ed.Target, TargetHandle: ed.TargetHandle})
+					}
+				}
+			} else {
+				// 容器输出口：聚合口。保持 source=容器（flush 时按端口把聚合数组
+				// 发出），此处不做成员直连。
+				addEdge(ed)
+			}
 		case tok && tgt.Type == "group" && strings.HasPrefix(ed.TargetHandle, "gin:"):
 			// 组入口：外部边打进组卡片的 gin:<portId> 口。找到「该输入端口 →
 			// 成员」的内部边，把外部边改写成直达成员。
@@ -207,8 +240,9 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 			}
 		case tok && tgt.Type == "foreach" && strings.HasPrefix(ed.TargetHandle, "gin:"):
 			portID := strings.TrimPrefix(ed.TargetHandle, "gin:")
-			if all[portID].Data.BuiltinArray {
-				// 内置「等待遍历的数组」口：保持指向容器 —— 收包即按元素逐条执行。
+			if all[portID].Data.BuiltinArray || all[portID].Data.DataPort {
+				// 内置「等待遍历的数组」口 / 循环容器的「数据」口：保持指向容器
+				// —— 收包即逐元素执行 / 跑一轮循环体。
 				addEdge(ed)
 			} else {
 				// 常规输入口（变量/常量）：改写成直达成员（与组入口同规则）。
@@ -477,7 +511,13 @@ func (e *Engine) drain(queue []qEntry, aux map[string]map[string]any, rs *runSta
 		queue = queue[1:]
 		n := e.nodes[cur.nodeID]
 		if n.isContainer() {
-			// 可执行容器：数组从容器进入，内部成员按元素各跑一遍。
+			// 可执行容器：foreach 按元素各跑一遍；循环容器按门槛跑循环体。
+			if n.isLoop() {
+				if err := e.runLoopContainer(n, cur.packet, &queue, aux, rs); err != nil {
+					return err
+				}
+				continue
+			}
 			if err := e.runContainer(n, cur.packet, &queue, aux, rs); err != nil {
 				return err
 			}
@@ -508,6 +548,40 @@ func (e *Engine) drain(queue []qEntry, aux map[string]map[string]any, rs *runSta
 // 发提醒）。输出侧没有默认口——成员产出到手动输出端口的值按轮聚合，遍历
 // 结束后由 flush 以数组形式发往下游。
 func (e *Engine) runContainer(c flowNode, packet any, q *[]qEntry, aux map[string]map[string]any, rs *runState) error {
+	roots := e.containerRoots(c)
+	if len(roots) == 0 {
+		return nil
+	}
+
+	// 数组直接进来：整包就是数组（读取「命中所有」/ 查询 EYE 的输出），字段
+	// 名留空也行；整包是 map 时按 arrayField 取数组字段（旧画布兼容）。
+	var items []any
+	if arr, ok := packet.([]any); ok {
+		items = arr
+	} else if arr, ok := packet.([]string); ok {
+		items = boxStrings(arr)
+	} else if m, ok := packet.(map[string]any); ok {
+		field := strings.TrimSpace(c.Data.ArrayField)
+		if field == "" {
+			field = "items"
+		}
+		items = arrayItems(m[field])
+	}
+	for i, it := range items {
+		for _, r := range roots {
+			if q != nil {
+				*q = append(*q, qEntry{nodeID: r, packet: itemPacket(packet, it, i)})
+			}
+		}
+	}
+	return nil
+}
+
+// containerRoots 求一个容器的内部根成员：没有被同容器其它成员「数据边」指向
+// 的直属成员。外接值边（in:比较值 等非 data 口）只是取值，不构成数据流入口
+// ——被外接值喂养的成员照样是根，它自己需要接收元素包。产出外接值的根先跑、
+// 消费的根后跑；同类内按 ID 稳定排序。
+func (e *Engine) containerRoots(c flowNode) []string {
 	inner := map[string]bool{}
 	for _, id := range c.Data.Children {
 		if id == "" || id == c.ID {
@@ -520,10 +594,6 @@ func (e *Engine) runContainer(c flowNode, packet any, q *[]qEntry, aux map[strin
 	if len(inner) == 0 {
 		return nil
 	}
-
-	// 内部根：没有被同容器其它成员「数据边」指向的成员。外接值边（in:比较值 等
-	// 非 data 口）只是取值，不构成数据流入口——被外接值喂养的成员照样是根，
-	// 它自己需要接收元素包。
 	hasIncoming := map[string]bool{}
 	hasAuxIncoming := map[string]bool{}
 	for src, eds := range e.outs {
@@ -548,7 +618,6 @@ func (e *Engine) runContainer(c flowNode, packet any, q *[]qEntry, aux map[strin
 			roots = append(roots, id)
 		}
 	}
-	// 生产外接值的根先跑，消费的根后跑；同类内按 ID 稳定排序。
 	sort.Slice(roots, func(i, j int) bool {
 		ai, aj := hasAuxIncoming[roots[i]], hasAuxIncoming[roots[j]]
 		if ai != aj {
@@ -556,29 +625,45 @@ func (e *Engine) runContainer(c flowNode, packet any, q *[]qEntry, aux map[strin
 		}
 		return roots[i] < roots[j]
 	})
-	if len(roots) == 0 {
+	return roots
+}
+
+// runLoopContainer 展开一个循环容器：门槛（跳出条件 / 最大循环，复用 Loop
+// 节点实现）在容器入口判定。不跳出 → 把「本轮包」（loopCount+1）投给内部根
+// 成员跑一轮循环体；跳出 → 把当前包从内置「跳出」口发往下游。
+// 循环体跑完后，链路若把包连回容器（一条 target=容器的边），即代表下一轮，
+// 引擎会再次进这里判门槛。
+func (e *Engine) runLoopContainer(c flowNode, packet any, q *[]qEntry, aux map[string]map[string]any, rs *runState) error {
+	out, err := e.runner(NodeContext{ID: c.ID, Name: "Loop", Values: c.Data.Values, Packet: packet})
+	if err != nil {
+		return fmt.Errorf("循环容器 %s 门槛执行: %w", c.label(), err)
+	}
+	m, _ := out.(map[string]any)
+	if m == nil {
 		return nil
 	}
-
-	// 数组直接进来：整包就是数组（读取「命中所有」/ 查询 EYE 的输出），字段
-	// 名留空也行；整包是 map 时按 arrayField 取数组字段（旧画布兼容）。
-	var items []any
-	if arr, ok := packet.([]any); ok {
-		items = arr
-	} else if arr, ok := packet.([]string); ok {
-		items = boxStrings(arr)
-	} else if m, ok := packet.(map[string]any); ok {
-		field := strings.TrimSpace(c.Data.ArrayField)
-		if field == "" {
-			field = "items"
-		}
-		items = arrayItems(m[field])
-	}
-	for i, it := range items {
-		for _, r := range roots {
+	if cont, ok := m["continue"]; ok && cont != nil {
+		for _, r := range e.containerRoots(c) {
 			if q != nil {
-				*q = append(*q, qEntry{nodeID: r, packet: itemPacket(packet, it, i)})
+				*q = append(*q, qEntry{nodeID: r, packet: cont})
 			}
+		}
+		return nil
+	}
+	bp, _ := m["break"]
+	if bp == nil {
+		return nil
+	}
+	for _, ed := range e.loopBreakEdges[c.ID] {
+		if port, ok := auxPort(ed.TargetHandle); ok && port != "data" {
+			if aux[ed.Target] == nil {
+				aux[ed.Target] = map[string]any{}
+			}
+			aux[ed.Target][port] = bp
+			continue
+		}
+		if q != nil {
+			*q = append(*q, qEntry{nodeID: ed.Target, packet: bp})
 		}
 	}
 	return nil

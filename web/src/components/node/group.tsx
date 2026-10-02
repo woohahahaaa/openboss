@@ -20,6 +20,10 @@ export interface GroupSlot {
     label: string;
     /** foreach 内置的「等待遍历的数组」口：绿色、唯一、不可删。 */
     builtinArray?: boolean;
+    /** 循环容器的内置「数据」输入口（绿色、唯一、不可删）。 */
+    dataPort?: boolean;
+    /** 循环容器的内置「跳出」输出口（绿色、唯一、不可删）。 */
+    breakPort?: boolean;
 }
 
 export interface GroupData {
@@ -61,6 +65,11 @@ function GroupHandle({ type, id }: { type: 'target' | 'source'; id: string }) {
     );
 }
 
+// 容器统一色（与 foreach 一致，淡绿）：所有「内部还有节点的节点」共用。
+const accentRing = 'border-emerald-400/70';
+const accentHead = 'bg-emerald-400/15';
+const accentDot = 'bg-emerald-400';
+
 export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
     const [editing, setEditing] = useState(false);
     const inputs = data.slots?.inputs ?? [];
@@ -69,17 +78,18 @@ export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
     return (
         <Card
             className={cn(
-                'w-[300px] overflow-visible gap-0 border-2 border-dashed border-primary/50 py-0',
+                'w-[300px] overflow-visible gap-0 border-2 border-dashed py-0',
+                accentRing,
                 selected ? 'ring-4 ring-ring/70' : 'ring-1 ring-border/60',
             )}
         >
-            <CardHeader className="grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl bg-primary/10 px-3 py-2">
+            <CardHeader className={cn('grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl px-3 py-2', accentHead)}>
                 <div className="flex min-w-0 items-center gap-2">
-                    <span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full bg-primary" />
+                    <span aria-hidden="true" className={cn('inline-block size-2 shrink-0 rounded-full', accentDot)} />
                     {editing && !locked ? (
                         <input
                             ref={(el) => el?.focus()}
-                            className="min-w-0 flex-1 truncate rounded bg-primary/10 px-1 py-px font-mono text-sm outline-none nodrag"
+                            className="min-w-0 flex-1 truncate rounded bg-emerald-400/15 px-1 py-px font-mono text-sm outline-none nodrag"
                             value={data.title}
                             onChange={(e) => data.onRename?.(id, e.target.value)}
                             onBlur={() => setEditing(false)}

@@ -25,7 +25,7 @@ func newQueryFilterSheet(t *testing.T) *sheet.Sheet {
 // 快照数组本身（每元素含 State/sessionID 等字段）。
 func TestSessionSheet筛选MultiValue(t *testing.T) {
 	newQueryFilterSheet(t)
-	arr := sessionSheetQueryAll("", "State", "working;error")
+	arr := sessionSheetQueryAll(map[string]any{}, "", "", "State", "working;error")
 	if len(arr) != 2 {
 		t.Fatalf("数组长度 = %v, want 2（A+C）", len(arr))
 	}
@@ -47,7 +47,7 @@ func TestSessionSheet筛选MultiValue(t *testing.T) {
 // TestSessionSheet筛选EmptyAll 值留空 = 全部记录。
 func TestSessionSheet筛选EmptyAll(t *testing.T) {
 	newQueryFilterSheet(t)
-	if arr := sessionSheetQueryAll("", "State", ""); len(arr) != 3 {
+	if arr := sessionSheetQueryAll(map[string]any{}, "", "", "State", ""); len(arr) != 3 {
 		t.Fatalf("留空应筛出全部, 数组长度 = %v", len(arr))
 	}
 }
@@ -55,7 +55,7 @@ func TestSessionSheet筛选EmptyAll(t *testing.T) {
 // TestSessionSheet筛选DefaultField 字段留空默认 State。
 func TestSessionSheet筛选DefaultField(t *testing.T) {
 	newQueryFilterSheet(t)
-	if arr := sessionSheetQueryAll("", "", "working"); len(arr) != 1 {
+	if arr := sessionSheetQueryAll(map[string]any{}, "", "", "", "working"); len(arr) != 1 {
 		t.Fatalf("默认字段应命中 1 条, 数组长度 = %v", len(arr))
 	}
 }
@@ -91,7 +91,7 @@ func TestSessionSheet筛选NoRuntime(t *testing.T) {
 	base.SetRuntime(nil)
 	base.SetSheet(nil) // SetRuntime(nil) 不清 sheet 引用，显式解绑
 	t.Cleanup(func() { base.SetSheet(nil) })
-	arr := sessionSheetQueryAll("", "State", "working")
+	arr := sessionSheetQueryAll(map[string]any{}, "", "", "State", "working")
 	if arr == nil || len(arr) != 0 {
 		t.Fatalf("无表数组应为空: %v", arr)
 	}

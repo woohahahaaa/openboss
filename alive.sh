@@ -99,6 +99,10 @@ stop_stack() {
   if [ -n "$center_pid" ]; then
     stop_pid "$center_pid" "backend"
   fi
+  # Drop the stale handshake so a subsequent `boss up` cannot mistake some
+  # other machine-level center (still answering the OLD port) for this stack
+  # and skip starting on the newly chosen port.
+  rm -f "$STATE_DIR/port"
   # 3) web supervisor first, else it would respawn the vite we kill next.
   web_sup=$(read_pidfile "$WEB_SUP_PID_FILE")
   if [ -n "$web_sup" ]; then
