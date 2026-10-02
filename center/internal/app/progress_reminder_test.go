@@ -29,36 +29,41 @@ func findState(t *testing.T, sh *sheet.Sheet, id string) *sheet.Node {
 }
 
 // TestScanProgressRemindersOnceCoversEligibleRoots asserts the eligibility
-// matrix of the progress-reminder scan under the anchor design: every root
-// session (reported or not) whose reminder-clock anchor is older than the
-// interval is reminded; fresh interactions and non-working or child sessions
-// are not; a second scan never re-reminds.
+// matrix of the new progress-reminder scan: a live root whose reminder clock
+// (C+D) has elapsed is reminded; a session with a fresh reminder clock and a
+// live estimate is not; non-working and child sessions are exempt; a session
+// with C empty gets it initialized to now and is not prompted yet.
 func TestScanProgressRemindersOnceCoversEligibleRoots(t *testing.T) {
 	sh := sheet.New(5, nil)
 	now := time.Now().Unix()
 	remindSec := int64(10 * 60)
 
-	// Anchor set at creation (now-3600) → due.
+	// C older than the interval → due.
 	sh.UpsertActiveFor("opencode", "root-due-working", nil, now-3600)
+	sh.SetProgressRemindedAt("root-due-working", now-3600)
 	sh.UpsertActiveFor("opencode", "root-due-subsession", nil, now-3600)
+	sh.SetProgressRemindedAt("root-due-subsession", now-3600)
 	findState(t, sh, "root-due-subsession").State = sheet.StateSubsessionWorking
-	// Fresh interaction: reporting refreshes the anchor.
+	// Fresh reminder clock + far-future estimate → not due.
 	sh.UpsertActiveFor("opencode", "root-fresh", nil, now-3600)
+	sh.SetProgressRemindedAt("root-fresh", now)
 	sh.UpdateProgress("root-fresh", intPtr(10), int64Ptr(7200))
-	// Never reported but old anchor (entered the sheet long ago) → due.
+	// C empty → the scan initializes it to now; no prompt on first sight.
 	sh.UpsertActiveFor("opencode", "root-never-reported", nil, now-3600)
 	// Non-working state → exempt.
 	sh.UpsertActiveFor("opencode", "root-stopped", nil, now-3600)
+	sh.SetProgressRemindedAt("root-stopped", now-3600)
 	findState(t, sh, "root-stopped").State = sheet.StateStopped
 	// Child session is never scanned.
 	sh.UpsertActiveFor("opencode", "child-due", []string{"root-due-working"}, now-3600)
+	sh.SetProgressRemindedAt("child-due", now-3600)
 
 	sender := &fakeRemindSender{}
 	sent := scanProgressRemindersOnce(sh, sender, now, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil)
-	if sent != 3 {
-		t.Fatalf("sent = %d, want 3 (got %v)", sent, sender.sent)
+	if sent != 2 {
+		t.Fatalf("sent = %d, want 2 (got %v)", sent, sender.sent)
 	}
-	for _, want := range []string{"root-due-working", "root-due-subsession", "root-never-reported"} {
+	for _, want := range []string{"root-due-working", "root-due-subsession"} {
 		found := false
 		for _, id := range sender.sent {
 			if id == want {
@@ -69,7 +74,7 @@ func TestScanProgressRemindersOnceCoversEligibleRoots(t *testing.T) {
 			t.Errorf("expected reminder for %s, sent=%v", want, sender.sent)
 		}
 	}
-	for _, unwanted := range []string{"root-fresh", "root-stopped", "child-due"} {
+	for _, unwanted := range []string{"root-fresh", "root-never-reported", "root-stopped", "child-due"} {
 		for _, id := range sender.sent {
 			if id == unwanted {
 				t.Errorf("unexpected reminder for %s", unwanted)
@@ -77,35 +82,36 @@ func TestScanProgressRemindersOnceCoversEligibleRoots(t *testing.T) {
 		}
 	}
 
-	// A second scan must not re-remind: each successful send refreshed the
-	// anchor and marked the session paused.
+	// A second scan must not re-remind: each successful send moved C to now.
 	sender.sent = nil
 	if again := scanProgressRemindersOnce(sh, sender, now, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); again != 0 || len(sender.sent) != 0 {
 		t.Fatalf("second scan sent=%v (count %d), want none", sender.sent, again)
 	}
-	if !findState(t, sh, "root-due-working").ProgressPaused {
-		t.Error("after a send the session must be marked paused (倒计时查询中)")
+	if c := findState(t, sh, "root-due-working").ProgressRemindedAt; c != now {
+		t.Fatalf("after a send C = %d, want %d", c, now)
+	}
+	if c := findState(t, sh, "root-never-reported").ProgressRemindedAt; c != now {
+		t.Fatalf("C-empty session C = %d, want %d (initialized on first sight)", c, now)
 	}
 }
 
 // TestScanProgressRemindersOnceResetsCadenceOnReport asserts that a fresh
-// progress report restarts the reminder clock and clears the paused state.
+// report with a live estimate does not prompt while the interval clock is
+// still running, and the interval still fires once C+D elapses.
 func TestScanProgressRemindersOnceResetsCadenceOnReport(t *testing.T) {
 	sh := sheet.New(5, nil)
 	now := time.Now().Unix()
 	remindSec := int64(10 * 60)
 	sh.UpsertActiveFor("opencode", "root", nil, now-3600)
+	sh.SetProgressRemindedAt("root", now-3600)
 
 	sender := &fakeRemindSender{}
 	if sent := scanProgressRemindersOnce(sh, sender, now, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 1 {
 		t.Fatalf("first scan sent = %d, want 1", sent)
 	}
 
-	// The agent reports now: the clock restarts from the report.
+	// The agent reports now with 300s remaining: not due on the next scan.
 	sh.UpdateProgress("root", intPtr(60), int64Ptr(300))
-	if findState(t, sh, "root").ProgressPaused {
-		t.Error("a fresh report must clear the paused state")
-	}
 	if sent := scanProgressRemindersOnce(sh, sender, now, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 0 {
 		t.Fatalf("scan right after a fresh report sent = %d, want 0", sent)
 	}
@@ -114,14 +120,15 @@ func TestScanProgressRemindersOnceResetsCadenceOnReport(t *testing.T) {
 	}
 }
 
-// TestScanProgressRemindersOnceSkipRestartsClock asserts that a skip report
-// (both fields omitted) restarts the reminder clock exactly like a real
-// progress report and clears the paused state.
-func TestScanProgressRemindersOnceSkipRestartsClock(t *testing.T) {
+// TestScanProgressRemindersOnceSkipDoesNotPrompt asserts that a skip report
+// (both fields omitted) clears the values and does not prompt before the
+// interval elapses.
+func TestScanProgressRemindersOnceSkipDoesNotPrompt(t *testing.T) {
 	sh := sheet.New(5, nil)
 	now := time.Now().Unix()
 	remindSec := int64(10 * 60)
 	sh.UpsertActiveFor("opencode", "root", nil, now-3600)
+	sh.SetProgressRemindedAt("root", now-3600)
 
 	sender := &fakeRemindSender{}
 	if sent := scanProgressRemindersOnce(sh, sender, now, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 1 {
@@ -129,8 +136,8 @@ func TestScanProgressRemindersOnceSkipRestartsClock(t *testing.T) {
 	}
 
 	sh.UpdateProgress("root", nil, nil)
-	if findState(t, sh, "root").ProgressPaused {
-		t.Error("a skip report must clear the paused state")
+	if n := findState(t, sh, "root"); n.ProgressPercent != nil || n.RemainingSeconds != nil {
+		t.Fatalf("skip must clear values: %+v", n)
 	}
 	if sent := scanProgressRemindersOnce(sh, sender, now, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 0 {
 		t.Fatalf("scan right after skip sent = %d, want 0", sent)
@@ -140,13 +147,15 @@ func TestScanProgressRemindersOnceSkipRestartsClock(t *testing.T) {
 	}
 }
 
-// TestScanProgressRemindersOnceSkipsCompleted asserts a 100% report marks the
-// session stopped via the polling fallback and never gets prompted again.
+// TestScanProgressRemindersOnceSkipsCompleted asserts a 100% report applies
+// the stop rule via the polling fallback (no live child → stopped), clears
+// the progress fields and never gets prompted again.
 func TestScanProgressRemindersOnceSkipsCompleted(t *testing.T) {
 	sh := sheet.New(5, nil)
 	now := time.Now().Unix()
 	remindSec := int64(10 * 60)
 	sh.UpsertActiveFor("opencode", "root", nil, now-3600)
+	sh.SetProgressRemindedAt("root", now-3600)
 
 	sender := &fakeRemindSender{}
 	if sent := scanProgressRemindersOnce(sh, sender, now, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 1 {
@@ -157,30 +166,40 @@ func TestScanProgressRemindersOnceSkipsCompleted(t *testing.T) {
 	if sent := scanProgressRemindersOnce(sh, sender, now+11*60, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 0 {
 		t.Fatalf("completed session still prompted: sent = %d, want 0", sent)
 	}
-	if state := findState(t, sh, "root").State; state != sheet.StateStopped {
-		t.Fatalf("completed session state = %q, want stopped (poll fallback)", state)
+	node := findState(t, sh, "root")
+	if node.State != sheet.StateStopped {
+		t.Fatalf("completed session state = %q, want stopped (poll fallback)", node.State)
+	}
+	if node.ProgressReportedAt != 0 || node.ProgressPercent != nil || node.RemainingSeconds != nil || node.ProgressRemindedAt != 0 {
+		t.Fatalf("completed session progress not cleared: %+v", node)
 	}
 }
 
-// TestScanProgressRemindersOnceUsesMinOfIntervalAndEstimate asserts the next
-// prompt fires at the earlier of the reminder interval and the agent's own
-// remaining-time estimate.
-func TestScanProgressRemindersOnceUsesMinOfIntervalAndEstimate(t *testing.T) {
+// TestScanProgressRemindersOnceUsesEstimateDeadline asserts the estimate
+// branch: when the agent's own A+B deadline passes (and no reminder was sent
+// after that report), the prompt fires even though C+D has not elapsed; the
+// reminder then suppresses the still-expired estimate on the next scan.
+func TestScanProgressRemindersOnceUsesEstimateDeadline(t *testing.T) {
 	sh := sheet.New(5, nil)
 	now := time.Now().Unix()
 	remindSec := int64(10 * 60)
 	sh.UpsertActiveFor("opencode", "root", nil, now-3600)
-	// Estimate 90s remaining: the prompt waits only 90s, not 10min.
-	sh.UpdateProgress("root", intPtr(30), int64Ptr(90))
+	// Last reminder 2 minutes ago; the agent reported 110s ago that 150s remain.
+	sh.SetProgressRemindedAt("root", now-120)
+	sh.UpdateProgress("root", intPtr(30), int64Ptr(150))
+	sh.SetProgressReportedAt("root", now-110)
 
 	sender := &fakeRemindSender{}
-	sh.SetProgressAnchorAt("root", now-60)
 	if sent := scanProgressRemindersOnce(sh, sender, now, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 0 {
-		t.Fatalf("anchor 60s old (<90s estimate): sent = %d, want 0", sent)
+		t.Fatalf("estimate not yet due: sent = %d, want 0", sent)
 	}
-	sh.SetProgressAnchorAt("root", now-100)
-	if sent := scanProgressRemindersOnce(sh, sender, now, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 1 {
-		t.Fatalf("anchor 100s old (>90s estimate): sent = %d, want 1", sent)
+	if sent := scanProgressRemindersOnce(sh, sender, now+60, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 1 {
+		t.Fatalf("estimate deadline passed: sent = %d, want 1", sent)
+	}
+	// The send moved C past A, so the still-expired estimate must not re-fire.
+	sender.sent = nil
+	if sent := scanProgressRemindersOnce(sh, sender, now+61, remindSec, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 0 || len(sender.sent) != 0 {
+		t.Fatalf("expired estimate re-fired after a send: sent=%v (%d)", sender.sent, sent)
 	}
 }
 
@@ -189,7 +208,7 @@ func TestScanProgressRemindersOnceClearsProgressForNonWorkingState(t *testing.T)
 	now := time.Now().Unix()
 	sh.UpsertActiveFor("opencode", "root", nil, now)
 	sh.UpdateProgress("root", intPtr(42), int64Ptr(900))
-	sh.TouchProgressAnchor("root", now)
+	sh.SetProgressRemindedAt("root", now)
 	findState(t, sh, "root").State = sheet.StateStopped
 
 	sender := &fakeRemindSender{}
@@ -197,7 +216,7 @@ func TestScanProgressRemindersOnceClearsProgressForNonWorkingState(t *testing.T)
 		t.Fatalf("non-working session sent = %d, want 0", sent)
 	}
 	node := findState(t, sh, "root")
-	if node.ProgressAnchorAt != 0 || node.ProgressReportedAt != 0 || node.ProgressPercent != nil || node.RemainingSeconds != nil || node.ProgressPaused || node.ProgressSkipped {
+	if node.ProgressRemindedAt != 0 || node.ProgressReportedAt != 0 || node.ProgressPercent != nil || node.RemainingSeconds != nil {
 		t.Fatalf("non-working progress was not cleared: %+v", node)
 	}
 
@@ -205,8 +224,8 @@ func TestScanProgressRemindersOnceClearsProgressForNonWorkingState(t *testing.T)
 	if sent := scanProgressRemindersOnce(sh, sender, now, 10*60, "[openboss] %min", NewEventLog(), 10, nil, nil); sent != 0 {
 		t.Fatalf("freshly restored session sent = %d, want 0", sent)
 	}
-	if anchor := findState(t, sh, "root").ProgressAnchorAt; anchor != now {
-		t.Fatalf("restored session anchor = %d, want %d", anchor, now)
+	if c := findState(t, sh, "root").ProgressRemindedAt; c != now {
+		t.Fatalf("restored session C = %d, want %d (initialized)", c, now)
 	}
 }
 

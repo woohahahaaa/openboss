@@ -110,9 +110,7 @@ var fieldSetters = map[string]func(n *sheet.Node, v string) bool{
 	"ProgressPercent":    piSetter(func(n *sheet.Node) **int { return &n.ProgressPercent }),
 	"RemainingSeconds":   pi64Setter(func(n *sheet.Node) **int64 { return &n.RemainingSeconds }),
 	"ProgressReportedAt": i64Setter(func(n *sheet.Node) *int64 { return &n.ProgressReportedAt }),
-	"ProgressAnchorAt":   i64Setter(func(n *sheet.Node) *int64 { return &n.ProgressAnchorAt }),
-	"ProgressPaused":     boolSetter(func(n *sheet.Node) *bool { return &n.ProgressPaused }),
-	"ProgressSkipped":    boolSetter(func(n *sheet.Node) *bool { return &n.ProgressSkipped }),
+	"ProgressRemindedAt": i64Setter(func(n *sheet.Node) *int64 { return &n.ProgressRemindedAt }),
 }
 
 func intSetter(f func(*sheet.Node) *int) func(*sheet.Node, string) bool {
@@ -257,6 +255,8 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 	out := map[string]any{
 		"sessionID":          n.SessionID,
 		"parentSessionID":    n.ParentSessionID,
+		"agentType":          n.Agent,
+		"hostID":             n.HostID,
 		"updatedAt":          n.UpdatedAt,
 		"SessionName":        n.SessionName,
 		"Model":              n.Model,
@@ -272,10 +272,8 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 		"NotFoundStreakAt":   n.NotFoundStreakAt,
 		"QuietSeconds":       n.QuietSeconds,
 		"Frozen":             n.Frozen,
-		"ProgressAnchorAt":   n.ProgressAnchorAt,
 		"ProgressReportedAt": n.ProgressReportedAt,
-		"ProgressPaused":     n.ProgressPaused,
-		"ProgressSkipped":    n.ProgressSkipped,
+		"ProgressRemindedAt": n.ProgressRemindedAt,
 	}
 	if n.ProgressPercent != nil {
 		out["ProgressPercent"] = *n.ProgressPercent
@@ -307,10 +305,18 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 	}
 	// 是主会话：没有父节点的 root 会话（进度提醒只针对主会话）。
 	out["isRoot"] = n.Parent == nil
-	// 距进度锚点秒：上次进度交互（上报或提醒）至今的秒数，供进度提醒判定。
-	out["sinceProgressAnchorSec"] = 0
-	if n.ProgressAnchorAt > 0 && nowUnix > n.ProgressAnchorAt {
-		out["sinceProgressAnchorSec"] = nowUnix - n.ProgressAnchorAt
+	// 距上次进度提醒秒（D 至今）：0 = 从未提醒（轮询入口负责初始化 C=N）。
+	out["sinceProgressRemindSec"] = 0
+	if n.ProgressRemindedAt > 0 && nowUnix > n.ProgressRemindedAt {
+		out["sinceProgressRemindSec"] = nowUnix - n.ProgressRemindedAt
+	}
+	// 进度预计到期：已报剩余时间，且「汇报时刻 + 剩余秒数」已到；同时要求
+	// 本次汇报之后还没发过提醒（D < A），否则过期后会每轮重复触发。
+	out["progressEstimateDue"] = false
+	if n.ProgressReportedAt > 0 && n.RemainingSeconds != nil &&
+		n.ProgressReportedAt+*n.RemainingSeconds <= nowUnix &&
+		n.ProgressRemindedAt < n.ProgressReportedAt {
+		out["progressEstimateDue"] = true
 	}
 	// 衍生字段：子会话 ID 数组（直接孩子）。活树指针是运行时事实源
 	// （ensureLocked/detach 维护），ChildSessionID 只在持久化/快照时回填，

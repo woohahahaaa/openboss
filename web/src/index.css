@@ -3599,3 +3599,14 @@
 .react-flow__node.node-dim {
     opacity: 0.35 !important;
 }
+
+/* 只读复合节点预览：内部结构与连线可见，但一律不可交互（保留画布平移/缩放）。 */
+.flow-readonly .react-flow__node,
+.flow-readonly .react-flow__node *,
+.flow-readonly .react-flow__handle,
+.flow-readonly .react-flow__edge,
+.flow-readonly .react-flow__edge *,
+.flow-readonly .react-flow__connectionline {
+    pointer-events: none !important;
+    cursor: default !important;
+}

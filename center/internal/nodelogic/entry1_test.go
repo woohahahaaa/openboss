@@ -137,13 +137,17 @@ func Test条件判断ArrayEmptiness(t *testing.T) {
 	}
 }
 
-// TestEntry1ChainFullFlow 入口1 全链路（真实引擎 + 真实 sheet），按
-// eye-entry1-flow.html 的逻辑：①②④ → 查会话 → 有 child？→ 数量>0？→
-// subsession_working / working；③ stopped 不动；五类之外不处理。
+// TestEntry1ChainFullFlow 入口1 全链路（真实引擎 + 真实 sheet）：活跃事件
+// 只把会话复活成 working——即使有活跃子会话也不再由入口1 即时提升
+// subsession_working（提升/退回统一交给入口3 的子会话检查节点）。
 func TestEntry1ChainFullFlow(t *testing.T) {
 	sh := newChainSheet(t)
 	defer base.SetRuntime(nil)
 	base.SetSheet(sh)
+	base.EditSheet(base.SheetOption{
+		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "P",
+		WriteField: "State", NewValue: "stopped", Mode: "writeThenRead",
+	})
 	eng := entry1TestEngine(t)
 
 	ev := map[string]any{"sessionID": "P", "eventType": "user_text_input", "agent": "opencode", "host": "h1"}
@@ -151,15 +155,15 @@ func TestEntry1ChainFullFlow(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	pn, _ := sh.Find("P")
-	if pn.State != sheet.StateSubsessionWorking {
-		t.Fatalf("有活跃 child: P.State = %q, want subsession_working", pn.State)
+	if pn.State != sheet.StateWorking {
+		t.Fatalf("活跃事件应复活为 working（提升交给入口3）: P.State = %q", pn.State)
 	}
 	c2, _ := sh.Find("C2")
 	if c2.State != sheet.StateStopped {
 		t.Fatalf("child 记录不应被父事件改写: C2.State = %q", c2.State)
 	}
 
-	// child 全停 → working。
+	// 子会话全停后再来活跃事件，仍然只写 working。
 	base.EditSheet(base.SheetOption{
 		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "C1",
 		WriteField: "State", NewValue: "stopped", Mode: "writeThenRead",
@@ -192,35 +196,65 @@ func TestEntry1ChainAgentTextStopped(t *testing.T) {
 	}
 }
 
-// TestEntry1ChainBossTool 入口1 ⑤：条件分流的三个 boss 出口各走各的节点——
-// quiet/progress 调 boss 工具回调、不改状态；stop 走「Session Sheet 写 stopped」，
-// 只在本侧落状态、不调 boss 回调，也绝不向对端发中止。
+// TestEntry1ChainBossTool 入口1 ⑤：boss stop 与 progress 100%/0 秒共用停止链
+// （清进度 → 子会话判断 → stopped / subsession_working），都不调 boss 回调；
+// boss quiet 与有效进度调 boss 回调，有效进度再走子会话判断落状态。
 func TestEntry1ChainBossTool(t *testing.T) {
 	cases := []struct {
+		name      string
 		eventType string
 		extra     map[string]any
+		childless bool
 		wantBoss  bool
 		wantState string
+		wantClear bool
 	}{
-		{"boss_quiet", map[string]any{"minutes": float64(10)}, true, sheet.StateWorking},
-		{"boss_stop", nil, false, sheet.StateStopped},
-		{"boss_progress", map[string]any{"progressPercent": float64(50)}, true, sheet.StateWorking},
+		{"boss quiet", "boss_quiet", map[string]any{"minutes": float64(10)}, false, true, sheet.StateWorking, false},
+		{"boss stop, live child", "boss_stop", nil, false, false, sheet.StateSubsessionWorking, true},
+		{"boss stop, no child", "boss_stop", nil, true, false, sheet.StateStopped, true},
+		{"progress 50%, live child", "boss_progress", map[string]any{"progressPercent": float64(50), "remainingSeconds": float64(600)}, false, true, sheet.StateSubsessionWorking, false},
+		{"progress 50%, no child", "boss_progress", map[string]any{"progressPercent": float64(50), "remainingSeconds": float64(600)}, true, true, sheet.StateWorking, false},
+		{"progress 100%, live child", "boss_progress", map[string]any{"progressPercent": float64(100)}, false, false, sheet.StateSubsessionWorking, true},
+		{"progress 100%, no child", "boss_progress", map[string]any{"progressPercent": float64(100)}, true, false, sheet.StateStopped, true},
+		{"progress 0s, no child", "boss_progress", map[string]any{"remainingSeconds": float64(0)}, true, false, sheet.StateStopped, true},
 	}
 	for _, tc := range cases {
-		t.Run(tc.eventType, func(t *testing.T) {
-			sh := newChainSheet(t)
-			defer base.SetRuntime(nil)
+		t.Run(tc.name, func(t *testing.T) {
+			sh := sheet.New(5, nil)
+			sh.EnsureNodeForHost("opencode", "h1", "P", nil)
+			if !tc.childless {
+				sh.EnsureNodeForHost("opencode", "h1", "C1", []string{"P"})
+			}
+			// 预置进度字段，观察 stop 分支是否清空 / 有效进度是否更新。
+			pct, secs := 30, int64(300)
+			sh.UpdateProgress("P", &pct, &secs)
+			sh.SetProgressRemindedAt("P", 1234)
+
 			bossCalls := 0
 			base.SetRuntime(&base.Runtime{
 				Sheet: sh,
 				Boss: func(eventType, sessionID string, detail map[string]any) (bool, string) {
 					bossCalls++
+					if eventType == "boss_progress" {
+						var p *int
+						var r *int64
+						if v, ok := detail["progressPercent"].(float64); ok {
+							x := int(v)
+							p = &x
+						}
+						if v, ok := detail["remainingSeconds"].(float64); ok {
+							x := int64(v)
+							r = &x
+						}
+						sh.UpdateProgress(sessionID, p, r)
+					}
 					return true, "ok"
 				},
 			})
+			defer base.SetRuntime(nil)
 			base.SetSheet(sh)
 			eng := entry1TestEngine(t)
-			ev := map[string]any{"sessionID": "P", "eventType": tc.eventType}
+			ev := map[string]any{"sessionID": "P", "eventType": tc.eventType, "agent": "opencode", "host": "h1"}
 			for k, v := range tc.extra {
 				ev[k] = v
 			}
@@ -233,6 +267,13 @@ func TestEntry1ChainBossTool(t *testing.T) {
 			pn, _ := sh.Find("P")
 			if pn.State != tc.wantState {
 				t.Fatalf("P.State = %q, want %q", pn.State, tc.wantState)
+			}
+			cleared := pn.ProgressReportedAt == 0 && pn.ProgressPercent == nil && pn.RemainingSeconds == nil && pn.ProgressRemindedAt == 0
+			if tc.wantClear && !cleared {
+				t.Fatalf("stop 分支应清空进度字段: %+v", pn)
+			}
+			if !tc.wantClear && pn.ProgressReportedAt == 0 {
+				t.Fatalf("有效进度/quiet 不应清空进度字段: %+v", pn)
 			}
 		})
 	}
@@ -265,23 +306,31 @@ func entry1TestEngine(t *testing.T) *base.Engine {
 	return eng
 }
 
-// entry1TestFlow 入口1 链路定义：与 web 画布保存的 flow 文档同构。
+// entry1TestFlow 入口1 链路定义：与新版默认画布同构——boss stop 与
+// 100%/0 秒共用「清进度 → 子会话判断 → stop/等待」链；有效进度存字段后同样
+// 走子会话判断；活跃事件只负责复活成 working（提升/退回统一交给入口3）。
 func entry1TestFlow() string {
 	nodes := []map[string]any{
 		fnNode("eye", "Eye Event", 0, 0, map[string]string{}),
 		fnNode("cls", "Condition", 1, 0, map[string]string{"rules": clsRules()}),
 		fnNode("bossq", "Boss Quiet", 2, -3, map[string]string{}),
-		fnNode("bossp", "Boss Progress", 2, -2, map[string]string{}),
-		fnNode("wstop", "Session Sheet", 2, -1, sheetVals("State;EndAt", "stopped;now")),
+		fnNode("clr", "Clear Progress", 2, -2, map[string]string{}),
+		fnNode("scstop", "Subsession Check", 3, -2, map[string]string{}),
+		fnNode("cstopchild", "Condition", 4, -2, map[string]string{"rules": condJSON("hasChild", "count", ">", "0")}),
+		fnNode("wstopsub", "Session Sheet", 5, -3, sheetVals("State;StateColor", "subsession_working;#4cc157")),
+		fnNode("wstop", "Session Sheet", 5, -1, sheetVals("State;EndAt;StateColor", "stopped;now;#f07900")),
+		fnNode("cprog", "Condition", 2, -1, map[string]string{"rules": progStopRules()}),
+		fnNode("stub", "Session Sheet", 3, -1, map[string]string{"op": "write", "matchFields": "sessionID", "writeFields": "", "newValues": "", "createIfMissing": "true"}),
+		fnNode("bossp", "Boss Progress", 4, -1, map[string]string{}),
+		fnNode("scvalid", "Subsession Check", 5, -1, map[string]string{}),
+		fnNode("cvalid", "Condition", 6, -1, map[string]string{"rules": condJSON("hasChild", "count", ">", "0")}),
+		fnNode("wvsub", "Session Sheet", 7, -2, sheetVals("State;StateColor", "subsession_working;#4cc157")),
+		fnNode("wvwork", "Session Sheet", 7, 0, sheetVals("State;StateColor", "working;#4cc157")),
 		fnNode("rd3", "Session Sheet", 2, 1, sheetRead()),
-		fnNode("const", "Constant", 2, 2, map[string]string{"value": "working;subsession_working"}),
 		fnNode("cstop", "Condition", 3, 1, map[string]string{"rules": condJSON("isStopped", "State", "=", "stopped")}),
-		fnNode("rdmain", "Session Sheet", 4, 0, sheetRead()),
-		fnNode("cchild", "Condition", 5, 0, map[string]string{"rules": condJSON("hasChild", "childSessionIDs", "notEmpty", "")}),
-		fnNode("cstate", "Child Check", 6, 0, map[string]string{"field": "State"}),
-		fnNode("ccount", "Condition", 7, 0, map[string]string{"rules": condJSON("hasActive", "count", ">", "0")}),
-		fnNode("wwork", "Session Sheet", 8, 1, sheetVals("State;LastValidAt;ReminderedCount", "working;now;0")),
-		fnNode("wsub", "Session Sheet", 8, -1, sheetVals("State;LastValidAt;ReminderedCount", "subsession_working;now;0")),
+		fnNode("rdmain", "Session Sheet", 4, 1, sheetRead()),
+		fnNode("cchild", "Condition", 5, 1, map[string]string{"rules": condJSON("hasChild", "childSessionIDs", "notEmpty", "")}),
+		fnNode("wwork", "Session Sheet", 6, 1, sheetVals("State;LastValidAt;ReminderedCount", "working;now;0")),
 	}
 	type edge struct {
 		ID           string `json:"id"`
@@ -293,25 +342,37 @@ func entry1TestFlow() string {
 	edges := []edge{
 		{"e1", "eye", "cls", "out", "in:data"},
 		{"e2a", "cls", "bossq", "out:bossQuiet", "in:data"},
-		{"e2b", "cls", "bossp", "out:bossProgress", "in:data"},
-		{"e2c", "cls", "wstop", "out:bossStop", "in:data"},
+		{"e2c", "cls", "clr", "out:bossStop", "in:data"},
+		{"e2b", "cls", "cprog", "out:bossProgress", "in:data"},
+		{"e2d", "clr", "scstop", "out", "in:data"},
+		{"e2e", "scstop", "cstopchild", "out", "in:data"},
+		{"e2f", "cstopchild", "wstopsub", "out:hasChild", "in:data"},
+		{"e2g", "cstopchild", "wstop", "out:other", "in:data"},
+		{"e2h", "cprog", "clr", "out:stop", "in:data"},
+		{"e2i", "cprog", "stub", "out:other", "in:data"},
+		{"e2j", "stub", "bossp", "out", "in:data"},
+		{"e2k", "bossp", "scvalid", "out", "in:data"},
+		{"e2l", "scvalid", "cvalid", "out", "in:data"},
+		{"e2m", "cvalid", "wvsub", "out:hasChild", "in:data"},
+		{"e2n", "cvalid", "wvwork", "out:other", "in:data"},
 		{"e3", "cls", "rd3", "out:agentTextOutput", "in:data"},
 		{"e4", "cls", "rdmain", "out:activeEvent", "in:data"},
 		{"e5", "rd3", "cstop", "out", "in:data"},
 		{"e6", "cstop", "rdmain", "out:other", "in:data"},
 		{"e7", "rdmain", "cchild", "out", "in:data"},
-		{"e8", "cchild", "cstate", "out:hasChild", "in:data"},
-		{"e9", "const", "cstate", "out", "in:states"},
-		{"e10", "cchild", "wwork", "out:other", "in:data"},
-		{"e11", "cstate", "ccount", "out", "in:data"},
-		{"e12", "ccount", "wsub", "out:hasActive", "in:data"},
-		{"e13", "ccount", "wwork", "out:other", "in:data"},
+		{"e8", "cchild", "wwork", "out:hasChild", "in:data"},
+		{"e9", "cchild", "wwork", "out:other", "in:data"},
 	}
-	doc, err := json.Marshal(map[string]any{"layoutV": 37, "nodes": nodes, "edges": edges})
+	doc, err := json.Marshal(map[string]any{"layoutV": 52, "nodes": nodes, "edges": edges})
 	if err != nil {
 		return ""
 	}
 	return string(doc)
+}
+
+// progStopRules 与默认画布 Condition#3 同构：100% 或剩余 0 秒 = stop。
+func progStopRules() string {
+	return `[{"name":"stop","match":"any","conds":[{"field":"progressPercent","op":">=","value":"100"},{"field":"remainingSeconds","op":"<=","value":"0"}]}]`
 }
 
 // flowJSON 把节点/边拼成引擎可解析的 flow 文档。

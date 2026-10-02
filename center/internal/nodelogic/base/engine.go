@@ -322,6 +322,22 @@ func (e *Engine) timerTriggers(sec string) []string {
 	return out
 }
 
+// LegacyProgressCanvas reports whether any node config still references the
+// retired progress fields (sinceProgressAnchorSec / ProgressAnchorAt). While
+// true, the app keeps the hardcoded progress-reminder scan in charge so the
+// old canvas (which can no longer read those fields) does not silently stop
+// sending reminders before it is rebuilt from the new default.
+func (e *Engine) LegacyProgressCanvas() bool {
+	for _, n := range e.nodes {
+		for _, v := range n.Data.Values {
+			if strings.Contains(v, "sinceProgressAnchorSec") || strings.Contains(v, "ProgressAnchorAt") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Run 执行一次 EYE 事件：从每个 EyeEvent 节点开始按连线广播数据包（画布上
 // 放多个事件入口时，各自独立起跑整链，互不冲突；一个失败不影响其余）。
 func (e *Engine) Run(event map[string]any) error {

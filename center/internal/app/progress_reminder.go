@@ -80,44 +80,48 @@ func scanProgressRemindersOnce(sh *sheet.Sheet, sender reminder.Sender, now, rem
 // fire on demand. Returns a short skip reason, or "" when the reminder was
 // sent.
 func progressRemindNodeOnce(sh *sheet.Sheet, sender reminder.Sender, root *sheet.Node, now, remindSec int64, tpl string, sessLog *EventLog, reminderLimit int, rtStore reminder.DecisionRecorder, logf func(string, ...any), respectCadence bool) string {
-	// Eligibility, re-checked at scan time (progress-report.md §3):
+	// Eligibility, re-checked at scan time:
 	//   - the session is a root (main) session — subagent sessions never
 	//     report, and child nodes are not scanned at all;
 	//   - the session is working or working subagents (sending to a stopped
-	//     or sick session is pointless);
-	//   - the reminder-clock anchor exists (every session entering the sheet
-	//     gets one, so never-reported sessions are asked too);
-	//   - no progress interaction (report or reminder send) within the
-	//     interval (skipped for manual triggers).
+	//     or sick session is pointless).
 	if root.State != sheet.StateWorking && root.State != sheet.StateSubsessionWorking {
 		sh.ClearProgress(root.SessionID)
 		return "会话未在运行"
 	}
-	sh.EnsureProgressAnchor(root.SessionID, now)
-	// A 100% report means the task is really done: if the poll/send path
-	// missed stopping it (e.g. the report landed while another eye was
-	// selected), stop it here as the polling fallback. Completed sessions
-	// are never prompted again. A skipped session has no percent; a
-	// partial report without percent is not 100% by definition.
-	if root.ProgressPercent != nil && *root.ProgressPercent >= 100 {
-		if root.State != sheet.StateStopped {
-			sh.Stop(root.SessionID, now)
-			recordSessionActivity(sessLog, sh, reminderLimit, root.SessionID, activitylog.ActionSessionStopped,
-				"轮询发现任务进度 100%：自动将任务状态置为 stop")
-		}
-		return "进度已 100%，会话已自动置为停止"
+	// 100% progress or 0s remaining means the task is done: apply the same
+	// stop rule as the canvas (live child → subsession_working, otherwise
+	// stopped) and clear the four progress fields. Completed sessions are
+	// never prompted again.
+	if (root.ProgressPercent != nil && *root.ProgressPercent >= 100) ||
+		(root.RemainingSeconds != nil && *root.RemainingSeconds <= 0) {
+		sh.StopOrSubsession(root.SessionID, now)
+		sh.ClearProgress(root.SessionID)
+		recordSessionActivity(sessLog, sh, reminderLimit, root.SessionID, activitylog.ActionSessionStopped,
+			"轮询发现任务已 100% / 剩余 0 秒：自动按停止处理")
+		return "任务已完成，会话已自动处理"
 	}
-	wait := remindSec
-	if respectCadence {
-		// The next prompt fires at the earlier of the reminder interval and
-		// the agent's own remaining-time estimate: whichever comes first.
-		// A skipped or partial-without-time session has no usable estimate.
-		if root.RemainingSeconds != nil && *root.RemainingSeconds > 0 && *root.RemainingSeconds < wait {
-			wait = *root.RemainingSeconds
-		}
-		if root.ProgressAnchorAt == 0 || now-root.ProgressAnchorAt < wait {
-			return "未到提醒间隔"
-		}
+	// C (last progress-reminder time) empty → initialize to now; the first
+	// prompt then waits one full interval. Only live sessions are initialized.
+	prevReminded := root.ProgressRemindedAt
+	if prevReminded == 0 {
+		sh.SetProgressRemindedAt(root.SessionID, now)
+	}
+	// Due when either the agent's own estimate has expired (A+B ≤ N, and no
+	// reminder has been sent since that report) or the interval since the
+	// last reminder has elapsed (C+D ≤ N). Without a report time only the
+	// interval branch applies.
+	due := false
+	if root.ProgressReportedAt > 0 && root.RemainingSeconds != nil &&
+		root.ProgressReportedAt+*root.RemainingSeconds <= now &&
+		prevReminded < root.ProgressReportedAt {
+		due = true
+	}
+	if prevReminded > 0 && now-prevReminded >= remindSec {
+		due = true
+	}
+	if respectCadence && !due {
+		return "未到提醒间隔"
 	}
 	var lastPct int
 	if root.ProgressPercent != nil {
@@ -133,7 +137,7 @@ func progressRemindNodeOnce(sh *sheet.Sheet, sender reminder.Sender, root *sheet
 		}
 		return fmt.Sprintf("发送失败: %v", err)
 	}
-	sh.TouchProgressAnchor(root.SessionID, now)
+	sh.SetProgressRemindedAt(root.SessionID, now)
 	minutes := remindSec / 60
 	recordSessionActivity(sessLog, sh, reminderLimit, root.SessionID, activitylog.ActionSendReminding,
 		fmt.Sprintf("进度汇报提醒：已 %d 分钟无进度交互", minutes))

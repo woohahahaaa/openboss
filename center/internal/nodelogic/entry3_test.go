@@ -31,9 +31,11 @@ func TestEntry3ChainReminders(t *testing.T) {
 	defer base.SetRuntime(nil)
 
 	now := time.Now().Unix()
-	for _, id := range []string{"A", "B", "C", "D", "E", "F", "G", "H"} {
+	for _, id := range []string{"A", "B", "C", "D", "E", "F", "G", "H", "I", "J"} {
 		sh.EnsureNodeForHost("opencode", "h1", id, nil)
 	}
+	// I is a parent with a live child; J is a stale subsession_working parent.
+	sh.EnsureNodeForHost("opencode", "h1", "I-child", []string{"I"})
 	edit := func(id, f, v string) {
 		base.EditSheet(base.SheetOption{Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id, WriteField: f, NewValue: v, Mode: "writeThenRead"})
 	}
@@ -41,7 +43,7 @@ func TestEntry3ChainReminders(t *testing.T) {
 	state := func(id string) string { n, _ := sh.Find(id); return n.State }
 	exists := func(id string) bool { _, ok := sh.Find(id); return ok }
 	reminded := func(id string) int { n, _ := sh.Find(id); return n.ReminderedCount }
-	anchor := func(id string) int64 { n, _ := sh.Find(id); return n.ProgressAnchorAt }
+	remindedAt := func(id string) int64 { n, _ := sh.Find(id); return n.ProgressRemindedAt }
 	sentTo := func(id string) int { mu.Lock(); defer mu.Unlock(); return sent[id] }
 
 	mk("A", "State;QuietSeconds;LastValidAt;ReminderedCount;LastRemindedAt", fmt.Sprintf("working;5;%d;0;0", now-100))
@@ -49,9 +51,10 @@ func TestEntry3ChainReminders(t *testing.T) {
 	mk("C", "State;QuietSeconds;LastValidAt;ReminderedCount;LastRemindedAt", fmt.Sprintf("working;5;%d;0;0", now-1))
 	mk("D", "State;EndAt", fmt.Sprintf("stopped;%d", now-400))
 	mk("E", "State;LastValidAt", fmt.Sprintf("error;%d", now-400))
-	mk("F", "State;ProgressAnchorAt", fmt.Sprintf("working;%d", now-700))
-	mk("G", "State;ProgressPercent;ProgressAnchorAt", fmt.Sprintf("working;100;%d", now-700))
+	mk("F", "State;ProgressRemindedAt", fmt.Sprintf("working;%d", now-700))
+	mk("G", "State;ProgressPercent;ProgressRemindedAt", fmt.Sprintf("working;100;%d", now-700))
 	mk("H", "State;QuietSeconds;LastValidAt;ReminderedCount;LastRemindedAt;Frozen", fmt.Sprintf("working;5;%d;0;0;true", now-100))
+	mk("J", "State", "subsession_working")
 
 	eng, err := base.NewEngine([]byte(entry3TestFlow()), NodeRunner)
 	if err != nil {
@@ -75,14 +78,23 @@ func TestEntry3ChainReminders(t *testing.T) {
 	if exists("D") || exists("E") {
 		t.Fatalf("D/E 终态超宽限应删除：D=%v E=%v", exists("D"), exists("E"))
 	}
-	if sentTo("F") != 1 || anchor("F") < now-10 {
-		t.Fatalf("F 进度到间隔应发并推锚点：发送=%d 锚点=%d", sentTo("F"), anchor("F"))
+	if sentTo("F") != 1 || remindedAt("F") < now-10 {
+		t.Fatalf("F 进度到间隔应发并刷新 C：发送=%d C=%d", sentTo("F"), remindedAt("F"))
 	}
 	if state("G") != sheet.StateStopped {
 		t.Fatalf("G 进度 100%% 应停，got %q", state("G"))
 	}
+	if n, _ := sh.Find("G"); n.ProgressReportedAt != 0 || n.ProgressPercent != nil || n.RemainingSeconds != nil || n.ProgressRemindedAt != 0 {
+		t.Fatalf("G 停止后进度字段应清空：%+v", n)
+	}
 	if sentTo("H") != 0 {
 		t.Fatalf("H 冻结不该发")
+	}
+	if state("I") != sheet.StateSubsessionWorking {
+		t.Fatalf("I 有活跃子会话应置 subsession_working，got %q", state("I"))
+	}
+	if state("J") != sheet.StateWorking {
+		t.Fatalf("J 无活跃子会话应退回 working，got %q", state("J"))
 	}
 }
 
@@ -141,8 +153,10 @@ func entry3TestFlow() string {
 	}
 	// 容器的逐条成员（与默认拓扑同构）：读全表后数组进容器，这些成员按元素各跑一遍。
 	boxChildren := []string{
+		"scpre", "csubany", "wsubany", "cissub", "wdemote",
 		"exq", "cevict", "cq", "cfill", "wfill", "sndq", "cokq", "wq", "retry", "rdelay",
-		"cmax", "rq", "wsick", "cp", "wstop", "sndp", "cokp", "wp", "del",
+		"cmax", "rq", "wsick", "cp", "clrstop", "scstop", "cstopchild", "wstopsub", "wstopstop",
+		"sndp", "cokp", "wp", "del",
 	}
 	nodes := []map[string]any{
 		fnNode("t3", "Timer", 0, 0, map[string]string{"periodSeconds": "1"}),
@@ -153,25 +167,37 @@ func entry3TestFlow() string {
 			"position": map[string]any{"x": 720, "y": 0},
 			"data":     map[string]any{"title": "Foreach 逐条", "children": boxChildren},
 		},
+		// 前置子会话检查：有活跃子 → subsession_working；已是 sub 且无活跃子 → 退回 working；
+		// 其余情况交给后面的既有逻辑。
+		fnNode("scpre", "Subsession Check", 3, 0, map[string]string{}),
+		fnNode("csubany", "Condition", 4, 0, map[string]string{"rules": e3SubAnyRules()}),
+		fnNode("wsubany", "Session Sheet", 5, 0, sheetCfg("write", "sessionID", "State;StateColor", "subsession_working;#4cc157")),
+		fnNode("cissub", "Condition", 6, 0, map[string]string{"rules": e3IsSubRules()}),
+		fnNode("wdemote", "Session Sheet", 7, 0, sheetCfg("write", "sessionID", "State;StateColor", "working;#4cc157")),
 		fnNode("exq", "Extract", 3, 1, map[string]string{"field": "QuietSeconds", "defaultValue": ""}),
-		fnNode("cevict", "Condition", 4, 0, map[string]string{"rules": e3EvictRules()}),
-		fnNode("del", "Session Sheet", 5, 0, map[string]string{"op": "delete", "matchFields": "sessionID", "writeFields": "", "newValues": ""}),
-		fnNode("cq", "Condition", 4, 1, map[string]string{"rules": e3QuietRules()}),
+		fnNode("cevict", "Condition", 4, 1, map[string]string{"rules": e3EvictRules()}),
+		fnNode("del", "Session Sheet", 5, 1, map[string]string{"op": "delete", "matchFields": "sessionID", "writeFields": "", "newValues": ""}),
+		fnNode("cq", "Condition", 4, 2, map[string]string{"rules": e3QuietRules()}),
 		fnNode("cfill", "Condition", 4, 4, map[string]string{"rules": e3FillRules()}),
 		fnNode("wfill", "Session Sheet", 5, 4, sheetCfg("write", "sessionID", "QuietSeconds", "300")),
-		fnNode("sndq", "Send Reminder", 5, 1, map[string]string{"remindSource": "supervisor"}),
-		fnNode("cokq", "Condition", 6, 1, map[string]string{"rules": e3OkRules()}),
-		fnNode("wq", "Session Sheet", 7, 1, sheetCfg("write", "sessionID", "ReminderedCount;LastRemindedAt", "+1;now")),
-		fnNode("retry", "Loop", 6, 2, map[string]string{"maxLoops": "2", "breakCondition": ""}),
-		fnNode("rdelay", "Delay", 7, 2, map[string]string{"delaySeconds": "0.05"}),
-		fnNode("cmax", "Condition", 8, 1, map[string]string{"rules": e3MaxRules()}),
-		fnNode("rq", "Session Sheet", 8, 2, sheetCfg("read", "sessionID", "", "")),
-		fnNode("wsick", "Session Sheet", 9, 1, sheetCfg("write", "sessionID", "State;EndAt", "sick;now")),
-		fnNode("cp", "Condition", 4, 2, map[string]string{"rules": e3ProgRules()}),
-		fnNode("wstop", "Session Sheet", 5, 2, sheetCfg("write", "sessionID", "State;EndAt", "stopped;now")),
-		fnNode("sndp", "Send Reminder", 5, 3, map[string]string{"remindSource": "progress"}),
-		fnNode("cokp", "Condition", 6, 3, map[string]string{"rules": e3OkRules()}),
-		fnNode("wp", "Session Sheet", 7, 3, sheetCfg("write", "sessionID", "ProgressAnchorAt", "now")),
+		fnNode("sndq", "Send Reminder", 5, 2, map[string]string{"remindSource": "supervisor"}),
+		fnNode("cokq", "Condition", 6, 2, map[string]string{"rules": e3OkRules()}),
+		fnNode("wq", "Session Sheet", 7, 2, sheetCfg("write", "sessionID", "ReminderedCount;LastRemindedAt", "+1;now")),
+		fnNode("retry", "Loop", 6, 3, map[string]string{"maxLoops": "2", "breakCondition": ""}),
+		fnNode("rdelay", "Delay", 7, 3, map[string]string{"delaySeconds": "0.05"}),
+		fnNode("cmax", "Condition", 8, 2, map[string]string{"rules": e3MaxRules()}),
+		fnNode("rq", "Session Sheet", 8, 3, sheetCfg("read", "sessionID", "", "")),
+		fnNode("wsick", "Session Sheet", 9, 2, sheetCfg("write", "sessionID", "State;EndAt", "sick;now")),
+		fnNode("cp", "Condition", 4, 3, map[string]string{"rules": e3ProgRules()}),
+		// 100%（轮询兜底）与 boss stop 同一条停止链：清进度 → 子会话判断 → 停/等待。
+		fnNode("clrstop", "Clear Progress", 5, 3, map[string]string{}),
+		fnNode("scstop", "Subsession Check", 6, 3, map[string]string{}),
+		fnNode("cstopchild", "Condition", 7, 3, map[string]string{"rules": e3SubAnyRules()}),
+		fnNode("wstopsub", "Session Sheet", 8, 3, sheetCfg("write", "sessionID", "State;StateColor", "subsession_working;#4cc157")),
+		fnNode("wstopstop", "Session Sheet", 8, 4, sheetCfg("write", "sessionID", "State;EndAt;StateColor", "stopped;now;#f07900")),
+		fnNode("sndp", "Send Reminder", 5, 5, map[string]string{"remindSource": "progress"}),
+		fnNode("cokp", "Condition", 6, 5, map[string]string{"rules": e3OkRules()}),
+		fnNode("wp", "Session Sheet", 7, 5, sheetCfg("write", "sessionID", "ProgressRemindedAt", "now")),
 	}
 	type edge struct {
 		ID           string `json:"id"`
@@ -183,6 +209,15 @@ func entry3TestFlow() string {
 	edges := []edge{
 		{"y1", "t3", "rd", "out", "in:data"},
 		{"y2", "rd", "box", "out", "in:data"},
+		{"z1", "scpre", "csubany", "out", "in:data"},
+		{"z2", "csubany", "wsubany", "out:hasChild", "in:data"},
+		{"z3", "csubany", "cissub", "out:other", "in:data"},
+		{"z4", "cissub", "wdemote", "out:isSub", "in:data"},
+		{"z5", "cissub", "exq", "out:other", "in:data"},
+		{"z6", "cissub", "cevict", "out:other", "in:data"},
+		{"z7", "cissub", "cq", "out:other", "in:data"},
+		{"z8", "cissub", "cfill", "out:other", "in:data"},
+		{"z9", "cissub", "cp", "out:other", "in:data"},
 		{"y3", "exq", "cq", "out", "in:value:0:3"},
 		{"y4", "exq", "cq", "out", "in:value:0:5"},
 		{"y6", "cevict", "del", "out:terminalGraceExceeded", "in:data"},
@@ -197,8 +232,14 @@ func entry3TestFlow() string {
 		{"y12", "wq", "rq", "out", "in:data"},
 		{"y12b", "rq", "cmax", "out", "in:data"},
 		{"y13", "cmax", "wsick", "out:maxReached", "in:data"},
-		{"y15", "cp", "wstop", "out:progressFull", "in:data"},
-		{"y16", "cp", "sndp", "out:intervalDue", "in:data"},
+		{"y15", "cp", "clrstop", "out:progressFull", "in:data"},
+		{"y15b", "clrstop", "scstop", "out", "in:data"},
+		{"y15c", "scstop", "cstopchild", "out", "in:data"},
+		{"y15d", "cstopchild", "wstopsub", "out:hasChild", "in:data"},
+		{"y15e", "cstopchild", "wstopstop", "out:other", "in:data"},
+		{"y16", "cp", "sndp", "out:estimateDue", "in:data"},
+		{"y16b", "cp", "sndp", "out:intervalDue", "in:data"},
+		{"y16c", "cp", "wp", "out:remindUnset", "in:data"},
 		{"y17", "sndp", "cokp", "out", "in:data"},
 		{"y18", "cokp", "wp", "out:success", "in:data"},
 	}
@@ -225,6 +266,14 @@ func e3MaxRules() string {
 	return `[{"name":"maxReached","match":"all","conds":[{"field":"ReminderedCount","op":">=","value":"10"}]}]`
 }
 
+func e3SubAnyRules() string {
+	return `[{"name":"hasChild","match":"all","conds":[{"field":"count","op":">","value":"0"}]}]`
+}
+
+func e3IsSubRules() string {
+	return `[{"name":"isSub","match":"all","conds":[{"field":"State","op":"=","value":"subsession_working"}]}]`
+}
+
 func e3ProgRules() string {
-	return `[{"name":"progressFull","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"ProgressPercent","op":">=","value":"100"}]},{"name":"intervalDue","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"sinceProgressAnchorSec","op":">=","value":"600"}]}]`
+	return `[{"name":"progressFull","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"ProgressPercent","op":">=","value":"100"}]},{"name":"estimateDue","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"progressEstimateDue","op":"=","value":"true"}]},{"name":"intervalDue","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"sinceProgressRemindSec","op":">=","value":"600"}]},{"name":"remindUnset","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"ProgressRemindedAt","op":"=","value":"0"}]}]`
 }

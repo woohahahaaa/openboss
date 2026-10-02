@@ -148,7 +148,17 @@ func (g *nodeEngineGateway) hasTimer(periodSec string) bool {
 // 定时器(周期秒=1) sweep trigger). Used to stand down the hardcoded
 // progress-reminder scan so prompts are never sent twice.
 func (g *nodeEngineGateway) entry3Active() bool {
-	return g.hasTimer("1")
+	eng, err := g.engine()
+	if err != nil || eng == nil {
+		return false
+	}
+	if !eng.HasTimerPeriod("1") {
+		return false
+	}
+	// A stored legacy canvas still references the retired progress fields and
+	// can no longer send progress reminders; let the hardcoded scan own them
+	// until the canvas is rebuilt from the new default.
+	return !eng.LegacyProgressCanvas()
 }
 
 // exec runs fn against the (lazily rebuilt, generation-checked) engine with the
@@ -254,10 +264,12 @@ func bossDispatch(eventType, sessionID string, detail map[string]any, sh *sheet.
 		}
 		return true, fmt.Sprintf("调用 boss 工具：boss_quiet（session=%s，静默阈值 %ds）", sessionID, seconds)
 	case "boss_stop":
-		// 只在本侧落 stopped：绝不向对端 eye 发 send.abort，远端 agent 的
-		// session 由它自己继续/结束，Center 不主动终止。
-		sh.Stop(sessionID, protocol.Now())
-		return true, fmt.Sprintf("调用 boss 工具：boss_stop（session=%s，已置 stopped）", sessionID)
+		// 只在本侧落状态：绝不向对端 eye 发 send.abort，远端 agent 的
+		// session 由它自己继续/结束，Center 不主动终止。有活跃子会话时置
+		// subsession_working（等子会话跑完），否则 stopped；进度字段清零。
+		sh.StopOrSubsession(sessionID, protocol.Now())
+		sh.ClearProgress(sessionID)
+		return true, fmt.Sprintf("调用 boss 工具：boss_stop（session=%s，已按子会话判断落状态）", sessionID)
 	case "boss_progress":
 		if sessionID == "" || !sh.IsRoot(sessionID) {
 			return true, fmt.Sprintf("调用 boss 工具：boss_progress（session=%s，非 root，忽略）", sessionID)
@@ -272,10 +284,14 @@ func bossDispatch(eventType, sessionID string, detail map[string]any, sh *sheet.
 			v := int64(s)
 			remaining = &v
 		}
+		// 预处理兜底：100% 或剩余 0 秒等同 boss stop（正常路径由入口1 的
+		// 条件节点分流，这里是旧画布/未分流时的兜底）。
+		if (percent != nil && *percent >= 100) || (remaining != nil && *remaining <= 0) {
+			sh.StopOrSubsession(sessionID, protocol.Now())
+			sh.ClearProgress(sessionID)
+			return true, fmt.Sprintf("调用 boss 工具：boss_progress（session=%s，按 stop 处理）", sessionID)
+		}
 		sh.UpdateProgress(sessionID, percent, remaining)
-		// 进度 100% 不再由这里直写状态：入口3 的 progressFull 分支
-		//（无活跃子会话 → Session Sheet#19 写 stopped+橙）负责收尾，
-		// 有子会话时等子会话跑完再停；这里写状态会绕过颜色。
 		return true, fmt.Sprintf("调用 boss 工具：boss_progress（session=%s）", sessionID)
 	default:
 		return false, fmt.Sprintf("调用 boss 工具：未知命令 %s（session=%s）", eventType, sessionID)

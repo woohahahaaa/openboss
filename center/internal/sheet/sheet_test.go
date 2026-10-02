@@ -426,8 +426,8 @@ func TestUpdateProgress(t *testing.T) {
 	if n.ProgressPercent == nil || *n.ProgressPercent != 42 || n.RemainingSeconds == nil || *n.RemainingSeconds != 3600 || n.ProgressReportedAt != 5000 {
 		t.Fatalf("progress not stored: %+v", n)
 	}
-	if n.ProgressSkipped {
-		t.Fatal("a full report must not be marked skipped")
+	if n.ProgressRemindedAt != 0 {
+		t.Fatalf("a report must not move the reminder clock: %+v", n)
 	}
 	// Unknown IDs must be a no-op, not a panic.
 	s.UpdateProgress("missing", intPtr(1), int64Ptr(1))
@@ -447,9 +447,6 @@ func TestUpdateProgressPartialPercentOnly(t *testing.T) {
 	}
 	if n.RemainingSeconds != nil {
 		t.Fatalf("remaining must be cleared on partial report, got %+v", n.RemainingSeconds)
-	}
-	if n.ProgressSkipped {
-		t.Fatal("a percent-only report must not be marked skipped")
 	}
 	if n.ProgressReportedAt != 5000 {
 		t.Fatalf("ProgressReportedAt = %d, want 5000 (partial report still renders)", n.ProgressReportedAt)
@@ -471,9 +468,6 @@ func TestUpdateProgressPartialRemainingOnly(t *testing.T) {
 	if n.RemainingSeconds == nil || *n.RemainingSeconds != 3600 {
 		t.Fatalf("remaining not stored: %+v", n)
 	}
-	if n.ProgressSkipped {
-		t.Fatal("a time-only report must not be marked skipped")
-	}
 	if n.ProgressReportedAt != 5000 {
 		t.Fatalf("ProgressReportedAt = %d, want 5000 (partial report still renders)", n.ProgressReportedAt)
 	}
@@ -491,14 +485,11 @@ func TestUpdateProgressSkip(t *testing.T) {
 	if n.ProgressPercent != nil || n.RemainingSeconds != nil {
 		t.Fatalf("skip must clear values: %+v", n)
 	}
-	if !n.ProgressSkipped {
-		t.Fatal("skip must set ProgressSkipped")
+	if n.ProgressReportedAt != 5000 {
+		t.Fatalf("ProgressReportedAt = %d, want 5000 (every report refreshes A)", n.ProgressReportedAt)
 	}
-	if n.ProgressReportedAt != 0 {
-		t.Fatalf("ProgressReportedAt = %d, want 0 on skip", n.ProgressReportedAt)
-	}
-	if n.ProgressAnchorAt != 5000 {
-		t.Fatalf("ProgressAnchorAt = %d, want 5000 (anchor still refreshes)", n.ProgressAnchorAt)
+	if n.ProgressRemindedAt != 0 {
+		t.Fatalf("ProgressRemindedAt = %d, want 0 (only a reminder moves D)", n.ProgressRemindedAt)
 	}
 }
 

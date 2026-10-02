@@ -188,6 +188,7 @@ const edgeSeq = useRef(0);
                         ...d,
                         onUngroup: (gId: string) => ungroupById(gId),
                         onRename: (gId: string, title: string) => renameGroup(gId, title),
+                        onSetLocked: (gId: string, locked: boolean) => setGroupLocked(gId, locked),
                     },
                 };
             }
@@ -380,6 +381,29 @@ const edgeSeq = useRef(0);
     // 编组导航（Blender 式）：双击编组进入下一层——只显示该组内部内容；
     // 「返回上级」回到上一层；顶层只显示不属于任何编组的节点。
     const focusTop = focusStack[focusStack.length - 1] ?? null;
+    // 只读复合节点：编组卡片上的 locked 标记。进入其内部只做结构预览——
+    // 节点不可拖、不可连、不可选、不可配置，也不响应删除/编组快捷键。
+    // 稳定闭包（useCallback([])）里的判断走 nodesRef，避免抓到旧的 nodes。
+    const isLockedContainer = (id: string | null): boolean => {
+        if (!id) return false;
+        const n = nodes.find((x) => x.id === id);
+        return !!n && n.type === 'group' && !!(n.data as unknown as GroupData).locked;
+    };
+    const isLockedById = (id: string): boolean => {
+        const n = nodesRef.current.find((x) => x.id === id);
+        return !!n && n.type === 'group' && !!(n.data as unknown as GroupData).locked;
+    };
+    const lockedFocus = isLockedContainer(focusTop);
+    const lockedFocusRef = useRef(false);
+    lockedFocusRef.current = lockedFocus;
+    const setGroupLocked = (gid: string, locked: boolean) => {
+        commitHistory();
+        setNodes((prev) =>
+            prev.map((n) =>
+                n.id === gid && n.type === 'group' ? { ...n, data: { ...n.data, locked } } : n,
+            ),
+        );
+    };
 
     // 焦点编组的内部集合：焦点壳的直接成员，但不含编组壳本身。只下钻焦点
     // 容器自身——子容器（编组/Foreach）的成员仍收在子容器壳里，双击子容器
@@ -446,6 +470,7 @@ const edgeSeq = useRef(0);
     // 端口是真实节点（type group-input/group-output），data.portOf 指向所属组。
     // 创建时放在成员区左/右；端口→成员的连线需要用户自己从端口拖到成员。
     const addPort = (gid: string, dir: 'in' | 'out') => {
+        if (lockedFocusRef.current) return;
         commitHistory();
         setNodes((prev) => {
             const g = prev.find((n) => n.id === gid);
@@ -489,6 +514,7 @@ const edgeSeq = useRef(0);
 
     const removePort = (gid: string, dir: 'in' | 'out', slotId: string) => {
         void dir;
+        if (lockedFocusRef.current) return;
         commitHistory();
         // 删端口节点，并清掉与之相关的边：
         //  · 端口节点本身上的内部连接（source/target === slotId）
@@ -507,6 +533,7 @@ const edgeSeq = useRef(0);
     };
 
     const renamePort = (_gid: string, _dir: 'in' | 'out', slotId: string, label: string) => {
+        if (lockedFocusRef.current) return;
         commitEditHistory();
         setNodes((prev) => prev.map((n) => (n.id === slotId ? { ...n, data: { ...n.data, label } } : n)));
     };
@@ -556,6 +583,7 @@ const edgeSeq = useRef(0);
                     onRemovePort: (g: string, dir: 'in' | 'out', slotId: string) => removePort(g, dir, slotId),
                     onRenamePort: (g: string, dir: 'in' | 'out', slotId: string, label: string) =>
                         renamePort(g, dir, slotId, label),
+                    onSetLocked: (g: string, locked: boolean) => setGroupLocked(g, locked),
                 },
             };
         });
@@ -668,6 +696,7 @@ const edgeSeq = useRef(0);
     }, [scanned]);
 
     const removeNode = useCallback((id: string) => {
+        if (lockedFocusRef.current) return;
         commitHistory();
         setNodes((prev) => prev.filter((n) => n.id !== id));
         setEdges((prev) => prev.filter((e) => e.source !== id && e.target !== id));
@@ -675,6 +704,7 @@ const edgeSeq = useRef(0);
 
     // 删除当前选中的节点/组/端口节点及其相关边。与右下角删除按钮、键盘删除共用。
     const deleteSelected = useCallback(() => {
+        if (lockedFocusRef.current) return;
         const sel = nodes.filter((n) => n.selected);
         if (sel.length === 0) return;
         commitHistory();
@@ -691,6 +721,7 @@ const edgeSeq = useRef(0);
     }, [nodes, commitHistory]);
 
     const setConfig = useCallback((nodeId: string, param: string, value: string) => {
+        if (lockedFocusRef.current) return;
         commitEditHistory();
         setNodes((prev) =>
             prev.map((n) => {
@@ -720,6 +751,7 @@ const edgeSeq = useRef(0);
     // Session Sheet：显式切换 读取/写入/删除。模式同步写进「操作」配置（引擎
     // 读得到）；字段与值原样保留，切回读写模式时行数据仍在。
     const setSheetMode = useCallback((nodeId: string, mode: 'read' | 'write' | 'delete') => {
+        if (lockedFocusRef.current) return;
         commitEditHistory();
         setNodes((prev) =>
             prev.map((n) => {
@@ -733,6 +765,7 @@ const edgeSeq = useRef(0);
     // Foreach 容器的配置项（如 arrayField）直接写在节点 data 上（它没有节点函数的
     // values 结构）。
     const setForeachField = useCallback((nodeId: string, param: string, value: string) => {
+        if (lockedFocusRef.current) return;
         commitEditHistory();
         setNodes((prev) =>
             prev.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, [param]: value } } : n)),
@@ -766,6 +799,7 @@ const edgeSeq = useRef(0);
     // （修补：旧实现在「已有同 id 节点」时直接 return，右键添加常量无反应。）
     const addNode = useCallback(
         (fn: ScannedNode) => {
+            if (lockedFocusRef.current) return;
             commitHistory();
             setNodes((prev) => {
                 const used = new Set(prev.map((n) => n.id));
@@ -821,6 +855,7 @@ const edgeSeq = useRef(0);
     // 普通函数（非 useCallback）：闭包引用后声明的 ungroupById/renameGroup，
     // 只在点击时求值，不受声明顺序影响。
     const addForeach = () => {
+        if (lockedFocusRef.current) return;
         commitHistory();
         setNodes((prev) => {
             const used = new Set(prev.map((n) => n.id));
@@ -868,6 +903,7 @@ const edgeSeq = useRef(0);
     };
 
     const autoLayout = useCallback(() => {
+        if (lockedFocusRef.current) return;
         setNodes((prev) => {
             // Dagre 分层布局。参与布局的节点集合跟随当前所在层级：
             //   · 未进入编组（顶层）→ 布局所有不属于任何编组的节点；
@@ -1002,6 +1038,7 @@ const edgeSeq = useRef(0);
     }, [commitHistory]);
 
     const ungroupById = (gid: string) => {
+        if (lockedFocusRef.current || isLockedContainer(gid)) return;
         commitHistory();
         const portNodes = nodes.filter((n) => portOf(n) === gid);
         const portIds = new Set(portNodes.map((n) => n.id));
@@ -1053,6 +1090,7 @@ const edgeSeq = useRef(0);
     };
 
     const renameGroup = useCallback((gid: string, title: string) => {
+        if (lockedFocusRef.current || isLockedById(gid)) return;
         commitEditHistory();
         setNodes((prev) => prev.map((n) => (n.id === gid ? { ...n, data: { ...n.data, title } } : n)));
     }, []);
@@ -1293,6 +1331,7 @@ const edgeSeq = useRef(0);
     };
 
     const groupSelected = useCallback(() => {
+        if (lockedFocusRef.current) return;
         const sel = nodes.filter((n) => n.selected && n.type === 'function');
         if (sel.length < 2) return;
         commitHistory();
@@ -1320,6 +1359,7 @@ const edgeSeq = useRef(0);
     // 编组快捷键：Ctrl/⌘+G 编组，Ctrl/⌘+Shift+G 取消编组。
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
+            if (lockedFocusRef.current) return;
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
                 e.preventDefault();
                 if (e.shiftKey) ungroupSelected();
@@ -1380,6 +1420,7 @@ const edgeSeq = useRef(0);
         return true;
     };
     const pasteClipboard = (): boolean => {
+        if (lockedFocusRef.current) return false;
         const clip = clipboardRef.current;
         if (!clip || clip.nodes.length === 0) return false;
         commitHistory();
@@ -1517,6 +1558,7 @@ const edgeSeq = useRef(0);
                         ...d,
                         onUngroup: (gId: string) => ungroupById(gId),
                         onRename: (gId: string, title: string) => renameGroup(gId, title),
+                        onSetLocked: (gId: string, locked: boolean) => setGroupLocked(gId, locked),
                     },
                 };
             }
@@ -1739,6 +1781,7 @@ const edgeSeq = useRef(0);
     }, [scanned]);
 
     const openAddMenuCorner = () => {
+        if (lockedFocusRef.current) return;
         const btn = addButtonRef.current;
         const gap = 12;
         if (!btn) {
@@ -1757,16 +1800,24 @@ const edgeSeq = useRef(0);
 
     const openAddMenuAtCursor = (e: React.MouseEvent) => {
         e.preventDefault();
+        if (lockedFocusRef.current) return;
         setAddMenu({ mode: 'cursor', x: e.clientX, y: e.clientY });
     };
 
     const onNodesChange = useCallback(
         (changes: NodeChange<Node>[]) => {
             if (!changes.length) return;
+            // 只读预览：位置/增删/替换类变更一律丢弃（尺寸测量、选中态照常处理）。
+            const safe = lockedFocusRef.current
+                ? changes.filter(
+                      (c) => c.type !== 'position' && c.type !== 'remove' && c.type !== 'add' && c.type !== 'replace',
+                  )
+                : changes;
+            if (!safe.length) return;
             setNodes((prev) => {
-                let next = applyNodeChanges(changes, prev);
+                let next = applyNodeChanges(safe, prev);
                 // 整组拖动：给组下发 position 变化时，同步移动组内子节点（含端口节点）。
-                for (const ch of changes) {
+                for (const ch of safe) {
                     if (ch.type !== 'position' || !ch.position) continue;
                     const g = prev.find((n) => n.id === ch.id);
                     if (!g || (g.type !== 'group' && g.type !== 'foreach')) continue;
@@ -1794,7 +1845,12 @@ const edgeSeq = useRef(0);
     // 双击编组 → 进入编组（压栈）；进入/返回后适配到可见子图。
     const onNodeDoubleClick = useCallback(
         (_event: React.MouseEvent, node: Node) => {
-            if (node.type === 'group' || node.type === 'foreach') setFocusStack((prev) => [...prev, node.id]);
+            if (node.type === 'group' || node.type === 'foreach') {
+                // 进入容器时清掉选中：否则容器自身的选中态会在内部视图里把
+                // 无关成员压暗（只读预览时尤其影响看结构）。
+                setNodes((prev) => (prev.some((n) => n.selected) ? prev.map((n) => (n.selected ? { ...n, selected: false } : n)) : prev));
+                setFocusStack((prev) => [...prev, node.id]);
+            }
         },
         [],
     );
@@ -1806,6 +1862,7 @@ const edgeSeq = useRef(0);
     }, [focusStack.length, fitView]);
 
     const onConnect = useCallback((c: Connection) => {
+        if (lockedFocusRef.current) return;
         if (!c.source || !c.target || c.source === c.target) return;
         const dup = edges.some(
             (e) => e.source === c.source && e.target === c.target && e.targetHandle === c.targetHandle,
@@ -1832,7 +1889,7 @@ const edgeSeq = useRef(0);
     return (
         <>
             <div
-                className="absolute inset-0"
+                className={cn('absolute inset-0', lockedFocus && 'flow-readonly')}
                 onPointerDown={(e) => {
                     // 触屏/鼠标点击空白（pane 或背景点阵，且不在节点上）→ 取消所有选中。
                     const t = e.target as HTMLElement;
@@ -1854,14 +1911,14 @@ const edgeSeq = useRef(0);
                     commitHistory();
                 }}
                 onNodesDelete={(deleted) => {
-                    if (!deleted.length) return;
+                    if (lockedFocusRef.current || !deleted.length) return;
                     commitHistory();
                     const ids = new Set(deleted.map((n) => n.id));
                     setNodes((prev) => prev.filter((n) => !ids.has(n.id)));
                     setEdges((prev) => prev.filter((e) => !ids.has(e.source) && !ids.has(e.target)));
                 }}
                 onEdgesDelete={(deleted) => {
-                    if (!deleted.length) return;
+                    if (lockedFocusRef.current || !deleted.length) return;
                     commitHistory();
                     const ids = new Set(deleted.map((e) => e.id));
                     setEdges((prev) => prev.filter((e) => !ids.has(e.id)));
@@ -1876,11 +1933,13 @@ const edgeSeq = useRef(0);
                 minZoom={0.2}
                 maxZoom={2}
                 zoomOnPinch
-                panOnDrag={[1, 2]}
-                selectionOnDrag
+                panOnDrag={lockedFocus ? true : [1, 2]}
+                selectionOnDrag={!lockedFocus}
                 multiSelectionKeyCode={['Shift', 'Meta']}
-                nodesConnectable
-                deleteKeyCode={['Backspace', 'Delete']}
+                nodesDraggable={!lockedFocus}
+                nodesConnectable={!lockedFocus}
+                elementsSelectable={!lockedFocus}
+                deleteKeyCode={lockedFocus ? null : ['Backspace', 'Delete']}
                 onPaneContextMenu={(event) => { openAddMenuAtCursor(event as unknown as React.MouseEvent); }}
                 proOptions={{ hideAttribution: true }}
             >
@@ -1919,6 +1978,9 @@ const edgeSeq = useRef(0);
                         返回上级
                     </Button>
                     <span className="max-w-40 truncate text-muted-foreground">{focusTitle}</span>
+                    {lockedFocus && (
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">只读</span>
+                    )}
                 </div>
             )}
             {/* 右下角悬浮操作条（hapiy 拓扑页同款）：清空 / 全部显示 / 自动排布 / 缩放 / ＋ */}
@@ -1962,6 +2024,7 @@ const edgeSeq = useRef(0);
                         size="icon"
                         className="size-9 rounded-lg bg-card shadow-md"
                         onClick={autoLayout}
+                        disabled={lockedFocus}
                         title="自动排布（按连线深度分层）"
                         aria-label="自动排布"
                     >
@@ -1998,8 +2061,8 @@ const edgeSeq = useRef(0);
                         size="icon"
                         className={cn('size-9 rounded-lg bg-card shadow-md', scanning && 'opacity-50')}
                         onClick={openAddMenuCorner}
-                        disabled={scanning || scanned.length === 0}
-                        title="添加节点"
+                        disabled={scanning || scanned.length === 0 || lockedFocus}
+                        title={lockedFocus ? '只读预览中，不能添加节点' : '添加节点'}
                         aria-label="添加节点"
                     >
                         <AppIcon name="add" />

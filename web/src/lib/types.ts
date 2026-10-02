@@ -29,20 +29,14 @@ export interface SheetNode {
      *  injected by useFrozenCenterState so the displayed idle stops ticking.
      *  Never sent by Center — normal display derives idle from lastWorkingAt. */
     frozenAgeSecs?: number;
-    /** Unix seconds of the latest boss_progress report; absent = never reported. */
+    /** Unix seconds of the latest boss_progress report (A); absent = never reported. */
     progressReportedAt?: number;
     /** Agent's own estimate of completion (0..100), from boss_progress. Absent when the agent only reported remaining time, or when opting out entirely. */
     progressPercent?: number;
     /** Agent's own estimate of remaining time in seconds, from boss_progress. Absent when the agent only reported percent, or when opting out entirely. */
     remainingSeconds?: number;
-    /** True when the agent omitted both fields on the latest report (a skip
-     *  / quick project): no progress segment is rendered, but the periodic
-     *  reminder clock still restarts from this report. */
-    progressSkipped?: boolean;
-    /** Reminder-clock anchor (unix s); freezes the paused growth/countdown. */
-    progressAnchorAt?: number;
-    /** True between a progress-reminder send and the agent's next report. */
-    progressPaused?: boolean;
+    /** Unix seconds of the last progress-reminder send (D); 0/absent = never reminded. */
+    progressRemindedAt?: number;
     /** 直接子会话 ID，分号分隔。平铺快照的树索引：有它(re)建父子关系。 */
     childSessionID?: string;
     /** 直接父会话 ID，由 EYE 直接上报的向上关系（可空）。 */
@@ -279,20 +273,11 @@ export interface ProgressView {
     reportedPct: number | null;
     /** Time-projected progress (middle layer): grows linearly from
      *  reportedPct toward 100 over the reported remaining duration. Null
-     *  when the agent did not report a remaining time on this report (no
-     *  projection band, no countdown). */
+     *  when there is no reported percent. */
     projectedPct: number | null;
-    /** Remaining seconds for the countdown. Null when the agent did not
-     *  report a remaining time on this report (countdown-only sessions do
-     *  not exist: a session with no time has no countdown). */
-    remaining: number | null;
-    /** True when the agent reported 100%: the task is really done and the
-     *  countdown is ignored — the segment shows "任务完成". */
-    completed: boolean;
-    /** True when the countdown hit zero or the projection reached 100. Such
-     *  a segment is dropped entirely (progress = null) so the plain state
-     *  line returns; only a completed (100%) report keeps a dimmed segment. */
-    over: boolean;
+    /** Remaining seconds for the countdown. The segment only ever exists
+     *  while a countdown is running. */
+    remaining: number;
 }
 
 export interface MetaLineParts {
@@ -337,52 +322,26 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
     }
     const idle = n.state === 'working' ? formatDuration(idleSecs) : '0s';
     const progressState = n.state === 'working' || n.state === 'subsession_working';
-    const completed = n.progressPercent !== undefined && n.progressPercent >= 100;
     let progress: ProgressView | null = null;
-    // A completed (100%) report stays visible even while the session is
-    // paused (center marks 100% reports as paused), so "任务完成" is shown.
-    // Three branches mirror the boss_progress field-combination semantics:
-    // skip → null; percent-only → bar without projection/countdown;
-    // time-only → countdown alone; full → bar + projection + countdown.
-    // A time report whose countdown has run out (over) is hidden again — the
-    // meta line falls back to the plain state word — until the agent reports
-    // a new estimate. A completed (100%) report is the only expired segment
-    // that stays visible ("任务完成").
-    if (progressState && n.progressReportedAt && !n.progressSkipped && (!(n.progressPaused ?? false) || completed)) {
+    // 进度段只在有倒计时时出现：必须有剩余秒数（只报百分比不显示）。
+    // 倒计时归零，或按时间推算到 100%，整段撤掉，回到 state 文字与颜色；
+    // 下次上报新预计前不再出现。
+    if (progressState && n.progressReportedAt && n.remainingSeconds !== undefined) {
         const now = nowSecs ?? Math.floor(Date.now() / 1000);
         const elapsed = Math.max(0, now - n.progressReportedAt);
-        const pct = n.progressPercent;
         const reportedTime = n.remainingSeconds;
+        const remaining = Math.max(0, reportedTime - elapsed);
         let reportedPct: number | null = null;
         let projectedPct: number | null = null;
-        let remaining: number | null = null;
-        if (pct !== undefined) {
-            const clamped = Math.max(0, Math.min(100, pct));
+        if (n.progressPercent !== undefined) {
+            const clamped = Math.max(0, Math.min(100, n.progressPercent));
             reportedPct = clamped;
-            if (reportedTime !== undefined) {
-                const growth = reportedTime > 0 ? Math.min(elapsed / reportedTime, 1) : 1;
-                projectedPct = Math.min(100, clamped + (100 - clamped) * growth);
-                remaining = Math.max(0, reportedTime - elapsed);
-            }
-        } else if (reportedTime !== undefined) {
-            remaining = Math.max(0, reportedTime - elapsed);
+            const growth = reportedTime > 0 ? Math.min(elapsed / reportedTime, 1) : 1;
+            projectedPct = Math.min(100, clamped + (100 - clamped) * growth);
         }
-        if (reportedPct !== null || remaining !== null) {
-            const overRemaining = remaining !== null && remaining <= 0;
-            const overProjected = projectedPct !== null && projectedPct >= 100;
-            const over = overRemaining || overProjected;
-            // Countdown expired with no newer report: drop the segment and let
-            // the state word (and its colored dot) show through. 100% reports
-            // keep showing "任务完成" even after the time has run out.
-            if (!over || completed) {
-                progress = {
-                    reportedPct,
-                    projectedPct,
-                    remaining,
-                    completed,
-                    over,
-                };
-            }
+        const over = remaining <= 0 || (projectedPct !== null && projectedPct >= 100);
+        if (!over) {
+            progress = { reportedPct, projectedPct, remaining };
         }
     }
     let tail = `\u2004|\u2004已${idle}/${formatDuration(n.quietSeconds)}无输出`;

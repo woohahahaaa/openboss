@@ -19,7 +19,7 @@ import (
 //     @options op=read|write|delete
 //   - @config matchFields=sessionID;agent;host：定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法；其他字段按「记录 sessionID == 包内该字段值」定位，支持点路径，如 item.sessionID），空 = 通配
 //   - @config writeFields=：要改写的字段，分号可写多列；留空 = 只读查询
-//     @options writeFields=State|StateColor|SessionName|Model|Project|ParentSessionID|LastValidAt|EndAt|ReminderedCount|LastRemindedAt|RemindFailedCount|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressAnchorAt|ProgressSkipped|ProgressPaused
+//     @options writeFields=State|StateColor|SessionName|Model|Project|ParentSessionID|LastValidAt|EndAt|ReminderedCount|LastRemindedAt|RemindFailedCount|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressRemindedAt
 //   - @config newValues=：写入后的值，与 writeFields 按位置成对；now = 当前时间；{字段} = 取上游数据包的字段值（支持点路径，如 {item.title}，缺失=不写）；留空 = 不写该字段
 //   - @config createIfMissing=false：定位不到记录时按 sessionID/agentType/hostID 新建一条；写入字段照常生效，留空 = 只建不改
 //   - @in createValues：新建时额外写入的字段（JSON 对象；now = 当前时间），由 JSON 节点连入

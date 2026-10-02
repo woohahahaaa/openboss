@@ -81,6 +81,10 @@ const OUTPUT_LABELS: Record<string, string> = {
     QueryEye: '查询结果',
     'Child Check': '判断结果',
     ChildCheck: '判断结果',
+    'Subsession Check': '判断结果',
+    SubsessionCheck: '判断结果',
+    'Clear Progress': '动作执行结果',
+    ClearProgress: '动作执行结果',
     JSON: '字段值',
 };
 
@@ -438,7 +442,9 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     // 与 State、LastRemindedAt 等同等待遇，需要时作为「StateColor」字段读写即可。
     // 输入端 handle 在「输入」区块里逐行内嵌；这里不再单独渲染，避免重复。
     return (
-        <div className="relative">
+        // 备注说明不再占用节点底部：hover 时用浏览器原生 tooltip 展示（子元素
+        // 自带的 title 在其区域内优先，例如标题栏、来源文件行）。
+        <div className="relative" title={node.description || undefined}>
         <Card
             className={cn(
                 'w-[300px] overflow-visible gap-0 py-0',
@@ -970,12 +976,6 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                             </div>
                         )}
                     </section>
-                )}
-                {node.description && (
-                    <div
-                        className="border-t border-border px-3 py-1.5 text-[10px] leading-snug text-muted-foreground"
-                        title={node.description}
-                    >{node.description}</div>
                 )}
                 <div
                     className="truncate px-3 pb-1 text-[9px] text-muted-foreground/50"

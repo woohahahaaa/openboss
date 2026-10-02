@@ -51,6 +51,10 @@ func runNode(ctx base.NodeContext) (any, error) {
 		return bossTool(jsonField(packetMap(ctx), "eventType"), packetMap(ctx)), nil
 	case "ChildCheck", "Child Check":
 		return ChildCheck(packetMap(ctx), auxStr(ctx.Aux, ctx.ID, "states"), values["field"]), nil
+	case "SubsessionCheck", "Subsession Check":
+		return SubsessionCheck(packetMap(ctx)), nil
+	case "ClearProgress", "Clear Progress":
+		return ClearProgress(packetMap(ctx)), nil
 	case "QueryEye", "Query Eye":
 		return QueryEye(ctx.Packet, values["arrayField"], values["sessionFields"]), nil
 	case "Delay":

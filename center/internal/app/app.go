@@ -783,6 +783,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		},
 		OnBossStop: func(p protocol.BossStopToolPayload) {
 			if p.SessionID != "" {
+				// Stop wipes the progress episode (the canvas stop branch does
+				// the same via the Clear Progress node; this covers a legacy
+				// canvas without it).
+				sh.ClearProgress(p.SessionID)
 				if handled, err := nodeGW.run(map[string]any{
 					"sessionID": p.SessionID,
 					"eventType": "boss_stop",

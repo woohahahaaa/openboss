@@ -117,35 +117,21 @@ type Node struct {
 	// re-enqueued until a full quiet window has elapsed since the last
 	// reminder, so a session that stays quiet is not reminded on every poll.
 	LastRemindedAt int64 `json:"lastRemindedAt" group:"监工提醒" desc:"上次提醒发送的时刻" kind:"epoch"`
-	// ProgressAnchorAt is the reminder-clock anchor for progress tracking: the
-	// unix-seconds moment the 10-minute countdown is measured from. It is set
-	// when the session enters the sheet, refreshed on every boss_progress
-	// report (real or skip opt-out) and on every progress-reminder send
-	// decision, and drives the periodic "report progress" prompt.
-	ProgressAnchorAt int64 `json:"progressAnchorAt" group:"进度汇报提醒" desc:"进度提醒时钟锚点" kind:"epoch"`
-	// ProgressReportedAt is the unix-seconds timestamp of the last REAL
-	// progress report (boss_progress with at least one numeric value). It
-	// controls the progress-bar display and is the start point of the
-	// on-screen countdown; a session that only ever sent skip reports keeps
-	// it zero and shows no progress segment.
-	ProgressReportedAt int64 `json:"progressReportedAt" group:"进度汇报提醒" desc:"上次真实进度上报时刻" kind:"epoch"`
+	// ProgressReportedAt is the unix-seconds timestamp of the latest
+	// boss_progress report (A). Every report refreshes it, including one
+	// that carries no numbers (skip); it is the start point of the
+	// on-screen countdown.
+	ProgressReportedAt int64 `json:"progressReportedAt" group:"进度汇报提醒" desc:"Agent 汇报进度的时刻" kind:"epoch"`
 	// ProgressPercent is the agent's own estimate of completion (0..100),
-	// nil when the agent did not supply it on the latest report (either a
-	// skip, or a time-only report that gave only remainingSeconds).
-	ProgressPercent *int `json:"progressPercent" group:"进度汇报提醒" desc:"Agent 自报进度百分比" kind:"num"`
+	// nil when the agent did not supply it on the latest report.
+	ProgressPercent *int `json:"progressPercent" group:"进度汇报提醒" desc:"Agent 汇报的进度百分比" kind:"num"`
 	// RemainingSeconds is the agent's own estimate of remaining time, nil
-	// when the agent did not supply it on the latest report (either a skip,
-	// or a percent-only report that gave only progressPercent).
-	RemainingSeconds *int64 `json:"remainingSeconds" group:"进度汇报提醒" desc:"Agent 自报预计剩余秒数" kind:"num"`
-	// ProgressSkipped is true when the agent omitted both fields on the
-	// latest report (a quick/simple project): the progress segment is hidden,
-	// but the reminder clock still restarts from that report.
-	ProgressSkipped bool `json:"progressSkipped" group:"进度汇报提醒" desc:"最近一次为跳过进度上报" kind:"bool"`
-	// ProgressPaused is true between a progress-reminder send and the agent's
-	// next report: the on-screen progress growth and countdown freeze, the
-	// segment goes 50% transparent and shows "倒计时查询中" until the agent
-	// reports again (real or skip).
-	ProgressPaused bool `json:"progressPaused" group:"进度汇报提醒" desc:"进度提醒后等待回复中" kind:"bool"`
+	// when the agent did not supply it on the latest report.
+	RemainingSeconds *int64 `json:"remainingSeconds" group:"进度汇报提醒" desc:"Agent 汇报的剩余秒数" kind:"num"`
+	// ProgressRemindedAt is the unix-seconds timestamp of the last successful
+	// progress-reminder send (D). 0 = never reminded; the polling entry
+	// initializes it to now on first sight.
+	ProgressRemindedAt int64 `json:"progressRemindedAt" group:"进度汇报提醒" desc:"上次进度提醒发送时刻" kind:"epoch"`
 	// NotFoundStreak is the number of consecutive poll cycles that returned
 	// not_found / no-session. Resets to 0 on any successful poll. Used to
 	// debounce a single bad query before declaring a session deleted.
@@ -723,11 +709,10 @@ func (s *Sheet) ensureLocked(id string, parent *Node, now int64) *Node {
 		return n
 	}
 	n := &Node{
-		SessionID:        id,
-		QuietSeconds:     s.quietFor(id),
-		State:            StateWorking,
-		LastValidAt:      now,
-		ProgressAnchorAt: now, // entering the sheet starts the progress clock
+		SessionID:    id,
+		QuietSeconds: s.quietFor(id),
+		State:        StateWorking,
+		LastValidAt:  now,
 	}
 	if parent != nil {
 		n.Parent = parent
@@ -932,18 +917,11 @@ func (s *Sheet) UpdateHierarchy(id, parentID string, updatedAt int64) {
 	s.SetHierarchy(id, parentID, updatedAt)
 }
 
-// UpdateProgress stores the agent's latest boss_progress report on the
-// session node. Either argument may be nil: nil means the agent omitted that
-// field on this report. The three cases:
-//
-//   - both nil: a skip report. ProgressPercent/RemainingSeconds are cleared,
-//     ProgressSkipped is set, ProgressReportedAt stays at 0; the reminder
-//     clock still restarts (ProgressAnchorAt = now).
-//   - only one supplied: a partial report. The other field is cleared, but
-//     ProgressReportedAt is set so the UI can render whichever piece the
-//     agent gave (bar without countdown, or countdown alone).
-//   - both supplied: a full report. All fields populated, ProgressSkipped
-//     cleared.
+// UpdateProgress stores the agent's latest boss_progress report (fields
+// A/B/C). Either numeric argument may be nil: nil means the agent omitted
+// that field on this report. Every report refreshes ProgressReportedAt; a
+// report that omits both numbers (skip) clears the stored percent/remaining.
+// ProgressRemindedAt (D) is untouched — only a reminder send moves it.
 //
 // No-op when the session is unknown.
 func (s *Sheet) UpdateProgress(id string, percent *int, remainingSeconds *int64) {
@@ -953,48 +931,21 @@ func (s *Sheet) UpdateProgress(id string, percent *int, remainingSeconds *int64)
 	if !ok {
 		return
 	}
-	now := s.nowFn()
-	skip := percent == nil && remainingSeconds == nil
+	n.ProgressReportedAt = s.nowFn()
 	n.ProgressPercent = percent
 	n.RemainingSeconds = remainingSeconds
-	n.ProgressSkipped = skip
-	// Completion is expressed as the session lifecycle state (stop) by the
-	// caller, not by the progress pause flag.
-	n.ProgressPaused = false
-	n.ProgressAnchorAt = now
-	if skip {
-		n.ProgressReportedAt = 0
-	} else {
-		n.ProgressReportedAt = now
-	}
 }
 
-// TouchProgressAnchor refreshes the progress reminder clock to now and marks
-// the session as awaiting a progress report (paused display). Called when a
-// progress reminder was actually sent, per the design: the "decided to ask"
-// moment restarts the 10-minute countdown.
-func (s *Sheet) TouchProgressAnchor(id string, now int64) bool {
+// SetProgressRemindedAt records the moment a progress reminder was sent (D).
+// Exposed so the polling entry and tests can pin a deterministic reminder age.
+func (s *Sheet) SetProgressRemindedAt(id string, at int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n, ok := s.index[id]
 	if !ok {
 		return false
 	}
-	n.ProgressAnchorAt = now
-	n.ProgressPaused = true
-	return true
-}
-
-// SetProgressAnchorAt seeds the reminder-clock anchor. Exposed so restores
-// and tests can pin a deterministic anchor age.
-func (s *Sheet) SetProgressAnchorAt(id string, at int64) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n, ok := s.index[id]
-	if !ok {
-		return false
-	}
-	n.ProgressAnchorAt = at
+	n.ProgressRemindedAt = at
 	return true
 }
 
@@ -1011,8 +962,9 @@ func (s *Sheet) SetProgressReportedAt(id string, at int64) bool {
 	return true
 }
 
-// ClearProgress removes every progress value and its reminder-clock anchor.
-// The next allowed-state check starts a fresh anchor from that moment.
+// ClearProgress removes every progress value (all four fields). Called when
+// the session is stopped (boss stop / 100% / 0s): the next episode starts
+// clean, and the polling entry re-initializes what it needs.
 func (s *Sheet) ClearProgress(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1020,30 +972,10 @@ func (s *Sheet) ClearProgress(id string) bool {
 	if !ok {
 		return false
 	}
-	n.ProgressAnchorAt = 0
 	n.ProgressReportedAt = 0
 	n.ProgressPercent = nil
 	n.RemainingSeconds = nil
-	n.ProgressSkipped = false
-	n.ProgressPaused = false
-	return true
-}
-
-// EnsureProgressAnchor starts the progress reminder clock for an existing
-// session whose previous progress state was cleared or absent.
-func (s *Sheet) EnsureProgressAnchor(id string, at int64) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n, ok := s.index[id]
-	if !ok {
-		return false
-	}
-	if n.ProgressAnchorAt == 0 {
-		if at <= 0 {
-			at = s.nowFn()
-		}
-		n.ProgressAnchorAt = at
-	}
+	n.ProgressRemindedAt = 0
 	return true
 }
 
@@ -1169,6 +1101,31 @@ func (s *Sheet) Stop(id string, now int64) {
 		n.EndAt = now
 		n.State = StateStopped
 	}
+}
+
+// StopOrSubsession applies the shared stop rule: a session that still has at
+// least one live direct child (working / subsession_working) becomes
+// subsession_working; otherwise it stops. The canvas applies the same rule in
+// the drawn flow; this is the Go-side fallback (polling scan / legacy canvas).
+func (s *Sheet) StopOrSubsession(id string, now int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.index[id]
+	if !ok {
+		return
+	}
+	if hasLiveDirectChild(n) {
+		n.State = StateSubsessionWorking
+		return
+	}
+	if n.State == StateSick {
+		return
+	}
+	if now <= 0 {
+		now = s.nowFn()
+	}
+	n.EndAt = now
+	n.State = StateStopped
 }
 
 // MarkSick retains the session but stops its clock and reminder lifecycle.

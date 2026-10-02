@@ -186,15 +186,10 @@ export function SessionTree({
                                                     <MatrixBar
                                                         reported={meta.progress.reportedPct}
                                                         projected={meta.progress.projectedPct}
-                                                        dimmed={meta.progress.over}
                                                     />
                                                 ) : null}
                                                 <span className="wg-progress-caption">
-                                                    {meta.progress.completed
-                                                        ? '任务完成'
-                                                        : meta.progress.remaining !== null
-                                                            ? `预计完成 ${formatCountdown(meta.progress.remaining)}`
-                                                            : '进度已更新'}
+                                                    {`预计完成 ${formatCountdown(meta.progress.remaining)}`}
                                                 </span>
                                             </>
                                         ) : null}
