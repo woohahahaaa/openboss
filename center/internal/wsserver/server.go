@@ -1975,9 +1975,12 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 	// The last-communication record IS the pairing: every observation
 	// refreshes which eye last served the session, for every agent — the
 	// UI's per-eye session lists and the paired status read exactly this.
-	// Pair-mode OFF (PairingEnabled) changes ROUTING only: resolveSendTarget
-	// routes by the attributed agent and never requires the record. It must
-	// not erase the records, or the UI loses its session lists entirely.
+	// Pair mode has two sides: with the per-agent switch ON (default), an
+	// observation is only accepted when it comes from the session's paired
+	// connection (strict gate); with it OFF, the record is still kept for the
+	// UI but the gate is skipped — any eye of the agent may serve the
+	// session, matching the send side (resolveSendTarget routes by the
+	// attributed agent without consulting the pair).
 	//
 	// Pairing only exists for agents whose connection method can actually
 	// pair (eyeconnect.SupportsPairing). Hosts outside that whitelist
@@ -2031,6 +2034,11 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 		s.sessionPairedEye[sessionID] = c
 	}
 	s.pairedEyeMu.Unlock()
+	// 配对模式关闭：收消息不受配对约束——任何连接的观察都照常处理，配对记录
+	// 只留给 UI 展示（发送侧同样按归属 agent 路由、不查配对记录）。
+	if !s.pairingEnabledFor(c.agent) {
+		return true
+	}
 	return isPairedEye
 }
 

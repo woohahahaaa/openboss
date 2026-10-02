@@ -90,8 +90,8 @@ const entry: OpenClawPluginDefinition = definePluginEntry({
   id: "openclaw-eye",
   name: "OpenBoss EYE",
   description:
-    "Connects OpenBoss Center to OpenClaw: reports session activity, " +
-    "injects quiet-session reminders, and aborts stale agent runs.",
+    "Connects OpenBoss Center to OpenClaw: reports session activity and " +
+    "injects quiet-session reminders.",
   register(api) {
     const bag = new DisposeBag();
     const shared = sharedRef();
@@ -230,8 +230,8 @@ const toolMetadata: ToolPluginMetadata = {
   id: "openclaw-eye",
   name: "OpenBoss EYE",
   description:
-    "Connects OpenBoss Center to OpenClaw: reports session activity, " +
-    "injects quiet-session reminders, and aborts stale agent runs.",
+    "Connects OpenBoss Center to OpenClaw: reports session activity and " +
+    "injects quiet-session reminders.",
   activation: { onStartup: true },
   configSchema: { type: "object", additionalProperties: false, properties: {} },
   tools: [

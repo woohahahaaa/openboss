@@ -79,6 +79,37 @@ func TestPairingDisabled_routeByAttributedAgent(t *testing.T) {
 	}
 }
 
+// TestPairingDisabled_acceptsSiblingConnection asserts that with the per-agent
+// pair mode OFF, receive is as unconstrained as send: an event observed on a
+// connection that is not the session's claimed eye must still be processed
+// (the boss_stop frame a sibling sends must not be dropped silently).
+func TestPairingDisabled_acceptsSiblingConnection(t *testing.T) {
+	now := time.Unix(100, 0)
+	active := make(chan string, 4)
+	s := New(Config{
+		SessionEyePairTimeoutSec: 60,
+		PairingEnabled:           func(string) bool { return false },
+		OnActive:                 func(p protocol.ActivePayload, _ string, _ protocol.HostID) { active <- p.SessionID },
+	})
+	s.now = func() time.Time { return now }
+
+	eye1 := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "e1"})
+	eye2 := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "e2"})
+	s.dispatch(eye1, activeFrame("S1"))
+	s.dispatch(eye2, activeFrame("S1"))
+
+	for i := 0; i < 2; i++ {
+		select {
+		case got := <-active:
+			if got != "S1" {
+				t.Fatalf("OnActive session = %q, want S1", got)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("OnActive calls = %d, want 2 (pairing disabled accepts every eye)", i)
+		}
+	}
+}
+
 // TestPairingEnabled_defaultKeepsLegacyPairing asserts nil PairingEnabled keeps
 // the legacy claim-on-first-observation behaviour byte-for-byte.
 func TestPairingEnabled_defaultKeepsLegacyPairing(t *testing.T) {

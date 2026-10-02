@@ -1,8 +1,8 @@
 {
   "id": "openclaw-eye",
   "name": "OpenBoss EYE",
-  "description": "Connects OpenBoss Center to OpenClaw: reports session activity, injects quiet-session reminders, and aborts stale agent runs.",
-  "version": "0.1.0",
+  "description": "Connects OpenBoss Center to OpenClaw: reports session activity and injects quiet-session reminders.",
+  "version": "0.2.12",
   "activation": {
     "onStartup": true
   },
