@@ -217,6 +217,7 @@ func TestDownloadSucceedsWhileProgressing(t *testing.T) {
 	downloadStallTimeout = 250 * time.Millisecond
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "30")
 		flusher, _ := w.(http.Flusher)
 		for i := 0; i < 6; i++ {
 			if _, err := w.Write([]byte("chunk")); err != nil {
@@ -231,7 +232,9 @@ func TestDownloadSucceedsWhileProgressing(t *testing.T) {
 	defer srv.Close()
 
 	dest := filepath.Join(t.TempDir(), "asset.bin")
-	if err := download(context.Background(), srv.URL, dest); err != nil {
+	var lastDone, lastTotal int64
+	progress := func(done, total int64) { lastDone, lastTotal = done, total }
+	if err := download(context.Background(), srv.URL, dest, progress); err != nil {
 		t.Fatalf("download with steady progress failed: %v", err)
 	}
 	got, err := os.ReadFile(dest)
@@ -240,6 +243,9 @@ func TestDownloadSucceedsWhileProgressing(t *testing.T) {
 	}
 	if len(got) != 30 {
 		t.Fatalf("downloaded %d bytes, want 30", len(got))
+	}
+	if lastDone != 30 || lastTotal != 30 {
+		t.Fatalf("final progress = %d/%d, want 30/30", lastDone, lastTotal)
 	}
 }
 
@@ -257,7 +263,7 @@ func TestDownloadAbortsOnStall(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err := download(context.Background(), srv.URL, filepath.Join(t.TempDir(), "asset.bin"))
+	err := download(context.Background(), srv.URL, filepath.Join(t.TempDir(), "asset.bin"), nil)
 	if err == nil {
 		t.Fatalf("download should abort when no progress arrives")
 	}

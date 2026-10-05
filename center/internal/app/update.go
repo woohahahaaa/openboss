@@ -38,7 +38,7 @@ func startUpgrade(updater *selfupdate.Checker, beforeRestart func(), logf func(s
 		// 不设总时长：下载只要有进展就不掐断，停滞由 selfupdate 的无进展
 		// 看门狗（3 分钟无数据）负责。
 		ctx := context.Background()
-		_, updated, err := selfupdate.Upgrade(ctx, Version, exe, eyeDir)
+		_, updated, err := selfupdate.Upgrade(ctx, Version, exe, eyeDir, updater.SetDownloadProgress)
 		if err != nil {
 			updater.EndUpgrade(err)
 			logf("update: %v", err)
@@ -68,7 +68,26 @@ func runUpgrade() error {
 
 	fmt.Printf("boss upgrade: current version %s\n", Version)
 	// 不设总时长：下载只要在进展就不掐（见 selfupdate 的无进展看门狗）。
-	latest, updated, err := selfupdate.Upgrade(context.Background(), Version, exe, eyeDir)
+	// 进度打到 stderr：百分比 + 已下载/总大小，节流 300ms。
+	lastPrint := time.Time{}
+	printed := false
+	progress := func(done, total int64) {
+		if printed && time.Since(lastPrint) < 300*time.Millisecond {
+			return
+		}
+		printed = true
+		lastPrint = time.Now()
+		if total > 0 {
+			fmt.Fprintf(os.Stderr, "\r下载中 %3.0f%%  %.1f/%.1f MB   ",
+				float64(done)/float64(total)*100, mb(done), mb(total))
+		} else {
+			fmt.Fprintf(os.Stderr, "\r下载中 %.1f MB   ", mb(done))
+		}
+	}
+	latest, updated, err := selfupdate.Upgrade(context.Background(), Version, exe, eyeDir, progress)
+	if printed {
+		fmt.Fprintln(os.Stderr)
+	}
 	if err != nil {
 		return err
 	}
@@ -87,6 +106,11 @@ func runUpgrade() error {
 		return fmt.Errorf("upgrade: restart with new binary: %w", err)
 	}
 	return nil
+}
+
+// mb 把字节数换算成 MB，仅用于 CLI 进度显示。
+func mb(n int64) float64 {
+	return float64(n) / (1 << 20)
 }
 
 // restartAfterUpgrade 让刚换好的二进制被重新拉起，然后退出本进程：服务

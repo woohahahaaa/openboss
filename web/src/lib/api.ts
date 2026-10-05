@@ -1406,6 +1406,9 @@ export interface UpdateStatus {
     error: string;
     /** Upgrade-flow failure (download/checksum/replace). */
     upgradeError: string;
+    /** Live download progress of an in-flight upgrade (bytes; total 0 = unknown). */
+    downloadDone: number;
+    downloadTotal: number;
 }
 
 export async function fetchUpdateStatus(): Promise<UpdateStatus | null> {

@@ -372,6 +372,11 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
     );
 }
 
+/** 字节数 → "12.3 MB"（用于升级下载进度/网速显示）。 */
+function fmtMB(bytes: number): string {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 function CenterPanel({
     onRestart,
     restarting,
@@ -388,7 +393,9 @@ function CenterPanel({
     const [checkBusy, setCheckBusy] = useState(false);
     const [upgradeConfirm, setUpgradeConfirm] = useState(false);
     const [upgrading, setUpgrading] = useState(false);
-    const [upgradeMsg, setUpgradeMsg] = useState('');
+    // 升级下载的实时进度（字节）与网速（B/s），由轮询 /api/update 更新。
+    const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+    const [speedBps, setSpeedBps] = useState(0);
     // 检查/升级结果提示：显示在 hero 行下方，8 秒后自动消失。
     const [notice, setNotice] = useState<{ text: string; kind: 'ok' | 'error' } | null>(null);
     const noticeTimerRef = useRef<number | null>(null);
@@ -440,39 +447,55 @@ function CenterPanel({
         setUpgrading(true);
         setUpgradeConfirm(false);
         setNotice(null);
-        setUpgradeMsg(`正在下载并安装 v${target}，完成后 Center 会自动重启…`);
+        setProgress(null);
+        setSpeedBps(0);
         const res = await applyUpdateAction();
         if (!res.ok) {
             setUpgrading(false);
-            setUpgradeMsg('');
             showNotice(`升级失败：${res.message}`, 'error');
             return;
         }
-        // 后端先退出、由守护拉起新进程：接口短暂不可达属正常。下载慢没关系
-        // （只要在动就不会被掐），轮询到新版本号出现再刷新页面；上限 30 分钟。
-        for (let i = 0; i < 900; i += 1) {
-            await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        // 后端先退出、由守护拉起新进程：接口短暂不可达属正常。每秒取一次
+        // 下载进度（百分比/大小/网速），轮询到新版本号出现再刷新页面；上限
+        // 30 分钟（下载本身只要在进展就不会被掐，见后端无进展看门狗）。
+        let lastDone = 0;
+        let lastAt = Date.now();
+        for (let i = 0; i < 1800; i += 1) {
+            await new Promise((resolve) => window.setTimeout(resolve, 1000));
             const snap = await refreshUpdate();
+            const now = Date.now();
+            if (snap?.upgrading && (snap.downloadDone ?? 0) > 0) {
+                const done = snap.downloadDone;
+                if (done < lastDone) {
+                    // 新一次下载从头开始（重试），重置测速基线。
+                    lastDone = 0;
+                    lastAt = now;
+                }
+                const dt = (now - lastAt) / 1000;
+                if (dt >= 0.5 && done >= lastDone) {
+                    setSpeedBps((done - lastDone) / dt);
+                    lastDone = done;
+                    lastAt = now;
+                }
+                setProgress({ done, total: snap.downloadTotal ?? 0 });
+            }
             if (snap?.current === target) {
                 window.location.reload();
                 return;
             }
             if (snap && !snap.upgrading && snap.upgradeError) {
                 setUpgrading(false);
-                setUpgradeMsg('');
                 showNotice(`升级失败：${snap.upgradeError}`, 'error');
                 return;
             }
             if (snap && !snap.upgrading && !snap.upgradeError && i > 15) {
                 // 后端没在升级也没报错，版本还没变——重试即可。
                 setUpgrading(false);
-                setUpgradeMsg('');
                 showNotice('升级未执行，请重试', 'error');
                 return;
             }
         }
         setUpgrading(false);
-        setUpgradeMsg('');
         showNotice('升级等待超时：请稍后重试，或在终端运行 openboss upgrade', 'error');
     };
 
@@ -488,6 +511,23 @@ function CenterPanel({
             kind: 'success',
         });
     };
+
+    // 升级中的进度文案：准备中 → 百分比 + 大小 + 网速。
+    const upgradeProgressText = (() => {
+        if (!upgrading) return '';
+        const target = updateStatus?.latest ?? '';
+        if (!progress || progress.done <= 0) return `正在准备下载 v${target}…`;
+        const pct =
+            progress.total > 0
+                ? ` · ${Math.min(100, Math.floor((progress.done / progress.total) * 100))}%`
+                : '';
+        const size =
+            progress.total > 0
+                ? `（${fmtMB(progress.done)}/${fmtMB(progress.total)}）`
+                : `（${fmtMB(progress.done)}）`;
+        const speed = speedBps > 0 ? ` · ${fmtMB(speedBps)}/s` : '';
+        return `正在下载并安装 v${target}${pct}${size}${speed}`;
+    })();
 
     return (
         <div>
@@ -519,7 +559,7 @@ function CenterPanel({
                     </>
                 )}
             </div>
-            {upgradeMsg && <div className="wg-upgrade-msg">{upgradeMsg}</div>}
+            {upgrading && <div className="wg-upgrade-msg">{upgradeProgressText}</div>}
             {notice && (
                 <div
                     className={`wg-upgrade-msg ${notice.kind === 'error' ? 'wg-upgrade-msg-error' : ''}`}

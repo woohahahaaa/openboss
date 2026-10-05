@@ -134,12 +134,16 @@ func parseVersion(s string) ([]int, bool) {
 	return out, true
 }
 
+// ProgressFunc 报告下载进度：done 是已接收字节，total 为 0 表示服务端未给出
+// 总大小。回调在下载 goroutine 上同步执行，需自行保证并发安全。
+type ProgressFunc func(done, total int64)
+
 // Upgrade 下载并安装最新版本。exePath 必须已经解析过符号链接（安装布局里
 // 用户敲的 openboss 是 ~/.local/bin 下的链接，替换链接本身是错的）；eyeDir
-// 是 EYE 目录的目标位置（通常与 exePath 同目录）。
+// 是 EYE 目录的目标位置（通常与 exePath 同目录）。progress 可为 nil。
 //
 // current 是调用方所在二进制的版本：latest 不比它新时直接返回 updated=false。
-func Upgrade(ctx context.Context, current, exePath, eyeDir string) (version string, updated bool, err error) {
+func Upgrade(ctx context.Context, current, exePath, eyeDir string, progress ProgressFunc) (version string, updated bool, err error) {
 	latest, err := LatestVersion(ctx)
 	if err != nil {
 		return "", false, err
@@ -163,7 +167,7 @@ func Upgrade(ctx context.Context, current, exePath, eyeDir string) (version stri
 	defer os.RemoveAll(work)
 
 	archivePath := filepath.Join(work, asset)
-	if err := download(ctx, baseURL+"/"+asset, archivePath); err != nil {
+	if err := download(ctx, baseURL+"/"+asset, archivePath, progress); err != nil {
 		return latest, false, fmt.Errorf("selfupdate: download %s: %w", asset, err)
 	}
 	sums, err := fetch(ctx, baseURL+"/SHA256SUMS")
@@ -202,15 +206,18 @@ func Upgrade(ctx context.Context, current, exePath, eyeDir string) (version stri
 
 // Status 是给 /api/update 的状态快照。Error 记录版本检查的失败原因，
 // UpgradeError 只记录升级流程本身的失败原因（避免两者互相覆盖）。
+// DownloadDone/Total 是升级下载的实时进度（total 0 表示未知）。
 type Status struct {
-	Current      string `json:"current"`
-	Latest       string `json:"latest"`
-	Available    bool   `json:"available"`
-	Checking     bool   `json:"checking"`
-	Upgrading    bool   `json:"upgrading"`
-	CheckedAtMs  int64  `json:"checkedAtMs"`
-	Error        string `json:"error"`
-	UpgradeError string `json:"upgradeError"`
+	Current       string `json:"current"`
+	Latest        string `json:"latest"`
+	Available     bool   `json:"available"`
+	Checking      bool   `json:"checking"`
+	Upgrading     bool   `json:"upgrading"`
+	CheckedAtMs   int64  `json:"checkedAtMs"`
+	Error         string `json:"error"`
+	UpgradeError  string `json:"upgradeError"`
+	DownloadDone  int64  `json:"downloadDone"`
+	DownloadTotal int64  `json:"downloadTotal"`
 }
 
 // Checker 周期性地把当前版本和线上最新版本做对比，结果缓存在内存里。
@@ -306,7 +313,18 @@ func (c *Checker) BeginUpgrade() bool {
 	}
 	c.status.Upgrading = true
 	c.status.UpgradeError = ""
+	c.status.DownloadDone = 0
+	c.status.DownloadTotal = 0
 	return true
+}
+
+// SetDownloadProgress 记录当前升级下载的字节进度（total 0 表示未知）；
+// 作为 selfupdate.ProgressFunc 传给下载器。
+func (c *Checker) SetDownloadProgress(done, total int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.status.DownloadDone = done
+	c.status.DownloadTotal = total
 }
 
 // EndUpgrade 结束升级标记并记录错误（err 为 nil 表示替换完成，等待重启）。
@@ -341,7 +359,7 @@ func fetch(ctx context.Context, url string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, maxManifestBytes))
 }
 
-func download(ctx context.Context, url, dest string) error {
+func download(ctx context.Context, url, dest string, progress ProgressFunc) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cacheBust(url), nil)
@@ -356,6 +374,10 @@ func download(ctx context.Context, url, dest string) error {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("GET %s: %s", url, resp.Status)
+	}
+	total := resp.ContentLength
+	if total < 0 {
+		total = 0
 	}
 	f, err := os.Create(dest)
 	if err != nil {
@@ -372,7 +394,22 @@ func download(ctx context.Context, url, dest string) error {
 	defer close(stopWatch)
 	go watchStall(ctx, cancel, &lastProgress, &stalled, stopWatch)
 
-	written, err := io.Copy(f, io.LimitReader(progressReader{r: resp.Body, last: &lastProgress}, maxDownloadBytes+1))
+	// 进度上报：每 200ms 最多一次，避免高频回调；结束再补一次终值。
+	var done atomic.Int64
+	lastReport := time.Now()
+	onRead := func(n int) {
+		lastProgress.Store(time.Now().UnixNano())
+		d := done.Add(int64(n))
+		if progress != nil && time.Since(lastReport) >= 200*time.Millisecond {
+			lastReport = time.Now()
+			progress(d, total)
+		}
+	}
+	if progress != nil {
+		progress(0, total)
+	}
+
+	written, err := io.Copy(f, io.LimitReader(progressReader{r: resp.Body, onRead: onRead}, maxDownloadBytes+1))
 	if err != nil {
 		if stalled.Load() {
 			return fmt.Errorf("selfupdate: 下载中断：连续 %s 没有收到任何数据（网络假死或已断开）", downloadStallTimeout)
@@ -381,6 +418,9 @@ func download(ctx context.Context, url, dest string) error {
 	}
 	if written > maxDownloadBytes {
 		return fmt.Errorf("selfupdate: download exceeds %d bytes", int64(maxDownloadBytes))
+	}
+	if progress != nil {
+		progress(done.Load(), total)
 	}
 	return f.Sync()
 }
@@ -417,16 +457,16 @@ func watchStall(ctx context.Context, cancel context.CancelFunc, last *atomic.Int
 	}
 }
 
-// progressReader 在每次读到数据后刷新"最近进展"时间戳。
+// progressReader 在每次读到数据后刷新"最近进展"并上报进度。
 type progressReader struct {
-	r    io.Reader
-	last *atomic.Int64
+	r      io.Reader
+	onRead func(n int)
 }
 
 func (p progressReader) Read(b []byte) (int, error) {
 	n, err := p.r.Read(b)
-	if n > 0 {
-		p.last.Store(time.Now().UnixNano())
+	if n > 0 && p.onRead != nil {
+		p.onRead(n)
 	}
 	return n, err
 }
