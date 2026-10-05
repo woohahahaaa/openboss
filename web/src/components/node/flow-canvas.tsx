@@ -2276,6 +2276,14 @@ const edgeSeq = useRef(0);
                     const p = paneClickRef.current;
                     if (p && !p.moved && (Math.abs(e.clientX - p.x) > 8 || Math.abs(e.clientY - p.y) > 8)) p.moved = true;
                 }}
+                onClickCapture={(e) => {
+                    // 拖动/平移画布结束时浏览器也会补一个 click：拦掉，别让 React Flow
+                    // 把它当「点空白」清选中（高亮只该被真正的点击清掉）。
+                    if (lastPaneDragRef.current) {
+                        lastPaneDragRef.current = false;
+                        e.stopPropagation();
+                    }
+                }}
             >
             <ReactFlow
                 className="cursor-grab active:cursor-grabbing"
@@ -2314,8 +2322,10 @@ const edgeSeq = useRef(0);
                 minZoom={0.2}
                 maxZoom={2}
                 zoomOnPinch
-                panOnDrag={lockedFocus ? true : [1, 2]}
-                selectionOnDrag={!lockedFocus}
+                // 空白处左键拖动 = 平移画布（与抓手光标一致）；框选走 Shift+拖动
+                // （selectionKeyCode 默认 Shift），避免拖动/平移被当成框选而清掉高亮。
+                panOnDrag={lockedFocus ? true : [0, 1, 2]}
+                selectionOnDrag={false}
                 multiSelectionKeyCode={['Shift', 'Meta']}
                 nodesDraggable={!lockedFocus}
                 nodesConnectable={!lockedFocus}
