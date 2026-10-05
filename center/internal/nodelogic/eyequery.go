@@ -19,6 +19,8 @@ import (
 // - @in data：上游整包 JSON 或数组（数组直传；map 时读 arrayField 字段）
 //   - @config arrayField=sessions：包内「待查会话对象数组」字段名（支持点路径）；单个对象/单个 ID 字符串 = 只查那一条，显式空数组 = 零查询，字段缺失 = 查活动表里所有会话
 //   - @config sessionFields=sessionID;agent;host：数组对象内三个身份键的字段名，分号分隔（默认预置，可自定义）
+//   - @out items：逐条结果（数组逐项投递：每元素一包，循环体内判断单条结果用）
+//   - @out all：整个结果数组（数组直传下游，如 Foreach 容器）
 //
 // 输出数组：每元素 = {sessionID, agent, host, result, detail, title, model, project}
 //

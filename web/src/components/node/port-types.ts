@@ -67,7 +67,7 @@ function sourceWire(nodes: Node[], n: Node, handle: string): WireType {
         const readAll = (v['outputMode'] ?? '').trim() === 'all' || (v['op'] ?? '').trim() === 'all';
         return handle === 'out' && readAll ? 'array' : 'json';
     }
-    if (fn.name === 'Query Eye' || fn.name === 'QueryEye') return 'array';
+    if (fn.name === 'Query Eye' || fn.name === 'QueryEye') return handle === 'out:items' ? 'json' : 'array';
     if (fn.name === 'Foreach') return handle === 'out:all' ? 'array' : 'json';
     return fn.returnType === '[]any' ? 'array' : 'json';
 }

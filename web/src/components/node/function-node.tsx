@@ -93,6 +93,10 @@ const OUTPUT_LABELS: Record<string, string> = {
 const OUT_NAME_LABELS: Record<string, string> = {
     'Foreach:items': '逐项',
     'Foreach:all': '整个数组',
+    'Query Eye:items': '逐条结果',
+    'Query Eye:all': '整个结果数组',
+    'QueryEye:items': '逐条结果',
+    'QueryEye:all': '整个结果数组',
 };
 
 /** @out 出口的类型覆盖（默认走 typeLabelOf(returnType)）：逐项口投递的是
@@ -100,6 +104,10 @@ const OUT_NAME_LABELS: Record<string, string> = {
 const OUT_TYPE_LABELS: Record<string, string> = {
     'Foreach:items': 'JSON',
     'Foreach:all': '数组',
+    'Query Eye:items': 'JSON',
+    'Query Eye:all': '数组',
+    'QueryEye:items': 'JSON',
+    'QueryEye:all': '数组',
 };
 
 /** 个别节点的参数显示名覆盖（键 = 节点名）。 */
@@ -925,8 +933,8 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
 {!isCond && node.returnType && (
                     <section className="border-t border-border py-2">
                         <div className="pb-1.5 px-3 text-[10px] uppercase tracking-wider text-muted-foreground">
-                            {/* Foreach 不是决策分流，出口区叫「输出」；条件/循环保留「分流」。 */}
-                            {node.name === 'Foreach'
+                            {/* Foreach / 查询 EYE 不是决策分流，出口区叫「输出」；条件/循环保留「分流」。 */}
+                            {node.name === 'Foreach' || node.name === 'Query Eye' || node.name === 'QueryEye'
                                 ? '输出'
                                 : node.outs && node.outs.length > 0 || (data.routeHandles && data.routeHandles.length > 0)
                                   ? '分流'

@@ -11,7 +11,7 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 65;
+export const LAYOUT_VERSION = 66;
 
 // ---------------------------------------------------------------------------
 // 预置节点图 = 当前部署画布的快照（76 节点/79 连线/3 编组/2 容器，layoutV 51）：
@@ -110,6 +110,11 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Constant#20": { "valueType": "json", "value": "{\"RemindFailedCount\":\"+1\"}" },
     "Constant#21": { "valueType": "json", "value": "{\"State\":\"remind_failed\",\"EndAt\":\"now\",\"StateColor\":\"#f07900\"}" },
     "Constant#22": { "valueType": "json", "value": "{\"State\":\"stopped\",\"EndAt\":\"now\",\"StateColor\":\"#f07900\"}" },
+    // 循环#0 内的重查判定链（结果→计数→回环）。
+    "Condition#19": { "rules": "[{\"name\":\"notFound\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"not_found\"}]},{\"name\":\"queryOk\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"ok\"}]},{\"name\":\"queryError\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"error\"}]},{\"name\":\"archived\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"archived\"}]}]" },
+    "Session Sheet#33": { "op": "write", "matchFields": "sessionID" },
+    "Session Sheet#34": { "op": "read", "matchFields": "sessionID", "writeFields": "", "newValues": "" },
+    "Constant#23": { "valueType": "json", "value": "{\"NotFoundStreak\":\"+1\"}" },
     "Constant": { "value": "working;subsession_working;stopped;error;sick;remind_failed;deleted;archived" },
     // 新建会话时写入的字段（取代旧 JSON 节点）：值类型选 json。
     "Constant#1": { "value": "{\"State\":\"working\"}", "valueType": "json" },
@@ -227,6 +232,11 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Constant", x: 2928, y: 1408 },
     { name: "Constant", x: 4068, y: 986 },
     { name: "Constant", x: 2168, y: 4 },
+    // 入口2 重查环自包含进循环#0：结果判定 / 计数 / 回环都在循环体内。
+    { name: "Condition", x: 1028, y: 187 },
+    { name: "Session Sheet", x: 1028, y: 620 },
+    { name: "Session Sheet", x: 1028, y: 1100 },
+    { name: "Constant", x: 648, y: 620 },
 ];
 
 /** 预置可执行容器（foreach）：像编组一样的盒子，成员在内部逐条执行。 */
@@ -279,7 +289,7 @@ export const DEFAULT_LOOPS: Array<{
         key: "循环#0",
         title: "Loop",
         parent: "容器#1",
-        members: ["Delay", "Query Eye#1"],
+        members: ["Delay", "Query Eye#1", "Condition#19", "Session Sheet#33", "Session Sheet#34", "Constant#23"],
         values: {
             maxLoops: "10",
             breakCondition: "{\"field\":\"NotFoundStreak\",\"op\":\">=\",\"value\":\"3\"}",
@@ -316,7 +326,7 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: "Constant", to: "Json Merge", param: "value" },
     { from: "Json Merge", to: "Session Sheet#3", param: "data" },
     { from: "Session Sheet#3", to: "Query Eye", param: "data" },
-    { from: "Query Eye", to: "容器#1", param: "data" },
+    { from: "Query Eye", to: "容器#1", param: "data", sourceHandle: "out:all" },
     { from: "Condition#4", to: "Session Sheet#4", param: "data", sourceHandle: "out:queryOk" },
     { from: "Condition#4", to: "Session Sheet#7", param: "data", sourceHandle: "out:queryError" },
     { from: "Condition#4", to: "Session Sheet#9", param: "data", sourceHandle: "out:notFound" },
@@ -333,7 +343,16 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: "Session Sheet#11", to: "Session Sheet#21", param: "data" },
     { from: "循环#0", to: "Session Sheet#12", param: "data", sourceHandle: "out:break" },
     { from: "Delay", to: "Query Eye#1", param: "data" },
-    { from: "Query Eye#1", to: "容器#1", param: "data" },
+    // 重查结果先过循环体内的判断：没查到 → 记一次 → 回环下一轮；查到/出错 → 出循环
+    // 直达容器里的后续处理（不再绕回容器分流，避免跨层环）。
+    { from: "Query Eye#1", to: "Condition#19", param: "data", sourceHandle: "out:items" },
+    { from: "Condition#19", to: "Session Sheet#33", param: "data", sourceHandle: "out:notFound" },
+    { from: "Condition#19", to: "Session Sheet#4", param: "data", sourceHandle: "out:queryOk" },
+    { from: "Condition#19", to: "Session Sheet#7", param: "data", sourceHandle: "out:queryError" },
+    { from: "Condition#19", to: "Session Sheet#13", param: "data", sourceHandle: "out:archived" },
+    { from: "Constant#23", to: "Session Sheet#33", param: "writeValues" },
+    { from: "Session Sheet#33", to: "Session Sheet#34", param: "data" },
+    { from: "Session Sheet#34", to: "循环#0", param: "data" },
     { from: "Timer#1", to: "Session Sheet#14", param: "data" },
     { from: "Session Sheet#14", to: "容器#0", param: "data" },
     { from: "Extract", to: "Condition#9", param: "value:0:3" },
