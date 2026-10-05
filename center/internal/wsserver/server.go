@@ -56,9 +56,10 @@ var errRequestSend = errors.New("wsserver: request send failed")
 type Config struct {
 	// Port is the TCP port to listen on; 0 allocates a free loopback port.
 	Port int
-	// BindHost is the host to bind. Empty keeps the loopback-only default
-	// (127.0.0.1); "0.0.0.0" or a concrete IP exposes the server on the LAN
-	// for a user-managed reverse proxy. Ignored when ListenAddr is set.
+	// BindHost is the address to bind. Empty means every interface
+	// (0.0.0.0, the default: LAN and reverse-proxy reachable); a concrete
+	// IP such as "127.0.0.1" pins the bind address. Ignored when ListenAddr
+	// is set.
 	BindHost string
 	// ListenAddr, when non-empty, overrides Port: the server binds this full
 	// "host:port" address (e.g. "0.0.0.0:28003") instead of a loopback port.

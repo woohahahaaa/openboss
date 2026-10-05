@@ -65,6 +65,25 @@ pid_alive() {
   kill -0 "$1" 2>/dev/null
 }
 
+# lan_ip — best-effort LAN address for the ready message (macOS: the default
+# route's interface first, then en0; Linux: hostname -I). Empty when none.
+lan_ip() {
+  if command -v ipconfig >/dev/null 2>&1; then
+    iface=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
+    if [ -n "$iface" ]; then
+      ip=$(ipconfig getifaddr "$iface" 2>/dev/null || true)
+      [ -n "$ip" ] && { printf '%s' "$ip"; return 0; }
+    fi
+    ip=$(ipconfig getifaddr en0 2>/dev/null || true)
+    [ -n "$ip" ] && { printf '%s' "$ip"; return 0; }
+  fi
+  if command -v hostname >/dev/null 2>&1; then
+    ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+    [ -n "$ip" ] && { printf '%s' "$ip"; return 0; }
+  fi
+  return 0
+}
+
 # stop_pid <pid> <label> — SIGTERM with a 10s grace, then SIGKILL.
 stop_pid() {
   pid="$1"
@@ -277,6 +296,9 @@ do_prod() {
   wait_center
   printf 'prod\n' > "$MODE_FILE"
   msg "prod ready: UI http://127.0.0.1:$API_PORT/ · api :$API_PORT · log: $LOG_FILE"
+  if [ -n "$LAN_IP" ]; then
+    msg "lan ready:  UI http://$LAN_IP:$API_PORT/"
+  fi
 }
 
 do_dev() {
@@ -291,6 +313,9 @@ do_dev() {
   wait_center
   printf 'dev\n' > "$MODE_FILE"
   msg "dev ready: UI http://127.0.0.1:$API_PORT/ · api :$API_PORT · vite :$VITE_PORT · log: $LOG_FILE"
+  if [ -n "$LAN_IP" ]; then
+    msg "lan ready:  UI http://$LAN_IP:$API_PORT/"
+  fi
 }
 
 do_status() {
@@ -379,6 +404,7 @@ API_PORT="$OPENBOSS_PORT"
 if [ "$API_PORT" = "$VITE_PORT" ]; then
   VITE_PORT=$((VITE_PORT + 1))
 fi
+LAN_IP="$(lan_ip || true)"
 
 case "$ACTION" in
   ""|prod)

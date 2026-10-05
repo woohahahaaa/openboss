@@ -5,8 +5,13 @@ import (
 	"testing"
 )
 
+// TestAllocateReturnsErrorWhenPreferredPortIsOccupied verifies a configured
+// preferred port is authoritative: when it is already bound on the default
+// wildcard address, Allocate fails instead of silently moving to a new port.
+// (The probe must occupy the wildcard address itself — on macOS a loopback
+// bind does not conflict with a wildcard bind.)
 func TestAllocateReturnsErrorWhenPreferredPortIsOccupied(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {
 		t.Fatalf("net.Listen: %v", err)
 	}
@@ -48,18 +53,16 @@ func TestAllocateBindsRequestedHost(t *testing.T) {
 	}
 }
 
-// TestAllocateEmptyHostMeansLoopback verifies the empty-host default really
-// targets 127.0.0.1: a port occupied on loopback makes Allocate("", port) fail.
-func TestAllocateEmptyHostMeansLoopback(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+// TestAllocateEmptyHostBindsAllInterfaces verifies the empty-host default
+// binds every interface (LAN reachable), not just loopback.
+func TestAllocateEmptyHostBindsAllInterfaces(t *testing.T) {
+	ln, err := Listen("", 0)
 	if err != nil {
-		t.Fatalf("net.Listen: %v", err)
+		t.Fatalf("Listen(\"\", 0): %v", err)
 	}
-	defer listener.Close()
-
-	port := listener.Addr().(*net.TCPAddr).Port
-	if _, err := Allocate("", port); err == nil {
-		t.Fatalf("Allocate(\"\", %d) succeeded while 127.0.0.1:%d was occupied", port, port)
+	defer ln.Close()
+	if addr := ln.Addr().(*net.TCPAddr); addr.IP.IsLoopback() {
+		t.Fatalf("default listener on %v is loopback-only, want all interfaces", addr)
 	}
 }
 

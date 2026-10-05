@@ -17,9 +17,10 @@ import (
 // ErrNotFound is returned by Read when the port file does not exist.
 var ErrNotFound = errors.New("port: port file not found")
 
-// Allocate returns a bindable TCP port on host. An empty host keeps the
-// loopback-only default (127.0.0.1); "0.0.0.0" or a concrete IP opens the port
-// on the LAN so a user-managed reverse proxy can reach Center. A configured
+// Allocate returns a bindable TCP port on host. An empty host binds every
+// interface (0.0.0.0, the default: the LAN and a user-managed reverse proxy
+// can reach Center out of the box); a concrete IP such as "127.0.0.1" pins the
+// bind address for users who want machine-only access. A configured
 // preferred port is authoritative: if it is occupied, the error is returned so
 // a supervisor can retry without moving the running UI proxy to a new port.
 // Passing zero requests a kernel-assigned free port.
@@ -48,7 +49,7 @@ func Allocate(host string, preferred int) (int, error) {
 
 // AllocateListener binds a free port on host and returns the live listener,
 // avoiding the bind/close/rebind race that Allocate accepts. An empty host
-// keeps the loopback-only default.
+// binds every interface.
 func AllocateListener(host string) (net.Listener, error) {
 	ln, err := listen(host, 0)
 	if err != nil {
@@ -58,7 +59,7 @@ func AllocateListener(host string) (net.Listener, error) {
 }
 
 // Listen binds the given port on host and returns the listener. An empty host
-// keeps the loopback-only default.
+// binds every interface.
 func Listen(host string, p int) (net.Listener, error) {
 	ln, err := listen(host, p)
 	if err != nil {
@@ -67,9 +68,10 @@ func Listen(host string, p int) (net.Listener, error) {
 	return ln, nil
 }
 
-// loopbackHost is the bind address used when no host is configured: Center is
-// reachable from this machine only unless the user opts into LAN exposure.
-const loopbackHost = "127.0.0.1"
+// defaultBindHost is the bind address used when no host is configured: every
+// interface, so the LAN and a reverse proxy can reach Center without extra
+// setup. Set config.json bindHost to "127.0.0.1" for machine-only access.
+const defaultBindHost = "0.0.0.0"
 
 // listen is the shared bind helper.
 func listen(host string, p int) (net.Listener, error) {
@@ -81,12 +83,12 @@ func listen(host string, p int) (net.Listener, error) {
 }
 
 // bindAddr is the single place that normalizes and validates the bind host:
-// an empty host means loopback, and a non-empty host must be a literal IP so a
-// typo in config fails fast with a clear error instead of a DNS lookup at
-// bind time.
+// an empty host means all interfaces, and a non-empty host must be a literal
+// IP so a typo in config fails fast with a clear error instead of a DNS lookup
+// at bind time.
 func bindAddr(host string, p int) (string, error) {
 	if host == "" {
-		host = loopbackHost
+		host = defaultBindHost
 	}
 	if net.ParseIP(host) == nil {
 		return "", fmt.Errorf("port: invalid bind host %q (want an IP such as 127.0.0.1 or 0.0.0.0)", host)

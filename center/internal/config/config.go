@@ -90,10 +90,10 @@ type Config struct {
 	StopGraceMin int `json:"stopGraceMin"`
 	// Port is the preferred WebSocket listen port; 0 means allocate dynamically.
 	Port int `json:"port"`
-	// BindHost is the local address Center listens on. Empty means "127.0.0.1"
-	// (the default: reachable from this machine only); "0.0.0.0" binds every
-	// interface and a concrete IP binds just that address, both for users who
-	// put their own reverse proxy in front of Center.
+	// BindHost is the address Center listens on. Empty means "0.0.0.0" (the
+	// default: reachable from the LAN and from a user-managed reverse proxy);
+	// "127.0.0.1" restricts Center to this machine, and a concrete IP binds
+	// just that address.
 	BindHost string `json:"bindHost,omitempty"`
 	// ScanRoot is the project root used by the topology scanner's automatic
 	// mode (a scan request without ?dir=): the cwd walk fails when Center was

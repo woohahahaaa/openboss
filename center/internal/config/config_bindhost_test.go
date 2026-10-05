@@ -33,8 +33,9 @@ func TestBindHostSaveLoadRoundTrip(t *testing.T) {
 	}
 }
 
-// TestBindHostDefaultIsEmptyAndNotPersisted verifies the default stays
-// loopback-only and no bindHost key is written when the user did not set one.
+// TestBindHostDefaultIsEmptyAndNotPersisted verifies the default stays unset
+// (empty now means bind all interfaces, LAN reachable) and no bindHost key is
+// written when the user did not set one.
 func TestBindHostDefaultIsEmptyAndNotPersisted(t *testing.T) {
 	path := t.TempDir() + "/config.json"
 	def := mustDefaults(t)

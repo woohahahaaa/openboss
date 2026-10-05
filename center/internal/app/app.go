@@ -270,7 +270,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 
 	// 2. Pick a free port on the configured bind host, written to the handshake
 	// file so the eye and the Vite proxy can find the server. An empty
-	// BindHost keeps the loopback-only default.
+	// BindHost binds every interface (LAN + reverse proxy reachable).
 	listenPort, err := port.Allocate(cfg.BindHost, cfg.Port)
 	if err != nil {
 		return fmt.Errorf("allocate port: %w", err)
