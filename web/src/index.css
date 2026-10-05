@@ -940,6 +940,16 @@
 .wg-center-hero-upgrade {
     align-self: center;
 }
+/* Inline error right of the check/upgrade buttons (stall, offline, …). */
+.wg-center-hero-error {
+    align-self: center;
+    max-width: 360px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--destructive);
+}
 .wg-upgrade-msg {
     margin-top: 10px;
     font-size: 12px;

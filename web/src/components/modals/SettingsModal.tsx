@@ -389,6 +389,7 @@ function CenterPanel({
     const [upgradeConfirm, setUpgradeConfirm] = useState(false);
     const [upgrading, setUpgrading] = useState(false);
     const [upgradeMsg, setUpgradeMsg] = useState('');
+    const [upgradeError, setUpgradeError] = useState('');
 
     useEffect(() => {
         let cancelled = false;
@@ -402,11 +403,12 @@ function CenterPanel({
 
     const handleCheckUpdate = async () => {
         if (checkBusy || upgrading || updateStatus?.checking) return;
+        setUpgradeError('');
         setCheckBusy(true);
         const snap = await checkUpdate();
         setCheckBusy(false);
         if (!snap) {
-            push({ text: '检查更新失败（网络不可达）', kind: 'error' });
+            setUpgradeError('检查更新失败：网络不可达');
             return;
         }
         if (snap.checking) {
@@ -422,31 +424,41 @@ function CenterPanel({
         if (!target || upgrading) return;
         setUpgrading(true);
         setUpgradeConfirm(false);
+        setUpgradeError('');
         setUpgradeMsg(`正在下载并安装 v${target}，完成后 Center 会自动重启…`);
         const res = await applyUpdateAction();
         if (!res.ok) {
             setUpgrading(false);
-            setUpgradeMsg(`升级失败：${res.message}`);
-            push({ text: `升级失败：${res.message}`, kind: 'error' });
+            setUpgradeMsg('');
+            setUpgradeError(`升级失败：${res.message}`);
             return;
         }
-        // 后端先退出、由守护拉起新进程：接口短暂不可达属正常，轮询到新版本
-        // 号出现再刷新页面（最长约 5 分钟）。
-        for (let i = 0; i < 150; i += 1) {
+        // 后端先退出、由守护拉起新进程：接口短暂不可达属正常。下载慢没关系
+        // （只要在动就不会被掐），轮询到新版本号出现再刷新页面；上限 30 分钟。
+        for (let i = 0; i < 900; i += 1) {
             await new Promise((resolve) => window.setTimeout(resolve, 2000));
             const snap = await refreshUpdate();
             if (snap?.current === target) {
                 window.location.reload();
                 return;
             }
-            if (snap && !snap.upgrading && snap.upgradeError && snap.current !== target) {
+            if (snap && !snap.upgrading && snap.upgradeError) {
                 setUpgrading(false);
-                setUpgradeMsg(`升级失败：${snap.upgradeError}`);
+                setUpgradeMsg('');
+                setUpgradeError(`升级失败：${snap.upgradeError}`);
+                return;
+            }
+            if (snap && !snap.upgrading && !snap.upgradeError && i > 15) {
+                // 后端没在升级也没报错，版本还没变——重试即可。
+                setUpgrading(false);
+                setUpgradeMsg('');
+                setUpgradeError('升级未执行，请重试');
                 return;
             }
         }
         setUpgrading(false);
-        setUpgradeMsg('升级超时：请稍后重试，或在终端运行 openboss upgrade');
+        setUpgradeMsg('');
+        setUpgradeError('升级等待超时：请稍后重试，或在终端运行 openboss upgrade');
     };
 
     const handleToggleMonitor = async () => {
@@ -490,6 +502,12 @@ function CenterPanel({
                             升级
                         </Button>
                     </>
+                )}
+                {/* 升级/检查失败时，在按钮右侧直接给出报错。 */}
+                {upgradeError && (
+                    <span className="wg-center-hero-error" title={upgradeError}>
+                        {upgradeError}
+                    </span>
                 )}
             </div>
             {upgradeMsg && (

@@ -4,12 +4,17 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestCompare(t *testing.T) {
@@ -202,5 +207,61 @@ func TestAssetNameMatchesPlatform(t *testing.T) {
 		if asset != "openboss-windows-amd64.zip" {
 			t.Fatalf("windows asset = %q", asset)
 		}
+	}
+}
+
+// TestDownloadSucceedsWhileProgressing 断言"慢但在动"的下载不会被掐断：
+// 服务端每 80ms 发一块，无进展窗口 250ms，下载必须完整成功。
+func TestDownloadSucceedsWhileProgressing(t *testing.T) {
+	defer func(old time.Duration) { downloadStallTimeout = old }(downloadStallTimeout)
+	downloadStallTimeout = 250 * time.Millisecond
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		flusher, _ := w.(http.Flusher)
+		for i := 0; i < 6; i++ {
+			if _, err := w.Write([]byte("chunk")); err != nil {
+				return
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+			time.Sleep(80 * time.Millisecond)
+		}
+	}))
+	defer srv.Close()
+
+	dest := filepath.Join(t.TempDir(), "asset.bin")
+	if err := download(context.Background(), srv.URL, dest); err != nil {
+		t.Fatalf("download with steady progress failed: %v", err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatalf("read dest: %v", err)
+	}
+	if len(got) != 30 {
+		t.Fatalf("downloaded %d bytes, want 30", len(got))
+	}
+}
+
+// TestDownloadAbortsOnStall 断言毫无进展会被看门狗掐断，且错误信息可读。
+func TestDownloadAbortsOnStall(t *testing.T) {
+	defer func(old time.Duration) { downloadStallTimeout = old }(downloadStallTimeout)
+	downloadStallTimeout = 200 * time.Millisecond
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		<-r.Context().Done() // 挂住：之后不再发任何字节
+	}))
+	defer srv.Close()
+
+	err := download(context.Background(), srv.URL, filepath.Join(t.TempDir(), "asset.bin"))
+	if err == nil {
+		t.Fatalf("download should abort when no progress arrives")
+	}
+	if !strings.Contains(err.Error(), "没有收到任何数据") {
+		t.Fatalf("error should mention the stall: %v", err)
 	}
 }

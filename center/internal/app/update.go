@@ -15,9 +15,6 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/selfupdate"
 )
 
-// upgradeTimeout 是一次升级从检查到替换完成的上限。
-const upgradeTimeout = 10 * time.Minute
-
 // startUpdateChecker 启动版本检查：延迟几秒首次检查，之后周期刷新；结果
 // 供 /api/update 和设置页使用。检查失败只留在状态里，不影响 Center 运行。
 func startUpdateChecker(ctx context.Context) *selfupdate.Checker {
@@ -38,8 +35,9 @@ func startUpgrade(updater *selfupdate.Checker, beforeRestart func(), logf func(s
 		// 用户敲的可能是 ~/.local/bin 下的符号链接：替换链接本身是错的。
 		exe = resolveExePath(exe)
 		eyeDir := filepath.Join(filepath.Dir(exe), "EYE")
-		ctx, cancel := context.WithTimeout(context.Background(), upgradeTimeout)
-		defer cancel()
+		// 不设总时长：下载只要有进展就不掐断，停滞由 selfupdate 的无进展
+		// 看门狗（3 分钟无数据）负责。
+		ctx := context.Background()
 		_, updated, err := selfupdate.Upgrade(ctx, Version, exe, eyeDir)
 		if err != nil {
 			updater.EndUpgrade(err)
@@ -69,9 +67,8 @@ func runUpgrade() error {
 	eyeDir := filepath.Join(filepath.Dir(exe), "EYE")
 
 	fmt.Printf("boss upgrade: current version %s\n", Version)
-	ctx, cancel := context.WithTimeout(context.Background(), upgradeTimeout)
-	defer cancel()
-	latest, updated, err := selfupdate.Upgrade(ctx, Version, exe, eyeDir)
+	// 不设总时长：下载只要在进展就不掐（见 selfupdate 的无进展看门狗）。
+	latest, updated, err := selfupdate.Upgrade(context.Background(), Version, exe, eyeDir)
 	if err != nil {
 		return err
 	}

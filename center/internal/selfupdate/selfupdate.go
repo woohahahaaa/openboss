@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -341,6 +342,8 @@ func fetch(ctx context.Context, url string) ([]byte, error) {
 }
 
 func download(ctx context.Context, url, dest string) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cacheBust(url), nil)
 	if err != nil {
 		return err
@@ -359,10 +362,73 @@ func download(ctx context.Context, url, dest string) error {
 		return err
 	}
 	defer f.Close()
-	if _, err := io.Copy(f, io.LimitReader(resp.Body, maxDownloadBytes)); err != nil {
+
+	// 无进展看门狗：只要还在收字节就允许一直下（慢网络不掐）；连续
+	// downloadStallTimeout 一个字节都没到（连接假死/半开）才取消请求。
+	var lastProgress atomic.Int64
+	lastProgress.Store(time.Now().UnixNano())
+	var stalled atomic.Bool
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
+	go watchStall(ctx, cancel, &lastProgress, &stalled, stopWatch)
+
+	written, err := io.Copy(f, io.LimitReader(progressReader{r: resp.Body, last: &lastProgress}, maxDownloadBytes+1))
+	if err != nil {
+		if stalled.Load() {
+			return fmt.Errorf("selfupdate: 下载中断：连续 %s 没有收到任何数据（网络假死或已断开）", downloadStallTimeout)
+		}
 		return err
 	}
+	if written > maxDownloadBytes {
+		return fmt.Errorf("selfupdate: download exceeds %d bytes", int64(maxDownloadBytes))
+	}
 	return f.Sync()
+}
+
+// downloadStallTimeout 是"毫无进展"的判定窗口；变量而非常量，方便测试
+// 缩短。生产环境 3 分钟没有任何字节到达才中断。
+var downloadStallTimeout = 3 * time.Minute
+
+// watchStall 周期性检查最近一次收到字节的时间，超过 downloadStallTimeout
+// 就取消下载并把 stalled 置位（供 download 生成可读的错误）。
+func watchStall(ctx context.Context, cancel context.CancelFunc, last *atomic.Int64, stalled *atomic.Bool, stop <-chan struct{}) {
+	interval := downloadStallTimeout / 3
+	if interval > 10*time.Second {
+		interval = 10 * time.Second
+	}
+	if interval < 50*time.Millisecond {
+		interval = 50 * time.Millisecond
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-stop:
+			return
+		case <-t.C:
+			if time.Since(time.Unix(0, last.Load())) > downloadStallTimeout {
+				stalled.Store(true)
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+// progressReader 在每次读到数据后刷新"最近进展"时间戳。
+type progressReader struct {
+	r    io.Reader
+	last *atomic.Int64
+}
+
+func (p progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 {
+		p.last.Store(time.Now().UnixNano())
+	}
+	return n, err
 }
 
 func cacheBust(url string) string {
