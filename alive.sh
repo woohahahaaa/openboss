@@ -17,6 +17,12 @@
 # Every run stops the previous stack first, so prod<->dev switching is just
 # re-running this script; the entry URL (http://<host>:<port>/) never moves.
 #
+# One install location for every mode: the built binary is written to
+# ~/.openboss/app/openboss with EYE/ synced next to it — the same path
+# install.sh (curl) and the in-app 一键升级 use. So alive.sh / curl install /
+# auto-upgrade overwrite each other in place, and running alive.sh after an
+# upgrade swaps the installed version back to this local build.
+#
 # If the autostart service is installed (`boss service install`), every run
 # pauses it first so the local stack owns the port; the unit file stays and the
 # service returns at next login (restore now: `boss service start`).
@@ -27,7 +33,9 @@ ROOT_DIR=$(cd "$(dirname "$0")" && pwd)
 . "$ROOT_DIR/scripts/port.sh"
 
 STATE_DIR="$HOME/.openboss"
-BIN="$ROOT_DIR/bin/boss"
+# Shared install location (same as install.sh / self-update).
+APP_DIR="${OPENBOSS_HOME:-$STATE_DIR}/app"
+BIN="$APP_DIR/openboss"
 WEB_DIR="$ROOT_DIR/web"
 EMBED_DIR="$ROOT_DIR/center/internal/app/webui/dist"
 LOG_FILE="$STATE_DIR/log/center.log"
@@ -187,24 +195,27 @@ sync_embed() {
   cp -R "$WEB_DIR/dist" "$EMBED_DIR"
 }
 
-# build_boss — go build; embed the prod dist when we have one, else build the
-# pwa_dev variant so `alive.sh dev` also works before any prod build exists.
+# build_boss — go build into the shared install location (~/.openboss/app),
+# the same path install.sh and the in-app upgrade use; EYE/ is synced next to
+# the binary with the same pruning rules as the released packages. The
+# write-to-.new + mv dance also sidesteps Go's refusal to overwrite the fat
+# Mach-O a self-upgrade may have left there.
 build_boss() {
   if [ ! -d "$EMBED_DIR" ] && [ -d "$WEB_DIR/dist" ]; then
     rm -rf "$EMBED_DIR"
     cp -R "$WEB_DIR/dist" "$EMBED_DIR"
   fi
-  msg "building boss…"
-  # 先写 .new 再 mv 原子替换：自升级留下的 bin/boss 是 lipo 出来的 fat
-  # Mach-O，go build 的覆盖保护不认这种产物，直接 -o 会被拒绝
-  # （"already exists and is not an object file"）。mv 覆盖始终可行，
-  # 正在跑的进程保留旧 inode。
+  msg "building boss -> $BIN"
+  mkdir -p "$APP_DIR"
   if [ -d "$EMBED_DIR" ]; then
     (cd "$ROOT_DIR/center" && go build -o "$BIN.new" .)
   else
     (cd "$ROOT_DIR/center" && go build -tags pwa_dev -o "$BIN.new" .)
   fi
   mv -f "$BIN.new" "$BIN"
+  # 插件源在可执行文件旁边（<exeDir>/EYE），与发行包同一套裁剪规则。
+  rsync -a --delete --exclude 'node_modules' --exclude 'src' --exclude '_*' \
+    "$ROOT_DIR/EYE/" "$APP_DIR/EYE/"
 }
 
 # run_web dev — run the Vite dev server in the foreground. Deliberately no
@@ -320,6 +331,11 @@ do_dev() {
 
 do_status() {
   msg "mode: $(cat "$MODE_FILE" 2>/dev/null || echo unknown)"
+  if [ -x "$BIN" ]; then
+    msg "binary: $BIN ($("$BIN" version 2>/dev/null || echo '?'))"
+  else
+    msg "binary: $BIN (missing — run ./alive.sh to build)"
+  fi
   msg "center :$API_PORT listeners: $(lsof -tnPiTCP:"$API_PORT" -sTCP:LISTEN 2>/dev/null | tr '\n' ' ')"
   msg "vite   :$VITE_PORT listeners: $(lsof -tnPiTCP:"$VITE_PORT" -sTCP:LISTEN 2>/dev/null | tr '\n' ' ')"
   if center_ok; then
