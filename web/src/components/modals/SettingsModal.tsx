@@ -546,7 +546,7 @@ function CenterPanel({
                 {updateStatus?.available && !upgrading && (
                     <>
                         <span className="wg-center-hero-latest">
-                            新版本 v{updateStatus.latest}
+                            检测到新版本 v{updateStatus.latest}
                         </span>
                         <Button
                             size="sm"

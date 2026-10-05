@@ -23,7 +23,7 @@ interface AgentSidebarProps {
      *  on click otherwise sits on a stale "no content" snapshot). */
     onMdChecked?: (agent: string) => void;
     /** True when the version check found a newer release; renders the small
-     *  "检测可更新" tag on the settings entry. */
+     *  "检测到新版本" note on the settings entry. */
     updateAvailable?: boolean;
 }
 
@@ -233,7 +233,7 @@ export function AgentSidebar({
                 <div className="wg-sidebar-link" onClick={onOpenSettings}>
                     <SettingsIcon size={15} strokeWidth={2} />
                     系统设置
-                    {updateAvailable && <span className="wg-update-tag">检测可更新</span>}
+                    {updateAvailable && <span className="wg-update-tag">检测到新版本</span>}
                 </div>
             </div>
 
