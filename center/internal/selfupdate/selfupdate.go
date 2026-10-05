@@ -40,7 +40,10 @@ const (
 	maxManifestBytes = 1 << 20
 )
 
-var httpClient = &http.Client{Timeout: 60 * time.Second}
+// httpClient 不设全局 Timeout：资产可能有几十 MB，慢网络下 60s 根本下不完
+// （实机验证时踩到过）。超时统一由各请求的 context 控制——清单文件 60s，
+// 升级整体 10 分钟。
+var httpClient = &http.Client{}
 
 // AssetName 返回当前平台对应的发布资产名；不支持自动升级的平台返回 false。
 func AssetName() (string, bool) {
@@ -318,6 +321,9 @@ func (c *Checker) EndUpgrade(err error) {
 // --- 下载 / 校验 / 解压 / 替换 ------------------------------------------------
 
 func fetch(ctx context.Context, url string) ([]byte, error) {
+	// 小型清单文件（version.txt / SHA256SUMS）：60s 足够，避免卡死。
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cacheBust(url), nil)
 	if err != nil {
 		return nil, err
