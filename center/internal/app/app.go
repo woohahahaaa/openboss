@@ -109,7 +109,7 @@ import (
 )
 
 // Version is the WOGO Center version, reported by `wogo version` and the menu.
-const Version = "0.35.0"
+const Version = "0.36.0"
 
 // eyeHookEnvelope is the decoded lifecycle-hook POST: the unified
 // EYE → Center envelope (20260904-0920-communication-update-unified-message-format
@@ -185,8 +185,8 @@ func bindHookSource(binder hookSourceBinder, sessionID, agent, directory string,
 
 // Run is the top-level entry point. It dispatches on the leading positional
 // subcommand: `serve` runs the background service, `up` ensures (and
-// supervises) a running service, `service` manages login autostart, and
-// `version` prints the version.
+// supervises) a running service, `service` manages login autostart,
+// `upgrade` installs the latest release, and `version` prints the version.
 func Run(args []string) error {
 	subcommand := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -216,11 +216,13 @@ func Run(args []string) error {
 		return runUp(*dev, supervise, logf)
 	case "service":
 		return runService(fs.Args())
+	case "upgrade":
+		return runUpgrade()
 	case "version":
 		fmt.Println(Version)
 		return nil
 	default:
-		return fmt.Errorf("boss: unknown command %q (expected: serve | up | service | version)", subcommand)
+		return fmt.Errorf("boss: unknown command %q (expected: serve | up | service | upgrade | version)", subcommand)
 	}
 }
 
@@ -429,6 +431,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	// 版本检查：启动几秒后首次检查，之后每 6 小时刷新一次；设置页的
+	// "检测可更新"标签和升级动作都读这里的状态。
+	updater := startUpdateChecker(ctx)
 
 	// Periodic sheet mirror: keeps the persisted forest fresh enough that a
 	// crash (which skips the restart-handler save) loses at most one window.
@@ -2033,6 +2039,37 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		os.Exit(0)
 	})
 
+	// 5l1. Update: version check + one-click upgrade (settings page).
+	ws.RegisterHandler("/api/update", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(updater.Status())
+	})
+	ws.RegisterHandler("/api/update/apply", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if !updater.BeginUpgrade() {
+			writeJSONError(w, http.StatusConflict, "已有升级正在进行")
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"message":"升级中..."}`))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		startUpgrade(updater, func() {
+			// 升级重启不丢当前监控：先把 sheet 镜像落盘。
+			if err := sh.Save(sheetPath); err != nil {
+				logf("save sheet before upgrade restart: %v", err)
+			}
+		}, logf)
+	})
+
 	// 5m. Notification history: GET returns the rolling list, POST appends one.
 	// Stored server-side in ~/.wogo/notifications.json so every browser that
 	// opens the UI sees the same history.
@@ -2542,6 +2579,15 @@ func errPump(ctx context.Context, ch <-chan string) {
 // unexpectedly large bundle cannot exhaust center's memory.
 const maxPluginBytes = 5 << 20 // 5 MB
 
+// resolveExePath 把可执行文件路径跟进到真实文件；解析失败（路径不存在等）
+// 时原样返回，让上层按原有逻辑报错。
+func resolveExePath(exePath string) string {
+	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
+		return resolved
+	}
+	return exePath
+}
+
 // gatherInstallInputs assembles installer.DetectInput from the current process
 // state, mirroring cmd/install-eye's gatherInputs so the eye bundle is
 // located the same way (OPENBOSS_EYE_DIR override, exe dir, working dir).
@@ -2550,6 +2596,10 @@ func gatherInstallInputs() (installer.DetectInput, error) {
 	if err != nil {
 		return installer.DetectInput{}, fmt.Errorf("locate self: %w", err)
 	}
+	// 通过符号链接启动时（如 ~/.local/bin/openboss → 真实安装目录），
+	// os.Executable 给的是链接路径；跟进真实文件，EYE 才能按
+	// <exe目录>/EYE 找到插件源。
+	exePath = resolveExePath(exePath)
 	exeDir, err := filepath.Abs(filepath.Dir(exePath))
 	if err != nil {
 		return installer.DetectInput{}, fmt.Errorf("resolve exe dir: %w", err)

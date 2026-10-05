@@ -8,12 +8,12 @@ import (
 
 // Constant：直接填值，作为数据源连到下游节点的外接输入口（每次执行前先求值，
 // 不挂在主链上）。
-//   - @config value=：值文本
 //   - @config valueType=auto：值类型：auto 自动识别 / string 文本 / number 数值 / bool 布尔 / json JSON 对象
 //     @options valueType=auto|string|number|bool|json
+//   - @config value=：值文本
 //
 // 输出 JSON：value（值；json 类型为原文，并额外带 values：解析后的对象）
-func Constant(value string, valueType string) map[string]any {
+func Constant(valueType string, value string) map[string]any {
 	switch strings.TrimSpace(valueType) {
 	case "string":
 		return map[string]any{"value": value}

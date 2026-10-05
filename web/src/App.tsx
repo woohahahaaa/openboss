@@ -29,6 +29,7 @@ import {
 } from '@/lib/center';
 import { NotificationsProvider, useNotifications } from '@/lib/notifications';
 import { MonitorProvider } from '@/lib/monitor';
+import { useUpdateStatus } from '@/lib/update';
 import { useIsMobile } from '@/lib/mobile';
 import type { ProcessSummary, AgentInfo, EyeSessionSummary, SheetNode } from '@/lib/types';
 import { hostLabel } from '@/lib/types';
@@ -82,6 +83,8 @@ function AppInner() {
     const nowSecs = freezeAtSecs ?? liveSecs;
     const { selection, select } = useSelection(state);
     const { push, clear: clearNotification, active: systemNotification, history } = useNotifications();
+    // 版本检查结果的轮询：侧边栏"检测可更新"小标和设置页共用后端状态。
+    const { status: updateStatus } = useUpdateStatus(120_000);
     const [modal, setModal] = useState<ModalKind>(null);
     const [eyePanelOpen, setEyePanelOpen] = useState(false);
     const [pendingProcess, setPendingProcess] = useState<ProcessSummary | null>(null);
@@ -325,6 +328,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                     onToggleAgent={handleToggleAgent}
                     onInstalled={() => refresh()}
                     onMdChecked={() => refresh()}
+                    updateAvailable={Boolean(updateStatus?.available)}
                 />
                 )
             }

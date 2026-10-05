@@ -106,6 +106,11 @@ func serviceInstall() error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("service: create systemd user dir: %w", err)
 	}
+	// systemd 的 append: 只创建文件、不创建父目录：父目录不存在时单元会启
+	// 动失败。首次安装在启动前把日志目录备好。
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+		return fmt.Errorf("service: create log dir: %w", err)
+	}
 	if err := os.WriteFile(path, []byte(serviceUnitContents(exe, logPath)), 0o644); err != nil {
 		return fmt.Errorf("service: write unit: %w", err)
 	}
@@ -117,6 +122,10 @@ func serviceInstall() error {
 	if out, err := systemctlUser("enable", serviceLinuxUnitName); err != nil {
 		return fmt.Errorf("service: systemctl enable: %v: %s", err, out)
 	}
+	// 重装时旧服务实例可能还在跑：先让 systemd 停掉它（Restart=always 会在
+	// 我们手动 kill 后立刻把它拉回来，绕开这个竞态），再清手动栈，最后
+	// restart 用新单元拉起。
+	_, _ = systemctlUser("stop", serviceLinuxUnitName)
 	stopLocalBackendForService()
 	if out, err := systemctlUser("restart", serviceLinuxUnitName); err != nil {
 		return fmt.Errorf("service: systemctl restart: %v: %s", err, out)

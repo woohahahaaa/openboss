@@ -1391,3 +1391,41 @@ export async function fetchAgentSoftwareVersion(
         return null;
     }
 }
+
+// --- Self-update (settings page badge + upgrade action) ----------------------
+
+/** GET /api/update — current vs latest release, plus in-flight upgrade state. */
+export interface UpdateStatus {
+    current: string;
+    latest: string;
+    available: boolean;
+    checking: boolean;
+    upgrading: boolean;
+    checkedAtMs: number;
+    /** Version-check failure (offline, mirror hiccup, …). */
+    error: string;
+    /** Upgrade-flow failure (download/checksum/replace). */
+    upgradeError: string;
+}
+
+export async function fetchUpdateStatus(): Promise<UpdateStatus | null> {
+    try {
+        const res = await fetch('/api/update', { cache: 'no-store' });
+        if (!res.ok) return null;
+        return (await res.json()) as UpdateStatus;
+    } catch {
+        return null;
+    }
+}
+
+/** POST /api/update/apply — download, verify and swap in the latest release. */
+export async function applyUpdate(): Promise<{ ok: boolean; message: string }> {
+    try {
+        const res = await fetch('/api/update/apply', { method: 'POST' });
+        const body = (await res.json().catch(() => null)) as { message?: string } | null;
+        if (res.ok) return { ok: true, message: body?.message ?? '升级中…' };
+        return { ok: false, message: body?.message ?? '升级请求失败' };
+    } catch {
+        return { ok: false, message: 'Center 不可达' };
+    }
+}

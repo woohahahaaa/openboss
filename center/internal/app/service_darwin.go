@@ -93,6 +93,11 @@ func serviceInstall() error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("service: create LaunchAgents dir: %w", err)
 	}
+	// launchd 只创建日志文件、不创建父目录：父目录不存在时任务会拉到一半
+	// 失败（打不开 StandardOutPath）。首次安装在启动前把目录备好。
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+		return fmt.Errorf("service: create log dir: %w", err)
+	}
 	if err := os.WriteFile(path, []byte(servicePlistContents(exe, logPath)), 0o644); err != nil {
 		return fmt.Errorf("service: write plist: %w", err)
 	}

@@ -11,7 +11,7 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 62;
+export const LAYOUT_VERSION = 63;
 
 // ---------------------------------------------------------------------------
 // 预置节点图 = 当前部署画布的快照（76 节点/79 连线/3 编组/2 容器，layoutV 51）：
@@ -86,6 +86,8 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Session Sheet#29": { "op": "write", "matchFields": "sessionID", "writeFields": "State;EndAt;StateColor", "newValues": "remind_failed;now;#f07900" },
     "Session Sheet#30": { "op": "write", "matchFields": "sessionID", "writeFields": "SessionName", "newValues": "{sessionName}" },
     "Session Sheet#31": { "op": "write", "matchFields": "sessionID", "writeFields": "SessionName;Model;Project", "newValues": "{item.title};{item.model};{item.project}" },
+    // 入口3 容器内的轮询兜底停止（100%）：清进度后落 stopped。
+    "Session Sheet#32": { "matchFields": "sessionID", "newValues": "stopped;now;#f07900", "op": "write", "writeFields": "State;EndAt;StateColor", "createIfMissing": "true" },
     "Constant": { "value": "working;subsession_working;stopped;error;sick;remind_failed;deleted;archived" },
     // 新建会话时写入的字段（取代旧 JSON 节点）：值类型选 json。
     "Constant#1": { "value": "{\"State\":\"working\"}", "valueType": "json" },
@@ -177,6 +179,10 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Send Reminder", x: 1788, y: 877.44 },
     { name: "Send Reminder", x: 268, y: -512.75 },
     { name: "Constant", x: 780, y: 291.9 },
+    // 入口3 容器内的轮询兜底停止链（100% 进度 → 清进度 → 落 stopped）：
+    // 容器内自闭环，不再跨组借用入口1 的停止链（入口1 因此没有任何外部输入）。
+    { name: "Clear Progress", x: 1788, y: 250 },
+    { name: "Session Sheet", x: 2168, y: 250 },
 ];
 
 /** 预置可执行容器（foreach）：像编组一样的盒子，成员在内部逐条执行。 */
@@ -198,7 +204,7 @@ export const DEFAULT_CONTAINERS: Array<{
         title: "Foreach 逐条处理",
         arrayField: "",
         parentGroup: "group-default-2",
-        members: ["Subsession Check", "Condition#15", "Condition#16", "Session Sheet#18", "Session Sheet#25", "Extract", "Condition#8", "Session Sheet#15", "Condition#9", "Condition#14", "Session Sheet#23", "Send Reminder", "Condition#10", "Session Sheet#16", "Condition#11", "Session Sheet#17", "Condition#12", "Send Reminder#1", "Condition#13", "Session Sheet#19", "Session Sheet#22", "循环#1", "Session Sheet#27", "Session Sheet#28", "Condition#17", "Session Sheet#29"],
+        members: ["Subsession Check", "Condition#15", "Condition#16", "Session Sheet#18", "Session Sheet#25", "Extract", "Condition#8", "Session Sheet#15", "Condition#9", "Condition#14", "Session Sheet#23", "Send Reminder", "Condition#10", "Session Sheet#16", "Condition#11", "Session Sheet#17", "Condition#12", "Clear Progress#1", "Session Sheet#32", "Send Reminder#1", "Condition#13", "Session Sheet#19", "Session Sheet#22", "循环#1", "Session Sheet#27", "Session Sheet#28", "Condition#17", "Session Sheet#29"],
         x: 780, y: 111.5,
     },
     {
@@ -298,12 +304,14 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: "Condition#11", to: "Session Sheet#17", param: "data", sourceHandle: "out:maxReached" },
     { from: "Condition#12", to: "Send Reminder#1", param: "data", sourceHandle: "out:estimateDue" },
     { from: "Condition#12", to: "Send Reminder#1", param: "data", sourceHandle: "out:intervalDue" },
-    { from: "Condition#12", to: "Clear Progress", param: "data", sourceHandle: "out:progressFull" },
+    { from: "Condition#12", to: "Clear Progress#1", param: "data", sourceHandle: "out:progressFull" },
+    { from: "Clear Progress#1", to: "Session Sheet#32", param: "data" },
     { from: "Condition#12", to: "Session Sheet#19", param: "data", sourceHandle: "out:remindUnset" },
     { from: "Send Reminder#1", to: "Condition#13", param: "data" },
     { from: "Condition#13", to: "Session Sheet#19", param: "data", sourceHandle: "out:success" },
-    // 停止链（boss stop / 100% / 0 秒共用）：清进度 → 落 stopped；
+    // 入口1 的停止链（boss stop / boss_progress 100% 或 0 秒）：清进度 → 落 stopped；
     // 有活跃子会话时的 subsession_working 提升由入口3 每轮轮询统一裁决。
+    // 入口3 轮询兜底（表里残留 100%）在容器内自闭环：Condition#12 → Clear Progress#1 → Session Sheet#32。
     { from: "Condition", to: "Clear Progress", param: "data", sourceHandle: "out:bossStop" },
     { from: "Clear Progress", to: "Session Sheet#20", param: "data" },
     { from: "Session Sheet#21", to: "循环#0", param: "data" },

@@ -305,6 +305,17 @@
 .wg-sidebar-link:hover {
     background: var(--sidebar-accent);
 }
+/* "检测可更新" pill on the settings entry — right-aligned, attention-red. */
+.wg-update-tag {
+    margin-left: auto;
+    padding: 3px 7px;
+    border-radius: 999px;
+    font-size: 10px;
+    line-height: 1;
+    white-space: nowrap;
+    color: #fff;
+    background: var(--destructive);
+}
 .wg-sidebar-version {
     color: var(--muted-foreground);
     font-size: 12px;
@@ -916,6 +927,25 @@
 .wg-center-hero-ver {
     font-size: 12px;
     color: var(--muted-foreground);
+}
+/* Upgrade affordance: "新版本 vX" + 升级 button, shown only when a check
+   found a newer release. align-self keeps them centered on the hero's
+   baseline row. */
+.wg-center-hero-latest {
+    align-self: center;
+    font-size: 12px;
+    color: var(--destructive);
+}
+.wg-center-hero-upgrade {
+    align-self: center;
+}
+.wg-upgrade-msg {
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--muted-foreground);
+}
+.wg-upgrade-msg-error {
+    color: var(--destructive);
 }
 .wg-center-group {
     display: flex;

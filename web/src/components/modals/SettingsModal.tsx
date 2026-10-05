@@ -25,6 +25,7 @@ import { PluginTestPanel } from '@/components/modals/PluginTestPanel';
 import { listAgents } from '@/lib/center';
 import { fetchAgentCatalog, type AgentCatalogEntry } from '@/lib/api';
 import { openExternalPage } from '@/lib/externalPage';
+import { useUpdateStatus } from '@/lib/update';
 
 type Tab = 'center' | 'config' | 'prompt' | 'pairing' | 'pluginTest';
 
@@ -381,6 +382,12 @@ function CenterPanel({
     const [centerVersion, setCenterVersion] = useState<string | null>(null);
     const { enabled: monitorEnabled, busy: monitorBusy, setEnabled: setMonitorEnabledState } = useMonitor();
     const { push } = useNotifications();
+    // 版本检查 + 升级：面板打开期间 15s 刷一次，点升级后轮询等待新版本起来。
+    const { status: updateStatus, refresh: refreshUpdate, apply: applyUpdateAction } =
+        useUpdateStatus(15_000);
+    const [upgradeConfirm, setUpgradeConfirm] = useState(false);
+    const [upgrading, setUpgrading] = useState(false);
+    const [upgradeMsg, setUpgradeMsg] = useState('');
 
     useEffect(() => {
         let cancelled = false;
@@ -391,6 +398,38 @@ function CenterPanel({
             cancelled = true;
         };
     }, []);
+
+    const startUpgrade = async () => {
+        const target = updateStatus?.latest;
+        if (!target || upgrading) return;
+        setUpgrading(true);
+        setUpgradeConfirm(false);
+        setUpgradeMsg(`正在下载并安装 v${target}，完成后 Center 会自动重启…`);
+        const res = await applyUpdateAction();
+        if (!res.ok) {
+            setUpgrading(false);
+            setUpgradeMsg(`升级失败：${res.message}`);
+            push({ text: `升级失败：${res.message}`, kind: 'error' });
+            return;
+        }
+        // 后端先退出、由守护拉起新进程：接口短暂不可达属正常，轮询到新版本
+        // 号出现再刷新页面（最长约 5 分钟）。
+        for (let i = 0; i < 150; i += 1) {
+            await new Promise((resolve) => window.setTimeout(resolve, 2000));
+            const snap = await refreshUpdate();
+            if (snap?.current === target) {
+                window.location.reload();
+                return;
+            }
+            if (snap && !snap.upgrading && snap.upgradeError && snap.current !== target) {
+                setUpgrading(false);
+                setUpgradeMsg(`升级失败：${snap.upgradeError}`);
+                return;
+            }
+        }
+        setUpgrading(false);
+        setUpgradeMsg('升级超时：请稍后重试，或在终端运行 openboss upgrade');
+    };
 
     const handleToggleMonitor = async () => {
         if (monitorEnabled === null || monitorBusy) return;
@@ -410,7 +449,27 @@ function CenterPanel({
             <div className="wg-center-hero">
                 <span className="wg-center-hero-name">OpenBoss Center</span>
                 <span className="wg-center-hero-ver">{`v${centerVersion ?? '0.2.0'}`}</span>
+                {updateStatus?.available && !upgrading && (
+                    <>
+                        <span className="wg-center-hero-latest">
+                            新版本 v{updateStatus.latest}
+                        </span>
+                        <Button
+                            size="sm"
+                            variant="primary"
+                            className="wg-center-hero-upgrade"
+                            onClick={() => setUpgradeConfirm(true)}
+                        >
+                            升级
+                        </Button>
+                    </>
+                )}
             </div>
+            {upgradeMsg && (
+                <div className={`wg-upgrade-msg ${upgrading ? '' : 'wg-upgrade-msg-error'}`}>
+                    {upgradeMsg}
+                </div>
+            )}
             <div className="wg-center-group">
                 <div className="wg-section-title">工具</div>
                 <div className="wg-center-row">
@@ -515,6 +574,32 @@ function CenterPanel({
                     </Button>
                 </div>
             </div>
+            {upgradeConfirm && (
+                <div className="wg-ig-confirm-overlay" onClick={() => setUpgradeConfirm(false)}>
+                    <div className="wg-ig-confirm" onClick={(e) => e.stopPropagation()}>
+                        <div className="wg-ig-confirm-title">升级 OpenBoss</div>
+                        <div className="wg-ig-confirm-msg">
+                            {`将从 v${centerVersion ?? ''} 升级到 v${updateStatus?.latest ?? ''}：下载并替换程序文件后 Center 会自动重启，大约十几秒不可用，完成后页面自动刷新。`}
+                        </div>
+                        <div className="wg-ig-confirm-actions">
+                            <Button
+                                size="sm"
+                                variant="default"
+                                onClick={() => setUpgradeConfirm(false)}
+                            >
+                                取消
+                            </Button>
+                            <Button
+                                size="sm"
+                                variant="primary"
+                                onClick={() => void startUpgrade()}
+                            >
+                                立即升级
+                            </Button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

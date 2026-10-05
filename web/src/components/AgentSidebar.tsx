@@ -22,6 +22,9 @@ interface AgentSidebarProps {
      *  parent can refresh /api/state once the ack lands (the modal opened
      *  on click otherwise sits on a stale "no content" snapshot). */
     onMdChecked?: (agent: string) => void;
+    /** True when the version check found a newer release; renders the small
+     *  "检测可更新" tag on the settings entry. */
+    updateAvailable?: boolean;
 }
 
 /** One-line session census for an agent's process row: total / working / sick. */
@@ -51,6 +54,7 @@ export function AgentSidebar({
     onToggleAgent,
     onInstalled,
     onMdChecked,
+    updateAvailable,
 }: AgentSidebarProps) {
     const [open, setOpen] = useState<string | null>(expandedAgent);
     // Name of the agent whose plugin settings modal is open (null = closed).
@@ -229,6 +233,7 @@ export function AgentSidebar({
                 <div className="wg-sidebar-link" onClick={onOpenSettings}>
                     <SettingsIcon size={15} strokeWidth={2} />
                     系统设置
+                    {updateAvailable && <span className="wg-update-tag">检测可更新</span>}
                 </div>
             </div>
 

@@ -20,14 +20,14 @@ func TestConstantValueTypes(t *testing.T) {
 		{"显式 bool", "false", "bool", false},
 	}
 	for _, c := range cases {
-		out := Constant(c.value, c.valueType)
+		out := Constant(c.valueType, c.value)
 		if out["value"] != c.want {
 			t.Errorf("%s: value = %#v, want %#v", c.name, out["value"], c.want)
 		}
 	}
 
 	// json：value 保留原文，values 是解析后的对象；坏 JSON 只有 value。
-	out := Constant(`{"State":"working","QuietSeconds":"120"}`, "json")
+	out := Constant("json", `{"State":"working","QuietSeconds":"120"}`)
 	if out["value"] != `{"State":"working","QuietSeconds":"120"}` {
 		t.Errorf("json value = %#v", out["value"])
 	}
@@ -35,12 +35,12 @@ func TestConstantValueTypes(t *testing.T) {
 	if !ok || m["State"] != "working" || m["QuietSeconds"] != "120" {
 		t.Errorf("json values = %#v", out["values"])
 	}
-	if _, ok := Constant("not json", "json")["values"]; ok {
+	if _, ok := Constant("json", "not json")["values"]; ok {
 		t.Error("坏 JSON 不应有 values")
 	}
 
 	// 旧画布兼容：Constant 不带 valueType 时与旧的 parseConst 行为一致。
-	if Constant(`"x"`, "")["value"] != "x" {
+	if Constant("", `"x"`)["value"] != "x" {
 		t.Error("无 valueType 时应回退 auto")
 	}
 }

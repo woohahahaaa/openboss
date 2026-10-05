@@ -6,7 +6,9 @@ OpenBoss 是一个本地常驻的 AI 编程助手监控台：用 EYE 插件接�
 
 ### macOS
 
-在终端运行：
+先打开「终端」（Terminal）：按 `Command + 空格` 打开聚焦搜索（Spotlight），输入「终端」或「Terminal」，回车即可；也可以打开「访达」→「应用程序」→「实用工具」→「终端」。
+
+然后把下面这行复制进终端窗口，回车：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/woohahahaaa/openboss-releases/main/install.sh | sh
@@ -14,7 +16,9 @@ curl -fsSL https://raw.githubusercontent.com/woohahahaaa/openboss-releases/main/
 
 ### Windows
 
-在 PowerShell 运行：
+先打开 PowerShell：点「开始」按钮（或按键盘上的 Win 键），直接输入 `PowerShell`，在搜索结果里点「Windows PowerShell」；Windows 11 也可以搜「终端」（Terminal）。不需要管理员身份。
+
+然后把下面这行复制进窗口，回车：
 
 ```powershell
 irm https://raw.githubusercontent.com/woohahahaaa/openboss-releases/main/install.ps1 | iex
@@ -33,5 +37,5 @@ irm https://raw.githubusercontent.com/woohahahaaa/openboss-releases/main/install
 - **手动管理**：
   - `openboss service status | start | stop` — 查看、启动、暂停自启服务；`stop` 只是暂停，下次登录会自动恢复。
   - `openboss serve` — 前台运行；`openboss up` — 确保后端在跑（幂等）。
-- **升级**：重新跑一遍安装命令（或重新下载覆盖）即可，服务会重启到新版本。
+- **升级**：检测到新版本时，侧边栏「系统设置」会出现「检测可更新」小标，进设置首页点「升级」即可（Center 自动下载并重启到新版本，页面自动刷新）；也可以在终端运行 `openboss upgrade`。
 - **开发**：在源码仓库用 `./alive.sh` 本地重建并运行（默认生产模式；`./alive.sh dev` 切换 Vite 热更新）。运行时会临时暂停已安装的自启服务，下次登录自动恢复。
