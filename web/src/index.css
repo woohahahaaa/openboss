@@ -305,16 +305,14 @@
 .wg-sidebar-link:hover {
     background: var(--sidebar-accent);
 }
-/* "检测可更新" pill on the settings entry — right-aligned, attention-red. */
+/* "检测可更新" note on the settings entry — right-aligned green text
+   (no pill, no red). */
 .wg-update-tag {
     margin-left: auto;
-    padding: 3px 7px;
-    border-radius: 999px;
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1;
     white-space: nowrap;
-    color: #fff;
-    background: var(--destructive);
+    color: var(--success, #22c55e);
 }
 .wg-sidebar-version {
     color: var(--muted-foreground);
@@ -934,7 +932,7 @@
 .wg-center-hero-latest {
     align-self: center;
     font-size: 12px;
-    color: var(--destructive);
+    color: var(--success, #22c55e);
 }
 .wg-center-hero-check,
 .wg-center-hero-upgrade {
