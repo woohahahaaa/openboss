@@ -910,12 +910,10 @@
     color: var(--muted-foreground);
     padding: 7px 0;
 }
-/* Center panel: hero header, then grouped full-width rows. The hero itself
-   is centered as a group (name + version + check/upgrade actions). */
+/* Center panel: hero header, then grouped full-width rows. */
 .wg-center-hero {
     display: flex;
     align-items: baseline;
-    justify-content: center;
     gap: 10px;
     padding-bottom: 12px;
     margin-bottom: 4px;
@@ -943,11 +941,10 @@
     align-self: center;
 }
 /* Inline status directly under the hero row (check results, upgrade notes);
-   centered and auto-dismissed by the component. */
+   left-aligned like the row above and auto-dismissed by the component. */
 .wg-upgrade-msg {
     margin-top: 10px;
     font-size: 12px;
-    text-align: center;
     color: var(--muted-foreground);
 }
 .wg-upgrade-msg-error {
