@@ -23,7 +23,7 @@ func runNode(ctx base.NodeContext) (any, error) {
 		// 触发节点：把事件/周期数据包原样作为数据继续向下流动。
 		return ctx.Packet, nil
 	case "Constant":
-		return Constant(values["value"]), nil
+		return Constant(values["value"], values["valueType"]), nil
 	case "JSON":
 		return JSONNode(values["value"]), nil
 	case "JsonMerge", "Json Merge":

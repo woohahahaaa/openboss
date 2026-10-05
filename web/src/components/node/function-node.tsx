@@ -130,6 +130,7 @@ const INPUT_LABELS: Record<string, string> = {
     remindText: '提醒文案',
     createIfMissing: '无记录则新建',
     createValues: '新建字段',
+    valueType: '值类型',
 };
 
 /** 输入类型 → 中文显示（map[string]any=JSON / string=文本 / int=整数，其余原样）。
@@ -883,7 +884,9 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                     {labelOf(p.name)}
                                 </span>
                                 <div className="min-w-0 flex-1">
-                                    {node.name === 'JSON' && p.name === 'value' ? (
+                                    {(node.name === 'JSON' ||
+                                        (node.name === 'Constant' && (data.values['valueType'] ?? '').trim() === 'json')) &&
+                                    p.name === 'value' ? (
                                         <textarea
                                             rows={3}
                                             value={data.values[p.name] ?? p.defaultText ?? ''}

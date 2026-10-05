@@ -12,7 +12,7 @@ import {
     useReactFlow,
 } from '@xyflow/react';
 import type { Connection, Edge, Node, NodeChange } from '@xyflow/react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { ChevronLeft, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
@@ -52,6 +52,32 @@ const DEFAULT_SHEET_FILTER = 'sessionID;agent;host';
 // 端口卡片（groupBoundary）实测高度约 56px：同一组多个人工端口堆叠时按这个
 // 间距摆放，默认图/新建组里端口卡片不会互相压叠。
 const PORT_STACK_GAP = 68;
+// 长按节点卡片 3 秒 → 把该节点在画布上的实例 ID 复制到剪贴板，
+// debug 时可以直接用实例 ID 指认具体是哪一个节点（同名节点的第几份实例）。
+const LONG_PRESS_COPY_MS = 3000;
+
+/** 实例 ID 归一：函数节点实例 0 的存储 id 不带尾巴，复制时补 #0，
+ *  保证每次复制都是「文件#节点名#实例序号」形式，不会和函数文件 id 混淆。 */
+function normalizeInstanceId(id: string): string {
+    return /^[^#]+#[^#]+$/.test(id) ? `${id}#0` : id;
+}
+
+/** 复制文本：优先 Clipboard API；桌面 WebView 等不可用环境退回 execCommand。 */
+function copyToClipboard(text: string): Promise<void> {
+    if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+        document.execCommand('copy');
+    } finally {
+        document.body.removeChild(ta);
+    }
+    return Promise.resolve();
+}
 const presetSheetValues = (fn: ScannedNode, values: Record<string, string>): Record<string, string> =>
     fn.name === 'Session Sheet' && !(values['matchFields'] ?? '').trim()
         ? { ...values, matchFields: DEFAULT_SHEET_FILTER }
@@ -680,6 +706,9 @@ const edgeSeq = useRef(0);
     const grouped = useMemo(() => {
         const groups = new Map<string, ScannedNode[]>();
         for (const n of scanned) {
+            // 面板隐藏节点（@hidden，如已被 Constant 取代的 JSON）不进添加菜单；
+            // 扫描结果里保留它们，历史画布照常还原与执行。
+            if (n.hidden) continue;
             const list = groups.get(n.filePath) ?? [];
             list.push(n);
             groups.set(n.filePath, list);
@@ -2137,6 +2166,37 @@ const edgeSeq = useRef(0);
 
     const isEmpty = nodes.length === 0;
 
+    // 长按节点卡片 3 秒 → 复制节点 ID（debug 时指认具体节点用）。
+    const [idToast, setIdToast] = useState<string | null>(null);
+    const longPressRef = useRef<{ timer: number; x: number; y: number } | null>(null);
+    const cancelLongPress = useCallback(() => {
+        if (longPressRef.current) {
+            window.clearTimeout(longPressRef.current.timer);
+            longPressRef.current = null;
+        }
+    }, []);
+    const startLongPress = useCallback((e: ReactPointerEvent) => {
+        const el = (e.target as HTMLElement).closest?.('.react-flow__node') as HTMLElement | null;
+        const id = el?.getAttribute('data-id');
+        if (!id) return;
+        cancelLongPress();
+        const show = (msg: string) => {
+            setIdToast(msg);
+            window.setTimeout(() => setIdToast(null), 2000);
+        };
+        longPressRef.current = {
+            x: e.clientX,
+            y: e.clientY,
+            timer: window.setTimeout(() => {
+                longPressRef.current = null;
+                const copied = normalizeInstanceId(id);
+                copyToClipboard(copied)
+                    .then(() => show(`已复制实例 ID：${copied}`))
+                    .catch(() => show('复制失败，请检查剪贴板权限'));
+            }, LONG_PRESS_COPY_MS),
+        };
+    }, [cancelLongPress]);
+
     return (
         <>
             <div
@@ -2149,6 +2209,14 @@ const edgeSeq = useRef(0);
                     if (!onNode && onPane) {
                         setNodes((prev) => prev.map((n) => (n.selected ? { ...n, selected: false } : n)));
                     }
+                    startLongPress(e);
+                }}
+                onPointerUp={cancelLongPress}
+                onPointerLeave={cancelLongPress}
+                onPointerMove={(e) => {
+                    // 长按期间移动超过阈值（视为拖拽）→ 取消复制。
+                    const cur = longPressRef.current;
+                    if (cur && (Math.abs(e.clientX - cur.x) > 8 || Math.abs(e.clientY - cur.y) > 8)) cancelLongPress();
                 }}
             >
             <ReactFlow
@@ -2214,6 +2282,11 @@ const edgeSeq = useRef(0);
                     </div>
                 )}
             </ReactFlow>
+            {idToast && (
+                <div className="pointer-events-none absolute left-1/2 top-4 z-30 max-w-[80%] -translate-x-1/2 truncate rounded-md border border-border bg-card px-3 py-1.5 font-mono text-xs shadow-md">
+                    {idToast}
+                </div>
+            )}
             </div>
             {/* 进入编组后左上角的「返回上级」面包屑 */}
             {focusStack.length > 0 && (

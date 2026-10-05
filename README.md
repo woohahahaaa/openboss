@@ -1,0 +1,37 @@
+# OpenBoss
+
+OpenBoss 是一个本地常驻的 AI 编程助手监控台：用 EYE 插件接入各类客户端，实时显示每个会话的进度，卡住时提醒你，必要时还能远程接管。
+
+## 安装
+
+### macOS
+
+在终端运行：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/woohahahaaa/openboss-releases/main/install.sh | sh
+```
+
+### Windows
+
+在 PowerShell 运行：
+
+```powershell
+irm https://raw.githubusercontent.com/woohahahaaa/openboss-releases/main/install.ps1 | iex
+```
+
+安装脚本会下载最新版本、放到固定目录、加进 PATH，并注册登录自启。想手动安装，可从 [Releases](https://github.com/woohahahaaa/openboss-releases/releases) 下载对应平台的压缩包，解压后保持 `openboss`（Windows 为 `openboss.exe`）与 `EYE/` 同目录即可。
+
+装好后浏览器打开 <http://127.0.0.1:18799>。默认端口 18799，实际端口写在 `~/.openboss/port`（Windows 在 `%USERPROFILE%\.openboss\port`），EYE 插件启动时读这个文件。
+
+## 运行机制
+
+安装完成后后端即常驻：登录自动启动，进程挂了自动重拉。
+
+- **登录自启**：macOS 注册 LaunchAgent（`RunAtLoad`），Windows 注册登录任务（任务计划程序）。开机登录后无需手动做任何事，后端自动运行。
+- **崩溃自动重启**：macOS 由 launchd 的 `KeepAlive` 拉起；Windows 由 `openboss up --supervise` 守护循环负责（退出 1 秒后重拉）。日志都在 `~/.openboss/log/center.log`。
+- **手动管理**：
+  - `openboss service status | start | stop` — 查看、启动、暂停自启服务；`stop` 只是暂停，下次登录会自动恢复。
+  - `openboss serve` — 前台运行；`openboss up` — 确保后端在跑（幂等）。
+- **升级**：重新跑一遍安装命令（或重新下载覆盖）即可，服务会重启到新版本。
+- **开发**：在源码仓库用 `./alive.sh` 本地重建并运行（默认生产模式；`./alive.sh dev` 切换 Vite 热更新）。运行时会临时暂停已安装的自启服务，下次登录自动恢复。

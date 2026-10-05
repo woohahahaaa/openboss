@@ -26,6 +26,8 @@ export interface FunctionNode {
     /** 后端扫描器检测到节点源文件里有 debug console 上报调用（AST 级，
      *  base.reportToDebugConsole / reportEyeEvent / debuglog.Append 等）。 */
     reportsDebug?: boolean;
+    /** 面板隐藏节点：扫描保留（历史画布可还原、引擎可执行），添加菜单不展示。 */
+    hidden?: boolean;
 }
 
 export interface ScanResult {

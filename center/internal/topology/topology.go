@@ -61,6 +61,9 @@ type Node struct {
 	// file via AST — never a hand-maintained name list. The card renders the
 	// debug-console bug icon from this flag.
 	ReportsDebug bool `json:"reportsDebug"`
+	// Hidden 标记「面板隐藏」节点：扫描结果里保留（历史画布仍能还原、引擎
+	// 仍能执行），但添加菜单里不展示——用于已被其它节点取代的旧节点。
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // Result is the full scan outcome for one root directory.
@@ -321,7 +324,7 @@ func parseGoFile(repoFile, path string) []Node {
 		if fd.Recv != nil {
 			continue
 		}
-		descLines, annots, outs, displayName := docLines(fd.Doc)
+		descLines, annots, outs, displayName, hidden := docLines(fd.Doc)
 		name := fd.Name.Name
 		if displayName != "" {
 			name = displayName
@@ -334,6 +337,7 @@ func parseGoFile(repoFile, path string) []Node {
 			Description:  strings.Join(descLines, " "),
 			Outs:         outs,
 			ReportsDebug: reportsDebug,
+			Hidden:       hidden,
 		}
 		if fd.Type.Params != nil {
 			for _, fld := range fd.Type.Params.List {
@@ -427,6 +431,8 @@ var (
 	inAnnotRe      = regexp.MustCompile(`^[-*\s]*@in\s+([\p{L}][\p{L}\p{N}_]*)\s*(?:[:：]\s*(.*))?$`)
 	optionsAnnotRe = regexp.MustCompile(`^[-*\s]*@options\s+([\p{L}][\p{L}\p{N}_]*)\s*=\s*(.+)$`)
 	outAnnotRe     = regexp.MustCompile(`^[-*\s]*@out\s+([\p{L}\p{N}_.-]+)\s*(?:[:：]\s*(.*))?$`)
+	// @hidden：面板隐藏（扫描保留、添加菜单不展示）。
+	hiddenAnnotRe = regexp.MustCompile(`^[-*\s]*@hidden\s*$`)
 	// @name 覆盖面板显示名：函数名是代码标识符（不能带空格），节点标题可以。
 	nameAnnotRe = regexp.MustCompile(`^[-*\s]*@name\s+(.+)$`)
 )
@@ -455,19 +461,25 @@ func splitConfigRest(rest string) (def, help string) {
 
 // docLines splits a function doc comment into the prose description lines
 // (directive lines removed), the per-parameter annotation map, the declared
-// "@out" output branches and the "@name" display-name override (empty when
-// absent; the card shows it instead of the raw function identifier).
-func docLines(doc *ast.CommentGroup) ([]string, map[string]paramAnnot, []Out, string) {
+// "@out" output branches, the "@name" display-name override (empty when
+// absent; the card shows it instead of the raw function identifier) and the
+// "@hidden" palette-hide flag.
+func docLines(doc *ast.CommentGroup) ([]string, map[string]paramAnnot, []Out, string, bool) {
 	annots := map[string]paramAnnot{}
 	if doc == nil {
-		return nil, annots, nil, ""
+		return nil, annots, nil, "", false
 	}
 	var desc []string
 	var outs []Out
 	var name string
+	var hidden bool
 	for _, raw := range strings.Split(doc.Text(), "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" {
+			continue
+		}
+		if hiddenAnnotRe.MatchString(line) {
+			hidden = true
 			continue
 		}
 		if m := nameAnnotRe.FindStringSubmatch(line); m != nil {
@@ -505,7 +517,7 @@ func docLines(doc *ast.CommentGroup) ([]string, map[string]paramAnnot, []Out, st
 		}
 		desc = append(desc, line)
 	}
-	return desc, annots, outs, name
+	return desc, annots, outs, name, hidden
 }
 
 // splitEnum splits an "@options" value on "|" and drops empty entries.

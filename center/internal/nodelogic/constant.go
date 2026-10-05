@@ -1,16 +1,40 @@
 package nodelogic
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 )
 
-// Constant：直接填值，引号=字符串，裸数字=数值。
-//   - @config value=：值字面量：20、1.5、"20"（引号=字符串）、true/false，其他原样字符串
+// Constant：直接填值，作为数据源连到下游节点的外接输入口（每次执行前先求值，
+// 不挂在主链上）。
+//   - @config value=：值文本
+//   - @config valueType=auto：值类型：auto 自动识别 / string 文本 / number 数值 / bool 布尔 / json JSON 对象
+//     @options valueType=auto|string|number|bool|json
 //
-// 输出 JSON：value
-func Constant(value string) map[string]any {
-	return map[string]any{"value": parseConst(value)}
+// 输出 JSON：value（值；json 类型为原文，并额外带 values：解析后的对象）
+func Constant(value string, valueType string) map[string]any {
+	switch strings.TrimSpace(valueType) {
+	case "string":
+		return map[string]any{"value": value}
+	case "number":
+		if f, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil {
+			return map[string]any{"value": f}
+		}
+		return map[string]any{"value": strings.TrimSpace(value)}
+	case "bool":
+		return map[string]any{"value": strings.TrimSpace(value) == "true"}
+	case "json":
+		raw := strings.TrimSpace(value)
+		out := map[string]any{"value": raw}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(raw), &m); err == nil {
+			out["values"] = m
+		}
+		return out
+	default: // auto：引号=字符串，裸数字=数值，true/false=布尔，其余原样字符串
+		return map[string]any{"value": parseConst(value)}
+	}
 }
 
 // constQuotes Constant 字符串的引号对：直引号 + 中文全角引号。

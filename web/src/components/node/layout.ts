@@ -11,7 +11,7 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 61;
+export const LAYOUT_VERSION = 62;
 
 // ---------------------------------------------------------------------------
 // 预置节点图 = 当前部署画布的快照（76 节点/79 连线/3 编组/2 容器，layoutV 51）：
@@ -87,6 +87,8 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Session Sheet#30": { "op": "write", "matchFields": "sessionID", "writeFields": "SessionName", "newValues": "{sessionName}" },
     "Session Sheet#31": { "op": "write", "matchFields": "sessionID", "writeFields": "SessionName;Model;Project", "newValues": "{item.title};{item.model};{item.project}" },
     "Constant": { "value": "working;subsession_working;stopped;error;sick;remind_failed;deleted;archived" },
+    // 新建会话时写入的字段（取代旧 JSON 节点）：值类型选 json。
+    "Constant#1": { "value": "{\"State\":\"working\"}", "valueType": "json" },
     "Json Merge": { "field": "State" },
     "Timer": { "periodSeconds": "30" },
     "Timer#1": { "periodSeconds": "1" },
@@ -98,7 +100,6 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Send Reminder": { "remindSource": "supervisor" },
     "Send Reminder#1": { "remindSource": "progress" },
     "Send Reminder#2": { "remindSource": "supervisor" },
-    "JSON": { "value": "{\"State\":\"working\"}" },
 };
 
 /** 预置节点（顺序即 #n）；name#0 无后缀，同名可多次出现（克隆实例）。 */
@@ -175,7 +176,7 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Send Reminder", x: 2168, y: 1252.62 },
     { name: "Send Reminder", x: 1788, y: 877.44 },
     { name: "Send Reminder", x: 268, y: -512.75 },
-    { name: "JSON", x: 780, y: 291.9 },
+    { name: "Constant", x: 780, y: 291.9 },
 ];
 
 /** 预置可执行容器（foreach）：像编组一样的盒子，成员在内部逐条执行。 */
@@ -322,7 +323,7 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: "Session Sheet#24", to: "Boss Progress", param: "data" },
     { from: "Boss Progress", to: "Session Sheet#26", param: "data" },
     // 有效进度：存字段 → 落 working；有活跃子会话时的提升同样交给入口3 轮询。
-    { from: "JSON", to: "Session Sheet#24", param: "createValues" },
+    { from: "Constant#1", to: "Session Sheet#24", param: "createValues" },
     // 入口3 前置子会话检查（每次轮询逐条裁决）：有活跃子 → subsession_working；
     // 已是 sub 且无活跃子 → working；其余情况继续走既有逐条逻辑（该提醒提醒、该改 state 改 state）。
     { from: "Subsession Check", to: "Condition#15", param: "data" },
@@ -350,7 +351,7 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
 /** 预置编组：members 里可用 容器#N 引用容器。 */
 /** 预置编组：members 里可用 容器#N 引用容器。 */
 export const DEFAULT_GROUPS: Array<{ title: string; members: string[]; x?: number; y?: number }> = [
-    { title: "入口 1：EYE 活动", members: ["Eye Event", "Condition", "Boss Quiet", "Boss Progress", "Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "Condition#3", "Session Sheet#2", "Session Sheet#20", "Session Sheet#24", "JSON", "Session Sheet#30", "Clear Progress", "Session Sheet#26"] , x: 20, y: 25.67 },
+    { title: "入口 1：EYE 活动", members: ["Eye Event", "Condition", "Boss Quiet", "Boss Progress", "Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "Condition#3", "Session Sheet#2", "Session Sheet#20", "Session Sheet#24", "Constant#1", "Session Sheet#30", "Clear Progress", "Session Sheet#26"] , x: 20, y: 25.67 },
     { title: "入口 2：Center轮询 EYE", members: ["Timer", "Constant", "Json Merge", "Session Sheet#3", "Query Eye", "容器#1"] , x: 20, y: 272.67 },
     { title: "入口 3：Center轮询 Session Sheet", members: ["Timer#1", "Session Sheet#14", "容器#0"] , x: 20, y: 502.67 },
 ];
