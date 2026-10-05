@@ -910,10 +910,12 @@
     color: var(--muted-foreground);
     padding: 7px 0;
 }
-/* Center panel: hero header, then grouped full-width rows. */
+/* Center panel: hero header, then grouped full-width rows. The hero itself
+   is centered as a group (name + version + check/upgrade actions). */
 .wg-center-hero {
     display: flex;
     align-items: baseline;
+    justify-content: center;
     gap: 10px;
     padding-bottom: 12px;
     margin-bottom: 4px;
@@ -940,19 +942,12 @@
 .wg-center-hero-upgrade {
     align-self: center;
 }
-/* Inline error right of the check/upgrade buttons (stall, offline, …). */
-.wg-center-hero-error {
-    align-self: center;
-    max-width: 360px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 12px;
-    color: var(--destructive);
-}
+/* Inline status directly under the hero row (check results, upgrade notes);
+   centered and auto-dismissed by the component. */
 .wg-upgrade-msg {
     margin-top: 10px;
     font-size: 12px;
+    text-align: center;
     color: var(--muted-foreground);
 }
 .wg-upgrade-msg-error {

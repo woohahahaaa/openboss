@@ -389,7 +389,23 @@ function CenterPanel({
     const [upgradeConfirm, setUpgradeConfirm] = useState(false);
     const [upgrading, setUpgrading] = useState(false);
     const [upgradeMsg, setUpgradeMsg] = useState('');
-    const [upgradeError, setUpgradeError] = useState('');
+    // 检查/升级结果提示：显示在 hero 行下方，8 秒后自动消失。
+    const [notice, setNotice] = useState<{ text: string; kind: 'ok' | 'error' } | null>(null);
+    const noticeTimerRef = useRef<number | null>(null);
+    const showNotice = (text: string, kind: 'ok' | 'error') => {
+        setNotice({ text, kind });
+        if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = window.setTimeout(() => {
+            setNotice(null);
+            noticeTimerRef.current = null;
+        }, 8000);
+    };
+    useEffect(
+        () => () => {
+            if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+        },
+        [],
+    );
 
     useEffect(() => {
         let cancelled = false;
@@ -403,12 +419,11 @@ function CenterPanel({
 
     const handleCheckUpdate = async () => {
         if (checkBusy || upgrading || updateStatus?.checking) return;
-        setUpgradeError('');
         setCheckBusy(true);
         const snap = await checkUpdate();
         setCheckBusy(false);
         if (!snap) {
-            setUpgradeError('检查更新失败：网络不可达');
+            showNotice('检查更新失败：网络不可达', 'error');
             return;
         }
         if (snap.checking) {
@@ -416,7 +431,7 @@ function CenterPanel({
             return;
         }
         if (snap.available) return; // 横幅会出现，用户接着点"升级"
-        push({ text: `已是最新版本 v${snap.current}`, kind: 'success' });
+        showNotice(`已是最新版本 v${snap.current}`, 'ok');
     };
 
     const startUpgrade = async () => {
@@ -424,13 +439,13 @@ function CenterPanel({
         if (!target || upgrading) return;
         setUpgrading(true);
         setUpgradeConfirm(false);
-        setUpgradeError('');
+        setNotice(null);
         setUpgradeMsg(`正在下载并安装 v${target}，完成后 Center 会自动重启…`);
         const res = await applyUpdateAction();
         if (!res.ok) {
             setUpgrading(false);
             setUpgradeMsg('');
-            setUpgradeError(`升级失败：${res.message}`);
+            showNotice(`升级失败：${res.message}`, 'error');
             return;
         }
         // 后端先退出、由守护拉起新进程：接口短暂不可达属正常。下载慢没关系
@@ -445,20 +460,20 @@ function CenterPanel({
             if (snap && !snap.upgrading && snap.upgradeError) {
                 setUpgrading(false);
                 setUpgradeMsg('');
-                setUpgradeError(`升级失败：${snap.upgradeError}`);
+                showNotice(`升级失败：${snap.upgradeError}`, 'error');
                 return;
             }
             if (snap && !snap.upgrading && !snap.upgradeError && i > 15) {
                 // 后端没在升级也没报错，版本还没变——重试即可。
                 setUpgrading(false);
                 setUpgradeMsg('');
-                setUpgradeError('升级未执行，请重试');
+                showNotice('升级未执行，请重试', 'error');
                 return;
             }
         }
         setUpgrading(false);
         setUpgradeMsg('');
-        setUpgradeError('升级等待超时：请稍后重试，或在终端运行 openboss upgrade');
+        showNotice('升级等待超时：请稍后重试，或在终端运行 openboss upgrade', 'error');
     };
 
     const handleToggleMonitor = async () => {
@@ -503,16 +518,13 @@ function CenterPanel({
                         </Button>
                     </>
                 )}
-                {/* 升级/检查失败时，在按钮右侧直接给出报错。 */}
-                {upgradeError && (
-                    <span className="wg-center-hero-error" title={upgradeError}>
-                        {upgradeError}
-                    </span>
-                )}
             </div>
-            {upgradeMsg && (
-                <div className={`wg-upgrade-msg ${upgrading ? '' : 'wg-upgrade-msg-error'}`}>
-                    {upgradeMsg}
+            {upgradeMsg && <div className="wg-upgrade-msg">{upgradeMsg}</div>}
+            {notice && (
+                <div
+                    className={`wg-upgrade-msg ${notice.kind === 'error' ? 'wg-upgrade-msg-error' : ''}`}
+                >
+                    {notice.text}
                 </div>
             )}
             <div className="wg-center-group">
