@@ -19,7 +19,7 @@ center:
 	cd EYE/_compatible && bun run validate.mjs
 	cp EYE/_compatible/compatible.json center/internal/pluginpolicy/compatible.json
 	bun run scripts/bump-center-version.mjs
-	cd center && go build -o ../bin/boss .
+	cd center && go build -o ../bin/boss.new . && mv -f ../bin/boss.new ../bin/boss
 
 shared:
 	@echo "shared types live in center/internal/protocol and the EYE packages"

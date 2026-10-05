@@ -176,11 +176,16 @@ build_boss() {
     cp -R "$WEB_DIR/dist" "$EMBED_DIR"
   fi
   msg "building boss…"
+  # 先写 .new 再 mv 原子替换：自升级留下的 bin/boss 是 lipo 出来的 fat
+  # Mach-O，go build 的覆盖保护不认这种产物，直接 -o 会被拒绝
+  # （"already exists and is not an object file"）。mv 覆盖始终可行，
+  # 正在跑的进程保留旧 inode。
   if [ -d "$EMBED_DIR" ]; then
-    (cd "$ROOT_DIR/center" && go build -o "$BIN" .)
+    (cd "$ROOT_DIR/center" && go build -o "$BIN.new" .)
   else
-    (cd "$ROOT_DIR/center" && go build -tags pwa_dev -o "$BIN" .)
+    (cd "$ROOT_DIR/center" && go build -tags pwa_dev -o "$BIN.new" .)
   fi
+  mv -f "$BIN.new" "$BIN"
 }
 
 # run_web dev — run the Vite dev server in the foreground. Deliberately no
