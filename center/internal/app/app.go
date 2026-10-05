@@ -109,7 +109,7 @@ import (
 )
 
 // Version is the WOGO Center version, reported by `wogo version` and the menu.
-const Version = "0.38.0"
+const Version = "0.39.0"
 
 // eyeHookEnvelope is the decoded lifecycle-hook POST: the unified
 // EYE → Center envelope (20260904-0920-communication-update-unified-message-format
