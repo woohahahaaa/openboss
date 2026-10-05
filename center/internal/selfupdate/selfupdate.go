@@ -251,6 +251,12 @@ func (c *Checker) Run(ctx context.Context) {
 
 func (c *Checker) check(ctx context.Context) {
 	c.mu.Lock()
+	if c.status.Checking {
+		// 已有检查在跑（周期检查与手动"检查更新"撞车时），让调用方直接看
+		// 当前状态，结果稍后由轮询拿到。
+		c.mu.Unlock()
+		return
+	}
 	c.status.Checking = true
 	c.mu.Unlock()
 
@@ -273,6 +279,11 @@ func (c *Checker) check(ctx context.Context) {
 	} else {
 		c.status.Available = false
 	}
+}
+
+// CheckNow 立即执行一次版本检查（设置页"检查更新"按钮用）。
+func (c *Checker) CheckNow(ctx context.Context) {
+	c.check(ctx)
 }
 
 // Status 返回当前状态快照。

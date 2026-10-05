@@ -383,8 +383,9 @@ function CenterPanel({
     const { enabled: monitorEnabled, busy: monitorBusy, setEnabled: setMonitorEnabledState } = useMonitor();
     const { push } = useNotifications();
     // 版本检查 + 升级：面板打开期间 15s 刷一次，点升级后轮询等待新版本起来。
-    const { status: updateStatus, refresh: refreshUpdate, apply: applyUpdateAction } =
+    const { status: updateStatus, refresh: refreshUpdate, check: checkUpdate, apply: applyUpdateAction } =
         useUpdateStatus(15_000);
+    const [checkBusy, setCheckBusy] = useState(false);
     const [upgradeConfirm, setUpgradeConfirm] = useState(false);
     const [upgrading, setUpgrading] = useState(false);
     const [upgradeMsg, setUpgradeMsg] = useState('');
@@ -398,6 +399,23 @@ function CenterPanel({
             cancelled = true;
         };
     }, []);
+
+    const handleCheckUpdate = async () => {
+        if (checkBusy || upgrading || updateStatus?.checking) return;
+        setCheckBusy(true);
+        const snap = await checkUpdate();
+        setCheckBusy(false);
+        if (!snap) {
+            push({ text: '检查更新失败（网络不可达）', kind: 'error' });
+            return;
+        }
+        if (snap.checking) {
+            // 自动检查刚好在跑：结果稍后由轮询带回来。
+            return;
+        }
+        if (snap.available) return; // 横幅会出现，用户接着点"升级"
+        push({ text: `已是最新版本 v${snap.current}`, kind: 'success' });
+    };
 
     const startUpgrade = async () => {
         const target = updateStatus?.latest;
@@ -449,6 +467,15 @@ function CenterPanel({
             <div className="wg-center-hero">
                 <span className="wg-center-hero-name">OpenBoss Center</span>
                 <span className="wg-center-hero-ver">{`v${centerVersion ?? '0.2.0'}`}</span>
+                <Button
+                    size="sm"
+                    variant="default"
+                    className="wg-center-hero-check"
+                    disabled={checkBusy || upgrading || Boolean(updateStatus?.checking)}
+                    onClick={() => void handleCheckUpdate()}
+                >
+                    {checkBusy || updateStatus?.checking ? '检查中…' : '检查更新'}
+                </Button>
                 {updateStatus?.available && !upgrading && (
                     <>
                         <span className="wg-center-hero-latest">

@@ -2048,6 +2048,17 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(updater.Status())
 	})
+	ws.RegisterHandler("/api/update/check", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		updater.CheckNow(ctx)
+		_ = json.NewEncoder(w).Encode(updater.Status())
+	})
 	ws.RegisterHandler("/api/update/apply", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

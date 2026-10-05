@@ -1418,6 +1418,17 @@ export async function fetchUpdateStatus(): Promise<UpdateStatus | null> {
     }
 }
 
+/** POST /api/update/check — force a check now (设置页"检查更新"按钮). */
+export async function checkForUpdate(): Promise<UpdateStatus | null> {
+    try {
+        const res = await fetch('/api/update/check', { method: 'POST' });
+        if (!res.ok) return null;
+        return (await res.json()) as UpdateStatus;
+    } catch {
+        return null;
+    }
+}
+
 /** POST /api/update/apply — download, verify and swap in the latest release. */
 export async function applyUpdate(): Promise<{ ok: boolean; message: string }> {
     try {
