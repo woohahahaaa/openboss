@@ -185,14 +185,20 @@ func serviceUninstall() error {
 }
 
 func serviceStatus() error {
+	code := 0
 	switch {
 	case !serviceInstalled():
 		fmt.Println("service: not installed (install: boss service install)")
+		code = serviceExitNotInstalled
 	case serviceActive():
 		fmt.Println("service: installed and running (Task Scheduler, starts at logon, up daemon restarts serve)")
 	default:
 		fmt.Println("service: installed but not running (start now: boss service start)")
+		code = serviceExitInstalledPaused
 	}
 	printServiceBackend()
+	if code != 0 {
+		return serviceStatusExit{code}
+	}
 	return nil
 }

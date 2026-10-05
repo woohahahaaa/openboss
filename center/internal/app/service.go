@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,33 @@ import (
 
 	"github.com/woohahahaaa/wogo/center/internal/lock"
 )
+
+// `boss service status` 的退出码契约：让安装脚本机器判断自启到底装没装，
+// 而不是去 grep 中文/英文文案。
+//
+//	0  已安装且正在运行
+//	3  未安装（安装失败、被卸载，或平台不支持）
+//	4  已安装但当前没跑（暂停中；下次登录仍会自启）
+const (
+	serviceExitNotInstalled    = 3
+	serviceExitInstalledPaused = 4
+)
+
+// serviceStatusExit 让 status 以非零码退出，但不在 stderr 打第二遍错误：
+// runService 直接把正文打在 stdout，main 看到这个类型就静默按码退出。
+type serviceStatusExit struct{ code int }
+
+func (e serviceStatusExit) Error() string { return fmt.Sprintf("service: exit %d", e.code) }
+
+// ExitCode 把「带退出码的错误」翻译成进程退出码，供 main 使用。返回 ok=false
+// 表示这是普通错误，main 按默认方式打印并退出 1。
+func ExitCode(err error) (int, bool) {
+	var se serviceStatusExit
+	if errors.As(err, &se) {
+		return se.code, true
+	}
+	return 0, false
+}
 
 // `boss service` —— 把「常驻 + 崩溃重拉」交给平台自带的服务管理器：
 // macOS 是 launchd（LaunchAgent）、Linux 是 systemd --user、Windows 是
