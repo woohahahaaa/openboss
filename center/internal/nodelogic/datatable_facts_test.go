@@ -28,7 +28,7 @@ func TestSessionSheetValueRefsAndFactWrites(t *testing.T) {
 	}, "sessionID", "write",
 		"SessionName;Model;Project;ParentSessionID",
 		"{item.title};{item.model};{item.project};{reportedParentSessionID}",
-		false, "")
+		false, "", "")
 
 	n, _ := sh.Find("C")
 	if n.SessionName != "任务A" || n.Model != "m1" || n.Project != "/p" {
@@ -40,14 +40,14 @@ func TestSessionSheetValueRefsAndFactWrites(t *testing.T) {
 
 	// 缺失引用 = 空值 → 跳过写入，不擦已有值。
 	SessionSheet(map[string]any{"sessionID": "C", "item": map[string]any{}},
-		"sessionID", "write", "SessionName", "{item.title}", false, "")
+		"sessionID", "write", "SessionName", "{item.title}", false, "", "")
 	if n.SessionName != "任务A" {
 		t.Fatalf("empty ref must not wipe: %q", n.SessionName)
 	}
 
 	// 提醒失败计数：+1 语义，且读快照能取到（条件分流要用）。
-	SessionSheet(map[string]any{"sessionID": "C"}, "sessionID", "write", "RemindFailedCount", "+1", false, "")
-	SessionSheet(map[string]any{"sessionID": "C"}, "sessionID", "write", "RemindFailedCount", "+1", false, "")
+	SessionSheet(map[string]any{"sessionID": "C"}, "sessionID", "write", "RemindFailedCount", "+1", false, "", "")
+	SessionSheet(map[string]any{"sessionID": "C"}, "sessionID", "write", "RemindFailedCount", "+1", false, "", "")
 	if n.RemindFailedCount != 2 {
 		t.Fatalf("RemindFailedCount = %d, want 2", n.RemindFailedCount)
 	}

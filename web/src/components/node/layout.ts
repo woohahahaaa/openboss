@@ -11,7 +11,7 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 63;
+export const LAYOUT_VERSION = 65;
 
 // ---------------------------------------------------------------------------
 // 预置节点图 = 当前部署画布的快照（76 节点/79 连线/3 编组/2 容器，layoutV 51）：
@@ -56,38 +56,60 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Condition#18": { "rules": "[{\"name\":\"success\",\"match\":\"all\",\"conds\":[{\"field\":\"success\",\"op\":\"=\",\"value\":\"true\"}]}]" },
     "Session Sheet": { "matchFields": "sessionID;agent;host", "newValues": "", "op": "read", "writeFields": "" },
     "Session Sheet#1": { "matchFields": "sessionID;agent;host", "newValues": "", "op": "read", "writeFields": "" },
-    "Session Sheet#2": { "matchFields": "sessionID;agent;host", "newValues": "working;now;0;#4cc157;{sessionName};{model};{reportedParentSessionID};0", "op": "write", "writeFields": "State;LastValidAt;ReminderedCount;StateColor;SessionName;Model;ParentSessionID;RemindFailedCount", "createIfMissing": "true" },
+    "Session Sheet#2": { "matchFields": "sessionID;agent;host", "op": "write", "createIfMissing": "true" },
     "Session Sheet#3": { "op": "read", "outputMode": "all", "matchFields": "sessionID;agent;host;State" },
     "Session Sheet#4": { "matchFields": "item.sessionID", "newValues": "", "op": "read", "writeFields": "" },
-    "Session Sheet#5": { "matchFields": "sessionID", "newValues": "working;0;0;#4cc157", "op": "write", "writeFields": "State;NotFoundStreak;NotFoundStreakAt;StateColor" },
-    "Session Sheet#6": { "matchFields": "sessionID", "newValues": "0;0", "op": "write", "writeFields": "NotFoundStreak;NotFoundStreakAt" },
+    "Session Sheet#5": { "matchFields": "sessionID", "op": "write" },
+    "Session Sheet#6": { "matchFields": "sessionID", "op": "write" },
     "Session Sheet#7": { "matchFields": "item.sessionID", "newValues": "", "op": "read", "writeFields": "" },
-    "Session Sheet#8": { "matchFields": "sessionID", "newValues": "error;#868686", "op": "write", "writeFields": "State;StateColor" },
+    "Session Sheet#8": { "matchFields": "sessionID", "op": "write" },
     "Session Sheet#9": { "matchFields": "item.sessionID", "newValues": "", "op": "read", "writeFields": "" },
-    "Session Sheet#10": { "matchFields": "sessionID", "newValues": "+1;now", "op": "write", "writeFields": "NotFoundStreak;NotFoundStreakAt" },
-    "Session Sheet#11": { "matchFields": "sessionID", "newValues": "+1", "op": "write", "writeFields": "NotFoundStreak" },
-    "Session Sheet#12": { "matchFields": "sessionID", "newValues": "deleted;#868686", "op": "write", "writeFields": "State;StateColor" },
-    "Session Sheet#13": { "matchFields": "item.sessionID", "newValues": "archived;#868686", "op": "write", "writeFields": "State;StateColor" },
+    "Session Sheet#10": { "matchFields": "sessionID", "op": "write" },
+    "Session Sheet#11": { "matchFields": "sessionID", "op": "write" },
+    "Session Sheet#12": { "matchFields": "sessionID", "op": "write" },
+    "Session Sheet#13": { "matchFields": "item.sessionID", "op": "write" },
     "Session Sheet#14": { "matchFields": "sessionID;agent;host", "newValues": "", "op": "read", "outputMode": "all", "writeFields": "" },
     "Session Sheet#15": { "matchFields": "sessionID", "newValues": "", "op": "delete", "writeFields": "" },
-    "Session Sheet#16": { "matchFields": "sessionID", "newValues": "+1;now;#f4514f;0", "op": "write", "writeFields": "ReminderedCount;LastRemindedAt;StateColor;RemindFailedCount" },
-    "Session Sheet#17": { "matchFields": "sessionID", "newValues": "sick;now;#f07900", "op": "write", "writeFields": "State;EndAt;StateColor" },
-    "Session Sheet#18": { "matchFields": "sessionID", "newValues": "subsession_working;#4cc157", "op": "write", "writeFields": "State;StateColor" },
-    "Session Sheet#19": { "matchFields": "sessionID", "newValues": "now", "op": "write", "writeFields": "ProgressRemindedAt" },
-    "Session Sheet#20": { "matchFields": "sessionID", "newValues": "stopped;now;#f07900", "op": "write", "writeFields": "State;EndAt;StateColor", "createIfMissing": "true" },
+    "Session Sheet#16": { "matchFields": "sessionID", "op": "write" },
+    "Session Sheet#17": { "matchFields": "sessionID", "op": "write" },
+    "Session Sheet#18": { "matchFields": "sessionID", "op": "write" },
+    "Session Sheet#19": { "matchFields": "sessionID", "op": "write" },
+    "Session Sheet#20": { "matchFields": "sessionID", "op": "write", "createIfMissing": "true" },
     "Session Sheet#21": { "op": "read", "matchFields": "sessionID", "writeFields": "", "newValues": "" },
     "Session Sheet#22": { "op": "read", "matchFields": "sessionID", "writeFields": "", "newValues": "" },
-    "Session Sheet#23": { "matchFields": "sessionID", "newValues": "300", "op": "write", "writeFields": "QuietSeconds" },
-    "Session Sheet#24": { "op": "write", "matchFields": "sessionID", "writeFields": "", "newValues": "", "createIfMissing": "true" },
-    "Session Sheet#25": { "matchFields": "sessionID", "newValues": "working;#4cc157", "op": "write", "writeFields": "State;StateColor" },
-    "Session Sheet#26": { "matchFields": "sessionID", "newValues": "working;#4cc157", "op": "write", "writeFields": "State;StateColor" },
-    "Session Sheet#27": { "op": "write", "matchFields": "sessionID", "writeFields": "RemindFailedCount", "newValues": "+1" },
+    "Session Sheet#23": { "matchFields": "sessionID", "op": "write" },
+    "Session Sheet#24": { "op": "write", "matchFields": "sessionID", "createIfMissing": "true" },
+    "Session Sheet#25": { "matchFields": "sessionID", "op": "write" },
+    "Session Sheet#26": { "matchFields": "sessionID", "op": "write" },
+    "Session Sheet#27": { "op": "write", "matchFields": "sessionID" },
     "Session Sheet#28": { "op": "read", "matchFields": "sessionID", "writeFields": "", "newValues": "" },
-    "Session Sheet#29": { "op": "write", "matchFields": "sessionID", "writeFields": "State;EndAt;StateColor", "newValues": "remind_failed;now;#f07900" },
-    "Session Sheet#30": { "op": "write", "matchFields": "sessionID", "writeFields": "SessionName", "newValues": "{sessionName}" },
-    "Session Sheet#31": { "op": "write", "matchFields": "sessionID", "writeFields": "SessionName;Model;Project", "newValues": "{item.title};{item.model};{item.project}" },
+    "Session Sheet#29": { "op": "write", "matchFields": "sessionID" },
+    "Session Sheet#30": { "op": "write", "matchFields": "sessionID" },
+    "Session Sheet#31": { "op": "write", "matchFields": "sessionID" },
     // 入口3 容器内的轮询兜底停止（100%）：清进度后落 stopped。
-    "Session Sheet#32": { "matchFields": "sessionID", "newValues": "stopped;now;#f07900", "op": "write", "writeFields": "State;EndAt;StateColor", "createIfMissing": "true" },
+    "Session Sheet#32": { "matchFields": "sessionID", "op": "write", "createIfMissing": "true" },
+    // 写入值常量（新模型）：每个写节点一个，JSON = 字段名 → 值。
+    "Constant#2": { "valueType": "json", "value": "{\"State\":\"working\",\"LastValidAt\":\"now\",\"ReminderedCount\":\"0\",\"StateColor\":\"#4cc157\",\"SessionName\":\"{sessionName}\",\"Model\":\"{model}\",\"ParentSessionID\":\"{reportedParentSessionID}\",\"RemindFailedCount\":\"0\"}" },
+    "Constant#3": { "valueType": "json", "value": "{\"State\":\"stopped\",\"EndAt\":\"now\",\"StateColor\":\"#f07900\"}" },
+    "Constant#4": { "valueType": "json", "value": "{\"State\":\"working\",\"StateColor\":\"#4cc157\"}" },
+    "Constant#5": { "valueType": "json", "value": "{\"SessionName\":\"{sessionName}\"}" },
+    "Constant#6": { "valueType": "json", "value": "{\"State\":\"working\",\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\",\"StateColor\":\"#4cc157\"}" },
+    "Constant#7": { "valueType": "json", "value": "{\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\"}" },
+    "Constant#8": { "valueType": "json", "value": "{\"State\":\"error\",\"StateColor\":\"#868686\"}" },
+    "Constant#9": { "valueType": "json", "value": "{\"NotFoundStreak\":\"+1\",\"NotFoundStreakAt\":\"now\"}" },
+    "Constant#10": { "valueType": "json", "value": "{\"NotFoundStreak\":\"+1\"}" },
+    "Constant#11": { "valueType": "json", "value": "{\"State\":\"deleted\",\"StateColor\":\"#868686\"}" },
+    "Constant#12": { "valueType": "json", "value": "{\"State\":\"archived\",\"StateColor\":\"#868686\"}" },
+    "Constant#13": { "valueType": "json", "value": "{\"SessionName\":\"{item.title}\",\"Model\":\"{item.model}\",\"Project\":\"{item.project}\"}" },
+    "Constant#14": { "valueType": "json", "value": "{\"ReminderedCount\":\"+1\",\"LastRemindedAt\":\"now\",\"StateColor\":\"#f4514f\",\"RemindFailedCount\":\"0\"}" },
+    "Constant#15": { "valueType": "json", "value": "{\"State\":\"sick\",\"EndAt\":\"now\",\"StateColor\":\"#f07900\"}" },
+    "Constant#16": { "valueType": "json", "value": "{\"State\":\"subsession_working\",\"StateColor\":\"#4cc157\"}" },
+    "Constant#17": { "valueType": "json", "value": "{\"ProgressRemindedAt\":\"now\"}" },
+    "Constant#18": { "valueType": "json", "value": "{\"QuietSeconds\":\"300\"}" },
+    "Constant#19": { "valueType": "json", "value": "{\"State\":\"working\",\"StateColor\":\"#4cc157\"}" },
+    "Constant#20": { "valueType": "json", "value": "{\"RemindFailedCount\":\"+1\"}" },
+    "Constant#21": { "valueType": "json", "value": "{\"State\":\"remind_failed\",\"EndAt\":\"now\",\"StateColor\":\"#f07900\"}" },
+    "Constant#22": { "valueType": "json", "value": "{\"State\":\"stopped\",\"EndAt\":\"now\",\"StateColor\":\"#f07900\"}" },
     "Constant": { "value": "working;subsession_working;stopped;error;sick;remind_failed;deleted;archived" },
     // 新建会话时写入的字段（取代旧 JSON 节点）：值类型选 json。
     "Constant#1": { "value": "{\"State\":\"working\"}", "valueType": "json" },
@@ -183,6 +205,28 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     // 容器内自闭环，不再跨组借用入口1 的停止链（入口1 因此没有任何外部输入）。
     { name: "Clear Progress", x: 1788, y: 250 },
     { name: "Session Sheet", x: 2168, y: 250 },
+    // 写入值常量（新模型）：写节点的 JSON 取值来源。
+    { name: "Constant", x: 2300, y: 786 },
+    { name: "Constant", x: 1540, y: 1603 },
+    { name: "Constant", x: 1920, y: 1507 },
+    { name: "Constant", x: 780, y: 1593 },
+    { name: "Constant", x: 1788, y: 38 },
+    { name: "Constant", x: 2112, y: 804 },
+    { name: "Constant", x: 2112, y: 1272 },
+    { name: "Constant", x: 2112, y: 1740 },
+    { name: "Constant", x: 1788, y: 2654 },
+    { name: "Constant", x: 2928, y: -12 },
+    { name: "Constant", x: 1028, y: 2197 },
+    { name: "Constant", x: 1408, y: 2045 },
+    { name: "Constant", x: 2604, y: 442 },
+    { name: "Constant", x: 4068, y: -252 },
+    { name: "Constant", x: 1028, y: 1890 },
+    { name: "Constant", x: 2548, y: 1691 },
+    { name: "Constant", x: 1788, y: 2037 },
+    { name: "Constant", x: 1408, y: 2261 },
+    { name: "Constant", x: 2928, y: 1408 },
+    { name: "Constant", x: 4068, y: 986 },
+    { name: "Constant", x: 2168, y: 4 },
 ];
 
 /** 预置可执行容器（foreach）：像编组一样的盒子，成员在内部逐条执行。 */
@@ -204,7 +248,7 @@ export const DEFAULT_CONTAINERS: Array<{
         title: "Foreach 逐条处理",
         arrayField: "",
         parentGroup: "group-default-2",
-        members: ["Subsession Check", "Condition#15", "Condition#16", "Session Sheet#18", "Session Sheet#25", "Extract", "Condition#8", "Session Sheet#15", "Condition#9", "Condition#14", "Session Sheet#23", "Send Reminder", "Condition#10", "Session Sheet#16", "Condition#11", "Session Sheet#17", "Condition#12", "Clear Progress#1", "Session Sheet#32", "Send Reminder#1", "Condition#13", "Session Sheet#19", "Session Sheet#22", "循环#1", "Session Sheet#27", "Session Sheet#28", "Condition#17", "Session Sheet#29"],
+        members: ["Subsession Check", "Condition#15", "Condition#16", "Session Sheet#18", "Session Sheet#25", "Extract", "Condition#8", "Session Sheet#15", "Condition#9", "Condition#14", "Session Sheet#23", "Send Reminder", "Condition#10", "Session Sheet#16", "Condition#11", "Session Sheet#17", "Condition#12", "Clear Progress#1", "Session Sheet#32", "Send Reminder#1", "Condition#13", "Session Sheet#19", "Session Sheet#22", "循环#1", "Session Sheet#27", "Session Sheet#28", "Condition#17", "Session Sheet#29", "Constant#14", "Constant#15", "Constant#16", "Constant#17", "Constant#18", "Constant#19", "Constant#20", "Constant#21", "Constant#22"],
         x: 780, y: 111.5,
     },
     {
@@ -212,7 +256,7 @@ export const DEFAULT_CONTAINERS: Array<{
         title: "Foreach 逐条分流",
         arrayField: "",
         parentGroup: "group-default-1",
-        members: ["Condition#4", "Session Sheet#4", "Condition#5", "Session Sheet#5", "Session Sheet#6", "Session Sheet#7", "Condition#6", "Session Sheet#8", "Session Sheet#9", "Condition#7", "Session Sheet#10", "Session Sheet#11", "循环#0", "Session Sheet#12", "Session Sheet#13", "Session Sheet#21", "Session Sheet#31"],
+        members: ["Condition#4", "Session Sheet#4", "Condition#5", "Session Sheet#5", "Session Sheet#6", "Session Sheet#7", "Condition#6", "Session Sheet#8", "Session Sheet#9", "Condition#7", "Session Sheet#10", "Session Sheet#11", "循环#0", "Session Sheet#12", "Session Sheet#13", "Session Sheet#21", "Session Sheet#31", "Constant#6", "Constant#7", "Constant#8", "Constant#9", "Constant#10", "Constant#11", "Constant#12", "Constant#13"],
         x: 1540, y: 124.5,
     },
 ];
@@ -350,6 +394,28 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: "Condition", to: "Session Sheet#30", param: "data", sourceHandle: "out:sessionInfo" },
     { from: "Session Sheet#4", to: "Session Sheet#31", param: "data" },
     { from: "Session Sheet#13", to: "Session Sheet#31", param: "data" },
+    // 写入值：每个写节点接一个常量（json）——命中与新建共用这份 JSON。
+    { from: "Constant#2", to: "Session Sheet#2", param: "writeValues" },
+    { from: "Constant#3", to: "Session Sheet#20", param: "writeValues" },
+    { from: "Constant#4", to: "Session Sheet#26", param: "writeValues" },
+    { from: "Constant#5", to: "Session Sheet#30", param: "writeValues" },
+    { from: "Constant#6", to: "Session Sheet#5", param: "writeValues" },
+    { from: "Constant#7", to: "Session Sheet#6", param: "writeValues" },
+    { from: "Constant#8", to: "Session Sheet#8", param: "writeValues" },
+    { from: "Constant#9", to: "Session Sheet#10", param: "writeValues" },
+    { from: "Constant#10", to: "Session Sheet#11", param: "writeValues" },
+    { from: "Constant#11", to: "Session Sheet#12", param: "writeValues" },
+    { from: "Constant#12", to: "Session Sheet#13", param: "writeValues" },
+    { from: "Constant#13", to: "Session Sheet#31", param: "writeValues" },
+    { from: "Constant#14", to: "Session Sheet#16", param: "writeValues" },
+    { from: "Constant#15", to: "Session Sheet#17", param: "writeValues" },
+    { from: "Constant#16", to: "Session Sheet#18", param: "writeValues" },
+    { from: "Constant#17", to: "Session Sheet#19", param: "writeValues" },
+    { from: "Constant#18", to: "Session Sheet#23", param: "writeValues" },
+    { from: "Constant#19", to: "Session Sheet#25", param: "writeValues" },
+    { from: "Constant#20", to: "Session Sheet#27", param: "writeValues" },
+    { from: "Constant#21", to: "Session Sheet#29", param: "writeValues" },
+    { from: "Constant#22", to: "Session Sheet#32", param: "writeValues" },
 ];
 
 /** 预置编组：跨组边自动改接组端口。 */
@@ -359,7 +425,7 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
 /** 预置编组：members 里可用 容器#N 引用容器。 */
 /** 预置编组：members 里可用 容器#N 引用容器。 */
 export const DEFAULT_GROUPS: Array<{ title: string; members: string[]; x?: number; y?: number }> = [
-    { title: "入口 1：EYE 活动", members: ["Eye Event", "Condition", "Boss Quiet", "Boss Progress", "Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "Condition#3", "Session Sheet#2", "Session Sheet#20", "Session Sheet#24", "Constant#1", "Session Sheet#30", "Clear Progress", "Session Sheet#26"] , x: 20, y: 25.67 },
+    { title: "入口 1：EYE 活动", members: ["Eye Event", "Condition", "Boss Quiet", "Boss Progress", "Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "Condition#3", "Session Sheet#2", "Session Sheet#20", "Session Sheet#24", "Constant#1", "Session Sheet#30", "Clear Progress", "Session Sheet#26", "Constant#2", "Constant#3", "Constant#4", "Constant#5"] , x: 20, y: 25.67 },
     { title: "入口 2：Center轮询 EYE", members: ["Timer", "Constant", "Json Merge", "Session Sheet#3", "Query Eye", "容器#1"] , x: 20, y: 272.67 },
     { title: "入口 3：Center轮询 Session Sheet", members: ["Timer#1", "Session Sheet#14", "容器#0"] , x: 20, y: 502.67 },
 ];
@@ -399,10 +465,19 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
         });
         idOfInstance.set(`${d.name}#${idx}`, id);
     }
-    // 端口填充判定：已连接的 in 口不再开槽。Session Sheet 的「新建字段」口只在
-    // 勾了「无记录则新建」时才存在（值与卡片一致），避免默认图/编组凭空长出死端口。
-    const paramActive = (values: Record<string, string> | undefined, paramName: string): boolean =>
-        !(paramName === 'createValues' && (values?.['createIfMissing'] ?? '') !== 'true');
+    // 端口填充判定：已连接的 in 口不再开槽。Session Sheet 的条件性输入口只在
+    // 卡片真的渲染它时才存在（新建字段=勾了「无记录则新建」；写入值=写入模式），
+    // 避免默认图/编组凭空长出死端口。
+    const sheetModeOf = (values: Record<string, string> | undefined): string => {
+        const op = (values?.['op'] ?? '').trim();
+        if (op === 'read' || op === 'write' || op === 'delete') return op;
+        return (values?.['readFields'] ?? '').trim() ? 'read' : (values?.['writeFields'] ?? '').trim() ? 'write' : 'read';
+    };
+    const paramActive = (values: Record<string, string> | undefined, paramName: string): boolean => {
+        if (paramName === 'createValues') return (values?.['createIfMissing'] ?? '') === 'true';
+        if (paramName === 'writeValues') return sheetModeOf(values) === 'write';
+        return true;
+    };
     const resolveKey = (ref: string): string => {
         const at = ref.lastIndexOf('#');
         const name = at > 0 ? ref.slice(0, at) : ref;

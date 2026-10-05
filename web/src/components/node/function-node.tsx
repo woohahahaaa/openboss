@@ -129,7 +129,8 @@ const INPUT_LABELS: Record<string, string> = {
     remindSource: '提醒来源',
     remindText: '提醒文案',
     createIfMissing: '无记录则新建',
-    createValues: '新建字段',
+    createValues: '新建补充',
+    writeValues: '写入值',
     valueType: '值类型',
 };
 
@@ -291,12 +292,22 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     const isSheetNode = node.name === 'Session Sheet';
     // Session Sheet 的「无记录则新建」开关：关着时不出「新建字段」输入口。
     const sheetCreateOn = (data.values?.['createIfMissing'] ?? 'false') === 'true';
+    // 旧版逐字段写入配置（writeFields/newValues）：新模型下只读展示；引擎在
+    // 未连「写入值」口时仍按它执行。
+    const legacyWriteFields = (data.values?.['writeFields'] ?? '').trim();
+    const legacyWrite = legacyWriteFields
+        ? `${legacyWriteFields} = ${(data.values?.['newValues'] ?? '').trim()}`
+        : '';
     const isInput = (p: ParamInfo): boolean =>
         p.role === 'in' || (p.role !== 'config' && !p.hasDefault);
     const isConfig = (p: ParamInfo): boolean =>
         p.role === 'config' || (p.role !== 'in' && p.hasDefault);
     const inputs = (node.params ?? []).filter(
-        (p) => isInput(p) && !(isSheetNode && p.name === 'createValues' && !sheetCreateOn),
+        (p) =>
+            isInput(p) &&
+            // 写入值 / 新建补充两口在卡片对应区域单独渲染（写入区 / 新建开关下方），
+            // 不挤在顶部「输入」区。
+            !(isSheetNode && (p.name === 'createValues' || p.name === 'writeValues')),
     );
     const configs = (node.params ?? []).filter(isConfig);
     // 条件判断：规则区自己渲染（规则方块 = 规则名 + 条件行 + 出口），配置区
@@ -389,14 +400,10 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     // 字段名候选：来自后端 @options 声明的可写字段（写入字段 param 的 enum）。
     const sheetFieldOptions =
         configs.find((p) => p.name === 'writeFields')?.enum ?? [];
-    // 行编辑（写模式回写 写入字段/新值，读模式回写 读取字段）。
+    // 行编辑（读模式回写 读取字段）：写入值改走「写入值」JSON 口，不再有逐行
+    // 写值编辑。
     const persistSheetRows = (rows: Array<{ field: string; value: string }>) => {
-        if (sheetMode === 'read') {
-            data.onConfigChange('readFields', rows.map((r) => r.field).join(';'));
-        } else {
-            data.onConfigChange('writeFields', rows.map((r) => r.field).join(';'));
-            data.onConfigChange('newValues', rows.map((r) => r.value).join(';'));
-        }
+        data.onConfigChange('readFields', rows.map((r) => r.field).join(';'));
     };
     const updateSheetRow = (i: number, patch: { field?: string; value?: string }) => {
         const next = sheetRows.map((r, j) => (j === i ? { ...r, ...patch } : r));
@@ -434,16 +441,11 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     const removeFilterRow = (i: number) => {
         persistFilterRows(filterRows.filter((_, j) => j !== i));
     };
-    // 切换读取/写入/删除：把当前模式设定的字段行带到目标模式（行数、字段全
-    // 保留；值只有写模式有，切回写模式时新值从空开始）。「读取输出模式」与
-    // 「筛选字段/筛选值」是读取分支专属配置，与读写行互不干扰；每次切换都把
-    // 「操作」配置同步成引擎读得到的三态值。
+    // 切换读取/写入/删除：写入值现在走 JSON 口，不再把读取字段搬成旧版逐字段
+    // 写入配置；写→读仍把旧版写入字段带过去，方便旧画布查看。
     const switchSheetMode = (m: 'read' | 'write' | 'delete') => {
         if (m === sheetMode) return;
-        if (sheetMode === 'read' && m === 'write') {
-            data.onConfigChange('writeFields', sheetRows.map((r) => r.field).join(';'));
-            data.onConfigChange('newValues', sheetRows.map((r) => r.value || '').join(';'));
-        } else if (sheetMode === 'write' && m === 'read') {
+        if (sheetMode === 'write' && m === 'read') {
             data.onConfigChange('readFields', sheetRows.map((r) => r.field).join(';'));
         }
         data.onConfigChange('op', m);
@@ -669,7 +671,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         ? '读取：筛出一批（数组）'
                         : '读取：命中第一条（逐字段）'
                     : sheetMode === 'write'
-                      ? '逐字段写入'
+                      ? 'JSON 写入'
                       : '删整条记录'}
             </span>
         </div>
@@ -712,11 +714,11 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
         删除模式：按筛选字段定位，命中删整条记录，未命中跳过；不读写任何字段。
     </section>
 )}
-                {isSheet && sheetMode !== 'delete' && !(sheetMode === 'read' && sheetReadAll) && (
+                {isSheet && sheetMode === 'read' && !sheetReadAll && (
                     <section className="border-y border-border bg-muted/40 py-1.5">
                         <div className="flex items-center justify-between px-3 pb-1">
                             <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                                {sheetMode === 'read' ? '读取字段' : '写入字段与值'}
+                                读取字段
                             </span>
                             <button
                                 type="button"
@@ -729,7 +731,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         </div>
                         {sheetRows.length === 0 ? (
                             <div className="px-3 pb-1 text-[10px] text-muted-foreground/50">
-                                {sheetMode === 'read' ? '选择要读取的字段，每行一个输出' : '选择要写入的字段并填值'}
+                                选择要读取的字段，每行一个输出
                             </div>
                         ) : (
                             sheetRows.map((row, i) => (
@@ -746,40 +748,42 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                             </option>
                                         ))}
                                     </select>
-                                    {/* 读取模式：行首输出 handle（对应这个字段的读取值）；写入模式：右侧值输入 */}
-                                    {sheetMode === 'read' ? (
-                                        <>
-                                            <span className="truncate text-[10px] text-muted-foreground/70">读取值</span>
-                                            <button
-                                                type="button"
-                                                onClick={() => removeSheetRow(i)}
-                                                className="shrink-0 rounded px-1 text-muted-foreground transition-colors hover:text-destructive"
-                                                aria-label="删除字段行"
-                                            >
-                                                ×
-                                            </button>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Input
-                                                className="h-6 min-w-0 flex-1 text-[10px] nodrag"
-                                                type="text"
-                                                placeholder="值"
-                                                value={row.value}
-                                                onChange={(e) => updateSheetRow(i, { value: e.target.value })}
-                                            />
-                                            <button
-                                                type="button"
-                                                onClick={() => removeSheetRow(i)}
-                                                className="shrink-0 rounded px-1 text-muted-foreground transition-colors hover:text-destructive"
-                                                aria-label="删除字段行"
-                                            >
-                                                ×
-                                            </button>
-                                        </>
-                                    )}
+                                    <span className="truncate text-[10px] text-muted-foreground/70">读取值</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => removeSheetRow(i)}
+                                        className="shrink-0 rounded px-1 text-muted-foreground transition-colors hover:text-destructive"
+                                        aria-label="删除字段行"
+                                    >
+                                        ×
+                                    </button>
                                 </div>
                             ))
+                        )}
+                    </section>
+                )}
+                {isSheet && sheetMode === 'write' && (
+                    <section className="border-y border-border bg-muted/40 py-1.5">
+                        <div className="px-3 pb-1 text-[10px] uppercase tracking-wider text-muted-foreground">
+                            写入值
+                        </div>
+                        <div className="relative flex h-5 items-center gap-2 px-3 text-[11px]">
+                            <PortHandle type="target" id="in:writeValues" />
+                            <span
+                                className="min-w-0 shrink truncate font-mono"
+                                title="JSON 对象：字段名 → 值；now = 当前时间；+1 = 自增；{字段} = 取上游数据包的值"
+                            >
+                                写入值
+                            </span>
+                            <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">JSON</span>
+                        </div>
+                        <div className="px-3 pt-1 text-[10px] text-muted-foreground/60">
+                            接一个常量（值类型 json）：字段名 → 值，如 {'{"State":"working"}'}；命中与新建共用同一份。
+                        </div>
+                        {legacyWrite && (
+                            <div className="px-3 pt-1 text-[10px] text-muted-foreground/40">
+                                旧版逐字段配置：{legacyWrite}（连上「写入值」后不再生效）
+                            </div>
                         )}
                     </section>
                 )}
@@ -788,7 +792,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         <div className="flex items-center justify-between gap-2">
                             <span
                                 className="text-[11px] text-muted-foreground"
-                                title="定位不到记录时，按 sessionID / agentType / hostID 新建一条；写入字段与左侧「新建字段」输入口给的字段一起写入，留空的新值不写"
+                                title="定位不到记录时，按 sessionID / agentType / hostID 新建一条；写入值与下方「新建补充」一起写入，重复字段以写入值优先"
                             >
                                 无记录则新建
                             </span>
@@ -810,9 +814,21 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                 />
                             </button>
                         </div>
+                        {sheetCreateOn && (
+                            <div className="relative mt-1.5 flex h-5 items-center gap-2 text-[11px]">
+                                <PortHandle type="target" id="in:createValues" />
+                                <span
+                                    className="min-w-0 shrink truncate font-mono"
+                                    title="JSON 对象：仅新建时额外写入的字段；与写入值重复时写入值优先"
+                                >
+                                    新建补充
+                                </span>
+                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">JSON</span>
+                            </div>
+                        )}
                         <div className="pt-1 text-[10px] text-muted-foreground/60">
                             {sheetCreateOn
-                                ? '新建时的额外字段：从左侧「新建字段」输入口连一个 JSON 节点给出。'
+                                ? '新建补充：接常量（值类型 json）给出仅新建时的字段，如 {"ProgressPercent":"0"}；与写入值重复时写入值优先。'
                                 : '定位不到记录时跳过本次写入。'}
                         </div>
                     </section>

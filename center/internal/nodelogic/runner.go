@@ -38,7 +38,7 @@ func runNode(ctx base.NodeContext) (any, error) {
 			return sessionSheetQueryAll(packetMap(ctx), values["matchFields"], auxStr(ctx.Aux, ctx.ID, "filterValues"), values["filterField"], values["filterValues"]), nil
 		}
 		return SessionSheet(packetMap(ctx), values["matchFields"], values["op"], values["writeFields"], values["newValues"],
-			values["createIfMissing"] == "true", auxStr(ctx.Aux, ctx.ID, "createValues")), nil
+			values["createIfMissing"] == "true", auxStr(ctx.Aux, ctx.ID, "createValues"), auxStr(ctx.Aux, ctx.ID, "writeValues")), nil
 	case "Extract":
 		return Extract(packetMap(ctx), values["field"], values["defaultValue"]), nil
 	case "Foreach":

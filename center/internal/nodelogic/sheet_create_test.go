@@ -28,7 +28,7 @@ func TestSessionSheetCreateIfMissing(t *testing.T) {
 	res := SessionSheet(map[string]any{
 		"sessionID": "C1", "agent": "opencode", "host": "h1", "parentSessionID": "P1",
 	}, "sessionID;agent;host", "write", "", "",
-		true, `{"QuietSeconds":"300","LastValidAt":"now"}`)
+		true, `{"QuietSeconds":"300","LastValidAt":"now"}`, "")
 
 	if created, _ := res["created"].(bool); !created {
 		t.Fatalf("created = false, want true; res=%v", res)
@@ -59,7 +59,7 @@ func TestSessionSheetCreateOnlyWhenMissing(t *testing.T) {
 	sh.Stop("S1", 2000)
 
 	res := SessionSheet(map[string]any{"sessionID": "S1", "agent": "opencode", "host": "h1"},
-		"sessionID", "write", "", "", true, `{"State":"working"}`)
+		"sessionID", "write", "", "", true, `{"State":"working"}`, "")
 	if created, _ := res["created"].(bool); created {
 		t.Fatalf("existing record must not be recreated: %v", res)
 	}
@@ -73,7 +73,7 @@ func TestSessionSheetCreateOnlyWhenMissing(t *testing.T) {
 		t.Fatal("precondition: S2 must not exist")
 	}
 	SessionSheet(map[string]any{"sessionID": "S2", "agent": "opencode", "host": "h1"},
-		"sessionID;agent;host", "write", "State;EndAt", "stopped;now", true, "")
+		"sessionID;agent;host", "write", "State;EndAt", "stopped;now", true, "", "")
 	n2, ok := sh.Find("S2")
 	if !ok {
 		t.Fatal("S2 not created")
@@ -89,7 +89,7 @@ func TestSessionSheetCreateOnlyWhenMissing(t *testing.T) {
 func TestSessionSheetCreateCarriesIdentityWhenMatchIsSessionIDOnly(t *testing.T) {
 	sh := newCreateSheet(t)
 	SessionSheet(map[string]any{"sessionID": "B1", "agent": "opencode", "host": "h1"},
-		"sessionID", "write", "", "", true, "")
+		"sessionID", "write", "", "", true, "", "")
 	n, ok := sh.Find("B1")
 	if !ok {
 		t.Fatal("B1 not created")
@@ -108,7 +108,7 @@ func TestSessionSheetReadPassesUpstreamPacket(t *testing.T) {
 	out := SessionSheet(map[string]any{
 		"sessionID": "S1", "agent": "opencode", "host": "h1",
 		"eventType": "agent_text_output", "parentSessionID": "P1",
-	}, "sessionID", "read", "", "", false, "")
+	}, "sessionID", "read", "", "", false, "", "")
 	if out["eventType"] != "agent_text_output" || out["parentSessionID"] != "P1" {
 		t.Fatalf("upstream fields lost: %v", out)
 	}
@@ -126,7 +126,7 @@ func TestSessionSheetReadOverridesStaleUpstreamFields(t *testing.T) {
 		sh.IncReminderedCount("S1")
 	}
 	out := SessionSheet(map[string]any{"sessionID": "S1", "ReminderedCount": float64(0)},
-		"sessionID", "read", "", "", false, "")
+		"sessionID", "read", "", "", false, "", "")
 	if out["ReminderedCount"] != 5 {
 		t.Fatalf("stale upstream value won: ReminderedCount=%v", out["ReminderedCount"])
 	}
@@ -184,5 +184,58 @@ func TestSessionSheetCreateFromJSONNodeChain(t *testing.T) {
 	}
 	if n.Parent == nil || n.Parent.SessionID != "P1" {
 		t.Fatalf("parent = %+v, want P1", n.Parent)
+	}
+}
+
+// TestSessionSheetWriteFromJSONPort：写入值口（JSON 对象）——命中与新建共用
+// 同一份；新建时与「新建补充」口合并，重复字段以写入值优先；宏 now/+1/{字段}
+// 照旧；JSON 解析失败 = 不写、不回退旧配置。
+func TestSessionSheetWriteFromJSONPort(t *testing.T) {
+	sh := newCreateSheet(t)
+	sh.UpsertActive("W1", nil, 1000)
+
+	// 命中：按 JSON 写入（含 now 宏）。
+	SessionSheet(map[string]any{"sessionID": "W1"}, "sessionID", "write", "", "",
+		false, "", `{"State":"error","EndAt":"now"}`)
+	n, _ := sh.Find("W1")
+	if n.State != "error" || n.EndAt == 0 {
+		t.Fatalf("json write missed: state=%q endAt=%d", n.State, n.EndAt)
+	}
+
+	// {字段} 引用照旧从上游包取值。
+	SessionSheet(map[string]any{"sessionID": "W1", "item": map[string]any{"title": "任务B"}},
+		"sessionID", "write", "", "", false, "", `{"SessionName":"{item.title}"}`)
+	if n.SessionName != "任务B" {
+		t.Fatalf("ref macro broken: %q", n.SessionName)
+	}
+
+	// 新建：身份 + 新建补充 + 写入值；State 冲突时写入值（working）优先。
+	SessionSheet(map[string]any{"sessionID": "W2", "agent": "opencode", "host": "h1"},
+		"sessionID;agent;host", "write", "", "", true,
+		`{"State":"initial","QuietSeconds":"300"}`, `{"State":"working"}`)
+	n2, ok := sh.Find("W2")
+	if !ok {
+		t.Fatal("W2 not created")
+	}
+	if n2.State != "working" {
+		t.Fatalf("write values must win: State=%q", n2.State)
+	}
+	if n2.QuietSeconds != 300 {
+		t.Fatalf("create supplement lost: QuietSeconds=%d", n2.QuietSeconds)
+	}
+	if n2.Agent != "opencode" || n2.HostID != "h1" {
+		t.Fatalf("identity lost: %q/%q", n2.Agent, n2.HostID)
+	}
+
+	// +1 宏照旧。
+	SessionSheet(map[string]any{"sessionID": "W1"}, "sessionID", "write", "", "", false, "", `{"RemindFailedCount":"+1"}`)
+	if n.RemindFailedCount != 1 {
+		t.Fatalf("+1 macro broken: %d", n.RemindFailedCount)
+	}
+
+	// 写入值 JSON 坏：不写、不回退旧配置。
+	SessionSheet(map[string]any{"sessionID": "W1"}, "sessionID", "write", "State", "sick", false, "", `not-json`)
+	if n.State != "error" {
+		t.Fatalf("broken json must not write: State=%q", n.State)
 	}
 }

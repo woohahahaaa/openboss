@@ -12,6 +12,7 @@ package base
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,6 +55,10 @@ type SheetOption struct {
 	// 非空时优先于 KeyField/KeyValue，条件间 AND；值为空串的键 = 通配。
 	WriteField string // 要改写的字段名；为空 = 只读查询
 	NewValue   string // 改写后的新值
+	// WriteValues 是结构化写入值（字段名 → 原始值，宏 now/+1/{字段} 照旧）：
+	// 新版画布的「写入值」输入口（JSON 对象）。非 nil 时优先于 WriteField/
+	// NewValue（旧画布的逐字段配置）；空 map = 连了口但没给字段（不写）。
+	WriteValues map[string]string
 	// Data 是上游数据包：NewValue 里 {字段} 形式的引用从这里取值（支持点
 	// 路径，如 {item.title}）。引用在按分号拆列之后逐个解析，所以取到的值
 	// 里含分号也不会串列。字段缺失 = 空串 → 该列跳过不写。
@@ -455,46 +460,31 @@ func EditSheet(o SheetOption) map[string]any {
 		}
 	}
 	// Locate→write (macros resolved)→read-back as the possibly updated node.
-	if n != nil && o.WriteField != "" {
-		fields := strings.Split(o.WriteField, ";")
-		vals := strings.Split(o.NewValue, ";")
-		for i, f := range fields {
-			if strings.TrimSpace(f) == "" {
-				continue
+	// 新版画布用结构化写入值（WriteValues，JSON 口）；旧画布走逐字段配置。
+	writeActive := n != nil && (o.WriteField != "" || o.WriteValues != nil)
+	if writeActive {
+		if o.WriteValues != nil {
+			fields := make([]string, 0, len(o.WriteValues))
+			for f := range o.WriteValues {
+				fields = append(fields, f)
 			}
-			v := ""
-			if i < len(vals) {
-				v = strings.TrimSpace(vals[i])
+			sort.Strings(fields) // 键排序：写入顺序稳定，调试可读
+			for _, f := range fields {
+				applyWriteValue(n, f, o.WriteValues[f], o)
 			}
-			if v != "" && strings.Contains(v, "{") {
-				v = expandValueRefs(v, o.Data)
-			}
-			if v == "now" {
-				v = strconv.FormatInt(time.Now().Unix(), 10)
-			}
-			// 空新值：优先用连入的常量节点值（如静默阈值由常量给出）；
-			// 仍为空 = "不写这个字段"，防止用空串擦掉 State 等关键字段。
-			if v == "" {
-				v = strings.TrimSpace(o.ConstantValue)
-				if v == "" {
-					continue
+		} else {
+			fields := strings.Split(o.WriteField, ";")
+			vals := strings.Split(o.NewValue, ";")
+			for i, f := range fields {
+				v := ""
+				if i < len(vals) {
+					v = vals[i]
 				}
-			}
-			if setter, ok := fieldSetters[f]; ok && n != nil {
-				locked := false
-				for _, pr := range o.Protects {
-					if pr == f {
-						locked = true
-						break
-					}
-				}
-				if !locked {
-					setter(n, v)
-				}
+				applyWriteValue(n, strings.TrimSpace(f), strings.TrimSpace(v), o)
 			}
 		}
 	}
-	written := n != nil && o.WriteField != ""
+	written := writeActive
 	var record map[string]any
 	if n != nil {
 		record = SnapshotNode(n)
@@ -513,6 +503,39 @@ func EditSheet(o SheetOption) map[string]any {
 		"created":         created,
 		"record":          record,
 	}
+}
+
+// applyWriteValue 把一列写入落到记录上：解析 {字段} 引用（点路径）与 now 宏；
+// 空值回退连入的常量（ConstantValue），仍为空 = 不写；保护列 / 未知列跳过。
+// 值为原始字符串（引用展开结果不再 trim，保持旧行为）。
+func applyWriteValue(n *sheet.Node, f, v string, o SheetOption) {
+	f = strings.TrimSpace(f)
+	if f == "" || n == nil {
+		return
+	}
+	v = strings.TrimSpace(v)
+	if v != "" && strings.Contains(v, "{") {
+		v = expandValueRefs(v, o.Data)
+	}
+	if v == "now" {
+		v = strconv.FormatInt(time.Now().Unix(), 10)
+	}
+	if v == "" {
+		v = strings.TrimSpace(o.ConstantValue)
+		if v == "" {
+			return
+		}
+	}
+	setter, ok := fieldSetters[f]
+	if !ok {
+		return
+	}
+	for _, pr := range o.Protects {
+		if pr == f {
+			return
+		}
+	}
+	setter(n, v)
 }
 
 // expandValueRefs 把 one value 里的 {字段} 引用替换成上游数据包的字段值

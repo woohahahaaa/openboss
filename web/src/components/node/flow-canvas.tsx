@@ -52,14 +52,38 @@ const DEFAULT_SHEET_FILTER = 'sessionID;agent;host';
 // 端口卡片（groupBoundary）实测高度约 56px：同一组多个人工端口堆叠时按这个
 // 间距摆放，默认图/新建组里端口卡片不会互相压叠。
 const PORT_STACK_GAP = 68;
-// 长按节点卡片 3 秒 → 把该节点在画布上的实例 ID 复制到剪贴板，
-// debug 时可以直接用实例 ID 指认具体是哪一个节点（同名节点的第几份实例）。
-const LONG_PRESS_COPY_MS = 3000;
+// 长按节点卡片 2 秒 → 把该节点的「层级路径 + 实例 ID」复制到剪贴板，
+// debug 时可以直接指认具体是哪一个节点（同名节点的第几份实例）。
+const LONG_PRESS_COPY_MS = 2000;
 
 /** 实例 ID 归一：函数节点实例 0 的存储 id 不带尾巴，复制时补 #0，
  *  保证每次复制都是「文件#节点名#实例序号」形式，不会和函数文件 id 混淆。 */
 function normalizeInstanceId(id: string): string {
     return /^[^#]+#[^#]+$/.test(id) ? `${id}#0` : id;
+}
+
+/** 实例 ID 的可读路径：从最外层编组/容器一路带到节点实例本身，每级
+ *  「名字（id）」，例如：
+ *  入口 1：EYE 活动（group-default-0）> Condition#9（…condition.go#Condition#9） */
+function instancePath(nodes: Node[], id: string): string {
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const segs: string[] = [];
+    const seen = new Set<string>();
+    let cur = byId.get(id);
+    while (cur && !seen.has(cur.id)) {
+        seen.add(cur.id);
+        const d = cur.data as { title?: string; node?: { name?: string }; parent?: string };
+        const raw = normalizeInstanceId(cur.id);
+        if (cur.type === 'group' || cur.type === 'foreach') {
+            segs.unshift(`${d.title ?? raw}（${raw}）`);
+        } else {
+            const base = raw.replace(/#\d+$/, '');
+            const n = raw === base ? 0 : Number(raw.slice(base.length + 1));
+            segs.unshift(`${d.node?.name ?? base.split('/').pop() ?? raw}#${n}（${raw}）`);
+        }
+        cur = d.parent ? byId.get(d.parent) : undefined;
+    }
+    return segs.join(' > ');
 }
 
 /** 复制文本：优先 Clipboard API；桌面 WebView 等不可用环境退回 execCommand。 */
@@ -1248,12 +1272,21 @@ const edgeSeq = useRef(0);
         );
         const inputs: Array<{ childId: string; param: string; targets: string[] }> = [];
         const inputParams: Array<{ childId: string; param: string }> = [];
+        // 写入值口只在写入模式存在（与卡片渲染一致）；旧画布 op 空时按字段推断。
+        const sheetModeOf = (v: Record<string, string> | undefined): string => {
+            const op = (v?.['op'] ?? '').trim();
+            if (op === 'read' || op === 'write' || op === 'delete') return op;
+            return (v?.['readFields'] ?? '').trim() ? 'read' : (v?.['writeFields'] ?? '').trim() ? 'write' : 'read';
+        };
         for (const child of children) {
             const c = child as FunctionFlowNode;
             for (const p of c.data.node.params) {
                 const isIn = p.role === 'in' || (p.role !== 'config' && !p.hasDefault);
-                // 条件性输入口：Session Sheet 的「新建字段」只在勾选「无记录则新建」时存在。
-                const gatedOff = p.name === 'createValues' && (c.data.values?.['createIfMissing'] ?? '') !== 'true';
+                // 条件性输入口：Session Sheet 的「新建字段」只在勾选「无记录则新建」时
+                // 存在；「写入值」只在写入模式存在。
+                const gatedOff =
+                    (p.name === 'createValues' && (c.data.values?.['createIfMissing'] ?? '') !== 'true') ||
+                    (p.name === 'writeValues' && sheetModeOf(c.data.values) !== 'write');
                 const key = `${c.id}:in:${p.name}`;
                 if (isIn && !gatedOff && (!fed.has(key) || externalIn.has(key))) {
                     inputParams.push({ childId: c.id, param: p.name });
@@ -1462,8 +1495,17 @@ const edgeSeq = useRef(0);
             } as Node,
         ];
         const extraEdges: Edge[] = [];
+        // 只喂「吃数据包」的成员：Constant/JSON 这类没有 data 入参的数据源节点
+        // 不接数组口——它们的值在整链开跑前已求值进 aux，接上反而会生成卡片上
+        // 不存在的 in:data 死线（引擎里它们是容器根，逐轮执行也不依赖这条边）。
+        const consumesData = (m: Node): boolean => {
+            const fn = (m.data as { node?: { params?: Array<{ name?: string; role?: string; hasDefault?: boolean }> } }).node;
+            return (fn?.params ?? []).some(
+                (p) => p.name === 'data' && (p.role === 'in' || (p.role !== 'config' && !p.hasDefault)),
+            );
+        };
         for (const m of members) {
-            if (fed.has(m.id)) continue;
+            if (fed.has(m.id) || !consumesData(m)) continue;
             edgeSeq.current += 1;
             extraEdges.push({
                 id: `pe${edgeSeq.current}`,
@@ -2166,7 +2208,7 @@ const edgeSeq = useRef(0);
 
     const isEmpty = nodes.length === 0;
 
-    // 长按节点卡片 3 秒 → 复制节点 ID（debug 时指认具体节点用）。
+    // 长按节点卡片 2 秒 → 复制「层级路径 + 实例 ID」（debug 时指认具体节点用）。
     const [idToast, setIdToast] = useState<string | null>(null);
     const longPressRef = useRef<{ timer: number; x: number; y: number } | null>(null);
     const cancelLongPress = useCallback(() => {
@@ -2189,34 +2231,50 @@ const edgeSeq = useRef(0);
             y: e.clientY,
             timer: window.setTimeout(() => {
                 longPressRef.current = null;
-                const copied = normalizeInstanceId(id);
+                const copied = instancePath(nodes, id);
                 copyToClipboard(copied)
-                    .then(() => show(`已复制实例 ID：${copied}`))
+                    .then(() => show(`已复制：${copied}`))
                     .catch(() => show('复制失败，请检查剪贴板权限'));
             }, LONG_PRESS_COPY_MS),
         };
-    }, [cancelLongPress]);
+    }, [cancelLongPress, nodes]);
+    // 空白处按下先记账：只有「点击」（没拖动）才取消选中——拖动/平移画布不丢高亮。
+    const paneClickRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+    const lastPaneDragRef = useRef(false);
 
     return (
         <>
             <div
                 className={cn('absolute inset-0', lockedFocus && 'flow-readonly')}
                 onPointerDown={(e) => {
-                    // 触屏/鼠标点击空白（pane 或背景点阵，且不在节点上）→ 取消所有选中。
+                    // 触屏/鼠标点击空白（pane 或背景点阵，且不在节点上）→ 记账，
+                    // 松开时没拖动才算「点击」取消所有选中（平移画布不清高亮）。
                     const t = e.target as HTMLElement;
                     const onNode = t.closest('.react-flow__node');
                     const onPane = t.closest('.react-flow__pane');
-                    if (!onNode && onPane) {
-                        setNodes((prev) => prev.map((n) => (n.selected ? { ...n, selected: false } : n)));
-                    }
+                    paneClickRef.current = !onNode && onPane ? { x: e.clientX, y: e.clientY, moved: false } : null;
                     startLongPress(e);
                 }}
-                onPointerUp={cancelLongPress}
-                onPointerLeave={cancelLongPress}
+                onPointerUp={() => {
+                    cancelLongPress();
+                    const p = paneClickRef.current;
+                    paneClickRef.current = null;
+                    lastPaneDragRef.current = Boolean(p?.moved);
+                    if (p && !p.moved) {
+                        setNodes((prev) => prev.map((n) => (n.selected ? { ...n, selected: false } : n)));
+                    }
+                }}
+                onPointerLeave={() => {
+                    cancelLongPress();
+                    paneClickRef.current = null;
+                }}
                 onPointerMove={(e) => {
                     // 长按期间移动超过阈值（视为拖拽）→ 取消复制。
                     const cur = longPressRef.current;
                     if (cur && (Math.abs(e.clientX - cur.x) > 8 || Math.abs(e.clientY - cur.y) > 8)) cancelLongPress();
+                    // 空白处拖动超过阈值 → 记为平移，不算点击。
+                    const p = paneClickRef.current;
+                    if (p && !p.moved && (Math.abs(e.clientX - p.x) > 8 || Math.abs(e.clientY - p.y) > 8)) p.moved = true;
                 }}
             >
             <ReactFlow
@@ -2244,7 +2302,11 @@ const edgeSeq = useRef(0);
                 }}
                 onConnect={onConnect}
                 onNodeDoubleClick={onNodeDoubleClick}
-                onPaneClick={() => setFocusedEdgeId(null)}
+                onPaneClick={() => {
+                    // 平移画布（拖动）也会触发 click——那种不算「点空白」，不清边线高亮。
+                    if (lastPaneDragRef.current) return;
+                    setFocusedEdgeId(null);
+                }}
                 onEdgeClick={(_, edge) => setFocusedEdgeId((cur) => (cur === edge.id ? null : edge.id))}
                 onMoveEnd={(_, vp) => setZoom(vp.zoom)}
                 defaultEdgeOptions={defaultEdgeOptions}
@@ -2283,7 +2345,7 @@ const edgeSeq = useRef(0);
                 )}
             </ReactFlow>
             {idToast && (
-                <div className="pointer-events-none absolute left-1/2 top-4 z-30 max-w-[80%] -translate-x-1/2 truncate rounded-md border border-border bg-card px-3 py-1.5 font-mono text-xs shadow-md">
+                <div className="pointer-events-none absolute left-1/2 top-4 z-30 max-w-[90%] -translate-x-1/2 break-all rounded-md border border-border bg-card px-3 py-1.5 font-mono text-xs leading-snug shadow-md">
                     {idToast}
                 </div>
             )}

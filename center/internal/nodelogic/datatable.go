@@ -1,7 +1,9 @@
 package nodelogic
 
 import (
+	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/woohahahaaa/wogo/center/internal/activitylog"
@@ -10,30 +12,50 @@ import (
 
 // SessionSheet：读取 / 写入 / 删除 记录，操作由 op 配置显式选择；旧画布
 // 未配置「操作」（空串）时沿用「写入字段是否留空」判断读写。
+// 写入值统一从「写入值」输入口来（连常量、值类型 json）：命中与新建用同一份；
+// 新建时再合并「新建补充」口（仅新建写入）与定位字段的身份值。
 // 读取有 outputMode 两选：first = 按 readFields 逐列输出单条字段值（旧行为）；
 // all = 按 filterField+filterValues 筛出全部命中记录，输出固定为数组（每元素 =
 // 记录字段快照 JSON，形状不可自定义）。
 // @name Session Sheet
 // - @in data：上游整包 JSON（含 matchFields 对应的键）
-//   - @config op=read：read=只读查询 / write=按 writeFields 逐列改写 / delete=按定位条件删整条记录（未命中跳过）
+//   - @config op=read：read=只读查询 / write=按写入值改写 / delete=按定位条件删整条记录（未命中跳过）
 //     @options op=read|write|delete
 //   - @config matchFields=sessionID;agent;host：定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法；其他字段按「记录 sessionID == 包内该字段值」定位，支持点路径，如 item.sessionID），空 = 通配
-//   - @config writeFields=：要改写的字段，分号可写多列；留空 = 只读查询
+//   - @config writeFields=：旧画布逐字段配置：要改写的字段，分号可写多列；留空 = 只读查询
 //     @options writeFields=State|StateColor|SessionName|Model|Project|ParentSessionID|LastValidAt|EndAt|ReminderedCount|LastRemindedAt|RemindFailedCount|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressRemindedAt
-//   - @config newValues=：写入后的值，与 writeFields 按位置成对；now = 当前时间；{字段} = 取上游数据包的字段值（支持点路径，如 {item.title}，缺失=不写）；留空 = 不写该字段
-//   - @config createIfMissing=false：定位不到记录时按 sessionID/agentType/hostID 新建一条；写入字段照常生效，留空 = 只建不改
-//   - @in createValues：新建时额外写入的字段（JSON 对象；now = 当前时间），由 JSON 节点连入
+//   - @config newValues=：旧画布逐字段配置：写入后的值，与 writeFields 按位置成对
+//   - @config createIfMissing=false：定位不到记录时按 sessionID/agentType/hostID 新建一条；写入值照常生效，留空 = 只建不改
+//   - @in writeValues：写入值（JSON 对象：字段名 → 值；now = 当前时间；+1 = 自增；{字段} = 取上游数据包的值，支持点路径）。命中与新建共用
+//   - @in createValues：仅新建时额外写入的字段（JSON 对象：字段名 → 值；now/+1 照旧）；与写入值重复时写入值优先
 //
 // 输出 JSON：读/写 = sessionID / State / StateColor / writtenFields / newValue / record；删除 = action / sessionID / success / detail；
 // 读取（outputMode=all）= items（每元素 = 命中记录的字段快照 JSON）/ count（形状固定，不可自定义）
-func SessionSheet(data map[string]any, matchFields string, op string, writeFields string, newValues string, createIfMissing bool, createValues string) map[string]any {
+func SessionSheet(data map[string]any, matchFields string, op string, writeFields string, newValues string, createIfMissing bool, createValues string, writeValues string) map[string]any {
 	locate, sessionID := locateFrom(data, matchFields)
 	if op == "delete" {
 		return deleteSessionRecord(locate, sessionID)
 	}
+	// 写入值口（新模型）：连了常量（json）就用它——字段名 → 值；解析失败按
+	// 「不写」处理，不回退旧配置（避免旧值意外复活）。未连（空串）= 旧画布
+	// 继续走 writeFields/newValues 逐字段配置。
+	var writeMap map[string]string
+	if raw := strings.TrimSpace(writeValues); raw != "" {
+		writeMap = map[string]string{}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			base.ReportToDebugConsole("", sessionID, "node_sheet_write",
+				fmt.Sprintf("写入值 JSON 解析失败：%v", err))
+		} else {
+			for k, v := range m {
+				writeMap[k] = toStr(v)
+			}
+		}
+	}
 	if op == "read" {
 		// 显式只读：忽略遗留的写入字段，保证本节点不写库。
 		writeFields = ""
+		writeMap = nil
 	}
 	// 操作=写入 或 旧画布未存「操作」（空串）：写入与否仍由「写入字段是否留空」决定。
 	res := base.EditSheet(base.SheetOption{
@@ -45,6 +67,7 @@ func SessionSheet(data map[string]any, matchFields string, op string, writeField
 		Locate:          locate,
 		WriteField:      writeFields,
 		NewValue:        newValues,
+		WriteValues:     writeMap,
 		Mode:            "writeThenRead",
 		CreateIfMissing: createIfMissing,
 		CreateValues:    createValues,
@@ -53,16 +76,30 @@ func SessionSheet(data map[string]any, matchFields string, op string, writeField
 		Agent:           pktAgent(data),
 		HostID:          pktHost(data),
 	})
+	// 调试上报用的字段/值清单：JSON 模型按写入值的键值对展示（键排序稳定）。
+	reportFields, reportValues := writeFields, newValues
+	if writeMap != nil {
+		keys := make([]string, 0, len(writeMap))
+		for k := range writeMap {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		vals := make([]string, 0, len(keys))
+		for _, k := range keys {
+			vals = append(vals, writeMap[k])
+		}
+		reportFields, reportValues = strings.Join(keys, ";"), strings.Join(vals, ";")
+	}
 	// 写表是画布自己的决策（不发 wire 帧）：命中且真写了列才上报，console
 	// 才能观察「哪个画布把哪条记录改成了什么」。
 	written, _ := res["written"].(bool)
 	if written {
 		base.ReportToDebugConsole("", sessionID, "node_sheet_write",
-			fmt.Sprintf("写入 %s = %s", writeFields, newValues))
+			fmt.Sprintf("写入 %s = %s", reportFields, reportValues))
 	}
 	if created, _ := res["created"].(bool); created {
 		base.ReportToDebugConsole("", sessionID, "node_sheet_create",
-			fmt.Sprintf("新建记录：sessionID=%s（写入字段 %s）", sessionID, writeFields))
+			fmt.Sprintf("新建记录：sessionID=%s（写入字段 %s）", sessionID, reportFields))
 	}
 	record, _ := res["record"].(map[string]any)
 	if record == nil {
