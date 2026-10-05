@@ -112,6 +112,9 @@ type Engine struct {
 	collectAt map[string]string
 	// loopBreakEdges：循环容器 id → 「跳出」口的出边（门槛判定跳出时直接下发）。
 	loopBreakEdges map[string][]flowEdge
+	// groupChildren：编组 id → 成员 id。容器里的只读复合节点（嵌套编组）在
+	// 根判定时递归展开，成员照常按元素执行。
+	groupChildren map[string][]string
 	// skipped 构建时被跳过的节点（已废弃：对应函数已被删除）的标签，
 	// 供宿主上报「画布里有残留节点」。
 	skipped []string
@@ -144,9 +147,15 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 		collectEdges:   map[string][]flowEdge{},
 		collectAt:      map[string]string{},
 		loopBreakEdges: map[string][]flowEdge{},
+		groupChildren:  map[string][]string{},
 		runner:         runner,
 	}
 	for _, n := range doc.Nodes {
+		if n.Type == "group" {
+			// 只读复合节点：记下成员表，容器根判定时递归展开（编组本身不可执行）。
+			e.groupChildren[n.ID] = n.Data.Children
+			continue
+		}
 		if n.Type == "foreach" {
 			// 可执行容器：参与执行，但没有节点函数（由引擎展开逐条执行）。
 			e.nodes[n.ID] = n
@@ -583,14 +592,24 @@ func (e *Engine) runContainer(c flowNode, packet any, q *[]qEntry, aux map[strin
 // 消费的根后跑；同类内按 ID 稳定排序。
 func (e *Engine) containerRoots(c flowNode) []string {
 	inner := map[string]bool{}
-	for _, id := range c.Data.Children {
-		if id == "" || id == c.ID {
-			continue
-		}
-		if _, ok := e.nodes[id]; ok {
-			inner[id] = true
+	// 嵌套只读编组（复合节点）的成员递归展开：容器里放编组时，编组成员照常
+	// 参与逐元素执行与根判定（编组本身不可执行，只是结构）。
+	var addInner func(ids []string)
+	addInner = func(ids []string) {
+		for _, id := range ids {
+			if id == "" || id == c.ID {
+				continue
+			}
+			if _, ok := e.nodes[id]; ok {
+				inner[id] = true
+				continue
+			}
+			if kids, ok := e.groupChildren[id]; ok {
+				addInner(kids)
+			}
 		}
 	}
+	addInner(c.Data.Children)
 	if len(inner) == 0 {
 		return nil
 	}

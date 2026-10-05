@@ -1,5 +1,6 @@
 // foreach 容器节点：本质上是「编组节点的一个特殊分支」——外观与交互沿用编组
-// （虚线卡片、双击进入、children 计数、重命名、端口 slot），区别是：
+// （虚线卡片、双击进入、children 计数、端口 slot），区别是：
+//   · 名称固定不可改（只有「真实分组」才允许重命名）。
 //   · 输入侧内置且唯一一个特殊端口「等待遍历的数组」（绿色、不可加不可删）：
 //     遍历的对象就是这个口进来的数组；内部成员每个元素各跑一遍。
 //   · 输出侧没有默认口，全部手动添加（可多个、可删），同为绿色：语义是把
@@ -12,7 +13,6 @@
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import type { Node } from '@xyflow/react';
-import { useState } from 'react';
 import { Plus, Ungroup } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
@@ -70,7 +70,6 @@ function ForeachHandle({ type, id, array }: { type: 'target' | 'source'; id: str
 }
 
 export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) {
-    const [editing, setEditing] = useState(false);
     const loop = Boolean(data.loopKind);
     const count = data.children?.length ?? 0;
     const inputs = data.slots?.inputs ?? [];
@@ -94,30 +93,13 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
             <CardHeader className={cn('grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl px-3 py-2', accentHead)}>
                 <div className="flex min-w-0 items-center gap-2">
                     <span aria-hidden="true" className={cn('inline-block size-2 shrink-0 rounded-full', accentDot)} />
-                    {editing ? (
-                        <input
-                            ref={(el) => el?.focus()}
-                            className="min-w-0 flex-1 truncate rounded bg-emerald-400/15 px-1 py-px font-mono text-sm outline-none nodrag"
-                            value={data.title}
-                            onChange={(e) => data.onRename?.(id, e.target.value)}
-                            onBlur={() => setEditing(false)}
-                            onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === 'Escape') (e.target as HTMLInputElement).blur();
-                            }}
-                            aria-label="foreach 名称"
-                        />
-                    ) : (
-                        <CardTitle
-                            className="min-w-0 flex-1 truncate cursor-text px-1 text-left font-mono text-sm nodrag"
-                            onDoubleClick={(e) => {
-                                e.stopPropagation();
-                                setEditing(true);
-                            }}
-                            title="双击重命名"
-                        >
-                            {data.title}
-                        </CardTitle>
-                    )}
+                    {/* foreach / loop 是特殊容器：名称固定，不提供重命名入口。 */}
+                    <CardTitle
+                        className="min-w-0 flex-1 truncate px-1 text-left font-mono text-sm"
+                        title={data.title}
+                    >
+                        {data.title}
+                    </CardTitle>
                     <span className="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground">{count} 节点</span>
                     <button
                         type="button"

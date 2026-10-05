@@ -11,7 +11,7 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 66;
+export const LAYOUT_VERSION = 67;
 
 // ---------------------------------------------------------------------------
 // 预置节点图 = 当前部署画布的快照（76 节点/79 连线/3 编组/2 容器，layoutV 51）：
@@ -258,7 +258,7 @@ export const DEFAULT_CONTAINERS: Array<{
         title: "Foreach 逐条处理",
         arrayField: "",
         parentGroup: "group-default-2",
-        members: ["Subsession Check", "Condition#15", "Condition#16", "Session Sheet#18", "Session Sheet#25", "Extract", "Condition#8", "Session Sheet#15", "Condition#9", "Condition#14", "Session Sheet#23", "Send Reminder", "Condition#10", "Session Sheet#16", "Condition#11", "Session Sheet#17", "Condition#12", "Clear Progress#1", "Session Sheet#32", "Send Reminder#1", "Condition#13", "Session Sheet#19", "Session Sheet#22", "循环#1", "Session Sheet#27", "Session Sheet#28", "Condition#17", "Session Sheet#29", "Constant#14", "Constant#15", "Constant#16", "Constant#17", "Constant#18", "Constant#19", "Constant#20", "Constant#21", "Constant#22"],
+        members: ["编组#0", "Extract", "Condition#8", "Session Sheet#15", "Condition#9", "Condition#14", "Session Sheet#23", "Send Reminder", "Condition#10", "Session Sheet#16", "Condition#11", "Session Sheet#17", "Condition#12", "Clear Progress#1", "Session Sheet#32", "Send Reminder#1", "Condition#13", "Session Sheet#19", "Session Sheet#22", "循环#1", "Session Sheet#27", "Session Sheet#28", "Condition#17", "Session Sheet#29", "Constant#14", "Constant#15", "Constant#17", "Constant#18", "Constant#20", "Constant#21", "Constant#22"],
         x: 780, y: 111.5,
     },
     {
@@ -443,10 +443,13 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
 /** 预置编组：members 里可用 容器#N 引用容器。 */
 /** 预置编组：members 里可用 容器#N 引用容器。 */
 /** 预置编组：members 里可用 容器#N 引用容器。 */
-export const DEFAULT_GROUPS: Array<{ title: string; members: string[]; x?: number; y?: number }> = [
+export const DEFAULT_GROUPS: Array<{ title: string; members: string[]; key?: string; locked?: boolean; x?: number; y?: number }> = [
     { title: "入口 1：EYE 活动", members: ["Eye Event", "Condition", "Boss Quiet", "Boss Progress", "Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "Condition#3", "Session Sheet#2", "Session Sheet#20", "Session Sheet#24", "Constant#1", "Session Sheet#30", "Clear Progress", "Session Sheet#26", "Constant#2", "Constant#3", "Constant#4", "Constant#5"] , x: 20, y: 25.67 },
     { title: "入口 2：Center轮询 EYE", members: ["Timer", "Constant", "Json Merge", "Session Sheet#3", "Query Eye", "容器#1"] , x: 20, y: 272.67 },
     { title: "入口 3：Center轮询 Session Sheet", members: ["Timer#1", "Session Sheet#14", "容器#0"] , x: 20, y: 502.67 },
+    // 只读复合节点：子会话检查（判断 + 两条状态写）。双击进入只做结构预览，
+    // 不可编辑；容器数组口从它的「数据包」输入槽喂进去。
+    { key: "编组#0", title: "Subsession Check", locked: true, members: ["Subsession Check", "Condition#15", "Condition#16", "Session Sheet#18", "Session Sheet#25", "Constant#16", "Constant#19"], x: 268, y: 1406 },
 ];
 
 // ---------------------------------------------------------------------------
@@ -456,7 +459,7 @@ export const DEFAULT_GROUPS: Array<{ title: string; members: string[]; x?: numbe
 export function buildDefaultGraph(nodes: FunctionNode[]): {
     instances: DefaultInstance[];
     edges: Array<{ source: string; target: string; sourceHandle?: string; targetHandle: string }>;
-    groups: Array<{ id: string; title: string; children: string[]; position: { x: number; y: number }; inputs: Array<{ childId: string; param: string; targets: string[] }>; outputs: Array<{ childId: string }> }>;
+    groups: Array<{ id: string; title: string; children: string[]; position: { x: number; y: number }; inputs: Array<{ childId: string; param: string; targets: string[] }>; outputs: Array<{ childId: string; handle?: string }>; locked?: boolean }>;
     containers: Array<{ id: string; title: string; arrayField: string; parentGroup: string; children: string[]; position: { x: number; y: number } }>;
     loops: Array<{ id: string; title: string; parent: string; children: string[]; values: Record<string, string>; position: { x: number; y: number } }>;
 } {
@@ -509,7 +512,14 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
     // 循环容器（长得像 foreach 的可执行容器）：key → 节点 id。
     const loopIds = DEFAULT_LOOPS.map((l, li) => ({ ...l, id: `loop-${li + 1}` }));
     const loopIdOf = new Map(loopIds.map((l) => [l.key, l.id]));
-    const resolveRef = (ref: string): string => resolveKey(ref) || containerIdOf.get(ref) || loopIdOf.get(ref) || '';
+    // 编组 key（只读复合编组）：容器 members 里可用 编组#N 引用编组。
+    const groupKeyOf = new Map(DEFAULT_GROUPS.filter((g) => g.key).map((g, _i) => [g.key as string, `group-default-${DEFAULT_GROUPS.indexOf(g)}`]));
+    const resolveRef = (ref: string): string => resolveKey(ref) || containerIdOf.get(ref) || loopIdOf.get(ref) || groupKeyOf.get(ref) || '';
+    // 被容器引用的编组：key → 容器 id（物化时容器把数组口接到它的输入槽）。
+    const groupParents = new Map<string, string>();
+    DEFAULT_CONTAINERS.forEach((c, ci) => {
+        for (const m of c.members) if (groupKeyOf.has(m)) groupParents.set(m, `foreach-${ci + 1}`);
+    });
     const edges: Array<{ source: string; target: string; sourceHandle?: string; targetHandle: string }> = [];
     for (const e of DEFAULT_EDGES) {
         const source = resolveRef(e.from);
@@ -560,6 +570,23 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
                 if (isIn && paramActive(inst?.values, p.name) && externalIn.has(key)) inputParams.push({ childId: id, param: p.name });
             }
         }
+        // 容器里的只读复合编组：成员没人喂（容器数组口是合成边，不在边表里）时，
+        // 为它开一个「数据包」输入槽——容器物化时会把数组口接到这个槽上。
+        if (g.key && groupParents.has(g.key)) {
+            for (const id of memberIds) {
+                const inst = instances.find((i) => i.id === id);
+                const fn = inst ? nodes.find((n) => n.id === inst.fnId) : undefined;
+                if (!fn) continue;
+                const hasData = (fn.params ?? []).some(
+                    (p) => p.name === 'data' && (p.role === 'in' || (p.role !== 'config' && !p.hasDefault)),
+                );
+                if (!hasData) continue;
+                const fed = edges.some((e) => e.target === id && (e.targetHandle ?? '').startsWith('in:data'));
+                if (!fed && !inputParams.some((x) => x.childId === id && x.param === 'data')) {
+                    inputParams.push({ childId: id, param: 'data' });
+                }
+            }
+        }
         // 组公开输入按参数名合并：同一 param（如 sessionID）只开一个输入槽，
         // targets 记录需要该 param 的组内成员，由合成边按 targets 分发。
         const inputs: Array<{ childId: string; param: string; targets: string[] }> = [];
@@ -573,7 +600,12 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
                 inputs[idx].targets.push(x.childId);
             }
         }
-        const outs = [...new Set(edges.filter((e) => childSet.has(e.source) && !childSet.has(e.target)).map((e) => e.source))].map((childId) => ({ childId }));
+        // 组输出按「成员 + 分路」拆口：同一个成员的不同分路（out:isSub / out:other）
+        // 各自一个出口，引擎重接时才不会把整包串到所有外部目标上。
+        const outs = [...new Set(edges.filter((e) => childSet.has(e.source) && !childSet.has(e.target)).map((e) => `${e.source}|${e.sourceHandle ?? 'out'}`))].map((k) => {
+            const at = k.lastIndexOf('|');
+            return { childId: k.slice(0, at), handle: k.slice(at + 1) };
+        });
         const groupId = `group-default-${gi}`;
         let cx = 0;
         let cy = 0;
@@ -589,7 +621,7 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
                 : memberIds.length
                   ? { x: Math.round(cx / memberIds.length - 150), y: Math.max(0, Math.round(cy / memberIds.length) - 40) }
                   : { x: 0, y: 0 };
-        return { id: groupId, title: g.title, children: memberIds, position, inputs, outputs: outs };
+        return { id: groupId, title: g.title, children: memberIds, position, inputs, outputs: outs, locked: !!g.locked };
         });
 
     return { instances, edges, groups, containers, loops };

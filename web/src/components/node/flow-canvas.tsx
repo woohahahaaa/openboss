@@ -1253,7 +1253,12 @@ const edgeSeq = useRef(0);
     const renameGroup = useCallback((gid: string, title: string) => {
         if (lockedFocusRef.current || isLockedById(gid)) return;
         commitEditHistory();
-        setNodes((prev) => prev.map((n) => (n.id === gid ? { ...n, data: { ...n.data, title } } : n)));
+        setNodes((prev) =>
+            prev.map((n) =>
+                // 只有「真实分组」可改名：foreach / loop 这类特殊容器名称固定。
+                n.id === gid && n.type === 'group' ? { ...n, data: { ...n.data, title } } : n,
+            ),
+        );
     }, []);
 
     // 从待编组的子节点推导：组输入端 = 子节点里还没有被组内边喂养的 in 参数；
@@ -1338,7 +1343,7 @@ const edgeSeq = useRef(0);
     // 落实为真实端口节点 + 内部连接边，并把外部跨组边重接到组卡片入口。
     // 兼容旧存储的两种外部边：target=成员（新默认图原始边）和 target=gid 带
     // gin:param / gin:childId:param 编码（旧版本导出），统一改成 gin:<portId>。
-    const materializePortsForGroup = (gid: string, children: Node[], inputs: Array<{ childId: string; param: string; targets: string[] }>, outputs: Array<{ childId: string }>, prevEdges: Edge[]) => {
+    const materializePortsForGroup = (gid: string, children: Node[], inputs: Array<{ childId: string; param: string; targets: string[] }>, outputs: Array<{ childId: string; handle?: string }>, prevEdges: Edge[]) => {
         let minX = Infinity;
         let minY = Infinity;
         let maxX = -Infinity;
@@ -1383,6 +1388,10 @@ const edgeSeq = useRef(0);
         outputs.forEach((x, i) => {
             portSeq.current += 1;
             const pid = `port-out-${gid}-${portSeq.current}`;
+            const handle = x.handle ?? 'out';
+            const branch = handle !== 'out' ? handle.replace(/^out:/, '') : '';
+            const memberName =
+                (children.find((c) => c.id === x.childId)?.data as { node?: { name?: string } } | undefined)?.node?.name ?? '输出';
             ports.push({
                 id: pid,
                 type: 'group-output' as const,
@@ -1391,7 +1400,7 @@ const edgeSeq = useRef(0);
                 data: {
                     portOf: gid,
                     dir: 'out' as const,
-                    label: `output ${i}`,
+                    label: branch ? `${memberName} 输出·${branch}` : `${memberName} 输出`,
                     onRemove: () => removePort(gid, 'out', pid),
                     onRename: (label: string) => renamePort(gid, 'out', pid, label),
                 } satisfies PortNodeData & Record<string, unknown>,
@@ -1400,11 +1409,11 @@ const edgeSeq = useRef(0);
             extraEdges.push({
                 id: `pe${edgeSeq.current}`,
                 source: x.childId,
-                sourceHandle: 'out',
+                sourceHandle: handle,
                 target: pid,
                 targetHandle: 'i',
             });
-            if (!childToPortOut.has(x.childId)) childToPortOut.set(x.childId, pid);
+            childToPortOut.set(`${x.childId}|${handle}`, pid);
         });
         // 重接外部跨组边到组卡片入口：
         //   · 输入：旧格式 target=gid + targetHandle=gin:param / gin:childId:param → gin:<portId>
@@ -1429,7 +1438,7 @@ const edgeSeq = useRef(0);
                 return childToPortOut.get(e.sourceHandle.slice(5));
             }
             if (memberSet.has(e.source) && !memberSet.has(e.target)) {
-                return childToPortOut.get(e.source);
+                return childToPortOut.get(`${e.source}|${e.sourceHandle ?? 'out'}`);
             }
             return undefined;
         };
@@ -1453,7 +1462,7 @@ const edgeSeq = useRef(0);
     // 容器自身的 in:data 入边改接到内置数据口的 gin: 槽位（卡片才显示得出来）；
     // 引擎侧按端口标记识别「数组入口 / 数据入口」，照旧收包执行。
     // anchor：空容器时按容器自身位置摆端口。
-    const materializeContainerPorts = (cid: string, anchor: { x: number; y: number }, members: Node[], prevEdges: Edge[], loop = false) => {
+    const materializeContainerPorts = (cid: string, anchor: { x: number; y: number }, members: Node[], prevEdges: Edge[], loop = false, allPorts: Node[] = []) => {
         const kidSet = new Set(members.map((m) => m.id));
         const fed = new Set<string>();
         for (const e of prevEdges) {
@@ -1514,6 +1523,28 @@ const edgeSeq = useRef(0);
                 target: m.id,
                 targetHandle: 'in:data',
             });
+        }
+        // 组卡片成员（只读复合编组）：数组口接到它的输入槽上（引擎按组端口解析成
+        // 「数组口 → 组内成员」；端口已有人接时不重复接）。
+        for (const m of members) {
+            if (m.type !== 'group') continue;
+            for (const p of allPorts) {
+                if (p.type !== 'group-input') continue;
+                const pd = p.data as unknown as PortNodeData;
+                if (pd.portOf !== m.id) continue;
+                const hasIn = prevEdges.some(
+                    (e) => e.target === p.id || (e.target === m.id && e.targetHandle === `gin:${p.id}`),
+                );
+                if (hasIn) continue;
+                edgeSeq.current += 1;
+                extraEdges.push({
+                    id: `pe${edgeSeq.current}`,
+                    source: inPid,
+                    sourceHandle: 'o',
+                    target: m.id,
+                    targetHandle: `gin:${p.id}`,
+                });
+            }
         }
         // 容器自身的入边改接到内置数据口 slot（in:data → gin:<数据口>）。
         let reconnectedEdges = prevEdges.map((e) =>
@@ -1984,6 +2015,7 @@ const edgeSeq = useRef(0);
                     data: {
                         title: g.title,
                         children: g.children,
+                        locked: g.locked,
                         onUngroup: (gid: string) => ungroupById(gid),
                         onRename: (gid: string, title: string) => renameGroup(gid, title),
                     },
@@ -2015,7 +2047,7 @@ const edgeSeq = useRef(0);
                 });
                 // 内置数据口 + 跳出口；循环体到容器外的线自动物化成透传口。
                 const memberNodes = allNodes.filter((n) => kids.has(n.id));
-                const { ports: lPorts, extraEdges: lEdges, reconnectedEdges: lReEdges } = materializeContainerPorts(ld.id, ld.position, memberNodes, allEdges, true);
+                const { ports: lPorts, extraEdges: lEdges, reconnectedEdges: lReEdges } = materializeContainerPorts(ld.id, ld.position, memberNodes, allEdges, true, allNodes.filter(isPortNode));
                 allNodes = [...allNodes, ...lPorts];
                 allEdges = [...lReEdges, ...lEdges];
             }
@@ -2039,7 +2071,7 @@ const edgeSeq = useRef(0);
                 });
                 // 内部端口：数组输入（连根成员）+ 透传输出；容器自身入/出边改接到 slot。
                 const memberNodes = allNodes.filter((n) => kids.has(n.id));
-                const { ports: cPorts, extraEdges: cEdges, reconnectedEdges: cReEdges } = materializeContainerPorts(cd.id, cd.position, memberNodes, allEdges);
+                const { ports: cPorts, extraEdges: cEdges, reconnectedEdges: cReEdges } = materializeContainerPorts(cd.id, cd.position, memberNodes, allEdges, false, allNodes.filter(isPortNode));
                 allNodes = [...allNodes, ...cPorts];
                 allEdges = [...cReEdges, ...cEdges];
             }
@@ -2559,7 +2591,7 @@ const edgeSeq = useRef(0);
                                 });
                                 // 内置数据口 + 跳出口；循环体到容器外的线自动物化成透传口。
                                 const memberNodes = allNodes.filter((n) => kids.has(n.id));
-                                const { ports: lPorts, extraEdges: lEdges, reconnectedEdges: lReEdges } = materializeContainerPorts(ld.id, ld.position, memberNodes, allEdges, true);
+                                const { ports: lPorts, extraEdges: lEdges, reconnectedEdges: lReEdges } = materializeContainerPorts(ld.id, ld.position, memberNodes, allEdges, true, allNodes.filter(isPortNode));
                                 allNodes = [...allNodes, ...lPorts];
                                 allEdges = [...lReEdges, ...lEdges];
                             }
@@ -2583,7 +2615,7 @@ const edgeSeq = useRef(0);
                                 });
                                 // 内部端口：数组输入（连根成员）+ 透传输出；容器自身入/出边改接到 slot。
                                 const memberNodes = allNodes.filter((n) => kids.has(n.id));
-                                const { ports: cPorts, extraEdges: cEdges, reconnectedEdges: cReEdges } = materializeContainerPorts(cd.id, cd.position, memberNodes, allEdges);
+                                const { ports: cPorts, extraEdges: cEdges, reconnectedEdges: cReEdges } = materializeContainerPorts(cd.id, cd.position, memberNodes, allEdges, false, allNodes.filter(isPortNode));
                                 allNodes = [...allNodes, ...cPorts];
                                 allEdges = [...cReEdges, ...cEdges];
                             }
