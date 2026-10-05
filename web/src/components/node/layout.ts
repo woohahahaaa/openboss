@@ -11,7 +11,7 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 57;
+export const LAYOUT_VERSION = 61;
 
 // ---------------------------------------------------------------------------
 // 预置节点图 = 当前部署画布的快照（76 节点/79 连线/3 编组/2 容器，layoutV 51）：
@@ -53,10 +53,11 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Condition#15": { "rules": "[{\"name\":\"hasChild\",\"match\":\"all\",\"conds\":[{\"field\":\"count\",\"op\":\">\",\"value\":\"0\"}]}]" },
     "Condition#16": { "rules": "[{\"name\":\"isSub\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"subsession_working\"}]}]" },
     "Condition#17": { "rules": "[{\"name\": \"tooManyFailures\", \"match\": \"all\", \"conds\": [{\"field\": \"RemindFailedCount\", \"op\": \">=\", \"value\": \"3\"}]}]" },
+    "Condition#18": { "rules": "[{\"name\":\"success\",\"match\":\"all\",\"conds\":[{\"field\":\"success\",\"op\":\"=\",\"value\":\"true\"}]}]" },
     "Session Sheet": { "matchFields": "sessionID;agent;host", "newValues": "", "op": "read", "writeFields": "" },
     "Session Sheet#1": { "matchFields": "sessionID;agent;host", "newValues": "", "op": "read", "writeFields": "" },
     "Session Sheet#2": { "matchFields": "sessionID;agent;host", "newValues": "working;now;0;#4cc157;{sessionName};{model};{reportedParentSessionID};0", "op": "write", "writeFields": "State;LastValidAt;ReminderedCount;StateColor;SessionName;Model;ParentSessionID;RemindFailedCount", "createIfMissing": "true" },
-    "Session Sheet#3": { "filterField": "State", "filterValues": "", "op": "read", "outputMode": "all", "matchFields": "sessionID;agent;host" },
+    "Session Sheet#3": { "op": "read", "outputMode": "all", "matchFields": "sessionID;agent;host;State" },
     "Session Sheet#4": { "matchFields": "item.sessionID", "newValues": "", "op": "read", "writeFields": "" },
     "Session Sheet#5": { "matchFields": "sessionID", "newValues": "working;0;0;#4cc157", "op": "write", "writeFields": "State;NotFoundStreak;NotFoundStreakAt;StateColor" },
     "Session Sheet#6": { "matchFields": "sessionID", "newValues": "0;0", "op": "write", "writeFields": "NotFoundStreak;NotFoundStreakAt" },
@@ -67,7 +68,7 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Session Sheet#11": { "matchFields": "sessionID", "newValues": "+1", "op": "write", "writeFields": "NotFoundStreak" },
     "Session Sheet#12": { "matchFields": "sessionID", "newValues": "deleted;#868686", "op": "write", "writeFields": "State;StateColor" },
     "Session Sheet#13": { "matchFields": "item.sessionID", "newValues": "archived;#868686", "op": "write", "writeFields": "State;StateColor" },
-    "Session Sheet#14": { "filterField": "State", "filterValues": "", "matchFields": "sessionID;agent;host", "newValues": "", "op": "read", "outputMode": "all", "writeFields": "" },
+    "Session Sheet#14": { "matchFields": "sessionID;agent;host", "newValues": "", "op": "read", "outputMode": "all", "writeFields": "" },
     "Session Sheet#15": { "matchFields": "sessionID", "newValues": "", "op": "delete", "writeFields": "" },
     "Session Sheet#16": { "matchFields": "sessionID", "newValues": "+1;now;#f4514f;0", "op": "write", "writeFields": "ReminderedCount;LastRemindedAt;StateColor;RemindFailedCount" },
     "Session Sheet#17": { "matchFields": "sessionID", "newValues": "sick;now;#f07900", "op": "write", "writeFields": "State;EndAt;StateColor" },
@@ -86,6 +87,7 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Session Sheet#30": { "op": "write", "matchFields": "sessionID", "writeFields": "SessionName", "newValues": "{sessionName}" },
     "Session Sheet#31": { "op": "write", "matchFields": "sessionID", "writeFields": "SessionName;Model;Project", "newValues": "{item.title};{item.model};{item.project}" },
     "Constant": { "value": "working;subsession_working;stopped;error;sick;remind_failed;deleted;archived" },
+    "Json Merge": { "field": "State" },
     "Timer": { "periodSeconds": "30" },
     "Timer#1": { "periodSeconds": "1" },
     "Query Eye": { "sessionFields": "sessionID;agent;host" },
@@ -110,66 +112,68 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Condition", x: 1160, y: 569.5 },
     { name: "Condition", x: 1920, y: 753.62 },
     { name: "Condition", x: 780, y: -6.1 },
-    { name: "Condition", x: 268, y: 1052.5 },
-    { name: "Condition", x: 1028, y: 836.56 },
-    { name: "Condition", x: 1028, y: 1117.56 },
-    { name: "Condition", x: 1028, y: 1398.56 },
-    { name: "Condition", x: 1408, y: 323.65 },
-    { name: "Condition", x: 1788, y: 537.44 },
-    { name: "Condition", x: 2548, y: 989.75 },
-    { name: "Condition", x: 3688, y: 233 },
-    { name: "Condition", x: 1408, y: 685.65 },
-    { name: "Condition", x: 2168, y: 997.62 },
-    { name: "Condition", x: 1408, y: 1242.65 },
-    { name: "Condition", x: 648, y: 1396.75 },
-    { name: "Condition", x: 1028, y: 1162.75 },
-    { name: "Condition", x: 3688, y: 514 },
+    { name: "Condition", x: 648, y: 920.5 },
+    { name: "Condition", x: 1408, y: 703.81 },
+    { name: "Condition", x: 1408, y: 984.81 },
+    { name: "Condition", x: 1408, y: 1265.81 },
+    { name: "Condition", x: 1408, y: 297.65 },
+    { name: "Condition", x: 1788, y: 511.44 },
+    { name: "Condition", x: 2548, y: 963.75 },
+    { name: "Condition", x: 3688, y: 207 },
+    { name: "Condition", x: 1408, y: 659.65 },
+    { name: "Condition", x: 2168, y: 971.62 },
+    { name: "Condition", x: 1408, y: 1216.65 },
+    { name: "Condition", x: 648, y: 1370.75 },
+    { name: "Condition", x: 1028, y: 1136.75 },
+    { name: "Condition", x: 3688, y: 488 },
+    { name: "Condition", x: 648, y: -512.75 },
     { name: "Boss Quiet", x: 1540, y: 342.68 },
     { name: "Boss Progress", x: 1540, y: 136.68 },
     { name: "Session Sheet", x: 780, y: 625.9 },
     { name: "Session Sheet", x: 1540, y: 548.68 },
     { name: "Session Sheet", x: 2300, y: 1032.25 },
+    { name: "Session Sheet", x: 780, y: 20.0 },
+    { name: "Session Sheet", x: 1028, y: 317.56 },
+    { name: "Session Sheet", x: 1788, y: 283.85 },
+    { name: "Session Sheet", x: 1788, y: 803.85 },
+    { name: "Session Sheet", x: 1028, y: 786.56 },
+    { name: "Session Sheet", x: 1788, y: 1271.85 },
+    { name: "Session Sheet", x: 1028, y: 1255.56 },
+    { name: "Session Sheet", x: 1788, y: 1739.85 },
+    { name: "Session Sheet", x: 1788, y: 2207.85 },
+    { name: "Session Sheet", x: 2928, y: 234.5 },
+    { name: "Session Sheet", x: 1028, y: 1724.56 },
     { name: "Session Sheet", x: 400, y: 20.0 },
-    { name: "Session Sheet", x: 648, y: 438.19 },
-    { name: "Session Sheet", x: 1408, y: 407.65 },
-    { name: "Session Sheet", x: 1408, y: 927.65 },
-    { name: "Session Sheet", x: 648, y: 907.19 },
-    { name: "Session Sheet", x: 1408, y: 1395.65 },
-    { name: "Session Sheet", x: 648, y: 1376.19 },
-    { name: "Session Sheet", x: 1408, y: 1863.65 },
-    { name: "Session Sheet", x: 1408, y: 2331.65 },
-    { name: "Session Sheet", x: 2548, y: 20 },
-    { name: "Session Sheet", x: 648, y: 1845.19 },
-    { name: "Session Sheet", x: 400, y: 20.0 },
-    { name: "Session Sheet", x: 1788, y: 1240.44 },
-    { name: "Session Sheet", x: 2928, y: 468 },
-    { name: "Session Sheet", x: 4068, y: 20 },
-    { name: "Session Sheet", x: 1028, y: 1443.75 },
-    { name: "Session Sheet", x: 2548, y: 1270.75 },
+    { name: "Session Sheet", x: 1788, y: 1214.44 },
+    { name: "Session Sheet", x: 2928, y: 442 },
+    { name: "Session Sheet", x: 4068, y: -6 },
+    { name: "Session Sheet", x: 1028, y: 1417.75 },
+    { name: "Session Sheet", x: 2548, y: 1244.75 },
     { name: "Session Sheet", x: 1540, y: 1069.68 },
-    { name: "Session Sheet", x: 1788, y: 375.75 },
-    { name: "Session Sheet", x: 3308, y: 45 },
-    { name: "Session Sheet", x: 1788, y: 1617.44 },
+    { name: "Session Sheet", x: 2168, y: 234 },
+    { name: "Session Sheet", x: 3308, y: 19 },
+    { name: "Session Sheet", x: 1788, y: 1591.44 },
     { name: "Session Sheet", x: 1160, y: 948.5 },
-    { name: "Session Sheet", x: 1408, y: 1814.65 },
+    { name: "Session Sheet", x: 1408, y: 1788.65 },
     { name: "Session Sheet", x: 1920, y: 1034.62 },
-    { name: "Session Sheet", x: 2928, y: 988 },
-    { name: "Session Sheet", x: 3308, y: 514 },
-    { name: "Session Sheet", x: 4068, y: 514 },
+    { name: "Session Sheet", x: 2928, y: 962 },
+    { name: "Session Sheet", x: 3308, y: 488 },
+    { name: "Session Sheet", x: 4068, y: 488 },
     { name: "Session Sheet", x: 780, y: 1146.9 },
-    { name: "Session Sheet", x: 1028, y: 1679.56 },
-    { name: "Subsession Check", x: 268, y: 1434.25 },
-    { name: "Constant", x: 20, y: 74.5 },
+    { name: "Session Sheet", x: 1408, y: 1546.81 },
+    { name: "Subsession Check", x: 268, y: 1406.25 },
+    { name: "Constant", x: 20, y: 61.5 },
     { name: "Clear Progress", x: 1160, y: 363.5 },
-    { name: "Timer", x: 20, y: 282.5 },
-    { name: "Timer", x: 20, y: 178.5 },
-    { name: "Query Eye", x: 780, y: 137.0 },
-    { name: "Query Eye", x: 268, y: 315.75 },
-    { name: "Delay", x: -112, y: 328.75 },
+    { name: "Timer", x: 20, y: 269.5 },
+    { name: "Timer", x: 20, y: 152.5 },
+    { name: "Json Merge", x: 400, y: 127.0 },
+    { name: "Query Eye", x: 1160, y: 124.0 },
+    { name: "Query Eye", x: 268, y: 187 },
+    { name: "Delay", x: -112, y: 200 },
     { name: "Delay", x: -112, y: -476.75 },
-    { name: "Extract", x: 1408, y: 1523.65 },
-    { name: "Send Reminder", x: 2168, y: 1278.62 },
-    { name: "Send Reminder", x: 1788, y: 903.44 },
+    { name: "Extract", x: 1408, y: 1497.65 },
+    { name: "Send Reminder", x: 2168, y: 1252.62 },
+    { name: "Send Reminder", x: 1788, y: 877.44 },
     { name: "Send Reminder", x: 268, y: -512.75 },
     { name: "JSON", x: 780, y: 291.9 },
 ];
@@ -194,7 +198,7 @@ export const DEFAULT_CONTAINERS: Array<{
         arrayField: "",
         parentGroup: "group-default-2",
         members: ["Subsession Check", "Condition#15", "Condition#16", "Session Sheet#18", "Session Sheet#25", "Extract", "Condition#8", "Session Sheet#15", "Condition#9", "Condition#14", "Session Sheet#23", "Send Reminder", "Condition#10", "Session Sheet#16", "Condition#11", "Session Sheet#17", "Condition#12", "Send Reminder#1", "Condition#13", "Session Sheet#19", "Session Sheet#22", "循环#1", "Session Sheet#27", "Session Sheet#28", "Condition#17", "Session Sheet#29"],
-        x: 780, y: 137.5,
+        x: 780, y: 111.5,
     },
     {
         key: "容器#1",
@@ -202,7 +206,7 @@ export const DEFAULT_CONTAINERS: Array<{
         arrayField: "",
         parentGroup: "group-default-1",
         members: ["Condition#4", "Session Sheet#4", "Condition#5", "Session Sheet#5", "Session Sheet#6", "Session Sheet#7", "Condition#6", "Session Sheet#8", "Session Sheet#9", "Condition#7", "Session Sheet#10", "Session Sheet#11", "循环#0", "Session Sheet#12", "Session Sheet#13", "Session Sheet#21", "Session Sheet#31"],
-        x: 1160, y: 137.5,
+        x: 1540, y: 124.5,
     },
 ];
 
@@ -229,16 +233,17 @@ export const DEFAULT_LOOPS: Array<{
             maxLoops: "10",
             breakCondition: "{\"field\":\"NotFoundStreak\",\"op\":\">=\",\"value\":\"3\"}",
         },
-        x: 2168, y: 410.75,
+        x: 2548, y: 269,
     },
-    // 入口3 的补发重试：Delay#1 + Send Reminder 装进循环体；最多补发 2 次。
+    // 入口3 的补发重试：Delay#1 + Send Reminder#2 + 循环体内的判断 Condition#18；
+    // 最多补发 2 次，任意一次成功即出循环（成功包不再回环）。
     {
         key: "循环#1",
         title: "Loop",
         parent: "容器#0",
-        members: ["Delay#1", "Send Reminder#2"],
+        members: ["Delay#1", "Send Reminder#2", "Condition#18"],
         values: { maxLoops: "2", breakCondition: "" },
-        x: 2928, y: 69,
+        x: 2928, y: 43,
     },
 ];
 /** 预置连线：sourceHandle=out 走 result；分路走 out:<名>；name#n 指第 n 实例，容器用 容器#N。 */
@@ -256,8 +261,9 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     // 活跃事件只负责复活成 working；是否有活跃子会话由入口3 的子会话检查节点统一裁决。
     { from: "Condition#2", to: "Session Sheet#2", param: "data", sourceHandle: "out:hasChild" },
     { from: "Condition#2", to: "Session Sheet#2", param: "data", sourceHandle: "out:other" },
-    { from: "Timer", to: "Session Sheet#3", param: "data" },
-    { from: "Constant", to: "Session Sheet#3", param: "filterValues" },
+    { from: "Timer", to: "Json Merge", param: "data" },
+    { from: "Constant", to: "Json Merge", param: "value" },
+    { from: "Json Merge", to: "Session Sheet#3", param: "data" },
     { from: "Session Sheet#3", to: "Query Eye", param: "data" },
     { from: "Query Eye", to: "容器#1", param: "data" },
     { from: "Condition#4", to: "Session Sheet#4", param: "data", sourceHandle: "out:queryOk" },
@@ -302,8 +308,12 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: "Session Sheet#21", to: "循环#0", param: "data" },
     { from: "Session Sheet#22", to: "Condition#11", param: "data" },
     { from: "Condition#10", to: "循环#1", param: "data", sourceHandle: "out:other" },
-    { from: "Send Reminder#2", to: "Condition#10", param: "data" },
+    { from: "Send Reminder#2", to: "Condition#18", param: "data" },
     { from: "Delay#1", to: "Send Reminder#2", param: "data" },
+    // 循环体内判断：成功 → 出循环写成功；失败 → 记一次失败并回环进入下一轮。
+    { from: "Condition#18", to: "Session Sheet#16", param: "data", sourceHandle: "out:success" },
+    { from: "Condition#18", to: "Session Sheet#27", param: "data", sourceHandle: "out:other" },
+    { from: "Condition#18", to: "循环#1", param: "data", sourceHandle: "out:other" },
     { from: "Condition", to: "Session Sheet#24", param: "data", sourceHandle: "out:bossQuiet" },
     { from: "Condition", to: "Condition#3", param: "data", sourceHandle: "out:bossProgress" },
     { from: "Condition#3", to: "Clear Progress", param: "data", sourceHandle: "out:stop" },
@@ -341,7 +351,7 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
 /** 预置编组：members 里可用 容器#N 引用容器。 */
 export const DEFAULT_GROUPS: Array<{ title: string; members: string[]; x?: number; y?: number }> = [
     { title: "入口 1：EYE 活动", members: ["Eye Event", "Condition", "Boss Quiet", "Boss Progress", "Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "Condition#3", "Session Sheet#2", "Session Sheet#20", "Session Sheet#24", "JSON", "Session Sheet#30", "Clear Progress", "Session Sheet#26"] , x: 20, y: 25.67 },
-    { title: "入口 2：Center轮询 EYE", members: ["Timer", "Constant", "Session Sheet#3", "Query Eye", "容器#1"] , x: 20, y: 272.67 },
+    { title: "入口 2：Center轮询 EYE", members: ["Timer", "Constant", "Json Merge", "Session Sheet#3", "Query Eye", "容器#1"] , x: 20, y: 272.67 },
     { title: "入口 3：Center轮询 Session Sheet", members: ["Timer#1", "Session Sheet#14", "容器#0"] , x: 20, y: 502.67 },
 ];
 
@@ -427,9 +437,8 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
     const groups = DEFAULT_GROUPS.map((g, gi) => {
         const memberIds = g.members.map(resolveRef).filter(Boolean);
         const childSet = new Set(memberIds);
-        const fed = new Set(edges.filter((e) => childSet.has(e.source) && childSet.has(e.target)).map((e) => `${e.target}${e.targetHandle}`));
-        // 外部入边（组外 → 组内成员）：即便该 param 也被组内边喂养，也要开一个
-        // 组输入槽——共享子链（如停止链）会被入口1 与入口3 同时触发。
+        // 组输入槽只由真实跨组入边产生（如入口3 停止链跨组进 Clear Progress）；
+        // 组内没人喂、组外也没接的空输入不再自动开槽，避免长出悬空死端口。
         const externalIn = new Set(
             edges
                 .filter((e) => !childSet.has(e.source) && childSet.has(e.target) && (e.targetHandle ?? '').startsWith('in:'))
@@ -445,7 +454,7 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
             for (const p of fn.params ?? []) {
                 const isIn = p.role === 'in' || (p.role !== 'config' && !p.hasDefault);
                 const key = `${id}in:${p.name}`;
-                if (isIn && paramActive(inst?.values, p.name) && (!fed.has(key) || externalIn.has(key))) inputParams.push({ childId: id, param: p.name });
+                if (isIn && paramActive(inst?.values, p.name) && externalIn.has(key)) inputParams.push({ childId: id, param: p.name });
             }
         }
         // 组公开输入按参数名合并：同一 param（如 sessionID）只开一个输入槽，

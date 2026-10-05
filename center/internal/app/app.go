@@ -71,7 +71,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -186,8 +185,8 @@ func bindHookSource(binder hookSourceBinder, sessionID, agent, directory string,
 
 // Run is the top-level entry point. It dispatches on the leading positional
 // subcommand: `serve` runs the background service, `up` ensures (and
-// supervises) a running service, `app` opens the desktop shell, `version`
-// prints the version, and the default form opens the interactive stdin menu.
+// supervises) a running service, `service` manages login autostart, and
+// `version` prints the version.
 func Run(args []string) error {
 	subcommand := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -213,19 +212,15 @@ func Run(args []string) error {
 	switch subcommand {
 	case "serve":
 		return runServer(*dev, logf)
-	case "app":
-		return runApp(*dev, logf)
 	case "up":
 		return runUp(*dev, supervise, logf)
+	case "service":
+		return runService(fs.Args())
 	case "version":
 		fmt.Println(Version)
 		return nil
 	default:
-		if runtime.GOOS == "windows" && subcommand == "" {
-			// Windows 上直接双击 exe 走桌面壳。
-			return runApp(*dev, logf)
-		}
-		return fmt.Errorf("boss: unknown command %q (expected: serve | app | up | version)", subcommand)
+		return fmt.Errorf("boss: unknown command %q (expected: serve | up | service | version)", subcommand)
 	}
 }
 

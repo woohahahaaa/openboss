@@ -102,6 +102,12 @@ const OUT_TYPE_LABELS: Record<string, string> = {
     'Foreach:all': '数组',
 };
 
+/** 个别节点的参数显示名覆盖（键 = 节点名）。 */
+const NODE_INPUT_LABELS: Record<string, Record<string, string>> = {
+    'Json Merge': { value: '值', field: '字段名' },
+    JsonMerge: { value: '值', field: '字段名' },
+};
+
 /** 输入参数的语义名（扫描器只给英文名 + help，这里补中文显示名）。 */
 const INPUT_LABELS: Record<string, string> = {
     data: '数据包',
@@ -160,12 +166,14 @@ function PortHandle({ type, id }: { type: 'target' | 'source'; id: string }) {
 }
 
 /** 参数行：一行内名字 + 类型 + 端口标题，输入 handle 嵌在行内（与文字同行）。 */
-function PortRow({ param }: { param: ParamInfo }) {
+function PortRow({ param, nodeName }: { param: ParamInfo; nodeName?: string }) {
     const typeLabel = typeLabelOf(param.type);
     return (
         <div className="relative flex h-5 items-center gap-2 px-3 text-[11px]">
             <PortHandle type="target" id={`in:${param.name}`} />
-            <span className="min-w-0 shrink truncate font-mono" title={param.help || param.name}>{INPUT_LABELS[param.name] ?? param.name}</span>
+            <span className="min-w-0 shrink truncate font-mono" title={param.help || param.name}>
+                {NODE_INPUT_LABELS[nodeName ?? '']?.[param.name] ?? INPUT_LABELS[param.name] ?? param.name}
+            </span>
             {typeLabel && <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{typeLabel}</span>}
         </div>
     );
@@ -277,6 +285,8 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     const deprecated = Boolean((data as { deprecated?: boolean }).deprecated);
     // 与 foreach / 编组同色的节点：Loop（循环）与 Subsession Check（找子会话）。
     const accentNode = node.name === 'Loop' || node.name === 'Subsession Check';
+    // 参数显示名：先看节点级覆盖，再走通用表。
+    const labelOf = (name: string) => NODE_INPUT_LABELS[node.name]?.[name] ?? INPUT_LABELS[name] ?? name;
     const isSheetNode = node.name === 'Session Sheet';
     // Session Sheet 的「无记录则新建」开关：关着时不出「新建字段」输入口。
     const sheetCreateOn = (data.values?.['createIfMissing'] ?? 'false') === 'true';
@@ -404,6 +414,8 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     // 键名按数据包实际键（agent/host）；旧存档里的 agentID/hostID 拼法在
     // 展示和回写时都归一化为 agent/host。
     const FILTER_KEYS = ['sessionID', 'agent', 'host'];
+    // 筛选字段行候选：定位三键 + 全表字段（State 等）；值都取自数据包。
+    const filterKeyOptions = [...FILTER_KEYS, ...sheetFieldOptions.filter((k) => !FILTER_KEYS.includes(k))];
     const normalizeFilterKey = (k: string) => (k === 'agentID' ? 'agent' : k === 'hostID' ? 'host' : k);
     const filterRows = useMemo(() => {
         if (!isSheet) return [];
@@ -491,7 +503,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                             输入
                         </div>
                         {inputs.map((p) => (
-                            <PortRow key={p.name} param={p} />
+                            <PortRow key={p.name} param={p} nodeName={node.name} />
                         ))}
                     </section>
                 )}
@@ -585,7 +597,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                             </button>
                         </div>
                         <div className="px-3 pb-1 text-[10px] text-muted-foreground/50">
-                            取值来自上游数据包，多条条件同时生效；命中多条取第一条。
+                            取值来自上游数据包（分号多选任一命中，空 = 通配）；多条条件 AND，命中多条取第一条。
                         </div>
                         {filterRows.length === 0 ? (
                             <div className="px-3 pb-1 text-[10px] text-muted-foreground/50">
@@ -603,7 +615,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                         }
                                         className="h-6 min-w-0 flex-1 rounded border border-input bg-transparent px-1 font-mono text-[10px] outline-none nodrag"
                                     >
-                                        {FILTER_KEYS.map((opt) => (
+                                        {filterKeyOptions.map((opt) => (
                                             <option key={opt} value={opt}>
                                                 {opt}
                                             </option>
@@ -688,36 +700,9 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
             </div>
         </div>
         {sheetReadAll && (
-            <>
-                <div className="flex items-center gap-1.5 px-2 py-px text-xs">
-                    <select
-                        value={data.values?.['filterField'] ?? 'State'}
-                        onChange={(e) => data.onConfigChange('filterField', e.target.value)}
-                        className="h-6 min-w-0 flex-1 rounded border border-input bg-transparent px-1 font-mono text-[10px] outline-none nodrag"
-                    >
-                        {sheetFieldOptions.map((opt) => (
-                            <option key={opt} value={opt}>
-                                {opt}
-                            </option>
-                        ))}
-                    </select>
-                    <span className="shrink-0 text-muted-foreground/60">中任一值</span>
-                </div>
-                <div className="relative flex items-center gap-1.5 px-2 py-px text-xs">
-                    <PortHandle type="target" id="in:filterValues" />
-                    <span className="w-12 shrink-0 truncate font-mono text-[10px] text-muted-foreground" title="连常量节点给出筛选值（分号多选）">筛选值</span>
-                    <Input
-                        className="h-6 min-w-0 flex-1 text-[10px] nodrag"
-                        type="text"
-                        placeholder="如 working;subsession_working（或左侧连常量节点）"
-                        value={data.values?.['filterValues'] ?? ''}
-                        onChange={(e) => data.onConfigChange('filterValues', e.target.value)}
-                    />
-                </div>
-                <div className="px-3 pt-1 text-[10px] text-muted-foreground/70">
-                    命中所有：按字段值筛出全部命中记录；输出固定为「数组」（每元素 = 记录字段 JSON），不可自定义；值留空 = 全部记录。
-                </div>
-            </>
+            <div className="px-3 pt-1 text-[10px] text-muted-foreground/70">
+                命中所有：按上面「筛选字段」行筛出全部命中记录（值取自数据包，分号多选任一命中；包内该字段为空 = 该行通配）；输出固定为「数组」。
+            </div>
         )}
     </section>
 )}
@@ -895,7 +880,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                 className="flex items-center gap-1.5 px-2 py-px text-xs"
                             >
                                 <span className="min-w-14 shrink-0 whitespace-nowrap font-mono text-[10px] text-muted-foreground" title={p.help || p.name}>
-                                    {INPUT_LABELS[p.name] ?? p.name}
+                                    {labelOf(p.name)}
                                 </span>
                                 <div className="min-w-0 flex-1">
                                     {node.name === 'JSON' && p.name === 'value' ? (

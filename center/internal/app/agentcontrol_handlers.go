@@ -326,7 +326,7 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 		full := filepath.Join(dir, filename)
 		f, err := os.Open(full)
 		if err != nil {
-			writeJSONError(w, http.StatusNotFound, "Courier 安装包未找到（"+filename+"）。请先在项目根目录运行 ./pack.sh courier-mac 或 ./pack.sh courier-win。")
+			writeJSONError(w, http.StatusNotFound, "Courier 安装包未找到（"+filename+"）。请先构建 Courier 安装包并放到 courier/build/bin/。")
 			return
 		}
 		defer f.Close()

@@ -1,7 +1,7 @@
 //go:build !pwa_dev
 
 // Production web UI embedding: the built web/dist is copied here by
-// pack.sh before `go build`. In dev mode (pwa_dev tag) this file is
+// alive.sh before `go build`. In dev mode (pwa_dev tag) this file is
 // excluded and webui_dev.go provides a nil handler instead.
 package app
 

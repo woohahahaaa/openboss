@@ -89,9 +89,21 @@ func ensureBackendUp(dev bool, logf func(string, ...interface{})) error {
 			return err
 		}
 	}
-	if !supervisorAlive(logf) {
-		if err := spawnSupervisor(dev); err != nil {
-			return err
+	if serviceActive() {
+		// 后端归系统服务管（launchd/systemd/任务计划）：让它拉起，绝不再起
+		// 本地守护，否则两边会抢端口和 center.lock。
+		fmt.Println("boss up: backend is managed by the autostart service; asking it to start")
+		if err := serviceStart(true); err != nil {
+			logf("up: autostart service start failed: %v", err)
+		}
+	} else {
+		if serviceInstalled() {
+			logf("up: autostart service is paused; using the local supervisor (service returns at next login)")
+		}
+		if !supervisorAlive(logf) {
+			if err := spawnSupervisor(dev); err != nil {
+				return err
+			}
 		}
 	}
 	deadline := time.Now().Add(upWaitTimeout)

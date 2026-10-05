@@ -61,10 +61,10 @@ const (
 	DefaultProgressReportRemindMin = 10
 )
 
-// BuildPort, when non-empty and valid, overrides DefaultPort. pack.sh sets it
-// for a custom-port build via -ldflags "-X .../config.BuildPort=NNNNN" so a
-// packaged app ships the requested default without a config file. Empty keeps
-// DefaultPort — the source-of-truth default for every normal build.
+// BuildPort, when non-empty and valid, overrides DefaultPort. Build tooling
+// sets it via -ldflags "-X .../config.BuildPort=NNNNN" so a custom-port build
+// ships the requested default without a config file. Empty keeps DefaultPort
+// — the source-of-truth default for every normal build.
 var BuildPort = ""
 
 // defaultPort resolves the effective compiled-in default: BuildPort when the

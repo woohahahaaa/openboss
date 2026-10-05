@@ -1404,12 +1404,16 @@ const edgeSeq = useRef(0);
         }
         let minX = Infinity;
         let minY = Infinity;
+        let maxX = -Infinity;
         for (const m of members) {
             minX = Math.min(minX, m.position.x);
             minY = Math.min(minY, m.position.y);
+            maxX = Math.max(maxX, m.position.x + (m.measured?.width ?? 300));
         }
         const baseX = isFinite(minX) ? minX : anchor.x;
         const baseY = isFinite(minY) ? minY : anchor.y;
+        // 输出端口一律摆在成员包围盒右侧，避免压住成员卡片（与手动加端口同规则）。
+        const outX = isFinite(maxX) ? maxX + 40 : baseX + 400;
         portSeq.current += 1;
         const inPid = `port-in-${cid}-${portSeq.current}`;
         const ports: Node[] = [
@@ -1454,7 +1458,7 @@ const edgeSeq = useRef(0);
                 id: breakPid,
                 type: 'group-output' as const,
                 zIndex: 1,
-                position: { x: baseX + 400, y: baseY },
+                position: { x: outX, y: baseY },
                 data: {
                     portOf: cid,
                     dir: 'out' as const,
@@ -1501,22 +1505,26 @@ const edgeSeq = useRef(0);
                 return { ...e, target: cid, targetHandle: `gin:${pid}` };
             });
             // 循环体 → 容器外：物化普通输出口（逐轮透传），容器外的线源改为容器。
+            // 透传口按「成员 + 分路」分组：同一个成员的不同分路（out:success / out:other）
+            // 各自一个端口，否则引擎重接时会把所有分路串到所有外部目标上。
             const outPortOf = new Map<string, string>();
             reconnectedEdges = reconnectedEdges.map((e) => {
                 if (!kidSet.has(e.source) || kidSet.has(e.target) || e.target === cid) return e;
-                let pid = outPortOf.get(e.source);
+                const outKey = `${e.source}|${e.sourceHandle ?? 'out'}`;
+                let pid = outPortOf.get(outKey);
                 if (!pid) {
                     portSeq.current += 1;
                     pid = `port-out-${cid}-${portSeq.current}`;
+                    const branch = e.sourceHandle && e.sourceHandle !== 'out' ? e.sourceHandle.replace(/^out:/, '') : '';
                     ports.push({
                         id: pid,
                         type: 'group-output' as const,
                         zIndex: 1,
-                        position: { x: baseX + 400, y: baseY + (outPortOf.size + 1) * 60 },
+                        position: { x: outX, y: baseY + (outPortOf.size + 1) * 60 },
                         data: {
                             portOf: cid,
                             dir: 'out' as const,
-                            label: `${nameOf(e.source)} 透传`,
+                            label: branch ? `${nameOf(e.source)} 透传·${branch}` : `${nameOf(e.source)} 透传`,
                             onRemove: () => removePort(cid, 'out', pid as string),
                             onRename: (label: string) => renamePort(cid, 'out', pid as string, label),
                         } satisfies PortNodeData & Record<string, unknown>,
@@ -1529,7 +1537,7 @@ const edgeSeq = useRef(0);
                         target: pid,
                         targetHandle: 'i',
                     });
-                    outPortOf.set(e.source, pid);
+                    outPortOf.set(outKey, pid);
                 }
                 return { ...e, source: cid, sourceHandle: `gout:${pid}` };
             });

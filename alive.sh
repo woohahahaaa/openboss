@@ -16,6 +16,10 @@
 #
 # Every run stops the previous stack first, so prod<->dev switching is just
 # re-running this script; the entry URL (http://<host>:<port>/) never moves.
+#
+# If the autostart service is installed (`boss service install`), every run
+# pauses it first so the local stack owns the port; the unit file stays and the
+# service returns at next login (restore now: `boss service start`).
 
 set -eu
 
@@ -82,6 +86,13 @@ stop_pid() {
 }
 
 stop_stack() {
+  # 0) Autostart service first: if it is running, its manager (launchd/systemd/
+  #    Task Scheduler) would respawn serve the moment we kill it and the port
+  #    would never free. --quiet keeps this silent when no service is
+  #    installed/active; the pause message still prints when something stopped.
+  if [ -x "$BIN" ]; then
+    "$BIN" service stop --quiet 2>/dev/null || true
+  fi
   # 1) legacy zombie: pre-refactor `alive.sh supervise` loop (start.sh is gone).
   old=$(read_pidfile /tmp/wogo-alive.pid)
   if [ -n "$old" ]; then
@@ -302,6 +313,9 @@ do_status() {
     msg "web supervisor: pid $web_sup_pid (running, log: $WEB_SUP_LOG)"
   else
     msg "web supervisor: not running (log: $WEB_SUP_LOG)"
+  fi
+  if [ -x "$BIN" ]; then
+    "$BIN" service status 2>/dev/null | while IFS= read -r line; do msg "$line"; done || true
   fi
   printf -- '---- last lines of %s ----\n' "$LOG_FILE"
   tail -n 10 "$LOG_FILE" 2>/dev/null || echo "(no log yet)"

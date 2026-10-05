@@ -6,8 +6,8 @@
 # EYE plugin reads that file at startup — so a port change propagates by
 # restarting the host agent, no plugin reinstall.
 #
-# Both alive.sh (runtime) and pack.sh (build-time default) source this file so
-# the flag name, validation and default can never drift.
+# alive.sh and build tooling source this file so the flag name, validation and
+# default can never drift.
 
 OPENBOSS_DEFAULT_PORT=18799
 
