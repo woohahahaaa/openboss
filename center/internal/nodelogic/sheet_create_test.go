@@ -239,3 +239,35 @@ func TestSessionSheetWriteFromJSONPort(t *testing.T) {
 		t.Fatalf("broken json must not write: State=%q", n.State)
 	}
 }
+
+// 写入值 JSON 里的 null = 清空字段（不是「不写」）：指针字段清成 nil
+// （清 0 会被 remainingSeconds<=0 这类规则误判成已完成），值字段清成零值；
+// 空串照旧 = 不写。
+func TestSessionSheetWriteNullClearsFields(t *testing.T) {
+	sh := newCreateSheet(t)
+	sh.UpsertActive("N1", nil, 1000)
+	pct := 50
+	rem := int64(600)
+	sh.UpdateProgress("N1", &pct, &rem)
+	sh.SetProgressRemindedAt("N1", 4000)
+	n, _ := sh.Find("N1")
+	n.ProgressReportedAt = 3000
+	n.QuietSeconds = 300
+
+	SessionSheet(map[string]any{"sessionID": "N1"}, "sessionID", "write", "", "", false, "",
+		`{"State":"stopped","ProgressPercent":null,"RemainingSeconds":null,"ProgressReportedAt":null,"ProgressRemindedAt":null,"QuietSeconds":null}`)
+	if n.State != "stopped" {
+		t.Fatalf("state write lost: %q", n.State)
+	}
+	if n.ProgressPercent != nil || n.RemainingSeconds != nil {
+		t.Fatalf("pointer fields must clear to nil: %v/%v", n.ProgressPercent, n.RemainingSeconds)
+	}
+	if n.ProgressReportedAt != 0 || n.ProgressRemindedAt != 0 || n.QuietSeconds != 0 {
+		t.Fatalf("value fields must clear to zero: %d/%d/%d", n.ProgressReportedAt, n.ProgressRemindedAt, n.QuietSeconds)
+	}
+	// 空串照旧不写。
+	SessionSheet(map[string]any{"sessionID": "N1"}, "sessionID", "write", "", "", false, "", `{"State":""}`)
+	if n.State != "stopped" {
+		t.Fatalf("empty string must not write: %q", n.State)
+	}
+}

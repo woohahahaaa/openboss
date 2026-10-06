@@ -11,7 +11,7 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 67;
+export const LAYOUT_VERSION = 71;
 
 // ---------------------------------------------------------------------------
 // 预置节点图 = 当前部署画布的快照（76 节点/79 连线/3 编组/2 容器，layoutV 51）：
@@ -90,7 +90,7 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Session Sheet#32": { "matchFields": "sessionID", "op": "write", "createIfMissing": "true" },
     // 写入值常量（新模型）：每个写节点一个，JSON = 字段名 → 值。
     "Constant#2": { "valueType": "json", "value": "{\"State\":\"working\",\"LastValidAt\":\"now\",\"ReminderedCount\":\"0\",\"StateColor\":\"#4cc157\",\"SessionName\":\"{sessionName}\",\"Model\":\"{model}\",\"ParentSessionID\":\"{reportedParentSessionID}\",\"RemindFailedCount\":\"0\"}" },
-    "Constant#3": { "valueType": "json", "value": "{\"State\":\"stopped\",\"EndAt\":\"now\",\"StateColor\":\"#f07900\"}" },
+    "Constant#3": { "valueType": "json", "value": "{\"State\":\"stopped\",\"EndAt\":\"now\",\"StateColor\":\"#f07900\",\"ProgressPercent\":null,\"RemainingSeconds\":null,\"ProgressReportedAt\":null,\"ProgressRemindedAt\":null}" },
     "Constant#4": { "valueType": "json", "value": "{\"State\":\"working\",\"StateColor\":\"#4cc157\"}" },
     "Constant#5": { "valueType": "json", "value": "{\"SessionName\":\"{sessionName}\"}" },
     "Constant#6": { "valueType": "json", "value": "{\"State\":\"working\",\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\",\"StateColor\":\"#4cc157\"}" },
@@ -109,7 +109,7 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Constant#19": { "valueType": "json", "value": "{\"State\":\"working\",\"StateColor\":\"#4cc157\"}" },
     "Constant#20": { "valueType": "json", "value": "{\"RemindFailedCount\":\"+1\"}" },
     "Constant#21": { "valueType": "json", "value": "{\"State\":\"remind_failed\",\"EndAt\":\"now\",\"StateColor\":\"#f07900\"}" },
-    "Constant#22": { "valueType": "json", "value": "{\"State\":\"stopped\",\"EndAt\":\"now\",\"StateColor\":\"#f07900\"}" },
+    "Constant#22": { "valueType": "json", "value": "{\"State\":\"stopped\",\"EndAt\":\"now\",\"StateColor\":\"#f07900\",\"ProgressPercent\":null,\"RemainingSeconds\":null,\"ProgressReportedAt\":null,\"ProgressRemindedAt\":null}" },
     // 循环#0 内的重查判定链（结果→计数→回环）。
     "Condition#19": { "rules": "[{\"name\":\"notFound\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"not_found\"}]},{\"name\":\"queryOk\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"ok\"}]},{\"name\":\"queryError\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"error\"}]},{\"name\":\"archived\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"archived\"}]}]" },
     "Session Sheet#33": { "op": "write", "matchFields": "sessionID" },
@@ -193,7 +193,6 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Session Sheet", x: 1408, y: 1546.81 },
     { name: "Subsession Check", x: 268, y: 1406.25 },
     { name: "Constant", x: 20, y: 61.5 },
-    { name: "Clear Progress", x: 1160, y: 363.5 },
     { name: "Timer", x: 20, y: 269.5 },
     { name: "Timer", x: 20, y: 152.5 },
     { name: "Json Merge", x: 400, y: 127.0 },
@@ -208,7 +207,6 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Constant", x: 780, y: 291.9 },
     // 入口3 容器内的轮询兜底停止链（100% 进度 → 清进度 → 落 stopped）：
     // 容器内自闭环，不再跨组借用入口1 的停止链（入口1 因此没有任何外部输入）。
-    { name: "Clear Progress", x: 1788, y: 250 },
     { name: "Session Sheet", x: 2168, y: 250 },
     // 写入值常量（新模型）：写节点的 JSON 取值来源。
     { name: "Constant", x: 2300, y: 786 },
@@ -258,7 +256,7 @@ export const DEFAULT_CONTAINERS: Array<{
         title: "Foreach 逐条处理",
         arrayField: "",
         parentGroup: "group-default-2",
-        members: ["编组#0", "Extract", "Condition#8", "Session Sheet#15", "Condition#9", "Condition#14", "Session Sheet#23", "Send Reminder", "Condition#10", "Session Sheet#16", "Condition#11", "Session Sheet#17", "Condition#12", "Clear Progress#1", "Session Sheet#32", "Send Reminder#1", "Condition#13", "Session Sheet#19", "Session Sheet#22", "循环#1", "Session Sheet#27", "Session Sheet#28", "Condition#17", "Session Sheet#29", "Constant#14", "Constant#15", "Constant#17", "Constant#18", "Constant#20", "Constant#21", "Constant#22"],
+        members: ["编组#0", "Condition#8", "Session Sheet#15", "编组#4", "编组#5", "编组#6", "循环#1"],
         x: 780, y: 111.5,
     },
     {
@@ -367,16 +365,15 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: "Condition#11", to: "Session Sheet#17", param: "data", sourceHandle: "out:maxReached" },
     { from: "Condition#12", to: "Send Reminder#1", param: "data", sourceHandle: "out:estimateDue" },
     { from: "Condition#12", to: "Send Reminder#1", param: "data", sourceHandle: "out:intervalDue" },
-    { from: "Condition#12", to: "Clear Progress#1", param: "data", sourceHandle: "out:progressFull" },
-    { from: "Clear Progress#1", to: "Session Sheet#32", param: "data" },
+    { from: "Condition#12", to: "Session Sheet#32", param: "data", sourceHandle: "out:progressFull" },
     { from: "Condition#12", to: "Session Sheet#19", param: "data", sourceHandle: "out:remindUnset" },
     { from: "Send Reminder#1", to: "Condition#13", param: "data" },
     { from: "Condition#13", to: "Session Sheet#19", param: "data", sourceHandle: "out:success" },
-    // 入口1 的停止链（boss stop / boss_progress 100% 或 0 秒）：清进度 → 落 stopped；
-    // 有活跃子会话时的 subsession_working 提升由入口3 每轮轮询统一裁决。
-    // 入口3 轮询兜底（表里残留 100%）在容器内自闭环：Condition#12 → Clear Progress#1 → Session Sheet#32。
-    { from: "Condition", to: "Clear Progress", param: "data", sourceHandle: "out:bossStop" },
-    { from: "Clear Progress", to: "Session Sheet#20", param: "data" },
+    // 入口1 的停止链（boss stop / boss_progress 100% 或 0 秒）：Session Sheet#20 一步
+    // 清进度 + 落 stopped（写入值里 null = 清空字段）；有活跃子会话时的
+    // subsession_working 提升由入口3 每轮轮询统一裁决。
+    // 入口3 轮询兜底（表里残留 100%）在容器内自闭环：Condition#12 → Session Sheet#32。
+    { from: "Condition", to: "Session Sheet#20", param: "data", sourceHandle: "out:bossStop" },
     { from: "Session Sheet#21", to: "循环#0", param: "data" },
     { from: "Session Sheet#22", to: "Condition#11", param: "data" },
     { from: "Condition#10", to: "循环#1", param: "data", sourceHandle: "out:other" },
@@ -388,7 +385,7 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: "Condition#18", to: "循环#1", param: "data", sourceHandle: "out:other" },
     { from: "Condition", to: "Session Sheet#24", param: "data", sourceHandle: "out:bossQuiet" },
     { from: "Condition", to: "Condition#3", param: "data", sourceHandle: "out:bossProgress" },
-    { from: "Condition#3", to: "Clear Progress", param: "data", sourceHandle: "out:stop" },
+    { from: "Condition#3", to: "Session Sheet#20", param: "data", sourceHandle: "out:stop" },
     { from: "Condition#3", to: "Session Sheet#24", param: "data", sourceHandle: "out:other" },
     { from: "Session Sheet#24", to: "Boss Quiet", param: "data" },
     { from: "Session Sheet#24", to: "Boss Progress", param: "data" },
@@ -444,13 +441,23 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
 /** 预置编组：members 里可用 容器#N 引用容器。 */
 /** 预置编组：members 里可用 容器#N 引用容器。 */
 export const DEFAULT_GROUPS: Array<{ title: string; members: string[]; key?: string; locked?: boolean; x?: number; y?: number }> = [
-    { title: "入口 1：EYE 活动", members: ["Eye Event", "Condition", "Boss Quiet", "Boss Progress", "Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "Condition#3", "Session Sheet#2", "Session Sheet#20", "Session Sheet#24", "Constant#1", "Session Sheet#30", "Clear Progress", "Session Sheet#26", "Constant#2", "Constant#3", "Constant#4", "Constant#5"] , x: 20, y: 25.67 },
-    { title: "入口 2：Center轮询 EYE", members: ["Timer", "Constant", "Json Merge", "Session Sheet#3", "Query Eye", "容器#1"] , x: 20, y: 272.67 },
-    { title: "入口 3：Center轮询 Session Sheet", members: ["Timer#1", "Session Sheet#14", "容器#0"] , x: 20, y: 502.67 },
+    // 入口1 的三条独立链路（可编辑的普通编组）。子编组必须排在入口1 前面：
+    // 外层编组的父级归属按数组顺序处理，先建子编组才能挂上父级。
+    { key: "编组#1", title: "读会话/复活", members: ["Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "Session Sheet#2", "Constant#2"], x: 780, y: 578.5 },
+    { key: "编组#2", title: "boss 回调", members: ["Session Sheet#24", "Boss Quiet", "Boss Progress", "Session Sheet#26", "Constant#1", "Constant#4"], x: 1160, y: 948.5 },
+    { key: "编组#3", title: "停止收尾", members: ["Condition#3", "Session Sheet#20", "Constant#3"], x: 780, y: -6.1 },
+    { title: "入口 1：EYE 活动", members: ["Eye Event", "Condition", "编组#1", "编组#2", "编组#3", "Session Sheet#30", "Constant#5"] , x: 20, y: 25.67 },
+    { title: "入口 2：Center轮询 EYE", members: ["Timer", "Constant", "Json Merge", "Session Sheet#3", "Query Eye", "容器#1"] , x: 20, y: 350 },
+    { title: "入口 3：Center轮询 Session Sheet", members: ["Timer#1", "Session Sheet#14", "容器#0"] , x: 20, y: 580 },
     // 只读复合节点：子会话检查（判断 + 两条状态写）。双击进入只做结构预览，
     // 不可编辑；容器数组口从它的「数据包」输入槽喂进去。
     { key: "编组#0", title: "Subsession Check", locked: true, members: ["Subsession Check", "Condition#15", "Condition#16", "Session Sheet#18", "Session Sheet#25", "Constant#16", "Constant#19"], x: 268, y: 1406 },
+    // 容器#0 内部的三条链路（可编辑的普通编组）。
+    { key: "编组#4", title: "静默提醒", members: ["Extract", "Condition#9", "Send Reminder", "Condition#10", "Session Sheet#16", "Session Sheet#22", "Condition#11", "Session Sheet#17", "Condition#14", "Session Sheet#23", "Constant#14", "Constant#15", "Constant#18"], x: 1408, y: 660 },
+    { key: "编组#5", title: "进度提醒", members: ["Condition#12", "Send Reminder#1", "Condition#13", "Session Sheet#19", "Session Sheet#32", "Constant#17", "Constant#22"], x: 1788, y: 660 },
+    { key: "编组#6", title: "补发失败处理", members: ["Session Sheet#27", "Session Sheet#28", "Condition#17", "Session Sheet#29", "Constant#20", "Constant#21"], x: 2928, y: 962 },
 ];
+
 
 // ---------------------------------------------------------------------------
 // 实例化 + 组
@@ -490,16 +497,6 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
     // 端口填充判定：已连接的 in 口不再开槽。Session Sheet 的条件性输入口只在
     // 卡片真的渲染它时才存在（新建字段=勾了「无记录则新建」；写入值=写入模式），
     // 避免默认图/编组凭空长出死端口。
-    const sheetModeOf = (values: Record<string, string> | undefined): string => {
-        const op = (values?.['op'] ?? '').trim();
-        if (op === 'read' || op === 'write' || op === 'delete') return op;
-        return (values?.['readFields'] ?? '').trim() ? 'read' : (values?.['writeFields'] ?? '').trim() ? 'write' : 'read';
-    };
-    const paramActive = (values: Record<string, string> | undefined, paramName: string): boolean => {
-        if (paramName === 'createValues') return (values?.['createIfMissing'] ?? '') === 'true';
-        if (paramName === 'writeValues') return sheetModeOf(values) === 'write';
-        return true;
-    };
     const resolveKey = (ref: string): string => {
         const at = ref.lastIndexOf('#');
         const name = at > 0 ? ref.slice(0, at) : ref;
@@ -550,24 +547,35 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
     const groups = DEFAULT_GROUPS.map((g, gi) => {
         const memberIds = g.members.map(resolveRef).filter(Boolean);
         const childSet = new Set(memberIds);
-        // 组输入槽只由真实跨组入边产生（如入口3 停止链跨组进 Clear Progress）；
-        // 组内没人喂、组外也没接的空输入不再自动开槽，避免长出悬空死端口。
-        const externalIn = new Set(
-            edges
-                .filter((e) => !childSet.has(e.source) && childSet.has(e.target) && (e.targetHandle ?? '').startsWith('in:'))
-                .map((e) => `${e.target}${e.targetHandle}`),
-        );
-        // 组公开输入按参数名合并：多个成员从外部接同一个 param（如 sessionID）
-        // 只开一个组输入槽，由组内部按 param 分发到各成员。
-        const inputParams: Array<{ childId: string; param: string }> = [];
-        for (const id of memberIds) {
-            const inst = instances.find((i) => i.id === id);
-            const fn = inst ? nodes.find((n) => n.id === inst.fnId) : undefined;
-            if (!fn) continue;
-            for (const p of fn.params ?? []) {
-                const isIn = p.role === 'in' || (p.role !== 'config' && !p.hasDefault);
-                const key = `${id}in:${p.name}`;
-                if (isIn && paramActive(inst?.values, p.name) && externalIn.has(key)) inputParams.push({ childId: id, param: p.name });
+        // 组输入槽：由真实跨组入边按「参数 + 目标集合」拆槽——同一批目标的多个
+        // 触发来源接同一个口（同一个值分发到这批成员）；目标集合不同的来源各自
+        // 成槽（带上来源键，重接时按来源精确匹配，不会互相串投）。组内没人喂、
+        // 组外也没接的空输入不开槽，避免长出悬空死端口。
+        const inputs: Array<{ childId: string; param: string; targets: string[]; keys?: string[] }> = [];
+        const extFed = new Set<string>();
+        {
+            const extByParam = new Map<string, Map<string, { targets: Set<string>; keys: string[] }>>();
+            for (const e of edges) {
+                if (childSet.has(e.source) || !childSet.has(e.target) || !(e.targetHandle ?? '').startsWith('in:')) continue;
+                const param = e.targetHandle.slice(3);
+                const srcKey = `${e.source}|${e.sourceHandle ?? 'out'}`;
+                const bySrc = extByParam.get(param) ?? new Map<string, { targets: Set<string>; keys: string[] }>();
+                const cur = bySrc.get(srcKey) ?? { targets: new Set<string>(), keys: [] };
+                cur.targets.add(e.target);
+                cur.keys.push(`${srcKey}|${param}`);
+                bySrc.set(srcKey, cur);
+                extByParam.set(param, bySrc);
+            }
+            for (const [param, bySrc] of extByParam) {
+                const byTargets = new Map<string, { targets: string[]; keys: string[] }>();
+                for (const v of bySrc.values()) {
+                    for (const t of v.targets) extFed.add(`${t}|${param}`);
+                    const tk = [...v.targets].sort().join(',');
+                    const cur = byTargets.get(tk) ?? { targets: [...v.targets], keys: [] };
+                    cur.keys.push(...v.keys);
+                    byTargets.set(tk, cur);
+                }
+                for (const v of byTargets.values()) inputs.push({ childId: v.targets[0], param, targets: v.targets, keys: v.keys });
             }
         }
         // 容器里的只读复合编组：成员没人喂（容器数组口是合成边，不在边表里）时，
@@ -581,25 +589,14 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
                     (p) => p.name === 'data' && (p.role === 'in' || (p.role !== 'config' && !p.hasDefault)),
                 );
                 if (!hasData) continue;
+                // 已有任何入边（含组内边）的成员不再开槽：合成数组口只喂「没人喂」的根成员。
                 const fed = edges.some((e) => e.target === id && (e.targetHandle ?? '').startsWith('in:data'));
-                if (!fed && !inputParams.some((x) => x.childId === id && x.param === 'data')) {
-                    inputParams.push({ childId: id, param: 'data' });
+                if (!fed && !inputs.some((x) => x.targets.includes(id) && x.param === 'data')) {
+                    inputs.push({ childId: id, param: 'data', targets: [id] });
                 }
             }
         }
-        // 组公开输入按参数名合并：同一 param（如 sessionID）只开一个输入槽，
-        // targets 记录需要该 param 的组内成员，由合成边按 targets 分发。
-        const inputs: Array<{ childId: string; param: string; targets: string[] }> = [];
-        const paramIndex = new Map<string, number>();
-        for (const x of inputParams) {
-            const idx = paramIndex.get(x.param);
-            if (idx === undefined) {
-                paramIndex.set(x.param, inputs.length);
-                inputs.push({ childId: x.childId, param: x.param, targets: [x.childId] });
-            } else {
-                inputs[idx].targets.push(x.childId);
-            }
-        }
+
         // 组输出按「成员 + 分路」拆口：同一个成员的不同分路（out:isSub / out:other）
         // 各自一个出口，引擎重接时才不会把整包串到所有外部目标上。
         const outs = [...new Set(edges.filter((e) => childSet.has(e.source) && !childSet.has(e.target)).map((e) => `${e.source}|${e.sourceHandle ?? 'out'}`))].map((k) => {

@@ -118,6 +118,36 @@ var fieldSetters = map[string]func(n *sheet.Node, v string) bool{
 	"ProgressRemindedAt": i64Setter(func(n *sheet.Node) *int64 { return &n.ProgressRemindedAt }),
 }
 
+// NullValue 是写入值 JSON 里 null 的标记：把字段显式清空。解析层
+// （nodelogic 的 SessionSheet）把 JSON null 映射成它，落到 fieldClearers；
+// 空串仍然表示「不写」，两者不能混。
+const NullValue = "\x00null"
+
+// fieldClearers：显式 null 时字段的零值写法，与 fieldSetters 一一对应——
+// 指针字段清成 nil（进度百分比/剩余秒数必须清 nil 而不是 0，否则会被
+// 「remainingSeconds <= 0」这类规则当成已完成），值字段清成零值。
+// ParentSessionID 不提供清空：它要重挂树，直接清字段会把层级写坏。
+var fieldClearers = map[string]func(n *sheet.Node){
+	"State":              func(n *sheet.Node) { n.State = "" },
+	"StateColor":         func(n *sheet.Node) { n.StateColor = "" },
+	"LastValidAt":        func(n *sheet.Node) { n.LastValidAt = 0 },
+	"EndAt":              func(n *sheet.Node) { n.EndAt = 0 },
+	"ReminderedCount":    func(n *sheet.Node) { n.ReminderedCount = 0 },
+	"LastRemindedAt":     func(n *sheet.Node) { n.LastRemindedAt = 0 },
+	"NotFoundStreak":     func(n *sheet.Node) { n.NotFoundStreak = 0 },
+	"NotFoundStreakAt":   func(n *sheet.Node) { n.NotFoundStreakAt = 0 },
+	"QuietSeconds":       func(n *sheet.Node) { n.QuietSeconds = 0 },
+	"Frozen":             func(n *sheet.Node) { n.Frozen = false },
+	"SessionName":        func(n *sheet.Node) { n.SessionName = "" },
+	"Model":              func(n *sheet.Node) { n.Model = "" },
+	"Project":            func(n *sheet.Node) { n.Project = "" },
+	"RemindFailedCount":  func(n *sheet.Node) { n.RemindFailedCount = 0 },
+	"ProgressPercent":    func(n *sheet.Node) { n.ProgressPercent = nil },
+	"RemainingSeconds":   func(n *sheet.Node) { n.RemainingSeconds = nil },
+	"ProgressReportedAt": func(n *sheet.Node) { n.ProgressReportedAt = 0 },
+	"ProgressRemindedAt": func(n *sheet.Node) { n.ProgressRemindedAt = 0 },
+}
+
 func intSetter(f func(*sheet.Node) *int) func(*sheet.Node, string) bool {
 	return func(n *sheet.Node, v string) bool {
 		p := f(n)
@@ -511,6 +541,21 @@ func EditSheet(o SheetOption) map[string]any {
 func applyWriteValue(n *sheet.Node, f, v string, o SheetOption) {
 	f = strings.TrimSpace(f)
 	if f == "" || n == nil {
+		return
+	}
+	// 写入值 JSON 里的显式 null：清空该字段（空串 = 不写，两者语义不同）。
+	// 保护列照旧跳过；未知列没有清空器 = 跳过。
+	if v == NullValue {
+		clr, ok := fieldClearers[f]
+		if !ok {
+			return
+		}
+		for _, pr := range o.Protects {
+			if pr == f {
+				return
+			}
+		}
+		clr(n)
 		return
 	}
 	v = strings.TrimSpace(v)

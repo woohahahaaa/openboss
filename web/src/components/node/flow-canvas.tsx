@@ -1268,15 +1268,34 @@ const edgeSeq = useRef(0);
         const fed = new Set(
             curEdges.filter((e) => childIds.has(e.source) && childIds.has(e.target) && e.targetHandle).map((e) => `${e.target}:${e.targetHandle}`),
         );
-        // 外部入边（组外 → 组内成员）：即使该 param 也被组内边喂养，也要暴露一个
-        // 组输入槽，否则共享子链的跨组触发边在顶层会指向隐藏成员而消失。
-        const externalIn = new Set(
-            curEdges
-                .filter((e) => !childIds.has(e.source) && childIds.has(e.target) && e.targetHandle?.startsWith('in:'))
-                .map((e) => `${e.target}:${e.targetHandle}`),
-        );
-        const inputs: Array<{ childId: string; param: string; targets: string[] }> = [];
-        const inputParams: Array<{ childId: string; param: string }> = [];
+        // 外部入边（组外 → 组内成员）：按「参数 + 目标集合」拆槽——同一批目标的
+        // 多个触发来源接同一个口（同一个值分发到这批成员），目标集合不同的来源
+        // 各自成槽；否则共享子链的跨组触发边在顶层会指向隐藏成员而消失。
+        const inputs: Array<{ childId: string; param: string; targets: string[]; keys?: string[] }> = [];
+        const extByParam = new Map<string, Map<string, { targets: Set<string>; keys: string[] }>>();
+        for (const e of curEdges) {
+            if (childIds.has(e.source) || !childIds.has(e.target) || !e.targetHandle?.startsWith('in:')) continue;
+            const param = e.targetHandle.slice(3);
+            const srcKey = `${e.source}|${e.sourceHandle ?? 'out'}`;
+            const bySrc = extByParam.get(param) ?? new Map<string, { targets: Set<string>; keys: string[] }>();
+            const cur = bySrc.get(srcKey) ?? { targets: new Set<string>(), keys: [] };
+            cur.targets.add(e.target);
+            cur.keys.push(`${srcKey}|${param}`);
+            bySrc.set(srcKey, cur);
+            extByParam.set(param, bySrc);
+        }
+        const extFed = new Set<string>();
+        for (const [param, bySrc] of extByParam) {
+            const byTargets = new Map<string, { targets: string[]; keys: string[] }>();
+            for (const v of bySrc.values()) {
+                for (const t of v.targets) extFed.add(`${t}|${param}`);
+                const tk = [...v.targets].sort().join(',');
+                const cur = byTargets.get(tk) ?? { targets: [...v.targets], keys: [] };
+                cur.keys.push(...v.keys);
+                byTargets.set(tk, cur);
+            }
+            for (const v of byTargets.values()) inputs.push({ childId: v.targets[0], param, targets: v.targets, keys: v.keys });
+        }
         // 写入值口只在写入模式存在（与卡片渲染一致）；旧画布 op 空时按字段推断。
         const sheetModeOf = (v: Record<string, string> | undefined): string => {
             const op = (v?.['op'] ?? '').trim();
@@ -1293,23 +1312,24 @@ const edgeSeq = useRef(0);
                     (p.name === 'createValues' && (c.data.values?.['createIfMissing'] ?? '') !== 'true') ||
                     (p.name === 'writeValues' && sheetModeOf(c.data.values) !== 'write');
                 const key = `${c.id}:in:${p.name}`;
-                if (isIn && !gatedOff && (!fed.has(key) || externalIn.has(key))) {
-                    inputParams.push({ childId: c.id, param: p.name });
+                // 没人喂的空输入口（外部边已在上面按来源拆槽）：按参数名合并成一个
+                // 无来源键的槽，等用户接线。
+                if (isIn && !gatedOff && !fed.has(key) && !extFed.has(`${c.id}|${p.name}`)) {
+                    const hit = inputs.find((ins) => ins.param === p.name && !ins.keys);
+                    if (hit) {
+                        if (!hit.targets.includes(c.id)) hit.targets.push(c.id);
+                    } else {
+                        inputs.push({ childId: c.id, param: p.name, targets: [c.id] });
+                    }
                 }
             }
         }
-        for (const x of inputParams) {
-            const hit = inputs.find((ins) => ins.param === x.param);
-            if (hit) {
-                hit.targets.push(x.childId);
-            } else {
-                inputs.push({ childId: x.childId, param: x.param, targets: [x.childId] });
-            }
-        }
+        // 组输出按「成员 + 分路」拆口：同一个成员的不同分路各自一个出口，
+        // 引擎重接时才不会把整包串到所有外部目标上。
         const outputs = curEdges
             .filter((e) => childIds.has(e.source) && !childIds.has(e.target))
-            .map((e) => ({ childId: e.source }))
-            .filter((x, i, arr) => arr.findIndex((y) => y.childId === x.childId) === i);
+            .map((e) => ({ childId: e.source, handle: e.sourceHandle ?? 'out' }))
+            .filter((x, i, arr) => arr.findIndex((y) => y.childId === x.childId && y.handle === x.handle) === i);
         return { inputs, outputs };
     };
 
@@ -1343,7 +1363,20 @@ const edgeSeq = useRef(0);
     // 落实为真实端口节点 + 内部连接边，并把外部跨组边重接到组卡片入口。
     // 兼容旧存储的两种外部边：target=成员（新默认图原始边）和 target=gid 带
     // gin:param / gin:childId:param 编码（旧版本导出），统一改成 gin:<portId>。
-    const materializePortsForGroup = (gid: string, children: Node[], inputs: Array<{ childId: string; param: string; targets: string[] }>, outputs: Array<{ childId: string; handle?: string }>, prevEdges: Edge[]) => {
+    // 边去重：多目标输入槽重接后，同一（来源+分路 → 目标槽）可能由多条原始边
+    // 各重接一次、落成完全相同的边；引擎按边逐条投递，重复边 = 重复执行。
+    // 物化完成后按端点去重（保留第一条）。
+    const dedupeEdges = (list: Edge[]): Edge[] => {
+        const seen = new Set<string>();
+        return list.filter((e) => {
+            const k = `${e.source}|${e.sourceHandle ?? ''}|${e.target}|${e.targetHandle ?? ''}`;
+            if (seen.has(k)) return false;
+            seen.add(k);
+            return true;
+        });
+    };
+
+    const materializePortsForGroup = (gid: string, children: Node[], inputs: Array<{ childId: string; param: string; targets: string[]; keys?: string[] }>, outputs: Array<{ childId: string; handle?: string }>, prevEdges: Edge[]) => {
         let minX = Infinity;
         let minY = Infinity;
         let maxX = -Infinity;
@@ -1355,6 +1388,12 @@ const edgeSeq = useRef(0);
         const ports: Node[] = [];
         const extraEdges: Edge[] = [];
         const paramToPortIn = new Map<string, string>();
+        // 输入槽按「来源边」精确匹配：同一个来源（节点+分路）喂多个成员同一参数
+        // 时合并成一个槽（同一个值分发）；不同来源各自成槽，不会互相串投。
+        const edgeKeyToPortIn = new Map<string, string>();
+        // 兜底：成员 → 它的输入槽（来源被上游改写过的边，如循环透传改写成
+        // 「循环卡片 → 成员」，按来源键对不上时按目标成员找槽）。
+        const memberToPortIn = new Map<string, string>();
         const childToPortOut = new Map<string, string>();
         inputs.forEach((x, i) => {
             portSeq.current += 1;
@@ -1381,7 +1420,9 @@ const edgeSeq = useRef(0);
                     target: tId,
                     targetHandle: `in:${x.param}`,
                 });
+                if (!memberToPortIn.has(tId)) memberToPortIn.set(tId, pid);
             }
+            for (const k of x.keys ?? []) edgeKeyToPortIn.set(k, pid);
             if (!paramToPortIn.has(x.param)) paramToPortIn.set(x.param, pid);
         });
         // 输出端口：成员 out → 端口 i
@@ -1424,12 +1465,15 @@ const edgeSeq = useRef(0);
         const inMatch = (e: Edge): string | undefined => {
             if (e.target === gid && e.targetHandle?.startsWith('gin:')) {
                 const rest = e.targetHandle.slice(4);
+                if (rest.startsWith('port-in-')) return rest;
                 const at = rest.lastIndexOf(':');
                 const param = at >= 0 ? rest.slice(at + 1) : rest;
                 return paramToPortIn.get(param);
             }
             if (memberSet.has(e.target) && e.targetHandle?.startsWith('in:') && !memberSet.has(e.source)) {
-                return paramToPortIn.get(e.targetHandle.slice(3));
+                const param = e.targetHandle.slice(3);
+                const key = `${e.source}|${e.sourceHandle ?? 'out'}|${param}`;
+                return edgeKeyToPortIn.get(key) ?? memberToPortIn.get(e.target) ?? paramToPortIn.get(param);
             }
             return undefined;
         };
@@ -1671,7 +1715,7 @@ const edgeSeq = useRef(0);
         const portEdges = extraEdges.filter(
             (e) => e.source.startsWith('port-') || e.target.startsWith('port-'),
         );
-        setEdges(() => [...reconnectedEdges, ...portEdges]);
+        setEdges(() => dedupeEdges([...reconnectedEdges, ...portEdges]));
     }, [nodes, edges, commitHistory]);
 
     const ungroupSelected = () => {
@@ -2002,30 +2046,9 @@ const edgeSeq = useRef(0);
                     targetHandle: e.targetHandle,
                 } satisfies Edge;
             });
-            for (const g of groups ?? []) {
-                const kids = new Set(g.children);
-                allNodes = allNodes.map((n) =>
-                    kids.has(n.id) ? { ...n, data: { ...n.data, parent: g.id } } : n,
-                );
-                allNodes.push({
-                    id: g.id,
-                    type: 'group' as const,
-                    zIndex: 1,
-                    position: g.position,
-                    data: {
-                        title: g.title,
-                        children: g.children,
-                        locked: g.locked,
-                        onUngroup: (gid: string) => ungroupById(gid),
-                        onRename: (gid: string, title: string) => renameGroup(gid, title),
-                    },
-                });
-                // 物化端口：从默认推导的 inputs/outputs 生成端口节点 + 内部边，并重接外部边。
-                const members = allNodes.filter((n) => kids.has(n.id)) as Node[];
-                const { ports, extraEdges, reconnectedEdges } = materializePortsForGroup(g.id, members, g.inputs, g.outputs, allEdges);
-                allNodes = [...allNodes, ...ports];
-                allEdges = [...reconnectedEdges, ...extraEdges];
-            }
+            // 物化顺序：循环容器 → 编组 → foreach 容器。循环体到外面的透传边先
+            // 落成「循环卡片 → 目标」，编组再把它接进组入口；容器最后物化，数组口
+            // 才能接到组卡片的输入槽上。
             for (const ld of loops ?? []) {
                 const kids = new Set(ld.children);
                 allNodes = allNodes.map((n) => (kids.has(n.id) ? { ...n, data: { ...n.data, parent: ld.id } } : n));
@@ -2051,6 +2074,30 @@ const edgeSeq = useRef(0);
                 allNodes = [...allNodes, ...lPorts];
                 allEdges = [...lReEdges, ...lEdges];
             }
+            for (const g of groups ?? []) {
+                const kids = new Set(g.children);
+                allNodes = allNodes.map((n) =>
+                    kids.has(n.id) ? { ...n, data: { ...n.data, parent: g.id } } : n,
+                );
+                allNodes.push({
+                    id: g.id,
+                    type: 'group' as const,
+                    zIndex: 1,
+                    position: g.position,
+                    data: {
+                        title: g.title,
+                        children: g.children,
+                        locked: g.locked,
+                        onUngroup: (gid: string) => ungroupById(gid),
+                        onRename: (gid: string, title: string) => renameGroup(gid, title),
+                    },
+                });
+                // 物化端口：从默认推导的 inputs/outputs 生成端口节点 + 内部边，并重接外部边。
+                const members = allNodes.filter((n) => kids.has(n.id)) as Node[];
+                const { ports, extraEdges, reconnectedEdges } = materializePortsForGroup(g.id, members, g.inputs, g.outputs, allEdges);
+                allNodes = [...allNodes, ...ports];
+                allEdges = [...reconnectedEdges, ...extraEdges];
+            }
             for (const cd of containers ?? []) {
                 const kids = new Set(cd.children);
                 allNodes = allNodes.map((n) => (kids.has(n.id) ? { ...n, data: { ...n.data, parent: cd.id } } : n));
@@ -2075,11 +2122,12 @@ const edgeSeq = useRef(0);
                 allNodes = [...allNodes, ...cPorts];
                 allEdges = [...cReEdges, ...cEdges];
             }
+            const finalEdges = dedupeEdges(allEdges);
             setNodes(allNodes);
-            setEdges(allEdges);
+            setEdges(finalEdges);
             window.setTimeout(() => void fitView({ padding: 0.15, duration: 300, maxZoom: 1 }), 60);
             // 后端成为唯一存储：默认图铺完立刻回写，后续各端打开都恢复这一份。
-            persistFlow(allNodes, allEdges);
+            persistFlow(allNodes, finalEdges);
         })();
         return () => {
             cancelled = true;
@@ -2620,7 +2668,7 @@ const edgeSeq = useRef(0);
                                 allEdges = [...cReEdges, ...cEdges];
                             }
                             setNodes(allNodes);
-                            setEdges(allEdges);
+                            setEdges(dedupeEdges(allEdges));
                             void fitView({ padding: 0.15, duration: 300, maxZoom: 1 });
                         }, 0);
                     }}

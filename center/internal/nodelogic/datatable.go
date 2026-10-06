@@ -26,7 +26,7 @@ import (
 //     @options writeFields=State|StateColor|SessionName|Model|Project|ParentSessionID|LastValidAt|EndAt|ReminderedCount|LastRemindedAt|RemindFailedCount|NotFoundStreak|NotFoundStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressRemindedAt
 //   - @config newValues=：旧画布逐字段配置：写入后的值，与 writeFields 按位置成对
 //   - @config createIfMissing=false：定位不到记录时按 sessionID/agentType/hostID 新建一条；写入值照常生效，留空 = 只建不改
-//   - @in writeValues：写入值（JSON 对象：字段名 → 值；now = 当前时间；+1 = 自增；{字段} = 取上游数据包的值，支持点路径）。命中与新建共用
+//   - @in writeValues：写入值（JSON 对象：字段名 → 值；null = 清空该字段；now = 当前时间；+1 = 自增；{字段} = 取上游数据包的值，支持点路径）。命中与新建共用
 //   - @in createValues：仅新建时额外写入的字段（JSON 对象：字段名 → 值；now/+1 照旧）；与写入值重复时写入值优先
 //
 // 输出 JSON：读/写 = sessionID / State / StateColor / writtenFields / newValue / record；删除 = action / sessionID / success / detail；
@@ -48,6 +48,11 @@ func SessionSheet(data map[string]any, matchFields string, op string, writeField
 				fmt.Sprintf("写入值 JSON 解析失败：%v", err))
 		} else {
 			for k, v := range m {
+				if v == nil {
+					// 显式 null：清空该字段（base.NullValue 标记）。
+					writeMap[k] = base.NullValue
+					continue
+				}
 				writeMap[k] = toStr(v)
 			}
 		}

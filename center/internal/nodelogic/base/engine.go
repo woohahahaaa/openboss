@@ -195,7 +195,14 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 		}
 		e.outs[ed.Source] = append(e.outs[ed.Source], ed)
 	}
-	for _, ed := range doc.Edges {
+	// 端口边（组 / 容器的 gin/gout）解析：改写出来的边可能还挂在另一个端口上
+	// （嵌套编组：组出口 → 组入口、循环透传 → 组入口），放进待办队列迭代到稳定。
+	// 每条边最多两端各解析一次（每次改写把组卡片端点换成成员端点），必然收敛。
+	pending := make([]flowEdge, 0, len(doc.Edges))
+	pending = append(pending, doc.Edges...)
+	for len(pending) > 0 {
+		ed := pending[0]
+		pending = pending[1:]
 		src, sok := all[ed.Source]
 		tgt, tok := all[ed.Target]
 		// foreach 输出端口：成员 → 输出端口的内边 = 聚合收集点（运行期按轮把
@@ -213,7 +220,7 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 				if inner.Target != portID {
 					continue
 				}
-				addEdge(flowEdge{Source: inner.Source, SourceHandle: inner.SourceHandle, Target: ed.Target, TargetHandle: ed.TargetHandle})
+				pending = append(pending, flowEdge{Source: inner.Source, SourceHandle: inner.SourceHandle, Target: ed.Target, TargetHandle: ed.TargetHandle})
 			}
 		case sok && src.Type == "foreach" && strings.HasPrefix(ed.SourceHandle, "gout:"):
 			portID := strings.TrimPrefix(ed.SourceHandle, "gout:")
@@ -229,7 +236,7 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 						if inner.Target != portID {
 							continue
 						}
-						addEdge(flowEdge{Source: inner.Source, SourceHandle: inner.SourceHandle, Target: ed.Target, TargetHandle: ed.TargetHandle})
+						pending = append(pending, flowEdge{Source: inner.Source, SourceHandle: inner.SourceHandle, Target: ed.Target, TargetHandle: ed.TargetHandle})
 					}
 				}
 			} else {
@@ -245,7 +252,7 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 				if inner.Source != portID {
 					continue
 				}
-				addEdge(flowEdge{Source: ed.Source, SourceHandle: ed.SourceHandle, Target: inner.Target, TargetHandle: inner.TargetHandle})
+				pending = append(pending, flowEdge{Source: ed.Source, SourceHandle: ed.SourceHandle, Target: inner.Target, TargetHandle: inner.TargetHandle})
 			}
 		case tok && tgt.Type == "foreach" && strings.HasPrefix(ed.TargetHandle, "gin:"):
 			portID := strings.TrimPrefix(ed.TargetHandle, "gin:")
@@ -259,7 +266,7 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 					if inner.Source != portID {
 						continue
 					}
-					addEdge(flowEdge{Source: ed.Source, SourceHandle: ed.SourceHandle, Target: inner.Target, TargetHandle: inner.TargetHandle})
+					pending = append(pending, flowEdge{Source: ed.Source, SourceHandle: ed.SourceHandle, Target: inner.Target, TargetHandle: inner.TargetHandle})
 				}
 			}
 		default:
