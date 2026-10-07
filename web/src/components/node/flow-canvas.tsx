@@ -26,6 +26,7 @@ import { AddNodeMenu } from '@/components/node/add-node-menu';
 import { condExternalHandles, condRuleNames } from '@/components/node/route-editor';
 import { buildDefaultGraph, LAYOUT_VERSION } from '@/components/node/layout';
 import { edgeTypeMismatch } from '@/components/node/port-types';
+import { detectCycleEdgeIds } from '@/components/node/cycle-check';
 import { VersionsManager } from '@/components/node/VersionsManager';
 import dagre from '@dagrejs/dagre';
 import { cn } from '@/lib/utils';
@@ -72,14 +73,18 @@ function instancePath(nodes: Node[], id: string): string {
     let cur = byId.get(id);
     while (cur && !seen.has(cur.id)) {
         seen.add(cur.id);
-        const d = cur.data as { title?: string; node?: { name?: string }; parent?: string };
+        const d = cur.data as { title?: string; node?: { name?: string }; parent?: string; customTitle?: string };
         const raw = normalizeInstanceId(cur.id);
-        if (cur.type === 'group' || cur.type === 'foreach') {
-            segs.unshift(`${d.title ?? raw}（${raw}）`);
+        const custom = d.customTitle?.trim();
+        if (cur.type === 'group') {
+            segs.unshift(`${custom || d.title || raw}（${raw}）`);
+        } else if (cur.type === 'foreach') {
+            const initial = (d as { loopKind?: boolean }).loopKind ? 'Loop' : 'Foreach';
+            segs.unshift(`${custom || initial}（${raw}）`);
         } else {
             const base = raw.replace(/#\d+$/, '');
             const n = raw === base ? 0 : Number(raw.slice(base.length + 1));
-            segs.unshift(`${d.node?.name ?? base.split('/').pop() ?? raw}#${n}（${raw}）`);
+            segs.unshift(`${custom || `${d.node?.name ?? base.split('/').pop() ?? raw}#${n}`}（${raw}）`);
         }
         cur = d.parent ? byId.get(d.parent) : undefined;
     }
@@ -231,6 +236,7 @@ const edgeSeq = useRef(0);
                         onConfigChange: (param: string, value: string) => setConfig(fid, param, value),
                         onRemove: () => removeNode(fid),
                         onSetSheetMode: (mode: 'read' | 'write' | 'delete') => setSheetMode(fid, mode),
+                        onRename: (title: string) => renameNodeTitle(fid, title),
                     },
                 };
             }
@@ -256,10 +262,8 @@ const edgeSeq = useRef(0);
                         ...d,
                         children: (Array.isArray(d.children) ? d.children : []) as string[],
                         arrayField: (typeof d.arrayField === 'string' ? d.arrayField : 'items') as string,
-                        // 旧默认标题 loop → Loop（大写；用户自定义过的不动）。
-                        ...(loop && d.title === 'loop' ? { title: 'Loop' } : {}),
                         onUngroup: (gId: string) => ungroupById(gId),
-                        onRename: (gId: string, title: string) => renameGroup(gId, title),
+                        onRename: (gId: string, title: string) => renameNodeTitle(gId, title),
                         onConfigChange: loop
                             ? (param: string, value: string) => setLoopValue(fid, param, value)
                             : (param: string, value: string) => setForeachField(fid, param, value),
@@ -516,7 +520,7 @@ const edgeSeq = useRef(0);
             if (!isPortNode(n) || !portOf(n)) continue;
             const gid = portOf(n)!;
             const pd = n.data as unknown as PortNodeData;
-            const slot = { id: n.id, label: pd.label, builtinArray: pd.builtinArray, dataPort: pd.dataPort, breakPort: pd.breakPort };
+            const slot = { id: n.id, label: pd.customLabel?.trim() || pd.label, builtinArray: pd.builtinArray, dataPort: pd.dataPort, breakPort: pd.breakPort };
             const cur = map.get(gid) ?? { inputs: [], outputs: [] };
             if (n.type === 'group-input') cur.inputs.push(slot);
             else cur.outputs.push(slot);
@@ -591,10 +595,20 @@ const edgeSeq = useRef(0);
         );
     };
 
+    // 端口改名：写 data.customLabel（初始标签 data.label 保留不动，清空即回参数名）。
     const renamePort = (_gid: string, _dir: 'in' | 'out', slotId: string, label: string) => {
         if (lockedFocusRef.current) return;
+        const clean = label.trim();
         commitEditHistory();
-        setNodes((prev) => prev.map((n) => (n.id === slotId ? { ...n, data: { ...n.data, label } } : n)));
+        setNodes((prev) =>
+            prev.map((n) => {
+                if (n.id !== slotId) return n;
+                const data = { ...n.data };
+                if (clean) data.customLabel = clean;
+                else delete data.customLabel;
+                return { ...n, data };
+            }),
+        );
     };
 
     // 组内部视图：端口节点与成员一起显示；并投影「外部入边」→ 端口节点的 ext 口，
@@ -655,15 +669,25 @@ const edgeSeq = useRef(0);
         () => (focusTop ? [...displayedEdges, ...portInjectionEdges] : displayedEdges),
         [focusTop, displayedEdges, portInjectionEdges],
     );
-    // 粗粒度类型校验：上下游线型不匹配（数组 ↔ 整包）的边标红。
+    // 非法自循环检测（全图口径：跨层级也要能发现环）：落在环上的边 id 集合。
+    const cycleEdgeIds = useMemo(() => detectCycleEdgeIds(nodes, edges), [nodes, edges]);
+    // 粗粒度类型校验：上下游线型不匹配（数组 ↔ 整包）的边标红；自循环链路的
+    // 边一并标红（edge-cycle）。
     const validatedEdges = useMemo<Edge[]>(() => {
         const byId = new Map(nodes.map((n) => [n.id, n]));
-        return renderedEdges.map((e) =>
-            edgeTypeMismatch(nodes, byId.get(e.source), e.sourceHandle, byId.get(e.target), e.targetHandle)
-                ? { ...e, className: [e.className, 'edge-mismatch'].filter(Boolean).join(' ') }
-                : e,
-        );
-    }, [renderedEdges, nodes]);
+        return renderedEdges.map((e) => {
+            const cls = [
+                e.className,
+                edgeTypeMismatch(nodes, byId.get(e.source), e.sourceHandle, byId.get(e.target), e.targetHandle)
+                    ? 'edge-mismatch'
+                    : '',
+                cycleEdgeIds.has(e.id) ? 'edge-cycle' : '',
+            ]
+                .filter(Boolean)
+                .join(' ');
+            return cls === (e.className ?? '') ? e : { ...e, className: cls };
+        });
+    }, [renderedEdges, nodes, cycleEdgeIds]);
     // 选中节点高亮：
     //   · 选中节点本身保持亮度；
     //   · 与它直接相连的边和一跳节点也保持亮度；
@@ -723,15 +747,21 @@ const edgeSeq = useRef(0);
             return { ...e, className: `${base} ${DIM_EDGE_CLASS}`.trim() };
         });
     }, [validatedEdges, selectedIds, selectedEdgeIds, groupChildrenOfSelected]);
-    const focusTitle = focusTop
-        ? (nodes.find((n) => n.id === focusTop)?.data as unknown as GroupData | undefined)?.title ?? ''
-        : '';
+    const focusTitle = useMemo(() => {
+        if (!focusTop) return '';
+        const n = nodes.find((x) => x.id === focusTop);
+        const d = (n?.data ?? {}) as unknown as { title?: string; customTitle?: string; loopKind?: boolean };
+        const custom = d.customTitle?.trim();
+        if (custom) return custom;
+        if (n?.type === 'foreach') return d.loopKind ? 'Loop' : 'Foreach';
+        return d.title ?? '';
+    }, [focusTop, nodes]);
 
     const grouped = useMemo(() => {
         const groups = new Map<string, ScannedNode[]>();
         for (const n of scanned) {
-            // 面板隐藏节点（@hidden，如已被 Constant 取代的 JSON）不进添加菜单；
-            // 扫描结果里保留它们，历史画布照常还原与执行。
+            // 面板隐藏节点（@hidden）不进添加菜单；扫描结果里保留它们，
+            // 历史画布照常还原与执行。
             if (n.hidden) continue;
             const list = groups.get(n.filePath) ?? [];
             list.push(n);
@@ -742,7 +772,7 @@ const edgeSeq = useRef(0);
         // onAddForeach（菜单里按伪 id 分支）。
         const pseudo: ScannedNode = {
             id: '__foreach__',
-            name: 'foreach',
+            name: 'Foreach',
             language: 'go',
             filePath: 'center/internal/nodelogic/foreach.go',
             description: '数组进来，容器内部成员每个元素各跑一遍',
@@ -873,6 +903,24 @@ const edgeSeq = useRef(0);
         );
     }, [commitEditHistory]);
 
+    // 任意节点自定义显示名（函数节点 / foreach / loop）：存 data.customTitle，
+    // 只改显示不动 node.name——引擎分派、端口推导、默认图约定都照旧。
+    // 空名 = 恢复默认名（清掉 customTitle，卡片回落到 node.name / data.title）。
+    const renameNodeTitle = useCallback((id: string, title: string) => {
+        if (lockedFocusRef.current || isLockedById(id)) return;
+        const clean = title.trim();
+        commitEditHistory();
+        setNodes((prev) =>
+            prev.map((n) => {
+                if (n.id !== id || (n.type !== 'function' && n.type !== 'foreach')) return n;
+                const data = { ...n.data };
+                if (clean) data.customTitle = clean;
+                else delete data.customTitle;
+                return { ...n, data };
+            }),
+        );
+    }, []);
+
     const makeDefaultData = useCallback(
         (fn: ScannedNode, id: string, values: Record<string, string> = {}): FunctionNodeData & Record<string, unknown> => {
             values = presetSheetValues(fn, values);
@@ -890,9 +938,10 @@ const edgeSeq = useRef(0);
                 onConfigChange: (param: string, value: string) => setConfig(id, param, value),
                 onRemove: () => removeNode(id),
                 onSetSheetMode: (mode: 'read' | 'write' | 'delete') => setSheetMode(id, mode),
+                onRename: (title: string) => renameNodeTitle(id, title),
             } as FunctionNodeData & Record<string, unknown>;
         },
-        [setConfig, removeNode],
+        [setConfig, removeNode, renameNodeTitle],
     );
 
     // 添加一个节点实例：id 取第一个未占用的 #n 编号（同名节点可多次添加，
@@ -981,7 +1030,7 @@ const edgeSeq = useRef(0);
                 zIndex: 1,
                 position: pos,
                 data: {
-                    title: 'foreach',
+                    title: 'Foreach',
                     children: [],
                     arrayField: '',
                     ...(gid ? { parent: gid } : {}),
@@ -1250,14 +1299,19 @@ const edgeSeq = useRef(0);
         return e?.targetHandle?.startsWith('in:') ? e.targetHandle.slice(3) : undefined;
     };
 
+    // 编组改名：写 data.customTitle（初始标题 data.title 保留不动，清空即回初始名）。
     const renameGroup = useCallback((gid: string, title: string) => {
         if (lockedFocusRef.current || isLockedById(gid)) return;
+        const clean = title.trim();
         commitEditHistory();
         setNodes((prev) =>
-            prev.map((n) =>
-                // 只有「真实分组」可改名：foreach / loop 这类特殊容器名称固定。
-                n.id === gid && n.type === 'group' ? { ...n, data: { ...n.data, title } } : n,
-            ),
+            prev.map((n) => {
+                if (n.id !== gid || n.type !== 'group') return n;
+                const data = { ...n.data };
+                if (clean) data.customTitle = clean;
+                else delete data.customTitle;
+                return { ...n, data };
+            }),
         );
     }, []);
 
@@ -1333,6 +1387,19 @@ const edgeSeq = useRef(0);
         return { inputs, outputs };
     };
 
+    // 新建编组的默认名：从画布已有「Group N」取最大序号 +1（计数器不持久化，
+    // 避免跨会话重名）。
+    const nextGroupTitle = (): string => {
+        let maxN = 0;
+        for (const n of nodesRef.current) {
+            if (n.type !== 'group') continue;
+            const d = n.data as { customTitle?: string; title?: string };
+            const m = /^Group (\d+)$/.exec(d.customTitle?.trim() || d.title || '');
+            if (m) maxN = Math.max(maxN, Number(m[1]));
+        }
+        return `Group ${maxN + 1}`;
+    };
+
     const buildGroupNode = (children: Node[]): GroupFlowNode => {
         let minX = Infinity;
         let minY = Infinity;
@@ -1344,14 +1411,18 @@ const edgeSeq = useRef(0);
             maxX = Math.max(maxX, n.position.x + (n.measured?.width ?? 300));
             maxY = Math.max(maxY, n.position.y + (n.measured?.height ?? 220));
         }
-        const gid = `group-${++groupSeq.current}`;
+        // id 唯一：避开画布上已有的 group-N（跨会话/恢复后计数器归零也不能撞）。
+        let gid = '';
+        do {
+            gid = `group-${++groupSeq.current}`;
+        } while (nodesRef.current.some((n) => n.id === gid));
         return {
             id: gid,
             type: 'group' as const,
             zIndex: 1,
             position: { x: Math.round((minX + maxX) / 2 - 150), y: Math.max(0, minY - 40) },
             data: {
-                title: `编组${groupSeq.current}`,
+                title: nextGroupTitle(),
                 children: children.map((c) => c.id),
                 onUngroup: (gId: string) => ungroupById(gId),
                 onRename: (gId: string, title: string) => renameGroup(gId, title),
@@ -1914,6 +1985,7 @@ const edgeSeq = useRef(0);
                         onConfigChange: (param: string, value: string) => setConfig(fid, param, value),
                         onRemove: () => removeNode(fid),
                         onSetSheetMode: (mode: 'read' | 'write' | 'delete') => setSheetMode(fid, mode),
+                        onRename: (title: string) => renameNodeTitle(fid, title),
                     },
                 };
             }
@@ -1939,10 +2011,8 @@ const edgeSeq = useRef(0);
                         ...d,
                         children: (Array.isArray(d.children) ? d.children : []) as string[],
                         arrayField: (typeof d.arrayField === 'string' ? d.arrayField : 'items') as string,
-                        // 旧默认标题 loop → Loop（大写；用户自定义过的不动）。
-                        ...(loop && d.title === 'loop' ? { title: 'Loop' } : {}),
                         onUngroup: (gId: string) => ungroupById(gId),
-                        onRename: (gId: string, title: string) => renameGroup(gId, title),
+                        onRename: (gId: string, title: string) => renameNodeTitle(gId, title),
                         onConfigChange: loop
                             ? (param: string, value: string) => setLoopValue(fid, param, value)
                             : (param: string, value: string) => setForeachField(fid, param, value),
@@ -2032,7 +2102,10 @@ const edgeSeq = useRef(0);
                     type: 'function' as const,
                     zIndex: 2,
                     position: inst.position,
-                    data: makeDefaultData(fn, inst.id, inst.values ?? {}),
+                    data: {
+                        ...makeDefaultData(fn, inst.id, inst.values ?? {}),
+                        ...(inst.customTitle ? { customTitle: inst.customTitle } : {}),
+                    },
                 });
             }
             let allNodes: Node[] = nextNodes;
@@ -2059,12 +2132,13 @@ const edgeSeq = useRef(0);
                     position: ld.position,
                     data: {
                         title: ld.title,
+                        customTitle: ld.customTitle,
                         children: ld.children,
                         loopKind: true,
                         values: ld.values,
                         parent: ld.parent,
                         onUngroup: (gid: string) => ungroupById(gid),
-                        onRename: (gid: string, title: string) => renameGroup(gid, title),
+                        onRename: (gid: string, title: string) => renameNodeTitle(gid, title),
                         onConfigChange: (param: string, value: string) => setLoopValue(ld.id, param, value),
                     },
                 });
@@ -2108,6 +2182,7 @@ const edgeSeq = useRef(0);
                     position: cd.position,
                     data: {
                         title: cd.title,
+                        customTitle: cd.customTitle,
                         children: cd.children,
                         arrayField: cd.arrayField,
                         parent: cd.parentGroup,
@@ -2461,6 +2536,15 @@ const edgeSeq = useRef(0);
             )}
             {/* 右下角悬浮操作条（hapiy 拓扑页同款）：清空 / 全部显示 / 自动排布 / 缩放 / ＋ */}
             <div className="absolute bottom-4 right-4 z-20 flex flex-col items-end gap-2">
+                {cycleEdgeIds.size > 0 && (
+                    <div
+                        className="flex items-center gap-1.5 rounded-lg border border-red-500/60 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-500 shadow-md"
+                        title="环上的连线已标红：loop 输出接回上游、跨组回接、节点自环等都不允许"
+                    >
+                        <span aria-hidden="true">⚠</span>
+                        检测到自循环链路 {cycleEdgeIds.size} 条（已标红）
+                    </div>
+                )}
                 <div className="flex items-center gap-2">
                     {flowApi && <VersionsManager api={flowApi} />}
                     <Button
@@ -2582,7 +2666,10 @@ const edgeSeq = useRef(0);
                                     type: 'function' as const,
                                     zIndex: 2,
                                     position: inst.position,
-                                    data: makeDefaultData(fn, inst.id, inst.values ?? {}),
+                                    data: {
+                                        ...makeDefaultData(fn, inst.id, inst.values ?? {}),
+                                        ...(inst.customTitle ? { customTitle: inst.customTitle } : {}),
+                                    },
                                 });
                             }
                             let allNodes: Node[] = nextNodes;

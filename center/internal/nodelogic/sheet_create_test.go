@@ -132,22 +132,7 @@ func TestSessionSheetReadOverridesStaleUpstreamFields(t *testing.T) {
 	}
 }
 
-// TestJSONNode：JSON 节点输出原文 value + 解析后的 values；坏 JSON 只有 value。
-func TestJSONNode(t *testing.T) {
-	out := JSONNode(`{"State":"working","QuietSeconds":"120"}`)
-	if out["value"] != `{"State":"working","QuietSeconds":"120"}` {
-		t.Fatalf("value = %v", out["value"])
-	}
-	vals, _ := out["values"].(map[string]any)
-	if vals["State"] != "working" || vals["QuietSeconds"] != "120" {
-		t.Fatalf("values = %v", vals)
-	}
-	if _, ok := JSONNode("not json")["values"]; ok {
-		t.Fatal("invalid JSON must not produce values")
-	}
-}
-
-// TestSessionSheetCreateFromJSONNodeChain：JSON 节点在入口前求值，经
+// TestSessionSheetCreateFromConstantChain：常量节点在入口前求值，经
 // in:createValues 外接输入口把新建字段送进 Session Sheet 写节点。
 func TestSessionSheetCreateFromJSONNodeChain(t *testing.T) {
 	sh := newCreateSheet(t)
@@ -155,7 +140,7 @@ func TestSessionSheetCreateFromJSONNodeChain(t *testing.T) {
 		"layoutV": 1,
 		"nodes": []any{
 			map[string]any{"id": "eye", "type": "function", "data": map[string]any{"node": map[string]any{"id": "eye", "name": "Eye Event"}, "values": map[string]any{}}},
-			map[string]any{"id": "js", "type": "function", "data": map[string]any{"node": map[string]any{"id": "js", "name": "JSON"}, "values": map[string]any{"value": `{"QuietSeconds":"120"}`}}},
+			map[string]any{"id": "js", "type": "function", "data": map[string]any{"node": map[string]any{"id": "js", "name": "Constant"}, "values": map[string]any{"valueType": "json", "value": `{"QuietSeconds":"120"}`}}},
 			map[string]any{"id": "w", "type": "function", "data": map[string]any{"node": map[string]any{"id": "w", "name": "Session Sheet"}, "values": map[string]any{
 				"op": "write", "matchFields": "sessionID;agent;host", "writeFields": "", "newValues": "", "createIfMissing": "true",
 			}}},

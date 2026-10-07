@@ -24,8 +24,6 @@ func runNode(ctx base.NodeContext) (any, error) {
 		return ctx.Packet, nil
 	case "Constant":
 		return Constant(values["valueType"], values["value"]), nil
-	case "JSON":
-		return JSONNode(values["value"]), nil
 	case "JsonMerge", "Json Merge":
 		// 外接值并进数据包的一个字段（常量卡 → in:value；配置 field）。
 		return JsonMerge(packetMap(ctx), values["field"], auxStr(ctx.Aux, ctx.ID, "value")), nil

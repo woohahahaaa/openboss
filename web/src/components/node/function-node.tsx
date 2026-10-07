@@ -5,7 +5,7 @@
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import type { Node } from '@xyflow/react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
@@ -33,6 +33,9 @@ export interface FunctionNodeData {
     /** Session Sheet 专用：读取 / 写入 / 删除 显式模式（由「操作」配置驱动，引擎与卡片共用）。 */
     sheetMode?: 'read' | 'write' | 'delete';
     onSetSheetMode?: (mode: 'read' | 'write' | 'delete') => void;
+    /** 用户自定义显示名（双击标题改名；只改显示，node.name 不动）。 */
+    customTitle?: string;
+    onRename?: (title: string) => void;
 }
 
 // data 需要 RF 的 Record<string, unknown> 约束（v12 节点数据类型约束）。
@@ -335,6 +338,11 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
             : configs;
     const condRules = useMemo(() => (isCond ? parseCondRules(data.values?.['rules']) : []), [isCond, data.values]);
     const [editingRule, setEditingRule] = useState<number | null>(null);
+    const [editingTitle, setEditingTitle] = useState(false);
+    // 改名用本地草稿：输入过程中不触发外部状态更新（避免每键重渲染打断
+    // 中文输入法组合输入）；失焦/回车才提交，Esc 取消。
+    const [draftTitle, setDraftTitle] = useState('');
+    const cancelTitleRef = useRef(false);
     /** 单条规则改完写回整串规则（出口名 / 外接口跟着刷新）。 */
     const saveCondRule = (i: number, r: CondRule) => {
         data.onConfigChange('rules', serializeCondRules(condRules.map((x, j) => (j === i ? r : x))));
@@ -494,9 +502,45 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                             className="size-3.5 shrink-0 text-muted-foreground"
                         />
                     )}
-                    <CardTitle className="min-w-0 flex-1 truncate font-mono text-sm" title={node.description}>
-                        {node.name}
-                    </CardTitle>
+                    {editingTitle ? (
+                        <input
+                            autoFocus
+                            className="min-w-0 flex-1 truncate rounded border border-input bg-transparent px-1 py-px font-mono text-sm outline-none nodrag"
+                            value={draftTitle}
+                            onChange={(e) => setDraftTitle(e.target.value)}
+                            onBlur={() => {
+                                setEditingTitle(false);
+                                if (!cancelTitleRef.current) data.onRename?.(draftTitle);
+                                cancelTitleRef.current = false;
+                            }}
+                            onKeyDown={(e) => {
+                                e.stopPropagation();
+                                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                                if (e.key === 'Escape') {
+                                    cancelTitleRef.current = true;
+                                    (e.target as HTMLInputElement).blur();
+                                }
+                            }}
+                            onFocus={(e) => e.target.select()}
+                            aria-label="节点名称"
+                        />
+                    ) : (
+                        <CardTitle
+                            className="min-w-0 flex-1 cursor-text truncate px-1 font-mono text-sm nodrag"
+                            onDoubleClick={(e) => {
+                                e.stopPropagation();
+                                setDraftTitle(data.customTitle ?? node.name);
+                                setEditingTitle(true);
+                            }}
+                            title={
+                                data.customTitle?.trim()
+                                    ? `${node.name}${node.description ? '：' + node.description : ''}`
+                                    : node.description
+                            }
+                        >
+                            {data.customTitle?.trim() || node.name}
+                        </CardTitle>
+                    )}
                     <button
                         type="button"
                         onClick={data.onRemove}
@@ -908,8 +952,8 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                                     {labelOf(p.name)}
                                 </span>
                                 <div className="min-w-0 flex-1">
-                                    {(node.name === 'JSON' ||
-                                        (node.name === 'Constant' && (data.values['valueType'] ?? '').trim() === 'json')) &&
+                                    {node.name === 'Constant' &&
+                                    (data.values['valueType'] ?? '').trim() === 'json' &&
                                     p.name === 'value' ? (
                                         <textarea
                                             rows={3}

@@ -10,6 +10,7 @@
 // 自动多出对应的一行 slot（gin:<portId> / gout:<portId>）。
 // 内部成员在容器外不可见（顶层按 data.parent 过滤，与编组一致）。
 
+import { useRef, useState } from 'react';
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import type { Node } from '@xyflow/react';
@@ -20,6 +21,8 @@ import type { GroupSlot } from '@/components/node/group';
 
 export interface ForeachData {
     title: string;
+    /** 用户自定义显示名（双击标题改名；只改显示，默认标题不动）。 */
+    customTitle?: string;
     children: string[];
     /** 端口 slot（与编组同源，由组内端口节点实时派生；内置数组口也在这里，
      *  用 builtinArray 标记）。 */
@@ -70,6 +73,12 @@ function ForeachHandle({ type, id, array }: { type: 'target' | 'source'; id: str
 }
 
 export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) {
+    // 初始名（清空自定义名后回落的默认名）：循环容器 = Loop，foreach 容器 = foreach。
+    const initialTitle = data.loopKind ? 'Loop' : 'Foreach';
+    const [editingTitle, setEditingTitle] = useState(false);
+    // 改名用本地草稿（同 function-node）：输入中不重渲染，失焦才提交。
+    const [draftTitle, setDraftTitle] = useState('');
+    const cancelTitleRef = useRef(false);
     const loop = Boolean(data.loopKind);
     const count = data.children?.length ?? 0;
     const inputs = data.slots?.inputs ?? [];
@@ -93,13 +102,41 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
             <CardHeader className={cn('grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl px-3 py-2', accentHead)}>
                 <div className="flex min-w-0 items-center gap-2">
                     <span aria-hidden="true" className={cn('inline-block size-2 shrink-0 rounded-full', accentDot)} />
-                    {/* foreach / loop 是特殊容器：名称固定，不提供重命名入口。 */}
-                    <CardTitle
-                        className="min-w-0 flex-1 truncate px-1 text-left font-mono text-sm"
-                        title={data.title}
-                    >
-                        {data.title}
-                    </CardTitle>
+                    {editingTitle ? (
+                        <input
+                            autoFocus
+                            className="min-w-0 flex-1 truncate rounded border border-input bg-transparent px-1 py-px font-mono text-sm outline-none nodrag"
+                            value={draftTitle}
+                            onChange={(e) => setDraftTitle(e.target.value)}
+                            onBlur={() => {
+                                setEditingTitle(false);
+                                if (!cancelTitleRef.current) data.onRename?.(id, draftTitle);
+                                cancelTitleRef.current = false;
+                            }}
+                            onKeyDown={(e) => {
+                                e.stopPropagation();
+                                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                                if (e.key === 'Escape') {
+                                    cancelTitleRef.current = true;
+                                    (e.target as HTMLInputElement).blur();
+                                }
+                            }}
+                            onFocus={(e) => e.target.select()}
+                            aria-label="容器名称"
+                        />
+                    ) : (
+                        <CardTitle
+                            className="min-w-0 flex-1 cursor-text truncate px-1 text-left font-mono text-sm nodrag"
+                            onDoubleClick={(e) => {
+                                e.stopPropagation();
+                                setDraftTitle(data.customTitle ?? initialTitle);
+                                setEditingTitle(true);
+                            }}
+                            title={data.customTitle?.trim() ? `${initialTitle}（双击重命名）` : '双击重命名'}
+                        >
+                            {data.customTitle?.trim() || initialTitle}
+                        </CardTitle>
+                    )}
                     <span className="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground">{count} 节点</span>
                     <button
                         type="button"

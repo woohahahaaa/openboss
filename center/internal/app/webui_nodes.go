@@ -7,6 +7,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -220,7 +221,11 @@ func (g *nodeEngineGateway) engine() (*base.Engine, error) {
 		if len(flow) > 0 {
 			eng, err := base.NewEngine(flow, nodelogic.NodeRunner)
 			if err != nil {
-				g.reportError("画布解析失败，全部事件暂不处理：%v", err)
+				if errors.Is(err, base.ErrCycle) {
+					g.reportError("已拒绝执行：%v", err)
+				} else {
+					g.reportError("画布解析失败，全部事件暂不处理：%v", err)
+				}
 			} else {
 				g.eng = eng
 				for _, label := range eng.Deprecated() {

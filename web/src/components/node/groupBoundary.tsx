@@ -8,13 +8,15 @@
 
 import type { Node, NodeProps } from '@xyflow/react';
 import { Handle, Position } from '@xyflow/react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 
 export interface PortNodeData {
     portOf: string; // 所属编组 id
     dir: 'in' | 'out';
     label: string;
+    /** 用户自定义标签（清空即回初始标签 label，如参数名）。 */
+    customLabel?: string;
     /** foreach 内置的「等待遍历的数组」口：绿色、唯一、不可删。 */
     builtinArray?: boolean;
     /** 数组口外观（绿色）：foreach 的手动输出口——每轮结果聚合成的数组。
@@ -45,6 +47,9 @@ function PortShell({
     children: React.ReactNode;
 }) {
     const [editing, setEditing] = useState(false);
+    // 改名用本地草稿（同 function-node）：输入中不重渲染，失焦才提交。
+    const [draftLabel, setDraftLabel] = useState('');
+    const cancelLabelRef = useRef(false);
     const isIn = dir === 'in';
     // 绿色强调口：数组口 + 循环容器的数据/跳出口。内置口不可删。
     const accentPort = Boolean(data.builtinArray || data.arrayPort || data.dataPort || data.breakPort);
@@ -57,14 +62,24 @@ function PortShell({
             <div className="flex min-h-7 items-center gap-2 px-2.5 py-1 text-xs">
                 {editing ? (
                     <input
-                        ref={(el) => el?.focus()}
-                        className="flex-1 rounded bg-primary/10 px-1 py-px font-mono text-xs outline-none nodrag"
-                        value={data.label}
-                        onChange={(e) => data.onRename?.(e.target.value)}
-                        onBlur={() => setEditing(false)}
-                        onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === 'Escape') (e.target as HTMLInputElement).blur();
+                        autoFocus
+                        className="flex-1 rounded border border-input bg-transparent px-1 py-px font-mono text-xs outline-none nodrag"
+                        value={draftLabel}
+                        onChange={(e) => setDraftLabel(e.target.value)}
+                        onBlur={() => {
+                            setEditing(false);
+                            if (!cancelLabelRef.current) data.onRename?.(draftLabel);
+                            cancelLabelRef.current = false;
                         }}
+                        onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                            if (e.key === 'Escape') {
+                                cancelLabelRef.current = true;
+                                (e.target as HTMLInputElement).blur();
+                            }
+                        }}
+                        onFocus={(e) => e.target.select()}
                         aria-label="端口名称"
                     />
                 ) : (
@@ -72,11 +87,12 @@ function PortShell({
                         className={cn('flex-1 cursor-text truncate font-mono nodrag', accentPort && 'text-emerald-600')}
                         onDoubleClick={(e) => {
                             e.stopPropagation();
+                            setDraftLabel(data.customLabel ?? data.label);
                             setEditing(true);
                         }}
                         title="双击重命名"
                     >
-                        {data.label}
+                        {data.customLabel?.trim() || data.label}
                     </span>
                 )}
                 {/* 内置口（数组/数据/跳出）：唯一、不可删，隐藏删除按钮。 */}

@@ -11,7 +11,7 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 71;
+export const LAYOUT_VERSION = 78;
 
 // ---------------------------------------------------------------------------
 // 预置节点图 = 当前部署画布的快照（76 节点/79 连线/3 编组/2 容器，layoutV 51）：
@@ -26,6 +26,8 @@ export interface DefaultInstance {
     values?: Record<string, string>;
     /** Session Sheet 显式模式：读取/写入/删除（引擎从「操作」配置读取）；遗留存档按写入字段推断。 */
     sheetMode?: 'read' | 'write' | 'delete';
+    /** 默认图给这个实例起的自定义名（不覆盖默认名，清空回默认名）。 */
+    customTitle?: string;
 }
 
 
@@ -136,105 +138,201 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
 /** 预置节点（顺序即 #n）；name#0 无后缀，同名可多次出现（克隆实例）。 */
 /** 预置节点（顺序即 #n）；name#0 无后缀，同名可多次出现（克隆实例）。 */
 /** 预置节点（顺序即 #n）；name#0 无后缀，同名可多次出现（克隆实例）。 */
+// 每个实例的自定义名（customTitle）：默认图把它当「自定义名」存进节点，不覆盖
+// 节点自身的默认名（function 名）——清空即回落到默认名。key 与
+// DEFAULT_INSTANCE_VALUES 同约定：name#序号（序号 0 省略）。
+export const DEFAULT_CUSTOM_TITLES: Record<string, string> = {
+    "Eye Event": "接收 EYE 事件",
+    "Timer": "定时轮询 EYE",
+    "Timer#1": "定时轮询会话表",
+    "Json Merge": "拼 EYE 查询请求",
+    "Constant": "查询请求常量",
+    "Session Sheet#3": "写 EYE 查询记录",
+    "Query Eye": "查询 EYE 数据",
+    "Session Sheet#14": "读取全部会话",
+    "Session Sheet#30": "写会话信息",
+    "Constant#5": "会话信息写入值",
+    "Condition": "事件类型分流",
+    "Session Sheet": "读会话记录",
+    "Condition#1": "判断是否已停止",
+    "Session Sheet#1": "读会话记录（复活前）",
+    "Condition#2": "判断是否有活跃子",
+    "Session Sheet#2": "复活为 working",
+    "Constant#2": "working 写入值",
+    "Session Sheet#24": "写会话状态",
+    "Constant#1": "新建会话默认值",
+    "Boss Quiet": "回调 boss quiet",
+    "Boss Progress": "回调 boss progress",
+    "Session Sheet#26": "写进度回调记录",
+    "Constant#4": "回调写入值",
+    "Condition#3": "判断进度是否完成",
+    "Session Sheet#20": "停止并清进度",
+    "Constant#3": "stopped 写入值",
+    "Condition#4": "查询结果分流",
+    "Session Sheet#4": "写查询成功",
+    "Condition#5": "判断故障状态",
+    "Session Sheet#5": "标记故障",
+    "Session Sheet#6": "刷新 working",
+    "Session Sheet#7": "写查询出错",
+    "Condition#6": "判断是否工作中",
+    "Session Sheet#8": "保持 working",
+    "Session Sheet#9": "写查不到",
+    "Condition#7": "判断首次查不到",
+    "Session Sheet#10": "记查不到次数",
+    "Session Sheet#11": "累计查不到",
+    "Session Sheet#21": "进入重查循环",
+    "Session Sheet#12": "重查结束",
+    "Session Sheet#13": "写已归档",
+    "Session Sheet#31": "归档汇总",
+    "Constant#6": "故障写入值",
+    "Constant#7": "保持 working 写入值",
+    "Constant#8": "出错后 working 写入值",
+    "Constant#9": "首次查不到写入值",
+    "Constant#10": "累计查不到写入值",
+    "Constant#11": "重查结束写入值",
+    "Constant#12": "归档写入值",
+    "Constant#13": "归档汇总写入值",
+    "Delay": "重查前等待",
+    "Query Eye#1": "重查 EYE",
+    "Condition#19": "重查结果分流",
+    "Session Sheet#33": "记重查失败",
+    "Session Sheet#34": "回环下一轮",
+    "Constant#23": "查不到次数写入值",
+    "Subsession Check": "检查子会话",
+    "Condition#15": "是否有活跃子",
+    "Session Sheet#18": "标记 subsession_working",
+    "Condition#16": "是否 sub 状态",
+    "Session Sheet#25": "退回 working",
+    "Constant#16": "subsession 写入值",
+    "Constant#19": "working 写入值（退回）",
+    "Condition#8": "判断终态宽限",
+    "Session Sheet#15": "删除过期会话",
+    "Extract": "取静默阈值",
+    "Condition#9": "判断静默达标",
+    "Send Reminder": "发送静默提醒",
+    "Condition#10": "判断发送结果",
+    "Session Sheet#16": "记提醒成功",
+    "Constant#14": "提醒成功写入值",
+    "Session Sheet#22": "读取提醒计数",
+    "Condition#11": "判断提醒上限",
+    "Session Sheet#17": "标记 sick",
+    "Constant#15": "sick 写入值",
+    "Condition#14": "判断静默未设",
+    "Session Sheet#23": "设默认静默 300 秒",
+    "Constant#18": "静默默认值",
+    "Condition#12": "判断进度提醒",
+    "Send Reminder#1": "发送进度提醒",
+    "Condition#13": "判断进度发送结果",
+    "Session Sheet#19": "记进度提醒",
+    "Constant#17": "进度提醒写入值",
+    "Session Sheet#32": "兜底停止并清进度",
+    "Constant#22": "兜底停止写入值",
+    "Session Sheet#27": "记补发失败",
+    "Constant#20": "失败计数写入值",
+    "Session Sheet#28": "读取失败计数",
+    "Condition#17": "判断失败次数",
+    "Session Sheet#29": "标记 remind_failed",
+    "Constant#21": "remind_failed 写入值",
+    "Delay#1": "补发前等待",
+    "Send Reminder#2": "补发提醒",
+    "Condition#18": "判断补发结果",
+};
+
 export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
-    { name: "Eye Event", x: 20, y: 760.5 },
-    { name: "Condition", x: 400, y: 578.5 },
-    { name: "Condition", x: 1160, y: 569.5 },
-    { name: "Condition", x: 1920, y: 753.62 },
-    { name: "Condition", x: 780, y: -6.1 },
-    { name: "Condition", x: 648, y: 920.5 },
-    { name: "Condition", x: 1408, y: 703.81 },
-    { name: "Condition", x: 1408, y: 984.81 },
-    { name: "Condition", x: 1408, y: 1265.81 },
-    { name: "Condition", x: 1408, y: 297.65 },
-    { name: "Condition", x: 1788, y: 511.44 },
-    { name: "Condition", x: 2548, y: 963.75 },
-    { name: "Condition", x: 3688, y: 207 },
-    { name: "Condition", x: 1408, y: 659.65 },
-    { name: "Condition", x: 2168, y: 971.62 },
-    { name: "Condition", x: 1408, y: 1216.65 },
-    { name: "Condition", x: 648, y: 1370.75 },
-    { name: "Condition", x: 1028, y: 1136.75 },
-    { name: "Condition", x: 3688, y: 488 },
-    { name: "Condition", x: 648, y: -512.75 },
-    { name: "Boss Quiet", x: 1540, y: 342.68 },
-    { name: "Boss Progress", x: 1540, y: 136.68 },
-    { name: "Session Sheet", x: 780, y: 625.9 },
-    { name: "Session Sheet", x: 1540, y: 548.68 },
-    { name: "Session Sheet", x: 2300, y: 1032.25 },
-    { name: "Session Sheet", x: 780, y: 20.0 },
-    { name: "Session Sheet", x: 1028, y: 317.56 },
-    { name: "Session Sheet", x: 1788, y: 283.85 },
-    { name: "Session Sheet", x: 1788, y: 803.85 },
-    { name: "Session Sheet", x: 1028, y: 786.56 },
-    { name: "Session Sheet", x: 1788, y: 1271.85 },
-    { name: "Session Sheet", x: 1028, y: 1255.56 },
-    { name: "Session Sheet", x: 1788, y: 1739.85 },
-    { name: "Session Sheet", x: 1788, y: 2207.85 },
-    { name: "Session Sheet", x: 2928, y: 234.5 },
-    { name: "Session Sheet", x: 1028, y: 1724.56 },
-    { name: "Session Sheet", x: 400, y: 20.0 },
-    { name: "Session Sheet", x: 1788, y: 1214.44 },
-    { name: "Session Sheet", x: 2928, y: 442 },
-    { name: "Session Sheet", x: 4068, y: -6 },
-    { name: "Session Sheet", x: 1028, y: 1417.75 },
-    { name: "Session Sheet", x: 2548, y: 1244.75 },
-    { name: "Session Sheet", x: 1540, y: 1069.68 },
-    { name: "Session Sheet", x: 2168, y: 234 },
-    { name: "Session Sheet", x: 3308, y: 19 },
-    { name: "Session Sheet", x: 1788, y: 1591.44 },
-    { name: "Session Sheet", x: 1160, y: 948.5 },
-    { name: "Session Sheet", x: 1408, y: 1788.65 },
-    { name: "Session Sheet", x: 1920, y: 1034.62 },
-    { name: "Session Sheet", x: 2928, y: 962 },
-    { name: "Session Sheet", x: 3308, y: 488 },
-    { name: "Session Sheet", x: 4068, y: 488 },
-    { name: "Session Sheet", x: 780, y: 1146.9 },
-    { name: "Session Sheet", x: 1408, y: 1546.81 },
-    { name: "Subsession Check", x: 268, y: 1406.25 },
-    { name: "Constant", x: 20, y: 61.5 },
-    { name: "Timer", x: 20, y: 269.5 },
+    { name: "Eye Event", x: 20, y: 674.75 },
+    { name: "Condition", x: 400, y: 108.88 },
+    { name: "Condition", x: 648, y: 185.75 },
+    { name: "Condition", x: 1408, y: 239.5 },
+    { name: "Condition", x: 268, y: 95.33 },
+    { name: "Condition", x: 268, y: 1636.5 },
+    { name: "Condition", x: 2928, y: 426.58 },
+    { name: "Condition", x: 2928, y: 707.58 },
+    { name: "Condition", x: 1028, y: 1138.67 },
+    { name: "Condition", x: 651, y: 554.08 },
+    { name: "Condition", x: 648, y: 31 },
+    { name: "Condition", x: 1408, y: 62.5 },
+    { name: "Condition", x: 1160, y: 15.25 },
+    { name: "Condition", x: 268, y: 176.25 },
+    { name: "Condition", x: 1028, y: 340.88 },
+    { name: "Condition", x: 268, y: 138.58 },
+    { name: "Condition", x: 648, y: 647.02 },
+    { name: "Condition", x: 1028, y: 413.02 },
+    { name: "Condition", x: 1160, y: 296.25 },
+    { name: "Condition", x: 1028, y: 48 },
+    { name: "Boss Quiet", x: 780, y: 255.33 },
+    { name: "Boss Progress", x: 780, y: 49.33 },
+    { name: "Session Sheet", x: 268, y: 20 },
+    { name: "Session Sheet", x: 1028, y: 114.75 },
+    { name: "Session Sheet", x: 1788, y: 231 },
+    { name: "Session Sheet", x: 780, y: 20 },
+    { name: "Session Sheet", x: 2548, y: 475.45 },
+    { name: "Session Sheet", x: 3308, y: 648.5 },
+    { name: "Session Sheet", x: 3308, y: 1116.5 },
+    { name: "Session Sheet", x: 2548, y: 944.45 },
+    { name: "Session Sheet", x: 3308, y: 1584.5 },
+    { name: "Session Sheet", x: 648, y: 1587.5 },
+    { name: "Session Sheet", x: 1408, y: 1108.62 },
+    { name: "Session Sheet", x: 1408, y: 1576.62 },
+    { name: "Session Sheet", x: 2548, y: 1413.45 },
+    { name: "Session Sheet", x: 2548, y: 1881.45 },
+    { name: "Session Sheet", x: 400, y: 20 },
+    { name: "Session Sheet", x: 1032, y: 648 },
+    { name: "Session Sheet", x: 400, y: 226 },
+    { name: "Session Sheet", x: 1540, y: 90.25 },
+    { name: "Session Sheet", x: 1028, y: 694.02 },
+    { name: "Session Sheet", x: 1408, y: 140 },
+    { name: "Session Sheet", x: 648, y: 105.5 },
+    { name: "Session Sheet", x: 1788, y: 1320.75 },
+    { name: "Session Sheet", x: 780, y: 225 },
+    { name: "Session Sheet", x: 648, y: 397 },
+    { name: "Session Sheet", x: 400, y: 20 },
+    { name: "Session Sheet", x: 1408, y: 1064.92 },
+    { name: "Session Sheet", x: 1160, y: 157 },
+    { name: "Session Sheet", x: 400, y: 694 },
+    { name: "Session Sheet", x: 780, y: 694 },
+    { name: "Session Sheet", x: 1540, y: 558.25 },
+    { name: "Session Sheet", x: 781, y: 596.5 },
+    { name: "Session Sheet", x: 2928, y: 1774.58 },
+    { name: "Subsession Check", x: 268, y: 682.52 },
+    { name: "Constant", x: 20, y: 48.5 },
+    { name: "Timer", x: 20, y: 282.5 },
     { name: "Timer", x: 20, y: 152.5 },
-    { name: "Json Merge", x: 400, y: 127.0 },
-    { name: "Query Eye", x: 1160, y: 124.0 },
-    { name: "Query Eye", x: 268, y: 187 },
-    { name: "Delay", x: -112, y: 200 },
-    { name: "Delay", x: -112, y: -476.75 },
-    { name: "Extract", x: 1408, y: 1497.65 },
-    { name: "Send Reminder", x: 2168, y: 1252.62 },
-    { name: "Send Reminder", x: 1788, y: 877.44 },
-    { name: "Send Reminder", x: 268, y: -512.75 },
-    { name: "Constant", x: 780, y: 291.9 },
-    // 入口3 容器内的轮询兜底停止链（100% 进度 → 清进度 → 落 stopped）：
-    // 容器内自闭环，不再跨组借用入口1 的停止链（入口1 因此没有任何外部输入）。
-    { name: "Session Sheet", x: 2168, y: 250 },
-    // 写入值常量（新模型）：写节点的 JSON 取值来源。
-    { name: "Constant", x: 2300, y: 786 },
-    { name: "Constant", x: 1540, y: 1603 },
-    { name: "Constant", x: 1920, y: 1507 },
-    { name: "Constant", x: 780, y: 1593 },
-    { name: "Constant", x: 1788, y: 38 },
-    { name: "Constant", x: 2112, y: 804 },
-    { name: "Constant", x: 2112, y: 1272 },
-    { name: "Constant", x: 2112, y: 1740 },
-    { name: "Constant", x: 1788, y: 2654 },
-    { name: "Constant", x: 2928, y: -12 },
-    { name: "Constant", x: 1028, y: 2197 },
-    { name: "Constant", x: 1408, y: 2045 },
-    { name: "Constant", x: 2604, y: 442 },
-    { name: "Constant", x: 4068, y: -252 },
-    { name: "Constant", x: 1028, y: 1890 },
-    { name: "Constant", x: 2548, y: 1691 },
-    { name: "Constant", x: 1788, y: 2037 },
-    { name: "Constant", x: 1408, y: 2261 },
-    { name: "Constant", x: 2928, y: 1408 },
-    { name: "Constant", x: 4068, y: 986 },
-    { name: "Constant", x: 2168, y: 4 },
-    // 入口2 重查环自包含进循环#0：结果判定 / 计数 / 回环都在循环体内。
-    { name: "Condition", x: 1028, y: 187 },
-    { name: "Session Sheet", x: 1028, y: 620 },
-    { name: "Session Sheet", x: 1028, y: 1100 },
-    { name: "Constant", x: 648, y: 620 },
+    { name: "Json Merge", x: 400, y: 127 },
+    { name: "Query Eye", x: 1160, y: 114 },
+    { name: "Query Eye", x: 648, y: 75 },
+    { name: "Delay", x: 268, y: 98 },
+    { name: "Delay", x: 268, y: 56 },
+    { name: "Extract", x: 268, y: 681.58 },
+    { name: "Send Reminder", x: 1028, y: 34.5 },
+    { name: "Send Reminder", x: 648, y: 219.25 },
+    { name: "Send Reminder", x: 648, y: 20 },
+    { name: "Constant", x: 20, y: 94 },
+    { name: "Session Sheet", x: 648, y: 556.25 },
+    { name: "Constant", x: 1408, y: 520.5 },
+    { name: "Constant", x: 268, y: 393.33 },
+    { name: "Constant", x: 780, y: 461.33 },
+    { name: "Constant", x: 400, y: 622.88 },
+    { name: "Constant", x: 2928, y: 988.58 },
+    { name: "Constant", x: 2928, y: 1250.58 },
+    { name: "Constant", x: 2928, y: 1512.58 },
+    { name: "Constant", x: 1028, y: 1419.67 },
+    { name: "Constant", x: 1028, y: 1681.67 },
+    { name: "Constant", x: 2168, y: 611.58 },
+    { name: "Constant", x: 2168, y: 873.58 },
+    { name: "Constant", x: 2548, y: 213.45 },
+    { name: "Constant", x: 20, y: 334 },
+    { name: "Constant", x: 1160, y: 577.25 },
+    { name: "Constant", x: 1028, y: 1166.27 },
+    { name: "Constant", x: 1028, y: 621.88 },
+    { name: "Constant", x: 268, y: 419.58 },
+    { name: "Constant", x: 1408, y: 1537.27 },
+    { name: "Constant", x: 20, y: 596 },
+    { name: "Constant", x: 1160, y: 839.25 },
+    { name: "Constant", x: 268, y: 733.25 },
+    { name: "Condition", x: 1028, y: 74.62 },
+    { name: "Session Sheet", x: 1408, y: 197.06 },
+    { name: "Session Sheet", x: 1788, y: 357.25 },
+    { name: "Constant", x: 1028, y: 495.62 },
 ];
 
 /** 预置可执行容器（foreach）：像编组一样的盒子，成员在内部逐条执行。 */
@@ -245,6 +343,8 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
 export const DEFAULT_CONTAINERS: Array<{
     key: string;
     title: string;
+    /** 默认图起的自定义名（清空回默认名 Foreach）。 */
+    customTitle?: string;
     arrayField: string;
     parentGroup: string;
     members: string[];
@@ -253,17 +353,19 @@ export const DEFAULT_CONTAINERS: Array<{
 }> = [
     {
         key: "容器#0",
-        title: "Foreach 逐条处理",
+        title: "Foreach",
+        customTitle: "逐条巡检会话",
         arrayField: "",
-        parentGroup: "group-default-2",
+        parentGroup: "入口#3",
         members: ["编组#0", "Condition#8", "Session Sheet#15", "编组#4", "编组#5", "编组#6", "循环#1"],
         x: 780, y: 111.5,
     },
     {
         key: "容器#1",
-        title: "Foreach 逐条分流",
+        title: "Foreach",
+        customTitle: "逐条查证 EYE",
         arrayField: "",
-        parentGroup: "group-default-1",
+        parentGroup: "入口#2",
         members: ["Condition#4", "Session Sheet#4", "Condition#5", "Session Sheet#5", "Session Sheet#6", "Session Sheet#7", "Condition#6", "Session Sheet#8", "Session Sheet#9", "Condition#7", "Session Sheet#10", "Session Sheet#11", "循环#0", "Session Sheet#12", "Session Sheet#13", "Session Sheet#21", "Session Sheet#31", "Constant#6", "Constant#7", "Constant#8", "Constant#9", "Constant#10", "Constant#11", "Constant#12", "Constant#13"],
         x: 1540, y: 124.5,
     },
@@ -275,6 +377,8 @@ export const DEFAULT_CONTAINERS: Array<{
 export const DEFAULT_LOOPS: Array<{
     key: string;
     title: string;
+    /** 默认图起的自定义名（清空回默认名 Loop）。 */
+    customTitle?: string;
     parent: string;
     members: string[];
     values: Record<string, string>;
@@ -286,23 +390,25 @@ export const DEFAULT_LOOPS: Array<{
     {
         key: "循环#0",
         title: "Loop",
+        customTitle: "重查循环",
         parent: "容器#1",
         members: ["Delay", "Query Eye#1", "Condition#19", "Session Sheet#33", "Session Sheet#34", "Constant#23"],
         values: {
             maxLoops: "10",
             breakCondition: "{\"field\":\"NotFoundStreak\",\"op\":\">=\",\"value\":\"3\"}",
         },
-        x: 2548, y: 269,
+        x: 2168, y: 1135.58,
     },
     // 入口3 的补发重试：Delay#1 + Send Reminder#2 + 循环体内的判断 Condition#18；
     // 最多补发 2 次，任意一次成功即出循环（成功包不再回环）。
     {
         key: "循环#1",
         title: "Loop",
+        customTitle: "补发重试",
         parent: "容器#0",
         members: ["Delay#1", "Send Reminder#2", "Condition#18"],
         values: { maxLoops: "2", breakCondition: "" },
-        x: 2928, y: 43,
+        x: 1032, y: 229,
     },
 ];
 /** 预置连线：sourceHandle=out 走 result；分路走 out:<名>；name#n 指第 n 实例，容器用 容器#N。 */
@@ -443,19 +549,19 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
 export const DEFAULT_GROUPS: Array<{ title: string; members: string[]; key?: string; locked?: boolean; x?: number; y?: number }> = [
     // 入口1 的三条独立链路（可编辑的普通编组）。子编组必须排在入口1 前面：
     // 外层编组的父级归属按数组顺序处理，先建子编组才能挂上父级。
-    { key: "编组#1", title: "读会话/复活", members: ["Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "Session Sheet#2", "Constant#2"], x: 780, y: 578.5 },
-    { key: "编组#2", title: "boss 回调", members: ["Session Sheet#24", "Boss Quiet", "Boss Progress", "Session Sheet#26", "Constant#1", "Constant#4"], x: 1160, y: 948.5 },
-    { key: "编组#3", title: "停止收尾", members: ["Condition#3", "Session Sheet#20", "Constant#3"], x: 780, y: -6.1 },
-    { title: "入口 1：EYE 活动", members: ["Eye Event", "Condition", "编组#1", "编组#2", "编组#3", "Session Sheet#30", "Constant#5"] , x: 20, y: 25.67 },
-    { title: "入口 2：Center轮询 EYE", members: ["Timer", "Constant", "Json Merge", "Session Sheet#3", "Query Eye", "容器#1"] , x: 20, y: 350 },
-    { title: "入口 3：Center轮询 Session Sheet", members: ["Timer#1", "Session Sheet#14", "容器#0"] , x: 20, y: 580 },
+    { key: "编组#1", title: "读会话/复活", members: ["Session Sheet", "Condition#1", "Session Sheet#1", "Condition#2", "Session Sheet#2", "Constant#2"], x: 780, y: 104.5 },
+    { key: "编组#2", title: "boss 回调", members: ["Session Sheet#24", "Boss Quiet", "Boss Progress", "Session Sheet#26", "Constant#1", "Constant#4"], x: 1162, y: 835.5 },
+    { key: "编组#3", title: "停止收尾", members: ["Condition#3", "Session Sheet#20", "Constant#3"], x: 780, y: 351.5 },
+    { key: "入口#1", title: "入口 1：EYE 活动", members: ["Eye Event", "Condition", "编组#1", "编组#2", "编组#3", "Session Sheet#30", "Constant#5"] , x: 20, y: 20 },
+    { key: "入口#2", title: "入口 2：Center轮询 EYE", members: ["Timer", "Constant", "Json Merge", "Session Sheet#3", "Query Eye", "容器#1"] , x: 20, y: 250 },
+    { key: "入口#3", title: "入口 3：Center轮询 Session Sheet", members: ["Timer#1", "Session Sheet#14", "容器#0"] , x: 20, y: 480 },
     // 只读复合节点：子会话检查（判断 + 两条状态写）。双击进入只做结构预览，
     // 不可编辑；容器数组口从它的「数据包」输入槽喂进去。
-    { key: "编组#0", title: "Subsession Check", locked: true, members: ["Subsession Check", "Condition#15", "Condition#16", "Session Sheet#18", "Session Sheet#25", "Constant#16", "Constant#19"], x: 268, y: 1406 },
+    { key: "编组#0", title: "Subsession Check", locked: true, members: ["Subsession Check", "Condition#15", "Condition#16", "Session Sheet#18", "Session Sheet#25", "Constant#16", "Constant#19"], x: 268, y: 319 },
     // 容器#0 内部的三条链路（可编辑的普通编组）。
-    { key: "编组#4", title: "静默提醒", members: ["Extract", "Condition#9", "Send Reminder", "Condition#10", "Session Sheet#16", "Session Sheet#22", "Condition#11", "Session Sheet#17", "Condition#14", "Session Sheet#23", "Constant#14", "Constant#15", "Constant#18"], x: 1408, y: 660 },
-    { key: "编组#5", title: "进度提醒", members: ["Condition#12", "Send Reminder#1", "Condition#13", "Session Sheet#19", "Session Sheet#32", "Constant#17", "Constant#22"], x: 1788, y: 660 },
-    { key: "编组#6", title: "补发失败处理", members: ["Session Sheet#27", "Session Sheet#28", "Condition#17", "Session Sheet#29", "Constant#20", "Constant#21"], x: 2928, y: 962 },
+    { key: "编组#4", title: "静默提醒", members: ["Extract", "Condition#9", "Send Reminder", "Condition#10", "Condition#14", "Session Sheet#23", "Constant#18"], x: 650, y: 309.08 },
+    { key: "编组#5", title: "进度提醒", members: ["Condition#12", "Send Reminder#1", "Condition#13", "Session Sheet#19", "Session Sheet#32", "Constant#17", "Constant#22"], x: 650, y: 82.08 },
+    { key: "编组#6", title: "提醒结果处理", members: ["Session Sheet#16", "Session Sheet#22", "Condition#11", "Session Sheet#17", "Constant#14", "Constant#15", "Session Sheet#27", "Session Sheet#28", "Condition#17", "Session Sheet#29", "Constant#20", "Constant#21"], x: 1412, y: 812.25 },
 ];
 
 
@@ -467,8 +573,8 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
     instances: DefaultInstance[];
     edges: Array<{ source: string; target: string; sourceHandle?: string; targetHandle: string }>;
     groups: Array<{ id: string; title: string; children: string[]; position: { x: number; y: number }; inputs: Array<{ childId: string; param: string; targets: string[] }>; outputs: Array<{ childId: string; handle?: string }>; locked?: boolean }>;
-    containers: Array<{ id: string; title: string; arrayField: string; parentGroup: string; children: string[]; position: { x: number; y: number } }>;
-    loops: Array<{ id: string; title: string; parent: string; children: string[]; values: Record<string, string>; position: { x: number; y: number } }>;
+    containers: Array<{ id: string; title: string; customTitle?: string; arrayField: string; parentGroup: string; children: string[]; position: { x: number; y: number } }>;
+    loops: Array<{ id: string; title: string; customTitle?: string; parent: string; children: string[]; values: Record<string, string>; position: { x: number; y: number } }>;
 } {
     const byName = new Map<string, FunctionNode[]>();
     for (const n of nodes) {
@@ -491,6 +597,7 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
             fnId: fn.id,
             position: { x: d.x, y: d.y },
             values: DEFAULT_INSTANCE_VALUES[`${d.name}#${idx}`] ?? DEFAULT_INSTANCE_VALUES[d.name],
+            customTitle: DEFAULT_CUSTOM_TITLES[`${d.name}#${idx}`] ?? DEFAULT_CUSTOM_TITLES[d.name],
         });
         idOfInstance.set(`${d.name}#${idx}`, id);
     }
@@ -528,8 +635,9 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
     const containers = containerIds.map((c) => ({
         id: c.id,
         title: c.title,
+        customTitle: c.customTitle,
         arrayField: c.arrayField,
-        parentGroup: c.parentGroup,
+        parentGroup: resolveRef(c.parentGroup),
         children: c.members.map(resolveRef).filter(Boolean),
         position: { x: c.x, y: c.y },
     }));
@@ -537,16 +645,36 @@ export function buildDefaultGraph(nodes: FunctionNode[]): {
     const loops = loopIds.map((l) => ({
         id: l.id,
         title: l.title,
+        customTitle: l.customTitle,
         parent: resolveRef(l.parent),
         children: l.members.map(resolveRef).filter(Boolean),
         values: l.values ?? {},
         position: { x: l.x, y: l.y },
     }));
 
+    // 嵌套编组的成员闭包：外层编组判定「边是否跨组」时要把子编组里的成员也算
+    // 内部，否则「直接子节点 → 子编组成员」的边会被误判成跨组边，长出悬空出口。
+    const groupKidsById = new Map(
+        DEFAULT_GROUPS.map((gg, gi) => [`group-default-${gi}`, gg.members.map(resolveRef).filter(Boolean)]),
+    );
+    const innerClosure = (ids: string[]): Set<string> => {
+        const out = new Set<string>();
+        const walk = (list: string[]) => {
+            for (const id of list) {
+                if (out.has(id)) continue;
+                out.add(id);
+                const kids = groupKidsById.get(id);
+                if (kids) walk(kids);
+            }
+        };
+        walk(ids);
+        return out;
+    };
+
     // 建组：把成员归属入组，跨组边改接组端口。
     const groups = DEFAULT_GROUPS.map((g, gi) => {
         const memberIds = g.members.map(resolveRef).filter(Boolean);
-        const childSet = new Set(memberIds);
+        const childSet = innerClosure(memberIds);
         // 组输入槽：由真实跨组入边按「参数 + 目标集合」拆槽——同一批目标的多个
         // 触发来源接同一个口（同一个值分发到这批成员）；目标集合不同的来源各自
         // 成槽（带上来源键，重接时按来源精确匹配，不会互相串投）。组内没人喂、

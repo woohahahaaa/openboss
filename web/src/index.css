@@ -3626,6 +3626,19 @@
     filter: drop-shadow(0 0 3px #ef4444);
 }
 
+/* 逻辑拓扑：非法自循环链路（环上的边）→ 标红告警（实线 + 光晕，与线型
+   不匹配的虚线红区分开；被选中/变暗时也保持红色可见）。 */
+.react-flow__edge.edge-cycle .react-flow__edge-path {
+    stroke: #ef4444 !important;
+    stroke-width: 2.5 !important;
+    opacity: 1 !important;
+    filter: drop-shadow(0 0 4px #ef4444);
+}
+.react-flow__edge.edge-cycle.edge-lit .react-flow__edge-path {
+    stroke: #ef4444 !important;
+    filter: drop-shadow(0 0 4px #ef4444);
+}
+
 /* 逻辑拓扑：非相关节点选中时变暗。 */
 .react-flow__node.node-dim {
     opacity: 0.35 !important;

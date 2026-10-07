@@ -10,7 +10,7 @@
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import type { Node } from '@xyflow/react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Lock, LockOpen, Plus, Ungroup } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
@@ -28,6 +28,8 @@ export interface GroupSlot {
 
 export interface GroupData {
     title: string;
+    /** 用户自定义名（清空即回初始标题 data.title）。 */
+    customTitle?: string;
     children: string[];
     slots: { inputs: GroupSlot[]; outputs: GroupSlot[] };
     /** 只读复合节点：端口槽照常与外部一对一接线，但内部结构/配置/连线只可预览。 */
@@ -72,6 +74,9 @@ const accentDot = 'bg-emerald-400';
 
 export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
     const [editing, setEditing] = useState(false);
+    // 改名用本地草稿（同 function-node）：输入中不重渲染，失焦才提交。
+    const [draftTitle, setDraftTitle] = useState('');
+    const cancelTitleRef = useRef(false);
     const inputs = data.slots?.inputs ?? [];
     const outputs = data.slots?.outputs ?? [];
     const locked = !!data.locked;
@@ -88,14 +93,24 @@ export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
                     <span aria-hidden="true" className={cn('inline-block size-2 shrink-0 rounded-full', accentDot)} />
                     {editing && !locked ? (
                         <input
-                            ref={(el) => el?.focus()}
-                            className="min-w-0 flex-1 truncate rounded bg-emerald-400/15 px-1 py-px font-mono text-sm outline-none nodrag"
-                            value={data.title}
-                            onChange={(e) => data.onRename?.(id, e.target.value)}
-                            onBlur={() => setEditing(false)}
-                            onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === 'Escape') (e.target as HTMLInputElement).blur();
+                            autoFocus
+                            className="min-w-0 flex-1 truncate rounded border border-input bg-transparent px-1 py-px font-mono text-sm outline-none nodrag"
+                            value={draftTitle}
+                            onChange={(e) => setDraftTitle(e.target.value)}
+                            onBlur={() => {
+                                setEditing(false);
+                                if (!cancelTitleRef.current) data.onRename?.(id, draftTitle);
+                                cancelTitleRef.current = false;
                             }}
+                            onKeyDown={(e) => {
+                                e.stopPropagation();
+                                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                                if (e.key === 'Escape') {
+                                    cancelTitleRef.current = true;
+                                    (e.target as HTMLInputElement).blur();
+                                }
+                            }}
+                            onFocus={(e) => e.target.select()}
                             aria-label="编组名称"
                         />
                     ) : (
@@ -105,11 +120,17 @@ export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
                                 locked ? 'cursor-default' : 'cursor-text nodrag',
                             )}
                             onDoubleClick={
-                                locked ? undefined : (e) => { e.stopPropagation(); setEditing(true); }
+                                locked
+                                    ? undefined
+                                    : (e) => {
+                                          e.stopPropagation();
+                                          setDraftTitle(data.customTitle ?? data.title);
+                                          setEditing(true);
+                                      }
                             }
                             title={locked ? '只读节点' : '双击重命名'}
                         >
-                            {data.title}
+                            {data.customTitle?.trim() || data.title}
                         </CardTitle>
                     )}
                     {locked && (

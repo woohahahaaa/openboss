@@ -2,6 +2,7 @@ package base
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -122,6 +123,9 @@ type Engine struct {
 
 // Deprecated 列出构建时被跳过的已废弃节点（人类可读标签）。
 func (e *Engine) Deprecated() []string { return e.skipped }
+
+// ErrCycle：画布存在非法自循环链路（环上的边前端已标红），引擎拒绝构建。
+var ErrCycle = errors.New("画布存在非法自循环链路（连线已标红）")
 
 // NewEngine 解析 flow 文档 JSON；仅保留 type=function 的可执行节点。
 // 编组（group）与端口（group-input/group-output）节点本身不可执行，但跨组
@@ -273,7 +277,60 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 			addEdge(ed)
 		}
 	}
+	// 硬校验：非法自循环链路（环上的边）直接拒绝构建、不上链执行。loop 的
+	// 「下一轮」是引擎内部机制、不体现为边，所以边图上出现的任何环都是非法的
+	// （loop 输出接回上游、跨组回接、节点自环）——与前端标红同一套口径。
+	if cycle := e.findCycle(); len(cycle) > 0 {
+		return nil, fmt.Errorf("%w：%s", ErrCycle, strings.Join(cycle, " → "))
+	}
 	return e, nil
+}
+
+// findCycle 在可执行图上找环（DFS 三色标记）；返回环上节点的可读标签
+// （找不到返回 nil）。节点遍历按 doc 顺序不可得，这里按 map 遍历——只影响
+// 报错里环的起点，不影响判定。
+func (e *Engine) findCycle() []string {
+	const (
+		white = 0
+		gray  = 1
+		black = 2
+	)
+	color := make(map[string]int, len(e.nodes))
+	var stack []string
+	var cycle []string
+	var dfs func(id string) bool
+	dfs = func(id string) bool {
+		color[id] = gray
+		stack = append(stack, id)
+		for _, ed := range e.outs[id] {
+			switch color[ed.Target] {
+			case gray:
+				for i := len(stack) - 1; i >= 0; i-- {
+					if stack[i] == ed.Target {
+						cycle = append(append([]string{}, stack[i:]...), ed.Target)
+						return true
+					}
+				}
+			case white:
+				if dfs(ed.Target) {
+					return true
+				}
+			}
+		}
+		stack = stack[:len(stack)-1]
+		color[id] = black
+		return false
+	}
+	for id := range e.nodes {
+		if color[id] == white && dfs(id) {
+			labels := make([]string, 0, len(cycle))
+			for _, cid := range cycle {
+				labels = append(labels, e.nodes[cid].label())
+			}
+			return labels
+		}
+	}
+	return nil
 }
 
 // triggers 列出画布上全部触发头节点（按名字），排序稳定。多个同类触发头
@@ -454,7 +511,7 @@ func (e *Engine) runFrom(start string, event map[string]any) error {
 	sort.Strings(ids)
 	for _, id := range ids {
 		n := e.nodes[id]
-		if n.Data.Node.Name != "Constant" && n.Data.Node.Name != "JSON" {
+		if n.Data.Node.Name != "Constant" {
 			continue
 		}
 		out, err := e.runner(ctxOf(n, nil, aux))

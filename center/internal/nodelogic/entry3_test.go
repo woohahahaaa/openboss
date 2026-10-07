@@ -214,7 +214,7 @@ func entry3TestFlow() string {
 	// 容器的逐条成员（与默认拓扑同构）：读全表后数组进容器，这些成员按元素各跑一遍。
 	boxChildren := []string{
 		"scpre", "csubany", "wsubany", "cissub", "wdemote",
-		"exq", "cevict", "cq", "cfill", "wfill", "sndq", "cokq", "wq", "retry", "rdelay",
+		"exq", "cevict", "cq", "cfill", "wfill", "sndq", "cokq", "wq", "retryloop",
 		"cmax", "rq", "wsick", "cp", "clrstop", "wstopstop",
 		"sndp", "cokp", "wp", "del",
 	}
@@ -243,8 +243,27 @@ func entry3TestFlow() string {
 		fnNode("sndq", "Send Reminder", 5, 2, map[string]string{"remindSource": "supervisor"}),
 		fnNode("cokq", "Condition", 6, 2, map[string]string{"rules": e3OkRules()}),
 		fnNode("wq", "Session Sheet", 7, 2, sheetCfg("write", "sessionID", "ReminderedCount;LastRemindedAt", "+1;now")),
-		fnNode("retry", "Loop", 6, 3, map[string]string{"maxLoops": "2", "breakCondition": ""}),
-		fnNode("rdelay", "Delay", 7, 3, map[string]string{"delaySeconds": "0.05"}),
+		// 补发重试：循环容器（与默认拓扑同构）——数据进容器跑一轮循环体，
+		// 体内连回容器 = 下一轮；最多补发 2 次。
+		{
+			"id":       "retryloop",
+			"type":     "foreach",
+			"position": map[string]any{"x": 2160, "y": 720},
+			"data": map[string]any{
+				"title": "Loop", "loopKind": true,
+				"children": []string{"rdelay2", "sndq2", "cokq2"},
+				"values":   map[string]string{"maxLoops": "2", "breakCondition": ""},
+			},
+		},
+		{
+			"id":       "retryloop-in",
+			"type":     "group-input",
+			"position": map[string]any{"x": 0, "y": 0},
+			"data":     map[string]any{"portOf": "retryloop", "dir": "in", "label": "数据", "dataPort": true},
+		},
+		fnNode("rdelay2", "Delay", 7, 3, map[string]string{"delaySeconds": "0.05"}),
+		fnNode("sndq2", "Send Reminder", 8, 3, map[string]string{"remindSource": "supervisor"}),
+		fnNode("cokq2", "Condition", 9, 3, map[string]string{"rules": e3OkRules()}),
 		fnNode("cmax", "Condition", 8, 2, map[string]string{"rules": e3MaxRules()}),
 		fnNode("rq", "Session Sheet", 8, 3, sheetCfg("read", "sessionID", "", "")),
 		fnNode("wsick", "Session Sheet", 9, 2, sheetCfg("write", "sessionID", "State;EndAt", "sick;now")),
@@ -284,9 +303,11 @@ func entry3TestFlow() string {
 		{"y9b", "cfill", "wfill", "out:quietUnset", "in:data"},
 		{"y10", "sndq", "cokq", "out", "in:data"},
 		{"y11", "cokq", "wq", "out:success", "in:data"},
-		{"y11b", "cokq", "retry", "out:other", "in:data"},
-		{"y11c", "retry", "rdelay", "out:continue", "in:data"},
-		{"y11d", "rdelay", "sndq", "out", "in:data"},
+		{"y11b", "cokq", "retryloop", "out:other", "gin:retryloop-in"},
+		{"r1", "rdelay2", "sndq2", "out", "in:data"},
+		{"r2", "sndq2", "cokq2", "out", "in:data"},
+		{"r3", "cokq2", "retryloop", "out:other", "gin:retryloop-in"},
+		{"r4", "cokq2", "wq", "out:success", "in:data"},
 		{"y12", "wq", "rq", "out", "in:data"},
 		{"y12b", "rq", "cmax", "out", "in:data"},
 		{"y13", "cmax", "wsick", "out:maxReached", "in:data"},
