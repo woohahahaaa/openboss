@@ -6,7 +6,7 @@
 #   scripts/release.sh 0.36.0     # 显式指定版本
 #
 # 产物名固定不带版本号，配合 releases/latest/download 实现"一条命令装最新"：
-#   openboss-darwin-universal.tar.gz   （openboss + EYE/）
+#   openboss-darwin-universal.tar.gz   （openboss + EYE/ + OpenBoss.app）
 #   openboss-windows-amd64.zip         （openboss.exe + EYE/）
 #   openboss-linux-amd64.tar.gz
 #   openboss-linux-arm64.tar.gz
@@ -50,6 +50,9 @@ mkdir -p "$STAGE/darwin" "$STAGE/win" "$STAGE/linux-amd64" "$STAGE/linux-arm64"
 (cd center && GOOS=darwin GOARCH=amd64 go build -o "$WORK/boss-darwin-amd64" .)
 (cd center && GOOS=darwin GOARCH=arm64 go build -o "$WORK/boss-darwin-arm64" .)
 lipo -create "$WORK/boss-darwin-amd64" "$WORK/boss-darwin-arm64" -output "$STAGE/darwin/openboss"
+
+say "building macOS shell app"
+scripts/build-macapp.sh "$STAGE/darwin"
 (cd center && GOOS=windows GOARCH=amd64 go build -o "$STAGE/win/openboss.exe" .)
 (cd center && GOOS=linux GOARCH=amd64 go build -o "$STAGE/linux-amd64/openboss" .)
 (cd center && GOOS=linux GOARCH=arm64 go build -o "$STAGE/linux-arm64/openboss" .)
@@ -60,7 +63,7 @@ for dir in "$STAGE/darwin" "$STAGE/win" "$STAGE/linux-amd64" "$STAGE/linux-arm64
 done
 
 say "packaging"
-tar -czf "$DIST/openboss-darwin-universal.tar.gz" -C "$STAGE/darwin" openboss EYE
+tar -czf "$DIST/openboss-darwin-universal.tar.gz" -C "$STAGE/darwin" openboss EYE OpenBoss.app
 (cd "$STAGE/win" && zip -qr "$DIST/openboss-windows-amd64.zip" openboss.exe EYE)
 tar -czf "$DIST/openboss-linux-amd64.tar.gz" -C "$STAGE/linux-amd64" openboss EYE
 tar -czf "$DIST/openboss-linux-arm64.tar.gz" -C "$STAGE/linux-arm64" openboss EYE
