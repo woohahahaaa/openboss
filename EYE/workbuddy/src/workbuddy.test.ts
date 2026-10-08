@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HttpWorkBuddyAdapter, type RawTranscriptLine } from "./workbuddy.ts";
+import { HttpWorkBuddyAdapter, type RawTranscriptLine, type WorkBuddyAdapterOptions } from "./workbuddy.ts";
 
 function projectsRootWith(project: string, id: string, lines: RawTranscriptLine[]): string {
   const root = mkdtempSync(join(tmpdir(), "eye-wb-projects-"));
@@ -31,12 +31,20 @@ function line(partial: RawTranscriptLine): RawTranscriptLine {
   };
 }
 
-function adapterFor(root: string, fetchImpl: typeof fetch = fakeFetch({ ok: true, json: {} })): HttpWorkBuddyAdapter {
+function adapterFor(
+  root: string,
+  fetchImpl: typeof fetch = fakeFetch({ ok: true, json: {} }),
+  extra: Partial<WorkBuddyAdapterOptions> = {},
+): HttpWorkBuddyAdapter {
   return new HttpWorkBuddyAdapter({
     baseUrl: "http://127.0.0.1:8321",
     projectsRoot: root,
     fetchImpl,
     guiBridgeEndpoint: join(root, "missing-gui-bridge.json"),
+    // Never touch the real ~/.workbuddy/workbuddy.db from tests; the sqlite
+    // reader is unavailable under Bun anyway, and DB-title cases inject a fake.
+    sessionDbPath: join(root, "missing-workbuddy.db"),
+    ...extra,
   });
 }
 
@@ -150,6 +158,60 @@ describe("HTTP surface", () => {
       json: { run: { id: "run-1" } },
     }));
     expect((await adapter.getSession("run-1"))?.title).toBe("transcript title");
+  });
+
+  test("getSession uses the session DB title for the minimal {runId} payload (modern cbc)", async () => {
+    // Modern cbc --serve answers /api/v1/runs/<id> with {data:{runId,active}},
+    // no id and no title; WorkBuddy's UI title lives in the sessions table.
+    const root = projectsRootWith("proj-a", "run-1", [
+      line({ type: "message.user", message_id: "m1", role: "user", text: "你好" }),
+    ]);
+    const adapter = adapterFor(root, fakeFetch({
+      ok: true,
+      json: { data: { runId: "run-1", active: false } },
+    }), {
+      sessionTitleFromDb: async (id) => (id === "run-1" ? "你好" : undefined),
+    });
+    expect((await adapter.getSession("run-1"))?.title).toBe("你好");
+  });
+
+  test("the session DB title wins over the transcript ai-title", async () => {
+    const root = projectsRootWith("proj-a", "run-1", [
+      line({ type: "ai-title", aiTitle: "generated title" }),
+    ]);
+    const adapter = adapterFor(root, fakeFetch({
+      ok: true,
+      json: { data: { runId: "run-1" } },
+    }), {
+      sessionTitleFromDb: async () => "custom title",
+    });
+    expect((await adapter.getSession("run-1"))?.title).toBe("custom title");
+  });
+
+  test("a failing DB title lookup falls back to the transcript", async () => {
+    const root = projectsRootWith("proj-a", "run-1", [
+      line({ type: "ai-title", aiTitle: "generated title" }),
+    ]);
+    const adapter = adapterFor(root, fakeFetch({
+      ok: true,
+      json: { data: { runId: "run-1", active: false } },
+    }), {
+      sessionTitleFromDb: async () => {
+        throw new Error("database is locked");
+      },
+    });
+    expect((await adapter.getSession("run-1"))?.title).toBe("generated title");
+  });
+
+  test("a DB title alone still yields a session when no transcript exists", async () => {
+    const root = mkdtempSync(join(tmpdir(), "eye-wb-dbtitle-"));
+    const adapter = adapterFor(root, fakeFetch({
+      ok: true,
+      json: { data: { runId: "run-1", active: false } },
+    }), {
+      sessionTitleFromDb: async () => "你好",
+    });
+    expect(await adapter.getSession("run-1")).toEqual({ id: "run-1", title: "你好", project: "-1" });
   });
 
   test("getSession surfaces a 404 as undefined", async () => {

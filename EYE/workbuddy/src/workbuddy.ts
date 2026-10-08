@@ -29,6 +29,12 @@ import { acpConnect, acpPrompt, acpSubscribe } from "./acp.js";
 
 const GUI_BRIDGE_ENDPOINT = join(homedir(), ".workbuddy", "openboss-eye-bridge.json");
 
+/** WorkBuddy's session DB. Its `sessions` table carries the title the app's
+ *  own UI displays (custom_title 优先，其次 title) — including the fallback
+ *  title (first user message) it writes when AI title generation times out,
+ *  which never reaches the transcript. */
+const SESSION_DB_PATH = join(homedir(), ".workbuddy", "workbuddy.db");
+
 export interface HttpRun {
   id: string;
   status?: string;
@@ -56,6 +62,11 @@ export interface WorkBuddyAdapterOptions {
   fetchImpl?: typeof fetch;
   /** Local WorkBuddy extension bridge endpoint file. */
   guiBridgeEndpoint?: string;
+  /** WorkBuddy session DB path. Override for tests. */
+  sessionDbPath?: string;
+  /** Title lookup against the session DB — injectable for tests (the default
+   *  reader uses node:sqlite, which Bun cannot import). */
+  sessionTitleFromDb?: (id: string) => Promise<string | undefined>;
 }
 
 /**
@@ -197,6 +208,8 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
   private readonly guiBridgeEndpoint: string;
+  private readonly sessionDbPath: string;
+  private readonly sessionTitleFromDb: (id: string) => Promise<string | undefined>;
   private authToken: string | undefined;
   private authTokenLoaded = false;
 
@@ -206,6 +219,8 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
     this.timeoutMs = opts.timeoutMs ?? 30_000;
     this.fetchImpl = opts.fetchImpl ?? fetch;
     this.guiBridgeEndpoint = opts.guiBridgeEndpoint ?? GUI_BRIDGE_ENDPOINT;
+    this.sessionDbPath = opts.sessionDbPath ?? SESSION_DB_PATH;
+    this.sessionTitleFromDb = opts.sessionTitleFromDb ?? ((id) => readSessionTitleFromDb(this.sessionDbPath, id));
     if (opts.authToken !== undefined && opts.authToken.length > 0) {
       this.authToken = opts.authToken;
       this.authTokenLoaded = true;
@@ -310,18 +325,46 @@ const id = file.slice(0, -".jsonl".length);
       // A malformed run (missing/inconsistent id) must never surface as a
       // session without an id: Center rejects it and the watchdog treats an
       // unanswerable query as not_found, marking a live session deleted.
-      // Fall back to the on-disk transcript instead.
+      // Modern cbc --serve answers with a minimal {runId,active} payload (no
+      // id field), so this is the routine path, not an error: fall back to
+      // the on-disk transcript plus the session DB title.
       if (typeof run.id !== "string" || run.id === "" || run.id !== id) {
-        return this.findSessionOnDisk(id);
+        return this.resolveSessionOffline(id);
       }
       const session = toOCSession(run);
       if (session.title !== undefined) return session;
+      const dbTitle = await this.lookupDbTitle(id);
+      if (dbTitle !== undefined) return { ...session, title: dbTitle };
       const transcript = await this.findSessionOnDisk(id);
       return transcript === undefined ? session : { ...session, title: transcript.title };
     } catch (err) {
       if (isNotFound(err)) return undefined;
-      // Fall through to disk lookup when the server doesn't know this id.
-      return this.findSessionOnDisk(id);
+      // Fall through to the offline lookup when the server doesn't know this id.
+      return this.resolveSessionOffline(id);
+    }
+  }
+
+  /** Offline session resolve: transcript metadata enriched with the title
+   *  WorkBuddy's own UI shows (sessions table — see readSessionTitleFromDb).
+   *  The DB title wins because the transcript only carries an ai-title record
+   *  when AI generation succeeded; fallback titles live in the DB alone. */
+  private async resolveSessionOffline(id: string): Promise<SessionRecord | undefined> {
+    const transcript = await this.findSessionOnDisk(id);
+    const dbTitle = await this.lookupDbTitle(id);
+    if (transcript === undefined) {
+      return dbTitle === undefined ? undefined : { id, title: dbTitle, project: NO_PROJECT };
+    }
+    if (dbTitle === undefined) return transcript;
+    return { ...transcript, title: dbTitle };
+  }
+
+  /** Best-effort DB title lookup: any failure (missing DB, locked DB, Bun or
+   *  Node < 22.5 without node:sqlite) is an ordinary undefined. */
+  private async lookupDbTitle(id: string): Promise<string | undefined> {
+    try {
+      return await this.sessionTitleFromDb(id);
+    } catch {
+      return undefined;
     }
   }
 
@@ -824,6 +867,47 @@ function toOCSession(run: HttpRun, project?: string): SessionRecord {
 function toEpochMs(v: number | undefined): number | undefined {
   if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) return undefined;
   return v > 1e12 ? Math.floor(v) : Math.floor(v * 1000);
+}
+
+/** Minimal shape of the node:sqlite surface we use. Kept local so nothing
+ *  imports the module statically: readSessionTitleFromDb loads it with a
+ *  variable dynamic specifier, which lets the bundle run on Bun / Node < 22.5
+ *  (where node:sqlite is absent) with the lookup simply disabled. */
+interface SessionDbStatement {
+  get(...params: unknown[]): Record<string, unknown> | undefined;
+}
+interface SessionDb {
+  prepare(sql: string): SessionDbStatement;
+  close(): void;
+}
+
+/** Read the title WorkBuddy's own UI shows for a session. The UI takes it
+ *  from the `sessions` table (custom_title 优先，其次 title); the transcript
+ *  only carries an ai-title record when AI generation succeeded, so fallback
+ *  titles (the first user message, written when generation times out) exist
+ *  here and nowhere else. Best-effort: missing DB, locked DB or missing
+ *  node:sqlite all yield undefined. */
+async function readSessionTitleFromDb(dbPath: string, id: string): Promise<string | undefined> {
+  let db: SessionDb | undefined;
+  try {
+    const spec = "node:sqlite";
+    const mod = (await import(spec)) as {
+      DatabaseSync?: new (path: string, opts?: { readOnly?: boolean }) => SessionDb;
+    };
+    if (typeof mod.DatabaseSync !== "function") return undefined;
+    db = new mod.DatabaseSync(dbPath, { readOnly: true });
+    const row = db.prepare("SELECT custom_title, title FROM sessions WHERE id = ?").get(id);
+    if (row === undefined) return undefined;
+    return stringOrUndefined(row["custom_title"]) ?? stringOrUndefined(row["title"]);
+  } catch {
+    return undefined;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Closing a best-effort reader must never surface.
+    }
+  }
 }
 
 /** Read the session-level metadata (title/model/parent) from a transcript. */

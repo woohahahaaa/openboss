@@ -932,6 +932,7 @@ async function safeText(resp) {
 
 // src/workbuddy.ts
 var GUI_BRIDGE_ENDPOINT = join2(homedir2(), ".workbuddy", "openboss-eye-bridge.json");
+var SESSION_DB_PATH = join2(homedir2(), ".workbuddy", "workbuddy.db");
 async function readStoredPassword() {
   const fromEnv = process.env["CODEBUDDY_GATEWAY_PASSWORD"];
   if (typeof fromEnv === "string" && fromEnv.length > 0)
@@ -991,6 +992,8 @@ class HttpWorkBuddyAdapter {
   timeoutMs;
   fetchImpl;
   guiBridgeEndpoint;
+  sessionDbPath;
+  sessionTitleFromDb;
   authToken;
   authTokenLoaded = false;
   constructor(opts = {}) {
@@ -999,6 +1002,8 @@ class HttpWorkBuddyAdapter {
     this.timeoutMs = opts.timeoutMs ?? 30000;
     this.fetchImpl = opts.fetchImpl ?? fetch;
     this.guiBridgeEndpoint = opts.guiBridgeEndpoint ?? GUI_BRIDGE_ENDPOINT;
+    this.sessionDbPath = opts.sessionDbPath ?? SESSION_DB_PATH;
+    this.sessionTitleFromDb = opts.sessionTitleFromDb ?? ((id) => readSessionTitleFromDb(this.sessionDbPath, id));
     if (opts.authToken !== undefined && opts.authToken.length > 0) {
       this.authToken = opts.authToken;
       this.authTokenLoaded = true;
@@ -1086,17 +1091,37 @@ class HttpWorkBuddyAdapter {
       if (run === undefined)
         return;
       if (typeof run.id !== "string" || run.id === "" || run.id !== id) {
-        return this.findSessionOnDisk(id);
+        return this.resolveSessionOffline(id);
       }
       const session = toOCSession(run);
       if (session.title !== undefined)
         return session;
+      const dbTitle = await this.lookupDbTitle(id);
+      if (dbTitle !== undefined)
+        return { ...session, title: dbTitle };
       const transcript = await this.findSessionOnDisk(id);
       return transcript === undefined ? session : { ...session, title: transcript.title };
     } catch (err) {
       if (isNotFound(err))
         return;
-      return this.findSessionOnDisk(id);
+      return this.resolveSessionOffline(id);
+    }
+  }
+  async resolveSessionOffline(id) {
+    const transcript = await this.findSessionOnDisk(id);
+    const dbTitle = await this.lookupDbTitle(id);
+    if (transcript === undefined) {
+      return dbTitle === undefined ? undefined : { id, title: dbTitle, project: NO_PROJECT };
+    }
+    if (dbTitle === undefined)
+      return transcript;
+    return { ...transcript, title: dbTitle };
+  }
+  async lookupDbTitle(id) {
+    try {
+      return await this.sessionTitleFromDb(id);
+    } catch {
+      return;
     }
   }
   async findSessionOnDisk(id) {
@@ -1513,6 +1538,26 @@ function toEpochMs(v) {
   if (typeof v !== "number" || !Number.isFinite(v) || v <= 0)
     return;
   return v > 1000000000000 ? Math.floor(v) : Math.floor(v * 1000);
+}
+async function readSessionTitleFromDb(dbPath, id) {
+  let db;
+  try {
+    const spec = "node:sqlite";
+    const mod = await import(spec);
+    if (typeof mod.DatabaseSync !== "function")
+      return;
+    db = new mod.DatabaseSync(dbPath, { readOnly: true });
+    const row = db.prepare("SELECT custom_title, title FROM sessions WHERE id = ?").get(id);
+    if (row === undefined)
+      return;
+    return stringOrUndefined(row["custom_title"]) ?? stringOrUndefined(row["title"]);
+  } catch {
+    return;
+  } finally {
+    try {
+      db?.close();
+    } catch {}
+  }
 }
 async function readSessionFromTranscript(path, id, project) {
   const lines = await readTranscriptFile(path);
@@ -3259,7 +3304,7 @@ function startMcpServer(opts) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.23";
+var EYE_VERSION = "0.2.24";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
