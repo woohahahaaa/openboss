@@ -67,9 +67,41 @@
     color: var(--foreground);
 }
 
+.wg-pt-time {
+    font-size: 12px;
+}
+
+/* 测试时间 cell: date and hh:mm:ss stacked on two lines. */
+.wg-pt-date-col {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.wg-pt-sw {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.wg-pt-sw-versions {
+    color: var(--muted-foreground);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+/* 状态 cell: phase label stacked over the per-result tallies so the row
+   never needs the full "label · 3 counts" width on a single line. */
+.wg-pt-status-col {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
 .wg-pt-status-counts {
     color: var(--muted-foreground);
     font-size: 12px;
+    white-space: nowrap;
 }
 
 .wg-pt-del {

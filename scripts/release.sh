@@ -2,12 +2,12 @@
 # release.sh — 构建并发布全平台产物到 GitHub Releases（curl/irm 安装路线）。
 #
 # 用法：
-#   scripts/release.sh            # 版本取 center/internal/app/app.go 的 Version
-#   scripts/release.sh 0.36.0     # 显式指定版本
+#   scripts/release.sh            # 自动把版本最末尾的号 +1（1.4.4 -> 1.4.5）后发布
+#   scripts/release.sh 0.36.0     # 显式指定版本（不自动 +1）
 #
 # 产物名固定不带版本号，配合 releases/latest/download 实现"一条命令装最新"：
 #   openboss-darwin-universal.tar.gz   （openboss + EYE/ + OpenBoss.app）
-#   openboss-windows-amd64.zip         （openboss.exe + EYE/）
+#   openboss-windows-amd64.zip         （openboss.exe + EYE/ + OpenBoss/）
 #   openboss-linux-amd64.tar.gz
 #   openboss-linux-arm64.tar.gz
 #   SHA256SUMS                         自升级校验清单
@@ -16,7 +16,8 @@
 # 同时把 install.sh / install.ps1 / README.md 同步到公开仓库的 main 分支，
 # raw 安装地址（/main/install.sh）始终指向最新文档。
 #
-# 依赖：node/npm、go、lipo（macOS）、gh（已登录）、git、shasum。
+# 依赖：node/npm、go、lipo（macOS）、gh（已登录）、git、shasum；外壳还需要
+# swiftc（macOS Command Line Tools）和 dotnet SDK + python3/Pillow（Windows 包）。
 
 set -euo pipefail
 
@@ -25,6 +26,12 @@ cd "$ROOT"
 
 RELEASE_REPO="woohahahaaa/openboss-releases"
 
+# 不指定版本时：把 app.go 里 Version 的最末尾一位（patch）+1，用新号发布，
+# 这样每次 release 都自动升级版本号、不会撞上"tag 已存在"。显式传了版本号
+# 就按传的来，不再 +1。
+if [ -z "${1:-}" ]; then
+  node scripts/bump-center-version.mjs --patch
+fi
 VERSION="${1:-}"
 if [ -z "$VERSION" ]; then
   VERSION="$(grep -o 'Version = "[^"]*"' center/internal/app/app.go | head -1 | sed 's/Version = "//;s/"//')"
@@ -53,6 +60,9 @@ lipo -create "$WORK/boss-darwin-amd64" "$WORK/boss-darwin-arm64" -output "$STAGE
 
 say "building macOS shell app"
 scripts/build-macapp.sh "$STAGE/darwin"
+
+say "building Windows shell app"
+scripts/build-winapp.sh "$STAGE/win/OpenBoss"
 (cd center && GOOS=windows GOARCH=amd64 go build -o "$STAGE/win/openboss.exe" .)
 (cd center && GOOS=linux GOARCH=amd64 go build -o "$STAGE/linux-amd64/openboss" .)
 (cd center && GOOS=linux GOARCH=arm64 go build -o "$STAGE/linux-arm64/openboss" .)
@@ -64,7 +74,7 @@ done
 
 say "packaging"
 tar -czf "$DIST/openboss-darwin-universal.tar.gz" -C "$STAGE/darwin" openboss EYE OpenBoss.app
-(cd "$STAGE/win" && zip -qr "$DIST/openboss-windows-amd64.zip" openboss.exe EYE)
+(cd "$STAGE/win" && zip -qr "$DIST/openboss-windows-amd64.zip" openboss.exe EYE OpenBoss)
 tar -czf "$DIST/openboss-linux-amd64.tar.gz" -C "$STAGE/linux-amd64" openboss EYE
 tar -czf "$DIST/openboss-linux-arm64.tar.gz" -C "$STAGE/linux-arm64" openboss EYE
 printf '%s\n' "$VERSION" > "$DIST/version.txt"

@@ -27,7 +27,9 @@ if (m === null) {
 }
 
 const [, major, minor, patch] = m;
-const next = `${major}.${Number(minor) + 1}.${patch}`;
+const next = bumpPatch
+  ? `${major}.${minor}.${Number(patch) + 1}`
+  : `${major}.${Number(minor) + 1}.${patch}`;
 if (!onlyShow) {
   writeFileSync(appPath, src.replace(re, `const Version = "${next}"`), "utf8");
 }

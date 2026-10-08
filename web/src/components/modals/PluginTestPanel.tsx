@@ -10,12 +10,12 @@ import {
 import { useNotifications } from '@/lib/notifications';
 import '@/components/pages/plugintest.css';
 
-/** Full local date-time for the 测试时间 column; '' when never saved. */
+/** Full local date-time with seconds for the 测试时间 column. */
 function formatTestedAt(ms: number): string {
     if (!ms) return '';
     const d = new Date(ms);
     const pad = (n: number) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 /** 状态 cell: phase label plus the live 功能正常 / 异常 / 未测试 tallies,
@@ -108,12 +108,9 @@ export function PluginTestPanel() {
                 <table className="wg-pt-table">
                     <thead>
                         <tr>
-                            <th>ID</th>
-                            <th>Agent 软件</th>
-                            <th>EYE 插件版本</th>
-                            <th>Agent 版本</th>
-                            <th>状态</th>
                             <th>测试时间</th>
+                            <th>软件版本</th>
+                            <th>状态</th>
                             <th aria-label="操作" />
                         </tr>
                     </thead>
@@ -122,26 +119,48 @@ export function PluginTestPanel() {
                             const { text, ok, fail, untested } = statusLabel(rec);
                             return (
                                 <tr key={rec.id} onClick={() => openRecord(rec)}>
-                                    <td className="wg-pt-mono">{rec.id}</td>
-                                    <td>{rec.agent || <span className="wg-pt-dim">—</span>}</td>
-                                    <td>{rec.eyeVersion || <span className="wg-pt-dim">—</span>}</td>
-                                    <td>{rec.agentVersion || <span className="wg-pt-dim">—</span>}</td>
-                                    <td>
-                                        <span
-                                            className={
-                                                rec.status === 'done'
-                                                    ? 'wg-pt-status-done'
-                                                    : 'wg-pt-status-testing'
-                                            }
-                                        >
-                                            {text}
-                                        </span>
-                                        <span className="wg-pt-status-counts">
-                                            {' · '}功能正常 {ok} 项 · 异常 {fail} 项 · 未测试{' '}
-                                            {untested} 项
-                                        </span>
+                                    {/* 首列：测试时间（日期 + 时分秒两行）；未保存的草稿回退到创建时间。 */}
+                                    <td className="wg-pt-dim">
+                                        {(() => {
+                                            const s = formatTestedAt(rec.testedAtMs || rec.createdAtMs);
+                                            return (
+                                                <div className="wg-pt-date-col">
+                                                    <span>{s.slice(0, 10)}</span>
+                                                    <span className="wg-pt-time">{s.slice(11)}</span>
+                                                </div>
+                                            );
+                                        })()}
                                     </td>
-                                    <td className="wg-pt-dim">{formatTestedAt(rec.testedAtMs) || '—'}</td>
+                                    <td>
+                                        {/* 软件版本: agent + EYE/Agent versions stacked. */}
+                                        <div className="wg-pt-sw">
+                                            <span>{rec.agent || <span className="wg-pt-dim">—</span>}</span>
+                                            {(rec.eyeVersion || rec.agentVersion) && (
+                                                <span className="wg-pt-sw-versions">
+                                                    {[rec.eyeVersion && `EYE ${rec.eyeVersion}`, rec.agentVersion && `Agent ${rec.agentVersion}`]
+                                                        .filter(Boolean)
+                                                        .join(' · ')}
+                                                </span>
+                                            )}
+                                        </div>
+                                    </td>
+                                    <td>
+                                        <div className="wg-pt-status-col">
+                                            <span
+                                                className={
+                                                    rec.status === 'done'
+                                                        ? 'wg-pt-status-done'
+                                                        : 'wg-pt-status-testing'
+                                                }
+                                            >
+                                                {text}
+                                            </span>
+                                            <span className="wg-pt-status-counts">
+                                                功能正常 {ok} 项 · 异常 {fail} 项 · 未测试{' '}
+                                                {untested} 项
+                                            </span>
+                                        </div>
+                                    </td>
                                     <td>
                                         <button
                                             type="button"
