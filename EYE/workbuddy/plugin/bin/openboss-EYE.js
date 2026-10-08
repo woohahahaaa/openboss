@@ -930,6 +930,9 @@ async function safeText(resp) {
   }
 }
 
+// src/session-id.ts
+var PLACEHOLDER_SESSION_ID = "workbuddy-session";
+
 // src/workbuddy.ts
 var GUI_BRIDGE_ENDPOINT = join2(homedir2(), ".workbuddy", "openboss-eye-bridge.json");
 var SESSION_DB_PATH = join2(homedir2(), ".workbuddy", "workbuddy.db");
@@ -1077,6 +1080,8 @@ class HttpWorkBuddyAdapter {
         if (!file.endsWith(".jsonl"))
           continue;
         const id = file.slice(0, -".jsonl".length);
+        if (id === PLACEHOLDER_SESSION_ID)
+          continue;
         const session = await readSessionFromTranscript(join2(dir, file), id, project);
         if (session !== undefined)
           out.push(session);
@@ -1085,6 +1090,8 @@ class HttpWorkBuddyAdapter {
     return out;
   }
   async getSession(id) {
+    if (id === PLACEHOLDER_SESSION_ID)
+      return;
     try {
       const result = await this.request("GET", `/api/v1/runs/${encodeURIComponent(id)}`);
       const run = result.run ?? result.data;
@@ -3153,7 +3160,11 @@ var SERVER_INFO = { name: "openboss-EYE", version: "0.1.0" };
 function startMcpServer(opts) {
   const { send, request, suppressor } = opts;
   const stopAckTimeoutMs = opts.stopAckTimeoutMs ?? 1e4;
-  const toolCtx = () => ({ sessionID: opts.sessionID ?? "workbuddy-session" });
+  const toolCtx = () => {
+    const resolved = opts.resolveSessionID?.() ?? opts.sessionID;
+    const sessionID = resolved !== undefined && resolved !== PLACEHOLDER_SESSION_ID ? resolved : "";
+    return { sessionID };
+  };
   const bossTool = {
     name: "boss",
     description: resolveToolGuide(opts.guideDir),
@@ -3187,6 +3198,17 @@ function startMcpServer(opts) {
       additionalProperties: false
     },
     async execute(args, ctx) {
+      if (ctx.sessionID === "") {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "OpenBoss: session id not resolved for this host yet; boss action skipped."
+            }
+          ]
+        };
+      }
       const result = await executeBossUnified(args, {
         send,
         request,
@@ -3304,7 +3326,7 @@ function startMcpServer(opts) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.24";
+var EYE_VERSION = "0.2.25";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
@@ -3440,6 +3462,8 @@ async function runPlugin() {
   const seenRunEvents = new Map;
   const startupWatermarkMs = Date.now() - 60000;
   const maxConcurrentSubscriptions = 16;
+  let activeRunID;
+  let freshestCandidateID;
   const lastEventTimeByRun = new Map;
   const transcriptEventTimesByRun = new Map;
   let activeSubscriptions = 0;
@@ -3577,7 +3601,7 @@ async function runPlugin() {
     for (let waited = 0;!manager.online && waited < 1e4; waited += 25) {
       await new Promise((resolve2) => setTimeout(resolve2, 25));
     }
-    diag(`subscribe start run=${runID} method=${discoverSessionID() === "workbuddy-session" || discoverSessionID() === "" ? "latest-active" : "cmdline"}`);
+    diag(`subscribe start run=${runID} method=${discoverSessionID() === PLACEHOLDER_SESSION_ID || discoverSessionID() === "" ? "latest-active" : "cmdline"}`);
     const consumeStreamLine = async (line) => {
       const key = eventDedupKey(line);
       if (!passesEventWatermark(runID, line, key))
@@ -3592,6 +3616,7 @@ async function runPlugin() {
           return;
         seen.add(key);
       }
+      activeRunID = runID;
       await handleStreamLine(line, streamCtx);
     };
     try {
@@ -3643,21 +3668,23 @@ async function runPlugin() {
   });
   setWorkBuddyHostContext({ adapter, subscribeRun, reminderTracker });
   const sessionID = discoverSessionID();
-  if (sessionID !== "workbuddy-session" && sessionID.length > 0) {
+  const unresolvedHost = sessionID === PLACEHOLDER_SESSION_ID || sessionID.length === 0;
+  const discoverCandidates = () => {
+    discoverActiveSessionsSince(startupWatermarkMs).then((candidates) => {
+      if (unresolvedHost && candidates.length > 0 && freshestCandidateID === undefined) {
+        freshestCandidateID = candidates[0].id;
+      }
+      for (const candidate of candidates)
+        scheduleSubscribe(candidate.id);
+    });
+  };
+  if (!unresolvedHost) {
     subscribeRun(sessionID);
   } else {
-    discoverActiveSessionsSince(startupWatermarkMs).then((candidates) => {
-      for (const candidate of candidates)
-        scheduleSubscribe(candidate.id);
-    });
+    discoverCandidates();
   }
   const pollIntervalMs = 3000;
-  const pollTimer = setInterval(() => {
-    discoverActiveSessionsSince(startupWatermarkMs).then((candidates) => {
-      for (const candidate of candidates)
-        scheduleSubscribe(candidate.id);
-    });
-  }, pollIntervalMs);
+  const pollTimer = setInterval(discoverCandidates, pollIntervalMs);
   bag.add(() => clearInterval(pollTimer));
   const server = startMcpServer({
     send: (env) => {
@@ -3666,6 +3693,7 @@ async function runPlugin() {
     },
     request: (env, options) => manager.request(env, options),
     sessionID,
+    resolveSessionID: unresolvedHost ? () => activeRunID ?? freshestCandidateID : undefined,
     suppressor,
     guideDir: fileURLToPath(import.meta.url).replace(/[\/][^\/]+$/, "")
   });
@@ -3962,7 +3990,7 @@ function discoverSessionID() {
   if (typeof fromEnv === "string" && fromEnv.length > 0)
     return fromEnv;
   if (process.platform !== "darwin" && process.platform !== "linux") {
-    return fromEnv ?? "workbuddy-session";
+    return fromEnv ?? PLACEHOLDER_SESSION_ID;
   }
   try {
     const out = execFileSync2("ps", ["-o", "command=", "-p", String(discoverParentPid())], {
@@ -3973,7 +4001,7 @@ function discoverSessionID() {
     if (m !== null && m[1].length > 0)
       return m[1];
   } catch {}
-  return "workbuddy-session";
+  return PLACEHOLDER_SESSION_ID;
 }
 function discoverMainProcessPid() {
   if (process.platform !== "darwin" && process.platform !== "linux") {

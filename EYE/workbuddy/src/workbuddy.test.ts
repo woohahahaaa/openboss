@@ -214,6 +214,17 @@ describe("HTTP surface", () => {
     expect(await adapter.getSession("run-1")).toEqual({ id: "run-1", title: "你好", project: "-1" });
   });
 
+  test("the workbuddy-session placeholder is never a session", async () => {
+    // WorkBuddy's CLI leaves a stray empty workbuddy-session.jsonl behind;
+    // pooled hosts also use the id as a "no session id" sentinel. It must not
+    // be listed (no phantom Center row) nor resolvable by id.
+    const root = projectsRootWith("proj-a", "run-1", [line({})]);
+    writeFileSync(join(root, "proj-a", "workbuddy-session.jsonl"), "", "utf8");
+    const adapter = adapterFor(root);
+    expect((await adapter.listSessions()).map((s) => s.id)).toEqual(["run-1"]);
+    expect(await adapter.getSession("workbuddy-session")).toBeUndefined();
+  });
+
   test("getSession surfaces a 404 as undefined", async () => {
     const adapter = adapterFor(mkdtempSync(join(tmpdir(), "eye-wb-http404-")), fakeFetch({
       ok: false,

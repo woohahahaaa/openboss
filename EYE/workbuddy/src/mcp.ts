@@ -15,6 +15,7 @@ import type { SendFrame } from "./tools/boss.js";
 import type { RequestFrame } from "./tools/boss-stop.js";
 import type { BossToolContext } from "./tools/boss.js";
 import type { StopSuppressor } from "./stop-suppressor.js";
+import { PLACEHOLDER_SESSION_ID } from "./session-id.js";
 
 export interface McpServerOptions {
   send: SendFrame;
@@ -23,6 +24,12 @@ export interface McpServerOptions {
    *  plugin entry point, which discovers it from the parent serve command
    *  line; fallback to a placeholder only for host-scoped plugins. */
   sessionID?: string;
+  /** Late-bound session resolver for hosts whose command line carries no
+   *  session id (prewarm/ pooled `codebuddy --serve`). Called on every tool
+   *  call; returning undefined means the host is not bound yet and the tool
+   *  call is rejected instead of writing a phantom frame under the
+   *  placeholder id. */
+  resolveSessionID?: () => string | undefined;
   /** Shared stop suppressor: boss_stop suppresses the session after Center
    *  acks, so the wrap-up stream events can't resurrect it. */
   suppressor: StopSuppressor;
@@ -45,7 +52,14 @@ const SERVER_INFO = { name: "openboss-EYE", version: "0.1.0" };
 export function startMcpServer(opts: McpServerOptions): McpServer {
   const { send, request, suppressor } = opts;
   const stopAckTimeoutMs = opts.stopAckTimeoutMs ?? 10_000;
-  const toolCtx = (): BossToolContext => ({ sessionID: opts.sessionID ?? "workbuddy-session" });
+  // Resolve per call: a pooled host is bound to its real session only after
+  // the first activity lands. The placeholder is a host artifact, not a run —
+  // never let it reach Center as a session id.
+  const toolCtx = (): BossToolContext => {
+    const resolved = opts.resolveSessionID?.() ?? opts.sessionID;
+    const sessionID = resolved !== undefined && resolved !== PLACEHOLDER_SESSION_ID ? resolved : "";
+    return { sessionID };
+  };
 
   const bossTool = {
     name: "boss",
@@ -82,6 +96,21 @@ export function startMcpServer(opts: McpServerOptions): McpServer {
       additionalProperties: false,
     },
     async execute(args: Record<string, unknown>, ctx: BossToolContext) {
+      if (ctx.sessionID === "") {
+        // Unresolved pooled host: no real session to attribute the action to.
+        // Skipping (with an explicit error result) is safer than writing a
+        // frame under a placeholder id, which would create a phantom Center
+        // session and mis-route stop/quiet/progress.
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "OpenBoss: session id not resolved for this host yet; boss action skipped.",
+            },
+          ],
+        };
+      }
       const result = await executeBossUnified(args, {
         send,
         request,

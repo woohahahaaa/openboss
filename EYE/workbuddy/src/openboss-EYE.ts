@@ -39,6 +39,7 @@ import { EVENT, type Envelope, type EventTypeUnion, type FrameType } from "./pro
 import { createEyeRegistrationIdentity } from "./identity.js";
 import { pairByHost } from "./pairing/by-host.js";
 import { startMcpServer } from "./mcp.js";
+import { PLACEHOLDER_SESSION_ID } from "./session-id.js";
 import { EYE_VERSION } from "./version.js";
 
 export const AGENT_NAME = "workbuddy";
@@ -221,6 +222,13 @@ const registration = createEyeRegistrationIdentity(pairByHost());
   // persistent 3s rescan (a timer, no open socket), so the cap must cover
   // every session the eye may follow, not just the ones mid-stream.
   const maxConcurrentSubscriptions = 16;
+  // The run this EYE last observed a genuinely-new event for. Pooled hosts
+  // (no --session-id on the parent command line) use it to bind outgoing tool
+  // frames to the real session they are serving.
+  let activeRunID: string | undefined;
+  // Fallback binding for pooled hosts before any event was observed: the
+  // freshest discovery candidate after the startup watermark.
+  let freshestCandidateID: string | undefined;
   const lastEventTimeByRun = new Map<string, number>();
   const transcriptEventTimesByRun = new Map<string, Record<string, number>>();
   let activeSubscriptions = 0;
@@ -372,7 +380,7 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     for (let waited = 0; !manager.online && waited < 10_000; waited += 25) {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    diag(`subscribe start run=${runID} method=${discoverSessionID() === "workbuddy-session" || discoverSessionID() === "" ? "latest-active" : "cmdline"}`);
+    diag(`subscribe start run=${runID} method=${discoverSessionID() === PLACEHOLDER_SESSION_ID || discoverSessionID() === "" ? "latest-active" : "cmdline"}`);
     // One delivery pipeline for both transports (ACP stream + transcript
     // tail): the watermark drops history before the startup boundary and the
     // (runID|type|message_id) key makes a line seen through one path swallow
@@ -390,6 +398,9 @@ const registration = createEyeRegistrationIdentity(pairByHost());
         if (seen.has(key)) return;
         seen.add(key);
       }
+      // A genuinely new event: this run is the session this EYE is serving
+      // right now (pooled hosts have no other way to learn it).
+      activeRunID = runID;
       await handleStreamLine(line, streamCtx);
     };
     try {
@@ -454,28 +465,35 @@ const registration = createEyeRegistrationIdentity(pairByHost());
   setWorkBuddyHostContext({ adapter, subscribeRun, reminderTracker });
 
   // Subscribe to the plugin's own run so its activity (and reminder echoes)
-  // flow to Center.
+  // flow to Center. Pooled hosts (prewarm/ no --session-id) resolve their run
+  // from the discovery scan; the same scan feeds the late session binding for
+  // outgoing tool frames.
   const sessionID = discoverSessionID();
-  if (sessionID !== "workbuddy-session" && sessionID.length > 0) {
+  const unresolvedHost = sessionID === PLACEHOLDER_SESSION_ID || sessionID.length === 0;
+  const discoverCandidates = (): void => {
+    void discoverActiveSessionsSince(startupWatermarkMs).then((candidates) => {
+      if (unresolvedHost && candidates.length > 0 && freshestCandidateID === undefined) {
+        // Sorted newest first; this is the run the pooled host is serving
+        // when no event has been observed yet.
+        freshestCandidateID = candidates[0].id;
+      }
+      for (const candidate of candidates) scheduleSubscribe(candidate.id);
+    });
+  };
+  if (!unresolvedHost) {
     void subscribeRun(sessionID);
   } else {
     // The command line has no session id. Build the initial candidate set from
     // the startup watermark (with one minute of tolerance), then subscribe all
     // candidates subject to the concurrency cap.
-    void discoverActiveSessionsSince(startupWatermarkMs).then((candidates) => {
-      for (const candidate of candidates) scheduleSubscribe(candidate.id);
-    });
+    discoverCandidates();
   }
 
   // Discover every session updated after the startup watermark. This is still
   // a metadata scan, not a history/event fetch; only selected session IDs are
   // sent to serve's event stream.
   const pollIntervalMs = 3_000;
-  const pollTimer = setInterval(() => {
-    void discoverActiveSessionsSince(startupWatermarkMs).then((candidates) => {
-      for (const candidate of candidates) scheduleSubscribe(candidate.id);
-    });
-  }, pollIntervalMs);
+  const pollTimer = setInterval(discoverCandidates, pollIntervalMs);
   bag.add(() => clearInterval(pollTimer));
 
   // The MCP server reads stdin/stdout. The same process owns both the
@@ -485,6 +503,9 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     send: (env) => { recordSessionEnvelope(env); return manager.send(env); },
     request: (env, options) => manager.request(env, options),
     sessionID,
+    // Pooled hosts learn their run only from observed activity; bind outgoing
+    // tool frames to it (falling back to the freshest discovery candidate).
+    resolveSessionID: unresolvedHost ? () => activeRunID ?? freshestCandidateID : undefined,
     suppressor,
     guideDir: fileURLToPath(import.meta.url).replace(/[\/][^\/]+$/, ""),
   });
@@ -839,7 +860,7 @@ function discoverSessionID(): string {
   const fromEnv = process.env["OPENBOSS_EYE_SESSION_ID"];
   if (typeof fromEnv === "string" && fromEnv.length > 0) return fromEnv;
   if (process.platform !== "darwin" && process.platform !== "linux") {
-    return fromEnv ?? "workbuddy-session";
+    return fromEnv ?? PLACEHOLDER_SESSION_ID;
   }
   try {
     const out = execFileSync("ps", ["-o", "command=", "-p", String(discoverParentPid())], {
@@ -851,7 +872,7 @@ function discoverSessionID(): string {
   } catch {
     // Fall through to the placeholder.
   }
-  return "workbuddy-session";
+  return PLACEHOLDER_SESSION_ID;
 }
 
 function discoverMainProcessPid(): number {

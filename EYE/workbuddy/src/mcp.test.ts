@@ -35,7 +35,11 @@ function ackFor(env: ResponseEnv, taskType: string): UnifiedEnvelope<AckDetail> 
 
 type ResponseEnv = { event: { detail: { requestID: string } } };
 
-function makeHarness(opts: { request?: RequestFn } = {}): {
+function makeHarness(opts: {
+  request?: RequestFn;
+  sessionID?: string;
+  resolveSessionID?: () => string | undefined;
+} = {}): {
   harness: McpHarness;
   sent: Array<Record<string, unknown>>;
 } {
@@ -49,7 +53,8 @@ function makeHarness(opts: { request?: RequestFn } = {}): {
       return true;
     },
     request: request as never,
-    sessionID: "run-1",
+    sessionID: opts.sessionID ?? "run-1",
+    resolveSessionID: opts.resolveSessionID,
     suppressor: makeStopSuppressor(),
   });
   const collected: string[] = [];
@@ -174,5 +179,43 @@ describe("MCP tool calls", () => {
     const result = JSON.parse(lines[0] as string) as { error: { code: number; message: string } };
     expect(result.error.code).toBe(-32601);
     expect(result.error.message).toContain("unknown tool");
+  });
+
+  test("pooled hosts bind tool frames to the late-resolved session id", async () => {
+    const { harness, sent } = makeHarness({
+      sessionID: "workbuddy-session",
+      resolveSessionID: () => "run-live",
+    });
+    harness.write({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "boss", arguments: { minutes: 30 } } });
+    harness.end();
+    await harness.lines();
+    expect(sent).toEqual([
+      { sessionID: "run-live", event: { type: EVENT.BossQuiet, detail: { minutes: 30 } } },
+    ]);
+  });
+
+  test("an unresolved pooled host skips the frame instead of writing the placeholder", async () => {
+    const { harness, sent } = makeHarness({
+      sessionID: "workbuddy-session",
+      resolveSessionID: () => undefined,
+    });
+    harness.write({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "boss", arguments: { action: "progress", progressPercent: 50 } } });
+    harness.end();
+    const lines = await harness.lines();
+    expect(sent).toEqual([]);
+    const result = JSON.parse(lines[0] as string) as { result: { isError?: boolean; content: Array<{ text: string }> } };
+    expect(result.result.isError).toBe(true);
+    expect(result.result.content[0].text).toContain("not resolved");
+  });
+
+  test("a resolver still returning the placeholder is treated as unresolved", async () => {
+    const { harness, sent } = makeHarness({
+      sessionID: "workbuddy-session",
+      resolveSessionID: () => "workbuddy-session",
+    });
+    harness.write({ jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "boss", arguments: { minutes: 5 } } });
+    harness.end();
+    await harness.lines();
+    expect(sent).toEqual([]);
   });
 });

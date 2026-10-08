@@ -26,6 +26,7 @@ import { NO_PROJECT, type OCStatus, type OCSession, type Part } from "./protocol
 import type { MessageView } from "./sub-function/contract.js";
 import type { RawRunEvent } from "./events.js";
 import { acpConnect, acpPrompt, acpSubscribe } from "./acp.js";
+import { PLACEHOLDER_SESSION_ID } from "./session-id.js";
 
 const GUI_BRIDGE_ENDPOINT = join(homedir(), ".workbuddy", "openboss-eye-bridge.json");
 
@@ -307,6 +308,10 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
       for (const file of files) {
         if (!file.endsWith(".jsonl")) continue;
 const id = file.slice(0, -".jsonl".length);
+        // WorkBuddy's CLI leaves a stray empty workbuddy-session.jsonl behind;
+        // it is a placeholder, never a session — surfacing it would create a
+        // phantom row in Center.
+        if (id === PLACEHOLDER_SESSION_ID) continue;
         const session = await readSessionFromTranscript(join(dir, file), id, project);
         if (session !== undefined) out.push(session);
       }
@@ -315,6 +320,9 @@ const id = file.slice(0, -".jsonl".length);
   }
 
   async getSession(id: string): Promise<SessionRecord | undefined> {
+    // The placeholder is not a run: Center polling it must get a real
+    // not-found (so a phantom row can be evicted), never a fabricated session.
+    if (id === PLACEHOLDER_SESSION_ID) return undefined;
     try {
       const result = await this.request<{ run?: HttpRun; data?: HttpRun }>(
         "GET",
