@@ -181,11 +181,6 @@ export async function installPlugin(
     agent: string,
     mode: 'auto' | 'manual',
 ): Promise<{ ok: boolean; message: string; hookAuthorizationRequired?: boolean; restartRequired?: boolean }> {
-    if (await inCourier()) {
-        const { courierInstall } = await import('./courier');
-        const res = await courierInstall(agent);
-        return { ok: res.ok, message: res.message };
-    }
     try {
         const res = await fetch('/api/plugin/install', {
             method: 'POST',
@@ -1025,24 +1020,7 @@ export interface AgentCatalogEntry {
 }
 
 /** GET /api/agent/catalog — the agents installable from the EYE bundle. */
-let courierProbeCache: { value: boolean } | null = null;
-
-/** Whether the frontend runs inside the Courier shell (probed once). */
-async function inCourier(): Promise<boolean> {
-    const { isCourierAvailable } = await import('./courier');
-    if (!courierProbeCache) courierProbeCache = { value: false };
-    return isCourierAvailable(courierProbeCache);
-}
-
 export async function fetchAgentCatalog(): Promise<AgentCatalogEntry[]> {
-    if (await inCourier()) {
-        const { courierCatalog } = await import('./courier');
-        const list = await courierCatalog();
-        if (list) {
-            return list.map((c) => ({ agent: c.agent, version: c.version ?? '' }));
-        }
-        return [];
-    }
     try {
         const res = await fetch('/api/agent/catalog', { cache: 'no-store' });
         if (!res.ok) return [];
@@ -1090,24 +1068,6 @@ export interface AgentInstallStatus {
 
 /** GET /api/agent/status?agent=... — installed state + per-step applied flags. */
 export async function fetchAgentStatus(agent: string): Promise<AgentInstallStatus | null> {
-    if (await inCourier()) {
-        const { courierAgentStatus } = await import('./courier');
-        const st = await courierAgentStatus(agent);
-        if (!st) return null;
-        return {
-            installed: st.installed,
-            version: st.version,
-            installPath: st.installPath,
-            capabilities: st.capabilities,
-            steps: st.steps.map((s) => ({
-                op: s.op,
-                path: s.path ?? '',
-                key: s.key,
-                done: s.done,
-                value: s.value,
-            })),
-        };
-    }
     try {
         const res = await fetch(`/api/agent/status?agent=${encodeURIComponent(agent)}`, {
             cache: 'no-store',

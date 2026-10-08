@@ -117,3 +117,44 @@ func TestHandlerPersistsAcrossStores(t *testing.T) {
 		t.Fatalf("layoutV = %s", d["layoutV"])
 	}
 }
+// TestHandlerDefaultFlow：「设为默认拓扑」槽位（GET/PUT + 落盘往返）。
+func TestHandlerDefaultFlow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "topology.json")
+	s, err := LoadFrom(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := Handler(s)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/ui/topology/default-flow", nil))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("empty GET = %d", rec.Code)
+	}
+	doc := `{"layoutV":78,"nodes":[{"id":"a"}],"edges":[]}`
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/ui/topology/default-flow", strings.NewReader(doc)))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("PUT = %d", rec.Code)
+	}
+	// 落盘往返：新 Store 从同一路径加载后仍能取到。
+	s2, err := LoadFrom(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(s2.DefaultFlow()); got != doc {
+		t.Fatalf("DefaultFlow after reload = %q", got)
+	}
+	// 清空 = 回落内置默认图（改的是 handler 持有的 s，落盘后重载也为空）。
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/ui/topology/default-flow", strings.NewReader("")))
+	if got := string(s.DefaultFlow()); got != "" {
+		t.Fatalf("cleared DefaultFlow = %q", got)
+	}
+	s3, err := LoadFrom(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(s3.DefaultFlow()); got != "" {
+		t.Fatalf("cleared DefaultFlow on disk = %q", got)
+	}
+}

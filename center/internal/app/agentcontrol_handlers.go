@@ -2,12 +2,9 @@ package app
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/woohahahaaa/wogo/center/internal/codexhooks"
@@ -298,78 +295,6 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 		_ = json.NewEncoder(w).Encode(resp)
 	})
 
-	// Courier installer download for remote takeover:
-	// GET /api/courier/download?platform=mac|win — streams the prebuilt
-	// OpenBoss Courier package from courier/build/bin/. The button exists
-	// only on the full (non-Courier) UI: the user downloads the appropriate
-	// build, runs it on the target machine, and that machine becomes the
-	// remote endpoint.
-	ws.RegisterHandler("/api/courier/download", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		platform := r.URL.Query().Get("platform")
-		if platform != "mac" && platform != "win" {
-			writeJSONError(w, http.StatusBadRequest, `platform must be "mac" or "win"`)
-			return
-		}
-		dir := filepath.Join(mustRepoRoot(), "courier", "build", "bin")
-		var filename string
-		switch platform {
-		case "win":
-			filename = "OpenBossCourier.exe"
-		default:
-			filename = "OpenBossCourier-" + Version + ".dmg"
-		}
-		full := filepath.Join(dir, filename)
-		f, err := os.Open(full)
-		if err != nil {
-			writeJSONError(w, http.StatusNotFound, "Courier 安装包未找到（"+filename+"）。请先构建 Courier 安装包并放到 courier/build/bin/。")
-			return
-		}
-		defer f.Close()
-		stat, err := f.Stat()
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
-		w.Header().Set("Content-Length", fmt.Sprintf("%d", stat.Size()))
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.Copy(w, f)
-	})
-}
-
-// mustRepoRoot resolves the source checkout root so the courier download
-// endpoint can locate prebuilt packages. The server may run from a packaged
-// app (build/bin) or from the repo (./bin/boss); walk up from the executable
-// until either courier/build/bin exists. Falls back to the user home so the
-// endpoint degrades to a 404 instead of panicking.
-func mustRepoRoot() string {
-	exe, err := os.Executable()
-	if err == nil {
-		dir := filepath.Dir(exe)
-		for i := 0; i < 6; i++ {
-			if fileExists(filepath.Join(dir, "courier", "build", "bin")) {
-				return dir
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				break
-			}
-			dir = parent
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return home
-}
-
-func fileExists(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && st.IsDir()
 }
 
 // updateAgentToLatest uninstalls the agent's currently installed plugin using

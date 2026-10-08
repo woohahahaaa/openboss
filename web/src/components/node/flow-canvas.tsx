@@ -28,6 +28,14 @@ import { buildDefaultGraph, LAYOUT_VERSION } from '@/components/node/layout';
 import { edgeTypeMismatch } from '@/components/node/port-types';
 import { detectCycleEdgeIds } from '@/components/node/cycle-check';
 import { VersionsManager } from '@/components/node/VersionsManager';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import dagre from '@dagrejs/dagre';
 import { cn } from '@/lib/utils';
 import type { FunctionNode as ScannedNode } from '@/lib/topologyTypes';
@@ -146,6 +154,8 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
     const [flowApi, setFlowApi] = useState<FlowApi | null>(null);
     // 点选的连线 id（高亮用）：独立 state 避免回写 edges.selected 造成 RF 反馈循环。
     const [focusedEdgeId, setFocusedEdgeId] = useState<string | null>(null);
+    // 「设为默认拓扑」二次确认弹窗。
+    const [defaultConfirmOpen, setDefaultConfirmOpen] = useState(false);
     const [addMenu, setAddMenu] = useState<
         { mode: 'corner' | 'cursor'; x: number; y: number; right?: number; bottom?: number } | null
     >(null);
@@ -158,6 +168,7 @@ const edgeSeq = useRef(0);
     const loopSeq = useRef(0);
     // 画布持久化：后端是唯一存储（localStorage 不参与），所有浏览器/机器共享同一份。
     const FLOW_URL = '/api/ui/topology/flow';
+    const DEFAULT_FLOW_URL = '/api/ui/topology/default-flow';
     const VERSIONS_URL = '/api/ui/topology/versions';
     // 当前画布的布局版本：铺默认图时打戳；恢复存档时校验。
     const layoutVRef = useRef(0);
@@ -341,6 +352,30 @@ const edgeSeq = useRef(0);
         persistErrAtRef.current = now;
         pushNotification({ text: '画布保存失败：无法连接 Center 后端，本次修改可能丢失', kind: 'error' });
     };
+    // 「设为默认拓扑」：把当前画布整份（位置/连线/配置/自定义名等）覆盖保存为
+    // 默认拓扑；之后画布重建（版本变更/清空）时优先以它为准。
+    const setAsDefaultTopology = () => {
+        setDefaultConfirmOpen(false);
+        const fresh = freshenNodes(nodes);
+        const data = JSON.stringify({
+            layoutV: LAYOUT_VERSION,
+            nodes: fresh.map((n) => ({ id: n.id, type: n.type, position: n.position, data: n.data })),
+            edges: edges.map((e) => ({
+                id: e.id,
+                source: e.source,
+                target: e.target,
+                sourceHandle: e.sourceHandle,
+                targetHandle: e.targetHandle,
+            })),
+        });
+        fetch(DEFAULT_FLOW_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: data })
+            .then((r) => {
+                if (!r.ok) throw new Error(String(r.status));
+                pushNotification({ text: '已设为默认拓扑', kind: 'success' });
+            })
+            .catch(() => pushNotification({ text: '设为默认拓扑失败：无法连接 Center 后端', kind: 'error' }));
+    };
+
     // 保存前用最新扫描定义刷新每个节点的元数据（description/params/outs）：
     // 节点实例不再携带历史快照，落盘的永远是最新源码注释 —— 避免不同实例
     // 描述版本不一致（部分旧部分新）的缓存问题。
@@ -2090,6 +2125,26 @@ const edgeSeq = useRef(0);
                     /* 后端数据损坏 → 铺默认图 */
                 }
             }
+            // 画布需要重建：优先用「设为默认拓扑」存下的那份（没有才回内置默认图）。
+            const defText = await fetch(DEFAULT_FLOW_URL, { cache: 'no-store' })
+                .then((r) => (r.ok ? r.text() : ''))
+                .catch(() => '');
+            if (cancelled) return;
+            if (defText) {
+                try {
+                    const defData = JSON.parse(defText);
+                    if (Array.isArray(defData.nodes) && Array.isArray(defData.edges) && defData.nodes.length > 0) {
+                        const restored = normalizeFlow(defData);
+                        layoutVRef.current = LAYOUT_VERSION;
+                        applyRestored(restored);
+                        // 默认拓扑生效后回写为当前画布：下次直接走正常恢复路径。
+                        persistFlow(restored.nodes, restored.edges);
+                        return;
+                    }
+                } catch {
+                    /* 默认拓扑损坏 → 回内置默认图 */
+                }
+            }
             const { instances, edges: defaultEdges, groups, containers, loops } = buildDefaultGraph(scanned);
             // 铺默认图 → 画布版本 = 当前布局版本。
             layoutVRef.current = LAYOUT_VERSION;
@@ -2515,6 +2570,36 @@ const edgeSeq = useRef(0);
                 </div>
             )}
             </div>
+            {/* 左下角：把当前画布覆盖保存为默认拓扑（二次确认）。 */}
+            <div className="absolute bottom-4 left-4 z-20">
+                <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 gap-1.5 rounded-lg bg-card text-xs shadow-md"
+                    onClick={() => setDefaultConfirmOpen(true)}
+                    title="把当前画布（位置/连线/配置/名字等全部内容）覆盖保存为默认拓扑"
+                >
+                    设为默认拓扑
+                </Button>
+            </div>
+            <Dialog open={defaultConfirmOpen} onOpenChange={setDefaultConfirmOpen}>
+                <DialogContent className="max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>设为默认拓扑？</DialogTitle>
+                        <DialogDescription>
+                            会把当前画布的全部内容（节点位置、连线、配置、名字等）覆盖保存为默认拓扑；之后画布重建（版本变更 / 清空）时以它为准。
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button variant="outline" size="sm" onClick={() => setDefaultConfirmOpen(false)}>
+                            取消
+                        </Button>
+                        <Button variant="default" size="sm" onClick={setAsDefaultTopology}>
+                            确认覆盖
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
             {/* 进入编组后左上角的「返回上级」面包屑 */}
             {focusStack.length > 0 && (
                 <div className="absolute left-4 top-4 z-20 flex items-center gap-2 rounded-lg border border-border bg-card px-2 py-1 text-xs shadow-md">

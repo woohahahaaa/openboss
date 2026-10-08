@@ -23,11 +23,12 @@ import (
 // the browser defines the meaning.
 // OnPersistError（app 注入）接收落盘失败：磁盘写失败不再静默吞掉。
 type Store struct {
-	mu         sync.RWMutex
-	flow       string
-	versions   string
-	path       string
-	generation uint64
+	mu          sync.RWMutex
+	flow        string
+	versions    string
+	defaultFlow string
+	path        string
+	generation  uint64
 
 	OnPersistError func(error)
 }
@@ -51,8 +52,9 @@ func Path() (string, error) {
 }
 
 type disk struct {
-	Flow     string `json:"flow,omitempty"`
-	Versions string `json:"versions,omitempty"`
+	Flow        string `json:"flow,omitempty"`
+	Versions    string `json:"versions,omitempty"`
+	DefaultFlow string `json:"defaultFlow,omitempty"`
 }
 
 // Load returns a Store rooted at the default path. Missing or unreadable
@@ -81,6 +83,7 @@ func LoadFrom(path string) (*Store, error) {
 	if err := json.Unmarshal(raw, &d); err == nil {
 		s.flow = d.Flow
 		s.versions = d.Versions
+		s.defaultFlow = d.DefaultFlow
 	}
 	return s, nil
 }
@@ -117,6 +120,25 @@ func (s *Store) SetVersions(data []byte) {
 	s.reportPersistError(s.persistLocked())
 }
 
+// DefaultFlow returns the raw default-topology document (empty when none).
+// 默认拓扑：用户在画布上「设为默认拓扑」后覆盖保存的整份画布；画布重建时
+// 优先以它为准（没有则回落到内置默认图）。
+func (s *Store) DefaultFlow() []byte {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return []byte(s.defaultFlow)
+}
+
+// SetDefaultFlow stores the default-topology document and persists to disk.
+// nil clears it（清空后回落到内置默认图）。
+func (s *Store) SetDefaultFlow(data []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.defaultFlow = string(data)
+	s.generation++
+	s.reportPersistError(s.persistLocked())
+}
+
 // reportPersistError 把落盘失败交给注入的回调（调用方持有 s.mu 也无妨：
 // 回调只做通知，不再回到 Store）。
 func (s *Store) reportPersistError(err error) {
@@ -132,6 +154,7 @@ func (s *Store) persistLocked() error {
 	d := disk{}
 	d.Flow = s.flow
 	d.Versions = s.versions
+	d.DefaultFlow = s.defaultFlow
 	data, err := json.MarshalIndent(d, "", "  ")
 	if err != nil {
 		return fmt.Errorf("topologystore: encode: %w", err)
@@ -157,8 +180,8 @@ func (s *Store) persistLocked() error {
 	return nil
 }
 
-// Handler returns the HTTP handler exposing /api/ui/topology/flow and
-// /api/ui/topology/versions. GET returns the stored raw JSON document (200
+// Handler returns the HTTP handler exposing /api/ui/topology/flow,
+// /api/ui/topology/versions and /api/ui/topology/default-flow. GET returns the stored raw JSON document (200
 // with the literal body, or 204 when nothing is stored). PUT replaces it with
 // the request body (empty body clears it) and returns the stored value.
 func Handler(s *Store) http.Handler {
@@ -176,6 +199,13 @@ func Handler(s *Store) http.Handler {
 			return
 		}
 		handleDoc(w, r, func() []byte { return s.Versions() }, s.SetVersions)
+	})
+	mux.HandleFunc("/api/ui/topology/default-flow", func(w http.ResponseWriter, r *http.Request) {
+		if s == nil {
+			http.Error(w, "topologystore unavailable", http.StatusInternalServerError)
+			return
+		}
+		handleDoc(w, r, func() []byte { return s.DefaultFlow() }, s.SetDefaultFlow)
 	})
 	return mux
 }

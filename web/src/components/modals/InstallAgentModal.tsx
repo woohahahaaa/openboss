@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { DownloadIcon, Loader2Icon } from 'lucide-react';
+import { Loader2Icon } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import { Button } from '@/components/Button';
 import {
@@ -14,10 +14,7 @@ import {
     installPlugin,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
-import { fetchCourierStatus } from '@/lib/courier';
 import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
-import { CourierConnectStatusInline } from '@/components/modals/CourierConnectModal';
-import { CourierDownloadModal } from '@/components/modals/CourierDownloadModal';
 import { OpSummary } from '@/components/modals/OpSummary';
 import { OP_VERBS } from '@/lib/opVerbs';
 import chatgptLogo from '../../../../EYE/chatgpt/logo.svg';
@@ -68,13 +65,10 @@ export interface InstallAgentModalProps {
 
 /**
  * The agent install wizard, shared by the first-run empty state and the
- * sidebar's + button. Lists every installable agent from the EYE bundle and
- * offers two install paths. Clicking either opens the manifest step table in
- * a dedicated step view (with a back button) instead of expanding inline:
- * - 安装到本机: checks the local filesystem state, shows each step's
- *   已安装/未完成 status, then runs the manifest install.
- * - 安装到远程: manual flow — the same step table, a bundle download, and a
- *   "安装成功 / 没有成功" confirmation that records the agent.
+ * sidebar's + button. Lists every installable agent from the EYE bundle.
+ * Clicking one opens the manifest step table in a dedicated step view (with a
+ * back button) instead of expanding inline: it checks the local filesystem
+ * state, shows each step's 已安装/未完成 status, then runs the manifest install.
  */
 export function InstallAgentModal({ onInstalled, onClose, initialAgent }: InstallAgentModalProps) {
     const { push } = useNotifications();
@@ -86,40 +80,15 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     const [stepAgent, setStepAgent] = useState<string | null>(null);
     // Agent currently shown in the uninstall residual view; null = list view.
     const [uninstallAgent, setUninstallAgent] = useState<string | null>(null);
-    // True while the remote-takeover/connect view is open (Courier address form).
-    const [courierOpen, setCourierOpen] = useState(false);
-    // null = still probing; true = frontend served by the Courier shell
-    // (remote machine); false = full OpenBoss build. The "接管远程 Agent"
-    // download button exists only on the full build.
-    const [inCourier, setInCourier] = useState<boolean | null>(null);
     // Set right after a successful install so the step view shows a green
     // "安装成功" banner instead of the install button. Cleared when the user
     // leaves the step view (back) or closes the modal.
     const [installedAgent, setInstalledAgent] = useState<string | null>(null);
-    // True while the step view is the remote/manual flow.
-    const [stepManual, setStepManual] = useState(false);
-    // agent → "confirming" while the 安装成功/没有成功 dialog is up.
-    const [confirmAgent, setConfirmAgent] = useState<string | null>(null);
-    const [downloading, setDownloading] = useState(false);
 
     useEffect(() => {
         let cancelled = false;
         void fetchAgentCatalog().then((list) => {
             if (!cancelled) setCatalog(list);
-        });
-        return () => {
-            cancelled = true;
-        };
-    }, []);
-
-    // Probe whether this frontend runs inside the Courier shell: /courier/*
-    // exists there but 404s on the full build. The full build offers the
-    // "接管远程 Agent" download button; Courier itself offers the connect form
-    // only (it IS the remote already), so no download button there.
-    useEffect(() => {
-        let cancelled = false;
-        void fetchCourierStatus().then((s) => {
-            if (!cancelled) setInCourier(s !== null);
         });
         return () => {
             cancelled = true;
@@ -132,7 +101,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     useEffect(() => {
         if (initialAgent && !enteredInitial) {
             setEnteredInitial(true);
-            void openSteps(initialAgent, false);
+            void openSteps(initialAgent);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [initialAgent, enteredInitial]);
@@ -140,8 +109,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     // Both install paths first load the manifest step table so the user sees
     // what the install will do before anything is downloaded. The status
     // column renders a per-row spinner while the backend scans.
-    const openSteps = async (agent: string, manual: boolean) => {
-        setStepManual(manual);
+    const openSteps = async (agent: string) => {
         setStepAgent(agent);
         setInstalledAgent(null);
         // Drop the cached scan so the table re-runs the per-row loading
@@ -158,7 +126,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
             return;
         }
         setLocalState((prev) => ({ ...prev, [agent]: status }));
-        if (status.installed && !manual) {
+        if (status.installed) {
             push({ text: `${agent} 已检测到历史安装`, kind: 'success' });
         }
     };
@@ -174,7 +142,6 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
         }
     };
     const closeUninstall = () => setUninstallAgent(null);
-    const closeCourier = () => setCourierOpen(false);
 
     const runInstall = async (agent: string) => {
         setBusy(agent);
@@ -211,47 +178,6 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
         push({ text: res.ok ? `${agent} 插件安装成功` : `${agent} 安装失败：${res.message}`, kind: res.ok ? 'success' : 'error' });
     };
 
-    const triggerDownload = (blob: Blob, filename: string) => {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-    };
-
-    const downloadBundle = async (agent: string) => {
-        setDownloading(true);
-        try {
-            const res = await fetch(`/api/plugin/download?agent=${encodeURIComponent(agent)}`, {
-                cache: 'no-store',
-            });
-            if (res.ok) {
-                triggerDownload(await res.blob(), `${agent}-eye.zip`);
-                setConfirmAgent(agent);
-            } else {
-                push({ text: `${agent} 下载失败`, kind: 'error' });
-            }
-        } catch {
-            push({ text: `${agent} 下载失败（网络错误）`, kind: 'error' });
-        } finally {
-            setDownloading(false);
-        }
-    };
-
-    const confirmManual = async (agent: string, ok: boolean) => {
-        setConfirmAgent(null);
-        if (ok) {
-            await addAgentToRegistry(agent);
-            localStorage.setItem(INSTALL_FLAG_KEY, 'true');
-            onInstalled(agent);
-        }
-        push({ text: ok ? `${agent} 已记录为安装成功` : `${agent} 安装未确认`, kind: ok ? 'success' : 'error' });
-        closeSteps();
-    };
-
     if (!catalog) {
         return (
             <ModalOverlay title="选择要接管的Agent" onClose={onClose} size="medium">
@@ -269,8 +195,6 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     // Escape closes the whole wizard.
     const handleClose = stepAgent ? closeSteps : uninstallAgent ? closeUninstall : onClose;
 
-    const isList = !stepAgent && !uninstallAgent && !courierOpen;
-
     return (
         <ModalOverlay
             title={
@@ -278,24 +202,11 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                     ? `接管 ${agentDisplayName(stepAgent)}`
                     : uninstallAgent
                       ? `卸载 ${agentDisplayName(uninstallAgent)}`
-                      : courierOpen
-                        ? '接管远程 Agent'
-                        : '选择要接管的 Agent'
+                      : '选择要接管的 Agent'
             }
             onClose={handleClose}
-            onBack={stepAgent ? closeSteps : uninstallAgent ? closeUninstall : courierOpen ? closeCourier : undefined}
+            onBack={stepAgent ? closeSteps : uninstallAgent ? closeUninstall : undefined}
             size="medium"
-            headerActions={
-                isList && !courierOpen && inCourier === false
-                    ? [
-                          {
-                              label: '接管远程 Agent',
-                              title: '下载 OpenBoss Courier 到远程电脑上进行接管',
-                              onClick: () => setCourierOpen(true),
-                          },
-                      ]
-                    : []
-            }
         >
             {stepAgent ? (
                 <div className="wg-ig">
@@ -357,54 +268,35 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                         </tbody>
                     </table>
                     <div className="wg-ig-actions-row">
-                        {stepManual ? (
+                        {stepInstalling ? (
+                            <Button size="sm" variant="primary" disabled>
+                                安装中…
+                            </Button>
+                        ) : stepAllDone ? (
                             <>
+                                {/* 全部步骤已安装：状态提示，按钮仍可重新安装。 */}
+                                <span className="wg-ig-result-tip ok">已全部安装</span>
                                 <Button
                                     size="sm"
-                                    variant="default"
-                                    disabled={downloading}
-                                    onClick={() => void downloadBundle(stepAgent)}
-                                    icon={<DownloadIcon className="size-3.5" />}
+                                    variant="primary"
+                                    onClick={() => void runInstall(stepAgent)}
                                 >
-                                    {downloading ? '下载中…' : '下载安装文件'}
+                                    重新安装
                                 </Button>
-                                <div className="wg-note">
-                                    下载后请按上述步骤在远程机器上操作，完成后确认安装结果。
-                                </div>
                             </>
                         ) : (
-                            <>
-                                {stepInstalling ? (
-                                    <Button size="sm" variant="primary" disabled>
-                                        安装中…
-                                    </Button>
-                                ) : stepAllDone ? (
-                                    <>
-                                        {/* 全部步骤已安装：状态提示，按钮仍可重新安装。 */}
-                                        <span className="wg-ig-result-tip ok">已全部安装</span>
-                                        <Button
-                                            size="sm"
-                                            variant="primary"
-                                            onClick={() => void runInstall(stepAgent)}
-                                        >
-                                            重新安装
-                                        </Button>
-                                    </>
-                                ) : (
-                                    <Button
-                                        size="sm"
-                                        variant="primary"
-                                        onClick={() => void runInstall(stepAgent)}
-                                    >
-                                        {stepDoneCount > 0 ? '重新安装' : '开始安装'}
-                                    </Button>
-                                )}
-                            </>
+                            <Button
+                                size="sm"
+                                variant="primary"
+                                onClick={() => void runInstall(stepAgent)}
+                            >
+                                {stepDoneCount > 0 ? '重新安装' : '开始安装'}
+                            </Button>
                         )}
                     </div>
                     {stepAgent === 'chatgpt' && (
                         <ChatGPTHookAuthorization
-                            local={!stepManual}
+                            local
                             onAuthorized={() => {
                                 void addAgentToRegistry('chatgpt');
                                 localStorage.setItem(INSTALL_FLAG_KEY, 'true');
@@ -412,14 +304,9 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                             }}
                         />
                     )}
-                    <CourierConnectStatusInline />
                 </div>
             ) : uninstallAgent ? (
                 <UninstallAgentSteps agent={uninstallAgent} />
-            ) : courierOpen ? (
-                <div className="wg-ig">
-                    <CourierDownloadModal />
-                </div>
             ) : (
                 <div className="wg-ig">
                     {catalog.length === 0 && (
@@ -444,7 +331,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                                     size="sm"
                                     variant="default"
                                     disabled={busy === entry.agent}
-                                    onClick={() => void openSteps(entry.agent, false)}
+                                    onClick={() => void openSteps(entry.agent)}
                                 >
 接管 Agent
                                 </Button>
@@ -459,38 +346,6 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                             </div>
                         </div>
                     ))}
-                </div>
-            )}
-            {confirmAgent && (
-                <div className="wg-ig-confirm-overlay" onClick={() => setConfirmAgent(null)}>
-                    <div className="wg-ig-confirm" onClick={(e) => e.stopPropagation()}>
-                        <div className="wg-ig-confirm-title">
-                            {confirmAgent === 'chatgpt'
-                                ? 'ChatGPT 插件文件、Hook 授信和完整重启都已完成？'
-                                : `${confirmAgent} 安装是否成功？`}
-                        </div>
-                        {confirmAgent === 'chatgpt' && (
-                            <div className="wg-note">
-                                仅复制插件文件不能确认接管成功。请先在目标机器审核 OpenBoss hook 命令、确认实际加载项为 trusted，并完整退出重开 ChatGPT。
-                            </div>
-                        )}
-                        <div className="wg-ig-confirm-actions">
-                            <Button
-                                size="sm"
-                                variant="default"
-                                onClick={() => void confirmManual(confirmAgent, false)}
-                            >
-                                没有成功
-                            </Button>
-                            <Button
-                                size="sm"
-                                variant="primary"
-                                onClick={() => void confirmManual(confirmAgent, true)}
-                            >
-                                {confirmAgent === 'chatgpt' ? '已完成全部步骤' : '安装成功'}
-                            </Button>
-                        </div>
-                    </div>
                 </div>
             )}
         </ModalOverlay>

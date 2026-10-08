@@ -32,13 +32,8 @@ import { EYE_VERSION } from "./version.js";
 
 const DEFAULT_CENTER_PORT = 18799;
 const PORT_FILE = join(homedir(), ".openboss", "port");
-/** Full ws:// Center URL written by the Courier remote connector. Missing or
- *  unreadable → fall back to local port resolution. */
-const CENTER_URL_FILE = join(homedir(), ".openboss", "center-url");
 const TOKEN_FILE = join(homedir(), ".openboss", "center-token");
 const ENV_PORT = "OPENBOSS_PORT";
-/** Full ws:// Center URL (e.g. ws://host:port). Overrides everything. */
-const ENV_CENTER_URL = "OPENBOSS_CENTER_URL";
 /** Enable sanitized debug.info emission: OPENBOSS_EYE_DEBUG=1 */
 const ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 const AGENT_NAME = "opencode-v2";
@@ -334,23 +329,10 @@ async function discoverPort(): Promise<number> {
   return DEFAULT_CENTER_PORT;
 }
 
-/** Resolve the wss:// Center URL to connect to, highest priority first:
- *  1. OPENBOSS_CENTER_URL env (full ws:// address, used verbatim)
- *  2. ~/.openboss/center-url file (full ws:// address written by Courier)
- *  3. Local fallback: port from OPENBOSS_PORT env → ~/.openboss/port file →
- *     DEFAULT_CENTER_PORT, built as ws://127.0.0.1:${port}/eye */
+/** Resolve the ws:// Center URL to connect to from the local port:
+ *  OPENBOSS_PORT env → ~/.openboss/port file → DEFAULT_CENTER_PORT, built as
+ *  ws://127.0.0.1:${port}/eye. */
 async function resolveCenterURL(): Promise<string> {
-  const fromEnv = process.env[ENV_CENTER_URL];
-  if (fromEnv !== undefined && fromEnv.length > 0) {
-    return fromEnv;
-  }
-  try {
-    const raw = await readFile(CENTER_URL_FILE, "utf8");
-    const url = raw.trim();
-    if (url.length > 0) return url;
-  } catch {
-    // File missing or unreadable — fall through to local resolution.
-  }
   const port = await discoverPort();
   return `ws://127.0.0.1:${port}/eye`;
 }

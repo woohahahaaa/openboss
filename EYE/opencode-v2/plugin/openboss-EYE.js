@@ -2759,10 +2759,8 @@ var SUPPORTED_CAPABILITIES = [
 // src/openboss-EYE.ts
 var DEFAULT_CENTER_PORT = 18799;
 var PORT_FILE = join4(homedir4(), ".openboss", "port");
-var CENTER_URL_FILE = join4(homedir4(), ".openboss", "center-url");
 var TOKEN_FILE = join4(homedir4(), ".openboss", "center-token");
 var ENV_PORT = "OPENBOSS_PORT";
-var ENV_CENTER_URL = "OPENBOSS_CENTER_URL";
 var ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 var AGENT_NAME = "opencode-v2";
 var EYE_NAME = "EYE";
@@ -2996,16 +2994,6 @@ async function discoverPort() {
   return DEFAULT_CENTER_PORT;
 }
 async function resolveCenterURL() {
-  const fromEnv = process.env[ENV_CENTER_URL];
-  if (fromEnv !== undefined && fromEnv.length > 0) {
-    return fromEnv;
-  }
-  try {
-    const raw = await readFile(CENTER_URL_FILE, "utf8");
-    const url = raw.trim();
-    if (url.length > 0)
-      return url;
-  } catch {}
   const port = await discoverPort();
   return `ws://127.0.0.1:${port}/eye`;
 }
