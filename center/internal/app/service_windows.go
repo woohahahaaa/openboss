@@ -18,14 +18,15 @@ import (
 
 const serviceWindowsTaskName = "OpenBoss"
 
-// 任务计划：登录触发跑 `boss up --supervise`。守护循环负责 serve 崩溃重拉
-// 和日志归集（和手动 up 完全同一条路径），任务本身只保证登录后守护在跑。
+// 任务计划：登录触发 wscript 跑隐藏启动器（OpenBoss.vbs），由它用窗口样式 0
+// 拉起 `boss up --supervise`——控制台程序直接当任务跑会在登录时弹一个命令行
+// 窗口，包一层 wscript 就完全隐藏，和 mac 的 launchd 观感一致。守护循环负责
+// serve 崩溃重拉和日志归集（和手动 up 完全同一条路径）。
 //
 // 兜底：360 等安全软件的主动防御会拒绝注册 action 指向未签名 exe 的计划任务
-// （schtasks /Create 报「未指定的错误」）。这种情况下改用启动文件夹里一个
-// 隐藏启动器（OpenBoss.vbs，经 wscript 无窗口拉起 `up --supervise`）——
-// 触发时机和进程行为完全一致，只是不再经过任务计划。
-func serviceTaskXML(exe, userID string) string {
+// （schtasks /Create 报「未指定的错误」）。这种情况下改用启动文件夹里同一个
+// 隐藏启动器——触发时机和进程行为完全一致，只是不再经过任务计划。
+func serviceTaskXML(launcher, userID string) string {
 	triggerUser := ""
 	if userID != "" {
 		triggerUser = "      <UserId>" + xmlEscape(userID) + "</UserId>\n"
@@ -63,12 +64,12 @@ func serviceTaskXML(exe, userID string) string {
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>%s</Command>
-      <Arguments>up --supervise</Arguments>
+      <Command>wscript.exe</Command>
+      <Arguments>"%s"</Arguments>
     </Exec>
   </Actions>
 </Task>
-`, triggerUser, xmlEscape(exe))
+`, triggerUser, xmlEscape(launcher))
 }
 
 // utf16LEWithBOM：schtasks 导入 XML 时按系统编码猜不可靠，UTF-16LE + BOM
@@ -87,6 +88,13 @@ func utf16LEWithBOM(s string) []byte {
 // OpenBoss.vbs。用 .vbs（wscript 隐藏窗口）而不是直接放 exe/快捷方式：控制台
 // 程序直接从启动项启动会弹黑窗口，wscript 的 Run(..., 0, ...) 不会。
 const startupLauncherName = "OpenBoss.vbs"
+
+// taskLauncherName 是任务计划用的隐藏启动器文件名（放在 exe 同目录）。
+const taskLauncherName = "OpenBoss.vbs"
+
+func taskLauncherPath(exe string) string {
+	return filepath.Join(filepath.Dir(exe), taskLauncherName)
+}
 
 func startupLauncherPath() (string, error) {
 	cfg, err := os.UserConfigDir() // Windows 上即 %APPDATA%
@@ -111,40 +119,43 @@ func startupLauncherScript(exe string) string {
 	return "CreateObject(\"WScript.Shell\").Run \"\"\"" + exe + "\"\" up --supervise\", 0, False\r\n"
 }
 
+// writeSuperviseLauncher 写「隐藏启动器」：wscript 以窗口样式 0 拉起
+// `openboss.exe up --supervise`，登录时不弹控制台窗口。直接写被安全软件拦
+// （Access is denied）时借 PowerShell 落盘：临时文件传内容 + Set-Content。
+func writeSuperviseLauncher(path, exe string) error {
+	script := utf16LEWithBOM(startupLauncherScript(exe))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("create launcher dir: %w", err)
+	}
+	if err := os.WriteFile(path, script, 0o644); err == nil {
+		return nil
+	}
+	tmpDir, err := os.MkdirTemp("", "openboss-launcher-*")
+	if err != nil {
+		return fmt.Errorf("create temp launcher dir: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+	tmpPath := filepath.Join(tmpDir, filepath.Base(path))
+	if err := os.WriteFile(tmpPath, script, 0o644); err != nil {
+		return fmt.Errorf("write temp launcher: %w", err)
+	}
+	writeCmd := "$c = Get-Content -LiteralPath " + psSingleQuote(tmpPath) + " -Raw; " +
+		"Set-Content -LiteralPath " + psSingleQuote(path) + " -Value $c -Encoding Unicode -NoNewline"
+	if out, err := runPowerShell(writeCmd); err != nil {
+		return fmt.Errorf("write launcher %q: %v: %s", path, err, out)
+	}
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("write launcher %q: powershell write did not produce the file", path)
+	}
+	return nil
+}
+
 func installStartupLauncher(exe string) error {
 	path, err := startupLauncherPath()
 	if err != nil {
 		return err
 	}
-	script := utf16LEWithBOM(startupLauncherScript(exe))
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("service: create startup dir: %w", err)
-	}
-	if err := os.WriteFile(path, script, 0o644); err == nil {
-		return nil
-	}
-	// 360 等安全软件会拦未签名进程往启动文件夹写文件（Access is denied），
-	// 也会拦 Copy-Item 这种“把现成文件搬进启动项”的操作，但借 PowerShell
-	// 把内容直接写出来（Set-Content）是放行的。临时文件只为传内容。
-	tmpDir, err := os.MkdirTemp("", "openboss-startup-*")
-	if err != nil {
-		return fmt.Errorf("service: create temp launcher dir: %w", err)
-	}
-	defer os.RemoveAll(tmpDir)
-	tmpPath := filepath.Join(tmpDir, startupLauncherName)
-	if err := os.WriteFile(tmpPath, script, 0o644); err != nil {
-		return fmt.Errorf("service: write temp launcher: %w", err)
-	}
-
-	writeCmd := "$c = Get-Content -LiteralPath " + psSingleQuote(tmpPath) + " -Raw; " +
-		"Set-Content -LiteralPath " + psSingleQuote(path) + " -Value $c -Encoding Unicode -NoNewline"
-	if out, err := runPowerShell(writeCmd); err != nil {
-		return fmt.Errorf("service: write startup launcher %q: %v: %s", path, err, out)
-	}
-	if !startupInstalled() {
-		return fmt.Errorf("service: write startup launcher %q: powershell write did not produce the file", path)
-	}
-	return nil
+	return writeSuperviseLauncher(path, exe)
 }
 
 // runPowerShell 跑一段 PowerShell 并带超时：安全软件的拦截可能让脚本宿主
@@ -173,21 +184,10 @@ func psSingleQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
-// taskInstalled / taskActive 只看计划任务这一条路；serviceInstalled /
-// serviceActive 把启动文件夹兜底也算上（见各自定义）。
+// taskInstalled 只看计划任务这一条路；serviceInstalled / serviceActive 把
+// 启动文件夹兜底也算上（见各自定义）。
 func taskInstalled() bool {
 	return exec.Command("schtasks", "/Query", "/TN", serviceWindowsTaskName).Run() == nil
-}
-
-// taskActive 用 PowerShell 的 State 枚举判断，避开 schtasks 本地化输出
-// （中文系统上是「正在运行」而不是 Running）。
-func taskActive() bool {
-	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
-		"(Get-ScheduledTask -TaskName '"+serviceWindowsTaskName+"').State").Output()
-	if err != nil {
-		return false
-	}
-	return strings.TrimSpace(string(out)) == "Running"
 }
 
 // serviceInstalled：计划任务或启动文件夹装上任一即算已安装。
@@ -195,13 +195,10 @@ func serviceInstalled() bool {
 	return taskInstalled() || startupInstalled()
 }
 
-// serviceActive：任务计划可以查询状态；启动文件夹没有状态可查，就以守护/
-// 后端是否活着为准（up.pid + 端口健康）。
+// serviceActive 以守护/后端是否活着为准：任务跑的是 wscript 启动器，拉起
+// 守护后它立刻退出、任务状态回到 Ready，不能拿任务状态当“在跑”。
 func serviceActive() bool {
-	if taskInstalled() {
-		return taskActive()
-	}
-	if !startupInstalled() {
+	if !taskInstalled() && !startupInstalled() {
 		return false
 	}
 	if supervisorAlive(func(string, ...interface{}) {}) {
@@ -211,15 +208,20 @@ func serviceActive() bool {
 	return ok
 }
 
-// installTask 写入任务 XML 并注册、启动。错误信息保留 schtasks 原文
-// （本地化输出在调用处展示），方便对照安全软件拦截的场景。
+// installTask 先写隐藏启动器（exe 同目录的 OpenBoss.vbs），再写任务 XML 并
+// 注册、启动。错误信息保留 schtasks 原文（本地化输出在调用处展示），方便
+// 对照安全软件拦截的场景。
 func installTask(exe, userID string) error {
+	launcher := taskLauncherPath(exe)
+	if err := writeSuperviseLauncher(launcher, exe); err != nil {
+		return fmt.Errorf("write launcher: %w", err)
+	}
 	tmp, err := os.CreateTemp("", "openboss-task-*.xml")
 	if err != nil {
 		return fmt.Errorf("create temp file: %w", err)
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(utf16LEWithBOM(serviceTaskXML(exe, userID))); err != nil {
+	if _, err := tmp.Write(utf16LEWithBOM(serviceTaskXML(launcher, userID))); err != nil {
 		tmp.Close()
 		return fmt.Errorf("write task xml: %w", err)
 	}
@@ -263,6 +265,7 @@ func serviceInstall() error {
 		if startupErr := installStartupLauncher(exe); startupErr != nil {
 			return fmt.Errorf("service: task install failed (%v); startup fallback failed: %w", taskErr, startupErr)
 		}
+		_ = os.Remove(taskLauncherPath(exe)) // 任务没用上，清掉 exe 旁的启动器
 		fmt.Printf("service: task scheduler rejected the task (%v)\n", taskErr)
 		fmt.Println("service: installed and started (Startup folder fallback, starts at logon)")
 		fmt.Println("service: pause with `boss service stop`; remove with `boss service uninstall`")
@@ -338,6 +341,9 @@ func serviceUninstall() error {
 		}
 	}
 	removeStartupLauncher()
+	if exe, err := serviceExecutable(); err == nil {
+		_ = os.Remove(taskLauncherPath(exe))
+	}
 	fmt.Println("service: uninstalled (autostart removed)")
 	return nil
 }
