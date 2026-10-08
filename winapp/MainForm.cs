@@ -9,6 +9,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -20,6 +21,23 @@ namespace OpenBoss
     {
         private const int DefaultPort = 18799;
         private const int MaxRetries = 30;
+
+        // 与控制台主题色一致（web/public/manifest.webmanifest 的 background_color）。
+        private static readonly Color ThemeColor = Color.FromArgb(10, 2, 2);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+        private static void ApplyDarkTitlebar(Form form)
+        {
+            // DWMWA_USE_IMMERSIVE_DARK_MODE：20 是 Win10 2004+/Win11 的官方值，
+            // 19 是 Win10 1903-2004 的旧值；不支持的系统两个都会失败，忽略即可。
+            int on = 1;
+            if (DwmSetWindowAttribute(form.Handle, 20, ref on, 4) != 0)
+            {
+                DwmSetWindowAttribute(form.Handle, 19, ref on, 4);
+            }
+        }
 
         private static int _openForms;
 
@@ -38,7 +56,13 @@ namespace OpenBoss
             StartPosition = FormStartPosition.CenterScreen;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
+            // 纯黑边框：窗体背景与 WebView2 底色都设为主题色，加载期间不闪白；
+            // 标题栏走系统深色模式，需要窗口句柄，在 Shown 里再调一次。
+            BackColor = ThemeColor;
+            Shown += (s, e) => ApplyDarkTitlebar(this);
+
             _view.Dock = DockStyle.Fill;
+            _view.DefaultBackgroundColor = ThemeColor;
             Controls.Add(_view);
 
             _retryTimer.Interval = 1000;

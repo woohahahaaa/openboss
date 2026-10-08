@@ -46,6 +46,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKUIDele
         win.title = "OpenBoss"
         win.minSize = NSSize(width: 720, height: 480)
         win.appearance = NSAppearance(named: .darkAqua)
+        // 纯黑边框：背景、标题栏都与控制台主题色一致（#0a0202），加载瞬间
+        // 不闪灰/白。标题栏透明后正文从底下透出，整个窗口一块深色。
+        let theme = NSColor(calibratedRed: 10/255.0, green: 2/255.0, blue: 2/255.0, alpha: 1)
+        win.backgroundColor = theme
+        win.titlebarAppearsTransparent = true
         win.contentView = wv
         win.isReleasedWhenClosed = false
         win.center()
