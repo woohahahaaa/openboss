@@ -3,6 +3,7 @@ package topology
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -346,5 +347,65 @@ func 恢复运行(会话ID string, 字段名 string, 新值 string) map[string]a
 	}
 	if p := byName["新值"]; p.Role != "config" || p.DefaultText != "working" {
 		t.Fatalf("新值 = %+v", byName["新值"])
+	}
+}
+
+// TestScanFallsBackToEmbeddedSources 断言安装版场景（cwd 没有仓库、没有
+// scanRoot，或 scanRoot 指向的目录没有 center/internal/nodelogic）不再报
+// 「no project root」：自动扫描回落到二进制内嵌的 nodelogic 源码，节点键
+// 与真实源码扫描一致（center/internal/nodelogic/<file>.go#Func）。
+func TestScanFallsBackToEmbeddedSources(t *testing.T) {
+	t.Chdir(t.TempDir()) // 临时目录之上没有 go.mod
+	res, err := Scan("", "")
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if res.NodeCount == 0 {
+		t.Fatal("embedded fallback returned no nodes")
+	}
+	for _, n := range res.Nodes {
+		if !strings.HasPrefix(n.FilePath, "center/internal/nodelogic/") {
+			t.Fatalf("embedded node %s has non-live path %q", n.ID, n.FilePath)
+		}
+	}
+
+	// scanRoot 指向一个没有 nodelogic 的仓库：同样回落到内嵌源码。
+	root := t.TempDir()
+	write(t, root, "go.mod", "module repo\n")
+	res2, err := Scan("", root)
+	if err != nil {
+		t.Fatalf("Scan(fallback root without nodelogic): %v", err)
+	}
+	if res2.NodeCount == 0 {
+		t.Fatal("embedded fallback after unusable scanRoot returned no nodes")
+	}
+}
+
+// TestScanEmbeddedMatchesLiveSources 断言内嵌源码与磁盘源码扫描出的节点
+// 完全一致：两边解析同一套文件，任何偏差都会让安装版画布与开发版画布出现
+// 节点 ID 覆盖差异——这里用 DeepEqual 钉住（路径统一后逐节点比较）。
+func TestScanEmbeddedMatchesLiveSources(t *testing.T) {
+	live, err := Scan(filepath.Join("..", "nodelogic"), "")
+	if err != nil {
+		t.Fatalf("live Scan: %v", err)
+	}
+	if live.NodeCount == 0 {
+		t.Fatal("live scan returned no nodes")
+	}
+	embedded := finishScan(scanEmbedded())
+	if embedded.NodeCount != live.NodeCount {
+		t.Fatalf("node count mismatch: live=%d embedded=%d", live.NodeCount, embedded.NodeCount)
+	}
+	normalize := func(n Node) Node {
+		n.FilePath = strings.TrimPrefix(n.FilePath, embeddedNodeLogicDir+"/")
+		n.ID = strings.TrimPrefix(n.ID, embeddedNodeLogicDir+"/")
+		return n
+	}
+	for i := range live.Nodes {
+		got := normalize(embedded.Nodes[i])
+		want := normalize(live.Nodes[i])
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("node %d mismatch:\n live     = %+v\n embedded = %+v", i, want, got)
+		}
 	}
 }

@@ -82,7 +82,7 @@ export function AgentMdStatusModal({ agent, agentMd, remote, onClose }: AgentMdS
     };
 
     return (
-        <ModalOverlay title={`${agent} 的 Agent.md 接管情况`} onClose={onClose} size="small">
+        <ModalOverlay title={`${agent} 的 Agent.md 监控情况`} onClose={onClose} size="small">
             <div className="wg-ig">
                 <table className="wg-ig-table">
                     <thead>

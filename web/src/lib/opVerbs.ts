@@ -7,5 +7,5 @@ export const OP_VERBS: Record<string, string> = {
     append: '追加配置',
     blockReplace: '写入指纹块',
     blockRemove: '移除指纹块',
-    fetchAgentMd: 'Agent.md接管',
+    fetchAgentMd: 'Agent.md监控',
 };

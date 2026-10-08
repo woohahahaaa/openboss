@@ -175,7 +175,7 @@ export function AgentSidebar({
                                                                                  className={`wg-proc-md ${tone}`}
                                                                                 role="button"
                                                                                 tabIndex={0}
-                                                                                aria-label={`查看 ${agent.name} 的 Agent.md 接管情况`}
+                                                                                aria-label={`查看 ${agent.name} 的 Agent.md 监控情况`}
                                                                                 title="Agent.md 全局提示状态，点击查看详情"
                                                                                 onClick={(e) => {
                                                                                     e.stopPropagation();

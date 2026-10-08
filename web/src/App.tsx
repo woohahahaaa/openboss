@@ -280,7 +280,7 @@ const handleSelectAgent = (info: AgentInfo) => {
             return (
                 <div className="wg-firstrun">
                     <div className="wg-empty">
-                        暂无 Agent，请先接管电脑上的{' '}
+                        还没有监控任何{' '}
                         <a
                             className="wg-empty-link"
                             role="button"
@@ -418,7 +418,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                                 type="button"
                                 className="wg-eye-count"
                                 onClick={() => setEyePanelOpen(true)}
-                                title="查看当前 EYE 与它们接管的 session"
+                                title="查看当前 EYE 与它们监控的 session"
                             >
                                 eye {activeAgent?.eyeSessions.filter((item) => item.sessionIDs.length > 0).length ?? 0}/{activeAgent?.eyeSessions.length ?? 0}
                             </button>
@@ -546,7 +546,7 @@ function EyeSessionsModal({
                                         ))}
                                     </>
                                 ) : (
-                                    <span>当前未接管 session</span>
+                                    <span>当前未监控 session</span>
                                 )}
                             </div>
                             </div>

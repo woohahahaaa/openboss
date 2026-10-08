@@ -4,6 +4,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { FunctionFlow } from '@/components/node/flow-canvas';
 import { useNotifications, type NotificationHistoryItem } from '@/lib/notifications';
 import type { ScanResult } from '@/lib/topologyTypes';
+import { cn } from '@/lib/utils';
 
 /**
  * 逻辑拓扑（节点系统）。
@@ -99,11 +100,17 @@ export function LogicTopologyPage() {
                     <AlertDescription>{error}</AlertDescription>
                 </Alert>
             )}
-            {/* 节点引擎错误横幅（系统通知，双显示之一；与右下角 toast 同源）。 */}
+            {/* 系统通知横幅（双显示之一；与右下角 toast 同源）：按 kind 上色——
+                error 红、success 绿，别把成功提示也当错误渲染。 */}
             {active && (
                 <div
                     role="alert"
-                    className="border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive"
+                    className={cn(
+                        'border-b px-4 py-1.5 text-xs',
+                        active.kind === 'error'
+                            ? 'border-destructive/30 bg-destructive/10 text-destructive'
+                            : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600',
+                    )}
                 >
                     {active.text}
                 </div>
@@ -120,7 +127,12 @@ export function LogicTopologyPage() {
                             <div
                                 key={t.id}
                                 role="alert"
-                                className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive shadow-md"
+                                className={cn(
+                                    'rounded-lg border px-3 py-2 text-xs shadow-md',
+                                    t.kind === 'error'
+                                        ? 'border-destructive/40 bg-destructive/10 text-destructive'
+                                        : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600',
+                                )}
                             >
                                 <span className="mr-1 font-mono">{t.time}</span>
                                 {t.text}

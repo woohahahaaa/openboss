@@ -217,7 +217,10 @@ func (g *nodeEngineGateway) engine() (*base.Engine, error) {
 	defer g.mu.Unlock()
 	if gen := g.store.Generation(); gen != g.gen || g.eng == nil {
 		g.eng = nil
-		flow := g.store.Flow()
+		// EffectiveFlow: live canvas →「设为默认拓扑」→ 出厂内嵌画布。全新安装
+		// （store 为空、用户还没打开过拓扑页）也必须从第一笔活动起就跑画布——
+		// Session Sheet 的行由画布节点创建，没有 flow 就没有活动表。
+		flow := g.store.EffectiveFlow()
 		if len(flow) > 0 {
 			eng, err := base.NewEngine(flow, nodelogic.NodeRunner)
 			if err != nil {

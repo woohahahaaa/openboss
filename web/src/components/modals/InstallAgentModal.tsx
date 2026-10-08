@@ -180,7 +180,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
 
     if (!catalog) {
         return (
-            <ModalOverlay title="选择要接管的Agent" onClose={onClose} size="medium">
+            <ModalOverlay title="选择要监控的 Agent" onClose={onClose} size="medium">
                 <div className="wg-agp-loading">扫描 EYE 目录…</div>
             </ModalOverlay>
         );
@@ -199,10 +199,10 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
         <ModalOverlay
             title={
                 stepAgent
-                    ? `接管 ${agentDisplayName(stepAgent)}`
+                    ? `安装 ${agentDisplayName(stepAgent)} 插件`
                     : uninstallAgent
                       ? `卸载 ${agentDisplayName(uninstallAgent)}`
-                      : '选择要接管的 Agent'
+                      : '选择要监控的 Agent'
             }
             onClose={handleClose}
             onBack={stepAgent ? closeSteps : uninstallAgent ? closeUninstall : undefined}
@@ -333,7 +333,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                                     disabled={busy === entry.agent}
                                     onClick={() => void openSteps(entry.agent)}
                                 >
-接管 Agent
+                                    安装插件
                                 </Button>
                                 <Button
                                     size="sm"
@@ -384,7 +384,7 @@ function UninstallAgentSteps({ agent }: { agent: string }) {
     }, [agent]);
 
     const runUninstall = async () => {
-        if (!window.confirm(`确定要卸载 ${agent} 的接管插件吗？此操作将删除已安装的文件并恢复配置。`)) {
+        if (!window.confirm(`确定要卸载 ${agent} 的监控插件吗？此操作将删除已安装的文件并恢复配置。`)) {
             return;
         }
         // 重新卸载开始后隐藏上一次的成功提示。

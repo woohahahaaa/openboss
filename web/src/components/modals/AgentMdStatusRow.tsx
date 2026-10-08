@@ -50,7 +50,7 @@ export function AgentMdStatusRow({ agent, agentMd, remote, path }: AgentMdStatus
 
     return (
         <div className="wg-agp-md-row">
-            <span className="wg-agp-md-label">Agent MD 接管</span>
+            <span className="wg-agp-md-label">Agent MD 监控</span>
             {remote || !localStatus ? (
                 <>
                     <span className="wg-agp-md-status unknown">未知</span>

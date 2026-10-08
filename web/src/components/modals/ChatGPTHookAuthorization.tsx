@@ -24,7 +24,7 @@ class HookBlockBoundary extends Component<{ children: ReactNode }, { failed: boo
             return (
                 <div className="wg-chatgpt-hooks">
                     <div className="wg-chatgpt-hooks-title"><AlertTriangleIcon className="size-4" />Hook 信息渲染失败</div>
-                    <p>无法显示 Hook 授权详情。请尝试重新打开接管窗口；若持续出现请升级应用。</p>
+                    <p>无法显示 Hook 授权详情。请尝试重新打开安装窗口；若持续出现请升级应用。</p>
                 </div>
             );
         }

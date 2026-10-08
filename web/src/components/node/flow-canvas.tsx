@@ -370,10 +370,16 @@ const edgeSeq = useRef(0);
         });
         fetch(DEFAULT_FLOW_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: data })
             .then((r) => {
-                if (!r.ok) throw new Error(String(r.status));
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
                 pushNotification({ text: '已设为默认拓扑', kind: 'success' });
             })
-            .catch(() => pushNotification({ text: '设为默认拓扑失败：无法连接 Center 后端', kind: 'error' }));
+            .catch((err: unknown) => {
+                const msg = err instanceof Error ? err.message : '';
+                const detail = msg.startsWith('HTTP ')
+                    ? `后端返回 ${msg.slice(5)}（后端版本过旧或未重启）`
+                    : '无法连接 Center 后端';
+                pushNotification({ text: `设为默认拓扑失败：${detail}`, kind: 'error' });
+            });
     };
 
     // 保存前用最新扫描定义刷新每个节点的元数据（description/params/outs）：

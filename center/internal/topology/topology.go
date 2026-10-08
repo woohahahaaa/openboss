@@ -15,11 +15,14 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/woohahahaaa/wogo/center/internal/nodelogic"
 )
 
 // Param is one function parameter. The node card decides how to show it:
@@ -81,28 +84,36 @@ type Result struct {
 // single dedicated folder (<root>/center/internal/nodelogic) is scanned —
 // the folder where Center ↔ activity sheet ↔ bridge logic is meant to live.
 // Nothing outside that folder is auto-scanned.
+//
+// Installed builds have no checkout on disk (GUI launch, no scanRoot, or a
+// root without center/internal/nodelogic): auto mode then falls back to the
+// sources embedded in the binary (nodelogic.Sources), so the node palette
+// works out of the box. Explicit ?dir= requests keep the old semantics —
+// scan exactly that directory, error when it is not a directory.
 func Scan(dir, fallbackRoot string) (*Result, error) {
+	if dir == "" {
+		// Auto mode: only the node-logic directory, never the whole repo.
+		if resolved, err := ResolveRoot("", fallbackRoot); err == nil {
+			if nd := filepath.Join(resolved, "center", "internal", "nodelogic"); isDir(nd) {
+				res := &Result{Dir: resolved, RootName: filepath.Base(resolved)}
+				collectDir(res, nd, resolved, map[string]bool{})
+				return finishScan(res), nil
+			}
+		}
+		return finishScan(scanEmbedded()), nil
+	}
 	resolved, err := ResolveRoot(dir, fallbackRoot)
 	if err != nil {
 		return nil, err
 	}
 	res := &Result{Dir: resolved, RootName: filepath.Base(resolved)}
-	var targets []string
-	if dir == "" {
-		// Auto mode: only the node-logic directory, never the whole repo.
-		if nd := filepath.Join(resolved, "center", "internal", "nodelogic"); isDir(nd) {
-			targets = []string{nd}
-		}
-		if len(targets) == 0 {
-			return res, nil
-		}
-	} else {
-		targets = []string{resolved}
-	}
-	seen := map[string]bool{}
-	for _, sub := range targets {
-		collectDir(res, sub, resolved, seen)
-	}
+	collectDir(res, resolved, resolved, map[string]bool{})
+	return finishScan(res), nil
+}
+
+// finishScan sorts the scanned nodes and fills the derived counts (shared by
+// the live, explicit-dir and embedded paths).
+func finishScan(res *Result) *Result {
 	sort.Slice(res.Nodes, func(i, j int) bool {
 		a, b := res.Nodes[i], res.Nodes[j]
 		if a.FilePath != b.FilePath {
@@ -111,7 +122,49 @@ func Scan(dir, fallbackRoot string) (*Result, error) {
 		return a.Name < b.Name
 	})
 	res.NodeCount = len(res.Nodes)
-	return res, nil
+	return res
+}
+
+// embeddedNodeLogicDir is the checkout-relative path of the embedded sources:
+// file keys must stay identical to a live scan so node IDs from saved
+// canvases keep resolving.
+const embeddedNodeLogicDir = "center/internal/nodelogic"
+
+// scanEmbedded builds the node palette from the nodelogic sources compiled
+// into the binary. Only Go sources live there; the same name rules as the
+// live walk apply (hidden files, _test.go and skipped dirs are ignored).
+func scanEmbedded() *Result {
+	res := &Result{RootName: "内置 nodelogic"}
+	_ = fs.WalkDir(nodelogic.Sources, ".", func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if path != "." && skippedDirs[d.Name()] {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		if strings.HasPrefix(name, "_") || strings.HasPrefix(name, ".") {
+			return nil
+		}
+		if strings.HasSuffix(name, "_test.go") {
+			return nil
+		}
+		raw, err := fs.ReadFile(nodelogic.Sources, path)
+		if err != nil || len(raw) > maxFileBytes {
+			return nil
+		}
+		key := embeddedNodeLogicDir + "/" + path
+		res.FileCount++
+		for _, n := range parseGoSource(key, raw) {
+			n.FilePath = key
+			res.Nodes = append(res.Nodes, n)
+		}
+		return nil
+	})
+	return res
 }
 
 func isDir(p string) bool {
@@ -298,8 +351,13 @@ func parseGoFile(repoFile, path string) []Node {
 	if err != nil {
 		return nil
 	}
+	return parseGoSource(repoFile, raw)
+}
+
+// parseGoSource parses one Go source (from disk or embedded) into nodes.
+func parseGoSource(repoFile string, raw []byte) []Node {
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, path, raw, parser.ParseComments)
+	f, err := parser.ParseFile(fset, repoFile, raw, parser.ParseComments)
 	if err != nil {
 		return nil
 	}
@@ -562,6 +620,11 @@ func parseTsFile(repoFile, path string) []Node {
 	if err != nil {
 		return nil
 	}
+	return parseTsSource(repoFile, raw)
+}
+
+// parseTsSource parses one TypeScript source (from disk or embedded) into nodes.
+func parseTsSource(repoFile string, raw []byte) []Node {
 	lines := strings.Split(string(raw), "\n")
 	var nodes []Node
 	for i, line := range lines {
