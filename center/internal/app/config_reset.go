@@ -1,10 +1,15 @@
 // Config-reset endpoint: POST /api/config/reset restores a subset of the
-// on-disk configuration to the documented defaults and answers {"ok":true}.
-// The scope selects what is reset — "fields" (all numeric settings), "prompt"
-// (the reminder template) or "all" — backing the "恢复默认" buttons in the
-// settings UI. The endpoint only rewrites the config file; no other state of
-// the running process is touched and the /api/config GET/POST behavior is
-// unchanged.
+// configuration to the documented defaults and answers {"ok":true}. The scope
+// selects what is reset — "fields" (all numeric settings), "prompt" / the
+// other prompt scopes, or "all" — backing the "恢复默认" buttons in the
+// settings UI.
+//
+// Prompt scopes restore the RELEASE default: they delete the optional
+// ~/.openboss/auto-prompt/*.md override so the embedded (compiled-in) body
+// takes over, and save the embedded body on the config so nothing pins the
+// stale copy. The endpoint only rewrites the config file and removes those
+// override files; no other state of the running process is touched and the
+// /api/config GET/POST behavior is unchanged.
 package app
 
 import (
@@ -65,19 +70,20 @@ func registerConfigResetHandler(ws *wsserver.Server, path string, onReset func(c
 // resetConfigTo rewrites the config file at path according to scope and
 // returns the resulting effective Config:
 //
-//	"" or "all":  the whole file becomes config.Defaults(); returns Defaults()
-//	"fields":     every numeric field returns to its default; ReminderText
-//	              keeps its current value; returns the reloaded Config
-//	"prompt":     ReminderText returns to config.Defaults().ReminderText;
-//	              numeric fields keep their current values; returns the
-//	              reloaded Config
+//	"" or "all":  the whole file becomes config.Defaults() with every prompt
+//	              override removed; returns the reloaded Config
+//	"fields":     every numeric field returns to its default; the prompt
+//	              bodies keep their current values; returns the reloaded Config
+//	"prompt":     ReminderText returns to the embedded release default (the
+//	              auto-prompt override file is deleted); numeric fields keep
+//	              their current values; returns the reloaded Config
 //	"progress":   same idea for ProgressReportText
 //	"agentmd":    same idea for AgentMdText
+//	"toolguide":  same idea for ToolGuideText
 //	other:        errUnknownScope
 //
-// The defaults come from config.Defaults() — an explicit reset to the
-// documented defaults. An empty path resolves to the default config
-// location, matching config.Save.
+// An empty path resolves to the default config location, matching
+// config.Save.
 func resetConfigTo(scope, path string) (config.Config, error) {
 	load := func() (config.Config, error) {
 		if path == "" {
@@ -91,19 +97,69 @@ func resetConfigTo(scope, path string) (config.Config, error) {
 		}
 		return config.SaveTo(path, c)
 	}
-	// defaults returns the documented defaults: the three prompt bodies come
-	// from {stateDir}/auto-prompt/ (or the embedded Markdown on disk-miss).
 	// stateDir is the dir holding config.json — same dir in production
-	// (statepath.DirName) and in tests (a temp dir).
+	// (statepath.DirName) and in tests (a temp dir). It is where the optional
+	// auto-prompt overrides live.
+	stateDir := func() (string, error) {
+		return stateDirFromConfigPath(path)
+	}
+	// removePrompt drops the on-disk auto-prompt override for one Config
+	// field so the embedded (release) default takes over again. This is what
+	// makes "恢复默认" restore the shipped body instead of whatever stale
+	// copy an old install seeded.
+	removePrompt := func(field string) error {
+		dir, stateErr := stateDir()
+		if stateErr != nil {
+			return stateErr
+		}
+		return config.RemoveAutoPrompt(dir, field)
+	}
+	// defaults returns the documented defaults. The prompt bodies come from
+	// the embedded Markdown unless an auto-prompt override exists on disk —
+	// callers that want the release bodies drop the override first.
 	defaults := func() (config.Config, error) {
-		stateDir, stateErr := stateDirFromConfigPath(path)
+		dir, stateErr := stateDir()
 		if stateErr != nil {
 			return config.Config{}, stateErr
 		}
-		return config.DefaultsFrom(stateDir)
+		return config.DefaultsFrom(dir)
+	}
+	// restorePrompt is the shared body of the four prompt scopes: delete the
+	// on-disk override, then pin the embedded body on the in-memory config.
+	// save() omits a field that equals the default, so config.json does not
+	// keep a stale override around.
+	restorePrompt := func(field, embedded string) (config.Config, error) {
+		if err := removePrompt(field); err != nil {
+			return config.Config{}, err
+		}
+		cfg, err := load()
+		if err != nil {
+			return config.Config{}, err
+		}
+		switch field {
+		case "ReminderText":
+			cfg.ReminderText = embedded
+		case "ProgressReportText":
+			cfg.ProgressReportText = embedded
+		case "AgentMdText":
+			cfg.AgentMdText = embedded
+		case "ToolGuideText":
+			cfg.ToolGuideText = embedded
+		}
+		if err := save(cfg); err != nil {
+			return config.Config{}, err
+		}
+		return cfg, nil
 	}
 	switch scope {
 	case "", "all":
+		// Every prompt body returns to the embedded default: drop the
+		// on-disk overrides first, then write the (now embedded) defaults.
+		for _, field := range []string{"ReminderText", "ProgressReportText", "AgentMdText", "ToolGuideText"} {
+			if err := removePrompt(field); err != nil {
+				return config.Config{}, err
+			}
+		}
 		d, err := defaults()
 		if err != nil {
 			return config.Config{}, err
@@ -129,61 +185,13 @@ func resetConfigTo(scope, path string) (config.Config, error) {
 		}
 		return cfg, nil
 	case "prompt":
-		cfg, err := load()
-		if err != nil {
-			return config.Config{}, err
-		}
-		d, err := defaults()
-		if err != nil {
-			return config.Config{}, err
-		}
-		cfg.ReminderText = d.ReminderText
-		if err := save(cfg); err != nil {
-			return config.Config{}, err
-		}
-		return cfg, nil
+		return restorePrompt("ReminderText", config.EmbeddedReminderText())
 	case "progress":
-		cfg, err := load()
-		if err != nil {
-			return config.Config{}, err
-		}
-		d, err := defaults()
-		if err != nil {
-			return config.Config{}, err
-		}
-		cfg.ProgressReportText = d.ProgressReportText
-		if err := save(cfg); err != nil {
-			return config.Config{}, err
-		}
-		return cfg, nil
+		return restorePrompt("ProgressReportText", config.EmbeddedProgressReportText())
 	case "agentmd":
-		cfg, err := load()
-		if err != nil {
-			return config.Config{}, err
-		}
-		d, err := defaults()
-		if err != nil {
-			return config.Config{}, err
-		}
-		cfg.AgentMdText = d.AgentMdText
-		if err := save(cfg); err != nil {
-			return config.Config{}, err
-		}
-		return cfg, nil
+		return restorePrompt("AgentMdText", config.EmbeddedAgentMdText())
 	case "toolguide":
-		cfg, err := load()
-		if err != nil {
-			return config.Config{}, err
-		}
-		d, err := defaults()
-		if err != nil {
-			return config.Config{}, err
-		}
-		cfg.ToolGuideText = d.ToolGuideText
-		if err := save(cfg); err != nil {
-			return config.Config{}, err
-		}
-		return cfg, nil
+		return restorePrompt("ToolGuideText", config.EmbeddedToolGuideText())
 	default:
 		return config.Config{}, fmt.Errorf("%w %q", errUnknownScope, scope)
 	}

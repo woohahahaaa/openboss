@@ -1,13 +1,15 @@
 // Package config — auto-prompt storage.
 //
-// The three prompts Center injects into quiet sessions and into each agent's
-// AGENTS.md (ReminderText, ProgressReportText, AgentMdText) ship as Markdown
-// files under auto-prompt/ and are compiled into the binary via go:embed. On
-// startup Center copies them to ~/.openboss/auto-prompt/ so the user can edit
-// them in place without rebuilding; Defaults() then reads from disk, falling
-// back to the embedded copy if a file is missing or unreadable. The on-disk
-// file is the source of truth at runtime — edits there show up on the next
-// restart, no recompile needed.
+// The prompts Center injects (ReminderText, ProgressReportText, AgentMdText,
+// ToolGuideText) ship as Markdown files under auto-prompt/ and are compiled
+// into the binary via go:embed. The embedded copies ARE the defaults.
+//
+// ~/.openboss/auto-prompt/*.md exists only as an optional user override: a
+// file that is present and non-empty wins over the embedded default, so hand
+// edits show up on the next restart without a rebuild. Center never seeds the
+// files — an install without overrides reads the embedded defaults directly,
+// which is what lets unmodified installs follow new defaults across upgrades
+// (and "restore defaults" simply deletes the override).
 package config
 
 import (
@@ -67,10 +69,14 @@ func StateDir() (string, error) {
 	return filepath.Join(home, ".openboss"), nil
 }
 
-// EnsureAutoPromptOnDisk writes any missing auto-prompt files under stateDir,
-// copying the embedded Markdown when the on-disk file is absent. Existing
-// files are never overwritten — the user's edits win. Returns the directory
-// path used so callers can log it.
+// EnsureAutoPromptOnDisk makes sure the auto-prompt directory exists and
+// drops redundant on-disk overrides: a file whose body still equals the
+// embedded default (or is empty) is not a user customization, so it is
+// removed and the embedded copy takes over again — that is what lets
+// unmodified installs follow new defaults after an upgrade. Files whose body
+// differs from the embedded default are user edits and are never touched.
+// Files are never created here. Returns the directory path so callers can
+// log it.
 func EnsureAutoPromptOnDisk(stateDir string) (string, error) {
 	dir := autoPromptDir(stateDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -82,16 +88,36 @@ func EnsureAutoPromptOnDisk(stateDir string) (string, error) {
 			return "", fmt.Errorf("auto-prompt: missing filename mapping for %q", field)
 		}
 		path := filepath.Join(dir, name)
-		if _, err := os.Stat(path); err == nil {
+		raw, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
 			continue
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("auto-prompt: stat %q: %w", path, err)
 		}
-		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-			return "", fmt.Errorf("auto-prompt: seed %q: %w", path, err)
+		if err != nil {
+			return "", fmt.Errorf("auto-prompt: read %q: %w", path, err)
+		}
+		if len(raw) > 0 && string(raw) != body {
+			continue // user edit — keep it
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("auto-prompt: remove redundant %q: %w", path, err)
 		}
 	}
 	return dir, nil
+}
+
+// RemoveAutoPrompt deletes the on-disk override for one prompt body (Config
+// field name), so the embedded default applies again. A missing file is not
+// an error — the caller asked for the default, and there is nothing to undo.
+func RemoveAutoPrompt(stateDir, field string) error {
+	name, ok := autoPromptName[field]
+	if !ok {
+		return fmt.Errorf("auto-prompt: unknown field %q", field)
+	}
+	err := os.Remove(filepath.Join(autoPromptDir(stateDir), name))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("auto-prompt: remove %q: %w", name, err)
+	}
+	return nil
 }
 
 // EmbeddedReminderText returns the reminder body as compiled into the

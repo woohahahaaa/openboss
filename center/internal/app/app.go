@@ -249,9 +249,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		return fmt.Errorf("migrate state: %w", err)
 	}
 	stateDir := filepath.Join(home, ".openboss")
-	// 1. Seed {stateDir}/auto-prompt/ from the embedded Markdown so the
-	// user has editable defaults on disk before any config load. Existing
-	// files (user edits) are preserved; only missing files are written.
+	// 1. Make sure {stateDir}/auto-prompt/ exists and drop redundant copies
+	// of the embedded defaults. The embedded Markdown is the default; an
+	// on-disk file is an optional user override that wins while it differs
+	// from the embedded body (files are never seeded here — that is what
+	// lets unmodified installs follow new defaults after an upgrade).
 	if dir, seedErr := config.EnsureAutoPromptOnDisk(stateDir); seedErr != nil {
 		return fmt.Errorf("seed auto-prompt: %w", seedErr)
 	} else {

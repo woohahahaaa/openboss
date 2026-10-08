@@ -235,6 +235,110 @@ func TestConfigReset_progressRestoresProgressKeepsReminder(t *testing.T) {
 	}
 }
 
+// TestConfigReset_promptRestoresReleaseDefault 断言「恢复默认」恢复的是
+// release 内置文案：磁盘上那份旧 override 被删除、config.json 不留覆盖、
+// 数字字段保持自定义值。老安装机点一次即可对齐新默认。
+func TestConfigReset_promptRestoresReleaseDefault(t *testing.T) {
+	home := t.TempDir()
+	// config.Defaults() resolves the state dir from HOME, so point it at the
+	// temp home — otherwise LoadFrom would read the developer's real
+	// ~/.openboss and the stale override would never be seen.
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	pdir := filepath.Join(home, ".openboss", "auto-prompt")
+	if err := os.MkdirAll(pdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".openboss", "config.json")
+	override := filepath.Join(pdir, "reminder.md")
+	if err := os.WriteFile(override, []byte("stale default reminder"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.SaveTo(path, config.Config{QuietDefaultMin: 1}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := config.LoadFrom(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.ReminderText != "stale default reminder" {
+		t.Fatalf("precondition: ReminderText = %q, want the stale override", before.ReminderText)
+	}
+	srv := resetTestServer(t, path)
+
+	res := postReset(t, srv, `{"scope":"prompt"}`)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", res.StatusCode)
+	}
+	if ok, _ := decodeResetResponse(t, res); !ok {
+		t.Fatal("response ok must be true")
+	}
+	if _, err := os.Stat(override); !os.IsNotExist(err) {
+		t.Fatalf("stale override must be removed, stat err = %v", err)
+	}
+	got, err := config.LoadFrom(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ReminderText != config.EmbeddedReminderText() {
+		t.Fatalf("ReminderText = %q, want the embedded release default", got.ReminderText)
+	}
+	if got.QuietDefaultMin != 1 {
+		t.Fatalf("QuietDefaultMin = %d, want the custom value kept", got.QuietDefaultMin)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "reminderText") {
+		t.Fatalf("config.json must not pin reminderText after reset: %s", raw)
+	}
+}
+
+// TestConfigReset_allDropsAllPromptOverrides 断言 all 会把四个 auto-prompt
+// override 全部清掉，四个文案都回到 release 内置版本。
+func TestConfigReset_allDropsAllPromptOverrides(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	pdir := filepath.Join(home, ".openboss", "auto-prompt")
+	if err := os.MkdirAll(pdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".openboss", "config.json")
+	for _, name := range []string{"reminder.md", "progress.md", "agentmd.md", "toolguide.md"} {
+		if err := os.WriteFile(filepath.Join(pdir, name), []byte("stale "+name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := config.SaveTo(path, config.Config{QuietDefaultMin: 1}); err != nil {
+		t.Fatal(err)
+	}
+	srv := resetTestServer(t, path)
+
+	res := postReset(t, srv, `{"scope":"all"}`)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", res.StatusCode)
+	}
+	entries, err := os.ReadDir(pdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("all prompt overrides must be removed, got %v", entries)
+	}
+	got, err := config.LoadFrom(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ReminderText != config.EmbeddedReminderText() ||
+		got.ProgressReportText != config.EmbeddedProgressReportText() ||
+		got.AgentMdText != config.EmbeddedAgentMdText() ||
+		got.ToolGuideText != config.EmbeddedToolGuideText() {
+		t.Fatal("all scopes must restore the embedded prompt bodies")
+	}
+}
+
 func TestConfigReset_unknownScopeRejected(t *testing.T) {
 	path := resetTestPath(t)
 	if err := config.SaveTo(path, customConfig()); err != nil {

@@ -2,9 +2,9 @@
 // stored at ~/.openboss/config.json. Missing or zero-valued fields are filled with
 // the documented defaults and written back to disk so the file always shows the
 // effective configuration. Numeric defaults live as constants in this file;
-// the three prompt bodies ship as Markdown under auto-prompt/ (see
-// auto_prompt.go) so the user can edit them in place at
-// ~/.openboss/auto-prompt/*.md.
+// the prompt bodies ship as Markdown compiled into the binary (see
+// auto_prompt.go) — the embedded copies are the defaults, and the optional
+// ~/.openboss/auto-prompt/*.md overrides win only when present.
 package config
 
 import (
@@ -158,9 +158,9 @@ type Overrides struct {
 }
 
 // Defaults returns a Config populated with every documented default. The
-// prompt bodies (ReminderText, ProgressReportText, AgentMdText) are loaded
-// from the state directory's auto-prompt/ folder and fall back to the
-// embedded Markdown if any file is missing — see auto_prompt.go.
+// prompt bodies (ReminderText, ProgressReportText, AgentMdText, ToolGuideText)
+// come from the embedded Markdown, overridden by a state-directory
+// auto-prompt/ file only when one exists — see auto_prompt.go.
 func Defaults() (Config, error) {
 	stateDir, err := StateDir()
 	if err != nil {
