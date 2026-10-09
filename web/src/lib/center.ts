@@ -318,10 +318,11 @@ export function findProcess(
 }
 
 /**
- * The session tree to display for the selected process. Prefers a per-agent
- * snapshot when the agents map provides one; otherwise falls back to the
- * shared snapshot. The agent disambiguates processes that share a parent PID
- * across different agent software.
+ * The session tree to display for the selected process (or an agent-level
+ * view when no process resolves). Prefers a per-agent snapshot when the
+ * agents map provides one; otherwise falls back to the shared snapshot. The
+ * agent disambiguates processes that share a parent PID across different
+ * agent software.
  */
 export function snapshotForState(
     state: CenterState | null,
@@ -332,8 +333,11 @@ export function snapshotForState(
     if (!state) return [];
     if (state.agents && Object.keys(state.agents).length > 0) {
         const proc = findProcess(state, agent, location, selectedPID ?? -1);
-        if (proc) {
-            return state.agents[proc.agent]?.snapshot ?? [];
+        // An agent-level view (no process — the sidebar shows 无进程) has no
+        // proc to resolve, but the agent entry still owns a snapshot.
+        const key = proc?.agent ?? agent;
+        if (key && state.agents[key]) {
+            return state.agents[key].snapshot ?? [];
         }
     }
     return state.snapshot ?? [];
@@ -375,7 +379,7 @@ function readPersistedView(): PersistedView | null {
         const raw = localStorage.getItem(VIEW_KEY);
         if (!raw) return null;
         const v = JSON.parse(raw) as PersistedView;
-        if (typeof v.agent === 'string' && v.agent && typeof v.hostID === 'string' && typeof v.groupID === 'string' && (v.groupingMode === 'by_process' || v.groupingMode === 'by_host') && Number.isFinite(v.pid) && (v.pid > 0 || v.groupingMode === 'by_host')) {
+        if (typeof v.agent === 'string' && v.agent && typeof v.hostID === 'string' && typeof v.groupID === 'string' && (v.groupingMode === 'by_process' || v.groupingMode === 'by_host') && Number.isFinite(v.pid) && (v.pid > 0 || v.groupingMode === 'by_host' || (v.pid === 0 && v.groupID === ''))) {
             return v;
         }
         return null;
@@ -395,6 +399,19 @@ export function persistSelectedView(process: ProcessSummary) {
     }));
 }
 
+/** Persists an agent-level view for an agent with no process (the sidebar
+ *  shows 无进程): the right pane still switches to that agent's sessions
+ *  and title. */
+export function persistSelectedAgent(agent: string) {
+    localStorage.setItem(VIEW_KEY, JSON.stringify({
+        agent,
+        hostID: '',
+        groupID: '',
+        groupingMode: 'by_process',
+        pid: 0,
+    }));
+}
+
 /**
  * The view selection: the last user-confirmed process when it still exists in
  * state, otherwise the first agent entry with a nonzero selectedPID. Returns
@@ -404,8 +421,13 @@ function serverSelection(state: CenterState | null): Selection | null {
     if (!state) return null;
     if (state.agents && Object.keys(state.agents).length > 0) {
         const view = readPersistedView();
-        if (view && findProcess(state, view.agent, view.groupID, view.pid)) {
-            return view;
+        if (view) {
+            if (view.pid === 0 && view.groupID === '') {
+                // Agent-level view (无进程): valid while the agent entry exists.
+                if (state.agents[view.agent]) return view;
+            } else if (findProcess(state, view.agent, view.groupID, view.pid)) {
+                return view;
+            }
         }
         for (const a of Object.values(state.agents)) {
             const selectedGroup = a.groups?.find((group) => (group.selectedPID ?? 0) > 0 || group.groupingMode === 'by_host');

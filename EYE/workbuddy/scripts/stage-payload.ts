@@ -15,7 +15,12 @@ const payload = join(packageRoot, "payload");
 const plugin = join(packageRoot, "plugin");
 const extension = join(packageRoot, "extension");
 
-const STATIC_FILES = [".codebuddy-plugin", ".mcp.json", "hooks"] as const;
+// marketplace.json is not a plugin file: it is the marketplace descriptor the
+// installer copies up to the openboss-local marketplace root (.codebuddy-plugin/
+// marketplace.json). Recent WorkBuddy builds resolve marketplace plugins ONLY
+// from that manifest, so without it the enabled openboss-EYE plugin is never
+// discovered ("plugin not found in marketplace").
+const STATIC_FILES = [".codebuddy-plugin", ".mcp.json", "hooks", "marketplace.json"] as const;
 
 mkdirSync(join(plugin, "bin"), { recursive: true });
 for (const rel of STATIC_FILES) {

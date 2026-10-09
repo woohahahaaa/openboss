@@ -3519,3 +3519,35 @@
     pointer-events: none !important;
     cursor: default !important;
 }
+
+/* 逻辑拓扑：搜索跳转命中「字段」高亮——约 5 秒后淡出。
+   .search-flash 用于具体字段/区块；.search-flash-card 用于命中字段在卡片上
+   没有独立渲染位置时的整卡兜底（都靠动画 forwards 收尾，状态随后被清掉）。 */
+@keyframes search-flash-fade {
+    0%,
+    80% {
+        background-color: color-mix(in oklab, var(--primary) 22%, transparent);
+        box-shadow: 0 0 0 1px color-mix(in oklab, var(--primary) 45%, transparent);
+    }
+    100% {
+        background-color: transparent;
+        box-shadow: 0 0 0 1px transparent;
+    }
+}
+.search-flash {
+    border-radius: 4px;
+    animation: search-flash-fade 6s linear both;
+}
+
+@keyframes search-flash-card-fade {
+    0%,
+    80% {
+        box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 55%, transparent);
+    }
+    100% {
+        box-shadow: 0 0 0 3px transparent;
+    }
+}
+.search-flash-card {
+    animation: search-flash-card-fade 6s linear both;
+}

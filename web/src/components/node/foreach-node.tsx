@@ -18,6 +18,7 @@ import { Plus, Ungroup } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import type { GroupSlot } from '@/components/node/group';
+import { useSpotlightKeys } from '@/components/node/search-spotlight';
 
 export interface ForeachData {
     title: string;
@@ -73,6 +74,12 @@ function ForeachHandle({ type, id, array }: { type: 'target' | 'source'; id: str
 }
 
 export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) {
+    // 搜索跳转的「命中字段」高亮（context 下发，不入 data）。容器命中 = 标题
+    // 或数组字段 → 都在头部闪。
+    const spotlightKeys = useSpotlightKeys(id);
+    const shotTitle = Boolean(
+        spotlightKeys?.some((k) => k === 'name' || k === 'title' || k === 'customTitle' || k === 'arrayField'),
+    );
     // 初始名（清空自定义名后回落的默认名）：循环容器 = Loop，foreach 容器 = foreach。
     const initialTitle = data.loopKind ? 'Loop' : 'Foreach';
     const [editingTitle, setEditingTitle] = useState(false);
@@ -97,6 +104,7 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
                 'w-[300px] overflow-visible gap-0 border-2 border-dashed py-0',
                 accentRing,
                 selected ? 'ring-4 ring-ring/70' : 'ring-1 ring-border/60',
+                spotlightKeys && 'search-flash-card',
             )}
         >
             <CardHeader className={cn('grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl px-3 py-2', accentHead)}>
@@ -126,7 +134,7 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
                         />
                     ) : (
                         <CardTitle
-                            className="min-w-0 flex-1 cursor-text truncate px-1 text-left font-mono text-sm nodrag"
+                            className={cn('min-w-0 flex-1 cursor-text truncate px-1 text-left font-mono text-sm nodrag', shotTitle && 'search-flash')}
                             onDoubleClick={(e) => {
                                 e.stopPropagation();
                                 setDraftTitle(data.customTitle ?? initialTitle);

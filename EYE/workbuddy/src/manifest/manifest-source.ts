@@ -57,6 +57,15 @@ export const agentManifestOverrides: ManifestSource = {
       src: ".",
       dst: `<home>/plugins/marketplaces/${MARKETPLACE}/plugins/${WORKBUDDY_PLUGIN_ID}`,
     },
+    // WorkBuddy resolves a directory marketplace's plugin list ONLY from
+    // <marketplace>/.codebuddy-plugin/marketplace.json (newer builds return an
+    // empty list without it, so the enabled plugin is never loaded). Install
+    // the descriptor at the marketplace root, next to plugins/<id>/.
+    {
+      op: "copy",
+      src: "marketplace.json",
+      dst: `<home>/plugins/marketplaces/${MARKETPLACE}/.codebuddy-plugin/marketplace.json`,
+    },
     {
       op: "copyDir",
       src: "extension/openboss-eye-bridge",
@@ -69,6 +78,10 @@ export const agentManifestOverrides: ManifestSource = {
       op: "toolGuide",
       dst: `<home>/plugins/marketplaces/${MARKETPLACE}/plugins/${WORKBUDDY_PLUGIN_ID}/bin/tool-guide.md`,
     },
+    // The $HOME placeholders inside the value are expanded by Center at plan
+    // time (manifest.go expandJSONValueHome): newer WorkBuddy reads this
+    // registry verbatim and expands nothing, so the entry must land on disk as
+    // absolute paths or the marketplace is silently ignored at load.
     {
       op: "jsonSet",
       path: "$HOME/.workbuddy/plugins/known_marketplaces.json",

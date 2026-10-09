@@ -86,6 +86,9 @@ type Operation struct {
 	Key string `json:"key,omitempty"`
 	// Value is the JSON value to set at Key (jsonSet). The value replaces the
 	// current node at that path; everything else in the file is preserved.
+	// "$HOME" and "<home>" placeholders inside string values are expanded
+	// against the resolved home directories at plan time, so a manifest can
+	// write absolute paths into host configs that read them verbatim.
 	Value json.RawMessage `json:"value,omitempty"`
 	// Marker is a unique substring identifying an already-applied block
 	// (append). When the target file already contains it, the append is a
@@ -422,7 +425,11 @@ func BuildPlan(in DetectInput, agent string) (*Plan, error) {
 			}
 			exec.PathAbs = p
 			exec.Key = op.Key
-			exec.Value = op.Value
+			value, err := expandJSONValueHome(op.Value, in, home)
+			if err != nil {
+				return nil, fmt.Errorf("installer: jsonSet %s: value expansion: %w", p, err)
+			}
+			exec.Value = value
 		case "append":
 			p, err := expandPath(in, op.Path, home)
 			if err != nil {
@@ -696,4 +703,55 @@ func expandPath(in DetectInput, p, home string) (string, error) {
 		out = strings.ReplaceAll(out, "<home>", home)
 	}
 	return filepath.Clean(out), nil
+}
+
+// expandJSONValueHome expands "$HOME" / "<home>" placeholders inside every
+// string of a jsonSet value against the resolved home directories. Hosts that
+// read the written config verbatim (newer WorkBuddy reading
+// known_marketplaces.json expands nothing) need absolute paths on disk, and
+// only the install-time environment knows the user's home. Values without a
+// placeholder are returned byte-for-byte; a missing HOME leaves the literal
+// text in place rather than failing the whole plan.
+func expandJSONValueHome(raw json.RawMessage, in DetectInput, home string) (json.RawMessage, error) {
+	if !bytes.Contains(raw, []byte("$HOME")) && !bytes.Contains(raw, []byte("<home>")) {
+		return raw, nil
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, err
+	}
+	v = expandJSONStrings(v, in.HomeDir, home)
+	out, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// expandJSONStrings walks a decoded JSON value, expanding the home
+// placeholders inside every string. Only these exact tokens are substituted
+// (never "~"): a jsonSet value may legitimately contain tildes in prose.
+func expandJSONStrings(v any, homeDir, home string) any {
+	switch t := v.(type) {
+	case string:
+		if homeDir != "" {
+			t = strings.ReplaceAll(t, "$HOME", homeDir)
+		}
+		if home != "" {
+			t = strings.ReplaceAll(t, "<home>", home)
+		}
+		return t
+	case []any:
+		for i := range t {
+			t[i] = expandJSONStrings(t[i], homeDir, home)
+		}
+		return t
+	case map[string]any:
+		for k := range t {
+			t[k] = expandJSONStrings(t[k], homeDir, home)
+		}
+		return t
+	default:
+		return v
+	}
 }

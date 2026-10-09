@@ -12,6 +12,7 @@ import type { NodeProps } from '@xyflow/react';
 import type { Node } from '@xyflow/react';
 import { useRef, useState } from 'react';
 import { Lock, LockOpen, Plus, Ungroup } from 'lucide-react';
+import { useSpotlightKeys } from '@/components/node/search-spotlight';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 
@@ -73,6 +74,9 @@ const accentHead = 'bg-emerald-400/15';
 const accentDot = 'bg-emerald-400';
 
 export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
+    // 搜索跳转的「命中字段」高亮（context 下发，不入 data）。
+    const spotlightKeys = useSpotlightKeys(id);
+    const shotTitle = Boolean(spotlightKeys?.some((k) => k === 'name' || k === 'title' || k === 'customTitle'));
     const [editing, setEditing] = useState(false);
     // 改名用本地草稿（同 function-node）：输入中不重渲染，失焦才提交。
     const [draftTitle, setDraftTitle] = useState('');
@@ -86,6 +90,7 @@ export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
                 'w-[300px] overflow-visible gap-0 border-2 border-dashed py-0',
                 accentRing,
                 selected ? 'ring-4 ring-ring/70' : 'ring-1 ring-border/60',
+                spotlightKeys && 'search-flash-card',
             )}
         >
             <CardHeader className={cn('grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl px-3 py-2', accentHead)}>
@@ -118,6 +123,7 @@ export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
                             className={cn(
                                 'min-w-0 flex-1 truncate px-1 text-left font-mono text-sm',
                                 locked ? 'cursor-default' : 'cursor-text nodrag',
+                                shotTitle && 'search-flash',
                             )}
                             onDoubleClick={
                                 locked

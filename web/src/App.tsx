@@ -25,6 +25,7 @@ import {
     listAgents,
     findProcess,
     persistSelectedView,
+    persistSelectedAgent,
     snapshotForState,
 } from '@/lib/center';
 import { NotificationsProvider, useNotifications } from '@/lib/notifications';
@@ -207,7 +208,8 @@ function AppInner() {
 
 // Switch the right pane to the clicked agent's currently monitored process.
 // Unlike handleProposeProcess this never changes the server-side selection,
-// so no confirmation modal is needed.
+// so no confirmation modal is needed. Agents with no process at all (the
+// sidebar row shows 无进程) still get an agent-level view.
 const handleSelectAgent = (info: AgentInfo) => {
         const selectedGroup = info.groups.find((group) => group.groupID === info.selectedLocation)
             ?? info.groups[0];
@@ -216,7 +218,11 @@ const handleSelectAgent = (info: AgentInfo) => {
             ? 0
             : info.selectedPID ?? selectedGroup?.selectedPID ?? 0;
         const process = findProcess(state, info.name, groupID, pid);
-        if (!process) return;
+        if (!process) {
+            persistSelectedAgent(info.name);
+            refresh();
+            return;
+        }
         persistSelectedView(process);
         refresh();
     };

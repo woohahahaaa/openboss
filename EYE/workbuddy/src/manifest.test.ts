@@ -5,9 +5,10 @@
 
 import { EYE_VERSION } from "./version.ts";
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   agentMatchesDirectory,
   composeAndVerify,
@@ -43,30 +44,35 @@ describe("composeManifest", () => {
   test("overrides replace whole values (arrays are not concatenated)", () => {
     const composed = composeManifest(baseManifestSource, agentManifestOverrides);
     expect(composed.agent).toBe("workbuddy");
-    expect(composed.operations).toHaveLength(6);
-    expect(composed.operations[5]).toEqual({
+    expect(composed.operations).toHaveLength(7);
+    expect(composed.operations[6]).toEqual({
       op: "fetchAgentMd",
       dst: "$HOME/.workbuddy/AGENTS.md",
       startMarker: "<!-- [openboss]:start",
       endMarker: "<!-- [openboss]:end",
-    });
-    expect(composed.operations[1]).toEqual({
-      op: "copyDir",
-      src: "extension/openboss-eye-bridge",
-      dst: "$HOME/.workbuddy/extensions-dev/openboss-eye-bridge",
-    });
-    expect(composed.operations[2]).toEqual({
-      op: "toolGuide",
-      dst: "<home>/plugins/marketplaces/openboss-local/plugins/openboss-EYE/bin/tool-guide.md",
     });
     expect(composed.operations[0]).toEqual({
       op: "copyDir",
       src: ".",
       dst: "<home>/plugins/marketplaces/openboss-local/plugins/openboss-EYE",
     });
-    expect(composed.operations[3].op).toBe("jsonSet");
-    expect(composed.operations[3].key).toBe("openboss-local");
-    expect(composed.operations[4].key).toBe("enabledPlugins.openboss-EYE@openboss-local");
+    expect(composed.operations[1]).toEqual({
+      op: "copy",
+      src: "marketplace.json",
+      dst: "<home>/plugins/marketplaces/openboss-local/.codebuddy-plugin/marketplace.json",
+    });
+    expect(composed.operations[2]).toEqual({
+      op: "copyDir",
+      src: "extension/openboss-eye-bridge",
+      dst: "$HOME/.workbuddy/extensions-dev/openboss-eye-bridge",
+    });
+    expect(composed.operations[3]).toEqual({
+      op: "toolGuide",
+      dst: "<home>/plugins/marketplaces/openboss-local/plugins/openboss-EYE/bin/tool-guide.md",
+    });
+    expect(composed.operations[4].op).toBe("jsonSet");
+    expect(composed.operations[4].key).toBe("openboss-local");
+    expect(composed.operations[5].key).toBe("enabledPlugins.openboss-EYE@openboss-local");
     expect(composed.detect.expectedName).toBe("openboss-EYE");
     expect(composed.detect.versionRegex).toContain("EYE_VERSION");
     expect(composed.restart).toEqual({ process: "workbuddy" });
@@ -77,7 +83,7 @@ describe("composeManifest", () => {
     composed.operations.push({ op: "remove", path: "/x" });
     composed.detect.installedFiles.push("/y");
     const again = composeManifest(baseManifestSource, agentManifestOverrides);
-    expect(again.operations).toHaveLength(6);
+    expect(again.operations).toHaveLength(7);
     expect(again.detect.installedFiles).toHaveLength(1);
   });
 });
@@ -91,6 +97,8 @@ describe("composeAndVerify", () => {
     // The resident GUI-bridge extension is part of the payload copyDir.
     mkdirSync(join(dir, "plugin", "extension", "openboss-eye-bridge", "server"), { recursive: true });
     writeFileSync(join(dir, "plugin", "extension", "openboss-eye-bridge", "server", "index.cjs"), "// bridge\n", "utf8");
+    // The marketplace descriptor is copied up to the marketplace root.
+    writeFileSync(join(dir, "plugin", "marketplace.json"), "{}\n", "utf8");
     return dir;
   }
 
@@ -125,6 +133,26 @@ describe("composeAndVerify", () => {
       detect: { ...agentManifestOverrides.detect!, versionRegex: "(" },
     };
     expect(() => composeAndVerify(baseManifestSource, bad, dir)).toThrow("bad versionRegex");
+  });
+});
+
+describe("marketplace descriptor", () => {
+  const packageRoot = fileURLToPath(new URL("..", import.meta.url));
+  const read = (rel: string): { name: string; version: string; source: string; plugins: { name: string; version: string; source: string }[] } =>
+    JSON.parse(readFileSync(join(packageRoot, rel), "utf8"));
+
+  test("matches the plugin manifest identity", () => {
+    const plugin = JSON.parse(readFileSync(join(packageRoot, "payload", ".codebuddy-plugin", "plugin.json"), "utf8"));
+    const market = read("payload/marketplace.json");
+    expect(market.name).toBe("openboss-local");
+    expect(market.plugins).toHaveLength(1);
+    expect(market.plugins[0].name).toBe(plugin.name);
+    expect(market.plugins[0].version).toBe(plugin.version);
+    expect(market.plugins[0].source).toBe("./plugins/openboss-EYE");
+  });
+
+  test("staged payload copy matches the source descriptor", () => {
+    expect(read("plugin/marketplace.json")).toEqual(read("payload/marketplace.json"));
   });
 });
 

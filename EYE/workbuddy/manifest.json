@@ -13,6 +13,11 @@
       "dst": "<home>/plugins/marketplaces/openboss-local/plugins/openboss-EYE"
     },
     {
+      "op": "copy",
+      "src": "marketplace.json",
+      "dst": "<home>/plugins/marketplaces/openboss-local/.codebuddy-plugin/marketplace.json"
+    },
+    {
       "op": "copyDir",
       "src": "extension/openboss-eye-bridge",
       "dst": "$HOME/.workbuddy/extensions-dev/openboss-eye-bridge"

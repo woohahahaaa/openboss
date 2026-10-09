@@ -218,6 +218,71 @@ func TestBuildPlan_eyeManifest(t *testing.T) {
 	}
 }
 
+// TestBuildPlan_jsonSetExpandsHome pins that $HOME / <home> placeholders
+// inside jsonSet values are expanded at plan time: newer WorkBuddy reads the
+// marketplace registry verbatim and does not expand $HOME, so the install must
+// write absolute paths or the marketplace is silently ignored.
+func TestBuildPlan_jsonSetExpandsHome(t *testing.T) {
+	exe := t.TempDir()
+	dir := filepath.Join(exe, "EYE", "eyetest")
+	if err := os.MkdirAll(filepath.Join(dir, "plugin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plugin", "bundle.js"), []byte(`EYE_VERSION = "1.0.0"`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := map[string]any{
+		"agent":          "eyetest",
+		"version":        "1.0.0",
+		"pluginDir":      "plugin",
+		"homeCandidates": []string{"$HOME/.home"},
+		"operations": []map[string]any{
+			{"op": "copy", "src": "bundle.js", "dst": "<home>/plugins/x.js"},
+			{"op": "jsonSet", "path": "$HOME/.home/known_marketplaces.json", "key": "openboss-local", "value": map[string]any{
+				"installLocation": "$HOME/.home/plugins/marketplaces/openboss-local",
+				"source": map[string]any{
+					"source": "directory",
+					"path":   "<home>/plugins/marketplaces/openboss-local",
+				},
+			}},
+		},
+		"detect": map[string]any{
+			"installedFiles": []string{"$HOME/.home/plugins/x.js"},
+			"versionFiles":   []string{"$HOME/.home/plugins/x.js"},
+			"versionRegex":   `EYE_VERSION\s*=\s*"([^"]+)"`,
+			"expectedName":   "x.js",
+		},
+	}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ManifestFile), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in := DetectInput{HomeDir: t.TempDir(), WorkingDir: t.TempDir(), ExeDir: exe}
+	plan, err := BuildPlan(in, "eyetest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Ops) != 2 || plan.Ops[1].Op != "jsonSet" {
+		t.Fatalf("ops = %+v", plan.Ops)
+	}
+	var got struct {
+		InstallLocation string `json:"installLocation"`
+		Source          struct {
+			Path string `json:"path"`
+		} `json:"source"`
+	}
+	if err := json.Unmarshal(plan.Ops[1].Value, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(in.HomeDir, ".home", "plugins", "marketplaces", "openboss-local")
+	if got.InstallLocation != want || got.Source.Path != want {
+		t.Fatalf("jsonSet value = %+v, want both paths %q", got, want)
+	}
+}
+
 // TestCheckInstalled_eyeManifest pins that an EYE package is detected (and
 // removable, via the same CheckInstalled path) exactly like any eye package.
 func TestCheckInstalled_eyeManifest(t *testing.T) {

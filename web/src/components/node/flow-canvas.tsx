@@ -13,12 +13,15 @@ import {
 } from '@xyflow/react';
 import type { Connection, Edge, Node, NodeChange } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { ChevronLeft, Trash2 } from 'lucide-react';
+import { ChevronLeft, Search, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { AppIcon } from '@/components/node/AppIcon';
 import { FunctionNode, type FunctionFlowNode } from '@/components/node/function-node';
 import type { FunctionNodeData } from '@/components/node/function-node';
+import { SearchSpotlightContext, type SearchSpotlightState } from '@/components/node/search-spotlight';
 import { GroupNode, type GroupData, type GroupFlowNode, type GroupSlot } from '@/components/node/group';
 import { ForeachNode } from '@/components/node/foreach-node';
 import { GroupInputNode, GroupOutputNode, type PortNodeData } from '@/components/node/groupBoundary';
@@ -58,6 +61,22 @@ const defaultEdgeOptions = {
 // Session Sheet 新节点预置默认筛选（与后端 locateFrom 缺省一致：三键定位）；
 // 已有「匹配字段」配置的（存档恢复/克隆）不覆盖。
 const DEFAULT_SHEET_FILTER = 'sessionID;agent;host';
+
+/** 搜索结果里的命中片段：截关键字前后一小段，关键字本身着色（保持原大小写）。 */
+function SearchSnippet({ text, idx, len }: { text: string; idx: number; len: number }) {
+    const start = Math.max(0, idx - 12);
+    const end = Math.min(text.length, idx + len + 18);
+    const tidy = (s: string) => s.replace(/\s+/g, ' ');
+    return (
+        <span className="font-mono text-muted-foreground/80">
+            {start > 0 && '…'}
+            {tidy(text.slice(start, idx))}
+            <span className="rounded-sm bg-primary/15 px-0.5 font-semibold text-primary">{text.slice(idx, idx + len)}</span>
+            {tidy(text.slice(idx + len, end))}
+            {end < text.length && '…'}
+        </span>
+    );
+}
 // 端口卡片（groupBoundary）实测高度约 56px：同一组多个人工端口堆叠时按这个
 // 间距摆放，默认图/新建组里端口卡片不会互相压叠。
 const PORT_STACK_GAP = 68;
@@ -156,6 +175,14 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
     const [focusedEdgeId, setFocusedEdgeId] = useState<string | null>(null);
     // 「设为默认拓扑」二次确认弹窗。
     const [defaultConfirmOpen, setDefaultConfirmOpen] = useState(false);
+    // 节点搜索（右上角抽屉）：本名 / 自定义名 / 用户填写的配置字符。
+    const [searchOpen, setSearchOpen] = useState(false);
+    const [searchQ, setSearchQ] = useState('');
+    const [searchScope, setSearchScope] = useState<'level' | 'all'>('level');
+    const searchInputRef = useRef<HTMLInputElement | null>(null);
+    // 搜索跳转的「命中字段」高亮（context 下发到卡片；动画结束后清掉）。
+    const [spotlight, setSpotlight] = useState<SearchSpotlightState>(null);
+    const spotlightTimer = useRef<number | null>(null);
     const [addMenu, setAddMenu] = useState<
         { mode: 'corner' | 'cursor'; x: number; y: number; right?: number; bottom?: number } | null
     >(null);
@@ -1175,16 +1202,19 @@ const edgeSeq = useRef(0);
             dagre.layout(g);
             // dagre 对同 rank 内节点排序不稳定，且复用其 y 会因节点等高差异而重叠：
             // 排序优先级：① 同一上游节点的不同 output（out:xxx 分路）→ 按上游
-            // 条件分流分路顺序（routeHandles）排；② Case 号；③ 名称。
+            // 条件分流分路顺序（routeHandles）排；② 无公共上游 → 按「下游连接序」
+            // （下游目标的竖向槽位 + 目标卡片上入线口自上而下的序号）排，连线不
+            // 交叉；③ Case 号；④ 名称兜底。
             // 然后按各节点真实高度自上而下重新堆叠（间距 nodesep=40），保证不重叠。
-            const byCol = new Map<number, Array<{ id: string; name: string; h: number; up: { id: string; handle: string | null } | null }>>();
+            const byCol = new Map<number, Array<{ id: string; name: string; h: number; up: { id: string; handle: string | null } | null; down: { y: number; slot: number } | null }>>();
             const caseNum = (name: string) => {
                 const m = name.match(/Case\s*(\d+)/);
                 return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
             };
             // 收集每个节点的入边：(上游 id, sourceHandle)。同源多 handle 才能按分路序排。
+            // 注意用 edgesRef.current：layoutLevel 是 useCallback([]) 闭包，edges state 是首帧旧值。
             const inEdge = new Map<string, { id: string; handle: string | null }>();
-            for (const e of edges) {
+            for (const e of edgesRef.current) {
                 if (!layoutIds.has(e.source) || !layoutIds.has(e.target)) continue;
                 inEdge.set(e.target, { id: e.source, handle: e.sourceHandle ?? null });
             }
@@ -1193,6 +1223,42 @@ const edgeSeq = useRef(0);
                 const n = prev.find((x) => x.id === srcId);
                 const routes = (n?.data as { routeHandles?: string[] })?.routeHandles ?? [];
                 return new Map(routes.map((name, i) => [`out:${name}`, i]));
+            };
+            // 目标节点入线口（targetHandle）在卡片上自上而下的序号：函数节点取
+            // 参数里输入口的顺序；Session Sheet 的「写入值 / 新建补充」口渲染在
+            // 卡片下方（写入区），序号排在所有顶部输入口之后。
+            const layoutById = new Map(layoutNodes.map((n) => [n.id, n] as const));
+            const inputSlot = (targetId: string, handle: string | null): number => {
+                if (!handle || !handle.startsWith('in:')) return 0;
+                const fn = (layoutById.get(targetId)?.data as { node?: ScannedNode })?.node;
+                if (!fn) return 0;
+                const isSheet = fn.name === 'Session Sheet';
+                const pin = (fn.params ?? []).filter((p) => p.role === 'in' || (p.role !== 'config' && !p.hasDefault));
+                const generic = isSheet ? pin.filter((p) => p.name !== 'createValues' && p.name !== 'writeValues') : pin;
+                const name = handle.slice(3);
+                const i = generic.findIndex((p) => p.name === name);
+                if (i >= 0) return i;
+                if (isSheet && name === 'writeValues') return generic.length;
+                if (isSheet && name === 'createValues') return generic.length + 1;
+                return 1e6;
+            };
+            // 出边索引：用于「下游连接序」——先看下游目标的竖向槽位（dagre y），
+            // 再看接在目标哪个入线口。线接得越靠上的节点排得越靠上。
+            const outEdges = new Map<string, Array<{ target: string; handle: string | null }>>();
+            for (const e of edgesRef.current) {
+                if (!layoutIds.has(e.source) || !layoutIds.has(e.target)) continue;
+                const arr = outEdges.get(e.source) ?? [];
+                arr.push({ target: e.target, handle: e.targetHandle ?? null });
+                outEdges.set(e.source, arr);
+            }
+            const downKeyOf = (id: string): { y: number; slot: number } | null => {
+                let best: { y: number; slot: number } | null = null;
+                for (const o of outEdges.get(id) ?? []) {
+                    const y = g.node(o.target)?.y ?? 0;
+                    const slot = inputSlot(o.target, o.handle);
+                    if (!best || y < best.y || (y === best.y && slot < best.slot)) best = { y, slot };
+                }
+                return best;
             };
             for (const n of layoutNodes) {
                 const d = g.node(n.id);
@@ -1205,6 +1271,7 @@ const edgeSeq = useRef(0);
                     name: (n.data as { node?: ScannedNode })?.node?.name ?? (n.data as { title?: string })?.title ?? n.id,
                     h: n.measured?.height ?? 200,
                     up,
+                    down: downKeyOf(n.id),
                 });
             }
             // 排序键：优先 Case 号；其余按名称拼音字母表序（一yī/二èr/三sān → 二三一）。
@@ -1226,9 +1293,14 @@ const edgeSeq = useRef(0);
                         const ho = handleOrder(a.up.id);
                         const ia = ho.get(a.up.handle ?? '') ?? 1e6;
                         const ib = ho.get(b.up.handle ?? '') ?? 1e6;
-                        return ia - ib;
+                        if (ia !== ib) return ia - ib;
                     }
-                    // 无公共上游 → Case 号优先，其余按拼音字母表序
+                    // ② 无公共上游（或分路号相同）→ 下游连接序：上游目标槽位 + 入线口序号
+                    if (a.down && b.down) {
+                        if (a.down.y !== b.down.y) return a.down.y - b.down.y;
+                        if (a.down.slot !== b.down.slot) return a.down.slot - b.down.slot;
+                    }
+                    // ③ Case 号优先，其余按拼音字母表序兜底
                     return cmpKey(sortKeyOf(a.name), sortKeyOf(b.name)) || a.name.localeCompare(b.name, 'zh-CN-u-co-pinyin');
                 });
                 if (list.length === 0) continue;
@@ -2458,6 +2530,146 @@ const edgeSeq = useRef(0);
     const paneClickRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
     const lastPaneDragRef = useRef(false);
 
+    // ===== 节点搜索（右上角抽屉）=====
+    // 匹配字段：本名（node.name / data.title / 端口 label）、自定义名
+    // （data.customTitle / customLabel）、用户填写的所有配置字符（data.values /
+    // 容器 arrayField）。范围二选一：当前层级（含子层级） / 全局。
+    type SearchNodeData = {
+        node?: { name?: string };
+        title?: string;
+        customTitle?: string;
+        label?: string;
+        customLabel?: string;
+        arrayField?: unknown;
+        values?: Record<string, unknown>;
+        parent?: string;
+        portOf?: string;
+    };
+    const searchDataOf = (n: Node | undefined): SearchNodeData => (n?.data ?? {}) as SearchNodeData;
+    const searchDisplayName = (n: Node | undefined): string => {
+        if (!n) return '';
+        const d = searchDataOf(n);
+        return d.customTitle?.trim() || d.node?.name || d.title || d.customLabel?.trim() || d.label || n.id;
+    };
+    const searchHits = useMemo(() => {
+        if (!searchOpen) return [];
+        const q = searchQ.trim().toLowerCase();
+        if (!q) return [];
+        const byId = new Map(nodes.map((n) => [n.id, n]));
+        const inScope = (n: Node): boolean => {
+            if (searchScope === 'all' || !focusTop) return true;
+            let p = searchDataOf(n).parent;
+            while (p) {
+                if (p === focusTop) return true;
+                p = searchDataOf(byId.get(p)).parent;
+            }
+            return false;
+        };
+        const hits: Array<{
+            node: Node;
+            title: string;
+            name: string;
+            path: string;
+            matches: Array<{ key: string; label: string; text: string; idx: number }>;
+            score: number;
+        }> = [];
+        for (const n of nodes) {
+            if (!inScope(n)) continue;
+            const d = searchDataOf(n);
+            // 带 key 的字段表：key 供跳转时的字段高亮定位（见 search-spotlight.ts）。
+            const fields: Array<{ key: string; label: string; text: string }> = [];
+            const push = (key: string, label: string, v: unknown) => {
+                if (typeof v === 'string' && v.trim()) fields.push({ key, label, text: v });
+            };
+            push('name', '名称', d.node?.name);
+            push('title', '标题', d.title);
+            push('customTitle', '自定义名', d.customTitle);
+            push('label', '端口', d.label);
+            push('customLabel', '端口名', d.customLabel);
+            push('arrayField', '数组字段', d.arrayField);
+            if (d.values && typeof d.values === 'object') {
+                for (const [k, v] of Object.entries(d.values)) push(`value:${k}`, k, v);
+            }
+            // 同一节点的所有命中字段合并进一条结果（下面完整列出命中了哪些）。
+            const matches: Array<{ key: string; label: string; text: string; idx: number }> = [];
+            let score = Number.POSITIVE_INFINITY;
+            for (const f of fields) {
+                const idx = f.text.toLowerCase().indexOf(q);
+                if (idx < 0) continue;
+                matches.push({ key: f.key, label: f.label, text: f.text, idx });
+                const s = f.key === 'name' || f.key === 'title' || f.key === 'customTitle' ? (idx === 0 ? 0 : 1) : 2;
+                if (s < score) score = s;
+            }
+            if (matches.length === 0) continue;
+            // 层级路径（顶层 → 所在容器），用各级显示名拼接。
+            const segs: string[] = [];
+            let p = d.parent;
+            while (p) {
+                const par = byId.get(p);
+                if (!par) break;
+                segs.unshift(searchDisplayName(par));
+                p = searchDataOf(par).parent;
+            }
+            hits.push({
+                node: n,
+                title: searchDisplayName(n),
+                name: d.node?.name || d.title || (n.type === 'group-input' || n.type === 'group-output' ? '端口' : ''),
+                path: segs.join(' / '),
+                matches,
+                score,
+            });
+        }
+        hits.sort(
+            (a, b) =>
+                a.score - b.score ||
+                a.title.localeCompare(b.title, 'zh-CN-u-co-pinyin') ||
+                a.path.localeCompare(b.path, 'zh-CN-u-co-pinyin'),
+        );
+        return hits;
+    }, [searchOpen, searchQ, searchScope, focusTop, nodes]);
+
+    // 点击结果：进入目标所在层级并居中；抽屉保持打开（搜索不消失）。
+    // 同时把「命中字段」通过 context 下发给卡片做 5 秒高亮。
+    const jumpToHit = useCallback(
+        (hit: { node: Node; matches: Array<{ key: string }> }) => {
+            const n = hit.node;
+            const byId = new Map(nodesRef.current.map((x) => [x.id, x]));
+            // 端口节点显示在其所属组内 → 目标层级取 owner；其余按 parent 链。
+            let target = n;
+            const pd = searchDataOf(n);
+            if ((n.type === 'group-input' || n.type === 'group-output') && pd.portOf) {
+                const owner = byId.get(pd.portOf);
+                if (owner) target = owner;
+            }
+            const chain: string[] = [];
+            let p = searchDataOf(target).parent;
+            while (p) {
+                chain.unshift(p);
+                p = searchDataOf(byId.get(p)).parent;
+            }
+            setFocusStack(chain);
+            // 先清再挂：连点同一节点也能重新触发闪烁动画。
+            const keys = Array.from(new Set(hit.matches.map((m) => m.key)));
+            setSpotlight(null);
+            window.requestAnimationFrame(() => setSpotlight({ nodeId: n.id, keys, seq: Date.now() }));
+            if (spotlightTimer.current) window.clearTimeout(spotlightTimer.current);
+            spotlightTimer.current = window.setTimeout(() => {
+                setSpotlight((cur) => (cur && cur.nodeId === n.id ? null : cur));
+            }, 6500);
+            window.setTimeout(() => {
+                void fitView({ nodes: [{ id: n.id }], duration: 350, padding: 0.5, maxZoom: 1.2 });
+            }, 170);
+        },
+        [fitView],
+    );
+
+    // 打开抽屉时聚焦输入框（Esc 关闭、Enter 跳第一条在输入框里处理）。
+    useEffect(() => {
+        if (!searchOpen) return;
+        const t = window.setTimeout(() => searchInputRef.current?.focus(), 60);
+        return () => window.clearTimeout(t);
+    }, [searchOpen]);
+
     return (
         <>
             <div
@@ -2501,6 +2713,7 @@ const edgeSeq = useRef(0);
                     }
                 }}
             >
+            <SearchSpotlightContext.Provider value={spotlight}>
             <ReactFlow
                 className="cursor-grab active:cursor-grabbing"
                 nodes={highlightedNodes}
@@ -2570,12 +2783,122 @@ const edgeSeq = useRef(0);
                     </div>
                 )}
             </ReactFlow>
+            </SearchSpotlightContext.Provider>
             {idToast && (
                 <div className="pointer-events-none absolute left-1/2 top-4 z-30 max-w-[90%] -translate-x-1/2 break-all rounded-md border border-border bg-card px-3 py-1.5 font-mono text-xs leading-snug shadow-md">
                     {idToast}
                 </div>
             )}
             </div>
+            {/* 右上角：节点搜索开关（右边抽屉；跳转时抽屉不关闭）。 */}
+            <div className="absolute right-4 top-4 z-20">
+                <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 w-8 rounded-lg bg-card p-0 shadow-md"
+                    onClick={() => setSearchOpen((v) => !v)}
+                    title="搜索节点（本名 / 自定义名 / 配置内容）"
+                    aria-label="搜索节点"
+                >
+                    <Search size={15} />
+                </Button>
+            </div>
+            {searchOpen && (
+                <div className="absolute inset-y-0 right-0 z-30 flex w-80 flex-col border-l border-border bg-card shadow-xl">
+                    <div className="flex items-center gap-1.5 border-b border-border px-3 py-2">
+                        <Search size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                        <Input
+                            ref={searchInputRef}
+                            value={searchQ}
+                            onChange={(e) => setSearchQ(e.target.value)}
+                            onKeyDown={(e) => {
+                                e.stopPropagation();
+                                if (e.key === 'Escape') setSearchOpen(false);
+                                if (e.key === 'Enter' && searchHits.length > 0) jumpToHit(searchHits[0]);
+                            }}
+                            placeholder="关键字：节点名 / 自定义名 / 配置内容"
+                            className="h-7 flex-1 border-0 bg-transparent px-1 text-xs shadow-none focus-visible:border-0 focus-visible:ring-0 dark:bg-transparent"
+                        />
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 w-6 shrink-0 p-0"
+                            onClick={() => setSearchOpen(false)}
+                            title="关闭搜索"
+                            aria-label="关闭搜索"
+                        >
+                            <X size={14} />
+                        </Button>
+                    </div>
+                    <div className="flex items-center gap-1 border-b border-border px-3 py-1.5">
+                        <button
+                            type="button"
+                            className={cn(
+                                'px-2 py-0.5 text-[11px] transition-colors',
+                                searchScope === 'level'
+                                    ? 'bg-primary text-primary-foreground'
+                                    : 'text-muted-foreground hover:bg-muted',
+                            )}
+                            onClick={() => setSearchScope('level')}
+                        >
+                            当前层级（含子层级）
+                        </button>
+                        <button
+                            type="button"
+                            className={cn(
+                                'px-2 py-0.5 text-[11px] transition-colors',
+                                searchScope === 'all'
+                                    ? 'bg-primary text-primary-foreground'
+                                    : 'text-muted-foreground hover:bg-muted',
+                            )}
+                            onClick={() => setSearchScope('all')}
+                        >
+                            全局
+                        </button>
+                        <span className="ml-auto text-[11px] text-muted-foreground">{searchHits.length} 个</span>
+                    </div>
+                    <div className="min-h-0 flex-1">
+                        <ScrollArea className="h-full">
+                            {!searchQ.trim() ? (
+                                <div className="px-3 py-6 text-center text-xs text-muted-foreground">输入关键字开始搜索</div>
+                            ) : searchHits.length === 0 ? (
+                                <div className="px-3 py-6 text-center text-xs text-muted-foreground">没有匹配的节点</div>
+                            ) : (
+                                searchHits.map((h) => (
+                                    <button
+                                        key={h.node.id}
+                                        type="button"
+                                        className="block w-full border-b border-border/60 px-3 py-2 text-left transition-colors hover:bg-accent/60"
+                                        onClick={() => jumpToHit(h)}
+                                        title="跳转到该节点（搜索不关闭，命中字段高亮 5 秒）"
+                                    >
+                                        <div className="flex items-center gap-1.5">
+                                            <span className="truncate text-xs font-medium">{h.title}</span>
+                                            {h.name && h.name !== h.title && (
+                                                <span className="shrink-0 rounded bg-muted px-1 py-px text-[10px] text-muted-foreground">
+                                                    {h.name}
+                                                </span>
+                                            )}
+                                        </div>
+                                        {h.path && <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{h.path}</div>}
+                                        <div className="mt-1 flex flex-col gap-0.5">
+                                            {h.matches.map((m, mi) => (
+                                                <div key={mi} className="truncate text-[10px] leading-tight">
+                                                    <span className="text-muted-foreground/70">{m.label}：</span>
+                                                    <SearchSnippet text={m.text} idx={m.idx} len={searchQ.trim().length} />
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </button>
+                                ))
+                            )}
+                        </ScrollArea>
+                    </div>
+                    <div className="border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">
+                        点击结果跳转 · 搜索不关闭 · Enter 跳第一条
+                    </div>
+                </div>
+            )}
             {/* 左下角：把当前画布覆盖保存为默认拓扑（二次确认）。 */}
             <div className="absolute bottom-4 left-4 z-20">
                 <Button

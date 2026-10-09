@@ -10,6 +10,7 @@ import type { Node, NodeProps } from '@xyflow/react';
 import { Handle, Position } from '@xyflow/react';
 import { useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
+import { useSpotlightKeys } from '@/components/node/search-spotlight';
 
 export interface PortNodeData {
     portOf: string; // 所属编组 id
@@ -40,12 +41,17 @@ const realCls =
 function PortShell({
     dir,
     data,
+    id,
     children,
 }: {
     dir: 'in' | 'out';
     data: PortNodeData;
+    id?: string;
     children: React.ReactNode;
 }) {
+    // 搜索跳转的「命中字段」高亮：端口名/自定义名命中时闪一下标签。
+    const spotlightKeys = useSpotlightKeys(id);
+    const shotLabel = Boolean(spotlightKeys?.some((k) => k === 'label' || k === 'customLabel'));
     const [editing, setEditing] = useState(false);
     // 改名用本地草稿（同 function-node）：输入中不重渲染，失焦才提交。
     const [draftLabel, setDraftLabel] = useState('');
@@ -84,7 +90,11 @@ function PortShell({
                     />
                 ) : (
                     <span
-                        className={cn('flex-1 cursor-text truncate font-mono nodrag', accentPort && 'text-emerald-600')}
+                        className={cn(
+                            'flex-1 cursor-text truncate font-mono nodrag',
+                            accentPort && 'text-emerald-600',
+                            shotLabel && 'search-flash',
+                        )}
                         onDoubleClick={(e) => {
                             e.stopPropagation();
                             setDraftLabel(data.customLabel ?? data.label);
@@ -114,18 +124,18 @@ function PortShell({
     );
 }
 
-export function GroupInputNode({ data }: NodeProps<PortFlowNode>) {
+export function GroupInputNode({ id, data }: NodeProps<PortFlowNode>) {
     return (
-        <PortShell dir="in" data={data}>
+        <PortShell dir="in" data={data} id={id}>
             <Handle type="target" position={Position.Left} id="ext" className={stubCls} style={{ left: -7, top: '50%', transform: 'translateY(-50%)' }} />
             <Handle type="source" position={Position.Right} id="o" className={realCls} style={{ right: -7, top: '50%', transform: 'translateY(-50%)' }} />
         </PortShell>
     );
 }
 
-export function GroupOutputNode({ data }: NodeProps<PortFlowNode>) {
+export function GroupOutputNode({ id, data }: NodeProps<PortFlowNode>) {
     return (
-        <PortShell dir="out" data={data}>
+        <PortShell dir="out" data={data} id={id}>
             <Handle type="target" position={Position.Left} id="i" className={realCls} style={{ left: -7, top: '50%', transform: 'translateY(-50%)' }} />
             <Handle type="source" position={Position.Right} id="ext" className={stubCls} style={{ right: -7, top: '50%', transform: 'translateY(-50%)' }} />
         </PortShell>

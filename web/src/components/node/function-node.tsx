@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import type { FunctionNode, ParamInfo } from '@/lib/topologyTypes';
 import { fetchConfig } from '@/lib/api';
 import { X, Bug } from 'lucide-react';
+import { useSpotlightKeys } from '@/components/node/search-spotlight';
 import {
     CondRuleDialog,
     condHandle,
@@ -292,8 +293,13 @@ function ConfigControl({
     );
 }
 
-export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
+export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>) {
     const node = data.node;
+    // 搜索跳转的「命中字段」高亮（context 下发，不入 data，避免被持久化）。
+    const spotlightKeys = useSpotlightKeys(id);
+    const shot = (key: string) => Boolean(spotlightKeys?.includes(key));
+    const shotValue = (key: string) => shot(`value:${key}`);
+    const shotTitle = shot('name') || shot('title') || shot('customTitle');
     // 废弃节点（对应函数已删除）：data.deprecated 由画布按最新扫描结果维护。
     const deprecated = Boolean((data as { deprecated?: boolean }).deprecated);
     // 与 foreach / 编组同色的节点：Loop（循环）与 Subsession Check（找子会话）。
@@ -484,6 +490,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                 accentNode && 'border-2 border-emerald-400/70',
                 deprecated && 'opacity-50',
                 selected ? 'ring-4 ring-ring/70' : 'ring-1 ring-border/60',
+                spotlightKeys && 'search-flash-card',
             )}
         >
             <CardHeader
@@ -526,7 +533,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         />
                     ) : (
                         <CardTitle
-                            className="min-w-0 flex-1 cursor-text truncate px-1 font-mono text-sm nodrag"
+                            className={cn('min-w-0 flex-1 cursor-text truncate px-1 font-mono text-sm nodrag', shotTitle && 'search-flash')}
                             onDoubleClick={(e) => {
                                 e.stopPropagation();
                                 setDraftTitle(data.customTitle ?? node.name);
@@ -563,7 +570,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                     </section>
                 )}
                 {isCond && (
-                    <section className="border-y border-border bg-muted/40 py-1.5">
+                    <section className={cn('border-y border-border bg-muted/40 py-1.5', shotValue('rules') && 'search-flash')}>
                         <div className="px-3 pb-1 text-[10px] uppercase tracking-wider text-muted-foreground">规则</div>
                         {condRules.length === 0 ? (
                             <div className="px-3 pb-1 text-[10px] text-muted-foreground/50">
@@ -637,7 +644,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                     </section>
                 )}
                 {isSheet && (
-                    <section className="border-y border-border bg-muted/40 py-1.5">
+                    <section className={cn('border-y border-border bg-muted/40 py-1.5', shotValue('matchFields') && 'search-flash')}>
                         <div className="flex items-center justify-between px-3 pb-1">
                             <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
                                 筛选字段
@@ -690,7 +697,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                     </section>
                 )}
                 {sheetMode && (
-                    <section className="border-y border-border bg-muted/40 py-1.5">
+                    <section className={cn('border-y border-border bg-muted/40 py-1.5', shotValue('op') && 'search-flash')}>
                         <div className="flex items-center gap-1.5 px-3">
                             <div
                                 className="flex items-center overflow-hidden rounded-md border border-border text-[11px]"
@@ -767,7 +774,12 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
     </section>
 )}
                 {isSheet && sheetMode === 'read' && !sheetReadAll && (
-                    <section className="border-y border-border bg-muted/40 py-1.5">
+                    <section
+                        className={cn(
+                            'border-y border-border bg-muted/40 py-1.5',
+                            (shotValue('readFields') || shotValue('outputMode')) && 'search-flash',
+                        )}
+                    >
                         <div className="flex items-center justify-between px-3 pb-1">
                             <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
                                 读取字段
@@ -815,7 +827,12 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                     </section>
                 )}
                 {isSheet && sheetMode === 'write' && (
-                    <section className="border-y border-border bg-muted/40 py-1.5">
+                    <section
+                        className={cn(
+                            'border-y border-border bg-muted/40 py-1.5',
+                            (shotValue('writeValues') || shotValue('writeFields') || shotValue('newValues')) && 'search-flash',
+                        )}
+                    >
                         <div className="px-3 pb-1 text-[10px] uppercase tracking-wider text-muted-foreground">
                             写入值
                         </div>
@@ -840,7 +857,12 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                     </section>
                 )}
                 {isSheet && sheetMode === 'write' && (
-                    <section className="border-y border-border bg-muted/40 px-3 py-1.5">
+                    <section
+                        className={cn(
+                            'border-y border-border bg-muted/40 px-3 py-1.5',
+                            (shotValue('createIfMissing') || shotValue('createValues')) && 'search-flash',
+                        )}
+                    >
                         <div className="flex items-center justify-between gap-2">
                             <span
                                 className="text-[11px] text-muted-foreground"
@@ -886,7 +908,12 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                     </section>
                 )}
                 {isRemind && (
-                    <section className="border-y border-border bg-muted/40 py-1.5">
+                    <section
+                        className={cn(
+                            'border-y border-border bg-muted/40 py-1.5',
+                            (shotValue('remindSource') || shotValue('remindText')) && 'search-flash',
+                        )}
+                    >
                         <div className="flex items-center px-3">
                             <div
                                 className="flex items-center overflow-hidden rounded-md border border-border text-[11px]"
@@ -946,7 +973,7 @@ export function FunctionNode({ data, selected }: NodeProps<FunctionFlowNode>) {
                         {visibleConfigs.map((p) => (
                             <div
                                 key={p.name}
-                                className="flex items-center gap-1.5 px-2 py-px text-xs"
+                                className={cn('flex items-center gap-1.5 px-2 py-px text-xs', shotValue(p.name) && 'search-flash')}
                             >
                                 <span className="min-w-14 shrink-0 whitespace-nowrap font-mono text-[10px] text-muted-foreground" title={p.help || p.name}>
                                     {labelOf(p.name)}
