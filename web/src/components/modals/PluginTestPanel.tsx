@@ -130,14 +130,20 @@ export function PluginTestPanel() {
                                         })()}
                                     </td>
                                     <td>
-                                        {/* 软件版本: agent + EYE/Agent versions stacked. */}
+                                        {/* 软件版本: agent 名称后紧跟 Agent 版本，EYE 版本另起一行。 */}
                                         <div className="wg-pt-sw">
-                                            <span>{rec.agent || <span className="wg-pt-dim">—</span>}</span>
-                                            {(rec.eyeVersion || rec.agentVersion) && (
+                                            <span>
+                                                {rec.agent || <span className="wg-pt-dim">—</span>}
+                                                {rec.agent && rec.agentVersion && (
+                                                    <span className="wg-pt-sw-versions">
+                                                        {' '}
+                                                        {rec.agentVersion}
+                                                    </span>
+                                                )}
+                                            </span>
+                                            {rec.eyeVersion && (
                                                 <span className="wg-pt-sw-versions">
-                                                    {[rec.eyeVersion && `EYE ${rec.eyeVersion}`, rec.agentVersion && `Agent ${rec.agentVersion}`]
-                                                        .filter(Boolean)
-                                                        .join(' · ')}
+                                                    EYE {rec.eyeVersion}
                                                 </span>
                                             )}
                                         </div>

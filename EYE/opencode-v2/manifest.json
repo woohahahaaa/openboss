@@ -1,6 +1,6 @@
 {
   "agent": "opencode-v2",
-  "version": "0.2.24",
+  "version": "0.2.25",
   "pluginDir": "plugin",
   "homeCandidates": [
     "$XDG_CONFIG_HOME/opencode",

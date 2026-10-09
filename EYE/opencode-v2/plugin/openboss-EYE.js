@@ -48,10 +48,10 @@ function writeAtomic(path, content) {
 
 // src/openboss-EYE.ts
 import { readFile } from "node:fs/promises";
-import { readFileSync as readFileSync6 } from "node:fs";
+import { readFileSync as readFileSync7 } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join as join4 } from "node:path";
-import { homedir as homedir4 } from "node:os";
+import { join as join5 } from "node:path";
+import { homedir as homedir5 } from "node:os";
 
 // src/disposable.ts
 class DisposeBag {
@@ -1368,6 +1368,96 @@ function validateCheckAgentMdValue(v) {
   return;
 }
 
+// src/openchamber-archive.ts
+import { readFileSync as readFileSync2, statSync } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { dirname, join as join2 } from "node:path";
+var ARCHIVE_FILE_NAME = "sessions-archive.json";
+var ENV_DATA_DIR = "OPENCHAMBER_DATA_DIR";
+var ENV_OPENCODE_CONFIG = "OPENCODE_CONFIG";
+var ENV_XDG_CONFIG_HOME = "XDG_CONFIG_HOME";
+var EMPTY = new Map;
+function resolveArchiveFilePath() {
+  const explicit = nonEmpty(process.env[ENV_DATA_DIR]);
+  if (explicit !== undefined)
+    return join2(explicit, ARCHIVE_FILE_NAME);
+  const managedConfig = nonEmpty(process.env[ENV_OPENCODE_CONFIG]);
+  if (managedConfig !== undefined)
+    return join2(dirname(managedConfig), ARCHIVE_FILE_NAME);
+  const xdg = nonEmpty(process.env[ENV_XDG_CONFIG_HOME]);
+  if (xdg !== undefined)
+    return join2(xdg, "openchamber", ARCHIVE_FILE_NAME);
+  return join2(homedir2(), ".config", "openchamber", ARCHIVE_FILE_NAME);
+}
+function createOpenChamberArchive(filePath) {
+  let snapshot;
+  const pathOf = () => filePath ?? resolveArchiveFilePath();
+  const load = () => {
+    const path = pathOf();
+    let mtimeMs;
+    try {
+      mtimeMs = statSync(path).mtimeMs;
+    } catch (err) {
+      if (err.code === "ENOENT")
+        return { filePath: path, entries: EMPTY };
+      return { filePath: path, entries: snapshot?.entries ?? EMPTY };
+    }
+    if (snapshot !== undefined && snapshot.filePath === path && snapshot.mtimeMs === mtimeMs) {
+      return { filePath: path, entries: snapshot.entries };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(readFileSync2(path, "utf8"));
+    } catch {
+      return { filePath: path, entries: snapshot?.entries ?? EMPTY };
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { filePath: path, entries: snapshot?.entries ?? EMPTY };
+    }
+    const entries = new Map;
+    for (const [id, value] of Object.entries(parsed)) {
+      if (id === "")
+        continue;
+      if (value === null) {
+        entries.set(id, null);
+        continue;
+      }
+      if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) {
+        entries.set(id, value);
+      }
+    }
+    snapshot = { filePath: path, mtimeMs, entries };
+    return { filePath: path, entries };
+  };
+  const apply = (session) => {
+    const entry = load().entries.get(session.id);
+    if (entry === undefined)
+      return session;
+    if (entry === null) {
+      if (session.archived === undefined)
+        return session;
+      const rest = { ...session };
+      delete rest.archived;
+      return rest;
+    }
+    if (session.archived === entry)
+      return session;
+    return { ...session, archived: entry };
+  };
+  return {
+    apply,
+    applyAll: (sessions) => sessions.map(apply),
+    filePath: pathOf
+  };
+}
+var openChamberArchive = createOpenChamberArchive();
+function nonEmpty(value) {
+  if (value === undefined)
+    return;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 // src/sub-function/get-session-info.ts
 var capability = {
   name: "get.session_info",
@@ -1383,10 +1473,13 @@ async function getSessionInfo(_ctx, input) {
     }
     if (input.sessionID !== undefined) {
       const session = await adapter.getSession(input.sessionID);
-      return { status: "ok", value: { session } };
+      return {
+        status: "ok",
+        value: { session: session === undefined ? undefined : openChamberArchive.apply(session) }
+      };
     }
     const sessions = await adapter.listSessions();
-    return { status: "ok", value: { sessions } };
+    return { status: "ok", value: { sessions: openChamberArchive.applyAll(sessions) } };
   } catch (err) {
     return capabilityError(errorMessage(err));
   }
@@ -1480,8 +1573,8 @@ function errorMessage4(err) {
 }
 
 // src/sub-function/set-agent-md.ts
-import { mkdirSync as mkdirSync2, readFileSync as readFileSync2, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname } from "node:path";
+import { mkdirSync as mkdirSync2, readFileSync as readFileSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import { dirname as dirname2 } from "node:path";
 
 // src/sub-function/agents-md.ts
 import { createHash } from "node:crypto";
@@ -1545,14 +1638,14 @@ function normalizeBlock(block) {
 }
 
 // src/sub-function/agent-md-path.ts
-import { homedir as homedir2 } from "node:os";
-import { join as join2 } from "node:path";
+import { homedir as homedir3 } from "node:os";
+import { join as join3 } from "node:path";
 function agentMdPath() {
   const override = process.env.OPENBOSS_AGENT_MD_PATH;
   if (override !== undefined && override !== "") {
     return override;
   }
-  return join2(homedir2(), ".config", "opencode", "AGENTS.md");
+  return join3(homedir3(), ".config", "opencode", "AGENTS.md");
 }
 
 // src/sub-function/set-agent-md.ts
@@ -1568,7 +1661,7 @@ async function setAgentMd(_ctx, input) {
     let current2 = "";
     let existed = false;
     try {
-      current2 = readFileSync2(target, "utf8");
+      current2 = readFileSync3(target, "utf8");
       existed = true;
     } catch (err) {
       if (err.code !== "ENOENT")
@@ -1576,7 +1669,7 @@ async function setAgentMd(_ctx, input) {
     }
     const replaced = existed && blockBounds(current2, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER).ok;
     const out = applyAgentMdBlock(current2, block, AGENT_MD_START_MARKER, AGENT_MD_END_MARKER);
-    mkdirSync2(dirname(target), { recursive: true });
+    mkdirSync2(dirname2(target), { recursive: true });
     writeFileSync2(target, out, "utf8");
     return { status: "ok", value: { path: target, written: true, replaced } };
   } catch (err) {
@@ -1588,7 +1681,7 @@ function errorMessage5(err) {
 }
 
 // src/sub-function/check-agent-md.ts
-import { readFileSync as readFileSync3 } from "node:fs";
+import { readFileSync as readFileSync4 } from "node:fs";
 var capability7 = {
   name: "check.agent_md",
   event: "check.agent_md",
@@ -1600,7 +1693,7 @@ async function checkAgentMd(_ctx, _input) {
     const target = agentMdPath();
     let text;
     try {
-      const raw = readFileSync3(target, "utf8");
+      const raw = readFileSync4(target, "utf8");
       text = raw.length > MAX_AGENT_MD_PREVIEW_BYTES ? undefined : raw;
     } catch (err) {
       if (err.code !== "ENOENT")
@@ -2470,9 +2563,9 @@ function defaultTimers() {
 
 // src/identity.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
-import { closeSync as closeSync2, mkdirSync as mkdirSync3, openSync as openSync2, readFileSync as readFileSync4, unlinkSync, writeFileSync as writeFileSync3 } from "node:fs";
-import { homedir as homedir3 } from "node:os";
-import { dirname as dirname2, join as join3 } from "node:path";
+import { closeSync as closeSync2, mkdirSync as mkdirSync3, openSync as openSync2, readFileSync as readFileSync5, unlinkSync, writeFileSync as writeFileSync3 } from "node:fs";
+import { homedir as homedir4 } from "node:os";
+import { dirname as dirname3, join as join4 } from "node:path";
 function createEyeRegistrationIdentity(groupingMode) {
   const hostID = readOrCreateHostID();
   const eyePID = process.pid;
@@ -2486,10 +2579,10 @@ function createEyeRegistrationIdentity(groupingMode) {
   };
 }
 function readOrCreateHostID() {
-  const path = join3(homedir3(), ".openboss", "host-id");
+  const path = join4(homedir4(), ".openboss", "host-id");
   const lockPath = `${path}.lock`;
   for (;; ) {
-    mkdirSync3(dirname2(path), { recursive: true });
+    mkdirSync3(dirname3(path), { recursive: true });
     let lockFD;
     try {
       lockFD = openSync2(lockPath, "wx", 384);
@@ -2500,7 +2593,7 @@ function readOrCreateHostID() {
     }
     try {
       try {
-        const hostID2 = readFileSync4(path, "utf8").trim();
+        const hostID2 = readFileSync5(path, "utf8").trim();
         if (hostID2.length > 0)
           return hostID2;
       } catch (error) {
@@ -2530,8 +2623,8 @@ var BOSS_STOP_DESCRIPTION = "Tell OpenBoss Center that this session (and any chi
 function buildBossStopDetail(requestID, directory, worktree) {
   return {
     requestID,
-    ...nonEmpty(directory) ? { directory } : {},
-    ...nonEmpty(worktree) ? { worktree } : {}
+    ...nonEmpty2(directory) ? { directory } : {},
+    ...nonEmpty2(worktree) ? { worktree } : {}
   };
 }
 function bossStopSessionKey(sessionID, directory, worktree) {
@@ -2574,7 +2667,7 @@ async function requestWithRetry(request, env, taskType, requestID) {
 function isStopAck(ack, taskType, requestID) {
   return ack.event.type === EVENT.Ack && ack.event.detail?.taskType === taskType && ack.event.detail?.requestID === requestID;
 }
-function nonEmpty(v) {
+function nonEmpty2(v) {
   return v !== undefined && v.length > 0;
 }
 
@@ -2608,15 +2701,15 @@ function buildBossProgressDetail(progressPercent, remainingSeconds, directory) {
   return {
     ...progressPercent !== null ? { progressPercent } : {},
     ...remainingSeconds !== null ? { remainingSeconds } : {},
-    ...nonEmpty2(directory) ? { directory } : {}
+    ...nonEmpty3(directory) ? { directory } : {}
   };
 }
-function nonEmpty2(v) {
+function nonEmpty3(v) {
   return v !== undefined && v.length > 0;
 }
 
 // src/tools/boss-unified.ts
-import { readFileSync as readFileSync5 } from "node:fs";
+import { readFileSync as readFileSync6 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 var MIN_MINUTES = 1;
@@ -2627,7 +2720,7 @@ function resolveToolGuide(guideDir) {
   if (guideDir === undefined || guideDir.length === 0)
     return BOSS_UNIFIED_DESCRIPTION_FALLBACK;
   try {
-    const text = readFileSync5(path.join(guideDir, "tool-guide.md"), "utf8").trim();
+    const text = readFileSync6(path.join(guideDir, "tool-guide.md"), "utf8").trim();
     return text.length > 0 ? text : BOSS_UNIFIED_DESCRIPTION_FALLBACK;
   } catch {
     return BOSS_UNIFIED_DESCRIPTION_FALLBACK;
@@ -2744,7 +2837,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.24";
+var EYE_VERSION = "0.2.25";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
@@ -2758,8 +2851,8 @@ var SUPPORTED_CAPABILITIES = [
 
 // src/openboss-EYE.ts
 var DEFAULT_CENTER_PORT = 18799;
-var PORT_FILE = join4(homedir4(), ".openboss", "port");
-var TOKEN_FILE = join4(homedir4(), ".openboss", "center-token");
+var PORT_FILE = join5(homedir5(), ".openboss", "port");
+var TOKEN_FILE = join5(homedir5(), ".openboss", "center-token");
 var ENV_PORT = "OPENBOSS_PORT";
 var ENV_DEBUG = "OPENBOSS_EYE_DEBUG";
 var AGENT_NAME = "opencode-v2";
@@ -3005,7 +3098,7 @@ function parsePort(s) {
 }
 function readCenterToken() {
   try {
-    const raw = readFileSync6(TOKEN_FILE, "utf8").trim();
+    const raw = readFileSync7(TOKEN_FILE, "utf8").trim();
     return raw;
   } catch (err) {
     console.error(`[openboss] auth token missing: ${err instanceof Error ? err.message : String(err)}`);
@@ -3015,7 +3108,7 @@ function readCenterToken() {
 function discoverParentPid() {
   if (process.platform === "linux") {
     try {
-      const stat = readFileSync6(`/proc/${process.pid}/stat`, { encoding: "utf8" });
+      const stat = readFileSync7(`/proc/${process.pid}/stat`, { encoding: "utf8" });
       const close = stat.lastIndexOf(")");
       if (close < 0)
         return 0;

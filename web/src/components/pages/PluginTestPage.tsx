@@ -268,23 +268,6 @@ export function PluginTestPage() {
                             </select>
                         </label>
                         <label className="wg-pt-field">
-                            <span className="wg-pt-label">EYE 插件版本</span>
-                            <input
-                                className="wg-pt-input"
-                                value={eyeVersion}
-                                placeholder="Center 最新插件版本"
-                                onChange={(e) => {
-                                    setEyeVersion(e.target.value);
-                                    cacheNow({
-                                        agent,
-                                        eyeVersion: e.target.value,
-                                        agentVersion,
-                                        items,
-                                    });
-                                }}
-                            />
-                        </label>
-                        <label className="wg-pt-field">
                             <span className="wg-pt-label">Agent 版本</span>
                             <input
                                 className="wg-pt-input"
@@ -296,6 +279,23 @@ export function PluginTestPage() {
                                         agent,
                                         eyeVersion,
                                         agentVersion: e.target.value,
+                                        items,
+                                    });
+                                }}
+                            />
+                        </label>
+                        <label className="wg-pt-field">
+                            <span className="wg-pt-label">EYE 插件版本</span>
+                            <input
+                                className="wg-pt-input"
+                                value={eyeVersion}
+                                placeholder="Center 最新插件版本"
+                                onChange={(e) => {
+                                    setEyeVersion(e.target.value);
+                                    cacheNow({
+                                        agent,
+                                        eyeVersion: e.target.value,
+                                        agentVersion,
                                         items,
                                     });
                                 }}

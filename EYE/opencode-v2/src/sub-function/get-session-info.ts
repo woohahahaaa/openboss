@@ -3,6 +3,7 @@
 // are enriched with the model from the session's most recent user message.
 
 import { getOpenCodeHostContext } from "../opencode-context.js";
+import { openChamberArchive } from "../openchamber-archive.js";
 import { capabilityError } from "./errors.js";
 import type {
   ActionResult,
@@ -30,10 +31,13 @@ export async function getSessionInfo(
     }
     if (input.sessionID !== undefined) {
       const session = await adapter.getSession(input.sessionID);
-      return { status: "ok", value: { session } };
+      return {
+        status: "ok",
+        value: { session: session === undefined ? undefined : openChamberArchive.apply(session) },
+      };
     }
     const sessions = await adapter.listSessions();
-    return { status: "ok", value: { sessions } };
+    return { status: "ok", value: { sessions: openChamberArchive.applyAll(sessions) } };
   } catch (err) {
     return capabilityError(errorMessage(err));
   }
