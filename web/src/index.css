@@ -2754,11 +2754,12 @@
 }
 /* Per-row scan-in-progress state (install + uninstall step tables). */
 .wg-ig-stage.loading {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
     color: var(--muted-foreground);
     animation: wg-pulse 1.4s ease-in-out infinite;
+}
+.wg-ig-stage.loading svg {
+    vertical-align: -2px;
+    margin-right: 6px;
 }
 @keyframes wg-pulse {
     0%, 100% { opacity: 1; }
