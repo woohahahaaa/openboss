@@ -122,7 +122,9 @@ func TestConfigReset_allScopeRestoresDefaults(t *testing.T) {
 	}
 }
 
-func TestConfigReset_fieldsRestoresNumericKeepsReminder(t *testing.T) {
+// TestConfigReset_fieldsScopeIsNoOp covers scope "fields" after every global
+// variable became built-in: the scope still answers 200 but rewrites nothing.
+func TestConfigReset_fieldsScopeIsNoOp(t *testing.T) {
 	cfg := customConfig()
 	path := resetTestPath(t)
 	if err := config.SaveTo(path, cfg); err != nil {
@@ -144,24 +146,10 @@ func TestConfigReset_fieldsRestoresNumericKeepsReminder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := config.DefaultsFrom(filepath.Dir(filepath.Dir(path)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want.ReminderText = cfg.ReminderText
-	want.ProgressReportText = cfg.ProgressReportText
-	want.AgentMdText = cfg.AgentMdText
-	want.ToolGuideText = cfg.ToolGuideText
-	// 这 3 个已改成画布常量节点驱动（不再是可编辑全局变量）："fields" 重置
-	// 不再触碰它们，保留自定义值。
-	want.QuietDefaultMin = cfg.QuietDefaultMin
-	want.StopGraceMin = cfg.StopGraceMin
-	want.ProgressReportRemindMin = cfg.ProgressReportRemindMin
-	// EyeDisplayRetentionSec 已从设置项移除（改用内置默认 60）：不再是
-	// "fields" 重置范围，保留自定义值。
-	want.EyeDisplayRetentionSec = cfg.EyeDisplayRetentionSec
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("after fields reset = %+v, want defaults with ReminderText %q kept", got, want.ReminderText)
+	// Fields() is empty now (every global variable is built-in), so the
+	// "fields" scope is a no-op and the whole custom config survives.
+	if !reflect.DeepEqual(got, cfg) {
+		t.Fatalf("after fields reset = %+v, want the untouched config %+v", got, cfg)
 	}
 }
 

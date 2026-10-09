@@ -201,11 +201,20 @@ func Run(args []string) error {
 	}
 	fs := flag.NewFlagSet("boss", flag.ContinueOnError)
 	dev := fs.Bool("dev", false, "enable development logging")
+	port := fs.Int("port", 0, "preferred service port (1-65535; persisted to config)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return err
+	}
+	if *port != 0 {
+		if *port < 1 || *port > 65535 {
+			return fmt.Errorf("port: invalid --port %d (want 1-65535)", *port)
+		}
+		// The supervisor/serve child processes inherit the environment, so
+		// exporting it is enough to reach the process that persists it.
+		_ = os.Setenv("OPENBOSS_PORT", strconv.Itoa(*port))
 	}
 	logf := makeLogger(*dev)
 
@@ -218,12 +227,42 @@ func Run(args []string) error {
 		return runService(fs.Args())
 	case "upgrade":
 		return runUpgrade()
+	case "port":
+		return runPort(fs.Args())
 	case "version":
 		fmt.Println(Version)
 		return nil
 	default:
-		return fmt.Errorf("boss: unknown command %q (expected: serve | up | service | upgrade | version)", subcommand)
+		return fmt.Errorf("boss: unknown command %q (expected: serve | up | service | upgrade | port | version)", subcommand)
 	}
+}
+
+// runPort reads or writes the preferred service port in config.json:
+//
+//	boss port        print the configured port (0 = auto)
+//	boss port 9000   persist 9000 as the preferred port
+//
+// Packaging/creation flows (install.sh) use it to pin the port without the
+// settings UI, which no longer offers any global variables.
+func runPort(args []string) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	if len(args) == 0 {
+		fmt.Println(cfg.Port)
+		return nil
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(args[0]))
+	if err != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("port: invalid port %q (want 1-65535)", args[0])
+	}
+	cfg.Port = n
+	if err := config.Save(cfg); err != nil {
+		return fmt.Errorf("save config: %w", err)
+	}
+	fmt.Printf("port: %d\n", n)
+	return nil
 }
 
 // runServer runs the center service (config, dynamic loopback port, lock,
@@ -265,6 +304,21 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		return fmt.Errorf("load config: %w", err)
 	}
 	logf("config: %+v", cfg)
+	// Creation-time port override: --port / OPENBOSS_PORT (set by install.sh
+	// or a packaging flow) wins over the stored value and is persisted so the
+	// autostart service keeps using it after the next login.
+	if raw := strings.TrimSpace(os.Getenv("OPENBOSS_PORT")); raw != "" {
+		if p, convErr := strconv.Atoi(raw); convErr != nil || p < 1 || p > 65535 {
+			logf("OPENBOSS_PORT=%q ignored (want 1-65535)", raw)
+		} else if p != cfg.Port {
+			cfg.Port = p
+			if err := config.Save(cfg); err != nil {
+				logf("persist OPENBOSS_PORT=%d: %v", p, err)
+			} else {
+				logf("preferred port from OPENBOSS_PORT: %d", p)
+			}
+		}
+	}
 	// cfg is the live, hot-reloadable config. POST /api/config saves a new
 	// snapshot and replaces this variable; readers (pairModeActive) guard with
 	// cfgMu so a toggle takes effect without a Center restart.

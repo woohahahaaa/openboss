@@ -1,7 +1,6 @@
 package config
 
 import (
-	"reflect"
 	"testing"
 )
 
@@ -43,40 +42,6 @@ func TestLoadFromFillsMissingEyeTimingSeconds(t *testing.T) {
 	}
 	if cfg.QuietDefaultMin != 1 {
 		t.Errorf("QuietDefaultMin = %d, want 1 preserved", cfg.QuietDefaultMin)
-	}
-}
-
-func TestEyeTimingFieldsKeysMatchJSONTags(t *testing.T) {
-	// Given
-	wantFields := map[string]string{
-		"sessionEyePairTimeoutSec": "SessionEyePairTimeoutSec",
-	}
-	fieldsByKey := make(map[string]Field, len(Fields()))
-	for _, field := range Fields() {
-		fieldsByKey[field.Key] = field
-	}
-	configType := reflect.TypeOf(Config{})
-
-	for key, exported := range wantFields {
-		t.Run(key, func(t *testing.T) {
-			// When
-			metadata, metadataExists := fieldsByKey[key]
-			configField, configFieldExists := configType.FieldByName(exported)
-
-			// Then
-			if !metadataExists {
-				t.Errorf("Fields() has no entry for %q", key)
-			}
-			if !configFieldExists {
-				t.Fatalf("Config has no field %q", exported)
-			}
-			if tag := configField.Tag.Get("json"); tag != key {
-				t.Errorf("Config.%s JSON tag = %q, want %q", exported, tag, key)
-			}
-			if metadata.Key != key {
-				t.Errorf("Field.Key = %q, want %q", metadata.Key, key)
-			}
-		})
 	}
 }
 

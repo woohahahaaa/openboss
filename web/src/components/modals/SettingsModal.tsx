@@ -15,7 +15,6 @@ import {
     resetConfig,
     saveConfig,
     restartCenter,
-    type ConfigField,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 import { useMonitor } from '@/lib/monitor';
@@ -27,11 +26,10 @@ import { fetchAgentCatalog, type AgentCatalogEntry } from '@/lib/api';
 import { openExternalPage } from '@/lib/externalPage';
 import { useUpdateStatus } from '@/lib/update';
 
-type Tab = 'center' | 'config' | 'prompt' | 'pairing' | 'pluginTest';
+type Tab = 'center' | 'prompt' | 'pairing' | 'pluginTest';
 
 const TABS: { id: Tab; label: string }[] = [
     { id: 'center', label: 'OpenBoss Center' },
-    { id: 'config', label: '全局变量' },
     { id: 'prompt', label: '提示语' },
     { id: 'pairing', label: '配对模式' },
     { id: 'pluginTest', label: '测试记录' },
@@ -152,25 +150,6 @@ const DEFAULT_COMMANDS: string[] = ['boss'];
 // cannot call tools — that is NOT a tool, so it is tagged in the editor for
 // spelling checks and listed in the tool legend marked as the fallback.
 const TEXT_ONLY_BOSS_FALLBACK = ['boss_stop'];
-
-// Visual grouping for the global-variables editor. The backend returns a flat
-// list; `keys` are the field keys that belong to each group, in the order
-// they should appear. `description` is a one-liner explaining what the group
-// controls, written for a non-technical user. Fields whose key is missing
-// from this map are dropped into an "其他" group at the bottom so they never
-// disappear silently.
-const CONFIG_FIELD_GROUPS: { title: string; description: string; keys: string[] }[] = [
-    {
-        title: '会话与 Eye',
-        description: 'Eye 小助手没回话等多久算掉线、已经停掉的会话在列表里保留多久才彻底清掉。',
-        keys: ['sessionEyePairTimeoutSec', 'stopGraceMin'],
-    },
-    {
-        title: '服务',
-        description: 'Center 自己对外提供 Web 服务的端口号。',
-        keys: ['port'],
-    },
-];
 
 // Boss-tool recognition is purely for visual feedback in the editor; the
 // server never substitutes these. The tool legend lists the unified `boss`
@@ -323,7 +302,6 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
                                 restarting={restarting}
                             />
                         )}
-                        {tab === 'config' && <ConfigPanel />}
                         {tab === 'prompt' && <PromptPanel state={state} />}
                         {tab === 'pairing' && (
                             <PairingModePanel catalog={catalog} stateAgents={listAgents(state)} />
@@ -715,138 +693,6 @@ async function refreshUI(): Promise<void> {
     const url = new URL(window.location.href);
     url.searchParams.set('openboss_refresh', String(Date.now()));
     window.location.replace(url.toString());
-}
-
-function ConfigPanel() {
-    const { push } = useNotifications();
-    const [fields, setFields] = useState<ConfigField[] | null>(null);
-    const [msg, setMsg] = useState('');
-    const [values, setValues] = useState<Record<string, string>>({});
-
-    const loadConfig = useCallback(() => {
-        void fetchConfig().then((snap) => {
-            if (!snap) {
-                setMsg('无法读取配置');
-                return;
-            }
-            setFields(snap.fields);
-            setValues(
-                Object.fromEntries(
-                    snap.fields.map((f) => [f.key, String(f.value)]),
-                ),
-            );
-        });
-    }, []);
-
-    useEffect(() => {
-        loadConfig();
-    }, [loadConfig]);
-
-    const handleReset = async () => {
-        const res = await resetConfig('fields');
-        if (!res.ok) {
-            push({ text: res.message ?? '恢复默认失败', kind: 'error' });
-            return;
-        }
-        setMsg('');
-        push({ text: '已恢复默认', kind: 'success' });
-        loadConfig();
-    };
-
-    const handleSave = async () => {
-        if (!fields) return;
-        const out: Record<string, number> = {};
-        for (const f of fields) {
-            const raw_str = (values[f.key] ?? '').trim();
-            const v = Number(raw_str);
-            if (!raw_str || !Number.isFinite(v)) {
-                setMsg(`保存失败：${f.label} 必须为数字`);
-                return;
-            }
-            if (f.min > 0 && v < f.min) {
-                setMsg(`保存失败：${f.label} 不能小于 ${f.min}`);
-                return;
-            }
-            if (f.max > 0 && v > f.max) {
-                setMsg(`保存失败：${f.label} 不能大于 ${f.max}`);
-                return;
-            }
-            out[f.key] = v;
-        }
-        const err = await saveConfig(out);
-        setMsg(err ? `保存失败: ${err}` : '已保存（重启 center 后生效）');
-        push({
-            text: err ? `配置保存失败：${err}` : '配置已保存（重启 center 后生效）',
-            kind: err ? 'error' : 'success',
-        });
-    };
-
-    return (
-        <div>
-            {!fields ? (
-                <div className="wg-empty">加载中…</div>
-            ) : (
-                <>
-                    {(() => {
-                        const byKey = new Map(fields.map((f) => [f.key, f]));
-                        const used = new Set<string>();
-                        const renderField = (f: ConfigField) => (
-                            <div key={f.key} className="wg-field">
-                                <label>{f.label}</label>
-                                <input
-                                    className="wg-input"
-                                    value={values[f.key] ?? ''}
-                                    onChange={(e) =>
-                                        setValues((prev) => ({
-                                            ...prev,
-                                            [f.key]: e.target.value,
-                                        }))
-                                    }
-                                />
-                                {f.help && <div className="wg-help">{f.help}</div>}
-                            </div>
-                        );
-                        const renderGroup = (
-                            title: string,
-                            description: string,
-                            items: ConfigField[],
-                            key: string,
-                        ) =>
-                            items.length === 0 ? null : (
-                                <div key={key} className="wg-cfg-group">
-                                    <div className="wg-section-title">{title}</div>
-                                    <div className="wg-cfg-group-desc">{description}</div>
-                                    {items.map(renderField)}
-                                </div>
-                            );
-                        const namedGroups = CONFIG_FIELD_GROUPS.map((g) => {
-                            const items = g.keys
-                                .map((k) => byKey.get(k))
-                                .filter((f): f is ConfigField => Boolean(f));
-                            g.keys.forEach((k) => used.add(k));
-                            return renderGroup(g.title, g.description, items, g.title);
-                        });
-                        const leftover = fields.filter((f) => !used.has(f.key));
-                        const trailing = renderGroup('其他', '暂未归类的配置项。', leftover, '其他');
-                        return [...namedGroups, trailing];
-                    })()}
-                    {msg && <div className="wg-msg">{msg}</div>}
-                    <div className="wg-modal-actions-row">
-                        <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={() => void handleSave()}
-                        >
-                            保存
-                        </Button>
-                        <LongPressButton onConfirm={() => void handleReset()}>
-                            恢复默认
-                        </LongPressButton>
-                    </div>
-                </>
-            )}
-        </div>
-    );
 }
 
 function HighlightedTextarea({

@@ -11,8 +11,8 @@ import (
 
 func TestFieldsCount(t *testing.T) {
 	fs := Fields()
-	if len(fs) != 2 {
-		t.Fatalf("Fields() returned %d entries, want 2", len(fs))
+	if len(fs) != 0 {
+		t.Fatalf("Fields() returned %d entries, want 0 (all built-in)", len(fs))
 	}
 }
 

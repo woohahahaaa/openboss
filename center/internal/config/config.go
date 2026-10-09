@@ -399,28 +399,12 @@ type Field struct {
 	Set   func(c *Config, v int)
 }
 
-// Fields returns the editable global-config entries in display order.
+// Fields returns the editable global-config entries in display order. Every
+// global variable is built-in now: the settings UI no longer offers them, and
+// the port is pinned at creation time (`boss port N` / --port / OPENBOSS_PORT)
+// instead. The list is intentionally empty.
 func Fields() []Field {
-	return []Field{
-		{
-			Key:   "sessionEyePairTimeoutSec",
-			Label: "Session 专属 Eye 配对超时（秒）",
-			Help:  "Eye 配对超时；超过就视为未接上",
-			Min:   1,
-			Max:   3600,
-			Get:   func(c Config) int { return c.SessionEyePairTimeoutSec },
-			Set:   func(c *Config, v int) { c.SessionEyePairTimeoutSec = v },
-		},
-		{
-			Key:   "port",
-			Label: "中央服务端口",
-			Help:  "Center Web 服务的端口；占用了就换一个",
-			Min:   1024,
-			Max:   65535,
-			Get:   func(c Config) int { return c.Port },
-			Set:   func(c *Config, v int) { c.Port = v },
-		},
-	}
+	return nil
 }
 
 // ResolvePort returns the port Center should listen on. The configured port is
