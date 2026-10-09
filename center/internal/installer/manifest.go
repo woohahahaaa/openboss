@@ -68,8 +68,9 @@ type Manifest struct {
 // expandPath: $HOME, $XDG_CONFIG_HOME, ~ and <home> (first existing home
 // candidate; see Manifest.homeCandidates via DetectInput).
 type Operation struct {
-	// Op is one of: copy | copyDir | remove | modify | jsonSet | append |
-	// blockReplace | blockRemove | fetchAgentMd | toolGuide.
+	// Op is one of: copy | copyDir | remove | modify | jsonSet |
+	// jsonSetDelete | append | blockReplace | blockRemove | fetchAgentMd |
+	// toolGuide.
 	Op string `json:"op"`
 	// Src is a file or directory relative to PluginDir (copy/copyDir).
 	Src string `json:"src,omitempty"`
@@ -430,6 +431,19 @@ func BuildPlan(in DetectInput, agent string) (*Plan, error) {
 				return nil, fmt.Errorf("installer: jsonSet %s: value expansion: %w", p, err)
 			}
 			exec.Value = value
+		case "jsonSetDelete":
+			// Remove a dotted JSON key (install-time cleanup of legacy
+			// registrations). The file itself is created by the host, so a
+			// missing file or key is a no-op — never an error.
+			p, err := expandPath(in, op.Path, home)
+			if err != nil {
+				return nil, fmt.Errorf("installer: jsonSetDelete path %q: %w", op.Path, err)
+			}
+			if op.Key == "" {
+				return nil, fmt.Errorf("installer: jsonSetDelete %s: missing key", p)
+			}
+			exec.PathAbs = p
+			exec.Key = op.Key
 		case "append":
 			p, err := expandPath(in, op.Path, home)
 			if err != nil {

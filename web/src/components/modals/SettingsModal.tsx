@@ -720,7 +720,6 @@ async function refreshUI(): Promise<void> {
 function ConfigPanel() {
     const { push } = useNotifications();
     const [fields, setFields] = useState<ConfigField[] | null>(null);
-    const [path, setPath] = useState('');
     const [msg, setMsg] = useState('');
     const [values, setValues] = useState<Record<string, string>>({});
 
@@ -731,7 +730,6 @@ function ConfigPanel() {
                 return;
             }
             setFields(snap.fields);
-            setPath(snap.path);
             setValues(
                 Object.fromEntries(
                     snap.fields.map((f) => [f.key, String(f.value)]),
@@ -789,7 +787,6 @@ function ConfigPanel() {
                 <div className="wg-empty">加载中…</div>
             ) : (
                 <>
-                    <div className="wg-cfg-path-note">配置文件: {path}，可以在本界面编辑也可以直接编辑该文件</div>
                     {(() => {
                         const byKey = new Map(fields.map((f) => [f.key, f]));
                         const used = new Set<string>();

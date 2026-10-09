@@ -44,8 +44,8 @@ describe("composeManifest", () => {
   test("overrides replace whole values (arrays are not concatenated)", () => {
     const composed = composeManifest(baseManifestSource, agentManifestOverrides);
     expect(composed.agent).toBe("workbuddy");
-    expect(composed.operations).toHaveLength(7);
-    expect(composed.operations[6]).toEqual({
+    expect(composed.operations).toHaveLength(8);
+    expect(composed.operations[7]).toEqual({
       op: "fetchAgentMd",
       dst: "$HOME/.workbuddy/AGENTS.md",
       startMarker: "<!-- [openboss]:start",
@@ -62,17 +62,22 @@ describe("composeManifest", () => {
       dst: "<home>/plugins/marketplaces/openboss-local/.codebuddy-plugin/marketplace.json",
     });
     expect(composed.operations[2]).toEqual({
+      op: "jsonSetDelete",
+      path: "$HOME/.workbuddy/mcp.json",
+      key: "mcpServers.openboss-EYE",
+    });
+    expect(composed.operations[3]).toEqual({
       op: "copyDir",
       src: "extension/openboss-eye-bridge",
       dst: "$HOME/.workbuddy/extensions-dev/openboss-eye-bridge",
     });
-    expect(composed.operations[3]).toEqual({
+    expect(composed.operations[4]).toEqual({
       op: "toolGuide",
       dst: "<home>/plugins/marketplaces/openboss-local/plugins/openboss-EYE/bin/tool-guide.md",
     });
-    expect(composed.operations[4].op).toBe("jsonSet");
-    expect(composed.operations[4].key).toBe("openboss-local");
-    expect(composed.operations[5].key).toBe("enabledPlugins.openboss-EYE@openboss-local");
+    expect(composed.operations[5].op).toBe("jsonSet");
+    expect(composed.operations[5].key).toBe("openboss-local");
+    expect(composed.operations[6].key).toBe("enabledPlugins.openboss-EYE@openboss-local");
     expect(composed.detect.expectedName).toBe("openboss-EYE");
     expect(composed.detect.versionRegex).toContain("EYE_VERSION");
     expect(composed.restart).toEqual({ process: "workbuddy" });
@@ -83,7 +88,7 @@ describe("composeManifest", () => {
     composed.operations.push({ op: "remove", path: "/x" });
     composed.detect.installedFiles.push("/y");
     const again = composeManifest(baseManifestSource, agentManifestOverrides);
-    expect(again.operations).toHaveLength(7);
+    expect(again.operations).toHaveLength(8);
     expect(again.detect.installedFiles).toHaveLength(1);
   });
 });

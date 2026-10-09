@@ -2146,7 +2146,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.12";
+var EYE_VERSION = "0.2.13";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

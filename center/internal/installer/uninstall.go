@@ -41,7 +41,8 @@ func reverseOps(ops []Operation) []Operation {
 		case "blockReplace":
 			rev = append(rev, Operation{Op: "blockRemove", Dst: op.Dst, Path: op.Path, StartMarker: op.StartMarker, EndMarker: op.EndMarker})
 		default:
-			// remove / blockRemove / unknown: nothing to undo.
+			// remove / blockRemove / jsonSetDelete (install-time cleanup) /
+			// unknown: nothing to undo.
 		}
 	}
 	return rev

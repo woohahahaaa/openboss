@@ -314,6 +314,24 @@
     white-space: nowrap;
     color: var(--success, #22c55e);
 }
+/* 侧边栏 agent 行的「插件有更新」按钮：有更新时替代右侧计数与设置齿轮，
+   点击直达该 agent 的插件安装弹窗。 */
+.wg-agent-update-btn {
+    flex-shrink: 0;
+    border: 1px solid color-mix(in oklab, var(--success, #22c55e) 55%, transparent);
+    border-radius: 6px;
+    padding: 1px 6px;
+    background: color-mix(in oklab, var(--success, #22c55e) 10%, transparent);
+    color: var(--success, #22c55e);
+    font-size: 11px;
+    line-height: 1.4;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 120ms ease;
+}
+.wg-agent-update-btn:hover {
+    background: color-mix(in oklab, var(--success, #22c55e) 20%, transparent);
+}
 .wg-sidebar-version {
     color: var(--muted-foreground);
     font-size: 12px;
@@ -1072,18 +1090,6 @@
     line-height: 1.45;
     margin-top: 0;
     opacity: 0.78;
-}
-/* Boxed file-path note at the top of the config editor: tells the user which
-   JSON file backs the form and that they can edit it directly. No rounded
-   corners — sharp border matches the rest of the modal chrome. */
-.wg-cfg-path-note {
-    padding: 8px 12px;
-    border: 1px solid var(--border);
-    background: var(--card);
-    font-size: 12px;
-    color: var(--muted-foreground);
-    margin-bottom: 14px;
-    word-break: break-all;
 }
 /* Runtime-log panel removed with the /api/runtime/log feature: watchdog
    decisions now live in the debug console (web/src/components/pages/

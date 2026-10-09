@@ -2,6 +2,7 @@
 package installer
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -57,6 +58,10 @@ func ApplyManifest(plan *Plan) error {
 		case "jsonSet":
 			if err := jsonSetFile(op.PathAbs, op.Key, op.Value); err != nil {
 				return fmt.Errorf("installer: jsonSet %s: %w", op.PathAbs, err)
+			}
+		case "jsonSetDelete":
+			if err := jsonSetDeleteFile(op.PathAbs, op.Key); err != nil {
+				return fmt.Errorf("installer: jsonSetDelete %s: %w", op.PathAbs, err)
 			}
 		case "append":
 			if err := appendBlock(op.PathAbs, op.Marker, op.Content); err != nil {
@@ -400,6 +405,35 @@ func jsonSetFile(path, key string, value json.RawMessage) error {
 	}
 	out = append(out, '\n')
 	return os.WriteFile(path, out, 0o644)
+}
+
+// jsonSetDeleteFile removes the dotted key from the JSON file at path. A
+// missing file is a no-op (nothing to clean); an existing file that is not
+// valid JSON is left untouched and reported as an error, mirroring
+// jsonSetFile's refuse-to-rewrite rule.
+func jsonSetDeleteFile(path, key string) error {
+	if key == "" {
+		return fmt.Errorf("jsonSetDelete requires a non-empty key")
+	}
+	data, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if len(data) > maxManifestFileBytes {
+			return fmt.Errorf("jsonSetDelete target %s too large (%d bytes > %d cap)", path, len(data), maxManifestFileBytes)
+		}
+		out, err := jsonKeyDelete(data, key)
+		if err != nil {
+			return fmt.Errorf("jsonSetDelete target %s is not valid JSON: %v (refusing to rewrite it; fix the config file and retry)", path, err)
+		}
+		if out == nil || bytes.Equal(out, data) {
+			return nil // empty document or missing key: nothing to delete
+		}
+		return os.WriteFile(path, out, 0o644)
+	case os.IsNotExist(err):
+		return nil
+	default:
+		return err
+	}
 }
 
 // jsonKeyDelete removes the dotted key from a JSON document. A missing key is

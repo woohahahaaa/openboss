@@ -117,6 +117,13 @@ func checkOpApplied(op OpExec) bool {
 			return false
 		}
 		return jsonKeyExists(data, op.Key)
+	case "jsonSetDelete":
+		// Install-time cleanup: "applied" means the file or key is gone.
+		data, err := os.ReadFile(op.PathAbs)
+		if err != nil {
+			return os.IsNotExist(err)
+		}
+		return !jsonKeyExists(data, op.Key)
 	case "append":
 		data, err := os.ReadFile(op.PathAbs)
 		if err != nil {

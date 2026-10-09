@@ -19,6 +19,7 @@ export type ManifestOp =
   | "remove"
   | "modify"
   | "jsonSet"
+  | "jsonSetDelete"
   | "append"
   | "blockReplace"
   | "blockRemove"
@@ -32,6 +33,7 @@ export const MANIFEST_OPS = [
   "remove",
   "modify",
   "jsonSet",
+  "jsonSetDelete",
   "append",
   "blockReplace",
   "blockRemove",

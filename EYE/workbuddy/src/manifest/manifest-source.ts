@@ -66,6 +66,17 @@ export const agentManifestOverrides: ManifestSource = {
       src: "marketplace.json",
       dst: `<home>/plugins/marketplaces/${MARKETPLACE}/.codebuddy-plugin/marketplace.json`,
     },
+    // Legacy cleanup: pre-marketplace installs registered the EYE MCP server
+    // in the user-level ~/.workbuddy/mcp.json. Newer WorkBuddy builds project
+    // plugin MCP servers under the same id, and the user-scope item shadows
+    // the plugin one (so the EYE MCP child never starts and Center shows no
+    // process). Delete the stale entry on every install; a missing file or
+    // key is a no-op.
+    {
+      op: "jsonSetDelete",
+      path: "$HOME/.workbuddy/mcp.json",
+      key: `mcpServers.${WORKBUDDY_PLUGIN_ID}`,
+    },
     {
       op: "copyDir",
       src: "extension/openboss-eye-bridge",

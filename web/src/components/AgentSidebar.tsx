@@ -66,6 +66,8 @@ export function AgentSidebar({
     const [settingsAgent, setSettingsAgent] = useState<string | null>(null);
     // True while the add-agent install wizard is open (sidebar + button).
     const [installOpen, setInstallOpen] = useState(false);
+    // 安装弹窗直达的 agent（「插件有更新」按钮进入）；null = 先显示 agent 列表。
+    const [installAgent, setInstallAgent] = useState<string | null>(null);
     // Name of the agent whose Agent.MD status dialog is open (brain icon).
     const [mdModalAgent, setMdModalAgent] = useState<string | null>(null);
     const effective = open ?? expandedAgent;
@@ -98,7 +100,10 @@ export function AgentSidebar({
                         width={28}
                         ariaLabel="添加 Agent"
                         title="安装新的 Agent 插件"
-                        onClick={() => setInstallOpen(true)}
+                        onClick={() => {
+                            setInstallAgent(null);
+                            setInstallOpen(true);
+                        }}
                         icon={<Plus className="size-3.5" />}
                     />
                 </div>
@@ -121,38 +126,48 @@ export function AgentSidebar({
                                             <ChevronRightIcon className="size-3.5" />
                                         </span>
                                         <span className="wg-agent-name">{agent.name}</span>
-                                        {eyeUpdates?.[agent.name] && (
-                                            <span
-                                                className="wg-update-tag"
-                                                title={`EYE 插件有更新：本机已安装 ${eyeUpdates[agent.name].installed}，库内 ${eyeUpdates[agent.name].latest}（点右侧齿轮更新）`}
+                                        {eyeUpdates?.[agent.name] ? (
+                                            <button
+                                                type="button"
+                                                className="wg-agent-update-btn"
+                                                title={`EYE 插件有更新：本机已安装 ${eyeUpdates[agent.name].installed}，库内 ${eyeUpdates[agent.name].latest}（点击安装/更新）`}
+                                                onClick={(e) => {
+                                                    // Don't toggle the agent row.
+                                                    e.stopPropagation();
+                                                    setInstallAgent(agent.name);
+                                                    setInstallOpen(true);
+                                                }}
                                             >
                                                 插件有更新
-                                            </span>
+                                            </button>
+                                        ) : (
+                                            <>
+                                                <span className="wg-agent-count">
+                                                    {agent.groups.length || agent.processes.length}
+                                                </span>
+                                                <span
+                                                    className="wg-agent-settings"
+                                                    role="button"
+                                                    tabIndex={0}
+                                                    aria-label={`设置 ${agent.name} 插件`}
+                                                    title="插件管理"
+                                                    onClick={(e) => {
+                                                        // Don't toggle the agent row.
+                                                        e.stopPropagation();
+                                                        setSettingsAgent(agent.name);
+                                                    }}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === 'Enter' || e.key === ' ') {
+                                                            e.preventDefault();
+                                                            e.stopPropagation();
+                                                            setSettingsAgent(agent.name);
+                                                        }
+                                                    }}
+                                                >
+                                                    <SettingsIcon className="size-4" />
+                                                </span>
+                                            </>
                                         )}
-                                        <span className="wg-agent-count">
-                                            {agent.groups.length || agent.processes.length}
-                                        </span>
-                                        <span
-                                            className="wg-agent-settings"
-                                            role="button"
-                                            tabIndex={0}
-                                            aria-label={`设置 ${agent.name} 插件`}
-                                            title="插件管理"
-                                            onClick={(e) => {
-                                                // Don't toggle the agent row.
-                                                e.stopPropagation();
-                                                setSettingsAgent(agent.name);
-                                            }}
-                                            onKeyDown={(e) => {
-                                                if (e.key === 'Enter' || e.key === ' ') {
-                                                    e.preventDefault();
-                                                    e.stopPropagation();
-                                                    setSettingsAgent(agent.name);
-                                                }
-                                            }}
-                                        >
-                                            <SettingsIcon className="size-4" />
-                                        </span>
                                     </div>
                                     {isOpen && (
                                         <div className="wg-agent-procs">
@@ -269,6 +284,7 @@ export function AgentSidebar({
                         // After removal, jump straight into the agent picker
                         // so the user can take over another Agent.
                         setSettingsAgent(null);
+                        setInstallAgent(null);
                         setInstallOpen(true);
                     }}
                 />
@@ -276,11 +292,16 @@ export function AgentSidebar({
 
             {installOpen && (
                 <InstallAgentModal
+                    initialAgent={installAgent ?? undefined}
                     onInstalled={(agent) => {
                         setInstallOpen(false);
+                        setInstallAgent(null);
                         onInstalled?.(agent);
                     }}
-                    onClose={() => setInstallOpen(false)}
+                    onClose={() => {
+                        setInstallOpen(false);
+                        setInstallAgent(null);
+                    }}
                 />
             )}
 

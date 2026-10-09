@@ -1,6 +1,6 @@
 {
   "agent": "workbuddy",
-  "version": "0.2.25",
+  "version": "0.2.26",
   "pluginDir": "plugin",
   "homeCandidates": [
     "$HOME/.workbuddy"
@@ -16,6 +16,11 @@
       "op": "copy",
       "src": "marketplace.json",
       "dst": "<home>/plugins/marketplaces/openboss-local/.codebuddy-plugin/marketplace.json"
+    },
+    {
+      "op": "jsonSetDelete",
+      "path": "$HOME/.workbuddy/mcp.json",
+      "key": "mcpServers.openboss-EYE"
     },
     {
       "op": "copyDir",
