@@ -40,7 +40,7 @@ func ApplyManifest(plan *Plan) error {
 	for _, op := range plan.Ops {
 		switch op.Op {
 		case "copy":
-			if err := copyFile(op.SrcAbs, op.DstAbs, 0o644); err != nil {
+			if err := copyFileCreatingDir(op.SrcAbs, op.DstAbs, 0o644); err != nil {
 				return fmt.Errorf("installer: copy %s -> %s: %w", op.SrcAbs, op.DstAbs, err)
 			}
 		case "copyDir":
@@ -112,6 +112,18 @@ func writeFileCreatingDir(path string, body []byte, perm os.FileMode) error {
 		return err
 	}
 	return os.WriteFile(path, body, perm)
+}
+
+// copyFileCreatingDir copies a single file, creating the destination's parent
+// directory first: the `copy` op targets files inside directories the earlier
+// `copyDir` op may not have created (e.g. the marketplace descriptor lands in
+// <marketplace>/.codebuddy-plugin/, a sibling of the copied plugin folder), so
+// a fresh install would otherwise fail with ENOENT.
+func copyFileCreatingDir(src, dst string, perm os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	return copyFile(src, dst, perm)
 }
 
 // copyTree recursively copies src into dst, preserving relative structure.
