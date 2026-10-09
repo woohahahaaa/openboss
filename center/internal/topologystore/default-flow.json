@@ -1,5 +1,5 @@
 {
-  "layoutV": 80,
+  "layoutV": 81,
   "nodes": [
     {
       "id": "center/internal/nodelogic/triggers.go#EyeEvent",
@@ -712,8 +712,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#15",
       "type": "function",
       "position": {
-        "x": 648,
-        "y": 647.02
+        "x": 532,
+        "y": 393
       },
       "data": {
         "node": {
@@ -757,8 +757,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#16",
       "type": "function",
       "position": {
-        "x": 1028,
-        "y": 413.02
+        "x": 912,
+        "y": 383
       },
       "data": {
         "node": {
@@ -3079,8 +3079,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#18",
       "type": "function",
       "position": {
-        "x": 1028,
-        "y": 694.02
+        "x": 912,
+        "y": 663
       },
       "data": {
         "node": {
@@ -3904,8 +3904,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#25",
       "type": "function",
       "position": {
-        "x": 1408,
-        "y": 1064.92
+        "x": 1292,
+        "y": 1058
       },
       "data": {
         "node": {
@@ -4725,8 +4725,8 @@
       "id": "center/internal/nodelogic/subsessioncheck.go#SubsessionCheck",
       "type": "function",
       "position": {
-        "x": 268,
-        "y": 682.52
+        "x": 152,
+        "y": 413
       },
       "data": {
         "node": {
@@ -6213,8 +6213,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#16",
       "type": "function",
       "position": {
-        "x": 1028,
-        "y": 1166.27
+        "x": 532,
+        "y": 788
       },
       "data": {
         "node": {
@@ -6363,8 +6363,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#19",
       "type": "function",
       "position": {
-        "x": 1408,
-        "y": 1537.27
+        "x": 912,
+        "y": 1133
       },
       "data": {
         "node": {

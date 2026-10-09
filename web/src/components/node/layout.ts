@@ -11,10 +11,10 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 80;
+export const LAYOUT_VERSION = 81;
 
 // ---------------------------------------------------------------------------
-// 预置节点图 = 当前部署画布的快照（101 节点/116 连线/10 编组/2 容器，layoutV 80）：
+// 预置节点图 = 当前部署画布的快照（101 节点/116 连线/10 编组/2 容器，layoutV 81）：
 // 由 web/scripts/gen-default-graph.py 从画布导出，改画布后重新生成即可同步默认图。
 // ---------------------------------------------------------------------------
 
@@ -274,8 +274,8 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Condition", x: 268, y: 176.25 },
     { name: "Condition", x: 1028, y: 340.88 },
     { name: "Condition", x: 268, y: 138.58 },
-    { name: "Condition", x: 648, y: 647.02 },
-    { name: "Condition", x: 1028, y: 413.02 },
+    { name: "Condition", x: 532, y: 393 },
+    { name: "Condition", x: 912, y: 383 },
     { name: "Condition", x: 1160, y: 296.25 },
     { name: "Condition", x: 1028, y: 48 },
     { name: "Boss Quiet", x: 780, y: 255.33 },
@@ -298,21 +298,21 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Session Sheet", x: 1032, y: 648 },
     { name: "Session Sheet", x: 400, y: 226 },
     { name: "Session Sheet", x: 1540, y: 90.25 },
-    { name: "Session Sheet", x: 1028, y: 694.02 },
+    { name: "Session Sheet", x: 912, y: 663 },
     { name: "Session Sheet", x: 1408, y: 140 },
     { name: "Session Sheet", x: 648, y: 105.5 },
     { name: "Session Sheet", x: 1788, y: 1320.75 },
     { name: "Session Sheet", x: 780, y: 225 },
     { name: "Session Sheet", x: 648, y: 397 },
     { name: "Session Sheet", x: 400, y: 20 },
-    { name: "Session Sheet", x: 1408, y: 1064.92 },
+    { name: "Session Sheet", x: 1292, y: 1058 },
     { name: "Session Sheet", x: 1160, y: 157 },
     { name: "Session Sheet", x: 400, y: 694 },
     { name: "Session Sheet", x: 780, y: 694 },
     { name: "Session Sheet", x: 1540, y: 558.25 },
     { name: "Session Sheet", x: 781, y: 596.5 },
     { name: "Session Sheet", x: 2928, y: 1774.58 },
-    { name: "Subsession Check", x: 268, y: 682.52 },
+    { name: "Subsession Check", x: 152, y: 413 },
     { name: "Constant", x: 20, y: 48.5 },
     { name: "Timer", x: 20, y: 282.5 },
     { name: "Timer", x: 20, y: 152.5 },
@@ -341,10 +341,10 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Constant", x: 2548, y: 213.45 },
     { name: "Constant", x: 20, y: 334 },
     { name: "Constant", x: 1160, y: 577.25 },
-    { name: "Constant", x: 1028, y: 1166.27 },
+    { name: "Constant", x: 532, y: 788 },
     { name: "Constant", x: 1028, y: 621.88 },
     { name: "Constant", x: 268, y: 419.58 },
-    { name: "Constant", x: 1408, y: 1537.27 },
+    { name: "Constant", x: 912, y: 1133 },
     { name: "Constant", x: 20, y: 596 },
     { name: "Constant", x: 1160, y: 839.25 },
     { name: "Constant", x: 268, y: 733.25 },
