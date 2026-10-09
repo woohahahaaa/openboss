@@ -11,10 +11,10 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 78;
+export const LAYOUT_VERSION = 79;
 
 // ---------------------------------------------------------------------------
-// 预置节点图 = 当前部署画布的快照（76 节点/79 连线/3 编组/2 容器，layoutV 51）：
+// 预置节点图 = 当前部署画布的快照（99 节点/114 连线/10 编组/2 容器，layoutV 79）：
 // 由 web/scripts/gen-default-graph.py 从画布导出，改画布后重新生成即可同步默认图。
 // ---------------------------------------------------------------------------
 
@@ -42,17 +42,17 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Condition#2": { "rules": "[{\"name\":\"hasChild\",\"match\":\"all\",\"conds\":[{\"field\":\"childSessionIDs\",\"op\":\"notEmpty\",\"value\":\"\"}]}]" },
     "Condition#3": { "rules": "[{\"name\":\"stop\",\"match\":\"any\",\"conds\":[{\"field\":\"progressPercent\",\"op\":\">=\",\"value\":\"100\"},{\"field\":\"remainingSeconds\",\"op\":\"<=\",\"value\":\"0\"}]}]" },
     "Condition#4": { "rules": "[{\"name\":\"queryOk\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"ok\"}]},{\"name\":\"queryError\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"error\"}]},{\"name\":\"notFound\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"not_found\"}]},{\"name\":\"archived\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"archived\"}]}]" },
-    "Condition#5": { "rules": "[{\"name\":\"faultState\",\"match\":\"any\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"error;sick;remind_failed;deleted;archived\"}]}]" },
+    "Condition#5": { "rules": "[{\"name\":\"faultState\",\"match\":\"any\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"error;sick;remind_failed;deleted;archived;parent_archived\"}]}]" },
     "Condition#6": { "rules": "[{\"name\":\"isWorking\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"working\"}]}]" },
     "Condition#7": { "rules": "[{\"name\":\"firstTime\",\"match\":\"all\",\"conds\":[{\"field\":\"NotFoundStreakAt\",\"op\":\"=\",\"value\":\"0\"}]}]" },
-    "Condition#8": { "rules": "[{\"name\":\"terminalGraceExceeded\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"error;deleted;archived\"},{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"300\"}]},{\"name\":\"stoppedGraceExceeded\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"stopped\"},{\"field\":\"sinceEndSec\",\"op\":\">=\",\"value\":\"300\"}]}]" },
+    "Condition#8": { "rules": "[{\"name\":\"terminalGraceExceeded\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"error;deleted;archived;parent_archived\"},{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"300\"}]},{\"name\":\"stoppedGraceExceeded\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"stopped\"},{\"field\":\"sinceEndSec\",\"op\":\">=\",\"value\":\"300\"}]}]" },
     "Condition#9": { "rules": "[{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"working\"},{\"field\":\"Frozen\",\"op\":\"=\",\"value\":\"false\"},{\"field\":\"QuietSeconds\",\"op\":\">\",\"value\":\"0\"},{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"},{\"field\":\"ReminderedCount\",\"op\":\"<\",\"value\":\"10\"},{\"field\":\"sinceLastRemindSec\",\"op\":\">=\",\"value\":\"\"}]}]" },
     "Condition#10": { "rules": "[{\"name\":\"success\",\"match\":\"all\",\"conds\":[{\"field\":\"success\",\"op\":\"=\",\"value\":\"true\"}]}]" },
     "Condition#11": { "rules": "[{\"name\":\"maxReached\",\"match\":\"all\",\"conds\":[{\"field\":\"ReminderedCount\",\"op\":\">=\",\"value\":\"10\"}]}]" },
     "Condition#12": { "rules": "[{\"name\":\"progressFull\",\"match\":\"all\",\"conds\":[{\"field\":\"isRoot\",\"op\":\"=\",\"value\":\"true\"},{\"field\":\"State\",\"op\":\"=\",\"value\":\"working;subsession_working\"},{\"field\":\"ProgressPercent\",\"op\":\">=\",\"value\":\"100\"}]},{\"name\":\"estimateDue\",\"match\":\"all\",\"conds\":[{\"field\":\"isRoot\",\"op\":\"=\",\"value\":\"true\"},{\"field\":\"State\",\"op\":\"=\",\"value\":\"working;subsession_working\"},{\"field\":\"progressEstimateDue\",\"op\":\"=\",\"value\":\"true\"}]},{\"name\":\"intervalDue\",\"match\":\"all\",\"conds\":[{\"field\":\"isRoot\",\"op\":\"=\",\"value\":\"true\"},{\"field\":\"State\",\"op\":\"=\",\"value\":\"working;subsession_working\"},{\"field\":\"sinceProgressRemindSec\",\"op\":\">=\",\"value\":\"600\"}]},{\"name\":\"remindUnset\",\"match\":\"all\",\"conds\":[{\"field\":\"isRoot\",\"op\":\"=\",\"value\":\"true\"},{\"field\":\"State\",\"op\":\"=\",\"value\":\"working;subsession_working\"},{\"field\":\"ProgressRemindedAt\",\"op\":\"=\",\"value\":\"0\"}]}]" },
     "Condition#13": { "rules": "[{\"name\":\"success\",\"match\":\"all\",\"conds\":[{\"field\":\"success\",\"op\":\"=\",\"value\":\"true\"}]}]" },
     "Condition#14": { "rules": "[{\"name\":\"quietUnset\",\"match\":\"all\",\"conds\":[{\"field\":\"QuietSeconds\",\"op\":\"=\",\"value\":\"0\"}]}]" },
-    "Condition#15": { "rules": "[{\"name\":\"hasChild\",\"match\":\"all\",\"conds\":[{\"field\":\"count\",\"op\":\">\",\"value\":\"0\"}]}]" },
+    "Condition#15": { "rules": "[{\"name\":\"hasChild\",\"match\":\"all\",\"conds\":[{\"field\":\"count\",\"op\":\">\",\"value\":\"0\"},{\"field\":\"State\",\"op\":\"=\",\"value\":\"working;subsession_working;stopped;sick;remind_failed\"}]}]" },
     "Condition#16": { "rules": "[{\"name\":\"isSub\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"subsession_working\"}]}]" },
     "Condition#17": { "rules": "[{\"name\": \"tooManyFailures\", \"match\": \"all\", \"conds\": [{\"field\": \"RemindFailedCount\", \"op\": \">=\", \"value\": \"3\"}]}]" },
     "Condition#18": { "rules": "[{\"name\":\"success\",\"match\":\"all\",\"conds\":[{\"field\":\"success\",\"op\":\"=\",\"value\":\"true\"}]}]" },
@@ -117,7 +117,14 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Session Sheet#33": { "op": "write", "matchFields": "sessionID" },
     "Session Sheet#34": { "op": "read", "matchFields": "sessionID", "writeFields": "", "newValues": "" },
     "Constant#23": { "valueType": "json", "value": "{\"NotFoundStreak\":\"+1\"}" },
-    "Constant": { "value": "working;subsession_working;stopped;error;sick;remind_failed;deleted;archived" },
+    "Constant": { "value": "working;subsession_working;stopped;error;sick;remind_failed;deleted;archived;parent_archived" },
+    // 父级归档判定（入口2 逐条查证）：自己不是 archived 时读父记录，父为
+    // archived/parent_archived 则落 parent_archived（颜色与后续逻辑同 archived）。
+    "Session Sheet#35": { "op": "read", "matchFields": "parentSessionID", "writeFields": "", "newValues": "" },
+    "Condition#20": { "rules": "[{\"name\":\"parentArchived\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"archived;parent_archived\"}]}]" },
+    "Session Sheet#36": { "matchFields": "item.sessionID", "op": "write" },
+    "Constant#24": { "valueType": "json", "value": "{\"State\":\"parent_archived\",\"StateColor\":\"#868686\"}" },
+    "Session Sheet#37": { "op": "read", "matchFields": "item.sessionID", "writeFields": "", "newValues": "" },
     // 新建会话时写入的字段（取代旧 JSON 节点）：值类型选 json。
     "Constant#1": { "value": "{\"State\":\"working\"}", "valueType": "json" },
     "Json Merge": { "field": "State" },
@@ -236,6 +243,12 @@ export const DEFAULT_CUSTOM_TITLES: Record<string, string> = {
     "Delay#1": "补发前等待",
     "Send Reminder#2": "补发提醒",
     "Condition#18": "判断补发结果",
+    // 父级归档判定（入口2）。
+    "Session Sheet#35": "读父会话",
+    "Condition#20": "判断父级归档",
+    "Session Sheet#36": "写 parent_archived",
+    "Constant#24": "parent_archived 写入值",
+    "Session Sheet#37": "重读会话记录",
 };
 
 export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
@@ -333,6 +346,12 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Session Sheet", x: 1408, y: 197.06 },
     { name: "Session Sheet", x: 1788, y: 357.25 },
     { name: "Constant", x: 1028, y: 495.62 },
+    // 父级归档判定（入口2 逐条查证 EYE 容器内）。
+    { name: "Session Sheet", x: 2608, y: 620 },
+    { name: "Condition", x: 2788, y: 620 },
+    { name: "Session Sheet", x: 2968, y: 560 },
+    { name: "Constant", x: 2788, y: 780 },
+    { name: "Session Sheet", x: 2608, y: 760 },
 ];
 
 /** 预置可执行容器（foreach）：像编组一样的盒子，成员在内部逐条执行。 */
@@ -366,7 +385,7 @@ export const DEFAULT_CONTAINERS: Array<{
         customTitle: "逐条查证 EYE",
         arrayField: "",
         parentGroup: "入口#2",
-        members: ["Condition#4", "Session Sheet#4", "Condition#5", "Session Sheet#5", "Session Sheet#6", "Session Sheet#7", "Condition#6", "Session Sheet#8", "Session Sheet#9", "Condition#7", "Session Sheet#10", "Session Sheet#11", "循环#0", "Session Sheet#12", "Session Sheet#13", "Session Sheet#21", "Session Sheet#31", "Constant#6", "Constant#7", "Constant#8", "Constant#9", "Constant#10", "Constant#11", "Constant#12", "Constant#13"],
+        members: ["Condition#4", "Session Sheet#4", "Condition#5", "Session Sheet#5", "Session Sheet#6", "Session Sheet#7", "Condition#6", "Session Sheet#8", "Session Sheet#9", "Condition#7", "Session Sheet#10", "Session Sheet#11", "循环#0", "Session Sheet#12", "Session Sheet#13", "Session Sheet#21", "Session Sheet#31", "Constant#6", "Constant#7", "Constant#8", "Constant#9", "Constant#10", "Constant#11", "Constant#12", "Constant#13", "Session Sheet#35", "Condition#20", "Session Sheet#36", "Constant#24", "Session Sheet#37"],
         x: 1540, y: 124.5,
     },
 ];
@@ -435,7 +454,7 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: "Condition#4", to: "Session Sheet#7", param: "data", sourceHandle: "out:queryError" },
     { from: "Condition#4", to: "Session Sheet#9", param: "data", sourceHandle: "out:notFound" },
     { from: "Condition#4", to: "Session Sheet#13", param: "data", sourceHandle: "out:archived" },
-    { from: "Session Sheet#4", to: "Condition#5", param: "data" },
+    { from: "Session Sheet#4", to: "Session Sheet#35", param: "data" },
     { from: "Condition#5", to: "Session Sheet#5", param: "data", sourceHandle: "out:faultState" },
     { from: "Condition#5", to: "Session Sheet#6", param: "data", sourceHandle: "out:other" },
     { from: "Session Sheet#7", to: "Condition#6", param: "data" },
@@ -538,6 +557,13 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: "Constant#20", to: "Session Sheet#27", param: "writeValues" },
     { from: "Constant#21", to: "Session Sheet#29", param: "writeValues" },
     { from: "Constant#22", to: "Session Sheet#32", param: "writeValues" },
+    // 父级归档：自己非 archived 时读父记录；父 archived/parent_archived → 落
+    // parent_archived；否则重读自己的记录回到原链路。
+    { from: "Session Sheet#35", to: "Condition#20", param: "data" },
+    { from: "Condition#20", to: "Session Sheet#36", param: "data", sourceHandle: "out:parentArchived" },
+    { from: "Condition#20", to: "Session Sheet#37", param: "data", sourceHandle: "out:other" },
+    { from: "Constant#24", to: "Session Sheet#36", param: "writeValues" },
+    { from: "Session Sheet#37", to: "Condition#5", param: "data" },
 ];
 
 /** 预置编组：跨组边自动改接组端口。 */

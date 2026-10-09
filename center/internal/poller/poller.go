@@ -522,13 +522,13 @@ func (p *Poller) evaluateNode(n *sheet.Node) {
 	if n.State == sheet.StateSubsessionWorking {
 		return
 	}
-	// Terminal outcomes (error, deleted, archived) stay visible for the grace
-	// window so the user can see what happened, then leave the sheet: a stale
-	// history of timed-out, removed or archived sessions must not linger
-	// forever. LastValidAt is the last confirmed activity, which stops
-	// advancing once the session errors out or drops out of the reconciled
-	// set.
-	if n.State == sheet.StateError || n.State == sheet.StateDeleted || n.State == sheet.StateArchived {
+	// Terminal outcomes (error, deleted, archived, parent_archived) stay
+	// visible for the grace window so the user can see what happened, then
+	// leave the sheet: a stale history of timed-out, removed or archived
+	// sessions must not linger forever. LastValidAt is the last confirmed
+	// activity, which stops advancing once the session errors out or drops
+	// out of the reconciled set.
+	if n.State == sheet.StateError || n.State == sheet.StateDeleted || n.State == sheet.StateArchived || n.State == sheet.StateParentArchived {
 		if n.LastValidAt > 0 && time.Now().Unix()-n.LastValidAt >= int64(p.cfg.StopGraceMin)*60 {
 			p.recordActivityWithSnapshot(n.SessionID, activitylog.ActionTimeoutNoActivity, activitylog.ResultNone, "grace elapsed", activitylog.Snapshot{State: sheet.StateDeleted})
 			p.sheet.Remove(n.SessionID)

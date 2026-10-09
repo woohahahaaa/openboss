@@ -586,8 +586,8 @@ func TestPollOnceArchivedMarksArchivedAndRecovers(t *testing.T) {
 }
 
 func TestWalkAndEnqueueEvictsStaleErrorAndDeleted(t *testing.T) {
-	// Given — error/deleted/archived sessions whose last valid activity is 10
-	// minutes ago, beyond the 5-minute grace window.
+	// Given — error/deleted/archived/parent_archived sessions whose last valid
+	// activity is 10 minutes ago, beyond the 5-minute grace window.
 	s := sheet.New(5, nil)
 	s.SetNowFn(func() int64 { return time.Now().Unix() - 600 })
 	s.UpsertActive("error", nil, 0)
@@ -605,6 +605,11 @@ func TestWalkAndEnqueueEvictsStaleErrorAndDeleted(t *testing.T) {
 		n.QuietSeconds = 300
 	}
 	s.MarkArchived("archived")
+	s.UpsertActive("parent_archived", nil, 0)
+	if n, _ := s.Find("parent_archived"); n != nil {
+		n.QuietSeconds = 300
+		n.State = sheet.StateParentArchived
+	}
 	p := New(s, &fakeEye{connected: true}, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5}, nil, &fakeEnqueuer{}, nil)
 
 	// When
@@ -614,7 +619,7 @@ func TestWalkAndEnqueueEvictsStaleErrorAndDeleted(t *testing.T) {
 
 	// Then — all terminal states are evicted after the grace window instead
 	// of lingering on the sheet forever.
-	for _, id := range []string{"error", "deleted", "archived"} {
+	for _, id := range []string{"error", "deleted", "archived", "parent_archived"} {
 		if _, ok := s.Find(id); ok {
 			t.Fatalf("stale %s session still on sheet, want evicted", id)
 		}

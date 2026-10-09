@@ -333,6 +333,22 @@ func TestMarkPollResult(t *testing.T) {
 	s.MarkPollResult("missing", false, 100)
 }
 
+// parent_archived (canvas 父级归档判定) is a terminal state beside archived:
+// it counts as finished garbage for purge and is revived by a successful poll
+// exactly like archived.
+func TestParentArchivedBehavesLikeArchived(t *testing.T) {
+	if !isFinishedState(StateParentArchived) {
+		t.Fatalf("parent_archived must count as a finished state")
+	}
+	s := New(5, nil)
+	n := s.UpsertActive("p", nil, 1000)
+	n.State = StateParentArchived
+	s.MarkPollResult("p", true, 100)
+	if n.State != StateWorking {
+		t.Fatalf("successful poll revived to %q, want working", n.State)
+	}
+}
+
 func TestMarkPollResultNotFoundDebounce(t *testing.T) {
 	// A single bad query (transient serve blip, malformed response, plugin
 	// restart) must NOT delete a live session: the poller must see

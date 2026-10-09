@@ -27,13 +27,18 @@ const (
 	StateDeleted           = "deleted"
 	StateSubsessionWorking = "subsession_working"
 	StateArchived          = "archived"
+	// StateParentArchived is a session whose own record is alive but whose
+	// direct parent is archived (canvas 入口2 的父级归档判定). It is treated
+	// exactly like archived: no reminders, revoked by real activity or a
+	// successful poll, and evicted after the same terminal grace.
+	StateParentArchived = "parent_archived"
 )
 
 // isFinishedState reports whether a lifecycle state counts as finished garbage
 // for the session purge: everything that is no longer actively working.
 func isFinishedState(state string) bool {
 	switch state {
-	case StateStopped, StateRemindFailed, StateError, StateDeleted, StateArchived:
+	case StateStopped, StateRemindFailed, StateError, StateDeleted, StateArchived, StateParentArchived:
 		return true
 	}
 	return false
@@ -675,7 +680,7 @@ func (s *Sheet) upsertActiveLocked(agent, hostID, id string, ancestors []string,
 			// while this node stays frozen.
 			continue
 		}
-		if cur.State == StateArchived {
+		if cur.State == StateArchived || cur.State == StateParentArchived {
 			continue
 		}
 		// Live activity revives a terminal-looking session: the user is using
@@ -818,7 +823,7 @@ func (s *Sheet) MarkPollResult(id string, ok bool, nowSec int64) {
 	if ok {
 		n.NotFoundStreak = 0
 		n.NotFoundStreakAt = 0
-		if n.State == StateError || n.State == StateSick || n.State == StateDeleted || n.State == StateArchived {
+		if n.State == StateError || n.State == StateSick || n.State == StateDeleted || n.State == StateArchived || n.State == StateParentArchived {
 			n.State = StateWorking
 			n.EndAt = 0
 		}
