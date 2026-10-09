@@ -257,3 +257,71 @@ func TestFixEntry2Values(t *testing.T) {
 		t.Fatalf("revive newValues = %v, want %q", got, reviveValues)
 	}
 }
+
+// TestMigrateStateToken：把退役的状态值 error 折成 system_error（Condition 的
+// State 清单、Constant 的清单/写入值、旧式逐字段写入），但不碰查询结果
+// item.result = error。
+func TestMigrateStateToken(t *testing.T) {
+	flow := []byte(`{
+  "layoutV": 79,
+  "nodes": [
+    {"id": "c#Cond", "type": "function", "position": {"x": 0, "y": 0},
+     "data": {"node": {"id": "c#Cond", "name": "Condition"}, "values": {
+       "rules": "[{\"name\":\"faultState\",\"match\":\"any\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"error;sick\"}]},{\"name\":\"queryError\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"error\"}]}]"}}},
+    {"id": "k#List", "type": "function", "position": {"x": 1, "y": 0},
+     "data": {"node": {"id": "k#List", "name": "Constant"}, "values": {"value": "working;stopped;error;sick"}}},
+    {"id": "k#Write", "type": "function", "position": {"x": 2, "y": 0},
+     "data": {"node": {"id": "k#Write", "name": "Constant"}, "values": {"valueType": "json", "value": "{\"State\":\"error\",\"StateColor\":\"#868686\"}"}}},
+    {"id": "s#Legacy", "type": "function", "position": {"x": 3, "y": 0},
+     "data": {"node": {"id": "s#Legacy", "name": "Session Sheet"}, "values": {"writeFields": "State;EndAt", "newValues": "error;now"}}}
+  ],
+  "edges": []
+}`)
+	out, changed := migrateStateToken(flow)
+	if !changed {
+		t.Fatal("expected a rewrite")
+	}
+	if _, again := migrateStateToken(out); again {
+		t.Fatal("second run must be a no-op (idempotent)")
+	}
+	var doc struct {
+		Nodes []struct {
+			ID   string `json:"id"`
+			Data struct {
+				Values map[string]string `json:"values"`
+			} `json:"data"`
+		} `json:"nodes"`
+	}
+	if err := json.Unmarshal(out, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	values := map[string]map[string]string{}
+	for _, n := range doc.Nodes {
+		values[n.ID] = n.Data.Values
+	}
+	var rules []struct {
+		Name  string `json:"name"`
+		Conds []struct {
+			Field string `json:"field"`
+			Value string `json:"value"`
+		} `json:"conds"`
+	}
+	if err := json.Unmarshal([]byte(values["c#Cond"]["rules"]), &rules); err != nil {
+		t.Fatalf("rules: %v", err)
+	}
+	if rules[0].Conds[0].Value != "system_error;sick" {
+		t.Fatalf("State list = %q, want system_error;sick", rules[0].Conds[0].Value)
+	}
+	if rules[1].Conds[0].Value != "error" {
+		t.Fatalf("item.result = %q, must stay error (query result, not a state)", rules[1].Conds[0].Value)
+	}
+	if got := values["k#List"]["value"]; got != "working;stopped;system_error;sick" {
+		t.Fatalf("constant list = %q", got)
+	}
+	if got := values["k#Write"]["value"]; !strings.Contains(got, `"State":"system_error"`) {
+		t.Fatalf("write value = %q", got)
+	}
+	if got := values["s#Legacy"]["newValues"]; got != "system_error;now" {
+		t.Fatalf("legacy field write = %q, want system_error;now", got)
+	}
+}

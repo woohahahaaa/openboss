@@ -11,10 +11,10 @@ import type { FunctionNode } from '@/lib/topologyTypes';
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  */
-export const LAYOUT_VERSION = 79;
+export const LAYOUT_VERSION = 80;
 
 // ---------------------------------------------------------------------------
-// 预置节点图 = 当前部署画布的快照（99 节点/114 连线/10 编组/2 容器，layoutV 79）：
+// 预置节点图 = 当前部署画布的快照（101 节点/116 连线/10 编组/2 容器，layoutV 80）：
 // 由 web/scripts/gen-default-graph.py 从画布导出，改画布后重新生成即可同步默认图。
 // ---------------------------------------------------------------------------
 
@@ -41,11 +41,12 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Condition#1": { "rules": "[{\"name\":\"isStopped\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"stopped\"}]}]" },
     "Condition#2": { "rules": "[{\"name\":\"hasChild\",\"match\":\"all\",\"conds\":[{\"field\":\"childSessionIDs\",\"op\":\"notEmpty\",\"value\":\"\"}]}]" },
     "Condition#3": { "rules": "[{\"name\":\"stop\",\"match\":\"any\",\"conds\":[{\"field\":\"progressPercent\",\"op\":\">=\",\"value\":\"100\"},{\"field\":\"remainingSeconds\",\"op\":\"<=\",\"value\":\"0\"}]}]" },
-    "Condition#4": { "rules": "[{\"name\":\"queryOk\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"ok\"}]},{\"name\":\"queryError\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"error\"}]},{\"name\":\"notFound\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"not_found\"}]},{\"name\":\"archived\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"archived\"}]}]" },
-    "Condition#5": { "rules": "[{\"name\":\"faultState\",\"match\":\"any\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"error;sick;remind_failed;deleted;archived;parent_archived\"}]}]" },
+    // 入口2 分流楼梯（逐个单规则条件）：查询出错 → 查不到 → 已归档 → 父级归档 → ok。
+    "Condition#4": { "rules": "[{\"name\":\"queryError\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"error\"}]}]" },
+    "Condition#5": { "rules": "[{\"name\":\"faultState\",\"match\":\"any\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"system_error;sick;remind_failed;deleted;archived;parent_archived\"}]}]" },
     "Condition#6": { "rules": "[{\"name\":\"isWorking\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"working\"}]}]" },
     "Condition#7": { "rules": "[{\"name\":\"firstTime\",\"match\":\"all\",\"conds\":[{\"field\":\"NotFoundStreakAt\",\"op\":\"=\",\"value\":\"0\"}]}]" },
-    "Condition#8": { "rules": "[{\"name\":\"terminalGraceExceeded\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"error;deleted;archived;parent_archived\"},{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"300\"}]},{\"name\":\"stoppedGraceExceeded\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"stopped\"},{\"field\":\"sinceEndSec\",\"op\":\">=\",\"value\":\"300\"}]}]" },
+    "Condition#8": { "rules": "[{\"name\":\"terminalGraceExceeded\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"system_error;deleted;archived;parent_archived\"},{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"300\"}]},{\"name\":\"stoppedGraceExceeded\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"stopped\"},{\"field\":\"sinceEndSec\",\"op\":\">=\",\"value\":\"300\"}]}]" },
     "Condition#9": { "rules": "[{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"working\"},{\"field\":\"Frozen\",\"op\":\"=\",\"value\":\"false\"},{\"field\":\"QuietSeconds\",\"op\":\">\",\"value\":\"0\"},{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"},{\"field\":\"ReminderedCount\",\"op\":\"<\",\"value\":\"10\"},{\"field\":\"sinceLastRemindSec\",\"op\":\">=\",\"value\":\"\"}]}]" },
     "Condition#10": { "rules": "[{\"name\":\"success\",\"match\":\"all\",\"conds\":[{\"field\":\"success\",\"op\":\"=\",\"value\":\"true\"}]}]" },
     "Condition#11": { "rules": "[{\"name\":\"maxReached\",\"match\":\"all\",\"conds\":[{\"field\":\"ReminderedCount\",\"op\":\">=\",\"value\":\"10\"}]}]" },
@@ -97,7 +98,7 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Constant#5": { "valueType": "json", "value": "{\"SessionName\":\"{sessionName}\"}" },
     "Constant#6": { "valueType": "json", "value": "{\"State\":\"working\",\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\",\"StateColor\":\"#4cc157\"}" },
     "Constant#7": { "valueType": "json", "value": "{\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\"}" },
-    "Constant#8": { "valueType": "json", "value": "{\"State\":\"error\",\"StateColor\":\"#868686\"}" },
+    "Constant#8": { "valueType": "json", "value": "{\"State\":\"system_error\",\"StateColor\":\"#868686\"}" },
     "Constant#9": { "valueType": "json", "value": "{\"NotFoundStreak\":\"+1\",\"NotFoundStreakAt\":\"now\"}" },
     "Constant#10": { "valueType": "json", "value": "{\"NotFoundStreak\":\"+1\"}" },
     "Constant#11": { "valueType": "json", "value": "{\"State\":\"deleted\",\"StateColor\":\"#868686\"}" },
@@ -117,7 +118,10 @@ export const DEFAULT_INSTANCE_VALUES: Record<string, Record<string, string>> = {
     "Session Sheet#33": { "op": "write", "matchFields": "sessionID" },
     "Session Sheet#34": { "op": "read", "matchFields": "sessionID", "writeFields": "", "newValues": "" },
     "Constant#23": { "valueType": "json", "value": "{\"NotFoundStreak\":\"+1\"}" },
-    "Constant": { "value": "working;subsession_working;stopped;error;sick;remind_failed;deleted;archived;parent_archived" },
+    "Constant": { "value": "working;subsession_working;stopped;system_error;sick;remind_failed;deleted;archived;parent_archived" },
+    // 入口2 楼梯的第二、第三级（第一级 Condition#4=判断查询出错）。
+    "Condition#21": { "rules": "[{\"name\":\"notFound\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"not_found\"}]}]" },
+    "Condition#22": { "rules": "[{\"name\":\"archived\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"archived\"}]}]" },
     // 父级归档判定（入口2 逐条查证）：自己不是 archived 时读父记录，父为
     // archived/parent_archived 则落 parent_archived（颜色与后续逻辑同 archived）。
     "Session Sheet#35": { "op": "read", "matchFields": "parentSessionID", "writeFields": "", "newValues": "" },
@@ -175,7 +179,9 @@ export const DEFAULT_CUSTOM_TITLES: Record<string, string> = {
     "Condition#3": "判断进度是否完成",
     "Session Sheet#20": "停止并清进度",
     "Constant#3": "stopped 写入值",
-    "Condition#4": "查询结果分流",
+    "Condition#4": "判断查询出错",
+    "Condition#21": "判断查不到",
+    "Condition#22": "判断已归档",
     "Session Sheet#4": "写查询成功",
     "Condition#5": "判断故障状态",
     "Session Sheet#5": "标记故障",
@@ -352,6 +358,9 @@ export const DEFAULT_NODES: Array<{ name: string; x: number; y: number }> = [
     { name: "Session Sheet", x: 2968, y: 560 },
     { name: "Constant", x: 2788, y: 780 },
     { name: "Session Sheet", x: 2608, y: 760 },
+    // 入口2 分流楼梯的第二、三级。
+    { name: "Condition", x: 438, y: 1196.5 },
+    { name: "Condition", x: 608, y: 1196.5 },
 ];
 
 /** 预置可执行容器（foreach）：像编组一样的盒子，成员在内部逐条执行。 */
@@ -385,7 +394,7 @@ export const DEFAULT_CONTAINERS: Array<{
         customTitle: "逐条查证 EYE",
         arrayField: "",
         parentGroup: "入口#2",
-        members: ["Condition#4", "Session Sheet#4", "Condition#5", "Session Sheet#5", "Session Sheet#6", "Session Sheet#7", "Condition#6", "Session Sheet#8", "Session Sheet#9", "Condition#7", "Session Sheet#10", "Session Sheet#11", "循环#0", "Session Sheet#12", "Session Sheet#13", "Session Sheet#21", "Session Sheet#31", "Constant#6", "Constant#7", "Constant#8", "Constant#9", "Constant#10", "Constant#11", "Constant#12", "Constant#13", "Session Sheet#35", "Condition#20", "Session Sheet#36", "Constant#24", "Session Sheet#37"],
+        members: ["Condition#4", "Session Sheet#4", "Condition#5", "Session Sheet#5", "Session Sheet#6", "Session Sheet#7", "Condition#6", "Session Sheet#8", "Session Sheet#9", "Condition#7", "Session Sheet#10", "Session Sheet#11", "循环#0", "Session Sheet#12", "Session Sheet#13", "Session Sheet#21", "Session Sheet#31", "Constant#6", "Constant#7", "Constant#8", "Constant#9", "Constant#10", "Constant#11", "Constant#12", "Constant#13", "Session Sheet#35", "Condition#20", "Session Sheet#36", "Constant#24", "Session Sheet#37", "Condition#21", "Condition#22"],
         x: 1540, y: 124.5,
     },
 ];
@@ -450,10 +459,13 @@ export const DEFAULT_EDGES: Array<{ from: string; to: string; param: string; sou
     { from: "Json Merge", to: "Session Sheet#3", param: "data" },
     { from: "Session Sheet#3", to: "Query Eye", param: "data" },
     { from: "Query Eye", to: "容器#1", param: "data", sourceHandle: "out:all" },
-    { from: "Condition#4", to: "Session Sheet#4", param: "data", sourceHandle: "out:queryOk" },
+    // 入口2 分流楼梯：判断查询出错 →（否）判断查不到 →（否）判断已归档 →（否）进入 ok 链。
     { from: "Condition#4", to: "Session Sheet#7", param: "data", sourceHandle: "out:queryError" },
-    { from: "Condition#4", to: "Session Sheet#9", param: "data", sourceHandle: "out:notFound" },
-    { from: "Condition#4", to: "Session Sheet#13", param: "data", sourceHandle: "out:archived" },
+    { from: "Condition#4", to: "Condition#21", param: "data", sourceHandle: "out:other" },
+    { from: "Condition#21", to: "Session Sheet#9", param: "data", sourceHandle: "out:notFound" },
+    { from: "Condition#21", to: "Condition#22", param: "data", sourceHandle: "out:other" },
+    { from: "Condition#22", to: "Session Sheet#13", param: "data", sourceHandle: "out:archived" },
+    { from: "Condition#22", to: "Session Sheet#4", param: "data", sourceHandle: "out:other" },
     { from: "Session Sheet#4", to: "Session Sheet#35", param: "data" },
     { from: "Condition#5", to: "Session Sheet#5", param: "data", sourceHandle: "out:faultState" },
     { from: "Condition#5", to: "Session Sheet#6", param: "data", sourceHandle: "out:other" },

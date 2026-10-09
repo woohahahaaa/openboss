@@ -1609,3 +1609,25 @@ func TestSaveLoadPersistsParentSessionID(t *testing.T) {
 		t.Fatalf("parent childSessionID = %q, want empty (never synthesized from the child's link)", parent.ChildSessionID)
 	}
 }
+
+// RewriteState：启动迁移把退役的 error 状态折成 system_error，幂等。
+func TestRewriteStateFoldsLegacyErrorToken(t *testing.T) {
+	s := New(5, nil)
+	s.UpsertActive("a", nil, 1000)
+	s.UpsertActive("b", nil, 1000)
+	a, _ := s.Find("a")
+	a.State = "error"
+	if got := s.RewriteState("error", StateError); got != 1 {
+		t.Fatalf("rewrote %d rows, want 1", got)
+	}
+	if a.State != StateError {
+		t.Fatalf("state = %q, want %q", a.State, StateError)
+	}
+	b, _ := s.Find("b")
+	if b.State == "error" {
+		t.Fatalf("row b mutated unexpectedly")
+	}
+	if got := s.RewriteState("error", StateError); got != 0 {
+		t.Fatalf("second pass rewrote %d rows, want 0", got)
+	}
+}

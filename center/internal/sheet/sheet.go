@@ -23,7 +23,7 @@ const (
 	StateStopped           = "stopped"
 	StateSick              = "sick"
 	StateRemindFailed      = "remind_failed"
-	StateError             = "error"
+	StateError             = "system_error"
 	StateDeleted           = "deleted"
 	StateSubsessionWorking = "subsession_working"
 	StateArchived          = "archived"
@@ -1176,6 +1176,27 @@ func (s *Sheet) Revive(id string) {
 		n.EndAt = 0
 		n.State = StateWorking
 	}
+}
+
+// RewriteState folds a retired state token onto its replacement across every
+// session on the sheet. Startup migration: older Center builds wrote "error"
+// as the query-failure state, which is now "system_error"; without this a
+// restored sheet mirror would carry rows that no current canvas list matches.
+// Returns the number of rows rewritten.
+func (s *Sheet) RewriteState(from, to string) int {
+	if from == "" || to == "" || from == to {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rewritten := 0
+	for _, n := range s.index {
+		if n != nil && n.State == from {
+			n.State = to
+			rewritten++
+		}
+	}
+	return rewritten
 }
 
 // ResetReminder clears the reminder counter for a session. This is the

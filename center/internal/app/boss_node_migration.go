@@ -78,11 +78,14 @@ func migrateCanvasValues(store *topologystore.Store, logf func(string, ...interf
 		return
 	}
 	out, changed := fixEntry2Values(flow)
+	if next, c := migrateStateToken(out); c {
+		out, changed = next, true
+	}
 	if !changed {
 		return
 	}
 	store.SetFlow(out)
-	logf("topology: normalized entry-2 poll filter and ok-revive values")
+	logf("topology: normalized entry-2 poll filter / ok-revive / system_error state values")
 }
 
 const (
@@ -134,6 +137,164 @@ func fixEntry2Values(flow []byte) ([]byte, bool) {
 		return flow, false
 	}
 	return out, true
+}
+
+// migrateStateToken folds the retired state token "error" onto its replacement
+// "system_error" across a stored canvas: Condition State conditions, Constant
+// values (state-list filters and `{"State":"error"}` write values) and legacy
+// per-field writes. Query-result values (`item.result = "error"`) are not
+// states and stay untouched. Idempotent: a fully migrated canvas has no
+// standalone "error" state token left.
+func migrateStateToken(flow []byte) ([]byte, bool) {
+	var doc map[string]any
+	if err := json.Unmarshal(flow, &doc); err != nil {
+		return flow, false
+	}
+	rawNodes, _ := doc["nodes"].([]any)
+	if len(rawNodes) == 0 {
+		return flow, false
+	}
+	changed := false
+	for _, raw := range rawNodes {
+		n, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		data, _ := n["data"].(map[string]any)
+		values, _ := data["values"].(map[string]any)
+		if values == nil {
+			continue
+		}
+		name := ""
+		if node, ok := data["node"].(map[string]any); ok {
+			name, _ = node["name"].(string)
+		}
+		switch name {
+		case "Condition":
+			if rules, ok := values["rules"].(string); ok {
+				if next, ok := rewriteStateListRules(rules); ok {
+					values["rules"] = next
+					changed = true
+				}
+			}
+		case "Constant":
+			if v, ok := values["value"].(string); ok {
+				if next, ok := rewriteStateConstantValue(v); ok {
+					values["value"] = next
+					changed = true
+				}
+			}
+		}
+		if wf, ok := values["writeFields"].(string); ok {
+			if nv, ok := values["newValues"].(string); ok {
+				if next, ok := rewriteStateFieldWrite(wf, nv); ok {
+					values["newValues"] = next
+					changed = true
+				}
+			}
+		}
+	}
+	if !changed {
+		return flow, false
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return flow, false
+	}
+	return out, true
+}
+
+// rewriteStateTokenList replaces a standalone "error" token with
+// "system_error" in a semicolon-separated state list.
+func rewriteStateTokenList(value string) (string, bool) {
+	if value == "" {
+		return value, false
+	}
+	tokens := strings.Split(value, ";")
+	changed := false
+	for i, t := range tokens {
+		if strings.TrimSpace(t) == "error" {
+			tokens[i] = "system_error"
+			changed = true
+		}
+	}
+	if !changed {
+		return value, false
+	}
+	return strings.Join(tokens, ";"), true
+}
+
+// rewriteStateConstantValue rewrites a Constant node's value: either a JSON
+// object carrying `State == "error"`, or a bare state-list token string.
+func rewriteStateConstantValue(value string) (string, bool) {
+	if strings.HasPrefix(strings.TrimSpace(value), "{") {
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(strings.TrimSpace(value)), &obj); err != nil {
+			return value, false
+		}
+		if state, _ := obj["State"].(string); strings.TrimSpace(state) != "error" {
+			return value, false
+		}
+		obj["State"] = "system_error"
+		out, err := json.Marshal(obj)
+		if err != nil {
+			return value, false
+		}
+		return string(out), true
+	}
+	return rewriteStateTokenList(value)
+}
+
+// rewriteStateListRules rewrites the "error" token inside every State condition
+// of a Condition node's rules JSON.
+func rewriteStateListRules(rules string) (string, bool) {
+	var parsed []map[string]any
+	if err := json.Unmarshal([]byte(rules), &parsed); err != nil {
+		return rules, false
+	}
+	changed := false
+	for _, rule := range parsed {
+		conds, _ := rule["conds"].([]any)
+		for _, raw := range conds {
+			cond, _ := raw.(map[string]any)
+			if cond == nil {
+				continue
+			}
+			if field, _ := cond["field"].(string); strings.TrimSpace(field) != "State" {
+				continue
+			}
+			value, _ := cond["value"].(string)
+			if next, ok := rewriteStateTokenList(value); ok {
+				cond["value"] = next
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return rules, false
+	}
+	out, err := json.Marshal(parsed)
+	if err != nil {
+		return rules, false
+	}
+	return string(out), true
+}
+
+// rewriteStateFieldWrite rewrites the legacy per-field pair
+// `writeFields=...;State;...` / `newValues=...;error;...`.
+func rewriteStateFieldWrite(writeFields, newValues string) (string, bool) {
+	fields := strings.Split(writeFields, ";")
+	values := strings.Split(newValues, ";")
+	for i, f := range fields {
+		if strings.TrimSpace(f) != "State" || i >= len(values) {
+			continue
+		}
+		if strings.TrimSpace(values[i]) == "error" {
+			values[i] = "system_error"
+			return strings.Join(values, ";"), true
+		}
+	}
+	return newValues, false
 }
 
 // splitBossNodes performs the in-memory rewrite. Returns (flow, false) unchanged

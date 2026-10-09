@@ -13,28 +13,31 @@ import (
 
 func TestBuiltinFlowParentArchived(t *testing.T) {
 	sh := sheet.New(5, nil)
-	for _, id := range []string{"P", "C", "R", "P2", "C2", "P3", "C3"} {
+	for _, id := range []string{"P", "C", "R", "P2", "C2", "P3", "C3", "E", "E2"} {
 		sh.EnsureNodeForHost("opencode", "h1", id, nil)
 	}
-	// 父链：C→P（父归档）、C2→P2（父归档 + 自己归档）、C3→P3（父正常）。
+	// 父链：C→P（父归档）、C2→P2（父归档 + 自己归档）、C3→P3（父正常）、
+	// E→P（父归档，但查询出错）、E2→P3（父正常，查询出错）。
 	sh.EnsureNodeForHost("opencode", "h1", "C", []string{"P"})
 	sh.EnsureNodeForHost("opencode", "h1", "C2", []string{"P2"})
 	sh.EnsureNodeForHost("opencode", "h1", "C3", []string{"P3"})
+	sh.EnsureNodeForHost("opencode", "h1", "E", []string{"P"})
+	sh.EnsureNodeForHost("opencode", "h1", "E2", []string{"P3"})
 	writeState := func(id, state string) {
 		base.EditSheet(base.SheetOption{
 			Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id,
 			WriteField: "State", NewValue: state, Mode: "writeThenRead",
 		})
 	}
-	for _, id := range []string{"C", "R", "C2", "C3", "P3"} {
+	for _, id := range []string{"C", "R", "C2", "C3", "P3", "E", "E2"} {
 		writeState(id, sheet.StateWorking)
 	}
 	writeState("P", sheet.StateArchived)
 	writeState("P2", sheet.StateArchived)
 
-	// 轮询剧本：C2 自己的结果 archived（优先），父 P/P2 由 EYE 上报 archived；
-	// 其余 ok。
-	res := map[string]string{"C2": "archived", "P": "archived", "P2": "archived"}
+	// 轮询剧本：C2 自己的结果 archived（优先）；E/E2 查询出错（system_error）；
+	// 父 P/P2 由 EYE 上报 archived；其余 ok。
+	res := map[string]string{"C2": "archived", "P": "archived", "P2": "archived", "E": "error", "E2": "error"}
 	base.SetRuntime(&base.Runtime{
 		Sheet: sh,
 		QuerySession: func(_host, _agent, sid string) (string, string, map[string]string) {
@@ -75,6 +78,13 @@ func TestBuiltinFlowParentArchived(t *testing.T) {
 	}
 	if s, _ := state("R"); s != sheet.StateWorking {
 		t.Fatalf("R (root) → %q, want working", s)
+	}
+	// 查询出错优先：error 不再经过父级判定，直接落 system_error（父归档也不行）。
+	if s, _ := state("E"); s != sheet.StateError {
+		t.Fatalf("E (query error, parent archived) → %q, want system_error", s)
+	}
+	if s, _ := state("E2"); s != sheet.StateError {
+		t.Fatalf("E2 (query error) → %q, want system_error", s)
 	}
 	if s, _ := state("P"); s != sheet.StateArchived {
 		t.Fatalf("P mutated to %q, want archived", s)

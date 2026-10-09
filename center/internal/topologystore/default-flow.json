@@ -1,5 +1,5 @@
 {
-  "layoutV": 79,
+  "layoutV": 80,
   "nodes": [
     {
       "id": "center/internal/nodelogic/triggers.go#EyeEvent",
@@ -245,15 +245,12 @@
           "reportsDebug": false
         },
         "values": {
-          "rules": "[{\"name\":\"queryOk\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"ok\"}]},{\"name\":\"queryError\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"error\"}]},{\"name\":\"notFound\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"not_found\"}]},{\"name\":\"archived\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"archived\"}]}]"
+          "rules": "[{\"name\":\"queryError\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"error\"}]}]"
         },
         "routeHandles": [
-          "queryOk",
-          "queryError",
-          "notFound",
-          "archived"
+          "queryError"
         ],
-        "customTitle": "查询结果分流",
+        "customTitle": "判断查询出错",
         "parent": "foreach-2"
       }
     },
@@ -293,7 +290,7 @@
           "reportsDebug": false
         },
         "values": {
-          "rules": "[{\"name\":\"faultState\",\"match\":\"any\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"error;sick;remind_failed;deleted;archived;parent_archived\"}]}]"
+          "rules": "[{\"name\":\"faultState\",\"match\":\"any\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"system_error;sick;remind_failed;deleted;archived;parent_archived\"}]}]"
         },
         "routeHandles": [
           "faultState"
@@ -428,7 +425,7 @@
           "reportsDebug": false
         },
         "values": {
-          "rules": "[{\"name\":\"terminalGraceExceeded\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"error;deleted;archived;parent_archived\"},{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"300\"}]},{\"name\":\"stoppedGraceExceeded\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"stopped\"},{\"field\":\"sinceEndSec\",\"op\":\">=\",\"value\":\"300\"}]}]"
+          "rules": "[{\"name\":\"terminalGraceExceeded\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"system_error;deleted;archived;parent_archived\"},{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"300\"}]},{\"name\":\"stoppedGraceExceeded\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"stopped\"},{\"field\":\"sinceEndSec\",\"op\":\">=\",\"value\":\"300\"}]}]"
         },
         "routeHandles": [
           "terminalGraceExceeded",
@@ -4799,7 +4796,7 @@
           "reportsDebug": false
         },
         "values": {
-          "value": "working;subsession_working;stopped;error;sick;remind_failed;deleted;archived;parent_archived"
+          "value": "working;subsession_working;stopped;system_error;sick;remind_failed;deleted;archived;parent_archived"
         },
         "customTitle": "查询请求常量",
         "parent": "group-default-4"
@@ -5856,7 +5853,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"error\",\"StateColor\":\"#868686\"}"
+          "value": "{\"State\":\"system_error\",\"StateColor\":\"#868686\"}"
         },
         "customTitle": "出错后 working 写入值",
         "parent": "foreach-2"
@@ -7536,7 +7533,9 @@
           "center/internal/nodelogic/condition.go#Condition#20",
           "center/internal/nodelogic/datatable.go#SessionSheet#36",
           "center/internal/nodelogic/constant.go#Constant#24",
-          "center/internal/nodelogic/datatable.go#SessionSheet#37"
+          "center/internal/nodelogic/datatable.go#SessionSheet#37",
+          "center/internal/nodelogic/condition.go#Condition#21",
+          "center/internal/nodelogic/condition.go#Condition#22"
         ],
         "arrayField": "",
         "parent": "group-default-4"
@@ -8010,6 +8009,96 @@
         "parent": "foreach-2",
         "deprecated": false
       }
+    },
+    {
+      "id": "center/internal/nodelogic/condition.go#Condition#21",
+      "type": "function",
+      "position": {
+        "x": 438,
+        "y": 1636.5
+      },
+      "data": {
+        "node": {
+          "id": "center/internal/nodelogic/condition.go#Condition",
+          "name": "Condition",
+          "language": "go",
+          "filePath": "center/internal/nodelogic/condition.go",
+          "description": "Condition：规则逐条匹配，命中即透传整包（否则走 other 出口）。",
+          "params": [
+            {
+              "name": "data",
+              "type": "map[string]any",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "in",
+              "help": "上游 JSON（如 Session Sheet 记录）"
+            },
+            {
+              "name": "rules",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "config",
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+            }
+          ],
+          "returnType": "JSON",
+          "reportsDebug": false
+        },
+        "values": {
+          "rules": "[{\"name\":\"notFound\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"not_found\"}]}]"
+        },
+        "routeHandles": [
+          "notFound"
+        ],
+        "customTitle": "判断查不到",
+        "parent": "foreach-2"
+      }
+    },
+    {
+      "id": "center/internal/nodelogic/condition.go#Condition#22",
+      "type": "function",
+      "position": {
+        "x": 608,
+        "y": 1636.5
+      },
+      "data": {
+        "node": {
+          "id": "center/internal/nodelogic/condition.go#Condition",
+          "name": "Condition",
+          "language": "go",
+          "filePath": "center/internal/nodelogic/condition.go",
+          "description": "Condition：规则逐条匹配，命中即透传整包（否则走 other 出口）。",
+          "params": [
+            {
+              "name": "data",
+              "type": "map[string]any",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "in",
+              "help": "上游 JSON（如 Session Sheet 记录）"
+            },
+            {
+              "name": "rules",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "config",
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+            }
+          ],
+          "returnType": "JSON",
+          "reportsDebug": false
+        },
+        "values": {
+          "rules": "[{\"name\":\"archived\",\"match\":\"all\",\"conds\":[{\"field\":\"item.result\",\"op\":\"=\",\"value\":\"archived\"}]}]"
+        },
+        "routeHandles": [
+          "archived"
+        ],
+        "customTitle": "判断已归档",
+        "parent": "foreach-2"
+      }
     }
   ],
   "edges": [
@@ -8105,31 +8194,10 @@
       "targetHandle": "gin:port-in-foreach-2-25"
     },
     {
-      "id": "d14",
-      "source": "center/internal/nodelogic/condition.go#Condition#4",
-      "target": "center/internal/nodelogic/datatable.go#SessionSheet#4",
-      "sourceHandle": "out:queryOk",
-      "targetHandle": "in:data"
-    },
-    {
       "id": "d15",
       "source": "center/internal/nodelogic/condition.go#Condition#4",
       "target": "center/internal/nodelogic/datatable.go#SessionSheet#7",
       "sourceHandle": "out:queryError",
-      "targetHandle": "in:data"
-    },
-    {
-      "id": "d16",
-      "source": "center/internal/nodelogic/condition.go#Condition#4",
-      "target": "center/internal/nodelogic/datatable.go#SessionSheet#9",
-      "sourceHandle": "out:notFound",
-      "targetHandle": "in:data"
-    },
-    {
-      "id": "d17",
-      "source": "center/internal/nodelogic/condition.go#Condition#4",
-      "target": "center/internal/nodelogic/datatable.go#SessionSheet#13",
-      "sourceHandle": "out:archived",
       "targetHandle": "in:data"
     },
     {
@@ -8970,6 +9038,41 @@
       "source": "center/internal/nodelogic/datatable.go#SessionSheet#37",
       "target": "center/internal/nodelogic/condition.go#Condition#5",
       "sourceHandle": "out",
+      "targetHandle": "in:data"
+    },
+    {
+      "id": "d115",
+      "source": "center/internal/nodelogic/condition.go#Condition#4",
+      "target": "center/internal/nodelogic/condition.go#Condition#21",
+      "sourceHandle": "out:other",
+      "targetHandle": "in:data"
+    },
+    {
+      "id": "d116",
+      "source": "center/internal/nodelogic/condition.go#Condition#21",
+      "target": "center/internal/nodelogic/datatable.go#SessionSheet#9",
+      "sourceHandle": "out:notFound",
+      "targetHandle": "in:data"
+    },
+    {
+      "id": "d117",
+      "source": "center/internal/nodelogic/condition.go#Condition#21",
+      "target": "center/internal/nodelogic/condition.go#Condition#22",
+      "sourceHandle": "out:other",
+      "targetHandle": "in:data"
+    },
+    {
+      "id": "d118",
+      "source": "center/internal/nodelogic/condition.go#Condition#22",
+      "target": "center/internal/nodelogic/datatable.go#SessionSheet#13",
+      "sourceHandle": "out:archived",
+      "targetHandle": "in:data"
+    },
+    {
+      "id": "d119",
+      "source": "center/internal/nodelogic/condition.go#Condition#22",
+      "target": "center/internal/nodelogic/datatable.go#SessionSheet#4",
+      "sourceHandle": "out:other",
       "targetHandle": "in:data"
     }
   ]

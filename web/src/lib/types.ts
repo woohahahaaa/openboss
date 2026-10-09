@@ -1,7 +1,7 @@
 // Type shapes returned by the center /api/state endpoint.
 // These mirror center/internal/sheet.Node and wsserver.{ProcessSummary,EyeSummary}.
 
-export type NodeState = 'working' | 'stopped' | 'sick' | 'remind_failed' | 'error' | 'deleted' | 'subsession_working' | 'archived' | 'parent_archived';
+export type NodeState = 'working' | 'stopped' | 'sick' | 'remind_failed' | 'system_error' | 'deleted' | 'subsession_working' | 'archived' | 'parent_archived';
 
 /** One raw sheet field with its display group, remark and render kind (from
  *  Center, generated from the sheet.Node struct tags). */

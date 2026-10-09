@@ -10,7 +10,7 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
 )
 
-// entry2Sheet：五个会话，S1(error) S2(working) S3(working) S4(working) S5(working)。
+// entry2Sheet：五个会话，S1(system_error) S2(working) S3(working) S4(working) S5(working)。
 func entry2Sheet(t *testing.T) *sheet.Sheet {
 	t.Helper()
 	sh := sheet.New(5, nil)
@@ -19,7 +19,7 @@ func entry2Sheet(t *testing.T) *sheet.Sheet {
 	for _, id := range []string{"S1", "S2", "S3", "S4", "S5"} {
 		sh.EnsureNodeForHost("opencode", "h1", id, nil)
 	}
-	editState(t, sh, "S1", "error")
+	editState(t, sh, "S1", sheet.StateError)
 	return sh
 }
 
@@ -142,7 +142,7 @@ func TestEntry2ChainPollsTerminal(t *testing.T) {
 func entry2TestFlow() string {
 	nodes := []map[string]any{
 		fnNode("timer", "Timer", 0, 0, map[string]string{"periodSeconds": "30"}),
-		fnNode("const", "Constant", 1, 1, map[string]string{"value": "working;subsession_working;stopped;error;sick;remind_failed;deleted;archived"}),
+		fnNode("const", "Constant", 1, 1, map[string]string{"value": "working;subsession_working;stopped;system_error;sick;remind_failed;deleted;archived"}),
 		fnNode("qsheet", "Session Sheet", 2, 0, map[string]string{"op": "read", "outputMode": "all", "filterField": "State", "filterValues": ""}),
 		fnNode("query", "Query Eye", 3, 0, map[string]string{"sessionFields": "sessionID;agent;host"}),
 		{
@@ -161,7 +161,7 @@ func entry2TestFlow() string {
 		fnNode("okclear", "Session Sheet", 8, 2, sheetCfg("write", "sessionID", "NotFoundStreak;NotFoundStreakAt", "0;0")),
 		fnNode("toread", "Session Sheet", 6, 3, sheetCfg("read", "item.sessionID", "", "")),
 		fnNode("toworking", "Condition", 7, 3, map[string]string{"rules": e2WorkingRules()}),
-		fnNode("toerr", "Session Sheet", 8, 3, sheetCfg("write", "sessionID", "State", "error")),
+		fnNode("toerr", "Session Sheet", 8, 3, sheetCfg("write", "sessionID", "State", "system_error")),
 		fnNode("nfread", "Session Sheet", 6, 5, sheetCfg("read", "item.sessionID", "", "")),
 		fnNode("nffirst", "Condition", 7, 5, map[string]string{"rules": e2FirstRules()}),
 		fnNode("nfw1", "Session Sheet", 8, 4, sheetCfg("write", "sessionID", "NotFoundStreak;NotFoundStreakAt", "+1;now")),
@@ -220,7 +220,7 @@ func e2ClsRules() string {
 }
 
 func e2FaultRules() string {
-	return `[{"name":"faultState","match":"any","conds":[{"field":"State","op":"=","value":"error;sick;remind_failed;deleted;archived"}]}]`
+	return `[{"name":"faultState","match":"any","conds":[{"field":"State","op":"=","value":"system_error;sick;remind_failed;deleted;archived"}]}]`
 }
 
 func e2WorkingRules() string {

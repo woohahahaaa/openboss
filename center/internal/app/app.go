@@ -325,6 +325,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		// poller is wired, so the restore only recomputes the derived Frozen
 		// flags instead of running the built-in promotion/demotion.
 		sh.RecomputeFrozenAttrs()
+		if n := sh.RewriteState("error", sheet.StateError); n > 0 {
+			logf("sheet: rewrote %d legacy error states to %s", n, sheet.StateError)
+		}
 		logf("sheet restored from %s (%d sessions)", sheetPath, sh.Len())
 	}
 	bootedAtMs := time.Now().UnixMilli()
