@@ -157,6 +157,9 @@ func TestConfigReset_fieldsRestoresNumericKeepsReminder(t *testing.T) {
 	want.QuietDefaultMin = cfg.QuietDefaultMin
 	want.StopGraceMin = cfg.StopGraceMin
 	want.ProgressReportRemindMin = cfg.ProgressReportRemindMin
+	// EyeDisplayRetentionSec 已从设置项移除（改用内置默认 60）：不再是
+	// "fields" 重置范围，保留自定义值。
+	want.EyeDisplayRetentionSec = cfg.EyeDisplayRetentionSec
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("after fields reset = %+v, want defaults with ReminderText %q kept", got, want.ReminderText)
 	}

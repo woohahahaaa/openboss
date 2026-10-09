@@ -412,15 +412,6 @@ func Fields() []Field {
 			Set:   func(c *Config, v int) { c.SessionEyePairTimeoutSec = v },
 		},
 		{
-			Key:   "eyeDisplayRetentionSec",
-			Label: "Eye 断开后显示保留时长（秒）",
-			Help:  "Eye 掉线后在界面保留多久",
-			Min:   1,
-			Max:   86400,
-			Get:   func(c Config) int { return c.EyeDisplayRetentionSec },
-			Set:   func(c *Config, v int) { c.EyeDisplayRetentionSec = v },
-		},
-		{
 			Key:   "port",
 			Label: "中央服务端口",
 			Help:  "Center Web 服务的端口；占用了就换一个",

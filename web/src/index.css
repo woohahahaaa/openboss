@@ -318,11 +318,10 @@
    点击直达该 agent 的插件安装弹窗。 */
 .wg-agent-update-btn {
     flex-shrink: 0;
-    border: 1px solid color-mix(in oklab, var(--success, #22c55e) 55%, transparent);
-    border-radius: 6px;
-    padding: 1px 6px;
-    background: color-mix(in oklab, var(--success, #22c55e) 10%, transparent);
-    color: var(--success, #22c55e);
+    border: 1px solid var(--border);
+    padding: 1px 4px;
+    background: var(--muted);
+    color: var(--muted-foreground);
     font-size: 11px;
     line-height: 1.4;
     white-space: nowrap;
@@ -330,7 +329,8 @@
     transition: background 120ms ease;
 }
 .wg-agent-update-btn:hover {
-    background: color-mix(in oklab, var(--success, #22c55e) 20%, transparent);
+    background: var(--sidebar-accent);
+    color: var(--foreground);
 }
 .wg-sidebar-version {
     color: var(--muted-foreground);

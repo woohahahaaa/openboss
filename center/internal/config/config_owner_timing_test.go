@@ -50,7 +50,6 @@ func TestEyeTimingFieldsKeysMatchJSONTags(t *testing.T) {
 	// Given
 	wantFields := map[string]string{
 		"sessionEyePairTimeoutSec": "SessionEyePairTimeoutSec",
-		"eyeDisplayRetentionSec":   "EyeDisplayRetentionSec",
 	}
 	fieldsByKey := make(map[string]Field, len(Fields()))
 	for _, field := range Fields() {

@@ -163,7 +163,7 @@ const CONFIG_FIELD_GROUPS: { title: string; description: string; keys: string[] 
     {
         title: '会话与 Eye',
         description: 'Eye 小助手没回话等多久算掉线、已经停掉的会话在列表里保留多久才彻底清掉。',
-        keys: ['sessionEyePairTimeoutSec', 'eyeDisplayRetentionSec', 'stopGraceMin'],
+        keys: ['sessionEyePairTimeoutSec', 'stopGraceMin'],
     },
     {
         title: '服务',
