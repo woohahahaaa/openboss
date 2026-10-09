@@ -138,21 +138,17 @@ describe("composeAndVerify", () => {
 
 describe("marketplace descriptor", () => {
   const packageRoot = fileURLToPath(new URL("..", import.meta.url));
-  const read = (rel: string): { name: string; version: string; source: string; plugins: { name: string; version: string; source: string }[] } =>
-    JSON.parse(readFileSync(join(packageRoot, rel), "utf8"));
+  const read = (rel: string) => JSON.parse(readFileSync(join(packageRoot, rel), "utf8"));
 
-  test("matches the plugin manifest identity", () => {
-    const plugin = JSON.parse(readFileSync(join(packageRoot, "payload", ".codebuddy-plugin", "plugin.json"), "utf8"));
-    const market = read("payload/marketplace.json");
+  test("matches the staged plugin identity and the EYE release version", () => {
+    const plugin = read("plugin/.codebuddy-plugin/plugin.json");
+    const market = read("plugin/marketplace.json");
     expect(market.name).toBe("openboss-local");
     expect(market.plugins).toHaveLength(1);
     expect(market.plugins[0].name).toBe(plugin.name);
     expect(market.plugins[0].version).toBe(plugin.version);
+    expect(plugin.version).toBe(EYE_VERSION);
     expect(market.plugins[0].source).toBe("./plugins/openboss-EYE");
-  });
-
-  test("staged payload copy matches the source descriptor", () => {
-    expect(read("plugin/marketplace.json")).toEqual(read("payload/marketplace.json"));
   });
 });
 

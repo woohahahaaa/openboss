@@ -6,21 +6,17 @@
 // register lifecycle hooks (hooks/). plugin/ is the generated install payload
 // — its sources of truth are src/ (bundled entry) and payload/ (static files).
 
-import { chmodSync, cpSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { EYE_VERSION } from "../src/version.js";
 
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 const payload = join(packageRoot, "payload");
 const plugin = join(packageRoot, "plugin");
 const extension = join(packageRoot, "extension");
 
-// marketplace.json is not a plugin file: it is the marketplace descriptor the
-// installer copies up to the openboss-local marketplace root (.codebuddy-plugin/
-// marketplace.json). Recent WorkBuddy builds resolve marketplace plugins ONLY
-// from that manifest, so without it the enabled openboss-EYE plugin is never
-// discovered ("plugin not found in marketplace").
-const STATIC_FILES = [".codebuddy-plugin", ".mcp.json", "hooks", "marketplace.json"] as const;
+const STATIC_FILES = [".codebuddy-plugin", ".mcp.json", "hooks"] as const;
 
 mkdirSync(join(plugin, "bin"), { recursive: true });
 for (const rel of STATIC_FILES) {
@@ -48,3 +44,37 @@ try {
 }
 
 console.log(`[stage-payload] staged ${STATIC_FILES.join(", ")} and extension into plugin/`);
+
+// WorkBuddy materializes a local plugin into plugins/cache/<marketplace>/<name>/
+// <version> and caches by the plugin.json version: a constant version would pin
+// every future payload update to the first cache copy. Keep the plugin identity
+// version pinned to the EYE release version.
+const pluginManifestPath = join(plugin, ".codebuddy-plugin", "plugin.json");
+const pluginManifest = JSON.parse(readFileSync(pluginManifestPath, "utf8")) as {
+    name: string;
+    description?: string;
+    version: string;
+};
+pluginManifest.version = EYE_VERSION;
+writeFileSync(pluginManifestPath, `${JSON.stringify(pluginManifest, null, 2)}\n`);
+
+// The marketplace descriptor is not a plugin file: the installer copies it up
+// to the openboss-local marketplace root (.codebuddy-plugin/marketplace.json).
+// Newer WorkBuddy builds resolve a directory marketplace's plugins ONLY from
+// that manifest (an empty list makes the enabled plugin "not found in
+// marketplace"), so derive it from the same plugin identity here.
+const marketplace = {
+    name: "openboss-local",
+    description: "Local OpenBoss marketplace",
+    owner: { name: "OpenBoss", url: "https://openboss.local" },
+    plugins: [
+        {
+            name: pluginManifest.name,
+            description: pluginManifest.description,
+            source: "./plugins/openboss-EYE",
+            version: pluginManifest.version,
+        },
+    ],
+};
+writeFileSync(join(plugin, "marketplace.json"), `${JSON.stringify(marketplace, null, 2)}\n`);
+console.log(`[stage-payload] marketplace descriptor written (openboss-EYE v${pluginManifest.version})`);

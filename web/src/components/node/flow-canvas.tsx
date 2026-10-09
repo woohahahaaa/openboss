@@ -815,15 +815,18 @@ const edgeSeq = useRef(0);
             return { ...e, className: `${base} ${DIM_EDGE_CLASS}`.trim() };
         });
     }, [validatedEdges, selectedIds, selectedEdgeIds, groupChildrenOfSelected]);
-    const focusTitle = useMemo(() => {
-        if (!focusTop) return '';
-        const n = nodes.find((x) => x.id === focusTop);
-        const d = (n?.data ?? {}) as unknown as { title?: string; customTitle?: string; loopKind?: boolean };
-        const custom = d.customTitle?.trim();
-        if (custom) return custom;
-        if (n?.type === 'foreach') return d.loopKind ? 'Loop' : 'Foreach';
-        return d.title ?? '';
-    }, [focusTop, nodes]);
+    // 面包屑：当前所在层级的完整路径（各级显示名，顶层 → 当前）。
+    const focusCrumbs = useMemo(() => {
+        const byId = new Map(nodes.map((n) => [n.id, n]));
+        return focusStack.map((fid) => {
+            const n = byId.get(fid);
+            const d = (n?.data ?? {}) as unknown as { title?: string; customTitle?: string; loopKind?: boolean };
+            const custom = d.customTitle?.trim();
+            if (custom) return custom;
+            if (n?.type === 'foreach') return d.loopKind ? 'Loop' : 'Foreach';
+            return d.title ?? fid;
+        });
+    }, [focusStack, nodes]);
 
     const grouped = useMemo(() => {
         const groups = new Map<string, ScannedNode[]>();
@@ -2942,7 +2945,14 @@ const edgeSeq = useRef(0);
                         <ChevronLeft className="size-3.5" />
                         返回上级
                     </Button>
-                    <span className="max-w-40 truncate text-muted-foreground">{focusTitle}</span>
+                    <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
+                        {focusCrumbs.map((c, i) => (
+                            <span key={`${i}-${c}`} className="flex items-center gap-1 whitespace-nowrap">
+                                {i > 0 && <span className="text-muted-foreground/40">/</span>}
+                                <span className={i === focusCrumbs.length - 1 ? 'font-medium text-foreground' : ''}>{c}</span>
+                            </span>
+                        ))}
+                    </span>
                     {lockedFocus && (
                         <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">只读</span>
                     )}

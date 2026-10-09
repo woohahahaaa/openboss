@@ -31,6 +31,7 @@ import {
 import { NotificationsProvider, useNotifications } from '@/lib/notifications';
 import { MonitorProvider } from '@/lib/monitor';
 import { useUpdateStatus } from '@/lib/update';
+import { useEyeUpdates } from '@/lib/eye-update';
 import { useIsMobile } from '@/lib/mobile';
 import type { ProcessSummary, AgentInfo, EyeSessionSummary, SheetNode } from '@/lib/types';
 import { hostLabel } from '@/lib/types';
@@ -113,6 +114,8 @@ function AppInner() {
     }, []);
 
     const agents = useMemo(() => listAgents(state), [state]);
+    // 侧边栏「插件有更新」：轮询每个 eye 的已安装版本 vs 库内版本。
+    const eyeUpdates = useEyeUpdates(agents.map((a) => a.name));
     const connected = !error;
 
     // Migration: users who already have agents before this flag existed
@@ -335,6 +338,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                     onInstalled={() => refresh()}
                     onMdChecked={() => refresh()}
                     updateAvailable={Boolean(updateStatus?.available)}
+                    eyeUpdates={eyeUpdates}
                 />
                 )
             }

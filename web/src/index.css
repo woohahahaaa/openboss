@@ -3535,7 +3535,6 @@
     }
 }
 .search-flash {
-    border-radius: 4px;
     animation: search-flash-fade 6s linear both;
 }
 

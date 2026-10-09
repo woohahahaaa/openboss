@@ -8,6 +8,7 @@ import { InstallAgentModal } from '@/components/modals/InstallAgentModal';
 import { AgentMdStatusModal } from '@/components/modals/AgentMdStatusModal';
 import { Button } from '@/components/Button';
 import { checkAgentMd } from '@/lib/api';
+import type { EyeUpdateInfo } from '@/lib/eye-update';
 
 interface AgentSidebarProps {
     agents: AgentInfo[];
@@ -25,6 +26,9 @@ interface AgentSidebarProps {
     /** True when the version check found a newer release; renders the small
      *  "检测到新版本" note on the settings entry. */
     updateAvailable?: boolean;
+    /** Per-agent EYE plugin update info: 已安装版本 ≠ 库内版本 → 该 agent 行
+     *  右侧显示「插件有更新」小标（数据来自 useEyeUpdates 轮询）。 */
+    eyeUpdates?: Record<string, EyeUpdateInfo>;
 }
 
 /** One-line session census for an agent's process row: total / working / sick. */
@@ -55,6 +59,7 @@ export function AgentSidebar({
     onInstalled,
     onMdChecked,
     updateAvailable,
+    eyeUpdates,
 }: AgentSidebarProps) {
     const [open, setOpen] = useState<string | null>(expandedAgent);
     // Name of the agent whose plugin settings modal is open (null = closed).
@@ -116,6 +121,14 @@ export function AgentSidebar({
                                             <ChevronRightIcon className="size-3.5" />
                                         </span>
                                         <span className="wg-agent-name">{agent.name}</span>
+                                        {eyeUpdates?.[agent.name] && (
+                                            <span
+                                                className="wg-update-tag"
+                                                title={`EYE 插件有更新：本机已安装 ${eyeUpdates[agent.name].installed}，库内 ${eyeUpdates[agent.name].latest}（点右侧齿轮更新）`}
+                                            >
+                                                插件有更新
+                                            </span>
+                                        )}
                                         <span className="wg-agent-count">
                                             {agent.groups.length || agent.processes.length}
                                         </span>

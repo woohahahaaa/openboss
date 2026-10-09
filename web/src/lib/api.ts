@@ -1061,6 +1061,8 @@ export interface AgentInstallStatus {
     nameOK?: boolean;
     version?: string;
     installPath?: string;
+    /** 库（EYE/<agent>/manifest.json）里最新载荷的版本号。 */
+    archiveVersion?: string;
     /** Agent-operation capabilities ("restart"/"terminate") this agent supports. */
     capabilities?: string[];
     steps: AgentStepStatus[];
