@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CircleAlertIcon } from 'lucide-react';
 import { fetchAgentFunctions, type SessionTestEntry } from '@/lib/api';
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipProvider,
+    TooltipTrigger,
+} from '@/components/ui/tooltip';
 
 /**
  * 关键动作检测 — 会话详情日志上方的一个"类表格"速览区。
@@ -271,60 +277,73 @@ export function SubFunctionPanel({ entries, agent }: { entries: SessionTestEntry
     }, [flashes]);
 
     return (
-        <div className="wg-subfunction">
-            <div className="wg-subfunction-title">关键动作检测</div>
-            <div className="wg-subfunction-grid">
-                {SUB_FUNCTIONS.map((sub) => {
-                    // 配对模式仅对白名单 Agent（opencode / openclaw）有意义；
-                    // 不支持的 Agent 永远不会有配对事件，直接隐藏该列。
-                    if (sub.key === 'eye_pairing' && pairingSupported === false) return null;
-                    const last = lastByAction.get(sub.key);
-                    const lastErr = lastUnsupported.get(sub.key);
-                    // 占位语义：子函数对该动作上报 unsupported（或能力缺失、宿主不投递
-                    // 事件导致检测不到）→ 该列用 "unrecognizable" 占位——表示该动作此时
-                    // 无法被识别/确认，而不是"工具不可用"。一旦出现真实记录（含报错）
-                    // 则让位给日志时间。
-                    const unsupported =
-                        (sub.unsupportedByDefault === true && last === undefined && lastErr === undefined) ||
-                        (lastErr !== undefined && (last === undefined || lastErr.ts >= last.ts)) ||
-                        (supportedAbilities !== null &&
-                            sub.requiredAbilities?.length !== undefined &&
-                            sub.requiredAbilities.length > 0 &&
-                            last === undefined &&
-                            lastErr === undefined &&
-                            !sub.requiredAbilities.some((a) => supportedAbilities.has(a)));
-                    const nonce = flashes[sub.key];
-                    const nonceKey = nonce ? `${sub.key}-${nonce}` : sub.key;
-                    return (
-                        <div
-                            className="wg-subfunction-cell"
-                            key={nonceKey}
-                            data-flash={nonce !== undefined ? '' : undefined}
-                        >
+        <TooltipProvider delayDuration={120}>
+            <div className="wg-subfunction">
+                <div className="wg-subfunction-title">关键动作检测</div>
+                <div className="wg-subfunction-grid">
+                    {SUB_FUNCTIONS.map((sub) => {
+                        // 配对模式仅对白名单 Agent（opencode / openclaw）有意义；
+                        // 不支持的 Agent 永远不会有配对事件，直接隐藏该列。
+                        if (sub.key === 'eye_pairing' && pairingSupported === false) return null;
+                        const last = lastByAction.get(sub.key);
+                        const lastErr = lastUnsupported.get(sub.key);
+                        // 占位语义：子函数对该动作上报 unsupported（或能力缺失、宿主不投递
+                        // 事件导致检测不到）→ 该列用 "unrecognizable" 占位——表示该动作此时
+                        // 无法被识别/确认，而不是"工具不可用"。一旦出现真实记录（含报错）
+                        // 则让位给日志时间。
+                        const unsupported =
+                            (sub.unsupportedByDefault === true && last === undefined && lastErr === undefined) ||
+                            (lastErr !== undefined && (last === undefined || lastErr.ts >= last.ts)) ||
+                            (supportedAbilities !== null &&
+                                sub.requiredAbilities?.length !== undefined &&
+                                sub.requiredAbilities.length > 0 &&
+                                last === undefined &&
+                                lastErr === undefined &&
+                                !sub.requiredAbilities.some((a) => supportedAbilities.has(a)));
+                        const nonce = flashes[sub.key];
+                        const nonceKey = nonce ? `${sub.key}-${nonce}` : sub.key;
+                        return (
                             <div
-                                className="wg-subfunction-head"
+                                className="wg-subfunction-cell"
+                                key={nonceKey}
                                 data-flash={nonce !== undefined ? '' : undefined}
                             >
-                                <span className="wg-subfunction-name">{sub.label}</span>
-                                <span className="wg-subfunction-q" title={sub.tooltip}>
-                                    <CircleAlertIcon size={12} />
-                                </span>
+                                <div
+                                    className="wg-subfunction-head"
+                                    data-flash={nonce !== undefined ? '' : undefined}
+                                >
+                                    <span className="wg-subfunction-name">{sub.label}</span>
+                                    <Tooltip>
+                                        <TooltipTrigger asChild>
+                                            <span className="wg-subfunction-q">
+                                                <CircleAlertIcon size={12} />
+                                            </span>
+                                        </TooltipTrigger>
+                                        <TooltipContent
+                                            side="top"
+                                            align="end"
+                                            className="z-[60] max-w-xs leading-relaxed"
+                                        >
+                                            {sub.tooltip}
+                                        </TooltipContent>
+                                    </Tooltip>
+                                </div>
+                                <div
+                                    className="wg-subfunction-value"
+                                    data-flash={nonce !== undefined ? '' : undefined}
+                                    data-unsupported={unsupported ? '' : undefined}
+                                >
+                                    {unsupported
+                                        ? 'unrecognizable'
+                                        : last
+                                            ? formatShortTime(last.ts)
+                                            : '—'}
+                                </div>
                             </div>
-                            <div
-                                className="wg-subfunction-value"
-                                data-flash={nonce !== undefined ? '' : undefined}
-                                data-unsupported={unsupported ? '' : undefined}
-                            >
-                                {unsupported
-                                    ? 'unrecognizable'
-                                    : last
-                                        ? formatShortTime(last.ts)
-                                        : '—'}
-                            </div>
-                        </div>
-                    );
-                })}
+                        );
+                    })}
+                </div>
             </div>
-        </div>
+        </TooltipProvider>
     );
 }

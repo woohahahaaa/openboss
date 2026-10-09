@@ -59,12 +59,16 @@
     color: var(--muted-foreground);
 }
 
-.wg-pt-status-testing {
-    color: var(--warning, oklch(0.78 0.15 80));
+.wg-pt-count-ok {
+    color: var(--success, #22c55e);
 }
 
-.wg-pt-status-done {
-    color: var(--foreground);
+.wg-pt-count-fail {
+    color: var(--destructive);
+}
+
+.wg-pt-count-untested {
+    color: var(--muted-foreground);
 }
 
 .wg-pt-time {
@@ -90,18 +94,18 @@
     white-space: nowrap;
 }
 
-/* 状态 cell: phase label stacked over the per-result tallies so the row
-   never needs the full "label · 3 counts" width on a single line. */
+/* 状态 cell: the per-result tallies on a single line; each category has its
+   own color and a muted separator between them. */
 .wg-pt-status-col {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
-}
-
-.wg-pt-status-counts {
-    color: var(--muted-foreground);
+    align-items: baseline;
+    gap: 4px;
     font-size: 12px;
     white-space: nowrap;
+}
+
+.wg-pt-count-sep {
+    color: var(--muted-foreground);
 }
 
 .wg-pt-del {

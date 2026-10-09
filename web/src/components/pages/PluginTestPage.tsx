@@ -240,7 +240,7 @@ export function PluginTestPage() {
     return (
         <div className="wg-pt-page">
             <div className="wg-pt-head">
-                <span className="wg-pt-title">功能测试记录</span>
+                <span className="wg-pt-title">测试记录</span>
                 <span className="wg-pt-id">{id}</span>
                 <span className="wg-pt-spacer" />
                 <Button size="sm" variant="default" onClick={onClose}>

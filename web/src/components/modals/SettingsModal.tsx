@@ -34,7 +34,7 @@ const TABS: { id: Tab; label: string }[] = [
     { id: 'config', label: '全局变量' },
     { id: 'prompt', label: '提示语' },
     { id: 'pairing', label: '配对模式' },
-    { id: 'pluginTest', label: '功能测试记录' },
+    { id: 'pluginTest', label: '测试记录' },
 ];
 
 // Each placeholder is content-named; the server substitutes every occurrence

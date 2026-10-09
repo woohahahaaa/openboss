@@ -18,16 +18,14 @@ function formatTestedAt(ms: number): string {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-/** 状态 cell: phase label plus the live 功能正常 / 异常 / 未测试 tallies,
- *  shown on every row so the current per-item progress is always visible. */
-function statusLabel(rec: PluginTestRecord): {
-    text: string;
+/** 状态 cell: the live 功能正常 / 异常 / 未测试 tallies, shown on every row so
+ *  the current per-item progress is always visible. */
+function statusCounts(rec: PluginTestRecord): {
     ok: number;
     fail: number;
     untested: number;
 } {
     return {
-        text: rec.status === 'done' ? '测试完成' : '测试中',
         ok: rec.items.filter((i) => i.result === 'ok').length,
         fail: rec.items.filter((i) => i.result === 'fail').length,
         untested: rec.items.filter((i) => i.result === 'untested').length,
@@ -116,7 +114,7 @@ export function PluginTestPanel() {
                     </thead>
                     <tbody>
                         {records.map((rec) => {
-                            const { text, ok, fail, untested } = statusLabel(rec);
+                            const { ok, fail, untested } = statusCounts(rec);
                             return (
                                 <tr key={rec.id} onClick={() => openRecord(rec)}>
                                     {/* 首列：测试时间（日期 + 时分秒两行）；未保存的草稿回退到创建时间。 */}
@@ -146,18 +144,12 @@ export function PluginTestPanel() {
                                     </td>
                                     <td>
                                         <div className="wg-pt-status-col">
-                                            <span
-                                                className={
-                                                    rec.status === 'done'
-                                                        ? 'wg-pt-status-done'
-                                                        : 'wg-pt-status-testing'
-                                                }
-                                            >
-                                                {text}
-                                            </span>
-                                            <span className="wg-pt-status-counts">
-                                                功能正常 {ok} 项 · 异常 {fail} 项 · 未测试{' '}
-                                                {untested} 项
+                                            <span className="wg-pt-count-ok">功能正常 {ok} 项</span>
+                                            <span className="wg-pt-count-sep">·</span>
+                                            <span className="wg-pt-count-fail">异常 {fail} 项</span>
+                                            <span className="wg-pt-count-sep">·</span>
+                                            <span className="wg-pt-count-untested">
+                                                未测试 {untested} 项
                                             </span>
                                         </div>
                                     </td>
