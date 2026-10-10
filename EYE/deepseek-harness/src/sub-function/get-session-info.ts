@@ -54,12 +54,22 @@ function toOCSession(session: DshSession, titles: TitleCache): OCSession {
   const title = titles.get(session);
   const parent = session.header.parentSession;
   const cwd = session.header.cwd;
+  const hasCwd = cwd !== undefined && cwd.length > 0;
+  const name = hasCwd ? basename(cwd) : "";
   return {
     id: session.id,
     ...(title !== undefined ? { title } : {}),
     ...(parent !== undefined ? { parentID: parent } : {}),
-    project: cwd !== undefined && cwd.length > 0 ? cwd : NO_PROJECT,
+    project: hasCwd ? cwd : NO_PROJECT,
+    ...(name !== "" ? { projectName: name } : {}),
   };
+}
+
+/** Last path segment of a path, tolerating both "/" and "\" separators. */
+function basename(p: string): string {
+  const trimmed = p.replace(/[\\/]+$/, "");
+  const i = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return i >= 0 ? trimmed.slice(i + 1) : trimmed;
 }
 
 function errorMessage(err: unknown): string {

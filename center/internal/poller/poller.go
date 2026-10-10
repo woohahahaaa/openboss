@@ -81,6 +81,8 @@ type SheetAPI interface {
 	RecomputeFrozenAttrs()
 	// UpdateProject stores the agent-reported project/workspace identity.
 	UpdateProject(id, project string)
+	// UpdateProjectName stores the agent-reported human-readable project name.
+	UpdateProjectName(id, name string)
 	// UpdateSessionName refreshes the displayed session name from a poll
 	// result (the push path refreshes it from envelope sessionName already;
 	// the poll makes the fetch-a-is-a-fetch contract true for it too).
@@ -433,6 +435,9 @@ func (p *Poller) pollOnceHardcoded(ctx context.Context, snapshot []*sheet.Node) 
 		}
 		if r.session.Project != "" {
 			p.sheet.UpdateProject(r.id, r.session.Project)
+		}
+		if r.session.ProjectName != "" {
+			p.sheet.UpdateProjectName(r.id, r.session.ProjectName)
 		}
 		parentID := protocol.DirectParent(r.session.ParentSessionID, r.session.ParentID, nil)
 		if parentID != "" || r.session.UpdatedAt > 0 {

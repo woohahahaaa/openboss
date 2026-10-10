@@ -251,9 +251,40 @@ function sessionModel(model: unknown): string | undefined {
 
 /** Pin a session to its host project/workspace so Center routes oc.session.get
  *  polls to this exact eye; a session with no project stays NO_PROJECT ("-1")
- *  and can never be claimed by a foreign workspace. */
-function withProject(session: OCSession, project: string | undefined): OCSession {
-  return { ...session, project: project || NO_PROJECT };
+ *  and can never be claimed by a foreign workspace. `projectName` is the
+ *  human-readable name Center shows beside the opaque project key: the caller
+ *  passes the host's own project name when it has one, otherwise the basename
+ *  of the project path is used. */
+function withProject(
+  session: OCSession,
+  project: string | undefined,
+  projectName?: string,
+): OCSession {
+  let name = projectName?.trim() ?? "";
+  if (name === "" && project !== undefined && project !== "" && project !== NO_PROJECT) {
+    name = basenameOf(project);
+  }
+  return {
+    ...session,
+    project: project || NO_PROJECT,
+    ...(name !== "" ? { projectName: name } : {}),
+  };
+}
+
+/** The host's human-readable project name: opencode's own project name when it
+ *  exposes one, else the basename of the project root / workspace directory. */
+function projectNameOf(loc: V2CtxLike["location"]): string {
+  const project = loc?.project;
+  const named = project?.name;
+  if (typeof named === "string" && named.trim() !== "") return named.trim();
+  return basenameOf(project?.worktree ?? project?.directory ?? loc?.directory ?? "");
+}
+
+/** Last path segment of a path, tolerating both "/" and "\" separators. */
+function basenameOf(p: string): string {
+  const trimmed = p.replace(/[\\/]+$/, "");
+  const i = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return i >= 0 ? trimmed.slice(i + 1) : trimmed;
 }
 
 /** Normalize one SDK message into the contract's MessageView.
@@ -372,7 +403,7 @@ export interface V2CtxLike {
   location?: {
     directory?: string;
     workspaceID?: string;
-    project?: { id?: string; directory?: string; canonical?: string };
+    project?: { id?: string; directory?: string; canonical?: string; worktree?: string; name?: string };
   };
   /** Tool-registration surface (host-dependent): `transform` hands the plugin
    *  an editor whose `add` registers one tool definition. */
@@ -405,12 +436,14 @@ function unwrapData(v: unknown): unknown {
 export class CtxOpenCodeAdapter implements OpenCodeAdapter {
   private readonly ctx: V2CtxLike;
   private readonly directory: string;
+  private readonly projectName: string;
   private readonly sessions = new Map<string, OCSession>();
   private readonly busy = new Set<string>();
 
   constructor(ctx: V2CtxLike, directory: string) {
     this.ctx = ctx;
     this.directory = directory;
+    this.projectName = projectNameOf(ctx.location);
   }
 
   /** Feed one raw event from `ctx.event.subscribe()` so the registry stays
@@ -432,7 +465,7 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
         return;
       case "session.created":
       case "session.updated": {
-        const mapped = withProject(toOCSession(info ?? props), this.directory);
+        const mapped = withProject(toOCSession(info ?? props), this.directory, this.projectName);
         if (mapped.id !== "") this.sessions.set(mapped.id, mapped);
         return;
       }
@@ -456,7 +489,7 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
       try {
         const res = unwrapData(await list.call(this.ctx.session, { directory: this.directory }));
         if (Array.isArray(res) && res.length > 0) {
-          return res.map((s) => withProject(toOCSession(s), this.directory));
+          return res.map((s) => withProject(toOCSession(s), this.directory, this.projectName));
         }
       } catch {
         // Fall through to the registry: a host without a list method, or one
@@ -470,7 +503,7 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
     let session: OCSession | undefined;
     try {
       const res = unwrapData(await this.ctx.session?.get?.({ sessionID: id }));
-      if (res !== undefined && res !== null) session = withProject(toOCSession(res), this.directory);
+      if (res !== undefined && res !== null) session = withProject(toOCSession(res), this.directory, this.projectName);
     } catch (err) {
       if (!isNotFound(err)) throw err;
     }

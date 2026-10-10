@@ -691,6 +691,10 @@ type OCSession struct {
 	// concept for this session (a plain default chat); Center then never
 	// pins the session to a foreign workspace when routing poll queries.
 	Project string `json:"project,omitempty"`
+	// ProjectName is the human-readable name of the session's project, when
+	// the eye reports one (opencode project name, workspace label, …). Empty
+	// when the host has no name or none was reported.
+	ProjectName string `json:"projectName,omitempty"`
 }
 
 // OCSessionPayload is the response to oc.session.get / oc.session.list,

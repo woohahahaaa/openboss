@@ -79,6 +79,10 @@ type Node struct {
 	// session (opencode directory, workbuddy project name, etc). "-1" (or
 	// empty) means the agent has no project concept for this session.
 	Project string `json:"projectID" group:"基础信息" desc:"会话所属工作区/项目" kind:"text"`
+	// ProjectName is the human-readable name of the project/workspace the
+	// session belongs to, as reported by the eye alongside Project (opencode
+	// project name, workspace label, …). Empty when the agent reported none.
+	ProjectName string `json:"projectName" group:"基础信息" desc:"会话所属项目名称" kind:"text"`
 	// ChildSessionID lists the direct child session IDs, semicolon-separated,
 	// as directly reported by the host (the downward link). Left empty when
 	// the host cannot enumerate its children — Center never fills it in by
@@ -912,6 +916,17 @@ func (s *Sheet) UpdateProject(id, project string) {
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.Project = project
+	}
+}
+
+// UpdateProjectName overwrites the human-readable project/workspace name of a
+// session. Empty means the agent reported no name; the caller only writes a
+// non-empty value so a session keeps whatever name it last learned.
+func (s *Sheet) UpdateProjectName(id, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.ProjectName = name
 	}
 }
 

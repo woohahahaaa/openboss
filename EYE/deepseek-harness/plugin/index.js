@@ -334,12 +334,20 @@ function toOCSession(session, titles) {
   const title = titles.get(session);
   const parent = session.header.parentSession;
   const cwd = session.header.cwd;
+  const hasCwd = cwd !== undefined && cwd.length > 0;
+  const name = hasCwd ? basename(cwd) : "";
   return {
     id: session.id,
     ...title !== undefined ? { title } : {},
     ...parent !== undefined ? { parentID: parent } : {},
-    project: cwd !== undefined && cwd.length > 0 ? cwd : NO_PROJECT
+    project: hasCwd ? cwd : NO_PROJECT,
+    ...name !== "" ? { projectName: name } : {}
   };
+}
+function basename(p) {
+  const trimmed = p.replace(/[\\/]+$/, "");
+  const i = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return i >= 0 ? trimmed.slice(i + 1) : trimmed;
 }
 function errorMessage(err) {
   return err instanceof Error ? err.message : String(err);
@@ -1927,7 +1935,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.0";
+var EYE_VERSION = "0.2.1";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

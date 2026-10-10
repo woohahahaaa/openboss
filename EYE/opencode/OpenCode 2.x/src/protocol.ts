@@ -224,6 +224,13 @@ export interface OCSession {
    * eye on the host.
    */
   project?: string;
+  /**
+   * Human-readable name of the session's project/workspace, when the host can
+   * supply one (opencode project name, workspace label, …). Center stores it
+   * on the sheet so the Session Sheet can show the project by name alongside
+   * its opaque project key. Absent/empty when the host has no name.
+   */
+  projectName?: string;
 }
 
 /** Sentinel for hosts/sessions without a project concept. */

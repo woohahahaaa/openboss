@@ -658,7 +658,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				return "not_found", "", nil
 			}
 			logQuery(activitylog.ResultSuccess, "")
-			facts := map[string]string{"title": sess.Title, "model": sess.Model, "project": sess.Project}
+			facts := map[string]string{"title": sess.Title, "model": sess.Model, "project": sess.Project, "projectName": sess.ProjectName}
 			if dl != nil {
 				dl.AppendDecision(agent, sessionID, "poll", "ok")
 			}

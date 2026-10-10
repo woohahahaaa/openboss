@@ -977,8 +977,28 @@ function sessionModel(model) {
     return;
   return `${providerID}/${modelID}`;
 }
-function withProject(session, project) {
-  return { ...session, project: project || NO_PROJECT };
+function withProject(session, project, projectName) {
+  let name = projectName?.trim() ?? "";
+  if (name === "" && project !== undefined && project !== "" && project !== NO_PROJECT) {
+    name = basenameOf(project);
+  }
+  return {
+    ...session,
+    project: project || NO_PROJECT,
+    ...name !== "" ? { projectName: name } : {}
+  };
+}
+function projectNameOf(loc) {
+  const project = loc?.project;
+  const named = project?.name;
+  if (typeof named === "string" && named.trim() !== "")
+    return named.trim();
+  return basenameOf(project?.worktree ?? project?.directory ?? loc?.directory ?? "");
+}
+function basenameOf(p) {
+  const trimmed = p.replace(/[\\/]+$/, "");
+  const i = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return i >= 0 ? trimmed.slice(i + 1) : trimmed;
 }
 function toMessageView(m) {
   const obj = asRecord2(m);
@@ -1063,11 +1083,13 @@ function unwrapData(v) {
 class CtxOpenCodeAdapter {
   ctx;
   directory;
+  projectName;
   sessions = new Map;
   busy = new Set;
   constructor(ctx, directory) {
     this.ctx = ctx;
     this.directory = directory;
+    this.projectName = projectNameOf(ctx.location);
   }
   noteEvent(raw) {
     const rec = asRecord2(raw);
@@ -1086,7 +1108,7 @@ class CtxOpenCodeAdapter {
         return;
       case "session.created":
       case "session.updated": {
-        const mapped = withProject(toOCSession(info ?? props), this.directory);
+        const mapped = withProject(toOCSession(info ?? props), this.directory, this.projectName);
         if (mapped.id !== "")
           this.sessions.set(mapped.id, mapped);
         return;
@@ -1112,7 +1134,7 @@ class CtxOpenCodeAdapter {
       try {
         const res = unwrapData(await list.call(this.ctx.session, { directory: this.directory }));
         if (Array.isArray(res) && res.length > 0) {
-          return res.map((s) => withProject(toOCSession(s), this.directory));
+          return res.map((s) => withProject(toOCSession(s), this.directory, this.projectName));
         }
       } catch {}
     }
@@ -1123,7 +1145,7 @@ class CtxOpenCodeAdapter {
     try {
       const res = unwrapData(await this.ctx.session?.get?.({ sessionID: id }));
       if (res !== undefined && res !== null)
-        session = withProject(toOCSession(res), this.directory);
+        session = withProject(toOCSession(res), this.directory, this.projectName);
     } catch (err) {
       if (!isNotFound(err))
         throw err;
@@ -2854,7 +2876,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.29";
+var EYE_VERSION = "0.2.30";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

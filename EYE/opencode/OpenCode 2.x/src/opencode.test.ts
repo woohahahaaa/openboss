@@ -4,6 +4,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { CtxOpenCodeAdapter, SdkOpenCodeAdapter } from "./opencode.ts";
+import { NO_PROJECT } from "./protocol.ts";
 
 describe("resolveSessionTarget", () => {
   function adapterWithMessages(messages: unknown[]) {
@@ -214,8 +215,51 @@ describe("CtxOpenCodeAdapter V2 session", () => {
   });
 });
 
-describe("CtxOpenCodeAdapter V2 events", () => {
-  test("registry captures raw session.created and tracks status", async () => {
+describe("CtxOpenCodeAdapter V2 projectName", () => {
+  const sessionData = {
+    data: {
+      id: "ses_1",
+      agent: "build",
+      model: { id: "m", providerID: "p" },
+      time: { created: 1 },
+      title: "T",
+    },
+  };
+  function adapterWithLocation(location: unknown, directory = "/work/foo") {
+    const ctx = {
+      session: { get: async () => sessionData, context: async () => ({ data: [] }) },
+      location,
+    };
+    return new CtxOpenCodeAdapter(ctx, directory);
+  }
+
+  test("prefers the location project's own name", async () => {
+    const adapter = adapterWithLocation({
+      directory: "/work/foo",
+      project: { id: "prj", name: "Foo Project" },
+    });
+    const oc = await adapter.getSession("ses_1");
+    expect(oc?.projectName).toBe("Foo Project");
+  });
+
+  test("falls back to the project worktree basename when there is no name", async () => {
+    const adapter = adapterWithLocation({
+      directory: "/work/foo/sub",
+      project: { id: "prj", worktree: "/work/foo" },
+    });
+    const oc = await adapter.getSession("ses_1");
+    expect(oc?.projectName).toBe("foo");
+  });
+
+  test("omits projectName when the session has no project", async () => {
+    const adapter = adapterWithLocation({ directory: "" }, "");
+    const oc = await adapter.getSession("ses_1");
+    expect(oc?.project).toBe(NO_PROJECT);
+    expect(oc?.projectName).toBeUndefined();
+  });
+});
+
+describe("CtxOpenCodeAdapter V2 events", () => {  test("registry captures raw session.created and tracks status", async () => {
     const adapter = new CtxOpenCodeAdapter({}, "/dir");
     adapter.noteEvent({
       id: "evt1",
@@ -238,6 +282,7 @@ describe("CtxOpenCodeAdapter V2 events", () => {
       id: "ses_1",
       title: "Hello",
       project: "/dir",
+      projectName: "dir",
       model: "wooh-openai-c/deepseek-v4-flash",
     });
 
