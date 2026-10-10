@@ -541,6 +541,9 @@ function eventActionFor(event, toolNameByCall) {
         if (st !== undefined && stringOrUndefined(st.status) === "completed") {
           const text = stringOrUndefined(part.text);
           if (text !== undefined && text.trim().length > 0) {
+            if (containsStandaloneStopMarker(text)) {
+              return { kind: "stop", payload: { sessionID } };
+            }
             return { kind: "active", payload: { sessionID } };
           }
         }
@@ -640,10 +643,19 @@ function eventActionFor(event, toolNameByCall) {
       const sessionID = stringOrUndefined(props?.sessionID) ?? stringOrUndefined(info?.id) ?? stringOrUndefined(asRecord(props?.data)?.sessionID);
       return sessionID === undefined ? undefined : { kind: "deleted", payload: { sessionID } };
     }
+    case "session.text.ended": {
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined)
+        return;
+      const text = stringOrUndefined(v2Data(event)?.text);
+      if (text !== undefined && containsStandaloneStopMarker(text)) {
+        return { kind: "stop", payload: { sessionID } };
+      }
+      return { kind: "active", payload: { sessionID } };
+    }
     case "session.step.started":
     case "session.step.ended":
     case "session.text.started":
-    case "session.text.ended":
     case "session.reasoning.started":
     case "session.reasoning.ended":
     case "session.execution.started": {
@@ -723,6 +735,10 @@ function eventActionFor(event, toolNameByCall) {
       const sessionID = v2SessionID(event);
       if (sessionID === undefined || stringOrUndefined(item?.type) !== "user")
         return;
+      const text = stringOrUndefined(asRecord(item?.payload)?.text);
+      if (text !== undefined && containsStandaloneStopMarker(text)) {
+        return { kind: "stop", payload: { sessionID } };
+      }
       return { kind: "active", payload: { sessionID, user: true } };
     }
     case "session.forked": {
@@ -2837,7 +2853,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.27";
+var EYE_VERSION = "0.2.28";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

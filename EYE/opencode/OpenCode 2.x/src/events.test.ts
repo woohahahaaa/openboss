@@ -230,6 +230,94 @@ test("V2 session.inbox.enqueued(user) revives a stopped session", async () => {
   expect(ofEvent(sent, EVENT.BossStop).length).toBe(stopsBefore);
 });
 
+// ---- 文字停止兜底：用户或 Agent 单独输出一行 boss_stop 都算停止。
+
+test("V1 assistant text part with a standalone boss_stop line stops the session", async () => {
+  const { sent, fire } = harness();
+  await fire({
+    type: "message.part.updated",
+    properties: {
+      part: {
+        sessionID: "S1",
+        messageID: "m1",
+        role: "assistant",
+        type: "text",
+        text: "收尾说明。\nboss_stop\n就到这里。",
+        synthetic: false,
+        state: { status: "completed" },
+      },
+    },
+  });
+  expect(ofEvent(sent, EVENT.BossStop).length).toBe(1);
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(0);
+});
+
+test("V1 assistant text without a standalone boss_stop stays plain output", async () => {
+  const { sent, fire } = harness();
+  await fire({
+    type: "message.part.updated",
+    properties: {
+      part: {
+        sessionID: "S1",
+        messageID: "m1",
+        role: "assistant",
+        type: "text",
+        text: "这一行提到 boss_stop 但并不是单独一行，所以不算。",
+        synthetic: false,
+        state: { status: "completed" },
+      },
+    },
+  });
+  expect(ofEvent(sent, EVENT.BossStop).length).toBe(0);
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(1);
+});
+
+test("V2 session.text.ended with a standalone boss_stop line stops the session", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.text.ended", {
+    sessionID: "S1",
+    assistantMessageID: "m1",
+    textID: "t1",
+    text: "下面单独一行：\nboss_stop",
+  }));
+  expect(ofEvent(sent, EVENT.BossStop).length).toBe(1);
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(0);
+});
+
+test("V2 session.text.ended mentioning boss_stop inline is not a stop", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.text.ended", {
+    sessionID: "S1",
+    assistantMessageID: "m1",
+    textID: "t1",
+    text: "boss_stop 只有在单独一行时才算，这里不算。",
+  }));
+  expect(ofEvent(sent, EVENT.BossStop).length).toBe(0);
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(1);
+});
+
+test("V2 user inbox with a standalone boss_stop line stops the session", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.inbox.enqueued", {
+    inboxID: "msg_stop",
+    sessionID: "S1",
+    item: { type: "user", payload: { text: "先这样\nboss_stop\n后面还有字也不算" }, delivery: "steer" },
+  }));
+  expect(ofEvent(sent, EVENT.BossStop).length).toBe(1);
+  expect(ofEvent(sent, EVENT.UserTextInput).length).toBe(0);
+});
+
+test("V2 user inbox mentioning boss_stop inline is plain input", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.inbox.enqueued", {
+    inboxID: "msg_plain",
+    sessionID: "S1",
+    item: { type: "user", payload: { text: "帮我看下 boss_stop 这个标记" }, delivery: "steer" },
+  }));
+  expect(ofEvent(sent, EVENT.BossStop).length).toBe(0);
+  expect(ofEvent(sent, EVENT.UserTextInput).length).toBe(1);
+});
+
 test("V2 session.execution.succeeded is an idle frame", async () => {
   const { sent, fire } = harness();
   await fire(v2Event("session.execution.succeeded", { sessionID: "S1" }));

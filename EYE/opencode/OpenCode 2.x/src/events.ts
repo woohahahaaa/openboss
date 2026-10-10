@@ -650,6 +650,11 @@ function eventActionFor(
         if (st !== undefined && stringOrUndefined(st.status) === "completed") {
           const text = stringOrUndefined(part.text);
           if (text !== undefined && text.trim().length > 0) {
+            // Agent 侧文字停止兜底：单独一行 boss_stop 与用户侧同一语义，
+            // 只是发起方是 Agent 自己。
+            if (containsStandaloneStopMarker(text)) {
+              return { kind: "stop", payload: { sessionID } };
+            }
             return { kind: "active", payload: { sessionID } };
           }
         }
@@ -769,10 +774,20 @@ function eventActionFor(
     //      sessionID / tool / title 挂在 data 下；SDK 类型里带 `.next.` 前缀，
     //      实际运行时不带）。这些是 V2 的活动/信息事件，V1 的 message.* 在
     //      V2 宿主上不再投递，缺了它们 session 永远进不了 sheet。
+    case "session.text.ended": {
+      // V2 助手文本块结束：data.text 带完整正文。单独一行 boss_stop 是
+      // Agent 侧的文字停止兜底（与用户侧同一标记语义）。
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined) return undefined;
+      const text = stringOrUndefined(v2Data(event)?.text);
+      if (text !== undefined && containsStandaloneStopMarker(text)) {
+        return { kind: "stop", payload: { sessionID } };
+      }
+      return { kind: "active", payload: { sessionID } };
+    }
     case "session.step.started":
     case "session.step.ended":
     case "session.text.started":
-    case "session.text.ended":
     case "session.reasoning.started":
     case "session.reasoning.ended":
     case "session.execution.started": {
@@ -856,6 +871,11 @@ function eventActionFor(
       const item = asRecord(v2Data(event)?.item);
       const sessionID = v2SessionID(event);
       if (sessionID === undefined || stringOrUndefined(item?.type) !== "user") return undefined;
+      // 用户侧文字停止兜底：正文里单独一行 boss_stop 即视为停止。
+      const text = stringOrUndefined(asRecord(item?.payload)?.text);
+      if (text !== undefined && containsStandaloneStopMarker(text)) {
+        return { kind: "stop", payload: { sessionID } };
+      }
       return { kind: "active", payload: { sessionID, user: true } };
     }
     case "session.forked": {
