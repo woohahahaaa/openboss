@@ -22,3 +22,7 @@ declare module '@icon-park/react/es/icons/ZoomOut' {
     const icon: (props: any) => any;
     export default icon;
 }
+declare module '@icon-park/react/es/icons/Needle' {
+    const icon: (props: any) => any;
+    export default icon;
+}

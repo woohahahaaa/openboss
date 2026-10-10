@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Brain, ChevronRightIcon, Plus, SettingsIcon } from 'lucide-react';
+import { ChevronRightIcon, Plus, SettingsIcon } from 'lucide-react';
+import NeedleIcon from '@icon-park/react/es/icons/Needle';
 import type { AgentInfo } from '@/lib/types';
 import { hostLabel } from '@/lib/types';
 import type { ProcessSummary, SheetNode } from '@/lib/types';
@@ -19,7 +20,7 @@ interface AgentSidebarProps {
     onToggleAgent: (name: string) => void;
     /** Fired after any agent becomes registered in the sidebar. */
     onInstalled?: (agent: string) => void;
-    /** Fired after the brain icon forces an Agent.MD re-check, so the
+    /** Fired after the needle icon forces an Agent.MD re-check, so the
      *  parent can refresh /api/state once the ack lands (the modal opened
      *  on click otherwise sits on a stale "no content" snapshot). */
     onMdChecked?: (agent: string) => void;
@@ -42,7 +43,7 @@ function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; work
     return acc;
 }
 
-/** Drives the brain-icon colour: ok → gold, anything else (missing,
+/** Drives the needle-icon colour: ok → gold, anything else (missing,
  *  mismatch, unchecked) → grey. */
 function agentMdTone(agentMd: AgentInfo['agentMd']): 'gold' | 'grey' {
     if (agentMd?.checked && agentMd.ok) return 'gold';
@@ -68,7 +69,7 @@ export function AgentSidebar({
     const [installOpen, setInstallOpen] = useState(false);
     // 安装弹窗直达的 agent（「插件有更新」按钮进入）；null = 先显示 agent 列表。
     const [installAgent, setInstallAgent] = useState<string | null>(null);
-    // Name of the agent whose Agent.MD status dialog is open (brain icon).
+    // Name of the agent whose Agent.MD status dialog is open (needle icon).
     const [mdModalAgent, setMdModalAgent] = useState<string | null>(null);
     const effective = open ?? expandedAgent;
 
@@ -233,7 +234,7 @@ export function AgentSidebar({
                                                                                     }
                                                                                 }}
                                                                             >
-                                                                                <Brain className="size-3" />
+                                                                                <NeedleIcon size={12} />
                                                                              </span>
                                                                          );
                                                                     })()}
