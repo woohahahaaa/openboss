@@ -28,8 +28,10 @@ import type { StopSuppressor } from "./stop-suppressor.js";
 
 /** Field name for the session parent in Session; keeps it a single source. */
 const BOSS_COMMAND_PREFIX = "/boss";
-/** Single-line text marker that also signals a stop (tool-free fallback). */
-const BOSS_STOP_MARKER = "boss_stop";
+/** Single-line text markers that also signal a stop (tool-free fallback).
+ *  The underscore form is canonical; the spaced form is accepted too.
+ *  Matching is case-insensitive against a trimmed line. */
+const BOSS_STOP_MARKERS = ["boss_stop", "boss stop"] as const;
 
 /** Minimal shape of an Event we need — narrowed locally because
  *  @opencode-ai/plugin isn't a runtime dep, so we can't import the SDK's
@@ -1104,7 +1106,8 @@ function stringOrUndefined(v: unknown): string | undefined {
 
 function containsStandaloneStopMarker(text: string): boolean {
   for (const line of text.split(/\r?\n/)) {
-  if (line.trim().toLowerCase() === BOSS_STOP_MARKER) return true;
+    const normalized = line.trim().toLowerCase();
+    if (BOSS_STOP_MARKERS.some((marker) => marker === normalized)) return true;
   }
   return false;
 }

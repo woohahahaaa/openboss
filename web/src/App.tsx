@@ -363,16 +363,16 @@ const handleSelectAgent = (info: AgentInfo) => {
                 >
                     <div className="wg-mobile-nav" onClick={(e) => e.stopPropagation()}>
                         <div className="wg-mobile-nav-head">
-                            <span className="wg-mobile-nav-title">切换 Agent</span>
                             <Button
                                 size="sm"
-                                width={28}
+                                width={30}
                                 variant="default"
                                 ariaLabel="关闭"
                                 onClick={() => setMobileNavOpen(false)}
                             >
                                 ✕
                             </Button>
+                            <span className="wg-mobile-nav-title">切换 Agent</span>
                         </div>
                         {agents.length === 0 ? (
                             <div className="wg-empty">未发现 Agent</div>
@@ -385,7 +385,6 @@ const handleSelectAgent = (info: AgentInfo) => {
                                     <Button
                                         key={info.name}
                                         size="md"
-                                        width="full"
                                         variant="default"
                                         onClick={() => {
                                             handleSelectAgent(info);

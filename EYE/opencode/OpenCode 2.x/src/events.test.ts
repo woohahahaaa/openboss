@@ -318,6 +318,41 @@ test("V2 user inbox mentioning boss_stop inline is plain input", async () => {
   expect(ofEvent(sent, EVENT.UserTextInput).length).toBe(1);
 });
 
+test("a standalone spaced marker is a stop too, case-insensitively", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.text.ended", {
+    sessionID: "S1",
+    assistantMessageID: "m1",
+    textID: "t1",
+    text: "准备收尾。\nBOSS STOP\n后面还有一句",
+  }));
+  expect(ofEvent(sent, EVENT.BossStop).length).toBe(1);
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(0);
+});
+
+test("a user's mixed-case spaced marker stops as well", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.inbox.enqueued", {
+    inboxID: "msg_spaced",
+    sessionID: "S1",
+    item: { type: "user", payload: { text: "Boss Stop" }, delivery: "steer" },
+  }));
+  expect(ofEvent(sent, EVENT.BossStop).length).toBe(1);
+  expect(ofEvent(sent, EVENT.UserTextInput).length).toBe(0);
+});
+
+test("spaced marker inline (not its own line) is still not a stop", async () => {
+  const { sent, fire } = harness();
+  await fire(v2Event("session.text.ended", {
+    sessionID: "S1",
+    assistantMessageID: "m1",
+    textID: "t1",
+    text: "这里提到 boss stop 但并非单独一行，所以不算。",
+  }));
+  expect(ofEvent(sent, EVENT.BossStop).length).toBe(0);
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(1);
+});
+
 test("V2 session.execution.succeeded is an idle frame", async () => {
   const { sent, fire } = harness();
   await fire(v2Event("session.execution.succeeded", { sessionID: "S1" }));

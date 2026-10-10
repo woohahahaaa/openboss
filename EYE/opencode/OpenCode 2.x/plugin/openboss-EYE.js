@@ -144,7 +144,7 @@ var EVENT = {
 
 // src/events.ts
 var BOSS_COMMAND_PREFIX = "/boss";
-var BOSS_STOP_MARKER = "boss_stop";
+var BOSS_STOP_MARKERS = ["boss_stop", "boss stop"];
 var HOLD_RESOLVE_MS = 2000;
 var CLASSIFIED_TTL_MS = 60000;
 var SLOT_TTL_MS = 30 * 60000;
@@ -924,7 +924,8 @@ function stringOrUndefined(v) {
 }
 function containsStandaloneStopMarker(text) {
   for (const line of text.split(/\r?\n/)) {
-    if (line.trim().toLowerCase() === BOSS_STOP_MARKER)
+    const normalized = line.trim().toLowerCase();
+    if (BOSS_STOP_MARKERS.some((marker) => marker === normalized))
       return true;
   }
   return false;
@@ -2853,7 +2854,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.28";
+var EYE_VERSION = "0.2.29";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
