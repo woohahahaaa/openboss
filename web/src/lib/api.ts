@@ -176,16 +176,19 @@ export async function downloadPluginOperation(
     }
 }
 
-/** POST /api/plugin/install — { ok, message } carries the server error text. */
+/** POST /api/plugin/install — { ok, message } carries the server error text.
+ *  For a versioned agent, version is the version-subfolder label chosen in the
+ *  install wizard (empty = the package's default version). */
 export async function installPlugin(
     agent: string,
     mode: 'auto' | 'manual',
+    version = '',
 ): Promise<{ ok: boolean; message: string; hookAuthorizationRequired?: boolean; restartRequired?: boolean }> {
     try {
         const res = await fetch('/api/plugin/install', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ agent, mode }),
+            body: JSON.stringify({ agent, mode, version }),
         });
         const data = (await res.json().catch(() => null)) as
             | { ok?: boolean; message?: string; hookAuthorizationRequired?: boolean; restartRequired?: boolean }
@@ -1011,10 +1014,27 @@ export async function fetchAgentRegistry(): Promise<string[]> {
     }
 }
 
+/** One selectable version of a versioned agent package (label + hint). */
+export interface AgentCatalogVersion {
+    /** Version-subfolder name — free-form display label, shown verbatim. */
+    label: string;
+    /** The EYE plugin version of that folder's manifest. */
+    version?: string;
+    /** True when the probed agent software version falls into this entry's
+     *  interval ("适合本机"). A soft hint; other entries stay clickable. */
+    hint?: boolean;
+    /** True when this version's detect rules find an installed plugin. */
+    installed?: boolean;
+}
+
 /** One installable agent as reported by /api/agent/catalog. */
 export interface AgentCatalogEntry {
     agent: string;
     version?: string;
+    /** Version entries of a versioned package (absent/empty for a
+     *  single-version package; the version table shows even when only one
+     *  entry exists). */
+    versions?: AgentCatalogVersion[];
     /** Whether this host offers the pair-mode switch (see eyeconnect whitelist). */
     pairingSupported?: boolean;
 }
@@ -1060,6 +1080,8 @@ export interface AgentInstallStatus {
     installed: boolean;
     nameOK?: boolean;
     version?: string;
+    /** Version-subfolder this status came from for a versioned agent. */
+    versionLabel?: string;
     installPath?: string;
     /** 库（EYE/<agent>/manifest.json）里最新载荷的版本号。 */
     archiveVersion?: string;
@@ -1068,10 +1090,13 @@ export interface AgentInstallStatus {
     steps: AgentStepStatus[];
 }
 
-/** GET /api/agent/status?agent=... — installed state + per-step applied flags. */
-export async function fetchAgentStatus(agent: string): Promise<AgentInstallStatus | null> {
+/** GET /api/agent/status?agent=...&version=... — installed state + per-step
+ *  applied flags for the agent's (or one version's) manifest. */
+export async function fetchAgentStatus(agent: string, version = ''): Promise<AgentInstallStatus | null> {
     try {
-        const res = await fetch(`/api/agent/status?agent=${encodeURIComponent(agent)}`, {
+        const q = new URLSearchParams({ agent });
+        if (version) q.set('version', version);
+        const res = await fetch(`/api/agent/status?${q.toString()}`, {
             cache: 'no-store',
         });
         if (!res.ok) return null;

@@ -118,7 +118,7 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
     {
         key: 'session_deleted',
         label: 'session被删除',
-        tooltip: '现有判断：收到 event.deleted 帧（插件主动上报会话已删除）→ 判定为会话被删除。当前 opencode-v2（session.deleted）和 chatgpt（SessionEnd）会发；Center 轮询推断出的删除不写这一行。',
+        tooltip: '现有判断：收到 event.deleted 帧（插件主动上报会话已删除）→ 判定为会话被删除。当前 opencode（session.deleted）和 chatgpt（SessionEnd）会发；Center 轮询推断出的删除不写这一行。',
         match: (e) => e.action === 'Session 被删除',
     },
     {

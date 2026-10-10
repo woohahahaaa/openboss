@@ -125,7 +125,7 @@ function quietResult(rawMinutes: unknown): ParsedBossUnified {
  *  optional so hosts without a stop-ack path (chatgpt: no suppressor) or
  *  without an SSE stream (no anchor needed) still compile. */
 export interface BossUnifiedDeps {
-  send: <P extends Record<string, unknown>>(env: UnifiedEnvelopeInput<P>) => boolean;
+  send: <D>(env: UnifiedEnvelopeInput<D>) => boolean;
   request?: RequestFrame;
   suppressor?: StopSuppressor;
   /** ChatGPT-only: anchor the session in the activity sheet before the op

@@ -88,10 +88,10 @@ type DetectInput struct {
 	ExeDir string
 	// Env is the raw process environment, scanned for OPENBOSS_EYE_DIR.
 	Env []string
-	// VersionProber probes an agent's installed software version for the
-	// install-time compatibility gate (see CheckAgentCompatible). Nil means
-	// DefaultVersionProber. Injected for tests so the gate can be exercised
-	// without spawning real agent binaries.
+	// VersionProber probes an agent's installed software version, used to
+	// mark the matching version entry as "适合本机" in the install catalog.
+	// Nil means DefaultVersionProber. Injected for tests so the hint can be
+	// exercised without spawning real agent binaries.
 	VersionProber VersionProber
 }
 
@@ -186,8 +186,9 @@ func openCodeHomeCandidates(in DetectInput) []string {
 
 // resolveEyeFiles locates the eye source bundle. The order is:
 //  1. OPENBOSS_EYE_DIR (when set, must be valid; we do not silently fall back).
-//  2. <ExeDir>/EYE/opencode-v2/plugin.
-//  3. <WorkingDir>/EYE/opencode-v2/plugin.
+//  2. The opencode package under the resolved EYE root: the plugin dir of its
+//     first active version (versioned layout) or of the single-version
+//     package.
 func resolveEyeFiles(in DetectInput) ([]SourceFile, error) {
 	tried := make([]string, 0, 3)
 	if override := envLookup(in.Env, "OPENBOSS_EYE_DIR"); override != "" {
@@ -199,15 +200,23 @@ func resolveEyeFiles(in DetectInput) ([]SourceFile, error) {
 		return files, nil
 	}
 
-	exeDir := filepath.Join(in.ExeDir, "EYE", "opencode-v2", "plugin")
-	tried = append(tried, exeDir)
-	if files, err := collectEyeFiles(exeDir); err == nil {
-		return files, nil
+	pluginDir := ""
+	if pkg, err := ResolvePackage(in, "opencode"); err == nil {
+		if pkg.Versioned {
+			entry := pkg.Versions[0]
+			pluginDir = filepath.Join(entry.Dir, entry.Manifest.PluginDir)
+		} else {
+			pluginDir = filepath.Join(pkg.Dir, pkg.Manifest.PluginDir)
+		}
 	}
-
-	cwdDir := filepath.Join(in.WorkingDir, "EYE", "opencode-v2", "plugin")
-	tried = append(tried, cwdDir)
-	if files, err := collectEyeFiles(cwdDir); err == nil {
+	if pluginDir == "" {
+		tried = append(tried,
+			filepath.Join(in.ExeDir, "EYE", "opencode"),
+			filepath.Join(in.WorkingDir, "EYE", "opencode"))
+		return nil, &SourceError{Tried: tried}
+	}
+	tried = append(tried, pluginDir)
+	if files, err := collectEyeFiles(pluginDir); err == nil {
 		return files, nil
 	}
 

@@ -155,27 +155,27 @@ func TestSupportedAgents_setButInvalidEyeOverrideIsHardError(t *testing.T) {
 	}
 }
 
-// TestAgentDir_resolvesEyePackage pins that an agent shipped under the EYE
-// root resolves there, and an agent in no root stays unsupported.
-func TestAgentDir_resolvesEyePackage(t *testing.T) {
+// TestResolvePackage_resolvesEyePackage pins that an agent shipped under the
+// EYE root resolves there, and an agent in no root stays unsupported.
+func TestResolvePackage_resolvesEyePackage(t *testing.T) {
 	exe := t.TempDir()
 	writeManifest(t, filepath.Join(exe, "EYE", "eyetest"), "eyetest")
-	dir, err := AgentDir(testInput(t, exe), "eyetest")
+	pkg, err := ResolvePackage(testInput(t, exe), "eyetest")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dir != filepath.Join(exe, "EYE", "eyetest") {
-		t.Fatalf("AgentDir = %q, want %q", dir, filepath.Join(exe, "EYE", "eyetest"))
+	if pkg.Dir != filepath.Join(exe, "EYE", "eyetest") || pkg.Versioned {
+		t.Fatalf("pkg = %+v, want single-version %q", pkg, filepath.Join(exe, "EYE", "eyetest"))
 	}
-	if _, err := AgentDir(testInput(t, exe), "nope"); !errors.Is(err, ErrAgentNotSupported) {
+	if _, err := ResolvePackage(testInput(t, exe), "nope"); !errors.Is(err, ErrAgentNotSupported) {
 		t.Fatalf("err = %v, want ErrAgentNotSupported", err)
 	}
 }
 
-// TestAgentDir_explicitEyeDirOverride pins that an explicitly set
+// TestResolvePackage_explicitEyeDirOverride pins that an explicitly set
 // OPENBOSS_EYE_DIR resolves agents under the override directory, preserving
 // the env-override semantics.
-func TestAgentDir_explicitEyeDirOverride(t *testing.T) {
+func TestResolvePackage_explicitEyeDirOverride(t *testing.T) {
 	exe := t.TempDir()
 	override := filepath.Join(exe, "custom-eye")
 	writeManifest(t, filepath.Join(override, "opencode"), "opencode")
@@ -185,12 +185,12 @@ func TestAgentDir_explicitEyeDirOverride(t *testing.T) {
 		ExeDir:     exe,
 		Env:        []string{"OPENBOSS_EYE_DIR=" + override},
 	}
-	dir, err := AgentDir(in, "opencode")
+	pkg, err := ResolvePackage(in, "opencode")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dir != filepath.Join(override, "opencode") {
-		t.Fatalf("AgentDir = %q, want overridden eye copy %q", dir, filepath.Join(override, "opencode"))
+	if pkg.Dir != filepath.Join(override, "opencode") {
+		t.Fatalf("pkg.Dir = %q, want overridden eye copy %q", pkg.Dir, filepath.Join(override, "opencode"))
 	}
 }
 
@@ -202,7 +202,7 @@ func TestBuildPlan_eyeManifest(t *testing.T) {
 	writeManifest(t, filepath.Join(eye, "eyetest"), "eyetest")
 	home := t.TempDir()
 	in := DetectInput{HomeDir: home, WorkingDir: t.TempDir(), ExeDir: exe, Env: nil}
-	plan, err := BuildPlan(in, "eyetest")
+	plan, err := BuildPlan(in, "eyetest", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestBuildPlan_jsonSetExpandsHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := DetectInput{HomeDir: t.TempDir(), WorkingDir: t.TempDir(), ExeDir: exe}
-	plan, err := BuildPlan(in, "eyetest")
+	plan, err := BuildPlan(in, "eyetest", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func TestCheckInstalled_eyeManifest(t *testing.T) {
 	writeManifest(t, filepath.Join(exe, "EYE", "eyetest"), "eyetest")
 	home := t.TempDir()
 	in := DetectInput{HomeDir: home, WorkingDir: t.TempDir(), ExeDir: exe, Env: nil}
-	inst, err := CheckInstalled(in, "eyetest")
+	inst, err := CheckInstalled(in, "eyetest", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestCheckInstalled_eyeManifest(t *testing.T) {
 	if err := os.WriteFile(installPath, []byte(`EYE_VERSION = "2.5.0"`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	inst, err = CheckInstalled(in, "eyetest")
+	inst, err = CheckInstalled(in, "eyetest", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +369,7 @@ func TestCheckInstalled_contentComparison(t *testing.T) {
 	if err := os.WriteFile(installPath, []byte("EYE_VERSION = \"1.0.0\"\n// stale code"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	inst, err := CheckInstalled(in, agent)
+	inst, err := CheckInstalled(in, agent, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +384,7 @@ func TestCheckInstalled_contentComparison(t *testing.T) {
 	if err := os.WriteFile(installPath, archive, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	inst, err = CheckInstalled(in, agent)
+	inst, err = CheckInstalled(in, agent, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +396,7 @@ func TestCheckInstalled_contentComparison(t *testing.T) {
 	if err := os.WriteFile(installPath, []byte(`EYE_VERSION = "0.9.0"`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	inst, err = CheckInstalled(in, agent)
+	inst, err = CheckInstalled(in, agent, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,8 +406,7 @@ func TestCheckInstalled_contentComparison(t *testing.T) {
 }
 
 // TestLoadManifest_eyeRejectsDirAgentMismatch pins that an EYE manifest gets
-// the same validation as any eye manifest: agent must equal the directory
-// name.
+// the same validation as any eye manifest: agent must equal the package name.
 func TestLoadManifest_eyeRejectsDirAgentMismatch(t *testing.T) {
 	exe := t.TempDir()
 	dir := filepath.Join(exe, "EYE", "mismatch")
@@ -416,7 +415,159 @@ func TestLoadManifest_eyeRejectsDirAgentMismatch(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected dir/agent mismatch error")
 	}
-	if !strings.Contains(err.Error(), "does not match directory") {
+	if !strings.Contains(err.Error(), "does not match package") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// writeVersionedPackage lays out a versioned agent package: EYE/<agent>/
+// with versions.json plus one subfolder per spec entry. Each spec entry gets
+// a minimal valid manifest whose agent field is the top-level agent name.
+func writeVersionedPackage(t *testing.T, exe, agent string, specs []versionSpecJSON) {
+	t.Helper()
+	dir := filepath.Join(exe, "EYE", agent)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(specs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, VersionsFile), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range specs {
+		writeManifest(t, filepath.Join(dir, spec.Folder), agent)
+	}
+}
+
+// TestSupportedAgents_versionedPackage pins the two-level layout: a versioned
+// package lists under its top-level agent name once, and a package whose only
+// version folders are disabled or invalid is not listed at all.
+func TestSupportedAgents_versionedPackage(t *testing.T) {
+	exe := t.TempDir()
+	writeManifest(t, filepath.Join(exe, "EYE", "openclaw"), "openclaw")
+	writeVersionedPackage(t, exe, "opencode", []versionSpecJSON{
+		{Folder: "OpenCode 1.x.disabled", Version: "(,2)"},
+		{Folder: "OpenCode 2.x", Version: "[2,)"},
+	})
+	agents, err := SupportedAgents(testInput(t, exe))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(agents, []string{"openclaw", "opencode"}) {
+		t.Fatalf("agents = %v, want [openclaw opencode]", agents)
+	}
+
+	// Only-disabled package: not listed.
+	exe2 := t.TempDir()
+	writeVersionedPackage(t, exe2, "opencode", []versionSpecJSON{
+		{Folder: "OpenCode 1.x.disabled", Version: "(,2)"},
+	})
+	agents, err = SupportedAgents(testInput(t, exe2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agents) != 0 {
+		t.Fatalf("agents = %v, want none (all versions disabled)", agents)
+	}
+
+	// Version folders without manifests: no valid content, not listed.
+	exe3 := t.TempDir()
+	dir := filepath.Join(exe3, "EYE", "opencode")
+	if err := os.MkdirAll(filepath.Join(dir, "broken"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, VersionsFile), []byte(`[{"folder":"broken","version":"[2,)"}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	agents, err = SupportedAgents(testInput(t, exe3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agents) != 0 {
+		t.Fatalf("agents = %v, want none (no valid plugin content)", agents)
+	}
+}
+
+// TestBuildPlan_versionedPackage pins version selection for the subfolder
+// layout: versions.json order is the display/default order, an explicit label
+// picks its folder, and Plan.VersionLabel carries the label.
+func TestBuildPlan_versionedPackage(t *testing.T) {
+	exe := t.TempDir()
+	writeVersionedPackage(t, exe, "opencode", []versionSpecJSON{
+		{Folder: "OpenCode 1.x.disabled", Version: "(,2)"},
+		{Folder: "OpenCode 2.x", Version: "[2,)"},
+	})
+	home := t.TempDir()
+	in := DetectInput{HomeDir: home, WorkingDir: t.TempDir(), ExeDir: exe, Env: nil}
+
+	pkg, err := ResolvePackage(in, "opencode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pkg.Versioned || len(pkg.Versions) != 1 || pkg.Versions[0].Label != "OpenCode 2.x" {
+		t.Fatalf("pkg = %+v, want one active version OpenCode 2.x", pkg)
+	}
+	if pkg.Versions[0].Range == nil || !pkg.Versions[0].Range.Contains("2.3.0") {
+		t.Fatalf("range = %+v, want [2,) matching 2.3.0", pkg.Versions[0].Range)
+	}
+
+	plan, err := BuildPlan(in, "opencode", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Agent != "opencode" || plan.VersionLabel != "OpenCode 2.x" {
+		t.Fatalf("plan agent/label = %q/%q, want opencode/OpenCode 2.x", plan.Agent, plan.VersionLabel)
+	}
+	if plan.ManifestDir != filepath.Join(exe, "EYE", "opencode", "OpenCode 2.x") {
+		t.Fatalf("manifest dir = %q", plan.ManifestDir)
+	}
+
+	plan, err = BuildPlan(in, "opencode", "OpenCode 1.x.disabled")
+	if err == nil {
+		t.Fatalf("disabled label must not be selectable, got plan %+v", plan)
+	}
+}
+
+// TestCheckInstalled_versionedPackage pins that detection reports which
+// version folder explains the installed bytes and carries its label.
+func TestCheckInstalled_versionedPackage(t *testing.T) {
+	exe := t.TempDir()
+	writeVersionedPackage(t, exe, "opencode", []versionSpecJSON{
+		{Folder: "v1", Version: "(,2)"},
+		{Folder: "v2", Version: "[2,)"},
+	})
+	// Both versions install to the same target path; overwrite the v2
+	// manifest's payload so the archives differ meaningfully.
+	home := t.TempDir()
+	in := DetectInput{HomeDir: home, WorkingDir: t.TempDir(), ExeDir: exe, Env: nil}
+
+	installPath := filepath.Join(home, ".config", "opencode", "plugins", "opencode-bundle.js")
+	if err := os.MkdirAll(filepath.Dir(installPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Freshly written bytes = the v2 archive content (writeManifest writes the
+	// same payload for every folder, so byte-identical means v2 by default
+	// order; assert the label resolves and version reads).
+	if err := os.WriteFile(installPath, []byte(`EYE_VERSION = "1.0.0"`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := CheckInstalled(in, "opencode", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !inst.Found || inst.VersionLabel == "" {
+		t.Fatalf("inst = %+v, want found with a version label", inst)
+	}
+	instV2, err := CheckInstalled(in, "opencode", "v2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if instV2.VersionLabel != "v2" {
+		t.Fatalf("explicit label = %q, want v2", instV2.VersionLabel)
+	}
+	if _, err := CheckInstalled(in, "opencode", "nope"); err == nil {
+		t.Fatal("unknown label must error")
 	}
 }

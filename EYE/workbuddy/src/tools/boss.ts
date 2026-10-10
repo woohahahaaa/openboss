@@ -15,7 +15,7 @@ export interface BossToolContext {
 /** Loose type for the tool body, matching what the MCP client passes through. */
 export type BossArgs = Record<string, unknown>;
 
-export type SendFrame = <P extends Record<string, unknown>>(env: UnifiedEnvelopeInput<P>) => boolean;
+export type SendFrame = <D>(env: UnifiedEnvelopeInput<D>) => boolean;
 
 export interface McpToolResult {
   content: Array<{ type: "text"; text: string }>;

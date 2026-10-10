@@ -53,7 +53,6 @@ export const agentManifestOverrides: ManifestSource = {
   // Agent-version gate: empty means "no constraint". Fill in a "[min,max]"
   // bracket range (either side optional) to make Center block installs when
   // the installed Codex/ChatGPT version falls outside it.
-  agentCompatible: "",
   operations: [
     {
       op: "copyDir",

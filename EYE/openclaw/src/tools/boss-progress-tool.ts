@@ -7,7 +7,7 @@ import { EVENT, type ProgressDetail, type UnifiedEnvelopeInput } from "../protoc
 import { BOSS_PROGRESS_DESCRIPTION, buildBossProgressDetail, parseBossProgressArgs, type BossProgressArgs } from "./boss-progress.js";
 import { resolveSessionID, type BossToolContext, type BossArgs } from "./boss.js";
 
-export type SendFrame = <P extends Record<string, unknown>>(env: UnifiedEnvelopeInput<P>) => boolean;
+export type SendFrame = <D>(env: UnifiedEnvelopeInput<D>) => boolean;
 
 /** The tool shape `api.registerTool` expects from a factory. */
 export interface OpenClawBossProgressTool {

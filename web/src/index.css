@@ -1981,6 +1981,17 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
+/* "适合本机" badge on a version-table entry whose interval matches the probed
+   agent software version (soft hint only — every entry stays clickable). */
+.wg-agp-hint {
+    color: var(--ok, #1a7f37);
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    padding: 0 8px;
+    font-size: 12px;
+    line-height: 18px;
+    white-space: nowrap;
+}
 /* Right cluster: version normally, action buttons revealed on hover.
    Both occupy the same slot so the row never shifts. */
 .wg-agp-row-right {

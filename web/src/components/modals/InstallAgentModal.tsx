@@ -19,13 +19,11 @@ import { OpSummary } from '@/components/modals/OpSummary';
 import { OP_VERBS } from '@/lib/opVerbs';
 import chatgptLogo from '../../../../EYE/chatgpt/logo.svg';
 import openclawLogo from '../../../../EYE/openclaw/logo.svg';
-import opencodeLogo from '../../../../EYE/opencode-v2/logo.svg';
+import opencodeLogo from '../../../../EYE/opencode/logo.svg';
 import workbuddyLogo from '../../../../EYE/workbuddy/logo.svg';
 
 const AGENT_LOGOS: Record<string, string> = {
     opencode: opencodeLogo,
-    'opencode-v1': opencodeLogo,
-    'opencode-v2': opencodeLogo,
     openclaw: openclawLogo,
     workbuddy: workbuddyLogo,
     chatgpt: chatgptLogo,
@@ -73,17 +71,19 @@ export interface InstallAgentModalProps {
 export function InstallAgentModal({ onInstalled, onClose, initialAgent }: InstallAgentModalProps) {
     const { push } = useNotifications();
     const [catalog, setCatalog] = useState<AgentCatalogEntry[] | null>(null);
-    // agent → status (fetched once per agent, cached across step views).
+    // step key (agent + chosen version) → status (fetched once per selection,
+    // cached across step views).
     const [localState, setLocalState] = useState<Record<string, AgentInstallStatus | null>>({});
     const [busy, setBusy] = useState<string | null>(null);
-    // Agent currently shown in the step view; null = list view.
-    const [stepAgent, setStepAgent] = useState<string | null>(null);
+    // Agent currently shown in the step view; null = list/picker view.
+    const [stepAgent, setStepAgent] = useState<{ agent: string; version: string } | null>(null);
+    // Versioned agent currently showing its version picker; null = hidden.
+    const [versionAgent, setVersionAgent] = useState<AgentCatalogEntry | null>(null);
     // Agent currently shown in the uninstall residual view; null = list view.
     const [uninstallAgent, setUninstallAgent] = useState<string | null>(null);
-    // Set right after a successful install so the step view shows a green
-    // "安装成功" banner instead of the install button. Cleared when the user
-    // leaves the step view (back) or closes the modal.
-    const [installedAgent, setInstalledAgent] = useState<string | null>(null);
+    // Step key installed successfully in this session; drives the green
+    // "安装成功" banner. Cleared when leaving the step view or closing.
+    const [installedKey, setInstalledKey] = useState<string | null>(null);
 
     useEffect(() => {
         let cancelled = false;
@@ -96,64 +96,73 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     }, []);
 
     // Direct-entry support: "重新安装" from an agent's detail opens this
-    // wizard already pointed at that agent's local takeover step view.
+    // wizard already pointed at that agent — via its version picker when the
+    // package is versioned, else straight into the local takeover step view.
     const [enteredInitial, setEnteredInitial] = useState(false);
     useEffect(() => {
-        if (initialAgent && !enteredInitial) {
-            setEnteredInitial(true);
-            void openSteps(initialAgent);
+        if (!catalog || !initialAgent || enteredInitial) return;
+        setEnteredInitial(true);
+        const entry = catalog.find((e) => e.agent === initialAgent);
+        if (entry?.versions && entry.versions.length > 0) {
+            setVersionAgent(entry);
+            return;
         }
+        void openSteps(initialAgent, '');
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [initialAgent, enteredInitial]);
+    }, [catalog, initialAgent, enteredInitial]);
 
     // Both install paths first load the manifest step table so the user sees
     // what the install will do before anything is downloaded. The status
     // column renders a per-row spinner while the backend scans.
-    const openSteps = async (agent: string) => {
-        setStepAgent(agent);
-        setInstalledAgent(null);
+    const openSteps = async (agent: string, version: string) => {
+        const key = stepKey(agent, version);
+        setStepAgent({ agent, version });
+        setVersionAgent(null);
+        setInstalledKey(null);
         // Drop the cached scan so the table re-runs the per-row loading
         // spinners before showing fresh status.
         setLocalState((prev) => {
             const next = { ...prev };
-            delete next[agent];
+            delete next[key];
             return next;
         });
-        const status = await fetchAgentStatus(agent);
+        const status = await fetchAgentStatus(agent, version);
         if (!status) {
-            push({ text: `无法读取 ${agent} 的安装步骤`, kind: 'error' });
+            push({ text: `无法读取 ${agentDisplayName(agent)} 的安装步骤`, kind: 'error' });
             setStepAgent(null);
             return;
         }
-        setLocalState((prev) => ({ ...prev, [agent]: status }));
+        setLocalState((prev) => ({ ...prev, [key]: status }));
         if (status.installed) {
-            push({ text: `${agent} 已检测到历史安装`, kind: 'success' });
+            push({ text: `${agentDisplayName(agent)} 已检测到历史安装`, kind: 'success' });
         }
     };
 
     const closeSteps = () => {
-        setStepAgent(null);
         // An install that just finished in this session counts as done for
         // the parent (sidebar refresh / first-run flag) only when the user
         // actually leaves the step view; closing the whole modal also does.
-        if (installedAgent) {
-            onInstalled(installedAgent);
-            setInstalledAgent(null);
+        if (installedKey && stepAgent) {
+            onInstalled(stepAgent.agent);
         }
+        setInstalledKey(null);
+        setStepAgent(null);
     };
+    const closeVersionPicker = () => setVersionAgent(null);
     const closeUninstall = () => setUninstallAgent(null);
 
-    const runInstall = async (agent: string) => {
-        setBusy(agent);
+    const runInstall = async (agent: string, version: string) => {
+        const key = stepKey(agent, version);
+        setBusy(key);
         // 重新安装开始后隐藏上一次的成功提示（按钮仍可点击）。
-        setInstalledAgent(null);
-        const res = await installPlugin(agent, 'auto');
+        setInstalledKey(null);
+        const res = await installPlugin(agent, 'auto', version);
         setBusy(null);
         if (res.ok) {
             if (agent === 'chatgpt' && res.hookAuthorizationRequired) {
                 push({ text: 'ChatGPT 插件文件已安装，请单独审核并授权 hooks', kind: 'success' });
                 // Hook 授权在 ChatGPT 里是独立步骤；不进入"安装成功"态。
-                setInstalledAgent(null);
+                setInstalledKey(null);
                 return;
             }
             await addAgentToRegistry(agent);
@@ -161,13 +170,13 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
             // 不立即关闭弹窗：停留当前页显示绿色"安装成功"，并把每行状态
             // 标为已安装（刚装完 = 全部步骤完成）。真正关闭或返回列表时
             // closeSteps 会补发 onInstalled 通知父级刷新。
-            setInstalledAgent(agent);
+            setInstalledKey(key);
             setLocalState((prev) => {
-                const cur = prev[agent];
+                const cur = prev[key];
                 if (!cur) return prev;
                 return {
                     ...prev,
-                    [agent]: {
+                    [key]: {
                         ...cur,
                         installed: true,
                         steps: cur.steps.map((s) => ({ ...s, done: true })),
@@ -175,7 +184,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                 };
             });
         }
-        push({ text: res.ok ? `${agent} 插件安装成功` : `${agent} 安装失败：${res.message}`, kind: res.ok ? 'success' : 'error' });
+        push({ text: res.ok ? `${agentDisplayName(agent)} 插件安装成功` : `${agentDisplayName(agent)} 安装失败：${res.message}`, kind: res.ok ? 'success' : 'error' });
     };
 
     if (!catalog) {
@@ -186,31 +195,35 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
         );
     }
 
-    const step = stepAgent != null ? localState[stepAgent] : undefined;
+    const step = stepAgent != null ? localState[stepKey(stepAgent.agent, stepAgent.version)] : undefined;
     // 安装按钮的符合项判定：全部步骤已安装 → 没问题；部分 → 重新安装；全无 → 开始安装。
     const stepDoneCount = step?.steps.filter((s) => s.done).length ?? 0;
     const stepAllDone = !!step && step.steps.length > 0 && stepDoneCount === step.steps.length;
-    const stepInstalling = stepAgent != null && busy === stepAgent;
+    const stepInstalling = stepAgent != null && busy === stepKey(stepAgent.agent, stepAgent.version);
     // Prefer escaping the step view back to the list first; only a second
     // Escape closes the whole wizard.
-    const handleClose = stepAgent ? closeSteps : uninstallAgent ? closeUninstall : onClose;
+    const handleClose = stepAgent ? closeSteps : versionAgent ? closeVersionPicker : uninstallAgent ? closeUninstall : onClose;
 
     return (
         <ModalOverlay
             title={
                 stepAgent
-                    ? `安装 ${agentDisplayName(stepAgent)} 插件`
-                    : uninstallAgent
-                      ? `卸载 ${agentDisplayName(uninstallAgent)}`
-                      : '选择要监控的 Agent'
+                    ? `安装 ${agentDisplayName(stepAgent.agent)} 插件`
+                    : versionAgent
+                      ? `选择 ${agentDisplayName(versionAgent.agent)} 版本`
+                      : uninstallAgent
+                        ? `卸载 ${agentDisplayName(uninstallAgent)}`
+                        : '选择要监控的 Agent'
             }
             onClose={handleClose}
-            onBack={stepAgent ? closeSteps : uninstallAgent ? closeUninstall : undefined}
+            onBack={stepAgent ? closeSteps : versionAgent ? closeVersionPicker : uninstallAgent ? closeUninstall : undefined}
             size="medium"
         >
             {stepAgent ? (
                 <div className="wg-ig">
-                    <div className="wg-ig-subtitle">安装插件</div>
+                    <div className="wg-ig-subtitle">
+                        安装插件{stepAgent.version ? ` · ${stepAgent.version}` : ''}
+                    </div>
                     <table className="wg-ig-table">
                         <thead>
                             <tr>
@@ -279,7 +292,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                                 <Button
                                     size="sm"
                                     variant="primary"
-                                    onClick={() => void runInstall(stepAgent)}
+                                    onClick={() => void runInstall(stepAgent.agent, stepAgent.version)}
                                 >
                                     重新安装
                                 </Button>
@@ -288,13 +301,13 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                             <Button
                                 size="sm"
                                 variant="primary"
-                                onClick={() => void runInstall(stepAgent)}
+                                onClick={() => void runInstall(stepAgent.agent, stepAgent.version)}
                             >
                                 {stepDoneCount > 0 ? '重新安装' : '开始安装'}
                             </Button>
                         )}
                     </div>
-                    {stepAgent === 'chatgpt' && (
+                    {stepAgent.agent === 'chatgpt' && (
                         <ChatGPTHookAuthorization
                             local
                             onAuthorized={() => {
@@ -304,6 +317,28 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                             }}
                         />
                     )}
+                </div>
+            ) : versionAgent ? (
+                <div className="wg-ig">
+                    {versionAgent.versions?.map((v) => (
+                        <div key={v.label} className="wg-agp-row">
+                            <div className="wg-agp-identity">
+                                <span className="wg-agp-name">{v.label}</span>
+                                {v.installed && <span className="wg-ig-result-tip ok">已安装</span>}
+                                {v.hint && <span className="wg-agp-hint">适合本机</span>}
+                                {v.version && <span className="wg-agp-pid">v{v.version}</span>}
+                            </div>
+                            <div className="wg-agp-actions">
+                                <Button
+                                    size="sm"
+                                    variant="default"
+                                    onClick={() => void openSteps(versionAgent.agent, v.label)}
+                                >
+                                    选择
+                                </Button>
+                            </div>
+                        </div>
+                    ))}
                 </div>
             ) : uninstallAgent ? (
                 <UninstallAgentSteps agent={uninstallAgent} />
@@ -325,13 +360,22 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                                 )}
                                 <span className="wg-agp-name">{entry.agent}</span>
                                 {entry.version && <span className="wg-agp-pid">v{entry.version}</span>}
+                                {!entry.version && !!entry.versions?.length && (
+                                    <span className="wg-agp-pid">多版本</span>
+                                )}
                             </div>
                             <div className="wg-agp-actions">
                                 <Button
                                     size="sm"
                                     variant="default"
-                                    disabled={busy === entry.agent}
-                                    onClick={() => void openSteps(entry.agent)}
+                                    disabled={busy !== null && busy.startsWith(entry.agent + '\u0000')}
+                                    onClick={() => {
+                                        if (entry.versions && entry.versions.length > 0) {
+                                            setVersionAgent(entry);
+                                            return;
+                                        }
+                                        void openSteps(entry.agent, '');
+                                    }}
                                 >
                                     安装插件
                                 </Button>
@@ -350,6 +394,11 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
             )}
         </ModalOverlay>
     );
+}
+
+/** Cache key for one agent's chosen version ("" = single-version package). */
+function stepKey(agent: string, version: string): string {
+    return `${agent}\u0000${version}`;
 }
 
 /**

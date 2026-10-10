@@ -35,6 +35,7 @@ type args struct {
 	eyeDir                string
 	noRestart             bool
 	agent                 string
+	version               string
 	authorizeChatGPTHooks bool
 }
 
@@ -91,15 +92,7 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 
 	allOK := true
 	for _, agent := range agents {
-		// Version gate: refuse the install when the agent software is missing
-		// or its installed version falls outside the manifest's declared
-		// agentCompatible range.
-		if err := installer.CheckAgentCompatible(in, agent); err != nil {
-			fmt.Fprintf(stderr, "%s: %v\n", agent, err)
-			allOK = false
-			continue
-		}
-		plan, err := installer.BuildPlan(in, agent)
+		plan, err := installer.BuildPlan(in, agent, parsed.version)
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", agent, err)
 			allOK = false
@@ -221,6 +214,8 @@ func parseFlags(argv []string) (args, error) {
 		"skip the process restart step after installation")
 	fs.StringVar(&parsed.agent, "agent", "",
 		"install only this agent (default: all supported agents)")
+	fs.StringVar(&parsed.version, "version", "",
+		"version label (subfolder name) to install for a versioned agent (default: the package's first version)")
 	fs.BoolVar(&parsed.authorizeChatGPTHooks, "authorize-chatgpt-hooks", false,
 		"explicitly trust every currently loaded OpenBoss ChatGPT hook after displaying its command")
 
@@ -307,6 +302,9 @@ func hasPrefix(s, prefix string) bool {
 // in a terminal.
 func printPlan(w io.Writer, plan *installer.Plan) {
 	fmt.Fprintf(w, "Agent:     %s\n", plan.Agent)
+	if plan.VersionLabel != "" {
+		fmt.Fprintf(w, "Version:   %s\n", plan.VersionLabel)
+	}
 	fmt.Fprintf(w, "Manifest:  %s\n", filepath.Join(plan.ManifestDir, installer.ManifestFile))
 	fmt.Fprintln(w, "Operations:")
 	for _, op := range plan.Ops {

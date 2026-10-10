@@ -12,7 +12,7 @@
 
 import { EVENT, type QuietDetail, type UnifiedEnvelopeInput } from "../protocol.js";
 
-export type SendFrame = <P extends Record<string, unknown>>(env: UnifiedEnvelopeInput<P>) => boolean;
+export type SendFrame = <D>(env: UnifiedEnvelopeInput<D>) => boolean;
 
 /** Tool context OpenClaw supplies to tool factories. We only need the
  *  session correlation fields. */

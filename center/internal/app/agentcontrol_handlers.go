@@ -35,13 +35,14 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 			writeJSONError(w, http.StatusBadRequest, "agent required")
 			return
 		}
+		version := r.URL.Query().Get("version")
 		in, inErr := gatherInstallInputs()
 		if inErr != nil {
 			writeJSONError(w, http.StatusInternalServerError, pluginErrorText(inErr))
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		inst, _ := installer.CheckInstalled(in, agent)
+		inst, _ := installer.CheckInstalled(in, agent, version)
 		// Capabilities declare which agent operations are supported
 		// (restart/terminate); the UI hides buttons the operator lacks.
 		capabilities := []string{}
@@ -56,7 +57,7 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 		// jsonSet → key/value, modify → from/to, blockReplace/fetchAgentMd →
 		// start/end markers.
 		steps := []map[string]any{}
-		if plan, err := installer.BuildPlan(in, agent); err == nil {
+		if plan, err := installer.BuildPlan(in, agent, version); err == nil {
 			done := installer.CheckOpsApplied(plan.Ops)
 			for i, op := range plan.Ops {
 				entry := map[string]any{
@@ -87,6 +88,7 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 			"installed":      inst.Found,
 			"nameOK":         inst.NameOK,
 			"version":        inst.Version,
+			"versionLabel":   inst.VersionLabel,
 			"installPath":    inst.InstallPath,
 			"contentChecked": inst.ContentChecked,
 			"contentMatched": inst.ContentMatched,
@@ -155,7 +157,8 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 			return
 		}
 		var req struct {
-			Agent string `json:"agent"`
+			Agent   string `json:"agent"`
+			Version string `json:"version"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Agent == "" {
 			writeJSONError(w, http.StatusBadRequest, "agent required")
@@ -166,7 +169,7 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 			writeJSONError(w, http.StatusInternalServerError, pluginErrorText(inErr))
 			return
 		}
-		plan, err := installer.BuildUninstallPlan(in, req.Agent)
+		plan, err := installer.BuildUninstallPlan(in, req.Agent, req.Version)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, pluginErrorText(err))
 			return
@@ -198,12 +201,13 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 			writeJSONError(w, http.StatusBadRequest, "agent required")
 			return
 		}
+		version := r.URL.Query().Get("version")
 		in, inErr := gatherInstallInputs()
 		if inErr != nil {
 			writeJSONError(w, http.StatusInternalServerError, pluginErrorText(inErr))
 			return
 		}
-		plan, err := installer.BuildUninstallPlan(in, agent)
+		plan, err := installer.BuildUninstallPlan(in, agent, version)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, pluginErrorText(err))
 			return
@@ -247,7 +251,8 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 			return
 		}
 		var req struct {
-			Agent string `json:"agent"`
+			Agent   string `json:"agent"`
+			Version string `json:"version"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Agent == "" {
 			writeJSONError(w, http.StatusBadRequest, "agent required")
@@ -258,9 +263,10 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 			writeJSONError(w, http.StatusInternalServerError, pluginErrorText(inErr))
 			return
 		}
-		// Update = uninstall via the installed manifest, then install the
-		// latest manifest the repo ships.
-		newVersion, err := updateAgentToLatest(in, req.Agent)
+		// Update = uninstall the installed version via its manifest, then
+		// reinstall the same version package (labels are never switched
+		// automatically — that stays a manual choice in the version table).
+		newVersion, err := updateAgentToLatest(in, req.Agent, req.Version)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, pluginErrorText(err))
 			return
@@ -282,7 +288,7 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 			resp["restartRequired"] = true
 			resp["message"] = "插件文件和 Codex cache 已更新。请重新审核 OpenBoss hooks，并完整退出后重新打开 ChatGPT。"
 		}
-		if plan, planErr := installer.BuildPlan(in, req.Agent); planErr == nil &&
+		if plan, planErr := installer.BuildPlan(in, req.Agent, req.Version); planErr == nil &&
 			plan.Manifest.Restart != nil && plan.Manifest.Restart.Process != "" {
 			var logBuf strings.Builder
 			restartErr := installer.RestartDeclared(installer.DefaultRunner(), log.New(&logBuf, "", 0), plan.Manifest.Restart.Process)
@@ -298,25 +304,26 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 }
 
 // updateAgentToLatest uninstalls the agent's currently installed plugin using
-// its on-disk manifest and then applies the latest manifest from the repo.
-func updateAgentToLatest(in installer.DetectInput, agent string) (string, error) {
-	// Version gate first, against the NEW manifest: never uninstall the
-	// working install and then discover the latest manifest cannot be
-	// installed because the installed agent version is outside its
-	// agentCompatible range.
-	if err := installer.CheckAgentCompatible(in, agent); err != nil {
-		return "", err
+// its on-disk manifest and then reapplies the same version package from the
+// repo (explicit version label when given, else the detected installed
+// version, else the package default).
+func updateAgentToLatest(in installer.DetectInput, agent, version string) (string, error) {
+	label := version
+	if label == "" {
+		if inst, err := installer.CheckInstalled(in, agent, ""); err == nil {
+			label = inst.VersionLabel
+		}
 	}
 	// Uninstall from the current (installed) manifest first so old-version
 	// operations that the latest manifest no longer carries are still undone.
-	plan, err := installer.BuildUninstallPlan(in, agent)
+	plan, err := installer.BuildUninstallPlan(in, agent, label)
 	if err != nil {
 		return "", err
 	}
 	if _, err := installer.ApplyUninstall(plan); err != nil {
 		return "", err
 	}
-	newPlan, err := installer.BuildPlan(in, agent)
+	newPlan, err := installer.BuildPlan(in, agent, label)
 	if err != nil {
 		return "", err
 	}

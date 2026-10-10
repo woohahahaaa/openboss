@@ -1,0 +1,10 @@
+[
+  {
+    "folder": "OpenCode 1.x.disabled",
+    "version": "(,2)"
+  },
+  {
+    "folder": "OpenCode 2.x",
+    "version": "[2,)"
+  }
+]

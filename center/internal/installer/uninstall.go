@@ -52,10 +52,13 @@ func reverseOps(ops []Operation) []Operation {
 // manifest's explicit uninstall ops when declared; otherwise it derives the
 // plan from reversing the install ops.
 type UninstallPlan struct {
-	Agent       string
-	Manifest    *Manifest
-	ManifestDir string
-	Ops         []OpExec
+	Agent string
+	// VersionLabel is the version subfolder the plan was built from for a
+	// versioned package ("" for single-version packages).
+	VersionLabel string
+	Manifest     *Manifest
+	ManifestDir  string
+	Ops          []OpExec
 	// Explicit reports whether the plan came from a declared uninstall list
 	// rather than reversed install ops.
 	Explicit bool
@@ -70,21 +73,33 @@ func UninstallOps(m *Manifest) []Operation {
 	return reverseOps(m.Operations)
 }
 
-// BuildUninstallPlan resolves an uninstall plan from the agent's manifest.
-// Paths are expanded against the same environment as install plans.
-func BuildUninstallPlan(in DetectInput, agent string) (*UninstallPlan, error) {
-	dir, err := AgentDir(in, agent)
+// BuildUninstallPlan resolves an uninstall plan from the agent's manifest:
+// the version matching the explicit label for a versioned package, else the
+// detected installed version, else the first entry. Paths are expanded
+// against the same environment as install plans.
+func BuildUninstallPlan(in DetectInput, agent, version string) (*UninstallPlan, error) {
+	pkg, err := ResolvePackage(in, agent)
 	if err != nil {
 		return nil, err
 	}
-	m, err := LoadManifest(dir)
+	if !pkg.Versioned {
+		return buildUninstallPlanFromManifest(pkg.Manifest, pkg.Dir, in)
+	}
+	label := version
+	if label == "" {
+		if inst, instErr := CheckInstalled(in, agent, ""); instErr == nil && inst.Found {
+			label = inst.VersionLabel
+		}
+	}
+	entry, err := pkg.Pick(label)
 	if err != nil {
 		return nil, err
 	}
-	plan, err := buildUninstallPlanFromManifest(m, dir, in)
+	plan, err := buildUninstallPlanFromManifest(entry.Manifest, entry.Dir, in)
 	if err != nil {
 		return nil, err
 	}
+	plan.VersionLabel = entry.Label
 	return plan, nil
 }
 

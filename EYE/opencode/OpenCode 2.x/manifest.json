@@ -1,0 +1,44 @@
+{
+  "agent": "opencode",
+  "version": "0.2.27",
+  "pluginDir": "plugin",
+  "homeCandidates": [
+    "$XDG_CONFIG_HOME/opencode",
+    "$HOME/.config/opencode",
+    "$HOME/.opencode"
+  ],
+  "operations": [
+    {
+      "op": "copy",
+      "src": "openboss-EYE.js",
+      "dst": "<home>/plugins/openboss-EYE.js"
+    },
+    {
+      "op": "toolGuide",
+      "dst": "<home>/plugins/tool-guide.md"
+    },
+    {
+      "op": "fetchAgentMd",
+      "dst": "<home>/AGENTS.md",
+      "startMarker": "<!-- [openboss]:start",
+      "endMarker": "<!-- [openboss]:end"
+    }
+  ],
+  "detect": {
+    "installedFiles": [
+      "$XDG_CONFIG_HOME/opencode/plugins/openboss-EYE.js",
+      "$HOME/.config/opencode/plugins/openboss-EYE.js",
+      "$HOME/.opencode/plugins/openboss-EYE.js"
+    ],
+    "versionFiles": [
+      "$XDG_CONFIG_HOME/opencode/plugins/openboss-EYE.js",
+      "$HOME/.config/opencode/plugins/openboss-EYE.js",
+      "$HOME/.opencode/plugins/openboss-EYE.js"
+    ],
+    "versionRegex": "EYE_VERSION\\s*=\\s*\"([^\"]+)\"",
+    "expectedName": "openboss-EYE.js"
+  },
+  "restart": {
+    "process": "opencode"
+  }
+}

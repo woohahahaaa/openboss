@@ -19,7 +19,7 @@ import type { RequestFrame } from "./tools/boss-stop.js";
 import { resolveActiveSessionID, resolveActiveSessionModel } from "./chatgpt.js";
 
 /** Best-effort unified-envelope send returning whether the socket delivered it. */
-export type SendFrame = <P extends Record<string, unknown>>(env: UnifiedEnvelopeInput<P>) => boolean;
+export type SendFrame = <D>(env: UnifiedEnvelopeInput<D>) => boolean;
 
 export type { RequestFrame } from "./tools/boss-stop.js";
 

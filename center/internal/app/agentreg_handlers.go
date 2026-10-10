@@ -17,9 +17,10 @@ import (
 //	POST /api/agent/registry/remove  → {"agent": "opencode"} → error when absent
 //	GET  /api/agent/catalog          → installable agents from the EYE bundle
 //
-// The catalog scans the EYE directory's manifest folders (installer's
-// SupportedAgents) so the install wizard can list what is installable and at
-// what version.
+// The catalog scans the EYE directory's agent packages (installer's
+// SupportedAgents) so the install wizard can list what is installable; a
+// versioned package additionally reports its version subfolders with the
+// range hint and installed marker.
 func registerAgentRegistryHandlers(ws *wsserver.Server, reg *agentregistry.Registry) {
 	ws.RegisterHandler("/api/agent/catalog", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -40,18 +41,47 @@ func registerAgentRegistryHandlers(ws *wsserver.Server, reg *agentregistry.Regis
 		}
 		entries := make([]map[string]any, 0, len(names))
 		for _, name := range names {
-			dir, dirErr := installer.AgentDir(in, name)
-			version := ""
-			if dirErr == nil {
-				if m, loadErr := installer.LoadManifest(dir); loadErr == nil {
-					version = m.Version
-				}
-			}
-			entries = append(entries, map[string]any{
+			entry := map[string]any{
 				"agent":            name,
-				"version":          version,
 				"pairingSupported": eyeconnect.SupportsPairing(name),
-			})
+			}
+			pkg, pkgErr := installer.ResolvePackage(in, name)
+			if pkgErr != nil {
+				entries = append(entries, entry)
+				continue
+			}
+			if !pkg.Versioned {
+				entry["version"] = pkg.Manifest.Version
+				entries = append(entries, entry)
+				continue
+			}
+			// Versioned package: list the selectable versions. Probe the
+			// installed agent software once and mark every interval it falls
+			// into as "适合本机" (a soft hint; the choice stays manual).
+			probeVersion := ""
+			prober := in.VersionProber
+			if prober == nil {
+				prober = installer.DefaultVersionProber()
+			}
+			if got, probeErr := prober(name); probeErr == nil && got.Found {
+				probeVersion = got.Version
+			}
+			versions := make([]map[string]any, 0, len(pkg.Versions))
+			for _, v := range pkg.Versions {
+				item := map[string]any{
+					"label":   v.Label,
+					"version": v.Manifest.Version,
+				}
+				if probeVersion != "" && v.Range != nil && v.Range.Contains(probeVersion) {
+					item["hint"] = true
+				}
+				if inst, instErr := installer.CheckInstalled(in, name, v.Label); instErr == nil && inst.Found {
+					item["installed"] = true
+				}
+				versions = append(versions, item)
+			}
+			entry["versions"] = versions
+			entries = append(entries, entry)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"agents": entries})
 	})

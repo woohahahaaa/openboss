@@ -389,7 +389,7 @@ function waitingStatusLabel(event: RawRunEvent): string | undefined {
 
 /** The manager's emit surface — unified envelopes flow to Center (time/host/
  *  agentType stamped by the manager). */
-export type StreamEmit = <P extends Record<string, unknown>>(env: UnifiedEnvelopeInput<P>) => boolean;
+export type StreamEmit = <D>(env: UnifiedEnvelopeInput<D>) => boolean;
 
 export interface StreamLineContext {
   emit: StreamEmit;

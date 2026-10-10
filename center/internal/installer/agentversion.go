@@ -1,8 +1,6 @@
-// Agent-software version probing for the install-time compatibility gate
-// (see CheckAgentCompatible in compat.go). Each eye plugin's manifest
-// declares the agent-version range it supports; before installing, Center
-// probes the installed agent's version and refuses the install when it falls
-// outside the range or the agent is not installed at all.
+// Agent-software version probing for the install-time version hint
+// (versions.json intervals marked as "适合本机" in the install catalog; see
+// versions.go). The probe is read-only: it never blocks an install.
 //
 // Probes (DefaultVersionProber):
 //
@@ -65,8 +63,8 @@ func DefaultVersionProber() VersionProber {
 	return func(agent string) (AgentVersion, error) {
 		switch agent {
 		case "opencode", "opencode-v1", "opencode-v2":
-			// opencode-v1/v2 are distinct EYE plugin packages for the same
-			// OpenCode software: both gate on the installed `opencode --version`.
+			// One OpenCode probe serves the current package name and the two
+			// legacy agent names older installed plugins still report.
 			return probeCommand("opencode", []string{"--version"})
 		case "chatgpt":
 			bin := codexBin()

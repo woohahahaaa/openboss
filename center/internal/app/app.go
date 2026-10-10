@@ -1389,7 +1389,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		}
 		plugins := []pluginJSON{}
 		for _, agent := range agents {
-			inst, err := installer.CheckInstalled(in, agent)
+			inst, err := installer.CheckInstalled(in, agent, "")
 			if err != nil {
 				plugins = append(plugins, pluginJSON{
 					Name:   agent,
@@ -1603,16 +1603,17 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if agent == "" {
 			agent = "opencode"
 		}
-		version := ws.EyeVersions()[agent]
-		if version == "" {
-			version = "unknown"
+		version := r.URL.Query().Get("version")
+		versionID := ws.EyeVersions()[agent]
+		if versionID == "" {
+			versionID = "unknown"
 		}
 		in, inErr := gatherInstallInputs()
 		if inErr != nil {
 			http.Error(w, pluginErrorText(inErr), http.StatusInternalServerError)
 			return
 		}
-		plan, err := installer.BuildPlan(in, agent)
+		plan, err := installer.BuildPlan(in, agent, version)
 		if err != nil {
 			http.Error(w, pluginErrorText(err), http.StatusInternalServerError)
 			return
@@ -1653,11 +1654,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			ops = append(ops, o)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"version":     version,
-			"jsPath":      jsPath,
-			"installPath": firstCopyDestination(plan),
-			"jsSource":    src,
-			"operations":  ops,
+			"version":      versionID,
+			"versionLabel": plan.VersionLabel,
+			"jsPath":       jsPath,
+			"installPath":  firstCopyDestination(plan),
+			"jsSource":     src,
+			"operations":   ops,
 		})
 	})
 
@@ -1672,8 +1674,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		var req struct {
-			Agent string `json:"agent"`
-			Mode  string `json:"mode"`
+			Agent   string `json:"agent"`
+			Mode    string `json:"mode"`
+			Version string `json:"version"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "bad body", http.StatusBadRequest)
@@ -1695,16 +1698,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			writeInstallError(w, pluginErrorText(inErr))
 			return
 		}
-		// Version gate: refuse the install (with a user-facing message) when
-		// the agent software is missing or its installed version falls
-		// outside the plugin's declared agentCompatible range. Only auto
-		// mode installs, so the check lives after the manual-mode early
-		// return.
-		if err := installer.CheckAgentCompatible(in, req.Agent); err != nil {
-			writeInstallError(w, pluginErrorText(err))
-			return
-		}
-		plan, err := installer.BuildPlan(in, req.Agent)
+		plan, err := installer.BuildPlan(in, req.Agent, req.Version)
 		if err != nil {
 			writeInstallError(w, pluginErrorText(err))
 			return
@@ -1785,9 +1779,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				warning = msg
 			}
 		}
+		installedAt := firstCopyDestination(plan)
 		resp := map[string]any{
 			"ok":      true,
-			"message": fmt.Sprintf("插件已安装到 %s", firstCopyDestination(plan)),
+			"message": fmt.Sprintf("插件已安装到 %s", installedAt),
+		}
+		if plan.VersionLabel != "" {
+			resp["versionLabel"] = plan.VersionLabel
+			resp["message"] = fmt.Sprintf("插件（%s）已安装到 %s", plan.VersionLabel, installedAt)
 		}
 		if req.Agent == "chatgpt" {
 			resp["hookAuthorizationRequired"] = true
@@ -1872,12 +1871,13 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if agent == "" {
 			agent = "opencode"
 		}
+		version := r.URL.Query().Get("version")
 		in, inErr := gatherInstallInputs()
 		if inErr != nil {
 			http.Error(w, pluginErrorText(inErr), http.StatusInternalServerError)
 			return
 		}
-		plan, err := installer.BuildPlan(in, agent)
+		plan, err := installer.BuildPlan(in, agent, version)
 		if err != nil {
 			http.Error(w, pluginErrorText(err), http.StatusInternalServerError)
 			return

@@ -102,14 +102,13 @@ func TestApplyUninstall_noChange_noBackup(t *testing.T) {
 
 // TestUninstall_ignoresAgentPresence locks the rule that uninstall always
 // scans for and removes residual files regardless of whether the agent
-// software is installed: the manifest declares a version gate and the prober
-// reports the agent as not installed, yet the residual file is still removed.
+// software is installed: the prober reports the agent as not installed, yet
+// the residual file is still removed (uninstall never consults the hint).
 func TestUninstall_ignoresAgentPresence(t *testing.T) {
 	exe := t.TempDir()
-	writeManifestWithCompat(t, exe, "chatgpt", "[2.0.1,]")
+	writeManifest(t, filepath.Join(exe, "EYE", "chatgpt"), "chatgpt")
 	in := testInput(t, exe)
-	// Simulate the agent software being entirely absent — uninstall must not
-	// consult the version gate.
+	// Simulate the agent software being entirely absent.
 	in.VersionProber = fakeProber(AgentVersion{})
 
 	home := in.HomeDir
@@ -121,7 +120,7 @@ func TestUninstall_ignoresAgentPresence(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plan, err := BuildUninstallPlan(in, "chatgpt")
+	plan, err := BuildUninstallPlan(in, "chatgpt", "")
 	if err != nil {
 		t.Fatalf("BuildUninstallPlan: %v", err)
 	}
@@ -130,6 +129,32 @@ func TestUninstall_ignoresAgentPresence(t *testing.T) {
 	}
 	if _, err := os.Stat(residual); !os.IsNotExist(err) {
 		t.Fatalf("residual file should be removed even though the agent is not installed, stat err = %v", err)
+	}
+}
+
+// TestBuildUninstallPlan_versionedPreservesLabel pins that a versioned
+// package's uninstall plan is built from the detected version and carries its
+// label.
+func TestBuildUninstallPlan_versionedPreservesLabel(t *testing.T) {
+	exe := t.TempDir()
+	writeVersionedPackage(t, exe, "opencode", []versionSpecJSON{
+		{Folder: "v1", Version: "(,2)"},
+		{Folder: "v2", Version: "[2,)"},
+	})
+	in := testInput(t, exe)
+	plan, err := BuildUninstallPlan(in, "opencode", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.VersionLabel != "v1" {
+		t.Fatalf("VersionLabel = %q, want v1 (first entry)", plan.VersionLabel)
+	}
+	plan, err = BuildUninstallPlan(in, "opencode", "v2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.VersionLabel != "v2" {
+		t.Fatalf("VersionLabel = %q, want v2", plan.VersionLabel)
 	}
 }
 

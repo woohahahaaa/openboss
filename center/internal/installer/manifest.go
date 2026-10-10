@@ -1,16 +1,21 @@
 // Manifest-driven openboss-EYE plugin installation.
 //
 // Each supported agent owns a directory under the EYE package root
-// (EYE/<agent>/). That directory contains:
+// (EYE/<agent>/). Two layouts exist:
 //
-//   - plugin/      — the files to install (the "payload")
-//   - manifest.json — declarative install instructions (see Manifest)
+//   - single version: EYE/<agent>/manifest.json + the payload it references.
+//   - multiple versions: EYE/<agent>/versions.json — an ordered
+//     [{folder,version}] index whose folder names are free-form display
+//     labels and whose version values are bracketed intervals ("[2,)", "(,2)",
+//     "[2,2]") — plus one subfolder per version, each holding a full package
+//     with its own manifest.json (whose agent field names the top-level
+//     agent, never the subfolder).
 //
-// Everything center knows about an agent's openboss-EYE plugin — which agents
-// are supported, where the payload lives, how to install it, how to detect an
+// Everything center knows about an agent's plugin — which agents are
+// supported, where the payload lives, how to install it, how to detect an
 // existing install and its version, and the expected plugin name — comes from
-// scanning EYE/<agent>/manifest.json. No agent-specific layout knowledge is
-// hardcoded in the installer or the HTTP handlers.
+// scanning the manifests. No agent-specific layout knowledge is hardcoded in
+// the installer or the HTTP handlers.
 package installer
 
 import (
@@ -40,12 +45,6 @@ type Manifest struct {
 	// first existing one is substituted for the "<home>" placeholder in
 	// operation paths. When none exist, the first candidate is used.
 	HomeCandidates []string `json:"homeCandidates,omitempty"`
-	// AgentCompatible is the bracket "[min,max]" version range of the agent
-	// software this plugin supports (either bound optional: "[,0.2.2]",
-	// "[2.0.1,]", "[1.2.3,1.3.1.3]"). Empty means no version gate. Center
-	// refuses to install when the installed agent's version falls outside
-	// the range; uninstall ignores it entirely (residual scan always runs).
-	AgentCompatible string `json:"agentCompatible,omitempty"`
 	// Operations is the ordered install action list.
 	Operations []Operation `json:"operations"`
 	// Uninstall is the optional explicit uninstall action list. When
@@ -135,6 +134,9 @@ type RestartSpec struct {
 type Plan struct {
 	// Agent is the agent this plan installs.
 	Agent string
+	// VersionLabel is the selected version subfolder name for a versioned
+	// package ("" for single-version packages).
+	VersionLabel string
 	// Manifest is the loaded manifest (kept for reporting).
 	Manifest *Manifest
 	// ManifestDir is the absolute directory containing manifest.json.
@@ -185,7 +187,8 @@ type OpExec struct {
 	EndMarker   string
 }
 
-// Installed is the detection result for one agent.
+// Installed is the detection result for one agent (or one version of a
+// versioned agent).
 type Installed struct {
 	// Found reports whether any installed file exists.
 	Found bool
@@ -193,6 +196,9 @@ type Installed struct {
 	NameOK bool
 	// Version is the version read from a version file, or "" when unreadable.
 	Version string
+	// VersionLabel is the version subfolder this result came from for a
+	// versioned package ("" for single-version packages).
+	VersionLabel string
 	// InstallPath is the first detected installed file path, or "".
 	InstallPath string
 	// ExpectedName is the manifest's naming rule (detect.expectedName),
@@ -264,9 +270,13 @@ func packageRoots(in DetectInput) ([]string, error) {
 }
 
 // SupportedAgents scans the EYE package root and
-// returns the sorted list of agent names that ship a manifest.json. An agent
-// present in both roots is listed once (the EYE copy wins). Each
-// subdirectory with a manifest is one supported agent.
+// returns the sorted list of agent names that ship installable content:
+// a single-version package (EYE/<agent>/manifest.json) or a versioned
+// package (EYE/<agent>/versions.json + at least one valid, non-disabled
+// version subfolder). A versioned package whose every version is disabled
+// or invalid is not listed at all. An agent present in both roots is listed
+// once (the EYE copy wins). Each supported agent appears under its own name —
+// version subfolder names are display labels only, never agent identities.
 func SupportedAgents(in DetectInput) ([]string, error) {
 	roots, err := packageRoots(in)
 	if err != nil {
@@ -288,23 +298,27 @@ func SupportedAgents(in DetectInput) ([]string, error) {
 			if !e.IsDir() {
 				continue
 			}
-			// Underscore-prefixed directories (_source, _compatible, ...) are
-			// shared plumbing, never agent packages; skip them so they never
-			// surface as supported agents.
-			if strings.HasPrefix(e.Name(), "_") {
+			name := e.Name()
+			// Underscore- or dot-prefixed directories (_source, _compatible,
+			// ...) are shared plumbing, never agent packages; skip them so
+			// they never surface as supported agents.
+			if isHiddenName(name) {
 				continue
 			}
 			// Directories whose name ends in "disabled" (e.g.
-			// opencode-v1.disabled) are deactivated eye packages: never listed
-			// in the catalog and never installable.
-			if strings.HasSuffix(e.Name(), "disabled") {
+			// opencode-v1.disabled) are deactivated agent packages: never
+			// listed in the catalog and never installable.
+			if isDisabledName(name) {
 				continue
 			}
-			if info, err := os.Stat(filepath.Join(root, e.Name(), ManifestFile)); err == nil && !info.IsDir() {
-				if !seen[e.Name()] {
-					seen[e.Name()] = true
-					agents = append(agents, e.Name())
-				}
+			dir := filepath.Join(root, name)
+			ok := hasManifestFile(dir)
+			if !ok {
+				ok = len(versionEntries(dir, name)) > 0
+			}
+			if ok && !seen[name] {
+				seen[name] = true
+				agents = append(agents, name)
 			}
 		}
 	}
@@ -312,27 +326,17 @@ func SupportedAgents(in DetectInput) ([]string, error) {
 	return agents, nil
 }
 
-// AgentDir returns the absolute agent directory for a supported agent,
-// searching the EYE package root, or
-// ErrAgentNotSupported when no root ships the agent's manifest. The manifest
-// is validated with the same rule as before: its agent field must equal the
-// directory name.
-func AgentDir(in DetectInput, agent string) (string, error) {
-	roots, err := packageRoots(in)
-	if err != nil {
-		return "", err
-	}
-	for _, root := range roots {
-		dir := filepath.Join(root, agent)
-		if info, err := os.Stat(filepath.Join(dir, ManifestFile)); err == nil && !info.IsDir() {
-			return dir, nil
-		}
-	}
-	return "", fmt.Errorf("%w: %s", ErrAgentNotSupported, agent)
+// LoadManifest reads and validates a single-version package's manifest.json
+// at EYE/<agent>/manifest.json: the manifest's agent field must equal the
+// directory name. Versioned packages load their subfolder manifests through
+// the same rule against the top-level agent name (see versionEntries).
+func LoadManifest(dir string) (*Manifest, error) {
+	return loadManifest(dir, filepath.Base(dir))
 }
 
-// LoadManifest reads and validates EYE/<agent>/manifest.json.
-func LoadManifest(dir string) (*Manifest, error) {
+// loadManifest reads dir/manifest.json and validates it for the given agent
+// name (the top-level package name for versioned layouts).
+func loadManifest(dir, agent string) (*Manifest, error) {
 	path := filepath.Join(dir, ManifestFile)
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -345,28 +349,22 @@ func LoadManifest(dir string) (*Manifest, error) {
 	if m.Agent == "" {
 		return nil, fmt.Errorf("installer: %s: missing agent field", path)
 	}
-	if filepath.Base(dir) != m.Agent {
-		return nil, fmt.Errorf("installer: %s: agent %q does not match directory %q", path, m.Agent, filepath.Base(dir))
+	if m.Agent != agent {
+		return nil, fmt.Errorf("installer: %s: agent %q does not match package %q", path, m.Agent, agent)
 	}
 	if m.PluginDir == "" {
 		m.PluginDir = "plugin"
 	}
-	if _, err := ParseAgentCompatible(m.AgentCompatible); err != nil {
-		return nil, fmt.Errorf("installer: %s: %w", path, err)
-	}
 	return &m, nil
 }
 
-// BuildPlan loads the agent's manifest and expands every operation path
-// against the runtime environment, producing an executable Plan. The
-// "<home>" placeholder resolves to the first existing HomeCandidate (or the
-// first candidate when none exist yet).
-func BuildPlan(in DetectInput, agent string) (*Plan, error) {
-	dir, err := AgentDir(in, agent)
-	if err != nil {
-		return nil, err
-	}
-	m, err := LoadManifest(dir)
+// BuildPlan loads the agent's manifest — for a versioned package the one
+// selected by version (label), or the first entry when empty — and expands
+// every operation path against the runtime environment, producing an
+// executable Plan. The "<home>" placeholder resolves to the first existing
+// HomeCandidate (or the first candidate when none exist yet).
+func BuildPlan(in DetectInput, agent, version string) (*Plan, error) {
+	m, dir, label, err := ResolveManifest(in, agent, version)
 	if err != nil {
 		return nil, err
 	}
@@ -376,10 +374,11 @@ func BuildPlan(in DetectInput, agent string) (*Plan, error) {
 	}
 	home := resolveHome(in, m.HomeCandidates)
 	plan := &Plan{
-		Agent:       m.Agent,
-		Manifest:    m,
-		ManifestDir: dir,
-		PluginDir:   pluginDir,
+		Agent:        m.Agent,
+		VersionLabel: label,
+		Manifest:     m,
+		ManifestDir:  dir,
+		PluginDir:    pluginDir,
 	}
 	for _, op := range m.Operations {
 		exec := OpExec{Op: op.Op, From: op.From, To: op.To}
@@ -558,18 +557,60 @@ func resolveHome(in DetectInput, candidates []string) string {
 	return filepath.Join(in.HomeDir, ".config", "opencode")
 }
 
-// CheckInstalled evaluates the manifest's detect rules for the agent and
-// reports whether an install exists, whether its name matches the rule, and
-// the version read from the bundle.
-func CheckInstalled(in DetectInput, agent string) (Installed, error) {
-	dir, err := AgentDir(in, agent)
+// CheckInstalled evaluates the detect rules for the agent (or one version of
+// a versioned agent) and reports whether an install exists, whether its name
+// matches the rule, and the version read from the bundle. For versioned
+// packages with no explicit version, the entry that best explains the
+// installed state wins (first entry whose content matches its archive, else
+// the first found entry).
+func CheckInstalled(in DetectInput, agent, version string) (Installed, error) {
+	pkg, err := ResolvePackage(in, agent)
 	if err != nil {
 		return Installed{}, err
 	}
-	m, err := LoadManifest(dir)
-	if err != nil {
-		return Installed{}, err
+	if !pkg.Versioned {
+		return checkInstalledManifest(in, pkg.Dir, pkg.Manifest)
 	}
+	entries := pkg.Versions
+	if version != "" {
+		entry, err := pkg.Pick(version)
+		if err != nil {
+			return Installed{}, err
+		}
+		entries = []VersionEntry{entry}
+	}
+	var first, fallback *Installed
+	for _, entry := range entries {
+		inst, err := checkInstalledManifest(in, entry.Dir, entry.Manifest)
+		if err != nil {
+			return Installed{}, err
+		}
+		inst.VersionLabel = entry.Label
+		if first == nil {
+			f := inst
+			first = &f
+		}
+		if !inst.Found {
+			continue
+		}
+		if !inst.ContentChecked || inst.ContentMatched {
+			return inst, nil
+		}
+		if fallback == nil {
+			f := inst
+			fallback = &f
+		}
+	}
+	if fallback != nil {
+		return *fallback, nil
+	}
+	return *first, nil
+}
+
+// checkInstalledManifest evaluates one manifest's detect rules against the
+// filesystem. dir is the manifest's package directory (used as the content
+// comparison anchor).
+func checkInstalledManifest(in DetectInput, dir string, m *Manifest) (Installed, error) {
 	inst := Installed{NameOK: true, ExpectedName: m.Detect.ExpectedName}
 	for _, f := range m.Detect.InstalledFiles {
 		p, err := expandPath(in, f, "")
@@ -616,7 +657,7 @@ func CheckInstalled(in DetectInput, agent string) (Installed, error) {
 			if m.Detect.VersionRegex != "" {
 				re, err := regexp.Compile(m.Detect.VersionRegex)
 				if err != nil {
-					return inst, fmt.Errorf("installer: bad versionRegex for %s: %w", agent, err)
+					return inst, fmt.Errorf("installer: bad versionRegex for %s: %w", m.Agent, err)
 				}
 				if match := re.FindSubmatch(src); len(match) >= 2 {
 					inst.Version = string(match[1])
@@ -626,9 +667,9 @@ func CheckInstalled(in DetectInput, agent string) (Installed, error) {
 		}
 	}
 	// 内容一致性比对（用户规则，2026-09-05）：文件存在 ≠ 与存档一致。以安装
-	// 清单里的 copy/copyDir 为锚，把已安装文件与 EYE/<agent>/<pluginDir> 的
-	// 存档逐字节比对；再比安装 bundle 自报版本与 manifest 版本。比对不上
-	// （存档缺失、路径对不上）记 unknown，不武断判为过期。
+	// 清单里的 copy/copyDir 为锚，把已安装文件与版本包内的存档逐字节比对；
+	// 再比安装 bundle 自报版本与 manifest 版本。比对不上（存档缺失、路径对
+	// 不上）记 unknown，不武断判为过期。
 	contentChecked, contentMatched := compareInstalledWithArchive(in, dir, m, inst.InstallPath)
 	if inst.Version != "" && m.Version != "" && inst.Version != m.Version {
 		contentChecked = true

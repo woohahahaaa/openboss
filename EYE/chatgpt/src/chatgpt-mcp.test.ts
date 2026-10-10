@@ -21,7 +21,7 @@ let sent: Array<Record<string, unknown>> = [];
 const reset = (): void => {
   sent = [];
 };
-const send = <P extends Record<string, unknown>>(env: UnifiedEnvelopeInput<P>): boolean => {
+const send = <D>(env: UnifiedEnvelopeInput<D>): boolean => {
   sent.push(env as unknown as Record<string, unknown>);
   return true;
 };
