@@ -21,6 +21,8 @@ const HistoryLimit = 100
 // Item is one row in the notification history. The fields are aligned with
 // the SystemNotification shape the React side expects.
 type Item struct {
+	// ID is the add time in Unix nanoseconds (so ids sort in creation order);
+	// the web UI derives the display date from it because Time is clock-only.
 	ID   string `json:"id"`
 	Text string `json:"text"`
 	Kind string `json:"kind"` // "success" | "error"

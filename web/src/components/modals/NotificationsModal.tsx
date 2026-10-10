@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import { HISTORY_LIMIT } from '@/lib/notifications';
 import type { NotificationHistoryItem } from '@/lib/notifications';
@@ -8,9 +8,15 @@ interface NotificationsModalProps {
     items: NotificationHistoryItem[];
 }
 
-/** Notifications list modal. */
+/** Notifications list modal (newest first). */
 export function NotificationsModal({ onClose, items }: NotificationsModalProps) {
     const [copiedId, setCopiedId] = useState<string | null>(null);
+    // Newest first. Sorted by the timestamp derived from each id so a
+    // late-arriving local row still lands in time order.
+    const ordered = useMemo(
+        () => [...items].sort((a, b) => (itemMillis(b) ?? 0) - (itemMillis(a) ?? 0)),
+        [items],
+    );
 
     const handleCopy = useCallback((id: string, text: string) => {
         void copyToClipboard(text).then((ok) => {
@@ -23,12 +29,12 @@ export function NotificationsModal({ onClose, items }: NotificationsModalProps) 
     }, []);
 
     return (
-        <ModalOverlay title="通知" onClose={onClose} status={`最多显示 ${HISTORY_LIMIT} 条`}>
-            {items.length === 0 ? (
+        <ModalOverlay title="通知" onClose={onClose} status={`最新在上 · 最多 ${HISTORY_LIMIT} 条`}>
+            {ordered.length === 0 ? (
                 <div className="wg-empty">暂无通知</div>
             ) : (
                 <div className="wg-notif-table">
-                    {items.map((n) => {
+                    {ordered.map((n) => {
                         const isCopied = copiedId === n.id;
                         return (
                             <div
@@ -44,7 +50,7 @@ export function NotificationsModal({ onClose, items }: NotificationsModalProps) 
                                 >
                                     {isCopied ? '已复制' : n.text}
                                 </button>
-                                <span className="wg-notif-row-time">{n.time}</span>
+                                <span className="wg-notif-row-time">{itemTimeLabel(n)}</span>
                             </div>
                         );
                     })}
@@ -52,6 +58,23 @@ export function NotificationsModal({ onClose, items }: NotificationsModalProps) 
             )}
         </ModalOverlay>
     );
+}
+
+/** Epoch millis derived from a notification id: server ids are UnixNano
+ *  (19 digits), local placeholder ids carry `local-<ms>`. */
+function itemMillis(n: NotificationHistoryItem): number | null {
+    if (/^\d{16,}$/.test(n.id)) return Number(n.id.slice(0, 13));
+    const local = /^local-(\d+)$/.exec(n.id);
+    return local ? Number(local[1]) : null;
+}
+
+/** `MM-DD HH:MM:SS`; the stored `time` is clock-only, the date comes from id. */
+function itemTimeLabel(n: NotificationHistoryItem): string {
+    const ms = itemMillis(n);
+    if (ms === null) return n.time;
+    const d = new Date(ms);
+    const pad = (v: number) => v.toString().padStart(2, '0');
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 async function copyToClipboard(text: string): Promise<boolean> {

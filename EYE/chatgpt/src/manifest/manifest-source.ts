@@ -6,25 +6,28 @@
 // base + overrides produces the static installer manifest.json; no TypeScript
 // runs at install time.
 //
-// Install target: the ChatGPT desktop local-plugin root the old plugin used
-// (~/.agents/plugins — the local plugin marketplace + per-plugin dirs), with
-// ~/.codex as the fallback candidate. The payload (a whole codex-plugin
-// folder) lands at $HOME/plugins/openboss-eye/, which is the source path the
-// current Codex local-marketplace resolver reports for `./plugins/openboss-eye`.
-// The marketplace descriptor remains under ~/.agents/plugins. restart
-// is deliberately omitted: Center's RestartDeclared only knows opencode and
-// openclaw routines, so naming anything else would make the install fail.
+// Install target: the ChatGPT desktop local-plugin root (~/.agents/plugins).
+// The payload (a whole codex-plugin folder) lands at $HOME/plugins/openboss-eye/,
+// which is the source path the current Codex local-marketplace resolver reports
+// for `./plugins/openboss-eye`; the marketplace descriptor lives at
+// ~/.agents/plugins/marketplace.json (the marketplace root is $HOME). Codex
+// only auto-discovers the descriptor there — a descriptor written to
+// ~/.codex/marketplace.json is ignored and `plugin add openboss-eye@openboss-local`
+// fails with "plugin not found in marketplace". restart is deliberately
+// omitted: Center's RestartDeclared only knows opencode and openclaw routines,
+// so naming anything else would make the install fail.
 
 import type { ManifestSource } from "./manifest-schema.js";
 import { EYE_VERSION } from "../version.js";
 
-/** ChatGPT local-plugin roots, in install priority order (mirrors the
- *  _legacy/chatgpt install: <home>/plugins/<plugin>/ + <home>/marketplace.json
- *  live under ~/.agents/plugins; ~/.codex is Codex's own plugin home). */
-const CODEX_HOME_CANDIDATES = [
-  "$HOME/.agents/plugins",
-  "$HOME/.codex",
-] as const;
+/** ChatGPT local-plugin root (mirrors the _legacy/chatgpt install:
+ *  <home>/marketplace.json lives under ~/.agents/plugins, and the plugin
+ *  payload lands at $HOME/plugins/<plugin>). The installer resolves `<home>`
+ *  to the first EXISTING candidate (or the first candidate when none exist),
+ *  so a ~/.codex fallback would divert the descriptor whenever
+ *  ~/.agents/plugins is missing; keep this single candidate — the copy op
+ *  creates the directory. */
+const CODEX_HOME_CANDIDATES = ["$HOME/.agents/plugins"] as const;
 
 /** Installed plugin directory name (kept from the old openboss-eye so EYE
  *  replaces the previous install 1:1). */

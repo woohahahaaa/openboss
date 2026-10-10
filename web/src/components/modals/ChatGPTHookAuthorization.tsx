@@ -73,7 +73,7 @@ function HookBlock({ local, onAuthorized }: ChatGPTHookAuthorizationProps) {
     const authorize = async () => {
         if (!inspection) return;
         setBusy(true);
-        const result = await authorizeChatGPTHooks('', inspection.hooks.map((hook) => hook.key));
+        const result = await authorizeChatGPTHooks('', (inspection.hooks ?? []).map((hook) => hook.key));
         setBusy(false);
         setMessage(result.message);
         if (result.ok && result.inspection) {
@@ -91,10 +91,12 @@ function HookBlock({ local, onAuthorized }: ChatGPTHookAuthorizationProps) {
         );
     }
 
+    const hooks = inspection?.hooks ?? [];
+    const unloadedEvents = inspection?.unloadedEvents ?? [];
     const counts = inspection
         ? {
-              total: inspection.hooks.length,
-              ok: inspection.hooks.filter((h) => h.trustStatus === 'trusted' || h.trustStatus === 'managed').length,
+              total: hooks.length,
+              ok: hooks.filter((h) => h.trustStatus === 'trusted' || h.trustStatus === 'managed').length,
           }
         : null;
 
@@ -127,7 +129,7 @@ function HookBlock({ local, onAuthorized }: ChatGPTHookAuthorizationProps) {
                 <div className="wg-chatgpt-hooks-actions-buttons">
                     <button type="button" className="wg-btn secondary" disabled={busy} onClick={() => void inspect()}><RefreshCwIcon className="size-3.5" />重新检查</button>
                     {!inspection?.allTrusted && inspection && (
-                        <button type="button" className="wg-btn primary" disabled={busy || inspection.hooks.length === 0} onClick={() => void authorize()}><CheckIcon className="size-3.5" />我已审核，同意执行并授权</button>
+                        <button type="button" className="wg-btn primary" disabled={busy || hooks.length === 0} onClick={() => void authorize()}><CheckIcon className="size-3.5" />我已审核，同意执行并授权</button>
                     )}
                 </div>
             </div>
@@ -137,7 +139,7 @@ function HookBlock({ local, onAuthorized }: ChatGPTHookAuthorizationProps) {
                     <div className="wg-chatgpt-hooks-path">配置将写入：<code>{inspection.configPath}</code></div>
                     <table className="wg-ig-table wg-chatgpt-hooks-table">
                         <thead><tr><th>事件</th><th>实际命令</th><th>状态</th></tr></thead>
-                        <tbody>{(inspection.hooks ?? []).map((hook) => (
+                        <tbody>{hooks.map((hook) => (
                             <tr key={hook.key}>
                                 <td>{hook.eventName}</td>
                                 <td className="wg-ig-path"><code>{hook.command}</code></td>
@@ -145,7 +147,7 @@ function HookBlock({ local, onAuthorized }: ChatGPTHookAuthorizationProps) {
                             </tr>
                         ))}</tbody>
                     </table>
-                    {inspection.unloadedEvents.length > 0 && <p className="wg-chatgpt-hooks-warning">当前 Codex 未加载：{inspection.unloadedEvents.join('、')}。这些事件不会被授信。</p>}
+                    {unloadedEvents.length > 0 && <p className="wg-chatgpt-hooks-warning">当前 Codex 未加载：{unloadedEvents.join('、')}。这些事件不会被授信。</p>}
                     {(inspection.warnings ?? []).map((warning) => <p className="wg-chatgpt-hooks-warning" key={warning}>{warning}</p>)}
                     {(inspection.errors ?? []).map((error) => <p className="wg-chatgpt-hooks-warning" key={error}>{error}</p>)}
                 </div>

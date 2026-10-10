@@ -3,8 +3,7 @@
   "version": "0.2.18",
   "pluginDir": "plugin",
   "homeCandidates": [
-    "$HOME/.agents/plugins",
-    "$HOME/.codex"
+    "$HOME/.agents/plugins"
   ],
   "operations": [
     {

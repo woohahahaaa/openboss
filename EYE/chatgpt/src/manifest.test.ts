@@ -46,7 +46,7 @@ describe("composeManifest", () => {
     expect(composed.agent).toBe("chatgpt");
     expect(composed.version).toBe(EYE_VERSION);
     expect(composed.pluginDir).toBe("plugin");
-    expect(composed.homeCandidates).toEqual(["$HOME/.agents/plugins", "$HOME/.codex"]);
+    expect(composed.homeCandidates).toEqual(["$HOME/.agents/plugins"]);
     expect(composed.operations).toHaveLength(4);
     expect(composed.operations[0]).toEqual({
       op: "copyDir",
