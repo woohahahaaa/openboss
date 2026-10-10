@@ -110,7 +110,7 @@ function HookBlock({ local, onAuthorized }: ChatGPTHookAuthorizationProps) {
             {inspection?.allTrusted && (
                 <div className="wg-chatgpt-hooks-note"><AlertTriangleIcon className="size-4 wg-chatgpt-hooks-note-mark" />授权完成后，请完整退出并重新打开 ChatGPT（Command+Q）。</div>
             )}
-            <div className="wg-ig-actions-row wg-chatgpt-hooks-actions">
+            <div className="wg-chatgpt-hooks-actions">
                 <button
                     type="button"
                     className={`wg-chatgpt-hooks-status ${expanded ? 'open' : ''}`}

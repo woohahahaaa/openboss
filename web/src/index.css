@@ -2369,13 +2369,15 @@
     color: var(--warning);
 }
 .wg-chatgpt-hooks-actions {
-    align-items: center;
-    gap: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
 }
 .wg-chatgpt-hooks-actions-buttons {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 8px;
-    margin-left: auto;
 }
 .wg-chatgpt-hooks p {
     margin: 0;

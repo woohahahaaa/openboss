@@ -15,6 +15,8 @@ export interface NotificationHistoryItem extends SystemNotification {
 
 interface NotificationsAPI {
     push: (n: Omit<SystemNotification, 'id'>) => void;
+    /** 关闭底部横幅（视为已读），保留历史记录。 */
+    dismiss: () => void;
     clear: () => void;
     active: SystemNotification | null;
     history: NotificationHistoryItem[];
@@ -163,7 +165,14 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         setHistory([]);
     }, []);
 
-    return <Ctx.Provider value={{ push, clear, active, history, hydrated }}>{children}</Ctx.Provider>;
+    // 只收起底部横幅，历史保留；再次轮询到同一 id 也不会重弹（已在 knownIds 中）。
+    const dismiss = useCallback((): void => {
+        if (dismissTimer.current !== null) window.clearTimeout(dismissTimer.current);
+        dismissTimer.current = null;
+        setActive(null);
+    }, []);
+
+    return <Ctx.Provider value={{ push, dismiss, clear, active, history, hydrated }}>{children}</Ctx.Provider>;
 }
 
 export function useNotifications(): NotificationsAPI {

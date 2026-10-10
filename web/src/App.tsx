@@ -84,7 +84,7 @@ function AppInner() {
     const liveSecs = useTickSecs();
     const nowSecs = freezeAtSecs ?? liveSecs;
     const { selection, select } = useSelection(state);
-    const { push, clear: clearNotification, active: systemNotification, history } = useNotifications();
+    const { push, dismiss: dismissNotification, clear: clearNotification, active: systemNotification, history } = useNotifications();
     // 版本检查结果的轮询：侧边栏"检测可更新"小标和设置页共用后端状态。
     const { status: updateStatus } = useUpdateStatus(120_000);
     const [modal, setModal] = useState<ModalKind>(null);
@@ -348,7 +348,10 @@ const handleSelectAgent = (info: AgentInfo) => {
             helpbar={
                 <HelpBar
                     notification={systemNotification}
-                    onOpenNotifications={() => setModal('notifications')}
+                    onOpenNotifications={() => {
+                        dismissNotification();
+                        setModal('notifications');
+                    }}
                 />
             }
         >
