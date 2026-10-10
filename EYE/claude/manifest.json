@@ -1,0 +1,54 @@
+{
+  "agent": "claude",
+  "version": "0.2.0",
+  "pluginDir": "plugin",
+  "operations": [
+    {
+      "op": "copyDir",
+      "src": ".",
+      "dst": "$HOME/.claude/openboss-marketplace/openboss-eye"
+    },
+    {
+      "op": "toolGuide",
+      "dst": "$HOME/.claude/openboss-marketplace/openboss-eye/scripts/tool-guide.md"
+    },
+    {
+      "op": "copy",
+      "src": "marketplace.json",
+      "dst": "$HOME/.claude/openboss-marketplace/.claude-plugin/marketplace.json"
+    },
+    {
+      "op": "jsonSet",
+      "path": "$HOME/.claude/settings.json",
+      "key": "extraKnownMarketplaces.openboss-local",
+      "value": {
+        "source": {
+          "source": "directory",
+          "path": "$HOME/.claude/openboss-marketplace"
+        }
+      }
+    },
+    {
+      "op": "jsonSet",
+      "path": "$HOME/.claude/settings.json",
+      "key": "enabledPlugins.openboss-eye@openboss-local",
+      "value": true
+    },
+    {
+      "op": "fetchAgentMd",
+      "dst": "$HOME/.claude/CLAUDE.md",
+      "startMarker": "<!-- [openboss]:start",
+      "endMarker": "<!-- [openboss]:end"
+    }
+  ],
+  "detect": {
+    "installedFiles": [
+      "$HOME/.claude/openboss-marketplace/openboss-eye/scripts/openboss-EYE.js"
+    ],
+    "versionFiles": [
+      "$HOME/.claude/openboss-marketplace/openboss-eye/scripts/openboss-EYE.js"
+    ],
+    "versionRegex": "EYE_VERSION\\s*=\\s*\"([^\"]+)\"",
+    "expectedName": "openboss-eye"
+  }
+}

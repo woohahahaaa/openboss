@@ -7,6 +7,7 @@
 //	opencode  → `opencode --version` (PATH)
 //	chatgpt   → bundled ChatGPT.app codex binary or `codex` on PATH, `--version`
 //	openclaw  → `openclaw --version` (PATH)
+//	claude    → `claude --version` (~/.claude/local/claude, else PATH)
 //	workbuddy → /Applications/WorkBuddy.app Contents/Info.plist, falling back
 //	           to ~/.workbuddy/settings.json, then ~/.workbuddy presence
 //
@@ -74,6 +75,12 @@ func DefaultVersionProber() VersionProber {
 			return probeCommand(bin, []string{"--version"})
 		case "openclaw":
 			return probeCommand("openclaw", []string{"--version"})
+		case "claude":
+			bin := claudeBin()
+			if bin == "" {
+				return AgentVersion{}, nil // Claude Code not installed
+			}
+			return probeCommand(bin, []string{"--version"})
 		case "workbuddy":
 			return probeWorkBuddy()
 		default:
@@ -113,6 +120,25 @@ func codexBin() string {
 		return bundled
 	}
 	if bin, err := exec.LookPath("codex"); err == nil {
+		return bin
+	}
+	return ""
+}
+
+// claudeBin resolves the Claude Code CLI used to probe the claude agent:
+// $OPENBOSS_CLAUDE_BIN, the local-install wrapper ~/.claude/local/claude,
+// then `claude` on PATH. "" means Claude Code is not installed.
+func claudeBin() string {
+	if bin := strings.TrimSpace(os.Getenv("OPENBOSS_CLAUDE_BIN")); bin != "" {
+		return bin
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		local := filepath.Join(home, ".claude", "local", "claude")
+		if info, statErr := os.Stat(local); statErr == nil && !info.IsDir() {
+			return local
+		}
+	}
+	if bin, err := exec.LookPath("claude"); err == nil {
 		return bin
 	}
 	return ""

@@ -1,0 +1,19 @@
+<svg width="32" height="32" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+  <!-- Claude mark: the Anthropic starburst on a warm coral tile, drawn as 12
+       round-capped rays in the brand tones (#D97757 / #F5F4EF). -->
+  <rect width="32" height="32" rx="7.25" fill="#D97757"/>
+  <g stroke="#F5F4EF" stroke-width="2.4" stroke-linecap="round">
+    <line x1="21.5" y1="16" x2="27" y2="16"/>
+    <line x1="20.76" y1="18.75" x2="25.53" y2="21.5"/>
+    <line x1="18.75" y1="20.76" x2="21.5" y2="25.53"/>
+    <line x1="16" y1="21.5" x2="16" y2="27"/>
+    <line x1="13.25" y1="20.76" x2="10.5" y2="25.53"/>
+    <line x1="11.24" y1="18.75" x2="6.47" y2="21.5"/>
+    <line x1="10.5" y1="16" x2="5" y2="16"/>
+    <line x1="11.24" y1="13.25" x2="6.47" y2="10.5"/>
+    <line x1="13.25" y1="11.24" x2="10.5" y2="6.47"/>
+    <line x1="16" y1="10.5" x2="16" y2="5"/>
+    <line x1="18.75" y1="11.24" x2="21.5" y2="6.47"/>
+    <line x1="20.76" y1="13.25" x2="25.53" y2="10.5"/>
+  </g>
+</svg>

@@ -22,6 +22,7 @@ import (
 //	jsonSet    → remove the dotted key from the target JSON
 //	append     → strip the guarded block (by marker)
 //	blockReplace → strip the fingerprint block (blockRemove)
+//	fetchAgentMd → strip the fingerprint block (blockRemove)
 //	blockRemove → no-op
 //
 // Ops that mutate an existing file (modify/jsonSet/append/blockReplace) are
@@ -39,6 +40,11 @@ func reverseOps(ops []Operation) []Operation {
 		case "append":
 			rev = append(rev, Operation{Op: "appendRemove", Path: op.Path, Marker: op.Marker, Content: op.Content})
 		case "blockReplace":
+			rev = append(rev, Operation{Op: "blockRemove", Dst: op.Dst, Path: op.Path, StartMarker: op.StartMarker, EndMarker: op.EndMarker})
+		case "fetchAgentMd":
+			// fetchAgentMd writes the same fingerprint block as blockReplace
+			// (body sourced live from Center); undoing it is the same
+			// blockRemove.
 			rev = append(rev, Operation{Op: "blockRemove", Dst: op.Dst, Path: op.Path, StartMarker: op.StartMarker, EndMarker: op.EndMarker})
 		default:
 			// remove / blockRemove / jsonSetDelete (install-time cleanup) /
@@ -150,7 +156,13 @@ func buildUninstallPlanFromManifest(m *Manifest, manifestDir string, in DetectIn
 			oe.PathAbs = path
 			oe.Marker = op.Marker
 		case "blockRemove":
-			path, err := expand(op.Path)
+			// blockRemove targets Dst on derived plans (fetchAgentMd /
+			// blockReplace reversal) and Path on legacy ones.
+			target := op.Dst
+			if target == "" {
+				target = op.Path
+			}
+			path, err := expand(target)
 			if err != nil {
 				return nil, err
 			}

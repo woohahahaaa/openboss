@@ -1,0 +1,15 @@
+{
+  "name": "openboss-local",
+  "owner": {
+    "name": "WOGO"
+  },
+  "description": "OpenBoss EYE plugins installed by OpenBoss Center (local, no network).",
+  "plugins": [
+    {
+      "name": "openboss-eye",
+      "source": "./openboss-eye",
+      "description": "Connects Claude Code sessions to the OpenBoss Center: hook events keep the activity sheet fresh, the boss MCP tool controls the quiet threshold, and silent-session reminders are delivered as macOS notifications.",
+      "category": "Developer Tools"
+    }
+  ]
+}

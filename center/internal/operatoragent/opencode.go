@@ -78,6 +78,8 @@ func New(name string, runner installer.Runner, logger *log.Logger) Operator {
 		return &unsupportedOperator{base: b, agent: "workbuddy"}
 	case "chatgpt":
 		return &unsupportedOperator{base: b, agent: "chatgpt"}
+	case "claude":
+		return &unsupportedOperator{base: b, agent: "claude"}
 	}
 	return nil
 }

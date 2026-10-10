@@ -307,7 +307,7 @@ export function DebugConsolePage() {
     // empty bucket (Center-internal rows have no agent field). The list is
     // fixed — users want to pick "opencode" before any opencode event has
     // arrived, so we do not wait for the buffer to surface it.
-    const SUPPORTED_AGENTS: readonly string[] = ['workbuddy', 'opencode', 'opencode-v1', 'opencode-v2', 'openclaw', 'chatgpt'];
+    const SUPPORTED_AGENTS: readonly string[] = ['workbuddy', 'opencode', 'opencode-v1', 'opencode-v2', 'openclaw', 'chatgpt', 'claude'];
     const agentOptions = useMemo(() => {
         const seen = new Set<string>(stream.events.map((e) => e.agent || ''));
         // Always include the canonical agents, then surface any unknown

@@ -31,7 +31,7 @@ const (
 // the default used when an eye registers without declaring its own mode.
 func GroupingModeForAgent(agent string) GroupingMode {
 	switch agent {
-	case "chatgpt", "workbuddy", "openclaw", "opencode":
+	case "chatgpt", "workbuddy", "openclaw", "opencode", "claude":
 		return GroupingModeByHost
 	default:
 		return GroupingModeByProcess

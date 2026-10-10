@@ -8,6 +8,7 @@ func TestTypeForAgentClassifiesByHost(t *testing.T) {
 		"openclaw":  TypePaired,
 		"workbuddy": TypePaired,
 		"chatgpt":   TypeHookAttributed,
+		"claude":    TypeHookAttributed,
 		"unknown":   TypePaired,
 	}
 	for agent, want := range cases {
@@ -26,7 +27,7 @@ func TestSupportsPairingWhitelist(t *testing.T) {
 			t.Errorf("SupportsPairing(%q) = false, want true", agent)
 		}
 	}
-	for _, agent := range []string{"workbuddy", "chatgpt", "unknown"} {
+	for _, agent := range []string{"workbuddy", "chatgpt", "claude", "unknown"} {
 		if SupportsPairing(agent) {
 			t.Errorf("SupportsPairing(%q) = true, want false", agent)
 		}

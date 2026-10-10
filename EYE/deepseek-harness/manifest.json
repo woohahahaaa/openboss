@@ -1,0 +1,41 @@
+{
+  "agent": "deepseek-harness",
+  "version": "0.2.0",
+  "pluginDir": "plugin",
+  "homeCandidates": [
+    "$HOME/.dsh"
+  ],
+  "operations": [
+    {
+      "op": "copyDir",
+      "src": ".",
+      "dst": "<home>/eye/dsh-openboss-eye/"
+    },
+    {
+      "op": "toolGuide",
+      "dst": "<home>/eye/dsh-openboss-eye/tool-guide.md"
+    },
+    {
+      "op": "append",
+      "path": "$HOME/.dsh/cordis.patch.yml",
+      "marker": "# [openboss]:start",
+      "content": "# [openboss]:start\n- insert:\n    - id: openboss-eye\n      name: '<home>/eye/dsh-openboss-eye/index.js'\n# [openboss]:end"
+    },
+    {
+      "op": "fetchAgentMd",
+      "dst": "$HOME/.dsh/AGENTS.md",
+      "startMarker": "<!-- [openboss]:start",
+      "endMarker": "<!-- [openboss]:end"
+    }
+  ],
+  "detect": {
+    "installedFiles": [
+      "$HOME/.dsh/eye/dsh-openboss-eye/index.js"
+    ],
+    "versionFiles": [
+      "$HOME/.dsh/eye/dsh-openboss-eye/index.js"
+    ],
+    "versionRegex": "EYE_VERSION\\s*=\\s*\"([^\"]+)\"",
+    "expectedName": "dsh-openboss-eye"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "@openboss/eye-claude",
+  "version": "0.1.0",
+  "description": "Claude Code EYE plugin for the OpenBoss center watchdog. Claude Code runs plugin JavaScript as external processes: a long-lived MCP server and short-lived hook processes (EYE/_Design Doc/Architecture.md §8). This package ships the MCP daemon entry (openboss-EYE.ts), the hook forwarder, a Claude skill, a boss command, and the claude-plugin payload.",
+  "type": "module",
+  "main": "plugin/scripts/openboss-EYE.js",
+  "scripts": {
+    "check": "bun run ../_source/plugincheck.ts . src",
+    "sync": "bun run scripts/sync-source.ts",
+    "build": "bun run ../_source/plugincheck.ts . src && bun run scripts/sync-source.ts && bun run scripts/emit-plugin-files.ts && bun build src/openboss-EYE.ts --outfile plugin/scripts/openboss-EYE.js --target node --format esm --banner \"#!/usr/bin/env node\" && bun run scripts/build-manifest.ts && bun run ../_source/plugincheck.ts . src --strict-missing-manifest",
+    "typecheck": "bun run ../_source/plugincheck.ts . src && bun run scripts/sync-source.ts && tsc --noEmit",
+    "test": "bun run ../_source/plugincheck.ts . src && bun run scripts/sync-source.ts && bun test",
+    "manifest": "bun run ../_source/plugincheck.ts . src && bun run scripts/sync-source.ts && bun run scripts/build-manifest.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "@types/node": "^22.0.0"
+  }
+}

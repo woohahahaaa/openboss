@@ -39,6 +39,7 @@ func TestCapabilitiesMatrix(t *testing.T) {
 		{"openclaw", []Capability{CapRestart}},
 		{"workbuddy", nil},
 		{"chatgpt", nil},
+		{"claude", nil},
 	}
 	for _, c := range cases {
 		op := New(c.agent, installer.DefaultRunner(), nil)

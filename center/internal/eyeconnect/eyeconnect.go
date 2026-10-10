@@ -69,12 +69,12 @@ func SupportsPairing(agent string) bool {
 }
 
 // TypeForAgent returns the connection type for an agent. Unknown/new agents
-// default to the historical paired route. chatgpt (an HTTP-hook-only host)
-// gets the hook-attributed route because its eyes never observe sessions over
-// WebSocket, so a pairing can never form to route through.
+// default to the historical paired route. chatgpt and claude (HTTP-hook-only
+// hosts) get the hook-attributed route because their eyes never observe
+// sessions over WebSocket, so a pairing can never form to route through.
 func TypeForAgent(agent string) Type {
 	switch agent {
-	case "chatgpt":
+	case "chatgpt", "claude":
 		return TypeHookAttributed
 	default:
 		return TypePaired

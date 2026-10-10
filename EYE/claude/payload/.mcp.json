@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "openboss-eye": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/openboss-EYE.js", "--mcp"]
+    }
+  }
+}
