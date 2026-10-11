@@ -138,6 +138,15 @@ export class MockAdapter implements OpenCodeAdapter {
   readonly abortCalls: string[] = [];
   failEverything = false;
 
+  /** Project facts are inert in the mock unless a test opts in. */
+  projectDisplayName(): string {
+    return "";
+  }
+
+  async isSessionOwned(): Promise<boolean> {
+    return false;
+  }
+
   async listSessions(): Promise<OCSession[]> {
     this.maybeFail();
     return [...this.sessions];

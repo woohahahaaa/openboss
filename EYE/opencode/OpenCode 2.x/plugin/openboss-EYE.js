@@ -317,7 +317,7 @@ function modelFromEvent(event) {
   return;
 }
 function makeEventHook(deps) {
-  const { send, suppressor, directory, getSession, reminderTracker } = deps;
+  const { send, suppressor, directory, getSession, reminderTracker, ownsSession, projectName } = deps;
   const withDir = (payload) => ({
     ...payload,
     directory
@@ -378,6 +378,26 @@ function makeEventHook(deps) {
     if (model !== "")
       p.model = model;
     return p;
+  };
+  const projectOwnedCache = new Map;
+  const attachProject = async (p) => {
+    if (projectName === undefined || projectName === "" || ownsSession === undefined)
+      return;
+    const cached = projectOwnedCache.get(p.sessionID);
+    if (cached !== undefined) {
+      if (cached)
+        p.projectName = projectName;
+      return;
+    }
+    let owned = false;
+    try {
+      owned = await ownsSession(p.sessionID);
+    } catch {
+      owned = false;
+    }
+    projectOwnedCache.set(p.sessionID, owned);
+    if (owned)
+      p.projectName = projectName;
   };
   return async ({ event }) => {
     try {
@@ -459,6 +479,7 @@ function makeEventHook(deps) {
         const active = payload;
         await attachName(active);
         await attachModel(active, modelFromEvent(rawEvent));
+        await attachProject(active);
       }
       const env = toEnvelope(action, payload, cachedName(payload.sessionID));
       const sent = send(env);
@@ -810,7 +831,12 @@ function v2SessionID(event) {
 function toEnvelope(action, payload, sessionName) {
   const sessionID = action.payload.sessionID;
   const name = sessionName !== "" ? sessionName : undefined;
-  const common = { sessionID, sessionName: name };
+  const project = payload.projectName;
+  const common = {
+    sessionID,
+    sessionName: name,
+    ...project !== undefined && project !== "" ? { projectName: project } : {}
+  };
   switch (action.kind) {
     case "active": {
       const p = payload;
@@ -1086,10 +1112,31 @@ class CtxOpenCodeAdapter {
   projectName;
   sessions = new Map;
   busy = new Set;
+  sessionProject = new Map;
   constructor(ctx, directory) {
     this.ctx = ctx;
     this.directory = directory;
     this.projectName = projectNameOf(ctx.location);
+  }
+  projectDisplayName() {
+    return this.projectName;
+  }
+  ownProjectID() {
+    const id = this.ctx.location?.project?.id;
+    return typeof id === "string" ? id : "";
+  }
+  async isSessionOwned(id) {
+    const own = this.ownProjectID();
+    if (own === "" || id === "")
+      return false;
+    try {
+      const res = unwrapData(await this.ctx.session?.get?.({ sessionID: id }));
+      const projectID = asRecord2(res) !== undefined ? stringOf(asRecord2(res)?.projectID) : undefined;
+      if (projectID !== undefined)
+        return projectID === own;
+    } catch {}
+    const cached = this.sessionProject.get(id);
+    return cached !== undefined && cached === own;
   }
   noteEvent(raw) {
     const rec = asRecord2(raw);
@@ -1108,9 +1155,14 @@ class CtxOpenCodeAdapter {
         return;
       case "session.created":
       case "session.updated": {
-        const mapped = withProject(toOCSession(info ?? props), this.directory, this.projectName);
-        if (mapped.id !== "")
+        const data = info ?? props;
+        const mapped = withProject(toOCSession(data), this.directory, this.projectName);
+        if (mapped.id !== "") {
           this.sessions.set(mapped.id, mapped);
+          const projectID = stringOf(asRecord2(data)?.projectID);
+          if (projectID !== undefined)
+            this.sessionProject.set(mapped.id, projectID);
+        }
         return;
       }
       case "session.idle":
@@ -2876,7 +2928,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.30";
+var EYE_VERSION = "0.2.31";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
@@ -2996,7 +3048,9 @@ var openboss_EYE_default = {
       suppressor,
       directory: location.directory ?? "",
       getSession: (id) => oc.getSession(id),
-      reminderTracker
+      reminderTracker,
+      ownsSession: (id) => oc.isSessionOwned(id),
+      projectName: oc.projectDisplayName()
     });
     await ctx.tool?.transform((editor) => {
       editor.add({

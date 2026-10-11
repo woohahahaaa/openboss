@@ -53,6 +53,15 @@ export interface EventHookDeps {
    *  attached (Center falls back to its session polling). */
   getSession?: (id: string) => Promise<OCSession | undefined>;
   reminderTracker?: ReminderTracker;
+  /** Whether this plugin instance owns the given session (the session's own
+   *  host project matches this instance's). The host broadcasts every
+   *  session's events to every plugin instance, so the project facts are only
+   *  attached for sessions this instance owns. Absent → never attached. */
+  ownsSession?: (sessionID: string) => Promise<boolean>;
+  /** This instance's human-readable project name, attached to owned
+   *  sessions' active frames so Center can fill the Session Sheet's
+   *  projectName without waiting for a session poll. */
+  projectName?: string;
 }
 
 /** The send surface the event hook needs: one unified EYE→Center envelope
@@ -307,7 +316,7 @@ function modelFromEvent(event: RawEvent): string | undefined {
 }
 
 export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) => Promise<void> {
-  const { send, suppressor, directory, getSession, reminderTracker } = deps;
+  const { send, suppressor, directory, getSession, reminderTracker, ownsSession, projectName } = deps;
   const withDir = <P extends { sessionID: string }>(payload: P): P => ({
     ...payload,
     directory,
@@ -402,6 +411,31 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
     sessionModelCache.set(p.sessionID, model);
     if (model !== "") p.model = model;
     return p;
+  };
+
+  // Per-session ownership cache (true = this instance owns the session and may
+  // stamp its project name). Resolved once per session via the host lookup, so
+  // the hot path stays O(1) after the first event.
+  const projectOwnedCache = new Map<string, boolean>();
+  /** Attach this instance's project name to an active payload, but only for
+   *  sessions this instance owns: the host broadcasts every session's events
+   *  to every plugin instance, and a foreign instance's project name would
+   *  mislabel the session. */
+  const attachProject = async (p: ActivePayload): Promise<void> => {
+    if (projectName === undefined || projectName === "" || ownsSession === undefined) return;
+    const cached = projectOwnedCache.get(p.sessionID);
+    if (cached !== undefined) {
+      if (cached) p.projectName = projectName;
+      return;
+    }
+    let owned = false;
+    try {
+      owned = await ownsSession(p.sessionID);
+    } catch {
+      owned = false;
+    }
+    projectOwnedCache.set(p.sessionID, owned);
+    if (owned) p.projectName = projectName;
   };
 
   return async ({ event }) => {
@@ -523,6 +557,7 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
         const active = payload as ActivePayload;
         await attachName(active);
         await attachModel(active, modelFromEvent(rawEvent));
+        await attachProject(active);
       }
       const env = toEnvelope(action, payload, cachedName(payload.sessionID));
       const sent = send(env);
@@ -988,7 +1023,12 @@ function toEnvelope(
 ): UnifiedEnvelopeInput {
   const sessionID = action.payload.sessionID;
   const name = sessionName !== "" ? sessionName : undefined;
-  const common = { sessionID, sessionName: name };
+  const project = (payload as ActivePayload).projectName;
+  const common = {
+    sessionID,
+    sessionName: name,
+    ...(project !== undefined && project !== "" ? { projectName: project } : {}),
+  };
   switch (action.kind) {
     case "active": {
       const p = payload as ActivePayload;

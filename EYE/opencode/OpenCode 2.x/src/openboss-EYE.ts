@@ -179,6 +179,8 @@ export default {
     directory: location.directory ?? "",
     getSession: (id) => oc.getSession(id),
     reminderTracker,
+    ownsSession: (id) => oc.isSessionOwned(id),
+    projectName: oc.projectDisplayName(),
   });
 
   // Tool (V2): a tool transform replaces the V1 returned tool map. `args` is

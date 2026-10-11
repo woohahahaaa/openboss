@@ -588,3 +588,39 @@ test("a root session carries updatedAt but no parentSessionID", async () => {
   expect(actives[0]?.event.detail.parentSessionID).toBeUndefined();
   expect(actives[0]?.event.detail.updatedAt).toBe(7);
 });
+
+// --- projectName stamping (owner-only) -------------------------------------
+// The host broadcasts every session's events to every plugin instance, so the
+// project name may only be attached for sessions this instance owns.
+function projectHarness(owned: boolean) {
+  const sent: UnifiedEnvelopeInput[] = [];
+  const hook = makeEventHook({
+    send: (env) => {
+      sent.push(env);
+      return true;
+    },
+    suppressor: makeStopSuppressor(),
+    directory: "/ws",
+    getSession: (async () => ({ title: "T" })) as never,
+    reminderTracker: undefined,
+    ownsSession: async () => owned,
+    projectName: "wogo",
+  });
+  return { sent, fire: (e: unknown) => hook({ event: e }) };
+}
+
+test("an owned session's activity carries the eye's projectName", async () => {
+  const { sent, fire } = projectHarness(true);
+  await fire(v2Event("session.step.started", { sessionID: "S1", assistantMessageID: "m1" }));
+  const actives = ofEvent(sent, EVENT.AgentTextOutput);
+  expect(actives.length).toBe(1);
+  expect(actives[0]?.projectName).toBe("wogo");
+});
+
+test("a foreign session's activity carries no projectName", async () => {
+  const { sent, fire } = projectHarness(false);
+  await fire(v2Event("session.step.started", { sessionID: "S1", assistantMessageID: "m1" }));
+  const actives = ofEvent(sent, EVENT.AgentTextOutput);
+  expect(actives.length).toBe(1);
+  expect(actives[0]?.projectName).toBeUndefined();
+});

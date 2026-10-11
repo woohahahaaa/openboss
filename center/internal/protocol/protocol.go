@@ -162,6 +162,11 @@ type EventEnvelope struct {
 	AgentType   string `json:"agentType"`
 	SessionID   string `json:"sessionID,omitempty"`
 	SessionName string `json:"sessionName,omitempty"`
+	// ProjectName is the session's human-readable project/workspace name,
+	// attached by the owning eye for its own sessions (see
+	// ActivePayload.ProjectName). Empty when the reporting eye does not own
+	// the session or the host has no project concept.
+	ProjectName string `json:"projectName,omitempty"`
 	Event       Event  `json:"event"`
 }
 
@@ -596,6 +601,11 @@ type ActivePayload struct {
 	// Model is the session's current model (providerID/modelID) reported by
 	// the eye alongside activity.
 	Model string `json:"model,omitempty"`
+	// ProjectName is the session's human-readable project/workspace name,
+	// carried on the envelope by the owning eye (its own sessions only). The
+	// sheet stores it as Node.ProjectName so the Session Sheet can group by
+	// project without waiting for a successful session poll.
+	ProjectName string `json:"projectName,omitempty"`
 }
 
 // AbortEventPayload is reported when a session run is forcibly interrupted.

@@ -37,6 +37,12 @@ export interface OpenCodeAdapter {
       model?: { providerID: string; modelID: string };
     },
   ): Promise<boolean>;
+  /** Human-readable name of this instance's project/workspace ("" when the
+   *  host has no project concept). Stamped on this eye's own session events. */
+  projectDisplayName(): string;
+  /** Whether this instance owns the session (its own project matches this
+   *  instance's). Only owners may report the session's project facts. */
+  isSessionOwned(id: string): Promise<boolean>;
 }
 
 /** Concrete adapter backed by the OpenCode SDK client. */
@@ -47,6 +53,18 @@ export class SdkOpenCodeAdapter implements OpenCodeAdapter {
   constructor(client: OpencodeClient, directory: string) {
     this.client = client;
     this.directory = directory;
+  }
+
+  /** Name derived from the pinned workspace directory (the legacy SDK client
+   *  exposes no project object). */
+  projectDisplayName(): string {
+    return basenameOf(this.directory);
+  }
+
+  /** The legacy SDK client carries no project identity, so this adapter never
+   *  claims session ownership: it never stamps a project name. */
+  async isSessionOwned(): Promise<boolean> {
+    return false;
   }
 
   private queryDir(): { directory?: string } {
@@ -272,8 +290,9 @@ function withProject(
 }
 
 /** The host's human-readable project name: opencode's own project name when it
- *  exposes one, else the basename of the project root / workspace directory. */
-function projectNameOf(loc: V2CtxLike["location"]): string {
+ *  exposes one, else the basename of the project root / workspace directory.
+ *  Exported so the event hook can stamp the same name on every event envelope. */
+export function projectNameOf(loc: V2CtxLike["location"]): string {
   const project = loc?.project;
   const named = project?.name;
   if (typeof named === "string" && named.trim() !== "") return named.trim();
@@ -439,11 +458,45 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
   private readonly projectName: string;
   private readonly sessions = new Map<string, OCSession>();
   private readonly busy = new Set<string>();
+  /** sessionID → the session's own host project id (from session events), used
+   *  to tell apart sessions this plugin instance owns from foreign-workspace
+   *  sessions the host broadcasts to every instance. */
+  private readonly sessionProject = new Map<string, string>();
 
   constructor(ctx: V2CtxLike, directory: string) {
     this.ctx = ctx;
     this.directory = directory;
     this.projectName = projectNameOf(ctx.location);
+  }
+
+  /** Human-readable name of this instance's project ("" for a host without a
+   *  project concept). Stamped on this eye's own session events. */
+  projectDisplayName(): string {
+    return this.projectName;
+  }
+
+  /** This instance's opencode project id ("" when the host exposes none). */
+  private ownProjectID(): string {
+    const id = this.ctx.location?.project?.id;
+    return typeof id === "string" ? id : "";
+  }
+
+  /** Whether this plugin instance owns the session: the session's own host
+   *  project id equals this instance's project. The host broadcasts every
+   *  session's events to every plugin instance, so only the owning instance
+   *  may report the session's project facts. Unknown → false. */
+  async isSessionOwned(id: string): Promise<boolean> {
+    const own = this.ownProjectID();
+    if (own === "" || id === "") return false;
+    try {
+      const res = unwrapData(await this.ctx.session?.get?.({ sessionID: id }));
+      const projectID = asRecord(res) !== undefined ? stringOf(asRecord(res)?.projectID) : undefined;
+      if (projectID !== undefined) return projectID === own;
+    } catch {
+      // fall through to the event-captured registry
+    }
+    const cached = this.sessionProject.get(id);
+    return cached !== undefined && cached === own;
   }
 
   /** Feed one raw event from `ctx.event.subscribe()` so the registry stays
@@ -465,8 +518,13 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
         return;
       case "session.created":
       case "session.updated": {
-        const mapped = withProject(toOCSession(info ?? props), this.directory, this.projectName);
-        if (mapped.id !== "") this.sessions.set(mapped.id, mapped);
+        const data = info ?? props;
+        const mapped = withProject(toOCSession(data), this.directory, this.projectName);
+        if (mapped.id !== "") {
+          this.sessions.set(mapped.id, mapped);
+          const projectID = stringOf(asRecord(data)?.projectID);
+          if (projectID !== undefined) this.sessionProject.set(mapped.id, projectID);
+        }
         return;
       }
       case "session.idle":

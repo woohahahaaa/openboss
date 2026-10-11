@@ -718,6 +718,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			// effect — materialize the sheet row and log the activity; it
 			// never decides state (that is the canvas's job).
 			observeActive(p, agent, sh, sessLog, dl, string(host), config.DefaultReminderLimit)
+			// The session's project name rides the owning eye's activity
+			// frames; stamp it on the sheet so the Session Sheet can group by
+			// project without waiting for a session poll.
+			if p.ProjectName != "" {
+				sh.UpdateProjectName(p.SessionID, p.ProjectName)
+			}
 			eventType := activeEventType(p)
 			if eventType == "" {
 				return
