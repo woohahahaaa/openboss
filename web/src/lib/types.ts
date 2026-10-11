@@ -43,6 +43,10 @@ export interface SheetNode {
     parentSessionID?: string;
     /** 主机最近更新该会话数据的时刻（unix s），层级冲突时新者为准。 */
     updatedAt?: number;
+    /** 会话所属项目/工作区的键（EYE 上报的 projectID 原值，分组用）。 */
+    projectID?: string;
+    /** 会话所属项目/工作区的可读名称（EYE 上报的 projectName，显示用）。 */
+    projectName?: string;
 }
 
 export interface ProcessSummary {

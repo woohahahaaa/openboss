@@ -160,3 +160,42 @@
 .wg-dbg-help:hover .wg-dbg-tip {
     display: block;
 }
+
+/* ---------------------------------------------------------------------------
+ * 项目分组 + 层级（/session-sheet 专用）
+ * 最左缩进列承载会话的显示层级；项目分组标题行整宽跨列，不可点、不排序。
+ * -------------------------------------------------------------------------*/
+
+/* 缩进列表头：占位、不可排序，hover 不进入可点态。 */
+.wg-dbg-th-indent {
+    width: 1px;
+    padding: 6px 0;
+    cursor: default;
+}
+.wg-dbg-th-indent:hover {
+    background: var(--muted);
+}
+
+.wg-dbg-indent {
+    padding: 3px 0;
+}
+.wg-dbg-indent-pad {
+    display: inline-block;
+}
+
+/* 项目标题行：撑满整行，用强调底色与数据行区分。 */
+.wg-dbg-group-cell {
+    padding: 4px 10px;
+    background: var(--accent);
+    border-bottom: 1px solid var(--border);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+.wg-dbg-group-count {
+    margin-left: 8px;
+    font-weight: 400;
+    color: var(--muted-foreground);
+}
+.wg-dbg-group-name {
+    color: var(--foreground);
+}
