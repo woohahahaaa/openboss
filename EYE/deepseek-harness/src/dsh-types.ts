@@ -82,6 +82,10 @@ export interface DshContext {
     list(): readonly DshSession[];
     get(id: string): DshSession | undefined;
   };
+  /** Optional service lookup (Cordis ctx.get). Returns undefined while the
+   *  named service is not mounted; the EYE uses it for the durable session
+   *  corpus (sessionQuery / sessionPersistence) without hard-injecting it. */
+  get?(name: string): unknown;
   readonly agents: {
     list(): readonly DshAgent[];
     get(id: string): DshAgent | undefined;

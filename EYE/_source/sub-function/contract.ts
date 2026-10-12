@@ -233,7 +233,7 @@ export function notImplementedSource(): ActionResult<never> {
  *  owns. Returns an undefined (ok) or a human-readable reason (reject). */
 export type ReturnValidator<V> = (value: V) => string | undefined;
 
-const SESSION_KEYS = ["id", "title", "parentID", "archived", "model", "updatedAt", "project"];
+const SESSION_KEYS = ["id", "title", "parentID", "archived", "model", "updatedAt", "project", "projectName"];
 const MESSAGE_KEYS = ["id", "role", "text", "model"];
 
 function isRecord(v: unknown): v is Record<string, unknown> {

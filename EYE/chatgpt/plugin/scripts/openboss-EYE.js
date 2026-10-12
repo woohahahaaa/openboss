@@ -1019,7 +1019,7 @@ function pairByHost() {
 }
 
 // src/sub-function/contract.ts
-var SESSION_KEYS = ["id", "title", "parentID", "archived", "model", "updatedAt", "project"];
+var SESSION_KEYS = ["id", "title", "parentID", "archived", "model", "updatedAt", "project", "projectName"];
 function isRecord(v) {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
@@ -2177,7 +2177,7 @@ function defaultTimers() {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.18";
+var EYE_VERSION = "0.2.20";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

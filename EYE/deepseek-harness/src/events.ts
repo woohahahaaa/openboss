@@ -41,6 +41,7 @@ import type { StopSuppressor } from "./stop-suppressor.js";
 import type { ReminderEchoTracker } from "./reminder-correlation.js";
 import type { TitleCache } from "./title-cache.js";
 import type { MessageArchive } from "./message-archive.js";
+import { projectNameOf } from "./project-name.js";
 
 /** Single-line text marker that also signals a stop (tool-free fallback). */
 const BOSS_STOP_MARKER = "boss_stop";
@@ -68,11 +69,16 @@ export function makeSessionEventTranslator(deps: DshEventDeps): SessionEventTran
 
   const log = (message: string): void => debug?.(message);
 
-  /** Attach the session title to an envelope when the host knows one, so
-   *  Center refreshes the displayed name on every event. */
+  /** Attach the session's display title and project name to an envelope when
+   *  the host knows them, so Center refreshes the displayed name on every
+   *  event and can group sessions by project without waiting for a poll. */
   const withName = <P>(session: DshSession, env: UnifiedEnvelopeInput<P>): UnifiedEnvelopeInput<P> => {
     const name = titles.get(session);
-    return name === undefined || name === "" ? env : { ...env, sessionName: name };
+    const project = projectNameOf(session);
+    const next: UnifiedEnvelopeInput<P> = { ...env };
+    if (name !== undefined && name !== "") next.sessionName = name;
+    if (project !== "") next.projectName = project;
+    return next;
   };
 
   const directoryOf = (session: DshSession): string | undefined => {

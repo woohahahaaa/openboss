@@ -146,6 +146,24 @@ describe("dsh session event translator", () => {
     expect(h.sent[0].sessionName).toBe("Fix the parser");
   });
 
+  test("the session's project name rides along on activity envelopes", () => {
+    const h = harness();
+    h.translator.handleSessionEvent(
+      fakeSession("s1", { cwd: "/Users/x/work/wogo" }),
+      ev("assistant/message", { message: { content: [{ type: "text", text: "working" }] } }),
+    );
+    expect(h.sent[0].projectName).toBe("wogo");
+  });
+
+  test("a cwd-less session carries no project name", () => {
+    const h = harness();
+    h.translator.handleSessionEvent(
+      fakeSession("s1"),
+      ev("assistant/message", { message: { content: [{ type: "text", text: "working" }] } }),
+    );
+    expect(h.sent[0].projectName).toBeUndefined();
+  });
+
   test("message archive answers user/agent lookups", () => {
     const h = harness();
     const session = fakeSession("s1");

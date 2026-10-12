@@ -1,13 +1,25 @@
 // DeepSeek Harness host implementation of capability "get.session_info"
 // (design docs/Debug.md §3). Backed by the live dsh services:
-//   - list / single   → ctx.sessions (the live Session store)
+//   - list / single   → ctx.sessions (the live Session store), with a durable
+//                        fallback for sessions the harness currently keeps on
+//                        disk only
 //   - status          → ctx.agents status (running agents = busy map)
 // Titles come from the shared TitleCache (session/title events).
+//
+// Why the durable fallback exists: ctx.sessions.get() answers only for LIVE
+// sessions — dsh enters a session into the store while it is attached (the
+// client retains it as the main view) and removes it on release, while the
+// persisted log stays readable and still shows up in the harness sidebar. A
+// poll that treated "not live" as "not found" told Center the session was
+// gone, and Center marks a session deleted after a few consecutive not_found
+// answers. The session's existence is therefore answered from the logical
+// corpus (live + persisted) whenever a corpus service is mounted.
 
 import { getDshHostContext } from "../dsh-context.js";
 import { NO_PROJECT, type OCSession } from "../protocol.js";
-import type { DshSession } from "../dsh-types.js";
+import type { DshContext, DshSession, DshSessionHeader } from "../dsh-types.js";
 import type { TitleCache } from "../title-cache.js";
+import { projectNameOf, projectNameOfHeader } from "../project-name.js";
 import { capabilityError } from "./errors.js";
 import type {
   ActionResult,
@@ -38,7 +50,14 @@ export async function getSessionInfo(
     }
     if (input.sessionID !== undefined) {
       const session = ctx.sessions.get(input.sessionID);
-      return { status: "ok", value: { session: session === undefined ? undefined : toOCSession(session, titles) } };
+      if (session !== undefined) {
+        return { status: "ok", value: { session: toOCSession(session, titles) } };
+      }
+      const header = await persistedHeader(ctx, input.sessionID);
+      return {
+        status: "ok",
+        value: { session: header === undefined ? undefined : toPersistedOCSession(header) },
+      };
     }
     const sessions = ctx.sessions.list().map((session) => toOCSession(session, titles));
     return { status: "ok", value: { sessions } };
@@ -55,7 +74,7 @@ function toOCSession(session: DshSession, titles: TitleCache): OCSession {
   const parent = session.header.parentSession;
   const cwd = session.header.cwd;
   const hasCwd = cwd !== undefined && cwd.length > 0;
-  const name = hasCwd ? basename(cwd) : "";
+  const name = projectNameOf(session);
   return {
     id: session.id,
     ...(title !== undefined ? { title } : {}),
@@ -65,11 +84,71 @@ function toOCSession(session: DshSession, titles: TitleCache): OCSession {
   };
 }
 
-/** Last path segment of a path, tolerating both "/" and "\" separators. */
-function basename(p: string): string {
-  const trimmed = p.replace(/[\\/]+$/, "");
-  const i = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
-  return i >= 0 ? trimmed.slice(i + 1) : trimmed;
+/** Project a persisted-only session (its header, read without making the
+ *  session live). No title and no model: nothing may be invented for a
+ *  session this process is not running, and Center keeps the metadata it
+ *  already stored. */
+function toPersistedOCSession(header: DshSessionHeader): OCSession {
+  const cwd = header.cwd;
+  const hasCwd = cwd !== undefined && cwd.length > 0;
+  const name = projectNameOfHeader(header);
+  return {
+    id: header.id,
+    ...(header.parentSession !== undefined ? { parentID: header.parentSession } : {}),
+    project: hasCwd ? cwd : NO_PROJECT,
+    ...(name !== "" ? { projectName: name } : {}),
+  };
+}
+
+// --- durable corpus lookups --------------------------------------------------
+
+/** Minimal structural view of ctx.sessionPersistence (stat without a log read). */
+interface SessionPersistenceLike {
+  stat(id: string): Promise<{ header?: DshSessionHeader } | undefined>;
+}
+
+/** Minimal structural view of ctx.sessionQuery (live-preferred logical corpus). */
+interface SessionQueryLike {
+  listSessions(): Promise<readonly { header?: DshSessionHeader; id?: string }[]>;
+}
+
+/** The stored header of a session that is not live, or undefined when the
+ *  session does not exist (or no corpus service can answer). Preference order:
+ *  sessionPersistence.stat (one id, no listing) → sessionQuery.listSessions
+ *  (the documented logical corpus) → live-only verdict. */
+async function persistedHeader(ctx: DshContext, id: string): Promise<DshSessionHeader | undefined> {
+  const persistence = service<SessionPersistenceLike>(ctx, "sessionPersistence");
+  if (persistence !== undefined && typeof persistence.stat === "function") {
+    try {
+      const snapshot = await persistence.stat(id);
+      const header = snapshot?.header;
+      if (header !== undefined && header.id === id) return header;
+    } catch {
+      // Typed not-found (or an unreadable backend): fall through to the query
+      // service; a missing corpus service keeps the live-only verdict.
+    }
+  }
+  const query = service<SessionQueryLike>(ctx, "sessionQuery");
+  if (query !== undefined && typeof query.listSessions === "function") {
+    const records = await query.listSessions();
+    for (const record of records) {
+      const header = record?.header;
+      if (header !== undefined && header.id === id) return header;
+    }
+  }
+  return undefined;
+}
+
+/** Optional service lookup that never throws when the ctx surface or the
+ *  service is missing. */
+function service<T>(ctx: DshContext, name: string): T | undefined {
+  let found: unknown;
+  try {
+    found = ctx.get?.(name);
+  } catch {
+    return undefined;
+  }
+  return found !== null && typeof found === "object" ? (found as T) : undefined;
 }
 
 function errorMessage(err: unknown): string {

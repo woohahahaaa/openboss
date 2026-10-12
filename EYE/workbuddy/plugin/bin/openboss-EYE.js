@@ -1727,7 +1727,7 @@ async function readTranscriptMTimeMs(sessionID) {
 }
 
 // src/sub-function/contract.ts
-var SESSION_KEYS = ["id", "title", "parentID", "archived", "model", "updatedAt", "project"];
+var SESSION_KEYS = ["id", "title", "parentID", "archived", "model", "updatedAt", "project", "projectName"];
 function isRecord(v) {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
@@ -3326,7 +3326,7 @@ function startMcpServer(opts) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.27";
+var EYE_VERSION = "0.2.29";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

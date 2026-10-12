@@ -207,7 +207,7 @@ function capabilityError(message) {
 }
 
 // src/sub-function/contract.ts
-var SESSION_KEYS = ["id", "title", "parentID", "archived", "model", "updatedAt", "project"];
+var SESSION_KEYS = ["id", "title", "parentID", "archived", "model", "updatedAt", "project", "projectName"];
 function isRecord(v) {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
@@ -303,6 +303,22 @@ function getDshHostContext() {
   return current;
 }
 
+// src/project-name.ts
+function basenameOf(p) {
+  const trimmed = p.replace(/[\\/]+$/, "");
+  const i = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return i >= 0 ? trimmed.slice(i + 1) : trimmed;
+}
+function projectNameOfHeader(header) {
+  const cwd = header.cwd;
+  if (cwd === undefined || cwd.length === 0)
+    return "";
+  return basenameOf(cwd);
+}
+function projectNameOf(session) {
+  return projectNameOfHeader(session.header);
+}
+
 // src/sub-function/get-session-info.ts
 var capability = {
   name: "get.session_info",
@@ -322,7 +338,14 @@ async function getSessionInfo(_ctx, input) {
     }
     if (input.sessionID !== undefined) {
       const session = ctx.sessions.get(input.sessionID);
-      return { status: "ok", value: { session: session === undefined ? undefined : toOCSession(session, titles) } };
+      if (session !== undefined) {
+        return { status: "ok", value: { session: toOCSession(session, titles) } };
+      }
+      const header = await persistedHeader(ctx, input.sessionID);
+      return {
+        status: "ok",
+        value: { session: header === undefined ? undefined : toPersistedOCSession(header) }
+      };
     }
     const sessions = ctx.sessions.list().map((session) => toOCSession(session, titles));
     return { status: "ok", value: { sessions } };
@@ -335,7 +358,7 @@ function toOCSession(session, titles) {
   const parent = session.header.parentSession;
   const cwd = session.header.cwd;
   const hasCwd = cwd !== undefined && cwd.length > 0;
-  const name = hasCwd ? basename(cwd) : "";
+  const name = projectNameOf(session);
   return {
     id: session.id,
     ...title !== undefined ? { title } : {},
@@ -344,10 +367,46 @@ function toOCSession(session, titles) {
     ...name !== "" ? { projectName: name } : {}
   };
 }
-function basename(p) {
-  const trimmed = p.replace(/[\\/]+$/, "");
-  const i = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
-  return i >= 0 ? trimmed.slice(i + 1) : trimmed;
+function toPersistedOCSession(header) {
+  const cwd = header.cwd;
+  const hasCwd = cwd !== undefined && cwd.length > 0;
+  const name = projectNameOfHeader(header);
+  return {
+    id: header.id,
+    ...header.parentSession !== undefined ? { parentID: header.parentSession } : {},
+    project: hasCwd ? cwd : NO_PROJECT,
+    ...name !== "" ? { projectName: name } : {}
+  };
+}
+async function persistedHeader(ctx, id) {
+  const persistence = service(ctx, "sessionPersistence");
+  if (persistence !== undefined && typeof persistence.stat === "function") {
+    try {
+      const snapshot = await persistence.stat(id);
+      const header = snapshot?.header;
+      if (header !== undefined && header.id === id)
+        return header;
+    } catch {}
+  }
+  const query = service(ctx, "sessionQuery");
+  if (query !== undefined && typeof query.listSessions === "function") {
+    const records = await query.listSessions();
+    for (const record of records) {
+      const header = record?.header;
+      if (header !== undefined && header.id === id)
+        return header;
+    }
+  }
+  return;
+}
+function service(ctx, name) {
+  let found;
+  try {
+    found = ctx.get?.(name);
+  } catch {
+    return;
+  }
+  return found !== null && typeof found === "object" ? found : undefined;
 }
 function errorMessage(err) {
   return err instanceof Error ? err.message : String(err);
@@ -1583,7 +1642,13 @@ function makeSessionEventTranslator(deps) {
   const log = (message) => debug?.(message);
   const withName = (session, env) => {
     const name = titles.get(session);
-    return name === undefined || name === "" ? env : { ...env, sessionName: name };
+    const project = projectNameOf(session);
+    const next = { ...env };
+    if (name !== undefined && name !== "")
+      next.sessionName = name;
+    if (project !== "")
+      next.projectName = project;
+    return next;
   };
   const directoryOf = (session) => {
     const cwd = session.header.cwd;
@@ -1935,7 +2000,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.1";
+var EYE_VERSION = "0.2.2";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
