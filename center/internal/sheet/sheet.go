@@ -34,11 +34,62 @@ const (
 	StateParentArchived = "parent_archived"
 )
 
-// isFinishedState reports whether a lifecycle state counts as finished garbage
-// for the session purge: everything that is no longer actively working.
-func isFinishedState(state string) bool {
-	switch state {
+// Lifecycle classes are the canvas-written, name-independent grouping of the
+// state labels above: the Go side compares classes, never state spellings, so
+// renaming a state on the canvas cannot silently change Center's behaviour.
+const (
+	// StateClassActive = the session is working right now.
+	StateClassActive = "active"
+	// StateClassWaiting = the session waits on live children.
+	StateClassWaiting = "waiting"
+	// StateClassTerminal = the session is finished garbage (stopped / failed /
+	// deleted / archived …) and is evicted after the terminal grace.
+	StateClassTerminal = "terminal"
+)
+
+// isFinishedState reports whether a node counts as finished garbage for the
+// session purge: its canvas-written lifecycle class is terminal (stopped,
+// remind-failed, system_error, deleted, archived, parent_archived).
+func isFinishedState(n *Node) bool {
+	if n == nil {
+		return false
+	}
+	return n.StateClassValue() == StateClassTerminal
+}
+
+// StateClassValue returns the node's lifecycle class. The stored class is the
+// source of truth (written by the canvas alongside State); when it is empty
+// (old persisted rows created before the class column existed) the value is
+// derived from the legacy state name — MIGRATION ONLY, so rows keep today's
+// behaviour until the canvas rewrites them. sick/unknown names have no class
+// (neither live nor finished), exactly like before.
+func (n *Node) StateClassValue() string {
+	if n == nil {
+		return ""
+	}
+	if c := strings.TrimSpace(n.StateClass); c != "" {
+		return c
+	}
+	switch n.State {
+	case StateWorking:
+		return StateClassActive
+	case StateSubsessionWorking:
+		return StateClassWaiting
 	case StateStopped, StateRemindFailed, StateError, StateDeleted, StateArchived, StateParentArchived:
+		return StateClassTerminal
+	}
+	return ""
+}
+
+// IsLiveChild reports whether the node's lifecycle class counts as live for a
+// parent's frozen reconciliation: active (working) or waiting
+// (subsession_working).
+func (n *Node) IsLiveChild() bool {
+	if n == nil {
+		return false
+	}
+	switch n.StateClassValue() {
+	case StateClassActive, StateClassWaiting:
 		return true
 	}
 	return false
@@ -104,6 +155,12 @@ type Node struct {
 	ParentSessionID string `json:"parentSessionID" group:"基础信息" desc:"父会话 ID（EYE 直接上报的向上关系）" kind:"text"`
 	// State is Center's authoritative lifecycle state.
 	State string `json:"state" group:"生命周期" desc:"生命周期状态（working/stopped/sick/deleted/archived 等）" kind:"state"`
+	// StateClass is the state's canvas-written lifecycle class
+	// (active/waiting/terminal) — the name-independent value the Go side
+	// compares, so renaming a state on the canvas cannot change behaviour.
+	// Empty on rows persisted before the column existed: StateClassValue
+	// falls back to the legacy state name for those.
+	StateClass string `json:"stateClass" group:"生命周期" desc:"生命周期分类（active/waiting/terminal，由画布写入）" kind:"text"`
 	// StateColor is the display color of the state dot. It is the single
 	// source of truth for the color: the canvas node flow writes it and every
 	// reader (session sheet, logs) shows this value verbatim — nothing
@@ -432,35 +489,19 @@ func (s *Sheet) All() []*Node {
 	return out
 }
 
-// RecomputeFrozen reconciles every parent's visible state from its direct
-// children. A parent whose state is {working, subsession_working, stopped,
-// sick} and has at least one live direct child (state is working or
-// subsession_working) is promoted to subsession_working. A
-// subsession_working parent with no live direct child reverts to working.
-// {deleted, archived, error} are terminal and never rescued. Frozen still
-// cascades through descendants. Called by the poller at the start of every
-// poll cycle without a canvas evaluator; RecomputeFrozenAttrs is the
-// state-neutral variant used once the canvas owns state decisions.
-func (s *Sheet) RecomputeFrozen() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.recomputeFrozenLocked(true)
-}
-
-// RecomputeFrozenAttrs recomputes the derived Frozen flags exactly like
-// RecomputeFrozen but never rewrites Node.State. Use it when the canvas node
-// flow owns state decisions: the built-in promotion/demotion would otherwise
-// fight the canvas (and leave StateColor stale).
+// RecomputeFrozenAttrs recomputes the derived Frozen flags: a parent with at
+// least one live direct child is marked Frozen so its idle clock is suspended.
+// State is never rewritten — the canvas node flow owns that decision, and the
+// built-in promotion/demotion would otherwise fight the canvas (and leave
+// StateColor stale). Called by the poller each cycle and after a sheet load.
 func (s *Sheet) RecomputeFrozenAttrs() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.recomputeFrozenLocked(false)
+	s.recomputeFrozenLocked()
 }
 
-// recomputeFrozenLocked is the shared walk behind RecomputeFrozen and
-// RecomputeFrozenAttrs. updateState additionally runs the built-in
-// subsession_working promotion/demotion.
-func (s *Sheet) recomputeFrozenLocked(updateState bool) {
+// recomputeFrozenLocked is the shared walk behind RecomputeFrozenAttrs.
+func (s *Sheet) recomputeFrozenLocked() {
 	var walk func(n *Node) bool
 	walk = func(n *Node) bool {
 		if n == nil {
@@ -476,19 +517,6 @@ func (s *Sheet) recomputeFrozenLocked(updateState bool) {
 			}
 		}
 		n.Frozen = frozen
-		if !updateState {
-			return frozen
-		}
-
-		switch {
-		case hasLiveDirectChild(n):
-			switch n.State {
-			case StateWorking, StateSubsessionWorking, StateStopped, StateSick, StateRemindFailed:
-				n.State = StateSubsessionWorking
-			}
-		case n.State == StateSubsessionWorking:
-			n.State = StateWorking
-		}
 		return frozen
 	}
 	for _, r := range s.roots {
@@ -496,13 +524,14 @@ func (s *Sheet) recomputeFrozenLocked(updateState bool) {
 	}
 }
 
-// isLiveChild reports whether c counts as live for the parent's frozen /
-// subsession_working reconciliation based solely on its current state.
+// isLiveChild reports whether c counts as live for the parent's frozen
+// reconciliation, based on its canvas-written lifecycle class (active or
+// waiting).
 func isLiveChild(c *Node) bool {
 	if c == nil {
 		return false
 	}
-	return c.State == StateWorking || c.State == StateSubsessionWorking
+	return c.IsLiveChild()
 }
 
 // hasLiveDirectChild reports whether n has at least one direct child that
@@ -517,16 +546,6 @@ func hasLiveDirectChild(n *Node) bool {
 		}
 	}
 	return false
-}
-
-// isDead reports whether the node is stopped or marked missing (i.e. has
-// left the activity stream) and therefore no longer counts as a working
-// child when deciding whether a parent should freeze its own clock.
-func (n *Node) isDead() bool {
-	if n == nil {
-		return true
-	}
-	return n.State != StateWorking || n.EndAt > 0
 }
 
 // Find returns the live node for a session ID.
@@ -684,14 +703,8 @@ func (s *Sheet) upsertActiveLocked(agent, hostID, id string, ancestors []string,
 	}
 
 	if !touch {
-		// Agent-side activity (output, tool calls) proves the session is
-		// alive: clear terminal-looking states so a poll-timeout error does
-		// not stick while the agent is clearly working. The activity clock
-		// is untouched — only genuine user messages reset it.
-		if n.State == StateError || n.State == StateDeleted {
-			n.State = StateWorking
-			n.EndAt = 0
-		}
+		// 纯存在性上报（EnsureFor*）：只保节点与树，不碰活动时钟。
+		// State 的复活由画布入口1 链决定，Go 侧不再代改。
 		return n
 	}
 	for cur := n; cur != nil; cur = cur.Parent {
@@ -703,13 +716,6 @@ func (s *Sheet) upsertActiveLocked(agent, hostID, id string, ancestors []string,
 		}
 		if cur.State == StateArchived || cur.State == StateParentArchived {
 			continue
-		}
-		// Live activity revives a terminal-looking session: the user is using
-		// it again, so error/deleted marks from another eye or a timeout
-		// must not hide it.
-		if cur.State == StateError || cur.State == StateDeleted {
-			cur.State = StateWorking
-			cur.EndAt = 0
 		}
 		cur.LastValidAt = now
 		// Reminder count is NOT cleared here: resetting the reminder episode
@@ -1320,7 +1326,7 @@ func (s *Sheet) RemoveFinished(agent string) int {
 		if n == nil {
 			return
 		}
-		if isFinishedState(n.State) && (agent == "" || n.Agent == agent) {
+		if isFinishedState(n) && (agent == "" || n.Agent == agent) {
 			doomed = append(doomed, n.SessionID)
 		}
 		for _, c := range n.Children {
@@ -1350,7 +1356,7 @@ func (s *Sheet) hoistKeptLocked(n *Node, restoreTo *Node) {
 	var kept []*Node
 	var collect func(x *Node)
 	collect = func(x *Node) {
-		if !isFinishedState(x.State) {
+		if !isFinishedState(x) {
 			kept = append(kept, x)
 			return
 		}
@@ -1388,7 +1394,7 @@ const FileName = "sheet.json"
 // LoadInto replaces the current forest from it. The Node struct is the
 // persisted schema — Parent is skipped by its json:"-" tag, and derived state
 // (Frozen) is recomputed by the load path.
-// LoadInto callers must run RecomputeFrozen afterwards. Atomic write via
+// LoadInto callers must run RecomputeFrozenAttrs afterwards. Atomic write via
 // tmp+rename.
 // ---------------------------------------------------------------------------
 
@@ -1411,8 +1417,8 @@ func (s *Sheet) Save(path string) error {
 
 // LoadInto replaces the current forest with the one persisted at path. A
 // missing file is a no-op (first run). Parent pointers and the node index are
-// rebuilt; callers should run RecomputeFrozen afterwards to restore the
-// derived Frozen/SubsessionWorking states.
+// rebuilt; callers should run RecomputeFrozenAttrs afterwards to restore the
+// derived Frozen flags.
 func (s *Sheet) LoadInto(path string) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {

@@ -37,7 +37,9 @@ func SubsessionCheck(data map[string]any) map[string]any {
 			if host != "" && n.HostID != "" && n.HostID != host {
 				continue
 			}
-			if n.State == "working" || n.State == "subsession_working" {
+			// 用生命周期分类（active/waiting）而不是状态名判断：状态名由画布
+			// 定义，改名不改行为。
+			if n.IsLiveChild() {
 				count++
 			}
 		}

@@ -425,7 +425,7 @@
           "reportsDebug": false
         },
         "values": {
-          "rules": "[{\"name\":\"terminalGraceExceeded\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"system_error;deleted;archived;parent_archived\"},{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"300\"}]},{\"name\":\"stoppedGraceExceeded\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"stopped\"},{\"field\":\"sinceEndSec\",\"op\":\">=\",\"value\":\"300\"}]}]"
+          "rules": "[{\"name\":\"terminalGraceExceeded\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"\"},{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]},{\"name\":\"stoppedGraceExceeded\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"\"},{\"field\":\"sinceEndSec\",\"op\":\">=\",\"value\":\"\"}]}]"
         },
         "routeHandles": [
           "terminalGraceExceeded",
@@ -5384,7 +5384,7 @@
           "reportsDebug": false
         },
         "values": {
-          "value": "{\"State\":\"working\"}",
+          "value": "{\"State\":\"working\",\"StateClass\":\"active\"}",
           "valueType": "json"
         },
         "customTitle": "新建会话默认值",
@@ -5553,7 +5553,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"working\",\"LastValidAt\":\"now\",\"ReminderedCount\":\"0\",\"StateColor\":\"#4cc157\",\"SessionName\":\"{sessionName}\",\"Model\":\"{model}\",\"ParentSessionID\":\"{reportedParentSessionID}\",\"RemindFailedCount\":\"0\"}"
+          "value": "{\"State\":\"working\",\"StateClass\":\"active\",\"LastValidAt\":\"now\",\"ReminderedCount\":\"0\",\"StateColor\":\"#4cc157\",\"SessionName\":\"{sessionName}\",\"Model\":\"{model}\",\"ParentSessionID\":\"{reportedParentSessionID}\",\"RemindFailedCount\":\"0\"}"
         },
         "customTitle": "working 写入值",
         "parent": "group-default-0"
@@ -5603,7 +5603,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"stopped\",\"EndAt\":\"now\",\"StateColor\":\"#f07900\",\"ProgressPercent\":null,\"RemainingSeconds\":null,\"ProgressReportedAt\":null,\"ProgressRemindedAt\":null}"
+          "value": "{\"State\":\"stopped\",\"StateClass\":\"terminal\",\"EndAt\":\"now\",\"StateColor\":\"#f07900\",\"ProgressPercent\":null,\"RemainingSeconds\":null,\"ProgressReportedAt\":null,\"ProgressRemindedAt\":null}"
         },
         "customTitle": "stopped 写入值",
         "parent": "group-default-2"
@@ -5653,7 +5653,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"working\",\"StateColor\":\"#4cc157\"}"
+          "value": "{\"State\":\"working\",\"StateClass\":\"active\",\"StateColor\":\"#4cc157\"}"
         },
         "customTitle": "回调写入值",
         "parent": "group-default-1"
@@ -5753,7 +5753,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"working\",\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\",\"StateColor\":\"#4cc157\",\"PollErrorStreak\":\"0\",\"PollErrorStreakAt\":\"0\"}"
+          "value": "{\"State\":\"working\",\"StateClass\":\"active\",\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\",\"StateColor\":\"#4cc157\",\"PollErrorStreak\":\"0\",\"PollErrorStreakAt\":\"0\"}"
         },
         "customTitle": "故障写入值",
         "parent": "foreach-2"
@@ -5853,7 +5853,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"system_error\",\"StateColor\":\"#868686\"}"
+          "value": "{\"State\":\"system_error\",\"StateClass\":\"terminal\",\"StateColor\":\"#868686\"}"
         },
         "customTitle": "出错后 working 写入值",
         "parent": "foreach-2"
@@ -6003,7 +6003,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"deleted\",\"StateColor\":\"#868686\"}"
+          "value": "{\"State\":\"deleted\",\"StateClass\":\"terminal\",\"StateColor\":\"#868686\"}"
         },
         "customTitle": "重查结束写入值",
         "parent": "foreach-2"
@@ -6053,7 +6053,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"archived\",\"StateColor\":\"#868686\"}"
+          "value": "{\"State\":\"archived\",\"StateClass\":\"terminal\",\"StateColor\":\"#868686\"}"
         },
         "customTitle": "归档写入值",
         "parent": "foreach-2"
@@ -6253,7 +6253,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"subsession_working\",\"StateColor\":\"#4cc157\"}"
+          "value": "{\"State\":\"subsession_working\",\"StateClass\":\"waiting\",\"StateColor\":\"#4cc157\"}"
         },
         "customTitle": "subsession 写入值",
         "parent": "group-default-6"
@@ -6403,7 +6403,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"working\",\"StateColor\":\"#4cc157\"}"
+          "value": "{\"State\":\"working\",\"StateClass\":\"active\",\"StateColor\":\"#4cc157\"}"
         },
         "customTitle": "working 写入值（退回）",
         "parent": "group-default-6"
@@ -6503,7 +6503,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"remind_failed\",\"EndAt\":\"now\",\"StateColor\":\"#f07900\"}"
+          "value": "{\"State\":\"remind_failed\",\"StateClass\":\"terminal\",\"EndAt\":\"now\",\"StateColor\":\"#f07900\"}"
         },
         "customTitle": "remind_failed 写入值",
         "parent": "group-default-9"
@@ -6553,7 +6553,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"stopped\",\"EndAt\":\"now\",\"StateColor\":\"#f07900\",\"ProgressPercent\":null,\"RemainingSeconds\":null,\"ProgressReportedAt\":null,\"ProgressRemindedAt\":null}"
+          "value": "{\"State\":\"stopped\",\"StateClass\":\"terminal\",\"EndAt\":\"now\",\"StateColor\":\"#f07900\",\"ProgressPercent\":null,\"RemainingSeconds\":null,\"ProgressReportedAt\":null,\"ProgressRemindedAt\":null}"
         },
         "customTitle": "兜底停止写入值",
         "parent": "group-default-8"
@@ -7473,7 +7473,11 @@
           "group-default-7",
           "group-default-8",
           "group-default-9",
-          "loop-2"
+          "loop-2",
+          "center/internal/nodelogic/datatable.go#SessionSheet#41",
+          "center/internal/nodelogic/constant.go#Constant#27",
+          "center/internal/nodelogic/constant.go#Constant#28",
+          "center/internal/nodelogic/constant.go#Constant#29"
         ],
         "arrayField": "",
         "parent": "group-default-5"
@@ -7883,7 +7887,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"parent_archived\",\"StateColor\":\"#868686\"}"
+          "value": "{\"State\":\"parent_archived\",\"StateClass\":\"terminal\",\"StateColor\":\"#868686\"}"
         },
         "customTitle": "parent_archived 写入值",
         "parent": "foreach-2",
@@ -8642,6 +8646,275 @@
         "customTitle": "重读查询出错计数",
         "parent": "loop-1"
       }
+    },
+    {
+      "id": "center/internal/nodelogic/datatable.go#SessionSheet#41",
+      "type": "function",
+      "position": {
+        "x": 480,
+        "y": 648
+      },
+      "data": {
+        "node": {
+          "id": "center/internal/nodelogic/datatable.go#SessionSheet",
+          "name": "Session Sheet",
+          "language": "go",
+          "filePath": "center/internal/nodelogic/datatable.go",
+          "description": "SessionSheet：读取 / 写入 / 删除 记录，操作由 op 配置显式选择；旧画布 未配置「操作」（空串）时沿用「写入字段是否留空」判断读写。 写入值统一从「写入值」输入口来（连常量、值类型 json）：命中与新建用同一份； 新建时再合并「新建补充」口（仅新建写入）与定位字段的身份值。 读取有 outputMode 两选：first = 按 readFields 逐列输出单条字段值（旧行为）； all = 按 filterField+filterValues 筛出全部命中记录，输出固定为数组（每元素 = 记录字段快照 JSON，形状不可自定义）。 读取（outputMode=all）= items（每元素 = 命中记录的字段快照 JSON）/ count（形状固定，不可自定义）",
+          "params": [
+            {
+              "name": "data",
+              "type": "map[string]any",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "in",
+              "help": "上游整包 JSON（含 matchFields 对应的键）"
+            },
+            {
+              "name": "matchFields",
+              "type": "string",
+              "hasDefault": true,
+              "defaultText": "sessionID;agent;host",
+              "role": "config",
+              "help": "定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法；其他字段按「记录 sessionID == 包内该字段值」定位，支持点路径，如 item.sessionID），空 = 通配"
+            },
+            {
+              "name": "op",
+              "type": "string",
+              "hasDefault": true,
+              "defaultText": "read",
+              "role": "config",
+              "help": "read=只读查询 / write=按写入值改写 / delete=按定位条件删整条记录（未命中跳过）",
+              "enum": [
+                "read",
+                "write",
+                "delete"
+              ]
+            },
+            {
+              "name": "writeFields",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "config",
+              "help": "旧画布逐字段配置：要改写的字段，分号可写多列；留空 = 只读查询",
+              "enum": [
+                "State",
+                "StateColor",
+                "SessionName",
+                "Model",
+                "Project",
+                "ParentSessionID",
+                "LastValidAt",
+                "EndAt",
+                "ReminderedCount",
+                "LastRemindedAt",
+                "RemindFailedCount",
+                "NotFoundStreak",
+                "NotFoundStreakAt",
+                "QuietSeconds",
+                "Frozen",
+                "ProgressPercent",
+                "RemainingSeconds",
+                "ProgressReportedAt",
+                "ProgressRemindedAt"
+              ]
+            },
+            {
+              "name": "newValues",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "config",
+              "help": "旧画布逐字段配置：写入后的值，与 writeFields 按位置成对"
+            },
+            {
+              "name": "createIfMissing",
+              "type": "bool",
+              "hasDefault": true,
+              "defaultText": "false",
+              "role": "config",
+              "help": "定位不到记录时按 sessionID/agentType/hostID 新建一条；写入值照常生效，留空 = 只建不改"
+            },
+            {
+              "name": "createValues",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "in",
+              "help": "仅新建时额外写入的字段（JSON 对象：字段名 → 值；now/+1 照旧）；与写入值重复时写入值优先"
+            },
+            {
+              "name": "writeValues",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "in",
+              "help": "写入值（JSON 对象：字段名 → 值；null = 清空该字段；now = 当前时间；+1 = 自增；{字段} = 取上游数据包的值，支持点路径）。命中与新建共用"
+            }
+          ],
+          "returnType": "JSON",
+          "reportsDebug": false
+        },
+        "values": {
+          "op": "read",
+          "matchFields": "sessionID",
+          "writeFields": "",
+          "newValues": ""
+        },
+        "customTitle": "重读会话记录（宽限）",
+        "parent": "foreach-1"
+      }
+    },
+    {
+      "id": "center/internal/nodelogic/constant.go#Constant#27",
+      "type": "function",
+      "position": {
+        "x": 300,
+        "y": 500
+      },
+      "data": {
+        "node": {
+          "id": "center/internal/nodelogic/constant.go#Constant",
+          "name": "Constant",
+          "language": "go",
+          "filePath": "center/internal/nodelogic/constant.go",
+          "description": "Constant：直接填值，作为数据源连到下游节点的外接输入口（每次执行前先求值， 不挂在主链上）。",
+          "params": [
+            {
+              "name": "valueType",
+              "type": "string",
+              "hasDefault": true,
+              "defaultText": "auto",
+              "role": "config",
+              "help": "值类型：auto 自动识别 / string 文本 / number 数值 / bool 布尔 / json JSON 对象",
+              "enum": [
+                "auto",
+                "string",
+                "number",
+                "bool",
+                "json"
+              ]
+            },
+            {
+              "name": "value",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "config",
+              "help": "值文本"
+            }
+          ],
+          "returnType": "JSON",
+          "reportsDebug": false
+        },
+        "values": {
+          "valueType": "string",
+          "value": "system_error;deleted;archived;parent_archived"
+        },
+        "customTitle": "终态状态清单",
+        "parent": "foreach-1"
+      }
+    },
+    {
+      "id": "center/internal/nodelogic/constant.go#Constant#28",
+      "type": "function",
+      "position": {
+        "x": 300,
+        "y": 560
+      },
+      "data": {
+        "node": {
+          "id": "center/internal/nodelogic/constant.go#Constant",
+          "name": "Constant",
+          "language": "go",
+          "filePath": "center/internal/nodelogic/constant.go",
+          "description": "Constant：直接填值，作为数据源连到下游节点的外接输入口（每次执行前先求值， 不挂在主链上）。",
+          "params": [
+            {
+              "name": "valueType",
+              "type": "string",
+              "hasDefault": true,
+              "defaultText": "auto",
+              "role": "config",
+              "help": "值类型：auto 自动识别 / string 文本 / number 数值 / bool 布尔 / json JSON 对象",
+              "enum": [
+                "auto",
+                "string",
+                "number",
+                "bool",
+                "json"
+              ]
+            },
+            {
+              "name": "value",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "config",
+              "help": "值文本"
+            }
+          ],
+          "returnType": "JSON",
+          "reportsDebug": false
+        },
+        "values": {
+          "valueType": "string",
+          "value": "stopped"
+        },
+        "customTitle": "停止状态",
+        "parent": "foreach-1"
+      }
+    },
+    {
+      "id": "center/internal/nodelogic/constant.go#Constant#29",
+      "type": "function",
+      "position": {
+        "x": 300,
+        "y": 620
+      },
+      "data": {
+        "node": {
+          "id": "center/internal/nodelogic/constant.go#Constant",
+          "name": "Constant",
+          "language": "go",
+          "filePath": "center/internal/nodelogic/constant.go",
+          "description": "Constant：直接填值，作为数据源连到下游节点的外接输入口（每次执行前先求值， 不挂在主链上）。",
+          "params": [
+            {
+              "name": "valueType",
+              "type": "string",
+              "hasDefault": true,
+              "defaultText": "auto",
+              "role": "config",
+              "help": "值类型：auto 自动识别 / string 文本 / number 数值 / bool 布尔 / json JSON 对象",
+              "enum": [
+                "auto",
+                "string",
+                "number",
+                "bool",
+                "json"
+              ]
+            },
+            {
+              "name": "value",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "config",
+              "help": "值文本"
+            }
+          ],
+          "returnType": "JSON",
+          "reportsDebug": false
+        },
+        "values": {
+          "valueType": "number",
+          "value": "300"
+        },
+        "customTitle": "终态宽限秒数",
+        "parent": "foreach-1"
+      }
     }
   ],
   "edges": [
@@ -9166,7 +9439,7 @@
     {
       "id": "d78",
       "source": "group-default-6",
-      "target": "center/internal/nodelogic/condition.go#Condition#8",
+      "target": "center/internal/nodelogic/datatable.go#SessionSheet#41",
       "sourceHandle": "gout:port-out-group-default-6-17",
       "targetHandle": "in:data"
     },
@@ -9673,6 +9946,41 @@
       "sourceHandle": "out",
       "target": "center/internal/nodelogic/condition.go#Condition#24",
       "targetHandle": "in:data"
+    },
+    {
+      "id": "d128",
+      "source": "center/internal/nodelogic/datatable.go#SessionSheet#41",
+      "sourceHandle": "out",
+      "target": "center/internal/nodelogic/condition.go#Condition#8",
+      "targetHandle": "in:data"
+    },
+    {
+      "id": "d129",
+      "source": "center/internal/nodelogic/constant.go#Constant#27",
+      "sourceHandle": "out",
+      "target": "center/internal/nodelogic/condition.go#Condition#8",
+      "targetHandle": "in:value:0:0"
+    },
+    {
+      "id": "d130",
+      "source": "center/internal/nodelogic/constant.go#Constant#29",
+      "sourceHandle": "out",
+      "target": "center/internal/nodelogic/condition.go#Condition#8",
+      "targetHandle": "in:value:0:1"
+    },
+    {
+      "id": "d131",
+      "source": "center/internal/nodelogic/constant.go#Constant#28",
+      "sourceHandle": "out",
+      "target": "center/internal/nodelogic/condition.go#Condition#8",
+      "targetHandle": "in:value:1:0"
+    },
+    {
+      "id": "d132",
+      "source": "center/internal/nodelogic/constant.go#Constant#29",
+      "sourceHandle": "out",
+      "target": "center/internal/nodelogic/condition.go#Condition#8",
+      "targetHandle": "in:value:1:1"
     }
   ]
 }

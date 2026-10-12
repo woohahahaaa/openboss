@@ -55,6 +55,34 @@ func TestSubsessionCheckCountsLiveChildren(t *testing.T) {
 	}
 }
 
+// TestSubsessionCheckUsesLifecycleClass asserts the live-child count follows
+// the canvas-written class, not the state name: a renamed active child counts,
+// a renamed terminal child does not, and a legacy (empty-class) working child
+// still counts exactly like before.
+func TestSubsessionCheckUsesLifecycleClass(t *testing.T) {
+	sh := sheet.New(5, nil)
+	sh.EnsureNodeForHost("opencode", "h1", "P", nil)
+	sh.EnsureNodeForHost("opencode", "h1", "renamedActive", []string{"P"})
+	sh.EnsureNodeForHost("opencode", "h1", "renamedTerminal", []string{"P"})
+	sh.EnsureNodeForHost("opencode", "h1", "legacyWorking", []string{"P"})
+
+	base.SetRuntime(&base.Runtime{Sheet: sh})
+	base.SetSheet(sh)
+	defer base.SetRuntime(nil)
+
+	ra, _ := sh.Find("renamedActive")
+	ra.State = "running"
+	ra.StateClass = sheet.StateClassActive
+	rt, _ := sh.Find("renamedTerminal")
+	rt.State = "removed"
+	rt.StateClass = sheet.StateClassTerminal
+
+	out := SubsessionCheck(map[string]any{"sessionID": "P", "agent": "opencode", "host": "h1"})
+	if out["count"] != 2 {
+		t.Fatalf("count = %v, want 2 (renamed active + legacy working)", out["count"])
+	}
+}
+
 // TestClearProgressNodeWipesFourFields asserts the Clear Progress node clears
 // all four progress fields and passes the packet through.
 func TestClearProgressNodeWipesFourFields(t *testing.T) {

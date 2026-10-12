@@ -403,42 +403,44 @@
     gap: 8px;
 }
 .wg-eye-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+    /* 普通行内流（不用 flex）：eyeID 太长时在行内换行，续行从头部左边缘起，
+       也就是和行首圆点左对齐；不会把整个 id 挤到单独一行。 */
+    display: block;
     min-width: 0;
+    line-height: 1.6;
 }
 .wg-eye-dot {
+    display: inline-block;
+    vertical-align: middle;
+    margin-right: 8px;
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    flex: 0 0 auto;
     background: var(--muted-foreground);
 }
 .wg-eye-dot[data-active='true'] {
     background: var(--success, #2d9d5b);
 }
 .wg-eye-location-tag {
-    flex: 0 0 auto;
+    display: inline-block;
+    vertical-align: middle;
+    margin-right: 8px;
     font-size: 11px;
     line-height: 1;
     padding: 3px 7px;
     border-radius: 3px;
     background: var(--secondary);
     color: var(--foreground);
-    max-width: 50%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    /* 项目名并进底板后可能变长：放不下就换行，不截断。 */
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 .wg-eye-id {
     font-family: var(--font-mono, monospace);
     font-size: 12px;
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    /* id 就是个标识串：允许在任意字符处换行，把每行排满。 */
+    word-break: break-all;
 }
 .wg-eye-location,
 .wg-eye-sessions {
@@ -454,8 +456,9 @@
 }
 .wg-eye-sessions {
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
 }
 .wg-eye-sessions code {
     color: var(--foreground);

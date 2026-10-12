@@ -487,6 +487,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                     eyes={activeAgent?.eyeSessions ?? []}
                     sessionNames={sessionNames(snapshot)}
                     sessionColors={sessionColors(snapshot)}
+                    sessionProjects={sessionProjects(snapshot)}
                     onClose={() => setEyePanelOpen(false)}
                 />
             )}
@@ -512,12 +513,14 @@ function EyeSessionsModal({
     eyes,
     sessionNames,
     sessionColors,
+    sessionProjects,
     onClose,
 }: {
     agent: string;
     eyes: EyeSessionSummary[];
     sessionNames: Map<string, string>;
     sessionColors: Map<string, string>;
+    sessionProjects: Map<string, string>;
     onClose: () => void;
 }) {
     const active = eyes.filter((item) => pairedSessionIDs(item).length > 0);
@@ -536,12 +539,21 @@ function EyeSessionsModal({
                         const { eye } = item;
                         const pairedIDs = pairedSessionIDs(item);
                         const adminIDs = adminSessionIDs(item);
+                        const projectName = eyeProjectName(pairedIDs, adminIDs, sessionProjects);
                         return (
                             <div key={eye.eyeID} className="wg-eye-row">
                             <div className="wg-eye-head">
                                 <span className="wg-eye-dot" data-active={pairedIDs.length > 0 ? 'true' : 'false'} />
-                                <span className="wg-eye-location-tag" title={hostLabel(eye.location, eye.groupID)}>
+                                <span
+                                    className="wg-eye-location-tag"
+                                    title={
+                                        projectName
+                                            ? `${hostLabel(eye.location, eye.groupID)} · ${projectName}`
+                                            : hostLabel(eye.location, eye.groupID)
+                                    }
+                                >
                                     {hostLabel(eye.location, eye.groupID)}
+                                    {projectName ? ` · ${projectName}` : ''}
                                 </span>
                                 <span className="wg-eye-id" title={eye.eyeID}>{eye.eyeID}</span>
                             </div>
@@ -587,12 +599,35 @@ function adminSessionIDs(item: EyeSessionSummary): string[] {
     return (item as EyeSessionGroups).adminSessionIDs ?? [];
 }
 
+/** The eye's project name: the first one any of its sessions reported (paired
+ *  sessions first, then admin/observed). "" when no session carried a name. */
+function eyeProjectName(
+    pairedIDs: string[],
+    adminIDs: string[],
+    sessionProjects: Map<string, string>,
+): string {
+    for (const id of [...pairedIDs, ...adminIDs]) {
+        const name = sessionProjects.get(id);
+        if (name) return name;
+    }
+    return '';
+}
+
 function sessionNames(snapshot: SheetNode[]): Map<string, string> {
     const names = new Map<string, string>();
     for (const node of snapshot) {
         if (node.sessionName?.trim()) names.set(node.sessionID, node.sessionName.trim());
     }
     return names;
+}
+
+function sessionProjects(snapshot: SheetNode[]): Map<string, string> {
+    const projects = new Map<string, string>();
+    for (const node of snapshot) {
+        const name = node.projectName?.trim();
+        if (name) projects.set(node.sessionID, name);
+    }
+    return projects;
 }
 
 function sessionColors(snapshot: SheetNode[]): Map<string, string> {
