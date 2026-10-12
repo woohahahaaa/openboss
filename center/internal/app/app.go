@@ -692,6 +692,15 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		Attribution: func(sessionID string) (string, bool) {
 			return sh.AgentForSession(sessionID)
 		},
+		// Every session-scoped frame carries the reporting eye's identity: the
+		// sheet keeps it as the session's routing key (latest reporter wins),
+		// and every session-scoped request is sent to that recorded eye first.
+		OnSessionEye: func(sessionID, eyeID string) {
+			sh.UpdateEyeID(sessionID, eyeID)
+		},
+		SessionEye: func(sessionID string) string {
+			return sh.EyeIDOf(sessionID)
+		},
 		DebugLog: dl,
 		Logger:   logf,
 		OnRegister: func(p protocol.RegisterPayload) {

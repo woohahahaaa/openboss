@@ -2569,7 +2569,8 @@ class EyeManager {
       ...env,
       time,
       host: this.hostID(),
-      agentType: this.agentType()
+      agentType: this.agentType(),
+      eyeID: this.opts.identity.eyeID
     };
   }
   hostID() {
@@ -3326,7 +3327,7 @@ function startMcpServer(opts) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.30";
+var EYE_VERSION = "0.2.31";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

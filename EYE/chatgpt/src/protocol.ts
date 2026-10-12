@@ -484,6 +484,8 @@ export interface UnifiedEnvelope<
   sessionName?: string;
   /** Optional: the session's project name (see ActivePayload.projectName). */
   projectName?: string;
+  /** Reporting eye identity (hostID_agentPID_projectID ...). */
+  eyeID?: string;
   event: {
     type: T;
     detail: D;

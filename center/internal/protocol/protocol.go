@@ -186,7 +186,11 @@ type EventEnvelope struct {
 	// ActivePayload.ProjectName). Empty when the reporting eye does not own
 	// the session or the host has no project concept.
 	ProjectName string `json:"projectName,omitempty"`
-	Event       Event  `json:"event"`
+	// EyeID is the reporting eye's identity (hostID_agentPID_projectID). It
+	// rides every session-scoped frame so Center can record which eye owns the
+	// session and route later polls/commands back to exactly that eye.
+	EyeID string `json:"eyeID,omitempty"`
+	Event Event  `json:"event"`
 }
 
 // Event is the inner {type, detail, status} of the unified envelope.

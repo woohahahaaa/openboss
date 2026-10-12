@@ -1610,6 +1610,44 @@ func TestSaveLoadPersistsParentSessionID(t *testing.T) {
 	}
 }
 
+// TestUpdateEyeIDRecordsLatestReporter pins the owner-eye column: UpdateEyeID
+// stores the reporting eye and EyeIDOf reads it back, the latest reporter wins,
+// and an empty eyeID or an unknown session never mutates the sheet.
+func TestUpdateEyeIDRecordsLatestReporter(t *testing.T) {
+	// Given — one live session with its first recorded owner eye.
+	s := New(5, nil)
+	s.UpsertActive("S1", nil, 1000)
+	s.UpdateEyeID("S1", "h1_100_500")
+
+	// Then — the value is stored and readable.
+	if got := s.EyeIDOf("S1"); got != "h1_100_500" {
+		t.Fatalf("EyeIDOf after update = %q, want %q", got, "h1_100_500")
+	}
+
+	cases := []struct {
+		name  string
+		id    string
+		eyeID string
+		want  string
+	}{
+		{name: "latest reporter wins", id: "S1", eyeID: "h1_200_700", want: "h1_200_700"},
+		{name: "empty eyeID ignored", id: "S1", eyeID: "", want: "h1_200_700"},
+		{name: "unknown session is a no-op", id: "missing", eyeID: "h2_300_800", want: ""},
+	}
+	for _, tc := range cases {
+		// When
+		s.UpdateEyeID(tc.id, tc.eyeID)
+
+		// Then
+		if got := s.EyeIDOf(tc.id); got != tc.want {
+			t.Errorf("%s: EyeIDOf(%q) = %q, want %q", tc.name, tc.id, got, tc.want)
+		}
+	}
+	if _, ok := s.Find("missing"); ok {
+		t.Fatal("UpdateEyeID created a node for an unknown session")
+	}
+}
+
 // RewriteState：启动迁移把退役的 error 状态折成 system_error，幂等。
 func TestRewriteStateFoldsLegacyErrorToken(t *testing.T) {
 	s := New(5, nil)

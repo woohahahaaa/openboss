@@ -1553,7 +1553,8 @@ class EyeManager {
       ...env,
       time,
       host: this.hostID(),
-      agentType: this.agentType()
+      agentType: this.agentType(),
+      eyeID: this.opts.identity.eyeID
     };
   }
   hostID() {
@@ -2146,7 +2147,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.16";
+var EYE_VERSION = "0.2.17";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

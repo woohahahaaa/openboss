@@ -10,7 +10,7 @@
       "name": "openboss-EYE",
       "description": "EYE plugin for OpenBoss Center: reports session activity and injects quiet-session reminders.",
       "source": "./plugins/openboss-EYE",
-      "version": "0.2.30"
+      "version": "0.2.31"
     }
   ]
 }

@@ -875,7 +875,8 @@ export class EyeManager {
 
   // --- internal ------------------------------------------------------------
 
-  /** Stamp the unified envelope's mandatory time/host/agentType from identity. */
+  /** Stamp the unified envelope's mandatory time/host/agentType — plus the
+   *  reporting eyeID — from identity. */
   private stamp<P>(
     env: UnifiedEnvelopeInput<P>,
     time: number,
@@ -885,6 +886,7 @@ export class EyeManager {
       time,
       host: this.hostID(),
       agentType: this.agentType(),
+      eyeID: this.opts.identity.eyeID,
     };
   }
 

@@ -47,6 +47,19 @@ export function loadOrCreateEyeInstanceID(agent: string, baseDir?: string): stri
     return fresh;
 }
 
+/** Normalise a raw project/workspace id into the slot segment of an eyeID
+ *  (the part after `hostID_agentPID_`). Frozen rules — the produced slot must
+ *  stay byte-identical forever, because a changed slot reads as a different
+ *  eye:
+ *    - undefined or empty raw value → "-"
+ *    - anything else → raw with every run of characters outside
+ *      [A-Za-z0-9._-] replaced by a single "-"
+ *  Deliberately no hashing and no length handling. */
+export function projectSlot(raw: string | undefined): string {
+    if (raw === undefined || raw === "") return "-";
+    return raw.replace(/[^A-Za-z0-9._-]+/g, "-");
+}
+
 function readSafe(path: string): string | null {
     try {
         const raw = readFileSync(path, "utf8").trim();

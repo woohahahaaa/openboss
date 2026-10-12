@@ -55,3 +55,34 @@ func TestSessionSheetValueRefsAndFactWrites(t *testing.T) {
 		t.Fatalf("snapshot RemindFailedCount = %v, want 2", got)
 	}
 }
+
+// EyeID 是会话归属 eye 列（Center 的会话→eye 路由键）：画布写节点把它当普通
+// 字符串列处理——写入值 JSON 可写、显式 null 可清、快照可回读。
+func TestSessionSheetEyeIDColumnWritable(t *testing.T) {
+	sh := sheet.New(5, nil)
+	base.SetSheet(sh)
+	base.SetRuntime(&base.Runtime{Sheet: sh})
+	defer base.SetRuntime(nil)
+	defer base.SetSheet(nil)
+	sh.EnsureNodeForHost("opencode", "h1", "C", nil)
+
+	// When — 写入值 JSON 写 EyeID。
+	SessionSheet(map[string]any{"sessionID": "C"}, "sessionID", "write", "", "", false, "", `{"EyeID":"h1_100_500"}`)
+
+	// Then — 记录与快照都取到该列。
+	n, _ := sh.Find("C")
+	if n.EyeID != "h1_100_500" {
+		t.Fatalf("EyeID = %q, want %q", n.EyeID, "h1_100_500")
+	}
+	if got := base.SnapshotNode(n)["EyeID"]; got != "h1_100_500" {
+		t.Fatalf("snapshot EyeID = %v, want %q", got, "h1_100_500")
+	}
+
+	// When — 显式 null 清空该列。
+	SessionSheet(map[string]any{"sessionID": "C"}, "sessionID", "write", "", "", false, "", `{"EyeID":null}`)
+
+	// Then
+	if n.EyeID != "" {
+		t.Fatalf("EyeID after null = %q, want cleared", n.EyeID)
+	}
+}

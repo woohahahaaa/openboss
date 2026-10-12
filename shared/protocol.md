@@ -1,72 +1,164 @@
-# OpenBoss WebSocket Protocol (v1)
+# OpenBoss EYE ↔ Center Protocol
 
-All frames are JSON objects. Bidirectional, single WebSocket connection per Bridge.
+All frames are JSON. One WebSocket connection per eye (agent plugin instance).
 
-## Frame envelope
+## Frame shapes
 
-```
+**EYE → Center — unified envelope** (every session, tool and reply message):
+
+```json
 {
-  "type": "<message-type>",
-  "id": "<uuid>",         // optional, used for request/response correlation
-  "ts": 1731302400,       // unix seconds
-  "payload": { ... }
+  "time": 1731302400123,        // unix milliseconds (required)
+  "host": "<hostID>",           // required
+  "agentType": "opencode",      // required (opencode | openclaw | workbuddy | claude | chatgpt | deepseek-harness | …)
+  "sessionID": "ses_…",         // session-scoped frames only
+  "sessionName": "…",           // optional display title
+  "projectName": "…",           // optional human-readable project/workspace name
+  "eyeID": "<hostID>_<agentPID>_<projectSlot>",  // reporting eye's identity (see Identity)
+  "event": { "type": "<type>", "detail": { … }, "status": "success|failure" }
 }
 ```
 
-## Bridge → Center
+`time`, `host`, `agentType`, `event.type` and a non-null `event.detail` are required; a
+frame missing any of them is rejected. `event.status` is present on `ack`/`error`.
 
-| type              | payload                                                          |
-|-------------------|------------------------------------------------------------------|
-| `register`        | `{ bridgeInstanceID, hostID, groupingMode, bridgePID, bridgeStartedAtMs, bridgeID, agentProcessPID?, version, project, directory, worktree, serverUrl, opencodeVersion, abilities, nonce }` |
-| `heartbeat`       | `{}`                                                              |
-| `unregister`      | `{ reason }`                                                      |
-| `event.active`    | `{ sessionID, parentSessionID?, sessionName?, directory?, user?, tool?, toolName?, model? }` |
-| `event.pause`     | `{ sessionID }`                                                   |
-| `event.abort`     | `{ sessionID, directory? }`                                      |
-| `event.idle`      | `{ sessionID, directory? }`                                      |
-| `event.deleted`   | `{ sessionID, directory? }`                                      |
-| `event.command`   | `{ sessionID, command, args }`                                    |
-| `tool.boss`       | `{ sessionID, minutes }`                                          |
-| `tool.boss_pause` | `{ sessionID }`                                                   |
-| `oc.session`      | `{ requestID, session: { id, title, parentID?, time? } }`          |
-| `oc.status`       | `{ requestID, status: { ... } | null }`                            |
-| `oc.aborted`      | `{ sessionID, requestID }`                                        |
-| `oc.prompted`     | `{ sessionID, requestID }`                                        |
-| `error`           | `{ code, message, context? }`                                     |
+**Center → EYE — command frame** (unchanged legacy shape; commands still use it):
 
-## Center → Bridge
+```json
+{ "type": "oc.session.get", "id": "<requestID>", "ts": 1731302400, "payload": { … } }
+```
 
-| type              | payload                                                          |
-|-------------------|------------------------------------------------------------------|
-| `welcome`         | `{ sessionID: "<bridge-session-token>" }`                         |
-| `remind`          | `{ sessionID, text }`                                             |
-| `abort`           | `{ sessionID }`                                                   |
-| `oc.session.get`  | `{ requestID, sessionID }`                                        |
-| `oc.status.get`   | `{ requestID }`                                                   |
-| `oc.session.list` | `{ requestID }`                                                   |
-| `oc.abort`        | `{ sessionID, requestID }`                                        |
-| `oc.prompt_async` | `{ sessionID, parts, noReply?, requestID }`                       |
-| `error`           | `{ code, message, context? }`                                     |
+**Replies** are unified envelopes: `ack` (status `success`,
+`detail = { taskType, requestID, … }`) or `error` (status `failure`,
+`detail = { reason, message?, context?, requestID? }`, plus the envelope `sessionID`
+when the failing command targeted a session). `taskType` + `requestID` correlate the
+reply with the command's `id`.
+
+## EYE → Center events
+
+| type | detail | notes |
+|---|---|---|
+| `register` | see Register detail below | first frame of every connection |
+| `heartbeat` | `{}` | every 12s; Center's lease reaps after 30s of silence |
+| `unregister` | `{ reason? }` | best-effort on plugin dispose |
+| `user_text_input` | `{ model?, directory?, parentSessionID?, updatedAt? }` | genuine user message; revives a stopped session |
+| `user_command` | — | no host sends it today; reserved for observed user-issued commands |
+| `agent_text_output` | `{ model?, directory?, parentSessionID?, updatedAt? }` | agent produced text |
+| `agent_tool_call` | `{ toolName?, model?, directory?, parentSessionID?, updatedAt? }` | agent called a tool; `boss`/`boss_stop`/`boss_progress` never revive a stopped session |
+| `session_idle` | `{ directory? }` | run finished, waiting for input |
+| `session_abort` | `{ directory? }` | native interruption observed |
+| `session_deleted` | `{ directory? }` | native session deletion observed |
+| `boss_quiet` | `{ minutes, directory? }` | `boss` tool: quiet-threshold report |
+| `boss_stop` | `{ requestID, directory?, worktree? }` | `boss` tool: session finished / blocked |
+| `boss_progress` | `{ progressPercent?, remainingSeconds?, directory? }` | `boss` tool: progress estimate |
+| `ack` | `{ taskType, requestID, … }` | success receipt for a Center command |
+| `error` | `{ reason, message?, context?, requestID? }` | capability failure / unsupported |
+| `debug` | `{ source, event, kind, sessionID?, requestID?, detail?, durationMs? }` | opt-in (OPENBOSS_EYE_DEBUG=1); identifiers truncated |
+
+`sessionID` is required on every session-scoped type; `sessionName`, `projectName` and
+`eyeID` ride along when the host knows them.
+
+### Register detail
+
+```json
+{
+  "name": "EYE",                    // compatibility-gate key (must equal the Center policy name)
+  "eyeInstanceID": "<uuid>",        // stable per agent per host (~/.<agent>/<agent>/eye-instance.id)
+  "eyeID": "<hostID>_<agentPID>_<projectSlot>",
+  "groupingMode": "by_host",
+  "eyeStartedAtMs": 1791711007832,  // process start estimate (still reported)
+  "version": "0.2.34",              // must be >= compatible.json minCompatible
+  "abilities": ["events.active", "tools.boss", "oc.session.get", "…"],
+  "directory": "/path/to/workspace",
+  "project": "<host's own project id, when it has one>",
+  "worktree": "/path/tag", "serverUrl": "", "opencodeVersion": "",
+  "agentPID": 10186,                // process that owns this connection (legacy key: eyePID)
+  "eyeProcessId": 10186, "parentProcessId": 1000, "agentProcessPID": 10186,
+  "nonce": "<uuid>", "token": "<center-token when readable>"
+}
+```
+
+Center replies with a `welcome` command frame.
+
+## Center → EYE commands
+
+| type | payload | ack |
+|---|---|---|
+| `oc.session.get` | `{ requestID, sessionID }` | `{ taskType, requestID, session? }` — absent session = the asking eye's verdict |
+| `oc.session.list` | `{ requestID }` | `{ taskType, requestID, sessions: [] }` |
+| `oc.status.get` | `{ requestID }` | `{ taskType, requestID, status: { busy: { … } } }` |
+| `send.message` | `{ sessionID, taskID, type, content, extend? }` | `{ taskType, requestID, sessionID, taskID, type, eyeInstanceID }` |
+| `agent.md.set` | `{ content, taskID? }` | `{ taskType, requestID, path, written, replaced, taskID }` |
+| `agent.md.check` | `{}` | `{ taskType, requestID, path, missing, hash?, content? }` |
+| `welcome` | reserved | — |
+
+`taskType` values: `send.message`, `boss_stop`, `oc.session.get`, `oc.session.list`,
+`oc.status.get`, `agent.md.set`, `agent.md.check`. `send.message.type` is the task
+flavour (`reminder`, `test`, …); `extend` carries type-specific fields (e.g. reminder
+`suppressUntil`, `forceReminder`).
+
+## Identity
+
+- `hostID` — UUID persisted at `~/.openboss/host-id`; identifies the machine.
+- `agentPID` — the process that owns the connection: the agent software's own process
+  for an in-process eye plugin (opencode/openclaw/workbuddy/deepseek-harness), the hook
+  forwarder's process for hook-attributed hosts. An eye has no process of its own.
+  Wire key renamed from `eyePID`; Center still accepts the legacy `eyePID` key.
+- `eyeID` — `${hostID}_${agentPID}_${projectSlot}`:
+  - `projectSlot` is the eye's workspace key: `-` when the host has no project concept
+    (process-scoped eye: deepseek-harness, openclaw), `hostID_-1_-1` for the hosts that
+    pin the NOT_PAIRABLE sentinel (claude, chatgpt, workbuddy), otherwise the host's
+    project/workspace id with every character outside `[A-Za-z0-9._-]` replaced by `-`
+    (opencode: `location.project.id`). The rule is frozen: changing it renames every eye.
+  - Eyes that predate the field (no `eyeID` sent) are derived by Center as
+    `${hostID}_${agentPID}_${eyeStartedAtMs}`.
+  - One workspace = one eye identity; a plugin reload inside the same process keeps it,
+    a process restart gets a new one.
+- `eyeInstanceID` — stable per agent per host across reconnects; Center uses it (plus the
+  agent name) to recognize the same plugin process.
+
+## Grouping and selection
+
+- `groupingMode` is Center's per-agent policy, not a host claim: `by_host` for opencode,
+  openclaw, workbuddy, claude, chatgpt; `by_process` otherwise.
+- A `by_process` group selects one `agentPID` inside an exact `agent + hostID` group.
+- A `by_host` group selects the whole `agent + hostID` group. Every connection of a
+  selected group passes the selection gate, so a host running several workspaces in one
+  process holds several eyes at once (one identity per workspace).
+
+## Session ownership and routing
+
+- Every session-scoped frame stamps the reporting eye's `eyeID`; Center records it on the
+  Session Sheet (`eyeID` column). **The latest reporter owns the session.**
+- Session-scoped requests (polls, reminders, messages, stop) go to the recorded owner eye
+  first, and to that ONE connection.
+- Only the owner's verdict is authoritative: an owner's `oc.session.get` ack without a
+  session means *not found*, and an owner's error reply is final (no other eye is asked).
+- If no owner is recorded (session predates the field) the legacy resolution applies:
+  the eye the session last communicated with, then the eye whose registered `directory`
+  matches the session's, then the group.
+- If the owner is not connected, the request falls back to a same-`agent + hostID` eye
+  (preferring a matching `directory`). Such a fallback answer is **best effort**: a found
+  session is used, but a "not found" is not — Center keeps the session's state and reports
+  `session owner eye did not answer` instead of deleting it.
+- Lifecycle HTTP hooks may attribute their source with
+  `{ hostID, eyeID, sourceEyeID?, agentPID, eyeStartedAtMs?, agentProcessPID? }`
+  (`sourceEyeID` aliases `eyeID`; `eyePID` aliases `agentPID`). An accepted claim must
+  match a registered eye exactly; incomplete or unmatched claims never fall back to
+  arbitrary eye metadata.
 
 ## Conventions
 
-- `register` is the first frame Bridge sends; Center responds with `welcome`.
-- `hostID` is a UUID persisted at `~/.openboss/host-id`. During migration, the legacy `~/.wogo/host-id` is copied without being removed. It identifies the host, not a particular Bridge or Agent process.
-- `bridgePID` is the Bridge process PID. `agentProcessPID`, when supplied, is the PID of the Agent process that the Bridge serves. They are distinct fields and must not be substituted for one another.
-- `bridgeStartedAtMs` is the Bridge process start time in Unix milliseconds. `bridgeID` is derived exactly as `${hostID}_${bridgePID}_${bridgeStartedAtMs}` and identifies one Bridge process incarnation.
-- `groupingMode` is Center's policy for the registered agent: `opencode` uses `by_process`; `chatgpt`, `workbuddy`, and `openclaw` use `by_host`; other agents default to `by_process`. Center normalizes the value from the agent policy rather than trusting a Bridge-supplied policy.
-- A `by_process` group selects one `bridgePID` within an exact `agent + hostID` group. A `by_host` group selects the exact `agent + hostID` group as a whole, and ignores the requested PID. There is no universal PID-selection rule and no broad location or LAN fallback.
-- All `oc.*` frames use `requestID` for correlation. Bridge responds with the matching `oc.*` result.
-- Heartbeat interval: 10–15s. Center lease timeout: 30s without heartbeat.
-- `bridgeInstanceID` must change across restarts; nonce adds entropy.
-- `event.active.parentSessionID`, when present, is the session's immediate parent (the same field name the Session Sheet column uses). Only this single fact is reported; Center and the UI derive the full ancestor chain by walking these parent links. Legacy bridges may still send `parentID` or a root-first `ancestors` chain — Center resolves the direct parent with the precedence parentSessionID → parentID → last ancestor.
-- Bridges translate Agent-native signals into these public facts. Center alone decides monitoring state and sends any Session-changing command back to the owning Bridge.
-- `event.abort` reports an observed native interruption; `event.idle` reports a completed run waiting for input; `event.deleted` reports a native session deletion.
-
-## Session serving bridge and hook attribution
-
-- The first selected Bridge that observes a session becomes its serving bridge. Subsequent lifecycle events from other Bridges are retained as observations but do not replace the serving bridge immediately.
-- If the serving bridge disconnects, Center keeps that serving role during the disconnect debounce, 10 seconds by default. Afterward, Center may promote the latest observation from a connected Bridge in the same Bridge group. A connected but stale serving bridge may likewise be replaced after the observation-stale interval, 300 seconds by default.
-- Session-scoped commands go only to the current selected serving bridge. If no serving bridge exists or delivery fails, the operation returns `no bridge`; it does not route through stale directory, agent, process, or location metadata.
-- Lifecycle HTTP hooks may attribute their source with `{ hostID, bridgeID, sourceBridgeID?, bridgePID, bridgeStartedAtMs, agentProcessPID? }`. `sourceBridgeID` is a compatibility alias for `bridgeID`.
-- A hook source claim is accepted only when `hostID`, `bridgeID` or `sourceBridgeID`, `bridgePID`, and `bridgeStartedAtMs` are all present; its derived `bridgeID` and all supplied registration fields must exactly match a live Bridge for the same agent. If `agentProcessPID` is supplied, it must also match. Incomplete or unmatched claims do not fall back to arbitrary Bridge metadata.
+- Heartbeat every 12s; Center's lease expires a silent connection after 30s; a
+  disconnected eye stays visible in the UI for `eyeDisplayRetentionSec` (60s default).
+- Correlated commands: the EYE times out after 30s and reports an `error`; Center
+  distinguishes a transport failure (send/timeout, retryable against another eye) from a
+  delivered error reply (final).
+- The compatibility gate keys on the register `name` (`EYE`) and `version`
+  (`EYE/_compatible/compatible.json`, mirrored into the Center binary): name must match
+  exactly, version must be >= `minCompatible`.
+- Reconnect uses exponential backoff 0.5s → 30s; a re-register is idempotent and
+  re-derives all routing from the frames that follow.
+- `groupingMode`, `agentPID`/`eyePID`, `eyeID` and `abilities` are advisory inputs: Center
+  normalizes `groupingMode` from its own policy and never trusts a claim over its own
+  state.

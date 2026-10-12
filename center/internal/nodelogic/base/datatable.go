@@ -98,6 +98,7 @@ var fieldSetters = map[string]func(n *sheet.Node, v string) bool{
 	"Model":             strPtrSetter(func(n *sheet.Node) *string { return &n.Model }),
 	"Project":           strPtrSetter(func(n *sheet.Node) *string { return &n.Project }),
 	"ProjectName":       strPtrSetter(func(n *sheet.Node) *string { return &n.ProjectName }),
+	"EyeID":             strPtrSetter(func(n *sheet.Node) *string { return &n.EyeID }),
 	"RemindFailedCount": intSetter(func(n *sheet.Node) *int { return &n.RemindFailedCount }),
 	// ParentSessionID 走 SetHierarchy：只改字段不重挂树会把 Children 写坏。
 	// Sheet 未绑定时退回直改字段（面板预览/单测）。
@@ -143,6 +144,7 @@ var fieldClearers = map[string]func(n *sheet.Node){
 	"Model":              func(n *sheet.Node) { n.Model = "" },
 	"Project":            func(n *sheet.Node) { n.Project = "" },
 	"ProjectName":        func(n *sheet.Node) { n.ProjectName = "" },
+	"EyeID":              func(n *sheet.Node) { n.EyeID = "" },
 	"RemindFailedCount":  func(n *sheet.Node) { n.RemindFailedCount = 0 },
 	"ProgressPercent":    func(n *sheet.Node) { n.ProgressPercent = nil },
 	"RemainingSeconds":   func(n *sheet.Node) { n.RemainingSeconds = nil },
@@ -299,6 +301,7 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 		"Model":              n.Model,
 		"Project":            n.Project,
 		"ProjectName":        n.ProjectName,
+		"EyeID":              n.EyeID,
 		"State":              n.State,
 		"StateColor":         n.StateColor,
 		"LastValidAt":        n.LastValidAt,

@@ -71,7 +71,7 @@ export default {
   const bag = new DisposeBag();
   const authToken = readCenterToken();
   const wsURL = await resolveCenterURL();
-  const registration = createEyeRegistrationIdentity(pairByHost());
+  const registration = createEyeRegistrationIdentity(pairByHost(), ctx.location?.project?.id);
   const identity: EyeIdentity = {
     eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
     hostID: registration.hostID,

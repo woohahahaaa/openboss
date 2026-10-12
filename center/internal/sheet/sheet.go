@@ -71,6 +71,13 @@ type Node struct {
 	// reporting eye's host changes the next time it is (re)created empty.
 	// Empty for nodes created by callers that never learned a host.
 	HostID string `json:"hostID" group:"基础信息" desc:"上报 eye 所在主机标识" kind:"text"`
+	// EyeID is the identity of the eye currently reporting this session
+	// (hostID_agentPID_projectID; see the EYE identity helper). It is the
+	// routing key for every session-scoped Center → eye interaction: the
+	// recorded eye is asked first and only ITS "session not found" is
+	// authoritative. Stamped from the reporting eye on every session-scoped
+	// frame — the latest reporter owns the session.
+	EyeID string `json:"eyeID" group:"基础信息" desc:"上报该会话的 eye 标识（hostID_agentPID_projectID）" kind:"text"`
 	// SessionName is the human-readable session title, when known.
 	SessionName string `json:"sessionName" group:"基础信息" desc:"会话标题" kind:"text"`
 	// Model is the model ID (providerID/modelID) used by the session, when known.
@@ -928,6 +935,32 @@ func (s *Sheet) UpdateProjectName(id, name string) {
 	if n, ok := s.index[id]; ok {
 		n.ProjectName = name
 	}
+}
+
+// UpdateEyeID records the eye that owns a session (the reporting eye's
+// identity, stamped on every session-scoped frame). The latest reporter wins:
+// a session that moves between eyes (workspace reopened in another process)
+// keeps being routable without any separate pairing state machine.
+func (s *Sheet) UpdateEyeID(id, eyeID string) {
+	if id == "" || eyeID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := s.index[id]; ok {
+		n.EyeID = eyeID
+	}
+}
+
+// EyeIDOf returns the recorded owner eye of a session ("" when unknown). It is
+// the routing key for session-scoped Center → eye requests.
+func (s *Sheet) EyeIDOf(id string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if n, ok := s.index[id]; ok && n != nil {
+		return n.EyeID
+	}
+	return ""
 }
 
 // UpdateHierarchy records the host-reported parent link and record-update time

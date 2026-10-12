@@ -22,6 +22,11 @@ function loadOrCreateEyeInstanceID(agent, baseDir) {
   writeAtomic(path, fresh);
   return fresh;
 }
+function projectSlot(raw) {
+  if (raw === undefined || raw === "")
+    return "-";
+  return raw.replace(/[^A-Za-z0-9._-]+/g, "-");
+}
 function readSafe(path) {
   try {
     const raw = readFileSync(path, "utf8").trim();
@@ -2332,7 +2337,8 @@ class EyeManager {
       ...env,
       time,
       host: this.hostID(),
-      agentType: this.agentType()
+      agentType: this.agentType(),
+      eyeID: this.opts.identity.eyeID
     };
   }
   hostID() {
@@ -2657,7 +2663,7 @@ import { randomUUID as randomUUID3 } from "node:crypto";
 import { closeSync as closeSync2, mkdirSync as mkdirSync3, openSync as openSync2, readFileSync as readFileSync5, unlinkSync, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import { dirname as dirname3, join as join4 } from "node:path";
-function createEyeRegistrationIdentity(groupingMode) {
+function createEyeRegistrationIdentity(groupingMode, rawProjectId) {
   const hostID = readOrCreateHostID();
   const agentPID = process.pid;
   const eyeStartedAtMs = Date.now() - Math.floor(process.uptime() * 1000);
@@ -2666,7 +2672,7 @@ function createEyeRegistrationIdentity(groupingMode) {
     groupingMode,
     agentPID,
     eyeStartedAtMs,
-    eyeID: `${hostID}_${agentPID}_${eyeStartedAtMs}`
+    eyeID: `${hostID}_${agentPID}_${projectSlot(rawProjectId)}`
   };
 }
 function readOrCreateHostID() {
@@ -2928,7 +2934,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.33";
+var EYE_VERSION = "0.2.34";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
@@ -2965,7 +2971,7 @@ var openboss_EYE_default = {
     const bag = new DisposeBag;
     const authToken = readCenterToken();
     const wsURL = await resolveCenterURL();
-    const registration = createEyeRegistrationIdentity(pairByHost());
+    const registration = createEyeRegistrationIdentity(pairByHost(), ctx.location?.project?.id);
     const identity = {
       eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
       hostID: registration.hostID,
