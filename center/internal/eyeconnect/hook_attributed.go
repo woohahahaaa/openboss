@@ -3,7 +3,7 @@ package eyeconnect
 // TypeHookAttributed method — used by host software that reports sessions only
 // over HTTP lifecycle hooks and exposes no observable stream on the eye's
 // WebSocket (chatgpt). Its eye/MCP child is short-lived and pinned to the
-// NOT_PAIRABLE sentinel (-1 on eyePID/eyeStartedAtMs), so Center can neither
+// NOT_PAIRABLE sentinel (-1 on agentPID/eyeStartedAtMs), so Center can neither
 // pair by process identity nor by observation: the session leaves no pairing
 // record at all.
 //

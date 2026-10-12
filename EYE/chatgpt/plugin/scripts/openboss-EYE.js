@@ -700,7 +700,7 @@ function parseCodexHook(raw) {
   push("hostID", rec?.hostID);
   push("eyeID", rec?.eyeID);
   push("sourceEyeID", rec?.sourceEyeID);
-  push("eyePID", rec?.eyePID);
+  push("agentPID", rec?.agentPID);
   push("eyeStartedAtMs", rec?.eyeStartedAtMs);
   push("agentProcessPID", rec?.agentProcessPID);
   return {
@@ -970,14 +970,14 @@ import { dirname, join as join4 } from "node:path";
 var NOT_PAIRABLE = -1;
 async function createEyeRegistrationIdentity(groupingMode) {
   const hostID = await readOrCreateHostID();
-  const eyePID = NOT_PAIRABLE;
+  const agentPID = NOT_PAIRABLE;
   const eyeStartedAtMs = NOT_PAIRABLE;
   return {
     hostID,
     groupingMode,
-    eyePID,
+    agentPID,
     eyeStartedAtMs,
-    eyeID: `${hostID}_${eyePID}_${eyeStartedAtMs}`
+    eyeID: `${hostID}_${agentPID}_${eyeStartedAtMs}`
   };
 }
 async function readOrCreateHostID() {
@@ -1883,7 +1883,7 @@ class EyeManager {
       abilities: identity.abilities === undefined ? undefined : [...identity.abilities],
       nonce: identity.nonce,
       startedAtUnixMs: identity.startedAtUnixMs,
-      eyePID: identity.eyePID,
+      agentPID: identity.agentPID,
       eyeProcessId: identity.eyeProcessId,
       parentProcessId: identity.parentProcessId,
       agentProcessPID: identity.agentProcessPID,
@@ -2177,7 +2177,7 @@ function defaultTimers() {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.20";
+var EYE_VERSION = "0.2.21";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
@@ -2265,7 +2265,7 @@ async function runMcp() {
     eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
-    eyePID: mainPid,
+    agentPID: mainPid,
     eyeStartedAtMs: registration.eyeStartedAtMs,
     eyeID: registration.eyeID,
     agent: AGENT_NAME,
@@ -2392,7 +2392,7 @@ async function runSmoke() {
     eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
-    eyePID: process.pid,
+    agentPID: process.pid,
     eyeStartedAtMs: registration.eyeStartedAtMs,
     eyeID: registration.eyeID,
     agent: AGENT_NAME,

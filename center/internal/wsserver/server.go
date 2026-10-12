@@ -2107,14 +2107,14 @@ func (s *Server) BindSessionSource(sessionID, agent string, source protocol.Hook
 		return false
 	}
 	if protocol.DeriveEyeID(protocol.EyeIdentity{
-		HostID: source.HostID, EyePID: source.EyePID, EyeStartedAtMs: source.EyeStartedAtMs,
+		HostID: source.HostID, AgentPID: source.PID(), EyeStartedAtMs: source.EyeStartedAtMs,
 	}) != source.RegisteredEyeID() {
 		return false
 	}
 	s.mu.RLock()
 	var pairedEye *conn
 	for _, candidate := range s.active[agent] {
-		if candidate.register == nil || candidate.register.HostID != source.HostID || candidate.register.EyeID != source.RegisteredEyeID() || candidate.register.EyePID != source.EyePID || candidate.register.EyeStartedAtMs != source.EyeStartedAtMs {
+		if candidate.register == nil || candidate.register.HostID != source.HostID || candidate.register.EyeID != source.RegisteredEyeID() || candidate.register.AgentPID != source.PID() || candidate.register.EyeStartedAtMs != source.EyeStartedAtMs {
 			continue
 		}
 		if source.AgentProcessPID != nil && (candidate.register.AgentProcessPID == nil || *candidate.register.AgentProcessPID != *source.AgentProcessPID) {
@@ -2675,7 +2675,7 @@ func registerPayloadFromDetail(agentType, host string, d protocol.RegisterDetail
 		EyeInstanceID:   d.EyeInstanceID,
 		HostID:          protocol.HostID(host),
 		GroupingMode:    d.GroupingMode,
-		EyePID:          d.EyePID,
+		AgentPID:        d.PID(),
 		EyeStartedAtMs:  d.EyeStartedAtMs,
 		EyeID:           d.EyeID,
 		Agent:           agentType,
@@ -2942,9 +2942,9 @@ func (s *Server) handleRegister(c *conn, p protocol.RegisterPayload) {
 		return
 	}
 	p = normalizeRegistrationGrouping(p)
-	if p.EyeID == "" && p.HostID != "" && p.EyePID > 0 && p.EyeStartedAtMs > 0 {
+	if p.EyeID == "" && p.HostID != "" && p.AgentPID > 0 && p.EyeStartedAtMs > 0 {
 		p.EyeID = protocol.DeriveEyeID(protocol.EyeIdentity{
-			HostID: p.HostID, EyePID: p.EyePID, EyeStartedAtMs: p.EyeStartedAtMs,
+			HostID: p.HostID, AgentPID: p.AgentPID, EyeStartedAtMs: p.EyeStartedAtMs,
 		})
 	}
 	if p.EyeInstanceID == "" {

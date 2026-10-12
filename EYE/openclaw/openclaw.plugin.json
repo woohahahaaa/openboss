@@ -2,7 +2,7 @@
   "id": "openclaw-eye",
   "name": "OpenBoss EYE",
   "description": "Connects OpenBoss Center to OpenClaw: reports session activity and injects quiet-session reminders.",
-  "version": "0.2.15",
+  "version": "0.2.16",
   "activation": {
     "onStartup": true
   },

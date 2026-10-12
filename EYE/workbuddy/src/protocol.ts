@@ -65,7 +65,7 @@ export interface RegisterPayload {
   eyeInstanceID: string;
   hostID: string;
   groupingMode: GroupingMode;
-  eyePID?: number;
+  agentPID?: number;
   eyeStartedAtMs: number;
   eyeID: string;
   agent?: string;
@@ -519,8 +519,12 @@ export interface RegisterDetail {
   nonce?: string;
   /** Center auth token (~/.openboss/center-token). */
   token?: string;
-  /** by_process-only process identity; never sent under by_host. */
-  eyePID?: number;
+  /** The process that owns this connection: the agent software's own process
+   *  for an in-process eye plugin (opencode/openclaw/workbuddy/dsh), the hook
+   *  forwarder's process for hook-attributed hosts (claude/chatgpt). Named
+   *  after the agent it belongs to, not after an "eye process" — an eye has no
+   *  process of its own. Mirrors protocol.go RegisterDetail.AgentPID. */
+  agentPID?: number;
   eyeProcessId?: number;
   parentProcessId?: number;
   agentProcessPID?: number;

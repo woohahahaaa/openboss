@@ -174,7 +174,7 @@ const registration = createEyeRegistrationIdentity(pairByHost());
       eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
-    eyePID: registration.eyePID,
+    agentPID: registration.agentPID,
     eyeStartedAtMs: registration.eyeStartedAtMs,
     eyeID: registration.eyeID,
     agent: AGENT_NAME,
@@ -534,7 +534,7 @@ async function runStandalone(): Promise<void> {
       eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
-    eyePID: registration.eyePID,
+    agentPID: registration.agentPID,
     eyeStartedAtMs: registration.eyeStartedAtMs,
     eyeID: registration.eyeID,
     agent: AGENT_NAME,
@@ -656,14 +656,14 @@ function hookSourceFields(hook: Record<string, unknown>): Record<string, string 
   const hostID = typeof hook.hostID === "string" ? hook.hostID : "";
   const eyeID = typeof hook.eyeID === "string" ? hook.eyeID : "";
   const sourceEyeID = typeof hook.sourceEyeID === "string" ? hook.sourceEyeID : "";
-  const eyePID = typeof hook.eyePID === "number" ? hook.eyePID : 0;
+  const agentPID = typeof hook.agentPID === "number" ? hook.agentPID : 0;
   const eyeStartedAtMs = typeof hook.eyeStartedAtMs === "number" ? hook.eyeStartedAtMs : 0;
   const agentProcessPID = typeof hook.agentProcessPID === "number" ? hook.agentProcessPID : 0;
   return {
     ...(hostID !== "" ? { hostID } : {}),
     ...(eyeID !== "" ? { eyeID } : {}),
     ...(sourceEyeID !== "" ? { sourceEyeID } : {}),
-    ...(eyePID > 0 ? { eyePID } : {}),
+    ...(agentPID > 0 ? { agentPID } : {}),
     ...(eyeStartedAtMs > 0 ? { eyeStartedAtMs } : {}),
     ...(agentProcessPID > 0 ? { agentProcessPID } : {}),
   };

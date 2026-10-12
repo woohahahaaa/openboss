@@ -40,7 +40,7 @@ export interface ClaudeHookRecord {
   hostID?: unknown;
   eyeID?: unknown;
   sourceEyeID?: unknown;
-  eyePID?: unknown;
+  agentPID?: unknown;
   eyeStartedAtMs?: unknown;
   agentProcessPID?: unknown;
 }
@@ -87,7 +87,7 @@ export function parseClaudeHook(raw: unknown): NormalizedClaudeHook {
   push("hostID", rec?.hostID);
   push("eyeID", rec?.eyeID);
   push("sourceEyeID", rec?.sourceEyeID);
-  push("eyePID", rec?.eyePID);
+  push("agentPID", rec?.agentPID);
   push("eyeStartedAtMs", rec?.eyeStartedAtMs);
   push("agentProcessPID", rec?.agentProcessPID);
   return {

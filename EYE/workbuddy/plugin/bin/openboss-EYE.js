@@ -2596,7 +2596,7 @@ class EyeManager {
       abilities: identity.abilities === undefined ? undefined : [...identity.abilities],
       nonce: identity.nonce,
       startedAtUnixMs: identity.startedAtUnixMs,
-      eyePID: identity.eyePID,
+      agentPID: identity.agentPID,
       eyeProcessId: identity.eyeProcessId,
       parentProcessId: identity.parentProcessId,
       agentProcessPID: identity.agentProcessPID,
@@ -2897,14 +2897,14 @@ import { dirname as dirname2, join as join4 } from "node:path";
 var NOT_PAIRABLE = -1;
 function createEyeRegistrationIdentity(groupingMode) {
   const hostID = readOrCreateHostID();
-  const eyePID = NOT_PAIRABLE;
+  const agentPID = NOT_PAIRABLE;
   const eyeStartedAtMs = NOT_PAIRABLE;
   return {
     hostID,
     groupingMode,
-    eyePID,
+    agentPID,
     eyeStartedAtMs,
-    eyeID: `${hostID}_${eyePID}_${eyeStartedAtMs}`
+    eyeID: `${hostID}_${agentPID}_${eyeStartedAtMs}`
   };
 }
 function readOrCreateHostID() {
@@ -3326,7 +3326,7 @@ function startMcpServer(opts) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.29";
+var EYE_VERSION = "0.2.30";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
@@ -3431,7 +3431,7 @@ async function runPlugin() {
     eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
-    eyePID: registration.eyePID,
+    agentPID: registration.agentPID,
     eyeStartedAtMs: registration.eyeStartedAtMs,
     eyeID: registration.eyeID,
     agent: AGENT_NAME,
@@ -3714,7 +3714,7 @@ async function runStandalone() {
     eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
-    eyePID: registration.eyePID,
+    agentPID: registration.agentPID,
     eyeStartedAtMs: registration.eyeStartedAtMs,
     eyeID: registration.eyeID,
     agent: AGENT_NAME,
@@ -3828,14 +3828,14 @@ function hookSourceFields(hook) {
   const hostID = typeof hook.hostID === "string" ? hook.hostID : "";
   const eyeID = typeof hook.eyeID === "string" ? hook.eyeID : "";
   const sourceEyeID = typeof hook.sourceEyeID === "string" ? hook.sourceEyeID : "";
-  const eyePID = typeof hook.eyePID === "number" ? hook.eyePID : 0;
+  const agentPID = typeof hook.agentPID === "number" ? hook.agentPID : 0;
   const eyeStartedAtMs = typeof hook.eyeStartedAtMs === "number" ? hook.eyeStartedAtMs : 0;
   const agentProcessPID = typeof hook.agentProcessPID === "number" ? hook.agentProcessPID : 0;
   return {
     ...hostID !== "" ? { hostID } : {},
     ...eyeID !== "" ? { eyeID } : {},
     ...sourceEyeID !== "" ? { sourceEyeID } : {},
-    ...eyePID > 0 ? { eyePID } : {},
+    ...agentPID > 0 ? { agentPID } : {},
     ...eyeStartedAtMs > 0 ? { eyeStartedAtMs } : {},
     ...agentProcessPID > 0 ? { agentProcessPID } : {}
   };

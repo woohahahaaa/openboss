@@ -9,16 +9,14 @@
 # 一、项目信息
 # ===========================================================================
 
-APP_NAME="OpenBoss"
-APP_ID="openboss"
-DEFAULT_PORT="${OPENBOSS_DEFAULT_PORT:-18799}"
+# 身份与默认端口在项目根目录 woohkit.json（name / id / defaultPort）。
+
 STATE_DIR="${OPENBOSS_STATE_DIR:-$HOME/.openboss}"
 BIN="${OPENBOSS_HOME:-$STATE_DIR}/app/openboss"
 LOG_STEM="center"
 
 WEB_DIR="$ROOT_DIR/web"
 EMBED_DIR="$ROOT_DIR/center/internal/app/webui/dist"
-WEB_PORT="$DEFAULT_PORT"
 VITE_PORT=18006
 EXTRA_PORTS="$VITE_PORT"
 

@@ -4,7 +4,7 @@
 // .mcp.json). The MCP child is short-lived — it dies when the session
 // ends — so deriving EyeID from process.pid / process.uptime() would
 // change the ID on every MCP respawn, breaking Center's pair recovery.
-// We pin eyePID and eyeStartedAtMs to the NOT_PAIRABLE sentinel, so the
+// We pin agentPID and eyeStartedAtMs to the NOT_PAIRABLE sentinel, so the
 // EyeID stays stable across respawns.
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -28,9 +28,9 @@ afterEach(() => {
 });
 
 describe("createEyeRegistrationIdentity (claude)", () => {
-    test("pins eyePID and eyeStartedAtMs to NOT_PAIRABLE — MCP child is per-session", async () => {
+    test("pins agentPID and eyeStartedAtMs to NOT_PAIRABLE — MCP child is per-session", async () => {
         const id = await createEyeRegistrationIdentity("by_host");
-        expect(id.eyePID).toBe(NOT_PAIRABLE);
+        expect(id.agentPID).toBe(NOT_PAIRABLE);
         expect(id.eyeStartedAtMs).toBe(NOT_PAIRABLE);
         expect(NOT_PAIRABLE).toBe(-1);
     });

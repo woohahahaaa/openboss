@@ -32,7 +32,7 @@ func TestBindHookSource_binds_complete_registered_identity(t *testing.T) {
 	source := protocol.HookSource{
 		HostID:          "host-1",
 		EyeID:           "host-1_123_456",
-		EyePID:          123,
+		AgentPID:          123,
 		EyeStartedAtMs:  456,
 		AgentProcessPID: ptr(789),
 	}
@@ -68,7 +68,7 @@ func TestBindHookSource_preserves_legacy_directory_and_agent_fallback(t *testing
 func TestBindHookSource_does_not_fallback_when_claim_is_unregistered(t *testing.T) {
 	// Given
 	binder := &hookSourceBinderFake{}
-	source := protocol.HookSource{HostID: "host-1", EyeID: "host-1_123_456", EyePID: 123, EyeStartedAtMs: 456}
+	source := protocol.HookSource{HostID: "host-1", EyeID: "host-1_123_456", AgentPID: 123, EyeStartedAtMs: 456}
 
 	// When
 	bindHookSource(binder, "session-1", "chatgpt", "/workspace", source)

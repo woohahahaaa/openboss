@@ -41,10 +41,13 @@ func GroupingModeForAgent(agent string) GroupingMode {
 type HostID string
 type EyeID string
 
-// EyeIdentity contains the stable identity inputs for one eye process.
+// EyeIdentity contains the stable identity inputs for one eye process. The
+// pid is the process that owns the connection — for in-process plugins that is
+// the agent software's own process, which is why the wire field is named
+// agentPID.
 type EyeIdentity struct {
 	HostID         HostID
-	EyePID         int
+	AgentPID       int
 	EyeStartedAtMs int64
 }
 
@@ -52,12 +55,28 @@ type EyeIdentity struct {
 // processes are independent from eye WebSocket processes, so Center treats
 // this as a claim until it exactly matches a registered eye.
 type HookSource struct {
-	HostID          HostID `json:"hostID,omitempty"`
-	EyeID           EyeID  `json:"eyeID,omitempty"`
-	SourceEyeID     EyeID  `json:"sourceEyeID,omitempty"`
-	EyePID          int    `json:"eyePID,omitempty"`
-	EyeStartedAtMs  int64  `json:"eyeStartedAtMs,omitempty"`
-	AgentProcessPID *int   `json:"agentProcessPID,omitempty"`
+	HostID HostID `json:"hostID,omitempty"`
+	EyeID  EyeID  `json:"eyeID,omitempty"`
+	// SourceEyeID is the legacy alias of EyeID.
+	SourceEyeID EyeID `json:"sourceEyeID,omitempty"`
+	// AgentPID is the process that owns the connection (the agent software's
+	// process for an in-process eye plugin; the hook forwarder's process for
+	// hook-attributed hosts). Read it through PID().
+	AgentPID int `json:"agentPID,omitempty"`
+	// EyePID is the legacy wire name of AgentPID. Eyes and hook scripts
+	// installed before the rename still send it; PID() accepts both.
+	EyePID          int   `json:"eyePID,omitempty"`
+	EyeStartedAtMs  int64 `json:"eyeStartedAtMs,omitempty"`
+	AgentProcessPID *int  `json:"agentProcessPID,omitempty"`
+}
+
+// PID returns the claimed eye/agent process id, accepting the legacy `eyePID`
+// wire name for sources that predate the rename.
+func (s HookSource) PID() int {
+	if s.AgentPID > 0 {
+		return s.AgentPID
+	}
+	return s.EyePID
 }
 
 // RegisteredEyeID returns the explicitly named source eye, accepting
@@ -72,18 +91,18 @@ func (s HookSource) RegisteredEyeID() EyeID {
 // IsComplete reports whether a hook source has all fields needed to verify its
 // claimed eye identity against a WebSocket registration.
 func (s HookSource) IsComplete() bool {
-	return s.HostID != "" && s.RegisteredEyeID() != "" && s.EyePID > 0 && s.EyeStartedAtMs > 0
+	return s.HostID != "" && s.RegisteredEyeID() != "" && s.PID() > 0 && s.EyeStartedAtMs > 0
 }
 
 // HasClaim distinguishes a legacy hook from an incomplete or unverified source
 // assertion, which must not fall back to arbitrary eye metadata.
 func (s HookSource) HasClaim() bool {
-	return s.HostID != "" || s.EyeID != "" || s.SourceEyeID != "" || s.EyePID > 0 || s.EyeStartedAtMs > 0 || s.AgentProcessPID != nil
+	return s.HostID != "" || s.EyeID != "" || s.SourceEyeID != "" || s.PID() > 0 || s.EyeStartedAtMs > 0 || s.AgentProcessPID != nil
 }
 
-// DeriveEyeID deterministically identifies an eye process on a host.
+// DeriveEyeID deterministically identifies an eye connection on a host.
 func DeriveEyeID(identity EyeIdentity) EyeID {
-	return EyeID(fmt.Sprintf("%s_%d_%d", identity.HostID, identity.EyePID, identity.EyeStartedAtMs))
+	return EyeID(fmt.Sprintf("%s_%d_%d", identity.HostID, identity.AgentPID, identity.EyeStartedAtMs))
 }
 
 // EYE → Center unified event types (16; see the unified-message-format doc §3).
@@ -290,25 +309,40 @@ func (d Detail) Bool(key string) bool {
 
 // RegisterDetail is the `register` event detail (connection layer).
 type RegisterDetail struct {
-	Name            string       `json:"name"`
-	EyeInstanceID   string       `json:"eyeInstanceID"`
-	EyeID           EyeID        `json:"eyeID"`
-	GroupingMode    GroupingMode `json:"groupingMode"`
-	EyeStartedAtMs  int64        `json:"eyeStartedAtMs"`
-	Version         string       `json:"version"`
-	Abilities       []string     `json:"abilities,omitempty"`
-	Token           string       `json:"token,omitempty"`
-	Directory       string       `json:"directory,omitempty"`
-	Project         string       `json:"project,omitempty"`
-	Worktree        string       `json:"worktree,omitempty"`
-	ServerURL       string       `json:"serverUrl,omitempty"`
-	EyePID          int          `json:"eyePID,omitempty"`
-	OpenCodeVersion string       `json:"opencodeVersion,omitempty"`
-	Nonce           string       `json:"nonce,omitempty"`
-	EyeProcessId    int          `json:"eyeProcessId,omitempty"`
-	ParentProcessId int          `json:"parentProcessId,omitempty"`
-	StartedAtUnixMs int64        `json:"startedAtUnixMs,omitempty"`
-	AgentProcessPID *int         `json:"agentProcessPID,omitempty"`
+	Name           string       `json:"name"`
+	EyeInstanceID  string       `json:"eyeInstanceID"`
+	EyeID          EyeID        `json:"eyeID"`
+	GroupingMode   GroupingMode `json:"groupingMode"`
+	EyeStartedAtMs int64        `json:"eyeStartedAtMs"`
+	Version        string       `json:"version"`
+	Abilities      []string     `json:"abilities,omitempty"`
+	Token          string       `json:"token,omitempty"`
+	Directory      string       `json:"directory,omitempty"`
+	Project        string       `json:"project,omitempty"`
+	Worktree       string       `json:"worktree,omitempty"`
+	ServerURL      string       `json:"serverUrl,omitempty"`
+	// AgentPID is the process that owns this connection: the agent software's
+	// own process for an in-process eye plugin (the hook forwarder's process
+	// for hook-attributed hosts). Read it through PID().
+	AgentPID int `json:"agentPID,omitempty"`
+	// EyePID is the legacy wire name of AgentPID, still sent by eyes installed
+	// before the rename; PID() accepts both.
+	EyePID          int    `json:"eyePID,omitempty"`
+	OpenCodeVersion string `json:"opencodeVersion,omitempty"`
+	Nonce           string `json:"nonce,omitempty"`
+	EyeProcessId    int    `json:"eyeProcessId,omitempty"`
+	ParentProcessId int    `json:"parentProcessId,omitempty"`
+	StartedAtUnixMs int64  `json:"startedAtUnixMs,omitempty"`
+	AgentProcessPID *int   `json:"agentProcessPID,omitempty"`
+}
+
+// PID returns the registering process id, accepting the legacy `eyePID` wire
+// name for eyes that predate the rename.
+func (d RegisterDetail) PID() int {
+	if d.AgentPID > 0 {
+		return d.AgentPID
+	}
+	return d.EyePID
 }
 
 // HeartbeatDetail is the empty `heartbeat` event detail.
@@ -543,7 +577,7 @@ type RegisterPayload struct {
 	EyeInstanceID   string       `json:"eyeInstanceID"`
 	HostID          HostID       `json:"hostID"`
 	GroupingMode    GroupingMode `json:"groupingMode"`
-	EyePID          int          `json:"eyePID"`
+	AgentPID        int          `json:"agentPID"`
 	EyeStartedAtMs  int64        `json:"eyeStartedAtMs"`
 	EyeID           EyeID        `json:"eyeID"`
 	Agent           string       `json:"agent,omitempty"`

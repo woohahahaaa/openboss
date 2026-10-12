@@ -53,14 +53,14 @@ import { homedir as homedir2 } from "node:os";
 import { dirname, join as join2 } from "node:path";
 function createEyeRegistrationIdentity(groupingMode) {
   const hostID = readOrCreateHostID();
-  const eyePID = process.pid;
+  const agentPID = process.pid;
   const eyeStartedAtMs = Date.now() - Math.floor(process.uptime() * 1000);
   return {
     hostID,
     groupingMode,
-    eyePID,
+    agentPID,
     eyeStartedAtMs,
-    eyeID: `${hostID}_${eyePID}_${eyeStartedAtMs}`
+    eyeID: `${hostID}_${agentPID}_${eyeStartedAtMs}`
   };
 }
 function readOrCreateHostID() {
@@ -1197,7 +1197,7 @@ class EyeManager {
       abilities: identity.abilities === undefined ? undefined : [...identity.abilities],
       nonce: identity.nonce,
       startedAtUnixMs: identity.startedAtUnixMs,
-      eyePID: identity.eyePID,
+      agentPID: identity.agentPID,
       eyeProcessId: identity.eyeProcessId,
       parentProcessId: identity.parentProcessId,
       agentProcessPID: identity.agentProcessPID,
@@ -2000,7 +2000,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.2";
+var EYE_VERSION = "0.2.3";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
@@ -2123,7 +2123,7 @@ function buildManager() {
     eyeInstanceID: loadOrCreateEyeInstanceID(AGENT_NAME),
     hostID: registration.hostID,
     groupingMode: registration.groupingMode,
-    eyePID: registration.eyePID,
+    agentPID: registration.agentPID,
     eyeStartedAtMs: registration.eyeStartedAtMs,
     eyeID: registration.eyeID,
     agent: AGENT_NAME,

@@ -90,7 +90,7 @@ func TestSendToPairedEyeFallbackHookAttributedAgent(t *testing.T) {
 	s := New(Config{})
 	reg := protocol.RegisterPayload{
 		Agent: "chatgpt", EyeInstanceID: "c1", HostID: protocol.HostID("h1"),
-		EyePID: -1, EyeStartedAtMs: -1, Directory: "/codex",
+		AgentPID: -1, EyeStartedAtMs: -1, Directory: "/codex",
 	}
 	ws := mustRegisterEye(t, s, reg)
 	s.SetSessionAgent("S1", "chatgpt")

@@ -3,7 +3,7 @@
 // WorkBuddy EYE runs as a per-session MCP child process; the MCP child is
 // short-lived (lives exactly as long as the session). Deriving EyeID from
 // process.pid / process.uptime() would change the ID on every MCP respawn
-// and break Center's pair recovery — so the helper pins eyePID and
+// and break Center's pair recovery — so the helper pins agentPID and
 // eyeStartedAtMs to the NOT_PAIRABLE sentinel, and EyeID stays stable
 // across respawns.
 
@@ -28,9 +28,9 @@ afterEach(() => {
 });
 
 describe("createEyeRegistrationIdentity (workbuddy)", () => {
-    test("pins eyePID and eyeStartedAtMs to NOT_PAIRABLE — MCP child is per-session", () => {
+    test("pins agentPID and eyeStartedAtMs to NOT_PAIRABLE — MCP child is per-session", () => {
         const id = createEyeRegistrationIdentity("by_host");
-        expect(id.eyePID).toBe(NOT_PAIRABLE);
+        expect(id.agentPID).toBe(NOT_PAIRABLE);
         expect(id.eyeStartedAtMs).toBe(NOT_PAIRABLE);
         expect(NOT_PAIRABLE).toBe(-1);
     });

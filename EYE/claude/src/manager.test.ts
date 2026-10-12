@@ -25,7 +25,7 @@ const IDENTITY: EyeIdentity = {
   eyeInstanceID: "inst-001",
   hostID: "host-test-001",
   groupingMode: "by_host",
-  eyePID: 4312,
+  agentPID: 4312,
   eyeStartedAtMs: 1731302400123,
   eyeID: "host-test-001_4312_1731302400123",
   agent: "claude",
@@ -82,7 +82,7 @@ describe("EyeManager identity + lifecycle", () => {
     const p = env.event.detail;
     expect(p.eyeInstanceID).toBe("inst-001");
     expect(p.groupingMode).toBe("by_host");
-    expect(p.eyePID).toBe(4312);
+    expect(p.agentPID).toBe(4312);
     expect(p.eyeProcessId).toBeUndefined();
     expect(p.parentProcessId).toBeUndefined();
     expect(p.agentProcessPID).toBeUndefined();

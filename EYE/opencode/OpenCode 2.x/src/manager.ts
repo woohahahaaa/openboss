@@ -153,7 +153,7 @@ export interface EyeIdentity {
   eyeInstanceID: string;
   hostID: string;
   groupingMode: GroupingMode;
-  eyePID?: number;
+  agentPID?: number;
   eyeStartedAtMs: number;
   eyeID: string;
   agent: string;
@@ -919,7 +919,7 @@ export class EyeManager {
       // agent process in the UI, (b) warn when a second agent process
       // connects, and (c) offer per-process restart. Sending the PID costs
       // nothing and unblocks all three; older Center builds ignore it.
-      eyePID: identity.eyePID,
+      agentPID: identity.agentPID,
       eyeProcessId: identity.eyeProcessId,
       parentProcessId: identity.parentProcessId,
       agentProcessPID: identity.agentProcessPID,

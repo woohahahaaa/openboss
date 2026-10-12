@@ -22,7 +22,7 @@ const IDENTITY: EyeIdentity = {
   eyeInstanceID: "inst-001",
   hostID: "host-test-001",
   groupingMode: "by_process",
-  eyePID: 4312,
+  agentPID: 4312,
   eyeStartedAtMs: 1731302400123,
   eyeID: "host-test-001_4312_1731302400123",
   agent: "opencode",
@@ -101,7 +101,7 @@ describe("EyeManager identity + lifecycle", () => {
     expect(d.eyeInstanceID).toBe("inst-001");
     expect(d.eyeID).toBe("host-test-001_4312_1731302400123");
     expect(d.groupingMode).toBe("by_process");
-    expect(d.eyePID).toBe(4312);
+    expect(d.agentPID).toBe(4312);
     expect(d.eyeStartedAtMs).toBe(1731302400123);
     expect(d.name).toBe("EYE");
     expect(d.version).toBe("0.1.0");

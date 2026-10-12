@@ -1,7 +1,7 @@
 // Host identity for the Claude Code EYE package: a stable per-host id
 // persisted under ~/.openboss/host-id plus the per-process EYE registration
 // identity (derived the same way center/internal/protocol/protocol.go does:
-// hostID_eyePID_eyeStartedAtMs). Ported from _legacy/claude/src/identity.ts.
+// hostID_agentPID_eyeStartedAtMs). Ported from _legacy/claude/src/identity.ts.
 //
 // Async file I/O so the MCP handshake isn't gated on synchronous mkdir/
 // openSync/writeFileSync during startup.
@@ -10,7 +10,7 @@
 // .mcp.json). The MCP child is short-lived — it dies when the session
 // ends — so deriving EyeID from the child's real PID + startedAt would
 // change the ID on every MCP respawn, breaking Center's pair recovery. We
-// pin eyePID and eyeStartedAtMs to the NOT_PAIRABLE sentinel (-1) so the
+// pin agentPID and eyeStartedAtMs to the NOT_PAIRABLE sentinel (-1) so the
 // EyeID stays stable across respawns: hostID (per-host persisted UUID) +
 // stable EyeInstanceID (per-agent persisted UUID, loaded by the caller)
 // is enough for by_host grouping and pair recovery. OpenCode/OpenClaw
@@ -26,7 +26,7 @@ export type GroupingMode = "by_process" | "by_host";
 export interface EyeRegistrationIdentity {
   readonly hostID: string;
   readonly groupingMode: GroupingMode;
-  readonly eyePID: number;
+  readonly agentPID: number;
   readonly eyeStartedAtMs: number;
   readonly eyeID: string;
 }
@@ -34,7 +34,7 @@ export interface EyeRegistrationIdentity {
 /**
  * Sentinel for EYE hosts whose MCP/plugin process is too short-lived to
  * pair by real PID + startedAt. The eyeID string is derived as
- * `${hostID}_${eyePID}_${eyeStartedAtMs}`; using this constant for both
+ * `${hostID}_${agentPID}_${eyeStartedAtMs}`; using this constant for both
  * fields makes the derived EyeID stable across respawns (MCP children die
  * when their session ends) AND gives Center a way to recognize "this eye
  * cannot be paired by process identity — fall back to last-activity routing"
@@ -51,14 +51,14 @@ export async function createEyeRegistrationIdentity(
   // per-session and dies when the session ends, so any value derived from
   // process.pid / process.uptime() would change every respawn and break
   // EyeID stability.
-  const eyePID = NOT_PAIRABLE;
+  const agentPID = NOT_PAIRABLE;
   const eyeStartedAtMs = NOT_PAIRABLE;
   return {
     hostID,
     groupingMode,
-    eyePID,
+    agentPID,
     eyeStartedAtMs,
-    eyeID: `${hostID}_${eyePID}_${eyeStartedAtMs}`,
+    eyeID: `${hostID}_${agentPID}_${eyeStartedAtMs}`,
   };
 }
 

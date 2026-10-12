@@ -32,7 +32,7 @@ export interface CodexHookRecord {
   hostID?: unknown;
   eyeID?: unknown;
   sourceEyeID?: unknown;
-  eyePID?: unknown;
+  agentPID?: unknown;
   eyeStartedAtMs?: unknown;
   agentProcessPID?: unknown;
 }
@@ -75,7 +75,7 @@ export function parseCodexHook(raw: unknown): NormalizedCodexHook {
   push("hostID", rec?.hostID);
   push("eyeID", rec?.eyeID);
   push("sourceEyeID", rec?.sourceEyeID);
-  push("eyePID", rec?.eyePID);
+  push("agentPID", rec?.agentPID);
   push("eyeStartedAtMs", rec?.eyeStartedAtMs);
   push("agentProcessPID", rec?.agentProcessPID);
   return {

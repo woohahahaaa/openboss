@@ -68,11 +68,11 @@ describe("parseClaudeHook", () => {
   });
 
   test("passes through the plugin identity (HookSource)", () => {
-    const hook = parseClaudeHook({ hostID: "h", eyeID: "b", eyePID: 12, whatever: true });
+    const hook = parseClaudeHook({ hostID: "h", eyeID: "b", agentPID: 12, whatever: true });
     expect(hook.hookSource).toEqual({
       hostID: "h",
       eyeID: "b",
-      eyePID: 12,
+      agentPID: 12,
     });
   });
 });
@@ -101,7 +101,7 @@ describe("hookBody unified envelope", () => {
       reason: "r",
       hostID: "h",
       eyeID: "e",
-      eyePID: 12,
+      agentPID: 12,
     });
     const body = hookBody(hook, "claude");
     expect(body.event.type).toBe(EVENT.AgentToolCall);
@@ -117,7 +117,7 @@ describe("hookBody unified envelope", () => {
       reason: "r",
       hostID: "h",
       eyeID: "e",
-      eyePID: 12,
+      agentPID: 12,
     });
   });
 });

@@ -50,7 +50,7 @@ describe("canonical _source manager", () => {
     eyeInstanceID: "inst-src",
     hostID: "host-src",
     groupingMode: "by_host",
-    eyePID: 1,
+    agentPID: 1,
     eyeStartedAtMs: 1731302400000,
     eyeID: "host-src_1_1731302400000",
     agent: "claude",

@@ -131,7 +131,7 @@ type eyeHookEnvelope struct {
 
 // hookSourceFromEnvelope recovers the hook attribution identity from the new
 // envelope. The envelope's `host` is the authoritative hostID; the eye/process
-// identity fields (eyeID, eyePID, eyeStartedAtMs, agentProcessPID) ride inside
+// identity fields (eyeID, agentPID, eyeStartedAtMs, agentProcessPID) ride inside
 // detail exactly as the old hook body carried them, so hook-attributed routing
 // (which decides which machine receives reminders) keeps working.
 func hookSourceFromEnvelope(env protocol.EventEnvelope, d protocol.Detail) protocol.HookSource {
@@ -147,7 +147,12 @@ func hookSourceFromEnvelope(env protocol.EventEnvelope, d protocol.Detail) proto
 	}
 	s.EyeID = protocol.EyeID(d.Str("eyeID"))
 	s.SourceEyeID = protocol.EyeID(d.Str("sourceEyeID"))
-	s.EyePID = d.Int("eyePID")
+	s.AgentPID = d.Int("agentPID")
+	if s.AgentPID == 0 {
+		// Legacy wire name still sent by hook scripts installed before the
+		// rename.
+		s.AgentPID = d.Int("eyePID")
+	}
 	s.EyeStartedAtMs = d.Int64("eyeStartedAtMs")
 	if raw, ok := d["agentProcessPID"]; ok {
 		var n int

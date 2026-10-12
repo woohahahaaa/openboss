@@ -1,7 +1,7 @@
 // Host identity for the WorkBuddy EYE package: a stable per-host id persisted
 // under ~/.openboss/host-id plus the per-process EYE registration identity
 // (derived the same way center/internal/protocol/protocol.go does:
-// hostID_eyePID_eyeStartedAtMs).
+// hostID_agentPID_eyeStartedAtMs).
 //
 // WorkBuddy spawns one `codebuddy --serve` plus one MCP child process per
 // session, so the EYE processes group BY_HOST. The MCP child is short-lived
@@ -9,7 +9,7 @@
 // real PID + startedAt would change the ID every time the MCP child re-spawns
 // — breaking Center's ability to pair sessions across reconnects.
 //
-// To get a stable EyeID across MCP respawns, we pin eyePID and eyeStartedAtMs
+// To get a stable EyeID across MCP respawns, we pin agentPID and eyeStartedAtMs
 // to the NOT_PAIRABLE sentinel (see below). The remaining components — hostID
 // (persisted per host) and the stable EyeInstanceID UUID (loaded from
 // ~/.{agent}/eye-instance.id by the caller) — are unchanged across restarts.
@@ -27,7 +27,7 @@ export type GroupingMode = "by_process" | "by_host";
 export interface EyeRegistrationIdentity {
   readonly hostID: string;
   readonly groupingMode: GroupingMode;
-  readonly eyePID: number;
+  readonly agentPID: number;
   readonly eyeStartedAtMs: number;
   readonly eyeID: string;
 }
@@ -35,7 +35,7 @@ export interface EyeRegistrationIdentity {
 /**
  * Sentinel for EYE hosts whose MCP/plugin process is too short-lived to
  * pair by real PID + startedAt. The eyeID string is derived as
- * `${hostID}_${eyePID}_${eyeStartedAtMs}`; using this constant for both
+ * `${hostID}_${agentPID}_${eyeStartedAtMs}`; using this constant for both
  * fields makes the derived EyeID stable across respawns (MCP children die
  * when their session ends) AND gives Center a way to recognize "this eye
  * cannot be paired by process identity — fall back to last-activity routing"
@@ -52,14 +52,14 @@ export function createEyeRegistrationIdentity(groupingMode: GroupingMode): EyeRe
   // EyeID stability. hostID alone is enough for the by_host grouping scope;
   // pair recovery keys on the stable EyeInstanceID UUID (see
   // identity-instance.ts).
-  const eyePID = NOT_PAIRABLE;
+  const agentPID = NOT_PAIRABLE;
   const eyeStartedAtMs = NOT_PAIRABLE;
   return {
     hostID,
     groupingMode,
-    eyePID,
+    agentPID,
     eyeStartedAtMs,
-    eyeID: `${hostID}_${eyePID}_${eyeStartedAtMs}`,
+    eyeID: `${hostID}_${agentPID}_${eyeStartedAtMs}`,
   };
 }
 
