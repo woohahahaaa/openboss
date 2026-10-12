@@ -3580,3 +3580,21 @@
 .search-flash-card {
     animation: search-flash-card-fade 6s linear both;
 }
+
+/* ---------------------------------------------------------------------------
+ * 图标统一去掉圆角笔画。
+ * 两套图标库都是把 linecap/linejoin 写成 svg 元素上的 presentation
+ * attribute；CSS 能覆盖属性，所以这两条在 dev/prod 都稳定生效。
+ *   - lucide：svg 自带 .lucide 类。
+ *   - IconPark：外层 span 是 .i-icon（prefix=i），linecap/join 写在内部的
+ *     <path> 上，所以直接覆盖 path。
+ * IconPark 另有 IconProvider（main.tsx）这一"参数"写法，但 dev 下 Vite 会把
+ * es/runtime 预打包成独立实例、与图标内部的 ../runtime 不是同一个模块，
+ * 上下文传不到图标，所以这里用 CSS 兜底，保证两条路都一致。
+ * 单个图标若想单独用回圆角，在组件上传 strokeLinecap/strokeLinejoin 即可。
+ * ------------------------------------------------------------------------- */
+.lucide,
+.i-icon path {
+    stroke-linecap: butt;
+    stroke-linejoin: miter;
+}

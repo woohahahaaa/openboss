@@ -6,15 +6,18 @@
 // ============================================================================
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
+import FolderIcon from '@icon-park/react/es/icons/FolderClose';
 import type { SheetNode } from '@/lib/types';
 import { formatCountdown, metaLineParts } from '@/lib/types';
 import { chipColor } from '@/lib/colors';
 import { SessionEditModal, type SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import {
     ROW,
+    PROJECT_ROW,
     levelClass,
     levelWidth,
     computeTrunks,
+    rowHeight,
     type FlatNode,
 } from './sessionsheet';
 import './sessionsheet.css';
@@ -117,6 +120,10 @@ export function SessionTree({
     const visible = flat;
 
     const trunks = useMemo(() => computeTrunks(visible), [visible]);
+    const sheetHeight = useMemo(
+        () => visible.reduce((h, fn) => h + rowHeight(fn), 0),
+        [visible],
+    );
 
     if (visible.length === 0) {
         return <div className="wg-sheet-empty">暂无 session</div>;
@@ -136,7 +143,7 @@ export function SessionTree({
                     ['--wg-row-h' as string]: `${ROW.height}px`,
                 }}
             >
-                <svg className="wg-trunks" width="100%" height={visible.length * ROW.height}>
+                <svg className="wg-trunks" width="100%" height={sheetHeight}>
                     {trunks.map((t, i) => (
                         <line
                             key={i}
@@ -149,9 +156,34 @@ export function SessionTree({
                     ))}
                 </svg>
                 {visible.map((fn) => {
+                    const pre1W = levelWidth(fn.depth);
+                    if (fn.kind === 'project') {
+                        // 合成项目分组行：一级样式、不可点、不弹编辑框。
+                        return (
+                            <div
+                                key={`project:${fn.key}`}
+                                className="wg-session-row wg-project-row"
+                                style={{ height: PROJECT_ROW.height }}
+                                title={fn.label}
+                            >
+                                <div className="part-pre1" style={{ width: pre1W }} />
+                                <div className="part-main">
+                                    <span className="part-main-title-row">
+                                        <FolderIcon
+                                            className="wg-project-icon"
+                                            size={12}
+                                            theme="outline"
+                                            fill="currentColor"
+                                        />
+                                        <span className="part-title wg-project-title">{fn.label}</span>
+                                        <span className="wg-project-count">{fn.count} session</span>
+                                    </span>
+                                </div>
+                            </div>
+                        );
+                    }
                     const n = fn.node;
                     const cls = levelClass(fn.depth);
-                    const pre1W = levelWidth(fn.depth);
                     const isActive = activeID === n.sessionID;
                     const meta = metaLineParts(n, reminderLimit, nowSecs);
                     return (

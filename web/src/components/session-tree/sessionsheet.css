@@ -178,3 +178,30 @@
     text-align: center;
     font-size: 13px;
 }
+
+/* 项目分组行（合成行）：一级样式、整行不可点，用底色与真实会话行区分。 */
+.wg-project-row {
+    cursor: default;
+    background: color-mix(in oklab, var(--muted) 55%, transparent);
+}
+/* 项目行只有一行，横线画在行高中间（与几何里的 PROJECT_ROW.lineY 一致）。 */
+.wg-project-row .part-pre1::before {
+    top: 15px;
+}
+.wg-project-title {
+    font-weight: 700;
+    letter-spacing: 0.02em;
+}
+/* 项目行前的 folder 图标（IconPark），跟标题同一行、颜色比正文灰再暗一档。 */
+.wg-project-icon {
+    display: inline-block;
+    flex-shrink: 0;
+    margin-right: 6px;
+    color: color-mix(in oklab, var(--muted-foreground) 78%, black);
+    vertical-align: middle;
+}
+.wg-project-count {
+    margin-left: 8px;
+    color: var(--muted-foreground);
+    font-size: 12px;
+}

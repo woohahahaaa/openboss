@@ -427,7 +427,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                         {agentLabel ?? 'Sessions'}
                     </span>
                     <span className="wg-content-sub">
-                        {flat.length} session <span className="wg-content-sep"> · </span>
+                        {flat.filter((f) => f.kind === 'session').length} session <span className="wg-content-sep"> · </span>
                         {activeAgent?.pairingEnabled ? (
                             <button
                                 type="button"
