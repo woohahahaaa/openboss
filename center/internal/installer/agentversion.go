@@ -6,7 +6,6 @@
 //
 //	opencode  → `opencode --version` (PATH)
 //	chatgpt   → bundled ChatGPT.app codex binary or `codex` on PATH, `--version`
-//	openclaw  → `openclaw --version` (PATH)
 //	claude    → `claude --version` (~/.claude/local/claude, else PATH)
 //	workbuddy → /Applications/WorkBuddy.app Contents/Info.plist, falling back
 //	           to ~/.workbuddy/settings.json, then ~/.workbuddy presence
@@ -38,8 +37,7 @@ type AgentVersion struct {
 }
 
 // versionProbeOutputRe extracts the first purely numeric dotted version from
-// probe output ("opencode v2.0.18", "codex-cli 0.153.1", "OpenClaw 2026.8.2
-// (0965053)").
+// probe output ("opencode v2.0.18", "codex-cli 0.153.1", "Claude Code 1.2.3").
 var versionProbeOutputRe = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)*`)
 
 // parseProbeOutput returns the first numeric dotted version in raw, or "".
@@ -73,8 +71,6 @@ func DefaultVersionProber() VersionProber {
 				return AgentVersion{}, nil // Codex/ChatGPT not installed
 			}
 			return probeCommand(bin, []string{"--version"})
-		case "openclaw":
-			return probeCommand("openclaw", []string{"--version"})
 		case "claude":
 			bin := claudeBin()
 			if bin == "" {

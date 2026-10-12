@@ -1,7 +1,7 @@
 // Shared core of the `boss_progress` tool: the agent proactively reports its
 // own estimate of completion. Each host package wraps this core into its own
-// tool-registration shape (OpenCode custom tool / OpenClaw registerTool / MCP
-// tool). The report is fire-and-forget (unified `boss_progress` event, no
+// tool-registration shape (OpenCode custom tool / MCP tool). The report is
+// fire-and-forget (unified `boss_progress` event, no
 // ack): a dropped progress report costs nothing — the next one overwrites it.
 // Center stores the latest values on the session and the UI renders them next
 // to the session state (percent + remaining time as 天时分).

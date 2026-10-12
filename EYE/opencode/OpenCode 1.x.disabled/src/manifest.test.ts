@@ -124,7 +124,7 @@ describe("agentMatchesDirectory", () => {
     const composed = composeManifest(baseManifestSource, agentManifestOverrides);
     expect(composed.agent).toBe("opencode");
     expect(agentMatchesDirectory(composed, "opencode")).toBe(true);
-    expect(agentMatchesDirectory(composed, "openclaw")).toBe(false);
+    expect(agentMatchesDirectory(composed, "chatgpt")).toBe(false);
   });
 });
 

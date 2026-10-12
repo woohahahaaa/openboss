@@ -2339,7 +2339,7 @@ function defaultTimers() {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.4";
+var EYE_VERSION = "0.2.5";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

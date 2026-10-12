@@ -5,7 +5,7 @@
 // tool calls) that would immediately resurrect the session so the user never
 // sees the stopped state.
 //
-// Ported from EYE/openclaw/src/stop-suppressor.ts.
+// Ported from the shared EYE stop-suppressor helper.
 
 export interface StopSuppressor {
   /** Suppress a session indefinitely (until `clear`). */

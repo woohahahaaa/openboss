@@ -1563,7 +1563,7 @@ func (s *Server) agentAttributedTarget(agent string) *conn {
 //
 // Returns nil when the session has no agent attribution, when the agent's
 // connection method is not hook-attributed, or when no live eye of the agent
-// is connected. Other agents (opencode/openclaw/workbuddy) keep the strict
+// is connected. Other agents (opencode/workbuddy) keep the strict
 // pairing gate: an unpaired session must not leak to an arbitrary workspace
 // eye (cross-talk protection).
 func (s *Server) hookAttributedTarget(sessionID string) *conn {
@@ -2012,6 +2012,16 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 	// lifecycle events — showing pairing events for a host that does not
 	// support pairing is misleading.
 	canPair := eyeconnect.SupportsPairing(c.agent)
+	// An ACCEPTED observation makes this connection the session's owner: record
+	// its identity (the CONNECTION's registered eyeID — never a frame-level
+	// claim) on the Session Sheet, so later polls and commands route back to
+	// exactly this eye. A rejected observation must not stamp.
+	stampOwner := func(accepted bool) bool {
+		if accepted && s.cfg.OnSessionEye != nil {
+			s.cfg.OnSessionEye(sessionID, connEyeID(c))
+		}
+		return accepted
+	}
 	s.pairedEyeMu.Lock()
 	s.setSessionAgentLocked(sessionID, c.agent)
 	s.pairedEyeMu.Unlock()
@@ -2040,7 +2050,7 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 		// the event processed (their sessions are only visible in Center
 		// through this stream) — just without any pairing claim.
 		s.pairedEyeMu.Unlock()
-		return eyeconnect.TypeForAgent(c.agent) != eyeconnect.TypeHookAttributed
+		return stampOwner(eyeconnect.TypeForAgent(c.agent) != eyeconnect.TypeHookAttributed)
 	}
 	if state.pairedEye == nil {
 		state.pairedEye = c
@@ -2059,9 +2069,9 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 	// 配对模式关闭：收消息不受配对约束——任何连接的观察都照常处理，配对记录
 	// 只留给 UI 展示（发送侧同样按归属 agent 路由、不查配对记录）。
 	if !s.pairingEnabledFor(c.agent) {
-		return true
+		return stampOwner(true)
 	}
-	return isPairedEye
+	return stampOwner(isPairedEye)
 }
 
 // pairingEnabledFor consults the runtime pairing gate (supported host + a
@@ -2131,24 +2141,55 @@ func (s *Server) BindSessionSource(sessionID, agent string, source protocol.Hook
 	}) != source.RegisteredEyeID() {
 		return false
 	}
-	s.mu.RLock()
-	var pairedEye *conn
-	for _, candidate := range s.active[agent] {
-		if candidate.register == nil || candidate.register.HostID != source.HostID || candidate.register.EyeID != source.RegisteredEyeID() || candidate.register.AgentPID != source.PID() || candidate.register.EyeStartedAtMs != source.EyeStartedAtMs {
-			continue
-		}
-		if source.AgentProcessPID != nil && (candidate.register.AgentProcessPID == nil || *candidate.register.AgentProcessPID != *source.AgentProcessPID) {
-			continue
-		}
-		pairedEye = candidate
-		break
-	}
-	s.mu.RUnlock()
+	pairedEye := s.matchHookSourceEye(agent, source)
 	if pairedEye == nil {
 		return false
 	}
 	s.bindPairedEye(sessionID, pairedEye)
 	return true
+}
+
+// MatchSessionSource verifies a hook source claim against a registered eye and
+// returns that eye's identity (the CONNECTION's registered eyeID) — the same
+// routing key an observed frame records on the Session Sheet. Unlike
+// BindSessionSource it is independent of the pairing switch and of the
+// process-identity completeness rule: hosts that pin the NOT_PAIRABLE identity
+// (claude, chatgpt) claim `hostID_-1_-1` and are matched by host + eyeID, with
+// the process fields verified only when the claim carries them. A hook-reported
+// session therefore follows the same owner-based routing as an observed one.
+func (s *Server) MatchSessionSource(agent string, source protocol.HookSource) (string, bool) {
+	if agent == "" || source.HostID == "" || source.RegisteredEyeID() == "" {
+		return "", false
+	}
+	c := s.matchHookSourceEye(agent, source)
+	if c == nil {
+		return "", false
+	}
+	return connEyeID(c), true
+}
+
+// matchHookSourceEye finds the registered connection a hook source claim names:
+// host, eyeID, and — when the claim carries them — the process identity fields
+// must all match, so a claim can only ever point at a real eye of that host.
+func (s *Server) matchHookSourceEye(agent string, source protocol.HookSource) *conn {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, candidate := range s.active[agent] {
+		if candidate.register == nil || candidate.register.HostID != source.HostID || candidate.register.EyeID != source.RegisteredEyeID() {
+			continue
+		}
+		if source.PID() > 0 && candidate.register.AgentPID != source.PID() {
+			continue
+		}
+		if source.EyeStartedAtMs > 0 && candidate.register.EyeStartedAtMs != source.EyeStartedAtMs {
+			continue
+		}
+		if source.AgentProcessPID != nil && (candidate.register.AgentProcessPID == nil || *candidate.register.AgentProcessPID != *source.AgentProcessPID) {
+			continue
+		}
+		return candidate
+	}
+	return nil
 }
 
 // UnpairSession immediately clears the routing pair while retaining all
@@ -2373,12 +2414,6 @@ func (s *Server) dispatch(c *conn, env protocol.EventEnvelope) {
 	// type: refresh the sheet name from any envelope that carries one.
 	if env.SessionName != "" && env.SessionID != "" && s.cfg.OnSessionInfo != nil {
 		s.cfg.OnSessionInfo(protocol.SessionInfoPayload{SessionID: env.SessionID, Title: env.SessionName, Directory: detail.Str("directory")})
-	}
-	// Every session-scoped frame carries the reporting eye's identity: it is
-	// the session's routing key from then on (last reporter wins), so Center
-	// never has to guess which eye owns a session.
-	if env.EyeID != "" && env.SessionID != "" && s.cfg.OnSessionEye != nil {
-		s.cfg.OnSessionEye(env.SessionID, env.EyeID)
 	}
 
 	switch env.Event.Type {
@@ -3185,6 +3220,13 @@ func (s *Server) sessionEyeTarget(host, agent, id string) *conn {
 	if host != "" && string(c.register.HostID) != host {
 		return nil
 	}
+	// The selection gate still decides which process Center talks to: a
+	// recorded owner that is no longer selected must not be addressed directly
+	// — the request falls back to the (selection-aware) legacy resolution, and
+	// the fallback-answer rule keeps a non-owner verdict harmless.
+	if !s.isSelectedConn(c) {
+		return nil
+	}
 	return c
 }
 
@@ -3214,9 +3256,11 @@ func (s *Server) connByEyeID(agent, eyeID string) *conn {
 		}
 	}
 	s.mu.RUnlock()
-	for _, c := range candidates {
-		if s.isConnected(c) {
-			return c
+	// Newest first: a process that re-registered with the same eyeID leaves the
+	// superseded connection behind, and only the newest one can serve requests.
+	for i := len(candidates) - 1; i >= 0; i-- {
+		if s.isConnected(candidates[i]) {
+			return candidates[i]
 		}
 	}
 	return nil

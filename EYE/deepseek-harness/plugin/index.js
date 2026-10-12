@@ -22,6 +22,11 @@ function loadOrCreateEyeInstanceID(agent, baseDir) {
   writeAtomic(path, fresh);
   return fresh;
 }
+function projectSlot(raw) {
+  if (raw === undefined || raw === "")
+    return "-";
+  return raw.replace(/[^A-Za-z0-9._-]+/g, "-");
+}
 function readSafe(path) {
   try {
     const raw = readFileSync(path, "utf8").trim();
@@ -60,7 +65,7 @@ function createEyeRegistrationIdentity(groupingMode) {
     groupingMode,
     agentPID,
     eyeStartedAtMs,
-    eyeID: `${hostID}_${agentPID}_${eyeStartedAtMs}`
+    eyeID: `${hostID}_${agentPID}_${projectSlot(undefined)}`
   };
 }
 function readOrCreateHostID() {
@@ -2001,7 +2006,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.4";
+var EYE_VERSION = "0.2.6";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

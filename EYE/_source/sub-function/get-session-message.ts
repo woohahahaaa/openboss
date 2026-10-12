@@ -1,7 +1,7 @@
 // Canonical _source implementation of capability "get.session_message"
 // (design docs/Debug.md §3). Hosts replace this file with a real
 // implementation that archives session-lifecycle events intercepted by the
-// host plugin (opencode/openclaw/workbuddy record into the shared
+// host plugin (opencode/workbuddy record into the shared
 // sessionLifecycle archive; chatgpt answers unsupported because its session
 // events arrive via a separate hook-forwarder process). The canonical version
 // returns a stable "unsupported" result so a host that never wired an

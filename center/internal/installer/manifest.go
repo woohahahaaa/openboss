@@ -82,7 +82,7 @@ type Operation struct {
 	// To is the replacement substring (modify).
 	To string `json:"to,omitempty"`
 	// Key is the dotted JSON path to set on the target file (jsonSet), e.g.
-	// "plugins.entries.openclaw-EYE".
+	// "extraKnownMarketplaces.openboss-local".
 	Key string `json:"key,omitempty"`
 	// Value is the JSON value to set at Key (jsonSet). The value replaces the
 	// current node at that path; everything else in the file is preserved.
@@ -119,7 +119,7 @@ type DetectSpec struct {
 	// VersionRegex extracts the version from a version file's content.
 	VersionRegex string `json:"versionRegex"`
 	// ExpectedName is the naming-rule filename/directory the plugin must use,
-	// e.g. "openboss-EYE.js" or "openclaw-EYE". center reports a naming
+	// e.g. "openboss-EYE.js" or "openboss-EYE". center reports a naming
 	// violation when an install is found somewhere that does not match it.
 	ExpectedName string `json:"expectedName"`
 }
@@ -202,7 +202,7 @@ type Installed struct {
 	// InstallPath is the first detected installed file path, or "".
 	InstallPath string
 	// ExpectedName is the manifest's naming rule (detect.expectedName),
-	// e.g. "openboss-EYE.js" or "openclaw-EYE".
+	// e.g. "openboss-EYE.js" or "openboss-EYE".
 	ExpectedName string
 	// ContentChecked reports whether the installed payload was compared
 	// against the archive copy shipped in the EYE package tree. False when
@@ -626,7 +626,7 @@ func checkInstalledManifest(in DetectInput, dir string, m *Manifest) (Installed,
 				base := filepath.Base(p)
 				// Accept the expected name as the file itself (opencode:
 				// .../plugins/openboss-EYE.js) or as any ancestor directory
-				// (openclaw: .../extensions/openclaw-EYE/dist/index.js).
+				// (workbuddy: .../plugins/openboss-EYE/bin/openboss-EYE.js).
 				nameOK := base == m.Detect.ExpectedName
 				for parent := filepath.Dir(p); parent != "" && parent != string(filepath.Separator); parent = filepath.Dir(parent) {
 					if filepath.Base(parent) == m.Detect.ExpectedName {

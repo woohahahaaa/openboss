@@ -1,6 +1,6 @@
 // Shared core of the `boss_stop` tool (Subfunctions.md 第三类 agent.stop_tool).
 // Each host package wraps this core into its own tool-registration shape
-// (OpenCode custom tool / OpenClaw registerTool / MCP tool) — the stop
+// (OpenCode custom tool / MCP tool) — the stop
 // semantics live here, in one place.
 //
 // The agent invokes it when the current task is done or blocked on user

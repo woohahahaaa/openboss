@@ -16,7 +16,7 @@
 // place and loads a relative-path plugin in place, so no `claude` CLI and no
 // network are needed at install time; a running session picks the change up on
 // the next start (or /reload-plugins). restart is deliberately omitted:
-// Center's RestartDeclared only knows opencode and openclaw routines, so
+// Center's RestartDeclared only knows a fixed set of process routines, so
 // naming anything else would make the install fail.
 
 import type { ManifestSource } from "./manifest-schema.js";

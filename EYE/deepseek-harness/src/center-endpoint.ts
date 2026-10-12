@@ -1,8 +1,8 @@
 // Center endpoint + auth discovery for the dsh EYE package.
 //
-// Ported from EYE/openclaw/src/openboss-EYE.ts (discoverPortSync /
-// readCenterToken). Unlike OpenClaw's gateway, a dsh process is long-lived
-// too, but the plugin may mount before Center has written its handshake file
+// Follows the shared EYE port-discovery pattern (discoverPortSync /
+// readCenterToken). A dsh process is long-lived, but the plugin may mount
+// before Center has written its handshake file
 // (e.g. first boot after install). Discovery is therefore lazy: every
 // (re)connect attempt re-reads the handshake so a Center that starts late (or
 // restarts on a new port) is found by the manager's reconnect loop.

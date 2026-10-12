@@ -17,21 +17,19 @@ hdr "Build"
 (cd center && go build ./...)        && ok "center compiles"   || fail "center build failed"
 EYE_OPENCODE="EYE/opencode/OpenCode 2.x"
 (cd "$EYE_OPENCODE" && bun run typecheck) && ok "opencode EYE typechecks" || fail "opencode EYE typecheck failed"
-(cd EYE/openclaw && npm run typecheck) && ok "openclaw EYE typechecks"  || fail "openclaw EYE typecheck failed"
 
 hdr "Repository layout"
 for d in center EYE shared; do
   [[ -d "$d" ]] && ok "$d/" || fail "$d missing"
 done
-for d in "$EYE_OPENCODE" EYE/openclaw; do
+for d in "$EYE_OPENCODE"; do
   [[ -d "$d" ]] && ok "$d/" || fail "$d missing"
 done
-for d in "$EYE_OPENCODE/plugin" EYE/openclaw/plugin; do
+for d in "$EYE_OPENCODE/plugin"; do
   [[ -d "$d" ]] && ok "$d/" || fail "$d missing"
 done
 [[ -f "$EYE_OPENCODE/manifest.json" ]] && ok "$EYE_OPENCODE/manifest.json" || fail "opencode manifest missing"
 [[ -f EYE/opencode/versions.json ]] && ok "EYE/opencode/versions.json" || fail "opencode versions.json missing"
-[[ -f EYE/openclaw/manifest.json ]] && ok "EYE/openclaw/manifest.json" || fail "openclaw manifest missing"
 
 hdr "Design doc presence"
 [[ -d "_Design Doc" ]] && ok "_Design Doc/ present" || fail "_Design Doc missing"

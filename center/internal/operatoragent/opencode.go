@@ -28,28 +28,6 @@ func (o *opencodeOperator) Terminate(ctx context.Context) error {
 	return terminateByName(ctx, o.runner, "opencode")
 }
 
-// openclawOperator restarts the openclaw gateway through its supervisor.
-// Terminate is intentionally unsupported: the gateway is respawned by launchd
-// / the user's launcher, so terminating it without a restart path would leave
-// a dead gateway behind.
-type openclawOperator struct {
-	base
-}
-
-func (o *openclawOperator) Agent() string { return "openclaw" }
-
-func (o *openclawOperator) Capabilities() []Capability {
-	return []Capability{CapRestart}
-}
-
-func (o *openclawOperator) Restart(ctx context.Context) error {
-	return installer.RestartOpenClaw(o.runner, o.logger)
-}
-
-func (o *openclawOperator) Terminate(ctx context.Context) error {
-	return ErrUnsupported
-}
-
 // unsupportedOperator is the placeholder for agents whose process topology
 // makes restart/terminate unsafe (workbuddy, chatgpt spawn one process per
 // session). It declares no capabilities, so the UI hides both buttons.
@@ -72,8 +50,6 @@ func New(name string, runner installer.Runner, logger *log.Logger) Operator {
 	switch name {
 	case "opencode":
 		return &opencodeOperator{base: b}
-	case "openclaw":
-		return &openclawOperator{base: b}
 	case "workbuddy":
 		return &unsupportedOperator{base: b, agent: "workbuddy"}
 	case "chatgpt":

@@ -66,7 +66,7 @@ func writeManifest(t *testing.T, dir, agent string) {
 // result stays sorted.
 func TestSupportedAgents_discoversEyePackages(t *testing.T) {
 	exe := t.TempDir()
-	for _, a := range []string{"eyetest", "opencode", "openclaw"} {
+	for _, a := range []string{"eyetest", "opencode", "workbuddy"} {
 		writeManifest(t, filepath.Join(exe, "EYE", a), a)
 	}
 	// A legacy archive at the repo root must not surface as a supported agent.
@@ -75,7 +75,7 @@ func TestSupportedAgents_discoversEyePackages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"eyetest", "openclaw", "opencode"}
+	want := []string{"eyetest", "opencode", "workbuddy"}
 	if !slices.Equal(agents, want) {
 		t.Fatalf("agents = %v, want %v", agents, want)
 	}
@@ -446,7 +446,7 @@ func writeVersionedPackage(t *testing.T, exe, agent string, specs []versionSpecJ
 // version folders are disabled or invalid is not listed at all.
 func TestSupportedAgents_versionedPackage(t *testing.T) {
 	exe := t.TempDir()
-	writeManifest(t, filepath.Join(exe, "EYE", "openclaw"), "openclaw")
+	writeManifest(t, filepath.Join(exe, "EYE", "workbuddy"), "workbuddy")
 	writeVersionedPackage(t, exe, "opencode", []versionSpecJSON{
 		{Folder: "OpenCode 1.x.disabled", Version: "(,2)"},
 		{Folder: "OpenCode 2.x", Version: "[2,)"},
@@ -455,8 +455,8 @@ func TestSupportedAgents_versionedPackage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(agents, []string{"openclaw", "opencode"}) {
-		t.Fatalf("agents = %v, want [openclaw opencode]", agents)
+	if !slices.Equal(agents, []string{"opencode", "workbuddy"}) {
+		t.Fatalf("agents = %v, want [opencode workbuddy]", agents)
 	}
 
 	// Only-disabled package: not listed.

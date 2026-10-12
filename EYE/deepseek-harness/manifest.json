@@ -1,6 +1,6 @@
 {
   "agent": "deepseek-harness",
-  "version": "0.2.4",
+  "version": "0.2.6",
   "pluginDir": "plugin",
   "homeCandidates": [
     "$HOME/.dsh"

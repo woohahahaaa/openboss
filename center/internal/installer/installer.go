@@ -22,7 +22,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // PlanAction values describe what Detect decided about the OpenCode home.
@@ -341,80 +340,15 @@ func RestartOpenCode(r Runner, logger *log.Logger) error {
 }
 
 // RestartDeclared restarts the process named by a manifest's restart spec.
-// Supported names: "opencode" and "openclaw". Unknown names are an error so
-// a manifest typo fails loudly instead of silently skipping the restart.
+// Supported names: "opencode". Unknown names are an error so a manifest typo
+// fails loudly instead of silently skipping the restart.
 func RestartDeclared(r Runner, logger *log.Logger, process string) error {
 	switch process {
 	case "opencode":
 		return RestartOpenCode(r, logger)
-	case "openclaw":
-		return RestartOpenClaw(r, logger)
 	default:
 		return fmt.Errorf("installer: unsupported restart process %q", process)
 	}
-}
-
-// openclawGatewayPattern matches the OpenClaw gateway process command line:
-// both the `node .../openclaw/dist/index.js gateway ...` and the on-PATH
-// `openclaw gateway ...` forms.
-const openclawGatewayPattern = "openclaw.*gateway"
-
-// respawnWait is how long RestartOpenClaw waits for a supervisor (e.g.
-// launchd KeepAlive) to bring the gateway back before giving up.
-var respawnWait = 15 * time.Second
-
-// RestartOpenClaw is the best-effort restart procedure for the OpenClaw
-// gateway. It is a no-op when no gateway is running. Every live gateway PID
-// receives SIGTERM, survivors are SIGKILLed after defaultGrace, and then the
-// routine waits up to respawnWait for a supervisor to relaunch the gateway.
-// If nothing comes back, the logger receives a manual-restart instruction
-// and the function returns nil. The gateway is not spawned directly: its
-// launch command (port, env wrapper) lives in the user's launchd agent or
-// launcher, and spawning a second gateway would double-run sessions.
-func RestartOpenClaw(r Runner, logger *log.Logger) error {
-	if logger == nil {
-		return errors.New("installer: RestartOpenClaw requires a non-nil logger")
-	}
-
-	pids, err := r.FindPIDsByPattern(openclawGatewayPattern)
-	if err != nil {
-		return fmt.Errorf("installer: detect openclaw gateway: %w", err)
-	}
-	if len(pids) == 0 {
-		return nil
-	}
-
-	for _, pid := range pids {
-		if err := r.Terminate(pid); err != nil {
-			logger.Printf("installer: send SIGTERM to openclaw gateway pid %d: %v", pid, err)
-		}
-	}
-	for _, pid := range pids {
-		alive, err := r.WaitTerminated(pid, defaultGrace)
-		if err != nil {
-			return fmt.Errorf("installer: wait for openclaw gateway pid %d: %w", pid, err)
-		}
-		if alive {
-			if err := r.Kill(pid); err != nil {
-				logger.Printf("installer: send SIGKILL to openclaw gateway pid %d: %v", pid, err)
-			}
-		}
-	}
-
-	deadline := time.Now().Add(respawnWait)
-	for time.Now().Before(deadline) {
-		again, err := r.FindPIDsByPattern(openclawGatewayPattern)
-		if err != nil {
-			return fmt.Errorf("installer: detect openclaw gateway respawn: %w", err)
-		}
-		if len(again) > 0 {
-			logger.Printf("installer: openclaw gateway restarted (pid %v)", again)
-			return nil
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	logger.Printf("installer: openclaw gateway did not respawn; please start it manually (launchctl kickstart ai.openclaw.gateway or run `openclaw gateway`)")
-	return nil
 }
 
 // envLookup returns the value of key in a process-style "KEY=VALUE" env

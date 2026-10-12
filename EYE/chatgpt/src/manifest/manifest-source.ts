@@ -14,8 +14,8 @@
 // only auto-discovers the descriptor there — a descriptor written to
 // ~/.codex/marketplace.json is ignored and `plugin add openboss-eye@openboss-local`
 // fails with "plugin not found in marketplace". restart is deliberately
-// omitted: Center's RestartDeclared only knows opencode and openclaw routines,
-// so naming anything else would make the install fail.
+// omitted: Center's RestartDeclared only knows a fixed set of process
+// routines, so naming anything else would make the install fail.
 
 import type { ManifestSource } from "./manifest-schema.js";
 import { EYE_VERSION } from "../version.js";

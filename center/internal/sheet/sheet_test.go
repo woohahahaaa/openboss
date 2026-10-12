@@ -1043,9 +1043,9 @@ func TestMarkPollResultRecoversErrorAndSickButPreservesStoppedAndSubsession(t *t
 
 func TestUpsertActiveForRecordsAgent(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActiveFor("openclaw", "s1", nil, 1000)
+	s.UpsertActiveFor("claude", "s1", nil, 1000)
 	n, _ := s.Find("s1")
-	if n == nil || n.Agent != "openclaw" {
+	if n == nil || n.Agent != "claude" {
 		t.Fatalf("agent not recorded: %+v", n)
 	}
 }
@@ -1148,8 +1148,8 @@ func TestSnapshotForAgentFiltersTrees(t *testing.T) {
 	s := New(5, nil)
 	s.UpsertActiveFor("opencode", "oc-root", nil, 1000)
 	s.UpsertActiveFor("opencode", "oc-child", []string{"oc-root"}, 1001)
-	s.UpsertActiveFor("openclaw", "cl-root", nil, 1002)
-	s.UpsertActiveFor("openclaw", "cl-child", []string{"cl-root"}, 1003)
+	s.UpsertActiveFor("claude", "cl-root", nil, 1002)
+	s.UpsertActiveFor("claude", "cl-child", []string{"cl-root"}, 1003)
 
 	// 平铺快照：每个 agent 的快照里只有自己的节点，父子关系在 childSessionID。
 	ids := func(nodes []*Node) []string {
@@ -1174,8 +1174,8 @@ func TestSnapshotForAgentFiltersTrees(t *testing.T) {
 	if !contains(ocIDs, "oc-root") || !contains(ocIDs, "oc-child") {
 		t.Fatalf("opencode snapshot missing members: %v", ocIDs)
 	}
-	if sn := s.SnapshotForAgent("openclaw"); len(sn) != 2 {
-		t.Fatalf("openclaw snapshot wrong: %v", ids(sn))
+	if sn := s.SnapshotForAgent("claude"); len(sn) != 2 {
+		t.Fatalf("claude snapshot wrong: %v", ids(sn))
 	}
 }
 

@@ -10,11 +10,11 @@ All frames are JSON. One WebSocket connection per eye (agent plugin instance).
 {
   "time": 1731302400123,        // unix milliseconds (required)
   "host": "<hostID>",           // required
-  "agentType": "opencode",      // required (opencode | openclaw | workbuddy | claude | chatgpt | deepseek-harness | …)
+  "agentType": "opencode",      // required (opencode | workbuddy | claude | chatgpt | deepseek-harness | …)
   "sessionID": "ses_…",         // session-scoped frames only
   "sessionName": "…",           // optional display title
   "projectName": "…",           // optional human-readable project/workspace name
-  "eyeID": "<hostID>_<agentPID>_<projectSlot>",  // reporting eye's identity (see Identity)
+  "eyeID": "<hostID>_<agentPID>_<projectSlot>",  // reporting eye's identity (see Identity); informational — Center records the connection's registered eyeID
   "event": { "type": "<type>", "detail": { … }, "status": "success|failure" }
 }
 ```
@@ -101,12 +101,12 @@ flavour (`reminder`, `test`, …); `extend` carries type-specific fields (e.g. r
 
 - `hostID` — UUID persisted at `~/.openboss/host-id`; identifies the machine.
 - `agentPID` — the process that owns the connection: the agent software's own process
-  for an in-process eye plugin (opencode/openclaw/workbuddy/deepseek-harness), the hook
+  for an in-process eye plugin (opencode/workbuddy/deepseek-harness), the hook
   forwarder's process for hook-attributed hosts. An eye has no process of its own.
   Wire key renamed from `eyePID`; Center still accepts the legacy `eyePID` key.
 - `eyeID` — `${hostID}_${agentPID}_${projectSlot}`:
   - `projectSlot` is the eye's workspace key: `-` when the host has no project concept
-    (process-scoped eye: deepseek-harness, openclaw), `hostID_-1_-1` for the hosts that
+    (process-scoped eye: deepseek-harness), `hostID_-1_-1` for the hosts that
     pin the NOT_PAIRABLE sentinel (claude, chatgpt, workbuddy), otherwise the host's
     project/workspace id with every character outside `[A-Za-z0-9._-]` replaced by `-`
     (opencode: `location.project.id`). The rule is frozen: changing it renames every eye.
@@ -120,7 +120,7 @@ flavour (`reminder`, `test`, …); `extend` carries type-specific fields (e.g. r
 ## Grouping and selection
 
 - `groupingMode` is Center's per-agent policy, not a host claim: `by_host` for opencode,
-  openclaw, workbuddy, claude, chatgpt; `by_process` otherwise.
+  workbuddy, claude, chatgpt; `by_process` otherwise.
 - A `by_process` group selects one `agentPID` inside an exact `agent + hostID` group.
 - A `by_host` group selects the whole `agent + hostID` group. Every connection of a
   selected group passes the selection gate, so a host running several workspaces in one
@@ -128,8 +128,14 @@ flavour (`reminder`, `test`, …); `extend` carries type-specific fields (e.g. r
 
 ## Session ownership and routing
 
-- Every session-scoped frame stamps the reporting eye's `eyeID`; Center records it on the
-  Session Sheet (`eyeID` column). **The latest reporter owns the session.**
+- An **accepted** session observation records the reporting connection's identity
+  (its *registered* `eyeID` — a frame-level `eyeID` claim never overrides what the eye
+  registered with) on the Session Sheet (`eyeID` column). **The latest accepted reporter
+  owns the session.**
+- Hook-reported sessions are attributed the same way: a hook source claim is matched
+  against a registered eye by `hostID` + `eyeID` (the process fields are verified when the
+  claim carries them), and the matched eye's identity is recorded. Hook-attributed hosts
+  claim their pinned identity (`hostID_-1_-1`), which is their single connection.
 - Session-scoped requests (polls, reminders, messages, stop) go to the recorded owner eye
   first, and to that ONE connection.
 - Only the owner's verdict is authoritative: an owner's `oc.session.get` ack without a
@@ -137,10 +143,12 @@ flavour (`reminder`, `test`, …); `extend` carries type-specific fields (e.g. r
 - If no owner is recorded (session predates the field) the legacy resolution applies:
   the eye the session last communicated with, then the eye whose registered `directory`
   matches the session's, then the group.
-- If the owner is not connected, the request falls back to a same-`agent + hostID` eye
-  (preferring a matching `directory`). Such a fallback answer is **best effort**: a found
-  session is used, but a "not found" is not — Center keeps the session's state and reports
-  `session owner eye did not answer` instead of deleting it.
+- If the owner is not connected — or is no longer the selected process — the request falls
+  back to a same-`agent + hostID` eye (preferring a matching `directory`). Such a fallback
+  answer is **best effort**: a found session is used, but a "not found" is not — Center
+  keeps the session's state and reports `session owner eye did not answer` instead of
+  deleting it. A session whose owner never returns therefore stays on the sheet (a reclaim
+  rule is not implemented yet).
 - Lifecycle HTTP hooks may attribute their source with
   `{ hostID, eyeID, sourceEyeID?, agentPID, eyeStartedAtMs?, agentProcessPID? }`
   (`sourceEyeID` aliases `eyeID`; `eyePID` aliases `agentPID`). An accepted claim must

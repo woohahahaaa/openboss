@@ -36,7 +36,6 @@ func TestCapabilitiesMatrix(t *testing.T) {
 		want  []Capability
 	}{
 		{"opencode", []Capability{CapRestart, CapTerminate}},
-		{"openclaw", []Capability{CapRestart}},
 		{"workbuddy", nil},
 		{"chatgpt", nil},
 		{"claude", nil},
@@ -84,9 +83,5 @@ func TestUnsupportedAgentMethods(t *testing.T) {
 	}
 	if err := op.Terminate(context.Background()); err != ErrUnsupported {
 		t.Fatalf("workbuddy Terminate = %v, want ErrUnsupported", err)
-	}
-	opcl := New("openclaw", installer.DefaultRunner(), nil)
-	if err := opcl.Terminate(context.Background()); err != ErrUnsupported {
-		t.Fatalf("openclaw Terminate = %v, want ErrUnsupported", err)
 	}
 }

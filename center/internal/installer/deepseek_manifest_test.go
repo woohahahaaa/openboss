@@ -104,8 +104,12 @@ func TestDeepseekHarnessManifestLifecycle(t *testing.T) {
 	if !inst.Found || !inst.NameOK {
 		t.Fatalf("install not detected: %+v", inst)
 	}
-	if inst.Version != "0.2.0" {
-		t.Fatalf("detected version %q, want 0.2.0", inst.Version)
+	// The pin tracks the package's own version file: bumping the EYE package
+	// must never require editing this test (a stale pin fails the suite for the
+	// wrong reason).
+	wantVersion := deepseekPackageVersion(t)
+	if inst.Version != wantVersion {
+		t.Fatalf("detected version %q, want %q", inst.Version, wantVersion)
 	}
 	if !inst.ContentChecked || !inst.ContentMatched {
 		t.Fatalf("installed bundle does not match the archive: %+v", inst)
@@ -129,4 +133,32 @@ func TestDeepseekHarnessManifestLifecycle(t *testing.T) {
 	if strings.Contains(string(agentsAfter), "[openboss]:start") {
 		t.Fatalf("AGENTS.md block still present after uninstall:\n%s", string(agentsAfter))
 	}
+}
+
+// deepseekPackageVersion reads the version literal out of the in-repo package so
+// the lifecycle test asserts "the installed bundle reports the package's
+// version" instead of a hand-maintained pin that drifts on every bump.
+func deepseekPackageVersion(t *testing.T) string {
+	t.Helper()
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatalf("resolve repo root: %v", err)
+	}
+	path := filepath.Join(repoRoot, "EYE", "deepseek-harness", "src", "version.ts")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Skipf("deepseek-harness version file missing: %v", err)
+	}
+	const needle = `export const EYE_VERSION = "`
+	text := string(raw)
+	i := strings.Index(text, needle)
+	if i < 0 {
+		t.Fatalf("EYE_VERSION not found in %s", path)
+	}
+	rest := text[i+len(needle):]
+	j := strings.Index(rest, `"`)
+	if j < 0 {
+		t.Fatalf("EYE_VERSION literal unterminated in %s", path)
+	}
+	return rest[:j]
 }

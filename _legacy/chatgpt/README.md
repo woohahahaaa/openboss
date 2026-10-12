@@ -1,8 +1,8 @@
 # OpenBoss Bridge for ChatGPT (macOS desktop)
 
 Connects a running **ChatGPT** desktop session (Codex host) to the **OpenBoss
-Center** watchdog over the same WebSocket protocol the OpenCode, OpenClaw,
-and WorkBuddy bridges use. Exposes the `boss` / `boss_pause` MCP tools to
+Center** watchdog over the same WebSocket protocol the OpenCode and WorkBuddy
+bridges use. Exposes the `boss` / `boss_pause` MCP tools to
 ChatGPT so the user can set quiet-threshold overrides for the current session.
 
 The plugin is a pure-file install — no CLI, no network fetch, no marketplace

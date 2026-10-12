@@ -102,7 +102,7 @@ type EyeAPI interface {
 	// during the design-mandated 1h eye outage grace period.
 	IsConnected() bool
 	// RequestSessionGet asks the eye for a single session by ID. The agent
-	// names which software owns the session (e.g. "opencode" vs "openclaw") so
+	// names which software owns the session (e.g. "opencode" vs "workbuddy") so
 	// the request is routed to that agent's eye, not a fixed default.
 	RequestSessionGet(ctx context.Context, agent, id string) (*protocol.OCSession, error)
 }

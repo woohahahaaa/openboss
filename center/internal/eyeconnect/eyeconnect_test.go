@@ -5,7 +5,6 @@ import "testing"
 func TestTypeForAgentClassifiesByHost(t *testing.T) {
 	cases := map[string]Type{
 		"opencode":  TypePaired,
-		"openclaw":  TypePaired,
 		"workbuddy": TypePaired,
 		"chatgpt":   TypeHookAttributed,
 		"claude":    TypeHookAttributed,
@@ -19,15 +18,16 @@ func TestTypeForAgentClassifiesByHost(t *testing.T) {
 }
 
 // TestSupportsPairingWhitelist pins the product-level pairing whitelist:
-// only opencode and openclaw support pairing; workbuddy, chatgpt and hosts
-// without a product decision are always "不支持" in the UI.
+// only opencode (and its legacy names opencode-v1/opencode-v2) supports
+// pairing; workbuddy, chatgpt, claude, deepseek-harness and hosts without a
+// product decision are always "不支持" in the UI.
 func TestSupportsPairingWhitelist(t *testing.T) {
-	for _, agent := range []string{"opencode", "openclaw"} {
+	for _, agent := range []string{"opencode", "opencode-v1", "opencode-v2"} {
 		if !SupportsPairing(agent) {
 			t.Errorf("SupportsPairing(%q) = false, want true", agent)
 		}
 	}
-	for _, agent := range []string{"workbuddy", "chatgpt", "claude", "unknown"} {
+	for _, agent := range []string{"workbuddy", "chatgpt", "claude", "deepseek-harness", "unknown"} {
 		if SupportsPairing(agent) {
 			t.Errorf("SupportsPairing(%q) = true, want false", agent)
 		}

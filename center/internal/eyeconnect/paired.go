@@ -1,8 +1,8 @@
 package eyeconnect
 
 // TypePaired method — used by host software whose eyes observe sessions over a
-// live WebSocket: opencode / openclaw plugins (in-process) and workbuddy
-// (run-stream activity translated into session.active frames).
+// live WebSocket: opencode plugins (in-process) and workbuddy (run-stream
+// activity translated into session.active frames).
 //
 // How it connects and routes:
 //   - the eye registers over WS and reports activity frames for its sessions;

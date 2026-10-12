@@ -31,7 +31,7 @@ const (
 // the default used when an eye registers without declaring its own mode.
 func GroupingModeForAgent(agent string) GroupingMode {
 	switch agent {
-	case "chatgpt", "workbuddy", "openclaw", "opencode", "claude":
+	case "chatgpt", "workbuddy", "opencode", "claude":
 		return GroupingModeByHost
 	default:
 		return GroupingModeByProcess
@@ -734,10 +734,10 @@ type OCSession struct {
 	UpdatedAt int64 `json:"updatedAt,omitempty"`
 	// Project is the session's owning project identity as reported by the
 	// eye. The concept's name differs per agent (opencode "project",
-	// workbuddy "空间"/project, openclaw workspace) but the value is the
-	// agent's own project key. "-1" (or empty) means the host has no project
-	// concept for this session (a plain default chat); Center then never
-	// pins the session to a foreign workspace when routing poll queries.
+	// workbuddy "空间"/project) but the value is the agent's own project
+	// key. "-1" (or empty) means the host has no project concept for this
+	// session (a plain default chat); Center then never pins the session to
+	// a foreign workspace when routing poll queries.
 	Project string `json:"project,omitempty"`
 	// ProjectName is the human-readable name of the session's project, when
 	// the eye reports one (opencode project name, workspace label, …). Empty

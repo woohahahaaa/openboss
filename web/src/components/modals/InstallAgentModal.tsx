@@ -20,13 +20,11 @@ import { OP_VERBS } from '@/lib/opVerbs';
 import chatgptLogo from '../../../../EYE/chatgpt/logo.svg';
 import claudeLogo from '../../../../EYE/claude/logo.svg';
 import deepseekHarnessLogo from '../../../../EYE/deepseek-harness/logo.svg';
-import openclawLogo from '../../../../EYE/openclaw/logo.svg';
 import opencodeLogo from '../../../../EYE/opencode/logo.svg';
 import workbuddyLogo from '../../../../EYE/workbuddy/logo.svg';
 
 const AGENT_LOGOS: Record<string, string> = {
     opencode: opencodeLogo,
-    openclaw: openclawLogo,
     workbuddy: workbuddyLogo,
     chatgpt: chatgptLogo,
     claude: claudeLogo,

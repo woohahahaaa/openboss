@@ -1,7 +1,7 @@
 # OpenBoss Bridge for WorkBuddy
 
 Connects a running **WorkBuddy** session to the **OpenBoss Center** watchdog over
-the same WebSocket protocol the OpenCode and OpenClaw bridges use. Forwards
+the same WebSocket protocol the OpenCode bridge uses. Forwards
 session activity, accepts quiet-session reminders, and aborts stale runs.
 
 The plugin is a pure-file install — no CLI, no network fetch, no marketplace
@@ -53,7 +53,7 @@ bun install
 bun run build
 
 # 2. Run the install script (copies files + edits two JSON files).
-#    The same manifest the openclaw/opencode bridges use applies:
+#    The same manifest the opencode bridge uses applies:
 node ../../bin/install.mjs workbuddy   # if you have the installer; otherwise
 #    or do it manually:
 mkdir -p ~/.workbuddy/plugins/marketplaces/openboss-local/plugins
@@ -122,10 +122,10 @@ bridge/workbuddy/
 │   ├── codebuddy-mcp.ts       # stdio JSON-RPC MCP server (boss, boss_pause)
 │   ├── events.ts              # SSE event → FRAME.Event* classifier
 │   ├── protocol/protocol.ts   # FRAME constants + envelope types
-│   ├── wsclient.ts            # WebSocket client to Center (mirrors openclaw)
-│   ├── state.ts               # BridgeState (mirrors openclaw)
-│   ├── disposable.ts          # cleanup helper (mirrors openclaw)
-│   ├── pause-suppressor.ts    # drop post-pause wrap-up events (mirrors openclaw)
+│   ├── wsclient.ts            # WebSocket client to Center (mirrors opencode)
+│   ├── state.ts               # BridgeState (mirrors opencode)
+│   ├── disposable.ts          # cleanup helper (mirrors opencode)
+│   ├── pause-suppressor.ts    # drop post-pause wrap-up events (mirrors opencode)
 │   ├── reminder-correlation.ts # suppress Center's reminder round-trip
 │   └── index.ts               # main entry: --mcp / standalone modes
 ├── bin/

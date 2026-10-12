@@ -1,8 +1,7 @@
 // Shared frame-send/request surface for the dsh EYE package. The manager
 // stamps time/host/agentType; hosts only build the session/event part.
 // Kept separate from any host-specific tool shape so events.ts and the boss
-// tool core share one type (the OpenClaw package defines the same alias in
-// its tools/boss.ts).
+// tool core share one type.
 
 import type { UnifiedEnvelopeInput } from "./protocol.js";
 

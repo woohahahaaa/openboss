@@ -114,116 +114,6 @@ function compareRows(a: Row, b: Row, key: string): number {
     return String(av).localeCompare(String(bv));
 }
 
-// ---------------------------------------------------------------------------
-// 项目分组 + 层级（纯展示）
-// ---------------------------------------------------------------------------
-// 每个会话沿真实父链上溯到最顶层根祖先；根的 projectName 决定它归到哪个
-// 项目组（跨项目子会话因此自动跟真实父走）。有项目组的会话显示级别 = 真实
-// depth + 1（根会话二级、子会话三级…）；没 projectName 的会话不分组、保持
-// 一级，集中在表尾。分组标题行固定在最前，组之间按项目名排序，组内兄弟节点
-// 按当前表头排序键排（父仍在子之上，层级不被打乱）。
-const ID_FIELD = 'sessionID';
-const PARENT_FIELD = 'parentSessionID';
-const CHILD_FIELD = 'childSessionID';
-const PROJECT_KEY_FIELD = 'projectID';
-const PROJECT_NAME_FIELD = 'projectName';
-const INDENT_STEP = 14;
-
-type DisplayRow =
-    | { kind: 'group'; key: string; label: string; count: number }
-    | { kind: 'session'; row: Row; level: number };
-
-function cellStr(v: unknown): string {
-    return v === undefined || v === null ? '' : String(v);
-}
-
-function buildDisplayRows(rows: Row[], idx: MetaIndexes, sortKey: string, desc: boolean): DisplayRow[] {
-    const idField = idx.treeKey ?? ID_FIELD;
-    const byId = new Set<string>();
-    for (const r of rows) {
-        const id = cellStr(r[idField]);
-        if (id) byId.add(id);
-    }
-    // 真实父子关系：向下 childSessionID 先铺，向上 parentSessionID 覆盖（子认父更权威）。
-    const parentOf = new Map<string, string>();
-    for (const r of rows) {
-        const id = cellStr(r[idField]);
-        for (const cid of cellStr(r[CHILD_FIELD]).split(';').map((x) => x.trim()).filter(Boolean)) {
-            if (byId.has(cid)) parentOf.set(cid, id);
-        }
-    }
-    for (const r of rows) {
-        const id = cellStr(r[idField]);
-        const p = cellStr(r[PARENT_FIELD]);
-        if (p && p !== id && byId.has(p)) parentOf.set(id, p);
-    }
-    const childrenOf = new Map<string, Row[]>();
-    const roots: Row[] = [];
-    for (const r of rows) {
-        const id = cellStr(r[idField]);
-        const p = parentOf.get(id);
-        if (p !== undefined && byId.has(p)) {
-            const arr = childrenOf.get(p);
-            if (arr) arr.push(r);
-            else childrenOf.set(p, [r]);
-        } else {
-            roots.push(r);
-        }
-    }
-    const bySort = (a: Row, b: Row) => {
-        const d = compareRows(a, b, sortKey);
-        return desc ? -d : d;
-    };
-    roots.sort(bySort);
-    // 兄弟按排序键排一遍，让 DFS 顺序稳定。
-    for (const kids of childrenOf.values()) kids.sort(bySort);
-
-    const grouped = new Map<string, DisplayRow[]>();
-    const groupLabel = new Map<string, string>();
-    const ungrouped: DisplayRow[] = [];
-    const visited = new Set<string>();
-    const walk = (node: Row, level: number, push: (e: DisplayRow) => void) => {
-        const id = cellStr(node[idField]);
-        if (id !== '' && visited.has(id)) return; // 环保护
-        if (id !== '') visited.add(id);
-        push({ kind: 'session', row: node, level });
-        for (const c of childrenOf.get(id) ?? []) walk(c, level + 1, push);
-    };
-    const pushRoot = (root: Row) => {
-        const label = cellStr(root[PROJECT_NAME_FIELD]);
-        if (label === '') {
-            walk(root, 0, (e) => ungrouped.push(e));
-            return;
-        }
-        const pidKey = cellStr(root[PROJECT_KEY_FIELD]);
-        const key = `${cellStr(idx.agentKey ? root[idx.agentKey] : '')}\u0000${pidKey === '' || pidKey === '-1' ? label : pidKey}`;
-        let list = grouped.get(key);
-        if (!list) {
-            list = [];
-            grouped.set(key, list);
-            groupLabel.set(key, label);
-        }
-        walk(root, 1, (e) => list.push(e));
-    };
-    for (const root of roots) pushRoot(root);
-    // 兜底：环或缺失父导致不可达的行，按原有身份补上，绝不让任何行消失。
-    for (const r of rows) {
-        const id = cellStr(r[idField]);
-        if (id !== '' && visited.has(id)) continue;
-        pushRoot(r);
-    }
-    const out: DisplayRow[] = [];
-    for (const key of [...grouped.keys()].sort((a, b) =>
-        (groupLabel.get(a) ?? '').localeCompare(groupLabel.get(b) ?? ''),
-    )) {
-        const list = grouped.get(key) ?? [];
-        out.push({ kind: 'group', key, label: groupLabel.get(key) ?? '', count: list.length });
-        out.push(...list);
-    }
-    out.push(...ungrouped);
-    return out;
-}
-
 function formatTime(unix: number): string {
     if (unix <= 0) return '—';
     return new Date(unix * 1000).toLocaleTimeString('en-GB', { hour12: false });
@@ -256,10 +146,12 @@ export function SessionSheetPage() {
         return columns.find((c) => idx.kindOf.get(c) === 'epoch') ?? columns[0] ?? '';
     }, [columns, sort.key, idx]);
 
-    const display = useMemo(
-        () => buildDisplayRows(rows, idx, sortKey, sort.desc),
-        [rows, idx, sortKey, sort.desc],
-    );
+    const sorted = useMemo(() => {
+        return [...rows].sort((a, b) => {
+            const d = compareRows(a, b, sortKey);
+            return sort.desc ? -d : d;
+        });
+    }, [rows, sortKey, sort.desc]);
 
     const toggleSort = (key: string) => {
         setSort((cur) =>
@@ -283,7 +175,6 @@ export function SessionSheetPage() {
                 <table className="wg-dbg-table">
                     <thead>
                         <tr>
-                            <th className="wg-dbg-th wg-dbg-th-indent" aria-hidden="true" />
                             {columns.map((col) => (
                                 <th
                                     key={col}
@@ -309,67 +200,44 @@ export function SessionSheetPage() {
                         </tr>
                     </thead>
                     <tbody>
-                        {(() => {
-                            let zebra = 0;
-                            return display.map((d, i) => {
-                                if (d.kind === 'group') {
-                                    return (
-                                        <tr key={`g:${d.key}`} className="wg-dbg-group">
-                                            <td className="wg-dbg-group-cell" colSpan={columns.length + 1}>
-                                                <span className="wg-dbg-group-name">{d.label}</span>
-                                                <span className="wg-dbg-group-count">{d.count} session</span>
+                        {sorted.map((r, i) => (
+                            <tr
+                                key={`${idx.treeKey ? String(r[idx.treeKey] ?? '') : ''}:${i}`}
+                                className={i % 2 === 1 ? 'zed' : ''}
+                            >
+                                {columns.map((col) => {
+                                    const kind = idx.kindOf.get(col) ?? '';
+                                    const v = r[col];
+                                    const cell = formatCell(v, kind);
+                                    const cls =
+                                        typeof v === 'number'
+                                            ? 'wg-dbg-cell wg-dbg-num'
+                                            : typeof v === 'boolean'
+                                              ? 'wg-dbg-cell wg-dbg-centered'
+                                              : 'wg-dbg-cell wg-dbg-txt';
+                                    if (kind === 'agent') {
+                                        return <td key={col} className="wg-dbg-cell wg-dbg-agent">{cell}</td>;
+                                    }
+                                    if (kind === 'tree') {
+                                        return <td key={col} className="wg-dbg-cell wg-dbg-sid">{cell}</td>;
+                                    }
+                                    if (kind === 'color') {
+                                        const raw = String(v ?? '');
+                                        return (
+                                            <td key={col} className={cls}>
+                                                <span className="wg-dbg-colorchip" style={{ background: chipColor(raw) }} />
+                                                {raw || ' '}
                                             </td>
-                                        </tr>
-                                    );
-                                }
-                                const r = d.row;
-                                const zed = zebra++ % 2 === 1;
-                                return (
-                                    <tr
-                                        key={`${idx.treeKey ? String(r[idx.treeKey] ?? '') : ''}:${i}`}
-                                        className={zed ? 'zed' : ''}
-                                    >
-                                        <td className="wg-dbg-cell wg-dbg-indent">
-                                            <span
-                                                className="wg-dbg-indent-pad"
-                                                style={{ width: d.level * INDENT_STEP }}
-                                            />
+                                        );
+                                    }
+                                    return (
+                                        <td key={col} className={cls}>
+                                            {cell}
                                         </td>
-                                        {columns.map((col) => {
-                                            const kind = idx.kindOf.get(col) ?? '';
-                                            const v = r[col];
-                                            const cell = formatCell(v, kind);
-                                            const cls =
-                                                typeof v === 'number'
-                                                    ? 'wg-dbg-cell wg-dbg-num'
-                                                    : typeof v === 'boolean'
-                                                      ? 'wg-dbg-cell wg-dbg-centered'
-                                                      : 'wg-dbg-cell wg-dbg-txt';
-                                            if (kind === 'agent') {
-                                                return <td key={col} className="wg-dbg-cell wg-dbg-agent">{cell}</td>;
-                                            }
-                                            if (kind === 'tree') {
-                                                return <td key={col} className="wg-dbg-cell wg-dbg-sid">{cell}</td>;
-                                            }
-                                            if (kind === 'color') {
-                                                const raw = String(v ?? '');
-                                                return (
-                                                    <td key={col} className={cls}>
-                                                        <span className="wg-dbg-colorchip" style={{ background: chipColor(raw) }} />
-                                                        {raw || ' '}
-                                                    </td>
-                                                );
-                                            }
-                                            return (
-                                                <td key={col} className={cls}>
-                                                    {cell}
-                                                </td>
-                                            );
-                                        })}
-                                    </tr>
-                                );
-                            });
-                        })()}
+                                    );
+                                })}
+                            </tr>
+                        ))}
                     </tbody>
                 </table>
             </div>

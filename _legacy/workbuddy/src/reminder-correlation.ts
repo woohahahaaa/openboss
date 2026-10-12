@@ -6,7 +6,7 @@
 // own reminder bounce back as fresh activity) and suppress the terminal
 // event that closes the reminder round-trip.
 //
-// The workbuddy variant is a strict subset of the openclaw tracker: SSE
+// The workbuddy variant is a strict subset of the opencode tracker: SSE
 // events have a flat shape with `run_id`, `role`, `text`, etc., so we only
 // need (sessionID, text) for matching.
 

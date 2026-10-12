@@ -20,9 +20,6 @@ type Runner struct {
 	// FindPIDs returns the live PIDs whose comm name matches name.
 	// An empty slice (with nil error) means the process is not running.
 	FindPIDs func(name string) ([]int, error)
-	// FindPIDsByPattern returns the live PIDs whose full command line
-	// matches pattern (pgrep -f semantics). Empty match = not running.
-	FindPIDsByPattern func(pattern string) ([]int, error)
 	// Terminate sends SIGTERM to pid. It is best-effort: if the process
 	// is already gone, returning nil is acceptable.
 	Terminate func(pid int) error
@@ -41,13 +38,12 @@ type Runner struct {
 // signals, and exec.Command. Suitable for production use on Linux/macOS.
 func DefaultRunner() Runner {
 	return Runner{
-		FindPIDs:          defaultFindPIDs,
-		FindPIDsByPattern: defaultFindPIDsByPattern,
-		Terminate:         defaultTerminate,
-		WaitTerminated:    defaultWaitTerminated,
-		Kill:              defaultKill,
-		Spawn:             defaultSpawn,
-		OnPath:            defaultOnPath,
+		FindPIDs:       defaultFindPIDs,
+		Terminate:      defaultTerminate,
+		WaitTerminated: defaultWaitTerminated,
+		Kill:           defaultKill,
+		Spawn:          defaultSpawn,
+		OnPath:         defaultOnPath,
 	}
 }
 
@@ -56,12 +52,6 @@ func DefaultRunner() Runner {
 // error — that is the "process is not running" case.
 func defaultFindPIDs(name string) ([]int, error) {
 	return pgrep("-x", name)
-}
-
-// defaultFindPIDsByPattern shells out to `pgrep -f <pattern>` and returns
-// the PIDs. An empty match is (nil, nil), not an error.
-func defaultFindPIDsByPattern(pattern string) ([]int, error) {
-	return pgrep("-f", pattern)
 }
 
 func pgrep(flag, arg string) ([]int, error) {

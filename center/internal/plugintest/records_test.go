@@ -195,7 +195,7 @@ func TestFileShape(t *testing.T) {
 	path := filepath.Join(t.TempDir(), FileName)
 	st := New(path)
 	rec, _ := st.Create(1000)
-	if _, err := st.Save(SaveInput{ID: rec.ID, Agent: "openclaw"}, 2000); err != nil {
+	if _, err := st.Save(SaveInput{ID: rec.ID, Agent: "workbuddy"}, 2000); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 	raw, err := os.ReadFile(path)
@@ -208,7 +208,7 @@ func TestFileShape(t *testing.T) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if len(doc.Records) != 1 || doc.Records[0].Agent != "openclaw" {
+	if len(doc.Records) != 1 || doc.Records[0].Agent != "workbuddy" {
 		t.Fatalf("file records = %+v", doc.Records)
 	}
 }

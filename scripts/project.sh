@@ -9,7 +9,7 @@
 # 一、项目信息
 # ===========================================================================
 
-# 身份与默认端口在项目根目录 woohkit.json（name / id / defaultPort）。
+# 身份与默认端口在 alive/woohkit.json（name / id / defaultPort）。
 
 STATE_DIR="${OPENBOSS_STATE_DIR:-$HOME/.openboss}"
 BIN="${OPENBOSS_HOME:-$STATE_DIR}/app/openboss"

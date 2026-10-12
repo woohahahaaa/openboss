@@ -224,7 +224,7 @@ export interface OCSession {
   updatedAt?: number;
   /**
    * The project/workspace the session belongs to, in the agent's own naming
-   * (opencode "project", workbuddy "空间"/project, openclaw workspace, …).
+   * (opencode "project", workbuddy "空间"/project, …).
    * NO_PROJECT ("-1") means the host has no project concept for this session
    * (plain default chat); Center uses it to route oc.session.get polls to
    * the exact eye of that project instead of broadcasting to every same-name
@@ -418,8 +418,8 @@ export interface DebugInfoPayload {
 // boss_stop requests arrives as a new envelope here.
 // ---------------------------------------------------------------------------
 
-/** The four EYE plugin families. */
-export type AgentType = "opencode" | "chatgpt" | "openclaw" | "workbuddy";
+/** The three EYE plugin families. */
+export type AgentType = "opencode" | "chatgpt" | "workbuddy";
 
 /** event.status — only results (ack / error) carry one; pure facts don't. */
 export type EventStatus = "success" | "failure" | "timeout";
@@ -476,7 +476,7 @@ export interface UnifiedEnvelope<
   time: number;
   /** Must: hostID (~/.openboss/host-id). */
   host: string;
-  /** Must: opencode | chatgpt | openclaw | workbuddy. */
+  /** Must: opencode | chatgpt | workbuddy. */
   agentType: AgentType;
   /** Optional: connection-level messages leave it empty. */
   sessionID?: string;
@@ -522,7 +522,7 @@ export interface RegisterDetail {
   /** Center auth token (~/.openboss/center-token). */
   token?: string;
   /** The process that owns this connection: the agent software's own process
-   *  for an in-process eye plugin (opencode/openclaw/workbuddy/dsh), the hook
+   *  for an in-process eye plugin (opencode/workbuddy/dsh), the hook
    *  forwarder's process for hook-attributed hosts (claude/chatgpt). Named
    *  after the agent it belongs to, not after an "eye process" — an eye has no
    *  process of its own. Mirrors protocol.go RegisterDetail.AgentPID. */

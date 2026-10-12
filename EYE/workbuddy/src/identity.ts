@@ -13,7 +13,7 @@
 // to the NOT_PAIRABLE sentinel (see below). The remaining components — hostID
 // (persisted per host) and the stable EyeInstanceID UUID (loaded from
 // ~/.{agent}/eye-instance.id by the caller) — are unchanged across restarts.
-// OpenCode/OpenClaw keep the real PID + startedAt: those hosts run a
+// OpenCode keeps the real PID + startedAt: that host runs a
 // long-lived parent process so the real values are themselves stable for the
 // EYE's lifetime.
 

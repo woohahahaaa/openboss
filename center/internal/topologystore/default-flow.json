@@ -5753,7 +5753,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"working\",\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\",\"StateColor\":\"#4cc157\"}"
+          "value": "{\"State\":\"working\",\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\",\"StateColor\":\"#4cc157\",\"PollErrorStreak\":\"0\",\"PollErrorStreakAt\":\"0\"}"
         },
         "customTitle": "故障写入值",
         "parent": "foreach-2"
@@ -5803,7 +5803,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\"}"
+          "value": "{\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\",\"PollErrorStreak\":\"0\",\"PollErrorStreakAt\":\"0\"}"
         },
         "customTitle": "保持 working 写入值",
         "parent": "foreach-2"
@@ -6103,7 +6103,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"SessionName\":\"{item.title}\",\"Model\":\"{item.model}\",\"Project\":\"{item.project}\"}"
+          "value": "{\"SessionName\":\"{item.title}\",\"Model\":\"{item.model}\",\"Project\":\"{item.project}\",\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\",\"PollErrorStreak\":\"0\",\"PollErrorStreakAt\":\"0\"}"
         },
         "customTitle": "归档汇总写入值",
         "parent": "foreach-2"
@@ -8099,6 +8099,549 @@
         "customTitle": "判断已归档",
         "parent": "foreach-2"
       }
+    },
+    {
+      "id": "center/internal/nodelogic/datatable.go#SessionSheet#38",
+      "type": "function",
+      "position": {
+        "x": 3120,
+        "y": 860
+      },
+      "data": {
+        "node": {
+          "id": "center/internal/nodelogic/datatable.go#SessionSheet",
+          "name": "Session Sheet",
+          "language": "go",
+          "filePath": "center/internal/nodelogic/datatable.go",
+          "description": "SessionSheet：读取 / 写入 / 删除 记录，操作由 op 配置显式选择；旧画布 未配置「操作」（空串）时沿用「写入字段是否留空」判断读写。 写入值统一从「写入值」输入口来（连常量、值类型 json）：命中与新建用同一份； 新建时再合并「新建补充」口（仅新建写入）与定位字段的身份值。 读取有 outputMode 两选：first = 按 readFields 逐列输出单条字段值（旧行为）； all = 按 filterField+filterValues 筛出全部命中记录，输出固定为数组（每元素 = 记录字段快照 JSON，形状不可自定义）。 读取（outputMode=all）= items（每元素 = 命中记录的字段快照 JSON）/ count（形状固定，不可自定义）",
+          "params": [
+            {
+              "name": "data",
+              "type": "map[string]any",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "in",
+              "help": "上游整包 JSON（含 matchFields 对应的键）"
+            },
+            {
+              "name": "matchFields",
+              "type": "string",
+              "hasDefault": true,
+              "defaultText": "sessionID;agent;host",
+              "role": "config",
+              "help": "定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法；其他字段按「记录 sessionID == 包内该字段值」定位，支持点路径，如 item.sessionID），空 = 通配"
+            },
+            {
+              "name": "op",
+              "type": "string",
+              "hasDefault": true,
+              "defaultText": "read",
+              "role": "config",
+              "help": "read=只读查询 / write=按写入值改写 / delete=按定位条件删整条记录（未命中跳过）",
+              "enum": [
+                "read",
+                "write",
+                "delete"
+              ]
+            },
+            {
+              "name": "writeFields",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "config",
+              "help": "旧画布逐字段配置：要改写的字段，分号可写多列；留空 = 只读查询",
+              "enum": [
+                "State",
+                "StateColor",
+                "SessionName",
+                "Model",
+                "Project",
+                "ParentSessionID",
+                "LastValidAt",
+                "EndAt",
+                "ReminderedCount",
+                "LastRemindedAt",
+                "RemindFailedCount",
+                "NotFoundStreak",
+                "NotFoundStreakAt",
+                "QuietSeconds",
+                "Frozen",
+                "ProgressPercent",
+                "RemainingSeconds",
+                "ProgressReportedAt",
+                "ProgressRemindedAt"
+              ]
+            },
+            {
+              "name": "newValues",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "config",
+              "help": "旧画布逐字段配置：写入后的值，与 writeFields 按位置成对"
+            },
+            {
+              "name": "createIfMissing",
+              "type": "bool",
+              "hasDefault": true,
+              "defaultText": "false",
+              "role": "config",
+              "help": "定位不到记录时按 sessionID/agentType/hostID 新建一条；写入值照常生效，留空 = 只建不改"
+            },
+            {
+              "name": "createValues",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "in",
+              "help": "仅新建时额外写入的字段（JSON 对象：字段名 → 值；now/+1 照旧）；与写入值重复时写入值优先"
+            },
+            {
+              "name": "writeValues",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "in",
+              "help": "写入值（JSON 对象：字段名 → 值；null = 清空该字段；now = 当前时间；+1 = 自增；{字段} = 取上游数据包的值，支持点路径）。命中与新建共用"
+            }
+          ],
+          "returnType": "JSON",
+          "reportsDebug": false
+        },
+        "values": {
+          "matchFields": "sessionID",
+          "op": "write"
+        },
+        "customTitle": "记查询出错",
+        "parent": "foreach-2"
+      }
+    },
+    {
+      "id": "center/internal/nodelogic/datatable.go#SessionSheet#39",
+      "type": "function",
+      "position": {
+        "x": 3120,
+        "y": 1000
+      },
+      "data": {
+        "node": {
+          "id": "center/internal/nodelogic/datatable.go#SessionSheet",
+          "name": "Session Sheet",
+          "language": "go",
+          "filePath": "center/internal/nodelogic/datatable.go",
+          "description": "SessionSheet：读取 / 写入 / 删除 记录，操作由 op 配置显式选择；旧画布 未配置「操作」（空串）时沿用「写入字段是否留空」判断读写。 写入值统一从「写入值」输入口来（连常量、值类型 json）：命中与新建用同一份； 新建时再合并「新建补充」口（仅新建写入）与定位字段的身份值。 读取有 outputMode 两选：first = 按 readFields 逐列输出单条字段值（旧行为）； all = 按 filterField+filterValues 筛出全部命中记录，输出固定为数组（每元素 = 记录字段快照 JSON，形状不可自定义）。 读取（outputMode=all）= items（每元素 = 命中记录的字段快照 JSON）/ count（形状固定，不可自定义）",
+          "params": [
+            {
+              "name": "data",
+              "type": "map[string]any",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "in",
+              "help": "上游整包 JSON（含 matchFields 对应的键）"
+            },
+            {
+              "name": "matchFields",
+              "type": "string",
+              "hasDefault": true,
+              "defaultText": "sessionID;agent;host",
+              "role": "config",
+              "help": "定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法；其他字段按「记录 sessionID == 包内该字段值」定位，支持点路径，如 item.sessionID），空 = 通配"
+            },
+            {
+              "name": "op",
+              "type": "string",
+              "hasDefault": true,
+              "defaultText": "read",
+              "role": "config",
+              "help": "read=只读查询 / write=按写入值改写 / delete=按定位条件删整条记录（未命中跳过）",
+              "enum": [
+                "read",
+                "write",
+                "delete"
+              ]
+            },
+            {
+              "name": "writeFields",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "config",
+              "help": "旧画布逐字段配置：要改写的字段，分号可写多列；留空 = 只读查询",
+              "enum": [
+                "State",
+                "StateColor",
+                "SessionName",
+                "Model",
+                "Project",
+                "ParentSessionID",
+                "LastValidAt",
+                "EndAt",
+                "ReminderedCount",
+                "LastRemindedAt",
+                "RemindFailedCount",
+                "NotFoundStreak",
+                "NotFoundStreakAt",
+                "QuietSeconds",
+                "Frozen",
+                "ProgressPercent",
+                "RemainingSeconds",
+                "ProgressReportedAt",
+                "ProgressRemindedAt"
+              ]
+            },
+            {
+              "name": "newValues",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "config",
+              "help": "旧画布逐字段配置：写入后的值，与 writeFields 按位置成对"
+            },
+            {
+              "name": "createIfMissing",
+              "type": "bool",
+              "hasDefault": true,
+              "defaultText": "false",
+              "role": "config",
+              "help": "定位不到记录时按 sessionID/agentType/hostID 新建一条；写入值照常生效，留空 = 只建不改"
+            },
+            {
+              "name": "createValues",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "in",
+              "help": "仅新建时额外写入的字段（JSON 对象：字段名 → 值；now/+1 照旧）；与写入值重复时写入值优先"
+            },
+            {
+              "name": "writeValues",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "in",
+              "help": "写入值（JSON 对象：字段名 → 值；null = 清空该字段；now = 当前时间；+1 = 自增；{字段} = 取上游数据包的值，支持点路径）。命中与新建共用"
+            }
+          ],
+          "returnType": "JSON",
+          "reportsDebug": false
+        },
+        "values": {
+          "matchFields": "sessionID",
+          "op": "write"
+        },
+        "customTitle": "累计查询出错",
+        "parent": "foreach-2"
+      }
+    },
+    {
+      "id": "center/internal/nodelogic/condition.go#Condition#23",
+      "type": "function",
+      "position": {
+        "x": 2880,
+        "y": 930
+      },
+      "data": {
+        "node": {
+          "id": "center/internal/nodelogic/condition.go#Condition",
+          "name": "Condition",
+          "language": "go",
+          "filePath": "center/internal/nodelogic/condition.go",
+          "description": "Condition：规则逐条匹配，命中即透传整包（否则走 other 出口）。",
+          "params": [
+            {
+              "name": "data",
+              "type": "map[string]any",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "in",
+              "help": "上游 JSON（如 Session Sheet 记录）"
+            },
+            {
+              "name": "rules",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "config",
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+            }
+          ],
+          "returnType": "JSON",
+          "reportsDebug": false
+        },
+        "values": {
+          "rules": "[{\"name\":\"firstTime\",\"match\":\"all\",\"conds\":[{\"field\":\"PollErrorStreakAt\",\"op\":\"=\",\"value\":\"0\"}]}]"
+        },
+        "routeHandles": [
+          "firstTime"
+        ],
+        "customTitle": "判断首次查询出错",
+        "parent": "foreach-2"
+      }
+    },
+    {
+      "id": "center/internal/nodelogic/condition.go#Condition#24",
+      "type": "function",
+      "position": {
+        "x": 3380,
+        "y": 930
+      },
+      "data": {
+        "node": {
+          "id": "center/internal/nodelogic/condition.go#Condition",
+          "name": "Condition",
+          "language": "go",
+          "filePath": "center/internal/nodelogic/condition.go",
+          "description": "Condition：规则逐条匹配，命中即透传整包（否则走 other 出口）。",
+          "params": [
+            {
+              "name": "data",
+              "type": "map[string]any",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "in",
+              "help": "上游 JSON（如 Session Sheet 记录）"
+            },
+            {
+              "name": "rules",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "config",
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+            }
+          ],
+          "returnType": "JSON",
+          "reportsDebug": false
+        },
+        "values": {
+          "rules": "[{\"name\":\"reached\",\"match\":\"all\",\"conds\":[{\"field\":\"PollErrorStreak\",\"op\":\">=\",\"value\":\"3\"}]}]"
+        },
+        "routeHandles": [
+          "firstTime"
+        ],
+        "customTitle": "判断查询出错次数",
+        "parent": "foreach-2"
+      }
+    },
+    {
+      "id": "center/internal/nodelogic/constant.go#Constant#25",
+      "type": "function",
+      "position": {
+        "x": 2880,
+        "y": 790
+      },
+      "data": {
+        "node": {
+          "id": "center/internal/nodelogic/constant.go#Constant",
+          "name": "Constant",
+          "language": "go",
+          "filePath": "center/internal/nodelogic/constant.go",
+          "description": "Constant：直接填值，作为数据源连到下游节点的外接输入口（每次执行前先求值， 不挂在主链上）。",
+          "params": [
+            {
+              "name": "valueType",
+              "type": "string",
+              "hasDefault": true,
+              "defaultText": "auto",
+              "role": "config",
+              "help": "值类型：auto 自动识别 / string 文本 / number 数值 / bool 布尔 / json JSON 对象",
+              "enum": [
+                "auto",
+                "string",
+                "number",
+                "bool",
+                "json"
+              ]
+            },
+            {
+              "name": "value",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "config",
+              "help": "值文本"
+            }
+          ],
+          "returnType": "JSON",
+          "reportsDebug": false
+        },
+        "values": {
+          "valueType": "json",
+          "value": "{\"PollErrorStreak\":\"+1\",\"PollErrorStreakAt\":\"now\"}"
+        },
+        "customTitle": "首次查询出错写入值",
+        "parent": "foreach-2"
+      }
+    },
+    {
+      "id": "center/internal/nodelogic/constant.go#Constant#26",
+      "type": "function",
+      "position": {
+        "x": 2880,
+        "y": 1060
+      },
+      "data": {
+        "node": {
+          "id": "center/internal/nodelogic/constant.go#Constant",
+          "name": "Constant",
+          "language": "go",
+          "filePath": "center/internal/nodelogic/constant.go",
+          "description": "Constant：直接填值，作为数据源连到下游节点的外接输入口（每次执行前先求值， 不挂在主链上）。",
+          "params": [
+            {
+              "name": "valueType",
+              "type": "string",
+              "hasDefault": true,
+              "defaultText": "auto",
+              "role": "config",
+              "help": "值类型：auto 自动识别 / string 文本 / number 数值 / bool 布尔 / json JSON 对象",
+              "enum": [
+                "auto",
+                "string",
+                "number",
+                "bool",
+                "json"
+              ]
+            },
+            {
+              "name": "value",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "config",
+              "help": "值文本"
+            }
+          ],
+          "returnType": "JSON",
+          "reportsDebug": false
+        },
+        "values": {
+          "valueType": "json",
+          "value": "{\"PollErrorStreak\":\"+1\"}"
+        },
+        "customTitle": "累计查询出错写入值",
+        "parent": "foreach-2"
+      }
+    },
+    {
+      "id": "center/internal/nodelogic/datatable.go#SessionSheet#40",
+      "type": "function",
+      "position": {
+        "x": 3260,
+        "y": 930
+      },
+      "data": {
+        "node": {
+          "id": "center/internal/nodelogic/datatable.go#SessionSheet",
+          "name": "Session Sheet",
+          "language": "go",
+          "filePath": "center/internal/nodelogic/datatable.go",
+          "description": "SessionSheet：读取 / 写入 / 删除 记录，操作由 op 配置显式选择；旧画布 未配置「操作」（空串）时沿用「写入字段是否留空」判断读写。 写入值统一从「写入值」输入口来（连常量、值类型 json）：命中与新建用同一份； 新建时再合并「新建补充」口（仅新建写入）与定位字段的身份值。 读取有 outputMode 两选：first = 按 readFields 逐列输出单条字段值（旧行为）； all = 按 filterField+filterValues 筛出全部命中记录，输出固定为数组（每元素 = 记录字段快照 JSON，形状不可自定义）。 读取（outputMode=all）= items（每元素 = 命中记录的字段快照 JSON）/ count（形状固定，不可自定义）",
+          "params": [
+            {
+              "name": "data",
+              "type": "map[string]any",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "in",
+              "help": "上游整包 JSON（含 matchFields 对应的键）"
+            },
+            {
+              "name": "matchFields",
+              "type": "string",
+              "hasDefault": true,
+              "defaultText": "sessionID;agent;host",
+              "role": "config",
+              "help": "定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法；其他字段按「记录 sessionID == 包内该字段值」定位，支持点路径，如 item.sessionID），空 = 通配"
+            },
+            {
+              "name": "op",
+              "type": "string",
+              "hasDefault": true,
+              "defaultText": "read",
+              "role": "config",
+              "help": "read=只读查询 / write=按写入值改写 / delete=按定位条件删整条记录（未命中跳过）",
+              "enum": [
+                "read",
+                "write",
+                "delete"
+              ]
+            },
+            {
+              "name": "writeFields",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "config",
+              "help": "旧画布逐字段配置：要改写的字段，分号可写多列；留空 = 只读查询",
+              "enum": [
+                "State",
+                "StateColor",
+                "SessionName",
+                "Model",
+                "Project",
+                "ParentSessionID",
+                "LastValidAt",
+                "EndAt",
+                "ReminderedCount",
+                "LastRemindedAt",
+                "RemindFailedCount",
+                "NotFoundStreak",
+                "NotFoundStreakAt",
+                "QuietSeconds",
+                "Frozen",
+                "ProgressPercent",
+                "RemainingSeconds",
+                "ProgressReportedAt",
+                "ProgressRemindedAt"
+              ]
+            },
+            {
+              "name": "newValues",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "config",
+              "help": "旧画布逐字段配置：写入后的值，与 writeFields 按位置成对"
+            },
+            {
+              "name": "createIfMissing",
+              "type": "bool",
+              "hasDefault": true,
+              "defaultText": "false",
+              "role": "config",
+              "help": "定位不到记录时按 sessionID/agentType/hostID 新建一条；写入值照常生效，留空 = 只建不改"
+            },
+            {
+              "name": "createValues",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "in",
+              "help": "仅新建时额外写入的字段（JSON 对象：字段名 → 值；now/+1 照旧）；与写入值重复时写入值优先"
+            },
+            {
+              "name": "writeValues",
+              "type": "string",
+              "hasDefault": false,
+              "defaultText": "",
+              "role": "in",
+              "help": "写入值（JSON 对象：字段名 → 值；null = 清空该字段；now = 当前时间；+1 = 自增；{字段} = 取上游数据包的值，支持点路径）。命中与新建共用"
+            }
+          ],
+          "returnType": "JSON",
+          "reportsDebug": false
+        },
+        "values": {
+          "op": "read",
+          "matchFields": "sessionID",
+          "writeFields": "",
+          "newValues": ""
+        },
+        "customTitle": "重读查询出错计数",
+        "parent": "loop-1"
+      }
     }
   ],
   "edges": [
@@ -8224,7 +8767,7 @@
     {
       "id": "d21",
       "source": "center/internal/nodelogic/datatable.go#SessionSheet#7",
-      "target": "center/internal/nodelogic/condition.go#Condition#6",
+      "target": "center/internal/nodelogic/condition.go#Condition#23",
       "sourceHandle": "out",
       "targetHandle": "in:data"
     },
@@ -9073,6 +9616,62 @@
       "source": "center/internal/nodelogic/condition.go#Condition#22",
       "target": "center/internal/nodelogic/datatable.go#SessionSheet#4",
       "sourceHandle": "out:other",
+      "targetHandle": "in:data"
+    },
+    {
+      "id": "d120",
+      "source": "center/internal/nodelogic/condition.go#Condition#23",
+      "sourceHandle": "out:firstTime",
+      "target": "center/internal/nodelogic/datatable.go#SessionSheet#38",
+      "targetHandle": "in:data"
+    },
+    {
+      "id": "d121",
+      "source": "center/internal/nodelogic/condition.go#Condition#23",
+      "sourceHandle": "out:other",
+      "target": "center/internal/nodelogic/datatable.go#SessionSheet#39",
+      "targetHandle": "in:data"
+    },
+    {
+      "id": "d122",
+      "source": "center/internal/nodelogic/constant.go#Constant#25",
+      "sourceHandle": "out",
+      "target": "center/internal/nodelogic/datatable.go#SessionSheet#38",
+      "targetHandle": "in:writeValues"
+    },
+    {
+      "id": "d123",
+      "source": "center/internal/nodelogic/constant.go#Constant#26",
+      "sourceHandle": "out",
+      "target": "center/internal/nodelogic/datatable.go#SessionSheet#39",
+      "targetHandle": "in:writeValues"
+    },
+    {
+      "id": "d124",
+      "source": "center/internal/nodelogic/datatable.go#SessionSheet#38",
+      "sourceHandle": "out",
+      "target": "center/internal/nodelogic/datatable.go#SessionSheet#40",
+      "targetHandle": "in:data"
+    },
+    {
+      "id": "d125",
+      "source": "center/internal/nodelogic/datatable.go#SessionSheet#39",
+      "sourceHandle": "out",
+      "target": "center/internal/nodelogic/datatable.go#SessionSheet#40",
+      "targetHandle": "in:data"
+    },
+    {
+      "id": "d126",
+      "source": "center/internal/nodelogic/condition.go#Condition#24",
+      "sourceHandle": "out:reached",
+      "target": "center/internal/nodelogic/condition.go#Condition#6",
+      "targetHandle": "in:data"
+    },
+    {
+      "id": "d127",
+      "source": "center/internal/nodelogic/datatable.go#SessionSheet#40",
+      "sourceHandle": "out",
+      "target": "center/internal/nodelogic/condition.go#Condition#24",
       "targetHandle": "in:data"
     }
   ]

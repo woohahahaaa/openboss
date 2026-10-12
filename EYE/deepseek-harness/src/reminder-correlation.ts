@@ -5,9 +5,9 @@
 // are swallowed — they are emphatically NOT genuine user activity that would
 // revive a stopped session or reset Center's reminder counters.
 //
-// Adapted from EYE/openclaw/src/reminder-correlation.ts: dsh carries the
+// Adapted from the shared EYE reminder-correlation helper: dsh carries the
 // injected message text verbatim on both sides, so the correlation is keyed
-// by (sessionID, text) instead of OpenClaw's runId.
+// by (sessionID, text) instead of a runId.
 
 const CORRELATION_EXPIRY_MS = 5 * 60 * 1000;
 /** Bounded memory guard for outstanding reminder slots. */

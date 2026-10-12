@@ -207,7 +207,7 @@ func TestAppendDecision_kindMapping(t *testing.T) {
 func TestListFiltered_byClassAgentSession(t *testing.T) {
 	l := New("")
 	l.Append(DebugEvent{Class: ClassProtocol, Agent: "opencode", SessionID: "S1", Event: "frame1"})
-	l.Append(DebugEvent{Class: ClassProtocol, Agent: "openclaw", SessionID: "S2", Event: "frame2"})
+	l.Append(DebugEvent{Class: ClassProtocol, Agent: "workbuddy", SessionID: "S2", Event: "frame2"})
 	l.AppendDecision("opencode", "S1", "remind_sent", "ok")
 
 	all := l.ListFiltered(Filter{}, 0)
@@ -235,7 +235,7 @@ func TestListFiltered_byClassAgentSession(t *testing.T) {
 		t.Fatalf("sessionID=S1 list = %d, want 2", len(bySession))
 	}
 
-	combined := l.ListFiltered(Filter{Class: ClassProtocol, Agent: "openclaw"}, 0)
+	combined := l.ListFiltered(Filter{Class: ClassProtocol, Agent: "workbuddy"}, 0)
 	if len(combined) != 1 || combined[0].Event != "frame2" {
 		t.Fatalf("class+agent filter list = %+v, want [frame2]", combined)
 	}

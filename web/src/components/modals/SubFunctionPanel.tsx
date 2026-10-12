@@ -282,7 +282,7 @@ export function SubFunctionPanel({ entries, agent }: { entries: SessionTestEntry
                 <div className="wg-subfunction-title">关键动作检测</div>
                 <div className="wg-subfunction-grid">
                     {SUB_FUNCTIONS.map((sub) => {
-                        // 配对模式仅对白名单 Agent（opencode / openclaw）有意义；
+                        // 配对模式仅对白名单 Agent（如 opencode）有意义；
                         // 不支持的 Agent 永远不会有配对事件，直接隐藏该列。
                         if (sub.key === 'eye_pairing' && pairingSupported === false) return null;
                         const last = lastByAction.get(sub.key);

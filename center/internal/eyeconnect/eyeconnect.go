@@ -5,7 +5,7 @@
 //
 //   - paired            — the eye observes the session over a live WebSocket,
 //     so Center can pair the session to one eye and route
-//     through that record (opencode, openclaw, workbuddy).
+//     through that record (opencode, workbuddy).
 //   - hook_attributed   — the session is only ever reported over HTTP hooks;
 //     no WebSocket observation exists and no pairing can
 //     form, so delivery routes by the hook-attributed

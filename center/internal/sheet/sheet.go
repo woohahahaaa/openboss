@@ -62,9 +62,9 @@ type QuietLookup interface {
 type Node struct {
 	// SessionID is the OpenCode session identifier; unique across the sheet.
 	SessionID string `json:"sessionID" group:"基础信息" desc:"会话唯一标识" kind:"tree"`
-	// Agent is the agent software name (e.g. "opencode", "openclaw") whose
+	// Agent is the agent software name (e.g. "opencode", "workbuddy") whose
 	// eye reported this session's activity.
-	Agent string `json:"agentType" group:"基础信息" desc:"上报该会话的 agent（opencode/openclaw 等）" kind:"agent"`
+	Agent string `json:"agentType" group:"基础信息" desc:"上报该会话的 agent（opencode/workbuddy 等）" kind:"agent"`
 	// HostID is the host the reporting eye registered from (the eye's
 	// register HostID). Stamped on the node (and its ancestors) at creation
 	// time from the first report; a session keeps its first host unless the
@@ -80,8 +80,6 @@ type Node struct {
 	EyeID string `json:"eyeID" group:"基础信息" desc:"上报该会话的 eye 标识（hostID_agentPID_projectID）" kind:"text"`
 	// SessionName is the human-readable session title, when known.
 	SessionName string `json:"sessionName" group:"基础信息" desc:"会话标题" kind:"text"`
-	// Model is the model ID (providerID/modelID) used by the session, when known.
-	Model string `json:"model" group:"基础信息" desc:"会话使用的模型" kind:"text"`
 	// Project is the agent-reported project/workspace identity for this
 	// session (opencode directory, workbuddy project name, etc). "-1" (or
 	// empty) means the agent has no project concept for this session.
@@ -90,6 +88,8 @@ type Node struct {
 	// session belongs to, as reported by the eye alongside Project (opencode
 	// project name, workspace label, …). Empty when the agent reported none.
 	ProjectName string `json:"projectName" group:"基础信息" desc:"会话所属项目名称" kind:"text"`
+	// Model is the model ID (providerID/modelID) used by the session, when known.
+	Model string `json:"model" group:"基础信息" desc:"会话使用的模型" kind:"text"`
 	// ChildSessionID lists the direct child session IDs, semicolon-separated,
 	// as directly reported by the host (the downward link). Left empty when
 	// the host cannot enumerate its children — Center never fills it in by
@@ -156,6 +156,16 @@ type Node struct {
 	// the current not_found streak (0 when streak is empty). Combined with
 	// NotFoundStreak to require both count AND elapsed time before deletion.
 	NotFoundStreakAt int64 `json:"notFoundStreakAt" group:"center主动轮查询 eye" desc:"连续找不到计数的起始时刻" kind:"epoch"`
+	// PollErrorStreak is the number of consecutive poll cycles whose query
+	// FAILED (owner eye unreachable, timeout, capability error) rather than
+	// answering. The canvas keeps a session working through a short blip and
+	// only flips it to system_error after this reaches its threshold; the
+	// terminal grace then reclaims a session whose owner never comes back.
+	PollErrorStreak int `json:"pollErrorStreak" group:"center主动轮查询 eye" desc:"连续查询出错次数（owner 不可达/超时等）" kind:"num"`
+	// PollErrorStreakAt is the unix-seconds timestamp of the first error in the
+	// current streak (0 when the streak is empty), so a canvas condition can
+	// tell a fresh streak from an ongoing one.
+	PollErrorStreakAt int64 `json:"pollErrorStreakAt" group:"center主动轮查询 eye" desc:"连续查询出错计数的起始时刻" kind:"epoch"`
 	// UpdatedAt is the unix-seconds timestamp of the host's most recent update
 	// to this session's own record (e.g. opencode session.time.updated),
 	// reported by the EYE. It is the arbitration key for hierarchy conflicts:

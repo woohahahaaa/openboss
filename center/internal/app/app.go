@@ -1077,7 +1077,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		}
 		// A complete source identity binds only to its exact WebSocket eye.
 		// Legacy and unverified hooks retain directory/agent fallback behavior.
-		bindHookSource(ws, env.SessionID, agent, cwd, hookSourceFromEnvelope(env, detail))
+		hookSource := hookSourceFromEnvelope(env, detail)
+		bindHookSource(ws, env.SessionID, agent, cwd, hookSource)
 		// The session name is resolved here, not in the eye: WorkBuddy
 		// writes the ai-title record asynchronously after the turn starts, so
 		// the hook that fired before the title existed must pick it up on a
@@ -1184,6 +1185,13 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		default:
 			// Unknown lifecycle event: accept and ignore so eye scripts
 			// never block on a 4xx from a newly added hook event.
+		}
+		// A verified hook claim names the session's owner eye: record it exactly
+		// like an observed frame does (the sheet node exists by now — the
+		// branches above upserted it), so hook-reported sessions follow the same
+		// routing rules as WebSocket-observed ones.
+		if eyeID, ok := ws.MatchSessionSource(agent, hookSource); ok {
+			sh.UpdateEyeID(env.SessionID, eyeID)
 		}
 		// Event-driven reminder evaluation: the moment any activity lands,
 		// re-check this session for quiet-threshold eligibility instead of
@@ -1913,7 +1921,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	})
 
 	// 5i2. Process control: terminate or restart a live agent process (e.g. an
-	// opencode/openclaw eye). The PID must belong to the agent's active processes —
+	// opencode eye). The PID must belong to the agent's active processes —
 	// this keeps the kill from targeting an arbitrary process on the host. Restart
 	// terminates, then best-effort respawns the same command line.
 	ws.RegisterHandler("/api/process/control", func(w http.ResponseWriter, r *http.Request) {
@@ -2743,8 +2751,9 @@ func firstBundleSource(plan *installer.Plan) string {
 		if !info.IsDir() {
 			return op.SrcAbs
 		}
-		// copyDir payloads use different entry layouts per agent: openclaw
-		// builds plugin/dist/index.js, workbuddy/chatgpt ship bin/boss-EYE.js.
+		// copyDir payloads use different entry layouts per agent (a bin/
+		// bundle for workbuddy, scripts/ for chatgpt/claude), so probe the
+		// conventional entry names.
 		for _, candidate := range []string{
 			filepath.Join(op.SrcAbs, "dist", "index.js"),
 			filepath.Join(op.SrcAbs, "bin", "boss-EYE.js"),
@@ -2850,16 +2859,10 @@ type installedPlugin struct {
 // read from the bundle itself, independently of whether a live eye of that
 // agent is currently connected.
 func detectInstalledPlugin(agent string) (installedPlugin, bool) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return installedPlugin{}, false
-	}
 	var candidates []string
 	switch agent {
 	case "opencode":
 		candidates = openCodePluginCandidates()
-	case "openclaw":
-		candidates = []string{filepath.Join(home, ".openclaw", "extensions", "openboss-EYE", "dist", "index.js")}
 	default:
 		return installedPlugin{}, false
 	}

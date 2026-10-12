@@ -13,8 +13,8 @@
 // pin agentPID and eyeStartedAtMs to the NOT_PAIRABLE sentinel (-1) so the
 // EyeID stays stable across respawns: hostID (per-host persisted UUID) +
 // stable EyeInstanceID (per-agent persisted UUID, loaded by the caller)
-// is enough for by_host grouping and pair recovery. OpenCode/OpenClaw
-// keep the real values: those hosts run a long-lived parent process.
+// is enough for by_host grouping and pair recovery. OpenCode
+// keeps the real values: that host runs a long-lived parent process.
 
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, unlink, writeFile } from "node:fs/promises";

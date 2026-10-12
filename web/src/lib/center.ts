@@ -201,8 +201,8 @@ export async function evaluateSession(sessionID: string): Promise<void> {
 
 /**
  * POSTs a process selection to /api/select. The agent is mandatory: the same
- * PID can belong to several agents (e.g. PID 1 hosts both an openclaw gateway
- * and a daemonized opencode eye), so picking without an agent would
+ * PID can belong to several agents (e.g. PID 1 hosts both a chatgpt hook
+ * forwarder and a daemonized opencode eye), so picking without an agent would
  * resolve to the wrong process.
  */
 export type ProcessSelectionResult =
@@ -299,7 +299,7 @@ export function allProcesses(state: CenterState | null): ProcessSummary[] {
 /**
  * Resolve a process by PID, optionally scoped to one agent. Without an agent
  * the lookup is ambiguous when the same PID appears in several agents (e.g.
- * PID 1 hosts both an openclaw gateway and a daemonized opencode eye);
+ * PID 1 hosts both a chatgpt hook forwarder and a daemonized opencode eye);
  * prefer passing the agent and PID together.
  */
 export function findProcess(

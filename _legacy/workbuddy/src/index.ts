@@ -349,7 +349,7 @@ function onSocketOpen(state: BridgeState, ws: WsClient): void {
   // WorkBuddy spawns one codebuddy --serve plus one bridge per session, so
   // process.pid would report a fresh PID per session. Report the WorkBuddy
   // main process PID instead so Center groups every session bridge under a
-  // single process, mirroring how opencode/openclaw expose one process.
+  // single process, mirroring how opencode exposes one process.
   const mainPid = discoverMainProcessPid();
   const payload = {
     bridgeInstanceID: state.identity.bridgeInstanceID,
