@@ -168,42 +168,6 @@ func TestLoadFromMissingFileReturnsDefaults(t *testing.T) {
 	}
 }
 
-// TestPairingEnabledRoundTripPersistsPerAgent verifies the per-agent pair-mode
-// switch survives save→load and sits at off for unknown agents.
-func TestPairingEnabledRoundTripPersistsPerAgent(t *testing.T) {
-	path := t.TempDir() + "/config.json"
-	cfg := mustDefaults(t)
-	cfg.PairingEnabled = map[string]bool{"opencode": true, "workbuddy": false}
-	if err := SaveTo(path, cfg); err != nil {
-		t.Fatal(err)
-	}
-	got, err := LoadFrom(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !got.PairingEnabledFor("opencode") {
-		t.Error("opencode pairing should be enabled after round-trip")
-	}
-	if got.PairingEnabledFor("workbuddy") {
-		t.Error("workbuddy pairing should stay disabled after round-trip")
-	}
-	if got.PairingEnabledFor("unknown") {
-		t.Error("unknown agent pairing must default to off")
-	}
-}
-
-// TestPairingEnabledDefaultOff verifies default config has pairing disabled
-// for every agent.
-func TestPairingEnabledDefaultOff(t *testing.T) {
-	d := mustDefaults(t)
-	if d.PairingEnabledFor("opencode") {
-		t.Error("default config must not enable pairing")
-	}
-	if len(d.PairingEnabled) != 0 {
-		t.Errorf("default config pairingEnabled = %v, want empty", d.PairingEnabled)
-	}
-}
-
 // TestSaveOnlyPersistsOverrides verifies the on-disk file holds only fields
 // that differ from Defaults(), not the entire resolved config.
 func TestSaveOnlyPersistsOverrides(t *testing.T) {

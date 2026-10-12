@@ -18,16 +18,16 @@ func TestTypeForAgentClassifiesByHost(t *testing.T) {
 	}
 }
 
-// TestSupportsPairingWhitelist pins the product-level pair-mode whitelist:
-// only opencode and openclaw may enable pairing; workbuddy and chatgpt are
-// always "not supported" in the UI regardless of their engineering roadmap.
+// TestSupportsPairingWhitelist pins the product-level pairing whitelist:
+// every host that observes sessions over WebSocket pairs, hook-attributed
+// hosts (chatgpt, claude) and hosts without a product decision never do.
 func TestSupportsPairingWhitelist(t *testing.T) {
-	for _, agent := range []string{"opencode", "openclaw"} {
+	for _, agent := range []string{"opencode", "opencode-v1", "opencode-v2", "openclaw", "workbuddy", "deepseek-harness"} {
 		if !SupportsPairing(agent) {
 			t.Errorf("SupportsPairing(%q) = false, want true", agent)
 		}
 	}
-	for _, agent := range []string{"workbuddy", "chatgpt", "claude", "unknown"} {
+	for _, agent := range []string{"chatgpt", "claude", "unknown"} {
 		if SupportsPairing(agent) {
 			t.Errorf("SupportsPairing(%q) = true, want false", agent)
 		}

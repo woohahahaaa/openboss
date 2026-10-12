@@ -138,12 +138,13 @@ type Config struct {
 	SessionEyePairTimeoutSec int
 	EyeIdleEvictionSec       int
 	OnPairedEyeActivity      func(PairedEyeActivity)
-	// PairingEnabled reports whether session↔eye pairing is enabled for an
-	// agent. When nil, pairing is enabled for every agent (legacy behaviour).
-	// When it returns false for an agent, Center does not record/claim
-	// session↔eye pairings for that agent: dispatch still processes the event,
-	// routing falls back to the session's attributed agent, and the UI hides
-	// pairing details. Hosts that cannot pair at all (chatgpt, see
+	// PairingEnabled reports whether session↔eye pairing is in force for an
+	// agent at runtime (supported host + at least one compatible eye). When
+	// nil, pairing is enabled for every agent (legacy behaviour). When it
+	// returns false for an agent, Center does not record/claim session↔eye
+	// pairings for that agent: dispatch still processes the event, routing
+	// falls back to the session's attributed agent, and the UI hides pairing
+	// details. Hosts that cannot pair at all (chatgpt, see
 	// eyeconnect.TypeForAgent) never pair regardless of this flag.
 	PairingEnabled func(agent string) bool
 
@@ -2043,9 +2044,10 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 	return isPairedEye
 }
 
-// pairingEnabledFor consults the configured per-agent pair-mode switch. Nil
-// config (legacy) and hosts whose connection method cannot pair at all always
-// fall back to "enabled" so existing behaviour is never broken.
+// pairingEnabledFor consults the runtime pairing gate (supported host + a
+// compatible eye registered). Nil config (legacy) and hosts whose connection
+// method cannot pair at all always fall back to "enabled" so existing
+// behaviour is never broken.
 func (s *Server) pairingEnabledFor(agent string) bool {
 	if s.cfg.PairingEnabled == nil {
 		return true

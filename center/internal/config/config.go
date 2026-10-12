@@ -125,12 +125,6 @@ type Config struct {
 	SessionEyePairTimeoutSec int `json:"sessionEyePairTimeoutSec"`
 	// EyeDisplayRetentionSec is how long a disconnected eye remains visible.
 	EyeDisplayRetentionSec int `json:"eyeDisplayRetentionSec"`
-	// PairingEnabled is the per-agent pair-mode switch. Pairing is OFF by
-	// default: Center routes commands by the session's attributed agent and
-	// hides session↔eye pairing details in the UI. Agents that support
-	// observation-based pairing (opencode/openclaw/workbuddy) may be enabled
-	// here; host that cannot pair (chatgpt) ignore the flag.
-	PairingEnabled map[string]bool `json:"pairingEnabled,omitempty"`
 }
 
 // Overrides is the user-customized subset of Config that gets persisted to
@@ -154,7 +148,6 @@ type Overrides struct {
 	ToolGuideText            string          `json:"toolGuideText,omitempty"`
 	SessionEyePairTimeoutSec int             `json:"sessionEyePairTimeoutSec,omitempty"`
 	EyeDisplayRetentionSec   int             `json:"eyeDisplayRetentionSec,omitempty"`
-	PairingEnabled           map[string]bool `json:"pairingEnabled,omitempty"`
 }
 
 // Defaults returns a Config populated with every documented default. The
@@ -280,9 +273,6 @@ func applyOverrides(o Overrides) (Config, error) {
 	if o.EyeDisplayRetentionSec != 0 {
 		c.EyeDisplayRetentionSec = o.EyeDisplayRetentionSec
 	}
-	if o.PairingEnabled != nil {
-		c.PairingEnabled = o.PairingEnabled
-	}
 	return c, nil
 }
 
@@ -382,9 +372,6 @@ func overridesOf(c Config) (Overrides, error) {
 	if c.EyeDisplayRetentionSec != d.EyeDisplayRetentionSec {
 		o.EyeDisplayRetentionSec = c.EyeDisplayRetentionSec
 	}
-	if len(c.PairingEnabled) > 0 {
-		o.PairingEnabled = c.PairingEnabled
-	}
 	return o, nil
 }
 
@@ -422,15 +409,4 @@ func ResolvePort(cfg Config) (int, error) {
 		}
 	}
 	return chosen, nil
-}
-
-// PairingEnabledFor reports whether session↔eye pairing is enabled for an
-// agent. Empty config and unknown agents are treated as "off" (default:
-// pairing is the optional mode). Hosts that cannot pair at all (chatgpt) are
-// handled by the caller via the pairing-supported classification, not here.
-func (c Config) PairingEnabledFor(agent string) bool {
-	if c.PairingEnabled == nil {
-		return false
-	}
-	return c.PairingEnabled[agent]
 }

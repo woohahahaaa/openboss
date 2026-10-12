@@ -11,7 +11,7 @@
 //     form, so delivery routes by the hook-attributed
 //     agent to any live eye of that agent (chatgpt).
 //
-// Which agents OFFER the pair-mode switch is a product decision, declared in
+// Which agents SUPPORT pairing is a product decision, declared in
 // pairing-supported.json (the JSON is the single source of truth; EYE/<agent>/
 // manifests also carry install payloads but the pairing whitelist lives here).
 // Center (center/internal/wsserver) imports this package and dispatches the
@@ -42,10 +42,10 @@ const (
 	TypeHookAttributed Type = "hook_attributed"
 )
 
-// PairingSupportedAgents is the product-level whitelist of hosts whose
-// session↔EYE pair-mode switch is offered, read once from
-// pairing-supported.json. Only agents listed here may have their pairing
-// switch turned on; everything else shows "不支持" in the UI.
+// PairingSupportedAgents is the product-level whitelist of hosts that support
+// session↔EYE pairing, read once from pairing-supported.json. Pairing is not
+// configurable: every agent listed here always runs in pairing mode, and
+// everything else shows "不支持" in the UI and routes by agent attribution.
 var PairingSupportedAgents = loadPairingSupported()
 
 func loadPairingSupported() map[string]bool {
@@ -62,8 +62,11 @@ func loadPairingSupported() map[string]bool {
 	return out
 }
 
-// SupportsPairing reports whether the pair-mode switch is offered for an
-// agent (product whitelist, see pairing-supported.json).
+// SupportsPairing reports whether an agent's connection method supports
+// pairing (product whitelist, see pairing-supported.json): its eye observes
+// sessions over a live WebSocket, so session↔eye pairings can form. Hosts
+// whose sessions only arrive over HTTP hooks (chatgpt, claude) and hosts
+// without a product decision (unknown) report false.
 func SupportsPairing(agent string) bool {
 	return PairingSupportedAgents[agent]
 }

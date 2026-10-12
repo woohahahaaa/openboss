@@ -3,6 +3,8 @@
     "opencode",
     "opencode-v1",
     "opencode-v2",
-    "openclaw"
+    "openclaw",
+    "workbuddy",
+    "deepseek-harness"
   ]
 }

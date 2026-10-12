@@ -109,7 +109,7 @@ import (
 )
 
 // Version is the WOGO Center version, reported by `wogo version` and the menu.
-const Version = "1.5.20"
+const Version = "1.5.21"
 
 // eyeHookEnvelope is the decoded lifecycle-hook POST: the unified
 // EYE → Center envelope (20260904-0920-communication-update-unified-message-format
@@ -520,20 +520,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// (the server has not started), so the nil guard is purely defensive.
 	var evaluateSession func(sessionID string)
 	var ws *wsserver.Server
-	// pairModeActive reports whether pairing is BOTH requested in config AND
-	// actually ready at runtime (agent on the pairing whitelist + at least one
-	// compatible registered eye). An enable intent that cannot activate (e.g.
-	// the installed plugin is an older build that never registers) degrades to
-	// non-pairing operation — Center then routes by agent attribution and the
-	// UI shows "配对模式开启失败".
+	// pairModeActive reports whether pairing is actually in force for an agent.
+	// Pairing is not configurable: every host that supports it (the eyeconnect
+	// whitelist) always pairs while at least one compatible eye is registered.
+	// An agent whose plugin is missing or too old to register (PairingReady
+	// false) degrades to agent-attribution routing so delivery still works —
+	// the UI shows the pairing support status per agent.
 	pairModeActive := func(agent string) bool {
 		if !eyeconnect.SupportsPairing(agent) {
-			return false
-		}
-		cfgMu.RLock()
-		requested := cfg.PairingEnabledFor(agent)
-		cfgMu.RUnlock()
-		if !requested {
 			return false
 		}
 		return ws != nil && ws.PairingReady(agent)
@@ -1256,19 +1250,17 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				"reminderText":         cfg.ReminderText,
 				"progressReportText":   cfg.ProgressReportText,
 				"agentMdText":          cfg.AgentMdText,
-				"pairingEnabled":       pairMap(cfg.PairingEnabled),
 				"toolGuideText":        cfg.ToolGuideText,
 				"toolGuideStale":       toolGuideStale,
 				"toolGuideInstalledAt": toolGuideAt,
 			})
 		case http.MethodPost:
 			var req struct {
-				Values             map[string]int  `json:"values"`
-				ReminderText       *string         `json:"reminderText"`
-				ProgressReportText *string         `json:"progressReportText"`
-				AgentMdText        *string         `json:"agentMdText"`
-				ToolGuideText      *string         `json:"toolGuideText"`
-				PairingEnabled     map[string]bool `json:"pairingEnabled"`
+				Values             map[string]int `json:"values"`
+				ReminderText       *string        `json:"reminderText"`
+				ProgressReportText *string        `json:"progressReportText"`
+				AgentMdText        *string        `json:"agentMdText"`
+				ToolGuideText      *string        `json:"toolGuideText"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				http.Error(w, "bad body", http.StatusBadRequest)
@@ -1316,24 +1308,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			if req.ToolGuideText != nil {
 				loaded.ToolGuideText = *req.ToolGuideText
 			}
-			if req.PairingEnabled != nil {
-				if loaded.PairingEnabled == nil {
-					loaded.PairingEnabled = make(map[string]bool)
-				}
-				for agent, enabled := range req.PairingEnabled {
-					if !eyeconnect.SupportsPairing(agent) {
-						// Hosts whose pair-mode switch is not offered (workbuddy,
-						// chatgpt, …) silently ignore the flag.
-						continue
-					}
-					loaded.PairingEnabled[agent] = enabled
-				}
-			}
 			if err := config.Save(loaded); err != nil {
 				http.Error(w, "save: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
-			// Hot-reload the live config so the toggle takes effect on the very
+			// Hot-reload the live config so a text edit takes effect on the very
 			// next observe/send decision — no Center restart needed.
 			cfgMu.Lock()
 			cfg = loaded
@@ -2576,16 +2555,12 @@ func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string
 	if cfg, err := config.Load(); err == nil {
 		expectedHash = expectedAgentMdHash(cfg.AgentMdText)
 	}
-	pairingRequested := false
 	pairingSupported := eyeconnect.SupportsPairing(agent)
-	if cfg, err := config.Load(); err == nil {
-		pairingRequested = cfg.PairingEnabledFor(agent)
-	}
-	// Pairing is ACTIVE only when requested AND ready (whitelisted agent with
-	// at least one compatible registered eye). When requested but not ready the
-	// UI shows "配对模式开启失败" and Center runs the agent in non-pairing
+	// Pairing is ACTIVE only while it can work: supported agent + at least one
+	// compatible registered eye. When supported but not ready (plugin missing or
+	// older than the compatibility gate) Center runs the agent in non-pairing
 	// (agent-attribution) mode — see pairModeActive in run().
-	pairingEnabled := pairingRequested && pairingSupported && ws.PairingReady(agent)
+	pairingEnabled := pairingSupported && ws.PairingReady(agent)
 	return map[string]any{
 		"agent": agent, "processes": ws.ActiveProcesses(agent), "selectedPID": selPID,
 		"selectedLocation": selectedLocation, "selectedEyes": selectedEyes,
@@ -2593,7 +2568,6 @@ func stateAgent(ws *wsserver.Server, sh *sheet.Sheet, versions map[string]string
 		"versions": versions, "snapshot": sh.SnapshotForAgent(agent),
 		"agentMd":          amd.get(agent).view(expectedHash),
 		"added":            reg.Has(agent),
-		"pairingRequested": pairingRequested,
 		"pairingEnabled":   pairingEnabled,
 		"pairingSupported": pairingSupported,
 	}
@@ -2628,15 +2602,6 @@ func registerSelectHandler(ws *wsserver.Server) {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-}
-
-// pairMap normalises a possibly-nil pairing-enabled map to an empty map so
-// the JSON response is always an object, never null.
-func pairMap(m map[string]bool) map[string]bool {
-	if m == nil {
-		return map[string]bool{}
-	}
-	return m
 }
 
 // errPump drains the errCh into a no-op loop; it keeps the writer side from
