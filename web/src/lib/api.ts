@@ -16,7 +16,6 @@ export interface ConfigSnapshot {
     reminderText: string;
     progressReportText: string;
     agentMdText?: string;
-    pairingEnabled?: Record<string, boolean>;
     toolGuideText?: string;
     /** True when the guide text differs from the copy deployed at last install —
      *  the installed plugins still teach the old tool description. */
@@ -59,7 +58,6 @@ export async function saveConfig(
     reminderText?: string,
     progressReportText?: string,
     agentMdText?: string,
-    pairingEnabled?: Record<string, boolean>,
     toolGuideText?: string,
 ): Promise<string | null> {
     try {
@@ -68,7 +66,6 @@ export async function saveConfig(
         if (reminderText !== undefined) body.reminderText = reminderText;
         if (progressReportText !== undefined) body.progressReportText = progressReportText;
         if (agentMdText !== undefined) body.agentMdText = agentMdText;
-        if (pairingEnabled !== undefined) body.pairingEnabled = pairingEnabled;
         if (toolGuideText !== undefined) body.toolGuideText = toolGuideText;
         const res = await fetch('/api/config', {
             method: 'POST',

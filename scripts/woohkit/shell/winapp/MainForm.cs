@@ -1,9 +1,12 @@
-// OpenBoss Windows 外壳：一个只打开本机 OpenBoss 控制台的窗口。
+// MainForm.cs — woohkit 通用 Windows 外壳：一个只打开本机控制台的窗口。
 //
 // 用系统自带的 WebView2 运行时（Win10/11 随 Edge 预装）而不是打包浏览器：
-// 进程属于 OpenBoss 自己，任务栏/Alt-Tab 里显示的就是 OpenBoss 图标，窗口
-// 没有浏览器工具栏。端口每次启动时从 %USERPROFILE%\.openboss\port 读取，
-// 读不到退回 18799；后端没起来就每秒重试，最多 30 次。
+// 进程属于自己，任务栏/Alt-Tab 里显示的就是本应用图标，窗口没有浏览器工具栏。
+// 端口每次启动时从用户目录下的 <PortRelPath> 读取，读不到退回 DefaultPort；
+// 后端没起来就每秒重试，最多 30 次。
+//
+// 本文件只写通用逻辑；应用名/端口/主题色来自构建时生成的 ShellConfig.cs
+// （shell/winapp/build.sh），项目不要去改这里。
 
 using System;
 using System.Diagnostics;
@@ -15,15 +18,14 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-namespace OpenBoss
+namespace KitShell
 {
     internal sealed class MainForm : Form
     {
-        private const int DefaultPort = 18799;
         private const int MaxRetries = 30;
 
-        // 与控制台主题色一致（web/public/manifest.webmanifest 的 background_color）。
-        private static readonly Color ThemeColor = Color.FromArgb(10, 2, 2);
+        // 与界面主题色一致（由构建时生成的 ShellConfig 决定）。
+        private static readonly Color ThemeColor = Color.FromArgb(ShellConfig.ThemeR, ShellConfig.ThemeG, ShellConfig.ThemeB);
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
@@ -50,13 +52,13 @@ namespace OpenBoss
         {
             _initialUrl = initialUrl;
 
-            Text = "OpenBoss";
+            Text = ShellConfig.AppName;
             ClientSize = new Size(1380, 880);
             MinimumSize = new Size(720, 480);
             StartPosition = FormStartPosition.CenterScreen;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-            // 纯黑边框：窗体背景与 WebView2 底色都设为主题色，加载期间不闪白；
+            // 纯深色边框：窗体背景与 WebView2 底色都设为主题色，加载期间不闪白；
             // 标题栏走系统深色模式，需要窗口句柄，在 Shown 里再调一次。
             BackColor = ThemeColor;
             Shown += (s, e) => ApplyDarkTitlebar(this);
@@ -75,12 +77,12 @@ namespace OpenBoss
 
         private static string ConsoleUrl()
         {
-            var port = DefaultPort;
+            var port = ShellConfig.DefaultPort;
             try
             {
                 var path = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                    ".openboss", "port");
+                    ShellConfig.PortRelPath);
                 int parsed;
                 if (int.TryParse(File.ReadAllText(path).Trim(), out parsed) && parsed > 0 && parsed < 65536)
                 {
@@ -110,7 +112,7 @@ namespace OpenBoss
             {
                 var userData = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "OpenBoss", "webview2");
+                    ShellConfig.AppName, "webview2");
                 var environment = await CoreWebView2Environment.CreateAsync(null, userData, null);
                 await _view.EnsureCoreWebView2Async(environment);
             }
@@ -119,7 +121,7 @@ namespace OpenBoss
                 MessageBox.Show(
                     "WebView2 初始化失败：\n" + ex.Message +
                     "\n\n请确认已安装 Microsoft Edge WebView2 Runtime（Win10/11 一般随 Edge 自带）。",
-                    "OpenBoss", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    ShellConfig.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 

@@ -64,9 +64,9 @@ func loadPairingSupported() map[string]bool {
 
 // SupportsPairing reports whether an agent's connection method supports
 // pairing (product whitelist, see pairing-supported.json): its eye observes
-// sessions over a live WebSocket, so session↔eye pairings can form. Hosts
-// whose sessions only arrive over HTTP hooks (chatgpt, claude) and hosts
-// without a product decision (unknown) report false.
+// sessions over a live WebSocket, so session↔eye pairings can form. Everything
+// else (hook-attributed hosts and hosts without a product decision) shows
+// "不支持" in the UI and routes by agent attribution.
 func SupportsPairing(agent string) bool {
 	return PairingSupportedAgents[agent]
 }

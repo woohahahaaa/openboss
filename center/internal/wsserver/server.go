@@ -3013,13 +3013,41 @@ func (s *Server) RequestSessionGet(ctx context.Context, agent, id string) (*prot
 	return decodeSessionGetEnv(env)
 }
 
-// RequestSessionGetForHost asks a session's eye for a single session by ID,
-// pinned to the eye registered on host. host/agent/sessionID are the sheet's
-// identity triple: two hosts running the same agent can legitimately carry
-// the same session ID, and without the host the query can be answered by the
-// wrong machine's eye (or faked as not_found). An empty host, or no connected
-// eye on that host, falls back to RequestSessionGet's agent-scoped resolution.
+// RequestSessionGetForHost asks a session's eye for a single session by ID.
+// Pairing is authoritative for session-scoped queries: when the session's own
+// eye is known (the recorded pairing, or the eye its agent is attributed to)
+// the query goes to that ONE eye and its answer — including a capability
+// error — is final. The owning eye is the only source allowed to report
+// "session not found"; asking the whole host group instead (legacy broadcast)
+// let a same-host eye that does not serve the session answer a null session
+// and fake a not_found, which the sheet then turned into a deletion.
+//
+// host/agent/sessionID are the sheet's identity triple: two hosts running the
+// same agent can legitimately carry the same session ID, so the owner pin is
+// only used when it matches the requested host and agent. Everything else
+// falls back to the previous resolution: the eye registered on host, then
+// RequestSessionGet's agent-scoped path (paired eye → directory match →
+// broadcast when no reliable target exists).
 func (s *Server) RequestSessionGetForHost(ctx context.Context, host, agent, id string) (*protocol.OCSession, error) {
+	if target := s.sessionOwnerTarget(host, agent, id); target != nil {
+		reqID := uuid.NewString()
+		payload := protocol.OCRequestGetSession{
+			RequestID: reqID,
+			SessionID: id,
+		}
+		env, err := s.requestOnConn(ctx, target, reqID, id, protocol.FrameOCSessionGet, payload)
+		if err == nil {
+			return decodeSessionGetEnv(env)
+		}
+		if !retryableRequestErr(err) {
+			// The owning eye answered (a capability error is its verdict, not a
+			// transport blip): never re-ask another eye for the same session.
+			return nil, err
+		}
+		// Send failure / timeout on the pinned owner (disconnect race, eye
+		// restart): fall through to the host/agent-scoped path rather than
+		// rippling a transient query error into the sheet.
+	}
 	if host != "" {
 		if target := s.hostPinnedTarget(host, agent); target != nil {
 			reqID := uuid.NewString()
@@ -3037,6 +3065,34 @@ func (s *Server) RequestSessionGetForHost(ctx context.Context, host, agent, id s
 		}
 	}
 	return s.RequestSessionGet(ctx, agent, id)
+}
+
+// sessionOwnerTarget resolves the single eye that owns a session, filtered by
+// the sheet's identity triple (host/agent) so a same-ID session on another
+// machine is never served by the wrong eye. Nil when no pairing/attribution
+// record names a matching eye — callers then fall back to host/agent scope.
+func (s *Server) sessionOwnerTarget(host, agent, id string) *conn {
+	target := s.resolveSendTarget(id)
+	if target == nil || target.register == nil {
+		return nil
+	}
+	if agent != "" && target.agent != agent {
+		return nil
+	}
+	if host != "" && string(target.register.HostID) != host {
+		return nil
+	}
+	return target
+}
+
+// retryableRequestErr reports whether a correlated request failed for a
+// transport reason (send failure, timeout, cancellation) rather than because
+// the peer answered with an error frame. Transport failures may be retried
+// against another eye; a delivered answer may not.
+func retryableRequestErr(err error) bool {
+	return errors.Is(err, errRequestSend) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, context.Canceled)
 }
 
 // hostPinnedTarget returns a connected eye of agent registered on host,

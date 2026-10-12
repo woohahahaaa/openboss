@@ -1,25 +1,24 @@
-// OpenBoss — 极简 macOS 外壳：一个只打开本机 OpenBoss 控制台的窗口。
+// Shell.swift — woohkit 通用 macOS 极简外壳：一个只打开本机服务的窗口。
 //
-// 用 WKWebView（系统自带 WebKit）而不是 Chrome：进程属于 OpenBoss 自己，
-// 程序坞/切换器里显示的就是 OpenBoss 图标，窗口没有浏览器工具栏。
-// 端口每次启动时从 ~/.openboss/port 读取，读不到退回 18799。
+// 用 WKWebView(系统自带 WebKit)而不是 Chrome:进程属于自己,程序坞/切换器
+// 里显示的就是本应用图标，窗口没有浏览器工具栏。端口每次启动时从用户目录
+// 下的 <PortRelPath> 读取，读不到退回 DefaultPort。
 //
-// 构建：scripts/build-macapp.sh（swiftc + lipo 通用二进制）。
+// 本文件只写通用逻辑；应用名/端口/主题色来自构建时生成的 Config.swift
+// （shell/macapp/build.sh），项目不要去改这里。
 
 import Cocoa
 import WebKit
 
-let defaultPort = 18799
-
 func consoleURL() -> URL {
     let portFile = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".openboss/port")
+        .appendingPathComponent(kPortRelPath)
     if let raw = try? String(contentsOf: portFile, encoding: .utf8),
        let port = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)),
        port > 0, port < 65536 {
         return URL(string: "http://127.0.0.1:\(port)/")!
     }
-    return URL(string: "http://127.0.0.1:\(defaultPort)/")!
+    return URL(string: "http://127.0.0.1:\(kDefaultPort)/")!
 }
 
 func isLocalURL(_ url: URL) -> Bool {
@@ -43,12 +42,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKUIDele
                            styleMask: [.titled, .closable, .miniaturizable, .resizable],
                            backing: .buffered,
                            defer: false)
-        win.title = "OpenBoss"
+        win.title = kAppName
         win.minSize = NSSize(width: 720, height: 480)
         win.appearance = NSAppearance(named: .darkAqua)
-        // 纯黑边框：背景、标题栏都与控制台主题色一致（#0a0202），加载瞬间
-        // 不闪灰/白。标题栏透明后正文从底下透出，整个窗口一块深色。
-        let theme = NSColor(calibratedRed: 10/255.0, green: 2/255.0, blue: 2/255.0, alpha: 1)
+        // 纯深色边框：背景、标题栏都与界面主题色一致，加载瞬间不闪灰/白。
+        // 标题栏透明后正文从底下透出，整个窗口一块深色。
+        let theme = NSColor(calibratedRed: CGFloat(kThemeRed) / 255.0,
+                            green: CGFloat(kThemeGreen) / 255.0,
+                            blue: CGFloat(kThemeBlue) / 255.0,
+                            alpha: 1)
         win.backgroundColor = theme
         win.titlebarAppearsTransparent = true
         win.contentView = wv
@@ -150,11 +152,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appItem = NSMenuItem()
         main.addItem(appItem)
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "关于 OpenBoss", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "关于 \(kAppName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "隐藏 OpenBoss", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "隐藏 \(kAppName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "退出 OpenBoss", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "退出 \(kAppName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
 
         let editItem = NSMenuItem()

@@ -154,12 +154,10 @@ export interface AgentEntry {
     agentMd?: AgentMdView;
     /** True when the user added this agent to the sidebar (install record). */
     added?: boolean;
-    /** True when pairing mode is enabled for this agent (Center routes by
-     *  session↔eye pairing). Default off; see Center config pairingEnabled. */
+    /** True when this agent's host supports session↔eye pairing and pairing is
+     *  active (a compatible eye is registered). Pairing is not configurable:
+     *  supported hosts always pair. */
     pairingEnabled?: boolean;
-    /** True when the user requested pairing (config switch on) but it failed
-     *  to activate at runtime — the UI shows "配对模式开启失败". */
-    pairingRequested?: boolean;
     /** Whether this host supports pairing at all (chatgpt cannot pair). */
     pairingSupported?: boolean;
 }
@@ -228,10 +226,9 @@ export interface AgentInfo {
     snapshot?: SheetNode[];
     /** True when the user added this agent to the sidebar (install record). */
     added?: boolean;
-    /** Pair-mode switch state. */
+    /** True when this agent's host supports session↔eye pairing and pairing is
+     *  active (a compatible eye is registered); pairing itself is forced. */
     pairingEnabled?: boolean;
-    /** Whether the user requested pairing (may still be failing). */
-    pairingRequested?: boolean;
     /** Whether this host can pair at all. */
     pairingSupported?: boolean;
 }

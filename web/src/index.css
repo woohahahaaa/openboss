@@ -3294,52 +3294,6 @@
     color: var(--muted-foreground);
     font-size: 13px;
 }
-/* Accessible switch (role=switch). */
-.wg-switch {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    cursor: pointer;
-    user-select: none;
-    background: transparent;
-    border: 0;
-    padding: 0;
-    font-family: inherit;
-    color: var(--foreground);
-}
-.wg-switch:disabled {
-    opacity: 0.5;
-    cursor: default;
-}
-.wg-switch-thumb {
-    position: relative;
-    width: 34px;
-    height: 20px;
-    border-radius: 999px;
-    background: var(--muted-foreground);
-    border: 1px solid var(--border);
-    transition: background 120ms ease;
-}
-.wg-switch-thumb::after {
-    content: '';
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    background: var(--card);
-    transition: transform 120ms ease;
-}
-.wg-switch.on .wg-switch-thumb {
-    background: var(--primary);
-}
-.wg-switch.on .wg-switch-thumb::after {
-    transform: translateX(14px);
-}
-.wg-switch-label {
-    font-size: 13px;
-}
 .wg-pairing-failed {
     margin-left: 8px;
     color: var(--destructive);
@@ -3459,9 +3413,6 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-}
-.wg-pairing-cell .wg-switch {
-    margin: 0;
 }
 .wg-toolguide-stale {
     margin: 0 0 10px;

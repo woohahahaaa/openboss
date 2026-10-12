@@ -31,7 +31,7 @@ type Tab = 'center' | 'prompt' | 'pairing' | 'pluginTest';
 const TABS: { id: Tab; label: string }[] = [
     { id: 'center', label: 'OpenBoss Center' },
     { id: 'prompt', label: '提示语' },
-    { id: 'pairing', label: '配对模式' },
+    { id: 'pairing', label: '配对支持' },
     { id: 'pluginTest', label: '测试记录' },
 ];
 
@@ -819,7 +819,7 @@ function PromptPanel({ state }: { state: CenterState | null }) {
 
     const handleSave = async () => {
         if (text === null || progressText === null || agentMdText === null || toolGuideText === null) return;
-        const err = await saveConfig(undefined, text, progressText, agentMdText, undefined, toolGuideText);
+        const err = await saveConfig(undefined, text, progressText, agentMdText, toolGuideText);
         setMsg(err ? `保存失败: ${err}` : '已保存（重启 center 后生效）');
         push({
             text: err ? `提示语保存失败：${err}` : '提示语已保存（重启 center 后生效）',
