@@ -53,6 +53,9 @@ export interface FunctionNodeData {
     onGroupRowAdd?: (repeatKey: string, where: 'start' | 'end', afterId?: string) => void;
     /** @ui groups 行删除（画布连带删除挂在该行 key 上的所有连线）。 */
     onGroupRowRemove?: (repeatKey: string, rowId: string) => void;
+    /** 分支组（行模板带编号段单元格）的条目增删：行内第 index 条（条件 ①②③…）。 */
+    onGroupItemAdd?: (repeatKey: string, rowId: string) => void;
+    onGroupItemRemove?: (repeatKey: string, rowId: string, index: number) => void;
     /** 节点的祖先链里没有触发器容器（红描边 + 悬浮提示，结构由画布推导）。 */
     outsideTrigger?: boolean;
 }
@@ -363,6 +366,8 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
                         onGroupCellChange={data.onGroupCellChange}
                         onGroupRowAdd={data.onGroupRowAdd}
                         onGroupRowRemove={data.onGroupRowRemove}
+                        onGroupItemAdd={data.onGroupItemAdd}
+                        onGroupItemRemove={data.onGroupItemRemove}
                         spotlightKeys={spotlightKeys ?? undefined}
                     />
                 ) : (

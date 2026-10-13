@@ -22,6 +22,12 @@
 // 既有行编号永不改写（连线锚点稳定）。行上的端口 handle：
 //   in:<行key>:<字段key> / out:<行key>:<字段key>（组行只允许 dir=in 的 port）；
 // 行 ✕ 连带删掉挂在 in:<行key>/out:<行key> 上的所有连线。
+//
+// 组行 ↔ 值的桥（serializeGroupRows / groupRowsValueText / deriveGroupRows）：
+// 行的视觉顺序 = 数组顺序，单元格 key = 元素对象的字段路径（带编号段的 key
+// `conds.0.field` 展开成嵌套数组）。改行/加行/删行由画布立刻序列化回目标参数
+// （values[<repeat key>]），引擎照旧只读 values；加载时 values 有值而组行为空
+// → 反向推导初始行，老画布不改数据也能编辑。
 
 import type { ParamInfo } from '@/lib/topologyTypes';
 
@@ -410,6 +416,353 @@ export function handleBelongsToRow(handle: string | null | undefined, rowId: str
         if (handle === prefix || handle.startsWith(`${prefix}:`)) return true;
     }
     return false;
+}
+
+// ---------------------------------------------------------------------------
+// 组行 ↔ 值 的桥（序列化 / 反向推导）
+// ---------------------------------------------------------------------------
+//
+// 整组就是数组（规范 §6）：行的视觉顺序 = 数组顺序，一行 = 数组的一个元素对象。
+// 单元格 key 就是元素对象的字段路径：
+//   · 普通 key（`name`）→ 元素对象的字段；
+//   · 带编号段的 key（`conds.0.field`，第一个纯数字段 = 行内条目编号，模板里写 0）
+//     → 嵌套数组（`{"conds":[{"field":…}]}`）。一个编号块在行内可以有任意多条
+//     （条件 ①②③…）：第 i 条的单元格 key 就是 `conds.<i>.field`——Condition
+//     试点「行 = 一条规则、行内多条条件」的落点（见 shared/node-ui-spec.md §8）。
+// 目标参数是数组就直传数组、是字符串 JSON 参数就序列化成 JSON 文本；画布值一律
+// 文本（引擎侧 canvasValue 对非字符串值同样收成 JSON 文本），两条在画布上是同一
+// 份 JSON 文本。
+//
+// 反向推导（老画布只有 values、没有 data.groupRows）：JSON 元素按同一套路径规则
+// **摊平**成单元格（`{"conds":[{"field":"x"}]}` → `conds.0.field = "x"`），于是
+// 「反向推导 → 序列化」是恒等（键序按行模板归一），幂等。
+
+/** UIIndexedCell 一个带编号段的单元格 key（`conds.0.field`）的拆解。 */
+export interface UIIndexedCell {
+    /** 编号段之前的容器路径（`conds.0.field` → ["conds"]）。 */
+    container: string[];
+    /** 行内条目编号（模板里写 0，行数据里是实际编号）。 */
+    index: number;
+    /** 编号段之后的字段路径（`conds.0.field` → ["field"]）。 */
+    tail: string[];
+}
+
+/** splitCellKey 单元格 key → 路径段（点分隔，空段丢弃）。 */
+export function splitCellKey(key: string): string[] {
+    return key.split('.').filter((s) => s !== '');
+}
+
+function isIndexSegment(seg: string): boolean {
+    return /^\d+$/.test(seg);
+}
+
+/** parseIndexedCell 拆解带编号段的单元格 key；没有编号段（普通字段）返回 undefined。 */
+export function parseIndexedCell(key: string): UIIndexedCell | undefined {
+    const segs = splitCellKey(key);
+    const i = segs.findIndex(isIndexSegment);
+    if (i < 0) return undefined;
+    return { container: segs.slice(0, i), index: Number(segs[i]), tail: segs.slice(i + 1) };
+}
+
+/** indexedCellKey 同一个单元格在第 index 条上的 key（模板 key 的编号段替换）。 */
+export function indexedCellKey(key: string, index: number): string {
+    const segs = splitCellKey(key);
+    const i = segs.findIndex(isIndexSegment);
+    if (i < 0) return key;
+    segs[i] = String(index);
+    return segs.join('.');
+}
+
+/** hasIndexedCells 行模板里有没有编号段单元格（= 分支组：行 = 一条分支，行内多条）。 */
+export function hasIndexedCells(group: UILayoutGroup): boolean {
+    return group.row.some((c) => !!parseIndexedCell(c.key));
+}
+
+/** groupCellText 行内一个单元格的值文本：已存值（含空串）→ 元素 default → 空串。
+ *  渲染器与桥共用同一口径——显示什么就序列化什么。 */
+export function groupCellText(row: UIGroupRow | undefined, cell: UILayoutElement): string {
+    const raw = row?.values?.[cell.key];
+    if (typeof raw === 'string') return raw;
+    return elementDefault(cell) ?? '';
+}
+
+/** branchIndexes 行内编号条目的编号清单（0..最大编号，至少一条）：渲染与序列化
+ *  都按它走。只认行模板里声明过的编号块（容器 + 字段路径对得上），别的不参合。 */
+export function branchIndexes(group: UILayoutGroup, row: UIGroupRow | undefined): number[] {
+    const wanted = new Set<string>();
+    for (const cell of group.row) {
+        const idx = parseIndexedCell(cell.key);
+        if (idx) wanted.add(`${idx.container.join('.')}|${idx.tail.join('.')}`);
+    }
+    let max = 0;
+    for (const key of Object.keys(row?.values ?? {})) {
+        const got = parseIndexedCell(key);
+        if (!got || !wanted.has(`${got.container.join('.')}|${got.tail.join('.')}`)) continue;
+        if (got.index > max) max = got.index;
+    }
+    return Array.from({ length: max + 1 }, (_, i) => i);
+}
+
+/** branchItemCells 行的第 index 条编号条目的单元格：模板 key（含 showIf 引用）
+ *  的编号段整体换成 index——一行多条时格子与显示条件都跟着编号走。 */
+export function branchItemCells(group: UILayoutGroup, index: number): UILayoutElement[] {
+    return group.row
+        .filter((c) => !!parseIndexedCell(c.key))
+        .map((c) => {
+            const cell: UILayoutElement = { ...c, key: indexedCellKey(c.key, index) };
+            if (cell.showIf) cell.showIf = { ...cell.showIf, key: indexedCellKey(cell.showIf.key, index) };
+            return cell;
+        });
+}
+
+/** repeatTargetsOf repeat 目标参数键（= 组行数据的存储键）→ 组声明。 */
+export function repeatTargetsOf(spec: UILayoutSpec | undefined): Record<string, UILayoutGroup> {
+    const out: Record<string, UILayoutGroup> = {};
+    for (const row of spec?.rows ?? []) {
+        if (row.kind !== 'repeat') continue;
+        const key = row.key || row.group;
+        const group = spec?.groups[row.group];
+        if (group && !out[key]) out[key] = group;
+    }
+    return out;
+}
+
+/** assignPath 把值写进按路径展开的元素对象：`conds.0.field` → o.conds[0].field。
+ *  数字段建数组、其余建对象（语义等价于「键路径展开」）。 */
+function assignPath(root: Record<string, unknown>, path: string[], value: string): void {
+    const head = path[0];
+    if (head === undefined) return;
+    if (path.length === 1) {
+        (root as Record<string, unknown>)[head] = value;
+        return;
+    }
+    let child = root[head];
+    if (child === null || typeof child !== 'object') {
+        child = isIndexSegment(path[1]) ? [] : {};
+        root[head] = child;
+    }
+    assignPath(child as Record<string, unknown>, path.slice(1), value);
+}
+
+/** serializeGroupRow 一行 → 一个元素对象：先按行模板顺序写模板单元格（编号块展开
+ *  成嵌套数组），模板没声明的键再原样补上（不丢数据）。 */
+export function serializeGroupRow(group: UILayoutGroup, row: UIGroupRow): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    const used = new Set<string>();
+    const indexes = branchIndexes(group, row);
+    for (const cell of group.row) {
+        const idx = parseIndexedCell(cell.key);
+        if (!idx) {
+            assignPath(out, splitCellKey(cell.key), groupCellText(row, cell));
+            used.add(cell.key);
+            continue;
+        }
+        for (const i of indexes) {
+            const key = indexedCellKey(cell.key, i);
+            assignPath(out, [...idx.container, String(i), ...idx.tail], groupCellText(row, { ...cell, key }));
+            used.add(key);
+        }
+    }
+    for (const [key, value] of Object.entries(row.values)) {
+        if (used.has(key)) continue;
+        assignPath(out, splitCellKey(key), value);
+    }
+    return out;
+}
+
+/** serializeGroupRows 整组 → 数组（行按视觉顺序）。 */
+export function serializeGroupRows(
+    group: UILayoutGroup,
+    rows: UIGroupRow[] | undefined,
+): Array<Record<string, unknown>> {
+    return (rows ?? []).map((row) => serializeGroupRow(group, row));
+}
+
+/** groupRowsValueText 整组 → 目标参数的值文本：数组参数直传数组、字符串 JSON
+ *  参数序列化成 JSON 文本——两条在画布值上是同一份 JSON 文本（引擎按名取值，
+ *  零改动）。 */
+export function groupRowsValueText(group: UILayoutGroup, rows: UIGroupRow[] | undefined): string {
+    return JSON.stringify(serializeGroupRows(group, rows));
+}
+
+/** flattenCell 一个 JSON 值 → 单元格键值对（对象按 `a.b` 展开、数组按编号展开、
+ *  标量收成文本）。 */
+function flattenCell(value: unknown, prefix: string, out: Record<string, string>): void {
+    if (value === null || value === undefined) return;
+    if (Array.isArray(value)) {
+        value.forEach((v, i) => flattenCell(v, prefix ? `${prefix}.${i}` : String(i), out));
+        return;
+    }
+    if (typeof value === 'object') {
+        for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+            flattenCell(v, prefix ? `${prefix}.${k}` : k, out);
+        }
+        return;
+    }
+    if (!prefix) return;
+    out[prefix] = typeof value === 'string' ? value : String(value);
+}
+
+/** reorderRowValues 行数据按行模板顺序排键：模板单元格先来（普通格按模板顺序，
+ *  编号块按「编号升序、块内按模板顺序」）、模板没声明的键按原顺序跟在后面。
+ *  序列化只看模板顺序，排一遍是为了落盘的数据本身也确定：反向推导 → 序列化 →
+ *  再反向推导，行数据（含键序）逐字节相同。 */
+function reorderRowValues(
+    group: UILayoutGroup | undefined,
+    flat: Record<string, string>,
+): Record<string, string> {
+    if (!group) return flat;
+    // 模板声明的编号块（容器|字段）与行内实际出现的最大编号。
+    const heads = new Set<string>();
+    for (const cell of group.row) {
+        const idx = parseIndexedCell(cell.key);
+        if (idx) heads.add(`${idx.container.join('.')}|${idx.tail.join('.')}`);
+    }
+    let maxIndex = -1;
+    for (const key of Object.keys(flat)) {
+        const got = parseIndexedCell(key);
+        if (got && heads.has(`${got.container.join('.')}|${got.tail.join('.')}`)) {
+            maxIndex = Math.max(maxIndex, got.index);
+        }
+    }
+    const out: Record<string, string> = {};
+    const used = new Set<string>();
+    const take = (key: string) => {
+        if (!Object.hasOwn(flat, key) || used.has(key)) return;
+        out[key] = flat[key];
+        used.add(key);
+    };
+    for (const cell of group.row) {
+        if (!parseIndexedCell(cell.key)) take(cell.key); // 普通格按模板顺序
+    }
+    for (let i = 0; i <= maxIndex; i += 1) {
+        for (const cell of group.row) {
+            if (parseIndexedCell(cell.key)) take(indexedCellKey(cell.key, i)); // 编号升序、块内按模板顺序
+        }
+    }
+    for (const key of Object.keys(flat)) take(key); // 模板没声明的键（含块外）保序跟上
+    return out;
+}
+
+/** deriveGroupRows 反向推导初始行：目标参数的 JSON 数组 → 组行（元素摊平成单元格，
+ *  `conds.0.field` 这样的键就是行内编号块；编号块也在其中，不需要模板单独声明）。
+ *  不是对象数组 / 空数组 / 解析失败 → undefined（不建行，画布保持原样，不猜）。 */
+export function deriveGroupRows(
+    group: UILayoutGroup | undefined,
+    repeatKey: string,
+    text: string | undefined,
+): UIGroupRows | undefined {
+    if (!text || !text.trim()) return undefined;
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(text);
+    } catch {
+        return undefined;
+    }
+    if (!Array.isArray(parsed) || parsed.length === 0) return undefined;
+    if (parsed.some((el) => !el || typeof el !== 'object' || Array.isArray(el))) return undefined;
+    const rows: UIGroupRow[] = parsed.map((el, n) => {
+        const flat: Record<string, string> = {};
+        flattenCell(el, '', flat);
+        return { id: `${repeatKey}[${n}]`, values: reorderRowValues(group, flat) };
+    });
+    return { seq: rows.length, rows };
+}
+
+/** withDerivedGroupRows 加载兜底：某个 repeat 目标有值、但组行数据还没有（老画布）
+ *  → 反向推导初始行，保证老画布不改数据也能编辑。已有行（含显式清空过的组）原样
+ *  保留；什么都没推导出来时返回 undefined（调用方不动节点数据，避免无谓的重渲染）。 */
+export function withDerivedGroupRows(
+    spec: UILayoutSpec | undefined,
+    groupRows: UIGroupRowsMap,
+    values: Record<string, string | undefined>,
+): UIGroupRowsMap | undefined {
+    const targets = repeatTargetsOf(spec);
+    let out: UIGroupRowsMap | undefined;
+    for (const key of Object.keys(targets)) {
+        const cur = (out ?? groupRows)[key];
+        if ((cur?.rows.length ?? 0) > 0) continue;
+        const derived = deriveGroupRows(targets[key], key, values[key]);
+        if (!derived) continue;
+        out = { ...(out ?? groupRows), [key]: derived };
+    }
+    return out;
+}
+
+/** addBranchItem 给该行末尾加一条编号条目（写一个空单元格占位：渲染与序列化按
+ *  「最大编号 + 1」得到新条目，值口径不动）。 */
+export function addBranchItem(
+    state: UIGroupRows | undefined,
+    group: UILayoutGroup | undefined,
+    rowId: string,
+): UIGroupRows {
+    const cur = state ?? { seq: 0, rows: [] };
+    const tmpl = group?.row.find((c) => !!parseIndexedCell(c.key));
+    if (!group || !tmpl) return cur;
+    const next = branchIndexes(group, cur.rows.find((r) => r.id === rowId)).length;
+    return setGroupCell(cur, rowId, indexedCellKey(tmpl.key, next), '');
+}
+
+/** removeBranchItem 删掉该行的第 index 条编号条目：后面的条目编号前移一位（与旧
+ *  「条件」编辑弹窗一致——删掉中间一条后编号连续，外接口名跟着挪）。 */
+export function removeBranchItem(
+    state: UIGroupRows | undefined,
+    group: UILayoutGroup | undefined,
+    rowId: string,
+    index: number,
+): UIGroupRows {
+    const cur = state ?? { seq: 0, rows: [] };
+    if (!group) return cur;
+    const wanted = new Set<string>();
+    for (const c of group.row) {
+        const idx = parseIndexedCell(c.key);
+        if (idx) wanted.add(`${idx.container.join('.')}|${idx.tail.join('.')}`);
+    }
+    return {
+        ...cur,
+        rows: cur.rows.map((r) => {
+            if (r.id !== rowId) return r;
+            const values: Record<string, string> = {};
+            for (const [key, v] of Object.entries(r.values)) {
+                const got = parseIndexedCell(key);
+                if (!got || !wanted.has(`${got.container.join('.')}|${got.tail.join('.')}`)) {
+                    values[key] = v;
+                    continue;
+                }
+                if (got.index === index) continue; // 被删的那条
+                const shift = got.index > index ? got.index - 1 : got.index;
+                values[indexedCellKey(key, shift)] = v;
+            }
+            return { ...r, values };
+        }),
+    };
+}
+
+/** applyGroupRowsEdit 组行写路径的纯函数本体（画布 setNodes 里的那一步）：把一次
+ *  行编辑（改行/加行/删行/加删条目）落到节点 data 上——
+ *    · data.groupRows[<repeat key>] 写回新行数据（seq 只增不改，随快照落盘）；
+ *    · 有 @ui 组声明时把整组序列化进 data.values[<repeat key>]（引擎照旧只读
+ *      values，Go 节点零改动）；没有组声明的旧节点只动 groupRows。
+ *  编辑本身（setGroupCell / addGroupRow / …）由调用方先算好——本函数不碰连线，
+ *  连线改写/清理在画布层（它知道条件外接口的规则）。 */
+export function applyGroupRowsEdit(
+    data: Record<string, unknown>,
+    def: UILayoutSource | undefined,
+    repeatKey: string,
+    next: UIGroupRows,
+): Record<string, unknown> {
+    const out: Record<string, unknown> = {
+        ...data,
+        groupRows: { ...groupRowsOf(data), [repeatKey]: next },
+    };
+    const group = repeatTargetsOf(parseUILayout(def))[repeatKey];
+    if (group) {
+        out['values'] = {
+            ...((data['values'] as Record<string, string> | undefined) ?? {}),
+            [repeatKey]: groupRowsValueText(group, next.rows),
+        };
+    }
+    return out;
 }
 
 /** demoCellValue 演示值（调试页播种）：dropdown 取 default/第一个候选，switch 关，

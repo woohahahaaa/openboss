@@ -23,12 +23,17 @@ import { ConfigControl } from '@/components/node/config-control';
 import { PortHandle, type PortRendererProps } from '@/components/node/port-handle';
 import { typeLabelOf } from '@/components/node/node-ui';
 import { paramDisplayLabel } from '@/components/node/param-labels';
+import { condIndexLabel, condUsesExternal } from '@/components/node/route-editor';
 import {
+    branchIndexes,
+    branchItemCells,
     componentMetaOf,
     effectiveValue,
-    elementDefault,
     evalShowIf,
+    groupCellText,
     groupRowHandle,
+    hasIndexedCells,
+    parseIndexedCell,
     topLevelValueOf,
     type UIGroupRow,
     type UIGroupRowsMap,
@@ -52,6 +57,9 @@ export interface LayoutBodyProps {
     onGroupCellChange?: (repeatKey: string, rowId: string, cellKey: string, value: string) => void;
     onGroupRowAdd?: (repeatKey: string, where: 'start' | 'end', afterId?: string) => void;
     onGroupRowRemove?: (repeatKey: string, rowId: string) => void;
+    /** 分支组（行内带编号段单元格，见 hasIndexedCells）的条目增删：行内第 index 条。 */
+    onGroupItemAdd?: (repeatKey: string, rowId: string) => void;
+    onGroupItemRemove?: (repeatKey: string, rowId: string, index: number) => void;
     /** 搜索跳转的命中字段高亮（search-spotlight 的 key 清单，可选）。 */
     spotlightKeys?: string[];
     /** 端口 handle 渲染器：画布节点用真 Handle（缺省），无 ReactFlow 上下文的
@@ -263,7 +271,169 @@ function LayoutCell({
     );
 }
 
-/** 组行区：组头 + / 行 / 行内 + / ✕（removable）/ 组尾按钮（addLabel）。 */
+/** 分支出口：按行名渲染 out:<行名>（引擎按规则名原文认出口，所以 handle 用原文；
+ *  显示名去掉两端空白）。行名为空 = 未命名分支：不画 handle（避免 out: 这种空口）。 */
+function BranchOutlet({ name, Port }: { name: string; Port: ComponentType<PortRendererProps> }) {
+    return (
+        <div className="relative mt-3 ml-auto flex shrink-0 items-center justify-end gap-1 pr-3 text-[11px]">
+            {name && <Port type="source" id={`out:${name}`} />}
+            <span
+                className={cn('min-w-0 truncate font-mono', !name.trim() && 'text-muted-foreground/50')}
+                title={name ? `分支出口 out:${name}` : '未命名分支：没有出口'}
+            >
+                {name.trim() || '(未命名)'}
+            </span>
+        </div>
+    );
+}
+
+/** 分支组的一行（= 一条分支）：行头（行 key + 行内普通格 + 分支出口 + 行按钮），
+ *  下面逐条渲染行内条目（= 一条条件）：字段/操作符/比较值 + 外接输入口 + 删条按钮。
+ *
+ *  外接输入口（只在这一条的比较值留空、且操作符需要比较值时出现，口径与旧卡片
+ *  condUsesExternal、引擎 runner.go 的 condExternal 一致）：口名
+ *  in:value:<行序号>:<条件序号>——行序号 = 分支在组里的位置（= 规则的数组序号）、
+ *  条件序号 = 这条分支里的第几条，与引擎 value:<规则号>:<条件号> 一一对应。 */
+function BranchRow({
+    group,
+    row,
+    rowIndex,
+    params,
+    nodeName,
+    onCellChange,
+    onRowAdd,
+    onRowRemove,
+    onItemAdd,
+    onItemRemove,
+    spotlightKeys,
+    Port,
+}: {
+    group: UILayoutGroup;
+    row: UIGroupRow;
+    rowIndex: number;
+    params: ParamInfo[];
+    nodeName?: string;
+    onCellChange?: (rowId: string, cellKey: string, value: string) => void;
+    onRowAdd?: (where: 'start' | 'end', afterId?: string) => void;
+    onRowRemove?: (rowId: string) => void;
+    onItemAdd?: (rowId: string) => void;
+    onItemRemove?: (rowId: string, index: number) => void;
+    spotlightKeys?: string[];
+    Port: ComponentType<PortRendererProps>;
+}) {
+    const cellValue = (cell: UILayoutElement) => groupCellText(row, cell);
+    const plain = group.row.filter((c) => !parseIndexedCell(c.key));
+    const shot = (key: string) => Boolean(spotlightKeys?.includes(`value:${key}`));
+    const nameCell = plain.find((c) => c.key === 'name');
+    return (
+        <div className="relative flex flex-col pb-0.5">
+            <div className="relative flex items-start gap-1.5 px-2">
+                <span
+                    className="mt-0.5 w-12 shrink-0 truncate font-mono text-[9px] text-muted-foreground/50"
+                    title={`行 key：${row.id}（分支出口与序列化按它引用该行）`}
+                >
+                    {row.id}
+                </span>
+                {plain.map((c) => (
+                    <LayoutCell
+                        key={c.key}
+                        el={c}
+                        value={cellValue(c)}
+                        onChange={(v) => onCellChange?.(row.id, c.key, v)}
+                        params={params}
+                        nodeName={nodeName}
+                        spotlight={shot(c.key)}
+                        Port={Port}
+                    />
+                ))}
+                <BranchOutlet name={nameCell ? cellValue(nameCell) : ''} Port={Port} />
+                <div className="mt-0.5 flex shrink-0 items-center gap-0.5">
+                    {onItemAdd && (
+                        <button
+                            type="button"
+                            onClick={() => onItemAdd(row.id)}
+                            className="rounded px-0.5 text-[10px] leading-none text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary nodrag"
+                            title="在这条分支里加一条条件"
+                            aria-label="在这条分支里加一条条件"
+                        >
+                            ＋条件
+                        </button>
+                    )}
+                    {onRowAdd && (
+                        <button
+                            type="button"
+                            onClick={() => onRowAdd('end', row.id)}
+                            className="rounded px-0.5 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary nodrag"
+                            title="在该行下面插入一行"
+                            aria-label="在该行下面插入一行"
+                        >
+                            ＋
+                        </button>
+                    )}
+                    {group.removable && onRowRemove && (
+                        <button
+                            type="button"
+                            onClick={() => onRowRemove(row.id)}
+                            className="rounded px-0.5 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive nodrag"
+                            title="删除该行（连带删除挂在行 key 上的连线）"
+                            aria-label="删除该行"
+                        >
+                            ✕
+                        </button>
+                    )}
+                </div>
+            </div>
+            {branchIndexes(group, row).map((i) => {
+                const cells = branchItemCells(group, i);
+                const cellOf = (tail: string) =>
+                    cells.find((c) => (parseIndexedCell(c.key)?.tail ?? []).join('.') === tail);
+                const opCell = cellOf('op');
+                const valueCell = cellOf('value');
+                // 外接输入口：比较值留空 + 操作符要比较值（empty/notEmpty 不需要值）。
+                const external =
+                    !!valueCell && condUsesExternal({ field: '', op: opCell ? cellValue(opCell) : '', value: cellValue(valueCell) });
+                return (
+                    <div key={i} className="relative flex items-start gap-1 pl-2 pr-2 pt-1 text-[10.5px]">
+                        {external && <Port type="target" id={`in:value:${rowIndex}:${i}`} />}
+                        <span
+                            className="mt-2.5 flex size-4 shrink-0 items-center justify-center rounded border border-border bg-muted/50 font-mono text-[9px] text-muted-foreground/80"
+                            title={`第 ${i + 1} 条条件（外接口 value:${rowIndex}:${i}）`}
+                        >
+                            {condIndexLabel(i)}
+                        </span>
+                        {cells.map((c) => (
+                            <LayoutCell
+                                key={c.key}
+                                el={c}
+                                value={cellValue(c)}
+                                onChange={(v) => onCellChange?.(row.id, c.key, v)}
+                                params={params}
+                                nodeName={nodeName}
+                                spotlight={shot(c.key)}
+                                Port={Port}
+                            />
+                        ))}
+                        {onItemRemove && (
+                            <button
+                                type="button"
+                                onClick={() => onItemRemove(row.id, i)}
+                                className="mt-2.5 shrink-0 rounded px-0.5 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive nodrag"
+                                title="删掉这条条件（后面的条件序号前移，外接口连线跟着挪）"
+                                aria-label="删掉这条条件"
+                            >
+                                ✕
+                            </button>
+                        )}
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
+
+/** 组行区：组头 + / 行 / 行内 + / ✕（removable）/ 组尾按钮（addLabel）。
+ *  行模板里带编号段单元格（`conds.0.field`…）的组是**分支组**（Condition 试点）：
+ *  一行 = 一条分支，走 BranchRow；其余组保持通用行渲染（无差别、无特判）。 */
 function GroupArea({
     group,
     rows,
@@ -272,6 +442,8 @@ function GroupArea({
     onCellChange,
     onRowAdd,
     onRowRemove,
+    onItemAdd,
+    onItemRemove,
     spotlightKeys,
     Port,
 }: {
@@ -282,18 +454,17 @@ function GroupArea({
     onCellChange?: (rowId: string, cellKey: string, value: string) => void;
     onRowAdd?: (where: 'start' | 'end', afterId?: string) => void;
     onRowRemove?: (rowId: string) => void;
+    onItemAdd?: (rowId: string) => void;
+    onItemRemove?: (rowId: string, index: number) => void;
     spotlightKeys?: string[];
     Port: ComponentType<PortRendererProps>;
 }) {
     const list = rows?.rows ?? [];
     const shot = (key: string) => Boolean(spotlightKeys?.includes(`value:${key}`));
+    const branch = hasIndexedCells(group);
     // 组行字段的值口径：已存值 → 字段 default → 空串（字段是数组元素字段，
-    // 没有参数声明可回落）。
-    const cellValue = (row: UIGroupRow, cell: UILayoutElement): string => {
-        const raw = row.values[cell.key];
-        if (typeof raw === 'string') return raw;
-        return elementDefault(cell) ?? '';
-    };
+    // 没有参数声明可回落），与桥的序列化同一口径（groupCellText）。
+    const cellValue = (row: UIGroupRow, cell: UILayoutElement): string => groupCellText(row, cell);
     return (
         <section className="border-y border-border bg-muted/40 py-1.5">
             {group.addStart && onRowAdd && (
@@ -312,7 +483,26 @@ function GroupArea({
             {list.length === 0 ? (
                 <div className="px-3 pb-0.5 text-[10px] text-muted-foreground/50">暂无行</div>
             ) : (
-                list.map((row) => {
+                list.map((row, rowIndex) => {
+                    if (branch) {
+                        return (
+                            <BranchRow
+                                key={row.id}
+                                group={group}
+                                row={row}
+                                rowIndex={rowIndex}
+                                params={params}
+                                nodeName={nodeName}
+                                onCellChange={onCellChange}
+                                onRowAdd={onRowAdd}
+                                onRowRemove={onRowRemove}
+                                onItemAdd={onItemAdd}
+                                onItemRemove={onItemRemove}
+                                spotlightKeys={spotlightKeys}
+                                Port={Port}
+                            />
+                        );
+                    }
                     const valueOf = (key: string) => {
                         const cell = group.row.find((c) => c.key === key);
                         return cell ? cellValue(row, cell) : '';
@@ -392,6 +582,8 @@ export function LayoutBody({
     onGroupCellChange,
     onGroupRowAdd,
     onGroupRowRemove,
+    onGroupItemAdd,
+    onGroupItemRemove,
     spotlightKeys,
     portRenderer,
 }: LayoutBodyProps) {
@@ -420,6 +612,10 @@ export function LayoutBody({
                             }
                             onRowAdd={onGroupRowAdd ? (where, afterId) => onGroupRowAdd(key, where, afterId) : undefined}
                             onRowRemove={onGroupRowRemove ? (rowId) => onGroupRowRemove(key, rowId) : undefined}
+                            onItemAdd={onGroupItemAdd ? (rowId) => onGroupItemAdd(key, rowId) : undefined}
+                            onItemRemove={
+                                onGroupItemRemove ? (rowId, i) => onGroupItemRemove(key, rowId, i) : undefined
+                            }
                             spotlightKeys={spotlightKeys}
                             Port={Port}
                         />

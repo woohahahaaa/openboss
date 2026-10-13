@@ -43,7 +43,7 @@
           "reportsDebug": false
         },
         "values": {
-          "rules": "[{\"conds\": [{\"field\": \"eventType\", \"op\": \"=\", \"value\": \"boss_quiet\"}], \"match\": \"any\", \"name\": \"bossQuiet\"}, {\"conds\": [{\"field\": \"eventType\", \"op\": \"=\", \"value\": \"boss_stop\"}], \"match\": \"any\", \"name\": \"bossStop\"}, {\"conds\": [{\"field\": \"eventType\", \"op\": \"=\", \"value\": \"boss_progress\"}], \"match\": \"any\", \"name\": \"bossProgress\"}, {\"conds\": [{\"field\": \"eventType\", \"op\": \"=\", \"value\": \"agent_text_output\"}], \"match\": \"all\", \"name\": \"agentTextOutput\"}, {\"conds\": [{\"field\": \"eventType\", \"op\": \"=\", \"value\": \"user_text_input;agent_tool_call\"}], \"match\": \"any\", \"name\": \"activeEvent\"}, {\"conds\": [{\"field\": \"eventType\", \"op\": \"=\", \"value\": \"session_info\"}], \"match\": \"all\", \"name\": \"sessionInfo\"}, {\"conds\": [{\"field\": \"eventType\", \"op\": \"=\", \"value\": \"session_deleted\"}], \"match\": \"any\", \"name\": \"sessionDeleted\"}, {\"conds\": [{\"field\": \"eventType\", \"op\": \"=\", \"value\": \"reminder_sick\"}], \"match\": \"any\", \"name\": \"reminderSick\"}, {\"conds\": [{\"field\": \"eventType\", \"op\": \"=\", \"value\": \"remind_failed\"}], \"match\": \"any\", \"name\": \"remindFailed\"}]"
+          "rules": "[{\"name\":\"bossQuiet\",\"match\":\"any\",\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"boss_quiet\"}]},{\"name\":\"bossStop\",\"match\":\"any\",\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"boss_stop\"}]},{\"name\":\"bossProgress\",\"match\":\"any\",\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"boss_progress\"}]},{\"name\":\"agentTextOutput\",\"match\":\"all\",\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"agent_text_output\"}]},{\"name\":\"activeEvent\",\"match\":\"any\",\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"user_text_input;agent_tool_call\"}]},{\"name\":\"sessionInfo\",\"match\":\"all\",\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"session_info\"}]},{\"name\":\"sessionDeleted\",\"match\":\"any\",\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"session_deleted\"}]},{\"name\":\"reminderSick\",\"match\":\"any\",\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"reminder_sick\"}]},{\"name\":\"remindFailed\",\"match\":\"any\",\"conds\":[{\"field\":\"eventType\",\"op\":\"=\",\"value\":\"remind_failed\"}]}]"
         },
         "routeHandles": [
           "bossQuiet",
@@ -57,7 +57,104 @@
           "remindFailed"
         ],
         "nickname": "事件类型分流",
-        "parent": "trigger-eye-1"
+        "parent": "trigger-eye-1",
+        "groupRows": {
+          "rules": {
+            "seq": 9,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "bossQuiet",
+                  "match": "any",
+                  "conds.0.field": "eventType",
+                  "conds.0.op": "=",
+                  "conds.0.value": "boss_quiet"
+                }
+              },
+              {
+                "id": "rules[1]",
+                "values": {
+                  "name": "bossStop",
+                  "match": "any",
+                  "conds.0.field": "eventType",
+                  "conds.0.op": "=",
+                  "conds.0.value": "boss_stop"
+                }
+              },
+              {
+                "id": "rules[2]",
+                "values": {
+                  "name": "bossProgress",
+                  "match": "any",
+                  "conds.0.field": "eventType",
+                  "conds.0.op": "=",
+                  "conds.0.value": "boss_progress"
+                }
+              },
+              {
+                "id": "rules[3]",
+                "values": {
+                  "name": "agentTextOutput",
+                  "match": "all",
+                  "conds.0.field": "eventType",
+                  "conds.0.op": "=",
+                  "conds.0.value": "agent_text_output"
+                }
+              },
+              {
+                "id": "rules[4]",
+                "values": {
+                  "name": "activeEvent",
+                  "match": "any",
+                  "conds.0.field": "eventType",
+                  "conds.0.op": "=",
+                  "conds.0.value": "user_text_input;agent_tool_call"
+                }
+              },
+              {
+                "id": "rules[5]",
+                "values": {
+                  "name": "sessionInfo",
+                  "match": "all",
+                  "conds.0.field": "eventType",
+                  "conds.0.op": "=",
+                  "conds.0.value": "session_info"
+                }
+              },
+              {
+                "id": "rules[6]",
+                "values": {
+                  "name": "sessionDeleted",
+                  "match": "any",
+                  "conds.0.field": "eventType",
+                  "conds.0.op": "=",
+                  "conds.0.value": "session_deleted"
+                }
+              },
+              {
+                "id": "rules[7]",
+                "values": {
+                  "name": "reminderSick",
+                  "match": "any",
+                  "conds.0.field": "eventType",
+                  "conds.0.op": "=",
+                  "conds.0.value": "reminder_sick"
+                }
+              },
+              {
+                "id": "rules[8]",
+                "values": {
+                  "name": "remindFailed",
+                  "match": "any",
+                  "conds.0.field": "eventType",
+                  "conds.0.op": "=",
+                  "conds.0.value": "remind_failed"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -102,7 +199,24 @@
           "frozen"
         ],
         "nickname": "判断是否冷冻（入口门）",
-        "parent": "group-default-0"
+        "parent": "group-default-0",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "frozen",
+                  "match": "all",
+                  "conds.0.field": "Freezing",
+                  "conds.0.op": ">",
+                  "conds.0.value": "0"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -147,7 +261,24 @@
           "hasChild"
         ],
         "nickname": "判断是否有活跃子",
-        "parent": "group-default-0"
+        "parent": "group-default-0",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "hasChild",
+                  "match": "all",
+                  "conds.0.field": "childSessionIDs",
+                  "conds.0.op": "notEmpty",
+                  "conds.0.value": ""
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -192,7 +323,27 @@
           "stop"
         ],
         "nickname": "判断进度是否完成",
-        "parent": "group-default-2"
+        "parent": "group-default-2",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "stop",
+                  "match": "any",
+                  "conds.0.field": "progressPercent",
+                  "conds.0.op": ">=",
+                  "conds.0.value": "100",
+                  "conds.1.field": "remainingSeconds",
+                  "conds.1.op": "<=",
+                  "conds.1.value": "0"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -237,7 +388,24 @@
           "queryError"
         ],
         "nickname": "判断查询出错",
-        "parent": "group-f2-notfound"
+        "parent": "group-f2-notfound",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "queryError",
+                  "match": "all",
+                  "conds.0.field": "item.result",
+                  "conds.0.op": "=",
+                  "conds.0.value": "error"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -282,7 +450,24 @@
           "faultState"
         ],
         "nickname": "判断故障状态",
-        "parent": "group-f2-success"
+        "parent": "group-f2-success",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "faultState",
+                  "match": "any",
+                  "conds.0.field": "State",
+                  "conds.0.op": "=",
+                  "conds.0.value": "system_error;sick;remind_failed;deleted;archived;parent_archived"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -327,7 +512,24 @@
           "isWorking"
         ],
         "nickname": "判断是否工作中",
-        "parent": "group-f2-keep-working"
+        "parent": "group-f2-keep-working",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "isWorking",
+                  "match": "all",
+                  "conds.0.field": "State",
+                  "conds.0.op": "=",
+                  "conds.0.value": "working"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -372,7 +574,24 @@
           "firstTime"
         ],
         "nickname": "判断首次查不到",
-        "parent": "group-f2-notfound"
+        "parent": "group-f2-notfound",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "firstTime",
+                  "match": "all",
+                  "conds.0.field": "NotFoundStreakAt",
+                  "conds.0.op": "=",
+                  "conds.0.value": "0"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -418,7 +637,40 @@
           "stoppedGraceExceeded"
         ],
         "nickname": "判断终态宽限",
-        "parent": "foreach-1"
+        "parent": "foreach-1",
+        "groupRows": {
+          "rules": {
+            "seq": 2,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "terminalGraceExceeded",
+                  "match": "all",
+                  "conds.0.field": "State",
+                  "conds.0.op": "=",
+                  "conds.0.value": "",
+                  "conds.1.field": "LastActivityAgo",
+                  "conds.1.op": ">=",
+                  "conds.1.value": ""
+                }
+              },
+              {
+                "id": "rules[1]",
+                "values": {
+                  "name": "stoppedGraceExceeded",
+                  "match": "all",
+                  "conds.0.field": "State",
+                  "conds.0.op": "=",
+                  "conds.0.value": "",
+                  "conds.1.field": "sinceEndSec",
+                  "conds.1.op": ">=",
+                  "conds.1.value": ""
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -463,7 +715,39 @@
           "quietReached"
         ],
         "nickname": "判断静默达标",
-        "parent": "group-default-7"
+        "parent": "group-default-7",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "quietReached",
+                  "match": "all",
+                  "conds.0.field": "State",
+                  "conds.0.op": "=",
+                  "conds.0.value": "working",
+                  "conds.1.field": "Freezing",
+                  "conds.1.op": "=",
+                  "conds.1.value": "0",
+                  "conds.2.field": "QuietSeconds",
+                  "conds.2.op": ">",
+                  "conds.2.value": "0",
+                  "conds.3.field": "LastActivityAgo",
+                  "conds.3.op": ">=",
+                  "conds.3.value": "",
+                  "conds.4.field": "ReminderedCount",
+                  "conds.4.op": "<",
+                  "conds.4.value": "10",
+                  "conds.5.field": "sinceLastRemindSec",
+                  "conds.5.op": ">=",
+                  "conds.5.value": ""
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -508,7 +792,24 @@
           "success"
         ],
         "nickname": "判断发送结果",
-        "parent": "group-default-7"
+        "parent": "group-default-7",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "success",
+                  "match": "all",
+                  "conds.0.field": "success",
+                  "conds.0.op": "=",
+                  "conds.0.value": "true"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -553,7 +854,24 @@
           "maxReached"
         ],
         "nickname": "判断提醒上限",
-        "parent": "group-default-9"
+        "parent": "group-default-9",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "maxReached",
+                  "match": "all",
+                  "conds.0.field": "ReminderedCount",
+                  "conds.0.op": ">=",
+                  "conds.0.value": "10"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -601,7 +919,78 @@
           "remindUnset"
         ],
         "nickname": "判断进度提醒",
-        "parent": "group-default-8"
+        "parent": "group-default-8",
+        "groupRows": {
+          "rules": {
+            "seq": 4,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "progressFull",
+                  "match": "all",
+                  "conds.0.field": "isRoot",
+                  "conds.0.op": "=",
+                  "conds.0.value": "true",
+                  "conds.1.field": "State",
+                  "conds.1.op": "=",
+                  "conds.1.value": "working;subsession_working",
+                  "conds.2.field": "ProgressPercent",
+                  "conds.2.op": ">=",
+                  "conds.2.value": "100"
+                }
+              },
+              {
+                "id": "rules[1]",
+                "values": {
+                  "name": "estimateDue",
+                  "match": "all",
+                  "conds.0.field": "isRoot",
+                  "conds.0.op": "=",
+                  "conds.0.value": "true",
+                  "conds.1.field": "State",
+                  "conds.1.op": "=",
+                  "conds.1.value": "working;subsession_working",
+                  "conds.2.field": "progressEstimateDue",
+                  "conds.2.op": "=",
+                  "conds.2.value": "true"
+                }
+              },
+              {
+                "id": "rules[2]",
+                "values": {
+                  "name": "intervalDue",
+                  "match": "all",
+                  "conds.0.field": "isRoot",
+                  "conds.0.op": "=",
+                  "conds.0.value": "true",
+                  "conds.1.field": "State",
+                  "conds.1.op": "=",
+                  "conds.1.value": "working;subsession_working",
+                  "conds.2.field": "sinceProgressRemindSec",
+                  "conds.2.op": ">=",
+                  "conds.2.value": "600"
+                }
+              },
+              {
+                "id": "rules[3]",
+                "values": {
+                  "name": "remindUnset",
+                  "match": "all",
+                  "conds.0.field": "isRoot",
+                  "conds.0.op": "=",
+                  "conds.0.value": "true",
+                  "conds.1.field": "State",
+                  "conds.1.op": "=",
+                  "conds.1.value": "working;subsession_working",
+                  "conds.2.field": "ProgressRemindedAt",
+                  "conds.2.op": "=",
+                  "conds.2.value": "0"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -646,7 +1035,24 @@
           "success"
         ],
         "nickname": "判断进度发送结果",
-        "parent": "group-default-8"
+        "parent": "group-default-8",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "success",
+                  "match": "all",
+                  "conds.0.field": "success",
+                  "conds.0.op": "=",
+                  "conds.0.value": "true"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -691,7 +1097,24 @@
           "quietUnset"
         ],
         "nickname": "判断静默未设",
-        "parent": "group-default-7"
+        "parent": "group-default-7",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "quietUnset",
+                  "match": "all",
+                  "conds.0.field": "QuietSeconds",
+                  "conds.0.op": "=",
+                  "conds.0.value": "0"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -736,7 +1159,27 @@
           "hasChild"
         ],
         "nickname": "是否有活跃子",
-        "parent": "group-default-6"
+        "parent": "group-default-6",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "hasChild",
+                  "match": "all",
+                  "conds.0.field": "count",
+                  "conds.0.op": ">",
+                  "conds.0.value": "0",
+                  "conds.1.field": "State",
+                  "conds.1.op": "=",
+                  "conds.1.value": "working;subsession_working;stopped;sick;remind_failed"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -781,7 +1224,24 @@
           "isSub"
         ],
         "nickname": "是否 sub 状态",
-        "parent": "group-default-6"
+        "parent": "group-default-6",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "isSub",
+                  "match": "all",
+                  "conds.0.field": "State",
+                  "conds.0.op": "=",
+                  "conds.0.value": "subsession_working"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -820,13 +1280,30 @@
           "reportsDebug": false
         },
         "values": {
-          "rules": "[{\"name\": \"tooManyFailures\", \"match\": \"all\", \"conds\": [{\"field\": \"RemindFailedCount\", \"op\": \">=\", \"value\": \"3\"}]}]"
+          "rules": "[{\"name\":\"tooManyFailures\",\"match\":\"all\",\"conds\":[{\"field\":\"RemindFailedCount\",\"op\":\">=\",\"value\":\"3\"}]}]"
         },
         "routeHandles": [
           "tooManyFailures"
         ],
         "nickname": "判断失败次数",
-        "parent": "group-default-9"
+        "parent": "group-default-9",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "tooManyFailures",
+                  "match": "all",
+                  "conds.0.field": "RemindFailedCount",
+                  "conds.0.op": ">=",
+                  "conds.0.value": "3"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -871,7 +1348,24 @@
           "success"
         ],
         "nickname": "判断补发结果",
-        "parent": "loop-2"
+        "parent": "loop-2",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "success",
+                  "match": "all",
+                  "conds.0.field": "success",
+                  "conds.0.op": "=",
+                  "conds.0.value": "true"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -6508,7 +7002,54 @@
           "archived"
         ],
         "nickname": "重查结果分流",
-        "parent": "loop-1"
+        "parent": "loop-1",
+        "groupRows": {
+          "rules": {
+            "seq": 4,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "notFound",
+                  "match": "all",
+                  "conds.0.field": "item.result",
+                  "conds.0.op": "=",
+                  "conds.0.value": "not_found"
+                }
+              },
+              {
+                "id": "rules[1]",
+                "values": {
+                  "name": "queryOk",
+                  "match": "all",
+                  "conds.0.field": "item.result",
+                  "conds.0.op": "=",
+                  "conds.0.value": "ok"
+                }
+              },
+              {
+                "id": "rules[2]",
+                "values": {
+                  "name": "queryError",
+                  "match": "all",
+                  "conds.0.field": "item.result",
+                  "conds.0.op": "=",
+                  "conds.0.value": "error"
+                }
+              },
+              {
+                "id": "rules[3]",
+                "values": {
+                  "name": "archived",
+                  "match": "all",
+                  "conds.0.field": "item.result",
+                  "conds.0.op": "=",
+                  "conds.0.value": "archived"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -7548,7 +8089,24 @@
         ],
         "nickname": "判断父级归档",
         "parent": "group-f2-success",
-        "deprecated": false
+        "deprecated": false,
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "parentArchived",
+                  "match": "all",
+                  "conds.0.field": "State",
+                  "conds.0.op": "=",
+                  "conds.0.value": "archived;parent_archived"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -7880,7 +8438,24 @@
           "notFound"
         ],
         "nickname": "判断查不到",
-        "parent": "group-f2-notfound"
+        "parent": "group-f2-notfound",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "notFound",
+                  "match": "all",
+                  "conds.0.field": "item.result",
+                  "conds.0.op": "=",
+                  "conds.0.value": "not_found"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -7925,7 +8500,24 @@
           "archived"
         ],
         "nickname": "判断已归档",
-        "parent": "group-f2-archived"
+        "parent": "group-f2-archived",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "archived",
+                  "match": "all",
+                  "conds.0.field": "item.result",
+                  "conds.0.op": "=",
+                  "conds.0.value": "archived"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -8202,7 +8794,24 @@
           "firstTime"
         ],
         "nickname": "判断首次查询出错",
-        "parent": "group-f2-error"
+        "parent": "group-f2-error",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "firstTime",
+                  "match": "all",
+                  "conds.0.field": "PollErrorStreakAt",
+                  "conds.0.op": "=",
+                  "conds.0.value": "0"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -8247,7 +8856,24 @@
           "firstTime"
         ],
         "nickname": "判断查询出错次数",
-        "parent": "group-f2-error"
+        "parent": "group-f2-error",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "reached",
+                  "match": "all",
+                  "conds.0.field": "PollErrorStreak",
+                  "conds.0.op": ">=",
+                  "conds.0.value": "3"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -8778,7 +9404,24 @@
           "user"
         ],
         "nickname": "判断是否用户消息",
-        "parent": "group-default-0"
+        "parent": "group-default-0",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "user",
+                  "match": "all",
+                  "conds.0.field": "eventType",
+                  "conds.0.op": "=",
+                  "conds.0.value": "user_text_input"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -8823,7 +9466,24 @@
           "frozen"
         ],
         "nickname": "判断是否冷冻",
-        "parent": "foreach-3"
+        "parent": "foreach-3",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "frozen",
+                  "match": "all",
+                  "conds.0.field": "Freezing",
+                  "conds.0.op": ">",
+                  "conds.0.value": "0"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -9155,7 +9815,24 @@
           "sick"
         ],
         "nickname": "判断是否 sick",
-        "parent": "group-default-2"
+        "parent": "group-default-2",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "sick",
+                  "match": "all",
+                  "conds.0.field": "State",
+                  "conds.0.op": "=",
+                  "conds.0.value": "sick"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -9422,7 +10099,30 @@
           "deadlinePassed"
         ],
         "nickname": "判断静默截止",
-        "parent": "group-default-7"
+        "parent": "group-default-7",
+        "groupRows": {
+          "rules": {
+            "seq": 1,
+            "rows": [
+              {
+                "id": "rules[0]",
+                "values": {
+                  "name": "deadlinePassed",
+                  "match": "all",
+                  "conds.0.field": "LastActivityAgo",
+                  "conds.0.op": ">=",
+                  "conds.0.value": "",
+                  "conds.1.field": "Freezing",
+                  "conds.1.op": "=",
+                  "conds.1.value": "0",
+                  "conds.2.field": "ReminderedCount",
+                  "conds.2.op": "<",
+                  "conds.2.value": "10"
+                }
+              }
+            ]
+          }
+        }
       }
     },
     {

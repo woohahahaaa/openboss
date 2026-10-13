@@ -35,7 +35,25 @@ type condRule struct {
 //	  ],
 //	  "parts": [
 //	    {"kind":"condition-rules","title":"规则","params":["rules"]}
-//	  ]
+//	  ],
+//	  "layout": [
+//	    [{"key":"data","component":"port","label":"上游数据","dir":"in"}],
+//	    {"key":"rules","repeat":"branches"},
+//	    [{"key":"other","component":"output","label":"其他","type":"JSON"}]
+//	  ],
+//	  "groups": {
+//	    "branches": {
+//	      "row": [
+//	        {"key":"name","component":"text","label":"分支名","placeholder":"quietReached"},
+//	        {"key":"match","component":"dropdown","label":"组合","options":["all","any"],"default":"all"},
+//	        {"key":"conds.0.field","component":"text","label":"字段","placeholder":"LastActivityAgo"},
+//	        {"key":"conds.0.op","component":"dropdown","label":"操作符","options":["=","!=",">",">=","<","<=","contains","notContains","between","empty","notEmpty"],"default":"="},
+//	        {"key":"conds.0.value","component":"text","label":"比较值","placeholder":"留空 = 取外接口"}
+//	      ],
+//	      "addLabel": "加一条规则",
+//	      "removable": true
+//	    }
+//	  }
 //	}
 func Condition(data map[string]any, rules string) map[string]any {
 	out := map[string]any{"other": data, "matched": "other"}

@@ -32,12 +32,20 @@ import { edgeTypeMismatch } from '@/components/node/port-types';
 import { detectCycleEdgeIds } from '@/components/node/cycle-check';
 import { paramValues, valueText, withNickname, type ParamValue } from '@/components/node/link-check';
 import {
+    addBranchItem,
     addGroupRow,
+    applyGroupRowsEdit,
     groupRowsOf,
     handleBelongsToRow,
+    parseUILayout,
+    removeBranchItem,
     removeGroupRow,
+    repeatTargetsOf,
     setGroupCell,
+    withDerivedGroupRows,
+    type UIGroupRow,
     type UIGroupRows,
+    type UILayoutGroup,
 } from '@/components/node/ui-spec';
 import { derivedParamsOf, inTriggerScope, isContainerNode, isTriggerContainer, nodeUIOf } from '@/components/node/node-ui';
 import { VersionsManager } from '@/components/node/VersionsManager';
@@ -100,6 +108,17 @@ const LONG_PRESS_COPY_MS = 2000;
  *  保证每次复制都是「文件#节点名#实例序号」形式，不会和函数文件 id 混淆。 */
 function normalizeInstanceId(id: string): string {
     return /^[^#]+#[^#]+$/.test(id) ? `${id}#0` : id;
+}
+
+/** withGroupRowsForLoad 加载/恢复时的组行兜底：老画布（@ui groups 落地之前）只有
+ *  values、没有 data.groupRows，按 repeat 目标把参数值反向推导成初始行——不改数据
+ *  也能编辑；已有行数据的组原样保留；什么都没推导出来时原样返回（不制造无谓的
+ *  重渲染与落盘）。 */
+function withGroupRowsForLoad(data: Record<string, unknown>, def: ScannedNode | undefined): Record<string, unknown> {
+    const spec = parseUILayout(def);
+    if (!spec) return data;
+    const derived = withDerivedGroupRows(spec, groupRowsOf(data), (data.values ?? {}) as Record<string, string>);
+    return derived ? { ...data, groupRows: derived } : data;
 }
 
 /** 实例 ID 的可读路径：从最外层编组/容器一路带到节点实例本身，每级
@@ -305,7 +324,7 @@ const edgeSeq = useRef(0);
                     ...n,
                     zIndex: 2,
                     data: {
-                        ...d,
+                        ...withGroupRowsForLoad(d, node),
                         node,
                         deprecated: !fresh,
                         values: (d.values ?? {}) as Record<string, ParamValue>,
@@ -821,6 +840,9 @@ const edgeSeq = useRef(0);
                         onGroupRowAdd: (group: string, where: 'start' | 'end', afterId?: string) =>
                             addGroupRowAt(n.id, group, where, afterId),
                         onGroupRowRemove: (group: string, rowId: string) => removeGroupRowAt(n.id, group, rowId),
+                        onGroupItemAdd: (group: string, rowId: string) => addGroupItemAt(n.id, group, rowId),
+                        onGroupItemRemove: (group: string, rowId: string, index: number) =>
+                            removeGroupItemAt(n.id, group, rowId, index),
                     },
                 };
             }
@@ -1036,6 +1058,43 @@ const edgeSeq = useRef(0);
         setEdges((prev) => prev.filter((e) => !ids.has(e.source) && !ids.has(e.target)));
     }, [nodes, commitHistory]);
 
+    // 条件节点的分路同步：规则文本 → 出口名清单（data.routeHandles，自动布局按它
+    // 排分路序）与「仍然有效的外接口」判定（in:value:<分支序号>:<条件序号> 里值
+    // 留空且操作符要比较值的那些；其余口失效，挂在上面的连线要清掉、不悬空）。
+    const condRouteSync = (nodeId: string, text: string) => {
+        const routeHandles = condRuleNames(text);
+        const valid = condExternalHandles(text);
+        return {
+            routeHandles,
+            dropEdge: (e: Edge) =>
+                e.target === nodeId && !!e.targetHandle?.startsWith('in:value:') && !valid.has(e.targetHandle),
+        };
+    };
+    // 分支组外接口的序号改写（行 ✕/＋、条件 ✕ 之后）：口名里的「分支序号」是行在
+    // 数组里的位置，条件序号是行内第几条——行按行 key 找回新位置、后面的条件序号
+    // 前移，被删的行/条件的连线一并清掉。不改写的话，连线会静默接到别的分支上。
+    const condEdgeRewrite =
+        (
+            nodeId: string,
+            prevRows: UIGroupRow[],
+            nextRows: UIGroupRow[],
+            condRemoval?: { rowId: string; index: number },
+        ) =>
+        (e: Edge): Edge | null => {
+            const m = /^in:value:(\d+):(\d+)$/.exec(e.targetHandle ?? '');
+            if (e.target !== nodeId || !m) return e;
+            const row = prevRows[Number(m[1])];
+            const idx = row ? nextRows.findIndex((r) => r.id === row.id) : -1;
+            if (!row || idx < 0) return null; // 这一行被删了
+            let cond = Number(m[2]);
+            if (condRemoval && condRemoval.rowId === row.id) {
+                if (cond === condRemoval.index) return null; // 这一条条件被删了
+                if (cond > condRemoval.index) cond -= 1;
+            }
+            const handle = `in:value:${idx}:${cond}`;
+            return handle === e.targetHandle ? e : { ...e, targetHandle: handle };
+        };
+
     // writeConfigValue 配置值的写本体：写进 data.values；条件判断节点顺带刷新
     // 出口把手并清掉指向失效外接口的连线。函数卡片配置区（setConfig）与容器
     // 「内部参数」自动推导区（setMemberConfig）共用同一条写路径。
@@ -1051,14 +1110,10 @@ const edgeSeq = useRef(0);
                 // 值不再留空的条件行外接口会消失，顺手清掉指向失效口的连线。
                 let routeHandles: string[] | undefined;
                 if (node?.name === 'Condition') {
-                    routeHandles = condRuleNames(valueText(nextValues['rules']));
+                    const sync = condRouteSync(nodeId, valueText(nextValues['rules']));
+                    routeHandles = sync.routeHandles;
                     if (param === 'rules') {
-                        const valid = condExternalHandles(valueText(nextValues['rules']));
-                        setEdges((prevEdges) =>
-                            prevEdges.filter(
-                                (e) => !(e.target === nodeId && e.targetHandle?.startsWith('in:value:') && !valid.has(e.targetHandle)),
-                            ),
-                        );
+                        setEdges((prevEdges) => prevEdges.filter((e) => !sync.dropEdge(e)));
                     }
                 }
                 return { ...n, data: { ...n.data, values: nextValues, routeHandles } };
@@ -1079,17 +1134,40 @@ const edgeSeq = useRef(0);
     // @ui groups 组行写路径：行数据存在节点 data.groupRows[repeat 目标参数键]
     // （{seq, rows}），随画布快照落盘、原样恢复。seq 只增不改：删除行不回退编号，
     // 行 key（<repeat key>[n]，如 rules[0]）永不复用。
+    // 同一条写路径把整组序列化回目标参数（values[repeat key]）——改行/加行/删行
+    // 立刻同步，引擎照旧只读 values（桥是画布侧唯一落点，Go 节点零改动）。
+    // 条件判断顺带：行/条件增删先按行 key 改写引擎外接口序号（连线跟着挪），再按
+    // 新规则文本刷新分路出口并清掉失效外接口的连线。
     const writeGroupRows = useCallback(
-        (nodeId: string, repeatKey: string, fn: (cur: UIGroupRows | undefined) => UIGroupRows) => {
+        (
+            nodeId: string,
+            repeatKey: string,
+            fn: (cur: UIGroupRows | undefined, group: UILayoutGroup | undefined) => UIGroupRows,
+            condRemoval?: { rowId: string; index: number },
+        ) => {
             if (lockedFocusRef.current) return;
-            setNodes((prev) =>
-                prev.map((n) => {
-                    if (n.id !== nodeId) return n;
-                    const d = n.data as Record<string, unknown>;
-                    const map = groupRowsOf(d);
-                    return { ...n, data: { ...d, groupRows: { ...map, [repeatKey]: fn(map[repeatKey]) } } };
-                }),
-            );
+            const node = nodesRef.current.find((n) => n.id === nodeId);
+            if (!node) return;
+            const d = node.data as Record<string, unknown>;
+            const def = d.node as ScannedNode | undefined;
+            const map = groupRowsOf(d);
+            const prev = map[repeatKey];
+            const group = repeatTargetsOf(parseUILayout(def))[repeatKey];
+            const next = fn(prev, group);
+            const data = applyGroupRowsEdit(d, def, repeatKey, next);
+            const text = valueText((data['values'] as Record<string, ParamValue> | undefined)?.[repeatKey]);
+            if (group && def?.name === 'Condition') {
+                const rewrite = condEdgeRewrite(nodeId, prev?.rows ?? [], next.rows, condRemoval);
+                const { routeHandles, dropEdge } = condRouteSync(nodeId, text);
+                data['routeHandles'] = routeHandles;
+                setEdges((prevEdges) =>
+                    prevEdges.flatMap((e) => {
+                        const moved = rewrite(e);
+                        return !moved || dropEdge(moved) ? [] : [moved];
+                    }),
+                );
+            }
+            setNodes((prevNodes) => prevNodes.map((n) => (n.id === nodeId ? { ...n, data } : n)));
         },
         [],
     );
@@ -1122,6 +1200,29 @@ const edgeSeq = useRef(0);
                         !(e.target === nodeId && handleBelongsToRow(e.targetHandle, rowId)) &&
                         !(e.source === nodeId && handleBelongsToRow(e.sourceHandle, rowId)),
                 ),
+            );
+        },
+        [writeGroupRows],
+    );
+    // 分支组行内的条目（条件 ①②③…）：行尾 ＋加一条 / 每条 ✕删掉（后面的编号前移，
+    // 挂在这些外接口上的连线跟着挪，被删那条的连线清掉）。
+    const addGroupItemAt = useCallback(
+        (nodeId: string, repeatKey: string, rowId: string) => {
+            if (lockedFocusRef.current) return;
+            commitEditHistory();
+            writeGroupRows(nodeId, repeatKey, (cur, group) => addBranchItem(cur, group, rowId));
+        },
+        [writeGroupRows],
+    );
+    const removeGroupItemAt = useCallback(
+        (nodeId: string, repeatKey: string, rowId: string, index: number) => {
+            if (lockedFocusRef.current) return;
+            commitEditHistory();
+            writeGroupRows(
+                nodeId,
+                repeatKey,
+                (cur, group) => removeBranchItem(cur, group, rowId, index),
+                { rowId, index },
             );
         },
         [writeGroupRows],
@@ -2393,7 +2494,7 @@ const edgeSeq = useRef(0);
                     ...n,
                     zIndex: 2,
                     data: {
-                        ...d,
+                        ...withGroupRowsForLoad(d, node),
                         node,
                         deprecated: !fresh,
                         values: (d.values ?? {}) as Record<string, ParamValue>,
